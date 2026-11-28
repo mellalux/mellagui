@@ -25,7 +25,9 @@ static const struct {
     const char *name;
     const char *const argv[12];
 } g_players[] = {
-    { "pw-cat", { "pw-cat", "--playback", "--format=s16", "--rate=48000", "--channels=2", "--latency=100ms", "-", NULL } },
+    /* (--raw: newer PipeWire otherwise looks for a sound file's header in its input and gives up; an older one that does not know the option ends at once
+     * too, and the next player is taken) */
+    { "pw-cat", { "pw-cat", "--playback", "--raw", "--format=s16", "--rate=48000", "--channels=2", "--latency=100ms", "-", NULL } },
     { "paplay", { "paplay", "--raw", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=100", NULL } },
     { "aplay", { "aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", "48000", "-c", "2", NULL } },
 };

@@ -388,7 +388,7 @@ static bool player_start(struct cam *c)
             execl(own, own, (char *)NULL);
         } else {
             execlp("paplay", "paplay", "--raw", "--format=s16le", "--rate=8000", "--channels=1", "--latency-msec=150", (char *)NULL);
-            execlp("pw-cat", "pw-cat", "--playback", "--format=s16", "--rate=8000", "--channels=1", "-", (char *)NULL);
+            execlp("pw-cat", "pw-cat", "--playback", "--raw", "--format=s16", "--rate=8000", "--channels=1", "-", (char *)NULL);
             execlp("aplay", "aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", "8000", "-c", "1", (char *)NULL);
         }
         _exit(127);

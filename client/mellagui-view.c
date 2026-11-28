@@ -52,6 +52,7 @@
 #include "ffdec.h"
 #include "ffpipe.h"
 #include "netstream_url.h"
+#include "videoname.h"
 #include "h264dec.h"
 #include "img.h"
 #include "../src/exif.h"
@@ -179,10 +180,10 @@ static void item_path(const struct app *a, int i, char *out, size_t n)
         snprintf(out, n, "%s/%s", a->dir, a->names[i]);
 }
 
+/* (A ".ts" file gets into the list only when it is a video: scan_dir.) */
 static bool is_video_name(const char *n)
 {
-    size_t l = strlen(n);
-    return l > 4 && (!strcasecmp(n + l - 4, ".mp4") || !strcasecmp(n + l - 4, ".m4v"));
+    return lm_video_name(n) || lm_video_maybe(n);
 }
 
 static bool is_audio_name(const char *n)
@@ -194,7 +195,7 @@ static bool is_image_name(const char *n)
 {
     size_t l = strlen(n);
     static const char *const exts[] = { ".png", ".ppm", ".pgm", ".pbm", ".pnm", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".cur", ".svg", ".tif", ".tiff", ".tga", ".webp" };
-    if (n[0] == '.' || l < 5)
+    if (n[0] == '.' || l < 4)
         return false;
     for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); i++) {
         size_t el = strlen(exts[i]);
@@ -202,6 +203,21 @@ static bool is_image_name(const char *n)
             return true;
     }
     return is_video_name(n) || is_audio_name(n);
+}
+
+/* A file called like a video or a source file (.ts) that is no video: left out of a folder's list. */
+static bool not_a_video(const char *dir, const char *name)
+{
+    if (!lm_video_maybe(name))
+        return false;
+    char path[PATH_MAX + 300];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    unsigned char head[200];
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    ssize_t n = fd >= 0 ? read(fd, head, sizeof(head)) : -1;
+    if (fd >= 0)
+        close(fd);
+    return n <= 0 || !lm_video_head(head, (size_t)n);
 }
 
 static int cmp_names(const void *a, const void *b)
@@ -236,7 +252,7 @@ static void scan_dir(struct app *a, const char *keep)           /* keep: name to
     if (d) {
         struct dirent *e;
         while ((e = readdir(d))) {
-            if (!is_image_name(e->d_name) && !(keep && !strcmp(e->d_name, keep)))
+            if ((!is_image_name(e->d_name) || not_a_video(a->dir, e->d_name)) && !(keep && !strcmp(e->d_name, keep)))
                 continue;
             if (a->n == cap) {
                 cap = cap ? cap * 2 : 32;

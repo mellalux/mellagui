@@ -83,9 +83,14 @@ bool netstream_start(const struct smb_conn *c, const char *share, const char *pa
         snprintf(err, errsz, "The helper cannot be started");
         return false;
     }
-    void (*old)(int) = signal(SIGPIPE, SIG_IGN);
+    /* a helper that ends early must not end us: SIGPIPE is held back in this thread (the file manager's preview calls from a thread of its own) */
+    sigset_t pipe_set, before;
+    sigemptyset(&pipe_set);
+    sigaddset(&pipe_set, SIGPIPE);
+    pthread_sigmask(SIG_BLOCK, &pipe_set, &before);
     pid_t pid = fork();
     if (pid == 0) {
+        pthread_sigmask(SIG_SETMASK, &before, NULL);
         if (fork() != 0)                    /* nobody has to wait for the helper */
             _exit(0);
         setsid();
@@ -119,7 +124,11 @@ bool netstream_start(const struct smb_conn *c, const char *share, const char *pa
             break;
     }
     close(from[0]);                         /* (a helper that has not answered finds nobody there and ends) */
-    signal(SIGPIPE, old);
+    if (!sigismember(&before, SIGPIPE)) {
+        const struct timespec now = { 0 };
+        while (sigtimedwait(&pipe_set, NULL, &now) > 0) {}      /* (one that was raised meanwhile is taken away) */
+    }
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
     line[len] = 0;
     line[strcspn(line, "\n")] = 0;
     if (!strncmp(line, "ok ", 3) && netstream_is_url(line + 3) && strlen(line + 3) < urlsz) {

@@ -6888,6 +6888,67 @@ class TestClients(Base):
         self.wait_title('mellagui.files', 'data - Files')
         self.streamed_video(p, n, share, '00film.mp4', keys)
 
+    def test_files_network_previews_and_plays_an_avi_of_the_share(self):
+        film, env, keys = self.stream_env()
+        if not shutil.which('gcc'):
+            self.skipTest('needs gcc')
+        lib = film + '.smblib.so'
+        subprocess.run(['gcc', '-shared', '-fPIC', '-o', lib, os.path.join(ROOT, 'tests', 'fake_smblib.c')], check=True, timeout=60)
+        dump = film + '.files.dump'
+        p, d, share, n = self.net_start(MELLAGUI_SMBLIB=lib, MELLAGUI_FILES_DUMP=dump, **env)
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', film, '-c:v', 'mpeg4', os.path.join(share, '00film.avi')], check=True, timeout=60)
+        self.net_connect('fakehost')
+        self.wait_title('mellagui.files', 'fakehost - Files')
+        ctl.tap(KEY_ENTER)                                               # "data"
+        self.wait_title('mellagui.files', 'data - Files')
+        ctl.tap(self.K_HOME)
+        ctl.tap(self.K_DOWN)
+        ctl.tap(self.K_DOWN)                                             # "..", "sub", then the video
+        ctl.tap(61)                                                      # F3
+        head, extra = self.files_dump(dump, wait=30.0, want=lambda o: o[0].get('kind') == 'video')
+        self.assertEqual(head.get('kind'), 'video', (head, extra))
+        self.assertAlmostEqual(int(extra['video']['len']), 30000, delta=500)
+        win = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.files')
+        px, py, pw, ph = extra['play']
+        ctl.click(win['x'] + px + pw // 2, win['y'] + py + ph // 2)      # Play, in the preview
+        head, extra = self.files_dump(dump, wait=15.0, want=lambda o: int(o[1].get('video', {}).get('frames', 0)) > 5)
+        self.assertGreater(int(extra['video']['frames']), 5, 'the pictures do not move')
+        self.assertFalse(os.path.exists(os.path.join(n['cache'], 'mellagui', 'network')), 'no copy was made')
+        ctl.tap(KEY_ENTER)                                               # and in the viewer
+        self.assertIsNotNone(wait_for_window('mellagui.view'), 'the viewer did not appear')
+        end = time.time() + 15
+        state = ''
+        while time.time() < end and not ('name=00film.avi ' in state and 'vmode=2' in state):
+            time.sleep(0.1)
+            if os.path.exists(keys['dump']):
+                with open(keys['dump']) as f:
+                    state = f.readline()
+        self.assertIn('name=00film.avi ', state)
+        self.assertIn('vmode=2', state)
+        self.assertFalse(os.path.exists(os.path.join(n['cache'], 'mellagui', 'network')), 'no copy was made')
+        ctl.tap(16)                                                      # Q
+        end = time.time() + 10
+        while time.time() < end and any(w['app_id'] == 'mellagui.view' for w in ctl.windows()['windows']):
+            time.sleep(0.1)
+        p.kill()                                                         # the preview let the address go with the program: the helpers end
+        p.wait()
+        end = time.time() + 10
+        while time.time() < end and self.stream_helpers() - keys['before']:
+            time.sleep(0.1)
+        self.assertEqual(self.stream_helpers() - keys['before'], set())
+
+    def test_files_opens_an_mkv_in_the_viewer(self):
+        if not shutil.which('ffmpeg') or not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-view')):
+            self.skipTest('needs ffmpeg and mellagui-view')
+        p, d = self.files_start()
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=320x240:r=10:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+                        os.path.join(d, 'clip.mkv')], check=True, timeout=60)
+        ctl.key(KEY_LEFTCTRL, True); ctl.tap(19); ctl.key(KEY_LEFTCTRL, False)            # Ctrl+R
+        time.sleep(0.3)
+        ctl.tap(KEY_C)
+        ctl.tap(KEY_ENTER)
+        self.wait_title('mellagui.view', 'clip.mkv - Images')
+
     def test_files_network_forgets_a_server_with_delete(self):
         p, d, share, n = self.net_start()
         self.net_connect('fakehost')

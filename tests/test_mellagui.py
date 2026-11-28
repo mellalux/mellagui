@@ -33680,7 +33680,7 @@ class TestCctv(Base):
         with open(log) as f:
             return [l for l in f.read().splitlines() if l.startswith(start)]
 
-    def start(self, conf):
+    def start(self, conf, **extra):
         for w in ctl.windows()['windows']:
             self.assertNotEqual(w['app_id'], 'mellagui.cctv', 'a window of an earlier test is still open')
         path = os.path.join(self.dir, 'cctv.conf')
@@ -33696,14 +33696,15 @@ class TestCctv(Base):
         os.chmod(player, 0o700)
         p = subprocess.Popen([self.EXE, '--size', '700x470'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              env=dict(os.environ, MELLAGUI_CCTV_CONF=path, MELLAGUI_CCTV_DUMP=self.dump, MELLAGUI_CCTV_DIR=self.saved,
-                                      MELLAGUI_CCTV_PLAYER=player, MELLAGUI_CCTV_FILES='none', MELLAGUI_CCTV_NO_WATCH='1', XDG_CACHE_HOME=os.path.join(self.dir, 'cache')))
+                                      MELLAGUI_CCTV_PLAYER=player, MELLAGUI_CCTV_FILES='none', MELLAGUI_CCTV_NO_WATCH='1', XDG_CACHE_HOME=os.path.join(self.dir, 'cache'), **extra))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.win = wait_for_window('mellagui.cctv')
         self.assertIsNotNone(self.win, 'the window did not appear')
         return p
 
     def state(self):
-        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}}
+        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {},
+              'fbtn': {}, 'ffield': {}, 'fvalue': {}, 'fside': {}, 'frow': {}, 'fhost': {}}
         try:
             with open(self.dump) as f:
                 lines = f.read().splitlines()
@@ -33715,8 +33716,12 @@ class TestCctv(Base):
                 st.update(x.split('=') for x in f[1:])
             elif f[0] in ('cam', 'rec', 'ctl', 'want'):
                 st[f[0]][int(f[1])] = dict(x.split('=', 1) for x in f[2:])
-            elif f[0] in ('arch', 'play', 'pos'):
+            elif f[0] in ('arch', 'play', 'pos', 'form', 'found'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
+            elif f[0] in ('fvalue', 'fhost'):
+                st[f[0]][int(f[1])] = ' '.join(f[2:])
+            elif f[0] == 'formmsg':
+                st['formmsg'] = ' '.join(f[1:])
             elif f[0] in ('playmsg', 'pbtn', 'pbar'):
                 pass
             elif f[0] == 'row':
@@ -34232,6 +34237,136 @@ class TestCctv(Base):
         with open(wants, 'w') as f:
             f.write('')
         self.assertEqual(p.wait(timeout=10), 0)                             # nothing wanted any more
+
+    def spot(self, r, button=272):
+        """A click in the middle of a rectangle of the dump."""
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
+        ctl.click(w['x'] + self.RAIL + r[0] + r[2] // 2, w['y'] + r[1] + r[3] // 2, button)
+
+    def typed(self, *codes):
+        for c in codes:
+            ctl.tap(c)
+
+    def pick(self, label):
+        """An entry of the menu that is open."""
+        end = time.time() + 5
+        while time.time() < end and 'open=1' not in ctl.cmd('dockmenu')[0]:
+            time.sleep(0.05)
+        entries = [l for l in ctl.cmd('dockmenu') if l.startswith('entry ')]
+        hit = [l for l in entries if l.split('"')[1].strip() == label]
+        self.assertTrue(hit, entries)
+        kv = dict(x.split('=') for x in hit[0].split('"')[2].split())
+        ctl.click(int(kv['x']) + 5, int(kv['y']) + 5)
+
+    def text(self, name):
+        with open(os.path.join(self.dir, name)) as f:
+            return f.read()
+
+    def test_a_camera_is_found_tried_and_added(self):
+        port, log = self.camera('sala')
+        self.start('# my cameras\n', MELLAGUI_CCTV_SCAN='127.0.0.1/32:%d' % port)
+        self.wait(lambda s: s['n'] == '0' and s['form']['mode'] == '0', 'empty')
+        ctl.tap(110)                                                        # Insert
+        st = self.wait(lambda s: s['form']['mode'] == '1' and 1 in s['fside'], 'the card')
+        self.assertEqual((st['fvalue'][0], st['fvalue'][2], st['fvalue'][3]), ('Camera1', str(34567), 'admin'))
+        self.spot(st['fside'][1])                                           # Find
+        st = self.wait(lambda s: s['form']['mode'] == '2' and s['found']['done'] == '1' and 0 in s['frow'], 'found')
+        self.assertEqual(st['fhost'], {0: '127.0.0.1'})
+        self.assertEqual(self.lines(log, 'login'), [])                      # looking logs into nothing
+        self.spot(st['frow'][0])
+        st = self.wait(lambda s: s['form']['mode'] == '1' and s['fvalue'][1] == '127.0.0.1', 'picked')
+        self.assertEqual(st['fvalue'][2], str(port))
+        self.spot(st['ffield'][4])
+        self.wait(lambda s: s['form']['focus'] == '4', 'the password')
+        self.typed(31, 30, 38)                                              # "sal": wrong
+        st = self.wait(lambda s: s['fvalue'][4] == '3 letters', 'typed')
+        self.spot(st['fbtn'][0])                                            # Test
+        self.wait(lambda s: s['form']['kind'] == '2' and 'wrong password' in s['formmsg'], 'refused')
+        time.sleep(1.0)
+        self.assertEqual(len(self.lines(log, 'login')), 1)                  # one try a press
+        self.typed(30)
+        st = self.wait(lambda s: s['fvalue'][4] == '4 letters' and s['formmsg'] == '', 'the old word is gone')
+        self.spot(st['fbtn'][0])
+        st = self.wait(lambda s: s['form']['kind'] == '1', 'let in')
+        self.assertNotIn('sala', self.text('dump'))
+        self.assertEqual(self.text('cctv.conf'), '# my cameras\n')          # trying keeps nothing
+        self.spot(st['fbtn'][2])                                            # Save
+        self.wait(lambda s: s['form']['mode'] == '0' and s['n'] == '1' and s['cam'][0]['state'] == 'live', 'added and live')
+        conf = self.text('cctv.conf')
+        self.assertTrue(conf.startswith('# my cameras\n'), conf)
+        self.assertEqual(conf.split('\n')[1].split(), ['Camera1', '127.0.0.1:%d' % port, 'admin', 'sala'])
+        self.assertEqual(os.stat(os.path.join(self.dir, 'cctv.conf')).st_mode & 0o777, 0o600)
+        ctl.tap(110)                                                        # a second one, given up
+        st = self.wait(lambda s: s['form']['mode'] == '1' and s['fvalue'][0] == 'Camera2', 'again')
+        ctl.tap(1)
+        self.wait(lambda s: s['form']['mode'] == '0' and s['n'] == '1', 'given up')
+        self.assertEqual(self.text('cctv.conf'), conf)
+
+    def test_a_camera_is_edited_and_removed_while_the_others_stay(self):
+        port, log = self.camera('sala')
+        with open(os.path.join(self.dir, 'cctv-alarms.conf'), 'w') as f:
+            f.write('Door record\n')
+        self.start('Yard 127.0.0.1:%d admin sala\n# the door\nDoor 127.0.0.1:%d admin sala\n' % (port, port))
+        st = self.wait(lambda s: all(s['cam'][i]['state'] == 'live' for i in (0, 1)), 'both live')
+        self.spot(st['pic'][1], 273)
+        self.pick('Edit...')
+        st = self.wait(lambda s: s['form']['mode'] == '1' and s['form']['at'] == '1' and s['fvalue'][0] == 'Door', 'edit')
+        ctl.key(29, True)
+        ctl.tap(30)                                                         # Ctrl+A
+        ctl.key(29, False)
+        self.typed(34, 30, 20, 18)                                          # "gate"
+        self.wait(lambda s: s['fvalue'][0] == 'gate', 'renamed in the field')
+        ctl.tap(28)                                                         # Enter
+        self.wait(lambda s: s['form']['mode'] == '0' and s['cam'][1]['name'] == 'gate' and s['want'][1]['record'] == '1', 'renamed')
+        self.assertIn('# the door\ngate ', self.text('cctv.conf'))
+        self.assertIn('gate record\n', self.text('cctv-alarms.conf'))
+        self.assertEqual(len(self.lines(log, 'login')), 2)                  # a name connects nothing again
+        st = self.state()
+        self.spot(st['pic'][1], 273)
+        self.pick('Edit...')
+        st = self.wait(lambda s: s['form']['mode'] == '1' and 4 in s['ffield'], 'edit again')
+        self.spot(st['ffield'][4])
+        ctl.tap(107)                                                        # End
+        self.typed(45)                                                      # "salax"
+        self.wait(lambda s: s['fvalue'][4] == '5 letters', 'typed')
+        ctl.tap(28)
+        st = self.wait(lambda s: s['form']['mode'] == '0' and s['cam'][1]['state'] == 'refused', 'the new password is tried')
+        frames = int(st['cam'][0]['frames'])
+        self.wait(lambda s: int(s['cam'][0]['frames']) > frames + 3 and s['cam'][0]['state'] == 'live', 'the other one went on')
+        self.assertEqual(len(self.lines(log, 'login')), 3)
+        self.spot(st['pic'][1], 273)
+        self.pick('Remove...')
+        st = self.wait(lambda s: s['form']['mode'] == '3' and 1 in s['fbtn'], 'asked')
+        self.assertIn('gate', self.text('cctv.conf'))
+        self.spot(st['fbtn'][1])
+        self.wait(lambda s: s['form']['mode'] == '0' and s['n'] == '1' and s['cam'][0]['state'] == 'live', 'removed')
+        conf = self.text('cctv.conf')
+        self.assertTrue('gate' not in conf and '# the door\n' in conf and conf.startswith('Yard '), conf)
+        self.assertNotIn('gate', self.text('cctv-alarms.conf'))
+        time.sleep(0.5)
+        self.assertEqual(len(self.lines(log, 'login')), 3)
+
+    def test_the_watcher_follows_the_list(self):
+        port, log = self.camera('sala')
+        conf, wants = (os.path.join(self.dir, n) for n in ('cctv.conf', 'cctv-alarms.conf'))
+        with open(conf, 'w') as f:
+            f.write('Yard 127.0.0.1:%d admin wrong\n' % port)
+        with open(wants, 'w') as f:
+            f.write('Yard notify\n')
+        env = dict(os.environ, MELLAGUI_CCTV_CONF=conf, MELLAGUI_CCTV_NOTIFY=self.script('notify'))
+        env.pop('WAYLAND_DISPLAY', None)
+        p = subprocess.Popen([self.EXE, '--watch'], env=env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertEqual(len(self.logged('notify', 1)), 1)
+        with open(conf, 'w') as f:
+            f.write('Yard 127.0.0.1:%d admin sala\n' % port)
+        end = time.time() + 8
+        while time.time() < end and not self.lines(log, 'subscribe'):
+            time.sleep(0.05)
+        self.assertEqual((len(self.lines(log, 'subscribe')), len(self.lines(log, 'login'))), (1, 2))
+        with open(conf, 'w') as f:
+            f.write('# none\n')
+        self.assertEqual(p.wait(timeout=10), 0)
 
     def test_selftest_and_list_do_not_show_passwords(self):
         self.assertEqual(subprocess.run([self.EXE, '--selftest'], capture_output=True, timeout=20).returncode, 0)

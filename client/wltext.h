@@ -33,6 +33,10 @@ void wltext_select_all(char *buf);
 void wltext_click(char *buf, int rel_px, bool extend);
 void wltext_paint(struct wlwin *w, int x, int y, int maxw, const char *buf, bool focus, uint32_t fg, uint32_t selbg, uint32_t caret);
 
+/* The same two for a password: stars are shown instead of the letters. */
+void wltext_paint_secret(struct wlwin *w, int x, int y, int maxw, const char *buf, bool focus, uint32_t fg, uint32_t selbg, uint32_t caret);
+void wltext_click_secret(char *buf, int rel_px, bool extend);
+
 const char *wltext_menu(const char *buf);
 void wltext_menu_do(struct wlclip *clip, char *buf, size_t max, int index);
 /* Appends `text` (`n` bytes) to `buf` without overflowing or cutting a UTF-8 character in two. */

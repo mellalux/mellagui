@@ -53,6 +53,8 @@
 #include "sftp.h"
 #include "smb.h"
 #include "netstream.h"
+#include "netstream_url.h"
+#include "videoname.h"
 #include "metrics.h"
 #include "pathcomp.h"
 #include "theme.h"
@@ -180,6 +182,9 @@ struct preview {
     struct ffaudio_info ai;             /* PV_AUDIO: what the file says (its picture is `img`) */
     uint64_t vdur;                      /* PV_VIDEO: its length in ms (0 = unknown) and whether it has a sound track */
     bool vaudio;
+    long long net_size;                 /* a file of a network place: its size as the list says (set before preview_load) */
+    char url[1200];                     /* ... a video there: the address it is read from (netstream.h), "" = `want` itself is read */
+    int hold;                           /* ... and the connection that keeps the helper of that address running (when url is set) */
     char exif[8][200];                  /* PV_IMAGE: the lines of the picture's EXIF data (camera, exposure, time, place) shown under it */
     int nexif;
     struct lm_image img;                /* PV_IMAGE: the decoded picture ... */
@@ -560,7 +565,7 @@ static enum kind classify(const char *path)
 {
     if (is_picture_name(path))
         return K_IMAGE;
-    if (ext_is(path, "mp4") || ext_is(path, "m4v"))
+    if (lm_video_name(path))
         return K_VIDEO;
     if (ffaudio_name_is_audio(path))
         return K_AUDIO;
@@ -576,6 +581,8 @@ static enum kind classify(const char *path)
         return K_UNREADABLE;
     if (n >= 4 && !memcmp(buf, "\x7f" "ELF", 4) && access(path, X_OK) == 0)
         return K_PROGRAM;
+    if (lm_video_maybe(path) && lm_video_head(buf, (size_t)n))
+        return K_VIDEO;
     return memchr(buf, 0, (size_t)n) ? K_BINARY : K_TEXT;
 }
 
@@ -2180,6 +2187,9 @@ static void preview_clear(struct preview *pv)
     md_free(pv->md);
     pv->md = NULL;
     memset(&pv->ai, 0, sizeof(pv->ai));
+    if (pv->url[0] && pv->hold >= 0)
+        close(pv->hold);
+    pv->url[0] = 0;
     pv->kind = PV_NONE;
     pv->top = 0;
     pv->title[0] = pv->info[0] = 0;
@@ -3324,6 +3334,12 @@ static bool pv_pdf(struct preview *pv, const char *path)
     return true;
 }
 
+/* Is a file of a network place, of that size, a video (by its name: it is not read for this)? */
+static bool net_video(const char *path, long long size)
+{
+    return lm_video_name(path) || (lm_video_maybe(path) && size >= LM_VIDEO_MAYBE_MIN);
+}
+
 static void preview_load(struct preview *pv, const char *path, bool hidden)
 {
     preview_clear(pv);
@@ -3331,7 +3347,14 @@ static void preview_load(struct preview *pv, const char *path, bool hidden)
     snprintf(pv->title, sizeof(pv->title), "%s", base ? base + 1 : path);
     int cap = 0;
     struct stat st;
-    if (is_net(path)) {                                                  /* nothing is read from the network just for a look */
+    if (is_net(path) && net_video(path, pv->net_size) && ffpipe_ffmpeg_path()) {     /* a video is read from the server as far as the picture needs */
+        char nsz[32];
+        human_size((off_t)pv->net_size, nsz, sizeof(nsz));
+        snprintf(pv->info, sizeof(pv->info), "%s", nsz);
+        pv->kind = PV_VIDEO_WAIT;
+        return;
+    }
+    if (is_net(path)) {                                                  /* nothing else is read from the network just for a look */
         pv->kind = PV_ERROR;
         pv_linef(pv, &cap, "No preview of a network place: copy the file first (F5)");
         return;
@@ -3664,12 +3687,12 @@ static const char *workdir(const struct app *a)
 }
 
 /* A video or a sound file of a network place plays straight from the server (netstream.h); false = it is to be fetched like other files. */
-static bool open_streamed(struct app *a, const char *path, char *why, size_t whysz)
+static bool open_streamed(struct app *a, const char *path, long long size, char *why, size_t whysz)
 {
     why[0] = 0;
     const char *name = strrchr(path, '/');
     name = name ? name + 1 : path;
-    if (!(ext_is(name, "mp4") || ext_is(name, "m4v") || ffaudio_name_is_audio(name)) || !ffpipe_ffmpeg_path())
+    if (!(net_video(name, size) || ffaudio_name_is_audio(name)) || !ffpipe_ffmpeg_path())
         return false;
     struct netpath np;
     if (!net_parse(path, &np))
@@ -3698,7 +3721,7 @@ static void open_path(struct app *a, const char *path)
             msg(a, "%s", err);
         } else if (isdir) {
             go_to(a, cur(a), path, NULL);
-        } else if (open_streamed(a, path, why, sizeof(why))) {
+        } else if (open_streamed(a, path, size, why, sizeof(why))) {
             return;
         } else if (net_fetch(path, local, sizeof(local), err, sizeof(err))) {
             open_path(a, local);
@@ -5470,6 +5493,10 @@ static struct vjob {
     char out[PATH_MAX];                 /* the picture it writes (PPM) */
     char info[200];                     /* the info line mellagui-view printed, "" when it failed */
     char err[200];
+    bool net;                           /* it is on a server: the thread asks for an address first (netstream_start) ... */
+    struct smb_conn conn;
+    char share[256], rel[PATH_MAX];
+    char url[1200];                     /* ... which is this one ("" = none was made) */
 } g_vj;
 
 static void *vjob_main(void *arg)
@@ -5478,7 +5505,22 @@ static void *vjob_main(void *arg)
     char prog[PATH_MAX];
     sibling("mellagui-view", prog, sizeof(prog));
     int pf[2], ef[2];
-    j->info[0] = j->err[0] = 0;
+    j->info[0] = j->err[0] = j->url[0] = 0;
+    const char *from = j->path;
+    int64_t patience = 8000;
+    if (j->net) {
+        char why[SMB_ERR];
+        bool ok = netstream_start(&j->conn, j->share, j->rel, j->url, sizeof(j->url), why, sizeof(why));
+        explicit_bzero(j->conn.pass, sizeof(j->conn.pass));
+        if (!ok) {
+            j->url[0] = 0;
+            snprintf(j->err, sizeof(j->err), "%.199s", why);
+            atomic_store(&j->done, 1);
+            return NULL;
+        }
+        from = j->url;
+        patience = 30000;                                    /* (a big file on a slow network) */
+    }
     if (pipe2(pf, O_CLOEXEC) == 0 && pipe2(ef, O_CLOEXEC) == 0) {
         pid_t pid = fork();
         if (pid == 0) {
@@ -5488,7 +5530,7 @@ static void *vjob_main(void *arg)
                 dup2(nul, 0);
             dup2(pf[1], 1);
             dup2(ef[1], 2);
-            execl(prog, prog, "--poster", j->path, j->out, (char *)NULL);
+            execl(prog, prog, "--poster", from, j->out, (char *)NULL);
             _exit(127);
         }
         close(pf[1]);
@@ -5497,7 +5539,7 @@ static void *vjob_main(void *arg)
             char *dst[2] = { j->info, j->err };
             size_t cap[2] = { sizeof(j->info), sizeof(j->err) }, len[2] = { 0, 0 };
             int fds[2] = { pf[0], ef[0] };
-            int64_t end = now_ms() + 8000;
+            int64_t end = now_ms() + patience;
             bool open_[2] = { true, true };
             while ((open_[0] || open_[1]) && now_ms() < end) {
                 struct pollfd p[2] = { { .fd = fds[0], .events = POLLIN }, { .fd = fds[1], .events = POLLIN } };
@@ -5545,8 +5587,14 @@ static bool video_poll(struct preview *pv)
         if (!strcmp(g_vj.path, pv->want)) {                                   /* it is the one that is asked for now */
             char sz[32] = "";
             struct stat st;
-            if (stat(pv->want, &st) == 0)
+            if (g_vj.net)
+                human_size((off_t)pv->net_size, sz, sizeof(sz));
+            else if (stat(pv->want, &st) == 0)
                 human_size(st.st_size, sz, sizeof(sz));
+            if (g_vj.url[0]) {                                                  /* it stays readable while it shows: Play uses it */
+                snprintf(pv->url, sizeof(pv->url), "%s", g_vj.url);
+                pv->hold = netstream_hold(pv->url);
+            }
             struct lm_image img = { 0 };
             char err[160];
             if (g_vj.info[0] && lm_img_load(g_vj.out, &img, err, sizeof(err)) == 0) {
@@ -5578,6 +5626,21 @@ static bool video_poll(struct preview *pv)
         snprintf(g_vj.path, sizeof(g_vj.path), "%s", pv->want);
         const char *rt = getenv("XDG_RUNTIME_DIR");
         snprintf(g_vj.out, sizeof(g_vj.out), "%s/mellagui-files-poster-%d.ppm", rt && *rt ? rt : "/tmp", (int)getpid());
+        g_vj.net = is_net(pv->want);
+        if (g_vj.net) {                                                       /* the thread gets its own copy of what it needs */
+            struct netpath np;
+            char why[SMB_ERR] = "bad network address";
+            const struct smb_conn *c = net_parse(pv->want, &np) ? net_conn(&np, why, sizeof(why)) : NULL;
+            if (!c) {
+                int cap = 0;
+                pv->kind = PV_ERROR;
+                pv_linef(pv, &cap, "%s", why);
+                return false;
+            }
+            g_vj.conn = *c;
+            snprintf(g_vj.share, sizeof(g_vj.share), "%s", np.sftp ? "" : np.share);
+            snprintf(g_vj.rel, sizeof(g_vj.rel), "%s", np.dir);
+        }
         atomic_store(&g_vj.done, 0);
         if (pthread_create(&g_vj.th, NULL, vjob_main, &g_vj) == 0)
             g_vj.started = true;
@@ -5602,11 +5665,19 @@ static void preview_update(struct app *a)
         snprintf(pv->want, sizeof(pv->want), "%s", want);
         pv->loaded = false;
         bool pic = want[0] && (is_picture_name(want) || ffaudio_name_is_audio(want));
-        pv->due = now_ms() + (pic ? 150 : 0);
+        /* (a video of a server asks for a connection of its own: the cursor is to rest longer first) */
+        pv->due = now_ms() + (want[0] && is_net(want) ? 400 : pic ? 150 : 0);
     }
     if (!pv->loaded && now_ms() >= pv->due) {
-        if (want[0])
+        const struct entry *e = row_entry(cur(a), cur(a)->sel);
+        pv->net_size = e && !e->dir ? (long long)e->size : -1;
+        if (want[0] && !(is_net(want) && e && e->dir))
             preview_load(pv, want, a->show_hidden);
+        else if (want[0]) {
+            preview_load(pv, NET_PREFIX, a->show_hidden);                 /* (a folder there: the same word as for what cannot be shown) */
+            const char *base = strrchr(want, '/');
+            snprintf(pv->title, sizeof(pv->title), "%.*s", NAME_MAX, base ? base + 1 : want);
+        }
         else
             preview_clear(pv);
         pv->loaded = true;
@@ -5638,6 +5709,12 @@ static uint64_t snd_pos(const struct app *a)
     return a->snd_len && p > a->snd_len ? a->snd_len : p;
 }
 
+/* What ffmpeg and the sound player read for the file `path`: the file, or for a video of a server the address the preview has for it. */
+static const char *pv_source(const struct app *a, const char *path)
+{
+    return a->pv.url[0] && !strcmp(path, a->pv.want) ? a->pv.url : path;
+}
+
 static void snd_start_at(struct app *a, const char *path, uint64_t len, uint64_t ms)
 {
     if (a->snd) {
@@ -5649,7 +5726,7 @@ static void snd_start_at(struct app *a, const char *path, uint64_t len, uint64_t
     a->snd_pos = ms;
     a->snd_t0 = (uint64_t)now_ms();
     char err[120];
-    a->snd = ffaudio_players() > 0 && !a->snd_dead ? ffaudio_start(path, ms, a->snd_player, err, sizeof(err)) : NULL;
+    a->snd = ffaudio_players() > 0 && !a->snd_dead ? ffaudio_start(pv_source(a, path), ms, a->snd_player, err, sizeof(err)) : NULL;
     a->snd_playing = true;                                               /* (the clock runs even when nothing can be heard: the bar says "no sound player") */
     if (!a->snd)
         a->snd_dead = true;
@@ -5777,7 +5854,7 @@ static bool vp_start(struct app *a, uint64_t ms)
         return false;
     }
     v->err[0] = 0;
-    v->fd = ffdec_open(a->pv.want, w, h, 0, 0, VP_FPS, ms, v->err, sizeof(v->err));
+    v->fd = ffdec_open(pv_source(a, a->pv.want), w, h, 0, 0, VP_FPS, ms, v->err, sizeof(v->err));
     v->started = now_ms();
     v->fbase = ms;
     v->fidx = 0;
@@ -5797,7 +5874,7 @@ static void vp_audio(struct app *a, uint64_t at)
     if (!a->pv.vaudio || a->snd_dead || ffaudio_players() == 0)
         return;
     char err[120];
-    a->snd = ffaudio_start(a->snd_path, at + VP_LEAD_MS, a->snd_player, err, sizeof(err));
+    a->snd = ffaudio_start(pv_source(a, a->snd_path), at + VP_LEAD_MS, a->snd_player, err, sizeof(err));
     if (!a->snd)
         a->snd_dead = true;
 }
@@ -7607,6 +7684,21 @@ static int selftest(void)
     touch(dir, "clip.MP4", "\0\0\0\x10", 4);
     snprintf(p, sizeof(p), "%s/clip.MP4", dir);
     CHECK(classify(p) == K_VIDEO, "video by extension");
+    CHECK(net_video("smb://s/d/a.AVI", 10) && net_video("sftp://s/a.mkv", -1) && !net_video("smb://s/d/a.txt", 1ll << 30), "videos of a server by name");
+    CHECK(net_video("smb://s/d/a.ts", LM_VIDEO_MAYBE_MIN) && !net_video("smb://s/d/a.ts", 5000), "a .ts of a server is a video only when it is big");
+    {
+        char stream[400];
+        memset(stream, 0, sizeof(stream));
+        stream[0] = stream[188] = 0x47;
+        touch(dir, "tv.ts", stream, sizeof(stream));
+        snprintf(p, sizeof(p), "%s/tv.ts", dir);
+        CHECK(classify(p) == K_VIDEO, "a transport stream");
+        unlink(p);
+        touch(dir, "code.ts", "export {}\n", 10);
+        snprintf(p, sizeof(p), "%s/code.ts", dir);
+        CHECK(classify(p) == K_TEXT, "TypeScript stays text");
+        unlink(p);
+    }
     touch(dir, "prog", "\x7f" "ELF\0\1\2\3", 8);
     snprintf(p, sizeof(p), "%s/prog", dir);
     CHECK(classify(p) == K_BINARY, "an ELF file that cannot be executed is a binary file");

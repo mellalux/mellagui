@@ -5171,6 +5171,31 @@ class TestClients(Base):
         time.sleep(0.6)
         self.assertEqual(TestViewer.procs_of(self, p.pid, 'fakeplayer'), [])
 
+    def test_files_preview_sound_goes_to_the_next_player_when_one_gives_up(self):
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg:
+            self.skipTest('ffmpeg not installed')
+        d = tempfile.mkdtemp(prefix='files-fall-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        subprocess.run([ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8', '-c:a', 'libmp3lame', os.path.join(d, 'a.mp3')],
+                       check=True, timeout=60)
+        bin_, got = os.path.join(d, '.bin'), os.path.join(d, 'pcm.raw')
+        os.mkdir(bin_)
+        for path, body in ((os.path.join(bin_, 'broken'), 'exit 1\n'), (os.path.join(bin_, 'pw-cat'), 'exec cat >> %s\n' % got)):
+            with open(path, 'w') as f:
+                f.write('#!/bin/sh\n' + body)
+            os.chmod(path, 0o755)
+        dump = os.path.join(d, 'files.dump')
+        p, win = self.files_start_preview(d, {'MELLAGUI_FILES_DUMP': dump, 'MELLAGUI_AUDIO_PLAYER': os.path.join(bin_, 'broken'),
+                                              'PATH': bin_ + ':' + os.environ['PATH']})
+        head, extra = self.files_dump(dump, want=lambda o: o[0].get('kind') == 'audio')
+        px, py, pw, ph = extra['play']
+        ctl.click(win['x'] + px + pw // 2, win['y'] + py + ph // 2)       # Play: the first player ends at once
+        end = time.time() + 8
+        while time.time() < end and not (os.path.exists(got) and os.path.getsize(got) > 10000):
+            time.sleep(0.1)
+        self.assertTrue(os.path.exists(got) and os.path.getsize(got) > 10000, 'the next player got no sound')
+
     def test_files_plays_a_video_in_the_preview_pane(self):
         ffmpeg = shutil.which('ffmpeg')
         if not ffmpeg:

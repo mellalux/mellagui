@@ -5721,7 +5721,9 @@ static void snd_start_at(struct app *a, const char *path, uint64_t len, uint64_t
         ffaudio_close(a->snd);
         a->snd = NULL;
     }
-    snprintf(a->snd_path, sizeof(a->snd_path), "%s", path);
+    if (path != a->snd_path)                 /* (the next player after one that gave up is started with it: copied onto itself it would be emptied) */
+        snprintf(a->snd_path, sizeof(a->snd_path), "%s", path);
+    path = a->snd_path;
     a->snd_len = len;
     a->snd_pos = ms;
     a->snd_t0 = (uint64_t)now_ms();

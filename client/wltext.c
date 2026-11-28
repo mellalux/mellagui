@@ -381,6 +381,46 @@ void wltext_paint(struct wlwin *w, int x, int y, int maxw, const char *buf, bool
         wlwin_fill(w, x + span_px(buf, first, cur), y, 2, LM_FONT_H, caret);
 }
 
+/* A password: a star for every letter, the caret and the selection where they are among the letters. */
+void wltext_paint_secret(struct wlwin *w, int x, int y, int maxw, const char *buf, bool focus, uint32_t fg, uint32_t selbg, uint32_t caret)
+{
+    struct state *s = get(buf);
+    int star = lm_font_advance('*'), fit = star > 0 ? (maxw - maxw % LM_FONT_W) / star : 0;
+    if (fit < 3)
+        return;
+    size_t len = strlen(buf), all = cp_count(buf, len), cur = cp_count(buf, LM_MIN(s->cur, len));
+    if (cur < s->off)
+        s->off = cur;
+    if (cur - s->off > (size_t)fit - 2)                                 /* the caret stays in view */
+        s->off = cur - ((size_t)fit - 2);
+    if (all < (size_t)fit)
+        s->off = 0;
+    size_t shown = LM_MIN(all - LM_MIN(s->off, all), (size_t)fit - 1);
+    size_t a, b;
+    if (focus && sel_range(s, &a, &b)) {
+        size_t ca = LM_MAX(cp_count(buf, a), s->off), cb = LM_MIN(cp_count(buf, b), s->off + shown);
+        if (cb > ca)
+            wlwin_fill(w, x + (int)(ca - s->off) * star, y, (int)(cb - ca) * star, LM_FONT_H, selbg);
+    }
+    char stars[256];
+    size_t n = LM_MIN(shown, sizeof(stars) - 1);
+    memset(stars, '*', n);
+    stars[n] = 0;
+    wlwin_text(w, x, y, stars, 1, fg, 0);
+    if (focus)
+        wlwin_fill(w, x + (int)(cur - s->off) * star, y, 2, LM_FONT_H, caret);
+}
+
+void wltext_click_secret(char *buf, int rel_px, bool extend)
+{
+    struct state *s = get(buf);
+    int star = lm_font_advance('*');
+    size_t at = s->off + (star > 0 && rel_px > 0 ? (size_t)((rel_px + star / 2) / star) : 0);
+    s->cur = byte_of_cp(buf, at);
+    if (!extend)
+        s->anchor = s->cur;
+}
+
 /* ---- the right-click menu ------------------------------------------------------------------------------------------------ */
 
 const char *wltext_menu(const char *buf)

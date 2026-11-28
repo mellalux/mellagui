@@ -8,6 +8,10 @@
  *   # name    address[:port]   user    password ("-" = none)
  *   Yard      192.168.1.20     admin   secret
  *
+ * The window writes it too (cctvconf.c): + (or the rail's button) adds a camera, a right click on a camera edits or removes it (E and Delete for the one
+ * shown alone). The card (cctvform.c) can Test a login - one try a press - and Find the addresses on the local network where a camera answers
+ * (cctvfind.c). A change holds at once: only the camera it is about is connected again.
+ *
  * All of them are shown side by side (their small streams); a click or a number key shows one alone with its big stream, Esc goes back. The program
  * talks to the cameras directly (dvrip.c), nothing leaves the local network; ffmpeg turns the H.264 / H.265 into pictures. A lost connection is made
  * again by itself, but a camera that REFUSES the login is not asked again until you say so (R): cameras lock accounts after a few wrong tries.
@@ -43,7 +47,9 @@
 
 #include "cctvalarm.h"
 #include "cctvarch.h"
+#include "cctvconf.h"
 #include "cctvctl.h"
+#include "cctvform.h"
 #include "cctvrec.h"
 #include "dvrip.h"
 #include "ffpipe.h"
@@ -56,11 +62,12 @@
 #include "util.h"
 #include "wlc.h"
 #include "wlcard.h"
+#include "wlclip.h"
 #include "wlrail.h"
 #include "wlsbar.h"
 #include "wlwin.h"
 
-#define MAX_CAMS 8
+#define MAX_CAMS CCTV_MAX
 #define STAT_H 24
 #define GAP 6
 #define PENDING_MAX (8u << 20)              /* video waiting for a decoder that is too slow */
@@ -92,6 +99,7 @@ struct cam {
     int port;
 
     pthread_t thread;
+    bool running;                           /* the thread was started */
     int wake[2];
     pthread_mutex_t lock;
     /* the window's wishes (under the lock) */
@@ -143,7 +151,7 @@ struct cam {
 
 struct app {
     struct wlwin win;
-    struct cam cam[MAX_CAMS];
+    struct cam *cam[MAX_CAMS];
     int n;
     int single;                             /* the camera shown alone, -1 = all */
     int hover, rhover, shover;              /* the tile, the button of the left and of the right rail under the pointer */
@@ -179,6 +187,9 @@ struct app {
     int64_t note_until;
     char dir[400];                          /* where pictures and recordings go */
     char conf_note[300];                    /* why there are no cameras */
+    bool started;                           /* the window is there: cameras have threads */
+    struct cctv_form form;                  /* the card that changes the list */
+    struct wlclip clip;
 };
 
 static const char *g_dump;
@@ -203,67 +214,41 @@ static void conf_path(char *out, size_t cap, const char *cli)
         snprintf(out, cap, "%s/.config/mellagui/cctv.conf", home ? home : ".");
 }
 
-/* One line: name address[:port] user password. 1 = a camera, 0 = empty or a comment, -1 = not understood. */
-static int parse_line(char *line, struct cam *c)
+static void cam_entry(const struct cam *c, struct cctv_entry *e)
 {
-    char *save = NULL, *name = strtok_r(line, " \t\r\n", &save);
-    if (!name || *name == '#')
-        return 0;
-    char *addr = strtok_r(NULL, " \t\r\n", &save), *user = strtok_r(NULL, " \t\r\n", &save), *pass = strtok_r(NULL, "\r\n", &save);
-    if (!addr || !user)
-        return -1;
-    while (pass && (*pass == ' ' || *pass == '\t'))
-        pass++;
-    if (pass)
-        for (size_t n = strlen(pass); n && (pass[n - 1] == ' ' || pass[n - 1] == '\t'); n--)
-            pass[n - 1] = 0;
-    if (!pass || !strcmp(pass, "-"))
-        pass = "";
-    if (strlen(name) >= sizeof(c->name) || strlen(user) >= sizeof(c->user) || strlen(pass) >= sizeof(c->pass) || strlen(addr) >= sizeof(c->host))
-        return -1;
-    int port = DV_PORT;
-    char *colon = strrchr(addr, ':');
-    if (colon && colon == strchr(addr, ':')) {             /* (an IPv6 address has several: it takes no port here) */
-        char junk;
-        if (sscanf(colon + 1, "%d%c", &port, &junk) != 1 || port < 1 || port > 65535)
-            return -1;
-        *colon = 0;
+    memset(e, 0, sizeof(*e));
+    memcpy(e->name, c->name, sizeof(e->name));
+    memcpy(e->host, c->host, sizeof(e->host));
+    memcpy(e->user, c->user, sizeof(e->user));
+    memcpy(e->pass, c->pass, sizeof(e->pass));
+    e->port = c->port;
+}
+
+/* A camera of the list, not yet connected (cam_run). */
+static struct cam *cam_new(const struct cctv_entry *e)
+{
+    struct cam *c = calloc(1, sizeof(*c));
+    if (!c || pipe2(c->wake, O_CLOEXEC | O_NONBLOCK) < 0) {
+        free(c);
+        return NULL;
     }
-    snprintf(c->name, sizeof(c->name), "%s", name);
-    snprintf(c->host, sizeof(c->host), "%s", addr);
-    snprintf(c->user, sizeof(c->user), "%s", user);
-    snprintf(c->pass, sizeof(c->pass), "%s", pass);
-    c->port = port;
-    return 1;
+    memcpy(c->name, e->name, sizeof(c->name));
+    memcpy(c->host, e->host, sizeof(c->host));
+    memcpy(c->user, e->user, sizeof(c->user));
+    memcpy(c->pass, e->pass, sizeof(c->pass));
+    c->port = e->port;
+    dv_init(&c->s);
+    pthread_mutex_init(&c->lock, NULL);
+    return c;
 }
 
 static void load_conf(struct app *a)
 {
-    FILE *f = fopen(a->conf, "r");
-    if (!f) {
-        snprintf(a->conf_note, sizeof(a->conf_note), "%s", errno == ENOENT ? "There is no list of cameras yet." : strerror(errno));
-        return;
-    }
-    struct stat st;
-    if (fstat(fileno(f), &st) == 0 && (st.st_mode & 077))
-        fprintf(stderr, "mellagui-cctv: %s holds passwords and others may read it: chmod 600 it\n", a->conf);
-    char line[512];
-    int ln = 0;
-    while (fgets(line, sizeof(line), f)) {
-        ln++;
-        struct cam c;
-        memset(&c, 0, sizeof(c));
-        int k = parse_line(line, &c);
-        if (k < 0)
-            fprintf(stderr, "mellagui-cctv: %s line %d is not understood (name address user password)\n", a->conf, ln);
-        else if (k > 0 && a->n < MAX_CAMS)
-            a->cam[a->n++] = c;
-        else if (k > 0)
-            fprintf(stderr, "mellagui-cctv: %s line %d: at most %d cameras\n", a->conf, ln, MAX_CAMS);
-    }
-    fclose(f);
-    if (!a->n)
-        snprintf(a->conf_note, sizeof(a->conf_note), "The list of cameras is empty.");
+    struct cctv_entry e[MAX_CAMS];
+    int n = cctvconf_load(a->conf, e, a->conf_note, sizeof(a->conf_note));
+    for (int i = 0; i < n; i++)
+        if ((a->cam[a->n] = cam_new(&e[i])) != NULL)
+            a->n++;
 }
 
 /* ---- the decoder --------------------------------------------------------------------------------------------------------- */
@@ -1138,11 +1123,42 @@ static void poke(struct cam *c)
     if (write(c->wake[1], "x", 1) < 0) {}
 }
 
+static bool cam_run(struct cam *c)
+{
+    c->running = pthread_create(&c->thread, NULL, cam_thread, c) == 0;
+    return c->running;
+}
+
+/* The end of a camera: it stops moving, its recording is finished, its connections are closed. */
+static void cam_free(struct cam *c)
+{
+    if (!c)
+        return;
+    pthread_mutex_lock(&c->lock);
+    c->quit = true;
+    pthread_mutex_unlock(&c->lock);
+    poke(c);
+    cctv_ctl_free(c->ctl);
+    cctv_job_free(c->snap);
+    cctv_job_free(c->rec);
+    if (c->running)
+        pthread_join(c->thread, NULL);
+    close(c->wake[0]);
+    close(c->wake[1]);
+    pthread_mutex_destroy(&c->lock);
+    free(c->px);
+    for (int k = 0; k < CCTV_POSITIONS; k++) {
+        free(c->pos[k].px);
+        free(c->pos_new[k].px);
+    }
+    free(c);
+}
+
 /* What each camera is to show now. */
 static void set_wants(struct app *a)
 {
     for (int i = 0; i < a->n; i++) {
-        struct cam *c = &a->cam[i];
+        struct cam *c = a->cam[i];
         int want = a->arch >= 0 ? WANT_NONE : a->single < 0 ? WANT_SUB : a->single == i ? WANT_MAIN : WANT_NONE;
         pthread_mutex_lock(&c->lock);
         c->listen = a->sound && a->single == i;
@@ -1165,7 +1181,7 @@ static void set_wants(struct app *a)
 
 static void reconnect(struct app *a, int i)
 {
-    struct cam *c = &a->cam[i];
+    struct cam *c = a->cam[i];
     pthread_mutex_lock(&c->lock);
     c->cmd++;
     if (c->state == ST_REFUSED)
@@ -1213,7 +1229,7 @@ static void snapshot(struct app *a)
 {
     int n = 0;
     for (int i = 0; i < a->n; i++) {
-        struct cam *c = &a->cam[i];
+        struct cam *c = a->cam[i];
         if ((a->single >= 0 && a->single != i) || !is_live(c))
             continue;
         if (!c->snap)
@@ -1228,8 +1244,8 @@ static void toggle_record(struct app *a)
 {
     int stopped = 0, started = 0;
     for (int i = 0; i < a->n; i++)
-        if ((a->single < 0 || a->single == i) && a->cam[i].rec) {
-            cctv_job_stop(a->cam[i].rec);
+        if ((a->single < 0 || a->single == i) && a->cam[i]->rec) {
+            cctv_job_stop(a->cam[i]->rec);
             stopped++;
         }
     if (stopped) {
@@ -1237,7 +1253,7 @@ static void toggle_record(struct app *a)
         return;
     }
     for (int i = 0; i < a->n; i++) {
-        struct cam *c = &a->cam[i];
+        struct cam *c = a->cam[i];
         if ((a->single >= 0 && a->single != i) || !is_live(c))
             continue;
         c->rec = start_job(a, c, CCTV_RECORD);
@@ -1251,7 +1267,7 @@ static void toggle_record(struct app *a)
 static void collect_jobs(struct app *a)
 {
     for (int i = 0; i < a->n; i++) {
-        struct cam *c = &a->cam[i];
+        struct cam *c = a->cam[i];
         for (int k = 0; k < 2; k++) {
             struct cctv_job **j = k ? &c->rec : &c->snap;
             if (!*j)
@@ -1335,7 +1351,10 @@ static void toggle_sound(struct app *a)
 /* ---- steering ---- */
 
 static const char *const DIRECTION[4] = { "DirectionUp", "DirectionDown", "DirectionLeft", "DirectionRight" };
-enum { MENU_NONE, MENU_NIGHT, MENU_ALARM };
+enum { MENU_NONE, MENU_NIGHT, MENU_ALARM, MENU_CAM, MENU_FIELD };
+#define DO_EDIT 500
+#define DO_REMOVE 501
+#define DO_ADD 502
 #define DO_LAMP 100                         /* menu_do: a night value, DO_LAMP + a lamp mode, DO_GO / DO_SAVE + a position */
 #define DO_NOTIFY 400
 #define DO_RECORD 401
@@ -1344,7 +1363,7 @@ static const struct { const char *mode, *text; } LAMP[] = { { "Close", "Off" }, 
 /* The steering of a camera, made when it is first wanted. Only for one that shows a picture: its login is known to be good. */
 static struct cctv_ctl *steer(struct app *a, int i)
 {
-    struct cam *c = &a->cam[i];
+    struct cam *c = a->cam[i];
     if (!c->ctl && is_live(c)) {
         struct cctv_target t = { .name = c->name, .host = c->host, .port = c->port, .user = c->user, .password = c->pass };
         c->ctl = cctv_ctl_start(&t);
@@ -1356,7 +1375,7 @@ static void move_stop(struct app *a)
 {
     if (a->moving < 0)
         return;
-    cctv_ctl_move(a->cam[a->moving].ctl, NULL);
+    cctv_ctl_move(a->cam[a->moving]->ctl, NULL);
     a->moving = -1;
     a->move_key = 0;
     a->win.redraw = true;
@@ -1463,20 +1482,37 @@ static void watcher_start(const struct app *a)
 #define POS_ASK_MS 4000
 
 /* The file of a position's picture: beside the list of cameras. */
-static void position_path(const struct app *a, int cam, int n, char *out, size_t cap)
+static void position_file(const struct app *a, const char *camera, int n, char *out, size_t cap)
 {
     const char *slash = strrchr(a->conf, '/');
     char name[48];
-    snprintf(name, sizeof(name), "%s", a->cam[cam].name);
+    snprintf(name, sizeof(name), "%s", camera);
     for (char *p = name; *p; p++)
         if (*p == '/' || (unsigned char)*p < 0x20 || (p == name && *p == '.'))
             *p = '_';
     snprintf(out, cap, "%.*scctv-positions/%s-%d.ppm", slash ? (int)(slash - a->conf + 1) : 0, a->conf, name, n);
 }
 
+static void position_path(const struct app *a, int cam, int n, char *out, size_t cap) { position_file(a, a->cam[cam]->name, n, out, cap); }
+
+/* The pictures follow a camera that is renamed (to = NULL: it was taken out, they go too). */
+static void positions_renamed(const struct app *a, const char *from, const char *to)
+{
+    for (int n = 1; n <= CCTV_POSITIONS; n++) {
+        char old[PATH_MAX + 80], new[PATH_MAX + 80];
+        position_file(a, from, n, old, sizeof(old));
+        if (!to) {
+            unlink(old);
+        } else {
+            position_file(a, to, n, new, sizeof(new));
+            if (strcmp(old, new) && rename(old, new) < 0) {}       /* (most positions have no picture) */
+        }
+    }
+}
+
 static void position_load(struct app *a, int cam)
 {
-    struct cam *c = &a->cam[cam];
+    struct cam *c = a->cam[cam];
     if (c->pos_loaded)
         return;
     c->pos_loaded = true;
@@ -1534,7 +1570,7 @@ static struct thumb position_picture(struct cam *c)
 /* The camera has taken position n: its new picture is shown and kept (a picture of a home: for the owner's eyes only). */
 static void position_taken(struct app *a, int cam, int n)
 {
-    struct cam *c = &a->cam[cam];
+    struct cam *c = a->cam[cam];
     struct thumb t = c->pos_new[n - 1];
     if (!t.px)
         return;
@@ -1571,7 +1607,7 @@ static bool pos_layout(struct app *a, struct pos_layout *L)
 {
     if (!a->pos_open || a->single < 0 || a->arch >= 0)
         return false;
-    struct lm_rect r = a->cam[a->single].tile;
+    struct lm_rect r = a->cam[a->single]->tile;
     int tw = LM_MIN((r.w - 16 - (CCTV_POSITIONS + 1) * POS_GAP) / CCTV_POSITIONS, 150);
     if (tw < 48)
         return false;
@@ -1630,7 +1666,7 @@ static void position_set(struct app *a, int i)
     struct cctv_ctl *ctl = steer(a, a->single);
     if (!ctl)
         return;
-    struct cam *c = &a->cam[a->single];
+    struct cam *c = a->cam[a->single];
     move_stop(a);
     if (c->pos[i].px && a->pos_ask != i) {
         a->pos_ask = i;
@@ -1670,7 +1706,7 @@ static void paint_positions(struct app *a)
     struct pos_layout L;
     if (!pos_layout(a, &L))
         return;
-    struct cam *c = &a->cam[a->single];
+    struct cam *c = a->cam[a->single];
     int over = positions_at(a, a->px, a->py);
     wlwin_round_fill(w, L.all.x, L.all.y, L.all.w, L.all.h, 10, 0x101418);
     wlwin_text(w, L.all.x + POS_GAP + 2, L.all.y + 5, "Positions - click a picture to go there", 1, 0xf0f2f5, L.all.w - 44);
@@ -1711,7 +1747,7 @@ static void alarm_menu(struct app *a)
     }
     const struct cctv_want *wt = &a->want[a->single];
     /* (a camera that shows no picture is not given to the watcher: its login is not known to be good) */
-    if (!wt->notify && !wt->record && !is_live(&a->cam[a->single]))
+    if (!wt->notify && !wt->record && !is_live(a->cam[a->single]))
         return;
     move_stop(a);
     char menu[300];
@@ -1732,7 +1768,7 @@ static void change_want(struct app *a, int i, int what)
         a->want[i].record = !old.record;
     const char *names[MAX_CAMS];
     for (int k = 0; k < a->n; k++)
-        names[k] = a->cam[k].name;
+        names[k] = a->cam[k]->name;
     if (!cctv_wants_save(a->wants_path, names, a->want, a->n)) {
         a->want[i] = old;
         note(a, "The choice cannot be saved");
@@ -1788,7 +1824,7 @@ static void load_day(struct app *a)
     a->files = NULL;
     a->nfiles = a->sel = a->top = 0;
     filter_files(a);
-    struct cam *c = &a->cam[a->arch];
+    struct cam *c = a->cam[a->arch];
     struct cctv_target t = { .name = c->name, .host = c->host, .port = c->port, .user = c->user, .password = c->pass };
     char day[16];
     day_string(&a->day, day, sizeof(day));
@@ -1830,7 +1866,7 @@ static void arch_open(struct app *a)
         note(a, "Show one camera alone to see its recordings");
         return;
     }
-    if (!is_live(&a->cam[a->single]))
+    if (!is_live(a->cam[a->single]))
         return;
     move_stop(a);
     positions_close(a);
@@ -1889,7 +1925,7 @@ static void save_file(struct app *a)
         note(a, "One file is being fetched already (Esc stops it)");
         return;
     }
-    struct cam *c = &a->cam[a->arch];
+    struct cam *c = a->cam[a->arch];
     const struct dv_file *f = a->play ? &a->play->file : &a->files[a->shown[row]];
     char base[96];
     file_base(c, f, base, sizeof(base));
@@ -1909,7 +1945,7 @@ static void play_open(struct app *a)
         return;
     playback_free(a->play);
     a->play_file = a->sel;
-    a->play = playback_start(&a->cam[a->arch], &a->files[a->shown[a->sel]], a->sound);
+    a->play = playback_start(a->cam[a->arch], &a->files[a->shown[a->sel]], a->sound);
     if (!a->play)
         note(a, "It cannot be played");
     a->note[0] = 0;
@@ -2059,9 +2095,9 @@ static void paint_arch(struct app *a)
     for (int i = 0; i < a->nfiles; i++)
         moves += file_kind(&a->files[i]) == 'M' || file_kind(&a->files[i]) == 'A';
     if (a->loading)
-        snprintf(text, sizeof(text), "%s  -  %s", a->cam[a->arch].name, day);
+        snprintf(text, sizeof(text), "%s  -  %s", a->cam[a->arch]->name, day);
     else
-        snprintf(text, sizeof(text), "%s  -  %s  -  %d recordings, %d with movement", a->cam[a->arch].name, day, a->nfiles, moves);
+        snprintf(text, sizeof(text), "%s  -  %s  -  %d recordings, %d with movement", a->cam[a->arch]->name, day, a->nfiles, moves);
     wlwin_fill(w, 0, 0, W, HEAD_H, lm_theme.bar);
     wlwin_text_bold(w, 10, (HEAD_H - LM_FONT_H) / 2, text, 1, lm_theme.text, W - 20);
     for (size_t i = 0; i < LM_ARRAY_LEN(COLUMN); i++)
@@ -2316,21 +2352,34 @@ static void play_key(struct app *a, uint32_t ks)
     }
 }
 
+static void form_open(struct app *a, int cam, bool removing);
+
 static void menu_event(struct wlwin *w, int index)
 {
     struct app *a = w->data;
     int menu = a->menu;
     a->menu = MENU_NONE;
     w->redraw = true;
-    if (menu == MENU_NONE || index < 0 || index >= (int)LM_ARRAY_LEN(a->menu_do) || a->menu_cam != a->single)
+    if (menu == MENU_FIELD) {
+        cctvform_menu(&a->form, &a->clip, index);
+        return;
+    }
+    if (menu == MENU_NONE || index < 0 || index >= (int)LM_ARRAY_LEN(a->menu_do) || (menu != MENU_CAM && a->menu_cam != a->single))
         return;
     int d = a->menu_do[index];
+    if (menu == MENU_CAM) {
+        if (d == DO_ADD)
+            form_open(a, -1, false);
+        else if ((d == DO_EDIT || d == DO_REMOVE) && a->menu_cam >= 0 && a->menu_cam < a->n)
+            form_open(a, a->menu_cam, d == DO_REMOVE);
+        return;
+    }
     if (menu == MENU_ALARM) {
         if (d >= DO_NOTIFY)
             change_want(a, a->menu_cam, d);
         return;
     }
-    struct cctv_ctl *ctl = a->cam[a->menu_cam].ctl;
+    struct cctv_ctl *ctl = a->cam[a->menu_cam]->ctl;
     if (!ctl)
         return;
     if (d >= DO_LAMP)
@@ -2342,12 +2391,12 @@ static void menu_event(struct wlwin *w, int index)
 /* The camera shown alone is asked for its settings once it shows a picture; what the steering has to say goes to the status line. */
 static void watch_steering(struct app *a)
 {
-    if (a->single >= 0 && !a->cam[a->single].asked && steer(a, a->single)) {
-        cctv_ctl_query(a->cam[a->single].ctl);
-        a->cam[a->single].asked = true;
+    if (a->single >= 0 && !a->cam[a->single]->asked && steer(a, a->single)) {
+        cctv_ctl_query(a->cam[a->single]->ctl);
+        a->cam[a->single]->asked = true;
     }
     for (int i = 0; i < a->n; i++) {
-        struct cam *c = &a->cam[i];
+        struct cam *c = a->cam[i];
         if (!c->ctl)
             continue;
         struct cctv_view v;
@@ -2375,7 +2424,7 @@ static bool pad_centre(struct app *a, int *cx, int *cy)
 {
     if (a->single < 0 || a->arch >= 0)
         return false;
-    struct cam *c = &a->cam[a->single];
+    struct cam *c = a->cam[a->single];
     if (c->pic.w < 200 || c->pic.h < 150 || !is_live(c))
         return false;
     *cx = c->pic.x + c->pic.w - PAD_R - 10;
@@ -2438,7 +2487,7 @@ static void speaker_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t b
 /* ---- the window ---- */
 
 /* the left rail chooses what is shown, the right one does things with it */
-enum { B_ALL, B_CAM0, B_AGAIN = B_CAM0 + MAX_CAMS, B_COUNT };
+enum { B_ALL, B_CAM0, B_ADD = B_CAM0 + MAX_CAMS, B_AGAIN, B_COUNT };
 enum { S_SHOT, S_REC, S_SOUND, S_FOLDER, S_NIGHT, S_POS, S_ALARM, S_ARCH, S_COUNT };
 _Static_assert(B_COUNT <= WLRAIL_MAX && S_COUNT <= WLRAIL_MAX, "the rails hold the buttons");
 
@@ -2458,6 +2507,13 @@ static void card_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
         wlwin_fill(w, cx - 3 + 3 * i, cy - 6, 2, 4, bg);
 }
 
+static void plus_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_round_fill(w, cx - 7, cy - 1, 15, 3, 1, c);
+    wlwin_round_fill(w, cx - 1, cy - 7, 3, 15, 1, c);
+}
+
 static void rail(struct app *a, struct wlrail *L)
 {
     static char num[MAX_CAMS][4];
@@ -2468,9 +2524,11 @@ static void rail(struct app *a, struct wlrail *L)
                                          .show = true, .lit = a->single < 0, .idle = !a->n };
     for (int i = 0; i < MAX_CAMS; i++) {
         snprintf(num[i], sizeof(num[i]), "%d", i + 1);
-        L->it[B_CAM0 + i] = (struct wlrail_item){ .tip = i < a->n ? a->cam[i].name : NULL, .text = num[i], .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit,
+        L->it[B_CAM0 + i] = (struct wlrail_item){ .tip = i < a->n ? a->cam[i]->name : NULL, .text = num[i], .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit,
                                                   .show = i < a->n, .lit = a->single == i, .gap = i == 0 };
     }
+    L->it[B_ADD] = (struct wlrail_item){ .tip = a->n < MAX_CAMS ? "Add a camera (+)" : "The list is full", .icon = plus_icon, .base = lm_theme.btn_green,
+                                         .lite = lm_theme.btn_green_lit, .show = true, .gap = true, .idle = a->n >= MAX_CAMS };
     L->it[B_AGAIN] = (struct wlrail_item){ .tip = "Connect again (R)", .icon = wlrail_ic_swap, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit,
                                            .show = true, .bottom = true, .idle = !a->n };
 }
@@ -2483,7 +2541,7 @@ static void side_rail(struct app *a, struct wlrail *S)
     S->n = S_COUNT;
     bool recording = false;
     for (int i = 0; i < a->n; i++)
-        recording |= a->cam[i].rec && (a->single < 0 || a->single == i);
+        recording |= a->cam[i]->rec && (a->single < 0 || a->single == i);
     bool one = a->single >= 0, arch = a->arch >= 0, live_one = one && !arch, hear = one && (!arch || a->play);
     bool watched = one && (a->want[a->single].notify || a->want[a->single].record);
     S->it[S_SHOT] = (struct wlrail_item){ .tip = "Save a picture (S)", .icon = wlrail_ic_camera, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit,
@@ -2508,7 +2566,7 @@ static void layout(struct app *a)
 {
     int W = a->win.bw - WLRAIL_W, H = a->win.bh - STAT_H;
     for (int i = 0; i < a->n; i++)
-        a->cam[i].tile = a->cam[i].pic = (struct lm_rect){ 0, 0, 0, 0 };
+        a->cam[i]->tile = a->cam[i]->pic = (struct lm_rect){ 0, 0, 0, 0 };
     if (!a->n || a->arch >= 0 || W < 2 * GAP + 16 || H < 2 * GAP + 16)
         return;
     int shown = a->single >= 0 ? 1 : a->n, cols = 1;
@@ -2523,7 +2581,7 @@ static void layout(struct app *a)
     }
     int rows = (shown + cols - 1) / cols, tw = (W - GAP * (cols + 1)) / cols, th = (H - GAP * (rows + 1)) / rows;
     for (int k = 0; k < shown; k++) {
-        struct cam *c = &a->cam[a->single >= 0 ? a->single : k];
+        struct cam *c = a->cam[a->single >= 0 ? a->single : k];
         c->tile = (struct lm_rect){ GAP + (k % cols) * (tw + GAP), GAP + (k / cols) * (th + GAP), tw, th };
         pthread_mutex_lock(&c->lock);
         double asp = c->w > 0 && c->h > 0 ? (double)c->w / c->h : 4.0 / 3.0;
@@ -2585,7 +2643,7 @@ static void write_dump(struct app *a)
         return;
     fprintf(f, "state view=%d n=%d\n", a->single, a->n);
     for (int i = 0; i < a->n; i++) {
-        struct cam *c = &a->cam[i];
+        struct cam *c = a->cam[i];
         pthread_mutex_lock(&c->lock);
         fprintf(f, "cam %d name=%s state=%s stream=%d w=%d h=%d src=%dx%d frames=%u fps10=%d kbps=%d\n", i, c->name, STATE_NAME[c->state], c->stream, c->w, c->h,
                 c->src_w, c->src_h, c->frames, c->fps10, c->kbps);
@@ -2601,8 +2659,8 @@ static void write_dump(struct app *a)
     fprintf(f, "sound on=%d\n", a->sound);
     fprintf(f, "ptz cam=%d dir=%s\n", a->moving, a->moving >= 0 ? DIRECTION[a->move_dir] : "-");
     for (int i = 0; i < a->n; i++)
-        if (a->cam[i].view.known)
-            fprintf(f, "ctl %d night=%d lamp=%s\n", i, a->cam[i].view.night, a->cam[i].view.lamp);
+        if (a->cam[i]->view.known)
+            fprintf(f, "ctl %d night=%d lamp=%s\n", i, a->cam[i]->view.night, a->cam[i]->view.lamp);
     int px, py;
     if (pad_centre(a, &px, &py))
         fprintf(f, "pad %d %d %d\n", a->single, px, py);
@@ -2611,7 +2669,7 @@ static void write_dump(struct app *a)
     if (pos_layout(a, &L)) {
         fprintf(f, "pos open=1 ask=%d\n", a->pos_ask);
         for (int i = 0; i < CCTV_POSITIONS; i++) {
-            fprintf(f, "ptile %d %d %d %d %d %d\n", i + 1, L.tile[i].x, L.tile[i].y, L.tile[i].w, L.tile[i].h, a->cam[a->single].pos[i].px != NULL);
+            fprintf(f, "ptile %d %d %d %d %d %d\n", i + 1, L.tile[i].x, L.tile[i].y, L.tile[i].w, L.tile[i].h, a->cam[a->single]->pos[i].px != NULL);
             fprintf(f, "pset %d %d %d %d %d\n", i + 1, L.set[i].x, L.set[i].y, L.set[i].w, L.set[i].h);
         }
     }
@@ -2645,6 +2703,7 @@ static void write_dump(struct app *a)
         struct lm_rect b = play_bar(a);
         fprintf(f, "pbar %d %d %d %d\n", b.x, b.y, b.w, b.h);
     }
+    cctvform_dump(&a->form, f);
     fprintf(f, "note %s\n", a->note);
     fclose(f);
     if (rename(tmp, g_dump) < 0) {}
@@ -2657,12 +2716,11 @@ static void paint(struct wlwin *w)
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
     if (!a->n) {
         char text[600];
-        snprintf(text, sizeof(text), "%s Write one camera a line into %s : name address user password (a - for no password), then start the program again.",
-                 a->conf_note, a->conf);
+        snprintf(text, sizeof(text), "%s Press + (or the button with the plus on the left) to add a camera. The list is kept in %s .", a->conf_note, a->conf);
         centred(w, (struct lm_rect){ 0, 0, w->bw - WLRAIL_W, w->bh - STAT_H }, text, lm_theme.text);
     }
     for (int i = 0; i < a->n; i++) {
-        struct cam *c = &a->cam[i];
+        struct cam *c = a->cam[i];
         if (c->tile.w <= 0)
             continue;
         wlwin_round_fill(w, c->tile.x, c->tile.y, c->tile.w, c->tile.h, 6, 0x0a0c0f);
@@ -2713,13 +2771,13 @@ static void paint(struct wlwin *w)
     char status[300];
     int live = 0;
     for (int i = 0; i < a->n; i++) {
-        pthread_mutex_lock(&a->cam[i].lock);
-        live += a->cam[i].state == ST_LIVE;
-        pthread_mutex_unlock(&a->cam[i].lock);
+        pthread_mutex_lock(&a->cam[i]->lock);
+        live += a->cam[i]->state == ST_LIVE;
+        pthread_mutex_unlock(&a->cam[i]->lock);
     }
     int recording = 0;
     for (int i = 0; i < a->n; i++)
-        recording += a->cam[i].rec != NULL;
+        recording += a->cam[i]->rec != NULL;
     if (!g_ffmpeg)
         snprintf(status, sizeof(status), "ffmpeg is not installed: the pictures cannot be shown");
     else if (a->fetch)
@@ -2730,12 +2788,12 @@ static void paint(struct wlwin *w)
         snprintf(status, sizeof(status), "Space: pause  arrows: 20 s  PgUp/PgDn: 1 min  M: sound %s  S: save  Esc: the list", a->sound ? "off" : "on");
     else if (a->arch >= 0)
         snprintf(status, sizeof(status), "Enter: play  S: save  arrows: choose, other day  F: movement only  Esc: back");
-    else if (recording && a->single >= 0 && !a->cam[a->single].rec)
+    else if (recording && a->single >= 0 && !a->cam[a->single]->rec)
         snprintf(status, sizeof(status), "Recording %d other camera%s  -  Esc: all cameras", recording, recording > 1 ? "s" : "");
     else if (a->pos_open)
         snprintf(status, sizeof(status), "1..4: go there  Shift+1..4: set this view  arrows: move  Esc: close");
     else if (a->single >= 0)
-        snprintf(status, sizeof(status), "%s (%s)  -  arrows: move  -  Esc: all cameras", a->cam[a->single].name, a->cam[a->single].host);
+        snprintf(status, sizeof(status), "%s (%s)  -  arrows: move  -  Esc: all cameras", a->cam[a->single]->name, a->cam[a->single]->host);
     else
         snprintf(status, sizeof(status), "%d of %d cameras live%s", live, a->n, a->n ? "  -  click a picture to see it alone" : "");
     wlwin_text(w, 8, sy + (STAT_H - LM_FONT_H) / 2, status, 1, lm_theme.text, w->bw - 16);
@@ -2746,6 +2804,7 @@ static void paint(struct wlwin *w)
     side_rail(a, &S);
     wlrail_paint(w, &S, &a->san, a->shover, now_ms(), lm_theme.bar, lm_theme.bar, lm_theme.accent, lm_theme.text);
     wlrail_paint(w, &L, &a->ran, a->rhover, now_ms(), lm_theme.bar, lm_theme.bar, lm_theme.accent, lm_theme.text);
+    cctvform_paint(&a->form, w);            /* (last: the card is over everything) */
     write_dump(a);
 }
 
@@ -2755,12 +2814,169 @@ static void show(struct app *a, int i)
     arch_close(a);
     positions_close(a);
     for (int k = 0; k < a->n; k++)
-        a->cam[k].asked = false;
+        a->cam[k]->asked = false;
     a->single = i >= 0 && i < a->n ? i : -1;
     a->hover = -1;
     layout(a);                              /* (the new room is known before the connections are made) */
     set_wants(a);
     a->win.redraw = true;
+}
+
+/* ---- changing the list ---- */
+
+static void form_open(struct app *a, int cam, bool removing)
+{
+    if (cam < 0 && a->n >= MAX_CAMS) {
+        note(a, "The list is full: 8 cameras at most");
+        return;
+    }
+    move_stop(a);
+    struct cctv_entry e[MAX_CAMS];
+    for (int i = 0; i < a->n; i++)
+        cam_entry(a->cam[i], &e[i]);
+    if (removing)
+        cctvform_open_remove(&a->form, e, a->n, cam);
+    else
+        cctvform_open(&a->form, e, a->n, cam);
+    explicit_bzero(e, sizeof(e));
+    wlcard_drag_release(&a->win);
+    a->hover = -1;
+    a->win.redraw = true;
+}
+
+static void form_close(struct app *a)
+{
+    cctvform_close(&a->form);
+    wlcard_drag_release(&a->win);
+    a->win.redraw = true;
+}
+
+/* Camera `at` (-1 = a new one) becomes `to` (NULL = it is taken out): the file is written, then only that camera's connections are touched. */
+static bool change_list(struct app *a, int at, const struct cctv_entry *to, char *err, size_t errsz)
+{
+    struct cctv_entry from;
+    if (at >= 0)
+        cam_entry(a->cam[at], &from);
+    if (at >= 0 && to && cctvconf_same(&from, to))
+        return true;
+    struct cam *made = NULL;
+    if (to && (at < 0 || !cctvconf_same_login(&from, to))) {
+        made = cam_new(to);
+        if (!made || (a->started && !cam_run(made))) {
+            cam_free(made);
+            snprintf(err, errsz, "The camera cannot be set up");
+            return false;
+        }
+    }
+    if (!cctvconf_save(a->conf, at >= 0 ? &from : NULL, to, err, errsz)) {
+        cam_free(made);
+        return false;
+    }
+    /* what hangs on the numbers of the cameras is put away */
+    move_stop(a);
+    positions_close(a);
+    arch_close(a);
+    struct cam *seen = a->single >= 0 ? a->cam[a->single] : NULL;
+    bool wanted = false;
+    for (int i = 0; i < a->n; i++)
+        wanted |= a->want[i].notify || a->want[i].record;
+    if (at >= 0) {
+        bool shared = false;                /* (a list written by hand may have two of a name: their pictures are one) */
+        for (int i = 0; i < a->n; i++)
+            shared |= i != at && !strcmp(a->cam[i]->name, from.name);
+        if (!shared && (!to || strcmp(from.name, to->name)))
+            positions_renamed(a, from.name, to ? to->name : NULL);
+    }
+    if (at < 0) {
+        a->want[a->n] = (struct cctv_want){ 0 };
+        a->cam[a->n++] = made;
+        seen = NULL;                        /* all are shown: the new one among them */
+    } else if (!to) {
+        if (seen == a->cam[at])
+            seen = NULL;
+        cam_free(a->cam[at]);
+        memmove(&a->cam[at], &a->cam[at + 1], (size_t)(a->n - at - 1) * sizeof(a->cam[0]));
+        memmove(&a->want[at], &a->want[at + 1], (size_t)(a->n - at - 1) * sizeof(a->want[0]));
+        a->n--;
+        a->cam[a->n] = NULL;
+        a->want[a->n] = (struct cctv_want){ 0 };
+    } else if (made) {
+        if (seen == a->cam[at])
+            seen = made;
+        cam_free(a->cam[at]);
+        a->cam[at] = made;
+    } else {
+        memcpy(a->cam[at]->name, to->name, sizeof(a->cam[at]->name));  /* (the camera's thread does not read it) */
+    }
+    a->single = -1;
+    for (int i = 0; i < a->n; i++) {
+        a->cam[i]->asked = false;
+        if (a->cam[i] == seen)
+            a->single = i;
+    }
+    a->hover = -1;
+    if (!a->n)
+        snprintf(a->conf_note, sizeof(a->conf_note), "The list of cameras is empty.");
+    for (int i = 0; i < a->n; i++)
+        wanted |= a->want[i].notify || a->want[i].record;
+    if (wanted) {
+        const char *names[MAX_CAMS];
+        for (int i = 0; i < a->n; i++)
+            names[i] = a->cam[i]->name;
+        if (!cctv_wants_save(a->wants_path, names, a->want, a->n))
+            note(a, "The choice of alarms cannot be saved");
+    }
+    if (a->started) {
+        layout(a);
+        set_wants(a);
+    }
+    watcher_start(a);                       /* (one that runs reads the files anew by itself) */
+    a->win.redraw = true;
+    return true;
+}
+
+/* What the card asks for. */
+static void form_result(struct app *a, int r)
+{
+    if (r == CCTVFORM_CANCEL) {
+        form_close(a);
+        return;
+    }
+    if (r != CCTVFORM_SAVE && r != CCTVFORM_REMOVE_IT)
+        return;
+    int at = a->form.at;
+    struct cctv_entry to = a->form.result;
+    char err[240], word[200];
+    snprintf(word, sizeof(word), "%s %s", r == CCTVFORM_REMOVE_IT ? "Removed" : at < 0 ? "Added" : "Saved",
+             r == CCTVFORM_REMOVE_IT ? a->cam[at]->name : to.name);
+    if (change_list(a, at, r == CCTVFORM_SAVE ? &to : NULL, err, sizeof(err))) {
+        form_close(a);
+        note(a, word);
+    } else {
+        cctvform_error(&a->form, err);
+        a->win.redraw = true;
+    }
+    explicit_bzero(&to, sizeof(to));
+}
+
+/* The right-click menu of camera `i` (-1 = of the page: only a new one). */
+static void cam_menu(struct app *a, int i)
+{
+    char menu[200];
+    const char *add = a->n < MAX_CAMS ? "Add a camera..." : "~Add a camera...";
+    int n = 0;
+    move_stop(a);
+    if (i >= 0) {
+        snprintf(menu, sizeof(menu), "~%s\nEdit...\nRemove...\n%s", a->cam[i]->name, add);
+        a->menu_do[n++] = -1;
+        a->menu_do[n++] = DO_EDIT;
+        a->menu_do[n++] = DO_REMOVE;
+    } else {
+        snprintf(menu, sizeof(menu), "%s", add);
+    }
+    a->menu_do[n] = DO_ADD;
+    a->menu = wlwin_menu(&a->win, menu) ? MENU_CAM : MENU_NONE;
+    a->menu_cam = i;
 }
 
 static void press_button(struct app *a, int b)
@@ -2769,6 +2985,8 @@ static void press_button(struct app *a, int b)
         show(a, -1);
     else if (b >= B_CAM0 && b < B_CAM0 + a->n)
         show(a, b - B_CAM0);
+    else if (b == B_ADD)
+        form_open(a, -1, false);
     else if (b == B_AGAIN)
         for (int i = 0; i < a->n; i++)
             if (a->single < 0 || a->single == i)
@@ -2799,7 +3017,7 @@ static void press_side(struct app *a, int b)
 static int tile_at(const struct app *a, double x, double y)
 {
     for (int i = 0; i < a->n; i++) {
-        struct lm_rect r = a->cam[i].tile;
+        struct lm_rect r = a->cam[i]->tile;
         if (r.w > 0 && x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
             return i;
     }
@@ -2814,7 +3032,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         a->px = lm_fixed_to_double(args[k].f);
         a->py = lm_fixed_to_double(args[k + 1].f);
     } else if (op == LM_WL_POINTER_EVT_LEAVE) {
-        a->hover = a->rhover = a->shover = -1;
+        a->hover = a->rhover = a->shover = a->form.hot = -1;
         wlrail_release(&a->ran);
         wlrail_release(&a->san);
         if (!a->move_key)
@@ -2822,6 +3040,20 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         w->redraw = true;
         return;
     } else if (op != LM_WL_POINTER_EVT_BUTTON && op != LM_WL_POINTER_EVT_AXIS) {
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_BUTTON)
+        a->clip.serial = args[0].u;
+    if (a->form.mode != CCTVFORM_CLOSED) {
+        bool menu = false;
+        int r = cctvform_pointer(&a->form, w, op, args, a->px, a->py, &menu);
+        if (menu)
+            a->menu = MENU_FIELD;
+        if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u != 1) {
+            wlrail_release(&a->ran);
+            wlrail_release(&a->san);
+        }
+        form_result(a, r);
         return;
     }
     struct wlrail L, S;
@@ -2848,6 +3080,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         if (a->arch >= 0 && !a->play)
             arch_pointer(a, op, args);
         w->redraw = true;
+        return;
+    }
+    if (args[2].u == 273) {                 /* the menu of a camera: on its picture or its button */
+        int b = wlrail_at(&L, w->rpx, w->rpy);
+        if (b >= B_CAM0 && b < B_CAM0 + a->n)
+            cam_menu(a, b - B_CAM0);
+        else if (b < 0 && a->arch < 0 && wlrail_at(&S, w->rpx, w->rpy) < 0 && a->px < w->bw - WLRAIL_W && a->py < w->bh - STAT_H)
+            cam_menu(a, tile_at(a, a->px, a->py));
         return;
     }
     if (args[2].u != 272)
@@ -2907,6 +3147,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     }
     if (op != LM_WL_KEYBOARD_EVT_KEY)
         return;
+    a->clip.serial = args[0].u;
     if (args[3].u == 0) {
         if (a->move_key && args[2].u == a->move_key)
             move_stop(a);
@@ -2916,6 +3157,12 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (w->mods & LM_MOD_CTRL) {
         if (ks == 'q' || ks == 'Q' || ks == 'w' || ks == 'W')
             w->running = false;
+        if (a->form.mode == CCTVFORM_CLOSED)
+            return;                         /* (the card has Ctrl keys of its own: the clipboard) */
+    }
+    if (a->form.mode != CCTVFORM_CLOSED) {
+        if (w->running)
+            form_result(a, cctvform_key(&a->form, w, &a->clip, ks));
         return;
     }
     if (a->arch >= 0) {
@@ -2947,6 +3194,13 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             note(a, "Show one camera alone to move it");
         else
             move_start(a, ks == LM_KS_Up ? 0 : ks == LM_KS_Down ? 1 : ks == LM_KS_Left ? 2 : 3, args[2].u);
+    } else if (ks == '+' || ks == LM_KS_Insert) {
+        form_open(a, -1, false);
+    } else if (ks == 'e' || ks == 'E' || ks == LM_KS_Delete) {
+        if (a->single < 0)
+            note(a, "Show one camera alone to change it (or right-click it)");
+        else
+            form_open(a, a->single, ks == LM_KS_Delete);
     } else if (ks == 'n' || ks == 'N') {
         press_side(a, S_NIGHT);
     } else if (ks == 'p' || ks == 'P') {
@@ -2969,6 +3223,12 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         press_side(a, S_SOUND);
     else if (ks == 'o' || ks == 'O')
         press_side(a, S_FOLDER);
+}
+
+static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
+{
+    struct app *a = w->data;
+    wlclip_global(&a->clip, w, name, iface, ver);
 }
 
 /* ---- self test ------------------------------------------------------------------------------------------------------------- */
@@ -3012,13 +3272,21 @@ static int selftest(void)
         dv_demux_free(&d);
     }
     char l1[] = "Yard 10.0.0.2 admin two words \n", l2[] = "  # nothing\n", l3[] = "Door 10.0.0.3:1234 u -\n", l4[] = "Bad 10.0.0.4\n", l5[] = "X h:99999 u p\n";
-    struct cam c;
-    memset(&c, 0, sizeof(c));
-    CHECK(parse_line(l1, &c) == 1 && !strcmp(c.pass, "two words") && c.port == DV_PORT && !strcmp(c.host, "10.0.0.2"));
-    CHECK(parse_line(l2, &c) == 0);
-    CHECK(parse_line(l3, &c) == 1 && !c.pass[0] && c.port == 1234 && !strcmp(c.host, "10.0.0.3"));
-    CHECK(parse_line(l4, &c) == -1);
-    CHECK(parse_line(l5, &c) == -1);
+    struct cctv_entry c;
+    CHECK(cctvconf_parse(l1, &c) == 1 && !strcmp(c.pass, "two words") && c.port == DV_PORT && !strcmp(c.host, "10.0.0.2"));
+    CHECK(cctvconf_parse(l2, &c) == 0);
+    CHECK(cctvconf_parse(l3, &c) == 1 && !c.pass[0] && c.port == 1234 && !strcmp(c.host, "10.0.0.3"));
+    CHECK(cctvconf_parse(l4, &c) == -1);
+    CHECK(cctvconf_parse(l5, &c) == -1);
+    struct cctv_entry two[2] = { { "Yard", "10.0.0.2", "admin", "", DV_PORT }, { "Door", "10.0.0.3", "admin", "x y", 1234 } };
+    CHECK(!cctvconf_check(&two[0], two, 2, 0, false) && !cctvconf_check(&two[1], two, 2, 1, false));
+    CHECK(cctvconf_check(&two[0], two, 2, 1, false) && cctvconf_check(&two[0], two, 2, -1, false));       /* the name is taken */
+    static const struct cctv_entry wrong[] = {
+        { "", "h", "u", "", 1 }, { "a b", "h", "u", "", 1 }, { "#a", "h", "u", "", 1 }, { "a", "", "u", "", 1 }, { "a", "h h", "u", "", 1 },
+        { "a", "h:5", "u", "", 1 }, { "a", "h", "u", "", 0 }, { "a", "fe80::1", "u", "", 5 }, { "a", "h", "", "", 1 }, { "a", "h", "-", "", 1 },
+        { "a", "h", "u v", "", 1 }, { "a", "h", "u", "-", 1 }, { "a", "h", "u", " p", 1 }, { "a", "h", "u", "p ", 1 }, { "a", "h", "u", "p\nq", 1 } };
+    for (size_t i = 0; i < LM_ARRAY_LEN(wrong); i++)
+        CHECK(cctvconf_check(&wrong[i], two, 2, -1, false));
     CHECK(picture_aspect(0, 704, 576) > 1.33 && picture_aspect(0, 704, 576) < 1.34);
     CHECK(picture_aspect(16.0 / 9, 704, 576) > 1.77);
     CHECK(picture_aspect(0, 1920, 1080) > 1.77);
@@ -3087,21 +3355,14 @@ int main(int argc, char **argv)
         snprintf(a.wants_path, sizeof(a.wants_path), "%.*scctv-alarms.conf", slash ? (int)(slash - path + 1) : 0, path);
     }
     const char *names[MAX_CAMS];
-    struct cctv_target targets[MAX_CAMS];
-    for (int i = 0; i < a.n; i++) {
-        struct cam *c = &a.cam[i];
-        names[i] = c->name;
-        targets[i] = (struct cctv_target){ .name = c->name, .host = c->host, .port = c->port, .user = c->user, .password = c->pass };
-    }
+    for (int i = 0; i < a.n; i++)
+        names[i] = a.cam[i]->name;
     cctv_wants_load(a.wants_path, names, a.want, a.n);
-    if (watch) {
-        if (!a.n)
-            return 0;
-        return cctv_watch(targets, a.n, a.wants_path, a.dir, ffpipe_ffmpeg_path());
-    }
+    if (watch)
+        return a.n ? cctv_watch(path, a.wants_path, a.dir, ffpipe_ffmpeg_path()) : 0;
     if (list) {
         for (int i = 0; i < a.n; i++)
-            printf("%s\t%s:%d\t%s\t%s\n", a.cam[i].name, a.cam[i].host, a.cam[i].port, a.cam[i].user, a.cam[i].pass[0] ? "password set" : "no password");
+            printf("%s\t%s:%d\t%s\t%s\n", a.cam[i]->name, a.cam[i]->host, a.cam[i]->port, a.cam[i]->user, a.cam[i]->pass[0] ? "password set" : "no password");
         if (!a.n)
             fprintf(stderr, "mellagui-cctv: %s (%s)\n", a.conf_note, a.conf);
         return a.n ? 0 : 1;
@@ -3111,30 +3372,28 @@ int main(int argc, char **argv)
     wlrail_init(&a.ran);
     wlrail_init(&a.san);
     watcher_start(&a);
-    static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event };
     if (wlwin_connect(&a.win, "mellagui-cctv", &ops, &a) < 0)
         return 1;
     wlwin_set_inset(&a.win, WLRAIL_W);
     if (wlwin_open(&a.win, "Cameras", "mellagui.cctv", win_w, win_h, 520, 440) < 0)
         return 1;
-    for (int i = 0; i < a.n; i++) {
-        struct cam *c = &a.cam[i];
-        dv_init(&c->s);
-        pthread_mutex_init(&c->lock, NULL);
-        if (pipe2(c->wake, O_CLOEXEC | O_NONBLOCK) < 0 || pthread_create(&c->thread, NULL, cam_thread, c) != 0) {
+    wlclip_attach(&a.clip, &a.win);
+    for (int i = 0; i < a.n; i++)
+        if (!cam_run(a.cam[i])) {
             fprintf(stderr, "mellagui-cctv: cannot start a thread\n");
             return 1;
         }
-    }
     struct sigaction sa = { .sa_handler = on_end };
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
-    bool started = false;
+    bool connected = false;
+    a.started = true;
     while (a.win.running && !g_end) {
-        if (!started && a.win.configured) {         /* connect when the room for the pictures is known */
+        if (!connected && a.win.configured) {       /* connect when the room for the pictures is known */
             layout(&a);
             set_wants(&a);
-            started = true;
+            connected = true;
         }
         struct wlrail L;
         rail(&a, &L);
@@ -3142,8 +3401,12 @@ int main(int argc, char **argv)
         struct wlrail S;
         side_rail(&a, &S);
         timeout = wlrail_loop(&a.win, &a.san, &S, a.shover, timeout);
+        if (cctvform_busy(&a.form) && (timeout < 0 || timeout > 100))
+            timeout = 100;
         if (!wlwin_step(&a.win, timeout))
             break;
+        if (cctvform_tick(&a.form))
+            a.win.redraw = true;
         collect_jobs(&a);
         watch_steering(&a);
         collect_arch(&a);
@@ -3156,7 +3419,7 @@ int main(int argc, char **argv)
             a.win.redraw = true;
         }
         for (int i = 0; i < a.n + (a.play != NULL); i++) {
-            struct cam *c = i < a.n ? &a.cam[i] : &a.play->cam;
+            struct cam *c = i < a.n ? a.cam[i] : &a.play->cam;
             pthread_mutex_lock(&c->lock);
             if (c->serial != c->seen) {
                 c->seen = c->serial;
@@ -3166,30 +3429,26 @@ int main(int argc, char **argv)
         }
     }
     for (int i = 0; i < a.n; i++) {
-        struct cam *c = &a.cam[i];
+        struct cam *c = a.cam[i];
         pthread_mutex_lock(&c->lock);
         c->quit = true;
         pthread_mutex_unlock(&c->lock);
         poke(c);
     }
+    cctvform_close(&a.form);
     playback_free(a.play);
     cctv_arch_free(a.list);
     cctv_arch_free(a.fetch);
-    for (int i = 0; i < a.n; i++)           /* a camera that moves is stopped before anything else */
-        cctv_ctl_free(a.cam[i].ctl);
-    for (int i = 0; i < a.n; i++)           /* all are told first, so that they finish side by side */
-        if (a.cam[i].rec)
-            cctv_job_stop(a.cam[i].rec);
-    for (int i = 0; i < a.n; i++) {
-        cctv_job_free(a.cam[i].snap);
-        cctv_job_free(a.cam[i].rec);
-        pthread_join(a.cam[i].thread, NULL);
-        free(a.cam[i].px);
-        for (int k = 0; k < CCTV_POSITIONS; k++) {
-            free(a.cam[i].pos[k].px);
-            free(a.cam[i].pos_new[k].px);
-        }
+    for (int i = 0; i < a.n; i++) {         /* a camera that moves is stopped before anything else */
+        cctv_ctl_free(a.cam[i]->ctl);
+        a.cam[i]->ctl = NULL;
     }
+    for (int i = 0; i < a.n; i++)           /* all are told first, so that they finish side by side */
+        if (a.cam[i]->rec)
+            cctv_job_stop(a.cam[i]->rec);
+    for (int i = 0; i < a.n; i++)
+        cam_free(a.cam[i]);
+    wlclip_release(&a.clip);
     wlwin_destroy(&a.win);
     return 0;
 }

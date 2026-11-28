@@ -15,9 +15,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "cctvconf.h"
 #include "dvrip.h"
 
-#define MAX_WATCHED 8
+#define MAX_WATCHED CCTV_MAX
 
 void cctv_wants_load(const char *path, const char *const *name, struct cctv_want *want, int n)
 {
@@ -71,7 +72,8 @@ bool cctv_wants_save(const char *path, const char *const *name, const struct cct
 }
 
 struct watched {
-    struct cctv_target t;
+    struct cctv_entry e;
+    struct cctv_target t;                   /* points into e: aim() after e was written or moved */
     struct dv_session s;
     struct dv_packets packets;
     struct cctv_job *rec;
@@ -164,7 +166,59 @@ static void drop(struct watched *w, int64_t now)
     w->next_try = now + w->backoff;
 }
 
-int cctv_watch(const struct cctv_target *t, int n, const char *wants_path, const char *dir, const char *ffmpeg)
+static void aim(struct watched *w)
+{
+    w->t = (struct cctv_target){ .name = w->e.name, .host = w->e.host, .port = w->e.port, .user = w->e.user, .password = w->e.pass };
+}
+
+static void forget(struct watched *w)
+{
+    cctv_job_free(w->rec);                  /* (stops it first: the file is finished) */
+    w->rec = NULL;
+    dv_close(&w->s);
+    dv_packets_free(&w->packets);
+}
+
+/* Reads the list again when its file is another than the one read before; *n cameras of w[] are kept up to date. */
+static void follow_list(const char *path, struct stat *seen, struct watched *w, int *n)
+{
+    struct stat st;
+    if (stat(path, &st) != 0)
+        memset(&st, 0, sizeof(st));
+    if (st.st_ino == seen->st_ino && st.st_size == seen->st_size && st.st_mtim.tv_sec == seen->st_mtim.tv_sec && st.st_mtim.tv_nsec == seen->st_mtim.tv_nsec)
+        return;
+    *seen = st;
+    struct cctv_entry e[CCTV_MAX];
+    char note[200];
+    int now = cctvconf_load(path, e, note, sizeof(note));
+    static struct watched old[MAX_WATCHED];
+    int had = *n;
+    bool used[MAX_WATCHED] = { false };
+    memcpy(old, w, sizeof(old));
+    for (int i = 0; i < now; i++) {
+        int from = -1;                      /* the one with this address and login, best the one with the name too */
+        for (int k = 0; k < had; k++)
+            if (!used[k] && cctvconf_same_login(&old[k].e, &e[i]) && (from < 0 || !strcmp(old[k].e.name, e[i].name)))
+                from = k;
+        if (from >= 0) {
+            used[from] = true;
+            w[i] = old[from];
+        } else {
+            memset(&w[i], 0, sizeof(w[i]));
+            dv_init(&w[i].s);
+        }
+        w[i].e = e[i];
+        aim(&w[i]);
+    }
+    for (int k = 0; k < had; k++)
+        if (!used[k]) {
+            aim(&old[k]);
+            forget(&old[k]);
+        }
+    *n = now;
+}
+
+int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, const char *ffmpeg)
 {
     const char *run = getenv("XDG_RUNTIME_DIR"), *display = getenv("WAYLAND_DISPLAY");
     if (!run || !*run) {
@@ -182,20 +236,18 @@ int cctv_watch(const struct cctv_target *t, int n, const char *wants_path, const
     struct sigaction sa = { .sa_handler = on_quit };
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
-    if (n > MAX_WATCHED)
-        n = MAX_WATCHED;
     static struct watched w[MAX_WATCHED];
-    const char *names[MAX_WATCHED];
     struct cctv_want want[MAX_WATCHED];
-    for (int i = 0; i < n; i++) {
-        w[i].t = t[i];
-        names[i] = t[i].name;
-        dv_init(&w[i].s);
-    }
+    struct stat listed = { 0 };
+    int n = 0, idle_turns = 0;
     const char *env = getenv("MELLAGUI_CCTV_AFTER_MS");
     int after = env && atoi(env) > 0 ? atoi(env) : CCTV_AFTER_MS;
     static uint8_t buf[65536];
     while (!g_quit) {
+        follow_list(conf_path, &listed, w, &n);
+        const char *names[MAX_WATCHED];
+        for (int i = 0; i < n; i++)
+            names[i] = w[i].e.name;
         cctv_wants_load(wants_path, names, want, n);
         struct stat st;
         if (socket_path[0] && stat(socket_path, &st) != 0)
@@ -241,7 +293,9 @@ int cctv_watch(const struct cctv_target *t, int n, const char *wants_path, const
         bool recording = false;
         for (int i = 0; i < n; i++)
             recording |= w[i].rec != NULL;
-        if (!anything && !recording)
+        /* (twice in a row: while a camera is renamed the two files can disagree for a moment) */
+        idle_turns = !anything && !recording ? idle_turns + 1 : 0;
+        if (idle_turns >= 2)
             break;
         struct pollfd p[MAX_WATCHED];
         for (int i = 0; i < n; i++)
@@ -277,12 +331,8 @@ int cctv_watch(const struct cctv_target *t, int n, const char *wants_path, const
     for (int i = 0; i < n; i++)
         if (w[i].rec)
             cctv_job_stop(w[i].rec);
-    for (int i = 0; i < n; i++) {
-        cctv_job_free(w[i].rec);
-        w[i].rec = NULL;
-        dv_close(&w[i].s);
-        dv_packets_free(&w[i].packets);
-    }
+    for (int i = 0; i < n; i++)
+        forget(&w[i]);
     close(lfd);
     return 0;
 }

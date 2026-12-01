@@ -1,5 +1,5 @@
 /*
- * sysinfo.h - CPU load, memory and temperature for the system-monitor gadget. Plain file reads (/proc/stat,
+ * sysinfo.h - CPU load, memory, temperature and fan speed for the system-monitor gadget. Plain file reads (/proc/stat,
  * /proc/meminfo, /sys/class/hwmon, /sys/class/thermal): small and fast, so they are done in the event loop without child
  * processes. Env MELLAGUI_SYS_ROOT prefixes every path (a fake /proc and /sys tree for the tests).
  */
@@ -28,6 +28,14 @@ struct lm_gpu {
     long vram_used_kb, vram_total_kb;   /* 0 = unknown (an integrated chip shares the main memory) */
 };
 
+/* The cooling fans (hwmon fanN_input). With several, the one that turns fastest is shown. */
+struct lm_fan {
+    int count;                          /* fan inputs found, 0 = no sensor (the other fields mean nothing then) */
+    int spinning;                       /* ... of which turn now (a board also reports 0 for a header with nothing on it) */
+    int rpm;                            /* the fastest one; 0 = they all stand still */
+    int max_rpm;                        /* its fanN_max, 0 unknown */
+};
+
 struct lm_sysinfo_state {
     bool ready;                         /* at least one sample */
     int cpu;                            /* overall load since the previous sample, percent */
@@ -41,6 +49,7 @@ struct lm_sysinfo_state {
     int swap_pct;
     int temp_c;                         /* CPU package/core temperature in degrees C, -1 = no sensor */
     char temp_label[24];                /* which sensor ("coretemp Package id 0") */
+    struct lm_fan fan;
     struct lm_gpu gpu;
     double load1;                       /* 1-minute load average */
     /* the device (read once when the sampler starts; uptime on every sample); an empty string = unknown */
@@ -77,6 +86,10 @@ void lm_sysinfo_read_device(const char *root, struct lm_sysinfo_state *st);
 /* Finds the CPU temperature under `root` (""/"/tmp/x"): hwmon coretemp/k10temp/... (the "Package"/"Tctl"/"Tdie" input, else
  * the hottest one), else a thermal zone of a CPU type, else any thermal zone. False when there is none. */
 bool lm_sysinfo_read_temp(const char *root, int *celsius, char *label, size_t label_n);
+
+/* Reads the fans under `root`: fanN_input of every hwmon device, in its own folder or (older drivers such as applesmc) in device/.
+ * False when there is none. */
+bool lm_sysinfo_read_fan(const char *root, struct lm_fan *fan);
 
 /* pci.ids text: "Vendor Device" for the ids ("Intel 3rd Gen Core processor Graphics Controller"; the vendor is shortened, a [marketing name] in
  * brackets wins over the chip name). False when the ids are not in the text. */

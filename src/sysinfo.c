@@ -200,6 +200,51 @@ bool lm_sysinfo_read_temp(const char *root, int *celsius, char *label, size_t la
 }
 
 
+/* ---- fans ---------------------------------------------------------------------------------------------------------- */
+
+/* The fanN_input files of one folder into `fan`; returns how many it had. */
+static int read_fan_dir(const char *root, const char *dir, struct lm_fan *fan)
+{
+    char path[256], buf[64];
+    int found = 0;
+    for (int n = 1; n <= 8; n++) {
+        snprintf(path, sizeof(path), "%s/fan%d_input", dir, n);
+        if (!read_file(root, path, buf, sizeof(buf)))
+            continue;
+        int rpm = atoi(buf);
+        if (rpm < 0)
+            continue;
+        int max = 0;
+        snprintf(path, sizeof(path), "%s/fan%d_max", dir, n);
+        if (read_file(root, path, buf, sizeof(buf)))
+            max = atoi(buf);
+        if (!fan->count || rpm > fan->rpm) {
+            fan->rpm = rpm;
+            fan->max_rpm = max > 0 ? max : 0;
+        }
+        fan->count++;
+        if (rpm > 0)
+            fan->spinning++;
+        found++;
+    }
+    return found;
+}
+
+bool lm_sysinfo_read_fan(const char *root, struct lm_fan *fan)
+{
+    memset(fan, 0, sizeof(*fan));
+    for (int h = 0; h < 16; h++) {
+        char dir[80];
+        snprintf(dir, sizeof(dir), "/sys/class/hwmon/hwmon%d", h);
+        if (read_fan_dir(root, dir, fan))
+            continue;
+        snprintf(dir, sizeof(dir), "/sys/class/hwmon/hwmon%d/device", h);
+        read_fan_dir(root, dir, fan);
+    }
+    return fan->count > 0;
+}
+
+
 /* ---- the device ---------------------------------------------------------------------------------------------------- */
 
 static void collapse_blanks(char *s)
@@ -763,6 +808,7 @@ static void sample(struct lm_sysinfo *s)
     int c;
     if (lm_sysinfo_read_temp(root, &c, st->temp_label, sizeof(st->temp_label)))
         st->temp_c = c;
+    lm_sysinfo_read_fan(root, &st->fan);
     gpu_sample(s);
     if (read_file(root, "/proc/loadavg", buf, sizeof(buf)))
         st->load1 = atof(buf);

@@ -724,7 +724,7 @@ static void ctl_command(struct ctl_client *c, char *line)
             char *nl = strchr(buf, '\n');
             if (nl)
                 *nl = 0;
-            ctl_reply(c, "%s", len ? buf : "ok visible=0 ready=0 cpu=0 cores=0 mem=0 mem_total_kb=0 swap=0 temp=-1 load=0.00 hist=0");
+            ctl_reply(c, "%s", len ? buf : "ok visible=0 ready=0 cpu=0 cores=0 mem=0 mem_total_kb=0 swap=0 temp=-1 load=0.00 hist=0 fans=0 fan=-1 fan_max=0");
             ctl_reply(c, "\n");
         } else if (smart) {
             ctl_reply(c, "%s", len ? buf : "smart visible=0 ready=0 n=0 note=-\nok\n");

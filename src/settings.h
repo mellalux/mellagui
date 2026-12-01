@@ -104,6 +104,7 @@
  *                                              Both rewrite only the lines concerned, read the file again (the wm refits windows at once), need a file.
  *   lock-now        (write only)               1 = lock the screen now (refused when no secret is set)
  *   locked          0 | 1                      the screen is locked now (read only)
+ *   screen-off      0 | 1                      the monitors are in standby now (screenoff.h; read only)
  *
  * Protocol: the client sends `set(key, value)`; the compositor validates it, applies it, and answers every bound
  * client with one `value` event per key (the effective values, so a rejected change shows up as the old value)

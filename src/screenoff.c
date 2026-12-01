@@ -9,6 +9,7 @@
 #include "saver.h"
 #include "screenoff.h"
 #include "server.h"
+#include "settings.h"
 
 #define FADE_OUT_MS 2000
 #define STEP_MS 33
@@ -74,6 +75,7 @@ static void timer_cb(void *data)
             s->phase = OFF;
             lm_timer_arm_ms(s->timer, 0, 0);
             lm_info("screen: monitors in standby");
+            lm_settings_changed(s->srv->settings);               /* `screen-off`: the gadgets stop asking for news */
         } else {
             if (first_power_attempt)
                 lm_warn("screen: standby failed; retrying every second");
@@ -125,6 +127,7 @@ bool lm_screenoff_wake(struct lm_screenoff *s)
     if (!s || s->phase == IDLE)
         return false;
     bool was_fading_in = s->phase == FADING_IN;
+    bool was_off = s->phase == OFF;
     if (s->phase == OFF || s->phase == FADING_OUT || s->phase == POWERING_OFF) {
         /* A failed standby request may already have switched off some outputs. */
         if ((s->phase == OFF || s->phase == POWERING_OFF) && s->srv->backend)
@@ -134,6 +137,8 @@ bool lm_screenoff_wake(struct lm_screenoff *s)
         s->t0 = lm_now_ms();
         lm_timer_arm_ms(s->timer, STEP_MS, STEP_MS);
         lm_info("screen: monitors on");
+        if (was_off)
+            lm_settings_changed(s->srv->settings);
     }
     return !was_fading_in;
 }

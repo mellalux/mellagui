@@ -36,6 +36,7 @@
 #include "sha256.h"
 #include "saver.h"
 #include "seat.h"
+#include "screenoff.h"
 #include "server.h"
 #include "settings.h"
 #include "wm.h"
@@ -61,7 +62,7 @@ enum key_id {
     K_METRICS, K_METRICS_SET, K_METRICS_RESET,
     K_DOCK_0, K_DOCK_LAST = K_DOCK_0 + LM_DOCK_MAX - 1, K_DOCK_PUT, K_DOCK_DEL, K_DOCK_MOVE, K_DOCK_RESET, K_DOCK_OPTS, K_DOCK_SET,
     K_CLIP_0, K_CLIP_LAST = K_CLIP_0 + 4, K_CLIP_COUNT, K_CLIP_USE, K_CLIP_DEL, K_CLIP_CLEAR, K_FOCUS_BACK, K_GADGET_RESET,
-    K_NOTES_0, K_NOTES_LAST = K_NOTES_0 + 4, K_NOTES_COUNT, K_NOTES_UNREAD, K_NOTES_DEL, K_NOTES_CLEAR, K_NOTES_READ, K_POINTER_OUTPUT, K_CLIP_PNG, K_STARTUP_SOUND_PLAY, K_LAUNCHER_DEFAULTS, K_GADGET_ZOOM, K_COUNT
+    K_NOTES_0, K_NOTES_LAST = K_NOTES_0 + 4, K_NOTES_COUNT, K_NOTES_UNREAD, K_NOTES_DEL, K_NOTES_CLEAR, K_NOTES_READ, K_POINTER_OUTPUT, K_CLIP_PNG, K_STARTUP_SOUND_PLAY, K_LAUNCHER_DEFAULTS, K_GADGET_ZOOM, K_SCREEN_OFF, K_COUNT
 };
 #define VALUE_MAX 3300          /* longest value text (the lists); the wire carries it as one string */
 
@@ -98,7 +99,7 @@ static const char *const key_names[K_COUNT] = {
     [K_CLIP_COUNT] = "clip-count", [K_CLIP_USE] = "clip-use", [K_CLIP_DEL] = "clip-del", [K_CLIP_CLEAR] = "clip-clear", [K_FOCUS_BACK] = "focus-back", [K_GADGET_RESET] = "gadget-reset",
     [K_NOTES_0] = "notes-0", [K_NOTES_0 + 1] = "notes-1", [K_NOTES_0 + 2] = "notes-2", [K_NOTES_0 + 3] = "notes-3", [K_NOTES_0 + 4] = "notes-4",
     [K_NOTES_COUNT] = "notes-count", [K_NOTES_UNREAD] = "notes-unread", [K_NOTES_DEL] = "notes-del", [K_NOTES_CLEAR] = "notes-clear",
-    [K_NOTES_READ] = "notes-read", [K_POINTER_OUTPUT] = "pointer-output", [K_CLIP_PNG] = "clip-png", [K_STARTUP_SOUND_PLAY] = "startup-sound-play", [K_LAUNCHER_DEFAULTS] = "launcher-defaults", [K_GADGET_ZOOM] = "gadget-zoom",
+    [K_NOTES_READ] = "notes-read", [K_POINTER_OUTPUT] = "pointer-output", [K_CLIP_PNG] = "clip-png", [K_STARTUP_SOUND_PLAY] = "startup-sound-play", [K_LAUNCHER_DEFAULTS] = "launcher-defaults", [K_GADGET_ZOOM] = "gadget-zoom", [K_SCREEN_OFF] = "screen-off",
 };
 _Static_assert(LM_NOTELOG_MAX == 5 * LM_NOTELOG_CHUNK, "notes-0 .. notes-4 hold the whole history");
 _Static_assert(KEYS_PAGE_ROWS == 10, "key_names lists keys-row-0 .. keys-row-9");
@@ -747,6 +748,7 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
     case K_LOCK_STATUS: snprintf(out, n, "%s", lm_lock_status(srv->lock)); break;
     case K_LOCK_SET: case K_LOCK_NOW: case K_NOTIFY: break;            /* write only: the secrets never come back */
     case K_LOCKED: snprintf(out, n, "%d", lm_lock_active(srv->lock) ? 1 : 0); break;
+    case K_SCREEN_OFF: snprintf(out, n, "%d", lm_screenoff_off(srv->screenoff) ? 1 : 0); break;
     case K_CONFIG_FILE: snprintf(out, n, "%s", c->conf_path && strcmp(c->conf_path, "none") ? c->conf_path : ""); break;
     case K_CONFIG_STATUS:
         if (!c->conf_path || !strcmp(c->conf_path, "none"))

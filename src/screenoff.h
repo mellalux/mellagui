@@ -9,6 +9,8 @@
  * input is swallowed by the seat, like the one that wakes a locked screen.
  * Once the fade reaches black, the screensaver is stopped before requesting standby. A failed power request is retried once per
  * second; it is not reported as OFF. Input cancels those retries and wakes all outputs, including a partially blanked set.
+ * Reaching standby and leaving it is announced to the programs that follow the settings (`screen-off`, settings.h): the desktop
+ * gadgets stop their periodic work for that time.
  *
  * Tests: MELLAGUI_BLANK_FADE_MS replaces the 2 s (and the 0.3 s fade in is a tenth of it, at least 30 ms).
  */

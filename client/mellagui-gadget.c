@@ -3,7 +3,7 @@
  *
  *   mellagui-gadget clipboard   the clipboard history (newest first; click = use, x = forget, arrows page, trash = forget all)
  *   mellagui-gadget mixer       the volume mixer (master, output, one slider per playing application)
- *   mellagui-gadget system      CPU, memory, temperature and the device
+ *   mellagui-gadget system      CPU, memory, temperature, fan speed and the device
  *   mellagui-gadget smart       the devices pinned in mellagui-smart (a switch, or open / stop / close for a blind)
  *
  * The window is a frameless card (app id mellagui.gadget.NAME, premultiplied ARGB so that the corners are round): the compositor puts it at the
@@ -15,6 +15,9 @@
  * cursor, Enter uses the entry, Delete forgets it, Shift+Delete forgets all, Esc gives the keyboard back (focus-back). The mixer, the system
  * monitor and the smart home card use the same modules the compositor had before (mixer.c, sysinfo.c, smarthome.c: child processes and /proc reads
  * from this program's loop).
+ *
+ * While the monitors are in standby (the setting `screen-off`) nobody sees a card: the mixer, the system monitor, the smart home card and a
+ * text card stop their periodic work and look again at once when the picture is back (screen_apply).
  */
 #include <errno.h>
 #include <signal.h>
@@ -63,6 +66,7 @@ struct app {
     char zname[40];                     /* gadget-NAME: the file that keeps the zoom */
     int want_reset;                     /* a double click on the title: `gadget-reset` goes out a few turns after the new (smaller) minimum size was committed */
     uint32_t settings;
+    bool screen_off;                    /* the monitors are in standby (the setting `screen-off`) */
     double px, py;
     bool in;                            /* the pointer is on the card */
     uint32_t title_ms;                  /* time of the last press on the title bar (a double click puts the card back) */
@@ -96,6 +100,7 @@ struct app {
     char **cmd;                         /* argv of the program */
     uint32_t every_ms;
     struct lm_timer *tick;
+    bool ticking;                       /* `tick` is armed */
     struct lm_proc *job;
     char out[16384];
     bool got;                           /* the program has answered at least once */
@@ -140,8 +145,9 @@ static void dump_state(struct app *a)
                 ms->ready ? 1 : 0, ms->volume, ms->mute ? 1 : 0, ms->nstreams, ms->output[0] ? ms->output : "-", a->zoom);
     } else if (a->kind == G_SYS) {
         const struct lm_sysinfo_state *ss = lm_sysinfo_state(a->sys);
-        fprintf(f, "ok visible=1 ready=%d cpu=%d cores=%d mem=%d mem_total_kb=%ld swap=%d temp=%d load=%.2f hist=%d\n", ss->ready ? 1 : 0, ss->cpu,
-                ss->ncores, ss->mem_pct, ss->mem_total_kb, ss->swap_pct, ss->temp_c, ss->load1, ss->nhist);
+        fprintf(f, "ok visible=1 ready=%d cpu=%d cores=%d mem=%d mem_total_kb=%ld swap=%d temp=%d load=%.2f hist=%d fans=%d fan=%d fan_max=%d\n", ss->ready ? 1 : 0, ss->cpu,
+                ss->ncores, ss->mem_pct, ss->mem_total_kb, ss->swap_pct, ss->temp_c, ss->load1, ss->nhist, ss->fan.count,
+                ss->fan.count ? ss->fan.rpm : -1, ss->fan.max_rpm);
         fprintf(f, "gpu present=%d name=%s|driver=%s|busy=%d|est=%d|freq=%d|max=%d|temp=%d|vram=%ld|vram_total=%ld\n", ss->gpu.present ? 1 : 0, ss->gpu.name, ss->gpu.driver,
                 ss->gpu.busy, ss->gpu.busy_estimated ? 1 : 0, ss->gpu.freq_mhz, ss->gpu.freq_max_mhz, ss->gpu.temp_c, ss->gpu.vram_used_kb, ss->gpu.vram_total_kb);
         fprintf(f, "ok maker=%s|model=%s|cpu=%s|os=%s|kernel=%s|host=%s|uptime=%ld\n", ss->maker, ss->model, ss->cpu_model, ss->os_name, ss->kernel,
@@ -783,7 +789,7 @@ static void paint_system(struct app *a)
     }
     int x = 12, width = w->bw - 24, y = TITLE_H + 6, bottom = w->bh - 8;
     /* What fits, in order of importance: CPU, memory, temperature are always drawn (the minimum card height holds them), then the CPU graph,
-     * the per-core bars and swap as room allows. */
+     * the per-core bars, the fan and swap as room allows. */
     int room = bottom - y - (28 + 30 + 30);
     bool graph = room >= 32, cores, swap;
     if (graph)
@@ -791,6 +797,9 @@ static void paint_system(struct app *a)
     cores = room >= 22 && st->ncores > 1;
     if (cores)
         room -= 22;
+    bool fan = st->fan.count > 0 && room >= 30;                     /* (no row at all without a sensor: many machines have none) */
+    if (fan)
+        room -= 30;
     swap = room >= 30 && st->swap_total_kb > 0;
     if (swap)
         room -= 30;
@@ -846,6 +855,16 @@ static void paint_system(struct app *a)
         meter(w, x, y, width, "Temperature", "no sensor", 0, lm_theme.accent);
     }
     y += 30;
+    if (fan) {
+        const struct lm_fan *f = &st->fan;
+        int pct = f->max_rpm > 0 ? LM_CLAMP(f->rpm * 100 / f->max_rpm, 0, 100) : 0;      /* no known top speed: the number only */
+        if (f->max_rpm > 0)
+            snprintf(val, sizeof(val), "%d / %d RPM", f->rpm, f->max_rpm);
+        else
+            snprintf(val, sizeof(val), "%d RPM", f->rpm);
+        meter(w, x, y, width, f->spinning > 1 ? "Fans, fastest" : "Fan", val, pct, level_color(pct, 70, 90));
+        y += 30;
+    }
     if (gpu) {
         const struct lm_gpu *g = &st->gpu;
         /* An estimated busy value (an Intel chip: the clock's place between its ends, or the RC6 sleep) says little - the driver raises the clock at the
@@ -1092,6 +1111,20 @@ static void text_tick(void *data)
         a->job = lm_proc_run(a->loop, a->cmd, 30000, text_done, a);
 }
 
+/* Nobody looks at a card while the monitors sleep: no polling then. Switching a module on again makes it look at once. Called for every burst
+ * of settings and after the modules are made, so it only acts on a change. */
+static void screen_apply(struct app *a)
+{
+    bool on = !a->screen_off;
+    lm_mixer_set_active(a->mixer, on);                              /* (all three accept NULL) */
+    lm_sysinfo_set_active(a->sys, on);
+    lm_smart_set_active(a->smart, on);
+    if (a->tick && a->ticking != on) {
+        a->ticking = on;
+        lm_timer_arm_ms(a->tick, on ? 1 : 0, on ? a->every_ms : 0);
+    }
+}
+
 static void paint_zoom_ui(struct app *a);
 
 static void paint(struct wlwin *w)
@@ -1160,12 +1193,17 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
     if (op == LM_MELLAGUI_SETTINGS_V1_EVT_DONE) {
         zoom_order_check(a);
         clip_parse(a);
+        screen_apply(a);
         a->win.redraw = true;
         return;
     }
     if (op != LM_MELLAGUI_SETTINGS_V1_EVT_VALUE)
         return;
     const char *k = args[0].s;
+    if (!strcmp(k, "screen-off")) {
+        a->screen_off = !strcmp(args[1].s, "1");
+        return;
+    }
     if (!strcmp(k, "gadget-zoom")) {                                /* "SEQ:name=pct,name=pct": a card of the stack we are glued to was zoomed */
         snprintf(a->zoom_text, sizeof(a->zoom_text), "%s", args[1].s);
         return;
@@ -1559,17 +1597,14 @@ int main(int argc, char **argv)
     if (kind == G_MIXER) {
         a->mixer = lm_mixer_create(a->loop, changed, a);
         lm_mixer_on_applied(a->mixer, mixer_applied, a);
-        lm_mixer_set_active(a->mixer, true);
     } else if (kind == G_SYS) {
         a->sys = lm_sysinfo_create(a->loop, changed, a);
-        lm_sysinfo_set_active(a->sys, true);
     } else if (kind == G_SMART) {
         a->smart = lm_smart_create(a->loop, changed, a);
-        lm_smart_set_active(a->smart, true);
     } else if (kind == G_TEXT) {
         a->tick = lm_loop_add_timer(a->loop, text_tick, a);
-        lm_timer_arm_ms(a->tick, 1, a->every_ms);
     }
+    screen_apply(a);
     if (kind == G_CLIP && wlc_roundtrip(a->win.c) < 0) {            /* the value burst */
         wlwin_destroy(&a->win);
         return 1;
@@ -1591,7 +1626,7 @@ int main(int argc, char **argv)
         return 1;
     zoom_limits(a);                                                     /* the compositor holds the card to these */
     signal(SIGUSR1, on_usr1);
-    while (wlwin_step(&a->win, 50)) {
+    while (wlwin_step(&a->win, a->screen_off ? 1000 : 50)) {            /* asleep: settings still wake it at once */
         lm_loop_dispatch(a->loop, 0);
         if (a->want_reset && !a->win.redraw && ++a->want_reset > 3) {
             a->want_reset = 0;

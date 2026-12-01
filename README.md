@@ -253,9 +253,9 @@ slow one never stalls the compositor, and slider drags are coalesced (one comman
 
 System monitor gadget: a third card (Super+S, `--sysinfo`, or *Desktop* → *System monitor gadget*; hidden by default) with the CPU load (a
 bar, a one-minute graph and one small bar per logical CPU), memory and swap use, and the CPU temperature (the package sensor of
-`coretemp`/`k10temp`, else a CPU thermal zone; bar green / amber from 70 / red from 85 degrees) - plain reads of `/proc/stat`,
-`/proc/meminfo`, `/sys/class/hwmon` and `/sys/class/thermal` once a second while it is visible. Rows that do not fit the card's height
-are left out (CPU, memory and temperature always stay). The three cards dock under each other at the top right, in a column to the left
+`coretemp`/`k10temp`, else a CPU thermal zone; bar green / amber from 70 / red from 85 degrees) and the fan speed in RPM (when the
+machine has a fan sensor; the fastest one) - plain reads of `/proc/stat`, `/proc/meminfo`, `/sys/class/hwmon` and `/sys/class/thermal`
+once a second while it is visible and the monitor is awake. Rows that do not fit the card's height are left out (CPU, memory and temperature always stay). The three cards dock under each other at the top right, in a column to the left
 when the screen is too low, and cascade when even that does not fit.
 
 Mouse: drag the title bar to move, drag the border/corners to resize, double-click the title bar to maximize,

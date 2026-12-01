@@ -10084,6 +10084,27 @@ class TestSysinfo(Base):
         i = self.info(c)
         self.assertEqual((i['mem'], i['swap'], i['temp']), ('50', '0', '88'))
 
+    def test_the_fan_speed_comes_from_hwmon_also_from_the_old_device_folder(self):
+        root = self.tree('fan')
+        dev = 'sys/class/hwmon/hwmon2/device/'                                   # applesmc keeps its files here
+        self.write(root, dev + 'fan1_input', '3027\n')
+        self.write(root, dev + 'fan1_max', '5500\n')
+        c = self.start('mellagui-sys9', root)
+        i = self.info(c)
+        self.assertEqual((i['fans'], i['fan'], i['fan_max']), ('1', '3027', '5500'))
+        self.write(root, 'sys/class/hwmon/hwmon3/fan1_input', '0\n')             # a header with nothing on it ...
+        self.write(root, 'sys/class/hwmon/hwmon3/fan2_input', '4100\n')          # ... and a faster fan, its top speed unknown
+        end = time.time() + 3.5
+        while time.time() < end and self.info(c)['fan'] != '4100':
+            time.sleep(0.05)
+        i = self.info(c)
+        self.assertEqual((i['fans'], i['fan'], i['fan_max']), ('3', '4100', '0'))
+
+    def test_without_a_fan_sensor_there_is_no_fan(self):
+        c = self.start('mellagui-sys10', self.tree('nofan'))
+        i = self.info(c)
+        self.assertEqual((i['fans'], i['fan']), ('0', '-1'))
+
     def test_device_info_comes_from_dmi_cpuinfo_and_os_release(self):
         root = self.tree('device')
         c = self.start('mellagui-sys7', root)
@@ -32096,7 +32117,7 @@ class TestScale(Base):
 class TestExtraGadgets(Base):
     """Gadgets of other programs: a file NAME.conf in the gadgets folder, the program's window has the app id mellagui.gadget.NAME (docs/GADGETS.md)."""
 
-    def start(self, name, files, conf=None):
+    def start(self, name, files, conf=None, env=None):
         d = os.path.join(tmp, name + '-gadgets')
         os.makedirs(d, exist_ok=True)
         for fn, text in files.items():
@@ -32108,7 +32129,7 @@ class TestExtraGadgets(Base):
             with open(cp, 'w') as f:
                 f.write(conf)
             args = ['--config', cp]
-        p, c, stop = self.private_compositor(name, *args, env={'MELLAGUI_GADGET_DIR': d})
+        p, c, stop = self.private_compositor(name, *args, env=dict(env or {}, MELLAGUI_GADGET_DIR=d))
         return c
 
     def rect(self, c, gname, wait=3.0):
@@ -32174,6 +32195,40 @@ class TestExtraGadgets(Base):
         r = self.rect(c, 'clipboard')
         self.assertEqual(r[2:], (220, 110))
         self.assertIn('mine', self.text_of(c, 'clipboard', 'mine'))        # (the dump of the text card, not the clipboard's)
+
+    def test_a_card_rests_while_the_monitor_sleeps(self):
+        count = os.path.join(tmp, 'xg7-count')
+        if os.path.exists(count):
+            os.unlink(count)
+        c = self.start('xg7', {'beat.conf': 'command = mellagui-gadget text beat --every 1 -- sh -c "echo x >> %s; echo x"\n' % count},
+                       env=dict(TestLock.ENV))
+        runs = lambda: os.path.getsize(count) // 2 if os.path.exists(count) else 0
+
+        def wait(pred, what, timeout=8.0):
+            end = time.time() + timeout
+            while time.time() < end:
+                if pred():
+                    return
+                time.sleep(0.05)
+            self.fail('timeout: ' + what)
+
+        def power():
+            c.cmd('power')
+            return c.last
+
+        wait(lambda: runs() >= 2, 'the card runs its program again and again')
+        c.cmd('settings saver 0')                               # the locked screen's own standby time applies
+        c.cmd('lock set - pin 1357 0 0 1')
+        c.cmd('lock now')
+        wait(lambda: power() == 'ok standby', 'the monitor sleeps')
+        time.sleep(0.5)                                         # (a run that had just begun)
+        before = runs()
+        time.sleep(2.5)
+        self.assertEqual(runs(), before, 'the program ran although nobody can see the card')
+        c.tap(KEY_A)                                            # wakes the monitor
+        wait(lambda: runs() > before, 'the card looks again at once', 1.0)
+        self.assertEqual(power(), 'ok on')
+        wait(lambda: runs() >= before + 2, 'and goes on as before', 4.0)
 
     def test_a_key_binding_switches_a_gadget(self):
         c = self.start('xg4', {'toggle.conf': 'autostart = no\ncommand = mellagui-gadget text toggle -- echo x\n'},

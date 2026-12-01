@@ -15942,6 +15942,7 @@ class TestPaint(Base):
         self.chord(self.KEY_Z, KEY_LEFTCTRL)
         self.click_box(self.row('btoggle', 'Pixel'))
         self.wait(lambda s: self.row('btoggle', 'Pixel')['on'] == '1')
+        self.assertEqual([r['id'] for r in self.rows('slider')], ['Size', 'Opacity'])         # no soft edge, so no Hardness
         self.drag(self.state(), (5, 5), (50, 25), steps=8)
         self.chord(self.KEY_S, KEY_LEFTCTRL)
         self.wait(lambda s: s['image']['modified'] == '0')

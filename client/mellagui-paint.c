@@ -6446,7 +6446,7 @@ static const char *const HP_DRAWING[] = {
     "Pen, Airbrush, Eraser and Line have a bar above the strip:",
     "- Smooth steadies the hand: the line follows the pointer on a rubber band.",
     "- Symmetry (1 to 16) draws turned copies of every stroke round the middle of the picture; Mirror adds a mirror image. The lines the copies come from are shown on the picture.",
-    "- Pixel draws hard squares with no soft edge, for pixel art.",
+    "- Pixel draws hard squares with no soft edge, for pixel art. Hardness is not in the strip while it is on.",
     "# Colours",
     "- The two squares at the left of the strip are the pen colour and the second colour. A click opens the colour card: a square for saturation and brightness, a bar for the hue, a bar for how see-through it is, a field for a code like #ff8800 or #ff880080, and quick colours. Esc puts the old colour back.",
     "- The small swap button beside them (or the X key) swaps the two colours.",
@@ -8696,6 +8696,9 @@ static const char *tg_label(const struct app *a, int id)
     return TG_NAMES[id];
 }
 
+/* The Pixel switch makes the Pen's, Eraser's and Line's edge all or nothing. */
+static bool pixel_tool(const struct app *a) { return a->tg[TG_PIXEL] && (a->tool == T_PEN || a->tool == T_ERASER || a->tool == T_LINE); }
+
 static void strip_layout(const struct app *a, struct strip_g *s)
 {
     memset(s, 0, sizeof(*s));
@@ -8730,7 +8733,7 @@ static void strip_layout(const struct app *a, struct strip_g *s)
         }
     }
     for (int i = 0; i < 3; i++)
-        if (TOPT[a->tool].sl[i] >= 0)
+        if (TOPT[a->tool].sl[i] >= 0 && !(TOPT[a->tool].sl[i] == S_HARD && pixel_tool(a)))      /* no soft edge: Hardness would do nothing */
             s->sl[nsl++].id = TOPT[a->tool].sl[i];
     s->nsl = nsl;
     s->ntg = ntg;
@@ -10923,8 +10926,6 @@ static void stroke_end(struct app *a)
 
 /* Lays what `a->cov` covers inside `d` on the layer. */
 static void clone_commit(struct app *a, struct irect d);
-
-static bool pixel_tool(const struct app *a) { return a->tg[TG_PIXEL] && (a->tool == T_PEN || a->tool == T_ERASER || a->tool == T_LINE); }
 
 /* How many copies of a stroke the symmetry makes, and where copy i of a point lies: turned about the middle of the picture by a share of a full turn,
  * the mirrored ones first reflected left to right. */

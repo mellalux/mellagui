@@ -127,6 +127,10 @@ int wlwin_open(struct wlwin *w, const char *title, const char *app_id, int def_w
  * Returns false once the window should end (closed, or the connection died). */
 bool wlwin_step(struct wlwin *w, int timeout_ms);
 
+/* The same, waking also when `fd` has something to read (or has hung up): a program with a pty or a pipe besides its window. The caller reads it
+ * (non-blocking). */
+bool wlwin_step_fd(struct wlwin *w, int timeout_ms, int fd);
+
 void wlwin_destroy(struct wlwin *w);
 
 /*

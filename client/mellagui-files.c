@@ -16,6 +16,9 @@
  * Each pane has tabs: Ctrl+Shift+T (the same folder), a middle click or "Open in new tab" on a folder or a place, Ctrl+W or a tab's x closes,
  * Ctrl+Tab / Ctrl+PageUp / Down / Alt+1..9 switch; a tab can be dragged along its bar, to the other pane, or out of the window (a window of its own).
  * With the navigation bar the function key buttons are right under the two panes and show only while Split is on (the keys work always).
+ * F12 or the bar's Terminal button: a terminal under the panes (termpanel.h) that follows the active pane's folder; while it has the keyboard
+ * every key but F12 / Shift+F12 is the shell's (Ctrl+Shift+C / V copy and paste, Ctrl+plus / minus / 0 the text's size). A press elsewhere gives
+ * the keyboard back; its title is dragged to make it taller; `exit` closes it.
  *
  * Keys: Tab switches the active pane; Up / Down / PageUp / PageDown / Home / End move; Enter or Right opens (a folder: goes in; png / jpg /
  * ppm and mp4 videos: mellagui-view; text: mellagui-edit; a program (an ELF file you may execute): it is started in this folder; other binary files are not opened); Backspace / Left / Alt+Up goes to the parent folder;
@@ -49,6 +52,7 @@
 #include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <linux/input-event-codes.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -94,6 +98,7 @@
 #include "fplaces.h"
 #include "ficons.h"
 #include "fthumbs.h"
+#include "termpanel.h"
 #include "wlcard.h"
 #include "wlrail.h"
 #include "wlclip.h"
@@ -114,6 +119,8 @@
 #define ISIZE_DEF 64
 #define ZOOM_W 96                          /* the size slider at the right end of the status line */
 #define TAB_MAX 10                         /* the tabs of one pane */
+#define TERM_MIN_H 90                      /* the terminal panel under the panes: its least height, the height it starts with */
+#define TERM_DEF_H 190
 #define HEAD_H 22
 #define NET_PREFIX "smb://"                /* the list of servers; a Windows share is smb://SERVER/SHARE/..., an SSH server sftp://SERVER/abs/path */
 #define SFTP_PREFIX "sftp://"
@@ -329,6 +336,12 @@ struct app {
     bool zoom_drag;                     /* the size slider is held */
     struct history hist[2];
     struct tabset tabs[2];
+    struct termpanel *tp;               /* the terminal under the panes (NULL until it is first opened) */
+    bool term_on, term_focus;           /* the panel shows; it has the keyboard */
+    int term_want_h, term_zoom;         /* the height asked for; the size of its text */
+    bool term_resize, term_wait;        /* its title is dragged; a cd is waiting for its moment */
+    int term_grab;
+    bool kbd_out;                       /* the window does not have the keyboard */
     struct wltabs_drag tdrag;           /* a tab is being dragged ... */
     int tdrag_pane;                     /* ... of this pane */
     bool hist_moving;                   /* go_to is Back / Forward: nothing is added to the history */
@@ -437,7 +450,8 @@ static void entries_sort(struct entry *e, int n, int key, bool desc)
 {
     g_sort_key = key;
     g_sort_desc = desc;
-    qsort(e, (size_t)n, sizeof(e[0]), entry_cmp);
+    if (n)                                                              /* (an empty folder has no array at all) */
+        qsort(e, (size_t)n, sizeof(e[0]), entry_cmp);
     g_sort_key = SORT_NAME;
     g_sort_desc = false;
 }
@@ -1711,7 +1725,8 @@ static int net_list(struct pane *p, const char *dir, bool hidden, char *err, siz
         }
         if (g_net_gateway[0] && !net_find(g_net_gateway))
             net_add(g_net_gateway, "", false), add_entry(&tmp, g_net_gateway, true, false, false, 0, 0);
-        qsort(tmp.e, (size_t)tmp.n, sizeof(tmp.e[0]), entry_cmp);
+        if (tmp.n)
+            qsort(tmp.e, (size_t)tmp.n, sizeof(tmp.e[0]), entry_cmp);
         add_entry(&tmp, NET_ASK, false, false, false, 0, 0);
         if (tmp.n > 1) {                                                /* the question goes first */
             struct entry q = tmp.e[tmp.n - 1];
@@ -5262,6 +5277,7 @@ static const char *prompt_label(enum prompt k)
 static int list_top(void);
 static int head_top(void);
 static int fkeys_h(const struct app *a);
+static int term_h(const struct app *a);
 static int fkeys_below(const struct app *a);
 static int fkeys_y(const struct app *a);
 static int side_bottom(const struct app *a);
@@ -5270,6 +5286,8 @@ static int bottom_h(const struct app *a);
 static bool md_copy_selection(struct app *a);
 enum place_change { PC_ADD, PC_REMOVE, PC_RESTORE };
 static void places_change(struct app *a, enum place_change what, const char *path);
+static void term_toggle(struct app *a);
+static bool card_on(const struct app *a);
 static void files_rail(const struct app *a, struct wlrail *L);
 static void snd_toggle(struct app *a);
 static void snd_stop(struct app *a);
@@ -5585,7 +5603,7 @@ static void handle_key(struct app *a, uint32_t ks)
 
 static int bottom_h(const struct app *a)
 {
-    return STATUS_H + fkeys_h(a) + (a->prompt != P_NONE && !g_card ? STATUS_H : 0);
+    return STATUS_H + fkeys_h(a) + term_h(a) + (a->prompt != P_NONE && !g_card ? STATUS_H : 0);
 }
 
 static int head_top(void)
@@ -5617,7 +5635,21 @@ static int fkeys_y(const struct app *a)
 /* Where the sidebar and the rail end. */
 static int side_bottom(const struct app *a)
 {
-    return a->win.bh - bottom_h(a) + (g_nav ? fkeys_h(a) : 0);
+    return a->win.bh - bottom_h(a) + (g_nav ? fkeys_h(a) + term_h(a) : 0);
+}
+
+/* The terminal panel: under the panes (and their function keys), as wide as they are, with the navigation bar only. 0 while it is not shown. */
+static int term_h(const struct app *a)
+{
+    if (!g_nav || !a->dual || !a->term_on)
+        return 0;
+    int most = a->win.bh - TOOL_H - g_tabs_h - HEAD_H - fkeys_h(a) - STATUS_H - 3 * ROW_H;        /* (the panes keep a few rows) */
+    return LM_CLAMP(a->term_want_h, TERM_MIN_H, LM_MAX(most, TERM_MIN_H));
+}
+
+static int term_y(const struct app *a)
+{
+    return a->win.bh - bottom_h(a) + fkeys_h(a);
 }
 
 static int list_top(void)
@@ -5663,6 +5695,7 @@ static int split_x(const struct app *a)
 struct fstate {
     int split, act, preview, hidden, one, no_places, isize, view[2];
     int ntab[2], tabat[2], tabview[2][TAB_MAX];          /* the tabs of a pane, when it had more than one */
+    int term, termh, termzoom;                           /* the terminal panel */
     char tabdir[2][TAB_MAX][PATH_MAX];
     char dir[2][PATH_MAX];
     int sort[2], desc[2];
@@ -5703,6 +5736,12 @@ static void state_load(struct fstate *st)
             st->view[0] = n == 1;
         else if (sscanf(line, "view1=%d", &n) == 1)
             st->view[1] = n == 1;
+        else if (sscanf(line, "terminal=%d", &n) == 1)
+            st->term = n == 1;
+        else if (sscanf(line, "terminal-height=%d", &n) == 1)
+            st->termh = LM_CLAMP(n, TERM_MIN_H, 2000);
+        else if (sscanf(line, "terminal-zoom=%d", &n) == 1)
+            st->termzoom = LM_CLAMP(n, 60, 300);
         else if (sscanf(line, "tab%d=%d %n", &pane, &view, &n) == 2 && pane >= 0 && pane < 2 && line[n] == '/' && st->ntab[pane] < TAB_MAX) {
             st->tabview[pane][st->ntab[pane]] = view == 1;
             snprintf(st->tabdir[pane][st->ntab[pane]++], PATH_MAX, "%.*s", PATH_MAX - 1, line + n);
@@ -5740,6 +5779,12 @@ static void state_text(const struct app *a, char *out, size_t n)
             k += snprintf(out + k, n - (size_t)k, "view%d=1\n", i);
     if (!a->dual)
         return;
+    if (a->term_on && (size_t)k < n)
+        k += snprintf(out + k, n - (size_t)k, "terminal=1\n");
+    if (a->term_want_h && a->term_want_h != TERM_DEF_H && (size_t)k < n)
+        k += snprintf(out + k, n - (size_t)k, "terminal-height=%d\n", a->term_want_h);
+    if (a->term_zoom && (size_t)k < n)
+        k += snprintf(out + k, n - (size_t)k, "terminal-zoom=%d\n", a->term_zoom);
     for (int i = 0; i < 2; i++) {                                       /* (network tabs are left out, like a network pane) */
         if (tab_count(a, i) < 2)
             continue;
@@ -7534,7 +7579,173 @@ static void paint_places(struct wlwin *w, struct app *a)
 /* ---- the navigation bar -------------------------------------------------------------------------------------------------- */
 
 #define CRUMB_MAX 24
-enum { H_BACK = 200, H_FWD, H_PLACES, H_SPLIT, H_FIELD, H_VIEW, H_CRUMB = 210 };
+/* ---- the terminal under the panes ------------------------------------------------------------------------------------------ */
+
+/* Do the keys go to the shell now? (A question, a name being typed or the help take them back.) */
+static bool term_keys(const struct app *a)
+{
+    return term_h(a) && a->term_focus && a->prompt == P_NONE && !a->help && !card_on(a) && tp_running(a->tp);
+}
+
+/* The folder the terminal goes to: the active pane's, when it is on this computer. */
+static const char *term_dir(const struct app *a)
+{
+    const char *d = a->pane[a->act].cwd;
+    return a->dual && !is_net(d) ? d : NULL;
+}
+
+static void term_hide(struct app *a)
+{
+    a->term_on = a->term_focus = a->term_resize = false;
+    a->win.redraw = true;
+}
+
+static void term_show(struct app *a, bool focus)
+{
+    if (!g_nav || !a->dual) {
+        msg(a, "The terminal panel comes with the rail layout");
+        return;
+    }
+    if (!a->tp && !(a->tp = tp_new())) {
+        msg(a, "Out of memory");
+        return;
+    }
+    if (a->term_zoom)
+        tp_set_zoom(a->tp, a->term_zoom);
+    a->term_on = true;
+    const char *dir = term_dir(a), *home = getenv("HOME");
+    tp_place(a->tp, body_x(a), term_y(a) + 0, a->win.bw - body_x(a), term_h(a));
+    if (!tp_start(a->tp, dir ? dir : home)) {
+        term_hide(a);
+        msg(a, "Cannot start a shell: %s", strerror(errno));
+        return;
+    }
+    a->term_focus = focus;
+    a->win.redraw = true;
+}
+
+static void term_toggle(struct app *a)
+{
+    if (a->term_on)
+        term_hide(a);
+    else
+        term_show(a, true);
+}
+
+static void term_zoom_step(struct app *a, int step)
+{
+    int z = step ? tp_zoom(a->tp) + 10 * step : 100;
+    tp_set_zoom(a->tp, z);
+    a->term_zoom = tp_zoom(a->tp) == 100 ? 0 : tp_zoom(a->tp);
+    msg(a, "Terminal text %d %%", tp_zoom(a->tp));
+}
+
+static void term_copy(struct app *a)
+{
+    char *s = tp_selection(a->tp);
+    if (s && *s)
+        wlclip_copy(&a->clip, s);
+    free(s);
+}
+
+static void term_paste_clip(struct app *a)
+{
+    size_t len = 0;
+    char *s = wlclip_paste(&a->clip, &len);
+    if (s)
+        tp_paste(a->tp, s, len);
+    free(s);
+}
+
+/* A key while the terminal has the keyboard. */
+static void term_key_press(struct app *a, uint32_t code)
+{
+    uint32_t mods = a->win.mods;
+    bool shift = mods & LM_MOD_SHIFT, ctrl = mods & LM_MOD_CTRL, alt = mods & LM_MOD_ALT;
+    if (ctrl && shift && code == KEY_C)
+        term_copy(a);
+    else if ((ctrl && shift && code == KEY_V) || (shift && code == KEY_INSERT))
+        term_paste_clip(a);
+    else if (ctrl && !alt && (code == KEY_EQUAL || code == KEY_KPPLUS))
+        term_zoom_step(a, 1);
+    else if (ctrl && !alt && (code == KEY_MINUS || code == KEY_KPMINUS))
+        term_zoom_step(a, -1);
+    else if (ctrl && !alt && (code == KEY_0 || code == KEY_KP0))
+        term_zoom_step(a, 0);
+    else
+        tp_key(a->tp, code, mods);
+    a->win.redraw = true;
+}
+
+/* A button over the panel. True: it was ours. */
+static bool term_button(struct app *a, uint32_t button, bool down)
+{
+    if (a->term_resize && button == 272 && !down) {
+        a->term_resize = false;
+        return true;
+    }
+    if (a->tp && tp_dragging(a->tp) && button == 272 && !down) {
+        char *s = tp_release(a->tp);
+        if (s && *s)
+            wlclip_copy(&a->clip, s);                                   /* (as in mellagui-term: selected is copied) */
+        free(s);
+        a->win.redraw = true;
+        return true;
+    }
+    if (!term_h(a) || !down || a->help || card_on(a))
+        return false;
+    int x = (int)a->px, y = (int)a->py, h = tp_hit(a->tp, x, y);
+    if (h == TP_OUT) {
+        a->term_focus = false;                                          /* a press elsewhere takes the keyboard back */
+        a->win.redraw = true;
+        return false;
+    }
+    if (button == 272 && h == TP_CLOSE) {
+        term_hide(a);
+    } else if (button == 272 && h == TP_TITLE) {
+        a->term_focus = a->term_resize = true;
+        a->term_grab = y - term_y(a);
+        a->term_want_h = term_h(a);
+    } else if (button == 272) {
+        a->term_focus = true;
+        tp_press(a->tp, x, y);
+    } else if (button == 274 && h == TP_GRID) {
+        a->term_focus = true;
+        term_paste_clip(a);
+    } else if (button == 273) {
+        a->term_focus = true;
+        a->menu_kind = 6;
+        wlwin_menu(&a->win, tp_has_selection(a->tp) ? "Copy\nPaste\nOpen a terminal window here\nHide the terminal" : "~Copy\nPaste\nOpen a terminal window here\nHide the terminal");
+    }
+    a->win.redraw = true;
+    return true;
+}
+
+static void term_menu_do(struct app *a, int index)
+{
+    if (index == 0)
+        term_copy(a);
+    else if (index == 1)
+        term_paste_clip(a);
+    else if (index == 2)
+        start_terminal(a);
+    else
+        term_hide(a);
+}
+
+static void term_pointer_moved(struct app *a)
+{
+    if (a->term_resize) {
+        a->term_want_h = a->win.bh - (bottom_h(a) - term_h(a) - fkeys_h(a)) - ((int)a->py - a->term_grab);
+        a->term_want_h = LM_MAX(a->term_want_h, TERM_MIN_H);
+        a->win.redraw = true;
+    } else if (a->tp && tp_dragging(a->tp)) {
+        tp_motion(a->tp, (int)a->px, (int)a->py);
+        a->win.redraw = true;
+    }
+}
+
+enum { H_BACK = 200, H_FWD, H_PLACES, H_SPLIT, H_FIELD, H_VIEW, H_TERM, H_CRUMB = 210 };
 
 struct crumb {
     char label[64];
@@ -7543,7 +7754,7 @@ struct crumb {
 };
 
 struct navbar {
-    struct lm_rect back, fwd, field, view, places, split;
+    struct lm_rect back, fwd, field, view, places, split, term;
     struct crumb c[CRUMB_MAX];
     int n, first;                       /* crumbs [first, n) are shown; with first > 0 a ".." before them leads to c[first - 1] */
     int more_x, more_w;
@@ -7608,7 +7819,9 @@ static void nav_layout(const struct app *a, struct navbar *nb)
     nb->places = (struct lm_rect){ .x = nb->split.x - 6 - pw, .y = y, .w = pw, .h = h };
     int vw = lm_font_text_width("Icons") + 40;
     nb->view = (struct lm_rect){ .x = nb->places.x - 6 - vw, .y = y, .w = vw, .h = h };
-    nb->field = (struct lm_rect){ .x = x, .y = y - 1, .w = LM_MAX(nb->view.x - 8 - x, 40), .h = h + 2 };
+    int tw = lm_font_text_width("Terminal") + 40;
+    nb->term = (struct lm_rect){ .x = nb->view.x - 6 - tw, .y = y, .w = tw, .h = h };
+    nb->field = (struct lm_rect){ .x = x, .y = y - 1, .w = LM_MAX(nb->term.x - 8 - x, 40), .h = h + 2 };
     int room = nb->field.w - 16, used = 0, more = lm_font_text_width("..") + 26;
     nb->first = nb->n - 1;
     for (int i = nb->n - 1; i >= 0; i--) {                              /* as many steps as fit, from the end */
@@ -7647,6 +7860,8 @@ static int nav_at(const struct app *a, int x, int y)
         return H_FWD;
     if (in_rect(&nb.view, x, y))
         return H_VIEW;
+    if (in_rect(&nb.term, x, y))
+        return H_TERM;
     if (in_rect(&nb.places, x, y))
         return H_PLACES;
     if (in_rect(&nb.split, x, y))
@@ -7680,6 +7895,8 @@ static void press_nav(struct app *a, int h)
         history_go(a, 1);
     } else if (h == H_VIEW) {
         toggle_view(a);
+    } else if (h == H_TERM) {
+        term_toggle(a);
     } else if (h == H_PLACES) {
         toggle_places(a);
     } else if (h == H_SPLIT) {
@@ -7757,6 +7974,11 @@ static void paint_nav(struct wlwin *w, struct app *a)
     for (int i = 0; i < 4; i++)                                         /* four small squares */
         wlwin_fill(w, nb.view.x + 11 + (i % 2) * 8, cy - 6 + (i / 2) * 7, 6, 5, lm_theme.on_colour);
     wlwin_text(w, nb.view.x + 31, nb.view.y + (nb.view.h - LM_FONT_H) / 2, "Icons", 1, lm_theme.on_colour, 0);
+    nav_drop(w, &nb.term, a->hover == H_TERM, false, a->term_on ? lm_theme.btn_teal_lit : lm_theme.btn_teal, lm_theme.btn_teal_lit);
+    wlrail_box(w, nb.term.x + 10, cy - 6, 16, 12, lm_theme.on_colour);
+    chevron(w, nb.term.x + 15, cy - 1, 1, lm_theme.on_colour);
+    wlwin_fill(w, nb.term.x + 19, cy + 2, 4, 2, lm_theme.on_colour);
+    wlwin_text(w, nb.term.x + 31, nb.term.y + (nb.term.h - LM_FONT_H) / 2, "Terminal", 1, lm_theme.on_colour, 0);
 }
 
 /* For the tests: where the bar's buttons, the path's steps and the places are. */
@@ -7770,8 +7992,8 @@ static void nav_dump(FILE *f, const struct app *a)
     fprintf(f, "nav places=%d one=%d act=%d back=%d fwd=%d\n", places_w(a), a->one ? 1 : 0, a->act, h->pos, h->n - 1 - h->pos);
     fprintf(f, "cwd %s\n", a->pane[a->act].cwd);
     const struct { const char *name; const struct lm_rect *r; } b[] = { { "back", &nb.back }, { "fwd", &nb.fwd }, { "view", &nb.view }, { "places", &nb.places },
-                                                                       { "split", &nb.split }, { "field", &nb.field } };
-    for (int i = 0; i < 6; i++)
+                                                                       { "split", &nb.split }, { "field", &nb.field }, { "terminal", &nb.term } };
+    for (int i = 0; i < 7; i++)
         fprintf(f, "rect %s %d %d %d %d\n", b[i].name, b[i].r->x, b[i].r->y, b[i].r->w, b[i].r->h);
     for (int i = nb.first; i < nb.n; i++)
         fprintf(f, "crumb %d %d %d %d %s\n", nb.c[i].x, nb.field.y, nb.c[i].w, nb.field.h, nb.c[i].path);
@@ -7975,6 +8197,10 @@ static void files_dump(struct app *a)
     nav_dump(f, a);
     icons_dump(f, a);
     tabs_dump(f, a);
+    if (term_h(a)) {
+        fprintf(f, "termfocus %d\n", a->term_focus ? 1 : 0);
+        tp_dump(a->tp, f);
+    }
     fprintf(f, "ok\n");
     fclose(f);
     rename(tmp, path);
@@ -8243,6 +8469,7 @@ static void paint_help(struct wlwin *w)
         "Alt+Left / Right  back / forward   Ctrl+S one or two panes   Ctrl+G Places",
         "Ctrl+I            icons or list; their size: Ctrl+plus / minus / 0 or Ctrl+wheel",
         "Ctrl+D            this folder into Places (a right click there takes places out)",
+        "F12               the terminal under the panes; Shift+F12 the keyboard to it and back",
         "Ctrl+Shift+T      new tab; Ctrl+W close; Ctrl+Tab / Alt+1..9 switch; middle click: a folder in a tab",
         "Ctrl+N / Network  network drives (smb:// and sftp://); Ctrl+K connect to a server",
         "Ctrl+U            disk usage of this folder (mellagui-du)",
@@ -8462,6 +8689,10 @@ static void paint(struct wlwin *w)
             paint_tabs(w, a, i);
     paint_places(w, a);
     paint_nav(w, a);
+    if (term_h(a)) {
+        tp_place(a->tp, body_x(a), term_y(a), w->bw - body_x(a), term_h(a));
+        tp_paint(a->tp, w, a->term_focus && !a->kbd_out && a->prompt == P_NONE && !a->help);
+    }
     if (two_columns(a)) {
         int mid = split_x(a);
         bool hot = a->split_drag || (abs((int)a->px - mid) <= DIVIDER_GRAB && a->py >= TOOL_H && a->py < w->bh - bottom_h(a));
@@ -8817,7 +9048,7 @@ static int row_under_pointer(struct app *a, bool *in_list)
     return row_at(a, idx, x, y);
 }
 
-/* Appends `path` as a file: URI (percent-encoded) and a CR LF to `*buf`. */
+/* Appends `path` as a file: URI (percent-encoded) and a CR LF to `*buf`, which stays a string. */
 static bool uri_append(char **buf, size_t *len, size_t *cap, const char *path)
 {
     size_t need = *len + 7 + strlen(path) * 3 + 3;
@@ -8840,6 +9071,7 @@ static bool uri_append(char **buf, size_t *len, size_t *cap, const char *path)
     }
     *o++ = '\r';
     *o++ = '\n';
+    *o = 0;
     *len = (size_t)(o - *buf);
     return true;
 }
@@ -9005,6 +9237,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             break;
         }
         a->hover = hover_at(a, a->px, a->py);
+        term_pointer_moved(a);
         if (a->drag_armed) {
             double dx = a->px - a->drag_x, dy = a->py - a->drag_y;
             if (dx * dx + dy * dy >= 36.0) {
@@ -9038,6 +9271,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     case LM_WL_POINTER_EVT_BUTTON:
         a->clip.serial = args[0].u;
         a->clip.ptr_serial = args[0].u;
+        if (term_button(a, args[2].u, args[3].u == 1)) {
+            a->drag_armed = false;
+            w->redraw = true;
+            break;
+        }
         if (args[2].u == 272 && args[3].u == 0)
             a->drag_armed = false;
         if (a->tdrag.active && args[2].u == 272 && args[3].u == 0) {    /* a tab is let go */
@@ -9228,6 +9466,9 @@ static void menu_event(struct wlwin *w, int index)
             press_fkey(a, fkey[index]);
     } else if (kind == 4 || kind == 5) {
         places_menu_do(a, kind, index);
+    } else if (kind == 6) {
+        if (a->tp)
+            term_menu_do(a, index);
     } else if (kind == 3 && a->pv.md) {
         if (index == 0)
             md_copy_selection(a);
@@ -9252,6 +9493,17 @@ static void menu_event(struct wlwin *w, int index)
     w->redraw = true;
 }
 
+static bool media_key(uint32_t code)
+{
+    return code == MK_PLAYPAUSE || code == MK_PLAYCD || code == MK_STOPCD || code == MK_STOP || code == MK_NEXTSONG || code == MK_PREVSONG;
+}
+
+static bool modifier_key(uint32_t code)
+{
+    return code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT || code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL || code == KEY_LEFTALT || code == KEY_RIGHTALT ||
+           code == KEY_LEFTMETA || code == KEY_RIGHTMETA || code == KEY_CAPSLOCK || code == KEY_NUMLOCK;
+}
+
 static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *args)
 {
     struct app *a = w->data;
@@ -9262,6 +9514,25 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         if (args[3].u == 0) {
             if (a->rep_code == code)
                 a->rep_code = 0;
+            break;
+        }
+        if (code == KEY_F12 && g_nav && a->dual && a->prompt == P_NONE && !a->help && !card_on(a)) {      /* the terminal panel */
+            if ((w->mods & LM_MOD_SHIFT) && a->term_on)
+                a->term_focus = !a->term_focus;
+            else
+                term_toggle(a);
+            a->rep_code = 0;
+            w->redraw = true;
+            return;
+        }
+        if (term_keys(a) && !media_key(code)) {
+            term_key_press(a, code);
+            if (a->rep_rate > 0 && !modifier_key(code)) {
+                a->rep_code = code;
+                a->rep_next = now_ms() + a->rep_delay;
+            } else {
+                a->rep_code = 0;
+            }
             break;
         }
         switch (code) {                                                  /* the player keys of a multimedia keyboard */
@@ -9291,6 +9562,15 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         }
         break;
     }
+    case LM_WL_KEYBOARD_EVT_ENTER:
+        a->kbd_out = false;
+        w->redraw = true;
+        break;
+    case LM_WL_KEYBOARD_EVT_LEAVE:
+        a->kbd_out = true;
+        a->rep_code = 0;
+        w->redraw = true;
+        break;
     case LM_WL_KEYBOARD_EVT_REPEAT_INFO:
         a->rep_rate = args[0].i;
         a->rep_delay = args[1].i;
@@ -10352,6 +10632,27 @@ static void watch_poll(struct app *a)
     }
 }
 
+/* Once a turn of the loop: what the shell printed; the folder it should be in. (A hidden panel's shell is read too: it must not stand still.) */
+static void term_tick(struct app *a)
+{
+    a->term_wait = false;
+    if (!tp_running(a->tp))
+        return;
+    bool changed = false;
+    if (!tp_read(a->tp, &changed)) {                                    /* `exit`: the panel goes with its shell */
+        term_hide(a);
+        return;
+    }
+    if (changed && a->term_on)
+        a->win.redraw = true;
+    if (a->term_on) {
+        const char *dir = term_dir(a);
+        if (dir)
+            tp_follow(a->tp, dir);
+        a->term_wait = tp_tick(a->tp, now_ms());
+    }
+}
+
 int main(int argc, char **argv)
 {
     wlwin_hidpi();                      /* draws through the wlwin_* calls only: sharp on a scaled screen */
@@ -10501,6 +10802,7 @@ int main(int argc, char **argv)
     a.rep_delay = 400;
     a.isize = ISIZE_DEF;
     a.tabs[0].n = a.tabs[1].n = 1;
+    a.term_want_h = TERM_DEF_H;
     a.pane[0].last_click_row = a.pane[1].last_click_row = -1;
     a.hover = -1;
     a.cbtn_down = -1;
@@ -10589,6 +10891,14 @@ int main(int argc, char **argv)
                 tab_move(&a, i, k, before++);
         }
     }
+    if (fs.termh)
+        a.term_want_h = fs.termh;
+    a.term_zoom = fs.termzoom;
+    if (restore && g_nav && a.dual && fs.term) {                        /* the terminal was open: a new shell in it, the keyboard stays with the panes */
+        a.win.bh = a.win.bh > 0 ? a.win.bh : 560;
+        a.win.bw = a.win.bw > 0 ? a.win.bw : 1040;
+        term_show(&a, false);
+    }
     state_save(&a);                                                     /* (what the file holds now: it is only written when this changes) */
     if (strcmp(a.pane[0].cwd, start) != 0)
         msg(&a, "Could not open %s", start);
@@ -10627,8 +10937,11 @@ int main(int argc, char **argv)
                 timeout = LM_MIN(timeout, 16);
             }
         }
-        if (!wlwin_step(&a.win, timeout))
+        if (a.term_wait)
+            timeout = (int)LM_CLAMP(timeout, 0, 60);
+        if (!(tp_running(a.tp) ? wlwin_step_fd(&a.win, timeout, tp_fd(a.tp)) : wlwin_step(&a.win, timeout)))
             break;
+        term_tick(&a);
         if (a.preview && !a.pv.loaded && a.pv.want[0] && now_ms() >= a.pv.due)
             a.win.redraw = true;
         if (a.preview && a.pv.kind == PV_VIDEO_WAIT)                    /* (preview_update collects the picture when it is painted) */
@@ -10659,7 +10972,10 @@ int main(int argc, char **argv)
                 job_finish(&a);
         }
         if (a.rep_code && now_ms() >= a.rep_next) {
-            handle_key(&a, lm_keymap_keysym(a.rep_code, a.win.mods));
+            if (term_keys(&a))
+                term_key_press(&a, a.rep_code);
+            else
+                handle_key(&a, lm_keymap_keysym(a.rep_code, a.win.mods));
             a.rep_next = now_ms() + (a.rep_rate > 0 ? 1000 / a.rep_rate : 40);
             a.win.redraw = true;
         }
@@ -10677,6 +10993,7 @@ int main(int argc, char **argv)
             pthread_join(a.job->thread, NULL);
     }
     snd_stop(&a);
+    tp_stop(a.tp);
     wlwin_destroy(&a.win);
     return 0;
 }

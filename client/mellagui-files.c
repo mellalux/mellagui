@@ -27,10 +27,11 @@
  * Keys: Tab switches the active pane; Up / Down / PageUp / PageDown / Home / End move; Enter or Right opens (a folder: goes in; png / jpg /
  * ppm and mp4 videos: mellagui-view; text: mellagui-edit; a program (an ELF file you may execute): it is started in this folder; other binary files are not opened); Backspace / Left / Alt+Up goes to the parent folder;
  * Insert or Space marks the file and moves down; F1 help, F2 rename, F3 preview, F4 edit, F5 copy, F6 move, F7 new folder,
- * F8 (or Delete) delete into the trash (Shift+F8 / Shift+Delete: for good; Ctrl+B opens the trash, Ctrl+Z puts the marked files in it back, Ctrl+E empties it), F9 terminal here, F10 quit; copy / move / delete work on the marked
+ * F8 (or Delete) delete into the trash (Shift+F8 / Shift+Delete: for good; Ctrl+B opens the trash, Alt+R puts the marked files in it back, Ctrl+E empties it), F9 terminal here, F10 quit; copy / move / delete work on the marked
  * files, else on the one under the cursor, copy and move go to the folder shown in the other pane (editable first, Tab completes names) and
  * ask before they replace an existing file (Enter replaces, S skips the ones that exist, Esc cancels; folders are never replaced), delete asks first. They run in a thread: the window stays alive, the status line shows the progress and Esc
- * cancels.
+ * cancels. Ctrl+Z (the Undo button, or Undo in the menu of the list's empty part) takes back the last copy, move, rename, new folder, delete to the
+ * trash or put back, Ctrl+Shift+Z / Ctrl+Y does it again (see enum ukind); a delete for good cannot be undone.
  * Network drives: the Network button / Ctrl+N shows "smb://" (the servers you connected to, the router when there is one, and
  * "Connect to a server..."; Ctrl+K asks for a name, user@name or "name legacy"). A server's shares are folders, and everything works there as on
  * a local disk (F2 / F5 / F6 / F7 / F8, a file opens as a copy) through smbclient: nothing is mounted, no root is needed. Servers are kept in
@@ -283,6 +284,26 @@ struct job_item {
     char src[PATH_MAX];
     char dst[PATH_MAX];                 /* copy / move: where it goes */
     bool replace;                       /* copy / move: dst is a file that exists and the user said it may be replaced */
+    bool ok;                            /* set by the thread: this one was done (J_TRASH: dst is then the name it got in the trash) */
+    int ref;                            /* an undo / redo: the pair of the action (struct uact) this item is for */
+};
+
+/* What Ctrl+Z can take back. Every action is a list of pairs: `to` is where things are after it, `from` where they were before it.
+ *   U_COPY     from = the original, to = the copy           undo: the copy goes to the trash (it may have been changed); redo: copied again
+ *   U_MOVE     from = the old place, to = the new place     (also F2's rename, U_RENAME) undo / redo: moved back / again
+ *   U_MKDIR    to = a folder that was made (from = NULL)    undo: removed when it is still empty (the deepest first); redo: made again
+ *   U_TRASH    from = the old place, to = the trashed file  undo: put back from the trash; redo: into the trash again (to is the new name)
+ *   U_RESTORE  from = the trashed file, to = the old place  undo: into the trash again (from is the new name); redo: put back again
+ * A delete for good, emptying the trash, a replaced file and the network cannot be taken back and are not recorded. Undo never replaces
+ * anything: a name that is taken again is left as it is and said. */
+enum ukind { U_COPY, U_MOVE, U_RENAME, U_MKDIR, U_TRASH, U_RESTORE };
+#define UNDO_MAX 64                     /* actions kept on each side */
+
+struct upair { char *from, *to; };
+struct uact {
+    enum ukind kind;
+    int n, cap;
+    struct upair *it;
 };
 
 /* A copy, move or delete that runs in its own thread while the window keeps going. The thread works through `items`; the window
@@ -307,6 +328,8 @@ struct job {
     int planned_skips;                  /* items left out while planning (they exist, are the same, ...) */
     char first_skip[PATH_MAX + 200];
     char target[PATH_MAX];              /* for the message */
+    int hist;                           /* 0 an operation of the user (recorded for undo), 1 an undo, 2 a redo */
+    struct uact *hact;                  /* an undo / redo: the action it works on (taken off its list while the job runs) */
     pthread_t thread;
     bool threaded;
 };
@@ -403,6 +426,8 @@ struct app {
     int rows_visible;
     struct preview pv;
     struct job *job;                    /* the running copy / move / delete, or NULL */
+    struct uact *undo[2][UNDO_MAX];     /* [0] what Ctrl+Z takes back, [1] what Ctrl+Shift+Z / Ctrl+Y does again; the newest last */
+    int nundo[2];
     bool sync_jobs;                     /* the selftest: do the work in the calling thread */
     double px, py;
     int hover;                          /* round button under the pointer: 0..N_TOOL-1 toolbar, 100 + n function key bar */
@@ -1117,8 +1142,8 @@ static void url_encode(const char *in, char *out, size_t n)
 }
 
 /* Moves `src` (an absolute path) into the trash and writes its .trashinfo so that it can be put back. A name that is taken there
- * gets ".2", ".3" ... */
-static int trash_item(const char *trash, const char *src, char *err, size_t errsz)
+ * gets ".2", ".3" ...; the path it got is written to `out` (when given). */
+static int trash_item(const char *trash, const char *src, char *out, size_t outsz, char *err, size_t errsz)
 {
     char files[PATH_MAX + 16], info[PATH_MAX + 16];
     snprintf(files, sizeof(files), "%s/files", trash);
@@ -1168,6 +1193,8 @@ static int trash_item(const char *trash, const char *src, char *err, size_t errs
         unlink(ipath);
         return -1;
     }
+    if (out && snprintf(out, outsz, "%s", dst) >= (int)outsz)
+        out[0] = 0;                                                     /* (a name too long to keep: it cannot be undone) */
     return 0;
 }
 
@@ -2218,7 +2245,7 @@ static void job_execute(struct job *j)
             rc = j->items[i].replace ? replace_node(src, dst, true, err, sizeof(err)) :
                  is_net(src) || is_net(dst) ? net_copy_node(src, dst, true, err, sizeof(err)) : move_node(src, dst, err, sizeof(err));
             break;
-        case J_TRASH: rc = trash_item(j->trash, src, err, sizeof(err)); break;
+        case J_TRASH: rc = trash_item(j->trash, src, j->items[i].dst, sizeof(j->items[i].dst), err, sizeof(err)); break;
         case J_RESTORE: rc = restore_item(src, dst, err, sizeof(err)); break;
         default: rc = is_net(src) ? net_remove_node(src, err, sizeof(err)) : remove_tree(src, 0, err, sizeof(err)); break;
         }
@@ -2230,6 +2257,7 @@ static void job_execute(struct job *j)
             continue;
         }
         j->ok++;
+        j->items[i].ok = true;
         atomic_fetch_add(&j->items_done, 1);
         if (atomic_load(&j->done) == before)                              /* a rename or a rename into the trash: no bytes were copied */
             atomic_fetch_add(&j->done, sizes[i]);
@@ -2246,10 +2274,13 @@ static void *job_thread(void *arg)
     return NULL;
 }
 
+static void uact_free(struct uact *u);
+
 static void job_free(struct job *j)
 {
     if (!j)
         return;
+    uact_free(j->hact);
     pthread_mutex_destroy(&j->mu);
     free(j->items);
     free(j);
@@ -4672,6 +4703,8 @@ static void expand_home(const char *in, char *out, size_t n)
 }
 
 static void job_finish(struct app *a);
+static void hist_finish(struct app *a, struct job *j, bool cancelled);
+static void hist_from_job(struct app *a, const struct job *j);
 
 /* Starts the job: in a thread (the window stays alive and shows the progress), or at once in the caller with `sync_jobs`. */
 static void job_start(struct app *a, struct job *j)
@@ -4698,10 +4731,16 @@ static void job_finish(struct app *a)
         pthread_join(j->thread, NULL);
     a->job = NULL;
     struct pane *p = &a->pane[j->pane];
-    for (int i = 0; i < p->n; i++)
+    for (int i = 0; !j->hist && i < p->n; i++)                         /* (an undo leaves the marks alone) */
         p->e[i].marked = false;
     reread(a);
     bool cancelled = atomic_load(&j->cancel);
+    if (j->hist) {
+        hist_finish(a, j, cancelled);
+        job_free(j);
+        return;
+    }
+    hist_from_job(a, j);
     int n = j->requested, bad = n - j->ok;
     const char *first = j->first_skip[0] ? j->first_skip : j->first_err;
     const char *verb = j->kind == J_COPY ? "Copied" : j->kind == J_MOVE ? "Moved" : j->kind == J_TRASH ? "Trashed" : j->kind == J_RESTORE ? "Restored" : "Deleted";
@@ -5104,6 +5143,305 @@ static void go_trash(struct app *a)
     go_to(a, cur(a), t, NULL);
 }
 
+/* ---- undo and redo (Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y) -------------------------------------------------------------------------------- */
+
+static void uact_free(struct uact *u)
+{
+    if (!u)
+        return;
+    for (int i = 0; i < u->n; i++) {
+        free(u->it[i].from);
+        free(u->it[i].to);
+    }
+    free(u->it);
+    free(u);
+}
+
+static struct uact *uact_new(enum ukind kind)
+{
+    struct uact *u = calloc(1, sizeof(*u));
+    if (u)
+        u->kind = kind;
+    return u;
+}
+
+/* Adds a pair (copies of the names; `from` may be NULL). false when there is no memory. */
+static bool uact_add(struct uact *u, const char *from, const char *to)
+{
+    if (!u)
+        return false;
+    if (u->n == u->cap) {
+        int cap = u->cap ? u->cap * 2 : 8;
+        struct upair *it = realloc(u->it, (size_t)cap * sizeof(*it));
+        if (!it)
+            return false;
+        u->it = it;
+        u->cap = cap;
+    }
+    char *f = from ? strdup(from) : NULL, *t = strdup(to);
+    if ((from && !f) || !t) {
+        free(f);
+        free(t);
+        return false;
+    }
+    u->it[u->n++] = (struct upair){ f, t };
+    return true;
+}
+
+/* Puts `u` at the end of list `side` (0 undo, 1 redo); a full list forgets its oldest. An empty action is only freed. */
+static void hist_push(struct app *a, int side, struct uact *u)
+{
+    if (!u || u->n == 0) {
+        uact_free(u);
+        return;
+    }
+    if (a->nundo[side] == UNDO_MAX) {
+        uact_free(a->undo[side][0]);
+        memmove(&a->undo[side][0], &a->undo[side][1], (UNDO_MAX - 1) * sizeof(a->undo[side][0]));
+        a->nundo[side]--;
+    }
+    a->undo[side][a->nundo[side]++] = u;
+}
+
+static void hist_clear(struct app *a, int side)
+{
+    while (a->nundo[side] > 0)
+        uact_free(a->undo[side][--a->nundo[side]]);
+}
+
+/* A new operation of the user: it can be undone, and what was undone before cannot be redone any more. */
+static void hist_record(struct app *a, struct uact *u)
+{
+    if (!u || u->n == 0) {
+        uact_free(u);
+        return;
+    }
+    hist_clear(a, 1);
+    hist_push(a, 0, u);
+}
+
+/* "move of a.txt", "copy of 3 items", "new folder x" ... (for the messages, the menu and the buttons' names). */
+static void uact_label(const struct uact *u, char *out, size_t n)
+{
+    static const char *const what[] = { "copy", "move", "rename", "new folder", "delete", "put back" };
+    if (!u || u->n == 0) {
+        snprintf(out, n, "nothing");
+        return;
+    }
+    const char *name = u->kind == U_MKDIR ? u->it[u->n - 1].to : u->kind == U_RESTORE ? u->it[0].to : u->it[0].from;
+    const char *b = strrchr(name, '/');
+    b = b && b[1] ? b + 1 : name;
+    if (u->kind == U_MKDIR)
+        snprintf(out, n, "new folder %.*s", NAME_MAX, b);
+    else if (u->n == 1)
+        snprintf(out, n, "%s of %.*s", what[u->kind], NAME_MAX, b);
+    else
+        snprintf(out, n, "%s of %d items", what[u->kind], u->n);
+}
+
+/* The parent folder of `path` is the active pane's: put the cursor on it there. */
+static void hist_select(struct app *a, const char *path)
+{
+    struct pane *p = cur(a);
+    const char *slash = strrchr(path, '/');
+    if (!slash || p->found || is_net(p->cwd))
+        return;
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%.*s", slash == path ? 1 : (int)(slash - path), path);
+    if (strcmp(dir, p->cwd) != 0)
+        return;
+    for (int r = 0; r < rows(p); r++)
+        if (!strcmp(row_name(p, r), slash + 1)) {
+            select_row(a, r);
+            return;
+        }
+}
+
+/* A copy / move / trash / put back of the user is over: what was done goes on the undo list. A replaced file and the network are left out
+ * (what was replaced cannot be brought back), and so is everything a delete for good did. */
+static void hist_from_job(struct app *a, const struct job *j)
+{
+    enum ukind k;
+    switch (j->kind) {
+    case J_COPY: k = U_COPY; break;
+    case J_MOVE: k = U_MOVE; break;
+    case J_TRASH: k = U_TRASH; break;
+    case J_RESTORE: k = U_RESTORE; break;
+    default: return;
+    }
+    struct uact *u = uact_new(k);
+    for (int i = 0; u && i < j->n; i++) {
+        const struct job_item *it = &j->items[i];
+        if (it->ok && !it->replace && it->dst[0] && !is_net(it->src) && !is_net(it->dst))
+            uact_add(u, it->src, it->dst);
+    }
+    hist_record(a, u);
+}
+
+/* Undo (or redo) of a new folder: the folders that were made are removed while they are empty, the deepest first (redo: made again). */
+static void hist_mkdir(struct app *a, struct uact *u, bool redo)
+{
+    struct uact *done = uact_new(U_MKDIR);
+    char err[PATH_MAX + 120] = "", lab[NAME_MAX + 40];
+    uact_label(u, lab, sizeof(lab));
+    if (!redo) {
+        int k = u->n - 1;
+        for (; k >= 0; k--)
+            if (rmdir(u->it[k].to) < 0) {
+                if (errno == ENOTEMPTY || errno == EEXIST)
+                    snprintf(err, sizeof(err), "%s is not empty: left as it is", u->it[k].to);
+                else
+                    snprintf(err, sizeof(err), "cannot remove %s: %s", u->it[k].to, strerror(errno));
+                break;
+            }
+        for (int i = k + 1; i < u->n; i++)                            /* (the ones that went, from the top down, as redo makes them) */
+            uact_add(done, NULL, u->it[i].to);
+    } else {
+        for (int i = 0; i < u->n; i++) {
+            if (mkdir(u->it[i].to, 0755) == 0) {
+                uact_add(done, NULL, u->it[i].to);
+                continue;
+            }
+            if (errno == EEXIST && i < u->n - 1)                       /* a folder on the way is there again: not ours to remove later */
+                continue;
+            if (errno == EEXIST)
+                snprintf(err, sizeof(err), "%s already exists", u->it[i].to);
+            else
+                snprintf(err, sizeof(err), "cannot create %s: %s", u->it[i].to, strerror(errno));
+            break;
+        }
+    }
+    int got = done ? done->n : 0;
+    hist_push(a, redo ? 0 : 1, done);
+    reread(a);
+    if (redo && got && !err[0])
+        hist_select(a, u->it[u->n - 1].to);
+    if (!err[0])
+        msg(a, "%s %s", redo ? "Redone:" : "Undone:", lab);
+    else if (got == 0)
+        msg(a, "Cannot %s the %s: %s", redo ? "redo" : "undo", lab, err);
+    else
+        msg(a, "%s a part of the %s: %s", redo ? "Redid" : "Undid", lab, err);
+    uact_free(u);
+}
+
+/* Ctrl+Z (redo false) takes back the newest action of the undo list, Ctrl+Shift+Z / Ctrl+Y does again what was taken back. Files are moved by
+ * a job like any copy or move (Esc cancels); nothing that exists is ever replaced. What cannot be done is said and forgotten. */
+static void do_undo(struct app *a, bool redo)
+{
+    int side = redo ? 1 : 0;
+    if (job_busy(a))
+        return;
+    if (a->nundo[side] == 0) {
+        msg(a, redo ? "Nothing to redo" : "Nothing to undo");
+        return;
+    }
+    struct uact *u = a->undo[side][--a->nundo[side]];
+    if (u->kind == U_MKDIR) {
+        hist_mkdir(a, u, redo);
+        return;
+    }
+    enum job_kind k;
+    switch (u->kind) {
+    case U_COPY: k = redo ? J_COPY : J_TRASH; break;                   /* (an undone copy goes to the trash: it may have been changed since) */
+    case U_TRASH: k = redo ? J_TRASH : J_RESTORE; break;
+    case U_RESTORE: k = redo ? J_RESTORE : J_TRASH; break;
+    default: k = J_MOVE; break;
+    }
+    char lab[NAME_MAX + 40];
+    uact_label(u, lab, sizeof(lab));
+    struct job *j = job_new(k, u->n);
+    if (!j) {
+        a->nundo[side]++;
+        return;
+    }
+    j->hist = redo ? 2 : 1;
+    j->hact = u;
+    j->pane = a->act;
+    j->requested = u->n;
+    if (k == J_TRASH && !trash_dir(j->trash, sizeof(j->trash))) {
+        j->hact = NULL;
+        a->nundo[side]++;
+        job_free(j);
+        msg(a, "There is no trash folder (HOME is not set): cannot %s the %s", redo ? "redo" : "undo", lab);
+        return;
+    }
+    for (int i = 0; i < u->n; i++) {
+        const char *src = redo ? u->it[i].from : u->it[i].to;           /* what is there now ... */
+        const char *dst = redo ? u->it[i].to : u->it[i].from;           /* ... and where it goes (not for the trash, which names it itself) */
+        char err[PATH_MAX + 120] = "";
+        if (!exists_any(src))
+            snprintf(err, sizeof(err), "%s is not there any more", src);
+        else if (k != J_TRASH && exists_any(dst))
+            snprintf(err, sizeof(err), "%s already exists: not replaced", dst);
+        else if (k != J_TRASH && path_inside(dst, src))
+            snprintf(err, sizeof(err), "cannot put %s into itself", src);
+        else {
+            struct job_item *it = &j->items[j->n++];
+            snprintf(it->src, sizeof(it->src), "%s", src);
+            if (k != J_TRASH)
+                snprintf(it->dst, sizeof(it->dst), "%s", dst);
+            it->ref = i;
+            continue;
+        }
+        j->planned_skips++;
+        if (!j->first_skip[0])
+            snprintf(j->first_skip, sizeof(j->first_skip), "%s", err);
+    }
+    if (j->n == 0) {                                                    /* nothing can be done: say why and forget it */
+        msg(a, "Cannot %s the %s: %s", redo ? "redo" : "undo", lab, j->first_skip);
+        job_free(j);
+        return;
+    }
+    job_start(a, j);
+}
+
+/* An undo / redo job is over: what was done goes to the other list (with the new names in the trash); what could not be done is forgotten,
+ * what a cancel left undone stays where it was. */
+static void hist_finish(struct app *a, struct job *j, bool cancelled)
+{
+    struct uact *u = j->hact;
+    j->hact = NULL;
+    if (!u)
+        return;
+    bool redo = j->hist == 2;
+    char lab[NAME_MAX + 40];
+    uact_label(u, lab, sizeof(lab));
+    struct uact *done = uact_new(u->kind), *rest = cancelled ? uact_new(u->kind) : NULL;
+    bool *used = calloc((size_t)LM_MAX(u->n, 1), sizeof(bool));
+    const char *show = NULL;                                            /* (one thing came back where the cursor can go to it) */
+    for (int i = 0; used && i < j->n; i++) {
+        const struct job_item *it = &j->items[i];
+        if (!it->ok || it->ref < 0 || it->ref >= u->n)
+            continue;
+        const struct upair *pr = &u->it[it->ref];
+        used[it->ref] = true;
+        if (u->kind == U_TRASH && redo)                                 /* into the trash again: under the name it got there now */
+            uact_add(done, pr->from, it->dst);
+        else if (u->kind == U_RESTORE && !redo)
+            uact_add(done, it->dst, pr->to);
+        else
+            uact_add(done, pr->from, pr->to);
+        show = j->kind == J_TRASH ? NULL : redo ? pr->to : pr->from;
+    }
+    for (int i = 0; rest && used && i < u->n; i++)
+        if (!used[i])
+            uact_add(rest, u->it[i].from, u->it[i].to);
+    free(used);
+    hist_push(a, redo ? 0 : 1, done);
+    hist_push(a, redo ? 1 : 0, rest);                                    /* (a cancel: the rest can still be undone) */
+    if (show && j->ok == 1 && j->requested == 1)
+        hist_select(a, show);
+    const char *first = j->first_skip[0] ? j->first_skip : j->first_err;
+    if (cancelled)
+        msg(a, "Cancelled: %s %d of %d (%s)", redo ? "redid" : "undid", j->ok, j->requested, lab);
+    else if (j->ok < j->requested)
+        msg(a, "%s %d of %d (%s): %s", redo ? "Redid" : "Undid", j->ok, j->requested, lab, first);
+    else
+        msg(a, "%s %s%s", redo ? "Redone:" : "Undone:", lab, u->kind == U_COPY && !redo ? (j->ok == 1 ? " (the copy is in the trash)" : " (the copies are in the trash)") : "");
+    uact_free(u);
+}
+
 /* The server and share of the pane's network place for an operation in it (NULL with a message when it cannot be one). */
 static const struct smb_conn *net_pane_conn(struct app *a, struct netpath *np)
 {
@@ -5183,20 +5521,27 @@ static void do_mkdir(struct app *a, const char *name)
         msg(a, "%s already exists", full);
         return;
     }
+    struct uact *u = uact_new(U_MKDIR);                                 /* (what was made, from the top down: Ctrl+Z removes it again) */
     for (char *s = full + 1; *s; s++) {                                 /* "a/b/c" makes the folders in between, too */
         if (*s != '/')
             continue;
         *s = 0;
-        if (mkdir(full, 0755) < 0 && errno != EEXIST) {
+        if (mkdir(full, 0755) == 0)
+            uact_add(u, NULL, full);
+        else if (errno != EEXIST) {
             msg(a, "cannot create %s: %s", full, strerror(errno));
+            hist_record(a, u);                                          /* (the ones on the way that were made) */
             return;
         }
         *s = '/';
     }
     if (mkdir(full, 0755) < 0) {
         msg(a, "cannot create %s: %s", full, strerror(errno));
+        hist_record(a, u);
         return;
     }
+    uact_add(u, NULL, full);
+    hist_record(a, u);
     char dir[PATH_MAX];
     join_path(full, "..", dir, sizeof(dir));
     if (!strcmp(dir, p->cwd)) {
@@ -5243,6 +5588,9 @@ static void do_rename(struct app *a, const char *new_name)
         msg(a, "cannot rename %s: %s", e->name, strerror(errno));
         return;
     }
+    struct uact *u = uact_new(U_RENAME);                                /* Ctrl+Z gives the old name back */
+    uact_add(u, src, dst);
+    hist_record(a, u);
     if (p->found) {                                                     /* the hit, and what was found inside it, get the new path */
         size_t l = strlen(rel);
         for (int i = 0; i < p->n; i++) {
@@ -5395,7 +5743,7 @@ struct rbtn {
     int x, w;
 };
 
-enum { B_UP, B_HOME, B_HIDDEN, B_TERM, B_PREVIEW, B_TRASH, B_RESTORE, B_EMPTY, B_NET, N_TOOL };
+enum { B_UP, B_HOME, B_HIDDEN, B_TERM, B_PREVIEW, B_TRASH, B_RESTORE, B_EMPTY, B_NET, B_UNDO, B_REDO, N_TOOL };
 
 /* The buttons of the two-pane manager. */
 static bool tool_visible(const struct app *a, int i)
@@ -5404,15 +5752,20 @@ static bool tool_visible(const struct app *a, int i)
         return a->dual && in_trash_files(a->pane[a->act].cwd);
     if (i == B_EMPTY)                                                   /* only while looking at the trash */
         return a->dual && in_trash(a->pane[a->act].cwd);
+    if (i == B_UNDO || i == B_REDO)
+        return a->dual;
     return a->dual || (i != B_PREVIEW && i != B_TRASH && i != B_NET);
 }
 enum { F_HELP, F_RENAME, F_VIEW, F_EDIT, F_COPY, F_MOVE, F_MKDIR, F_DELETE, F_TERM, F_QUIT, N_FKEY };
+#define N_RBTN ((int)N_TOOL > (int)N_FKEY ? (int)N_TOOL : (int)N_FKEY)                    /* room for the buttons of either bar */
 
 static void toolbar(const struct app *a, struct rbtn *b)
 {
-    static const char *const labels[N_TOOL] = { "Up", "Home", "Hidden", "Terminal", "Preview", "Trash", "Restore", "Empty", "Network" };
-    const uint32_t base[N_TOOL] = { lm_theme.btn_blue, lm_theme.btn_green, lm_theme.btn_purple, lm_theme.btn_teal, lm_theme.btn_amber, lm_theme.btn_red, lm_theme.btn_olive, lm_theme.btn_maroon, lm_theme.btn_deep_teal };
-    const uint32_t hover[N_TOOL] = { lm_theme.btn_blue_lit, lm_theme.btn_green_lit, lm_theme.btn_purple_lit, lm_theme.btn_teal_lit, lm_theme.btn_amber_lit, lm_theme.btn_red_lit, lm_theme.btn_olive_lit, lm_theme.btn_maroon_lit, lm_theme.btn_deep_teal_lit };
+    static const char *const labels[N_TOOL] = { "Up", "Home", "Hidden", "Terminal", "Preview", "Trash", "Restore", "Empty", "Network", "Undo", "Redo" };
+    const uint32_t base[N_TOOL] = { lm_theme.btn_blue, lm_theme.btn_green, lm_theme.btn_purple, lm_theme.btn_teal, lm_theme.btn_amber, lm_theme.btn_red, lm_theme.btn_olive, lm_theme.btn_maroon, lm_theme.btn_deep_teal,
+                                    lm_theme.btn_slate, lm_theme.btn_slate };
+    const uint32_t hover[N_TOOL] = { lm_theme.btn_blue_lit, lm_theme.btn_green_lit, lm_theme.btn_purple_lit, lm_theme.btn_teal_lit, lm_theme.btn_amber_lit, lm_theme.btn_red_lit, lm_theme.btn_olive_lit, lm_theme.btn_maroon_lit, lm_theme.btn_deep_teal_lit,
+                                     lm_theme.btn_slate_lit, lm_theme.btn_slate_lit };
     int x = 8;
     for (int i = 0; i < N_TOOL; i++) {
         b[i].label = labels[i];
@@ -5483,6 +5836,8 @@ static void press_tool(struct app *a, int i)
     case B_RESTORE: do_restore(a); break;
     case B_EMPTY: cmd_empty_trash(a); break;
     case B_NET: go_network(a); break;
+    case B_UNDO: do_undo(a, false); break;
+    case B_REDO: do_undo(a, true); break;
     }
 }
 
@@ -5842,6 +6197,11 @@ static void handle_key(struct app *a, uint32_t ks)
         tab_switch(a, a->act, txt[0] - '1');
         return;
     }
+    if (alt && !ctrl && !super && tl == 1 && (txt[0] | 0x20) == 'r') {   /* Alt+R: in the trash, put the marked files back */
+        if (a->dual)
+            do_restore(a);
+        return;
+    }
     if (tl == 1 && ctrl && !alt && !super) {
         switch (txt[0] | 0x20) {
         case 'h': toggle_hidden(a); return;
@@ -5872,7 +6232,8 @@ static void handle_key(struct app *a, uint32_t ks)
         case 'c': md_copy_selection(a); return;                          /* the selected text of a Markdown page */
         case 'p': snd_toggle(a); return;                                 /* play / pause the sound file in the preview */
         case 'b': if (a->dual) go_trash(a); return;
-        case 'z': if (a->dual) do_restore(a); return;
+        case 'z': if (a->dual) do_undo(a, shift); return;              /* Ctrl+Z undo, Ctrl+Shift+Z redo */
+        case 'y': if (a->dual) do_undo(a, true); return;
         case 'e': if (a->dual) cmd_empty_trash(a); return;
         case 'n': if (a->dual) go_network(a); return;
         case 'u': {                                                     /* what eats the disk in this folder */
@@ -9035,7 +9396,9 @@ static void paint_help(struct wlwin *w)
         "F5 / F6           copy / move to the other pane's folder (the name is editable)",
         "F7                new folder",
         "F8 / Delete       move to the trash (asks first); Shift+F8: delete for good",
-        "Ctrl+B            open the trash; in it, Ctrl+Z / Restore puts files back",
+        "Ctrl+Z            undo the last copy, move, rename, new folder, delete to the trash or put back",
+        "Ctrl+Shift+Z / Ctrl+Y   redo what was undone (a delete for good cannot be undone)",
+        "Ctrl+B            open the trash; in it, Alt+R / Restore puts the marked files back",
         "Ctrl+E / Empty    delete everything in the trash for good (asks first)",
         "F9 / Ctrl+T       a terminal in this folder",
         "F10               quit",
@@ -9242,7 +9605,7 @@ static void paint(struct wlwin *w)
     a->rows_visible = LM_MAX((w->bh - list_y - bottom_h(a)) / ROW_H, 1);
     wlwin_fill(w, 0, 0, w->bw, w->bh, COL_BG);
 
-    struct rbtn b[N_FKEY];
+    struct rbtn b[N_RBTN];
     if (!g_rails) {
         wlwin_fill(w, 0, 0, w->bw, TOOL_H, COL_BAR);
         toolbar(a, b);
@@ -9411,12 +9774,23 @@ static void paint(struct wlwin *w)
 /* The rail for the present state: the toolbar's buttons at the left (item i = B_*). */
 static void files_rail(const struct app *a, struct wlrail *L)
 {
-    static const char *const ltips[N_TOOL] = { "Up one folder", "Home folder", "Hidden files  Ctrl+H", "Terminal here  Ctrl+T", "Preview  F3", "Trash  Ctrl+B",
-                                               "Put back  Ctrl+Z", "Empty the trash  Ctrl+E", "Network  Ctrl+N" };
+    static const char *ltips[N_TOOL] = { "Up one folder", "Home folder", "Hidden files  Ctrl+H", "Terminal here  Ctrl+T", "Preview  F3", "Trash  Ctrl+B",
+                                         "Put back  Alt+R", "Empty the trash  Ctrl+E", "Network  Ctrl+N", "Undo  Ctrl+Z", "Redo  Ctrl+Shift+Z" };
     static void (*const licons[N_TOOL])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_up, wlrail_ic_home, wlrail_ic_eye, wlrail_ic_term, wlrail_ic_panes,
-                                                                                         wlrail_ic_trash, NULL, NULL, wlrail_ic_net };
-    static const char *const ltext[N_TOOL] = { NULL, NULL, NULL, NULL, NULL, NULL, "Re", "Em", NULL };
-    struct rbtn tb[N_FKEY];
+                                                                                         wlrail_ic_trash, NULL, NULL, wlrail_ic_net, wlrail_ic_undo, wlrail_ic_redo };
+    static const char *const ltext[N_TOOL] = { NULL, NULL, NULL, NULL, NULL, NULL, "Re", "Em", NULL, NULL, NULL };
+    static char tip_hist[2][NAME_MAX + 80];                             /* "Undo move of a.txt  Ctrl+Z": the name says what it would do */
+    for (int s = 0; s < 2; s++) {
+        char lab[NAME_MAX + 40];
+        if (a->nundo[s] > 0) {
+            uact_label(a->undo[s][a->nundo[s] - 1], lab, sizeof(lab));
+            snprintf(tip_hist[s], sizeof(tip_hist[s]), "%s %s  %s", s ? "Redo" : "Undo", lab, s ? "Ctrl+Shift+Z" : "Ctrl+Z");
+        } else {
+            snprintf(tip_hist[s], sizeof(tip_hist[s]), "Nothing to %s", s ? "redo" : "undo");
+        }
+        ltips[B_UNDO + s] = tip_hist[s];
+    }
+    struct rbtn tb[N_RBTN];
     toolbar(a, tb);
     memset(L, 0, sizeof(*L));
     L->x = 0;
@@ -9424,7 +9798,8 @@ static void files_rail(const struct app *a, struct wlrail *L)
     L->y1 = a->win.bh > 0 ? side_bottom(a) : 400;
     L->n = N_TOOL;
     for (int i = 0; i < N_TOOL; i++)
-        L->it[i] = (struct wlrail_item){ .tip = ltips[i], .text = ltext[i], .icon = licons[i], .base = tb[i].base, .lite = tb[i].hover, .show = tool_visible(a, i) };
+        L->it[i] = (struct wlrail_item){ .tip = ltips[i], .text = ltext[i], .icon = licons[i], .base = tb[i].base, .lite = tb[i].hover, .show = tool_visible(a, i),
+                                         .gap = i == B_UNDO, .idle = (i == B_UNDO || i == B_REDO) && a->nundo[i - B_UNDO] == 0 };
 }
 
 static int hover_at(const struct app *a, double px, double py)
@@ -9437,7 +9812,7 @@ static int hover_at(const struct app *a, double px, double py)
             return k;
     }
     int x = (int)px, y = (int)py;
-    struct rbtn b[N_FKEY];
+    struct rbtn b[N_RBTN];
     if (g_nav && a->dual) {
         if (y < TOOL_H && x >= RAILS_W)
             return nav_at(a, x, y);
@@ -9922,9 +10297,16 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                                   e->dir ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress..." :
                                            "Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...");
                 } else if (in_list) {
-                    a->menu_kind = 2;
-                    wlwin_menu(w, g_nav ? "New folder...\nTerminal here\nRead the folder again\nIcons or list\nAdd this folder to Places\nNew tab" :
-                                          "New folder...\nTerminal here\nRead the folder again\nIcons or list");
+                    a->menu_kind = 2;                                   /* (Undo / Redo last: "~" greys out what there is not) */
+                    char items[2 * NAME_MAX + 400], lab[2][NAME_MAX + 40];
+                    for (int s = 0; s < 2; s++)
+                        uact_label(a->nundo[s] ? a->undo[s][a->nundo[s] - 1] : NULL, lab[s], sizeof(lab[s]));
+                    snprintf(items, sizeof(items), "%s\n%sUndo%s%s\n%sRedo%s%s",
+                             g_nav ? "New folder...\nTerminal here\nRead the folder again\nIcons or list\nAdd this folder to Places\nNew tab" :
+                                     "New folder...\nTerminal here\nRead the folder again\nIcons or list",
+                             a->nundo[0] ? "" : "~", a->nundo[0] ? " " : "", a->nundo[0] ? lab[0] : "",
+                             a->nundo[1] ? "" : "~", a->nundo[1] ? " " : "", a->nundo[1] ? lab[1] : "");
+                    wlwin_menu(w, items);
                 }
                 w->redraw = true;
             }
@@ -10109,7 +10491,10 @@ static void menu_event(struct wlwin *w, int index)
         else if (index == 1)
             md_sel_all(a->pv.md);
     } else if (kind == 2) {
-        if (index == 0)
+        int nfix = g_nav ? 6 : 4;                                       /* the items before Undo / Redo */
+        if (index == nfix || index == nfix + 1)
+            do_undo(a, index == nfix + 1);
+        else if (index == 0)
             press_fkey(a, F_MKDIR);
         else if (index == 1)
             press_fkey(a, F_TERM);
@@ -10652,6 +11037,207 @@ static void find_selftest(void)
     remove_tree(dir, 0, path, sizeof(path));
 }
 
+/* Puts the cursor of pane `i` on `name` (no marks) and makes it the active pane. */
+static void undo_pick(struct app *a, int i, const char *name)
+{
+    a->act = i;
+    for (int k = 0; k < a->pane[i].n; k++)
+        a->pane[i].e[k].marked = false;
+    int r = hit_row(&a->pane[i], name);
+    if (r >= 0)
+        a->pane[i].sel = r;
+}
+
+static bool exists_at(const char *dir, const char *name)
+{
+    char p[PATH_MAX];
+    snprintf(p, sizeof(p), "%s/%s", dir, name);
+    return access(p, F_OK) == 0;
+}
+
+static void undo_selftest(void)
+{
+    static struct app a;
+    memset(&a, 0, sizeof(a));
+    a.dual = true;
+    a.ino_fd = -1;
+    a.sync_jobs = true;
+    a.win.bw = 800;
+    a.win.bh = 400;
+    a.rows_visible = 10;
+    char dir[] = "/tmp/mellagui-files-undo-XXXXXX", L[PATH_MAX], R[PATH_MAX], xdg[PATH_MAX], tf[PATH_MAX + 16], p[PATH_MAX + 32];
+    if (!mkdtemp(dir))
+        return;
+    snprintf(L, sizeof(L), "%s/left", dir);
+    snprintf(R, sizeof(R), "%s/right", dir);
+    snprintf(xdg, sizeof(xdg), "%s/data", dir);
+    snprintf(tf, sizeof(tf), "%s/Trash/files", xdg);
+    mkdir(L, 0755);
+    mkdir(R, 0755);
+    setenv("XDG_DATA_HOME", xdg, 1);
+    touch(L, "a.txt", "aaa", 3);
+    touch(L, "b.txt", "bbb", 3);
+    touch(L, "c.txt", "ccc", 3);
+    go_to(&a, &a.pane[0], L, NULL);
+    go_to(&a, &a.pane[1], R, NULL);
+
+    do_undo(&a, false);
+    CHECK(strstr(a.msg, "Nothing to undo"), "an empty history: %s", a.msg);
+    do_undo(&a, true);
+    CHECK(strstr(a.msg, "Nothing to redo"), "nothing to redo: %s", a.msg);
+
+    /* rename: Ctrl+Z gives the old name back, Ctrl+Y the new one, the cursor follows */
+    undo_pick(&a, 0, "a.txt");
+    do_rename(&a, "renamed.txt");
+    CHECK(exists_at(L, "renamed.txt") && !exists_at(L, "a.txt") && a.nundo[0] == 1, "renamed, one step to undo (%d)", a.nundo[0]);
+    do_undo(&a, false);
+    CHECK(exists_at(L, "a.txt") && !exists_at(L, "renamed.txt") && strstr(a.msg, "Undone: rename of a.txt") && a.nundo[0] == 0 && a.nundo[1] == 1,
+          "rename undone: %s", a.msg);
+    CHECK(!strcmp(row_name(&a.pane[0], a.pane[0].sel), "a.txt"), "the cursor is on the old name (%s)", row_name(&a.pane[0], a.pane[0].sel));
+    do_undo(&a, true);
+    CHECK(exists_at(L, "renamed.txt") && !exists_at(L, "a.txt") && strstr(a.msg, "Redone: rename of a.txt") && a.nundo[0] == 1 && a.nundo[1] == 0,
+          "rename redone: %s", a.msg);
+    do_undo(&a, false);
+
+    /* a new operation forgets what could be redone */
+    undo_pick(&a, 0, "a.txt");
+    do_rename(&a, "x.txt");
+    do_undo(&a, false);
+    CHECK(a.nundo[1] == 1, "one to redo");
+    undo_pick(&a, 0, "b.txt");
+    do_rename(&a, "y.txt");
+    CHECK(a.nundo[1] == 0 && a.nundo[0] == 1, "a new rename empties the redo list (%d %d)", a.nundo[0], a.nundo[1]);
+    do_undo(&a, false);
+
+    /* copy: the undo puts the copy in the trash (not deleted), the original stays; redo copies again */
+    undo_pick(&a, 0, "a.txt");
+    do_copy_move(&a, R, false);
+    CHECK(exists_at(R, "a.txt") && exists_at(L, "a.txt"), "copied: %s", a.msg);
+    do_undo(&a, false);
+    CHECK(!exists_at(R, "a.txt") && exists_at(L, "a.txt") && exists_at(tf, "a.txt") && strstr(a.msg, "Undone: copy of a.txt (the copy is in the trash)"),
+          "copy undone: %s", a.msg);
+    do_undo(&a, true);
+    snprintf(p, sizeof(p), "%s/a.txt", R);
+    CHECK(file_is(p, "aaa") && strstr(a.msg, "Redone: copy"), "copy redone: %s", a.msg);
+    snprintf(p, sizeof(p), "%s/a.txt", tf);                               /* (the trash is cleaned for the next steps) */
+    unlink(p);
+    snprintf(p, sizeof(p), "%s/Trash/info/a.txt.trashinfo", xdg);
+    unlink(p);
+    snprintf(p, sizeof(p), "%s/a.txt", R);
+    unlink(p);
+    hist_clear(&a, 0);
+    reread(&a);
+
+    /* move of two marked files: both go back with one Ctrl+Z, the marks of the pane are left alone by an undo */
+    a.act = 0;
+    for (int k = 0; k < a.pane[0].n; k++)
+        a.pane[0].e[k].marked = !strcmp(a.pane[0].e[k].name, "b.txt") || !strcmp(a.pane[0].e[k].name, "c.txt");
+    do_copy_move(&a, R, true);
+    CHECK(exists_at(R, "b.txt") && exists_at(R, "c.txt") && !exists_at(L, "b.txt") && !exists_at(L, "c.txt"), "moved two: %s", a.msg);
+    a.pane[0].e[0].marked = true;
+    do_undo(&a, false);
+    CHECK(exists_at(L, "b.txt") && exists_at(L, "c.txt") && !exists_at(R, "b.txt") && strstr(a.msg, "Undone: move of 2 items"), "move undone: %s", a.msg);
+    CHECK(count_marked(&a.pane[0]) == 1, "the marks stay (%d)", count_marked(&a.pane[0]));
+    do_undo(&a, true);
+    CHECK(exists_at(R, "b.txt") && exists_at(R, "c.txt") && !exists_at(L, "c.txt"), "move redone: %s", a.msg);
+
+    /* the old place is taken again: nothing is replaced, the rest is done, the step is forgotten */
+    touch(L, "b.txt", "new b", 5);
+    do_undo(&a, false);
+    snprintf(p, sizeof(p), "%s/b.txt", L);
+    CHECK(file_is(p, "new b") && exists_at(R, "b.txt") && exists_at(L, "c.txt") && strstr(a.msg, "Undid 1 of 2") && strstr(a.msg, "not replaced"),
+          "a taken name is not replaced: %s", a.msg);
+    CHECK(a.nundo[0] == 0 && a.nundo[1] == 1 && a.undo[1][0]->n == 1, "only what was done can be redone");
+    hist_clear(&a, 1);
+
+    /* a new folder with folders on the way: undo removes what was made while it is empty */
+    a.act = 1;
+    do_mkdir(&a, "n1/n2");
+    CHECK(exists_at(R, "n1/n2") && a.nundo[0] == 1 && a.undo[0][0]->n == 2, "two folders made");
+    do_undo(&a, false);
+    CHECK(!exists_at(R, "n1") && strstr(a.msg, "Undone: new folder n2"), "new folder undone: %s", a.msg);
+    do_undo(&a, true);
+    CHECK(exists_at(R, "n1/n2"), "new folder redone: %s", a.msg);
+    touch(R, "n1/n2/keep.txt", "k", 1);
+    do_undo(&a, false);
+    CHECK(exists_at(R, "n1/n2/keep.txt") && strstr(a.msg, "not empty") && a.nundo[0] == 0 && a.nundo[1] == 0, "a folder with something in it stays: %s", a.msg);
+    do_mkdir(&a, "n1/n3");                                                /* (n1 is there: only n3 is ours) */
+    CHECK(a.nundo[0] == 1 && a.undo[0][0]->n == 1, "only what was made is recorded");
+    do_undo(&a, false);
+    CHECK(exists_at(R, "n1") && !exists_at(R, "n1/n3"), "n1 stays");
+
+    /* delete to the trash: Ctrl+Z puts it back (the info file goes), redo trashes it again under a new name */
+    go_to(&a, &a.pane[0], L, NULL);
+    undo_pick(&a, 0, "c.txt");
+    do_delete(&a, false);
+    CHECK(!exists_at(L, "c.txt") && exists_at(tf, "c.txt"), "trashed: %s", a.msg);
+    do_undo(&a, false);
+    snprintf(p, sizeof(p), "%s/Trash/info/c.txt.trashinfo", xdg);
+    CHECK(exists_at(L, "c.txt") && !exists_at(tf, "c.txt") && access(p, F_OK) != 0 && strstr(a.msg, "Undone: delete of c.txt"), "trash undone: %s", a.msg);
+    CHECK(!strcmp(row_name(&a.pane[0], a.pane[0].sel), "c.txt"), "the cursor is on it (%s)", row_name(&a.pane[0], a.pane[0].sel));
+    touch(tf, "c.txt", "squatter", 8);                                    /* the old name in the trash is taken: redo gets another */
+    do_undo(&a, true);
+    CHECK(!exists_at(L, "c.txt") && exists_at(tf, "c.txt.2") && a.nundo[0] == 1 && strstr(a.undo[0][0]->it[0].to, "c.txt.2"), "trash redone: %s", a.msg);
+    do_undo(&a, false);
+    snprintf(p, sizeof(p), "%s/c.txt", L);
+    CHECK(file_is(p, "ccc") && !exists_at(tf, "c.txt.2"), "and undone under its new name: %s", a.msg);
+    snprintf(p, sizeof(p), "%s/c.txt", tf);
+    unlink(p);
+
+    /* put back from the trash: undo trashes it again, redo puts it back again */
+    undo_pick(&a, 0, "c.txt");
+    do_delete(&a, false);
+    go_to(&a, &a.pane[0], tf, NULL);
+    undo_pick(&a, 0, "c.txt");
+    do_restore(&a);
+    CHECK(exists_at(L, "c.txt") && !exists_at(tf, "c.txt") && a.nundo[0] == 2 && a.undo[0][1]->kind == U_RESTORE, "put back: %s", a.msg);
+    do_undo(&a, false);
+    CHECK(!exists_at(L, "c.txt") && exists_at(tf, "c.txt") && strstr(a.msg, "Undone: put back of c.txt"), "put back undone: %s", a.msg);
+    do_undo(&a, true);
+    CHECK(exists_at(L, "c.txt") && !exists_at(tf, "c.txt") && strstr(a.msg, "Redone: put back"), "put back redone: %s", a.msg);
+    hist_clear(&a, 0);
+    hist_clear(&a, 1);
+
+    /* a delete for good and a replaced file are not recorded */
+    go_to(&a, &a.pane[0], L, NULL);
+    undo_pick(&a, 0, "c.txt");
+    do_delete(&a, true);
+    CHECK(!exists_at(L, "c.txt") && a.nundo[0] == 0, "a delete for good cannot be undone (%d)", a.nundo[0]);
+    touch(R, "y.txt", "old", 3);
+    touch(L, "y.txt", "new", 3);
+    reread(&a);
+    undo_pick(&a, 0, "y.txt");
+    a.rep_mode = REP_REPLACE;
+    do_copy_move(&a, R, false);
+    a.rep_mode = REP_ASK;
+    snprintf(p, sizeof(p), "%s/y.txt", R);
+    CHECK(file_is(p, "new") && a.nundo[0] == 0, "a replace is not recorded (%d)", a.nundo[0]);
+
+    /* the list keeps the newest UNDO_MAX steps */
+    undo_pick(&a, 0, "y.txt");
+    for (int k = 0; k < UNDO_MAX + 6; k++)
+        do_rename(&a, k % 2 ? "y.txt" : "z.txt");
+    CHECK(a.nundo[0] == UNDO_MAX, "at most %d steps (%d)", UNDO_MAX, a.nundo[0]);
+    char lab[NAME_MAX + 40];
+    uact_label(a.undo[0][UNDO_MAX - 1], lab, sizeof(lab));
+    CHECK(!strcmp(lab, "rename of z.txt"), "the newest is last: %s", lab);
+    while (a.nundo[0])
+        do_undo(&a, false);
+    CHECK(exists_at(L, "y.txt") && !exists_at(L, "z.txt"), "every step undone in turn");
+
+    hist_clear(&a, 0);
+    hist_clear(&a, 1);
+    for (int i = 0; i < 2; i++) {
+        entries_free(&a.pane[i]);
+        free(a.pane[i].e);
+        while (a.hist[i].n)
+            history_drop(&a.hist[i], 0);
+    }
+    char cmd[PATH_MAX + 32];
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+    if (system(cmd) != 0) {}
+}
+
 static int selftest(void)
 {
     char out[PATH_MAX];
@@ -11157,6 +11743,8 @@ static int selftest(void)
     tl_job = NULL;
     job_free(cj);
 
+    hist_clear(&a, 0);
+    hist_clear(&a, 1);
     entries_free(&a.pane[0]);
     entries_free(&a.pane[1]);
     free(a.pane[0].e);
@@ -11168,6 +11756,7 @@ static int selftest(void)
     icons_selftest();
     tabs_selftest();
     find_selftest();
+    undo_selftest();
     puts(bad ? "selftest FAILED" : "selftest ok");
     return bad ? 1 : 0;
 }

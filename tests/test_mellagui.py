@@ -15527,7 +15527,7 @@ class TestServer(Base):
         self.press('switch')
         self.dump(r'^page=service .* confirm=1 ')
         ctl.tap(KEY_ENTER)
-        self.dump(r'^msg=Turned off apache2\.service: done$')
+        self.dump(r'^msg=Turned off apache2\.service: done  -  Ctrl\+Z undoes it$')
         self.assertEqual(self.helper_calls(), ['systemctl disable --now apache2.service'])
         with open(os.path.join(self.dir, 'sudo.log')) as f:
             asked = f.read()
@@ -15545,7 +15545,7 @@ class TestServer(Base):
         self.log_in()
         self.dump(r'^page=service .* confirm=1 ')
         ctl.tap(KEY_ENTER)
-        self.dump(r'^msg=Turned off apache2\.service: done$')
+        self.dump(r'^msg=Turned off apache2\.service: done ')
 
     def test_a_settings_file_is_changed_as_a_copy_shown_checked_kept_and_put_back(self):
         self.start()
@@ -15565,7 +15565,7 @@ class TestServer(Base):
         self.assertEqual(self.read('etc/apache2/apache2.conf'), before, 'nothing is written before Apply')
         self.press('apply')
         self.log_in()
-        self.dump(r'^msg=/etc/apache2/apache2\.conf is saved, checked and in use$')
+        self.dump(r'^msg=/etc/apache2/apache2\.conf is saved, checked and in use  -  Ctrl\+Z undoes it$')
         self.assertIn('Timeout 60', self.read('etc/apache2/apache2.conf'))
         self.assertEqual(self.helper_calls(), ['apache2ctl configtest', 'systemctl try-reload-or-restart apache2.service'])
         backups = os.path.join(self.root, 'var/backups/mellagui-server')
@@ -15590,18 +15590,18 @@ class TestServer(Base):
         self.dump(r'^changeerr 0 /etc/apache2/apache2\.conf was changed by someone else meanwhile')
         self.assertIn('# by hand', self.read('etc/apache2/apache2.conf'))
         self.press('discard')
-        self.dump(r'^msg=The change of /etc/apache2/apache2\.conf is discarded$')
+        self.dump(r'^msg=The change of /etc/apache2/apache2\.conf is discarded  -  Ctrl\+Z brings it back$')
 
         for _ in range(8):
             ctl.tap(KEY_UP)
         self.dump(r'^page=host ')
-        for _ in range(7):
+        for _ in range(8):                                                        # (History is in the sidebar now, under Alerts)
             ctl.tap(KEY_DOWN)
         self.dump(r'^service Websites ')
         self.press('restore', self.cfile('/etc/apache2/apache2.conf'))
         self.dump(r'confirm=4 ')
         ctl.tap(KEY_ENTER)
-        self.dump(r'^msg=The previous version is back')
+        self.dump(r'^step undo Put back the previous version of /etc/apache2/apache2\.conf$')
         self.assertEqual(self.read('etc/apache2/apache2.conf'), before)
 
     def test_the_ssh_form_writes_a_drop_in_file_that_comes_back_unless_it_is_kept(self):
@@ -15629,7 +15629,7 @@ class TestServer(Base):
         self.press('apply')
         self.dump(r'confirm=3 ')
         ctl.tap(KEY_ENTER)
-        self.dump(r'^msg=/etc/ssh/sshd_config\.d/00-mellagui\.conf is kept$')
+        self.dump(r'^msg=/etc/ssh/sshd_config\.d/00-mellagui\.conf is kept  -  Ctrl\+Z undoes it$')
         time.sleep(2.5)
         self.assertIn('PasswordAuthentication no', self.read(dropin))
         self.assertNotRegex(self.dump(r'^page=changes '), r'(?m)^change ')
@@ -15657,6 +15657,121 @@ class TestServer(Base):
             time.sleep(0.1)
         self.assertIsNone(self.read(dropin))
 
+    def chord(self, code, *mods):
+        for m in mods:
+            ctl.key(m, True)
+        ctl.tap(code)
+        for m in reversed(mods):
+            ctl.key(m, False)
+
+    def undo(self, redo=False):
+        self.chord(21 if redo else 44, KEY_LEFTCTRL)                              # Ctrl+Y / Ctrl+Z
+
+    def yes(self):
+        self.dump(r' confirm=6 ')
+        ctl.tap(KEY_ENTER)
+
+    def test_a_switch_is_undone_and_done_again_after_a_question(self):
+        self.start()
+        self.go_to(7, 'Websites')
+        self.undo()
+        self.dump(r'^msg=There is nothing to undo$')
+        self.press('switch')
+        self.log_in()
+        self.dump(r' confirm=1 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^history undo=1 redo=0$')
+        self.undo()
+        self.dump(r' confirm=6 ')
+        ctl.tap(KEY_ESC)
+        self.dump(r' confirm=0 ')
+        self.assertEqual(len(self.helper_calls()), 1, 'Esc undoes nothing')
+        self.press('undo')                                                        # the drop above the login button
+        self.yes()
+        self.dump(r'^msg=Undone: Turned off apache2\.service$')
+        self.dump(r'^history undo=0 redo=1$')
+        self.assertEqual(self.helper_calls()[1:], ['systemctl enable apache2.service', 'systemctl start apache2.service'])
+        self.chord(44, KEY_LEFTCTRL, KEY_LEFTSHIFT)
+        self.yes()
+        self.dump(r'^msg=Done again: Turned off apache2\.service$')
+        self.assertEqual(self.helper_calls()[3:], ['systemctl disable apache2.service', 'systemctl stop apache2.service'])
+        self.press('login')                                                       # logged out: the password first, then the question
+        self.dump(r'^session 0 ')
+        self.undo()
+        self.log_in()
+        self.yes()
+        self.dump(r'^msg=Undone: ')
+
+    def test_a_change_of_a_file_is_undone_unless_somebody_else_changed_it(self):
+        name = 'etc/apache2/apache2.conf'
+        self.start()
+        self.go_to(7, 'Websites')
+        before = self.read(name)
+        self.press('file', self.cfile('/' + name))
+        self.dump(r'^msg=Editing a copy ')
+        copy = self.copy_of('apache2.conf')
+        with open(copy, 'w') as f:
+            f.write('Timeout 60\n')
+        self.press('review', self.cfile('/' + name))
+        self.press('discard')                                                     # thrown away, and brought back: nothing needs the password
+        self.dump(r'^step undo Discarded a change of /etc/apache2/apache2\.conf$')
+        with open(copy) as f:
+            self.assertEqual(f.read(), before)
+        self.undo()
+        self.dump(r'^diff \+ Timeout 60$')
+        self.undo(redo=True)
+        self.dump(r'^history undo=1 redo=0$')
+        self.undo()
+        self.press('apply')
+        self.log_in()
+        self.dump(r'^step undo Changed /etc/apache2/apache2\.conf$')
+        self.assertEqual(self.read(name), 'Timeout 60\n')
+        self.undo()
+        self.yes()
+        self.dump(r'^msg=Undone: Changed ')
+        self.assertEqual(self.read(name), before)
+        with open(copy) as f:
+            self.assertEqual(f.read(), before, 'the copy that may be open in the editor follows')
+        self.undo(redo=True)
+        self.yes()
+        self.dump(r'^msg=Done again: Changed ')
+        self.assertEqual(self.read(name), 'Timeout 60\n')
+        with open(os.path.join(self.root, name), 'a') as f:
+            f.write('# by hand\n')
+        self.undo()
+        self.yes()
+        self.dump(r'changed by someone else meanwhile.*\(that step is forgotten\)$')
+        self.assertIn('# by hand', self.read(name))
+        self.dump(r'^history undo=0 redo=0$')
+
+    def test_undoing_a_new_ssh_file_removes_it_and_that_too_must_be_kept(self):
+        dropin = 'etc/ssh/sshd_config.d/00-mellagui.conf'
+        self.start(MELLAGUI_HELPER_GUARD='2')
+        self.go_to(6, 'Remote Login (SSH)')
+        self.press('login')
+        self.log_in()
+        self.dump(r'^ssh valid=1 ')
+        self.press('sshpw', 0)
+        self.press('sshsave')
+        self.press('apply')
+        self.dump(r' confirm=3 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^history undo=1 redo=0$')
+        written = self.read(dropin)
+        self.undo()
+        self.yes()
+        self.dump(r' confirm=3 ')
+        self.assertIsNone(self.read(dropin))
+        self.dump(r'^msg=\S+ not confirmed in time, the old file is back$')          # not kept: it is there again, and still to be undone
+        self.assertEqual(self.read(dropin), written)
+        self.dump(r'^history undo=1 redo=0$')
+        self.undo()
+        self.yes()
+        self.dump(r' confirm=3 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^history undo=0 redo=1$')
+        self.assertIsNone(self.read(dropin))
+
     def test_the_helper_does_only_what_is_on_its_list(self):
         if not os.path.exists(self.HELPER):
             self.skipTest('mellagui-server-helper not built')
@@ -15669,7 +15784,8 @@ class TestServer(Base):
         os.symlink('../passwd', os.path.join(root, 'etc/apache2/passwd'))
         asks = ['read /etc/passwd', 'read /etc/ssh/../passwd', 'read /etc/ssh/sshd_config.d/out.conf', 'read /etc/apache2/passwd',
                 'write /etc/passwd - 0', 'write /etc/ssh/sshd_config.d/out.conf - 0', 'unit enable --root=/ x.service', 'unit mask ssh.service',
-                'unit enable ssh', 'rm -rf /', 'read /etc/ssh/sshd_config']
+                'unit enable ssh', 'rm -rf /', 'remove /etc/passwd -', 'previous /etc/passwd', 'state ssh.service', 'state ssh.service 1x',
+                'state --now 11', 'remove /etc/ssh/sshd_config 0000', 'read /etc/ssh/sshd_config']
         r = subprocess.run([self.HELPER], input='a password nobody asked for\nmellagui-server\n' + ''.join(a + '\n' for a in asks), text=True,
                            capture_output=True, timeout=20, env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=d))
         out = r.stdout

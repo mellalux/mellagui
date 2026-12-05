@@ -22,6 +22,9 @@
  * helper keep the old file, write, run the program that checks the settings, put the old file back when it says no, and take the change into
  * use. A change of SSH, the network or the firewall comes back by itself unless it is confirmed within a minute. "Previous version" puts the
  * last backup back. The SSH page has a short form (port, password login, root login) that writes a drop-in file of its own the same way.
+ * Ctrl+Z (the Undo drop above the login button, or the page History) takes back the last switch, applied change, put back version or discarded
+ * change; Ctrl+Shift+Z / Ctrl+Y does it again. A step that touches the machine asks first, and a file is only written back when it still holds
+ * what that step left there. The history lives as long as the window.
  *
  * Programs run in the background with a time limit, in two lanes (systemctl, journalctl): the window never waits for one, and a slow read of a
  * big journal does not hold up the services.
@@ -85,7 +88,9 @@
 #define ROW_H 24
 #define SIDE_ROW 28
 #define SIDE_HEAD 26
-#define LOGIN_H 52                      /* the foot of the sidebar: the administrator button */
+#define LOGIN_H 52                      /* the foot of the sidebar: the administrator button ... */
+#define UNDO_H 36                       /* ... and above it Undo / Redo, once there is something to take back */
+#define HIST_MAX 32                     /* steps kept on each side */
 #define MAX_CF 64                       /* rows of the "Settings files" of a service */
 #define MAX_DIR_FILES 24                /* files shown of a settings folder */
 #define DIFF_ROW 18
@@ -244,8 +249,8 @@ struct show {                           /* systemctl show UNIT */
     bool valid;
 };
 
-enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES };
-static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes" };
+enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES, P_HISTORY };
+static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes", "history" };
 
 enum side_kind { S_HEAD, S_PAGE, S_ENTRY };
 struct side_item {
@@ -265,14 +270,29 @@ struct job {
 
 enum hit_kind {
     H_NONE, H_SIDE, H_TAB, H_SWITCH, H_USWITCH, H_FILE, H_OPEN_LOGS, H_ALERT, H_LOGPRI, H_LOGTIME, H_SEARCH, H_UNIT_CLEAR, H_ALLROW, H_SYSTEM,
-    H_RELOAD, H_LINE, H_LOGIN, H_REVIEW, H_RESTORE, H_APPLY, H_DISCARD, H_EDIT, H_PORT, H_SSHPW, H_SSHROOT, H_SSHSAVE
+    H_RELOAD, H_LINE, H_LOGIN, H_REVIEW, H_RESTORE, H_APPLY, H_DISCARD, H_EDIT, H_PORT, H_SSHPW, H_SSHROOT, H_SSHSAVE, H_UNDO, H_REDO
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave" };
-enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT };     /* the modal card that is open */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_RESTORE, T_SSHD, T_CONFIRM, T_REVERT };     /* the requests of the helper */
+    "sshsave", "undo", "redo" };
+enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST };     /* the modal card that is open */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST };    /* what was asked for before logging in */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT };     /* the requests of the helper */
+/* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
+enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD };
+struct step {
+    enum step_kind kind;
+    char what[300];                     /* "Turned off apache2.service" */
+    time_t when;
+    struct {                            /* ST_SWITCH */
+        char name[100];
+        char boot[2], run[2];           /* '1', '0' or '-' (nothing to do about it) */
+    } unit[2];
+    int nunit;
+    char path[256];                     /* ST_FILE, ST_DISCARD (there 1 is the change that was thrown away) */
+    char *text[2];                      /* NULL: the file was not there */
+    size_t len[2];
+};
 struct cfile {                          /* a row of "Settings files" */
     char path[256];
     bool dir;
@@ -388,14 +408,17 @@ struct app {
         int j;
         char path[256];
     } pend;
-    char unit_what[200];                /* what the switch that was pressed does, in words */
     char asked[256];                    /* the file that was asked to be read / put back */
     long long guard_until;              /* C_GUARD: when the helper takes the change back */
     char guard_path[256];
-    int guard_draft;                    /* ... the draft it came from, -1 none */
-    int wr;                             /* the draft that is being written, and what was sent */
-    char *sent;
-    size_t nsent;
+    struct {                            /* the step the helper is at work on */
+        struct step *s;                 /* NULL none */
+        int side;                       /* -1 a new one, 0 an undo, 1 a redo */
+        int draft;                      /* a new one: the draft it applies, -1 none */
+    } op;
+    struct step *hist[2][HIST_MAX];     /* [0] what Ctrl+Z takes back, [1] what Ctrl+Shift+Z / Ctrl+Y does again; the newest last */
+    int nhist[2];
+    int hist_side;                      /* C_HIST: which */
     /* settings files and the changes to them */
     struct srv_drafts drafts;
     struct srv_dline *diff[SRV_MAX_DRAFTS];
@@ -805,6 +828,8 @@ static void side_build(struct app *a)
     side_add(a, S_PAGE, P_ALERTS, 0, "Alerts");
     if (srv_drafts_changed(&a->drafts) || a->page == P_CHANGES)
         side_add(a, S_PAGE, P_CHANGES, 0, "Changes");
+    if (a->nhist[0] || a->nhist[1] || a->page == P_HISTORY)
+        side_add(a, S_PAGE, P_HISTORY, 0, "History");
     side_add(a, S_PAGE, P_LOGS, 0, "Logs");
     side_add(a, S_PAGE, P_STATS, 0, "Stats");
     side_add(a, S_HEAD, P_USERS, 0, "ACCOUNTS");
@@ -1961,6 +1986,250 @@ static void still_busy(struct app *a)
     msg(a, "%s", "The helper is still busy with the last request: try again in a moment");
 }
 
+/* ---- the steps that can be taken back --------------------------------------------------------------------------------------- */
+
+static struct step *step_new(enum step_kind kind, const char *path)
+{
+    struct step *s = calloc(1, sizeof(*s));
+    if (s) {
+        s->kind = kind;
+        s->when = time(NULL);
+        snprintf(s->path, sizeof(s->path), "%.255s", path ? path : "");
+    }
+    return s;
+}
+
+static void step_free(struct step *s)
+{
+    if (!s)
+        return;
+    free(s->text[0]);
+    free(s->text[1]);
+    free(s);
+}
+
+static bool step_text(struct step *s, int k, const char *text, size_t n)
+{
+    free(s->text[k]);
+    s->text[k] = NULL;
+    s->len[k] = 0;
+    if (!text)
+        return true;
+    s->text[k] = malloc(n + 1);
+    if (!s->text[k])
+        return false;
+    memcpy(s->text[k], text, n);
+    s->text[k][n] = 0;
+    s->len[k] = n;
+    return true;
+}
+
+static void step_push(struct app *a, int side, struct step *s)
+{
+    if (a->nhist[side] == HIST_MAX) {
+        step_free(a->hist[side][0]);
+        memmove(&a->hist[side][0], &a->hist[side][1], (HIST_MAX - 1) * sizeof(a->hist[side][0]));
+        a->nhist[side]--;
+    }
+    a->hist[side][a->nhist[side]++] = s;
+}
+
+static void steps_clear(struct app *a, int side)
+{
+    while (a->nhist[side])
+        step_free(a->hist[side][--a->nhist[side]]);
+}
+
+static char *file_text(const char *path, size_t *n);
+
+/* A new step was taken: it can be undone, and what had been undone cannot be done again any more. */
+static void step_done_new(struct app *a, struct step *s)
+{
+    steps_clear(a, 1);
+    step_push(a, 0, s);
+    side_build(a);
+}
+
+/* The helper is through with the step it was at (`ok`: it did it; else `why` it did not). */
+static void op_end(struct app *a, bool ok, const char *why)
+{
+    struct step *s = a->op.s;
+    int side = a->op.side;
+    a->op.s = NULL;
+    a->action_busy = false;
+    if (!s)
+        return;
+    if (ok && s->kind == ST_FILE) {
+        struct srv_draft *d = side < 0 && a->op.draft >= 0 ? &a->drafts.d[a->op.draft] : srv_draft_find(&a->drafts, s->path);
+        if (side < 0 && a->op.draft >= 0 && d && d->used)
+            srv_draft_applied(d, s->text[1] ? s->text[1] : "", s->len[1]);
+        else if (d && d->used && !d->changed) {                         /* (its copy, maybe open in the editor, follows the file) */
+            const char *now = s->text[side == 0 ? 0 : 1];
+            srv_draft_open(&a->drafts, s->path, now ? now : "", s->len[side == 0 ? 0 : 1], now != NULL);
+        }
+    }
+    if (side < 0) {
+        if (ok) {
+            if (why)
+                msg(a, "%.220s  -  Ctrl+Z undoes it", why);
+            step_done_new(a, s);
+        } else {
+            msg(a, "%.290s", why ? why : "It did not happen");
+            step_free(s);
+        }
+    } else if (a->nhist[side] && a->hist[side][a->nhist[side] - 1] == s) {
+        if (ok) {
+            a->nhist[side]--;
+            step_push(a, !side, s);
+            msg(a, "%s: %.270s", side ? "Done again" : "Undone", s->what);
+        } else if (why && strstr(why, "changed by someone else")) {     /* it will never fit again */
+            a->nhist[side]--;
+            step_free(s);
+            msg(a, "%.250s  (that step is forgotten)", why);
+        } else {
+            msg(a, "%.290s", why ? why : "It did not happen");
+        }
+    }
+    changes_refresh(a);
+    ssh_forget(a);
+    a->next_files = 0;                                                  /* (what starts at boot may have changed) */
+    queue_refresh(a);
+    queue_page(a);
+}
+
+/* Writes the file of the step that is at work: how it was (an undo) or how the step leaves it. */
+static void op_write(struct app *a)
+{
+    struct step *s = a->op.s;
+    int to = a->op.side == 0 ? 0 : 1, from = !to;
+    char hash[2 * LM_SHA256_LEN + 1] = "-";
+    if (s->text[from])
+        srv_hash(s->text[from], s->len[from], hash);
+    bool sent = s->text[to] ? srvsess_send(&a->sess, T_WRITE, s->text[to], s->len[to], "write %s %s %zu", s->path, hash, s->len[to])
+                            : srvsess_send(&a->sess, T_WRITE, NULL, 0, "remove %s %s", s->path, hash);
+    if (!sent) {
+        if (a->op.side < 0)
+            step_free(s);
+        a->op.s = NULL;
+        a->action_busy = false;
+        still_busy(a);
+        return;
+    }
+    a->action_busy = true;
+    msg(a, "%s %s ...", a->op.side == 0 ? "Putting back" : "Applying", s->path);
+}
+
+/* A change that was thrown away comes back into Changes, or goes again: nothing on the machine is touched. */
+static void step_discard(struct app *a, int side)
+{
+    struct step *s = a->hist[side][a->nhist[side] - 1];
+    struct srv_draft *d = srv_draft_find(&a->drafts, s->path);
+    bool ok = false;
+    if (side == 0) {
+        if (d && d->changed) {
+            msg(a, "Another change of %s waits already: apply or discard it first", s->path);
+            return;
+        }
+        d = srv_draft_open(&a->drafts, s->path, s->text[0] ? s->text[0] : "", s->len[0], s->text[0] != NULL);
+        ok = d && srv_draft_set(d, s->text[1], s->len[1]);
+    } else if (d && d->changed && d->nnow == s->len[1] && !memcmp(d->now, s->text[1], s->len[1])) {
+        srv_draft_discard(d);
+        ok = true;
+    } else {
+        msg(a, "The change of %s is not the same any more", s->path);
+    }
+    if (ok) {
+        a->nhist[side]--;
+        step_push(a, !side, s);
+        msg(a, "%s: %.270s", side ? "Done again" : "Undone", s->what);
+    }
+    changes_refresh(a);
+}
+
+/* Ctrl+Z (side 0) / Ctrl+Shift+Z (side 1): what touches the machine needs the administrator and asks first. */
+static void ask_history(struct app *a, int side)
+{
+    if (a->action_busy)
+        return;
+    if (!a->nhist[side]) {
+        msg(a, "%s", side ? "There is nothing to do again" : "There is nothing to undo");
+        return;
+    }
+    if (a->hist[side][a->nhist[side] - 1]->kind == ST_DISCARD) {
+        step_discard(a, side);
+        return;
+    }
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_HIST, side, NULL);
+        return;
+    }
+    a->confirm = C_HIST;
+    a->hist_side = side;
+    a->card_hover = a->card_down = -1;
+    a->sfocus = a->pfocus = false;
+}
+
+static void run_history(struct app *a)
+{
+    int side = a->hist_side;
+    if (!a->nhist[side] || a->action_busy)
+        return;
+    struct step *s = a->hist[side][a->nhist[side] - 1];
+    a->op.s = s;
+    a->op.side = side;
+    a->op.draft = -1;
+    if (s->kind == ST_FILE) {
+        op_write(a);
+        return;
+    }
+    char list[300] = "";
+    for (int i = 0; i < s->nunit; i++)
+        snprintf(list + strlen(list), sizeof(list) - strlen(list), " %s %c%c", s->unit[i].name, s->unit[i].boot[side], s->unit[i].run[side]);
+    if (!srvsess_send(&a->sess, T_UNIT, NULL, 0, "state%s", list)) {     /* (side 0 = how it was before, 1 = how the step left it) */
+        a->op.s = NULL;
+        still_busy(a);
+        return;
+    }
+    a->action_busy = true;
+    msg(a, "%s: %.270s ...", side ? "Doing again" : "Undoing", s->what);
+}
+
+/* "Previous version": the newest backup and what is there now are fetched, then it is a change like any other. */
+static void restore_write(struct app *a)
+{
+    struct step *s = a->op.s;
+    if (s->text[0] && s->len[0] == s->len[1] && !memcmp(s->text[0], s->text[1], s->len[1])) {
+        op_end(a, false, "The file is the same as its previous version already");
+        return;
+    }
+    op_write(a);
+}
+
+static void restore_previous(struct app *a, const char *text, size_t n)
+{
+    struct step *s = a->op.s;
+    if (!step_text(s, 1, text, n)) {
+        op_end(a, false, "No memory");
+        return;
+    }
+    if (!exists(s->path)) {
+        restore_write(a);
+        return;
+    }
+    size_t now_n = 0;
+    char *now = file_text(s->path, &now_n);
+    if (now) {
+        bool ok = step_text(s, 0, now, now_n);
+        free(now);
+        if (ok)
+            restore_write(a);
+        else
+            op_end(a, false, "No memory");
+    } else if (!srvsess_send(&a->sess, T_CUR, NULL, 0, "read %s", s->path)) {
+        op_end(a, false, "The helper is still busy with the last request");
+    }
+}
+
 /* systemctl enable / disable --now, by the helper. Turning a socket activated service off takes both halves, else the one left would bring it back. */
 static void switch_unit(struct app *a, int j, bool on)
 {
@@ -1975,13 +2244,30 @@ static void switch_unit(struct app *a, int j, bool on)
     }
     char units[210];
     snprintf(units, sizeof(units), "%.99s%s%.99s", e->units[j], k >= 0 ? " " : "", k >= 0 ? e->units[k] : "");
-    if (!srvsess_send(&a->sess, T_UNIT, NULL, 0, "unit %s %s", on ? "enable" : "disable", units)) {
+    struct step *s = step_new(ST_SWITCH, NULL);
+    if (!s || !srvsess_send(&a->sess, T_UNIT, NULL, 0, "unit %s %s", on ? "enable" : "disable", units)) {
+        step_free(s);
         still_busy(a);
         return;
     }
+    snprintf(s->what, sizeof(s->what), "Turned %s %s", on ? "on" : "off", units);
+    for (int i = 0; i < 2; i++) {                                       /* how they are now, for Ctrl+Z */
+        int m = i ? k : j;
+        if (m < 0)
+            continue;
+        const struct unit *u = find_unit(a, e->units[m]);
+        int q = s->nunit++;
+        snprintf(s->unit[q].name, sizeof(s->unit[q].name), "%.99s", e->units[m]);
+        s->unit[q].boot[0] = u && !strcmp(u->file, "enabled") ? '1' : u && !strcmp(u->file, "disabled") ? '0' : '-';
+        s->unit[q].run[0] = unit_on(u) ? '1' : '0';
+        s->unit[q].boot[1] = s->unit[q].boot[0] == '-' ? '-' : on ? '1' : '0';
+        s->unit[q].run[1] = on ? '1' : '0';
+    }
+    a->op.s = s;
+    a->op.side = -1;
+    a->op.draft = -1;
     a->action_busy = true;
-    snprintf(a->unit_what, sizeof(a->unit_what), "%s %.180s", on ? "on" : "off", units);
-    msg(a, "Turning %s ...", a->unit_what);
+    msg(a, "Turning %s %s ...", on ? "on" : "off", units);
 }
 
 /* A press on a switch: it needs the administrator; then on at once, off only after the question. */
@@ -2101,19 +2387,18 @@ static void apply_draft(struct app *a, int i)
         open_login(a, PEND_APPLY, i, d->path);
         return;
     }
-    char *copy = malloc(d->nnow + 1);
-    if (!copy || d->nnow > SRV_MAX_FILE || !srvsess_send(&a->sess, T_WRITE, d->now, d->nnow, "write %s %s %zu", d->path, d->base, d->nnow)) {
-        free(copy);
-        still_busy(a);
+    struct step *s = step_new(ST_FILE, d->path);
+    bool there = strcmp(d->base, "-") != 0;
+    if (!s || d->nnow > SRV_MAX_FILE || (there && !step_text(s, 0, d->orig, d->norig)) || !step_text(s, 1, d->now, d->nnow)) {
+        step_free(s);
+        msg(a, "%s", "No memory");
         return;
     }
-    memcpy(copy, d->now, d->nnow + 1);
-    free(a->sent);
-    a->sent = copy;
-    a->nsent = d->nnow;
-    a->wr = i;
-    a->action_busy = true;
-    msg(a, "Applying %s ...", d->path);
+    snprintf(s->what, sizeof(s->what), "Changed %s", d->path);
+    a->op.s = s;
+    a->op.side = -1;
+    a->op.draft = i;
+    op_write(a);
 }
 
 static void ask_restore(struct app *a, const char *path)
@@ -2188,15 +2473,16 @@ static void run_pending(struct app *a)
         apply_draft(a, a->pend.j);
     else if (what == PEND_RESTORE)
         ask_restore(a, a->pend.path);
+    else if (what == PEND_HIST)
+        ask_history(a, a->pend.j);
 }
 
-static void open_guard(struct app *a, const char *path, int draft, const char *seconds)
+static void open_guard(struct app *a, const char *path, const char *seconds)
 {
     a->confirm = C_GUARD;
     a->card_hover = a->card_down = -1;
     a->guard_until = now_ms() + LM_CLAMP(atoi(seconds), 1, 3600) * 1000LL;
     snprintf(a->guard_path, sizeof(a->guard_path), "%.255s", path);
-    a->guard_draft = draft;
     a->msg[0] = 0;
 }
 
@@ -2208,14 +2494,17 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
     first_line(text, why, sizeof(why));
     switch (tag) {
     case T_UNIT:
-        a->action_busy = false;
-        if (ok)
-            msg(a, "Turned %s: done", a->unit_what);
-        else
-            msg(a, "Turning %s: %s", a->unit_what, why[0] ? why : "refused");
-        a->next_files = 0;                                              /* (what starts at boot changed) */
-        queue_refresh(a);
-        queue_page(a);
+        if (!a->op.s)
+            break;
+        if (ok) {
+            char done[320];
+            snprintf(done, sizeof(done), "%.300s: done", a->op.s->what);
+            op_end(a, true, done);
+        } else {
+            char no[600];
+            snprintf(no, sizeof(no), "%.300s: %s", a->op.s->what, why[0] ? why : "refused");
+            op_end(a, false, no);
+        }
         break;
     case T_READ:
         if (ok)
@@ -2223,44 +2512,32 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         else
             msg(a, "%s", why);
         break;
-    case T_WRITE: {
-        a->action_busy = false;
-        struct srv_draft *d = a->wr >= 0 ? &a->drafts.d[a->wr] : NULL;
-        if (!d || !d->used)
+    case T_WRITE:
+        if (!a->op.s)
             break;
         if (guard) {
-            open_guard(a, d->path, a->wr, text);
+            open_guard(a, a->op.s->path, text);
             break;
         }
-        if (ok) {
-            srv_draft_applied(d, a->sent, a->nsent);
-            msg(a, "%s", why);
-        } else {
-            snprintf(d->err, sizeof(d->err), "%.1999s", text);
-            msg(a, "%s", why);
-        }
-        changes_refresh(a);
-        ssh_forget(a);
-        queue_refresh(a);
+        if (!ok && a->op.side < 0 && a->op.draft >= 0 && a->drafts.d[a->op.draft].used)
+            snprintf(a->drafts.d[a->op.draft].err, sizeof(a->drafts.d[0].err), "%.1999s", text);
+        op_end(a, ok, why);
         break;
-    }
-    case T_RESTORE:
-        a->action_busy = false;
-        if (ok || guard) {
-            struct srv_draft *d = srv_draft_find(&a->drafts, a->asked);
-            if (d && !d->changed) {                                     /* (its copy holds what was there before) */
-                srv_draft_drop(d);
-                changes_refresh(a);
-            }
-        }
-        if (guard)
-            open_guard(a, a->asked, -1, text);
-        else if (ok)
-            msg(a, "The previous version is back: %s", why);
+    case T_PREV:
+        if (!a->op.s)
+            break;
+        if (ok)
+            restore_previous(a, text, len);
         else
-            msg(a, "%s", why);
-        ssh_forget(a);
-        queue_refresh(a);
+            op_end(a, false, why);
+        break;
+    case T_CUR:
+        if (!a->op.s)
+            break;
+        if (ok && step_text(a->op.s, 0, text, len))
+            restore_write(a);
+        else
+            op_end(a, false, why);
         break;
     case T_SSHD:
         if (ok && srv_ssh_parse(text, &a->ssh)) {
@@ -2274,16 +2551,18 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
     case T_REVERT:
         if (a->confirm == C_GUARD)
             a->confirm = C_NONE;
-        if (ok && tag == T_CONFIRM && a->guard_draft >= 0 && a->drafts.d[a->guard_draft].used)
-            srv_draft_applied(&a->drafts.d[a->guard_draft], a->sent, a->nsent);
-        a->guard_draft = -1;
-        if (ok)
-            msg(a, "%s %s", a->guard_path, tag == T_CONFIRM ? "is kept" : "is as it was before");
-        else
+        if (!ok) {
             msg(a, "%s", why);
-        changes_refresh(a);
-        ssh_forget(a);
-        queue_refresh(a);
+        } else if (tag == T_CONFIRM) {
+            char kept[320];
+            snprintf(kept, sizeof(kept), "%s is kept", a->guard_path);
+            op_end(a, true, kept);
+        } else {
+            char back[320];
+            snprintf(back, sizeof(back), "%s is as it was before", a->guard_path);
+            op_end(a, false, back);
+            msg(a, "%s", back);
+        }
         break;
     }
 }
@@ -2308,9 +2587,9 @@ static void sess_event(void *user, enum srv_event ev, int tag, const char *word,
     case SE_REVERTED: {
         if (a->confirm == C_GUARD)
             a->confirm = C_NONE;
-        a->guard_draft = -1;
         char why[240];
         first_line(text, why, sizeof(why));
+        op_end(a, false, why);
         msg(a, "%s", why);
         ssh_forget(a);
         queue_refresh(a);
@@ -2320,8 +2599,7 @@ static void sess_event(void *user, enum srv_event ev, int tag, const char *word,
         bool guard = a->confirm == C_GUARD;
         if (guard)
             a->confirm = C_NONE;
-        a->guard_draft = -1;
-        a->action_busy = false;
+        op_end(a, false, NULL);
         ssh_forget(a);
         msg(a, "The administrator session ended%s", guard ? ": the old file comes back" : "");
         break;
@@ -2334,7 +2612,7 @@ static void press_login(struct app *a)
 {
     if (a->sess.state == SS_ON) {
         srvsess_logout(&a->sess);
-        a->action_busy = false;
+        op_end(a, false, NULL);
         ssh_forget(a);
         msg(a, "%s", "Logged out");
     } else {
@@ -2467,19 +2745,34 @@ static uint32_t load_colour(double frac)
 
 /* ---- the sidebar ----------------------------------------------------------------------------------------------------------- */
 
+static int undo_h(const struct app *a)
+{
+    return a->nhist[0] || a->nhist[1] ? UNDO_H : 0;
+}
+
 static int side_rows_h(const struct app *a)
 {
-    return a->win.bh - STATUS_H - LOGIN_H;
+    return a->win.bh - STATUS_H - LOGIN_H - undo_h(a);
 }
 
 /* The foot of the sidebar: a drop of water that logs the administrator in and out. */
 static void paint_login(struct app *a)
 {
     struct wlwin *w = &a->win;
-    int top = side_rows_h(a), x = 12, y = top + 9, bw = SIDE_W - 24, bh = 34;
-    wlwin_fill(w, 0, top, SIDE_W, LOGIN_H, COL_SIDE);
+    int top = side_rows_h(a), uh = undo_h(a), x = 12, y = top + 9 + uh, bw = SIDE_W - 24, bh = 34;
+    wlwin_fill(w, 0, top, SIDE_W, LOGIN_H + uh, COL_SIDE);
     wlwin_fill(w, 0, top, SIDE_W, 1, COL_LINE);
-    wlwin_fill(w, SIDE_W - 1, top, 1, LOGIN_H, COL_LINE);
+    wlwin_fill(w, SIDE_W - 1, top, 1, LOGIN_H + uh, COL_LINE);
+    for (int s = 0; uh && s < 2; s++) {                                 /* two small drops: grey when there is nothing on that side */
+        const char *t = s ? "Redo" : "Undo";
+        int hw = (bw - 8) / 2, hx = x + s * (hw + 8), hy = top + 9;
+        enum hit_kind k = s ? H_REDO : H_UNDO;
+        bool can = a->nhist[s] > 0, over = can && hot(a, k, 0);
+        wlwin_drop(w, hx, hy, hw, 28, 14, !can ? lm_mix_rgb(COL_SIDE, lm_theme.btn_grey, 0.45) : over ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
+        wlwin_text(w, hx + (hw - text_w(t)) / 2, hy + 5, t, 1, can ? lm_theme.on_colour : COL_DIM, 0);
+        if (can)
+            add_hit(a, hx, hy, hw, 28, k, 0, false);
+    }
     bool h = hot(a, H_LOGIN, 0);
     uint32_t col = h ? lm_theme.btn_blue_lit : lm_theme.btn_blue;
     char lab[100] = "Log in";
@@ -2558,6 +2851,8 @@ static void paint_side(struct app *a)
                 wlwin_round_fill(w, right - 18 - nw, y + 5, nw, 18, 9, lm_theme.warn);
                 wlwin_text(w, right - 18 - nw + (nw - text_w(t)) / 2, y + 6, t, 1, lm_theme.on_colour, 0);
             }
+        } else if (s->page == P_HISTORY) {
+            icon_tile(w, ix, iy, 20, lm_theme.icon_timer, "Und");
         } else if (s->page == P_LOGS) {
             icon_tile(w, ix, iy, 20, lm_theme.icon_note, "Log");
         } else if (s->page == P_STATS) {
@@ -3349,11 +3644,64 @@ static int paint_changes(struct app *a, int y)
     return y;
 }
 
+/* ---- the history ----------------------------------------------------------------------------------------------------------- */
+
+static int paint_history(struct app *a, int y)
+{
+    struct wlwin *w = &a->win;
+    int x = SIDE_W + PAD, cw = content_w(a);
+    if (!a->nhist[0] && !a->nhist[1]) {
+        wlwin_text(w, x, y, "Nothing has been changed yet.", 1, COL_BRIGHT, cw);
+        return y + ROW_H;
+    }
+    int rows = a->nhist[1] + a->nhist[0];
+    for (int r = 0; r < rows; r++, y += 34) {                           /* the newest on top: what was undone, then what stands */
+        int side = r < a->nhist[1] ? 1 : 0;
+        int i = side ? r : a->nhist[0] - 1 - (r - a->nhist[1]);
+        const struct step *s = a->hist[side][i];
+        wlwin_round_fill(w, x - 6, y, cw + 12, 30, 8, side ? lm_mix_rgb(COL_BG, COL_CARD, 0.4) : COL_CARD);
+        char t[16];
+        struct tm tm;
+        localtime_r(&s->when, &tm);
+        strftime(t, sizeof(t), "%H:%M:%S", &tm);
+        wlwin_text(w, x + 6, y + 7, t, 1, COL_DIM, 80);
+        wlwin_text(w, x + 90, y + 7, s->what, 1, side ? COL_DIM : COL_BRIGHT, cw - 90 - 160);
+        if (i == a->nhist[side] - 1) {
+            const char *lab = side ? "Redo" : "Undo";
+            pill(a, x + cw - text_w(lab) - 28, y + 2, lab, side ? H_REDO : H_UNDO, 0, true);
+        }
+        if (side)
+            wlwin_text(w, x + cw - 150, y + 7, "undone", 1, lm_theme.warn, 70);
+    }
+    y += 8;
+    wlwin_text(w, x, y, "Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y does it again. The history is forgotten when the window closes.", 1, COL_DIM, cw);
+    return y + ROW_H;
+}
+
+/* What a step of the history would do now, for its card. */
+static void step_words(const struct step *s, int side, char *out, size_t n)
+{
+    if (s->kind == ST_FILE) {
+        int to = side;                                                  /* an undo goes to 0 (before), a redo to 1 (after) */
+        if (!s->text[to])
+            snprintf(out, n, "%s", "The file is removed (it was not there). It is checked as usual.");
+        else
+            snprintf(out, n, "%s", side ? "The change is written again. It is checked as usual." : "The text it had before is written back and checked.");
+        return;
+    }
+    out[0] = 0;
+    for (int i = 0; i < s->nunit; i++) {
+        const char *run = s->unit[i].run[side] == '1' ? "runs" : "stopped";
+        const char *boot = s->unit[i].boot[side] == '1' ? ", starts at boot" : s->unit[i].boot[side] == '0' ? ", not at boot" : "";
+        snprintf(out + strlen(out), n - strlen(out), "%s%s: %s%s", i ? ";  " : "Afterwards:  ", s->unit[i].name, run, boot);
+    }
+}
+
 /* ---- the cards ------------------------------------------------------------------------------------------------------------- */
 
 static void card_rect(const struct app *a, struct wlcard *c)
 {
-    c->w = LM_MIN(a->confirm == C_LOGIN ? 460 : 540, a->win.bw - 16);
+    c->w = LM_MIN(a->confirm == C_LOGIN ? 460 : a->confirm == C_HIST ? 640 : 540, a->win.bw - 16);
     c->h = LM_MIN(a->confirm == C_LOGIN ? 200 : 180, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
@@ -3411,8 +3759,17 @@ static void paint_card(struct app *a)
     } else if (a->confirm == C_RESTORE) {
         snprintf(title, sizeof(title), "Put back the previous version?");
         snprintf(l1, sizeof(l1), "%s", a->asked);
-        snprintf(l2, sizeof(l2), "%s", "The file as it is now is kept too: doing this twice brings it back."), c2 = COL_DIM;
+        snprintf(l2, sizeof(l2), "%s", "It is checked and taken into use like any change; Ctrl+Z takes it back."), c2 = COL_DIM;
         labels[1] = "Put back";
+    } else if (a->confirm == C_HIST) {
+        const struct step *s = a->nhist[a->hist_side] ? a->hist[a->hist_side][a->nhist[a->hist_side] - 1] : NULL;
+        if (!s)
+            return;
+        snprintf(title, sizeof(title), "%s", a->hist_side ? "Do it again?" : "Undo?");
+        snprintf(l1, sizeof(l1), "%s", s->what);
+        step_words(s, a->hist_side, l2, sizeof(l2));
+        c2 = COL_DIM;
+        labels[1] = a->hist_side ? "Redo" : "Undo";
     } else {
         int n = srv_drafts_changed(&a->drafts);
         snprintf(title, sizeof(title), "Close without applying?");
@@ -3504,6 +3861,7 @@ static void paint(struct wlwin *w)
     case P_SERVICE: end = paint_service(a, y); break;
     case P_SVCS: end = paint_all(a, y); break;
     case P_CHANGES: end = paint_changes(a, y); break;
+    case P_HISTORY: end = paint_history(a, y); break;
     }
     int ch = end - y + 18 + 10;
     if (ch != a->content_h) {                                           /* the height changed (a list came): clamp again on the next picture */
@@ -3570,6 +3928,9 @@ static void paint(struct wlwin *w)
     case P_CHANGES:
         paint_header(a, "Changes", "What waits to be applied", 0, lm_theme.icon_editor, "+-");
         break;
+    case P_HISTORY:
+        paint_header(a, "History", "What was changed from this window", 0, lm_theme.icon_timer, "Und");
+        break;
     }
     if (hh) {                                                           /* the content ends above the sideways bar */
         hb = side_ways(a);
@@ -3586,6 +3947,7 @@ static void paint(struct wlwin *w)
     case P_LOGS: hint = "Ctrl+F search   Esc clears it   Ctrl+R read again   PgUp / PgDn scroll   Left / Right long lines"; break;
     case P_SERVICE: hint = "The switch turns the service on or off (and at boot)   A settings file is edited as a copy"; break;
     case P_CHANGES: hint = "Apply writes the file, checks it and takes it into use   Left / Right long lines"; break;
+    case P_HISTORY: hint = "Ctrl+Z undo   Ctrl+Shift+Z / Ctrl+Y redo"; break;
     case P_SVCS: hint = "Click a service to open its page   Ctrl+F filter"; break;
     default: hint = "Up / Down: the sidebar   Ctrl+R read again   Ctrl+Q close"; break;
     }
@@ -3614,6 +3976,10 @@ static void dump(struct app *a)
     fprintf(f, "page=%s tab=%d units=%d ready=%d confirm=%d busy=%d\n", PAGE_NAMES[a->page], a->host_tab, a->nu, a->units_ready ? 1 : 0, a->confirm,
             a->action_busy ? 1 : 0);
     fprintf(f, "session %d why=%s\n", a->sess.state, a->login_why);
+    fprintf(f, "history undo=%d redo=%d\n", a->nhist[0], a->nhist[1]);
+    for (int s = 0; s < 2; s++)
+        for (int i = 0; i < a->nhist[s]; i++)
+            fprintf(f, "step %s %s\n", s ? "redo" : "undo", a->hist[s][i]->what);
     if (a->page == P_SERVICE) {
         for (int i = 0; i < a->ncf; i++)
             fprintf(f, "cfile %d dir=%d more=%d %s\n", i, a->cf[i].dir ? 1 : 0, a->cf[i].more, a->cf[i].path);
@@ -3776,11 +4142,26 @@ static void press_hit(struct app *a, const struct hit *h)
             edit_draft(a, &a->drafts.d[h->arg]);
         break;
     case H_DISCARD:
-        if (a->drafts.d[h->arg].used && !a->action_busy) {
-            msg(a, "The change of %s is discarded", a->drafts.d[h->arg].path);
-            srv_draft_discard(&a->drafts.d[h->arg]);
+        if (a->drafts.d[h->arg].used && a->drafts.d[h->arg].changed && !a->action_busy) {
+            struct srv_draft *d = &a->drafts.d[h->arg];
+            struct step *s = step_new(ST_DISCARD, d->path);
+            bool kept = s && (!strcmp(d->base, "-") || step_text(s, 0, d->orig, d->norig)) && step_text(s, 1, d->now, d->nnow);
+            msg(a, "The change of %s is discarded%s", d->path, kept ? "  -  Ctrl+Z brings it back" : "");
+            srv_draft_discard(d);
+            if (kept) {
+                snprintf(s->what, sizeof(s->what), "Discarded a change of %s", s->path);
+                step_done_new(a, s);
+            } else {
+                step_free(s);
+            }
             changes_refresh(a);
         }
+        break;
+    case H_UNDO:
+        ask_history(a, 0);
+        break;
+    case H_REDO:
+        ask_history(a, 1);
         break;
     case H_PORT:
         a->pfocus = true;
@@ -3879,12 +4260,24 @@ static void card_answer(struct app *a, int k)
         break;
     case C_RESTORE:
         a->confirm = C_NONE;
-        if (k == 1) {
-            if (srvsess_send(&a->sess, T_RESTORE, NULL, 0, "restore %s", a->asked))
+        if (k == 1 && !a->action_busy) {
+            struct step *s = step_new(ST_FILE, a->asked);
+            if (s && srvsess_send(&a->sess, T_PREV, NULL, 0, "previous %s", a->asked)) {
+                snprintf(s->what, sizeof(s->what), "Put back the previous version of %s", s->path);
+                a->op.s = s;
+                a->op.side = -1;
+                a->op.draft = -1;
                 a->action_busy = true;
-            else
+            } else {
+                step_free(s);
                 still_busy(a);
+            }
         }
+        break;
+    case C_HIST:
+        a->confirm = C_NONE;
+        if (k == 1)
+            run_history(a);
         break;
     default:
         a->confirm = C_NONE;
@@ -4112,6 +4505,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         reload(a);
         return;
     }
+    if (ctrl && (c == 'z' || c == 'y') && !a->sfocus) {
+        ask_history(a, c == 'y' || (w->mods & LM_MOD_SHIFT) ? 1 : 0);
+        return;
+    }
     if (ctrl && c == 'f') {
         if (a->page != P_SVCS && a->page != P_LOGS)
             go_page(a, P_LOGS, 0);
@@ -4325,7 +4722,6 @@ int main(int argc, char **argv)
     }
     a.errs = -1;
     a.updates = a.security = -1;
-    a.wr = a.guard_draft = -1;
     srvsess_init(&a.sess, a.epfd);
     const struct passwd *pw = getpwuid(getuid());
     snprintf(a.user, sizeof(a.user), "%.63s", pw ? pw->pw_name : "you");
@@ -4406,6 +4802,10 @@ int main(int argc, char **argv)
     for (int i = 0; i < N_LANES; i++)
         lane_kill(&a.lane[i]);
     srvsess_logout(&a.sess);                                            /* (the helper takes back what nobody confirmed) */
+    if (a.op.s && a.op.side < 0)
+        step_free(a.op.s);
+    steps_clear(&a, 0);
+    steps_clear(&a, 1);
     srv_drafts_end(&a.drafts);
     explicit_bzero(a.password, sizeof(a.password));
     wlwin_destroy(&a.win);

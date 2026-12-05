@@ -2,8 +2,8 @@
  * mellagui-server-helper - the part of mellagui-server that runs as root. The window starts it with `sudo -S`, it talks over its standard input
  * and output (the protocol is in srvrules.h) and ends when the window closes the pipe, logs out, or has said nothing for a quarter of an hour.
  *
- * It does a fixed list of things only: systemctl enable / disable / restart / reload of a named unit, reading and writing the settings files of
- * srvrules.h, and `sshd -T`. A write keeps the old file in /var/backups/mellagui-server, runs the program that checks the settings and puts the
+ * It does a fixed list of things only: systemctl enable / disable / restart / reload / start / stop of a named unit, reading, writing and
+ * removing the settings files of srvrules.h (and reading their backups), and `sshd -T`. A write keeps the old file in /var/backups/mellagui-server, runs the program that checks the settings and puts the
  * old file back when that says no (or when taking the change into use fails). A change that could lock the machine away (SSH, the network, the
  * firewall) is taken back by this program unless the window confirms it within SRV_GUARD_S seconds - also when the window dies.
  *
@@ -350,7 +350,7 @@ static void wait_end(bool revert, const char *word, const char *why)
     reply(word, "%s: %s", g_wait.path, why);
 }
 
-/* The whole way of a change: compare, keep the old file, write, check, take into use, wait for the word where it matters. */
+/* The whole way of a change: compare, keep the old file, write (`data` NULL: remove), check, take into use, wait for the word where it matters. */
 static void change(const char *path, const char *basehash, const char *data, size_t n)
 {
     if (g_wait.on) {
@@ -361,6 +361,10 @@ static void change(const char *path, const char *basehash, const char *data, siz
     bool there;
     if (!resolve(path, real, sizeof(real), &there))
         return;
+    if (!there && !data) {
+        reply("err", "%s was changed by someone else meanwhile: it is not there", path);
+        return;
+    }
     char *old = NULL;
     size_t oldlen = 0;
     if (there && !(old = slurp(real, &oldlen))) {
@@ -385,7 +389,7 @@ static void change(const char *path, const char *basehash, const char *data, siz
         free(old);
         return;
     }
-    if (!put_file(real, data, n)) {
+    if (data ? !put_file(real, data, n) : unlink(real) < 0) {
         reply("err", "%s could not be written: %s", path, strerror(errno));
         free(old);
         return;
@@ -422,11 +426,11 @@ static void change(const char *path, const char *basehash, const char *data, siz
         return;
     }
     free(old);
-    reply("ok", "%s is saved%s%s", path, r.check[0] ? ", checked" : " (there is no check for it)", r.apply[0][0] ? " and in use" : "");
+    reply("ok", "%s is %s%s%s", path, data ? "saved" : "removed", r.check[0] ? ", checked" : " (there is no check for it)", r.apply[0][0] ? " and in use" : "");
 }
 
-/* The newest backup of a file, written back the same careful way (what is there now is backed up first: restoring twice goes back again). */
-static void restore(const char *path)
+/* The newest backup of a file: what was there before what is there now. */
+static void previous(const char *path)
 {
     if (!srv_path_ok(path)) {
         reply("err", "%s is not one of the settings files this program may touch", path);
@@ -454,8 +458,41 @@ static void restore(const char *path)
         reply("err", "The backup cannot be read: %s", strerror(errno));
         return;
     }
-    change(path, NULL, data, n);
+    reply_data("ok", data, n);
     free(data);
+}
+
+/* Units as they were: first what starts at boot, then what runs. */
+static void state_cmd(char *args)
+{
+    char *save, *unit[4], *want[4];
+    int n = 0;
+    for (char *u = strtok_r(args, " ", &save); u; u = strtok_r(NULL, " ", &save)) {
+        char *w = strtok_r(NULL, " ", &save);
+        if (n >= 4 || !srv_unit_ok(u) || !w || strlen(w) != 2 || !strchr("01-", w[0]) || !strchr("01-", w[1])) {
+            reply("err", "Not something this program does");
+            return;
+        }
+        unit[n] = u;
+        want[n++] = w;
+    }
+    if (!n) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < n; i++) {
+            if (want[i][pass] == '-')
+                continue;
+            bool yes = want[i][pass] == '1';
+            const char *argv[] = { "systemctl", pass ? yes ? "start" : "stop" : yes ? "enable" : "disable", unit[i], NULL };
+            char out[2000];
+            if (run(argv, out, sizeof(out)) != 0) {
+                reply("err", "%s %s: %s", argv[1], unit[i], out[0] ? out : "systemctl failed");
+                return;
+            }
+        }
+    reply("ok", "done");
 }
 
 static void unit_cmd(char *args)
@@ -602,8 +639,16 @@ int main(void)
                 unit_cmd(cmd + 5);
             } else if (!strncmp(cmd, "read ", 5)) {
                 read_cmd(cmd + 5);
-            } else if (!strncmp(cmd, "restore ", 8)) {
-                restore(cmd + 8);
+            } else if (!strncmp(cmd, "previous ", 9)) {
+                previous(cmd + 9);
+            } else if (!strncmp(cmd, "state ", 6)) {
+                state_cmd(cmd + 6);
+            } else if (!strncmp(cmd, "remove ", 7)) {
+                char path[512], hash[80];
+                if (sscanf(cmd + 7, "%511s %79s", path, hash) == 2)
+                    change(path, hash, NULL, 0);
+                else
+                    reply("err", "Not something this program does");
             } else if (!strcmp(cmd, "sshd")) {
                 sshd_cmd();
             } else if (!strcmp(cmd, "confirm")) {

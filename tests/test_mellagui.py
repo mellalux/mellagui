@@ -5790,6 +5790,61 @@ class TestClients(Base):
         self.assertIn(docs, places())
         self.assertNotIn(d, places(), 'what was one\'s own was forgotten, not hidden')
 
+    def test_files_panes_have_tabs(self):
+        home = tempfile.mkdtemp(prefix='ftabs-', dir=tmp)
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        dump = os.path.join(tmp, 'files-tabs.dump')
+        _, d = self.files_start(env={'MELLAGUI_FILES_RAIL': '1', 'MELLAGUI_FILES_NAV': '1', 'MELLAGUI_FILES_DUMP': dump, 'HOME': home,
+                                     'XDG_CONFIG_HOME': os.path.join(home, '.config')})
+        win = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.files'][0]
+
+        def lines(start):
+            with open(dump) as f:
+                return [l for l in f.read().splitlines() if l.startswith(start)]
+
+        def tabs(pane):
+            return [l.split(' ', 7)[7] for l in lines('tab %d ' % pane)]
+
+        def keys(code, *mods):
+            for m in mods:
+                ctl.key(m, True)
+            ctl.tap(code)
+            for m in reversed(mods):
+                ctl.key(m, False)
+            time.sleep(0.3)
+
+        def at(x, y, button=272):
+            ctl.abs(win['x'] + x, win['y'] + y)
+            ctl.button(button, True)
+            ctl.button(button, False)
+            time.sleep(0.4)
+
+        sub = os.path.join(d, 'sub')
+        keys(20, KEY_LEFTCTRL, KEY_LEFTSHIFT)                            # Ctrl+Shift+T
+        self.assertEqual(tabs(0), [d, d])
+        keys(108)                                                        # Down: past "..", then Enter goes into sub
+        keys(103)
+        keys(108)
+        keys(KEY_ENTER)
+        self.assertEqual(tabs(0), [d, sub])
+        self.assertEqual(lines('cwd ')[0][4:], sub)
+        first = [int(v) for v in lines('tab 0 0 ')[0].split()[3:7]]
+        at(first[0] + 12, first[1] + first[3] // 2)
+        self.assertEqual(lines('cwd ')[0][4:], d, 'a click on a tab shows it')
+        keys(15, KEY_LEFTCTRL)                                           # Ctrl+Tab
+        self.assertEqual(lines('cwd ')[0][4:], sub)
+        with open(os.path.join(home, '.config', 'mellagui', 'files.conf')) as f:
+            conf = f.read()
+        self.assertIn('tab0=0 %s\ntab0=0 %s\ntabat0=1\n' % (d, sub), conf)
+        keys(17, KEY_LEFTCTRL)                                           # Ctrl+W
+        self.assertEqual(tabs(0), [], 'one tab again: no strip')
+        self.assertGreater(int(lines('fkeys ')[0].split()[1]), 0, 'two panes: the function keys show')
+        keys(31, KEY_LEFTCTRL)                                           # Ctrl+S: one pane
+        self.assertEqual(lines('fkeys '), ['fkeys -1'])
+        keys(31, KEY_LEFTCTRL)
+        self.assertGreater(int(lines('fkeys ')[0].split()[1]), 0)
+        self.assertEqual(lines('cwd ')[0][4:], d)
+
     def test_files_selftest(self):
         path = os.path.join(ROOT, 'build', 'mellagui-files')
         if not os.path.exists(path):

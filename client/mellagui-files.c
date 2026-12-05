@@ -13,6 +13,9 @@
  * one pane or two). Places of one's own: Ctrl+D (this folder), a folder's right-click menu, or a folder dragged onto the sidebar; a right
  * click on a place takes it out, and brings back what was taken out. Icons (Ctrl+I) shows the active pane as a grid of icons with small copies of the pictures; their size: the slider in
  * the status line, Ctrl+plus / minus / 0 or Ctrl+wheel. There the arrows move in the grid (Enter opens, Backspace goes up).
+ * Each pane has tabs: Ctrl+Shift+T (the same folder), a middle click or "Open in new tab" on a folder or a place, Ctrl+W or a tab's x closes,
+ * Ctrl+Tab / Ctrl+PageUp / Down / Alt+1..9 switch; a tab can be dragged along its bar, to the other pane, or out of the window (a window of its own).
+ * With the navigation bar the function key buttons are right under the two panes and show only while Split is on (the keys work always).
  *
  * Keys: Tab switches the active pane; Up / Down / PageUp / PageDown / Home / End move; Enter or Right opens (a folder: goes in; png / jpg /
  * ppm and mp4 videos: mellagui-view; text: mellagui-edit; a program (an ELF file you may execute): it is started in this folder; other binary files are not opened); Backspace / Left / Alt+Up goes to the parent folder;
@@ -95,6 +98,7 @@
 #include "wlrail.h"
 #include "wlclip.h"
 #include "wltext.h"
+#include "wltabs.h"
 #include "wlwin.h"
 
 #define MAX_ENTRIES 100000
@@ -109,6 +113,7 @@
 #define ISIZE_MAX 128
 #define ISIZE_DEF 64
 #define ZOOM_W 96                          /* the size slider at the right end of the status line */
+#define TAB_MAX 10                         /* the tabs of one pane */
 #define HEAD_H 22
 #define NET_PREFIX "smb://"                /* the list of servers; a Windows share is smb://SERVER/SHARE/..., an SSH server sftp://SERVER/abs/path */
 #define SFTP_PREFIX "sftp://"
@@ -220,11 +225,19 @@ static bool g_card = true;
 #define RAILS_W (g_rails ? WLRAIL_W : 0)
 /* With the rail come a navigation bar (back, forward, the path as buttons, Places, Split) and the Places sidebar; MELLAGUI_FILES_NAV=0 leaves them out. */
 static bool g_nav = false;
+static int g_tabs_h;                       /* the height of the strip of tabs over the panes: 0 while no pane that shows has two (tabs_sync) */
 
 /* The folders a pane has shown, for Back and Forward: at[pos] is where it is. */
 struct history {
     char *at[HIST_MAX];
     int n, pos;
+};
+
+/* The tabs of a pane. The one that shows (`cur`) lives in app.pane[] and app.hist[], its slot here is empty; switching swaps. */
+struct tabset {
+    int n, cur;                         /* (n = 0 counts as 1: just the pane) */
+    struct pane saved[TAB_MAX];
+    struct history hist[TAB_MAX];
 };
 enum prompt { P_NONE, P_GOTO, P_COPY, P_MOVE, P_MKDIR, P_RENAME, P_DELETE, P_DELETE_HARD, P_EMPTY, P_CONNECT, P_NETUSER, P_NETPASS, P_REPLACE };
 enum replace_mode { REP_ASK, REP_REPLACE, REP_SKIP };                  /* what a copy / move does with files that exist at the destination */
@@ -315,6 +328,9 @@ struct app {
     int isize;                          /* the icon view's icons, in pixels (both panes) */
     bool zoom_drag;                     /* the size slider is held */
     struct history hist[2];
+    struct tabset tabs[2];
+    struct wltabs_drag tdrag;           /* a tab is being dragged ... */
+    int tdrag_pane;                     /* ... of this pane */
     bool hist_moving;                   /* go_to is Back / Forward: nothing is added to the history */
     bool preview;                       /* the pane that is not active shows a preview */
     bool show_hidden;
@@ -3785,6 +3801,193 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
 }
 
 /* Where a started program runs: the folder of the pane, or the home folder when that is a network place. */
+static const char *workdir(const struct app *a);
+static void tabs_sync(struct app *a);
+static bool pane_is_preview(const struct app *a, int i);
+static bool two_columns(const struct app *a);
+static void pane_rect(const struct app *a, int i, int *x, int *w);
+
+/* ---- tabs ----------------------------------------------------------------------------------------------------------------- */
+
+static int tab_count(const struct app *a, int i)
+{
+    return LM_MAX(a->tabs[i].n, 1);
+}
+
+/* The folder of tab k of pane i. */
+static const char *tab_dir(const struct app *a, int i, int k)
+{
+    return k == a->tabs[i].cur ? a->pane[i].cwd : a->tabs[i].saved[k].cwd;
+}
+
+/* A fresh tab (at the end) showing `dir`; nothing is read until it is shown. -1 = no room. */
+static int tab_add(struct app *a, int i, const char *dir)
+{
+    struct tabset *t = &a->tabs[i];
+    t->n = tab_count(a, i);
+    if (t->n >= TAB_MAX) {
+        msg(a, "A pane holds %d tabs", TAB_MAX);
+        return -1;
+    }
+    int k = t->n++;
+    struct pane *p = &t->saved[k];
+    memset(p, 0, sizeof(*p));
+    memset(&t->hist[k], 0, sizeof(t->hist[k]));
+    p->sort = a->pane[i].sort;
+    p->sort_desc = a->pane[i].sort_desc;
+    p->view = a->pane[i].view;
+    p->last_click_row = -1;
+    snprintf(p->cwd, sizeof(p->cwd), "%s", dir);
+    tabs_sync(a);
+    a->win.redraw = true;
+    return k;
+}
+
+/* Pane i shows its tab k; the folder is read again (nothing watched it while it was away). */
+static void tab_switch(struct app *a, int i, int k)
+{
+    struct tabset *t = &a->tabs[i];
+    if (k < 0 || k >= tab_count(a, i) || k == t->cur)
+        return;
+    t->saved[t->cur] = a->pane[i];
+    t->hist[t->cur] = a->hist[i];
+    a->pane[i] = t->saved[k];
+    a->hist[i] = t->hist[k];
+    memset(&t->saved[k], 0, sizeof(t->saved[k]));
+    memset(&t->hist[k], 0, sizeof(t->hist[k]));
+    t->cur = k;
+    struct pane *p = &a->pane[i];
+    p->sb_drag = false;
+    tabs_sync(a);
+    if (!is_net(p->cwd) || !p->n)
+        reread_pane(a, p);
+    set_title(a);
+    a->pv.want[0] = 0;
+    a->pv.loaded = false;
+    a->win.redraw = true;
+}
+
+/* Takes tab k (not the one that shows) out of the row; what it held is the caller's. */
+static void tab_unlink(struct app *a, int i, int k)
+{
+    struct tabset *t = &a->tabs[i];
+    int n = tab_count(a, i);
+    memmove(&t->saved[k], &t->saved[k + 1], (size_t)(n - k - 1) * sizeof(t->saved[0]));
+    memmove(&t->hist[k], &t->hist[k + 1], (size_t)(n - k - 1) * sizeof(t->hist[0]));
+    memset(&t->saved[n - 1], 0, sizeof(t->saved[0]));
+    memset(&t->hist[n - 1], 0, sizeof(t->hist[0]));
+    t->n = n - 1;
+    if (t->cur > k)
+        t->cur--;
+    tabs_sync(a);
+    a->win.redraw = true;
+}
+
+static void tab_close(struct app *a, int i, int k)
+{
+    struct tabset *t = &a->tabs[i];
+    if (tab_count(a, i) < 2) {
+        msg(a, "This pane has one tab only");
+        return;
+    }
+    if (k == t->cur)
+        tab_switch(a, i, k + 1 < t->n ? k + 1 : k - 1);
+    entries_free(&t->saved[k]);
+    free(t->saved[k].e);
+    for (int h = 0; h < t->hist[k].n; h++)
+        free(t->hist[k].at[h]);
+    tab_unlink(a, i, k);
+}
+
+/* The tab at `from` goes to place `to`; the others close up. */
+static void tab_move(struct app *a, int i, int from, int to)
+{
+    struct tabset *t = &a->tabs[i];
+    int n = tab_count(a, i);
+    if (from == to || from < 0 || to < 0 || from >= n || to >= n)
+        return;
+    struct pane p = t->saved[from];
+    struct history h = t->hist[from];
+    int step = to > from ? 1 : -1;
+    for (int k = from; k != to; k += step) {
+        t->saved[k] = t->saved[k + step];
+        t->hist[k] = t->hist[k + step];
+    }
+    t->saved[to] = p;
+    t->hist[to] = h;
+    if (t->cur == from)
+        t->cur = to;
+    else if (from < t->cur && t->cur <= to)
+        t->cur--;
+    else if (to <= t->cur && t->cur < from)
+        t->cur++;
+    a->win.redraw = true;
+}
+
+/* A tab dragged onto the other pane moves there and shows. */
+static void tab_to_other(struct app *a, int i, int k)
+{
+    int o = 1 - i;
+    struct tabset *t = &a->tabs[i], *u = &a->tabs[o];
+    if (tab_count(a, i) < 2)
+        return;
+    if (tab_count(a, o) >= TAB_MAX) {
+        msg(a, "A pane holds %d tabs", TAB_MAX);
+        return;
+    }
+    if (k == t->cur)
+        tab_switch(a, i, k + 1 < t->n ? k + 1 : k - 1);
+    u->n = tab_count(a, o);
+    int to = u->n++;
+    u->saved[to] = t->saved[k];
+    u->hist[to] = t->hist[k];
+    tab_unlink(a, i, k);
+    a->act = o;
+    tab_switch(a, o, to);
+}
+
+/* A tab pulled out of the bar: a window of its own. */
+static void tab_detach(struct app *a, int i, int k)
+{
+    if (tab_count(a, i) < 2)
+        return;
+    char dir[PATH_MAX], err[PATH_MAX + 80];
+    snprintf(dir, sizeof(dir), "%s", tab_dir(a, i, k));
+    if (!launch("mellagui-files", dir, workdir(a), err, sizeof(err))) {
+        msg(a, "%s", err);
+        return;
+    }
+    tab_close(a, i, k);
+}
+
+/* A new tab of the active pane with the same folder, shown at once. */
+static void tab_new_here(struct app *a)
+{
+    if (!a->dual)
+        return;
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s", cur(a)->cwd);
+    int k = tab_add(a, a->act, dir);
+    if (k >= 0)
+        tab_switch(a, a->act, k);
+}
+
+/* `dir` in a new tab of the active pane, behind the one that shows. */
+static void tab_behind(struct app *a, const char *dir)
+{
+    char copy[PATH_MAX];
+    snprintf(copy, sizeof(copy), "%s", dir);
+    if (a->dual && tab_add(a, a->act, copy) >= 0)
+        msg(a, "In a new tab: %s", copy);
+}
+
+static void tab_step(struct app *a, int delta)
+{
+    int n = tab_count(a, a->act);
+    if (n > 1)
+        tab_switch(a, a->act, (a->tabs[a->act].cur + delta + n) % n);
+}
+
 static const char *workdir(const struct app *a)
 {
     const char *c = a->pane[a->act].cwd;
@@ -4829,19 +5032,21 @@ static void toolbar(const struct app *a, struct rbtn *b)
     }
 }
 
-/* The function key bar: ten buttons side by side over the whole width. */
+static int body_x(const struct app *a);
+
+/* The function key bar: ten buttons side by side, over the whole width at the bottom of the window, or over the panes under their tabs. */
 static void fkeybar(const struct app *a, struct rbtn *b)
 {
     static const char *const labels[N_FKEY] = { "Help", "Rename", "Preview", "Edit", "Copy", "Move", "Mkdir", "Delete", "Term", "Quit" };
     const uint32_t base[N_FKEY] = { lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_purple, lm_theme.btn_teal, lm_theme.btn_green, lm_theme.btn_orange, lm_theme.btn_blue, lm_theme.btn_red, lm_theme.btn_deep_teal, lm_theme.btn_grey };
     const uint32_t hover[N_FKEY] = { lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_purple_lit, lm_theme.btn_teal_lit, lm_theme.btn_green_lit, lm_theme.btn_orange_lit, lm_theme.btn_blue_lit, lm_theme.btn_red_lit, lm_theme.btn_deep_teal_lit, lm_theme.btn_grey_lit };
-    int gap = 4, width = a->win.bw - 12;
+    int gap = 4, left = g_nav ? body_x(a) : 0, width = a->win.bw - left - 12;
     int bw = (width - gap * (N_FKEY - 1)) / N_FKEY;
     for (int i = 0; i < N_FKEY; i++) {
         b[i].label = labels[i];
         b[i].base = (i == F_VIEW && a->preview) ? hover[i] : base[i];
         b[i].hover = hover[i];
-        b[i].x = 6 + i * (bw + gap);
+        b[i].x = left + 6 + i * (bw + gap);
         b[i].w = bw;
     }
 }
@@ -5055,6 +5260,12 @@ static const char *prompt_label(enum prompt k)
 }
 
 static int list_top(void);
+static int head_top(void);
+static int fkeys_h(const struct app *a);
+static int fkeys_below(const struct app *a);
+static int fkeys_y(const struct app *a);
+static int side_bottom(const struct app *a);
+static int body_x(const struct app *a);
 static int bottom_h(const struct app *a);
 static bool md_copy_selection(struct app *a);
 enum place_change { PC_ADD, PC_REMOVE, PC_RESTORE };
@@ -5213,6 +5424,14 @@ static void handle_key(struct app *a, uint32_t ks)
         a->win.redraw = true;
         return;
     }
+    if (ctrl && !alt && !super && (ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ks == LM_KS_Tab || ks == 0xfe20)) {   /* the tabs (0xfe20: Shift+Tab) */
+        tab_step(a, ks == LM_KS_Page_Up || ks == 0xfe20 || (ks == LM_KS_Tab && shift) ? -1 : 1);
+        return;
+    }
+    if (alt && !ctrl && !super && tl == 1 && txt[0] >= '1' && txt[0] <= '9') {
+        tab_switch(a, a->act, txt[0] - '1');
+        return;
+    }
     if (tl == 1 && ctrl && !alt && !super) {
         switch (txt[0] | 0x20) {
         case 'h': toggle_hidden(a); return;
@@ -5227,7 +5446,13 @@ static void handle_key(struct app *a, uint32_t ks)
         case '-': set_isize(a, a->isize - 8); return;
         case '0': set_isize(a, ISIZE_DEF); return;
         case 'g': toggle_places(a); return;
-        case 't': start_terminal(a); return;
+        case 't':
+            if (shift)
+                tab_new_here(a);
+            else
+                start_terminal(a);
+            return;
+        case 'w': tab_close(a, a->act, a->tabs[a->act].cur); return;
         case 'q': toggle_preview(a); return;
         case 'c': md_copy_selection(a); return;                          /* the selected text of a Markdown page */
         case 'p': snd_toggle(a); return;                                 /* play / pause the sound file in the preview */
@@ -5360,12 +5585,44 @@ static void handle_key(struct app *a, uint32_t ks)
 
 static int bottom_h(const struct app *a)
 {
-    return STATUS_H + (a->dual ? FKEY_H : 0) + (a->prompt != P_NONE && !g_card ? STATUS_H : 0);
+    return STATUS_H + fkeys_h(a) + (a->prompt != P_NONE && !g_card ? STATUS_H : 0);
+}
+
+static int head_top(void)
+{
+    return TOOL_H + g_tabs_h;
+}
+
+/* The height of the function key bar. With the navigation bar it belongs to the two panes: it is there only while Split is on, right under them
+ * (the status line comes below it, and the sidebar and the rail run past it). Without, it is always the window's last line. */
+static int fkeys_h(const struct app *a)
+{
+    return a->dual && !(g_nav && a->one) ? FKEY_H : 0;
+}
+
+/* How much of it is under the status line. */
+static int fkeys_below(const struct app *a)
+{
+    return g_nav ? 0 : fkeys_h(a);
+}
+
+/* Where it starts; -1 while it does not show. */
+static int fkeys_y(const struct app *a)
+{
+    if (!fkeys_h(a))
+        return -1;
+    return g_nav ? a->win.bh - bottom_h(a) : a->win.bh - FKEY_H;
+}
+
+/* Where the sidebar and the rail end. */
+static int side_bottom(const struct app *a)
+{
+    return a->win.bh - bottom_h(a) + (g_nav ? fkeys_h(a) : 0);
 }
 
 static int list_top(void)
 {
-    return TOOL_H + HEAD_H;
+    return head_top() + HEAD_H;
 }
 
 /* A pane's column: x and width. */
@@ -5405,6 +5662,8 @@ static int split_x(const struct app *a)
  * to it; `mellagui-files DIR` shows DIR but remembers what it looks like afterwards just the same. */
 struct fstate {
     int split, act, preview, hidden, one, no_places, isize, view[2];
+    int ntab[2], tabat[2], tabview[2][TAB_MAX];          /* the tabs of a pane, when it had more than one */
+    char tabdir[2][TAB_MAX][PATH_MAX];
     char dir[2][PATH_MAX];
     int sort[2], desc[2];
 };
@@ -5412,6 +5671,7 @@ struct fstate {
 static void state_load(struct fstate *st)
 {
     char path[1024], line[PATH_MAX + 16];
+    int pane, view;
     memset(st, 0, sizeof(*st));
     if (!lm_zoom_conf_path("files", path, sizeof(path)))
         return;
@@ -5443,6 +5703,11 @@ static void state_load(struct fstate *st)
             st->view[0] = n == 1;
         else if (sscanf(line, "view1=%d", &n) == 1)
             st->view[1] = n == 1;
+        else if (sscanf(line, "tab%d=%d %n", &pane, &view, &n) == 2 && pane >= 0 && pane < 2 && line[n] == '/' && st->ntab[pane] < TAB_MAX) {
+            st->tabview[pane][st->ntab[pane]] = view == 1;
+            snprintf(st->tabdir[pane][st->ntab[pane]++], PATH_MAX, "%.*s", PATH_MAX - 1, line + n);
+        } else if (sscanf(line, "tabat%d=%d", &pane, &n) == 2 && pane >= 0 && pane < 2)
+            st->tabat[pane] = n;
         else if (sscanf(line, "sort0=%d", &n) == 1 && n >= 0 && n <= SORT_TIME)
             st->sort[0] = n;
         else if (sscanf(line, "sort1=%d", &n) == 1 && n >= 0 && n <= SORT_TIME)
@@ -5456,6 +5721,9 @@ static void state_load(struct fstate *st)
 }
 
 /* The file's text for the program's state now. */
+static int tab_count(const struct app *a, int i);
+static const char *tab_dir(const struct app *a, int i, int k);
+
 static void state_text(const struct app *a, char *out, size_t n)
 {
     int k = snprintf(out, n, "# mellagui-files: written by the program itself\n");
@@ -5472,6 +5740,21 @@ static void state_text(const struct app *a, char *out, size_t n)
             k += snprintf(out + k, n - (size_t)k, "view%d=1\n", i);
     if (!a->dual)
         return;
+    for (int i = 0; i < 2; i++) {                                       /* (network tabs are left out, like a network pane) */
+        if (tab_count(a, i) < 2)
+            continue;
+        int at = 0, put = 0;
+        for (int t = 0; t < tab_count(a, i) && (size_t)k < n; t++) {
+            if (is_net(tab_dir(a, i, t)))
+                continue;
+            if (t == a->tabs[i].cur)
+                at = put;
+            k += snprintf(out + k, n - (size_t)k, "tab%d=%d %s\n", i, (t == a->tabs[i].cur ? a->pane[i].view : a->tabs[i].saved[t].view) == VIEW_ICONS, tab_dir(a, i, t));
+            put++;
+        }
+        if ((size_t)k < n)
+            k += snprintf(out + k, n - (size_t)k, "tabat%d=%d\n", i, at);
+    }
     for (int i = 0; i < 2 && (size_t)k < n; i++)
         if (!is_net(a->pane[i].cwd))
             k += snprintf(out + k, n - (size_t)k, "%s=%s\n", i == 0 ? "left" : "right", a->pane[i].cwd);
@@ -5501,11 +5784,11 @@ static void state_write(const char *text)
         unlink(tmp);
 }
 
-static char g_state_last[2 * PATH_MAX + 512];                            /* what the file holds now: it is written again only when this changes */
+static char g_state_last[(2 + 2 * TAB_MAX) * PATH_MAX + 1024];                            /* what the file holds now: it is written again only when this changes */
 
 static void state_save(const struct app *a)
 {
-    char text[sizeof(g_state_last)];
+    static char text[sizeof(g_state_last)];
     state_text(a, text, sizeof(text));
     if (!strcmp(text, g_state_last))
         return;
@@ -5582,6 +5865,159 @@ static int row_at(const struct app *a, int idx, int x, int y)
         return -1;
     int row = a->pane[idx].top + (y - list_top()) / g.ch * g.cols + (x - g.x) / g.cw;
     return row < rows(&a->pane[idx]) ? row : -1;
+}
+
+/* Does pane i have a column of its own that lists files (and so a place for its tabs)? */
+static bool pane_listed(const struct app *a, int i)
+{
+    return a->dual && (two_columns(a) ? !pane_is_preview(a, i) : i == a->act);
+}
+
+static void tabs_sync(struct app *a)
+{
+    int h = 0;
+    for (int i = 0; i < 2; i++)
+        if (pane_listed(a, i) && tab_count(a, i) > 1)
+            h = WLTABS_H;
+    g_tabs_h = h;
+}
+
+/* What a tab is called: the folder's name. */
+static void tab_title(const char *dir, char *out, size_t n)
+{
+    const char *h = getenv("HOME");
+    char trash[PATH_MAX];
+    if (h && !strcmp(dir, h)) {
+        snprintf(out, n, "Home");
+    } else if (!strcmp(dir, NET_PREFIX)) {
+        snprintf(out, n, "Network");
+    } else if (trash_files_dir(trash, sizeof(trash)) && !strcmp(dir, trash)) {
+        snprintf(out, n, "Trash");
+    } else {
+        size_t l = strlen(dir);
+        while (l > 1 && dir[l - 1] == '/')
+            l--;
+        size_t b = l;
+        while (b > 0 && dir[b - 1] != '/')
+            b--;
+        if (b == l)
+            snprintf(out, n, "/");
+        else
+            snprintf(out, n, "%.*s", (int)(l - b), dir + b);
+    }
+}
+
+static void draw_tab(struct wlwin *w, const struct app *a, int i, int k, int x, int y, int tw, bool hot, bool hot_x, bool lifted)
+{
+    bool on = k == a->tabs[i].cur, lit = on && i == a->act;
+    uint32_t bg = on ? lm_theme.terminal_button_on : hot ? lm_theme.control_hot : lm_theme.control;
+    wlwin_round_fill(w, x, y + 3, tw, WLTABS_H - 3, 8, lifted ? lm_theme.button_hover : bg);
+    if (on)
+        wlwin_fill(w, x + 8, y + WLTABS_H - 3, tw - 16, 2, lit ? lm_theme.accent : COL_DIM);
+    bool close = tw >= 60 && (on || hot || lifted);
+    char name[NAME_MAX + 4], shown[NAME_MAX + 4];
+    tab_title(tab_dir(a, i, k), name, sizeof(name));
+    int room = LM_MAX(tw - 14 - (close ? WLTABS_CLOSE_W - 4 : 0), 8);
+    if (lm_font_fit(name, room) >= (int)strlen(name))
+        snprintf(shown, sizeof(shown), "%s", name);
+    else
+        snprintf(shown, sizeof(shown), "%.*s..", lm_font_fit(name, room - lm_font_text_width("..")), name);
+    int ty = y + 3 + (WLTABS_H - 3 - LM_FONT_H) / 2;
+    wlwin_text(w, x + 8, ty, shown, 1, on ? lm_theme.bar_text_bright : lm_theme.bar_text, room);
+    if (close)
+        wlwin_text(w, x + tw - WLTABS_CLOSE_W + 3, ty, "x", 1, hot_x ? lm_theme.error : lm_theme.muted, 0);
+}
+
+/* The strip over pane i (called for the panes that show while g_tabs_h). */
+static void paint_tabs(struct wlwin *w, struct app *a, int i)
+{
+    int x0, pw, y = TOOL_H;
+    pane_rect(a, i, &x0, &pw);
+    wlwin_fill(w, x0, y, pw, WLTABS_H, COL_BAR);
+    if (!pane_listed(a, i))
+        return;
+    int n = tab_count(a, i), tw = wltabs_tw(pw, n);
+    bool on_x = false, drag = a->tdrag.active && a->tdrag.moved && a->tdrag_pane == i;
+    int hot = a->tdrag.active ? WLTABS_NONE : wltabs_hit(a->px, a->py, x0, y, pw, n, &on_x);
+    for (int k = 0; k < n; k++) {
+        if (!(drag && k == a->tdrag.idx))
+            draw_tab(w, a, i, k, wltabs_x(x0, tw, k), y, tw, hot == k, hot == k && on_x, false);
+        else if (a->tdrag.out)
+            wlwin_round_fill(w, wltabs_x(x0, tw, k), y + 3, tw, WLTABS_H - 3, 8, lm_theme.control);    /* the empty slot */
+    }
+    int plus = wltabs_plus_x(x0, tw, n);
+    if (plus + WLTABS_PLUS_W <= x0 + pw) {
+        wlwin_drop(w, plus + 2, y + 3, WLTABS_PLUS_W - 4, WLTABS_H - 6, lm_button_radius((WLTABS_H - 6) / 2), hot == WLTABS_PLUS ? lm_theme.btn_green_lit : lm_theme.btn_green);
+        wlwin_text(w, plus + (WLTABS_PLUS_W - LM_FONT_W) / 2, y + (WLTABS_H - LM_FONT_H) / 2, "+", 1, lm_theme.on_colour, 0);
+    }
+    if (drag && !a->tdrag.out)
+        draw_tab(w, a, i, a->tdrag.idx, LM_CLAMP((int)(a->tdrag.x - a->tdrag.grab), x0, LM_MAX(x0 + pw - tw, x0)), y, tw, false, false, true);
+}
+
+/* Where a tab that is held away from its bar would go: the other pane (1) or a window of its own (0). */
+static bool tab_drag_to_other(const struct app *a)
+{
+    int o = 1 - a->tdrag_pane, x0, pw;
+    pane_rect(a, o, &x0, &pw);
+    return two_columns(a) && pane_listed(a, o) && a->tdrag.x >= x0 && a->tdrag.x < x0 + pw && a->tdrag.y >= TOOL_H && a->tdrag.y < a->win.bh - bottom_h(a);
+}
+
+static void paint_tab_hint(struct wlwin *w, const struct app *a)
+{
+    if (!a->tdrag.active || !a->tdrag.moved || !a->tdrag.out)
+        return;
+    const char *hint = tab_drag_to_other(a) ? "Let go: move to this pane" : "Let go: open in a new window";
+    int hw = lm_font_text_width(hint) + 20, hx = LM_CLAMP((int)a->tdrag.x - hw / 2, 2, LM_MAX(w->bw - hw - 2, 2)), hy = LM_CLAMP((int)a->tdrag.y + 14, 2, LM_MAX(w->bh - 26, 2));
+    wlwin_round_fill(w, hx, hy, hw, 22, 11, lm_theme.accent);
+    wlwin_text(w, hx + 10, hy + 3, hint, 1, lm_theme.ink, 0);
+}
+
+/* A button on the strip of pane i: left shows / closes / drags a tab or adds one, middle closes. */
+static void tab_press(struct app *a, int i, uint32_t button)
+{
+    if (!pane_listed(a, i) || a->prompt != P_NONE)
+        return;
+    int x0, pw, n = tab_count(a, i);
+    pane_rect(a, i, &x0, &pw);
+    bool on_x = false;
+    int k = wltabs_hit(a->px, a->py, x0, TOOL_H, pw, n, &on_x);
+    if (a->act != i) {
+        a->act = i;
+        set_title(a);
+    }
+    if (k == WLTABS_PLUS && button == 272) {
+        tab_new_here(a);
+    } else if (k >= 0 && (button == 274 || on_x)) {
+        tab_close(a, i, k);
+    } else if (k >= 0 && button == 272) {
+        tab_switch(a, i, k);
+        a->tdrag_pane = i;
+        wltabs_press(&a->tdrag, k, a->px, a->py, x0, pw, n);
+    }
+    a->win.redraw = true;
+}
+
+static void tab_drag_motion(struct app *a)
+{
+    int x0, pw, from = a->tdrag.idx;
+    pane_rect(a, a->tdrag_pane, &x0, &pw);
+    int to = wltabs_motion(&a->tdrag, a->px, a->py, x0, TOOL_H, pw, tab_count(a, a->tdrag_pane));
+    if (to >= 0)
+        tab_move(a, a->tdrag_pane, from, to);
+    a->win.redraw = true;
+}
+
+static void tab_drag_release(struct app *a)
+{
+    bool other_pane = tab_drag_to_other(a);
+    int i = a->tdrag_pane, k = a->tdrag.idx;
+    if (wltabs_release(&a->tdrag) == WLTABS_DETACH) {
+        if (other_pane)
+            tab_to_other(a, i, k);
+        else
+            tab_detach(a, i, k);
+    }
+    a->win.redraw = true;
 }
 
 /* The scroll bar's track runs from the top of the list to the bottom bars; the thumb is as long as the visible part of the list. */
@@ -5870,7 +6306,7 @@ static void paint_pane(struct wlwin *w, struct app *a, int idx)
     bool bar = g.bar;
     int right = x0 + pw - (bar ? sbw : 0);                                    /* the list ends where the scroll bar begins */
 
-    int hy = TOOL_H;                                                          /* the header: the path, lit when the pane is active, and the column labels */
+    int hy = head_top();                                                      /* the header: the path, lit when the pane is active, and the column labels */
     struct colhead ch = colhead_of(p, x0, pw, bar);
     bool labels = ch.cols > 1 && !is_net(p->cwd);
     int nm = count_marked(p);
@@ -5934,7 +6370,7 @@ static void paint_pane(struct wlwin *w, struct app *a, int idx)
     }
     if (a->drop_on && a->drop_pane == idx) {                                  /* files are dragged over: the folder that would take them is framed */
         uint32_t ac = lm_theme.accent;
-        int bt = TOOL_H, bh = w->bh - bottom_h(a) - bt;
+        int bt = head_top(), bh = w->bh - bottom_h(a) - bt;
         struct lm_rect dr;
         if (a->drop_row >= 0 && item_rect(a, idx, a->drop_row, &dr)) {
             wlwin_fill(w, dr.x, dr.y, dr.w, 2, ac);
@@ -6742,13 +7178,13 @@ static void preview_click(struct app *a, int idx, int x, int y, uint32_t time_ms
 static void pv_header(struct wlwin *w, struct app *a, int x0, int pw, int list_y)
 {
     struct preview *pv = &a->pv;
-    wlwin_fill(w, x0, TOOL_H, pw, HEAD_H, COL_BG);
+    wlwin_fill(w, x0, head_top(), pw, HEAD_H, COL_BG);
     char head[NAME_MAX + 200];
     if (pv->kind != PV_NONE && pv->loaded)
         snprintf(head, sizeof(head), "%s  -  %s", pv->title, pv->info);
     else
         snprintf(head, sizeof(head), "Preview");
-    wlwin_text(w, x0 + 8, TOOL_H + 3, head, 1, COL_DIM, pw - 16);
+    wlwin_text(w, x0 + 8, head_top() + 3, head, 1, COL_DIM, pw - 16);
     wlwin_fill(w, x0, list_y - 1, pw, 1, COL_BAR);
 }
 
@@ -6899,7 +7335,7 @@ static int places_height(void)
 
 static int places_max_top(const struct app *a)
 {
-    return LM_MAX(places_height() - (a->win.bh - TOOL_H - bottom_h(a)), 0);
+    return LM_MAX(places_height() - (side_bottom(a) - TOOL_H), 0);
 }
 
 /* Where place i is; false when it is scrolled out of the sidebar (wholly or in part). */
@@ -6911,7 +7347,7 @@ static bool place_rect(const struct app *a, int i, struct lm_rect *r)
     for (int k = 0; k < i; k++)
         y += place_h(&g_places[k]);
     *r = (struct lm_rect){ .x = RAILS_W + 4, .y = y, .w = PLACES_W - 8, .h = place_h(&g_places[i]) };
-    return y >= TOOL_H && y + r->h <= a->win.bh - bottom_h(a);
+    return y >= TOOL_H && y + r->h <= side_bottom(a);
 }
 
 static int place_at(const struct app *a, int x, int y)
@@ -6992,7 +7428,7 @@ static void places_change(struct app *a, enum place_change what, const char *pat
 /* Is (x, y) in the sidebar? */
 static bool in_places(const struct app *a, int x, int y)
 {
-    return places_w(a) && x >= RAILS_W && x < body_x(a) && y >= TOOL_H && y < a->win.bh - bottom_h(a);
+    return places_w(a) && x >= RAILS_W && x < body_x(a) && y >= TOOL_H && y < side_bottom(a);
 }
 
 /* The sidebar's right-click menu: for a place, or for its empty part. */
@@ -7005,7 +7441,7 @@ static void places_menu(struct app *a, int x, int y)
     if (i >= 0) {
         snprintf(a->menu_place, sizeof(a->menu_place), "%s", g_places[i].path);
         a->menu_kind = 4;
-        snprintf(entries, sizeof(entries), "Open\nRemove from Places\nAdd this folder to Places\n%s", back);
+        snprintf(entries, sizeof(entries), "Open\nRemove from Places\nAdd this folder to Places\n%s\nOpen in new tab", back);
     } else {
         a->menu_kind = 5;
         snprintf(entries, sizeof(entries), "Add this folder to Places\n%s", back);
@@ -7013,6 +7449,8 @@ static void places_menu(struct app *a, int x, int y)
     wlwin_menu(&a->win, entries);
     a->win.redraw = true;
 }
+
+static void tab_behind(struct app *a, const char *dir);
 
 static void places_menu_do(struct app *a, int kind, int index)
 {
@@ -7028,8 +7466,10 @@ static void places_menu_do(struct app *a, int kind, int index)
         places_change(a, PC_REMOVE, a->menu_place);
     } else if (index == 2) {
         places_change(a, PC_ADD, cur(a)->cwd);
-    } else {
+    } else if (index == 3) {
         places_change(a, PC_RESTORE, "");
+    } else {
+        tab_behind(a, a->menu_place);
     }
 }
 
@@ -7041,10 +7481,10 @@ static void paint_places(struct wlwin *w, struct app *a)
     if (!g_nplaces || now_ms() - a->places_ms > 3000)
         places_refresh(a);
     a->places_top = LM_CLAMP(a->places_top, 0, places_max_top(a));
-    wlwin_fill(w, RAILS_W, TOOL_H, pw, w->bh - TOOL_H - bottom_h(a), COL_BAR);
-    wlwin_fill(w, RAILS_W + pw - 1, TOOL_H, 1, w->bh - TOOL_H - bottom_h(a), COL_BTN);
+    wlwin_fill(w, RAILS_W, TOOL_H, pw, side_bottom(a) - TOOL_H, COL_BAR);
+    wlwin_fill(w, RAILS_W + pw - 1, TOOL_H, 1, side_bottom(a) - TOOL_H, COL_BTN);
     if (a->drop_places) {                                               /* folders are dragged over it: let go and they are places */
-        int h = w->bh - TOOL_H - bottom_h(a);
+        int h = side_bottom(a) - TOOL_H;
         wlwin_fill(w, RAILS_W, TOOL_H, pw - 1, 2, lm_theme.accent);
         wlwin_fill(w, RAILS_W, TOOL_H + h - 2, pw - 1, 2, lm_theme.accent);
         wlwin_fill(w, RAILS_W, TOOL_H, 2, h, lm_theme.accent);
@@ -7347,7 +7787,7 @@ static bool zoom_rect(const struct app *a, struct lm_rect *r)
 {
     if (!a->dual || a->job || a->pane[a->act].view != VIEW_ICONS)
         return false;
-    *r = (struct lm_rect){ .x = a->win.bw - ZOOM_W - 8, .y = a->win.bh - FKEY_H - STATUS_H, .w = ZOOM_W, .h = STATUS_H };
+    *r = (struct lm_rect){ .x = a->win.bw - ZOOM_W - 8, .y = a->win.bh - fkeys_below(a) - STATUS_H, .w = ZOOM_W, .h = STATUS_H };
     return true;
 }
 
@@ -7407,6 +7847,25 @@ static void status_summary(const struct app *a, char *out, size_t n)
     if (k > 0 && (size_t)k < n)
         snprintf(out + k, n - (size_t)k, "%s", free_text);
 }
+
+/* For the tests: the tabs of both panes and where the ones that show are. */
+static void tabs_dump(FILE *f, const struct app *a)
+{
+    if (!a->dual)
+        return;
+    fprintf(f, "fkeys %d\n", fkeys_y(a));
+    for (int i = 0; i < 2; i++) {
+        int n = tab_count(a, i), x0, pw;
+        pane_rect(a, i, &x0, &pw);
+        fprintf(f, "tabs %d n=%d cur=%d h=%d\n", i, n, a->tabs[i].cur, g_tabs_h);
+        for (int k = 0; g_tabs_h && pane_listed(a, i) && k < n; k++)
+            fprintf(f, "tab %d %d %d %d %d %d %s\n", i, k, wltabs_x(x0, wltabs_tw(pw, n), k), TOOL_H, wltabs_tw(pw, n), WLTABS_H, tab_dir(a, i, k));
+        if (g_tabs_h && pane_listed(a, i))
+            fprintf(f, "tabplus %d %d %d %d %d\n", i, wltabs_plus_x(x0, wltabs_tw(pw, n), n), TOOL_H, WLTABS_PLUS_W, WLTABS_H);
+    }
+}
+
+static bool pane_listed(const struct app *a, int i);
 
 /* For the tests: the view of the active pane, the size slider and the cells of the panes that show icons. */
 static void icons_dump(FILE *f, const struct app *a)
@@ -7515,6 +7974,7 @@ static void files_dump(struct app *a)
     }
     nav_dump(f, a);
     icons_dump(f, a);
+    tabs_dump(f, a);
     fprintf(f, "ok\n");
     fclose(f);
     rename(tmp, path);
@@ -7783,6 +8243,7 @@ static void paint_help(struct wlwin *w)
         "Alt+Left / Right  back / forward   Ctrl+S one or two panes   Ctrl+G Places",
         "Ctrl+I            icons or list; their size: Ctrl+plus / minus / 0 or Ctrl+wheel",
         "Ctrl+D            this folder into Places (a right click there takes places out)",
+        "Ctrl+Shift+T      new tab; Ctrl+W close; Ctrl+Tab / Alt+1..9 switch; middle click: a folder in a tab",
         "Ctrl+N / Network  network drives (smb:// and sftp://); Ctrl+K connect to a server",
         "Ctrl+U            disk usage of this folder (mellagui-du)",
         "Shift+Up / Down scrolls the preview   a letter jumps to a name",
@@ -7970,6 +8431,7 @@ static void card_press(struct app *a)
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
+    tabs_sync(a);
     int list_y = list_top();
     a->rows_visible = LM_MAX((w->bh - list_y - bottom_h(a)) / ROW_H, 1);
     wlwin_fill(w, 0, 0, w->bw, w->bh, COL_BG);
@@ -7995,6 +8457,9 @@ static void paint(struct wlwin *w)
         else
             paint_pane(w, a, i);
     }
+    for (int i = 0; i < 2 && g_tabs_h; i++)
+        if (two_columns(a) || i == a->act)
+            paint_tabs(w, a, i);
     paint_places(w, a);
     paint_nav(w, a);
     if (two_columns(a)) {
@@ -8003,7 +8468,7 @@ static void paint(struct wlwin *w)
         wlwin_fill(w, mid - 1, TOOL_H, hot ? 3 : 1, w->bh - TOOL_H - bottom_h(a), hot ? lm_theme.accent : COL_BAR);
     }
 
-    int sy = w->bh - STATUS_H - (a->dual ? FKEY_H : 0);
+    int sy = w->bh - STATUS_H - fkeys_below(a);
     wlwin_fill(w, 0, sy, w->bw, STATUS_H, COL_BAR);
     struct pane *p = cur(a);
     bool showing = a->msg[0] && now_ms() < a->msg_until;
@@ -8104,17 +8569,21 @@ static void paint(struct wlwin *w)
             wlwin_text(w, 6, py + 2, line, 1, a->prompt == P_DELETE_HARD || a->prompt == P_EMPTY ? COL_ERR : a->prompt == P_DELETE || a->prompt == P_REPLACE ? COL_WARN : COL_FG, w->bw - 12);
         }
     }
-    if (a->dual) {
+    int fy = fkeys_y(a);
+    if (fy >= 0) {
         struct rbtn f[N_FKEY];
+        if (g_nav)                                                      /* (over the divider) */
+            wlwin_fill(w, body_x(a), fy, w->bw - body_x(a), FKEY_H, COL_BAR);
         fkeybar(a, f);
         for (int i = 0; i < N_FKEY; i++)
-            draw_rbtn(w, &f[i], w->bh - FKEY_H + 3, FKEY_H - 6, a->hover == 100 + i, i + 1);
+            draw_rbtn(w, &f[i], fy + 3, FKEY_H - 6, a->hover == 100 + i, i + 1);
     }
     if (a->dual && g_rails) {
         struct wlrail L;
         files_rail(a, &L);
         wlrail_paint(w, &L, &a->ran[0], a->hover >= 0 && a->hover < 100 ? a->hover : -1, now_ms(), COL_BAR, COL_BAR, COL_DIR, COL_FG);
     }
+    paint_tab_hint(w, a);
     if (a->help)
         paint_help(w);
     if (card_on(a))
@@ -8137,7 +8606,7 @@ static void files_rail(const struct app *a, struct wlrail *L)
     memset(L, 0, sizeof(*L));
     L->x = 0;
     L->y0 = 0;
-    L->y1 = a->win.bh > 0 ? a->win.bh - bottom_h(a) : 400;
+    L->y1 = a->win.bh > 0 ? side_bottom(a) : 400;
     L->n = N_TOOL;
     for (int i = 0; i < N_TOOL; i++)
         L->it[i] = (struct wlrail_item){ .tip = ltips[i], .text = ltext[i], .icon = licons[i], .base = tb[i].base, .lite = tb[i].hover, .show = tool_visible(a, i) };
@@ -8167,7 +8636,8 @@ static int hover_at(const struct app *a, double px, double py)
             if (tool_visible(a, i) && x >= b[i].x && x < b[i].x + b[i].w)
                 return i;
     }
-    if (a->dual && y >= a->win.bh - FKEY_H + 3 && y < a->win.bh - 3) {
+    int fy = fkeys_y(a);
+    if (fy >= 0 && y >= fy + 3 && y < fy + FKEY_H - 3) {
         fkeybar(a, b);
         for (int i = 0; i < N_FKEY; i++)
             if (x >= b[i].x && x < b[i].x + b[i].w)
@@ -8215,7 +8685,7 @@ static void click(struct app *a, uint32_t time_ms)
         press_tool(a, h);
         return;
     }
-    if (g_rails && a->dual && x < RAILS_W && y < a->win.bh - bottom_h(a))      /* (the rail's empty places) */
+    if (g_rails && a->dual && x < RAILS_W && y < side_bottom(a))               /* (the rail's empty places) */
         return;
     if (y < TOOL_H || y >= a->win.bh - bottom_h(a) || (places_w(a) && x < body_x(a)))       /* (the bars; the sidebar's empty places) */
         return;
@@ -8232,6 +8702,10 @@ static void click(struct app *a, uint32_t time_ms)
         return;
     }
     int idx = pane_at(a, x);
+    if (g_tabs_h && y < head_top()) {                                     /* the strip of tabs */
+        tab_press(a, idx, 272);
+        return;
+    }
     if (pane_is_preview(a, idx)) {
         preview_click(a, idx, x, y, time_ms);
         return;
@@ -8246,7 +8720,7 @@ static void click(struct app *a, uint32_t time_ms)
     pane_rect(a, idx, &px0, &pw);
     int list_y = list_top();
     if (y < list_y) {
-        if (y >= TOOL_H && y < TOOL_H + HEAD_H) {                       /* a column's name in the header: sort by it */
+        if (y >= head_top() && y < head_top() + HEAD_H) {               /* a column's name in the header: sort by it */
             struct colhead ch = colhead_of(p, px0, pw, grid_of(a, idx).bar);
             int key = colhead_at(p, &ch, x);
             if (key >= 0)
@@ -8284,6 +8758,40 @@ static void click(struct app *a, uint32_t time_ms)
     if (dbl) {
         p->last_click_row = -1;
         open_selected(a);
+    }
+}
+
+/* The middle button: closes a tab; on a folder or a place, opens it in a new tab. */
+static void middle_click(struct app *a)
+{
+    int x = (int)a->px, y = (int)a->py;
+    if (!a->dual || a->prompt != P_NONE || a->help)
+        return;
+    int i = place_at(a, x, y);
+    if (i >= 0) {
+        if (g_places[i].kind != FP_NETWORK || smb_available() || sftp_available())
+            tab_behind(a, g_places[i].path);
+        return;
+    }
+    if (y < TOOL_H || y >= a->win.bh - bottom_h(a) || (places_w(a) && x < body_x(a)) || (g_rails && x < RAILS_W))
+        return;
+    int idx = pane_at(a, x);
+    if (g_tabs_h && y < head_top()) {
+        tab_press(a, idx, 274);
+        return;
+    }
+    if (pane_is_preview(a, idx))
+        return;
+    int row = row_at(a, idx, x, y);
+    const struct entry *e = row >= 0 ? row_entry(&a->pane[idx], row) : NULL;
+    if (e && e->dir && !e->broken) {
+        char path[PATH_MAX];
+        join_path(a->pane[idx].cwd, e->name, path, sizeof(path));
+        if (a->act != idx) {
+            a->act = idx;
+            set_title(a);
+        }
+        tab_behind(a, path);
     }
 }
 
@@ -8514,6 +9022,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             pv_sb_drag_to(a, a->py);
         if (a->zoom_drag)
             zoom_to(a, a->px);
+        if (a->tdrag.active)
+            tab_drag_motion(a);
         if (a->pv_selecting && a->pv.md) {
             int ox, oy, body_h = w->bh - list_top() - bottom_h(a);
             if (a->py < list_top())                                     /* beyond the page: it scrolls on */
@@ -8530,6 +9040,16 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         a->clip.ptr_serial = args[0].u;
         if (args[2].u == 272 && args[3].u == 0)
             a->drag_armed = false;
+        if (a->tdrag.active && args[2].u == 272 && args[3].u == 0) {    /* a tab is let go */
+            tab_drag_release(a);
+            w->redraw = true;
+            break;
+        }
+        if (args[2].u == 274 && args[3].u == 1 && !card_on(a)) {        /* BTN_MIDDLE */
+            middle_click(a);
+            w->redraw = true;
+            break;
+        }
         if (args[2].u == 275 || args[2].u == 276) {                     /* the mouse's side buttons: back and forward */
             if (args[3].u == 1 && a->prompt == P_NONE && !a->help && a->dual) {
                 history_go(a, args[2].u == 275 ? -1 : 1);
@@ -8555,12 +9075,12 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 if (e) {
                     select_row(a, row);
                     a->menu_kind = 1;
-                    wlwin_menu(w, e->dir && g_nav ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nAdd to Places" :
+                    wlwin_menu(w, e->dir && g_nav ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nAdd to Places\nOpen in new tab" :
                                   e->dir ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress..." :
                                            "Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...");
                 } else if (in_list) {
                     a->menu_kind = 2;
-                    wlwin_menu(w, g_nav ? "New folder...\nTerminal here\nRead the folder again\nIcons or list\nAdd this folder to Places" :
+                    wlwin_menu(w, g_nav ? "New folder...\nTerminal here\nRead the folder again\nIcons or list\nAdd this folder to Places\nNew tab" :
                                           "New folder...\nTerminal here\nRead the folder again\nIcons or list");
                 }
                 w->redraw = true;
@@ -8694,12 +9214,15 @@ static void menu_event(struct wlwin *w, int index)
             open_selected(a);
         else if (index == 8)
             compress_selected(a);
-        else if (index == 9) {
+        else if (index == 9 || index == 10) {
             const struct entry *e = row_entry(cur(a), cur(a)->sel);
             if (e && e->dir) {
                 char path[PATH_MAX];
                 join_path(cur(a)->cwd, e->name, path, sizeof(path));
-                places_change(a, PC_ADD, path);
+                if (index == 9)
+                    places_change(a, PC_ADD, path);
+                else
+                    tab_behind(a, path);
             }
         } else if (index < 8)
             press_fkey(a, fkey[index]);
@@ -8719,8 +9242,10 @@ static void menu_event(struct wlwin *w, int index)
             reread(a);
         else if (index == 3)
             toggle_view(a);
-        else
+        else if (index == 4)
             places_change(a, PC_ADD, cur(a)->cwd);
+        else
+            tab_new_here(a);
     } else if (a->prompt != P_NONE && !prompt_is_question(a->prompt)) {
         wltext_menu_do(&a->clip, a->pbuf, sizeof(a->pbuf), index);
     }
@@ -9024,6 +9549,75 @@ static void icons_selftest(void)
         unlink(bad_path);
         rmdir(dir);
     }
+}
+
+/* The tabs of a pane: adding, switching, moving, closing, to the other pane. */
+static void tabs_selftest(void)
+{
+    static struct app a;
+    memset(&a, 0, sizeof(a));
+    a.dual = true;
+    a.ino_fd = -1;
+    a.win.bw = 800;
+    a.win.bh = 400;
+    a.rows_visible = 10;
+    char dir[] = "/tmp/mellagui-files-tabs-XXXXXX", d[3][PATH_MAX];
+    if (!mkdtemp(dir))
+        return;
+    for (int i = 0; i < 3; i++) {
+        snprintf(d[i], sizeof(d[i]), "%s/%c", dir, 'a' + i);
+        mkdir(d[i], 0700);
+    }
+    go_to(&a, &a.pane[0], d[0], NULL);
+    go_to(&a, &a.pane[1], dir, NULL);
+    CHECK(tab_count(&a, 0) == 1 && g_tabs_h == 0, "one tab, no strip");
+    tab_new_here(&a);
+    CHECK(tab_count(&a, 0) == 2 && a.tabs[0].cur == 1 && g_tabs_h == WLTABS_H && !strcmp(a.pane[0].cwd, d[0]), "a new tab %d %d", tab_count(&a, 0), a.tabs[0].cur);
+    CHECK(fkeys_y(&a) == a.win.bh - FKEY_H && side_bottom(&a) == a.win.bh - STATUS_H - FKEY_H, "without the navigation bar the function keys are the last line %d", fkeys_y(&a));
+    g_nav = true;
+    CHECK(fkeys_y(&a) == a.win.bh - STATUS_H - FKEY_H && side_bottom(&a) == a.win.bh - STATUS_H && fkeys_below(&a) == 0, "with it they are under the two panes %d", fkeys_y(&a));
+    a.one = true;
+    CHECK(fkeys_y(&a) == -1 && bottom_h(&a) == STATUS_H, "and only while there are two %d", fkeys_y(&a));
+    a.one = false;
+    g_nav = false;
+    go_to(&a, &a.pane[0], d[1], NULL);
+    tab_switch(&a, 0, 0);
+    CHECK(!strcmp(a.pane[0].cwd, d[0]) && a.hist[0].n == 1, "each tab has its folder and history %d", a.hist[0].n);
+    tab_step(&a, 1);
+    CHECK(!strcmp(a.pane[0].cwd, d[1]) && a.hist[0].n == 2, "and keeps them %d", a.hist[0].n);
+    tab_behind(&a, d[2]);
+    CHECK(tab_count(&a, 0) == 3 && a.tabs[0].cur == 1 && !strcmp(tab_dir(&a, 0, 2), d[2]), "behind");
+    tab_move(&a, 0, 2, 0);
+    CHECK(a.tabs[0].cur == 2 && !strcmp(tab_dir(&a, 0, 0), d[2]) && !strcmp(tab_dir(&a, 0, 1), d[0]) && !strcmp(tab_dir(&a, 0, 2), d[1]), "moved %d", a.tabs[0].cur);
+    tab_move(&a, 0, 2, 0);
+    CHECK(a.tabs[0].cur == 0 && !strcmp(tab_dir(&a, 0, 1), d[2]), "the shown one moved %d", a.tabs[0].cur);
+    static char text[sizeof(g_state_last)];
+    state_text(&a, text, sizeof(text));
+    CHECK(strstr(text, "tabat0=0\n") && strstr(text, d[2]), "the tabs are remembered");
+    tab_to_other(&a, 0, 1);
+    CHECK(tab_count(&a, 0) == 2 && tab_count(&a, 1) == 2 && a.act == 1 && !strcmp(a.pane[1].cwd, d[2]), "to the other pane %d %d", tab_count(&a, 0), tab_count(&a, 1));
+    tab_close(&a, 1, a.tabs[1].cur);
+    CHECK(tab_count(&a, 1) == 1 && !strcmp(a.pane[1].cwd, dir), "closing the shown one shows a neighbour");
+    tab_close(&a, 1, 0);
+    CHECK(tab_count(&a, 1) == 1, "the last one stays");
+    tab_close(&a, 0, 1);
+    CHECK(tab_count(&a, 0) == 1 && g_tabs_h == 0 && !strcmp(a.pane[0].cwd, d[1]), "one again, the strip goes");
+    a.act = 0;
+    for (int i = 0; i < TAB_MAX + 2; i++)
+        tab_behind(&a, d[0]);
+    CHECK(tab_count(&a, 0) == TAB_MAX, "at most %d", tab_count(&a, 0));
+    while (tab_count(&a, 0) > 1)
+        tab_close(&a, 0, tab_count(&a, 0) - 1);
+    for (int i = 0; i < 2; i++) {
+        entries_free(&a.pane[i]);
+        free(a.pane[i].e);
+        while (a.hist[i].n)
+            history_drop(&a.hist[i], 0);
+        rmdir(d[i]);
+    }
+    rmdir(d[2]);
+    rmdir(dir);
+    g_tabs_h = 0;
 }
 
 static int selftest(void)
@@ -9540,6 +10134,7 @@ static int selftest(void)
     if (system(cmd) != 0) {}
     nav_selftest();
     icons_selftest();
+    tabs_selftest();
     puts(bad ? "selftest FAILED" : "selftest ok");
     return bad ? 1 : 0;
 }
@@ -9905,6 +10500,7 @@ int main(int argc, char **argv)
     a.rep_rate = 25;
     a.rep_delay = 400;
     a.isize = ISIZE_DEF;
+    a.tabs[0].n = a.tabs[1].n = 1;
     a.pane[0].last_click_row = a.pane[1].last_click_row = -1;
     a.hover = -1;
     a.cbtn_down = -1;
@@ -9912,7 +10508,7 @@ int main(int argc, char **argv)
     a.dual = true;
     a.ino_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
     a.ino_wd[0] = a.ino_wd[1] = -1;
-    struct fstate fs;
+    static struct fstate fs;
     state_load(&fs);
     a.split = fs.split;
     a.no_places = fs.no_places;
@@ -9975,6 +10571,23 @@ int main(int argc, char **argv)
             second = fs.dir[1];
         if (!go_to(&a, &a.pane[1], second, NULL) && !go_to(&a, &a.pane[1], a.pane[0].cwd, NULL))
             return 1;
+    }
+    for (int i = 0; restore && a.dual && i < 2; i++) {                  /* the other tabs, read only when they are shown */
+        int at = fs.tabat[i];
+        if (fs.ntab[i] < 2 || at < 0 || at >= fs.ntab[i] || strcmp(fs.tabdir[i][at], a.pane[i].cwd))
+            continue;
+        int before = 0;
+        for (int t = 0; t < fs.ntab[i]; t++) {
+            struct stat tst;
+            if (t == at || stat(fs.tabdir[i][t], &tst) < 0 || !S_ISDIR(tst.st_mode))
+                continue;
+            int k = tab_add(&a, i, fs.tabdir[i][t]);
+            if (k < 0)
+                break;
+            a.tabs[i].saved[k].view = fs.tabview[i][t];
+            if (t < at)                                             /* it stood before the one that shows */
+                tab_move(&a, i, k, before++);
+        }
     }
     state_save(&a);                                                     /* (what the file holds now: it is only written when this changes) */
     if (strcmp(a.pane[0].cwd, start) != 0)
@@ -10056,6 +10669,7 @@ int main(int argc, char **argv)
         }
         state_save(&a);                                                 /* a folder, the preview, a sort ... changed: it is remembered */
     }
+    g_state_last[0] = 0;                                                /* (the window closed last is the one remembered: another, e.g. a tab pulled out, may have written since) */
     state_save(&a);
     if (a.job) {                                                        /* the window is going: stop the work and wait for it */
         atomic_store(&a.job->cancel, true);

@@ -15471,6 +15471,12 @@ class TestServer(Base):
         win = self.window()
         ctl.click(win['x'] + x + w // 2, win['y'] + y + h // 2)
 
+    def rail(self, name):
+        text = self.dump(r'^rail %s ' % name)
+        x, y, w, h = map(int, re.search(r'^rail %s (\d+) (\d+) (\d+) (\d+) ' % name, text, re.M).groups())
+        win = self.window()
+        ctl.click(win['x'] + x + w // 2, win['y'] + y + h // 2)
+
     def type(self, word):
         for c in word:
             ctl.tap(self.LETTERS[c])
@@ -15533,7 +15539,7 @@ class TestServer(Base):
             asked = f.read()
         self.assertIn('-S -k -p Password:  -- ' + self.HELPER, asked)
         self.assertNotIn('secret', asked)
-        self.press('login')                                                       # log out
+        self.rail('login')                                                       # log out
         self.dump(r'^session 0 ')
         self.press('switch')
         self.dump(r'confirm=2 ')
@@ -15608,7 +15614,7 @@ class TestServer(Base):
         dropin = 'etc/ssh/sshd_config.d/00-mellagui.conf'
         self.start(MELLAGUI_HELPER_GUARD='2')
         self.go_to(6, 'Remote Login (SSH)')
-        self.press('login')
+        self.rail('login')
         self.log_in()
         self.dump(r'^ssh valid=1 port=22 password=1 root=1 ')
 
@@ -15640,7 +15646,7 @@ class TestServer(Base):
     def test_a_change_nobody_confirmed_comes_back_when_the_window_dies(self):
         p = self.start()
         self.go_to(6, 'Remote Login (SSH)')
-        self.press('login')
+        self.rail('login')
         self.log_in()
         self.dump(r'^ssh valid=1 ')
         self.press('sshroot', 0)
@@ -15674,6 +15680,7 @@ class TestServer(Base):
     def test_a_switch_is_undone_and_done_again_after_a_question(self):
         self.start()
         self.go_to(7, 'Websites')
+        self.dump(r'^rail undo .* idle=1 Nothing to undo$')
         self.undo()
         self.dump(r'^msg=There is nothing to undo$')
         self.press('switch')
@@ -15681,12 +15688,14 @@ class TestServer(Base):
         self.dump(r' confirm=1 ')
         ctl.tap(KEY_ENTER)
         self.dump(r'^history undo=1 redo=0$')
+        self.dump(r'^rail undo .* idle=0 Undo: Turned off apache2\.service  Ctrl\+Z$')
+        self.dump(r'^rail login .* Log out ')
         self.undo()
         self.dump(r' confirm=6 ')
         ctl.tap(KEY_ESC)
         self.dump(r' confirm=0 ')
         self.assertEqual(len(self.helper_calls()), 1, 'Esc undoes nothing')
-        self.press('undo')                                                        # the drop above the login button
+        self.rail('undo')                                                         # the drop of the rail at the left
         self.yes()
         self.dump(r'^msg=Undone: Turned off apache2\.service$')
         self.dump(r'^history undo=0 redo=1$')
@@ -15695,7 +15704,7 @@ class TestServer(Base):
         self.yes()
         self.dump(r'^msg=Done again: Turned off apache2\.service$')
         self.assertEqual(self.helper_calls()[3:], ['systemctl disable apache2.service', 'systemctl stop apache2.service'])
-        self.press('login')                                                       # logged out: the password first, then the question
+        self.rail('login')                                                       # logged out: the password first, then the question
         self.dump(r'^session 0 ')
         self.undo()
         self.log_in()
@@ -15748,7 +15757,7 @@ class TestServer(Base):
         dropin = 'etc/ssh/sshd_config.d/00-mellagui.conf'
         self.start(MELLAGUI_HELPER_GUARD='2')
         self.go_to(6, 'Remote Login (SSH)')
-        self.press('login')
+        self.rail('login')
         self.log_in()
         self.dump(r'^ssh valid=1 ')
         self.press('sshpw', 0)

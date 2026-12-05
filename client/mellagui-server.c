@@ -17,12 +17,12 @@
  * The sidebar and the pages have scroll bars; lines of a log that are too long are read with the bar under them (or Left / Right, Shift+wheel,
  * a sideways wheel).
  *
- * ADMINISTRATOR  the button at the foot of the sidebar asks the sudo password and starts mellagui-server-helper as root (srvsess.h, srvrules.h);
+ * ADMINISTRATOR  the padlock on the rail of drops at the left (wlrail.h) asks the sudo password and starts mellagui-server-helper as root (srvsess.h, srvrules.h);
  * the switches work through it. A settings file is edited as a COPY (srvedit.h): the page Changes shows the difference, and Apply has the
  * helper keep the old file, write, run the program that checks the settings, put the old file back when it says no, and take the change into
  * use. A change of SSH, the network or the firewall comes back by itself unless it is confirmed within a minute. "Previous version" puts the
  * last backup back. The SSH page has a short form (port, password login, root login) that writes a drop-in file of its own the same way.
- * Ctrl+Z (the Undo drop above the login button, or the page History) takes back the last switch, applied change, put back version or discarded
+ * Ctrl+Z (the Undo drop of the rail, or the page History) takes back the last switch, applied change, put back version or discarded
  * change; Ctrl+Shift+Z / Ctrl+Y does it again. A step that touches the machine asks first, and a file is only written back when it still holds
  * what that step left there. The history lives as long as the window.
  *
@@ -73,6 +73,7 @@
 #include "wlc.h"
 #include "wlcard.h"
 #include "wlclip.h"
+#include "wlrail.h"
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
@@ -88,8 +89,6 @@
 #define ROW_H 24
 #define SIDE_ROW 28
 #define SIDE_HEAD 26
-#define LOGIN_H 52                      /* the foot of the sidebar: the administrator button ... */
-#define UNDO_H 36                       /* ... and above it Undo / Redo, once there is something to take back */
 #define HIST_MAX 32                     /* steps kept on each side */
 #define MAX_CF 64                       /* rows of the "Settings files" of a service */
 #define MAX_DIR_FILES 24                /* files shown of a settings folder */
@@ -276,6 +275,7 @@ static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswit
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
     "sshsave", "undo", "redo" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST };     /* the modal card that is open */
+enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST };    /* what was asked for before logging in */
 enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
@@ -419,6 +419,8 @@ struct app {
     struct step *hist[2][HIST_MAX];     /* [0] what Ctrl+Z takes back, [1] what Ctrl+Shift+Z / Ctrl+Y does again; the newest last */
     int nhist[2];
     int hist_side;                      /* C_HIST: which */
+    struct wlrail_anim ran;             /* the springs of the rail */
+    int rhover;                         /* the drop of the rail under the pointer, -1 none */
     /* settings files and the changes to them */
     struct srv_drafts drafts;
     struct srv_dline *diff[SRV_MAX_DRAFTS];
@@ -2745,48 +2747,9 @@ static uint32_t load_colour(double frac)
 
 /* ---- the sidebar ----------------------------------------------------------------------------------------------------------- */
 
-static int undo_h(const struct app *a)
-{
-    return a->nhist[0] || a->nhist[1] ? UNDO_H : 0;
-}
-
 static int side_rows_h(const struct app *a)
 {
-    return a->win.bh - STATUS_H - LOGIN_H - undo_h(a);
-}
-
-/* The foot of the sidebar: a drop of water that logs the administrator in and out. */
-static void paint_login(struct app *a)
-{
-    struct wlwin *w = &a->win;
-    int top = side_rows_h(a), uh = undo_h(a), x = 12, y = top + 9 + uh, bw = SIDE_W - 24, bh = 34;
-    wlwin_fill(w, 0, top, SIDE_W, LOGIN_H + uh, COL_SIDE);
-    wlwin_fill(w, 0, top, SIDE_W, 1, COL_LINE);
-    wlwin_fill(w, SIDE_W - 1, top, 1, LOGIN_H + uh, COL_LINE);
-    for (int s = 0; uh && s < 2; s++) {                                 /* two small drops: grey when there is nothing on that side */
-        const char *t = s ? "Redo" : "Undo";
-        int hw = (bw - 8) / 2, hx = x + s * (hw + 8), hy = top + 9;
-        enum hit_kind k = s ? H_REDO : H_UNDO;
-        bool can = a->nhist[s] > 0, over = can && hot(a, k, 0);
-        wlwin_drop(w, hx, hy, hw, 28, 14, !can ? lm_mix_rgb(COL_SIDE, lm_theme.btn_grey, 0.45) : over ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
-        wlwin_text(w, hx + (hw - text_w(t)) / 2, hy + 5, t, 1, can ? lm_theme.on_colour : COL_DIM, 0);
-        if (can)
-            add_hit(a, hx, hy, hw, 28, k, 0, false);
-    }
-    bool h = hot(a, H_LOGIN, 0);
-    uint32_t col = h ? lm_theme.btn_blue_lit : lm_theme.btn_blue;
-    char lab[100] = "Log in";
-    if (a->sess.state == SS_AUTH) {
-        snprintf(lab, sizeof(lab), "Checking ...");
-        col = h ? lm_theme.btn_grey_lit : lm_theme.btn_grey;
-    } else if (a->sess.state == SS_ON) {
-        snprintf(lab, sizeof(lab), "Log out %s", a->user);
-        col = h ? lm_theme.btn_green_lit : lm_theme.btn_green;
-    }
-    wlwin_drop(w, x, y, bw, bh, bh / 2, col);
-    int tw = LM_MIN(text_w(lab), bw - 24);
-    wlwin_text(w, x + (bw - tw) / 2, y + (bh - LM_FONT_H) / 2 - 1, lab, 1, lm_theme.on_colour, tw);
-    add_hit(a, x, y, bw, bh, H_LOGIN, 0, false);
+    return a->win.bh - STATUS_H;
 }
 
 static struct wlsbar side_bar(const struct app *a)
@@ -2871,7 +2834,74 @@ static void paint_side(struct app *a)
         y += h;
     }
     wlsbar_paint(w, &sb, a->side_drag || wlsbar_has(&sb, a->px, a->py));
-    paint_login(a);
+}
+
+/* ---- the rail ---------------------------------------------------------------------------------------------------------- */
+
+/* A padlock, closed (the administrator is logged out) or with its bow swung open (logged in). */
+static void ic_lock(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg, bool open)
+{
+    int bx = open ? cx + 1 : cx - 4;
+    wlwin_round_fill(w, bx, cy - 8, 9, 12, 4, c);
+    wlwin_round_fill(w, bx + 2, cy - 6, 5, 10, 2, bg);
+    if (open)
+        wlwin_fill(w, bx + 7, cy - 2, 2, 4, bg);
+    wlwin_round_fill(w, cx - 7, cy - 1, 13, 10, 3, c);
+    wlwin_fill(w, cx - 2, cy + 2, 3, 4, bg);
+}
+
+static void ic_locked(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    ic_lock(w, cx, cy, c, bg, false);
+}
+
+static void ic_unlocked(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    ic_lock(w, cx, cy, c, bg, true);
+}
+
+/* Log in / out at the top, below it Undo and Redo; the name beside the one under the pointer says what it would do. */
+static void server_rail(const struct app *a, struct wlrail *r)
+{
+    static char tip[N_RAIL][420];
+    memset(r, 0, sizeof(*r));
+    r->y1 = a->win.bh > 0 ? a->win.bh - STATUS_H : 400;
+    r->n = N_RAIL;
+    bool on = a->sess.state == SS_ON, auth = a->sess.state == SS_AUTH;
+    if (on)
+        snprintf(tip[R_LOGIN], sizeof(tip[0]), "Log out %s", a->user);
+    else
+        snprintf(tip[R_LOGIN], sizeof(tip[0]), "%s", auth ? "Checking ..." : "Log in");
+    r->it[R_LOGIN] = (struct wlrail_item){ .tip = tip[R_LOGIN], .icon = on ? ic_unlocked : ic_locked, .show = true,
+        .base = on ? lm_theme.btn_green : auth ? lm_theme.btn_grey : lm_theme.btn_blue,
+        .lite = on ? lm_theme.btn_green_lit : auth ? lm_theme.btn_grey_lit : lm_theme.btn_blue_lit };
+    for (int s = 0; s < 2; s++) {
+        int i = R_UNDO + s;
+        if (a->nhist[s])
+            snprintf(tip[i], sizeof(tip[0]), "%s: %.300s  %s", s ? "Redo" : "Undo", a->hist[s][a->nhist[s] - 1]->what, s ? "Ctrl+Y" : "Ctrl+Z");
+        else
+            snprintf(tip[i], sizeof(tip[0]), "%s", s ? "Nothing to do again" : "Nothing to undo");
+        r->it[i] = (struct wlrail_item){ .tip = tip[i], .icon = s ? wlrail_ic_redo : wlrail_ic_undo, .show = true, .idle = !a->nhist[s],
+            .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit, .gap = !s };
+    }
+}
+
+static uint32_t rail_colour(void)
+{
+    return lm_mix_rgb(lm_theme.bar, 0x000000, 0.28);                   /* (darker than the sidebar beside it: a strip of its own) */
+}
+
+static void paint_rail(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct wlrail r;
+    server_rail(a, &r);
+    int inset = w->inx;
+    w->inx = 0;
+    wlwin_fill(w, 0, r.y1, WLRAIL_W, w->bh - r.y1, lm_theme.bar);          /* (the status line's row) */
+    wlwin_fill(w, 0, r.y1, WLRAIL_W, 1, COL_LINE);
+    w->inx = inset;
+    wlrail_paint(w, &r, &a->ran, a->rhover, wlrail_now(), rail_colour(), COL_BG, lm_theme.accent, COL_BRIGHT);
 }
 
 /* ---- the header of a page ---------------------------------------------------------------------------------------------- */
@@ -3002,9 +3032,9 @@ static int paint_host(struct app *a, int y)
         y += 12;
         heading(a, x, y, cw, "Administration");
         y += 32;
-        wlwin_text(w, x, y, "Switching services and changing their settings files needs the administrator: Log in, at the foot of the", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, "Switching services and changing their settings files needs the administrator: the padlock at the left", 1, COL_DIM, cw);
         y += ROW_H - 4;
-        wlwin_text(w, x, y, "sidebar, asks your sudo password. Looking needs none.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, "asks your sudo password. Looking needs none.", 1, COL_DIM, cw);
         y += ROW_H;
     } else if (a->host_tab == 1) {
         heading(a, x, y, cw, "Disks");
@@ -3956,6 +3986,7 @@ static void paint(struct wlwin *w)
     else
         wlwin_text(w, 10, bottom + 4, !a->units_ready || a->action_busy || (a->page == P_LOGS && a->log_loading) ? "Working ..." : hint, 1, COL_DIM,
                    w->bw - 20);
+    paint_rail(a);                                                      /* (last but the card: a button's name lies over the sidebar) */
     if (a->confirm)
         paint_card(a);
     dump(a);
@@ -3998,7 +4029,7 @@ static void dump(struct app *a)
     for (int i = 0; i < a->nhits; i++) {
         const struct hit *h = &a->hits[i];
         if (h->kind != H_SIDE && h->kind != H_ALLROW)
-            fprintf(f, "hit %s %d %d %d %d %d\n", HIT_NAMES[h->kind], h->arg, h->x, h->y, h->w, h->h);
+            fprintf(f, "hit %s %d %d %d %d %d\n", HIT_NAMES[h->kind], h->arg, h->x + a->win.inx, h->y, h->w, h->h);
     }
     if (a->confirm) {
         struct wlcard c;
@@ -4006,8 +4037,19 @@ static void dump(struct app *a)
         for (int k = 0; k < 2; k++) {
             int x, y, bw, bh;
             wlcard_button_rect(&c, k, 2, &x, &y, &bw, &bh);
-            fprintf(f, "button %d %d %d %d %d\n", k, x, y, bw, bh);
+            fprintf(f, "button %d %d %d %d %d\n", k, x + a->win.inx, y, bw, bh);
         }
+    }
+    {
+        struct wlrail r;
+        server_rail(a, &r);
+        int ys[WLRAIL_MAX];
+        wlrail_layout(&r, ys);
+        static const char *const names[] = { "login", "undo", "redo" };
+        for (int i = 0; i < r.n; i++)
+            if (ys[i] >= 0)
+                fprintf(f, "rail %s %d %d %d %d idle=%d %s\n", names[i], (WLRAIL_W - WLRAIL_D) / 2, ys[i], WLRAIL_D, WLRAIL_D, r.it[i].idle ? 1 : 0,
+                        r.it[i].tip);
     }
     for (int i = 0; i < a->nside; i++) {
         const struct side_item *s = &a->side[i];
@@ -4309,7 +4351,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         a->py = lm_fixed_to_double(args[3].f);
         break;
     case LM_WL_POINTER_EVT_LEAVE:
-        a->hover = -1;
+        a->hover = a->rhover = -1;
+        wlrail_release(&a->ran);
         a->sb_drag = a->side_drag = a->hb_drag = false;
         w->redraw = true;
         break;
@@ -4329,6 +4372,13 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 w->redraw = true;
             }
             break;
+        }
+        struct wlrail r;
+        server_rail(a, &r);
+        int rh = a->sb_drag || a->side_drag || a->hb_drag ? -1 : wlrail_at(&r, w->rpx, w->rpy);
+        if (rh != a->rhover) {
+            a->rhover = rh;
+            w->redraw = true;
         }
         if (a->sb_drag) {
             struct wlsbar sb = content_bar(a);
@@ -4386,11 +4436,25 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         }
         if (!down) {
             a->sb_drag = a->side_drag = a->hb_drag = false;
+            wlrail_release(&a->ran);                                    /* (the drop springs back) */
             w->redraw = true;
             break;
         }
         if (!left)
             break;
+        struct wlrail rail;
+        server_rail(a, &rail);
+        int ri = wlrail_at(&rail, w->rpx, w->rpy);
+        if (ri >= 0) {
+            wlrail_press(&a->ran, ri, wlrail_now());
+            a->sfocus = a->pfocus = false;
+            if (ri == R_LOGIN)
+                press_login(a);
+            else
+                ask_history(a, ri == R_REDO);
+            w->redraw = true;
+            break;
+        }
         struct wlsbar side = side_bar(a);
         int rs = wlsbar_press(&side, a->px, a->py, &a->side_top, &a->sb_grab);
         if (rs) {
@@ -4714,7 +4778,8 @@ int main(int argc, char **argv)
     signal(SIGCHLD, SIG_DFL);                                           /* (a starter that ignores it hands that on: waitpid would then know no exit status) */
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = may_close };
     static struct app a;
-    a.hover = a.card_hover = a.card_down = -1;
+    a.hover = a.card_hover = a.card_down = a.rhover = -1;
+    wlrail_init(&a.ran);
     a.epfd = epoll_create1(EPOLL_CLOEXEC);
     if (a.epfd < 0) {
         perror("mellagui-server: epoll");
@@ -4734,7 +4799,8 @@ int main(int argc, char **argv)
     side_build(&a);
     if (wlwin_connect(&a.win, "mellagui-server", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Server", "mellagui.server", 1040, 660, 760, 460) < 0)
+    wlwin_set_inset(&a.win, WLRAIL_W);                                  /* (after the connect, which clears the window; before the open: it makes room) */
+    if (wlwin_open(&a.win, "Server", "mellagui.server", 1040 - WLRAIL_W, 660, 760, 460) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     queue_refresh(&a);
@@ -4756,6 +4822,9 @@ int main(int argc, char **argv)
         for (int i = 0; i < SRV_MAX_DRAFTS; i++)
             if (a.drafts.d[i].used)
                 timeout = LM_MIN(timeout, 500);                         /* (a copy that the editor saves) */
+        struct wlrail rail;
+        server_rail(&a, &rail);
+        timeout = wlrail_loop(&a.win, &a.ran, &rail, a.rhover, timeout);    /* the drops are moving: a frame every 16 ms */
         if (!wlwin_step_fd(&a.win, timeout, a.epfd))
             break;
         for (int i = 0; i < N_LANES; i++)

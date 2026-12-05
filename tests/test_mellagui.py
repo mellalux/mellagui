@@ -15345,6 +15345,7 @@ class TestTray(Base):
 class TestServer(Base):
     """mellagui-server: the server settings (the services are tests/fake_systemctl.py's, the machine's files a small tree of our own)."""
     SERVER = os.environ.get('MELLAGUI_SERVER_BIN', os.path.join(ROOT, 'build', 'mellagui-server'))
+    HELPER = os.environ.get('MELLAGUI_SERVER_HELPER_BIN', os.path.join(ROOT, 'build', 'mellagui-server-helper'))
 
     def tree(self, d):
         root = os.path.join(d, 'root')
@@ -15353,7 +15354,11 @@ class TestServer(Base):
             'etc/group': 'root:x:0:\nsudo:x:27:ada\nada:x:1000:\nbob:x:1001:\n',
             'etc/os-release': 'PRETTY_NAME="Test Linux 1"\n',
             'var/lib/update-notifier/updates-available': '\n3 updates can be applied immediately.\n',
+            'etc/apache2/apache2.conf': 'ServerRoot "/etc/apache2"\nTimeout 300\nKeepAlive On\n',
+            'etc/ssh/sshd_config': 'Include /etc/ssh/sshd_config.d/*.conf\n',
         }
+        os.makedirs(os.path.join(root, 'etc/ssh/sshd_config.d'))
+        os.makedirs(os.path.join(root, 'run'))
         for name, text in files.items():
             path = os.path.join(root, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -15368,7 +15373,17 @@ class TestServer(Base):
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         self.log = os.path.join(d, 'systemctl.log')
         self.dumpfile = os.path.join(d, 'dump')
-        e = dict(os.environ, MELLAGUI_SYSTEMCTL=os.path.join(ROOT, 'tests', 'fake_systemctl.py'),
+        self.dir = d
+        self.root = os.path.join(d, 'root')
+        self.helperlog = os.path.join(d, 'helper.log')
+        self.opened = os.path.join(d, 'opened')
+        bin = os.path.join(d, 'bin')
+        os.makedirs(bin)
+        for name in ('systemctl', 'sshd', 'apache2ctl'):
+            os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
+        e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
+                 MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
+                 MELLAGUI_SERVER_OPENED=self.opened, XDG_RUNTIME_DIR=os.environ['XDG_RUNTIME_DIR'], MELLAGUI_SYSTEMCTL=os.path.join(ROOT, 'tests', 'fake_systemctl.py'),
                  MELLAGUI_JOURNALCTL=os.path.join(ROOT, 'tests', 'fake_journalctl.py'), FAKE_SYSTEMCTL_LOG=self.log, FAKE_SYSTEMCTL_SERVER='1',
                  MELLAGUI_SYS_ROOT=self.tree(d), MELLAGUI_SERVER_DUMP=self.dumpfile, HOME=d)
         e.update(env)
@@ -15444,26 +15459,234 @@ class TestServer(Base):
         self.start(preexec=lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN))
         self.dump(r'^side entry Websites state=1')
 
-    def test_a_service_is_turned_off_only_after_the_question(self):
-        self.start(FAKE_SYSTEMCTL_DENY='1')
+    # ---- the administrator, the changes and the SSH form (tests/fake_sudo.py, tests/fake_server_prog.py in the place of sudo and the programs) ----
+    LETTERS = {'s': 31, 'e': 18, 'c': 46, 'r': 19, 't': 20, 'w': 17, 'o': 24, 'n': 49, 'g': 34}
+
+    def window(self):
+        return [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.server'][0]
+
+    def press(self, kind, arg=0):
+        text = self.dump(r'^hit %s %d ' % (kind, arg))
+        x, y, w, h = map(int, re.search(r'^hit %s %d (\d+) (\d+) (\d+) (\d+)$' % (kind, arg), text, re.M).groups())
+        win = self.window()
+        ctl.click(win['x'] + x + w // 2, win['y'] + y + h // 2)
+
+    def type(self, word):
+        for c in word:
+            ctl.tap(self.LETTERS[c])
+
+    def log_in(self, password='secret'):
+        self.dump(r'^page=\S+ .* confirm=2 ')
+        self.type(password)
+        ctl.tap(KEY_ENTER)
+
+    def go_to(self, steps, title):
         self.dump(r'^side entry Websites state=1')
-        for _ in range(6):                                                        # host -> alerts, logs, stats, users, groups, the first service (SSH)
+        for _ in range(steps):                                                    # host -> alerts, logs, stats, users, groups, SSH, Websites
             ctl.tap(KEY_DOWN)
-        self.dump(r'^service Remote Login \(SSH\) primary=ssh\.socket state=1$')
-        ctl.tap(KEY_DOWN)                                                         # Websites
-        self.dump(r'^service Websites primary=apache2\.service')
-        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.server'][0]
-        switch = (w['x'] + w['w'] - 22 - 32, w['y'] + 39)                    # the big switch at the right of the header
-        ctl.click(*switch)
-        self.dump(r'^page=service .* confirm=1 ')
+        self.dump(r'^service %s ' % re.escape(title))
+
+    def helper_calls(self):
+        try:
+            with open(self.helperlog) as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def read(self, name):
+        try:
+            with open(os.path.join(self.root, name)) as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+
+    def copy_of(self, name):
+        with open(self.opened) as f:
+            return [l.split(' ', 1)[1] for l in f.read().splitlines() if l.startswith('mellagui-edit ') and l.endswith('/' + name)][-1]
+
+    def cfile(self, path):
+        text = self.dump(r'^cfile \d+ dir=\d more=0 %s$' % re.escape(path))
+        return int(re.search(r'^cfile (\d+) dir=\d more=0 %s$' % re.escape(path), text, re.M)[1])
+
+    def test_a_service_is_turned_off_only_by_the_administrator_and_after_the_question(self):
+        self.start()
+        self.go_to(7, 'Websites')
+        self.press('switch')                                                      # not logged in: the password first
+        self.log_in('wrong')
+        self.dump(r'^session 0 why=Wrong password$')
+        self.assertFalse(self.helper_calls())
+        text = self.dump(r'confirm=2 ')
+        self.assertNotIn('wrong', text.replace('why=Wrong password', ''))
+        self.type('secret')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^page=service .* confirm=1 ')                                 # logged in: on with what was asked for, which asks first
+        self.dump(r'^session 2 ')
         ctl.tap(KEY_ESC)                                                          # no
         self.dump(r'^page=service .* confirm=0 ')
-        self.assertFalse([c for c in self.calls() if ' disable ' in c], 'Esc must leave the service alone')
-        ctl.click(*switch)
+        self.assertFalse(self.helper_calls(), 'Esc must leave the service alone')
+        self.press('switch')
         self.dump(r'^page=service .* confirm=1 ')
-        ctl.tap(KEY_ENTER)                                                        # yes: systemd refuses, the command to type is shown
-        self.dump(r'^msg=Administrator rights are needed: type  sudo systemctl disable --now apache2\.service ')
-        self.assertIn('systemctl --no-ask-password disable --now apache2.service', self.calls())
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Turned off apache2\.service: done$')
+        self.assertEqual(self.helper_calls(), ['systemctl disable --now apache2.service'])
+        with open(os.path.join(self.dir, 'sudo.log')) as f:
+            asked = f.read()
+        self.assertIn('-S -k -p Password:  -- ' + self.HELPER, asked)
+        self.assertNotIn('secret', asked)
+        self.press('login')                                                       # log out
+        self.dump(r'^session 0 ')
+        self.press('switch')
+        self.dump(r'confirm=2 ')
+
+    def test_a_sudo_that_asks_no_password_works_too(self):
+        self.start(FAKE_SUDO_NOPASSWD='1')
+        self.go_to(7, 'Websites')
+        self.press('switch')
+        self.log_in()
+        self.dump(r'^page=service .* confirm=1 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Turned off apache2\.service: done$')
+
+    def test_a_settings_file_is_changed_as_a_copy_shown_checked_kept_and_put_back(self):
+        self.start()
+        self.go_to(7, 'Websites')
+        before = self.read('etc/apache2/apache2.conf')
+        self.press('file', self.cfile('/etc/apache2/apache2.conf'))
+        self.dump(r'^msg=Editing a copy of /etc/apache2/apache2\.conf')
+        copy = self.copy_of('apache2.conf')
+        self.assertFalse(copy.startswith(self.root))
+        with open(copy, 'w') as f:
+            f.write(before.replace('Timeout 300', 'Timeout 60'))
+        i = self.cfile('/etc/apache2/apache2.conf')
+        self.press('review', i)
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff - Timeout 300$')
+        self.assertRegex(text, r'(?m)^diff \+ Timeout 60$')
+        self.assertEqual(self.read('etc/apache2/apache2.conf'), before, 'nothing is written before Apply')
+        self.press('apply')
+        self.log_in()
+        self.dump(r'^msg=/etc/apache2/apache2\.conf is saved, checked and in use$')
+        self.assertIn('Timeout 60', self.read('etc/apache2/apache2.conf'))
+        self.assertEqual(self.helper_calls(), ['apache2ctl configtest', 'systemctl try-reload-or-restart apache2.service'])
+        backups = os.path.join(self.root, 'var/backups/mellagui-server')
+        [name] = os.listdir(backups)
+        with open(os.path.join(backups, name)) as f:
+            self.assertEqual(f.read(), before)
+
+        with open(copy, 'w') as f:                                                # one the check refuses: the old file comes back
+            f.write('BROKEN\n')
+        self.dump(r'^change \d /etc/apache2/apache2\.conf ')
+        self.press('apply')
+        text = self.dump(r'^changeerr 0 The check refused it, the old file is back:$')
+        self.assertIn('Timeout 60', self.read('etc/apache2/apache2.conf'))
+        self.assertEqual(os.listdir(backups), [name], 'a refused change keeps no copy: the previous version stays the one before')
+
+        with open(os.path.join(self.root, 'etc/apache2/apache2.conf'), 'a') as f:  # changed by somebody else meanwhile: not written over
+            f.write('# by hand\n')
+        with open(copy, 'w') as f:
+            f.write('Timeout 10\n')
+        self.dump(r'^diff \+ Timeout 10$')
+        self.press('apply')
+        self.dump(r'^changeerr 0 /etc/apache2/apache2\.conf was changed by someone else meanwhile')
+        self.assertIn('# by hand', self.read('etc/apache2/apache2.conf'))
+        self.press('discard')
+        self.dump(r'^msg=The change of /etc/apache2/apache2\.conf is discarded$')
+
+        for _ in range(8):
+            ctl.tap(KEY_UP)
+        self.dump(r'^page=host ')
+        for _ in range(7):
+            ctl.tap(KEY_DOWN)
+        self.dump(r'^service Websites ')
+        self.press('restore', self.cfile('/etc/apache2/apache2.conf'))
+        self.dump(r'confirm=4 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=The previous version is back')
+        self.assertEqual(self.read('etc/apache2/apache2.conf'), before)
+
+    def test_the_ssh_form_writes_a_drop_in_file_that_comes_back_unless_it_is_kept(self):
+        dropin = 'etc/ssh/sshd_config.d/00-mellagui.conf'
+        self.start(MELLAGUI_HELPER_GUARD='2')
+        self.go_to(6, 'Remote Login (SSH)')
+        self.press('login')
+        self.log_in()
+        self.dump(r'^ssh valid=1 port=22 password=1 root=1 ')
+
+        def ask():
+            self.press('sshpw', 0)
+            self.press('sshsave')
+            text = self.dump(r'^page=changes ')
+            self.assertRegex(text, r'(?m)^diff \+ PasswordAuthentication no$')
+            self.assertNotRegex(text, r'(?m)^diff \+ (Port|PermitRootLogin) ')
+            self.press('apply')
+            self.dump(r'confirm=3 ')
+            self.assertIn('PasswordAuthentication no', self.read(dropin))
+
+        ask()
+        self.dump(r'^msg=/etc/ssh/sshd_config\.d/00-mellagui\.conf: not confirmed in time, the old file is back$')
+        self.assertIsNone(self.read(dropin))
+        self.dump(r'^change 0 /etc/ssh/sshd_config\.d/00-mellagui\.conf ')         # it still waits: try again, and keep it
+        self.press('apply')
+        self.dump(r'confirm=3 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=/etc/ssh/sshd_config\.d/00-mellagui\.conf is kept$')
+        time.sleep(2.5)
+        self.assertIn('PasswordAuthentication no', self.read(dropin))
+        self.assertNotRegex(self.dump(r'^page=changes '), r'(?m)^change ')
+        calls = self.helper_calls()
+        for c in ('sshd -T', 'sshd -t', 'systemctl daemon-reload', 'systemctl try-restart ssh.socket', 'systemctl try-reload-or-restart ssh.service'):
+            self.assertIn(c, calls)
+
+    def test_a_change_nobody_confirmed_comes_back_when_the_window_dies(self):
+        p = self.start()
+        self.go_to(6, 'Remote Login (SSH)')
+        self.press('login')
+        self.log_in()
+        self.dump(r'^ssh valid=1 ')
+        self.press('sshroot', 0)
+        self.press('sshsave')
+        self.press('apply')
+        self.dump(r'confirm=3 ')
+        dropin = 'etc/ssh/sshd_config.d/00-mellagui.conf'
+        self.assertIn('PermitRootLogin no', self.read(dropin))
+        p.kill()
+        p.wait()
+        for _ in range(50):
+            if self.read(dropin) is None:
+                break
+            time.sleep(0.1)
+        self.assertIsNone(self.read(dropin))
+
+    def test_the_helper_does_only_what_is_on_its_list(self):
+        if not os.path.exists(self.HELPER):
+            self.skipTest('mellagui-server-helper not built')
+        d = tempfile.mkdtemp(prefix='helper-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        root = self.tree(d)
+        with open(os.path.join(d, 'secret'), 'w') as f:
+            f.write('not yours')
+        os.symlink(os.path.join(d, 'secret'), os.path.join(root, 'etc/ssh/sshd_config.d/out.conf'))
+        os.symlink('../passwd', os.path.join(root, 'etc/apache2/passwd'))
+        asks = ['read /etc/passwd', 'read /etc/ssh/../passwd', 'read /etc/ssh/sshd_config.d/out.conf', 'read /etc/apache2/passwd',
+                'write /etc/passwd - 0', 'write /etc/ssh/sshd_config.d/out.conf - 0', 'unit enable --root=/ x.service', 'unit mask ssh.service',
+                'unit enable ssh', 'rm -rf /', 'read /etc/ssh/sshd_config']
+        r = subprocess.run([self.HELPER], input='a password nobody asked for\nmellagui-server\n' + ''.join(a + '\n' for a in asks), text=True,
+                           capture_output=True, timeout=20, env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=d))
+        out = r.stdout
+        self.assertTrue(out.startswith('ready\n'), out)
+        words = []
+        out = out[6:]
+        while out:
+            head, out = out.split('\n', 1)
+            word, n = head.split()
+            words.append(word)
+            body, out = out[:int(n)], out[int(n):]
+        self.assertEqual(words, ['err'] * (len(asks) - 1) + ['ok'])
+        self.assertEqual(body, 'Include /etc/ssh/sshd_config.d/*.conf\n')
+        self.assertEqual(open(os.path.join(d, 'secret')).read(), 'not yours')
+        r = subprocess.run([self.HELPER], input='', text=True, capture_output=True, timeout=10,
+                           env={k: v for k, v in os.environ.items() if not k.startswith('MELLAGUI_HELPER')})
+        self.assertEqual(r.returncode, 1, 'without sudo and without a test tree it does nothing')
 
 
 class TestTop(Base):

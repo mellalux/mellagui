@@ -5845,6 +5845,84 @@ class TestClients(Base):
         self.assertGreater(int(lines('fkeys ')[0].split()[1]), 0)
         self.assertEqual(lines('cwd ')[0][4:], d)
 
+    def test_files_has_a_terminal_under_the_panes_that_follows_the_folder(self):
+        home = tempfile.mkdtemp(prefix='fterm-', dir=tmp)
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        dump = os.path.join(tmp, 'files-term.dump')
+        _, d = self.files_start(env={'MELLAGUI_FILES_RAIL': '1', 'MELLAGUI_FILES_NAV': '1', 'MELLAGUI_FILES_DUMP': dump, 'HOME': home,
+                                     'XDG_CONFIG_HOME': os.path.join(home, '.config'), 'SHELL': '/bin/sh', 'ENV': ''})
+        sub = os.path.join(d, 'sub')
+
+        def lines(start):
+            with open(dump) as f:
+                return [l for l in f.read().splitlines() if l.startswith(start)]
+
+        def keys(code, *mods):
+            for m in mods:
+                ctl.key(m, True)
+            ctl.tap(code)
+            for m in reversed(mods):
+                ctl.key(m, False)
+            time.sleep(0.3)
+
+        def until(what, good):
+            for _ in range(60):
+                if good():
+                    return
+                time.sleep(0.05)
+            self.fail(what + ': ' + repr(lines('term')))
+
+        def shell_in(folder):
+            until('the shell goes to ' + folder, lambda: lines('termcwd ') == ['termcwd ' + os.path.realpath(folder)])
+
+        def command(text):
+            type_text(text)
+            time.sleep(0.2)
+
+        self.assertEqual(lines('term'), [])
+        keys(88)                                                         # F12
+        shell_in(d)
+        self.assertEqual(lines('termfocus '), ['termfocus 1'])
+        rect = [int(v) for v in lines('termrect ')[0].split()[1:5]]
+        fkeys = int(lines('fkeys ')[0].split()[1])
+        self.assertEqual(rect[1], fkeys + 30, 'right under the function keys')
+        command('touch first')
+        until('the keys reach the shell', lambda: os.path.exists(os.path.join(d, 'first')))
+
+        keys(88, KEY_LEFTSHIFT)                                          # Shift+F12: the keyboard back to the panes
+        self.assertEqual(lines('termfocus '), ['termfocus 0'])
+        keys(102)                                                        # Home: "..", Down: sub
+        keys(108)
+        keys(KEY_ENTER)                                                  # into sub
+        self.assertEqual(lines('cwd ')[0][4:], sub)
+        shell_in(sub)
+        keys(88, KEY_LEFTSHIFT)
+        command('touch second')
+        until('the shell is in the folder', lambda: os.path.exists(os.path.join(sub, 'second')))
+
+        for ch in 'touch th':                                            # half a line: nothing is typed into it
+            ctl.tap(KEYCODES[ch])
+        time.sleep(0.3)
+        keys(88, KEY_LEFTSHIFT)
+        keys(14)                                                         # Backspace: up
+        self.assertEqual(lines('cwd ')[0][4:], d)
+        time.sleep(0.6)
+        self.assertEqual(lines('termcwd '), ['termcwd ' + os.path.realpath(sub)])
+        self.assertIn('typed=1', lines('termrect ')[0])
+        keys(88, KEY_LEFTSHIFT)
+        command('ird')
+        until('the line was left alone', lambda: os.path.exists(os.path.join(sub, 'third')))
+        shell_in(d)                                                      # ... and after Enter the shell follows
+
+        keys(88)                                                         # F12 hides it, the shell stays
+        self.assertEqual(lines('term'), [])
+        keys(88)
+        shell_in(d)
+        command('exit')
+        until('exit closes the panel', lambda: not lines('term'))
+        with open(os.path.join(home, '.config', 'mellagui', 'files.conf')) as f:
+            self.assertNotIn('terminal=', f.read())
+
     def test_files_selftest(self):
         path = os.path.join(ROOT, 'build', 'mellagui-files')
         if not os.path.exists(path):

@@ -1,5 +1,7 @@
 #include "wlwin.h"
 
+#include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -821,6 +823,19 @@ int wlwin_open(struct wlwin *w, const char *title, const char *app_id, int def_w
         WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_FULLSCREEN, { .o = 0 });
     WLC_SEND0(w->c, w->surface, LM_WL_SURFACE_REQ_COMMIT);
     return 0;
+}
+
+bool wlwin_step_fd(struct wlwin *w, int timeout_ms, int fd)
+{
+    if (!w->running || wlc_dead(w->c))
+        return false;
+    if (w->redraw && w->configured && !w->buffer_busy)
+        draw(w);
+    wlc_flush(w->c);
+    struct pollfd p[2] = { { .fd = wlc_fd(w->c), .events = POLLIN }, { .fd = fd, .events = POLLIN } };
+    if (poll(p, 2, timeout_ms) < 0 && errno != EINTR)
+        return false;
+    return wlc_dispatch(w->c, 0) >= 0;
 }
 
 bool wlwin_step(struct wlwin *w, int timeout_ms)

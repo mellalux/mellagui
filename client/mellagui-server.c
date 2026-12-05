@@ -3218,6 +3218,7 @@ int main(int argc, char **argv)
         return 2;
     }
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_DFL);                                           /* (a starter that ignores it hands that on: waitpid would then know no exit status) */
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event };
     static struct app a;
     a.hover = a.card_hover = a.card_down = -1;

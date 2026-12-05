@@ -163,8 +163,8 @@ static int stored_block(struct istate *s)
 
 static int fixed_block(struct istate *s)
 {
-    static struct huffman lencode, distcode;
-    static int built;
+    static _Thread_local struct huffman lencode, distcode;     /* (per thread: pictures are decoded in more than one) */
+    static _Thread_local int built;
     if (!built) {
         short lengths[FIXLCODES];
         int symbol;
@@ -311,8 +311,8 @@ static void fail(char *err, size_t n, const char *msg)
     snprintf(err, n, "%s", msg);
 }
 
-static int g_keep_alpha;                                /* lm_img_load_alpha: PNG pixels keep their alpha (ARGB, not premultiplied) */
-static int g_real_alpha;                                /* the decoder wrote an alpha for every pixel: a picture that is all see-through really is */
+static _Thread_local int g_keep_alpha;                  /* lm_img_load_alpha: PNG pixels keep their alpha (ARGB, not premultiplied) */
+static _Thread_local int g_real_alpha;                  /* the decoder wrote an alpha for every pixel: a picture that is all see-through really is */
 
 static uint32_t over_checker(int x, int y, int r, int g, int b, int a)
 {

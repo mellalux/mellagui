@@ -411,6 +411,27 @@ static inline void wlrail_ic_swap(struct wlwin *w, int cx, int cy, uint32_t c, u
     wlrail_line(w, cx - 7, cy + 4, cx - 2, cy + 9, 2, c);
 }
 
+/* A bent arrow to the left (undo) and to the right (redo). */
+static inline void wlrail_ic_undo(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_fill(w, cx - 4, cy - 5, 9, 2, c);
+    wlrail_line(w, cx + 5, cy - 4, cx + 7, cy + 1, 2, c);
+    wlrail_line(w, cx + 7, cy + 1, cx + 3, cy + 5, 2, c);
+    wlrail_line(w, cx - 4, cy - 4, cx - 1, cy - 8, 2, c);
+    wlrail_line(w, cx - 4, cy - 4, cx - 1, cy, 2, c);
+}
+
+static inline void wlrail_ic_redo(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_fill(w, cx - 5, cy - 5, 9, 2, c);
+    wlrail_line(w, cx - 5, cy - 4, cx - 7, cy + 1, 2, c);
+    wlrail_line(w, cx - 7, cy + 1, cx - 3, cy + 5, 2, c);
+    wlrail_line(w, cx + 4, cy - 4, cx + 1, cy - 8, 2, c);
+    wlrail_line(w, cx + 4, cy - 4, cx + 1, cy, 2, c);
+}
+
 /* ---- painting ------------------------------------------------------------------------------------------------------------------------- */
 
 static inline void wlrail_paint(struct wlwin *w, const struct wlrail *r, const struct wlrail_anim *an, int hover, int64_t now,

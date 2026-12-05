@@ -5643,6 +5643,13 @@ class TestClients(Base):
         ctl.tap(1)                                               # Esc answers no
         time.sleep(0.2)
         self.assertTrue(os.path.isdir(os.path.join(d, 'newdir')))
+        undo_y = win['y'] + 6 + 7 * 36 + 10 + 16                 # Undo: after the seven buttons shown outside the trash and a gap
+        ctl.click(win['x'] + 26, undo_y)
+        time.sleep(0.4)
+        self.assertFalse(os.path.exists(os.path.join(d, 'newdir')), 'the Undo button took the new folder back')
+        ctl.click(win['x'] + 26, undo_y + 36)                    # Redo, under it
+        time.sleep(0.4)
+        self.assertTrue(os.path.isdir(os.path.join(d, 'newdir')), 'Redo made it again')
         ctl.click(win['x'] + 26, win['y'] + 6 + 16)              # the rail's first button, Up: round buttons 36 px apart
         time.sleep(0.3)
         titles = [w['title'] for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.files']
@@ -6396,13 +6403,25 @@ class TestClients(Base):
         self.assertEqual(sorted(n for n in os.listdir(d) if not n.startswith('.')), ['blob.bin', 'p.ppm', 'renamed.txt', 'sub'])
         self.right_click(win['x'] + 100, win['y'] + win['h'] - 90)       # below the last row of the list: the menu of the empty place
         m = self.menu_state()
-        self.assertEqual((m['open'], [e['label'] for e in m['entries']]), (1, ['New folder...', 'Terminal here', 'Read the folder again', 'Icons or list']))
+        self.assertEqual((m['open'], [e['label'] for e in m['entries']]),
+                         (1, ['New folder...', 'Terminal here', 'Read the folder again', 'Icons or list', 'Undo rename of a.txt', 'Redo']))
+        self.assertEqual([e['enabled'] for e in m['entries'][4:]], [1, 0])
         ctl.click(m['entries'][0]['x'], m['entries'][0]['y'])
         time.sleep(0.2)
         self.type_chars('fromrc')
         ctl.tap(KEY_ENTER)
         time.sleep(0.4)
         self.assertTrue(os.path.isdir(os.path.join(d, 'fromrc')))
+        self.right_click(win['x'] + 100, win['y'] + win['h'] - 90)       # Undo in the same menu takes the new folder back
+        m = self.menu_state()
+        self.assertEqual(m['entries'][4]['label'], 'Undo new folder fromrc')
+        ctl.click(m['entries'][4]['x'], m['entries'][4]['y'])
+        time.sleep(0.4)
+        self.assertFalse(os.path.exists(os.path.join(d, 'fromrc')))
+        self.right_click(win['x'] + 100, win['y'] + win['h'] - 90)
+        m = self.menu_state()
+        self.assertEqual([(e['label'], e['enabled']) for e in m['entries'][4:]], [('Undo rename of a.txt', 1), ('Redo new folder fromrc', 1)])
+        ctl.tap(KEY_ESC)
 
     def test_files_copy_move_mkdir_and_delete(self):
         p, d = self.files_start()
@@ -6484,11 +6503,41 @@ class TestClients(Base):
         self.chord(self.CTRL, 48)                              # Ctrl+B: the trash
         self.wait_title('mellagui.files', 'files - Files')
         ctl.tap(self.LETTERS['z'])
-        self.chord(self.CTRL, 44)                              # Ctrl+Z: put it back
+        self.chord(KEY_LEFTALT, 19)                            # Alt+R: put it back
         time.sleep(0.6)
         self.assertEqual(self.read_file(os.path.join(d, 'zz_back_keys.txt')), b'restore me\n')
         self.assertFalse(os.path.exists(os.path.join(trash, 'files', 'zz_back_keys.txt')))
         self.assertFalse(os.path.exists(os.path.join(trash, 'info', 'zz_back_keys.txt.trashinfo')))
+
+    def test_files_undo_and_redo_with_keys(self):
+        p, d = self.files_start()
+        here, trashed = os.path.join(d, 'zz_undo.txt'), None
+        trash = self.trash_one_file(d, 'zz_undo.txt')
+        trashed = os.path.join(trash, 'files', 'zz_undo.txt')
+        self.chord(self.CTRL, 44)                              # Ctrl+Z: the delete is undone
+        time.sleep(0.6)
+        self.assertEqual(self.read_file(here), b'restore me\n')
+        self.assertFalse(os.path.exists(trashed))
+        self.assertFalse(os.path.exists(os.path.join(trash, 'info', 'zz_undo.txt.trashinfo')))
+        ctl.key(KEY_LEFTSHIFT, True)                           # Ctrl+Shift+Z: done again
+        self.chord(self.CTRL, 44)
+        ctl.key(KEY_LEFTSHIFT, False)
+        time.sleep(0.6)
+        self.assertFalse(os.path.exists(here))
+        self.assertTrue(os.path.exists(trashed))
+        self.chord(self.CTRL, 44)                              # undone once more ...
+        time.sleep(0.6)
+        self.assertTrue(os.path.exists(here))
+        self.chord(self.CTRL, 21)                              # ... and Ctrl+Y redoes it
+        time.sleep(0.6)
+        self.assertFalse(os.path.exists(here))
+        self.assertTrue(os.path.exists(trashed))
+        self.chord(self.CTRL, 44)
+        time.sleep(0.6)
+        self.assertTrue(os.path.exists(here))
+        self.chord(self.CTRL, 44)                              # nothing more to undo: nothing happens
+        time.sleep(0.3)
+        self.assertEqual(self.read_file(here), b'restore me\n')
 
     def test_files_trash_and_restore_buttons(self):
         p, d = self.files_start()
@@ -6506,6 +6555,8 @@ class TestClients(Base):
         win = wait_for_window('mellagui.files')
         trash = self.trash_one_file(d, 'zz_empty_me.txt')
         self.assertTrue(os.path.exists(os.path.join(trash, 'info', 'zz_empty_me.txt.trashinfo')))
+        self.chord(self.CTRL, 48)                              # Ctrl+B: the trash, where the Empty button shows
+        self.wait_title('mellagui.files', 'files - Files')
         ctl.click(win['x'] + 520, win['y'] + 15)               # the Empty button (x 502..562)
         time.sleep(0.3)
         ctl.tap(KEY_ESC)                                       # Esc: the question is withdrawn

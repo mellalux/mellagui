@@ -15419,6 +15419,26 @@ class TestServer(Base):
         self.assertRegex(text, r'(?m)^user bob admin=0')
         self.assertNotRegex(text, r'(?m)^user daemon')
 
+    def test_long_log_lines_scroll_sideways(self):
+        self.start()
+        self.dump(r'^side entry Websites state=1')
+        ctl.tap(KEY_DOWN)
+        ctl.tap(KEY_DOWN)
+        text = self.dump(r'^ways hx=0 cols=3\d\d ')
+        ctl.tap(106)                                                              # Right
+        self.dump(r'^ways hx=8 ')
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.server'][0]
+        ctl.abs(w['x'] + 600, w['y'] + 300)
+        ctl.cmd('axis h 15 1')
+        self.dump(r'^ways hx=16 ')
+        ctl.tap(105)                                                              # Left
+        self.dump(r'^ways hx=8 ')
+        bar = w['y'] + w['h'] - 24 - 7                                            # the bar lies above the status line: a press right of the thumb turns a page
+        before = int(re.search(r'^ways hx=(\d+)', self.dump(r'^ways hx=8 '), re.M)[1])
+        ctl.click(w['x'] + w['w'] - 30, bar)
+        text = self.dump(r'^ways hx=(?!8 )\d+ ')
+        self.assertGreater(int(re.search(r'^ways hx=(\d+)', text, re.M)[1]), before)
+
     def test_the_services_show_when_the_starter_ignores_its_children(self):
         # the file manager ignores SIGCHLD and exec hands that on: without putting it back every systemctl "failed"
         self.start(preexec=lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN))

@@ -24,6 +24,8 @@ if server and ('journal' in tool or os.environ.get('FAKE_AS_JOURNAL')) and 'json
     if 'err' not in args:
         print('{"__REALTIME_TIMESTAMP":"1796471828000000","PRIORITY":"6","SYSLOG_IDENTIFIER":"sshd","MESSAGE":"all is well"}')
     print('{"__REALTIME_TIMESTAMP":"1796471829000000","PRIORITY":"3","SYSLOG_IDENTIFIER":"apache2","MESSAGE":"it broke"}')
+    if 'err' not in args:
+        print('{"__REALTIME_TIMESTAMP":"1796471830000000","PRIORITY":"6","SYSLOG_IDENTIFIER":"long","MESSAGE":"%s"}' % ('a long line ' * 30))
     sys.exit(0)
 
 if 'journal' in tool or os.environ.get('FAKE_AS_JOURNAL'):

@@ -16,6 +16,16 @@ if log:
     with open(log, 'a') as f:
         f.write('%s %s\n' % ('journalctl' if 'journal' in tool else 'systemctl', ' '.join(args)))
 
+server = os.environ.get('FAKE_SYSTEMCTL_SERVER')                  # mellagui-server's tests: the services of a small server, a journal in JSON
+UNITS = [('apache2.service', 'active', 'running', 'enabled', 'Web server'), ('mariadb.service', 'failed', 'failed', 'enabled', 'Database'),
+         ('ssh.service', 'inactive', 'dead', 'disabled', 'Secure Shell server'), ('ssh.socket', 'active', 'listening', 'enabled', 'Secure Shell socket')]
+
+if server and ('journal' in tool or os.environ.get('FAKE_AS_JOURNAL')) and 'json' in args:
+    if 'err' not in args:
+        print('{"__REALTIME_TIMESTAMP":"1796471828000000","PRIORITY":"6","SYSLOG_IDENTIFIER":"sshd","MESSAGE":"all is well"}')
+    print('{"__REALTIME_TIMESTAMP":"1796471829000000","PRIORITY":"3","SYSLOG_IDENTIFIER":"apache2","MESSAGE":"it broke"}')
+    sys.exit(0)
+
 if 'journal' in tool or os.environ.get('FAKE_AS_JOURNAL'):
     unit = args[args.index('-u') + 1] if '-u' in args else '?'
     for i in range(1, 8):
@@ -25,6 +35,17 @@ if 'journal' in tool or os.environ.get('FAKE_AS_JOURNAL'):
 
 verbs = [a for a in args if not a.startswith('--')]
 scope = 'user' if '--user' in args else 'system'
+if server and verbs and verbs[0] == 'list-units':
+    for name, active, sub, file, desc in UNITS:
+        print('%s loaded %s %s %s' % (name, active, sub, desc))
+    sys.exit(0)
+if verbs and verbs[0] == 'list-unit-files':
+    for name, active, sub, file, desc in UNITS if server else []:
+        print('%s %s enabled' % (name, file))
+    sys.exit(0)
+if verbs and verbs[0] == 'show':
+    print('Id=%s\nActiveState=active\nSubState=running\nMainPID=42\nUnitFileState=enabled' % verbs[1])
+    sys.exit(0)
 if verbs and verbs[0] == 'list-units':
     print('alpha-%s.service        loaded active   running Alpha daemon' % scope)
     print('beta-%s.service         loaded inactive dead    Beta job' % scope)

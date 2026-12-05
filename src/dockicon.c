@@ -44,6 +44,7 @@ static const struct { const char *name; uint32_t color; } icons[LM_DOCKICON_COUN
     [LM_DOCKICON_CHESS] = { "chess", 0 },
     [LM_DOCKICON_CUBE] = { "cube", 0 },
     [LM_DOCKICON_CCTV] = { "cctv", 0 },
+    [LM_DOCKICON_SERVER] = { "server", 0 },
 };
 
 /* The disc colour of a built-in icon: the palette's icon-* colours. */
@@ -80,6 +81,7 @@ static uint32_t icon_color(int kind)
     case LM_DOCKICON_CHESS: return lm_theme.icon_chess;
     case LM_DOCKICON_CUBE: return lm_theme.icon_cube;
     case LM_DOCKICON_CCTV: return lm_theme.icon_cctv;
+    case LM_DOCKICON_SERVER: return lm_theme.icon_server;
     default: return lm_theme.icon_generic;
     }
 }
@@ -100,7 +102,7 @@ int lm_dockicon_by_name(const char *name)
 int lm_dockicon_guess(const char *entry_name)
 {
     static const struct { const char *part; int kind; } hints[] = {
-        { "cctv", LM_DOCKICON_CCTV }, { "surveillance", LM_DOCKICON_CCTV }, { "chess", LM_DOCKICON_CHESS }, { "voxel", LM_DOCKICON_CUBE }, { "cube", LM_DOCKICON_CUBE }, { "sandbox", LM_DOCKICON_CUBE }, { "tetris", LM_DOCKICON_BLOCKS }, { "blocks", LM_DOCKICON_BLOCKS }, { "solitaire", LM_DOCKICON_CARDS }, { "cards", LM_DOCKICON_CARDS }, { "game", LM_DOCKICON_CARDS }, { "paint", LM_DOCKICON_PAINT }, { "picture editor", LM_DOCKICON_PAINT }, { "draw", LM_DOCKICON_PAINT }, { "archive", LM_DOCKICON_ARCHIVE }, { "zip", LM_DOCKICON_ARCHIVE }, { "compress", LM_DOCKICON_ARCHIVE }, { "overview", LM_DOCKICON_OVERVIEW }, { "bluetooth", LM_DOCKICON_BLUETOOTH }, { "shortcut", LM_DOCKICON_KEYBOARD }, { "keyboard", LM_DOCKICON_KEYBOARD },
+        { "server", LM_DOCKICON_SERVER }, { "cctv", LM_DOCKICON_CCTV }, { "surveillance", LM_DOCKICON_CCTV }, { "chess", LM_DOCKICON_CHESS }, { "voxel", LM_DOCKICON_CUBE }, { "cube", LM_DOCKICON_CUBE }, { "sandbox", LM_DOCKICON_CUBE }, { "tetris", LM_DOCKICON_BLOCKS }, { "blocks", LM_DOCKICON_BLOCKS }, { "solitaire", LM_DOCKICON_CARDS }, { "cards", LM_DOCKICON_CARDS }, { "game", LM_DOCKICON_CARDS }, { "paint", LM_DOCKICON_PAINT }, { "picture editor", LM_DOCKICON_PAINT }, { "draw", LM_DOCKICON_PAINT }, { "archive", LM_DOCKICON_ARCHIVE }, { "zip", LM_DOCKICON_ARCHIVE }, { "compress", LM_DOCKICON_ARCHIVE }, { "overview", LM_DOCKICON_OVERVIEW }, { "bluetooth", LM_DOCKICON_BLUETOOTH }, { "shortcut", LM_DOCKICON_KEYBOARD }, { "keyboard", LM_DOCKICON_KEYBOARD },
         { "notification", LM_DOCKICON_BELL }, { "bell", LM_DOCKICON_BELL }, { "screenshot", LM_DOCKICON_SHOT }, { "disk", LM_DOCKICON_DISK }, { "timer", LM_DOCKICON_TIMER }, { "pomodoro", LM_DOCKICON_TIMER }, { "stopwatch", LM_DOCKICON_TIMER }, { "sticky", LM_DOCKICON_NOTE }, { "memo", LM_DOCKICON_NOTE },
         { "display", LM_DOCKICON_DISPLAY }, { "record", LM_DOCKICON_RECORD }, { "process", LM_DOCKICON_MONITOR }, { "monitor", LM_DOCKICON_MONITOR }, { "task", LM_DOCKICON_MONITOR },
         { "cam", LM_DOCKICON_CAMERA },   /* before "web": a Webcam is a camera */
@@ -336,6 +338,16 @@ static float glyph(int kind, float u, float v)
         d = fminf2(d, sd_line(u, v, -0.1f, 0.0f, -0.1f, 0.22f, 0.04f));
         d = fminf2(d, sd_line(u, v, -0.1f, 0.22f, -0.27f, 0.22f, 0.04f));
         return fminf2(d, sd_box(u, v, -0.3f, 0.22f, 0.04f, 0.13f, 0.02f));
+    }
+    case LM_DOCKICON_SERVER: {                          /* two rack units, each with a light and a slot */
+        float top = sd_box(u, v, 0.0f, -0.135f, 0.29f, 0.115f, 0.045f), bot = sd_box(u, v, 0.0f, 0.135f, 0.29f, 0.115f, 0.045f);
+        float d = fminf2(top, bot);
+        for (int k = 0; k < 2; k++) {
+            float cy = k ? 0.135f : -0.135f;
+            d = sd_sub(d, sd_circle(u, v, -0.17f, cy, 0.042f));
+            d = sd_sub(d, sd_box(u, v, 0.085f, cy, 0.12f, 0.022f, 0.02f));
+        }
+        return d;
     }
     case LM_DOCKICON_CHESS: {                           /* a pawn: a ball, a collar, a cone and a foot (the chess game) */
         float d = sd_circle(u, v, 0.0f, -0.215f, 0.115f);

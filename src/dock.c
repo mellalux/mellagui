@@ -40,6 +40,7 @@ struct lm_dock_settings lm_dock = { .enabled = true, .icon_size = 48, .zoom = 16
     "[launcher-apps]\n" \
     "Run           = [run] @run\n" \
     "Disk usage    = [disk] mellagui-du\n" \
+    "Server        = [server] mellagui-server\n" \
     "Display       = [display] mellagui-monitor\n" \
     "Shortcuts     = [keyboard] mellagui-keys\n" \
     "Notifications = [bell] mellagui-notes\n" \

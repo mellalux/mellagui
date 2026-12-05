@@ -130,6 +130,7 @@
     X("icon-blocks",          icon_blocks,       0x1c8fd6) /* the tetris game */ \
     X("icon-chess",           icon_chess,        0x6d4c9f) /* the chess game */ \
     X("icon-cube",            icon_cube,         0x4c9a2a) /* the blocks game */ \
+    X("icon-server",          icon_server,       0x4a6fa5) /* the server settings */ \
     X("icon-cctv",            icon_cctv,         0x2f6f8f) /* the network cameras */ \
     X("icon-timer",           icon_timer,        0xe8590c) \
     X("icon-note",            icon_note,         0xf2b705) \

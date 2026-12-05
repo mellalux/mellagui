@@ -15342,6 +15342,105 @@ class TestTray(Base):
         self.assertIsNone(cl.wl.error)
 
 
+class TestServer(Base):
+    """mellagui-server: the server settings (the services are tests/fake_systemctl.py's, the machine's files a small tree of our own)."""
+    SERVER = os.environ.get('MELLAGUI_SERVER_BIN', os.path.join(ROOT, 'build', 'mellagui-server'))
+
+    def tree(self, d):
+        root = os.path.join(d, 'root')
+        files = {
+            'etc/passwd': 'root:x:0:0:root:/root:/bin/bash\ndaemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\nada:x:1000:1000:Ada L,,,:/home/ada:/bin/bash\nbob:x:1001:1001::/home/bob:/bin/sh\n',
+            'etc/group': 'root:x:0:\nsudo:x:27:ada\nada:x:1000:\nbob:x:1001:\n',
+            'etc/os-release': 'PRETTY_NAME="Test Linux 1"\n',
+            'var/lib/update-notifier/updates-available': '\n3 updates can be applied immediately.\n',
+        }
+        for name, text in files.items():
+            path = os.path.join(root, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, 'w') as f:
+                f.write(text)
+        return root
+
+    def start(self, **env):
+        if not os.path.exists(self.SERVER):
+            self.skipTest('mellagui-server not built')
+        d = tempfile.mkdtemp(prefix='server-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.log = os.path.join(d, 'systemctl.log')
+        self.dumpfile = os.path.join(d, 'dump')
+        e = dict(os.environ, MELLAGUI_SYSTEMCTL=os.path.join(ROOT, 'tests', 'fake_systemctl.py'),
+                 MELLAGUI_JOURNALCTL=os.path.join(ROOT, 'tests', 'fake_journalctl.py'), FAKE_SYSTEMCTL_LOG=self.log, FAKE_SYSTEMCTL_SERVER='1',
+                 MELLAGUI_SYS_ROOT=self.tree(d), MELLAGUI_SERVER_DUMP=self.dumpfile, HOME=d)
+        e.update(env)
+        p = subprocess.Popen([self.SERVER], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.server'), 'the window did not appear')
+        ctl.abs(900, 590)
+        return p
+
+    def dump(self, want):
+        text = ''
+        for _ in range(60):
+            try:
+                with open(self.dumpfile) as f:
+                    text = f.read()
+            except FileNotFoundError:
+                pass
+            if re.search(want, text, re.M):
+                return text
+            time.sleep(0.1)
+        self.fail('%r never showed in:\n%s' % (want, text))
+
+    def calls(self):
+        with open(self.log) as f:
+            return f.read().splitlines()
+
+    def test_selftest(self):
+        if not os.path.exists(self.SERVER):
+            self.skipTest('mellagui-server not built')
+        r = subprocess.run([self.SERVER, '--selftest'], capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_the_sidebar_lists_the_services_and_the_alerts_say_what_is_wrong(self):
+        self.start()
+        text = self.dump(r'^side entry Websites state=1')
+        self.assertRegex(text, r'(?m)^side entry Remote Login \(SSH\) state=1 units=2$')
+        self.assertRegex(text, r'(?m)^side entry Databases state=-1')
+        self.assertRegex(text, r'(?m)^alert 0 mariadb\.service has failed$')
+        self.assertRegex(text, r'(?m)^alert 2 3 software updates can be installed$')
+        ctl.tap(KEY_DOWN)                                                         # the sidebar: Alerts, Logs, Stats, Users
+        ctl.tap(KEY_DOWN)
+        self.dump(r'^page=logs')
+        self.dump(r'^log 3 apache2 it broke$')
+        ctl.tap(KEY_DOWN)
+        ctl.tap(KEY_DOWN)
+        text = self.dump(r'^page=users')
+        self.assertRegex(text, r'(?m)^user ada admin=1 groups=sudo, ada$')
+        self.assertRegex(text, r'(?m)^user bob admin=0')
+        self.assertNotRegex(text, r'(?m)^user daemon')
+
+    def test_a_service_is_turned_off_only_after_the_question(self):
+        self.start(FAKE_SYSTEMCTL_DENY='1')
+        self.dump(r'^side entry Websites state=1')
+        for _ in range(6):                                                        # host -> alerts, logs, stats, users, groups, the first service (SSH)
+            ctl.tap(KEY_DOWN)
+        self.dump(r'^service Remote Login \(SSH\) primary=ssh\.socket state=1$')
+        ctl.tap(KEY_DOWN)                                                         # Websites
+        self.dump(r'^service Websites primary=apache2\.service')
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.server'][0]
+        switch = (w['x'] + w['w'] - 22 - 32, w['y'] + 39)                    # the big switch at the right of the header
+        ctl.click(*switch)
+        self.dump(r'^page=service .* confirm=1 ')
+        ctl.tap(KEY_ESC)                                                          # no
+        self.dump(r'^page=service .* confirm=0 ')
+        self.assertFalse([c for c in self.calls() if ' disable ' in c], 'Esc must leave the service alone')
+        ctl.click(*switch)
+        self.dump(r'^page=service .* confirm=1 ')
+        ctl.tap(KEY_ENTER)                                                        # yes: systemd refuses, the command to type is shown
+        self.dump(r'^msg=Administrator rights are needed: type  sudo systemctl disable --now apache2\.service ')
+        self.assertIn('systemctl --no-ask-password disable --now apache2.service', self.calls())
+
+
 class TestTop(Base):
     """mellagui-top: the process and service manager."""
     TOP = os.environ.get('MELLAGUI_TOP_BIN', os.path.join(ROOT, 'build', 'mellagui-top'))
@@ -19868,7 +19967,7 @@ class TestDefaultConfigHasEveryProgram(Base):
         both = '\n'.join(sections['dock-apps'] + sections['launcher-apps'])
         for prog in ('mellagui-files', 'mellagui-edit', 'mellagui-calc', 'mellagui-cam', 'mellagui-record', 'mellagui-top', 'mellagui-du', 'mellagui-monitor',
                      'mellagui-keys', 'mellagui-notes', 'mellagui-bluetooth', 'mellagui-shot', 'mellagui-timer', 'mellagui-smart', 'mellagui-archive',
-                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', '@terminal', '@view', '@run', '@settings'):
+                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', '@terminal', '@view', '@run', '@settings'):
             self.assertIn(prog, both, prog + ' is in neither list')
 
 

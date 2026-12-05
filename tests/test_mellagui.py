@@ -5923,6 +5923,89 @@ class TestClients(Base):
         with open(os.path.join(home, '.config', 'mellagui', 'files.conf')) as f:
             self.assertNotIn('terminal=', f.read())
 
+    def test_files_searches_the_folder_and_below(self):
+        home = tempfile.mkdtemp(prefix='ffind-', dir=tmp)
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        dump = os.path.join(tmp, 'files-find.dump')
+        _, d = self.files_start(env={'MELLAGUI_FILES_RAIL': '1', 'MELLAGUI_FILES_NAV': '1', 'MELLAGUI_FILES_DUMP': dump, 'HOME': home,
+                                     'XDG_CONFIG_HOME': os.path.join(home, '.config'), 'XDG_DATA_HOME': os.path.join(home, '.data')})
+        win = wait_for_window('mellagui.files')
+
+        def lines(start):
+            with open(dump) as f:
+                return [l for l in f.read().splitlines() if l.startswith(start)]
+
+        def keys(code, *mods):
+            for m in mods:
+                ctl.key(m, True)
+            ctl.tap(code)
+            for m in reversed(mods):
+                ctl.key(m, False)
+            time.sleep(0.15)
+
+        def typed(text):
+            for ch in text:
+                ctl.tap(KEYCODES[ch])
+                time.sleep(0.01)
+
+        def until(what, good):
+            for _ in range(80):
+                if good():
+                    return
+                time.sleep(0.05)
+            self.fail(what + ': ' + repr(lines('find') + lines('hit') + lines('cwd ')))
+
+        def hits():
+            return sorted(l.split(' ', 3)[3] for l in lines('hit '))
+
+        def finished(want):
+            until('the search shows ' + repr(want), lambda: lines('find 0') and ' running=0 ' in lines('find 0')[0] and hits() == want)
+
+        def press(start):
+            r = [int(v) for v in lines(start)[0].split()[-4:]]
+            ctl.abs(win['x'] + r[0] + min(r[2] // 2, 40), win['y'] + r[1] + r[3] // 2)
+            ctl.button(BTN_LEFT, True)
+            ctl.button(BTN_LEFT, False)
+            time.sleep(0.2)
+
+        keys(KEY_F, KEY_LEFTCTRL)
+        until('a line to type in', lambda: lines('find 0 focus=1 '))
+        typed('inn')
+        finished(['sub/inner.txt'])
+        keys(KEY_ENTER)                                                  # the keyboard to the list
+        self.assertIn('focus=0', lines('find 0')[0])
+        keys(KEY_ENTER, KEY_LEFTCTRL)                                    # ... and the hit in its folder
+        until('its folder', lambda: not lines('find') and lines('cwd ') == ['cwd ' + os.path.join(d, 'sub')])
+        keys(KEY_LEFT, KEY_LEFTALT)
+        until('back', lambda: lines('cwd ') == ['cwd ' + d])
+
+        press('rect search ')                                            # the button of the bar
+        until('the button opens it', lambda: lines('find 0 focus=1 '))
+        typed('text')
+        finished([])
+        press('findrect 0 contents ')
+        finished(['a.txt'])
+        self.assertEqual(lines('hitnote 0 '), ['hitnote 0 line 1: text a'])
+        keys(KEY_ESC)
+        until('Esc ends it', lambda: not lines('find') and lines('cwd ') == ['cwd ' + d])
+
+        keys(KEY_F, KEY_LEFTCTRL)
+        typed('txt')
+        finished(['a.txt', 'sub/inner.txt'])
+        keys(KEY_DOWN)                                                   # to the list; Down: the second hit
+        keys(KEY_DOWN)
+        self.assertEqual(lines('hitsel 0 '), ['hitsel 0 sub/inner.txt'])
+        keys(66)                                                         # F8: into the trash, the question first
+        keys(KEY_ENTER)
+        finished(['a.txt'])
+        self.assertFalse(os.path.exists(os.path.join(d, 'sub', 'inner.txt')))
+        press('findrect 0 close ')
+        until('the x ends it', lambda: not lines('find'))
+        press('rect search ')
+        until('open', lambda: lines('find 0 '))
+        press('rect search ')
+        until('the magnifier again ends it', lambda: not lines('find'))
+
     def test_files_selftest(self):
         path = os.path.join(ROOT, 'build', 'mellagui-files')
         if not os.path.exists(path):

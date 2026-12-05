@@ -15361,7 +15361,7 @@ class TestServer(Base):
                 f.write(text)
         return root
 
-    def start(self, **env):
+    def start(self, preexec=None, **env):
         if not os.path.exists(self.SERVER):
             self.skipTest('mellagui-server not built')
         d = tempfile.mkdtemp(prefix='server-', dir=tmp)
@@ -15372,7 +15372,7 @@ class TestServer(Base):
                  MELLAGUI_JOURNALCTL=os.path.join(ROOT, 'tests', 'fake_journalctl.py'), FAKE_SYSTEMCTL_LOG=self.log, FAKE_SYSTEMCTL_SERVER='1',
                  MELLAGUI_SYS_ROOT=self.tree(d), MELLAGUI_SERVER_DUMP=self.dumpfile, HOME=d)
         e.update(env)
-        p = subprocess.Popen([self.SERVER], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.Popen([self.SERVER], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, preexec_fn=preexec)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.server'), 'the window did not appear')
         ctl.abs(900, 590)
@@ -15418,6 +15418,11 @@ class TestServer(Base):
         self.assertRegex(text, r'(?m)^user ada admin=1 groups=sudo, ada$')
         self.assertRegex(text, r'(?m)^user bob admin=0')
         self.assertNotRegex(text, r'(?m)^user daemon')
+
+    def test_the_services_show_when_the_starter_ignores_its_children(self):
+        # the file manager ignores SIGCHLD and exec hands that on: without putting it back every systemctl "failed"
+        self.start(preexec=lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN))
+        self.dump(r'^side entry Websites state=1')
 
     def test_a_service_is_turned_off_only_after_the_question(self):
         self.start(FAKE_SYSTEMCTL_DENY='1')

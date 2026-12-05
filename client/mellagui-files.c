@@ -786,6 +786,7 @@ static bool launch(const char *prog, const char *arg, const char *cwd, char *err
     }
     if (pid == 0) {
         setsid();
+        signal(SIGCHLD, SIG_DFL);                                       /* (ignored here, and exec would hand that on: a program that waits for its own children would get no status) */
         if (cwd && chdir(cwd) < 0) {
             int e = errno;
             if (write(pf[1], &e, sizeof(e)) < 0) {}
@@ -7271,6 +7272,7 @@ static void *vjob_main(void *arg)
         pid_t pid = fork();
         if (pid == 0) {
             setsid();
+            signal(SIGCHLD, SIG_DFL);
             int nul = open("/dev/null", O_RDONLY);
             if (nul >= 0)
                 dup2(nul, 0);
@@ -10410,6 +10412,7 @@ static void compress_selected(struct app *a)
         pid_t pid = fork();
         if (pid == 0) {
             setsid();
+            signal(SIGCHLD, SIG_DFL);
             int nul = open("/dev/null", O_RDWR);
             if (nul >= 0) {
                 dup2(nul, 0);

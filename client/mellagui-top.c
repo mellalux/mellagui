@@ -1724,6 +1724,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: mellagui-top [--list [N] | --selftest]\n");
         return 2;
     }
+    signal(SIGCHLD, SIG_DFL);                                           /* (a starter that ignores it hands that on: waitpid would then know no exit status) */
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event };
     static struct app a;
     a.ncores = 1;

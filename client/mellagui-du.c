@@ -675,6 +675,7 @@ static void show_in_files(struct app *a)
     }
     pid_t pid = fork();
     if (pid == 0) {
+        signal(SIGCHLD, SIG_DFL);                           /* (an ignored one would go on into the new program) */
         setsid();
         char exe[PATH_MAX];
         ssize_t l = readlink("/proc/self/exe", exe, sizeof(exe) - 1);

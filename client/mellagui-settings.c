@@ -2563,6 +2563,7 @@ static void launch_sibling(const char *name, const char *arg, const char *arg2)
     if (pid != 0)
         return;                                         /* the parent goes on (children are reaped: SIGCHLD is ignored) */
     setsid();
+    signal(SIGCHLD, SIG_DFL);                           /* (an ignored one would go on into the new program) */
     char self[512], path[560];
     ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
     if (n > 0) {

@@ -8,8 +8,9 @@
  *                         SRV_GUARD_S seconds (a change that could lock the machine away is taken back otherwise)
  *
  * The helper's protocol (one line a request, replies carry a counted text):
- *   unit enable|disable|restart|reload UNIT [UNIT]      read PATH      write PATH BASEHASH|- LENGTH \n bytes      restore PATH
- *   sshd                                                 confirm        revert                                     quit
+ *   unit enable|disable|restart|reload UNIT [UNIT]      state UNIT BR [UNIT BR ...]      (B: starts at boot, R: runs; 1, 0 or - = leave)
+ *   read PATH      previous PATH (the newest backup)    write PATH BASEHASH|- LENGTH \n bytes      remove PATH BASEHASH
+ *   sshd           confirm                              revert                                     quit
  * and the replies `ok N`, `err N`, `guard N` (written, but waiting for confirm), `reverted N` (said by itself when the time ran out), each
  * followed by N bytes. The first thing it says is `ready`, and the first thing it listens to is the line SRV_HELLO: whatever comes before that
  * (the password, when sudo did not ask for one) is dropped unread. BASEHASH is the SHA-256 (hex) of the file as the change was made from it, "-" a

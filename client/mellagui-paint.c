@@ -8326,26 +8326,6 @@ static void ic_pick(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_round_fill(w, cx + 4, cy - 8, 5, 5, 2, c);
 }
 
-static void ic_undo(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    wlwin_fill(w, cx - 4, cy - 5, 9, 2, c);
-    wlrail_line(w, cx + 5, cy - 4, cx + 7, cy + 1, 2, c);
-    wlrail_line(w, cx + 7, cy + 1, cx + 3, cy + 5, 2, c);
-    wlrail_line(w, cx - 4, cy - 4, cx - 1, cy - 8, 2, c);
-    wlrail_line(w, cx - 4, cy - 4, cx - 1, cy, 2, c);
-}
-
-static void ic_redo(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    wlwin_fill(w, cx - 5, cy - 5, 9, 2, c);
-    wlrail_line(w, cx - 5, cy - 4, cx - 7, cy + 1, 2, c);
-    wlrail_line(w, cx - 7, cy + 1, cx - 3, cy + 5, 2, c);
-    wlrail_line(w, cx + 4, cy - 4, cx + 1, cy - 8, 2, c);
-    wlrail_line(w, cx + 4, cy - 4, cx + 1, cy, 2, c);
-}
-
 static void ic_rot_r(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     (void)bg;
@@ -8590,7 +8570,7 @@ static void rails(const struct app *a, struct wlrail *L, struct wlrail *R)
         "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Undo  Ctrl+Z", "Redo  Ctrl+Y", "Turn, flip, size, canvas", "Effects", "Crop to the selection  Enter", "Fit the window  0", "Keys  F1" };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = {
         NULL, ic_move, NULL, NULL, ic_eraser, NULL, ic_fill, ic_gradient, ic_text, ic_pick,
-        ic_new, wlrail_ic_open, wlrail_ic_save, ic_undo, ic_redo, ic_rot_r, ic_fx, ic_crop, ic_fit, NULL };
+        ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_undo, wlrail_ic_redo, ic_rot_r, ic_fx, ic_crop, ic_fit, NULL };
     const uint32_t base[B_COUNT] = {
         lm_theme.btn_slate, lm_theme.btn_teal, lm_theme.btn_blue, lm_theme.btn_sky, lm_theme.btn_rust, lm_theme.btn_purple, lm_theme.btn_orange, lm_theme.btn_olive, lm_theme.btn_lime, lm_theme.btn_amber,
         lm_theme.btn_green, lm_theme.btn_blue, lm_theme.btn_amber, lm_theme.btn_slate, lm_theme.btn_slate, lm_theme.btn_teal, lm_theme.btn_orange, lm_theme.btn_rust, lm_theme.btn_grey, lm_theme.btn_rose };

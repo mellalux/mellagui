@@ -58,6 +58,7 @@ def setUpModule():
     os.environ['XDG_DATA_HOME'] = os.path.join(tmp, 'data')          # the file manager's trash: never the real ~/.local/share/Trash
     os.environ['MELLAGUI_RAILS'] = '0'                                # (the side rails of cam, du, top ... have tests of their own: MELLAGUI_RAILS=1)
     os.environ['MELLAGUI_FILES_RAIL'] = '0'                           # (the programs' side rails have tests of their own; the rest were written for the bars)
+    os.environ['MELLAGUI_FILES_NAV'] = '0'                             # (the file manager's navigation bar and Places move its rows: its own tests set 1)
     os.environ['MELLAGUI_EDIT_RAIL'] = '0'
     os.environ['MELLAGUI_TERM_STATUS'] = '0'                          # (the terminal's status bar changes its height; TestTerminalTabs turns it on)
     os.environ['MELLAGUI_FONT'] = 'bitmap'                           # the pixel tests know the built-in 8x16 font (TestFont picks others)
@@ -5647,6 +5648,148 @@ class TestClients(Base):
         titles = [w['title'] for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.files']
         self.assertNotIn(os.path.basename(d) + ' - Files', titles, 'Up left the folder')
 
+    def test_files_has_a_navigation_bar_places_and_one_or_two_panes(self):
+        home = tempfile.mkdtemp(prefix='fnav-', dir=tmp)
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        os.mkdir(os.path.join(home, 'Documents'))
+        dump = os.path.join(tmp, 'files-nav.dump')
+        mounts = os.path.join(home, '.mounts')
+        with open(mounts, 'w') as f:
+            f.write('/dev/sda1 / ext4 rw 0 0\n')
+        self.files_start(env={'MELLAGUI_FILES_RAIL': '1', 'MELLAGUI_FILES_NAV': '1', 'MELLAGUI_FILES_DUMP': dump, 'HOME': home,
+                              'MELLAGUI_FILES_MOUNTS': mounts, 'XDG_CONFIG_HOME': os.path.join(home, '.config')})
+        win = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.files'][0]
+
+        def lines():
+            with open(dump) as f:
+                return f.read().splitlines()
+
+        def line(start):
+            return [l for l in lines() if l.startswith(start)][0]
+
+        def click(x, y, w, h):
+            ctl.click(win['x'] + int(x) + int(w) // 2, win['y'] + int(y) + int(h) // 2)
+            time.sleep(0.3)
+
+        def button(name):
+            click(*line('rect %s ' % name).split()[2:6])
+
+        def place(path):
+            click(*[l for l in lines() if l.startswith('place ') and l.split(' ', 6)[6] == path][0].split()[2:6])
+
+        start = line('cwd ')[4:]
+        docs = os.path.join(home, 'Documents')
+        self.assertTrue(any(l.startswith('place 4 ') and l.endswith(' /') for l in lines()), 'the disk of the mounts file is listed')
+        place(docs)
+        self.assertEqual(line('cwd ')[4:], docs, 'a click in the sidebar goes there')
+        button('back')
+        self.assertEqual(line('cwd ')[4:], start)
+        button('fwd')
+        self.assertEqual(line('cwd ')[4:], docs)
+        crumbs = [l.split(' ', 5) for l in lines() if l.startswith('crumb ')]
+        self.assertEqual([c[5] for c in crumbs], [home, docs])
+        click(*crumbs[0][1:5])
+        self.assertEqual(line('cwd ')[4:], home, 'a step of the path goes there')
+        button('split')
+        self.assertIn(' one=1 ', line('nav '))
+        ctl.tap(KEY_TAB)
+        time.sleep(0.2)
+        self.assertEqual(line('cwd ')[4:], home, 'Tab does not swap in a pane that is not shown')
+        button('places')
+        self.assertIn(' places=0 ', line('nav '))
+        self.assertFalse(any(l.startswith('place ') for l in lines()))
+        time.sleep(0.3)
+        with open(os.path.join(home, '.config', 'mellagui', 'files.conf')) as f:
+            conf = f.read()
+        self.assertIn('one=1\n', conf)
+        self.assertIn('places=0\n', conf)
+
+    def test_files_shows_icons_with_small_copies_of_pictures_and_a_size(self):
+        home = tempfile.mkdtemp(prefix='ficon-', dir=tmp)
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        dump = os.path.join(tmp, 'files-icons.dump')
+        _, d = self.files_start(env={'MELLAGUI_FILES_RAIL': '1', 'MELLAGUI_FILES_NAV': '1', 'MELLAGUI_FILES_DUMP': dump, 'HOME': home,
+                                     'XDG_CONFIG_HOME': os.path.join(home, '.config')})
+        win = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.files'][0]
+
+        def lines():
+            with open(dump) as f:
+                return f.read().splitlines()
+
+        def line(start):
+            return [l for l in lines() if l.startswith(start)][0]
+
+        def view():
+            return dict(kv.split('=') for kv in line('view ').split()[1:])
+
+        def click(x, y, w, h):
+            ctl.click(win['x'] + int(x) + int(w) // 2, win['y'] + int(y) + int(h) // 2)
+            time.sleep(0.3)
+
+        def items():
+            return {l.split(' ', 7)[7]: l.split()[3:7] for l in lines() if l.startswith('item 0 ')}
+
+        click(*line('rect view ').split()[2:6])
+        time.sleep(0.5)
+        self.assertEqual(view()['icons'], '1')
+        self.assertEqual(sorted(items()), ['..', 'a.txt', 'blob.bin', 'p.ppm', 'sub'])
+        self.assertEqual(view()['thumbs'], '1', 'the picture got its small copy')
+        before = int(view()['size'])
+        z = line('rect zoom ').split()[2:6]
+        ctl.click(win['x'] + int(z[0]) + int(z[2]) - 3, win['y'] + int(z[1]) + int(z[3]) // 2)
+        time.sleep(0.4)
+        self.assertGreater(int(view()['size']), before, 'a click on the slider makes the icons bigger')
+        sub = items()['sub']
+        click(*sub)
+        click(*sub)
+        self.assertIn('sub - Files', [w['title'] for w in ctl.windows()['windows']], 'a double click on a folder icon goes in')
+        time.sleep(0.2)
+        with open(os.path.join(home, '.config', 'mellagui', 'files.conf')) as f:
+            conf = f.read()
+        self.assertIn('view0=1\n', conf)
+        self.assertIn('isize=128\n', conf)
+
+    def test_files_places_can_be_added_and_taken_out(self):
+        home = tempfile.mkdtemp(prefix='fplace-', dir=tmp)
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        os.mkdir(os.path.join(home, 'Documents'))
+        dump = os.path.join(tmp, 'files-places.dump')
+        mounts = os.path.join(home, '.mounts')
+        open(mounts, 'w').close()
+        _, d = self.files_start(env={'MELLAGUI_FILES_RAIL': '1', 'MELLAGUI_FILES_NAV': '1', 'MELLAGUI_FILES_DUMP': dump, 'HOME': home,
+                                     'MELLAGUI_FILES_MOUNTS': mounts, 'XDG_CONFIG_HOME': os.path.join(home, '.config')})
+        win = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.files'][0]
+
+        def places():
+            with open(dump) as f:
+                return {l.split(' ', 6)[6]: l.split()[2:6] for l in f.read().splitlines() if l.startswith('place ')}
+
+        def choose(path, label):
+            x, y, w, h = (int(v) for v in places()[path])
+            self.right_click(win['x'] + x + w // 2, win['y'] + y + h // 2)
+            e = [e for e in self.menu_state()['entries'] if e['label'] == label][0]
+            ctl.click(e['x'], e['y'])
+            time.sleep(0.4)
+
+        docs = os.path.join(home, 'Documents')
+        self.assertNotIn(d, places())
+        ctl.key(KEY_LEFTCTRL, True)
+        ctl.tap(32)                                                      # Ctrl+D
+        ctl.key(KEY_LEFTCTRL, False)
+        time.sleep(0.4)
+        self.assertIn(d, places(), 'the folder of the pane is a place now')
+        conf = os.path.join(home, '.config', 'mellagui', 'places.conf')
+        with open(conf) as f:
+            self.assertIn('add=%s\n' % d, f.read())
+        choose(docs, 'Remove from Places')
+        self.assertNotIn(docs, places())
+        self.assertTrue(os.path.isdir(docs), 'only the entry of the sidebar goes')
+        choose(d, 'Remove from Places')
+        self.assertNotIn(d, places())
+        choose(home, 'Show removed places')
+        self.assertIn(docs, places())
+        self.assertNotIn(d, places(), 'what was one\'s own was forgotten, not hidden')
+
     def test_files_selftest(self):
         path = os.path.join(ROOT, 'build', 'mellagui-files')
         if not os.path.exists(path):
@@ -6037,7 +6180,7 @@ class TestClients(Base):
         self.assertEqual(sorted(n for n in os.listdir(d) if not n.startswith('.')), ['blob.bin', 'p.ppm', 'renamed.txt', 'sub'])
         self.right_click(win['x'] + 100, win['y'] + win['h'] - 90)       # below the last row of the list: the menu of the empty place
         m = self.menu_state()
-        self.assertEqual((m['open'], [e['label'] for e in m['entries']]), (1, ['New folder...', 'Terminal here', 'Read the folder again']))
+        self.assertEqual((m['open'], [e['label'] for e in m['entries']]), (1, ['New folder...', 'Terminal here', 'Read the folder again', 'Icons or list']))
         ctl.click(m['entries'][0]['x'], m['entries'][0]['y'])
         time.sleep(0.2)
         self.type_chars('fromrc')

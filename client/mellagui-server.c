@@ -17,11 +17,16 @@
  * The sidebar and the pages have scroll bars; lines of a log that are too long are read with the bar under them (or Left / Right, Shift+wheel,
  * a sideways wheel).
  *
- * Stage 1 needs no root: the switch asks systemd with --no-ask-password, so without the rights polkit gives it shows systemd's refusal and the
- * command to type in a terminal. Programs run in the background with a time limit, in two lanes (systemctl, journalctl): the window never waits
- * for one, and a slow read of a big journal does not hold up the services.
- * $MELLAGUI_SYSTEMCTL / $MELLAGUI_JOURNALCTL name other programs and $MELLAGUI_SYS_ROOT is put before every file this program reads (the
- * tests); $MELLAGUI_SERVER_DUMP=FILE writes what is shown after every paint.
+ * ADMINISTRATOR  the button at the foot of the sidebar asks the sudo password and starts mellagui-server-helper as root (srvsess.h, srvrules.h);
+ * the switches work through it. A settings file is edited as a COPY (srvedit.h): the page Changes shows the difference, and Apply has the
+ * helper keep the old file, write, run the program that checks the settings, put the old file back when it says no, and take the change into
+ * use. A change of SSH, the network or the firewall comes back by itself unless it is confirmed within a minute. "Previous version" puts the
+ * last backup back. The SSH page has a short form (port, password login, root login) that writes a drop-in file of its own the same way.
+ *
+ * Programs run in the background with a time limit, in two lanes (systemctl, journalctl): the window never waits for one, and a slow read of a
+ * big journal does not hold up the services.
+ * $MELLAGUI_SYSTEMCTL / $MELLAGUI_JOURNALCTL / $MELLAGUI_SUDO / $MELLAGUI_SERVER_HELPER name other programs and $MELLAGUI_SYS_ROOT is put
+ * before every file this program reads (the tests); $MELLAGUI_SERVER_DUMP=FILE writes what is shown after every paint.
  */
 #include <arpa/inet.h>
 #include <ctype.h>
@@ -29,11 +34,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <fnmatch.h>
+#include <glob.h>
 #include <ifaddrs.h>
 #include <limits.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -53,6 +60,9 @@
 #include "keymap.h"
 #include "metrics.h"
 #include "protocol.h"
+#include "srvedit.h"
+#include "srvrules.h"
+#include "srvsess.h"
 #include "sysinfo.h"
 #include "theme.h"
 #include "uikit.h"
@@ -75,6 +85,11 @@
 #define ROW_H 24
 #define SIDE_ROW 28
 #define SIDE_HEAD 26
+#define LOGIN_H 52                      /* the foot of the sidebar: the administrator button */
+#define MAX_CF 64                       /* rows of the "Settings files" of a service */
+#define MAX_DIR_FILES 24                /* files shown of a settings folder */
+#define DIFF_ROW 18
+#define DIFF_GUTTER 60                  /* the line number and the + / - before a line of a difference */
 #define MAX_UNITS 4096
 #define MAX_LOG 3000
 #define MAX_ULOG 60
@@ -114,9 +129,9 @@ static const struct known KNOWN[] = {
     { "Remote Login (SSH)", "SSH", "ssh.socket ssh.service sshd.service", "/etc/ssh/sshd_config /etc/ssh/sshd_config.d",
       "People log in to this machine over the network with ssh, and copy files with scp and sftp.", { 22 }, 0 },
     { "Websites", "Web", "apache2.service nginx.service caddy.service lighttpd.service httpd.service",
-      "/etc/apache2/apache2.conf /etc/apache2/sites-enabled /etc/nginx/nginx.conf /etc/nginx/sites-enabled /etc/caddy/Caddyfile /etc/lighttpd/lighttpd.conf",
+      "/etc/apache2/apache2.conf /etc/apache2/ports.conf /etc/apache2/sites-enabled /etc/nginx/nginx.conf /etc/nginx/sites-enabled /etc/caddy/Caddyfile /etc/lighttpd/lighttpd.conf",
       "Serves web pages and web applications.", { 80, 443 }, 1 },
-    { "PHP", "PHP", "php*-fpm.service", "/etc/php", "Runs the PHP programs of the websites (the FastCGI process manager).", { 0 }, 2 },
+    { "PHP", "PHP", "php*-fpm.service", "/etc/php/*/fpm/php.ini /etc/php/*/fpm/pool.d /etc/php/*/apache2/php.ini /etc/php/*/cli/php.ini", "Runs the PHP programs of the websites (the FastCGI process manager).", { 0 }, 2 },
     { "Databases", "DB", "mariadb.service mysql.service postgresql.service postgresql@*.service mongod.service redis-server.service",
       "/etc/mysql/my.cnf /etc/mysql/mariadb.conf.d /etc/postgresql /etc/redis/redis.conf", "Keeps the data of the websites and programs (SQL servers, Redis).",
       { 3306, 5432, 6379, 27017 }, 3 },
@@ -229,8 +244,8 @@ struct show {                           /* systemctl show UNIT */
     bool valid;
 };
 
-enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS };
-static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all" };
+enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES };
+static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes" };
 
 enum side_kind { S_HEAD, S_PAGE, S_ENTRY };
 struct side_item {
@@ -240,7 +255,7 @@ struct side_item {
     char label[100];
 };
 
-enum jkind { J_FILES, J_UNITS, J_SHOW, J_ULOG, J_LOG, J_ERRS, J_ACTION };
+enum jkind { J_FILES, J_UNITS, J_SHOW, J_ULOG, J_LOG, J_ERRS };
 struct job {
     enum jkind kind;
     char *argv[24];
@@ -250,7 +265,18 @@ struct job {
 
 enum hit_kind {
     H_NONE, H_SIDE, H_TAB, H_SWITCH, H_USWITCH, H_FILE, H_OPEN_LOGS, H_ALERT, H_LOGPRI, H_LOGTIME, H_SEARCH, H_UNIT_CLEAR, H_ALLROW, H_SYSTEM,
-    H_RELOAD, H_LINE
+    H_RELOAD, H_LINE, H_LOGIN, H_REVIEW, H_RESTORE, H_APPLY, H_DISCARD, H_EDIT, H_PORT, H_SSHPW, H_SSHROOT, H_SSHSAVE
+};
+static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
+    "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
+    "sshsave" };
+enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT };     /* the modal card that is open */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE };    /* what was asked for before logging in */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_RESTORE, T_SSHD, T_CONFIRM, T_REVERT };     /* the requests of the helper */
+struct cfile {                          /* a row of "Settings files" */
+    char path[256];
+    bool dir;
+    int depth, more;                    /* more > 0: not a file, "and this many more" */
 };
 struct hit {
     int x, y, w, h;
@@ -352,8 +378,36 @@ struct app {
     double px, py;
     bool sb_drag;
     int sb_grab;
-    int confirm;                        /* 0 none, 1 turn off a unit of the page ... */
-    int confirm_unit;                   /* ... this one */
+    int confirm;                        /* the card that is open (enum card) */
+    int confirm_unit;                   /* C_OFF: the unit that would be turned off */
+    /* the administrator */
+    struct srvsess sess;
+    char password[256], login_why[300], user[64];
+    struct {
+        enum pend_kind what;
+        int j;
+        char path[256];
+    } pend;
+    char unit_what[200];                /* what the switch that was pressed does, in words */
+    char asked[256];                    /* the file that was asked to be read / put back */
+    long long guard_until;              /* C_GUARD: when the helper takes the change back */
+    char guard_path[256];
+    int guard_draft;                    /* ... the draft it came from, -1 none */
+    int wr;                             /* the draft that is being written, and what was sent */
+    char *sent;
+    size_t nsent;
+    /* settings files and the changes to them */
+    struct srv_drafts drafts;
+    struct srv_dline *diff[SRV_MAX_DRAFTS];
+    int ndiff[SRV_MAX_DRAFTS], dmax;
+    long long next_drafts;
+    struct cfile cf[MAX_CF];
+    int ncf;
+    /* the SSH form */
+    struct srv_ssh ssh;
+    bool ssh_valid, ssh_asked, pfocus;
+    char ssh_err[200], f_port[8];
+    int f_pw, f_root;
     int card_hover, card_down;
     char msg[300];
     long long msg_until, next_refresh, next_sample, next_errs, next_page;
@@ -749,6 +803,8 @@ static void side_build(struct app *a)
     side_add(a, S_HEAD, P_HOST, 0, "SERVER");
     side_add(a, S_PAGE, P_HOST, 0, a->host[0] ? a->host : "This server");
     side_add(a, S_PAGE, P_ALERTS, 0, "Alerts");
+    if (srv_drafts_changed(&a->drafts) || a->page == P_CHANGES)
+        side_add(a, S_PAGE, P_CHANGES, 0, "Changes");
     side_add(a, S_PAGE, P_LOGS, 0, "Logs");
     side_add(a, S_PAGE, P_STATS, 0, "Stats");
     side_add(a, S_HEAD, P_USERS, 0, "ACCOUNTS");
@@ -1146,6 +1202,9 @@ static void got_log(struct app *a, int rc, const char *out)
 
 static void queue_refresh(struct app *a);
 static void queue_page(struct app *a);
+static void config_list(struct app *a);
+static bool is_ssh(const struct entry *e);
+static void ssh_forget(struct app *a);
 
 static void job_done(struct app *a, const struct job *j, int rc, char *out)
 {
@@ -1175,23 +1234,6 @@ static void job_done(struct app *a, const struct job *j, int rc, char *out)
         for (const char *s = out; *s; s++)
             n += *s == '\n';
         a->errs = rc == 0 ? n : -1;
-        break;
-    }
-    case J_ACTION: {
-        a->action_busy = false;
-        char why[240];
-        first_line(out, why, sizeof(why));
-        const char *verb = j->argv[2] ? j->argv[2] : "?";
-        if (rc == 0)
-            msg(a, "%s %s: done", !strcmp(verb, "enable") ? "Turned on" : "Turned off", j->tag);
-        else if (strstr(out, "authentication required") || strstr(out, "Access denied") || strstr(out, "not authorized"))
-            msg(a, "Administrator rights are needed: type  sudo systemctl %s --now %s  in a terminal (this program asks for them in a later step)", verb,
-                j->tag);
-        else
-            msg(a, "%s %s: %s", verb, j->tag, why[0] ? why : rc < 0 ? "no answer" : "refused");
-        a->next_files = 0;                                              /* (what starts at boot changed) */
-        queue_refresh(a);
-        queue_page(a);
         break;
     }
     }
@@ -1611,6 +1653,7 @@ static void queue_page(struct app *a)
 {
     a->next_page = now_ms() + REFRESH_MS;
     if (a->page == P_SERVICE) {
+        config_list(a);
         const struct entry *e = cur_entry(a);
         if (!e || !e->nunits)
             return;
@@ -1641,8 +1684,11 @@ static void go_page(struct app *a, enum page p, int entry)
     bool same = a->page == p && (p != P_SERVICE || a->cur == entry);
     a->page = p;
     a->cur = entry;
-    a->confirm = 0;
+    a->confirm = C_NONE;
     if (!same) {
+        a->pfocus = false;
+        ssh_forget(a);
+        a->ncf = 0;
         a->scroll = 0;
         a->hx = 0;
         job_cancel(a, J_SHOW);
@@ -1660,6 +1706,7 @@ static void go_page(struct app *a, enum page p, int entry)
     if (p == P_ALERTS)
         read_mounts(a);
     queue_page(a);
+    side_build(a);                                                      /* (Changes comes and goes) */
     a->win.redraw = true;
 }
 
@@ -1703,7 +1750,218 @@ static bool switch_on(const struct app *a, const struct entry *e, int j)
     return unit_on(find_unit(a, e->units[j])) || (k >= 0 && unit_on(find_unit(a, e->units[k])));
 }
 
-/* systemctl enable / disable --now. Turning a socket activated service off takes both halves, else the one left would bring it back. */
+static bool is_ssh(const struct entry *e)
+{
+    return e && e->k && !strcmp(e->k->abbr, "SSH");
+}
+
+/* ---- the settings files of a service --------------------------------------------------------------------------------------- */
+
+static void config_add(struct app *a, const char *path, bool dir, int depth, int more)
+{
+    if (a->ncf >= MAX_CF)
+        return;
+    struct cfile *c = &a->cf[a->ncf++];
+    snprintf(c->path, sizeof(c->path), "%.255s", path);
+    c->dir = dir;
+    c->depth = depth;
+    c->more = more;
+}
+
+/* A file of a settings folder worth a row: not hidden, not an old copy, not a key. */
+static bool config_name_ok(const char *n)
+{
+    static const char *const tails[] = { "~", ".bak", ".orig", ".save", ".old", ".pem", ".key", ".db" };
+    if (n[0] == '.' || strstr(n, ".dpkg-") || strstr(n, ".ucf-"))
+        return false;
+    size_t l = strlen(n);
+    for (size_t i = 0; i < sizeof(tails) / sizeof(tails[0]); i++)
+        if (l >= strlen(tails[i]) && !strcmp(n + l - strlen(tails[i]), tails[i]))
+            return false;
+    return true;
+}
+
+static void config_one(struct app *a, const char *path)
+{
+    if (!exists(path))
+        return;
+    bool dir = is_dir(path);
+    config_add(a, path, dir, 0, 0);
+    if (!dir)
+        return;
+    char real[PATH_MAX];
+    sys_path(path, real, sizeof(real));
+    struct dirent **list = NULL;
+    int n = scandir(real, &list, NULL, alphasort), shown = 0, more = 0;
+    for (int i = 0; i < n; i++) {
+        char child[600];
+        struct stat st;
+        snprintf(child, sizeof(child), "%s/%s", path, list[i]->d_name);
+        char rc[PATH_MAX + 300];
+        snprintf(rc, sizeof(rc), "%s/%s", real, list[i]->d_name);
+        if (config_name_ok(list[i]->d_name) && strlen(child) < sizeof(a->cf[0].path) && stat(rc, &st) == 0 && S_ISREG(st.st_mode)) {
+            if (shown < MAX_DIR_FILES)
+                config_add(a, child, false, 1, 0), shown++;
+            else
+                more++;
+        }
+        free(list[i]);
+    }
+    free(list);
+    if (more)
+        config_add(a, path, true, 1, more);
+}
+
+static void config_list(struct app *a)
+{
+    a->ncf = 0;
+    const struct entry *e = cur_entry(a);
+    if (!e || !e->k)
+        return;
+    const char *s = e->k->configs;
+    char path[200];
+    while (next_word(&s, path, sizeof(path))) {
+        if (!strchr(path, '*')) {
+            config_one(a, path);
+            continue;
+        }
+        char pat[PATH_MAX], root[PATH_MAX];
+        sys_path(path, pat, sizeof(pat));
+        sys_path("", root, sizeof(root));
+        glob_t g;
+        if (glob(pat, 0, NULL, &g) == 0)
+            for (size_t i = 0; i < g.gl_pathc; i++)
+                config_one(a, g.gl_pathv[i] + strlen(root));
+        globfree(&g);
+    }
+}
+
+/* ---- the changes ------------------------------------------------------------------------------------------------------------ */
+
+/* A line of a difference as a string: tabs as blanks. */
+static void dline_text(const struct srv_dline *l, char *out, size_t n)
+{
+    size_t k = 0;
+    for (int i = 0; i < l->len && k + 5 < n; i++) {
+        if (l->text[i] == '\t') {
+            do
+                out[k++] = ' ';
+            while (k % 4 && k + 5 < n);
+        } else if ((unsigned char)l->text[i] >= ' ') {
+            out[k++] = l->text[i];
+        }
+    }
+    out[k] = 0;
+}
+
+/* After any change of a draft: the differences again (they point into the drafts' texts), the sidebar's row. */
+static void changes_refresh(struct app *a)
+{
+    a->dmax = 0;
+    for (int i = 0; i < SRV_MAX_DRAFTS; i++) {
+        const struct srv_draft *d = &a->drafts.d[i];
+        free(a->diff[i]);
+        a->diff[i] = NULL;
+        a->ndiff[i] = 0;
+        if (!d->used || !d->changed)
+            continue;
+        a->diff[i] = srv_diff(d->orig, d->norig, d->now, d->nnow, 3, &a->ndiff[i]);
+        for (int j = 0; j < a->ndiff[i]; j++) {
+            char t[1024];
+            dline_text(&a->diff[i][j], t, sizeof(t));
+            a->dmax = LM_MAX(a->dmax, cols_of(t));
+        }
+    }
+    side_build(a);
+    a->win.redraw = true;
+}
+
+/* ---- starting other programs ------------------------------------------------------------------------------------------------- */
+
+/* Starts the editor or the file manager on a path; they are not our children for long (a second fork). */
+static void open_program(struct app *a, const char *name, const char *p)
+{
+    (void)a;
+    char exe[PATH_MAX], self[PATH_MAX];
+    snprintf(exe, sizeof(exe), "%s", name);
+    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (n > 0) {
+        self[n] = 0;
+        char *slash = strrchr(self, '/');
+        if (slash) {
+            *slash = 0;
+            char sib[PATH_MAX + 32];
+            snprintf(sib, sizeof(sib), "%s/%s", self, name);
+            if (access(sib, X_OK) == 0 && strlen(sib) < sizeof(exe))
+                snprintf(exe, sizeof(exe), "%.4095s", sib);
+        }
+    }
+    char *w = getenv("MELLAGUI_SERVER_OPENED");                       /* (the tests: what would have been opened) */
+    if (w && *w) {
+        FILE *f = fopen(w, "a");
+        if (f) {
+            fprintf(f, "%s %s\n", name, p);
+            fclose(f);
+        }
+        return;
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        if (fork() == 0) {
+            int nul = open("/dev/null", O_RDWR);
+            dup2(nul, 0);
+            dup2(nul, 1);
+            dup2(nul, 2);
+            char *argv[3] = { exe, (char *)p, NULL };
+            execvp(exe, argv);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+}
+
+/* ---- the administrator ------------------------------------------------------------------------------------------------------ */
+
+static void open_login(struct app *a, enum pend_kind what, int j, const char *path)
+{
+    a->pend.what = what;
+    a->pend.j = j;
+    snprintf(a->pend.path, sizeof(a->pend.path), "%.255s", path ? path : "");
+    a->confirm = C_LOGIN;
+    a->card_hover = a->card_down = -1;
+    explicit_bzero(a->password, sizeof(a->password));
+    a->login_why[0] = 0;
+    a->sfocus = a->pfocus = false;
+    a->win.redraw = true;
+}
+
+static void login_submit(struct app *a)
+{
+    if (a->sess.state == SS_AUTH || !a->password[0])
+        return;
+    a->login_why[0] = 0;
+    char why[300];
+    if (!srvsess_login(&a->sess, a->password, why, sizeof(why)))
+        snprintf(a->login_why, sizeof(a->login_why), "%s", why);
+    explicit_bzero(a->password, sizeof(a->password));
+    a->win.redraw = true;
+}
+
+static void ssh_forget(struct app *a)
+{
+    a->ssh_valid = a->ssh_asked = false;
+    a->ssh_err[0] = 0;
+}
+
+static void still_busy(struct app *a)
+{
+    msg(a, "%s", "The helper is still busy with the last request: try again in a moment");
+}
+
+/* systemctl enable / disable --now, by the helper. Turning a socket activated service off takes both halves, else the one left would bring it back. */
 static void switch_unit(struct app *a, int j, bool on)
 {
     const struct entry *e = cur_entry(a);
@@ -1715,22 +1973,29 @@ static void switch_unit(struct app *a, int j, bool on)
         if (!unit_on(u) && !(u && !strcmp(u->file, "enabled")))
             k = -1;
     }
-    char tag[128];
-    snprintf(tag, sizeof(tag), "%.60s%s%.60s", e->units[j], k >= 0 ? " " : "", k >= 0 ? e->units[k] : "");
+    char units[210];
+    snprintf(units, sizeof(units), "%.99s%s%.99s", e->units[j], k >= 0 ? " " : "", k >= 0 ? e->units[k] : "");
+    if (!srvsess_send(&a->sess, T_UNIT, NULL, 0, "unit %s %s", on ? "enable" : "disable", units)) {
+        still_busy(a);
+        return;
+    }
     a->action_busy = true;
-    JOB(a, J_ACTION, tag, 60000, prog("MELLAGUI_SYSTEMCTL", "systemctl"), "--no-ask-password", on ? "enable" : "disable", "--now", e->units[j],
-        k >= 0 ? e->units[k] : NULL);
-    msg(a, "%s %s ...", on ? "Turning on" : "Turning off", tag);
+    snprintf(a->unit_what, sizeof(a->unit_what), "%s %.180s", on ? "on" : "off", units);
+    msg(a, "Turning %s ...", a->unit_what);
 }
 
-/* A press on a switch: on at once, off only after the question. */
+/* A press on a switch: it needs the administrator; then on at once, off only after the question. */
 static void press_switch(struct app *a, int j)
 {
     const struct entry *e = cur_entry(a);
     if (!e || j < 0 || j >= e->nunits || a->action_busy)
         return;
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_SWITCH, j, e->units[j]);
+        return;
+    }
     if (switch_on(a, e, j)) {
-        a->confirm = 1;
+        a->confirm = C_OFF;
         a->confirm_unit = j;
         a->card_hover = a->card_down = -1;
     } else {
@@ -1738,50 +2003,343 @@ static void press_switch(struct app *a, int j)
     }
 }
 
-/* Starts the editor (a file) or the file manager (a folder) on a settings file; they are not our children for long (a second fork). */
-static void open_path(struct app *a, const char *path)
+static void edit_draft(struct app *a, const struct srv_draft *d)
 {
-    char p[PATH_MAX], exe[PATH_MAX], self[PATH_MAX];
-    sys_path(path, p, sizeof(p));
-    const char *name = is_dir(path) ? "mellagui-files" : "mellagui-edit";
-    snprintf(exe, sizeof(exe), "%s", name);
-    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
-    if (n > 0) {
-        self[n] = 0;
-        char *slash = strrchr(self, '/');
-        if (slash) {
-            *slash = 0;
-            char sib[PATH_MAX + 32];
-            snprintf(sib, sizeof(sib), "%s/%s", self, name);
-            if (access(sib, X_OK) == 0 && strlen(sib) < sizeof(exe))
-                snprintf(exe, sizeof(exe), "%s", sib);
-        }
+    open_program(a, "mellagui-edit", d->copy);
+    msg(a, "Editing a copy of %s: save it, then look under Changes", d->path);
+}
+
+/* The draft of a settings file holding `text`, opened in the editor. */
+static void edit_text(struct app *a, const char *path, const char *text, size_t n)
+{
+    if (memchr(text, 0, n)) {
+        msg(a, "%s is not a text file", path);
+        return;
     }
-    pid_t pid = fork();
-    if (pid == 0) {
-        setsid();
-        if (fork() == 0) {
-            int nul = open("/dev/null", O_RDWR);
-            dup2(nul, 0);
-            dup2(nul, 1);
-            dup2(nul, 2);
-            char *argv[3] = { exe, p, NULL };
-            execvp(exe, argv);
-            _exit(127);
-        }
-        _exit(0);
+    struct srv_draft *d = srv_draft_open(&a->drafts, path, text, n, true);
+    changes_refresh(a);
+    if (!d) {
+        msg(a, "%s", "No copy could be made (too many changes wait, or the temporary folder cannot be written)");
+        return;
     }
-    if (pid > 0)
-        waitpid(pid, NULL, 0);
-    char *w = getenv("MELLAGUI_SERVER_OPENED");                       /* (the tests: what would have been opened) */
-    if (w && *w) {
-        FILE *f = fopen(w, "a");
-        if (f) {
-            fprintf(f, "%s %s\n", name, p);
-            fclose(f);
-        }
+    edit_draft(a, d);
+}
+
+/* Reads a file whole, NULL when it cannot be read or is too big. */
+static char *file_text(const char *path, size_t *n)
+{
+    char real[PATH_MAX];
+    sys_path(path, real, sizeof(real));
+    int fd = open(real, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return NULL;
+    char *t = malloc((size_t)SRV_MAX_FILE + 2);
+    size_t len = 0;
+    ssize_t k = 0;
+    while (t && len <= SRV_MAX_FILE && ((k = read(fd, t + len, SRV_MAX_FILE + 1 - len)) > 0 || (k < 0 && errno == EINTR)))
+        len += k > 0 ? (size_t)k : 0;
+    close(fd);
+    if (!t || k < 0 || len > SRV_MAX_FILE) {
+        free(t);
+        return NULL;
     }
-    msg(a, "Opened %s%s", path, access(p, W_OK) == 0 ? "" : " (read only: changing it needs administrator rights)");
+    t[len] = 0;
+    *n = len;
+    return t;
+}
+
+static void edit_file(struct app *a, const char *path)
+{
+    struct srv_draft *d = srv_draft_find(&a->drafts, path);
+    if (d && d->changed) {
+        edit_draft(a, d);
+        return;
+    }
+    size_t n = 0;
+    char *t = file_text(path, &n);
+    if (t) {
+        edit_text(a, path, t, n);
+        free(t);
+        return;
+    }
+    if (a->sess.state != SS_ON) {                                       /* only root reads it */
+        open_login(a, PEND_FILE, 0, path);
+        return;
+    }
+    if (!srvsess_send(&a->sess, T_READ, NULL, 0, "read %s", path)) {
+        still_busy(a);
+        return;
+    }
+    snprintf(a->asked, sizeof(a->asked), "%.255s", path);
+}
+
+/* A press on a row of "Settings files": a folder opens in the file manager, a file is edited as a copy. */
+static void press_file(struct app *a, int i)
+{
+    if (i < 0 || i >= a->ncf)
+        return;
+    const struct cfile *c = &a->cf[i];
+    char real[PATH_MAX];
+    sys_path(c->path, real, sizeof(real));
+    if (c->dir) {
+        open_program(a, "mellagui-files", real);
+        msg(a, "Opened %s", c->path);
+    } else if (srv_path_ok(c->path)) {
+        edit_file(a, c->path);
+    } else {
+        open_program(a, "mellagui-edit", real);
+        msg(a, "Opened %s", c->path);
+    }
+}
+
+static void apply_draft(struct app *a, int i)
+{
+    if (i < 0 || i >= SRV_MAX_DRAFTS || !a->drafts.d[i].used || !a->drafts.d[i].changed || a->action_busy)
+        return;
+    const struct srv_draft *d = &a->drafts.d[i];
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_APPLY, i, d->path);
+        return;
+    }
+    char *copy = malloc(d->nnow + 1);
+    if (!copy || d->nnow > SRV_MAX_FILE || !srvsess_send(&a->sess, T_WRITE, d->now, d->nnow, "write %s %s %zu", d->path, d->base, d->nnow)) {
+        free(copy);
+        still_busy(a);
+        return;
+    }
+    memcpy(copy, d->now, d->nnow + 1);
+    free(a->sent);
+    a->sent = copy;
+    a->nsent = d->nnow;
+    a->wr = i;
+    a->action_busy = true;
+    msg(a, "Applying %s ...", d->path);
+}
+
+static void ask_restore(struct app *a, const char *path)
+{
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_RESTORE, 0, path);
+        return;
+    }
+    snprintf(a->asked, sizeof(a->asked), "%.255s", path);
+    a->confirm = C_RESTORE;
+    a->card_hover = a->card_down = -1;
+}
+
+/* What the form shows is what sshd says. */
+static void ssh_load(struct app *a)
+{
+    snprintf(a->f_port, sizeof(a->f_port), "%d", a->ssh.port);
+    a->f_pw = a->ssh.password;
+    a->f_root = a->ssh.root;
+}
+
+static bool ssh_differs(const struct app *a)
+{
+    return atoi(a->f_port) != a->ssh.port || a->f_pw != a->ssh.password || a->f_root != a->ssh.root;
+}
+
+/* The form's settings put into the drop-in file's draft; then the Changes page shows the difference. */
+static void ssh_save(struct app *a)
+{
+    if (!a->ssh_valid || !ssh_differs(a))
+        return;
+    int port = atoi(a->f_port);
+    if (port < 1 || port > 65535) {
+        msg(a, "%s", "A port is a number from 1 to 65535");
+        return;
+    }
+    bool there = exists(SRV_DROPIN_SSH);
+    size_t n = 0;
+    char *old = there ? file_text(SRV_DROPIN_SSH, &n) : NULL;
+    if (there && !old) {
+        msg(a, "%s cannot be read", SRV_DROPIN_SSH);
+        return;
+    }
+    struct srv_draft *d = srv_draft_open(&a->drafts, SRV_DROPIN_SSH, old ? old : "", n, there);
+    free(old);
+    if (d) {
+        size_t len = 0;
+        char *t = srv_ssh_dropin(d->now, d->nnow, port != a->ssh.port ? port : 0, a->f_pw != a->ssh.password ? a->f_pw : -1,
+                                 a->f_root != a->ssh.root ? a->f_root : -1, &len);
+        if (!t || !srv_draft_set(d, t, len))
+            d = NULL;
+        free(t);
+    }
+    changes_refresh(a);
+    if (!d) {
+        msg(a, "%s", "No copy could be made");
+        return;
+    }
+    go_page(a, P_CHANGES, 0);
+}
+
+static void run_pending(struct app *a)
+{
+    enum pend_kind what = a->pend.what;
+    a->pend.what = PEND_NONE;
+    const struct entry *e = cur_entry(a);
+    if (what == PEND_SWITCH && a->page == P_SERVICE && e && a->pend.j < e->nunits && !strcmp(e->units[a->pend.j], a->pend.path))
+        press_switch(a, a->pend.j);
+    else if (what == PEND_FILE)
+        edit_file(a, a->pend.path);
+    else if (what == PEND_APPLY)
+        apply_draft(a, a->pend.j);
+    else if (what == PEND_RESTORE)
+        ask_restore(a, a->pend.path);
+}
+
+static void open_guard(struct app *a, const char *path, int draft, const char *seconds)
+{
+    a->confirm = C_GUARD;
+    a->card_hover = a->card_down = -1;
+    a->guard_until = now_ms() + LM_CLAMP(atoi(seconds), 1, 3600) * 1000LL;
+    snprintf(a->guard_path, sizeof(a->guard_path), "%.255s", path);
+    a->guard_draft = draft;
+    a->msg[0] = 0;
+}
+
+/* The helper answered. */
+static void reply_arrived(struct app *a, int tag, const char *word, const char *text, size_t len)
+{
+    bool ok = !strcmp(word, "ok"), guard = !strcmp(word, "guard");
+    char why[240];
+    first_line(text, why, sizeof(why));
+    switch (tag) {
+    case T_UNIT:
+        a->action_busy = false;
+        if (ok)
+            msg(a, "Turned %s: done", a->unit_what);
+        else
+            msg(a, "Turning %s: %s", a->unit_what, why[0] ? why : "refused");
+        a->next_files = 0;                                              /* (what starts at boot changed) */
+        queue_refresh(a);
+        queue_page(a);
+        break;
+    case T_READ:
+        if (ok)
+            edit_text(a, a->asked, text, len);
+        else
+            msg(a, "%s", why);
+        break;
+    case T_WRITE: {
+        a->action_busy = false;
+        struct srv_draft *d = a->wr >= 0 ? &a->drafts.d[a->wr] : NULL;
+        if (!d || !d->used)
+            break;
+        if (guard) {
+            open_guard(a, d->path, a->wr, text);
+            break;
+        }
+        if (ok) {
+            srv_draft_applied(d, a->sent, a->nsent);
+            msg(a, "%s", why);
+        } else {
+            snprintf(d->err, sizeof(d->err), "%.1999s", text);
+            msg(a, "%s", why);
+        }
+        changes_refresh(a);
+        ssh_forget(a);
+        queue_refresh(a);
+        break;
+    }
+    case T_RESTORE:
+        a->action_busy = false;
+        if (ok || guard) {
+            struct srv_draft *d = srv_draft_find(&a->drafts, a->asked);
+            if (d && !d->changed) {                                     /* (its copy holds what was there before) */
+                srv_draft_drop(d);
+                changes_refresh(a);
+            }
+        }
+        if (guard)
+            open_guard(a, a->asked, -1, text);
+        else if (ok)
+            msg(a, "The previous version is back: %s", why);
+        else
+            msg(a, "%s", why);
+        ssh_forget(a);
+        queue_refresh(a);
+        break;
+    case T_SSHD:
+        if (ok && srv_ssh_parse(text, &a->ssh)) {
+            a->ssh_valid = true;
+            ssh_load(a);
+        } else {
+            snprintf(a->ssh_err, sizeof(a->ssh_err), "sshd -T: %.180s", ok ? "an answer that cannot be read" : why);
+        }
+        break;
+    case T_CONFIRM:
+    case T_REVERT:
+        if (a->confirm == C_GUARD)
+            a->confirm = C_NONE;
+        if (ok && tag == T_CONFIRM && a->guard_draft >= 0 && a->drafts.d[a->guard_draft].used)
+            srv_draft_applied(&a->drafts.d[a->guard_draft], a->sent, a->nsent);
+        a->guard_draft = -1;
+        if (ok)
+            msg(a, "%s %s", a->guard_path, tag == T_CONFIRM ? "is kept" : "is as it was before");
+        else
+            msg(a, "%s", why);
+        changes_refresh(a);
+        ssh_forget(a);
+        queue_refresh(a);
+        break;
+    }
+}
+
+static void sess_event(void *user, enum srv_event ev, int tag, const char *word, const char *text, size_t len)
+{
+    struct app *a = user;
+    switch (ev) {
+    case SE_LOGIN:
+        if (a->confirm == C_LOGIN)
+            a->confirm = C_NONE;
+        ssh_forget(a);
+        msg(a, "%s", "Logged in as administrator");
+        run_pending(a);
+        break;
+    case SE_LOGIN_FAILED:
+        snprintf(a->login_why, sizeof(a->login_why), "%.299s", text);
+        break;
+    case SE_REPLY:
+        reply_arrived(a, tag, word, text, len);
+        break;
+    case SE_REVERTED: {
+        if (a->confirm == C_GUARD)
+            a->confirm = C_NONE;
+        a->guard_draft = -1;
+        char why[240];
+        first_line(text, why, sizeof(why));
+        msg(a, "%s", why);
+        ssh_forget(a);
+        queue_refresh(a);
+        break;
+    }
+    case SE_CLOSED: {
+        bool guard = a->confirm == C_GUARD;
+        if (guard)
+            a->confirm = C_NONE;
+        a->guard_draft = -1;
+        a->action_busy = false;
+        ssh_forget(a);
+        msg(a, "The administrator session ended%s", guard ? ": the old file comes back" : "");
+        break;
+    }
+    }
+    a->win.redraw = true;
+}
+
+static void press_login(struct app *a)
+{
+    if (a->sess.state == SS_ON) {
+        srvsess_logout(&a->sess);
+        a->action_busy = false;
+        ssh_forget(a);
+        msg(a, "%s", "Logged out");
+    } else {
+        open_login(a, PEND_NONE, 0, NULL);
+    }
 }
 
 /* ---- painting helpers ------------------------------------------------------------------------------------------------------- */
@@ -1867,15 +2425,19 @@ static int segmented(struct app *a, int x, int y, const char *const *labels, int
 }
 
 /* A plain pill button. */
-static int pill(struct app *a, int x, int y, const char *label, enum hit_kind kind, int arg, bool content)
+static int pill_colour(struct app *a, int x, int y, const char *label, uint32_t col, uint32_t lit, enum hit_kind kind, int arg, bool content)
 {
     struct wlwin *w = &a->win;
     int bw = text_w(label) + 28;
-    bool h = hot(a, kind, arg);
-    wlwin_drop(w, x, y, bw, 26, 13, h ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
+    wlwin_drop(w, x, y, bw, 26, 13, hot(a, kind, arg) ? lit : col);
     wlwin_text(w, x + 14, y + 4, label, 1, lm_theme.on_colour, 0);
     add_hit(a, x, y, bw, 26, kind, arg, content);
     return bw;
+}
+
+static int pill(struct app *a, int x, int y, const char *label, enum hit_kind kind, int arg, bool content)
+{
+    return pill_colour(a, x, y, label, lm_theme.btn_blue, lm_theme.btn_blue_lit, kind, arg, content);
 }
 
 static void heading(struct app *a, int x, int y, int w, const char *text)
@@ -1907,7 +2469,31 @@ static uint32_t load_colour(double frac)
 
 static int side_rows_h(const struct app *a)
 {
-    return a->win.bh - STATUS_H;
+    return a->win.bh - STATUS_H - LOGIN_H;
+}
+
+/* The foot of the sidebar: a drop of water that logs the administrator in and out. */
+static void paint_login(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    int top = side_rows_h(a), x = 12, y = top + 9, bw = SIDE_W - 24, bh = 34;
+    wlwin_fill(w, 0, top, SIDE_W, LOGIN_H, COL_SIDE);
+    wlwin_fill(w, 0, top, SIDE_W, 1, COL_LINE);
+    wlwin_fill(w, SIDE_W - 1, top, 1, LOGIN_H, COL_LINE);
+    bool h = hot(a, H_LOGIN, 0);
+    uint32_t col = h ? lm_theme.btn_blue_lit : lm_theme.btn_blue;
+    char lab[100] = "Log in";
+    if (a->sess.state == SS_AUTH) {
+        snprintf(lab, sizeof(lab), "Checking ...");
+        col = h ? lm_theme.btn_grey_lit : lm_theme.btn_grey;
+    } else if (a->sess.state == SS_ON) {
+        snprintf(lab, sizeof(lab), "Log out %s", a->user);
+        col = h ? lm_theme.btn_green_lit : lm_theme.btn_green;
+    }
+    wlwin_drop(w, x, y, bw, bh, bh / 2, col);
+    int tw = LM_MIN(text_w(lab), bw - 24);
+    wlwin_text(w, x + (bw - tw) / 2, y + (bh - LM_FONT_H) / 2 - 1, lab, 1, lm_theme.on_colour, tw);
+    add_hit(a, x, y, bw, bh, H_LOGIN, 0, false);
 }
 
 static struct wlsbar side_bar(const struct app *a)
@@ -1962,6 +2548,16 @@ static void paint_side(struct app *a)
                 wlwin_round_fill(w, right - 18 - nw, y + 5, nw, 18, 9, lm_theme.alert);
                 wlwin_text(w, right - 18 - nw + (nw - text_w(n)) / 2, y + 6, n, 1, lm_theme.on_colour, 0);
             }
+        } else if (s->page == P_CHANGES) {
+            icon_tile(w, ix, iy, 20, lm_theme.icon_editor, "+-");
+            int n = srv_drafts_changed(&a->drafts);
+            if (n) {
+                char t[8];
+                snprintf(t, sizeof(t), "%d", n);
+                int nw = LM_MAX(text_w(t) + 10, 20);
+                wlwin_round_fill(w, right - 18 - nw, y + 5, nw, 18, 9, lm_theme.warn);
+                wlwin_text(w, right - 18 - nw + (nw - text_w(t)) / 2, y + 6, t, 1, lm_theme.on_colour, 0);
+            }
         } else if (s->page == P_LOGS) {
             icon_tile(w, ix, iy, 20, lm_theme.icon_note, "Log");
         } else if (s->page == P_STATS) {
@@ -1980,6 +2576,7 @@ static void paint_side(struct app *a)
         y += h;
     }
     wlsbar_paint(w, &sb, a->side_drag || wlsbar_has(&sb, a->px, a->py));
+    paint_login(a);
 }
 
 /* ---- the header of a page ---------------------------------------------------------------------------------------------- */
@@ -2110,9 +2707,9 @@ static int paint_host(struct app *a, int y)
         y += 12;
         heading(a, x, y, cw, "Administration");
         y += 32;
-        wlwin_text(w, x, y, "Changing services and files needs administrator rights. In this first step the switches ask systemd without a", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, "Switching services and changing their settings files needs the administrator: Log in, at the foot of the", 1, COL_DIM, cw);
         y += ROW_H - 4;
-        wlwin_text(w, x, y, "password: what it refuses is shown with the command to type in a terminal.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, "sidebar, asks your sudo password. Looking needs none.", 1, COL_DIM, cw);
         y += ROW_H;
     } else if (a->host_tab == 1) {
         heading(a, x, y, cw, "Disks");
@@ -2161,7 +2758,7 @@ static int paint_host(struct app *a, int y)
             y += ch + 10;
         }
         y += 6;
-        wlwin_text(w, x, y, "Changing the network comes later, with a guard that undoes a change you do not confirm within a minute.", 1, COL_DIM, cw);
+        wlwin_text(w, x, y, "The network's settings files are on the Network service's page; a change there comes back unless you keep it.", 1, COL_DIM, cw);
         y += ROW_H;
     }
     return y;
@@ -2376,7 +2973,7 @@ static int paint_users(struct app *a, int y)
         wlwin_fill(w, x, y - 3, cw, 1, lm_mix_rgb(COL_BG, COL_LINE, 0.7));
     }
     y += 10;
-    wlwin_text(w, x, y, "Adding people, changing passwords and groups comes in a later step (it needs administrator rights).", 1, COL_DIM, cw);
+    wlwin_text(w, x, y, "Adding people, changing passwords and groups comes in a later step.", 1, COL_DIM, cw);
     return y + ROW_H;
 }
 
@@ -2437,6 +3034,93 @@ static const char *state_word(const struct unit *u)
     if (!strcmp(u->active, "deactivating"))
         return "stopping";
     return "stopped";
+}
+
+static int paint_ssh(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    heading(a, x, y, cw, "Common settings");
+    y += 32;
+    if (a->sess.state != SS_ON) {
+        wlwin_text(w, x, y + 4, "The port, and who may log in: for the administrator.", 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        return y + 34;
+    }
+    if (!a->ssh_valid) {
+        wlwin_text(w, x, y, a->ssh_err[0] ? a->ssh_err : "Asking sshd ...", 1, a->ssh_err[0] ? lm_theme.error : COL_DIM, cw);
+        return y + ROW_H + 6;
+    }
+    wlwin_text(w, x, y + 6, "Port", 1, COL_DIM, 170);
+    wlwin_round_fill(w, x + 180, y, 90, 28, 8, a->pfocus ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
+    wltext_paint(w, x + 190, y + 6, 70, a->f_port, a->pfocus, COL_TEXT, COL_SEL, COL_TEXT);
+    add_hit(a, x + 180, y, 90, 28, H_PORT, 0, true);
+    if (a->ssh.nports > 1) {
+        char t[120];
+        snprintf(t, sizeof(t), "sshd listens on %d ports: the Port lines of its files add up", a->ssh.nports);
+        wlwin_text(w, x + 282, y + 6, t, 1, lm_theme.warn, cw - 282);
+    }
+    y += 36;
+    static const char *const yn[] = { "No", "Yes" };
+    static const char *const root[] = { "No", "With a key only", "Yes" };
+    wlwin_text(w, x, y + 6, "Password login", 1, COL_DIM, 170);
+    segmented(a, x + 180, y, yn, 2, a->f_pw, H_SSHPW, true);
+    y += 36;
+    wlwin_text(w, x, y + 6, "Root login", 1, COL_DIM, 170);
+    segmented(a, x + 180, y, root, 3, a->f_root < 3 ? a->f_root : -1, H_SSHROOT, true);
+    y += 38;
+    if (ssh_differs(a))
+        pill(a, x + 180, y, "Review the change", H_SSHSAVE, 0, true);
+    else
+        wlwin_text(w, x + 180, y + 4, "Change something to review it.", 1, COL_DIM, cw - 180);
+    return y + 34;
+}
+
+static int paint_files(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    if (!a->ncf) {
+        wlwin_text(w, x, y, "None of the usual files is here.", 1, COL_DIM, cw);
+        return y + ROW_H;
+    }
+    for (int i = 0; i < a->ncf; i++) {
+        const struct cfile *c = &a->cf[i];
+        int ix = x + c->depth * 22;
+        char lab[300];
+        if (c->more) {
+            snprintf(lab, sizeof(lab), "... and %d more in the folder", c->more);
+            wlwin_text(w, ix, y, lab, 1, COL_DIM, cw - 40);
+            y += ROW_H;
+            continue;
+        }
+        const char *slash = strrchr(c->path, '/');
+        snprintf(lab, sizeof(lab), "%s%s", c->depth && slash ? slash + 1 : c->path, c->dir ? "/" : "");
+        bool h = hot(a, H_FILE, i);
+        int room = cw - c->depth * 22 - 170, tw = LM_MIN(text_w(lab), room);
+        wlwin_text(w, ix, y, lab, 1, h ? lm_theme.text_bright : lm_theme.accent, room);
+        if (h)
+            wlwin_fill(w, ix, y + LM_FONT_H, tw, 1, lm_theme.accent);
+        add_hit(a, ix, y - 2, tw, ROW_H, H_FILE, i, true);
+        if (c->dir) {
+            wlwin_text(w, ix + tw + 12, y, "folder", 1, COL_DIM, 0);
+        } else if (srv_path_ok(c->path)) {
+            const struct srv_draft *d = srv_draft_find(&a->drafts, c->path);
+            if (d && d->changed) {
+                int pw = text_w("Review") + 28;
+                pill_colour(a, x + cw - pw, y - 5, "Review", lm_theme.btn_green, lm_theme.btn_green_lit, H_REVIEW, i, true);
+                wlwin_text(w, x + cw - pw - text_w("changed") - 10, y, "changed", 1, lm_theme.warn, 0);
+            } else if (a->sess.state == SS_ON) {
+                const char *t = "Previous version";
+                int pw = text_w(t);
+                bool hr = hot(a, H_RESTORE, i);
+                wlwin_text(w, x + cw - pw, y, t, 1, hr ? lm_theme.text_bright : COL_DIM, 0);
+                if (hr)
+                    wlwin_fill(w, x + cw - pw, y + LM_FONT_H, pw, 1, COL_DIM);
+                add_hit(a, x + cw - pw, y - 2, pw, ROW_H, H_RESTORE, i, true);
+            }
+        }
+        y += ROW_H;
+    }
+    return y;
 }
 
 static int paint_service(struct app *a, int y)
@@ -2500,32 +3184,13 @@ static int paint_service(struct app *a, int y)
         }
         y += ROW_H + 2;
     }
+    if (is_ssh(e))
+        y = paint_ssh(a, x, y + 10, cw);
     if (e->k) {
-        int shown = 0;
         y += 10;
         heading(a, x, y, cw, "Settings files");
         y += 32;
-        const char *s = e->k->configs;
-        char path[200];
-        int idx = 0;
-        while (next_word(&s, path, sizeof(path))) {
-            int i = idx++;
-            if (!exists(path))
-                continue;
-            bool h = hot(a, H_FILE, i);
-            bool dir = is_dir(path);
-            char lab[240];
-            snprintf(lab, sizeof(lab), "%s%s", path, dir ? "/" : "");
-            wlwin_text(w, x, y, lab, 1, h ? lm_theme.text_bright : lm_theme.accent, cw - 150);
-            if (h)
-                wlwin_fill(w, x, y + LM_FONT_H, text_w(lab), 1, lm_theme.accent);
-            wlwin_text(w, x + LM_MIN(text_w(lab), cw - 150) + 12, y, dir ? "folder" : "", 1, COL_DIM, 0);
-            add_hit(a, x, y - 2, LM_MIN(text_w(lab), cw - 150), ROW_H, H_FILE, i, true);
-            y += ROW_H;
-            shown++;
-        }
-        if (!shown)
-            wlwin_text(w, x, y, "None of the usual files is here.", 1, COL_DIM, cw), y += ROW_H;
+        y = paint_files(a, x, y, cw);
     }
     y += 10;
     heading(a, x, y, cw - 140, "Recent log");
@@ -2594,38 +3259,180 @@ static int paint_all(struct app *a, int y)
     return y + row * rh;
 }
 
-/* ---- the card that asks before a service is turned off ----------------------------------------------------------------------- */
+/* ---- the changes that wait ------------------------------------------------------------------------------------------------ */
+
+/* What applying a change of this file does, in two or three lines. */
+static void rule_words(const char *path, char l[3][300])
+{
+    struct srv_rule r;
+    srv_rule(path, &r);
+    char t[200] = "";
+    for (int i = 0; i < 4 && r.check[i]; i++)
+        snprintf(t + strlen(t), sizeof(t) - strlen(t), "%s%s", i ? " " : "", r.check[i]);
+    if (t[0])
+        snprintf(l[0], 300, "The old file is kept; checked with  %s  and put back when that refuses it.", t);
+    else
+        snprintf(l[0], 300, "%s", "The old file is kept. There is no program that checks this file: look at the difference.");
+    t[0] = 0;
+    for (int i = 0; i < 3 && r.apply[i][0]; i++) {
+        snprintf(t + strlen(t), sizeof(t) - strlen(t), "%s", i ? ", " : "");
+        for (int j = 0; j < 5 && r.apply[i][j]; j++)
+            snprintf(t + strlen(t), sizeof(t) - strlen(t), "%s%s", j ? " " : "", r.apply[i][j]);
+    }
+    if (t[0])
+        snprintf(l[1], 300, "Then: %s", t);
+    else
+        snprintf(l[1], 300, "%s", "Nothing is restarted.");
+    l[2][0] = 0;
+    if (r.guard)
+        snprintf(l[2], 300, "It is taken back after %d s unless you keep it.", SRV_GUARD_S);
+}
+
+static int paint_changes(struct app *a, int y)
+{
+    struct wlwin *w = &a->win;
+    int x = SIDE_W + PAD, cw = content_w(a), shown = 0;
+    for (int i = 0; i < SRV_MAX_DRAFTS; i++) {
+        const struct srv_draft *d = &a->drafts.d[i];
+        if (!d->used || !d->changed)
+            continue;
+        shown++;
+        heading(a, x, y, cw, d->path);
+        y += 32;
+        char words[3][300];
+        rule_words(d->path, words);
+        for (int k = 0; k < 3 && words[k][0]; k++, y += DIFF_ROW + 2)
+            wlwin_text(w, x, y, words[k], 1, k == 2 ? lm_theme.warn : COL_DIM, cw);
+        y += 6;
+        const char *e = d->err;
+        for (int k = 0; *e && k < 12; k++) {
+            char t[400];
+            snprintf(t, sizeof(t), "%.*s", (int)strcspn(e, "\n"), e);
+            wlwin_text(w, x, y, t, 1, lm_theme.error, cw);
+            y += DIFF_ROW;
+            e += strcspn(e, "\n");
+            e += *e == '\n';
+        }
+        if (d->err[0])
+            y += 6;
+        int bx = x;
+        bx += pill_colour(a, bx, y, "Apply", lm_theme.btn_green, lm_theme.btn_green_lit, H_APPLY, i, true) + 10;
+        bx += pill(a, bx, y, "Edit", H_EDIT, i, true) + 10;
+        pill_colour(a, bx, y, "Discard", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_DISCARD, i, true);
+        y += 36;
+        for (int j = 0; j < a->ndiff[i]; j++, y += DIFF_ROW) {
+            if (y + DIFF_ROW < a->clip_top || y > a->clip_bottom)
+                continue;
+            const struct srv_dline *l = &a->diff[i][j];
+            if (l->tag == '+' || l->tag == '-')
+                wlwin_fill(w, x - 4, y, cw + 8, DIFF_ROW, lm_mix_rgb(COL_BG, l->tag == '+' ? lm_theme.ok : lm_theme.error, 0.22));
+            if (l->tag == '@') {
+                char t[60];
+                snprintf(t, sizeof(t), l->line ? "... %d lines the same" : "(only the end of the file differs)", l->line);
+                wlwin_text(w, x + DIFF_GUTTER, y + 1, t, 1, COL_DIM, cw - DIFF_GUTTER);
+                continue;
+            }
+            char num[16], t[1024], tag[2] = { l->tag, 0 };
+            snprintf(num, sizeof(num), "%d", l->line);
+            wlwin_text(w, x + 36 - LM_MIN(text_w(num), 36), y + 1, num, 1, COL_DIM, 36);
+            wlwin_text(w, x + 44, y + 1, tag, 1, COL_BRIGHT, 0);
+            dline_text(l, t, sizeof(t));
+            wlwin_text_cells(w, x + DIFF_GUTTER, y + 1, from_col(t, a->hx), 1, l->tag == ' ' ? COL_TEXT : COL_BRIGHT, cw - DIFF_GUTTER);
+        }
+        y += 18;
+    }
+    if (!shown) {
+        wlwin_text(w, x, y, "Nothing waits to be applied.", 1, COL_BRIGHT, cw);
+        wlwin_text(w, x, y + ROW_H, "A change of a settings file, or of the SSH form, is shown here before anything is written.", 1, COL_DIM, cw);
+        y += 2 * ROW_H;
+    }
+    return y;
+}
+
+/* ---- the cards ------------------------------------------------------------------------------------------------------------- */
 
 static void card_rect(const struct app *a, struct wlcard *c)
 {
-    c->w = LM_MIN(520, a->win.bw - 16);
-    c->h = LM_MIN(190, a->win.bh - 16);
+    c->w = LM_MIN(a->confirm == C_LOGIN ? 460 : 540, a->win.bw - 16);
+    c->h = LM_MIN(a->confirm == C_LOGIN ? 200 : 180, a->win.bh - 16);
     wlcard_center(&a->win, c);
+}
+
+/* The password field of the login card. */
+static void field_rect(const struct wlcard *c, int *x, int *y, int *fw)
+{
+    *x = c->x + WLCARD_PAD;
+    *y = c->y + 76;
+    *fw = c->w - 2 * WLCARD_PAD;
 }
 
 static void paint_card(struct app *a)
 {
     struct wlwin *w = &a->win;
-    const struct entry *e = cur_entry(a);
-    if (!e)
-        return;
     struct wlcard c;
     card_rect(a, &c);
-    char title[160], l1[240], l2[240] = "";
-    snprintf(title, sizeof(title), "Turn off %s?", e->nunits > 1 ? e->units[a->confirm_unit < e->nunits ? a->confirm_unit : 0] : e->title);
-    wlcard_frame(w, &c, c.w, c.h, title, lm_theme.warn, COL_BG, COL_BRIGHT);
-    snprintf(l1, sizeof(l1), "This stops %s and keeps it from starting at boot.", e->units[a->confirm_unit < e->nunits ? a->confirm_unit : 0]);
-    if (e->k && e->k->ports[0] == 22)
-        snprintf(l2, sizeof(l2), "%s", "If you are connected over SSH, you lose the connection and cannot log in again from the network.");
-    else if (e->k && !strcmp(e->k->abbr, "Net"))
-        snprintf(l2, sizeof(l2), "%s", "The machine may lose its network connection.");
-    else if (e->k && !strcmp(e->k->abbr, "FW"))
-        snprintf(l2, sizeof(l2), "%s", "Every port is then open to the network.");
+    char title[300], l1[400] = "", l2[400] = "";
+    const char *labels[2] = { "Cancel", "OK" };
+    uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
+    uint32_t accent = lm_theme.accent, c2 = lm_theme.warn;
+    if (a->confirm == C_OFF) {
+        const struct entry *e = cur_entry(a);
+        if (!e)
+            return;
+        int j = a->confirm_unit < e->nunits ? a->confirm_unit : 0;
+        snprintf(title, sizeof(title), "Turn off %s?", e->nunits > 1 ? e->units[j] : e->title);
+        snprintf(l1, sizeof(l1), "This stops %s and keeps it from starting at boot.", e->units[j]);
+        if (e->k && e->k->ports[0] == 22)
+            snprintf(l2, sizeof(l2), "%s", "If you are connected over SSH, you lose the connection.");
+        else if (e->k && !strcmp(e->k->abbr, "Net"))
+            snprintf(l2, sizeof(l2), "%s", "The machine may lose its network connection.");
+        else if (e->k && !strcmp(e->k->abbr, "FW"))
+            snprintf(l2, sizeof(l2), "%s", "Every port is then open to the network.");
+        accent = lm_theme.warn;
+        labels[1] = "Turn off";
+        cols[1] = lm_theme.btn_red;
+    } else if (a->confirm == C_LOGIN) {
+        snprintf(title, sizeof(title), "Log in as administrator");
+        snprintf(l1, sizeof(l1), "The password of %s, as sudo asks it:", a->user);
+        if (a->sess.state == SS_AUTH)
+            snprintf(l2, sizeof(l2), "%s", "Checking ..."), c2 = COL_DIM;
+        else
+            snprintf(l2, sizeof(l2), "%s", a->login_why), c2 = lm_theme.error;
+        labels[1] = "Log in";
+    } else if (a->confirm == C_GUARD) {
+        long long left = (a->guard_until - now_ms() + 999) / 1000;
+        snprintf(title, sizeof(title), "Keep this change?");
+        snprintf(l1, sizeof(l1), "%s is in use.", a->guard_path);
+        snprintf(l2, sizeof(l2), "If you do nothing, the old file comes back in %lld s.", LM_MAX(left, 0));
+        accent = lm_theme.warn;
+        labels[0] = "Revert now";
+        labels[1] = "Keep";
+        cols[1] = lm_theme.btn_green;
+    } else if (a->confirm == C_RESTORE) {
+        snprintf(title, sizeof(title), "Put back the previous version?");
+        snprintf(l1, sizeof(l1), "%s", a->asked);
+        snprintf(l2, sizeof(l2), "%s", "The file as it is now is kept too: doing this twice brings it back."), c2 = COL_DIM;
+        labels[1] = "Put back";
+    } else {
+        int n = srv_drafts_changed(&a->drafts);
+        snprintf(title, sizeof(title), "Close without applying?");
+        snprintf(l1, sizeof(l1), "%d change%s not been applied and would be lost.", n, n == 1 ? " has" : "s have");
+        accent = lm_theme.warn;
+        labels[1] = "Close";
+        cols[1] = lm_theme.btn_red;
+    }
+    wlcard_frame(w, &c, c.w, c.h, title, accent, COL_BG, COL_BRIGHT);
     wlwin_text(w, c.x + WLCARD_PAD, c.y + 48, l1, 1, COL_TEXT, c.w - 2 * WLCARD_PAD);
+    int y2 = c.y + 48 + ROW_H + 2;
+    if (a->confirm == C_LOGIN) {
+        int fx, fy, fw;
+        field_rect(&c, &fx, &fy, &fw);
+        wlwin_round_fill(w, fx, fy, fw, 28, 8, lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15));
+        wltext_paint_secret(w, fx + 10, fy + 6, fw - 20, a->password, a->sess.state != SS_AUTH, COL_TEXT, COL_SEL, COL_TEXT);
+        y2 = fy + 38;
+    }
     if (l2[0])
-        wlwin_text(w, c.x + WLCARD_PAD, c.y + 48 + ROW_H + 2, l2, 1, lm_theme.warn, c.w - 2 * WLCARD_PAD);
-    const char *labels[2] = { "Cancel", "Turn off" };
-    uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_red };
+        wlwin_text(w, c.x + WLCARD_PAD, y2, l2, 1, c2, c.w - 2 * WLCARD_PAD);
     wlcard_buttons(w, &c, labels, 2, cols, a->card_hover, a->card_down, lm_theme.on_colour);
 }
 
@@ -2644,6 +3451,9 @@ static struct wlsbar side_ways(const struct app *a)
         const struct entry *e = cur_entry(a);
         n = e && !strcmp(a->ulog_for, e->units[e->primary]) ? a->umax : 0;
         vis = content_w(a) / LM_FONT_W;
+    } else if (a->page == P_CHANGES) {
+        n = a->dmax;
+        vis = (content_w(a) - DIFF_GUTTER) / LM_FONT_W;
     }
     return (struct wlsbar){ SIDE_W, a->win.bh - STATUS_H - wlsbar_w(), a->win.bw - SIDE_W - wlsbar_w(), wlsbar_w(), n, LM_MAX(vis, 1), a->hx };
 }
@@ -2693,6 +3503,7 @@ static void paint(struct wlwin *w)
     case P_GROUPS: end = paint_groups(a, y); break;
     case P_SERVICE: end = paint_service(a, y); break;
     case P_SVCS: end = paint_all(a, y); break;
+    case P_CHANGES: end = paint_changes(a, y); break;
     }
     int ch = end - y + 18 + 10;
     if (ch != a->content_h) {                                           /* the height changed (a list came): clamp again on the next picture */
@@ -2756,6 +3567,9 @@ static void paint(struct wlwin *w)
         paint_all_tools(a);
         break;
     }
+    case P_CHANGES:
+        paint_header(a, "Changes", "What waits to be applied", 0, lm_theme.icon_editor, "+-");
+        break;
     }
     if (hh) {                                                           /* the content ends above the sideways bar */
         hb = side_ways(a);
@@ -2770,7 +3584,8 @@ static void paint(struct wlwin *w)
     const char *hint;
     switch (a->page) {
     case P_LOGS: hint = "Ctrl+F search   Esc clears it   Ctrl+R read again   PgUp / PgDn scroll   Left / Right long lines"; break;
-    case P_SERVICE: hint = "The switch turns the service on or off (and at boot)   Ctrl+R read again"; break;
+    case P_SERVICE: hint = "The switch turns the service on or off (and at boot)   A settings file is edited as a copy"; break;
+    case P_CHANGES: hint = "Apply writes the file, checks it and takes it into use   Left / Right long lines"; break;
     case P_SVCS: hint = "Click a service to open its page   Ctrl+F filter"; break;
     default: hint = "Up / Down: the sidebar   Ctrl+R read again   Ctrl+Q close"; break;
     }
@@ -2798,6 +3613,36 @@ static void dump(struct app *a)
     const struct entry *e = cur_entry(a);
     fprintf(f, "page=%s tab=%d units=%d ready=%d confirm=%d busy=%d\n", PAGE_NAMES[a->page], a->host_tab, a->nu, a->units_ready ? 1 : 0, a->confirm,
             a->action_busy ? 1 : 0);
+    fprintf(f, "session %d why=%s\n", a->sess.state, a->login_why);
+    if (a->page == P_SERVICE) {
+        for (int i = 0; i < a->ncf; i++)
+            fprintf(f, "cfile %d dir=%d more=%d %s\n", i, a->cf[i].dir ? 1 : 0, a->cf[i].more, a->cf[i].path);
+        if (is_ssh(cur_entry(a)))
+            fprintf(f, "ssh valid=%d port=%s password=%d root=%d err=%s\n", a->ssh_valid ? 1 : 0, a->f_port, a->f_pw, a->f_root, a->ssh_err);
+    }
+    for (int i = 0; i < SRV_MAX_DRAFTS; i++) {
+        const struct srv_draft *d = &a->drafts.d[i];
+        if (!d->used || !d->changed)
+            continue;
+        fprintf(f, "change %d %s lines=%d\n", i, d->path, a->ndiff[i]);
+        fprintf(f, "changeerr %d %.*s\n", i, (int)strcspn(d->err, "\n"), d->err);
+        for (int j = 0; j < a->ndiff[i] && j < 60; j++)
+            fprintf(f, "diff %c %.*s\n", a->diff[i][j].tag, a->diff[i][j].len, a->diff[i][j].text);
+    }
+    for (int i = 0; i < a->nhits; i++) {
+        const struct hit *h = &a->hits[i];
+        if (h->kind != H_SIDE && h->kind != H_ALLROW)
+            fprintf(f, "hit %s %d %d %d %d %d\n", HIT_NAMES[h->kind], h->arg, h->x, h->y, h->w, h->h);
+    }
+    if (a->confirm) {
+        struct wlcard c;
+        card_rect(a, &c);
+        for (int k = 0; k < 2; k++) {
+            int x, y, bw, bh;
+            wlcard_button_rect(&c, k, 2, &x, &y, &bw, &bh);
+            fprintf(f, "button %d %d %d %d %d\n", k, x, y, bw, bh);
+        }
+    }
     for (int i = 0; i < a->nside; i++) {
         const struct side_item *s = &a->side[i];
         if (s->kind == S_ENTRY)
@@ -2910,19 +3755,45 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_USWITCH:
         press_switch(a, h->arg);
         break;
-    case H_FILE: {
-        const struct entry *e = cur_entry(a);
-        if (!e || !e->k)
-            break;
-        const char *s = e->k->configs;
-        char path[200];
-        for (int i = 0; next_word(&s, path, sizeof(path)); i++)
-            if (i == h->arg) {
-                open_path(a, path);
-                break;
-            }
+    case H_FILE:
+        press_file(a, h->arg);
         break;
-    }
+    case H_LOGIN:
+        press_login(a);
+        break;
+    case H_REVIEW:
+        go_page(a, P_CHANGES, 0);
+        break;
+    case H_RESTORE:
+        if (h->arg < a->ncf)
+            ask_restore(a, a->cf[h->arg].path);
+        break;
+    case H_APPLY:
+        apply_draft(a, h->arg);
+        break;
+    case H_EDIT:
+        if (a->drafts.d[h->arg].used)
+            edit_draft(a, &a->drafts.d[h->arg]);
+        break;
+    case H_DISCARD:
+        if (a->drafts.d[h->arg].used && !a->action_busy) {
+            msg(a, "The change of %s is discarded", a->drafts.d[h->arg].path);
+            srv_draft_discard(&a->drafts.d[h->arg]);
+            changes_refresh(a);
+        }
+        break;
+    case H_PORT:
+        a->pfocus = true;
+        break;
+    case H_SSHPW:
+        a->f_pw = h->arg;
+        break;
+    case H_SSHROOT:
+        a->f_root = h->arg;
+        break;
+    case H_SSHSAVE:
+        ssh_save(a);
+        break;
     case H_OPEN_LOGS: {
         const struct entry *e = cur_entry(a);
         if (!e)
@@ -2985,10 +3856,55 @@ static void press_hit(struct app *a, const struct hit *h)
 
 static void card_answer(struct app *a, int k)
 {
-    a->confirm = 0;
-    if (k == 1)
-        switch_unit(a, a->confirm_unit, false);
+    switch (a->confirm) {
+    case C_OFF:
+        a->confirm = C_NONE;
+        if (k == 1)
+            switch_unit(a, a->confirm_unit, false);
+        break;
+    case C_LOGIN:
+        if (k == 1) {
+            login_submit(a);
+        } else {
+            if (a->sess.state == SS_AUTH)
+                srvsess_logout(&a->sess);
+            explicit_bzero(a->password, sizeof(a->password));
+            a->pend.what = PEND_NONE;
+            a->confirm = C_NONE;
+        }
+        break;
+    case C_GUARD:                                       /* the card stays until the helper says it is done */
+        if (!srvsess_send(&a->sess, k == 1 ? T_CONFIRM : T_REVERT, NULL, 0, "%s", k == 1 ? "confirm" : "revert"))
+            still_busy(a);
+        break;
+    case C_RESTORE:
+        a->confirm = C_NONE;
+        if (k == 1) {
+            if (srvsess_send(&a->sess, T_RESTORE, NULL, 0, "restore %s", a->asked))
+                a->action_busy = true;
+            else
+                still_busy(a);
+        }
+        break;
+    default:
+        a->confirm = C_NONE;
+        if (k == 1)
+            a->win.running = false;
+        break;
+    }
     a->win.redraw = true;
+}
+
+/* Closing with changes that wait asks first (a second try closes). */
+static bool may_close(struct wlwin *w)
+{
+    struct app *a = w->data;
+    if (!srv_drafts_changed(&a->drafts) || a->confirm == C_QUIT || a->confirm == C_GUARD)
+        return true;
+    a->confirm = C_QUIT;
+    a->card_hover = a->card_down = -1;
+    w->redraw = true;
+    return false;
 }
 
 static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args)
@@ -3056,12 +3972,16 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             card_rect(a, &c);
             int k = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
             if (down) {
+                int fx, fy, fw;
+                field_rect(&c, &fx, &fy, &fw);
                 if (k >= 0)
                     a->card_down = k;
+                else if (a->confirm == C_LOGIN && a->px >= fx && a->px < fx + fw && a->py >= fy && a->py < fy + 28)
+                    wltext_click_secret(a->password, (int)a->px - fx - 10, (w->mods & LM_MOD_SHIFT) != 0);
                 else if (wlcard_drag_press(w, &c, a->px, a->py))
                     ;
-                else if (!wlcard_has(&c, (int)a->px, (int)a->py))
-                    a->confirm = 0;
+                else if (!wlcard_has(&c, (int)a->px, (int)a->py) && a->confirm != C_GUARD)
+                    card_answer(a, 0);
             } else {
                 wlcard_drag_release(w);
                 if (a->card_down >= 0 && a->card_down == k)
@@ -3106,10 +4026,15 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         bool was_focus = a->sfocus;
         if (h < 0 || a->hits[h].kind != H_SEARCH)
             a->sfocus = false;
+        bool was_port = a->pfocus;
+        if (h < 0 || a->hits[h].kind != H_PORT)
+            a->pfocus = false;
         if (h >= 0) {
             struct hit copy = a->hits[h];
             if (copy.kind == H_SEARCH && was_focus)
                 wltext_click(a->page == P_SVCS ? a->all_filter : a->search, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
+            if (copy.kind == H_PORT && was_port)
+                wltext_click(a->f_port, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
             press_hit(a, &copy);
         }
         w->redraw = true;
@@ -3153,12 +4078,34 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (a->confirm) {
         if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
             card_answer(a, 1);
-        else if (ks == LM_KS_Escape || c == 'n')
+        else if (ks == LM_KS_Escape || (c == 'n' && a->confirm != C_LOGIN))
             card_answer(a, 0);
+        else if (a->confirm == C_LOGIN && a->sess.state != SS_AUTH) {
+            bool copies = (ctrl && (c == 'c' || c == 'x' || ks == LM_KS_Insert)) || (ks == LM_KS_Delete && (w->mods & LM_MOD_SHIFT));
+            if (!copies)                                                /* (a password does not go to the clipboard) */
+                wltext_edit(&a->clip, a->password, sizeof(a->password), ks, w->mods);
+        }
         return;
     }
     if (ctrl && c == 'q') {
-        w->running = false;
+        if (may_close(w))
+            w->running = false;
+        return;
+    }
+    if (a->pfocus) {
+        if (ks == LM_KS_Escape || ks == LM_KS_Tab) {
+            a->pfocus = false;
+        } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+            a->pfocus = false;
+            ssh_save(a);
+        } else {
+            wltext_edit(&a->clip, a->f_port, 6, ks, w->mods);
+            size_t k = 0;
+            for (size_t i = 0; a->f_port[i]; i++)
+                if (a->f_port[i] >= '0' && a->f_port[i] <= '9')
+                    a->f_port[k++] = a->f_port[i];
+            a->f_port[k] = 0;
+        }
         return;
     }
     if (ctrl && c == 'r') {
@@ -3322,6 +4269,35 @@ static int selftest(void)
         CHECK(a.nside == 9 + a.nent + 2);
         free(a.u);
     }
+    {                                                                   /* the SSH form's file, the differences, the helper's list */
+        struct srv_ssh ssh;
+        CHECK(srv_ssh_parse("port 22\nport 2222\npasswordauthentication no\npermitrootlogin without-password\n", &ssh));
+        CHECK(ssh.port == 22 && ssh.nports == 2 && ssh.password == 0 && ssh.root == 1);
+        CHECK(!srv_ssh_parse("nothing\n", &ssh));
+        static const char mine[] = "# mine\nPort 22\nX11Forwarding no\nport 23\nMatch User bob\n    PasswordAuthentication yes";
+        size_t n = 0;
+        char *t = srv_ssh_dropin(mine, sizeof(mine) - 1, 2200, 0, -1, &n);
+        CHECK(t && !strcmp(t, "# mine\nPort 2200\nX11Forwarding no\nPasswordAuthentication no\nMatch User bob\n    PasswordAuthentication yes\n"));
+        CHECK(t && n == strlen(t));
+        free(t);
+        t = srv_ssh_dropin("PermitRootLogin yes\n", 20, 0, -1, 0, &n);
+        CHECK(t && !strcmp(t, "PermitRootLogin no\n"));
+        free(t);
+        t = srv_ssh_dropin("", 0, 0, 1, -1, &n);
+        CHECK(t && t[0] == '#' && strstr(t, "\nPasswordAuthentication yes\n"));
+        free(t);
+        int count = 0;
+        struct srv_dline *d = srv_diff("a\nb\nc\nd\ne\nf\ng\n", 14, "a\nb\nc\nD\ne\nf\ng\n", 14, 1, &count);
+        CHECK(d && count == 5 && d[0].tag == '@' && d[0].line == 2 && d[1].tag == ' ' && d[2].tag == '-' && d[3].tag == '+' && d[3].line == 4 &&
+              d[4].tag == ' ');
+        free(d);
+        CHECK(!srv_diff("same\n", 5, "same\n", 5, 3, &count) && count == 0);
+        CHECK(srv_path_ok("/etc/ssh/sshd_config") && srv_path_ok("/etc/apache2/sites-enabled/x.conf"));
+        CHECK(!srv_path_ok("/etc/shadow") && !srv_path_ok("/etc/ssh/ssh_host_ed25519_key") && !srv_path_ok("/etc/apache2/../shadow") &&
+              !srv_path_ok("/etc/ssh/sshd_config.d/.."));
+        CHECK(srv_unit_ok("ssh.socket") && srv_unit_ok("wg-quick@wg0.service") && !srv_unit_ok("-x.service") && !srv_unit_ok("ssh") &&
+              !srv_unit_ok("a b.service"));
+    }
     if (!bad)
         puts("mellagui-server selftest ok");
     return bad ? 1 : 0;
@@ -3339,7 +4315,7 @@ int main(int argc, char **argv)
     }
     signal(SIGPIPE, SIG_IGN);
     signal(SIGCHLD, SIG_DFL);                                           /* (a starter that ignores it hands that on: waitpid would then know no exit status) */
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = may_close };
     static struct app a;
     a.hover = a.card_hover = a.card_down = -1;
     a.epfd = epoll_create1(EPOLL_CLOEXEC);
@@ -3349,6 +4325,10 @@ int main(int argc, char **argv)
     }
     a.errs = -1;
     a.updates = a.security = -1;
+    a.wr = a.guard_draft = -1;
+    srvsess_init(&a.sess, a.epfd);
+    const struct passwd *pw = getpwuid(getuid());
+    snprintf(a.user, sizeof(a.user), "%.63s", pw ? pw->pw_name : "you");
     read_host(&a);
     read_accounts(&a);
     read_updates(&a);
@@ -3375,11 +4355,35 @@ int main(int argc, char **argv)
         int timeout = (int)LM_CLAMP(next - now, 0, 1000);
         if (a.lane[LANE_SYSTEMD].pid > 0 || a.lane[LANE_JOURNAL].pid > 0)
             timeout = LM_MIN(timeout, 200);                             /* (the time limits) */
+        if (a.sess.state == SS_AUTH || a.confirm == C_GUARD)
+            timeout = LM_MIN(timeout, 250);                             /* (the login's limit, the card's countdown) */
+        for (int i = 0; i < SRV_MAX_DRAFTS; i++)
+            if (a.drafts.d[i].used)
+                timeout = LM_MIN(timeout, 500);                         /* (a copy that the editor saves) */
         if (!wlwin_step_fd(&a.win, timeout, a.epfd))
             break;
         for (int i = 0; i < N_LANES; i++)
             lane_poll(&a, &a.lane[i]);
+        srvsess_poll(&a.sess, sess_event, &a);
         now = now_ms();
+        if (now >= a.next_drafts && !a.action_busy && a.confirm != C_GUARD) {
+            a.next_drafts = now + 400;
+            if (srv_drafts_poll(&a.drafts)) {
+                changes_refresh(&a);
+                int n = srv_drafts_changed(&a.drafts);
+                if (n)
+                    msg(&a, "%d change%s: look under Changes before applying", n, n == 1 ? " waits" : "s wait");
+            }
+        }
+        if (a.page == P_SERVICE && is_ssh(cur_entry(&a)) && a.sess.state == SS_ON && !a.ssh_asked && !a.confirm)
+            a.ssh_asked = srvsess_send(&a.sess, T_SSHD, NULL, 0, "sshd");
+        if (a.confirm == C_GUARD) {
+            static long long shown;
+            long long left = (a.guard_until - now + 999) / 1000;
+            if (left != shown)
+                a.win.redraw = true;
+            shown = left;
+        }
         if (now >= a.next_sample) {
             sample(&a);
             a.next_sample = now + 1000;
@@ -3401,6 +4405,9 @@ int main(int argc, char **argv)
     }
     for (int i = 0; i < N_LANES; i++)
         lane_kill(&a.lane[i]);
+    srvsess_logout(&a.sess);                                            /* (the helper takes back what nobody confirmed) */
+    srv_drafts_end(&a.drafts);
+    explicit_bzero(a.password, sizeof(a.password));
     wlwin_destroy(&a.win);
     return 0;
 }

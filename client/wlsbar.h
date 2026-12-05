@@ -77,4 +77,36 @@ static inline int wlsbar_drag(const struct wlsbar *s, double py, int grab)
     return t < 0 ? 0 : t > maxtop ? maxtop : t;
 }
 
+/* The same bar lying down (a log with long lines): the same struct with x / w along the track, h = wlsbar_w(); n, vis and top count columns or pixels.
+ * It is the upright bar with the axes swapped, so wlsbar_on() takes the flipped one. */
+static inline struct wlsbar wlsbar_flip(const struct wlsbar *s) { return (struct wlsbar){ s->y, s->x, s->h, s->w, s->n, s->vis, s->top }; }
+
+static inline void wlsbar_h_paint(struct wlwin *w, const struct wlsbar *s, bool hot)
+{
+    struct wlsbar f = wlsbar_flip(s);
+    if (!wlsbar_on(&f))
+        return;
+    int tx, tw;
+    wlsbar_thumb(&f, &tx, &tw);
+    wlwin_round_fill(w, tx, s->y + 2, tw, s->h - 4, (s->h - 4) / 2, hot ? lm_theme.control_hot : lm_theme.control);
+}
+
+static inline bool wlsbar_h_has(const struct wlsbar *s, double px, double py)
+{
+    struct wlsbar f = wlsbar_flip(s);
+    return wlsbar_has(&f, py, px);
+}
+
+static inline int wlsbar_h_press(const struct wlsbar *s, double px, double py, int *top, int *grab)
+{
+    struct wlsbar f = wlsbar_flip(s);
+    return wlsbar_press(&f, py, px, top, grab);
+}
+
+static inline int wlsbar_h_drag(const struct wlsbar *s, double px, int grab)
+{
+    struct wlsbar f = wlsbar_flip(s);
+    return wlsbar_drag(&f, px, grab);
+}
+
 #endif

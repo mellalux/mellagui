@@ -14,6 +14,9 @@
  *           its settings files (a click opens them in the editor or the file manager) and the last lines of its journal
  * ADVANCED  All Services: every service unit; a click opens the same page for it
  *
+ * The sidebar and the pages have scroll bars; lines of a log that are too long are read with the bar under them (or Left / Right, Shift+wheel,
+ * a sideways wheel).
+ *
  * Stage 1 needs no root: the switch asks systemd with --no-ask-password, so without the rights polkit gives it shows systemd's refusal and the
  * command to type in a terminal. Programs run in the background with a time limit, in two lanes (systemctl, journalctl): the window never waits
  * for one, and a slow read of a big journal does not hold up the services.
@@ -61,7 +64,10 @@
 #include "wltext.h"
 #include "wlwin.h"
 
-#define SIDE_W 224
+#define SIDE_W 240
+#define LOG_TIME_W (15 * LM_FONT_W)      /* the columns of a journal line before its text: the time ... */
+#define LOG_SRC_W 150                   /* ... and who said it; these stay while the text scrolls sideways */
+#define HSTEP 8                         /* columns a press of Left / Right or a notch of a sideways wheel moves */
 #define HEAD_H 78
 #define TOOLS_H 40                      /* the Logs page's row of filters under the header */
 #define STATUS_H 24
@@ -278,6 +284,9 @@ struct app {
     int cur;                            /* the entry of P_SERVICE (-1 = gen) */
     int host_tab;                       /* 0 overview, 1 storage, 2 network */
     int scroll, content_h;              /* the content, in pixels */
+    int hx;                             /* a log: the first column of the text that shows */
+    int lmax, umax;                     /* the longest text of the journal's lines shown / of the page's recent log, in columns */
+    bool side_drag, hb_drag;            /* the thumb of the sidebar's / the sideways bar is held */
     bool show_system;                   /* users / groups: the system accounts too */
     char all_filter[64];
     /* the page of one service */
@@ -1045,6 +1054,24 @@ static void got_units(struct app *a, int rc, const char *out)
     side_keep_visible(a);
 }
 
+/* How many cells a UTF-8 text takes. */
+static int cols_of(const char *s)
+{
+    int n = 0;
+    for (; *s; s++)
+        n += ((unsigned char)*s & 0xc0) != 0x80;
+    return n;
+}
+
+/* The text from its column `skip` on. */
+static const char *from_col(const char *s, int skip)
+{
+    for (; *s && skip > 0; skip--)
+        for (s++; ((unsigned char)*s & 0xc0) == 0x80; s++)
+            ;
+    return s;
+}
+
 static void got_lines(char ***arr, int *n, const char *out, int max, bool keep_last)
 {
     for (int i = 0; i < *n; i++)
@@ -1084,9 +1111,12 @@ static void log_filter(struct app *a)
     a->nlshown = 0;
     if (!a->lshown)
         return;
+    a->lmax = 0;
     for (int i = 0; i < a->nlog; i++)
-        if (contains_ci(a->log[i].msg, a->search) || contains_ci(a->log[i].src, a->search))
+        if (contains_ci(a->log[i].msg, a->search) || contains_ci(a->log[i].src, a->search)) {
             a->lshown[a->nlshown++] = i;
+            a->lmax = LM_MAX(a->lmax, cols_of(a->log[i].msg));
+        }
 }
 
 static void got_log(struct app *a, int rc, const char *out)
@@ -1133,6 +1163,9 @@ static void job_done(struct app *a, const struct job *j, int rc, char *out)
     case J_ULOG:
         got_lines(&a->ulog, &a->nulog, out, MAX_ULOG, true);
         snprintf(a->ulog_for, sizeof(a->ulog_for), "%.99s", j->tag);
+        a->umax = 0;
+        for (int i = 0; i < a->nulog; i++)
+            a->umax = LM_MAX(a->umax, cols_of(a->ulog[i]));
         break;
     case J_LOG:
         got_log(a, rc, out);
@@ -1611,6 +1644,7 @@ static void go_page(struct app *a, enum page p, int entry)
     a->confirm = 0;
     if (!same) {
         a->scroll = 0;
+        a->hx = 0;
         job_cancel(a, J_SHOW);
         job_cancel(a, J_ULOG);
         if (p == P_SERVICE) {
@@ -1876,6 +1910,11 @@ static int side_rows_h(const struct app *a)
     return a->win.bh - STATUS_H;
 }
 
+static struct wlsbar side_bar(const struct app *a)
+{
+    return (struct wlsbar){ SIDE_W - wlsbar_w() - 1, 0, wlsbar_w(), side_rows_h(a), side_total_h(a), side_rows_h(a), a->side_top };
+}
+
 static void side_keep_visible(struct app *a)
 {
     int maxtop = LM_MAX(side_total_h(a) - side_rows_h(a), 0);
@@ -1889,6 +1928,8 @@ static void paint_side(struct app *a)
     wlwin_fill(w, 0, 0, SIDE_W, bh, COL_SIDE);
     wlwin_fill(w, SIDE_W - 1, 0, 1, bh, COL_LINE);
     side_keep_visible(a);
+    struct wlsbar sb = side_bar(a);
+    int right = SIDE_W - (wlsbar_on(&sb) ? wlsbar_w() : 0);              /* the rows end before the bar */
     int y = 8 - a->side_top;
     for (int i = 0; i < a->nside; i++) {
         const struct side_item *s = &a->side[i];
@@ -1904,12 +1945,12 @@ static void paint_side(struct app *a)
         }
         bool here = side_is_here(a, s), h_ = hot(a, H_SIDE, i);
         if (here || h_)
-            wlwin_round_fill(w, 8, y + 1, SIDE_W - 17, h - 2, 7, here ? COL_SEL : lm_mix_rgb(COL_SIDE, COL_SEL, 0.45));
+            wlwin_round_fill(w, 8, y + 1, right - 17, h - 2, 7, here ? COL_SEL : lm_mix_rgb(COL_SIDE, COL_SEL, 0.45));
         int ix = 16, iy = y + 4;
         if (s->kind == S_ENTRY) {
             const struct entry *e = &a->ent[s->entry];
             icon_tile(w, ix, iy, 20, e->hue, e->abbr);
-            status_dot(w, SIDE_W - 24, y + h / 2, entry_state(a, e));
+            status_dot(w, right - 24, y + h / 2, entry_state(a, e));
         } else if (s->page == P_HOST) {
             icon_server(w, ix, iy, 20, lm_theme.icon_settings);
         } else if (s->page == P_ALERTS) {
@@ -1918,8 +1959,8 @@ static void paint_side(struct app *a)
                 char n[8];
                 snprintf(n, sizeof(n), "%d", a->nalerts);
                 int nw = LM_MAX(text_w(n) + 10, 20);
-                wlwin_round_fill(w, SIDE_W - 18 - nw, y + 5, nw, 18, 9, lm_theme.alert);
-                wlwin_text(w, SIDE_W - 18 - nw + (nw - text_w(n)) / 2, y + 6, n, 1, lm_theme.on_colour, 0);
+                wlwin_round_fill(w, right - 18 - nw, y + 5, nw, 18, 9, lm_theme.alert);
+                wlwin_text(w, right - 18 - nw + (nw - text_w(n)) / 2, y + 6, n, 1, lm_theme.on_colour, 0);
             }
         } else if (s->page == P_LOGS) {
             icon_tile(w, ix, iy, 20, lm_theme.icon_note, "Log");
@@ -1932,12 +1973,13 @@ static void paint_side(struct app *a)
         } else {
             icon_tile(w, ix, iy, 20, lm_theme.icon_generic, "All");
         }
-        wlwin_text(w, 44, y + 6, s->label, 1, here ? COL_BRIGHT : COL_TEXT, SIDE_W - 44 - 34);
+        wlwin_text(w, 44, y + 6, s->label, 1, here ? COL_BRIGHT : COL_TEXT, right - 44 - 34);
         int top = LM_MAX(y, 0), bot = LM_MIN(y + h, bh);
         if (bot > top)
-            add_hit(a, 8, top, SIDE_W - 17, bot - top, H_SIDE, i, false);
+            add_hit(a, 8, top, right - 17, bot - top, H_SIDE, i, false);
         y += h;
     }
+    wlsbar_paint(w, &sb, a->side_drag || wlsbar_has(&sb, a->px, a->py));
 }
 
 /* ---- the header of a page ---------------------------------------------------------------------------------------------- */
@@ -2205,7 +2247,7 @@ static int paint_logs(struct app *a, int y)
     }
     int rh = 20, total = a->nlshown * rh;
     int first = LM_MAX((a->clip_top - y) / rh, 0), last = LM_MIN((a->clip_bottom - y) / rh + 1, a->nlshown);
-    int tw = 15 * LM_FONT_W, sx = x + tw, srcw = 150;
+    int tw = LOG_TIME_W, sx = x + tw, srcw = LOG_SRC_W;
     for (int i = first; i < last; i++) {
         const struct logline *l = &a->log[a->lshown[i]];
         int ly = y + i * rh;
@@ -2213,7 +2255,7 @@ static int paint_logs(struct app *a, int y)
         fmt_log_time(l->t, t, sizeof(t));
         wlwin_text_cells(w, x, ly + 2, t, 1, COL_DIM, tw);
         wlwin_text(w, sx, ly + 2, l->src, 1, l->pri <= 4 ? pri_colour(l->pri) : lm_theme.accent, srcw - 8);
-        wlwin_text(w, sx + srcw, ly + 2, l->msg, 1, pri_colour(l->pri), cw - tw - srcw);
+        wlwin_text_cells(w, sx + srcw, ly + 2, from_col(l->msg, a->hx), 1, pri_colour(l->pri), cw - tw - srcw);
     }
     return y + total;
 }
@@ -2495,7 +2537,7 @@ static int paint_service(struct app *a, int y)
     for (int i = 0; got && i < a->nulog; i++) {
         const char *l = a->ulog[i];
         uint32_t c = strcasestr(l, "error") || strcasestr(l, "fail") ? lm_theme.error : strcasestr(l, "warn") ? lm_theme.warn : COL_TEXT;
-        wlwin_text_cells(w, x, y, l, 1, c, cw);
+        wlwin_text_cells(w, x, y, from_col(l, a->hx), 1, c, cw);
         y += 18;
     }
     return y + 8;
@@ -2591,9 +2633,37 @@ static void paint_card(struct app *a)
 
 static void dump(struct app *a);
 
+/* The bar under a log whose lines do not fit (columns); wlsbar_on(flipped) false when there is nothing to scroll. */
+static struct wlsbar side_ways(const struct app *a)
+{
+    int n = 0, vis = 0;
+    if (a->page == P_LOGS) {
+        n = a->nlshown ? a->lmax : 0;
+        vis = (content_w(a) - LOG_TIME_W - LOG_SRC_W) / LM_FONT_W;
+    } else if (a->page == P_SERVICE) {
+        const struct entry *e = cur_entry(a);
+        n = e && !strcmp(a->ulog_for, e->units[e->primary]) ? a->umax : 0;
+        vis = content_w(a) / LM_FONT_W;
+    }
+    return (struct wlsbar){ SIDE_W, a->win.bh - STATUS_H - wlsbar_w(), a->win.bw - SIDE_W - wlsbar_w(), wlsbar_w(), n, LM_MAX(vis, 1), a->hx };
+}
+
+static int side_ways_h(const struct app *a)
+{
+    struct wlsbar h = side_ways(a), f = wlsbar_flip(&h);
+    return wlsbar_on(&f) ? wlsbar_w() : 0;
+}
+
+static void hscroll(struct app *a, int cols)
+{
+    struct wlsbar h = side_ways(a);
+    a->hx = LM_CLAMP(a->hx + cols, 0, LM_MAX(h.n - h.vis, 0));
+    a->win.redraw = true;
+}
+
 static struct wlsbar content_bar(const struct app *a)
 {
-    int top = content_top(a), h = a->win.bh - STATUS_H - top;
+    int top = content_top(a), h = a->win.bh - STATUS_H - side_ways_h(a) - top;
     return (struct wlsbar){ a->win.bw - wlsbar_w(), top, wlsbar_w(), h, a->content_h, h, a->scroll };
 }
 
@@ -2603,9 +2673,12 @@ static void paint(struct wlwin *w)
     a->nhits = 0;
     build_alerts(a);
     wlwin_fill(w, 0, 0, w->bw, w->bh, COL_BG);
-    int top = content_top(a), bottom = w->bh - STATUS_H, view = bottom - top;
+    struct wlsbar hb = side_ways(a);
+    a->hx = LM_CLAMP(a->hx, 0, LM_MAX(hb.n - hb.vis, 0));
+    int hh = side_ways_h(a);
+    int top = content_top(a), bottom = w->bh - STATUS_H, view = bottom - hh - top;
     a->clip_top = top;
-    a->clip_bottom = bottom;
+    a->clip_bottom = bottom - hh;
     int y0 = top + 18;
     /* the content first (scrolled), then the header and the bars over its ends */
     int maxs = LM_MAX(a->content_h - view, 0);
@@ -2684,6 +2757,11 @@ static void paint(struct wlwin *w)
         break;
     }
     }
+    if (hh) {                                                           /* the content ends above the sideways bar */
+        hb = side_ways(a);
+        wlwin_fill(w, SIDE_W, bottom - hh, w->bw - SIDE_W, hh, COL_BG);
+        wlsbar_h_paint(w, &hb, a->hb_drag || wlsbar_h_has(&hb, a->px, a->py));
+    }
     struct wlsbar sb = content_bar(a);
     wlsbar_paint(w, &sb, a->sb_drag || wlsbar_has(&sb, a->px, a->py));
     paint_side(a);
@@ -2691,7 +2769,7 @@ static void paint(struct wlwin *w)
     wlwin_fill(w, 0, bottom, w->bw, 1, COL_LINE);
     const char *hint;
     switch (a->page) {
-    case P_LOGS: hint = "Ctrl+F search   Esc clears it   Ctrl+R read again   PgUp / PgDn scroll"; break;
+    case P_LOGS: hint = "Ctrl+F search   Esc clears it   Ctrl+R read again   PgUp / PgDn scroll   Left / Right long lines"; break;
     case P_SERVICE: hint = "The switch turns the service on or off (and at boot)   Ctrl+R read again"; break;
     case P_SVCS: hint = "Click a service to open its page   Ctrl+F filter"; break;
     default: hint = "Up / Down: the sidebar   Ctrl+R read again   Ctrl+Q close"; break;
@@ -2753,6 +2831,11 @@ static void dump(struct app *a)
                 group_members(a, &a->groups[i], t, sizeof(t));
                 fprintf(f, "group %s members=%s\n", a->groups[i].name, t);
             }
+    {
+        struct wlsbar side = side_bar(a), ways = side_ways(a);
+        fprintf(f, "side top=%d total=%d rows=%d\n", side.top, side.n, side.vis);
+        fprintf(f, "ways hx=%d cols=%d vis=%d\n", ways.top, ways.n, ways.vis);
+    }
     fprintf(f, "msg=%s\n", a->msg[0] && now_ms() < a->msg_until ? a->msg : "");
     fprintf(f, "ok\n");
     fclose(f);
@@ -2918,7 +3001,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         break;
     case LM_WL_POINTER_EVT_LEAVE:
         a->hover = -1;
-        a->sb_drag = false;
+        a->sb_drag = a->side_drag = a->hb_drag = false;
         w->redraw = true;
         break;
     case LM_WL_POINTER_EVT_MOTION: {
@@ -2941,6 +3024,18 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         if (a->sb_drag) {
             struct wlsbar sb = content_bar(a);
             a->scroll = wlsbar_drag(&sb, a->py, a->sb_grab);
+            w->redraw = true;
+            break;
+        }
+        if (a->side_drag) {
+            struct wlsbar s = side_bar(a);
+            a->side_top = wlsbar_drag(&s, a->py, a->sb_grab);
+            w->redraw = true;
+            break;
+        }
+        if (a->hb_drag) {
+            struct wlsbar s = side_ways(a);
+            a->hx = wlsbar_h_drag(&s, a->px, a->sb_grab);
             w->redraw = true;
             break;
         }
@@ -2977,11 +3072,26 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             break;
         }
         if (!down) {
-            a->sb_drag = false;
+            a->sb_drag = a->side_drag = a->hb_drag = false;
+            w->redraw = true;
             break;
         }
         if (!left)
             break;
+        struct wlsbar side = side_bar(a);
+        int rs = wlsbar_press(&side, a->px, a->py, &a->side_top, &a->sb_grab);
+        if (rs) {
+            a->side_drag = rs == 1;
+            w->redraw = true;
+            break;
+        }
+        struct wlsbar ways = side_ways(a);
+        int rh = wlsbar_h_press(&ways, a->px, a->py, &a->hx, &a->sb_grab);
+        if (rh) {
+            a->hb_drag = rh == 1;
+            w->redraw = true;
+            break;
+        }
         struct wlsbar sb = content_bar(a);
         int r = wlsbar_press(&sb, a->px, a->py, &a->scroll, &a->sb_grab);
         if (r == 1) {
@@ -3006,6 +3116,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         break;
     }
     case LM_WL_POINTER_EVT_AXIS:
+        if (a->px >= SIDE_W && (args[1].u == 1 || (w->mods & LM_MOD_SHIFT))) {          /* sideways: a sideways wheel, or Shift */
+            if (args[2].f)
+                hscroll(a, args[2].f > 0 ? HSTEP : -HSTEP);
+            break;
+        }
         if (args[1].u == 0) {
             double v = lm_fixed_to_double(args[2].f);
             if (a->px < SIDE_W) {
@@ -3056,7 +3171,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         a->sfocus = true;
         return;
     }
-    int view = w->bh - STATUS_H - content_top(a);
+    int view = w->bh - STATUS_H - side_ways_h(a) - content_top(a);
     if (a->sfocus) {
         char *buf = a->page == P_SVCS ? a->all_filter : a->search;
         size_t max = a->page == P_SVCS ? sizeof(a->all_filter) : sizeof(a->search);
@@ -3073,6 +3188,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         }
         if (a->page == P_LOGS) {
             log_filter(a);
+            a->hx = 0;
             a->scroll = INT_MAX / 2;
         } else {
             a->scroll = 0;
@@ -3083,6 +3199,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         side_step(a, -1);
     else if (ks == LM_KS_Down && !ctrl)
         side_step(a, 1);
+    else if (ks == LM_KS_Left)
+        hscroll(a, -HSTEP);
+    else if (ks == LM_KS_Right)
+        hscroll(a, HSTEP);
     else if (ks == LM_KS_Page_Up)
         a->scroll -= view - 40;
     else if (ks == LM_KS_Page_Down)

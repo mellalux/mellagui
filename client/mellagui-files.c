@@ -19,6 +19,10 @@
  * F12 or the bar's Terminal button: a terminal under the panes (termpanel.h) that follows the active pane's folder; while it has the keyboard
  * every key but F12 / Shift+F12 is the shell's (Ctrl+Shift+C / V copy and paste, Ctrl+plus / minus / 0 the text's size). A press elsewhere gives
  * the keyboard back; its title is dragged to make it taller; `exit` closes it.
+ * Ctrl+F or the bar's magnifier: search the active pane's folder and below (fsearch.h). A line over the pane takes a part of a name (* and ?: a
+ * pattern), with switches "Contents" (inside the files too) and "Home" (the whole home folder; the magnifier again ends it); what is found fills the pane as it comes, and F3 /
+ * F4 / F5 / F6 / F8, marks and drags work on it. Enter or Down: the keyboard to the list; Enter opens, Ctrl+Enter shows a hit in its folder, Esc
+ * or Backspace ends the search.
  *
  * Keys: Tab switches the active pane; Up / Down / PageUp / PageDown / Home / End move; Enter or Right opens (a folder: goes in; png / jpg /
  * ppm and mp4 videos: mellagui-view; text: mellagui-edit; a program (an ELF file you may execute): it is started in this folder; other binary files are not opened); Backspace / Left / Alt+Up goes to the parent folder;
@@ -98,6 +102,7 @@
 #include "fplaces.h"
 #include "ficons.h"
 #include "fthumbs.h"
+#include "fsearch.h"
 #include "termpanel.h"
 #include "wlcard.h"
 #include "wlrail.h"
@@ -119,6 +124,8 @@
 #define ISIZE_DEF 64
 #define ZOOM_W 96                          /* the size slider at the right end of the status line */
 #define TAB_MAX 10                         /* the tabs of one pane */
+#define FIND_H 28                          /* the line of a search, over a pane */
+#define FIND_WAIT 300                      /* ms after the last letter the search starts */
 #define TERM_MIN_H 90                      /* the terminal panel under the panes: its least height, the height it starts with */
 #define TERM_DEF_H 190
 #define HEAD_H 22
@@ -156,6 +163,19 @@ struct entry {
     bool marked;                        /* Insert / Space: the file takes part in copy, move and delete */
     off_t size;
     time_t mtime;
+    char *note;                         /* a search hit in a file's contents: the line (else NULL) */
+};
+
+/* A pane that shows what a search found: its entries are paths below `cwd`. */
+struct found {
+    char query[200];                    /* the field of the bar */
+    bool contents, home;                /* look inside the files too; search the home folder instead of `origin` */
+    char origin[PATH_MAX];              /* where the pane was: it goes back there ... */
+    char origin_sel[NAME_MAX + 1];      /* ... with the cursor on this */
+    struct fsearch *run;                /* the walk, NULL when none runs */
+    struct fsearch_stats st;
+    int64_t due;                        /* the field changed: search at this time (0 = nothing waits) */
+    int64_t painted;
 };
 
 enum sortkey { SORT_NAME, SORT_SIZE, SORT_TIME };
@@ -169,6 +189,7 @@ struct pane {
     bool sort_desc;                     /* ... and the order is turned round */
     struct entry *e;
     int n, cap;
+    struct found *found;                /* NULL: a folder; else search results below cwd */
     int sel, top;
     bool sb_drag;                       /* the scroll bar's thumb is being dragged ... */
     int sb_grab;                        /* ... held this many pixels below its top */
@@ -233,6 +254,7 @@ static bool g_card = true;
 /* With the rail come a navigation bar (back, forward, the path as buttons, Places, Split) and the Places sidebar; MELLAGUI_FILES_NAV=0 leaves them out. */
 static bool g_nav = false;
 static int g_tabs_h;                       /* the height of the strip of tabs over the panes: 0 while no pane that shows has two (tabs_sync) */
+static int g_find_h;                       /* ... and of the line of a search: 0 while no pane that shows searches */
 
 /* The folders a pane has shown, for Back and Forward: at[pos] is where it is. */
 struct history {
@@ -342,6 +364,7 @@ struct app {
     bool term_resize, term_wait;        /* its title is dragged; a cd is waiting for its moment */
     int term_grab;
     bool kbd_out;                       /* the window does not have the keyboard */
+    bool find_focus;                    /* the field of the active pane's search has the keyboard */
     struct wltabs_drag tdrag;           /* a tab is being dragged ... */
     int tdrag_pane;                     /* ... of this pane */
     bool hist_moving;                   /* go_to is Back / Forward: nothing is added to the history */
@@ -413,17 +436,28 @@ static struct pane *other(struct app *a)
 
 static void entries_free(struct pane *p)
 {
-    for (int i = 0; i < p->n; i++)
+    for (int i = 0; i < p->n; i++) {
         free(p->e[i].name);
+        free(p->e[i].note);
+    }
     p->n = 0;
 }
 
 static int g_sort_key = SORT_NAME;              /* what entry_cmp sorts by (set around a qsort by entries_sort) */
 static bool g_sort_desc;
+static bool g_sort_base;                        /* the names are paths (search results): the last part counts */
+
+static const char *base_of(const char *name)
+{
+    const char *s = strrchr(name, '/');
+    return s && s[1] ? s + 1 : name;
+}
 
 static int name_cmp(const struct entry *x, const struct entry *y)
 {
-    int c = strcasecmp(x->name, y->name);
+    int c = g_sort_base ? strcasecmp(base_of(x->name), base_of(y->name)) : 0;
+    if (!c)
+        c = strcasecmp(x->name, y->name);
     return c ? c : strcmp(x->name, y->name);
 }
 
@@ -515,10 +549,23 @@ static int list_dir(struct pane *p, const char *dir, bool hidden, char *err, siz
     return 0;
 }
 
-/* Row 0 is ".." (except in "/"), the rest are the entries. */
+static void pane_sort(struct pane *p)
+{
+    g_sort_base = p->found != NULL;
+    entries_sort(p->e, p->n, p->sort, p->sort_desc);
+    g_sort_base = false;
+}
+
+/* The folder a pane stands for (a search: where it was started). */
+static const char *pane_dir(const struct pane *p)
+{
+    return p->found ? p->found->origin : p->cwd;
+}
+
+/* Row 0 is ".." (except in "/" and in search results), the rest are the entries. */
 static bool has_up(const struct pane *p)
 {
-    return strcmp(p->cwd, "/") != 0 && strcmp(p->cwd, NET_PREFIX) != 0;
+    return !p->found && strcmp(p->cwd, "/") != 0 && strcmp(p->cwd, NET_PREFIX) != 0;
 }
 
 static int rows(const struct pane *p)
@@ -3630,7 +3677,7 @@ static void set_title(struct app *a)
 {
     if (!a->win.toplevel)
         return;
-    const char *dir = cur(a)->cwd;
+    const char *dir = cur(a)->found ? "/Search" : cur(a)->cwd;
     const char *base = strrchr(dir, '/') ? strrchr(dir, '/') + 1 : dir;
     char t[PATH_MAX + 32];
     struct netpath tnp;
@@ -3642,6 +3689,10 @@ static void set_title(struct app *a)
 
 static void prompt_start(struct app *a, enum prompt kind, const char *initial);
 static void go_network(struct app *a);
+static void search_drop(struct pane *p);
+static void search_close(struct app *a, int i);
+static void found_prune(struct app *a, struct pane *p);
+static void pane_resort(struct pane *p);
 
 /* ---- back and forward --------------------------------------------------------------------------------------------------- */
 
@@ -3701,6 +3752,7 @@ static bool go_to(struct app *a, struct pane *p, const char *dir, const char *se
         return false;
     }
     snprintf(p->cwd, sizeof(p->cwd), "%s", dir);
+    search_drop(p);                                                     /* (a folder is shown: what a search found is gone) */
     if (!a->hist_moving)
         history_add(&a->hist[p - a->pane], p->cwd);
     p->sel = rows(p) > (has_up(p) ? 1 : 0) ? (has_up(p) ? 1 : 0) : 0;
@@ -3722,6 +3774,10 @@ static bool go_to(struct app *a, struct pane *p, const char *dir, const char *se
 /* Reads the folder again, keeping the cursor, the scroll position and the marks. */
 static void reread_pane(struct app *a, struct pane *p)
 {
+    if (p->found) {
+        found_prune(a, p);
+        return;
+    }
     char keep[NAME_MAX + 1];
     snprintf(keep, sizeof(keep), "%s", row_name(p, p->sel));
     int top = p->top, sel = p->sel;
@@ -3761,6 +3817,10 @@ static void reread(struct app *a)
 static void go_up(struct app *a)
 {
     struct pane *p = cur(a);
+    if (p->found) {
+        search_close(a, a->act);
+        return;
+    }
     if (!has_up(p))
         return;
     char parent[PATH_MAX];
@@ -3791,6 +3851,10 @@ static void history_go(struct app *a, int delta)
 {
     struct pane *p = cur(a);
     struct history *h = &a->hist[a->act];
+    if (p->found && delta < 0) {                                        /* back from a search: to where it began */
+        search_close(a, a->act);
+        return;
+    }
     int t = h->pos + delta;
     if (t < 0 || t >= h->n) {
         msg(a, delta < 0 ? "Nothing to go back to" : "Nothing to go forward to");
@@ -3807,6 +3871,271 @@ static void history_go(struct app *a, int delta)
     else if (a->prompt == P_NONE)
         history_drop(h, t);
     a->win.redraw = true;
+}
+
+/* ---- searching ------------------------------------------------------------------------------------------------------------ */
+
+static void tabs_sync(struct app *a);
+static void select_row(struct app *a, int row);
+
+static void search_drop(struct pane *p)
+{
+    if (!p->found)
+        return;
+    fsearch_stop(p->found->run);
+    free(p->found);
+    p->found = NULL;
+}
+
+/* Starts (again) what the line over pane p asks for; the list fills as things are found. */
+static void search_run(struct app *a, struct pane *p)
+{
+    struct found *f = p->found;
+    fsearch_stop(f->run);
+    f->run = NULL;
+    f->due = 0;
+    memset(&f->st, 0, sizeof(f->st));
+    entries_free(p);
+    p->sel = p->top = 0;
+    const char *home = getenv("HOME");
+    if (f->home && home && *home)
+        normalize(home, p->cwd, sizeof(p->cwd));
+    else
+        snprintf(p->cwd, sizeof(p->cwd), "%s", f->origin);
+    if (f->query[0] && !(f->run = fsearch_start(p->cwd, f->query, f->contents, a->show_hidden)))
+        msg(a, "The search cannot be started");
+    set_title(a);
+    a->pv.want[0] = 0;
+    a->pv.loaded = false;
+    a->win.redraw = true;
+}
+
+/* Ctrl+F: a search line over the active pane, or the keyboard back to it. */
+static void search_open(struct app *a)
+{
+    if (!a->dual)
+        return;
+    struct pane *p = cur(a);
+    if (is_net(p->cwd)) {
+        msg(a, "Searching works on folders of this computer");
+        return;
+    }
+    if (!p->found) {
+        struct found *f = calloc(1, sizeof(*f));
+        if (!f)
+            return;
+        snprintf(f->origin, sizeof(f->origin), "%s", p->cwd);
+        snprintf(f->origin_sel, sizeof(f->origin_sel), "%s", row_name(p, p->sel));
+        entries_free(p);
+        p->sel = p->top = 0;
+        p->sb_drag = false;
+        p->found = f;
+        set_title(a);
+    } else {
+        wltext_select_all(p->found->query);
+    }
+    a->find_focus = true;
+    a->term_focus = false;
+    a->msg[0] = 0;
+    a->pv.want[0] = 0;
+    a->pv.loaded = false;
+    tabs_sync(a);
+    a->win.redraw = true;
+}
+
+/* Pane i goes back to the folder its search was started in. */
+static void search_close(struct app *a, int i)
+{
+    struct pane *p = &a->pane[i];
+    if (!p->found)
+        return;
+    char back[PATH_MAX], sel[NAME_MAX + 1];
+    snprintf(back, sizeof(back), "%s", p->found->origin);
+    snprintf(sel, sizeof(sel), "%s", p->found->origin_sel);
+    a->find_focus = false;
+    if (!go_to(a, p, back, sel))
+        go_to(a, p, "/", NULL);
+    tabs_sync(a);
+    if (i == a->act)
+        select_row(a, p->sel);
+}
+
+/* The folder a hit lies in, with the cursor on it. */
+static void search_show(struct app *a)
+{
+    struct pane *p = cur(a);
+    const struct entry *e = row_entry(p, p->sel);
+    if (!p->found || !e)
+        return;
+    char dir[PATH_MAX], name[NAME_MAX + 1];
+    join_path(p->cwd, e->name, dir, sizeof(dir));
+    char *slash = strrchr(dir, '/');
+    if (!slash)
+        return;
+    snprintf(name, sizeof(name), "%s", slash + 1);
+    slash[slash == dir] = 0;
+    a->find_focus = false;
+    if (go_to(a, p, dir, name)) {
+        tabs_sync(a);
+        select_row(a, p->sel);
+    }
+}
+
+/* What the walk of pane p has found since the last look; true when the picture changes. */
+static bool search_take(struct pane *p)
+{
+    struct found *f = p->found;
+    if (!f->run)
+        return false;
+    struct fsearch_hit h[128];
+    char keep[PATH_MAX] = "";
+    int got = 0, k, was = p->sel;
+    for (int turn = 0; turn < 8 && (k = fsearch_take(f->run, h, 128)) > 0; turn++) {
+        if (!got && (p->sel || p->top))                                 /* the user has moved: the cursor stays on its file */
+            snprintf(keep, sizeof(keep), "%s", row_name(p, p->sel));
+        for (int i = 0; i < k; i++) {
+            if (add_entry(p, h[i].name, h[i].dir, h[i].broken, h[i].exec, h[i].size, h[i].mtime)) {
+                p->e[p->n - 1].hidden = base_of(h[i].name)[0] == '.';
+                p->e[p->n - 1].note = h[i].note;
+                h[i].note = NULL;
+            }
+            free(h[i].name);
+            free(h[i].note);
+        }
+        got += k;
+    }
+    if (got) {
+        pane_sort(p);
+        for (int r = 0; keep[0] && r < rows(p); r++)
+            if (!strcmp(row_name(p, r), keep)) {
+                p->sel = r;
+                p->top = LM_MAX(p->top + r - was, 0);
+                break;
+            }
+    }
+    fsearch_stats(f->run, &f->st);
+    bool over = fsearch_done(f->run);
+    if (over) {
+        fsearch_stop(f->run);
+        f->run = NULL;
+    }
+    if (got || over || now_ms() - f->painted > 300) {
+        f->painted = now_ms();
+        return true;
+    }
+    return false;
+}
+
+/* Once a turn of the loop. */
+static void search_tick(struct app *a)
+{
+    for (int i = 0; i < 2; i++) {
+        struct pane *p = &a->pane[i];
+        if (!p->found)
+            continue;
+        if (p->found->due && now_ms() >= p->found->due)
+            search_run(a, p);
+        if (search_take(p))
+            a->win.redraw = true;
+    }
+}
+
+static bool entry_moved(const struct pane *p, const struct entry *e, struct stat *st, bool *broken)
+{
+    char path[PATH_MAX];
+    join_path(p->cwd, e->name, path, sizeof(path));
+    struct stat ls;
+    if (lstat(path, &ls) < 0)
+        return true;
+    *broken = false;
+    if (stat(path, st) < 0) {
+        *st = ls;
+        *broken = true;
+    }
+    return false;
+}
+
+/* Instead of reading a folder again: the hits that are gone leave the list, the others show what they are now. */
+static void found_prune(struct app *a, struct pane *p)
+{
+    char keep[PATH_MAX];
+    snprintf(keep, sizeof(keep), "%s", row_name(p, p->sel));
+    int n = 0;
+    for (int i = 0; i < p->n; i++) {
+        struct entry e = p->e[i];
+        struct stat st;
+        bool broken;
+        if (entry_moved(p, &e, &st, &broken)) {
+            free(e.name);
+            free(e.note);
+            continue;
+        }
+        e.broken = broken;
+        e.dir = !broken && S_ISDIR(st.st_mode);
+        e.size = st.st_size;
+        e.mtime = st.st_mtime;
+        p->e[n++] = e;
+    }
+    p->n = n;
+    p->sel = LM_CLAMP(p->sel, 0, LM_MAX(rows(p) - 1, 0));
+    for (int r = 0; r < rows(p); r++)
+        if (!strcmp(row_name(p, r), keep)) {
+            p->sel = r;
+            break;
+        }
+    a->pv.want[0] = 0;
+    a->pv.loaded = false;
+    a->win.redraw = true;
+}
+
+static bool found_unchanged(const struct pane *p)
+{
+    for (int i = 0; i < p->n; i++) {
+        struct stat st;
+        bool broken;
+        if (entry_moved(p, &p->e[i], &st, &broken) || broken != p->e[i].broken || st.st_size != p->e[i].size || st.st_mtime != p->e[i].mtime)
+            return false;
+    }
+    return true;
+}
+
+static bool find_keys(const struct app *a)
+{
+    return a->find_focus && a->pane[a->act].found && a->prompt == P_NONE && !a->help;
+}
+
+/* A key while the field of a search has the keyboard; false: it is one of the program's. */
+static bool find_key(struct app *a, uint32_t ks)
+{
+    struct found *f = cur(a)->found;
+    uint32_t mods = a->win.mods;
+    if (mods & (LM_MOD_ALT | LM_MOD_SUPER))
+        return false;
+    bool ctrl = mods & LM_MOD_CTRL;
+    if (ks == LM_KS_Escape) {
+        search_close(a, a->act);
+        return true;
+    }
+    bool away = ks == LM_KS_Return || ks == LM_KS_KP_Enter || ks == LM_KS_Tab || ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down;
+    if (away) {
+        if (ctrl)
+            return false;
+        if (f->due)                                                     /* (not waiting any longer) */
+            search_run(a, cur(a));
+        a->find_focus = false;                                          /* the keyboard to the list */
+        return true;
+    }
+    if (ks >= LM_KS_F1 && ks <= LM_KS_F1 + 11)
+        return false;
+    char txt[8];
+    if (ctrl && lm_keysym_to_utf8(ks, txt) == 1 && !strchr("acvxACVX", txt[0]))
+        return false;
+    char was[sizeof(f->query)];
+    snprintf(was, sizeof(was), "%s", f->query);
+    wltext_edit(&a->clip, f->query, sizeof(f->query), ks, mods);
+    if (strcmp(was, f->query))
+        f->due = now_ms() + FIND_WAIT;
+    return true;
 }
 
 static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
@@ -3832,7 +4161,7 @@ static int tab_count(const struct app *a, int i)
 /* The folder of tab k of pane i. */
 static const char *tab_dir(const struct app *a, int i, int k)
 {
-    return k == a->tabs[i].cur ? a->pane[i].cwd : a->tabs[i].saved[k].cwd;
+    return pane_dir(k == a->tabs[i].cur ? &a->pane[i] : &a->tabs[i].saved[k]);
 }
 
 /* A fresh tab (at the end) showing `dir`; nothing is read until it is shown. -1 = no room. */
@@ -3909,6 +4238,7 @@ static void tab_close(struct app *a, int i, int k)
         tab_switch(a, i, k + 1 < t->n ? k + 1 : k - 1);
     entries_free(&t->saved[k]);
     free(t->saved[k].e);
+    search_drop(&t->saved[k]);
     for (int h = 0; h < t->hist[k].n; h++)
         free(t->hist[k].at[h]);
     tab_unlink(a, i, k);
@@ -3981,7 +4311,7 @@ static void tab_new_here(struct app *a)
     if (!a->dual)
         return;
     char dir[PATH_MAX];
-    snprintf(dir, sizeof(dir), "%s", cur(a)->cwd);
+    snprintf(dir, sizeof(dir), "%s", pane_dir(cur(a)));
     int k = tab_add(a, a->act, dir);
     if (k >= 0)
         tab_switch(a, a->act, k);
@@ -4210,6 +4540,9 @@ static void toggle_hidden(struct app *a)
 {
     a->show_hidden = !a->show_hidden;
     reread(a);
+    for (int i = 0; i < 2; i++)
+        if (a->pane[i].found)
+            search_run(a, &a->pane[i]);
     msg(a, a->show_hidden ? "Hidden files shown" : "Hidden files hidden");
 }
 
@@ -4301,6 +4634,22 @@ static int op_targets(struct app *a, char ***out)
         const struct entry *e = row_entry(p, p->sel);
         if (e)
             names[n++] = strdup(e->name);
+    }
+    if (p->found && nm > 1) {                                           /* what lies inside a marked folder goes with it */
+        int k = 0;
+        for (int i = 0; i < n; i++) {
+            bool under = false;
+            for (int j = 0; !under && names[i] && j < p->n; j++)
+                if (p->e[j].marked && p->e[j].dir) {
+                    size_t l = strlen(p->e[j].name);
+                    under = !strncmp(names[i], p->e[j].name, l) && names[i][l] == '/';
+                }
+            if (under)
+                free(names[i]);
+            else
+                names[k++] = names[i];
+        }
+        n = k;
     }
     *out = names;
     return n;
@@ -4425,10 +4774,15 @@ static void do_copy_move(struct app *a, const char *where, bool move)
         char err[PATH_MAX + 120] = "";
         join_path(p->cwd, names[i], it->src, sizeof(it->src));
         if (into)
-            join_path(target, names[i], it->dst, sizeof(it->dst));
+            join_path(target, base_of(names[i]), it->dst, sizeof(it->dst));       /* (a search hit is a path: its last part arrives) */
         else
             snprintf(it->dst, sizeof(it->dst), "%s", target);
-        if (!strcmp(it->src, it->dst))
+        bool twice = false;
+        for (int k = 0; p->found && k < j->n; k++)
+            twice = twice || !strcmp(j->items[k].dst, it->dst);
+        if (twice)
+            snprintf(err, sizeof(err), "%s: another one of this name goes there", names[i]);
+        else if (!strcmp(it->src, it->dst))
             snprintf(err, sizeof(err), "%s is already there", names[i]);
         else if (path_inside(it->dst, it->src))
             snprintf(err, sizeof(err), "cannot put %s into itself", names[i]);
@@ -4625,7 +4979,7 @@ static void do_restore(struct app *a)
     struct pane *p = cur(a);
     if (job_busy(a))
         return;
-    if (!in_trash_files(p->cwd)) {
+    if (!in_trash_files(p->cwd) || p->found) {
         msg(a, "Open the trash first (the Trash button or Ctrl+B), then pick what to put back");
         return;
     }
@@ -4817,6 +5171,8 @@ static void do_mkdir(struct app *a, const char *name)
 {
     struct pane *p = cur(a);
     char full[PATH_MAX], t0[PATH_MAX];
+    if (p->found)
+        return;
     if (is_net(p->cwd)) {
         do_net_mkdir(a, name);
         return;
@@ -4869,9 +5225,14 @@ static void do_rename(struct app *a, const char *new_name)
             do_net_rename(a, e->name, new_name);
         return;
     }
-    char src[PATH_MAX], dst[PATH_MAX];
-    join_path(p->cwd, e->name, src, sizeof(src));
-    join_path(p->cwd, new_name, dst, sizeof(dst));
+    char src[PATH_MAX], dst[PATH_MAX], rel[PATH_MAX], nrel[PATH_MAX];
+    snprintf(rel, sizeof(rel), "%s", e->name);
+    if (snprintf(nrel, sizeof(nrel), "%.*s%s", p->found ? (int)(base_of(rel) - rel) : 0, rel, new_name) >= (int)sizeof(nrel)) {
+        msg(a, "The name is too long");
+        return;
+    }
+    join_path(p->cwd, rel, src, sizeof(src));
+    join_path(p->cwd, nrel, dst, sizeof(dst));
     if (!strcmp(src, dst))
         return;
     if (exists_any(dst)) {
@@ -4882,12 +5243,33 @@ static void do_rename(struct app *a, const char *new_name)
         msg(a, "cannot rename %s: %s", e->name, strerror(errno));
         return;
     }
-    char keep[NAME_MAX + 1];
-    snprintf(keep, sizeof(keep), "%s", new_name);
-    char dir[PATH_MAX];
-    snprintf(dir, sizeof(dir), "%s", p->cwd);
-    reread_pane(a, other(a));
-    go_to(a, p, dir, keep);
+    if (p->found) {                                                     /* the hit, and what was found inside it, get the new path */
+        size_t l = strlen(rel);
+        for (int i = 0; i < p->n; i++) {
+            const char *n = p->e[i].name;
+            if (strncmp(n, rel, l) || (n[l] && n[l] != '/'))
+                continue;
+            char moved[PATH_MAX];
+            snprintf(moved, sizeof(moved), "%s%s", nrel, n + l);
+            char *d = strdup(moved);
+            if (d) {
+                free(p->e[i].name);
+                p->e[i].name = d;
+            }
+        }
+        reread_pane(a, other(a));
+        pane_resort(p);
+        for (int r = 0; r < rows(p); r++)
+            if (!strcmp(row_name(p, r), nrel))
+                select_row(a, r);
+    } else {
+        char keep[NAME_MAX + 1];
+        snprintf(keep, sizeof(keep), "%s", new_name);
+        char dir[PATH_MAX];
+        snprintf(dir, sizeof(dir), "%s", p->cwd);
+        reread_pane(a, other(a));
+        go_to(a, p, dir, keep);
+    }
     msg(a, "Renamed to %s", new_name);
 }
 
@@ -4954,7 +5336,9 @@ static void cmd_delete(struct app *a, bool hard)
 
 static void cmd_mkdir(struct app *a)
 {
-    if (a->dual && !job_busy(a))
+    if (cur(a)->found)
+        msg(a, "These are search results: Esc goes back to the folder");
+    else if (a->dual && !job_busy(a))
         prompt_start(a, P_MKDIR, "");
 }
 
@@ -4968,7 +5352,7 @@ static void cmd_rename(struct app *a)
         msg(a, "Nothing to rename");
         return;
     }
-    prompt_start(a, P_RENAME, e->name);
+    prompt_start(a, P_RENAME, p->found ? base_of(e->name) : e->name);
 }
 
 static void cmd_edit(struct app *a)
@@ -5127,7 +5511,7 @@ static void jump_to_letter(struct app *a, char ch)
     int n = rows(p);
     for (int k = 1; k <= n; k++) {
         int r = (p->sel + k) % n;
-        const char *nm = row_name(p, r);
+        const char *nm = p->found ? base_of(row_name(p, r)) : row_name(p, r);
         if (r == 0 && has_up(p))
             continue;
         if (tolower((unsigned char)nm[0]) == tolower((unsigned char)ch)) {
@@ -5442,6 +5826,14 @@ static void handle_key(struct app *a, uint32_t ks)
         a->win.redraw = true;
         return;
     }
+    if (a->dual && ctrl && !alt && !super && tl == 1 && (txt[0] | 0x20) == 'f') {
+        search_open(a);
+        return;
+    }
+    if (find_keys(a) && find_key(a, ks)) {
+        a->win.redraw = true;
+        return;
+    }
     if (ctrl && !alt && !super && (ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ks == LM_KS_Tab || ks == 0xfe20)) {   /* the tabs (0xfe20: Shift+Tab) */
         tab_step(a, ks == LM_KS_Page_Up || ks == 0xfe20 || (ks == LM_KS_Tab && shift) ? -1 : 1);
         return;
@@ -5456,7 +5848,12 @@ static void handle_key(struct app *a, uint32_t ks)
         case '1': sort_by(a, cur(a), SORT_NAME); return;                 /* Ctrl+1 / 2 / 3: sort the pane by name / size / date */
         case '2': sort_by(a, cur(a), SORT_SIZE); return;
         case '3': sort_by(a, cur(a), SORT_TIME); return;
-        case 'r': reread(a); return;
+        case 'r':
+            if (cur(a)->found)
+                search_run(a, cur(a));                                  /* search again */
+            else
+                reread(a);
+            return;
         case 's': toggle_split(a); return;
         case 'i': toggle_view(a); return;
         case 'd': if (g_nav) places_change(a, PC_ADD, cur(a)->cwd); return;
@@ -5534,7 +5931,9 @@ static void handle_key(struct app *a, uint32_t ks)
     case LM_KS_Return:
     case LM_KS_KP_Enter:
     case LM_KS_Right:
-        if (alt && ks == LM_KS_Right)
+        if (ctrl && p->found && ks != LM_KS_Right)
+            search_show(a);
+        else if (alt && ks == LM_KS_Right)
             history_go(a, 1);
         else if (ks == LM_KS_Right && !shift && p->view == VIEW_ICONS)      /* in the grid the arrows move; Enter opens */
             select_row(a, p->sel + 1);
@@ -5586,6 +5985,8 @@ static void handle_key(struct app *a, uint32_t ks)
     case LM_KS_F1 + 8: if (a->dual) start_terminal(a); return;
     case LM_KS_F1 + 9: if (a->dual) a->win.running = false; return;
     case LM_KS_Escape:
+        if (p->found)
+            search_close(a, a->act);
         a->msg[0] = 0;
         a->win.redraw = true;
         return;
@@ -5608,7 +6009,7 @@ static int bottom_h(const struct app *a)
 
 static int head_top(void)
 {
-    return TOOL_H + g_tabs_h;
+    return TOOL_H + g_tabs_h + g_find_h;
 }
 
 /* The height of the function key bar. With the navigation bar it belongs to the two panes: it is there only while Split is on, right under them
@@ -5643,7 +6044,7 @@ static int term_h(const struct app *a)
 {
     if (!g_nav || !a->dual || !a->term_on)
         return 0;
-    int most = a->win.bh - TOOL_H - g_tabs_h - HEAD_H - fkeys_h(a) - STATUS_H - 3 * ROW_H;        /* (the panes keep a few rows) */
+    int most = a->win.bh - TOOL_H - g_tabs_h - g_find_h - HEAD_H - fkeys_h(a) - STATUS_H - 3 * ROW_H;        /* (the panes keep a few rows) */
     return LM_CLAMP(a->term_want_h, TERM_MIN_H, LM_MAX(most, TERM_MIN_H));
 }
 
@@ -5802,7 +6203,7 @@ static void state_text(const struct app *a, char *out, size_t n)
     }
     for (int i = 0; i < 2 && (size_t)k < n; i++)
         if (!is_net(a->pane[i].cwd))
-            k += snprintf(out + k, n - (size_t)k, "%s=%s\n", i == 0 ? "left" : "right", a->pane[i].cwd);
+            k += snprintf(out + k, n - (size_t)k, "%s=%s\n", i == 0 ? "left" : "right", pane_dir(&a->pane[i]));
     if ((size_t)k < n)
         snprintf(out + k, n - (size_t)k, "active=%d\npreview=%d\nhidden=%d\nsort0=%d\ndesc0=%d\nsort1=%d\ndesc1=%d\n", a->act, a->preview ? 1 : 0,
                  a->show_hidden ? 1 : 0, a->pane[0].sort, a->pane[0].sort_desc ? 1 : 0, a->pane[1].sort, a->pane[1].sort_desc ? 1 : 0);
@@ -5920,11 +6321,15 @@ static bool pane_listed(const struct app *a, int i)
 
 static void tabs_sync(struct app *a)
 {
-    int h = 0;
-    for (int i = 0; i < 2; i++)
+    int h = 0, fh = 0;
+    for (int i = 0; i < 2; i++) {
         if (pane_listed(a, i) && tab_count(a, i) > 1)
             h = WLTABS_H;
+        if (pane_listed(a, i) && a->pane[i].found)
+            fh = FIND_H;
+    }
     g_tabs_h = h;
+    g_find_h = fh;
 }
 
 /* What a tab is called: the folder's name. */
@@ -6095,9 +6500,9 @@ static void scrollbar_drag(struct app *a, struct pane *p, double py)
 /* Sorts the pane's list again by its own key; the cursor stays on the same file (marks live in the entries and move with them). */
 static void pane_resort(struct pane *p)
 {
-    char keep[NAME_MAX + 1];
+    char keep[PATH_MAX];
     snprintf(keep, sizeof(keep), "%s", row_name(p, p->sel));
-    entries_sort(p->e, p->n, p->sort, p->sort_desc);
+    pane_sort(p);
     for (int r = 0; r < rows(p); r++)
         if (!strcmp(row_name(p, r), keep)) {
             p->sel = r;
@@ -6329,7 +6734,7 @@ static void paint_icons(struct wlwin *w, struct app *a, int idx, const struct gr
             }
         }
         char lines[2][NAME_MAX + 4], name[NAME_MAX + 4];
-        snprintf(name, sizeof(name), "%s%s", marked ? "* " : "", e ? e->name : "..");
+        snprintf(name, sizeof(name), "%s%s", marked ? "* " : "", !e ? ".." : p->found ? base_of(e->name) : e->name);
         int nl = icon_label(name, r.w - 8, lines);
         uint32_t col = marked ? COL_MARK : e && e->broken ? COL_DIM : sel && active ? lm_theme.text_bright : COL_FG;
         for (int l = 0; l < nl; l++) {
@@ -6359,9 +6764,14 @@ static void paint_pane(struct wlwin *w, struct app *a, int idx)
     int room = (labels ? ch.name_x - x0 - 16 : pw - 16) - (nm && !labels ? 80 : 0);
     char shown[PATH_MAX + 4];
     if (g_nav)
-        head_path(p->cwd, room, shown, sizeof(shown));
+        head_path(p->cwd, p->found ? room - lm_font_text_width("Found in ") : room, shown, sizeof(shown));
     else
         snprintf(shown, sizeof(shown), "%s", p->cwd);
+    if (p->found) {
+        char t[PATH_MAX + 4];
+        snprintf(t, sizeof(t), "%s", shown);
+        snprintf(shown, sizeof(shown), "Found in %.*s", PATH_MAX - 16, t);
+    }
     wlwin_text(w, x0 + 8, hy + 3, shown, 1, active && a->dual ? lm_theme.text_bright : COL_DIM, g_nav ? room : room + (labels ? 8 : 0));
     if (labels) {
         uint32_t on = active ? lm_theme.text_bright : COL_FG;
@@ -6391,8 +6801,17 @@ static void paint_pane(struct wlwin *w, struct app *a, int idx)
             wlwin_fill(w, x0, y, right - x0, ROW_H, active ? COL_SEL : COL_SEL_IDLE);
         bool dir = !e || e->dir;
         char name[NAME_MAX + 4];
-        snprintf(name, sizeof(name), "%s%s%s", e && e->marked ? "* " : "", e ? e->name : "..", dir ? "/" : "");
-        wlwin_text(w, x0 + 10, y + 1, name, 1, entry_color(e), (cols > 1 ? size_x : right) - x0 - 20);
+        snprintf(name, sizeof(name), "%s%.*s%s", e && e->marked ? "* " : "", NAME_MAX, !e ? ".." : p->found ? base_of(e->name) : e->name, dir ? "/" : "");
+        int name_room = (cols > 1 ? size_x : right) - x0 - 20;
+        wlwin_text(w, x0 + 10, y + 1, name, 1, entry_color(e), name_room);
+        if (p->found && e && base_of(e->name) != e->name) {             /* a hit further down: where it lies */
+            int used = lm_font_text_width(name) + 14;
+            if (name_room - used > 40) {
+                char in[PATH_MAX];
+                snprintf(in, sizeof(in), "%.*s", (int)(base_of(e->name) - e->name - 1), e->name);
+                wlwin_text(w, x0 + 10 + used, y + 1, in, 1, COL_DIM, name_room - used);
+            }
+        }
         if (cols > 1 && e && !e->dir && !e->broken && !(is_net(p->cwd) && !e->mtime)) {
             char sz[32];
             human_size(e->size, sz, sizeof(sz));
@@ -6405,6 +6824,12 @@ static void paint_pane(struct wlwin *w, struct app *a, int idx)
             strftime(tm, sizeof(tm), "%Y-%m-%d %H:%M", &lt);
             wlwin_text(w, time_x, y + 1, tm, 1, COL_DIM, 0);
         }
+    }
+    if (p->found && !p->n) {                                            /* nothing in the list: why */
+        const struct found *f = p->found;
+        const char *t = f->due || f->run ? "Searching..." : !f->query[0] ? "Type a part of a name (* and ?: a pattern)" : "Nothing found";
+        int tw = lm_font_text_width(t);
+        wlwin_text(w, x0 + LM_MAX((pw - tw) / 2, 8), list_y + 30, t, 1, COL_DIM, pw - 16);
     }
     if (bar) {
         int ty, th;
@@ -7621,6 +8046,8 @@ static void term_show(struct app *a, bool focus)
         return;
     }
     a->term_focus = focus;
+    if (focus)
+        a->find_focus = false;
     a->win.redraw = true;
 }
 
@@ -7700,6 +8127,7 @@ static bool term_button(struct app *a, uint32_t button, bool down)
         a->win.redraw = true;
         return false;
     }
+    a->find_focus = false;
     if (button == 272 && h == TP_CLOSE) {
         term_hide(a);
     } else if (button == 272 && h == TP_TITLE) {
@@ -7745,7 +8173,7 @@ static void term_pointer_moved(struct app *a)
     }
 }
 
-enum { H_BACK = 200, H_FWD, H_PLACES, H_SPLIT, H_FIELD, H_VIEW, H_TERM, H_CRUMB = 210 };
+enum { H_BACK = 200, H_FWD, H_PLACES, H_SPLIT, H_FIELD, H_VIEW, H_TERM, H_SEARCH, H_CRUMB = 210 };
 
 struct crumb {
     char label[64];
@@ -7754,7 +8182,7 @@ struct crumb {
 };
 
 struct navbar {
-    struct lm_rect back, fwd, field, view, places, split, term;
+    struct lm_rect back, fwd, field, view, places, split, term, search;
     struct crumb c[CRUMB_MAX];
     int n, first;                       /* crumbs [first, n) are shown; with first > 0 a ".." before them leads to c[first - 1] */
     int more_x, more_w;
@@ -7821,7 +8249,8 @@ static void nav_layout(const struct app *a, struct navbar *nb)
     nb->view = (struct lm_rect){ .x = nb->places.x - 6 - vw, .y = y, .w = vw, .h = h };
     int tw = lm_font_text_width("Terminal") + 40;
     nb->term = (struct lm_rect){ .x = nb->view.x - 6 - tw, .y = y, .w = tw, .h = h };
-    nb->field = (struct lm_rect){ .x = x, .y = y - 1, .w = LM_MAX(nb->term.x - 8 - x, 40), .h = h + 2 };
+    nb->search = (struct lm_rect){ .x = nb->term.x - 6 - (h + 10), .y = y, .w = h + 10, .h = h };
+    nb->field = (struct lm_rect){ .x = x, .y = y - 1, .w = LM_MAX(nb->search.x - 8 - x, 40), .h = h + 2 };
     int room = nb->field.w - 16, used = 0, more = lm_font_text_width("..") + 26;
     nb->first = nb->n - 1;
     for (int i = nb->n - 1; i >= 0; i--) {                              /* as many steps as fit, from the end */
@@ -7862,6 +8291,8 @@ static int nav_at(const struct app *a, int x, int y)
         return H_VIEW;
     if (in_rect(&nb.term, x, y))
         return H_TERM;
+    if (in_rect(&nb.search, x, y))
+        return H_SEARCH;
     if (in_rect(&nb.places, x, y))
         return H_PLACES;
     if (in_rect(&nb.split, x, y))
@@ -7897,6 +8328,11 @@ static void press_nav(struct app *a, int h)
         toggle_view(a);
     } else if (h == H_TERM) {
         term_toggle(a);
+    } else if (h == H_SEARCH) {
+        if (cur(a)->found)                                              /* (lit while it searches: the same button ends it) */
+            search_close(a, a->act);
+        else
+            search_open(a);
     } else if (h == H_PLACES) {
         toggle_places(a);
     } else if (h == H_SPLIT) {
@@ -7909,7 +8345,7 @@ static void press_nav(struct app *a, int h)
         if (i < nb.n) {
             char from[NAME_MAX + 1];
             child_towards(nb.c[i].path, cur(a)->cwd, from, sizeof(from));
-            if (strcmp(nb.c[i].path, cur(a)->cwd))
+            if (cur(a)->found || strcmp(nb.c[i].path, cur(a)->cwd))
                 go_to(a, cur(a), nb.c[i].path, from[0] ? from : NULL);
         }
     }
@@ -7927,6 +8363,14 @@ static void chevron(struct wlwin *w, int cx, int cy, int dir, uint32_t col)
 {
     wlrail_line(w, cx - 2 * dir, cy - 4, cx + 2 * dir, cy, 2, col);
     wlrail_line(w, cx + 2 * dir, cy, cx - 2 * dir, cy + 4, 2, col);
+}
+
+/* A magnifying glass around (x, y), on a ground of colour bg. */
+static void magnifier(struct wlwin *w, int x, int y, uint32_t col, uint32_t bg)
+{
+    wlwin_round_fill(w, x - 5, y - 5, 11, 11, 5, col);
+    wlwin_round_fill(w, x - 3, y - 3, 7, 7, 3, bg);
+    wlrail_line(w, x + 4, y + 4, x + 8, y + 8, 2, col);
 }
 
 static void paint_nav(struct wlwin *w, struct app *a)
@@ -7979,6 +8423,10 @@ static void paint_nav(struct wlwin *w, struct app *a)
     chevron(w, nb.term.x + 15, cy - 1, 1, lm_theme.on_colour);
     wlwin_fill(w, nb.term.x + 19, cy + 2, 4, 2, lm_theme.on_colour);
     wlwin_text(w, nb.term.x + 31, nb.term.y + (nb.term.h - LM_FONT_H) / 2, "Terminal", 1, lm_theme.on_colour, 0);
+    bool looking = a->pane[a->act].found != NULL;
+    uint32_t sc = looking ? lm_theme.btn_blue_lit : lm_theme.btn_blue;
+    nav_drop(w, &nb.search, a->hover == H_SEARCH, false, sc, lm_theme.btn_blue_lit);
+    magnifier(w, nb.search.x + nb.search.w / 2 - 1, cy - 1, lm_theme.on_colour, a->hover == H_SEARCH ? lm_theme.btn_blue_lit : sc);
 }
 
 /* For the tests: where the bar's buttons, the path's steps and the places are. */
@@ -7992,8 +8440,8 @@ static void nav_dump(FILE *f, const struct app *a)
     fprintf(f, "nav places=%d one=%d act=%d back=%d fwd=%d\n", places_w(a), a->one ? 1 : 0, a->act, h->pos, h->n - 1 - h->pos);
     fprintf(f, "cwd %s\n", a->pane[a->act].cwd);
     const struct { const char *name; const struct lm_rect *r; } b[] = { { "back", &nb.back }, { "fwd", &nb.fwd }, { "view", &nb.view }, { "places", &nb.places },
-                                                                       { "split", &nb.split }, { "field", &nb.field }, { "terminal", &nb.term } };
-    for (int i = 0; i < 7; i++)
+                                                                       { "split", &nb.split }, { "field", &nb.field }, { "terminal", &nb.term }, { "search", &nb.search } };
+    for (int i = 0; i < 8; i++)
         fprintf(f, "rect %s %d %d %d %d\n", b[i].name, b[i].r->x, b[i].r->y, b[i].r->w, b[i].r->h);
     for (int i = nb.first; i < nb.n; i++)
         fprintf(f, "crumb %d %d %d %d %s\n", nb.c[i].x, nb.field.y, nb.c[i].w, nb.field.h, nb.c[i].path);
@@ -8001,6 +8449,125 @@ static void nav_dump(FILE *f, const struct app *a)
         struct lm_rect r;
         if (g_places[i].kind != FP_HEAD && place_rect(a, i, &r))
             fprintf(f, "place %d %d %d %d %d %s\n", g_places[i].kind, r.x, r.y, r.w, r.h, g_places[i].path);
+    }
+}
+
+/* ---- the line of a search ------------------------------------------------------------------------------------------------ */
+
+#define FIND_TEXT_X 26                  /* the text of the field, past the magnifier */
+
+struct findbar {
+    struct lm_rect field, contents, home, close;
+    bool narrow;
+};
+
+static void find_layout(const struct app *a, int i, struct findbar *fb)
+{
+    int x0, pw;
+    pane_rect(a, i, &x0, &pw);
+    int y = TOOL_H + g_tabs_h + 3, h = FIND_H - 6;
+    fb->narrow = pw < 330;
+    int hw = lm_font_text_width(fb->narrow ? "~" : "Home") + 16, cw = lm_font_text_width(fb->narrow ? "Txt" : "Contents") + 16;
+    fb->close = (struct lm_rect){ .x = x0 + pw - 5 - h, .y = y, .w = h, .h = h };
+    fb->home = (struct lm_rect){ .x = fb->close.x - 4 - hw, .y = y, .w = hw, .h = h };
+    fb->contents = (struct lm_rect){ .x = fb->home.x - 4 - cw, .y = y, .w = cw, .h = h };
+    fb->field = (struct lm_rect){ .x = x0 + 5, .y = y - 1, .w = LM_MAX(fb->contents.x - 6 - x0 - 5, 30), .h = h + 2 };
+}
+
+static void find_button(struct wlwin *w, const struct app *a, const struct lm_rect *r, const char *label, bool on)
+{
+    bool hot = in_rect(r, (int)a->px, (int)a->py);
+    nav_drop(w, r, hot, false, on ? lm_theme.btn_blue_lit : lm_theme.btn_slate, on ? lm_theme.btn_blue_lit : lm_theme.btn_slate_lit);
+    wlwin_text(w, r->x + (r->w - lm_font_text_width(label)) / 2, r->y + (r->h - LM_FONT_H) / 2, label, 1, lm_theme.on_colour, 0);
+}
+
+/* The strip over column i: the line of the search that pane runs, else empty. */
+static void paint_find(struct wlwin *w, struct app *a, int i)
+{
+    int x0, pw;
+    pane_rect(a, i, &x0, &pw);
+    wlwin_fill(w, x0, TOOL_H + g_tabs_h, pw, FIND_H, COL_BAR);
+    const struct found *f = a->pane[i].found;
+    if (!f || pane_is_preview(a, i))
+        return;
+    struct findbar fb;
+    find_layout(a, i, &fb);
+    bool focus = a->find_focus && i == a->act && !term_keys(a) && !a->kbd_out && a->prompt == P_NONE && !a->help;
+    if (focus)
+        wlwin_round_fill(w, fb.field.x - 1, fb.field.y - 1, fb.field.w + 2, fb.field.h + 2, 9, COL_DIR);
+    wlwin_round_fill(w, fb.field.x, fb.field.y, fb.field.w, fb.field.h, 8, COL_BG);
+    magnifier(w, fb.field.x + 12, fb.field.y + fb.field.h / 2 - 1, COL_DIM, COL_BG);
+    int tx = fb.field.x + FIND_TEXT_X, ty = fb.field.y + (fb.field.h - LM_FONT_H) / 2, room = LM_MAX(fb.field.w - FIND_TEXT_X - 6, 1);
+    if (!f->query[0] && !focus)
+        wlwin_text(w, tx, ty, "Search", 1, COL_DIM, room);
+    else
+        wltext_paint(w, tx, ty, room, f->query, focus, COL_FG, lm_theme.button_hover, COL_FG);
+    find_button(w, a, &fb.contents, fb.narrow ? "Txt" : "Contents", f->contents);
+    find_button(w, a, &fb.home, fb.narrow ? "~" : "Home", f->home);
+    find_button(w, a, &fb.close, "x", false);
+}
+
+static int pane_at(const struct app *a, int x);
+
+/* The pane whose search line is at (x, y), -1 for none. */
+static int find_pane_at(const struct app *a, int x, int y)
+{
+    if (!g_find_h || y < TOOL_H + g_tabs_h || y >= head_top() || x < body_x(a))
+        return -1;
+    int i = pane_at(a, x);
+    return a->pane[i].found && !pane_is_preview(a, i) ? i : -1;
+}
+
+static void find_press(struct app *a, int x, int y)
+{
+    int i = find_pane_at(a, x, y);
+    if (i < 0)
+        return;
+    if (i != a->act) {
+        a->act = i;
+        set_title(a);
+    }
+    struct found *f = a->pane[i].found;
+    struct findbar fb;
+    find_layout(a, i, &fb);
+    if (in_rect(&fb.close, x, y)) {
+        search_close(a, i);
+    } else if (in_rect(&fb.contents, x, y) || in_rect(&fb.home, x, y)) {
+        if (in_rect(&fb.home, x, y))
+            f->home = !f->home;
+        else
+            f->contents = !f->contents;
+        search_run(a, &a->pane[i]);
+        a->find_focus = true;
+    } else if (in_rect(&fb.field, x, y)) {
+        a->find_focus = true;
+        wltext_click(f->query, x - fb.field.x - FIND_TEXT_X, (a->win.mods & LM_MOD_SHIFT) != 0);
+    }
+    a->win.redraw = true;
+}
+
+/* For the tests: the searches, where their lines are and the first hits. */
+static void find_dump(FILE *f, const struct app *a)
+{
+    for (int i = 0; i < 2; i++) {
+        const struct pane *p = &a->pane[i];
+        if (!p->found)
+            continue;
+        const struct found *s = p->found;
+        fprintf(f, "find %d focus=%d running=%d n=%d contents=%d home=%d cut=%d query=%s\n", i, find_keys(a) && i == a->act, s->run || s->due, p->n, s->contents,
+                s->home, s->st.cut, s->query);
+        if (pane_listed(a, i)) {
+            struct findbar fb;
+            find_layout(a, i, &fb);
+            const struct { const char *name; const struct lm_rect *r; } b[] = { { "field", &fb.field }, { "contents", &fb.contents }, { "home", &fb.home }, { "close", &fb.close } };
+            for (int k = 0; k < 4; k++)
+                fprintf(f, "findrect %d %s %d %d %d %d\n", i, b[k].name, b[k].r->x, b[k].r->y, b[k].r->w, b[k].r->h);
+        }
+        for (int r = 0; r < p->n && r < 40; r++)
+            fprintf(f, "hit %d %d %s\n", i, r, p->e[r].name);
+        const struct entry *e = row_entry(p, p->sel);
+        if (e)
+            fprintf(f, "hitsel %d %s\nhitnote %d %s\n", i, e->name, i, e->note ? e->note : "-");
     }
 }
 
@@ -8047,11 +8614,21 @@ static void status_summary(const struct app *a, char *out, size_t n)
         }
     }
     int k = snprintf(out, n, "%d folder%s, %d file%s", dirs, dirs == 1 ? "" : "s", files, files == 1 ? "" : "s");
+    if (p->found) {
+        const struct found *f = p->found;
+        k = snprintf(out, n, "%d found%s", p->n, f->st.cut ? " (it stopped there)" : "");
+        if (f->run && k > 0 && (size_t)k < n)
+            k += snprintf(out + k, n - (size_t)k, "   searching: %ld folder%s", f->st.folders, f->st.folders == 1 ? "" : "s");
+        else if (f->st.unread && k > 0 && (size_t)k < n)
+            k += snprintf(out + k, n - (size_t)k, "   %ld folder%s could not be read", f->st.unread, f->st.unread == 1 ? "" : "s");
+    }
     if (marked && k > 0 && (size_t)k < n) {
         char sz[32];
         human_size((off_t)msize, sz, sizeof(sz));
         k += snprintf(out + k, n - (size_t)k, ", %d marked (%s)", marked, sz);
     }
+    if (p->found)
+        return;
     static char of[PATH_MAX];
     static char free_text[56];
     static int64_t at;
@@ -8197,6 +8774,7 @@ static void files_dump(struct app *a)
     nav_dump(f, a);
     icons_dump(f, a);
     tabs_dump(f, a);
+    find_dump(f, a);
     if (term_h(a)) {
         fprintf(f, "termfocus %d\n", a->term_focus ? 1 : 0);
         tp_dump(a->tp, f);
@@ -8470,6 +9048,7 @@ static void paint_help(struct wlwin *w)
         "Ctrl+I            icons or list; their size: Ctrl+plus / minus / 0 or Ctrl+wheel",
         "Ctrl+D            this folder into Places (a right click there takes places out)",
         "F12               the terminal under the panes; Shift+F12 the keyboard to it and back",
+        "Ctrl+F            search here and below; Enter / Down: to the list; Ctrl+Enter: its folder; Esc: back",
         "Ctrl+Shift+T      new tab; Ctrl+W close; Ctrl+Tab / Alt+1..9 switch; middle click: a folder in a tab",
         "Ctrl+N / Network  network drives (smb:// and sftp://); Ctrl+K connect to a server",
         "Ctrl+U            disk usage of this folder (mellagui-du)",
@@ -8687,6 +9266,9 @@ static void paint(struct wlwin *w)
     for (int i = 0; i < 2 && g_tabs_h; i++)
         if (two_columns(a) || i == a->act)
             paint_tabs(w, a, i);
+    for (int i = 0; i < 2 && g_find_h; i++)
+        if (two_columns(a) || i == a->act)
+            paint_find(w, a, i);
     paint_places(w, a);
     paint_nav(w, a);
     if (term_h(a)) {
@@ -8711,6 +9293,8 @@ static void paint(struct wlwin *w)
             if (*t == 'T')
                 *t = ' ';
         snprintf(status, sizeof(status), "%s  was in %s  (deleted %s)", e->name, origin, odate);
+    } else if (e && e->note) {                                          /* a hit in a file's contents: the line */
+        snprintf(status, sizeof(status), "%.*s   %s", PATH_MAX / 2, base_of(e->name), e->note);
     } else if (e && a->dual) {
         char sz[32], tm[32];
         struct tm lt;
@@ -8889,6 +9473,7 @@ static int pane_at(const struct app *a, int x)
 
 static void click(struct app *a, uint32_t time_ms)
 {
+    a->find_focus = false;                                              /* (a press on a search's field takes it back) */
     int x = (int)a->px, y = (int)a->py;
     int h = hover_at(a, a->px, a->py);
     if (h >= 300) {
@@ -8933,8 +9518,12 @@ static void click(struct app *a, uint32_t time_ms)
         return;
     }
     int idx = pane_at(a, x);
-    if (g_tabs_h && y < head_top()) {                                     /* the strip of tabs */
+    if (g_tabs_h && y < TOOL_H + g_tabs_h) {                              /* the strip of tabs */
         tab_press(a, idx, 272);
+        return;
+    }
+    if (g_find_h && y < head_top()) {
+        find_press(a, x, y);
         return;
     }
     if (pane_is_preview(a, idx)) {
@@ -9007,7 +9596,7 @@ static void middle_click(struct app *a)
     if (y < TOOL_H || y >= a->win.bh - bottom_h(a) || (places_w(a) && x < body_x(a)) || (g_rails && x < RAILS_W))
         return;
     int idx = pane_at(a, x);
-    if (g_tabs_h && y < head_top()) {
+    if (g_tabs_h && y < TOOL_H + g_tabs_h) {
         tab_press(a, idx, 274);
         return;
     }
@@ -9120,7 +9709,7 @@ static void start_file_drag(struct app *a)
     if (count > 0 && uris) {
         char label[96];
         if (count == 1)
-            snprintf(label, sizeof(label), "%s", first);
+            snprintf(label, sizeof(label), "%s", base_of(first));
         else
             snprintf(label, sizeof(label), "%d files", count);
         if (!wlclip_drag_files(&a->clip, uris, text, label))
@@ -9150,7 +9739,7 @@ static bool drop_target(const struct app *a, double x, double y, int *pane, int 
         if (e && e->dir && !e->broken)
             *row = r;
     }
-    return true;
+    return !p->found || *row >= 0;                                      /* (search results are no folder: only their folders take files) */
 }
 
 /* Something is dragged over the window (the desktop's icons, a browser's download): light the pane or folder that would take it. */
@@ -9296,7 +9885,13 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             break;
         }
         if (args[2].u == 273 && args[3].u == 1) {                       /* BTN_RIGHT while a text prompt is asking: Cut / Copy / Paste / Clear */
-            if (a->prompt == P_NONE && !a->help && in_places(a, (int)a->px, (int)a->py)) {
+            if (a->prompt == P_NONE && !a->help && find_pane_at(a, (int)a->px, (int)a->py) >= 0) {      /* a search's field */
+                find_press(a, (int)a->px, (int)a->py);
+                if (find_keys(a)) {
+                    a->menu_kind = 8;
+                    wlwin_menu(w, wltext_menu(cur(a)->found->query));
+                }
+            } else if (a->prompt == P_NONE && !a->help && in_places(a, (int)a->px, (int)a->py)) {
                 places_menu(a, (int)a->px, (int)a->py);
             } else if (a->prompt != P_NONE && !prompt_is_question(a->prompt) && a->prompt != P_NETPASS) {
                 a->menu_kind = 0;
@@ -9310,7 +9905,17 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 bool in_list;
                 int row = row_under_pointer(a, &in_list);
                 const struct entry *e = row >= 0 ? row_entry(cur(a), row) : NULL;
-                if (e) {
+                if (in_list)
+                    a->find_focus = false;
+                if (e && cur(a)->found) {
+                    select_row(a, row);
+                    a->menu_kind = 7;
+                    wlwin_menu(w, e->dir ? "Open\n~Edit\nShow in its folder\nRename...\nCopy...\nMove...\nDelete...\nCompress...\nOpen in new tab" :
+                                           "Open\nEdit\nShow in its folder\nRename...\nCopy...\nMove...\nDelete...\nCompress...");
+                } else if (in_list && cur(a)->found) {
+                    a->menu_kind = 9;
+                    wlwin_menu(w, "Search again\nIcons or list\nClose the search");
+                } else if (e) {
                     select_row(a, row);
                     a->menu_kind = 1;
                     wlwin_menu(w, e->dir && g_nav ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nAdd to Places\nOpen in new tab" :
@@ -9464,6 +10069,35 @@ static void menu_event(struct wlwin *w, int index)
             }
         } else if (index < 8)
             press_fkey(a, fkey[index]);
+    } else if (kind == 7 && cur(a)->found) {                            /* a hit */
+        static const int fkey[7] = { -1, F_EDIT, -1, F_RENAME, F_COPY, F_MOVE, F_DELETE };
+        const struct entry *e = row_entry(cur(a), cur(a)->sel);
+        if (index == 0)
+            open_selected(a);
+        else if (index == 2)
+            search_show(a);
+        else if (index == 7)
+            compress_selected(a);
+        else if (index == 8 && e && e->dir) {
+            char path[PATH_MAX];
+            join_path(cur(a)->cwd, e->name, path, sizeof(path));
+            tab_behind(a, path);
+        } else if (index < 7)
+            press_fkey(a, fkey[index]);
+    } else if (kind == 8 && cur(a)->found) {                            /* a search's field */
+        struct found *f = cur(a)->found;
+        char was[sizeof(f->query)];
+        snprintf(was, sizeof(was), "%s", f->query);
+        wltext_menu_do(&a->clip, f->query, sizeof(f->query), index);
+        if (strcmp(was, f->query))
+            f->due = now_ms() + FIND_WAIT;
+    } else if (kind == 9 && cur(a)->found) {
+        if (index == 0)
+            search_run(a, cur(a));
+        else if (index == 1)
+            toggle_view(a);
+        else
+            search_close(a, a->act);
     } else if (kind == 4 || kind == 5) {
         places_menu_do(a, kind, index);
     } else if (kind == 6) {
@@ -9898,6 +10532,124 @@ static void tabs_selftest(void)
     rmdir(d[2]);
     rmdir(dir);
     g_tabs_h = 0;
+}
+
+/* The walk of pane 0 to its end (the selftest has no loop). */
+static void search_wait(struct app *a)
+{
+    for (int i = 0; i < 500 && (a->pane[0].found->run || a->pane[0].found->due); i++) {
+        search_tick(a);
+        usleep(10000);
+    }
+}
+
+static int hit_row(const struct pane *p, const char *name)
+{
+    for (int r = 0; r < rows(p); r++)
+        if (!strcmp(row_name(p, r), name))
+            return r;
+    return -1;
+}
+
+static void find_selftest(void)
+{
+    CHECK(fsearch_name_fits("\xc3\x9clevaade.txt", "\xc3\xbcleva"), "an Estonian capital");
+    CHECK(fsearch_name_fits("\xc5\xa0OKOLAAD", "\xc5\xa1oko") && fsearch_name_fits("\xc3\x95un", "\xc3\xb5UN"), "S with a caron, O with a tilde");
+    CHECK(fsearch_name_fits("report-07.TXT", "*.txt") && fsearch_name_fits("report-07.txt", "report-??.t*") && !fsearch_name_fits("report-7.txt", "report-??.*"), "patterns");
+    CHECK(fsearch_name_fits("a.\xc3\xb5", "?.?") && !fsearch_name_fits("notes.txt", "*.tx") && !fsearch_name_fits("x", ""), "? is one character, the whole name has to fit");
+    static struct app a;
+    memset(&a, 0, sizeof(a));
+    a.dual = true;
+    a.ino_fd = -1;
+    a.sync_jobs = true;
+    a.win.bw = 800;
+    a.win.bh = 400;
+    a.rows_visible = 10;
+    char dir[] = "/tmp/mellagui-files-find-XXXXXX", path[PATH_MAX];
+    if (!mkdtemp(dir))
+        return;
+    static const char *const folders[] = { "one", "one/two", ".dot", "to" };
+    for (int i = 0; i < 4; i++) {
+        snprintf(path, sizeof(path), "%s/%s", dir, folders[i]);
+        mkdir(path, 0700);
+    }
+    touch(dir, "zebra.txt", "nothing\n", 8);
+    touch(dir, "one/two/Zebra-2.log", "x\n", 2);
+    touch(dir, ".dot/zebra.hidden", "x\n", 2);
+    touch(dir, "one/notes.md", "first\nthe \xc3\x9cKS word\tis here\n", 28);
+    touch(dir, "one/blob.bin", "\xc3\xbcks\0\xc3\xbcks", 9);
+    snprintf(path, sizeof(path), "%s/one/loop", dir);
+    CHECK(symlink(dir, path) == 0, "a link back up");
+    go_to(&a, &a.pane[0], dir, NULL);
+    go_to(&a, &a.pane[1], dir, NULL);
+    search_open(&a);
+    struct pane *p = &a.pane[0];
+    CHECK(p->found && find_keys(&a) && p->n == 0 && !has_up(p) && g_find_h == FIND_H, "an empty search");
+    snprintf(p->found->query, sizeof(p->found->query), "zebra");
+    search_run(&a, p);
+    search_wait(&a);
+    CHECK(p->n == 2 && hit_row(p, "zebra.txt") >= 0 && hit_row(p, "one/two/Zebra-2.log") >= 0, "by name, below, not in hidden folders: %d", p->n);
+    CHECK(!strcmp(row_name(p, 0), "one/two/Zebra-2.log"), "sorted by the last part: %s", row_name(p, 0));
+    a.show_hidden = true;
+    search_run(&a, p);
+    search_wait(&a);
+    CHECK(p->n == 3 && hit_row(p, ".dot/zebra.hidden") >= 0, "hidden ones when they are shown: %d", p->n);
+    a.show_hidden = false;
+    snprintf(p->found->query, sizeof(p->found->query), "\xc3\xbcks");
+    search_run(&a, p);
+    search_wait(&a);
+    CHECK(p->n == 0, "no such name: %d", p->n);
+    p->found->contents = true;
+    search_run(&a, p);
+    search_wait(&a);
+    CHECK(p->n == 1 && !strcmp(p->e[0].name, "one/notes.md") && p->e[0].note && !strcmp(p->e[0].note, "line 2: the \xc3\x9cKS word is here"),
+          "in the contents, not in a binary file: %d %s", p->n, p->n && p->e[0].note ? p->e[0].note : "-");
+    /* operations on hits: a copy arrives under its last part, two of one name do not collide, a renamed folder takes its hits along */
+    p->found->contents = false;
+    snprintf(p->found->query, sizeof(p->found->query), "t");
+    search_run(&a, p);
+    search_wait(&a);
+    int two = hit_row(p, "one/two");
+    CHECK(two >= 0 && hit_row(p, "to") >= 0, "folders are found too");
+    for (int i = 0; i < p->n; i++)
+        p->e[i].marked = !strcmp(p->e[i].name, "one/two") || !strcmp(p->e[i].name, "zebra.txt");
+    snprintf(path, sizeof(path), "%s/to", dir);
+    do_copy_move(&a, path, false);
+    snprintf(path, sizeof(path), "%s/to/two/Zebra-2.log", dir);
+    CHECK(exists_any(path), "a folder further down is copied under its own name");
+    snprintf(path, sizeof(path), "%s/to/zebra.txt", dir);
+    CHECK(exists_any(path), "and the file beside it");
+    p->sel = hit_row(p, "one/two");
+    do_rename(&a, "duo");
+    snprintf(path, sizeof(path), "%s/one/duo", dir);
+    CHECK(exists_any(path) && hit_row(p, "one/duo") == p->sel && p->found, "renamed where it lies: %s", row_name(p, p->sel));
+    p->sel = hit_row(p, "one/notes.md");
+    search_show(&a);
+    CHECK(!p->found && !strcmp(row_name(p, p->sel), "notes.md") && strstr(p->cwd, "/one") && g_find_h == 0, "a hit in its folder: %s %s", p->cwd, row_name(p, p->sel));
+    search_open(&a);
+    snprintf(p->found->query, sizeof(p->found->query), "notes");
+    search_run(&a, p);
+    search_wait(&a);
+    CHECK(p->n == 1, "again: %d", p->n);
+    snprintf(path, sizeof(path), "%s/one/notes.md", dir);
+    unlink(path);
+    reread(&a);
+    CHECK(p->found && p->n == 0, "what is gone leaves the list: %d", p->n);
+    go_up(&a);
+    CHECK(!p->found && strstr(p->cwd, "/one"), "back where the search began: %s", p->cwd);
+    search_open(&a);                                                    /* a search that is walked away from */
+    snprintf(p->found->query, sizeof(p->found->query), "e");
+    p->found->home = false;
+    search_run(&a, p);
+    search_close(&a, 0);
+    CHECK(!p->found, "left while it runs");
+    for (int i = 0; i < 2; i++) {
+        entries_free(&a.pane[i]);
+        free(a.pane[i].e);
+        while (a.hist[i].n)
+            history_drop(&a.hist[i], 0);
+    }
+    remove_tree(dir, 0, path, sizeof(path));
 }
 
 static int selftest(void)
@@ -10415,6 +11167,7 @@ static int selftest(void)
     nav_selftest();
     icons_selftest();
     tabs_selftest();
+    find_selftest();
     puts(bad ? "selftest FAILED" : "selftest ok");
     return bad ? 1 : 0;
 }
@@ -10565,6 +11318,8 @@ static void watch_sync(struct app *a)
 /* Whether the folder of `p` lists as it did (names, kinds, sizes, times): reading it again would change nothing, and would only restart the preview. */
 static bool pane_unchanged(const struct app *a, const struct pane *p)
 {
+    if (p->found)
+        return found_unchanged(p);
     struct pane tmp = { 0 };
     tmp.sort = p->sort;
     tmp.sort_desc = p->sort_desc;
@@ -10619,7 +11374,7 @@ static void watch_poll(struct app *a)
                     bool loaded = a->pv.loaded;
                     off_t sz = was ? was->size : 0;
                     time_t mt = was ? was->mtime : 0;
-                    char name[NAME_MAX + 1];
+                    char name[PATH_MAX];
                     snprintf(name, sizeof(name), "%s", was ? was->name : "");
                     reread_pane(a, &a->pane[i]);
                     const struct entry *now = row_entry(cur(a), cur(a)->sel);
@@ -10939,9 +11694,17 @@ int main(int argc, char **argv)
         }
         if (a.term_wait)
             timeout = (int)LM_CLAMP(timeout, 0, 60);
+        for (int i = 0; i < 2; i++) {                                   /* a search waits for the typing to rest, or runs */
+            const struct found *f = a.pane[i].found;
+            if (f && f->run)
+                timeout = LM_MIN(timeout, 60);
+            if (f && f->due)
+                timeout = (int)LM_CLAMP(f->due - now_ms(), 1, timeout);
+        }
         if (!(tp_running(a.tp) ? wlwin_step_fd(&a.win, timeout, tp_fd(a.tp)) : wlwin_step(&a.win, timeout)))
             break;
         term_tick(&a);
+        search_tick(&a);
         if (a.preview && !a.pv.loaded && a.pv.want[0] && now_ms() >= a.pv.due)
             a.win.redraw = true;
         if (a.preview && a.pv.kind == PV_VIDEO_WAIT)                    /* (preview_update collects the picture when it is painted) */

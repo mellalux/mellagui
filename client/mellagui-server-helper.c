@@ -3,7 +3,8 @@
  * and output (the protocol is in srvrules.h) and ends when the window closes the pipe, logs out, or has said nothing for a quarter of an hour.
  *
  * It does a fixed list of things only: systemctl enable / disable / restart / reload / start / stop of a named unit, reading, writing and
- * removing the settings files of srvrules.h (and reading their backups), and `sshd -T`. A write keeps the old file in /var/backups/mellagui-server, runs the program that checks the settings and puts the
+ * removing the settings files of srvrules.h (and reading their backups), `sshd -T`, and the people and groups with numbers from SRV_UID_MIN up
+ * (add, password, delete, administrator, members: the rules are in account_cmd / group_cmd). A write keeps the old file in /var/backups/mellagui-server, runs the program that checks the settings and puts the
  * old file back when that says no (or when taking the change into use fails). A change that could lock the machine away (SSH, the network, the
  * firewall) is taken back by this program unless the window confirms it within SRV_GUARD_S seconds - also when the window dies.
  *
@@ -83,22 +84,32 @@ static void reply(const char *word, const char *fmt, ...)
     reply_data(word, text, n < 0 ? 0 : (size_t)n < sizeof(text) ? (size_t)n : sizeof(text) - 1);
 }
 
-/* Runs a program, its output (both streams) into out; the exit status, -1 when it could not run or took too long. */
-static int run(const char *const *argv, char *out, size_t n)
+/* Runs a program, its output (both streams) into out; the exit status, -1 when it could not run or took too long. `input` (a few hundred bytes at
+ * most: it goes into the pipe before the program has read any) is what the program reads; NULL: nothing. */
+static int run_in(const char *const *argv, char *out, size_t n, const char *input, size_t inlen)
 {
     out[0] = 0;
-    int po[2];
+    int po[2], pi[2] = { -1, -1 };
     if (pipe2(po, O_CLOEXEC) < 0)
         return -1;
-    pid_t pid = fork();
-    if (pid < 0) {
+    if (input && pipe2(pi, O_CLOEXEC) < 0) {
         close(po[0]);
         close(po[1]);
         return -1;
     }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(po[0]);
+        close(po[1]);
+        if (input) {
+            close(pi[0]);
+            close(pi[1]);
+        }
+        return -1;
+    }
     if (pid == 0) {
         setpgid(0, 0);
-        int nul = open("/dev/null", O_RDONLY);
+        int nul = input ? pi[0] : open("/dev/null", O_RDONLY);
         dup2(nul, 0);
         dup2(po[1], 1);
         dup2(po[1], 2);
@@ -121,6 +132,12 @@ static int run(const char *const *argv, char *out, size_t n)
         _exit(127);
     }
     close(po[1]);
+    if (input) {
+        close(pi[0]);
+        signal(SIGPIPE, SIG_IGN);
+        write_all(pi[1], input, inlen < 4096 ? inlen : 4096);
+        close(pi[1]);
+    }
     size_t len = 0;
     long long t0 = now_ms();
     bool late = false;
@@ -148,6 +165,11 @@ static int run(const char *const *argv, char *out, size_t n)
     while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
         ;
     return !late && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static int run(const char *const *argv, char *out, size_t n)
+{
+    return run_in(argv, out, n, NULL, 0);
 }
 
 /* The file a name stands for: a link (sites-enabled/x) is followed, and must still lead to an allowed place. False with a reply sent. */
@@ -554,6 +576,303 @@ static void sshd_cmd(void)
         reply_data("err", out, strlen(out));
 }
 
+
+/* ---- people and groups ---------------------------------------------------------------------------------------------------- */
+
+/* The fields of the line of /etc/passwd or /etc/group that starts with `name` (f[0] is the name); false when there is none. */
+static bool db_find(const char *file, const char *name, char f[7][160], int nf)
+{
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s%s", g_root, file);
+    size_t n = 0;
+    char *d = slurp(path, &n);
+    if (!d)
+        return false;
+    d[n] = 0;
+    bool found = false;
+    for (char *p = d; *p && !found;) {
+        size_t l = strcspn(p, "\n");
+        const char *line = p;
+        p += l + (p[l] ? 1 : 0);
+        if (strncmp(line, name, strlen(name)) || line[strlen(name)] != ':')
+            continue;
+        found = true;
+        for (int i = 0; i < nf; i++) {
+            size_t k = 0;
+            while (k < l && line[k] != ':')
+                k++;
+            snprintf(f[i], 160, "%.*s", (int)(k < 159 ? k : 159), line);
+            line += k < l ? k + 1 : k;
+            l -= k < l ? k + 1 : k;
+        }
+    }
+    free(d);
+    return found;
+}
+
+static bool member_of(const char *members, const char *name)
+{
+    size_t nl = strlen(name);
+    for (const char *s = members; *s;) {
+        size_t k = strcspn(s, ",");
+        if (k == nl && !strncmp(s, name, nl))
+            return true;
+        s += k + (s[k] ? 1 : 0);
+    }
+    return false;
+}
+
+/* The group that makes an administrator here: sudo, else admin, else wheel. */
+static bool admin_group(char *name, char *members, size_t n)
+{
+    static const char *const names[] = { "sudo", "admin", "wheel" };
+    for (size_t i = 0; i < 3; i++) {
+        char f[7][160];
+        if (db_find("/etc/group", names[i], f, 4)) {
+            snprintf(name, 32, "%s", names[i]);
+            snprintf(members, n, "%s", f[3]);
+            return true;
+        }
+    }
+    return false;
+}
+
+static int count_members(const char *members)
+{
+    int k = 0;
+    for (const char *s = members; *s;) {
+        size_t l = strcspn(s, ",");
+        k += l > 0;
+        s += l + (s[l] ? 1 : 0);
+    }
+    return k;
+}
+
+/* A person of this program's (a number in SRV_UID_MIN..SRV_UID_MAX). False, with the reply sent, otherwise. */
+static bool person(const char *name, unsigned *gid)
+{
+    char f[7][160];
+    if (!db_find("/etc/passwd", name, f, 7)) {
+        reply("err", "There is nobody called %s", name);
+        return false;
+    }
+    unsigned long uid = strtoul(f[2], NULL, 10);
+    if (uid < SRV_UID_MIN || uid > SRV_UID_MAX) {
+        reply("err", "%s belongs to the system: this program leaves it alone", name);
+        return false;
+    }
+    if (gid)
+        *gid = (unsigned)strtoul(f[3], NULL, 10);
+    return true;
+}
+
+static bool is_self(const char *name)
+{
+    const char *me = getenv("SUDO_USER");
+    return me && !strcmp(me, name);
+}
+
+static bool password_ok(const char *pw, size_t n)
+{
+    if (n < 1 || n > SRV_PW_MAX)
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if (pw[i] == '\n' || pw[i] == 0)
+            return false;
+    return true;
+}
+
+/* chpasswd reads "name:password" lines. */
+static int set_password(const char *name, const char *pw, size_t n, char *out, size_t on)
+{
+    char line[SRV_PW_MAX + 80];
+    int k = snprintf(line, sizeof(line), "%s:", name);
+    memcpy(line + k, pw, n);
+    line[k + n] = '\n';
+    const char *argv[] = { "chpasswd", NULL };
+    int rc = run_in(argv, out, on, line, (size_t)k + n + 1);
+    explicit_bzero(line, sizeof(line));
+    return rc;
+}
+
+static void done(int rc, const char *out, const char *ok_text)
+{
+    if (rc == 0)
+        reply("ok", "%s", ok_text);
+    else
+        reply("err", "%s", out[0] ? out : "The program failed");
+}
+
+/* How many bytes follow the line of an account request (0 for most); false when the line is not right (and nothing can be trusted after it). */
+static bool account_len(const char *line, size_t *n)
+{
+    char verb[16], name[64];
+    unsigned long long k = 0;
+    *n = 0;
+    if (strncmp(line, "account ", 8))
+        return true;
+    if (sscanf(line + 8, "%15s %63s %llu", verb, name, &k) >= 2 && (!strcmp(verb, "add") || !strcmp(verb, "passwd"))) {
+        if (sscanf(line + 8, "%15s %63s %llu", verb, name, &k) != 3 || k > SRV_PW_MAX)
+            return false;
+        *n = (size_t)k;
+    }
+    return true;
+}
+
+static void account_cmd(const char *line, const char *data, size_t n)
+{
+    char buf[1024], *sv, out[2000];
+    snprintf(buf, sizeof(buf), "%s", line + 8);
+    char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv);
+    if (!verb || !name || !srv_name_ok(name)) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    char f[7][160];
+    unsigned gid;
+    if (!strcmp(verb, "add")) {
+        strtok_r(NULL, " ", &sv);                                       /* (the length of the password) */
+        char *full = sv ? sv : "";
+        while (*full == ' ')
+            full++;
+        if (!srv_gecos_ok(full) || (n && !password_ok(data, n))) {
+            reply("err", "The name or the password is not one this program takes");
+            return;
+        }
+        if (db_find("/etc/passwd", name, f, 7) || db_find("/etc/group", name, f, 4)) {
+            reply("err", "There is a person or a group called %s already", name);
+            return;
+        }
+        const char *argv[] = { "useradd", "-m", "-s", "/bin/bash", "-c", full, "--", name, NULL };
+        int rc = run(argv, out, sizeof(out));
+        if (rc == 0 && n && set_password(name, data, n, out, sizeof(out)) != 0) {
+            char gone[400];
+            const char *undo[] = { "userdel", "-r", name, NULL };
+            run(undo, gone, sizeof(gone));
+            reply("err", "The password was not accepted, nobody was added:\n%s", out);
+            return;
+        }
+        done(rc, out, "added");
+    } else if (!strcmp(verb, "passwd")) {
+        if (!person(name, NULL))
+            return;
+        if (!password_ok(data, n)) {
+            reply("err", "That is not a password this program takes");
+            return;
+        }
+        done(set_password(name, data, n, out, sizeof(out)), out, "changed");
+    } else if (!strcmp(verb, "del")) {
+        char *home = strtok_r(NULL, " ", &sv);
+        if (!home || (strcmp(home, "0") && strcmp(home, "1"))) {
+            reply("err", "Not something this program does");
+            return;
+        }
+        if (!person(name, &gid))
+            return;
+        if (is_self(name)) {
+            reply("err", "%s is the one who is logged in: nobody deletes themselves here", name);
+            return;
+        }
+        char ag[32], am[400];
+        if (admin_group(ag, am, sizeof(am)) && member_of(am, name) && count_members(am) < 2) {
+            reply("err", "%s is the last administrator", name);
+            return;
+        }
+        const char *argv[] = { "userdel", home[0] == '1' ? "-r" : "--", name, NULL };
+        done(run(argv, out, sizeof(out)), out, "deleted");
+    } else if (!strcmp(verb, "admin")) {
+        char *on = strtok_r(NULL, " ", &sv);
+        char ag[32], am[400];
+        if (!on || (strcmp(on, "0") && strcmp(on, "1"))) {
+            reply("err", "Not something this program does");
+            return;
+        }
+        if (!person(name, NULL))
+            return;
+        if (!admin_group(ag, am, sizeof(am))) {
+            reply("err", "This machine has no sudo, admin or wheel group");
+            return;
+        }
+        if (on[0] == '0' && is_self(name)) {
+            reply("err", "%s is the one who is logged in: take someone else out of the administrators", name);
+            return;
+        }
+        if (on[0] == '0' && member_of(am, name) && count_members(am) < 2) {
+            reply("err", "%s is the last administrator", name);
+            return;
+        }
+        const char *argv[] = { "gpasswd", on[0] == '1' ? "-a" : "-d", name, ag, NULL };
+        done(run(argv, out, sizeof(out)), out, on[0] == '1' ? "is an administrator" : "is no administrator");
+    } else {
+        reply("err", "Not something this program does");
+    }
+}
+
+static void group_cmd(const char *line)
+{
+    char buf[1024], *sv, out[2000];
+    snprintf(buf, sizeof(buf), "%s", line + 6);
+    char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv);
+    char f[7][160];
+    if (!verb || !name || !srv_name_ok(name)) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    if (!strcmp(verb, "add")) {
+        if (db_find("/etc/group", name, f, 4) || db_find("/etc/passwd", name, f, 7)) {
+            reply("err", "There is a group or a person called %s already", name);
+            return;
+        }
+        const char *argv[] = { "groupadd", "--", name, NULL };
+        done(run(argv, out, sizeof(out)), out, "added");
+        return;
+    }
+    if (!db_find("/etc/group", name, f, 4)) {
+        reply("err", "There is no group called %s", name);
+        return;
+    }
+    unsigned long g = strtoul(f[2], NULL, 10);
+    bool own = g >= SRV_UID_MIN && g <= SRV_UID_MAX;
+    if (!strcmp(verb, "del")) {
+        if (!own) {
+            reply("err", "%s belongs to the system: this program leaves it alone", name);
+            return;
+        }
+        const char *argv[] = { "groupdel", "--", name, NULL };
+        done(run(argv, out, sizeof(out)), out, "deleted");
+    } else if (!strcmp(verb, "member")) {
+        char *who = strtok_r(NULL, " ", &sv), *on = strtok_r(NULL, " ", &sv);
+        bool listed = own;
+        for (size_t i = 0; i < sizeof(SRV_GROUPS) / sizeof(SRV_GROUPS[0]); i++)
+            listed |= !strcmp(SRV_GROUPS[i], name);
+        unsigned pg;
+        if (!who || !srv_name_ok(who) || !on || (strcmp(on, "0") && strcmp(on, "1"))) {
+            reply("err", "Not something this program does");
+            return;
+        }
+        if (!person(who, &pg))
+            return;
+        if (!listed) {
+            reply("err", "%s belongs to the system: this program leaves its members alone", name);
+            return;
+        }
+        if (pg == g) {
+            reply("err", "%s's own group: the group stays with the person", who);
+            return;
+        }
+        char ag[32], am[400];
+        if (on[0] == '0' && admin_group(ag, am, sizeof(am)) && !strcmp(ag, name) && member_of(am, who) && (is_self(who) || count_members(am) < 2)) {
+            reply("err", is_self(who) ? "%s is the one who is logged in: take someone else out of the administrators"
+                                      : "%s is the last administrator", who);
+            return;
+        }
+        const char *argv[] = { "gpasswd", on[0] == '1' ? "-a" : "-d", who, name, NULL };
+        done(run(argv, out, sizeof(out)), out, on[0] == '1' ? "is a member" : "is no member");
+    } else {
+        reply("err", "Not something this program does");
+    }
+}
+
 static void on_signal(int sig)
 {
     (void)sig;
@@ -635,6 +954,18 @@ int main(void)
                     break;                                              /* not all of it is here yet */
                 change(path, hash, in + used, n);
                 used += n;
+            } else if (!strncmp(cmd, "account ", 8)) {
+                size_t n;
+                if (!account_len(cmd, &n)) {
+                    g_stop = 1;                                         /* (the bytes that follow cannot be told from requests) */
+                    break;
+                }
+                if (len < used + n)
+                    break;
+                account_cmd(cmd, in + used, n);
+                used += n;
+            } else if (!strncmp(cmd, "group ", 6)) {
+                group_cmd(cmd);
             } else if (!strncmp(cmd, "unit ", 5)) {
                 unit_cmd(cmd + 5);
             } else if (!strncmp(cmd, "read ", 5)) {

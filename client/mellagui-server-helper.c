@@ -275,7 +275,7 @@ static bool put_file(const char *real, const char *data, size_t n)
     bool ok = write_all(fd, data, n);
     if (ok && had && fchown(fd, st.st_uid, st.st_gid) < 0)
         ok = false;
-    if (ok && fchmod(fd, had ? st.st_mode & 07777 : 0644) < 0)
+    if (ok && fchmod(fd, had ? st.st_mode & 07777 : strstr(real, "/etc/netplan/") ? 0600 : 0644) < 0)
         ok = false;
     if (ok && fsync(fd) < 0)
         ok = false;

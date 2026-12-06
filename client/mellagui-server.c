@@ -64,6 +64,7 @@
 #include "metrics.h"
 #include "protocol.h"
 #include "srvedit.h"
+#include "srvnet.h"
 #include "srvrules.h"
 #include "srvsess.h"
 #include "sysinfo.h"
@@ -270,15 +271,16 @@ struct job {
 enum hit_kind {
     H_NONE, H_SIDE, H_TAB, H_SWITCH, H_USWITCH, H_FILE, H_OPEN_LOGS, H_ALERT, H_LOGPRI, H_LOGTIME, H_SEARCH, H_UNIT_CLEAR, H_ALLROW, H_SYSTEM,
     H_RELOAD, H_LINE, H_LOGIN, H_REVIEW, H_RESTORE, H_APPLY, H_DISCARD, H_EDIT, H_PORT, H_SSHPW, H_SSHROOT, H_SSHSAVE, H_UNDO, H_REDO,
-    H_UADD, H_UPASS, H_UADMIN, H_UDEL, H_GADD, H_GDEL, H_GMEM, H_MEMBER
+    H_UADD, H_UPASS, H_UADMIN, H_UDEL, H_GADD, H_GDEL, H_GMEM, H_MEMBER,
+    H_NIF, H_NMODE, H_NFIELD, H_NSAVE
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT };     /* the requests of the helper */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
@@ -447,6 +449,15 @@ struct app {
         bool home;                      /* ACT_DEL: the home folder goes too */
         char err[200];
     } acct;
+    /* the address form of the Network page */
+    int net_state;                      /* 0 not asked, 1 asked, 2 the form is there, 3 it cannot be (net_err says why) */
+    bool net_there, net_touched;        /* the drop-in file exists; the form was changed */
+    char *net_text;                     /* what the drop-in holds (the base of the change) */
+    size_t net_len;
+    char net_err[200];
+    char n_if[24], n_addr[24], n_gw[20], n_dns[80];
+    bool n_dhcp;
+    int nfocus;                         /* 0 none, 1 address, 2 gateway, 3 DNS */
     char acct_what[200];                /* what the request that is on its way does, for the message */
     char grp_open[40];                  /* the group whose members show on the Groups page */
     char msg[300];
@@ -1246,6 +1257,7 @@ static void queue_refresh(struct app *a);
 static void queue_page(struct app *a);
 static void config_list(struct app *a);
 static bool is_ssh(const struct entry *e);
+static bool is_net(const struct entry *e);
 static void ssh_forget(struct app *a);
 
 static void job_done(struct app *a, const struct job *j, int rc, char *out)
@@ -1797,6 +1809,11 @@ static bool is_ssh(const struct entry *e)
     return e && e->k && !strcmp(e->k->abbr, "SSH");
 }
 
+static bool is_net(const struct entry *e)
+{
+    return e && e->k && !strcmp(e->k->abbr, "Net");
+}
+
 /* ---- the settings files of a service --------------------------------------------------------------------------------------- */
 
 static void config_add(struct app *a, const char *path, bool dir, int depth, int more)
@@ -1996,6 +2013,11 @@ static void ssh_forget(struct app *a)
 {
     a->ssh_valid = a->ssh_asked = false;
     a->ssh_err[0] = 0;
+    a->net_state = 0;                                                   /* (the form asks again: it is the files that count) */
+    free(a->net_text);
+    a->net_text = NULL;
+    a->net_err[0] = 0;
+    a->nfocus = 0;
 }
 
 static void still_busy(struct app *a)
@@ -2214,6 +2236,192 @@ static bool acct_submit(struct app *a)
         a->confirm = C_NONE;
     }
     return sent;
+}
+
+/* ---- the address form ------------------------------------------------------------------------------------------------------- */
+
+/* The wired interfaces the form offers (the tests name their own in $MELLAGUI_SERVER_NETIFS). */
+static int net_ifs(const struct app *a, char names[][24], int max)
+{
+    int n = 0;
+    const char *env = getenv("MELLAGUI_SERVER_NETIFS");
+    if (env) {
+        for (const char *s = env; *s && n < max;) {
+            size_t l = strcspn(s, " ");
+            if (l && l < 24)
+                snprintf(names[n++], 24, "%.*s", (int)l, s);
+            s += l + (s[l] ? 1 : 0);
+        }
+        return n;
+    }
+    for (int i = 0; i < a->nnif && n < max; i++)
+        if (srv_net_eligible(a->nif[i].name))
+            snprintf(names[n++], 24, "%s", a->nif[i].name);
+    return n;
+}
+
+/* "192.168.1.20/24" of an interface as it is now. */
+static void live_cidr(const char *ifname, char *out, size_t n)
+{
+    out[0] = 0;
+    struct ifaddrs *ifs = NULL;
+    if (getifaddrs(&ifs) < 0)
+        return;
+    for (struct ifaddrs *i = ifs; i; i = i->ifa_next)
+        if (i->ifa_name && !strcmp(i->ifa_name, ifname) && i->ifa_addr && i->ifa_addr->sa_family == AF_INET && i->ifa_netmask) {
+            char t[INET_ADDRSTRLEN];
+            inet_ntop(AF_INET, &((struct sockaddr_in *)(void *)i->ifa_addr)->sin_addr, t, sizeof(t));
+            unsigned m = ntohl(((struct sockaddr_in *)(void *)i->ifa_netmask)->sin_addr.s_addr);
+            snprintf(out, n, "%s/%d", t, __builtin_popcount(m));
+            break;
+        }
+    freeifaddrs(ifs);
+}
+
+/* The default gateway of an interface and the DNS servers of the machine, as the kernel and resolv.conf say. */
+static void live_route(const char *ifname, char *gw, size_t n)
+{
+    char buf[8192];
+    gw[0] = 0;
+    if (slurp("/proc/net/route", buf, sizeof(buf)) < 0)
+        return;
+    for (char *l = strtok(buf, "\n"); l; l = strtok(NULL, "\n")) {
+        char name[32];
+        unsigned dest, via;
+        if (sscanf(l, "%31s %x %x", name, &dest, &via) == 3 && !strcmp(name, ifname) && dest == 0 && via != 0) {
+            snprintf(gw, n, "%u.%u.%u.%u", via & 255, (via >> 8) & 255, (via >> 16) & 255, via >> 24);
+            return;
+        }
+    }
+}
+
+static void live_dns(char *out, size_t n)
+{
+    char buf[4096];
+    out[0] = 0;
+    if (slurp("/etc/resolv.conf", buf, sizeof(buf)) < 0)
+        return;
+    int k = 0;
+    for (char *l = strtok(buf, "\n"); l && k < 2; l = strtok(NULL, "\n")) {
+        char ip[64];
+        if (sscanf(l, "nameserver %63s", ip) == 1 && srv_net_ip(ip)) {
+            size_t len = strlen(out);
+            snprintf(out + len, n - len, "%s%s", k ? ", " : "", ip);
+            k++;
+        }
+    }
+}
+
+/* The form from what the machine does now (no drop-in file of ours yet): the values are there when "Fixed address" is chosen. */
+static void net_defaults(struct app *a)
+{
+    char names[8][24];
+    int n = net_ifs(a, names, 8);
+    snprintf(a->n_if, sizeof(a->n_if), "%s", n ? names[0] : "");
+    a->n_dhcp = true;
+    live_cidr(a->n_if, a->n_addr, sizeof(a->n_addr));
+    live_route(a->n_if, a->n_gw, sizeof(a->n_gw));
+    live_dns(a->n_dns, sizeof(a->n_dns));
+}
+
+static void net_loaded(struct app *a, const char *text, size_t n)
+{
+    struct srv_net f;
+    free(a->net_text);
+    a->net_text = malloc(n + 1);
+    if (!a->net_text) {
+        a->net_state = 3;
+        snprintf(a->net_err, sizeof(a->net_err), "No memory");
+        return;
+    }
+    memcpy(a->net_text, text, n);
+    a->net_text[n] = 0;
+    a->net_len = n;
+    a->net_there = true;
+    if (!srv_net_parse(text, n, &f)) {
+        a->net_state = 3;
+        snprintf(a->net_err, sizeof(a->net_err), "%s holds something this form did not write: change it as a file under Settings files", SRV_DROPIN_NET);
+        return;
+    }
+    snprintf(a->n_if, sizeof(a->n_if), "%s", f.ifname);
+    a->n_dhcp = f.dhcp;
+    snprintf(a->n_addr, sizeof(a->n_addr), "%s", f.addr);
+    snprintf(a->n_gw, sizeof(a->n_gw), "%s", f.gw);
+    snprintf(a->n_dns, sizeof(a->n_dns), "%s", f.dns);
+    if (!f.dhcp && !f.addr[0])
+        net_defaults(a);
+    a->net_state = 2;
+    a->net_touched = false;
+}
+
+/* Asked for when the Network page is open and the administrator is in: the drop-in file is read by the helper (netplan files are for root only). */
+static void net_ask(struct app *a)
+{
+    a->net_touched = false;
+    a->net_there = false;
+    if (!exists(SRV_DROPIN_NET)) {
+        net_defaults(a);
+        a->net_state = 2;
+        return;
+    }
+    if (srvsess_send(&a->sess, T_NETR, NULL, 0, "read %s", SRV_DROPIN_NET))
+        a->net_state = 1;
+}
+
+static void net_form(const struct app *a, struct srv_net *f)
+{
+    memset(f, 0, sizeof(*f));
+    snprintf(f->ifname, sizeof(f->ifname), "%s", a->n_if);
+    f->dhcp = a->n_dhcp;
+    if (!f->dhcp) {
+        snprintf(f->addr, sizeof(f->addr), "%s", a->n_addr);
+        snprintf(f->gw, sizeof(f->gw), "%s", a->n_gw);
+    }
+    snprintf(f->dns, sizeof(f->dns), "%s", a->n_dns);
+}
+
+static bool net_differs(const struct app *a)
+{
+    if (!a->net_touched)
+        return false;
+    struct srv_net f;
+    net_form(a, &f);
+    size_t n = 0;
+    char *t = srv_net_render(&f, &n);
+    bool d = !t || !a->net_there || n != a->net_len || memcmp(t, a->net_text, n);
+    free(t);
+    return d;
+}
+
+/* The form's values put into the draft of the drop-in; then the Changes page shows the difference. */
+static void net_save(struct app *a)
+{
+    struct srv_net f;
+    char why[200];
+    net_form(a, &f);
+    if (a->net_state != 2 || !net_differs(a))
+        return;
+    if (!srv_net_check(&f, why, sizeof(why))) {
+        msg(a, "%s", why);
+        return;
+    }
+    size_t n = 0;
+    char *t = srv_net_render(&f, &n);
+    struct srv_draft *d = t ? srv_draft_open(&a->drafts, SRV_DROPIN_NET, a->net_there ? a->net_text : "", a->net_there ? a->net_len : 0, a->net_there) : NULL;
+    bool ok = d && srv_draft_set(d, t, n);
+    free(t);
+    changes_refresh(a);
+    if (!ok) {
+        msg(a, "%s", "No copy could be made");
+        return;
+    }
+    go_page(a, P_CHANGES, 0);
+}
+
+static void net_field(struct app *a, int i, char **buf, size_t *max)
+{
+    *buf = i == 1 ? a->n_addr : i == 2 ? a->n_gw : a->n_dns;
+    *max = i == 1 ? sizeof(a->n_addr) : i == 2 ? sizeof(a->n_gw) : sizeof(a->n_dns);
 }
 
 /* ---- the steps that can be taken back --------------------------------------------------------------------------------------- */
@@ -2748,6 +2956,14 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             char no[600];
             snprintf(no, sizeof(no), "%.300s: %s", a->op.s->what, why[0] ? why : "refused");
             op_end(a, false, no);
+        }
+        break;
+    case T_NETR:
+        if (ok) {
+            net_loaded(a, text, len);
+        } else {
+            a->net_state = 3;
+            snprintf(a->net_err, sizeof(a->net_err), "%.190s", why);
         }
         break;
     case T_ACCT:
@@ -3678,6 +3894,70 @@ static const char *state_word(const struct unit *u)
     return "stopped";
 }
 
+static int paint_net(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    heading(a, x, y, cw, "Address of this machine (IPv4)");
+    y += 32;
+    if (a->sess.state != SS_ON) {
+        wlwin_text(w, x, y + 4, "The address, the gateway and the DNS servers: for the administrator.", 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        return y + 34;
+    }
+    char nm[6][24];
+    int ni = net_ifs(a, nm, 6);
+    if (a->net_state != 2) {
+        bool bad = a->net_state == 3;
+        wlwin_text(w, x, y, bad ? a->net_err : "Reading the settings ...", 1, bad ? lm_theme.error : COL_DIM, cw);
+        return y + ROW_H + 6;
+    }
+    if (!ni) {
+        wlwin_text(w, x, y, "No wired interface (en*, eth*) here. Wi-Fi is set up in NetworkManager.", 1, COL_DIM, cw);
+        return y + ROW_H + 6;
+    }
+    const char *names[6];
+    int sel = -1;
+    for (int i = 0; i < ni; i++) {
+        names[i] = nm[i];
+        if (!strcmp(names[i], a->n_if))
+            sel = i;
+    }
+    wlwin_text(w, x, y + 6, "Interface", 1, COL_DIM, 170);
+    segmented(a, x + 180, y, names, ni, sel, H_NIF, true);
+    y += 36;
+    static const char *const modes[] = { "Automatic (DHCP)", "Fixed address" };
+    wlwin_text(w, x, y + 6, "Address from", 1, COL_DIM, 170);
+    segmented(a, x + 180, y, modes, 2, a->n_dhcp ? 0 : 1, H_NMODE, true);
+    y += 36;
+    static const char *const labels[] = { "Address / prefix", "Gateway", "DNS servers" };
+    static const char *const hints[] = { "192.168.1.20/24", "192.168.1.1", "1.1.1.1, 9.9.9.9" };
+    for (int i = 1; i <= 3; i++) {
+        if (a->n_dhcp && i < 3)
+            continue;
+        char *buf;
+        size_t max;
+        net_field(a, i, &buf, &max);
+        bool f = a->nfocus == i;
+        wlwin_text(w, x, y + 6, a->n_dhcp ? "Own DNS servers" : labels[i - 1], 1, COL_DIM, 170);
+        wlwin_round_fill(w, x + 180, y, 260, 28, 8, f ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
+        if (!buf[0] && !f)
+            wlwin_text(w, x + 190, y + 6, a->n_dhcp ? "(the ones DHCP gives)" : hints[i - 1], 1, COL_DIM, 240);
+        else
+            wltext_paint(w, x + 190, y + 6, 240, buf, f, COL_TEXT, COL_SEL, COL_TEXT);
+        add_hit(a, x + 180, y, 260, 28, H_NFIELD, i, true);
+        y += 36;
+    }
+    y += 2;
+    wlwin_text(w, x, y, "It takes effect at once. If you lose the connection, the old settings come back after 60 seconds unless you keep them.", 1, lm_theme.warn,
+               cw);
+    y += ROW_H + 4;
+    if (net_differs(a))
+        pill(a, x + 180, y, "Review the change", H_NSAVE, 0, true);
+    else
+        wlwin_text(w, x + 180, y + 4, "Change something to review it.", 1, COL_DIM, cw - 180);
+    return y + 34;
+}
+
 static int paint_ssh(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
@@ -3828,6 +4108,8 @@ static int paint_service(struct app *a, int y)
     }
     if (is_ssh(e))
         y = paint_ssh(a, x, y + 10, cw);
+    else if (is_net(e))
+        y = paint_net(a, x, y + 10, cw);
     if (e->k) {
         y += 10;
         heading(a, x, y, cw, "Settings files");
@@ -4378,6 +4660,9 @@ static void dump(struct app *a)
     if (a->page == P_SERVICE) {
         for (int i = 0; i < a->ncf; i++)
             fprintf(f, "cfile %d dir=%d more=%d %s\n", i, a->cf[i].dir ? 1 : 0, a->cf[i].more, a->cf[i].path);
+        if (is_net(cur_entry(a)))
+            fprintf(f, "net state=%d if=%s dhcp=%d addr=%s gw=%s dns=%s differs=%d err=%s\n", a->net_state, a->n_if, a->n_dhcp ? 1 : 0, a->n_addr, a->n_gw,
+                    a->n_dns, net_differs(a) ? 1 : 0, a->net_err);
         if (is_ssh(cur_entry(a)))
             fprintf(f, "ssh valid=%d port=%s password=%d root=%d err=%s\n", a->ssh_valid ? 1 : 0, a->f_port, a->f_pw, a->f_root, a->ssh_err);
     }
@@ -4616,6 +4901,28 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_PORT:
         a->pfocus = true;
+        break;
+    case H_NIF:
+    case H_NMODE:
+    case H_NFIELD:
+        if (h->kind == H_NIF) {
+            char nm[6][24];
+            int ni = net_ifs(a, nm, 6);
+            if (h->arg >= 0 && h->arg < ni && strcmp(a->n_if, nm[h->arg])) {
+                snprintf(a->n_if, sizeof(a->n_if), "%s", nm[h->arg]);
+                a->net_touched = true;
+            }
+        } else if (h->kind == H_NMODE) {
+            a->n_dhcp = h->arg == 0;
+            a->net_touched = true;
+            a->nfocus = 0;
+        } else {
+            a->nfocus = h->arg;
+            a->pfocus = a->sfocus = false;
+        }
+        break;
+    case H_NSAVE:
+        net_save(a);
         break;
     case H_SSHPW:
         a->f_pw = h->arg;
@@ -4929,10 +5236,19 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         bool was_port = a->pfocus;
         if (h < 0 || a->hits[h].kind != H_PORT)
             a->pfocus = false;
+        int was_net = a->nfocus;
+        if (h < 0 || a->hits[h].kind != H_NFIELD)
+            a->nfocus = 0;
         if (h >= 0) {
             struct hit copy = a->hits[h];
             if (copy.kind == H_SEARCH && was_focus)
                 wltext_click(a->page == P_SVCS ? a->all_filter : a->search, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
+            if (copy.kind == H_NFIELD && was_net == copy.arg) {
+                char *buf;
+                size_t max;
+                net_field(a, copy.arg, &buf, &max);
+                wltext_click(buf, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
+            }
             if (copy.kind == H_PORT && was_port)
                 wltext_click(a->f_port, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
             press_hit(a, &copy);
@@ -5003,6 +5319,23 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (ctrl && c == 'q') {
         if (may_close(w))
             w->running = false;
+        return;
+    }
+    if (a->nfocus) {
+        char *buf;
+        size_t max;
+        net_field(a, a->nfocus, &buf, &max);
+        if (ks == LM_KS_Escape) {
+            a->nfocus = 0;
+        } else if (ks == LM_KS_Tab) {
+            a->nfocus = a->nfocus < 3 && !a->n_dhcp ? a->nfocus + 1 : 0;
+        } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+            a->nfocus = 0;
+            net_save(a);
+        } else {
+            wltext_edit(&a->clip, buf, max, ks, w->mods);
+            a->net_touched = true;
+        }
         return;
     }
     if (a->pfocus) {
@@ -5140,6 +5473,43 @@ static int selftest(void)
                        "   1: 0100007F:0CEA 0100007F:A1B2 01 00000000:00000000\n", bits) == 1);
     CHECK((bits[22 / 8] & (1u << (22 % 8))) && !(bits[0x0cea / 8] & (1u << (0x0cea % 8))));
     CHECK(in_list("mella,root", "root") && !in_list("mella,root", "roo") && !in_list("", "x"));
+    {                                                                   /* the address form's file: made, read back, and nothing else read */
+        struct srv_net f = { "enp3s0", false, "192.168.1.20/24", "192.168.1.1", "1.1.1.1, 9.9.9.9" }, g;
+        size_t n = 0;
+        char why[100];
+        CHECK(srv_net_check(&f, why, sizeof(why)));
+        char *t = srv_net_render(&f, &n);
+        CHECK(t && strstr(t, "dhcp4: false") && strstr(t, "via: 192.168.1.1") && strstr(t, "addresses: [1.1.1.1, 9.9.9.9]"));
+        CHECK(t && srv_net_parse(t, n, &g) && !g.dhcp && !strcmp(g.addr, f.addr) && !strcmp(g.gw, f.gw) && !strcmp(g.dns, f.dns) && !strcmp(g.ifname, "enp3s0"));
+        free(t);
+        struct srv_net d = { "eth0", true, "", "", "" };
+        t = srv_net_render(&d, &n);
+        CHECK(t && !strstr(t, "addresses") && srv_net_parse(t, n, &g) && g.dhcp && !g.dns[0]);
+        free(t);
+        {
+            const char *odd = "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n      optional: true\n";
+            CHECK(!srv_net_parse(odd, strlen(odd), &g));
+        }
+        f.gw[0] = 0;
+        snprintf(f.gw, sizeof(f.gw), "192.168.2.1");
+        CHECK(!srv_net_check(&f, why, sizeof(why)));                   /* another network */
+        snprintf(f.gw, sizeof(f.gw), "192.168.1.20");
+        CHECK(!srv_net_check(&f, why, sizeof(why)));                   /* the machine itself */
+        snprintf(f.gw, sizeof(f.gw), "192.168.1.1");
+        snprintf(f.addr, sizeof(f.addr), "192.168.1.20/33");
+        CHECK(!srv_net_check(&f, why, sizeof(why)));
+        snprintf(f.addr, sizeof(f.addr), "192.168.01.20/24");
+        CHECK(!srv_net_check(&f, why, sizeof(why)));
+        snprintf(f.addr, sizeof(f.addr), "192.168.1.20/24");
+        snprintf(f.dns, sizeof(f.dns), "1.1.1.1 9.9.9.9 8.8.8.8 4.4.4.4");
+        CHECK(!srv_net_check(&f, why, sizeof(why)));
+        snprintf(f.dns, sizeof(f.dns), "1.1.1.1\n  evil: x");
+        CHECK(!srv_net_check(&f, why, sizeof(why)));
+        snprintf(f.dns, sizeof(f.dns), "1.1.1.1");
+        snprintf(f.ifname, sizeof(f.ifname), "wlan0");
+        CHECK(!srv_net_check(&f, why, sizeof(why)));
+        CHECK(srv_net_eligible("enp3s0") && srv_net_eligible("eth1") && !srv_net_eligible("wlp2s0") && !srv_net_eligible("docker0"));
+    }
     {                                                                   /* the catalogue finds the services of a machine like lux */
         static struct app a;
         static const char *const names[][3] = {
@@ -5298,6 +5668,8 @@ int main(int argc, char **argv)
         }
         if (a.page == P_SERVICE && is_ssh(cur_entry(&a)) && a.sess.state == SS_ON && !a.ssh_asked && !a.confirm)
             a.ssh_asked = srvsess_send(&a.sess, T_SSHD, NULL, 0, "sshd");
+        if (a.page == P_SERVICE && is_net(cur_entry(&a)) && a.sess.state == SS_ON && a.net_state == 0 && !a.confirm && !a.action_busy)
+            net_ask(&a);
         if (a.confirm == C_GUARD) {
             static long long shown;
             long long left = (a.guard_until - now + 999) / 1000;

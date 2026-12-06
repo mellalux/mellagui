@@ -20,6 +20,9 @@ server = os.environ.get('FAKE_SYSTEMCTL_SERVER')                  # mellagui-ser
 UNITS = [('apache2.service', 'active', 'running', 'enabled', 'Web server'), ('mariadb.service', 'failed', 'failed', 'enabled', 'Database'),
          ('ssh.service', 'inactive', 'dead', 'disabled', 'Secure Shell server'), ('ssh.socket', 'active', 'listening', 'enabled', 'Secure Shell socket')]
 
+if server and os.environ.get('FAKE_SYSTEMCTL_NET'):                 # (a machine with a network manager: the address form's tests)
+    UNITS.append(('NetworkManager.service', 'active', 'running', 'enabled', 'Network Manager'))
+
 if server and ('journal' in tool or os.environ.get('FAKE_AS_JOURNAL')) and 'json' in args:
     if 'err' not in args:
         print('{"__REALTIME_TIMESTAMP":"1796471828000000","PRIORITY":"6","SYSLOG_IDENTIFIER":"sshd","MESSAGE":"all is well"}')

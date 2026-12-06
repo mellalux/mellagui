@@ -27574,6 +27574,51 @@ class TestLauncherBubble(Base):
         self.assertGreater(self.card(c)[2], 300)
 
 
+class TestLauncherSplash(Base):
+    """A program started from the launcher: its icon swells in the middle of the screen (the dock's icon does that on the dock) until a window comes."""
+
+    def start(self):
+        path = os.path.join(tmp, 'mellagui-splash.conf')
+        with open(path, 'w') as f:
+            f.write('[dock-apps]\nLauncher = [launcher] @launcher\n[launcher-apps]\nMine = true\n')
+        p, c, stop = self.private_compositor('mellagui-splash', '--config', path, '--size', '1000x640',
+                                             env={'MELLAGUI_ANIMATIONS': '200', 'MELLAGUI_DOCK_BOUNCE_MS': '1500'})
+        c.abs(900, 100)
+        c.sync()
+        return c
+
+    @staticmethod
+    def splash(c):
+        for l in c.cmd('anim'):
+            m = re.match(r'splash x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+) alpha=(\d+)', l)
+            if m:
+                return tuple(int(v) for v in m.groups())
+        return None
+
+    def test_the_icon_swells_in_the_middle_of_the_screen_and_goes_when_no_window_comes(self):
+        c = self.start()
+        self.assertIsNone(self.splash(c))
+        c.cmd('launcher open')
+        time.sleep(1.3)                                                               # (the bubble has risen)
+        for l in c.cmd('launcher'):
+            m = re.match(r'icon \d+ "Mine" x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)', l)
+            if m:
+                break
+        self.assertTrue(m, 'no Mine icon')
+        c.click(int(m[1]) + int(m[3]) // 2, int(m[2]) + int(m[4]) // 2)
+        time.sleep(0.3)
+        self.assertIsNone(self.splash(c))                                             # (the card is still sinking into its button)
+        time.sleep(1.0)
+        sp = self.splash(c)
+        self.assertIsNotNone(sp)
+        x, y, w, h, a = sp
+        self.assertTrue(abs(x + w // 2 - 500) <= 2 and abs(y + h // 2 - 320) <= 2, sp)     # in the middle
+        self.assertGreaterEqual(w, 200)
+        self.assertEqual(a, 255)
+        time.sleep(2.5)                                                               # `true` makes no window: the limit ends it
+        self.assertIsNone(self.splash(c))
+
+
 class TestDockLauncherPinned(Base):
     """The Launcher button cannot be missing from the dock or removed from it; the Overview button opens the desktop overview."""
 

@@ -749,6 +749,7 @@ void lm_wm_config_changed(struct lm_wm *wm)
     wm->dock_drag = false;
     wm->hover_dock = -1;
     memset(wm->dock_launch_ms, 0, sizeof(wm->dock_launch_ms));         /* (the buttons may be others now) */
+    wm->splash.on = false;                                             /* (its item may be gone) */
     menu_set(wm, false);
     lm_wm_output_changed(wm, NULL);
 }

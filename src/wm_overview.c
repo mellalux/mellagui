@@ -509,6 +509,10 @@ size_t lm_wm_anim_describe(struct lm_wm *wm, char *buf, size_t size)
     if (wm->bubble.active && n < size)                           /* the launcher's bubble: "bubble opening|closing prog=0..1 x= y= w= h=" (the box that covers it) */
         n += (size_t)snprintf(buf + n, size - n, "bubble %s prog=%.3f x=%d y=%d w=%d h=%d\n", wm->bubble.closing ? "closing" : "opening", (double)wm->bubble.prog,
                               wm->bubble.shown.x, wm->bubble.shown.y, wm->bubble.shown.w, wm->bubble.shown.h);
+    struct lm_dock_info sp;
+    if (n < size && splash_info(wm, &sp))                          /* the launcher's start-up icon: "splash x= y= w= h= alpha=" */
+        n += (size_t)snprintf(buf + n, size - n, "splash x=%d y=%d w=%d h=%d alpha=%d\n", sp.icon[0].box.x, sp.icon[0].box.y, sp.icon[0].box.w, sp.icon[0].box.h,
+                              sp.icon[0].alpha);
     return n < size ? n : size - 1;
 }
 
@@ -769,6 +773,15 @@ void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene
     bool launcher_shown_now = wm->launcher_open && !(wm->bubble.active && !wm->bubble.closing);        /* (the dock goes over the launcher dialog, below) */
     if (!launcher_shown_now && !scene_dock(wm, clip, fn, data))
         return;
+    if (!lm_lock_active(wm->srv->lock)) {                        /* the icon of a program the launcher started, swelling in the middle of the screen */
+        memset(&it, 0, sizeof(it));
+        it.kind = LM_SCENE_DOCK;
+        if (splash_info(wm, &it.u.dock) && (!clip || lm_rect_overlaps(&it.u.dock.rect, clip))) {
+            it.output = it.u.dock.output;
+            if (!fn(&it, data))
+                return;
+        }
+    }
     struct lm_popup *p;
     lm_list_for_each(p, &wm->popups, link) {
         if (!popup_visible(wm, p, 0))

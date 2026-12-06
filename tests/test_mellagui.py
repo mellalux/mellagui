@@ -16085,6 +16085,27 @@ class TestServer(Base):
         text = self.dump(r'^page=alerts ')
         self.assertRegex(text, r'(?m)^alert 2 3 software updates can be installed$')
 
+    def test_the_assistant_explains_the_waiting_updates_with_the_packages_from_apt(self):
+        self.ai_start()
+        self.apt_fixture()
+        for _ in range(3):                                                        # Logs -> Assistant, Stats, Updates
+            ctl.tap(KEY_DOWN)
+        self.dump(r'^apt loaded=1 n=3 security=1 kept=1 ')
+        self.press('aiupdates')
+        text = self.dump(r'^ai state=1 enabled=1 key=1 ')
+        self.assertRegex(text, r'(?m)^ai state=1 .* what=Updates: 3 waiting ')
+        self.assertRegex(text, r'(?m)^aictx 3 software updates can be installed \(1 security\), 1 kept back\.$')
+        self.assertRegex(text, r'(?m)^aictx openssl 3\.0\.2-1 -> 3\.0\.2-2 \(security\)$')
+        self.assertRegex(text, r'(?m)^aictx Kept back by apt: linux-image-generic$')
+        self.assertLess(text.index('aictx openssl'), text.index('aictx curl'), 'the security ones come first')
+        self.assertFalse(os.path.exists(self.curllog), 'nothing is sent before Send')
+        ctl.tap(KEY_UP)
+        ctl.tap(KEY_UP)                                                           # (the Assistant page is where it went) Logs, Alerts: its row says the same
+        self.dump(r'^page=alerts ')
+        self.press('aialert', 1)
+        text = self.dump(r'^ai state=1 .* what=Updates: 3 waiting ')
+        self.assertRegex(text, r'(?m)^aictx openssl 3\.0\.2-1 -> 3\.0\.2-2 \(security\)$')
+
     def test_the_updates_are_checked_and_installed_by_the_helper_after_the_login_and_the_card(self):
         self.start()
         self.apt_fixture()

@@ -15,6 +15,8 @@
  *   account passwd NAME PWLEN                (PWLEN bytes of password follow)       account del NAME 0|1  (1: the home folder too)
  *   account admin NAME 0|1                   (in the sudo / admin group or not)
  *   group add NAME      group del NAME       group member GROUP NAME 0|1
+ *   apt update|upgrade|full-upgrade|autoremove    (apt-get, no other word and no package name is accepted: the job runs on its own, as its own session,
+ *                                                  and writes SRV_APT_LOG: "== start PID VERB", apt's output, "== exit N"; the reply `ok` only says it started)
  * Only people with a number from SRV_UID_MIN up, and groups from SRV_GID_MIN up (or the SRV_GROUPS of the system), are touched; the one who
  * logged in (SUDO_USER) is never deleted or taken out of the administrators, and the last administrator stays.
  * and the replies `ok N`, `err N`, `guard N` (written, but waiting for confirm), `reverted N` (said by itself when the time ran out), each
@@ -34,6 +36,7 @@
 #define SRV_HELLO "mellagui-server"
 #define SRV_GUARD_S 60
 #define SRV_MAX_FILE (1 << 20)
+#define SRV_APT_LOG "/var/log/mellagui-server-apt.log"
 #define SRV_DROPIN_SSH "/etc/ssh/sshd_config.d/00-mellagui.conf"
 
 static const char *const SRV_PLACES[] = {

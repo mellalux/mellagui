@@ -1,0 +1,151 @@
+#include "srvdisk.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include "json.h"
+
+bool srv_disk_name_ok(const char *name)
+{
+    size_t n = name ? strlen(name) : 0;
+    if (n < 2 || n > 20)
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if (!isalnum((unsigned char)name[i]))
+            return false;
+    return true;
+}
+
+static void trim_copy(char *dst, size_t n, const char *src)
+{
+    while (*src == ' ')
+        src++;
+    snprintf(dst, n, "%s", src);
+    for (size_t k = strlen(dst); k > 0 && dst[k - 1] == ' '; k--)
+        dst[k - 1] = 0;
+}
+
+static int walk(const struct json *list, int depth, struct srv_blk *out, int n, int max)
+{
+    for (const struct json *d = list ? list->child : NULL; d && n < max; d = d->next) {
+        const char *type = json_str(d, "type", "");
+        bool skip = !strcmp(type, "loop") || !strcmp(type, "ram") || !strncmp(json_str(d, "name", ""), "zram", 4);
+        if (!skip) {
+            struct srv_blk *b = &out[n++];
+            memset(b, 0, sizeof(*b));
+            snprintf(b->name, sizeof(b->name), "%s", json_str(d, "name", ""));
+            snprintf(b->type, sizeof(b->type), "%s", type);
+            trim_copy(b->model, sizeof(b->model), json_str(d, "model", ""));
+            snprintf(b->fstype, sizeof(b->fstype), "%s", json_str(d, "fstype", ""));
+            snprintf(b->label, sizeof(b->label), "%s", json_str(d, "label", ""));
+            b->size = (unsigned long long)json_num(d, "size", 0);
+            b->rm = json_bool(d, "rm", false);
+            b->ro = json_bool(d, "ro", false);
+            b->rota = json_bool(d, "rota", false);
+            b->depth = depth;
+            const struct json *mp = json_get(d, "mountpoints");
+            for (const struct json *m = mp ? mp->child : NULL; m; m = m->next)
+                if (m->type == JSON_STR && m->str && m->str[0]) {
+                    if (!b->nmount)
+                        snprintf(b->mount, sizeof(b->mount), "%s", m->str);
+                    b->nmount++;
+                }
+            n = walk(json_get(d, "children"), depth + 1, out, n, max);
+        }
+    }
+    return n;
+}
+
+int srv_disk_parse(const char *text, struct srv_blk *out, int max)
+{
+    struct json *j = text ? json_parse(text) : NULL;
+    if (!j)
+        return 0;
+    int n = walk(json_get(j, "blockdevices"), 0, out, 0, max);
+    json_free(j);
+    return n;
+}
+
+/* The number at the start of s (commas as thousands separators are skipped); -1 when there is none. */
+static long long number_at(const char *s)
+{
+    while (*s == ' ' || *s == '\t')
+        s++;
+    if (!isdigit((unsigned char)*s))
+        return -1;
+    long long v = 0;
+    for (; isdigit((unsigned char)*s) || *s == ','; s++)
+        if (*s != ',')
+            v = v * 10 + (*s - '0');
+    return v;
+}
+
+/* The last whitespace separated word of the attribute line is its raw value ("34 (Min/Max 20/45)" starts with the number): take the text after the
+ * ninth column. */
+static const char *raw_of(const char *line)
+{
+    const char *p = line;
+    for (int col = 0; col < 9; col++) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (!*p)
+            return NULL;
+        while (*p && *p != ' ' && *p != '\t')
+            p++;
+    }
+    return p;
+}
+
+bool srv_smart_parse(const char *text, struct srv_smart *o)
+{
+    memset(o, 0, sizeof(*o));
+    o->temp_c = o->used_pct = -1;
+    o->hours = o->realloc = o->pending = -1;
+    for (const char *l = text; l && *l;) {
+        size_t len = strcspn(l, "\n");
+        char line[300];
+        snprintf(line, sizeof(line), "%.*s", (int)(len < sizeof(line) - 1 ? len : sizeof(line) - 1), l);
+        l += len + (l[len] ? 1 : 0);
+        char *colon = strchr(line, ':');
+        if (colon && !strncmp(line, "SMART overall-health", 20)) {
+            const char *v = colon + 1;
+            while (*v == ' ')
+                v++;
+            snprintf(o->health, sizeof(o->health), "%.15s", !strncasecmp(v, "PASSED", 6) || !strncasecmp(v, "OK", 2) ? "PASSED" : !strncasecmp(v, "FAILED", 6) ? "FAILED" : v);
+            o->valid = true;
+        } else if (colon && (!strncmp(line, "Device Model", 12) || !strncmp(line, "Model Number", 12) || !strncmp(line, "Model Family", 12))) {
+            if (!o->model[0])
+                trim_copy(o->model, sizeof(o->model), colon + 1);
+        } else if (colon && !strncmp(line, "Temperature:", 12)) {                  /* NVMe */
+            o->temp_c = (int)number_at(colon + 1);
+            o->valid = true;
+        } else if (colon && !strncmp(line, "Power On Hours:", 15)) {
+            o->hours = number_at(colon + 1);
+            o->valid = true;
+        } else if (colon && !strncmp(line, "Percentage Used:", 16)) {
+            o->used_pct = (int)number_at(colon + 1);
+            o->valid = true;
+        } else if (isdigit((unsigned char)line[strspn(line, " ")]) && strchr(line, '_')) {   /* ATA attribute: ID NAME FLAG VALUE WORST THRESH TYPE UPDATED WHEN_FAILED RAW */
+            int id = atoi(line);
+            const char *raw = raw_of(line);
+            long long v = raw ? number_at(raw) : -1;
+            if (v < 0)
+                continue;
+            if (id == 5)
+                o->realloc = v;
+            else if (id == 197)
+                o->pending = v;
+            else if (id == 9)
+                o->hours = v;
+            else if ((id == 194 || id == 190) && o->temp_c < 0)
+                o->temp_c = (int)(v & 0xff);
+            else
+                continue;
+            o->valid = true;
+        }
+    }
+    return o->valid;
+}

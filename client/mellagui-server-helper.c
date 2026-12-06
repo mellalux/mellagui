@@ -26,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "srvdisk.h"
 #include "srvrules.h"
 #include "srvufw.h"
 
@@ -900,6 +901,35 @@ static void smbuser_cmd(const char *line, const char *data, size_t n)
     done(rc, out, "set");
 }
 
+/* `disk smart NAME`: what smartctl says about a whole disk (health, attributes, identity). smartctl's exit status is a bit mask that is not 0 for a disk with an
+ * old error, so the text decides. Reading only. */
+static void disk_cmd(const char *line)
+{
+    char buf[128], *sv, out[16000];
+    snprintf(buf, sizeof(buf), "%.120s", line + 5);
+    char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv);
+    char path[PATH_MAX];
+    if (!verb || strcmp(verb, "smart") || !name || !srv_disk_name_ok(name) || strtok_r(NULL, " ", &sv)) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    snprintf(path, sizeof(path), "%s/sys/block/%s", g_root, name);        /* a whole disk, not a partition */
+    if (access(path, F_OK) != 0) {
+        reply("err", "There is no disk called %s", name);
+        return;
+    }
+    char dev[48];
+    snprintf(dev, sizeof(dev), "/dev/%s", name);
+    const char *argv[] = { "smartctl", "-H", "-A", "-i", dev, NULL };
+    int rc = run(argv, out, sizeof(out));
+    if (strstr(out, "SMART") || strstr(out, "Model") || strstr(out, "Device"))
+        reply_data("ok", out, strlen(out));
+    else if (rc == 127 || !out[0])
+        reply("err", "smartctl is not installed here (the package smartmontools)");
+    else
+        reply_data("err", out, strlen(out));
+}
+
 static void group_cmd(const char *line)
 {
     char buf[1024], *sv, out[2000];
@@ -1464,6 +1494,8 @@ int main(void)
                     break;
                 smbuser_cmd(cmd, in + used, n);
                 used += n;
+            } else if (!strncmp(cmd, "disk ", 5)) {
+                disk_cmd(cmd);
             } else if (!strncmp(cmd, "apache ", 7)) {
                 apache_cmd(cmd);
             } else if (!strncmp(cmd, "ufw ", 4)) {

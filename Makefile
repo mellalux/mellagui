@@ -161,10 +161,10 @@ $(BUILD)/mellagui-top: $(BUILD)/client/mellagui-top.o $(BUILD)/src/audio.o $(BUI
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-server-helper: $(BUILD)/client/mellagui-server-helper.o $(BUILD)/client/srvufw.o $(BUILD)/src/sha256.o
+$(BUILD)/mellagui-server-helper: $(BUILD)/client/mellagui-server-helper.o $(BUILD)/client/srvufw.o $(BUILD)/client/srvdisk.o $(BUILD)/client/json.o $(BUILD)/src/sha256.o
 	$(CC) $(LDFLAGS) -o $@ $^
 
-$(BUILD)/mellagui-server: $(BUILD)/client/mellagui-server.o $(BUILD)/client/srvsess.o $(BUILD)/client/srvedit.o $(BUILD)/client/srvnet.o $(BUILD)/client/srvufw.o $(BUILD)/client/srvform.o $(BUILD)/client/srvsmb.o $(BUILD)/client/srvai.o $(BUILD)/client/srvapt.o $(BUILD)/client/aiconf.o $(BUILD)/src/sha256.o $(BUILD)/client/json.o $(BUILD)/src/audio.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/sysinfo.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-server: $(BUILD)/client/mellagui-server.o $(BUILD)/client/srvsess.o $(BUILD)/client/srvedit.o $(BUILD)/client/srvnet.o $(BUILD)/client/srvufw.o $(BUILD)/client/srvform.o $(BUILD)/client/srvsmb.o $(BUILD)/client/srvdisk.o $(BUILD)/client/srvai.o $(BUILD)/client/srvapt.o $(BUILD)/client/aiconf.o $(BUILD)/src/sha256.o $(BUILD)/client/json.o $(BUILD)/src/audio.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/sysinfo.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 

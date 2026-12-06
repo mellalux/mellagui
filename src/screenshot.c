@@ -14,6 +14,7 @@
 #include "render.h"
 #include "seat.h"
 #include "sound.h"
+#include "wm.h"
 
 /* Writes the PNG as dir/mellagui-YYYYMMDD-HHMMSS[-N].png (0600: a screen can show secrets). Returns false on failure. */
 static bool save_file(const char *dir, const uint8_t *png, size_t len, char *path, size_t pathsz)
@@ -62,6 +63,8 @@ static bool save_file(const char *dir, const uint8_t *png, size_t len, char *pat
 bool lm_screenshot_take(struct lm_server *srv, const struct lm_rect *rect, bool to_file)
 {
     int w = 0, h = 0;
+    if (srv->wm)
+        lm_wm_capture_settle(srv->wm);
     uint32_t *px = srv->render ? lm_render_capture(srv->render, rect, &w, &h) : NULL;      /* freed below */
     if (!px) {
         lm_warn("screenshot: nothing to capture");

@@ -759,6 +759,7 @@ void launcher_set(struct lm_wm *wm, bool open, struct lm_output *o)
 }
 
 void lm_wm_launcher_set(struct lm_wm *wm, bool open) { launcher_set(wm, open, NULL); }
+void lm_wm_capture_settle(struct lm_wm *wm) { bubble_finish(wm); }
 bool lm_wm_launcher_is_open(const struct lm_wm *wm) { return wm->launcher_open; }
 
 size_t lm_wm_launcher_describe(struct lm_wm *wm, char *buf, size_t size)

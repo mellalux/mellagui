@@ -9,6 +9,8 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
   useradd / userdel / groupadd / groupdel / gpasswd    edit $MELLAGUI_HELPER_ROOT/etc/passwd and etc/group the way the real ones do
   ufw ...                  a firewall in $MELLAGUI_HELPER_ROOT/etc/ufw/{ufw.conf,user.rules} and etc/default/ufw: status numbered, --force enable|disable,
                            default POLICY DIR, [--force] [delete] VERB [proto P] from SRC to any port PORT, --force delete N (a rule for "any" has a v6 twin row)
+  a2ensite / a2dissite / a2enmod / a2dismod -q NAME    link or unlink NAME.conf (.load) of sites-available (mods-available) in sites-enabled (mods-enabled);
+                           apache2ctl configtest also refuses an enabled site that has the word BROKEN in it
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
 import os, sys
@@ -36,6 +38,22 @@ if name == 'sshd' and args == ['-t'] and 'BROKEN' in text('/etc/ssh/sshd_config.
     sys.exit(255)
 if name == 'sshd' and args == ['-T']:
     print('port 22\naddressfamily any\npasswordauthentication yes\npermitrootlogin without-password')
+if name in ('a2ensite', 'a2dissite', 'a2enmod', 'a2dismod'):
+    site, on = name in ('a2ensite', 'a2dissite'), name in ('a2ensite', 'a2enmod')
+    n = [a for a in args if not a.startswith('-')][0]
+    src = '%s/etc/apache2/%s-available/%s.%s' % (root, 'sites' if site else 'mods', n, 'conf' if site else 'load')
+    dst = '%s/etc/apache2/%s-enabled/%s.%s' % (root, 'sites' if site else 'mods', n, 'conf' if site else 'load')
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if on and not os.path.exists(dst):
+        os.symlink(src, dst)
+    if not on and os.path.lexists(dst):
+        os.remove(dst)
+    sys.exit(0)
+if name == 'apache2ctl' and os.path.isdir(root + '/etc/apache2/sites-enabled'):
+    for f in os.listdir(root + '/etc/apache2/sites-enabled'):
+        if 'BROKEN' in text('/etc/apache2/sites-enabled/' + f):
+            print('AH00526: Syntax error in %s' % f)
+            sys.exit(1)
 if name == 'apache2ctl' and 'BROKEN' in text('/etc/apache2/apache2.conf'):
     print('AH00526: Syntax error on line 2 of apache2.conf')
     sys.exit(1)

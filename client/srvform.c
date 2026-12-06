@@ -125,7 +125,8 @@ bool srv_form_parse(const struct srv_form *form, const char *text, size_t n, cha
             in_sec = true;
             continue;
         }
-        char *eq = strchr(line, '=');
+        bool blank = !strchr(form->sep, '=');                           /* (Apache: "Timeout 60") */
+        char *eq = blank ? strpbrk(line, " \t") : strchr(line, '=');
         if (!eq)
             return false;
         *eq = 0;
@@ -149,7 +150,7 @@ bool srv_form_parse(const struct srv_form *form, const char *text, size_t n, cha
 }
 
 /* What one file says about a key (in its section): the last active line wins, as it does for the programs. */
-static bool in_file(const char *file, const char *section, const char *key, char *out, size_t on)
+static bool in_file(const char *file, const char *section, const char *key, bool blank, char *out, size_t on)
 {
     int fd = open(file, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
@@ -178,9 +179,10 @@ static bool in_file(const char *file, const char *section, const char *key, char
         char *rest = line + kl;
         while (*rest == ' ' || *rest == '\t')
             rest++;
-        if (*rest != '=')
+        if (blank ? (rest == line + kl) : *rest != '=')
             continue;
-        rest++;
+        if (!blank)
+            rest++;
         char *c = strpbrk(rest, ";#");                                  /* (a trailing comment) */
         if (c && c > rest && (c[-1] == ' ' || c[-1] == '\t'))
             *c = 0;
@@ -195,7 +197,7 @@ static bool in_file(const char *file, const char *section, const char *key, char
     return found;
 }
 
-const char *srv_form_base(const char *files, const char *section, const char *key)
+const char *srv_form_base(const char *files, const char *section, const char *key, bool blank)
 {
     static char val[SRV_FORM_VAL];
     val[0] = 0;
@@ -203,7 +205,7 @@ const char *srv_form_base(const char *files, const char *section, const char *ke
         size_t l = strcspn(s, " ");
         char file[300], v[SRV_FORM_VAL];
         snprintf(file, sizeof(file), "%.*s", (int)(l < sizeof(file) - 1 ? l : sizeof(file) - 1), s);
-        if (l && in_file(file, section, key, v, sizeof(v)))
+        if (l && in_file(file, section, key, blank, v, sizeof(v)))
             snprintf(val, sizeof(val), "%s", v);
         s += l + (s[l] ? 1 : 0);
     }

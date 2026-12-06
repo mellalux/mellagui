@@ -105,6 +105,7 @@
 #define MAX_ENTRIES 40
 #define MAX_UNITS_PER 6
 #define MAX_SIDE 64
+#define MAX_WEB 160                     /* sites and modules shown */
 #define MAX_USERS 512
 #define MAX_GROUPS 512
 #define MAX_MOUNTS 32
@@ -276,19 +277,20 @@ enum hit_kind {
     H_UADD, H_UPASS, H_UADMIN, H_UDEL, H_GADD, H_GDEL, H_GMEM, H_MEMBER,
     H_NIF, H_NMODE, H_NFIELD, H_NSAVE,
     H_FWON, H_FWIN, H_FWOUT, H_FWDEL, H_FWACT, H_FWPROTO, H_FWFIELD, H_FWADD,
-    H_FMFIELD, H_FMOPT, H_FMSAVE
+    H_FMFIELD, H_FMOPT, H_FMSAVE,
+    H_SITE, H_MOD, H_WEBEDIT, H_WEBFILES, H_WEBMODS, H_WEBFILTER, H_WEBNEW
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave" };
-enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT };     /* the modal card that is open */
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew" };
+enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW };    /* what was asked for before logging in */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB };    /* what was asked for before logging in */
 enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
-enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER };
+enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE };
 struct step {
     enum step_kind kind;
     char what[300];                     /* "Turned off apache2.service" */
@@ -463,6 +465,18 @@ struct app {
     char n_if[24], n_addr[24], n_gw[20], n_dns[80];
     bool n_dhcp;
     int nfocus;                         /* 0 none, 1 address, 2 gateway, 3 DNS */
+    /* Websites: the sites and modules of Apache */
+    struct webitem {
+        char name[64], server[80], root[100];
+        bool on, ssl;
+    } site[MAX_WEB], mod[MAX_WEB];
+    int nsite, nmod;
+    bool web_scanned, web_mods_open, wfocus;
+    char web_filter[48];
+    struct {                            /* C_WEB: what is asked before it goes off */
+        bool mod, on;
+        char name[64];
+    } webop;
     /* the form of a service (PHP, time, DNS, the database, fail2ban): srvform.h */
     const struct srv_form *fm;          /* its table (NULL: this page has none) */
     int fm_state;                       /* 0 not read, 2 the form is there, 3 the file is not ours */
@@ -2056,6 +2070,8 @@ static void ssh_forget(struct app *a)
     a->nfocus = 0;
     a->fm_state = 0;
     a->fm_focus = 0;
+    a->web_scanned = false;
+    a->wfocus = false;
     a->fw_state = 0;                                                    /* (the same for the firewall's rules) */
     a->fw_files = false;
     a->ffocus = 0;
@@ -2073,14 +2089,15 @@ static void step_free(struct step *s);
 
 static int acct_nfields(enum acct_act act)
 {
-    return act == ACT_ADD ? 3 : act == ACT_PASS ? 2 : act == ACT_GADD ? 1 : 0;
+    return act == ACT_ADD || act == ACT_NEWSITE ? 3 : act == ACT_PASS ? 2 : act == ACT_GADD ? 1 : 0;
 }
 
 static const char *acct_label(enum acct_act act, int i)
 {
     static const char *const add[] = { "User name (small letters and digits)", "Full name", "Password (can be set later)" };
     static const char *const pass[] = { "New password", "The same once more" };
-    return act == ACT_ADD ? add[i] : act == ACT_PASS ? pass[i] : "Group name (small letters and digits)";
+    static const char *const site[] = { "File name of the site (small letters)", "Domain name (www.example.org)", "Folder of its pages (/var/www/example)" };
+    return act == ACT_ADD ? add[i] : act == ACT_PASS ? pass[i] : act == ACT_NEWSITE ? site[i] : "Group name (small letters and digits)";
 }
 
 static bool acct_secret(enum acct_act act, int i)
@@ -2188,6 +2205,7 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
     case ACT_DEL:
     case ACT_GADD:
     case ACT_GDEL:
+    case ACT_NEWSITE:
         acct_open_card(a, act, arg);
         break;
     case ACT_ADMIN:
@@ -2211,6 +2229,18 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
         break;
     }
     }
+}
+
+/* The file name, the domain and the folder of a new site: NULL when they are fine, else what is wrong. */
+static const char *web_site_check(const char *name, const char *dom, const char *dir)
+{
+    if (!name[0] || strlen(name) > 60 || !isalnum((unsigned char)name[0]) || strspn(name, "abcdefghijklmnopqrstuvwxyz0123456789._-") != strlen(name) || strstr(name, ".."))
+        return "The file name: small letters, digits, . _ -";
+    if (!dom[0] || strlen(dom) > 80 || strspn(dom, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-") != strlen(dom) || strstr(dom, ".."))
+        return "The domain name: letters, digits, . and -";
+    if (dir[0] != '/' || strlen(dir) > 100 || strspn(dir, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-") != strlen(dir) || strstr(dir, ".."))
+        return "The folder: a full path like /var/www/example";
+    return NULL;
 }
 
 /* OK of the card: the fields are looked at here, then the request goes to the helper. False: the card stays (with what is wrong under it). */
@@ -2270,6 +2300,33 @@ static bool acct_submit(struct app *a)
         snprintf(wd, sizeof(wd), "The group %s is added again.", a->acct.f[0]);
         sent = acct_send(a, cmd, undo, what, wu, wd, NULL, 0);
         break;
+    case ACT_NEWSITE: {
+        const char *n = a->acct.f[0], *dom = a->acct.f[1], *dir = a->acct.f[2];
+        char path[300];
+        snprintf(path, sizeof(path), "/etc/apache2/sites-available/%.80s.conf", n);
+        e = web_site_check(n, dom, dir);
+        if (!e && exists(path))
+            e = "There is a site of that file name already";
+        if (e)
+            break;
+        char text[1200];
+        int k = snprintf(text, sizeof(text),
+                         "<VirtualHost *:80>\n    ServerName %s\n    DocumentRoot %s\n    ErrorLog ${APACHE_LOG_DIR}/%s-error.log\n"
+                         "    CustomLog ${APACHE_LOG_DIR}/%s-access.log combined\n    <Directory %s>\n        Options -Indexes +FollowSymLinks\n"
+                         "        AllowOverride All\n        Require all granted\n    </Directory>\n</VirtualHost>\n",
+                         dom, dir, n, n, dir);
+        struct srv_draft *d = srv_draft_open(&a->drafts, path, "", 0, false);
+        if (!d || !srv_draft_set(d, text, (size_t)k)) {
+            e = "No copy could be made";
+            break;
+        }
+        changes_refresh(a);
+        acct_wipe(a);
+        a->confirm = C_NONE;
+        go_page(a, P_CHANGES, 0);
+        msg(a, "%s", "The new site waits under Changes: apply it, then turn it on");
+        return true;
+    }
     case ACT_GDEL:
         snprintf(cmd, sizeof(cmd), "group del %s", name);
         snprintf(what, sizeof(what), "Deleted the group %s", name);
@@ -2677,6 +2734,15 @@ static const struct srv_field F2B_FIELDS[] = {
     { "ignoreip", "Never ban these", FK_TEXT, NULL, "DEFAULT", "addresses and networks, blank separated" },
     { "enabled", "Guard SSH logins", FK_BOOL, "true|false", "sshd", "the sshd jail" },
 };
+static const struct srv_field WEB_FIELDS[] = {
+    { "Timeout", "Seconds a request may take", FK_NUM, NULL, NULL, "" },
+    { "KeepAlive", "Keep connections open", FK_BOOL, "On|Off", NULL, "" },
+    { "KeepAliveTimeout", "Seconds an idle one stays", FK_NUM, NULL, NULL, "" },
+    { "MaxKeepAliveRequests", "Requests on one connection", FK_NUM, NULL, NULL, "" },
+    { "ServerTokens", "What the server tells about itself", FK_CHOICE, "Prod|Major|Minor|Min|OS|Full", NULL, "Prod says least" },
+    { "ServerSignature", "Signature on error pages", FK_CHOICE, "Off|On|EMail", NULL, "" },
+    { "HostnameLookups", "Look up names of visitors", FK_CHOICE, "Off|On|Double", NULL, "Off is faster" },
+};
 #define FORM(t, p, b, sep, head, c, F) { t, p, b, sep, head, c, F, (int)(sizeof(F) / sizeof(F[0])) }
 static const struct srv_form FORMS[] = {
     FORM("PHP settings (php-fpm)", "/etc/php/%V/fpm/conf.d/99-mellagui.ini", "/etc/php/%V/fpm/php.ini", " = ",
@@ -2689,8 +2755,10 @@ static const struct srv_form FORMS[] = {
          "Written by mellagui-server. MariaDB reads the files of mariadb.conf.d in order, and this one last.", '#', DB_FIELDS),
     FORM("Settings of fail2ban", "/etc/fail2ban/jail.d/99-mellagui.local", "/etc/fail2ban/jail.conf /etc/fail2ban/jail.local", " = ",
          "Written by mellagui-server. fail2ban reads the .local files of jail.d last.", '#', F2B_FIELDS),
+    FORM("Common settings of Apache", "/etc/apache2/conf-enabled/zz-mellagui.conf", "/etc/apache2/apache2.conf /etc/apache2/conf-enabled/security.conf", " ",
+         "Written by mellagui-server. Apache reads conf-enabled in the order of the names, and this one (zz) last.", '#', WEB_FIELDS),
 };
-enum { FM_PHP, FM_TIME, FM_DNS, FM_DB, FM_F2B };
+enum { FM_PHP, FM_TIME, FM_DNS, FM_DB, FM_F2B, FM_WEB };
 
 /* The form of a service page, NULL when it has none: by what the service is, and which program really runs it (the version of PHP is in `ver`). */
 static const struct srv_form *form_for(const struct entry *e, char *ver, size_t vn)
@@ -2713,6 +2781,8 @@ static const struct srv_form *form_for(const struct entry *e, char *ver, size_t 
         return &FORMS[FM_DB];
     } else if (!strcmp(abbr, "F2B") && !strcmp(u, "fail2ban.service")) {
         return &FORMS[FM_F2B];
+    } else if (!strcmp(abbr, "Web") && !strcmp(u, "apache2.service")) {
+        return &FORMS[FM_WEB];
     }
     return NULL;
 }
@@ -2776,7 +2846,7 @@ static void fm_load(struct app *a)
     }
     for (int i = 0; i < a->fm->nf; i++) {
         a->fm_v[i][0] = 0;
-        snprintf(a->fm_now[i], SRV_FORM_VAL, "%s", srv_form_base(a->fm_base, a->fm->f[i].section, a->fm->f[i].key));
+        snprintf(a->fm_now[i], SRV_FORM_VAL, "%s", srv_form_base(a->fm_base, a->fm->f[i].section, a->fm->f[i].key, !strchr(a->fm->sep, '=')));
     }
     a->fm_state = 2;
     if (!exists(a->fm_path))
@@ -3325,6 +3395,8 @@ static void ssh_save(struct app *a)
     go_page(a, P_CHANGES, 0);
 }
 
+static void web_ask(struct app *a, bool mod, const char *name, bool on);
+
 static void run_pending(struct app *a)
 {
     enum pend_kind what = a->pend.what;
@@ -3348,6 +3420,8 @@ static void run_pending(struct app *a)
             fw_default(a, (j - 10) / 3, (j - 10) % 3);
     } else if (what == PEND_ACCT)
         acct_act(a, (enum acct_act)(a->pend.j / 2), a->pend.path, a->pend.j % 2);
+    else if (what == PEND_WEB)
+        web_ask(a, a->pend.j >= 2, a->pend.path, a->pend.j % 2);
 }
 
 static void open_guard(struct app *a, const char *path, const char *seconds)
@@ -3407,10 +3481,12 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         }
         break;
     case T_ACCT:
+        a->web_scanned = false;
         if (a->op.s) {
             op_end(a, ok, ok ? a->acct_what : why);
         } else {
             a->action_busy = false;
+            a->web_scanned = false;
             if (ok)
                 msg(a, "%s", a->acct_what);
             else
@@ -4546,6 +4622,196 @@ static int paint_form(struct app *a, int x, int y, int cw)
     return y + 34;
 }
 
+/* ---- Websites: the sites and modules of Apache ------------------------------------------------------------------------------- */
+
+static bool is_web(const struct entry *e)
+{
+    return e && e->k && !strcmp(e->k->abbr, "Web") && !strcmp(e->units[e->primary], "apache2.service");
+}
+
+static int web_cmp(const void *x, const void *y)
+{
+    return strcmp(((const struct webitem *)x)->name, ((const struct webitem *)y)->name);
+}
+
+/* ServerName and DocumentRoot of a site's file (the first of each), and whether it speaks TLS. */
+static void web_parse_site(const char *file, struct webitem *it)
+{
+    char buf[8192];
+    if (slurp(file, buf, sizeof(buf)) < 0)
+        return;
+    it->ssl = strstr(buf, "SSLEngine") || strstr(buf, "SSLCertificateFile") || strstr(buf, ":443");
+    for (char *l = strtok(buf, "\n"); l; l = strtok(NULL, "\n")) {
+        while (*l == ' ' || *l == '\t')
+            l++;
+        char *dst = NULL;
+        size_t dn = 0;
+        if (!strncasecmp(l, "ServerName ", 11) && !it->server[0]) {
+            dst = it->server;
+            dn = sizeof(it->server);
+            l += 11;
+        } else if (!strncasecmp(l, "DocumentRoot ", 13) && !it->root[0]) {
+            dst = it->root;
+            dn = sizeof(it->root);
+            l += 13;
+        }
+        if (dst) {
+            while (*l == ' ' || *l == '"')
+                l++;
+            snprintf(dst, dn, "%.*s", (int)strcspn(l, " \t\r\""), l);
+        }
+    }
+}
+
+static int web_list(struct webitem *out, const char *dir, const char *ext, const char *enabled_dir, bool parse)
+{
+    int n = 0;
+    char p[PATH_MAX];
+    DIR *d = opendir(sys_path(dir, p, sizeof(p)));
+    for (struct dirent *e; d && (e = readdir(d)) && n < MAX_WEB;) {
+        size_t l = strlen(e->d_name), xl = strlen(ext);
+        if (l <= xl || strcmp(e->d_name + l - xl, ext) || l - xl >= sizeof(out[0].name) || (!strcmp(ext, ".load") && !strncmp(e->d_name, "mpm_", 4)))
+            continue;
+        struct webitem *it = &out[n++];
+        memset(it, 0, sizeof(*it));
+        snprintf(it->name, sizeof(it->name), "%.*s", (int)(l - xl), e->d_name);
+        char path[PATH_MAX], en[PATH_MAX];
+        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        snprintf(en, sizeof(en), "%s/%s", enabled_dir, e->d_name);
+        it->on = exists(en);
+        if (parse)
+            web_parse_site(path, it);
+    }
+    if (d)
+        closedir(d);
+    qsort(out, (size_t)n, sizeof(out[0]), web_cmp);
+    return n;
+}
+
+static void web_scan(struct app *a)
+{
+    a->nsite = web_list(a->site, "/etc/apache2/sites-available", ".conf", "/etc/apache2/sites-enabled", true);
+    a->nmod = web_list(a->mod, "/etc/apache2/mods-available", ".load", "/etc/apache2/mods-enabled", false);
+    a->web_scanned = true;
+}
+
+static bool web_shown(const struct app *a, const struct webitem *it)
+{
+    if (!a->web_filter[0])
+        return true;
+    return strcasestr(it->name, a->web_filter) || strcasestr(it->server, a->web_filter) || strcasestr(it->root, a->web_filter);
+}
+
+static void web_send(struct app *a, bool mod, const char *name, bool on)
+{
+    char cmd[200], undo[200], what[200], wu[200], wd[200];
+    const char *kind = mod ? "module" : "site";
+    snprintf(cmd, sizeof(cmd), "apache %s %s %s", mod ? "mod" : "site", on ? "enable" : "disable", name);
+    snprintf(undo, sizeof(undo), "apache %s %s %s", mod ? "mod" : "site", on ? "disable" : "enable", name);
+    snprintf(what, sizeof(what), "Turned %s the %s %s", on ? "on" : "off", kind, name);
+    snprintf(wu, sizeof(wu), "The %s %s is %s again.", kind, name, on ? "off" : "on");
+    snprintf(wd, sizeof(wd), "The %s %s is %s.", kind, name, on ? "on" : "off");
+    helper_step(a, T_ACCT, cmd, undo, what, wu, wd, NULL, 0);
+}
+
+/* A press on a switch: the administrator first; turning on goes at once, turning off asks (a site that goes off stops answering for its names). */
+static void web_ask(struct app *a, bool mod, const char *name, bool on)
+{
+    if (a->action_busy)
+        return;
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_WEB, (mod ? 2 : 0) + (on ? 1 : 0), name);
+        return;
+    }
+    if (on) {
+        web_send(a, mod, name, true);
+        return;
+    }
+    a->webop.mod = mod;
+    a->webop.on = on;
+    snprintf(a->webop.name, sizeof(a->webop.name), "%s", name);
+    a->confirm = C_WEB;
+    a->card_hover = a->card_down = -1;
+    a->sfocus = a->pfocus = a->wfocus = false;
+}
+
+static int paint_web(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    if (!a->web_scanned)
+        return y;
+    heading(a, x, y, cw, "Sites");
+    y += 32;
+    int fw = cw - 130;
+    wlwin_round_fill(w, x, y, fw, 28, 8, a->wfocus ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
+    if (!a->web_filter[0] && !a->wfocus)
+        wlwin_text(w, x + 10, y + 6, "Search sites and modules", 1, COL_DIM, fw - 20);
+    else
+        wltext_paint(w, x + 10, y + 6, fw - 20, a->web_filter, a->wfocus, COL_TEXT, COL_SEL, COL_TEXT);
+    add_hit(a, x, y, fw, 28, H_WEBFILTER, 0, true);
+    pill(a, x + cw - 118, y + 1, "New site", H_WEBNEW, 0, true);
+    y += 40;
+    int shown = 0;
+    for (int i = 0; i < a->nsite; i++) {
+        const struct webitem *it = &a->site[i];
+        if (!web_shown(a, it))
+            continue;
+        shown++;
+        bool login = a->sess.state != SS_ON;
+        wlwin_round_fill(w, x, y, cw, 44, 10, COL_CARD);
+        wlwin_text_bold(w, x + 14, y + 5, it->name, 1, COL_BRIGHT, cw - 330);
+        if (it->ssl)
+            wlwin_text(w, x + 20 + text_w(it->name), y + 5, "TLS", 1, lm_theme.ok, 0);
+        char t[240];
+        snprintf(t, sizeof(t), "%s%s%s", it->server[0] ? it->server : "(no ServerName)", it->root[0] ? "   " : "", it->root);
+        wlwin_text(w, x + 14, y + 24, t, 1, COL_DIM, cw - 330);
+        int bx = x + cw - 54;
+        draw_switch(a, bx, y + 12, 40, 20, it->on, hot(a, H_SITE, i));
+        add_hit(a, bx, y + 12, 40, 20, H_SITE, i, true);
+        bx -= 8;
+        bx -= text_w("Files") + 28;
+        if (it->root[0])
+            pill_colour(a, bx, y + 9, "Files", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBFILES, i, true);
+        bx -= 8;
+        bx -= text_w("Edit") + 28;
+        pill_colour(a, bx, y + 9, "Edit", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBEDIT, i, true);
+        (void)login;
+        y += 50;
+    }
+    if (!shown) {
+        wlwin_text(w, x, y, a->nsite ? "No site has that text." : "No site is set up yet: New site makes the first one.", 1, COL_DIM, cw);
+        y += ROW_H + 4;
+    }
+    y += 6;
+    bool open = a->web_mods_open || a->web_filter[0];
+    if (!open) {
+        char t[60];
+        snprintf(t, sizeof(t), "Show the %d modules", a->nmod);
+        pill_colour(a, x, y, t, lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBMODS, 0, true);
+        return y + 40;
+    }
+    heading(a, x, y, cw, "Modules");
+    y += 34;
+    int ms = 0;
+    for (int i = 0; i < a->nmod; i++) {
+        const struct webitem *it = &a->mod[i];
+        if (!web_shown(a, it))
+            continue;
+        ms++;
+        wlwin_text(w, x + 6, y + 3, it->name, 1, it->on ? COL_BRIGHT : COL_DIM, cw - 80);
+        draw_switch(a, x + cw - 54, y, 40, 20, it->on, hot(a, H_MOD, i));
+        add_hit(a, x + cw - 54, y, 40, 20, H_MOD, i, true);
+        y += 26;
+    }
+    if (!ms) {
+        wlwin_text(w, x, y, "No module has that text.", 1, COL_DIM, cw);
+        y += ROW_H;
+    }
+    if (!a->web_filter[0])
+        pill_colour(a, x, y + 6, "Hide the modules", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBMODS, 0, true);
+    return y + 44;
+}
+
 static int paint_ssh(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
@@ -4597,8 +4863,13 @@ static int paint_files(struct app *a, int x, int y, int cw)
         int ix = x + c->depth * 22;
         char lab[300];
         if (c->more) {
-            snprintf(lab, sizeof(lab), "... and %d more in the folder", c->more);
-            wlwin_text(w, ix, y, lab, 1, COL_DIM, cw - 40);
+            snprintf(lab, sizeof(lab), "... and %d more: open the folder", c->more);        /* (a link: the folder opens in the file manager) */
+            bool hm = hot(a, H_FILE, i);
+            int tw = LM_MIN(text_w(lab), cw - 40);
+            wlwin_text(w, ix, y, lab, 1, hm ? lm_theme.text_bright : lm_theme.accent, cw - 40);
+            if (hm)
+                wlwin_fill(w, ix, y + LM_FONT_H, tw, 1, lm_theme.accent);
+            add_hit(a, ix, y - 2, tw, ROW_H, H_FILE, i, true);
             y += ROW_H;
             continue;
         }
@@ -4700,6 +4971,8 @@ static int paint_service(struct app *a, int y)
         y = paint_net(a, x, y + 10, cw);
     else if (is_fw(e))
         y = paint_fw(a, x, y + 10, cw);
+    else if (is_web(e))
+        y = paint_form(a, x, paint_web(a, x, y + 10, cw) + 10, cw);
     else
         y = paint_form(a, x, y + 10, cw);
     if (e->k) {
@@ -4994,15 +5267,25 @@ static void paint_card(struct app *a)
         snprintf(l1, sizeof(l1), "%s", a->asked);
         snprintf(l2, sizeof(l2), "%s", "It is checked and taken into use like any change; Ctrl+Z takes it back."), c2 = COL_DIM;
         labels[1] = "Put back";
+    } else if (a->confirm == C_WEB) {
+        snprintf(title, sizeof(title), "Turn off the %s %s?", a->webop.mod ? "module" : "site", a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", a->webop.mod ? "Sites that need it stop working until it is on again." : "Its addresses stop answering until it is on again.");
+        snprintf(l2, sizeof(l2), "%s", "Apache is checked first; if it will not take it, it stays as it was. Ctrl+Z turns it on again.");
+        c2 = COL_DIM;
+        labels[1] = "Turn off";
+        cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_ACCT) {
-        static const char *const titles[] = { "Add a person", "New password for %s", "Delete %s?", "Add a group", "Delete the group %s?" };
-        static const char *const lines[] = { "A home folder is made. The password can be set later.", "The administrator sets it; it is not kept here.",
-                                             "The account goes. Its files stay unless you say otherwise.", "Groups let people share files and rights.",
-                                             "People in it stay; only the group goes." };
+        static const char *const titles[8] = { [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
+                                               [ACT_GADD] = "Add a group", [ACT_GDEL] = "Delete the group %s?", [ACT_NEWSITE] = "New site" };
+        static const char *const lines[8] = { [ACT_ADD] = "A home folder is made. The password can be set later.",
+                                              [ACT_PASS] = "The administrator sets it; it is not kept here.",
+                                              [ACT_DEL] = "The account goes. Its files stay unless you say otherwise.",
+                                              [ACT_GADD] = "Groups let people share files and rights.", [ACT_GDEL] = "People in it stay; only the group goes.",
+                                              [ACT_NEWSITE] = "It becomes a change to look at first; turn the site on after applying it." };
         snprintf(title, sizeof(title), titles[a->acct.act], a->acct.name);
         snprintf(l1, sizeof(l1), "%s", lines[a->acct.act]);
         snprintf(l2, sizeof(l2), "%s", a->acct.err), c2 = lm_theme.error;
-        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD ? "Add" : a->acct.act == ACT_PASS ? "Change" : "Delete";
+        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD ? "Add" : a->acct.act == ACT_PASS ? "Change" : a->acct.act == ACT_NEWSITE ? "Create" : "Delete";
         if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL) {
             accent = lm_theme.warn;
             cols[1] = lm_theme.btn_red;
@@ -5252,6 +5535,13 @@ static void dump(struct app *a)
     if (a->page == P_SERVICE) {
         for (int i = 0; i < a->ncf; i++)
             fprintf(f, "cfile %d dir=%d more=%d %s\n", i, a->cf[i].dir ? 1 : 0, a->cf[i].more, a->cf[i].path);
+        if (is_web(cur_entry(a)) && a->web_scanned) {
+            fprintf(f, "web sites=%d mods=%d open=%d filter=%s\n", a->nsite, a->nmod, a->web_mods_open ? 1 : 0, a->web_filter);
+            for (int i = 0; i < a->nsite; i++)
+                fprintf(f, "site %d %s on=%d ssl=%d server=%s root=%s\n", i, a->site[i].name, a->site[i].on ? 1 : 0, a->site[i].ssl ? 1 : 0, a->site[i].server, a->site[i].root);
+            for (int i = 0; i < a->nmod; i++)
+                fprintf(f, "mod %d %s on=%d\n", i, a->mod[i].name, a->mod[i].on ? 1 : 0);
+        }
         if (a->fm && a->fm_state) {
             fprintf(f, "form %s state=%d differs=%d path=%s err=%s\n", a->fm->title, a->fm_state, fm_differs(a) ? 1 : 0, a->fm_path, a->fm_err);
             for (int i = 0; i < a->fm->nf; i++)
@@ -5567,6 +5857,40 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_FMSAVE:
         fm_save(a);
         break;
+    case H_WEBFILTER:
+        a->wfocus = true;
+        a->sfocus = a->pfocus = false;
+        a->nfocus = a->ffocus = a->fm_focus = 0;
+        break;
+    case H_WEBMODS:
+        a->web_mods_open = !a->web_mods_open;
+        break;
+    case H_WEBNEW:
+        acct_open_card(a, ACT_NEWSITE, "");
+        break;
+    case H_SITE:
+    case H_MOD: {
+        bool mod = h->kind == H_MOD;
+        const struct webitem *it = h->arg >= 0 && h->arg < (mod ? a->nmod : a->nsite) ? &(mod ? a->mod : a->site)[h->arg] : NULL;
+        if (it)
+            web_ask(a, mod, it->name, !it->on);
+        break;
+    }
+    case H_WEBEDIT:
+    case H_WEBFILES:
+        if (h->arg >= 0 && h->arg < a->nsite) {
+            const struct webitem *it = &a->site[h->arg];
+            char path[200], real[PATH_MAX];
+            if (h->kind == H_WEBFILES) {
+                sys_path(it->root, real, sizeof(real));
+                open_program(a, "mellagui-files", real);
+                msg(a, "Opened %s", it->root);
+            } else {
+                snprintf(path, sizeof(path), "/etc/apache2/sites-available/%s.conf", it->name);
+                edit_file(a, path);
+            }
+        }
+        break;
     case H_SSHPW:
         a->f_pw = h->arg;
         break;
@@ -5679,6 +6003,11 @@ static void card_answer(struct app *a, int k)
         a->confirm = C_NONE;
         if (k == 1)
             run_history(a);
+        break;
+    case C_WEB:
+        a->confirm = C_NONE;
+        if (k == 1)
+            web_send(a, a->webop.mod, a->webop.name, false);
         break;
     case C_ACCT:
         if (k == 1) {
@@ -5880,8 +6209,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         if (h < 0 || a->hits[h].kind != H_PORT)
             a->pfocus = false;
         int was_fm = a->fm_focus;
+        bool was_web = a->wfocus;
         if (h < 0 || a->hits[h].kind != H_FMFIELD)
             a->fm_focus = 0;
+        if (h < 0 || a->hits[h].kind != H_WEBFILTER)
+            a->wfocus = false;
         int was_net = a->nfocus, was_fw = a->ffocus;
         if (h < 0 || a->hits[h].kind != H_NFIELD)
             a->nfocus = 0;
@@ -5891,6 +6223,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             struct hit copy = a->hits[h];
             if (copy.kind == H_SEARCH && was_focus)
                 wltext_click(a->page == P_SVCS ? a->all_filter : a->search, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
+            if (copy.kind == H_WEBFILTER && was_web)
+                wltext_click(a->web_filter, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
             if (copy.kind == H_FMFIELD && was_fm == copy.arg + 1 && a->fm)
                 wltext_click(a->fm_v[copy.arg], (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
             if (copy.kind == H_FWFIELD && was_fw == copy.arg) {
@@ -5975,6 +6309,13 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (ctrl && c == 'q') {
         if (may_close(w))
             w->running = false;
+        return;
+    }
+    if (a->wfocus) {
+        if (ks == LM_KS_Escape || ks == LM_KS_Return || ks == LM_KS_KP_Enter || ks == LM_KS_Tab)
+            a->wfocus = false;
+        else
+            wltext_edit(&a->clip, a->web_filter, sizeof(a->web_filter), ks, w->mods);
         return;
     }
     if (a->fm_focus && a->fm) {
@@ -6178,6 +6519,15 @@ static int selftest(void)
         CHECK(!srv_form_parse(fp, "bantime = 1h\n", 14, w));                  /* (no section) */
         CHECK(srv_form_value_ok(&PHP_FIELDS[0], "-1") && srv_form_value_ok(&PHP_FIELDS[0], "128M") && !srv_form_value_ok(&PHP_FIELDS[0], "12MB"));
         CHECK(!srv_form_value_ok(&PHP_FIELDS[3], "1x") && !srv_form_value_ok(&PHP_FIELDS[5], "yes") && !srv_form_value_ok(&PHP_FIELDS[6], "a\nb"));
+        memset(v, 0, sizeof(v));                                        /* (Apache: "Key value" lines, no section) */
+        snprintf(v[0], SRV_FORM_VAL, "60");
+        snprintf(v[4], SRV_FORM_VAL, "Prod");
+        t = srv_form_render(&FORMS[FM_WEB], v, &n);
+        CHECK(t && strstr(t, "\nTimeout 60\nServerTokens Prod\n"));
+        CHECK(t && srv_form_parse(&FORMS[FM_WEB], t, n, w) && !strcmp(w[0], "60") && !strcmp(w[4], "Prod") && !w[1][0]);
+        free(t);
+        CHECK(web_site_check("Bad Name", "a.org", "/var/www/a") && web_site_check("wiki", "wiki.example.org", "/var/www/wiki") == NULL);
+        CHECK(web_site_check("wiki", "a b", "/var/www/a") && web_site_check("wiki", "a.org", "var/www") && web_site_check("wiki", "a.org", "/var/../etc"));
         CHECK(srv_form_value_ok(&DNS_FIELDS[3], "allow-downgrade") && !srv_form_value_ok(&DNS_FIELDS[3], "maybe"));
     }
     {                                                                   /* the address form's file: made, read back, and nothing else read */
@@ -6385,6 +6735,10 @@ int main(int argc, char **argv)
                 fm_load(&a);
                 a.win.redraw = true;
             }
+        }
+        if (a.page == P_SERVICE && is_web(cur_entry(&a)) && !a.web_scanned) {
+            web_scan(&a);
+            a.win.redraw = true;
         }
         if (a.page == P_SERVICE && is_fw(cur_entry(&a))) {
             if (!a.fw_files)

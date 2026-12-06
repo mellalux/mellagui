@@ -6,7 +6,7 @@
  *   srv_form_render(&form, vals, &len)   the drop-in file: a header, then [Section] and "key<sep>value" lines for the values that are set (malloc'd)
  *   srv_form_parse(&form, text, n, vals) reads back what render wrote - and ONLY that (anything else: false: a file somebody wrote by hand is never
  *                                        overwritten by the form)
- *   srv_form_base(files, section, key)   what the system's own files say about a key now (the first value found in the last file that has one;
+ *   srv_form_base(files, section, key, blank)  (blank: "Key value" lines, else "key = value") what the system's own files say about a key now (the first value found in the last file that has one;
  *                                        sections respected); a pointer into a static buffer, "" when nobody says
  */
 #ifndef LM_SRVFORM_H
@@ -38,7 +38,7 @@ struct srv_form {
     const char *title;
     const char *path;                   /* the drop-in; %V is the version (PHP) */
     const char *base;                   /* the system's own files (blank separated; %V too), for "now: ..." */
-    const char *sep;                    /* between key and value: "=" or " = " */
+    const char *sep;                    /* between key and value: "=", " = " or " " (Apache) */
     const char *head;                   /* the comment that heads the file (without the comment sign) */
     char comment;                       /* '#' or ';' */
     const struct srv_field *f;
@@ -48,6 +48,6 @@ struct srv_form {
 bool srv_form_value_ok(const struct srv_field *f, const char *v);
 char *srv_form_render(const struct srv_form *form, const char vals[][SRV_FORM_VAL], size_t *len);
 bool srv_form_parse(const struct srv_form *form, const char *text, size_t n, char vals[][SRV_FORM_VAL]);
-const char *srv_form_base(const char *files, const char *section, const char *key);
+const char *srv_form_base(const char *files, const char *section, const char *key, bool blank);
 
 #endif

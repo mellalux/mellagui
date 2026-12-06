@@ -15363,6 +15363,12 @@ class TestServer(Base):
             'etc/systemd/timesyncd.conf': '[Time]\n#NTP=\nNTP=ntp.ubuntu.com\n',
             'etc/mysql/mariadb.conf.d/50-server.cnf': '[mysqld]\nmax_connections = 151\n',
             'etc/fail2ban/jail.conf': '[DEFAULT]\nbantime = 10m\nmaxretry = 5\n[sshd]\nenabled = false\n',
+            'etc/apache2/sites-available/blog.conf': '<VirtualHost *:80>\n    ServerName blog.example.org\n    DocumentRoot /var/www/blog\n</VirtualHost>\n',
+            'etc/apache2/sites-available/shop-le-ssl.conf': '<VirtualHost *:443>\n    ServerName shop.example.org\n    DocumentRoot "/var/www/shop"\n    SSLEngine on\n</VirtualHost>\n',
+            'etc/apache2/sites-available/old.conf': '# BROKEN\nServerName old.example.org\n',
+            'etc/apache2/mods-available/rewrite.load': 'LoadModule rewrite_module x\n',
+            'etc/apache2/mods-available/ssl.load': 'LoadModule ssl_module x\n',
+            'etc/apache2/mods-available/mpm_event.load': 'LoadModule mpm_event_module x\n',
             'etc/ufw/ufw.conf': 'ENABLED=yes\n',
             'etc/ufw/user.rules': 'allow tcp any 22 46\n',
             'etc/default/ufw': 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\nDEFAULT_OUTPUT_POLICY="ACCEPT"\n',
@@ -15370,6 +15376,10 @@ class TestServer(Base):
         os.makedirs(os.path.join(root, 'etc/ssh/sshd_config.d'))
         os.makedirs(os.path.join(root, 'run'))
         os.makedirs(os.path.join(root, 'etc/netplan'))
+        for sub in ('sites-enabled', 'mods-enabled', 'conf-enabled'):
+            os.makedirs(os.path.join(root, 'etc/apache2', sub))
+        os.symlink(os.path.join(root, 'etc/apache2/sites-available/blog.conf'), os.path.join(root, 'etc/apache2/sites-enabled/blog.conf'))
+        os.symlink(os.path.join(root, 'etc/apache2/mods-available/rewrite.load'), os.path.join(root, 'etc/apache2/mods-enabled/rewrite.load'))
         os.makedirs(os.path.join(root, 'etc/php/8.5/fpm/conf.d'))
         os.makedirs(os.path.join(root, 'etc/fail2ban/jail.d'))
         for name, text in files.items():
@@ -15392,7 +15402,8 @@ class TestServer(Base):
         self.opened = os.path.join(d, 'opened')
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
-        for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client'):
+        for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -15473,7 +15484,7 @@ class TestServer(Base):
         self.dump(r'^side entry Websites state=1')
 
     # ---- the administrator, the changes and the SSH form (tests/fake_sudo.py, tests/fake_server_prog.py in the place of sudo and the programs) ----
-    LETTERS = {'s': 31, 'e': 18, 'c': 46, 'r': 19, 't': 20, 'w': 17, 'o': 24, 'n': 49, 'g': 34, 'm': 50, 'd': 32, 'a': 30, 'b': 48, 'h': 35}
+    LETTERS = dict(zip('qwertyuiop', range(16, 26)), **dict(zip('asdfghjkl', range(30, 39)), **dict(zip('zxcvbnm', range(44, 51)))))
 
     def window(self):
         return [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.server'][0]
@@ -15493,6 +15504,10 @@ class TestServer(Base):
     def type(self, word):
         for c in word:
             ctl.tap(self.LETTERS[c])
+
+    def end(self):
+        ctl.tap(107)                                                              # End: what lies below the fold
+        time.sleep(0.4)
 
     def log_in(self, password='secret'):
         self.dump(r'^page=\S+ .* confirm=2 ')
@@ -15570,6 +15585,7 @@ class TestServer(Base):
         self.start()
         self.go_to(7, 'Websites')
         before = self.read('etc/apache2/apache2.conf')
+        self.end()
         self.press('file', self.cfile('/etc/apache2/apache2.conf'))
         self.dump(r'^msg=Editing a copy of /etc/apache2/apache2\.conf')
         copy = self.copy_of('apache2.conf')
@@ -15617,6 +15633,7 @@ class TestServer(Base):
         for _ in range(8):                                                        # (History is in the sidebar now, under Alerts)
             ctl.tap(KEY_DOWN)
         self.dump(r'^service Websites ')
+        self.end()
         self.press('restore', self.cfile('/etc/apache2/apache2.conf'))
         self.dump(r'confirm=4 ')
         ctl.tap(KEY_ENTER)
@@ -15729,6 +15746,7 @@ class TestServer(Base):
         self.start()
         self.go_to(7, 'Websites')
         before = self.read(name)
+        self.end()
         self.press('file', self.cfile('/' + name))
         self.dump(r'^msg=Editing a copy ')
         copy = self.copy_of('apache2.conf')
@@ -16005,7 +16023,7 @@ class TestServer(Base):
 
 
     # ---- the address form of the Network page (netplan; tests/fake_server_prog.py is `netplan`) ----
-    DIGITS = {'0': 11, '.': 52, '/': 53, ',': 51, ' ': 57}
+    DIGITS = {'0': 11, '.': 52, '/': 53, ',': 51, ' ': 57, '-': 12}
 
     def type_text(self, text):
         for c in text:
@@ -16152,7 +16170,7 @@ class TestServer(Base):
         self.assertIn('deny udp 10.0.0.0/8 5353 46\n', self.read('etc/ufw/user.rules'))
         self.dump(r'^msg=the firewall: not confirmed in time, the old rules are back$')
         self.assertNotIn('5353', self.read('etc/ufw/user.rules'))
-        self.assertEqual(self.helper_calls()[-1], 'ufw --force enable')          # (loaded again from the old files)
+        self.assertIn('ufw --force enable', self.helper_calls()[-2:])          # (loaded again from the old files)
 
     def test_a_rule_is_deleted_with_its_twin_and_only_when_kept(self):
         self.fw_start()
@@ -16305,6 +16323,149 @@ class TestServer(Base):
         self.dump(r'^msg=/etc/systemd/resolved\.conf\.d/99-mellagui\.conf: not confirmed in time, the old file is back$')
         self.assertIsNone(self.read(path))
         self.assertTrue(os.path.isdir(os.path.join(self.root, 'etc/systemd/resolved.conf.d')))
+
+
+    # ---- Websites: the sites and modules of Apache ----
+    def web_start(self):
+        self.go_to(7, 'Websites')
+        self.dump(r'^cfile 0 ')                                                   # (the files under the sites come last: the page does not move after that)
+        self.dump(r'^web sites=3 ')
+
+    def test_the_websites_page_lists_sites_and_modules_and_the_common_settings(self):
+        self.start(FAKE_SYSTEMCTL_FORMS='1')
+        self.go_to(7, 'Websites')
+        text = self.dump(r'^web sites=3 mods=2 ')
+        self.assertRegex(text, r'(?m)^site 0 blog on=1 ssl=0 server=blog\.example\.org root=/var/www/blog$')
+        self.assertRegex(text, r'(?m)^site 1 old on=0 ssl=0 server=old\.example\.org root=$')
+        self.assertRegex(text, r'(?m)^site 2 shop-le-ssl on=0 ssl=1 server=shop\.example\.org root=/var/www/shop$')
+        self.assertRegex(text, r'(?m)^mod 0 rewrite on=1$')
+        self.assertRegex(text, r'(?m)^mod 1 ssl on=0$')                           # (not mpm_event: that one is changed by hand)
+        self.assertRegex(text, r'(?m)^form Common settings of Apache state=2 ')
+        self.assertRegex(text, r'(?m)^fmval 0 Timeout= now=300$')
+        self.assertRegex(text, r'(?m)^fmval 1 KeepAlive= now=On$')
+
+    def test_a_site_is_turned_off_after_a_question_and_on_again_by_undo(self):
+        self.start()
+        self.web_start()
+        self.press('site', 0)                                                     # blog: on -> off asks first, and the administrator before that
+        self.log_in()
+        self.dump(r' confirm=8 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Turned off the site blog ')
+        self.dump(r'^site 0 blog on=0 ')
+        self.assertFalse(os.path.lexists(os.path.join(self.root, 'etc/apache2/sites-enabled/blog.conf')))
+        self.dump(r'^history undo=1 ')
+        self.undo()
+        self.yes()
+        self.dump(r'^msg=Undone: Turned off the site blog$')
+        self.dump(r'^site 0 blog on=1 ')
+        self.assertEqual(self.helper_calls(), ['a2dissite -q blog', 'apache2ctl configtest', 'systemctl try-reload-or-restart apache2.service',
+                                               'a2ensite -q blog', 'apache2ctl configtest', 'systemctl try-reload-or-restart apache2.service'])
+
+    def test_a_module_is_turned_on_at_once_and_a_site_that_apache_refuses_stays_off(self):
+        self.start()
+        self.web_start()
+        self.press('site', 1)                                                     # old: its file has the word BROKEN in it
+        self.log_in()
+        self.dump(r'^msg=Apache would not take it, it is as it was:')
+        self.dump(r'^site 1 old on=0 ')
+        self.assertFalse(os.path.lexists(os.path.join(self.root, 'etc/apache2/sites-enabled/old.conf')))
+        ctl.tap(109)                                                              # Page Down: the button lies below the first screen
+        time.sleep(0.4)
+        self.press('webmods')
+        self.dump(r'^web .* open=1 ')
+        ctl.tap(102)                                                              # Home, and a search: that shows the modules there are too
+        time.sleep(0.4)
+        self.press('webfilter')
+        self.type_text('ssl')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^web sites=3 mods=2 open=1 filter=ssl$')
+        self.press('mod', 1)
+        self.dump(r'^msg=Turned on the module ssl ')
+        self.dump(r'^mod 1 ssl on=1$')
+        self.assertTrue(os.path.lexists(os.path.join(self.root, 'etc/apache2/mods-enabled/ssl.load')))
+        self.assertEqual(self.helper_calls(), ['a2ensite -q old', 'apache2ctl configtest', 'a2dissite -q old', 'systemctl try-reload-or-restart apache2.service',
+                                               'a2enmod -q ssl', 'apache2ctl configtest', 'systemctl try-reload-or-restart apache2.service'])
+
+    def test_a_site_stays_on_when_the_question_is_answered_no(self):
+        self.start()
+        self.web_start()
+        self.press('site', 0)
+        self.log_in()
+        self.dump(r' confirm=8 ')
+        ctl.tap(KEY_ESC)
+        self.dump(r' confirm=0 ')
+        self.dump(r'^site 0 blog on=1 ')
+        self.assertEqual(self.helper_calls(), [])
+
+    def test_sites_are_searched_edited_and_their_folder_opened(self):
+        self.start()
+        self.web_start()
+        self.press('webfilter')
+        self.type_text('shop')
+        text = self.dump(r'^web sites=3 mods=2 open=0 filter=shop$')
+        ctl.tap(KEY_ENTER)
+        self.press('webfiles', 2)
+        self.dump(r'^msg=Opened /var/www/shop$')
+        with open(self.opened) as f:
+            self.assertIn('mellagui-files %s/var/www/shop' % self.root, f.read())
+        self.press('webedit', 2)
+        self.dump(r'^page=\S+ ')
+        deadline = time.time() + 6
+        while time.time() < deadline and 'mellagui-edit' not in (open(self.opened).read() if os.path.exists(self.opened) else ''):
+            time.sleep(0.2)
+        self.assertIn('mellagui-edit', open(self.opened).read())
+
+    def test_a_new_site_is_made_as_a_change_to_look_at_first(self):
+        self.start()
+        self.web_start()
+        self.press('webnew')
+        self.dump(r'^acct act=7 ')
+        self.type_text('wiki')
+        ctl.tap(KEY_TAB)
+        self.type_text('wiki.example.org')
+        ctl.tap(KEY_TAB)
+        self.type_text('/var/www/wiki')
+        ctl.tap(KEY_ENTER)
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff \+ <VirtualHost \*:80>$')
+        self.assertRegex(text, r'(?m)^diff \+     ServerName wiki\.example\.org$')
+        self.assertRegex(text, r'(?m)^diff \+     DocumentRoot /var/www/wiki$')
+        self.assertIsNone(self.read('etc/apache2/sites-available/wiki.conf'))
+        self.press('apply')
+        self.log_in()
+        self.dump(r'^msg=/etc/apache2/sites-available/wiki\.conf is saved, checked and in use')
+        self.assertIn('ServerName wiki.example.org', self.read('etc/apache2/sites-available/wiki.conf'))
+
+    def test_a_new_site_with_a_bad_name_or_folder_is_not_made(self):
+        self.start()
+        self.web_start()
+        self.press('webnew')
+        self.dump(r'^acct act=7 ')
+        self.type_text('blog')
+        ctl.tap(KEY_TAB)
+        self.type_text('x.example.org')
+        ctl.tap(KEY_TAB)
+        self.type_text('/var/www/x')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=7 .* err=There is a site of that file name already$')
+
+
+    def test_the_rest_of_a_long_folder_is_a_link_that_opens_it(self):
+        self.start()
+        for i in range(40):
+            with open(os.path.join(self.root, 'etc/apache2/sites-enabled/s%02d.conf' % i), 'w') as f:
+                f.write('# %d\n' % i)
+        self.go_to(7, 'Websites')
+        text = self.dump(r'^cfile \d+ dir=1 more=\d+ /etc/apache2/sites-enabled$')
+        i = int(re.search(r'^cfile (\d+) dir=1 more=[1-9]\d* /etc/apache2/sites-enabled$', text, re.M)[1])
+        self.end()
+        self.press('file', i)
+        deadline = time.time() + 6
+        while time.time() < deadline and not os.path.exists(self.opened):
+            time.sleep(0.2)
+        with open(self.opened) as f:
+            self.assertIn('mellagui-files %s/etc/apache2/sites-enabled' % self.root, f.read())
 
     def read_tree(self, root, name):
         with open(os.path.join(root, name)) as f:

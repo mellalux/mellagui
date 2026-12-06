@@ -894,6 +894,63 @@ static void group_cmd(const char *line)
     }
 }
 
+/* ---- Apache: sites and modules on and off ------------------------------------------------------------------------------------- */
+
+static bool apache_name_ok(const char *n)
+{
+    size_t l = strlen(n);
+    if (!l || l > 80 || n[0] == '-' || n[0] == '.')
+        return false;
+    for (const char *c = n; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '.' || *c == '_' || *c == '-'))
+            return false;
+    return !strstr(n, "..");
+}
+
+/* apache site|mod enable|disable NAME: a2ensite and friends, then the check (`apache2ctl configtest`) and a reload; when either says no, it is put back. */
+static void apache_cmd(const char *line)
+{
+    char buf[256], *sv, out[3000];
+    snprintf(buf, sizeof(buf), "%.255s", line + 7);
+    char *kind = strtok_r(buf, " ", &sv), *verb = strtok_r(NULL, " ", &sv), *name = strtok_r(NULL, " ", &sv);
+    bool site = kind && !strcmp(kind, "site");
+    if (!kind || (!site && strcmp(kind, "mod")) || !verb || (strcmp(verb, "enable") && strcmp(verb, "disable")) || !name || strtok_r(NULL, " ", &sv) ||
+        !apache_name_ok(name)) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    if (!site && !strncmp(name, "mpm_", 4)) {
+        reply("err", "The multi-processing module is changed by hand: this program leaves it alone");
+        return;
+    }
+    char file[PATH_MAX];
+    snprintf(file, sizeof(file), "%s/etc/apache2/%s/%s.%s", g_root, site ? "sites-available" : "mods-available", name, site ? "conf" : "load");
+    struct stat st;
+    if (stat(file, &st) < 0 || !S_ISREG(st.st_mode)) {
+        reply("err", "There is no %s called %s", site ? "site" : "module", name);
+        return;
+    }
+    bool on = !strcmp(verb, "enable");
+    const char *prog[2] = { site ? "a2dissite" : "a2dismod", site ? "a2ensite" : "a2enmod" };
+    const char *argv[] = { prog[on], "-q", name, NULL };
+    if (run(argv, out, sizeof(out)) != 0) {
+        reply("err", "%s", out[0] ? out : "It failed");
+        return;
+    }
+    char again[1000];
+    const char *test[] = { "apache2ctl", "configtest", NULL };
+    const char *reload[] = { "systemctl", "try-reload-or-restart", "apache2.service", NULL };
+    if (run(test, out, sizeof(out)) != 0 || run(reload, again, sizeof(again)) != 0) {
+        const char *back[] = { prog[!on], "-q", name, NULL };
+        char tmp[1000];
+        run(back, tmp, sizeof(tmp));
+        run(reload, tmp, sizeof(tmp));
+        reply("err", "Apache would not take it, it is as it was:\n%s", out[0] && strstr(out, "Syntax") ? out : again[0] ? again : out);
+        return;
+    }
+    reply("ok", "done");
+}
+
 /* ---- the firewall (ufw) --------------------------------------------------------------------------------------------------- */
 
 /* What the firewall was, as three files: a change that is not confirmed puts them back and loads them (ufw has no undo of its own). */
@@ -1174,6 +1231,8 @@ int main(void)
                     break;
                 account_cmd(cmd, in + used, n);
                 used += n;
+            } else if (!strncmp(cmd, "apache ", 7)) {
+                apache_cmd(cmd);
             } else if (!strncmp(cmd, "ufw ", 4)) {
                 ufw_cmd(cmd);
             } else if (!strncmp(cmd, "group ", 6)) {

@@ -15573,7 +15573,7 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -15621,7 +15621,7 @@ class TestServer(Base):
         ctl.tap(KEY_DOWN)
         self.dump(r'^page=logs')
         self.dump(r'^log 3 apache2 it broke$')
-        for _ in range(4):                                                        # Assistant, Stats, Updates, Users
+        for _ in range(5):                                                        # Assistant, Stats, Updates, Disks, Users
             ctl.tap(KEY_DOWN)
         text = self.dump(r'^page=users')
         self.assertRegex(text, r'(?m)^user ada admin=1 groups=sudo, ada$')
@@ -15865,9 +15865,24 @@ class TestServer(Base):
         self.type(password)
         ctl.tap(KEY_ENTER)
 
+    def to_page(self, name):
+        """Down the sidebar (from wherever it is: up to the top first) until the page is the one asked for."""
+        for _ in range(14):
+            ctl.tap(KEY_UP)
+        for _ in range(16):
+            try:
+                with open(self.dumpfile) as f:
+                    if re.search(r'(?m)^page=%s ' % name, f.read()):
+                        return
+            except OSError:
+                pass
+            ctl.tap(KEY_DOWN)
+            time.sleep(0.15)
+        self.dump(r'^page=%s ' % name)
+
     def go_to(self, steps, title):
         self.dump(r'^side entry Websites state=1')
-        for _ in range(steps + 2):                                                # host -> alerts, logs, ASSISTANT, stats, UPDATES, users, groups, SSH, Websites (the callers count without the two)
+        for _ in range(steps + 3):                                                # host -> alerts, logs, ASSISTANT, stats, UPDATES, DISKS, users, groups, SSH, Websites (the callers count without the three)
             ctl.tap(KEY_DOWN)
         self.dump(r'^service %s ' % re.escape(title))
 
@@ -15978,10 +15993,10 @@ class TestServer(Base):
         self.press('discard')
         self.dump(r'^msg=The change of /etc/apache2/apache2\.conf is discarded  -  Ctrl\+Z brings it back$')
 
-        for _ in range(8):
+        for _ in range(9):
             ctl.tap(KEY_UP)
         self.dump(r'^page=host ')
-        for _ in range(10):                                                       # (History is in the sidebar now, under Alerts; the assistant and the updates too)
+        for _ in range(11):                                                       # (History is in the sidebar now, under Alerts; the assistant, the updates and the disks too)
             ctl.tap(KEY_DOWN)
         self.dump(r'^service Websites ')
         self.end()
@@ -16402,7 +16417,7 @@ class TestServer(Base):
     # ---- people and groups (the helper's useradd, gpasswd ... are tests/fake_server_prog.py's, working on the small tree) ----
     def users_page(self):
         self.dump(r'^side entry Websites state=1')
-        for _ in range(6):                                                        # host -> alerts, logs, assistant, stats, updates, users
+        for _ in range(7):                                                        # host -> alerts, logs, assistant, stats, updates, disks, users
             ctl.tap(KEY_DOWN)
         self.dump(r'^page=users')
 
@@ -17189,8 +17204,9 @@ class TestServer(Base):
         os.makedirs(os.path.join(self.root, 'etc'), exist_ok=True)
         with open(os.path.join(self.root, 'etc', 'fstab'), 'w') as f:
             f.write('# fstab\n/dev/disk/by-uuid/eafc6e96-0001 / ext4 defaults 0 1\nUUID=0C46-A302 /boot/efi vfat defaults 0 1\n')
-        ctl.tap(3)                                                                # "2": the Storage tab
-        self.dump(r'^page=host tab=1 ')
+        for _ in range(6):                                                        # the sidebar: Alerts, Logs, Assistant, Stats, Updates, Disks
+            ctl.tap(KEY_DOWN)
+        self.dump(r'^page=disks ')
 
     def test_the_drives_are_listed_with_their_partitions_and_loop_devices_are_left_out(self):
         self.drives_start()
@@ -17251,9 +17267,7 @@ class TestServer(Base):
         calls = self.helper_calls()
         self.assertIn('findmnt --verify', calls)
         self.assertIn('systemctl daemon-reload', calls)
-        for _ in range(4):                                                        # back up the sidebar to the server's own page (its Storage tab is still the one shown) ...
-            ctl.tap(KEY_UP)
-        self.dump(r'^page=host tab=1 ')
+        self.to_page('disks')
         self.dump(r'^fline 2 UUID=bbbb-2222 /mnt/backup ext4$')
         self.press('diskboot', 4)                                                 # ... and At startup: off takes the line out again
         text = self.dump(r'^page=changes ')
@@ -17276,6 +17290,103 @@ class TestServer(Base):
         self.press('diskhealth', 0)
         self.log_in()
         self.dump(r'^smart sda health= .* err=Smartctl open device: /dev/sda failed')
+
+    # ---- NFS exports (the second half of the File Sharing page) ----
+    EXPORTS = '# exports\n/srv/share 192.168.1.0/24(rw,sync,no_subtree_check)\n/srv/photos *(ro,sync) 10.0.0.5\n'
+
+    def nfs_start(self, **env):
+        self.start(FAKE_SYSTEMCTL_NFS='1', **env)                                 # (a machine with an NFS server alone: the page is short, no scrolling)
+        os.makedirs(os.path.join(self.root, 'etc'), exist_ok=True)
+        with open(os.path.join(self.root, 'etc', 'exports'), 'w') as f:
+            f.write(self.EXPORTS)
+        self.go_to(9, 'File Sharing')
+        self.dump(r'^nfs exports=2 there=1 changes=0$')
+
+    def nfs_view(self):
+        ctl.tap(102)                                                              # Home: the buttons of the page's top
+        time.sleep(0.4)
+
+    def test_the_nfs_exports_are_read_with_who_may_use_them_and_whether_it_is_read_only(self):
+        self.nfs_start()
+        text = self.dump(r'^export 1 ')
+        self.assertRegex(text, r'(?m)^export 0 /srv/share ro=0 line=2 who=192\.168\.1\.0/24\(rw,sync,no_subtree_check\)$')
+        self.assertRegex(text, r'(?m)^export 1 /srv/photos ro=-1 line=3 who=\*\(ro,sync\) 10\.0\.0\.5$')       # (a client without options is read and write: mixed)
+
+    def test_read_only_is_set_for_every_client_and_applied_with_exportfs(self):
+        self.nfs_start()
+        self.nfs_view()
+        self.press('nfsro', 0 * 2 + 0)                                            # share: Read only
+        self.dump(r'^export 0 /srv/share ro=1 line=2 who=192\.168\.1\.0/24\(ro,sync,no_subtree_check\)$')
+        self.end()
+        self.press('nfsro', 1 * 2 + 1)                                            # photos: Read and write (both clients)
+        text = self.dump(r'^export 1 /srv/photos ro=0 ')
+        self.assertRegex(text, r'(?m)^export 1 /srv/photos ro=0 line=3 who=\*\(rw,sync\) 10\.0\.0\.5\(rw\)$')
+        self.nfs_view()
+        self.press('nfsreview')
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff - /srv/share 192\.168\.1\.0/24\(rw,sync,no_subtree_check\)$')
+        self.assertRegex(text, r'(?m)^diff \+ /srv/share 192\.168\.1\.0/24\(ro,sync,no_subtree_check\)$')
+        self.press('apply')
+        self.log_in()
+        self.dump(r'^msg=/etc/exports is saved')
+        self.assertEqual(self.read('etc/exports'), '# exports\n/srv/share 192.168.1.0/24(ro,sync,no_subtree_check)\n/srv/photos *(rw,sync) 10.0.0.5(rw)\n')
+        self.assertEqual(self.helper_calls(), ['exportfs -ra'])
+
+    def test_a_new_export_is_read_only_and_a_bad_one_is_refused(self):
+        self.nfs_start()
+        os.makedirs(os.path.join(self.root, 'srv', 'media'), exist_ok=True)
+        self.nfs_view()
+        self.press('nfsnew')
+        self.dump(r'^acct act=13 ')
+        self.type_text('/srv/nowhere')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=13 .* err=That folder is not there')
+        for _ in range(12):
+            ctl.tap(14)
+        self.type_text('/srv/share')
+        ctl.tap(KEY_TAB)
+        self.type_text('10.0.0.0/24')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=13 .* err=That folder is exported already')
+        ctl.tap(KEY_ESC)
+        self.dump(r' confirm=0 ')
+        self.nfs_view()
+        self.press('nfsnew')
+        self.type_text('/srv/media')
+        ctl.tap(KEY_TAB)
+        self.type_text('a b c d e f g')                                           # seven clients: more than six
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=13 .* err=Who: names')
+        for _ in range(13):
+            ctl.tap(14)
+        self.type_text('10.0.0.0/24')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=The change waits under Changes')
+        text = self.dump(r'^nfs exports=3 there=1 changes=1$')
+        self.assertRegex(text, r'(?m)^export 2 /srv/media ro=1 line=4 who=10\.0\.0\.0/24\(ro,sync,no_subtree_check\)$')
+        self.assertEqual(self.helper_calls(), [])
+
+    def test_an_export_is_taken_out_after_a_question_and_exportfs_that_refuses_puts_the_file_back(self):
+        self.nfs_start()
+        self.nfs_view()
+        self.press('nfsdel', 0)
+        self.dump(r' confirm=8 ')
+        ctl.tap(KEY_ESC)
+        self.dump(r'^nfs exports=2 ')
+        self.nfs_view()
+        self.press('nfsdel', 0)
+        ctl.tap(KEY_ENTER)
+        text = self.dump(r'^nfs exports=1 there=1 changes=1$')
+        self.assertNotRegex(text, r'(?m)^export \d /srv/share ')
+        self.nfs_view()
+        self.press('nfsreview')
+        self.dump(r'^page=changes ')
+        open(os.path.join(self.root, 'fail-exportfs'), 'w').close()               # exportfs will not take it
+        before = self.read('etc/exports')
+        self.press('apply')
+        self.log_in()
+        self.dump(r'^msg=.*It could not be taken into use, the old file is back')
+        self.assertEqual(self.read('etc/exports'), before)
 
     def test_samba_that_does_not_like_the_file_leaves_it_as_it_was(self):
         self.smb_start()

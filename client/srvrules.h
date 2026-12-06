@@ -133,6 +133,8 @@ static inline void srv_rule(const char *path, struct srv_rule *r)
     } else if (srv_below(path, "/etc/apache2")) {
         SRV_CHECK("apache2ctl", "configtest");
         SRV_APPLY(0, "systemctl", "try-reload-or-restart", "apache2.service");
+    } else if (!strcmp(path, "/etc/exports")) {
+        SRV_APPLY(0, "exportfs", "-ra");                                /* (no check without trying it: a line it will not take fails here and the old file is back) */
     } else if (!strcmp(path, "/etc/fstab")) {
         SRV_CHECK("findmnt", "--verify");                               /* (errors give 1; warnings alone, e.g. a disk that is away, do not) */
         SRV_APPLY(0, "systemctl", "daemon-reload");                     /* (systemd makes its mount units from it) */

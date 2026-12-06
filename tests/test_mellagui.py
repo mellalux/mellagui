@@ -27618,6 +27618,25 @@ class TestLauncherSplash(Base):
         time.sleep(2.5)                                                               # `true` makes no window: the limit ends it
         self.assertIsNone(self.splash(c))
 
+    def test_a_picture_of_the_screen_does_not_have_it(self):
+        exe = os.path.join(ROOT, 'build', 'mellagui-shot')
+        if not os.path.exists(exe):
+            self.skipTest('mellagui-shot not built')
+        c = self.start()
+        c.cmd('launcher open')
+        time.sleep(1.3)
+        for l in c.cmd('launcher'):
+            m = re.match(r'icon \d+ "Mine" x=(-?\d+) y=(-?\d+) w=(\d+) h=(\d+)', l)
+            if m:
+                break
+        c.click(int(m[1]) + int(m[3]) // 2, int(m[2]) + int(m[4]) // 2)
+        time.sleep(1.5)
+        self.assertIsNotNone(self.splash(c))
+        out = os.path.join(tmp, 'splash-grab.png')
+        r = subprocess.run([exe, '--grab', out], env=dict(os.environ, WAYLAND_DISPLAY='mellagui-splash'), capture_output=True, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIsNone(self.splash(c))
+
 
 class TestDockLauncherPinned(Base):
     """The Launcher button cannot be missing from the dock or removed from it; the Overview button opens the desktop overview."""

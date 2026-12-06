@@ -588,6 +588,7 @@ void dock_activate(struct lm_wm *wm, int i, bool reuse);
 void dock_anim_tick(void *data);
 /* The launcher's start-up icon (see wm_dock.c): fills the scene item (false = none now); its box for damage. */
 bool splash_info(struct lm_wm *wm, struct lm_dock_info *d);
+void splash_cancel(struct lm_wm *wm);
 bool dock_app_matches(const char *match, const char *app_id);
 void dock_damage(struct lm_wm *wm);
 void dock_drag_finish(struct lm_wm *wm);

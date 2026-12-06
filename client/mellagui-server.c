@@ -64,6 +64,7 @@
 #include "metrics.h"
 #include "protocol.h"
 #include "srvedit.h"
+#include "srvform.h"
 #include "srvnet.h"
 #include "srvrules.h"
 #include "srvsess.h"
@@ -274,11 +275,12 @@ enum hit_kind {
     H_RELOAD, H_LINE, H_LOGIN, H_REVIEW, H_RESTORE, H_APPLY, H_DISCARD, H_EDIT, H_PORT, H_SSHPW, H_SSHROOT, H_SSHSAVE, H_UNDO, H_REDO,
     H_UADD, H_UPASS, H_UADMIN, H_UDEL, H_GADD, H_GDEL, H_GMEM, H_MEMBER,
     H_NIF, H_NMODE, H_NFIELD, H_NSAVE,
-    H_FWON, H_FWIN, H_FWOUT, H_FWDEL, H_FWACT, H_FWPROTO, H_FWFIELD, H_FWADD
+    H_FWON, H_FWIN, H_FWOUT, H_FWDEL, H_FWACT, H_FWPROTO, H_FWFIELD, H_FWADD,
+    H_FMFIELD, H_FMOPT, H_FMSAVE
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW };    /* what was asked for before logging in */
@@ -461,6 +463,16 @@ struct app {
     char n_if[24], n_addr[24], n_gw[20], n_dns[80];
     bool n_dhcp;
     int nfocus;                         /* 0 none, 1 address, 2 gateway, 3 DNS */
+    /* the form of a service (PHP, time, DNS, the database, fail2ban): srvform.h */
+    const struct srv_form *fm;          /* its table (NULL: this page has none) */
+    int fm_state;                       /* 0 not read, 2 the form is there, 3 the file is not ours */
+    char fm_unit[100], fm_path[256], fm_base[1400];
+    char fm_v[SRV_FORM_MAX][SRV_FORM_VAL], fm_now[SRV_FORM_MAX][SRV_FORM_VAL];
+    bool fm_there;
+    char *fm_text;
+    size_t fm_len;
+    char fm_err[200];
+    int fm_focus;                       /* the field with the caret + 1, 0 none */
     /* the firewall form */
     int fw_state;                       /* 0 not asked, 1 asked, 2 the rules are there, 3 they cannot be read (fw_err) */
     struct srv_ufw fw;
@@ -2042,6 +2054,8 @@ static void ssh_forget(struct app *a)
     a->net_text = NULL;
     a->net_err[0] = 0;
     a->nfocus = 0;
+    a->fm_state = 0;
+    a->fm_focus = 0;
     a->fw_state = 0;                                                    /* (the same for the firewall's rules) */
     a->fw_files = false;
     a->ffocus = 0;
@@ -2624,6 +2638,200 @@ static void fw_delete(struct app *a, int i)
     snprintf(cmd, sizeof(cmd), "ufw rm %d %s|%s|%s", r->num, r->to, r->action, r->from);
     snprintf(what, sizeof(what), "Deleted the rule: %s %s %s", r->to, r->action, r->from);
     helper_step(a, T_UFW, cmd, NULL, what, "", "", NULL, 0);
+}
+
+/* ---- the forms of the services ---------------------------------------------------------------------------------------------- */
+
+static const struct srv_field PHP_FIELDS[] = {
+    { "memory_limit", "Memory of a script", FK_SIZE, NULL, NULL, "128M, 512M, -1 = no limit" },
+    { "upload_max_filesize", "Largest upload", FK_SIZE, NULL, NULL, "2M, 64M" },
+    { "post_max_size", "Largest request", FK_SIZE, NULL, NULL, "at least as big as an upload" },
+    { "max_execution_time", "Seconds a script runs", FK_NUM, NULL, NULL, "0 = no limit" },
+    { "max_input_vars", "Form fields a request has", FK_NUM, NULL, NULL, "" },
+    { "display_errors", "Errors on the page", FK_BOOL, "On|Off", NULL, "Off on a real site" },
+    { "date.timezone", "Time zone", FK_TEXT, NULL, NULL, "Europe/Tallinn" },
+};
+static const struct srv_field TIME_FIELDS[] = {
+    { "NTP", "Time servers", FK_TEXT, NULL, "Time", "blank separated names" },
+    { "FallbackNTP", "If those do not answer", FK_TEXT, NULL, "Time", "blank separated names" },
+};
+static const struct srv_field DNS_FIELDS[] = {
+    { "DNS", "DNS servers", FK_TEXT, NULL, "Resolve", "addresses, blank separated" },
+    { "FallbackDNS", "If those do not answer", FK_TEXT, NULL, "Resolve", "addresses" },
+    { "Domains", "Search domains", FK_TEXT, NULL, "Resolve", "" },
+    { "DNSSEC", "DNSSEC", FK_CHOICE, "no|allow-downgrade|yes", "Resolve", "" },
+    { "DNSOverTLS", "DNS over TLS", FK_CHOICE, "no|opportunistic|yes", "Resolve", "" },
+    { "Cache", "Cache answers", FK_CHOICE, "yes|no|no-negative", "Resolve", "" },
+};
+static const struct srv_field DB_FIELDS[] = {
+    { "max_connections", "Connections at once", FK_NUM, NULL, "mysqld", "" },
+    { "innodb_buffer_pool_size", "Memory for tables", FK_SIZE, NULL, "mysqld", "512M, 2G" },
+    { "max_allowed_packet", "Largest query", FK_SIZE, NULL, "mysqld", "16M, 64M" },
+    { "wait_timeout", "Seconds an idle connection stays", FK_NUM, NULL, "mysqld", "" },
+    { "slow_query_log", "Log slow queries", FK_BOOL, "ON|OFF", "mysqld", "" },
+};
+static const struct srv_field F2B_FIELDS[] = {
+    { "bantime", "How long a ban lasts", FK_TEXT, NULL, "DEFAULT", "10m, 1h, 1d, -1 = for ever" },
+    { "findtime", "Looked at this long", FK_TEXT, NULL, "DEFAULT", "10m" },
+    { "maxretry", "Failures before a ban", FK_NUM, NULL, "DEFAULT", "" },
+    { "ignoreip", "Never ban these", FK_TEXT, NULL, "DEFAULT", "addresses and networks, blank separated" },
+    { "enabled", "Guard SSH logins", FK_BOOL, "true|false", "sshd", "the sshd jail" },
+};
+#define FORM(t, p, b, sep, head, c, F) { t, p, b, sep, head, c, F, (int)(sizeof(F) / sizeof(F[0])) }
+static const struct srv_form FORMS[] = {
+    FORM("PHP settings (php-fpm)", "/etc/php/%V/fpm/conf.d/99-mellagui.ini", "/etc/php/%V/fpm/php.ini", " = ",
+         "Written by mellagui-server. PHP reads the files of conf.d after php.ini, and this one last.", ';', PHP_FIELDS),
+    FORM("Time servers", "/etc/systemd/timesyncd.conf.d/99-mellagui.conf", "/etc/systemd/timesyncd.conf", "=",
+         "Written by mellagui-server. systemd reads the files of timesyncd.conf.d after timesyncd.conf.", '#', TIME_FIELDS),
+    FORM("DNS settings", "/etc/systemd/resolved.conf.d/99-mellagui.conf", "/etc/systemd/resolved.conf", "=",
+         "Written by mellagui-server. systemd reads the files of resolved.conf.d after resolved.conf.", '#', DNS_FIELDS),
+    FORM("Database settings (MariaDB)", "/etc/mysql/mariadb.conf.d/99-mellagui.cnf", "/etc/mysql/mariadb.cnf /etc/mysql/mariadb.conf.d/50-server.cnf", " = ",
+         "Written by mellagui-server. MariaDB reads the files of mariadb.conf.d in order, and this one last.", '#', DB_FIELDS),
+    FORM("Settings of fail2ban", "/etc/fail2ban/jail.d/99-mellagui.local", "/etc/fail2ban/jail.conf /etc/fail2ban/jail.local", " = ",
+         "Written by mellagui-server. fail2ban reads the .local files of jail.d last.", '#', F2B_FIELDS),
+};
+enum { FM_PHP, FM_TIME, FM_DNS, FM_DB, FM_F2B };
+
+/* The form of a service page, NULL when it has none: by what the service is, and which program really runs it (the version of PHP is in `ver`). */
+static const struct srv_form *form_for(const struct entry *e, char *ver, size_t vn)
+{
+    if (!e || !e->k)
+        return NULL;
+    const char *u = e->units[e->primary], *abbr = e->k->abbr;
+    ver[0] = 0;
+    if (!strcmp(abbr, "PHP")) {
+        char v[8];
+        if (sscanf(u, "php%7[0-9.]-fpm.service", v) == 1) {
+            snprintf(ver, vn, "%s", v);
+            return &FORMS[FM_PHP];
+        }
+    } else if (!strcmp(abbr, "Time") && !strcmp(u, "systemd-timesyncd.service")) {
+        return &FORMS[FM_TIME];
+    } else if (!strcmp(abbr, "DNS") && !strcmp(u, "systemd-resolved.service")) {
+        return &FORMS[FM_DNS];
+    } else if (!strcmp(abbr, "DB") && (!strcmp(u, "mariadb.service") || !strcmp(u, "mysql.service"))) {
+        return &FORMS[FM_DB];
+    } else if (!strcmp(abbr, "F2B") && !strcmp(u, "fail2ban.service")) {
+        return &FORMS[FM_F2B];
+    }
+    return NULL;
+}
+
+/* `text` with %V replaced by the version. */
+static void form_expand(const char *text, const char *ver, char *out, size_t n)
+{
+    size_t k = 0;
+    for (const char *s = text; *s && k + 1 < n; s++) {
+        if (s[0] == '%' && s[1] == 'V') {
+            k += (size_t)snprintf(out + k, n - k, "%s", ver);
+            s++;
+        } else {
+            out[k++] = *s;
+        }
+    }
+    out[k < n ? k : n - 1] = 0;
+}
+
+static int fm_options(const struct srv_field *f, char labels[4][24])
+{
+    int n = 0;
+    snprintf(labels[n++], 24, "Not set");
+    for (const char *s = f->words; s && *s && n < 4;) {
+        size_t l = strcspn(s, "|");
+        snprintf(labels[n++], 24, "%.*s", (int)(l < 23 ? l : 23), s);
+        s += l + (s[l] ? 1 : 0);
+    }
+    return n;
+}
+
+/* The form of the open page: its drop-in file is read (it is ours, readable by everybody) and what the system's own files say is kept for the hints. */
+static char *file_text(const char *path, size_t *n);
+
+static void fm_load(struct app *a)
+{
+    char ver[8];
+    const struct entry *e = cur_entry(a);
+    a->fm = form_for(e, ver, sizeof(ver));
+    free(a->fm_text);
+    a->fm_text = NULL;
+    a->fm_state = 0;
+    a->fm_focus = 0;
+    a->fm_err[0] = 0;
+    a->fm_there = false;
+    if (!a->fm)
+        return;
+    snprintf(a->fm_unit, sizeof(a->fm_unit), "%s", e->units[e->primary]);
+    form_expand(a->fm->path, ver, a->fm_path, sizeof(a->fm_path));
+    a->fm_base[0] = 0;
+    char base[600];
+    form_expand(a->fm->base, ver, base, sizeof(base));
+    for (const char *s = base; *s;) {                                   /* (every file with the root of the tests in front of it) */
+        size_t l = strcspn(s, " ");
+        char one[300], full[PATH_MAX];
+        snprintf(one, sizeof(one), "%.*s", (int)(l < sizeof(one) - 1 ? l : sizeof(one) - 1), s);
+        sys_path(one, full, sizeof(full));
+        size_t k = strlen(a->fm_base);
+        snprintf(a->fm_base + k, sizeof(a->fm_base) - k, "%s%s", k ? " " : "", full);
+        s += l + (s[l] ? 1 : 0);
+    }
+    for (int i = 0; i < a->fm->nf; i++) {
+        a->fm_v[i][0] = 0;
+        snprintf(a->fm_now[i], SRV_FORM_VAL, "%s", srv_form_base(a->fm_base, a->fm->f[i].section, a->fm->f[i].key));
+    }
+    a->fm_state = 2;
+    if (!exists(a->fm_path))
+        return;
+    size_t n = 0;
+    char *t = file_text(a->fm_path, &n);
+    if (!t) {
+        a->fm_state = 3;
+        snprintf(a->fm_err, sizeof(a->fm_err), "%.150s cannot be read", a->fm_path);
+        return;
+    }
+    a->fm_text = t;
+    a->fm_len = n;
+    a->fm_there = true;
+    if (!srv_form_parse(a->fm, t, n, a->fm_v)) {
+        a->fm_state = 3;
+        snprintf(a->fm_err, sizeof(a->fm_err), "%.100s holds something this form did not write: change it as a file under Settings files", a->fm_path);
+    }
+}
+
+static bool fm_differs(const struct app *a)
+{
+    if (!a->fm || a->fm_state != 2)
+        return false;
+    size_t n = 0;
+    char *t = srv_form_render(a->fm, a->fm_v, &n);
+    bool any = false;
+    for (int i = 0; i < a->fm->nf; i++)
+        any |= a->fm_v[i][0] != 0;
+    bool d = a->fm_there ? !t || n != a->fm_len || memcmp(t, a->fm_text, n) : any;
+    free(t);
+    return d;
+}
+
+/* The values put into the draft of the drop-in; then the Changes page shows the difference. */
+static void fm_save(struct app *a)
+{
+    if (!a->fm || a->fm_state != 2 || !fm_differs(a))
+        return;
+    for (int i = 0; i < a->fm->nf; i++)
+        if (!srv_form_value_ok(&a->fm->f[i], a->fm_v[i])) {
+            msg(a, "%s: that is not something this setting takes", a->fm->f[i].label);
+            return;
+        }
+    size_t n = 0;
+    char *t = srv_form_render(a->fm, a->fm_v, &n);
+    struct srv_draft *d = t ? srv_draft_open(&a->drafts, a->fm_path, a->fm_there ? a->fm_text : "", a->fm_there ? a->fm_len : 0, a->fm_there) : NULL;
+    bool ok = d && srv_draft_set(d, t, n);
+    free(t);
+    changes_refresh(a);
+    if (!ok) {
+        msg(a, "%s", "No copy could be made");
+        return;
+    }
+    go_page(a, P_CHANGES, 0);
 }
 
 /* ---- the steps that can be taken back --------------------------------------------------------------------------------------- */
@@ -3387,7 +3595,8 @@ static void status_dot(struct wlwin *w, int cx, int cy, int st)
 }
 
 /* A row of pill buttons, one chosen; returns the width. */
-static int segmented(struct app *a, int x, int y, const char *const *labels, int n, int sel, enum hit_kind kind, bool content)
+/* The hits of the pieces carry `base` + their number. */
+static int segmented_arg(struct app *a, int x, int y, const char *const *labels, int n, int sel, enum hit_kind kind, int base, bool content)
 {
     struct wlwin *w = &a->win;
     int tw[8], total = 0;
@@ -3398,14 +3607,19 @@ static int segmented(struct app *a, int x, int y, const char *const *labels, int
     wlwin_round_fill(w, x, y, total + 4, 28, 14, lm_theme.field);
     int cx = x + 2;
     for (int i = 0; i < n && i < 8; i++) {
-        bool on = i == sel, h = hot(a, kind, i);
+        bool on = i == sel, h = hot(a, kind, base + i);
         if (on || h)
             wlwin_round_fill(w, cx, y + 2, tw[i], 24, 12, on ? lm_theme.accent : lm_mix_rgb(lm_theme.field, COL_SEL, 0.6));
         wlwin_text(w, cx + 13, y + 6, labels[i], 1, on ? lm_theme.on_colour : COL_TEXT, 0);
-        add_hit(a, cx, y + 2, tw[i], 24, kind, i, content);
+        add_hit(a, cx, y + 2, tw[i], 24, kind, base + i, content);
         cx += tw[i];
     }
     return total + 4;
+}
+
+static int segmented(struct app *a, int x, int y, const char *const *labels, int n, int sel, enum hit_kind kind, bool content)
+{
+    return segmented_arg(a, x, y, labels, n, sel, kind, 0, content);
 }
 
 /* A plain pill button. */
@@ -4272,6 +4486,66 @@ static int paint_fw(struct app *a, int x, int y, int cw)
     return y + ROW_H + 6;
 }
 
+static int paint_form(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    char ver[8];
+    const struct srv_form *spec = form_for(cur_entry(a), ver, sizeof(ver));
+    if (!spec)
+        return y;
+    heading(a, x, y, cw, spec->title);
+    y += 32;
+    if (a->fm != spec || a->fm_state == 0) {
+        wlwin_text(w, x, y, "Reading ...", 1, COL_DIM, cw);
+        return y + ROW_H + 6;
+    }
+    if (a->fm_state == 3) {
+        wlwin_text(w, x, y, a->fm_err, 1, lm_theme.error, cw);
+        return y + ROW_H + 6;
+    }
+    for (int i = 0; i < spec->nf; i++) {
+        const struct srv_field *f = &spec->f[i];
+        wlwin_text(w, x, y + 6, f->label, 1, COL_DIM, 200);
+        int cx = x + 210;
+        if (f->kind == FK_BOOL || f->kind == FK_CHOICE) {
+            char lab[4][24];
+            const char *ptr[4];
+            int n = fm_options(f, lab), sel = 0;
+            for (int k = 0; k < n; k++) {
+                ptr[k] = lab[k];
+                if (k && !strcmp(lab[k], a->fm_v[i]))
+                    sel = k;
+            }
+            int tw = segmented_arg(a, cx, y, ptr, n, sel, H_FMOPT, i * 8, true);
+            if (!a->fm_v[i][0] && a->fm_now[i][0]) {
+                char t[120];
+                snprintf(t, sizeof(t), "now: %s", a->fm_now[i]);
+                wlwin_text(w, cx + tw + 8, y + 6, t, 1, COL_DIM, cw - 210 - tw - 8);
+            }
+        } else {
+            bool foc = a->fm_focus == i + 1;
+            wlwin_round_fill(w, cx, y, 220, 28, 8, foc ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
+            if (!a->fm_v[i][0] && !foc) {
+                char t[120];
+                snprintf(t, sizeof(t), a->fm_now[i][0] ? "now: %s" : "not set", a->fm_now[i]);
+                wlwin_text(w, cx + 10, y + 6, t, 1, COL_DIM, 200);
+            } else {
+                wltext_paint(w, cx + 10, y + 6, 200, a->fm_v[i], foc, COL_TEXT, COL_SEL, COL_TEXT);
+            }
+            add_hit(a, cx, y, 220, 28, H_FMFIELD, i, true);
+            if (f->what[0])
+                wlwin_text(w, cx + 230, y + 6, f->what, 1, COL_DIM, cw - 230 - 210);
+        }
+        y += 36;
+    }
+    y += 4;
+    if (fm_differs(a))
+        pill(a, x + 210, y, "Review the change", H_FMSAVE, 0, true);
+    else
+        wlwin_text(w, x + 210, y + 4, "A field left empty is not touched: the system's own value stays.", 1, COL_DIM, cw - 210);
+    return y + 34;
+}
+
 static int paint_ssh(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
@@ -4426,6 +4700,8 @@ static int paint_service(struct app *a, int y)
         y = paint_net(a, x, y + 10, cw);
     else if (is_fw(e))
         y = paint_fw(a, x, y + 10, cw);
+    else
+        y = paint_form(a, x, y + 10, cw);
     if (e->k) {
         y += 10;
         heading(a, x, y, cw, "Settings files");
@@ -4976,6 +5252,11 @@ static void dump(struct app *a)
     if (a->page == P_SERVICE) {
         for (int i = 0; i < a->ncf; i++)
             fprintf(f, "cfile %d dir=%d more=%d %s\n", i, a->cf[i].dir ? 1 : 0, a->cf[i].more, a->cf[i].path);
+        if (a->fm && a->fm_state) {
+            fprintf(f, "form %s state=%d differs=%d path=%s err=%s\n", a->fm->title, a->fm_state, fm_differs(a) ? 1 : 0, a->fm_path, a->fm_err);
+            for (int i = 0; i < a->fm->nf; i++)
+                fprintf(f, "fmval %d %s=%s now=%s\n", i, a->fm->f[i].key, a->fm_v[i], a->fm_now[i]);
+        }
         if (is_fw(cur_entry(a))) {
             fprintf(f, "fw state=%d on=%d in=%s out=%s rules=%d ssh=%d act=%d proto=%d err=%s\n", a->fw_state, a->fw_on ? 1 : 0, a->fw_in, a->fw_out, a->fw.n,
                     fw_lets_ssh_in(a) ? 1 : 0, a->f_act, a->f_proto, a->fw_err);
@@ -5269,6 +5550,22 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_FWADD:
         fw_add(a);
+        break;
+    case H_FMFIELD:
+        a->fm_focus = h->arg + 1;
+        a->pfocus = a->sfocus = false;
+        a->nfocus = a->ffocus = 0;
+        break;
+    case H_FMOPT:
+        if (a->fm && a->fm_state == 2 && h->arg / 8 < a->fm->nf) {
+            const struct srv_field *f = &a->fm->f[h->arg / 8];
+            char lab[4][24];
+            int n = fm_options(f, lab), o = h->arg % 8;
+            snprintf(a->fm_v[h->arg / 8], SRV_FORM_VAL, "%s", o > 0 && o < n ? lab[o] : "");
+        }
+        break;
+    case H_FMSAVE:
+        fm_save(a);
         break;
     case H_SSHPW:
         a->f_pw = h->arg;
@@ -5582,6 +5879,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         bool was_port = a->pfocus;
         if (h < 0 || a->hits[h].kind != H_PORT)
             a->pfocus = false;
+        int was_fm = a->fm_focus;
+        if (h < 0 || a->hits[h].kind != H_FMFIELD)
+            a->fm_focus = 0;
         int was_net = a->nfocus, was_fw = a->ffocus;
         if (h < 0 || a->hits[h].kind != H_NFIELD)
             a->nfocus = 0;
@@ -5591,6 +5891,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             struct hit copy = a->hits[h];
             if (copy.kind == H_SEARCH && was_focus)
                 wltext_click(a->page == P_SVCS ? a->all_filter : a->search, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
+            if (copy.kind == H_FMFIELD && was_fm == copy.arg + 1 && a->fm)
+                wltext_click(a->fm_v[copy.arg], (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
             if (copy.kind == H_FWFIELD && was_fw == copy.arg) {
                 char *buf;
                 size_t max;
@@ -5673,6 +5975,23 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (ctrl && c == 'q') {
         if (may_close(w))
             w->running = false;
+        return;
+    }
+    if (a->fm_focus && a->fm) {
+        int i = a->fm_focus - 1;
+        if (ks == LM_KS_Escape) {
+            a->fm_focus = 0;
+        } else if (ks == LM_KS_Tab) {
+            int k = i + 1;
+            while (k < a->fm->nf && (a->fm->f[k].kind == FK_BOOL || a->fm->f[k].kind == FK_CHOICE))
+                k++;
+            a->fm_focus = k < a->fm->nf ? k + 1 : 0;
+        } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+            a->fm_focus = 0;
+            fm_save(a);
+        } else {
+            wltext_edit(&a->clip, a->fm_v[i], SRV_FORM_VAL, ks, w->mods);
+        }
         return;
     }
     if (a->ffocus) {
@@ -5843,6 +6162,24 @@ static int selftest(void)
                        "   1: 0100007F:0CEA 0100007F:A1B2 01 00000000:00000000\n", bits) == 1);
     CHECK((bits[22 / 8] & (1u << (22 % 8))) && !(bits[0x0cea / 8] & (1u << (0x0cea % 8))));
     CHECK(in_list("mella,root", "root") && !in_list("mella,root", "roo") && !in_list("", "x"));
+    {                                                                   /* the forms of the services: values, the file, and nothing else read back */
+        const struct srv_form *fp = &FORMS[FM_F2B];
+        char v[SRV_FORM_MAX][SRV_FORM_VAL], w[SRV_FORM_MAX][SRV_FORM_VAL];
+        memset(v, 0, sizeof(v));
+        snprintf(v[0], SRV_FORM_VAL, "1h");
+        snprintf(v[2], SRV_FORM_VAL, "3");
+        snprintf(v[4], SRV_FORM_VAL, "true");
+        size_t n = 0;
+        char *t = srv_form_render(fp, v, &n);
+        CHECK(t && strstr(t, "[DEFAULT]\nbantime = 1h\nmaxretry = 3\n[sshd]\nenabled = true\n"));
+        CHECK(t && srv_form_parse(fp, t, n, w) && !strcmp(w[0], "1h") && !strcmp(w[2], "3") && !strcmp(w[4], "true") && !w[1][0]);
+        free(t);
+        CHECK(!srv_form_parse(fp, "[DEFAULT]\nbantime = 1h\nactions = x\n", 34, w));
+        CHECK(!srv_form_parse(fp, "bantime = 1h\n", 14, w));                  /* (no section) */
+        CHECK(srv_form_value_ok(&PHP_FIELDS[0], "-1") && srv_form_value_ok(&PHP_FIELDS[0], "128M") && !srv_form_value_ok(&PHP_FIELDS[0], "12MB"));
+        CHECK(!srv_form_value_ok(&PHP_FIELDS[3], "1x") && !srv_form_value_ok(&PHP_FIELDS[5], "yes") && !srv_form_value_ok(&PHP_FIELDS[6], "a\nb"));
+        CHECK(srv_form_value_ok(&DNS_FIELDS[3], "allow-downgrade") && !srv_form_value_ok(&DNS_FIELDS[3], "maybe"));
+    }
     {                                                                   /* the address form's file: made, read back, and nothing else read */
         struct srv_net f = { "enp3s0", false, "192.168.1.20/24", "192.168.1.1", "1.1.1.1, 9.9.9.9" }, g;
         size_t n = 0;
@@ -6040,6 +6377,15 @@ int main(int argc, char **argv)
             a.ssh_asked = srvsess_send(&a.sess, T_SSHD, NULL, 0, "sshd");
         if (a.page == P_SERVICE && is_net(cur_entry(&a)) && a.sess.state == SS_ON && a.net_state == 0 && !a.confirm && !a.action_busy)
             net_ask(&a);
+        if (a.page == P_SERVICE && !is_ssh(cur_entry(&a)) && !is_net(cur_entry(&a)) && !is_fw(cur_entry(&a))) {
+            char ver[8];
+            const struct entry *ce = cur_entry(&a);
+            const struct srv_form *want = form_for(ce, ver, sizeof(ver));
+            if (want != a.fm || (want && (a.fm_state == 0 || strcmp(a.fm_unit, ce->units[ce->primary])))) {
+                fm_load(&a);
+                a.win.redraw = true;
+            }
+        }
         if (a.page == P_SERVICE && is_fw(cur_entry(&a))) {
             if (!a.fw_files)
                 fw_read_files(&a);

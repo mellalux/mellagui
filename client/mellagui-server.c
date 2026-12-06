@@ -68,6 +68,7 @@
 #include "srvfstab.h"
 #include "srvedit.h"
 #include "srvform.h"
+#include "srvnfs.h"
 #include "srvsmb.h"
 #include "srvnet.h"
 #include "srvrules.h"
@@ -258,8 +259,8 @@ struct show {                           /* systemctl show UNIT */
     bool valid;
 };
 
-enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES, P_HISTORY, P_AI, P_UPDATES };
-static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes", "history", "assistant", "updates" };
+enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES, P_HISTORY, P_AI, P_UPDATES, P_DISKS };
+static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes", "history", "assistant", "updates", "disks" };
 
 enum side_kind { S_HEAD, S_PAGE, S_ENTRY };
 struct side_item {
@@ -288,11 +289,12 @@ enum hit_kind {
     H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES,
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
-    H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT
+    H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK };    /* what was asked for before logging in */
@@ -300,7 +302,7 @@ enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, 
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
-enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL };
+enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL, ACT_NEWEXPORT, ACT_EDITEXPORT };
 struct step {
     enum step_kind kind;
     char what[300];                     /* "Turned off apache2.service" */
@@ -505,9 +507,15 @@ struct app {
     bool web_scanned, web_mods_open, wfocus;
     char web_filter[48];
     struct {                            /* C_WEB: what is asked before it goes off */
-        bool mod, on, share;
+        bool mod, on, share, nfs;
         char name[64];
     } webop;
+    /* File Sharing: the exports of NFS (text of /etc/exports: the draft's when it has a change, else the file's) */
+    struct srv_nfs_export nx[SRV_NFS_MAX];
+    int nnx;
+    bool nfs_scanned, nfs_there;
+    char *nfs_file;
+    size_t nfs_n;
     /* File Sharing: the shares of Samba (text of /etc/samba/smb.conf: the draft's when it has a change, else the file's) */
     struct srv_smb_share sh[SRV_SMB_MAX];
     int nsh;
@@ -969,6 +977,7 @@ static void side_build(struct app *a)
     side_add(a, S_PAGE, P_AI, 0, "Assistant");
     side_add(a, S_PAGE, P_STATS, 0, "Stats");
     side_add(a, S_PAGE, P_UPDATES, 0, "Updates");
+    side_add(a, S_PAGE, P_DISKS, 0, "Disks");
     side_add(a, S_HEAD, P_USERS, 0, "ACCOUNTS");
     side_add(a, S_PAGE, P_USERS, 0, "Users");
     side_add(a, S_PAGE, P_GROUPS, 0, "Groups");
@@ -1963,10 +1972,10 @@ static void queue_page(struct app *a)
     } else if (a->page == P_HOST) {
         read_mounts(a);
         read_netifs(a);
-        if (a->host_tab == 1) {
-            a->blk_state = 1;
-            JOB(a, J_DISKS, "disks", 10000, prog("MELLAGUI_LSBLK", "lsblk"), "-J", "-b", "-o", "NAME,TYPE,SIZE,FSTYPE,LABEL,UUID,PARTUUID,PARTLABEL,MOUNTPOINTS,MODEL,RM,RO,ROTA");
-        }
+    } else if (a->page == P_DISKS) {
+        read_mounts(a);
+        a->blk_state = 1;
+        JOB(a, J_DISKS, "disks", 10000, prog("MELLAGUI_LSBLK", "lsblk"), "-J", "-b", "-o", "NAME,TYPE,SIZE,FSTYPE,LABEL,UUID,PARTUUID,PARTLABEL,MOUNTPOINTS,MODEL,RM,RO,ROTA");
     }
 }
 
@@ -2282,6 +2291,7 @@ static void ssh_forget(struct app *a)
     a->fm_focus = 0;
     a->web_scanned = false;
     a->smb_scanned = false;
+    a->nfs_scanned = false;
     a->wfocus = false;
     a->fw_state = 0;                                                    /* (the same for the firewall's rules) */
     a->fw_files = false;
@@ -2437,7 +2447,7 @@ static void step_free(struct step *s);
 
 static int acct_nfields(enum acct_act act)
 {
-    return act == ACT_ADD || act == ACT_NEWSITE || act == ACT_NEWSHARE || act == ACT_EDITSHARE || act == ACT_SMBADD ? 3 : act == ACT_PASS || act == ACT_SMBPASS ? 2 : act == ACT_GADD ? 1 : 0;
+    return act == ACT_ADD || act == ACT_NEWSITE || act == ACT_NEWSHARE || act == ACT_EDITSHARE || act == ACT_SMBADD ? 3 : act == ACT_NEWEXPORT || act == ACT_EDITEXPORT ? 2 : act == ACT_PASS || act == ACT_SMBPASS ? 2 : act == ACT_GADD ? 1 : 0;
 }
 
 static const char *acct_label(enum acct_act act, int i)
@@ -2448,6 +2458,9 @@ static const char *acct_label(enum acct_act act, int i)
     static const char *const share[] = { "Name of the share (letters and digits)", "Folder to share (/srv/samba/photos)", "People allowed (names, blank = anybody who logs in)" };
     static const char *const edit[] = { "Folder to share", "Comment shown beside the share", "People allowed (names, blank = anybody who logs in)" };
     static const char *const smbadd[] = { "Person (a name of the Users page)", "Samba password", "The same once more" };
+    static const char *const nfsx[] = { "Folder to share (/srv/nfs/photos)", "Who may use it (192.168.1.0/24, a name or an address)", "" };
+    if (act == ACT_NEWEXPORT || act == ACT_EDITEXPORT)
+        return nfsx[i];
     return act == ACT_SMBADD ? smbadd[i] : act == ACT_ADD ? add[i] : act == ACT_PASS || act == ACT_SMBPASS ? pass[i] : act == ACT_NEWSITE ? site[i] : act == ACT_NEWSHARE ? share[i] : act == ACT_EDITSHARE ? edit[i] : "Group name (small letters and digits)";
 }
 
@@ -2562,6 +2575,8 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
     case ACT_SMBADD:
     case ACT_SMBPASS:
     case ACT_SMBDEL:
+    case ACT_NEWEXPORT:
+    case ACT_EDITEXPORT:
         acct_open_card(a, act, arg);
         break;
     case ACT_ADMIN:
@@ -2601,6 +2616,8 @@ static const char *web_site_check(const char *name, const char *dom, const char 
 
 /* OK of the card: the fields are looked at here, then the request goes to the helper. False: the card stays (with what is wrong under it). */
 static const char *smb_submit(struct app *a);
+static const char *nfs_submit(struct app *a);
+static void nfs_remove(struct app *a, int lineno);
 static void smb_remove(struct app *a, const char *name);
 
 static bool acct_submit(struct app *a)
@@ -2686,6 +2703,15 @@ static bool acct_submit(struct app *a)
         msg(a, "%s", "The new site waits under Changes: apply it, then turn it on");
         return true;
     }
+    case ACT_NEWEXPORT:
+    case ACT_EDITEXPORT:
+        e = nfs_submit(a);
+        if (!e) {
+            acct_wipe(a);
+            a->confirm = C_NONE;
+            return true;
+        }
+        break;
     case ACT_NEWSHARE:
     case ACT_EDITSHARE:
         e = smb_submit(a);
@@ -3371,6 +3397,7 @@ static void op_end(struct app *a, bool ok, const char *why)
     a->op.s = NULL;
     a->action_busy = false;
     a->smb_scanned = false;
+    a->nfs_scanned = false;
     if (!s)
         return;
     if (ok && s->kind == ST_FILE) {
@@ -4675,7 +4702,6 @@ static int paint_host(struct app *a, int y)
         wlwin_text(w, x, y, "asks your sudo password. Looking needs none.", 1, COL_DIM, cw);
         y += ROW_H;
     } else if (a->host_tab == 1) {
-        y = paint_drives(a, x, y, cw);
         heading(a, x, y, cw, "Mounted");
         y += 34;
         if (!a->nmnt) {
@@ -4747,6 +4773,13 @@ static void apt_ago(long long stamp, char *out, size_t n)
         snprintf(out, n, "%lld hours ago", d / 3600);
     else
         snprintf(out, n, "%lld days ago", d / 86400);
+}
+
+/* The Disks page: the drives with what lies on them, their health, mounting and what mounts at start-up. */
+static int paint_disks(struct app *a, int y)
+{
+    int x = SIDE_W + PAD, cw = content_w(a);
+    return paint_drives(a, x, y, cw);
 }
 
 static int paint_updates(struct app *a, int y)
@@ -5974,7 +6007,7 @@ static void web_ask(struct app *a, bool mod, const char *name, bool on)
     }
     a->webop.mod = mod;
     a->webop.on = on;
-    a->webop.share = false;
+    a->webop.share = a->webop.nfs = false;
     snprintf(a->webop.name, sizeof(a->webop.name), "%s", name);
     a->confirm = C_WEB;
     a->card_hover = a->card_down = -1;
@@ -6208,10 +6241,173 @@ static int smb_changes(const struct app *a)
     return d && d->used && d->changed;
 }
 
+/* ---- File Sharing: the NFS exports (/etc/exports) ---------------------------------------------------------------------------- */
+
+#define NFS_CONF "/etc/exports"
+
+static bool has_unit(const struct entry *e, const char *unit)
+{
+    for (int i = 0; e && i < e->nunits; i++)
+        if (!strcmp(e->units[i], unit))
+            return true;
+    return false;
+}
+
+static bool is_nfs(const struct entry *e)
+{
+    return e && e->k && !strcmp(e->k->abbr, "SMB") && has_unit(e, "nfs-server.service");
+}
+
+static const char *nfs_text(const struct app *a, size_t *n)
+{
+    const struct srv_draft *d = srv_draft_find((struct srv_drafts *)&a->drafts, NFS_CONF);
+    if (d && d->used && d->changed) {
+        *n = d->nnow;
+        return d->now ? d->now : "";
+    }
+    *n = a->nfs_file ? a->nfs_n : 0;
+    return a->nfs_file ? a->nfs_file : "";
+}
+
+static void nfs_parse(struct app *a)
+{
+    size_t n;
+    const char *t = nfs_text(a, &n);
+    a->nnx = srv_nfs_parse(t, n, a->nx, SRV_NFS_MAX);
+}
+
+static void nfs_scan(struct app *a)
+{
+    free(a->nfs_file);
+    a->nfs_file = NULL;
+    a->nfs_n = 0;
+    a->nfs_there = exists(NFS_CONF);
+    if (a->nfs_there)
+        a->nfs_file = file_text(NFS_CONF, &a->nfs_n);
+    a->nfs_scanned = true;
+    nfs_parse(a);
+}
+
+static int nfs_changes(const struct app *a)
+{
+    const struct srv_draft *d = srv_draft_find((struct srv_drafts *)&a->drafts, NFS_CONF);
+    return d && d->used && d->changed;
+}
+
+static bool nfs_put(struct app *a, char *text, size_t n)
+{
+    if (!text)
+        return false;
+    struct srv_draft *d = srv_draft_open(&a->drafts, NFS_CONF, a->nfs_file ? a->nfs_file : "", a->nfs_file ? a->nfs_n : 0, a->nfs_there);
+    bool ok = d && srv_draft_set(d, text, n);
+    free(text);
+    changes_refresh(a);
+    nfs_parse(a);
+    a->win.redraw = true;
+    return ok;
+}
+
+static void nfs_set_ro(struct app *a, int lineno, bool ro)
+{
+    size_t n, len = 0;
+    const char *t = nfs_text(a, &n);
+    char *o = srv_nfs_set_ro(t, n, lineno, ro, &len);                   /* (len is set by the call: not an argument of the same line) */
+    nfs_put(a, o, len);
+}
+
+static void nfs_remove(struct app *a, int lineno)
+{
+    size_t n, len = 0;
+    const char *t = nfs_text(a, &n);
+    char *o = srv_nfs_remove(t, n, lineno, &len);
+    if (nfs_put(a, o, len))
+        msg(a, "%s", "The export is taken out: look under Changes before applying");
+}
+
+static const struct srv_nfs_export *nfs_find(const struct app *a, const char *path)
+{
+    for (int i = 0; i < a->nnx; i++)
+        if (!strcmp(a->nx[i].path, path))
+            return &a->nx[i];
+    return NULL;
+}
+
+/* The card of a new or an existing export was answered: NULL when the change is made, else what is wrong with the fields. */
+static const char *nfs_submit(struct app *a)
+{
+    bool fresh = a->acct.act == ACT_NEWEXPORT;
+    const char *path = a->acct.f[0], *who = a->acct.f[1];
+    if (!srv_nfs_path_ok(path))
+        return "The folder: a full path like /srv/nfs/photos";
+    if (!is_dir(path))
+        return "That folder is not there: make it first (the file manager does)";
+    if (!srv_nfs_who_ok(who))
+        return "Who: names, addresses or networks (192.168.1.0/24), blank separated, options in brackets";
+    const struct srv_nfs_export *same = nfs_find(a, path);
+    if (fresh && same)
+        return "That folder is exported already";
+    size_t n, len = 0;
+    const char *t = nfs_text(a, &n);
+    char *o = fresh ? srv_nfs_add(t, n, path, who, &len) : srv_nfs_set(t, n, atoi(a->acct.name), path, who, &len);
+    if (!nfs_put(a, o, len))
+        return "No copy could be made";
+    msg(a, "%s", "The change waits under Changes: look at it, then apply");
+    return NULL;
+}
+
+static void nfs_open_edit(struct app *a, int i)
+{
+    if (i < 0 || i >= a->nnx)
+        return;
+    acct_open_card(a, ACT_EDITEXPORT, "");
+    snprintf(a->acct.name, sizeof(a->acct.name), "%d", a->nx[i].lineno);       /* (the line of the file: the card's title shows the folder) */
+    snprintf(a->acct.f[0], sizeof(a->acct.f[0]), "%s", a->nx[i].path);
+    snprintf(a->acct.f[1], sizeof(a->acct.f[1]), "%s", a->nx[i].who);
+}
+
+static int paint_nfs(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    heading(a, x, y, cw, "NFS exports (Linux and Unix computers)");
+    y += 32;
+    if (!a->nfs_scanned)
+        return y;
+    int bx = x;
+    bx += pill(a, bx, y, "New export", H_NFSNEW, 0, true) + 10;
+    if (nfs_changes(a))
+        pill_colour(a, bx, y, "Review the changes", lm_theme.btn_green, lm_theme.btn_green_lit, H_NFSREVIEW, 0, true);
+    y += 42;
+    for (int i = 0; i < a->nnx; i++) {
+        const struct srv_nfs_export *e = &a->nx[i];
+        wlwin_round_fill(w, x, y, cw, 78, 10, COL_CARD);
+        wlwin_text_bold(w, x + 14, y + 6, e->path, 1, COL_BRIGHT, cw - 28);
+        char t[300];
+        snprintf(t, sizeof(t), "for: %s", e->who[0] ? e->who : "nobody");
+        wlwin_text(w, x + 14, y + 26, t, 1, COL_DIM, cw - 28);
+        static const char *const rw[] = { "Read only", "Read and write" };
+        int sx = x + 14, sy = y + 46;
+        segmented_arg(a, sx, sy, rw, 2, e->ro == 1 ? 0 : e->ro == 0 ? 1 : -1, H_NFSRO, i * 2, true);
+        int rx = x + cw - 14;
+        rx -= text_w("Remove") + 28;
+        pill_colour(a, rx, sy, "Remove", lm_theme.btn_red, lm_theme.btn_red_lit, H_NFSDEL, i, true);
+        rx -= 8 + text_w("Details") + 28;
+        pill_colour(a, rx, sy, "Details", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_NFSEDIT, i, true);
+        rx -= 8 + text_w("Folder") + 28;
+        pill_colour(a, rx, sy, "Folder", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_NFSFILES, i, true);
+        y += 86;
+    }
+    if (!a->nnx) {
+        wlwin_text(w, x, y, "No folder is exported yet: New export makes the first one.", 1, COL_DIM, cw);
+        y += ROW_H + 4;
+    }
+    wlwin_text(w, x, y, "Only the computers named for an export may use it. A change waits under Changes until you apply it (exportfs -ra).", 1, COL_DIM, cw);
+    return y + ROW_H + 10;
+}
+
 static int paint_smb(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
-    heading(a, x, y, cw, "Shared folders");
+    heading(a, x, y, cw, "Shared folders (Windows, macOS and Linux: Samba)");
     y += 32;
     if (!a->smb_scanned)
         return y;
@@ -6554,8 +6750,13 @@ static int paint_service(struct app *a, int y)
         y = paint_fw(a, x, y + 10, cw);
     else if (is_web(e))
         y = paint_form(a, x, paint_web(a, x, y + 10, cw) + 10, cw);
-    else if (is_smb(e))
-        y = paint_smb(a, x, y + 10, cw);
+    else if (is_smb(e) || is_nfs(e)) {
+        y += 10;
+        if (is_smb(e))
+            y = paint_smb(a, x, y, cw);
+        if (is_nfs(e))
+            y = paint_nfs(a, x, y, cw);
+    }
     else
         y = paint_form(a, x, y + 10, cw);
     if (e->k) {
@@ -6850,6 +7051,13 @@ static void paint_card(struct app *a)
         snprintf(l1, sizeof(l1), "%s", a->asked);
         snprintf(l2, sizeof(l2), "%s", "It is checked and taken into use like any change; Ctrl+Z takes it back."), c2 = COL_DIM;
         labels[1] = "Put back";
+    } else if (a->confirm == C_WEB && a->webop.nfs) {
+        snprintf(title, sizeof(title), "Stop exporting %s?", a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", "The line goes from /etc/exports; the folder and what is in it stay.");
+        snprintf(l2, sizeof(l2), "%s", "It becomes a change to look at first, and Ctrl+Z takes it back after applying.");
+        c2 = COL_DIM;
+        labels[1] = "Remove";
+        cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.share) {
         snprintf(title, sizeof(title), "Stop sharing %s?", a->webop.name);
         snprintf(l1, sizeof(l1), "%s", "The share goes from the file; the folder and what is in it stay.");
@@ -6865,10 +7073,11 @@ static void paint_card(struct app *a)
         labels[1] = "Turn off";
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_ACCT) {
-        static const char *const titles[13] = { [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
+        static const char *const titles[15] = { [ACT_NEWEXPORT] = "New NFS export", [ACT_EDITEXPORT] = "Edit the NFS export", [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
                                                 [ACT_NEWSHARE] = "New shared folder", [ACT_EDITSHARE] = "Shared folder %s", [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
                                                [ACT_GADD] = "Add a group", [ACT_GDEL] = "Delete the group %s?", [ACT_NEWSITE] = "New site" };
-        static const char *const lines[13] = { [ACT_SMBADD] = "Samba keeps its own passwords: a person needs one to open a shared folder.",
+        static const char *const lines[15] = { [ACT_NEWEXPORT] = "Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24.",
+                                              [ACT_EDITEXPORT] = "Options in brackets stay as typed (ro or rw, sync, no_subtree_check, root_squash ...).", [ACT_SMBADD] = "Samba keeps its own passwords: a person needs one to open a shared folder.",
                                               [ACT_SMBPASS] = "It need not be the password of the login; it is not kept here.", [ACT_SMBDEL] = "The person cannot open the shared folders any more; the account stays.",
                                                [ACT_NEWSHARE] = "It becomes a change to look at first. Read only to begin with; guests are not let in.",
                                               [ACT_EDITSHARE] = "The folder must exist. It is a change to look at before it is applied.", [ACT_ADD] = "A home folder is made. The password can be set later.",
@@ -6879,7 +7088,7 @@ static void paint_card(struct app *a)
         snprintf(title, sizeof(title), titles[a->acct.act], a->acct.name);
         snprintf(l1, sizeof(l1), "%s", lines[a->acct.act]);
         snprintf(l2, sizeof(l2), "%s", a->acct.err), c2 = lm_theme.error;
-        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE ? "Create" : a->acct.act == ACT_EDITSHARE ? "Keep" : "Delete";
+        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT ? "Create" : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? "Keep" : "Delete";
         if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL || a->acct.act == ACT_SMBDEL) {
             accent = lm_theme.warn;
             cols[1] = lm_theme.btn_red;
@@ -7026,6 +7235,7 @@ static void paint(struct wlwin *w)
     case P_HISTORY: end = paint_history(a, y); break;
     case P_AI: end = paint_ai(a, y); break;
     case P_UPDATES: end = paint_updates(a, y); break;
+    case P_DISKS: end = paint_disks(a, y); break;
     }
     int ch = end - y + 18 + 10;
     if (ch != a->content_h) {                                           /* the height changed (a list came): clamp again on the next picture */
@@ -7071,6 +7281,11 @@ static void paint(struct wlwin *w)
         paint_header(a, "Updates", sub, 0, lm_theme.icon_settings, "Upd");
         if (a->apt.loaded && (a->apt.list.n || a->apt.list.nkept))
             pill(a, w->bw - PAD - text_w("Explain") - 28, (HEAD_H - 26) / 2, "Explain", H_AIUPDATES, 0, false);
+        break;
+    case P_DISKS:
+        snprintf(sub, sizeof(sub), a->blk_state == 2 ? "%d device%s" : "Looking ...", a->nblk, a->nblk == 1 ? "" : "s");
+        paint_header(a, "Disks", sub, 0, lm_theme.icon_files, "Dsk");
+        pill(a, w->bw - PAD - text_w("Look again") - 28, (HEAD_H - 26) / 2, "Look again", H_RELOAD, 0, false);
         break;
     case P_USERS:
         paint_header(a, "Users", "The people who can log in to this machine", 0, lm_theme.icon_files, "U");
@@ -7153,7 +7368,7 @@ static void dump(struct app *a)
     if (!f)
         return;
     const struct entry *e = cur_entry(a);
-    if (a->host_tab == 1 && a->page == P_HOST) {
+    if (a->page == P_DISKS) {
         fprintf(f, "drives state=%d n=%d err=%s\n", a->blk_state, a->nblk, a->blk_err);
         for (int i = 0; i < a->nblk; i++)
             fprintf(f, "blk %d %s type=%s depth=%d size=%llu fs=%s label=%s mount=%s nmount=%d model=%s rm=%d rota=%d\n", i, a->blk[i].name, a->blk[i].type, a->blk[i].depth,
@@ -7179,6 +7394,11 @@ static void dump(struct app *a)
             fprintf(f, "smb shares=%d there=%d changes=%d\n", a->nsh, a->smb_there ? 1 : 0, smb_changes(a));
             for (int i = 0; i < a->nsh; i++)
                 fprintf(f, "share %d %s ro=%d guest=%d path=%s users=%s comment=%s\n", i, a->sh[i].name, a->sh[i].ro, a->sh[i].guest, a->sh[i].path, a->sh[i].users, a->sh[i].comment);
+        }
+        if (is_nfs(cur_entry(a)) && a->nfs_scanned) {
+            fprintf(f, "nfs exports=%d there=%d changes=%d\n", a->nnx, a->nfs_there ? 1 : 0, nfs_changes(a));
+            for (int i = 0; i < a->nnx; i++)
+                fprintf(f, "export %d %s ro=%d line=%d who=%s\n", i, a->nx[i].path, a->nx[i].ro, a->nx[i].lineno, a->nx[i].who);
         }
         if (is_smb(cur_entry(a))) {
             fprintf(f, "smbu state=%d err=%s", a->smbu_state, a->smbu_err);
@@ -7599,6 +7819,38 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_FMSAVE:
         fm_save(a);
         break;
+    case H_NFSNEW:
+        acct_open_card(a, ACT_NEWEXPORT, "");
+        break;
+    case H_NFSREVIEW:
+        go_page(a, P_CHANGES, 0);
+        break;
+    case H_NFSEDIT:
+        nfs_open_edit(a, h->arg);
+        break;
+    case H_NFSFILES:
+        if (h->arg >= 0 && h->arg < a->nnx) {
+            char real[PATH_MAX];
+            sys_path(a->nx[h->arg].path, real, sizeof(real));
+            open_program(a, "mellagui-files", real);
+            msg(a, "Opened %s", a->nx[h->arg].path);
+        }
+        break;
+    case H_NFSRO:
+        if (h->arg / 2 < a->nnx)
+            nfs_set_ro(a, a->nx[h->arg / 2].lineno, h->arg % 2 == 0);
+        break;
+    case H_NFSDEL:
+        if (h->arg >= 0 && h->arg < a->nnx) {
+            a->webop.share = false;
+            a->webop.nfs = true;
+            a->webop.mod = a->webop.on = false;
+            snprintf(a->webop.name, sizeof(a->webop.name), "%d", a->nx[h->arg].lineno);
+            a->confirm = C_WEB;
+            a->card_hover = a->card_down = -1;
+            a->sfocus = a->pfocus = a->wfocus = false;
+        }
+        break;
     case H_SHNEW:
         acct_open_card(a, ACT_NEWSHARE, "");
         break;
@@ -7631,6 +7883,7 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_SHDEL:
         if (h->arg >= 0 && h->arg < a->nsh) {
             a->webop.share = true;
+            a->webop.nfs = false;
             a->webop.mod = a->webop.on = false;
             snprintf(a->webop.name, sizeof(a->webop.name), "%s", a->sh[h->arg].name);
             a->confirm = C_WEB;
@@ -7799,7 +8052,9 @@ static void card_answer(struct app *a, int k)
         break;
     case C_WEB:
         a->confirm = C_NONE;
-        if (k == 1 && a->webop.share)
+        if (k == 1 && a->webop.nfs)
+            nfs_remove(a, atoi(a->webop.name));
+        else if (k == 1 && a->webop.share)
             smb_remove(a, a->webop.name);
         else if (k == 1)
             web_send(a, a->webop.mod, a->webop.name, false);
@@ -8357,6 +8612,27 @@ static int selftest(void)
                       sm2.temp_c == 35 && sm2.hours == 1234 && sm2.used_pct == 7);
                 CHECK(!srv_smart_parse("nothing useful here\n", &sm2));
                 {
+                    static const char *const ex = "# e\n/srv/a 10.0.0.0/24(rw,sync) *(ro)\n\n/srv/b host\n";
+                    struct srv_nfs_export nx[4];
+                    CHECK(srv_nfs_parse(ex, strlen(ex), nx, 4) == 2 && nx[0].lineno == 2 && nx[0].ro == -1 && nx[1].lineno == 4 && nx[1].ro == 0 && !strcmp(nx[1].who, "host"));
+                    size_t nl = 0;
+                    char *o = srv_nfs_set_ro(ex, strlen(ex), 2, 1, &nl);
+                    CHECK(o && strstr(o, "/srv/a 10.0.0.0/24(ro,sync) *(ro)\n") && strstr(o, "# e\n") && strstr(o, "/srv/b host\n"));
+                    free(o);
+                    o = srv_nfs_set_ro(ex, strlen(ex), 4, 1, &nl);
+                    CHECK(o && strstr(o, "/srv/b host(ro)\n"));
+                    free(o);
+                    o = srv_nfs_add(ex, strlen(ex), "/srv/c", "192.168.0.0/16", &nl);
+                    CHECK(o && strstr(o, "/srv/c 192.168.0.0/16(ro,sync,no_subtree_check)\n") && !strncmp(o, ex, strlen(ex)));
+                    free(o);
+                    o = srv_nfs_remove(ex, strlen(ex), 2, &nl);
+                    CHECK(o && !strstr(o, "/srv/a") && strstr(o, "/srv/b host\n"));
+                    free(o);
+                    CHECK(srv_nfs_path_ok("/srv/nfs/x") && !srv_nfs_path_ok("/srv/../x") && !srv_nfs_path_ok("srv") && !srv_nfs_path_ok("/srv/a b"));
+                    CHECK(srv_nfs_who_ok("*") && srv_nfs_who_ok("10.0.0.0/24(rw,sync) @grp") && !srv_nfs_who_ok("") && !srv_nfs_who_ok("a(b") && !srv_nfs_who_ok("a b c d e f g") && !srv_nfs_who_ok("x(RW)"));
+                    CHECK(!srv_nfs_add(ex, strlen(ex), "/srv/c", "bad(", &nl));
+                }
+                {
                     static const char *const ft = "# c\n/dev/disk/by-uuid/AAAA-1 / ext4 defaults 0 1\n\nUUID=bbb /disks/x\\040y ext4 defaults,nofail 0 2\ntmpfs /tmp tmpfs defaults 0 0\n/dev/sdb1\t/mnt/q\text4\tdefaults\n";
                     struct srv_fstab_line fl[8];
                     int nf = srv_fstab_parse(ft, strlen(ft), fl, 8);
@@ -8491,7 +8767,7 @@ static int selftest(void)
         a.cur = ssh;
         CHECK(switch_on(&a, &a.ent[ssh], 1));                           /* ssh.service is off, but its socket listens */
         side_build(&a);
-        CHECK(a.nside == 11 + a.nent + 2);
+        CHECK(a.nside == 12 + a.nent + 2);
         free(a.u);
     }
     {                                                                   /* apt's plan: updates, security, kept back, the log of the helper */
@@ -8701,7 +8977,7 @@ int main(int argc, char **argv)
                 a.win.redraw = true;
             }
         }
-        if (a.page == P_HOST && a.host_tab == 1) {
+        if (a.page == P_DISKS) {
             if (a.blk_state == 0 && !job_waiting(&a, J_DISKS))
                 queue_page(&a);
             if (!a.fstab_scanned) {
@@ -8711,6 +8987,10 @@ int main(int argc, char **argv)
         }
         if (a.page == P_SERVICE && is_smb(cur_entry(&a)) && a.sess.state == SS_ON && a.smbu_state == 0 && !a.confirm && !a.action_busy)
             smbu_ask(&a);
+        if (a.page == P_SERVICE && is_nfs(cur_entry(&a)) && !a.nfs_scanned) {
+            nfs_scan(&a);
+            a.win.redraw = true;
+        }
         if (a.page == P_SERVICE && is_smb(cur_entry(&a)) && !a.smb_scanned) {
             smb_scan(&a);
             a.win.redraw = true;

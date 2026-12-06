@@ -26,6 +26,8 @@ if server and os.environ.get('FAKE_SYSTEMCTL_NET'):                 # (a machine
 if server and os.environ.get('FAKE_SYSTEMCTL_FW'):                  # (a machine with ufw: the firewall form's tests)
     UNITS.append(('ufw.service', 'active', 'exited', 'enabled', 'Firewall'))
 
+if server and os.environ.get('FAKE_SYSTEMCTL_NFS'):                 # (a machine with an NFS server: the exports)
+    UNITS.append(('nfs-server.service', 'active', 'exited', 'enabled', 'NFS server and services'))
 if server and os.environ.get('FAKE_SYSTEMCTL_SMB'):                 # (a machine with Samba: the shared folders)
     UNITS.append(('smbd.service', 'active', 'running', 'enabled', 'Samba SMB Daemon'))
 

@@ -21,6 +21,7 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
   findmnt -rn -o TARGET -S DEV | -o SOURCE -M DIR     where a device is mounted (the system's own: sda1 /boot/efi, sda2 / and /var/snap; the rest $root/lsblk-mounts "name dir")
   findmnt --verify         refuses an etc/fstab with the word BROKEN in it (or while the file $root/fail-findmnt exists)
   mount DEV DIR / umount DEV    add / take away a line of $root/lsblk-mounts
+  exportfs -ra             refuses an etc/exports with the word BROKEN in it (or while $root/fail-exportfs exists)
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
 import os, sys
@@ -289,6 +290,9 @@ if name == 'umount':
     keep = [l for l in text('/lsblk-mounts').splitlines() if l.split(' ')[0] != who]
     with open(root + '/lsblk-mounts', 'w') as f:
         f.write(''.join(l + '\n' for l in keep))
+if name == 'exportfs' and ('BROKEN' in text('/etc/exports') or os.path.exists(root + '/fail-exportfs')):
+    print('exportfs: /etc/exports [2]: Invalid option')
+    sys.exit(1)
 if name == 'chpasswd':
     with open(root + '/passwords', 'a') as f:
         f.write(sys.stdin.readline().replace(':', ' ', 1))

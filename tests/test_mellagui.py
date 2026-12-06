@@ -15379,7 +15379,7 @@ class TestServer(Base):
         self.opened = os.path.join(d, 'opened')
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
-        for name in ('systemctl', 'sshd', 'apache2ctl'):
+        for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -15460,7 +15460,7 @@ class TestServer(Base):
         self.dump(r'^side entry Websites state=1')
 
     # ---- the administrator, the changes and the SSH form (tests/fake_sudo.py, tests/fake_server_prog.py in the place of sudo and the programs) ----
-    LETTERS = {'s': 31, 'e': 18, 'c': 46, 'r': 19, 't': 20, 'w': 17, 'o': 24, 'n': 49, 'g': 34}
+    LETTERS = {'s': 31, 'e': 18, 'c': 46, 'r': 19, 't': 20, 'w': 17, 'o': 24, 'n': 49, 'g': 34, 'm': 50, 'd': 32, 'a': 30, 'b': 48, 'h': 35}
 
     def window(self):
         return [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.server'][0]
@@ -15812,6 +15812,187 @@ class TestServer(Base):
         r = subprocess.run([self.HELPER], input='', text=True, capture_output=True, timeout=10,
                            env={k: v for k, v in os.environ.items() if not k.startswith('MELLAGUI_HELPER')})
         self.assertEqual(r.returncode, 1, 'without sudo and without a test tree it does nothing')
+
+
+    # ---- people and groups (the helper's useradd, gpasswd ... are tests/fake_server_prog.py's, working on the small tree) ----
+    def users_page(self):
+        self.dump(r'^side entry Websites state=1')
+        for _ in range(4):                                                        # host -> alerts, logs, stats, users
+            ctl.tap(KEY_DOWN)
+        self.dump(r'^page=users')
+
+    def groups_page(self):
+        self.users_page()
+        ctl.tap(KEY_DOWN)
+        self.dump(r'^page=groups')
+
+    def test_a_person_is_added_with_a_password_and_the_new_account_shows(self):
+        self.start()
+        self.users_page()
+        self.press('uadd')                                                        # the administrator first
+        self.log_in()
+        self.dump(r'^acct act=0 name= focus=0 home=0 err=$')
+        self.type('tom')
+        ctl.tap(KEY_TAB)
+        self.type('tom')
+        ctl.tap(KEY_TAB)
+        self.type('secret')
+        text = self.dump(r'^acctfield 2 \* len=6$')
+        self.assertNotIn('secret', text, 'a password is not written to the dump')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Added tom')
+        self.dump(r'^user tom admin=0 groups=tom$')
+        self.assertIn('tom:x:1002:1002:tom,,,:/home/tom:/bin/bash\n', self.read('etc/passwd'))
+        self.assertEqual(self.read('passwords'), 'tom secret\n')
+        self.assertEqual(self.helper_calls(), ['useradd -m -s /bin/bash -c tom -- tom', 'chpasswd '])
+        self.dump(r'^history undo=0 redo=0$')                                    # (a new account is not a step to undo)
+
+    def test_a_name_that_is_not_one_stays_in_the_card_with_the_reason(self):
+        self.start()
+        self.users_page()
+        self.press('uadd')
+        self.log_in()
+        self.dump(r'^acct act=0 name= ')
+        self.type('ada')                                                          # there is an ada already
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=0 .* err=There is a person or a group of that name already$')
+        ctl.tap(KEY_ESC)
+        self.dump(r' confirm=0 ')
+        self.assertEqual(self.helper_calls(), [])
+
+    def test_somebody_is_made_an_administrator_and_it_is_undone(self):
+        self.start()
+        self.users_page()
+        self.press('uadmin', 3)                                                   # bob
+        self.log_in()
+        self.dump(r'^msg=Made bob an administrator')
+        self.dump(r'^user bob admin=1 groups=sudo, bob$')
+        self.assertIn('sudo:x:27:ada,bob\n', self.read('etc/group'))
+        self.undo()
+        self.yes()
+        self.dump(r'^msg=Undone: Made bob an administrator$')
+        self.dump(r'^user bob admin=0 ')
+        self.assertIn('sudo:x:27:ada\n', self.read('etc/group'))
+        self.assertEqual(self.helper_calls(), ['gpasswd -a bob sudo', 'gpasswd -d bob sudo'])
+
+    def test_the_last_administrator_and_the_one_logged_in_stay(self):
+        self.start()
+        self.users_page()
+        self.press('uadmin', 2)                                                   # ada, the only one
+        self.log_in()
+        self.dump(r'^msg=ada is the last administrator$')
+        self.assertIn('sudo:x:27:ada\n', self.read('etc/group'))
+        self.dump(r'^history undo=0 redo=0$')
+        self.press('udel', 2)
+        self.dump(r' confirm=7 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=ada is the last administrator$')
+        self.assertEqual(self.helper_calls(), [])
+        self.assertIn('ada:x:1000', self.read('etc/passwd'))
+
+    def test_the_one_who_logged_in_is_not_deleted_nor_taken_out(self):
+        self.start(SUDO_USER='ada')
+        self.users_page()
+        self.press('uadmin', 2)
+        self.log_in()
+        self.dump(r'^msg=ada is the one who is logged in')
+        self.press('udel', 2)
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=ada is the one who is logged in: nobody deletes themselves here$')
+        self.assertEqual(self.helper_calls(), [])
+
+    def test_a_password_is_asked_twice_and_a_person_is_deleted_with_or_without_the_home(self):
+        self.start()
+        self.users_page()
+        self.press('upass', 3)
+        self.log_in()
+        self.dump(r'^acct act=1 name=bob ')
+        self.type('secret')
+        ctl.tap(KEY_TAB)
+        self.type('sec')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=1 .* err=The two are not the same$')
+        self.assertIsNone(self.read('passwords'))
+        self.type('ret')                                                          # (still in the second field)
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=New password for bob$')
+        self.assertEqual(self.read('passwords'), 'bob secret\n')
+        self.press('udel', 3)
+        self.dump(r'^acct act=2 name=bob focus=0 home=0 ')
+        self.type('h')                                                            # the home folder goes too
+        self.dump(r'^acct act=2 .* home=1 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Deleted bob and the home folder$')
+        self.assertEqual(self.helper_calls(), ['chpasswd ', 'userdel -r bob'])
+        self.assertNotIn('bob:', self.read('etc/passwd'))
+        self.dump(r'^user ada ')
+
+    def test_a_group_is_added_and_undone_and_its_members_are_chosen(self):
+        self.start()
+        self.groups_page()
+        self.press('gadd')
+        self.log_in()
+        self.dump(r'^acct act=3 ')
+        self.type('dom')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Added the group dom')
+        self.dump(r'^group dom members=-?$|^group dom members=$')
+        self.assertIn('dom:x:1002:\n', self.read('etc/group'))
+        self.undo()
+        self.yes()
+        self.dump(r'^msg=Undone: Added the group dom$')
+        self.assertNotIn('dom:', self.read('etc/group'))
+        self.press('gmem', 2)                                                     # ada's group: bob can be put in it, ada is in it by being ada
+        self.dump(r'^hit member 3 ')
+        self.press('member', 3)
+        self.dump(r'^msg=Added bob to the group ada')
+        self.assertIn('ada:x:1000:bob\n', self.read('etc/group'))
+        self.dump(r'^group ada members=ada, bob$')
+        self.assertEqual(self.helper_calls(), ['groupadd -- dom', 'groupdel -- dom', 'gpasswd -a bob ada'])
+
+    def test_a_persons_own_group_cannot_be_deleted(self):
+        self.start()
+        self.groups_page()
+        self.press('gdel', 3)                                                     # bob's own group
+        self.log_in()
+        self.dump(r' confirm=7 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=groupdel: cannot remove the primary group of user bob$')
+        self.assertIn('bob:x:1001', self.read('etc/group'))
+
+    def test_the_helper_leaves_the_system_and_bad_names_alone(self):
+        if not os.path.exists(self.HELPER):
+            self.skipTest('mellagui-server-helper not built')
+        d = tempfile.mkdtemp(prefix='helper-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        root = self.tree(d)
+        before = (self.read_tree(root, 'etc/passwd'), self.read_tree(root, 'etc/group'))
+        asks = ['account add root 0 x', 'account add Bad_Name 0 x', 'account add x:y 0 a', 'account add tom 0 a:b', 'account add tom 0 a,b',
+                'account del root 0', 'account del daemon 1', 'account del ada 0', 'account del bob x', 'account admin daemon 1', 'account admin ../x 1',
+                'account admin ada 0', 'account bogus ada', 'account', 'group del root', 'group del sudo', 'group add sudo', 'group add ada',
+                'group member sudo daemon 1', 'group member adm bob 1', 'group member sudo bob 7', 'group member ada ada 1', 'group member root bob 1',
+                'group member sudo ada 0', 'group bogus ada']
+        data = 'account passwd daemon 3\nabc' + 'account passwd bob 0\n'
+        r = subprocess.run([self.HELPER], input='x\nmellagui-server\n' + ''.join(a + '\n' for a in asks) + data, text=True, capture_output=True,
+                           timeout=20, env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=d))
+        out = r.stdout
+        self.assertTrue(out.startswith('ready\n'), out)
+        out, words = out[6:], []
+        while out:
+            head, out = out.split('\n', 1)
+            word, n = head.split()
+            words.append((word, out[:int(n)]))
+            out = out[int(n):]
+        self.assertEqual([w for w, _ in words], ['err'] * (len(asks) + 2), words)
+        self.assertFalse([b for _, b in words if 'is not there' in b], 'nothing got as far as running a program: %r' % words)
+        self.assertEqual((self.read_tree(root, 'etc/passwd'), self.read_tree(root, 'etc/group')), before)
+        r = subprocess.run([self.HELPER], input='x\nmellagui-server\naccount passwd bob 99999\n', text=True, capture_output=True, timeout=10,
+                           env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=d))
+        self.assertEqual(r.stdout, 'ready\n', 'a length that is too big ends the helper')
+
+    def read_tree(self, root, name):
+        with open(os.path.join(root, name)) as f:
+            return f.read()
 
 
 class TestTop(Base):

@@ -6,6 +6,8 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
   sshd -t                  refuses a drop-in file with the word BROKEN in it
   sshd -T                  port 22, password logins on, root with a key only
   apache2ctl configtest    refuses an apache2.conf with the word BROKEN in it
+  useradd / userdel / groupadd / groupdel / gpasswd    edit $MELLAGUI_HELPER_ROOT/etc/passwd and etc/group the way the real ones do
+  chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
 import os, sys
 
@@ -35,4 +37,51 @@ if name == 'sshd' and args == ['-T']:
 if name == 'apache2ctl' and 'BROKEN' in text('/etc/apache2/apache2.conf'):
     print('AH00526: Syntax error on line 2 of apache2.conf')
     sys.exit(1)
+
+
+def lines(path):
+    return [l for l in text(path).split('\n') if l]
+
+
+def save(path, rows):
+    with open(root + path, 'w') as f:
+        f.write(''.join(l + '\n' for l in rows))
+
+
+def free_id():
+    ids = [int(l.split(':')[2]) for l in lines('/etc/passwd') + lines('/etc/group')]
+    return max([999] + [i for i in ids if i < 60000]) + 1
+
+
+if name == 'useradd':
+    who, i = args[-1], free_id()
+    full = args[args.index('-c') + 1]
+    save('/etc/passwd', lines('/etc/passwd') + ['%s:x:%d:%d:%s,,,:/home/%s:%s' % (who, i, i, full, who, args[args.index('-s') + 1])])
+    save('/etc/group', lines('/etc/group') + ['%s:x:%d:' % (who, i)])
+if name == 'userdel':
+    who = args[-1]
+    save('/etc/passwd', [l for l in lines('/etc/passwd') if l.split(':')[0] != who])
+    save('/etc/group', [l for l in lines('/etc/group') if l.split(':')[0] != who])
+if name == 'groupadd':
+    save('/etc/group', lines('/etc/group') + ['%s:x:%d:' % (args[-1], free_id())])
+if name == 'groupdel':
+    g = [l for l in lines('/etc/group') if l.split(':')[0] == args[-1]][0].split(':')[2]
+    for l in lines('/etc/passwd'):
+        if l.split(':')[3] == g:
+            print('groupdel: cannot remove the primary group of user %s' % l.split(':')[0])
+            sys.exit(8)
+    save('/etc/group', [l for l in lines('/etc/group') if l.split(':')[0] != args[-1]])
+if name == 'gpasswd':
+    verb, who, grp = args
+    rows = []
+    for l in lines('/etc/group'):
+        f = l.split(':')
+        if f[0] == grp:
+            m = [x for x in f[3].split(',') if x and x != who]
+            f[3] = ','.join(m + [who] if verb == '-a' else m)
+        rows.append(':'.join(f))
+    save('/etc/group', rows)
+if name == 'chpasswd':
+    with open(root + '/passwords', 'a') as f:
+        f.write(sys.stdin.readline().replace(':', ' ', 1))
 sys.exit(0)

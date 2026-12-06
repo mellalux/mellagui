@@ -11,6 +11,12 @@
  *   unit enable|disable|restart|reload UNIT [UNIT]      state UNIT BR [UNIT BR ...]      (B: starts at boot, R: runs; 1, 0 or - = leave)
  *   read PATH      previous PATH (the newest backup)    write PATH BASEHASH|- LENGTH \n bytes      remove PATH BASEHASH
  *   sshd           confirm                              revert                                     quit
+ *   account add NAME PWLEN FULL NAME...      (a new person: home folder, bash; PWLEN bytes of password follow, 0 = none)
+ *   account passwd NAME PWLEN                (PWLEN bytes of password follow)       account del NAME 0|1  (1: the home folder too)
+ *   account admin NAME 0|1                   (in the sudo / admin group or not)
+ *   group add NAME      group del NAME       group member GROUP NAME 0|1
+ * Only people with a number from SRV_UID_MIN up, and groups from SRV_GID_MIN up (or the SRV_GROUPS of the system), are touched; the one who
+ * logged in (SUDO_USER) is never deleted or taken out of the administrators, and the last administrator stays.
  * and the replies `ok N`, `err N`, `guard N` (written, but waiting for confirm), `reverted N` (said by itself when the time ran out), each
  * followed by N bytes. The first thing it says is `ready`, and the first thing it listens to is the line SRV_HELLO: whatever comes before that
  * (the password, when sudo did not ask for one) is dropped unread. BASEHASH is the SHA-256 (hex) of the file as the change was made from it, "-" a
@@ -37,6 +43,37 @@ static const char *const SRV_PLACES[] = {
     "/etc/netplan", "/etc/NetworkManager", "/etc/systemd/network", "/etc/wireguard", "/etc/openvpn", "/etc/systemd/timesyncd.conf", "/etc/chrony",
     "/etc/crontab", "/etc/cron.d", "/etc/apt/apt.conf.d", "/etc/cups", "/etc/jellyfin", "/etc/minidlna.conf", "/etc/bluetooth/main.conf",
 };
+
+#define SRV_UID_MIN 1000
+#define SRV_UID_MAX 60000
+#define SRV_PW_MAX 200
+
+/* Groups of the system whose members may be changed (the people's own groups, from SRV_UID_MIN up, always may). */
+static const char *const SRV_GROUPS[] = { "sudo", "admin", "adm", "docker", "www-data", "sambashare", "video", "audio", "plugdev", "dialout", "cdrom", "lxd",
+                                          "input", "render", "netdev", "bluetooth", "lpadmin", "scanner", "kvm", "libvirt", "ssl-cert" };
+
+/* A user or group name as useradd accepts it (and no more): a lower case letter or _, then letters, digits, _ and -. */
+static inline bool srv_name_ok(const char *n)
+{
+    size_t l = strlen(n);
+    if (!l || l > 32 || !((n[0] >= 'a' && n[0] <= 'z') || n[0] == '_'))
+        return false;
+    for (const char *c = n; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_' || *c == '-'))
+            return false;
+    return true;
+}
+
+/* The full name that goes to /etc/passwd: no ':' , ',' or control character (they would make another field), at most 60 bytes. */
+static inline bool srv_gecos_ok(const char *s)
+{
+    if (strlen(s) > 60)
+        return false;
+    for (const char *c = s; *c; c++)
+        if (*c == ':' || *c == ',' || *c == '=' || (unsigned char)*c < ' ' || *c == 127)
+            return false;
+    return true;
+}
 
 static inline bool srv_below(const char *path, const char *dir)
 {

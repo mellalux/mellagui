@@ -269,17 +269,20 @@ struct job {
 
 enum hit_kind {
     H_NONE, H_SIDE, H_TAB, H_SWITCH, H_USWITCH, H_FILE, H_OPEN_LOGS, H_ALERT, H_LOGPRI, H_LOGTIME, H_SEARCH, H_UNIT_CLEAR, H_ALLROW, H_SYSTEM,
-    H_RELOAD, H_LINE, H_LOGIN, H_REVIEW, H_RESTORE, H_APPLY, H_DISCARD, H_EDIT, H_PORT, H_SSHPW, H_SSHROOT, H_SSHSAVE, H_UNDO, H_REDO
+    H_RELOAD, H_LINE, H_LOGIN, H_REVIEW, H_RESTORE, H_APPLY, H_DISCARD, H_EDIT, H_PORT, H_SSHPW, H_SSHROOT, H_SSHSAVE, H_UNDO, H_REDO,
+    H_UADD, H_UPASS, H_UADMIN, H_UDEL, H_GADD, H_GDEL, H_GMEM, H_MEMBER
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo" };
-enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST };     /* the modal card that is open */
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member" };
+enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT };     /* the requests of the helper */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT };    /* what was asked for before logging in */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
-enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD };
+enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
+/* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
+enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER };
 struct step {
     enum step_kind kind;
     char what[300];                     /* "Turned off apache2.service" */
@@ -292,6 +295,8 @@ struct step {
     char path[256];                     /* ST_FILE, ST_DISCARD (there 1 is the change that was thrown away) */
     char *text[2];                      /* NULL: the file was not there */
     size_t len[2];
+    char cmd[2][200];                   /* ST_ACCT: the helper's request that takes it back [0] and that does it again [1] */
+    char words[2][160];                 /* ... and what the card says each will do */
 };
 struct cfile {                          /* a row of "Settings files" */
     char path[256];
@@ -434,6 +439,16 @@ struct app {
     char ssh_err[200], f_port[8];
     int f_pw, f_root;
     int card_hover, card_down;
+    struct {                            /* C_ACCT: the card of an account action */
+        enum acct_act act;
+        char name[40];                  /* the person or the group it is about */
+        char f[3][SRV_PW_MAX + 8];
+        int focus;
+        bool home;                      /* ACT_DEL: the home folder goes too */
+        char err[200];
+    } acct;
+    char acct_what[200];                /* what the request that is on its way does, for the message */
+    char grp_open[40];                  /* the group whose members show on the Groups page */
     char msg[300];
     long long msg_until, next_refresh, next_sample, next_errs, next_page;
 };
@@ -1988,6 +2003,219 @@ static void still_busy(struct app *a)
     msg(a, "%s", "The helper is still busy with the last request: try again in a moment");
 }
 
+static struct step *step_new(enum step_kind kind, const char *path);
+static void step_free(struct step *s);
+
+/* ---- people and groups ------------------------------------------------------------------------------------------------------- */
+
+static int acct_nfields(enum acct_act act)
+{
+    return act == ACT_ADD ? 3 : act == ACT_PASS ? 2 : act == ACT_GADD ? 1 : 0;
+}
+
+static const char *acct_label(enum acct_act act, int i)
+{
+    static const char *const add[] = { "User name (small letters and digits)", "Full name", "Password (can be set later)" };
+    static const char *const pass[] = { "New password", "The same once more" };
+    return act == ACT_ADD ? add[i] : act == ACT_PASS ? pass[i] : "Group name (small letters and digits)";
+}
+
+static bool acct_secret(enum acct_act act, int i)
+{
+    return act == ACT_PASS || (act == ACT_ADD && i == 2);
+}
+
+static bool group_listable(const struct group *g)
+{
+    if (g->gid >= SRV_UID_MIN && g->gid <= SRV_UID_MAX)
+        return true;
+    for (size_t i = 0; i < sizeof(SRV_GROUPS) / sizeof(SRV_GROUPS[0]); i++)
+        if (!strcmp(g->name, SRV_GROUPS[i]))
+            return true;
+    return false;
+}
+
+static const struct user *find_user(const struct app *a, const char *name)
+{
+    for (int i = 0; i < a->nusers; i++)
+        if (!strcmp(a->users[i].name, name))
+            return &a->users[i];
+    return NULL;
+}
+
+static const struct group *find_group(const struct app *a, const char *name)
+{
+    for (int i = 0; i < a->ngroups; i++)
+        if (!strcmp(a->groups[i].name, name))
+            return &a->groups[i];
+    return NULL;
+}
+
+/* Is this person in the group (by the list, or by it being their own)? */
+static bool is_member(const struct user *u, const struct group *g)
+{
+    return u->gid == g->gid || in_list(g->members, u->name);
+}
+
+static void acct_wipe(struct app *a)
+{
+    explicit_bzero(a->acct.f, sizeof(a->acct.f));
+}
+
+/* Sends a request of the accounts. With `undo` it is a step that can be taken back (Ctrl+Z); `data` is the password that follows. */
+static bool acct_send(struct app *a, const char *cmd, const char *undo, const char *what, const char *w_undo, const char *w_do, const void *data, size_t n)
+{
+    if (a->action_busy) {
+        still_busy(a);
+        return false;
+    }
+    struct step *s = undo ? step_new(ST_ACCT, NULL) : NULL;
+    if ((undo && !s) || !srvsess_send(&a->sess, T_ACCT, data, n, "%s", cmd)) {
+        step_free(s);
+        still_busy(a);
+        return false;
+    }
+    snprintf(a->acct_what, sizeof(a->acct_what), "%s", what);
+    if (s) {
+        snprintf(s->what, sizeof(s->what), "%s", what);
+        snprintf(s->cmd[0], sizeof(s->cmd[0]), "%s", undo);
+        snprintf(s->cmd[1], sizeof(s->cmd[1]), "%s", cmd);
+        snprintf(s->words[0], sizeof(s->words[0]), "%s", w_undo);
+        snprintf(s->words[1], sizeof(s->words[1]), "%s", w_do);
+    }
+    a->op.s = s;
+    a->op.side = -1;
+    a->op.draft = -1;
+    a->action_busy = true;
+    msg(a, "%s ...", what);
+    return true;
+}
+
+static void acct_open_card(struct app *a, enum acct_act act, const char *name)
+{
+    memset(&a->acct, 0, sizeof(a->acct));
+    a->acct.act = act;
+    snprintf(a->acct.name, sizeof(a->acct.name), "%.39s", name);
+    a->confirm = C_ACCT;
+    a->card_hover = a->card_down = -1;
+    a->sfocus = a->pfocus = false;
+    a->win.redraw = true;
+}
+
+/* A press on one of the buttons of the Users / Groups pages: the administrator first, then a card or the request itself. `arg` is a person
+ * or "GROUP PERSON"; `on` says which way a switch goes. */
+static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
+{
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_ACCT, act * 2 + on, arg);
+        return;
+    }
+    char cmd[200], undo[200], what[200], wu[160], wd[160];
+    switch (act) {
+    case ACT_ADD:
+    case ACT_PASS:
+    case ACT_DEL:
+    case ACT_GADD:
+    case ACT_GDEL:
+        acct_open_card(a, act, arg);
+        break;
+    case ACT_ADMIN:
+        snprintf(cmd, sizeof(cmd), "account admin %s %d", arg, on);
+        snprintf(undo, sizeof(undo), "account admin %s %d", arg, !on);
+        snprintf(what, sizeof(what), on ? "Made %s an administrator" : "Took %s out of the administrators", arg);
+        snprintf(wu, sizeof(wu), on ? "%s is no administrator again." : "%s is an administrator again.", arg);
+        snprintf(wd, sizeof(wd), on ? "%s is an administrator." : "%s is no administrator.", arg);
+        acct_send(a, cmd, undo, what, wu, wd, NULL, 0);
+        break;
+    case ACT_MEMBER: {
+        char g[40] = "", u[40] = "";
+        if (sscanf(arg, "%39s %39s", g, u) != 2)
+            break;
+        snprintf(cmd, sizeof(cmd), "group member %s %s %d", g, u, on);
+        snprintf(undo, sizeof(undo), "group member %s %s %d", g, u, !on);
+        snprintf(what, sizeof(what), on ? "Added %s to the group %s" : "Took %s out of the group %s", u, g);
+        snprintf(wu, sizeof(wu), on ? "%s is out of the group %s again." : "%s is in the group %s again.", u, g);
+        snprintf(wd, sizeof(wd), on ? "%s is in the group %s." : "%s is out of the group %s.", u, g);
+        acct_send(a, cmd, undo, what, wu, wd, NULL, 0);
+        break;
+    }
+    }
+}
+
+/* OK of the card: the fields are looked at here, then the request goes to the helper. False: the card stays (with what is wrong under it). */
+static bool acct_submit(struct app *a)
+{
+    char cmd[400], undo[200], what[200], wu[160], wd[160];
+    const char *name = a->acct.name, *e = NULL;
+    bool sent = false;
+    a->acct.err[0] = 0;
+    switch (a->acct.act) {
+    case ACT_ADD: {
+        const char *n = a->acct.f[0], *full = a->acct.f[1], *pw = a->acct.f[2];
+        if (!srv_name_ok(n))
+            e = "A user name: small letters, digits, _ and -, starting with a letter";
+        else if (find_user(a, n) || find_group(a, n))
+            e = "There is a person or a group of that name already";
+        else if (!srv_gecos_ok(full))
+            e = "The full name may not hold : , = and is at most 60 letters";
+        else if (strlen(pw) > SRV_PW_MAX || strchr(pw, '\n'))
+            e = "That is not a password the helper takes";
+        if (e)
+            break;
+        snprintf(cmd, sizeof(cmd), "account add %s %zu %s", n, strlen(pw), full[0] ? full : n);
+        snprintf(what, sizeof(what), "Added %s", n);
+        sent = acct_send(a, cmd, NULL, what, "", "", pw, strlen(pw));
+        break;
+    }
+    case ACT_PASS:
+        if (!a->acct.f[0][0])
+            e = "A password cannot be empty";
+        else if (strcmp(a->acct.f[0], a->acct.f[1]))
+            e = "The two are not the same";
+        else if (strlen(a->acct.f[0]) > SRV_PW_MAX)
+            e = "That is too long a password";
+        if (e)
+            break;
+        snprintf(cmd, sizeof(cmd), "account passwd %s %zu", name, strlen(a->acct.f[0]));
+        snprintf(what, sizeof(what), "New password for %s", name);
+        sent = acct_send(a, cmd, NULL, what, "", "", a->acct.f[0], strlen(a->acct.f[0]));
+        break;
+    case ACT_DEL:
+        snprintf(cmd, sizeof(cmd), "account del %s %d", name, a->acct.home ? 1 : 0);
+        snprintf(what, sizeof(what), "Deleted %s%s", name, a->acct.home ? " and the home folder" : "");
+        sent = acct_send(a, cmd, NULL, what, "", "", NULL, 0);
+        break;
+    case ACT_GADD:
+        if (!srv_name_ok(a->acct.f[0]))
+            e = "A group name: small letters, digits, _ and -, starting with a letter";
+        else if (find_user(a, a->acct.f[0]) || find_group(a, a->acct.f[0]))
+            e = "There is a person or a group of that name already";
+        if (e)
+            break;
+        snprintf(cmd, sizeof(cmd), "group add %s", a->acct.f[0]);
+        snprintf(undo, sizeof(undo), "group del %s", a->acct.f[0]);
+        snprintf(what, sizeof(what), "Added the group %s", a->acct.f[0]);
+        snprintf(wu, sizeof(wu), "The group %s is deleted again (it is empty).", a->acct.f[0]);
+        snprintf(wd, sizeof(wd), "The group %s is added again.", a->acct.f[0]);
+        sent = acct_send(a, cmd, undo, what, wu, wd, NULL, 0);
+        break;
+    case ACT_GDEL:
+        snprintf(cmd, sizeof(cmd), "group del %s", name);
+        snprintf(what, sizeof(what), "Deleted the group %s", name);
+        sent = acct_send(a, cmd, NULL, what, "", "", NULL, 0);
+        break;
+    default:
+        break;
+    }
+    if (e)
+        snprintf(a->acct.err, sizeof(a->acct.err), "%s", e);
+    if (sent) {
+        acct_wipe(a);
+        a->confirm = C_NONE;
+    }
+    return sent;
+}
+
 /* ---- the steps that can be taken back --------------------------------------------------------------------------------------- */
 
 static struct step *step_new(enum step_kind kind, const char *path)
@@ -2093,6 +2321,7 @@ static void op_end(struct app *a, bool ok, const char *why)
         }
     }
     changes_refresh(a);
+    read_accounts(a);
     ssh_forget(a);
     a->next_files = 0;                                                  /* (what starts at boot may have changed) */
     queue_refresh(a);
@@ -2182,6 +2411,17 @@ static void run_history(struct app *a)
     a->op.draft = -1;
     if (s->kind == ST_FILE) {
         op_write(a);
+        return;
+    }
+    if (s->kind == ST_ACCT) {
+        if (!srvsess_send(&a->sess, T_ACCT, NULL, 0, "%s", s->cmd[side])) {
+            a->op.s = NULL;
+            still_busy(a);
+            return;
+        }
+        snprintf(a->acct_what, sizeof(a->acct_what), "%.199s", s->what);
+        a->action_busy = true;
+        msg(a, "%s: %.270s ...", side ? "Doing again" : "Undoing", s->what);
         return;
     }
     char list[300] = "";
@@ -2477,6 +2717,8 @@ static void run_pending(struct app *a)
         ask_restore(a, a->pend.path);
     else if (what == PEND_HIST)
         ask_history(a, a->pend.j);
+    else if (what == PEND_ACCT)
+        acct_act(a, (enum acct_act)(a->pend.j / 2), a->pend.path, a->pend.j % 2);
 }
 
 static void open_guard(struct app *a, const char *path, const char *seconds)
@@ -2506,6 +2748,18 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             char no[600];
             snprintf(no, sizeof(no), "%.300s: %s", a->op.s->what, why[0] ? why : "refused");
             op_end(a, false, no);
+        }
+        break;
+    case T_ACCT:
+        if (a->op.s) {
+            op_end(a, ok, ok ? a->acct_what : why);
+        } else {
+            a->action_busy = false;
+            if (ok)
+                msg(a, "%s", a->acct_what);
+            else
+                msg(a, "%.290s", why[0] ? why : "It did not happen");
+            read_accounts(a);
         }
         break;
     case T_READ:
@@ -3266,6 +3520,10 @@ static int paint_users(struct app *a, int y)
     struct wlwin *w = &a->win;
     int x = SIDE_W + PAD, cw = content_w(a);
     y = system_toggle(a, x, y, "accounts");
+    int pw = pill(a, x, y, "Add person", H_UADD, 0, true);
+    wlwin_text(w, x + pw + 14, y + 5, a->sess.state == SS_ON ? "Adds an account with a home folder" : "Adding and changing people is for the administrator", 1,
+               COL_DIM, cw - pw - 14);
+    y += 40;
     int c1 = x, c2 = x + 160, c3 = x + 360, c4 = x + 430;
     wlwin_text(w, c1, y, "Name", 1, COL_DIM, 0);
     wlwin_text(w, c2, y, "Full name", 1, COL_DIM, 0);
@@ -3292,13 +3550,31 @@ static int paint_users(struct app *a, int y)
             wlwin_text(w, gx + 7, y + 3, "Administrator", 1, lm_theme.on_colour, 0);
             gx += bw + 10;
         }
-        snprintf(t, sizeof(t), "Groups: %s", u->groups[0] ? u->groups : "-");
-        wlwin_text(w, gx, y + 3, t, 1, COL_DIM, x + cw - gx);
-        y += ROW_H + 6;
+        bool self = !strcmp(u->name, a->user), regular = u->uid >= SRV_UID_MIN && u->uid <= SRV_UID_MAX;
+        int bx = x + cw;                                                /* the buttons, from the right */
+        if (regular) {
+            const char *adm = u->admin ? "Remove admin" : "Make admin";
+            if (!self) {
+                bx -= text_w("Delete") + 28;
+                pill_colour(a, bx, y - 2, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_UDEL, i, true);
+                bx -= 8;
+            }
+            if (!(self && u->admin)) {
+                bx -= text_w(adm) + 28;
+                pill(a, bx, y - 2, adm, H_UADMIN, i, true);
+                bx -= 8;
+            }
+            bx -= text_w("Password") + 28;
+            pill(a, bx, y - 2, "Password", H_UPASS, i, true);
+            bx -= 12;
+        }
+        snprintf(t, sizeof(t), "Groups: %s%s", u->groups[0] ? u->groups : "-", self ? "   (you)" : "");
+        wlwin_text(w, gx, y + 3, t, 1, COL_DIM, bx - gx);
+        y += ROW_H + 12;
         wlwin_fill(w, x, y - 3, cw, 1, lm_mix_rgb(COL_BG, COL_LINE, 0.7));
     }
     y += 10;
-    wlwin_text(w, x, y, "Adding people, changing passwords and groups comes in a later step.", 1, COL_DIM, cw);
+    wlwin_text(w, x, y, "Only people with their own number (1000 and up) can be changed here; you cannot delete yourself.", 1, COL_DIM, cw);
     return y + ROW_H;
 }
 
@@ -3323,6 +3599,10 @@ static int paint_groups(struct app *a, int y)
     struct wlwin *w = &a->win;
     int x = SIDE_W + PAD, cw = content_w(a);
     y = system_toggle(a, x, y, "groups");
+    int pw = pill(a, x, y, "Add group", H_GADD, 0, true);
+    wlwin_text(w, x + pw + 14, y + 5, a->sess.state == SS_ON ? "Members are chosen under Members" : "Adding and changing groups is for the administrator", 1,
+               COL_DIM, cw - pw - 14);
+    y += 40;
     int c1 = x, c2 = x + 180, c3 = x + 260;
     wlwin_text(w, c1, y, "Group", 1, COL_DIM, 0);
     wlwin_text(w, c2, y, "GID", 1, COL_DIM, 0);
@@ -3335,12 +3615,49 @@ static int paint_groups(struct app *a, int y)
             continue;
         char t[600] = "";
         group_members(a, g, t, sizeof(t));
+        bool listable = group_listable(g), own = g->gid >= SRV_UID_MIN && g->gid <= SRV_UID_MAX, open = listable && !strcmp(a->grp_open, g->name);
+        int bx = x + cw;                                                /* the buttons, from the right */
+        if (own) {
+            bx -= text_w("Delete") + 28;
+            pill_colour(a, bx, y, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_GDEL, i, true);
+            bx -= 8;
+        }
+        if (listable) {
+            bx -= text_w("Members") + 28;
+            pill_colour(a, bx, y, "Members", open ? lm_theme.btn_green : lm_theme.btn_blue, open ? lm_theme.btn_green_lit : lm_theme.btn_blue_lit, H_GMEM, i, true);
+            bx -= 8;
+        }
         wlwin_text_bold(w, c1, y + 4, g->name, 1, COL_BRIGHT, c2 - c1 - 8);
         char gid[16];
         snprintf(gid, sizeof(gid), "%u", g->gid);
         wlwin_text(w, c2, y + 4, gid, 1, COL_TEXT, c3 - c2 - 8);
-        wlwin_text(w, c3, y + 4, t[0] ? t : "-", 1, COL_DIM, x + cw - c3);
-        y += ROW_H + 4;
+        wlwin_text(w, c3, y + 4, t[0] ? t : "-", 1, COL_DIM, bx - c3);
+        y += ROW_H + 8;
+        if (open) {                                                     /* everyone who can be one, a press puts them in or takes them out */
+            int cx = c1 + 16, rowh = 30;
+            wlwin_text(w, cx, y + 4, "Press a name to put the person in the group or take them out:", 1, COL_DIM, cw - 16);
+            y += ROW_H + 2;
+            for (int k = 0; k < a->nusers; k++) {
+                const struct user *u = &a->users[k];
+                if (u->uid < SRV_UID_MIN || u->uid > SRV_UID_MAX)
+                    continue;
+                bool in = is_member(u, g), fixed = u->gid == g->gid;
+                int cwid = text_w(u->name) + 40;
+                if (cx + cwid > x + cw && cx > c1 + 16) {
+                    cx = c1 + 16;
+                    y += rowh;
+                }
+                uint32_t col = in ? (fixed ? COL_SEL : lm_theme.accent) : lm_theme.field;
+                wlwin_round_fill(w, cx, y, cwid, 24, 12, hot(a, H_MEMBER, k) && !fixed ? lm_mix_rgb(col, 0xffffff, 0.2) : col);
+                wlwin_text(w, cx + 12, y + 4, u->name, 1, in && !fixed ? lm_theme.on_colour : COL_TEXT, cwid - 24);
+                if (in)
+                    wlwin_text_bold(w, cx + cwid - 20, y + 3, "v", 1, in && !fixed ? lm_theme.on_colour : COL_DIM, 0);
+                if (!fixed)
+                    add_hit(a, cx, y, cwid, 24, H_MEMBER, k, true);
+                cx += cwid + 8;
+            }
+            y += rowh + 6;
+        }
         wlwin_fill(w, x, y - 2, cw, 1, lm_mix_rgb(COL_BG, COL_LINE, 0.5));
     }
     return y + ROW_H;
@@ -3719,6 +4036,10 @@ static void step_words(const struct step *s, int side, char *out, size_t n)
             snprintf(out, n, "%s", side ? "The change is written again. It is checked as usual." : "The text it had before is written back and checked.");
         return;
     }
+    if (s->kind == ST_ACCT) {
+        snprintf(out, n, "%s", s->words[side]);
+        return;
+    }
     out[0] = 0;
     for (int i = 0; i < s->nunit; i++) {
         const char *run = s->unit[i].run[side] == '1' ? "runs" : "stopped";
@@ -3731,9 +4052,17 @@ static void step_words(const struct step *s, int side, char *out, size_t n)
 
 static void card_rect(const struct app *a, struct wlcard *c)
 {
-    c->w = LM_MIN(a->confirm == C_LOGIN ? 460 : a->confirm == C_HIST ? 640 : 540, a->win.bw - 16);
-    c->h = LM_MIN(a->confirm == C_LOGIN ? 200 : 180, a->win.bh - 16);
+    c->w = LM_MIN(a->confirm == C_LOGIN ? 460 : a->confirm == C_ACCT ? 500 : a->confirm == C_HIST ? 640 : 540, a->win.bw - 16);
+    c->h = LM_MIN(a->confirm == C_LOGIN ? 200 : a->confirm == C_ACCT ? 160 + LM_MAX(acct_nfields(a->acct.act) * 54, 40) : 180, a->win.bh - 16);
     wlcard_center(&a->win, c);
+}
+
+/* Field i of the account card (its label lies above it); the checkbox of "Delete" takes the place of the first. */
+static void acct_field_rect(const struct wlcard *c, int i, int *x, int *y, int *fw)
+{
+    *x = c->x + WLCARD_PAD;
+    *y = c->y + 96 + i * 54;
+    *fw = c->w - 2 * WLCARD_PAD;
 }
 
 /* The password field of the login card. */
@@ -3791,6 +4120,19 @@ static void paint_card(struct app *a)
         snprintf(l1, sizeof(l1), "%s", a->asked);
         snprintf(l2, sizeof(l2), "%s", "It is checked and taken into use like any change; Ctrl+Z takes it back."), c2 = COL_DIM;
         labels[1] = "Put back";
+    } else if (a->confirm == C_ACCT) {
+        static const char *const titles[] = { "Add a person", "New password for %s", "Delete %s?", "Add a group", "Delete the group %s?" };
+        static const char *const lines[] = { "A home folder is made. The password can be set later.", "The administrator sets it; it is not kept here.",
+                                             "The account goes. Its files stay unless you say otherwise.", "Groups let people share files and rights.",
+                                             "People in it stay; only the group goes." };
+        snprintf(title, sizeof(title), titles[a->acct.act], a->acct.name);
+        snprintf(l1, sizeof(l1), "%s", lines[a->acct.act]);
+        snprintf(l2, sizeof(l2), "%s", a->acct.err), c2 = lm_theme.error;
+        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD ? "Add" : a->acct.act == ACT_PASS ? "Change" : "Delete";
+        if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL) {
+            accent = lm_theme.warn;
+            cols[1] = lm_theme.btn_red;
+        }
     } else if (a->confirm == C_HIST) {
         const struct step *s = a->nhist[a->hist_side] ? a->hist[a->hist_side][a->nhist[a->hist_side] - 1] : NULL;
         if (!s)
@@ -3817,6 +4159,28 @@ static void paint_card(struct app *a)
         wlwin_round_fill(w, fx, fy, fw, 28, 8, lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15));
         wltext_paint_secret(w, fx + 10, fy + 6, fw - 20, a->password, a->sess.state != SS_AUTH, COL_TEXT, COL_SEL, COL_TEXT);
         y2 = fy + 38;
+    }
+    if (a->confirm == C_ACCT) {
+        int nf = acct_nfields(a->acct.act);
+        for (int i = 0; i < nf; i++) {
+            int fx, fy, fw;
+            acct_field_rect(&c, i, &fx, &fy, &fw);
+            wlwin_text(w, fx, fy - 20, acct_label(a->acct.act, i), 1, COL_DIM, fw);
+            wlwin_round_fill(w, fx, fy, fw, 28, 8, a->acct.focus == i ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
+            if (acct_secret(a->acct.act, i))
+                wltext_paint_secret(w, fx + 10, fy + 6, fw - 20, a->acct.f[i], a->acct.focus == i, COL_TEXT, COL_SEL, COL_TEXT);
+            else
+                wltext_paint(w, fx + 10, fy + 6, fw - 20, a->acct.f[i], a->acct.focus == i, COL_TEXT, COL_SEL, COL_TEXT);
+        }
+        if (a->acct.act == ACT_DEL) {
+            int fx, fy, fw;
+            acct_field_rect(&c, 0, &fx, &fy, &fw);
+            wlwin_round_fill(w, fx, fy + 4, 18, 18, 4, a->acct.home ? lm_theme.accent : lm_theme.field);
+            if (a->acct.home)
+                wlwin_text_bold(w, fx + 5, fy + 4, "v", 1, lm_theme.on_colour, 0);
+            wlwin_text(w, fx + 28, fy + 5, "Also delete the home folder and everything in it", 1, COL_TEXT, fw - 28);
+        }
+        y2 = c.y + 96 + LM_MAX(nf * 54, 40) - 10;
     }
     if (l2[0])
         wlwin_text(w, c.x + WLCARD_PAD, y2, l2, 1, c2, c.w - 2 * WLCARD_PAD);
@@ -4031,6 +4395,18 @@ static void dump(struct app *a)
         if (h->kind != H_SIDE && h->kind != H_ALLROW)
             fprintf(f, "hit %s %d %d %d %d %d\n", HIT_NAMES[h->kind], h->arg, h->x + a->win.inx, h->y, h->w, h->h);
     }
+    if (a->confirm == C_ACCT) {
+        struct wlcard c;
+        card_rect(a, &c);
+        fprintf(f, "acct act=%d name=%s focus=%d home=%d err=%s\n", a->acct.act, a->acct.name, a->acct.focus, a->acct.home ? 1 : 0, a->acct.err);
+        for (int i = 0; i < 3; i++)
+            fprintf(f, "acctfield %d %s len=%zu\n", i, acct_secret(a->acct.act, i) ? "*" : a->acct.f[i], strlen(a->acct.f[i]));
+        for (int i = 0; i < (acct_nfields(a->acct.act) ? acct_nfields(a->acct.act) : 1); i++) {
+            int fx, fy, fw;
+            acct_field_rect(&c, i, &fx, &fy, &fw);
+            fprintf(f, "acctrect %d %d %d %d %d\n", i, fx + a->win.inx, fy, fw, 28);
+        }
+    }
     if (a->confirm) {
         struct wlcard c;
         card_rect(a, &c);
@@ -4199,6 +4575,39 @@ static void press_hit(struct app *a, const struct hit *h)
             changes_refresh(a);
         }
         break;
+    case H_UADD:
+        acct_act(a, ACT_ADD, "", 0);
+        break;
+    case H_UPASS:
+    case H_UDEL:
+    case H_UADMIN:
+        if (h->arg >= 0 && h->arg < a->nusers) {
+            const struct user *u = &a->users[h->arg];
+            acct_act(a, h->kind == H_UPASS ? ACT_PASS : h->kind == H_UDEL ? ACT_DEL : ACT_ADMIN, u->name, u->admin ? 0 : 1);
+        }
+        break;
+    case H_GADD:
+        acct_act(a, ACT_GADD, "", 0);
+        break;
+    case H_GDEL:
+        if (h->arg >= 0 && h->arg < a->ngroups)
+            acct_act(a, ACT_GDEL, a->groups[h->arg].name, 0);
+        break;
+    case H_GMEM:
+        if (h->arg >= 0 && h->arg < a->ngroups) {
+            bool same = !strcmp(a->grp_open, a->groups[h->arg].name);
+            snprintf(a->grp_open, sizeof(a->grp_open), "%s", same ? "" : a->groups[h->arg].name);
+        }
+        break;
+    case H_MEMBER: {
+        const struct group *g = find_group(a, a->grp_open);
+        if (g && h->arg >= 0 && h->arg < a->nusers) {
+            char both[100];
+            snprintf(both, sizeof(both), "%s %s", g->name, a->users[h->arg].name);
+            acct_act(a, ACT_MEMBER, both, is_member(&a->users[h->arg], g) ? 0 : 1);
+        }
+        break;
+    }
     case H_UNDO:
         ask_history(a, 0);
         break;
@@ -4321,6 +4730,14 @@ static void card_answer(struct app *a, int k)
         if (k == 1)
             run_history(a);
         break;
+    case C_ACCT:
+        if (k == 1) {
+            acct_submit(a);
+        } else {
+            acct_wipe(a);
+            a->confirm = C_NONE;
+        }
+        break;
     default:
         a->confirm = C_NONE;
         if (k == 1)
@@ -4328,6 +4745,30 @@ static void card_answer(struct app *a, int k)
         break;
     }
     a->win.redraw = true;
+}
+
+/* A press inside the account card: a field gets the caret, the checkbox turns. True when it was on one. */
+static bool acct_click(struct app *a, const struct wlcard *c)
+{
+    int nf = acct_nfields(a->acct.act);
+    for (int i = 0; i < (nf ? nf : 1); i++) {
+        int fx, fy, fw;
+        acct_field_rect(c, i, &fx, &fy, &fw);
+        if (a->px < fx || a->px >= fx + fw || a->py < fy || a->py >= fy + 28)
+            continue;
+        if (!nf) {
+            a->acct.home = !a->acct.home;
+        } else {
+            a->acct.focus = i;
+            bool shift = (a->win.mods & LM_MOD_SHIFT) != 0;
+            if (acct_secret(a->acct.act, i))
+                wltext_click_secret(a->acct.f[i], (int)a->px - fx - 10, shift);
+            else
+                wltext_click(a->acct.f[i], (int)a->px - fx - 10, shift);
+        }
+        return true;
+    }
+    return false;
 }
 
 /* Closing with changes that wait asks first (a second try closes). */
@@ -4421,6 +4862,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                     a->card_down = k;
                 else if (a->confirm == C_LOGIN && a->px >= fx && a->px < fx + fw && a->py >= fy && a->py < fy + 28)
                     wltext_click_secret(a->password, (int)a->px - fx - 10, (w->mods & LM_MOD_SHIFT) != 0);
+                else if (a->confirm == C_ACCT && acct_click(a, &c))
+                    ;
                 else if (wlcard_drag_press(w, &c, a->px, a->py))
                     ;
                 else if (!wlcard_has(&c, (int)a->px, (int)a->py) && a->confirm != C_GUARD)
@@ -4535,8 +4978,21 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (a->confirm) {
         if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
             card_answer(a, 1);
-        else if (ks == LM_KS_Escape || (c == 'n' && a->confirm != C_LOGIN))
+        else if (ks == LM_KS_Escape || (c == 'n' && a->confirm != C_LOGIN && !(a->confirm == C_ACCT && acct_nfields(a->acct.act))))
             card_answer(a, 0);
+        else if (a->confirm == C_ACCT) {
+            int nf = acct_nfields(a->acct.act);
+            if (!nf) {
+                if (c == 'h' || ks == ' ')
+                    a->acct.home = !a->acct.home;
+            } else if (ks == LM_KS_Tab) {
+                a->acct.focus = (a->acct.focus + 1) % nf;
+            } else {
+                bool copies = (ctrl && (c == 'c' || c == 'x' || ks == LM_KS_Insert)) || (ks == LM_KS_Delete && (w->mods & LM_MOD_SHIFT));
+                if (!(copies && acct_secret(a->acct.act, a->acct.focus)))
+                    wltext_edit(&a->clip, a->acct.f[a->acct.focus], sizeof(a->acct.f[0]), ks, w->mods);
+            }
+        }
         else if (a->confirm == C_LOGIN && a->sess.state != SS_AUTH) {
             bool copies = (ctrl && (c == 'c' || c == 'x' || ks == LM_KS_Insert)) || (ks == LM_KS_Delete && (w->mods & LM_MOD_SHIFT));
             if (!copies)                                                /* (a password does not go to the clipboard) */

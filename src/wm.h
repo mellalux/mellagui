@@ -851,6 +851,8 @@ size_t lm_wm_about_describe(struct lm_wm *wm, char *buf, size_t size);      /* t
 /* The launcher dialog (Super+A, the dock's Launcher button, control socket `launcher`). */
 void lm_wm_launcher_set(struct lm_wm *wm, bool open);
 bool lm_wm_launcher_is_open(const struct lm_wm *wm);
+/* Before a picture of the screen is taken for a program (mellagui_capture_v1, Print): the launcher's bubble, still rising or sinking back into its button, ends at once, so it is not in the picture. */
+void lm_wm_capture_settle(struct lm_wm *wm);
 /* The wheel over the open launcher turns its pages (true = taken, the event goes no further). `discrete` = notches (0 for smooth scrolling, then `value` adds up). */
 bool lm_wm_launcher_scroll(struct lm_wm *wm, double value, int32_t discrete);
 /* Control socket `launcher`: "launcher open=<0|1> edit=<0|1> form=<0|1> n=<icons> sel=<i>" and, while open, "card x= y= w= h=", one

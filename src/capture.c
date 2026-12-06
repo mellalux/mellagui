@@ -10,6 +10,7 @@
 #include "protocol.h"
 #include "render.h"
 #include "settings.h"
+#include "wm.h"
 #include "shm.h"
 
 struct binding {
@@ -81,6 +82,8 @@ static void req_grab(struct lm_resource *res, const union lm_arg *args)
         lm_resource_post(res, LM_MELLAGUI_CAPTURE_V1_EVT_FAILED, index, why);
         return;
     }
+    if (srv->wm)
+        lm_wm_capture_settle(srv->wm);                              /* (a launcher that is still sinking away is not in the picture) */
     struct lm_rect r = lm_output_rect(out);
     int w = 0, h = 0;
     uint32_t *px = srv->render ? lm_render_capture_cursor(srv->render, &r, &w, &h, true) : NULL;     /* the pointer is in the picture */

@@ -64,6 +64,7 @@
 #include "metrics.h"
 #include "protocol.h"
 #include "srvai.h"
+#include "srvdisk.h"
 #include "srvedit.h"
 #include "srvform.h"
 #include "srvsmb.h"
@@ -267,7 +268,7 @@ struct side_item {
     char label[100];
 };
 
-enum jkind { J_FILES, J_UNITS, J_SHOW, J_ULOG, J_LOG, J_ERRS, J_AI, J_APT };
+enum jkind { J_FILES, J_UNITS, J_SHOW, J_ULOG, J_LOG, J_ERRS, J_AI, J_APT, J_DISKS };
 struct job {
     enum jkind kind;
     char *argv[24];
@@ -286,15 +287,15 @@ enum hit_kind {
     H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES,
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
-    H_SMBADD, H_SMBPASS, H_SMBDEL
+    H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU };     /* the requests of the helper */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK };    /* what was asked for before logging in */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
@@ -465,6 +466,17 @@ struct app {
         bool home;                      /* ACT_DEL: the home folder goes too */
         char err[200];
     } acct;
+    /* the drives of the Storage tab (lsblk) and the health of one (smartctl, for the administrator) */
+    struct srv_blk blk[SRV_DISK_MAX];
+    int nblk, blk_state;                /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (blk_err says why) */
+    char blk_err[160];
+    struct {
+        char dev[32];
+        struct srv_smart s;
+        char err[200];                  /* "" = the figures are there */
+    } smart[8];
+    int nsmart;
+    char smart_for[32];                 /* the disk whose health is being asked ("" = none) */
     /* Samba's own passwords (the File Sharing page, for the administrator): the names that have one */
     char smbu[SMBU_MAX][40];
     int nsmbu, smbu_state;              /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (smbu_err says why) */
@@ -1396,6 +1408,17 @@ static void ai_got(struct app *a, int rc, const char *out)
 static void job_done(struct app *a, const struct job *j, int rc, char *out)
 {
     switch (j->kind) {
+    case J_DISKS:
+        if (rc == 0) {
+            a->nblk = srv_disk_parse(out, a->blk, SRV_DISK_MAX);
+            a->blk_state = 2;
+            a->blk_err[0] = 0;
+        } else {
+            a->blk_state = 3;
+            snprintf(a->blk_err, sizeof(a->blk_err), "lsblk: %.140s", out[0] ? out : "it did not answer");
+        }
+        a->win.redraw = true;
+        break;
     case J_AI:
         ai_got(a, rc, out);
         break;
@@ -1933,6 +1956,10 @@ static void queue_page(struct app *a)
     } else if (a->page == P_HOST) {
         read_mounts(a);
         read_netifs(a);
+        if (a->host_tab == 1) {
+            a->blk_state = 1;
+            JOB(a, J_DISKS, "disks", 10000, prog("MELLAGUI_LSBLK", "lsblk"), "-J", "-b", "-o", "NAME,TYPE,SIZE,FSTYPE,LABEL,MOUNTPOINTS,MODEL,RM,RO,ROTA");
+        }
     }
 }
 
@@ -3789,6 +3816,23 @@ static void ssh_save(struct app *a)
 
 static void web_ask(struct app *a, bool mod, const char *name, bool on);
 
+/* The health of one disk (smartctl, through the helper: the administrator). */
+static void disk_health(struct app *a, const char *name)
+{
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_DISK, 0, name);
+        return;
+    }
+    if (!srv_disk_name_ok(name) || a->smart_for[0])
+        return;
+    if (srvsess_send(&a->sess, T_DISK, NULL, 0, "disk smart %s", name)) {
+        snprintf(a->smart_for, sizeof(a->smart_for), "%s", name);
+        a->win.redraw = true;
+    } else {
+        msg(a, "%s", "The helper is busy: try again in a moment");
+    }
+}
+
 static void run_pending(struct app *a)
 {
     enum pend_kind what = a->pend.what;
@@ -3816,6 +3860,8 @@ static void run_pending(struct app *a)
         web_ask(a, a->pend.j >= 2, a->pend.path, a->pend.j % 2);
     else if (what == PEND_REBOOT)
         reboot_ask(a);
+    else if (what == PEND_DISK)
+        disk_health(a, a->pend.path);
     else if (what == PEND_APT) {
         if (a->pend.j == 1 || a->pend.j == 2)
             apt_ask(a, a->pend.j);
@@ -3886,6 +3932,25 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             snprintf(a->net_err, sizeof(a->net_err), "%.190s", why);
         }
         break;
+    case T_DISK: {
+        int k = -1;
+        for (int i = 0; i < a->nsmart; i++)
+            if (!strcmp(a->smart[i].dev, a->smart_for))
+                k = i;
+        if (k < 0 && a->nsmart < 8)
+            k = a->nsmart++;
+        if (k < 0)
+            k = 0;
+        snprintf(a->smart[k].dev, sizeof(a->smart[k].dev), "%s", a->smart_for);
+        a->smart[k].err[0] = 0;
+        if (!ok)
+            snprintf(a->smart[k].err, sizeof(a->smart[k].err), "%.190s", why[0] ? why : "No answer");
+        else if (!srv_smart_parse(text, &a->smart[k].s))
+            snprintf(a->smart[k].err, sizeof(a->smart[k].err), "%s", "The disk does not report its health (a virtual disk, or a USB box that hides it)");
+        a->smart_for[0] = 0;
+        a->win.redraw = true;
+        break;
+    }
     case T_SMBU:
         if (a->smbu_state == 1) {                                       /* the list */
             a->nsmbu = 0;
@@ -4142,6 +4207,8 @@ static int pill(struct app *a, int x, int y, const char *label, enum hit_kind ki
 {
     return pill_colour(a, x, y, label, lm_theme.btn_blue, lm_theme.btn_blue_lit, kind, arg, content);
 }
+
+static int paint_drives(struct app *a, int x, int y, int cw);
 
 static void heading(struct app *a, int x, int y, int w, const char *text)
 {
@@ -4460,7 +4527,8 @@ static int paint_host(struct app *a, int y)
         wlwin_text(w, x, y, "asks your sudo password. Looking needs none.", 1, COL_DIM, cw);
         y += ROW_H;
     } else if (a->host_tab == 1) {
-        heading(a, x, y, cw, "Disks");
+        y = paint_drives(a, x, y, cw);
+        heading(a, x, y, cw, "Mounted");
         y += 34;
         if (!a->nmnt) {
             wlwin_text(w, x, y, "No disks found.", 1, COL_DIM, cw);
@@ -6072,6 +6140,81 @@ static int paint_smb(struct app *a, int x, int y, int cw)
     return y + 10;
 }
 
+/* The Storage tab's drives: each disk with what lies on it, and its health when asked. Returns the next y. */
+static int paint_drives(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    heading(a, x, y, cw, "Drives");
+    y += 34;
+    if (a->blk_state != 2) {
+        wlwin_text(w, x, y, a->blk_state == 3 ? a->blk_err : "Looking ...", 1, a->blk_state == 3 ? lm_theme.error : COL_DIM, cw);
+        return y + ROW_H + 16;
+    }
+    int shown = 0;
+    for (int i = 0; i < a->nblk; i++) {
+        const struct srv_blk *d = &a->blk[i];
+        if (d->depth != 0 || strcmp(d->type, "disk"))
+            continue;
+        shown++;
+        int rows = 0;
+        for (int j = i + 1; j < a->nblk && a->blk[j].depth > 0; j++)
+            rows++;
+        const struct srv_blk *sm_blk = d;
+        int si = -1;
+        for (int k = 0; k < a->nsmart; k++)
+            if (!strcmp(a->smart[k].dev, sm_blk->name))
+                si = k;
+        int ch = 12 + ROW_H + 6 + (si >= 0 ? ROW_H + 4 : 0) + rows * (ROW_H - 2) + 10;
+        wlwin_round_fill(w, x, y, cw, ch, 12, COL_CARD);
+        char sz[24], t[300];
+        human_bytes((double)d->size, sz, sizeof(sz));
+        const char *kind = !strncmp(d->name, "nvme", 4) ? "NVMe SSD" : d->rm ? "Removable" : d->rota ? "Hard disk" : "SSD";
+        wlwin_text_bold(w, x + 14, y + 10, d->name, 1, COL_BRIGHT, 120);
+        snprintf(t, sizeof(t), "%s   %s   %s%s", d->model[0] ? d->model : "(no name)", sz, kind, d->ro ? "   read only" : "");
+        wlwin_text(w, x + 14 + text_w(d->name) + 14, y + 10, t, 1, COL_DIM, cw - 200 - text_w(d->name));
+        bool asking = a->smart_for[0] != 0;
+        pill_colour(a, x + cw - 14 - text_w(asking && !strcmp(a->smart_for, d->name) ? "Asking ..." : "Health") - 28, y + 6,
+                    asking && !strcmp(a->smart_for, d->name) ? "Asking ..." : "Health", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_DISKHEALTH, i, !asking);
+        int ly = y + 12 + ROW_H + 6;
+        if (si >= 0) {
+            const struct srv_smart *sm = &a->smart[si].s;
+            if (a->smart[si].err[0]) {
+                wlwin_text(w, x + 14, ly, a->smart[si].err, 1, lm_theme.error, cw - 28);
+            } else {
+                int n = snprintf(t, sizeof(t), "Health: %s", sm->health[0] ? sm->health : "not said");
+                if (sm->temp_c >= 0)
+                    n += snprintf(t + n, sizeof(t) - (size_t)n, "   %d C", sm->temp_c);
+                if (sm->hours >= 0)
+                    n += snprintf(t + n, sizeof(t) - (size_t)n, "   %lld hours on", sm->hours);
+                if (sm->used_pct >= 0)
+                    n += snprintf(t + n, sizeof(t) - (size_t)n, "   %d%% worn", sm->used_pct);
+                if (sm->realloc >= 0)
+                    n += snprintf(t + n, sizeof(t) - (size_t)n, "   %lld reallocated", sm->realloc);
+                if (sm->pending >= 0)
+                    snprintf(t + n, sizeof(t) - (size_t)n, "   %lld pending", sm->pending);
+                bool bad = !strcmp(sm->health, "FAILED") || sm->realloc > 0 || sm->pending > 0;
+                wlwin_text(w, x + 14, ly, t, 1, bad ? lm_theme.error : sm->health[0] ? COL_TEXT : COL_DIM, cw - 28);
+            }
+            ly += ROW_H + 4;
+        }
+        for (int j = i + 1; j < a->nblk && a->blk[j].depth > 0; j++) {
+            const struct srv_blk *p = &a->blk[j];
+            char ps[24];
+            human_bytes((double)p->size, ps, sizeof(ps));
+            snprintf(t, sizeof(t), "%s   %s   %s%s%s   %s%s", p->name, ps, p->fstype[0] ? p->fstype : p->type, p->label[0] ? "   " : "", p->label,
+                     p->nmount ? p->mount : "not mounted", p->nmount > 1 ? " ..." : "");
+            wlwin_text(w, x + 14 + 18 * (p->depth > 0 ? p->depth - 1 : 0) + 8, ly, t, 1, p->nmount ? COL_TEXT : COL_DIM, cw - 40 - 18 * p->depth);
+            ly += ROW_H - 2;
+        }
+        y += ch + 8;
+    }
+    if (!shown) {
+        wlwin_text(w, x, y, "No disks found (a virtual machine may show them differently).", 1, COL_DIM, cw);
+        y += ROW_H;
+    }
+    return y + 10;
+}
+
 static int paint_ssh(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
@@ -6837,6 +6980,15 @@ static void dump(struct app *a)
     if (!f)
         return;
     const struct entry *e = cur_entry(a);
+    if (a->host_tab == 1 && a->page == P_HOST) {
+        fprintf(f, "drives state=%d n=%d err=%s\n", a->blk_state, a->nblk, a->blk_err);
+        for (int i = 0; i < a->nblk; i++)
+            fprintf(f, "blk %d %s type=%s depth=%d size=%llu fs=%s label=%s mount=%s nmount=%d model=%s rm=%d rota=%d\n", i, a->blk[i].name, a->blk[i].type, a->blk[i].depth,
+                    a->blk[i].size, a->blk[i].fstype, a->blk[i].label, a->blk[i].mount, a->blk[i].nmount, a->blk[i].model, a->blk[i].rm, a->blk[i].rota);
+        for (int i = 0; i < a->nsmart; i++)
+            fprintf(f, "smart %s health=%s temp=%d hours=%lld used=%d realloc=%lld pending=%lld err=%s\n", a->smart[i].dev, a->smart[i].s.health, a->smart[i].s.temp_c,
+                    a->smart[i].s.hours, a->smart[i].s.used_pct, a->smart[i].s.realloc, a->smart[i].s.pending, a->smart[i].err);
+    }
     fprintf(f, "page=%s tab=%d units=%d ready=%d confirm=%d busy=%d\n", PAGE_NAMES[a->page], a->host_tab, a->nu, a->units_ready ? 1 : 0, a->confirm,
             a->action_busy ? 1 : 0);
     fprintf(f, "session %d why=%s\n", a->sess.state, a->login_why);
@@ -7110,6 +7262,10 @@ static void press_hit(struct app *a, const struct hit *h)
             const struct user *u = &a->users[h->arg];
             acct_act(a, h->kind == H_UPASS ? ACT_PASS : h->kind == H_UDEL ? ACT_DEL : ACT_ADMIN, u->name, u->admin ? 0 : 1);
         }
+        break;
+    case H_DISKHEALTH:
+        if (h->arg >= 0 && h->arg < a->nblk)
+            disk_health(a, a->blk[h->arg].name);
         break;
     case H_SMBADD:
         acct_act(a, ACT_SMBADD, "", 0);
@@ -8003,6 +8159,20 @@ static int selftest(void)
         {                                                               /* the shares of smb.conf: read as Samba reads them, changed line by line */
             const char *sm = "[global]\n   workgroup = X\n[homes]\n   read only = no\n\n[pics]\n    path = /srv/pics\n    ; keep\n    Read Only = yes\n    public = yes\n";
             struct srv_smb_share sh[8];
+            {
+                static const char *const lj = "{\"blockdevices\":[{\"name\":\"loop0\",\"type\":\"loop\",\"size\":10},{\"name\":\"sda\",\"type\":\"disk\",\"size\":1000,\"model\":\"M X  \","
+                    "\"rota\":false,\"mountpoints\":[null],\"children\":[{\"name\":\"sda1\",\"type\":\"part\",\"size\":500,\"fstype\":\"ext4\",\"mountpoints\":[\"/\",\"/b\"]}]}]}";
+                struct srv_blk bk[8];
+                CHECK(srv_disk_parse(lj, bk, 8) == 2 && !strcmp(bk[0].name, "sda") && !strcmp(bk[0].model, "M X") && bk[0].depth == 0 && bk[1].depth == 1 && bk[1].nmount == 2 && !strcmp(bk[1].mount, "/"));
+                CHECK(srv_disk_name_ok("nvme0n1") && !srv_disk_name_ok("sda1;rm") && !srv_disk_name_ok("../x") && !srv_disk_name_ok("a"));
+                struct srv_smart sm2;
+                CHECK(srv_smart_parse("SMART overall-health self-assessment test result: PASSED\n  5 Reallocated_Sector_Ct 0x0033 100 100 010 Pre-fail Always - 2\n"
+                                      "  9 Power_On_Hours 0x0032 097 097 000 Old_age Always - 1234\n194 Temperature_Celsius 0x0022 066 050 000 Old_age Always - 34 (Min/Max 20/45)\n", &sm2) &&
+                      !strcmp(sm2.health, "PASSED") && sm2.realloc == 2 && sm2.hours == 1234 && sm2.temp_c == 34 && sm2.pending == -1);
+                CHECK(srv_smart_parse("SMART overall-health self-assessment test result: PASSED\nTemperature:                        35 Celsius\nPower On Hours:                     1,234\nPercentage Used:                    7%\n", &sm2) &&
+                      sm2.temp_c == 35 && sm2.hours == 1234 && sm2.used_pct == 7);
+                CHECK(!srv_smart_parse("nothing useful here\n", &sm2));
+            }
             CHECK(srv_smb_parse(sm, strlen(sm), sh, 8) == 2 && !strcmp(sh[1].name, "pics") && sh[1].ro == 1 && sh[1].guest == 1 && sh[0].ro == 0 && sh[0].guest == -1);
             size_t ln = 0;
             char *o = srv_smb_set(sm, strlen(sm), "pics", "read only", "no", &ln);

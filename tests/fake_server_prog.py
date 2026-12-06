@@ -17,6 +17,7 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
   testparm -s              refuses an smb.conf with the word broken in it (any case)
   pdbedit -L               the names of $MELLAGUI_HELPER_ROOT/samba-users ("name:uid:Full name" lines, as the real one)
   smbpasswd -a -s NAME     reads the password twice; adds NAME to samba-users and puts "NAME PASSWORD" into smbpasswords; -x NAME takes it out
+  smartctl -H -A -i DEV    sda: an ATA disk that is fine; sdb: FAILED with reallocated sectors; $FAKE_SMARTCTL_NONE = no SMART at all
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
 import os, sys
@@ -238,6 +239,21 @@ if name == 'smbpasswd' and args[:1] == ['-x']:
     keep = ''.join(l + '\n' for l in text('/samba-users').splitlines() if l.strip() and l.strip() != args[-1])
     with open(root + '/samba-users', 'w') as f:
         f.write(keep)
+if name == 'smartctl':
+    dev = args[-1]
+    if os.environ.get('FAKE_SMARTCTL_NONE'):
+        print('Smartctl open device: %s failed: INQUIRY failed' % dev)
+        sys.exit(2)
+    bad = dev.endswith('sdb')
+    print('smartctl 7.4\n=== START OF INFORMATION SECTION ===\nDevice Model:     %s\nSerial Number:    SECRET123' % ('WDC WD40EFRX' if bad else 'Samsung SSD 860'))
+    print('=== START OF READ SMART DATA SECTION ===\nSMART overall-health self-assessment test result: %s' % ('FAILED!' if bad else 'PASSED'))
+    print('SMART Attributes Data Structure revision number: 16\nVendor Specific SMART Attributes with Thresholds:')
+    print('ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_FAILED RAW_VALUE')
+    print('  5 Reallocated_Sector_Ct   0x0033   %s   100   010    Pre-fail  Always       -       %s' % ('080' if bad else '100', '88' if bad else '0'))
+    print('  9 Power_On_Hours          0x0032   097   097   000    Old_age   Always       -       12,345'.replace(',', ''))
+    print('194 Temperature_Celsius     0x0022   066   050   000    Old_age   Always       -       34 (Min/Max 20/45)')
+    print('197 Current_Pending_Sector  0x0032   100   100   000    Old_age   Always       -       %s' % ('3' if bad else '0'))
+    sys.exit(8 if bad else 0)
 if name == 'chpasswd':
     with open(root + '/passwords', 'a') as f:
         f.write(sys.stdin.readline().replace(':', ' ', 1))

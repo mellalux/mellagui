@@ -15573,11 +15573,11 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
-                 MELLAGUI_SERVER_OPENED=self.opened, XDG_RUNTIME_DIR=os.environ['XDG_RUNTIME_DIR'], MELLAGUI_SYSTEMCTL=os.path.join(ROOT, 'tests', 'fake_systemctl.py'),
+                 MELLAGUI_SERVER_OPENED=self.opened, MELLAGUI_LSBLK=os.path.join(ROOT, 'tests', 'fake_lsblk.py'), XDG_RUNTIME_DIR=os.environ['XDG_RUNTIME_DIR'], MELLAGUI_SYSTEMCTL=os.path.join(ROOT, 'tests', 'fake_systemctl.py'),
                  MELLAGUI_JOURNALCTL=os.path.join(ROOT, 'tests', 'fake_journalctl.py'), FAKE_SYSTEMCTL_LOG=self.log, FAKE_SYSTEMCTL_SERVER='1',
                  MELLAGUI_SYS_ROOT=self.tree(d), MELLAGUI_SERVER_DUMP=self.dumpfile, HOME=d, MELLAGUI_APT=os.path.join(bin, 'apt-get'))
         e.update(env)
@@ -17178,6 +17178,43 @@ class TestServer(Base):
         self.assertIn('smbpasswd -a -s bob', calls)
         self.assertIn('smbpasswd -x bob', calls)
         self.assertNotIn('smbpasswd -a -s zed', calls)
+
+    # ---- the drives of the Storage tab ----
+    def drives_start(self, **env):
+        self.start(**env)
+        for n in ('sda', 'sdb'):
+            os.makedirs(os.path.join(self.root, 'sys', 'block', n), exist_ok=True)
+        ctl.tap(3)                                                                # "2": the Storage tab
+        self.dump(r'^page=host tab=1 ')
+
+    def test_the_drives_are_listed_with_their_partitions_and_loop_devices_are_left_out(self):
+        self.drives_start()
+        text = self.dump(r'^drives state=2 n=5 err=$')
+        self.assertRegex(text, r'(?m)^blk 0 sda type=disk depth=0 size=500107862016 .* model=Samsung SSD 860 rm=0 rota=0$')
+        self.assertRegex(text, r'(?m)^blk 2 sda2 type=part depth=1 size=499570991104 fs=ext4 label= mount=/ nmount=2 ')
+        self.assertRegex(text, r'(?m)^blk 4 sdb1 type=part depth=1 .* fs=ext4 label=backup mount= nmount=0 ')
+        self.assertNotIn('loop0', text)
+
+    def test_a_drive_that_cannot_be_listed_says_why(self):
+        self.drives_start(FAKE_LSBLK_FAIL='lsblk: not found')
+        self.dump(r'^drives state=3 n=0 err=lsblk: lsblk: not found')
+
+    def test_the_health_of_a_disk_is_asked_through_the_helper_after_the_administrator_logs_in(self):
+        self.drives_start()
+        self.dump(r'^drives state=2 n=5 ')
+        self.press('diskhealth', 0)                                               # sda
+        self.log_in()
+        text = self.dump(r'^smart sda health=PASSED temp=34 hours=12345 used=-1 realloc=0 pending=0 err=$')
+        self.assertNotIn('SECRET123', text, 'the serial number is not shown or written')
+        self.press('diskhealth', 3)                                               # sdb
+        text = self.dump(r'^smart sdb health=FAILED temp=34 hours=12345 used=-1 realloc=88 pending=3 err=$')
+        self.assertIn('smartctl -H -A -i /dev/sdb', self.helper_calls())
+
+    def test_a_disk_that_hides_its_health_says_so(self):
+        self.drives_start(FAKE_SMARTCTL_NONE='1')
+        self.press('diskhealth', 0)
+        self.log_in()
+        self.dump(r'^smart sda health= .* err=Smartctl open device: /dev/sda failed')
 
     def test_samba_that_does_not_like_the_file_leaves_it_as_it_was(self):
         self.smb_start()

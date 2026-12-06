@@ -17,6 +17,7 @@
  *   mellagui-settings --set K=V ...    change settings; prints the resulting values, exit status 1 if one was refused
  *   mellagui-settings --selftest       checks the list / slider helpers without a display
  */
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #include <signal.h>
@@ -26,6 +27,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "aiconf.h"
 #include "theme.h"
 #include "flag.h"
 #include "font.h"
@@ -38,6 +40,7 @@
 #include "wlcard.h"
 #include "wlclip.h"
 #include "wlpicker.h"
+#include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
 
@@ -320,14 +323,14 @@ static int selftest(void)
 #define COL_TEXT    (lm_theme.text)
 #define COL_DIM     (lm_theme.text_dim)
 #define DEFAULT_W 620
-#define DEFAULT_H 440
+#define DEFAULT_H 470                                   /* (14 tabs of 32 px under each other) */
 #define SIDE_W 140
 #define MAX_WIDGETS 180
 #define MAX_KV 220
 #define VALUE_MAX 3300          /* longest value (the lists of resolutions / sound outputs) */
 
-enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, N_PAGES };
-static const char *const PAGE_NAMES[N_PAGES] = { "Input", "Accessibility", "Desktop", "Display", "Sound", "Security", "Screensaver", "Config", "Keys", "Themes", "Dock", "Clock", "Night" };
+enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, N_PAGES };
+static const char *const PAGE_NAMES[N_PAGES] = { "Input", "Accessibility", "Desktop", "Display", "Sound", "Security", "Screensaver", "Config", "Keys", "Themes", "Dock", "Clock", "Night", "Assistant" };
 
 #define NOTE_SIZE 0.8                                     /* fine print is 80 % of the normal size ... */
 #define NOTE_LINE_H 14                                  /* ... on lines 14 px apart */
@@ -392,7 +395,11 @@ struct app {
     /* Sizes page: the page shown and the value of a slider that is being dragged (sent when it is let go) */
     int mpage, mpend, mpend_val;
     /* Security page: a form that is sent in one piece by "Apply" (the compositor needs the current secret for any change) */
-    char pw[3][LM_LOCK_MAX_SECRET + 1]; /* current / new / repeat */
+    char pw[4][LM_LOCK_MAX_SECRET + 1]; /* current / new / repeat; [3] = the Assistant page's API key (a different form, sent by its own button) */
+    char ai_msg[96];                    /* the Assistant page: what the last Save key / Remove key did */
+    int side_top;                       /* the list of tabs at the left: how many pixels it is scrolled (it has a scroll bar when it does not fit) */
+    bool side_drag;                     /* ... the thumb of that bar is held */
+    int side_grab;
     bool sec_pin;                       /* the new secret is a PIN (else a password) */
     int sound_tab;                      /* the Sound page's part: 0 the outputs and beeps, 1 the microphone */
     int input_tab;                      /* the Input page's part: 0 the keyboard, 1 the mouse and touchpad */
@@ -1929,15 +1936,82 @@ static void build_theme(struct app *a, int x, int y, int w)
     build_part_tabs(a, x, y, w, "theme-tab", names, 4, (a->theme_tab + 1) % 4);
 }
 
+/* Assistant: whether programs may ask Claude, and the key they ask with. Plain files of the user's own (aiconf.h): the programs read them
+ * themselves, the compositor never sees the key. */
+static void build_assistant(struct app *a, int x, int y, int w)
+{
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Assistant (Claude)");
+    y += ROW_H;
+    add_check(a, x, y, w, "Let programs ask Claude", "ai-enabled", aiconf_enabled());
+    y += ROW_H;
+    bool key = aiconf_key_there();
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, key ? "An API key is saved." : "No API key yet: a program cannot ask until there is one.");
+    y += ROW_H + 8;
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "API key");
+    y += ROW_H;
+    add_pass(a, x, y, w, key ? "New key (replaces it)" : "API key", 3);
+    y += ROW_H + 4;
+    add_button(a, x, y, 110, "Save key", "ai-save");
+    if (key)
+        add_button(a, x + 120, y, 130, "Remove key", "ai-forget");
+    y += ROW_H + 2;
+    if (a->ai_msg[0]) {
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, a->ai_msg);
+        y += ROW_H;
+    }
+    y += 8;
+    static const char *const lines[] = {
+        "The key is made at console.anthropic.com (it is not a",
+        "Claude subscription). It is kept in a file only you can",
+        "read: ~/.config/mellagui/anthropic-key. The switch",
+        "is in ~/.config/mellagui/ai.conf.",
+        "Nothing is sent while the switch is off. When it is on,",
+        "a program still shows exactly what would be sent and",
+        "waits for its Send button; addresses and names are",
+        "blotted out first. Today the Server program can ask",
+        "(its Assistant page, the Explain button of the Logs).",
+    };
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
+        add(a, W_LABEL, (struct rect){ x, y + (int)i * (ROW_H - 8), w, ROW_H - 8 }, lines[i]);
+}
+
+#define TAB_TOP 12
+#define TAB_PITCH 32                                            /* tabs are always this far apart: a list that does not fit scrolls */
+#define TAB_END 8
+
+/* The scroll bar of the list of tabs: the whole height of the window, at the right edge of the list; it is there only while the tabs do not fit. */
+static struct wlsbar side_bar(const struct app *a)
+{
+    return (struct wlsbar){ SIDE_W - wlsbar_w(), 0, wlsbar_w(), a->win.bh, TAB_TOP + N_PAGES * TAB_PITCH + TAB_END, a->win.bh, a->side_top };
+}
+
+static void side_clamp(struct app *a)
+{
+    struct wlsbar b = side_bar(a);
+    a->side_top = LM_CLAMP(a->side_top, 0, LM_MAX(b.n - b.vis, 0));
+}
+
 static void build(struct app *a)
 {
     a->nw = 0;
-    int pitch = LM_MIN(36, (a->win.bh - 16) / N_PAGES);                 /* all tabs have to fit under each other */
+    side_clamp(a);
+    int pitch = TAB_PITCH;
+    struct wlsbar sbar = side_bar(a);
+    int tab_w = wlsbar_on(&sbar) ? SIDE_W - 8 - wlsbar_w() - 2 : SIDE_W - 16;
+    int order[N_PAGES];                                                 /* the list at the left is in alphabetical order (the page numbers stay what they are) */
     for (int i = 0; i < N_PAGES; i++) {
-        struct widget *t = add(a, W_TAB, (struct rect){ 8, 12 + i * pitch, SIDE_W - 16, pitch - 4 }, PAGE_NAMES[i]);
+        int k = i;
+        while (k > 0 && strcasecmp(PAGE_NAMES[order[k - 1]], PAGE_NAMES[i]) > 0) {
+            order[k] = order[k - 1];
+            k--;
+        }
+        order[k] = i;
+    }
+    for (int i = 0; i < N_PAGES; i++) {
+        struct widget *t = add(a, W_TAB, (struct rect){ 8, TAB_TOP + i * pitch - a->side_top, tab_w, pitch - 4 }, PAGE_NAMES[order[i]]);
         snprintf(t->key, sizeof(t->key), "page");
-        snprintf(t->arg, sizeof(t->arg), "%d", i);
-        t->on = (int)a->page == i;
+        snprintf(t->arg, sizeof(t->arg), "%d", order[i]);
+        t->on = (int)a->page == order[i];
     }
     int x = SIDE_W + 20, y = 14, w = a->win.bw - x - 20;
     if (w < 200)
@@ -1955,6 +2029,7 @@ static void build(struct app *a)
     case PAGE_DOCK: build_dock(a, x, y, w); break;
     case PAGE_CLOCK: build_clock(a, x, y, w); break;
     case PAGE_NIGHT: build_night(a, x, y, w); break;
+    case PAGE_AI: build_assistant(a, x, y, w); break;
     default: build_desktop(a, x, y, w); break;
     }
     attach_help(a, x, w);
@@ -2585,6 +2660,23 @@ static void sec_wipe(struct app *a)
     a->sec_err[0] = 0;
 }
 
+/* The Assistant page's "Save key" (or Enter in its field): the key goes into its own file (aiconf.h) and is forgotten here. */
+static void ai_save_key(struct app *a)
+{
+    char *k = a->pw[3];
+    while (isspace((unsigned char)*k))
+        k++;
+    for (size_t n = strlen(k); n > 0 && isspace((unsigned char)k[n - 1]); n--)
+        k[n - 1] = 0;
+    if (aiconf_key_write(k)) {
+        snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", "The key is saved.");
+        explicit_bzero(a->pw[3], sizeof(a->pw[3]));
+    } else {
+        snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", "That does not look like an API key (letters, digits, - and _, 20 to 200 of them).");
+    }
+    a->win.redraw = true;
+}
+
 /* "Apply" / "Remove lock": send the form in one `lock-set`, then forget the typed secrets. */
 static void sec_send(struct app *a, bool remove)
 {
@@ -2634,6 +2726,11 @@ static void activate(struct app *a, int idx)
             a->sec_start = !a->sec_start;
         } else if (!strcmp(w->key, "sec-vt")) {
             a->sec_vt = !a->sec_vt;
+        } else if (!strcmp(w->key, "ai-enabled")) {
+            a->ai_msg[0] = 0;
+            if (!aiconf_set_enabled(!w->on))
+                snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", "The setting could not be written.");
+            a->win.redraw = true;
         } else if (!strcmp(w->key, "dock-enabled") || !strcmp(w->key, "dock-autohide")) {
             char v[32];
             snprintf(v, sizeof(v), "%s\x1f%s", w->key + 5, w->on ? "no" : "yes");
@@ -2667,6 +2764,12 @@ static void activate(struct app *a, int idx)
     case W_BUTTON:
         if (!strcmp(w->key, "sec-apply") || !strcmp(w->key, "sec-remove")) {
             sec_send(a, !strcmp(w->key, "sec-remove"));
+        } else if (!strcmp(w->key, "ai-save")) {
+            ai_save_key(a);
+        } else if (!strcmp(w->key, "ai-forget")) {
+            aiconf_key_forget();
+            snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", "The key is removed.");
+            a->win.redraw = true;
         } else if (!strcmp(w->key, "sec-lock")) {
             send_set(a, "lock-now", "1");
         } else if (!strcmp(w->key, "launch")) {
@@ -2870,6 +2973,14 @@ static void move_focus(struct app *a, int dir)
             i = a->nw - 1;
         if (focusable(&a->wd[i])) {
             a->focus = i;
+            if (a->wd[i].kind == W_TAB) {                       /* the tab that has the focus is in view */
+                int y0 = a->wd[i].r.y + a->side_top;
+                if (y0 < 4)
+                    a->side_top = y0 - 4;
+                else if (y0 + a->wd[i].r.h > a->win.bh - 4)
+                    a->side_top = y0 + a->wd[i].r.h - a->win.bh + 4;
+                side_clamp(a);
+            }
             a->win.redraw = true;
             return;
         }
@@ -3100,6 +3211,11 @@ static void paint(struct wlwin *w)
     build(a);
     for (int i = 0; i < a->nw; i++)
         paint_widget(a, i);
+    {
+        struct wlsbar sb = side_bar(a);
+        fill(a, (struct rect){ sb.x, 0, sb.w, a->win.bh }, COL_SIDE);               /* (a tab that was longer than its room does not show under it) */
+        wlsbar_paint(&a->win, &sb, a->side_drag || wlsbar_has(&sb, a->px, a->py));
+    }
     const char *file = kv_get(a, "file");
     const char *l1 = !a->settings ? "The compositor has no settings interface."
                    : *file ? "Changes apply at once and are saved to:"
@@ -3176,6 +3292,38 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (a->pick_open && op != LM_WL_POINTER_EVT_ENTER && op != LM_WL_POINTER_EVT_LEAVE) {          /* so is the wallpaper picker */
         pick_pointer(a, op, args);
         return;
+    }
+    if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && a->px < SIDE_W) {        /* the wheel over the list of tabs */
+        double v = lm_fixed_to_double(args[2].f);
+        a->side_top += v > 0 ? TAB_PITCH : v < 0 ? -TAB_PITCH : 0;
+        side_clamp(a);
+        build(a);
+        a->win.redraw = true;
+        return;
+    }
+    if (a->side_drag && op == LM_WL_POINTER_EVT_MOTION) {
+        a->px = lm_fixed_to_double(args[1].f);
+        a->py = lm_fixed_to_double(args[2].f);
+        struct wlsbar sb = side_bar(a);
+        a->side_top = wlsbar_drag(&sb, a->py, a->side_grab);
+        build(a);
+        a->win.redraw = true;
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272) {
+        if (args[3].u == 0 && a->side_drag) {
+            a->side_drag = false;
+            a->win.redraw = true;
+            return;
+        }
+        struct wlsbar sb = side_bar(a);
+        if (args[3].u == 1 && wlsbar_has(&sb, a->px, a->py)) {
+            int r = wlsbar_press(&sb, a->px, a->py, &a->side_top, &a->side_grab);
+            a->side_drag = r == 1;
+            build(a);
+            a->win.redraw = true;
+            return;
+        }
     }
     switch (op) {
     case LM_WL_POINTER_EVT_ENTER:
@@ -3345,7 +3493,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             move_focus(a, (a->win.mods & LM_MOD_SHIFT) ? -1 : 1);
         } else if (f && f->kind == W_PASS) {
             if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
-                sec_send(a, false);
+                if (atoi(f->arg) == 3)
+                    ai_save_key(a);
+                else
+                    sec_send(a, false);
             } else {
                 edit_text(a->pw[atoi(f->arg)], sizeof(a->pw[0]), ks, plain);
                 a->sec_err[0] = 0;

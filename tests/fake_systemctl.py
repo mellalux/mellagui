@@ -39,6 +39,8 @@ if server and ('journal' in tool or os.environ.get('FAKE_AS_JOURNAL')) and 'json
     print('{"__REALTIME_TIMESTAMP":"1796471829000000","PRIORITY":"3","SYSLOG_IDENTIFIER":"apache2","MESSAGE":"it broke"}')
     if 'err' not in args:
         print('{"__REALTIME_TIMESTAMP":"1796471830000000","PRIORITY":"6","SYSLOG_IDENTIFIER":"long","MESSAGE":"%s"}' % ('a long line ' * 30))
+    if os.environ.get('FAKE_JOURNAL_SECRET'):                       # (the assistant's tests: a line that names a stranger's address and a name)
+        print('{"__REALTIME_TIMESTAMP":"1796471831000000","PRIORITY":"4","SYSLOG_IDENTIFIER":"sshd","MESSAGE":"Failed password for invalid user mallory from 203.0.113.9 port 4242 ssh2"}')
     sys.exit(0)
 
 if 'journal' in tool or os.environ.get('FAKE_AS_JOURNAL'):

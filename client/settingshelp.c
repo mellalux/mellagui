@@ -121,6 +121,16 @@ static const struct entry table[] = {
       "A password or PIN that locks the screen: Super+L, the power menu, or the idle time below. The secret is kept only as a salted hash. "
       "To change anything on this page you must first give the current secret.\n"
       "The two times below are used only while the screensaver is off. With the screensaver on, its page decides when the screen locks and sleeps." },
+    { "@Assistant (Claude)", NULL, "Assistant",
+      "Programs of MellaGUI that can ask Claude (an AI made by Anthropic) to explain something - today the Server program's journal. "
+      "It reads only the text a program shows you and sends it when you press that program's Send button. It cannot run anything or change anything on this computer." },
+    { "ai-enabled", NULL, "Let programs ask Claude",
+      "The master switch. Off (the way it starts), no program offers to send anything anywhere. On, a program may offer it, but it still shows you exactly what would be sent "
+      "(addresses and names blotted out) and waits for you to press Send. Turning it off keeps the key." },
+    { "@API key", NULL, "API key",
+      "The key that lets the programs ask. Make it at console.anthropic.com; it is not the same as a Claude subscription, and asking costs a little each time. "
+      "It is kept in ~/.config/mellagui/anthropic-key, readable by you only, and is never shown again or sent anywhere but to Anthropic when you ask." },
+    { "pw", "3", "API key", "Paste the key and press Enter or Save key. A new key replaces the old one. Remove key deletes the file." },
     { "sec-kind", NULL, "Password or PIN", "A password can have any characters; a PIN is digits only (handy on the on-screen keyboard)." },
     { "pw", "0", "Current secret",
       "The password or PIN that is set now. It is needed for every change on this page, so that nobody can change it from an unlocked screen. "

@@ -335,6 +335,46 @@ static const char *const PAGE_NAMES[N_PAGES] = { "Input", "Accessibility", "Desk
 #define NOTE_SIZE 0.8                                     /* fine print is 80 % of the normal size ... */
 #define NOTE_LINE_H 14                                  /* ... on lines 14 px apart */
 
+/* Fine print is smaller only in a proportional font; the bitmap font has one size (wlwin_text_small): then it is as large as other text and wraps to that. */
+static double note_size(void)
+{
+    return lm_font_proportional() ? NOTE_SIZE : 1.0;
+}
+
+static int note_line_h(void)
+{
+    return lm_font_proportional() ? NOTE_LINE_H : LM_FONT_H;
+}
+
+/* The length of the next line of `p` wrapped to `w` px (it ends at a blank when the text goes on). */
+static int note_cut(const char *p, int w)
+{
+    int n = lm_font_fit(p, (int)((double)w / note_size())), cut = n;
+    if (n > 0 && p[n]) {
+        int k = n;
+        while (k > 0 && p[k] != ' ')
+            k--;
+        if (k > 0)
+            cut = k;
+    }
+    return cut;
+}
+
+static int note_lines(const char *p, int w)
+{
+    int lines = 0;
+    while (*p) {
+        int cut = note_cut(p, w);
+        if (cut <= 0)
+            break;
+        p += cut;
+        while (*p == ' ')
+            p++;
+        lines++;
+    }
+    return lines;
+}
+
 enum wkind { W_LABEL, W_HEADING, W_TAB, W_CHECK, W_RADIO, W_BUTTON, W_SLIDER, W_TEXT, W_PASS, W_FIELD, W_INPUT, W_SWATCH, W_HELP, W_NOTE };
 
 struct rect { int x, y, w, h; };
@@ -677,7 +717,7 @@ static void build_security_lock(struct app *a, int x, int y, int w)
     y += ROW_H + 2;
     {                                                                   /* the rule: the screensaver, when it is on, decides these two itself */
         bool saver_on = kv_int(a, "saver", 1) != 0 && kv_int(a, "saver-minutes", 10) > 0;
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H - 6 }, saver_on ? "The screensaver is on: its page decides when the screen locks." : "The screensaver is off, so \"Lock after idle\" applies:");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H - 6 }, saver_on ? "Screensaver is on: its page decides the lock." : "The screensaver is off, so \"Lock after idle\" applies:");
         y += ROW_H - 6;
     }
     add_slider(a, x, y, w, "Lock after idle", "sec-minutes", 0, 120, 1, " min");
@@ -1141,6 +1181,16 @@ static void build_dock(struct app *a, int x, int y, int w)
 
 /* ---- Saver page: the screensaver (mellagui-matrix, started by the compositor when nothing has been touched for a while) ---------- */
 
+/* Fine print under a page's rows: its rectangle is as high as the text wrapped to `w` needs (returns that height). */
+static int add_note(struct app *a, int x, int y, int w, const char *text)
+{
+    int h = LM_MAX(note_lines(text, w), 1) * note_line_h();
+    struct widget *nt = add(a, W_NOTE, (struct rect){ x, y, w, h }, "");
+    if (nt)
+        nt->note = text;
+    return h;
+}
+
 static void build_saver(struct app *a, int x, int y, int w)
 {
     add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Screensaver");
@@ -1166,12 +1216,10 @@ static void build_saver(struct app *a, int x, int y, int w)
     y += ROW_H + 8;
     add_button(a, x, y, 230, "Show it now (any key ends it)", "saver-now");
     y += ROW_H + 10;
-    struct widget *nt = add(a, W_NOTE, (struct rect){ x, y, w, 6 * NOTE_LINE_H }, "");
-    nt->note = "The rule: while the screensaver is on, these times decide, and the Security page's \"Lock after idle\" is not used (it applies when "
-               "it is off). When the lock screen itself is in front, the Security page's \"Screen off after\" decides when the monitors sleep. "
-               "\"Starts after\" counts from the last touch, \"Lock after\" and \"Monitor sleeps after\" from when it started (0 = never; a lock needs a password or PIN). The monitor fades out, "
-               "then sleeps; any touch wakes it and is not passed on. It does not start over a full screen window.";
-    (void)nt;
+    add_note(a, x, y, w,
+             "While the screensaver is on these times decide (the Security page's \"Lock after idle\" is not used). \"Starts after\" counts from the last "
+             "touch, the others from when it started; 0 = never. A lock needs a password or PIN. The monitor fades out, then sleeps; any touch wakes it "
+             "and is not passed on. It does not start over a full screen window.");
 }
 
 /* ---- Clock page: the panel's clock, the date and the calendar that a click on the clock shows (mellagui-calendar) ---------------- */
@@ -1203,8 +1251,7 @@ static void build_clock(struct app *a, int x, int y, int w)
     y += ROW_H;
     add_check(a, x, y, w, "Show week numbers", "cal-weeks", kv_int(a, "cal-weeks", 0) != 0);
     y += ROW_H + 6;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "The calendar is mellagui-calendar, started with the desktop;");
-    add(a, W_LABEL, (struct rect){ x, y + ROW_H - 8, w, ROW_H }, "another program: [commands] calendar = ... in mellagui.conf.");
+    add_note(a, x, y, w, "The calendar is mellagui-calendar, started with the desktop; another program: [commands] calendar = ... in mellagui.conf.");
 }
 
 /* "HH:MM" -> minutes after midnight rounded down to 15, def when it is not a time */
@@ -1945,7 +1992,7 @@ static void build_assistant(struct app *a, int x, int y, int w)
     add_check(a, x, y, w, "Let programs ask Claude", "ai-enabled", aiconf_enabled());
     y += ROW_H;
     bool key = aiconf_key_there();
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, key ? "An API key is saved." : "No API key yet: a program cannot ask until there is one.");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, key ? "An API key is saved." : "No API key yet: nothing can ask without one.");
     y += ROW_H + 8;
     add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "API key");
     y += ROW_H;
@@ -1960,19 +2007,11 @@ static void build_assistant(struct app *a, int x, int y, int w)
         y += ROW_H;
     }
     y += 8;
-    static const char *const lines[] = {
-        "The key is made at platform.claude.com/settings/keys",
-        "(it is not a Claude subscription). It is kept in a",
-        "file only you can read, ~/.config/mellagui/anthropic-key.",
-        "The switch is in ~/.config/mellagui/ai.conf.",
-        "Nothing is sent while the switch is off. When it is on,",
-        "a program still shows exactly what would be sent and",
-        "waits for its Send button; addresses and names are",
-        "blotted out first. Today the Server program can ask",
-        "(its Assistant page, the Explain button of the Logs).",
-    };
-    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
-        add(a, W_LABEL, (struct rect){ x, y + (int)i * (ROW_H - 8), w, ROW_H - 8 }, lines[i]);
+    add_note(a, x, y, w,
+             "The key is made at platform.claude.com/settings/keys (it is not a Claude subscription). It is kept in a file only you can read, "
+             "~/.config/mellagui/anthropic-key. The switch is in ~/.config/mellagui/ai.conf. Nothing is sent while the switch is off. When it is on, a "
+             "program still shows exactly what would be sent and waits for its Send button; addresses and names are blotted out first. Today the Server "
+             "program can ask (its Assistant page, the Explain button of the Logs).");
 }
 
 #define TAB_TOP 12
@@ -3073,25 +3112,18 @@ static void paint_widget(struct app *a, int idx)
         break;
     case W_NOTE: {                                              /* fine print: smaller type, wrapped to the width, as many lines as the rectangle holds */
         const char *p = w->note ? w->note : w->text;
-        int ny = r->y, maxpx = (int)((double)r->w / NOTE_SIZE);
-        while (*p && ny + NOTE_LINE_H <= r->y + r->h + 2) {
-            int n = lm_font_fit(p, maxpx), cut = n;
-            if (n <= 0)
+        int ny = r->y, lh = note_line_h();
+        while (*p && ny + lh <= r->y + r->h + 2) {
+            int cut = note_cut(p, r->w);
+            if (cut <= 0)
                 break;
-            if (p[n]) {                                         /* does not end here: break at the last blank */
-                int k = n;
-                while (k > 0 && p[k] != ' ')
-                    k--;
-                if (k > 0)
-                    cut = k;
-            }
             char line[256];
             snprintf(line, sizeof(line), "%.*s", cut < 255 ? cut : 255, p);
             wlwin_text_small(&a->win, r->x, ny, line, NOTE_SIZE, COL_DIM, r->w);
             p += cut;
             while (*p == ' ')
                 p++;
-            ny += NOTE_LINE_H;
+            ny += lh;
         }
         break;
     }
@@ -3270,7 +3302,13 @@ static void paint_footer(struct app *a)
     if (dump && *dump && !a->pick_open) {
         FILE *f = fopen(dump, "w");
         if (f) {
-            fprintf(f, "footer page=%s lines=%d top=%d bottom=%d\n", PAGE_NAMES[a->page], lines, top, bottom);
+            int cut_off = 0;                                            /* labels whose text is wider than the room they have (it would be cut at the right) */
+            for (int i = 0; i < a->nw; i++)
+                if (a->wd[i].kind == W_LABEL && a->wd[i].r.x >= SIDE_W && lm_font_text_width(a->wd[i].text) > a->wd[i].r.w) {
+                    cut_off++;
+                    fprintf(f, "cutlabel %s\n", a->wd[i].text);
+                }
+            fprintf(f, "footer page=%s lines=%d top=%d bottom=%d cut=%d\n", PAGE_NAMES[a->page], lines, top, bottom, cut_off);
             fclose(f);
         }
     }

@@ -9609,10 +9609,11 @@ esac
             for k in range(14):
                 panel_tab_click(c, win, k)
                 time.sleep(0.3)
-                m = re.search(r'footer page=(\S+) lines=(\d) top=(\d+) bottom=(\d+)', open(dump).read())
+                m = re.search(r'footer page=(\S+) lines=(\d) top=(\d+) bottom=(\d+) cut=(\d+)', open(dump).read())
                 self.assertIsNotNone(m, 'no footer line for tab %d' % k)
                 page, lines, top, bottom = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
                 seen[page] = lines
+                self.assertEqual(int(m.group(5)), 0, '%s (%s): a label is wider than its room, the right end is cut off:\n%s' % (page, name, open(dump).read()))
                 if lines:
                     self.assertLessEqual(bottom, top, '%s (%s): the small print lies over the page' % (page, name))
             # (in the lower window the dock lies over the lowest tabs: those are not reached, the rest is)

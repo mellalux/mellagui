@@ -41,6 +41,9 @@ static int walk(const struct json *list, int depth, struct srv_blk *out, int n, 
             trim_copy(b->model, sizeof(b->model), json_str(d, "model", ""));
             snprintf(b->fstype, sizeof(b->fstype), "%s", json_str(d, "fstype", ""));
             snprintf(b->label, sizeof(b->label), "%s", json_str(d, "label", ""));
+            snprintf(b->uuid, sizeof(b->uuid), "%s", json_str(d, "uuid", ""));
+            snprintf(b->partuuid, sizeof(b->partuuid), "%s", json_str(d, "partuuid", ""));
+            snprintf(b->partlabel, sizeof(b->partlabel), "%s", json_str(d, "partlabel", ""));
             b->size = (unsigned long long)json_num(d, "size", 0);
             b->rm = json_bool(d, "rm", false);
             b->ro = json_bool(d, "ro", false);

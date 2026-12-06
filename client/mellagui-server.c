@@ -65,6 +65,7 @@
 #include "protocol.h"
 #include "srvai.h"
 #include "srvdisk.h"
+#include "srvfstab.h"
 #include "srvedit.h"
 #include "srvform.h"
 #include "srvsmb.h"
@@ -287,11 +288,11 @@ enum hit_kind {
     H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES,
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
-    H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH
+    H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK };    /* what was asked for before logging in */
@@ -477,6 +478,11 @@ struct app {
     } smart[8];
     int nsmart;
     char smart_for[32];                 /* the disk whose health is being asked ("" = none) */
+    char *fstab_file;                   /* /etc/fstab as it was read, and its lines that mount something */
+    size_t fstab_n;
+    bool fstab_scanned, fstab_there;
+    struct srv_fstab_line fl[SRV_FSTAB_MAX];
+    int nfl;
     /* Samba's own passwords (the File Sharing page, for the administrator): the names that have one */
     char smbu[SMBU_MAX][40];
     int nsmbu, smbu_state;              /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (smbu_err says why) */
@@ -1409,6 +1415,7 @@ static void job_done(struct app *a, const struct job *j, int rc, char *out)
 {
     switch (j->kind) {
     case J_DISKS:
+        a->fstab_scanned = false;
         if (rc == 0) {
             a->nblk = srv_disk_parse(out, a->blk, SRV_DISK_MAX);
             a->blk_state = 2;
@@ -1958,7 +1965,7 @@ static void queue_page(struct app *a)
         read_netifs(a);
         if (a->host_tab == 1) {
             a->blk_state = 1;
-            JOB(a, J_DISKS, "disks", 10000, prog("MELLAGUI_LSBLK", "lsblk"), "-J", "-b", "-o", "NAME,TYPE,SIZE,FSTYPE,LABEL,MOUNTPOINTS,MODEL,RM,RO,ROTA");
+            JOB(a, J_DISKS, "disks", 10000, prog("MELLAGUI_LSBLK", "lsblk"), "-J", "-b", "-o", "NAME,TYPE,SIZE,FSTYPE,LABEL,UUID,PARTUUID,PARTLABEL,MOUNTPOINTS,MODEL,RM,RO,ROTA");
         }
     }
 }
@@ -3816,6 +3823,140 @@ static void ssh_save(struct app *a)
 
 static void web_ask(struct app *a, bool mod, const char *name, bool on);
 
+/* ---- /etc/fstab: what mounts at start-up ---- */
+
+#define FSTAB "/etc/fstab"
+
+/* What the page works on: the draft's text when it holds a change, else what the file held when it was read. */
+static const char *fstab_text(const struct app *a, size_t *n)
+{
+    const struct srv_draft *d = srv_draft_find((struct srv_drafts *)&a->drafts, FSTAB);
+    if (d && d->used && d->changed) {
+        *n = d->nnow;
+        return d->now ? d->now : "";
+    }
+    *n = a->fstab_file ? a->fstab_n : 0;
+    return a->fstab_file ? a->fstab_file : "";
+}
+
+static void fstab_parse(struct app *a)
+{
+    size_t n;
+    const char *t = fstab_text(a, &n);
+    a->nfl = srv_fstab_parse(t, n, a->fl, SRV_FSTAB_MAX);
+}
+
+static void fstab_scan(struct app *a)
+{
+    free(a->fstab_file);
+    a->fstab_file = NULL;
+    a->fstab_n = 0;
+    a->fstab_there = exists(FSTAB);
+    if (a->fstab_there)
+        a->fstab_file = file_text(FSTAB, &a->fstab_n);
+    a->fstab_scanned = true;
+    fstab_parse(a);
+}
+
+/* The line of fstab that mounts this device (the draft's, when there is one), or -1. */
+static int fstab_line_for(const struct app *a, const struct srv_blk *b)
+{
+    for (int i = 0; i < a->nfl; i++)
+        if (srv_fstab_matches(&a->fl[i], b))
+            return i;
+    return -1;
+}
+
+/* Can this block device be mounted by this program (it holds a file system of a kind it knows)? */
+static bool blk_mountable(const struct srv_blk *b)
+{
+    return (!strcmp(b->type, "part") || !strcmp(b->type, "disk")) && srv_mount_type_ok(b->fstype) && srv_disk_name_ok(b->name);
+}
+
+/* Does it hold the system (so that it is neither let go nor taken out of fstab here)? */
+static bool blk_system(const struct srv_blk *b)
+{
+    return b->nmount > 1 || (b->nmount == 1 && srv_mount_protected(b->mount));
+}
+
+static bool fstab_put(struct app *a, char *text, size_t n)
+{
+    if (!text)
+        return false;
+    struct srv_draft *d = srv_draft_open(&a->drafts, FSTAB, a->fstab_file ? a->fstab_file : "", a->fstab_file ? a->fstab_n : 0, a->fstab_there);
+    bool ok = d && srv_draft_set(d, text, n);
+    free(text);
+    changes_refresh(a);
+    fstab_parse(a);
+    a->win.redraw = true;
+    return ok;
+}
+
+/* "At startup" of a partition: the line is added to fstab (nofail, so a disk that is away does not stop the boot) or taken out. A change to look at under Changes. */
+static void disk_boot(struct app *a, const struct srv_blk *b)
+{
+    if (!blk_mountable(b) || blk_system(b)) {
+        msg(a, "%s", "This one holds the system or cannot be mounted here: it is left alone");
+        return;
+    }
+    size_t n, len = 0;
+    const char *t = fstab_text(a, &n);
+    int li = fstab_line_for(a, b);
+    char *o = NULL;
+    if (li >= 0) {
+        if (srv_mount_protected(a->fl[li].dir)) {
+            msg(a, "%s", "That line mounts something of the system: edit /etc/fstab by hand");
+            return;
+        }
+        o = srv_fstab_remove(t, n, a->fl[li].lineno, &len);
+    } else {
+        char dir[160];
+        srv_mount_dir_for(b, dir, sizeof(dir));
+        o = srv_fstab_add(t, n, b, dir, &len);
+        if (!o) {
+            msg(a, "%s", "This disk has no UUID or a file system this program does not put into fstab");
+            return;
+        }
+    }
+    if (fstab_put(a, o, len)) {
+        go_page(a, P_CHANGES, 0);
+        msg(a, li >= 0 ? "%s will not be mounted at start-up: look at the change, then apply it" : "%s will be mounted at start-up: look at the change, then apply it", b->name);
+    }
+}
+
+/* Mount or let go of a partition: a step that Ctrl+Z takes back. */
+static void disk_mount(struct app *a, const struct srv_blk *b, bool on)
+{
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_DISK, on ? 1 : 2, b->name);
+        return;
+    }
+    char dir[160], cmd[240], undo[240], what[200], wu[160], wd[160];
+    if (on) {
+        int li = fstab_line_for(a, b);
+        if (li >= 0 && srv_mount_dir_ok(a->fl[li].dir))
+            snprintf(dir, sizeof(dir), "%s", a->fl[li].dir);
+        else
+            srv_mount_dir_for(b, dir, sizeof(dir));
+        snprintf(cmd, sizeof(cmd), "disk mount %s %.100s", b->name, dir);
+        snprintf(undo, sizeof(undo), "disk umount %s", b->name);
+        snprintf(what, sizeof(what), "Mounted %s at %.100s", b->name, dir);
+        snprintf(wu, sizeof(wu), "%s is let go again.", b->name);
+        snprintf(wd, sizeof(wd), "%s is mounted at %.100s again.", b->name, dir);
+    } else {
+        if (blk_system(b) || !b->nmount) {
+            msg(a, "%s", "This one holds the system or is not mounted: it is left alone");
+            return;
+        }
+        snprintf(cmd, sizeof(cmd), "disk umount %s", b->name);
+        snprintf(undo, sizeof(undo), "disk mount %s %.150s", b->name, b->mount);
+        snprintf(what, sizeof(what), "Let go of %s (it was at %.100s)", b->name, b->mount);
+        snprintf(wu, sizeof(wu), "%s is mounted at %.100s again.", b->name, b->mount);
+        snprintf(wd, sizeof(wd), "%s is let go again.", b->name);
+    }
+    helper_step(a, T_ACCT, cmd, undo, what, wu, wd, NULL, 0);
+}
+
 /* The health of one disk (smartctl, through the helper: the administrator). */
 static void disk_health(struct app *a, const char *name)
 {
@@ -3860,8 +4001,13 @@ static void run_pending(struct app *a)
         web_ask(a, a->pend.j >= 2, a->pend.path, a->pend.j % 2);
     else if (what == PEND_REBOOT)
         reboot_ask(a);
-    else if (what == PEND_DISK)
+    else if (what == PEND_DISK && a->pend.j == 0)
         disk_health(a, a->pend.path);
+    else if (what == PEND_DISK) {
+        for (int i = 0; i < a->nblk; i++)
+            if (!strcmp(a->blk[i].name, a->pend.path))
+                disk_mount(a, &a->blk[i], a->pend.j == 1);
+    }
     else if (what == PEND_APT) {
         if (a->pend.j == 1 || a->pend.j == 2)
             apt_ask(a, a->pend.j);
@@ -3976,6 +4122,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         break;
     case T_ACCT:
         a->web_scanned = false;
+        a->blk_state = 0;                                               /* (a mount moved: the drives are read again) */
         if (a->op.s) {
             op_end(a, ok, ok ? a->acct_what : why);
         } else {
@@ -4001,6 +4148,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             open_guard(a, a->op.s->path, text);
             break;
         }
+        a->fstab_scanned = false;                                       /* (it may have been fstab) */
         if (!ok && a->op.side < 0 && a->op.draft >= 0 && a->drafts.d[a->op.draft].used)
             snprintf(a->drafts.d[a->op.draft].err, sizeof(a->drafts.d[0].err), "%.1999s", text);
         op_end(a, ok, why);
@@ -6164,7 +6312,11 @@ static int paint_drives(struct app *a, int x, int y, int cw)
         for (int k = 0; k < a->nsmart; k++)
             if (!strcmp(a->smart[k].dev, sm_blk->name))
                 si = k;
-        int ch = 12 + ROW_H + 6 + (si >= 0 ? ROW_H + 4 : 0) + rows * (ROW_H - 2) + 10;
+        int prow = 0;                                                   /* the height of the partition rows: a row with buttons is taller */
+        for (int j = i + 1; j < a->nblk && a->blk[j].depth > 0; j++)
+            prow += blk_mountable(&a->blk[j]) ? 34 : ROW_H - 2;
+        (void)rows;
+        int ch = 12 + ROW_H + 6 + (si >= 0 ? ROW_H + 4 : 0) + prow + 10;
         wlwin_round_fill(w, x, y, cw, ch, 12, COL_CARD);
         char sz[24], t[300];
         human_bytes((double)d->size, sz, sizeof(sz));
@@ -6203,8 +6355,29 @@ static int paint_drives(struct app *a, int x, int y, int cw)
             human_bytes((double)p->size, ps, sizeof(ps));
             snprintf(t, sizeof(t), "%s   %s   %s%s%s   %s%s", p->name, ps, p->fstype[0] ? p->fstype : p->type, p->label[0] ? "   " : "", p->label,
                      p->nmount ? p->mount : "not mounted", p->nmount > 1 ? " ..." : "");
-            wlwin_text(w, x + 14 + 18 * (p->depth > 0 ? p->depth - 1 : 0) + 8, ly, t, 1, p->nmount ? COL_TEXT : COL_DIM, cw - 40 - 18 * p->depth);
-            ly += ROW_H - 2;
+            int tx = x + 14 + 18 * (p->depth > 0 ? p->depth - 1 : 0) + 8;
+            if (!blk_mountable(p)) {
+                wlwin_text(w, tx, ly, t, 1, p->nmount ? COL_TEXT : COL_DIM, cw - 40 - 18 * p->depth);
+                ly += ROW_H - 2;
+                continue;
+            }
+            bool sys = blk_system(p), busy = a->action_busy;
+            int rx = x + cw - 14;
+            if (!sys) {
+                int li = fstab_line_for(a, p);
+                const char *boot = li >= 0 ? "At startup: on" : "At startup: off";
+                rx -= text_w(boot) + 28;
+                pill_colour(a, rx, ly - 3, boot, li >= 0 ? lm_theme.btn_green : lm_theme.btn_grey, li >= 0 ? lm_theme.btn_green_lit : lm_theme.btn_grey_lit, H_DISKBOOT, j, !busy);
+                rx -= 8;
+                const char *mt = p->nmount ? "Unmount" : "Mount";
+                rx -= text_w(mt) + 28;
+                pill_colour(a, rx, ly - 3, mt, p->nmount ? lm_theme.btn_red : lm_theme.btn_blue, p->nmount ? lm_theme.btn_red_lit : lm_theme.btn_blue_lit, H_DISKMOUNT, j, !busy);
+            } else {
+                rx -= text_w("holds the system");
+                wlwin_text(w, rx, ly + 3, "holds the system", 1, COL_DIM, 0);
+            }
+            wlwin_text(w, tx, ly + 3, t, 1, p->nmount ? COL_TEXT : COL_DIM, rx - tx - 10);
+            ly += 34;
         }
         y += ch + 8;
     }
@@ -6985,6 +7158,9 @@ static void dump(struct app *a)
         for (int i = 0; i < a->nblk; i++)
             fprintf(f, "blk %d %s type=%s depth=%d size=%llu fs=%s label=%s mount=%s nmount=%d model=%s rm=%d rota=%d\n", i, a->blk[i].name, a->blk[i].type, a->blk[i].depth,
                     a->blk[i].size, a->blk[i].fstype, a->blk[i].label, a->blk[i].mount, a->blk[i].nmount, a->blk[i].model, a->blk[i].rm, a->blk[i].rota);
+        fprintf(f, "fstab there=%d lines=%d\n", a->fstab_there ? 1 : 0, a->nfl);
+        for (int i = 0; i < a->nfl; i++)
+            fprintf(f, "fline %d %s %s %s\n", i, a->fl[i].spec, a->fl[i].dir, a->fl[i].type);
         for (int i = 0; i < a->nsmart; i++)
             fprintf(f, "smart %s health=%s temp=%d hours=%lld used=%d realloc=%lld pending=%lld err=%s\n", a->smart[i].dev, a->smart[i].s.health, a->smart[i].s.temp_c,
                     a->smart[i].s.hours, a->smart[i].s.used_pct, a->smart[i].s.realloc, a->smart[i].s.pending, a->smart[i].err);
@@ -7262,6 +7438,14 @@ static void press_hit(struct app *a, const struct hit *h)
             const struct user *u = &a->users[h->arg];
             acct_act(a, h->kind == H_UPASS ? ACT_PASS : h->kind == H_UDEL ? ACT_DEL : ACT_ADMIN, u->name, u->admin ? 0 : 1);
         }
+        break;
+    case H_DISKMOUNT:
+        if (h->arg >= 0 && h->arg < a->nblk)
+            disk_mount(a, &a->blk[h->arg], !a->blk[h->arg].nmount);
+        break;
+    case H_DISKBOOT:
+        if (h->arg >= 0 && h->arg < a->nblk)
+            disk_boot(a, &a->blk[h->arg]);
         break;
     case H_DISKHEALTH:
         if (h->arg >= 0 && h->arg < a->nblk)
@@ -8172,6 +8356,30 @@ static int selftest(void)
                 CHECK(srv_smart_parse("SMART overall-health self-assessment test result: PASSED\nTemperature:                        35 Celsius\nPower On Hours:                     1,234\nPercentage Used:                    7%\n", &sm2) &&
                       sm2.temp_c == 35 && sm2.hours == 1234 && sm2.used_pct == 7);
                 CHECK(!srv_smart_parse("nothing useful here\n", &sm2));
+                {
+                    static const char *const ft = "# c\n/dev/disk/by-uuid/AAAA-1 / ext4 defaults 0 1\n\nUUID=bbb /disks/x\\040y ext4 defaults,nofail 0 2\ntmpfs /tmp tmpfs defaults 0 0\n/dev/sdb1\t/mnt/q\text4\tdefaults\n";
+                    struct srv_fstab_line fl[8];
+                    int nf = srv_fstab_parse(ft, strlen(ft), fl, 8);
+                    CHECK(nf == 4 && fl[0].lineno == 2 && fl[1].lineno == 4 && !strcmp(fl[1].dir, "/disks/x y") && !strcmp(fl[3].dir, "/mnt/q"));
+                    struct srv_blk b1 = { .name = "sda2", .uuid = "aaaa-1", .fstype = "ext4" }, b2 = { .name = "sdb1", .uuid = "bbb", .fstype = "ext4", .label = "data" };
+                    CHECK(srv_fstab_matches(&fl[0], &b1) && !srv_fstab_matches(&fl[0], &b2) && srv_fstab_matches(&fl[1], &b2) && srv_fstab_matches(&fl[3], &b2));
+                    size_t fn = 0;
+                    char *added = srv_fstab_add(ft, strlen(ft), &b2, "/mnt/data", &fn);
+                    CHECK(added && fn > strlen(ft) && strstr(added, "UUID=bbb /mnt/data ext4 defaults,nofail 0 2\n") && !strncmp(added, ft, strlen(ft)));
+                    free(added);
+                    char *gone = srv_fstab_remove(ft, strlen(ft), 4, &fn);
+                    CHECK(gone && !strstr(gone, "UUID=bbb") && strstr(gone, "tmpfs /tmp") && strstr(gone, "# c"));
+                    free(gone);
+                    struct srv_blk nouuid = { .name = "sdc1", .fstype = "ext4" };
+                    CHECK(!srv_fstab_add(ft, strlen(ft), &nouuid, "/mnt/c", &fn) && !srv_fstab_add(ft, strlen(ft), &b2, "/etc/x", &fn));
+                    CHECK(srv_mount_dir_ok("/mnt/backup") && srv_mount_dir_ok("/disks/SSD") && !srv_mount_dir_ok("/mnt") && !srv_mount_dir_ok("/etc/x") && !srv_mount_dir_ok("/mnt/../etc") &&
+                          !srv_mount_dir_ok("/mnt/a b"));
+                    CHECK(srv_mount_protected("/") && srv_mount_protected("/boot/efi") && srv_mount_protected("/var/lib") && !srv_mount_protected("/mnt/backup") && !srv_mount_protected("/srv/data"));
+                    CHECK(srv_mount_type_ok("ext4") && srv_mount_type_ok("ntfs3") && !srv_mount_type_ok("swap") && !srv_mount_type_ok("crypto_LUKS"));
+                    char dd[64];
+                    srv_mount_dir_for(&b2, dd, sizeof(dd));
+                    CHECK(!strcmp(dd, "/mnt/data"));
+                }
             }
             CHECK(srv_smb_parse(sm, strlen(sm), sh, 8) == 2 && !strcmp(sh[1].name, "pics") && sh[1].ro == 1 && sh[1].guest == 1 && sh[0].ro == 0 && sh[0].guest == -1);
             size_t ln = 0;
@@ -8490,6 +8698,14 @@ int main(int argc, char **argv)
             const struct srv_form *want = form_for(ce, ver, sizeof(ver));
             if (want != a.fm || (want && (a.fm_state == 0 || strcmp(a.fm_unit, ce->units[ce->primary])))) {
                 fm_load(&a);
+                a.win.redraw = true;
+            }
+        }
+        if (a.page == P_HOST && a.host_tab == 1) {
+            if (a.blk_state == 0 && !job_waiting(&a, J_DISKS))
+                queue_page(&a);
+            if (!a.fstab_scanned) {
+                fstab_scan(&a);
                 a.win.redraw = true;
             }
         }

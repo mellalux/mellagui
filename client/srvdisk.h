@@ -17,6 +17,7 @@
 
 struct srv_blk {
     char name[32], type[16], model[64], fstype[24], label[48], mount[160];
+    char uuid[48], partuuid[48], partlabel[48];
     unsigned long long size;            /* bytes */
     int depth;
     int rm, ro, rota;                   /* removable, read only, spinning */

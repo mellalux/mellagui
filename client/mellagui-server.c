@@ -78,6 +78,7 @@
 #include "wlc.h"
 #include "wlcard.h"
 #include "wlclip.h"
+#include "srvapt.h"
 #include "wlrail.h"
 #include "wlsbar.h"
 #include "wltext.h"
@@ -196,7 +197,7 @@ static uint32_t hue_of(int i)
 
 /* ---- data ------------------------------------------------------------------------------------------------------------------ */
 
-enum { LANE_SYSTEMD, LANE_JOURNAL, LANE_AI, N_LANES };
+enum { LANE_SYSTEMD, LANE_JOURNAL, LANE_AI, LANE_APT, N_LANES };
 #define FILES_MS 30000                  /* the list of installed units is slow to make: less often than the loaded ones */
 
 struct unit {
@@ -254,8 +255,8 @@ struct show {                           /* systemctl show UNIT */
     bool valid;
 };
 
-enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES, P_HISTORY, P_AI };
-static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes", "history", "assistant" };
+enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES, P_HISTORY, P_AI, P_UPDATES };
+static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes", "history", "assistant", "updates" };
 
 enum side_kind { S_HEAD, S_PAGE, S_ENTRY };
 struct side_item {
@@ -265,7 +266,7 @@ struct side_item {
     char label[100];
 };
 
-enum jkind { J_FILES, J_UNITS, J_SHOW, J_ULOG, J_LOG, J_ERRS, J_AI };
+enum jkind { J_FILES, J_UNITS, J_SHOW, J_ULOG, J_LOG, J_ERRS, J_AI, J_APT };
 struct job {
     enum jkind kind;
     char *argv[24];
@@ -282,15 +283,16 @@ enum hit_kind {
     H_FMFIELD, H_FMOPT, H_FMSAVE,
     H_SITE, H_MOD, H_WEBEDIT, H_WEBFILES, H_WEBMODS, H_WEBFILTER, H_WEBNEW,
     H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES,
-    H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY
+    H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
+    H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy" };
-enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB };     /* the modal card that is open */
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove" };
+enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW };     /* the requests of the helper */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT };    /* what was asked for before logging in */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
@@ -530,6 +532,17 @@ struct app {
         char unit[100], search[96];
         char title[160], facts[400], question[200];
     } ai_alert;
+    struct {                            /* software updates (apt): the list, and the job the helper runs */
+        struct srv_apt_list list;
+        bool loaded;
+        long long stamp;                /* when the lists were last updated (0 = not known) */
+        bool running;                   /* the helper's job is on */
+        int verb;                       /* what is asked on the card / runs: 0 update, 1 upgrade, 2 full-upgrade, 3 autoremove */
+        char run_verb[16], result[200], tail[3000];
+        int status;                     /* how the last job ended (-1 = no job seen) */
+        long long next_poll;
+        bool expect;                    /* a job was started from here: its log is waited for */
+    } apt;
     char msg[300];
     long long msg_until, next_refresh, next_sample, next_errs, next_page, next_ai;
 };
@@ -931,6 +944,7 @@ static void side_build(struct app *a)
     side_add(a, S_PAGE, P_LOGS, 0, "Logs");
     side_add(a, S_PAGE, P_AI, 0, "Assistant");
     side_add(a, S_PAGE, P_STATS, 0, "Stats");
+    side_add(a, S_PAGE, P_UPDATES, 0, "Updates");
     side_add(a, S_HEAD, P_USERS, 0, "ACCOUNTS");
     side_add(a, S_PAGE, P_USERS, 0, "Users");
     side_add(a, S_PAGE, P_GROUPS, 0, "Groups");
@@ -998,7 +1012,7 @@ static void job_addv(struct app *a, enum jkind kind, const char *tag, int timeou
 
 static int lane_of(enum jkind kind)
 {
-    return kind == J_AI ? LANE_AI : kind == J_ULOG || kind == J_LOG || kind == J_ERRS ? LANE_JOURNAL : LANE_SYSTEMD;
+    return kind == J_APT ? LANE_APT : kind == J_AI ? LANE_AI : kind == J_ULOG || kind == J_LOG || kind == J_ERRS ? LANE_JOURNAL : LANE_SYSTEMD;
 }
 
 static bool job_waiting(const struct app *a, enum jkind kind)
@@ -1095,6 +1109,7 @@ static void job_start(struct app *a)
 }
 
 static void job_done(struct app *a, const struct job *j, int rc, char *out);
+static void apt_got(struct app *a, int rc, const char *out);
 
 /* Reads what a running program wrote; when it is done (or too slow) hands its text to job_done. */
 static void lane_poll(struct app *a, struct lane *l)
@@ -1378,6 +1393,9 @@ static void job_done(struct app *a, const struct job *j, int rc, char *out)
     case J_AI:
         ai_got(a, rc, out);
         break;
+    case J_APT:
+        apt_got(a, rc, out);
+        break;
     case J_FILES:
         if (rc == 0)
             got_files(a, out);
@@ -1440,6 +1458,10 @@ static void read_updates(struct app *a)
     a->updates = a->security = -1;
     if (slurp("/var/lib/update-notifier/updates-available", buf, sizeof(buf)) >= 0)
         parse_updates(buf, &a->updates, &a->security);
+    if (a->apt.loaded) {                                                /* (apt itself has been asked: it knows better than the file of the login message) */
+        a->updates = a->apt.list.n;
+        a->security = a->apt.list.security;
+    }
     a->reboot = exists("/var/run/reboot-required") || exists("/run/reboot-required");
     a->reboot_pkgs[0] = 0;
     if (a->reboot && (slurp("/run/reboot-required.pkgs", buf, sizeof(buf)) > 0 || slurp("/var/run/reboot-required.pkgs", buf, sizeof(buf)) > 0)) {
@@ -1908,6 +1930,9 @@ static void queue_page(struct app *a)
     }
 }
 
+static void queue_apt(struct app *a);
+static void apt_read_log(struct app *a);
+
 static void go_page(struct app *a, enum page p, int entry)
 {
     bool same = a->page == p && (p != P_SERVICE || a->cur == entry);
@@ -1937,6 +1962,10 @@ static void go_page(struct app *a, enum page p, int entry)
         read_mounts(a);
     if (p == P_AI)
         ai_refresh(a);
+    if (p == P_UPDATES && !same) {
+        queue_apt(a);
+        apt_read_log(a);
+    }
     queue_page(a);
     side_build(a);                                                      /* (Changes comes and goes) */
     a->win.redraw = true;
@@ -2220,6 +2249,128 @@ static void ssh_forget(struct app *a)
 static void still_busy(struct app *a)
 {
     msg(a, "%s", "The helper is still busy with the last request: try again in a moment");
+}
+
+
+/* ---- software updates (apt) -------------------------------------------------------------------------------------------------- */
+
+static const char *const APT_VERBS[] = { "update", "upgrade", "full-upgrade", "autoremove" };
+
+/* What is waiting: `apt-get -s upgrade` needs no rights. (Its numbers are also what Alerts and the Overview say, once they are here.) */
+static void queue_apt(struct app *a)
+{
+    JOB(a, J_APT, "", 90000, prog("MELLAGUI_APT", "apt-get"), "-s", "-o", "Debug::NoLocking=1", "upgrade");
+}
+
+static void apt_stamp(struct app *a)
+{
+    static const char *const files[] = { "/var/lib/apt/periodic/update-success-stamp", "/var/lib/apt/lists" };
+    a->apt.stamp = 0;
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]) && !a->apt.stamp; i++) {
+        char p[PATH_MAX];
+        struct stat st;
+        if (stat(sys_path(files[i], p, sizeof(p)), &st) == 0)
+            a->apt.stamp = (long long)st.st_mtime;
+    }
+}
+
+static void apt_numbers(struct app *a)
+{
+    if (!a->apt.loaded)
+        return;
+    a->updates = a->apt.list.n;
+    a->security = a->apt.list.security;
+    build_alerts(a);
+}
+
+static void apt_got(struct app *a, int rc, const char *out)
+{
+    struct srv_apt_list l;
+    if (rc == 0 && srv_apt_parse(out, &l)) {
+        srv_apt_free(&a->apt.list);
+        a->apt.list = l;
+        a->apt.loaded = true;
+        apt_stamp(a);
+        apt_numbers(a);
+    } else if (rc == 0) {
+        srv_apt_free(&l);
+    }
+    a->win.redraw = true;
+}
+
+/* The helper's log: is a job on, how did the last one end, what did it say last. */
+static void apt_read_log(struct app *a)
+{
+    static char buf[SRV_MAX_FILE / 4];
+    ssize_t n = slurp(SRV_APT_LOG, buf, sizeof(buf));
+    struct srv_apt_state st;
+    bool was = a->apt.running;
+    if (n < 0) {
+        a->apt.running = false;
+        return;
+    }
+    srv_apt_log(buf, &st);
+    bool alive = st.started && !st.over && (st.pid <= 0 || kill(st.pid, 0) == 0 || errno == EPERM);
+    a->apt.running = alive;
+    if (st.started) {
+        snprintf(a->apt.run_verb, sizeof(a->apt.run_verb), "%s", st.verb);
+        a->apt.status = st.over ? st.status : -1;
+        srv_apt_tail(buf, 12, a->apt.tail, sizeof(a->apt.tail));
+    }
+    if (st.started && !alive) {
+        a->apt.expect = false;
+        if (st.over)
+            snprintf(a->apt.result, sizeof(a->apt.result), st.status == 0 ? "%s: finished" : "%s: failed (exit %d)", st.verb, st.status);
+        else
+            snprintf(a->apt.result, sizeof(a->apt.result), "%s: stopped without an answer", st.verb);
+    }
+    if (was && !alive) {                                                /* it is over: what is left to do is seen again */
+        queue_apt(a);
+        read_updates(a);
+        apt_stamp(a);
+        apt_numbers(a);
+        msg(a, "%s", a->apt.result);
+    }
+    a->win.redraw = true;
+}
+
+static void apt_send(struct app *a, int verb)
+{
+    if (a->apt.running) {
+        msg(a, "%s", "An apt job is running already");
+        return;
+    }
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_APT, verb, NULL);
+        return;
+    }
+    a->apt.verb = verb;
+    if (!srvsess_send(&a->sess, T_APT, NULL, 0, "apt %s", APT_VERBS[verb]))
+        still_busy(a);
+}
+
+static void apt_reply(struct app *a, bool ok, const char *why)
+{
+    if (!ok) {
+        msg(a, "%.250s", why);
+        return;
+    }
+    a->apt.running = true;
+    a->apt.expect = true;
+    a->apt.result[0] = 0;
+    snprintf(a->apt.run_verb, sizeof(a->apt.run_verb), "%s", APT_VERBS[a->apt.verb]);
+    a->apt.tail[0] = 0;
+    a->apt.next_poll = 0;
+    a->win.redraw = true;
+}
+
+/* The card before an upgrade: what it will do, in words. */
+static void apt_ask(struct app *a, int verb)
+{
+    a->apt.verb = verb;
+    a->confirm = C_APT;
+    a->card_hover = a->card_down = -1;
+    a->win.redraw = true;
 }
 
 static struct step *step_new(enum step_kind kind, const char *path);
@@ -3612,6 +3763,12 @@ static void run_pending(struct app *a)
         acct_act(a, (enum acct_act)(a->pend.j / 2), a->pend.path, a->pend.j % 2);
     else if (what == PEND_WEB)
         web_ask(a, a->pend.j >= 2, a->pend.path, a->pend.j % 2);
+    else if (what == PEND_APT) {
+        if (a->pend.j == 1 || a->pend.j == 2)
+            apt_ask(a, a->pend.j);
+        else
+            apt_send(a, a->pend.j);
+    }
 }
 
 static void open_guard(struct app *a, const char *path, const char *seconds)
@@ -3651,6 +3808,9 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             a->fw_state = 3;
             snprintf(a->fw_err, sizeof(a->fw_err), "ufw: %.190s", why);
         }
+        break;
+    case T_APT:
+        apt_reply(a, ok, why);
         break;
     case T_UFW:
         if (guard) {
@@ -4273,6 +4433,142 @@ static int paint_host(struct app *a, int y)
     return y;
 }
 
+static int wrap_paint(struct app *a, int x, int y, int w, const char *text, uint32_t col);
+
+/* ---- Updates ------------------------------------------------------------------------------------------------------------------ */
+
+static void apt_ago(long long stamp, char *out, size_t n)
+{
+    if (!stamp) {
+        snprintf(out, n, "%s", "not known");
+        return;
+    }
+    long long d = (long long)time(NULL) - stamp;
+    if (d < 90)
+        snprintf(out, n, "%s", "just now");
+    else if (d < 5400)
+        snprintf(out, n, "%lld minutes ago", d / 60);
+    else if (d < 2 * 86400)
+        snprintf(out, n, "%lld hours ago", d / 3600);
+    else
+        snprintf(out, n, "%lld days ago", d / 86400);
+}
+
+static int paint_updates(struct app *a, int y)
+{
+    struct wlwin *w = &a->win;
+    int x = SIDE_W + PAD, cw = content_w(a);
+    const struct srv_apt_list *l = &a->apt.list;
+    char t[300], ago[48];
+    apt_ago(a->apt.stamp, ago, sizeof(ago));
+    heading(a, x, y, cw, "Software updates");
+    y += 34;
+    if (!a->apt.loaded) {
+        wlwin_text(w, x, y, "Looking at what apt has waiting ...", 1, COL_DIM, cw);
+    } else if (!l->n) {
+        snprintf(t, sizeof(t), "Everything is up to date. The lists were updated: %s.", ago);
+        wlwin_text(w, x, y, t, 1, COL_TEXT, cw);
+    } else {
+        snprintf(t, sizeof(t), "%d update%s can be installed%s%d security. The lists were updated: %s.", l->n, l->n == 1 ? "" : "s", l->security ? ", " : " (", l->security, ago);
+        if (!l->security)
+            snprintf(t, sizeof(t), "%d update%s can be installed. The lists were updated: %s.", l->n, l->n == 1 ? "" : "s", ago);
+        wlwin_text(w, x, y, t, 1, l->security ? lm_theme.warn : COL_TEXT, cw);
+    }
+    y += ROW_H + 8;
+    if (a->reboot) {
+        wlwin_text(w, x, y, "A restart of the machine is needed to finish an earlier update.", 1, lm_theme.warn, cw);
+        y += ROW_H + 6;
+    }
+    int px = x;
+    bool busy = a->apt.running || a->apt.expect;
+    const char *b0 = "Check for updates";
+    snprintf(t, sizeof(t), l->n == 1 ? "Install the update" : "Install %d updates", l->n);
+    const char *b1 = l->n ? t : "Nothing to install";
+    pill(a, px, y, b0, H_APTCHECK, 0, !busy);
+    px += text_w(b0) + 28 + 10;
+    if (l->n && !busy) {
+        pill_colour(a, px, y, b1, lm_theme.btn_blue, lm_theme.btn_blue_lit, H_APTUP, 0, true);
+    } else {
+        pill_colour(a, px, y, b1, lm_theme.btn_grey, lm_theme.btn_grey, H_NONE, 0, false);
+    }
+    px += text_w(b1) + 28 + 10;
+    if (l->nkept && !busy) {
+        const char *b2 = "Install with removals";
+        pill_colour(a, px, y, b2, lm_theme.btn_grey, lm_theme.btn_grey_lit, H_APTFULL, 0, true);
+        px += text_w(b2) + 28 + 10;
+    }
+    y += 40;
+    if (a->sess.state != SS_ON) {
+        wlwin_text(w, x, y, "This needs the administrator: the buttons ask for the password.", 1, COL_DIM, cw);
+        y += ROW_H + 6;
+    }
+    if (busy || a->apt.result[0]) {
+        snprintf(t, sizeof(t), busy ? "Running: apt-get %s" : "%s", busy ? a->apt.run_verb : a->apt.result);
+        heading(a, x, y, cw, t);
+        y += 34;
+        int lines = 0;
+        for (const char *s = a->apt.tail; *s; lines++)
+            s += strcspn(s, "\n") + (s[strcspn(s, "\n")] ? 1 : 0);
+        int bh = LM_MAX(lines, 1) * (ROW_H - 4) + 14;
+        wlwin_round_fill(w, x, y, cw, bh, 8, lm_theme.field);
+        int ly = y + 7;
+        for (const char *s = a->apt.tail; *s;) {
+            size_t n = strcspn(s, "\n");
+            char line[260];
+            snprintf(line, sizeof(line), "%.*s", (int)LM_MIN(n, sizeof(line) - 1), s);
+            wlwin_text(w, x + 10, ly, line, 1, a->apt.status > 0 && !busy ? lm_theme.error : COL_DIM, cw - 20);
+            ly += ROW_H - 4;
+            s += n + (s[n] ? 1 : 0);
+        }
+        if (!lines)
+            wlwin_text(w, x + 10, ly, busy ? "Starting ..." : "", 1, COL_DIM, cw - 20);
+        y += bh + 14;
+    }
+    if (a->apt.loaded && l->n) {
+        heading(a, x, y, cw, "Waiting");
+        y += 34;
+        int shown = 0;
+        for (int pass = 0; pass < 2; pass++)                            /* the security ones first */
+            for (int i = 0; i < l->n && shown < 300; i++) {
+                const struct srv_pkg *p = &l->p[i];
+                if (p->security != (pass == 0))
+                    continue;
+                wlwin_text(w, x + 6, y, p->name, 1, p->security ? COL_BRIGHT : COL_TEXT, cw / 2 - 20);
+                snprintf(t, sizeof(t), "%s  >  %s", p->from, p->to);
+                wlwin_text(w, x + cw / 2, y, t, 1, COL_DIM, cw / 2 - 90);
+                if (p->security) {
+                    int bw = text_w("security") + 14;
+                    wlwin_round_fill(w, x + cw - bw - 4, y - 1, bw, 20, 10, lm_theme.warn);
+                    wlwin_text(w, x + cw - bw + 3, y + 1, "security", 1, lm_theme.on_colour, 0);
+                }
+                y += ROW_H - 2;
+                shown++;
+            }
+        if (shown < l->n) {
+            snprintf(t, sizeof(t), "... and %d more", l->n - shown);
+            wlwin_text(w, x + 6, y, t, 1, COL_DIM, cw);
+            y += ROW_H;
+        }
+        y += 8;
+    }
+    if (l->nkept) {
+        heading(a, x, y, cw, "Kept back");
+        y += 34;
+        wlwin_text(w, x, y, "apt will not install these by itself: they need packages added or removed.", 1, COL_DIM, cw);
+        y += ROW_H;
+        char names[600];
+        names[0] = 0;
+        for (int i = 0; i < l->nkept && strlen(names) < 500; i++)
+            snprintf(names + strlen(names), sizeof(names) - strlen(names), "%s%s", i ? ", " : "", l->kept[i]);
+        y = wrap_paint(a, x, y, cw, names, COL_TEXT) + 6;
+    }
+    if (a->apt.loaded) {
+        pill_colour(a, x, y + 6, "Remove packages nobody needs", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_APTREMOVE, 0, !busy);
+        y += 44;
+    }
+    return y;
+}
+
 static int paint_alerts(struct app *a, int y)
 {
     struct wlwin *w = &a->win;
@@ -4287,7 +4583,7 @@ static int paint_alerts(struct app *a, int y)
     for (int i = 0; i < a->nalerts; i++) {
         const struct alert *al = &a->alerts[i];
         bool h = hot(a, H_ALERT, i);
-        bool clickable = al->kind == A_FAILED || al->kind == A_ERRORS;
+        bool clickable = al->kind == A_FAILED || al->kind == A_ERRORS || al->kind == A_UPDATES || al->kind == A_REBOOT;
         wlwin_round_fill(w, x, y, cw, 60, 12, h && clickable ? lm_mix_rgb(COL_CARD, COL_SEL, 0.5) : COL_CARD);
         uint32_t c = al->kind == A_FAILED || al->kind == A_DISK ? lm_theme.error : lm_theme.warn;
         wlwin_round_fill(w, x + 14, y + 20, 20, 20, 10, c);
@@ -6117,6 +6413,16 @@ static void paint_card(struct app *a)
             accent = lm_theme.warn;
             cols[1] = lm_theme.btn_red;
         }
+    } else if (a->confirm == C_APT) {
+        int n = a->apt.list.n;
+        snprintf(title, sizeof(title), a->apt.verb == 2 ? "Install everything, with removals?" : "Install %d update%s?", n, n == 1 ? "" : "s");
+        if (a->apt.verb == 2)
+            snprintf(l1, sizeof(l1), "%s", "Packages may be added or removed, and the kept back ones go too.");
+        else
+            snprintf(l1, sizeof(l1), "%s", "It takes minutes. Updated services restart.");
+        snprintf(l2, sizeof(l2), "%s", "It goes on if you close this window."), c2 = COL_DIM;
+        labels[1] = "Install";
+        accent = lm_theme.warn;
     } else if (a->confirm == C_HIST) {
         const struct step *s = a->nhist[a->hist_side] ? a->hist[a->hist_side][a->nhist[a->hist_side] - 1] : NULL;
         if (!s)
@@ -6241,6 +6547,7 @@ static void paint(struct wlwin *w)
     case P_CHANGES: end = paint_changes(a, y); break;
     case P_HISTORY: end = paint_history(a, y); break;
     case P_AI: end = paint_ai(a, y); break;
+    case P_UPDATES: end = paint_updates(a, y); break;
     }
     int ch = end - y + 18 + 10;
     if (ch != a->content_h) {                                           /* the height changed (a list came): clamp again on the next picture */
@@ -6275,6 +6582,15 @@ static void paint(struct wlwin *w)
         break;
     case P_STATS:
         paint_header(a, "Stats", "Processor, memory and network", 0, lm_theme.icon_monitor, "%");
+        break;
+    case P_UPDATES:
+        if (a->apt.running || a->apt.expect)
+            snprintf(sub, sizeof(sub), "apt %s is running", a->apt.run_verb);
+        else if (!a->apt.loaded)
+            snprintf(sub, sizeof(sub), "%s", "Reading ...");
+        else
+            snprintf(sub, sizeof(sub), "%s", a->apt.list.n ? "Software that has a newer version" : "Nothing waits");
+        paint_header(a, "Updates", sub, 0, lm_theme.icon_settings, "Upd");
         break;
     case P_USERS:
         paint_header(a, "Users", "The people who can log in to this machine", 0, lm_theme.icon_files, "U");
@@ -6401,6 +6717,14 @@ static void dump(struct app *a)
                 fprintf(f, " %d=%s", shown[i], port_open(a, shown[i]) ? "open" : "closed");
             fprintf(f, "\n");
         }
+    }
+    if (a->page == P_UPDATES) {
+        fprintf(f, "apt loaded=%d n=%d security=%d kept=%d running=%d verb=%s status=%d result=%s stamp=%lld\n", a->apt.loaded ? 1 : 0, a->apt.list.n, a->apt.list.security,
+                a->apt.list.nkept, a->apt.running ? 1 : 0, a->apt.run_verb, a->apt.status, a->apt.result, a->apt.stamp);
+        for (int i = 0; i < a->apt.list.n && i < 50; i++)
+            fprintf(f, "aptpkg %s %s %s %d\n", a->apt.list.p[i].name, a->apt.list.p[i].from, a->apt.list.p[i].to, a->apt.list.p[i].security ? 1 : 0);
+        for (const char *p = a->apt.tail; *p; p += strcspn(p, "\n") + (p[strcspn(p, "\n")] ? 1 : 0))
+            fprintf(f, "apttail %.*s\n", (int)strcspn(p, "\n"), p);
     }
     if (a->page == P_AI) {
         fprintf(f, "ai state=%d enabled=%d key=%d focus=%d lines=%d marks=%d question=%s what=%s err=%s\n", a->ai.state, a->ai.enabled ? 1 : 0,
@@ -6657,6 +6981,24 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_AICOPY:
         ai_copy(a, h->arg);
         break;
+    case H_APTCHECK:
+        apt_send(a, 0);
+        break;
+    case H_APTUP:
+        if (a->sess.state != SS_ON)
+            open_login(a, PEND_APT, 1, NULL);
+        else
+            apt_ask(a, 1);
+        break;
+    case H_APTFULL:
+        if (a->sess.state != SS_ON)
+            open_login(a, PEND_APT, 2, NULL);
+        else
+            apt_ask(a, 2);
+        break;
+    case H_APTREMOVE:
+        apt_send(a, 3);
+        break;
     case H_AIFIELD:
         a->ai.focus = h->arg;
         a->sfocus = a->pfocus = a->wfocus = false;
@@ -6831,6 +7173,8 @@ static void press_hit(struct app *a, const struct hit *h)
             char name[100];
             snprintf(name, sizeof(name), "%s", a->u[al->arg].name);
             open_unit(a, name);
+        } else if (al->kind == A_UPDATES || al->kind == A_REBOOT) {
+            go_page(a, P_UPDATES, 0);
         } else if (al->kind == A_ERRORS) {
             a->log_pri = 2;
             a->log_time = 0;
@@ -6918,6 +7262,11 @@ static void card_answer(struct app *a, int k)
         a->confirm = C_NONE;
         if (k == 1)
             run_history(a);
+        break;
+    case C_APT:
+        a->confirm = C_NONE;
+        if (k == 1)
+            apt_send(a, a->apt.verb);
         break;
     case C_WEB:
         a->confirm = C_NONE;
@@ -7575,8 +7924,30 @@ static int selftest(void)
         a.cur = ssh;
         CHECK(switch_on(&a, &a.ent[ssh], 1));                           /* ssh.service is off, but its socket listens */
         side_build(&a);
-        CHECK(a.nside == 10 + a.nent + 2);
+        CHECK(a.nside == 11 + a.nent + 2);
         free(a.u);
+    }
+    {                                                                   /* apt's plan: updates, security, kept back, the log of the helper */
+        struct srv_apt_list l;
+        static const char plan[] = "Reading package lists...\nThe following packages have been kept back:\n  linux-image-generic libfoo1\n"
+            "Inst openssl [3.0.2-1] (3.0.2-2 Ubuntu:22.04/jammy-security [amd64])\nInst curl [7.81] (7.82 Ubuntu:22.04/jammy-updates [amd64])\n"
+            "Inst newpkg (1.0 Ubuntu:22.04/jammy [amd64])\nRemv oldpkg [1.0]\n";
+        CHECK(srv_apt_parse(plan, &l));
+        CHECK(l.n == 2 && l.security == 1 && l.news == 1 && l.removes == 1 && l.nkept == 2);
+        CHECK(l.n == 2 && !strcmp(l.p[0].name, "openssl") && !strcmp(l.p[0].from, "3.0.2-1") && !strcmp(l.p[0].to, "3.0.2-2") && l.p[0].security && !l.p[1].security);
+        CHECK(l.nkept == 2 && !strcmp(l.kept[1], "libfoo1"));
+        srv_apt_free(&l);
+        CHECK(!srv_apt_parse("sudo: a password is required\n", &l));
+        srv_apt_free(&l);
+        CHECK(srv_apt_name_ok("libstdc++6") && !srv_apt_name_ok("Bad") && !srv_apt_name_ok("-x") && !srv_apt_name_ok("a b"));
+        struct srv_apt_state st;
+        srv_apt_log("== start 42 upgrade\nline 1\nline 2\n", &st);
+        CHECK(st.started && !st.over && st.pid == 42 && !strcmp(st.verb, "upgrade") && st.lines == 2);
+        srv_apt_log("== start 42 upgrade\nline 1\n== exit 100\n", &st);
+        CHECK(st.over && st.status == 100 && st.lines == 1);
+        char tail[200];
+        srv_apt_tail("== start 1 x\na\nb\nc\n== exit 0\n", 2, tail, sizeof(tail));
+        CHECK(!strcmp(tail, "b\nc\n"));
     }
     {                                                                   /* the SSH form's file, the differences, the helper's list */
         struct srv_ssh ssh;
@@ -7692,6 +8063,7 @@ int main(int argc, char **argv)
     }
     a.errs = -1;
     a.updates = a.security = -1;
+    a.apt.status = -1;
     srvsess_init(&a.sess, a.epfd);
     const struct passwd *pw = getpwuid(getuid());
     snprintf(a.user, sizeof(a.user), "%.63s", pw ? pw->pw_name : "you");
@@ -7721,8 +8093,10 @@ int main(int argc, char **argv)
             next = LM_MIN(next, a.msg_until);
         if (a.page == P_AI)
             next = LM_MIN(next, a.next_ai);
+        if (a.page == P_UPDATES || a.apt.running || a.apt.expect)
+            next = LM_MIN(next, a.apt.next_poll);
         int timeout = (int)LM_CLAMP(next - now, 0, 1000);
-        if (a.lane[LANE_SYSTEMD].pid > 0 || a.lane[LANE_JOURNAL].pid > 0 || a.lane[LANE_AI].pid > 0)
+        if (a.lane[LANE_SYSTEMD].pid > 0 || a.lane[LANE_JOURNAL].pid > 0 || a.lane[LANE_AI].pid > 0 || a.lane[LANE_APT].pid > 0)
             timeout = LM_MIN(timeout, 200);                             /* (the time limits) */
         if (a.sess.state == SS_AUTH || a.confirm == C_GUARD)
             timeout = LM_MIN(timeout, 250);                             /* (the login's limit, the card's countdown) */
@@ -7795,6 +8169,10 @@ int main(int argc, char **argv)
         }
         if ((a.page == P_SERVICE || a.page == P_HOST) && now >= a.next_page)
             queue_page(&a);
+        if ((a.page == P_UPDATES || a.apt.running || a.apt.expect) && now >= a.apt.next_poll) {
+            a.apt.next_poll = now + (a.apt.running || a.apt.expect ? 600 : 3000);
+            apt_read_log(&a);
+        }
         if (a.page == P_AI && now >= a.next_ai) {                       /* (Settings may have changed the key or the switch) */
             a.next_ai = now + 1000;
             if (ai_refresh(&a))

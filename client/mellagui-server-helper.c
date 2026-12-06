@@ -1140,6 +1140,124 @@ static void ufw_cmd(const char *line)
     }
 }
 
+/* ---- apt: a job that runs on its own, its output in a log everybody can read ----------------------------------------------------- */
+
+#define APT_LOG "/var/log/mellagui-server-apt.log"
+
+static struct {
+    pid_t pid;                          /* the apt-get that runs (0 = none) */
+} g_apt;
+
+static void apt_log_line(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void apt_log_line(const char *fmt, ...)
+{
+    char path[PATH_MAX + 32], line[200];
+    snprintf(path, sizeof(path), "%s%s", g_root, APT_LOG);
+    int fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0)
+        return;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (n > 0)
+        write_all(fd, line, (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1);
+    close(fd);
+}
+
+/* The job is over (or is not there any more): its end is written into the log, where the window reads it. */
+static void apt_reap(void)
+{
+    if (g_apt.pid <= 0)
+        return;
+    int st = 0;
+    pid_t r = waitpid(g_apt.pid, &st, WNOHANG);
+    if (r == 0)
+        return;
+    apt_log_line("== exit %d\n", r < 0 ? -1 : WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0));
+    g_apt.pid = 0;
+}
+
+/* apt update | upgrade | full-upgrade | autoremove. Nothing else of apt is reachable: no package name, no option is taken from the window. The job is its own
+ * session: closing the window (or this helper ending) does not stop a half-done upgrade. */
+static void apt_cmd(const char *line)
+{
+    char verb[24], extra[8];
+    if (sscanf(line + 4, "%23s %7s", verb, extra) != 1) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    static const char *const O = "Dpkg::Options::=--force-confdef", *const N = "Dpkg::Options::=--force-confold";
+    const char *argv[12];
+    int n = 0;
+    argv[n++] = "apt-get";
+    if (!strcmp(verb, "update")) {
+        argv[n++] = "-q";
+        argv[n++] = "update";
+    } else if (!strcmp(verb, "upgrade") || !strcmp(verb, "full-upgrade")) {
+        argv[n++] = "-y";
+        argv[n++] = "-q";
+        argv[n++] = "-o";
+        argv[n++] = O;
+        argv[n++] = "-o";
+        argv[n++] = N;
+        argv[n++] = !strcmp(verb, "upgrade") ? "upgrade" : "dist-upgrade";
+    } else if (!strcmp(verb, "autoremove")) {
+        argv[n++] = "-y";
+        argv[n++] = "-q";
+        argv[n++] = "autoremove";
+    } else {
+        reply("err", "Not something this program does");
+        return;
+    }
+    argv[n] = NULL;
+    apt_reap();
+    if (g_apt.pid > 0) {
+        reply("err", "Another apt job is still running");
+        return;
+    }
+    char path[PATH_MAX + 32];
+    snprintf(path, sizeof(path), "%s%s", g_root, APT_LOG);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (fd < 0) {
+        reply("err", "The log cannot be written: %s", strerror(errno));
+        return;
+    }
+    fchmod(fd, 0644);
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(fd);
+        reply("err", "Cannot start it: %s", strerror(errno));
+        return;
+    }
+    if (pid == 0) {
+        setsid();
+        int nul = open("/dev/null", O_RDONLY);
+        dup2(nul, 0);
+        dup2(fd, 1);
+        dup2(fd, 2);
+        setenv("LC_ALL", "C", 1);
+        setenv("DEBIAN_FRONTEND", "noninteractive", 1);
+        setenv("NEEDRESTART_MODE", "a", 1);
+        setenv("APT_LISTCHANGES_FRONTEND", "none", 1);
+        printf("== start %d %s\n", (int)getpid(), verb);
+        fflush(stdout);
+        if (g_bin[0]) {
+            char p[PATH_MAX];
+            snprintf(p, sizeof(p), "%s/%s", g_bin, argv[0]);
+            execv(p, (char *const *)argv);
+        } else {
+            execvp(argv[0], (char *const *)argv);
+        }
+        printf("apt-get is not there: %s\n", strerror(errno));
+        fflush(stdout);
+        _exit(127);
+    }
+    close(fd);
+    g_apt.pid = pid;
+    reply("ok", "started");
+}
+
 static void on_signal(int sig)
 {
     (void)sig;
@@ -1176,14 +1294,21 @@ int main(void)
     static char in[SRV_MAX_FILE + 1024];
     size_t len = 0;
     long long last = now_ms();
-    bool greeted = false;
+    bool greeted = false, eof = false;
     while (!g_stop) {
         long long now = now_ms();
         if (g_wait.on && now >= g_wait.until) {
             wait_end(true, "reverted", "not confirmed in time, %s back");
             last = now;
         }
-        if (!g_wait.on && now - last > IDLE_MS)
+        apt_reap();
+        if (eof) {                                                      /* (the window is gone, an apt job is not: it is waited for, and its end written down) */
+            if (g_apt.pid <= 0)
+                break;
+            usleep(300000);
+            continue;
+        }
+        if (!g_wait.on && g_apt.pid <= 0 && now - last > IDLE_MS)
             break;
         struct pollfd p = { 0, POLLIN, 0 };
         if (poll(&p, 1, 500) <= 0)
@@ -1191,8 +1316,13 @@ int main(void)
         ssize_t k = read(0, in + len, sizeof(in) - len);
         if (k < 0 && errno == EINTR)
             continue;
-        if (k <= 0)
+        if (k <= 0) {
+            if (g_apt.pid > 0) {
+                eof = true;
+                continue;
+            }
             break;
+        }
         len += (size_t)k;
         last = now_ms();
         for (;;) {                                                      /* every whole request in the buffer */
@@ -1235,6 +1365,8 @@ int main(void)
                 apache_cmd(cmd);
             } else if (!strncmp(cmd, "ufw ", 4)) {
                 ufw_cmd(cmd);
+            } else if (!strncmp(cmd, "apt ", 4)) {
+                apt_cmd(cmd);
             } else if (!strncmp(cmd, "group ", 6)) {
                 group_cmd(cmd);
             } else if (!strncmp(cmd, "unit ", 5)) {

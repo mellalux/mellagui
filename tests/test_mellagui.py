@@ -15573,13 +15573,13 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
                  MELLAGUI_SERVER_OPENED=self.opened, XDG_RUNTIME_DIR=os.environ['XDG_RUNTIME_DIR'], MELLAGUI_SYSTEMCTL=os.path.join(ROOT, 'tests', 'fake_systemctl.py'),
                  MELLAGUI_JOURNALCTL=os.path.join(ROOT, 'tests', 'fake_journalctl.py'), FAKE_SYSTEMCTL_LOG=self.log, FAKE_SYSTEMCTL_SERVER='1',
-                 MELLAGUI_SYS_ROOT=self.tree(d), MELLAGUI_SERVER_DUMP=self.dumpfile, HOME=d)
+                 MELLAGUI_SYS_ROOT=self.tree(d), MELLAGUI_SERVER_DUMP=self.dumpfile, HOME=d, MELLAGUI_APT=os.path.join(bin, 'apt-get'))
         e.update(env)
         p = subprocess.Popen([self.SERVER], env=e, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, preexec_fn=preexec)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
@@ -15621,9 +15621,8 @@ class TestServer(Base):
         ctl.tap(KEY_DOWN)
         self.dump(r'^page=logs')
         self.dump(r'^log 3 apache2 it broke$')
-        ctl.tap(KEY_DOWN)                                                         # Assistant, Stats, Users
-        ctl.tap(KEY_DOWN)
-        ctl.tap(KEY_DOWN)
+        for _ in range(4):                                                        # Assistant, Stats, Updates, Users
+            ctl.tap(KEY_DOWN)
         text = self.dump(r'^page=users')
         self.assertRegex(text, r'(?m)^user ada admin=1 groups=sudo, ada$')
         self.assertRegex(text, r'(?m)^user bob admin=0')
@@ -15868,7 +15867,7 @@ class TestServer(Base):
 
     def go_to(self, steps, title):
         self.dump(r'^side entry Websites state=1')
-        for _ in range(steps + 1):                                                # host -> alerts, logs, ASSISTANT, stats, users, groups, SSH, Websites (the callers count without the assistant)
+        for _ in range(steps + 2):                                                # host -> alerts, logs, ASSISTANT, stats, UPDATES, users, groups, SSH, Websites (the callers count without the two)
             ctl.tap(KEY_DOWN)
         self.dump(r'^service %s ' % re.escape(title))
 
@@ -15982,7 +15981,7 @@ class TestServer(Base):
         for _ in range(8):
             ctl.tap(KEY_UP)
         self.dump(r'^page=host ')
-        for _ in range(9):                                                        # (History is in the sidebar now, under Alerts; the assistant too)
+        for _ in range(10):                                                       # (History is in the sidebar now, under Alerts; the assistant and the updates too)
             ctl.tap(KEY_DOWN)
         self.dump(r'^service Websites ')
         self.end()
@@ -16055,6 +16054,111 @@ class TestServer(Base):
         text = self.dump(r'^ports 22=')
         self.assertRegex(text, r'(?m)^ports 22=\w+ 22222=\w+ 2200=\w+$')       # each once, the one in a Match block is not a listening port
         self.assertNotRegex(text, r'(?m)^ssh valid=1')                           # (nobody is logged in: it comes from the files)
+
+    def apt_fixture(self, upgradable=True, kept=True):
+        d = os.path.join(self.root, 'var/lib/fakeapt')
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'upgradable'), 'w') as f:
+            if upgradable:
+                f.write('curl|7.81.0-1|7.81.0-2|Ubuntu:22.04/jammy-updates\nopenssl|3.0.2-1|3.0.2-2|Ubuntu:22.04/jammy-security\nvim|8.2|8.3|Ubuntu:22.04/jammy-updates\n')
+        with open(os.path.join(d, 'kept'), 'w') as f:
+            f.write('linux-image-generic\n' if kept else '')
+        os.makedirs(os.path.join(self.root, 'var/log'), exist_ok=True)
+
+    def updates_page(self):
+        self.dump(r'^side entry Websites state=1')
+        for _ in range(5):                                                        # host -> alerts, logs, assistant, stats, updates
+            ctl.tap(KEY_DOWN)
+        return self.dump(r'^page=updates ')
+
+    def test_the_updates_page_lists_what_apt_has_waiting_and_the_alerts_agree(self):
+        self.start()
+        self.apt_fixture()
+        text = self.updates_page()
+        text = self.dump(r'^apt loaded=1 n=3 security=1 kept=1 running=0 ')
+        self.assertRegex(text, r'(?m)^aptpkg openssl 3\.0\.2-1 3\.0\.2-2 1$')
+        self.assertRegex(text, r'(?m)^aptpkg curl 7\.81\.0-1 7\.81\.0-2 0$')
+        ctl.tap(KEY_UP)
+        ctl.tap(KEY_UP)
+        ctl.tap(KEY_UP)
+        ctl.tap(KEY_UP)                                                           # the Alerts page: its numbers are apt's, not the login message's
+        text = self.dump(r'^page=alerts ')
+        self.assertRegex(text, r'(?m)^alert 2 3 software updates can be installed$')
+
+    def test_the_updates_are_checked_and_installed_by_the_helper_after_the_login_and_the_card(self):
+        self.start()
+        self.apt_fixture()
+        self.updates_page()
+        self.dump(r'^apt loaded=1 n=3 ')
+        self.press('aptcheck')                                                    # without the login: the password first
+        self.dump(r'confirm=2 ')
+        self.log_in()
+        self.dump(r'^apt loaded=1 .* running=1 verb=update ')
+        self.dump(r'^apt loaded=1 .* running=0 verb=update status=0 result=update: finished ')
+        self.assertIn('apt-get -q update', self.helper_calls())
+        self.press('aptup')
+        self.dump(r'confirm=9 ')                                                  # the card (C_APT)
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^apt loaded=1 .* running=1 verb=upgrade ')
+        text = self.dump(r'^apt loaded=1 n=0 security=0 .* running=0 verb=upgrade status=0 result=upgrade: finished ')
+        self.assertRegex(text, r'(?m)^apttail Unpacking openssl ')
+        self.assertTrue(any(c.startswith('apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade') for c in self.helper_calls()))
+        log = self.read('var/log/mellagui-server-apt.log')
+        self.assertTrue(log.startswith('== start ') and log.rstrip().endswith('== exit 0'), log)
+
+    def test_a_failed_apt_job_says_so_and_the_helper_takes_nothing_else_of_apt(self):
+        self.start()
+        self.apt_fixture(upgradable=False)
+        open(os.path.join(self.root, 'fail-apt'), 'w').close()
+        self.updates_page()
+        self.dump(r'^apt loaded=1 n=0 ')
+        self.press('aptcheck')
+        self.log_in()
+        text = self.dump(r'^apt loaded=1 .* running=0 verb=update status=100 result=update: failed \(exit 100\) ')
+        self.assertRegex(text, r'(?m)^apttail E: Could not resolve ')
+
+    def test_the_helper_takes_only_four_words_of_apt(self):
+        if not os.path.exists(self.HELPER):
+            self.skipTest('mellagui-server-helper not built')
+        d = tempfile.mkdtemp(prefix='helper-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        root = self.tree(d)
+        bin = os.path.join(d, 'bin')
+        os.makedirs(bin)
+        os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, 'apt-get'))
+        log = os.path.join(d, 'log')
+        asks = ['apt install openssh-server', 'apt upgrade extra', 'apt remove x', 'apt', 'apt update; id', 'apt -y upgrade', 'apt dist-upgrade', 'apt purge', 'apt UPDATE']
+        r = subprocess.run([self.HELPER], input='x\nmellagui-server\n' + ''.join(a + '\n' for a in asks), text=True, capture_output=True, timeout=20,
+                           env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=log))
+        out, words = r.stdout[6:], []
+        while out:
+            head, out = out.split('\n', 1)
+            word, n = head.split()
+            words.append((word, out[:int(n)]))
+            out = out[int(n):]
+        self.assertEqual([w for w, _ in words], ['err'] * len(asks), words)
+        self.assertFalse(os.path.exists(log), 'apt-get was not run for any of them')
+
+    def test_an_apt_job_goes_on_when_the_window_is_gone_and_only_one_runs_at_a_time(self):
+        if not os.path.exists(self.HELPER):
+            self.skipTest('mellagui-server-helper not built')
+        d = tempfile.mkdtemp(prefix='helper-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        root = self.tree(d)
+        bin = os.path.join(d, 'bin')
+        os.makedirs(bin)
+        os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, 'apt-get'))
+        os.makedirs(os.path.join(root, 'var/log'), exist_ok=True)
+        # two requests, then the end of the input: the job (1.2 s) must still get its "== exit 0" line
+        r = subprocess.run([self.HELPER], input='x\nmellagui-server\napt autoremove\napt update\n', text=True, capture_output=True, timeout=30,
+                           env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=bin, FAKE_APT_SLEEP='1.2'))
+        self.assertIn('ok 7\nstarted', r.stdout)
+        self.assertIn('err', r.stdout.split('started', 1)[1])                      # the second one: "Another apt job is still running"
+        with open(os.path.join(root, 'var/log/mellagui-server-apt.log')) as f:
+            text = f.read()
+        self.assertTrue(text.startswith('== start '), text)
+        self.assertIn('Removing oldpackage', text)
+        self.assertTrue(text.rstrip().endswith('== exit 0'), text)
 
     def test_a_change_nobody_confirmed_comes_back_when_the_window_dies(self):
         p = self.start()
@@ -16231,7 +16335,7 @@ class TestServer(Base):
     # ---- people and groups (the helper's useradd, gpasswd ... are tests/fake_server_prog.py's, working on the small tree) ----
     def users_page(self):
         self.dump(r'^side entry Websites state=1')
-        for _ in range(5):                                                        # host -> alerts, logs, assistant, stats, users
+        for _ in range(6):                                                        # host -> alerts, logs, assistant, stats, updates, users
             ctl.tap(KEY_DOWN)
         self.dump(r'^page=users')
 

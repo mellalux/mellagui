@@ -11,6 +11,9 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
                            default POLICY DIR, [--force] [delete] VERB [proto P] from SRC to any port PORT, --force delete N (a rule for "any" has a v6 twin row)
   a2ensite / a2dissite / a2enmod / a2dismod -q NAME    link or unlink NAME.conf (.load) of sites-available (mods-available) in sites-enabled (mods-enabled);
                            apache2ctl configtest also refuses an enabled site that has the word BROKEN in it
+  apt-get                  -s upgrade: lists $root/var/lib/fakeapt/upgradable ("name|old|new|suite" a line; kept-back names in .../kept); update / upgrade /
+                           dist-upgrade / autoremove: take FAKE_APT_SLEEP seconds (0.6), print what they do, an upgrade empties the list; update fails when
+                           $root/fail-apt is there
   testparm -s              refuses an smb.conf with the word broken in it (any case)
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
@@ -18,7 +21,7 @@ import os, sys
 
 name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
 root = os.environ.get('MELLAGUI_HELPER_ROOT', '')
-if os.environ.get('FAKE_HELPER_LOG'):
+if os.environ.get('FAKE_HELPER_LOG') and not (name == 'apt-get' and '-s' in args):                  # (the window's own look at what waits is not the helper's)
     with open(os.environ['FAKE_HELPER_LOG'], 'a') as f:
         f.write('%s %s\n' % (name, ' '.join(args)))
 
@@ -39,6 +42,36 @@ if name == 'sshd' and args == ['-t'] and 'BROKEN' in text('/etc/ssh/sshd_config.
     sys.exit(255)
 if name == 'sshd' and args == ['-T']:
     print('\n'.join('port ' + p for p in os.environ.get('FAKE_SSHD_PORTS', '22').split(',')) + '\naddressfamily any\npasswordauthentication yes\npermitrootlogin without-password')
+if name == 'apt-get':
+    import time
+    state = root + '/var/lib/fakeapt'
+    pkgs = [l.split('|') for l in text('/var/lib/fakeapt/upgradable').splitlines() if l.strip()]
+    kept = text('/var/lib/fakeapt/kept').split()
+    verb = [a for a in args if not a.startswith('-') and '=' not in a and a != 'Dpkg::Options::'][-1:] or ['']
+    verb = verb[0]
+    if '-s' in args:
+        print('Reading package lists...\nBuilding dependency tree...\nReading state information...')
+        if kept:
+            print('The following packages have been kept back:\n  ' + ' '.join(kept))
+        for n, old, new, suite in pkgs:
+            print('Inst %s [%s] (%s %s [amd64])' % (n, old, new, suite))
+        print('%d upgraded, 0 newly installed, 0 to remove and %d not upgraded.' % (len(pkgs), len(kept)))
+        sys.exit(0)
+    if verb == 'update' and os.path.exists(root + '/fail-apt'):
+        print('E: Could not resolve archive.example.org')
+        sys.exit(100)
+    time.sleep(float(os.environ.get('FAKE_APT_SLEEP', '0.6')))
+    if verb == 'update':
+        print('Hit:1 http://archive.example.org stable InRelease\nReading package lists...')
+    elif verb in ('upgrade', 'dist-upgrade'):
+        for n, old, new, suite in pkgs:
+            print('Unpacking %s (%s) over (%s) ...' % (n, new, old))
+        print('%d upgraded.' % len(pkgs))
+        os.makedirs(state, exist_ok=True)
+        open(state + '/upgradable', 'w').close()
+    elif verb == 'autoremove':
+        print('Removing oldpackage (1.0) ...')
+    sys.exit(0)
 if name in ('a2ensite', 'a2dissite', 'a2enmod', 'a2dismod'):
     site, on = name in ('a2ensite', 'a2dissite'), name in ('a2ensite', 'a2enmod')
     n = [a for a in args if not a.startswith('-')][0]

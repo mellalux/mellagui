@@ -370,6 +370,15 @@ static void splash_begin(struct lm_wm *wm, const struct lm_dock_item *it)
     splash_damage(wm);
 }
 
+/* A picture of the screen is being taken for a program (mellagui-shot, Print): the icon is not in it. */
+void splash_cancel(struct lm_wm *wm)
+{
+    if (!wm->splash.on)
+        return;
+    splash_damage(wm);
+    wm->splash.on = false;
+}
+
 bool splash_info(struct lm_wm *wm, struct lm_dock_info *d)
 {
     struct lm_output *o = wm->splash.on && wm->splash.started && !wm->launcher_open && !wm->bubble.active ? splash_output(wm) : NULL;
@@ -404,11 +413,7 @@ static bool splash_tick(struct lm_wm *wm, int64_t now, int64_t limit)
         if (wm->bubble.active || wm->launcher_open)                   /* the launcher's card is still sinking away: the icon waits */
             return true;
         wm->splash.started = true;
-        wm->splash.ms = now;
-        if (dock_window_count(wm, &wm->splash.item) > wm->splash.base) {      /* the window came meanwhile: nothing to wait for */
-            wm->splash.on = false;
-            return false;
-        }
+        wm->splash.ms = now;                                          /* (a window that came meanwhile does not matter: it shows its SPLASH_MIN_MS) */
     }
     int64_t age = now - wm->splash.ms;
     if (!wm->splash.ending && ((dock_window_count(wm, &wm->splash.item) > wm->splash.base && age >= SPLASH_MIN_MS) || age > limit)) {

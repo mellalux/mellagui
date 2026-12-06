@@ -324,7 +324,7 @@ bool settings_present(struct lm_wm *wm)
 /* ---- the launcher's start-up icon -------------------------------------------------------------------------------------------------- */
 
 #define SPLASH_SIZE 224             /* the icon in the middle of the screen */
-#define SPLASH_MIN_MS 700           /* it stays at least this long, even when the window comes sooner */
+#define SPLASH_MIN_MS 1500          /* it stays at least this long, even when the window comes sooner */
 #define SPLASH_IN_MS 150
 #define SPLASH_OUT_MS 250
 

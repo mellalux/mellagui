@@ -284,11 +284,11 @@ enum hit_kind {
     H_SITE, H_MOD, H_WEBEDIT, H_WEBFILES, H_WEBMODS, H_WEBFILTER, H_WEBNEW,
     H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES,
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
-    H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE
+    H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT };    /* what was asked for before logging in */
@@ -4682,6 +4682,38 @@ static void ai_prepare(struct app *a, const char *title, const char *facts, cons
     go_page(a, P_AI, 0);
 }
 
+/* Explain on the updates: the packages themselves (name, versions, security), what is kept back and whether a restart waits - from apt's own list when it is
+ * here, else only what the alert says. It stages the text; nothing leaves before Send. */
+static void ai_explain_updates(struct app *a)
+{
+    const struct srv_apt_list *l = &a->apt.list;
+    char *facts = malloc(6000);
+    if (!facts)
+        return;
+    size_t k = 0;
+    if (a->apt.loaded) {
+        k += (size_t)snprintf(facts + k, 6000 - k, "%d software update%s can be installed (%d security), %d kept back%s.\n", l->n, l->n == 1 ? "" : "s", l->security,
+                              l->nkept, a->reboot ? ", and a restart of the machine is already due" : "");
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < l->n && k + 160 < 5600; i++)
+                if (l->p[i].security == (pass == 0))
+                    k += (size_t)snprintf(facts + k, 6000 - k, "%s %s -> %s%s\n", l->p[i].name, l->p[i].from, l->p[i].to, l->p[i].security ? " (security)" : "");
+        if (l->nkept) {
+            k += (size_t)snprintf(facts + k, 6000 - k, "Kept back by apt:");
+            for (int i = 0; i < l->nkept && k + 80 < 5900; i++)
+                k += (size_t)snprintf(facts + k, 6000 - k, " %s", l->kept[i]);
+            facts[k++] = '\n';
+        }
+    } else {
+        k += (size_t)snprintf(facts + k, 6000 - k, "%d software updates can be installed (%d security).\n", a->updates > 0 ? a->updates : 0, a->security > 0 ? a->security : 0);
+    }
+    facts[k < 6000 ? k : 5999] = 0;
+    char title[200];
+    snprintf(title, sizeof(title), "Updates: %d waiting", a->apt.loaded ? l->n : a->updates > 0 ? a->updates : 0);
+    ai_prepare(a, title, facts, "Which of these matter most, is it safe to install them now, and what could go wrong (a kernel, openssl, a service that restarts)?", false);
+    free(facts);
+}
+
 /* The Explain button of an alert. A failed service and the errors of the journal need the journal first (asked for like the Logs page does, its filters put
  * back when it has come); the others are facts the window knows already. */
 static void ai_explain_alert(struct app *a, int i)
@@ -4719,6 +4751,10 @@ static void ai_explain_alert(struct app *a, int i)
         return;
     }
     case A_UPDATES:
+        if (a->apt.loaded) {                                            /* (apt's own list: the packages, not only their number) */
+            ai_explain_updates(a);
+            return;
+        }
         snprintf(q, sizeof(q), "%s", "Should I install these now, is a restart needed afterwards, and what can go wrong?");
         break;
     case A_REBOOT:
@@ -6591,6 +6627,8 @@ static void paint(struct wlwin *w)
         else
             snprintf(sub, sizeof(sub), "%s", a->apt.list.n ? "Software that has a newer version" : "Nothing waits");
         paint_header(a, "Updates", sub, 0, lm_theme.icon_settings, "Upd");
+        if (a->apt.loaded && (a->apt.list.n || a->apt.list.nkept))
+            pill(a, w->bw - PAD - text_w("Explain") - 28, (HEAD_H - 26) / 2, "Explain", H_AIUPDATES, 0, false);
         break;
     case P_USERS:
         paint_header(a, "Users", "The people who can log in to this machine", 0, lm_theme.icon_files, "U");
@@ -6980,6 +7018,9 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_AICOPY:
         ai_copy(a, h->arg);
+        break;
+    case H_AIUPDATES:
+        ai_explain_updates(a);
         break;
     case H_APTCHECK:
         apt_send(a, 0);

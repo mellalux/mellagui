@@ -18,6 +18,9 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
   pdbedit -L               the names of $MELLAGUI_HELPER_ROOT/samba-users ("name:uid:Full name" lines, as the real one)
   smbpasswd -a -s NAME     reads the password twice; adds NAME to samba-users and puts "NAME PASSWORD" into smbpasswords; -x NAME takes it out
   smartctl -H -A -i DEV    sda: an ATA disk that is fine; sdb: FAILED with reallocated sectors; $FAKE_SMARTCTL_NONE = no SMART at all
+  findmnt -rn -o TARGET -S DEV | -o SOURCE -M DIR     where a device is mounted (the system's own: sda1 /boot/efi, sda2 / and /var/snap; the rest $root/lsblk-mounts "name dir")
+  findmnt --verify         refuses an etc/fstab with the word BROKEN in it (or while the file $root/fail-findmnt exists)
+  mount DEV DIR / umount DEV    add / take away a line of $root/lsblk-mounts
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
 import os, sys
@@ -254,6 +257,38 @@ if name == 'smartctl':
     print('194 Temperature_Celsius     0x0022   066   050   000    Old_age   Always       -       34 (Min/Max 20/45)')
     print('197 Current_Pending_Sector  0x0032   100   100   000    Old_age   Always       -       %s' % ('3' if bad else '0'))
     sys.exit(8 if bad else 0)
+STATIC = {'sda1': ['/boot/efi'], 'sda2': ['/', '/var/snap']}
+
+
+def mount_table():
+    m = {k: list(v) for k, v in STATIC.items()}
+    for l in text('/lsblk-mounts').splitlines():
+        if l.strip():
+            n, d = l.split(' ', 1)
+            m.setdefault(n, []).append(d)
+    return m
+
+
+if name == 'findmnt' and args == ['--verify']:
+    if 'BROKEN' in text('/etc/fstab') or os.path.exists(root + '/fail-findmnt'):
+        print('/mnt/x\n   [E] unreachable source')
+        sys.exit(1)
+if name == 'findmnt' and '-S' in args:
+    for d in mount_table().get(args[args.index('-S') + 1].replace('/dev/', ''), []):
+        print(d)
+if name == 'findmnt' and '-M' in args:
+    where = args[args.index('-M') + 1]
+    for n, ds in mount_table().items():
+        if where in ds:
+            print('/dev/' + n)
+if name == 'mount':
+    with open(root + '/lsblk-mounts', 'a') as f:
+        f.write('%s %s\n' % (args[0].replace('/dev/', ''), args[1]))
+if name == 'umount':
+    who = args[0].replace('/dev/', '')
+    keep = [l for l in text('/lsblk-mounts').splitlines() if l.split(' ')[0] != who]
+    with open(root + '/lsblk-mounts', 'w') as f:
+        f.write(''.join(l + '\n' for l in keep))
 if name == 'chpasswd':
     with open(root + '/passwords', 'a') as f:
         f.write(sys.stdin.readline().replace(':', ' ', 1))

@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include "srvdisk.h"
+#include "srvfstab.h"
 #include "srvrules.h"
 #include "srvufw.h"
 
@@ -901,33 +902,109 @@ static void smbuser_cmd(const char *line, const char *data, size_t n)
     done(rc, out, "set");
 }
 
-/* `disk smart NAME`: what smartctl says about a whole disk (health, attributes, identity). smartctl's exit status is a bit mask that is not 0 for a disk with an
- * old error, so the text decides. Reading only. */
+/* Makes a folder and the ones above it (the places of srv_mount_dir_ok only, so nothing odd is made). */
+static void make_dirs(const char *path)
+{
+    char full[PATH_MAX];
+    snprintf(full, sizeof(full), "%s%s", g_root, path);
+    for (char *c = full + strlen(g_root) + 1; *c; c++)
+        if (*c == '/') {
+            *c = 0;
+            mkdir(full, 0755);
+            *c = '/';
+        }
+    mkdir(full, 0755);
+}
+
+/* Where a device is mounted (one target a line, "" when it is not). */
+static void mounted_at(const char *dev, char *out, size_t n)
+{
+    const char *argv[] = { "findmnt", "-rn", "-o", "TARGET", "-S", dev, NULL };
+    if (run(argv, out, n) != 0)
+        out[0] = 0;
+}
+
+/* `disk smart NAME` - what smartctl says about a whole disk (health, attributes, identity); smartctl's exit status is a bit mask that is not 0 for a disk with
+ * an old error, so the text decides. Reading only.
+ * `disk mount NAME DIR` / `disk umount NAME` - a partition (or a disk with a file system on it) is mounted at a place of srv_mount_dir_ok, or let go. What holds
+ * the system (srv_mount_protected) is never let go, nor is a device that is mounted in several places. */
 static void disk_cmd(const char *line)
 {
-    char buf[128], *sv, out[16000];
-    snprintf(buf, sizeof(buf), "%.120s", line + 5);
-    char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv);
-    char path[PATH_MAX];
-    if (!verb || strcmp(verb, "smart") || !name || !srv_disk_name_ok(name) || strtok_r(NULL, " ", &sv)) {
+    char buf[256], *sv, out[16000], dev[48], path[PATH_MAX];
+    snprintf(buf, sizeof(buf), "%.250s", line + 5);
+    char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv), *dir = strtok_r(NULL, " ", &sv);
+    bool mount = verb && !strcmp(verb, "mount"), umount = verb && !strcmp(verb, "umount"), smart = verb && !strcmp(verb, "smart");
+    if (!name || !srv_disk_name_ok(name) || !(smart || mount || umount) || (mount != (dir != NULL)) || strtok_r(NULL, " ", &sv)) {
         reply("err", "Not something this program does");
         return;
     }
-    snprintf(path, sizeof(path), "%s/sys/block/%s", g_root, name);        /* a whole disk, not a partition */
+    snprintf(path, sizeof(path), "%s/sys/%s/%s", g_root, smart ? "block" : "class/block", name);        /* smart: a whole disk, not a partition */
     if (access(path, F_OK) != 0) {
-        reply("err", "There is no disk called %s", name);
+        reply("err", "There is no %s called %s", smart ? "disk" : "device", name);
         return;
     }
-    char dev[48];
     snprintf(dev, sizeof(dev), "/dev/%s", name);
-    const char *argv[] = { "smartctl", "-H", "-A", "-i", dev, NULL };
-    int rc = run(argv, out, sizeof(out));
-    if (strstr(out, "SMART") || strstr(out, "Model") || strstr(out, "Device"))
-        reply_data("ok", out, strlen(out));
-    else if (rc == 127 || !out[0])
-        reply("err", "smartctl is not installed here (the package smartmontools)");
-    else
-        reply_data("err", out, strlen(out));
+    if (smart) {
+        const char *argv[] = { "smartctl", "-H", "-A", "-i", dev, NULL };
+        int rc = run(argv, out, sizeof(out));
+        if (strstr(out, "SMART") || strstr(out, "Model") || strstr(out, "Device"))
+            reply_data("ok", out, strlen(out));
+        else if (rc == 127 || !out[0])
+            reply("err", "smartctl is not installed here (the package smartmontools)");
+        else
+            reply_data("err", out, strlen(out));
+        return;
+    }
+    char at[1000];
+    mounted_at(dev, at, sizeof(at));
+    if (mount) {
+        if (!srv_mount_dir_ok(dir)) {
+            reply("err", "%s is not a place this program mounts at (below /mnt, /media, /srv, /disks or /data)", dir);
+            return;
+        }
+        if (at[0]) {
+            reply("err", "%s is mounted already (at %.*s)", name, (int)strcspn(at, "\n"), at);
+            return;
+        }
+        char other[400];
+        const char *probe[] = { "findmnt", "-rn", "-o", "SOURCE", "-M", dir, NULL };
+        if (run(probe, other, sizeof(other)) == 0 && other[0]) {
+            reply("err", "Something is mounted at %s already", dir);
+            return;
+        }
+        snprintf(path, sizeof(path), "%s%s", g_root, dir);
+        struct stat lst;
+        if (lstat(path, &lst) == 0 && !S_ISDIR(lst.st_mode)) {
+            reply("err", "%s is not a folder", dir);
+            return;
+        }
+        make_dirs(dir);
+        const char *argv[] = { "mount", dev, dir, NULL };
+        done(run(argv, out, sizeof(out)), out, "mounted");
+        return;
+    }
+    if (!at[0]) {
+        reply("err", "%s is not mounted", name);
+        return;
+    }
+    int n = 0;
+    for (const char *l = at; *l; l += strcspn(l, "\n") + (l[strcspn(l, "\n")] ? 1 : 0)) {
+        char target[200];
+        snprintf(target, sizeof(target), "%.*s", (int)strcspn(l, "\n"), l);
+        if (!target[0])
+            break;
+        n++;
+        if (srv_mount_protected(target)) {
+            reply("err", "%s holds the system (%s): this program leaves it alone", name, target);
+            return;
+        }
+    }
+    if (n > 1) {
+        reply("err", "%s is mounted in %d places: this program leaves it alone", name, n);
+        return;
+    }
+    const char *argv[] = { "umount", dev, NULL };
+    done(run(argv, out, sizeof(out)), out, "unmounted");
 }
 
 static void group_cmd(const char *line)

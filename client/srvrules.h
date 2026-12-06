@@ -45,7 +45,7 @@ static const char *const SRV_PLACES[] = {
     "/etc/postgresql", "/etc/redis", "/etc/postfix", "/etc/aliases", "/etc/dovecot", "/etc/samba", "/etc/exports", "/etc/ufw", "/etc/default/ufw",
     "/etc/nftables.conf", "/etc/fail2ban", "/etc/docker/daemon.json", "/etc/systemd/resolved.conf", "/etc/systemd/resolved.conf.d", "/etc/bind", "/etc/unbound", "/etc/dnsmasq.conf",
     "/etc/netplan", "/etc/NetworkManager", "/etc/systemd/network", "/etc/wireguard", "/etc/openvpn", "/etc/systemd/timesyncd.conf", "/etc/systemd/timesyncd.conf.d", "/etc/chrony",
-    "/etc/crontab", "/etc/cron.d", "/etc/apt/apt.conf.d", "/etc/cups", "/etc/jellyfin", "/etc/minidlna.conf", "/etc/bluetooth/main.conf",
+    "/etc/crontab", "/etc/cron.d", "/etc/fstab", "/etc/apt/apt.conf.d", "/etc/cups", "/etc/jellyfin", "/etc/minidlna.conf", "/etc/bluetooth/main.conf",
 };
 
 #define SRV_UID_MIN 1000
@@ -133,6 +133,9 @@ static inline void srv_rule(const char *path, struct srv_rule *r)
     } else if (srv_below(path, "/etc/apache2")) {
         SRV_CHECK("apache2ctl", "configtest");
         SRV_APPLY(0, "systemctl", "try-reload-or-restart", "apache2.service");
+    } else if (!strcmp(path, "/etc/fstab")) {
+        SRV_CHECK("findmnt", "--verify");                               /* (errors give 1; warnings alone, e.g. a disk that is away, do not) */
+        SRV_APPLY(0, "systemctl", "daemon-reload");                     /* (systemd makes its mount units from it) */
     } else if (srv_below(path, "/etc/nginx")) {
         SRV_CHECK("nginx", "-t");
         SRV_APPLY(0, "systemctl", "try-reload-or-restart", "nginx.service");

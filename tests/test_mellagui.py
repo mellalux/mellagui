@@ -15573,7 +15573,7 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -17184,6 +17184,11 @@ class TestServer(Base):
         self.start(**env)
         for n in ('sda', 'sdb'):
             os.makedirs(os.path.join(self.root, 'sys', 'block', n), exist_ok=True)
+        for n in ('sda1', 'sda2', 'sdb1'):
+            os.makedirs(os.path.join(self.root, 'sys', 'class', 'block', n), exist_ok=True)
+        os.makedirs(os.path.join(self.root, 'etc'), exist_ok=True)
+        with open(os.path.join(self.root, 'etc', 'fstab'), 'w') as f:
+            f.write('# fstab\n/dev/disk/by-uuid/eafc6e96-0001 / ext4 defaults 0 1\nUUID=0C46-A302 /boot/efi vfat defaults 0 1\n')
         ctl.tap(3)                                                                # "2": the Storage tab
         self.dump(r'^page=host tab=1 ')
 
@@ -17209,6 +17214,62 @@ class TestServer(Base):
         self.press('diskhealth', 3)                                               # sdb
         text = self.dump(r'^smart sdb health=FAILED temp=34 hours=12345 used=-1 realloc=88 pending=3 err=$')
         self.assertIn('smartctl -H -A -i /dev/sdb', self.helper_calls())
+
+    def test_a_partition_is_mounted_and_let_go_and_ctrl_z_takes_it_back_but_the_system_is_left_alone(self):
+        self.drives_start()
+        self.dump(r'^drives state=2 n=5 ')
+        text = self.dump(r'^fstab there=1 lines=2$')
+        self.assertNotIn('hit diskmount 1 ', text)                                # sda1 (/boot/efi) and sda2 (/) hold the system: no button
+        self.assertNotIn('hit diskmount 2 ', text)
+        self.press('diskmount', 4)                                                # sdb1: Mount
+        self.log_in()
+        self.dump(r'^msg=Mounted sdb1 at /mnt/backup')
+        self.dump(r'^blk 4 sdb1 .* mount=/mnt/backup nmount=1 ')
+        self.assertTrue(os.path.isdir(os.path.join(self.root, 'mnt', 'backup')))
+        self.assertIn('mount /dev/sdb1 /mnt/backup', self.helper_calls())
+        self.press('diskmount', 4)                                                # now Unmount
+        self.dump(r'^msg=Let go of sdb1 \(it was at /mnt/backup\)')
+        self.dump(r'^blk 4 sdb1 .* mount= nmount=0 ')
+        self.assertIn('umount /dev/sdb1', self.helper_calls())
+        self.rail('undo')                                                         # taken back: mounted again
+        self.yes()
+        self.dump(r'^msg=Undone: Let go of sdb1')
+        self.dump(r'^blk 4 sdb1 .* mount=/mnt/backup nmount=1 ')
+
+    def test_at_startup_adds_and_takes_out_a_line_of_fstab_in_a_change_to_look_at(self):
+        self.drives_start()
+        self.dump(r'^drives state=2 n=5 ')
+        self.assertNotIn('hit diskboot 2 ', self.dump(r'^fstab '))                # the system's partitions have none
+        self.press('diskboot', 4)
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff \+ UUID=bbbb-2222 /mnt/backup ext4 defaults,nofail 0 2$')
+        self.assertNotIn('bbbb-2222', self.read('etc/fstab'))                     # a draft until it is applied
+        self.press('apply')
+        self.log_in()
+        self.dump(r'^msg=/etc/fstab is saved, checked and in use')
+        self.assertEqual(self.read('etc/fstab'), '# fstab\n/dev/disk/by-uuid/eafc6e96-0001 / ext4 defaults 0 1\nUUID=0C46-A302 /boot/efi vfat defaults 0 1\nUUID=bbbb-2222 /mnt/backup ext4 defaults,nofail 0 2\n')
+        calls = self.helper_calls()
+        self.assertIn('findmnt --verify', calls)
+        self.assertIn('systemctl daemon-reload', calls)
+        for _ in range(4):                                                        # back up the sidebar to the server's own page (its Storage tab is still the one shown) ...
+            ctl.tap(KEY_UP)
+        self.dump(r'^page=host tab=1 ')
+        self.dump(r'^fline 2 UUID=bbbb-2222 /mnt/backup ext4$')
+        self.press('diskboot', 4)                                                 # ... and At startup: off takes the line out again
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff - UUID=bbbb-2222 /mnt/backup ext4 defaults,nofail 0 2$')
+
+    def test_a_fstab_that_findmnt_refuses_is_put_back(self):
+        self.drives_start()
+        self.dump(r'^drives state=2 n=5 ')
+        self.press('diskboot', 4)
+        self.dump(r'^page=changes ')
+        open(os.path.join(self.root, 'fail-findmnt'), 'w').close()                # findmnt --verify finds an error
+        before = self.read('etc/fstab')
+        self.press('apply')
+        self.log_in()
+        self.dump(r'^msg=.*The check refused it, the old file is back')
+        self.assertEqual(self.read('etc/fstab'), before)
 
     def test_a_disk_that_hides_its_health_says_so(self):
         self.drives_start(FAKE_SMARTCTL_NONE='1')

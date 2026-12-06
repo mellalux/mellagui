@@ -1031,7 +1031,9 @@ void launcher_activate(struct lm_wm *wm, int kind, int index)
             break;
         }
         launcher_set(wm, false, NULL);
+        wm->from_launcher = true;
         dock_launch(wm, it, di, true);
+        wm->from_launcher = false;
         break;
     }
     case LM_PICK_LAUNCHER_PAGE:

@@ -321,6 +321,107 @@ bool settings_present(struct lm_wm *wm)
     return wm->settings_spawn_ms && (int64_t)lm_now_ms() - wm->settings_spawn_ms < 4000;
 }
 
+/* ---- the launcher's start-up icon -------------------------------------------------------------------------------------------------- */
+
+#define SPLASH_SIZE 224             /* the icon in the middle of the screen */
+#define SPLASH_MIN_MS 700           /* it stays at least this long, even when the window comes sooner */
+#define SPLASH_IN_MS 150
+#define SPLASH_OUT_MS 250
+
+static struct lm_output *splash_output(const struct lm_wm *wm)
+{
+    if (!wm->srv->backend)
+        return NULL;
+    struct lm_output *o;
+    lm_list_for_each(o, &wm->srv->backend->outputs, link)
+        if (!strcmp(o->name, wm->splash.out))
+            return o;
+    return NULL;
+}
+
+static void splash_damage(struct lm_wm *wm)
+{
+    struct lm_output *o = splash_output(wm);
+    if (!o)
+        return;
+    int s = SPLASH_SIZE * 3 / 2;                                      /* (room for the swelling) */
+    struct lm_rect r = lm_rect_make(o->x + o->width / 2 - s / 2, o->y + o->height / 2 - s / 2, s, s);
+    damage_rect(wm, &r);
+}
+
+/* A program the launcher started: until its window shows up an icon of it swells and shrinks in the middle of the screen, like the dock's. */
+static void splash_begin(struct lm_wm *wm, const struct lm_dock_item *it)
+{
+    if (anim_duration(wm) <= 0 || lm_lock_active(wm->srv->lock))      /* no window animations = none of this either */
+        return;
+    struct lm_output *o = dock_output(wm);
+    if (!o)
+        return;
+    splash_damage(wm);
+    wm->splash.on = true;
+    wm->splash.started = false;                                       /* (it shows when the card has sunk into its button) */
+    wm->splash.ending = false;
+    wm->splash.ms = (int64_t)lm_now_ms();
+    wm->splash.base = dock_window_count(wm, it);
+    wm->splash.item = *it;
+    snprintf(wm->splash.out, sizeof(wm->splash.out), "%s", o->name);
+    if (wm->dock_anim)
+        lm_timer_arm_ms(wm->dock_anim, DOCK_ANIM_MS, DOCK_ANIM_MS);
+    splash_damage(wm);
+}
+
+bool splash_info(struct lm_wm *wm, struct lm_dock_info *d)
+{
+    struct lm_output *o = wm->splash.on && wm->splash.started && !wm->launcher_open && !wm->bubble.active ? splash_output(wm) : NULL;
+    if (!o)
+        return false;
+    int64_t now = (int64_t)lm_now_ms(), age = now - wm->splash.ms;
+    float ph = (float)(age % DOCK_BOUNCE_PERIOD_MS) / (float)DOCK_BOUNCE_PERIOD_MS;
+    float k = 1.0f + DOCK_PULSE * (0.5f - 0.5f * cosf(6.2831853f * ph));
+    float a = LM_MIN((float)age / SPLASH_IN_MS, 1.0f);
+    if (wm->splash.ending)
+        a = LM_MIN(a, 1.0f - (float)(now - wm->splash.end_ms) / SPLASH_OUT_MS);
+    int s = (int)lroundf((float)SPLASH_SIZE * k);
+    memset(d, 0, sizeof(*d));
+    d->output = o;
+    d->hover = -1;
+    d->n = 1;
+    d->icon[0].box = lm_rect_make(o->x + o->width / 2 - s / 2, o->y + o->height / 2 - s / 2, s, s);
+    d->icon[0].item = &wm->splash.item;
+    d->icon[0].launching = true;
+    d->icon[0].alpha = (uint8_t)lroundf(255.0f * LM_CLAMP(a, 0.0f, 1.0f));
+    d->rect = d->icon[0].box;
+    return true;
+}
+
+/* Steps it: ends it (the window is there and the minimum is over, or the limit) and fades it out. True while it needs the timer. */
+static bool splash_tick(struct lm_wm *wm, int64_t now, int64_t limit)
+{
+    if (!wm->splash.on)
+        return false;
+    splash_damage(wm);
+    if (!wm->splash.started) {
+        if (wm->bubble.active || wm->launcher_open)                   /* the launcher's card is still sinking away: the icon waits */
+            return true;
+        wm->splash.started = true;
+        wm->splash.ms = now;
+        if (dock_window_count(wm, &wm->splash.item) > wm->splash.base) {      /* the window came meanwhile: nothing to wait for */
+            wm->splash.on = false;
+            return false;
+        }
+    }
+    int64_t age = now - wm->splash.ms;
+    if (!wm->splash.ending && ((dock_window_count(wm, &wm->splash.item) > wm->splash.base && age >= SPLASH_MIN_MS) || age > limit)) {
+        wm->splash.ending = true;
+        wm->splash.end_ms = now;
+    }
+    if (wm->splash.ending && now - wm->splash.end_ms >= SPLASH_OUT_MS) {
+        wm->splash.on = false;
+        return false;
+    }
+    return true;
+}
+
 void dock_launch(struct lm_wm *wm, const struct lm_dock_item *it, int i, bool reuse)
 {
     bool is_settings = !dock_special(it) && dock_app_matches(it->match, "mellagui.settings");
@@ -345,12 +446,16 @@ void dock_launch(struct lm_wm *wm, const struct lm_dock_item *it, int i, bool re
      * instance (two terminals): the program is started again. */
     if (best && !(best == wm->focused && !best->minimized && best->workspace == wm->workspace)) {
         lm_wm_focus_window(wm, best);
-    } else if (lm_server_spawn(wm->srv, it->cmd) > 0 && i >= 0 && i < LM_DOCK_MAX) {
-        wm->dock_launch_ms[i] = (int64_t)lm_now_ms();                 /* the icon swells until a window of the program shows up */
-        wm->dock_launch_base[i] = dock_window_count(wm, it);
-        if (wm->dock_anim)
-            lm_timer_arm_ms(wm->dock_anim, DOCK_ANIM_MS, DOCK_ANIM_MS);
-        dock_damage(wm);
+    } else if (lm_server_spawn(wm->srv, it->cmd) > 0) {
+        if (wm->from_launcher)
+            splash_begin(wm, it);                                     /* the launcher is gone at once: its icon swells in the middle of the screen */
+        if (i >= 0 && i < LM_DOCK_MAX) {
+            wm->dock_launch_ms[i] = (int64_t)lm_now_ms();             /* the icon swells until a window of the program shows up */
+            wm->dock_launch_base[i] = dock_window_count(wm, it);
+            if (wm->dock_anim)
+                lm_timer_arm_ms(wm->dock_anim, DOCK_ANIM_MS, DOCK_ANIM_MS);
+            dock_damage(wm);
+        }
     }
 }
 
@@ -656,6 +761,8 @@ void dock_anim_tick(void *data)
         else
             any = true;
     }
+    if (splash_tick(wm, now, limit))
+        any = true;
     float target = wm->dock_shown ? 1.0f : 0.0f;
     if (lm_dock.autohide && wm->dock_vis != target) {
         float dur = (float)(wm->dock_shown ? DOCK_RISE_MS : DOCK_MELT_MS);

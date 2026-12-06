@@ -399,6 +399,17 @@ struct lm_wm {
     int64_t dock_launch_ms[LM_DOCK_MAX];
     int dock_launch_base[LM_DOCK_MAX];
     struct lm_timer *dock_anim;
+    /* a program the LAUNCHER has started and that has no window yet: its icon swells in the middle of the screen (like the dock's) */
+    struct {
+        bool on;
+        bool started;                   /* the launcher's card has gone: the icon shows */
+        bool ending;                    /* the window is there: the icon fades out */
+        int64_t ms, end_ms;
+        int base;                       /* windows of the program at the start */
+        char out[32];                   /* the output it is on (by name) */
+        struct lm_dock_item item;       /* a copy: the launcher's list may change while it swells */
+    } splash;
+    bool from_launcher;                 /* dock_launch was called by a click in the launcher */
     struct lm_timer *launcher_edge_timer;   /* while an icon is carried at the edge: looks again every 100 ms, so a hand that does not move still turns the page */
     struct lm_idle *refit;      /* after an output went away: fit the maximized / fullscreen windows to what is left, once the output is out of the list */
     /* Alt+Tab: the list is open while Alt is held; windows most recently used first */
@@ -575,6 +586,8 @@ void power_set(struct lm_wm *wm, bool open, struct lm_output *o);
 bool power_suspend_off(const struct lm_wm *wm);
 void dock_activate(struct lm_wm *wm, int i, bool reuse);
 void dock_anim_tick(void *data);
+/* The launcher's start-up icon (see wm_dock.c): fills the scene item (false = none now); its box for damage. */
+bool splash_info(struct lm_wm *wm, struct lm_dock_info *d);
 bool dock_app_matches(const char *match, const char *app_id);
 void dock_damage(struct lm_wm *wm);
 void dock_drag_finish(struct lm_wm *wm);

@@ -15573,7 +15573,7 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -17119,6 +17119,65 @@ class TestServer(Base):
         text = self.dump(r'^page=changes ')
         self.assertRegex(text, r'(?m)^diff - \[homes\]$')
         self.assertRegex(text, r'(?m)^diff \+     valid users = ada bob$')
+
+    def test_samba_passwords_are_listed_added_changed_and_taken_away(self):
+        """Samba's own passwords (the second half of the File Sharing page, for the administrator): `smbuser list` / `set` / `del` of the helper
+        (pdbedit -L, smbpasswd -a -s, smbpasswd -x); only a person of the Users page, and the two passwords must be the same."""
+        self.smb_start()
+        with open(os.path.join(self.root, 'samba-users'), 'w') as f:
+            f.write('ada\n')
+        self.end()
+        self.dump(r'^smbu state=0 ')                                              # (not asked before the administrator is in)
+        self.press('login')
+        self.log_in()
+        self.dump(r'^smbu state=2 err= name=ada$')
+        self.end()
+        self.press('smbadd')
+        self.dump(r'^acct act=10 ')
+        self.type('zed')                                                          # nobody of that name
+        ctl.tap(KEY_TAB)
+        self.type('pwa')
+        ctl.tap(KEY_TAB)
+        self.type('pwa')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=10 .* err=There is nobody of that name')
+        ctl.tap(KEY_ESC)
+        self.dump(r' confirm=0 ')
+        self.end()
+        self.press('smbadd')
+        self.type('bob')
+        ctl.tap(KEY_TAB)
+        self.type('pwa')
+        ctl.tap(KEY_TAB)
+        self.type('pwb')                                                          # not the same
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=10 .* err=The two are not the same')
+        ctl.tap(14)
+        self.type('a')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Samba password of bob set')
+        self.dump(r'^smbu state=2 err= name=ada name=bob$')
+        self.assertEqual(self.read('smbpasswords'), 'bob pwa\n')
+        self.end()
+        self.press('smbpass', 0)                                                  # ada
+        self.dump(r'^acct act=11 name=ada ')
+        self.type('new')
+        ctl.tap(KEY_TAB)
+        self.type('new')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Samba password of ada set')
+        self.assertEqual(self.read('smbpasswords'), 'bob pwa\nada new\n')
+        self.dump(r'^smbu state=2 err= name=bob name=ada$')
+        self.end()
+        self.press('smbdel', 0)                                                   # bob
+        self.dump(r'^acct act=12 name=bob ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=bob is out of Samba')
+        self.dump(r'^smbu state=2 err= name=ada$')
+        calls = self.helper_calls()
+        self.assertIn('smbpasswd -a -s bob', calls)
+        self.assertIn('smbpasswd -x bob', calls)
+        self.assertNotIn('smbpasswd -a -s zed', calls)
 
     def test_samba_that_does_not_like_the_file_leaves_it_as_it_was(self):
         self.smb_start()

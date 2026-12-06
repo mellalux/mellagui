@@ -829,6 +829,77 @@ static void account_cmd(const char *line, const char *data, size_t n)
     }
 }
 
+/* Samba's own passwords: `smbuser list` (the names that have one), `smbuser set NAME LEN` + the password (smbpasswd -a adds the name or changes
+ * the password), `smbuser del NAME` (smbpasswd -x). Only people of this program's (as with `account`): a system account never gets one here. */
+static bool smbuser_len(const char *line, size_t *n)
+{
+    char verb[16], name[64];
+    unsigned long long k = 0;
+    *n = 0;
+    if (strncmp(line, "smbuser ", 8))
+        return true;
+    if (sscanf(line + 8, "%15s", verb) == 1 && !strcmp(verb, "set")) {
+        if (sscanf(line + 8, "%15s %63s %llu", verb, name, &k) != 3 || k > SRV_PW_MAX)
+            return false;
+        *n = (size_t)k;
+    }
+    return true;
+}
+
+static void smbuser_cmd(const char *line, const char *data, size_t n)
+{
+    char buf[256], *sv, out[4000];
+    snprintf(buf, sizeof(buf), "%.250s", line + 8);
+    char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv);
+    if (verb && !strcmp(verb, "list") && !name) {
+        const char *argv[] = { "pdbedit", "-L", NULL };
+        int rc = run(argv, out, sizeof(out));
+        if (rc != 0) {
+            reply("err", "%s", out[0] ? out : "pdbedit failed");
+            return;
+        }
+        char names[2000];
+        size_t k = 0;
+        for (const char *l = out; *l;) {                                /* "name:uid:Full name" lines: the names only */
+            size_t len = strcspn(l, "\n"), nl = strcspn(l, ":");
+            if (nl > len)
+                nl = len;
+            if (nl > 0 && nl < 64 && k + nl + 1 < sizeof(names)) {
+                memcpy(names + k, l, nl);
+                k += nl;
+                names[k++] = '\n';
+            }
+            l += len + (l[len] ? 1 : 0);
+        }
+        reply_data("ok", names, k);
+        return;
+    }
+    if (!verb || !name || !srv_name_ok(name) || (strcmp(verb, "set") && strcmp(verb, "del"))) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    if (!person(name, NULL))
+        return;
+    if (!strcmp(verb, "del")) {
+        const char *argv[] = { "smbpasswd", "-x", name, NULL };
+        done(run(argv, out, sizeof(out)), out, "removed");
+        return;
+    }
+    if (!password_ok(data, n)) {
+        reply("err", "That is not a password this program takes");
+        return;
+    }
+    char in[2 * SRV_PW_MAX + 4];                                        /* smbpasswd -s reads the password and the same once more */
+    memcpy(in, data, n);
+    in[n] = '\n';
+    memcpy(in + n + 1, data, n);
+    in[2 * n + 1] = '\n';
+    const char *argv[] = { "smbpasswd", "-a", "-s", name, NULL };
+    int rc = run_in(argv, out, sizeof(out), in, 2 * n + 2);
+    explicit_bzero(in, sizeof(in));
+    done(rc, out, "set");
+}
+
 static void group_cmd(const char *line)
 {
     char buf[1024], *sv, out[2000];
@@ -1382,6 +1453,16 @@ int main(void)
                 if (len < used + n)
                     break;
                 account_cmd(cmd, in + used, n);
+                used += n;
+            } else if (!strncmp(cmd, "smbuser ", 8)) {
+                size_t n;
+                if (!smbuser_len(cmd, &n)) {
+                    g_stop = 1;                                         /* (the bytes that follow cannot be told from requests) */
+                    break;
+                }
+                if (len < used + n)
+                    break;
+                smbuser_cmd(cmd, in + used, n);
                 used += n;
             } else if (!strncmp(cmd, "apache ", 7)) {
                 apache_cmd(cmd);

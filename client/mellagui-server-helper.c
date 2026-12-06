@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include "srvrules.h"
+#include "srvufw.h"
 
 #define BACKUPS "/var/backups/mellagui-server"
 #define IDLE_MS (15 * 60 * 1000)
@@ -42,7 +43,12 @@ static struct {                         /* a change that waits to be confirmed *
     size_t oldlen;
     char kept[PATH_MAX];                /* the backup made of it */
     long long until;
+    bool ufw;                           /* the firewall: the three files of UFW_PATHS as they were (NULL: not there), not `path` / `old` */
+    char *snap[3];
+    size_t snaplen[3];
 } g_wait;
+
+static const char *const UFW_PATHS[3] = { "/etc/ufw/user.rules", "/etc/ufw/user6.rules", "/etc/ufw/ufw.conf" };
 
 static long long now_ms(void)
 {
@@ -353,11 +359,17 @@ static void put_back(const char *path, const char *real, const char *old, size_t
     apply(&r, out, sizeof(out));
 }
 
+static void ufw_restore(void);
+
+/* `why` has one %s: "the old file is" / "the old rules are". */
 static void wait_end(bool revert, const char *word, const char *why)
 {
     if (!g_wait.on)
         return;
-    if (revert) {
+    const char *noun = g_wait.ufw ? "the old rules are" : "the old file is";
+    if (revert && g_wait.ufw) {
+        ufw_restore();
+    } else if (revert) {
         char full[PATH_MAX], *real;
         snprintf(full, sizeof(full), "%s%s", g_root, g_wait.path);
         real = realpath(full, NULL);
@@ -368,8 +380,14 @@ static void wait_end(bool revert, const char *word, const char *why)
     }
     free(g_wait.old);
     g_wait.old = NULL;
-    g_wait.on = false;
-    reply(word, "%s: %s", g_wait.path, why);
+    for (int i = 0; i < 3; i++) {
+        free(g_wait.snap[i]);
+        g_wait.snap[i] = NULL;
+    }
+    g_wait.on = g_wait.ufw = false;
+    char text[300];
+    snprintf(text, sizeof(text), why, noun);
+    reply(word, "%s: %s", g_wait.path, text);
 }
 
 /* The whole way of a change: compare, keep the old file, write (`data` NULL: remove), check, take into use, wait for the word where it matters. */
@@ -873,6 +891,195 @@ static void group_cmd(const char *line)
     }
 }
 
+/* ---- the firewall (ufw) --------------------------------------------------------------------------------------------------- */
+
+/* What the firewall was, as three files: a change that is not confirmed puts them back and loads them (ufw has no undo of its own). */
+static void ufw_snapshot(void)
+{
+    for (int i = 0; i < 3; i++) {
+        char full[PATH_MAX];
+        snprintf(full, sizeof(full), "%s%s", g_root, UFW_PATHS[i]);
+        free(g_wait.snap[i]);
+        g_wait.snap[i] = slurp(full, &g_wait.snaplen[i]);
+    }
+}
+
+static void ufw_restore(void)
+{
+    char out[1000];
+    for (int i = 0; i < 3; i++) {
+        char full[PATH_MAX];
+        snprintf(full, sizeof(full), "%s%s", g_root, UFW_PATHS[i]);
+        if (g_wait.snap[i])
+            put_file(full, g_wait.snap[i], g_wait.snaplen[i]);
+        else
+            unlink(full);
+    }
+    bool was_on = false;
+    if (g_wait.snap[2]) {
+        g_wait.snap[2][g_wait.snaplen[2]] = 0;                          /* (slurp leaves room for it) */
+        was_on = strstr(g_wait.snap[2], "ENABLED=yes") != NULL;
+    }
+    const char *argv[] = { "ufw", "--force", was_on ? "enable" : "disable", NULL };
+    run(argv, out, sizeof(out));
+}
+
+/* Runs a firewall change: `guard` makes it wait for the window's word (the old rules come back otherwise). */
+static void ufw_change(const char *const *argv, bool guard, const char *ok_text)
+{
+    char out[3000];
+    if (g_wait.on) {
+        reply("err", "Another change waits to be confirmed first");
+        return;
+    }
+    if (guard)
+        ufw_snapshot();
+    int rc = run(argv, out, sizeof(out));
+    if (rc != 0) {
+        for (int i = 0; i < 3; i++) {
+            free(g_wait.snap[i]);
+            g_wait.snap[i] = NULL;
+        }
+        reply("err", "%s", out[0] ? out : "ufw failed");
+        return;
+    }
+    if (!guard) {
+        reply("ok", "%s", ok_text);
+        return;
+    }
+    g_wait.on = g_wait.ufw = true;
+    snprintf(g_wait.path, sizeof(g_wait.path), "the firewall");
+    g_wait.until = now_ms() + g_guard_s * 1000LL;
+    reply("guard", "%d", g_guard_s);
+}
+
+static bool ufw_numbered(struct srv_ufw *u, char *out, size_t n)
+{
+    const char *argv[] = { "ufw", "status", "numbered", NULL };
+    if (run(argv, out, n) != 0)
+        return false;
+    srv_ufw_parse(out, u);
+    return true;
+}
+
+/* ufw status | enable | disable | add VERB PROTO PORT FROM | del VERB PROTO PORT FROM | rm N TO|ACTION|FROM | default POLICY DIR */
+static void ufw_cmd(const char *line)
+{
+    char buf[512], *sv, out[16384];
+    snprintf(buf, sizeof(buf), "%s", line + 4);
+    char *sub = strtok_r(buf, " ", &sv);
+    if (!sub) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    if (!strcmp(sub, "status")) {
+        const char *argv[] = { "ufw", "status", "numbered", NULL };
+        int rc = run(argv, out, sizeof(out));
+        if (rc == 0)
+            reply_data("ok", out, strlen(out));
+        else
+            reply_data("err", out, strlen(out));
+    } else if (!strcmp(sub, "enable") || !strcmp(sub, "disable")) {
+        const char *argv[] = { "ufw", "--force", sub, NULL };
+        ufw_change(argv, !strcmp(sub, "enable"), !strcmp(sub, "enable") ? "on" : "off");
+    } else if (!strcmp(sub, "default")) {
+        char *pol = strtok_r(NULL, " ", &sv), *dir = strtok_r(NULL, " ", &sv);
+        if (!pol || !dir || strtok_r(NULL, " ", &sv) || (strcmp(pol, "allow") && strcmp(pol, "deny") && strcmp(pol, "reject")) ||
+            (strcmp(dir, "incoming") && strcmp(dir, "outgoing"))) {
+            reply("err", "Not something this program does");
+            return;
+        }
+        const char *argv[] = { "ufw", "default", pol, dir, NULL };
+        ufw_change(argv, true, "done");
+    } else if (!strcmp(sub, "add") || !strcmp(sub, "del")) {
+        char *verb = strtok_r(NULL, " ", &sv), *proto = strtok_r(NULL, " ", &sv), *port = strtok_r(NULL, " ", &sv), *from = strtok_r(NULL, " ", &sv);
+        if (!verb || !proto || !port || !from || strtok_r(NULL, " ", &sv) || !srv_ufw_verb_ok(verb) || !srv_ufw_port_ok(port, proto) || !srv_ufw_src_ok(from)) {
+            reply("err", "That is not a rule this program takes");
+            return;
+        }
+        bool del = !strcmp(sub, "del");
+        const char *argv[16];
+        int n = 0;
+        argv[n++] = "ufw";
+        if (del) {
+            argv[n++] = "--force";
+            argv[n++] = "delete";
+        }
+        argv[n++] = verb;
+        if (strcmp(proto, "any")) {
+            argv[n++] = "proto";
+            argv[n++] = proto;
+        }
+        argv[n++] = "from";
+        argv[n++] = !strcmp(from, "any") ? "any" : from;
+        argv[n++] = "to";
+        argv[n++] = "any";
+        argv[n++] = "port";
+        argv[n++] = port;
+        argv[n] = NULL;
+        bool guard = del || (strcmp(verb, "allow") && strcmp(verb, "limit"));      /* (a rule that lets people in cannot lock anyone out) */
+        ufw_change(argv, guard, del ? "removed" : "added");
+    } else if (!strcmp(sub, "rm")) {
+        char *num = strtok_r(NULL, " ", &sv), *expect = sv;
+        int want = num ? atoi(num) : 0;
+        struct srv_ufw u;
+        if (want < 1 || !expect || !*expect) {
+            reply("err", "Not something this program does");
+            return;
+        }
+        if (!ufw_numbered(&u, out, sizeof(out))) {
+            reply("err", "%s", out);
+            return;
+        }
+        int hit = -1;
+        char key[240];
+        for (int i = 0; i < u.n; i++) {
+            snprintf(key, sizeof(key), "%s|%s|%s", u.r[i].to, u.r[i].action, u.r[i].from);
+            if (u.r[i].num == want && !strcmp(key, expect))
+                hit = i;
+        }
+        if (hit < 0) {
+            reply("err", "The rules changed meanwhile: look at the list again");
+            return;
+        }
+        int twin = -1;                                                  /* the rule of the other address family, if it is the same one */
+        if (!u.r[hit].v6)
+            for (int i = hit + 1; i < u.n; i++) {
+                char to[72], from[72];
+                snprintf(to, sizeof(to), "%s (v6)", u.r[hit].to);
+                snprintf(from, sizeof(from), "%s (v6)", u.r[hit].from);
+                if (u.r[i].v6 && !strcmp(u.r[i].to, to) && !strcmp(u.r[i].action, u.r[hit].action) && !strcmp(u.r[i].from, from))
+                    twin = i;
+            }
+        if (g_wait.on) {
+            reply("err", "Another change waits to be confirmed first");
+            return;
+        }
+        ufw_snapshot();
+        char nums[2][12];
+        snprintf(nums[0], sizeof(nums[0]), "%d", twin >= 0 ? u.r[twin].num : u.r[hit].num);
+        snprintf(nums[1], sizeof(nums[1]), "%d", u.r[hit].num);
+        for (int k = 0; k < (twin >= 0 ? 2 : 1); k++) {                 /* the higher number first: the lower one keeps its place */
+            const char *argv[] = { "ufw", "--force", "delete", nums[k], NULL };
+            if (run(argv, out, sizeof(out)) != 0) {
+                ufw_restore();
+                for (int i = 0; i < 3; i++) {
+                    free(g_wait.snap[i]);
+                    g_wait.snap[i] = NULL;
+                }
+                reply("err", "%s", out[0] ? out : "ufw failed");
+                return;
+            }
+        }
+        g_wait.on = g_wait.ufw = true;
+        snprintf(g_wait.path, sizeof(g_wait.path), "the firewall");
+        g_wait.until = now_ms() + g_guard_s * 1000LL;
+        reply("guard", "%d", g_guard_s);
+    } else {
+        reply("err", "Not something this program does");
+    }
+}
+
 static void on_signal(int sig)
 {
     (void)sig;
@@ -913,7 +1120,7 @@ int main(void)
     while (!g_stop) {
         long long now = now_ms();
         if (g_wait.on && now >= g_wait.until) {
-            wait_end(true, "reverted", "not confirmed in time, the old file is back");
+            wait_end(true, "reverted", "not confirmed in time, %s back");
             last = now;
         }
         if (!g_wait.on && now - last > IDLE_MS)
@@ -964,6 +1171,8 @@ int main(void)
                     break;
                 account_cmd(cmd, in + used, n);
                 used += n;
+            } else if (!strncmp(cmd, "ufw ", 4)) {
+                ufw_cmd(cmd);
             } else if (!strncmp(cmd, "group ", 6)) {
                 group_cmd(cmd);
             } else if (!strncmp(cmd, "unit ", 5)) {
@@ -989,7 +1198,7 @@ int main(void)
                     reply("err", "Nothing waits to be confirmed");
             } else if (!strcmp(cmd, "revert")) {
                 if (g_wait.on)
-                    wait_end(true, "ok", "the old file is back");
+                    wait_end(true, "ok", "%s back");
                 else
                     reply("err", "Nothing waits to be confirmed");
             } else if (!strcmp(cmd, "quit")) {
@@ -1007,6 +1216,6 @@ int main(void)
             break;
     }
     if (g_wait.on)                                                      /* the window is gone: nobody can say it is all right */
-        wait_end(true, "reverted", "the window closed before it was confirmed, the old file is back");
+        wait_end(true, "reverted", "the window closed before it was confirmed, %s back");
     return 0;
 }

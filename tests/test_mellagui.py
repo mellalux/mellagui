@@ -15359,6 +15359,9 @@ class TestServer(Base):
             'proc/net/route': 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n'
                               'enxtest1\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\n',
             'etc/resolv.conf': 'nameserver 127.0.0.53\nnameserver 192.168.1.1\n',
+            'etc/ufw/ufw.conf': 'ENABLED=yes\n',
+            'etc/ufw/user.rules': 'allow tcp any 22 46\n',
+            'etc/default/ufw': 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\nDEFAULT_OUTPUT_POLICY="ACCEPT"\n',
         }
         os.makedirs(os.path.join(root, 'etc/ssh/sshd_config.d'))
         os.makedirs(os.path.join(root, 'run'))
@@ -15383,7 +15386,7 @@ class TestServer(Base):
         self.opened = os.path.join(d, 'opened')
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
-        for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan'):
+        for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -16084,6 +16087,128 @@ class TestServer(Base):
                            capture_output=True, timeout=20, env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=bin))
         self.assertRegex(r.stdout, r'(?s)^ready\nerr \d+\nThe check refused it, the old file is back:\nInvalid YAML')
         self.assertFalse(os.path.exists(os.path.join(root, 'etc/netplan/99-mellagui.yaml')))
+
+
+    # ---- the firewall form (ufw; tests/fake_server_prog.py is `ufw`: a rule for "any" has a v6 twin row, as in the real list) ----
+    def fw_start(self, **env):
+        self.start(FAKE_SYSTEMCTL_FW='1', MELLAGUI_HELPER_GUARD='2', **env)
+        self.go_to(9, 'Firewall')                                                 # SSH, Websites, Databases, Firewall
+        self.dump(r'^fw state=0 on=1 in=deny out=allow rules=0 ')                # (what the files say: no login needed)
+
+    def fw_login(self):
+        self.rail('login')
+        self.log_in()
+        self.dump(r'^fw state=2 on=1 .* rules=2 ')
+
+    def test_the_firewall_page_shows_its_state_and_after_the_login_its_rules(self):
+        self.fw_start()
+        self.fw_login()
+        text = self.dump(r'^fwrule 1 ')
+        self.assertRegex(text, r'(?m)^fwrule 0 1 0 22/tcp\|ALLOW IN\|Anywhere$')
+        self.assertRegex(text, r'(?m)^fwrule 1 2 1 22/tcp \(v6\)\|ALLOW IN\|Anywhere \(v6\)$')       # (the twin is not a row of its own: hidden=1)
+        self.assertRegex(text, r'(?m)^fw .* ssh=1 ')
+        self.assertNotRegex(text, r'(?m)^hit fwdel 1 ')
+        self.assertRegex(text, r'(?m)^hit fwdel 0 ')
+
+    def test_a_rule_that_lets_people_in_is_added_at_once_and_undone_after_the_question(self):
+        self.fw_start()
+        self.fw_login()
+        ctl.tap(107)                                                              # End: the form of a new rule lies below
+        time.sleep(0.4)
+        self.press('fwfield', 1)
+        self.type_text('80')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Added the rule: allow tcp port 80 from anywhere  -  Ctrl\+Z undoes it$')
+        self.dump(r'^fw state=2 .* rules=4 ')
+        self.assertIn('allow tcp any 80 46\n', self.read('etc/ufw/user.rules'))
+        self.undo()
+        self.yes()
+        self.dump(r'confirm=3 ')                                                 # taking a rule away is kept only when confirmed
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Undone: Added the rule: allow tcp port 80 from anywhere$')
+        self.assertNotIn('80', self.read('etc/ufw/user.rules'))
+        self.assertEqual([c for c in self.helper_calls() if c != 'ufw status numbered'],
+                         ['ufw allow proto tcp from any to any port 80', 'ufw --force delete allow proto tcp from any to any port 80'])
+
+    def test_a_rule_that_blocks_comes_back_unless_it_is_kept(self):
+        self.fw_start()
+        self.fw_login()
+        ctl.tap(107)                                                              # End: the form of a new rule lies below
+        time.sleep(0.4)
+        self.press('fwact', 1)                                                    # deny
+        self.press('fwproto', 1)                                                  # udp
+        self.press('fwfield', 1)
+        self.type_text('5353')
+        ctl.tap(KEY_TAB)
+        self.type_text('10.0.0.0/8')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'confirm=3 ')
+        self.assertIn('deny udp 10.0.0.0/8 5353 46\n', self.read('etc/ufw/user.rules'))
+        self.dump(r'^msg=the firewall: not confirmed in time, the old rules are back$')
+        self.assertNotIn('5353', self.read('etc/ufw/user.rules'))
+        self.assertEqual(self.helper_calls()[-1], 'ufw --force enable')          # (loaded again from the old files)
+
+    def test_a_rule_is_deleted_with_its_twin_and_only_when_kept(self):
+        self.fw_start()
+        self.fw_login()
+        self.press('fwdel', 0)
+        self.dump(r'confirm=3 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=the firewall is kept')
+        self.assertEqual(self.read('etc/ufw/user.rules'), '')
+        calls = self.helper_calls()
+        i = calls.index('ufw --force delete 2')                                   # the v6 twin first, after looking at the list
+        self.assertEqual(calls[i - 1:i + 2], ['ufw status numbered', 'ufw --force delete 2', 'ufw --force delete 1'])
+        self.dump(r'^history undo=0 redo=0$')                                    # (a deleted rule is not a step to undo)
+        self.dump(r'^fw state=2 .* rules=0 ')
+
+    def test_the_firewall_is_turned_off_and_on_and_its_defaults_change(self):
+        self.fw_start()
+        self.fw_login()
+        self.press('fwon', 0)
+        self.dump(r'^msg=Turned the firewall off  -  Ctrl\+Z undoes it$')
+        self.dump(r'^fw state=2 on=0 ')
+        self.assertEqual(self.read('etc/ufw/ufw.conf'), 'ENABLED=no\n')
+        self.press('fwon', 1)
+        self.dump(r'confirm=3 ')                                                 # turning it on is the thing that can cut the connection off
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^fw state=2 on=1 ')
+        self.press('fwin', 1)                                                     # incoming: allow
+        self.dump(r'confirm=3 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^fw state=2 on=1 in=allow out=allow ')
+        self.assertIn('DEFAULT_INPUT_POLICY="ACCEPT"', self.read('etc/default/ufw'))
+        self.undo()
+        self.yes()
+        self.dump(r'confirm=3 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^fw state=2 on=1 in=deny out=allow ')
+
+    def test_the_helper_takes_only_rules_it_understands(self):
+        if not os.path.exists(self.HELPER):
+            self.skipTest('mellagui-server-helper not built')
+        d = tempfile.mkdtemp(prefix='helper-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        root = self.tree(d)
+        bin = os.path.join(d, 'bin')
+        os.makedirs(bin)
+        os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, 'ufw'))
+        log = os.path.join(d, 'log')
+        asks = ['ufw add allow tcp 0 any', 'ufw add allow tcp 70000 any', 'ufw add allow tcp 22 1.2.3', 'ufw add allow tcp 22 1.2.3.4/33',
+                'ufw add allow any 6000:6010 any', 'ufw add allow tcp 6010:6000 any', 'ufw add allow tcp 22 any; rm', 'ufw add bogus tcp 22 any',
+                'ufw add allow icmp 22 any', 'ufw add allow tcp 22', 'ufw default allow sideways', 'ufw default maybe incoming', 'ufw rm 1 wrong|ALLOW IN|Anywhere',
+                'ufw rm 0 x', 'ufw rm 1', 'ufw frob', 'ufw']
+        r = subprocess.run([self.HELPER], input='x\nmellagui-server\n' + ''.join(a + '\n' for a in asks), text=True, capture_output=True, timeout=20,
+                           env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=log))
+        out, words = r.stdout[6:], []
+        while out:
+            head, out = out.split('\n', 1)
+            word, n = head.split()
+            words.append((word, out[:int(n)]))
+            out = out[int(n):]
+        self.assertEqual([w for w, _ in words], ['err'] * len(asks), words)
+        self.assertEqual(open(log).read(), 'ufw status numbered\n', 'only the list was asked of ufw, to check the rule to delete')
+        self.assertEqual(open(os.path.join(root, 'etc/ufw/user.rules')).read(), 'allow tcp any 22 46\n')
 
     def read_tree(self, root, name):
         with open(os.path.join(root, name)) as f:

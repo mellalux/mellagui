@@ -7,6 +7,8 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
   sshd -T                  port 22, password logins on, root with a key only
   apache2ctl configtest    refuses an apache2.conf with the word BROKEN in it
   useradd / userdel / groupadd / groupdel / gpasswd    edit $MELLAGUI_HELPER_ROOT/etc/passwd and etc/group the way the real ones do
+  ufw ...                  a firewall in $MELLAGUI_HELPER_ROOT/etc/ufw/{ufw.conf,user.rules} and etc/default/ufw: status numbered, --force enable|disable,
+                           default POLICY DIR, [--force] [delete] VERB [proto P] from SRC to any port PORT, --force delete N (a rule for "any" has a v6 twin row)
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
 import os, sys
@@ -52,6 +54,85 @@ def free_id():
     ids = [int(l.split(':')[2]) for l in lines('/etc/passwd') + lines('/etc/group')]
     return max([999] + [i for i in ids if i < 60000]) + 1
 
+
+
+def ufw_rules():
+    out = []
+    for l in lines('/etc/ufw/user.rules'):
+        f = l.split()
+        out.append({'verb': f[0], 'proto': f[1], 'src': f[2], 'port': f[3], 'mask': f[4]})
+    return out
+
+
+def ufw_save(rules):
+    save('/etc/ufw/user.rules', ['%s %s %s %s %s' % (r['verb'], r['proto'], r['src'], r['port'], r['mask']) for r in rules if r['mask']])
+
+
+def ufw_rows(rules):
+    rows = []
+    for r in rules:
+        if '4' in r['mask']:
+            rows.append((r, '4'))
+    for r in rules:
+        if '6' in r['mask'] and r['src'] == 'any':
+            rows.append((r, '6'))
+    return rows
+
+
+if name == 'ufw':
+    a = [x for x in args if x != '--force']
+    if not os.path.exists(root + '/etc/ufw'):
+        os.makedirs(root + '/etc/ufw')
+    if a[:2] == ['status', 'numbered']:
+        on = 'ENABLED=yes' in text('/etc/ufw/ufw.conf')
+        print('Status: active' if on else 'Status: inactive')
+        if on:
+            print('\n     To                         Action      From\n     --                         ------      ----')
+            for i, (r, fam) in enumerate(ufw_rows(ufw_rules()), 1):
+                to = r['port'] + ('' if r['proto'] == 'any' else '/' + r['proto']) + (' (v6)' if fam == '6' else '')
+                frm = ('Anywhere' if r['src'] == 'any' else r['src']) + (' (v6)' if fam == '6' else '')
+                print('[%2d] %-26s %-11s %s' % (i, to, r['verb'].upper() + ' IN', frm))
+    elif a in (['enable'], ['disable']):
+        save('/etc/ufw/ufw.conf', ['ENABLED=' + ('yes' if a[0] == 'enable' else 'no')])
+    elif a[0] == 'default':
+        pol = {'deny': 'DROP', 'allow': 'ACCEPT', 'reject': 'REJECT'}[a[1]]
+        key = 'DEFAULT_INPUT_POLICY' if a[2] == 'incoming' else 'DEFAULT_OUTPUT_POLICY'
+        rows = [l for l in lines('/etc/default/ufw') if not l.startswith(key)]
+        save('/etc/default/ufw', rows + ['%s="%s"' % (key, pol)])
+    elif a[0] == 'delete' and len(a) == 2 and a[1].isdigit():
+        rows = ufw_rows(ufw_rules())
+        if not 1 <= int(a[1]) <= len(rows):
+            print('ERROR: Could not find rule \'%s\'' % a[1])
+            sys.exit(1)
+        r, fam = rows[int(a[1]) - 1]
+        r['mask'] = r['mask'].replace(fam, '')
+        rules = []
+        seen = set()
+        for x in ufw_rules():
+            if (x['verb'], x['proto'], x['src'], x['port']) == (r['verb'], r['proto'], r['src'], r['port']):
+                x['mask'] = r['mask']
+            rules.append(x)
+        ufw_save(rules)
+    else:
+        delete = a[0] == 'delete'
+        if delete:
+            a = a[1:]
+        verb, a = a[0], a[1:]
+        proto = 'any'
+        if a[0] == 'proto':
+            proto, a = a[1], a[2:]
+        src, port = a[1], a[-1]
+        rules = ufw_rules()
+        key = (verb, proto, src, port)
+        have = [r for r in rules if (r['verb'], r['proto'], r['src'], r['port']) == key]
+        if delete and not have:
+            print('Could not delete non-existent rule')
+            sys.exit(0)
+        if delete:
+            rules = [r for r in rules if r not in have]
+        elif not have:
+            rules.append({'verb': verb, 'proto': proto, 'src': src, 'port': port, 'mask': '46'})
+        ufw_save(rules)
 
 if name == 'useradd':
     who, i = args[-1], free_id()

@@ -67,6 +67,7 @@
 #include "srvnet.h"
 #include "srvrules.h"
 #include "srvsess.h"
+#include "srvufw.h"
 #include "sysinfo.h"
 #include "theme.h"
 #include "uikit.h"
@@ -272,15 +273,16 @@ enum hit_kind {
     H_NONE, H_SIDE, H_TAB, H_SWITCH, H_USWITCH, H_FILE, H_OPEN_LOGS, H_ALERT, H_LOGPRI, H_LOGTIME, H_SEARCH, H_UNIT_CLEAR, H_ALLROW, H_SYSTEM,
     H_RELOAD, H_LINE, H_LOGIN, H_REVIEW, H_RESTORE, H_APPLY, H_DISCARD, H_EDIT, H_PORT, H_SSHPW, H_SSHROOT, H_SSHSAVE, H_UNDO, H_REDO,
     H_UADD, H_UPASS, H_UADMIN, H_UDEL, H_GADD, H_GDEL, H_GMEM, H_MEMBER,
-    H_NIF, H_NMODE, H_NFIELD, H_NSAVE
+    H_NIF, H_NMODE, H_NFIELD, H_NSAVE,
+    H_FWON, H_FWIN, H_FWOUT, H_FWDEL, H_FWACT, H_FWPROTO, H_FWFIELD, H_FWADD
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR };     /* the requests of the helper */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW };    /* what was asked for before logging in */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
@@ -299,6 +301,7 @@ struct step {
     size_t len[2];
     char cmd[2][200];                   /* ST_ACCT: the helper's request that takes it back [0] and that does it again [1] */
     char words[2][160];                 /* ... and what the card says each will do */
+    bool once;                          /* ST_ACCT: nothing takes it back (the step only carries the answer; it is not kept) */
 };
 struct cfile {                          /* a row of "Settings files" */
     char path[256];
@@ -458,6 +461,15 @@ struct app {
     char n_if[24], n_addr[24], n_gw[20], n_dns[80];
     bool n_dhcp;
     int nfocus;                         /* 0 none, 1 address, 2 gateway, 3 DNS */
+    /* the firewall form */
+    int fw_state;                       /* 0 not asked, 1 asked, 2 the rules are there, 3 they cannot be read (fw_err) */
+    struct srv_ufw fw;
+    char fw_err[200];
+    bool fw_files, fw_on;               /* ufw.conf and /etc/default/ufw were read; ENABLED */
+    char fw_in[8], fw_out[8];           /* the default policies: deny / allow / reject */
+    int f_act, f_proto;                 /* the new rule: allow / deny / limit; tcp / udp / both */
+    char f_fport[14], f_ffrom[20];
+    int ffocus;                         /* 0 none, 1 port, 2 from */
     char acct_what[200];                /* what the request that is on its way does, for the message */
     char grp_open[40];                  /* the group whose members show on the Groups page */
     char msg[300];
@@ -1258,6 +1270,7 @@ static void queue_page(struct app *a);
 static void config_list(struct app *a);
 static bool is_ssh(const struct entry *e);
 static bool is_net(const struct entry *e);
+static bool is_fw(const struct entry *e);
 static void ssh_forget(struct app *a);
 
 static void job_done(struct app *a, const struct job *j, int rc, char *out)
@@ -1814,6 +1827,17 @@ static bool is_net(const struct entry *e)
     return e && e->k && !strcmp(e->k->abbr, "Net");
 }
 
+/* The firewall page of a machine that has ufw (not firewalld or plain nftables). */
+static bool is_fw(const struct entry *e)
+{
+    if (!e || !e->k || strcmp(e->k->abbr, "FW"))
+        return false;
+    for (int i = 0; i < e->nunits; i++)
+        if (!strcmp(e->units[i], "ufw.service"))
+            return true;
+    return false;
+}
+
 /* ---- the settings files of a service --------------------------------------------------------------------------------------- */
 
 static void config_add(struct app *a, const char *path, bool dir, int depth, int more)
@@ -2018,6 +2042,9 @@ static void ssh_forget(struct app *a)
     a->net_text = NULL;
     a->net_err[0] = 0;
     a->nfocus = 0;
+    a->fw_state = 0;                                                    /* (the same for the firewall's rules) */
+    a->fw_files = false;
+    a->ffocus = 0;
 }
 
 static void still_busy(struct app *a)
@@ -2084,15 +2111,17 @@ static void acct_wipe(struct app *a)
     explicit_bzero(a->acct.f, sizeof(a->acct.f));
 }
 
-/* Sends a request of the accounts. With `undo` it is a step that can be taken back (Ctrl+Z); `data` is the password that follows. */
-static bool acct_send(struct app *a, const char *cmd, const char *undo, const char *what, const char *w_undo, const char *w_do, const void *data, size_t n)
+/* Sends a request of the helper that has a word to say when it is through (`tag`: T_ACCT, T_UFW). With `undo` it is a step that can be taken back (Ctrl+Z);
+ * T_UFW always has a step (the guard card waits for it), one with `once` when there is no undo. `data` is the password that follows. */
+static bool helper_step(struct app *a, int tag, const char *cmd, const char *undo, const char *what, const char *w_undo, const char *w_do, const void *data,
+                        size_t n)
 {
     if (a->action_busy) {
         still_busy(a);
         return false;
     }
-    struct step *s = undo ? step_new(ST_ACCT, NULL) : NULL;
-    if ((undo && !s) || !srvsess_send(&a->sess, T_ACCT, data, n, "%s", cmd)) {
+    struct step *s = undo || tag == T_UFW ? step_new(ST_ACCT, NULL) : NULL;
+    if (((undo || tag == T_UFW) && !s) || !srvsess_send(&a->sess, tag, data, n, "%s", cmd)) {
         step_free(s);
         still_busy(a);
         return false;
@@ -2100,7 +2129,8 @@ static bool acct_send(struct app *a, const char *cmd, const char *undo, const ch
     snprintf(a->acct_what, sizeof(a->acct_what), "%s", what);
     if (s) {
         snprintf(s->what, sizeof(s->what), "%s", what);
-        snprintf(s->cmd[0], sizeof(s->cmd[0]), "%s", undo);
+        s->once = !undo;
+        snprintf(s->cmd[0], sizeof(s->cmd[0]), "%s", undo ? undo : "");
         snprintf(s->cmd[1], sizeof(s->cmd[1]), "%s", cmd);
         snprintf(s->words[0], sizeof(s->words[0]), "%s", w_undo);
         snprintf(s->words[1], sizeof(s->words[1]), "%s", w_do);
@@ -2111,6 +2141,11 @@ static bool acct_send(struct app *a, const char *cmd, const char *undo, const ch
     a->action_busy = true;
     msg(a, "%s ...", what);
     return true;
+}
+
+static bool acct_send(struct app *a, const char *cmd, const char *undo, const char *what, const char *w_undo, const char *w_do, const void *data, size_t n)
+{
+    return helper_step(a, T_ACCT, cmd, undo, what, w_undo, w_do, data, n);
 }
 
 static void acct_open_card(struct app *a, enum acct_act act, const char *name)
@@ -2424,6 +2459,173 @@ static void net_field(struct app *a, int i, char **buf, size_t *max)
     *max = i == 1 ? sizeof(a->n_addr) : i == 2 ? sizeof(a->n_gw) : sizeof(a->n_dns);
 }
 
+/* ---- the firewall form ------------------------------------------------------------------------------------------------------ */
+
+static const char *const FW_VERBS[] = { "allow", "deny", "limit" };
+static const char *const FW_PROTOS[] = { "tcp", "udp", "any" };
+static const char *const FW_POLICIES[] = { "deny", "allow", "reject" };
+
+/* ufw.conf and /etc/default/ufw are for everybody to read: whether it is on, and the default policies. */
+static void fw_read_files(struct app *a)
+{
+    char buf[4096];
+    a->fw_files = true;
+    a->fw_on = slurp("/etc/ufw/ufw.conf", buf, sizeof(buf)) >= 0 && strstr(buf, "ENABLED=yes") != NULL;
+    snprintf(a->fw_in, sizeof(a->fw_in), "deny");
+    snprintf(a->fw_out, sizeof(a->fw_out), "allow");
+    if (slurp("/etc/default/ufw", buf, sizeof(buf)) < 0)
+        return;
+    static const char *const keys[2] = { "DEFAULT_INPUT_POLICY=", "DEFAULT_OUTPUT_POLICY=" };
+    for (int k = 0; k < 2; k++) {
+        const char *v = strstr(buf, keys[k]);
+        if (!v)
+            continue;
+        v += strlen(keys[k]);
+        if (*v == '"')
+            v++;
+        char *dst = k ? a->fw_out : a->fw_in;
+        snprintf(dst, sizeof(a->fw_in), "%s", !strncmp(v, "ACCEPT", 6) ? "allow" : !strncmp(v, "REJECT", 6) ? "reject" : "deny");
+    }
+}
+
+/* Does `to` ("22/tcp", "80,443/tcp", "6000:6010/tcp") name this port? */
+static bool fw_to_has(const char *to, int port)
+{
+    for (const char *s = to; *s;) {
+        if (!isdigit((unsigned char)*s)) {
+            if (*s == ' ' || *s == '/')
+                break;
+            s++;
+            continue;
+        }
+        char *end;
+        long a = strtol(s, &end, 10), b = a;
+        if (*end == ':')
+            b = strtol(end + 1, &end, 10);
+        if (port >= a && port <= b)
+            return true;
+        s = *end == ',' ? end + 1 : end;
+        if (*end != ',')
+            break;
+    }
+    return false;
+}
+
+/* Is there a rule that lets SSH in (a port, a name, or everything)? A hint before the firewall is turned on, not a promise. */
+static bool fw_lets_ssh_in(const struct app *a)
+{
+    int port = a->ssh_valid ? a->ssh.port : 22;
+    for (int i = 0; i < a->fw.n; i++) {
+        const struct srv_ufw_rule *r = &a->fw.r[i];
+        if (strncmp(r->action, "ALLOW", 5) && strncmp(r->action, "LIMIT", 5))
+            continue;
+        if (!strncmp(r->to, "Anywhere", 8) || !strcasecmp(r->to, "SSH") || !strcasecmp(r->to, "OpenSSH") || fw_to_has(r->to, port))
+            return true;
+    }
+    return false;
+}
+
+/* The rules as shown: the twin of a rule for the other address family (v6) is not a row of its own. */
+static bool fw_hidden(const struct app *a, int i)
+{
+    const struct srv_ufw_rule *r = &a->fw.r[i];
+    if (!r->v6)
+        return false;
+    char to[72], from[72];
+    snprintf(to, sizeof(to), "%.*s", (int)strcspn(r->to, "("), r->to);
+    snprintf(from, sizeof(from), "%.*s", (int)strcspn(r->from, "("), r->from);
+    for (char *s = to + strlen(to); s > to && s[-1] == ' '; )
+        *--s = 0;
+    for (char *s = from + strlen(from); s > from && s[-1] == ' '; )
+        *--s = 0;
+    for (int k = 0; k < a->fw.n; k++)
+        if (!a->fw.r[k].v6 && !strcmp(a->fw.r[k].to, to) && !strcmp(a->fw.r[k].from, from) && !strcmp(a->fw.r[k].action, r->action))
+            return true;
+    return false;
+}
+
+static void fw_ask(struct app *a)
+{
+    if (srvsess_send(&a->sess, T_UFWS, NULL, 0, "ufw status"))
+        a->fw_state = 1;
+}
+
+static void fw_field(struct app *a, int i, char **buf, size_t *max)
+{
+    *buf = i == 1 ? a->f_fport : a->f_ffrom;
+    *max = i == 1 ? sizeof(a->f_fport) : sizeof(a->f_ffrom);
+}
+
+static void fw_turn(struct app *a, int on)
+{
+    if (!a->fw_files || on == (a->fw_on ? 1 : 0) || a->action_busy)
+        return;
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_FW, on, "");
+        return;
+    }
+    char what[100], wu[100], wd[100];
+    snprintf(what, sizeof(what), "Turned the firewall %s", on ? "on" : "off");
+    snprintf(wu, sizeof(wu), "The firewall is %s again.", on ? "off" : "on");
+    snprintf(wd, sizeof(wd), "The firewall is %s.", on ? "on" : "off");
+    helper_step(a, T_UFW, on ? "ufw enable" : "ufw disable", on ? "ufw disable" : "ufw enable", what, wu, wd, NULL, 0);
+}
+
+static void fw_default(struct app *a, int dir, int pol)
+{
+    const char *now = dir ? a->fw_out : a->fw_in, *dn = dir ? "outgoing" : "incoming";
+    if (!a->fw_files || pol < 0 || pol > 2 || !strcmp(now, FW_POLICIES[pol]) || a->action_busy)
+        return;
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_FW, 10 + dir * 3 + pol, "");
+        return;
+    }
+    char cmd[100], undo[100], what[120], wu[120], wd[120];
+    snprintf(cmd, sizeof(cmd), "ufw default %s %s", FW_POLICIES[pol], dn);
+    snprintf(undo, sizeof(undo), "ufw default %s %s", now, dn);
+    snprintf(what, sizeof(what), "Default for %s connections: %s", dn, FW_POLICIES[pol]);
+    snprintf(wu, sizeof(wu), "The default for %s connections is %s again.", dn, now);
+    snprintf(wd, sizeof(wd), "The default for %s connections is %s.", dn, FW_POLICIES[pol]);
+    helper_step(a, T_UFW, cmd, undo, what, wu, wd, NULL, 0);
+}
+
+static void fw_add(struct app *a)
+{
+    if (a->sess.state != SS_ON || a->fw_state != 2)
+        return;
+    const char *verb = FW_VERBS[LM_CLAMP(a->f_act, 0, 2)], *proto = FW_PROTOS[LM_CLAMP(a->f_proto, 0, 2)];
+    char from[24];
+    snprintf(from, sizeof(from), "%s", a->f_ffrom[0] ? a->f_ffrom : "any");
+    if (!srv_ufw_port_ok(a->f_fport, proto)) {
+        msg(a, "%s", strchr(a->f_fport, ':') ? "A range (6000:6010) needs TCP or UDP" : "The port is a number from 1 to 65535");
+        return;
+    }
+    if (!srv_ufw_src_ok(from)) {
+        msg(a, "%s", "From: an address like 192.168.1.5 or a network like 192.168.1.0/24, or nothing for everybody");
+        return;
+    }
+    char cmd[200], undo[200], what[200], wu[200], wd[200];
+    snprintf(cmd, sizeof(cmd), "ufw add %s %s %s %s", verb, proto, a->f_fport, from);
+    snprintf(undo, sizeof(undo), "ufw del %s %s %s %s", verb, proto, a->f_fport, from);
+    snprintf(what, sizeof(what), "Added the rule: %s %s port %s from %s", verb, !strcmp(proto, "any") ? "tcp and udp" : proto, a->f_fport,
+             !strcmp(from, "any") ? "anywhere" : from);
+    snprintf(wu, sizeof(wu), "The rule is gone again: %.150s", what + strlen("Added the rule: "));
+    snprintf(wd, sizeof(wd), "The rule is there again: %.150s", what + strlen("Added the rule: "));
+    if (helper_step(a, T_UFW, cmd, undo, what, wu, wd, NULL, 0))
+        a->f_fport[0] = 0;
+}
+
+static void fw_delete(struct app *a, int i)
+{
+    if (i < 0 || i >= a->fw.n || a->sess.state != SS_ON)
+        return;
+    const struct srv_ufw_rule *r = &a->fw.r[i];
+    char cmd[400], what[300];
+    snprintf(cmd, sizeof(cmd), "ufw rm %d %s|%s|%s", r->num, r->to, r->action, r->from);
+    snprintf(what, sizeof(what), "Deleted the rule: %s %s %s", r->to, r->action, r->from);
+    helper_step(a, T_UFW, cmd, NULL, what, "", "", NULL, 0);
+}
+
 /* ---- the steps that can be taken back --------------------------------------------------------------------------------------- */
 
 static struct step *step_new(enum step_kind kind, const char *path)
@@ -2509,8 +2711,13 @@ static void op_end(struct app *a, bool ok, const char *why)
     if (side < 0) {
         if (ok) {
             if (why)
-                msg(a, "%.220s  -  Ctrl+Z undoes it", why);
-            step_done_new(a, s);
+                msg(a, s->once ? "%.280s" : "%.220s  -  Ctrl+Z undoes it", why);
+            if (s->once) {
+                steps_clear(a, 1);
+                step_free(s);
+            } else {
+                step_done_new(a, s);
+            }
         } else {
             msg(a, "%.290s", why ? why : "It did not happen");
             step_free(s);
@@ -2622,7 +2829,7 @@ static void run_history(struct app *a)
         return;
     }
     if (s->kind == ST_ACCT) {
-        if (!srvsess_send(&a->sess, T_ACCT, NULL, 0, "%s", s->cmd[side])) {
+        if (!srvsess_send(&a->sess, strncmp(s->cmd[side], "ufw ", 4) ? T_ACCT : T_UFW, NULL, 0, "%s", s->cmd[side])) {
             a->op.s = NULL;
             still_busy(a);
             return;
@@ -2925,7 +3132,13 @@ static void run_pending(struct app *a)
         ask_restore(a, a->pend.path);
     else if (what == PEND_HIST)
         ask_history(a, a->pend.j);
-    else if (what == PEND_ACCT)
+    else if (what == PEND_FW) {
+        int j = a->pend.j;
+        if (j < 2)
+            fw_turn(a, j);
+        else
+            fw_default(a, (j - 10) / 3, (j - 10) % 3);
+    } else if (what == PEND_ACCT)
         acct_act(a, (enum acct_act)(a->pend.j / 2), a->pend.path, a->pend.j % 2);
 }
 
@@ -2956,6 +3169,25 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             char no[600];
             snprintf(no, sizeof(no), "%.300s: %s", a->op.s->what, why[0] ? why : "refused");
             op_end(a, false, no);
+        }
+        break;
+    case T_UFWS:
+        if (ok) {
+            srv_ufw_parse(text, &a->fw);
+            a->fw_state = 2;
+        } else {
+            a->fw_state = 3;
+            snprintf(a->fw_err, sizeof(a->fw_err), "ufw: %.190s", why);
+        }
+        break;
+    case T_UFW:
+        if (guard) {
+            open_guard(a, "the firewall", text);
+        } else if (a->op.s) {
+            op_end(a, ok, ok ? a->acct_what : why);
+        } else {
+            a->action_busy = false;
+            msg(a, "%.290s", ok ? a->acct_what : why);
         }
         break;
     case T_NETR:
@@ -3029,6 +3261,8 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             char kept[320];
             snprintf(kept, sizeof(kept), "%s is kept", a->guard_path);
             op_end(a, true, kept);
+            if (!strcmp(a->guard_path, "the firewall"))
+                ssh_forget(a);
         } else {
             char back[320];
             snprintf(back, sizeof(back), "%s is as it was before", a->guard_path);
@@ -3958,6 +4192,86 @@ static int paint_net(struct app *a, int x, int y, int cw)
     return y + 34;
 }
 
+static int paint_fw(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    heading(a, x, y, cw, "Firewall (ufw)");
+    y += 32;
+    if (!a->fw_files) {
+        wlwin_text(w, x, y, "Reading ...", 1, COL_DIM, cw);
+        return y + ROW_H + 6;
+    }
+    static const char *const onoff[] = { "Off", "On" };
+    static const char *const pol[] = { "Deny", "Allow", "Reject" };
+    int sin = !strcmp(a->fw_in, "allow") ? 1 : !strcmp(a->fw_in, "reject") ? 2 : 0, sout = !strcmp(a->fw_out, "allow") ? 1 : !strcmp(a->fw_out, "reject") ? 2 : 0;
+    wlwin_text(w, x, y + 6, "Firewall", 1, COL_DIM, 170);
+    segmented(a, x + 180, y, onoff, 2, a->fw_on ? 1 : 0, H_FWON, true);
+    if (!a->fw_on && a->fw_state == 2 && !fw_lets_ssh_in(a))
+        wlwin_text(w, x + 180 + 130, y + 6, "No rule lets SSH in: turning it on may cut you off", 1, lm_theme.warn, cw - 330);
+    y += 36;
+    wlwin_text(w, x, y + 6, "Incoming connections", 1, COL_DIM, 170);
+    segmented(a, x + 180, y, pol, 3, sin, H_FWIN, true);
+    y += 36;
+    wlwin_text(w, x, y + 6, "Outgoing connections", 1, COL_DIM, 170);
+    segmented(a, x + 180, y, pol, 3, sout, H_FWOUT, true);
+    y += 42;
+    if (a->sess.state != SS_ON) {
+        wlwin_text(w, x, y + 4, "The rules, and changing anything: for the administrator.", 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        return y + 34;
+    }
+    if (a->fw_state != 2) {
+        bool bad = a->fw_state == 3;
+        wlwin_text(w, x, y, bad ? a->fw_err : "Asking ufw ...", 1, bad ? lm_theme.error : COL_DIM, cw);
+        return y + ROW_H + 6;
+    }
+    heading(a, x, y, cw, "Rules");
+    y += 32;
+    int shown = 0;
+    for (int i = 0; i < a->fw.n; i++) {
+        if (fw_hidden(a, i))
+            continue;
+        const struct srv_ufw_rule *r = &a->fw.r[i];
+        bool allow = !strncmp(r->action, "ALLOW", 5), limit = !strncmp(r->action, "LIMIT", 5);
+        wlwin_round_fill(w, x, y, cw, 32, 8, COL_CARD);
+        wlwin_text_bold(w, x + 14, y + 8, r->to, 1, COL_BRIGHT, 230);
+        wlwin_text_bold(w, x + 260, y + 8, r->action, 1, allow ? lm_theme.ok : limit ? lm_theme.warn : lm_theme.error, 110);
+        wlwin_text(w, x + 380, y + 8, strcmp(r->from, "Anywhere") ? r->from : "from anywhere", 1, COL_TEXT, cw - 380 - 100);
+        pill_colour(a, x + cw - 88, y + 3, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_FWDEL, i, true);
+        y += 38;
+        shown++;
+    }
+    if (!shown) {
+        wlwin_text(w, x, y, "No rule. Everything follows the defaults above.", 1, COL_DIM, cw);
+        y += ROW_H + 4;
+    }
+    y += 10;
+    heading(a, x, y, cw, "New rule");
+    y += 34;
+    static const char *const acts[] = { "Allow", "Deny", "Limit" };
+    static const char *const protos[] = { "TCP", "UDP", "Both" };
+    int ax = x + segmented(a, x, y, acts, 3, a->f_act, H_FWACT, true) + 10;
+    segmented(a, ax, y, protos, 3, a->f_proto, H_FWPROTO, true);
+    y += 38;
+    for (int i = 1; i <= 2; i++) {
+        char *buf;
+        size_t max;
+        fw_field(a, i, &buf, &max);
+        bool f = a->ffocus == i;
+        int fx = i == 1 ? x : x + 170, fwid = i == 1 ? 150 : 200;
+        wlwin_round_fill(w, fx, y, fwid, 28, 8, f ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
+        if (!buf[0] && !f)
+            wlwin_text(w, fx + 10, y + 6, i == 1 ? "Port (22 or 6000:6010)" : "From (everybody)", 1, COL_DIM, fwid - 14);
+        else
+            wltext_paint(w, fx + 10, y + 6, fwid - 20, buf, f, COL_TEXT, COL_SEL, COL_TEXT);
+        add_hit(a, fx, y, fwid, 28, H_FWFIELD, i, true);
+    }
+    pill(a, x + 390, y + 1, "Add rule", H_FWADD, 0, true);
+    y += 38;
+    wlwin_text(w, x, y, "A rule that blocks, and every deletion, comes back after 60 seconds unless you keep it.", 1, COL_DIM, cw);
+    return y + ROW_H + 6;
+}
+
 static int paint_ssh(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
@@ -4110,6 +4424,8 @@ static int paint_service(struct app *a, int y)
         y = paint_ssh(a, x, y + 10, cw);
     else if (is_net(e))
         y = paint_net(a, x, y + 10, cw);
+    else if (is_fw(e))
+        y = paint_fw(a, x, y + 10, cw);
     if (e->k) {
         y += 10;
         heading(a, x, y, cw, "Settings files");
@@ -4660,6 +4976,12 @@ static void dump(struct app *a)
     if (a->page == P_SERVICE) {
         for (int i = 0; i < a->ncf; i++)
             fprintf(f, "cfile %d dir=%d more=%d %s\n", i, a->cf[i].dir ? 1 : 0, a->cf[i].more, a->cf[i].path);
+        if (is_fw(cur_entry(a))) {
+            fprintf(f, "fw state=%d on=%d in=%s out=%s rules=%d ssh=%d act=%d proto=%d err=%s\n", a->fw_state, a->fw_on ? 1 : 0, a->fw_in, a->fw_out, a->fw.n,
+                    fw_lets_ssh_in(a) ? 1 : 0, a->f_act, a->f_proto, a->fw_err);
+            for (int i = 0; i < a->fw.n; i++)
+                fprintf(f, "fwrule %d %d %d %s|%s|%s\n", i, a->fw.r[i].num, fw_hidden(a, i) ? 1 : 0, a->fw.r[i].to, a->fw.r[i].action, a->fw.r[i].from);
+        }
         if (is_net(cur_entry(a)))
             fprintf(f, "net state=%d if=%s dhcp=%d addr=%s gw=%s dns=%s differs=%d err=%s\n", a->net_state, a->n_if, a->n_dhcp ? 1 : 0, a->n_addr, a->n_gw,
                     a->n_dns, net_differs(a) ? 1 : 0, a->net_err);
@@ -4923,6 +5245,30 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_NSAVE:
         net_save(a);
+        break;
+    case H_FWON:
+        fw_turn(a, h->arg);
+        break;
+    case H_FWIN:
+    case H_FWOUT:
+        fw_default(a, h->kind == H_FWOUT, h->arg);
+        break;
+    case H_FWDEL:
+        fw_delete(a, h->arg);
+        break;
+    case H_FWACT:
+        a->f_act = h->arg;
+        break;
+    case H_FWPROTO:
+        a->f_proto = h->arg;
+        break;
+    case H_FWFIELD:
+        a->ffocus = h->arg;
+        a->pfocus = a->sfocus = false;
+        a->nfocus = 0;
+        break;
+    case H_FWADD:
+        fw_add(a);
         break;
     case H_SSHPW:
         a->f_pw = h->arg;
@@ -5236,13 +5582,21 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         bool was_port = a->pfocus;
         if (h < 0 || a->hits[h].kind != H_PORT)
             a->pfocus = false;
-        int was_net = a->nfocus;
+        int was_net = a->nfocus, was_fw = a->ffocus;
         if (h < 0 || a->hits[h].kind != H_NFIELD)
             a->nfocus = 0;
+        if (h < 0 || a->hits[h].kind != H_FWFIELD)
+            a->ffocus = 0;
         if (h >= 0) {
             struct hit copy = a->hits[h];
             if (copy.kind == H_SEARCH && was_focus)
                 wltext_click(a->page == P_SVCS ? a->all_filter : a->search, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
+            if (copy.kind == H_FWFIELD && was_fw == copy.arg) {
+                char *buf;
+                size_t max;
+                fw_field(a, copy.arg, &buf, &max);
+                wltext_click(buf, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
+            }
             if (copy.kind == H_NFIELD && was_net == copy.arg) {
                 char *buf;
                 size_t max;
@@ -5319,6 +5673,22 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (ctrl && c == 'q') {
         if (may_close(w))
             w->running = false;
+        return;
+    }
+    if (a->ffocus) {
+        char *buf;
+        size_t max;
+        fw_field(a, a->ffocus, &buf, &max);
+        if (ks == LM_KS_Escape) {
+            a->ffocus = 0;
+        } else if (ks == LM_KS_Tab) {
+            a->ffocus = a->ffocus == 1 ? 2 : 0;
+        } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+            a->ffocus = 0;
+            fw_add(a);
+        } else {
+            wltext_edit(&a->clip, buf, max, ks, w->mods);
+        }
         return;
     }
     if (a->nfocus) {
@@ -5670,6 +6040,12 @@ int main(int argc, char **argv)
             a.ssh_asked = srvsess_send(&a.sess, T_SSHD, NULL, 0, "sshd");
         if (a.page == P_SERVICE && is_net(cur_entry(&a)) && a.sess.state == SS_ON && a.net_state == 0 && !a.confirm && !a.action_busy)
             net_ask(&a);
+        if (a.page == P_SERVICE && is_fw(cur_entry(&a))) {
+            if (!a.fw_files)
+                fw_read_files(&a);
+            if (a.sess.state == SS_ON && a.fw_state == 0 && !a.confirm && !a.action_busy)
+                fw_ask(&a);
+        }
         if (a.confirm == C_GUARD) {
             static long long shown;
             long long left = (a.guard_until - now + 999) / 1000;

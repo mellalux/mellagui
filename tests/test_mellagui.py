@@ -132,12 +132,16 @@ def panel_tab_click(c, win, k):
     the dock covers the middle of the lowest ones in a small screen."""
     x0, y0, h = win['x'], win['y'], win['h']
     y = 12 + k * 32 + 13
-    if y + 13 > h:
+    over = 12 + 14 * 32 + 8 - h
+    if over > 0:                                                              # the list scrolls: to the top first (where an earlier call left it is not known)
         c.abs(x0 + 60, y0 + 100)
-        c.cmd('axis v 15 1')
-        c.cmd('axis v 15 1')
+        for _ in range(over // 32 + 2):
+            c.cmd('axis v -15 1')
+        if y + 13 > h:
+            for _ in range(over // 32 + 2):
+                c.cmd('axis v 15 1')
+            y -= over
         time.sleep(0.2)
-        y -= max(0, 12 + 14 * 32 + 8 - h)
     c.click(x0 + 14, y0 + y)
 
 
@@ -9581,6 +9585,41 @@ esac
         bg = big.px(x0 + 100, y0 + 450)                                           # (the list's own colour, below the last tab)
         self.assertEqual(sidebar(big, x0, y0), bg, 'no scroll bar while the tabs fit')
 
+    def test_panel_small_print_never_lies_over_a_page(self):
+        exe = os.path.join(ROOT, 'build', 'mellagui-settings')
+        if not os.path.exists(exe):
+            self.skipTest('mellagui-settings not built')
+        for name, size in (('mellagui-fp1', None), ('mellagui-fp2', '800x400')):   # 436 high, then lower
+            args = ['--config', 'none'] + (['--size', size] if size else [])
+            p, c, stop = self.private_compositor(name, *args)
+            dump = os.path.join(tmp, 'footer-%s.txt' % name)
+            env = dict(os.environ, WAYLAND_DISPLAY=name, MELLAGUI_SETTINGS_DUMP=dump)
+            pr = subprocess.Popen([exe], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.addCleanup(lambda pr=pr: (pr.poll() is None) and (pr.kill(), pr.wait()))
+            win = None
+            for _ in range(100):
+                ws = [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.settings']
+                if ws:
+                    win = ws[0]
+                    break
+                time.sleep(0.05)
+            self.assertIsNotNone(win)
+            time.sleep(0.4)
+            seen = {}
+            for k in range(14):
+                panel_tab_click(c, win, k)
+                time.sleep(0.3)
+                m = re.search(r'footer page=(\S+) lines=(\d) top=(\d+) bottom=(\d+)', open(dump).read())
+                self.assertIsNotNone(m, 'no footer line for tab %d' % k)
+                page, lines, top, bottom = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
+                seen[page] = lines
+                if lines:
+                    self.assertLessEqual(bottom, top, '%s (%s): the small print lies over the page' % (page, name))
+            # (in the lower window the dock lies over the lowest tabs: those are not reached, the rest is)
+            self.assertGreaterEqual(len(seen), 14 if size is None else 10, (name, win['h'], seen))
+            if size is None:
+                self.assertTrue(any(seen.values()), 'the short pages keep their small print: %s' % seen)
+
     def test_panel_tab_list_scrolls_in_a_low_window(self):
         exe = os.path.join(ROOT, 'build', 'mellagui-settings')
         if not os.path.exists(exe):
@@ -9615,6 +9654,33 @@ esac
         c.cmd('dump ' + os.path.join(tmp, 'tabs-small3.ppm'))
         themes = Ppm(os.path.join(tmp, 'tabs-small3.ppm'))
         self.assertNotEqual(themes.px(x0 + 20, y0 + win['h'] - 14), small.px(x0 + 20, y0 + win['h'] - 14), 'the last tab is the chosen one')
+
+    def test_panel_assistant_key_field_takes_a_pasted_key(self):
+        d = tempfile.mkdtemp(prefix='ai-paste-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        conf, keyfile = os.path.join(d, 'ai.conf'), os.path.join(d, 'cfg', 'anthropic-key')
+        for name, value in (('MELLAGUI_AI_CONF', conf), ('MELLAGUI_AI_KEY', keyfile)):
+            os.environ[name] = value
+            self.addCleanup(os.environ.pop, name, None)
+        key = 'sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz_0123456789-abcdefghijklmnopqrstuvwxyz'
+        self.own_clipboard(' %s \n' % key)                                         # what a web page's Copy gives: blanks and a line end around it
+        p, win = self.open_panel()
+        x0, y0 = win['x'], win['y']
+        panel_tab_click(ctl, win, 1)                                              # Assistant
+        time.sleep(0.3)
+        ctl.click(x0 + 160 + 180 + 60, y0 + 14 + 28 * 4 + 8 + 14)                 # the key's field
+        ctl.key(KEY_LEFTCTRL, True)
+        ctl.tap(47)                                                               # Ctrl+V
+        ctl.key(KEY_LEFTCTRL, False)
+        time.sleep(0.4)
+        ctl.tap(KEY_ENTER)
+        for _ in range(60):
+            if os.path.exists(keyfile):
+                break
+            time.sleep(0.05)
+        with open(keyfile) as f:
+            self.assertEqual(f.read().strip(), key)
+        self.assertEqual(os.stat(keyfile).st_mode & 0o777, 0o600)
 
     def test_panel_pages_and_keyboard_navigation(self):
         p, win = self.open_panel()
@@ -15550,10 +15616,11 @@ class TestServer(Base):
         self.assertRegex(text, r'(?m)^side entry Databases state=-1')
         self.assertRegex(text, r'(?m)^alert 0 mariadb\.service has failed$')
         self.assertRegex(text, r'(?m)^alert 2 3 software updates can be installed$')
-        ctl.tap(KEY_DOWN)                                                         # the sidebar: Alerts, Logs, Stats, Users
+        ctl.tap(KEY_DOWN)                                                         # the sidebar: Alerts, Logs, Assistant, Stats, Users
         ctl.tap(KEY_DOWN)
         self.dump(r'^page=logs')
         self.dump(r'^log 3 apache2 it broke$')
+        ctl.tap(KEY_DOWN)                                                         # Assistant, Stats, Users
         ctl.tap(KEY_DOWN)
         ctl.tap(KEY_DOWN)
         text = self.dump(r'^page=users')
@@ -15685,6 +15752,53 @@ class TestServer(Base):
         self.assertEqual(open(self.opened).read().strip(), 'mellagui-settings')
         self.assertFalse(os.path.exists(self.curllog))
 
+    def test_the_answer_of_the_assistant_can_be_copied_a_command_at_a_time_or_all_of_it(self):
+        text = ('Somebody is guessing passwords.\nCommands to check:\n\njournalctl -u ssh --since today | grep -c kex_exchange\n'
+                'sudo systemctl disable foo.service (only if you decide it is irrelevant)\n$ lsusb -t\nIt is worth a look.')
+        self.ai_start(FAKE_CURL_TEXT=text)
+        self.press('aiask')
+        self.dump(r'^ai state=1 ')
+        self.press('aisend')
+        self.dump(r'^ai state=3 ')
+        self.press('aicopy', 3)                                                   # the 4th line of the answer
+        self.dump(r'^aicopied journalctl -u ssh --since today \| grep -c kex_exchange$')
+        self.press('aicopy', 4)                                                   # the remark in brackets is not copied
+        self.dump(r'^aicopied sudo systemctl disable foo\.service$')
+        self.press('aicopy', 5)
+        self.dump(r'^aicopied lsusb -t$')
+        self.press('aicopy', -1)                                                  # all of it
+        text_all = self.dump(r'^aicopied Somebody is guessing passwords\.')
+        self.assertIn('It is worth a look.', text_all)
+
+    def test_the_assistant_explains_a_failed_service_with_its_journal_and_puts_the_logs_filters_back(self):
+        self.ai_start()
+        ctl.tap(KEY_UP)                                                           # the Alerts page
+        self.dump(r'^page=alerts ')
+        text = self.dump(r'^alert 0 mariadb\.service has failed$')
+        self.press('aialert', 0)
+        text = self.dump(r'^ai state=1 enabled=1 key=1 ')
+        self.assertRegex(text, r'(?m)^page=assistant ')
+        self.assertRegex(text, r'(?m)^ai state=1 .* what=Alert: mariadb\.service has failed ')
+        self.assertRegex(text, r'(?m)^ai state=1 .* question=Why did mariadb\.service fail, and what should I check first\? ')
+        self.assertRegex(text, r'(?m)^aictx mariadb\.service has failed \(Database\)$')
+        self.assertRegex(text, r'(?m)^aictx .* sshd: Failed password for invalid user <user> from <ip> port 4242 ssh2$')
+        self.assertFalse(os.path.exists(self.curllog), 'an alert only stages the text: nothing is sent')
+        self.assertTrue(any('-u mariadb.service' in c for c in self.calls()), 'the journal of that service was read')
+        ctl.tap(KEY_UP)                                                           # Logs: its own filters, not the alert's
+        text = self.dump(r'^page=logs ')
+        self.assertRegex(text, r'(?m)^logs \d+ shown \d+ pri=0 time=0 unit= search=$')
+
+    def test_the_assistant_explains_an_alert_that_is_a_fact_without_the_journal(self):
+        self.ai_start()
+        ctl.tap(KEY_UP)
+        self.dump(r'^alert 2 3 software updates can be installed$')
+        self.press('aialert', 1)                                                  # the updates (mariadb is alert 0)
+        text = self.dump(r'^ai state=1 enabled=1 key=1 ')
+        self.assertRegex(text, r'(?m)^ai state=1 .* lines=1 ')
+        self.assertRegex(text, r'(?m)^aictx 3 software updates can be installed\. ')
+        self.assertNotRegex(text, r'(?m)^aictx .* sshd: ', 'no journal lines go with a fact')
+        self.assertRegex(text, r'(?m)^ai state=1 .* question=Should I install these now')
+
     def test_the_assistant_has_no_send_button_without_a_key(self):
         self.ai_start(enabled=True, key=False)
         self.press('aiask')
@@ -15753,7 +15867,7 @@ class TestServer(Base):
 
     def go_to(self, steps, title):
         self.dump(r'^side entry Websites state=1')
-        for _ in range(steps):                                                    # host -> alerts, logs, stats, users, groups, SSH, Websites
+        for _ in range(steps + 1):                                                # host -> alerts, logs, ASSISTANT, stats, users, groups, SSH, Websites (the callers count without the assistant)
             ctl.tap(KEY_DOWN)
         self.dump(r'^service %s ' % re.escape(title))
 
@@ -15867,7 +15981,7 @@ class TestServer(Base):
         for _ in range(8):
             ctl.tap(KEY_UP)
         self.dump(r'^page=host ')
-        for _ in range(8):                                                        # (History is in the sidebar now, under Alerts)
+        for _ in range(9):                                                        # (History is in the sidebar now, under Alerts; the assistant too)
             ctl.tap(KEY_DOWN)
         self.dump(r'^service Websites ')
         self.end()
@@ -16085,7 +16199,7 @@ class TestServer(Base):
     # ---- people and groups (the helper's useradd, gpasswd ... are tests/fake_server_prog.py's, working on the small tree) ----
     def users_page(self):
         self.dump(r'^side entry Websites state=1')
-        for _ in range(4):                                                        # host -> alerts, logs, stats, users
+        for _ in range(5):                                                        # host -> alerts, logs, assistant, stats, users
             ctl.tap(KEY_DOWN)
         self.dump(r'^page=users')
 

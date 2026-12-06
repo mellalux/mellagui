@@ -15359,6 +15359,10 @@ class TestServer(Base):
             'proc/net/route': 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n'
                               'enxtest1\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\n',
             'etc/resolv.conf': 'nameserver 127.0.0.53\nnameserver 192.168.1.1\n',
+            'etc/php/8.5/fpm/php.ini': '[PHP]\n; memory_limit = 1G\nmemory_limit = 128M ; the default\nupload_max_filesize = 2M\n[Date]\n;date.timezone =\n',
+            'etc/systemd/timesyncd.conf': '[Time]\n#NTP=\nNTP=ntp.ubuntu.com\n',
+            'etc/mysql/mariadb.conf.d/50-server.cnf': '[mysqld]\nmax_connections = 151\n',
+            'etc/fail2ban/jail.conf': '[DEFAULT]\nbantime = 10m\nmaxretry = 5\n[sshd]\nenabled = false\n',
             'etc/ufw/ufw.conf': 'ENABLED=yes\n',
             'etc/ufw/user.rules': 'allow tcp any 22 46\n',
             'etc/default/ufw': 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\nDEFAULT_OUTPUT_POLICY="ACCEPT"\n',
@@ -15366,6 +15370,8 @@ class TestServer(Base):
         os.makedirs(os.path.join(root, 'etc/ssh/sshd_config.d'))
         os.makedirs(os.path.join(root, 'run'))
         os.makedirs(os.path.join(root, 'etc/netplan'))
+        os.makedirs(os.path.join(root, 'etc/php/8.5/fpm/conf.d'))
+        os.makedirs(os.path.join(root, 'etc/fail2ban/jail.d'))
         for name, text in files.items():
             path = os.path.join(root, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -15386,7 +15392,7 @@ class TestServer(Base):
         self.opened = os.path.join(d, 'opened')
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
-        for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw'):
+        for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -16209,6 +16215,96 @@ class TestServer(Base):
         self.assertEqual([w for w, _ in words], ['err'] * len(asks), words)
         self.assertEqual(open(log).read(), 'ufw status numbered\n', 'only the list was asked of ufw, to check the rule to delete')
         self.assertEqual(open(os.path.join(root, 'etc/ufw/user.rules')).read(), 'allow tcp any 22 46\n')
+
+
+    # ---- the forms of PHP, time, DNS, the database and fail2ban (one drop-in file of ours each; srvform.c) ----
+    def forms_start(self, steps, title, **env):
+        self.start(FAKE_SYSTEMCTL_FORMS='1', MELLAGUI_HELPER_GUARD='2', **env)
+        self.go_to(steps, title)                                                  # SSH, Websites, PHP, Databases, Intrusion Protection, DNS, Time
+
+    def test_the_forms_show_what_the_systems_own_files_say(self):
+        self.forms_start(8, 'PHP')
+        text = self.dump(r'^form PHP settings \(php-fpm\) state=2 differs=0 path=/etc/php/8\.5/fpm/conf\.d/99-mellagui\.ini ')
+        self.assertRegex(text, r'(?m)^fmval 0 memory_limit= now=128M$')              # (the last line that says it, without its comment)
+        self.assertRegex(text, r'(?m)^fmval 1 upload_max_filesize= now=2M$')
+        self.assertRegex(text, r'(?m)^fmval 6 date\.timezone= now=$')
+        ctl.tap(KEY_DOWN)
+        self.dump(r'^form Database settings \(MariaDB\) state=2 ')
+        self.dump(r'^fmval 0 max_connections= now=151$')
+        ctl.tap(KEY_DOWN)
+        self.dump(r'^form Settings of fail2ban state=2 ')
+        text = self.dump(r'^fmval 4 enabled= now=false$')
+        self.assertRegex(text, r'(?m)^fmval 0 bantime= now=10m$')
+        ctl.tap(KEY_DOWN)
+        self.dump(r'^form DNS settings state=2 ')
+        ctl.tap(KEY_DOWN)
+        self.dump(r'^form Time servers state=2 ')
+        self.dump(r'^fmval 0 NTP= now=ntp\.ubuntu\.com$')
+
+    def test_php_is_changed_through_a_drop_in_that_is_checked_and_loaded(self):
+        path = 'etc/php/8.5/fpm/conf.d/99-mellagui.ini'
+        self.forms_start(8, 'PHP')
+        self.dump(r'^form PHP settings ')
+        self.press('fmfield', 0)
+        self.type_text('256m')
+        ctl.tap(KEY_TAB)
+        self.type_text('8m')
+        self.press('fmopt', 5 * 8 + 2)                                            # display_errors: Off
+        self.dump(r'^form .* differs=1 ')
+        ctl.tap(107)                                                              # End: the button lies below
+        time.sleep(0.4)
+        self.press('fmsave')
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff \+ memory_limit = 256m$')
+        self.assertRegex(text, r'(?m)^diff \+ upload_max_filesize = 8m$')
+        self.assertRegex(text, r'(?m)^diff \+ display_errors = Off$')
+        self.assertNotRegex(text, r'(?m)^diff \+ max_input_vars')
+        self.assertIsNone(self.read(path))
+        self.press('apply')
+        self.log_in()
+        self.dump(r'^msg=/etc/php/8\.5/fpm/conf\.d/99-mellagui\.ini is saved, checked and in use')
+        self.assertEqual(self.read(path)[2:], 'Written by mellagui-server. PHP reads the files of conf.d after php.ini, and this one last.\n'
+                         'memory_limit = 256m\nupload_max_filesize = 8m\ndisplay_errors = Off\n')
+        self.assertEqual(self.helper_calls(), ['php-fpm8.5 -t', 'systemctl try-reload-or-restart php8.5-fpm.service'])
+
+    def test_a_value_the_setting_does_not_take_is_not_written(self):
+        self.forms_start(8, 'PHP')
+        self.dump(r'^form PHP settings ')
+        self.press('fmfield', 0)
+        self.type_text('abc')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Memory of a script: that is not something this setting takes$')
+        self.dump(r'^page=service ')
+        self.assertEqual(self.helper_calls(), [])
+
+    def test_a_file_of_the_forms_place_that_it_did_not_write_is_left_alone(self):
+        self.start(FAKE_SYSTEMCTL_FORMS='1')
+        with open(os.path.join(self.root, 'etc/php/8.5/fpm/conf.d/99-mellagui.ini'), 'w') as f:
+            f.write('; mine\nmemory_limit = 1G\nextension=foo.so\n')
+        self.go_to(8, 'PHP')
+        self.dump(r'^form PHP settings \(php-fpm\) state=3 .* err=/etc/php/8\.5/fpm/conf\.d/99-mellagui\.ini holds something this form did not write')
+
+    def test_dns_is_changed_in_a_new_folder_and_comes_back_unless_it_is_kept(self):
+        path = 'etc/systemd/resolved.conf.d/99-mellagui.conf'
+        self.forms_start(11, 'DNS')
+        self.dump(r'^form DNS settings state=2 ')
+        self.press('fmfield', 0)
+        self.type_text('1.1.1.1')
+        self.press('fmopt', 3 * 8 + 2)                                            # DNSSEC: allow-downgrade
+        ctl.tap(107)                                                              # End: the button lies below
+        time.sleep(0.4)
+        self.press('fmsave')
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff \+ \[Resolve\]$')
+        self.assertRegex(text, r'(?m)^diff \+ DNS=1\.1\.1\.1$')
+        self.assertRegex(text, r'(?m)^diff \+ DNSSEC=allow-downgrade$')
+        self.press('apply')
+        self.log_in()
+        self.dump(r'confirm=3 ')                                                 # a wrong DNS cuts the machine off from every name
+        self.assertIn('DNS=1.1.1.1\n', self.read(path))
+        self.dump(r'^msg=/etc/systemd/resolved\.conf\.d/99-mellagui\.conf: not confirmed in time, the old file is back$')
+        self.assertIsNone(self.read(path))
+        self.assertTrue(os.path.isdir(os.path.join(self.root, 'etc/systemd/resolved.conf.d')))
 
     def read_tree(self, root, name):
         with open(os.path.join(root, name)) as f:

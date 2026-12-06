@@ -179,7 +179,7 @@ static int run(const char *const *argv, char *out, size_t n)
 }
 
 /* The file a name stands for: a link (sites-enabled/x) is followed, and must still lead to an allowed place. False with a reply sent. */
-static bool resolve(const char *path, char *real, size_t n, bool *there)
+static bool resolve(const char *path, char *real, size_t n, bool *there, bool make)
 {
     if (!srv_path_ok(path)) {
         reply("err", "%s is not one of the settings files this program may touch", path);
@@ -216,6 +216,9 @@ static bool resolve(const char *path, char *real, size_t n, bool *there)
     char *slash = strrchr(dir, '/');
     *slash = 0;
     char *rd = realpath(dir, NULL);
+    size_t dl = strlen(dir);
+    if (!rd && make && errno == ENOENT && dl > 2 && !strcmp(dir + dl - 2, ".d") && mkdir(dir, 0755) == 0)      /* (a folder of drop-ins: resolved.conf.d) */
+        rd = realpath(dir, NULL);
     bool ok = rd != NULL;
     if (ok) {
         const char *in = rd;
@@ -399,7 +402,7 @@ static void change(const char *path, const char *basehash, const char *data, siz
     }
     char real[PATH_MAX];
     bool there;
-    if (!resolve(path, real, sizeof(real), &there))
+    if (!resolve(path, real, sizeof(real), &there, true))
         return;
     if (!there && !data) {
         reply("err", "%s was changed by someone else meanwhile: it is not there", path);
@@ -565,7 +568,7 @@ static void read_cmd(const char *path)
 {
     char real[PATH_MAX];
     bool there;
-    if (!resolve(path, real, sizeof(real), &there))
+    if (!resolve(path, real, sizeof(real), &there, false))
         return;
     if (!there) {
         reply("err", "%s does not exist", path);

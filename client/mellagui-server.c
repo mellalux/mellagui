@@ -284,15 +284,15 @@ enum hit_kind {
     H_SITE, H_MOD, H_WEBEDIT, H_WEBFILES, H_WEBMODS, H_WEBFILTER, H_WEBNEW,
     H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES,
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
-    H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES
+    H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates" };
-enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT };     /* the modal card that is open */
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot" };
+enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT };     /* the requests of the helper */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT };    /* what was asked for before logging in */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
@@ -1963,6 +1963,7 @@ static void go_page(struct app *a, enum page p, int entry)
     if (p == P_AI)
         ai_refresh(a);
     if (p == P_UPDATES && !same) {
+        read_updates(a);                                                /* (a restart that became due meanwhile) */
         queue_apt(a);
         apt_read_log(a);
     }
@@ -2365,6 +2366,21 @@ static void apt_reply(struct app *a, bool ok, const char *why)
 }
 
 /* The card before an upgrade: what it will do, in words. */
+static void reboot_ask(struct app *a)
+{
+    if (a->apt.running || a->apt.expect) {
+        msg(a, "%s", "An apt job is running: restart when it is over");
+        return;
+    }
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_REBOOT, 0, NULL);
+        return;
+    }
+    a->confirm = C_REBOOT;
+    a->card_hover = a->card_down = -1;
+    a->win.redraw = true;
+}
+
 static void apt_ask(struct app *a, int verb)
 {
     a->apt.verb = verb;
@@ -3763,6 +3779,8 @@ static void run_pending(struct app *a)
         acct_act(a, (enum acct_act)(a->pend.j / 2), a->pend.path, a->pend.j % 2);
     else if (what == PEND_WEB)
         web_ask(a, a->pend.j >= 2, a->pend.path, a->pend.j % 2);
+    else if (what == PEND_REBOOT)
+        reboot_ask(a);
     else if (what == PEND_APT) {
         if (a->pend.j == 1 || a->pend.j == 2)
             apt_ask(a, a->pend.j);
@@ -3811,6 +3829,9 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         break;
     case T_APT:
         apt_reply(a, ok, why);
+        break;
+    case T_POWER:
+        msg(a, "%.250s", ok ? "The machine is restarting ..." : why);
         break;
     case T_UFW:
         if (guard) {
@@ -4460,6 +4481,7 @@ static int paint_updates(struct app *a, int y)
     int x = SIDE_W + PAD, cw = content_w(a);
     const struct srv_apt_list *l = &a->apt.list;
     char t[300], ago[48];
+    bool busy_now = a->apt.running || a->apt.expect;
     apt_ago(a->apt.stamp, ago, sizeof(ago));
     heading(a, x, y, cw, "Software updates");
     y += 34;
@@ -4476,8 +4498,9 @@ static int paint_updates(struct app *a, int y)
     }
     y += ROW_H + 8;
     if (a->reboot) {
-        wlwin_text(w, x, y, "A restart of the machine is needed to finish an earlier update.", 1, lm_theme.warn, cw);
-        y += ROW_H + 6;
+        wlwin_text(w, x, y, "A restart is needed to finish an earlier update.", 1, lm_theme.warn, cw - 200);
+        pill_colour(a, x + cw - text_w("Restart now") - 28, y - 4, "Restart now", lm_theme.btn_red, lm_theme.btn_red, H_REBOOT, 1, !busy_now);
+        y += ROW_H + 10;
     }
     int px = x;
     bool busy = a->apt.running || a->apt.expect;
@@ -4564,6 +4587,7 @@ static int paint_updates(struct app *a, int y)
     }
     if (a->apt.loaded) {
         pill_colour(a, x, y + 6, "Remove packages nobody needs", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_APTREMOVE, 0, !busy);
+        pill_colour(a, x + text_w("Remove packages nobody needs") + 28 + 10, y + 6, "Restart the machine", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_REBOOT, 0, !busy);
         y += 44;
     }
     return y;
@@ -6459,6 +6483,13 @@ static void paint_card(struct app *a)
         snprintf(l2, sizeof(l2), "%s", "It goes on if you close this window."), c2 = COL_DIM;
         labels[1] = "Install";
         accent = lm_theme.warn;
+    } else if (a->confirm == C_REBOOT) {
+        snprintf(title, sizeof(title), "Restart the machine now?");
+        snprintf(l1, sizeof(l1), "%s", "Everybody is logged out and every service stops for a while.");
+        snprintf(l2, sizeof(l2), "%s", a->reboot ? "A restart is waiting for it: this finishes the updates." : "Nothing waits for a restart."), c2 = a->reboot ? COL_DIM : lm_theme.warn;
+        labels[1] = "Restart";
+        cols[1] = lm_theme.btn_red;
+        accent = lm_theme.warn;
     } else if (a->confirm == C_HIST) {
         const struct step *s = a->nhist[a->hist_side] ? a->hist[a->hist_side][a->nhist[a->hist_side] - 1] : NULL;
         if (!s)
@@ -7022,6 +7053,9 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_AIUPDATES:
         ai_explain_updates(a);
         break;
+    case H_REBOOT:
+        reboot_ask(a);
+        break;
     case H_APTCHECK:
         apt_send(a, 0);
         break;
@@ -7308,6 +7342,11 @@ static void card_answer(struct app *a, int k)
         a->confirm = C_NONE;
         if (k == 1)
             apt_send(a, a->apt.verb);
+        break;
+    case C_REBOOT:
+        a->confirm = C_NONE;
+        if (k == 1 && !srvsess_send(&a->sess, T_POWER, NULL, 0, "power restart"))
+            still_busy(a);
         break;
     case C_WEB:
         a->confirm = C_NONE;

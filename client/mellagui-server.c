@@ -63,6 +63,7 @@
 #include "keymap.h"
 #include "metrics.h"
 #include "protocol.h"
+#include "srvai.h"
 #include "srvedit.h"
 #include "srvform.h"
 #include "srvsmb.h"
@@ -195,7 +196,7 @@ static uint32_t hue_of(int i)
 
 /* ---- data ------------------------------------------------------------------------------------------------------------------ */
 
-enum { LANE_SYSTEMD, LANE_JOURNAL, N_LANES };
+enum { LANE_SYSTEMD, LANE_JOURNAL, LANE_AI, N_LANES };
 #define FILES_MS 30000                  /* the list of installed units is slow to make: less often than the loaded ones */
 
 struct unit {
@@ -253,8 +254,8 @@ struct show {                           /* systemctl show UNIT */
     bool valid;
 };
 
-enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES, P_HISTORY };
-static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes", "history" };
+enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES, P_HISTORY, P_AI };
+static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes", "history", "assistant" };
 
 enum side_kind { S_HEAD, S_PAGE, S_ENTRY };
 struct side_item {
@@ -264,7 +265,7 @@ struct side_item {
     char label[100];
 };
 
-enum jkind { J_FILES, J_UNITS, J_SHOW, J_ULOG, J_LOG, J_ERRS };
+enum jkind { J_FILES, J_UNITS, J_SHOW, J_ULOG, J_LOG, J_ERRS, J_AI };
 struct job {
     enum jkind kind;
     char *argv[24];
@@ -280,11 +281,12 @@ enum hit_kind {
     H_FWON, H_FWIN, H_FWOUT, H_FWDEL, H_FWACT, H_FWPROTO, H_FWFIELD, H_FWADD,
     H_FMFIELD, H_FMOPT, H_FMSAVE,
     H_SITE, H_MOD, H_WEBEDIT, H_WEBFILES, H_WEBMODS, H_WEBFILTER, H_WEBNEW,
-    H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES
+    H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES,
+    H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB };    /* what was asked for before logging in */
@@ -506,8 +508,21 @@ struct app {
     int ffocus;                         /* 0 none, 1 port, 2 from */
     char acct_what[200];                /* what the request that is on its way does, for the message */
     char grp_open[40];                  /* the group whose members show on the Groups page */
+    /* the assistant (srvai.h): journal lines the person chose, blotted out, on their way to Claude, and what came back */
+    struct {
+        int state;                      /* 0 nothing chosen, 1 ready to send (the person reads the text first), 2 asked, 3 answer, 4 it did not work */
+        int focus;                      /* 2 the question's field (the key and the switch live in Settings > Assistant: aiconf.h) */
+        bool enabled, key_known;        /* what Settings says; read again every second while the page shows */
+        char question[200];
+        char what[200];                 /* "Logs: Errors, this boot" */
+        char ctx[SRV_AI_CONTEXT_MAX + 4096];
+        int lines, marks;
+        char answer[SRV_AI_ANSWER_MAX];
+        char err[200];
+        char cfg[300], body[300];       /* the request's files in $XDG_RUNTIME_DIR (0600), gone when curl is done */
+    } ai;
     char msg[300];
-    long long msg_until, next_refresh, next_sample, next_errs, next_page;
+    long long msg_until, next_refresh, next_sample, next_errs, next_page, next_ai;
 };
 
 static long long now_ms(void)
@@ -905,6 +920,7 @@ static void side_build(struct app *a)
     if (a->nhist[0] || a->nhist[1] || a->page == P_HISTORY)
         side_add(a, S_PAGE, P_HISTORY, 0, "History");
     side_add(a, S_PAGE, P_LOGS, 0, "Logs");
+    side_add(a, S_PAGE, P_AI, 0, "Assistant");
     side_add(a, S_PAGE, P_STATS, 0, "Stats");
     side_add(a, S_HEAD, P_USERS, 0, "ACCOUNTS");
     side_add(a, S_PAGE, P_USERS, 0, "Users");
@@ -973,7 +989,7 @@ static void job_addv(struct app *a, enum jkind kind, const char *tag, int timeou
 
 static int lane_of(enum jkind kind)
 {
-    return kind == J_ULOG || kind == J_LOG || kind == J_ERRS ? LANE_JOURNAL : LANE_SYSTEMD;
+    return kind == J_AI ? LANE_AI : kind == J_ULOG || kind == J_LOG || kind == J_ERRS ? LANE_JOURNAL : LANE_SYSTEMD;
 }
 
 static bool job_waiting(const struct app *a, enum jkind kind)
@@ -1307,9 +1323,51 @@ static bool is_net(const struct entry *e);
 static bool is_fw(const struct entry *e);
 static void ssh_forget(struct app *a);
 
+/* What Settings > Assistant says; true when it changed (the page is painted again). */
+static bool ai_refresh(struct app *a)
+{
+    bool en = aiconf_enabled(), key = aiconf_key_there(), changed = en != a->ai.enabled || key != a->ai.key_known;
+    a->ai.enabled = en;
+    a->ai.key_known = key;
+    return changed;
+}
+
+/* The files of the request hold the key: they go as soon as curl is done (or the person said stop, or the window ends). */
+static void ai_cleanup(struct app *a)
+{
+    if (a->ai.cfg[0])
+        unlink(a->ai.cfg);
+    if (a->ai.body[0])
+        unlink(a->ai.body);
+    a->ai.cfg[0] = a->ai.body[0] = 0;
+}
+
+static void ai_got(struct app *a, int rc, const char *out)
+{
+    ai_cleanup(a);
+    if (a->ai.state != 2)                                               /* (stopped while it was on its way) */
+        return;
+    a->scroll = 0;                                                      /* (the answer lies at the top) */
+    if (srv_ai_answer(out, a->ai.answer, sizeof(a->ai.answer), a->ai.err, sizeof(a->ai.err))) {
+        for (char *p = a->ai.answer; *p; p++)                           /* (text from outside: no control characters) */
+            if ((unsigned char)*p < 32 && *p != '\n')
+                *p = ' ';
+        a->ai.state = 3;
+        return;
+    }
+    if (rc == -1)
+        snprintf(a->ai.err, sizeof(a->ai.err), "%s", "No answer came in time.");
+    else if (rc != 0 && !a->ai.err[0])
+        snprintf(a->ai.err, sizeof(a->ai.err), "curl failed (%d).", rc);
+    a->ai.state = 4;
+}
+
 static void job_done(struct app *a, const struct job *j, int rc, char *out)
 {
     switch (j->kind) {
+    case J_AI:
+        ai_got(a, rc, out);
+        break;
     case J_FILES:
         if (rc == 0)
             got_files(a, out);
@@ -1788,6 +1846,7 @@ static void go_page(struct app *a, enum page p, int entry)
     a->confirm = C_NONE;
     if (!same) {
         a->pfocus = false;
+        a->ai.focus = 0;
         ssh_forget(a);
         a->ncf = 0;
         a->scroll = 0;
@@ -1806,6 +1865,8 @@ static void go_page(struct app *a, enum page p, int entry)
         queue_log(a);
     if (p == P_ALERTS)
         read_mounts(a);
+    if (p == P_AI)
+        ai_refresh(a);
     queue_page(a);
     side_build(a);                                                      /* (Changes comes and goes) */
     a->win.redraw = true;
@@ -2017,7 +2078,7 @@ static void open_program(struct app *a, const char *name, const char *p)
     if (w && *w) {
         FILE *f = fopen(w, "a");
         if (f) {
-            fprintf(f, "%s %s\n", name, p);
+            fprintf(f, "%s %s\n", name, p ? p : "");
             fclose(f);
         }
         return;
@@ -4150,6 +4211,240 @@ static uint32_t pri_colour(int pri)
     return pri <= 3 ? lm_theme.error : pri == 4 ? lm_theme.warn : pri == 7 ? COL_DIM : COL_TEXT;
 }
 
+/* ---- the assistant: the lines of the Logs page, blotted out, to Claude and back (srvai.h) ------------------------------------ */
+
+static bool ai_write_private(const char *path, const char *data, size_t len)
+{
+    unlink(path);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0)
+        return false;
+    bool ok = write(fd, data, len) == (ssize_t)len;
+    ok = close(fd) == 0 && ok;
+    if (!ok)
+        unlink(path);
+    return ok;
+}
+
+/* The lines the Logs page shows now (the newest ones that fit), as text; the addresses and names are blotted out before the person sees it. */
+static void ai_prepare(struct app *a)
+{
+    if (!a->nlshown) {
+        msg(a, "%s", "There are no lines to explain: choose what to look at first.");
+        return;
+    }
+    enum { MAX_LINES = 80, ONE = 400 };
+    int first = a->nlshown, bytes = 0;
+    while (first > 0 && a->nlshown - first < MAX_LINES) {
+        const struct logline *l = &a->log[a->lshown[first - 1]];
+        int k = (int)LM_MIN(strlen(l->msg), (size_t)ONE) + (int)strlen(l->src) + 24;
+        if (bytes + k > SRV_AI_CONTEXT_MAX)
+            break;
+        bytes += k;
+        first--;
+    }
+    char *raw = malloc((size_t)bytes + 64);
+    if (!raw)
+        return;
+    size_t len = 0;
+    for (int i = first; i < a->nlshown; i++) {
+        const struct logline *l = &a->log[a->lshown[i]];
+        char t[32];
+        fmt_log_time(l->t, t, sizeof(t));
+        len += (size_t)snprintf(raw + len, (size_t)bytes + 64 - len, "%s %s: %.*s\n", t, l->src, ONE, l->msg);
+    }
+    raw[len] = 0;
+    a->ai.marks = (int)srv_ai_redact(raw, a->ai.ctx, sizeof(a->ai.ctx));
+    free(raw);
+    a->ai.lines = a->nlshown - first;
+    static const char *const pri[] = { "all lines", "warnings and worse", "errors and worse" };
+    static const char *const tim[] = { "this boot", "the last hour", "today" };
+    int k = snprintf(a->ai.what, sizeof(a->ai.what), "Logs: %s, %s", pri[a->log_pri], tim[a->log_time]);
+    if (a->log_unit[0] && k > 0 && (size_t)k < sizeof(a->ai.what))
+        k += snprintf(a->ai.what + k, sizeof(a->ai.what) - (size_t)k, ", %.99s", a->log_unit);
+    if (a->search[0] && k > 0 && (size_t)k < sizeof(a->ai.what))
+        snprintf(a->ai.what + k, sizeof(a->ai.what) - (size_t)k, ", containing \"%.60s\"", a->search);
+    a->ai.state = 1;
+    a->ai.answer[0] = a->ai.err[0] = 0;
+    go_page(a, P_AI, 0);
+}
+
+/* Writes the request (the body, and the config of curl that holds the key: both 0600 in the runtime folder) and queues curl. */
+static void ai_send(struct app *a)
+{
+    if (a->ai.state == 2 || !a->ai.ctx[0])
+        return;
+    char key[260], q[400], conf_model[80] = "";
+    const char *run = getenv("XDG_RUNTIME_DIR");
+    ai_refresh(a);
+    if (!a->ai.enabled || !aiconf_key_read(key, sizeof(key)))          /* (off, or no key: the page says so and where to change it) */
+        return;
+    a->ai.err[0] = 0;
+    if (!run || !*run) {
+        snprintf(a->ai.err, sizeof(a->ai.err), "%s", "There is no folder for the request (XDG_RUNTIME_DIR).");
+        a->ai.state = 4;
+        explicit_bzero(key, sizeof(key));
+        return;
+    }
+    srv_ai_redact(a->ai.question, q, sizeof(q));
+    const char *model = getenv("MELLAGUI_AI_MODEL"), *url = getenv("MELLAGUI_AI_URL"), *curl = getenv("MELLAGUI_CURL");
+    if (!(model && *model) && aiconf_get("model", conf_model, sizeof(conf_model)) && *conf_model)
+        model = conf_model;
+    char *body = srv_ai_body(model && *model ? model : SRV_AI_DEFAULT_MODEL, q, a->ai.ctx);
+    ai_cleanup(a);
+    snprintf(a->ai.body, sizeof(a->ai.body), "%s/mellagui-ai-%ld.json", run, (long)getpid());
+    snprintf(a->ai.cfg, sizeof(a->ai.cfg), "%s/mellagui-ai-%ld.cfg", run, (long)getpid());
+    char *cfg = body ? srv_ai_config(a->ai.body, key, url && *url ? url : SRV_AI_DEFAULT_URL) : NULL;
+    bool ok = body && cfg && ai_write_private(a->ai.body, body, strlen(body)) && ai_write_private(a->ai.cfg, cfg, strlen(cfg));
+    explicit_bzero(key, sizeof(key));
+    if (cfg)
+        explicit_bzero(cfg, strlen(cfg));
+    free(cfg);
+    free(body);
+    if (!ok) {
+        ai_cleanup(a);
+        snprintf(a->ai.err, sizeof(a->ai.err), "%s", "The request could not be made ready.");
+        a->ai.state = 4;
+        return;
+    }
+    a->ai.state = 2;
+    job_addv(a, J_AI, "ai", 100000, (const char *const[]){ curl && *curl ? curl : "curl", "-q", "-K", a->ai.cfg, NULL });
+}
+
+static void ai_cancel(struct app *a)
+{
+    if (a->ai.state == 2) {
+        job_cancel(a, J_AI);
+        ai_cleanup(a);
+        a->ai.state = 1;
+        return;
+    }
+    a->ai.state = 0;
+    a->ai.focus = 0;
+}
+
+/* Text laid out in lines of at most `w` pixels (words are not cut); returns where the next thing goes. */
+static int wrap_paint(struct app *a, int x, int y, int w, const char *text, uint32_t col)
+{
+    char line[820];
+    size_t ll = 0;
+    line[0] = 0;
+    for (const char *p = text; *p;) {
+        if (*p == '\n') {
+            wlwin_text(&a->win, x, y, line, 1, col, w);
+            y += ROW_H;
+            line[0] = 0;
+            ll = 0;
+            p++;
+            continue;
+        }
+        const char *e = p;
+        while (*e && *e != ' ' && *e != '\n')
+            e++;
+        size_t wl = LM_MIN((size_t)(e - p), 200);
+        char word[210], trial[820];
+        memcpy(word, p, wl);
+        word[wl] = 0;
+        snprintf(trial, sizeof(trial), "%s%s%s", line, ll ? " " : "", word);
+        if (ll && text_w(trial) > w) {
+            wlwin_text(&a->win, x, y, line, 1, col, w);
+            y += ROW_H;
+            snprintf(line, sizeof(line), "%s", word);
+        } else {
+            snprintf(line, sizeof(line), "%s", trial);
+        }
+        ll = strlen(line);
+        p += wl;
+        while (*p == ' ')
+            p++;
+    }
+    if (ll) {
+        wlwin_text(&a->win, x, y, line, 1, col, w);
+        y += ROW_H;
+    }
+    return y;
+}
+
+static void ai_field(struct app *a, int x, int y, int fw, int which, const char *buf, const char *hint)
+{
+    struct wlwin *w = &a->win;
+    bool f = a->ai.focus == which;
+    wlwin_round_fill(w, x, y, fw, 28, 8, f ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
+    if (!buf[0] && !f)
+        wlwin_text(w, x + 10, y + 6, hint, 1, COL_DIM, fw - 20);
+    else
+        wltext_paint(w, x + 10, y + 6, fw - 20, buf, f, COL_TEXT, COL_SEL, COL_TEXT);
+    add_hit(a, x, y, fw, 28, H_AIFIELD, which, true);
+}
+
+static int paint_ai(struct app *a, int y)
+{
+    struct wlwin *w = &a->win;
+    int x = SIDE_W + PAD, cw = content_w(a);
+    wlwin_text_bold(w, x, y, "Claude explains what the journal says", 1, COL_BRIGHT, cw);
+    y = wrap_paint(a, x, y + 30, cw, "It reads only the lines you choose. It cannot run anything or change anything on this machine.", COL_TEXT);
+    y = wrap_paint(a, x, y, cw, "The lines go to api.anthropic.com when you press Send; addresses and names are blotted out first.", COL_DIM) + 14;
+    if (a->ai.state == 3) {
+        heading(a, x, y, cw, "Claude's answer");
+        y = wrap_paint(a, x, y + 34, cw, a->ai.answer, COL_TEXT) + 14;
+    } else if (a->ai.state == 4) {
+        heading(a, x, y, cw, "It did not work");
+        y = wrap_paint(a, x, y + 34, cw, a->ai.err, lm_theme.error) + 14;
+    }
+    bool ready = a->ai.enabled && a->ai.key_known;
+    heading(a, x, y, cw, ready ? "On" : "Not ready");
+    y += 34;
+    const char *why = !a->ai.enabled ? "The assistant is off. Turn it on, and give it an API key, in Settings > Assistant."
+                      : !a->ai.key_known ? "The assistant is on, but it has no API key yet. Give it one in Settings > Assistant."
+                                         : "The assistant is on and has its key (Settings > Assistant). Programs may ask it; this one only when you press Send.";
+    if (ready) {
+        y = wrap_paint(a, x, y, cw - 150, why, COL_DIM);
+        pill(a, x + cw - text_w("Settings") - 28, y - ROW_H - 2, "Settings", H_AISET, 0, true);
+    } else {
+        y = wrap_paint(a, x, y, cw, why, COL_TEXT);
+        pill(a, x, y + 2, "Open Settings", H_AISET, 0, true);
+        y += 36;
+    }
+    y += 10;
+    if (a->ai.state == 0) {
+        y += 8;
+        return wrap_paint(a, x, y, cw, "Nothing is chosen yet. Open Logs, choose what to look at (errors, one service, a time) and press Explain.", COL_DIM);
+    }
+    y += 6;
+    heading(a, x, y, cw, "The question");
+    y += 34;
+    char t[320];
+    snprintf(t, sizeof(t), "%s: %d line%s, %d address%s or name%s blotted out", a->ai.what, a->ai.lines, a->ai.lines == 1 ? "" : "s", a->ai.marks,
+             a->ai.marks == 1 ? "" : "es", a->ai.marks == 1 ? "" : "s");
+    wlwin_text(w, x, y, t, 1, COL_TEXT, cw);
+    y += ROW_H + 6;
+    ai_field(a, x, y, cw, 2, a->ai.question, "Your own question (optional); the lines are explained without one");
+    y += 40;
+    if (a->ai.state == 2) {
+        wlwin_text(w, x, y + 4, "Asking Claude ...", 1, COL_DIM, cw - 120);
+        pill_colour(a, x + cw - text_w("Stop") - 28, y, "Stop", lm_theme.btn_grey, lm_theme.btn_grey, H_AICANCEL, 0, true);
+    } else {
+        if (ready)
+            x += pill(a, x, y, a->ai.state == 1 ? "Send to Claude" : "Ask again", H_AISEND, 0, true) + 10;
+        pill_colour(a, x, y, "Clear", lm_theme.btn_grey, lm_theme.btn_grey, H_AICANCEL, 0, true);
+        x = SIDE_W + PAD;
+    }
+    y += 44;
+    heading(a, x, y, cw, "This is all that is sent");
+    y += 34;
+    for (const char *p = a->ai.ctx; *p;) {
+        size_t n = strcspn(p, "\n");
+        if (y + 20 >= a->clip_top && y <= a->clip_bottom) {
+            char line[400];
+            snprintf(line, sizeof(line), "%.*s", (int)LM_MIN(n, sizeof(line) - 1), p);
+            wlwin_text_cells(w, x, y + 2, line, 1, COL_DIM, cw);
+        }
+        y += 20;
+        p += n + (p[n] ? 1 : 0);
+    }
+    return y;
+}
+
 static void paint_log_tools(struct app *a)
 {
     struct wlwin *w = &a->win;
@@ -4169,6 +4464,7 @@ static void paint_log_tools(struct app *a)
         add_hit(a, x, y, cw2, 28, H_UNIT_CLEAR, 0, false);
         x += cw2 + 10;
     }
+    x += pill(a, x, y + 1, "Explain", H_AIASK, 0, false) + 10;
     int sw = LM_MAX(w->bw - PAD - x, 120);
     wlwin_round_fill(w, x, y, sw, 28, 8, a->sfocus ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
     if (!a->search[0] && !a->sfocus)
@@ -5646,6 +5942,7 @@ static void paint(struct wlwin *w)
     case P_SVCS: end = paint_all(a, y); break;
     case P_CHANGES: end = paint_changes(a, y); break;
     case P_HISTORY: end = paint_history(a, y); break;
+    case P_AI: end = paint_ai(a, y); break;
     }
     int ch = end - y + 18 + 10;
     if (ch != a->content_h) {                                           /* the height changed (a list came): clamp again on the next picture */
@@ -5715,6 +6012,9 @@ static void paint(struct wlwin *w)
     case P_HISTORY:
         paint_header(a, "History", "What was changed from this window", 0, lm_theme.icon_timer, "Und");
         break;
+    case P_AI:
+        paint_header(a, "Assistant", "Claude reads the journal lines you choose", 0, lm_theme.icon_editor, "AI");
+        break;
     }
     if (hh) {                                                           /* the content ends above the sideways bar */
         hb = side_ways(a);
@@ -5732,6 +6032,7 @@ static void paint(struct wlwin *w)
     case P_SERVICE: hint = "The switch turns the service on or off (and at boot)   A settings file is edited as a copy"; break;
     case P_CHANGES: hint = "Apply writes the file, checks it and takes it into use   Left / Right long lines"; break;
     case P_HISTORY: hint = "Ctrl+Z undo   Ctrl+Shift+Z / Ctrl+Y redo"; break;
+    case P_AI: hint = "Enter sends the question   Esc leaves a field   Nothing leaves this machine until you press Send"; break;
     case P_SVCS: hint = "Click a service to open its page   Ctrl+F filter"; break;
     default: hint = "Up / Down: the sidebar   Ctrl+R read again   Ctrl+Q close"; break;
     }
@@ -5796,6 +6097,14 @@ static void dump(struct app *a)
                     a->n_dns, net_differs(a) ? 1 : 0, a->net_err);
         if (is_ssh(cur_entry(a)))
             fprintf(f, "ssh valid=%d port=%s password=%d root=%d err=%s\n", a->ssh_valid ? 1 : 0, a->f_port, a->f_pw, a->f_root, a->ssh_err);
+    }
+    if (a->page == P_AI) {
+        fprintf(f, "ai state=%d enabled=%d key=%d focus=%d lines=%d marks=%d question=%s what=%s err=%s\n", a->ai.state, a->ai.enabled ? 1 : 0,
+                a->ai.key_known ? 1 : 0, a->ai.focus, a->ai.lines, a->ai.marks, a->ai.question, a->ai.what, a->ai.err);
+        for (const char *p = a->ai.ctx; *p; p += strcspn(p, "\n") + (p[strcspn(p, "\n")] ? 1 : 0))
+            fprintf(f, "aictx %.*s\n", (int)strcspn(p, "\n"), p);
+        for (const char *p = a->ai.answer; *p; p += strcspn(p, "\n") + (p[strcspn(p, "\n")] ? 1 : 0))
+            fprintf(f, "aianswer %.*s\n", (int)strcspn(p, "\n"), p);
     }
     for (int i = 0; i < SRV_MAX_DRAFTS; i++) {
         const struct srv_draft *d = &a->drafts.d[i];
@@ -6032,6 +6341,23 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_PORT:
         a->pfocus = true;
+        break;
+    case H_AIASK:
+        ai_prepare(a);
+        break;
+    case H_AIFIELD:
+        a->ai.focus = h->arg;
+        a->sfocus = a->pfocus = a->wfocus = false;
+        a->nfocus = a->ffocus = a->fm_focus = 0;
+        break;
+    case H_AISET:
+        open_program(a, "mellagui-settings", NULL);
+        break;
+    case H_AISEND:
+        ai_send(a);
+        break;
+    case H_AICANCEL:
+        ai_cancel(a);
         break;
     case H_NIF:
     case H_NMODE:
@@ -6487,6 +6813,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         bool was_port = a->pfocus;
         if (h < 0 || a->hits[h].kind != H_PORT)
             a->pfocus = false;
+        int was_ai = a->ai.focus;
+        if (h < 0 || a->hits[h].kind != H_AIFIELD)
+            a->ai.focus = 0;
         int was_fm = a->fm_focus;
         bool was_web = a->wfocus;
         if (h < 0 || a->hits[h].kind != H_FMFIELD)
@@ -6502,6 +6831,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             struct hit copy = a->hits[h];
             if (copy.kind == H_SEARCH && was_focus)
                 wltext_click(a->page == P_SVCS ? a->all_filter : a->search, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
+            if (copy.kind == H_AIFIELD && was_ai == copy.arg)
+                wltext_click(a->ai.question, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
             if (copy.kind == H_WEBFILTER && was_web)
                 wltext_click(a->web_filter, (int)a->px - copy.x - 10, (w->mods & LM_MOD_SHIFT) != 0);
             if (copy.kind == H_FMFIELD && was_fm == copy.arg + 1 && a->fm)
@@ -6588,6 +6919,18 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (ctrl && c == 'q') {
         if (may_close(w))
             w->running = false;
+        return;
+    }
+    if (a->ai.focus) {
+        if (ks == LM_KS_Escape || ks == LM_KS_Tab) {
+            a->ai.focus = 0;
+        } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+            a->ai.focus = 0;
+            if (a->ai.state == 1 || a->ai.state == 3 || a->ai.state == 4)
+                ai_send(a);
+        } else {
+            wltext_edit(&a->clip, a->ai.question, sizeof(a->ai.question), ks, w->mods);
+        }
         return;
     }
     if (a->wfocus) {
@@ -6920,7 +7263,7 @@ static int selftest(void)
         a.cur = ssh;
         CHECK(switch_on(&a, &a.ent[ssh], 1));                           /* ssh.service is off, but its socket listens */
         side_build(&a);
-        CHECK(a.nside == 9 + a.nent + 2);
+        CHECK(a.nside == 10 + a.nent + 2);
         free(a.u);
     }
     {                                                                   /* the SSH form's file, the differences, the helper's list */
@@ -6951,6 +7294,47 @@ static int selftest(void)
               !srv_path_ok("/etc/ssh/sshd_config.d/.."));
         CHECK(srv_unit_ok("ssh.socket") && srv_unit_ok("wg-quick@wg0.service") && !srv_unit_ok("-x.service") && !srv_unit_ok("ssh") &&
               !srv_unit_ok("a b.service"));
+    }
+    {
+        char o[300], k[64];
+        CHECK(srv_ai_redact("Failed password for invalid user bob from 203.0.113.7 port 22 ssh2", o, sizeof(o)) == 2 &&
+              !strcmp(o, "Failed password for invalid user <user> from <ip> port 22 ssh2"));
+        CHECK(srv_ai_redact("up at 12:30:45 v1.2.3.4.5 for mail bob@example.com mac aa:bb:cc:dd:ee:ff fe80::1 /home/bob/x", o, sizeof(o)) == 4 &&
+              strstr(o, "12:30:45") && strstr(o, "v1.2.3.4.5") && strstr(o, "<email>") && strstr(o, "<mac>") && strstr(o, "/home/<user>/x") && !strstr(o, "bob"));
+        CHECK(srv_ai_redact("session for root, user root", o, sizeof(o)) == 0);
+        snprintf(k, sizeof(k), "%s", "sk-ant-api03-abcdefghijklmnop");
+        CHECK(aiconf_key_ok(k) && !aiconf_key_ok("short") && !aiconf_key_ok("sk-ant-api03-abc defghijklmnop") && !aiconf_key_ok("sk-ant-api03-abc\"defghijklmnop"));
+        char text[200], err[200];
+        CHECK(srv_ai_answer("{\"content\":[{\"type\":\"text\",\"text\":\"All fine.\"}]}", text, sizeof(text), err, sizeof(err)) && !strcmp(text, "All fine."));
+        CHECK(!srv_ai_answer("{\"type\":\"error\",\"error\":{\"message\":\"invalid x-api-key\"}}", text, sizeof(text), err, sizeof(err)) && !strcmp(err, "invalid x-api-key"));
+        CHECK(!srv_ai_answer("curl: (6) Could not resolve host\n", text, sizeof(text), err, sizeof(err)) && strstr(err, "resolve"));
+        char *cfg = srv_ai_config("/run/user/1/b.json", k, "https://example.test/v1/messages");
+        CHECK(cfg && strstr(cfg, "x-api-key: sk-ant-api03-abcdefghijklmnop") && strstr(cfg, "@/run/user/1/b.json"));
+        free(cfg);
+        CHECK(!srv_ai_config("/run/a\"b", k, "https://x"));
+        char dir[] = "/tmp/aiconf-XXXXXX", path[200], v[80];
+        if (mkdtemp(dir)) {                                             /* the settings the panel writes and the programs read */
+            snprintf(path, sizeof(path), "%s/ai.conf", dir);
+            setenv("MELLAGUI_AI_CONF", path, 1);
+            snprintf(path, sizeof(path), "%s/sub/key", dir);
+            setenv("MELLAGUI_AI_KEY", path, 1);
+            CHECK(!aiconf_enabled() && !aiconf_ready() && !aiconf_key_there());
+            CHECK(aiconf_set_enabled(true) && aiconf_enabled() && !aiconf_ready());
+            CHECK(aiconf_put("model", "claude-x") && aiconf_get("model", v, sizeof(v)) && !strcmp(v, "claude-x") && aiconf_enabled());
+            CHECK(aiconf_set_enabled(false) && !aiconf_enabled() && aiconf_get("model", v, sizeof(v)) && !strcmp(v, "claude-x"));
+            CHECK(aiconf_put("model", "") && !aiconf_get("model", v, sizeof(v)));
+            CHECK(!aiconf_key_write("short") && aiconf_key_write(k) && aiconf_key_there());
+            struct stat st;
+            CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
+            CHECK(aiconf_set_enabled(true) && aiconf_ready());
+            aiconf_key_forget();
+            CHECK(!aiconf_key_there() && !aiconf_ready() && aiconf_enabled());
+            unsetenv("MELLAGUI_AI_CONF");
+            unsetenv("MELLAGUI_AI_KEY");
+            char cmd[300];
+            snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+            if (system(cmd)) {}
+        }
     }
     if (!bad)
         puts("mellagui-server selftest ok");
@@ -7007,8 +7391,10 @@ int main(int argc, char **argv)
             next = LM_MIN(next, a.next_page);
         if (a.msg_until > now)
             next = LM_MIN(next, a.msg_until);
+        if (a.page == P_AI)
+            next = LM_MIN(next, a.next_ai);
         int timeout = (int)LM_CLAMP(next - now, 0, 1000);
-        if (a.lane[LANE_SYSTEMD].pid > 0 || a.lane[LANE_JOURNAL].pid > 0)
+        if (a.lane[LANE_SYSTEMD].pid > 0 || a.lane[LANE_JOURNAL].pid > 0 || a.lane[LANE_AI].pid > 0)
             timeout = LM_MIN(timeout, 200);                             /* (the time limits) */
         if (a.sess.state == SS_AUTH || a.confirm == C_GUARD)
             timeout = LM_MIN(timeout, 250);                             /* (the login's limit, the card's countdown) */
@@ -7081,6 +7467,11 @@ int main(int argc, char **argv)
         }
         if ((a.page == P_SERVICE || a.page == P_HOST) && now >= a.next_page)
             queue_page(&a);
+        if (a.page == P_AI && now >= a.next_ai) {                       /* (Settings may have changed the key or the switch) */
+            a.next_ai = now + 1000;
+            if (ai_refresh(&a))
+                a.win.redraw = true;
+        }
         if (a.msg_until && now >= a.msg_until) {
             a.msg_until = 0;
             a.win.redraw = true;
@@ -7088,6 +7479,7 @@ int main(int argc, char **argv)
     }
     for (int i = 0; i < N_LANES; i++)
         lane_kill(&a.lane[i]);
+    ai_cleanup(&a);
     srvsess_logout(&a.sess);                                            /* (the helper takes back what nobody confirmed) */
     if (a.op.s && a.op.side < 0)
         step_free(a.op.s);

@@ -1258,6 +1258,28 @@ static void apt_cmd(const char *line)
     reply("ok", "started");
 }
 
+/* power restart: the machine restarts (systemctl reboot). Not while an apt job runs: a restart in the middle of an upgrade breaks the packages. */
+static void power_cmd(const char *line)
+{
+    char verb[16], extra[8];
+    if (sscanf(line + 6, "%15s %7s", verb, extra) != 1 || strcmp(verb, "restart")) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    apt_reap();
+    if (g_apt.pid > 0) {
+        reply("err", "An apt job is still running: restart when it is over");
+        return;
+    }
+    char out[512];
+    const char *const argv[] = { "systemctl", "--no-ask-password", "reboot", NULL };
+    int rc = run(argv, out, sizeof(out));
+    if (rc == 0)
+        reply("ok", "The machine is restarting");
+    else
+        reply("err", "%s", out[0] ? out : "The restart was refused");
+}
+
 static void on_signal(int sig)
 {
     (void)sig;
@@ -1367,6 +1389,8 @@ int main(void)
                 ufw_cmd(cmd);
             } else if (!strncmp(cmd, "apt ", 4)) {
                 apt_cmd(cmd);
+            } else if (!strncmp(cmd, "power ", 6)) {
+                power_cmd(cmd);
             } else if (!strncmp(cmd, "group ", 6)) {
                 group_cmd(cmd);
             } else if (!strncmp(cmd, "unit ", 5)) {

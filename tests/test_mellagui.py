@@ -16138,6 +16138,52 @@ class TestServer(Base):
         text = self.dump(r'^apt loaded=1 .* running=0 verb=update status=100 result=update: failed \(exit 100\) ')
         self.assertRegex(text, r'(?m)^apttail E: Could not resolve ')
 
+    def test_the_machine_is_restarted_only_after_the_login_and_the_card(self):
+        self.start()
+        self.apt_fixture()
+        os.makedirs(os.path.join(self.root, 'run'), exist_ok=True)
+        with open(os.path.join(self.root, 'run/reboot-required'), 'w') as f:
+            f.write('*** System restart required ***\n')
+        self.updates_page()
+        self.dump(r'^hit reboot 1 ')                                              # the button next to the note, and the one at the bottom
+        self.dump(r'^hit reboot 0 ')
+        self.press('reboot', 1)
+        self.dump(r'confirm=2 ')                                                  # the password first
+        self.log_in()
+        self.dump(r'confirm=10 ')                                                 # the card
+        ctl.tap(KEY_ESC)
+        self.dump(r'confirm=0 ')
+        self.assertNotIn('systemctl --no-ask-password reboot', self.helper_calls())
+        self.press('reboot', 0)
+        self.dump(r'confirm=10 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=The machine is restarting')
+        self.assertIn('systemctl --no-ask-password reboot', self.helper_calls())
+
+    def test_the_helper_does_not_restart_the_machine_in_the_middle_of_an_upgrade(self):
+        if not os.path.exists(self.HELPER):
+            self.skipTest('mellagui-server-helper not built')
+        d = tempfile.mkdtemp(prefix='helper-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        root = self.tree(d)
+        bin = os.path.join(d, 'bin')
+        os.makedirs(bin)
+        for n in ('apt-get', 'systemctl'):
+            os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, n))
+        os.makedirs(os.path.join(root, 'var/log'), exist_ok=True)
+        log = os.path.join(d, 'log')
+        r = subprocess.run([self.HELPER], input='x\nmellagui-server\npower frob\npower\npower restart now\napt upgrade\npower restart\n', text=True, capture_output=True,
+                           timeout=30, env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=log, FAKE_APT_SLEEP='1.0'))
+        out, words = r.stdout[6:], []
+        while out:
+            head, out = out.split('\n', 1)
+            word, n = head.split()
+            words.append((word, out[:int(n)]))
+            out = out[int(n):]
+        self.assertEqual([w for w, _ in words], ['err', 'err', 'err', 'ok', 'err'], words)
+        self.assertIn('still running', words[4][1])
+        self.assertNotIn('reboot', open(log).read(), 'systemctl was not asked to restart')
+
     def test_the_helper_takes_only_four_words_of_apt(self):
         if not os.path.exists(self.HELPER):
             self.skipTest('mellagui-server-helper not built')

@@ -16025,6 +16025,37 @@ class TestServer(Base):
         for c in ('sshd -T', 'sshd -t', 'systemctl daemon-reload', 'systemctl try-restart ssh.socket', 'systemctl try-reload-or-restart ssh.service'):
             self.assertIn(c, calls)
 
+    def test_the_ssh_form_shows_every_port_and_writes_only_the_new_ones(self):
+        dropin = 'etc/ssh/sshd_config.d/00-mellagui.conf'
+        self.start(FAKE_SSHD_PORTS='22,22222')
+        self.go_to(6, 'Remote Login (SSH)')
+        self.rail('login')
+        self.log_in()
+        self.dump(r'^ssh valid=1 port=22, 22222 password=1 root=1 ')                  # both ports of the original config, not only the first
+        self.press('port')
+        ctl.tap(107)                                                                  # End
+        for _ in range(5):
+            ctl.tap(14)                                                               # Backspace: "22, "
+        for _ in range(4):
+            ctl.tap(3)                                                                # the key "2"
+        # "22, 2222": 22222 is dropped from the list, 2222 is new
+        self.dump(r'^ssh valid=1 port=22, 2222 ')
+        self.press('sshsave')
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff \+ Port 2222$')
+        self.assertNotRegex(text, r'(?m)^diff \+ Port 22$')                          # 22 is given by the main file already: no second line for it
+
+    def test_the_ssh_page_lists_the_ports_of_the_config_without_a_login(self):
+        self.start()
+        with open(os.path.join(self.root, 'etc/ssh/sshd_config'), 'w') as f:
+            f.write('Include /etc/ssh/sshd_config.d/*.conf\nPort 22\nPort 22222\n')
+        with open(os.path.join(self.root, 'etc/ssh/sshd_config.d/10-extra.conf'), 'w') as f:
+            f.write('Port 2200\nPort 22\nMatch User bob\n    Port 999\n')
+        self.go_to(6, 'Remote Login (SSH)')
+        text = self.dump(r'^ports 22=')
+        self.assertRegex(text, r'(?m)^ports 22=\w+ 22222=\w+ 2200=\w+$')       # each once, the one in a Match block is not a listening port
+        self.assertNotRegex(text, r'(?m)^ssh valid=1')                           # (nobody is logged in: it comes from the files)
+
     def test_a_change_nobody_confirmed_comes_back_when_the_window_dies(self):
         p = self.start()
         self.go_to(6, 'Remote Login (SSH)')

@@ -449,7 +449,8 @@ struct app {
     /* the SSH form */
     struct srv_ssh ssh;
     bool ssh_valid, ssh_asked, pfocus;
-    char ssh_err[200], f_port[8];
+    int sshp[SRV_SSH_PORTS], nsshp;     /* the ports the SSH page shows: sshd -T when the administrator is in, else the Port lines of its files */
+    char ssh_err[200], f_port[48];
     int f_pw, f_root;
     int card_hover, card_down;
     struct {                            /* C_ACCT: the card of an account action */
@@ -1819,12 +1820,70 @@ static void queue_log(struct app *a)
 }
 
 /* What the page in front needs again (every few seconds while it is shown). */
+/* The ports of sshd without a login: the Port lines of sshd_config and of the files of sshd_config.d (readable by everybody); 22 when there is none.
+ * (sshd -T has the last word once the administrator is logged in: ssh_ports.) */
+static char *file_text(const char *path, size_t *n);
+
+static void ssh_conf_ports(struct app *a)
+{
+    int all[SRV_SSH_PORTS], n = 0;
+    char dir[PATH_MAX];
+    sys_path("/etc/ssh/sshd_config.d", dir, sizeof(dir));
+    struct dirent *de;
+    DIR *d = opendir(dir);
+    char *texts[33];
+    int nt = 0;
+    size_t len = 0;
+    texts[nt++] = file_text("/etc/ssh/sshd_config", &len);
+    while (d && (de = readdir(d)) && nt < 32) {
+        size_t l = strlen(de->d_name);
+        if (l > 5 && !strcmp(de->d_name + l - 5, ".conf")) {
+            char p[PATH_MAX];
+            snprintf(p, sizeof(p), "/etc/ssh/sshd_config.d/%s", de->d_name);
+            texts[nt++] = file_text(p, &len);
+        }
+    }
+    if (d)
+        closedir(d);
+    for (int i = 0; i < nt; i++) {
+        int one[SRV_SSH_PORTS], k = texts[i] ? LM_MIN(srv_ssh_ports_in(texts[i], one, SRV_SSH_PORTS), SRV_SSH_PORTS) : 0;
+        for (int j = 0; j < k && n < SRV_SSH_PORTS; j++) {
+            bool seen = false;
+            for (int m = 0; m < n; m++)
+                seen |= all[m] == one[j];
+            if (!seen)
+                all[n++] = one[j];
+        }
+        free(texts[i]);
+    }
+    if (!n)
+        all[n++] = 22;
+    memcpy(a->sshp, all, sizeof(all));
+    a->nsshp = n;
+}
+
+/* The ports the page of a service lists: for SSH what sshd is set to listen on (not the catalogue's 22), else the catalogue's. */
+static int service_ports(const struct app *a, const struct entry *e, int *out)
+{
+    int n = 0;
+    if (is_ssh(e) && (a->ssh_valid || a->nsshp)) {
+        n = a->ssh_valid ? LM_MIN(a->ssh.nports, SRV_SSH_PORTS) : a->nsshp;
+        memcpy(out, a->ssh_valid ? a->ssh.ports : a->sshp, (size_t)n * sizeof(int));
+    } else if (e->k) {
+        for (; n < 4 && e->k->ports[n]; n++)
+            out[n] = e->k->ports[n];
+    }
+    return n;
+}
+
 static void queue_page(struct app *a)
 {
     a->next_page = now_ms() + REFRESH_MS;
     if (a->page == P_SERVICE) {
         config_list(a);
         const struct entry *e = cur_entry(a);
+        if (e && is_ssh(e))
+            ssh_conf_ports(a);
         if (!e || !e->nunits)
             return;
         const char *unit = e->units[e->primary];
@@ -2682,13 +2741,16 @@ static bool fw_to_has(const char *to, int port)
 /* Is there a rule that lets SSH in (a port, a name, or everything)? A hint before the firewall is turned on, not a promise. */
 static bool fw_lets_ssh_in(const struct app *a)
 {
-    int port = a->ssh_valid ? a->ssh.port : 22;
+    int one = 22, *ports = a->ssh_valid ? (int *)a->ssh.ports : &one, np = a->ssh_valid ? LM_MIN(a->ssh.nports, SRV_SSH_PORTS) : 1;
     for (int i = 0; i < a->fw.n; i++) {
         const struct srv_ufw_rule *r = &a->fw.r[i];
         if (strncmp(r->action, "ALLOW", 5) && strncmp(r->action, "LIMIT", 5))
             continue;
-        if (!strncmp(r->to, "Anywhere", 8) || !strcasecmp(r->to, "SSH") || !strcasecmp(r->to, "OpenSSH") || fw_to_has(r->to, port))
+        if (!strncmp(r->to, "Anywhere", 8) || !strcasecmp(r->to, "SSH") || !strcasecmp(r->to, "OpenSSH"))
             return true;
+        for (int k = 0; k < np; k++)                                    /* (any of its ports: the first one alone would miss "22, 22222") */
+            if (fw_to_has(r->to, ports[k]))
+                return true;
     }
     return false;
 }
@@ -3448,14 +3510,30 @@ static void ask_restore(struct app *a, const char *path)
 /* What the form shows is what sshd says. */
 static void ssh_load(struct app *a)
 {
-    snprintf(a->f_port, sizeof(a->f_port), "%d", a->ssh.port);
+    srv_ports_text(a->ssh.ports, LM_MIN(a->ssh.nports, SRV_SSH_PORTS), a->f_port, sizeof(a->f_port));
     a->f_pw = a->ssh.password;
     a->f_root = a->ssh.root;
 }
 
+/* The ports of the field and of sshd are the same set (the order does not matter). A field that is no list of ports differs. */
+static bool ssh_ports_differ(const struct app *a)
+{
+    int mine[SRV_SSH_PORTS], n = srv_ports_parse(a->f_port, mine, SRV_SSH_PORTS), have = LM_MIN(a->ssh.nports, SRV_SSH_PORTS);
+    if (n != have)
+        return true;
+    for (int i = 0; i < n; i++) {
+        bool found = false;
+        for (int j = 0; j < have; j++)
+            found |= mine[i] == a->ssh.ports[j];
+        if (!found)
+            return true;
+    }
+    return false;
+}
+
 static bool ssh_differs(const struct app *a)
 {
-    return atoi(a->f_port) != a->ssh.port || a->f_pw != a->ssh.password || a->f_root != a->ssh.root;
+    return ssh_ports_differ(a) || a->f_pw != a->ssh.password || a->f_root != a->ssh.root;
 }
 
 /* The form's settings put into the drop-in file's draft; then the Changes page shows the difference. */
@@ -3463,9 +3541,9 @@ static void ssh_save(struct app *a)
 {
     if (!a->ssh_valid || !ssh_differs(a))
         return;
-    int port = atoi(a->f_port);
-    if (port < 1 || port > 65535) {
-        msg(a, "%s", "A port is a number from 1 to 65535");
+    int ports[SRV_SSH_PORTS], nports = srv_ports_parse(a->f_port, ports, SRV_SSH_PORTS);
+    if (nports < 1) {
+        msg(a, "%s", "Ports are numbers from 1 to 65535, like 22 or 22, 2222");
         return;
     }
     bool there = exists(SRV_DROPIN_SSH);
@@ -3475,11 +3553,25 @@ static void ssh_save(struct app *a)
         msg(a, "%s cannot be read", SRV_DROPIN_SSH);
         return;
     }
+    /* What the drop-in carries are the ports that no other file gives: the ones sshd has now, less the drop-in's own, are fixed (a Port line of sshd_config
+     * itself cannot be taken out from here, and a second line for the same port would only bind twice). */
+    int mine[SRV_SSH_PORTS], nmine = old ? LM_MIN(srv_ssh_ports_in(old, mine, SRV_SSH_PORTS), SRV_SSH_PORTS) : 0, carry[SRV_SSH_PORTS], ncarry = 0;
+    for (int i = 0; i < nports; i++) {
+        bool fixed = false;
+        for (int j = 0; j < a->ssh.nports && j < SRV_SSH_PORTS; j++) {
+            bool own = false;
+            for (int k = 0; k < nmine; k++)
+                own |= mine[k] == a->ssh.ports[j];
+            fixed |= a->ssh.ports[j] == ports[i] && !own;
+        }
+        if (!fixed)
+            carry[ncarry++] = ports[i];
+    }
     struct srv_draft *d = srv_draft_open(&a->drafts, SRV_DROPIN_SSH, old ? old : "", n, there);
     free(old);
     if (d) {
         size_t len = 0;
-        char *t = srv_ssh_dropin(d->now, d->nnow, port != a->ssh.port ? port : 0, a->f_pw != a->ssh.password ? a->f_pw : -1,
+        char *t = srv_ssh_dropin(d->now, d->nnow, carry, ssh_ports_differ(a) ? (ncarry ? ncarry : -1) : 0, a->f_pw != a->ssh.password ? a->f_pw : -1,
                                  a->f_root != a->ssh.root ? a->f_root : -1, &len);
         if (!t || !srv_draft_set(d, t, len))
             d = NULL;
@@ -5546,16 +5638,21 @@ static int paint_ssh(struct app *a, int x, int y, int cw)
         wlwin_text(w, x, y, a->ssh_err[0] ? a->ssh_err : "Asking sshd ...", 1, a->ssh_err[0] ? lm_theme.error : COL_DIM, cw);
         return y + ROW_H + 6;
     }
-    wlwin_text(w, x, y + 6, "Port", 1, COL_DIM, 170);
-    wlwin_round_fill(w, x + 180, y, 90, 28, 8, a->pfocus ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
-    wltext_paint(w, x + 190, y + 6, 70, a->f_port, a->pfocus, COL_TEXT, COL_SEL, COL_TEXT);
-    add_hit(a, x + 180, y, 90, 28, H_PORT, 0, true);
-    if (a->ssh.nports > 1) {
-        char t[120];
-        snprintf(t, sizeof(t), "sshd listens on %d ports: the Port lines of its files add up", a->ssh.nports);
-        wlwin_text(w, x + 282, y + 6, t, 1, lm_theme.warn, cw - 282);
+    wlwin_text(w, x, y + 6, a->ssh.nports > 1 ? "Ports" : "Port", 1, COL_DIM, 170);
+    wlwin_round_fill(w, x + 180, y, 200, 28, 8, a->pfocus ? lm_mix_rgb(lm_theme.field, lm_theme.accent, 0.15) : lm_theme.field);
+    wltext_paint(w, x + 190, y + 6, 180, a->f_port, a->pfocus, COL_TEXT, COL_SEL, COL_TEXT);
+    add_hit(a, x + 180, y, 200, 28, H_PORT, 0, true);
+    {
+        char t[160];
+        if (a->ssh.nports > SRV_SSH_PORTS)
+            snprintf(t, sizeof(t), "sshd listens on %d ports; the first %d are shown", a->ssh.nports, SRV_SSH_PORTS);
+        else
+            snprintf(t, sizeof(t), "%s", a->ssh.nports > 1 ? "Separated by commas" : "Several: 22, 2222");
+        wlwin_text(w, x + 392, y + 6, t, 1, COL_DIM, cw - 392);
     }
-    y += 36;
+    y += 30;
+    wlwin_text(w, x + 180, y, "Ports from sshd_config itself stay: edit that file.", 1, COL_DIM, cw - 180);
+    y += 22;
     static const char *const yn[] = { "No", "Yes" };
     static const char *const root[] = { "No", "With a key only", "Yes" };
     wlwin_text(w, x, y + 6, "Password login", 1, COL_DIM, 170);
@@ -5673,11 +5770,11 @@ static int paint_service(struct app *a, int y)
             kv(a, x, y, cw, "Unit file", a->show.path, COL_DIM), y += ROW_H;
     }
     if (e->k && e->k->ports[0]) {
-        int px = x + 180;
-        wlwin_text(w, x, y, "Ports", 1, COL_DIM, 170);
-        for (int i = 0; i < 4 && e->k->ports[i]; i++) {
-            bool open = port_open(a, e->k->ports[i]);
-            snprintf(v, sizeof(v), "%d %s", e->k->ports[i], open ? "open" : "closed");
+        int px = x + 180, shown[SRV_SSH_PORTS], ns = service_ports(a, e, shown);
+        wlwin_text(w, x, y, ns > 1 ? "Ports" : "Port", 1, COL_DIM, 170);
+        for (int i = 0; i < ns; i++) {
+            bool open = port_open(a, shown[i]);
+            snprintf(v, sizeof(v), "%d %s", shown[i], open ? "open" : "closed");
             int bw = text_w(v) + 16;
             wlwin_round_fill(w, px, y - 1, bw, 20, 10, open ? lm_mix_rgb(COL_BG, lm_theme.ok, 0.35) : lm_theme.field);
             wlwin_text(w, px + 8, y + 1, v, 1, open ? COL_BRIGHT : COL_DIM, 0);
@@ -6296,8 +6393,14 @@ static void dump(struct app *a)
         if (is_net(cur_entry(a)))
             fprintf(f, "net state=%d if=%s dhcp=%d addr=%s gw=%s dns=%s differs=%d err=%s\n", a->net_state, a->n_if, a->n_dhcp ? 1 : 0, a->n_addr, a->n_gw,
                     a->n_dns, net_differs(a) ? 1 : 0, a->net_err);
-        if (is_ssh(cur_entry(a)))
+        if (is_ssh(cur_entry(a))) {
             fprintf(f, "ssh valid=%d port=%s password=%d root=%d err=%s\n", a->ssh_valid ? 1 : 0, a->f_port, a->f_pw, a->f_root, a->ssh_err);
+            int shown[SRV_SSH_PORTS], ns = service_ports(a, cur_entry(a), shown);
+            fprintf(f, "ports");                                        /* what the Ports row lists, each with whether it is open */
+            for (int i = 0; i < ns; i++)
+                fprintf(f, " %d=%s", shown[i], port_open(a, shown[i]) ? "open" : "closed");
+            fprintf(f, "\n");
+        }
     }
     if (a->page == P_AI) {
         fprintf(f, "ai state=%d enabled=%d key=%d focus=%d lines=%d marks=%d question=%s what=%s err=%s\n", a->ai.state, a->ai.enabled ? 1 : 0,
@@ -7206,10 +7309,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             a->pfocus = false;
             ssh_save(a);
         } else {
-            wltext_edit(&a->clip, a->f_port, 6, ks, w->mods);
+            wltext_edit(&a->clip, a->f_port, sizeof(a->f_port) - 1, ks, w->mods);
             size_t k = 0;
             for (size_t i = 0; a->f_port[i]; i++)
-                if (a->f_port[i] >= '0' && a->f_port[i] <= '9')
+                if ((a->f_port[i] >= '0' && a->f_port[i] <= '9') || a->f_port[i] == ',' || a->f_port[i] == ' ')
                     a->f_port[k++] = a->f_port[i];
             a->f_port[k] = 0;
         }
@@ -7478,18 +7581,34 @@ static int selftest(void)
     {                                                                   /* the SSH form's file, the differences, the helper's list */
         struct srv_ssh ssh;
         CHECK(srv_ssh_parse("port 22\nport 2222\npasswordauthentication no\npermitrootlogin without-password\n", &ssh));
-        CHECK(ssh.port == 22 && ssh.nports == 2 && ssh.password == 0 && ssh.root == 1);
+        CHECK(ssh.port == 22 && ssh.nports == 2 && ssh.ports[0] == 22 && ssh.ports[1] == 2222 && ssh.password == 0 && ssh.root == 1);
+        {
+            int p[8], one[1] = { 2200 }, two[2] = { 22, 22222 };
+            char txt[48];
+            CHECK(srv_ports_parse("22, 22222", p, 8) == 2 && p[0] == 22 && p[1] == 22222);
+            CHECK(srv_ports_parse(" 22,22 ,  80 ", p, 8) == 2 && p[1] == 80);
+            CHECK(srv_ports_parse("", p, 8) == 0 && srv_ports_parse("0", p, 8) < 0 && srv_ports_parse("70000", p, 8) < 0 && srv_ports_parse("22a", p, 8) < 0);
+            srv_ports_text(two, 2, txt, sizeof(txt));
+            CHECK(!strcmp(txt, "22, 22222"));
+            size_t n2 = 0;
+            char *u = srv_ssh_dropin("Port 22\nX11Forwarding no\nport 23\n", 34, two, 2, -1, -1, &n2);
+            CHECK(u && !strcmp(u, "Port 22\nPort 22222\nX11Forwarding no\n"));
+            free(u);
+            u = srv_ssh_dropin("", 0, one, 1, -1, -1, &n2);
+            CHECK(u && strstr(u, "\nPort 2200\n"));
+            free(u);
+        }
         CHECK(!srv_ssh_parse("nothing\n", &ssh));
         static const char mine[] = "# mine\nPort 22\nX11Forwarding no\nport 23\nMatch User bob\n    PasswordAuthentication yes";
         size_t n = 0;
-        char *t = srv_ssh_dropin(mine, sizeof(mine) - 1, 2200, 0, -1, &n);
+        char *t = srv_ssh_dropin(mine, sizeof(mine) - 1, (const int[]){ 2200 }, 1, 0, -1, &n);
         CHECK(t && !strcmp(t, "# mine\nPort 2200\nX11Forwarding no\nPasswordAuthentication no\nMatch User bob\n    PasswordAuthentication yes\n"));
         CHECK(t && n == strlen(t));
         free(t);
-        t = srv_ssh_dropin("PermitRootLogin yes\n", 20, 0, -1, 0, &n);
+        t = srv_ssh_dropin("PermitRootLogin yes\n", 20, NULL, 0, -1, 0, &n);
         CHECK(t && !strcmp(t, "PermitRootLogin no\n"));
         free(t);
-        t = srv_ssh_dropin("", 0, 0, 1, -1, &n);
+        t = srv_ssh_dropin("", 0, NULL, 0, 1, -1, &n);
         CHECK(t && t[0] == '#' && strstr(t, "\nPasswordAuthentication yes\n"));
         free(t);
         int count = 0;

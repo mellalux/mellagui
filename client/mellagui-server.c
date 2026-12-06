@@ -65,6 +65,7 @@
 #include "protocol.h"
 #include "srvedit.h"
 #include "srvform.h"
+#include "srvsmb.h"
 #include "srvnet.h"
 #include "srvrules.h"
 #include "srvsess.h"
@@ -278,11 +279,12 @@ enum hit_kind {
     H_NIF, H_NMODE, H_NFIELD, H_NSAVE,
     H_FWON, H_FWIN, H_FWOUT, H_FWDEL, H_FWACT, H_FWPROTO, H_FWFIELD, H_FWADD,
     H_FMFIELD, H_FMOPT, H_FMSAVE,
-    H_SITE, H_MOD, H_WEBEDIT, H_WEBFILES, H_WEBMODS, H_WEBFILTER, H_WEBNEW
+    H_SITE, H_MOD, H_WEBEDIT, H_WEBFILES, H_WEBMODS, H_WEBFILTER, H_WEBNEW,
+    H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB };    /* what was asked for before logging in */
@@ -290,7 +292,7 @@ enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, 
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
-enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE };
+enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE };
 struct step {
     enum step_kind kind;
     char what[300];                     /* "Turned off apache2.service" */
@@ -474,9 +476,15 @@ struct app {
     bool web_scanned, web_mods_open, wfocus;
     char web_filter[48];
     struct {                            /* C_WEB: what is asked before it goes off */
-        bool mod, on;
+        bool mod, on, share;
         char name[64];
     } webop;
+    /* File Sharing: the shares of Samba (text of /etc/samba/smb.conf: the draft's when it has a change, else the file's) */
+    struct srv_smb_share sh[SRV_SMB_MAX];
+    int nsh;
+    bool smb_scanned, smb_there;
+    char *smb_file;
+    size_t smb_n;
     /* the form of a service (PHP, time, DNS, the database, fail2ban): srvform.h */
     const struct srv_form *fm;          /* its table (NULL: this page has none) */
     int fm_state;                       /* 0 not read, 2 the form is there, 3 the file is not ours */
@@ -2071,6 +2079,7 @@ static void ssh_forget(struct app *a)
     a->fm_state = 0;
     a->fm_focus = 0;
     a->web_scanned = false;
+    a->smb_scanned = false;
     a->wfocus = false;
     a->fw_state = 0;                                                    /* (the same for the firewall's rules) */
     a->fw_files = false;
@@ -2089,7 +2098,7 @@ static void step_free(struct step *s);
 
 static int acct_nfields(enum acct_act act)
 {
-    return act == ACT_ADD || act == ACT_NEWSITE ? 3 : act == ACT_PASS ? 2 : act == ACT_GADD ? 1 : 0;
+    return act == ACT_ADD || act == ACT_NEWSITE || act == ACT_NEWSHARE || act == ACT_EDITSHARE ? 3 : act == ACT_PASS ? 2 : act == ACT_GADD ? 1 : 0;
 }
 
 static const char *acct_label(enum acct_act act, int i)
@@ -2097,7 +2106,9 @@ static const char *acct_label(enum acct_act act, int i)
     static const char *const add[] = { "User name (small letters and digits)", "Full name", "Password (can be set later)" };
     static const char *const pass[] = { "New password", "The same once more" };
     static const char *const site[] = { "File name of the site (small letters)", "Domain name (www.example.org)", "Folder of its pages (/var/www/example)" };
-    return act == ACT_ADD ? add[i] : act == ACT_PASS ? pass[i] : act == ACT_NEWSITE ? site[i] : "Group name (small letters and digits)";
+    static const char *const share[] = { "Name of the share (letters and digits)", "Folder to share (/srv/samba/photos)", "People allowed (names, blank = anybody who logs in)" };
+    static const char *const edit[] = { "Folder to share", "Comment shown beside the share", "People allowed (names, blank = anybody who logs in)" };
+    return act == ACT_ADD ? add[i] : act == ACT_PASS ? pass[i] : act == ACT_NEWSITE ? site[i] : act == ACT_NEWSHARE ? share[i] : act == ACT_EDITSHARE ? edit[i] : "Group name (small letters and digits)";
 }
 
 static bool acct_secret(enum acct_act act, int i)
@@ -2206,6 +2217,8 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
     case ACT_GADD:
     case ACT_GDEL:
     case ACT_NEWSITE:
+    case ACT_NEWSHARE:
+    case ACT_EDITSHARE:
         acct_open_card(a, act, arg);
         break;
     case ACT_ADMIN:
@@ -2244,6 +2257,9 @@ static const char *web_site_check(const char *name, const char *dom, const char 
 }
 
 /* OK of the card: the fields are looked at here, then the request goes to the helper. False: the card stays (with what is wrong under it). */
+static const char *smb_submit(struct app *a);
+static void smb_remove(struct app *a, const char *name);
+
 static bool acct_submit(struct app *a)
 {
     char cmd[400], undo[200], what[200], wu[160], wd[160];
@@ -2327,6 +2343,15 @@ static bool acct_submit(struct app *a)
         msg(a, "%s", "The new site waits under Changes: apply it, then turn it on");
         return true;
     }
+    case ACT_NEWSHARE:
+    case ACT_EDITSHARE:
+        e = smb_submit(a);
+        if (!e) {
+            acct_wipe(a);
+            a->confirm = C_NONE;
+            return true;
+        }
+        break;
     case ACT_GDEL:
         snprintf(cmd, sizeof(cmd), "group del %s", name);
         snprintf(what, sizeof(what), "Deleted the group %s", name);
@@ -2975,6 +3000,7 @@ static void op_end(struct app *a, bool ok, const char *why)
     int side = a->op.side;
     a->op.s = NULL;
     a->action_busy = false;
+    a->smb_scanned = false;
     if (!s)
         return;
     if (ok && s->kind == ST_FILE) {
@@ -4729,6 +4755,7 @@ static void web_ask(struct app *a, bool mod, const char *name, bool on)
     }
     a->webop.mod = mod;
     a->webop.on = on;
+    a->webop.share = false;
     snprintf(a->webop.name, sizeof(a->webop.name), "%s", name);
     a->confirm = C_WEB;
     a->card_hover = a->card_down = -1;
@@ -4810,6 +4837,202 @@ static int paint_web(struct app *a, int x, int y, int cw)
     if (!a->web_filter[0])
         pill_colour(a, x, y + 6, "Hide the modules", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_WEBMODS, 0, true);
     return y + 44;
+}
+
+/* ---- File Sharing: the shared folders of Samba ------------------------------------------------------------------------------- */
+
+#define SMB_CONF "/etc/samba/smb.conf"
+
+static bool is_smb(const struct entry *e)
+{
+    if (!e || !e->k || strcmp(e->k->abbr, "SMB"))
+        return false;
+    for (int i = 0; i < e->nunits; i++)
+        if (!strcmp(e->units[i], "smbd.service"))
+            return true;
+    return false;
+}
+
+/* What the page works on: the draft's text when it holds a change, else what the file held when the page was read. */
+static const char *smb_text(const struct app *a, size_t *n)
+{
+    const struct srv_draft *d = srv_draft_find((struct srv_drafts *)&a->drafts, SMB_CONF);
+    if (d && d->used && d->changed) {
+        *n = d->nnow;
+        return d->now ? d->now : "";
+    }
+    *n = a->smb_file ? a->smb_n : 0;
+    return a->smb_file ? a->smb_file : "";
+}
+
+static void smb_parse(struct app *a)
+{
+    size_t n;
+    const char *t = smb_text(a, &n);
+    a->nsh = srv_smb_parse(t, n, a->sh, SRV_SMB_MAX);
+}
+
+static void smb_scan(struct app *a)
+{
+    free(a->smb_file);
+    a->smb_file = NULL;
+    a->smb_n = 0;
+    a->smb_there = exists(SMB_CONF);
+    if (a->smb_there)
+        a->smb_file = file_text(SMB_CONF, &a->smb_n);
+    a->smb_scanned = true;
+    smb_parse(a);
+}
+
+/* The new text becomes the draft of smb.conf (it is ours now: freed here); the Changes page shows what is different. */
+static bool smb_put(struct app *a, char *text, size_t n)
+{
+    if (!text)
+        return false;
+    struct srv_draft *d = srv_draft_open(&a->drafts, SMB_CONF, a->smb_file ? a->smb_file : "", a->smb_file ? a->smb_n : 0, a->smb_there);
+    bool ok = d && srv_draft_set(d, text, n);
+    free(text);
+    changes_refresh(a);
+    smb_parse(a);
+    a->win.redraw = true;
+    return ok;
+}
+
+static bool smb_key(struct app *a, const char *share, const char *key, const char *value)
+{
+    size_t n, len = 0;
+    const char *t = smb_text(a, &n);
+    char *o = srv_smb_set(t, n, share, key, value, &len);
+    return smb_put(a, o, len);
+}
+
+static void smb_remove(struct app *a, const char *name)
+{
+    size_t n, len = 0;
+    const char *t = smb_text(a, &n);
+    char *o = srv_smb_remove(t, n, name, &len);
+    if (smb_put(a, o, len))
+        msg(a, "%s is taken out: look under Changes before applying", name);
+}
+
+static const struct srv_smb_share *smb_find(const struct app *a, const char *name)
+{
+    for (int i = 0; i < a->nsh; i++)
+        if (!strcasecmp(a->sh[i].name, name))
+            return &a->sh[i];
+    return NULL;
+}
+
+/* The card of a new or an existing share was answered: NULL when the change is made, else what is wrong with the fields. */
+static const char *smb_submit(struct app *a)
+{
+    bool fresh = a->acct.act == ACT_NEWSHARE;
+    const char *name = fresh ? a->acct.f[0] : a->acct.name, *path = fresh ? a->acct.f[1] : a->acct.f[0];
+    const char *comment = fresh ? "" : a->acct.f[1], *users = a->acct.f[2];
+    if (fresh && !srv_smb_name_ok(name))
+        return "A name: letters, digits, . _ - (not homes, global, printers)";
+    if (fresh && smb_find(a, name))
+        return "There is a share of that name already";
+    if (!srv_smb_path_ok(path))
+        return "The folder: a full path like /srv/samba/photos";
+    if (!is_dir(path))
+        return "That folder is not there: make it first (the file manager does)";
+    if (!srv_smb_comment_ok(comment))
+        return "The comment may not hold ; # [ ] = and is at most 80 letters";
+    if (!srv_smb_users_ok(users))
+        return "People: names of the system, blank separated (@name for a group)";
+    size_t n, len = 0;
+    const char *t = smb_text(a, &n);
+    if (fresh) {
+        struct srv_smb_share s;
+        memset(&s, 0, sizeof(s));
+        snprintf(s.name, sizeof(s.name), "%.47s", name);
+        snprintf(s.path, sizeof(s.path), "%s", path);
+        snprintf(s.users, sizeof(s.users), "%.159s", users);
+        s.ro = 1;
+        s.guest = 0;
+        char *o = srv_smb_add(t, n, &s, &len);
+        if (!smb_put(a, o, len))
+            return "No copy could be made";
+    } else {
+        const char *keys[3] = { "path", "comment", "valid users" }, *vals[3] = { path, comment[0] ? comment : NULL, users[0] ? users : NULL };
+        for (int i = 0; i < 3; i++) {
+            if (!smb_key(a, name, keys[i], vals[i]))
+                return "No copy could be made";
+        }
+    }
+    msg(a, "%s", fresh ? "The new share waits under Changes: look at it, then apply" : "The change waits under Changes: look at it, then apply");
+    return NULL;
+}
+
+static void smb_open_edit(struct app *a, int i)
+{
+    if (i < 0 || i >= a->nsh)
+        return;
+    const struct srv_smb_share *s = &a->sh[i];
+    acct_open_card(a, ACT_EDITSHARE, s->name);
+    snprintf(a->acct.f[0], sizeof(a->acct.f[0]), "%s", s->path);
+    snprintf(a->acct.f[1], sizeof(a->acct.f[1]), "%s", s->comment);
+    snprintf(a->acct.f[2], sizeof(a->acct.f[2]), "%s", s->users);
+}
+
+static int smb_changes(const struct app *a)
+{
+    const struct srv_draft *d = srv_draft_find((struct srv_drafts *)&a->drafts, SMB_CONF);
+    return d && d->used && d->changed;
+}
+
+static int paint_smb(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    heading(a, x, y, cw, "Shared folders");
+    y += 32;
+    if (!a->smb_scanned)
+        return y;
+    if (!a->smb_there) {
+        wlwin_text(w, x, y, "There is no /etc/samba/smb.conf: the file sharing is not set up here.", 1, COL_DIM, cw);
+        return y + ROW_H + 6;
+    }
+    int bx = x;
+    bx += pill(a, bx, y, "New share", H_SHNEW, 0, true) + 10;
+    if (smb_changes(a))
+        pill_colour(a, bx, y, "Review the changes", lm_theme.btn_green, lm_theme.btn_green_lit, H_SHREVIEW, 0, true);
+    y += 42;
+    for (int i = 0; i < a->nsh; i++) {
+        const struct srv_smb_share *s = &a->sh[i];
+        bool home = !strcasecmp(s->name, "homes");
+        wlwin_round_fill(w, x, y, cw, 78, 10, COL_CARD);
+        wlwin_text_bold(w, x + 14, y + 6, home ? "homes (everybody's own folder)" : s->name, 1, COL_BRIGHT, cw - 28);
+        if (s->comment[0])
+            wlwin_text(w, x + 24 + text_w(s->name), y + 6, s->comment, 1, COL_DIM, cw - 60 - text_w(s->name));
+        char t[420];
+        snprintf(t, sizeof(t), "%s%s%s", s->path[0] ? s->path : (home ? "the home folders" : "(no folder)"), s->users[0] ? "   for: " : "   for: anybody who logs in", s->users);
+        wlwin_text(w, x + 14, y + 26, t, 1, COL_DIM, cw - 28);
+        static const char *const rw[] = { "Read only", "Read and write" };
+        int sx = x + 14, sy = y + 46;
+        sx += segmented_arg(a, sx, sy, rw, 2, s->ro == 0 ? 1 : 0, H_SHRO, i * 2, true) + 18;
+        wlwin_text(w, sx, sy + 6, "Guests", 1, COL_DIM, 0);
+        sx += text_w("Guests") + 10;
+        draw_switch(a, sx, sy + 4, 40, 20, s->guest == 1, hot(a, H_SHGUEST, i));
+        add_hit(a, sx, sy + 4, 40, 20, H_SHGUEST, i, true);
+        int rx = x + cw - 14;
+        rx -= text_w("Remove") + 28;
+        pill_colour(a, rx, sy, "Remove", lm_theme.btn_red, lm_theme.btn_red_lit, H_SHDEL, i, true);
+        rx -= 8 + text_w("Details") + 28;
+        pill_colour(a, rx, sy, "Details", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_SHEDIT, i, true);
+        if (s->path[0]) {
+            rx -= 8 + text_w("Folder") + 28;
+            pill_colour(a, rx, sy, "Folder", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_SHFILES, i, true);
+        }
+        y += 86;
+    }
+    if (!a->nsh) {
+        wlwin_text(w, x, y, "No folder is shared yet: New share makes the first one.", 1, COL_DIM, cw);
+        y += ROW_H + 4;
+    }
+    if (a->nsh)
+        wlwin_text(w, x, y, "A change waits under Changes until you apply it. Samba's own passwords (smbpasswd) are set outside this page.", 1, COL_DIM, cw);
+    return y + ROW_H + 10;
 }
 
 static int paint_ssh(struct app *a, int x, int y, int cw)
@@ -4973,6 +5196,8 @@ static int paint_service(struct app *a, int y)
         y = paint_fw(a, x, y + 10, cw);
     else if (is_web(e))
         y = paint_form(a, x, paint_web(a, x, y + 10, cw) + 10, cw);
+    else if (is_smb(e))
+        y = paint_smb(a, x, y + 10, cw);
     else
         y = paint_form(a, x, y + 10, cw);
     if (e->k) {
@@ -5267,6 +5492,13 @@ static void paint_card(struct app *a)
         snprintf(l1, sizeof(l1), "%s", a->asked);
         snprintf(l2, sizeof(l2), "%s", "It is checked and taken into use like any change; Ctrl+Z takes it back."), c2 = COL_DIM;
         labels[1] = "Put back";
+    } else if (a->confirm == C_WEB && a->webop.share) {
+        snprintf(title, sizeof(title), "Stop sharing %s?", a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", "The share goes from the file; the folder and what is in it stay.");
+        snprintf(l2, sizeof(l2), "%s", "It becomes a change to look at first, and Ctrl+Z takes it back after applying.");
+        c2 = COL_DIM;
+        labels[1] = "Remove";
+        cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB) {
         snprintf(title, sizeof(title), "Turn off the %s %s?", a->webop.mod ? "module" : "site", a->webop.name);
         snprintf(l1, sizeof(l1), "%s", a->webop.mod ? "Sites that need it stop working until it is on again." : "Its addresses stop answering until it is on again.");
@@ -5275,9 +5507,10 @@ static void paint_card(struct app *a)
         labels[1] = "Turn off";
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_ACCT) {
-        static const char *const titles[8] = { [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
+        static const char *const titles[10] = { [ACT_NEWSHARE] = "New shared folder", [ACT_EDITSHARE] = "Shared folder %s", [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
                                                [ACT_GADD] = "Add a group", [ACT_GDEL] = "Delete the group %s?", [ACT_NEWSITE] = "New site" };
-        static const char *const lines[8] = { [ACT_ADD] = "A home folder is made. The password can be set later.",
+        static const char *const lines[10] = { [ACT_NEWSHARE] = "It becomes a change to look at first. Read only to begin with; guests are not let in.",
+                                              [ACT_EDITSHARE] = "The folder must exist. It is a change to look at before it is applied.", [ACT_ADD] = "A home folder is made. The password can be set later.",
                                               [ACT_PASS] = "The administrator sets it; it is not kept here.",
                                               [ACT_DEL] = "The account goes. Its files stay unless you say otherwise.",
                                               [ACT_GADD] = "Groups let people share files and rights.", [ACT_GDEL] = "People in it stay; only the group goes.",
@@ -5285,7 +5518,7 @@ static void paint_card(struct app *a)
         snprintf(title, sizeof(title), titles[a->acct.act], a->acct.name);
         snprintf(l1, sizeof(l1), "%s", lines[a->acct.act]);
         snprintf(l2, sizeof(l2), "%s", a->acct.err), c2 = lm_theme.error;
-        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD ? "Add" : a->acct.act == ACT_PASS ? "Change" : a->acct.act == ACT_NEWSITE ? "Create" : "Delete";
+        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD ? "Add" : a->acct.act == ACT_PASS ? "Change" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE ? "Create" : a->acct.act == ACT_EDITSHARE ? "Keep" : "Delete";
         if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL) {
             accent = lm_theme.warn;
             cols[1] = lm_theme.btn_red;
@@ -5535,6 +5768,11 @@ static void dump(struct app *a)
     if (a->page == P_SERVICE) {
         for (int i = 0; i < a->ncf; i++)
             fprintf(f, "cfile %d dir=%d more=%d %s\n", i, a->cf[i].dir ? 1 : 0, a->cf[i].more, a->cf[i].path);
+        if (is_smb(cur_entry(a)) && a->smb_scanned) {
+            fprintf(f, "smb shares=%d there=%d changes=%d\n", a->nsh, a->smb_there ? 1 : 0, smb_changes(a));
+            for (int i = 0; i < a->nsh; i++)
+                fprintf(f, "share %d %s ro=%d guest=%d path=%s users=%s comment=%s\n", i, a->sh[i].name, a->sh[i].ro, a->sh[i].guest, a->sh[i].path, a->sh[i].users, a->sh[i].comment);
+        }
         if (is_web(cur_entry(a)) && a->web_scanned) {
             fprintf(f, "web sites=%d mods=%d open=%d filter=%s\n", a->nsite, a->nmod, a->web_mods_open ? 1 : 0, a->web_filter);
             for (int i = 0; i < a->nsite; i++)
@@ -5857,6 +6095,45 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_FMSAVE:
         fm_save(a);
         break;
+    case H_SHNEW:
+        acct_open_card(a, ACT_NEWSHARE, "");
+        break;
+    case H_SHREVIEW:
+        go_page(a, P_CHANGES, 0);
+        break;
+    case H_SHEDIT:
+        smb_open_edit(a, h->arg);
+        break;
+    case H_SHFILES:
+        if (h->arg >= 0 && h->arg < a->nsh && a->sh[h->arg].path[0]) {
+            char real[PATH_MAX];
+            sys_path(a->sh[h->arg].path, real, sizeof(real));
+            open_program(a, "mellagui-files", real);
+            msg(a, "Opened %s", a->sh[h->arg].path);
+        }
+        break;
+    case H_SHRO:
+    case H_SHGUEST:
+        if (h->kind == H_SHRO ? h->arg / 2 < a->nsh : h->arg < a->nsh) {
+            const struct srv_smb_share *s = &a->sh[h->kind == H_SHRO ? h->arg / 2 : h->arg];
+            char name[48];
+            snprintf(name, sizeof(name), "%s", s->name);
+            if (h->kind == H_SHRO)
+                smb_key(a, name, "read only", h->arg % 2 ? "no" : "yes");
+            else
+                smb_key(a, name, "guest ok", s->guest == 1 ? "no" : "yes");
+        }
+        break;
+    case H_SHDEL:
+        if (h->arg >= 0 && h->arg < a->nsh) {
+            a->webop.share = true;
+            a->webop.mod = a->webop.on = false;
+            snprintf(a->webop.name, sizeof(a->webop.name), "%s", a->sh[h->arg].name);
+            a->confirm = C_WEB;
+            a->card_hover = a->card_down = -1;
+            a->sfocus = a->pfocus = a->wfocus = false;
+        }
+        break;
     case H_WEBFILTER:
         a->wfocus = true;
         a->sfocus = a->pfocus = false;
@@ -6006,7 +6283,9 @@ static void card_answer(struct app *a, int k)
         break;
     case C_WEB:
         a->confirm = C_NONE;
-        if (k == 1)
+        if (k == 1 && a->webop.share)
+            smb_remove(a, a->webop.name);
+        else if (k == 1)
             web_send(a, a->webop.mod, a->webop.name, false);
         break;
     case C_ACCT:
@@ -6528,6 +6807,37 @@ static int selftest(void)
         free(t);
         CHECK(web_site_check("Bad Name", "a.org", "/var/www/a") && web_site_check("wiki", "wiki.example.org", "/var/www/wiki") == NULL);
         CHECK(web_site_check("wiki", "a b", "/var/www/a") && web_site_check("wiki", "a.org", "var/www") && web_site_check("wiki", "a.org", "/var/../etc"));
+        {                                                               /* the shares of smb.conf: read as Samba reads them, changed line by line */
+            const char *sm = "[global]\n   workgroup = X\n[homes]\n   read only = no\n\n[pics]\n    path = /srv/pics\n    ; keep\n    Read Only = yes\n    public = yes\n";
+            struct srv_smb_share sh[8];
+            CHECK(srv_smb_parse(sm, strlen(sm), sh, 8) == 2 && !strcmp(sh[1].name, "pics") && sh[1].ro == 1 && sh[1].guest == 1 && sh[0].ro == 0 && sh[0].guest == -1);
+            size_t ln = 0;
+            char *o = srv_smb_set(sm, strlen(sm), "pics", "read only", "no", &ln);
+            CHECK(o && strstr(o, "    read only = no\n") && !strstr(o, "Read Only") && strstr(o, "; keep\n") && strstr(o, "workgroup = X\n"));
+            free(o);
+            o = srv_smb_set(sm, strlen(sm), "homes", "guest ok", "yes", &ln);                     /* (a new line goes after the last setting of its section) */
+            CHECK(o && strstr(o, "read only = no\n    guest ok = yes\n\n[pics]"));
+            free(o);
+            o = srv_smb_set(sm, strlen(sm), "pics", "guest ok", NULL, &ln);                      /* (public is guest ok) and the key goes */
+            CHECK(o && !strstr(o, "public") && strstr(o, "path = /srv/pics"));
+            free(o);
+            CHECK(srv_smb_set(sm, strlen(sm), "nothere", "path", "/x", &ln) == NULL);
+            o = srv_smb_remove(sm, strlen(sm), "homes", &ln);
+            CHECK(o && !strstr(o, "homes") && strstr(o, "[global]") && strstr(o, "[pics]") && !strstr(o, "\n\n\n"));
+            free(o);
+            struct srv_smb_share ns;
+            memset(&ns, 0, sizeof(ns));
+            snprintf(ns.name, sizeof(ns.name), "music");
+            snprintf(ns.path, sizeof(ns.path), "/srv/music");
+            ns.ro = 1;
+            o = srv_smb_add(sm, strlen(sm), &ns, &ln);
+            CHECK(o && strstr(o, "\n\n[music]\n    path = /srv/music\n    read only = yes\n    guest ok = no\n"));
+            free(o);
+            CHECK(srv_smb_name_ok("music") && !srv_smb_name_ok("global") && !srv_smb_name_ok("Homes") && !srv_smb_name_ok("a b") && !srv_smb_name_ok(""));
+            CHECK(srv_smb_path_ok("/srv/a") && !srv_smb_path_ok("srv/a") && !srv_smb_path_ok("/srv/../etc") && !srv_smb_path_ok("/srv/a b"));
+            CHECK(srv_smb_users_ok("ada bob @staff") && srv_smb_users_ok("") && !srv_smb_users_ok("Ada") && !srv_smb_users_ok("a;b"));
+            CHECK(srv_smb_comment_ok("Photos of us") && !srv_smb_comment_ok("a = b") && !srv_smb_comment_ok("x;y"));
+        }
         CHECK(srv_form_value_ok(&DNS_FIELDS[3], "allow-downgrade") && !srv_form_value_ok(&DNS_FIELDS[3], "maybe"));
     }
     {                                                                   /* the address form's file: made, read back, and nothing else read */
@@ -6735,6 +7045,10 @@ int main(int argc, char **argv)
                 fm_load(&a);
                 a.win.redraw = true;
             }
+        }
+        if (a.page == P_SERVICE && is_smb(cur_entry(&a)) && !a.smb_scanned) {
+            smb_scan(&a);
+            a.win.redraw = true;
         }
         if (a.page == P_SERVICE && is_web(cur_entry(&a)) && !a.web_scanned) {
             web_scan(&a);

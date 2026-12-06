@@ -2338,6 +2338,25 @@ static void sync_inhibitor(struct app *a)
     }
 }
 
+/* `--share FILE [OUT]`: a copy of a video that Facebook & co accept (the file manager's "Share (H.264)"; see ffpipe_share). Prints the new name. */
+static int share_cmd(const char *src, const char *out)
+{
+    char name[PATH_MAX], err[160];
+    if (!out) {
+        if (!ffpipe_share_name(src, name, sizeof(name))) {
+            fprintf(stderr, "no name for the copy\n");
+            return 1;
+        }
+        out = name;
+    }
+    if (ffpipe_share(src, out, err, sizeof(err)) != 0) {
+        fprintf(stderr, "%s\n", err);
+        return 1;
+    }
+    printf("%s\n", out);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     wlwin_hidpi();                      /* draws through the wlwin_* calls only: sharp on a scaled screen */
@@ -2350,6 +2369,8 @@ int main(int argc, char **argv)
         return video_info_cmd(argv[2]);
     if (argc > 3 && !strcmp(argv[1], "--poster"))
         return poster_cmd(argv[2], argv[3]);
+    if (argc > 2 && !strcmp(argv[1], "--share"))
+        return share_cmd(argv[2], argc > 3 ? argv[3] : NULL);
 
     struct app a = { 0 };
     a.ipc = -1;

@@ -415,3 +415,84 @@ int ffpipe_finish(struct ffpipe *p)
     free(p);
     return rc;
 }
+
+/* The name `share_path` gives a copy of `src`: "NAME-share.mp4" beside it, "NAME-share-2.mp4" ... when that is there already (nothing is written over). */
+bool ffpipe_share_name(const char *src, char *out, size_t outsz)
+{
+    const char *slash = strrchr(src, '/');
+    const char *base = slash ? slash + 1 : src;
+    const char *dot = strrchr(base, '.');
+    size_t stem = dot && dot != base ? (size_t)(dot - base) : strlen(base);
+    size_t dir = (size_t)(base - src);
+    for (int n = 1; n < 1000; n++) {
+        int k = n == 1 ? snprintf(out, outsz, "%.*s%.*s-share.mp4", (int)dir, src, (int)stem, base)
+                       : snprintf(out, outsz, "%.*s%.*s-share-%d.mp4", (int)dir, src, (int)stem, base, n);
+        if (k < 0 || (size_t)k >= outsz)
+            return false;
+        if (access(out, F_OK) != 0)
+            return true;
+    }
+    return false;
+}
+
+/* A copy that Facebook, Instagram and the like accept (what a camera's recording is not: H.265, a fragmented MP4, a changing frame rate, 8 kHz sound):
+ * H.264 High yuv420p (limited range), 30 pictures a second all the same, even sides, AAC 48 kHz stereo, the index at the front. The picture size stays.
+ * Written as a hidden `.part` file and renamed when ffmpeg ended well, so the folder never shows half a file; the mode of `src` is kept. Waits for ffmpeg
+ * (a minute of 1080p takes about a minute): run it in a child. 0 or -1 with a message in err. */
+int ffpipe_share(const char *src, const char *out, char *err, size_t errsz)
+{
+    const char *ff = ffpipe_ffmpeg_path();
+    struct stat st;
+    if (!ff || !ffpipe_available()) {
+        snprintf(err, errsz, "needs ffmpeg with libx264");
+        return -1;
+    }
+    if (stat(src, &st) != 0 || !S_ISREG(st.st_mode)) {
+        snprintf(err, errsz, "not a file");
+        return -1;
+    }
+    char tmp[PATH_MAX + 16];
+    const char *slash = strrchr(out, '/');
+    if (snprintf(tmp, sizeof(tmp), "%.*s.%s.part", slash ? (int)(slash + 1 - out) : 0, out, slash ? slash + 1 : out) >= (int)sizeof(tmp)) {
+        snprintf(err, errsz, "the name is too long");
+        return -1;
+    }
+    unlink(tmp);
+    pid_t pid = fork();
+    if (pid < 0) {
+        snprintf(err, errsz, "cannot start ffmpeg");
+        return -1;
+    }
+    if (pid == 0) {
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) {
+            dup2(nul, 0);
+            dup2(nul, 1);
+            dup2(nul, 2);
+        }
+        signal(SIGCHLD, SIG_DFL);
+        umask(077);
+        execl(ff, ff, "-y", "-v", "error", "-nostdin", "-i", src, "-map", "0:v:0", "-map", "0:a:0?",
+              "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2:out_range=tv,format=yuv420p,fps=30",
+              "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high", "-color_range", "tv",
+              "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k", "-movflags", "+faststart", "-f", "mp4", tmp, (char *)NULL);
+        _exit(127);
+    }
+    int stt = 0;
+    pid_t r;
+    while ((r = waitpid(pid, &stt, 0)) < 0 && errno == EINTR)
+        ;
+    struct stat ns;
+    if (r != pid || !WIFEXITED(stt) || WEXITSTATUS(stt) != 0 || stat(tmp, &ns) != 0 || ns.st_size == 0) {
+        unlink(tmp);
+        snprintf(err, errsz, "ffmpeg could not convert it");
+        return -1;
+    }
+    if (chmod(tmp, st.st_mode & 0777) != 0 || link(tmp, out) != 0) {       /* (link: never over a file that appeared meanwhile) */
+        unlink(tmp);
+        snprintf(err, errsz, "cannot write %s", out);
+        return -1;
+    }
+    unlink(tmp);
+    return 0;
+}

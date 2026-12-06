@@ -20410,6 +20410,36 @@ class TestViewer(Base):
     def info(self, path):
         return subprocess.run([self.VIEW, '--video-info', path], capture_output=True, text=True, timeout=10)
 
+    def test_share_makes_a_copy_that_facebook_accepts(self):
+        """`--share FILE` (the file manager's "Share (H.264)..."): a fragmented MP4 with a changing frame rate and 8 kHz sound becomes an
+        ordinary H.264 yuv420p 30 fps MP4 with AAC 48 kHz stereo, the index at the front, next to it as NAME-share.mp4 (a second one is -share-2)."""
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg or 'libx264' not in subprocess.run([ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True).stdout:
+            self.skipTest('needs ffmpeg with libx264')
+        d = self.video_dir()
+        src = os.path.join(d, 'cam.mp4')
+        subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=322x242:rate=12', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=8000',
+                        '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuvj420p', '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', src],
+                       check=True, timeout=60)
+        os.chmod(src, 0o600)
+        r = subprocess.run([self.VIEW, '--share', src], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = os.path.join(d, 'cam-share.mp4')
+        self.assertEqual(r.stdout.strip(), out)
+        self.assertEqual(os.stat(out).st_mode & 0o777, 0o600)
+        self.assertFalse([n for n in os.listdir(d) if n.endswith('.part')])
+        pr = subprocess.run([shutil.which('ffprobe'), '-v', 'error', '-show_entries', 'stream=codec_name,pix_fmt,r_frame_rate,width,height,sample_rate,channels',
+                             '-of', 'csv=p=0', out], capture_output=True, text=True).stdout.split()
+        self.assertIn('h264,322,242,yuv420p,30/1', pr)
+        self.assertIn('aac,48000,2,0/0', pr)
+        head = open(out, 'rb').read(65536)
+        self.assertTrue(0 < head.find(b'moov') < (head.find(b'mdat') if b'mdat' in head else 1 << 30))
+        self.assertEqual(open(out, 'rb').read().count(b'moof'), 0)           # not fragmented
+        r2 = subprocess.run([self.VIEW, '--share', src], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r2.stdout.strip(), os.path.join(d, 'cam-share-2.mp4'))
+        bad = subprocess.run([self.VIEW, '--share', os.path.join(d, 'none.mp4')], capture_output=True, text=True, timeout=20)
+        self.assertNotEqual(bad.returncode, 0)
+
     def window_pixels(self, name):
         """The viewer's window and the bytes of its picture area (without the bar) in a dump."""
         win = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.view'][0]

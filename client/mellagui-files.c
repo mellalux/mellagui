@@ -10297,6 +10297,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                     a->menu_kind = 1;
                     wlwin_menu(w, e->dir && g_nav ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nAdd to Places\nOpen in new tab" :
                                   e->dir ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress..." :
+                                  lm_video_name(e->name) && !is_net(cur(a)->cwd) ?
+                                           "Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nShare (H.264)..." :
                                            "Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...");
                 } else if (in_list) {
                     a->menu_kind = 2;                                   /* (Undo / Redo last: "~" greys out what there is not) */
@@ -10429,6 +10431,41 @@ static void compress_selected(struct app *a)
     free(argv);
 }
 
+/* "Share (H.264)...": `mellagui-view --share FILE` in a child (ffmpeg takes about as long as the video); the copy "NAME-share.mp4" shows up in the
+ * folder by itself when it is done (the folder is watched; until then only a hidden `.part` file is there). */
+static void share_selected(struct app *a)
+{
+    const struct entry *e = row_entry(cur(a), cur(a)->sel);
+    char full[PATH_MAX], prog[PATH_MAX], out[PATH_MAX];
+    if (!e || e->dir || is_net(cur(a)->cwd))
+        return;
+    if (!ffpipe_available()) {
+        msg(a, "Share needs ffmpeg with libx264");
+        return;
+    }
+    join_path(cur(a)->cwd, e->name, full, sizeof(full));
+    if (!ffpipe_share_name(full, out, sizeof(out))) {
+        msg(a, "no name for the copy");
+        return;
+    }
+    sibling("mellagui-view", prog, sizeof(prog));
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        signal(SIGCHLD, SIG_DFL);
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) {
+            dup2(nul, 0);
+            dup2(nul, 1);
+            dup2(nul, 2);
+        }
+        execl(prog, prog, "--share", full, out, (char *)NULL);
+        _exit(127);
+    }
+    const char *slash = strrchr(out, '/');
+    msg(a, pid > 0 ? "Making %s for sharing (H.264) - it appears here when it is ready" : "cannot start the converter (%s)", slash ? slash + 1 : out);
+}
+
 static void menu_event(struct wlwin *w, int index)
 {
     struct app *a = w->data;
@@ -10442,6 +10479,8 @@ static void menu_event(struct wlwin *w, int index)
             open_selected(a);
         else if (index == 8)
             compress_selected(a);
+        else if (index == 9 && row_entry(cur(a), cur(a)->sel) && !row_entry(cur(a), cur(a)->sel)->dir)
+            share_selected(a);
         else if (index == 9 || index == 10) {
             const struct entry *e = row_entry(cur(a), cur(a)->sel);
             if (e && e->dir) {

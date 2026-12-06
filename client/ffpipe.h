@@ -49,4 +49,10 @@ int ffpipe_offer(struct ffpipe *p, const void *px, size_t bytes);
 /* Closes the pipe, waits for ffmpeg to finish the file and frees `p`. 0 when ffmpeg ended well. */
 int ffpipe_finish(struct ffpipe *p);
 
+/* A copy of the video `src` that Facebook & co accept (H.264 yuv420p, 30 pictures a second, AAC 48 kHz stereo, index at the front), written to `out`
+ * (never over a file). Blocks until ffmpeg is done: call it in a child. 0, or -1 with a message in err. */
+int ffpipe_share(const char *src, const char *out, char *err, size_t errsz);
+/* The name for it: "NAME-share.mp4" beside `src` ("-share-2" ... when taken). false when no name fits. */
+bool ffpipe_share_name(const char *src, char *out, size_t outsz);
+
 #endif

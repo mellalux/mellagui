@@ -252,6 +252,8 @@ bool srv_ssh_parse(const char *text, struct srv_ssh *s)
         if (sscanf(l, "%39s %39s", key, val) != 2)
             continue;
         if (!strcmp(key, "port")) {
+            if (s->nports < SRV_SSH_PORTS)
+                s->ports[s->nports] = atoi(val);
             if (!s->nports++)
                 s->port = atoi(val);
         } else if (!strcmp(key, "passwordauthentication")) {
@@ -269,17 +271,76 @@ bool srv_ssh_parse(const char *text, struct srv_ssh *s)
 
 static const char *const SSH_KEYS[] = { "Port", "PasswordAuthentication", "PermitRootLogin" };
 
-char *srv_ssh_dropin(const char *old, size_t n, int port, int password, int root, size_t *len)
+int srv_ssh_ports_in(const char *text, int *ports, int max)
 {
-    char val[3][32] = { "", "", "" };
-    if (port > 0)
-        snprintf(val[0], sizeof(val[0]), "%d", port);
+    int n = 0;
+    bool in_match = false;
+    for (const char *l = text; *l; l += strcspn(l, "\n"), l += *l == '\n') {
+        const char *s = l + strspn(l, " \t");
+        if (!strncasecmp(s, "Match", 5) && (s[5] == ' ' || s[5] == '\t'))
+            in_match = true;
+        if (!in_match && !strncasecmp(s, "Port", 4) && (s[4] == ' ' || s[4] == '\t' || s[4] == '=')) {
+            int v = atoi(s + 5);
+            if (v > 0 && v < 65536) {
+                if (n < max)
+                    ports[n] = v;
+                n++;
+            }
+        }
+    }
+    return n;
+}
+
+int srv_ports_parse(const char *text, int *ports, int max)
+{
+    int n = 0;
+    for (const char *p = text; *p;) {
+        if (*p == ',' || *p == ' ') {
+            p++;
+            continue;
+        }
+        if (*p < '0' || *p > '9')
+            return -1;
+        long v = 0;
+        while (*p >= '0' && *p <= '9' && v < 100000)
+            v = v * 10 + (*p++ - '0');
+        if (v < 1 || v > 65535 || (*p && *p != ',' && *p != ' '))
+            return -1;
+        bool seen = false;
+        for (int i = 0; i < n; i++)
+            seen |= ports[i] == v;
+        if (seen)
+            continue;
+        if (n >= max)
+            return -1;
+        ports[n++] = (int)v;
+    }
+    return n;
+}
+
+void srv_ports_text(const int *ports, int n, char *out, size_t cap)
+{
+    size_t k = 0;
+    out[0] = 0;
+    for (int i = 0; i < n && k + 8 < cap; i++)
+        k += (size_t)snprintf(out + k, cap - k, "%s%d", i ? ", " : "", ports[i]);
+}
+
+char *srv_ssh_dropin(const char *old, size_t n, const int *ports, int nports, int password, int root, size_t *len)
+{
+    char val[3][96] = { "", "", "" };
+    bool want[3] = { nports != 0, password >= 0, root >= 0 && root < 4 };
+    if (nports > 0) {
+        size_t k = 0;
+        for (int i = 0; i < nports && k + 12 < sizeof(val[0]); i++)
+            k += (size_t)snprintf(val[0] + k, sizeof(val[0]) - k, "%s%d", i ? "\nPort " : "", ports[i]);   /* (the lines after the first carry their key) */
+    }
     if (password >= 0)
         snprintf(val[1], sizeof(val[1]), "%s", password ? "yes" : "no");
     if (root >= 0 && root < 4)
         snprintf(val[2], sizeof(val[2]), "%s", ROOT_WORDS[root]);
     static const char head[] = "# Written by mellagui-server. sshd takes the first value it reads of a setting, and this file is read first.\n";
-    size_t cap = n + sizeof(head) + 300, k = 0;
+    size_t cap = n + sizeof(head) + 400, k = 0;
     char *out = malloc(cap);
     if (!out)
         return NULL;
@@ -304,7 +365,7 @@ char *srv_ssh_dropin(const char *old, size_t n, int port, int password, int root
         int hit = -1;
         for (int j = 0; !in_match && j < 3; j++) {
             size_t kl = strlen(SSH_KEYS[j]);
-            if (val[j][0] && (size_t)(end - s) > kl && !strncasecmp(s, SSH_KEYS[j], kl) && (s[kl] == ' ' || s[kl] == '\t' || s[kl] == '='))
+            if (want[j] && (size_t)(end - s) > kl && !strncasecmp(s, SSH_KEYS[j], kl) && (s[kl] == ' ' || s[kl] == '\t' || s[kl] == '='))
                 hit = j;
         }
         if (hit < 0) {
@@ -312,7 +373,8 @@ char *srv_ssh_dropin(const char *old, size_t n, int port, int password, int root
             k += l;
             out[k++] = '\n';
         } else if (!put[hit]) {                                 /* (a second line of the same setting says nothing, and a second Port would add one) */
-            k += (size_t)snprintf(out + k, cap - k, "%s %s\n", SSH_KEYS[hit], val[hit]);
+            if (val[hit][0])
+                k += (size_t)snprintf(out + k, cap - k, "%s %s\n", SSH_KEYS[hit], val[hit]);
             put[hit] = true;
         }
         i += l + 1;

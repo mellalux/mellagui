@@ -4,7 +4,7 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
 
   systemctl ...            exit 0 (1 with a message while the file $MELLAGUI_HELPER_ROOT/fail-systemctl exists)
   sshd -t                  refuses a drop-in file with the word BROKEN in it
-  sshd -T                  port 22, password logins on, root with a key only
+  sshd -T                  port 22 (or $FAKE_SSHD_PORTS: "22,22222"), password logins on, root with a key only
   apache2ctl configtest    refuses an apache2.conf with the word BROKEN in it
   useradd / userdel / groupadd / groupdel / gpasswd    edit $MELLAGUI_HELPER_ROOT/etc/passwd and etc/group the way the real ones do
   ufw ...                  a firewall in $MELLAGUI_HELPER_ROOT/etc/ufw/{ufw.conf,user.rules} and etc/default/ufw: status numbered, --force enable|disable,
@@ -38,7 +38,7 @@ if name == 'sshd' and args == ['-t'] and 'BROKEN' in text('/etc/ssh/sshd_config.
     print('00-mellagui.conf line 2: Bad configuration option')
     sys.exit(255)
 if name == 'sshd' and args == ['-T']:
-    print('port 22\naddressfamily any\npasswordauthentication yes\npermitrootlogin without-password')
+    print('\n'.join('port ' + p for p in os.environ.get('FAKE_SSHD_PORTS', '22').split(',')) + '\naddressfamily any\npasswordauthentication yes\npermitrootlogin without-password')
 if name in ('a2ensite', 'a2dissite', 'a2enmod', 'a2dismod'):
     site, on = name in ('a2ensite', 'a2dissite'), name in ('a2ensite', 'a2enmod')
     n = [a for a in args if not a.startswith('-')][0]

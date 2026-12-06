@@ -51,15 +51,24 @@ void srv_draft_drop(struct srv_draft *d);
 void srv_drafts_end(struct srv_drafts *ds);
 
 /* ---- the SSH form ---- */
+#define SRV_SSH_PORTS 8                 /* ports of one sshd that are kept (the rest is counted, not kept) */
 struct srv_ssh {
     int port, nports;                   /* the first port, and how many there are */
+    int ports[SRV_SSH_PORTS];           /* all of them, in the order sshd -T says (nports may be larger than what is kept) */
     int password;                       /* 0 no, 1 yes */
     int root;                           /* 0 no, 1 with a key only, 2 yes, 3 only forced commands */
 };
 /* What `sshd -T` says; false when it is not that. */
 bool srv_ssh_parse(const char *text, struct srv_ssh *s);
-/* The drop-in file: `old` (what it holds, may be empty) with these settings in it. port 0 / password -1 / root -1 leave that line as it is.
+/* The ports of the form's field ("22, 22222": numbers 1..65535 split by commas or blanks, each once): how many (0 = none, -1 = not a list of ports). */
+int srv_ports_parse(const char *text, int *ports, int max);
+void srv_ports_text(const int *ports, int n, char *out, size_t cap);
+/* The ports of the Port lines of a file's text (outside Match blocks): how many were found (at most `max` are stored). */
+int srv_ssh_ports_in(const char *text, int *ports, int max);
+/* The drop-in file: `old` (what it holds, may be empty) with these settings in it. nports 0 / password -1 / root -1 leave that line as it is; with ports the
+ * file gets ONE Port line for each (the first Port line outside a Match block is replaced by all of them, the other Port lines of the file go);
+ * nports -1 takes all the Port lines out.
  * malloc'd, NUL terminated. */
-char *srv_ssh_dropin(const char *old, size_t n, int port, int password, int root, size_t *len);
+char *srv_ssh_dropin(const char *old, size_t n, const int *ports, int nports, int password, int root, size_t *len);
 
 #endif

@@ -112,6 +112,7 @@
 #define MAX_USERS 512
 #define MAX_GROUPS 512
 #define MAX_MOUNTS 32
+#define SMBU_MAX 32
 #define MAX_IFS 16
 #define MAX_JOBS 24
 #define REFRESH_MS 5000
@@ -284,19 +285,20 @@ enum hit_kind {
     H_SITE, H_MOD, H_WEBEDIT, H_WEBFILES, H_WEBMODS, H_WEBFILTER, H_WEBNEW,
     H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES,
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
-    H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT
+    H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
+    H_SMBADD, H_SMBPASS, H_SMBDEL
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER };     /* the requests of the helper */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
-enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE };
+enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL };
 struct step {
     enum step_kind kind;
     char what[300];                     /* "Turned off apache2.service" */
@@ -463,6 +465,10 @@ struct app {
         bool home;                      /* ACT_DEL: the home folder goes too */
         char err[200];
     } acct;
+    /* Samba's own passwords (the File Sharing page, for the administrator): the names that have one */
+    char smbu[SMBU_MAX][40];
+    int nsmbu, smbu_state;              /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (smbu_err says why) */
+    char smbu_err[200];
     /* the address form of the Network page */
     int net_state;                      /* 0 not asked, 1 asked, 2 the form is there, 3 it cannot be (net_err says why) */
     bool net_there, net_touched;        /* the drop-in file exists; the form was changed */
@@ -2233,6 +2239,7 @@ static void ssh_forget(struct app *a)
     a->ssh_valid = a->ssh_asked = false;
     a->ssh_err[0] = 0;
     a->net_state = 0;                                                   /* (the form asks again: it is the files that count) */
+    a->smbu_state = a->nsmbu = 0;
     free(a->net_text);
     a->net_text = NULL;
     a->net_err[0] = 0;
@@ -2396,7 +2403,7 @@ static void step_free(struct step *s);
 
 static int acct_nfields(enum acct_act act)
 {
-    return act == ACT_ADD || act == ACT_NEWSITE || act == ACT_NEWSHARE || act == ACT_EDITSHARE ? 3 : act == ACT_PASS ? 2 : act == ACT_GADD ? 1 : 0;
+    return act == ACT_ADD || act == ACT_NEWSITE || act == ACT_NEWSHARE || act == ACT_EDITSHARE || act == ACT_SMBADD ? 3 : act == ACT_PASS || act == ACT_SMBPASS ? 2 : act == ACT_GADD ? 1 : 0;
 }
 
 static const char *acct_label(enum acct_act act, int i)
@@ -2406,12 +2413,13 @@ static const char *acct_label(enum acct_act act, int i)
     static const char *const site[] = { "File name of the site (small letters)", "Domain name (www.example.org)", "Folder of its pages (/var/www/example)" };
     static const char *const share[] = { "Name of the share (letters and digits)", "Folder to share (/srv/samba/photos)", "People allowed (names, blank = anybody who logs in)" };
     static const char *const edit[] = { "Folder to share", "Comment shown beside the share", "People allowed (names, blank = anybody who logs in)" };
-    return act == ACT_ADD ? add[i] : act == ACT_PASS ? pass[i] : act == ACT_NEWSITE ? site[i] : act == ACT_NEWSHARE ? share[i] : act == ACT_EDITSHARE ? edit[i] : "Group name (small letters and digits)";
+    static const char *const smbadd[] = { "Person (a name of the Users page)", "Samba password", "The same once more" };
+    return act == ACT_SMBADD ? smbadd[i] : act == ACT_ADD ? add[i] : act == ACT_PASS || act == ACT_SMBPASS ? pass[i] : act == ACT_NEWSITE ? site[i] : act == ACT_NEWSHARE ? share[i] : act == ACT_EDITSHARE ? edit[i] : "Group name (small letters and digits)";
 }
 
 static bool acct_secret(enum acct_act act, int i)
 {
-    return act == ACT_PASS || (act == ACT_ADD && i == 2);
+    return act == ACT_PASS || act == ACT_SMBPASS || (act == ACT_ADD && i == 2) || (act == ACT_SMBADD && i >= 1);
 }
 
 static bool group_listable(const struct group *g)
@@ -2517,6 +2525,9 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
     case ACT_NEWSITE:
     case ACT_NEWSHARE:
     case ACT_EDITSHARE:
+    case ACT_SMBADD:
+    case ACT_SMBPASS:
+    case ACT_SMBDEL:
         acct_open_card(a, act, arg);
         break;
     case ACT_ADMIN:
@@ -2649,6 +2660,30 @@ static bool acct_submit(struct app *a)
             a->confirm = C_NONE;
             return true;
         }
+        break;
+    case ACT_SMBADD:
+    case ACT_SMBPASS: {
+        bool fresh = a->acct.act == ACT_SMBADD;
+        const char *who = fresh ? a->acct.f[0] : name, *pw = a->acct.f[fresh ? 1 : 0], *pw2 = a->acct.f[fresh ? 2 : 1];
+        if (fresh && !find_user(a, who))
+            e = "There is nobody of that name on the Users page";
+        else if (!pw[0])
+            e = "A password cannot be empty";
+        else if (strcmp(pw, pw2))
+            e = "The two are not the same";
+        else if (strlen(pw) > SRV_PW_MAX)
+            e = "That is too long a password";
+        if (e)
+            break;
+        snprintf(cmd, sizeof(cmd), "smbuser set %.40s %zu", who, strlen(pw));
+        snprintf(what, sizeof(what), "Samba password of %.40s set", who);
+        sent = helper_step(a, T_SMBU, cmd, NULL, what, "", "", pw, strlen(pw));
+        break;
+    }
+    case ACT_SMBDEL:
+        snprintf(cmd, sizeof(cmd), "smbuser del %s", name);
+        snprintf(what, sizeof(what), "%s is out of Samba: the shared folders are closed to them", name);
+        sent = helper_step(a, T_SMBU, cmd, NULL, what, "", "", NULL, 0);
         break;
     case ACT_GDEL:
         snprintf(cmd, sizeof(cmd), "group del %s", name);
@@ -3850,6 +3885,29 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             a->net_state = 3;
             snprintf(a->net_err, sizeof(a->net_err), "%.190s", why);
         }
+        break;
+    case T_SMBU:
+        if (a->smbu_state == 1) {                                       /* the list */
+            a->nsmbu = 0;
+            if (ok) {
+                for (const char *l = text; *l && a->nsmbu < SMBU_MAX;) {
+                    size_t n = strcspn(l, "\n");
+                    if (n > 0 && n < sizeof(a->smbu[0]))
+                        snprintf(a->smbu[a->nsmbu++], sizeof(a->smbu[0]), "%.*s", (int)n, l);
+                    l += n + (l[n] ? 1 : 0);
+                }
+                a->smbu_state = 2;
+                a->smbu_err[0] = 0;
+            } else {
+                a->smbu_state = 3;
+                snprintf(a->smbu_err, sizeof(a->smbu_err), "%.190s", why[0] ? why : "pdbedit did not answer");
+            }
+        } else {                                                        /* a change: said, and the list is read again */
+            a->action_busy = false;
+            msg(a, "%.290s", ok ? a->acct_what : why[0] ? why : "It did not happen");
+            a->smbu_state = 0;
+        }
+        a->win.redraw = true;
         break;
     case T_ACCT:
         a->web_scanned = false;
@@ -5817,6 +5875,13 @@ static void smb_parse(struct app *a)
     a->nsh = srv_smb_parse(t, n, a->sh, SRV_SMB_MAX);
 }
 
+/* The names that have a Samba password (root only: pdbedit -L); asked once the administrator is in and again after every change. */
+static void smbu_ask(struct app *a)
+{
+    if (srvsess_send(&a->sess, T_SMBU, NULL, 0, "smbuser list"))
+        a->smbu_state = 1;
+}
+
 static void smb_scan(struct app *a)
 {
     free(a->smb_file);
@@ -5976,8 +6041,35 @@ static int paint_smb(struct app *a, int x, int y, int cw)
         y += ROW_H + 4;
     }
     if (a->nsh)
-        wlwin_text(w, x, y, "A change waits under Changes until you apply it. Samba's own passwords (smbpasswd) are set outside this page.", 1, COL_DIM, cw);
-    return y + ROW_H + 10;
+        wlwin_text(w, x, y, "A change waits under Changes until you apply it.", 1, COL_DIM, cw);
+    y += ROW_H + 10;
+    heading(a, x, y, cw, "Who may open them (Samba passwords)");
+    y += 32;
+    if (a->sess.state != SS_ON) {
+        wlwin_text(w, x, y + 4, "Samba keeps its own passwords. Setting them is for the administrator.", 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        return y + 40;
+    }
+    if (a->smbu_state != 2) {
+        wlwin_text(w, x, y, a->smbu_state == 3 ? a->smbu_err : "Asking Samba ...", 1, a->smbu_state == 3 ? lm_theme.error : COL_DIM, cw);
+        return y + ROW_H + 10;
+    }
+    pill(a, x, y, "Add a person", H_SMBADD, 0, !a->action_busy);
+    y += 42;
+    for (int i = 0; i < a->nsmbu; i++) {
+        wlwin_round_fill(w, x, y, cw, 44, 10, COL_CARD);
+        wlwin_text_bold(w, x + 14, y + 12, a->smbu[i], 1, COL_BRIGHT, cw / 2);
+        int rx = x + cw - 14 - text_w("Take out") - 28;
+        pill_colour(a, rx, y + 8, "Take out", lm_theme.btn_red, lm_theme.btn_red_lit, H_SMBDEL, i, !a->action_busy);
+        rx -= 8 + text_w("New password") + 28;
+        pill_colour(a, rx, y + 8, "New password", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_SMBPASS, i, !a->action_busy);
+        y += 52;
+    }
+    if (!a->nsmbu) {
+        wlwin_text(w, x, y, "Nobody has a Samba password yet: only guests can open a folder that lets them.", 1, COL_DIM, cw);
+        y += ROW_H + 4;
+    }
+    return y + 10;
 }
 
 static int paint_ssh(struct app *a, int x, int y, int cw)
@@ -6457,9 +6549,12 @@ static void paint_card(struct app *a)
         labels[1] = "Turn off";
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_ACCT) {
-        static const char *const titles[10] = { [ACT_NEWSHARE] = "New shared folder", [ACT_EDITSHARE] = "Shared folder %s", [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
+        static const char *const titles[13] = { [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
+                                                [ACT_NEWSHARE] = "New shared folder", [ACT_EDITSHARE] = "Shared folder %s", [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
                                                [ACT_GADD] = "Add a group", [ACT_GDEL] = "Delete the group %s?", [ACT_NEWSITE] = "New site" };
-        static const char *const lines[10] = { [ACT_NEWSHARE] = "It becomes a change to look at first. Read only to begin with; guests are not let in.",
+        static const char *const lines[13] = { [ACT_SMBADD] = "Samba keeps its own passwords: a person needs one to open a shared folder.",
+                                              [ACT_SMBPASS] = "It need not be the password of the login; it is not kept here.", [ACT_SMBDEL] = "The person cannot open the shared folders any more; the account stays.",
+                                               [ACT_NEWSHARE] = "It becomes a change to look at first. Read only to begin with; guests are not let in.",
                                               [ACT_EDITSHARE] = "The folder must exist. It is a change to look at before it is applied.", [ACT_ADD] = "A home folder is made. The password can be set later.",
                                               [ACT_PASS] = "The administrator sets it; it is not kept here.",
                                               [ACT_DEL] = "The account goes. Its files stay unless you say otherwise.",
@@ -6468,8 +6563,8 @@ static void paint_card(struct app *a)
         snprintf(title, sizeof(title), titles[a->acct.act], a->acct.name);
         snprintf(l1, sizeof(l1), "%s", lines[a->acct.act]);
         snprintf(l2, sizeof(l2), "%s", a->acct.err), c2 = lm_theme.error;
-        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD ? "Add" : a->acct.act == ACT_PASS ? "Change" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE ? "Create" : a->acct.act == ACT_EDITSHARE ? "Keep" : "Delete";
-        if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL) {
+        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE ? "Create" : a->acct.act == ACT_EDITSHARE ? "Keep" : "Delete";
+        if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL || a->acct.act == ACT_SMBDEL) {
             accent = lm_theme.warn;
             cols[1] = lm_theme.btn_red;
         }
@@ -6757,6 +6852,12 @@ static void dump(struct app *a)
             for (int i = 0; i < a->nsh; i++)
                 fprintf(f, "share %d %s ro=%d guest=%d path=%s users=%s comment=%s\n", i, a->sh[i].name, a->sh[i].ro, a->sh[i].guest, a->sh[i].path, a->sh[i].users, a->sh[i].comment);
         }
+        if (is_smb(cur_entry(a))) {
+            fprintf(f, "smbu state=%d err=%s", a->smbu_state, a->smbu_err);
+            for (int i = 0; i < a->nsmbu; i++)
+                fprintf(f, " name=%s", a->smbu[i]);
+            fprintf(f, "\n");
+        }
         if (is_web(cur_entry(a)) && a->web_scanned) {
             fprintf(f, "web sites=%d mods=%d open=%d filter=%s\n", a->nsite, a->nmod, a->web_mods_open ? 1 : 0, a->web_filter);
             for (int i = 0; i < a->nsite; i++)
@@ -7009,6 +7110,14 @@ static void press_hit(struct app *a, const struct hit *h)
             const struct user *u = &a->users[h->arg];
             acct_act(a, h->kind == H_UPASS ? ACT_PASS : h->kind == H_UDEL ? ACT_DEL : ACT_ADMIN, u->name, u->admin ? 0 : 1);
         }
+        break;
+    case H_SMBADD:
+        acct_act(a, ACT_SMBADD, "", 0);
+        break;
+    case H_SMBPASS:
+    case H_SMBDEL:
+        if (h->arg >= 0 && h->arg < a->nsmbu)
+            acct_act(a, h->kind == H_SMBPASS ? ACT_SMBPASS : ACT_SMBDEL, a->smbu[h->arg], 0);
         break;
     case H_GADD:
         acct_act(a, ACT_GADD, "", 0);
@@ -8214,6 +8323,8 @@ int main(int argc, char **argv)
                 a.win.redraw = true;
             }
         }
+        if (a.page == P_SERVICE && is_smb(cur_entry(&a)) && a.sess.state == SS_ON && a.smbu_state == 0 && !a.confirm && !a.action_busy)
+            smbu_ask(&a);
         if (a.page == P_SERVICE && is_smb(cur_entry(&a)) && !a.smb_scanned) {
             smb_scan(&a);
             a.win.redraw = true;

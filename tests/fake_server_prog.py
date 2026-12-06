@@ -15,6 +15,8 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
                            dist-upgrade / autoremove: take FAKE_APT_SLEEP seconds (0.6), print what they do, an upgrade empties the list; update fails when
                            $root/fail-apt is there
   testparm -s              refuses an smb.conf with the word broken in it (any case)
+  pdbedit -L               the names of $MELLAGUI_HELPER_ROOT/samba-users ("name:uid:Full name" lines, as the real one)
+  smbpasswd -a -s NAME     reads the password twice; adds NAME to samba-users and puts "NAME PASSWORD" into smbpasswords; -x NAME takes it out
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
 import os, sys
@@ -217,6 +219,25 @@ if name == 'gpasswd':
             f[3] = ','.join(m + [who] if verb == '-a' else m)
         rows.append(':'.join(f))
     save('/etc/group', rows)
+if name == 'pdbedit' and args == ['-L']:
+    for l in text('/samba-users').splitlines():
+        if l.strip():
+            print('%s:1001:%s' % (l.strip(), l.strip()))
+if name == 'smbpasswd' and args[:1] == ['-a']:
+    who = args[-1]
+    one, two = sys.stdin.readline().rstrip('\n'), sys.stdin.readline().rstrip('\n')
+    if one != two:
+        print('Mismatch - password unchanged.')
+        sys.exit(1)
+    have = [l for l in text('/samba-users').splitlines() if l.strip() and l.strip() != who]
+    with open(root + '/samba-users', 'w') as f:
+        f.write('\n'.join(have + [who]) + '\n')
+    with open(root + '/smbpasswords', 'a') as f:
+        f.write('%s %s\n' % (who, one))
+if name == 'smbpasswd' and args[:1] == ['-x']:
+    keep = ''.join(l + '\n' for l in text('/samba-users').splitlines() if l.strip() and l.strip() != args[-1])
+    with open(root + '/samba-users', 'w') as f:
+        f.write(keep)
 if name == 'chpasswd':
     with open(root + '/passwords', 'a') as f:
         f.write(sys.stdin.readline().replace(':', ' ', 1))

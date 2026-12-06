@@ -15356,9 +15356,13 @@ class TestServer(Base):
             'var/lib/update-notifier/updates-available': '\n3 updates can be applied immediately.\n',
             'etc/apache2/apache2.conf': 'ServerRoot "/etc/apache2"\nTimeout 300\nKeepAlive On\n',
             'etc/ssh/sshd_config': 'Include /etc/ssh/sshd_config.d/*.conf\n',
+            'proc/net/route': 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n'
+                              'enxtest1\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\n',
+            'etc/resolv.conf': 'nameserver 127.0.0.53\nnameserver 192.168.1.1\n',
         }
         os.makedirs(os.path.join(root, 'etc/ssh/sshd_config.d'))
         os.makedirs(os.path.join(root, 'run'))
+        os.makedirs(os.path.join(root, 'etc/netplan'))
         for name, text in files.items():
             path = os.path.join(root, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -15379,7 +15383,7 @@ class TestServer(Base):
         self.opened = os.path.join(d, 'opened')
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
-        for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd'):
+        for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -15989,6 +15993,97 @@ class TestServer(Base):
         r = subprocess.run([self.HELPER], input='x\nmellagui-server\naccount passwd bob 99999\n', text=True, capture_output=True, timeout=10,
                            env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=d))
         self.assertEqual(r.stdout, 'ready\n', 'a length that is too big ends the helper')
+
+
+    # ---- the address form of the Network page (netplan; tests/fake_server_prog.py is `netplan`) ----
+    DIGITS = {'0': 11, '.': 52, '/': 53, ',': 51, ' ': 57}
+
+    def type_text(self, text):
+        for c in text:
+            ctl.tap(self.DIGITS[c] if c in self.DIGITS else (int(c) + 1 if c.isdigit() else self.LETTERS[c]))
+
+    def net_start(self, **env):
+        self.start(MELLAGUI_SERVER_NETIFS='enxtest1 enxtest2', FAKE_SYSTEMCTL_NET='1', MELLAGUI_HELPER_GUARD='2', **env)
+        self.go_to(9, 'Network')                                                  # SSH, Websites, Databases, Network
+        self.rail('login')
+        self.log_in()
+        self.dump(r'^net state=2 if=enxtest1 dhcp=1 addr= gw=192\.168\.1\.1 dns=192\.168\.1\.1 differs=0 ')
+
+    def test_the_address_form_starts_from_what_the_machine_does_and_writes_a_private_drop_in(self):
+        path = 'etc/netplan/99-mellagui.yaml'
+        self.net_start()
+        self.press('nmode', 1)                                                    # a fixed address
+        self.dump(r'^net state=2 .* dhcp=0 ')
+        self.press('nfield', 1)
+        self.type_text('192.168.1.20/24')
+        ctl.tap(KEY_ENTER)                                                        # review
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^change 0 /etc/netplan/99-mellagui\.yaml ')
+        self.assertRegex(text, r'(?m)^diff \+       addresses: \[192\.168\.1\.20/24\]$')
+        self.assertRegex(text, r'(?m)^diff \+           via: 192\.168\.1\.1$')
+        self.assertIsNone(self.read(path))
+        self.press('apply')
+        self.dump(r'confirm=3 ')
+        self.assertEqual(os.stat(os.path.join(self.root, path)).st_mode & 0o777, 0o600, 'netplan wants its files private')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=/etc/netplan/99-mellagui\.yaml is kept')
+        self.assertEqual(self.helper_calls(), ['netplan generate', 'netplan apply'])
+        self.assertIn('dhcp4: false\n      addresses: [192.168.1.20/24]\n', self.read(path))
+
+    def test_the_form_shows_the_file_it_made_before(self):
+        self.start(MELLAGUI_SERVER_NETIFS='enxtest1 enxtest2', FAKE_SYSTEMCTL_NET='1')
+        with open(os.path.join(self.root, 'etc/netplan/99-mellagui.yaml'), 'w') as f:
+            f.write('network:\n  version: 2\n  ethernets:\n    enxtest2:\n      dhcp4: false\n      addresses: [10.0.0.5/8]\n      routes:\n'
+                    '        - to: default\n          via: 10.0.0.1\n      nameservers:\n        addresses: [9.9.9.9]\n')
+        self.go_to(9, 'Network')
+        self.rail('login')
+        self.log_in()
+        self.dump(r'^net state=2 if=enxtest2 dhcp=0 addr=10\.0\.0\.5/8 gw=10\.0\.0\.1 dns=9\.9\.9\.9 differs=0 ')
+        self.press('nmode', 0)                                                    # back to DHCP: the file changes to say so
+        self.dump(r'^net state=2 .* dhcp=1 .* differs=1 ')
+        self.press('nsave')
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff - +      addresses: \[10\.0\.0\.5/8\]$')
+        self.assertRegex(text, r'(?m)^diff \+       dhcp4: true$')
+
+    def test_a_wrong_address_stays_in_the_form_and_nothing_is_written(self):
+        self.net_start()
+        self.press('nmode', 1)
+        self.press('nfield', 1)
+        self.type_text('192.168.1.20/33')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=The address is written like 192\.168\.1\.20/24$')
+        self.dump(r'^page=service ')
+        self.assertEqual(self.helper_calls(), [])
+        self.assertIsNone(self.read('etc/netplan/99-mellagui.yaml'))
+
+    def test_a_netplan_file_that_the_form_did_not_write_is_never_overwritten_by_it(self):
+        path = os.path.join('etc/netplan/99-mellagui.yaml')
+        self.start(MELLAGUI_SERVER_NETIFS='enxtest1', FAKE_SYSTEMCTL_NET='1')
+        with open(os.path.join(self.root, path), 'w') as f:
+            f.write('network:\n  version: 2\n  ethernets:\n    enxtest1:\n      dhcp4: true\n      optional: true\n')
+        self.go_to(9, 'Network')
+        self.rail('login')
+        self.log_in()
+        self.dump(r'^net state=3 .* err=/etc/netplan/99-mellagui\.yaml holds something this form did not write')
+
+    def test_the_helper_makes_a_new_netplan_file_private_and_takes_it_back_when_checking_fails(self):
+        if not os.path.exists(self.HELPER):
+            self.skipTest('mellagui-server-helper not built')
+        d = tempfile.mkdtemp(prefix='helper-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        root = self.tree(d)
+        bin = os.path.join(d, 'bin')
+        os.makedirs(bin)
+        script = '#!/bin/sh\n[ "$1" = generate ] && { echo "Invalid YAML"; exit 1; }\nexit 0\n'
+        with open(os.path.join(bin, 'netplan'), 'w') as f:
+            f.write(script)
+        os.chmod(os.path.join(bin, 'netplan'), 0o755)
+        body = 'network:\n  version: 2\n'
+        r = subprocess.run([self.HELPER], input='x\nmellagui-server\nwrite /etc/netplan/99-mellagui.yaml - %d\n%s' % (len(body), body), text=True,
+                           capture_output=True, timeout=20, env=dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=bin))
+        self.assertRegex(r.stdout, r'(?s)^ready\nerr \d+\nThe check refused it, the old file is back:\nInvalid YAML')
+        self.assertFalse(os.path.exists(os.path.join(root, 'etc/netplan/99-mellagui.yaml')))
 
     def read_tree(self, root, name):
         with open(os.path.join(root, name)) as f:

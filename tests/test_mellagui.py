@@ -36328,6 +36328,37 @@ class TestCctv(Base):
             self.assertEqual(r.stderr, '')
             self.assertEqual(os.stat(f).st_mode & 0o777, 0o600)
 
+    def test_share_makes_a_copy_of_the_last_clip_for_facebook(self):
+        """H (the rail's Share button): refused while a clip is being recorded; afterwards `mellagui-view --share` makes NAME-share.mp4 beside the clip
+        (H.264 yuv420p, AAC 48 kHz, index in front), the status line says when it is ready, the clip itself is not touched."""
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg or 'libx264' not in subprocess.run([ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True).stdout:
+            self.skipTest('needs ffmpeg with libx264')
+        port, log = self.camera('')
+        self.start('Yard 127.0.0.1:%d admin -\n' % port)
+        self.live(1)
+        ctl.tap(35)                                                         # H with nothing recorded
+        self.wait(lambda s: 'No clip to share' in s.get('note', ''), 'nothing to share yet')
+        ctl.tap(47)
+        self.wait(lambda s: s['rec'][0]['state'] == '1', 'recording')
+        ctl.tap(35)
+        self.wait(lambda s: 'Stop the recording first' in s.get('note', ''), 'refused while recording')
+        time.sleep(1.5)
+        ctl.tap(47)
+        self.wait(lambda s: s['rec'][0]['on'] == '0', 'finished')
+        clip = self.files('.mp4')[0]
+        before = open(clip, 'rb').read()
+        ctl.tap(35)
+        self.wait(lambda s: 'Ready to share' in s.get('note', ''), 'the copy is ready', timeout=60)
+        out = clip[:-4] + '-share.mp4'
+        self.assertTrue(os.path.exists(out), os.listdir(self.saved))
+        self.assertEqual(open(clip, 'rb').read(), before)
+        pr = subprocess.run([shutil.which('ffprobe'), '-v', 'error', '-show_entries', 'stream=codec_name,pix_fmt,r_frame_rate,sample_rate,channels',
+                             '-of', 'csv=p=0', out], capture_output=True, text=True).stdout.split()
+        self.assertTrue(any(l.startswith('h264') and 'yuv420p' in l and '30/1' in l for l in pr), pr)
+        self.assertTrue(any(l.startswith('aac') and '48000,2' in l for l in pr), pr)
+        self.assertFalse([n for n in os.listdir(self.saved) if n.endswith('.part')])
+
     def test_closing_the_window_finishes_the_recording(self):
         port, log = self.camera('')
         p = self.start('Yard 127.0.0.1:%d admin -\n' % port)

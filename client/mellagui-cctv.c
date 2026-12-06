@@ -41,6 +41,7 @@
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <dirent.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -186,6 +187,9 @@ struct app {
     char note[600];                         /* a word for the status line */
     int64_t note_until;
     char dir[400];                          /* where pictures and recordings go */
+    char last_clip[512];                    /* the clip that was recorded last in this session ("" = none) */
+    pid_t share_pid;                        /* the child that makes the copy for Facebook & co (`mellagui-view --share`), 0 = none */
+    char share_out[PATH_MAX];               /* the copy it is making */
     char conf_note[300];                    /* why there are no cameras */
     bool started;                           /* the window is there: cameras have threads */
     struct cctv_form form;                  /* the card that changes the list */
@@ -1263,9 +1267,12 @@ static void toggle_record(struct app *a)
     note(a, started ? "Starting to record..." : "No camera shows a picture");
 }
 
+static void share_poll(struct app *a);
+
 /* What the jobs have to say; the ones that are over are put away. */
 static void collect_jobs(struct app *a)
 {
+    share_poll(a);
     for (int i = 0; i < a->n; i++) {
         struct cam *c = a->cam[i];
         for (int k = 0; k < 2; k++) {
@@ -1288,8 +1295,12 @@ static void collect_jobs(struct app *a)
             const char *base = strrchr(st.file, '/');
             if (st.state == CCTV_FAILED)
                 snprintf(text, sizeof(text), "%s: %s", c->name, st.msg);
-            else if (base)
+            else if (base) {
                 snprintf(text, sizeof(text), "Saved %s in %s", base + 1, a->dir);
+                size_t fl = strlen(st.file);
+                if (k && fl > 4 && !strcmp(st.file + fl - 4, ".mp4"))
+                    snprintf(a->last_clip, sizeof(a->last_clip), "%s", st.file);
+            }
             else
                 snprintf(text, sizeof(text), "%s: nothing was recorded", c->name);
             cctv_job_free(*j);
@@ -1325,6 +1336,111 @@ static bool spawn_beside(const char *env, const char *name, const char *arg)
     if (pid > 0)
         waitpid(pid, NULL, 0);
     return pid > 0;
+}
+
+/* The newest clip of the folder that is not a copy for sharing already ("" when there is none). */
+static void newest_clip(const struct app *a, char *out, size_t sz)
+{
+    out[0] = 0;
+    DIR *d = opendir(a->dir);
+    if (!d)
+        return;
+    time_t best = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        size_t n = strlen(e->d_name);
+        char path[PATH_MAX];
+        struct stat st;
+        if (n < 5 || e->d_name[0] == '.' || strcmp(e->d_name + n - 4, ".mp4") || strstr(e->d_name, "-share"))
+            continue;
+        if (snprintf(path, sizeof(path), "%s/%s", a->dir, e->d_name) >= (int)sizeof(path) || stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+            continue;
+        if (!out[0] || st.st_mtime > best) {
+            best = st.st_mtime;
+            snprintf(out, sz, "%s", path);
+        }
+    }
+    closedir(d);
+}
+
+/* H: a copy of the last clip that Facebook & co accept (H.264, 30 pictures a second, AAC 48 kHz: `mellagui-view --share`, see ffpipe_share) in a child
+ * that takes about as long as the clip; collect_jobs says when it is ready. */
+static void share_clip(struct app *a)
+{
+    if (a->share_pid > 0) {
+        note(a, "Still making the copy for sharing...");
+        return;
+    }
+    for (int i = 0; i < a->n; i++)
+        if (a->cam[i]->rec) {
+            note(a, "Stop the recording first (V), then share it");
+            return;
+        }
+    if (!ffpipe_available()) {
+        note(a, "Share needs ffmpeg with libx264");
+        return;
+    }
+    char src[PATH_MAX];
+    if (a->last_clip[0] && access(a->last_clip, R_OK) == 0)
+        snprintf(src, sizeof(src), "%s", a->last_clip);
+    else
+        newest_clip(a, src, sizeof(src));
+    if (!src[0]) {
+        note(a, "No clip to share yet: record one (V)");
+        return;
+    }
+    if (!ffpipe_share_name(src, a->share_out, sizeof(a->share_out))) {
+        note(a, "No name for the copy");
+        return;
+    }
+    const char *own = getenv("MELLAGUI_CCTV_SHARE");                    /* tests: another program, "none" = nothing */
+    if (own && !strcmp(own, "none"))
+        return;
+    char prog[PATH_MAX + 32];
+    if (own && *own) {
+        snprintf(prog, sizeof(prog), "%s", own);
+    } else {
+        ssize_t n = readlink("/proc/self/exe", prog, PATH_MAX - 1);
+        char *slash = n > 0 ? (prog[n] = 0, strrchr(prog, '/')) : NULL;
+        strcpy(slash ? slash + 1 : prog, "mellagui-view");
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) {
+            dup2(nul, 0);
+            dup2(nul, 1);
+            dup2(nul, 2);
+        }
+        execl(prog, prog, "--share", src, a->share_out, (char *)NULL);
+        _exit(127);
+    }
+    if (pid < 0) {
+        note(a, "Cannot start the converter");
+        return;
+    }
+    a->share_pid = pid;
+    const char *base = strrchr(src, '/');
+    char text[600];
+    snprintf(text, sizeof(text), "Making a copy of %s for sharing (H.264)...", base ? base + 1 : src);
+    note(a, text);
+}
+
+/* The copy is ready (or not): said once. */
+static void share_poll(struct app *a)
+{
+    int st = 0;
+    if (a->share_pid <= 0 || waitpid(a->share_pid, &st, WNOHANG) != a->share_pid)
+        return;
+    a->share_pid = 0;
+    const char *base = strrchr(a->share_out, '/');
+    char text[600];
+    if (WIFEXITED(st) && WEXITSTATUS(st) == 0)
+        snprintf(text, sizeof(text), "Ready to share: %.200s in %.200s", base ? base + 1 : a->share_out, a->dir);
+    else
+        snprintf(text, sizeof(text), "The copy for sharing could not be made");
+    note(a, text);
 }
 
 /* O: the folder in the file manager. */
@@ -2488,7 +2604,7 @@ static void speaker_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t b
 
 /* the left rail chooses what is shown, the right one does things with it */
 enum { B_ALL, B_CAM0, B_ADD = B_CAM0 + MAX_CAMS, B_AGAIN, B_COUNT };
-enum { S_SHOT, S_REC, S_SOUND, S_FOLDER, S_NIGHT, S_POS, S_ALARM, S_ARCH, S_COUNT };
+enum { S_SHOT, S_REC, S_SOUND, S_FOLDER, S_SHARE, S_NIGHT, S_POS, S_ALARM, S_ARCH, S_COUNT };
 _Static_assert(B_COUNT <= WLRAIL_MAX && S_COUNT <= WLRAIL_MAX, "the rails hold the buttons");
 
 static void bell_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
@@ -2498,6 +2614,17 @@ static void bell_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_fill(w, cx - 5, cy - 1, 10, 5, c);
     wlwin_fill(w, cx - 8, cy + 3, 16, 2, c);
     wlwin_round_fill(w, cx - 2, cy + 6, 4, 3, 1, c);
+}
+
+static void share_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_fill(w, cx - 7, cy + 1, 2, 7, c);                     /* the tray */
+    wlwin_fill(w, cx + 6, cy + 1, 2, 7, c);
+    wlwin_fill(w, cx - 7, cy + 6, 15, 2, c);
+    wlwin_fill(w, cx - 1, cy - 5, 3, 10, c);                    /* the arrow out of it */
+    for (int i = 0; i < 5; i++)
+        wlwin_fill(w, cx - i, cy - 9 + i, 2 * i + 1, 1, c);
 }
 
 static void card_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
@@ -2551,6 +2678,8 @@ static void side_rail(struct app *a, struct wlrail *S)
     S->it[S_SOUND] = (struct wlrail_item){ .tip = !one ? "Sound (M): one camera alone" : a->sound ? "Sound off (M)" : "Sound on (M)", .icon = speaker_icon,
                                            .base = lm_theme.btn_purple, .lite = lm_theme.btn_purple_lit, .show = true, .lit = a->sound && hear, .idle = !hear };
     S->it[S_FOLDER] = (struct wlrail_item){ .tip = "Open the folder (O)", .icon = wlrail_ic_open, .base = lm_theme.btn_slate, .lite = lm_theme.btn_slate_lit, .show = true };
+    S->it[S_SHARE] = (struct wlrail_item){ .tip = a->share_pid > 0 ? "Making the copy for sharing..." : "Share the last clip: a copy for Facebook & co (H)", .icon = share_icon,
+                                           .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit, .show = true, .lit = a->share_pid > 0 };
     S->it[S_NIGHT] = (struct wlrail_item){ .tip = one ? "Night picture and lamp (N)" : "Night (N): one camera alone", .icon = night_icon, .base = lm_theme.btn_blue,
                                            .lite = lm_theme.btn_blue_lit, .show = true, .gap = true, .idle = !live_one };
     S->it[S_POS] = (struct wlrail_item){ .tip = one ? "Positions (P)" : "Positions (P): one camera alone", .icon = wlrail_ic_home, .base = lm_theme.btn_teal,
@@ -3004,6 +3133,8 @@ static void press_side(struct app *a, int b)
         toggle_sound(a);
     else if (b == S_FOLDER)
         open_folder(a);
+    else if (b == S_SHARE)
+        share_clip(a);
     else if (b == S_NIGHT && !arch)
         night_menu(a);
     else if (b == S_POS && !arch)
@@ -3223,6 +3354,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         press_side(a, S_SOUND);
     else if (ks == 'o' || ks == 'O')
         press_side(a, S_FOLDER);
+    else if (ks == 'h' || ks == 'H')
+        press_side(a, S_SHARE);
 }
 
 static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
@@ -3313,6 +3446,7 @@ int main(int argc, char **argv)
     wlwin_hidpi();
     lm_theme_load_env();
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_DFL);                           /* (the file manager hands SIG_IGN on: the converter's end would not be seen) */
     const char *cli_conf = NULL;
     int win_w = 1000, win_h = 500;
     bool list = false, watch = false;

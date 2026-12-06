@@ -1961,10 +1961,10 @@ static void build_assistant(struct app *a, int x, int y, int w)
     }
     y += 8;
     static const char *const lines[] = {
-        "The key is made at console.anthropic.com (it is not a",
-        "Claude subscription). It is kept in a file only you can",
-        "read: ~/.config/mellagui/anthropic-key. The switch",
-        "is in ~/.config/mellagui/ai.conf.",
+        "The key is made at platform.claude.com/settings/keys",
+        "(it is not a Claude subscription). It is kept in a",
+        "file only you can read, ~/.config/mellagui/anthropic-key.",
+        "The switch is in ~/.config/mellagui/ai.conf.",
         "Nothing is sent while the switch is off. When it is on,",
         "a program still shows exactly what would be sent and",
         "waits for its Send button; addresses and names are",
@@ -2677,6 +2677,29 @@ static void ai_save_key(struct app *a)
     a->win.redraw = true;
 }
 
+/* Ctrl+V / Shift+Insert in the API key's field: what is on the clipboard goes in, without blanks and line ends (a key is one word). The lock's secrets have no
+ * clipboard on purpose; this one is a key that is made once and has to be carried over from a web page. */
+static void ai_paste_key(struct app *a)
+{
+    size_t n = 0;
+    char *t = wltext_paste_text(&a->clip, &n);
+    if (!t)
+        return;
+    size_t len = strlen(a->pw[3]);
+    bool cut = false;
+    for (size_t i = 0; i < n && t[i]; i++)
+        if (t[i] != ' ') {
+            if (len + 1 >= sizeof(a->pw[3])) {
+                cut = true;
+                break;
+            }
+            a->pw[3][len++] = t[i];
+        }
+    a->pw[3][len] = 0;
+    free(t);
+    snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", cut ? "That is longer than a key can be: it was cut, do not save it." : "");
+}
+
 /* "Apply" / "Remove lock": send the form in one `lock-set`, then forget the typed secrets. */
 static void sec_send(struct app *a, bool remove)
 {
@@ -3203,6 +3226,56 @@ static void paint_widget(struct app *a, int idx)
     }
 }
 
+/* Where the page's content ends (the lowest widget right of the list of tabs). */
+static int content_bottom(const struct app *a)
+{
+    int bottom = 0;
+    for (int i = 0; i < a->nw; i++)
+        if (a->wd[i].kind != W_TAB && a->wd[i].r.x >= SIDE_W && a->wd[i].r.y + a->wd[i].r.h > bottom)
+            bottom = a->wd[i].r.y + a->wd[i].r.h;
+    return bottom;
+}
+
+/* The small print at the bottom ("Changes apply at once ..." and where they are saved) never lies over the page: the whole of it when there is room under the
+ * content, else only the line that says where the changes go, else none (a low window, a long page). */
+static void paint_footer(struct app *a)
+{
+    const char *file = kv_get(a, "file");
+    bool saved = a->settings && *file;
+    int bh = a->win.bh, bottom = content_bottom(a), x = SIDE_W + 20, w = a->win.bw - SIDE_W - 30, lines = 0, top = bh;
+    if (bottom + 2 <= bh - (saved ? 44 : 24))
+        lines = saved ? 2 : 1;
+    else if (saved && bottom + 2 <= bh - 24)
+        lines = 1;
+    if (lines == 2 || (lines == 1 && !saved)) {
+        const char *l1 = !a->settings ? "The compositor has no settings interface."
+                       : saved ? "Changes apply at once and are saved to:"
+                               : "Changes apply at once (this session is not saving them).";
+        top = bh - (saved ? 44 : 24);
+        draw_text(a, x, top, l1, COL_DIM, w);
+    }
+    if (lines >= 1 && saved) {
+        int room = w / LM_FONT_W, len = (int)strlen(file);
+        char one[300];
+        const char *shown = len > room ? file + (len - room) : file;
+        if (lines == 1) {                                               /* (one line: it says what the path is, too) */
+            snprintf(one, sizeof(one), "Changes are saved to %s", file);
+            len = (int)strlen(one);
+            shown = len > room ? one + (len - room) : one;
+            top = bh - 24;
+        }
+        draw_text(a, x, bh - 24, shown, COL_DIM, 0);
+    }
+    const char *dump = getenv("MELLAGUI_SETTINGS_DUMP");                /* (the tests: what the page and its small print take) */
+    if (dump && *dump && !a->pick_open) {
+        FILE *f = fopen(dump, "w");
+        if (f) {
+            fprintf(f, "footer page=%s lines=%d top=%d bottom=%d\n", PAGE_NAMES[a->page], lines, top, bottom);
+            fclose(f);
+        }
+    }
+}
+
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
@@ -3216,15 +3289,7 @@ static void paint(struct wlwin *w)
         fill(a, (struct rect){ sb.x, 0, sb.w, a->win.bh }, COL_SIDE);               /* (a tab that was longer than its room does not show under it) */
         wlsbar_paint(&a->win, &sb, a->side_drag || wlsbar_has(&sb, a->px, a->py));
     }
-    const char *file = kv_get(a, "file");
-    const char *l1 = !a->settings ? "The compositor has no settings interface."
-                   : *file ? "Changes apply at once and are saved to:"
-                           : "Changes apply at once (this session is not saving them).";
-    draw_text(a, SIDE_W + 20, a->win.bh - (*file ? 44 : 24), l1, COL_DIM, a->win.bw - SIDE_W - 30);
-    if (a->settings && *file) {
-        int room = (a->win.bw - SIDE_W - 30) / LM_FONT_W, len = (int)strlen(file);
-        draw_text(a, SIDE_W + 20, a->win.bh - 24, len > room ? file + (len - room) : file, COL_DIM, 0);
-    }
+    paint_footer(a);
     if (a->help_title[0])
         paint_help(a);
     if (a->pick_open)
@@ -3497,6 +3562,9 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
                     ai_save_key(a);
                 else
                     sec_send(a, false);
+            } else if (atoi(f->arg) == 3 && (((a->win.mods & LM_MOD_CTRL) && !(a->win.mods & (LM_MOD_ALT | LM_MOD_SUPER)) && (ks == 'v' || ks == 'V')) ||
+                                             ((a->win.mods & LM_MOD_SHIFT) && ks == LM_KS_Insert))) {
+                ai_paste_key(a);
             } else {
                 edit_text(a->pw[atoi(f->arg)], sizeof(a->pw[0]), ks, plain);
                 a->sec_err[0] = 0;

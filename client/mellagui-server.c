@@ -282,11 +282,11 @@ enum hit_kind {
     H_FMFIELD, H_FMOPT, H_FMSAVE,
     H_SITE, H_MOD, H_WEBEDIT, H_WEBFILES, H_WEBMODS, H_WEBFILTER, H_WEBNEW,
     H_SHRO, H_SHGUEST, H_SHEDIT, H_SHDEL, H_SHNEW, H_SHREVIEW, H_SHFILES,
-    H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL
+    H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB };    /* what was asked for before logging in */
@@ -518,9 +518,17 @@ struct app {
         char ctx[SRV_AI_CONTEXT_MAX + 4096];
         int lines, marks;
         char answer[SRV_AI_ANSWER_MAX];
+        char copied[SRV_AI_ANSWER_MAX];             /* what was last put on the clipboard from the answer (the tests read it) */
         char err[200];
         char cfg[300], body[300];       /* the request's files in $XDG_RUNTIME_DIR (0600), gone when curl is done */
     } ai;
+    struct {                            /* Explain on an alert that needs the journal: waiting for it (the Logs page's filters are put back afterwards) */
+        bool wait;
+        char tag[128];                  /* the journal request that is ours */
+        int pri, time;
+        char unit[100], search[96];
+        char title[160], facts[400], question[200];
+    } ai_alert;
     char msg[300];
     long long msg_until, next_refresh, next_sample, next_errs, next_page, next_ai;
 };
@@ -1318,6 +1326,7 @@ static void got_log(struct app *a, int rc, const char *out)
 static void queue_refresh(struct app *a);
 static void queue_page(struct app *a);
 static void config_list(struct app *a);
+static void ai_alert_done(struct app *a);
 static bool is_ssh(const struct entry *e);
 static bool is_net(const struct entry *e);
 static bool is_fw(const struct entry *e);
@@ -1387,6 +1396,8 @@ static void job_done(struct app *a, const struct job *j, int rc, char *out)
         break;
     case J_LOG:
         got_log(a, rc, out);
+        if (a->ai_alert.wait && !strcmp(j->tag, a->ai_alert.tag))
+            ai_alert_done(a);
         break;
     case J_ERRS: {
         int n = 0;
@@ -4189,10 +4200,12 @@ static int paint_alerts(struct app *a, int y)
         uint32_t c = al->kind == A_FAILED || al->kind == A_DISK ? lm_theme.error : lm_theme.warn;
         wlwin_round_fill(w, x + 14, y + 20, 20, 20, 10, c);
         wlwin_text_bold(w, x + 21, y + 22, "!", 1, lm_theme.on_colour, 0);
-        wlwin_text_bold(w, x + 46, y + 12, al->title, 1, COL_BRIGHT, cw - 60);
-        wlwin_text(w, x + 46, y + 34, al->detail, 1, COL_DIM, cw - 60);
+        int pw = text_w("Explain") + 28, room = cw - 60 - pw - 10;
+        wlwin_text_bold(w, x + 46, y + 12, al->title, 1, COL_BRIGHT, room);
+        wlwin_text(w, x + 46, y + 34, al->detail, 1, COL_DIM, room);
         if (clickable)
             add_hit(a, x, y, cw, 60, H_ALERT, i, true);
+        pill(a, x + cw - pw - 14, y + 17, "Explain", H_AIALERT, i, true);
         y += 70;
     }
     return y;
@@ -4226,16 +4239,19 @@ static bool ai_write_private(const char *path, const char *data, size_t len)
     return ok;
 }
 
-/* The lines the Logs page shows now (the newest ones that fit), as text; the addresses and names are blotted out before the person sees it. */
-static void ai_prepare(struct app *a)
+/* What goes to Claude: `facts` (a line or two about the state, may be NULL) and, with `with_log`, the lines the Logs page shows now (the newest ones that
+ * fit), as text; the addresses and names are blotted out before the person sees it. `title` names it on the page ("" = the Logs page's filters). */
+static void ai_prepare(struct app *a, const char *title, const char *facts, const char *question, bool with_log)
 {
-    if (!a->nlshown) {
+    bool have_facts = facts && *facts;
+    int nl = with_log ? a->nlshown : 0;
+    if (!nl && !have_facts) {
         msg(a, "%s", "There are no lines to explain: choose what to look at first.");
         return;
     }
     enum { MAX_LINES = 80, ONE = 400 };
-    int first = a->nlshown, bytes = 0;
-    while (first > 0 && a->nlshown - first < MAX_LINES) {
+    int first = nl, bytes = 0;
+    while (first > 0 && nl - first < MAX_LINES) {
         const struct logline *l = &a->log[a->lshown[first - 1]];
         int k = (int)LM_MIN(strlen(l->msg), (size_t)ONE) + (int)strlen(l->src) + 24;
         if (bytes + k > SRV_AI_CONTEXT_MAX)
@@ -4243,30 +4259,120 @@ static void ai_prepare(struct app *a)
         bytes += k;
         first--;
     }
-    char *raw = malloc((size_t)bytes + 64);
+    size_t cap = (size_t)bytes + (have_facts ? strlen(facts) : 0) + 64;
+    char *raw = malloc(cap);
     if (!raw)
         return;
     size_t len = 0;
-    for (int i = first; i < a->nlshown; i++) {
+    if (have_facts)
+        len += (size_t)snprintf(raw + len, cap - len, "%s\n", facts);
+    for (int i = first; i < nl; i++) {
         const struct logline *l = &a->log[a->lshown[i]];
         char t[32];
         fmt_log_time(l->t, t, sizeof(t));
-        len += (size_t)snprintf(raw + len, (size_t)bytes + 64 - len, "%s %s: %.*s\n", t, l->src, ONE, l->msg);
+        len += (size_t)snprintf(raw + len, cap - len, "%s %s: %.*s\n", t, l->src, ONE, l->msg);
     }
     raw[len] = 0;
     a->ai.marks = (int)srv_ai_redact(raw, a->ai.ctx, sizeof(a->ai.ctx));
     free(raw);
-    a->ai.lines = a->nlshown - first;
-    static const char *const pri[] = { "all lines", "warnings and worse", "errors and worse" };
-    static const char *const tim[] = { "this boot", "the last hour", "today" };
-    int k = snprintf(a->ai.what, sizeof(a->ai.what), "Logs: %s, %s", pri[a->log_pri], tim[a->log_time]);
-    if (a->log_unit[0] && k > 0 && (size_t)k < sizeof(a->ai.what))
-        k += snprintf(a->ai.what + k, sizeof(a->ai.what) - (size_t)k, ", %.99s", a->log_unit);
-    if (a->search[0] && k > 0 && (size_t)k < sizeof(a->ai.what))
-        snprintf(a->ai.what + k, sizeof(a->ai.what) - (size_t)k, ", containing \"%.60s\"", a->search);
+    a->ai.lines = nl - first + (have_facts ? 1 : 0);
+    if (title && *title) {
+        snprintf(a->ai.what, sizeof(a->ai.what), "%s", title);
+    } else {
+        static const char *const pri[] = { "all lines", "warnings and worse", "errors and worse" };
+        static const char *const tim[] = { "this boot", "the last hour", "today" };
+        int k = snprintf(a->ai.what, sizeof(a->ai.what), "Logs: %s, %s", pri[a->log_pri], tim[a->log_time]);
+        if (a->log_unit[0] && k > 0 && (size_t)k < sizeof(a->ai.what))
+            k += snprintf(a->ai.what + k, sizeof(a->ai.what) - (size_t)k, ", %.99s", a->log_unit);
+        if (a->search[0] && k > 0 && (size_t)k < sizeof(a->ai.what))
+            snprintf(a->ai.what + k, sizeof(a->ai.what) - (size_t)k, ", containing \"%.60s\"", a->search);
+    }
+    if (question)
+        snprintf(a->ai.question, sizeof(a->ai.question), "%s", question);
     a->ai.state = 1;
     a->ai.answer[0] = a->ai.err[0] = 0;
     go_page(a, P_AI, 0);
+}
+
+/* The Explain button of an alert. A failed service and the errors of the journal need the journal first (asked for like the Logs page does, its filters put
+ * back when it has come); the others are facts the window knows already. */
+static void ai_explain_alert(struct app *a, int i)
+{
+    if (i < 0 || i >= a->nalerts)
+        return;
+    const struct alert *al = &a->alerts[i];
+    char facts[400], q[200];
+    snprintf(facts, sizeof(facts), "%s. %s", al->title, al->detail);
+    switch (al->kind) {
+    case A_FAILED:
+    case A_ERRORS: {
+        a->ai_alert.wait = true;
+        a->ai_alert.pri = a->log_pri;
+        a->ai_alert.time = a->log_time;
+        snprintf(a->ai_alert.unit, sizeof(a->ai_alert.unit), "%s", a->log_unit);
+        snprintf(a->ai_alert.search, sizeof(a->ai_alert.search), "%s", a->search);
+        snprintf(a->ai_alert.title, sizeof(a->ai_alert.title), "Alert: %s", al->title);
+        if (al->kind == A_FAILED) {
+            snprintf(a->ai_alert.facts, sizeof(a->ai_alert.facts), "%s (%s)", al->title, al->detail);
+            snprintf(a->ai_alert.question, sizeof(a->ai_alert.question), "Why did %s fail, and what should I check first?", a->u[al->arg].name);
+            a->log_pri = 0;
+            snprintf(a->log_unit, sizeof(a->log_unit), "%s", a->u[al->arg].name);
+        } else {
+            snprintf(a->ai_alert.facts, sizeof(a->ai_alert.facts), "%s", al->title);
+            snprintf(a->ai_alert.question, sizeof(a->ai_alert.question), "%s", "What do these errors mean, and which of them matter?");
+            a->log_pri = 2;
+            a->log_unit[0] = 0;
+        }
+        a->log_time = 0;
+        a->search[0] = 0;
+        queue_log(a);
+        snprintf(a->ai_alert.tag, sizeof(a->ai_alert.tag), "%d %d %s", a->log_pri, a->log_time, a->log_unit);
+        msg(a, "%s", "Reading the journal ...");
+        return;
+    }
+    case A_UPDATES:
+        snprintf(q, sizeof(q), "%s", "Should I install these now, is a restart needed afterwards, and what can go wrong?");
+        break;
+    case A_REBOOT:
+        snprintf(q, sizeof(q), "%s", "Why is a restart needed, and can it wait?");
+        break;
+    case A_DISK: {
+        const struct mount *m = al->arg >= 0 && al->arg < a->nmnt ? &a->mnt[al->arg] : NULL;
+        if (m) {
+            char tot[24], av[24];
+            human_bytes((double)m->total, tot, sizeof(tot));
+            human_bytes((double)m->avail, av, sizeof(av));
+            snprintf(facts, sizeof(facts), "%s is nearly full: %s free of %s (device %s, %s).", m->dir, av, tot, m->dev, m->type);
+        }
+        snprintf(q, sizeof(q), "%s", "What usually fills a disk like this, and what can I safely check or clean?");
+        break;
+    }
+    default:
+        return;
+    }
+    char title[200];
+    snprintf(title, sizeof(title), "Alert: %s", al->title);
+    ai_prepare(a, title, facts, q, false);
+}
+
+/* The journal of an alert has come: stage it, then put the Logs page's filters back (its list was read for the alert's: it is read again when it is opened). */
+static void ai_alert_done(struct app *a)
+{
+    a->ai_alert.wait = false;
+    char title[sizeof(a->ai_alert.title)], facts[sizeof(a->ai_alert.facts)], q[sizeof(a->ai_alert.question)];
+    snprintf(title, sizeof(title), "%s", a->ai_alert.title);
+    snprintf(facts, sizeof(facts), "%s", a->ai_alert.facts);
+    snprintf(q, sizeof(q), "%s", a->ai_alert.question);
+    a->msg[0] = 0;
+    ai_prepare(a, title, facts, q, true);
+    a->log_pri = a->ai_alert.pri;
+    a->log_time = a->ai_alert.time;
+    snprintf(a->log_unit, sizeof(a->log_unit), "%s", a->ai_alert.unit);
+    snprintf(a->search, sizeof(a->search), "%s", a->ai_alert.search);
+    log_free(a);
+    free(a->lshown);
+    a->lshown = NULL;
+    a->nlshown = 0;
 }
 
 /* Writes the request (the body, and the config of curl that holds the key: both 0600 in the runtime folder) and queues curl. */
@@ -4324,14 +4430,15 @@ static void ai_cancel(struct app *a)
 }
 
 /* Text laid out in lines of at most `w` pixels (words are not cut); returns where the next thing goes. */
-static int wrap_paint(struct app *a, int x, int y, int w, const char *text, uint32_t col)
+static int wrap_do(struct app *a, int x, int y, int w, const char *text, uint32_t col, bool draw)
 {
     char line[820];
     size_t ll = 0;
     line[0] = 0;
     for (const char *p = text; *p;) {
         if (*p == '\n') {
-            wlwin_text(&a->win, x, y, line, 1, col, w);
+            if (draw)
+                wlwin_text(&a->win, x, y, line, 1, col, w);
             y += ROW_H;
             line[0] = 0;
             ll = 0;
@@ -4347,7 +4454,8 @@ static int wrap_paint(struct app *a, int x, int y, int w, const char *text, uint
         word[wl] = 0;
         snprintf(trial, sizeof(trial), "%s%s%s", line, ll ? " " : "", word);
         if (ll && text_w(trial) > w) {
-            wlwin_text(&a->win, x, y, line, 1, col, w);
+            if (draw)
+                wlwin_text(&a->win, x, y, line, 1, col, w);
             y += ROW_H;
             snprintf(line, sizeof(line), "%s", word);
         } else {
@@ -4359,10 +4467,102 @@ static int wrap_paint(struct app *a, int x, int y, int w, const char *text, uint
             p++;
     }
     if (ll) {
-        wlwin_text(&a->win, x, y, line, 1, col, w);
+        if (draw)
+                wlwin_text(&a->win, x, y, line, 1, col, w);
         y += ROW_H;
     }
     return y;
+}
+
+static int wrap_paint(struct app *a, int x, int y, int w, const char *text, uint32_t col)
+{
+    return wrap_do(a, x, y, w, text, col, true);
+}
+
+/* A line of the answer that is a command to run: "sudo ...", "$ ...", or a known program first. `out` gets what is copied: without the "$ " and without a
+ * trailing remark in brackets ("... (only if you decide ...)"). */
+static bool ai_command_line(const char *line, char *out, size_t n)
+{
+    static const char *const known[] = { "journalctl", "systemctl", "ls", "lsusb", "lspci", "lsblk", "lsof", "cat", "grep", "df", "du", "apt", "apt-get", "dpkg",
+                                         "ip", "ss", "ps", "top", "htop", "free", "find", "tail", "head", "dmesg", "networkctl", "nmcli", "ufw", "iptables",
+                                         "nft", "docker", "chmod", "chown", "mount", "umount", "fsck", "smartctl", "ping", "curl", "ssh", "fail2ban-client",
+                                         "last", "lastb", "who", "uname", "uptime", "timedatectl", "hostnamectl", "resolvectl", "less", "tee", "sort", "uniq" };
+    while (*line == ' ' || *line == '\t')
+        line++;
+    const char *c = line;
+    if (c[0] == '$' && c[1] == ' ')
+        c += 2;
+    else if (strncmp(c, "sudo ", 5)) {
+        size_t wl = strcspn(c, " ");
+        bool ok = false;
+        for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++)
+            ok |= strlen(known[i]) == wl && !strncmp(c, known[i], wl);
+        if (!ok || !c[wl])
+            return false;
+    }
+    snprintf(out, n, "%s", c);
+    size_t l = strlen(out);
+    while (l && (out[l - 1] == ' ' || out[l - 1] == '\r'))
+        out[--l] = 0;
+    if (l && out[l - 1] == ')') {
+        char *open = strstr(out, " (");
+        if (open && open > out) {
+            *open = 0;
+            l = (size_t)(open - out);
+        }
+    }
+    return l > 0;
+}
+
+/* The answer: its lines, the commands in a box of their own that copies the command when it is pressed. */
+static int ai_answer_paint(struct app *a, int x, int y, int cw)
+{
+    int idx = 0;
+    for (const char *p = a->ai.answer; *p; idx++) {
+        size_t l = strcspn(p, "\n");
+        char line[820], cmd[820];
+        snprintf(line, sizeof(line), "%.*s", (int)LM_MIN(l, sizeof(line) - 1), p);
+        p += l + (p[l] ? 1 : 0);
+        if (ai_command_line(line, cmd, sizeof(cmd))) {
+            int h = wrap_do(a, 0, 0, cw - 24, line, COL_TEXT, false) + 8;
+            wlwin_round_fill(&a->win, x, y, cw, h, 6, lm_theme.field);
+            wrap_paint(a, x + 12, y + 4, cw - 24, line, COL_TEXT);
+            add_hit(a, x, y, cw, h, H_AICOPY, idx, true);
+            y += h + 4;
+        } else {
+            y = wrap_paint(a, x, y, cw, line, COL_TEXT);
+            if (!line[0])
+                y += ROW_H / 2;
+        }
+    }
+    return y;
+}
+
+static void ai_copy(struct app *a, int idx)
+{
+    const char *p = a->ai.answer;
+    char text[sizeof(a->ai.copied)];
+    text[0] = 0;
+    if (idx < 0) {
+        snprintf(text, sizeof(text), "%s", p);
+    } else {
+        for (int i = 0; *p; i++) {
+            size_t l = strcspn(p, "\n");
+            if (i == idx) {
+                char line[820];
+                snprintf(line, sizeof(line), "%.*s", (int)LM_MIN(l, sizeof(line) - 1), p);
+                if (!ai_command_line(line, text, sizeof(text)))
+                    text[0] = 0;
+                break;
+            }
+            p += l + (p[l] ? 1 : 0);
+        }
+    }
+    if (!text[0])
+        return;
+    wlclip_copy(&a->clip, text);
+    snprintf(a->ai.copied, sizeof(a->ai.copied), "%s", text);
+    msg(a, "%s", idx < 0 ? "The answer is copied." : "The command is copied.");
 }
 
 static void ai_field(struct app *a, int x, int y, int fw, int which, const char *buf, const char *hint)
@@ -4386,7 +4586,8 @@ static int paint_ai(struct app *a, int y)
     y = wrap_paint(a, x, y, cw, "The lines go to api.anthropic.com when you press Send; addresses and names are blotted out first.", COL_DIM) + 14;
     if (a->ai.state == 3) {
         heading(a, x, y, cw, "Claude's answer");
-        y = wrap_paint(a, x, y + 34, cw, a->ai.answer, COL_TEXT) + 14;
+        pill(a, x + cw - text_w("Copy all") - 28, y - 6, "Copy all", H_AICOPY, -1, true);
+        y = ai_answer_paint(a, x, y + 34, cw) + 14;
     } else if (a->ai.state == 4) {
         heading(a, x, y, cw, "It did not work");
         y = wrap_paint(a, x, y + 34, cw, a->ai.err, lm_theme.error) + 14;
@@ -6105,6 +6306,8 @@ static void dump(struct app *a)
             fprintf(f, "aictx %.*s\n", (int)strcspn(p, "\n"), p);
         for (const char *p = a->ai.answer; *p; p += strcspn(p, "\n") + (p[strcspn(p, "\n")] ? 1 : 0))
             fprintf(f, "aianswer %.*s\n", (int)strcspn(p, "\n"), p);
+        if (a->ai.copied[0])
+            fprintf(f, "aicopied %s\n", a->ai.copied);
     }
     for (int i = 0; i < SRV_MAX_DRAFTS; i++) {
         const struct srv_draft *d = &a->drafts.d[i];
@@ -6343,7 +6546,13 @@ static void press_hit(struct app *a, const struct hit *h)
         a->pfocus = true;
         break;
     case H_AIASK:
-        ai_prepare(a);
+        ai_prepare(a, NULL, NULL, NULL, true);
+        break;
+    case H_AIALERT:
+        ai_explain_alert(a, h->arg);
+        break;
+    case H_AICOPY:
+        ai_copy(a, h->arg);
         break;
     case H_AIFIELD:
         a->ai.focus = h->arg;

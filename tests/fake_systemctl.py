@@ -26,6 +26,9 @@ if server and os.environ.get('FAKE_SYSTEMCTL_NET'):                 # (a machine
 if server and os.environ.get('FAKE_SYSTEMCTL_FW'):                  # (a machine with ufw: the firewall form's tests)
     UNITS.append(('ufw.service', 'active', 'exited', 'enabled', 'Firewall'))
 
+if server and os.environ.get('FAKE_SYSTEMCTL_SMB'):                 # (a machine with Samba: the shared folders)
+    UNITS.append(('smbd.service', 'active', 'running', 'enabled', 'Samba SMB Daemon'))
+
 if server and os.environ.get('FAKE_SYSTEMCTL_FORMS'):               # (a machine with PHP, fail2ban, resolved and timesyncd: the services' forms)
     UNITS += [('php8.5-fpm.service', 'active', 'running', 'enabled', 'PHP'), ('fail2ban.service', 'active', 'running', 'enabled', 'Fail2Ban'),
               ('systemd-resolved.service', 'active', 'running', 'enabled', 'DNS'), ('systemd-timesyncd.service', 'active', 'running', 'enabled', 'NTP')]

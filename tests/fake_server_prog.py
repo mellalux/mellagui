@@ -11,6 +11,7 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
                            default POLICY DIR, [--force] [delete] VERB [proto P] from SRC to any port PORT, --force delete N (a rule for "any" has a v6 twin row)
   a2ensite / a2dissite / a2enmod / a2dismod -q NAME    link or unlink NAME.conf (.load) of sites-available (mods-available) in sites-enabled (mods-enabled);
                            apache2ctl configtest also refuses an enabled site that has the word BROKEN in it
+  testparm -s              refuses an smb.conf with the word broken in it (any case)
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
 import os, sys
@@ -54,6 +55,9 @@ if name == 'apache2ctl' and os.path.isdir(root + '/etc/apache2/sites-enabled'):
         if 'BROKEN' in text('/etc/apache2/sites-enabled/' + f):
             print('AH00526: Syntax error in %s' % f)
             sys.exit(1)
+if name == 'testparm' and 'broken' in text('/etc/samba/smb.conf').lower():
+    print('Unknown parameter encountered: "broken"')
+    sys.exit(1)
 if name == 'apache2ctl' and 'BROKEN' in text('/etc/apache2/apache2.conf'):
     print('AH00526: Syntax error on line 2 of apache2.conf')
     sys.exit(1)

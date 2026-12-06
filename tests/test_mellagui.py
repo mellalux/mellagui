@@ -15369,6 +15369,8 @@ class TestServer(Base):
             'etc/apache2/mods-available/rewrite.load': 'LoadModule rewrite_module x\n',
             'etc/apache2/mods-available/ssl.load': 'LoadModule ssl_module x\n',
             'etc/apache2/mods-available/mpm_event.load': 'LoadModule mpm_event_module x\n',
+            'etc/samba/smb.conf': '[global]\n   workgroup = TEST\n[homes]\n   read only = no\n   browseable = no\n[printers]\n   path = /var/tmp\n\n[share]\n    comment = The share\n    path = /srv/share\n    read only = no\n    guest ok = no\n    valid users = ada\n\n[photos]\n    path = /srv/photos\n    ; a note\n    Read Only = yes\n    public = yes\n',
+            'srv/share/a.txt': 'a\n', 'srv/photos/b.jpg': 'b\n', 'srv/new/c.txt': 'c\n',
             'etc/ufw/ufw.conf': 'ENABLED=yes\n',
             'etc/ufw/user.rules': 'allow tcp any 22 46\n',
             'etc/default/ufw': 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\nDEFAULT_OUTPUT_POLICY="ACCEPT"\n',
@@ -15403,7 +15405,7 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -16466,6 +16468,131 @@ class TestServer(Base):
             time.sleep(0.2)
         with open(self.opened) as f:
             self.assertIn('mellagui-files %s/etc/apache2/sites-enabled' % self.root, f.read())
+
+
+    # ---- File Sharing: the shared folders of Samba ----
+    def smb_start(self, **env):
+        self.start(FAKE_SYSTEMCTL_SMB='1', **env)
+        self.go_to(9, 'File Sharing')
+        self.dump(r'^cfile 0 ')
+        self.dump(r'^smb shares=3 there=1 changes=0$')
+
+    def test_the_shares_are_read_from_smb_conf_as_samba_reads_it(self):
+        self.smb_start()
+        text = self.dump(r'^share 2 ')
+        self.assertRegex(text, r'(?m)^share 0 homes ro=0 guest=-1 path= users= comment=$')
+        self.assertRegex(text, r'(?m)^share 1 share ro=0 guest=0 path=/srv/share users=ada comment=The share$')
+        self.assertRegex(text, r'(?m)^share 2 photos ro=1 guest=1 path=/srv/photos users= comment=$')    # (Read Only = yes, public = yes)
+
+    def test_a_share_is_made_read_write_and_closed_to_guests_in_a_change_that_is_applied(self):
+        self.smb_start()
+        self.end()
+        self.press('shro', 2 * 2 + 1)
+        self.dump(r'^share 2 photos ro=0 ')
+        self.dump(r'^smb shares=3 there=1 changes=1$')
+        self.press('shguest', 2)
+        text = self.dump(r'^share 2 photos ro=0 guest=0 ')
+        ctl.tap(102)                                                              # Home: the button is at the top
+        time.sleep(0.4)
+        self.press('shreview')
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff - +Read Only = yes$')
+        self.assertRegex(text, r'(?m)^diff \+ +read only = no$')
+        self.assertRegex(text, r'(?m)^diff - +public = yes$')
+        self.assertRegex(text, r'(?m)^diff \+ +guest ok = no$')
+        self.assertNotRegex(text, r'(?m)^diff [-+] .*(path|comment)')
+        self.press('apply')
+        self.log_in()
+        self.dump(r'^msg=/etc/samba/smb\.conf is saved, checked and in use')
+        now = self.read('etc/samba/smb.conf')
+        self.assertIn('    ; a note\n    read only = no\n    guest ok = no\n', now)                  # (the comment line and the order stay)
+        self.assertIn('[global]\n   workgroup = TEST\n', now)
+        self.assertEqual(self.helper_calls(), ['testparm -s', 'systemctl try-reload-or-restart smbd.service'])
+
+    def test_a_new_share_is_read_only_and_closed_to_guests_and_a_bad_one_is_refused(self):
+        self.smb_start()
+        self.press('shnew')
+        self.dump(r'^acct act=8 ')
+        self.type_text('homes')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=8 .* err=A name: letters')
+        for _ in range(5):
+            ctl.tap(14)                                                           # Backspace
+        self.type_text('music')
+        ctl.tap(KEY_TAB)
+        self.type_text('/srv/nowhere')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=8 .* err=That folder is not there')
+        for _ in range(12):
+            ctl.tap(14)
+        self.type_text('/srv/new')
+        ctl.tap(KEY_TAB)
+        self.type_text('ada bob')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=The new share waits under Changes')
+        text = self.dump(r'^smb shares=4 there=1 changes=1$')
+        self.assertRegex(text, r'(?m)^share 3 music ro=1 guest=0 path=/srv/new users=ada bob comment=$')
+        self.press('shreview')
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff \+ \[music\]$')
+        self.assertRegex(text, r'(?m)^diff \+     valid users = ada bob$')
+        self.assertEqual(self.helper_calls(), [])
+
+    def test_the_details_of_a_share_are_changed_and_a_share_is_taken_out_after_a_question(self):
+        self.smb_start()
+        ctl.tap(109)                                                              # Page Down: the dock lies over the bottom of the test screen
+        time.sleep(0.4)
+        self.press('shedit', 1)
+        self.dump(r'^acct act=9 name=share ')
+        self.dump(r'^acctfield 0 /srv/share len=10$')
+        self.dump(r'^acctfield 2 ada len=3$')
+        ctl.tap(KEY_TAB)
+        ctl.tap(KEY_TAB)
+        self.type_text(' bob')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^share 1 share ro=0 guest=0 path=/srv/share users=ada bob comment=The share$')
+        ctl.tap(102)
+        time.sleep(0.4)
+        self.press('shdel', 0)                                                    # homes
+        self.dump(r' confirm=8 ')
+        ctl.tap(KEY_ESC)
+        self.dump(r' confirm=0 ')
+        self.dump(r'^smb shares=3 ')
+        self.press('shdel', 0)
+        self.dump(r' confirm=8 ')
+        ctl.tap(KEY_ENTER)
+        text = self.dump(r'^smb shares=2 there=1 changes=1$')
+        self.assertNotRegex(text, r'(?m)^share \d homes ')
+        self.press('shreview')
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff - \[homes\]$')
+        self.assertRegex(text, r'(?m)^diff \+     valid users = ada bob$')
+
+    def test_samba_that_does_not_like_the_file_leaves_it_as_it_was(self):
+        self.smb_start()
+        self.press('shnew')
+        self.type_text('broken')
+        ctl.tap(KEY_TAB)
+        self.type_text('/srv/new')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^smb shares=4 ')
+        before = self.read('etc/samba/smb.conf')
+        self.press('shreview')
+        self.dump(r'^page=changes ')
+        self.press('apply')
+        self.log_in()
+        self.dump(r'^msg=The check refused it, the old file is back')
+        self.assertEqual(self.read('etc/samba/smb.conf'), before)
+        self.assertEqual(self.helper_calls(), ['testparm -s'])
+
+    def test_a_folder_of_a_share_is_opened_in_the_file_manager(self):
+        self.smb_start()
+        ctl.tap(109)
+        time.sleep(0.4)
+        self.press('shfiles', 1)
+        self.dump(r'^msg=Opened /srv/share$')
+        with open(self.opened) as f:
+            self.assertIn('mellagui-files %s/srv/share' % self.root, f.read())
 
     def read_tree(self, root, name):
         with open(os.path.join(root, name)) as f:

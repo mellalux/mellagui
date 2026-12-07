@@ -113,6 +113,10 @@ static const float k_climb_hind[3][3] = { { 0.095f, 0.190f, 0.150f }, { 0.135f, 
 /* ... and flying at it paws first (`reach`). */
 static const float k_reach_front[3][3] = { { 0.075f, 0.470f, 0.190f }, { 0.078f, 0.510f, 0.325f }, { 0.062f, 0.555f, 0.455f } };
 static const float k_reach_hind[3][3] = { { 0.090f, 0.220f, 0.060f }, { 0.105f, 0.115f, -0.020f }, { 0.095f, 0.060f, -0.135f } };
+/* ... in a fright (`bristle`). */
+static const float k_bristle_tail[8][3] = {
+    { 0.0f, 0.330f, -0.250f }, { 0.0f, 0.395f, -0.300f }, { 0.0f, 0.465f, -0.330f }, { 0.0f, 0.530f, -0.340f },
+    { 0.0f, 0.585f, -0.335f }, { 0.0f, 0.630f, -0.320f }, { 0.0f, 0.655f, -0.295f }, { 0.0f, 0.665f, -0.265f } };
 static const float k_climb_tail[8][3] = {
     { 0.0f, 0.190f, 0.040f }, { 0.0f, 0.135f, -0.015f }, { 0.0f, 0.090f, -0.070f }, { 0.0f, 0.058f, -0.130f },
     { 0.0f, 0.045f, -0.190f }, { 0.0f, 0.050f, -0.245f }, { 0.0f, 0.075f, -0.290f }, { 0.0f, 0.115f, -0.310f } };
@@ -608,6 +612,15 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
         h.roll = mixf(h.roll, 0.26f * sinf(t * 2.3f), purr);
         h.yaw += 0.14f * sinf(t * 2.3f) * purr;
     }
+    float nod = sat(st.nod), beat = 3.14159265f * st.nod_beat;
+    if (nod > 0.0f) {                                                    /* to the music: a dip on every beat, swaying from one to the other */
+        float dip = sinf(beat) * sinf(beat);
+        h.pitch += nod * (0.26f * dip - 0.07f);
+        h.roll += nod * 0.19f * sinf(beat);
+        h.yaw += nod * 0.12f * sinf(beat);
+        c->neck[0] += nod * 0.014f * sinf(beat);
+        c->neck[1] -= nod * 0.014f * dip;
+    }
     c->head_yaw = h.yaw;
     c->head_pitch = h.pitch;
     float ry[9], rx[9], rz[9];
@@ -622,6 +635,8 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     c->eye_open = mixf(c->eye_open, 0.08f, fmaxf(nap, 0.75f * wash));
     c->eye_open = mixf(c->eye_open, 0.06f, purr);                        /* (stroked, they shut) */
     c->eye_open = mixf(c->eye_open, 0.55f * c->eye_open, hang);          /* ... and he puts up with it, eyes half shut */
+    float bristle = sat(st.bristle) * stand;
+    c->eye_open = mixf(c->eye_open, 1.0f, bristle);                      /* (a fright: wide open) */
 
     /* the body */
     c->n = 0;
@@ -635,6 +650,8 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
         v[1] += bob;
         float fore = sat((v[2] + 0.13f) / 0.34f);                        /* how far to the front this part is */
         v[1] += bow * (0.025f * (1.0f - fore) - 0.135f * fore);
+        float middle = (v[2] - 0.01f) / 0.23f;                           /* (a fright: the back goes up in an arch) */
+        v[1] += bristle * 0.095f * fmaxf(1.0f - middle * middle, 0.0f);
         v[3] *= i == 4 ? 1.24f : 1.14f;                                          /* a stout, long-haired cat: the trunk is wider (the ruff most) ... */
         v[4] *= i == 4 ? 1.12f : 1.07f;
         v[5] *= 1.07f;
@@ -837,6 +854,11 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
                 tb->p[i][0] += sox * below;
                 tb->p[i][2] += soz * below;
             }
+            if (bristle > 0.0f) {                                        /* a fright: straight up and twice as thick */
+                for (int k = 0; k < 3; k++)
+                    tb->p[i][k] = mixf(tb->p[i][k], k_bristle_tail[i][k], bristle);
+                tb->p[i][3] *= 1.0f + 0.55f * bristle;
+            }
             if (climb > 0.0f)                                            /* climbing: it hangs behind him and sways against his steps */
                 for (int k = 0; k < 3; k++)
                     tb->p[i][k] = mixf(tb->p[i][k], k_climb_tail[i][k] + (k == 0 ? tl[i][4] * (sw2 + 0.04f * sinf(cstep)) : 0.0f), climb);
@@ -863,7 +885,7 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     add(c, 1, P_MUZZLE, 0.0f, 0.045f, 0.115f, 0.05f, 0.036f, 0.034f);
     add(c, 1, P_NOSE, 0.0f, 0.064f, 0.146f, 0.015f, 0.011f, 0.010f);
     for (int s = -1; s <= 1; s += 2) {
-        float fl = fmaxf(ear_flick(t, s < 0 ? 3.9f : 5.3f, s < 0 ? 0.5f : 2.1f), 0.9f * hang);          /* the ears flick now and then, on their own (and lie back when he is held up) */
+        float fl = fmaxf(ear_flick(t, s < 0 ? 3.9f : 5.3f, s < 0 ? 0.5f : 2.1f), fmaxf(0.9f * hang, bristle));          /* the ears flick now and then, on their own (and lie back when he is held up) */
         add(c, 1, P_BODY, 0.070f * (float)s, 0.05f, 0.065f, 0.056f, 0.052f, 0.056f);                                   /* cheeks */
         add(c, 1, P_EAR, 0.068f * (float)s, 0.176f - 0.006f * fl, 0.0f, 0.042f, 0.040f, 0.020f);                      /* ears: a wide base ... */
         add(c, 1, P_EAR, (0.076f + 0.016f * fl) * (float)s, 0.212f - 0.010f * fl, -0.012f * fl, 0.024f, 0.034f, 0.014f);   /* ... and a point */

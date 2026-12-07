@@ -35547,6 +35547,14 @@ class TestScale(Base):
 class TestTom(Base):
     """Tom, the cat on the desktop (mellagui-tom, setting `tom`): a small window on the bottom edge of the screen that walks along it."""
 
+    def setUp(self):
+        super().setUp()
+        nothing = os.path.join(tmp, 'tom-nothing')                      # (not the machine's own sound cards and batteries)
+        for k in ('MELLAGUI_ASOUND_DIR', 'MELLAGUI_POWER_ROOT'):
+            old = os.environ.get(k)
+            os.environ[k] = nothing
+            self.addCleanup(lambda k=k, old=old: os.environ.pop(k, None) if old is None else os.environ.__setitem__(k, old))
+
     def tom(self, c):
         return next((w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom'), None)
 
@@ -35619,6 +35627,48 @@ class TestTom(Base):
         self.assertTrue(self.wait(lambda: height() == top - 14, 6.0), (height(), top))
         c.abs(5, 100)                                                           # away: the dock hides, he drops
         self.assertTrue(self.wait(lambda: height() == 0, 8.0), height())
+
+    def test_a_notification_music_and_an_empty_battery_show_on_him(self):
+        dump = os.path.join(tmp, 'tom9.state')
+        d = os.path.join(tmp, 'tom9.d')
+        status = os.path.join(d, 'asound', 'card0', 'pcm0p', 'sub0', 'status')
+        mouse = os.path.join(d, 'power', 'mouse0')
+        os.makedirs(os.path.dirname(status))
+        os.makedirs(mouse)
+
+        def put(path, text):
+            with open(path, 'w') as f:
+                f.write(text + '\n')
+        put(status, 'closed')
+        put(os.path.join(mouse, 'type'), 'Battery')
+        put(os.path.join(mouse, 'status'), 'Discharging')
+        put(os.path.join(mouse, 'capacity_level'), 'Normal')
+        wav = os.path.join(d, 'meow.wav')
+        p, c, stop = self.private_compositor('tom9', env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_TOM_SENSE_MS': '100', 'MELLAGUI_MEOW_WAV': wav,
+                                                          'MELLAGUI_ASOUND_DIR': os.path.join(d, 'asound'), 'MELLAGUI_POWER_ROOT': os.path.join(d, 'power')})
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+
+        def says(what):
+            return os.path.exists(dump) and what in open(dump).read()
+        self.assertTrue(self.wait(lambda: says('state=sit'), 12.0))
+        self.assertTrue(says('music=0 hungry=0'), open(dump).read())
+        c.cmd('setting tom-notes')
+        self.assertEqual(c.last, 'ok 0')
+        c.cmd('notify 0 Backup finished')
+        c.cmd('setting tom-notes')
+        self.assertEqual(c.last, 'ok 1')
+        self.assertTrue(self.wait(lambda: says('state=fright'), 8.0), open(dump).read())
+        put(status, 'state: RUNNING')
+        self.assertTrue(self.wait(lambda: says('music=1'), 8.0), open(dump).read())
+        put(status, 'closed')
+        self.assertTrue(self.wait(lambda: says('music=0'), 8.0), open(dump).read())
+        put(os.path.join(mouse, 'capacity_level'), 'Low')
+        self.assertTrue(self.wait(lambda: says('state=beg'), 30.0), open(dump).read())
+        w = self.tom(c)
+        self.assertLess(abs(w['x'] + w['w'] // 2 - 400), 6)                     # in the middle
+        put(os.path.join(mouse, 'status'), 'Charging')
+        self.assertTrue(self.wait(lambda: says('hungry=0') and not says('state=beg'), 8.0), open(dump).read())
 
     def test_he_rests_while_he_is_not_shown(self):
         dump = os.path.join(tmp, 'tom8.state')

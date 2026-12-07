@@ -24,6 +24,7 @@
  *   tom-span        (read only)                the width of the floor he walks on, pixels
  *   tom-dock        (read only)                "X0,X1,TOP" of the dock that is out (ends along the floor, height of the icons' tops), "0,0,0" none
  *   tom-hidden      (read only)                1 = he is not shown now (a full screen window, the overview, a locked screen): the program rests
+ *   tom-notes       (read only)                how many notification cards have come up: Tom starts when it grows
  *   osk-avoid       0 | 1                      windows keep out of the on-screen keyboard's way: maximized ones get smaller, others move up (default 1; saved)
  *   layout-badges   0 | 1                      the panel shows a badge for every enabled keyboard layout and a click picks that one (default 0 = one badge, a click switches to the next; saved)
  *   saver-blank     0 .. 240                   with the screensaver on: the monitors go to sleep (fading out first) that many minutes after it started, 0 = never (default 15; saved)

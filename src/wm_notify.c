@@ -141,8 +141,13 @@ void lm_wm_notify(struct lm_wm *wm, const char *title, const char *body, int tim
         if (wm->srv->settings)
             lm_settings_changed(wm->srv->settings);                    /* the readers of notes-N / notes-unread */
     }
-    if (!wm->srv->config.dnd)
+    if (!wm->srv->config.dnd) {
         notify_card(wm, title, body, timeout_ms);
+        if (wm->srv->config.tom && wm->srv->settings) {                /* (Tom starts at it) */
+            wm->pet_notes++;
+            lm_settings_changed(wm->srv->settings);
+        }
+    }
 }
 
 /* The same without the history and whatever "do not disturb" says: feedback for the user's own switch. */

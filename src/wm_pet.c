@@ -92,7 +92,31 @@ static struct lm_window *perch_window(const struct lm_wm *wm, int id)
     return NULL;
 }
 
-/* "id,wx,x0,x1,top;..." (menu.h `ledges`): for every ordinary window with room above it the stretches of its top that no window above covers. */
+#define PET_BESIDE 40                   /* a window's side can be climbed when there is this much screen beside it and no window above covers that strip */
+
+static int free_sides(const struct lm_wm *wm, const struct lm_output *o, const struct lm_window *w, const struct lm_rect *r)
+{
+    int sides = (r->x - o->x >= PET_BESIDE ? 1 : 0) | (o->x + o->width - (r->x + r->w) >= PET_BESIDE ? 2 : 0);
+    struct lm_window *c;
+    bool above = false;
+    lm_list_for_each(c, &((struct lm_wm *)wm)->windows, link) {
+        if (c == w) {
+            above = true;
+            continue;
+        }
+        if (!above || !shown_here(wm, c) || win_is_pet(c) || win_is_gadget(c) || win_is_desktop(c))
+            continue;
+        struct lm_rect q = frame_outer(c);
+        struct lm_rect left = lm_rect_make(r->x - PET_BESIDE, r->y, PET_BESIDE + 6, r->h), right = lm_rect_make(r->x + r->w - 6, r->y, PET_BESIDE + 6, r->h);
+        if (lm_rect_overlaps(&q, &left))
+            sides &= ~1;
+        if (lm_rect_overlaps(&q, &right))
+            sides &= ~2;
+    }
+    return sides;
+}
+
+/* "id,wx,x0,x1,top,wr,bottom,sides;..." (menu.h `ledges`): for every ordinary window with room above it the stretches of its top that no window above covers. */
 static void ledges_text(const struct lm_wm *wm, char *out, size_t n)
 {
     out[0] = 0;
@@ -135,10 +159,12 @@ static void ledges_text(const struct lm_wm *wm, char *out, size_t n)
                 }
             }
         }
+        int sides = free_sides(wm, o, w, &r);
         for (int i = 0; i < ns && count < PET_LEDGES; i++) {
             if (seg[i].b - seg[i].a < PET_NARROW)
                 continue;
-            int k = snprintf(out + len, n - len, "%d,%d,%d,%d,%d;", WIN(w)->id, r.x - o->x, seg[i].a - o->x, seg[i].b - o->x, o->y + o->height - top);
+            int k = snprintf(out + len, n - len, "%d,%d,%d,%d,%d,%d,%d,%d;", WIN(w)->id, r.x - o->x, seg[i].a - o->x, seg[i].b - o->x, o->y + o->height - top,
+                             r.x + r.w - o->x, o->y + o->height - (r.y + r.h), sides);
             if (k < 0 || (size_t)k >= n - len) {
                 out[len] = 0;
                 return;
@@ -156,7 +182,7 @@ static void ledges_text(const struct lm_wm *wm, char *out, size_t n)
             if (!strncmp(e, key, kl))
                 return;
         struct lm_rect r = frame_outer(on);
-        int k = snprintf(out + len, n - len, "%d,%d,0,0,%d;", wm->pet_on, r.x - o->x, o->y + o->height - r.y);
+        int k = snprintf(out + len, n - len, "%d,%d,0,0,%d,%d,%d,0;", wm->pet_on, r.x - o->x, o->y + o->height - r.y, r.x + r.w - o->x, o->y + o->height - (r.y + r.h));
         if (k < 0 || (size_t)k >= n - len)
             out[len] = 0;
     }
@@ -454,7 +480,7 @@ bool pet_place(struct lm_wm *wm, struct lm_surface *surface, int32_t x, int32_t 
             return true;                                            /* (the user carries him: the compositor says where) */
         wm->pet_on = wm->pet_on_next;
         wm->pet_x = LM_CLAMP(x, -100000, 100000);
-        wm->pet_y = LM_CLAMP(y, -200, 4000);
+        wm->pet_y = LM_CLAMP(y, -4000, 4000);                      /* (climbing a tall window's side he is far below its top) */
         if (w->mapped) {
             pet_put(wm, w);
         }

@@ -107,6 +107,16 @@ static const float k_hang_tail[8][3] = {
     { 0.0f, 0.230f, 0.080f }, { 0.0f, 0.150f, 0.060f }, { 0.0f, 0.085f, 0.080f }, { 0.0f, 0.045f, 0.140f },
     { 0.010f, 0.030f, 0.215f }, { 0.030f, 0.035f, 0.285f }, { 0.050f, 0.060f, 0.335f }, { 0.065f, 0.105f, 0.355f } };
 
+/* Climbing (`climb`): the legs (hip, knee, paw) against a wall in front of him, and the tail. */
+static const float k_climb_front[3][3] = { { 0.085f, 0.500f, 0.170f }, { 0.100f, 0.515f, 0.285f }, { 0.075f, 0.645f, 0.335f } };
+static const float k_climb_hind[3][3] = { { 0.095f, 0.190f, 0.150f }, { 0.135f, 0.215f, 0.300f }, { 0.100f, 0.085f, 0.330f } };
+/* ... and flying at it paws first (`reach`). */
+static const float k_reach_front[3][3] = { { 0.075f, 0.470f, 0.190f }, { 0.078f, 0.510f, 0.325f }, { 0.062f, 0.555f, 0.455f } };
+static const float k_reach_hind[3][3] = { { 0.090f, 0.220f, 0.060f }, { 0.105f, 0.115f, -0.020f }, { 0.095f, 0.060f, -0.135f } };
+static const float k_climb_tail[8][3] = {
+    { 0.0f, 0.190f, 0.040f }, { 0.0f, 0.135f, -0.015f }, { 0.0f, 0.090f, -0.070f }, { 0.0f, 0.058f, -0.130f },
+    { 0.0f, 0.045f, -0.190f }, { 0.0f, 0.050f, -0.245f }, { 0.0f, 0.075f, -0.290f }, { 0.0f, 0.115f, -0.310f } };
+
 /* ---- Tom's day: a timeline of what he does ------------------------------------------------------------------------------------------- */
 
 /* The day is made of CYCLES of CYCLE_LEN seconds. The first one is a script (sit, walk, hop twice, lie down); every other is made of random EPISODES (a stroll, a run,
@@ -557,8 +567,10 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     c->neck[2] += 0.030f * bow + 0.020f * nap + 0.045f * wash;
     /* held by the scruff: the neck is high up; (ox, oz) per metre below the scruff is the swing, to the viewer's right, in the body's frame */
     float hang = sat(st.hang), sox = st.swing * c->cy * hang, soz = st.swing * c->sy * hang;
+    float climb = sat(st.climb), upright = fmaxf(hang, climb);          /* climbing, the body is upright too */
+    float cstep = 6.2831853f * st.climb_step;
     for (int k = 0; k < 3; k++)
-        c->neck[k] = mixf(c->neck[k], k_hang_neck[k], hang);
+        c->neck[k] = mixf(c->neck[k], k_hang_neck[k], upright);
     c->glyph = glyph;
     c->nglyph = nglyph;
     memcpy(c->ldir, ldir, sizeof(c->ldir));
@@ -586,6 +598,8 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     }
     h.pitch -= 0.22f * bow;                                              /* (stretching, he looks ahead) */
     h.pitch += 0.16f * hang;                                             /* (held up, the chin goes down) */
+    h.pitch = mixf(h.pitch, -0.42f + 0.05f * sinf(cstep), climb);        /* climbing, he looks where he is going */
+    h.yaw = mixf(h.yaw, 0.35f * h.yaw, climb);
     float gaze = sat(st.gaze), purr = sat(st.purr);
     h.yaw = mixf(h.yaw, st.gaze_yaw, gaze);
     h.pitch = mixf(h.pitch, st.gaze_pitch, gaze);
@@ -628,13 +642,14 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             v[3] *= br;
             v[5] *= br;
         }
-        if (hang > 0.0f) {                                               /* the trunk of the standing cat turned upright round the neck */
-            float up = k_hang_neck[1] + 0.82f * (v[2] - 0.255f), out = k_hang_neck[2] - (v[1] - 0.355f), rx = v[3], ry = v[4], rz = v[5];
-            v[1] = mixf(v[1], up, hang);
-            v[2] = mixf(v[2], out, hang);
-            v[3] = mixf(rx, rx * (d->mirror ? 0.80f : 0.84f), hang);
-            v[4] = mixf(ry, rz * 0.88f, hang);
-            v[5] = mixf(rz, ry * 0.78f, hang);
+        if (upright > 0.0f) {                                            /* the trunk of the standing cat turned upright round the neck */
+            float slim = hang >= climb ? 1.0f : 0.0f;                    /* (hanging, gravity pulls him long and thin) */
+            float up = k_hang_neck[1] + mixf(0.92f, 0.82f, slim) * (v[2] - 0.255f), out = k_hang_neck[2] - (v[1] - 0.355f), rx = v[3], ry = v[4], rz = v[5];
+            v[1] = mixf(v[1], up, upright);
+            v[2] = mixf(v[2], out, upright);
+            v[3] = mixf(rx, rx * mixf(0.94f, d->mirror ? 0.80f : 0.84f, slim), upright);
+            v[4] = mixf(ry, rz * 0.88f, upright);
+            v[5] = mixf(rz, ry * mixf(0.88f, 0.78f, slim), upright);
         }
         float ox = sox * (HANG_TOP - v[1]), oz = soz * (HANG_TOP - v[1]);
         add(c, 0, d->part, v[0] + ox, v[1], v[2] + oz, v[3], v[4], v[5]);
@@ -705,6 +720,32 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             pr[2] = mixf(len, 1.1f * thick, hang);
             toe_y = mixf(paw[1] - 0.004f, paw[1] - 0.75f * pr[1], hang);
             toe_z = mixf(paw[2] + 0.88f * len, paw[2] + 0.012f, hang);
+        }
+        if (climb > 0.0f) {                                              /* climbing: reach and grip, the diagonal pairs by turns */
+            const float (*cl)[3] = d->rear ? k_climb_hind : k_climb_front;
+            float a = cstep + ((leg == 1 || leg == 2) ? 3.14159265f : 0.0f);
+            float rise = 0.072f * sinf(a), off = 0.045f * fmaxf(cosf(a), 0.0f);     /* (on the way up the paw comes off the wall) */
+            for (int k = 0; k < 3; k++) {
+                hip[k] = mixf(hip[k], cl[0][k], climb);
+                knee[k] = mixf(knee[k], cl[1][k] + (k == 1 ? 0.5f * rise : k == 2 ? -0.4f * off : 0.0f), climb);
+                paw[k] = mixf(paw[k], cl[2][k] + (k == 1 ? rise : k == 2 ? -off : 0.0f), climb);
+            }
+            float len = pr[2], thick = pr[1];                            /* the paw flat against it, toes up */
+            pr[1] = mixf(thick, 0.8f * len, climb);
+            pr[2] = mixf(len, 1.0f * thick, climb);
+            toe_y = mixf(toe_y, paw[1] + 0.8f * pr[1], climb);
+            toe_z = mixf(toe_z, paw[2] + 0.006f, climb);
+        }
+        float reach = sat(st.reach);
+        if (reach > 0.0f) {                                              /* paws first: the fore legs stretched out ahead, the hind ones left behind */
+            const float (*rl)[3] = d->rear ? k_reach_hind : k_reach_front;
+            for (int k = 0; k < 3; k++) {
+                hip[k] = mixf(hip[k], rl[0][k], reach);
+                knee[k] = mixf(knee[k], rl[1][k], reach);
+                paw[k] = mixf(paw[k], rl[2][k], reach);
+            }
+            toe_y = mixf(toe_y, paw[1] + 0.006f, reach);
+            toe_z = mixf(toe_z, paw[2] + 0.88f * pr[2], reach);
         }
         struct mcat_tube *tb = &c->tube[1 + leg];
         tb->n = 3;
@@ -796,6 +837,9 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
                 tb->p[i][0] += sox * below;
                 tb->p[i][2] += soz * below;
             }
+            if (climb > 0.0f)                                            /* climbing: it hangs behind him and sways against his steps */
+                for (int k = 0; k < 3; k++)
+                    tb->p[i][k] = mixf(tb->p[i][k], k_climb_tail[i][k] + (k == 0 ? tl[i][4] * (sw2 + 0.04f * sinf(cstep)) : 0.0f), climb);
         }
     }
     for (int k = 0; k < MCAT_TUBES; k++) {                               /* the segments and the box of every tube */

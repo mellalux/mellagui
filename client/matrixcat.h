@@ -88,6 +88,9 @@ struct mcat_state {
     float hang;                 /* 0..1: held up by the scruff of the neck - the body upright, the legs and the tail dangling (with stand = 1) */
     float gaze, gaze_yaw, gaze_pitch;   /* 0..1: how much the head looks that way instead (radians from the body's heading, down positive) */
     float purr;                 /* 0..1: being stroked - the eyes shut, the head leaning into the hand, a tremble */
+    float climb;                /* 0..1: climbing something upright in front of him - the body against it, the paws reaching and gripping (with stand = 1) */
+    float climb_step;           /* ... how many strides of that he has climbed (the paws go by it) */
+    float reach;                /* 0..1: flying at something paws first - the fore legs out ahead and up, the hind legs trailing */
     float swing;                /* ... swinging: how far a point sticks out to the viewer's right, per metre below the scruff */
 };
 void mcat_state(float t, struct mcat_state *out);

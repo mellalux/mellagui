@@ -284,7 +284,7 @@ struct lm_wm {
     int32_t pet_x, pet_y;               /* where its window is wanted: from the floor's left end, and above the floor */
     char pet_dock[48];                  /* the `tom-dock` the program was told last */
     int pet_on, pet_on_next;            /* what he stands on: 0 floor (or in the air), a window's id (`perch`; applied by `place`) */
-    char pet_ledges[900];               /* the ledges the program was told last */
+    char pet_ledges[1400];               /* the ledges the program was told last */
     struct lm_timer *pet_timer;         /* looks for changed ledges while he is there */
     bool pet_held;                      /* the user carries him by the scruff (`pet_grab`) */
     struct lm_pointer_grab pet_grab;

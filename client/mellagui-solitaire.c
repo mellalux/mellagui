@@ -1244,8 +1244,10 @@ static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
     if (op == LM_WL_POINTER_EVT_MOTION) {
         if (wlcard_drag_motion(&a->win, &c, a->px, a->py))              /* the card is held by its title */
             return;
-        a->pc_hover = wlcard_button_at(&c, nb, (int)a->px, (int)a->py);
-        a->win.redraw = true;
+        int h = wlcard_button_at(&c, nb, (int)a->px, (int)a->py);
+        if (h != a->pc_hover)                                           /* a picture only when the lit button changes */
+            a->win.redraw = true;
+        a->pc_hover = h;
         return;
     }
     if (op != LM_WL_POINTER_EVT_BUTTON || args[2].u != 272)
@@ -1297,6 +1299,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     struct wlrail L;
     rails(a, &L);
     if (op == LM_WL_POINTER_EVT_MOTION) {
+        int old_hover = a->hover;
         a->hover = wlrail_at(&L, a->px, a->py);
         if (a->press && !a->dragging && (fabs(a->px - a->press_x) > 5 || fabs(a->py - a->press_y) > 5) && a->press_button == 272) {
             struct loc p = a->pressed;
@@ -1321,7 +1324,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 a->hint.kind = 0;
             }
         }
-        w->redraw = true;
+        if (a->dragging || a->hover != old_hover)                       /* nothing on the table follows the pointer unless cards are held */
+            w->redraw = true;
         return;
     }
     if (op != LM_WL_POINTER_EVT_BUTTON)

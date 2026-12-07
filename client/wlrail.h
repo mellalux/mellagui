@@ -51,6 +51,7 @@ struct wlrail_anim {
     struct { float sx, sy, vx, vy; int64_t ripple_ms; } d[WLRAIL_MAX];
     int down;                           /* the item held down, -1 = none */
     int64_t ms;
+    int64_t frame_ms;                   /* when wlrail_loop last asked for a picture */
     bool init;
 };
 
@@ -173,8 +174,14 @@ static inline int64_t wlrail_now(void)
 /* For a program's loop: the springs of one rail for this turn. Returns the timeout to wait with (`timeout`, or 16 ms while a drop moves). */
 static inline int wlrail_loop(struct wlwin *w, struct wlrail_anim *an, const struct wlrail *r, int hover, int timeout)
 {
-    if (!wlrail_step(an, r, hover, wlrail_now()))
+    int64_t now = wlrail_now();
+    if (!wlrail_step(an, r, hover, now))
         return timeout;
+    /* a picture every 16 ms, not on every turn: the compositor releases a buffer at once, and that event alone woke the loop for the next picture */
+    int64_t wait = an->frame_ms + 16 - now;
+    if (wait > 0 && wait <= 16)
+        return timeout < 0 || timeout > wait ? (int)wait : timeout;
+    an->frame_ms = now;
     w->redraw = true;
     return timeout < 0 || timeout > 16 ? 16 : timeout;
 }

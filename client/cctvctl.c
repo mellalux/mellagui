@@ -18,7 +18,7 @@
 #define PRESET_START 65535
 #define PRESET_STOP (-1)
 
-enum { OP_MOVE, OP_STOP, OP_GOTO, OP_SAVE, OP_NIGHT, OP_LAMP, OP_QUERY, OP_VOLUME };
+enum { OP_MOVE, OP_STOP, OP_GOTO, OP_SAVE, OP_NIGHT, OP_LAMP, OP_QUERY, OP_VOLUME, OP_SETUP_QUERY, OP_SETUP, OP_CLOCK, OP_RESTART };
 
 struct op {
     int kind, n;
@@ -221,6 +221,157 @@ static void set_volume(struct cctv_ctl *c, int volume)
     }
 }
 
+/* Where each setting of the panel lives. */
+static const struct { const char *config, *key; } SETUP[CCTV_SET_N] = {
+    [CCTV_SET_FLIP] = { "Camera.Param", "PictureFlip" }, [CCTV_SET_MIRROR] = { "Camera.Param", "PictureMirror" },
+    [CCTV_SET_MOTION] = { "Detect.MotionDetect", "Enable" }, [CCTV_SET_LEVEL] = { "Detect.MotionDetect", "Level" },
+    [CCTV_SET_PERSON] = { "Detect.HumanDetection", "Enable" }, [CCTV_SET_TRACK] = { "Detect.DetectTrack", "Enable" } };
+
+/* "true", 1, "0x00000001" ... as a number; -1 when it is none of these. */
+static int value_of(const char *text)
+{
+    if (!strcmp(text, "true"))
+        return 1;
+    if (!strcmp(text, "false"))
+        return 0;
+    const char *p = *text == '"' ? text + 1 : text;
+    char *end;
+    long v = strtol(p, &end, !strncmp(p, "0x", 2) ? 16 : 10);
+    return end > p && v >= 0 && v < 1000 ? (int)v : -1;
+}
+
+/* The same value written the way the camera had it. */
+static void value_like(const char *was, int v, char *out, size_t cap)
+{
+    if (!strcmp(was, "true") || !strcmp(was, "false"))
+        snprintf(out, cap, "%s", v ? "true" : "false");
+    else if (!strncmp(was, "\"0x", 3))
+        snprintf(out, cap, "\"0x%0*X\"", strlen(was) > 6 ? 8 : 1, v);
+    else
+        snprintf(out, cap, "%d", v);
+}
+
+static bool setup_query(struct cctv_ctl *c)
+{
+    struct cctv_view v = { .card_mb = -1 };
+    char *reply = NULL;
+    const char *have = NULL;
+    int r = 0;
+    for (int i = 0; i < CCTV_SET_N; i++)
+        v.value[i] = -1;
+    if (!connected(c))
+        return false;
+    for (int i = 0; i < CCTV_SET_N && r >= 0; i++) {
+        if (!have || strcmp(have, SETUP[i].config)) {
+            free(reply);
+            reply = NULL;
+            have = SETUP[i].config;
+            r = dv_config_get(&c->s, have, &reply, -1);
+        }
+        char old[32] = "";
+        if (reply) {
+            char *same = dv_config_put(reply, have, SETUP[i].key, NULL, old, sizeof(old));
+            if (same)
+                v.value[i] = value_of(old);
+            free(same);
+        }
+    }
+    free(reply);
+    reply = NULL;
+    if (r >= 0 && (r = dv_info_get(&c->s, "SystemInfo", &reply, -1)) == 0) {
+        struct json *j = json_parse(reply);
+        snprintf(v.model, sizeof(v.model), "%s", json_str(j ? json_get(j, "SystemInfo") : NULL, "DeviceModel", ""));
+        json_free(j);
+    }
+    free(reply);
+    reply = NULL;
+    if (r >= 0 && (r = dv_info_get(&c->s, "StorageInfo", &reply, -1)) == 0) {
+        struct json *j = json_parse(reply), *disk = j ? json_get(j, "StorageInfo") : NULL;
+        v.card_mb = 0;
+        for (struct json *d = disk && disk->type == JSON_ARR ? disk->child : NULL; d; d = d->next) {
+            struct json *parts = json_get(d, "Partition");
+            for (struct json *q = parts && parts->type == JSON_ARR ? parts->child : NULL; q; q = q->next)
+                v.card_mb += strtoll(json_str(q, "TotalSpace", "0"), NULL, 16);
+        }
+        json_free(j);
+    }
+    free(reply);
+    reply = NULL;
+    if (r >= 0 && (r = dv_info_get(&c->s, "OPTimeQuery", &reply, -1)) == 0) {
+        struct json *j = json_parse(reply);
+        snprintf(v.clock, sizeof(v.clock), "%s", json_str(j, "OPTimeQuery", ""));
+        json_free(j);
+    }
+    free(reply);
+    if (r < 0) {
+        dv_close(&c->s);
+        say(c, "The camera did not answer");
+        return false;
+    }
+    pthread_mutex_lock(&c->lock);
+    c->view.setup_known = true;
+    memcpy(c->view.value, v.value, sizeof(v.value));
+    c->view.card_mb = v.card_mb;
+    snprintf(c->view.model, sizeof(c->view.model), "%s", v.model);
+    snprintf(c->view.clock, sizeof(c->view.clock), "%s", v.clock);
+    c->view.serial++;
+    pthread_mutex_unlock(&c->lock);
+    return true;
+}
+
+static void setup_change(struct cctv_ctl *c, int which, int value)
+{
+    if (which < 0 || which >= CCTV_SET_N || !connected(c))
+        return;
+    char *reply = NULL;
+    int r = dv_config_get(&c->s, SETUP[which].config, &reply, -1);
+    if (r == 0) {
+        char old[32] = "", raw[32];
+        char *read = dv_config_put(reply, SETUP[which].config, SETUP[which].key, NULL, old, sizeof(old)), *changed = NULL;
+        if (read) {
+            value_like(old, value, raw, sizeof(raw));
+            changed = dv_config_put(reply, SETUP[which].config, SETUP[which].key, raw, NULL, 0);
+        }
+        r = changed ? dv_config_set(&c->s, SETUP[which].config, changed, -1) : 1;
+        free(read);
+        free(changed);
+    }
+    free(reply);
+    if (r < 0)
+        dv_close(&c->s);
+    if (r == 603)
+        say(c, "Saved; the camera wants to be restarted for it");
+    else if (r != 0)
+        say(c, "The camera did not take the setting");
+    setup_query(c);
+}
+
+static void set_clock(struct cctv_ctl *c)
+{
+    if (!connected(c))
+        return;
+    char text[32];
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(text, sizeof(text), "\"%Y-%m-%d %H:%M:%S\"", &tm);
+    int r = dv_command(&c->s, "OPTimeSetting", text, -1);
+    if (r < 0)
+        dv_close(&c->s);
+    say(c, r == 0 ? "The camera's clock is set" : "The camera did not take the time");
+    setup_query(c);
+}
+
+static void restart(struct cctv_ctl *c)
+{
+    stop_now(c);
+    if (!connected(c))
+        return;
+    int r = dv_command(&c->s, "OPMachine", "{\"Action\":\"Reboot\"}", -1);
+    dv_close(&c->s);                        /* (it goes away) */
+    say(c, r == 0 ? "The camera is restarting" : "The camera did not take the order to restart");
+}
+
 static void do_op(struct cctv_ctl *c, const struct op *o)
 {
     char text[32];
@@ -268,6 +419,18 @@ static void do_op(struct cctv_ctl *c, const struct op *o)
         break;
     case OP_VOLUME:
         set_volume(c, o->n);
+        break;
+    case OP_SETUP_QUERY:
+        setup_query(c);
+        break;
+    case OP_SETUP:
+        setup_change(c, o->n >> 8, o->n & 0xff);
+        break;
+    case OP_CLOCK:
+        set_clock(c);
+        break;
+    case OP_RESTART:
+        restart(c);
         break;
     default:
         query(c);
@@ -326,6 +489,9 @@ struct cctv_ctl *cctv_ctl_start(const struct cctv_target *t)
     c->port = t->port;
     c->view.night = -1;
     c->view.volume = -1;
+    c->view.card_mb = -1;
+    for (int i = 0; i < CCTV_SET_N; i++)
+        c->view.value[i] = -1;
     dv_init(&c->s);
     if (pipe2(c->wake, O_CLOEXEC | O_NONBLOCK) < 0) {
         free(c);
@@ -383,6 +549,11 @@ void cctv_ctl_night(struct cctv_ctl *c, int night, const char *lamp)
 }
 
 void cctv_ctl_volume(struct cctv_ctl *c, int volume) { push(c, OP_VOLUME, volume < 0 ? 0 : volume > 100 ? 100 : volume, NULL); }
+
+void cctv_ctl_setup_query(struct cctv_ctl *c) { push(c, OP_SETUP_QUERY, 0, NULL); }
+void cctv_ctl_setup(struct cctv_ctl *c, int which, int value) { push(c, OP_SETUP, which << 8 | (value & 0xff), NULL); }
+void cctv_ctl_clock(struct cctv_ctl *c) { push(c, OP_CLOCK, 0, NULL); }
+void cctv_ctl_restart(struct cctv_ctl *c) { push(c, OP_RESTART, 0, NULL); }
 
 void cctv_ctl_view(struct cctv_ctl *c, struct cctv_view *out)
 {

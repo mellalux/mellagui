@@ -696,6 +696,8 @@ static void paint(struct wlwin *w)
     struct app *a = w->data;
     int sw = a->shot.w, sh = a->shot.h;
     int k = wlwin_scale(w);                                             /* the picture goes onto the buffer's own pixels (1:1 when the scales agree) */
+    /* the area is shown while it is being dragged, not only after the button is let go */
+    bool show = a->have_sel || (a->drag == D_NEW && a->sx1 > a->sx0 && a->sy1 > a->sy0);
     for (int y = 0; y < w->ph; y++) {
         uint32_t *dst = w->pixels + (size_t)y * (size_t)w->pw;
         int py = (int)((int64_t)y * sh / w->ph);
@@ -705,7 +707,7 @@ static void paint(struct wlwin *w)
             continue;
         }
         const uint32_t *src = a->work.px + (size_t)py * (size_t)sw;
-        bool row_in = a->have_sel && y >= a->sy0 * k && y < a->sy1 * k;
+        bool row_in = show && y >= a->sy0 * k && y < a->sy1 * k;
         for (int x = 0; x < w->pw; x++) {
             uint32_t p = src[sw == w->pw ? x : (int)((int64_t)x * sw / w->pw)];
             if (!(row_in && x >= a->sx0 * k && x < a->sx1 * k))
@@ -713,7 +715,7 @@ static void paint(struct wlwin *w)
             dst[x] = 0xff000000u | p;
         }
     }
-    if (!a->have_sel) {
+    if (!show) {
         const char *hint = "Drag to choose an area   Enter: the whole screen   Esc: cancel";
         int tw = text_width(hint, 1) + 24, tx = (w->bw - tw) / 2;
         wlwin_fill(w, tx, 40, tw, 30, lm_theme.background);

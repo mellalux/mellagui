@@ -12,6 +12,7 @@
  * stand-ins for the programs, $MELLAGUI_HELPER_GUARD another number of seconds.
  */
 #include <dirent.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -928,6 +929,89 @@ static void mounted_at(const char *dev, char *out, size_t n)
         out[0] = 0;
 }
 
+/* `disk format NAME FS [LABEL]` - a NEW file system (ext4, xfs or vfat) on a PARTITION: everything on it is gone. Refused: a device that is not a partition, one
+ * that is mounted anywhere or used as swap, one that holds something this program does not wipe quietly (a volume of LVM or RAID, an encrypted or a
+ * ZFS one, swap). The label is of letters, digits, _ and - (16 at most). The program asked for is mkfs.FS and nothing else. */
+static void format_cmd(const char *line)
+{
+    char buf[256], *sv, out[4000], dev[48], path[PATH_MAX];
+    snprintf(buf, sizeof(buf), "%.250s", line + 5);
+    char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv), *fs = strtok_r(NULL, " ", &sv), *label = strtok_r(NULL, " ", &sv);
+    (void)verb;
+    if (!name || !fs || !srv_disk_name_ok(name) || strtok_r(NULL, " ", &sv) || (strcmp(fs, "ext4") && strcmp(fs, "xfs") && strcmp(fs, "vfat"))) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    if (label) {
+        size_t l = strlen(label);
+        bool ok = l > 0 && l <= 16;
+        for (const char *c = label; ok && *c; c++)
+            ok = isalnum((unsigned char)*c) || *c == '_' || *c == '-';
+        if (!ok) {
+            reply("err", "A label: letters, digits, _ and -, 16 at most");
+            return;
+        }
+    }
+    snprintf(path, sizeof(path), "%s/sys/class/block/%s/partition", g_root, name);
+    if (access(path, F_OK) != 0) {
+        reply("err", "%s is not a partition: this program formats partitions only", name);
+        return;
+    }
+    snprintf(dev, sizeof(dev), "/dev/%s", name);
+    char at[1000];
+    mounted_at(dev, at, sizeof(at));
+    if (at[0]) {
+        reply("err", "%s is mounted (at %.*s): let go of it first", name, (int)strcspn(at, "\n"), at);
+        return;
+    }
+    snprintf(path, sizeof(path), "%s/proc/swaps", g_root);
+    size_t sn = 0;
+    char *swaps = slurp(path, &sn);
+    bool swapping = swaps && strstr(swaps, dev);
+    free(swaps);
+    if (swapping) {
+        reply("err", "%s is used as swap: turn that off first", name);
+        return;
+    }
+    const char *probe[] = { "blkid", "-o", "value", "-s", "TYPE", dev, NULL };
+    run(probe, out, sizeof(out));
+    static const char *const KEEP[] = { "LVM2_member", "linux_raid_member", "crypto_LUKS", "swap", "zfs_member", "BitLocker", NULL };
+    for (int i = 0; KEEP[i]; i++)
+        if (strstr(out, KEEP[i])) {
+            reply("err", "%s holds %s: this program leaves it alone", name, KEEP[i]);
+            return;
+        }
+    char mk[24];
+    snprintf(mk, sizeof(mk), "mkfs.%s", fs);
+    const char *argv[8];
+    int n = 0;
+    argv[n++] = mk;
+    if (!strcmp(fs, "ext4")) {
+        argv[n++] = "-F";
+        argv[n++] = "-q";
+        if (label) {
+            argv[n++] = "-L";
+            argv[n++] = label;
+        }
+    } else if (!strcmp(fs, "xfs")) {
+        argv[n++] = "-f";
+        if (label) {
+            argv[n++] = "-L";
+            argv[n++] = label;
+        }
+    } else if (label) {
+        argv[n++] = "-n";
+        argv[n++] = label;
+    }
+    argv[n++] = dev;
+    argv[n] = NULL;
+    int rc = run(argv, out, sizeof(out));
+    if (rc == 127 || rc == -1)
+        reply("err", "%s is not installed here", mk);
+    else
+        done(rc, out, "formatted");
+}
+
 /* `disk smart NAME` - what smartctl says about a whole disk (health, attributes, identity); smartctl's exit status is a bit mask that is not 0 for a disk with
  * an old error, so the text decides. Reading only.
  * `disk selftest NAME` - starts a SHORT self test (smartctl -t short) of a whole disk; the result is read with `disk smart` (its log).
@@ -940,6 +1024,10 @@ static void disk_cmd(const char *line)
     char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv), *dir = strtok_r(NULL, " ", &sv);
     bool mount = verb && !strcmp(verb, "mount"), umount = verb && !strcmp(verb, "umount"), smart = verb && !strcmp(verb, "smart");
     bool selftest = verb && !strcmp(verb, "selftest");
+    if (verb && !strcmp(verb, "format")) {
+        format_cmd(line);
+        return;
+    }
     if (!name || !srv_disk_name_ok(name) || !(smart || selftest || mount || umount) || (mount != (dir != NULL)) || strtok_r(NULL, " ", &sv)) {
         reply("err", "Not something this program does");
         return;

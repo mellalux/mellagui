@@ -26,6 +26,7 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
   exportfs -ra             refuses an etc/exports with the word BROKEN in it (or while $root/fail-exportfs exists)
   docker ps / lxc list     the containers of $root/docker-state ("NAME IMAGE STATE") and $root/lxd-state ("NAME TYPE STATE ADDRESS"), a default pair each;
                            docker fails while $root/fail-docker exists; docker|lxc start|stop|restart NAME change the state
+  blkid -o value -s TYPE DEV    the file system of $root/blkid-DEV (sdb1: ext4); mkfs.ext4|xfs|vfat ... DEV    logged, makes $root/formatted-DEV
   postqueue -j / -f, postsuper -d ID    Postfix's queue: $root/mailq (JSON lines, two letters to begin with); -d takes one out
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
@@ -372,6 +373,16 @@ if name in ('docker', 'lxc'):
             for r in rows:
                 f.write(' '.join(r) + '\n')
         print(target)
+    sys.exit(0)
+if name == 'blkid':                                                                # the file system a device has now: $root/blkid-DEV, else ext4 for sdb1 and nothing for the rest
+    dev = os.path.basename(args[-1])
+    got = text('/blkid-' + dev).strip() or ('ext4' if dev == 'sdb1' else '')
+    if got:
+        print(got)
+    sys.exit(0 if got else 2)
+if name.startswith('mkfs.'):
+    print('Creating filesystem on %s' % args[-1])
+    open(root + '/formatted-' + os.path.basename(args[-1]), 'w').write(name + '\n')
     sys.exit(0)
 if name in ('postqueue', 'postsuper'):
     import json, time

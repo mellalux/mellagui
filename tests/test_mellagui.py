@@ -15573,7 +15573,7 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc', 'postqueue', 'postsuper'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc', 'postqueue', 'postsuper', 'blkid', 'mkfs.ext4', 'mkfs.xfs', 'mkfs.vfat'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -17231,6 +17231,57 @@ class TestServer(Base):
         text = self.dump(r'^smart sdb health=FAILED temp=34 hours=12345 used=-1 realloc=88 pending=3 err=$')
         self.assertIn('smartctl -H -A -i -l selftest /dev/sdb', self.helper_calls())
 
+    def test_a_partition_is_formatted_only_after_its_name_is_typed_and_the_helper_refuses_what_holds_a_volume(self):
+        self.drives_start()
+        open(os.path.join(self.root, 'sys', 'class', 'block', 'sdb1', 'partition'), 'w').close()
+        text = self.dump(r'^drives state=2 n=5 ')
+        self.assertNotIn('hit diskfmt 1 ', text, 'sda1 is mounted')
+        self.press('diskfmt', 4)                                                  # sdb1: Format (the login first)
+        self.log_in()
+        self.dump(r'^acct act=15 name=sdb1 ')
+        ctl.tap(KEY_TAB)                                                          # the file system stays blank = ext4
+        self.type_text('data')
+        ctl.tap(KEY_TAB)
+        self.type_text('sdb2')                                                    # not the name: refused in the card
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=15 .* err=To be sure, type the name')
+        self.assertFalse([c for c in self.helper_calls() if c.startswith('mkfs')])
+        ctl.tap(14)                                                               # Backspace
+        self.type_text('1')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Formatted sdb1 as ext4: it is empty now')
+        for _ in range(50):                                                       # (the message is there as soon as the request is sent)
+            if os.path.exists(os.path.join(self.root, 'formatted-sdb1')):
+                break
+            time.sleep(0.1)
+        self.assertIn('mkfs.ext4 -F -q -L data /dev/sdb1', self.helper_calls())
+        self.assertTrue(os.path.exists(os.path.join(self.root, 'formatted-sdb1')))
+        self.dump(r'^drives state=2 ')
+        time.sleep(0.5)
+        os.remove(os.path.join(self.root, 'formatted-sdb1'))
+        with open(os.path.join(self.root, 'blkid-sdb1'), 'w') as f:               # now it holds an encrypted volume: the helper leaves it alone
+            f.write('crypto_LUKS\n')
+        self.press('diskfmt', 4)
+        self.dump(r'^acct act=15 name=sdb1 ')
+        ctl.tap(KEY_TAB)
+        ctl.tap(KEY_TAB)
+        self.type_text('sdb1')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=sdb1 holds crypto_LUKS: this program leaves it alone')
+        self.assertFalse(os.path.exists(os.path.join(self.root, 'formatted-sdb1')))
+
+    def test_a_mounted_partition_has_no_format_button_and_a_disk_is_never_formatted(self):
+        self.drives_start()
+        text = self.dump(r'^drives state=2 n=5 ')
+        self.assertNotIn('hit diskfmt 0 ', text, 'a whole disk is not formatted here')
+        self.assertNotIn('hit diskfmt 2 ', text, 'sda2 holds the system')
+        self.press('diskmount', 4)
+        self.log_in()
+        self.dump(r'^msg=Mounted sdb1 at /mnt/backup')
+        time.sleep(0.5)
+        with open(self.dumpfile) as f:
+            self.assertNotIn('hit diskfmt 4 ', f.read())
+
     def test_a_short_self_test_is_started_and_the_log_says_how_it_went(self):
         self.drives_start()
         self.dump(r'^drives state=2 n=5 ')
@@ -17496,6 +17547,14 @@ class TestServer(Base):
             time.sleep(0.15)
         self.dump(r'^service %s ' % re.escape(title))
 
+    def call_seen(self, call):
+        """The helper has run `call` (the message of a step is there as soon as the request is sent, the call a moment later)."""
+        for _ in range(50):
+            if call in self.helper_calls():
+                return
+            time.sleep(0.1)
+        self.assertIn(call, self.helper_calls())
+
     def ctr_start(self, **env):
         self.start(FAKE_SYSTEMCTL_CTR='1', **env)
         self.to_service('Containers')
@@ -17530,23 +17589,23 @@ class TestServer(Base):
         self.press('ctract', 1)                                                   # web: Stop
         self.dump(r'^msg=Stopped web')
         self.dump(r'^container 0 docker web kind=container state=exited running=0 ')
-        self.assertIn('docker stop web', self.helper_calls())
+        self.call_seen('docker stop web')
         self.press('ctract', 0)                                                   # ... and Start
         self.dump(r'^msg=Started web')
         self.dump(r'^container 0 docker web kind=container state=running running=1 ')
         self.press('ctract', 2 * 3 + 1)                                           # dev (LXD): Stop
         self.dump(r'^msg=Stopped dev')
         self.dump(r'^container 2 lxd dev kind=container state=stopped running=0 ')
-        self.assertIn('lxc stop dev', self.helper_calls())
+        self.call_seen('lxc stop dev')
         self.rail('undo')                                                         # taken back: started again
         self.yes()
         self.dump(r'^msg=Undone: Stopped dev')
         self.dump(r'^container 2 lxd dev kind=container state=running running=1 ')
-        self.assertIn('lxc start dev', self.helper_calls())
+        self.call_seen('lxc start dev')
         undo = int(re.search(r'^history undo=(\d+)', self.dump(r'^history undo='), re.M)[1])
         self.press('ctract', 2)                                                   # web: Restart: nothing to take back
         self.dump(r'^msg=Restarted web')
-        self.assertIn('docker restart web', self.helper_calls())
+        self.call_seen('docker restart web')
         self.assertEqual(int(re.search(r'^history undo=(\d+)', self.dump(r'^history undo='), re.M)[1]), undo)
 
     def test_the_log_of_a_container_is_read_and_closed(self):

@@ -1048,8 +1048,55 @@ static float whiskers(const float oh[3], const float dh[3], float limit, float i
     return best;
 }
 
+_Static_assert(MCAT_PRIMS <= 64, "a bit of struct mcat_cull for every part");
+
+/* Can a ray of the bundle come within `r` of p (world)? */
+static bool in_bundle(const float o[3], const float axis[3], float spread, const float p[3], float r)
+{
+    float w[3] = { p[0] - o[0], p[1] - o[1], p[2] - o[2] };
+    float along = w[0] * axis[0] + w[1] * axis[1] + w[2] * axis[2];
+    float reach = r + spread * (fmaxf(along, 0.0f) + r) * 1.02f;
+    return along > -r && w[0] * w[0] + w[1] * w[1] + w[2] * w[2] - along * along <= reach * reach;
+}
+
+void mcat_cull(const struct mcat *c, const float o[3], const float axis[3], float spread, struct mcat_cull *out)
+{
+    out->prims = 0;
+    out->tubes = 0;
+    float S = c->scale;
+    for (int i = 0; i < c->n; i++) {
+        const struct mcat_prim *p = &c->prim[i];
+        float b[3] = { p->c[0], p->c[1], p->c[2] };
+        if (p->frame)
+            for (int k = 0; k < 3; k++)
+                b[k] = c->neck[k] + c->rh[3 * k] * p->c[0] + c->rh[3 * k + 1] * p->c[1] + c->rh[3 * k + 2] * p->c[2];
+        float w[3] = { c->pos[0] + S * (b[0] * c->cy + b[2] * c->sy), c->pos[1] + S * b[1], c->pos[2] + S * (-b[0] * c->sy + b[2] * c->cy) };
+        if (in_bundle(o, axis, spread, w, S * (fmaxf(p->r[0], fmaxf(p->r[1], p->r[2])) + SHELL) + 0.002f))
+            out->prims |= (uint64_t)1 << i;
+    }
+    for (int k = 0; k < MCAT_TUBES; k++) {                              /* the ball round the tube's box */
+        const struct mcat_tube *tb = &c->tube[k];
+        float m[3], h[3];
+        for (int i = 0; i < 3; i++) {
+            m[i] = 0.5f * (tb->lo[i] + tb->hi[i]);
+            h[i] = 0.5f * (tb->hi[i] - tb->lo[i]);
+        }
+        float w[3] = { c->pos[0] + S * (m[0] * c->cy + m[2] * c->sy), c->pos[1] + S * m[1], c->pos[2] + S * (-m[0] * c->sy + m[2] * c->cy) };
+        if (in_bundle(o, axis, spread, w, S * sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]) + 0.002f))
+            out->tubes |= 1u << k;
+    }
+}
+
 bool mcat_shade(const struct mcat *c, const float o[3], const float dn[3], float tmax, float inv_f, float rgb[3])
 {
+    return mcat_shade_in(c, NULL, o, dn, tmax, inv_f, rgb, NULL);
+}
+
+bool mcat_shade_in(const struct mcat *c, const struct mcat_cull *cull, const float o[3], const float dn[3], float tmax, float inv_f, float rgb[3], float *through)
+{
+    float left = 1.0f;                                                  /* how much of what rgb held still shows */
+    if (through)
+        *through = 1.0f;
     if (!c->enabled)
         return false;
     bool touched = false;
@@ -1091,6 +1138,8 @@ bool mcat_shade(const struct mcat *c, const float o[3], const float dn[3], float
             float bt = tmax, st = tmax;
             for (int i = 0; i < c->n; i++) {
                 const struct mcat_prim *p = &c->prim[i];
+                if (cull && !(cull->prims >> i & 1))
+                    continue;
                 if (p->frame ? !head : !body)
                     continue;
                 const float *oo = p->frame ? oh : ob, *dd = p->frame ? dh : db;
@@ -1125,6 +1174,8 @@ bool mcat_shade(const struct mcat *c, const float o[3], const float dn[3], float
             int tube_hit = -1;
             for (int k = 0; k < MCAT_TUBES; k++) {
                 const struct mcat_tube *tb = &c->tube[k];
+                if (cull && !(cull->tubes >> k & 1))
+                    continue;
                 float ts = 0.0f, te = bt;
                 for (int i = 0; i < 3 && ts < te; i++) {
                     if (fabsf(db[i]) < 1e-9f) {
@@ -1168,6 +1219,7 @@ bool mcat_shade(const struct mcat *c, const float o[3], const float dn[3], float
                 if (gl > 1e-9f) {
                     g[0] /= gl; g[1] /= gl; g[2] /= gl;
                     shade_hit(c, o, dn, inv_f, 0, tb->part, tube_t, pt, g, rgb);
+                    left = 0.0f;
                     touched = surface = true;
                     bt = tube_t;
                     best = -2;
@@ -1181,6 +1233,7 @@ bool mcat_shade(const struct mcat *c, const float o[3], const float dn[3], float
                 float nl = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
                 n[0] /= nl; n[1] /= nl; n[2] /= nl;
                 shade_hit(c, o, dn, inv_f, p->frame, p->part, bt, q, n, rgb);
+                left = 0.0f;
                 touched = surface = true;
             }
             /* the fluffy edge: loose letters on the shell where the surface was missed (or lies behind the shell) */
@@ -1188,12 +1241,16 @@ bool mcat_shade(const struct mcat *c, const float o[3], const float dn[3], float
                 const struct mcat_prim *p = &c->prim[shell];
                 const float *oo = p->frame ? oh : ob, *dd = p->frame ? dh : db;
                 float q[3] = { oo[0] + st * dd[0], oo[1] + st * dd[1], oo[2] + st * dd[2] };
-                if (fuzz_letter(c, st, inv_f, p->frame, q, dn, rgb))
+                if (fuzz_letter(c, st, inv_f, p->frame, q, dn, rgb)) {
+                    left *= 0.25f;
                     touched = true;
+                }
             } else if (!surface && tail_near < SHELL && tail_near_t < tmax) {
                 float q[3] = { ob[0] + tail_near_t * db[0], ob[1] + tail_near_t * db[1], ob[2] + tail_near_t * db[2] };
-                if (fuzz_letter(c, tail_near_t, inv_f, 0, q, dn, rgb))
+                if (fuzz_letter(c, tail_near_t, inv_f, 0, q, dn, rgb)) {
+                    left *= 0.25f;
                     touched = true;
+                }
             }
             if (head) {                                                 /* the whiskers, in front of whatever is behind them */
                 float wt = 0.0f, cov = whiskers(oh, dh, surface ? bt : tmax, inv_f, inv, &wt);
@@ -1202,6 +1259,7 @@ bool mcat_shade(const struct mcat *c, const float o[3], const float dn[3], float
                     rgb[0] = mixf(rgb[0], 250.0f * (0.35f + 0.65f * att), k);
                     rgb[1] = mixf(rgb[1], 240.0f * (0.35f + 0.65f * att), k);
                     rgb[2] = mixf(rgb[2], 190.0f * (0.35f + 0.65f * att), k);
+                    left *= 1.0f - k;
                     touched = true;
                 }
             }
@@ -1225,6 +1283,8 @@ bool mcat_shade(const struct mcat *c, const float o[3], const float dn[3], float
             rgb[0] += 170.0f * k; rgb[1] += 255.0f * k; rgb[2] += 110.0f * k;
         }
     }
+    if (through)
+        *through = left;
     return touched;
 }
 

@@ -254,6 +254,11 @@ static bool pet_shown(const struct lm_wm *wm, const struct lm_window *w)
     return w && win_visible(wm, w) && !wm->ov.open && !(o && fullscreen_covers(wm, o)) && !lm_lock_active(wm->srv->lock);
 }
 
+bool lm_wm_tom_hidden(const struct lm_wm *wm)
+{
+    return wm && wm->pet_hidden;
+}
+
 /* ---- picked up by the scruff -------------------------------------------------------------------------------------------- */
 
 /* Tells the program where its window is: held (the user carries it) or just let go. */
@@ -428,6 +433,11 @@ static void pet_tick(void *data)
     struct lm_wm *wm = data;
     struct lm_window *w = pet_window(wm);
     uint32_t next = 120;
+    bool hidden = w && !pet_shown(wm, w);                       /* nobody sees him: the program need not draw */
+    if (hidden != wm->pet_hidden) {
+        wm->pet_hidden = hidden;
+        lm_settings_changed(wm->srv->settings);
+    }
     if (w) {
         char now[sizeof(wm->pet_ledges)];
         ledges_text(wm, now, sizeof(now));
@@ -529,6 +539,7 @@ void pet_stop(struct lm_wm *wm)
     if (pet_alive(wm))
         kill(-wm->pet_pid, SIGTERM);                            /* the whole process group: the shell and the program */
     wm->pet_pid = 0;
+    wm->pet_hidden = false;
 }
 
 /* Starts or ends the program, as the setting `tom` says (main.c once the compositor listens; the setting after that). */

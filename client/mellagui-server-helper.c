@@ -544,7 +544,9 @@ static void state_cmd(char *args)
 static void unit_cmd(char *args)
 {
     char *save, *verb = strtok_r(args, " ", &save), *u1 = strtok_r(NULL, " ", &save), *u2 = strtok_r(NULL, " ", &save);
-    if (!verb || !u1 || strtok_r(NULL, " ", &save) || !srv_unit_ok(u1) || (u2 && !srv_unit_ok(u2)) ||
+    bool timer = u1 && srv_timer_ok(u1);                                /* (a timer is turned on and off only, and alone) */
+    if (!verb || !u1 || strtok_r(NULL, " ", &save) || !(srv_unit_ok(u1) || timer) || (u2 && !srv_unit_ok(u2)) ||
+        (timer && (u2 || (strcmp(verb, "enable") && strcmp(verb, "disable")))) ||
         (strcmp(verb, "enable") && strcmp(verb, "disable") && strcmp(verb, "restart") && strcmp(verb, "reload"))) {
         reply("err", "Not something this program does");
         return;

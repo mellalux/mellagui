@@ -58,6 +58,25 @@ if 'journal' in tool or os.environ.get('FAKE_AS_JOURNAL'):
 
 verbs = [a for a in args if not a.startswith('--')]
 scope = 'user' if '--user' in args else 'system'
+if server and verbs and verbs[0] == 'list-timers':                   # (the Schedule page: three timers, times counted from now)
+    import json, time
+    now = int(time.time() * 1000000)
+    print(json.dumps([{'next': now + 3 * 3600 * 1000000, 'left': 0, 'last': now - 3600 * 1000000, 'passed': 0, 'unit': 'backup.timer', 'activates': 'backup.service'},
+                      {'next': now + 40 * 1000000, 'left': 0, 'last': now - 600 * 1000000, 'passed': 0, 'unit': 'systemd-tmpfiles-clean.timer', 'activates': 'systemd-tmpfiles-clean.service'},
+                      {'next': 0, 'left': 0, 'last': 0, 'passed': 0, 'unit': 'cleanup.timer', 'activates': 'cleanup.service'}]))
+    sys.exit(0)
+if server and verbs and verbs[0] == 'list-unit-files' and '--type=timer' in args:
+    states = {'backup.timer': 'enabled', 'systemd-tmpfiles-clean.timer': 'static', 'cleanup.timer': 'disabled'}
+    try:
+        with open(os.environ.get('MELLAGUI_HELPER_ROOT', '') + '/timers-state') as f:
+            for l in f.read().splitlines():
+                n, st = l.split()
+                states[n] = st
+    except FileNotFoundError:
+        pass
+    for n, st in states.items():
+        print('%s %s %s' % (n, st, 'enabled' if st == 'enabled' else '-'))
+    sys.exit(0)
 if server and verbs and verbs[0] == 'list-units':
     for name, active, sub, file, desc in UNITS:
         print('%s loaded %s %s %s' % (name, active, sub, desc))

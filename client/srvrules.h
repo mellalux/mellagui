@@ -4,6 +4,7 @@
  *   srv_path_ok(path)     is this a settings file the helper reads and writes: absolute, plain (no "..", "//", blanks or control characters)
  *                         and one of SRV_PLACES or below one of them
  *   srv_unit_ok(name)     a service or socket unit name that can be given to systemctl
+ *   srv_timer_ok(name)    a timer unit name (`unit enable|disable` takes these too)
  *   srv_rule(path)        after a change of this file: how it is checked, what takes it into use and whether it must be confirmed within
  *                         SRV_GUARD_S seconds (a change that could lock the machine away is taken back otherwise)
  *
@@ -110,6 +111,18 @@ static inline bool srv_unit_ok(const char *u)
         if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr("-_.@\\:", *c)))
             return false;
     return (l > 8 && !strcmp(u + l - 8, ".service")) || (l > 7 && !strcmp(u + l - 7, ".socket"));
+}
+
+/* A timer unit (what the Schedule page turns on and off). */
+static inline bool srv_timer_ok(const char *u)
+{
+    size_t l = strlen(u);
+    if (l <= 6 || l > 100 || strcmp(u + l - 6, ".timer") || u[0] == '-')
+        return false;
+    for (const char *c = u; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr("-_.@\\:", *c)))
+            return false;
+    return true;
 }
 
 struct srv_rule {

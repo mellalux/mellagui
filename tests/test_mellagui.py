@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.request
 import unittest
+import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -37228,7 +37229,7 @@ class TestCctv(Base):
         return p
 
     def state(self):
-        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {},
+        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {}, 'tsnd': {}, 'zbtn': {},
               'fbtn': {}, 'ffield': {}, 'fvalue': {}, 'fside': {}, 'frow': {}, 'fhost': {}}
         try:
             with open(self.dump) as f:
@@ -37241,7 +37242,7 @@ class TestCctv(Base):
                 st.update(x.split('=') for x in f[1:])
             elif f[0] in ('cam', 'rec', 'ctl', 'want'):
                 st[f[0]][int(f[1])] = dict(x.split('=', 1) for x in f[2:])
-            elif f[0] in ('arch', 'play', 'pos', 'form', 'found', 'talk'):
+            elif f[0] in ('arch', 'play', 'pos', 'form', 'found', 'talk', 'zoom', 'sounds'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
             elif f[0] in ('fvalue', 'fhost'):
                 st[f[0]][int(f[1])] = ' '.join(f[2:])
@@ -37778,6 +37779,91 @@ class TestCctv(Base):
         self.assertEqual(json.loads(sets[0].split(' ', 2)[2]), [{'AudioMode': 'Single', 'LeftVolume': 50, 'RightVolume': 50}])
         ctl.tap(1)                                                          # Esc closes the panel
         self.wait(lambda s: 'talk' not in s, 'closed')
+        p.terminate()
+
+    def test_the_sound_buttons_play_on_the_camera(self):
+        folder = os.path.join(self.dir, 'sounds')
+        os.mkdir(folder)
+        with wave.open(os.path.join(folder, 'hello there.wav'), 'wb') as f:      # half a second of a tone: the user's own sound
+            f.setnchannels(2)
+            f.setsampwidth(2)
+            f.setframerate(22050)
+            f.writeframes(b''.join(struct.pack('<hh', v, v) for v in (int(9000 * math.sin(i * 0.1)) for i in range(11025))))
+        with open(os.path.join(folder, 'notes.txt'), 'w') as f:
+            f.write('no sound')
+        port, log = self.camera('')
+        p = self.start('Yard 127.0.0.1:%d admin -\n' % port, MELLAGUI_CCTV_SOUNDS=folder)
+        self.live(1)
+        ctl.tap(2)
+        self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live' and 0 in s['pad'], 'alone')
+        ctl.tap(20)                                                         # T
+        st = self.wait(lambda s: s.get('sounds', {}).get('n') == '6' and len(s['tsnd']) == 7, 'five built in, one file, and the folder button')
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
+        def press(i):
+            x, y, bw, bh = self.state()['tsnd'][i]
+            ctl.click(w['x'] + self.RAIL + x + bw // 2, w['y'] + y + bh // 2)
+        def played(n):
+            end = time.time() + 10
+            while time.time() < end and len(self.lines(log, 'talk sound')) < n:
+                time.sleep(0.05)
+            self.assertEqual(len(self.lines(log, 'talk sound')), n)
+            return [int(v) for v in self.lines(log, 'talk sound')[n - 1].split()[2:]]
+        press(5)                                                            # the file
+        self.wait(lambda s: s['sounds']['playing'] == '5', 'playing')
+        pieces, samples = played(1)
+        self.assertEqual((pieces, samples), (13, 13 * 320))                 # 0.5 s at 8000, the last piece filled up
+        self.wait(lambda s: s['sounds']['playing'] == '-1', 'it ended by itself')
+        ctl.tap(4)                                                          # the key 3: the bell
+        pieces, samples = played(2)
+        self.assertTrue(80 <= pieces <= 90, pieces)
+        press(4)                                                            # the siren, and the same again stops it
+        self.wait(lambda s: s['sounds']['playing'] == '4' and s['talk']['on'] == '2', 'the siren')
+        press(4)
+        self.assertTrue(played(3)[0] < 120)                                 # all of it is 90 pieces more than that
+        self.wait(lambda s: s['sounds']['playing'] == '-1', 'stopped')
+        self.assertEqual(self.lines(log, 'bad sound'), [])
+        self.assertEqual(self.wait(lambda s: s['view'] == '0', 'still alone')['talk']['open'], '1')
+        p.terminate()
+
+    def test_the_picture_zooms_and_is_moved(self):
+        p, log, st = self.alone()
+        st = self.wait(lambda s: s['zoom']['z'] == '1.00' and 1 in s['zbtn'], 'the buttons')
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
+        def at(x, y):
+            return w['x'] + self.RAIL + x, w['y'] + y
+        def press(i):
+            x, y, bw, bh = self.state()['zbtn'][i]
+            ctl.click(*at(x + bw // 2, y + bh // 2))
+        press(1)                                                            # - on the whole picture: nothing
+        press(0)
+        self.wait(lambda s: s['zoom']['z'] == '1.50', '+')
+        press(0)
+        st = self.wait(lambda s: s['zoom'] == {'z': '2.25', 'x': '0.500', 'y': '0.500'}, '+ again')
+        px, py, pw, ph = st['pic'][0]
+        mid = at(px + pw // 2, py + ph // 2)
+        ctl.abs(*mid)
+        ctl.button(272, True)
+        for k in range(1, 5):
+            ctl.abs(mid[0] - 20 * k, mid[1] - 10 * k)
+            time.sleep(0.02)
+        ctl.button(272, False)
+        st = self.wait(lambda s: float(s['zoom']['x']) > 0.55 and float(s['zoom']['y']) > 0.52, 'dragged: what is to the right and below comes in')
+        self.assertAlmostEqual(float(st['zoom']['x']), 0.5 + 80 / pw / 2.25, delta=0.01)
+        self.assertEqual(st['view'], '0')                                   # the click did not leave the camera
+        ctl.cmd('axis v 15 1')                                              # the wheel: out
+        self.wait(lambda s: s['zoom']['z'] == '1.80', 'wheel out')
+        ctl.cmd('axis v -15 -1')
+        self.wait(lambda s: s['zoom']['z'] == '2.25', 'wheel in')
+        ctl.tap(104)                                                        # PgUp
+        self.wait(lambda s: s['zoom']['z'] == '3.38', 'PgUp')
+        press(1)
+        self.wait(lambda s: s['zoom']['z'] == '2.25', 'the - button')
+        self.assertEqual(self.lines(log, 'ptz'), [])                        # none of it moved the camera
+        ctl.tap(1)                                                          # Esc: the whole picture first
+        st = self.wait(lambda s: s['zoom'] == {'z': '1.00', 'x': '0.500', 'y': '0.500'}, 'whole again')
+        self.assertEqual(st['view'], '0')
+        ctl.tap(1)
+        self.wait(lambda s: s['view'] == '-1', 'and then all cameras')
         p.terminate()
 
     def test_the_alarm_menu_saves_what_is_wanted(self):

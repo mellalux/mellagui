@@ -13,6 +13,7 @@
 #include <stdbool.h>
 
 #include "cctvrec.h"
+#include "cctvsounds.h"
 
 #define CCTV_TALK_MAX_MS (5 * 60 * 1000)
 
@@ -28,6 +29,9 @@ struct cctv_talk_state {
 struct cctv_talk;
 
 struct cctv_talk *cctv_talk_start(const struct cctv_target *target);
+/* The same, with a sound in place of the microphone (cctvsounds.h; a file is decoded by `ffmpeg` in the thread): it ends by itself when the sound has been
+ * played. `level` is the loudness of what is being sent. */
+struct cctv_talk *cctv_talk_play(const struct cctv_target *target, const struct cctv_sound *sound, const char *ffmpeg);
 void cctv_talk_state(struct cctv_talk *t, struct cctv_talk_state *out);
 /* Ends it, waits for the thread and frees it. */
 void cctv_talk_free(struct cctv_talk *t);

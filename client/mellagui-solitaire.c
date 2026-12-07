@@ -362,6 +362,7 @@ struct app {
     int pc_hover, pc_down;
     bool timing, won;
     int64_t t0, elapsed_ms;
+    int shown_s;                                            /* the second the status line showed last */
     struct hint hint;
     int64_t hint_until;
     bool finishing;
@@ -958,7 +959,8 @@ static void paint_status(struct app *a)
     int y = w->bh - STAT_H;
     wlwin_fill(w, 0, y, w->bw, STAT_H, COL_BAR);
     char t[16], line[200];
-    fmt_time(elapsed_s(a), t, sizeof(t));
+    a->shown_s = elapsed_s(a);
+    fmt_time(a->shown_s, t, sizeof(t));
     snprintf(line, sizeof(line), "Moves %d   Time %s   Stock %d   Game %u   Turn %d", a->g.moves, t, a->g.nstock, a->g.seed, a->g.draw);
     wlwin_text(w, WLRAIL_W + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, COL_TEXT, w->bw - WLRAIL_W - 24);
     char right[100];
@@ -1675,14 +1677,21 @@ int main(int argc, char **argv)
         rails(&a, &L);
         timeout = wlrail_loop(&a.win, &a.ran, &L, a.hover, timeout);
         int64_t now = now_ms();
-        if (a.timing && (timeout < 0 || timeout > 500))
-            timeout = 500;                                              /* the clock in the status line */
+        if (a.timing) {                                                 /* the clock in the status line: wake when the shown second is over */
+            int64_t ms = a.elapsed_ms + (now - a.t0);
+            int next = (int)(1000 - ms % 1000) + 5;
+            if (timeout < 0 || timeout > next)
+                timeout = next;
+        }
         if (a.finishing)
             timeout = LM_MAX(1, (int)(a.next_finish - now));
         if (a.hint.kind && now < a.hint_until && (timeout < 0 || timeout > 400))
             timeout = 400;                                              /* the frame of a hint goes away by itself */
-        if (a.msg[0] && (timeout < 0 || timeout > 500))
-            timeout = 500;
+        if (a.msg[0]) {                                                 /* the message goes away 6 s after it came */
+            int left = (int)LM_MAX(1, a.msg_ms + 6000 - now);
+            if (timeout < 0 || timeout > left)
+                timeout = left;
+        }
         if (!wlwin_step(&a.win, timeout))
             break;
         now = now_ms();
@@ -1695,10 +1704,16 @@ int main(int argc, char **argv)
             }
             a.win.redraw = true;
         }
-        if (a.timing || (a.hint.kind && now >= a.hint_until) || a.msg[0])
+        /* a picture only when something shown has changed: a redraw on every turn made the window repaint as fast as the compositor
+         * released its buffers (each picture's release woke the loop, which asked for the next picture) - a whole core for a clock */
+        if (a.timing && elapsed_s(&a) != a.shown_s)
             a.win.redraw = true;
-        if (a.msg[0] && now - a.msg_ms >= 6000)
+        if (a.hint.kind && now >= a.hint_until)
+            a.win.redraw = true;
+        if (a.msg[0] && now - a.msg_ms >= 6000) {
             a.msg[0] = 0;
+            a.win.redraw = true;
+        }
         if (a.hint.kind && now >= a.hint_until)
             a.hint.kind = 0;
     }

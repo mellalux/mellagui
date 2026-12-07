@@ -8,6 +8,21 @@
 
 #include "json.h"
 
+bool srv_part_size_ok(const char *s)
+{
+    if (!s)
+        return false;
+    if (!strcmp(s, "max"))
+        return true;
+    size_t n = strlen(s);
+    if (n < 2 || n > 8 || s[0] == '0' || !strchr("MGT", s[n - 1]))
+        return false;
+    for (size_t i = 0; i + 1 < n; i++)
+        if (!isdigit((unsigned char)s[i]))
+            return false;
+    return true;
+}
+
 bool srv_disk_name_ok(const char *name)
 {
     size_t n = name ? strlen(name) : 0;

@@ -931,6 +931,194 @@ static void mounted_at(const char *dev, char *out, size_t n)
         out[0] = 0;
 }
 
+/* What a device holds that this program does not wipe quietly (a volume of LVM or RAID, an encrypted or a ZFS one, swap ...): the name of it, or NULL. */
+static const char *keeps_type(const char *dev)
+{
+    static const char *const KEEP[] = { "LVM2_member", "linux_raid_member", "crypto_LUKS", "swap", "zfs_member", "BitLocker", NULL };
+    char out[4000];
+    const char *probe[] = { "blkid", "-o", "value", "-s", "TYPE", dev, NULL };
+    run(probe, out, sizeof(out));
+    for (int i = 0; KEEP[i]; i++)
+        if (strstr(out, KEEP[i]))
+            return KEEP[i];
+    return NULL;
+}
+
+/* Is something of a whole disk in use (the disk or one of its partitions mounted, swapped on, or held by another device, as LVM does)? The reason, or "". */
+static void disk_busy(const char *disk, char *why, size_t n)
+{
+    char path[PATH_MAX], dev[64], at[1000];
+    why[0] = 0;
+    snprintf(path, sizeof(path), "%s/proc/swaps", g_root);
+    size_t sn = 0;
+    char *swaps = slurp(path, &sn);
+    snprintf(path, sizeof(path), "%s/sys/block/%s", g_root, disk);
+    DIR *d = opendir(path);
+    for (struct dirent *e = d ? readdir(d) : NULL; d && e && !why[0]; e = readdir(d)) {
+        char sub[PATH_MAX + 300];
+        const char *name = e->d_name[0] == '.' ? NULL : e->d_name;
+        if (!name)
+            continue;
+        snprintf(sub, sizeof(sub), "%s/sys/class/block/%.200s/partition", g_root, name);
+        if (access(sub, F_OK) != 0)
+            continue;
+        snprintf(dev, sizeof(dev), "/dev/%.50s", name);
+        mounted_at(dev, at, sizeof(at));
+        if (at[0])
+            snprintf(why, n, "%s is mounted (at %.*s): let go of everything on %s first", name, (int)strcspn(at, "\n"), at, disk);
+        else if (swaps && strstr(swaps, dev))
+            snprintf(why, n, "%s is used as swap: turn that off first", name);
+        else {
+            snprintf(sub, sizeof(sub), "%s/sys/class/block/%.200s/holders", g_root, name);
+            DIR *h = opendir(sub);
+            for (struct dirent *he = h ? readdir(h) : NULL; h && he; he = readdir(h))
+                if (he->d_name[0] != '.')
+                    snprintf(why, n, "%s is used by %.60s: this program leaves it alone", name, he->d_name);
+            if (h)
+                closedir(h);
+        }
+    }
+    if (d)
+        closedir(d);
+    if (!why[0]) {
+        snprintf(dev, sizeof(dev), "/dev/%s", disk);
+        mounted_at(dev, at, sizeof(at));
+        if (at[0])
+            snprintf(why, n, "%s is mounted (at %.*s)", disk, (int)strcspn(at, "\n"), at);
+        else if (swaps && strstr(swaps, dev))
+            snprintf(why, n, "%s is used as swap", disk);
+    }
+    free(swaps);
+}
+
+/* The whole disk a partition is on (the folder of /sys/block that has it), "" when there is none. */
+static void disk_of(const char *part, char *disk, size_t n)
+{
+    char path[PATH_MAX];
+    disk[0] = 0;
+    snprintf(path, sizeof(path), "%s/sys/block", g_root);
+    DIR *d = opendir(path);
+    for (struct dirent *e = d ? readdir(d) : NULL; d && e && !disk[0]; e = readdir(d)) {
+        if (e->d_name[0] == '.' || !srv_disk_name_ok(e->d_name))
+            continue;
+        snprintf(path, sizeof(path), "%s/sys/block/%.60s/%s", g_root, e->d_name, part);
+        if (access(path, F_OK) == 0)
+            snprintf(disk, n, "%.60s", e->d_name);
+    }
+    if (d)
+        closedir(d);
+}
+
+/* `disk newtable DISK` - an empty GPT on a disk that has no partitions (and holds no file system or volume itself: nothing is wiped but an old, empty table);
+ * `disk newpart DISK SIZE` - a new partition (type Linux) in the free space of a disk that has a table: SIZE is "max" or srv_part_size_ok (the first free
+ * place, sfdisk --append); `disk delpart NAME` - takes one partition out of its table: it must not be mounted, swapped on, held by another device, or hold
+ * what keeps_type lists. All three refuse when ANYTHING of the whole disk is in use (a mounted partition, swap, a volume on it): the kernel could not read
+ * the new table back, and the disk that holds the system is never touched. The program asked for is sfdisk and nothing else. */
+static void table_cmd(const char *line)
+{
+    char buf[256], *sv, out[4000], path[PATH_MAX], why[400], disk[64], dev[64];
+    snprintf(buf, sizeof(buf), "%.250s", line + 5);
+    char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv), *size = strtok_r(NULL, " ", &sv);
+    bool newtable = !strcmp(verb, "newtable"), newpart = !strcmp(verb, "newpart");
+    if (!name || !srv_disk_name_ok(name) || (newpart != (size != NULL)) || strtok_r(NULL, " ", &sv) || (newpart && !srv_part_size_ok(size))) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    int number = 0;
+    if (newtable || newpart) {
+        snprintf(disk, sizeof(disk), "%s", name);
+        snprintf(path, sizeof(path), "%s/sys/block/%s", g_root, disk);
+        if (access(path, F_OK) != 0) {
+            reply("err", "There is no disk called %s", disk);
+            return;
+        }
+        snprintf(path, sizeof(path), "%s/sys/class/block/%s/partition", g_root, disk);
+        if (access(path, F_OK) == 0) {
+            reply("err", "%s is a partition: this works on whole disks", disk);
+            return;
+        }
+    } else {
+        snprintf(path, sizeof(path), "%s/sys/class/block/%s/partition", g_root, name);
+        size_t pn = 0;
+        char *num = slurp(path, &pn);
+        number = num ? atoi(num) : 0;
+        free(num);
+        disk_of(name, disk, sizeof(disk));
+        if (number < 1 || !disk[0]) {
+            reply("err", "%s is not a partition: this program takes partitions out of a table only", name);
+            return;
+        }
+    }
+    disk_busy(disk, why, sizeof(why));
+    if (why[0]) {
+        reply("err", "%s", why);
+        return;
+    }
+    snprintf(dev, sizeof(dev), "/dev/%s", disk);
+    if (!newtable && !newpart) {                                        /* delpart: what the partition holds */
+        char pdev[64];
+        snprintf(pdev, sizeof(pdev), "/dev/%s", name);
+        const char *k = keeps_type(pdev);
+        if (k) {
+            reply("err", "%s holds %s: this program leaves it alone", name, k);
+            return;
+        }
+        char num[16];
+        snprintf(num, sizeof(num), "%d", number);
+        const char *argv[] = { "sfdisk", "--delete", dev, num, NULL };
+        int rc = run(argv, out, sizeof(out));
+        if (rc == 127 || rc == -1)
+            reply("err", "sfdisk is not installed here");
+        else
+            done(rc, out, "taken out of the table");
+        return;
+    }
+    if (newtable) {
+        snprintf(path, sizeof(path), "%s/sys/block/%s", g_root, disk);
+        DIR *d = opendir(path);
+        for (struct dirent *e = d ? readdir(d) : NULL; d && e; e = readdir(d)) {
+            char sub[PATH_MAX + 300];
+            snprintf(sub, sizeof(sub), "%s/sys/class/block/%.200s/partition", g_root, e->d_name);
+            if (e->d_name[0] != '.' && access(sub, F_OK) == 0) {
+                closedir(d);
+                reply("err", "%s has partitions: take them out of the table first", disk);
+                return;
+            }
+        }
+        if (d)
+            closedir(d);
+        const char *k = keeps_type(dev);
+        const char *probe[] = { "blkid", "-o", "value", "-s", "TYPE", dev, NULL };
+        bool has_fs = run(probe, out, sizeof(out)) == 0 && out[0] && out[0] != '\n';     /* (blkid says nothing and fails for a disk with no signature) */
+        if (k || has_fs) {
+            reply("err", "%s holds %s itself: this program leaves it alone", disk, k ? k : "a file system");
+            return;
+        }
+        const char *argv[] = { "sfdisk", dev, NULL };
+        int rc = run_in(argv, out, sizeof(out), "label: gpt\n", 11);
+        if (rc == 127 || rc == -1)
+            reply("err", "sfdisk is not installed here");
+        else
+            done(rc, out, "a new table is on it");
+        return;
+    }
+    const char *dump[] = { "sfdisk", "-d", dev, NULL };                 /* newpart: there must be a table to put it in */
+    int rc = run(dump, out, sizeof(out));
+    if (rc == 127 || rc == -1) {
+        reply("err", "sfdisk is not installed here");
+        return;
+    }
+    if (rc != 0 || !strstr(out, "label:")) {
+        reply("err", "%s has no partition table: make a new table first", disk);
+        return;
+    }
+    char script[40];
+    int sl = snprintf(script, sizeof(script), ",%s%s\n", strcmp(size, "max") ? " " : "", strcmp(size, "max") ? size : "");
+    const char *argv[] = { "sfdisk", "--append", dev, NULL };
+    rc = run_in(argv, out, sizeof(out), script, (size_t)sl);
+    done(rc, out, "a new partition is there");
+}
+
 /* `disk format NAME FS [LABEL]` - a NEW file system (ext4, xfs or vfat) on a PARTITION: everything on it is gone. Refused: a device that is not a partition, one
  * that is mounted anywhere or used as swap, one that holds something this program does not wipe quietly (a volume of LVM or RAID, an encrypted or a
  * ZFS one, swap). The label is of letters, digits, _ and - (16 at most). The program asked for is mkfs.FS and nothing else. */
@@ -975,14 +1163,11 @@ static void format_cmd(const char *line)
         reply("err", "%s is used as swap: turn that off first", name);
         return;
     }
-    const char *probe[] = { "blkid", "-o", "value", "-s", "TYPE", dev, NULL };
-    run(probe, out, sizeof(out));
-    static const char *const KEEP[] = { "LVM2_member", "linux_raid_member", "crypto_LUKS", "swap", "zfs_member", "BitLocker", NULL };
-    for (int i = 0; KEEP[i]; i++)
-        if (strstr(out, KEEP[i])) {
-            reply("err", "%s holds %s: this program leaves it alone", name, KEEP[i]);
-            return;
-        }
+    const char *keep = keeps_type(dev);
+    if (keep) {
+        reply("err", "%s holds %s: this program leaves it alone", name, keep);
+        return;
+    }
     char mk[24];
     snprintf(mk, sizeof(mk), "mkfs.%s", fs);
     const char *argv[8];
@@ -1028,6 +1213,10 @@ static void disk_cmd(const char *line)
     bool selftest = verb && !strcmp(verb, "selftest");
     if (verb && !strcmp(verb, "format")) {
         format_cmd(line);
+        return;
+    }
+    if (verb && (!strcmp(verb, "newtable") || !strcmp(verb, "newpart") || !strcmp(verb, "delpart"))) {
+        table_cmd(line);
         return;
     }
     if (!name || !srv_disk_name_ok(name) || !(smart || selftest || mount || umount) || (mount != (dir != NULL)) || strtok_r(NULL, " ", &sv)) {

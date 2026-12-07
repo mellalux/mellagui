@@ -303,8 +303,10 @@ static const struct lm_pointer_grab_ops pet_grab_ops = {
     .cancel = pet_grab_cancel,
 };
 
-/* Is the pointer on the cat himself, with nothing painted over him there? */
-static bool pet_under(struct lm_wm *wm, struct lm_window *w, const struct lm_pick *pick)
+#define PET_STROKE_REACH 16             /* a hand that strokes him need not be exactly on his fur */
+
+/* Is the pointer on the cat himself (or within `reach` of him), with nothing painted over him there? */
+static bool pet_under(struct lm_wm *wm, struct lm_window *w, const struct lm_pick *pick, int reach)
 {
     if (!pet_shown(wm, w) || wm->launcher_open)
         return false;
@@ -326,7 +328,11 @@ static bool pet_under(struct lm_wm *wm, struct lm_window *w, const struct lm_pic
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
     int32_t ox, oy;
     win_origin(w, &ox, &oy);
-    return lm_surface_accepts_input(w->surface, px - ox, py - oy);
+    for (int dy = -reach; dy <= reach; dy += LM_MAX(reach, 1))
+        for (int dx = -reach; dx <= reach; dx += LM_MAX(reach, 1))
+            if (lm_surface_accepts_input(w->surface, px - ox + dx, py - oy + dy))
+                return true;
+    return false;
 }
 
 static void pet_pointer_send(struct lm_wm *wm, struct lm_window *w, uint32_t now)
@@ -344,7 +350,7 @@ void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick)
         return;
     double px, py;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
-    bool over = pet_under(wm, w, pick), changed = over != wm->pet_ptr_over;
+    bool over = pet_under(wm, w, pick, PET_STROKE_REACH), changed = over != wm->pet_ptr_over;
     wm->pet_ptr_x = (int32_t)px - fx;
     wm->pet_ptr_y = fy - (int32_t)py;
     wm->pet_ptr_over = over;
@@ -357,7 +363,7 @@ void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick)
 bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
 {
     struct lm_window *w = wm->pet_pid > 0 && wm->srv->seat ? pet_window(wm) : NULL;
-    if (!w || wm->pet_held || wm->grab_kind != GRAB_NONE || !pet_under(wm, w, pick))
+    if (!w || wm->pet_held || wm->grab_kind != GRAB_NONE || !pet_under(wm, w, pick, 0))          /* (to be picked up he must be hit) */
         return false;
     double px, py;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);

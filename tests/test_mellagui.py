@@ -18247,17 +18247,18 @@ class TestTop(Base):
 
     def test_the_nice_value_changes_with_plus_and_minus(self):
         v, n = self.victim(4)
+        base = self.state_of(v.pid)[1]                                            # the victim inherits the nice of whoever runs the tests (a background job has 5)
         p = self.start()
         self.type_filter(n)
         ctl.tap(13)                                                               # + (the = key)
         time.sleep(0.5)
-        self.assertEqual(self.state_of(v.pid)[1], 5)
+        self.assertEqual(self.state_of(v.pid)[1], base + 5)
         ctl.tap(13)
         time.sleep(0.5)
-        self.assertEqual(self.state_of(v.pid)[1], 10)
+        self.assertEqual(self.state_of(v.pid)[1], base + 10)
         ctl.tap(12)                                                               # - : only root may lower it: nothing changes
         time.sleep(0.5)
-        self.assertEqual(self.state_of(v.pid)[1], 10 if os.getuid() else 5)
+        self.assertEqual(self.state_of(v.pid)[1], base + 10 if os.getuid() else base + 5)
 
     def test_the_menu_of_a_process(self):
         v, n = self.victim(5)

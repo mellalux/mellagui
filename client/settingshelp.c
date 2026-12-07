@@ -85,11 +85,13 @@ static const struct entry table[] = {
       "you can drag the icons about, drop them on a folder, drag them into other programs, and drop files from the file manager on the desktop to copy them there. "
       "Switching it off ends the desktop program (the files stay in the folder); the size of the icons is on the Themes page, in Sizes (desktop.icon-size)." },
     { "tom", NULL, "Tom, the cat",
-      "Tom, the cat of the screensaver's room, lives on the bottom edge of the first screen: he sits, walks, runs, hops, washes and sleeps there. He climbs onto "
-      "windows, rides along when you move one and falls when it goes. He is always over the windows (not over a full screen one). "
+      "Tom, the cat of the screensaver's room, lives on the bottom edge of the first screen: he sits, walks, runs, hops, washes and sleeps there. He climbs up the sides of "
+      "windows (and down again), rides along when you move one and falls when it goes. He is always over the windows (not over a full screen one). "
       "Hold the left button on him to pick him up by the scruff, carry him and let go: he drops, or stays on a window you put him on. Other clicks, and clicks "
       "beside him, go to what is behind. Move the pointer back and forth over him to stroke him: he purrs. Wave it about near him and he may chase it. He "
-      "meows and purrs only with Sound feedback on. A dock that comes out under him throws him into the air and he lands on it; when it hides, he drops." },
+      "meows and purrs only with Sound feedback on. A dock that comes out under him throws him into the air and he lands on it; when it hides, he drops. A notification gives him a start. While sound "
+      "plays he moves his head to it (at his own pace). When a battery is nearly empty (the computer's, a mouse's or a keyboard's) he comes to the middle and "
+      "says so; stroke him and he leaves you alone for a while." },
     { "smart", NULL, "Smart home gadget",
       "A card with the smart home devices you pinned: a switch for a plug or a light, open / stop / close for a blind. Pin a device in the Smart home program: "
       "open its view and press \"Show it on the desktop\". Super+H shows or hides the card. The card asks the Smart home program for the state every "

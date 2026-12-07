@@ -259,6 +259,11 @@ bool lm_wm_tom_hidden(const struct lm_wm *wm)
     return wm && wm->pet_hidden;
 }
 
+unsigned lm_wm_tom_notes(const struct lm_wm *wm)
+{
+    return wm ? wm->pet_notes : 0;
+}
+
 /* ---- picked up by the scruff -------------------------------------------------------------------------------------------- */
 
 /* Tells the program where its window is: held (the user carries it) or just let go. */

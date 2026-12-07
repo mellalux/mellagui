@@ -17840,6 +17840,86 @@ class TestServer(Base):
             self.assertEqual(f.read().splitlines(), [lines[0], lines[2], lines[3]])
         self.assertIn('@@alice\n# header\nMAILTO=x\n@daily echo hi\n', r.stdout)
 
+    def test_a_job_is_added_to_the_crontab_of_a_person_and_a_bad_one_is_said_in_the_card(self):
+        self.ucron_start()
+        with open(os.path.join(self.root, 'etc/passwd'), 'a') as f:                 # (alice has a crontab: she is a person of the machine)
+            f.write('alice:x:1002:1002::/home/alice:/bin/bash\n')
+        self.rail('login')
+        self.log_in()
+        self.dump(r'^ucron state=2 n=3 ')
+        self.press('ucronnew')
+        self.dump(r'^acct act=20 ')
+        self.type_text('alice')
+        ctl.tap(KEY_TAB)
+        self.type_text('sometimes')                                               # not a time
+        ctl.tap(KEY_TAB)
+        self.type_text('echo hi')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=20 .* err=When: daily 03:30')
+        self.assertFalse([c for c in self.helper_calls() if c.startswith('crontab -u')])
+        ctl.tap(KEY_TAB)                                                          # (Tab goes round: the person, then the time)
+        ctl.tap(KEY_TAB)
+        for _ in range(9):
+            ctl.tap(14)
+        self.type_text('daily 04.15')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=A job is in the crontab of alice')
+        text = self.dump(r'^ucron state=2 n=4 ')
+        self.assertRegex(text, r'(?m)^ucronjob 2 alice line=5 when=15 4 \* \* \* hash=[0-9a-f]+ cmd=echo hi$')
+        with open(os.path.join(self.root, 'var/spool/cron/crontabs/alice')) as f:
+            self.assertEqual(f.read(), '# edit this file\nMAILTO=alice@example.org\n30 3 * * * /home/alice/bin/save --all\n*/5 * * * * /usr/bin/ping -c1 example.org\n15 4 * * * echo hi\n')
+        self.assertIn('crontab -u alice -', self.helper_calls())
+        self.press('ucronnew')                                                    # nobody of that name: the helper says so, nothing is written
+        self.dump(r'^acct act=20 ')
+        self.type_text('nobody')
+        ctl.tap(KEY_TAB)
+        self.type_text('hourly')
+        ctl.tap(KEY_TAB)
+        self.type_text('echo hi')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=There is no person called nobody')
+        self.assertFalse(os.path.exists(os.path.join(self.root, 'var/spool/cron/crontabs/nobody')))
+
+    def test_the_helper_adds_a_crontab_job_only_for_a_known_person_with_a_good_time_and_command(self):
+        if not os.path.exists(self.HELPER):
+            self.skipTest('mellagui-server-helper not built')
+        d = tempfile.mkdtemp(prefix='helper-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        root, log = os.path.join(d, 'root'), os.path.join(d, 'log')
+        os.makedirs(os.path.join(d, 'bin'))
+        os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(d, 'bin', 'crontab'))
+        os.makedirs(os.path.join(root, 'var/spool/cron/crontabs'))
+        os.makedirs(os.path.join(root, 'etc'))
+        with open(os.path.join(root, 'etc/passwd'), 'w') as f:
+            f.write('root:x:0:0::/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\naliceb:x:1001:1001::/home/b:/bin/sh\n')
+        with open(os.path.join(root, 'var/spool/cron/crontabs/alice'), 'w') as f:
+            f.write('30 3 * * * /bin/save')                                       # (no newline at its end)
+        env = dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=os.path.join(d, 'bin'), FAKE_HELPER_LOG=log)
+
+        def ask(*lines):
+            r = subprocess.run([self.HELPER], input='x\nmellagui-server\n' + ''.join(l + '\n' for l in lines), text=True, capture_output=True, timeout=20, env=env)
+            out, words = r.stdout[6:], []
+            while out:
+                head, out = out.split('\n', 1)
+                word, n = head.split()
+                words.append((word, out[:int(n)]))
+                out = out[int(n):]
+            return words
+        bad = ('crontab add', 'crontab add alice', 'crontab add alice 30 3 * * *', 'crontab add alice 30 3 * * * #note', 'crontab add alice 30 3 * * * echo 50%', 'crontab add alice 30 3 * * x echo hi',
+               'crontab add alice 30 3 * * echo hi', 'crontab add alice 30  3 * * * echo hi', 'crontab add alice @sometimes echo', 'crontab add alice @daily', 'crontab add ../x 30 3 * * * echo',
+               'crontab add Al*ce @daily echo', 'crontab add nobody 30 3 * * * echo hi', 'crontab add alic @daily echo hi', 'crontab add alice 30 3 * * * echo \x01x'.replace('\x01', '\t'),
+               'crontab add alice 99 3 * * * ' + 'x' * 301)
+        words = ask(*bad)
+        self.assertEqual([w for w, _ in words], ['err'] * len(bad), words)
+        self.assertFalse(os.path.exists(log), 'nothing got as far as crontab')
+        self.assertIn('no person called nobody', words[12][1])
+        words = ask('crontab add alice 30 4 * * 1 echo 50\\% done', 'crontab add alice @daily    echo hi', 'crontab add aliceb @reboot /bin/x')
+        self.assertEqual([w for w, _ in words], ['ok'] * 3, words)
+        with open(os.path.join(root, 'var/spool/cron/crontabs/alice')) as f:
+            self.assertEqual(f.read(), '30 3 * * * /bin/save\n30 4 * * 1 echo 50\\% done\n@daily echo hi\n')
+        with open(os.path.join(root, 'var/spool/cron/crontabs/aliceb')) as f:
+            self.assertEqual(f.read(), '@reboot /bin/x\n')
+
     def test_a_timer_is_turned_off_and_on_and_run_now_through_the_helper(self):
         self.start()
         self.to_page('schedule')

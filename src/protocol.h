@@ -155,7 +155,7 @@ extern const struct lm_interface lm_mellagui_tray_item_v1_interface;
 #define LM_MELLAGUI_SETTINGS_V1_VERSION        1
 #define LM_MELLAGUI_CAPTURE_V1_VERSION         1
 #define LM_MELLAGUI_TRAY_V1_VERSION            4
-#define LM_MELLAGUI_MENU_V1_VERSION            3
+#define LM_MELLAGUI_MENU_V1_VERSION            4
 
 /* ---- wl_display (version 1) ------------------------------------------------- */
 enum {
@@ -697,6 +697,7 @@ enum {
     LM_MELLAGUI_MENU_V1_EVT_CLOSED = 1,        /* "" the menu went away without a choice */
     LM_MELLAGUI_MENU_V1_EVT_LEDGES = 2,        /* "s" since 3: the window tops Tom can stand on (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_HELD = 3,          /* "iii" since 3: Tom is carried with the pointer (see menu.h) */
+    LM_MELLAGUI_MENU_V1_EVT_POINTER = 4,       /* "iii" since 4: where the pointer is, for Tom (see menu.h) */
 };
 
 /* ---- mellagui_tray_v1 / mellagui_tray_item_v1 (see tray.h) -------------------------------------------------------- */

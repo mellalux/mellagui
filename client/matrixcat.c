@@ -586,6 +586,14 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     }
     h.pitch -= 0.22f * bow;                                              /* (stretching, he looks ahead) */
     h.pitch += 0.16f * hang;                                             /* (held up, the chin goes down) */
+    float gaze = sat(st.gaze), purr = sat(st.purr);
+    h.yaw = mixf(h.yaw, st.gaze_yaw, gaze);
+    h.pitch = mixf(h.pitch, st.gaze_pitch, gaze);
+    if (purr > 0.0f) {                                                   /* stroked: chin up, the head rolling into the hand */
+        h.pitch = mixf(h.pitch, h.pitch - 0.16f, purr);
+        h.roll = mixf(h.roll, 0.26f * sinf(t * 2.3f), purr);
+        h.yaw += 0.14f * sinf(t * 2.3f) * purr;
+    }
     c->head_yaw = h.yaw;
     c->head_pitch = h.pitch;
     float ry[9], rx[9], rz[9];
@@ -598,11 +606,13 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     float tb = fmodf(t + 1.3f, 4.6f);                                    /* a blink every few seconds */
     c->eye_open = tb < 0.18f ? 1.0f - 0.92f * sinf(3.14159265f * tb / 0.18f) : 1.0f;
     c->eye_open = mixf(c->eye_open, 0.08f, fmaxf(nap, 0.75f * wash));
+    c->eye_open = mixf(c->eye_open, 0.06f, purr);                        /* (stroked, they shut) */
     c->eye_open = mixf(c->eye_open, 0.55f * c->eye_open, hang);          /* ... and he puts up with it, eyes half shut */
 
     /* the body */
     c->n = 0;
     float br = 1.0f + mixf(0.016f * sinf(t * 6.2831853f / 3.4f), 0.030f * sinf(t * 6.2831853f / 4.8f), nap);     /* breathing (deeper and slower asleep) */
+    br += 0.007f * sinf(t * 41.0f) * purr;                               /* (the purr is felt) */
     for (size_t i = 0; i < sizeof(body_defs) / sizeof(body_defs[0]); i++) {
         const struct pdef *d = &body_defs[i];
         float v[6];
@@ -833,7 +843,7 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     float fw[3] = { fb[0] * c->cy + fb[2] * c->sy, fb[1], -fb[0] * c->sy + fb[2] * c->cy };
     float dx = cam[0] - hw[0], dy = cam[1] - hw[1], dz = cam[2] - hw[2], dl = sqrtf(dx * dx + dy * dy + dz * dz);
     c->look = dl > 1e-3f ? (fw[0] * dx + fw[1] * dy + fw[2] * dz) / dl : 0.0f;
-    c->glow = sstep(0.90f, 0.985f, c->look) * (0.88f + 0.12f * sinf(t * 4.1f)) * (1.0f - fmaxf(nap, wash));
+    c->glow = sstep(0.90f, 0.985f, c->look) * (0.88f + 0.12f * sinf(t * 4.1f)) * (1.0f - fmaxf(fmaxf(nap, wash), purr));
 
     c->centre[0] = c->pos[0];
     c->centre[1] = c->pos[1] + 0.36f * c->scale;

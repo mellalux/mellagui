@@ -303,10 +303,10 @@ static const struct lm_pointer_grab_ops pet_grab_ops = {
     .cancel = pet_grab_cancel,
 };
 
-bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
+/* Is the pointer on the cat himself, with nothing painted over him there? */
+static bool pet_under(struct lm_wm *wm, struct lm_window *w, const struct lm_pick *pick)
 {
-    struct lm_window *w = wm->pet_pid > 0 && wm->srv->seat ? pet_window(wm) : NULL;
-    if (!pet_shown(wm, w) || wm->pet_held || wm->grab_kind != GRAB_NONE)
+    if (!pet_shown(wm, w) || wm->launcher_open)
         return false;
     switch (pick->kind) {               /* what he is painted over; menus, dialogs and the keyboard are over him */
     case LM_PICK_ABOUT_BUTTON: case LM_PICK_ABOUT_CARD: case LM_PICK_ABOUT_BACKDROP:
@@ -318,8 +318,6 @@ bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
     default:
         break;
     }
-    if (wm->launcher_open)
-        return false;
     struct lm_popup *p;
     lm_list_for_each(p, &wm->popups, link)
         if (popup_visible(wm, p, 0))
@@ -328,8 +326,41 @@ bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
     int32_t ox, oy;
     win_origin(w, &ox, &oy);
-    if (!lm_surface_accepts_input(w->surface, px - ox, py - oy))
+    return lm_surface_accepts_input(w->surface, px - ox, py - oy);
+}
+
+static void pet_pointer_send(struct lm_wm *wm, struct lm_window *w, uint32_t now)
+{
+    wm->pet_ptr_dirty = false;
+    wm->pet_ptr_ms = now;
+    lm_menu_pointer(wm->srv, w->surface->resource->client, wm->pet_ptr_x, wm->pet_ptr_y, wm->pet_ptr_over);
+}
+
+void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick)
+{
+    struct lm_window *w = wm->pet_pid > 0 && wm->srv->seat ? pet_window(wm) : NULL;
+    int32_t fx, fw, fy;
+    if (!w || wm->pet_held || !pet_shown(wm, w) || !floor_of(wm, &fx, &fw, &fy))
+        return;
+    double px, py;
+    lm_seat_pointer_position(wm->srv->seat, &px, &py);
+    bool over = pet_under(wm, w, pick), changed = over != wm->pet_ptr_over;
+    wm->pet_ptr_x = (int32_t)px - fx;
+    wm->pet_ptr_y = fy - (int32_t)py;
+    wm->pet_ptr_over = over;
+    wm->pet_ptr_dirty = true;
+    uint32_t now = lm_now_msec32();
+    if (changed || now - wm->pet_ptr_ms >= 30)
+        pet_pointer_send(wm, w, now);                               /* (what is held back goes out with the next tick) */
+}
+
+bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
+{
+    struct lm_window *w = wm->pet_pid > 0 && wm->srv->seat ? pet_window(wm) : NULL;
+    if (!w || wm->pet_held || wm->grab_kind != GRAB_NONE || !pet_under(wm, w, pick))
         return false;
+    double px, py;
+    lm_seat_pointer_position(wm->srv->seat, &px, &py);
     wm->pet_grab.ops = &pet_grab_ops;
     wm->pet_grab.data = wm;
     if (lm_seat_pointer_grab(wm->srv->seat, &wm->pet_grab) < 0)
@@ -374,6 +405,8 @@ static void pet_tick(void *data)
             next = 33;
         }
         pet_follow(wm);
+        if (wm->pet_ptr_dirty && !wm->pet_held)
+            pet_pointer_send(wm, w, lm_now_msec32());
     }
     if (wm->pet_timer)
         lm_timer_arm_ms(wm->pet_timer, next, 0);

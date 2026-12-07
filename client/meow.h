@@ -21,6 +21,10 @@ size_t lm_meow_render(int16_t *buf, size_t cap, uint32_t seed);
  * standard input, `none` = silent; `MELLAGUI_MEOW_WAV=FILE` writes a WAV file there instead). Never blocks, never fails loudly. */
 void lm_meow_play(uint32_t seed);
 
+/* A purr, about 1.5 s (a rumble of ~26 pulses a second, breathing out and in), and playing it, with the same environment variables as the meow. */
+size_t lm_purr_render(int16_t *buf, size_t cap, uint32_t seed);
+void lm_purr_play(uint32_t seed);
+
 /* Writes the meow as a WAV file (the test and `mellagui-matrix --meow-wav`); true on success. */
 int lm_meow_write_wav(const char *path, uint32_t seed);
 

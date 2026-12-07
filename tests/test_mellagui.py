@@ -60,6 +60,7 @@ def setUpModule():
     os.environ['MELLAGUI_RAILS'] = '0'                                # (the side rails of cam, du, top ... have tests of their own: MELLAGUI_RAILS=1)
     os.environ['MELLAGUI_FILES_RAIL'] = '0'                           # (the programs' side rails have tests of their own; the rest were written for the bars)
     os.environ['MELLAGUI_FILES_NAV'] = '0'                             # (the file manager's navigation bar and Places move its rows: its own tests set 1)
+    os.environ['MELLAGUI_MEOW_PLAYER'] = 'none'                       # (no cat is heard from the speakers during the tests)
     os.environ['MELLAGUI_SETTINGS_PAGE'] = '0'                        # (the settings panel opens on Input, not where the test before left it; its own test sets 1)
     os.environ['MELLAGUI_EDIT_RAIL'] = '0'
     os.environ['MELLAGUI_TERM_STATUS'] = '0'                          # (the terminal's status bar changes its height; TestTerminalTabs turns it on)
@@ -35775,6 +35776,46 @@ class TestTom(Base):
         c.button(272, False)
         self.assertTrue(self.wait(lambda: said('on') == w['id'], 6.0), open(dump).read())
         self.assertTrue(self.wait(lambda: abs(self.tom(c)['y'] + self.tom(c)['h'] - 14 - shelf) <= 4, 3.0), (self.tom(c), shelf))
+
+    def test_he_is_stroked_and_chases_a_pointer_that_teases_him(self):
+        dump = os.path.join(tmp, 'tom7.state')
+        conf = os.path.join(tmp, 'tom7.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tom7', '--config', conf, env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_TOM_CLIMB': '1', 'MELLAGUI_MEOW_WAV': os.path.join(tmp, 'tom7.wav')})
+        c.cmd('settings sound 1')
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+
+        def said(key):
+            try:
+                return open(dump).read().split('%s=' % key)[1].split()[0]
+            except (OSError, IndexError):
+                return ''
+        time.sleep(0.4)
+
+        def stroke():                                                           # back and forth over the sitting cat, nothing pressed
+            t = self.tom(c)
+            for dx in (-14, 14, -14, 14, -14, 14):
+                c.abs(t['x'] + 120 + dx, t['y'] + 135)
+                time.sleep(0.05)
+            return said('purr') == '1'
+        self.assertTrue(self.wait(stroke, 6.0), open(dump).read())
+        self.assertEqual(said('held'), '0')
+        self.assertEqual(said('state'), 'sit')
+        self.assertTrue(self.wait(lambda: os.path.exists(os.path.join(tmp, 'tom7.wav')) and os.path.getsize(os.path.join(tmp, 'tom7.wav')) > 100000, 3.0))     # the purr
+        c.abs(5, 40)
+        self.assertTrue(self.wait(lambda: said('purr') == '0', 6.0), open(dump).read())
+        time.sleep(6.5)                                                         # (stroked, he is in no mood to chase for a while)
+
+        def tease():
+            t = self.tom(c)
+            side = 260 if t['x'] < 280 else -260
+            for dy in range(8):
+                c.abs(max(5, min(795, t['x'] + 120 + side + 40 * (dy % 2))), 420)
+                time.sleep(0.06)
+            return said('state') == 'chase'
+        self.assertTrue(self.wait(tease, 10.0), open(dump).read())
 
 
 class TestExtraGadgets(Base):

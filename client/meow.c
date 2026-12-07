@@ -110,10 +110,33 @@ size_t lm_meow_render(int16_t *buf, size_t cap, uint32_t seed)
     return n;
 }
 
-int lm_meow_write_wav(const char *path, uint32_t seed)
+size_t lm_purr_render(int16_t *buf, size_t cap, uint32_t seed)
 {
-    static int16_t pcm[LM_MEOW_MAX];
-    size_t n = lm_meow_render(pcm, LM_MEOW_MAX, seed);
+    size_t n = (size_t)(1.48f * LM_MEOW_RATE);
+    if (n > cap)
+        n = cap;
+    float rate = 23.0f + 5.0f * rnd(seed + 5u), phase = 0.0f, low = 0.0f, low2 = 0.0f;
+    uint32_t ns = seed * 2654435761u + 29u;
+    for (size_t i = 0; i < n; i++) {
+        float u = (float)i / (float)n, t = (float)i / LM_MEOW_RATE;
+        int in = u > 0.52f;                                             /* out, then in: a little faster and softer */
+        float breath = sinf((float)M_PI * (in ? (u - 0.52f) / 0.48f : u / 0.52f));
+        phase += rate * (in ? 1.12f : 1.0f) / LM_MEOW_RATE;
+        if (phase >= 1.0f)
+            phase -= 1.0f;
+        float beat = expf(-phase * 5.0f) * sstep(0.0f, 0.06f, phase);   /* every pulse: a sharp start, a quick fall */
+        ns = ns * 1664525u + 1013904223u;
+        low += 0.09f * ((float)(ns >> 16) / 32768.0f - 1.0f - low);     /* (rumbling noise) */
+        low2 += 0.09f * (low - low2);
+        float v = beat * (low2 * 5.5f + 0.35f * sinf(2.0f * (float)M_PI * 92.0f * t) + 0.20f * sinf(2.0f * (float)M_PI * 183.0f * t));
+        float f = v * sqrtf(fmaxf(breath, 0.0f)) * (in ? 0.7f : 1.0f);
+        buf[i] = (int16_t)(11000.0f * tanhf(f * 1.3f));
+    }
+    return n;
+}
+
+static int write_wav(const char *path, const int16_t *pcm, size_t n)
+{
     FILE *f = n ? fopen(path, "wb") : NULL;
     if (!f)
         return 0;
@@ -126,11 +149,18 @@ int lm_meow_write_wav(const char *path, uint32_t seed)
     return fclose(f) == 0 && ok;
 }
 
-void lm_meow_play(uint32_t seed)
+int lm_meow_write_wav(const char *path, uint32_t seed)
+{
+    static int16_t pcm[LM_MEOW_MAX];
+    return write_wav(path, pcm, lm_meow_render(pcm, LM_MEOW_MAX, seed));
+}
+
+static void play(size_t (*render)(int16_t *, size_t, uint32_t), uint32_t seed)
 {
     const char *wav = getenv("MELLAGUI_MEOW_WAV"), *player = getenv("MELLAGUI_MEOW_PLAYER");
     if (wav && *wav) {
-        lm_meow_write_wav(wav, seed);
+        static int16_t out[LM_MEOW_MAX];
+        write_wav(wav, out, render(out, LM_MEOW_MAX, seed));
         return;
     }
     if (player && !strcmp(player, "none"))
@@ -148,7 +178,7 @@ void lm_meow_play(uint32_t seed)
     setsid();
     signal(SIGPIPE, SIG_IGN);
     static int16_t pcm[LM_MEOW_MAX];
-    size_t n = lm_meow_render(pcm, LM_MEOW_MAX, seed);
+    size_t n = render(pcm, LM_MEOW_MAX, seed);
     int p[2];
     if (!n || pipe(p) < 0)
         _exit(0);
@@ -189,3 +219,6 @@ void lm_meow_play(uint32_t seed)
     }
     _exit(0);
 }
+
+void lm_meow_play(uint32_t seed) { play(lm_meow_render, seed); }
+void lm_purr_play(uint32_t seed) { play(lm_purr_render, seed); }

@@ -1626,6 +1626,7 @@ static enum lm_cursor_shape cursor_for_edges(uint32_t e)
 
 void lm_wm_pointer_motion(struct lm_wm *wm, const struct lm_pick *pick)
 {
+    pet_pointer(wm, pick);
     osk_drag_motion(wm);
     dialog_drag_motion(wm);
     dock_drag_motion(wm);

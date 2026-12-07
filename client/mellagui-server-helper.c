@@ -1026,8 +1026,9 @@ static void disk_cmd(const char *line)
 
 /* `ctr list` - the containers of Docker and of LXD, each section the program's own output ("@@docker", "@@lxd"; a program that is not there or does not
  * answer gives one line "!why"); reading only.
- * `ctr start|stop|restart ENGINE NAME` - one container (or VM) of Docker or LXD. Nothing else of those programs is reachable from here: no run, no exec,
- * no rm, no images. */
+ * `ctr start|stop|restart ENGINE NAME` - one container (or VM) of Docker or LXD; `ctr logs ENGINE NAME` - its newest lines of log (reading);
+ * `ctr rm ENGINE NAME` - takes one that is NOT running away (the program refuses a running one: there is no --force; Docker's volumes stay).
+ * Nothing else of those programs is reachable from here: no run, no exec, no images. */
 static void ctr_cmd(const char *line)
 {
     char buf[256], *sv, out[60000];
@@ -1053,12 +1054,27 @@ static void ctr_cmd(const char *line)
         reply_data("ok", all, at < sizeof(all) ? at : sizeof(all) - 1);
         return;
     }
-    bool ok = verb && (!strcmp(verb, "start") || !strcmp(verb, "stop") || !strcmp(verb, "restart"));
+    bool ok = verb && (!strcmp(verb, "start") || !strcmp(verb, "stop") || !strcmp(verb, "restart") || !strcmp(verb, "rm") || !strcmp(verb, "logs"));
     if (!ok || !engine || !name || strtok_r(NULL, " ", &sv) || !srv_ctr_engine_ok(engine) || !srv_ctr_name_ok(name)) {
         reply("err", "Not something this program does");
         return;
     }
-    const char *argv[] = { !strcmp(engine, "docker") ? "docker" : "lxc", verb, name, NULL };
+    bool docker = !strcmp(engine, "docker");
+    if (!strcmp(verb, "logs")) {                                        /* the newest lines of what it said (Docker: its output; LXD: the log of its last start) */
+        const char *dl[] = { "docker", "logs", "--tail", "60", name, NULL }, *ll[] = { "lxc", "info", name, "--show-log", NULL };
+        int rc = run(docker ? dl : ll, out, sizeof(out));
+        if (rc == 0)
+            reply_data("ok", out, strlen(out));
+        else
+            reply("err", "%.1500s", out[0] ? out : "It did not answer");
+        return;
+    }
+    if (!strcmp(verb, "rm")) {                                          /* only one that is not running: no --force, so the program itself refuses a running one */
+        const char *dr[] = { "docker", "rm", name, NULL }, *lr[] = { "lxc", "delete", name, NULL };
+        done(run(docker ? dr : lr, out, sizeof(out)), out, "removed");
+        return;
+    }
+    const char *argv[] = { docker ? "docker" : "lxc", verb, name, NULL };
     const char *past = !strcmp(verb, "start") ? "started" : !strcmp(verb, "stop") ? "stopped" : "restarted";
     done(run(argv, out, sizeof(out)), out, past);
 }

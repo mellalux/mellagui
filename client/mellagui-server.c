@@ -292,15 +292,15 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK, T_CTR };     /* the requests of the helper */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK, T_CTR, T_CTRL };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
@@ -494,6 +494,9 @@ struct app {
     struct srv_ctr ctr[SRV_CTR_MAX];    /* the containers of Docker and LXD (the helper reads them: for the administrator) */
     int nctr, ctr_state;                /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (ctr_err says why) */
     char ctr_err[300];
+    char ctr_log_for[96], ctr_log_err[200];     /* the container whose log is open ("ENGINE NAME", "" = none), and why it could not be read */
+    char *ctr_log;                              /* its text (the newest lines) */
+    bool ctr_log_wait;
     struct srv_timer tm[SRV_TIMER_MAX]; /* the systemd timers (the Schedule page; readable by anyone, turning one needs the administrator) */
     int ntm, tm_state;                  /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (tm_err says why) */
     char tm_err[200], tm_files[24000];  /* tm_files: what list-unit-files said, kept because the two answers come in either order */
@@ -515,7 +518,7 @@ struct app {
     bool web_scanned, web_mods_open, wfocus;
     char web_filter[48];
     struct {                            /* C_WEB: what is asked before it goes off */
-        bool mod, on, share, nfs;
+        bool mod, on, share, nfs, ctr;
         char name[64];
     } webop;
     /* File Sharing: the exports of NFS (text of /etc/exports: the draft's when it has a change, else the file's) */
@@ -4181,6 +4184,17 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         a->win.redraw = true;
         break;
     }
+    case T_CTRL:
+        a->ctr_log_wait = false;
+        free(a->ctr_log);
+        a->ctr_log = NULL;
+        a->ctr_log_err[0] = 0;
+        if (ok)
+            a->ctr_log = strndup(text, len < 12000 ? len : 12000);
+        else
+            snprintf(a->ctr_log_err, sizeof(a->ctr_log_err), "%.190s", why[0] ? why : "It did not answer");
+        a->win.redraw = true;
+        break;
     case T_CTR:
         a->nctr = 0;
         if (ok) {
@@ -6130,7 +6144,7 @@ static void web_ask(struct app *a, bool mod, const char *name, bool on)
     }
     a->webop.mod = mod;
     a->webop.on = on;
-    a->webop.share = a->webop.nfs = false;
+    a->webop.share = a->webop.nfs = a->webop.ctr = false;
     snprintf(a->webop.name, sizeof(a->webop.name), "%s", name);
     a->confirm = C_WEB;
     a->card_hover = a->card_down = -1;
@@ -6257,6 +6271,48 @@ static void ctr_ask(struct app *a)
 {
     if (srvsess_send(&a->sess, T_CTR, NULL, 0, "ctr list"))
         a->ctr_state = 1;
+}
+
+/* The newest lines of one's log (Docker: what it printed; LXD: the log of its last start); closed again with arg -1. */
+static void ctr_log_open(struct app *a, const struct srv_ctr *c)
+{
+    if (a->ctr_log_wait)
+        return;
+    char key[96];
+    snprintf(key, sizeof(key), "%s %s", c->engine, c->name);
+    free(a->ctr_log);
+    a->ctr_log = NULL;
+    a->ctr_log_err[0] = 0;
+    snprintf(a->ctr_log_for, sizeof(a->ctr_log_for), "%s", key);
+    if (srvsess_send(&a->sess, T_CTRL, NULL, 0, "ctr logs %s %s", c->engine, c->name))
+        a->ctr_log_wait = true;
+    else
+        msg(a, "%s", "The helper is busy: try again in a moment");
+}
+
+/* Take one that is not running away: asked first (a card), and nothing takes it back. */
+static void ctr_remove_ask(struct app *a, const struct srv_ctr *c)
+{
+    if (c->running) {
+        msg(a, "%s", "Stop it first: a running one is not removed");
+        return;
+    }
+    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = false;
+    a->webop.ctr = true;
+    snprintf(a->webop.name, sizeof(a->webop.name), "%.7s %.54s", c->engine, c->name);
+    a->confirm = C_WEB;
+    a->card_hover = a->card_down = -1;
+    a->sfocus = a->pfocus = a->wfocus = false;
+}
+
+static void ctr_remove(struct app *a, const char *key)
+{
+    char eng[16], nm[64], cmd[120], what[120];
+    if (sscanf(key, "%15s %63s", eng, nm) != 2 || !srv_ctr_engine_ok(eng) || !srv_ctr_name_ok(nm))
+        return;
+    snprintf(cmd, sizeof(cmd), "ctr rm %s %s", eng, nm);
+    snprintf(what, sizeof(what), "Removed %s", nm);
+    helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
 }
 
 /* Start, stop or restart one: a step that Ctrl+Z takes back (start and stop are each other's undo; a restart has none). verb 0 start, 1 stop, 2 restart. */
@@ -6832,6 +6888,14 @@ static int paint_ctr(struct app *a, int x, int y, int cw)
         snprintf(t, sizeof(t), "%s   %s   %s", c->engine, c->kind, c->state);
         wlwin_text(w, x + 34, y + 26, t, 1, c->running ? COL_TEXT : COL_DIM, 260);
         int rx = x + cw - 14;
+        if (!c->running) {
+            rx -= text_w("Remove") + 28;
+            pill_colour(a, rx, y + 11, "Remove", lm_theme.btn_red, lm_theme.btn_red_lit, H_CTRDEL, i, !busy);
+            rx -= 8;
+        }
+        rx -= text_w("Log") + 28;
+        pill_colour(a, rx, y + 11, "Log", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_CTRLOG, i, !a->ctr_log_wait);
+        rx -= 8;
         static const char *const L[] = { "Start", "Stop", "Restart" };
         for (int v = 2; v >= 0; v--) {
             if ((v == 0 && c->running) || (v == 1 && !c->running))
@@ -6846,6 +6910,42 @@ static int paint_ctr(struct app *a, int x, int y, int cw)
         if (rx - tx > 60)
             wlwin_text(w, tx, y + 14, t, 1, COL_DIM, rx - tx - 10);
         y += 56;
+    }
+    if (a->ctr_log_for[0]) {
+        char head[140];
+        snprintf(head, sizeof(head), "Log of %s", strchr(a->ctr_log_for, ' ') ? strchr(a->ctr_log_for, ' ') + 1 : a->ctr_log_for);
+        y += 6;
+        heading(a, x, y, cw - 100, head);
+        pill(a, x + cw - 90, y - 6, "Close", H_CTRLOG, -1, true);
+        y += 34;
+        if (a->ctr_log_wait) {
+            wlwin_text(w, x, y, "Reading ...", 1, COL_DIM, cw);
+            y += ROW_H;
+        } else if (a->ctr_log_err[0]) {
+            wlwin_text(w, x, y, a->ctr_log_err, 1, lm_theme.error, cw);
+            y += ROW_H;
+        } else if (!a->ctr_log || !a->ctr_log[0]) {
+            wlwin_text(w, x, y, "It has said nothing.", 1, COL_DIM, cw);
+            y += ROW_H;
+        } else {
+            const char *end = a->ctr_log + strlen(a->ctr_log);
+            if (end > a->ctr_log && end[-1] == '\n')
+                end--;
+            const char *start = end;                                    /* the newest 16 lines */
+            for (int n = 0; start > a->ctr_log;) {
+                if (start[-1] == '\n' && ++n == 16)
+                    break;
+                start--;
+            }
+            for (const char *l = start; l < end;) {
+                size_t n = strcspn(l, "\n");
+                char line[260];
+                snprintf(line, sizeof(line), "%.*s", (int)(n < sizeof(line) - 1 ? n : sizeof(line) - 1), l);
+                wlwin_text(w, x, y, line, 1, COL_TEXT, cw);
+                y += ROW_H - 4;
+                l += n + 1;
+            }
+        }
     }
     return y + 6;
 }
@@ -7319,6 +7419,13 @@ static void paint_card(struct app *a)
         snprintf(l1, sizeof(l1), "%s", a->asked);
         snprintf(l2, sizeof(l2), "%s", "It is checked and taken into use like any change; Ctrl+Z takes it back."), c2 = COL_DIM;
         labels[1] = "Put back";
+    } else if (a->confirm == C_WEB && a->webop.ctr) {
+        snprintf(title, sizeof(title), "Remove %s?", strchr(a->webop.name, ' ') ? strchr(a->webop.name, ' ') + 1 : a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", "The container and what is inside it (not in a volume) go for good.");
+        snprintf(l2, sizeof(l2), "%s", "Nothing takes this back: Ctrl+Z does not.");
+        c2 = lm_theme.error;
+        labels[1] = "Remove";
+        cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.nfs) {
         snprintf(title, sizeof(title), "Stop exporting %s?", a->webop.name);
         snprintf(l1, sizeof(l1), "%s", "The line goes from /etc/exports; the folder and what is in it stay.");
@@ -7687,6 +7794,15 @@ static void dump(struct app *a)
             for (int i = 0; i < a->nctr; i++)
                 fprintf(f, "container %d %s %s kind=%s state=%s running=%d image=%s info=%s\n", i, a->ctr[i].engine, a->ctr[i].name, a->ctr[i].kind, a->ctr[i].state,
                         a->ctr[i].running ? 1 : 0, a->ctr[i].image, a->ctr[i].info);
+            if (a->ctr_log_for[0]) {
+                int nl = 0;
+                for (const char *l = a->ctr_log ? a->ctr_log : ""; *l; l += strcspn(l, "\n") + (l[strcspn(l, "\n")] ? 1 : 0))
+                    nl++;
+                fprintf(f, "ctrlog %s wait=%d lines=%d err=%s\n", a->ctr_log_for, a->ctr_log_wait ? 1 : 0, nl, a->ctr_log_err);
+                int k = 0;
+                for (const char *l = a->ctr_log ? a->ctr_log : ""; *l; l += strcspn(l, "\n") + (l[strcspn(l, "\n")] ? 1 : 0))
+                    fprintf(f, "ctrlogline %d %.*s\n", k++, (int)strcspn(l, "\n"), l);
+            }
         }
         if (is_smb(cur_entry(a))) {
             fprintf(f, "smbu state=%d err=%s", a->smbu_state, a->smbu_err);
@@ -7964,6 +8080,19 @@ static void press_hit(struct app *a, const struct hit *h)
         if (h->arg >= 0 && h->arg < a->ntm)
             timer_act(a, a->tm[h->arg].unit, h->kind == H_TMRUN);
         break;
+    case H_CTRLOG:
+        if (h->arg >= 0 && h->arg < a->nctr) {
+            ctr_log_open(a, &a->ctr[h->arg]);
+        } else {
+            a->ctr_log_for[0] = 0;
+            free(a->ctr_log);
+            a->ctr_log = NULL;
+        }
+        break;
+    case H_CTRDEL:
+        if (h->arg >= 0 && h->arg < a->nctr)
+            ctr_remove_ask(a, &a->ctr[h->arg]);
+        break;
     case H_CTRLOOK:
         a->ctr_state = 0;
         break;
@@ -8146,7 +8275,7 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_NFSDEL:
         if (h->arg >= 0 && h->arg < a->nnx) {
-            a->webop.share = false;
+            a->webop.share = a->webop.ctr = false;
             a->webop.nfs = true;
             a->webop.mod = a->webop.on = false;
             snprintf(a->webop.name, sizeof(a->webop.name), "%d", a->nx[h->arg].lineno);
@@ -8187,7 +8316,7 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_SHDEL:
         if (h->arg >= 0 && h->arg < a->nsh) {
             a->webop.share = true;
-            a->webop.nfs = false;
+            a->webop.nfs = a->webop.ctr = false;
             a->webop.mod = a->webop.on = false;
             snprintf(a->webop.name, sizeof(a->webop.name), "%s", a->sh[h->arg].name);
             a->confirm = C_WEB;
@@ -8356,7 +8485,9 @@ static void card_answer(struct app *a, int k)
         break;
     case C_WEB:
         a->confirm = C_NONE;
-        if (k == 1 && a->webop.nfs)
+        if (k == 1 && a->webop.ctr)
+            ctr_remove(a, a->webop.name);
+        else if (k == 1 && a->webop.nfs)
             nfs_remove(a, atoi(a->webop.name));
         else if (k == 1 && a->webop.share)
             smb_remove(a, a->webop.name);

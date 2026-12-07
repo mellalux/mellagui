@@ -346,9 +346,23 @@ if name in ('docker', 'lxc'):
                 out.append(o)
             print(json.dumps(out))
         sys.exit(0)
-    verb, target = args[0], args[-1]
+    verb, target = args[0], (args[1] if args[0] == 'info' else args[-1])
     hit = [r for r in rows if r[0] == target]
-    if verb in ('start', 'stop', 'restart') and not hit:
+    if verb in ('logs', 'info') and hit:
+        for i in range(1, 4):
+            print('%s line %d of %s' % ('log' if name == 'docker' else 'lxc', i, target))
+        sys.exit(0)
+    if verb in ('rm', 'delete') and hit:
+        if hit[0][2] == 'running':
+            print('Error response from daemon: cannot remove a running container' if name == 'docker' else 'Error: The instance is running. Use --force to delete')
+            sys.exit(1)
+        with open(path, 'w') as f:
+            for r in rows:
+                if r[0] != target:
+                    f.write(' '.join(r) + '\n')
+        print(target)
+        sys.exit(0)
+    if verb in ('start', 'stop', 'restart', 'logs', 'info', 'rm', 'delete') and not hit:
         print('Error response from daemon: No such container: %s' % target)
         sys.exit(1)
     if verb in ('start', 'stop', 'restart'):

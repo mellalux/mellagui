@@ -131,8 +131,9 @@ static inline float ca_suit_sd(int suit, float x, float y)
         return (ax + ay - 1.0f) * 0.31f;                    /* a rhombus; the factor makes it about a distance */
     }
     case CA_SP: {
-        float d = ca_heart(x, -y - 0.02f);                  /* the heart upside down, a little up */
-        float stem = ca_tri(x, y, -0.2f, 0.5f, 0.2f, 0.5f, 0.0f, 0.12f);
+        const float k = 0.88f;                              /* the heart upside down, a little smaller and up: the tip stays at the top, the lobes end where a club's do */
+        float d = ca_heart(x / k, -(y + 0.5f - 0.5f * k) / k) * k;
+        float stem = ca_tri(x, y, -0.2f, 0.5f, 0.2f, 0.5f, 0.0f, 0.04f);          /* the club's own foot: a long stem that widens to the base */
         return ca_smin(d, stem, 0.05f);
     }
     default: {

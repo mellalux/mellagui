@@ -736,6 +736,7 @@ void launcher_drag_finish(struct lm_wm *wm)
 static void dock_set_shown(struct lm_wm *wm, bool shown)
 {
     wm->dock_shown = shown;
+    pet_fit(wm);                                                /* (Tom learns that the dock came out under him, or went) */
     if (anim_duration(wm) <= 0) {
         wm->dock_vis = shown ? 1.0f : 0.0f;
         dock_damage(wm);

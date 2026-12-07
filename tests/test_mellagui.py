@@ -60,6 +60,7 @@ def setUpModule():
     os.environ['MELLAGUI_RAILS'] = '0'                                # (the side rails of cam, du, top ... have tests of their own: MELLAGUI_RAILS=1)
     os.environ['MELLAGUI_FILES_RAIL'] = '0'                           # (the programs' side rails have tests of their own; the rest were written for the bars)
     os.environ['MELLAGUI_FILES_NAV'] = '0'                             # (the file manager's navigation bar and Places move its rows: its own tests set 1)
+    os.environ['MELLAGUI_SETTINGS_PAGE'] = '0'                        # (the settings panel opens on Input, not where the test before left it; its own test sets 1)
     os.environ['MELLAGUI_EDIT_RAIL'] = '0'
     os.environ['MELLAGUI_TERM_STATUS'] = '0'                          # (the terminal's status bar changes its height; TestTerminalTabs turns it on)
     os.environ['MELLAGUI_FONT'] = 'bitmap'                           # the pixel tests know the built-in 8x16 font (TestFont picks others)
@@ -9585,6 +9586,49 @@ esac
         big = Ppm(os.path.join(tmp, 'tabs-big.ppm'))
         bg = big.px(x0 + 100, y0 + 450)                                           # (the list's own colour, below the last tab)
         self.assertEqual(sidebar(big, x0, y0), bg, 'no scroll bar while the tabs fit')
+
+    def test_panel_opens_on_the_page_it_was_left_on(self):
+        exe = os.path.join(ROOT, 'build', 'mellagui-settings')
+        if not os.path.exists(exe):
+            self.skipTest('mellagui-settings not built')
+        p, c, stop = self.private_compositor('mellagui-pg1', '--config', 'none')
+        cfg = os.path.join(tmp, 'panel-page-config')
+        kept = os.path.join(cfg, 'mellagui', 'settings-panel.conf')
+        dump = os.path.join(tmp, 'panel-page.txt')
+        env = dict(os.environ, WAYLAND_DISPLAY='mellagui-pg1', XDG_CONFIG_HOME=cfg, MELLAGUI_SETTINGS_PAGE='1', MELLAGUI_SETTINGS_DUMP=dump)
+
+        def run(tab):
+            if os.path.exists(dump):
+                os.remove(dump)
+            pr = subprocess.Popen([exe], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            try:
+                win = None
+                for _ in range(100):
+                    win = next((w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.settings'), None)
+                    if win:
+                        break
+                    time.sleep(0.05)
+                self.assertIsNotNone(win)
+                time.sleep(0.4)
+                if tab is not None:
+                    panel_tab_click(c, win, tab)
+                    time.sleep(0.4)
+                return re.findall(r'footer page=(\w+)', open(dump).read())[-1]
+            finally:
+                pr.terminate()
+                pr.communicate()
+                for _ in range(100):
+                    if not any(w['app_id'] == 'mellagui.settings' for w in c.windows()['windows']):
+                        break
+                    time.sleep(0.05)
+        self.assertEqual(run(None), 'Input')
+        picked = run(4)
+        self.assertNotEqual(picked, 'Input')
+        self.assertEqual(open(kept).read(), 'page=%s\n' % picked)
+        self.assertEqual(run(None), picked)
+        with open(kept, 'w') as f:
+            f.write('page=No such page\n')
+        self.assertEqual(run(None), 'Input')
 
     def test_panel_small_print_never_lies_over_a_page(self):
         exe = os.path.join(ROOT, 'build', 'mellagui-settings')
@@ -35497,6 +35541,98 @@ class TestScale(Base):
         diff = sum(1 for y in range(0, 48) for x in range(0, a.w, 1) if a.px(x, y) != b.px(x, y) and
                    max(abs(p - q) for p, q in zip(a.px(x, y), b.px(x, y))) > 6)
         self.assertLess(diff, 48 * a.w // 100)                          # under 1 % of the panel strip differs
+
+
+class TestTom(Base):
+    """Tom, the cat on the desktop (mellagui-tom, setting `tom`): a small window on the bottom edge of the screen that walks along it."""
+
+    def tom(self, c):
+        return next((w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom'), None)
+
+    def wait(self, f, secs=8.0):
+        end = time.time() + secs
+        while True:
+            v = f()
+            if v or time.time() > end:
+                return v
+            time.sleep(0.05)
+
+    def test_the_behaviour_and_the_picture_pass_their_own_checks(self):
+        r = subprocess.run([os.path.join(os.path.dirname(BIN), 'mellagui-tom'), '--selftest'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_he_comes_walks_on_the_bottom_edge_and_goes(self):
+        dump = os.path.join(tmp, 'tom1.state')
+        conf = os.path.join(tmp, 'tom1.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tom1', '--config', conf, env={'MELLAGUI_TOM_DUMP': dump})
+        c.cmd('setting tom')
+        self.assertEqual(c.last, 'ok 0')
+        c.cmd('setting tom-span')
+        self.assertEqual(c.last, 'ok 800')
+        self.assertIsNone(self.tom(c))
+        c.cmd('settings tom 1')
+        first = self.wait(lambda: self.tom(c))
+        self.assertIsNotNone(first)
+        self.assertEqual((first['y'] + first['h'], first['w']), (500, 240))      # on the floor
+        xs = set()
+
+        def moved():
+            w = self.tom(c)
+            self.assertEqual(w['y'] + w['h'], 500)
+            self.assertTrue(0 <= w['x'] <= 800 - 240, w)
+            xs.add(w['x'])
+            return len(xs) >= 5
+        self.assertTrue(self.wait(moved, 15.0), xs)                             # he walks
+        self.assertIn('span=800', open(dump).read())
+        c.cmd('settings tom 0')
+        self.assertTrue(self.wait(lambda: self.tom(c) is None))
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+
+    def test_a_hidden_dock_that_comes_out_lifts_him_and_he_drops_when_it_goes(self):
+        conf = os.path.join(tmp, 'tom3.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tom3', '--config', conf)
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+        c.cmd('setting tom-dock')
+        self.assertEqual(c.last, 'ok 0,0,0')
+        c.abs(400, 499)                                                         # the pointer at the bottom edge: the dock comes
+        c.cmd('setting tom-dock')
+        x0, x1, top = (int(v) for v in c.last.split()[1].split(','))
+        self.assertTrue(0 < x0 < 400 < x1 and top > 40, c.last)
+
+        def height():                                                           # of the window above the bottom edge
+            w = self.tom(c)
+            return 500 - w['y'] - w['h']
+
+        def over():
+            mid = self.tom(c)['x'] + 120
+            return x0 - 20 <= mid <= x1 + 20
+        if not over():
+            self.skipTest('the dock of this build does not reach under him')
+        self.assertTrue(self.wait(lambda: height() == top - 14, 6.0), (height(), top))
+        c.abs(5, 100)                                                           # away: the dock hides, he drops
+        self.assertTrue(self.wait(lambda: height() == 0, 8.0), height())
+
+    def test_a_window_is_above_him_and_keeps_the_keyboard(self):
+        p, c, stop = self.private_compositor('tom2')
+        cl = Client(name='tom2')
+        self.clients.append(cl)
+        Window(cl, 300, 200, title='over')
+        cl.wl.roundtrip()
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+        ids = [w['app_id'] for w in c.windows()['windows']]
+        self.assertLess(ids.index('mellagui.tom'), ids.index('mellagui.test'))      # (bottom to top)
+        tom = self.tom(c)
+        c.click(tom['x'] + tom['w'] // 2, tom['y'] + tom['h'] - 40)
+        w = next(w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.test')
+        self.assertIn('focused', w['flags'])
+        self.assertNotIn('focused', self.tom(c)['flags'])
 
 
 class TestExtraGadgets(Base):

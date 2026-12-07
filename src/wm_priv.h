@@ -280,6 +280,10 @@ struct lm_wm {
     pid_t cal_pid;                      /* the calendar program we started (0 = none) */
     pid_t desk_pid[8];                  /* the desktop programs, one for every output from the left (0 = none): wm_desktop.c */
     bool desk_started;                  /* the first desktops_sync ran (the compositor is listening) */
+    pid_t pet_pid;                      /* mellagui-tom, 0 = not running: wm_pet.c */
+    int32_t pet_x, pet_y;               /* where its window is wanted: from the floor's left end, and above the floor */
+    char pet_dock[48];                  /* the `tom-dock` the program was told last */
+    int pet_span;                       /* the floor's width the program was told last */
     bool cal_pending;                   /* a click started it: show it when its window appears */
     uint64_t cal_pending_ms;
     struct lm_rect cal_clock;           /* where the clock was clicked (the calendar opens under it) */
@@ -504,6 +508,13 @@ bool win_is_aux(const struct lm_window *w);
 /* The desktop's icons (wm_desktop.c): a window of the program mellagui-desktop (app id "mellagui.desktop") that covers the output under the panel, lies at the
  * very bottom (under the gadgets), has no frame and is on every workspace. */
 bool win_is_desktop(const struct lm_window *w);
+/* Tom, the cat on the desktop (wm_pet.c): a window of mellagui-tom (app id "mellagui.tom") on the floor of the first output, above the desktop and the
+ * gadgets, under every window, frameless, never focused, on every workspace. */
+bool win_is_pet(const struct lm_window *w);
+void pet_map(struct lm_wm *wm, struct lm_window *w);
+void pet_fit(struct lm_wm *wm);                                     /* the outputs or the dock changed */
+bool pet_place(struct lm_wm *wm, struct lm_surface *surface, int32_t x, int32_t y);     /* false: not his surface */
+void pet_stop(struct lm_wm *wm);
 /* A card window (menu.h "place"): a dialog (app id "mellagui.*.card"), a floating panel (".panel") or a tool panel (".tool") of a program, above its
  * parent, frameless, never focused. The two panels open where the user left them. */
 bool win_is_card(const struct lm_window *w);

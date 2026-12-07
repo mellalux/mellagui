@@ -16,6 +16,7 @@
  *                    toplevel with a parent whose app id ends in ".card" (a dialog), ".panel" (a floating panel) or ".tool" (a panel that stays beside the program). The wm gives
  *                    it no frame, keeps it above its parent, lets the user drag it anywhere (xdg_toplevel.move) and never gives it the keyboard
  *                    (the parent keeps it). Once the user has moved it, `place` is not obeyed.
+ *                    For Tom's window (app id "mellagui.tom", wm_pet.c) `x` is where along the floor it stands and `y` how high above it.
  *   closed()         the menu went away without a choice (a click elsewhere, Esc, another menu, the screen was locked)
  *
  * One menu at a time; a new popup closes the old one (which gets `closed`). Served only to MellaGUI's own programs (lm_settings_client_allowed);

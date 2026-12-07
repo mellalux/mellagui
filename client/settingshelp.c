@@ -84,6 +84,9 @@ static const struct entry table[] = {
       "Shows the files and folders of your Desktop folder (~/Desktop) as icons on the desktop, under all windows. Double-click opens one, a right click gives a menu, "
       "you can drag the icons about, drop them on a folder, drag them into other programs, and drop files from the file manager on the desktop to copy them there. "
       "Switching it off ends the desktop program (the files stay in the folder); the size of the icons is on the Themes page, in Sizes (desktop.icon-size)." },
+    { "tom", NULL, "Tom, the cat",
+      "Tom, the cat of the screensaver's room, lives on the bottom edge of the first screen: he sits, walks, runs, hops and lies down there. He is under every "
+      "window and takes no clicks, so what is behind him works as before. A dock that comes out under him throws him into the air and he lands on it; when it hides, he drops." },
     { "smart", NULL, "Smart home gadget",
       "A card with the smart home devices you pinned: a switch for a plug or a light, open / stop / close for a blind. Pin a device in the Smart home program: "
       "open its view and press \"Show it on the desktop\". Super+H shows or hides the card. The card asks the Smart home program for the state every "

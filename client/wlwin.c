@@ -702,6 +702,24 @@ void wlwin_raise(struct wlwin *w)
     WLC_SEND(w->c, w->menu, LM_MELLAGUI_MENU_V1_REQ_RAISE, { .o = w->surface });
 }
 
+void wlwin_input_through(struct wlwin *w)
+{
+    if (!w->surface)
+        return;
+    uint32_t region = wlc_alloc(w->c, &lm_wl_region_interface, NULL, NULL);
+    WLC_SEND(w->c, w->compositor, LM_WL_COMPOSITOR_REQ_CREATE_REGION, { .n = region });
+    WLC_SEND(w->c, w->surface, LM_WL_SURFACE_REQ_SET_INPUT_REGION, { .o = region });
+    WLC_SEND0(w->c, region, LM_WL_REGION_REQ_DESTROY);
+    wlc_forget(w->c, region);
+}
+
+void wlwin_place_self(struct wlwin *w, int x, int y)
+{
+    if (!w->menu || w->menu_ver < 2 || !w->surface)
+        return;
+    WLC_SEND(w->c, w->menu, LM_MELLAGUI_MENU_V1_REQ_PLACE, { .o = w->surface }, { .i = x }, { .i = y });
+}
+
 bool wlwin_menu(struct wlwin *w, const char *entries)
 {
     if (!w->menu)

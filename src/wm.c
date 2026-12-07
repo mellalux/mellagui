@@ -9,7 +9,7 @@
 
 struct lm_rect frame_outer(const struct lm_window *w)
 {
-    if ((w->states & LM_WINDOW_FULLSCREEN) || win_is_gadget(w) || win_is_desktop(w) || win_is_card(w))     /* (a gadget, the desktop and a card have no frame) */
+    if ((w->states & LM_WINDOW_FULLSCREEN) || win_is_gadget(w) || win_is_desktop(w) || win_is_card(w) || win_is_pet(w))   /* (a gadget, the desktop, a card and Tom have no frame) */
         return lm_rect_make(w->x, w->y, w->width, w->height);
     return lm_rect_make(w->x - LM_BORDER_WIDTH, w->y - LM_TITLEBAR_HEIGHT,
                         w->width + 2 * LM_BORDER_WIDTH,
@@ -58,7 +58,7 @@ static int card_kept(const struct lm_window *w)
 
 bool win_is_aux(const struct lm_window *w)
 {
-    return win_is_calendar(w) || win_is_gadget(w) || win_is_desktop(w) || win_is_card(w);
+    return win_is_calendar(w) || win_is_gadget(w) || win_is_desktop(w) || win_is_card(w) || win_is_pet(w);
 }
 
 bool win_is_calendar(const struct lm_window *w)
@@ -314,6 +314,8 @@ static void card_arrange(struct lm_wm *wm, struct lm_window *w)
 void lm_wm_place_surface(struct lm_wm *wm, struct lm_surface *surface, int32_t x, int32_t y)
 {
     struct lm_window *w;
+    if (pet_place(wm, surface, x, y))                           /* (Tom walks: x along his floor, y above it) */
+        return;
     lm_list_for_each(w, &wm->windows, link) {
         if (w->surface != surface || !win_is_card(w) || WIN(w)->card_moved)
             continue;
@@ -514,14 +516,14 @@ static struct lm_window *top_visible(struct lm_wm *wm, const struct lm_window *s
 {
     struct lm_window *w;
     lm_list_for_each_reverse(w, &wm->windows, link)
-        if (w != skip && win_visible(wm, w) && !win_is_gadget(w) && !win_is_desktop(w) && !win_is_card(w))
+        if (w != skip && win_visible(wm, w) && !win_is_gadget(w) && !win_is_desktop(w) && !win_is_card(w) && !win_is_pet(w))
             return w;
     return NULL;
 }
 
 void raise_window(struct lm_wm *wm, struct lm_window *w)
 {
-    if (win_is_gadget(w) || win_is_desktop(w))                  /* (a gadget and the desktop stay at the bottom) */
+    if (win_is_gadget(w) || win_is_desktop(w) || win_is_pet(w))     /* (a gadget, the desktop and Tom stay at the bottom) */
         return;
     struct lm_window *top = NULL;
     if (win_is_card(w) && w->parent) {                          /* a card: its window comes up with all its cards, this one on top of them */
@@ -559,8 +561,8 @@ void lm_wm_switch_workspace(struct lm_wm *wm, int ws)
     wm->workspace = ws;
     struct lm_window *w;
     lm_list_for_each(w, &wm->windows, link) {
-        if (win_is_gadget(w) || win_is_desktop(w))
-            w->workspace = ws;                                  /* the gadgets and the desktop are on every workspace */
+        if (win_is_gadget(w) || win_is_desktop(w) || win_is_pet(w))
+            w->workspace = ws;                                  /* the gadgets, the desktop and Tom are on every workspace */
         update_outputs(wm, w);
     }
     anim_workspace(wm, dir, false);                             /* ... and the ones that arrive slide in */
@@ -679,6 +681,7 @@ void lm_wm_destroy(struct lm_wm *wm)
     if (wm->grab_kind != GRAB_NONE && wm->srv->seat)
         lm_seat_pointer_ungrab(wm->srv->seat, &wm->grab);
     gadget_procs_stop(wm);                                      /* the gadget programs end with the compositor */
+    pet_stop(wm);
     if (wm->note_timer)
         lm_timer_destroy(wm->note_timer);
     if (wm->dock_timer)
@@ -738,6 +741,7 @@ void lm_wm_relayout_outputs(struct lm_wm *wm)
             apply_state(wm, w);
     desktop_fit(wm);
     gadgets_redock(wm);
+    pet_fit(wm);
     damage_all(wm);
     refresh_pointer(wm);
 }
@@ -794,6 +798,7 @@ void lm_wm_output_changed(struct lm_wm *wm, struct lm_output *out)
     if (wm->desk_started)
         lm_wm_desktops_sync(wm);                                /* a desktop for every output */
     gadgets_redock(wm);                                         /* the cards that nobody moved follow the output's edge */
+    pet_fit(wm);                                                /* Tom's floor */
     damage_all(wm);
 }
 
@@ -950,6 +955,8 @@ void lm_wm_window_set_geometry(struct lm_window *w, const struct lm_rect *g)
     } else if (resized && win_is_card(w)) {
         if (!WIN(w)->card_moved)
             card_arrange(wm, w);
+    } else if (resized && win_is_pet(w)) {
+        pet_fit(wm);                                            /* (his feet stay on the floor) */
     } else if (resized && win_is_desktop(w)) {
         /* the wm sized it: nothing to fit */
     } else if (resized && win_is_gadget(w)) {
@@ -994,6 +1001,10 @@ void lm_wm_window_map(struct lm_window *w)
         return;
     if (win_is_desktop(w)) {
         desktop_map(wm, w);
+        return;
+    }
+    if (win_is_pet(w)) {
+        pet_map(wm, w);
         return;
     }
     if (win_is_gadget(w)) {
@@ -1122,7 +1133,7 @@ void lm_wm_window_unmap(struct lm_window *w)
 
 void lm_wm_window_request_maximize(struct lm_window *w, bool maximize)
 {
-    if (win_is_gadget(w) || win_is_desktop(w) || win_is_card(w))
+    if (win_is_gadget(w) || win_is_desktop(w) || win_is_card(w) || win_is_pet(w))
         return;
     struct lm_wm *wm = w->wm;
     struct wm_win *ww = WIN(w);
@@ -1180,7 +1191,7 @@ void lm_wm_window_request_tile(struct lm_window *w, uint32_t edge)
 
 void lm_wm_window_request_fullscreen(struct lm_window *w, bool fullscreen)
 {
-    if (win_is_gadget(w) || win_is_desktop(w) || win_is_card(w))
+    if (win_is_gadget(w) || win_is_desktop(w) || win_is_card(w) || win_is_pet(w))
         return;
     struct lm_wm *wm = w->wm;
     struct wm_win *ww = WIN(w);
@@ -1201,7 +1212,7 @@ void lm_wm_window_request_fullscreen(struct lm_window *w, bool fullscreen)
 
 void lm_wm_window_request_minimize(struct lm_window *w)
 {
-    if (win_is_gadget(w) || win_is_desktop(w) || win_is_card(w))
+    if (win_is_gadget(w) || win_is_desktop(w) || win_is_card(w) || win_is_pet(w))
         return;
     struct lm_wm *wm = w->wm;
     if (!w->mapped || w->minimized)
@@ -1516,7 +1527,7 @@ void lm_wm_pick(struct lm_wm *wm, double x, double y, struct lm_pick *out)
             out->sy = sy;
             return;
         }
-        if ((w->states & LM_WINDOW_FULLSCREEN) || win_is_gadget(w) || win_is_desktop(w) || win_is_card(w))
+        if ((w->states & LM_WINDOW_FULLSCREEN) || win_is_gadget(w) || win_is_desktop(w) || win_is_card(w) || win_is_pet(w))
             continue;
         struct lm_frame_info f;
         frame_info(wm, w, &f);

@@ -25,6 +25,7 @@
 #include <strings.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "aiconf.h"
@@ -815,6 +816,8 @@ static void build_desktop(struct app *a, int x, int y, int w)
         add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, !strcmp(st, "ok") ? "Wallpaper loaded." : st);
     y += ROW_H + 4;                                     /* (below the wallpaper, so the rows above keep their places) */
     add_check(a, x, y, w, "Icons of the files in ~/Desktop", "desktop-icons", kv_int(a, "desktop-icons", 1) != 0);
+    y += ROW_H;
+    add_check(a, x, y, w, "Tom, the cat, walks at the bottom of the screen", "tom", kv_int(a, "tom", 0) != 0);
 }
 
 static struct widget *add_radio(struct app *a, int x, int y, int w, const char *text, const char *key, const char *arg, bool on)
@@ -2760,6 +2763,74 @@ static void sec_send(struct app *a, bool remove)
     a->win.redraw = true;
 }
 
+/* The page that was open last, kept by its name in $XDG_CONFIG_HOME/mellagui/settings-panel.conf (not settings.conf: that one is the compositor's).
+ * $MELLAGUI_SETTINGS_PAGE=0 keeps nothing and opens on Input (the tests). */
+static bool page_file(char *path, size_t n, bool make)
+{
+    const char *off = getenv("MELLAGUI_SETTINGS_PAGE"), *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+    char dir[900];
+    if (off && !strcmp(off, "0"))
+        return false;
+    if (xdg && *xdg == '/')
+        snprintf(dir, sizeof(dir), "%s", xdg);
+    else if (home && *home)
+        snprintf(dir, sizeof(dir), "%s/.config", home);
+    else
+        return false;
+    if (make)
+        mkdir(dir, 0755);
+    size_t len = strlen(dir);
+    snprintf(dir + len, sizeof(dir) - len, "/mellagui");
+    if (make)
+        mkdir(dir, 0755);
+    return snprintf(path, n, "%s/settings-panel.conf", dir) < (int)n;
+}
+
+static enum page page_load(void)
+{
+    char path[1024], line[64];
+    FILE *f = page_file(path, sizeof(path), false) ? fopen(path, "r") : NULL;
+    enum page page = PAGE_INPUT;
+    if (!f)
+        return page;
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (strncmp(line, "page=", 5))
+            continue;
+        for (int i = 0; i < N_PAGES; i++)
+            if (!strcmp(line + 5, PAGE_NAMES[i]))
+                page = (enum page)i;
+    }
+    fclose(f);
+    return page;
+}
+
+static void page_save(enum page page)
+{
+    char path[1024];
+    FILE *f = page_file(path, sizeof(path), true) ? fopen(path, "w") : NULL;
+    if (!f)
+        return;
+    fprintf(f, "page=%s\n", PAGE_NAMES[page]);
+    fclose(f);
+}
+
+/* A page comes up (a tab was pressed, or the panel opens on the one it was left on). */
+static void page_enter(struct app *a, enum page page)
+{
+    a->page = page;
+    a->win.redraw = true;
+    if (page == PAGE_SOUND)
+        send_set(a, "audio-rescan", "1");               /* ask `pactl` again: devices come and go */
+    if (page == PAGE_SECURITY) {
+        sec_wipe(a);
+        a->sec_minutes = kv_int(a, "lock-timeout", 0);
+        a->sec_blank = kv_int(a, "lock-blank", 1);
+        a->sec_start = kv_int(a, "lock-start", 0) != 0;
+        a->sec_vt = kv_int(a, "lock-vt", 1) != 0;
+    }
+}
+
 static void activate(struct app *a, int idx)
 {
     const struct widget *w = &a->wd[idx];
@@ -2770,18 +2841,9 @@ static void activate(struct app *a, int idx)
         help_open(a, w->text, w->arg);
         break;
     case W_TAB:
-        a->page = (enum page)atoi(w->arg);
         a->focus = idx;
-        a->win.redraw = true;
-        if (a->page == PAGE_SOUND)
-            send_set(a, "audio-rescan", "1");           /* ask `pactl` again: devices come and go */
-        if (a->page == PAGE_SECURITY) {
-            sec_wipe(a);
-            a->sec_minutes = kv_int(a, "lock-timeout", 0);
-            a->sec_blank = kv_int(a, "lock-blank", 1);
-            a->sec_start = kv_int(a, "lock-start", 0) != 0;
-            a->sec_vt = kv_int(a, "lock-vt", 1) != 0;
-        }
+        page_enter(a, (enum page)atoi(w->arg));
+        page_save(a->page);
         break;
     case W_CHECK:
         if (!strcmp(w->key, "sec-start")) {
@@ -3809,6 +3871,7 @@ int main(int argc, char **argv)
     if (wlwin_open(&a.win, "Settings", "mellagui.settings", DEFAULT_W, DEFAULT_H, 520, 420) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
+    page_enter(&a, page_load());                        /* where it was left */
     while (wlwin_step(&a.win, -1))
         ;
     wlwin_destroy(&a.win);

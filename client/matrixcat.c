@@ -409,7 +409,7 @@ static struct mcat_state state_at(float t)
     }
     const struct seg *sg = &g_seg[i];
     float tau = f - acc, u = sat(tau / sg->dur);
-    struct mcat_state st = { sg->b.x, sg->b.z, sg->b.yaw, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    struct mcat_state st = { .x = sg->b.x, .z = sg->b.z, .yaw = sg->b.yaw };
     float x, z, dx, dz;
     switch (sg->kind) {
     case K_SIT:
@@ -542,6 +542,10 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     c->neck[0] = 0.0f;
     c->neck[1] = mixf(mixf(0.40f, 0.20f, lie), 0.355f + bob, stand);
     c->neck[2] = mixf(mixf(0.04f, 0.215f, lie), 0.255f, stand);
+    float bow = st.bow * stand, nap = st.sleep * lie, wash = fabsf(st.wash) * (1.0f - stand) * (1.0f - lie), washm = st.wash < 0.0f ? -1.0f : 1.0f;
+    float lick = sinf(t * 15.0f) * wash;
+    c->neck[1] += -0.135f * bow - 0.065f * nap - 0.020f * wash;
+    c->neck[2] += 0.030f * bow + 0.020f * nap + 0.045f * wash;
     c->glyph = glyph;
     c->nglyph = nglyph;
     memcpy(c->ldir, ldir, sizeof(c->ldir));
@@ -557,6 +561,17 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     struct hang h = head_at(t, cam_yaw, cam_pitch);
     h.yaw += 0.03f * sinf(t * 0.7f);                                     /* it is never quite still */
     h.pitch += 0.02f * sinf(t * 0.9f + 1.0f) + 0.10f * lie - 0.25f * st.tuck + 0.10f * st.crouch + 0.025f * sinf(6.2831853f * 2.0f * phase) * st.walk * stand;   /* (lying, the head rests lower; walking, it bobs) */
+    if (nap > 0.0f) {                                                    /* asleep: the head down and to a side, still */
+        h.yaw = mixf(h.yaw, 0.35f, nap);
+        h.pitch = mixf(h.pitch, 0.42f, nap);
+        h.roll = mixf(h.roll, 0.22f, nap);
+    }
+    if (wash > 0.0f) {                                                   /* washing: the head down to the paw, nodding with the licks */
+        h.yaw = mixf(h.yaw, 0.22f * washm, wash);
+        h.pitch = mixf(h.pitch, 0.48f, wash) + 0.09f * lick;
+        h.roll = mixf(h.roll, -0.20f * washm, wash);
+    }
+    h.pitch -= 0.22f * bow;                                              /* (stretching, he looks ahead) */
     c->head_yaw = h.yaw;
     c->head_pitch = h.pitch;
     float ry[9], rx[9], rz[9];
@@ -568,16 +583,19 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
 
     float tb = fmodf(t + 1.3f, 4.6f);                                    /* a blink every few seconds */
     c->eye_open = tb < 0.18f ? 1.0f - 0.92f * sinf(3.14159265f * tb / 0.18f) : 1.0f;
+    c->eye_open = mixf(c->eye_open, 0.08f, fmaxf(nap, 0.75f * wash));
 
     /* the body */
     c->n = 0;
-    float br = 1.0f + 0.016f * sinf(t * 6.2831853f / 3.4f);               /* breathing */
+    float br = 1.0f + mixf(0.016f * sinf(t * 6.2831853f / 3.4f), 0.030f * sinf(t * 6.2831853f / 4.8f), nap);     /* breathing (deeper and slower asleep) */
     for (size_t i = 0; i < sizeof(body_defs) / sizeof(body_defs[0]); i++) {
         const struct pdef *d = &body_defs[i];
         float v[6];
         for (int k = 0; k < 6; k++)
             v[k] = mixf(mixf(d->s[k], d->l[k], lie), d->t[k], stand);
         v[1] += bob;
+        float fore = sat((v[2] + 0.13f) / 0.34f);                        /* how far to the front this part is */
+        v[1] += bow * (0.025f * (1.0f - fore) - 0.135f * fore);
         v[3] *= i == 4 ? 1.24f : 1.14f;                                          /* a stout, long-haired cat: the trunk is wider (the ruff most) ... */
         v[4] *= i == 4 ? 1.12f : 1.07f;
         v[5] *= 1.07f;
@@ -607,7 +625,7 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             paw[k] = mixf(mixf(d->paw[0][k], d->paw[1][k], lie), d->paw[2][k], stand);
             pr[k] = mixf(mixf(d->pr[0][k], d->pr[1][k], lie), d->pr[2][k], stand);
         }
-        hip[1] += bob * stand;
+        hip[1] += bob * stand + (d->rear ? 0.025f : -0.130f) * bow;
         dz += (d->rear ? -0.09f : 0.11f) * st.stretch;                    /* a hop: the legs reach out while he rises and lands ... */
         dy += 0.085f * st.tuck;                                          /* ... and are tucked at the top */
         float sh[3] = { d->hip[2][0], d->hip[2][1] + bob, d->hip[2][2] }, sp[3] = { d->paw[2][0], d->paw[2][1] + dy, d->paw[2][2] + dz };       /* the standing leg */
@@ -623,6 +641,19 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             float ks[3] = { 0.5f * (sh[0] + sp[0]), 0.5f * (sh[1] + sp[1]) + bend * ny, 0.5f * (sh[2] + sp[2]) + bend * nz };
             for (int k = 0; k < 3; k++)
                 knee[k] = mixf(mixf(d->knee[0][k], d->knee[1][k], lie), ks[k], stand);
+        }
+        if (!d->rear && bow > 0.0f) {                                    /* a stretch: the fore legs lie out in front of him */
+            paw[2] += 0.150f * bow;
+            knee[1] = mixf(knee[1], 0.050f, bow);
+            knee[2] = mixf(knee[2], 0.245f, bow);
+        }
+        if (!d->rear && wash > 0.0f && m == washm) {                     /* a fore paw lifted to the mouth, in front of the ruff */
+            knee[0] = mixf(knee[0], 0.095f, wash);
+            knee[1] = mixf(knee[1], 0.215f, wash);
+            knee[2] = mixf(knee[2], 0.235f, wash);
+            paw[0] = mixf(paw[0], 0.040f, wash);
+            paw[1] = mixf(paw[1], 0.318f + 0.018f * lick, wash);
+            paw[2] = mixf(paw[2], 0.272f, wash);
         }
         struct mcat_tube *tb = &c->tube[1 + leg];
         tb->n = 3;
@@ -644,6 +675,16 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             { 0.0f, 0.30f, -0.25f, 0.052f, 0.0f }, { 0.0f, 0.37f, -0.32f, 0.054f, 0.1f }, { 0.0f, 0.47f, -0.37f, 0.052f, 0.25f },
             { 0.0f, 0.57f, -0.38f, 0.048f, 0.45f }, { 0.0f, 0.65f, -0.36f, 0.044f, 0.65f }, { 0.0f, 0.71f, -0.32f, 0.040f, 0.8f },
             { 0.0f, 0.74f, -0.27f, 0.035f, 0.9f }, { 0.0f, 0.745f, -0.22f, 0.030f, 1.0f } };
+        static const float tout[8][3] = {                                /* sitting, lying loose to the side with the tip up */
+            { 0.13f, 0.070f, -0.21f }, { 0.22f, 0.065f, -0.23f }, { 0.31f, 0.058f, -0.23f }, { 0.39f, 0.052f, -0.20f },
+            { 0.46f, 0.048f, -0.15f }, { 0.51f, 0.050f, -0.08f }, { 0.53f, 0.075f, -0.02f }, { 0.52f, 0.125f, 0.01f } };
+        static const float tback[8][3] = {                               /* ... and straight out behind (where it goes from one side to the other) */
+            { 0.0f, 0.080f, -0.23f }, { 0.0f, 0.065f, -0.30f }, { 0.01f, 0.058f, -0.36f }, { 0.02f, 0.052f, -0.42f },
+            { 0.04f, 0.048f, -0.47f }, { 0.06f, 0.047f, -0.52f }, { 0.09f, 0.050f, -0.56f }, { 0.13f, 0.070f, -0.58f } };
+        static const float tlow[8][3] = {                                /* standing, carried low with the tip turned up */
+            { 0.0f, 0.300f, -0.25f }, { 0.0f, 0.285f, -0.32f }, { 0.0f, 0.245f, -0.38f }, { 0.0f, 0.200f, -0.43f },
+            { 0.0f, 0.170f, -0.49f }, { 0.0f, 0.165f, -0.54f }, { 0.0f, 0.190f, -0.58f }, { 0.0f, 0.235f, -0.60f } };
+        float over = sat(st.swap) * 2.0f, loose = sat(st.loose), low = sat(st.low);
         /* lying, the tail is anywhere: every 14 s a new random pose (the side, how far it curls, which way it first goes, how high the tip is), slid into over 2.5 s */
         float lieP[8][4];
         if (lie > 0.001f) {
@@ -675,12 +716,21 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
         tb->part = P_TAIL;
         for (int i = 0; i < 8; i++) {
             float sx = tl[i][0] + tl[i][4] * sw, sy = tl[i][1], sz2 = tl[i][2] + 0.7f * tl[i][4] * sz, sr = tl[i][3];
+            sx = mixf(sx, tout[i][0] + tl[i][4] * sw, loose);
+            sy = mixf(sy, tout[i][1] + (i >= 6 ? 0.8f * sw : 0.0f), loose);
+            sz2 = mixf(sz2, tout[i][2] + 0.7f * tl[i][4] * sz, loose);
+            if (over > 0.0f) {                                           /* round the other side, by way of straight behind */
+                float k = over <= 1.0f ? over : 2.0f - over;             /* 0 on a side .. 1 straight behind */
+                sx = mixf(over <= 1.0f ? sx : -sx, tback[i][0], k);
+                sy = mixf(sy, tback[i][1], k);
+                sz2 = mixf(sz2, tback[i][2], k);
+            }
             if (lie > 0.001f) {
                 sx = mixf(sx, lieP[i][0], lie); sy = mixf(sy, lieP[i][1], lie); sz2 = mixf(sz2, lieP[i][2], lie); sr = mixf(sr, lieP[i][3], lie);
             }
             tb->p[i][0] = mixf(sx, ts[i][0] + ts[i][4] * sw2, stand);
-            tb->p[i][1] = mixf(sy, ts[i][1] + bob, stand);
-            tb->p[i][2] = mixf(sz2, ts[i][2], stand);
+            tb->p[i][1] = mixf(sy, mixf(ts[i][1], tlow[i][1], low) + bob, stand);
+            tb->p[i][2] = mixf(sz2, mixf(ts[i][2], tlow[i][2], low), stand);
             tb->p[i][3] = mixf(sr, ts[i][3], stand) * 1.12f;                    /* (a bushy tail) */
         }
     }
@@ -729,7 +779,7 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     float fw[3] = { fb[0] * c->cy + fb[2] * c->sy, fb[1], -fb[0] * c->sy + fb[2] * c->cy };
     float dx = cam[0] - hw[0], dy = cam[1] - hw[1], dz = cam[2] - hw[2], dl = sqrtf(dx * dx + dy * dy + dz * dz);
     c->look = dl > 1e-3f ? (fw[0] * dx + fw[1] * dy + fw[2] * dz) / dl : 0.0f;
-    c->glow = sstep(0.90f, 0.985f, c->look) * (0.88f + 0.12f * sinf(t * 4.1f));
+    c->glow = sstep(0.90f, 0.985f, c->look) * (0.88f + 0.12f * sinf(t * 4.1f)) * (1.0f - fmaxf(nap, wash));
 
     c->centre[0] = c->pos[0];
     c->centre[1] = c->pos[1] + 0.36f * c->scale;

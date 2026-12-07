@@ -2,6 +2,7 @@
 """Stand-ins for the programs mellagui-server's root helper runs, told apart by the name they are called by (links in a folder that
 $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
 
+  systemctl enable|disable X.timer     also appends "X.timer enabled|disabled" to $root/timers-state (tests/fake_systemctl.py's list-unit-files reads it)
   systemctl ...            exit 0 (1 with a message while the file $MELLAGUI_HELPER_ROOT/fail-systemctl exists)
   sshd -t                  refuses a drop-in file with the word BROKEN in it
   sshd -T                  port 22 (or $FAKE_SSHD_PORTS: "22,22222"), password logins on, root with a key only
@@ -46,6 +47,9 @@ def text(path):
 if name == 'systemctl' and os.path.exists(root + '/fail-systemctl'):
     print('Job for the unit failed.')
     sys.exit(1)
+if name == 'systemctl' and args[:1] in (['enable'], ['disable']) and args[-1].endswith('.timer'):      # (the Schedule page: the state the stand-in list-unit-files tells)
+    with open(root + '/timers-state', 'a') as f:
+        f.write('%s %sd\n' % (args[-1], args[0]))
 if name == 'sshd' and args == ['-t'] and 'BROKEN' in text('/etc/ssh/sshd_config.d/00-mellagui.conf'):
     print('00-mellagui.conf line 2: Bad configuration option')
     sys.exit(255)

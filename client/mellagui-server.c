@@ -66,6 +66,7 @@
 #include "srvai.h"
 #include "srvcont.h"
 #include "srvdisk.h"
+#include "srvtimer.h"
 #include "srvfstab.h"
 #include "srvedit.h"
 #include "srvform.h"
@@ -260,8 +261,8 @@ struct show {                           /* systemctl show UNIT */
     bool valid;
 };
 
-enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES, P_HISTORY, P_AI, P_UPDATES, P_DISKS };
-static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes", "history", "assistant", "updates", "disks" };
+enum page { P_HOST, P_ALERTS, P_LOGS, P_STATS, P_USERS, P_GROUPS, P_SERVICE, P_SVCS, P_CHANGES, P_HISTORY, P_AI, P_UPDATES, P_DISKS, P_TIMERS };
+static const char *const PAGE_NAMES[] = { "host", "alerts", "logs", "stats", "users", "groups", "service", "all", "changes", "history", "assistant", "updates", "disks", "schedule" };
 
 enum side_kind { S_HEAD, S_PAGE, S_ENTRY };
 struct side_item {
@@ -271,7 +272,7 @@ struct side_item {
     char label[100];
 };
 
-enum jkind { J_FILES, J_UNITS, J_SHOW, J_ULOG, J_LOG, J_ERRS, J_AI, J_APT, J_DISKS };
+enum jkind { J_FILES, J_UNITS, J_SHOW, J_ULOG, J_LOG, J_ERRS, J_AI, J_APT, J_DISKS, J_TIMERS, J_TFILES };
 struct job {
     enum jkind kind;
     char *argv[24];
@@ -291,14 +292,14 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR };    /* what was asked for before logging in */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER };    /* what was asked for before logging in */
 enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK, T_CTR };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
@@ -493,6 +494,9 @@ struct app {
     struct srv_ctr ctr[SRV_CTR_MAX];    /* the containers of Docker and LXD (the helper reads them: for the administrator) */
     int nctr, ctr_state;                /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (ctr_err says why) */
     char ctr_err[300];
+    struct srv_timer tm[SRV_TIMER_MAX]; /* the systemd timers (the Schedule page; readable by anyone, turning one needs the administrator) */
+    int ntm, tm_state;                  /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (tm_err says why) */
+    char tm_err[200], tm_files[24000];  /* tm_files: what list-unit-files said, kept because the two answers come in either order */
     /* the address form of the Network page */
     int net_state;                      /* 0 not asked, 1 asked, 2 the form is there, 3 it cannot be (net_err says why) */
     bool net_there, net_touched;        /* the drop-in file exists; the form was changed */
@@ -982,6 +986,7 @@ static void side_build(struct app *a)
     side_add(a, S_PAGE, P_STATS, 0, "Stats");
     side_add(a, S_PAGE, P_UPDATES, 0, "Updates");
     side_add(a, S_PAGE, P_DISKS, 0, "Disks");
+    side_add(a, S_PAGE, P_TIMERS, 0, "Schedule");
     side_add(a, S_HEAD, P_USERS, 0, "ACCOUNTS");
     side_add(a, S_PAGE, P_USERS, 0, "Users");
     side_add(a, S_PAGE, P_GROUPS, 0, "Groups");
@@ -1436,6 +1441,23 @@ static void job_done(struct app *a, const struct job *j, int rc, char *out)
         } else {
             a->blk_state = 3;
             snprintf(a->blk_err, sizeof(a->blk_err), "lsblk: %.140s", out[0] ? out : "it did not answer");
+        }
+        a->win.redraw = true;
+        break;
+    case J_TFILES:
+        snprintf(a->tm_files, sizeof(a->tm_files), "%s", rc == 0 ? out : "");
+        srv_timer_states(a->tm_files, a->tm, a->ntm);
+        a->win.redraw = true;
+        break;
+    case J_TIMERS:
+        if (rc == 0) {
+            a->ntm = srv_timer_parse(out, a->tm, SRV_TIMER_MAX);
+            srv_timer_states(a->tm_files, a->tm, a->ntm);
+            a->tm_state = 2;
+            a->tm_err[0] = 0;
+        } else {
+            a->tm_state = 3;
+            snprintf(a->tm_err, sizeof(a->tm_err), "systemctl: %.150s", out[0] ? out : "it did not answer");
         }
         a->win.redraw = true;
         break;
@@ -1980,6 +2002,11 @@ static void queue_page(struct app *a)
         read_mounts(a);
         a->blk_state = 1;
         JOB(a, J_DISKS, "disks", 10000, prog("MELLAGUI_LSBLK", "lsblk"), "-J", "-b", "-o", "NAME,TYPE,SIZE,FSTYPE,LABEL,UUID,PARTUUID,PARTLABEL,MOUNTPOINTS,MODEL,RM,RO,ROTA");
+    } else if (a->page == P_TIMERS) {
+        const char *sc = prog("MELLAGUI_SYSTEMCTL", "systemctl");
+        a->tm_state = 1;
+        JOB(a, J_TFILES, "", 15000, sc, "list-unit-files", "--type=timer", "--no-legend", "--no-pager");
+        JOB(a, J_TIMERS, "", 15000, sc, "list-timers", "--all", "--no-pager", "--output=json");
     }
 }
 
@@ -4006,6 +4033,7 @@ static void disk_health(struct app *a, const char *name)
 }
 
 static void ctr_act(struct app *a, const char *engine, const char *name, int verb);
+static void timer_act(struct app *a, const char *unit, int verb);
 
 static void run_pending(struct app *a)
 {
@@ -4034,6 +4062,8 @@ static void run_pending(struct app *a)
         web_ask(a, a->pend.j >= 2, a->pend.path, a->pend.j % 2);
     else if (what == PEND_REBOOT)
         reboot_ask(a);
+    else if (what == PEND_TIMER)
+        timer_act(a, a->pend.path, a->pend.j);
     else if (what == PEND_CTR) {
         char eng[16], nm[100];
         if (sscanf(a->pend.path, "%15s %99s", eng, nm) == 2)
@@ -4172,6 +4202,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         a->web_scanned = false;
         a->blk_state = 0;                                               /* (a mount moved: the drives are read again) */
         a->ctr_state = 0;                                               /* (a container moved: they are read again) */
+        a->tm_state = 0;                                                /* (a timer moved: so are the timers) */
         if (a->op.s) {
             op_end(a, ok, ok ? a->acct_what : why);
         } else {
@@ -4802,6 +4833,59 @@ static int paint_disks(struct app *a, int y)
 {
     int x = SIDE_W + PAD, cw = content_w(a);
     return paint_drives(a, x, y, cw);
+}
+
+/* The Schedule page: what systemd runs by the clock. */
+static int paint_timers(struct app *a, int y)
+{
+    struct wlwin *w = &a->win;
+    int x = SIDE_W + PAD, cw = content_w(a);
+    heading(a, x, y, cw, "Timers");
+    y += 34;
+    if (a->tm_state == 3) {
+        wlwin_text(w, x, y, a->tm_err, 1, lm_theme.error, cw);
+        return y + ROW_H + 10;
+    }
+    if (a->tm_state != 2) {
+        wlwin_text(w, x, y, "Looking ...", 1, COL_DIM, cw);
+        return y + ROW_H + 10;
+    }
+    long long now_s = (long long)time(NULL);
+    if (!a->ntm)
+        wlwin_text(w, x, y, "No timers.", 1, COL_DIM, cw), y += ROW_H + 10;
+    for (int i = 0; i < a->ntm; i++) {
+        const struct srv_timer *t = &a->tm[i];
+        bool busy = a->action_busy;
+        wlwin_round_fill(w, x, y, cw, 48, 12, COL_CARD);
+        wlwin_round_fill(w, x + 14, y + 19, 10, 10, 5, t->enabled == 1 ? lm_theme.btn_green : lm_theme.btn_grey);
+        wlwin_text_bold(w, x + 34, y + 6, t->unit, 1, COL_BRIGHT, cw - 330);
+        char sp[48], l1[160];
+        int n = 0;
+        if (t->next_us > 0) {
+            srv_timer_span(t->next_us / 1000000 - now_s, sp, sizeof(sp));
+            n = snprintf(l1, sizeof(l1), t->next_us / 1000000 >= now_s ? "next in %s" : "was due %s ago", sp);
+        } else {
+            n = snprintf(l1, sizeof(l1), "%s", t->enabled == 1 ? "nothing planned" : "off");
+        }
+        if (t->last_us > 0) {
+            srv_timer_span(now_s - t->last_us / 1000000, sp, sizeof(sp));
+            snprintf(l1 + n, sizeof(l1) - (size_t)n, "   last ran %s ago", sp);
+        } else {
+            snprintf(l1 + n, sizeof(l1) - (size_t)n, "   has not run");
+        }
+        wlwin_text(w, x + 34, y + 26, l1, 1, t->enabled == 1 ? COL_TEXT : COL_DIM, cw - 330);
+        int rx = x + cw - 14;
+        if (t->enabled >= 0) {
+            const char *sw = t->enabled == 1 ? "Turn off" : "Turn on";
+            rx -= text_w(sw) + 28;
+            pill_colour(a, rx, y + 11, sw, t->enabled == 1 ? lm_theme.btn_grey : lm_theme.btn_blue, t->enabled == 1 ? lm_theme.btn_grey_lit : lm_theme.btn_blue_lit, H_TMTOGGLE, i, !busy);
+            rx -= 8;
+        }
+        rx -= text_w("Run now") + 28;
+        pill_colour(a, rx, y + 11, "Run now", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_TMRUN, i, !busy && srv_unit_ok(t->activates));
+        y += 56;
+    }
+    return y + 6;
 }
 
 static int paint_updates(struct app *a, int y)
@@ -6179,6 +6263,43 @@ static void ctr_act(struct app *a, const char *engine, const char *name, int ver
     helper_step(a, T_ACCT, cmd, verb == 2 ? NULL : undo, what, verb == 2 ? "" : wu, verb == 2 ? "" : wd, NULL, 0);
 }
 
+/* One timer: verb 0 turns it on or off (whichever it is not: a step that Ctrl+Z takes back), 1 runs its service now (nothing to take back). */
+static void timer_act(struct app *a, const char *unit, int verb)
+{
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_TIMER, verb, unit);
+        return;
+    }
+    const struct srv_timer *t = NULL;
+    for (int i = 0; i < a->ntm; i++)
+        if (!strcmp(a->tm[i].unit, unit))
+            t = &a->tm[i];
+    if (!t || !srv_timer_ok(unit))
+        return;
+    char cmd[240], undo[240], what[240], wu[160], wd[160];
+    if (verb == 1) {
+        if (!srv_unit_ok(t->activates)) {
+            msg(a, "%s", "This timer does not start a service this program may run");
+            return;
+        }
+        snprintf(cmd, sizeof(cmd), "unit restart %s", t->activates);
+        snprintf(what, sizeof(what), "Started %s", t->activates);
+        helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
+        return;
+    }
+    if (t->enabled < 0) {
+        msg(a, "%s", "This timer is part of the system (or masked): it is left alone");
+        return;
+    }
+    bool on = t->enabled == 0;
+    snprintf(cmd, sizeof(cmd), "unit %s %s", on ? "enable" : "disable", unit);
+    snprintf(undo, sizeof(undo), "unit %s %s", on ? "disable" : "enable", unit);
+    snprintf(what, sizeof(what), "Turned %s %s", on ? "on" : "off", unit);
+    snprintf(wu, sizeof(wu), "%s is turned %s again.", unit, on ? "off" : "on");
+    snprintf(wd, sizeof(wd), "%s is turned %s again.", unit, on ? "on" : "off");
+    helper_step(a, T_ACCT, cmd, undo, what, wu, wd, NULL, 0);
+}
+
 /* The names that have a Samba password (root only: pdbedit -L); asked once the administrator is in and again after every change. */
 static void smbu_ask(struct app *a)
 {
@@ -7349,6 +7470,7 @@ static void paint(struct wlwin *w)
     case P_AI: end = paint_ai(a, y); break;
     case P_UPDATES: end = paint_updates(a, y); break;
     case P_DISKS: end = paint_disks(a, y); break;
+    case P_TIMERS: end = paint_timers(a, y); break;
     }
     int ch = end - y + 18 + 10;
     if (ch != a->content_h) {                                           /* the height changed (a list came): clamp again on the next picture */
@@ -7398,6 +7520,11 @@ static void paint(struct wlwin *w)
     case P_DISKS:
         snprintf(sub, sizeof(sub), a->blk_state == 2 ? "%d device%s" : "Looking ...", a->nblk, a->nblk == 1 ? "" : "s");
         paint_header(a, "Disks", sub, 0, lm_theme.icon_files, "Dsk");
+        pill(a, w->bw - PAD - text_w("Look again") - 28, (HEAD_H - 26) / 2, "Look again", H_RELOAD, 0, false);
+        break;
+    case P_TIMERS:
+        snprintf(sub, sizeof(sub), a->tm_state == 2 ? "%d timer%s" : "Looking ...", a->ntm, a->ntm == 1 ? "" : "s");
+        paint_header(a, "Schedule", sub, 0, lm_theme.icon_settings, "Tim");
         pill(a, w->bw - PAD - text_w("Look again") - 28, (HEAD_H - 26) / 2, "Look again", H_RELOAD, 0, false);
         break;
     case P_USERS:
@@ -7481,6 +7608,11 @@ static void dump(struct app *a)
     if (!f)
         return;
     const struct entry *e = cur_entry(a);
+    if (a->page == P_TIMERS) {
+        fprintf(f, "timers state=%d n=%d err=%s\n", a->tm_state, a->ntm, a->tm_err);
+        for (int i = 0; i < a->ntm; i++)
+            fprintf(f, "timer %d %s activates=%s next=%lld last=%lld enabled=%d\n", i, a->tm[i].unit, a->tm[i].activates, a->tm[i].next_us, a->tm[i].last_us, a->tm[i].enabled);
+    }
     if (a->page == P_DISKS) {
         fprintf(f, "drives state=%d n=%d err=%s\n", a->blk_state, a->nblk, a->blk_err);
         for (int i = 0; i < a->nblk; i++)
@@ -7789,6 +7921,11 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_CTRACT:
         if (h->arg >= 0 && h->arg / 3 < a->nctr)
             ctr_act(a, a->ctr[h->arg / 3].engine, a->ctr[h->arg / 3].name, h->arg % 3);
+        break;
+    case H_TMTOGGLE:
+    case H_TMRUN:
+        if (h->arg >= 0 && h->arg < a->ntm)
+            timer_act(a, a->tm[h->arg].unit, h->kind == H_TMRUN);
         break;
     case H_CTRLOOK:
         a->ctr_state = 0;
@@ -8759,6 +8896,25 @@ static int selftest(void)
                     CHECK(!srv_nfs_add(ex, strlen(ex), "/srv/c", "bad(", &nl));
                 }
                 {
+                    static const char *const tj = "[{\"next\":1796629140000000,\"last\":1796627341470914,\"unit\":\"backup.timer\",\"activates\":\"backup.service\"},"
+                                                  "{\"next\":0,\"unit\":\"old.timer\",\"activates\":\"old.service\"},{\"unit\":\"bad name.timer\"}]";
+                    struct srv_timer tm[4];
+                    int nt = srv_timer_parse(tj, tm, 4);
+                    CHECK(nt == 2 && !strcmp(tm[0].unit, "backup.timer") && tm[0].next_us == 1796629140000000LL && tm[0].last_us == 1796627341470914LL && tm[1].next_us == 0);
+                    srv_timer_states("backup.timer enabled enabled\nold.timer disabled enabled\nother.timer static -\n", tm, nt);
+                    CHECK(tm[0].enabled == 1 && tm[1].enabled == 0);
+                    srv_timer_states("backup.timer static -\n", tm, nt);
+                    CHECK(tm[0].enabled == -1 && tm[1].enabled == -1);
+                    char sp[40];
+                    srv_timer_span(45, sp, sizeof(sp));
+                    CHECK(!strcmp(sp, "45 s"));
+                    srv_timer_span(3 * 3600 + 12 * 60 + 5, sp, sizeof(sp));
+                    CHECK(!strcmp(sp, "3 h 12 min"));
+                    srv_timer_span(2 * 86400 + 4 * 3600, sp, sizeof(sp));
+                    CHECK(!strcmp(sp, "2 days 4 h"));
+                    CHECK(srv_timer_ok("a-b.timer") && !srv_timer_ok("a.service") && !srv_timer_ok(".timer") && !srv_timer_ok("a b.timer") && !srv_timer_ok("-x.timer"));
+                }
+                {
                     static const char *const ct = "@@docker\n{\"Names\":\"web,alias\",\"Image\":\"nginx\",\"State\":\"running\",\"Status\":\"Up 1 hour\",\"Ports\":\"80/tcp\"}\n"
                                                   "{\"Names\":\"-bad\",\"Image\":\"x\",\"State\":\"exited\"}\n@@lxd\n"
                                                   "[{\"name\":\"vm1\",\"type\":\"virtual-machine\",\"status\":\"Stopped\",\"config\":{},\"state\":null},"
@@ -8910,7 +9066,7 @@ static int selftest(void)
         a.cur = ssh;
         CHECK(switch_on(&a, &a.ent[ssh], 1));                           /* ssh.service is off, but its socket listens */
         side_build(&a);
-        CHECK(a.nside == 12 + a.nent + 2);
+        CHECK(a.nside == 13 + a.nent + 2);
         free(a.u);
     }
     {                                                                   /* apt's plan: updates, security, kept back, the log of the helper */
@@ -9120,6 +9276,8 @@ int main(int argc, char **argv)
                 a.win.redraw = true;
             }
         }
+        if (a.page == P_TIMERS && a.tm_state == 0 && !job_waiting(&a, J_TIMERS))
+            queue_page(&a);
         if (a.page == P_DISKS) {
             if (a.blk_state == 0 && !job_waiting(&a, J_DISKS))
                 queue_page(&a);

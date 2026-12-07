@@ -15621,7 +15621,7 @@ class TestServer(Base):
         ctl.tap(KEY_DOWN)
         self.dump(r'^page=logs')
         self.dump(r'^log 3 apache2 it broke$')
-        for _ in range(5):                                                        # Assistant, Stats, Updates, Disks, Users
+        for _ in range(6):                                                        # Assistant, Stats, Updates, Disks, Schedule, Users
             ctl.tap(KEY_DOWN)
         text = self.dump(r'^page=users')
         self.assertRegex(text, r'(?m)^user ada admin=1 groups=sudo, ada$')
@@ -15882,7 +15882,7 @@ class TestServer(Base):
 
     def go_to(self, steps, title):
         self.dump(r'^side entry Websites state=1')
-        for _ in range(steps + 3):                                                # host -> alerts, logs, ASSISTANT, stats, UPDATES, DISKS, users, groups, SSH, Websites (the callers count without the three)
+        for _ in range(steps + 4):                                                # host -> alerts, logs, ASSISTANT, stats, UPDATES, DISKS, SCHEDULE, users, groups, SSH, Websites (the callers count without the four)
             ctl.tap(KEY_DOWN)
         self.dump(r'^service %s ' % re.escape(title))
 
@@ -15993,10 +15993,10 @@ class TestServer(Base):
         self.press('discard')
         self.dump(r'^msg=The change of /etc/apache2/apache2\.conf is discarded  -  Ctrl\+Z brings it back$')
 
-        for _ in range(9):
+        for _ in range(10):
             ctl.tap(KEY_UP)
         self.dump(r'^page=host ')
-        for _ in range(11):                                                       # (History is in the sidebar now, under Alerts; the assistant, the updates and the disks too)
+        for _ in range(12):                                                       # (History is in the sidebar now, under Alerts; the assistant, the updates, the disks and the schedule too)
             ctl.tap(KEY_DOWN)
         self.dump(r'^service Websites ')
         self.end()
@@ -16417,7 +16417,7 @@ class TestServer(Base):
     # ---- people and groups (the helper's useradd, gpasswd ... are tests/fake_server_prog.py's, working on the small tree) ----
     def users_page(self):
         self.dump(r'^side entry Websites state=1')
-        for _ in range(7):                                                        # host -> alerts, logs, assistant, stats, updates, disks, users
+        for _ in range(8):                                                        # host -> alerts, logs, assistant, stats, updates, disks, schedule, users
             ctl.tap(KEY_DOWN)
         self.dump(r'^page=users')
 
@@ -17413,6 +17413,36 @@ class TestServer(Base):
         self.dump(r'^msg=Opened /srv/share$')
         with open(self.opened) as f:
             self.assertIn('mellagui-files %s/srv/share' % self.root, f.read())
+
+    # ---- the Schedule page: the systemd timers (tests/fake_systemctl.py lists three; the helper's systemctl is tests/fake_server_prog.py) ----
+    def test_the_timers_are_listed_with_when_they_run_and_whether_they_start_at_boot(self):
+        self.start()
+        self.to_page('schedule')
+        text = self.dump(r'^timers state=2 n=3 err=$')
+        self.assertRegex(text, r'(?m)^timer 0 backup\.timer activates=backup\.service next=\d+ last=\d+ enabled=1$')
+        self.assertRegex(text, r'(?m)^timer 1 systemd-tmpfiles-clean\.timer .* enabled=-1$')
+        self.assertRegex(text, r'(?m)^timer 2 cleanup\.timer activates=cleanup\.service next=0 last=0 enabled=0$')
+        self.assertIn('hit tmtoggle 0 ', text)
+        self.assertNotIn('hit tmtoggle 1 ', text, 'a timer of the system (static) has no switch')
+        self.assertEqual(self.helper_calls(), [], 'looking needs no administrator')
+
+    def test_a_timer_is_turned_off_and_on_and_run_now_through_the_helper(self):
+        self.start()
+        self.to_page('schedule')
+        self.dump(r'^timers state=2 n=3 ')
+        self.press('tmtoggle', 0)                                                 # backup.timer: Turn off (the login first)
+        self.log_in()
+        self.dump(r'^msg=Turned off backup\.timer')
+        self.dump(r'^timer 0 backup\.timer .* enabled=0$')
+        self.assertIn('systemctl disable --now backup.timer', self.helper_calls())
+        self.rail('undo')
+        self.yes()
+        self.dump(r'^msg=Undone: Turned off backup\.timer')
+        self.dump(r'^timer 0 backup\.timer .* enabled=1$')
+        self.assertIn('systemctl enable --now backup.timer', self.helper_calls())
+        self.press('tmrun', 0)
+        self.dump(r'^msg=Started backup\.service')
+        self.assertIn('systemctl restart backup.service', self.helper_calls())
 
     # ---- the Containers page: Docker and LXD (tests/fake_server_prog.py is `docker` and `lxc`) ----
     def to_service(self, title):

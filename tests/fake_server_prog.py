@@ -417,6 +417,16 @@ if name.startswith('mkfs.'):
     print('Creating filesystem on %s' % args[-1])
     open(root + '/formatted-' + os.path.basename(args[-1]), 'w').write(name + '\n')
     sys.exit(0)
+if name == 'crontab':                                                              # crontab -u USER - : the text on the input becomes the person's crontab ($root/var/spool/cron/crontabs/USER)
+    if args[:1] == ['-u'] and args[2:] == ['-'] and os.path.exists(root + '/fail-crontab'):
+        print('"-":3: bad minute\nerrors in crontab file, can\'t install.')
+        sys.exit(1)
+    if args[:1] == ['-u'] and args[2:] == ['-']:
+        with open(root + '/var/spool/cron/crontabs/' + args[1], 'w') as f:
+            f.write(sys.stdin.read())
+        sys.exit(0)
+    print('crontab: usage error')
+    sys.exit(1)
 if name in ('postqueue', 'postsuper'):
     import json, time
     qpath = root + '/mailq'

@@ -29,6 +29,7 @@
 
 #include "srvbackup.h"
 #include "srvcont.h"
+#include "srvcron.h"
 #include "srvdisk.h"
 #include "srvfstab.h"
 #include "srvmail.h"
@@ -1184,6 +1185,104 @@ static void ctr_cmd(const char *line)
     done(run(argv, out, sizeof(out)), out, past);
 }
 
+/* `crontab list` - the crontabs of the people (/var/spool/cron/crontabs/USER: only root reads them), as sections "@@USER" and the text of each;
+ * `crontab del USER LINENO HASH` - takes one line away: LINENO is the line the window saw and HASH (srv_cron_hash) the text it saw there, and when the
+ * line is not that any more (the file changed) nothing happens. What is left is given to `crontab -u USER -`, which checks it and puts it where cron reads it. */
+#define CRON_SPOOL "/var/spool/cron/crontabs"
+static void crontab_cmd(const char *line)
+{
+    char path[PATH_MAX];
+    if (!strcmp(line, "crontab list")) {
+        static char all[60000];
+        size_t at = 0;
+        snprintf(path, sizeof(path), "%s" CRON_SPOOL, g_root);
+        DIR *d = opendir(path);
+        char names[64][32];
+        int nn = 0;
+        for (struct dirent *e = d ? readdir(d) : NULL; e && nn < 64; e = readdir(d))
+            if (srv_cron_user_ok(e->d_name) && e->d_name[0] != '.')
+                snprintf(names[nn++], sizeof(names[0]), "%.31s", e->d_name);
+        if (d)
+            closedir(d);
+        for (int i = 0; i < nn; i++)
+            for (int j = i + 1; j < nn; j++)
+                if (strcmp(names[j], names[i]) < 0) {
+                    char t[32];
+                    memcpy(t, names[i], sizeof(t));
+                    memcpy(names[i], names[j], sizeof(t));
+                    memcpy(names[j], t, sizeof(t));
+                }
+        for (int i = 0; i < nn; i++) {
+            snprintf(path, sizeof(path), "%s" CRON_SPOOL "/%s", g_root, names[i]);
+            size_t n = 0;
+            char *t = slurp(path, &n);
+            if (!t)
+                continue;
+            if (n > 8000)
+                n = 8000;
+            if (at + n + 64 < sizeof(all)) {
+                at += (size_t)snprintf(all + at, sizeof(all) - at, "@@%s\n", names[i]);
+                memcpy(all + at, t, n);
+                at += n;
+                if (!n || all[at - 1] != '\n')
+                    all[at++] = '\n';
+            }
+            free(t);
+        }
+        reply_data("ok", all, at);
+        return;
+    }
+    char user[40], extra[8];
+    int lineno;
+    unsigned hash;
+    if (sscanf(line, "crontab del %31s %d %x %7s", user, &lineno, &hash, extra) != 3 || !srv_cron_user_ok(user) || lineno < 1) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    snprintf(path, sizeof(path), "%s" CRON_SPOOL "/%s", g_root, user);
+    size_t n = 0;
+    char *t = slurp(path, &n);
+    if (!t) {
+        reply("err", "%s has no crontab", user);
+        return;
+    }
+    static char keep[4200];
+    size_t kn = 0;
+    bool found = false;
+    int no = 0;
+    for (size_t pos = 0; pos < n;) {
+        size_t len = 0;
+        while (pos + len < n && t[pos + len] != '\n')
+            len++;
+        size_t used = len + (pos + len < n ? 1 : 0);
+        if (++no == lineno) {
+            char one[420], probe[480];
+            snprintf(one, sizeof(one), "%.*s", (int)(len < 400 ? len : 400), t + pos);
+            struct srv_cron c[1];
+            snprintf(probe, sizeof(probe), "@@%s\n%s\n", user, one);
+            found = srv_cron_hash(t + pos, len) == hash && srv_cron_parse_spool(probe, c, 1) == 1;
+        } else {
+            if (kn + used + 1 >= sizeof(keep)) {
+                free(t);
+                reply("err", "That crontab is too long for this program to rewrite: edit it by hand");
+                return;
+            }
+            memcpy(keep + kn, t + pos, len);
+            kn += len;
+            keep[kn++] = '\n';
+        }
+        pos += used;
+    }
+    free(t);
+    if (!found) {
+        reply("err", "That line is not there any more (the crontab changed): look again");
+        return;
+    }
+    char out[600];
+    const char *argv[] = { "crontab", "-u", user, "-", NULL };
+    done(run_in(argv, out, sizeof(out), keep, kn), out, "removed");
+}
+
 /* `backup run NAME` - starts, in the background, the backup that the file /etc/cron.d/mellagui-backup-NAME describes (the result is a line of its log);
  * `backup del NAME` - takes that file away (the copies it made stay). Both take the fields from the file's first line, check them again, and build the
  * command with srv_backup_command: what is written below that line is never run from here. */
@@ -1831,6 +1930,8 @@ int main(void)
                 mail_cmd(cmd);
             } else if (!strncmp(cmd, "backup ", 7)) {
                 backup_cmd(cmd);
+            } else if (!strncmp(cmd, "crontab ", 8)) {
+                crontab_cmd(cmd);
             } else if (!strncmp(cmd, "apache ", 7)) {
                 apache_cmd(cmd);
             } else if (!strncmp(cmd, "ufw ", 4)) {

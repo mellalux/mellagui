@@ -62,7 +62,7 @@ enum key_id {
     K_METRICS, K_METRICS_SET, K_METRICS_RESET,
     K_DOCK_0, K_DOCK_LAST = K_DOCK_0 + LM_DOCK_MAX - 1, K_DOCK_PUT, K_DOCK_DEL, K_DOCK_MOVE, K_DOCK_RESET, K_DOCK_OPTS, K_DOCK_SET,
     K_CLIP_0, K_CLIP_LAST = K_CLIP_0 + 4, K_CLIP_COUNT, K_CLIP_USE, K_CLIP_DEL, K_CLIP_CLEAR, K_FOCUS_BACK, K_GADGET_RESET,
-    K_NOTES_0, K_NOTES_LAST = K_NOTES_0 + 4, K_NOTES_COUNT, K_NOTES_UNREAD, K_NOTES_DEL, K_NOTES_CLEAR, K_NOTES_READ, K_POINTER_OUTPUT, K_CLIP_PNG, K_STARTUP_SOUND_PLAY, K_LAUNCHER_DEFAULTS, K_GADGET_ZOOM, K_SCREEN_OFF, K_TOM_SPAN, K_TOM_DOCK, K_COUNT
+    K_NOTES_0, K_NOTES_LAST = K_NOTES_0 + 4, K_NOTES_COUNT, K_NOTES_UNREAD, K_NOTES_DEL, K_NOTES_CLEAR, K_NOTES_READ, K_POINTER_OUTPUT, K_CLIP_PNG, K_STARTUP_SOUND_PLAY, K_LAUNCHER_DEFAULTS, K_GADGET_ZOOM, K_SCREEN_OFF, K_TOM_SPAN, K_TOM_DOCK, K_TOM_HIDDEN, K_COUNT
 };
 #define VALUE_MAX 3300          /* longest value text (the lists); the wire carries it as one string */
 
@@ -99,7 +99,7 @@ static const char *const key_names[K_COUNT] = {
     [K_CLIP_COUNT] = "clip-count", [K_CLIP_USE] = "clip-use", [K_CLIP_DEL] = "clip-del", [K_CLIP_CLEAR] = "clip-clear", [K_FOCUS_BACK] = "focus-back", [K_GADGET_RESET] = "gadget-reset",
     [K_NOTES_0] = "notes-0", [K_NOTES_0 + 1] = "notes-1", [K_NOTES_0 + 2] = "notes-2", [K_NOTES_0 + 3] = "notes-3", [K_NOTES_0 + 4] = "notes-4",
     [K_NOTES_COUNT] = "notes-count", [K_NOTES_UNREAD] = "notes-unread", [K_NOTES_DEL] = "notes-del", [K_NOTES_CLEAR] = "notes-clear",
-    [K_NOTES_READ] = "notes-read", [K_POINTER_OUTPUT] = "pointer-output", [K_CLIP_PNG] = "clip-png", [K_STARTUP_SOUND_PLAY] = "startup-sound-play", [K_LAUNCHER_DEFAULTS] = "launcher-defaults", [K_GADGET_ZOOM] = "gadget-zoom", [K_SCREEN_OFF] = "screen-off", [K_TOM_SPAN] = "tom-span", [K_TOM_DOCK] = "tom-dock",
+    [K_NOTES_READ] = "notes-read", [K_POINTER_OUTPUT] = "pointer-output", [K_CLIP_PNG] = "clip-png", [K_STARTUP_SOUND_PLAY] = "startup-sound-play", [K_LAUNCHER_DEFAULTS] = "launcher-defaults", [K_GADGET_ZOOM] = "gadget-zoom", [K_SCREEN_OFF] = "screen-off", [K_TOM_SPAN] = "tom-span", [K_TOM_DOCK] = "tom-dock", [K_TOM_HIDDEN] = "tom-hidden",
 };
 _Static_assert(LM_NOTELOG_MAX == 5 * LM_NOTELOG_CHUNK, "notes-0 .. notes-4 hold the whole history");
 _Static_assert(KEYS_PAGE_ROWS == 10, "key_names lists keys-row-0 .. keys-row-9");
@@ -603,6 +603,7 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
     case K_TOM: snprintf(out, n, "%d", c->tom ? 1 : 0); break;
     case K_TOM_SPAN: snprintf(out, n, "%d", lm_wm_tom_span(srv->wm)); break;
     case K_TOM_DOCK: lm_wm_tom_dock(srv->wm, out, n); break;
+    case K_TOM_HIDDEN: snprintf(out, n, "%d", lm_wm_tom_hidden(srv->wm) ? 1 : 0); break;
     case K_LAYOUT_BADGES: snprintf(out, n, "%d", c->layout_style ? 1 : 0); break;
     case K_LAYOUT_STYLE: snprintf(out, n, "%s", layout_styles[c->layout_style & 3]); break;
     case K_PANEL_ORDER: snprintf(out, n, "%s", c->panel_order); break;

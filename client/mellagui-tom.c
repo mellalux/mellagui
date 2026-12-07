@@ -1228,7 +1228,12 @@ static void pose(struct mcat *c, const struct brain *b, float t)
 /* The soft shadow on the floor at (x, z): an ellipse along the way he faces, fainter while he is off the floor. 0 .. 1. */
 static float floor_shadow(const struct mcat *c, float x, float z)
 {
-	float s = sinf(c->yaw), co = cosf(c->yaw);
+	static float yaw = -100.0f, s, co;
+	if (c->yaw != yaw) {            /* (asked for every pixel) */
+		yaw = c->yaw;
+		s = sinf(yaw);
+		co = cosf(yaw);
+	}
 	float along = x * s + z * co, across = x * co - z * s;
 	float half_l = 0.40f + 0.12f * c->stand, half_w = 0.27f;
 	float d = along * along / (half_l * half_l) + across * across / (half_w * half_w);
@@ -1260,30 +1265,25 @@ static float shadow_along(const struct mcat *c, const float d[3])
 }
 
 /* Is the cat on this ray at all? `rgb` gets its colour as seen over black. */
-static bool hit_black(const struct mcat *c, const float d[3], float rgb[3])
+static bool hit_black(const struct mcat *c, const struct mcat_cull *cull, const float d[3], float rgb[3], float *through)
 {
 	static const float o[3] = { 0.0f, CAM_H, -CAM_D };
 	rgb[0] = rgb[1] = rgb[2] = 0.0f;
-	return mcat_shade(c, o, d, 100.0f, 1.0f / (PPM * CAM_D), rgb);
+	return mcat_shade_in(c, cull, o, d, 100.0f, 1.0f / (PPM * CAM_D), rgb, through);
 }
 
-/* One ray in full: premultiplied colour and alpha, 0 .. 255. How much shows through is the difference between over white and over black. */
-static void sample(const struct mcat *c, float px, float py, float out[4])
+/* One ray in full: premultiplied colour and alpha, 0 .. 255. */
+static void sample(const struct mcat *c, const struct mcat_cull *cull, float px, float py, float out[4])
 {
-	static const float o[3] = { 0.0f, CAM_H, -CAM_D };
-	float d[3], black[3];
+	float d[3], black[3], through;
 	ray_of(px, py, d);
 	float shadow = shadow_along(c, d);
-	if (!hit_black(c, d, black)) {
+	if (!hit_black(c, cull, d, black, &through)) {
 		out[0] = out[1] = out[2] = 0.0f;
 		out[3] = 255.0f * shadow;
 		return;
 	}
-	float white[3] = { 255.0f, 255.0f, 255.0f };
-	mcat_shade(c, o, d, 100.0f, 1.0f / (PPM * CAM_D), white);
-	float through = ((white[0] - black[0]) + (white[1] - black[1]) + (white[2] - black[2])) / (3.0f * 255.0f);
-	through = through < 0.0f ? 0.0f : through > 1.0f ? 1.0f : through;
-	float a = 1.0f - through;
+	float a = 1.0f - (through < 0.0f ? 0.0f : through > 1.0f ? 1.0f : through);
 	for (int i = 0; i < 3; i++) {
 		out[i] = black[i] < 0.0f ? 0.0f : black[i] > 255.0f ? 255.0f : black[i];
 		a = LM_MAX(a, out[i] / 255.0f);                 /* (the eyes' glow adds light: premultiplied colour may not exceed alpha) */
@@ -1302,13 +1302,15 @@ static uint32_t pack(const float v[4])
 #define EDGE_REACH 1                    /* pixels round a miss that are looked at closely */
 
 /*
- * The whole window as premultiplied ARGB, `w` x `h` = TOM_W x TOM_H. Only the tiles his bounding spheres cover are traced: one ray a pixel first, and
+ * The whole window as premultiplied ARGB, `w` x `h` = TOM_W x TOM_H. Only the tiles his bounding spheres cover are traced, and a tile's rays look only
+ * at the parts that can be behind it (mcat_cull): one ray a pixel first, and
  * then 2 x 2 rays with their alpha only along the silhouette (the fluffy shell and the whiskers are there); inside he is solid.
  */
 static void render(const struct mcat *c, uint32_t *dst, int w, int h, int stride)
 {
 	enum { TW = (TOM_W + TILE - 1) / TILE, TH = (TOM_H + TILE - 1) / TILE };
 	static bool tile[TH][TW];
+	static struct mcat_cull cull[TH][TW];
 	static uint8_t hit[TOM_H][TOM_W];
 	const float f = PPM * CAM_D, cy = (float)FLOOR_ROW - PPM * CAM_H;
 	float sph[MCAT_PRIMS + 16][4];
@@ -1331,16 +1333,31 @@ static void render(const struct mcat *c, uint32_t *dst, int w, int h, int stride
 					tile[ty][tx] = true;
 			}
 	}
+	for (int ty = 0; ty < TH; ty++)
+		for (int tx = 0; tx < TW; tx++) {
+			if (!tile[ty][tx])
+				continue;
+			static const float o[3] = { 0.0f, CAM_H, -CAM_D };
+			float axis[3], corner[3], spread = 0.0f;
+			ray_of((float)(tx * TILE) + 0.5f * TILE, (float)(ty * TILE) + 0.5f * TILE, axis);
+			for (int k = 0; k < 4; k++) {           /* the angle to the tile's corners */
+				ray_of((float)((tx + (k & 1)) * TILE), (float)((ty + (k >> 1)) * TILE), corner);
+				float dot = LM_MIN(axis[0] * corner[0] + axis[1] * corner[1] + axis[2] * corner[2], 1.0f);
+				spread = LM_MAX(spread, sqrtf(1.0f - dot * dot) / dot);
+			}
+			mcat_cull(c, o, axis, spread, &cull[ty][tx]);
+		}
 	for (int y = 0; y < h; y++) {
 		uint32_t *row = dst + (size_t)y * (size_t)stride;
 		for (int x = 0; x < w; x++) {
 			float d[3], rgb[3];
 			ray_of((float)x + 0.5f, (float)y + 0.5f, d);
-			if (tile[y / TILE][x / TILE] && hit_black(c, d, rgb)) {
+			const struct mcat_cull *near_ = &cull[y / TILE][x / TILE];
+			if (tile[y / TILE][x / TILE] && hit_black(c, near_, d, rgb, NULL)) {
 				float v[4] = { LM_MIN(rgb[0], 255.0f), LM_MIN(rgb[1], 255.0f), LM_MIN(rgb[2], 255.0f), 255.0f };
 				hit[y][x] = 1;
 				if (v[0] < 60.0f && v[1] < 60.0f && v[2] < 60.0f)       /* dark: his pupil, or only the glow beside an eye, which is see-through */
-					sample(c, (float)x + 0.5f, (float)y + 0.5f, v);
+					sample(c, near_, (float)x + 0.5f, (float)y + 0.5f, v);
 				row[x] = pack(v);
 			} else {
 				float v[4] = { 0.0f, 0.0f, 0.0f, 255.0f * shadow_along(c, d) };
@@ -1366,7 +1383,7 @@ static void render(const struct mcat *c, uint32_t *dst, int w, int h, int stride
 			float sum[4] = { 0, 0, 0, 0 };
 			for (int s = 0; s < 4; s++) {
 				float one[4];
-				sample(c, (float)x + ((s & 1) ? 0.75f : 0.25f), (float)y + ((s & 2) ? 0.75f : 0.25f), one);
+				sample(c, &cull[y / TILE][x / TILE], (float)x + ((s & 1) ? 0.75f : 0.25f), (float)y + ((s & 2) ? 0.75f : 0.25f), one);
 				for (int j = 0; j < 4; j++)
 					sum[j] += one[j] * 0.25f;
 			}
@@ -1384,7 +1401,7 @@ struct app {
 	struct mcat cat;
 	uint32_t seed;
 	bool born;                      /* the width of the floor is known */
-	bool screen_off;
+	bool screen_off, hidden;        /* the monitors sleep; he is not shown (settings screen-off, tom-hidden): either way he rests */
 	float span;
 	float dock_x0, dock_x1, dock_top;       /* the setting tom-dock */
 	int placed, placed_z, placed_on;        /* what the compositor was told last */
@@ -1415,6 +1432,8 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 		a->sound = !strcmp(args[1].s, "1");
 	if (!strcmp(args[0].s, "screen-off"))
 		a->screen_off = !strcmp(args[1].s, "1");
+	else if (!strcmp(args[0].s, "tom-hidden"))
+		a->hidden = !strcmp(args[1].s, "1");
 	else if (!strcmp(args[0].s, "tom-span"))
 		a->span = (float)atoi(args[1].s);
 	else if (!strcmp(args[0].s, "tom-dock") && sscanf(args[1].s, "%f,%f,%f", &a->dock_x0, &a->dock_x1, &a->dock_top) != 3)
@@ -1551,7 +1570,7 @@ static void dump(const struct app *a)
 	if (!f)
 		return;
 	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d purr=%d\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
-		a->screen_off ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0, a->brain.purr > 0.5f ? 1 : 0);
+		a->screen_off || a->hidden ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0, a->brain.purr > 0.5f ? 1 : 0);
 	fclose(f);
 }
 
@@ -1574,7 +1593,7 @@ static int run(uint32_t seed)
 	wlwin_input_through(&a.win);            /* a click on him goes to what is under him */
 	a.t0 = a.last = now_s();
 	int state = -1;
-	while (wlwin_step(&a.win, a.screen_off ? 1000 : a.born ? frame_ms(&a.brain) : 50)) {
+	while (wlwin_step(&a.win, a.screen_off || a.hidden ? 1000 : a.born ? frame_ms(&a.brain) : 50)) {
 		double now = now_s();
 		float dt = (float)(now - a.last);
 		if (!a.born) {
@@ -1595,10 +1614,11 @@ static int run(uint32_t seed)
 			brain_ledges(&a.brain, a.ledge, a.nledge);
 			a.ledges_new = false;
 		}
-		if (dt < (float)frame_ms(&a.brain) * 0.0009f && !a.screen_off && !news)
+		bool rests = a.screen_off || a.hidden;
+		if (dt < (float)frame_ms(&a.brain) * 0.0009f && !rests && !news)
 			continue;               /* (events woke us early) */
 		a.last = now;
-		if (a.screen_off) {
+		if (rests) {
 			dump(&a);
 			continue;
 		}

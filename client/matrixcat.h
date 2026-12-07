@@ -111,6 +111,16 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *st, const
  * the eyes' halo is added to rgb as well when it is in front of whatever is behind. `inv_f` = metres a pixel covers at a distance of one metre. */
 bool mcat_shade(const struct mcat *c, const float o[3], const float dn[3], float tmax, float inv_f, float rgb[3]);
 
+/* Which of him a narrow bundle of rays can meet: a bit for every part and every tube. */
+struct mcat_cull { uint64_t prims; uint32_t tubes; };
+
+/* The parts that rays from `o` within `spread` (the tangent of the half angle) of the unit direction `axis` can meet. */
+void mcat_cull(const struct mcat *c, const float o[3], const float axis[3], float spread, struct mcat_cull *out);
+
+/* mcat_shade for a ray of such a bundle (`cull` NULL: everything is looked at), which also tells how much of what rgb held before still shows
+ * (`through`, 1 = all of it; NULL: not wanted). The picture is the same, it only takes less work. */
+bool mcat_shade_in(const struct mcat *c, const struct mcat_cull *cull, const float o[3], const float dn[3], float tmax, float inv_f, float rgb[3], float *through);
+
 /* Bounding spheres (x, y, z, radius; world, metres) that together hold everything the cat can show - its parts, the tail, the head with whiskers and the eyes' glow - for
  * a coarse screen mask: returns how many (at most `max`). */
 int mcat_spheres(const struct mcat *c, float out[][4], int max);

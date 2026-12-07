@@ -9746,11 +9746,11 @@ esac
         self.assertEqual(settings()['sound'], '0')
         # keyboard only: the focus sits on the sound box (last clicked); Tab runs on through the mixer and system monitor boxes,
         # the wallpaper field, its four radio buttons and its three buttons (and the "?" circles on the way), wraps over the thirteen page tabs (the headings are skipped)
-        # and reaches the gadget checkbox with the 36th press (the small "?" circles are stops of their own, right after what they explain); Space toggles it
+        # and reaches the gadget checkbox with the 38th press (the small "?" circles are stops of their own, right after what they explain); Space toggles it
         ctl.cmd('settings gadget 1')                            # (a fresh compositor starts with the card off, a later test finds it on: start from on)
         time.sleep(0.2)
         ctl.abs(x0 + 400, y0 + 300)
-        for _ in range(36):                                     # (the Smart home box and the desktop icons box, each with its "?", are four more stops)
+        for _ in range(38):                                     # (the Smart home, desktop icons and Tom boxes, each with its "?", are stops too)
             ctl.tap(KEY_TAB)
         ctl.tap(KEY_SPACE)
         time.sleep(0.15)
@@ -35619,6 +35619,30 @@ class TestTom(Base):
         self.assertTrue(self.wait(lambda: height() == top - 14, 6.0), (height(), top))
         c.abs(5, 100)                                                           # away: the dock hides, he drops
         self.assertTrue(self.wait(lambda: height() == 0, 8.0), height())
+
+    def test_he_rests_while_he_is_not_shown(self):
+        dump = os.path.join(tmp, 'tom8.state')
+        p, c, stop = self.private_compositor('tom8', env={'MELLAGUI_TOM_DUMP': dump})
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+        resting = lambda v: os.path.exists(dump) and 'resting=%d' % v in open(dump).read()
+        self.assertTrue(self.wait(lambda: resting(0), 12.0))
+        cl = Client(name='tom8')
+        self.clients.append(cl)
+        win = Window(cl, 300, 200, title='film')
+        cl.wl.roundtrip()
+        cl.wl.request(win.toplevel, 'set_fullscreen', 0)
+        cl.wl.roundtrip()
+        win.handle_configure()
+        cl.wl.roundtrip()
+        self.assertTrue(self.wait(lambda: resting(1), 6.0), open(dump).read())
+        c.cmd('setting tom-hidden')
+        self.assertEqual(c.last, 'ok 1')
+        cl.wl.request(win.toplevel, 'unset_fullscreen')
+        cl.wl.roundtrip()
+        win.handle_configure()
+        cl.wl.roundtrip()
+        self.assertTrue(self.wait(lambda: resting(0), 12.0), open(dump).read())
 
     def test_he_is_painted_over_a_window_and_a_click_goes_through_him(self):
         conf = os.path.join(tmp, 'tom2.conf')

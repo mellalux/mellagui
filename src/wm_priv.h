@@ -283,6 +283,7 @@ struct lm_wm {
     pid_t pet_pid;                      /* mellagui-tom, 0 = not running: wm_pet.c */
     int32_t pet_x, pet_y;               /* where its window is wanted: from the floor's left end, and above the floor */
     char pet_dock[48];                  /* the `tom-dock` the program was told last */
+    bool pet_hidden;                    /* the `tom-hidden` the program was told last */
     int pet_on, pet_on_next;            /* what he stands on: 0 floor (or in the air), a window's id (`perch`; applied by `place`) */
     char pet_ledges[1400];               /* the ledges the program was told last */
     struct lm_timer *pet_timer;         /* looks for changed ledges while he is there */

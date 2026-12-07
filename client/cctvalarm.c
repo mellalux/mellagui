@@ -16,6 +16,8 @@
 #include <unistd.h>
 
 #include "cctvconf.h"
+#include "cctvsounds.h"
+#include "cctvtalk.h"
 #include "dvrip.h"
 
 #define MAX_WATCHED CCTV_MAX
@@ -39,6 +41,22 @@ void cctv_wants_load(const char *path, const char *const *name, struct cctv_want
                 want[i].notify = true;
             else if (!strcmp(w, "record"))
                 want[i].record = true;
+            else if (!strncmp(w, "scene=", 6))
+                snprintf(want[i].scene, sizeof(want[i].scene), "%s", w + 6);
+            else if (!strncmp(w, "after=", 6))
+                snprintf(want[i].after, sizeof(want[i].after), "%s", w + 6);
+            else if (!strncmp(w, "sound=", 6)) {
+                size_t o = 0;
+                for (const char *p = w + 6; *p && o + 1 < sizeof(want[i].sound); p++) {
+                    if (!strncmp(p, "%20", 3)) {
+                        want[i].sound[o++] = ' ';
+                        p += 2;
+                    } else {
+                        want[i].sound[o++] = *p;
+                    }
+                }
+                want[i].sound[o] = 0;
+            }
         }
     }
     fclose(f);
@@ -62,10 +80,25 @@ bool cctv_wants_save(const char *path, const char *const *name, const struct cct
             close(fd);
         return false;
     }
-    fprintf(f, "# What mellagui-cctv --watch does when a camera raises an alarm: NAME [notify] [record]\n");
-    for (int i = 0; i < n; i++)
-        if (want[i].notify || want[i].record)
-            fprintf(f, "%s%s%s\n", name[i], want[i].notify ? " notify" : "", want[i].record ? " record" : "");
+    fprintf(f, "# What mellagui-cctv --watch does when a camera raises an alarm: NAME [notify] [record] [sound=S] [scene=ID] [after=ID]\n");
+    for (int i = 0; i < n; i++) {
+        if (!cctv_wanted(&want[i]))
+            continue;
+        fprintf(f, "%s%s%s", name[i], want[i].notify ? " notify" : "", want[i].record ? " record" : "");
+        if (want[i].sound[0]) {
+            fputs(" sound=", f);
+            for (const char *p = want[i].sound; *p; p++)
+                if (*p == ' ')
+                    fputs("%20", f);
+                else
+                    fputc((unsigned char)*p < 0x20 ? '_' : *p, f);
+        }
+        if (want[i].scene[0])
+            fprintf(f, " scene=%s", want[i].scene);
+        if (want[i].after[0])
+            fprintf(f, " after=%s", want[i].after);
+        fputc('\n', f);
+    }
     bool ok = !ferror(f);
     ok = fclose(f) == 0 && ok && rename(tmp, path) == 0;
     return ok;
@@ -81,6 +114,9 @@ struct watched {
     int64_t told_motion, told_other;
     int backoff;
     bool refused;
+    struct cctv_talk *talk;                 /* a sound that is being played on the camera */
+    int64_t told_sound, quiet_at;           /* quiet_at: a movement goes on until then (0 = quiet) */
+    char after[40];                         /* the scene to run when it is over */
 };
 
 static volatile sig_atomic_t g_quit;
@@ -118,12 +154,88 @@ static void notify(const char *title, const char *body)
         waitpid(pid, NULL, 0);
 }
 
+static void smart_program(char *out, size_t cap)
+{
+    const char *own = getenv("MELLAGUI_SMART_BIN");
+    if (own && *own) {
+        snprintf(out, cap, "%s", own);
+        return;
+    }
+    ssize_t n = readlink("/proc/self/exe", out, cap - 32);
+    char *slash = n > 0 ? (out[n] = 0, strrchr(out, '/')) : NULL;
+    strcpy(slash ? slash + 1 : out, "mellagui-smart");
+}
+
+int cctv_scenes_list(struct cctv_scene *out, int max)
+{
+    char prog[PATH_MAX + 32];
+    smart_program(prog, sizeof(prog));
+    int p[2];
+    if (pipe2(p, O_CLOEXEC) < 0)
+        return 0;
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(p[1], 1);
+        execlp(prog, prog, "--scenes", (char *)NULL);
+        _exit(127);
+    }
+    close(p[1]);
+    int n = 0;
+    FILE *f = fdopen(p[0], "r");
+    char line[256];
+    while (f && n < max && fgets(line, sizeof(line), f)) {      /* "ID  NAME  (2 things to do)" */
+        char *gap = strstr(line, "  "), *end = NULL;
+        for (char *q = line; (q = strstr(q, "  (")); q++)
+            end = q;
+        if (!gap || !end || end <= gap + 2 || gap == line || gap - line >= (int)sizeof(out[n].id) || memchr(line, ' ', (size_t)(gap - line)))
+            continue;
+        snprintf(out[n].id, sizeof(out[n].id), "%.*s", (int)(gap - line), line);
+        snprintf(out[n].name, sizeof(out[n].name), "%.*s", (int)(end - gap - 2), gap + 2);
+        n++;
+    }
+    if (f)
+        fclose(f);
+    else
+        close(p[0]);
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+    return n;
+}
+
+static void run_scene(const char *id)
+{
+    char prog[PATH_MAX + 32];
+    smart_program(prog, sizeof(prog));
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() == 0) {
+            execlp(prog, prog, "--scene", id, "--notify", (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+}
+
 struct heard {
     struct watched *w;
     const struct cctv_want *want;
-    const char *dir, *ffmpeg;
-    int after_ms;
+    const char *dir, *ffmpeg, *sounds;
+    int after_ms, quiet_ms;
 };
+
+/* A sound on the camera's loudspeaker, by its name. */
+static void play_sound(const struct heard *h)
+{
+    struct cctv_sound list[CCTV_SOUNDS_MAX];
+    int n = cctv_sounds_list(h->sounds, list, CCTV_SOUNDS_MAX);
+    for (int i = 0; i < n; i++)
+        if (!strcmp(list[i].name, h->want->sound)) {
+            h->w->talk = cctv_talk_play(&h->w->t, &list[i], h->ffmpeg);
+            return;
+        }
+}
 
 static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
 {
@@ -142,6 +254,16 @@ static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
         }
         if (w->rec)
             w->rec_end = now + h->after_ms;
+    }
+    if (motion && (h->want->scene[0] || h->want->after[0]) && (begins || w->quiet_at)) {
+        if (!w->quiet_at && h->want->scene[0])
+            run_scene(h->want->scene);
+        w->quiet_at = now + h->quiet_ms;
+        snprintf(w->after, sizeof(w->after), "%s", h->want->after);
+    }
+    if (motion && begins && h->want->sound[0] && !w->talk && (!w->told_sound || now - w->told_sound >= CCTV_SOUND_EVERY_MS)) {
+        w->told_sound = now;
+        play_sound(h);
     }
     if (!begins || !h->want->notify)
         return;
@@ -175,6 +297,11 @@ static void forget(struct watched *w)
 {
     cctv_job_free(w->rec);                  /* (stops it first: the file is finished) */
     w->rec = NULL;
+    cctv_talk_free(w->talk);
+    w->talk = NULL;
+    if (w->quiet_at && w->after[0])
+        run_scene(w->after);                /* (a lamp switched on for a movement is not left on) */
+    w->quiet_at = 0;
     dv_close(&w->s);
     dv_packets_free(&w->packets);
 }
@@ -242,6 +369,10 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
     int n = 0, idle_turns = 0;
     const char *env = getenv("MELLAGUI_CCTV_AFTER_MS");
     int after = env && atoi(env) > 0 ? atoi(env) : CCTV_AFTER_MS;
+    const char *qenv = getenv("MELLAGUI_CCTV_QUIET_MS");
+    int quiet = qenv && atoi(qenv) > 0 ? atoi(qenv) : CCTV_QUIET_MS;
+    char sounds[PATH_MAX];
+    cctv_sounds_dir(conf_path, sounds, sizeof(sounds));
     static uint8_t buf[65536];
     while (!g_quit) {
         follow_list(conf_path, &listed, w, &n);
@@ -255,8 +386,21 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
         bool anything = false;
         int64_t now = now_ms();
         for (int i = 0; i < n; i++) {
-            bool wanted = want[i].notify || (want[i].record && ffmpeg);
+            bool wanted = want[i].notify || (want[i].record && ffmpeg) || want[i].sound[0] || want[i].scene[0] || want[i].after[0];
             anything |= wanted;
+            if (w[i].talk) {
+                struct cctv_talk_state ts;
+                cctv_talk_state(w[i].talk, &ts);
+                if (ts.state == CCTV_TALK_ENDED) {
+                    cctv_talk_free(w[i].talk);
+                    w[i].talk = NULL;
+                }
+            }
+            if (w[i].quiet_at && now >= w[i].quiet_at) {
+                w[i].quiet_at = 0;
+                if (w[i].after[0])
+                    run_scene(w[i].after);
+            }
             if (w[i].rec) {
                 struct cctv_status rs;
                 cctv_job_status(w[i].rec, &rs);
@@ -292,7 +436,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
         }
         bool recording = false;
         for (int i = 0; i < n; i++)
-            recording |= w[i].rec != NULL;
+            recording |= w[i].rec != NULL || w[i].talk != NULL;
         /* (twice in a row: while a camera is renamed the two files can disagree for a moment) */
         idle_turns = !anything && !recording ? idle_turns + 1 : 0;
         if (idle_turns >= 2)
@@ -309,8 +453,9 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
             if (p[i].revents) {
                 ssize_t k = recv(w[i].s.ctl, buf, sizeof(buf), 0);
                 if (k > 0) {
-                    struct heard h = { .w = &w[i], .want = &want[i], .dir = dir, .ffmpeg = ffmpeg };
+                    struct heard h = { .w = &w[i], .want = &want[i], .dir = dir, .ffmpeg = ffmpeg, .sounds = sounds };
                     h.after_ms = after;
+                    h.quiet_ms = quiet;
                     if (!dv_packets_feed(&w[i].packets, buf, (size_t)k, on_message, &h)) {
                         drop(&w[i], now);
                         continue;

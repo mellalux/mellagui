@@ -44,6 +44,8 @@ gadget's program and size** (`command`, `size`; whether it is on stays the setti
 * Switch it on / off: key binding `Super+F9 = gadget-toggle NAME` in `[keys]`, the control socket (`gadget NAME 0|1`) on the headless backend.
   A gadget that was started by hand (not from the folder) is docked after the others too, but nothing can switch it.
 
+The camera window (`mellagui-cctv`, *C* > *Show a card*) writes such a file by itself (`camera-<name>.conf`, `command = mellagui-cctv ... --card NAME`) and takes it away again.
+
 ## Making a card out of a shell script: `mellagui-gadget text`
 
     mellagui-gadget text NAME [--title T] [--every SECONDS] [--size WxH] [--] PROGRAM [ARGS...]

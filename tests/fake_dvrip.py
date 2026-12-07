@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 
-PARAM = [{"AeSensitivity": 5, "DayNightColor": "0x00000003", "PictureFlip": "0x1", "Odd": {"DayNightColors": ["}", "]"]}}]
+PARAM = [{"AeSensitivity": 5, "DayNightColor": "0x00000003", "PictureFlip": "0x1", "PictureMirror": "0x00000000", "Odd": {"DayNightColors": ["}", "]"]}}]
 LAMP = {"Brightness": 50, "WorkMode": "Close", "WorkPeriod": {"EHour": 6}}
 
 HASHSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
@@ -79,7 +79,11 @@ class Camera:
         self.folder, self.password = folder, password
         self.claimed = {}               # (session, stream type) -> the data connection
         self.sessions = 41
-        self.config = {"Camera.Param": PARAM, "Camera.WhiteLight": LAMP, "fVideo.Volume": [{"AudioMode": "Single", "LeftVolume": 78, "RightVolume": 78}]}
+        self.config = {"Camera.Param": PARAM, "Camera.WhiteLight": LAMP, "fVideo.Volume": [{"AudioMode": "Single", "LeftVolume": 78, "RightVolume": 78}],
+                       # (the same names deeper inside must be left alone)
+                       "Detect.MotionDetect": [{"AlarmType": 0, "Enable": True, "EventHandler": {"Level": 9, "Enable": False}, "Level": 3}],
+                       "Detect.HumanDetection": [{"Enable": False, "PedRule": [{"Enable": True}]}],
+                       "Detect.DetectTrack": {"Enable": 0, "ReturnTime": 3, "Sensitivity": 2}}
 
     def stream(self, kind, sock):
         name = "main" if kind == "Main" else "sub"
@@ -264,6 +268,17 @@ class Camera:
                     elif action == "Start" and who in self.claimed:
                         args = (self.claimed.pop(who), body["OPPlayBack"]["Parameter"]["FileName"], body["OPPlayBack"]["StartTime"])
                         threading.Thread(target=self.replay, args=args, daemon=True).start()
+                elif msg == 1020:
+                    name = body["Name"]
+                    what = {"SystemInfo": {"DeviceModel": "FAKE-CAM"},
+                            "StorageInfo": [{"Partition": [{"TotalSpace": "0x0000EA00"}, {"TotalSpace": "0x00000400"}]}]}[name]
+                    send_msg(s, 1021, json.dumps({"Name": name, "Ret": 100, name: what}).encode() + b"\n\x00")
+                elif msg == 1452:
+                    send_msg(s, 1453, b'{"Name":"OPTimeQuery","OPTimeQuery":"2001-02-03 04:05:06","Ret":100}\n\x00')
+                elif msg == 1450:
+                    name = body["Name"]
+                    say("order", name, json.dumps(body[name], sort_keys=True))
+                    send_msg(s, 1451, b'{"Ret":100}\n\x00')
                 elif msg == 1434:
                     say("claim talk", body["OPTalk"]["AudioFormat"]["EncodeType"])
                     send_msg(s, 1435, b'{"Ret":100}\n\x00')

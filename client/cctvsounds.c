@@ -38,6 +38,15 @@ static int by_name(const void *a, const void *b)
     return strcasecmp(((const struct cctv_sound *)a)->path, ((const struct cctv_sound *)b)->path);
 }
 
+void cctv_sounds_dir(const char *conf_path, char *out, size_t cap)
+{
+    const char *e = getenv("MELLAGUI_CCTV_SOUNDS"), *slash = strrchr(conf_path, '/');
+    if (e && *e)
+        snprintf(out, cap, "%s", e);
+    else
+        snprintf(out, cap, "%.*scctv-sounds", slash ? (int)(slash - conf_path + 1) : 0, conf_path);
+}
+
 int cctv_sounds_list(const char *dir, struct cctv_sound *out, int max)
 {
     int n = 0;

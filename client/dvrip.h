@@ -109,6 +109,15 @@ int dv_config_set(struct dv_session *s, const char *name, const char *value, int
  * else as the camera wrote it). NULL when there is no such member or key. */
 char *dv_config_change(const char *reply, const char *name, const char *key, const char *to);
 
+/* The same for a value of any kind: in the object of `name` (the first one when it is a list) the member `key` OF THAT OBJECT gets the JSON text `raw`;
+ * a new copy of `name`'s JSON, to be freed; NULL when there is no such thing. `old` (may be NULL) gets the value's text as it was; with raw = NULL
+ * nothing is changed, an empty string comes back (read only). */
+char *dv_config_put(const char *reply, const char *name, const char *key, const char *raw, char *old, size_t oldsz);
+/* What the camera says about itself: "SystemInfo", "StorageInfo" or "OPTimeQuery" (its clock). Like dv_config_get. */
+int dv_info_get(struct dv_session *s, const char *name, char **reply, int wake_fd);
+/* An order (message 1450): "OPTimeSetting" with "\"2026-12-07 13:00:00\"", or "OPMachine" with {"Action":"Reboot"}. Returns like dv_ptz. */
+int dv_command(struct dv_session *s, const char *name, const char *value, int wake_fd);
+
 /* ---- alarms ------------------------------------------------------------------------------------------------------------ */
 
 /* Ask the camera to tell about its alarms: they then come on s->ctl as messages DV_MSG_ALARM. Returns like dv_ptz. */

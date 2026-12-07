@@ -18,7 +18,8 @@
 #define WAIT_MS 6000
 
 enum { MSG_LOGIN = 1000, MSG_KEEPALIVE = 1006, MSG_SET = 1040, MSG_GET = 1042, MSG_PTZ = 1400, MSG_MONITOR = 1410, MSG_CLAIM = 1413, MSG_PLAYBACK = 1420,
-       MSG_PLAY_CLAIM = 1424, MSG_SUBSCRIBE = 1500, MSG_FILES = 1440, MSG_TALK = 1430, MSG_TALK_DATA = 1432, MSG_TALK_CLAIM = 1434 };
+       MSG_PLAY_CLAIM = 1424, MSG_SUBSCRIBE = 1500, MSG_FILES = 1440, MSG_TALK = 1430, MSG_TALK_DATA = 1432, MSG_TALK_CLAIM = 1434,
+       MSG_INFO = 1020, MSG_DO = 1450, MSG_TIME = 1452 };
 
 void dv_hash(const char *password, char out[9])
 {
@@ -529,6 +530,21 @@ int dv_config_set(struct dv_session *s, const char *name, const char *value, int
     return r;
 }
 
+int dv_info_get(struct dv_session *s, const char *name, char **reply, int wake_fd)
+{
+    char body[200];
+    snprintf(body, sizeof(body), "{\"Name\":\"%s\",\"SessionID\":\"%s\"}", name, s->idtext);
+    return ask(s, !strcmp(name, "OPTimeQuery") ? MSG_TIME : MSG_INFO, body, reply, wake_fd);
+}
+
+int dv_command(struct dv_session *s, const char *name, const char *value, int wake_fd)
+{
+    char body[300];
+    if (snprintf(body, sizeof(body), "{\"Name\":\"%s\",\"SessionID\":\"%s\",\"%s\":%s}", name, s->idtext, name, value) >= (int)sizeof(body))
+        return -1;
+    return ask(s, MSG_DO, body, NULL, wake_fd);
+}
+
 /* The end of the JSON value that begins at p (behind it); NULL when it does not end. */
 static const char *value_end(const char *p)
 {
@@ -570,6 +586,57 @@ static const char *member(const char *p, const char *end, const char *key)
             continue;
         q++;
         return q + strspn(q, " \t\r\n");
+    }
+    return NULL;
+}
+
+/* The end of any value, also of a number or word that ends its object. */
+static const char *any_end(const char *p)
+{
+    if (*p == '"' || *p == '{' || *p == '[')
+        return value_end(p);
+    const char *e = p + strcspn(p, ",}] \t\r\n");
+    return e > p ? e : NULL;
+}
+
+char *dv_config_put(const char *reply, const char *name, const char *key, const char *raw, char *old, size_t oldsz)
+{
+    const char *v = member(reply, reply + strlen(reply), name), *end = v ? value_end(v) : NULL;
+    if (!end)
+        return NULL;
+    const char *p = v;
+    if (*p == '[')                          /* (a setting of every channel: the first) */
+        p += 1 + strspn(p + 1, " \t\r\n");
+    if (*p++ != '{')
+        return NULL;
+    size_t kn = strlen(key);
+    while (p < end) {                       /* the object's own members only: the same name deeper inside is another thing */
+        p += strspn(p, " \t\r\n,");
+        if (*p != '"')
+            return NULL;
+        const char *ke = value_end(p);
+        if (!ke)
+            return NULL;
+        bool mine = (size_t)(ke - p) == kn + 2 && !strncmp(p + 1, key, kn);
+        p = ke + strspn(ke, " \t\r\n");
+        if (*p++ != ':')
+            return NULL;
+        p += strspn(p, " \t\r\n");
+        const char *e = any_end(p);
+        if (!e || e > end)
+            return NULL;
+        if (mine) {
+            if (old)
+                snprintf(old, oldsz, "%.*s", (int)(e - p), p);
+            if (!raw)
+                return strdup("");
+            size_t cap = (size_t)(end - v) + strlen(raw) + 1;
+            char *out = malloc(cap);
+            if (out)
+                snprintf(out, cap, "%.*s%s%.*s", (int)(p - v), v, raw, (int)(end - e), e);
+            return out;
+        }
+        p = e;
     }
     return NULL;
 }

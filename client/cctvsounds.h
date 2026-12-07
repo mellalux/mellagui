@@ -22,6 +22,9 @@ struct cctv_sound {
     char path[512];                     /* of a CCTV_SOUND_FILE */
 };
 
+/* The user's folder of sounds: cctv-sounds/ beside the list of cameras, or $MELLAGUI_CCTV_SOUNDS. */
+void cctv_sounds_dir(const char *conf_path, char *out, size_t cap);
+
 /* The built-in sounds, then the sound files of `dir` (NULL or not there: none) by name; at most `max` (never more than CCTV_SOUNDS_MAX). The number. */
 int cctv_sounds_list(const char *dir, struct cctv_sound *out, int max);
 

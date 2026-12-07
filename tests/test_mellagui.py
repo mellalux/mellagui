@@ -15573,7 +15573,7 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -17413,6 +17413,83 @@ class TestServer(Base):
         self.dump(r'^msg=Opened /srv/share$')
         with open(self.opened) as f:
             self.assertIn('mellagui-files %s/srv/share' % self.root, f.read())
+
+    # ---- the Containers page: Docker and LXD (tests/fake_server_prog.py is `docker` and `lxc`) ----
+    def to_service(self, title):
+        """Down the sidebar (from the top) until the service page is the one asked for."""
+        for _ in range(14):
+            ctl.tap(KEY_UP)
+        for _ in range(30):
+            try:
+                with open(self.dumpfile) as f:
+                    if re.search(r'(?m)^service %s ' % re.escape(title), f.read()):
+                        return
+            except OSError:
+                pass
+            ctl.tap(KEY_DOWN)
+            time.sleep(0.15)
+        self.dump(r'^service %s ' % re.escape(title))
+
+    def ctr_start(self, **env):
+        self.start(FAKE_SYSTEMCTL_CTR='1', **env)
+        self.to_service('Containers')
+
+    def ctr_login(self):
+        self.dump(r'^ctr state=0 ')
+        self.rail('login')
+        self.log_in()
+
+    def test_the_containers_of_docker_and_lxd_are_listed_after_the_administrator_logs_in(self):
+        self.ctr_start()
+        text = self.dump(r'^ctr state=0 n=0 ')
+        self.assertEqual(self.helper_calls(), [], 'Docker answers to root: nothing is asked before the login')
+        self.rail('login')
+        self.log_in()
+        text = self.dump(r'^ctr state=2 n=4 err=$')
+        self.assertRegex(text, r'(?m)^container 0 docker web kind=container state=running running=1 image=nginx:1\.27 info=Up 2 hours   0\.0\.0\.0:8080->80/tcp$')
+        self.assertRegex(text, r'(?m)^container 1 docker db kind=container state=exited running=0 image=postgres:16 info=Exited \(0\) 3 days ago$')
+        self.assertRegex(text, r'(?m)^container 2 lxd dev kind=container state=running running=1 image=Ubuntu 24\.04 LTS info=10\.10\.0\.5 on eth0$')
+        self.assertRegex(text, r'(?m)^container 3 lxd box kind=VM state=stopped running=0 image=Ubuntu 24\.04 LTS info=$')
+        self.assertIn('hit ctract 1 ', text)                                      # web is running: Stop (and Restart), no Start
+        self.assertNotIn('hit ctract 0 ', text)
+        self.assertIn('hit ctract 3 ', text)                                      # db is stopped: Start
+        calls = self.helper_calls()
+        self.assertIn('docker ps -a --no-trunc --format {{json .}}', calls)
+        self.assertIn('lxc list --format json', calls)
+
+    def test_a_container_is_stopped_started_and_restarted_and_ctrl_z_takes_back_a_stop(self):
+        self.ctr_start()
+        self.ctr_login()
+        self.dump(r'^ctr state=2 n=4 ')
+        self.press('ctract', 1)                                                   # web: Stop
+        self.dump(r'^msg=Stopped web')
+        self.dump(r'^container 0 docker web kind=container state=exited running=0 ')
+        self.assertIn('docker stop web', self.helper_calls())
+        self.press('ctract', 0)                                                   # ... and Start
+        self.dump(r'^msg=Started web')
+        self.dump(r'^container 0 docker web kind=container state=running running=1 ')
+        self.press('ctract', 2 * 3 + 1)                                           # dev (LXD): Stop
+        self.dump(r'^msg=Stopped dev')
+        self.dump(r'^container 2 lxd dev kind=container state=stopped running=0 ')
+        self.assertIn('lxc stop dev', self.helper_calls())
+        self.rail('undo')                                                         # taken back: started again
+        self.yes()
+        self.dump(r'^msg=Undone: Stopped dev')
+        self.dump(r'^container 2 lxd dev kind=container state=running running=1 ')
+        self.assertIn('lxc start dev', self.helper_calls())
+        undo = int(re.search(r'^history undo=(\d+)', self.dump(r'^history undo='), re.M)[1])
+        self.press('ctract', 2)                                                   # web: Restart: nothing to take back
+        self.dump(r'^msg=Restarted web')
+        self.assertIn('docker restart web', self.helper_calls())
+        self.assertEqual(int(re.search(r'^history undo=(\d+)', self.dump(r'^history undo='), re.M)[1]), undo)
+
+    def test_docker_that_does_not_answer_is_said_and_lxd_is_still_listed(self):
+        self.ctr_start()
+        open(os.path.join(self.root, 'fail-docker'), 'w').close()
+        self.ctr_login()
+        text = self.dump(r'^ctr state=2 n=2 err=docker: Cannot connect to the Docker daemon')
+        self.assertRegex(text, r'(?m)^container 0 lxd dev ')
+        self.assertNotIn(' docker web ', text)
 
     def read_tree(self, root, name):
         with open(os.path.join(root, name)) as f:

@@ -26,6 +26,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "srvcont.h"
 #include "srvdisk.h"
 #include "srvfstab.h"
 #include "srvrules.h"
@@ -1007,6 +1008,45 @@ static void disk_cmd(const char *line)
     done(run(argv, out, sizeof(out)), out, "unmounted");
 }
 
+/* `ctr list` - the containers of Docker and of LXD, each section the program's own output ("@@docker", "@@lxd"; a program that is not there or does not
+ * answer gives one line "!why"); reading only.
+ * `ctr start|stop|restart ENGINE NAME` - one container (or VM) of Docker or LXD. Nothing else of those programs is reachable from here: no run, no exec,
+ * no rm, no images. */
+static void ctr_cmd(const char *line)
+{
+    char buf[256], *sv, out[60000];
+    snprintf(buf, sizeof(buf), "%.250s", line + 4);
+    char *verb = strtok_r(buf, " ", &sv), *engine = strtok_r(NULL, " ", &sv), *name = strtok_r(NULL, " ", &sv);
+    if (verb && !strcmp(verb, "list") && !engine) {
+        static char all[2 * 30000 + 200];
+        size_t at = 0;
+        for (int e = 0; e < 2; e++) {
+            const char *dock[] = { "docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}", NULL };
+            const char *lxd[] = { "lxc", "list", "--format", "json", NULL };
+            int rc = run(e ? lxd : dock, out, 30000);
+            at += (size_t)snprintf(all + at, sizeof(all) - at, "@@%s\n", e ? "lxd" : "docker");
+            if (rc == 0) {
+                at += (size_t)snprintf(all + at, sizeof(all) - at, "%s\n", out);
+            } else {
+                for (char *p = out; *p; p++)
+                    if (*p == '\n')
+                        *p = ' ';
+                at += (size_t)snprintf(all + at, sizeof(all) - at, "!%.200s\n", rc == 127 || rc == -1 ? "not installed here" : out[0] ? out : "it did not answer");
+            }
+        }
+        reply_data("ok", all, at < sizeof(all) ? at : sizeof(all) - 1);
+        return;
+    }
+    bool ok = verb && (!strcmp(verb, "start") || !strcmp(verb, "stop") || !strcmp(verb, "restart"));
+    if (!ok || !engine || !name || strtok_r(NULL, " ", &sv) || !srv_ctr_engine_ok(engine) || !srv_ctr_name_ok(name)) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    const char *argv[] = { !strcmp(engine, "docker") ? "docker" : "lxc", verb, name, NULL };
+    const char *past = !strcmp(verb, "start") ? "started" : !strcmp(verb, "stop") ? "stopped" : "restarted";
+    done(run(argv, out, sizeof(out)), out, past);
+}
+
 static void group_cmd(const char *line)
 {
     char buf[1024], *sv, out[2000];
@@ -1573,6 +1613,8 @@ int main(void)
                 used += n;
             } else if (!strncmp(cmd, "disk ", 5)) {
                 disk_cmd(cmd);
+            } else if (!strncmp(cmd, "ctr ", 4)) {
+                ctr_cmd(cmd);
             } else if (!strncmp(cmd, "apache ", 7)) {
                 apache_cmd(cmd);
             } else if (!strncmp(cmd, "ufw ", 4)) {

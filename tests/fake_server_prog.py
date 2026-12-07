@@ -22,6 +22,8 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
   findmnt --verify         refuses an etc/fstab with the word BROKEN in it (or while the file $root/fail-findmnt exists)
   mount DEV DIR / umount DEV    add / take away a line of $root/lsblk-mounts
   exportfs -ra             refuses an etc/exports with the word BROKEN in it (or while $root/fail-exportfs exists)
+  docker ps / lxc list     the containers of $root/docker-state ("NAME IMAGE STATE") and $root/lxd-state ("NAME TYPE STATE ADDRESS"), a default pair each;
+                           docker fails while $root/fail-docker exists; docker|lxc start|stop|restart NAME change the state
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
 import os, sys
@@ -293,6 +295,52 @@ if name == 'umount':
 if name == 'exportfs' and ('BROKEN' in text('/etc/exports') or os.path.exists(root + '/fail-exportfs')):
     print('exportfs: /etc/exports [2]: Invalid option')
     sys.exit(1)
+CTR_DEFAULT = {'docker': 'web nginx:1.27 running\ndb postgres:16 exited\n', 'lxc': 'dev container running 10.10.0.5\nbox virtual-machine stopped -\n'}
+
+
+def ctr_rows(prog):
+    """The containers of the stand-in docker / lxc: $root/docker-state ("NAME IMAGE STATE") and $root/lxd-state ("NAME TYPE STATE ADDRESS")."""
+    path = root + ('/docker-state' if prog == 'docker' else '/lxd-state')
+    if not os.path.exists(path):
+        with open(path, 'w') as f:
+            f.write(CTR_DEFAULT[prog])
+    with open(path) as f:
+        return path, [l.split() for l in f.read().splitlines() if l.strip()]
+
+
+if name in ('docker', 'lxc'):
+    path, rows = ctr_rows(name)
+    if name == 'docker' and os.path.exists(root + '/fail-docker'):
+        print('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?')
+        sys.exit(1)
+    if args[:1] == ['ps'] or args[:1] == ['list']:
+        import json
+        if name == 'docker':
+            for n, image, state in rows:
+                print(json.dumps({'Names': n + (',extra' if n == 'web' else ''), 'Image': image, 'State': state, 'Ports': '0.0.0.0:8080->80/tcp' if n == 'web' else '',
+                                  'Status': 'Up 2 hours' if state == 'running' else 'Exited (0) 3 days ago'}))
+        else:
+            out = []
+            for n, kind, state, addr in rows:
+                o = {'name': n, 'type': kind, 'status': state.capitalize(), 'config': {'image.description': 'Ubuntu 24.04 LTS'}, 'state': None}
+                if state == 'running':
+                    o['state'] = {'network': {'lo': {'addresses': [{'family': 'inet', 'address': '127.0.0.1', 'scope': 'local'}]},
+                                              'eth0': {'addresses': [{'family': 'inet6', 'address': 'fd42::1', 'scope': 'global'}, {'family': 'inet', 'address': addr, 'scope': 'global'}]}}}
+                out.append(o)
+            print(json.dumps(out))
+        sys.exit(0)
+    verb, target = args[0], args[-1]
+    hit = [r for r in rows if r[0] == target]
+    if verb in ('start', 'stop', 'restart') and not hit:
+        print('Error response from daemon: No such container: %s' % target)
+        sys.exit(1)
+    if verb in ('start', 'stop', 'restart'):
+        hit[0][2 if name == 'docker' else 2] = 'exited' if (verb == 'stop' and name == 'docker') else 'stopped' if verb == 'stop' else 'running'
+        with open(path, 'w') as f:
+            for r in rows:
+                f.write(' '.join(r) + '\n')
+        print(target)
+    sys.exit(0)
 if name == 'chpasswd':
     with open(root + '/passwords', 'a') as f:
         f.write(sys.stdin.readline().replace(':', ' ', 1))

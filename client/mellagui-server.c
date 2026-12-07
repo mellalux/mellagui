@@ -64,6 +64,7 @@
 #include "metrics.h"
 #include "protocol.h"
 #include "srvai.h"
+#include "srvcont.h"
 #include "srvdisk.h"
 #include "srvfstab.h"
 #include "srvedit.h"
@@ -290,15 +291,15 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK };     /* the requests of the helper */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR };    /* what was asked for before logging in */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK, T_CTR };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
@@ -489,6 +490,9 @@ struct app {
     char smbu[SMBU_MAX][40];
     int nsmbu, smbu_state;              /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (smbu_err says why) */
     char smbu_err[200];
+    struct srv_ctr ctr[SRV_CTR_MAX];    /* the containers of Docker and LXD (the helper reads them: for the administrator) */
+    int nctr, ctr_state;                /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (ctr_err says why) */
+    char ctr_err[300];
     /* the address form of the Network page */
     int net_state;                      /* 0 not asked, 1 asked, 2 the form is there, 3 it cannot be (net_err says why) */
     bool net_there, net_touched;        /* the drop-in file exists; the form was changed */
@@ -4001,6 +4005,8 @@ static void disk_health(struct app *a, const char *name)
     }
 }
 
+static void ctr_act(struct app *a, const char *engine, const char *name, int verb);
+
 static void run_pending(struct app *a)
 {
     enum pend_kind what = a->pend.what;
@@ -4028,7 +4034,11 @@ static void run_pending(struct app *a)
         web_ask(a, a->pend.j >= 2, a->pend.path, a->pend.j % 2);
     else if (what == PEND_REBOOT)
         reboot_ask(a);
-    else if (what == PEND_DISK && a->pend.j == 0)
+    else if (what == PEND_CTR) {
+        char eng[16], nm[100];
+        if (sscanf(a->pend.path, "%15s %99s", eng, nm) == 2)
+            ctr_act(a, eng, nm, a->pend.j);
+    } else if (what == PEND_DISK && a->pend.j == 0)
         disk_health(a, a->pend.path);
     else if (what == PEND_DISK) {
         for (int i = 0; i < a->nblk; i++)
@@ -4124,6 +4134,17 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         a->win.redraw = true;
         break;
     }
+    case T_CTR:
+        a->nctr = 0;
+        if (ok) {
+            a->nctr = srv_ctr_parse(text, a->ctr, SRV_CTR_MAX, a->ctr_err, sizeof(a->ctr_err));
+            a->ctr_state = 2;
+        } else {
+            a->ctr_state = 3;
+            snprintf(a->ctr_err, sizeof(a->ctr_err), "%.250s", why[0] ? why : "Nothing answered");
+        }
+        a->win.redraw = true;
+        break;
     case T_SMBU:
         if (a->smbu_state == 1) {                                       /* the list */
             a->nsmbu = 0;
@@ -4150,6 +4171,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
     case T_ACCT:
         a->web_scanned = false;
         a->blk_state = 0;                                               /* (a mount moved: the drives are read again) */
+        a->ctr_state = 0;                                               /* (a container moved: they are read again) */
         if (a->op.s) {
             op_end(a, ok, ok ? a->acct_what : why);
         } else {
@@ -6124,6 +6146,39 @@ static void smb_parse(struct app *a)
     a->nsh = srv_smb_parse(t, n, a->sh, SRV_SMB_MAX);
 }
 
+static bool is_ctr(const struct entry *e)
+{
+    return e && e->k && !strcmp(e->k->abbr, "Box");
+}
+
+/* The containers of Docker and of LXD (`ctr list`: root, because Docker's socket is root's); asked once the administrator is in and again after every change. */
+static void ctr_ask(struct app *a)
+{
+    if (srvsess_send(&a->sess, T_CTR, NULL, 0, "ctr list"))
+        a->ctr_state = 1;
+}
+
+/* Start, stop or restart one: a step that Ctrl+Z takes back (start and stop are each other's undo; a restart has none). verb 0 start, 1 stop, 2 restart. */
+static void ctr_act(struct app *a, const char *engine, const char *name, int verb)
+{
+    if (a->sess.state != SS_ON) {
+        char who[100];
+        snprintf(who, sizeof(who), "%.15s %.70s", engine, name);
+        open_login(a, PEND_CTR, verb, who);
+        return;
+    }
+    static const char *const V[] = { "start", "stop", "restart" }, *const P[] = { "Started", "Stopped", "Restarted" };
+    char cmd[200], undo[200], what[200], wu[160], wd[160];
+    if (!srv_ctr_engine_ok(engine) || !srv_ctr_name_ok(name) || verb < 0 || verb > 2)
+        return;
+    snprintf(cmd, sizeof(cmd), "ctr %s %s %s", V[verb], engine, name);
+    snprintf(what, sizeof(what), "%s %s", P[verb], name);
+    snprintf(undo, sizeof(undo), "ctr %s %s %s", verb == 0 ? "stop" : "start", engine, name);
+    snprintf(wu, sizeof(wu), "%s is %s again.", name, verb == 0 ? "stopped" : "started");
+    snprintf(wd, sizeof(wd), "%s is %s again.", name, verb == 0 ? "started" : "stopped");
+    helper_step(a, T_ACCT, cmd, verb == 2 ? NULL : undo, what, verb == 2 ? "" : wu, verb == 2 ? "" : wd, NULL, 0);
+}
+
 /* The names that have a Samba password (root only: pdbedit -L); asked once the administrator is in and again after every change. */
 static void smbu_ask(struct app *a)
 {
@@ -6584,6 +6639,62 @@ static int paint_drives(struct app *a, int x, int y, int cw)
     return y + 10;
 }
 
+static int paint_ctr(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    heading(a, x, y, cw - 120, "Containers and virtual machines");
+    if (a->sess.state != SS_ON) {
+        y += 32;
+        wlwin_text(w, x, y + 4, "Docker and LXD answer to the administrator only.", 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        return y + 40;
+    }
+    pill(a, x + cw - 110, y - 6, "Look again", H_CTRLOOK, 0, a->ctr_state != 1);
+    y += 34;
+    if (a->ctr_state == 3) {
+        wlwin_text(w, x, y, a->ctr_err, 1, lm_theme.error, cw);
+        return y + ROW_H + 10;
+    }
+    if (a->ctr_state != 2) {
+        wlwin_text(w, x, y, "Asking Docker and LXD ...", 1, COL_DIM, cw);
+        return y + ROW_H + 10;
+    }
+    if (a->ctr_err[0]) {                                                /* (one of the two did not answer: the other's list is still good) */
+        wlwin_text(w, x, y, a->ctr_err, 1, COL_DIM, cw);
+        y += ROW_H + 4;
+    }
+    if (!a->nctr) {
+        wlwin_text(w, x, y, "No containers.", 1, COL_DIM, cw);
+        y += ROW_H + 10;
+    }
+    for (int i = 0; i < a->nctr; i++) {
+        const struct srv_ctr *c = &a->ctr[i];
+        bool busy = a->action_busy;
+        wlwin_round_fill(w, x, y, cw, 48, 12, COL_CARD);
+        wlwin_round_fill(w, x + 14, y + 19, 10, 10, 5, c->running ? lm_theme.btn_green : lm_theme.btn_grey);
+        wlwin_text_bold(w, x + 34, y + 6, c->name, 1, COL_BRIGHT, 220);
+        char t[300];
+        snprintf(t, sizeof(t), "%s   %s   %s", c->engine, c->kind, c->state);
+        wlwin_text(w, x + 34, y + 26, t, 1, c->running ? COL_TEXT : COL_DIM, 260);
+        int rx = x + cw - 14;
+        static const char *const L[] = { "Start", "Stop", "Restart" };
+        for (int v = 2; v >= 0; v--) {
+            if ((v == 0 && c->running) || (v == 1 && !c->running))
+                continue;
+            rx -= text_w(L[v]) + 28;
+            pill_colour(a, rx, y + 11, L[v], v == 0 ? lm_theme.btn_blue : v == 1 ? lm_theme.btn_red : lm_theme.btn_grey,
+                        v == 0 ? lm_theme.btn_blue_lit : v == 1 ? lm_theme.btn_red_lit : lm_theme.btn_grey_lit, H_CTRACT, i * 3 + v, !busy);
+            rx -= 8;
+        }
+        int tx = x + 34 + 270;
+        snprintf(t, sizeof(t), "%s%s%s", c->image, c->image[0] && c->info[0] ? "   " : "", c->info);
+        if (rx - tx > 60)
+            wlwin_text(w, tx, y + 14, t, 1, COL_DIM, rx - tx - 10);
+        y += 56;
+    }
+    return y + 6;
+}
+
 static int paint_ssh(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
@@ -6750,6 +6861,8 @@ static int paint_service(struct app *a, int y)
         y = paint_fw(a, x, y + 10, cw);
     else if (is_web(e))
         y = paint_form(a, x, paint_web(a, x, y + 10, cw) + 10, cw);
+    else if (is_ctr(e))
+        y = paint_ctr(a, x, y + 10, cw);
     else if (is_smb(e) || is_nfs(e)) {
         y += 10;
         if (is_smb(e))
@@ -7400,6 +7513,12 @@ static void dump(struct app *a)
             for (int i = 0; i < a->nnx; i++)
                 fprintf(f, "export %d %s ro=%d line=%d who=%s\n", i, a->nx[i].path, a->nx[i].ro, a->nx[i].lineno, a->nx[i].who);
         }
+        if (is_ctr(cur_entry(a))) {
+            fprintf(f, "ctr state=%d n=%d err=%s\n", a->ctr_state, a->nctr, a->ctr_err);
+            for (int i = 0; i < a->nctr; i++)
+                fprintf(f, "container %d %s %s kind=%s state=%s running=%d image=%s info=%s\n", i, a->ctr[i].engine, a->ctr[i].name, a->ctr[i].kind, a->ctr[i].state,
+                        a->ctr[i].running ? 1 : 0, a->ctr[i].image, a->ctr[i].info);
+        }
         if (is_smb(cur_entry(a))) {
             fprintf(f, "smbu state=%d err=%s", a->smbu_state, a->smbu_err);
             for (int i = 0; i < a->nsmbu; i++)
@@ -7666,6 +7785,13 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_DISKBOOT:
         if (h->arg >= 0 && h->arg < a->nblk)
             disk_boot(a, &a->blk[h->arg]);
+        break;
+    case H_CTRACT:
+        if (h->arg >= 0 && h->arg / 3 < a->nctr)
+            ctr_act(a, a->ctr[h->arg / 3].engine, a->ctr[h->arg / 3].name, h->arg % 3);
+        break;
+    case H_CTRLOOK:
+        a->ctr_state = 0;
         break;
     case H_DISKHEALTH:
         if (h->arg >= 0 && h->arg < a->nblk)
@@ -8633,6 +8759,23 @@ static int selftest(void)
                     CHECK(!srv_nfs_add(ex, strlen(ex), "/srv/c", "bad(", &nl));
                 }
                 {
+                    static const char *const ct = "@@docker\n{\"Names\":\"web,alias\",\"Image\":\"nginx\",\"State\":\"running\",\"Status\":\"Up 1 hour\",\"Ports\":\"80/tcp\"}\n"
+                                                  "{\"Names\":\"-bad\",\"Image\":\"x\",\"State\":\"exited\"}\n@@lxd\n"
+                                                  "[{\"name\":\"vm1\",\"type\":\"virtual-machine\",\"status\":\"Stopped\",\"config\":{},\"state\":null},"
+                                                  "{\"name\":\"c1\",\"type\":\"container\",\"status\":\"Running\",\"config\":{\"image.description\":\"Ubuntu\"},"
+                                                  "\"state\":{\"network\":{\"eth0\":{\"addresses\":[{\"family\":\"inet\",\"address\":\"10.0.0.2\",\"scope\":\"global\"}]}}}}]\n";
+                    struct srv_ctr c[8];
+                    char err[200];
+                    int n = srv_ctr_parse(ct, c, 8, err, sizeof(err));
+                    CHECK(n == 3 && !err[0] && !strcmp(c[0].name, "web") && c[0].running && !strcmp(c[0].engine, "docker") && strstr(c[0].info, "Up 1 hour") && strstr(c[0].info, "80/tcp"));
+                    CHECK(!strcmp(c[1].name, "vm1") && !strcmp(c[1].kind, "VM") && !c[1].running && !strcmp(c[1].state, "stopped"));
+                    CHECK(!strcmp(c[2].name, "c1") && c[2].running && !strcmp(c[2].image, "Ubuntu") && strstr(c[2].info, "10.0.0.2"));
+                    n = srv_ctr_parse("@@docker\n!Cannot connect to the Docker daemon\n@@lxd\n!not installed here\n", c, 8, err, sizeof(err));
+                    CHECK(n == 0 && !strcmp(err, "docker: Cannot connect to the Docker daemon; lxd: not installed here"));
+                    CHECK(srv_ctr_name_ok("web-1.a_b") && !srv_ctr_name_ok("-x") && !srv_ctr_name_ok("a b") && !srv_ctr_name_ok("") && !srv_ctr_name_ok("a;b"));
+                    CHECK(srv_ctr_engine_ok("docker") && srv_ctr_engine_ok("lxd") && !srv_ctr_engine_ok("lxc") && !srv_ctr_engine_ok(NULL));
+                }
+                {
                     static const char *const ft = "# c\n/dev/disk/by-uuid/AAAA-1 / ext4 defaults 0 1\n\nUUID=bbb /disks/x\\040y ext4 defaults,nofail 0 2\ntmpfs /tmp tmpfs defaults 0 0\n/dev/sdb1\t/mnt/q\text4\tdefaults\n";
                     struct srv_fstab_line fl[8];
                     int nf = srv_fstab_parse(ft, strlen(ft), fl, 8);
@@ -8987,6 +9130,8 @@ int main(int argc, char **argv)
         }
         if (a.page == P_SERVICE && is_smb(cur_entry(&a)) && a.sess.state == SS_ON && a.smbu_state == 0 && !a.confirm && !a.action_busy)
             smbu_ask(&a);
+        if (a.page == P_SERVICE && is_ctr(cur_entry(&a)) && a.sess.state == SS_ON && a.ctr_state == 0 && !a.confirm && !a.action_busy)
+            ctr_ask(&a);
         if (a.page == P_SERVICE && is_nfs(cur_entry(&a)) && !a.nfs_scanned) {
             nfs_scan(&a);
             a.win.redraw = true;

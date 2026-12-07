@@ -106,7 +106,7 @@ bool srv_smart_parse(const char *text, struct srv_smart *o)
 {
     memset(o, 0, sizeof(*o));
     o->temp_c = o->used_pct = -1;
-    o->hours = o->realloc = o->pending = -1;
+    o->hours = o->realloc = o->pending = o->selftest_hours = -1;
     for (const char *l = text; l && *l;) {
         size_t len = strcspn(l, "\n");
         char line[300];
@@ -131,6 +131,36 @@ bool srv_smart_parse(const char *text, struct srv_smart *o)
         } else if (colon && !strncmp(line, "Percentage Used:", 16)) {
             o->used_pct = (int)number_at(colon + 1);
             o->valid = true;
+        } else if (!strncmp(line, "# 1 ", 4)) {                                 /* the newest line of the self-test log: "# 1  Short offline  Completed without error  00%  12345  -" */
+            char *part[5];
+            int np = 0;
+            for (char *p = line + 4; *p && np < 5;) {
+                while (*p == ' ')
+                    p++;
+                if (!*p)
+                    break;
+                part[np++] = p;
+                char *e = p;
+                while (*e && !(e[0] == ' ' && e[1] == ' '))
+                    e++;
+                if (!*e)
+                    break;
+                *e = 0;
+                p = e + 1;
+            }
+            if (np >= 2) {
+                snprintf(o->selftest, sizeof(o->selftest), "%.40s: %.50s", part[0], part[1]);
+                o->selftest_running = strstr(part[1], "in progress") != NULL;
+                char *sp = strrchr(o->selftest, ' ');                       /* "... in progress 90%": the part that is still to run */
+                if (o->selftest_running && sp && sp[1] && sp[strlen(sp) - 1] == '%') {
+                    char pct[16];
+                    snprintf(pct, sizeof(pct), "%.12s", sp + 1);
+                    snprintf(sp, sizeof(o->selftest) - (size_t)(sp - o->selftest), " (%s left)", pct);
+                }
+                for (int k = 2; k < np && o->selftest_hours < 0; k++)           /* the first column of only digits: the hours ("00%" and "90%" are not) */
+                    if (part[k][strspn(part[k], "0123456789")] == 0 && part[k][0])
+                        o->selftest_hours = number_at(part[k]);
+            }
         } else if (isdigit((unsigned char)line[strspn(line, " ")]) && strchr(line, '_')) {   /* ATA attribute: ID NAME FLAG VALUE WORST THRESH TYPE UPDATED WHEN_FAILED RAW */
             int id = atoi(line);
             const char *raw = raw_of(line);

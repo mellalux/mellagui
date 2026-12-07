@@ -33,6 +33,9 @@ struct srv_smart {
     char model[64];
     int temp_c, used_pct;               /* -1 = not said */
     long long hours, realloc, pending;  /* power-on hours, reallocated sectors, sectors waiting to be reallocated; -1 = not said */
+    char selftest[96];                  /* the newest self test of the disk's log: "Short offline: Completed without error" ("" = none logged) */
+    long long selftest_hours;           /* the disk's power-on hours when that test ran (-1 = not said): hours - this = how long ago */
+    bool selftest_running;
 };
 
 bool srv_smart_parse(const char *text, struct srv_smart *out);

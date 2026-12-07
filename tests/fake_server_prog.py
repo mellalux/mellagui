@@ -18,7 +18,8 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
   testparm -s              refuses an smb.conf with the word broken in it (any case)
   pdbedit -L               the names of $MELLAGUI_HELPER_ROOT/samba-users ("name:uid:Full name" lines, as the real one)
   smbpasswd -a -s NAME     reads the password twice; adds NAME to samba-users and puts "NAME PASSWORD" into smbpasswords; -x NAME takes it out
-  smartctl -H -A -i DEV    sda: an ATA disk that is fine; sdb: FAILED with reallocated sectors; $FAKE_SMARTCTL_NONE = no SMART at all
+  smartctl -t short DEV    starts a self test (the file $root/selftest-DEV; -l selftest then says "in progress")
+  smartctl -H -A -i [-l selftest] DEV    sda: an ATA disk that is fine; sdb: FAILED with reallocated sectors; $FAKE_SMARTCTL_NONE = no SMART at all
   findmnt -rn -o TARGET -S DEV | -o SOURCE -M DIR     where a device is mounted (the system's own: sda1 /boot/efi, sda2 / and /var/snap; the rest $root/lsblk-mounts "name dir")
   findmnt --verify         refuses an etc/fstab with the word BROKEN in it (or while the file $root/fail-findmnt exists)
   mount DEV DIR / umount DEV    add / take away a line of $root/lsblk-mounts
@@ -255,6 +256,10 @@ if name == 'smartctl':
         print('Smartctl open device: %s failed: INQUIRY failed' % dev)
         sys.exit(2)
     bad = dev.endswith('sdb')
+    if args[:2] == ['-t', 'short']:                                                # a short self test: it is "in progress" in the log from now on
+        open(root + '/selftest-' + os.path.basename(dev), 'w').close()
+        print('smartctl 7.4\nSending command: "Execute SMART Short self-test routine immediately in off-line mode".\nTesting has begun.\nPlease wait 2 minutes for test to complete.')
+        sys.exit(0)
     print('smartctl 7.4\n=== START OF INFORMATION SECTION ===\nDevice Model:     %s\nSerial Number:    SECRET123' % ('WDC WD40EFRX' if bad else 'Samsung SSD 860'))
     print('=== START OF READ SMART DATA SECTION ===\nSMART overall-health self-assessment test result: %s' % ('FAILED!' if bad else 'PASSED'))
     print('SMART Attributes Data Structure revision number: 16\nVendor Specific SMART Attributes with Thresholds:')
@@ -263,6 +268,14 @@ if name == 'smartctl':
     print('  9 Power_On_Hours          0x0032   097   097   000    Old_age   Always       -       12,345'.replace(',', ''))
     print('194 Temperature_Celsius     0x0022   066   050   000    Old_age   Always       -       34 (Min/Max 20/45)')
     print('197 Current_Pending_Sector  0x0032   100   100   000    Old_age   Always       -       %s' % ('3' if bad else '0'))
+    if '-l' in args:                                                               # the self-test log: sda has a good one (or the one that was started), sdb none
+        print('SMART Self-test log structure revision number 1\nNum  Test_Description    Status                  Remaining  LifeTime(hours)  LBA_of_first_error')
+        if bad:
+            print('No self-tests have been logged.  [To run self-tests, use: smartctl -t]')
+        elif os.path.exists(root + '/selftest-' + os.path.basename(dev)):
+            print('# 1  Short offline       Self-test routine in progress 90%     12345         -')
+        else:
+            print('# 1  Short offline       Completed without error       00%     12000         -')
     sys.exit(8 if bad else 0)
 STATIC = {'sda1': ['/boot/efi'], 'sda2': ['/', '/var/snap']}
 

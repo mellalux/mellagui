@@ -929,6 +929,7 @@ static void mounted_at(const char *dev, char *out, size_t n)
 
 /* `disk smart NAME` - what smartctl says about a whole disk (health, attributes, identity); smartctl's exit status is a bit mask that is not 0 for a disk with
  * an old error, so the text decides. Reading only.
+ * `disk selftest NAME` - starts a SHORT self test (smartctl -t short) of a whole disk; the result is read with `disk smart` (its log).
  * `disk mount NAME DIR` / `disk umount NAME` - a partition (or a disk with a file system on it) is mounted at a place of srv_mount_dir_ok, or let go. What holds
  * the system (srv_mount_protected) is never let go, nor is a device that is mounted in several places. */
 static void disk_cmd(const char *line)
@@ -937,18 +938,19 @@ static void disk_cmd(const char *line)
     snprintf(buf, sizeof(buf), "%.250s", line + 5);
     char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv), *dir = strtok_r(NULL, " ", &sv);
     bool mount = verb && !strcmp(verb, "mount"), umount = verb && !strcmp(verb, "umount"), smart = verb && !strcmp(verb, "smart");
-    if (!name || !srv_disk_name_ok(name) || !(smart || mount || umount) || (mount != (dir != NULL)) || strtok_r(NULL, " ", &sv)) {
+    bool selftest = verb && !strcmp(verb, "selftest");
+    if (!name || !srv_disk_name_ok(name) || !(smart || selftest || mount || umount) || (mount != (dir != NULL)) || strtok_r(NULL, " ", &sv)) {
         reply("err", "Not something this program does");
         return;
     }
-    snprintf(path, sizeof(path), "%s/sys/%s/%s", g_root, smart ? "block" : "class/block", name);        /* smart: a whole disk, not a partition */
+    snprintf(path, sizeof(path), "%s/sys/%s/%s", g_root, smart || selftest ? "block" : "class/block", name);        /* smart: a whole disk, not a partition */
     if (access(path, F_OK) != 0) {
-        reply("err", "There is no %s called %s", smart ? "disk" : "device", name);
+        reply("err", "There is no %s called %s", smart || selftest ? "disk" : "device", name);
         return;
     }
     snprintf(dev, sizeof(dev), "/dev/%s", name);
     if (smart) {
-        const char *argv[] = { "smartctl", "-H", "-A", "-i", dev, NULL };
+        const char *argv[] = { "smartctl", "-H", "-A", "-i", "-l", "selftest", dev, NULL };
         int rc = run(argv, out, sizeof(out));
         if (strstr(out, "SMART") || strstr(out, "Model") || strstr(out, "Device"))
             reply_data("ok", out, strlen(out));
@@ -956,6 +958,18 @@ static void disk_cmd(const char *line)
             reply("err", "smartctl is not installed here (the package smartmontools)");
         else
             reply_data("err", out, strlen(out));
+        return;
+    }
+    if (selftest) {                                                     /* a short self test runs inside the disk, a minute or two, and the disk stays usable */
+        const char *argv[] = { "smartctl", "-t", "short", dev, NULL };
+        int rc = run(argv, out, sizeof(out));
+        const char *w = strstr(out, "Please wait ");
+        if (rc == 0 && strstr(out, "begun"))
+            reply("ok", "started%s%.*s", w ? ", about " : "", w ? (int)strcspn(w + 12, "\n") : 0, w ? w + 12 : "");
+        else if (rc == 127 || !out[0])
+            reply("err", "smartctl is not installed here (the package smartmontools)");
+        else
+            reply("err", "%.1500s", out);
         return;
     }
     char at[1000];

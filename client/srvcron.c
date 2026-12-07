@@ -36,6 +36,86 @@ int srv_cron_user_ok(const char *u)
     return 1;
 }
 
+int srv_cron_when_ok(const char *w)
+{
+    if (!w || !*w)
+        return 0;
+    if (w[0] == '@')
+        return !strcmp(w, "@reboot") || !strcmp(w, "@hourly") || !strcmp(w, "@daily") || !strcmp(w, "@weekly") || !strcmp(w, "@monthly") || !strcmp(w, "@yearly");
+    int fields = 0, len = 0;
+    for (const char *c = w;; c++) {
+        if (*c == ' ' || !*c) {
+            if (!len)
+                return 0;                                               /* (two spaces, or one at an end) */
+            fields++;
+            len = 0;
+            if (!*c)
+                break;
+        } else if (isdigit((unsigned char)*c) || *c == '*' || *c == '/' || *c == ',' || *c == '-') {
+            len++;
+        } else {
+            return 0;
+        }
+    }
+    return fields == 5;
+}
+
+int srv_cron_cmd_ok(const char *c)
+{
+    size_t n = c ? strlen(c) : 0;
+    if (!n || n > 300 || c[0] == '#' || c[0] == ' ' || c[n - 1] == ' ' || c[n - 1] == '\\')
+        return 0;
+    for (size_t i = 0; i < n; i++) {
+        if ((unsigned char)c[i] < 0x20 || c[i] == 0x7f)
+            return 0;
+        if (c[i] == '%' && (i == 0 || c[i - 1] != '\\'))
+            return 0;
+    }
+    return 1;
+}
+
+static int hhmm(const char *s, int *h, int *m)
+{
+    char sep;
+    int n = 0;
+    if (sscanf(s, "%d%c%d%n", h, &sep, m, &n) != 3 || (sep != ':' && sep != '.') || s[n] || *h < 0 || *h > 23 || *m < 0 || *m > 59)
+        return 0;
+    return 1;
+}
+
+int srv_cron_when_make(const char *text, char *out, size_t n)
+{
+    char t[120], w1[24], w2[24], w3[24], rest[8];
+    snprintf(t, sizeof(t), "%s", text ? text : "");
+    for (char *c = t; *c; c++)
+        *c = (char)tolower((unsigned char)*c);
+    int h, m, k = sscanf(t, "%23s %23s %23s %7s", w1, w2, w3, rest);
+    if (k == 1 && (!strcmp(w1, "hourly")))
+        snprintf(out, n, "0 * * * *");
+    else if (k == 1 && (!strcmp(w1, "reboot") || !strcmp(w1, "@reboot")))
+        snprintf(out, n, "@reboot");
+    else if (!strcmp(t, "at start-up") || !strcmp(t, "at startup"))
+        snprintf(out, n, "@reboot");
+    else if (k == 2 && !strcmp(w1, "daily") && hhmm(w2, &h, &m))
+        snprintf(out, n, "%d %d * * *", m, h);
+    else if (k == 3 && !strcmp(w1, "every") && (!strcmp(w3, "minutes") || !strcmp(w3, "minute")) && sscanf(w2, "%d%7s", &h, rest) == 1 && h >= 1 && h <= 59)
+        snprintf(out, n, "*/%d * * * *", h);
+    else if (k == 3 && !strcmp(w1, "weekly") && hhmm(w3, &h, &m)) {
+        static const char *const FULL[] = { "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday" };
+        int d = -1;
+        for (int i = 0; i < 7; i++)
+            if (!strcmp(w2, FULL[i]) || (strlen(w2) == 3 && !strncmp(w2, FULL[i], 3)))
+                d = i;
+        if (d < 0)
+            return 0;
+        snprintf(out, n, "%d %d * * %d", m, h, d);
+    } else if (srv_cron_when_ok(t))
+        snprintf(out, n, "%s", t);
+    else
+        return 0;
+    return 1;
+}
+
 unsigned srv_cron_hash(const char *line, size_t len)
 {
     unsigned h = 2166136261u;                                           /* FNV-1a, of the first 399 bytes (what the parser keeps of a line) */

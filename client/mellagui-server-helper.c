@@ -1375,6 +1375,8 @@ static void ctr_cmd(const char *line)
 }
 
 /* `crontab list` - the crontabs of the people (/var/spool/cron/crontabs/USER: only root reads them), as sections "@@USER" and the text of each;
+ * `crontab add USER WHEN COMMAND` - puts one job at the end of a person's crontab (WHEN: five fields or @word, srv_cron_when_ok; COMMAND: srv_cron_cmd_ok; the
+ * person must be in /etc/passwd); what the crontab becomes goes to `crontab -u USER -` (4000 bytes at most);
  * `crontab del USER LINENO HASH` - takes one line away: LINENO is the line the window saw and HASH (srv_cron_hash) the text it saw there, and when the
  * line is not that any more (the file changed) nothing happens. What is left is given to `crontab -u USER -`, which checks it and puts it where cron reads it. */
 #define CRON_SPOOL "/var/spool/cron/crontabs"
@@ -1419,6 +1421,74 @@ static void crontab_cmd(const char *line)
             free(t);
         }
         reply_data("ok", all, at);
+        return;
+    }
+    if (!strncmp(line, "crontab add ", 12)) {
+        char user[40], when[64], *sv, copy[64];
+        snprintf(copy, sizeof(copy), "%.60s", line + 12);
+        char *u = strtok_r(copy, " ", &sv);
+        const char *rest = u ? line + 12 + strlen(u) : "";
+        while (*rest == ' ')
+            rest++;
+        size_t wl = 0;
+        if (*rest == '@') {                                             /* @daily echo hi */
+            wl = strcspn(rest, " ");
+        } else {                                                        /* five fields, then the command */
+            const char *p = rest;
+            for (int f = 0; f < 5 && *p; f++) {
+                p += strcspn(p, " ");
+                if (f < 4)
+                    while (*p == ' ')
+                        p++;
+            }
+            wl = (size_t)(p - rest);
+        }
+        const char *cmd = rest + wl;
+        while (*cmd == ' ')
+            cmd++;
+        snprintf(when, sizeof(when), "%.*s", (int)(wl < sizeof(when) - 1 ? wl : sizeof(when) - 1), rest);
+        snprintf(user, sizeof(user), "%s", u ? u : "");
+        if (!u || !srv_cron_user_ok(user) || wl >= sizeof(when) || !srv_cron_when_ok(when) || !srv_cron_cmd_ok(cmd)) {
+            reply("err", "Not something this program does");
+            return;
+        }
+        char pw[PATH_MAX];
+        snprintf(pw, sizeof(pw), "%s/etc/passwd", g_root);
+        size_t pn = 0;
+        char *passwd = slurp(pw, &pn);
+        bool known = false;
+        size_t ul = strlen(user);
+        for (const char *l = passwd; l && *l;) {
+            if (!strncmp(l, user, ul) && l[ul] == ':')
+                known = true;
+            l += strcspn(l, "\n") + (l[strcspn(l, "\n")] ? 1 : 0);
+        }
+        free(passwd);
+        if (!known) {
+            reply("err", "There is no person called %s", user);
+            return;
+        }
+        snprintf(path, sizeof(path), "%s" CRON_SPOOL "/%s", g_root, user);
+        size_t n = 0;
+        char *t = slurp(path, &n);                                      /* (none yet: this one is the first line) */
+        static char all[4200];
+        if (n + strlen(when) + strlen(cmd) + 4 > 4000) {
+            free(t);
+            reply("err", "That crontab is too long for this program to rewrite: edit it by hand");
+            return;
+        }
+        size_t at = 0;
+        if (t && n) {
+            memcpy(all, t, n);
+            at = n;
+            if (all[at - 1] != '\n')
+                all[at++] = '\n';
+        }
+        free(t);
+        at += (size_t)snprintf(all + at, sizeof(all) - at, "%s %s\n", when, cmd);
+        char out[600];
+        const char *argv[] = { "crontab", "-u", user, "-", NULL };
+        done(run_in(argv, out, sizeof(out), all, at), out, "added");
         return;
     }
     char user[40], extra[8];

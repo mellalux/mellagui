@@ -295,11 +295,11 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT, H_BKNEW, H_BKRUN, H_BKDEL, H_IMGDEL, H_VOLDEL, H_UCRONDEL, H_DISKTABLE, H_DISKNEWPART, H_DISKDELPART
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT, H_BKNEW, H_BKRUN, H_BKDEL, H_IMGDEL, H_VOLDEL, H_UCRONDEL, H_DISKTABLE, H_DISKNEWPART, H_DISKDELPART, H_UCRONNEW
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt", "bknew", "bkrun", "bkdel", "imgdel", "voldel", "ucrondel", "disktable", "disknewpart", "diskdelpart" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt", "bknew", "bkrun", "bkdel", "imgdel", "voldel", "ucrondel", "disktable", "disknewpart", "diskdelpart", "ucronnew" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER, PEND_MAIL, PEND_BACKUP };    /* what was asked for before logging in */
@@ -307,7 +307,7 @@ enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, 
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
-enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL, ACT_NEWEXPORT, ACT_EDITEXPORT, ACT_FORMAT, ACT_NEWBACKUP, ACT_NEWTABLE, ACT_NEWPART, ACT_DELPART };
+enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL, ACT_NEWEXPORT, ACT_EDITEXPORT, ACT_FORMAT, ACT_NEWBACKUP, ACT_NEWTABLE, ACT_NEWPART, ACT_DELPART, ACT_NEWCRON };
 struct step {
     enum step_kind kind;
     char what[300];                     /* "Turned off apache2.service" */
@@ -2511,6 +2511,8 @@ static int acct_nfields(enum acct_act act)
         return 5;
     if (act == ACT_NEWTABLE || act == ACT_NEWPART || act == ACT_DELPART)
         return 1;
+    if (act == ACT_NEWCRON)
+        return 3;
     return act == ACT_ADD || act == ACT_NEWSITE || act == ACT_NEWSHARE || act == ACT_EDITSHARE || act == ACT_SMBADD || act == ACT_FORMAT ? 3 : act == ACT_NEWEXPORT || act == ACT_EDITEXPORT ? 2 : act == ACT_PASS || act == ACT_SMBPASS ? 2 : act == ACT_GADD ? 1 : 0;
 }
 
@@ -2531,6 +2533,10 @@ static const char *acct_label(enum acct_act act, int i)
         return act == ACT_NEWTABLE ? "To be sure, type the name of the disk (for example sdc)" : "To be sure, type the name of the partition (for example sdc1)";
     if (act == ACT_NEWPART)
         return "Size: 500M, 20G or 1T (blank = all that is free)";
+    if (act == ACT_NEWCRON) {
+        static const char *const cl[] = { "Person (a name of the Users page)", "When: daily 03:30, hourly, every 15 minutes, weekly mon 04:00, at start-up, or the five fields of cron", "Command (one line; write \\% for a percent sign)" };
+        return cl[i];
+    }
     static const char *const fmt[] = { "File system: ext4, xfs or vfat (blank = ext4)", "Label (optional: letters, digits, _ and -)", "To be sure, type the name of the partition (for example sdb1)" };
     if (act == ACT_FORMAT)
         return fmt[i];
@@ -2657,6 +2663,7 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
     case ACT_NEWTABLE:
     case ACT_NEWPART:
     case ACT_DELPART:
+    case ACT_NEWCRON:
         acct_open_card(a, act, arg);
         break;
     case ACT_ADMIN:
@@ -2892,6 +2899,23 @@ static bool acct_submit(struct app *a)
         snprintf(cmd, sizeof(cmd), "disk format %s %s%s%s", name, fs, label[0] ? " " : "", label);
         snprintf(what, sizeof(what), "Formatted %.40s as %.10s: it is empty now", name, fs);
         sent = helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
+        break;
+    }
+    case ACT_NEWCRON: {
+        const char *who = a->acct.f[0], *cmdline = a->acct.f[2];
+        char when[64] = "";
+        if (!srv_cron_user_ok(who))
+            e = "A person: a name of the Users page";
+        else if (!srv_cron_when_make(a->acct.f[1], when, sizeof(when)))
+            e = "When: daily 03:30, hourly, every 15 minutes, weekly mon 04:00, at start-up, or five fields such as 30 3 * * *";
+        else if (!srv_cron_cmd_ok(cmdline))
+            e = "A command on one line (300 characters at most); a percent sign is written \\%";
+        if (e)
+            break;
+        char big[700];
+        snprintf(big, sizeof(big), "crontab add %.31s %.63s %.300s", who, when, cmdline);
+        snprintf(what, sizeof(what), "A job is in the crontab of %.31s", who);
+        sent = helper_step(a, T_ACCT, big, NULL, what, "", "", NULL, 0);
         break;
     }
     case ACT_NEWTABLE:
@@ -5367,7 +5391,9 @@ static int paint_timers(struct app *a, int y)
         y += 56;
     }
     y += 10;
-    heading(a, x, y, cw, "Crontabs of people");
+    heading(a, x, y, cw - 140, "Crontabs of people");
+    if (a->sess.state == SS_ON && a->uc_state == 2)
+        pill(a, x + cw - 120, y - 6, "New job", H_UCRONNEW, 0, !a->action_busy);
     y += 34;
     if (a->sess.state != SS_ON) {
         wlwin_text(w, x, y + 4, "What a person keeps in their own crontab: for the administrator.", 1, COL_DIM, cw - 110);
@@ -8151,10 +8177,10 @@ static void paint_card(struct app *a)
         labels[1] = "Turn off";
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_ACCT) {
-        static const char *const titles[20] = { [ACT_NEWTABLE] = "New partition table on %s?", [ACT_NEWPART] = "New partition on %s", [ACT_DELPART] = "Delete the partition %s?", [ACT_NEWBACKUP] = "New backup", [ACT_FORMAT] = "Format %s?", [ACT_NEWEXPORT] = "New NFS export", [ACT_EDITEXPORT] = "Edit the NFS export", [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
+        static const char *const titles[21] = { [ACT_NEWCRON] = "New job in a crontab", [ACT_NEWTABLE] = "New partition table on %s?", [ACT_NEWPART] = "New partition on %s", [ACT_DELPART] = "Delete the partition %s?", [ACT_NEWBACKUP] = "New backup", [ACT_FORMAT] = "Format %s?", [ACT_NEWEXPORT] = "New NFS export", [ACT_EDITEXPORT] = "Edit the NFS export", [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
                                                 [ACT_NEWSHARE] = "New shared folder", [ACT_EDITSHARE] = "Shared folder %s", [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
                                                [ACT_GADD] = "Add a group", [ACT_GDEL] = "Delete the group %s?", [ACT_NEWSITE] = "New site" };
-        static const char *const lines[20] = { [ACT_NEWTABLE] = "An empty GPT: the disk can then be divided. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWPART] = "It takes the first free place on the disk; format it afterwards to use it.", [ACT_DELPART] = "The partition goes out of the table and what is on it is lost. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWBACKUP] = "A gzip'd copy of the folder every day, and the old ones go after the days named. It is a change to look at first.", [ACT_FORMAT] = "Everything on it is erased for good. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWEXPORT] = "Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24.",
+        static const char *const lines[21] = { [ACT_NEWCRON] = "It runs as that person, at the end of their crontab; cron checks the line when it is taken in.", [ACT_NEWTABLE] = "An empty GPT: the disk can then be divided. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWPART] = "It takes the first free place on the disk; format it afterwards to use it.", [ACT_DELPART] = "The partition goes out of the table and what is on it is lost. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWBACKUP] = "A gzip'd copy of the folder every day, and the old ones go after the days named. It is a change to look at first.", [ACT_FORMAT] = "Everything on it is erased for good. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWEXPORT] = "Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24.",
                                               [ACT_EDITEXPORT] = "Options in brackets stay as typed (ro or rw, sync, no_subtree_check, root_squash ...).", [ACT_SMBADD] = "Samba keeps its own passwords: a person needs one to open a shared folder.",
                                               [ACT_SMBPASS] = "It need not be the password of the login; it is not kept here.", [ACT_SMBDEL] = "The person cannot open the shared folders any more; the account stays.",
                                                [ACT_NEWSHARE] = "It becomes a change to look at first. Read only to begin with; guests are not let in.",
@@ -8166,7 +8192,7 @@ static void paint_card(struct app *a)
         snprintf(title, sizeof(title), titles[a->acct.act], a->acct.name);
         snprintf(l1, sizeof(l1), "%s", lines[a->acct.act]);
         snprintf(l2, sizeof(l2), "%s", a->acct.err), c2 = lm_theme.error;
-        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT || a->acct.act == ACT_NEWBACKUP ? "Create" : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? "Keep" : a->acct.act == ACT_FORMAT ? "Format" : a->acct.act == ACT_NEWPART ? "Make" : a->acct.act == ACT_NEWTABLE ? "Make table" : "Delete";
+        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT || a->acct.act == ACT_NEWBACKUP || a->acct.act == ACT_NEWCRON ? "Create" : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? "Keep" : a->acct.act == ACT_FORMAT ? "Format" : a->acct.act == ACT_NEWPART ? "Make" : a->acct.act == ACT_NEWTABLE ? "Make table" : "Delete";
         if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL || a->acct.act == ACT_SMBDEL || a->acct.act == ACT_FORMAT || a->acct.act == ACT_NEWTABLE || a->acct.act == ACT_DELPART) {
             accent = lm_theme.warn;
             cols[1] = lm_theme.btn_red;
@@ -8824,6 +8850,9 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_CTRACT:
         if (h->arg >= 0 && h->arg / 3 < a->nctr)
             ctr_act(a, a->ctr[h->arg / 3].engine, a->ctr[h->arg / 3].name, h->arg % 3);
+        break;
+    case H_UCRONNEW:
+        acct_act(a, ACT_NEWCRON, "", 0);
         break;
     case H_UCRONDEL:
         if (h->arg >= 0 && h->arg < a->nucron)
@@ -9863,6 +9892,26 @@ static int selftest(void)
                     CHECK(srv_nfs_path_ok("/srv/nfs/x") && !srv_nfs_path_ok("/srv/../x") && !srv_nfs_path_ok("srv") && !srv_nfs_path_ok("/srv/a b"));
                     CHECK(srv_nfs_who_ok("*") && srv_nfs_who_ok("10.0.0.0/24(rw,sync) @grp") && !srv_nfs_who_ok("") && !srv_nfs_who_ok("a(b") && !srv_nfs_who_ok("a b c d e f g") && !srv_nfs_who_ok("x(RW)"));
                     CHECK(!srv_nfs_add(ex, strlen(ex), "/srv/c", "bad(", &nl));
+                }
+                {
+                    char w[64];
+                    CHECK(srv_cron_when_make("daily 03:30", w, sizeof(w)) && !strcmp(w, "30 3 * * *"));
+                    CHECK(srv_cron_when_make("Daily 4.05", w, sizeof(w)) && !strcmp(w, "5 4 * * *"));
+                    CHECK(srv_cron_when_make("hourly", w, sizeof(w)) && !strcmp(w, "0 * * * *"));
+                    CHECK(srv_cron_when_make("every 15 minutes", w, sizeof(w)) && !strcmp(w, "*/15 * * * *"));
+                    CHECK(srv_cron_when_make("weekly mon 04:00", w, sizeof(w)) && !strcmp(w, "0 4 * * 1"));
+                    CHECK(srv_cron_when_make("weekly Sunday 23.59", w, sizeof(w)) && !strcmp(w, "59 23 * * 0"));
+                    CHECK(srv_cron_when_make("at start-up", w, sizeof(w)) && !strcmp(w, "@reboot"));
+                    CHECK(srv_cron_when_make("30 3 * * *", w, sizeof(w)) && !strcmp(w, "30 3 * * *"));
+                    CHECK(srv_cron_when_make("*/10 8-18 * * 1-5", w, sizeof(w)) && !strcmp(w, "*/10 8-18 * * 1-5"));
+                    CHECK(srv_cron_when_make("@daily", w, sizeof(w)) && !strcmp(w, "@daily"));
+                    CHECK(!srv_cron_when_make("", w, sizeof(w)) && !srv_cron_when_make("sometimes", w, sizeof(w)) && !srv_cron_when_make("daily 25:00", w, sizeof(w)) && !srv_cron_when_make("daily 3", w, sizeof(w)) &&
+                          !srv_cron_when_make("every 0 minutes", w, sizeof(w)) && !srv_cron_when_make("every 60 minutes", w, sizeof(w)) && !srv_cron_when_make("weekly funday 04:00", w, sizeof(w)) &&
+                          !srv_cron_when_make("30 3 * *", w, sizeof(w)) && !srv_cron_when_make("30 3 * * * *", w, sizeof(w)) && !srv_cron_when_make("30 3 * * x", w, sizeof(w)) && !srv_cron_when_make("@sometimes", w, sizeof(w)) &&
+                          !srv_cron_when_make("30 3 * * *; ls", w, sizeof(w)));
+                    CHECK(srv_cron_when_ok("0 */2 * * *") && !srv_cron_when_ok("0  2 * * *") && !srv_cron_when_ok(" 0 2 * * *") && !srv_cron_when_ok("0 2 * * * ") && !srv_cron_when_ok("0 2 * * mon"));
+                    CHECK(srv_cron_cmd_ok("/bin/save --all") && srv_cron_cmd_ok("date +\\%F") && srv_cron_cmd_ok("a | b > /dev/null 2>&1"));
+                    CHECK(!srv_cron_cmd_ok("") && !srv_cron_cmd_ok("#x") && !srv_cron_cmd_ok("date +%F") && !srv_cron_cmd_ok(" x") && !srv_cron_cmd_ok("x ") && !srv_cron_cmd_ok("a\tb") && !srv_cron_cmd_ok("x\\"));
                 }
                 {
                     CHECK(srv_part_size_ok("max") && srv_part_size_ok("500M") && srv_part_size_ok("20G") && srv_part_size_ok("1T") && srv_part_size_ok("1234567G"));

@@ -17,14 +17,27 @@
  *                    it no frame, keeps it above its parent, lets the user drag it anywhere (xdg_toplevel.move) and never gives it the keyboard
  *                    (the parent keeps it). Once the user has moved it, `place` is not obeyed.
  *                    For Tom's window (app id "mellagui.tom", wm_pet.c) `x` is where along the floor it stands and `y` how high above it.
+ *   perch(surface, on)   (since 3, Tom's window only) what he stands on, applied with the next `place`: 0 the floor (also while he is in the air),
+ *                    or a window's id from `ledges` - `place` x is then from the window frame's left edge and y from its top, so he goes where the
+ *                    window goes
+ *   ledges(list)     (since 3, sent to Tom's program when it changes) the window tops he can stand on: "id,wx,x0,x1,top;..." - the window's id, its
+ *                    frame's left edge, a stretch of its top that no other window covers, and the height of that top above the floor; x from the
+ *                    floor's left end. The window he is on is listed even with no footing left (x0 = x1 = 0): where it is, so that he falls from there
+ *   held(on, x, y)   (since 3, to Tom's program) the user has taken him by the scruff with the left button: the compositor carries his window so that
+ *                    LM_PET_SCRUFF_X, _Y (protocol.h) is at the pointer, and ignores `place` meanwhile. on = 1 while held (sent when it starts and as
+ *                    he moves), 0 when let go; x, y as `place` has them for the floor, where the window is
  *   closed()         the menu went away without a choice (a click elsewhere, Esc, another menu, the screen was locked)
  *
  * One menu at a time; a new popup closes the old one (which gets `closed`). Served only to MellaGUI's own programs (lm_settings_client_allowed);
  * the others get an inert object that answers `closed` at once. Owner: menu.c.
  */
 
+#include <stdbool.h>
+#include <stdint.h>
+
 struct lm_server;
 struct lm_menu;
+struct lm_client;
 
 struct lm_menu *lm_menu_create(struct lm_server *srv);
 void lm_menu_destroy(struct lm_menu *m);
@@ -32,5 +45,8 @@ void lm_menu_destroy(struct lm_menu *m);
 /* From wm.c: the user chose entry `index` / the menu was closed. */
 void lm_menu_chosen(struct lm_server *srv, int index);
 void lm_menu_closed(struct lm_server *srv);
+/* From wm_pet.c: the `ledges` event to the objects of `client` (those of version 3 and up). */
+void lm_menu_ledges(struct lm_server *srv, struct lm_client *client, const char *list);
+void lm_menu_held(struct lm_server *srv, struct lm_client *client, bool on, int32_t x, int32_t y);
 
 #endif

@@ -614,7 +614,7 @@ void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene
 
     struct lm_window *w;
     lm_list_for_each(w, &wm->windows, link) {
-        if (!win_visible(wm, w) || w->anim_hidden || ov_hides(wm, w))
+        if (!win_visible(wm, w) || w->anim_hidden || ov_hides(wm, w) || win_is_pet(w))      /* (Tom is painted further up) */
             continue;
         struct lm_rect outer = frame_outer(w);
         int32_t ox, oy;
@@ -782,6 +782,8 @@ void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene
                 return;
         }
     }
+    if (!pet_scene(wm, clip, fn, data))                          /* Tom: over the windows, the panel and the dock; menus and dialogs go over him */
+        return;
     struct lm_popup *p;
     lm_list_for_each(p, &wm->popups, link) {
         if (!popup_visible(wm, p, 0))

@@ -85,6 +85,8 @@ struct mcat_state {
     float wash;                 /* -1..1: licking a front paw (the sign says which), sitting */
     float bow;                  /* 0..1: a long stretch - the front down, the rear up (standing) */
     float sleep;                /* 0..1: lying with the head down and the eyes shut */
+    float hang;                 /* 0..1: held up by the scruff of the neck - the body upright, the legs and the tail dangling (with stand = 1) */
+    float swing;                /* ... swinging: how far a point sticks out to the viewer's right, per metre below the scruff */
 };
 void mcat_state(float t, struct mcat_state *out);
 /* The length of Tom's whole day in seconds (he sits, stands up, walks to another place, sits, lies down, gets up, walks back ...): the pose repeats every cycle. */

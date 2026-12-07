@@ -42,6 +42,10 @@ struct wlwin_ops {
     /* Optional: the pointer moved by (dx, dy) logical pixels. Sent while a lock was asked for (wlwin_lock_pointer), also while the lock is not active;
      * while it is active this is the only motion there is (the pointer stays where it was, there are no wl_pointer motion events). */
     void (*relative)(struct wlwin *w, double dx, double dy);
+    /* Optional: mellagui_menu_v1 `ledges` (only mellagui-tom is sent them). */
+    void (*ledges)(struct wlwin *w, const char *list);
+    /* Optional: mellagui_menu_v1 `held` (only mellagui-tom is sent it). */
+    void (*held)(struct wlwin *w, bool on, int x, int y);
 };
 
 /* CARD WINDOWS: a part of the picture (a dialog card, a panel) that is a window of its own, so it can be dragged anywhere on the screen. The program
@@ -150,6 +154,9 @@ void wlwin_argb(void);
 void wlwin_input_through(struct wlwin *w);
 /* mellagui_menu_v1 `place` for the program's own window (not a card): only a window the compositor has such a rule for obeys (mellagui-tom). */
 void wlwin_place_self(struct wlwin *w, int x, int y);
+/* The surface takes the pointer only in these rectangles (x, y, width, height each, surface pixels); applied with the next commit. n = 0: nowhere. */
+void wlwin_input_rects(struct wlwin *w, const int (*r)[4], int n);
+void wlwin_perch_self(struct wlwin *w, int on);          /* mellagui_menu_v1 `perch` (menu.h): applied with the next wlwin_place_self */
 void wlwin_move(struct wlwin *w, uint32_t serial);
 void wlwin_resize(struct wlwin *w, uint32_t serial, uint32_t edges);
 

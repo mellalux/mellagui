@@ -843,6 +843,8 @@ struct lm_window *lm_wm_window_create(struct lm_wm *wm, struct lm_surface *surfa
 
 void lm_wm_window_destroy(struct lm_window *w)
 {
+    if (win_is_pet(w))
+        pet_release(w->wm);                                     /* (switched off or gone while it was held) */
     struct lm_wm *wm = w->wm;
     for (int i = 0; i < wm->zoomglue.n; i++)
         if (wm->zoomglue.win[i] == w)
@@ -1513,7 +1515,7 @@ void lm_wm_pick(struct lm_wm *wm, double x, double y, struct lm_pick *out)
 
     struct lm_window *w;
     lm_list_for_each_reverse(w, &wm->windows, link) {
-        if (!win_visible(wm, w) || ov_hides(wm, w))
+        if (!win_visible(wm, w) || ov_hides(wm, w) || win_is_pet(w))      /* (Tom takes only the press that picks him up: pet_press) */
             continue;
         int32_t ox, oy;
         double sx, sy;
@@ -1845,6 +1847,7 @@ static void grab_motion(struct lm_pointer_grab *g, uint32_t time_ms, double x, d
         damage_rect(wm, &before);
         damage_frame(wm, w);
         update_outputs(wm, w);
+        pet_follow(wm);                                         /* (Tom rides along on the window being carried) */
         if (!win_is_card(w))
             snap_update(wm, x, y);                              /* at an edge or a corner: show where it would go */
     } else if (wm->grab_kind == GRAB_RESIZE) {

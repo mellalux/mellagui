@@ -679,6 +679,10 @@ static void menu_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_a
 {
     (void)c; (void)id;
     struct wlwin *w = data;
+    if (op == LM_MELLAGUI_MENU_V1_EVT_LEDGES && w->ops->ledges)
+        w->ops->ledges(w, args[0].s);
+    if (op == LM_MELLAGUI_MENU_V1_EVT_HELD && w->ops->held)
+        w->ops->held(w, args[0].i != 0, args[1].i, args[2].i);
     if (!w->ops->menu)
         return;
     if (op == LM_MELLAGUI_MENU_V1_EVT_CHOSEN)
@@ -713,11 +717,31 @@ void wlwin_input_through(struct wlwin *w)
     wlc_forget(w->c, region);
 }
 
+void wlwin_input_rects(struct wlwin *w, const int (*r)[4], int n)
+{
+    if (!w->surface)
+        return;
+    uint32_t region = wlc_alloc(w->c, &lm_wl_region_interface, NULL, NULL);
+    WLC_SEND(w->c, w->compositor, LM_WL_COMPOSITOR_REQ_CREATE_REGION, { .n = region });
+    for (int i = 0; i < n; i++)
+        WLC_SEND(w->c, region, LM_WL_REGION_REQ_ADD, { .i = r[i][0] }, { .i = r[i][1] }, { .i = r[i][2] }, { .i = r[i][3] });
+    WLC_SEND(w->c, w->surface, LM_WL_SURFACE_REQ_SET_INPUT_REGION, { .o = region });
+    WLC_SEND0(w->c, region, LM_WL_REGION_REQ_DESTROY);
+    wlc_forget(w->c, region);
+}
+
 void wlwin_place_self(struct wlwin *w, int x, int y)
 {
     if (!w->menu || w->menu_ver < 2 || !w->surface)
         return;
     WLC_SEND(w->c, w->menu, LM_MELLAGUI_MENU_V1_REQ_PLACE, { .o = w->surface }, { .i = x }, { .i = y });
+}
+
+void wlwin_perch_self(struct wlwin *w, int on)
+{
+    if (!w->menu || w->menu_ver < 3 || !w->surface)
+        return;
+    WLC_SEND(w->c, w->menu, LM_MELLAGUI_MENU_V1_REQ_PERCH, { .o = w->surface }, { .i = on });
 }
 
 bool wlwin_menu(struct wlwin *w, const char *entries)
@@ -788,7 +812,7 @@ static void registry_event(struct wlc *c, uint32_t id, uint32_t op, const union 
         w->out_id[w->nout] = oid;
         w->out_scale[w->nout++] = 1;
     } else if (!strcmp(iface, "mellagui_menu_v1"))
-        w->menu = wlc_bind(c, w->registry, name, &lm_mellagui_menu_v1_interface, w->menu_ver = LM_MIN(ver, 2u), menu_event, w);
+        w->menu = wlc_bind(c, w->registry, name, &lm_mellagui_menu_v1_interface, w->menu_ver = LM_MIN(ver, 3u), menu_event, w);
     else if (!strcmp(iface, "zwp_pointer_constraints_v1"))
         w->pconstraints = wlc_bind(c, w->registry, name, &lm_zwp_pointer_constraints_v1_interface, 1, NULL, w);
     else if (!strcmp(iface, "zwp_relative_pointer_manager_v1"))

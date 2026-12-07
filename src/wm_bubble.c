@@ -443,6 +443,7 @@ void anim_tick(void *data)
         if (g->x == wm->glide_tx && g->y == wm->glide_ty)
             wm->glide_win = NULL;                                   /* arrived (a new motion of the pointer starts it again) */
     }
+    pet_follow(wm);                                                 /* (Tom stays on the window that glides or wobbles) */
     if (!any && wm->anim_timer)
         lm_timer_arm_ms(wm->anim_timer, 0, 0);
 }

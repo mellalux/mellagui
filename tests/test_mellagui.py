@@ -35576,6 +35576,7 @@ class TestTom(Base):
         first = self.wait(lambda: self.tom(c))
         self.assertIsNotNone(first)
         self.assertEqual((first['y'] + first['h'], first['w']), (500, 240))      # on the floor
+        self.assertGreater(first['x'], 200)                                     # where he says he is, from the start (not the left corner)
         xs = set()
 
         def moved():
@@ -35618,21 +35619,162 @@ class TestTom(Base):
         c.abs(5, 100)                                                           # away: the dock hides, he drops
         self.assertTrue(self.wait(lambda: height() == 0, 8.0), height())
 
-    def test_a_window_is_above_him_and_keeps_the_keyboard(self):
-        p, c, stop = self.private_compositor('tom2')
+    def test_he_is_painted_over_a_window_and_a_click_goes_through_him(self):
+        conf = os.path.join(tmp, 'tom2.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tom2', '--config', conf)
         cl = Client(name='tom2')
         self.clients.append(cl)
-        Window(cl, 300, 200, title='over')
+        Window(cl, 780, 440, title='big')                                       # covers the floor; too high up to be a perch
         cl.wl.roundtrip()
         c.cmd('settings tom 1')
         self.assertTrue(self.wait(lambda: self.tom(c)))
-        ids = [w['app_id'] for w in c.windows()['windows']]
-        self.assertLess(ids.index('mellagui.tom'), ids.index('mellagui.test'))      # (bottom to top)
+        big = next(w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.test')
+
+        def seen():                                                             # pixels of Tom on the window's flat colour
+            c.sync()
+            t = self.tom(c)
+            pic = c.dump(os.path.join(tmp, 'tom2.ppm'))
+            x0, x1 = max(t['x'], big['x']), min(t['x'] + t['w'], big['x'] + big['w'])
+            y0, y1 = t['y'] + 40, min(t['y'] + t['h'] - 20, big['y'] + big['h'])
+            return (x1 - x0) * (y1 - y0) - pic.count((0x33, 0x66, 0x99), x0, y0, x1, y1) > 1500
+        self.assertTrue(self.wait(seen, 6.0))
         tom = self.tom(c)
         c.click(tom['x'] + tom['w'] // 2, tom['y'] + tom['h'] - 40)
         w = next(w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.test')
         self.assertIn('focused', w['flags'])
         self.assertNotIn('focused', self.tom(c)['flags'])
+
+    def test_he_climbs_onto_a_window_rides_it_and_falls_when_it_closes(self):
+        self.climb_and_ride('tom4', {}, False)
+
+    def test_with_animations_he_rides_a_dragged_window_and_falls_when_it_goes_too_high(self):
+        self.climb_and_ride('tom5', {'MELLAGUI_ANIMATIONS': '200'}, True)
+
+    def climb_and_ride(self, name, env, too_high):
+        dump = os.path.join(tmp, name + '.state')
+        conf = os.path.join(tmp, name + '.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor(name, '--config', conf, env=dict(env, MELLAGUI_TOM_DUMP=dump, MELLAGUI_TOM_CLIMB='1'))
+        cl = Client(name=name)
+        win = Window(cl, 400, 120, title='perch')
+        cl.wl.roundtrip()
+
+        def window():
+            return next(w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.test')
+
+        def paws():                                                             # the screen row he stands on
+            t = self.tom(c)
+            return t['y'] + t['h'] - 14
+
+        def on():
+            try:
+                return int(open(dump).read().split(' on=')[1].split()[0])
+            except (OSError, IndexError, ValueError):
+                return 0
+        first = window()                                                        # (it opens right under the panel: no room for a cat there)
+        c.abs(first['x'] + 60, first['y'] - 12)
+        c.button(272, True)
+        c.abs(first['x'] + 160, first['y'] + 168)
+        self.wait(lambda: window()['y'] - first['y'] == 180, 3.0)               # (with animations the window glides after the pointer)
+        c.button(272, False)
+        w = window()
+        self.assertEqual((w['x'] - first['x'], w['y'] - first['y']), (100, 180))
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: on() == w['id'], 12.0), open(dump).read())
+        seen = []
+
+        def settled():                                                          # (the dump is a moment ahead of the compositor)
+            seen.append(paws())
+            time.sleep(0.1)
+            return len(seen) >= 4 and len(set(seen[-4:])) == 1
+        self.assertTrue(self.wait(settled, 4.0), seen)
+        top = paws()
+        self.assertTrue(w['y'] - 60 < top < w['y'], (top, w))                  # on the title bar's upper edge
+        self.assertTrue(w['x'] - 80 <= self.tom(c)['x'] + 120 <= w['x'] + w['w'] + 80)
+        c.abs(w['x'] + 60, top + 8)                                             # by the title bar, 60 down
+        c.button(272, True)
+        c.abs(w['x'] + 100, top + 68)
+        self.wait(lambda: window()['y'] - w['y'] == 60, 3.0)
+        moved = window()
+        self.assertEqual((moved['x'] - w['x'], moved['y'] - w['y']), (40, 60))
+        self.assertTrue(self.wait(lambda: abs(paws() - top - 60) <= (3 if env else 0), 3.0), (paws(), top))   # (with the button still held)
+        if too_high:
+            c.abs(w['x'] + 100, 20)                                             # the window as high as it goes: no room for a cat
+            self.assertTrue(self.wait(lambda: on() == 0, 5.0), open(dump).read())
+            self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == 500, 6.0), self.tom(c))
+        c.button(272, False)
+        if too_high:
+            return
+        cl.wl.close()
+        self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == 500 and on() == 0, 8.0), open(dump).read())
+
+    def test_he_is_taken_by_the_scruff_carried_and_dropped(self):
+        dump = os.path.join(tmp, 'tom6.state')
+        conf = os.path.join(tmp, 'tom6.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tom6', '--config', conf, env={'MELLAGUI_TOM_DUMP': dump})
+        cl = Client(name='tom6')
+        self.clients.append(cl)
+        Window(cl, 400, 120, title='shelf')
+        cl.wl.roundtrip()
+
+        def window():
+            return next(w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.test')
+
+        def said(key):
+            try:
+                return int(open(dump).read().split(' %s=' % key)[1].split()[0])
+            except (OSError, IndexError, ValueError):
+                return -1
+        first = window()
+        c.abs(first['x'] + 60, first['y'] - 12)                                 # the window lower: a shelf for him
+        c.button(272, True)
+        c.abs(first['x'] + 60, first['y'] + 188)
+        c.button(272, False)
+        w = window()
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+        time.sleep(0.5)
+        t = self.tom(c)
+        self.assertEqual(t['y'] + t['h'], 500)
+        c.click(t['x'] + 6, t['y'] + 6)                                         # an empty corner of his window: not him
+        time.sleep(0.2)
+        self.assertEqual(said('held'), 0)
+        c.abs(t['x'] + 120, t['y'] + 135)                                       # on the sitting cat
+        c.button(273, True)                                                     # the right button is not for him
+        c.button(273, False)
+        time.sleep(0.2)
+        self.assertEqual(said('held'), 0)
+        c.button(272, True)
+        self.assertTrue(self.wait(lambda: said('held') == 1, 3.0), open(dump).read())
+        at = self.tom(c)
+        self.assertEqual((at['x'], at['y']), (t['x'] + 120 - 118, t['y'] + 135 - 50))      # hanging from the pointer
+        c.abs(500, 90)
+        at = self.tom(c)
+        self.assertEqual((at['x'], at['y']), (500 - 118, 90 - 50))
+        time.sleep(0.5)                                                         # (he stays there while he is held)
+        self.assertEqual((self.tom(c)['x'], self.tom(c)['y']), (500 - 118, 90 - 50))
+        c.button(272, False)
+        self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == 500 and said('held') == 0, 6.0), (self.tom(c), open(dump).read()))
+        t = self.tom(c)                                                         # up again, and put down on the window
+        time.sleep(0.6)
+        for dy in (135, 120, 150, 105):
+            t = self.tom(c)
+            c.abs(t['x'] + 120, t['y'] + dy)
+            c.button(272, True)
+            if self.wait(lambda: said('held') == 1, 1.0):
+                break
+            c.button(272, False)
+        self.assertEqual(said('held'), 1)
+        shelf = w['y'] - 28
+        c.abs(w['x'] + 200, shelf - 150)
+        c.button(272, False)
+        self.assertTrue(self.wait(lambda: said('on') == w['id'], 6.0), open(dump).read())
+        self.assertTrue(self.wait(lambda: abs(self.tom(c)['y'] + self.tom(c)['h'] - 14 - shelf) <= 4, 3.0), (self.tom(c), shelf))
 
 
 class TestExtraGadgets(Base):

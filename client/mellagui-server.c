@@ -65,6 +65,7 @@
 #include "protocol.h"
 #include "srvai.h"
 #include "srvcont.h"
+#include "srvbackup.h"
 #include "srvcron.h"
 #include "srvdisk.h"
 #include "srvmail.h"
@@ -294,19 +295,19 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT, H_BKNEW, H_BKRUN, H_BKDEL
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt", "bknew", "bkrun", "bkdel" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER, PEND_MAIL };    /* what was asked for before logging in */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER, PEND_MAIL, PEND_BACKUP };    /* what was asked for before logging in */
 enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK, T_CTR, T_CTRL, T_MAILQ };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
-enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL, ACT_NEWEXPORT, ACT_EDITEXPORT, ACT_FORMAT };
+enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL, ACT_NEWEXPORT, ACT_EDITEXPORT, ACT_FORMAT, ACT_NEWBACKUP };
 struct step {
     enum step_kind kind;
     char what[300];                     /* "Turned off apache2.service" */
@@ -468,7 +469,7 @@ struct app {
     struct {                            /* C_ACCT: the card of an account action */
         enum acct_act act;
         char name[40];                  /* the person or the group it is about */
-        char f[3][SRV_PW_MAX + 8];
+        char f[5][SRV_PW_MAX + 8];
         int focus;
         bool home;                      /* ACT_DEL: the home folder goes too */
         char err[200];
@@ -507,6 +508,11 @@ struct app {
     struct srv_cron cron[SRV_CRON_MAX]; /* the jobs of /etc/crontab and /etc/cron.d (read as the person: no administrator needed) */
     int ncron;
     bool cron_scanned;
+    struct srv_backup bk[SRV_BACKUP_MAX];       /* the backups (files /etc/cron.d/mellagui-backup-NAME): what each says, how its last run went, what it has made */
+    int nbk;
+    char bk_last[SRV_BACKUP_MAX][100], bk_newest[SRV_BACKUP_MAX][80];
+    int bk_copies[SRV_BACKUP_MAX];
+    long long bk_size[SRV_BACKUP_MAX];
     char tm_err[200], tm_files[24000];  /* tm_files: what list-unit-files said, kept because the two answers come in either order */
     /* the address form of the Network page */
     int net_state;                      /* 0 not asked, 1 asked, 2 the form is there, 3 it cannot be (net_err says why) */
@@ -526,7 +532,7 @@ struct app {
     bool web_scanned, web_mods_open, wfocus;
     char web_filter[48];
     struct {                            /* C_WEB: what is asked before it goes off */
-        bool mod, on, share, nfs, ctr, mail;
+        bool mod, on, share, nfs, ctr, mail, backup;
         char name[64];
     } webop;
     /* File Sharing: the exports of NFS (text of /etc/exports: the draft's when it has a change, else the file's) */
@@ -2492,6 +2498,8 @@ static bool blk_formattable(const struct srv_blk *b);
 
 static int acct_nfields(enum acct_act act)
 {
+    if (act == ACT_NEWBACKUP)
+        return 5;
     return act == ACT_ADD || act == ACT_NEWSITE || act == ACT_NEWSHARE || act == ACT_EDITSHARE || act == ACT_SMBADD || act == ACT_FORMAT ? 3 : act == ACT_NEWEXPORT || act == ACT_EDITEXPORT ? 2 : act == ACT_PASS || act == ACT_SMBPASS ? 2 : act == ACT_GADD ? 1 : 0;
 }
 
@@ -2504,6 +2512,10 @@ static const char *acct_label(enum acct_act act, int i)
     static const char *const edit[] = { "Folder to share", "Comment shown beside the share", "People allowed (names, blank = anybody who logs in)" };
     static const char *const smbadd[] = { "Person (a name of the Users page)", "Samba password", "The same once more" };
     static const char *const nfsx[] = { "Folder to share (/srv/nfs/photos)", "Who may use it (192.168.1.0/24, a name or an address)", "" };
+    static const char *const bkl[] = { "Name of the backup (small letters, digits and -)", "Folder to save (/srv/photos)",
+                                       "Where the copies go (below /mnt, /media, /srv, /disks, /data or /var/backups)", "Time of day, every day (HH:MM or HH.MM; blank = 03:00)", "Days to keep a copy (blank = 14)" };
+    if (act == ACT_NEWBACKUP)
+        return bkl[i];
     static const char *const fmt[] = { "File system: ext4, xfs or vfat (blank = ext4)", "Label (optional: letters, digits, _ and -)", "To be sure, type the name of the partition (for example sdb1)" };
     if (act == ACT_FORMAT)
         return fmt[i];
@@ -2626,6 +2638,7 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
     case ACT_NEWEXPORT:
     case ACT_EDITEXPORT:
     case ACT_FORMAT:
+    case ACT_NEWBACKUP:
         acct_open_card(a, act, arg);
         break;
     case ACT_ADMIN:
@@ -2794,6 +2807,51 @@ static bool acct_submit(struct app *a)
         snprintf(what, sizeof(what), "%s is out of Samba: the shared folders are closed to them", name);
         sent = helper_step(a, T_SMBU, cmd, NULL, what, "", "", NULL, 0);
         break;
+    case ACT_NEWBACKUP: {
+        struct srv_backup b;
+        memset(&b, 0, sizeof(b));
+        snprintf(b.name, sizeof(b.name), "%.31s", a->acct.f[0]);
+        snprintf(b.src, sizeof(b.src), "%.159s", a->acct.f[1]);
+        snprintf(b.dest, sizeof(b.dest), "%.159s", a->acct.f[2]);
+        b.hour = 3;
+        b.keep = 14;
+        if (a->acct.f[3][0] && sscanf(a->acct.f[3], "%d%*[:.]%d", &b.hour, &b.minute) != 2)
+            e = "Time of day: hours and minutes, such as 03:30";
+        if (a->acct.f[4][0])
+            b.keep = atoi(a->acct.f[4]);
+        char path[200];
+        snprintf(path, sizeof(path), SRV_BACKUP_FILE_FMT, b.name);
+        if (e) {
+            ;
+        } else if (!srv_backup_name_ok(b.name)) {
+            e = "A name: small letters, digits and -";
+        } else if (!srv_backup_path_ok(b.src)) {
+            e = "Folder to save: a full path, such as /srv/photos";
+        } else if (!exists(b.src)) {
+            e = "That folder is not there";
+        } else if (!srv_backup_valid(&b)) {
+            e = "The copies go below /mnt, /media, /srv, /disks, /data or /var/backups (not into the folder itself); a time of day; 1 to 365 days";
+        } else if (exists(path)) {
+            e = "There is a backup of that name already";
+        }
+        if (e)
+            break;
+        size_t len = 0;
+        char *text = srv_backup_text(&b, &len);
+        struct srv_draft *d = text ? srv_draft_open(&a->drafts, path, "", 0, false) : NULL;
+        bool made = d && srv_draft_set(d, text, len);
+        free(text);
+        if (!made) {
+            e = "No copy could be made";
+            break;
+        }
+        changes_refresh(a);
+        acct_wipe(a);
+        a->confirm = C_NONE;
+        go_page(a, P_CHANGES, 0);
+        msg(a, "%s", "The backup waits under Changes: apply it, and cron makes a copy every day");
+        return true;
+    }
     case ACT_FORMAT: {
         const char *fs = a->acct.f[0][0] ? a->acct.f[0] : "ext4", *label = a->acct.f[1];
         const struct srv_blk *b = NULL;
@@ -4104,6 +4162,8 @@ static void disk_health(struct app *a, const char *name)
 static void ctr_act(struct app *a, const char *engine, const char *name, int verb);
 static void timer_act(struct app *a, const char *unit, int verb);
 static void mail_flush(struct app *a);
+static void backup_run(struct app *a, int i);
+static void backup_del(struct app *a, const char *name);
 static bool has_unit(const struct entry *e, const char *unit);
 
 static void run_pending(struct app *a)
@@ -4135,6 +4195,15 @@ static void run_pending(struct app *a)
         reboot_ask(a);
     else if (what == PEND_MAIL)
         mail_flush(a);
+    else if (what == PEND_BACKUP) {
+        if (a->pend.j == 1) {
+            backup_del(a, a->pend.path);
+        } else {
+            for (int i = 0; i < a->nbk; i++)
+                if (!strcmp(a->bk[i].name, a->pend.path))
+                    backup_run(a, i);
+        }
+    }
     else if (what == PEND_TIMER)
         timer_act(a, a->pend.path, a->pend.j);
     else if (what == PEND_CTR) {
@@ -4951,9 +5020,53 @@ static int name_cmp(const void *x, const void *y)
     return strcmp((const char *)x, (const char *)y);
 }
 
+/* A backup of this program: its file (first line), how its last run went (its log), and what the folder of the copies holds. */
+static void backup_add(struct app *a, const char *path)
+{
+    if (a->nbk >= SRV_BACKUP_MAX)
+        return;
+    size_t n = 0;
+    char *t = file_text(path, &n);
+    struct srv_backup *b = &a->bk[a->nbk];
+    bool ok = t && srv_backup_parse(t, n, b);
+    free(t);
+    if (!ok)
+        return;
+    int k = a->nbk++;
+    char lp[200], p[PATH_MAX];
+    snprintf(lp, sizeof(lp), SRV_BACKUP_LOG_FMT, b->name);
+    size_t ln = 0;
+    char *log = file_text(lp, &ln);
+    srv_backup_last(log, a->bk_last[k], sizeof(a->bk_last[k]));
+    free(log);
+    a->bk_copies[k] = 0;
+    a->bk_newest[k][0] = 0;
+    a->bk_size[k] = -1;
+    DIR *d = opendir(sys_path(b->dest, p, sizeof(p)));
+    size_t pl = strlen(b->name) + 1;
+    for (struct dirent *e = d ? readdir(d) : NULL; e; e = readdir(d)) {
+        size_t l = strlen(e->d_name);
+        if (l > pl + 7 && !strncmp(e->d_name, b->name, pl - 1) && e->d_name[pl - 1] == '-' && !strcmp(e->d_name + l - 7, ".tar.gz")) {
+            a->bk_copies[k]++;
+            if (strcmp(e->d_name, a->bk_newest[k]) > 0)
+                snprintf(a->bk_newest[k], sizeof(a->bk_newest[k]), "%.79s", e->d_name);
+        }
+    }
+    if (d)
+        closedir(d);
+    if (a->bk_newest[k][0]) {
+        char fp[PATH_MAX + 100];
+        struct stat st;
+        snprintf(fp, sizeof(fp), "%s/%s", p, a->bk_newest[k]);
+        if (stat(fp, &st) == 0)
+            a->bk_size[k] = (long long)st.st_size;
+    }
+}
+
 static void cron_scan(struct app *a)
 {
     a->ncron = 0;
+    a->nbk = 0;
     cron_add(a, "/etc/crontab");
     char p[PATH_MAX], names[64][100];
     int nn = 0;
@@ -4971,9 +5084,50 @@ static void cron_scan(struct app *a)
     for (int i = 0; i < nn; i++) {
         char path[160];
         snprintf(path, sizeof(path), "/etc/cron.d/%.80s", names[i]);
-        cron_add(a, path);
+        if (!strncmp(names[i], "mellagui-backup-", 16))
+            backup_add(a, path);
+        else
+            cron_add(a, path);
     }
     a->cron_scanned = true;
+}
+
+static void backup_run(struct app *a, int i)
+{
+    if (i < 0 || i >= a->nbk)
+        return;
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_BACKUP, 0, a->bk[i].name);
+        return;
+    }
+    char cmd[80], what[160];
+    snprintf(cmd, sizeof(cmd), "backup run %s", a->bk[i].name);
+    snprintf(what, sizeof(what), "The backup %s is running: Look again in a while to read how it went", a->bk[i].name);
+    helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
+}
+
+static void backup_del_ask(struct app *a, const struct srv_backup *b)
+{
+    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.ctr = a->webop.mail = false;
+    a->webop.backup = true;
+    snprintf(a->webop.name, sizeof(a->webop.name), "%s", b->name);
+    a->confirm = C_WEB;
+    a->card_hover = a->card_down = -1;
+    a->sfocus = a->pfocus = a->wfocus = false;
+}
+
+static void backup_del(struct app *a, const char *name)
+{
+    char cmd[80], what[160];
+    if (!srv_backup_name_ok(name))
+        return;
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_BACKUP, 1, name);
+        return;
+    }
+    snprintf(cmd, sizeof(cmd), "backup del %s", name);
+    snprintf(what, sizeof(what), "The backup %s is taken away: the copies it made stay", name);
+    helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
 }
 
 /* The Schedule page: what systemd runs by the clock. */
@@ -5025,6 +5179,38 @@ static int paint_timers(struct app *a, int y)
         rx -= text_w("Run now") + 28;
         pill_colour(a, rx, y + 11, "Run now", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_TMRUN, i, !busy && srv_unit_ok(t->activates));
         y += 56;
+    }
+    y += 10;
+    heading(a, x, y, cw - 140, "Backups");
+    pill(a, x + cw - 120, y - 6, "New backup", H_BKNEW, 0, true);
+    y += 34;
+    if (!a->nbk) {
+        wlwin_text(w, x, y, "None yet: a backup is a copy of a folder every day, kept for some days.", 1, COL_DIM, cw);
+        y += ROW_H + 10;
+    }
+    for (int i = 0; i < a->nbk; i++) {
+        const struct srv_backup *b = &a->bk[i];
+        wlwin_round_fill(w, x, y, cw, 70, 12, COL_CARD);
+        char l1[400], l2[300], sz[24];
+        snprintf(l1, sizeof(l1), "%s   %s  to  %s", b->name, b->src, b->dest);
+        wlwin_text_bold(w, x + 14, y + 6, l1, 1, COL_BRIGHT, cw - 260);
+        snprintf(l2, sizeof(l2), "every day at %02d:%02d   keeps %d day%s", b->hour, b->minute, b->keep, b->keep == 1 ? "" : "s");
+        wlwin_text(w, x + 14, y + 26, l2, 1, COL_DIM, cw - 260);
+        bool failed = strstr(a->bk_last[i], "FAILED") != NULL;
+        snprintf(l1, sizeof(l1), "%s", a->bk_last[i][0] ? a->bk_last[i] : "Has not run yet");
+        wlwin_text(w, x + 14, y + 46, l1, 1, failed ? lm_theme.error : COL_TEXT, cw / 2 - 20);
+        if (a->bk_copies[i]) {
+            human_bytes((double)a->bk_size[i], sz, sizeof(sz));
+            snprintf(l2, sizeof(l2), "%d cop%s, the newest %s (%s)", a->bk_copies[i], a->bk_copies[i] == 1 ? "y" : "ies", a->bk_newest[i], a->bk_size[i] >= 0 ? sz : "?");
+        } else {
+            snprintf(l2, sizeof(l2), "%s", "No copies there yet");
+        }
+        wlwin_text(w, x + cw / 2, y + 46, l2, 1, COL_DIM, cw / 2 - 20);
+        int rx = x + cw - 14 - text_w("Take away") - 28;
+        pill_colour(a, rx, y + 8, "Take away", lm_theme.btn_red, lm_theme.btn_red_lit, H_BKDEL, i, !a->action_busy);
+        rx -= 8 + text_w("Run now") + 28;
+        pill_colour(a, rx, y + 8, "Run now", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_BKRUN, i, !a->action_busy);
+        y += 78;
     }
     y += 10;
     heading(a, x, y, cw, "Cron jobs");
@@ -6272,7 +6458,7 @@ static void web_ask(struct app *a, bool mod, const char *name, bool on)
     }
     a->webop.mod = mod;
     a->webop.on = on;
-    a->webop.share = a->webop.nfs = a->webop.ctr = a->webop.mail = false;
+    a->webop.share = a->webop.nfs = a->webop.ctr = a->webop.mail = a->webop.backup = false;
     snprintf(a->webop.name, sizeof(a->webop.name), "%s", name);
     a->confirm = C_WEB;
     a->card_hover = a->card_down = -1;
@@ -6466,7 +6652,7 @@ static void ctr_remove_ask(struct app *a, const struct srv_ctr *c)
         msg(a, "%s", "Stop it first: a running one is not removed");
         return;
     }
-    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.mail = false;
+    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.mail = a->webop.backup = false;
     a->webop.ctr = true;
     snprintf(a->webop.name, sizeof(a->webop.name), "%.7s %.54s", c->engine, c->name);
     a->confirm = C_WEB;
@@ -7644,6 +7830,13 @@ static void paint_card(struct app *a)
         snprintf(l1, sizeof(l1), "%s", a->asked);
         snprintf(l2, sizeof(l2), "%s", "It is checked and taken into use like any change; Ctrl+Z takes it back."), c2 = COL_DIM;
         labels[1] = "Put back";
+    } else if (a->confirm == C_WEB && a->webop.backup) {
+        snprintf(title, sizeof(title), "Take away the backup %s?", a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", "It makes no more copies. The copies it made stay where they are.");
+        snprintf(l2, sizeof(l2), "%s", "Nothing takes this back: Ctrl+Z does not.");
+        c2 = lm_theme.error;
+        labels[1] = "Take away";
+        cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.mail) {
         snprintf(title, sizeof(title), "Delete the letter %s?", a->webop.name);
         snprintf(l1, sizeof(l1), "%s", "It is taken out of the queue and never sent.");
@@ -7680,10 +7873,10 @@ static void paint_card(struct app *a)
         labels[1] = "Turn off";
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_ACCT) {
-        static const char *const titles[16] = { [ACT_FORMAT] = "Format %s?", [ACT_NEWEXPORT] = "New NFS export", [ACT_EDITEXPORT] = "Edit the NFS export", [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
+        static const char *const titles[17] = { [ACT_NEWBACKUP] = "New backup", [ACT_FORMAT] = "Format %s?", [ACT_NEWEXPORT] = "New NFS export", [ACT_EDITEXPORT] = "Edit the NFS export", [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
                                                 [ACT_NEWSHARE] = "New shared folder", [ACT_EDITSHARE] = "Shared folder %s", [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
                                                [ACT_GADD] = "Add a group", [ACT_GDEL] = "Delete the group %s?", [ACT_NEWSITE] = "New site" };
-        static const char *const lines[16] = { [ACT_FORMAT] = "Everything on it is erased for good. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWEXPORT] = "Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24.",
+        static const char *const lines[17] = { [ACT_NEWBACKUP] = "A gzip'd copy of the folder every day, and the old ones go after the days named. It is a change to look at first.", [ACT_FORMAT] = "Everything on it is erased for good. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWEXPORT] = "Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24.",
                                               [ACT_EDITEXPORT] = "Options in brackets stay as typed (ro or rw, sync, no_subtree_check, root_squash ...).", [ACT_SMBADD] = "Samba keeps its own passwords: a person needs one to open a shared folder.",
                                               [ACT_SMBPASS] = "It need not be the password of the login; it is not kept here.", [ACT_SMBDEL] = "The person cannot open the shared folders any more; the account stays.",
                                                [ACT_NEWSHARE] = "It becomes a change to look at first. Read only to begin with; guests are not let in.",
@@ -7695,7 +7888,7 @@ static void paint_card(struct app *a)
         snprintf(title, sizeof(title), titles[a->acct.act], a->acct.name);
         snprintf(l1, sizeof(l1), "%s", lines[a->acct.act]);
         snprintf(l2, sizeof(l2), "%s", a->acct.err), c2 = lm_theme.error;
-        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT ? "Create" : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? "Keep" : a->acct.act == ACT_FORMAT ? "Format" : "Delete";
+        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT || a->acct.act == ACT_NEWBACKUP ? "Create" : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? "Keep" : a->acct.act == ACT_FORMAT ? "Format" : "Delete";
         if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL || a->acct.act == ACT_SMBDEL || a->acct.act == ACT_FORMAT) {
             accent = lm_theme.warn;
             cols[1] = lm_theme.btn_red;
@@ -7982,6 +8175,10 @@ static void dump(struct app *a)
         return;
     const struct entry *e = cur_entry(a);
     if (a->page == P_TIMERS) {
+        fprintf(f, "backups n=%d\n", a->nbk);
+        for (int i = 0; i < a->nbk; i++)
+            fprintf(f, "backup %d %s src=%s dest=%s at=%02d:%02d keep=%d last=%s copies=%d newest=%s size=%lld\n", i, a->bk[i].name, a->bk[i].src, a->bk[i].dest, a->bk[i].hour,
+                    a->bk[i].minute, a->bk[i].keep, a->bk_last[i], a->bk_copies[i], a->bk_newest[i], a->bk_size[i]);
         fprintf(f, "cron n=%d\n", a->ncron);
         for (int i = 0; i < a->ncron; i++) {
             char plain[96];
@@ -8322,6 +8519,16 @@ static void press_hit(struct app *a, const struct hit *h)
         if (h->arg >= 0 && h->arg / 3 < a->nctr)
             ctr_act(a, a->ctr[h->arg / 3].engine, a->ctr[h->arg / 3].name, h->arg % 3);
         break;
+    case H_BKNEW:
+        acct_act(a, ACT_NEWBACKUP, "", 0);
+        break;
+    case H_BKRUN:
+        backup_run(a, h->arg);
+        break;
+    case H_BKDEL:
+        if (h->arg >= 0 && h->arg < a->nbk)
+            backup_del_ask(a, &a->bk[h->arg]);
+        break;
     case H_MAILFLUSH:
         mail_flush(a);
         break;
@@ -8536,7 +8743,7 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_NFSDEL:
         if (h->arg >= 0 && h->arg < a->nnx) {
-            a->webop.share = a->webop.ctr = a->webop.mail = false;
+            a->webop.share = a->webop.ctr = a->webop.mail = a->webop.backup = false;
             a->webop.nfs = true;
             a->webop.mod = a->webop.on = false;
             snprintf(a->webop.name, sizeof(a->webop.name), "%d", a->nx[h->arg].lineno);
@@ -8577,7 +8784,7 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_SHDEL:
         if (h->arg >= 0 && h->arg < a->nsh) {
             a->webop.share = true;
-            a->webop.nfs = a->webop.ctr = a->webop.mail = false;
+            a->webop.nfs = a->webop.ctr = a->webop.mail = a->webop.backup = false;
             a->webop.mod = a->webop.on = false;
             snprintf(a->webop.name, sizeof(a->webop.name), "%s", a->sh[h->arg].name);
             a->confirm = C_WEB;
@@ -8746,7 +8953,9 @@ static void card_answer(struct app *a, int k)
         break;
     case C_WEB:
         a->confirm = C_NONE;
-        if (k == 1 && a->webop.mail)
+        if (k == 1 && a->webop.backup)
+            backup_del(a, a->webop.name);
+        else if (k == 1 && a->webop.mail)
             mail_del(a, a->webop.name);
         else if (k == 1 && a->webop.ctr)
             ctr_remove(a, a->webop.name);
@@ -9336,6 +9545,38 @@ static int selftest(void)
                     CHECK(srv_nfs_path_ok("/srv/nfs/x") && !srv_nfs_path_ok("/srv/../x") && !srv_nfs_path_ok("srv") && !srv_nfs_path_ok("/srv/a b"));
                     CHECK(srv_nfs_who_ok("*") && srv_nfs_who_ok("10.0.0.0/24(rw,sync) @grp") && !srv_nfs_who_ok("") && !srv_nfs_who_ok("a(b") && !srv_nfs_who_ok("a b c d e f g") && !srv_nfs_who_ok("x(RW)"));
                     CHECK(!srv_nfs_add(ex, strlen(ex), "/srv/c", "bad(", &nl));
+                }
+                {
+                    struct srv_backup bk = { "photos", "/srv/photos", "/mnt/backup/photos", 3, 30, 14 }, bk2;
+                    char cmd[1200], cmd2[1200];
+                    CHECK(srv_backup_valid(&bk));
+                    size_t bl = 0;
+                    char *bt = srv_backup_text(&bk, &bl);
+                    CHECK(bt && srv_backup_parse(bt, bl, &bk2) && !strcmp(bk2.name, "photos") && !strcmp(bk2.src, "/srv/photos") && !strcmp(bk2.dest, "/mnt/backup/photos") && bk2.hour == 3 && bk2.minute == 30 && bk2.keep == 14);
+                    CHECK(bt && strstr(bt, "30 3 * * * root mkdir -p /mnt/backup/photos && { tar -czf /mnt/backup/photos/photos-$(date +\\%F).tar.gz -C / srv/photos && find /mnt/backup/photos") != NULL);
+                    free(bt);
+                    srv_backup_command(&bk, false, cmd, sizeof(cmd));
+                    srv_backup_command(&bk, true, cmd2, sizeof(cmd2));
+                    CHECK(strstr(cmd, "date +%F") && strstr(cmd2, "date +\\%F") && strstr(cmd, "-mtime +14 -delete") && strstr(cmd, ">> /var/log/mellagui-backup-photos.log"));
+                    struct srv_backup nb = bk;
+                    snprintf(nb.dest, sizeof(nb.dest), "%s", "/etc/backup");
+                    CHECK(!srv_backup_valid(&nb));
+                    snprintf(nb.dest, sizeof(nb.dest), "%s", "/srv/photos/inside");
+                    CHECK(!srv_backup_valid(&nb));
+                    nb = bk;
+                    snprintf(nb.src, sizeof(nb.src), "%s", "/srv/a b");
+                    CHECK(!srv_backup_valid(&nb));
+                    nb = bk;
+                    nb.keep = 0;
+                    CHECK(!srv_backup_valid(&nb));
+                    nb = bk;
+                    snprintf(nb.name, sizeof(nb.name), "%s", "Bad;name");
+                    CHECK(!srv_backup_valid(&nb));
+                    char last[100];
+                    srv_backup_last("2026-12-06T03:30:01+02:00 FAILED\nnoise tar: x\n2026-12-07T03:30:02+02:00 ok\n", last, sizeof(last));
+                    CHECK(!strcmp(last, "2026-12-07T03:30:02+02:00 ok"));
+                    srv_backup_last("only noise\n", last, sizeof(last));
+                    CHECK(!last[0]);
                 }
                 {
                     static const char *const cr = "# m h dom mon dow user command\nSHELL=/bin/sh\nPATH=/usr/bin\n\n17 *\t* * *\troot    cd / && run-parts --report /etc/cron.hourly\n"

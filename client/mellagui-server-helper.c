@@ -27,6 +27,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "srvbackup.h"
 #include "srvcont.h"
 #include "srvdisk.h"
 #include "srvfstab.h"
@@ -1168,6 +1169,48 @@ static void ctr_cmd(const char *line)
     done(run(argv, out, sizeof(out)), out, past);
 }
 
+/* `backup run NAME` - starts, in the background, the backup that the file /etc/cron.d/mellagui-backup-NAME describes (the result is a line of its log);
+ * `backup del NAME` - takes that file away (the copies it made stay). Both take the fields from the file's first line, check them again, and build the
+ * command with srv_backup_command: what is written below that line is never run from here. */
+static void backup_cmd(const char *line)
+{
+    char buf[120], *sv, path[PATH_MAX];
+    snprintf(buf, sizeof(buf), "%.110s", line + 7);
+    char *verb = strtok_r(buf, " ", &sv), *name = strtok_r(NULL, " ", &sv);
+    if (!verb || !name || strtok_r(NULL, " ", &sv) || !srv_backup_name_ok(name) || (strcmp(verb, "run") && strcmp(verb, "del"))) {
+        reply("err", "Not something this program does");
+        return;
+    }
+    snprintf(path, sizeof(path), "%s" SRV_BACKUP_FILE_FMT, g_root, name);
+    size_t n = 0;
+    char *text = slurp(path, &n);
+    struct srv_backup b;
+    bool ok = text && srv_backup_parse(text, n, &b) && !strcmp(b.name, name);
+    free(text);
+    if (!ok) {
+        reply("err", "There is no backup called %s (or its file is not one this program made)", name);
+        return;
+    }
+    if (!strcmp(verb, "del")) {
+        if (unlink(path) != 0)
+            reply("err", "%s: %s", path, strerror(errno));
+        else
+            reply("ok", "removed");
+        return;
+    }
+    snprintf(path, sizeof(path), "%s%s", g_root, b.src);
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        reply("err", "%s is not a folder (any more)", b.src);
+        return;
+    }
+    char cmd[1200], wrapped[1300], out[2000];
+    srv_backup_command(&b, false, cmd, sizeof(cmd));
+    snprintf(wrapped, sizeof(wrapped), "( %s ) >/dev/null 2>&1 &", cmd);
+    const char *argv[] = { "sh", "-c", wrapped, NULL };
+    done(run(argv, out, sizeof(out)), out, "started");
+}
+
 /* `mail list` - Postfix's queue (postqueue -j: reading); `mail flush` - try to send what waits now (postqueue -f); `mail del ID` - take one letter out of the
  * queue for good (postsuper -d ID: the id must be of letters and digits, and it is ONE letter: never "ALL"). */
 static void mail_cmd(const char *line)
@@ -1771,6 +1814,8 @@ int main(void)
                 ctr_cmd(cmd);
             } else if (!strncmp(cmd, "mail ", 5)) {
                 mail_cmd(cmd);
+            } else if (!strncmp(cmd, "backup ", 7)) {
+                backup_cmd(cmd);
             } else if (!strncmp(cmd, "apache ", 7)) {
                 apache_cmd(cmd);
             } else if (!strncmp(cmd, "ufw ", 4)) {

@@ -15573,7 +15573,7 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc', 'postqueue', 'postsuper', 'blkid', 'mkfs.ext4', 'mkfs.xfs', 'mkfs.vfat'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc', 'postqueue', 'postsuper', 'blkid', 'mkfs.ext4', 'mkfs.xfs', 'mkfs.vfat', 'sh'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -17512,6 +17512,83 @@ class TestServer(Base):
         self.press('cronfile', 1)
         self.dump(r'^msg=Editing a copy of /etc/cron\.d/backup')
         self.assertTrue(self.copy_of('backup'))
+
+    def backup_start(self):
+        self.start()
+        for d in ('etc/cron.d', 'srv/photos', 'var/log', 'mnt/backup/photos'):
+            os.makedirs(os.path.join(self.root, d), exist_ok=True)
+        self.to_page('schedule')
+
+    def test_a_backup_is_made_in_the_form_waits_under_changes_and_is_a_file_of_cron(self):
+        self.backup_start()
+        self.press('bknew')
+        self.log_in()
+        self.dump(r'^acct act=16 ')
+        self.type_text('photos')
+        ctl.tap(KEY_TAB)
+        self.type_text('/srv/photos')
+        ctl.tap(KEY_TAB)
+        self.type_text('/etc/backup')                                             # not a place for copies
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=16 .* err=The copies go below /mnt')
+        for _ in range(11):
+            ctl.tap(14)
+        self.type_text('/mnt/backup/photos')
+        ctl.tap(KEY_TAB)
+        self.type_text('04.15')
+        ctl.tap(KEY_TAB)
+        self.type_text('7')
+        ctl.tap(KEY_ENTER)
+        text = self.dump(r'^page=changes ')
+        self.assertRegex(text, r'(?m)^diff \+ # mellagui-backup photos /srv/photos /mnt/backup/photos 04:15 7$')
+        self.assertRegex(text, r'(?m)^diff \+ 15 4 \* \* \* root mkdir -p /mnt/backup/photos && \{ tar -czf /mnt/backup/photos/photos-\$\(date \+\\%F\)\.tar\.gz -C / srv/photos && find /mnt/backup/photos -maxdepth 1 -name \'photos-\*\.tar\.gz\' -mtime \+7 -delete; \} >> /var/log/mellagui-backup-photos\.log')
+        self.assertIsNone(self.read('etc/cron.d/mellagui-backup-photos'), 'a draft until it is applied')
+        self.press('apply')
+        self.dump(r'^msg=.*is saved')
+        self.assertTrue(self.read('etc/cron.d/mellagui-backup-photos').startswith('# mellagui-backup photos /srv/photos /mnt/backup/photos 04:15 7\n'))
+        self.to_page('schedule')
+        self.dump(r'^backup 0 photos src=/srv/photos dest=/mnt/backup/photos at=04:15 keep=7 last= copies=0 newest= size=-1$')
+        self.dump(r'^cron n=0$')
+
+    def test_a_backup_is_run_now_and_taken_away_after_the_question_and_what_it_made_is_shown(self):
+        self.backup_start()
+        path = os.path.join(self.root, 'etc/cron.d/mellagui-backup-photos')
+        with open(path, 'w') as f:
+            f.write('# mellagui-backup photos /srv/photos /mnt/backup/photos 03:00 14\n0 3 * * * root true\n')       # (what is below the first line is never run)
+        with open(os.path.join(self.root, 'mnt/backup/photos/photos-2026-12-06.tar.gz'), 'wb') as f:
+            f.write(b'x' * 2048)
+        with open(os.path.join(self.root, 'var/log/mellagui-backup-photos.log'), 'w') as f:
+            f.write('tar: noise\n2026-12-05T03:00:01+02:00 FAILED\n2026-12-06T03:00:02+02:00 ok\n')
+        self.to_page('stats')                                                     # (the page reads its files when it is opened)
+        self.to_page('schedule')
+        text = self.dump(r'^backup 0 photos ')
+        self.assertIn('keep=14 last=2026-12-06T03:00:02+02:00 ok copies=1 newest=photos-2026-12-06.tar.gz size=2048', text)
+        self.dump(r'^cron n=0$')
+        self.press('bkrun', 0)
+        self.log_in()
+        self.dump(r'^msg=The backup photos is running')
+        for _ in range(50):
+            if any(c.startswith('sh -c ( mkdir -p /mnt/backup/photos && { tar -czf /mnt/backup/photos/photos-$(date +%F).tar.gz -C / srv/photos') for c in self.helper_calls()):
+                break
+            time.sleep(0.1)
+        calls = self.helper_calls()
+        self.assertTrue([c for c in calls if c.startswith('sh -c ( mkdir -p /mnt/backup/photos && { tar -czf /mnt/backup/photos/photos-$(date +%F).tar.gz -C / srv/photos')], calls)
+        self.assertFalse([c for c in calls if 'true' in c.split()], 'only what the first line says is run')
+        self.press('bkdel', 0)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ESC)
+        self.dump(r'confirm=0 ')
+        self.assertTrue(os.path.exists(path))
+        self.press('bkdel', 0)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=The backup photos is taken away')
+        for _ in range(50):
+            if not os.path.exists(path):
+                break
+            time.sleep(0.1)
+        self.assertFalse(os.path.exists(path))
+        self.assertTrue(os.path.exists(os.path.join(self.root, 'mnt/backup/photos/photos-2026-12-06.tar.gz')), 'the copies stay')
 
     def test_a_timer_is_turned_off_and_on_and_run_now_through_the_helper(self):
         self.start()

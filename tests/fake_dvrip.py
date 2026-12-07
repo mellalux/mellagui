@@ -79,7 +79,7 @@ class Camera:
         self.folder, self.password = folder, password
         self.claimed = {}               # (session, stream type) -> the data connection
         self.sessions = 41
-        self.config = {"Camera.Param": PARAM, "Camera.WhiteLight": LAMP}
+        self.config = {"Camera.Param": PARAM, "Camera.WhiteLight": LAMP, "fVideo.Volume": [{"AudioMode": "Single", "LeftVolume": 78, "RightVolume": 78}]}
 
     def stream(self, kind, sock):
         name = "main" if kind == "Main" else "sub"
@@ -177,6 +177,22 @@ class Camera:
         except OSError:
             pass
 
+    def sound(self, s):
+        """The sound the client sends to the loudspeaker: messages 1432 with a header 00 00 01 FA 0E and the A-law samples."""
+        pieces = samples = 0
+        try:
+            while True:
+                h = struct.unpack("<BBHIIBBHI", recv_all(s, 20))
+                body = recv_all(s, h[8])
+                if h[7] == 1432 and body[:5] == b"\x00\x00\x01\xfa\x0e" and struct.unpack("<H", body[6:8])[0] == len(body) - 8:
+                    pieces += 1
+                    samples += len(body) - 8
+                else:
+                    say("bad sound message", h[7], body[:8].hex())
+        except OSError:
+            pass
+        say("talk sound", pieces, samples)
+
     def client(self, s):
         lock = threading.Lock()
         try:
@@ -248,6 +264,14 @@ class Camera:
                     elif action == "Start" and who in self.claimed:
                         args = (self.claimed.pop(who), body["OPPlayBack"]["Parameter"]["FileName"], body["OPPlayBack"]["StartTime"])
                         threading.Thread(target=self.replay, args=args, daemon=True).start()
+                elif msg == 1434:
+                    say("claim talk", body["OPTalk"]["AudioFormat"]["EncodeType"])
+                    send_msg(s, 1435, b'{"Ret":100}\n\x00')
+                    self.sound(s)
+                    return
+                elif msg == 1430:
+                    say("talk", body["OPTalk"]["Action"])
+                    send_msg(s, 1431, b'{"AudioFormat":{"EncodeType":"G711_ALAW","SampleBit":16,"SampleRate":8000},"Name":"OPTalk","Ret":100}\n\x00', lock=lock)
                 elif msg == 1006:
                     say("keepalive")
                     send_msg(s, 1007, b'{"Ret":100}\n\x00', lock=lock)

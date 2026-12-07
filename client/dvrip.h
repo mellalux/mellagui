@@ -83,6 +83,12 @@ void dv_init(struct dv_session *s);
 int dv_login(struct dv_session *s, const char *host, int port, const char *user, const char *password, int wake_fd, char *err, size_t errsz);
 /* Claim the main or the sub stream on a second connection and start it; its bytes then arrive on s->data. 0 or -1. */
 int dv_start(struct dv_session *s, bool sub, int wake_fd, char *err, size_t errsz);
+/* Talking to the camera (its loudspeaker): claim a second connection for sound and start it. 0 or -1 (`err`). The camera plays A-law, 8000 samples a second,
+ * mono: send it with dv_talk_send in pieces of about 40 ms (320 samples) at the pace they are played. dv_talk_stop ends it (the connection for sound is closed). */
+int dv_talk_start(struct dv_session *s, int wake_fd, char *err, size_t errsz);
+bool dv_talk_send(struct dv_session *s, const uint8_t *alaw, size_t n, int wake_fd);
+void dv_talk_stop(struct dv_session *s, int wake_fd);
+
 /* 0, or -1 when the connection is gone. The camera's answer is left in s->ctl (read it and throw it away). */
 int dv_keepalive(struct dv_session *s);
 void dv_close(struct dv_session *s);

@@ -18,7 +18,7 @@
 #define PRESET_START 65535
 #define PRESET_STOP (-1)
 
-enum { OP_MOVE, OP_STOP, OP_GOTO, OP_SAVE, OP_NIGHT, OP_LAMP, OP_QUERY };
+enum { OP_MOVE, OP_STOP, OP_GOTO, OP_SAVE, OP_NIGHT, OP_LAMP, OP_QUERY, OP_VOLUME };
 
 struct op {
     int kind, n;
@@ -136,6 +136,19 @@ static bool query(struct cctv_ctl *c)
         json_free(j);
     }
     free(reply);
+    reply = NULL;
+    int volume = -1;
+    if (r >= 0)
+        r = dv_config_get(&c->s, "fVideo.Volume", &reply, -1);
+    if (r == 0) {
+        struct json *j = json_parse(reply), *p = j ? json_get(j, "fVideo.Volume") : NULL;
+        if (p && p->type == JSON_ARR)
+            p = p->child;
+        double v = json_num(p, "LeftVolume", -1);
+        volume = v >= 0 && v <= 100 ? (int)v : -1;
+        json_free(j);
+    }
+    free(reply);
     if (r < 0) {
         dv_close(&c->s);
         say(c, "The camera did not answer");
@@ -143,6 +156,7 @@ static bool query(struct cctv_ctl *c)
     }
     pthread_mutex_lock(&c->lock);
     c->view.known = true;
+    c->view.volume = volume;
     c->view.night = night;
     snprintf(c->view.lamp, sizeof(c->view.lamp), "%s", lamp);
     c->view.serial++;
@@ -170,6 +184,41 @@ static void change(struct cctv_ctl *c, const char *name, const char *key, const 
     else if (r != 0)
         say(c, "The camera did not take the setting");
     query(c);
+}
+
+/* The loudspeaker's volume ("fVideo.Volume": both channels the same; the rest of the setting as the camera has it). */
+static void set_volume(struct cctv_ctl *c, int volume)
+{
+    char *reply = NULL;
+    if (!connected(c))
+        return;
+    int r = dv_config_get(&c->s, "fVideo.Volume", &reply, -1);
+    if (r == 0) {
+        struct json *j = json_parse(reply), *p = j ? json_get(j, "fVideo.Volume") : NULL;
+        if (p && p->type == JSON_ARR)
+            p = p->child;
+        char mode[24];
+        snprintf(mode, sizeof(mode), "%s", json_str(p, "AudioMode", "Single"));
+        json_free(j);
+        for (char *m = mode; *m; m++)
+            if (!((*m >= 'A' && *m <= 'Z') || (*m >= 'a' && *m <= 'z')))
+                *m = 0;                     /* (it goes back into JSON: letters only) */
+        char value[120];
+        snprintf(value, sizeof(value), "[{\"AudioMode\":\"%s\",\"LeftVolume\":%d,\"RightVolume\":%d}]", mode[0] ? mode : "Single", volume, volume);
+        r = dv_config_set(&c->s, "fVideo.Volume", value, -1);
+    }
+    free(reply);
+    if (r < 0)
+        dv_close(&c->s);
+    if (r == 0) {
+        pthread_mutex_lock(&c->lock);
+        c->view.volume = volume;
+        c->view.serial++;
+        pthread_mutex_unlock(&c->lock);
+    } else {
+        say(c, "The camera did not take the volume");
+        query(c);
+    }
 }
 
 static void do_op(struct cctv_ctl *c, const struct op *o)
@@ -216,6 +265,9 @@ static void do_op(struct cctv_ctl *c, const struct op *o)
         break;
     case OP_LAMP:
         change(c, "Camera.WhiteLight", "WorkMode", o->text);
+        break;
+    case OP_VOLUME:
+        set_volume(c, o->n);
         break;
     default:
         query(c);
@@ -273,6 +325,7 @@ struct cctv_ctl *cctv_ctl_start(const struct cctv_target *t)
     snprintf(c->pass, sizeof(c->pass), "%s", t->password);
     c->port = t->port;
     c->view.night = -1;
+    c->view.volume = -1;
     dv_init(&c->s);
     if (pipe2(c->wake, O_CLOEXEC | O_NONBLOCK) < 0) {
         free(c);
@@ -298,6 +351,17 @@ static void push(struct cctv_ctl *c, int kind, int n, const char *text)
     struct op o = { .kind = kind, .n = n };
     snprintf(o.text, sizeof(o.text), "%s", text ? text : "");
     pthread_mutex_lock(&c->lock);
+    if (kind == OP_VOLUME) {                /* only the last wish counts */
+        for (int i = 0; i < c->count; i++) {
+            struct op *q = &c->q[(c->head + i) % QUEUE];
+            if (q->kind == OP_VOLUME) {
+                q->n = n;
+                pthread_mutex_unlock(&c->lock);
+                poke(c);
+                return;
+            }
+        }
+    }
     if (c->count == QUEUE && kind == OP_STOP)
         c->count = 0;                   /* a stop always gets in: what waited is not worth more */
     if (c->count < QUEUE)
@@ -317,6 +381,8 @@ void cctv_ctl_night(struct cctv_ctl *c, int night, const char *lamp)
     if (lamp)
         push(c, OP_LAMP, 0, lamp);
 }
+
+void cctv_ctl_volume(struct cctv_ctl *c, int volume) { push(c, OP_VOLUME, volume < 0 ? 0 : volume > 100 ? 100 : volume, NULL); }
 
 void cctv_ctl_view(struct cctv_ctl *c, struct cctv_view *out)
 {

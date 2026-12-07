@@ -37228,7 +37228,7 @@ class TestCctv(Base):
         return p
 
     def state(self):
-        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {},
+        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {},
               'fbtn': {}, 'ffield': {}, 'fvalue': {}, 'fside': {}, 'frow': {}, 'fhost': {}}
         try:
             with open(self.dump) as f:
@@ -37241,7 +37241,7 @@ class TestCctv(Base):
                 st.update(x.split('=') for x in f[1:])
             elif f[0] in ('cam', 'rec', 'ctl', 'want'):
                 st[f[0]][int(f[1])] = dict(x.split('=', 1) for x in f[2:])
-            elif f[0] in ('arch', 'play', 'pos', 'form', 'found'):
+            elif f[0] in ('arch', 'play', 'pos', 'form', 'found', 'talk'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
             elif f[0] in ('fvalue', 'fhost'):
                 st[f[0]][int(f[1])] = ' '.join(f[2:])
@@ -37731,6 +37731,54 @@ class TestCctv(Base):
         self.wait(lambda s: int(s['play']['frames']) > 2, 'once more')
         ctl.tap(30)                                                         # A: the live picture
         self.wait(lambda s: 'play' not in s and 'arch' not in s and s['cam'][0]['state'] == 'live', 'live')
+
+    def test_the_microphone_talks_to_the_camera_and_the_speaker_has_a_volume(self):
+        mic = os.path.join(self.dir, 'parec')
+        with open(mic, 'w') as f:                      # a microphone that hears a steady tone, at the pace of real time
+            f.write('#!/usr/bin/env python3\nimport math, struct, sys, time\nph = 0\nwhile True:\n    d = b""\n'
+                    '    for i in range(882):\n        v = int(9000 * math.sin(ph)); ph += 0.0625\n        d += struct.pack("<hh", v, v)\n'
+                    '    sys.stdout.buffer.write(d); sys.stdout.buffer.flush(); time.sleep(0.02)\n')
+        os.chmod(mic, 0o700)
+        port, log = self.camera('')
+        p = self.start('Yard 127.0.0.1:%d admin -\n' % port, MELLAGUI_PAREC=mic, MELLAGUI_RECORD_MIC_SRC='pulse:@DEFAULT_SOURCE@')
+        self.live(1)
+        ctl.tap(2)
+        self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live' and 0 in s['pad'], 'alone')
+        ctl.tap(20)                                                         # T: the panel
+        st = self.wait(lambda s: s.get('talk', {}).get('open') == '1' and s['talk']['volume'] == '78' and 0 in s['tbtn'], 'the panel, with the volume the camera has')
+        self.assertEqual(self.lines(log, 'claim talk'), [])                 # nothing is heard before the button
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
+        x, y, bw, bh = st['tbtn'][0]
+        ctl.click(w['x'] + self.RAIL + x + bw // 2, w['y'] + y + bh // 2)   # Talk
+        self.wait(lambda s: s['talk']['on'] == '2', 'talking')
+        self.assertEqual(self.lines(log, 'claim talk'), ['claim talk G711_ALAW'])
+        self.assertEqual(self.lines(log, 'talk '), ['talk Start'])
+        time.sleep(1.2)
+        ctl.click(w['x'] + self.RAIL + x + bw // 2, w['y'] + y + bh // 2)   # Stop
+        self.wait(lambda s: s['talk']['on'] == '0', 'stopped')
+        end = time.time() + 5
+        while time.time() < end and not self.lines(log, 'talk sound'):
+            time.sleep(0.05)
+        self.assertEqual(self.lines(log, 'talk ')[:2], ['talk Start', 'talk Stop'])
+        pieces, samples = (int(v) for v in self.lines(log, 'talk sound')[0].split()[2:])
+        self.assertEqual(samples, pieces * 320)                              # 40 ms pieces of 8000 samples a second
+        self.assertTrue(20 <= pieces <= 40, pieces)                          # about 1.2 s of them
+        self.assertEqual(self.lines(log, 'bad sound'), [])
+        vx, vy, vw, vh = self.state()['tvol'][0]                            # the slider: drag to the middle, let go
+        ctl.abs(w['x'] + self.RAIL + vx + vw * 78 // 100, w['y'] + vy + vh // 2)
+        ctl.button(272, True)
+        for k in range(1, 5):
+            ctl.abs(w['x'] + self.RAIL + vx + vw * (78 - 7 * k) // 100, w['y'] + vy + vh // 2)
+            time.sleep(0.03)
+        self.assertEqual(self.lines(log, 'set fVideo.Volume'), [])          # nothing is sent while it is held
+        ctl.button(272, False)
+        self.wait(lambda s: s['talk']['volume'] == '50', 'the camera has the volume')
+        sets = self.lines(log, 'set fVideo.Volume')
+        self.assertEqual(len(sets), 1)
+        self.assertEqual(json.loads(sets[0].split(' ', 2)[2]), [{'AudioMode': 'Single', 'LeftVolume': 50, 'RightVolume': 50}])
+        ctl.tap(1)                                                          # Esc closes the panel
+        self.wait(lambda s: 'talk' not in s, 'closed')
+        p.terminate()
 
     def test_the_alarm_menu_saves_what_is_wanted(self):
         p, log, st = self.alone()

@@ -93,6 +93,8 @@ struct mcat_state {
     float reach;                /* 0..1: flying at something paws first - the fore legs out ahead and up, the hind legs trailing */
     float bristle;              /* 0..1: a fright - the back arched, the tail straight up and thick, the ears back (with stand = 1) */
     float nod, nod_beat;        /* 0..1: the head moving to music, and how many beats have gone by */
+    float dance;                /* 0..1: up on his hind legs, dancing (with stand = 1); the beats are nod_beat's: down on every half (0.5, 1.5, ...) */
+    float dance_move;           /* ... which of four ways, 0..3; between two numbers on the way from one to the next */
     float swing;                /* ... swinging: how far a point sticks out to the viewer's right, per metre below the scruff */
 };
 void mcat_state(float t, struct mcat_state *out);

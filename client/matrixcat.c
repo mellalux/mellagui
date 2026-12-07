@@ -113,6 +113,11 @@ static const float k_climb_hind[3][3] = { { 0.095f, 0.190f, 0.150f }, { 0.135f, 
 /* ... and flying at it paws first (`reach`). */
 static const float k_reach_front[3][3] = { { 0.075f, 0.470f, 0.190f }, { 0.078f, 0.510f, 0.325f }, { 0.062f, 0.555f, 0.455f } };
 static const float k_reach_hind[3][3] = { { 0.090f, 0.220f, 0.060f }, { 0.105f, 0.115f, -0.020f }, { 0.095f, 0.060f, -0.135f } };
+/* ... dancing: the neck over the hips, and the tail behind. */
+static const float k_dance_neck[3] = { 0.0f, 0.548f, 0.100f };
+static const float k_dance_tail[8][3] = {
+    { 0.00f, 0.170f, -0.060f }, { 0.07f, 0.120f, -0.130f }, { 0.16f, 0.100f, -0.170f }, { 0.25f, 0.120f, -0.175f },
+    { 0.31f, 0.180f, -0.165f }, { 0.34f, 0.260f, -0.150f }, { 0.33f, 0.340f, -0.140f }, { 0.29f, 0.390f, -0.135f } };
 /* ... in a fright (`bristle`). */
 static const float k_bristle_tail[8][3] = {
     { 0.0f, 0.330f, -0.250f }, { 0.0f, 0.395f, -0.300f }, { 0.0f, 0.465f, -0.330f }, { 0.0f, 0.530f, -0.340f },
@@ -571,10 +576,20 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     c->neck[2] += 0.030f * bow + 0.020f * nap + 0.045f * wash;
     /* held by the scruff: the neck is high up; (ox, oz) per metre below the scruff is the swing, to the viewer's right, in the body's frame */
     float hang = sat(st.hang), sox = st.swing * c->cy * hang, soz = st.swing * c->sy * hang;
-    float climb = sat(st.climb), upright = fmaxf(hang, climb);          /* climbing, the body is upright too */
+    float climb = sat(st.climb), dance = sat(st.dance), upright = fmaxf(fmaxf(hang, climb), dance);      /* climbing and dancing, the body is upright too */
     float cstep = 6.2831853f * st.climb_step;
+    const float *up_neck = dance > fmaxf(hang, climb) ? k_dance_neck : k_hang_neck;
+    /* dancing: `side` swings from one beat to the next, `dip` is down on every beat */
+    float db = 3.14159265f * st.nod_beat, side = sinf(db), dip = side * side;
+    float move = st.dance_move - 4.0f * floorf(st.dance_move / 4.0f), mw[4];
+    for (int i = 0; i < 4; i++) {
+        float d = fabsf(move - (float)i);
+        mw[i] = fmaxf(1.0f - fminf(d, 4.0f - d), 0.0f);
+    }
     for (int k = 0; k < 3; k++)
-        c->neck[k] = mixf(c->neck[k], k_hang_neck[k], upright);
+        c->neck[k] = mixf(c->neck[k], up_neck[k], upright);
+    c->neck[0] += dance * 0.030f * side;
+    c->neck[1] -= dance * 0.032f * dip;
     c->glyph = glyph;
     c->nglyph = nglyph;
     memcpy(c->ldir, ldir, sizeof(c->ldir));
@@ -612,6 +627,11 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
         h.roll = mixf(h.roll, 0.26f * sinf(t * 2.3f), purr);
         h.yaw += 0.14f * sinf(t * 2.3f) * purr;
     }
+    if (dance > 0.0f) {                                                  /* dancing: his face to the front, the head with the beat */
+        h.yaw = mixf(h.yaw, 0.22f * side * (mw[0] + mw[3]) + 0.35f * side * mw[1], dance);
+        h.pitch = mixf(h.pitch, 0.05f + 0.20f * dip - 0.12f * mw[1], dance);
+        h.roll = mixf(h.roll, 0.24f * side - 0.20f * side * mw[2], dance);
+    }
     float nod = sat(st.nod), beat = 3.14159265f * st.nod_beat;
     if (nod > 0.0f) {                                                    /* to the music: a dip on every beat, swaying from one to the other */
         float dip = sinf(beat) * sinf(beat);
@@ -635,6 +655,7 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     c->eye_open = mixf(c->eye_open, 0.08f, fmaxf(nap, 0.75f * wash));
     c->eye_open = mixf(c->eye_open, 0.06f, purr);                        /* (stroked, they shut) */
     c->eye_open = mixf(c->eye_open, 0.55f * c->eye_open, hang);          /* ... and he puts up with it, eyes half shut */
+    c->eye_open = mixf(c->eye_open, 0.25f, dance * mw[1]);              /* (carried away) */
     float bristle = sat(st.bristle) * stand;
     c->eye_open = mixf(c->eye_open, 1.0f, bristle);                      /* (a fright: wide open) */
 
@@ -661,14 +682,19 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
         }
         if (upright > 0.0f) {                                            /* the trunk of the standing cat turned upright round the neck */
             float slim = hang >= climb ? 1.0f : 0.0f;                    /* (hanging, gravity pulls him long and thin) */
-            float up = k_hang_neck[1] + mixf(0.92f, 0.82f, slim) * (v[2] - 0.255f), out = k_hang_neck[2] - (v[1] - 0.355f), rx = v[3], ry = v[4], rz = v[5];
+            float up = up_neck[1] + mixf(dance > climb ? 0.76f : 0.92f, 0.82f, slim) * (v[2] - 0.255f), out = up_neck[2] - (v[1] - 0.355f), rx = v[3], ry = v[4], rz = v[5];
             v[1] = mixf(v[1], up, upright);
             v[2] = mixf(v[2], out, upright);
-            v[3] = mixf(rx, rx * mixf(0.94f, d->mirror ? 0.80f : 0.84f, slim), upright);
+            float lean = dance > fmaxf(hang, climb) ? 0.86f : 1.0f;            /* (up and dancing he draws himself up, slimmer) */
+            v[3] = mixf(rx, rx * mixf(0.94f, d->mirror ? 0.80f : 0.84f, slim) * lean, upright);
             v[4] = mixf(ry, rz * 0.88f, upright);
             v[5] = mixf(rz, ry * mixf(0.88f, 0.78f, slim), upright);
         }
         float ox = sox * (HANG_TOP - v[1]), oz = soz * (HANG_TOP - v[1]);
+        if (dance > 0.0f) {                                              /* the hips one way, the shoulders the other; down on the beat */
+            ox += dance * side * (0.065f - 0.20f * sat((v[1] - 0.16f) / 0.40f) * 0.42f);
+            v[1] -= dance * 0.030f * dip;
+        }
         add(c, 0, d->part, v[0] + ox, v[1], v[2] + oz, v[3], v[4], v[5]);
         if (d->mirror)
             add(c, 0, d->part, -v[0] + ox, v[1], v[2] + oz, v[3], v[4], v[5]);
@@ -752,6 +778,45 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             pr[2] = mixf(len, 1.0f * thick, climb);
             toe_y = mixf(toe_y, paw[1] + 0.8f * pr[1], climb);
             toe_z = mixf(toe_z, paw[2] + 0.006f, climb);
+        }
+        if (dance > 0.0f) {                                              /* on the hind legs, the fore ones are arms */
+            float h3[3], k3[3], p3[3];
+            if (d->rear) {                                               /* the feet tap by turns, the knees give on the beat */
+                float tap = fmaxf(m * side, 0.0f) * (1.0f - mw[2] * 0.5f);
+                h3[0] = 0.090f + m * 0.055f * side; h3[1] = 0.245f - 0.030f * dip; h3[2] = 0.075f;
+                k3[0] = 0.150f + 0.032f * dip + m * 0.030f * side; k3[1] = 0.135f + 0.025f * tap; k3[2] = 0.175f + 0.025f * dip;
+                p3[0] = 0.140f + 0.040f * mw[1] * dip; p3[1] = 0.030f + 0.065f * tap * dip; p3[2] = 0.135f + 0.070f * mw[2] * tap;
+            } else {
+                float pump = m * side;                                   /* opposite for the two */
+                float wave = sinf(2.0f * db);
+                /* 0: paws pumping by turns; 1: both up, waving; 2: one up and out, one down, by turns; 3: rolling round each other */
+                float px[4] = { 0.115f, 0.215f + m * 0.075f * side, 0.205f + 0.050f * pump, 0.060f + m * 0.040f * cosf(db * 2.0f) };
+                float py[4] = { 0.445f + 0.130f * pump, 0.665f + 0.030f * wave, 0.505f + 0.190f * pump, 0.440f + m * 0.080f * sinf(db * 2.0f) };
+                float pz[4] = { 0.290f, 0.170f, 0.185f, 0.300f + m * 0.045f * cosf(db * 2.0f) };
+                p3[0] = p3[1] = p3[2] = 0.0f;
+                for (int i = 0; i < 4; i++) {
+                    p3[0] += mw[i] * px[i];
+                    p3[1] += mw[i] * py[i];
+                    p3[2] += mw[i] * pz[i];
+                }
+                h3[0] = 0.095f + m * 0.015f * -side; h3[1] = 0.455f - 0.030f * dip; h3[2] = 0.155f;
+                k3[0] = 0.5f * (h3[0] + p3[0]) + 0.065f; k3[1] = 0.5f * (h3[1] + p3[1]) - 0.050f; k3[2] = 0.5f * (h3[2] + p3[2]) + 0.025f;
+            }
+            for (int k = 0; k < 3; k++) {
+                hip[k] = mixf(hip[k], h3[k], dance);
+                knee[k] = mixf(knee[k], k3[k], dance);
+                paw[k] = mixf(paw[k], p3[k], dance);
+            }
+            if (!d->rear) {                                              /* the pads to the front, the toes up */
+                float len = pr[2], thick = pr[1];
+                pr[1] = mixf(thick, 0.8f * len, dance);
+                pr[2] = mixf(len, 1.0f * thick, dance);
+                toe_y = mixf(toe_y, paw[1] + 0.8f * pr[1], dance);
+                toe_z = mixf(toe_z, paw[2] + 0.008f, dance);
+            } else {
+                toe_y = mixf(toe_y, paw[1] - 0.004f, dance);
+                toe_z = mixf(toe_z, paw[2] + 0.88f * pr[2], dance);
+            }
         }
         float reach = sat(st.reach);
         if (reach > 0.0f) {                                              /* paws first: the fore legs stretched out ahead, the hind ones left behind */
@@ -853,6 +918,11 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
                 float below = HANG_TOP - tb->p[i][1];
                 tb->p[i][0] += sox * below;
                 tb->p[i][2] += soz * below;
+            }
+            if (dance > 0.0f) {                                          /* dancing: out to a side and up, whipping from one beat to the next */
+                float f = (float)i / 7.0f;
+                for (int k = 0; k < 3; k++)
+                    tb->p[i][k] = mixf(tb->p[i][k], k_dance_tail[i][k] + (k == 0 ? 0.17f * f * sinf(db - 1.6f * f) + 0.065f * (1.0f - f) * side : 0.0f), dance);
             }
             if (bristle > 0.0f) {                                        /* a fright: straight up and twice as thick */
                 for (int k = 0; k < 3; k++)

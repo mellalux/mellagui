@@ -35550,9 +35550,9 @@ class TestTom(Base):
     def setUp(self):
         super().setUp()
         nothing = os.path.join(tmp, 'tom-nothing')                      # (not the machine's own sound cards and batteries)
-        for k in ('MELLAGUI_ASOUND_DIR', 'MELLAGUI_POWER_ROOT'):
+        for k, v in (('MELLAGUI_ASOUND_DIR', nothing), ('MELLAGUI_POWER_ROOT', nothing), ('MELLAGUI_TOM_SOUND', 'none')):      # (nor what it plays)
             old = os.environ.get(k)
-            os.environ[k] = nothing
+            os.environ[k] = v
             self.addCleanup(lambda k=k, old=old: os.environ.pop(k, None) if old is None else os.environ.__setitem__(k, old))
 
     def tom(self, c):
@@ -35669,6 +35669,44 @@ class TestTom(Base):
         self.assertLess(abs(w['x'] + w['w'] // 2 - 400), 6)                     # in the middle
         put(os.path.join(mouse, 'status'), 'Charging')
         self.assertTrue(self.wait(lambda: says('hungry=0') and not says('state=beg'), 8.0), open(dump).read())
+
+    def test_he_dances_to_the_beat_of_what_plays_and_stops_with_it(self):
+        dump = os.path.join(tmp, 'tomd.state')
+        d = os.path.join(tmp, 'tomd.d')
+        status = os.path.join(d, 'asound', 'card0', 'pcm0p', 'sub0', 'status')
+        os.makedirs(os.path.dirname(status))
+        with open(status, 'w') as f:
+            f.write('state: RUNNING\n')                                          # (stays: listening keeps a card running)
+        mute = os.path.join(d, 'mute')
+        fake = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fakes', 'parec')
+        p, c, stop = self.private_compositor('tomd', env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_TOM_SENSE_MS': '100', 'MELLAGUI_PAREC': fake,
+                                                          'MELLAGUI_TOM_SOUND': 'pulse:beat128', 'MELLAGUI_FAKE_PAREC_MUTE': mute,
+                                                          'MELLAGUI_ASOUND_DIR': os.path.join(d, 'asound')})
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+
+        def line():
+            return open(dump).read() if os.path.exists(dump) else ''
+        self.assertTrue(self.wait(lambda: 'state=dance' in line(), 25.0), line())
+        self.assertTrue(self.wait(lambda: any('bpm=%d' % v in line() for v in (127, 128, 129)), 10.0), line())
+
+        def listeners():                                                        # fake parecs that this compositor's Tom started
+            n = 0
+            for pid in os.listdir('/proc'):
+                try:
+                    if pid.isdigit() and b'beat128' in open('/proc/%s/cmdline' % pid, 'rb').read().split(b'\0'):
+                        n += 1
+                except OSError:
+                    pass
+            return n
+        self.assertEqual(listeners(), 1)
+        with open(mute, 'w'):
+            pass
+        self.assertTrue(self.wait(lambda: 'music=0' in line() and 'state=dance' not in line(), 15.0), line())
+        os.unlink(mute)
+        self.assertTrue(self.wait(lambda: 'music=1' in line(), 15.0), line())
+        c.cmd('settings tom 0')                                                 # he goes: no listener stays behind
+        self.assertTrue(self.wait(lambda: listeners() == 0, 6.0), listeners())
 
     def test_he_rests_while_he_is_not_shown(self):
         dump = os.path.join(tmp, 'tom8.state')

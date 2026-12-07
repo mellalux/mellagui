@@ -150,7 +150,7 @@ $(BUILD)/logind-test: $(BUILD)/tests/logind_test.o $(BUILD)/src/logind.o $(BUILD
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-tom: $(BUILD)/client/mellagui-tom.o $(BUILD)/client/matrixcat.o $(BUILD)/client/meow.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-tom: $(BUILD)/client/mellagui-tom.o $(BUILD)/client/matrixcat.o $(BUILD)/client/meow.o $(BUILD)/client/tombeat.o $(BUILD)/client/audiocap.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 

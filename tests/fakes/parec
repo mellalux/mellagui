@@ -8,6 +8,7 @@ for i, x in enumerate(a):
     if x == '-d' and i + 1 < len(a):
         dev = a[i + 1]
 hz = 440.0
+beat = float(dev[4:]) if dev.startswith('beat') else 0.0
 if dev.startswith('tone'):
     hz = float(dev[4:] or 440)
 rate = 44100
@@ -20,8 +21,14 @@ while True:
         time.sleep(0.01)
         continue
     chunk = bytearray()
+    quiet = os.path.exists(os.environ.get('MELLAGUI_FAKE_PAREC_MUTE', '/nonexistent'))
     for k in range(n, want):
         v = int(9000 * math.sin(2 * math.pi * hz * k / rate))
+        if beat:                                                # "beat128": a low thump 128 times a minute
+            since = (k % int(rate * 60 / beat)) / rate
+            v = int(9000 * math.exp(-since * 30) * math.sin(2 * math.pi * 60 * since))
+        if quiet:
+            v = 0
         chunk += struct.pack('<hh', v, v)
     n = want
     try:

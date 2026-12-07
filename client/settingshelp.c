@@ -89,8 +89,9 @@ static const struct entry table[] = {
       "windows (and down again), rides along when you move one and falls when it goes. He is always over the windows (not over a full screen one). "
       "Hold the left button on him to pick him up by the scruff, carry him and let go: he drops, or stays on a window you put him on. Other clicks, and clicks "
       "beside him, go to what is behind. Move the pointer back and forth over him to stroke him: he purrs. Wave it about near him and he may chase it. He "
-      "meows and purrs only with Sound feedback on. A dock that comes out under him throws him into the air and he lands on it; when it hides, he drops. A notification gives him a start. While sound "
-      "plays he moves his head to it (at his own pace). When a battery is nearly empty (the computer's, a mouse's or a keyboard's) he comes to the middle and "
+      "meows and purrs only with Sound feedback on. A dock that comes out under him throws him into the air and he lands on it; when it hides, he drops. A notification gives him a start. While music "
+      "plays he moves to its beat and gets up on his hind legs to dance; for that he listens to what the computer itself plays (never a microphone; nothing "
+      "is kept). When a battery is nearly empty (the computer's, a mouse's or a keyboard's) he comes to the middle and "
       "says so; stroke him and he leaves you alone for a while." },
     { "smart", NULL, "Smart home gadget",
       "A card with the smart home devices you pinned: a switch for a plug or a light, open / stop / close for a blind. Pin a device in the Smart home program: "

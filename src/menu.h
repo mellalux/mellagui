@@ -27,7 +27,7 @@
  *                    LM_PET_SCRUFF_X, _Y (protocol.h) is at the pointer, and ignores `place` meanwhile. on = 1 while held (sent when it starts and as
  *                    he moves), 0 when let go; x, y as `place` has them for the floor, where the window is
  *   pointer(x, y, over)  (since 4, to Tom's program) where the pointer is: x from the floor's left end, y = how high above the floor; over = 1 when it
- *                    is on the cat himself (his input region) and nothing is over him. Sent as it moves (at most every 30 ms), not while he is not shown
+ *                    is on the cat himself (his input region) or a few pixels beside it, and nothing is over him. Sent as it moves (at most every 30 ms), not while he is not shown
  *   closed()         the menu went away without a choice (a click elsewhere, Esc, another menu, the screen was locked)
  *
  * One menu at a time; a new popup closes the old one (which gets `closed`). Served only to MellaGUI's own programs (lm_settings_client_allowed);

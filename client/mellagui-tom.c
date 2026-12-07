@@ -56,6 +56,8 @@
 #define LEDGE_MAX 24
 #define LEDGE_IN 40.0f                  /* on a window top his middle stays this far from the ends of the free stretch */
 #define NONE (-1000.0f)                 /* nothing under him */
+#define STROKE_RUN 6.0f                 /* a stroke: the pointer went this far one way before it turned ... */
+#define STROKE_FAR 170.0f               /* ... or this far over him in all */
 #define HELD_YAW (PI_F + 1.20f)         /* held up, he is seen a little from the side: the pinched scruff shows */
 
 /* ---- what he does ------------------------------------------------------------------------------------------------------------ */
@@ -89,8 +91,9 @@ struct brain {
 	/* the pointer, as `pointer` told it: from the left end of the floor and above it */
 	bool seen, over, chasing;       /* it has been told; it is on him; he is getting up to chase it */
 	float mx, my, moved, speed, still;      /* ... how far it went since the last tick, how fast it is, for how long it has not moved */
-	float stroke_dir, stroke_run, stroke_idle;      /* strokes: the way it goes, how far that way, for how long nothing */
-	int strokes;                    /* turns of that way while on him */
+	float stroke_dir[2], stroke_run[2];     /* strokes: the way it goes across and up / down, how far that way */
+	float stroke_far, stroke_idle;  /* how far it went on him in all; for how long not on him */
+	int strokes;                    /* turns of the way while on him */
 	float petted, purr;             /* seconds he still counts as being stroked; the pose */
 	float interest, bored, pounce;  /* how long the pointer has teased him; until he may chase again; the time of a pounce (0 = none) */
 	float gaze, gaze_yaw, gaze_pitch;
@@ -315,25 +318,27 @@ static void brain_pointer(struct brain *b, float x, float y, bool over)
 		return;
 	b->still = 0.0f;
 	b->moved += d;
-	if (!over) {
-		b->strokes = 0;
-		b->stroke_run = b->stroke_dir = 0.0f;
-		return;
-	}
+	if (!over)
+		return;                 /* (a stroke may leave him for a moment: only time forgets, brain_mind) */
 	b->stroke_idle = 0.0f;
-	if (fabsf(dx) < 0.5f)
-		return;
-	float dir = dx > 0.0f ? 1.0f : -1.0f;
-	if (dir == b->stroke_dir) {
-		b->stroke_run += fabsf(dx);
-	} else {
-		if (b->stroke_run >= 14.0f)
-			b->strokes++;
-		b->stroke_dir = dir;
-		b->stroke_run = fabsf(dx);
+	b->stroke_far += d;
+	const float way[2] = { dx, dy };
+	for (int k = 0; k < 2; k++) {
+		if (fabsf(way[k]) < 0.5f || fabsf(way[k]) < fabsf(way[1 - k]))
+			continue;       /* only the way the hand mostly goes: the bow of a pass across is no turn */
+		float dir = way[k] > 0.0f ? 1.0f : -1.0f;
+		if (dir == b->stroke_dir[k]) {
+			b->stroke_run[k] += fabsf(way[k]);
+		} else {
+			if (b->stroke_run[k] >= STROKE_RUN)
+				b->strokes++;
+			b->stroke_dir[k] = dir;
+			b->stroke_run[k] = fabsf(way[k]);
+		}
 	}
-	if (b->strokes >= 2)
-		b->petted = 2.2f;
+	/* there and back, or a good way over him (one pass across is not it), or anything more while he already purrs */
+	if (b->strokes >= 1 || b->stroke_far >= STROKE_FAR || b->petted > 0.0f)
+		b->petted = 3.0f;
 }
 
 /* He wants the pointer: up (if he is down) and after it. */
@@ -364,9 +369,11 @@ static void brain_mind(struct brain *b, float dt)
 	b->speed += (b->moved / dt - b->speed) * LM_MIN(dt * 6.0f, 1.0f);
 	b->moved = 0.0f;
 	b->bored = LM_MAX(b->bored - dt, 0.0f);
-	if ((b->stroke_idle += dt) > 1.0f) {
+	if ((b->stroke_idle += dt) > 1.2f) {
 		b->strokes = 0;
-		b->stroke_run = 0.0f;
+		b->stroke_far = 0.0f;
+		memset(b->stroke_run, 0, sizeof(b->stroke_run));
+		memset(b->stroke_dir, 0, sizeof(b->stroke_dir));
 	}
 	b->petted = grounded ? LM_MAX(b->petted - dt, 0.0f) : 0.0f;
 	b->purr = toward(b->purr, b->petted > 0.0f ? 1.0f : 0.0f, dt * 3.0f);
@@ -403,7 +410,7 @@ static void brain_mind(struct brain *b, float dt)
 		b->gaze_pitch += (pitch - b->gaze_pitch) * k;
 	}
 	/* a pointer that darts about near him is something to catch */
-	bool teased = grounded && b->seen && b->bored <= 0.0f && b->petted <= 0.0f && b->speed > 160.0f && fabsf(dx) < 430.0f && dy > -160.0f && dy < 300.0f
+	bool teased = grounded && b->seen && !b->over && b->bored <= 0.0f && b->petted <= 0.0f && b->speed > 160.0f && fabsf(dx) < 430.0f && dy > -160.0f && dy < 300.0f
 		      && (b->state == T_SIT || b->state == T_GO || b->state == T_SETTLE || (b->state == T_LIE && !b->dozes));
 	b->interest = teased ? b->interest + dt : LM_MAX(b->interest - 0.5f * dt, 0.0f);
 	if (b->interest > (b->eager ? 0.25f : 0.9f)) {
@@ -1724,8 +1731,26 @@ static int selftest(void)
 		for (int i = 0; i < 150; i++)
 			brain_step(&b, 1.0f / 30.0f);
 		CHECK(b.purr == 0.0f && b.petted == 0.0f);
-		for (int i = 0; i < 60; i++) {          /* just passing over him once is not a stroke */
-			brain_pointer(&b, b.x + 60.0f + 2.0f * (float)i, b.z + 60.0f, true);
+		for (int i = 0; i < 90; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		for (int i = 0; i < 12; i++) {          /* up and down is a stroke, too, also a small one */
+			brain_pointer(&b, b.x + 120.0f, b.z + 60.0f + (i % 4 < 2 ? 8.0f : 0.0f), true);
+			brain_step(&b, 1.0f / 30.0f);
+		}
+		CHECK(b.petted > 0.0f);
+		for (int i = 0; i < 150; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		for (int i = 0; i < 30; i++) {          /* strokes that go off him and back count together */
+			float at = i < 10 ? (float)i * 8.0f : i < 20 ? 80.0f : 80.0f - (float)(i - 20) * 8.0f;
+			brain_pointer(&b, b.x + 80.0f + at, b.z + 60.0f, i < 10 || i >= 20);
+			brain_step(&b, 1.0f / 30.0f);
+		}
+		CHECK(b.petted > 0.0f);
+		for (int i = 0; i < 150; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		brain_pointer(&b, b.x + 58.0f, b.z + 50.0f, false);
+		for (int i = 0; i < 60; i++) {          /* just passing over him once is not a stroke, also in a bow */
+			brain_pointer(&b, b.x + 60.0f + 2.0f * (float)i, b.z + 50.0f + 12.0f * sinf((float)i * 0.05f), true);
 			brain_step(&b, 1.0f / 30.0f);
 		}
 		CHECK(b.petted == 0.0f);

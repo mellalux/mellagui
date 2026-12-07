@@ -26,9 +26,9 @@ static const char *word(const char *p, char *out, size_t n)
     return p;
 }
 
-static int user_ok(const char *u)
+int srv_cron_user_ok(const char *u)
 {
-    if (!*u)
+    if (!*u || strlen(u) > 31)
         return 0;
     for (; *u; u++)
         if (!isalnum((unsigned char)*u) && *u != '_' && *u != '.' && *u != '-')
@@ -36,7 +36,16 @@ static int user_ok(const char *u)
     return 1;
 }
 
-int srv_cron_parse(const char *text, size_t n, const char *file, struct srv_cron *out, int max)
+unsigned srv_cron_hash(const char *line, size_t len)
+{
+    unsigned h = 2166136261u;                                           /* FNV-1a, of the first 399 bytes (what the parser keeps of a line) */
+    for (size_t i = 0; i < len && i < 399 && line[i] != '\n'; i++)
+        h = (h ^ (unsigned char)line[i]) * 16777619u;
+    return h;
+}
+
+/* fixed: the person of a crontab of one's own (no column for the user); NULL: the system's, whose lines name the person */
+static int parse(const char *text, size_t n, const char *file, const char *fixed, struct srv_cron *out, int max)
 {
     int k = 0, lineno = 0;
     for (const char *l = text; l < text + n && k < max;) {
@@ -47,6 +56,7 @@ int srv_cron_parse(const char *text, size_t n, const char *file, struct srv_cron
         snprintf(line, sizeof(line), "%.*s", (int)(len < sizeof(line) - 1 ? len : sizeof(line) - 1), l);
         l += len + 1;
         lineno++;
+        unsigned hash = srv_cron_hash(line, strlen(line));              /* (before the end of the command is trimmed in place) */
         const char *p = skip_blank(line);
         if (!*p || *p == '#' || *p == '\r')
             continue;
@@ -71,9 +81,13 @@ int srv_cron_parse(const char *text, size_t n, const char *file, struct srv_cron
             if (!when[0])
                 continue;
         }
-        q = word(q, user, sizeof(user));
-        if (!user_ok(user))
-            continue;
+        if (fixed) {
+            snprintf(user, sizeof(user), "%s", fixed);
+        } else {
+            q = word(q, user, sizeof(user));
+            if (!srv_cron_user_ok(user))
+                continue;
+        }
         q = skip_blank(q);
         char *cmd = (char *)q;
         size_t cl = strlen(cmd);
@@ -88,6 +102,38 @@ int srv_cron_parse(const char *text, size_t n, const char *file, struct srv_cron
         snprintf(c->when, sizeof(c->when), "%s", when);
         snprintf(c->user, sizeof(c->user), "%s", user);
         snprintf(c->cmd, sizeof(c->cmd), "%s", cmd);
+        c->hash = hash;
+    }
+    return k;
+}
+
+int srv_cron_parse(const char *text, size_t n, const char *file, struct srv_cron *out, int max)
+{
+    return parse(text, n, file, NULL, out, max);
+}
+
+int srv_cron_parse_spool(const char *text, struct srv_cron *out, int max)
+{
+    int k = 0;
+    const char *sec = NULL;
+    char user[40] = "";
+    for (const char *l = text; text && *l;) {
+        size_t n = strcspn(l, "\n");
+        if (n >= 3 && l[0] == '@' && l[1] == '@') {
+            if (sec && k < max) {
+                char file[100];
+                snprintf(file, sizeof(file), "crontab of %s", user);
+                k += parse(sec, (size_t)(l - sec), file, user, out + k, max - k);
+            }
+            snprintf(user, sizeof(user), "%.*s", (int)(n - 2 < 31 ? n - 2 : 31), l + 2);
+            sec = srv_cron_user_ok(user) ? l + n + (l[n] ? 1 : 0) : NULL;
+        }
+        l += n + (l[n] ? 1 : 0);
+    }
+    if (sec && k < max) {
+        char file[100];
+        snprintf(file, sizeof(file), "crontab of %s", user);
+        k += parse(sec, strlen(sec), file, user, out + k, max - k);
     }
     return k;
 }

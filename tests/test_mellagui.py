@@ -15573,7 +15573,7 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc', 'postqueue', 'postsuper', 'blkid', 'mkfs.ext4', 'mkfs.xfs', 'mkfs.vfat', 'sh'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc', 'postqueue', 'postsuper', 'blkid', 'mkfs.ext4', 'mkfs.xfs', 'mkfs.vfat', 'sh', 'crontab'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -17589,6 +17589,104 @@ class TestServer(Base):
             time.sleep(0.1)
         self.assertFalse(os.path.exists(path))
         self.assertTrue(os.path.exists(os.path.join(self.root, 'mnt/backup/photos/photos-2026-12-06.tar.gz')), 'the copies stay')
+
+    def ucron_start(self):
+        self.start()
+        d = os.path.join(self.root, 'var/spool/cron/crontabs')
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, 'alice'), 'w') as f:
+            f.write('# edit this file\nMAILTO=alice@example.org\n30 3 * * * /home/alice/bin/save --all\n*/5 * * * * /usr/bin/ping -c1 example.org\n')
+        with open(os.path.join(d, 'root'), 'w') as f:
+            f.write('@reboot /usr/local/bin/hello\n')
+        self.to_page('schedule')
+
+    def test_the_crontabs_of_people_are_read_for_the_administrator_and_a_line_is_taken_away_after_the_question(self):
+        self.ucron_start()
+        text = self.dump(r'^ucron state=0 n=0 ')
+        self.assertEqual(self.helper_calls(), [], 'a crontab is root\'s to read: nothing is asked before the login')
+        self.rail('login')
+        self.log_in()
+        text = self.dump(r'^ucron state=2 n=3 err=$')
+        self.assertRegex(text, r'(?m)^ucronjob 0 alice line=3 when=30 3 \* \* \* hash=[0-9a-f]+ cmd=/home/alice/bin/save --all$')
+        self.assertRegex(text, r'(?m)^ucronjob 1 alice line=4 when=\*/5 \* \* \* \* hash=[0-9a-f]+ cmd=/usr/bin/ping -c1 example\.org$')
+        self.assertRegex(text, r'(?m)^ucronjob 2 root line=1 when=@reboot hash=[0-9a-f]+ cmd=/usr/local/bin/hello$')
+        path = os.path.join(self.root, 'var/spool/cron/crontabs/alice')
+        self.scroll_down()
+        self.press('ucrondel', 0)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ESC)
+        self.dump(r'confirm=0 ')
+        self.assertFalse([c for c in self.helper_calls() if c.startswith('crontab -u')], 'no is no')
+        self.press('ucrondel', 0)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=A job of alice is taken out of their crontab')
+        self.dump(r'^ucron state=2 n=2 ')
+        self.assertIn('crontab -u alice -', self.helper_calls())
+        with open(path) as f:
+            self.assertEqual(f.read(), '# edit this file\nMAILTO=alice@example.org\n*/5 * * * * /usr/bin/ping -c1 example.org\n', 'only that line went')
+        undo = self.dump(r'^history undo=')
+        self.assertRegex(undo, r'(?m)^history undo=0 ')
+
+    def test_a_line_of_a_crontab_that_changed_since_it_was_read_is_not_taken_away_and_a_refusal_is_said(self):
+        self.ucron_start()
+        self.rail('login')
+        self.log_in()
+        self.dump(r'^ucron state=2 n=3 ')
+        path = os.path.join(self.root, 'var/spool/cron/crontabs/alice')
+        with open(path, 'w') as f:                                                # somebody added a line on top: line 3 is another one now
+            f.write('# edit this file\n# another comment\nMAILTO=alice@example.org\n30 3 * * * /home/alice/bin/save --all\n*/5 * * * * /usr/bin/ping -c1 example.org\n')
+        before = open(path).read()
+        self.scroll_down()
+        self.press('ucrondel', 0)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'(?m)^msg=That line is not there any more')
+        self.assertEqual(open(path).read(), before)
+        self.assertFalse([c for c in self.helper_calls() if c.startswith('crontab -u')], 'crontab was not even asked')
+        self.dump(r'^ucron state=2 n=3 ')                                          # read again
+
+    def test_the_helper_takes_a_crontab_line_only_by_a_good_name_number_and_hash(self):
+        if not os.path.exists(self.HELPER):
+            self.skipTest('mellagui-server-helper not built')
+        d = tempfile.mkdtemp(prefix='helper-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        os.makedirs(os.path.join(d, 'root/var/spool/cron/crontabs'))
+        os.makedirs(os.path.join(d, 'bin'))
+        os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(d, 'bin', 'crontab'))
+        path = os.path.join(d, 'root/var/spool/cron/crontabs/alice')
+        lines = ['# header', '30 3 * * * /home/alice/bin/save', 'MAILTO=x', '@daily echo hi']
+        with open(path, 'w') as f:
+            f.write('\n'.join(lines) + '\n')
+
+        def fnv(t):                                                               # the hash of srvcron.c (FNV-1a, 32 bits)
+            h = 2166136261
+            for c in t.encode()[:399]:
+                h = ((h ^ c) * 16777619) & 0xffffffff
+            return '%x' % h
+        asks = ['crontab del ../etc/x 2 %s' % fnv(lines[1]), 'crontab del alice 0 %s' % fnv(lines[1]), 'crontab del alice 2 zz', 'crontab del alice 2 %s extra' % fnv(lines[1]),
+                'crontab del alice 2', 'crontab del alice 2 deadbeef',                          # (not the hash of that line)
+                'crontab del alice 1 %s' % fnv(lines[0]),                                       # (a comment is not a job)
+                'crontab del alice 3 %s' % fnv(lines[2]),                                       # (nor is a MAILTO)
+                'crontab del alice 9 %s' % fnv(lines[1]), 'crontab del nobody 1 %s' % fnv(lines[0]), 'crontab bogus', 'crontab del Al*ce 2 %s' % fnv(lines[1])]
+        r = subprocess.run([self.HELPER], input='x\nmellagui-server\n' + ''.join(a + '\n' for a in asks), text=True, capture_output=True, timeout=20,
+                           env=dict(os.environ, MELLAGUI_HELPER_ROOT=os.path.join(d, 'root'), MELLAGUI_HELPER_BIN=os.path.join(d, 'bin')))
+        out, words = r.stdout[6:], []
+        while out:                                                                # (word, length, then that many bytes)
+            head, out = out.split('\n', 1)
+            word, n = head.split()
+            words.append((word, out[:int(n)]))
+            out = out[int(n):]
+        self.assertEqual([w for w, _ in words], ['err'] * len(asks), words)
+        with open(path) as f:
+            self.assertEqual(f.read().splitlines(), lines, 'nothing went')
+        r = subprocess.run([self.HELPER], input='x\nmellagui-server\ncrontab del alice 2 %s\ncrontab list\n' % fnv(lines[1]), text=True, capture_output=True, timeout=20,
+                           env=dict(os.environ, MELLAGUI_HELPER_ROOT=os.path.join(d, 'root'), MELLAGUI_HELPER_BIN=os.path.join(d, 'bin')))
+        self.assertIn('ok 7\nremoved', r.stdout)
+        self.assertNotIn('is not there', r.stdout)
+        with open(path) as f:
+            self.assertEqual(f.read().splitlines(), [lines[0], lines[2], lines[3]])
+        self.assertIn('@@alice\n# header\nMAILTO=x\n@daily echo hi\n', r.stdout)
 
     def test_a_timer_is_turned_off_and_on_and_run_now_through_the_helper(self):
         self.start()

@@ -295,15 +295,15 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT, H_BKNEW, H_BKRUN, H_BKDEL, H_IMGDEL, H_VOLDEL
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT, H_BKNEW, H_BKRUN, H_BKDEL, H_IMGDEL, H_VOLDEL, H_UCRONDEL
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt", "bknew", "bkrun", "bkdel", "imgdel", "voldel" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt", "bknew", "bkrun", "bkdel", "imgdel", "voldel", "ucrondel" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER, PEND_MAIL, PEND_BACKUP };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK, T_CTR, T_CTRL, T_MAILQ };     /* the requests of the helper */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK, T_CTR, T_CTRL, T_MAILQ, T_UCRON };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
@@ -512,6 +512,9 @@ struct app {
     struct srv_cron cron[SRV_CRON_MAX]; /* the jobs of /etc/crontab and /etc/cron.d (read as the person: no administrator needed) */
     int ncron;
     bool cron_scanned;
+    struct srv_cron ucron[SRV_UCRON_MAX]; /* the crontabs of the people (the helper reads them: for the administrator) */
+    int nucron, uc_state;               /* uc_state: 0 not asked, 1 asked, 2 there, 3 cannot be (uc_err says why) */
+    char uc_err[200];
     struct srv_backup bk[SRV_BACKUP_MAX];       /* the backups (files /etc/cron.d/mellagui-backup-NAME): what each says, how its last run went, what it has made */
     int nbk;
     char bk_last[SRV_BACKUP_MAX][100], bk_newest[SRV_BACKUP_MAX][80];
@@ -536,7 +539,7 @@ struct app {
     bool web_scanned, web_mods_open, wfocus;
     char web_filter[48];
     struct {                            /* C_WEB: what is asked before it goes off */
-        bool mod, on, share, nfs, ctr, mail, backup;
+        bool mod, on, share, nfs, ctr, mail, backup, ucron;
         char name[64];
     } webop;
     /* File Sharing: the exports of NFS (text of /etc/exports: the draft's when it has a change, else the file's) */
@@ -4166,6 +4169,7 @@ static void disk_health(struct app *a, const char *name)
 static void ctr_act(struct app *a, const char *engine, const char *name, int verb);
 static void timer_act(struct app *a, const char *unit, int verb);
 static void mail_flush(struct app *a);
+static void webop_none(struct app *a);
 static void backup_run(struct app *a, int i);
 static void backup_del(struct app *a, const char *name);
 static bool has_unit(const struct entry *e, const char *unit);
@@ -4348,6 +4352,18 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         }
         a->win.redraw = true;
         break;
+    case T_UCRON:
+        a->nucron = 0;
+        a->uc_err[0] = 0;
+        if (ok) {
+            a->nucron = srv_cron_parse_spool(text, a->ucron, SRV_UCRON_MAX);
+            a->uc_state = 2;
+        } else {
+            a->uc_state = 3;
+            snprintf(a->uc_err, sizeof(a->uc_err), "%.190s", why[0] ? why : "Nothing answered");
+        }
+        a->win.redraw = true;
+        break;
     case T_SMBU:
         if (a->smbu_state == 1) {                                       /* the list */
             a->nsmbu = 0;
@@ -4375,6 +4391,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         a->web_scanned = false;
         a->blk_state = 0;                                               /* (a mount moved: the drives are read again) */
         a->ctr_state = 0;                                               /* (a container moved: they are read again) */
+        a->uc_state = 0;                                                /* (and a crontab) */
         a->tm_state = 0;                                                /* (a timer moved: so are the timers) */
         a->mq_state = 0;                                                /* (a letter moved: so is the queue) */
         if (a->op.s) {
@@ -5098,6 +5115,29 @@ static void cron_scan(struct app *a)
     a->cron_scanned = true;
 }
 
+/* One line of a person's crontab is taken away: asked first (a card); the helper takes it only when the line still is what was seen (its number and a hash of its text). */
+static void ucron_del_ask(struct app *a, const struct srv_cron *c)
+{
+    webop_none(a);
+    a->webop.ucron = true;
+    snprintf(a->webop.name, sizeof(a->webop.name), "%.31s %d %x", c->user, c->lineno, c->hash);
+    a->confirm = C_WEB;
+    a->card_hover = a->card_down = -1;
+    a->sfocus = a->pfocus = a->wfocus = false;
+}
+
+static void ucron_del(struct app *a, const char *key)
+{
+    char user[40], cmd[120], what[160];
+    int lineno;
+    unsigned hash;
+    if (sscanf(key, "%31s %d %x", user, &lineno, &hash) != 3 || !srv_cron_user_ok(user) || lineno < 1)
+        return;
+    snprintf(cmd, sizeof(cmd), "crontab del %s %d %x", user, lineno, hash);
+    snprintf(what, sizeof(what), "A job of %s is taken out of their crontab", user);
+    helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
+}
+
 static void backup_run(struct app *a, int i)
 {
     if (i < 0 || i >= a->nbk)
@@ -5112,9 +5152,14 @@ static void backup_run(struct app *a, int i)
     helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
 }
 
+static void webop_none(struct app *a)                                   /* (every opener of the question card starts here, then sets its own flag) */
+{
+    a->webop.mod = a->webop.on = a->webop.share = a->webop.nfs = a->webop.ctr = a->webop.mail = a->webop.backup = a->webop.ucron = false;
+}
+
 static void backup_del_ask(struct app *a, const struct srv_backup *b)
 {
-    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.ctr = a->webop.mail = false;
+    webop_none(a);
     a->webop.backup = true;
     snprintf(a->webop.name, sizeof(a->webop.name), "%s", b->name);
     a->confirm = C_WEB;
@@ -5222,8 +5267,8 @@ static int paint_timers(struct app *a, int y)
     heading(a, x, y, cw, "Cron jobs");
     y += 34;
     if (!a->ncron) {
-        wlwin_text(w, x, y, "None in /etc/crontab or /etc/cron.d (what a person keeps in their own crontab is not shown here).", 1, COL_DIM, cw);
-        return y + ROW_H + 10;
+        wlwin_text(w, x, y, "None in /etc/crontab or /etc/cron.d.", 1, COL_DIM, cw);
+        y += ROW_H + 10;
     }
     for (int i = 0; i < a->ncron; i++) {
         const struct srv_cron *c = &a->cron[i];
@@ -5234,6 +5279,37 @@ static int paint_timers(struct app *a, int y)
         wlwin_text_bold(w, x + 14, y + 6, l1, 1, COL_BRIGHT, cw - 200);
         wlwin_text(w, x + 14, y + 26, c->cmd, 1, COL_DIM, cw - 200);
         pill(a, x + cw - 14 - text_w("Edit file") - 28, y + 11, "Edit file", H_CRONFILE, i, true);
+        y += 56;
+    }
+    y += 10;
+    heading(a, x, y, cw, "Crontabs of people");
+    y += 34;
+    if (a->sess.state != SS_ON) {
+        wlwin_text(w, x, y + 4, "What a person keeps in their own crontab: for the administrator.", 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        return y + 40;
+    }
+    if (a->uc_state == 3) {
+        wlwin_text(w, x, y, a->uc_err, 1, lm_theme.error, cw);
+        return y + ROW_H + 10;
+    }
+    if (a->uc_state != 2) {
+        wlwin_text(w, x, y, "Reading ...", 1, COL_DIM, cw);
+        return y + ROW_H + 10;
+    }
+    if (!a->nucron) {
+        wlwin_text(w, x, y, "Nobody has a crontab.", 1, COL_DIM, cw);
+        y += ROW_H + 10;
+    }
+    for (int i = 0; i < a->nucron; i++) {
+        const struct srv_cron *c = &a->ucron[i];
+        wlwin_round_fill(w, x, y, cw, 48, 12, COL_CARD);
+        char when[96], l1[200];
+        srv_cron_describe(c->when, when, sizeof(when));
+        snprintf(l1, sizeof(l1), "%s   as %s", when, c->user);
+        wlwin_text_bold(w, x + 14, y + 6, l1, 1, COL_BRIGHT, cw - 200);
+        wlwin_text(w, x + 14, y + 26, c->cmd, 1, COL_DIM, cw - 200);
+        pill_colour(a, x + cw - 14 - text_w("Take away") - 28, y + 11, "Take away", lm_theme.btn_red, lm_theme.btn_red_lit, H_UCRONDEL, i, !a->action_busy);
         y += 56;
     }
     return y + 6;
@@ -6462,9 +6538,9 @@ static void web_ask(struct app *a, bool mod, const char *name, bool on)
         web_send(a, mod, name, true);
         return;
     }
+    webop_none(a);
     a->webop.mod = mod;
     a->webop.on = on;
-    a->webop.share = a->webop.nfs = a->webop.ctr = a->webop.mail = a->webop.backup = false;
     snprintf(a->webop.name, sizeof(a->webop.name), "%s", name);
     a->confirm = C_WEB;
     a->card_hover = a->card_down = -1;
@@ -6616,7 +6692,7 @@ static void mail_flush(struct app *a)
 
 static void mail_del_ask(struct app *a, const struct srv_mail *m)
 {
-    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.ctr = a->webop.backup = false;
+    webop_none(a);
     a->webop.mail = true;
     snprintf(a->webop.name, sizeof(a->webop.name), "%s", m->id);
     a->confirm = C_WEB;
@@ -6658,7 +6734,7 @@ static void ctr_remove_ask(struct app *a, const struct srv_ctr *c)
         msg(a, "%s", "Stop it first: a running one is not removed");
         return;
     }
-    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.mail = a->webop.backup = false;
+    webop_none(a);
     a->webop.ctr = true;
     snprintf(a->webop.name, sizeof(a->webop.name), "%.7s %.54s", c->engine, c->name);
     a->confirm = C_WEB;
@@ -6669,7 +6745,7 @@ static void ctr_remove_ask(struct app *a, const struct srv_ctr *c)
 /* One image (by its id) or one volume of Docker: asked first (a card), never forced (Docker itself refuses what a container uses), nothing takes it back. */
 static void dimg_remove_ask(struct app *a, bool image, int i)
 {
-    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.mail = a->webop.backup = false;
+    webop_none(a);
     a->webop.ctr = true;
     if (image)
         snprintf(a->webop.name, sizeof(a->webop.name), "image %.40s", a->dimg[i].id);
@@ -7897,6 +7973,23 @@ static void paint_card(struct app *a)
         snprintf(l1, sizeof(l1), "%s", a->asked);
         snprintf(l2, sizeof(l2), "%s", "It is checked and taken into use like any change; Ctrl+Z takes it back."), c2 = COL_DIM;
         labels[1] = "Put back";
+    } else if (a->confirm == C_WEB && a->webop.ucron) {
+        char user[40], when[96] = "";
+        int lineno;
+        unsigned hash;
+        const struct srv_cron *job = NULL;
+        if (sscanf(a->webop.name, "%31s %d %x", user, &lineno, &hash) == 3)
+            for (int i = 0; i < a->nucron && !job; i++)
+                if (!strcmp(a->ucron[i].user, user) && a->ucron[i].lineno == lineno && a->ucron[i].hash == hash)
+                    job = &a->ucron[i];
+        if (job)
+            srv_cron_describe(job->when, when, sizeof(when));
+        snprintf(title, sizeof(title), "Take this job of %s away?", job ? job->user : "a person");
+        snprintf(l1, sizeof(l1), "%s: %.150s", when, job ? job->cmd : "");
+        snprintf(l2, sizeof(l2), "%s", "It leaves their crontab for good: Ctrl+Z does not bring it back.");
+        c2 = lm_theme.error;
+        labels[1] = "Take away";
+        cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.backup) {
         snprintf(title, sizeof(title), "Take away the backup %s?", a->webop.name);
         snprintf(l1, sizeof(l1), "%s", "It makes no more copies. The copies it made stay where they are.");
@@ -8254,6 +8347,9 @@ static void dump(struct app *a)
         for (int i = 0; i < a->nbk; i++)
             fprintf(f, "backup %d %s src=%s dest=%s at=%02d:%02d keep=%d last=%s copies=%d newest=%s size=%lld\n", i, a->bk[i].name, a->bk[i].src, a->bk[i].dest, a->bk[i].hour,
                     a->bk[i].minute, a->bk[i].keep, a->bk_last[i], a->bk_copies[i], a->bk_newest[i], a->bk_size[i]);
+        fprintf(f, "ucron state=%d n=%d err=%s\n", a->uc_state, a->nucron, a->uc_err);
+        for (int i = 0; i < a->nucron; i++)
+            fprintf(f, "ucronjob %d %s line=%d when=%s hash=%x cmd=%s\n", i, a->ucron[i].user, a->ucron[i].lineno, a->ucron[i].when, a->ucron[i].hash, a->ucron[i].cmd);
         fprintf(f, "cron n=%d\n", a->ncron);
         for (int i = 0; i < a->ncron; i++) {
             char plain[96];
@@ -8599,6 +8695,10 @@ static void press_hit(struct app *a, const struct hit *h)
         if (h->arg >= 0 && h->arg / 3 < a->nctr)
             ctr_act(a, a->ctr[h->arg / 3].engine, a->ctr[h->arg / 3].name, h->arg % 3);
         break;
+    case H_UCRONDEL:
+        if (h->arg >= 0 && h->arg < a->nucron)
+            ucron_del_ask(a, &a->ucron[h->arg]);
+        break;
     case H_IMGDEL:
         if (h->arg >= 0 && h->arg < a->ndimg)
             dimg_remove_ask(a, true, h->arg);
@@ -8831,9 +8931,8 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_NFSDEL:
         if (h->arg >= 0 && h->arg < a->nnx) {
-            a->webop.share = a->webop.ctr = a->webop.mail = a->webop.backup = false;
+            webop_none(a);
             a->webop.nfs = true;
-            a->webop.mod = a->webop.on = false;
             snprintf(a->webop.name, sizeof(a->webop.name), "%d", a->nx[h->arg].lineno);
             a->confirm = C_WEB;
             a->card_hover = a->card_down = -1;
@@ -8871,9 +8970,8 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_SHDEL:
         if (h->arg >= 0 && h->arg < a->nsh) {
+            webop_none(a);
             a->webop.share = true;
-            a->webop.nfs = a->webop.ctr = a->webop.mail = a->webop.backup = false;
-            a->webop.mod = a->webop.on = false;
             snprintf(a->webop.name, sizeof(a->webop.name), "%s", a->sh[h->arg].name);
             a->confirm = C_WEB;
             a->card_hover = a->card_down = -1;
@@ -9041,7 +9139,9 @@ static void card_answer(struct app *a, int k)
         break;
     case C_WEB:
         a->confirm = C_NONE;
-        if (k == 1 && a->webop.backup)
+        if (k == 1 && a->webop.ucron)
+            ucron_del(a, a->webop.name);
+        else if (k == 1 && a->webop.backup)
             backup_del(a, a->webop.name);
         else if (k == 1 && a->webop.mail)
             mail_del(a, a->webop.name);
@@ -9635,6 +9735,17 @@ static int selftest(void)
                     CHECK(!srv_nfs_add(ex, strlen(ex), "/srv/c", "bad(", &nl));
                 }
                 {
+                    struct srv_cron uc[8];
+                    const char *ut = "@@alice\n# c\nMAILTO=a\n30 3 * * * /bin/save --all  \n@@bob\n@daily echo hi\n*/5 * * *\n@@bad name\n1 1 * * * x\n@@root\n@reboot /bin/x\n";
+                    int un = srv_cron_parse_spool(ut, uc, 8);
+                    CHECK(un == 3);
+                    CHECK(un == 3 && !strcmp(uc[0].user, "alice") && uc[0].lineno == 3 && !strcmp(uc[0].when, "30 3 * * *") && !strcmp(uc[0].cmd, "/bin/save --all") && !strcmp(uc[0].file, "crontab of alice"));
+                    CHECK(un == 3 && !strcmp(uc[1].user, "bob") && uc[1].lineno == 1 && !strcmp(uc[1].when, "@daily") && !strcmp(uc[1].cmd, "echo hi"));
+                    CHECK(un == 3 && !strcmp(uc[2].user, "root") && !strcmp(uc[2].when, "@reboot"));
+                    CHECK(un == 3 && uc[0].hash == srv_cron_hash("30 3 * * * /bin/save --all  ", 28) && uc[0].hash != uc[1].hash);
+                    CHECK(srv_cron_user_ok("alice") && srv_cron_user_ok("a.b-c_d") && !srv_cron_user_ok("") && !srv_cron_user_ok("a b") && !srv_cron_user_ok("../x") && !srv_cron_user_ok("0123456789012345678901234567890123"));
+                }
+                {
                     struct srv_dimg im[4];
                     struct srv_dvol vo[4];
                     int ni, nv;
@@ -10110,6 +10221,8 @@ int main(int argc, char **argv)
             smbu_ask(&a);
         if (a.page == P_SERVICE && is_mail(cur_entry(&a)) && a.sess.state == SS_ON && a.mq_state == 0 && !a.confirm && !a.action_busy)
             mail_ask(&a);
+        if (a.page == P_TIMERS && a.sess.state == SS_ON && a.uc_state == 0 && !a.confirm && !a.action_busy && srvsess_send(&a.sess, T_UCRON, NULL, 0, "crontab list"))
+            a.uc_state = 1;
         if (a.page == P_SERVICE && is_ctr(cur_entry(&a)) && a.sess.state == SS_ON && a.ctr_state == 0 && !a.confirm && !a.action_busy)
             ctr_ask(&a);
         if (a.page == P_SERVICE && is_nfs(cur_entry(&a)) && !a.nfs_scanned) {

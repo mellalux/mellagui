@@ -1118,30 +1118,45 @@ static void disk_cmd(const char *line)
  * answer gives one line "!why"); reading only.
  * `ctr start|stop|restart ENGINE NAME` - one container (or VM) of Docker or LXD; `ctr logs ENGINE NAME` - its newest lines of log (reading);
  * `ctr rm ENGINE NAME` - takes one that is NOT running away (the program refuses a running one: there is no --force; Docker's volumes stay).
- * Nothing else of those programs is reachable from here: no run, no exec, no images. */
+ * `ctr list` also answers with Docker's images and volumes (sections @@images and @@volumes); `ctr rmi ID` / `ctr rmv NAME` - one image / one volume (never forced: Docker refuses what a container uses).
+ * Nothing else of those programs is reachable from here: no run, no exec, no pull, no build, no prune. */
 static void ctr_cmd(const char *line)
 {
     char buf[256], *sv, out[60000];
     snprintf(buf, sizeof(buf), "%.250s", line + 4);
     char *verb = strtok_r(buf, " ", &sv), *engine = strtok_r(NULL, " ", &sv), *name = strtok_r(NULL, " ", &sv);
-    if (verb && !strcmp(verb, "list") && !engine) {
-        static char all[2 * 30000 + 200];
+    if (verb && !strcmp(verb, "list") && !engine) {                     /* four sections: Docker's containers, LXD's, Docker's images and volumes (ONE answer: the window is not kept busy twice) */
+        static char all[4 * 30000 + 400];
         size_t at = 0;
-        for (int e = 0; e < 2; e++) {
-            const char *dock[] = { "docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}", NULL };
-            const char *lxd[] = { "lxc", "list", "--format", "json", NULL };
-            int rc = run(e ? lxd : dock, out, 30000);
-            at += (size_t)snprintf(all + at, sizeof(all) - at, "@@%s\n", e ? "lxd" : "docker");
+        bool docker_ok = true;
+        for (int e = 0; e < 4; e++) {
+            static const char *const HEAD[] = { "docker", "lxd", "images", "volumes" };
+            const char *prog[][8] = { { "docker", "ps", "-a", "--no-trunc", "--format", "{{json .}}", NULL }, { "lxc", "list", "--format", "json", NULL },
+                                      { "docker", "images", "--format", "{{json .}}", NULL }, { "docker", "volume", "ls", "--format", "{{json .}}", NULL } };
+            at += (size_t)snprintf(all + at, sizeof(all) - at, "@@%s\n", HEAD[e]);
+            int rc = e >= 2 && !docker_ok ? -2 : run(prog[e], out, 30000);
+            if (e == 0)
+                docker_ok = rc == 0;
             if (rc == 0) {
                 at += (size_t)snprintf(all + at, sizeof(all) - at, "%s\n", out);
             } else {
                 for (char *p = out; *p; p++)
                     if (*p == '\n')
                         *p = ' ';
-                at += (size_t)snprintf(all + at, sizeof(all) - at, "!%.200s\n", rc == 127 || rc == -1 ? "not installed here" : out[0] ? out : "it did not answer");
+                at += (size_t)snprintf(all + at, sizeof(all) - at, "!%.200s\n", rc == -2 ? "Docker did not answer" : rc == 127 || rc == -1 ? "not installed here" : out[0] ? out : "it did not answer");
             }
         }
         reply_data("ok", all, at < sizeof(all) ? at : sizeof(all) - 1);
+        return;
+    }
+    if (verb && (!strcmp(verb, "rmi") || !strcmp(verb, "rmv")) && engine && !name) {      /* one image (by its id) or one volume, never forced: Docker itself refuses what is in use */
+        bool image = !strcmp(verb, "rmi");
+        if (image ? !srv_ctr_id_ok(engine) : !srv_ctr_volume_ok(engine)) {
+            reply("err", "Not something this program does");
+            return;
+        }
+        const char *ri[] = { "docker", "rmi", engine, NULL }, *rv[] = { "docker", "volume", "rm", engine, NULL };
+        done(run(image ? ri : rv, out, sizeof(out)), out, "removed");
         return;
     }
     bool ok = verb && (!strcmp(verb, "start") || !strcmp(verb, "stop") || !strcmp(verb, "restart") || !strcmp(verb, "rm") || !strcmp(verb, "logs"));

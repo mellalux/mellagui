@@ -99,6 +99,104 @@ static void add_lxd(const char *text, struct srv_ctr *out, int *k, int max)
     json_free(j);
 }
 
+bool srv_ctr_id_ok(const char *id)
+{
+    size_t l = id ? strlen(id) : 0;
+    if (l < 6 || l > 64)
+        return false;
+    for (; *id; id++)
+        if (!isxdigit((unsigned char)*id) || isupper((unsigned char)*id))
+            return false;
+    return true;
+}
+
+bool srv_ctr_volume_ok(const char *n)
+{
+    size_t l = n ? strlen(n) : 0;
+    if (!l || l > 100 || !isalnum((unsigned char)n[0]))
+        return false;
+    for (; *n; n++)
+        if (!isalnum((unsigned char)*n) && *n != '.' && *n != '_' && *n != '-')
+            return false;
+    return true;
+}
+
+/* The lines of the section a header begins ("@@images"), as a pointer into text and a length; a section that is not there has none. */
+static const char *section(const char *text, const char *head, size_t *len)
+{
+    size_t hl = strlen(head);
+    const char *start = NULL;
+    *len = 0;
+    for (const char *l = text; *l;) {
+        size_t n = strcspn(l, "\n");
+        if (n >= 3 && l[0] == '@' && l[1] == '@') {
+            if (start)
+                break;
+            if (n == hl && !strncmp(l, head, hl))
+                start = l + n + (l[n] ? 1 : 0);
+        } else if (start) {
+            *len = (size_t)(l + n + (l[n] ? 1 : 0) - start);
+        }
+        l += n + (l[n] ? 1 : 0);
+    }
+    return start;
+}
+
+int srv_ctr_parse_images(const char *text, struct srv_dimg *img, int maxi, int *nimg, struct srv_dvol *vol, int maxv, int *nvol, char *err, size_t errsz)
+{
+    *nimg = *nvol = 0;
+    if (err && errsz)
+        err[0] = 0;
+    for (int s = 0; s < 2 && text; s++) {
+        size_t len;
+        const char *sec = section(text, s ? "@@volumes" : "@@images", &len);
+        if (!sec || !len)
+            continue;
+        if (sec[0] == '!') {
+            if (err && errsz) {
+                size_t at = strlen(err);
+                snprintf(err + at, errsz - at, "%s%s: %.*s", at ? "; " : "", s ? "volumes" : "images", (int)strcspn(sec + 1, "\n"), sec + 1);
+            }
+            continue;
+        }
+        for (const char *l = sec; l < sec + len;) {
+            size_t n = strcspn(l, "\n");
+            char *copy = n > 1 ? malloc(n + 1) : NULL;
+            if (copy) {
+                memcpy(copy, l, n);
+                copy[n] = 0;
+                struct json *j = json_parse(copy);
+                if (j && j->type == JSON_OBJ) {
+                    const char *jid = json_str(j, "ID", "");
+                    if (!strncmp(jid, "sha256:", 7))
+                        jid += 7;
+                    if (s == 0 && *nimg < maxi && srv_ctr_id_ok(jid)) {
+                        struct srv_dimg *d = &img[(*nimg)++];
+                        memset(d, 0, sizeof(*d));
+                        snprintf(d->id, sizeof(d->id), "%s", jid);
+                        const char *repo = json_str(j, "Repository", ""), *tag = json_str(j, "Tag", "");
+                        if (!strcmp(repo, "<none>") || !repo[0])
+                            snprintf(d->name, sizeof(d->name), "<none>");
+                        else
+                            snprintf(d->name, sizeof(d->name), "%.80s%s%.30s", repo, tag[0] && strcmp(tag, "<none>") ? ":" : "", strcmp(tag, "<none>") ? tag : "");
+                        snprintf(d->size, sizeof(d->size), "%.23s", json_str(j, "Size", ""));
+                        snprintf(d->created, sizeof(d->created), "%.39s", json_str(j, "CreatedSince", ""));
+                    } else if (s == 1 && *nvol < maxv && srv_ctr_volume_ok(json_str(j, "Name", ""))) {
+                        struct srv_dvol *v = &vol[(*nvol)++];
+                        memset(v, 0, sizeof(*v));
+                        snprintf(v->name, sizeof(v->name), "%s", json_str(j, "Name", ""));
+                        snprintf(v->driver, sizeof(v->driver), "%.23s", json_str(j, "Driver", ""));
+                    }
+                }
+                json_free(j);
+                free(copy);
+            }
+            l += n + 1;
+        }
+    }
+    return *nimg + *nvol;
+}
+
 int srv_ctr_parse(const char *text, struct srv_ctr *out, int max, char *err, size_t errsz)
 {
     int k = 0;

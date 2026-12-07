@@ -295,11 +295,11 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT, H_BKNEW, H_BKRUN, H_BKDEL
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT, H_BKNEW, H_BKRUN, H_BKDEL, H_IMGDEL, H_VOLDEL
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt", "bknew", "bkrun", "bkdel" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt", "bknew", "bkrun", "bkdel", "imgdel", "voldel" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER, PEND_MAIL, PEND_BACKUP };    /* what was asked for before logging in */
@@ -497,6 +497,10 @@ struct app {
     struct srv_ctr ctr[SRV_CTR_MAX];    /* the containers of Docker and LXD (the helper reads them: for the administrator) */
     int nctr, ctr_state;                /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (ctr_err says why) */
     char ctr_err[300];
+    struct srv_dimg dimg[SRV_DIMG_MAX]; /* Docker's images and volumes (the helper reads them too) */
+    struct srv_dvol dvol[SRV_DVOL_MAX];
+    int ndimg, ndvol;                   /* (they come with the containers: one answer) */
+    char dimg_err[300];
     struct srv_mail mq[SRV_MAIL_MAX];   /* Postfix's queue (the helper reads it: for the administrator) */
     int nmq, mq_state;                  /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (mq_err says why) */
     char mq_err[300];
@@ -4332,8 +4336,10 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         a->win.redraw = true;
         break;
     case T_CTR:
-        a->nctr = 0;
+        a->nctr = a->ndimg = a->ndvol = 0;
+        a->dimg_err[0] = 0;
         if (ok) {
+            srv_ctr_parse_images(text, a->dimg, SRV_DIMG_MAX, &a->ndimg, a->dvol, SRV_DVOL_MAX, &a->ndvol, a->dimg_err, sizeof(a->dimg_err));
             a->nctr = srv_ctr_parse(text, a->ctr, SRV_CTR_MAX, a->ctr_err, sizeof(a->ctr_err));
             a->ctr_state = 2;
         } else {
@@ -6610,7 +6616,7 @@ static void mail_flush(struct app *a)
 
 static void mail_del_ask(struct app *a, const struct srv_mail *m)
 {
-    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.ctr = false;
+    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.ctr = a->webop.backup = false;
     a->webop.mail = true;
     snprintf(a->webop.name, sizeof(a->webop.name), "%s", m->id);
     a->confirm = C_WEB;
@@ -6660,10 +6666,35 @@ static void ctr_remove_ask(struct app *a, const struct srv_ctr *c)
     a->sfocus = a->pfocus = a->wfocus = false;
 }
 
+/* One image (by its id) or one volume of Docker: asked first (a card), never forced (Docker itself refuses what a container uses), nothing takes it back. */
+static void dimg_remove_ask(struct app *a, bool image, int i)
+{
+    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.mail = a->webop.backup = false;
+    a->webop.ctr = true;
+    if (image)
+        snprintf(a->webop.name, sizeof(a->webop.name), "image %.40s", a->dimg[i].id);
+    else
+        snprintf(a->webop.name, sizeof(a->webop.name), "volume %.50s", a->dvol[i].name);
+    a->confirm = C_WEB;
+    a->card_hover = a->card_down = -1;
+    a->sfocus = a->pfocus = a->wfocus = false;
+}
+
 static void ctr_remove(struct app *a, const char *key)
 {
-    char eng[16], nm[64], cmd[120], what[120];
-    if (sscanf(key, "%15s %63s", eng, nm) != 2 || !srv_ctr_engine_ok(eng) || !srv_ctr_name_ok(nm))
+    char eng[16], nm[64], cmd[120], what[160];
+    if (sscanf(key, "%15s %63s", eng, nm) != 2)
+        return;
+    if (!strcmp(eng, "image") || !strcmp(eng, "volume")) {
+        bool image = !strcmp(eng, "image");
+        if (image ? !srv_ctr_id_ok(nm) : !srv_ctr_volume_ok(nm))
+            return;
+        snprintf(cmd, sizeof(cmd), "ctr %s %s", image ? "rmi" : "rmv", nm);
+        snprintf(what, sizeof(what), "Removed the %s %s", image ? "image" : "volume", nm);
+        helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
+        return;
+    }
+    if (!srv_ctr_engine_ok(eng) || !srv_ctr_name_ok(nm))
         return;
     snprintf(cmd, sizeof(cmd), "ctr rm %s %s", eng, nm);
     snprintf(what, sizeof(what), "Removed %s", nm);
@@ -7356,6 +7387,42 @@ static int paint_ctr(struct app *a, int x, int y, int cw)
             }
         }
     }
+    if (a->ndimg || a->ndvol) {                                         /* Docker's images and volumes (only when Docker has any) */
+        y += 10;
+        heading(a, x, y, cw, "Docker images");
+        y += 34;
+        if (!a->ndimg) {
+            wlwin_text(w, x, y, "No images.", 1, COL_DIM, cw);
+            y += ROW_H + 6;
+        }
+        for (int i = 0; i < a->ndimg; i++) {
+            const struct srv_dimg *m = &a->dimg[i];
+            wlwin_round_fill(w, x, y, cw, 40, 10, COL_CARD);
+            wlwin_text_bold(w, x + 14, y + 11, m->name, 1, strcmp(m->name, "<none>") ? COL_BRIGHT : COL_DIM, cw / 2 - 20);
+            char t[120];
+            snprintf(t, sizeof(t), "%s   %s   %s", m->size, m->created, m->id);
+            int rx = x + cw - 14 - text_w("Remove") - 28;
+            wlwin_text(w, x + cw / 2, y + 11, t, 1, COL_DIM, rx - (x + cw / 2) - 10);
+            pill_colour(a, rx, y + 6, "Remove", lm_theme.btn_red, lm_theme.btn_red_lit, H_IMGDEL, i, !a->action_busy);
+            y += 46;
+        }
+        y += 6;
+        heading(a, x, y, cw, "Docker volumes");
+        y += 34;
+        if (!a->ndvol) {
+            wlwin_text(w, x, y, "No volumes.", 1, COL_DIM, cw);
+            y += ROW_H + 6;
+        }
+        for (int i = 0; i < a->ndvol; i++) {
+            const struct srv_dvol *v = &a->dvol[i];
+            wlwin_round_fill(w, x, y, cw, 40, 10, COL_CARD);
+            int rx = x + cw - 14 - text_w("Remove") - 28;
+            wlwin_text_bold(w, x + 14, y + 11, v->name, 1, COL_BRIGHT, rx - x - 120);
+            wlwin_text(w, rx - 90, y + 11, v->driver, 1, COL_DIM, 80);
+            pill_colour(a, rx, y + 6, "Remove", lm_theme.btn_red, lm_theme.btn_red_lit, H_VOLDEL, i, !a->action_busy);
+            y += 46;
+        }
+    }
     return y + 6;
 }
 
@@ -7845,8 +7912,16 @@ static void paint_card(struct app *a)
         labels[1] = "Delete";
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.ctr) {
-        snprintf(title, sizeof(title), "Remove %s?", strchr(a->webop.name, ' ') ? strchr(a->webop.name, ' ') + 1 : a->webop.name);
-        snprintf(l1, sizeof(l1), "%s", "The container and what is inside it (not in a volume) go for good.");
+        const char *key = strchr(a->webop.name, ' ') ? strchr(a->webop.name, ' ') + 1 : a->webop.name;
+        bool image = !strncmp(a->webop.name, "image ", 6), volume = !strncmp(a->webop.name, "volume ", 7);
+        const char *shown = key;
+        for (int i = 0; image && i < a->ndimg; i++)
+            if (!strcmp(a->dimg[i].id, key))
+                shown = a->dimg[i].name[0] && strcmp(a->dimg[i].name, "<none>") ? a->dimg[i].name : key;
+        snprintf(title, sizeof(title), "Remove %s%s?", image ? "the image " : volume ? "the volume " : "", shown);
+        snprintf(l1, sizeof(l1), "%s", image    ? "Docker refuses one that a container uses. It can be pulled from the net again."
+                                      : volume ? "What is in the volume (a database, uploaded files) goes for good. Docker refuses one in use."
+                                               : "The container and what is inside it (not in a volume) go for good.");
         snprintf(l2, sizeof(l2), "%s", "Nothing takes this back: Ctrl+Z does not.");
         c2 = lm_theme.error;
         labels[1] = "Remove";
@@ -8234,6 +8309,11 @@ static void dump(struct app *a)
             for (int i = 0; i < a->nctr; i++)
                 fprintf(f, "container %d %s %s kind=%s state=%s running=%d image=%s info=%s\n", i, a->ctr[i].engine, a->ctr[i].name, a->ctr[i].kind, a->ctr[i].state,
                         a->ctr[i].running ? 1 : 0, a->ctr[i].image, a->ctr[i].info);
+            fprintf(f, "dimages n=%d v=%d err=%s\n", a->ndimg, a->ndvol, a->dimg_err);
+            for (int i = 0; i < a->ndimg; i++)
+                fprintf(f, "dimage %d %s name=%s size=%s created=%s\n", i, a->dimg[i].id, a->dimg[i].name, a->dimg[i].size, a->dimg[i].created);
+            for (int i = 0; i < a->ndvol; i++)
+                fprintf(f, "dvolume %d %s driver=%s\n", i, a->dvol[i].name, a->dvol[i].driver);
             if (a->ctr_log_for[0]) {
                 int nl = 0;
                 for (const char *l = a->ctr_log ? a->ctr_log : ""; *l; l += strcspn(l, "\n") + (l[strcspn(l, "\n")] ? 1 : 0))
@@ -8518,6 +8598,14 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_CTRACT:
         if (h->arg >= 0 && h->arg / 3 < a->nctr)
             ctr_act(a, a->ctr[h->arg / 3].engine, a->ctr[h->arg / 3].name, h->arg % 3);
+        break;
+    case H_IMGDEL:
+        if (h->arg >= 0 && h->arg < a->ndimg)
+            dimg_remove_ask(a, true, h->arg);
+        break;
+    case H_VOLDEL:
+        if (h->arg >= 0 && h->arg < a->ndvol)
+            dimg_remove_ask(a, false, h->arg);
         break;
     case H_BKNEW:
         acct_act(a, ACT_NEWBACKUP, "", 0);
@@ -9545,6 +9633,21 @@ static int selftest(void)
                     CHECK(srv_nfs_path_ok("/srv/nfs/x") && !srv_nfs_path_ok("/srv/../x") && !srv_nfs_path_ok("srv") && !srv_nfs_path_ok("/srv/a b"));
                     CHECK(srv_nfs_who_ok("*") && srv_nfs_who_ok("10.0.0.0/24(rw,sync) @grp") && !srv_nfs_who_ok("") && !srv_nfs_who_ok("a(b") && !srv_nfs_who_ok("a b c d e f g") && !srv_nfs_who_ok("x(RW)"));
                     CHECK(!srv_nfs_add(ex, strlen(ex), "/srv/c", "bad(", &nl));
+                }
+                {
+                    struct srv_dimg im[4];
+                    struct srv_dvol vo[4];
+                    int ni, nv;
+                    char er[200];
+                    const char *dt = "@@images\n{\"ID\":\"a1b2c3d4e5f6\",\"Repository\":\"nginx\",\"Tag\":\"1.27\",\"Size\":\"187MB\",\"CreatedSince\":\"3 weeks ago\"}\n"
+                                     "{\"ID\":\"sha256:0123456789ab\",\"Repository\":\"<none>\",\"Tag\":\"<none>\",\"Size\":\"5MB\",\"CreatedSince\":\"1 day ago\"}\n"
+                                     "{\"ID\":\"x; rm -rf\",\"Repository\":\"evil\"}\n@@volumes\n{\"Name\":\"pgdata\",\"Driver\":\"local\"}\n{\"Name\":\"-bad\",\"Driver\":\"local\"}\n";
+                    CHECK(srv_ctr_parse_images(dt, im, 4, &ni, vo, 4, &nv, er, sizeof(er)) == 3 && ni == 2 && nv == 1);
+                    CHECK(ni == 2 && !strcmp(im[0].id, "a1b2c3d4e5f6") && !strcmp(im[0].name, "nginx:1.27") && !strcmp(im[0].size, "187MB") && !strcmp(im[1].id, "0123456789ab") && !strcmp(im[1].name, "<none>"));
+                    CHECK(nv == 1 && !strcmp(vo[0].name, "pgdata") && !er[0]);
+                    CHECK(srv_ctr_parse_images("@@images\n!not installed here\n@@volumes\n!not installed here\n", im, 4, &ni, vo, 4, &nv, er, sizeof(er)) == 0 && strstr(er, "images: not installed here") && strstr(er, "volumes: "));
+                    CHECK(srv_ctr_id_ok("a1b2c3d4e5f6") && !srv_ctr_id_ok("A1B2C3D4E5F6") && !srv_ctr_id_ok("a1b2c") && !srv_ctr_id_ok("a1b2c3d4e5f6;ls") && !srv_ctr_id_ok("-fa1b2c3d4"));
+                    CHECK(srv_ctr_volume_ok("pg_data-1.x") && !srv_ctr_volume_ok("-f") && !srv_ctr_volume_ok("a b") && !srv_ctr_volume_ok("../x") && !srv_ctr_volume_ok(""));
                 }
                 {
                     struct srv_backup bk = { "photos", "/srv/photos", "/mnt/backup/photos", 3, 30, 14 }, bk2;

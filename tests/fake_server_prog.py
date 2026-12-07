@@ -348,6 +348,39 @@ if name in ('docker', 'lxc'):
                 out.append(o)
             print(json.dumps(out))
         sys.exit(0)
+    if name == 'docker' and (args[:1] == ['images'] or args[:1] == ['rmi'] or args[:2] == ['volume', 'ls'] or args[:2] == ['volume', 'rm']):
+        import json
+        ipath, vpath = root + '/docker-images', root + '/docker-volumes'
+        for p, default in ((ipath, 'a1b2c3d4e5f6 nginx 1.27 187MB\n0f9e8d7c6b5a postgres 16 432MB\n123456789abc <none> <none> 55MB\n'), (vpath, 'pgdata local\nolddata local\n')):
+            if not os.path.exists(p):
+                with open(p, 'w') as f:
+                    f.write(default)
+        imgs = [l.split() for l in open(ipath).read().splitlines() if l.strip()]
+        vols = [l.split() for l in open(vpath).read().splitlines() if l.strip()]
+        if args[0] == 'images':
+            for i, r, t, sz in imgs:
+                print(json.dumps({'ID': i, 'Repository': r, 'Tag': t, 'Size': sz, 'CreatedSince': '3 weeks ago'}))
+        elif args[:2] == ['volume', 'ls']:
+            for n, d in vols:
+                print(json.dumps({'Name': n, 'Driver': d, 'Scope': 'local'}))
+        elif args[0] == 'rmi':
+            if args[-1] == 'a1b2c3d4e5f6':
+                print('Error response from daemon: conflict: unable to delete a1b2c3d4e5f6 (cannot be forced) - image is being used by running container 4f5e6d7c8b9a')
+                sys.exit(1)
+            if args[-1] not in [r[0] for r in imgs]:
+                print('Error response from daemon: No such image: %s' % args[-1])
+                sys.exit(1)
+            with open(ipath, 'w') as f:
+                f.write(''.join(' '.join(r) + '\n' for r in imgs if r[0] != args[-1]))
+            print('Deleted: sha256:' + args[-1])
+        else:
+            if args[-1] == 'pgdata':
+                print('Error response from daemon: remove pgdata: volume is in use - [4f5e6d7c8b9a]')
+                sys.exit(1)
+            with open(vpath, 'w') as f:
+                f.write(''.join(' '.join(r) + '\n' for r in vols if r[0] != args[-1]))
+            print(args[-1])
+        sys.exit(0)
     verb, target = args[0], (args[1] if args[0] == 'info' else args[-1])
     hit = [r for r in rows if r[0] == target]
     if verb in ('logs', 'info') and hit:

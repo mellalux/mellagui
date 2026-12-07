@@ -1503,6 +1503,7 @@ enum { MENU_NONE, MENU_NIGHT, MENU_ALARM, MENU_CAM, MENU_FIELD, MENU_ASOUND, MEN
 #define DO_ASCENE 403
 #define DO_AAFTER 404
 #define DO_PICK 600                         /* in such a list: DO_PICK = none, DO_PICK + 1 + i = entry i */
+#define DO_PICK_PAGE 700                    /* DO_PICK_PAGE + p = page p of a list that does not fit one menu (the sounds) */
 #define PICK_MAX 10
 static const struct { const char *mode, *text; } LAMP[] = { { "Close", "Off" }, { "KeepOpen", "Always on" }, { "Auto", "Automatic" } };
 
@@ -2704,12 +2705,12 @@ static const char *scene_name(const struct app *a, const char *id)
     return id[0] ? "(gone)" : "none";
 }
 
-/* The second menu of an alarm's choices: which sound, which scene. */
-static void pick_menu(struct app *a, int what)
+/* The second menu of an alarm's choices: which sound, which scene. More than PICK_MAX are shown in two pages. */
+static void pick_menu(struct app *a, int what, int page)
 {
     const struct cctv_want *wt = &a->want[a->menu_cam];
     const char *now = what == DO_ASOUND ? wt->sound : what == DO_ASCENE ? wt->scene : wt->after;
-    char menu[600], dir[PATH_MAX];
+    char menu[700], dir[PATH_MAX];
     if (what == DO_ASOUND) {
         sounds_dir(a, dir, sizeof(dir));
         a->nsounds = cctv_sounds_list(dir, a->sounds, CCTV_SOUNDS_MAX);
@@ -2721,12 +2722,22 @@ static void pick_menu(struct app *a, int what)
                                 "Scene when something moves" : "Scene when it is quiet again", now[0] ? "   " : "* ");
     a->menu_do[0] = -1;
     a->menu_do[1] = DO_PICK;
-    int n = LM_MIN(what == DO_ASOUND ? a->nsounds : a->nscenes, PICK_MAX);
-    for (int i = 0; i < n; i++) {
+    int all = what == DO_ASOUND ? a->nsounds : a->nscenes;
+    bool paged = all > PICK_MAX;                    /* then the last entry goes to the other page */
+    int per = paged ? PICK_MAX - 1 : PICK_MAX, first = paged && page ? per : 0;
+    int n = LM_CLAMP(all - first, 0, per);
+    bool shown = !now[0];
+    for (int k = 0; k < n; k++) {
+        int i = first + k;
         const char *name = what == DO_ASOUND ? a->sounds[i].name : a->scenes[i].name;
         bool on = !strcmp(now, what == DO_ASOUND ? a->sounds[i].name : a->scenes[i].id);
         o += (size_t)snprintf(menu + o, sizeof(menu) - o, "\n%s%.40s", on ? "* " : "   ", name);
-        a->menu_do[2 + i] = DO_PICK + 1 + i;
+        a->menu_do[2 + k] = DO_PICK + 1 + i;
+        shown |= on;
+    }
+    if (paged) {                                    /* (starred when the chosen one is there) */
+        snprintf(menu + o, sizeof(menu) - o, "\n%s%s", shown ? "   " : "* ", page ? "First ones..." : "More sounds...");
+        a->menu_do[2 + n++] = DO_PICK_PAGE + !page;
     }
     for (int i = 2 + n; i < (int)LM_ARRAY_LEN(a->menu_do); i++)
         a->menu_do[i] = -1;
@@ -3396,13 +3407,15 @@ static void menu_event(struct wlwin *w, int index)
     }
     if (menu == MENU_ALARM) {
         if (d >= DO_ASOUND && d <= DO_AAFTER)
-            pick_menu(a, d);
+            pick_menu(a, d, 0);
         else if (d >= DO_NOTIFY)
             change_want(a, a->menu_cam, d);
         return;
     }
     if (menu == MENU_ASOUND || menu == MENU_ASCENE || menu == MENU_AAFTER) {
-        if (d >= DO_PICK)
+        if (d >= DO_PICK_PAGE)
+            pick_menu(a, menu == MENU_ASOUND ? DO_ASOUND : menu == MENU_ASCENE ? DO_ASCENE : DO_AAFTER, d - DO_PICK_PAGE);
+        else if (d >= DO_PICK)
             pick_want(a, a->menu_cam, menu, d - DO_PICK);
         return;
     }

@@ -38097,6 +38097,33 @@ class TestCctv(Base):
         self.assertFalse(os.path.exists(os.path.join(gadgets, 'camera-tom-s_cam.conf')))
         p.terminate()
 
+    def test_the_alarm_menu_reaches_every_sound_of_the_folder(self):
+        folder = os.path.join(self.dir, 'cctv-sounds')
+        os.mkdir(folder)
+        for i in range(9):
+            open(os.path.join(folder, 'own%d.wav' % i), 'w').close()       # (only chosen here, never decoded)
+        port, log = self.camera('')
+        p = self.start('Yard 127.0.0.1:%d admin -\n' % port, MELLAGUI_CCTV_SOUNDS=folder)
+        self.live(1)
+        ctl.tap(2)
+        self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
+        self.choose(38, 'Sound: none...')                                   # L
+        first = self.choose(None, 'More sounds...')
+        self.assertEqual(len(first), 12)
+        self.choose(None, 'own8')
+        wants = os.path.join(self.dir, 'cctv-alarms.conf')
+        self.wait(lambda s: s['act'][0]['sound'] == '1', 'the sound')
+        with open(wants) as f:
+            self.assertIn('Yard sound=own8\n', f.read())
+        self.choose(38, '* Sound: own8...')
+        labels = self.choose(None, '* More sounds...')                      # the chosen one is on the other page
+        self.assertNotIn('* None', labels)
+        second = self.choose(None, 'First ones...')
+        self.assertIn('* own8', second)
+        self.choose(None, 'Meow')
+        self.wait(lambda s: os.path.exists(wants) and 'sound=Meow' in open(wants).read(), 'a first one again')
+        p.terminate()
+
     def test_the_watcher_tells_and_records(self):
         port, log = self.camera('')
         bad, badlog = self.camera('sala')

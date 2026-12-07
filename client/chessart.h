@@ -46,16 +46,21 @@ static void cha_shape(int type, float x, float y, float *d, float *line)
         l = cha_stroke(x, y, -0.20f, -0.215f, 0.20f, -0.215f, 0.016f);
         break;
     }
-    case 2: {                                                   /* knight: a horse's head turned to the left */
-        static const float head[] = {
-            -0.42f, 0.56f, 0.40f, 0.56f, 0.38f, 0.16f, 0.32f, -0.18f, 0.18f, -0.42f, 0.08f, -0.56f, 0.05f, -0.78f, -0.10f, -0.62f,
-            -0.28f, -0.52f, -0.56f, -0.14f, -0.52f, 0.0f, -0.38f, 0.03f, -0.22f, 0.12f, -0.34f, 0.30f };
-        b = ca_poly(x, y, head, 14);
-        b = ca_smin(b, ca_circle(x, y, -0.02f, -0.50f, 0.04f), 0.02f);
-        l = ca_circle(x, y, -0.20f, -0.30f, 0.045f);                                        /* the eye */
-        l = fminf(l, cha_stroke(x, y, 0.06f, -0.42f, 0.30f, 0.05f, 0.018f));                /* the mane */
-        l = fminf(l, cha_stroke(x, y, 0.02f, -0.30f, 0.24f, 0.14f, 0.016f));
-        l = fminf(l, ca_circle(x, y, -0.50f, -0.12f, 0.02f));                               /* a nostril */
+    case 2: {                                                   /* knight: a horse's head turned to the left, a long muzzle, an ear, a mane along the neck */
+        static const float neck[] = {
+            -0.36f, 0.56f, 0.40f, 0.56f, 0.42f, 0.20f, 0.30f, -0.25f, 0.10f, -0.50f, -0.15f, -0.40f, -0.28f, -0.05f, -0.16f, 0.14f, -0.24f, 0.34f };
+        static const float mane[] = { 0.19f, -0.39f, 0.30f, -0.21f, 0.37f, -0.01f, 0.39f, 0.20f };
+        b = ca_poly(x, y, neck, 9);
+        b = ca_smin(b, ca_seg(x, y, -0.10f, -0.34f, -0.38f, 0.00f) - 0.17f, 0.06f);        /* the head */
+        b = ca_smin(b, ca_seg(x, y, -0.32f, -0.04f, -0.46f, 0.07f) - 0.12f, 0.05f);        /* the muzzle */
+        b = ca_smin(b, ca_tri(x, y, -0.27f, -0.34f, 0.04f, -0.46f, -0.09f, -0.72f), 0.05f); /* the ear */
+        for (int i = 0; i < 4; i++)                                                         /* the mane: bumps along the back of the neck */
+            b = ca_smin(b, ca_circle(x, y, mane[2 * i], mane[2 * i + 1], 0.075f), 0.07f);
+        l = ca_circle(x, y, -0.15f, -0.22f, 0.04f);                                         /* the eye */
+        l = fminf(l, ca_circle(x, y, -0.50f, 0.02f, 0.02f));                                /* a nostril */
+        l = fminf(l, cha_stroke(x, y, -0.05f, -0.12f, -0.22f, 0.12f, 0.014f));              /* the cheek */
+        l = fminf(l, cha_stroke(x, y, 0.16f, -0.30f, 0.30f, 0.0f, 0.016f));                 /* the mane's lines */
+        l = fminf(l, cha_stroke(x, y, 0.26f, -0.10f, 0.35f, 0.22f, 0.016f));
         break;
     }
     case 3: {                                                   /* bishop */
@@ -93,14 +98,20 @@ static void cha_shape(int type, float x, float y, float *d, float *line)
         l = fminf(l, cha_stroke(x, y, -0.22f, 0.24f, 0.22f, 0.24f, 0.014f));
         break;
     }
-    default: {                                                  /* king */
-        static const float body[] = { -0.22f, -0.20f, 0.22f, -0.20f, 0.38f, 0.56f, -0.38f, 0.56f };
-        b = ca_ellipse(x, y, 0.0f, -0.40f, 0.29f, 0.22f);
+    default: {                                                  /* king: a wide crown with a cross on it, a collar under the crown (a pawn has a ball, a bishop a mitre) */
+        static const float body[] = { -0.20f, -0.02f, 0.20f, -0.02f, 0.38f, 0.56f, -0.38f, 0.56f };
+        static const float crown[] = { -0.22f, -0.10f, 0.22f, -0.10f, 0.37f, -0.50f, -0.37f, -0.50f };
+        b = ca_poly(x, y, crown, 4);                                                         /* the crown flares upwards */
+        b = ca_smin(b, ca_rbox(x, y, 0.0f, -0.52f, 0.37f, 0.06f, 0.035f), 0.02f);
+        b = ca_smin(b, ca_rbox(x, y, 0.0f, -0.08f, 0.30f, 0.045f, 0.03f), 0.05f);            /* the collar */
         b = ca_smin(b, ca_poly(x, y, body, 4), 0.07f);
         b = ca_smin(b, ca_rbox(x, y, 0.0f, 0.24f, 0.31f, 0.045f, 0.03f), 0.06f);
-        float cross = fminf(ca_rbox(x, y, 0.0f, -0.70f, 0.052f, 0.16f, 0.015f), ca_rbox(x, y, 0.0f, -0.66f, 0.14f, 0.05f, 0.015f));
+        float cross = fminf(ca_rbox(x, y, 0.0f, -0.73f, 0.058f, 0.17f, 0.015f), ca_rbox(x, y, 0.0f, -0.78f, 0.15f, 0.052f, 0.015f));
         b = fminf(b, cross);
-        l = cha_stroke(x, y, -0.27f, -0.22f, 0.27f, -0.22f, 0.014f);
+        l = cha_stroke(x, y, -0.24f, -0.34f, 0.24f, -0.34f, 0.014f);                         /* the band of the crown */
+        l = fminf(l, cha_stroke(x, y, -0.10f, -0.58f, -0.10f, -0.36f, 0.012f));              /* its arches */
+        l = fminf(l, cha_stroke(x, y, 0.10f, -0.58f, 0.10f, -0.36f, 0.012f));
+        l = fminf(l, cha_stroke(x, y, -0.27f, -0.08f, 0.27f, -0.08f, 0.014f));
         l = fminf(l, cha_stroke(x, y, -0.22f, 0.24f, 0.22f, 0.24f, 0.014f));
         break;
     }

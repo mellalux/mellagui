@@ -35684,7 +35684,10 @@ class TestTom(Base):
         w = window()
         self.assertEqual((w['x'] - first['x'], w['y'] - first['y']), (100, 180))
         c.cmd('settings tom 1')
-        self.assertTrue(self.wait(lambda: on() == w['id'], 12.0), open(dump).read())
+        self.assertTrue(self.wait(lambda: on() == w['id'], 25.0), open(dump).read())
+        self.assertIn('state=climb', open(dump).read())                         # up its side, not by a leap
+        self.assertTrue(self.wait(lambda: 'state=sit' in open(dump).read(), 20.0), open(dump).read())
+        self.assertEqual(on(), w['id'])
         seen = []
 
         def settled():                                                          # (the dump is a moment ahead of the compositor)

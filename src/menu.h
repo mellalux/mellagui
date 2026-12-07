@@ -20,9 +20,9 @@
  *   perch(surface, on)   (since 3, Tom's window only) what he stands on, applied with the next `place`: 0 the floor (also while he is in the air),
  *                    or a window's id from `ledges` - `place` x is then from the window frame's left edge and y from its top, so he goes where the
  *                    window goes
- *   ledges(list)     (since 3, sent to Tom's program when it changes) the window tops he can stand on: "id,wx,x0,x1,top;..." - the window's id, its
- *                    frame's left edge, a stretch of its top that no other window covers, and the height of that top above the floor; x from the
- *                    floor's left end. The window he is on is listed even with no footing left (x0 = x1 = 0): where it is, so that he falls from there
+ *   ledges(list)     (since 3, sent to Tom's program when it changes) the window tops he can stand on: "id,wx,x0,x1,top,wr,bottom,sides;..." - the window's id,
+ *                    its frame's left edge, a stretch of its top that no other window covers, the height of that top above the floor, the frame's right
+ *                    edge, the height of its bottom, and which sides are free to climb (1 left, 2 right); x from the floor's left end. The window he is on is listed even with no footing left (x0 = x1 = 0, sides = 0): where it is, so that he falls from there
  *   held(on, x, y)   (since 3, to Tom's program) the user has taken him by the scruff with the left button: the compositor carries his window so that
  *                    LM_PET_SCRUFF_X, _Y (protocol.h) is at the pointer, and ignores `place` meanwhile. on = 1 while held (sent when it starts and as
  *                    he moves), 0 when let go; x, y as `place` has them for the floor, where the window is

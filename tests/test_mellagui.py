@@ -38124,6 +38124,53 @@ class TestCctv(Base):
         self.wait(lambda s: os.path.exists(wants) and 'sound=Meow' in open(wants).read(), 'a first one again')
         p.terminate()
 
+    def test_choosing_person_switches_movement_on_too(self):
+        port, log = self.camera('')
+        p = self.start('Yard 127.0.0.1:%d admin -\n' % port)
+        self.live(1)
+        ctl.tap(2)
+        self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
+        ctl.tap(46)                                                         # C
+        self.wait(lambda s: s['setup']['known'] == '1', 'the panel')
+        for i in (3, 2):                                                    # Person off, then Movement off
+            if self.state()['ubtn'][i][4]:
+                self.setup_press(i)
+                self.wait(lambda s: s['ubtn'][i][4] == 0, 'off')
+        self.setup_press(3)
+        self.wait(lambda s: s['ubtn'][3][4] == 1 and s['ubtn'][2][4] == 1, 'both on')
+        p.terminate()
+
+    def test_a_camera_card_lets_the_stream_go_while_the_monitor_sleeps(self):
+        _, c, _ = self.private_compositor('mellagui-cardsleep', '--config', 'none', env={'MELLAGUI_LOCK_UNIT_MS': '250', 'MELLAGUI_BLANK_FADE_MS': '100'})
+        c.cmd('settings saver 0')
+        c.cmd('lock set - pin 1357')
+        port, log = self.camera('')
+        conf = os.path.join(self.dir, 'cctv.conf')
+        with open(conf, 'w') as f:
+            f.write('Yard 127.0.0.1:%d admin -\n' % port)
+        os.chmod(conf, 0o600)
+        card = os.path.join(self.dir, 'card')
+        k = subprocess.Popen([self.EXE, '--config', conf, '--card', 'Yard'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, WAYLAND_DISPLAY='mellagui-cardsleep', MELLAGUI_CCTV_CARD_DUMP=card))
+        self.addCleanup(lambda: (k.poll() is None) and (k.kill(), k.wait()))
+
+        def until(pred, what):
+            end = time.time() + 15
+            while time.time() < end and not pred():
+                time.sleep(0.05)
+            self.assertTrue(pred(), what)
+
+        def dump():
+            return open(card).read() if os.path.exists(card) else ''
+        until(lambda: 'live=1 have=1' in dump() and 'asleep=0' in dump(), 'the picture')
+        c.cmd('lock now')                                                   # the monitor sleeps a "minute" later
+        until(lambda: 'asleep=1' in dump() and self.lines(log, 'stream closed'), 'the stream is let go')
+        self.assertEqual(len(self.lines(log, 'start Extra1')), 1)
+        c.tap(30)                                                           # one touch wakes the monitor
+        until(lambda: len(self.lines(log, 'start Extra1')) == 2 and 'asleep=0' in dump() and 'live=1' in dump(), 'the picture is back')
+        k.terminate()
+        k.wait(10)
+
     def test_the_watcher_tells_and_records(self):
         port, log = self.camera('')
         bad, badlog = self.camera('sala')

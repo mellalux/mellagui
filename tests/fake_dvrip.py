@@ -112,7 +112,7 @@ class Camera:
                     break
                 time.sleep(0.1)
         except OSError:
-            pass
+            say("stream closed")
         try:
             sock.shutdown(socket.SHUT_RDWR)
         except OSError:

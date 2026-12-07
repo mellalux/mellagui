@@ -2589,7 +2589,13 @@ static void setup_press(struct app *a, int i)
     if (i != SU_RESTART)
         a->restart_ask_until = 0;
     if (i < SU_LOW) {
+        if (WHICH[i] == CCTV_SET_PERSON && !lit && v.value[CCTV_SET_MOTION] == 0) {  /* (seen on a real camera: Person alone raised nothing) */
+            cctv_ctl_setup(ctl, CCTV_SET_MOTION, 1);
+            note(a, "Movement was switched on too: without it there may be no alarm");
+        }
         cctv_ctl_setup(ctl, WHICH[i], !lit);
+        if (WHICH[i] == CCTV_SET_MOTION && lit && v.value[CCTV_SET_PERSON] == 1)
+            note(a, "Without Movement there may be no alarm, not even for a person");
     } else if (i <= SU_HIGH) {
         cctv_ctl_setup(ctl, CCTV_SET_LEVEL, i == SU_LOW ? 2 : i == SU_MID ? 4 : 6);
     } else if (i == SU_CLOCK) {
@@ -4560,7 +4566,51 @@ struct card {
     struct cam *cam;
     uint32_t click_ms;
     bool started;
+    bool screen_off;                        /* the monitors sleep (the setting `screen-off`) */
+    bool asleep;                            /* ... and so the stream is not asked for */
 };
+
+static void card_dump(struct card *k)
+{
+    struct cam *c = k->cam;
+    const char *dump = getenv("MELLAGUI_CCTV_CARD_DUMP");
+    FILE *f = dump ? fopen(dump, "w") : NULL;
+    if (!f)
+        return;
+    pthread_mutex_lock(&c->lock);
+    fprintf(f, "card name=%s live=%d have=%d w=%d h=%d asleep=%d\n", c->name, c->state == ST_LIVE, c->px && c->w > 0, k->win.bw, k->win.bh, k->asleep);
+    pthread_mutex_unlock(&c->lock);
+    fclose(f);
+}
+
+static void card_setting(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
+{
+    (void)c; (void)id;
+    struct card *k = data;
+    if (op == LM_MELLAGUI_SETTINGS_V1_EVT_VALUE && !strcmp(args[0].s, "screen-off"))
+        k->screen_off = !strcmp(args[1].s, "1");
+}
+
+static void card_global(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
+{
+    (void)ver;
+    if (!strcmp(iface, "mellagui_settings_v1"))
+        wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, card_setting, w->data);
+}
+
+/* Asks the camera's thread for the small stream, or for nothing. A refused login is not tried again by this. */
+static void card_stream(struct card *k, bool on)
+{
+    struct cam *c = k->cam;
+    pthread_mutex_lock(&c->lock);
+    c->box_w = k->win.bw * wlwin_scale(&k->win);
+    c->box_h = k->win.bh * wlwin_scale(&k->win);
+    c->want = on ? WANT_SUB : WANT_NONE;
+    if (c->state != ST_REFUSED)
+        c->cmd++;
+    pthread_mutex_unlock(&c->lock);
+    poke(c);
+}
 
 static void card_paint(struct wlwin *w)
 {
@@ -4584,12 +4634,7 @@ static void card_paint(struct wlwin *w)
     if (!have)
         centred(w, (struct lm_rect){ 0, 0, w->bw, w->bh }, msg[0] ? msg : "...", st == ST_REFUSED || st == ST_RETRY ? 0xff9a8f : 0xc8ccd2);
     chip(w, 10, 10, c->name, w->bw - 20, st == ST_LIVE ? lm_theme.ok : st == ST_REFUSED || st == ST_RETRY ? lm_theme.error : lm_theme.warn);
-    const char *dump = getenv("MELLAGUI_CCTV_CARD_DUMP");
-    FILE *f = dump ? fopen(dump, "w") : NULL;
-    if (f) {
-        fprintf(f, "card name=%s live=%d have=%d w=%d h=%d\n", c->name, st == ST_LIVE, have, w->bw, w->bh);
-        fclose(f);
-    }
+    card_dump(k);
 }
 
 static void card_open_window(struct card *k, const char *conf)
@@ -4668,7 +4713,7 @@ static int card_main(struct cam *c, const char *conf)
     g_ffmpeg = ffpipe_ffmpeg_path();
     static struct card k;
     k.cam = c;
-    static const struct wlwin_ops ops = { .paint = card_paint, .pointer = card_pointer, .menu = card_menu };
+    static const struct wlwin_ops ops = { .paint = card_paint, .global = card_global, .pointer = card_pointer, .menu = card_menu };
     wlwin_argb();
     if (wlwin_connect(&k.win, "mellagui-cctv", &ops, &k) < 0 || wlwin_open(&k.win, c->name, app_id, 320, 200, 160, 100) < 0)
         return 1;
@@ -4678,17 +4723,13 @@ static int card_main(struct cam *c, const char *conf)
     if (!cam_run(c))
         return 1;
     while (k.win.running && !g_end) {
-        if (!k.started && k.win.configured) {
-            pthread_mutex_lock(&c->lock);
-            c->box_w = k.win.bw * wlwin_scale(&k.win);
-            c->box_h = k.win.bh * wlwin_scale(&k.win);
-            c->want = WANT_SUB;
-            c->cmd++;
-            pthread_mutex_unlock(&c->lock);
-            poke(c);
+        if (k.win.configured && (!k.started || k.asleep != k.screen_off)) {    /* nobody sees a sleeping monitor: no stream, no decoder */
             k.started = true;
+            k.asleep = k.screen_off;
+            card_stream(&k, !k.asleep);
+            card_dump(&k);
         }
-        if (!wlwin_step(&k.win, 40))
+        if (!wlwin_step(&k.win, k.asleep ? 1000 : 40))
             break;
         pthread_mutex_lock(&c->lock);
         if (c->serial != c->seen) {

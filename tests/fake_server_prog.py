@@ -417,6 +417,54 @@ if name.startswith('mkfs.'):
     print('Creating filesystem on %s' % args[-1])
     open(root + '/formatted-' + os.path.basename(args[-1]), 'w').write(name + '\n')
     sys.exit(0)
+if name == 'sfdisk':                                                               # the third disk's table: $root/table-sdc ("label: gpt" when it has one) and its partitions in $root/lsblk-sdc ("sdc1 SIZE")
+    dev = [a for a in args if a.startswith('/dev/')]
+    disk = os.path.basename(dev[0]) if dev else ''
+    state, parts = root + '/table-' + disk, root + '/lsblk-' + disk
+    if os.path.exists(root + '/fail-sfdisk'):
+        print('sfdisk: failed to write the table')
+        sys.exit(1)
+    plist = [l.split() for l in text('/lsblk-' + disk).splitlines() if len(l.split()) == 2 and l.split()[0].startswith(disk)]
+
+    def put(ps):
+        with open(parts, 'w') as f:
+            f.write(''.join('%s %s\n' % (n, sz) for n, sz in ps))
+        for n, _ in ps:
+            os.makedirs(root + '/sys/block/%s/%s' % (disk, n), exist_ok=True)
+            os.makedirs(root + '/sys/class/block/' + n, exist_ok=True)
+            with open(root + '/sys/class/block/%s/partition' % n, 'w') as f:
+                f.write(n[len(disk):].lstrip('p') + '\n')
+    if args[:1] == ['-d']:
+        if not os.path.exists(state):
+            print('sfdisk: %s: does not contain a recognized partition table' % dev[0])
+            sys.exit(1)
+        print('label: gpt\ndevice: %s\nunit: sectors\n' % dev[0])
+        sys.exit(0)
+    if args[:1] == ['--delete']:
+        nr = args[-1]
+        keep = [(n, sz) for n, sz in plist if n != disk + nr]
+        if len(keep) == len(plist):
+            print('sfdisk: partition %s does not exist' % nr)
+            sys.exit(1)
+        put(keep)
+        sys.exit(0)
+    given = sys.stdin.read()
+    if args[:1] == ['--append']:
+        if not os.path.exists(state):
+            print('sfdisk: no table')
+            sys.exit(1)
+        sz = given.strip().lstrip(',').strip()
+        size = {'M': 1 << 20, 'G': 1 << 30, 'T': 1 << 40}[sz[-1]] * int(sz[:-1]) if sz else 7000000000
+        put(plist + [('%s%d' % (disk, max([int(n[len(disk):]) for n, _ in plist] or [0]) + 1), size)])
+        print('Created a new partition.\nThe partition table has been altered.')
+        sys.exit(0)
+    if given.strip() == 'label: gpt':
+        open(state, 'w').write('label: gpt\n')
+        put([])
+        print('The partition table has been altered.')
+        sys.exit(0)
+    print('sfdisk: usage error: %r' % given)
+    sys.exit(1)
 if name == 'crontab':                                                              # crontab -u USER - : the text on the input becomes the person's crontab ($root/var/spool/cron/crontabs/USER)
     if args[:1] == ['-u'] and args[2:] == ['-'] and os.path.exists(root + '/fail-crontab'):
         print('"-":3: bad minute\nerrors in crontab file, can\'t install.')

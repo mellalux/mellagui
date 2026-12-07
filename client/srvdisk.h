@@ -5,6 +5,7 @@
  *   srv_disk_parse(json, out, max)    the block devices in the order lsblk lists them, each with its depth (a disk 0, its partitions 1, what lies on
  *                                     a partition 2 ...); loop, ram and zram devices are left out; how many
  *   srv_disk_name_ok(name)            a disk name the helper takes (letters and digits)
+ *   srv_part_size_ok(size)            what the helper takes as the size of a new partition
  *   srv_smart_parse(text, &out)       the health, temperature, hours, worn percentage and sector counts (-1 = the disk does not say)
  */
 #ifndef LM_SRVDISK_H
@@ -26,6 +27,7 @@ struct srv_blk {
 
 int srv_disk_parse(const char *json, struct srv_blk *out, int max);
 bool srv_disk_name_ok(const char *name);
+bool srv_part_size_ok(const char *size);    /* "max" (all that is free), or 1 to 7 digits and M, G or T: "500M", "20G", "1T" */
 
 struct srv_smart {
     bool valid;                         /* the text had a health line or some figures */

@@ -19,6 +19,27 @@ def mounts():
 
 
 M = mounts()
+
+
+def sdc():
+    """A third disk, only when a test puts $MELLAGUI_SYS_ROOT/lsblk-sdc there: its lines are "sdc1 SIZE" a partition (the stand-in sfdisk changes the file); where it is mounted the
+    stand-in mount tells like for the others. Missing: no sdc at all."""
+    try:
+        with open(os.environ.get('MELLAGUI_SYS_ROOT', '') + '/lsblk-sdc') as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return []
+    kids = []
+    for l in lines:
+        w = l.split()
+        if len(w) == 2 and w[0].startswith('sdc'):
+            kids.append({'name': w[0], 'type': 'part', 'size': int(w[1]), 'fstype': 'ext4' if os.path.exists(os.environ.get('MELLAGUI_SYS_ROOT', '') + '/formatted-' + w[0]) else None, 'label': None, 'uuid': 'cccc-' + w[0], 'partuuid': 'p-' + w[0], 'partlabel': None,
+                         'mountpoints': M.get(w[0]) or [None], 'model': None, 'rm': False, 'ro': False, 'rota': True})
+    d = {'name': 'sdc', 'type': 'disk', 'size': 8000000000, 'fstype': None, 'label': None, 'mountpoints': [None], 'model': 'Test disk', 'rm': False, 'ro': False, 'rota': True}
+    if kids:
+        d['children'] = kids
+    return [d]
+
 if os.environ.get('FAKE_LSBLK_FAIL'):
     print(os.environ['FAKE_LSBLK_FAIL'])
     sys.exit(1)
@@ -31,4 +52,4 @@ print(json.dumps({'blockdevices': [
     {'name': 'sdb', 'type': 'disk', 'size': 4000787030016, 'fstype': None, 'label': None, 'mountpoints': [None], 'model': 'WDC WD40EFRX', 'rm': False, 'ro': False, 'rota': True,
      'children': [
          {'name': 'sdb1', 'type': 'part', 'size': 4000785104896, 'fstype': 'ext4', 'label': 'backup', 'uuid': 'bbbb-2222', 'partuuid': 'p-4', 'partlabel': 'BACKUP', 'mountpoints': M.get('sdb1') or [None], 'model': None, 'rm': False, 'ro': False, 'rota': True}]},
-]}))
+] + sdc()}))

@@ -15552,6 +15552,7 @@ class TestServer(Base):
         os.symlink(os.path.join(root, 'etc/apache2/mods-available/rewrite.load'), os.path.join(root, 'etc/apache2/mods-enabled/rewrite.load'))
         os.makedirs(os.path.join(root, 'etc/php/8.5/fpm/conf.d'))
         os.makedirs(os.path.join(root, 'etc/fail2ban/jail.d'))
+        files.update(getattr(self, 'EXTRA_TREE', {}))
         for name, text in files.items():
             path = os.path.join(root, name)
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -15573,7 +15574,7 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc', 'postqueue', 'postsuper', 'blkid', 'mkfs.ext4', 'mkfs.xfs', 'mkfs.vfat', 'sh', 'crontab'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc', 'postqueue', 'postsuper', 'blkid', 'mkfs.ext4', 'mkfs.xfs', 'mkfs.vfat', 'sh', 'crontab', 'sfdisk'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -17281,6 +17282,157 @@ class TestServer(Base):
         time.sleep(0.5)
         with open(self.dumpfile) as f:
             self.assertNotIn('hit diskfmt 4 ', f.read())
+
+    def table_start(self):
+        self.EXTRA_TREE = {'lsblk-sdc': '', 'sys/block/sdc/.keep': ''}            # a third, empty disk (the stand-in lsblk shows it only then)
+        self.drives_start()
+
+    def test_a_table_is_made_on_an_empty_disk_partitions_are_added_and_one_is_taken_out_each_after_its_question(self):
+        self.table_start()
+        text = self.dump(r'^drives state=2 n=6 ')
+        self.assertRegex(text, r'(?m)^tablefree sdc parts=0 free=7997902848$')
+        self.assertNotIn('tablefree sda ', text, 'a disk with the system on it is never changed')
+        self.assertNotIn('hit disktable 0 ', text)
+        self.press('disktable', 5)
+        self.log_in()
+        self.dump(r'^acct act=17 name=sdc ')
+        self.type_text('sdd')                                                     # not the name
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=17 .* err=To be sure, type the name')
+        self.assertFalse([c for c in self.helper_calls() if c.startswith('sfdisk')])
+        ctl.tap(14)
+        self.type_text('c')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=A new, empty table is on sdc')
+        self.dump(r'^drives state=2 n=6 ')
+        for _ in range(50):
+            if os.path.exists(os.path.join(self.root, 'table-sdc')):
+                break
+            time.sleep(0.1)
+        self.assertIn('sfdisk /dev/sdc', self.helper_calls())
+        self.press('disknewpart', 5)
+        self.dump(r'^acct act=18 name=sdc ')
+        self.type_text('2g')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=A new partition is on sdc')
+        text = self.dump(r'^blk 6 sdc1 type=part depth=1 size=2147483648 ')
+        self.assertRegex(text, r'(?m)^tablefree sdc parts=1 free=5850419200$')
+        self.assertIn('deletable sdc1', text)
+        self.assertNotIn('hit disktable 5 ', text, 'a disk with a partition keeps its table')
+        calls = self.helper_calls()
+        self.assertIn('sfdisk -d /dev/sdc', calls)
+        self.assertIn('sfdisk --append /dev/sdc', calls)
+        self.press('disknewpart', 5)                                              # blank: all that is free
+        self.dump(r'^acct act=18 name=sdc ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^blk 7 sdc2 type=part depth=1 size=7000000000 ')
+        self.press('diskdelpart', 6)                                              # sdc1 goes
+        self.dump(r'^acct act=19 name=sdc1 ')
+        self.type_text('sdc2')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^acct act=19 .* err=To be sure, type the name')
+        self.assertNotIn('--delete', ' '.join(self.helper_calls()))
+        ctl.tap(14)
+        self.type_text('1')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Took sdc1 out of the table')
+        text = self.dump(r'^blk 6 sdc2 type=part depth=1 size=7000000000 ')
+        self.assertNotIn('blk 6 sdc1', text)
+        self.assertIn('sfdisk --delete /dev/sdc 1', self.helper_calls())
+        undo = self.dump(r'^history undo=')
+        self.assertRegex(undo, r'(?m)^history undo=0 ')
+
+    def test_a_disk_with_something_mounted_has_no_table_buttons_and_a_partition_goes_only_when_nothing_of_its_disk_is_in_use(self):
+        self.drives_start()
+        text = self.dump(r'^drives state=2 n=5 ')
+        self.assertIn('tablefree sdb parts=1 ', text)                             # sdb1 is not mounted
+        self.assertIn('deletable sdb1', text)
+        self.assertIn('hit diskdelpart 4 ', text)
+        self.assertIn('hit disknewpart 3 ', text)
+        self.assertNotIn('hit disktable 3 ', text, 'it has a partition')
+        self.assertNotIn('tablefree sda', text)
+        self.assertNotIn('deletable sda', text)
+        self.press('diskmount', 4)
+        self.log_in()
+        self.dump(r'^msg=Mounted sdb1 at /mnt/backup')
+        text = self.dump(r'^blk 4 sdb1 .* nmount=1 ')
+        self.assertNotIn('tablefree sdb', text)
+        self.assertNotIn('deletable sdb1', text)
+        time.sleep(0.4)
+        with open(self.dumpfile) as f:
+            text = f.read()
+        self.assertNotIn('hit diskdelpart', text)
+        self.assertNotIn('hit disknewpart', text)
+
+    def test_the_helper_changes_a_table_only_of_a_disk_nothing_of_which_is_in_use(self):
+        if not os.path.exists(self.HELPER):
+            self.skipTest('mellagui-server-helper not built')
+        d = tempfile.mkdtemp(prefix='helper-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        root, log = os.path.join(d, 'root'), os.path.join(d, 'log')
+        os.makedirs(os.path.join(d, 'bin'))
+        for n in ('sfdisk', 'blkid', 'findmnt'):
+            os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(d, 'bin', n))
+        for sub in ('sys/block/sdc/sdc1', 'sys/block/sdc/sdc2', 'sys/class/block/sdc1', 'sys/class/block/sdc2', 'sys/class/block/sdc', 'proc', 'sys/block/sdd', 'sys/class/block/sdd'):
+            os.makedirs(os.path.join(root, sub))
+        for n in ('sdc1', 'sdc2'):
+            with open(os.path.join(root, 'sys/class/block', n, 'partition'), 'w') as f:
+                f.write(n[-1] + '\n')
+        with open(os.path.join(root, 'lsblk-sdc'), 'w') as f:
+            f.write('sdc1 1000000\nsdc2 2000000\n')
+        with open(os.path.join(root, 'table-sdc'), 'w') as f:
+            f.write('label: gpt\n')
+        env = dict(os.environ, MELLAGUI_HELPER_ROOT=root, MELLAGUI_HELPER_BIN=os.path.join(d, 'bin'), FAKE_HELPER_LOG=log)
+
+        def ask(*lines):
+            r = subprocess.run([self.HELPER], input='x\nmellagui-server\n' + ''.join(l + '\n' for l in lines), text=True, capture_output=True, timeout=20, env=env)
+            out, words = r.stdout[6:], []
+            while out:
+                head, out = out.split('\n', 1)
+                word, n = head.split()
+                words.append((word, out[:int(n)]))
+                out = out[int(n):]
+            return words
+
+        def sfdisk_calls():
+            try:
+                return [l for l in open(log).read().splitlines() if l.startswith('sfdisk')]
+            except FileNotFoundError:
+                return []
+        bad = ('disk newtable sdc1', 'disk newtable nosuch', 'disk newtable sdc 5G', 'disk newpart sdc', 'disk newpart sdc 20X', 'disk newpart sdc 0G', 'disk newpart sdc 20GB', 'disk newpart sdc -1G',
+               'disk newpart sdc 1G extra', 'disk newpart sdc1 1G', 'disk delpart sdc', 'disk delpart nosuch', 'disk delpart sdc1 extra', 'disk delpart ../x', 'disk newtable sdc')   # (the last: it has partitions)
+        words = ask(*bad)
+        self.assertEqual([w for w, _ in words], ['err'] * len(bad), words)
+        self.assertEqual(sfdisk_calls(), [], 'nothing got as far as the partition program: %r' % words)
+        with open(os.path.join(root, 'lsblk-mounts'), 'w') as f:                  # a sister partition is mounted: nothing of sdc is touched
+            f.write('sdc2 /mnt/x\n')
+        words = ask('disk delpart sdc1', 'disk newpart sdc 1G', 'disk newtable sdc')
+        self.assertEqual([w for w, _ in words], ['err'] * 3, words)
+        self.assertIn('sdc2 is mounted', words[0][1])
+        self.assertEqual(sfdisk_calls(), [])
+        os.remove(os.path.join(root, 'lsblk-mounts'))
+        with open(os.path.join(root, 'proc/swaps'), 'w') as f:
+            f.write('Filename Type Size Used Priority\n/dev/sdc2 partition 1000 0 -2\n')
+        words = ask('disk delpart sdc1')
+        self.assertIn('sdc2 is used as swap', words[0][1])
+        os.remove(os.path.join(root, 'proc/swaps'))
+        os.makedirs(os.path.join(root, 'sys/class/block/sdc1/holders/dm-0'))
+        words = ask('disk delpart sdc1')
+        self.assertIn('is used by dm-0', words[0][1])
+        shutil.rmtree(os.path.join(root, 'sys/class/block/sdc1/holders'))
+        with open(os.path.join(root, 'blkid-sdc1'), 'w') as f:
+            f.write('LVM2_member\n')
+        words = ask('disk delpart sdc1')
+        self.assertIn('holds LVM2_member', words[0][1])
+        self.assertEqual(sfdisk_calls(), [])
+        os.remove(os.path.join(root, 'blkid-sdc1'))
+        words = ask('disk delpart sdc1', 'disk newpart sdc 1G')                   # now it is all right
+        self.assertEqual([w for w, _ in words], ['ok', 'ok'], words)
+        self.assertEqual(sfdisk_calls(), ['sfdisk --delete /dev/sdc 1', 'sfdisk -d /dev/sdc', 'sfdisk --append /dev/sdc'])
+        self.assertEqual(open(os.path.join(root, 'lsblk-sdc')).read().split(), ['sdc2', '2000000', 'sdc3', '1073741824'])
+        os.remove(os.path.join(root, 'table-sdc'))                                # no table: a partition cannot be made
+        words = ask('disk newpart sdc 1G')
+        self.assertIn('no partition table', words[0][1])
 
     def test_a_short_self_test_is_started_and_the_log_says_how_it_went(self):
         self.drives_start()

@@ -295,11 +295,11 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT, H_BKNEW, H_BKRUN, H_BKDEL, H_IMGDEL, H_VOLDEL, H_UCRONDEL
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT, H_BKNEW, H_BKRUN, H_BKDEL, H_IMGDEL, H_VOLDEL, H_UCRONDEL, H_DISKTABLE, H_DISKNEWPART, H_DISKDELPART
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt", "bknew", "bkrun", "bkdel", "imgdel", "voldel", "ucrondel" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt", "bknew", "bkrun", "bkdel", "imgdel", "voldel", "ucrondel", "disktable", "disknewpart", "diskdelpart" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER, PEND_MAIL, PEND_BACKUP };    /* what was asked for before logging in */
@@ -307,7 +307,7 @@ enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, 
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
-enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL, ACT_NEWEXPORT, ACT_EDITEXPORT, ACT_FORMAT, ACT_NEWBACKUP };
+enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL, ACT_NEWEXPORT, ACT_EDITEXPORT, ACT_FORMAT, ACT_NEWBACKUP, ACT_NEWTABLE, ACT_NEWPART, ACT_DELPART };
 struct step {
     enum step_kind kind;
     char what[300];                     /* "Turned off apache2.service" */
@@ -2502,11 +2502,15 @@ static void step_free(struct step *s);
 /* ---- people and groups ------------------------------------------------------------------------------------------------------- */
 
 static bool blk_formattable(const struct srv_blk *b);
+static bool blk_deletable(const struct app *a, int j);
+static bool blk_table_free(const struct app *a, int i, bool *has_parts, unsigned long long *free_b);
 
 static int acct_nfields(enum acct_act act)
 {
     if (act == ACT_NEWBACKUP)
         return 5;
+    if (act == ACT_NEWTABLE || act == ACT_NEWPART || act == ACT_DELPART)
+        return 1;
     return act == ACT_ADD || act == ACT_NEWSITE || act == ACT_NEWSHARE || act == ACT_EDITSHARE || act == ACT_SMBADD || act == ACT_FORMAT ? 3 : act == ACT_NEWEXPORT || act == ACT_EDITEXPORT ? 2 : act == ACT_PASS || act == ACT_SMBPASS ? 2 : act == ACT_GADD ? 1 : 0;
 }
 
@@ -2523,6 +2527,10 @@ static const char *acct_label(enum acct_act act, int i)
                                        "Where the copies go (below /mnt, /media, /srv, /disks, /data or /var/backups)", "Time of day, every day (HH:MM or HH.MM; blank = 03:00)", "Days to keep a copy (blank = 14)" };
     if (act == ACT_NEWBACKUP)
         return bkl[i];
+    if (act == ACT_NEWTABLE || act == ACT_DELPART)
+        return act == ACT_NEWTABLE ? "To be sure, type the name of the disk (for example sdc)" : "To be sure, type the name of the partition (for example sdc1)";
+    if (act == ACT_NEWPART)
+        return "Size: 500M, 20G or 1T (blank = all that is free)";
     static const char *const fmt[] = { "File system: ext4, xfs or vfat (blank = ext4)", "Label (optional: letters, digits, _ and -)", "To be sure, type the name of the partition (for example sdb1)" };
     if (act == ACT_FORMAT)
         return fmt[i];
@@ -2646,6 +2654,9 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
     case ACT_EDITEXPORT:
     case ACT_FORMAT:
     case ACT_NEWBACKUP:
+    case ACT_NEWTABLE:
+    case ACT_NEWPART:
+    case ACT_DELPART:
         acct_open_card(a, act, arg);
         break;
     case ACT_ADMIN:
@@ -2880,6 +2891,45 @@ static bool acct_submit(struct app *a)
             break;
         snprintf(cmd, sizeof(cmd), "disk format %s %s%s%s", name, fs, label[0] ? " " : "", label);
         snprintf(what, sizeof(what), "Formatted %.40s as %.10s: it is empty now", name, fs);
+        sent = helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
+        break;
+    }
+    case ACT_NEWTABLE:
+    case ACT_NEWPART:
+    case ACT_DELPART: {
+        int bi = -1;
+        for (int i = 0; i < a->nblk; i++)
+            if (!strcmp(a->blk[i].name, name))
+                bi = i;
+        bool part = a->acct.act == ACT_DELPART;
+        char size[16] = "max";
+        if (a->acct.act == ACT_NEWPART && a->acct.f[0][0]) {
+            snprintf(size, sizeof(size), "%.12s", a->acct.f[0]);
+            if (size[0] && size[strlen(size) - 1] >= 'a' && size[strlen(size) - 1] <= 'z')
+                size[strlen(size) - 1] = (char)(size[strlen(size) - 1] - 'a' + 'A');
+        }
+        bool has_parts = false;
+        unsigned long long free_b = 0;
+        if (bi < 0 || (part ? !blk_deletable(a, bi) : !blk_table_free(a, bi, &has_parts, &free_b)))
+            e = "That disk is not there any more, or something on it is in use";
+        else if (a->acct.act == ACT_NEWTABLE && has_parts)
+            e = "That disk has partitions: take them out first";
+        else if (a->acct.act == ACT_NEWPART && !srv_part_size_ok(size))
+            e = "A size such as 500M, 20G or 1T, or blank for all that is free";
+        else if (a->acct.act != ACT_NEWPART && strcmp(a->acct.f[0], name))
+            e = "To be sure, type the name as it is written above";
+        if (e)
+            break;
+        if (a->acct.act == ACT_NEWTABLE) {
+            snprintf(cmd, sizeof(cmd), "disk newtable %s", name);
+            snprintf(what, sizeof(what), "A new, empty table is on %.40s: make partitions in it", name);
+        } else if (a->acct.act == ACT_NEWPART) {
+            snprintf(cmd, sizeof(cmd), "disk newpart %s %s", name, size);
+            snprintf(what, sizeof(what), "A new partition is on %.40s: format it to use it", name);
+        } else {
+            snprintf(cmd, sizeof(cmd), "disk delpart %s", name);
+            snprintf(what, sizeof(what), "Took %.40s out of the table: what was on it is lost", name);
+        }
         sent = helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
         break;
     }
@@ -4048,6 +4098,41 @@ static bool blk_formattable(const struct srv_blk *b)
         if (!strcmp(b->fstype, KEEP[i]))
             return false;
     return true;
+}
+
+/* A whole disk that nothing is mounted on (the disk, its partitions, what lies on those) and that holds no file system of its own: its table may be
+ * changed. has_parts: it has partitions; free_b: what is not in any partition (the table's own room taken off). */
+static bool blk_table_free(const struct app *a, int i, bool *has_parts, unsigned long long *free_b)
+{
+    const struct srv_blk *d = &a->blk[i];
+    if (strcmp(d->type, "disk") || d->depth != 0 || !srv_disk_name_ok(d->name) || d->nmount || d->fstype[0] || d->ro)
+        return false;
+    unsigned long long used = 0;
+    bool parts = false;
+    for (int j = i + 1; j < a->nblk && a->blk[j].depth > 0; j++) {
+        if (a->blk[j].nmount)
+            return false;
+        if (a->blk[j].depth == 1) {
+            parts = true;
+            used += a->blk[j].size;
+        }
+    }
+    if (has_parts)
+        *has_parts = parts;
+    if (free_b)
+        *free_b = d->size > used + (2u << 20) ? d->size - used - (2u << 20) : 0;
+    return true;
+}
+
+/* A partition that may be taken out of its table: one that may be formatted (so not mounted, not swap or a volume) on a disk with nothing mounted. */
+static bool blk_deletable(const struct app *a, int j)
+{
+    if (j < 0 || j >= a->nblk || !blk_formattable(&a->blk[j]))
+        return false;
+    int i = j;
+    while (i > 0 && a->blk[i].depth > 0)
+        i--;
+    return blk_table_free(a, i, NULL, NULL);
 }
 
 /* Does it hold the system (so that it is neither let go nor taken out of fstab here)? */
@@ -7206,6 +7291,7 @@ static int paint_drives(struct app *a, int x, int y, int cw)
         return y + ROW_H + 16;
     }
     int shown = 0;
+    unsigned long long free_bytes = 0;
     for (int i = 0; i < a->nblk; i++) {
         const struct srv_blk *d = &a->blk[i];
         if (d->depth != 0 || strcmp(d->type, "disk"))
@@ -7224,7 +7310,8 @@ static int paint_drives(struct app *a, int x, int y, int cw)
             prow += blk_mountable(&a->blk[j]) || blk_formattable(&a->blk[j]) ? 34 : ROW_H - 2;
         (void)rows;
         bool has_test = si >= 0 && !a->smart[si].err[0] && a->smart[si].s.selftest[0];
-        int ch = 12 + ROW_H + 6 + (si >= 0 ? ROW_H + 4 : 0) + (has_test ? ROW_H + 4 : 0) + prow + 10;
+        bool has_parts = false, tfree = blk_table_free(a, i, &has_parts, &free_bytes);
+        int ch = 12 + ROW_H + 6 + (si >= 0 ? ROW_H + 4 : 0) + (has_test ? ROW_H + 4 : 0) + (tfree ? 34 : 0) + prow + 10;
         wlwin_round_fill(w, x, y, cw, ch, 12, COL_CARD);
         char sz[24], t[300];
         human_bytes((double)d->size, sz, sizeof(sz));
@@ -7273,6 +7360,20 @@ static int paint_drives(struct app *a, int x, int y, int cw)
                 ly += ROW_H + 4;
             }
         }
+        if (tfree) {                                                    /* nothing of the disk is mounted: its table may be changed */
+            char fs[24];
+            human_bytes((double)free_bytes, fs, sizeof(fs));
+            snprintf(t, sizeof(t), has_parts ? "Not in a partition: about %s" : "No partitions: about %s", fs);
+            int px = x + cw - 14 - text_w("New partition") - 28;
+            pill_colour(a, px, ly - 3, "New partition", lm_theme.btn_blue, lm_theme.btn_blue_lit, H_DISKNEWPART, i, !a->action_busy);
+            int lx = px;
+            if (!has_parts) {
+                lx = px - 8 - text_w("New table") - 28;
+                pill_colour(a, lx, ly - 3, "New table", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKTABLE, i, !a->action_busy);
+            }
+            wlwin_text(w, x + 14, ly + 3, t, 1, COL_DIM, lx - x - 24);
+            ly += 34;
+        }
         for (int j = i + 1; j < a->nblk && a->blk[j].depth > 0; j++) {
             const struct srv_blk *p = &a->blk[j];
             char ps[24];
@@ -7284,6 +7385,10 @@ static int paint_drives(struct app *a, int x, int y, int cw)
                 if (blk_formattable(p)) {
                     int fx = x + cw - 14 - text_w("Format") - 28;
                     pill_colour(a, fx, ly - 3, "Format", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKFMT, j, !a->action_busy);
+                    if (blk_deletable(a, j)) {
+                        fx -= 8 + text_w("Delete") + 28;
+                        pill_colour(a, fx, ly - 3, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKDELPART, j, !a->action_busy);
+                    }
                     wlwin_text(w, tx, ly + 3, t, 1, COL_DIM, fx - tx - 10);
                     ly += 34;
                     continue;
@@ -7301,6 +7406,11 @@ static int paint_drives(struct app *a, int x, int y, int cw)
                     rx -= text_w("Format") + 28;
                     pill_colour(a, rx, ly - 3, "Format", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKFMT, j, !busy);
                     rx -= 8;
+                    if (blk_deletable(a, j)) {
+                        rx -= text_w("Delete") + 28;
+                        pill_colour(a, rx, ly - 3, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKDELPART, j, !busy);
+                        rx -= 8;
+                    }
                 }
                 rx -= text_w(boot) + 28;
                 pill_colour(a, rx, ly - 3, boot, li >= 0 ? lm_theme.btn_green : lm_theme.btn_grey, li >= 0 ? lm_theme.btn_green_lit : lm_theme.btn_grey_lit, H_DISKBOOT, j, !busy);
@@ -8041,10 +8151,10 @@ static void paint_card(struct app *a)
         labels[1] = "Turn off";
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_ACCT) {
-        static const char *const titles[17] = { [ACT_NEWBACKUP] = "New backup", [ACT_FORMAT] = "Format %s?", [ACT_NEWEXPORT] = "New NFS export", [ACT_EDITEXPORT] = "Edit the NFS export", [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
+        static const char *const titles[20] = { [ACT_NEWTABLE] = "New partition table on %s?", [ACT_NEWPART] = "New partition on %s", [ACT_DELPART] = "Delete the partition %s?", [ACT_NEWBACKUP] = "New backup", [ACT_FORMAT] = "Format %s?", [ACT_NEWEXPORT] = "New NFS export", [ACT_EDITEXPORT] = "Edit the NFS export", [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
                                                 [ACT_NEWSHARE] = "New shared folder", [ACT_EDITSHARE] = "Shared folder %s", [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
                                                [ACT_GADD] = "Add a group", [ACT_GDEL] = "Delete the group %s?", [ACT_NEWSITE] = "New site" };
-        static const char *const lines[17] = { [ACT_NEWBACKUP] = "A gzip'd copy of the folder every day, and the old ones go after the days named. It is a change to look at first.", [ACT_FORMAT] = "Everything on it is erased for good. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWEXPORT] = "Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24.",
+        static const char *const lines[20] = { [ACT_NEWTABLE] = "An empty GPT: the disk can then be divided. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWPART] = "It takes the first free place on the disk; format it afterwards to use it.", [ACT_DELPART] = "The partition goes out of the table and what is on it is lost. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWBACKUP] = "A gzip'd copy of the folder every day, and the old ones go after the days named. It is a change to look at first.", [ACT_FORMAT] = "Everything on it is erased for good. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWEXPORT] = "Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24.",
                                               [ACT_EDITEXPORT] = "Options in brackets stay as typed (ro or rw, sync, no_subtree_check, root_squash ...).", [ACT_SMBADD] = "Samba keeps its own passwords: a person needs one to open a shared folder.",
                                               [ACT_SMBPASS] = "It need not be the password of the login; it is not kept here.", [ACT_SMBDEL] = "The person cannot open the shared folders any more; the account stays.",
                                                [ACT_NEWSHARE] = "It becomes a change to look at first. Read only to begin with; guests are not let in.",
@@ -8056,8 +8166,8 @@ static void paint_card(struct app *a)
         snprintf(title, sizeof(title), titles[a->acct.act], a->acct.name);
         snprintf(l1, sizeof(l1), "%s", lines[a->acct.act]);
         snprintf(l2, sizeof(l2), "%s", a->acct.err), c2 = lm_theme.error;
-        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT || a->acct.act == ACT_NEWBACKUP ? "Create" : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? "Keep" : a->acct.act == ACT_FORMAT ? "Format" : "Delete";
-        if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL || a->acct.act == ACT_SMBDEL || a->acct.act == ACT_FORMAT) {
+        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT || a->acct.act == ACT_NEWBACKUP ? "Create" : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? "Keep" : a->acct.act == ACT_FORMAT ? "Format" : a->acct.act == ACT_NEWPART ? "Make" : a->acct.act == ACT_NEWTABLE ? "Make table" : "Delete";
+        if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL || a->acct.act == ACT_SMBDEL || a->acct.act == ACT_FORMAT || a->acct.act == ACT_NEWTABLE || a->acct.act == ACT_DELPART) {
             accent = lm_theme.warn;
             cols[1] = lm_theme.btn_red;
         }
@@ -8365,6 +8475,14 @@ static void dump(struct app *a)
         for (int i = 0; i < a->nblk; i++)
             fprintf(f, "blk %d %s type=%s depth=%d size=%llu fs=%s label=%s mount=%s nmount=%d model=%s rm=%d rota=%d\n", i, a->blk[i].name, a->blk[i].type, a->blk[i].depth,
                     a->blk[i].size, a->blk[i].fstype, a->blk[i].label, a->blk[i].mount, a->blk[i].nmount, a->blk[i].model, a->blk[i].rm, a->blk[i].rota);
+        for (int i = 0; i < a->nblk; i++) {
+            bool hp = false;
+            unsigned long long fb = 0;
+            if (blk_table_free(a, i, &hp, &fb))
+                fprintf(f, "tablefree %s parts=%d free=%llu\n", a->blk[i].name, hp ? 1 : 0, fb);
+            if (blk_deletable(a, i))
+                fprintf(f, "deletable %s\n", a->blk[i].name);
+        }
         fprintf(f, "fstab there=%d lines=%d\n", a->fstab_there ? 1 : 0, a->nfl);
         for (int i = 0; i < a->nfl; i++)
             fprintf(f, "fline %d %s %s %s\n", i, a->fl[i].spec, a->fl[i].dir, a->fl[i].type);
@@ -8682,6 +8800,18 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_DISKMOUNT:
         if (h->arg >= 0 && h->arg < a->nblk)
             disk_mount(a, &a->blk[h->arg], !a->blk[h->arg].nmount);
+        break;
+    case H_DISKTABLE:
+        if (h->arg >= 0 && h->arg < a->nblk && blk_table_free(a, h->arg, NULL, NULL))
+            acct_act(a, ACT_NEWTABLE, a->blk[h->arg].name, 0);
+        break;
+    case H_DISKNEWPART:
+        if (h->arg >= 0 && h->arg < a->nblk && blk_table_free(a, h->arg, NULL, NULL))
+            acct_act(a, ACT_NEWPART, a->blk[h->arg].name, 0);
+        break;
+    case H_DISKDELPART:
+        if (h->arg >= 0 && h->arg < a->nblk && blk_deletable(a, h->arg))
+            acct_act(a, ACT_DELPART, a->blk[h->arg].name, 0);
         break;
     case H_DISKFMT:
         if (h->arg >= 0 && h->arg < a->nblk && blk_formattable(&a->blk[h->arg]))
@@ -9733,6 +9863,11 @@ static int selftest(void)
                     CHECK(srv_nfs_path_ok("/srv/nfs/x") && !srv_nfs_path_ok("/srv/../x") && !srv_nfs_path_ok("srv") && !srv_nfs_path_ok("/srv/a b"));
                     CHECK(srv_nfs_who_ok("*") && srv_nfs_who_ok("10.0.0.0/24(rw,sync) @grp") && !srv_nfs_who_ok("") && !srv_nfs_who_ok("a(b") && !srv_nfs_who_ok("a b c d e f g") && !srv_nfs_who_ok("x(RW)"));
                     CHECK(!srv_nfs_add(ex, strlen(ex), "/srv/c", "bad(", &nl));
+                }
+                {
+                    CHECK(srv_part_size_ok("max") && srv_part_size_ok("500M") && srv_part_size_ok("20G") && srv_part_size_ok("1T") && srv_part_size_ok("1234567G"));
+                    CHECK(!srv_part_size_ok("") && !srv_part_size_ok("G") && !srv_part_size_ok("0G") && !srv_part_size_ok("-1G") && !srv_part_size_ok("20") && !srv_part_size_ok("20g") &&
+                          !srv_part_size_ok("20GB") && !srv_part_size_ok("1.5G") && !srv_part_size_ok("12345678G") && !srv_part_size_ok("1G 2G") && !srv_part_size_ok("+1G"));
                 }
                 {
                     struct srv_cron uc[8];

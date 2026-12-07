@@ -294,11 +294,11 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK, H_DISKFMT
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook", "diskfmt" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER, PEND_MAIL };    /* what was asked for before logging in */
@@ -306,7 +306,7 @@ enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, 
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
-enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL, ACT_NEWEXPORT, ACT_EDITEXPORT };
+enum acct_act { ACT_ADD, ACT_PASS, ACT_DEL, ACT_GADD, ACT_GDEL, ACT_ADMIN, ACT_MEMBER, ACT_NEWSITE, ACT_NEWSHARE, ACT_EDITSHARE, ACT_SMBADD, ACT_SMBPASS, ACT_SMBDEL, ACT_NEWEXPORT, ACT_EDITEXPORT, ACT_FORMAT };
 struct step {
     enum step_kind kind;
     char what[300];                     /* "Turned off apache2.service" */
@@ -2488,9 +2488,11 @@ static void step_free(struct step *s);
 
 /* ---- people and groups ------------------------------------------------------------------------------------------------------- */
 
+static bool blk_formattable(const struct srv_blk *b);
+
 static int acct_nfields(enum acct_act act)
 {
-    return act == ACT_ADD || act == ACT_NEWSITE || act == ACT_NEWSHARE || act == ACT_EDITSHARE || act == ACT_SMBADD ? 3 : act == ACT_NEWEXPORT || act == ACT_EDITEXPORT ? 2 : act == ACT_PASS || act == ACT_SMBPASS ? 2 : act == ACT_GADD ? 1 : 0;
+    return act == ACT_ADD || act == ACT_NEWSITE || act == ACT_NEWSHARE || act == ACT_EDITSHARE || act == ACT_SMBADD || act == ACT_FORMAT ? 3 : act == ACT_NEWEXPORT || act == ACT_EDITEXPORT ? 2 : act == ACT_PASS || act == ACT_SMBPASS ? 2 : act == ACT_GADD ? 1 : 0;
 }
 
 static const char *acct_label(enum acct_act act, int i)
@@ -2502,6 +2504,9 @@ static const char *acct_label(enum acct_act act, int i)
     static const char *const edit[] = { "Folder to share", "Comment shown beside the share", "People allowed (names, blank = anybody who logs in)" };
     static const char *const smbadd[] = { "Person (a name of the Users page)", "Samba password", "The same once more" };
     static const char *const nfsx[] = { "Folder to share (/srv/nfs/photos)", "Who may use it (192.168.1.0/24, a name or an address)", "" };
+    static const char *const fmt[] = { "File system: ext4, xfs or vfat (blank = ext4)", "Label (optional: letters, digits, _ and -)", "To be sure, type the name of the partition (for example sdb1)" };
+    if (act == ACT_FORMAT)
+        return fmt[i];
     if (act == ACT_NEWEXPORT || act == ACT_EDITEXPORT)
         return nfsx[i];
     return act == ACT_SMBADD ? smbadd[i] : act == ACT_ADD ? add[i] : act == ACT_PASS || act == ACT_SMBPASS ? pass[i] : act == ACT_NEWSITE ? site[i] : act == ACT_NEWSHARE ? share[i] : act == ACT_EDITSHARE ? edit[i] : "Group name (small letters and digits)";
@@ -2620,6 +2625,7 @@ static void acct_act(struct app *a, enum acct_act act, const char *arg, int on)
     case ACT_SMBDEL:
     case ACT_NEWEXPORT:
     case ACT_EDITEXPORT:
+    case ACT_FORMAT:
         acct_open_card(a, act, arg);
         break;
     case ACT_ADMIN:
@@ -2788,6 +2794,30 @@ static bool acct_submit(struct app *a)
         snprintf(what, sizeof(what), "%s is out of Samba: the shared folders are closed to them", name);
         sent = helper_step(a, T_SMBU, cmd, NULL, what, "", "", NULL, 0);
         break;
+    case ACT_FORMAT: {
+        const char *fs = a->acct.f[0][0] ? a->acct.f[0] : "ext4", *label = a->acct.f[1];
+        const struct srv_blk *b = NULL;
+        for (int i = 0; i < a->nblk; i++)
+            if (!strcmp(a->blk[i].name, name))
+                b = &a->blk[i];
+        bool label_ok = strlen(label) <= 16;
+        for (const char *c = label; *c; c++)
+            label_ok = label_ok && (isalnum((unsigned char)*c) || *c == '_' || *c == '-');
+        if (!b || !blk_formattable(b))
+            e = "That partition is not there any more, or it is in use";
+        else if (strcmp(fs, "ext4") && strcmp(fs, "xfs") && strcmp(fs, "vfat"))
+            e = "A file system: ext4, xfs or vfat";
+        else if (!label_ok)
+            e = "A label: letters, digits, _ and -, 16 at most";
+        else if (strcmp(a->acct.f[2], name))
+            e = "To be sure, type the name of the partition as it is written above";
+        if (e)
+            break;
+        snprintf(cmd, sizeof(cmd), "disk format %s %s%s%s", name, fs, label[0] ? " " : "", label);
+        snprintf(what, sizeof(what), "Formatted %.40s as %.10s: it is empty now", name, fs);
+        sent = helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
+        break;
+    }
     case ACT_GDEL:
         snprintf(cmd, sizeof(cmd), "group del %s", name);
         snprintf(what, sizeof(what), "Deleted the group %s", name);
@@ -3941,6 +3971,18 @@ static int fstab_line_for(const struct app *a, const struct srv_blk *b)
 static bool blk_mountable(const struct srv_blk *b)
 {
     return (!strcmp(b->type, "part") || !strcmp(b->type, "disk")) && srv_mount_type_ok(b->fstype) && srv_disk_name_ok(b->name);
+}
+
+/* A partition that may be given a new file system here: not mounted, and not something that holds a volume (LVM, RAID, encryption, swap, ZFS) */
+static bool blk_formattable(const struct srv_blk *b)
+{
+    static const char *const KEEP[] = { "LVM2_member", "linux_raid_member", "crypto_LUKS", "swap", "zfs_member", "BitLocker", NULL };
+    if (strcmp(b->type, "part") || b->nmount || !srv_disk_name_ok(b->name))
+        return false;
+    for (int i = 0; KEEP[i]; i++)
+        if (!strcmp(b->fstype, KEEP[i]))
+            return false;
+    return true;
 }
 
 /* Does it hold the system (so that it is neither let go nor taken out of fstab here)? */
@@ -6886,7 +6928,7 @@ static int paint_drives(struct app *a, int x, int y, int cw)
                 si = k;
         int prow = 0;                                                   /* the height of the partition rows: a row with buttons is taller */
         for (int j = i + 1; j < a->nblk && a->blk[j].depth > 0; j++)
-            prow += blk_mountable(&a->blk[j]) ? 34 : ROW_H - 2;
+            prow += blk_mountable(&a->blk[j]) || blk_formattable(&a->blk[j]) ? 34 : ROW_H - 2;
         (void)rows;
         bool has_test = si >= 0 && !a->smart[si].err[0] && a->smart[si].s.selftest[0];
         int ch = 12 + ROW_H + 6 + (si >= 0 ? ROW_H + 4 : 0) + (has_test ? ROW_H + 4 : 0) + prow + 10;
@@ -6946,6 +6988,13 @@ static int paint_drives(struct app *a, int x, int y, int cw)
                      p->nmount ? p->mount : "not mounted", p->nmount > 1 ? " ..." : "");
             int tx = x + 14 + 18 * (p->depth > 0 ? p->depth - 1 : 0) + 8;
             if (!blk_mountable(p)) {
+                if (blk_formattable(p)) {
+                    int fx = x + cw - 14 - text_w("Format") - 28;
+                    pill_colour(a, fx, ly - 3, "Format", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKFMT, j, !a->action_busy);
+                    wlwin_text(w, tx, ly + 3, t, 1, COL_DIM, fx - tx - 10);
+                    ly += 34;
+                    continue;
+                }
                 wlwin_text(w, tx, ly, t, 1, p->nmount ? COL_TEXT : COL_DIM, cw - 40 - 18 * p->depth);
                 ly += ROW_H - 2;
                 continue;
@@ -6955,6 +7004,11 @@ static int paint_drives(struct app *a, int x, int y, int cw)
             if (!sys) {
                 int li = fstab_line_for(a, p);
                 const char *boot = li >= 0 ? "At startup: on" : "At startup: off";
+                if (blk_formattable(p)) {                                   /* (a file system that is there but not one of the mountable kinds is not here) */
+                    rx -= text_w("Format") + 28;
+                    pill_colour(a, rx, ly - 3, "Format", lm_theme.btn_red, lm_theme.btn_red_lit, H_DISKFMT, j, !busy);
+                    rx -= 8;
+                }
                 rx -= text_w(boot) + 28;
                 pill_colour(a, rx, ly - 3, boot, li >= 0 ? lm_theme.btn_green : lm_theme.btn_grey, li >= 0 ? lm_theme.btn_green_lit : lm_theme.btn_grey_lit, H_DISKBOOT, j, !busy);
                 rx -= 8;
@@ -7626,10 +7680,10 @@ static void paint_card(struct app *a)
         labels[1] = "Turn off";
         cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_ACCT) {
-        static const char *const titles[15] = { [ACT_NEWEXPORT] = "New NFS export", [ACT_EDITEXPORT] = "Edit the NFS export", [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
+        static const char *const titles[16] = { [ACT_FORMAT] = "Format %s?", [ACT_NEWEXPORT] = "New NFS export", [ACT_EDITEXPORT] = "Edit the NFS export", [ACT_SMBADD] = "A person for the shared folders", [ACT_SMBPASS] = "Samba password of %s", [ACT_SMBDEL] = "Take %s out of Samba?",
                                                 [ACT_NEWSHARE] = "New shared folder", [ACT_EDITSHARE] = "Shared folder %s", [ACT_ADD] = "Add a person", [ACT_PASS] = "New password for %s", [ACT_DEL] = "Delete %s?",
                                                [ACT_GADD] = "Add a group", [ACT_GDEL] = "Delete the group %s?", [ACT_NEWSITE] = "New site" };
-        static const char *const lines[15] = { [ACT_NEWEXPORT] = "Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24.",
+        static const char *const lines[16] = { [ACT_FORMAT] = "Everything on it is erased for good. Nothing takes this back: Ctrl+Z does not.", [ACT_NEWEXPORT] = "Read only to begin with. Only the computers named here may use it: a network is written 192.168.1.0/24.",
                                               [ACT_EDITEXPORT] = "Options in brackets stay as typed (ro or rw, sync, no_subtree_check, root_squash ...).", [ACT_SMBADD] = "Samba keeps its own passwords: a person needs one to open a shared folder.",
                                               [ACT_SMBPASS] = "It need not be the password of the login; it is not kept here.", [ACT_SMBDEL] = "The person cannot open the shared folders any more; the account stays.",
                                                [ACT_NEWSHARE] = "It becomes a change to look at first. Read only to begin with; guests are not let in.",
@@ -7641,8 +7695,8 @@ static void paint_card(struct app *a)
         snprintf(title, sizeof(title), titles[a->acct.act], a->acct.name);
         snprintf(l1, sizeof(l1), "%s", lines[a->acct.act]);
         snprintf(l2, sizeof(l2), "%s", a->acct.err), c2 = lm_theme.error;
-        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT ? "Create" : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? "Keep" : "Delete";
-        if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL || a->acct.act == ACT_SMBDEL) {
+        labels[1] = a->acct.act == ACT_ADD || a->acct.act == ACT_GADD || a->acct.act == ACT_SMBADD ? "Add" : a->acct.act == ACT_PASS || a->acct.act == ACT_SMBPASS ? "Change" : a->acct.act == ACT_SMBDEL ? "Take out" : a->acct.act == ACT_NEWSITE || a->acct.act == ACT_NEWSHARE || a->acct.act == ACT_NEWEXPORT ? "Create" : a->acct.act == ACT_EDITSHARE || a->acct.act == ACT_EDITEXPORT ? "Keep" : a->acct.act == ACT_FORMAT ? "Format" : "Delete";
+        if (a->acct.act == ACT_DEL || a->acct.act == ACT_GDEL || a->acct.act == ACT_SMBDEL || a->acct.act == ACT_FORMAT) {
             accent = lm_theme.warn;
             cols[1] = lm_theme.btn_red;
         }
@@ -8255,6 +8309,10 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_DISKMOUNT:
         if (h->arg >= 0 && h->arg < a->nblk)
             disk_mount(a, &a->blk[h->arg], !a->blk[h->arg].nmount);
+        break;
+    case H_DISKFMT:
+        if (h->arg >= 0 && h->arg < a->nblk && blk_formattable(&a->blk[h->arg]))
+            acct_act(a, ACT_FORMAT, a->blk[h->arg].name, 0);
         break;
     case H_DISKBOOT:
         if (h->arg >= 0 && h->arg < a->nblk)

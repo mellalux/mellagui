@@ -50,6 +50,7 @@
 #include "cctvarch.h"
 #include "cctvconf.h"
 #include "cctvctl.h"
+#include "cctvtalk.h"
 #include "cctvform.h"
 #include "cctvrec.h"
 #include "dvrip.h"
@@ -166,6 +167,11 @@ struct app {
     int menu_do[16];                        /* what its entries do */
     struct cctv_want want[MAX_CAMS];        /* what to do on an alarm */
     bool pos_open;                          /* the panel of positions (of the camera shown alone) */
+    bool talk_open;                         /* the panel for talking to the camera and its loudspeaker's volume (T) */
+    struct cctv_talk *talk;                 /* the microphone that goes to the camera, NULL = it is off (closing the panel ends it) */
+    int talk_level;                         /* what the meter shows */
+    bool vol_drag;                          /* the slider is held */
+    int vol_val;                            /* the slider's value while it is held, 0..100 */
     int pos_ask;                            /* the position that is asked about before it is replaced, -1 = none */
     int64_t pos_ask_until;
     char wants_path[PATH_MAX];
@@ -1738,8 +1744,11 @@ static bool pos_layout(struct app *a, struct pos_layout *L)
     return true;
 }
 
+static void talk_close(struct app *a);
+
 static void positions_close(struct app *a)
 {
+    talk_close(a);
     a->pos_open = false;
     a->pos_ask = -1;
     a->win.redraw = true;
@@ -1758,6 +1767,7 @@ static void positions_toggle(struct app *a)
     }
     if (!steer(a, a->single))
         return;
+    talk_close(a);
     position_load(a, a->single);
     a->pos_open = true;
     a->pos_ask = -1;
@@ -1853,6 +1863,194 @@ static void paint_positions(struct app *a)
         int lw = wlcard_text_w(label);
         wlwin_text(w, b.x + LM_MAX((b.w - lw) / 2, 2), b.y + (b.h - LM_FONT_H) / 2 - 1, label, 1, lm_theme.on_colour, b.w - 4);
     }
+}
+
+/* ---- talking to the camera: the microphone to its loudspeaker, and its volume ---- */
+
+#define TALK_W 440
+#define TALK_H 94
+
+struct talk_layout {
+    struct lm_rect all, shut, btn, level, track, hit;
+};
+
+static bool talk_layout(struct app *a, struct talk_layout *L)
+{
+    if (!a->talk_open || a->single < 0 || a->arch >= 0)
+        return false;
+    struct lm_rect r = a->cam[a->single]->tile;
+    int w = LM_MIN(r.w - 16, TALK_W);
+    if (w < 260)
+        return false;
+    L->all = (struct lm_rect){ r.x + (r.w - w) / 2, r.y + r.h - TALK_H - 8, w, TALK_H };
+    L->shut = (struct lm_rect){ L->all.x + w - 26, L->all.y + 3, 20, 20 };
+    L->btn = (struct lm_rect){ L->all.x + 12, L->all.y + 30, 124, 28 };
+    L->level = (struct lm_rect){ L->btn.x + L->btn.w + 12, L->btn.y + 8, w - 24 - L->btn.w - 12, 12 };
+    L->track = (struct lm_rect){ L->all.x + 12 + 76, L->all.y + 72, w - 24 - 76 - 44, 8 };
+    L->hit = (struct lm_rect){ L->track.x - 8, L->track.y - 9, L->track.w + 16, L->track.h + 18 };
+    return true;
+}
+
+static void talk_stop(struct app *a)
+{
+    if (!a->talk)
+        return;
+    cctv_talk_free(a->talk);
+    a->talk = NULL;
+    a->talk_level = 0;
+    a->win.redraw = true;
+}
+
+static void talk_close(struct app *a)
+{
+    talk_stop(a);                           /* (a microphone nobody sees is not left open) */
+    a->vol_drag = false;
+    if (a->talk_open) {
+        a->talk_open = false;
+        a->win.redraw = true;
+    }
+}
+
+/* T: the panel of the camera shown alone. */
+static void talk_toggle(struct app *a)
+{
+    if (a->talk_open) {
+        talk_close(a);
+        return;
+    }
+    if (a->single < 0) {
+        note(a, "Show one camera alone to talk to it");
+        return;
+    }
+    struct cctv_ctl *ctl = steer(a, a->single);
+    if (!ctl)
+        return;
+    move_stop(a);
+    positions_close(a);
+    struct cctv_view v;
+    cctv_ctl_view(ctl, &v);
+    if (!v.known)
+        cctv_ctl_query(ctl);
+    a->talk_open = true;
+    a->note[0] = 0;
+    a->win.redraw = true;
+}
+
+/* The big button of the panel: the microphone on / off. */
+static void talk_press(struct app *a)
+{
+    if (a->talk) {
+        talk_stop(a);
+        return;
+    }
+    struct cam *c = a->cam[a->single];
+    struct cctv_target t = { .name = c->name, .host = c->host, .port = c->port, .user = c->user, .password = c->pass };
+    a->talk = cctv_talk_start(&t);
+    if (!a->talk)
+        note(a, "The microphone could not be started");
+    a->win.redraw = true;
+}
+
+/* Every turn of the loop: what the thread has to say (it ended: why), and the meter. */
+static void talk_poll(struct app *a)
+{
+    if (!a->talk)
+        return;
+    struct cctv_talk_state st;
+    cctv_talk_state(a->talk, &st);
+    if (st.state == CCTV_TALK_ENDED) {
+        if (st.msg[0])
+            note(a, st.msg);
+        talk_stop(a);
+        return;
+    }
+    if (st.level != a->talk_level) {
+        a->talk_level = st.level;
+        a->win.redraw = true;
+    }
+}
+
+static int volume_at(const struct talk_layout *L, double x)
+{
+    double v = (x - L->track.x) * 100.0 / L->track.w;
+    return v < 0 ? 0 : v > 100 ? 100 : (int)(v + 0.5);
+}
+
+/* 0 = not on the panel, 1 = the button, 2 = the slider, 3 = the close mark, 4 = elsewhere on it. */
+static int talk_at(struct app *a, double x, double y)
+{
+    struct talk_layout L;
+    if (!talk_layout(a, &L) || !(x >= L.all.x && x < L.all.x + L.all.w && y >= L.all.y && y < L.all.y + L.all.h))
+        return 0;
+    if (x >= L.shut.x && x < L.shut.x + L.shut.w && y >= L.shut.y && y < L.shut.y + L.shut.h)
+        return 3;
+    if (x >= L.btn.x && x < L.btn.x + L.btn.w && y >= L.btn.y && y < L.btn.y + L.btn.h)
+        return 1;
+    if (x >= L.hit.x && x < L.hit.x + L.hit.w && y >= L.hit.y && y < L.hit.y + L.hit.h)
+        return 2;
+    return 4;
+}
+
+/* The slider moves with the pointer; the camera is told when it is let go. */
+static void volume_drag(struct app *a, double x)
+{
+    struct talk_layout L;
+    if (!talk_layout(a, &L))
+        return;
+    a->vol_val = volume_at(&L, x);
+    a->win.redraw = true;
+}
+
+static void volume_release(struct app *a)
+{
+    if (!a->vol_drag)
+        return;
+    a->vol_drag = false;
+    struct cctv_ctl *ctl = a->single >= 0 ? a->cam[a->single]->ctl : NULL;
+    if (ctl)
+        cctv_ctl_volume(ctl, a->vol_val);
+    a->win.redraw = true;
+}
+
+static void paint_talk(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct talk_layout L;
+    if (!talk_layout(a, &L))
+        return;
+    int over = talk_at(a, a->px, a->py);
+    struct cctv_view v = { .volume = -1 };
+    if (a->cam[a->single]->ctl)
+        cctv_ctl_view(a->cam[a->single]->ctl, &v);
+    struct cctv_talk_state st = { .state = CCTV_TALK_ENDED };
+    if (a->talk)
+        cctv_talk_state(a->talk, &st);
+    bool on = a->talk && st.state == CCTV_TALK_ON, starting = a->talk && st.state == CCTV_TALK_STARTING;
+    wlwin_round_fill(w, L.all.x, L.all.y, L.all.w, L.all.h, 10, 0x101418);
+    wlwin_text(w, L.all.x + 14, L.all.y + 6, "Talk to the camera", 1, 0xf0f2f5, L.all.w - 44);
+    wlwin_text(w, L.shut.x + 6, L.shut.y + 2, "x", 1, over == 3 ? 0xffffff : 0x9aa0a8, 0);
+    const char *label = on ? "Stop" : starting ? "Connecting..." : "Talk";
+    wlwin_drop(w, L.btn.x, L.btn.y, L.btn.w, L.btn.h, lm_button_radius(L.btn.h / 2), a->talk ? lm_theme.btn_red : over == 1 ? lm_theme.btn_green_lit : lm_theme.btn_green);
+    wlwin_text(w, L.btn.x + LM_MAX((L.btn.w - wlcard_text_w(label)) / 2, 2), L.btn.y + (L.btn.h - LM_FONT_H) / 2 - 1, label, 1, lm_theme.on_colour, L.btn.w - 4);
+    wlwin_round_fill(w, L.level.x, L.level.y, L.level.w, L.level.h, 6, 0x2a3038);          /* the microphone's meter */
+    if (on && a->talk_level > 0)
+        wlwin_round_fill(w, L.level.x, L.level.y, LM_MAX(L.level.h, L.level.w * a->talk_level / 100), L.level.h, 6, a->talk_level > 85 ? 0xe5484d : 0x46c46f);
+    if (!a->talk)
+        wlwin_text(w, L.level.x, L.level.y - 1, "Microphone is off", 1, 0x6c737c, L.level.w);
+    int vol = a->vol_drag ? a->vol_val : v.volume;
+    wlwin_text(w, L.all.x + 14, L.all.y + 68, "Speaker", 1, 0xc4c9d0, 70);
+    wlwin_round_fill(w, L.track.x, L.track.y, L.track.w, L.track.h, 4, 0x2a3038);
+    if (vol >= 0) {
+        int fx = L.track.w * vol / 100;
+        wlwin_round_fill(w, L.track.x, L.track.y, LM_MAX(fx, L.track.h), L.track.h, 4, lm_theme.accent);
+        wlwin_round_fill(w, L.track.x + fx - 8, L.track.y + L.track.h / 2 - 8, 16, 16, 8, a->vol_drag || over == 2 ? 0xffffff : 0xdfe3e8);
+    }
+    char num[24];
+    if (vol >= 0)
+        snprintf(num, sizeof(num), "%d %%", vol);
+    else
+        snprintf(num, sizeof(num), "%s", v.known ? "none" : "...");
+    wlwin_text(w, L.track.x + L.track.w + 14, L.all.y + 68, num, 1, 0xf0f2f5, 40);
 }
 
 static void alarm_menu(struct app *a)
@@ -2548,6 +2746,9 @@ static bool pad_centre(struct app *a, int *cx, int *cy)
     struct pos_layout L;
     if (pos_layout(a, &L))                  /* (the pad makes room for the positions) */
         *cy = LM_MAX(LM_MIN(*cy, L.all.y - PAD_R - 8), c->tile.y + PAD_R + 40);
+    struct talk_layout T;
+    if (talk_layout(a, &T))
+        *cy = LM_MAX(LM_MIN(*cy, T.all.y - PAD_R - 8), c->tile.y + PAD_R + 40);
     return true;
 }
 
@@ -2600,11 +2801,22 @@ static void speaker_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t b
     wlwin_fill(w, cx + 7, cy - 6, 1, 13, c);
 }
 
+static void mic_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_round_fill(w, cx - 4, cy - 9, 9, 14, 4, c);           /* the microphone */
+    wlwin_fill(w, cx - 7, cy - 2, 2, 5, c);                     /* the stand around it */
+    wlwin_fill(w, cx + 6, cy - 2, 2, 5, c);
+    wlwin_fill(w, cx - 6, cy + 3, 13, 2, c);
+    wlwin_fill(w, cx, cy + 5, 1, 4, c);
+    wlwin_fill(w, cx - 4, cy + 8, 9, 2, c);
+}
+
 /* ---- the window ---- */
 
 /* the left rail chooses what is shown, the right one does things with it */
 enum { B_ALL, B_CAM0, B_ADD = B_CAM0 + MAX_CAMS, B_AGAIN, B_COUNT };
-enum { S_SHOT, S_REC, S_SOUND, S_FOLDER, S_SHARE, S_NIGHT, S_POS, S_ALARM, S_ARCH, S_COUNT };
+enum { S_SHOT, S_REC, S_SOUND, S_FOLDER, S_SHARE, S_NIGHT, S_POS, S_TALK, S_ALARM, S_ARCH, S_COUNT };
 _Static_assert(B_COUNT <= WLRAIL_MAX && S_COUNT <= WLRAIL_MAX, "the rails hold the buttons");
 
 static void bell_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
@@ -2684,6 +2896,10 @@ static void side_rail(struct app *a, struct wlrail *S)
                                            .lite = lm_theme.btn_blue_lit, .show = true, .gap = true, .idle = !live_one };
     S->it[S_POS] = (struct wlrail_item){ .tip = one ? "Positions (P)" : "Positions (P): one camera alone", .icon = wlrail_ic_home, .base = lm_theme.btn_teal,
                                          .lite = lm_theme.btn_teal_lit, .show = true, .lit = a->pos_open && live_one, .idle = !live_one };
+    S->it[S_TALK] = (struct wlrail_item){ .tip = one ? (a->talk ? "Talking to the camera: it hears the microphone (T)" : "Talk to the camera and set its loudspeaker (T)")
+                                                      : "Talk (T): one camera alone",
+                                          .icon = mic_icon, .base = lm_theme.btn_purple, .lite = lm_theme.btn_purple_lit, .show = true,
+                                          .lit = a->talk_open && live_one, .idle = !live_one };
     S->it[S_ALARM] = (struct wlrail_item){ .tip = one ? "Alarms (L)" : "Alarms (L): one camera alone", .icon = bell_icon, .base = lm_theme.btn_amber,
                                            .lite = lm_theme.btn_amber_lit, .show = true, .lit = watched && live_one, .idle = !live_one };
     S->it[S_ARCH] = (struct wlrail_item){ .tip = !one ? "Recordings (A): one camera alone" : arch ? "Back to the live picture (A)" : "Recordings on the card (A)",
@@ -2787,6 +3003,14 @@ static void write_dump(struct app *a)
     }
     fprintf(f, "sound on=%d\n", a->sound);
     fprintf(f, "ptz cam=%d dir=%s\n", a->moving, a->moving >= 0 ? DIRECTION[a->move_dir] : "-");
+    struct talk_layout TL;
+    if (talk_layout(a, &TL)) {
+        struct cctv_talk_state ts = { .state = CCTV_TALK_ENDED };
+        if (a->talk)
+            cctv_talk_state(a->talk, &ts);
+        fprintf(f, "talk open=1 on=%d volume=%d\n", a->talk ? ts.state == CCTV_TALK_ON ? 2 : 1 : 0, a->cam[a->single]->view.volume);
+        fprintf(f, "tbtn 0 %d %d %d %d\ntvol 0 %d %d %d %d\n", TL.btn.x, TL.btn.y, TL.btn.w, TL.btn.h, TL.track.x, TL.track.y, TL.track.w, TL.track.h);
+    }
     for (int i = 0; i < a->n; i++)
         if (a->cam[i]->view.known)
             fprintf(f, "ctl %d night=%d lamp=%s\n", i, a->cam[i]->view.night, a->cam[i]->view.lamp);
@@ -2893,6 +3117,7 @@ static void paint(struct wlwin *w)
         paint_arch(a);
     else {
         paint_positions(a);
+        paint_talk(a);
         paint_pad(a);
     }
     int sy = w->bh - STAT_H;
@@ -2919,6 +3144,8 @@ static void paint(struct wlwin *w)
         snprintf(status, sizeof(status), "Enter: play  S: save  arrows: choose, other day  F: movement only  Esc: back");
     else if (recording && a->single >= 0 && !a->cam[a->single]->rec)
         snprintf(status, sizeof(status), "Recording %d other camera%s  -  Esc: all cameras", recording, recording > 1 ? "s" : "");
+    else if (a->talk_open)
+        snprintf(status, sizeof(status), "Space: microphone on / off  arrows: move  Esc: close (this ends the talking)");
     else if (a->pos_open)
         snprintf(status, sizeof(status), "1..4: go there  Shift+1..4: set this view  arrows: move  Esc: close");
     else if (a->single >= 0)
@@ -3139,6 +3366,8 @@ static void press_side(struct app *a, int b)
         night_menu(a);
     else if (b == S_POS && !arch)
         positions_toggle(a);
+    else if (b == S_TALK && !arch)
+        talk_toggle(a);
     else if (b == S_ALARM && !arch)
         alarm_menu(a);
     else if (b == S_ARCH)
@@ -3164,6 +3393,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         a->py = lm_fixed_to_double(args[k + 1].f);
     } else if (op == LM_WL_POINTER_EVT_LEAVE) {
         a->hover = a->rhover = a->shover = a->form.hot = -1;
+        volume_release(a);
         wlrail_release(&a->ran);
         wlrail_release(&a->san);
         if (!a->move_key)
@@ -3197,8 +3427,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         a->hover = h;
         a->rhover = rh;
         a->shover = sh;
-        if (a->pos_open)
+        if (a->pos_open || a->talk_open)
             w->redraw = true;               /* (what the pointer is on is lit) */
+        if (a->vol_drag)
+            volume_drag(a, a->px);
         if (a->arch >= 0 && !a->play)
             arch_pointer(a, op, args);
         return;
@@ -3206,6 +3438,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (args[3].u != 1) {
         wlrail_release(&a->ran);
         wlrail_release(&a->san);
+        if (args[2].u == 272)
+            volume_release(a);
         if (args[2].u == 272 && !a->move_key)
             move_stop(a);
         if (a->arch >= 0 && !a->play)
@@ -3251,6 +3485,24 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (pd != -1) {
         if (pd >= 0)
             move_start(a, pd, 0);
+        return;
+    }
+    if (a->talk_open) {
+        int at = talk_at(a, a->px, a->py);
+        if (at == 1) {
+            talk_press(a);
+        } else if (at == 2) {
+            struct cctv_view v = { .volume = -1 };
+            if (a->cam[a->single]->ctl)
+                cctv_ctl_view(a->cam[a->single]->ctl, &v);
+            if (v.volume >= 0) {
+                a->vol_drag = true;
+                volume_drag(a, a->px);
+            }
+        } else if (at == 0 || at == 3) {
+            talk_close(a);
+        }
+        w->redraw = true;
         return;
     }
     if (a->pos_open) {                      /* a click beside the panel puts it away */
@@ -3307,6 +3559,13 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             arch_key(a, ks);
         return;
     }
+    if (a->talk_open && (ks == LM_KS_Escape || ks == ' ' || ks == LM_KS_Return)) {
+        if (ks == LM_KS_Escape)
+            talk_close(a);
+        else
+            talk_press(a);
+        return;
+    }
     if (a->pos_open) {                      /* 1..4 go to a position, with Shift set it */
         if (args[2].u >= 2 && args[2].u < 2 + CCTV_POSITIONS) {
             if (w->mods & LM_MOD_SHIFT)
@@ -3336,6 +3595,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         press_side(a, S_NIGHT);
     } else if (ks == 'p' || ks == 'P') {
         press_side(a, S_POS);
+    } else if (ks == 't' || ks == 'T') {
+        press_side(a, S_TALK);
     } else if (ks == 'l' || ks == 'L') {
         press_side(a, S_ALARM);
     } else if (ks == 'a' || ks == 'A') {
@@ -3537,6 +3798,8 @@ int main(int argc, char **argv)
         timeout = wlrail_loop(&a.win, &a.san, &S, a.shover, timeout);
         if (cctvform_busy(&a.form) && (timeout < 0 || timeout > 100))
             timeout = 100;
+        if (a.talk && (timeout < 0 || timeout > 60))
+            timeout = 60;                   /* (the meter, and the thread that ends by itself) */
         if (!wlwin_step(&a.win, timeout))
             break;
         if (cctvform_tick(&a.form))
@@ -3544,6 +3807,7 @@ int main(int argc, char **argv)
         collect_jobs(&a);
         watch_steering(&a);
         collect_arch(&a);
+        talk_poll(&a);
         if (a.pos_ask >= 0 && now_ms() >= a.pos_ask_until) {
             a.pos_ask = -1;
             a.win.redraw = true;
@@ -3569,6 +3833,7 @@ int main(int argc, char **argv)
         pthread_mutex_unlock(&c->lock);
         poke(c);
     }
+    talk_close(&a);
     cctvform_close(&a.form);
     playback_free(a.play);
     cctv_arch_free(a.list);

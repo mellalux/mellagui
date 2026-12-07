@@ -26,6 +26,7 @@ struct cctv_view {
     bool known;                         /* the camera has told its settings */
     int night;                          /* CCTV_NIGHT_*, -1 = it has no such setting */
     char lamp[24];                      /* "Close", "KeepOpen", "Auto" ..., "" = it has no lamp */
+    int volume;                         /* the loudspeaker's volume 0..100, -1 = not known / it has none */
     char msg[160];                      /* the last thing worth saying ("" = nothing) */
     unsigned said;                      /* goes up with every message */
     unsigned stored[CCTV_POSITIONS + 1]; /* [n] goes up when the camera has taken a view as position n */
@@ -41,6 +42,8 @@ void cctv_ctl_move(struct cctv_ctl *c, const char *direction);
 void cctv_ctl_position(struct cctv_ctl *c, int n, bool save);
 /* Change the night picture (night >= 0) or the lamp (lamp != NULL); both are read back from the camera afterwards. */
 void cctv_ctl_night(struct cctv_ctl *c, int night, const char *lamp);
+/* The loudspeaker's volume ("fVideo.Volume", both channels), 0..100; only the last of several wishes in a row is sent. */
+void cctv_ctl_volume(struct cctv_ctl *c, int volume);
 /* Ask the camera for its settings. */
 void cctv_ctl_query(struct cctv_ctl *c);
 void cctv_ctl_view(struct cctv_ctl *c, struct cctv_view *out);

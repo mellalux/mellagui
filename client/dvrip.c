@@ -18,7 +18,7 @@
 #define WAIT_MS 6000
 
 enum { MSG_LOGIN = 1000, MSG_KEEPALIVE = 1006, MSG_SET = 1040, MSG_GET = 1042, MSG_PTZ = 1400, MSG_MONITOR = 1410, MSG_CLAIM = 1413, MSG_PLAYBACK = 1420,
-       MSG_PLAY_CLAIM = 1424, MSG_SUBSCRIBE = 1500, MSG_FILES = 1440 };
+       MSG_PLAY_CLAIM = 1424, MSG_SUBSCRIBE = 1500, MSG_FILES = 1440, MSG_TALK = 1430, MSG_TALK_DATA = 1432, MSG_TALK_CLAIM = 1434 };
 
 void dv_hash(const char *password, char out[9])
 {
@@ -222,9 +222,10 @@ static int dial(const char *host, int port, int wake_fd, char *err, size_t errsz
     return fd;
 }
 
-static bool send_msg(int fd, uint32_t session, uint32_t seq, int msg, const char *body, int wake_fd)
+/* One message with a body of `n` bytes (as they are: sound goes this way; a command is send_msg's text with a line end). */
+static bool send_bin(int fd, uint32_t session, uint32_t seq, int msg, const void *body, size_t n, int wake_fd)
 {
-    size_t n = strlen(body) + 2, total = HDR + n, done = 0;
+    size_t total = HDR + n, done = 0;
     uint8_t *m = calloc(1, total);
     if (!m)
         return false;
@@ -234,8 +235,7 @@ static bool send_msg(int fd, uint32_t session, uint32_t seq, int msg, const char
     m[14] = (uint8_t)msg;
     m[15] = (uint8_t)(msg >> 8);
     put32(m + 16, (uint32_t)n);
-    memcpy(m + HDR, body, n - 2);
-    m[total - 2] = '\n';
+    memcpy(m + HDR, body, n);
     int64_t deadline = now_ms() + WAIT_MS;
     while (done < total) {
         ssize_t k = send(fd, m + done, total - done, MSG_NOSIGNAL);
@@ -246,6 +246,20 @@ static bool send_msg(int fd, uint32_t session, uint32_t seq, int msg, const char
     }
     free(m);
     return done == total;
+}
+
+static bool send_msg(int fd, uint32_t session, uint32_t seq, int msg, const char *body, int wake_fd)
+{
+    size_t len = strlen(body);
+    char *t = malloc(len + 2);
+    if (!t)
+        return false;
+    memcpy(t, body, len);
+    t[len] = '\n';
+    t[len + 1] = 0;
+    bool ok = send_bin(fd, session, seq, msg, t, len + 2, wake_fd);
+    free(t);
+    return ok;
 }
 
 static bool read_all(int fd, uint8_t *buf, size_t n, int64_t deadline, int wake_fd)
@@ -381,6 +395,65 @@ int dv_start(struct dv_session *s, bool sub, int wake_fd, char *err, size_t errs
         return -1;
     }
     return 0;
+}
+
+int dv_talk_start(struct dv_session *s, int wake_fd, char *err, size_t errsz)
+{
+    if (s->ctl < 0) {
+        snprintf(err, errsz, "not logged in");
+        return -1;
+    }
+    s->data = dial(s->host, s->port, wake_fd, err, errsz);
+    if (s->data < 0)
+        return -1;
+    char body[512];
+    const char *fmt = "{\"Name\":\"OPTalk\",\"SessionID\":\"%s\",\"OPTalk\":{\"Action\":\"%s\",\"AudioFormat\":"
+                      "{\"BitRate\":128,\"EncodeType\":\"G711_ALAW\",\"SampleBit\":8,\"SampleRate\":8}}}";
+    snprintf(body, sizeof(body), fmt, s->idtext, "Claim");
+    struct json *j = send_msg(s->data, s->id, 0, MSG_TALK_CLAIM, body, wake_fd) ? read_reply(s->data, wake_fd) : NULL;
+    long long ret = j ? (long long)json_num(j, "Ret", -1) : -1;
+    json_free(j);
+    if (ret != 100) {
+        snprintf(err, errsz, "the camera did not take the sound (code %lld)", ret);
+        return -1;
+    }
+    snprintf(body, sizeof(body), fmt, s->idtext, "Start");
+    if (!send_msg(s->ctl, s->id, s->seq++, MSG_TALK, body, wake_fd)) {
+        snprintf(err, errsz, "the connection was lost");
+        return -1;
+    }
+    return 0;
+}
+
+bool dv_talk_send(struct dv_session *s, const uint8_t *alaw, size_t n, int wake_fd)
+{
+    if (s->data < 0 || n == 0 || n > 0xffff)
+        return false;
+    uint8_t *b = malloc(8 + n);
+    if (!b)
+        return false;
+    b[0] = 0; b[1] = 0; b[2] = 1; b[3] = 0xfa;
+    b[4] = DV_SOUND_ALAW;
+    b[5] = 2;                               /* 8000 samples a second, as in the sound the camera sends */
+    b[6] = (uint8_t)n;
+    b[7] = (uint8_t)(n >> 8);
+    memcpy(b + 8, alaw, n);
+    bool ok = send_bin(s->data, s->id, 0, MSG_TALK_DATA, b, 8 + n, wake_fd);
+    free(b);
+    return ok;
+}
+
+void dv_talk_stop(struct dv_session *s, int wake_fd)
+{
+    if (s->ctl >= 0) {
+        char body[512];
+        snprintf(body, sizeof(body), "{\"Name\":\"OPTalk\",\"SessionID\":\"%s\",\"OPTalk\":{\"Action\":\"Stop\"}}", s->idtext);
+        send_msg(s->ctl, s->id, s->seq++, MSG_TALK, body, wake_fd);
+    }
+    if (s->data >= 0) {
+        close(s->data);
+        s->data = -1;
+    }
 }
 
 int dv_keepalive(struct dv_session *s)

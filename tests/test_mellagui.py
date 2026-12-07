@@ -17636,6 +17636,12 @@ class TestServer(Base):
         self.start(FAKE_SYSTEMCTL_CTR='1', **env)
         self.to_service('Containers')
 
+    def scroll_down(self, pages=4):
+        ctl.tap(102)                                                              # Home first
+        for _ in range(pages):
+            ctl.tap(109)                                                          # Page Down: the page is longer than the window
+            time.sleep(0.1)
+
     def ctr_login(self):
         self.dump(r'^ctr state=0 ')
         self.rail('login')
@@ -17724,6 +17730,52 @@ class TestServer(Base):
         self.assertNotIn(' docker db ', self.dump(r'^ctr state=2 n=3 '))
         undo = self.dump(r'^history undo=')
         self.assertRegex(undo, r'(?m)^history undo=0 ')                           # nothing to take back
+
+    def test_dockers_images_and_volumes_are_listed_and_removed_after_the_question_and_one_in_use_is_refused(self):
+        self.ctr_start()
+        self.ctr_login()
+        text = self.dump(r'^dimages n=3 v=2 err=$')
+        self.assertRegex(text, r'(?m)^dimage 0 a1b2c3d4e5f6 name=nginx:1\.27 size=187MB created=3 weeks ago$')
+        self.assertRegex(text, r'(?m)^dimage 2 123456789abc name=<none> size=55MB created=3 weeks ago$')
+        self.assertRegex(text, r'(?m)^dvolume 0 pgdata driver=local$')
+        self.assertIn('docker images --format {{json .}}', self.helper_calls())
+        self.assertIn('docker volume ls --format {{json .}}', self.helper_calls())
+        self.scroll_down()
+        self.press('imgdel', 2)                                                   # the one without a name
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ESC)
+        self.dump(r'confirm=0 ')
+        self.assertFalse([c for c in self.helper_calls() if 'rmi' in c], 'no is no')
+        self.press('imgdel', 2)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Removed the image 123456789abc')
+        self.dump(r'^dimages n=2 v=2 ')
+        self.assertIn('docker rmi 123456789abc', self.helper_calls())
+        self.scroll_down(1)
+        self.press('imgdel', 0)                                                   # in use: Docker says no, nothing is forced
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'(?m)^msg=.*image is being used by running container')
+        self.assertFalse([c for c in self.helper_calls() if '--force' in c or ' -f' in c])
+        self.dump(r'^dimages n=2 v=2 ')
+        self.scroll_down()
+        self.press('voldel', 1)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Removed the volume olddata')
+        self.dump(r'^dimages n=2 v=1 ')
+        self.assertIn('docker volume rm olddata', self.helper_calls())
+        undo = self.dump(r'^history undo=')
+        self.assertRegex(undo, r'(?m)^history undo=0 ')
+
+    def test_without_docker_the_images_and_volumes_are_not_shown(self):
+        self.ctr_start()
+        open(os.path.join(self.root, 'fail-docker'), 'w').close()
+        self.ctr_login()
+        text = self.dump(r'^dimages n=0 v=0 err=images: ')
+        self.assertNotIn('hit imgdel', text)
+        self.assertNotIn('hit voldel', text)
 
     def test_the_mail_queue_is_listed_flushed_and_a_letter_is_deleted_after_the_question(self):
         self.start(FAKE_SYSTEMCTL_MAIL='1')

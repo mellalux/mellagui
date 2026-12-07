@@ -98,6 +98,15 @@ static const struct legdef k_hind = { true,
     { 0.060f, 0.040f, 0.028f },
     { { 0.042f, 0.030f, 0.100f }, { 0.040f, 0.030f, 0.100f }, { 0.038f, 0.026f, 0.058f } } };
 
+/* Held by the scruff (struct mcat_state `hang`): where the neck is, where the swing turns, the dangling legs (hip, knee, paw) and the tail. */
+static const float k_hang_neck[3] = { 0.0f, 0.580f, 0.120f };
+#define HANG_TOP 0.640f
+static const float k_hang_front[3][3] = { { 0.095f, 0.465f, 0.215f }, { 0.112f, 0.375f, 0.322f }, { 0.078f, 0.285f, 0.352f } };
+static const float k_hang_hind[3][3] = { { 0.100f, 0.250f, 0.205f }, { 0.150f, 0.180f, 0.300f }, { 0.118f, 0.055f, 0.272f } };
+static const float k_hang_tail[8][3] = {
+    { 0.0f, 0.230f, 0.080f }, { 0.0f, 0.150f, 0.060f }, { 0.0f, 0.085f, 0.080f }, { 0.0f, 0.045f, 0.140f },
+    { 0.010f, 0.030f, 0.215f }, { 0.030f, 0.035f, 0.285f }, { 0.050f, 0.060f, 0.335f }, { 0.065f, 0.105f, 0.355f } };
+
 /* ---- Tom's day: a timeline of what he does ------------------------------------------------------------------------------------------- */
 
 /* The day is made of CYCLES of CYCLE_LEN seconds. The first one is a script (sit, walk, hop twice, lie down); every other is made of random EPISODES (a stroll, a run,
@@ -546,6 +555,10 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     float lick = sinf(t * 15.0f) * wash;
     c->neck[1] += -0.135f * bow - 0.065f * nap - 0.020f * wash;
     c->neck[2] += 0.030f * bow + 0.020f * nap + 0.045f * wash;
+    /* held by the scruff: the neck is high up; (ox, oz) per metre below the scruff is the swing, to the viewer's right, in the body's frame */
+    float hang = sat(st.hang), sox = st.swing * c->cy * hang, soz = st.swing * c->sy * hang;
+    for (int k = 0; k < 3; k++)
+        c->neck[k] = mixf(c->neck[k], k_hang_neck[k], hang);
     c->glyph = glyph;
     c->nglyph = nglyph;
     memcpy(c->ldir, ldir, sizeof(c->ldir));
@@ -572,6 +585,7 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
         h.roll = mixf(h.roll, -0.20f * washm, wash);
     }
     h.pitch -= 0.22f * bow;                                              /* (stretching, he looks ahead) */
+    h.pitch += 0.16f * hang;                                             /* (held up, the chin goes down) */
     c->head_yaw = h.yaw;
     c->head_pitch = h.pitch;
     float ry[9], rx[9], rz[9];
@@ -584,6 +598,7 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     float tb = fmodf(t + 1.3f, 4.6f);                                    /* a blink every few seconds */
     c->eye_open = tb < 0.18f ? 1.0f - 0.92f * sinf(3.14159265f * tb / 0.18f) : 1.0f;
     c->eye_open = mixf(c->eye_open, 0.08f, fmaxf(nap, 0.75f * wash));
+    c->eye_open = mixf(c->eye_open, 0.55f * c->eye_open, hang);          /* ... and he puts up with it, eyes half shut */
 
     /* the body */
     c->n = 0;
@@ -603,10 +618,21 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             v[3] *= br;
             v[5] *= br;
         }
-        add(c, 0, d->part, v[0], v[1], v[2], v[3], v[4], v[5]);
+        if (hang > 0.0f) {                                               /* the trunk of the standing cat turned upright round the neck */
+            float up = k_hang_neck[1] + 0.82f * (v[2] - 0.255f), out = k_hang_neck[2] - (v[1] - 0.355f), rx = v[3], ry = v[4], rz = v[5];
+            v[1] = mixf(v[1], up, hang);
+            v[2] = mixf(v[2], out, hang);
+            v[3] = mixf(rx, rx * (d->mirror ? 0.80f : 0.84f), hang);
+            v[4] = mixf(ry, rz * 0.88f, hang);
+            v[5] = mixf(rz, ry * 0.78f, hang);
+        }
+        float ox = sox * (HANG_TOP - v[1]), oz = soz * (HANG_TOP - v[1]);
+        add(c, 0, d->part, v[0] + ox, v[1], v[2] + oz, v[3], v[4], v[5]);
         if (d->mirror)
-            add(c, 0, d->part, -v[0], v[1], v[2], v[3], v[4], v[5]);
+            add(c, 0, d->part, -v[0] + ox, v[1], v[2] + oz, v[3], v[4], v[5]);
     }
+    if (hang > 0.5f)                                                     /* the pinch of loose skin he hangs by */
+        add(c, 0, P_BODY, 0.0f, HANG_TOP - 0.018f, k_hang_neck[2] - 0.072f, 0.044f, 0.066f, 0.046f);
     /* the legs: each a tube hip - knee - ankle, with a paw and two toes; standing, the paws follow the gait (diagonal pairs together) and the knee is
      * found from the hip and the paw (two equal bones, bending back for a front leg and forward for a hind one) */
     for (int leg = 0; leg < 4; leg++) {
@@ -655,14 +681,35 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             paw[1] = mixf(paw[1], 0.318f + 0.018f * lick, wash);
             paw[2] = mixf(paw[2], 0.272f, wash);
         }
+        float toe_y = paw[1] - 0.004f, toe_z = paw[2] + 0.88f * pr[2];
+        if (hang > 0.0f) {                                               /* held up: the legs dangle, the paws pointing down */
+            const float (*hl)[3] = d->rear ? k_hang_hind : k_hang_front;
+            float sway = 0.012f * sinf(t * 3.1f + 1.7f * (float)leg);
+            for (int k = 0; k < 3; k++) {
+                hip[k] = mixf(hip[k], hl[0][k], hang);
+                knee[k] = mixf(knee[k], hl[1][k] + (k == 2 ? 0.5f * sway : 0.0f), hang);
+                paw[k] = mixf(paw[k], hl[2][k] + (k == 2 ? sway : 0.0f), hang);
+            }
+            float len = pr[2], thick = pr[1];
+            pr[1] = mixf(thick, 0.85f * len, hang);
+            pr[2] = mixf(len, 1.1f * thick, hang);
+            toe_y = mixf(paw[1] - 0.004f, paw[1] - 0.75f * pr[1], hang);
+            toe_z = mixf(paw[2] + 0.88f * len, paw[2] + 0.012f, hang);
+        }
         struct mcat_tube *tb = &c->tube[1 + leg];
         tb->n = 3;
         tb->part = P_BODY;
         float pts[3][4] = { { m * hip[0], hip[1], hip[2], d->tr[0] * 1.12f }, { m * knee[0], knee[1], knee[2], d->tr[1] * 1.12f }, { m * paw[0], paw[1] + 0.012f, paw[2], d->tr[2] * 1.12f } };       /* ... and so are the legs */
+        for (int i = 0; i < 3; i++) {
+            float below = HANG_TOP - pts[i][1];
+            pts[i][0] += sox * below;
+            pts[i][2] += soz * below;
+        }
         memcpy(tb->p, pts, sizeof(pts));
-        add(c, 0, P_PAW, m * paw[0], paw[1], paw[2], pr[0] * 1.08f, pr[1] * 1.06f, pr[2]);
+        float ox = sox * (HANG_TOP - paw[1]), oz = soz * (HANG_TOP - paw[1]);
+        add(c, 0, P_PAW, m * paw[0] + ox, paw[1], paw[2] + oz, pr[0] * 1.08f, pr[1] * 1.06f, pr[2]);
         for (int k = -1; k <= 1; k += 2)                                 /* two toes at the front of the paw */
-            add(c, 0, P_PAW, m * paw[0] + (float)k * 0.014f, paw[1] - 0.004f, paw[2] + 0.88f * pr[2], 0.014f, 0.014f, 0.016f);
+            add(c, 0, P_PAW, m * paw[0] + (float)k * 0.014f + ox, toe_y, toe_z + oz, 0.014f, 0.014f, 0.016f);
     }
     /* the tail: sitting it curls round the paws and its tip swishes; walking it stands up and sways */
     {
@@ -732,6 +779,13 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             tb->p[i][1] = mixf(sy, mixf(ts[i][1], tlow[i][1], low) + bob, stand);
             tb->p[i][2] = mixf(sz2, mixf(ts[i][2], tlow[i][2], low), stand);
             tb->p[i][3] = mixf(sr, ts[i][3], stand) * 1.12f;                    /* (a bushy tail) */
+            if (hang > 0.0f) {                                           /* held up: the tail hangs, its end curled forward */
+                for (int k = 0; k < 3; k++)
+                    tb->p[i][k] = mixf(tb->p[i][k], k_hang_tail[i][k] + (k == 0 ? 0.35f * tl[i][4] * sw2 : 0.0f), hang);
+                float below = HANG_TOP - tb->p[i][1];
+                tb->p[i][0] += sox * below;
+                tb->p[i][2] += soz * below;
+            }
         }
     }
     for (int k = 0; k < MCAT_TUBES; k++) {                               /* the segments and the box of every tube */
@@ -755,7 +809,7 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     add(c, 1, P_MUZZLE, 0.0f, 0.045f, 0.115f, 0.05f, 0.036f, 0.034f);
     add(c, 1, P_NOSE, 0.0f, 0.064f, 0.146f, 0.015f, 0.011f, 0.010f);
     for (int s = -1; s <= 1; s += 2) {
-        float fl = ear_flick(t, s < 0 ? 3.9f : 5.3f, s < 0 ? 0.5f : 2.1f);          /* the ears flick now and then, on their own */
+        float fl = fmaxf(ear_flick(t, s < 0 ? 3.9f : 5.3f, s < 0 ? 0.5f : 2.1f), 0.9f * hang);          /* the ears flick now and then, on their own (and lie back when he is held up) */
         add(c, 1, P_BODY, 0.070f * (float)s, 0.05f, 0.065f, 0.056f, 0.052f, 0.056f);                                   /* cheeks */
         add(c, 1, P_EAR, 0.068f * (float)s, 0.176f - 0.006f * fl, 0.0f, 0.042f, 0.040f, 0.020f);                      /* ears: a wide base ... */
         add(c, 1, P_EAR, (0.076f + 0.016f * fl) * (float)s, 0.212f - 0.010f * fl, -0.012f * fl, 0.024f, 0.034f, 0.014f);   /* ... and a point */

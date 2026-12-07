@@ -283,6 +283,11 @@ struct lm_wm {
     pid_t pet_pid;                      /* mellagui-tom, 0 = not running: wm_pet.c */
     int32_t pet_x, pet_y;               /* where its window is wanted: from the floor's left end, and above the floor */
     char pet_dock[48];                  /* the `tom-dock` the program was told last */
+    int pet_on, pet_on_next;            /* what he stands on: 0 floor (or in the air), a window's id (`perch`; applied by `place`) */
+    char pet_ledges[900];               /* the ledges the program was told last */
+    struct lm_timer *pet_timer;         /* looks for changed ledges while he is there */
+    bool pet_held;                      /* the user carries him by the scruff (`pet_grab`) */
+    struct lm_pointer_grab pet_grab;
     int pet_span;                       /* the floor's width the program was told last */
     bool cal_pending;                   /* a click started it: show it when its window appears */
     uint64_t cal_pending_ms;
@@ -515,6 +520,10 @@ void pet_map(struct lm_wm *wm, struct lm_window *w);
 void pet_fit(struct lm_wm *wm);                                     /* the outputs or the dock changed */
 bool pet_place(struct lm_wm *wm, struct lm_surface *surface, int32_t x, int32_t y);     /* false: not his surface */
 void pet_stop(struct lm_wm *wm);
+void pet_follow(struct lm_wm *wm);                                  /* a window moved: Tom goes with the one he is on */
+bool pet_press(struct lm_wm *wm, const struct lm_pick *pick);        /* a left press on him picks him up; true = the click is his */
+void pet_release(struct lm_wm *wm);                                  /* puts him down if he is held */
+bool pet_scene(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data);     /* paints him; false = `fn` said stop */
 /* A card window (menu.h "place"): a dialog (app id "mellagui.*.card"), a floating panel (".panel") or a tool panel (".tool") of a program, above its
  * parent, frameless, never focused. The two panels open where the user left them. */
 bool win_is_card(const struct lm_window *w);

@@ -155,7 +155,7 @@ extern const struct lm_interface lm_mellagui_tray_item_v1_interface;
 #define LM_MELLAGUI_SETTINGS_V1_VERSION        1
 #define LM_MELLAGUI_CAPTURE_V1_VERSION         1
 #define LM_MELLAGUI_TRAY_V1_VERSION            4
-#define LM_MELLAGUI_MENU_V1_VERSION            2
+#define LM_MELLAGUI_MENU_V1_VERSION            3
 
 /* ---- wl_display (version 1) ------------------------------------------------- */
 enum {
@@ -681,6 +681,10 @@ enum {
     LM_MELLAGUI_CAPTURE_V1_EVT_FAILED = 3,     /* "is" output index, reason: "no-output" "buffer" "size" "locked" "capture" */
 };
 
+/* Where the pinched scruff of Tom's picture is in his window while he is held: the compositor keeps that point at the pointer. */
+#define LM_PET_SCRUFF_X 118
+#define LM_PET_SCRUFF_Y 50
+
 /* ---- mellagui_menu_v1 (see menu.h) --------------------------------------------------------------------------------- */
 enum {
     LM_MELLAGUI_MENU_V1_REQ_DESTROY = 0,       /* "" */
@@ -688,8 +692,11 @@ enum {
     LM_MELLAGUI_MENU_V1_REQ_RAISE = 3,         /* "o" a surface of this program: bring its window forward (see menu.h) */
     LM_MELLAGUI_MENU_V1_REQ_WARP = 2,          /* "ii" move the pointer to this place of the surface it is over (surface pixels): see menu.h */
     LM_MELLAGUI_MENU_V1_REQ_PLACE = 4,         /* "oii" since 2: where a card window of this program opens, from its parent's top left corner (see menu.h) */
+    LM_MELLAGUI_MENU_V1_REQ_PERCH = 5,         /* "oi" since 3: what Tom's window stands on (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_CHOSEN = 0,        /* "i" the entry */
     LM_MELLAGUI_MENU_V1_EVT_CLOSED = 1,        /* "" the menu went away without a choice */
+    LM_MELLAGUI_MENU_V1_EVT_LEDGES = 2,        /* "s" since 3: the window tops Tom can stand on (see menu.h) */
+    LM_MELLAGUI_MENU_V1_EVT_HELD = 3,          /* "iii" since 3: Tom is carried with the pointer (see menu.h) */
 };
 
 /* ---- mellagui_tray_v1 / mellagui_tray_item_v1 (see tray.h) -------------------------------------------------------- */

@@ -1,11 +1,15 @@
 /*
- * mellagui-tom: Tom, the cat of the Matrix room, lives at the bottom of the desktop. Stage 1: he sits, walks, runs, hops and lies down there.
+ * mellagui-tom: Tom, the cat of the Matrix room, lives on the desktop: he sits, walks, runs, hops, washes, stretches and sleeps.
  *
  * He is a small see-through window (app id "mellagui.tom") that the compositor keeps on the floor - the bottom edge of the first screen (above a
- * dock that does not hide) - over the desktop's icons and cards and under every window (src/wm_pet.c). The window takes no pointer input, so a click
- * goes to what is under him. The setting `tom` starts and ends the program. Where he is is his own business: the width of the floor comes from the
+ * dock that does not hide) - and paints him over the windows, the panel and the dock (src/wm_pet.c). Only the cat himself takes
+ * the pointer (the input region follows his picture): a left press on him picks him up by the scruff - the compositor carries the window and sends
+ * `held`, he hangs and swings (G_HELD), and falls when let go. Everything else goes to what is under him. The setting `tom` starts and ends the program. Where he is is his own business: the width of the floor comes from the
  * read-only setting `tom-span`, the dock that is out from `tom-dock`, and he tells the compositor where to put the window (along the floor and above
  * it) with mellagui_menu_v1's `place`. A dock that comes out under him throws him into the air and he lands on it; when it goes, he drops.
+ *
+ * He climbs onto the windows too: mellagui_menu_v1's `ledges` says which window tops are free, he leaps onto one, lives there for a while, rides
+ * along when the window moves, leaps down again - and falls when the window goes (closed, minimized, covered, another workspace).
  *
  * The picture is client/matrixcat.c's cat, seen from a camera a little above him; the alpha comes from asking for every ray twice, over black and
  * over white. What he does is a small simulation of its own (`brain_step`).
@@ -41,17 +45,24 @@
 #define WALK_MS 0.42f                   /* metres a second */
 #define RUN_MS 1.15f
 #define TURN_RS 2.4f                    /* radians a second when he turns round */
-#define GRAVITY 900.0f                  /* pixels a second a second */
+#define GRAVITY 1500.0f                 /* pixels a second a second */
 #define TOSS_OVER 46.0f                 /* a toss carries him this far above where he lands */
 #define PAWS_UP 14.0f                   /* his paws are this far above the window's bottom edge */
+#define LEDGE_MAX 24
+#define LEDGE_IN 40.0f                  /* on a window top his middle stays this far from the ends of the free stretch */
+#define NONE (-1000.0f)                 /* nothing under him */
+#define HELD_YAW (PI_F + 1.20f)         /* held up, he is seen a little from the side: the pinched scruff shows */
 
 /* ---- what he does ------------------------------------------------------------------------------------------------------------ */
 
 /* on his feet (or sitting) on something; startled by the ground coming up; about to drop; flying; landing */
-enum { G_STAND, G_STARTLE, G_SLIP, G_FLY, G_LAND };
+enum { G_STAND, G_STARTLE, G_SLIP, G_FLY, G_LAND, G_HELD };
 
-enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_STATES };
-static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch" };
+enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_STATES };
+static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap" };
+
+/* a free stretch of a window's top: the window's id, its left edge, the stretch, and the top's height above the screen's bottom */
+struct ledge { int id; float wx, x0, x1, top; };
 
 struct brain {
 	uint32_t rng;
@@ -68,10 +79,19 @@ struct brain {
 	float dock_x0, dock_x1, dock_top;       /* the dock that is out: its ends along the floor and the height of its icons' tops (0 = none) */
 	float swap, swap_to, loose, loose_to, low, low_to;      /* the tail: which side, wrapped or loose, up or low */
 	float wash, bow, sleep;         /* struct mcat_state's, moving towards what the state wants */
+	float hang, swing, swing_v;     /* held by the scruff: struct mcat_state's, the swing a damped spring */
+	float carried_x, carried_v;     /* ... where he was carried a moment ago and how fast the pointer takes him */
 	float flick_in;                 /* seconds until the sitting tail may move to the other side */
 	bool bow_first, goes, dozes;    /* a stretch before anything else; a walk is meant; this lie is a sleep */
 	int mode;                       /* G_*: standing on something or on the way */
 	float mode_time;
+	struct ledge ledge[LEDGE_MAX];
+	int nledge;
+	int on;                         /* the window he stands on, 0 = the floor (or the dock) */
+	float on_wx;                    /* that window's left edge as last seen */
+	int aim, aim_next;              /* where a leap goes (a window's id, 0 the floor), -1 none; the one being got ready */
+	float aim_x, vx;                /* ... where there (from the window's left edge, or along the floor) and how fast he flies towards it */
+	bool eager;                     /* leaps at every chance (the tests: $MELLAGUI_TOM_CLIMB) */
 };
 
 static float rnd(struct brain *b)
@@ -102,29 +122,191 @@ static void brain_init(struct brain *b, uint32_t seed, float span)
 	b->wait = 2.0f;                 /* (the first sit is short: soon after he comes, he is seen to move) */
 	b->swap = b->swap_to = rnd(b) < 0.5f ? 0.0f : 1.0f;
 	b->flick_in = 6.0f + 10.0f * rnd(b);
+	b->aim = b->aim_next = -1;
 	enter(b, T_SIT);
 }
 
+/* What the floor holds under him: the dock that is out, or nothing but the floor. */
+static float floor_under(const struct brain *b)
+{
+	float mid = b->x + TOM_W * 0.5f;
+	if (b->dock_top <= PAWS_UP || mid < b->dock_x0 - 20.0f || mid > b->dock_x1 + 20.0f)
+		return 0.0f;
+	return b->dock_top - PAWS_UP;
+}
+
+/* The stretch of window `id` under his middle (`anywhere`: any stretch of it), NULL when there is none. */
+static const struct ledge *ledge_of(const struct brain *b, int id, bool anywhere)
+{
+	float mid = b->x + TOM_W * 0.5f;
+	for (int i = 0; i < b->nledge; i++)
+		if (b->ledge[i].id == id && (anywhere || (mid >= b->ledge[i].x0 + 10.0f && mid <= b->ledge[i].x1 - 10.0f)))
+			return &b->ledge[i];
+	return NULL;
+}
+
+/* The window's height when he stands where he stands now; NONE when his window is not under him any more. */
+static float support(const struct brain *b)
+{
+	if (b->on <= 0)
+		return floor_under(b);
+	const struct ledge *l = ledge_of(b, b->on, false);
+	return l ? l->top - PAWS_UP : NONE;
+}
+
+/* The highest thing under him that is not above `z`: where a fall ends. */
+static float below(const struct brain *b, float z, int *on)
+{
+	float mid = b->x + TOM_W * 0.5f, best = floor_under(b);
+	*on = 0;
+	if (best > z + 0.5f)
+		best = 0.0f;
+	for (int i = 0; i < b->nledge; i++) {
+		const struct ledge *l = &b->ledge[i];
+		float h = l->top - PAWS_UP;
+		if (mid >= l->x0 + 10.0f && mid <= l->x1 - 10.0f && h <= z + 0.5f && h > best) {
+			best = h;
+			*on = l->id;
+		}
+	}
+	return best;
+}
+
+/* The window tops changed. He goes with the one he is on (the compositor has already carried the picture). */
+static void brain_ledges(struct brain *b, const struct ledge *list, int n)
+{
+	b->nledge = LM_MIN(n, LEDGE_MAX);
+	if (b->nledge > 0)
+		memcpy(b->ledge, list, (size_t)b->nledge * sizeof(list[0]));
+	if (b->on <= 0)
+		return;
+	const struct ledge *l = ledge_of(b, b->on, true);
+	if (!l)
+		return;                 /* gone: he finds out by himself */
+	float d = l->wx - b->on_wx;
+	b->x += d;
+	b->target += d;
+	b->on_wx = l->wx;
+	b->z = l->top - PAWS_UP;        /* (up and down with it, also when he is about to lose his footing) */
+}
+
+
 /* the heading that goes to the right is pi / 2, to the left 3 pi / 2; pi faces the viewer, so every turn goes past the face */
-static float heading_to(const struct brain *b) { return b->target > b->x ? PI_F * 0.5f + 0.12f : PI_F * 1.5f - 0.12f; }
+static float heading_of(const struct brain *b, float to) { return to > b->x ? PI_F * 0.5f + 0.12f : PI_F * 1.5f - 0.12f; }
+static float heading_to(const struct brain *b) { return heading_of(b, b->target); }
+
+/* Where he can walk without leaving what he stands on (x of the window's left edge). */
+static void walk_range(const struct brain *b, float *lo, float *hi)
+{
+	const struct ledge *l = b->on > 0 ? ledge_of(b, b->on, false) : NULL;
+	*lo = 0.0f;
+	*hi = room_of(b);
+	if (b->on > 0) {
+		*lo = l ? l->x0 + LEDGE_IN - TOM_W * 0.5f : b->x;
+		*hi = l ? l->x1 - LEDGE_IN - TOM_W * 0.5f : b->x;
+		if (*hi < *lo)
+			*lo = *hi = b->x;
+	}
+}
+
+/* Where the leap being aimed lands now: false when its window has gone. */
+static bool aim_where(const struct brain *b, int aim, float *x, float *z)
+{
+	if (aim > 0) {
+		const struct ledge *l = NULL;
+		float mid_off = b->aim_x + TOM_W * 0.5f;
+		for (int i = 0; i < b->nledge; i++)             /* the stretch of that window the spot is on */
+			if (b->ledge[i].id == aim && b->ledge[i].wx + mid_off >= b->ledge[i].x0 && b->ledge[i].wx + mid_off <= b->ledge[i].x1)
+				l = &b->ledge[i];
+		if (!l)
+			return false;
+		*x = l->wx + b->aim_x;
+		*z = l->top - PAWS_UP;
+		return true;
+	}
+	struct brain there = *b;
+	there.x = b->aim_x;
+	*x = b->aim_x;
+	*z = floor_under(&there);
+	return true;
+}
+
+/* Get ready to leap onto window `id` (0 the floor) with his left edge going to `to`: walk closer first when it is far. */
+static void leap_to(struct brain *b, int id, float to)
+{
+	const struct ledge *l = NULL;
+	for (int i = 0; i < b->nledge; i++)
+		if (b->ledge[i].id == id && to + TOM_W * 0.5f >= b->ledge[i].x0 && to + TOM_W * 0.5f <= b->ledge[i].x1)
+			l = &b->ledge[i];
+	if (id > 0 && !l)
+		return;
+	b->aim_next = id;
+	b->aim_x = id > 0 ? to - l->wx : to;
+	b->goes = false;
+	if (fabsf(to - b->x) > 260.0f) {
+		float lo, hi, from = to + (to > b->x ? -180.0f : 180.0f);
+		walk_range(b, &lo, &hi);
+		from = from < lo ? lo : from > hi ? hi : from;
+		if (fabsf(from - b->x) > 30.0f) {
+			b->target = from;
+			b->run = rnd(b) < 0.25f ? 1.0f : 0.0f;
+			b->goes = true;
+		}
+	}
+	enter(b, T_RISE);
+}
+
+/* A leap to another place, if there is one to leap to: up onto a window, across to another, or down. */
+static bool maybe_leap(struct brain *b)
+{
+	if (b->on <= 0 && (b->nledge == 0 || (!b->eager && rnd(b) >= 0.30f)))
+		return false;
+	if (b->on > 0 && !b->eager && rnd(b) >= 0.28f)
+		return false;
+	int pick[LEDGE_MAX], n = 0;
+	for (int i = 0; i < b->nledge; i++)
+		if (b->ledge[i].id != b->on && b->ledge[i].x1 - b->ledge[i].x0 >= 2.0f * LEDGE_IN)
+			pick[n++] = i;
+	if (b->on > 0 && (n == 0 || rnd(b) < 0.6f)) {           /* down to the floor, past an end of the window when there is room */
+		const struct ledge *l = ledge_of(b, b->on, true);
+		float mid = b->x + TOM_W * 0.5f;
+		if (l)
+			mid = rnd(b) < 0.5f ? l->x0 - 90.0f : l->x1 + 90.0f;
+		float to = mid - TOM_W * 0.5f, room = room_of(b);
+		leap_to(b, 0, to < 0.0f ? 0.0f : to > room ? room : to);
+		return true;
+	}
+	if (n == 0)
+		return false;
+	const struct ledge *l = &b->ledge[pick[(int)(rnd(b) * (float)n) % n]];
+	float mid = l->x0 + LEDGE_IN + rnd(b) * (l->x1 - l->x0 - 2.0f * LEDGE_IN);
+	leap_to(b, l->id, mid - TOM_W * 0.5f);
+	return true;
+}
 
 static void decide(struct brain *b)
 {
-	float r = rnd(b), room = room_of(b);
-	if (!b->greeted)
+	float r = rnd(b), lo, hi;
+	bool first = !b->greeted;
+	if (first)
 		r = 0.3f;               /* soon after he comes he walks somewhere */
 	b->greeted = true;
 	b->hops = 0;
+	b->aim_next = -1;
 	b->goes = b->bow_first = b->dozes = false;
+	if ((!first || b->eager) && maybe_leap(b))
+		return;
+	walk_range(b, &lo, &hi);
+	float room = hi - lo;
 	if (r < 0.52f && room >= 40.0f) {
 		float reach = r < 0.12f ? 900.0f : 500.0f, to = b->x;
 		for (int i = 0; i < 8 && fabsf(to - b->x) < LM_MIN(120.0f, room * 0.3f); i++) {
-			to = b->x + (rnd(b) * 2.0f - 1.0f) * reach;
+			to = b->x - lo + (rnd(b) * 2.0f - 1.0f) * reach;
 			if (to < 0.0f)
 				to = -to;
 			if (to > room)
 				to = 2.0f * room - to;
-			to = to < 0.0f ? 0.0f : to > room ? room : to;
+			to = lo + (to < 0.0f ? 0.0f : to > room ? room : to);
 		}
 		b->target = to;
 		b->run = r < 0.12f ? 1.0f : 0.0f;
@@ -157,6 +339,10 @@ static float toward(float v, float goal, float step)
 /* what moves on its own whatever he does: the tail to where it is wanted, and the poses that come and go */
 static void brain_poses(struct brain *b, float dt)
 {
+	if (b->mode != G_HELD) {        /* let go: he rights himself in the air */
+		b->hang = toward(b->hang, 0.0f, dt * 5.0f);
+		b->swing = toward(b->swing, 0.0f, dt * 2.5f);
+	}
 	bool grounded = b->mode == G_STAND;
 	float washing = grounded && b->state == T_WASH && b->time < b->wait ? 1.0f : 0.0f;
 	float bowing = grounded && b->state == T_BOW && b->time < 2.2f ? 1.0f : 0.0f;
@@ -188,29 +374,100 @@ static bool turn_to(struct brain *b, float goal, float dt)
 	return false;
 }
 
-/* What is under him: the window's height above the screen's bottom when he stands there. */
-static float ground_under(const struct brain *b)
-{
-	float mid = b->x + TOM_W * 0.5f;
-	if (b->dock_top <= PAWS_UP || mid < b->dock_x0 - 20.0f || mid > b->dock_x1 + 20.0f)
-		return 0.0f;
-	return b->dock_top - PAWS_UP;
-}
-
 static void go_mode(struct brain *b, int mode)
 {
 	b->mode = mode;
 	b->mode_time = 0.0f;
 }
 
-/* The dock came out, went away, or he walked onto or off it. True while that takes all of him (what he was doing waits). */
+/* Down on something: window `on` (0 the floor or the dock) at height `z`. */
+static void land(struct brain *b, int on, float z)
+{
+	b->z = z;
+	b->vz = 0.0f;
+	b->on = on;
+	if (on > 0) {
+		const struct ledge *l = ledge_of(b, on, true);
+		b->on_wx = l ? l->wx : b->x;
+	} else {
+		float room = room_of(b);
+		b->x = b->x < 0.0f ? 0.0f : b->x > room ? room : b->x;
+	}
+	go_mode(b, G_LAND);
+}
+
+/* The user takes him by the scruff: whatever he was doing is over, and he hangs. */
+static void brain_pick(struct brain *b)
+{
+	go_mode(b, G_HELD);
+	enter(b, T_SETTLE);
+	b->on = 0;
+	b->aim = b->aim_next = -1;
+	b->hops = 0;
+	b->goes = b->bow_first = b->dozes = false;
+	b->stand = b->hang = 1.0f;
+	b->lie = b->walk = b->run = b->wash = b->bow = b->sleep = b->vz = 0.0f;
+	b->yaw = HELD_YAW;
+	b->carried_x = b->x;
+	b->carried_v = b->swing = b->swing_v = 0.0f;
+}
+
+static void brain_carry(struct brain *b, float x, float z)
+{
+	if (b->mode != G_HELD) {
+		b->x = x;
+		brain_pick(b);
+	}
+	b->x = x;
+	b->z = z;
+}
+
+/* Let go: he falls from where he is - onto a window that is under him (also one a little over his paws: put down on it), else to the floor. */
+static void brain_drop(struct brain *b)
+{
+	if (b->mode != G_HELD)
+		return;
+	int on;
+	float h = below(b, b->z + 30.0f, &on);
+	b->aim = -1;
+	b->vz = 0.0f;
+	go_mode(b, G_FLY);
+	if (h >= b->z)
+		land(b, on, h);
+}
+
+/*
+ * What he stands on: a window that moves or goes, the dock that comes out or hides, and the flights. True while that takes all of him (what he was
+ * doing waits).
+ */
 static bool brain_ground(struct brain *b, float dt)
 {
-	float under = ground_under(b);
+	float under = support(b);
 	bool walking = b->state == T_GO;
 	b->mode_time += dt;
 	switch (b->mode) {
+	case G_HELD: {                  /* the compositor carries him; here he only hangs and swings */
+		float v = (b->x - b->carried_x) / LM_MAX(dt, 0.001f);
+		b->carried_x = b->x;
+		b->carried_v += (v - b->carried_v) * LM_MIN(dt * 9.0f, 1.0f);
+		float to = -b->carried_v * 0.0007f;                     /* (what is below the hand trails behind it) */
+		to = to < -0.45f ? -0.45f : to > 0.45f ? 0.45f : to;
+		b->swing_v += (70.0f * (to - b->swing) - 4.0f * b->swing_v) * dt;
+		b->swing += b->swing_v * dt;
+		b->swing = b->swing < -0.55f ? -0.55f : b->swing > 0.55f ? 0.55f : b->swing;
+		b->stand = 1.0f;
+		b->lie = b->walk = 0.0f;
+		return true;
+	}
 	case G_STAND:
+		if (b->on > 0) {
+			if (under == NONE) {
+				go_mode(b, G_SLIP);
+				return true;
+			}
+			b->z = under;           /* (it goes up and down with the window) */
+			return false;
+		}
 		if (under > b->z + 0.5f)
 			go_mode(b, G_STARTLE);
 		else if (under < b->z - 0.5f)
@@ -227,46 +484,74 @@ static bool brain_ground(struct brain *b, float dt)
 		} else if (b->stand >= 1.0f && b->lie <= 0.0f && (walking || b->mode_time >= 0.3f)) {
 			b->crouch = 0.0f;
 			b->vz = sqrtf(2.0f * GRAVITY * (under - b->z + TOSS_OVER));
+			b->aim = -1;
 			go_mode(b, G_FLY);
 		} else {
 			b->crouch = LM_MIN(b->mode_time * 3.0f, 0.6f);
 		}
 		return true;
-	case G_SLIP:                    /* the dock melts away slowly: he stays a moment, then drops */
+	case G_SLIP: {                  /* what he stood on is going: he stays a moment, then drops */
+		bool window = b->on > 0;
 		b->lie = LM_MAX(b->lie - dt * 5.0f, 0.0f);
-		b->stand = LM_MIN(b->stand + dt * 4.0f, 1.0f);
+		b->stand = LM_MIN(b->stand + dt * (window ? 8.0f : 4.0f), 1.0f);
 		b->walk = 0.0f;
-		if (under >= b->z - 0.5f) {
+		if (window ? under != NONE : under >= b->z - 0.5f) {
 			go_mode(b, G_LAND);
-		} else if (b->stand >= 1.0f && b->lie <= 0.0f && (walking || b->mode_time >= 0.9f)) {
+		} else if (b->stand >= 1.0f && b->lie <= 0.0f && (walking || b->mode_time >= (window ? 0.2f : 0.9f))) {
 			b->vz = 0.0f;
+			b->aim = b->aim_next = -1;
+			b->on = 0;
 			go_mode(b, G_FLY);
 		}
 		return true;
-	case G_FLY:
+	}
+	case G_FLY: {
+		float was = b->z, tx = 0.0f, tz = 0.0f;
 		b->stand = 1.0f;
 		b->lie = b->walk = 0.0f;
 		b->vz -= GRAVITY * dt;
 		b->z += b->vz * dt;
-		b->tuck = LM_MAX(1.0f - fabsf(b->vz) / 300.0f, 0.0f);
+		b->tuck = LM_MAX(1.0f - fabsf(b->vz) / 400.0f, 0.0f);
 		b->stretch = 1.0f - b->tuck;
+		if (b->aim >= 0 && !aim_where(b, b->aim, &tx, &tz))
+			b->aim = -1;            /* what he leapt for has gone: he falls */
+		if (b->aim >= 0) {
+			float step = LM_MIN(b->vx * dt, fabsf(tx - b->x));
+			b->x += tx > b->x ? step : -step;
+			if (b->vz <= 0.0f && b->z <= tz) {
+				int to = b->aim;
+				b->x = tx;
+				b->aim = -1;
+				land(b, to, tz);
+			}
+			return true;
+		}
 		if (walking) {          /* a leap onto or off the dock carries on forward */
 			float step = LM_MIN((b->run > 0.5f ? RUN_MS : WALK_MS) * PPM * dt, fabsf(b->target - b->x));
 			b->x += b->target > b->x ? step : -step;
 		}
-		if (b->vz <= 0.0f && b->z <= under) {
-			b->z = under;
-			b->vz = 0.0f;
-			go_mode(b, G_LAND);
+		if (b->vz <= 0.0f) {
+			int on;
+			float h = below(b, was, &on);
+			if (b->z <= h)
+				land(b, on, h);
 		}
 		return true;
+	}
 	default:                        /* G_LAND */
 		b->walk = 0.0f;
 		b->crouch = LM_MAX(1.0f - b->mode_time / 0.25f, 0.0f);
+		if (b->on > 0 && under != NONE)
+			b->z = under;
 		if (b->mode_time >= 0.25f) {
 			go_mode(b, G_STAND);
-			if (b->state != T_TURN && b->state != T_GO && b->state != T_ROUND) {     /* he was not going anywhere: down again */
+			if (b->state == T_LEAP) {                               /* there: turn to the viewer and sit down */
+				b->goes = false;
+				b->goal = PI_F + (rnd(b) < 0.5f ? -1.0f : 1.0f) * (0.2f + 0.4f * rnd(b));
+				enter(b, T_ROUND);
+			} else if (b->state != T_TURN && b->state != T_GO && b->state != T_ROUND) {     /* he was not going anywhere: down again */
 				b->hops = 0;
+				b->aim_next = -1;
 				b->goes = b->bow_first = b->dozes = false;
 				enter(b, T_SETTLE);
 			}
@@ -291,7 +576,7 @@ static void brain_tick(struct brain *b, float dt)
 	case T_RISE:
 		b->stand = LM_MIN(b->time / 0.9f, 1.0f);
 		if (b->time >= 0.9f)
-			enter(b, b->bow_first ? T_BOW : b->hops > 0 ? T_HOP : b->goes ? T_TURN : T_SETTLE);
+			enter(b, b->bow_first ? T_BOW : b->hops > 0 ? T_HOP : b->goes ? T_TURN : b->aim_next >= 0 ? T_LEAP : T_SETTLE);
 		break;
 	case T_BOW:                     /* down in front, hold, up again */
 		b->stand = 1.0f;
@@ -320,7 +605,12 @@ static void brain_tick(struct brain *b, float dt)
 		float step = pace * k * dt;
 		b->walk = LM_MIN(k * 1.3f, 1.0f);
 		b->dist += LM_MIN(step, left) / PPM;
-		if (left <= step) {
+		if (left <= step && b->aim_next >= 0) {          /* where he leaps from */
+			b->x = b->target;
+			b->walk = b->run = 0.0f;
+			b->goes = false;
+			enter(b, T_LEAP);
+		} else if (left <= step) {
 			b->x = b->target;
 			b->walk = b->run = 0.0f;
 			b->goal = PI_F + (rnd(b) < 0.5f ? -1.0f : 1.0f) * (0.2f + 0.4f * rnd(b));
@@ -330,6 +620,34 @@ static void brain_tick(struct brain *b, float dt)
 			enter(b, T_ROUND);
 		} else {
 			b->x += b->target > b->x ? step : -step;
+		}
+		break;
+	}
+	case T_LEAP: {                  /* face it, gather himself, and go */
+		float tx, tz;
+		b->stand = 1.0f;
+		b->walk = 0.0f;
+		if (b->aim_next < 0 || !aim_where(b, b->aim_next, &tx, &tz)) {
+			b->aim_next = -1;
+			enter(b, T_SETTLE);
+			break;
+		}
+		if (!turn_to(b, heading_of(b, tx), dt)) {
+			b->walk = 0.5f;
+			b->time = 0.0f;
+			break;
+		}
+		b->crouch = LM_MIN(b->time / 0.35f, 1.0f);
+		if (b->time >= 0.45f) {
+			float apex = LM_MAX(b->z, tz) + TOSS_OVER, up = apex - b->z, down = apex - tz;
+			float flight = sqrtf(2.0f * up / GRAVITY) + sqrtf(2.0f * down / GRAVITY);
+			b->vz = sqrtf(2.0f * GRAVITY * up);
+			b->vx = fabsf(tx - b->x) / flight * 1.05f;
+			b->aim = b->aim_next;
+			b->aim_next = -1;
+			b->on = 0;
+			b->crouch = 0.0f;
+			go_mode(b, G_FLY);
 		}
 		break;
 	}
@@ -409,6 +727,8 @@ static void brain_step(struct brain *b, float dt)
 static void brain_span(struct brain *b, float span)
 {
 	b->span = span;
+	if (b->on > 0)
+		return;
 	if (b->x > room_of(b))
 		b->x = room_of(b);
 	if (b->target > room_of(b))
@@ -425,7 +745,7 @@ static int frame_ms(const struct brain *b)
 	switch (b->state) {
 	case T_GO: case T_HOP: return 45;
 	case T_SIT: return 125;
-	case T_WASH: case T_BOW: return 65;
+	case T_WASH: case T_BOW: case T_LEAP: return 50;
 	case T_LIE: return b->sleep >= 1.0f ? 220 : 170;
 	default: return 65;
 	}
@@ -455,13 +775,16 @@ static void fur_alphabet(void)
 		g_glyph[i] = lm_font_glyph(set[(i * 7) % n]);
 }
 
+static float g_shadow = 1.0f;           /* 0 while he flies: there is no floor right under him */
+
 static void pose(struct mcat *c, const struct brain *b, float t)
 {
+	g_shadow = b->mode == G_FLY || b->mode == G_HELD ? 0.0f : 1.0f;
 	static const float cam[3] = { 0.0f, CAM_H, -CAM_D }, lcol[3] = { 255.0f, 232.0f, 190.0f };
 	static const float ldir[3] = { -0.40f, 0.70f, -0.59f };
 	struct mcat_state st = { .x = 0.0f, .z = 0.0f, .yaw = b->yaw, .stand = b->stand, .lie = b->lie, .walk = b->walk, .dist = b->dist,
 				 .run = b->run * b->walk, .air = b->air, .crouch = b->crouch, .tuck = b->tuck, .stretch = b->stretch,
-				 .swap = b->swap, .loose = b->loose, .low = b->low, .wash = b->wash, .bow = b->bow, .sleep = b->sleep };
+				 .swap = b->swap, .loose = b->loose, .low = b->low, .wash = b->wash, .bow = b->bow, .sleep = b->sleep, .hang = b->hang, .swing = b->swing };
 	mcat_pose_state(c, t, &st, cam, g_glyph, MCAT_GLYPHS, ldir, lcol, 0.8f);
 	c->att_k = 0.016f;
 }
@@ -476,7 +799,7 @@ static float floor_shadow(const struct mcat *c, float x, float z)
 	if (d >= 1.6f)
 		return 0.0f;
 	float k = 1.0f - d / 1.6f;
-	return 0.55f * k * k * (1.6f - 0.6f * k) * LM_MAX(1.0f - 3.0f * c->air, 0.2f);
+	return g_shadow * 0.55f * k * k * (1.6f - 0.6f * k) * LM_MAX(1.0f - 3.0f * c->air, 0.2f);
 }
 
 /* The ray of window pixel (px, py): from the camera, unit direction `d`. */
@@ -628,7 +951,11 @@ struct app {
 	bool screen_off;
 	float span;
 	float dock_x0, dock_x1, dock_top;       /* the setting tom-dock */
-	int placed, placed_z;           /* what the compositor was told last */
+	int placed, placed_z, placed_on;        /* what the compositor was told last */
+	int input[20][4], ninput;               /* where the pointer finds him: the input region sent last */
+	struct ledge ledge[LEDGE_MAX];          /* mellagui_menu_v1 `ledges`, as it came */
+	int nledge;
+	bool ledges_new;
 	double t0, last;
 };
 
@@ -654,12 +981,55 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 		a->dock_x0 = a->dock_x1 = a->dock_top = 0.0f;
 }
 
+/* "id,wx,x0,x1,top;..." (menu.h) */
+static int ledges_parse(const char *list, struct ledge *out)
+{
+	int n = 0, id, used;
+	float wx, x0, x1, top;
+	while (n < LEDGE_MAX && sscanf(list, "%d,%f,%f,%f,%f;%n", &id, &wx, &x0, &x1, &top, &used) == 5) {
+		if (id > 0 && x1 >= x0)         /* (x0 = x1: where his window is, with no footing on it) */
+			out[n++] = (struct ledge){ id, wx, x0, x1, top };
+		list += used;
+	}
+	return n;
+}
+
+static void on_ledges(struct wlwin *w, const char *list)
+{
+	struct app *a = w->data;
+	a->nledge = ledges_parse(list, a->ledge);
+	a->ledges_new = true;
+}
+
 static void on_global(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
 {
 	(void)ver;
 	struct app *a = w->data;
 	if (!strcmp(iface, "mellagui_settings_v1"))
 		a->settings = wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, settings_event, a);
+}
+
+/* Where the pointer finds him: for every band of the picture (a tenth of its height) the stretch where he is solid. `ww` x `wh` = the surface. */
+static int input_of(const uint32_t *px, int pw, int ph, int ww, int wh, int r[20][4])
+{
+	int n = 0, band = (ph + 19) / 20;
+	for (int y0 = 0; y0 < ph && n < 20; y0 += band) {
+		int x0 = pw, x1 = -1;
+		for (int y = y0; y < ph && y < y0 + band; y += 2)
+			for (int x = 0; x < pw; x++)
+				if ((px[(size_t)y * pw + x] >> 24) > 200) {     /* (not his shadow) */
+					x0 = LM_MIN(x0, x);
+					x1 = LM_MAX(x1, x);
+				}
+		if (x1 < 0)
+			continue;
+		r[n][0] = x0 * ww / pw;
+		r[n][1] = y0 * wh / ph;
+		r[n][2] = (x1 + 1 - x0) * ww / pw;
+		r[n][3] = LM_MIN(band, ph - y0) * wh / ph;
+		n++;
+	}
+	return n;
 }
 
 static void paint(struct wlwin *w)
@@ -669,6 +1039,28 @@ static void paint(struct wlwin *w)
 		return;
 	pose(&a->cat, &a->brain, (float)(a->last - a->t0) + (float)(a->seed % 97));
 	render(&a->cat, w->pixels, w->pw, w->ph, w->pw);
+	int r[20][4], n = input_of(w->pixels, w->pw, w->ph, TOM_W, TOM_H, r);
+	if (n != a->ninput || memcmp(r, a->input, (size_t)n * sizeof(r[0]))) {
+		memcpy(a->input, r, (size_t)n * sizeof(r[0]));
+		a->ninput = n;
+		wlwin_input_rects(w, (const int (*)[4])r, n);
+	}
+}
+
+static void on_held(struct wlwin *w, bool on, int x, int y)
+{
+	struct app *a = w->data;
+	if (!a->born)
+		return;
+	if (on) {
+		brain_carry(&a->brain, (float)x, (float)y);
+	} else if (a->brain.mode == G_HELD) {
+		a->brain.x = (float)x;
+		a->brain.z = (float)y;
+		brain_drop(&a->brain);
+		a->placed = a->placed_z = a->placed_on = -2;    /* (say again where he is) */
+	}
+	a->ledges_new = true;           /* (news: draw at once) */
 }
 
 /* what the tests look at ($MELLAGUI_TOM_DUMP): a line about where he is and what he does */
@@ -680,16 +1072,17 @@ static void dump(const struct app *a)
 	FILE *f = fopen(path, "w");
 	if (!f)
 		return;
-	fprintf(f, "state=%s x=%d z=%d span=%d resting=%d\n", state_name[a->brain.state], a->placed, a->placed_z, (int)a->span, a->screen_off ? 1 : 0);
+	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
+		a->screen_off ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0);
 	fclose(f);
 }
 
 static int run(uint32_t seed)
 {
 	static struct app a;
-	static const struct wlwin_ops ops = { .global = on_global, .paint = paint };
+	static const struct wlwin_ops ops = { .global = on_global, .paint = paint, .ledges = on_ledges, .held = on_held };
 	a.seed = seed;
-	a.placed = a.placed_z = -1;
+	a.placed = a.placed_z = a.placed_on = -2;
 	wlwin_argb();
 	if (wlwin_connect(&a.win, "mellagui-tom", &ops, &a) < 0)
 		return 1;
@@ -713,11 +1106,18 @@ static int run(uint32_t seed)
 			a.brain.dock_x0 = a.dock_x0;
 			a.brain.dock_x1 = a.dock_x1;
 			a.brain.dock_top = a.dock_top;
-			a.brain.z = ground_under(&a.brain);     /* (he comes where the floor is, without a jump) */
+			a.brain.z = floor_under(&a.brain);      /* (he comes where the floor is, without a jump) */
+			a.brain.eager = getenv("MELLAGUI_TOM_CLIMB") != NULL;
+			a.ledges_new = true;
 			a.born = true;
 			a.win.redraw = true;
 		}
-		if (dt < (float)frame_ms(&a.brain) * 0.0009f && !a.screen_off)
+		bool news = a.ledges_new;
+		if (news) {                     /* the windows moved: at once */
+			brain_ledges(&a.brain, a.ledge, a.nledge);
+			a.ledges_new = false;
+		}
+		if (dt < (float)frame_ms(&a.brain) * 0.0009f && !a.screen_off && !news)
 			continue;               /* (events woke us early) */
 		a.last = now;
 		if (a.screen_off) {
@@ -730,11 +1130,21 @@ static int run(uint32_t seed)
 		a.brain.dock_x1 = a.dock_x1;
 		a.brain.dock_top = a.dock_top;
 		brain_step(&a.brain, dt);
-		int x = (int)lrintf(a.brain.x), z = (int)lrintf(a.brain.z);
-		bool moved = x != a.placed || z != a.placed_z;
+		int on = a.brain.on, x, z;
+		if (on > 0) {                   /* from the window's corner: he goes where it goes */
+			x = (int)lrintf(a.brain.x - a.brain.on_wx);
+			z = -(int)PAWS_UP;
+		} else {
+			x = (int)lrintf(a.brain.x);
+			z = (int)lrintf(a.brain.z);
+		}
+		bool moved = x != a.placed || z != a.placed_z || on != a.placed_on;
 		if (moved) {
 			a.placed = x;
 			a.placed_z = z;
+			if (on != a.placed_on)
+				wlwin_perch_self(&a.win, on);
+			a.placed_on = on;
 			wlwin_place_self(&a.win, x, z);
 		}
 		if (moved || state != a.brain.state)
@@ -782,6 +1192,13 @@ static bool pose_named(struct brain *b, const char *name)
 	if (!strcmp(name, "wash-side")) {
 		b->yaw = PI_F * 0.5f + 0.35f;
 		b->wash = -1.0f;
+		return true;
+	}
+	if (!strcmp(name, "held") || !strcmp(name, "held-swing")) {
+		b->yaw = HELD_YAW;
+		b->stand = b->hang = 1.0f;
+		b->mode = G_HELD;
+		b->swing = name[4] ? 0.35f : 0.0f;
 		return true;
 	}
 	if (!strcmp(name, "stretch")) {
@@ -886,7 +1303,7 @@ static int selftest(void)
 			CHECK(b.stand >= 0.0f && b.stand <= 1.0f && b.lie >= 0.0f && b.lie <= 1.0f && !(b.stand > 0.0f && b.lie > 0.0f));
 			was = b.x;
 		}
-		CHECK(seen == (1u << T_STATES) - 1u);
+		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP)));   /* (no windows here: nothing to leap onto) */
 		CHECK(ran);
 		brain_span(&b, 300.0f);
 		CHECK(b.x <= 60.0f && b.target <= 60.0f);
@@ -947,8 +1364,112 @@ static int selftest(void)
 		}
 		CHECK(on && off);
 	}
+	{       /* a window: a leap up onto it, a ride, and a fall when it goes */
+		struct brain b;
+		struct ledge l = { 5, 600.0f, 600.0f, 1100.0f, 400.0f };
+		brain_init(&b, 9, 2000.0f);
+		b.x = 100.0f;
+		b.wait = 1000.0f;
+		brain_ledges(&b, &l, 1);
+		leap_to(&b, 5, 700.0f);
+		bool flew = false;
+		for (int i = 0; i < 30 * 20 && !(b.on == 5 && b.mode == G_STAND && b.state == T_SIT); i++) {
+			brain_step(&b, 1.0f / 30.0f);
+			flew = flew || (b.mode == G_FLY && b.on == 0 && b.stand == 1.0f);
+			b.wait = 1000.0f;
+		}
+		CHECK(flew);
+		CHECK(b.on == 5 && b.z == 400.0f - PAWS_UP && fabsf(b.x - 700.0f) < 1.0f);
+		l.wx += 50.0f;
+		l.x0 += 50.0f;
+		l.x1 += 50.0f;
+		l.top += 30.0f;
+		brain_ledges(&b, &l, 1);
+		brain_step(&b, 1.0f / 30.0f);
+		CHECK(fabsf(b.x - 750.0f) < 1.0f && b.z == 430.0f - PAWS_UP && b.on == 5 && b.mode == G_STAND);
+		brain_ledges(&b, NULL, 0);              /* closed */
+		for (int i = 0; i < 90; i++) {
+			brain_step(&b, 1.0f / 30.0f);
+			CHECK(b.mode != G_FLY || b.stand == 1.0f);
+		}
+		CHECK(b.on == 0 && b.z == 0.0f && b.mode == G_STAND);
+		/* a window taken too high: he is carried with it a moment and falls from there, not from where it was */
+		l = (struct ledge){ 7, 300.0f, 300.0f, 800.0f, 400.0f };
+		brain_ledges(&b, &l, 1);
+		b.x = 400.0f;
+		land(&b, 7, 400.0f - PAWS_UP);
+		l = (struct ledge){ 7, 900.0f, 0.0f, 0.0f, 1000.0f };
+		brain_ledges(&b, &l, 1);
+		CHECK(fabsf(b.x - 1000.0f) < 1.0f && b.z == 1000.0f - PAWS_UP);
+		for (int i = 0; i < 90 && b.mode != G_FLY; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.mode == G_FLY && b.on == 0 && b.z > 950.0f && fabsf(b.x - 1000.0f) < 1.0f);
+		for (int i = 0; i < 150; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.on == 0 && b.z == 0.0f && b.mode == G_STAND);
+		/* a window that goes while he is on the way to it: he comes down on the floor */
+		l = (struct ledge){ 6, 900.0f, 900.0f, 1400.0f, 500.0f };
+		brain_ledges(&b, &l, 1);
+		b.x = 800.0f;
+		leap_to(&b, 6, 1000.0f);
+		for (int i = 0; i < 300 && b.mode != G_FLY; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.mode == G_FLY);
+		brain_step(&b, 0.2f);
+		brain_ledges(&b, NULL, 0);
+		for (int i = 0; i < 150; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.on == 0 && b.z == 0.0f && b.mode == G_STAND);
+	}
+	{       /* taken by the scruff: he hangs, swings behind the hand, and lands where he is let go */
+		struct brain b;
+		struct ledge l = { 4, 700.0f, 700.0f, 1200.0f, 400.0f };
+		brain_init(&b, 3, 2000.0f);
+		brain_ledges(&b, &l, 1);
+		brain_carry(&b, 100.0f, 500.0f);
+		CHECK(b.mode == G_HELD && b.hang == 1.0f && b.stand == 1.0f);
+		float most = 0.0f;
+		for (int i = 0; i < 30; i++) {
+			brain_carry(&b, 100.0f + 20.0f * (float)i, 500.0f);
+			brain_step(&b, 1.0f / 30.0f);
+			most = LM_MIN(most, b.swing);
+			CHECK(b.mode == G_HELD && b.z == 500.0f);
+		}
+		CHECK(most < -0.2f);                    /* to the right: his feet trail to the left */
+		brain_carry(&b, 800.0f, 470.0f);        /* over the window, and let go */
+		brain_drop(&b);
+		for (int i = 0; i < 120; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.on == 4 && b.z == 400.0f - PAWS_UP && b.mode == G_STAND && b.hang == 0.0f && b.swing == 0.0f);
+		brain_carry(&b, 100.0f, 600.0f);        /* off it again, and let go over nothing */
+		brain_drop(&b);
+		CHECK(b.mode == G_FLY);
+		for (int i = 0; i < 150; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.on == 0 && b.z == 0.0f && b.mode == G_STAND);
+	}
+	{       /* hours among three windows: he goes up, across and down, and never stands on air */
+		struct brain b;
+		struct ledge l[3] = { { 1, 100.0f, 100.0f, 700.0f, 300.0f }, { 2, 800.0f, 800.0f, 1300.0f, 550.0f }, { 3, 1500.0f, 1500.0f, 1640.0f, 200.0f } };
+		bool seen[4] = { false, false, false, false };
+		int downs = 0, before = 0;
+		brain_init(&b, 13, 2000.0f);
+		brain_ledges(&b, l, 3);
+		for (int i = 0; i < 4 * 3600 * 30 && !bad; i++) {
+			brain_step(&b, 1.0f / 30.0f);
+			CHECK(b.x > -200.0f && b.x < 2000.0f && b.z >= 0.0f && b.z <= 550.0f + TOSS_OVER);
+			if (b.mode == G_STAND) {
+				CHECK(b.on >= 0 && b.on <= 3);
+				CHECK(fabsf(b.z - support(&b)) < 0.5f);
+				seen[b.on] = true;
+				downs += before > 0 && b.on == 0;
+				before = b.on;
+			}
+		}
+		CHECK(seen[0] && seen[1] && seen[2] && seen[3] && downs > 3);
+	}
 	/* the picture: see-through corners, a solid middle, colour never above alpha, nothing cut off at the top and the sides */
-	static const char *const names[] = { "sit", "walk", "run", "lie", "hop", "left", "behind", "loose", "loose-left", "low", "wash", "wash-side", "stretch", "sleep" };
+	static const char *const names[] = { "sit", "walk", "run", "lie", "hop", "left", "behind", "loose", "loose-left", "low", "wash", "wash-side", "stretch", "sleep", "held", "held-swing" };
 	static uint32_t px[TOM_W * TOM_H];
 	for (int n = 0; n < (int)(sizeof(names) / sizeof(names[0])); n++) {
 		struct brain b;

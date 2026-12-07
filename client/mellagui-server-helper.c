@@ -29,6 +29,7 @@
 #include "srvcont.h"
 #include "srvdisk.h"
 #include "srvfstab.h"
+#include "srvmail.h"
 #include "srvrules.h"
 #include "srvufw.h"
 
@@ -1079,6 +1080,39 @@ static void ctr_cmd(const char *line)
     done(run(argv, out, sizeof(out)), out, past);
 }
 
+/* `mail list` - Postfix's queue (postqueue -j: reading); `mail flush` - try to send what waits now (postqueue -f); `mail del ID` - take one letter out of the
+ * queue for good (postsuper -d ID: the id must be of letters and digits, and it is ONE letter: never "ALL"). */
+static void mail_cmd(const char *line)
+{
+    char buf[200], *sv, out[60000];
+    snprintf(buf, sizeof(buf), "%.190s", line + 5);
+    char *verb = strtok_r(buf, " ", &sv), *id = strtok_r(NULL, " ", &sv);
+    if (verb && !strcmp(verb, "list") && !id) {
+        const char *argv[] = { "postqueue", "-j", NULL };
+        int rc = run(argv, out, 30000);
+        if (rc == 0 || (rc == 1 && strstr(out, "queue is empty")))
+            reply_data("ok", rc == 0 ? out : "", rc == 0 ? strlen(out) : 0);
+        else
+            reply("err", "%.1500s", rc == 127 || rc == -1 ? "postqueue is not installed here (Postfix)" : out[0] ? out : "postqueue did not answer");
+        return;
+    }
+    if (verb && !strcmp(verb, "flush") && !id) {
+        const char *argv[] = { "postqueue", "-f", NULL };
+        done(run(argv, out, sizeof(out)), out, "The queue is being sent");
+        return;
+    }
+    if (verb && !strcmp(verb, "del") && id && !strtok_r(NULL, " ", &sv) && srv_mail_id_ok(id) && strcmp(id, "ALL")) {
+        const char *argv[] = { "postsuper", "-d", id, NULL };
+        int rc = run(argv, out, sizeof(out));
+        if (rc == 0 && strstr(out, "removed"))
+            reply("ok", "removed");
+        else
+            reply("err", "%.1500s", out[0] ? out : "That letter is not in the queue");
+        return;
+    }
+    reply("err", "Not something this program does");
+}
+
 static void group_cmd(const char *line)
 {
     char buf[1024], *sv, out[2000];
@@ -1647,6 +1681,8 @@ int main(void)
                 disk_cmd(cmd);
             } else if (!strncmp(cmd, "ctr ", 4)) {
                 ctr_cmd(cmd);
+            } else if (!strncmp(cmd, "mail ", 5)) {
+                mail_cmd(cmd);
             } else if (!strncmp(cmd, "apache ", 7)) {
                 apache_cmd(cmd);
             } else if (!strncmp(cmd, "ufw ", 4)) {

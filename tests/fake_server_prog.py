@@ -26,6 +26,7 @@ $MELLAGUI_HELPER_BIN names). Every call is appended to $FAKE_HELPER_LOG.
   exportfs -ra             refuses an etc/exports with the word BROKEN in it (or while $root/fail-exportfs exists)
   docker ps / lxc list     the containers of $root/docker-state ("NAME IMAGE STATE") and $root/lxd-state ("NAME TYPE STATE ADDRESS"), a default pair each;
                            docker fails while $root/fail-docker exists; docker|lxc start|stop|restart NAME change the state
+  postqueue -j / -f, postsuper -d ID    Postfix's queue: $root/mailq (JSON lines, two letters to begin with); -d takes one out
   chpasswd                 puts "NAME PASSWORD" lines into $MELLAGUI_HELPER_ROOT/passwords (the log has the name only)
 """
 import os, sys
@@ -372,6 +373,30 @@ if name in ('docker', 'lxc'):
                 f.write(' '.join(r) + '\n')
         print(target)
     sys.exit(0)
+if name in ('postqueue', 'postsuper'):
+    import json, time
+    qpath = root + '/mailq'
+    if not os.path.exists(qpath):                                                  # two letters that wait: one deferred with a reason, one fresh
+        now = int(time.time())
+        with open(qpath, 'w') as f:
+            f.write(json.dumps({'queue_name': 'deferred', 'queue_id': '4F1A2B3C4D', 'arrival_time': now - 7200, 'message_count': 1, 'message_size': 2048, 'forced_expire': False,
+                                'sender': 'ada@example.org', 'recipients': [{'address': 'bob@far.example', 'delay_reason': 'connect to far.example[203.0.113.7]:25: Connection timed out'}, {'address': 'cy@far.example', 'delay_reason': 'x'}]}) + '\n')
+            f.write(json.dumps({'queue_name': 'active', 'queue_id': '9Z8Y7X6W5V', 'arrival_time': now - 30, 'message_count': 1, 'message_size': 512, 'forced_expire': False,
+                                'sender': '', 'recipients': [{'address': 'root@localhost'}]}) + '\n')
+    lines = [l for l in open(qpath).read().splitlines() if l.strip()]
+    if name == 'postqueue' and args == ['-j']:
+        print('\n'.join(lines))
+        sys.exit(0)
+    if name == 'postqueue' and args == ['-f']:
+        sys.exit(0)
+    if name == 'postsuper' and args[:1] == ['-d']:
+        keep = [l for l in lines if json.loads(l)['queue_id'] != args[1]]
+        if len(keep) == len(lines):
+            print('postsuper: Error: %s: No such queue file' % args[1])
+            sys.exit(1)
+        open(qpath, 'w').write(''.join(l + '\n' for l in keep))
+        print('postsuper: %s: removed\npostsuper: Deleted: 1 message' % args[1])
+        sys.exit(0)
 if name == 'chpasswd':
     with open(root + '/passwords', 'a') as f:
         f.write(sys.stdin.readline().replace(':', ' ', 1))

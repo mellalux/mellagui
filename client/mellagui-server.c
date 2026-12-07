@@ -67,6 +67,7 @@
 #include "srvcont.h"
 #include "srvcron.h"
 #include "srvdisk.h"
+#include "srvmail.h"
 #include "srvtimer.h"
 #include "srvfstab.h"
 #include "srvedit.h"
@@ -293,15 +294,15 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE, H_MAILFLUSH, H_MAILDEL, H_MAILLOOK
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile", "mailflush", "maildel", "maillook" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
-enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER };    /* what was asked for before logging in */
-enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK, T_CTR, T_CTRL };     /* the requests of the helper */
+enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER, PEND_MAIL };    /* what was asked for before logging in */
+enum { T_UNIT = 1, T_READ, T_WRITE, T_PREV, T_CUR, T_SSHD, T_CONFIRM, T_REVERT, T_ACCT, T_NETR, T_UFWS, T_UFW, T_APT, T_POWER, T_SMBU, T_DISK, T_CTR, T_CTRL, T_MAILQ };     /* the requests of the helper */
 /* A step that can be taken back. Index 0 of a pair is how it was before the step, 1 how the step left it. */
 enum step_kind { ST_SWITCH, ST_FILE, ST_DISCARD, ST_ACCT };
 /* What a press on the Users / Groups pages asks for; the card kinds are the ones that open one (the fields of each are in acct_field). */
@@ -495,6 +496,9 @@ struct app {
     struct srv_ctr ctr[SRV_CTR_MAX];    /* the containers of Docker and LXD (the helper reads them: for the administrator) */
     int nctr, ctr_state;                /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (ctr_err says why) */
     char ctr_err[300];
+    struct srv_mail mq[SRV_MAIL_MAX];   /* Postfix's queue (the helper reads it: for the administrator) */
+    int nmq, mq_state;                  /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (mq_err says why) */
+    char mq_err[300];
     char ctr_log_for[96], ctr_log_err[200];     /* the container whose log is open ("ENGINE NAME", "" = none), and why it could not be read */
     char *ctr_log;                              /* its text (the newest lines) */
     bool ctr_log_wait;
@@ -522,7 +526,7 @@ struct app {
     bool web_scanned, web_mods_open, wfocus;
     char web_filter[48];
     struct {                            /* C_WEB: what is asked before it goes off */
-        bool mod, on, share, nfs, ctr;
+        bool mod, on, share, nfs, ctr, mail;
         char name[64];
     } webop;
     /* File Sharing: the exports of NFS (text of /etc/exports: the draft's when it has a change, else the file's) */
@@ -4057,6 +4061,8 @@ static void disk_health(struct app *a, const char *name)
 
 static void ctr_act(struct app *a, const char *engine, const char *name, int verb);
 static void timer_act(struct app *a, const char *unit, int verb);
+static void mail_flush(struct app *a);
+static bool has_unit(const struct entry *e, const char *unit);
 
 static void run_pending(struct app *a)
 {
@@ -4085,6 +4091,8 @@ static void run_pending(struct app *a)
         web_ask(a, a->pend.j >= 2, a->pend.path, a->pend.j % 2);
     else if (what == PEND_REBOOT)
         reboot_ask(a);
+    else if (what == PEND_MAIL)
+        mail_flush(a);
     else if (what == PEND_TIMER)
         timer_act(a, a->pend.path, a->pend.j);
     else if (what == PEND_CTR) {
@@ -4189,6 +4197,18 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         a->win.redraw = true;
         break;
     }
+    case T_MAILQ:
+        a->nmq = 0;
+        if (ok) {
+            a->nmq = srv_mail_parse(text, a->mq, SRV_MAIL_MAX);
+            a->mq_state = 2;
+            a->mq_err[0] = 0;
+        } else {
+            a->mq_state = 3;
+            snprintf(a->mq_err, sizeof(a->mq_err), "%.250s", why[0] ? why : "Nothing answered");
+        }
+        a->win.redraw = true;
+        break;
     case T_CTRL:
         a->ctr_log_wait = false;
         free(a->ctr_log);
@@ -4239,6 +4259,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
         a->blk_state = 0;                                               /* (a mount moved: the drives are read again) */
         a->ctr_state = 0;                                               /* (a container moved: they are read again) */
         a->tm_state = 0;                                                /* (a timer moved: so are the timers) */
+        a->mq_state = 0;                                                /* (a letter moved: so is the queue) */
         if (a->op.s) {
             op_end(a, ok, ok ? a->acct_what : why);
         } else {
@@ -6209,7 +6230,7 @@ static void web_ask(struct app *a, bool mod, const char *name, bool on)
     }
     a->webop.mod = mod;
     a->webop.on = on;
-    a->webop.share = a->webop.nfs = a->webop.ctr = false;
+    a->webop.share = a->webop.nfs = a->webop.ctr = a->webop.mail = false;
     snprintf(a->webop.name, sizeof(a->webop.name), "%s", name);
     a->confirm = C_WEB;
     a->card_hover = a->card_down = -1;
@@ -6338,6 +6359,47 @@ static void ctr_ask(struct app *a)
         a->ctr_state = 1;
 }
 
+static bool is_mail(const struct entry *e)
+{
+    return e && e->k && !strcmp(e->k->abbr, "Mail") && has_unit(e, "postfix.service");
+}
+
+/* Postfix's queue (`mail list`: the administrator); asked once the administrator is in and again after every change. */
+static void mail_ask(struct app *a)
+{
+    if (srvsess_send(&a->sess, T_MAILQ, NULL, 0, "mail list"))
+        a->mq_state = 1;
+}
+
+static void mail_flush(struct app *a)
+{
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_MAIL, 0, "");
+        return;
+    }
+    helper_step(a, T_ACCT, "mail flush", NULL, "Postfix is trying the queue again: look again in a moment", "", "", NULL, 0);
+}
+
+static void mail_del_ask(struct app *a, const struct srv_mail *m)
+{
+    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.ctr = false;
+    a->webop.mail = true;
+    snprintf(a->webop.name, sizeof(a->webop.name), "%s", m->id);
+    a->confirm = C_WEB;
+    a->card_hover = a->card_down = -1;
+    a->sfocus = a->pfocus = a->wfocus = false;
+}
+
+static void mail_del(struct app *a, const char *id)
+{
+    char cmd[80], what[120];
+    if (!srv_mail_id_ok(id))
+        return;
+    snprintf(cmd, sizeof(cmd), "mail del %s", id);
+    snprintf(what, sizeof(what), "Took the letter %s out of the queue", id);
+    helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
+}
+
 /* The newest lines of one's log (Docker: what it printed; LXD: the log of its last start); closed again with arg -1. */
 static void ctr_log_open(struct app *a, const struct srv_ctr *c)
 {
@@ -6362,7 +6424,7 @@ static void ctr_remove_ask(struct app *a, const struct srv_ctr *c)
         msg(a, "%s", "Stop it first: a running one is not removed");
         return;
     }
-    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = false;
+    a->webop.share = a->webop.nfs = a->webop.mod = a->webop.on = a->webop.mail = false;
     a->webop.ctr = true;
     snprintf(a->webop.name, sizeof(a->webop.name), "%.7s %.54s", c->engine, c->name);
     a->confirm = C_WEB;
@@ -6915,6 +6977,48 @@ static int paint_drives(struct app *a, int x, int y, int cw)
     return y + 10;
 }
 
+static int paint_mail(struct app *a, int x, int y, int cw)
+{
+    struct wlwin *w = &a->win;
+    heading(a, x, y, cw - 240, "Mail queue");
+    if (a->sess.state != SS_ON) {
+        y += 32;
+        wlwin_text(w, x, y + 4, "The letters that wait to be sent: for the administrator.", 1, COL_DIM, cw - 110);
+        pill(a, x + cw - 90, y, "Log in", H_LOGIN, 0, true);
+        return y + 40;
+    }
+    pill(a, x + cw - 110, y - 6, "Look again", H_MAILLOOK, 0, a->mq_state != 1);
+    pill(a, x + cw - 110 - 8 - text_w("Send now") - 28, y - 6, "Send now", H_MAILFLUSH, 0, !a->action_busy && a->mq_state == 2 && a->nmq > 0);
+    y += 34;
+    if (a->mq_state == 3) {
+        wlwin_text(w, x, y, a->mq_err, 1, lm_theme.error, cw);
+        return y + ROW_H + 10;
+    }
+    if (a->mq_state != 2) {
+        wlwin_text(w, x, y, "Asking Postfix ...", 1, COL_DIM, cw);
+        return y + ROW_H + 10;
+    }
+    if (!a->nmq) {
+        wlwin_text(w, x, y, "The queue is empty: everything that was sent has gone.", 1, COL_DIM, cw);
+        return y + ROW_H + 10;
+    }
+    long long now_s = (long long)time(NULL);
+    for (int i = 0; i < a->nmq; i++) {
+        const struct srv_mail *m = &a->mq[i];
+        wlwin_round_fill(w, x, y, cw, 52, 12, COL_CARD);
+        char l1[260], l2[300], age[40], sz[24];
+        snprintf(l1, sizeof(l1), "%s   to %s%s   from %s", m->id, m->rcpt, m->nrcpt > 1 ? " and more" : "", m->sender[0] ? m->sender : "(nobody)");
+        wlwin_text_bold(w, x + 14, y + 6, l1, 1, COL_BRIGHT, cw - 130);
+        srv_timer_span(now_s - m->arrival, age, sizeof(age));
+        human_bytes((double)m->size, sz, sizeof(sz));
+        snprintf(l2, sizeof(l2), "%s   %s ago   %s%s%s", m->queue, age, sz, m->reason[0] ? "   " : "", m->reason);
+        wlwin_text(w, x + 14, y + 28, l2, 1, m->reason[0] ? lm_theme.warn : COL_DIM, cw - 130);
+        pill_colour(a, x + cw - 14 - text_w("Delete") - 28, y + 13, "Delete", lm_theme.btn_red, lm_theme.btn_red_lit, H_MAILDEL, i, !a->action_busy);
+        y += 60;
+    }
+    return y + 6;
+}
+
 static int paint_ctr(struct app *a, int x, int y, int cw)
 {
     struct wlwin *w = &a->win;
@@ -7183,6 +7287,8 @@ static int paint_service(struct app *a, int y)
         y = paint_form(a, x, paint_web(a, x, y + 10, cw) + 10, cw);
     else if (is_ctr(e))
         y = paint_ctr(a, x, y + 10, cw);
+    else if (is_mail(e))
+        y = paint_mail(a, x, y + 10, cw);
     else if (is_smb(e) || is_nfs(e)) {
         y += 10;
         if (is_smb(e))
@@ -7484,6 +7590,13 @@ static void paint_card(struct app *a)
         snprintf(l1, sizeof(l1), "%s", a->asked);
         snprintf(l2, sizeof(l2), "%s", "It is checked and taken into use like any change; Ctrl+Z takes it back."), c2 = COL_DIM;
         labels[1] = "Put back";
+    } else if (a->confirm == C_WEB && a->webop.mail) {
+        snprintf(title, sizeof(title), "Delete the letter %s?", a->webop.name);
+        snprintf(l1, sizeof(l1), "%s", "It is taken out of the queue and never sent.");
+        snprintf(l2, sizeof(l2), "%s", "Nothing takes this back: Ctrl+Z does not.");
+        c2 = lm_theme.error;
+        labels[1] = "Delete";
+        cols[1] = lm_theme.btn_red;
     } else if (a->confirm == C_WEB && a->webop.ctr) {
         snprintf(title, sizeof(title), "Remove %s?", strchr(a->webop.name, ' ') ? strchr(a->webop.name, ' ') + 1 : a->webop.name);
         snprintf(l1, sizeof(l1), "%s", "The container and what is inside it (not in a volume) go for good.");
@@ -7860,6 +7973,11 @@ static void dump(struct app *a)
             for (int i = 0; i < a->nnx; i++)
                 fprintf(f, "export %d %s ro=%d line=%d who=%s\n", i, a->nx[i].path, a->nx[i].ro, a->nx[i].lineno, a->nx[i].who);
         }
+        if (is_mail(cur_entry(a))) {
+            fprintf(f, "mailq state=%d n=%d err=%s\n", a->mq_state, a->nmq, a->mq_err);
+            for (int i = 0; i < a->nmq; i++)
+                fprintf(f, "letter %d %s queue=%s size=%lld from=%s to=%s n=%d reason=%s\n", i, a->mq[i].id, a->mq[i].queue, a->mq[i].size, a->mq[i].sender, a->mq[i].rcpt, a->mq[i].nrcpt, a->mq[i].reason);
+        }
         if (is_ctr(cur_entry(a))) {
             fprintf(f, "ctr state=%d n=%d err=%s\n", a->ctr_state, a->nctr, a->ctr_err);
             for (int i = 0; i < a->nctr; i++)
@@ -8146,6 +8264,16 @@ static void press_hit(struct app *a, const struct hit *h)
         if (h->arg >= 0 && h->arg / 3 < a->nctr)
             ctr_act(a, a->ctr[h->arg / 3].engine, a->ctr[h->arg / 3].name, h->arg % 3);
         break;
+    case H_MAILFLUSH:
+        mail_flush(a);
+        break;
+    case H_MAILDEL:
+        if (h->arg >= 0 && h->arg < a->nmq)
+            mail_del_ask(a, &a->mq[h->arg]);
+        break;
+    case H_MAILLOOK:
+        a->mq_state = 0;
+        break;
     case H_CRONFILE:
         if (h->arg >= 0 && h->arg < a->ncron)
             edit_file(a, a->cron[h->arg].file);
@@ -8350,7 +8478,7 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_NFSDEL:
         if (h->arg >= 0 && h->arg < a->nnx) {
-            a->webop.share = a->webop.ctr = false;
+            a->webop.share = a->webop.ctr = a->webop.mail = false;
             a->webop.nfs = true;
             a->webop.mod = a->webop.on = false;
             snprintf(a->webop.name, sizeof(a->webop.name), "%d", a->nx[h->arg].lineno);
@@ -8391,7 +8519,7 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_SHDEL:
         if (h->arg >= 0 && h->arg < a->nsh) {
             a->webop.share = true;
-            a->webop.nfs = a->webop.ctr = false;
+            a->webop.nfs = a->webop.ctr = a->webop.mail = false;
             a->webop.mod = a->webop.on = false;
             snprintf(a->webop.name, sizeof(a->webop.name), "%s", a->sh[h->arg].name);
             a->confirm = C_WEB;
@@ -8560,7 +8688,9 @@ static void card_answer(struct app *a, int k)
         break;
     case C_WEB:
         a->confirm = C_NONE;
-        if (k == 1 && a->webop.ctr)
+        if (k == 1 && a->webop.mail)
+            mail_del(a, a->webop.name);
+        else if (k == 1 && a->webop.ctr)
             ctr_remove(a, a->webop.name);
         else if (k == 1 && a->webop.nfs)
             nfs_remove(a, atoi(a->webop.name));
@@ -9190,6 +9320,15 @@ static int selftest(void)
                     CHECK(srv_timer_ok("a-b.timer") && !srv_timer_ok("a.service") && !srv_timer_ok(".timer") && !srv_timer_ok("a b.timer") && !srv_timer_ok("-x.timer"));
                 }
                 {
+                    static const char *const mq = "{\"queue_name\":\"deferred\",\"queue_id\":\"4F1A2B3C4D\",\"arrival_time\":1796600000,\"message_size\":2048,\"sender\":\"a@b.c\","
+                                                  "\"recipients\":[{\"address\":\"x@y.z\",\"delay_reason\":\"timed out\"},{\"address\":\"q@y.z\"}]}\nnot json\n"
+                                                  "{\"queue_name\":\"hold\",\"queue_id\":\"bad id\"}\n";
+                    struct srv_mail ml[4];
+                    int nm = srv_mail_parse(mq, ml, 4);
+                    CHECK(nm == 1 && !strcmp(ml[0].id, "4F1A2B3C4D") && ml[0].arrival == 1796600000LL && ml[0].size == 2048 && ml[0].nrcpt == 2 && !strcmp(ml[0].rcpt, "x@y.z") && !strcmp(ml[0].reason, "timed out"));
+                    CHECK(srv_mail_id_ok("4F1A2B3C4D") && !srv_mail_id_ok("ABC") && !srv_mail_id_ok("a b c d e f") && !srv_mail_id_ok("ALL;rm 1234") && !srv_mail_id_ok(NULL));
+                }
+                {
                     static const char *const ct = "@@docker\n{\"Names\":\"web,alias\",\"Image\":\"nginx\",\"State\":\"running\",\"Status\":\"Up 1 hour\",\"Ports\":\"80/tcp\"}\n"
                                                   "{\"Names\":\"-bad\",\"Image\":\"x\",\"State\":\"exited\"}\n@@lxd\n"
                                                   "[{\"name\":\"vm1\",\"type\":\"virtual-machine\",\"status\":\"Stopped\",\"config\":{},\"state\":null},"
@@ -9567,6 +9706,8 @@ int main(int argc, char **argv)
         }
         if (a.page == P_SERVICE && is_smb(cur_entry(&a)) && a.sess.state == SS_ON && a.smbu_state == 0 && !a.confirm && !a.action_busy)
             smbu_ask(&a);
+        if (a.page == P_SERVICE && is_mail(cur_entry(&a)) && a.sess.state == SS_ON && a.mq_state == 0 && !a.confirm && !a.action_busy)
+            mail_ask(&a);
         if (a.page == P_SERVICE && is_ctr(cur_entry(&a)) && a.sess.state == SS_ON && a.ctr_state == 0 && !a.confirm && !a.action_busy)
             ctr_ask(&a);
         if (a.page == P_SERVICE && is_nfs(cur_entry(&a)) && !a.nfs_scanned) {

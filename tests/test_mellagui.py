@@ -17529,6 +17529,46 @@ class TestServer(Base):
         self.assertIn('docker restart web', self.helper_calls())
         self.assertEqual(int(re.search(r'^history undo=(\d+)', self.dump(r'^history undo='), re.M)[1]), undo)
 
+    def test_the_log_of_a_container_is_read_and_closed(self):
+        self.ctr_start()
+        self.ctr_login()
+        self.dump(r'^ctr state=2 n=4 ')
+        self.press('ctrlog', 0)                                                   # web (Docker)
+        text = self.dump(r'^ctrlog docker web wait=0 lines=3 err=$')
+        self.assertIn('ctrlogline 0 log line 1 of web', text)
+        self.assertIn('docker logs --tail 60 web', self.helper_calls())
+        self.press('ctrlog', 2)                                                   # dev (LXD)
+        self.dump(r'^ctrlogline 2 lxc line 3 of dev$')
+        self.assertIn('lxc info dev --show-log', self.helper_calls())
+        self.press('ctrlog', -1)                                                  # Close
+        for _ in range(30):                                                       # the dump shows no log any more
+            time.sleep(0.1)
+            with open(self.dumpfile) as f:
+                if not re.search(r'(?m)^ctrlog ', f.read()):
+                    break
+        with open(self.dumpfile) as f:
+            self.assertNotRegex(f.read(), r'(?m)^ctrlog ')
+
+    def test_a_stopped_container_is_removed_after_the_question_and_a_running_one_is_not(self):
+        self.ctr_start()
+        self.ctr_login()
+        text = self.dump(r'^ctr state=2 n=4 ')
+        self.assertNotIn('hit ctrdel 0 ', text, 'a running one has no Remove button')
+        self.press('ctrdel', 1)                                                   # db (stopped)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ESC)                                                          # no
+        self.dump(r'confirm=0 ')
+        self.assertFalse([c for c in self.helper_calls() if ' rm ' in c])
+        self.press('ctrdel', 1)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Removed db')
+        self.dump(r'^ctr state=2 n=3 ')
+        self.assertIn('docker rm db', self.helper_calls())
+        self.assertNotIn(' docker db ', self.dump(r'^ctr state=2 n=3 '))
+        undo = self.dump(r'^history undo=')
+        self.assertRegex(undo, r'(?m)^history undo=0 ')                           # nothing to take back
+
     def test_docker_that_does_not_answer_is_said_and_lxd_is_still_listed(self):
         self.ctr_start()
         open(os.path.join(self.root, 'fail-docker'), 'w').close()

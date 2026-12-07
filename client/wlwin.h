@@ -146,6 +146,10 @@ void wlwin_hidpi(void);                                  /* call it first in mai
 void wlwin_argb(void);
 /* Ask the compositor to move / resize the window with the pointer that has the button down (the serial of the button event). `edges` are
  * LM_EDGE_* bits of xdg_toplevel.resize_edge (1 top, 2 bottom, 4 left, 8 right: LM_EDGE_*). */
+/* The window takes no pointer input at all (an empty input region): what is under it gets the clicks. Applied with the next commit. */
+void wlwin_input_through(struct wlwin *w);
+/* mellagui_menu_v1 `place` for the program's own window (not a card): only a window the compositor has such a rule for obeys (mellagui-tom). */
+void wlwin_place_self(struct wlwin *w, int x, int y);
 void wlwin_move(struct wlwin *w, uint32_t serial);
 void wlwin_resize(struct wlwin *w, uint32_t serial, uint32_t edges);
 

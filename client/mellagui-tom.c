@@ -1,0 +1,999 @@
+/*
+ * mellagui-tom: Tom, the cat of the Matrix room, lives at the bottom of the desktop. Stage 1: he sits, walks, runs, hops and lies down there.
+ *
+ * He is a small see-through window (app id "mellagui.tom") that the compositor keeps on the floor - the bottom edge of the first screen (above a
+ * dock that does not hide) - over the desktop's icons and cards and under every window (src/wm_pet.c). The window takes no pointer input, so a click
+ * goes to what is under him. The setting `tom` starts and ends the program. Where he is is his own business: the width of the floor comes from the
+ * read-only setting `tom-span`, the dock that is out from `tom-dock`, and he tells the compositor where to put the window (along the floor and above
+ * it) with mellagui_menu_v1's `place`. A dock that comes out under him throws him into the air and he lands on it; when it goes, he drops.
+ *
+ * The picture is client/matrixcat.c's cat, seen from a camera a little above him; the alpha comes from asking for every ray twice, over black and
+ * over white. What he does is a small simulation of its own (`brain_step`).
+ *
+ *   mellagui-tom [--seed N]
+ *   mellagui-tom --selftest                  checks of the behaviour and of the picture
+ *   mellagui-tom --shot FILE.ppm POSE        a picture over a grey checkerboard: sit | walk | run | lie | hop | left | behind | loose |
+ *                                            loose-left | low | wash | stretch | sleep
+ *   mellagui-tom --bench                     how long a frame takes
+ */
+#include <math.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "matrixcat.h"
+#include "wlwin.h"
+#include "../src/font.h"
+#include "../src/protocol.h"
+#include "../src/util.h"
+#include "../src/wlc.h"
+
+#define TOM_W 240                       /* the window, logical pixels */
+#define TOM_H 184
+#define FLOOR_ROW (TOM_H - 20)          /* the row of the floor under him */
+#define PPM 140.0f                      /* pixels a metre at his distance */
+#define CAM_D 6.0f                      /* the camera: this far in front of him ... */
+#define CAM_H 0.9f                      /* ... and this high, so the floor under him is seen (the shadow) */
+#define PI_F 3.14159265f
+#define WALK_MS 0.42f                   /* metres a second */
+#define RUN_MS 1.15f
+#define TURN_RS 2.4f                    /* radians a second when he turns round */
+#define GRAVITY 900.0f                  /* pixels a second a second */
+#define TOSS_OVER 46.0f                 /* a toss carries him this far above where he lands */
+#define PAWS_UP 14.0f                   /* his paws are this far above the window's bottom edge */
+
+/* ---- what he does ------------------------------------------------------------------------------------------------------------ */
+
+/* on his feet (or sitting) on something; startled by the ground coming up; about to drop; flying; landing */
+enum { G_STAND, G_STARTLE, G_SLIP, G_FLY, G_LAND };
+
+enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_STATES };
+static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch" };
+
+struct brain {
+	uint32_t rng;
+	int state;
+	float time;                     /* seconds in this state */
+	float wait;                     /* how long a sit / a lie lasts */
+	float x, target;                /* left edge of the window, pixels from the left end of the floor */
+	float span;                     /* the width of the floor, pixels */
+	float yaw, goal;                /* the way he faces; where a turn ends */
+	float stand, lie, walk, run, air, crouch, tuck, stretch, dist;
+	int hops;
+	bool greeted;                   /* the first thing he does has been decided */
+	float z, vz;                    /* how high above the screen's bottom the window is, pixels, and how fast that grows */
+	float dock_x0, dock_x1, dock_top;       /* the dock that is out: its ends along the floor and the height of its icons' tops (0 = none) */
+	float swap, swap_to, loose, loose_to, low, low_to;      /* the tail: which side, wrapped or loose, up or low */
+	float wash, bow, sleep;         /* struct mcat_state's, moving towards what the state wants */
+	float flick_in;                 /* seconds until the sitting tail may move to the other side */
+	bool bow_first, goes, dozes;    /* a stretch before anything else; a walk is meant; this lie is a sleep */
+	int mode;                       /* G_*: standing on something or on the way */
+	float mode_time;
+};
+
+static float rnd(struct brain *b)
+{
+	b->rng ^= b->rng << 13;
+	b->rng ^= b->rng >> 17;
+	b->rng ^= b->rng << 5;
+	return (float)(b->rng >> 8) / 16777216.0f;
+}
+
+static float room_of(const struct brain *b) { return b->span > TOM_W ? b->span - TOM_W : 0.0f; }
+
+static void enter(struct brain *b, int state)
+{
+	b->state = state;
+	b->time = 0.0f;
+}
+
+static void brain_init(struct brain *b, uint32_t seed, float span)
+{
+	memset(b, 0, sizeof(*b));
+	b->rng = seed * 2654435761u + 1u;
+	if (!b->rng)
+		b->rng = 1;
+	b->span = span;
+	b->x = room_of(b) * (0.55f + 0.35f * rnd(b));
+	b->yaw = PI_F + 0.4f;
+	b->wait = 2.0f;                 /* (the first sit is short: soon after he comes, he is seen to move) */
+	b->swap = b->swap_to = rnd(b) < 0.5f ? 0.0f : 1.0f;
+	b->flick_in = 6.0f + 10.0f * rnd(b);
+	enter(b, T_SIT);
+}
+
+/* the heading that goes to the right is pi / 2, to the left 3 pi / 2; pi faces the viewer, so every turn goes past the face */
+static float heading_to(const struct brain *b) { return b->target > b->x ? PI_F * 0.5f + 0.12f : PI_F * 1.5f - 0.12f; }
+
+static void decide(struct brain *b)
+{
+	float r = rnd(b), room = room_of(b);
+	if (!b->greeted)
+		r = 0.3f;               /* soon after he comes he walks somewhere */
+	b->greeted = true;
+	b->hops = 0;
+	b->goes = b->bow_first = b->dozes = false;
+	if (r < 0.52f && room >= 40.0f) {
+		float reach = r < 0.12f ? 900.0f : 500.0f, to = b->x;
+		for (int i = 0; i < 8 && fabsf(to - b->x) < LM_MIN(120.0f, room * 0.3f); i++) {
+			to = b->x + (rnd(b) * 2.0f - 1.0f) * reach;
+			if (to < 0.0f)
+				to = -to;
+			if (to > room)
+				to = 2.0f * room - to;
+			to = to < 0.0f ? 0.0f : to > room ? room : to;
+		}
+		b->target = to;
+		b->run = r < 0.12f ? 1.0f : 0.0f;
+		b->goes = true;
+		b->low_to = rnd(b) < 0.3f ? 1.0f : 0.0f;        /* now and then the tail is carried low */
+		enter(b, T_RISE);
+	} else if (r < 0.60f) {
+		b->hops = 1 + (int)(rnd(b) * 2.0f);
+		enter(b, T_RISE);       /* (a cat hops from his feet, not sitting) */
+	} else if (r < 0.76f) {
+		b->wash = 0.0f;
+		b->goal = rnd(b) < 0.5f ? -1.0f : 1.0f;         /* which paw */
+		b->wait = 4.0f + 6.0f * rnd(b);
+		enter(b, T_WASH);
+	} else if (r < 0.83f) {
+		b->bow_first = true;
+		enter(b, T_RISE);
+	} else {
+		b->dozes = rnd(b) < 0.65f;
+		b->wait = b->dozes ? 45.0f + 75.0f * rnd(b) : 20.0f + 30.0f * rnd(b);
+		enter(b, T_LIE_DOWN);
+	}
+}
+
+static float toward(float v, float goal, float step)
+{
+	return v < goal ? LM_MIN(v + step, goal) : LM_MAX(v - step, goal);
+}
+
+/* what moves on its own whatever he does: the tail to where it is wanted, and the poses that come and go */
+static void brain_poses(struct brain *b, float dt)
+{
+	bool grounded = b->mode == G_STAND;
+	float washing = grounded && b->state == T_WASH && b->time < b->wait ? 1.0f : 0.0f;
+	float bowing = grounded && b->state == T_BOW && b->time < 2.2f ? 1.0f : 0.0f;
+	float asleep = grounded && b->state == T_LIE && b->dozes && b->time > 4.0f && b->time < b->wait - 3.0f ? 1.0f : 0.0f;
+	b->wash = toward(b->wash, washing * (b->goal < 0.0f ? -1.0f : 1.0f), dt * (grounded ? 2.0f : 6.0f));
+	b->bow = toward(b->bow, bowing, dt * (grounded ? 1.4f : 6.0f));
+	b->sleep = toward(b->sleep, asleep, dt * (grounded ? 0.5f : 6.0f));
+	b->swap = toward(b->swap, b->swap_to, dt * 0.9f);
+	b->loose = toward(b->loose, b->loose_to, dt * 0.8f);
+	b->low = toward(b->low, b->low_to, dt * 1.2f);
+	if (grounded && b->state == T_SIT && (b->flick_in -= dt) <= 0.0f) {     /* sitting, the tail goes to the other side now and then */
+		float r = rnd(b);
+		if (r < 0.6f)
+			b->swap_to = 1.0f - b->swap_to;
+		else
+			b->loose_to = 1.0f - b->loose_to;
+		b->flick_in = 5.0f + 12.0f * rnd(b);
+	}
+}
+
+static bool turn_to(struct brain *b, float goal, float dt)
+{
+	float d = goal - b->yaw, step = TURN_RS * dt;
+	if (fabsf(d) <= step) {
+		b->yaw = goal;
+		return true;
+	}
+	b->yaw += d > 0 ? step : -step;
+	return false;
+}
+
+/* What is under him: the window's height above the screen's bottom when he stands there. */
+static float ground_under(const struct brain *b)
+{
+	float mid = b->x + TOM_W * 0.5f;
+	if (b->dock_top <= PAWS_UP || mid < b->dock_x0 - 20.0f || mid > b->dock_x1 + 20.0f)
+		return 0.0f;
+	return b->dock_top - PAWS_UP;
+}
+
+static void go_mode(struct brain *b, int mode)
+{
+	b->mode = mode;
+	b->mode_time = 0.0f;
+}
+
+/* The dock came out, went away, or he walked onto or off it. True while that takes all of him (what he was doing waits). */
+static bool brain_ground(struct brain *b, float dt)
+{
+	float under = ground_under(b);
+	bool walking = b->state == T_GO;
+	b->mode_time += dt;
+	switch (b->mode) {
+	case G_STAND:
+		if (under > b->z + 0.5f)
+			go_mode(b, G_STARTLE);
+		else if (under < b->z - 0.5f)
+			go_mode(b, G_SLIP);
+		else
+			return false;
+		return true;
+	case G_STARTLE:                 /* up on his feet first (a cat does not jump sitting), then thrown */
+		b->lie = LM_MAX(b->lie - dt * 5.0f, 0.0f);
+		b->stand = LM_MIN(b->stand + dt * 4.0f, 1.0f);
+		b->walk = 0.0f;
+		if (under <= b->z + 0.5f) {
+			go_mode(b, G_LAND);
+		} else if (b->stand >= 1.0f && b->lie <= 0.0f && (walking || b->mode_time >= 0.3f)) {
+			b->crouch = 0.0f;
+			b->vz = sqrtf(2.0f * GRAVITY * (under - b->z + TOSS_OVER));
+			go_mode(b, G_FLY);
+		} else {
+			b->crouch = LM_MIN(b->mode_time * 3.0f, 0.6f);
+		}
+		return true;
+	case G_SLIP:                    /* the dock melts away slowly: he stays a moment, then drops */
+		b->lie = LM_MAX(b->lie - dt * 5.0f, 0.0f);
+		b->stand = LM_MIN(b->stand + dt * 4.0f, 1.0f);
+		b->walk = 0.0f;
+		if (under >= b->z - 0.5f) {
+			go_mode(b, G_LAND);
+		} else if (b->stand >= 1.0f && b->lie <= 0.0f && (walking || b->mode_time >= 0.9f)) {
+			b->vz = 0.0f;
+			go_mode(b, G_FLY);
+		}
+		return true;
+	case G_FLY:
+		b->stand = 1.0f;
+		b->lie = b->walk = 0.0f;
+		b->vz -= GRAVITY * dt;
+		b->z += b->vz * dt;
+		b->tuck = LM_MAX(1.0f - fabsf(b->vz) / 300.0f, 0.0f);
+		b->stretch = 1.0f - b->tuck;
+		if (walking) {          /* a leap onto or off the dock carries on forward */
+			float step = LM_MIN((b->run > 0.5f ? RUN_MS : WALK_MS) * PPM * dt, fabsf(b->target - b->x));
+			b->x += b->target > b->x ? step : -step;
+		}
+		if (b->vz <= 0.0f && b->z <= under) {
+			b->z = under;
+			b->vz = 0.0f;
+			go_mode(b, G_LAND);
+		}
+		return true;
+	default:                        /* G_LAND */
+		b->walk = 0.0f;
+		b->crouch = LM_MAX(1.0f - b->mode_time / 0.25f, 0.0f);
+		if (b->mode_time >= 0.25f) {
+			go_mode(b, G_STAND);
+			if (b->state != T_TURN && b->state != T_GO && b->state != T_ROUND) {     /* he was not going anywhere: down again */
+				b->hops = 0;
+				b->goes = b->bow_first = b->dozes = false;
+				enter(b, T_SETTLE);
+			}
+		}
+		return true;
+	}
+}
+
+static void brain_tick(struct brain *b, float dt)
+{
+	b->air = b->crouch = b->tuck = b->stretch = 0.0f;
+	brain_poses(b, dt);
+	if (brain_ground(b, dt))
+		return;
+	b->time += dt;
+	switch (b->state) {
+	case T_SIT:
+		b->stand = b->walk = b->lie = 0.0f;
+		if (b->time >= b->wait)
+			decide(b);
+		break;
+	case T_RISE:
+		b->stand = LM_MIN(b->time / 0.9f, 1.0f);
+		if (b->time >= 0.9f)
+			enter(b, b->bow_first ? T_BOW : b->hops > 0 ? T_HOP : b->goes ? T_TURN : T_SETTLE);
+		break;
+	case T_BOW:                     /* down in front, hold, up again */
+		b->stand = 1.0f;
+		b->walk = 0.0f;
+		if (b->time >= 3.0f) {
+			b->bow_first = false;
+			enter(b, b->goes ? T_TURN : T_SETTLE);
+		}
+		break;
+	case T_WASH:
+		b->stand = b->walk = b->lie = 0.0f;
+		if (b->time >= b->wait + 0.6f) {
+			b->wait = 3.0f + 8.0f * rnd(b);
+			enter(b, T_SIT);
+		}
+		break;
+	case T_TURN:
+		b->walk = 0.5f;
+		b->dist += 0.15f * dt;
+		if (turn_to(b, heading_to(b), dt))
+			enter(b, T_GO);
+		break;
+	case T_GO: {
+		float left = fabsf(b->target - b->x), pace = (b->run > 0.5f ? RUN_MS : WALK_MS) * PPM;
+		float k = LM_MIN(b->time / 0.5f + 0.25f, 1.0f) * LM_MIN(left / 40.0f + 0.25f, 1.0f);      /* eased at both ends */
+		float step = pace * k * dt;
+		b->walk = LM_MIN(k * 1.3f, 1.0f);
+		b->dist += LM_MIN(step, left) / PPM;
+		if (left <= step) {
+			b->x = b->target;
+			b->walk = b->run = 0.0f;
+			b->goal = PI_F + (rnd(b) < 0.5f ? -1.0f : 1.0f) * (0.2f + 0.4f * rnd(b));
+			b->goes = false;
+			b->swap = b->swap_to = rnd(b) < 0.5f ? 0.0f : 1.0f;     /* (unseen while he stands: the tail comes down on either side) */
+			b->loose = b->loose_to = rnd(b) < 0.3f ? 1.0f : 0.0f;
+			enter(b, T_ROUND);
+		} else {
+			b->x += b->target > b->x ? step : -step;
+		}
+		break;
+	}
+	case T_ROUND:
+		b->walk = 0.5f;
+		b->dist += 0.15f * dt;
+		if (turn_to(b, b->goal, dt))
+			enter(b, T_SETTLE);
+		break;
+	case T_SETTLE:
+		b->walk = 0.0f;
+		b->stand = LM_MAX(1.0f - b->time / 0.9f, 0.0f);
+		if (b->time >= 0.9f) {
+			b->wait = 5.0f + 15.0f * rnd(b);
+			enter(b, T_SIT);
+		}
+		break;
+	case T_LIE_DOWN:
+		b->lie = LM_MIN(b->time / 3.0f, 1.0f);
+		if (b->time >= 3.0f)
+			enter(b, T_LIE);
+		break;
+	case T_LIE:
+		b->lie = 1.0f;
+		if (b->time >= b->wait)
+			enter(b, T_GET_UP);
+		break;
+	case T_GET_UP:
+		b->lie = LM_MAX(1.0f - b->time / 3.0f, 0.0f);
+		if (b->time >= 3.0f) {
+			if (rnd(b) < (b->dozes ? 0.8f : 0.3f)) {        /* up from a sleep a cat stretches */
+				b->dozes = false;
+				b->bow_first = true;
+				enter(b, T_RISE);
+			} else {
+				b->wait = 3.0f + 8.0f * rnd(b);
+				enter(b, T_SIT);
+			}
+		}
+		break;
+	case T_HOP: {                   /* crouch 0.3 s, in the air 0.55 s, land 0.25 s */
+		float s = b->time;
+		b->stand = 1.0f;
+		if (s < 0.3f) {
+			b->crouch = sinf(PI_F * 0.5f * s / 0.3f);
+		} else if (s < 0.85f) {
+			float u = (s - 0.3f) / 0.55f;
+			b->air = 0.16f * 4.0f * u * (1.0f - u);         /* (low enough to stay in the window) */
+			b->tuck = sinf(PI_F * u);
+			b->stretch = 1.0f - b->tuck;
+		} else {
+			b->crouch = LM_MAX(1.0f - (s - 0.85f) / 0.25f, 0.0f);
+		}
+		if (s >= 1.1f) {
+			if (--b->hops > 0)
+				b->time = 0.0f;
+			else
+				enter(b, T_SETTLE);
+		}
+		break;
+	}
+	}
+}
+
+static void brain_step(struct brain *b, float dt)
+{
+	if (dt > 0.25f)
+		dt = 0.25f;
+	while (dt > 1e-5f) {
+		float d = LM_MIN(dt, 1.0f / 60.0f);
+		brain_tick(b, d);
+		dt -= d;
+	}
+}
+
+/* a floor that became narrower (another screen, another resolution) takes him back in */
+static void brain_span(struct brain *b, float span)
+{
+	b->span = span;
+	if (b->x > room_of(b))
+		b->x = room_of(b);
+	if (b->target > room_of(b))
+		b->target = room_of(b);
+}
+
+/* How long a picture lasts, ms: smooth while he goes somewhere, seldom while he only breathes and blinks (a frame costs 15 .. 25 ms of one core). */
+static int frame_ms(const struct brain *b)
+{
+	if (b->mode != G_STAND)
+		return 33;
+	if (b->state == T_SIT && (b->swap != b->swap_to || b->loose != b->loose_to))
+		return 50;              /* (the tail is on its way) */
+	switch (b->state) {
+	case T_GO: case T_HOP: return 45;
+	case T_SIT: return 125;
+	case T_WASH: case T_BOW: return 65;
+	case T_LIE: return b->sleep >= 1.0f ? 220 : 170;
+	default: return 65;
+	}
+}
+
+/* ---- the picture -------------------------------------------------------------------------------------------------------------- */
+
+static const uint8_t *g_glyph[MCAT_GLYPHS];
+
+/* the letters of the fur: the same spread over the rain's alphabet as in the block world */
+static void fur_alphabet(void)
+{
+	uint32_t set[160];
+	int n = 0;
+	for (uint32_t c = '0'; c <= '9'; c++)
+		set[n++] = c;
+	for (uint32_t c = 'A'; c <= 'Z'; c++)
+		set[n++] = c;
+	for (const char *q = ":.=*+-<>|\"'~^?!#$%&@"; *q; q++)
+		set[n++] = (uint32_t)(unsigned char)*q;
+	for (uint32_t c = 0xc0; c <= 0xff && n < 150; c++)
+		if (c != 0xd7 && c != 0xf7)
+			set[n++] = c;
+	for (uint32_t c = 0x2550; c <= 0x256c && n < 158; c += 3)
+		set[n++] = c;
+	for (int i = 0; i < MCAT_GLYPHS; i++)
+		g_glyph[i] = lm_font_glyph(set[(i * 7) % n]);
+}
+
+static void pose(struct mcat *c, const struct brain *b, float t)
+{
+	static const float cam[3] = { 0.0f, CAM_H, -CAM_D }, lcol[3] = { 255.0f, 232.0f, 190.0f };
+	static const float ldir[3] = { -0.40f, 0.70f, -0.59f };
+	struct mcat_state st = { .x = 0.0f, .z = 0.0f, .yaw = b->yaw, .stand = b->stand, .lie = b->lie, .walk = b->walk, .dist = b->dist,
+				 .run = b->run * b->walk, .air = b->air, .crouch = b->crouch, .tuck = b->tuck, .stretch = b->stretch,
+				 .swap = b->swap, .loose = b->loose, .low = b->low, .wash = b->wash, .bow = b->bow, .sleep = b->sleep };
+	mcat_pose_state(c, t, &st, cam, g_glyph, MCAT_GLYPHS, ldir, lcol, 0.8f);
+	c->att_k = 0.016f;
+}
+
+/* The soft shadow on the floor at (x, z): an ellipse along the way he faces, fainter while he is off the floor. 0 .. 1. */
+static float floor_shadow(const struct mcat *c, float x, float z)
+{
+	float s = sinf(c->yaw), co = cosf(c->yaw);
+	float along = x * s + z * co, across = x * co - z * s;
+	float half_l = 0.40f + 0.12f * c->stand, half_w = 0.27f;
+	float d = along * along / (half_l * half_l) + across * across / (half_w * half_w);
+	if (d >= 1.6f)
+		return 0.0f;
+	float k = 1.0f - d / 1.6f;
+	return 0.55f * k * k * (1.6f - 0.6f * k) * LM_MAX(1.0f - 3.0f * c->air, 0.2f);
+}
+
+/* The ray of window pixel (px, py): from the camera, unit direction `d`. */
+static void ray_of(float px, float py, float d[3])
+{
+	const float f = PPM * CAM_D, cy = (float)FLOOR_ROW - PPM * CAM_H;
+	d[0] = (px - (float)TOM_W * 0.5f) / f;
+	d[1] = (cy - py) / f;
+	d[2] = 1.0f;
+	float len = sqrtf(d[0] * d[0] + d[1] * d[1] + 1.0f);
+	d[0] /= len;
+	d[1] /= len;
+	d[2] /= len;
+}
+
+static float shadow_along(const struct mcat *c, const float d[3])
+{
+	if (d[1] >= -1e-4f)
+		return 0.0f;
+	float t = -CAM_H / d[1];
+	return floor_shadow(c, t * d[0], -CAM_D + t * d[2]);
+}
+
+/* Is the cat on this ray at all? `rgb` gets its colour as seen over black. */
+static bool hit_black(const struct mcat *c, const float d[3], float rgb[3])
+{
+	static const float o[3] = { 0.0f, CAM_H, -CAM_D };
+	rgb[0] = rgb[1] = rgb[2] = 0.0f;
+	return mcat_shade(c, o, d, 100.0f, 1.0f / (PPM * CAM_D), rgb);
+}
+
+/* One ray in full: premultiplied colour and alpha, 0 .. 255. How much shows through is the difference between over white and over black. */
+static void sample(const struct mcat *c, float px, float py, float out[4])
+{
+	static const float o[3] = { 0.0f, CAM_H, -CAM_D };
+	float d[3], black[3];
+	ray_of(px, py, d);
+	float shadow = shadow_along(c, d);
+	if (!hit_black(c, d, black)) {
+		out[0] = out[1] = out[2] = 0.0f;
+		out[3] = 255.0f * shadow;
+		return;
+	}
+	float white[3] = { 255.0f, 255.0f, 255.0f };
+	mcat_shade(c, o, d, 100.0f, 1.0f / (PPM * CAM_D), white);
+	float through = ((white[0] - black[0]) + (white[1] - black[1]) + (white[2] - black[2])) / (3.0f * 255.0f);
+	through = through < 0.0f ? 0.0f : through > 1.0f ? 1.0f : through;
+	float a = 1.0f - through;
+	for (int i = 0; i < 3; i++) {
+		out[i] = black[i] < 0.0f ? 0.0f : black[i] > 255.0f ? 255.0f : black[i];
+		a = LM_MAX(a, out[i] / 255.0f);                 /* (the eyes' glow adds light: premultiplied colour may not exceed alpha) */
+	}
+	out[3] = 255.0f * (a + (1.0f - a) * shadow);
+}
+
+static uint32_t pack(const float v[4])
+{
+	uint32_t a = (uint32_t)(v[3] + 0.5f), r = (uint32_t)(v[0] + 0.5f), g = (uint32_t)(v[1] + 0.5f), b = (uint32_t)(v[2] + 0.5f);
+	a = LM_MIN(a, 255u);
+	return a << 24 | LM_MIN(r, a) << 16 | LM_MIN(g, a) << 8 | LM_MIN(b, a);
+}
+
+#define TILE 8
+#define EDGE_REACH 1                    /* pixels round a miss that are looked at closely */
+
+/*
+ * The whole window as premultiplied ARGB, `w` x `h` = TOM_W x TOM_H. Only the tiles his bounding spheres cover are traced: one ray a pixel first, and
+ * then 2 x 2 rays with their alpha only along the silhouette (the fluffy shell and the whiskers are there); inside he is solid.
+ */
+static void render(const struct mcat *c, uint32_t *dst, int w, int h, int stride)
+{
+	enum { TW = (TOM_W + TILE - 1) / TILE, TH = (TOM_H + TILE - 1) / TILE };
+	static bool tile[TH][TW];
+	static uint8_t hit[TOM_H][TOM_W];
+	const float f = PPM * CAM_D, cy = (float)FLOOR_ROW - PPM * CAM_H;
+	float sph[MCAT_PRIMS + 16][4];
+	int n = mcat_spheres(c, sph, MCAT_PRIMS + 16);
+	if (w > TOM_W)
+		w = TOM_W;
+	if (h > TOM_H)
+		h = TOM_H;
+	memset(tile, 0, sizeof(tile));
+	memset(hit, 0, sizeof(hit));
+	for (int i = 0; i < n; i++) {
+		float z = LM_MAX(sph[i][2] + CAM_D, 0.5f);
+		float sx = (float)TOM_W * 0.5f + f * sph[i][0] / z, sy = cy - f * (sph[i][1] - CAM_H) / z;
+		float r = f * sph[i][3] / LM_MAX(z - sph[i][3], 0.5f) + 3.0f;
+		for (int ty = 0; ty < TH; ty++)
+			for (int tx = 0; tx < TW; tx++) {
+				float dx = sx - LM_MIN(LM_MAX(sx, (float)(tx * TILE)), (float)(tx * TILE + TILE));
+				float dy = sy - LM_MIN(LM_MAX(sy, (float)(ty * TILE)), (float)(ty * TILE + TILE));
+				if (dx * dx + dy * dy <= r * r)
+					tile[ty][tx] = true;
+			}
+	}
+	for (int y = 0; y < h; y++) {
+		uint32_t *row = dst + (size_t)y * (size_t)stride;
+		for (int x = 0; x < w; x++) {
+			float d[3], rgb[3];
+			ray_of((float)x + 0.5f, (float)y + 0.5f, d);
+			if (tile[y / TILE][x / TILE] && hit_black(c, d, rgb)) {
+				float v[4] = { LM_MIN(rgb[0], 255.0f), LM_MIN(rgb[1], 255.0f), LM_MIN(rgb[2], 255.0f), 255.0f };
+				hit[y][x] = 1;
+				if (v[0] < 60.0f && v[1] < 60.0f && v[2] < 60.0f)       /* dark: his pupil, or only the glow beside an eye, which is see-through */
+					sample(c, (float)x + 0.5f, (float)y + 0.5f, v);
+				row[x] = pack(v);
+			} else {
+				float v[4] = { 0.0f, 0.0f, 0.0f, 255.0f * shadow_along(c, d) };
+				row[x] = pack(v);
+			}
+		}
+	}
+	for (int y = 0; y < h; y++) {
+		uint32_t *row = dst + (size_t)y * (size_t)stride;
+		for (int x = 0; x < w; x++) {
+			if (!tile[y / TILE][x / TILE])
+				continue;
+			bool in = false, out = false;
+			for (int dy = -EDGE_REACH; dy <= EDGE_REACH; dy++)
+				for (int dx = -EDGE_REACH; dx <= EDGE_REACH; dx++) {
+					int qx = x + dx, qy = y + dy;
+					bool q = qx >= 0 && qy >= 0 && qx < w && qy < h && hit[qy][qx];
+					in = in || q;
+					out = out || !q;
+				}
+			if (!in || !out)
+				continue;
+			float sum[4] = { 0, 0, 0, 0 };
+			for (int s = 0; s < 4; s++) {
+				float one[4];
+				sample(c, (float)x + ((s & 1) ? 0.75f : 0.25f), (float)y + ((s & 2) ? 0.75f : 0.25f), one);
+				for (int j = 0; j < 4; j++)
+					sum[j] += one[j] * 0.25f;
+			}
+			row[x] = pack(sum);
+		}
+	}
+}
+
+/* ---- the window ---------------------------------------------------------------------------------------------------------------- */
+
+struct app {
+	struct wlwin win;
+	uint32_t settings;
+	struct brain brain;
+	struct mcat cat;
+	uint32_t seed;
+	bool born;                      /* the width of the floor is known */
+	bool screen_off;
+	float span;
+	float dock_x0, dock_x1, dock_top;       /* the setting tom-dock */
+	int placed, placed_z;           /* what the compositor was told last */
+	double t0, last;
+};
+
+static double now_s(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
+{
+	(void)c;
+	(void)id;
+	struct app *a = data;
+	if (op != LM_MELLAGUI_SETTINGS_V1_EVT_VALUE)
+		return;
+	if (!strcmp(args[0].s, "screen-off"))
+		a->screen_off = !strcmp(args[1].s, "1");
+	else if (!strcmp(args[0].s, "tom-span"))
+		a->span = (float)atoi(args[1].s);
+	else if (!strcmp(args[0].s, "tom-dock") && sscanf(args[1].s, "%f,%f,%f", &a->dock_x0, &a->dock_x1, &a->dock_top) != 3)
+		a->dock_x0 = a->dock_x1 = a->dock_top = 0.0f;
+}
+
+static void on_global(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
+{
+	(void)ver;
+	struct app *a = w->data;
+	if (!strcmp(iface, "mellagui_settings_v1"))
+		a->settings = wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, settings_event, a);
+}
+
+static void paint(struct wlwin *w)
+{
+	struct app *a = w->data;
+	if (!a->born)
+		return;
+	pose(&a->cat, &a->brain, (float)(a->last - a->t0) + (float)(a->seed % 97));
+	render(&a->cat, w->pixels, w->pw, w->ph, w->pw);
+}
+
+/* what the tests look at ($MELLAGUI_TOM_DUMP): a line about where he is and what he does */
+static void dump(const struct app *a)
+{
+	const char *path = getenv("MELLAGUI_TOM_DUMP");
+	if (!path || !*path)
+		return;
+	FILE *f = fopen(path, "w");
+	if (!f)
+		return;
+	fprintf(f, "state=%s x=%d z=%d span=%d resting=%d\n", state_name[a->brain.state], a->placed, a->placed_z, (int)a->span, a->screen_off ? 1 : 0);
+	fclose(f);
+}
+
+static int run(uint32_t seed)
+{
+	static struct app a;
+	static const struct wlwin_ops ops = { .global = on_global, .paint = paint };
+	a.seed = seed;
+	a.placed = a.placed_z = -1;
+	wlwin_argb();
+	if (wlwin_connect(&a.win, "mellagui-tom", &ops, &a) < 0)
+		return 1;
+	if (!a.settings) {
+		fprintf(stderr, "mellagui-tom: the compositor offers no mellagui_settings_v1 (or not to this program)\n");
+		return 1;
+	}
+	wlc_roundtrip(a.win.c);                 /* the settings' first values: tom-span */
+	if (wlwin_open(&a.win, "Tom", "mellagui.tom", TOM_W, TOM_H, TOM_W, TOM_H) < 0)
+		return 1;
+	wlwin_input_through(&a.win);            /* a click on him goes to what is under him */
+	a.t0 = a.last = now_s();
+	int state = -1;
+	while (wlwin_step(&a.win, a.screen_off ? 1000 : a.born ? frame_ms(&a.brain) : 50)) {
+		double now = now_s();
+		float dt = (float)(now - a.last);
+		if (!a.born) {
+			if (a.span < 1.0f)
+				continue;
+			brain_init(&a.brain, a.seed, a.span);
+			a.brain.dock_x0 = a.dock_x0;
+			a.brain.dock_x1 = a.dock_x1;
+			a.brain.dock_top = a.dock_top;
+			a.brain.z = ground_under(&a.brain);     /* (he comes where the floor is, without a jump) */
+			a.born = true;
+			a.win.redraw = true;
+		}
+		if (dt < (float)frame_ms(&a.brain) * 0.0009f && !a.screen_off)
+			continue;               /* (events woke us early) */
+		a.last = now;
+		if (a.screen_off) {
+			dump(&a);
+			continue;
+		}
+		if (a.span != a.brain.span)
+			brain_span(&a.brain, a.span);
+		a.brain.dock_x0 = a.dock_x0;
+		a.brain.dock_x1 = a.dock_x1;
+		a.brain.dock_top = a.dock_top;
+		brain_step(&a.brain, dt);
+		int x = (int)lrintf(a.brain.x), z = (int)lrintf(a.brain.z);
+		bool moved = x != a.placed || z != a.placed_z;
+		if (moved) {
+			a.placed = x;
+			a.placed_z = z;
+			wlwin_place_self(&a.win, x, z);
+		}
+		if (moved || state != a.brain.state)
+			dump(&a);
+		state = a.brain.state;
+		a.win.redraw = true;
+	}
+	wlwin_destroy(&a.win);
+	return 0;
+}
+
+/* ---- looking at him without a window ------------------------------------------------------------------------------------------- */
+
+static bool pose_named(struct brain *b, const char *name)
+{
+	brain_init(b, 1, 1920.0f);
+	b->swap = b->swap_to = 0.0f;
+	if (!strcmp(name, "sit"))
+		return true;
+	if (!strcmp(name, "left")) {
+		b->swap = 1.0f;
+		return true;
+	}
+	if (!strcmp(name, "behind")) {
+		b->yaw = PI_F * 0.5f + 0.5f;
+		b->swap = 0.5f;
+		return true;
+	}
+	if (!strcmp(name, "loose") || !strcmp(name, "loose-left")) {
+		b->loose = 1.0f;
+		b->swap = name[5] ? 1.0f : 0.0f;
+		return true;
+	}
+	if (!strcmp(name, "low")) {
+		b->yaw = PI_F * 1.5f - 0.12f;
+		b->stand = b->walk = b->low = 1.0f;
+		b->dist = 0.2f;
+		return true;
+	}
+	if (!strcmp(name, "wash")) {
+		b->yaw = PI_F - 0.7f;
+		b->wash = 1.0f;
+		return true;
+	}
+	if (!strcmp(name, "wash-side")) {
+		b->yaw = PI_F * 0.5f + 0.35f;
+		b->wash = -1.0f;
+		return true;
+	}
+	if (!strcmp(name, "stretch")) {
+		b->yaw = PI_F * 0.5f + 0.3f;
+		b->stand = b->bow = 1.0f;
+		return true;
+	}
+	if (!strcmp(name, "sleep")) {
+		b->lie = b->sleep = 1.0f;
+		return true;
+	}
+	if (!strcmp(name, "walk") || !strcmp(name, "run")) {
+		b->yaw = PI_F * 0.5f + 0.12f;
+		b->stand = b->walk = 1.0f;
+		b->run = name[0] == 'r' ? 1.0f : 0.0f;
+		b->dist = 0.11f;
+		return true;
+	}
+	if (!strcmp(name, "lie")) {
+		b->lie = 1.0f;
+		return true;
+	}
+	if (!strcmp(name, "hop")) {
+		b->yaw = PI_F * 1.5f - 0.5f;
+		b->stand = 1.0f;
+		b->air = 0.16f;
+		b->tuck = 1.0f;
+		return true;
+	}
+	return false;
+}
+
+static int shot(const char *path, const char *name)
+{
+	struct brain b;
+	struct mcat c;
+	static uint32_t px[TOM_W * TOM_H];
+	if (!pose_named(&b, name)) {
+		fprintf(stderr, "mellagui-tom: no pose '%s'\n", name);
+		return 1;
+	}
+	pose(&c, &b, 3.0f);
+	render(&c, px, TOM_W, TOM_H, TOM_W);
+	FILE *f = fopen(path, "wb");
+	if (!f) {
+		perror(path);
+		return 1;
+	}
+	fprintf(f, "P6\n%d %d\n255\n", TOM_W, TOM_H);
+	for (int y = 0; y < TOM_H; y++)
+		for (int x = 0; x < TOM_W; x++) {
+			uint32_t p = px[y * TOM_W + x], a = p >> 24, under = ((x / 12 + y / 12) & 1) ? 90 : 60;
+			for (int shift = 16; shift >= 0; shift -= 8) {
+				uint32_t v = ((p >> shift) & 255) + under * (255 - a) / 255;
+				fputc(v > 255 ? 255 : (int)v, f);
+			}
+		}
+	fclose(f);
+	return 0;
+}
+
+static int bench(void)
+{
+	struct brain b;
+	struct mcat c;
+	static uint32_t px[TOM_W * TOM_H];
+	static const char *const names[] = { "sit", "walk", "lie" };
+	for (int i = 0; i < 3; i++) {
+		pose_named(&b, names[i]);
+		double t = now_s();
+		for (int k = 0; k < 40; k++) {
+			pose(&c, &b, (float)k * 0.1f);
+			render(&c, px, TOM_W, TOM_H, TOM_W);
+		}
+		printf("%-5s %.2f ms a frame\n", names[i], (now_s() - t) * 1000.0 / 40.0);
+	}
+	return 0;
+}
+
+static int selftest(void)
+{
+	int bad = 0;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "selftest: line %d: %s\n", __LINE__, #c); bad++; } } while (0)
+	/* two hours of his life at two floors: he stays on the floor, does everything, and never jumps from one place to another */
+	for (int run_i = 0; run_i < 2; run_i++) {
+		struct brain b;
+		float span = run_i ? 500.0f : 2560.0f, was;
+		unsigned seen = 0;
+		bool ran = false;
+		brain_init(&b, 7u + (uint32_t)run_i, span);
+		was = b.x;
+		for (int i = 0; i < 2 * 3600 * 30 && !bad; i++) {
+			brain_step(&b, 1.0f / 30.0f);
+			seen |= 1u << b.state;
+			ran = ran || (b.state == T_GO && b.run > 0.5f);
+			CHECK(b.x >= 0.0f && b.x <= span - TOM_W);
+			CHECK(fabsf(b.x - was) <= RUN_MS * PPM / 30.0f + 0.5f);
+			CHECK(b.yaw > 1.0f && b.yaw < 5.3f);
+			CHECK(fabsf(b.wash) <= 1.0f && b.bow >= 0.0f && b.bow <= 1.0f && b.sleep >= 0.0f && b.sleep <= 1.0f);
+			CHECK(b.swap >= 0.0f && b.swap <= 1.0f && b.loose >= 0.0f && b.loose <= 1.0f && b.low >= 0.0f && b.low <= 1.0f);
+			CHECK((b.air <= 0.0f && b.state != T_HOP) || b.stand == 1.0f);       /* never a hop while sitting or lying */
+			CHECK(b.stand >= 0.0f && b.stand <= 1.0f && b.lie >= 0.0f && b.lie <= 1.0f && !(b.stand > 0.0f && b.lie > 0.0f));
+			was = b.x;
+		}
+		CHECK(seen == (1u << T_STATES) - 1u);
+		CHECK(ran);
+		brain_span(&b, 300.0f);
+		CHECK(b.x <= 60.0f && b.target <= 60.0f);
+	}
+	/* a floor narrower than the window: he stays where he is */
+	struct brain narrow;
+	brain_init(&narrow, 3, 100.0f);
+	for (int i = 0; i < 20000; i++)
+		brain_step(&narrow, 0.1f);
+	CHECK(narrow.x == 0.0f);
+	/* the dock: it comes out under him and throws him onto it, it goes and he drops; one beside him leaves him alone */
+	for (int from = 0; from < 3; from++) {
+		struct brain b;
+		float high = 0.0f;
+		brain_init(&b, 11, 2000.0f);
+		b.x = 800.0f;
+		b.wait = 1000.0f;
+		if (from) {                             /* lying, or just sitting */
+			b.state = from == 1 ? T_LIE : T_SIT;
+			b.lie = from == 1 ? 1.0f : 0.0f;
+		}
+		b.dock_x0 = 1400.0f;
+		b.dock_x1 = 1800.0f;
+		b.dock_top = 69.0f;
+		for (int i = 0; i < 60; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.z == 0.0f && b.mode == G_STAND);
+		b.dock_x0 = 700.0f;
+		b.dock_x1 = 1300.0f;
+		for (int i = 0; i < 120; i++) {
+			brain_step(&b, 1.0f / 30.0f);
+			high = LM_MAX(high, b.z);
+			CHECK(b.mode != G_FLY || (b.stand == 1.0f && b.lie == 0.0f));
+		}
+		CHECK(high > 69.0f - PAWS_UP + TOSS_OVER * 0.8f);
+		CHECK(b.z == 69.0f - PAWS_UP && b.mode == G_STAND && b.state == T_SIT);
+		b.dock_top = 0.0f;
+		for (int i = 0; i < 20; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.z == 69.0f - PAWS_UP);          /* (a moment before he drops) */
+		for (int i = 0; i < 120; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.z == 0.0f && b.mode == G_STAND && b.state == T_SIT);
+	}
+	{       /* walking about with a dock that is always there: up onto it and down again */
+		struct brain b;
+		bool on = false, off = false;
+		brain_init(&b, 5, 2000.0f);
+		b.dock_x0 = 700.0f;
+		b.dock_x1 = 1300.0f;
+		b.dock_top = 69.0f;
+		for (int i = 0; i < 3600 * 30 && !bad; i++) {
+			brain_step(&b, 1.0f / 30.0f);
+			CHECK(b.z >= 0.0f && b.z <= 69.0f + TOSS_OVER);
+			CHECK(b.x >= 0.0f && b.x <= 2000.0f - TOM_W);
+			on = on || (b.mode == G_STAND && b.z > 0.0f);
+			off = off || (on && b.mode == G_STAND && b.z == 0.0f);
+		}
+		CHECK(on && off);
+	}
+	/* the picture: see-through corners, a solid middle, colour never above alpha, nothing cut off at the top and the sides */
+	static const char *const names[] = { "sit", "walk", "run", "lie", "hop", "left", "behind", "loose", "loose-left", "low", "wash", "wash-side", "stretch", "sleep" };
+	static uint32_t px[TOM_W * TOM_H];
+	for (int n = 0; n < (int)(sizeof(names) / sizeof(names[0])); n++) {
+		struct brain b;
+		struct mcat c;
+		pose_named(&b, names[n]);
+		pose(&c, &b, 3.0f);
+		render(&c, px, TOM_W, TOM_H, TOM_W);
+		int solid = 0, edge = 0, over = 0;
+		for (int y = 0; y < TOM_H; y++)
+			for (int x = 0; x < TOM_W; x++) {
+				uint32_t p = px[y * TOM_W + x], a = p >> 24;
+				solid += a == 255;
+				over += ((p >> 16) & 255) > a || ((p >> 8) & 255) > a || (p & 255) > a;
+				if (y == 0 || x == 0 || x == TOM_W - 1)
+					edge += a > 128;
+			}
+		CHECK(solid > 2000);
+		CHECK(solid < TOM_W * TOM_H / 2);
+		CHECK(over == 0);
+		CHECK(edge == 0);
+		CHECK(px[0] == 0);
+	}
+#undef CHECK
+	printf("selftest: %s\n", bad ? "FAILED" : "ok");
+	return bad ? 1 : 0;
+}
+
+int main(int argc, char **argv)
+{
+	uint32_t seed = (uint32_t)time(NULL) ^ (uint32_t)getpid() << 12;
+	fur_alphabet();
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--selftest"))
+			return selftest();
+		if (!strcmp(argv[i], "--bench"))
+			return bench();
+		if (!strcmp(argv[i], "--shot") && i + 2 < argc)
+			return shot(argv[i + 1], argv[i + 2]);
+		if (!strcmp(argv[i], "--seed") && i + 1 < argc) {
+			seed = (uint32_t)strtoul(argv[++i], NULL, 10);
+			continue;
+		}
+		fprintf(stderr, "usage: mellagui-tom [--seed N] | --selftest | --shot FILE.ppm POSE | --bench\n");
+		return 1;
+	}
+	signal(SIGPIPE, SIG_IGN);
+	return run(seed);
+}

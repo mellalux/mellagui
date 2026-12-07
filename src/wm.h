@@ -913,6 +913,10 @@ bool lm_wm_desktop_rect(struct lm_wm *wm, struct lm_rect *r);
 /* Starts the desktop program of every output and ends the ones whose output went away or when the setting desktop-icons is off (main.c calls it once the
  * compositor listens; the output callbacks and the setting call it after that). */
 void lm_wm_desktops_sync(struct lm_wm *wm);
+/* Tom, the cat on the desktop (wm_pet.c): starts or ends mellagui-tom as the setting `tom` says; the width of the floor he walks on (0 without an output). */
+void lm_wm_tom_sync(struct lm_wm *wm);
+int lm_wm_tom_span(const struct lm_wm *wm);
+void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n);       /* the read-only setting `tom-dock` */
 /* Quick settings (client/mellagui-quick.c, app id "mellagui.quick"): a program like the calendar - a hidden window that is shown right-aligned under the panel's
  * quick settings button (`anchor`, NULL = the primary output's button) and hides when it loses the focus. Started by the first call. False when there is no command. */
 bool lm_wm_quick_toggle(struct lm_wm *wm, const struct lm_rect *anchor);

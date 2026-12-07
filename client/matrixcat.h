@@ -76,7 +76,16 @@ struct mcat {
 };
 
 /* Where Tom is and what he does at a time (his day, see mcat_cycle): the same for every model of him. */
-struct mcat_state { float x, z, yaw, stand, lie, walk, dist, run, air, crouch, tuck, stretch; };   /* run 0|1 while he runs, air = height of a hop (m), crouch / tuck / stretch 0..1 shape a hop */
+struct mcat_state {
+    float x, z, yaw, stand, lie, walk, dist, run, air, crouch, tuck, stretch;  /* run 0|1 while he runs, air = height of a hop (m), crouch / tuck / stretch 0..1 shape a hop */
+    /* more ways to be (the desktop's Tom; all 0 = as in the room and the block world): */
+    float swap;                 /* the sitting tail: 0 round his one side, 0.5 straight out behind, 1 round the other */
+    float loose;                /* 0..1: the sitting tail lies out to the side, its tip up, instead of round the paws */
+    float low;                  /* 0..1: the standing tail is carried low instead of up */
+    float wash;                 /* -1..1: licking a front paw (the sign says which), sitting */
+    float bow;                  /* 0..1: a long stretch - the front down, the rear up (standing) */
+    float sleep;                /* 0..1: lying with the head down and the eyes shut */
+};
 void mcat_state(float t, struct mcat_state *out);
 /* The length of Tom's whole day in seconds (he sits, stands up, walks to another place, sits, lies down, gets up, walks back ...): the pose repeats every cycle. */
 float mcat_cycle(void);

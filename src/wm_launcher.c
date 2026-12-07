@@ -68,6 +68,21 @@ static void search_sync(void)
 
 static const struct lm_dock_item g_gap = { .name = "", .cmd = "", .match = "", .raw = -1, .spacer = true };       /* an empty cell: `-` in [launcher] order */
 
+/* How many cells a page holds (columns x rows that fit), as the dialog last laid it out: a new button takes the first empty cell of the first page, which
+ * needs to know where the first page ends. 0 = not laid out yet. */
+static int g_page_cells;
+
+static int launcher_page_cells(const struct lm_output *o)
+{
+    struct lm_rect r = lm_output_rect((struct lm_output *)o);
+    int maxcols = LM_CLAMP((r.w - 60) / LC_CELL_W, 1, 6);
+    int room = r.h - 20 - LC_HEAD - LC_FOOT;
+    int rf = LM_CLAMP((room - LC_DOTS) / LC_CELL_H, 1, LC_MAX_ROWS);
+    if (rf < 2 && (room - LC_DOTS) / (LC_ICON + 8 + LM_FONT_H + 6) >= 2)
+        rf = 2;
+    return maxcols * rf;
+}
+
 struct lbase {
     int n;
     const struct lm_dock_item *item[LB_MAX];
@@ -123,6 +138,7 @@ static void launcher_base(struct lbase *b)
     for (const char *c = lm_launcher_order(); *c; c++)
         sig = (sig ^ (unsigned char)*c) * 1099511628211ull;
     sig = (sig ^ (launcher_filter[0] ? 1u : 0u)) * 1099511628211ull;
+    sig = (sig ^ (uint64_t)g_page_cells) * 1099511628211ull;
     if (cache_ok && sig == cache_sig) {
         *b = cache;
         return;
@@ -134,26 +150,41 @@ static void launcher_base(struct lbase *b)
     b->n = 0;
     int gaps = 0;
     for (int k = 0; k < nn; k++) {
-        if (!strcmp(names[k], "-")) {                               /* an empty cell (not while the text typed filters the buttons) */
-            if (!launcher_filter[0] && gaps < LM_LAUNCHER_GAPS_MAX && b->n < LB_MAX) {
-                gaps++;
-                b->item[b->n] = &g_gap;
-                b->dock[b->n++] = -1;
-            }
-            continue;
+        bool found = false;
+        if (strcmp(names[k], "-"))
+            for (int i = 0; i < rn && b->n < LB_MAX; i++)
+                if (!used[i] && !strcasecmp(raw[i]->name, names[k])) {
+                    used[i] = true;
+                    b->item[b->n] = raw[i];
+                    b->dock[b->n++] = rdock[i];
+                    found = true;
+                    break;
+                }
+        if (!found && !launcher_filter[0] && gaps < LM_LAUNCHER_GAPS_MAX && b->n < LB_MAX) {
+            /* an empty cell (`-`), or the place of a button that is gone (removed, renamed): it stays empty, so the buttons after it - on this page and the later
+             * ones - do not move. Not while the text typed filters the buttons. */
+            gaps++;
+            b->item[b->n] = &g_gap;
+            b->dock[b->n++] = -1;
         }
-        for (int i = 0; i < rn && b->n < LB_MAX; i++)
-            if (!used[i] && !strcasecmp(raw[i]->name, names[k])) {
-                used[i] = true;
+    }
+    while (b->n > 0 && b->item[b->n - 1]->spacer)                   /* empty cells at the end mean nothing */
+        b->n--;
+    for (int i = 0; i < rn; i++)
+        if (!used[i]) {                                             /* not in the order (a new button): the first empty cell of the first page if there is one, else the end */
+            int at = -1;
+            for (int k = 0; g_page_cells > 0 && k < b->n && k < g_page_cells; k++)
+                if (b->item[k]->spacer) {
+                    at = k;
+                    break;
+                }
+            if (at >= 0) {
+                b->item[at] = raw[i];
+                b->dock[at] = rdock[i];
+            } else if (b->n < LB_MAX) {
                 b->item[b->n] = raw[i];
                 b->dock[b->n++] = rdock[i];
-                break;
             }
-    }
-    for (int i = 0; i < rn; i++)
-        if (!used[i]) {
-            b->item[b->n] = raw[i];
-            b->dock[b->n++] = rdock[i];
         }
     cache = *b;
     cache_sig = sig;
@@ -344,7 +375,8 @@ void launcher_info(const struct lm_wm *wm, struct lm_output *o, struct lm_launch
     li->focus = wm->launcher_focus;
     li->kind = launcher_kind_of(wm);
     li->kind_name = li->kind >= 0 ? lm_dockicon_name(li->kind) : li->kind == -2 ? "yours" : "auto";
-    int n = launcher_count(), cells = n + (launcher_can_add() && !launcher_searching && wm->launcher_edit ? 1 : 0);
+    g_page_cells = launcher_page_cells(o);                              /* (before the buttons are listed: a new one goes to the first page) */
+    int n = launcher_count(), cells = n;                                /* (the "+" is a button of its own at the top, not a cell of the grid) */
     li->cells = cells;
     li->search = launcher_filter;
     li->searching = launcher_searching && !li->form;
@@ -421,10 +453,6 @@ void launcher_info(const struct lm_wm *wm, struct lm_output *o, struct lm_launch
             int p = g - li->first;
             struct lm_rect cell = on_page ? lm_rect_make(x0 + (p % li->cols) * LC_CELL_W, y0 + (p / li->cols) * cell_h, LC_CELL_W, cell_h) : (struct lm_rect){ 0, 0, 0, 0 };
             struct lm_rect box = on_page ? lm_rect_make(cell.x + (LC_CELL_W - LC_ICON) / 2, cell.y + 6, LC_ICON, LC_ICON) : (struct lm_rect){ 0, 0, 0, 0 };
-            if (g == n) {
-                li->add = cell;
-                continue;
-            }
             li->icon[g].box = box;
             li->icon[g].hit = cell;
             li->icon[g].remove = on_page ? lm_rect_make(box.x - 8, box.y - 8, 24, 24) : (struct lm_rect){ 0, 0, 0, 0 };
@@ -519,9 +547,13 @@ void launcher_info(const struct lm_wm *wm, struct lm_output *o, struct lm_launch
     } else {                                                            /* the grid: one small button at the top corner that switches edit mode on and off; no row of buttons */
         li->button[0] = lm_rect_make(li->card.x + li->card.w - 16 - LC_EDIT_W, li->card.y + 13, LC_EDIT_W, LC_EDIT_H);
         li->button[1] = (struct lm_rect){ 0, 0, 0, 0 };
+        if (li->edit && launcher_can_add() && !launcher_searching) {    /* edit mode: "+ Add" in the opposite corner, the same size as Done */
+            li->button[1] = lm_rect_make(li->card.x + 16, li->card.y + 13, LC_EDIT_W + 18, LC_EDIT_H);
+            li->add = li->button[1];
+        }
     }
     li->button_text[0] = li->form ? (li->editing ? "Save" : "Add") : li->edit ? "Done" : "Edit";
-    li->button_text[1] = li->form ? "Cancel" : "";
+    li->button_text[1] = li->form ? "Cancel" : "+ Add";
     static const char hint_grid[] = "Enter starts   E edit   A add   Type to search   Esc closes", hint_edit[] = "Drag icons to move them   click one to change it   red x removes   Done ends",
                       hint_form[] = "Tab next field   Left / Right cursor (or icon)   Enter adds   Esc back",
                       hint_change[] = "Tab next field   Left / Right cursor (or icon)   Enter saves   Esc back";
@@ -616,8 +648,6 @@ void launcher_damage_hover(struct lm_wm *wm, int old_sel, int old_btn)
         struct lm_rect r = { 0, 0, 0, 0 };
         if (g >= li->first && g < li->last && g < li->n)
             r = li->icon[g].hit;
-        else if (g == li->n && li->add.w > 0)
-            r = li->add;
         if (r.w > 0) {
             r = lm_rect_make(r.x - 6, r.y - 6, r.w + 12, r.h + 12);   /* (a little room: the icons' shadows) */
             damage_rect(wm, &r);
@@ -926,17 +956,82 @@ void launcher_open_change(struct lm_wm *wm, int g)
     launcher_damage(wm);
 }
 
+/* The order as a line for `[launcher] order`: the names of `list` (n entries), `-` for an empty cell. false when it does not fit or a name cannot be kept in it. */
+static bool launcher_order_line(const struct lm_dock_item *const *list, int n, char *out, size_t max)
+{
+    size_t o = 0;
+    for (int i = 0; i < n; i++) {
+        const char *name = list[i]->spacer ? "-" : list[i]->name;
+        if (strstr(name, " | ") || o + strlen(name) + 4 >= max)
+            return false;
+        o += (size_t)snprintf(out + o, max - o, "%s%s", i ? " | " : "", name);
+    }
+    if (n == 0)
+        out[0] = 0;
+    return true;
+}
+
+/* Taking a button away closes the gap on ITS OWN PAGE only: the later buttons of the page move one cell back and the page's last cell stays empty, so
+ * the pages after it keep what they have (the grid is pages, not one long list). The last page just closes up. */
 static void launcher_remove(struct lm_wm *wm, int g)
 {
     const struct lm_dock_item *it = launcher_item(g, NULL);
     if (!it || it->spacer || lm_search_owns(it))
         return;
+    int n = launcher_count(), pp = g_page_cells;
+    char order[2000];
+    bool write = false;
+    if (!launcher_filter[0] && pp > 0 && g < n && n <= LM_LAUNCHER_MAX && (n > pp || *lm_launcher_order())) {
+        const struct lm_dock_item *list[LM_LAUNCHER_MAX];
+        int m = 0, e = LM_MIN(g / pp * pp + pp, n);
+        for (int i = 0; i < n; i++) {
+            if (i != g)
+                list[m++] = launcher_item(i, NULL);
+            if (i == e - 1 && e < n)
+                list[m++] = &g_gap;
+        }
+        while (m > 0 && list[m - 1]->spacer)
+            m--;
+        write = launcher_order_line(list, m, order, sizeof(order));
+    }
     if (!(it->launcher_only ? lm_settings_launcher_del(wm->srv, it->raw) : lm_settings_dock_del(wm->srv, it->raw)))
         lm_wm_notify(wm, "Launcher", "Could not remove it: there is no config file to write", 5000);
+    else if (write)
+        lm_settings_launcher_set_order(wm->srv, order);
     wm->launcher_sel = LM_MIN(wm->launcher_sel, launcher_count() - 1);
     if (launcher_count() == 0)
         wm->launcher_edit = false;
     launcher_damage(wm);
+}
+
+/* A button was renamed: its name in `[launcher] order` is the new one, so it keeps its cell. */
+static void launcher_order_rename(struct lm_wm *wm, const char *from, const char *to)
+{
+    const char *cur = lm_launcher_order();
+    if (!*cur || !strcasecmp(from, to))
+        return;
+    static char names[LB_MAX][LM_DOCK_NAME_MAX];
+    int nn;
+    launcher_order_names(cur, names, &nn, LB_MAX);
+    struct lm_dock_item items[LB_MAX];
+    const struct lm_dock_item *list[LB_MAX];
+    bool hit = false;
+    for (int i = 0; i < nn; i++) {
+        memset(&items[i], 0, sizeof(items[i]));
+        if (!strcmp(names[i], "-")) {
+            items[i].spacer = true;
+        } else {
+            if (!strcasecmp(names[i], from)) {
+                snprintf(names[i], sizeof(names[i]), "%s", to);
+                hit = true;
+            }
+            items[i].name = names[i];
+        }
+        list[i] = &items[i];
+    }
+    char order[2000];
+    if (hit && launcher_order_line(list, nn, order, sizeof(order)))
+        lm_settings_launcher_set_order(wm->srv, order);
 }
 
 static bool launcher_replace(struct lm_wm *wm, const char *name, const char *icon, const char *cmd)
@@ -976,7 +1071,13 @@ static void launcher_submit(struct lm_wm *wm)
     }
     int before = launcher_count();
     if (wm->launcher_editing) {                                      /* change the button in place; its own name does not count as taken */
+        const char *old_nm = NULL, *ic0, *cm0;
+        char was[LM_DOCK_NAME_MAX] = "";
+        if (wm->launcher_edit_only ? lm_launchapps_raw_entry(wm->launcher_edit_raw, &old_nm, &ic0, &cm0) : lm_dock_raw_entry(wm->launcher_edit_raw, &old_nm, &ic0, &cm0))
+            snprintf(was, sizeof(was), "%s", old_nm);
         bool ok = launcher_replace(wm, name, icon, cmd);
+        if (ok)
+            launcher_order_rename(wm, was, name);
         if (!ok) {
             snprintf(wm->launcher_msg, sizeof(wm->launcher_msg), "Not saved: the name is in use or not allowed, or there is no config file.");
             launcher_damage(wm);
@@ -1101,7 +1202,7 @@ void launcher_activate(struct lm_wm *wm, int kind, int index)
             wm->launcher_edit = !wm->launcher_edit;
             launcher_damage(wm);
         } else {
-            launcher_set(wm, false, NULL);
+            launcher_open_form(wm);                                   /* "+ Add" (edit mode) */
         }
         break;
     }
@@ -1198,7 +1299,7 @@ void launcher_key(struct lm_wm *wm, uint32_t code, bool repeat, uint32_t mods)
     }
     bool arrow = code == KEY_LEFT || code == KEY_RIGHT || code == KEY_UP || code == KEY_DOWN || code == KEY_PAGEUP || code == KEY_PAGEDOWN;
     if (!wm->launcher_form) {
-        int cells = li.cells;                                           /* (the "+" tile has a place only on the last page: li.add is empty on the others) */
+        int cells = li.cells;                                           /* (there is no "+" tile in the grid) */
         keymap_sync(wm);
         uint32_t sks = lm_keymap_keysym(code, mods);
         char stxt[8];
@@ -1273,8 +1374,6 @@ void launcher_key(struct lm_wm *wm, uint32_t code, bool repeat, uint32_t mods)
         } else if (code == KEY_ENTER || code == KEY_KPENTER || code == KEY_SPACE) {
             if (li.sel >= 0 && li.sel < li.n)
                 launcher_activate(wm, LM_PICK_LAUNCHER_ITEM, li.sel);
-            else if (li.sel == li.n && li.add.w > 0)
-                launcher_open_form(wm);
         } else if ((code == KEY_DELETE || code == KEY_BACKSPACE) && li.edit && li.sel >= 0 && li.sel < li.n) {
             launcher_remove(wm, li.sel);
         } else if (code == KEY_E && li.n > 0) {

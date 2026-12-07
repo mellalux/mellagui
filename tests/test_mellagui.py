@@ -32629,7 +32629,7 @@ class TestLauncherPages(Base):
         self.assertEqual((d['first'], d['last']), (0, d['per']))
         self.assertEqual(len(d['icons']), d['per'])                                          # only the icons of the page have a place
         self.assertEqual(len(d['dots']), 2)
-        self.assertIsNone(d['add'])                                                          # the "+" tile is the very last cell
+        self.assertIsNone(d['add'])                                                          # no "+" tile in the grid
         e = self.start('mellagui-lp2', n=4)
         d = self.info(e)
         self.assertEqual((d['pages'], d['per'], len(d['dots'])), (1, d['n'], 0))             # a short list is one page, no dots
@@ -33201,6 +33201,78 @@ class TestLauncherMoving(Base):
         order = self.wait_order(lambda o: o and o[-1] == 'App02')
         self.assertEqual(order[-1], 'App02')
         self.assertEqual(len([x for x in order if x != '-']), 30)                              # every button once; empty cells keep App02 on a page of its own
+
+
+class TestLauncherPagesStay(Base):
+    """The launcher grid is pages: a button taken away or added never pushes the buttons of the other pages, "+" is a button of its own at the top, and a new
+    program takes the first empty cell of the first page."""
+
+    def start(self, name, n=40, order=None):
+        self.path = os.path.join(tmp, name + '.conf')
+        apps = ''.join('App%02d = [files] true\n' % i for i in range(1, n))
+        with open(self.path, 'w') as f:
+            f.write('[dock-apps]\nLauncher = [launcher] @launcher\nTerm = [terminal] true\n[launcher-apps]\n' + apps)
+            if order:
+                f.write('[launcher]\norder = ' + ' | '.join(order) + '\n')
+        p, c, stop = self.private_compositor(name, '--config', self.path, '--size', '1100x760')
+        c.sync()
+        c.cmd('launcher open')
+        time.sleep(1.3)
+        return c
+
+    info = staticmethod(TestLauncherPages.info)
+    centre = staticmethod(TestLauncherPages.centre)
+
+    def names(self, c):
+        return [i[1] for i in self.info(c)['icons']]
+
+    def test_taking_a_button_away_closes_the_gap_on_its_own_page_only(self):
+        c = self.start('mellagui-lps1')
+        d = self.info(c)
+        page0 = self.names(c)
+        c.click(*self.centre(d['dots'][1]))
+        page1 = self.names(c)
+        c.click(*self.centre(d['dots'][0]))
+        c.tap(18)                                                                            # E: edit mode
+        c.sync()
+        d = self.info(c)
+        box = [i for i in d['icons'] if i[1] == 'App02'][0][2]
+        c.click(box[0] + 4, box[1] + 4)                                                      # its red x
+        time.sleep(0.4)
+        now0 = self.names(c)
+        self.assertNotIn('App02', now0)
+        self.assertEqual([n for n in now0 if n], [n for n in page0 if n and n != 'App02'])   # the page closes up ...
+        d = self.info(c)
+        c.click(*self.centre(d['dots'][1]))
+        self.assertEqual(self.names(c), page1)                                               # ... the next page is as it was
+
+    def test_a_new_button_takes_the_first_empty_cell_of_the_first_page(self):
+        names = ['Term', '-'] + ['App%02d' % i for i in range(1, 12)]
+        c = self.start('mellagui-lps2', n=12, order=names)
+        c.sync()
+        d = self.info(c)
+        self.assertEqual(self.names(c)[:3], ['Term', '', 'App01'])                           # the empty cell is still empty
+        with open(self.path) as f:
+            conf = f.read()
+        with open(self.path, 'w') as f:
+            f.write(conf.replace('\n[launcher]\n', '\nFresh = [files] true\n[launcher]\n'))          # a program that appears in the settings
+        c.cmd('reload')
+        time.sleep(0.5)
+        self.assertEqual(self.names(c)[:3], ['Term', 'Fresh', 'App01'])
+
+    def test_plus_is_a_button_at_the_top_not_a_cell_of_the_grid(self):
+        c = self.start('mellagui-lps3', n=6)
+        self.assertIsNone(self.info(c)['add'])
+        c.tap(18)                                                                            # E
+        c.sync()
+        d = self.info(c)
+        first = min(i[2][1] for i in d['icons'])
+        self.assertIsNotNone(d['add'])
+        self.assertLess(d['add'][1] + d['add'][3], first)                                    # above the first row of icons
+        self.assertEqual(len(d['icons']), 6)                                                 # Term + 5: no cell for "+"
+        c.click(*self.centre(d['add']))
+        c.sync()
+        self.assertIn('form=1', c.cmd('launcher')[0])
 
 
 class TestLauncher(Base):

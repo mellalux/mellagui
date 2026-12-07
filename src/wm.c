@@ -1696,12 +1696,9 @@ void lm_wm_pointer_motion(struct lm_wm *wm, const struct lm_pick *pick)
         }
     }
     if (wm->launcher_open && !wm->bubble.active) {              /* the pointer moves the launcher's highlight */
-        struct lm_output *lo = launcher_output(wm);
         int hb = pick->kind == LM_PICK_LAUNCHER_BUTTON ? pick->index : -1, sel = wm->launcher_sel;
         if (pick->kind == LM_PICK_LAUNCHER_ITEM || pick->kind == LM_PICK_LAUNCHER_REMOVE)
             sel = pick->index;
-        else if (pick->kind == LM_PICK_LAUNCHER_ADD && lo)
-            sel = launcher_count();
         else if (pick->kind == LM_PICK_LAUNCHER_BACKDROP || pick->kind == LM_PICK_LAUNCHER_CARD)
             sel = wm->launcher_form ? sel : -1;
         if (hb != wm->launcher_hover_btn || sel != wm->launcher_sel) {

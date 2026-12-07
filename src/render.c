@@ -1591,21 +1591,6 @@ static void paint_launcher_page(const struct paint_ctx *c, const struct lm_launc
         int p = g - first;
         struct lm_rect cell = lm_rect_make(li->gx0 + (p % li->cols) * LM_LAUNCHER_CELL_W + dx, li->gy0 + (p / li->cols) * li->gcell_h, LM_LAUNCHER_CELL_W, li->gcell_h);
         struct lm_rect box = lm_rect_make(cell.x + (LM_LAUNCHER_CELL_W - LM_LAUNCHER_ICON) / 2, cell.y + 6, LM_LAUNCHER_ICON, LM_LAUNCHER_ICON);
-        if (g == li->n) {                                               /* the "+" tile (edit mode) */
-            bool sel = dyn && li->drag < 0 && li->sel == li->n;
-            float cx = (float)cell.x + (float)cell.w / 2.0f, cy = (float)cell.y + 6.0f + (float)LM_LAUNCHER_ICON / 2.0f;
-            if (sel) {
-                struct lm_rect hl = cell;
-                hl.x += 4;
-                hl.w -= 8;
-                fill_round(&pc, &hl, 12, ALPHA(0x2cu, lm_theme.launcher_text));
-            }
-            paint_shape(&pc, cx, cy, (float)LM_LAUNCHER_ICON / 2.0f, SHAPE_DISC, sel ? COL_PANEL_ACCENT : lm_theme.launcher_text, sel ? 0xff : 0x30);
-            paint_shape(&pc, cx, cy, (float)LM_LAUNCHER_ICON * 0.27f, SHAPE_PLUS, sel ? COL_PANEL : lm_theme.launcher_text, sel ? 0xff : 0xb0);
-            struct lm_rect label = lm_rect_make(cell.x, (int)cy + LM_LAUNCHER_ICON / 2 + 10, cell.w, LM_FONT_H);
-            lc_text_centered(&pc, &label, "Add", lm_theme.launcher_text);
-            continue;
-        }
         if (g > li->n || !li->icon[g].item || li->icon[g].item->spacer || (li->drag >= 0 && g == li->drag_hide))      /* an empty cell, or the place of the icon in the hand */
             continue;
         bool sel = dyn && li->drag < 0 && li->sel == g;
@@ -1854,10 +1839,9 @@ static bool lov_sel_rect(const struct lm_launcher_info *li, struct lm_rect *r)
         if (li->icon[li->sel].item && li->icon[li->sel].item->spacer)
             return false;
         *r = li->icon[li->sel].hit;
-    } else if (li->sel == li->n && li->add.w > 0)
-        *r = li->add;
-    else
+    } else {
         return false;
+    }
     return true;
 }
 
@@ -1880,10 +1864,6 @@ static void lov_sel(const struct paint_ctx *c, const struct lm_launcher_info *li
             paint_shape(c, xc, yc, 9.0f, SHAPE_DISC, COL_PANEL_DANGER, 0xff);
             paint_shape(c, xc, yc, 5.5f, SHAPE_CROSS, lm_theme.on_colour, 0xff);
         }
-    } else {
-        float cx = (float)li->add.x + (float)li->add.w / 2.0f, cy = (float)li->add.y + 6.0f + (float)LM_LAUNCHER_ICON / 2.0f;
-        paint_shape(c, cx, cy, (float)LM_LAUNCHER_ICON / 2.0f, SHAPE_DISC, COL_PANEL_ACCENT, 0xff);
-        paint_shape(c, cx, cy, (float)LM_LAUNCHER_ICON * 0.27f, SHAPE_PLUS, COL_PANEL, 0xff);
     }
 }
 

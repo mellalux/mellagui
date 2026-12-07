@@ -35,8 +35,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "audiocap.h"
 #include "matrixcat.h"
 #include "meow.h"
+#include "tombeat.h"
 #include "wlwin.h"
 #include "../src/font.h"
 #include "../src/protocol.h"
@@ -67,7 +69,9 @@
 #define SPRING_BACK 92.0f               /* he springs at a side from this far off it */
 #define BATTERY_LOW 15                  /* per cent */
 #define MUSIC_HEARD 5                   /* looks in a row (every 2 s) with sound playing before he takes it for music: a click or a meow is not */
-#define NOD_BEATS 1.75f                 /* beats a second he moves his head at (he does not hear the tune) */
+#define LOUD 60.0f                      /* a level (RMS of 32767) that is something to hear */
+#define NOD_BEATS 1.75f                 /* beats a second he moves to when the beat of what plays is not known */
+#define DANCE_BEATS 8.0f                /* beats of one way of dancing before he changes to another */
 #define FRIGHT_AGAIN 20.0f              /* seconds before he starts at a notification again */
 #define BEG_AGAIN 300.0f                /* ... and before he asks about an empty battery again (stroked: twice that) */
 #define CLIMB_SPEED 78.0f               /* pixels a second up a side */
@@ -79,8 +83,8 @@
 /* on his feet (or sitting) on something; startled by the ground coming up; about to drop; flying; landing */
 enum { G_STAND, G_STARTLE, G_SLIP, G_FLY, G_LAND, G_HELD, G_CLIMB };
 
-enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_CHASE, T_CLIMB, T_DESCEND, T_FRIGHT, T_BEG, T_STATES };
-static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap", "chase", "climb", "descend", "fright", "beg" };
+enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_CHASE, T_CLIMB, T_DESCEND, T_FRIGHT, T_BEG, T_DANCE, T_STATES };
+static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap", "chase", "climb", "descend", "fright", "beg", "dance" };
 
 /* a free stretch of a window's top (menu.h `ledges`): the window's id, its left edge, the stretch, the top's height above the screen's bottom, the
  * right edge, the bottom's height, and which sides are free to climb (1 left, 2 right) */
@@ -129,7 +133,10 @@ struct brain {
 	float aim_x, vx;                /* ... where there (from the window's left edge, or along the floor) and how fast he flies towards it */
 	float fright_wait, bristle;     /* until a notification may startle him again; struct mcat_state's */
 	bool music, hungry;             /* sound is playing; a battery is nearly empty (the program finds out) */
-	float nod, nod_beat;            /* struct mcat_state's */
+	float nod, nod_beat;            /* struct mcat_state's (the beat's clock runs while there is music) */
+	float tempo, beat_at;           /* what the program hears: beats a second (0 = not known) and how far into a beat it is (-1 = nothing new) */
+	float dance, move, move_to;     /* struct mcat_state's; the way of dancing it is going to */
+	float dance_in, dance_for;      /* until he gets up to dance; how long this dance is */
 	bool begging;                   /* going to ask for a battery, or asking */
 	float beg_in, sign;             /* until he may ask again; how much of the empty battery over his head shows */
 	int meows;                      /* counts up when he has something to say */
@@ -171,6 +178,8 @@ static void brain_init(struct brain *b, uint32_t seed, float span)
 	b->swap = b->swap_to = rnd(b) < 0.5f ? 0.0f : 1.0f;
 	b->flick_in = 6.0f + 10.0f * rnd(b);
 	b->aim = b->aim_next = -1;
+	b->beat_at = -1.0f;
+	b->dance_in = 3.0f;
 	enter(b, T_SIT);
 }
 
@@ -648,7 +657,26 @@ static void brain_poses(struct brain *b, float dt)
 	bool grounded = b->mode == G_STAND;
 	bool nods = grounded && b->music && b->petted <= 0.0f && (b->state == T_SIT || (b->state == T_LIE && !b->dozes));
 	b->nod = toward(b->nod, nods ? 1.0f : 0.0f, dt * (nods ? 1.2f : 3.0f));
-	b->nod_beat = b->nod > 0.0f ? fmodf(b->nod_beat + NOD_BEATS * dt, 2.0f) : 0.0f;
+	bool dancing = grounded && b->state == T_DANCE && b->music && b->time < b->dance_for;
+	b->dance = toward(b->dance, dancing ? 1.0f : 0.0f, dt * (grounded ? 2.2f : 6.0f));
+	if (b->nod > 0.0f || b->dance > 0.0f) {         /* the clock he moves by: at the tempo heard, drawn onto the beats heard */
+		float was = b->nod_beat;
+		b->nod_beat += (b->tempo > 0.0f ? b->tempo : NOD_BEATS) * dt;
+		if (b->beat_at >= 0.0f) {               /* (a dip is at the half of a count) */
+			float off = b->beat_at + 0.5f - b->nod_beat;
+			off -= floorf(off + 0.5f);
+			b->nod_beat = LM_MAX(b->nod_beat + 0.4f * off, 0.0f);
+		}
+		if (b->dance > 0.0f && floorf(was / DANCE_BEATS) < floorf(b->nod_beat / DANCE_BEATS))
+			b->move_to += 1.0f + floorf(rnd(b) * 3.0f);     /* something else */
+		b->nod_beat = fmodf(b->nod_beat, 64.0f);
+	} else {
+		b->nod_beat = 0.0f;
+	}
+	b->beat_at = -1.0f;
+	b->move = toward(b->move, b->move_to, dt * 2.5f);
+	if (b->move == b->move_to && b->move_to >= 4.0f)
+		b->move = b->move_to = fmodf(b->move_to, 4.0f);
 	bool scared = b->state == T_FRIGHT && b->time < 1.6f && b->mode != G_HELD;
 	b->bristle = toward(b->bristle, scared ? 1.0f : 0.0f, dt * (scared ? 9.0f : 2.5f));
 	b->sign = toward(b->sign, b->state == T_BEG && b->time < 11.0f && grounded ? 1.0f : 0.0f, dt * 3.0f);
@@ -826,7 +854,7 @@ static void brain_pick(struct brain *b)
 	go_mode(b, G_HELD);
 	enter(b, T_SETTLE);
 	b->petted = b->purr = b->gaze = b->interest = b->pounce = 0.0f;
-	b->climb = b->pull = b->reach = b->slide = b->twist = b->bristle = b->nod = b->sign = 0.0f;
+	b->climb = b->pull = b->reach = b->slide = b->twist = b->bristle = b->nod = b->sign = b->dance = 0.0f;
 	b->climb_way = 0;
 	b->down = b->begging = false;
 	b->bored = 8.0f;
@@ -1046,7 +1074,44 @@ static void brain_tick(struct brain *b, float dt)
 			enter(b, T_RISE);
 		}
 	}
+	b->dance_in = b->music ? LM_MAX(b->dance_in - dt, 0.0f) : 3.0f;       /* (a new tune: he is up soon) */
+	if (b->music && b->dance_in <= 0.0f && b->petted <= 0.0f && !b->begging && !(b->hungry && b->beg_in <= 0.0f)) {
+		if (b->state == T_LIE && !b->dozes) {
+			b->wait = LM_MIN(b->wait, b->time);             /* (up first) */
+		} else if (b->state == T_SIT) {
+			b->dance_for = 18.0f + 22.0f * rnd(b);
+			b->move = b->move_to = floorf(rnd(b) * 4.0f);
+			enter(b, T_DANCE);
+		}
+	}
 	switch (b->state) {
+	case T_DANCE: {                 /* up on his hind legs; he turns from side to side, and at times all the way round */
+		bool on = b->music && b->time < b->dance_for && !(b->hungry && b->beg_in <= 0.0f);
+		b->stand = LM_MIN(b->stand + dt * 4.0f, 1.0f);
+		b->walk = b->lie = 0.0f;
+		float swing = PI_F + 0.45f * sinf(PI_F * b->nod_beat / 4.0f);
+		float in_way = fmodf(b->nod_beat, 4.0f * DANCE_BEATS);
+		if (on && in_way >= 3.0f * DANCE_BEATS && in_way < 3.0f * DANCE_BEATS + 4.0f)
+			swing = PI_F + 2.0f * PI_F * (in_way - 3.0f * DANCE_BEATS) / 4.0f;      /* a turn, in four beats */
+		float d = swing - b->yaw;
+		d -= 2.0f * PI_F * floorf(d / (2.0f * PI_F) + 0.5f);
+		float step = on ? 7.0f * dt : 0.0f;
+		b->yaw += d < -step ? -step : d > step ? step : d;
+		b->yaw -= 2.0f * PI_F * floorf(b->yaw / (2.0f * PI_F));      /* (turns round do not add up) */
+		if (b->dance >= 1.0f && on) {
+			float beat = sinf(PI_F * b->nod_beat);
+			b->air = 0.035f * (1.0f - beat * beat) * (b->move >= 1.0f && b->move <= 1.5f ? 1.0f : 0.0f);   /* (arms up: a little jump between the beats) */
+		}
+		if (!on) {
+			b->dance_for = LM_MIN(b->dance_for, b->time);
+			if (b->dance <= 0.0f && turn_to(b, PI_F + 0.3f, 2.0f * dt)) {
+				b->dance_in = 12.0f + 25.0f * rnd(b);
+				b->yaw = PI_F + 0.3f;
+				enter(b, T_SETTLE);
+			}
+		}
+		break;
+	}
 	case T_SIT:
 		b->stand = b->walk = b->lie = 0.0f;
 		if (b->time >= b->wait)
@@ -1346,7 +1411,7 @@ static void brain_tick(struct brain *b, float dt)
 static void brain_notice(struct brain *b)
 {
 	bool free_ = b->state == T_SIT || b->state == T_SETTLE || b->state == T_LIE || b->state == T_LIE_DOWN || b->state == T_GET_UP || b->state == T_WASH
-		     || b->state == T_GO || b->state == T_TURN || b->state == T_ROUND || b->state == T_BOW || b->state == T_BEG;
+		     || b->state == T_GO || b->state == T_TURN || b->state == T_ROUND || b->state == T_BOW || b->state == T_BEG || b->state == T_DANCE;
 	if (b->mode != G_STAND || !free_ || b->fright_wait > 0.0f)
 		return;
 	b->fright_wait = FRIGHT_AGAIN;
@@ -1401,6 +1466,7 @@ static int frame_ms(const struct brain *b)
 	case T_SIT: return 125;
 	case T_WASH: case T_BOW: case T_LEAP: case T_CLIMB: case T_DESCEND: return 50;
 	case T_BEG: return 70;
+	case T_DANCE: return 50;
 	case T_LIE: return b->sleep >= 1.0f ? 220 : 170;
 	default: return 65;
 	}
@@ -1440,7 +1506,7 @@ static void pose(struct mcat *c, const struct brain *b, float t)
 	struct mcat_state st = { .x = 0.0f, .z = 0.0f, .yaw = b->yaw, .stand = b->stand, .lie = b->lie, .walk = b->walk, .dist = b->dist,
 				 .run = b->run * b->walk, .air = b->air, .crouch = b->crouch, .tuck = b->tuck, .stretch = b->stretch,
 				 .swap = b->swap, .loose = b->loose, .low = b->low, .wash = b->wash, .bow = b->bow, .sleep = b->sleep, .hang = b->hang, .swing = b->swing, .climb = b->climb, .climb_step = b->climb_step, .reach = b->reach,
-				 .bristle = b->bristle, .nod = b->nod, .nod_beat = b->nod_beat,
+				 .bristle = b->bristle, .nod = b->nod, .nod_beat = b->nod_beat, .dance = b->dance, .dance_move = b->move,
 				 .gaze = b->gaze, .gaze_yaw = b->gaze_yaw, .gaze_pitch = b->gaze_pitch, .purr = b->purr };
 	mcat_pose_state(c, t, &st, cam, g_glyph, MCAT_GLYPHS, ldir, lcol, 0.8f);
 	c->att_k = 0.016f;
@@ -1712,6 +1778,10 @@ struct app {
 	double purred;                          /* when the last purr was started */
 	double sensed, sense_every;             /* when sound and batteries were looked at last, and how often */
 	int heard;                              /* looks in a row with sound playing */
+	bool card_plays;                        /* ... at the last look */
+	struct audiocap *cap;                   /* listening to what the computer plays, while it plays */
+	struct tombeat beat;
+	double cap_loud, cap_quiet, cap_not_before, beat_told;  /* since when there is something to hear (0 = not), and since when not; no new listening before; the beat said last */
 	unsigned notes;                         /* the setting tom-notes as last seen */
 	bool noted, startle;                    /* it has been seen; it grew */
 	int meows;                              /* brain.meows answered */
@@ -1727,6 +1797,69 @@ static double now_s(void)
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+/* ---- listening ----------------------------------------------------------------------------------------------------------------- */
+
+static void listen_stop(struct app *a, double again_in, double now)
+{
+	audiocap_stop(a->cap);
+	a->cap = NULL;
+	a->cap_loud = a->cap_quiet = 0.0;
+	a->cap_not_before = now + again_in;
+}
+
+/*
+ * Is it music, and what is its beat? While a sound card plays he listens to what the computer itself puts out (the output's monitor, not a microphone;
+ * $MELLAGUI_TOM_SOUND = another source, "none" = not at all). Listening may keep the card running, so the end of the music is told by the silence heard,
+ * not by the card. Where nothing can be listened to, a card that has played for a while will have to do.
+ */
+static void listen(struct app *a, double now, bool card_plays)
+{
+	const char *src = getenv("MELLAGUI_TOM_SOUND");
+	if (!src || !*src)
+		src = "pulse:@DEFAULT_MONITOR@";
+	bool can = strcmp(src, "none") && audiocap_available();
+	if (!a->cap && can && card_plays && a->heard >= 2 && now >= a->cap_not_before) {
+		char err[160];
+		tombeat_reset(&a->beat);
+		a->cap = audiocap_start(src, NULL, err, sizeof(err));
+		a->cap_quiet = now;
+		if (!a->cap)
+			a->cap_not_before = now + 60.0;
+	}
+	if (!a->cap) {
+		a->brain.music = !can && a->heard >= MUSIC_HEARD;
+		a->brain.tempo = 0.0f;
+		return;
+	}
+	static int16_t pcm[2 * 4096];
+	size_t n, got = 0;
+	while ((n = audiocap_read(a->cap, pcm, 4096)) > 0 && got < 8 * AUDIOCAP_RATE) {
+		tombeat_feed(&a->beat, pcm, n);
+		got += n;
+	}
+	if (a->beat.level >= LOUD) {
+		a->cap_quiet = 0.0;
+		if (a->cap_loud == 0.0)
+			a->cap_loud = now;
+	} else if (a->cap_quiet == 0.0) {
+		a->cap_quiet = now;
+	}
+	double patience = 20.0 * a->sense_every;                /* 2 s at the normal pace */
+	a->brain.music = a->cap_loud != 0.0 && now - a->cap_loud >= 2.0 * a->sense_every && (a->cap_quiet == 0.0 || now - a->cap_quiet < patience);
+	if (a->cap_quiet != 0.0 && now - a->cap_quiet >= patience) {
+		a->brain.music = false;
+		a->brain.tempo = 0.0f;
+		listen_stop(a, 5.0 * a->sense_every, now);      /* (a silent stream someone holds open: not over and over) */
+		return;
+	}
+	if (got && now - a->beat_told >= 0.5) {
+		float bpm, phase, sure = tombeat_get(&a->beat, &bpm, &phase);
+		a->beat_told = now;
+		a->brain.tempo = sure > 0.15f ? bpm / 60.0f : 0.0f;
+		a->brain.beat_at = sure > 0.15f ? phase : -1.0f;
+	}
 }
 
 static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
@@ -1913,9 +2046,17 @@ static void dump(const struct app *a)
 	FILE *f = fopen(path, "w");
 	if (!f)
 		return;
-	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d purr=%d music=%d hungry=%d\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
-		a->screen_off || a->hidden ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0, a->brain.purr > 0.5f ? 1 : 0, a->brain.music ? 1 : 0, a->brain.hungry ? 1 : 0);
+	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d purr=%d music=%d hungry=%d bpm=%d\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
+		a->screen_off || a->hidden ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0, a->brain.purr > 0.5f ? 1 : 0, a->brain.music ? 1 : 0, a->brain.hungry ? 1 : 0, (int)lrintf(a->brain.tempo * 60.0f));
 	fclose(f);
+}
+
+static volatile sig_atomic_t g_end;      /* told to go: out of the loop, so that the listener (a program of its own) is ended too */
+
+static void on_end(int sig)
+{
+	(void)sig;
+	g_end = 1;
 }
 
 static int run(uint32_t seed)
@@ -1939,7 +2080,10 @@ static int run(uint32_t seed)
 	const char *every = getenv("MELLAGUI_TOM_SENSE_MS");     /* (the tests: look more often) */
 	a.sense_every = every && atoi(every) > 0 ? atoi(every) * 0.001 : 2.0;
 	int state = -1;
-	while (wlwin_step(&a.win, a.screen_off || a.hidden ? 1000 : a.born ? frame_ms(&a.brain) : 50)) {
+	struct sigaction sa = { .sa_handler = on_end };
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+	while (!g_end && wlwin_step(&a.win, a.screen_off || a.hidden ? 1000 : a.born ? frame_ms(&a.brain) : 50)) {
 		double now = now_s();
 		float dt = (float)(now - a.last);
 		if (!a.born) {
@@ -1966,6 +2110,8 @@ static int run(uint32_t seed)
 		a.last = now;
 		if (rests) {
 			a.startle = false;      /* (what came while he was not seen is old news) */
+			if (a.cap)
+				listen_stop(&a, 0.0, now);
 			dump(&a);
 			continue;
 		}
@@ -1977,10 +2123,11 @@ static int run(uint32_t seed)
 		if (now - a.sensed >= a.sense_every) {          /* the computer: is there music, is a battery giving out */
 			a.sensed = now;
 			const char *snd = getenv("MELLAGUI_ASOUND_DIR"), *pow_ = getenv("MELLAGUI_POWER_ROOT");
-			a.heard = a.brain.purr <= 0.0f && sound_playing(snd && *snd ? snd : "/proc/asound") ? LM_MIN(a.heard + 1, MUSIC_HEARD) : 0;
-			a.brain.music = a.heard >= MUSIC_HEARD;
+			a.card_plays = a.brain.purr <= 0.0f && sound_playing(snd && *snd ? snd : "/proc/asound");
+			a.heard = a.card_plays ? LM_MIN(a.heard + 1, MUSIC_HEARD) : 0;
 			a.brain.hungry = battery_empty(pow_ && *pow_ ? pow_ : "/sys/class/power_supply");
 		}
+		listen(&a, now, a.card_plays);
 		if (a.startle) {
 			a.startle = false;
 			brain_notice(&a.brain);
@@ -2012,12 +2159,13 @@ static int run(uint32_t seed)
 			a.placed_on = on;
 			wlwin_place_self(&a.win, x, z);
 		}
-		int now_state = a.brain.state * 16 + (a.brain.music ? 8 : 0) + (a.brain.hungry ? 4 : 0) + (a.brain.purr > 0.5f ? 2 : 0) + (a.brain.mode == G_HELD ? 1 : 0);     /* what the dump says besides the place */
+		int now_state = a.brain.state * 16 + (int)lrintf(a.brain.tempo * 60.0f) * 1024 + (a.brain.music ? 8 : 0) + (a.brain.hungry ? 4 : 0) + (a.brain.purr > 0.5f ? 2 : 0) + (a.brain.mode == G_HELD ? 1 : 0);     /* what the dump says besides the place */
 		if (moved || state != now_state)
 			dump(&a);
 		state = now_state;
 		a.win.redraw = true;
 	}
+	audiocap_stop(a.cap);
 	wlwin_destroy(&a.win);
 	return 0;
 }
@@ -2082,6 +2230,13 @@ static bool pose_named(struct brain *b, const char *name)
 		b->stand = b->climb = 1.0f;
 		b->climb_step = name[5] && name[6] == '2' ? 0.75f : 0.25f;
 		b->mode = G_CLIMB;
+		return true;
+	}
+	if (!strncmp(name, "dance", 5)) {
+		b->yaw = PI_F;
+		b->stand = b->dance = 1.0f;
+		b->move = name[5] ? (float)(name[6] - '1') : 0.0f;
+		b->nod_beat = b->move == 3.0f ? 0.3f : 0.5f;
 		return true;
 	}
 	if (!strcmp(name, "fright")) {
@@ -2175,8 +2330,8 @@ static int bench(void)
 	struct brain b;
 	struct mcat c;
 	static uint32_t px[TOM_W * TOM_H];
-	static const char *const names[] = { "sit", "walk", "lie" };
-	for (int i = 0; i < 3; i++) {
+	static const char *const names[] = { "sit", "walk", "lie", "dance" };
+	for (int i = 0; i < 4; i++) {
 		pose_named(&b, names[i]);
 		double t = now_s();
 		for (int k = 0; k < 40; k++) {
@@ -2213,7 +2368,7 @@ static int selftest(void)
 			CHECK(b.stand >= 0.0f && b.stand <= 1.0f && b.lie >= 0.0f && b.lie <= 1.0f && !(b.stand > 0.0f && b.lie > 0.0f));
 			was = b.x;
 		}
-		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP | 1u << T_CHASE | 1u << T_CLIMB | 1u << T_DESCEND | 1u << T_FRIGHT | 1u << T_BEG)));   /* (no windows and no pointer here) */
+		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP | 1u << T_CHASE | 1u << T_CLIMB | 1u << T_DESCEND | 1u << T_FRIGHT | 1u << T_BEG | 1u << T_DANCE)));   /* (no windows and no pointer here) */
 		CHECK(ran);
 		brain_span(&b, 300.0f);
 		CHECK(b.x <= 60.0f && b.target <= 60.0f);
@@ -2517,6 +2672,40 @@ static int selftest(void)
 		land(&b, 5, 120.0f - PAWS_UP);
 		CHECK(!can_descend(&b, &b.ledge[0], 1) && !can_descend(&b, &b.ledge[0], -1));
 	}
+	{       /* music gets him up on his hind legs: at the tempo heard, drawn onto the beats, in more than one way; it ends with the music */
+		struct brain b;
+		brain_init(&b, 31, 2000.0f);
+		b.wait = 1000.0f;
+		b.music = true;
+		b.tempo = 2.0f;
+		float up = 0.0f, lo = 10.0f, hi = -10.0f;
+		unsigned ways = 0;
+		for (int i = 0; i < 30 * 15; i++) {
+			brain_step(&b, 1.0f / 30.0f);
+			if (b.state == T_DANCE) {
+				up = LM_MAX(up, b.dance);
+				lo = LM_MIN(lo, b.yaw);
+				hi = LM_MAX(hi, b.yaw);
+				if (b.move == floorf(b.move))
+					ways |= 1u << ((int)b.move % 4);
+				CHECK(b.dance < 1.0f || (b.stand == 1.0f && frame_ms(&b) == 50));
+			}
+		}
+		CHECK(b.state == T_DANCE && up == 1.0f && hi - lo > 0.6f && (ways & (ways - 1u)));
+		for (int k = 0; k < 12; k++) {          /* a beat heard twice a second: the clock's half counts come to it */
+			b.beat_at = 0.0f;
+			brain_step(&b, 1.0f / 60.0f);
+			for (int i = 0; i < 29; i++)
+				brain_step(&b, 1.0f / 60.0f);
+		}
+		float off = b.nod_beat - 0.5f - 1.0f / 30.0f * 0.0f;
+		off -= floorf(off + 0.5f);
+		CHECK(fabsf(off) < 0.12f);
+		b.music = false;
+		for (int i = 0; i < 30 * 5; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.state == T_SIT && b.dance == 0.0f && b.stand == 0.0f);
+	}
 	{       /* a notification starts him, music moves his head, an empty battery brings him to the middle to say so */
 		struct brain b;
 		brain_init(&b, 29, 2000.0f);
@@ -2538,7 +2727,8 @@ static int selftest(void)
 		CHECK(b.state == T_SIT);                /* (not twice in a row) */
 		b.music = true;
 		b.wait = 1000.0f;
-		float lo = 2.0f, hi = 0.0f;
+		b.dance_in = 100.0f;
+		float lo = 100.0f, hi = 0.0f;
 		for (int i = 0; i < 30 * 3; i++) {
 			brain_step(&b, 1.0f / 30.0f);
 			lo = LM_MIN(lo, b.nod_beat);
@@ -2574,6 +2764,31 @@ static int selftest(void)
 			brain_step(&b, 1.0f / 30.0f);
 		CHECK(b.state == T_SIT && !b.begging && b.sign == 0.0f);
 	}
+	{       /* the beat of clicks at 128 a minute is found, and where in it the end is; a steady tone has none */
+		static struct tombeat t;
+		static int16_t pcm[2 * 441];
+		float period = 60.0f / 128.0f * 44100.0f, bpm, phase;
+		long n = 0;
+		tombeat_reset(&t);
+		for (int k = 0; k < 800; k++) {
+			for (int i = 0; i < 441; i++, n++) {
+				float since = fmodf((float)n, period) / 44100.0f;
+				pcm[2 * i] = pcm[2 * i + 1] = (int16_t)(9000.0f * expf(-since * 30.0f) * sinf(2.0f * PI_F * 60.0f * since));
+			}
+			tombeat_feed(&t, pcm, 441);
+		}
+		CHECK(tombeat_get(&t, &bpm, &phase) > 0.4f && fabsf(bpm - 128.0f) < 2.0f && t.level > LOUD);
+		float off = phase - fmodf((float)n, period) / period;
+		CHECK(fabsf(off - floorf(off + 0.5f)) < 0.1f);
+		tombeat_reset(&t);
+		n = 0;
+		for (int k = 0; k < 800; k++) {
+			for (int i = 0; i < 441; i++, n++)
+				pcm[2 * i] = pcm[2 * i + 1] = (int16_t)(9000.0f * sinf(2.0f * PI_F * 441.0f * (float)(n % 100) / 44100.0f));
+			tombeat_feed(&t, pcm, 441);
+		}
+		CHECK(tombeat_get(&t, &bpm, &phase) == 0.0f);
+	}
 	{       /* hours among three windows: he goes up, across and down, and never stands on air */
 		struct brain b;
 		struct ledge l[3] = { { 1, 300.0f, 300.0f, 700.0f, 300.0f, 700.0f, 40.0f, 3 }, { 2, 800.0f, 800.0f, 1300.0f, 550.0f, 1300.0f, 200.0f, 3 },
@@ -2596,7 +2811,7 @@ static int selftest(void)
 		CHECK(seen[0] && seen[1] && seen[2] && seen[3] && downs > 3);
 	}
 	/* the picture: see-through corners, a solid middle, colour never above alpha, nothing cut off at the top and the sides */
-	static const char *const names[] = { "sit", "walk", "run", "lie", "hop", "left", "behind", "loose", "loose-left", "low", "wash", "wash-side", "stretch", "sleep", "held", "held-swing", "purr", "watch", "climb", "climb-2", "climb-right", "reach", "fright", "nod", "beg" };
+	static const char *const names[] = { "sit", "walk", "run", "lie", "hop", "left", "behind", "loose", "loose-left", "low", "wash", "wash-side", "stretch", "sleep", "held", "held-swing", "purr", "watch", "climb", "climb-2", "climb-right", "reach", "fright", "nod", "beg", "dance", "dance-2", "dance-3", "dance-4" };
 	static uint32_t px[TOM_W * TOM_H];
 	for (int n = 0; n < (int)(sizeof(names) / sizeof(names[0])); n++) {
 		struct brain b;

@@ -21,7 +21,8 @@
  * samples, or "none"). O opens the folder.
  * A camera shown alone can be steered: the arrow keys or the pad on its picture move it while they are held (cctvctl.c). P shows a strip with its four
  * positions: a click on one goes there (or 1..4), "Set here" (Shift+1..4) makes the view as it is that position - its small picture is kept beside the
- * list of cameras (cctv-positions/). N chooses the night picture and the lamp.
+ * list of cameras (cctv-positions/). N chooses the night picture and the lamp. T talks to the camera, sets its loudspeaker and plays sounds on it
+ * (the folder cctv-sounds/ holds the user's own). The wheel, + and - buttons zoom into the picture, which is then dragged.
  * L chooses what happens when it raises an alarm (a card, a recording): that is done by `mellagui-cctv --watch`, a process without a window that goes on
  * when this one is closed (cctvalarm.c). A opens the recordings on its memory card, a day at a time (cctvarch.c): Enter plays one here as it arrives
  * from the camera - nothing is written to the disk; Space pauses, the arrows and the bar move in it, M gives its sound -, S saves it into the folder.
@@ -51,6 +52,7 @@
 #include "cctvconf.h"
 #include "cctvctl.h"
 #include "cctvtalk.h"
+#include "cctvsounds.h"
 #include "cctvform.h"
 #include "cctvrec.h"
 #include "dvrip.h"
@@ -172,6 +174,11 @@ struct app {
     int talk_level;                         /* what the meter shows */
     bool vol_drag;                          /* the slider is held */
     int vol_val;                            /* the slider's value while it is held, 0..100 */
+    struct cctv_sound sounds[CCTV_SOUNDS_MAX];      /* the panel's sound buttons (listed anew when it opens) */
+    int nsounds, playing;                   /* playing: the sound `talk` is sending, -1 = it is the microphone */
+    double zoom, zx, zy;                    /* the camera shown alone: 1 = all of it; the middle of what is seen, 0..1 */
+    bool panning;                           /* the zoomed picture is held */
+    double pan_x, pan_y;                    /* where the pointer was */
     int pos_ask;                            /* the position that is asked about before it is replaced, -1 = none */
     int64_t pos_ask_until;
     char wants_path[PATH_MAX];
@@ -1865,14 +1872,141 @@ static void paint_positions(struct app *a)
     }
 }
 
+/* ---- zooming into the picture of the camera shown alone (the window's own: the camera and what is saved are not touched) ---- */
+
+#define ZOOM_MAX 8.0
+#define ZOOM_STEP 1.5
+#define ZOOM_BTN 32
+
+static void layout(struct app *a);
+
+/* The + and - buttons at the picture's left side (and the number between them). */
+static bool zoom_buttons(const struct app *a, struct lm_rect *in, struct lm_rect *out)
+{
+    if (a->single < 0 || a->arch >= 0)
+        return false;
+    const struct cam *c = a->cam[a->single];
+    if (c->pic.w < 200 || c->pic.h < 150)
+        return false;
+    int x = c->pic.x + 10, mid = c->pic.y + LM_MIN(c->pic.h / 2, 150);
+    *in = (struct lm_rect){ x, mid - ZOOM_BTN - 12, ZOOM_BTN, ZOOM_BTN };
+    *out = (struct lm_rect){ x, mid + 12, ZOOM_BTN, ZOOM_BTN };
+    return true;
+}
+
+static void zoom_clamp(struct app *a)
+{
+    double half = 0.5 / a->zoom;
+    a->zx = LM_CLAMP(a->zx, half, 1 - half);
+    a->zy = LM_CLAMP(a->zy, half, 1 - half);
+}
+
+static void zoom_reset(struct app *a)
+{
+    a->zoom = 1;
+    a->zx = a->zy = 0.5;
+    a->panning = false;
+    a->win.redraw = true;
+}
+
+/* Zoom to `z`; what is under (u, v) of the picture's place (0..1) stays there. */
+static void zoom_to(struct app *a, double z, double u, double v)
+{
+    if (a->single < 0 || a->arch >= 0)
+        return;
+    z = LM_CLAMP(z, 1.0, ZOOM_MAX);
+    if (z < 1.05)
+        z = 1;
+    double x = a->zx + (u - 0.5) / a->zoom, y = a->zy + (v - 0.5) / a->zoom;      /* the point of the whole picture */
+    a->zoom = z;
+    a->zx = x - (u - 0.5) / z;
+    a->zy = y - (v - 0.5) / z;
+    zoom_clamp(a);
+    layout(a);                              /* (how many pixels are wanted of the decoder) */
+    a->win.redraw = true;
+}
+
+static void zoom_step(struct app *a, bool in)
+{
+    zoom_to(a, in ? a->zoom * ZOOM_STEP : a->zoom / ZOOM_STEP, 0.5, 0.5);
+}
+
+/* Moves what is seen by a part of the picture's place (1 = the whole of its width or height). */
+static void pan_by(struct app *a, double du, double dv)
+{
+    a->zx += du / a->zoom;
+    a->zy += dv / a->zoom;
+    zoom_clamp(a);
+    a->win.redraw = true;
+}
+
+static void pan_start(struct app *a)
+{
+    a->panning = true;
+    a->pan_x = a->px;
+    a->pan_y = a->py;
+}
+
+/* The picture follows the pointer. */
+static void pan_move(struct app *a)
+{
+    if (!a->panning || a->single < 0)
+        return;
+    const struct cam *c = a->cam[a->single];
+    if (c->pic.w > 0 && c->pic.h > 0)
+        pan_by(a, (a->pan_x - a->px) / c->pic.w, (a->pan_y - a->py) / c->pic.h);
+    a->pan_x = a->px;
+    a->pan_y = a->py;
+}
+
+static void paint_zoom(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct lm_rect in, out;
+    if (!zoom_buttons(a, &in, &out))
+        return;
+    for (int k = 0; k < 2; k++) {
+        struct lm_rect b = k ? out : in;
+        bool dull = k ? a->zoom <= 1 : a->zoom >= ZOOM_MAX, hot = !dull && in_rect(b, a->px, a->py);
+        uint32_t fg = dull ? 0x6c737c : 0xffffff;
+        wlwin_round_fill(w, b.x, b.y, b.w, b.h, b.w / 2, hot ? 0x2f3a48 : 0x101418);
+        wlwin_fill(w, b.x + 9, b.y + b.h / 2 - 1, b.w - 18, 3, fg);
+        if (!k)
+            wlwin_fill(w, b.x + b.w / 2 - 1, b.y + 9, 3, b.h - 18, fg);
+    }
+    if (a->zoom > 1) {
+        char text[16];
+        snprintf(text, sizeof(text), "%.1fx", a->zoom);
+        int tw = wlcard_text_w(text), cx = in.x + in.w / 2, cy = in.y + in.h + 12;
+        wlwin_round_fill(w, cx - tw / 2 - 5, cy - 9, tw + 10, 18, 9, 0x101418);
+        wlwin_text(w, cx - tw / 2, cy - LM_FONT_H / 2, text, 1, 0xffffff, 0);
+    }
+}
+
 /* ---- talking to the camera: the microphone to its loudspeaker, and its volume ---- */
 
 #define TALK_W 440
-#define TALK_H 94
+#define TALK_H 94                               /* without the sound buttons */
+#define SND_COLS 4
+#define SND_BTN 24
+#define SND_GAP 6
+#define SND_FOLDER (-2)                         /* (the button behind the sounds) */
 
 struct talk_layout {
     struct lm_rect all, shut, btn, level, track, hit;
+    struct lm_rect snd[CCTV_SOUNDS_MAX + 1];    /* the sounds, then "Folder..." */
+    int nsnd;
 };
+
+/* The folder of the user's own sounds: beside cctv.conf ($MELLAGUI_CCTV_SOUNDS). */
+static void sounds_dir(const struct app *a, char *out, size_t cap)
+{
+    const char *e = getenv("MELLAGUI_CCTV_SOUNDS"), *slash = strrchr(a->conf, '/');
+    if (e && *e)
+        snprintf(out, cap, "%s", e);
+    else
+        snprintf(out, cap, "%.*scctv-sounds", slash ? (int)(slash - a->conf + 1) : 0, a->conf);
+}
 
 static bool talk_layout(struct app *a, struct talk_layout *L)
 {
@@ -1882,12 +2016,17 @@ static bool talk_layout(struct app *a, struct talk_layout *L)
     int w = LM_MIN(r.w - 16, TALK_W);
     if (w < 260)
         return false;
-    L->all = (struct lm_rect){ r.x + (r.w - w) / 2, r.y + r.h - TALK_H - 8, w, TALK_H };
+    L->nsnd = a->nsounds + 1;
+    int rows = (L->nsnd + SND_COLS - 1) / SND_COLS, h = TALK_H + rows * (SND_BTN + SND_GAP) + 4;
+    L->all = (struct lm_rect){ r.x + (r.w - w) / 2, LM_MAX(r.y + r.h - h - 8, r.y), w, h };
     L->shut = (struct lm_rect){ L->all.x + w - 26, L->all.y + 3, 20, 20 };
     L->btn = (struct lm_rect){ L->all.x + 12, L->all.y + 30, 124, 28 };
     L->level = (struct lm_rect){ L->btn.x + L->btn.w + 12, L->btn.y + 8, w - 24 - L->btn.w - 12, 12 };
     L->track = (struct lm_rect){ L->all.x + 12 + 76, L->all.y + 72, w - 24 - 76 - 44, 8 };
     L->hit = (struct lm_rect){ L->track.x - 8, L->track.y - 9, L->track.w + 16, L->track.h + 18 };
+    int bw = (w - 24 - (SND_COLS - 1) * SND_GAP) / SND_COLS;
+    for (int i = 0; i < L->nsnd; i++)
+        L->snd[i] = (struct lm_rect){ L->all.x + 12 + (i % SND_COLS) * (bw + SND_GAP), L->all.y + TALK_H + (i / SND_COLS) * (SND_BTN + SND_GAP), bw, SND_BTN };
     return true;
 }
 
@@ -1898,6 +2037,7 @@ static void talk_stop(struct app *a)
     cctv_talk_free(a->talk);
     a->talk = NULL;
     a->talk_level = 0;
+    a->playing = -1;
     a->win.redraw = true;
 }
 
@@ -1931,6 +2071,10 @@ static void talk_toggle(struct app *a)
     cctv_ctl_view(ctl, &v);
     if (!v.known)
         cctv_ctl_query(ctl);
+    char dir[PATH_MAX];
+    sounds_dir(a, dir, sizeof(dir));
+    a->nsounds = cctv_sounds_list(dir, a->sounds, CCTV_SOUNDS_MAX);
+    a->playing = -1;
     a->talk_open = true;
     a->note[0] = 0;
     a->win.redraw = true;
@@ -1940,8 +2084,10 @@ static void talk_toggle(struct app *a)
 static void talk_press(struct app *a)
 {
     if (a->talk) {
+        bool was_sound = a->playing >= 0;
         talk_stop(a);
-        return;
+        if (!was_sound)
+            return;                         /* (a sound gives way to the microphone) */
     }
     struct cam *c = a->cam[a->single];
     struct cctv_target t = { .name = c->name, .host = c->host, .port = c->port, .user = c->user, .password = c->pass };
@@ -1949,6 +2095,37 @@ static void talk_press(struct app *a)
     if (!a->talk)
         note(a, "The microphone could not be started");
     a->win.redraw = true;
+}
+
+/* A sound button: play it on the camera; the one that is playing stops. */
+static void sound_press(struct app *a, int i)
+{
+    if (i < 0 || i >= a->nsounds)
+        return;
+    bool same = a->talk && a->playing == i;
+    talk_stop(a);
+    if (same)
+        return;
+    struct cam *c = a->cam[a->single];
+    struct cctv_target t = { .name = c->name, .host = c->host, .port = c->port, .user = c->user, .password = c->pass };
+    a->talk = cctv_talk_play(&t, &a->sounds[i], g_ffmpeg);
+    if (a->talk)
+        a->playing = i;
+    else
+        note(a, "The sound could not be started");
+    a->win.redraw = true;
+}
+
+static void sounds_folder(struct app *a)
+{
+    char dir[PATH_MAX];
+    sounds_dir(a, dir, sizeof(dir));
+    if (mkdir(dir, 0700) < 0 && errno != EEXIST) {
+        note(a, "The folder of sounds cannot be made");
+        return;
+    }
+    spawn_beside("MELLAGUI_CCTV_FILES", "mellagui-files", dir);
+    note(a, "Put sound files in this folder, then open the panel again");
 }
 
 /* Every turn of the loop: what the thread has to say (it ended: why), and the meter. */
@@ -1976,7 +2153,7 @@ static int volume_at(const struct talk_layout *L, double x)
     return v < 0 ? 0 : v > 100 ? 100 : (int)(v + 0.5);
 }
 
-/* 0 = not on the panel, 1 = the button, 2 = the slider, 3 = the close mark, 4 = elsewhere on it. */
+/* 0 = not on the panel, 1 = the button, 2 = the slider, 3 = the close mark, 4 = elsewhere on it, 10 + i = sound button i. */
 static int talk_at(struct app *a, double x, double y)
 {
     struct talk_layout L;
@@ -1988,6 +2165,9 @@ static int talk_at(struct app *a, double x, double y)
         return 1;
     if (x >= L.hit.x && x < L.hit.x + L.hit.w && y >= L.hit.y && y < L.hit.y + L.hit.h)
         return 2;
+    for (int i = 0; i < L.nsnd; i++)
+        if (in_rect(L.snd[i], x, y))
+            return 10 + i;
     return 4;
 }
 
@@ -2025,12 +2205,13 @@ static void paint_talk(struct app *a)
     struct cctv_talk_state st = { .state = CCTV_TALK_ENDED };
     if (a->talk)
         cctv_talk_state(a->talk, &st);
-    bool on = a->talk && st.state == CCTV_TALK_ON, starting = a->talk && st.state == CCTV_TALK_STARTING;
+    bool mic = a->talk && a->playing < 0;
+    bool on = a->talk && st.state == CCTV_TALK_ON, starting = mic && st.state == CCTV_TALK_STARTING;
     wlwin_round_fill(w, L.all.x, L.all.y, L.all.w, L.all.h, 10, 0x101418);
     wlwin_text(w, L.all.x + 14, L.all.y + 6, "Talk to the camera", 1, 0xf0f2f5, L.all.w - 44);
     wlwin_text(w, L.shut.x + 6, L.shut.y + 2, "x", 1, over == 3 ? 0xffffff : 0x9aa0a8, 0);
-    const char *label = on ? "Stop" : starting ? "Connecting..." : "Talk";
-    wlwin_drop(w, L.btn.x, L.btn.y, L.btn.w, L.btn.h, lm_button_radius(L.btn.h / 2), a->talk ? lm_theme.btn_red : over == 1 ? lm_theme.btn_green_lit : lm_theme.btn_green);
+    const char *label = starting ? "Connecting..." : mic ? "Stop" : "Talk";
+    wlwin_drop(w, L.btn.x, L.btn.y, L.btn.w, L.btn.h, lm_button_radius(L.btn.h / 2), mic ? lm_theme.btn_red : over == 1 ? lm_theme.btn_green_lit : lm_theme.btn_green);
     wlwin_text(w, L.btn.x + LM_MAX((L.btn.w - wlcard_text_w(label)) / 2, 2), L.btn.y + (L.btn.h - LM_FONT_H) / 2 - 1, label, 1, lm_theme.on_colour, L.btn.w - 4);
     wlwin_round_fill(w, L.level.x, L.level.y, L.level.w, L.level.h, 6, 0x2a3038);          /* the microphone's meter */
     if (on && a->talk_level > 0)
@@ -2051,6 +2232,14 @@ static void paint_talk(struct app *a)
     else
         snprintf(num, sizeof(num), "%s", v.known ? "none" : "...");
     wlwin_text(w, L.track.x + L.track.w + 14, L.all.y + 68, num, 1, 0xf0f2f5, 40);
+    for (int i = 0; i < L.nsnd; i++) {
+        struct lm_rect b = L.snd[i];
+        bool folder = i == a->nsounds, lit = a->talk && a->playing == i, hot = over == 10 + i;
+        const char *name = folder ? "Folder..." : a->sounds[i].name;
+        wlwin_drop(w, b.x, b.y, b.w, b.h, lm_button_radius(b.h / 2),
+                   lit ? lm_theme.btn_red : folder ? lm_theme.btn_slate : hot ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
+        wlwin_text(w, b.x + LM_MAX((b.w - wlcard_text_w(name)) / 2, 4), b.y + (b.h - LM_FONT_H) / 2 - 1, name, 1, lm_theme.on_colour, b.w - 8);
+    }
 }
 
 static void alarm_menu(struct app *a)
@@ -2930,8 +3119,9 @@ static void layout(struct app *a)
         c->tile = (struct lm_rect){ GAP + (k % cols) * (tw + GAP), GAP + (k / cols) * (th + GAP), tw, th };
         pthread_mutex_lock(&c->lock);
         double asp = c->w > 0 && c->h > 0 ? (double)c->w / c->h : 4.0 / 3.0;
-        c->box_w = tw * wlwin_scale(&a->win);
-        c->box_h = th * wlwin_scale(&a->win);
+        int sharp = a->single >= 0 && a->zoom > 1 ? 8 : 1;      /* zoomed: all the pixels the stream has (output_size stops there) */
+        c->box_w = tw * wlwin_scale(&a->win) * sharp;
+        c->box_h = th * wlwin_scale(&a->win) * sharp;
         pthread_mutex_unlock(&c->lock);
         int pw = LM_MAX(1, (int)(LM_MIN((double)tw, th * asp) + 0.5)), ph = LM_MAX(1, (int)(pw / asp + 0.5));
         ph = LM_MIN(ph, th);
@@ -3003,6 +3193,11 @@ static void write_dump(struct app *a)
     }
     fprintf(f, "sound on=%d\n", a->sound);
     fprintf(f, "ptz cam=%d dir=%s\n", a->moving, a->moving >= 0 ? DIRECTION[a->move_dir] : "-");
+    struct lm_rect zin, zout;
+    if (zoom_buttons(a, &zin, &zout)) {
+        fprintf(f, "zoom z=%.2f x=%.3f y=%.3f\n", a->zoom, a->zx, a->zy);
+        fprintf(f, "zbtn 0 %d %d %d %d\nzbtn 1 %d %d %d %d\n", zin.x, zin.y, zin.w, zin.h, zout.x, zout.y, zout.w, zout.h);
+    }
     struct talk_layout TL;
     if (talk_layout(a, &TL)) {
         struct cctv_talk_state ts = { .state = CCTV_TALK_ENDED };
@@ -3010,6 +3205,9 @@ static void write_dump(struct app *a)
             cctv_talk_state(a->talk, &ts);
         fprintf(f, "talk open=1 on=%d volume=%d\n", a->talk ? ts.state == CCTV_TALK_ON ? 2 : 1 : 0, a->cam[a->single]->view.volume);
         fprintf(f, "tbtn 0 %d %d %d %d\ntvol 0 %d %d %d %d\n", TL.btn.x, TL.btn.y, TL.btn.w, TL.btn.h, TL.track.x, TL.track.y, TL.track.w, TL.track.h);
+        for (int i = 0; i < TL.nsnd; i++)
+            fprintf(f, "tsnd %d %d %d %d %d\n", i, TL.snd[i].x, TL.snd[i].y, TL.snd[i].w, TL.snd[i].h);
+        fprintf(f, "sounds n=%d playing=%d\n", a->nsounds, a->talk ? a->playing : -1);
     }
     for (int i = 0; i < a->n; i++)
         if (a->cam[i]->view.known)
@@ -3082,7 +3280,11 @@ static void paint(struct wlwin *w)
         char msg[240];
         snprintf(msg, sizeof(msg), "%s", c->msg);
         bool have = c->px && c->w > 0;
-        if (have)
+        if (have && a->single == i && a->zoom > 1) {            /* a part of the picture, over the whole of its place */
+            int sw = LM_CLAMP((int)(c->w / a->zoom + 0.5), 1, c->w), sh = LM_CLAMP((int)(c->h / a->zoom + 0.5), 1, c->h);
+            int ox = LM_CLAMP((int)(a->zx * c->w - sw / 2.0 + 0.5), 0, c->w - sw), oy = LM_CLAMP((int)(a->zy * c->h - sh / 2.0 + 0.5), 0, c->h - sh);
+            wlwin_blit(w, c->pic.x, c->pic.y, c->pic.w, c->pic.h, c->px + (size_t)oy * (size_t)c->w + ox, sw, sh, c->w);
+        } else if (have)
             wlwin_blit(w, c->pic.x, c->pic.y, c->pic.w, c->pic.h, c->px, c->w, c->h, c->w);
         int fps10 = c->fps10, sw = c->src_w, sh = c->src_h, kbps = c->kbps;
         pthread_mutex_unlock(&c->lock);
@@ -3117,6 +3319,7 @@ static void paint(struct wlwin *w)
         paint_arch(a);
     else {
         paint_positions(a);
+        paint_zoom(a);
         paint_talk(a);
         paint_pad(a);
     }
@@ -3145,11 +3348,12 @@ static void paint(struct wlwin *w)
     else if (recording && a->single >= 0 && !a->cam[a->single]->rec)
         snprintf(status, sizeof(status), "Recording %d other camera%s  -  Esc: all cameras", recording, recording > 1 ? "s" : "");
     else if (a->talk_open)
-        snprintf(status, sizeof(status), "Space: microphone on / off  arrows: move  Esc: close (this ends the talking)");
+        snprintf(status, sizeof(status), "1..9: sounds  Space: microphone on / off  Esc: close (this ends them)");
     else if (a->pos_open)
         snprintf(status, sizeof(status), "1..4: go there  Shift+1..4: set this view  arrows: move  Esc: close");
     else if (a->single >= 0)
-        snprintf(status, sizeof(status), "%s (%s)  -  arrows: move  -  Esc: all cameras", a->cam[a->single]->name, a->cam[a->single]->host);
+        snprintf(status, sizeof(status), a->zoom > 1 ? "%s (%s)  -  drag or Shift+arrows: look around  -  Esc: the whole picture"
+                                                     : "%s (%s)  -  arrows: move  -  wheel: zoom  -  Esc: all cameras", a->cam[a->single]->name, a->cam[a->single]->host);
     else
         snprintf(status, sizeof(status), "%d of %d cameras live%s", live, a->n, a->n ? "  -  click a picture to see it alone" : "");
     wlwin_text(w, 8, sy + (STAT_H - LM_FONT_H) / 2, status, 1, lm_theme.text, w->bw - 16);
@@ -3173,6 +3377,7 @@ static void show(struct app *a, int i)
         a->cam[k]->asked = false;
     a->single = i >= 0 && i < a->n ? i : -1;
     a->hover = -1;
+    zoom_reset(a);
     layout(a);                              /* (the new room is known before the connections are made) */
     set_wants(a);
     a->win.redraw = true;
@@ -3394,6 +3599,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     } else if (op == LM_WL_POINTER_EVT_LEAVE) {
         a->hover = a->rhover = a->shover = a->form.hot = -1;
         volume_release(a);
+        a->panning = false;
         wlrail_release(&a->ran);
         wlrail_release(&a->san);
         if (!a->move_key)
@@ -3431,6 +3637,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             w->redraw = true;               /* (what the pointer is on is lit) */
         if (a->vol_drag)
             volume_drag(a, a->px);
+        pan_move(a);
+        if (a->single >= 0 && a->arch < 0) {
+            const struct cam *c = a->cam[a->single];
+            w->redraw = true;               /* (the zoom buttons light up) */
+            if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && c->pic.w > 0 && in_rect(c->pic, a->px, a->py) && !talk_at(a, a->px, a->py) &&
+                !positions_at(a, a->px, a->py))
+                zoom_to(a, lm_fixed_to_double(args[2].f) < 0 ? a->zoom * 1.25 : a->zoom / 1.25, (a->px - c->pic.x) / c->pic.w, (a->py - c->pic.y) / c->pic.h);
+        }
         if (a->arch >= 0 && !a->play)
             arch_pointer(a, op, args);
         return;
@@ -3438,8 +3652,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (args[3].u != 1) {
         wlrail_release(&a->ran);
         wlrail_release(&a->san);
-        if (args[2].u == 272)
+        if (args[2].u == 272) {
             volume_release(a);
+            a->panning = false;
+        }
         if (args[2].u == 272 && !a->move_key)
             move_stop(a);
         if (a->arch >= 0 && !a->play)
@@ -3487,6 +3703,12 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             move_start(a, pd, 0);
         return;
     }
+    struct lm_rect zin, zout;
+    if (zoom_buttons(a, &zin, &zout) && (in_rect(zin, a->px, a->py) || in_rect(zout, a->px, a->py)) && !talk_at(a, a->px, a->py) &&
+        !positions_at(a, a->px, a->py)) {
+        zoom_step(a, in_rect(zin, a->px, a->py));
+        return;
+    }
     if (a->talk_open) {
         int at = talk_at(a, a->px, a->py);
         if (at == 1) {
@@ -3499,8 +3721,15 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 a->vol_drag = true;
                 volume_drag(a, a->px);
             }
-        } else if (at == 0 || at == 3) {
+        } else if (at >= 10) {
+            if (at - 10 == a->nsounds)
+                sounds_folder(a);
+            else
+                sound_press(a, at - 10);
+        } else if (at == 3 || (at == 0 && !(a->zoom > 1 && tile_at(a, a->px, a->py) >= 0))) {
             talk_close(a);
+        } else if (at == 0) {
+            pan_start(a);
         }
         w->redraw = true;
         return;
@@ -3511,13 +3740,17 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             position_set(a, at - 101);
         else if (at > 0)
             position_go(a, at - 1);
-        else if (at == 0 || at == -1)
+        else if (at == -1 || (at == 0 && !(a->zoom > 1 && tile_at(a, a->px, a->py) >= 0)))
             positions_close(a);
+        else if (at == 0)
+            pan_start(a);
         w->redraw = true;
         return;
     }
     int t = tile_at(a, a->px, a->py);
-    if (t >= 0)
+    if (t >= 0 && a->single == t && a->zoom > 1)
+        pan_start(a);                       /* (zoomed, a press holds the picture; Esc leaves) */
+    else if (t >= 0)
         show(a, a->single == t ? -1 : t);
 }
 
@@ -3557,6 +3790,29 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             play_key(a, ks);
         else
             arch_key(a, ks);
+        return;
+    }
+    if (a->single >= 0) {                   /* zoom: PgUp / PgDn, = and -, Home; Shift+arrows move what is seen */
+        if (ks == LM_KS_Page_Up || ks == '=') {
+            zoom_step(a, true);
+            return;
+        }
+        if (ks == LM_KS_Page_Down || ks == '-') {
+            zoom_step(a, false);
+            return;
+        }
+        if (a->zoom > 1 && (ks == LM_KS_Home || (ks == LM_KS_Escape && !a->talk_open && !a->pos_open))) {
+            zoom_reset(a);
+            layout(a);
+            return;
+        }
+        if (a->zoom > 1 && (w->mods & LM_MOD_SHIFT) && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Left || ks == LM_KS_Right)) {
+            pan_by(a, ks == LM_KS_Left ? -0.2 : ks == LM_KS_Right ? 0.2 : 0, ks == LM_KS_Up ? -0.2 : ks == LM_KS_Down ? 0.2 : 0);
+            return;
+        }
+    }
+    if (a->talk_open && args[2].u >= 2 && args[2].u < 11 && (int)args[2].u - 2 < a->nsounds && !(w->mods & LM_MOD_SHIFT)) {
+        sound_press(a, (int)args[2].u - 2);         /* the keys 1..9 */
         return;
     }
     if (a->talk_open && (ks == LM_KS_Escape || ks == ' ' || ks == LM_KS_Return)) {
@@ -3736,6 +3992,9 @@ int main(int argc, char **argv)
     conf_path(path, sizeof(path), cli_conf);
     a.conf = path;
     a.single = a.hover = a.rhover = a.shover = a.moving = a.arch = a.click_row = a.pos_ask = -1;
+    a.playing = -1;
+    a.zoom = 1;
+    a.zx = a.zy = 0.5;
     load_conf(&a);
     const char *dir = getenv("MELLAGUI_CCTV_DIR"), *home = getenv("HOME");
     if (dir && *dir)

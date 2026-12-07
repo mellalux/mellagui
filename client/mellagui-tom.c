@@ -11,6 +11,10 @@
  * He climbs onto the windows too: mellagui_menu_v1's `ledges` says which window tops are free, he leaps onto one, lives there for a while, rides
  * along when the window moves, leaps down again - and falls when the window goes (closed, minimized, covered, another workspace).
  *
+ * And he minds the pointer (`pointer`, brain_pointer / brain_mind): sitting or lying he watches it, one that darts about near him he may chase and
+ * jump at (T_CHASE), one that goes back and forth over him strokes him (purr, hearts; client/meow.c's sounds, with the `sound` setting on), and when
+ * it has not moved for minutes he goes to sleep.
+ *
  * The picture is client/matrixcat.c's cat, seen from a camera a little above him; the alpha comes from asking for every ray twice, over black and
  * over white. What he does is a small simulation of its own (`brain_step`).
  *
@@ -29,6 +33,7 @@
 #include <unistd.h>
 
 #include "matrixcat.h"
+#include "meow.h"
 #include "wlwin.h"
 #include "../src/font.h"
 #include "../src/protocol.h"
@@ -58,8 +63,8 @@
 /* on his feet (or sitting) on something; startled by the ground coming up; about to drop; flying; landing */
 enum { G_STAND, G_STARTLE, G_SLIP, G_FLY, G_LAND, G_HELD };
 
-enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_STATES };
-static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap" };
+enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_CHASE, T_STATES };
+static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap", "chase" };
 
 /* a free stretch of a window's top: the window's id, its left edge, the stretch, and the top's height above the screen's bottom */
 struct ledge { int id; float wx, x0, x1, top; };
@@ -81,6 +86,14 @@ struct brain {
 	float wash, bow, sleep;         /* struct mcat_state's, moving towards what the state wants */
 	float hang, swing, swing_v;     /* held by the scruff: struct mcat_state's, the swing a damped spring */
 	float carried_x, carried_v;     /* ... where he was carried a moment ago and how fast the pointer takes him */
+	/* the pointer, as `pointer` told it: from the left end of the floor and above it */
+	bool seen, over, chasing;       /* it has been told; it is on him; he is getting up to chase it */
+	float mx, my, moved, speed, still;      /* ... how far it went since the last tick, how fast it is, for how long it has not moved */
+	float stroke_dir, stroke_run, stroke_idle;      /* strokes: the way it goes, how far that way, for how long nothing */
+	int strokes;                    /* turns of that way while on him */
+	float petted, purr;             /* seconds he still counts as being stroked; the pose */
+	float interest, bored, pounce;  /* how long the pointer has teased him; until he may chase again; the time of a pounce (0 = none) */
+	float gaze, gaze_yaw, gaze_pitch;
 	float flick_in;                 /* seconds until the sitting tail may move to the other side */
 	bool bow_first, goes, dozes;    /* a stretch before anything else; a walk is meant; this lie is a sleep */
 	int mode;                       /* G_*: standing on something or on the way */
@@ -106,6 +119,10 @@ static float room_of(const struct brain *b) { return b->span > TOM_W ? b->span -
 
 static void enter(struct brain *b, int state)
 {
+	if (state != T_CHASE && state != T_RISE)
+		b->chasing = false;
+	if (state == T_CHASE)
+		b->wait = 0.4f;                 /* (the first pounce may come soon) */
 	b->state = state;
 	b->time = 0.0f;
 }
@@ -284,6 +301,123 @@ static bool maybe_leap(struct brain *b)
 	return true;
 }
 
+static float toward(float v, float goal, float step);
+
+/* The pointer is there and moved (or came onto him, or left). Strokes are counted here: back and forth over him. */
+static void brain_pointer(struct brain *b, float x, float y, bool over)
+{
+	float dx = b->seen ? x - b->mx : 0.0f, dy = b->seen ? y - b->my : 0.0f, d = sqrtf(dx * dx + dy * dy);
+	b->seen = true;
+	b->mx = x;
+	b->my = y;
+	b->over = over;
+	if (d <= 0.0f)
+		return;
+	b->still = 0.0f;
+	b->moved += d;
+	if (!over) {
+		b->strokes = 0;
+		b->stroke_run = b->stroke_dir = 0.0f;
+		return;
+	}
+	b->stroke_idle = 0.0f;
+	if (fabsf(dx) < 0.5f)
+		return;
+	float dir = dx > 0.0f ? 1.0f : -1.0f;
+	if (dir == b->stroke_dir) {
+		b->stroke_run += fabsf(dx);
+	} else {
+		if (b->stroke_run >= 14.0f)
+			b->strokes++;
+		b->stroke_dir = dir;
+		b->stroke_run = fabsf(dx);
+	}
+	if (b->strokes >= 2)
+		b->petted = 2.2f;
+}
+
+/* He wants the pointer: up (if he is down) and after it. */
+static void chase_begin(struct brain *b)
+{
+	b->hops = 0;
+	b->goes = b->bow_first = b->dozes = false;
+	b->aim_next = -1;
+	b->interest = b->pounce = 0.0f;
+	b->chasing = true;
+	enter(b, b->stand >= 1.0f ? T_CHASE : T_RISE);
+}
+
+static void chase_end(struct brain *b)
+{
+	b->chasing = false;
+	b->walk = b->run = b->pounce = 0.0f;
+	b->bored = b->eager ? 3.0f : 18.0f;
+	b->goes = false;
+	enter(b, T_SETTLE);
+}
+
+/* What the pointer does to him, whatever he is doing: being stroked, watching it, getting interested. */
+static void brain_mind(struct brain *b, float dt)
+{
+	bool grounded = b->mode == G_STAND;
+	b->still += dt;
+	b->speed += (b->moved / dt - b->speed) * LM_MIN(dt * 6.0f, 1.0f);
+	b->moved = 0.0f;
+	b->bored = LM_MAX(b->bored - dt, 0.0f);
+	if ((b->stroke_idle += dt) > 1.0f) {
+		b->strokes = 0;
+		b->stroke_run = 0.0f;
+	}
+	b->petted = grounded ? LM_MAX(b->petted - dt, 0.0f) : 0.0f;
+	b->purr = toward(b->purr, b->petted > 0.0f ? 1.0f : 0.0f, dt * 3.0f);
+	if (b->petted > 0.0f) {                         /* stroked, he stays where he is */
+		b->bored = LM_MAX(b->bored, 6.0f);
+		b->interest = 0.0f;
+		if (b->state == T_SIT || b->state == T_LIE) {
+			b->time = LM_MIN(b->time, b->state == T_LIE && b->dozes ? 6.0f : 1.0f);
+		} else if (b->state != T_SETTLE && b->state != T_LIE_DOWN && b->state != T_GET_UP && b->state != T_LEAP) {
+			b->hops = 0;
+			b->goes = b->bow_first = b->chasing = false;
+			b->aim_next = -1;
+			b->walk = b->run = b->pounce = 0.0f;
+			enter(b, b->stand > 0.0f ? T_SETTLE : T_SIT);
+		}
+	}
+	float head_x = b->x + TOM_W * 0.5f, head_y = b->z + (b->lie > 0.5f ? 55.0f : 95.0f);
+	float dx = b->mx - head_x, dy = b->my - head_y;
+	/* the head follows the pointer when he sits or lies awake and it is about */
+	bool watching = grounded && b->seen && b->still < 3.0f && b->petted <= 0.0f && fabsf(dx) < 520.0f && fabsf(dy) < 420.0f
+			&& (b->state == T_SIT || (b->state == T_LIE && !b->dozes) || (b->state == T_CHASE && b->walk <= 0.0f));
+	b->gaze = toward(b->gaze, watching ? 1.0f : 0.0f, dt * (watching ? 3.0f : 5.0f));
+	if (watching) {
+		float turn = atan2f(dx / PPM, -0.9f) - b->yaw;
+		while (turn > PI_F)
+			turn -= 2.0f * PI_F;
+		while (turn < -PI_F)
+			turn += 2.0f * PI_F;
+		float yaw = turn < -1.1f ? -1.1f : turn > 1.1f ? 1.1f : turn;
+		float pitch = -atan2f(dy / PPM, hypotf(dx / PPM, 0.9f));
+		pitch = pitch < -0.6f ? -0.6f : pitch > 0.5f ? 0.5f : pitch;
+		float k = LM_MIN(dt * 7.0f, 1.0f);
+		b->gaze_yaw += (yaw - b->gaze_yaw) * k;
+		b->gaze_pitch += (pitch - b->gaze_pitch) * k;
+	}
+	/* a pointer that darts about near him is something to catch */
+	bool teased = grounded && b->seen && b->bored <= 0.0f && b->petted <= 0.0f && b->speed > 160.0f && fabsf(dx) < 430.0f && dy > -160.0f && dy < 300.0f
+		      && (b->state == T_SIT || b->state == T_GO || b->state == T_SETTLE || (b->state == T_LIE && !b->dozes));
+	b->interest = teased ? b->interest + dt : LM_MAX(b->interest - 0.5f * dt, 0.0f);
+	if (b->interest > (b->eager ? 0.25f : 0.9f)) {
+		b->interest = 0.0f;
+		if (b->state == T_LIE) {
+			b->bored = 8.0f;                /* (lying, he only watches) */
+		} else if (b->eager || rnd(b) < 0.55f) {
+			chase_begin(b);
+		} else {
+			b->bored = 9.0f;                /* not this time */
+		}
+	}
+}
+
 static void decide(struct brain *b)
 {
 	float r = rnd(b), lo, hi;
@@ -294,6 +428,12 @@ static void decide(struct brain *b)
 	b->hops = 0;
 	b->aim_next = -1;
 	b->goes = b->bow_first = b->dozes = false;
+	if (b->seen && b->still > 240.0f) {             /* nobody has touched the mouse for a while: a long sleep */
+		b->dozes = true;
+		b->wait = 120.0f + 180.0f * rnd(b);
+		enter(b, T_LIE_DOWN);
+		return;
+	}
 	if ((!first || b->eager) && maybe_leap(b))
 		return;
 	walk_range(b, &lo, &hi);
@@ -401,6 +541,8 @@ static void brain_pick(struct brain *b)
 {
 	go_mode(b, G_HELD);
 	enter(b, T_SETTLE);
+	b->petted = b->purr = b->gaze = b->interest = b->pounce = 0.0f;
+	b->bored = 8.0f;
 	b->on = 0;
 	b->aim = b->aim_next = -1;
 	b->hops = 0;
@@ -564,6 +706,7 @@ static void brain_tick(struct brain *b, float dt)
 {
 	b->air = b->crouch = b->tuck = b->stretch = 0.0f;
 	brain_poses(b, dt);
+	brain_mind(b, dt);
 	if (brain_ground(b, dt))
 		return;
 	b->time += dt;
@@ -576,7 +719,7 @@ static void brain_tick(struct brain *b, float dt)
 	case T_RISE:
 		b->stand = LM_MIN(b->time / 0.9f, 1.0f);
 		if (b->time >= 0.9f)
-			enter(b, b->bow_first ? T_BOW : b->hops > 0 ? T_HOP : b->goes ? T_TURN : b->aim_next >= 0 ? T_LEAP : T_SETTLE);
+			enter(b, b->chasing ? T_CHASE : b->bow_first ? T_BOW : b->hops > 0 ? T_HOP : b->goes ? T_TURN : b->aim_next >= 0 ? T_LEAP : T_SETTLE);
 		break;
 	case T_BOW:                     /* down in front, hold, up again */
 		b->stand = 1.0f;
@@ -648,6 +791,58 @@ static void brain_tick(struct brain *b, float dt)
 			b->on = 0;
 			b->crouch = 0.0f;
 			go_mode(b, G_FLY);
+		}
+		break;
+	}
+	case T_CHASE: {                 /* after the pointer, along what he stands on; under it he gathers himself and jumps at it */
+		float lo, hi, mid = b->x + TOM_W * 0.5f, up = b->my - b->z;
+		b->stand = 1.0f;
+		b->lie = 0.0f;
+		walk_range(b, &lo, &hi);
+		float to = b->mx - TOM_W * 0.5f;
+		to = to < lo ? lo : to > hi ? hi : to;
+		float left = fabsf(to - b->x);
+		if (b->pounce > 0.0f) {                         /* crouch, up at it, land */
+			float s = b->pounce += dt;
+			b->walk = 0.0f;
+			if (s < 0.35f) {
+				b->crouch = sinf(PI_F * 0.5f * s / 0.35f);
+			} else if (s < 0.9f) {
+				float u = (s - 0.35f) / 0.55f;
+				b->air = 0.17f * 4.0f * u * (1.0f - u);
+				b->tuck = 0.3f * sinf(PI_F * u);
+				b->stretch = 1.0f - b->tuck;
+			} else if (s < 1.15f) {
+				b->crouch = LM_MAX(1.0f - (s - 0.9f) / 0.25f, 0.0f);
+			} else {
+				b->pounce = 0.0f;
+				b->wait = b->time + 1.0f + 1.5f * rnd(b);        /* not again at once */
+			}
+			break;
+		}
+		if (b->time > (b->eager ? 8.0f : 12.0f) || b->still > 2.5f || fabsf(b->mx - mid) > 700.0f || up > 480.0f || up < -250.0f) {
+			chase_end(b);
+			break;
+		}
+		if (left > (b->walk > 0.0f ? 14.0f : 45.0f)) {
+			b->target = to;
+			if (!turn_to(b, heading_to(b), 2.2f * dt)) {
+				b->walk = 0.5f;
+				b->dist += 0.2f * dt;
+				break;
+			}
+			b->run = left > 130.0f ? 1.0f : 0.0f;
+			float step = LM_MIN((b->run > 0.5f ? RUN_MS : WALK_MS * 1.3f) * PPM * dt, left);
+			b->x += to > b->x ? step : -step;
+			b->walk = 1.0f;
+			b->dist += step / PPM;
+		} else {
+			b->walk = b->run = 0.0f;
+			if (fabsf(b->mx - mid) < 90.0f && up > 40.0f && up < 280.0f && b->time >= b->wait) {
+				b->pounce = dt;
+			} else {
+				b->crouch = 0.45f;              /* waiting for it, low */
+			}
 		}
 		break;
 	}
@@ -740,6 +935,12 @@ static int frame_ms(const struct brain *b)
 {
 	if (b->mode != G_STAND)
 		return 33;
+	if (b->state == T_CHASE)
+		return 45;
+	if (b->purr > 0.0f)
+		return 50;
+	if (b->gaze > 0.0f && b->still < 0.5f)
+		return 70;
 	if (b->state == T_SIT && (b->swap != b->swap_to || b->loose != b->loose_to))
 		return 50;              /* (the tail is on its way) */
 	switch (b->state) {
@@ -784,7 +985,8 @@ static void pose(struct mcat *c, const struct brain *b, float t)
 	static const float ldir[3] = { -0.40f, 0.70f, -0.59f };
 	struct mcat_state st = { .x = 0.0f, .z = 0.0f, .yaw = b->yaw, .stand = b->stand, .lie = b->lie, .walk = b->walk, .dist = b->dist,
 				 .run = b->run * b->walk, .air = b->air, .crouch = b->crouch, .tuck = b->tuck, .stretch = b->stretch,
-				 .swap = b->swap, .loose = b->loose, .low = b->low, .wash = b->wash, .bow = b->bow, .sleep = b->sleep, .hang = b->hang, .swing = b->swing };
+				 .swap = b->swap, .loose = b->loose, .low = b->low, .wash = b->wash, .bow = b->bow, .sleep = b->sleep, .hang = b->hang, .swing = b->swing,
+				 .gaze = b->gaze, .gaze_yaw = b->gaze_yaw, .gaze_pitch = b->gaze_pitch, .purr = b->purr };
 	mcat_pose_state(c, t, &st, cam, g_glyph, MCAT_GLYPHS, ldir, lcol, 0.8f);
 	c->att_k = 0.016f;
 }
@@ -952,6 +1154,8 @@ struct app {
 	float span;
 	float dock_x0, dock_x1, dock_top;       /* the setting tom-dock */
 	int placed, placed_z, placed_on;        /* what the compositor was told last */
+	bool sound, was_held;                   /* the "sound feedback" setting; so that a lift meows once */
+	double purred;                          /* when the last purr was started */
 	int input[20][4], ninput;               /* where the pointer finds him: the input region sent last */
 	struct ledge ledge[LEDGE_MAX];          /* mellagui_menu_v1 `ledges`, as it came */
 	int nledge;
@@ -973,6 +1177,8 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 	struct app *a = data;
 	if (op != LM_MELLAGUI_SETTINGS_V1_EVT_VALUE)
 		return;
+	if (!strcmp(args[0].s, "sound"))
+		a->sound = !strcmp(args[1].s, "1");
 	if (!strcmp(args[0].s, "screen-off"))
 		a->screen_off = !strcmp(args[1].s, "1");
 	else if (!strcmp(args[0].s, "tom-span"))
@@ -1032,6 +1238,40 @@ static int input_of(const uint32_t *px, int pw, int ph, int ww, int wh, int r[20
 	return n;
 }
 
+/* Little hearts that rise from over his head while he purrs, `k` 0..1 = how much of them there is. Never solid enough to be part of him (input_of). */
+static void hearts(uint32_t *dst, int w, int h, float t, float k, float head_y)
+{
+	for (int i = 0; i < 3; i++) {
+		float u = fmodf(t * 0.55f + (float)i / 3.0f, 1.0f);
+		float cx = (float)w * (0.5f + 0.12f * (float)(i - 1)) + 6.0f * sinf(6.2831853f * (u + 0.3f * (float)i));
+		float cy = head_y * (float)h / (float)TOM_H - u * 34.0f * (float)h / (float)TOM_H;
+		float r = (4.5f + 2.0f * u) * (float)h / (float)TOM_H, a = 0.78f * k * sinf(3.14159265f * u);
+		for (int y = (int)(cy - 1.4f * r); y <= (int)(cy + 1.4f * r); y++)
+			for (int x = (int)(cx - 1.4f * r); x <= (int)(cx + 1.4f * r); x++) {
+				if (x < 0 || y < 0 || x >= w || y >= h)
+					continue;
+				float px = ((float)x - cx) / r, py = (cy - (float)y) / r;
+				float q = px * px + py * py - 1.0f;
+				if (q * q * q - px * px * py * py * py > 0.0f)  /* outside the heart curve */
+					continue;
+				uint32_t d = dst[(size_t)y * w + x], out = 0;
+				const float col[4] = { 120.0f, 90.0f, 255.0f, 255.0f };  /* b g r a */
+				for (int n = 0; n < 4; n++) {
+					float v = (float)((d >> (8 * n)) & 255u) * (1.0f - a) + col[n] * a;
+					out |= (uint32_t)(v + 0.5f) << (8 * n);
+				}
+				dst[(size_t)y * w + x] = out;
+			}
+	}
+}
+
+static void on_pointer(struct wlwin *w, int x, int y, bool over)
+{
+	struct app *a = w->data;
+	if (a->born)
+		brain_pointer(&a->brain, (float)x, (float)y, over);
+}
+
 static void paint(struct wlwin *w)
 {
 	struct app *a = w->data;
@@ -1039,6 +1279,8 @@ static void paint(struct wlwin *w)
 		return;
 	pose(&a->cat, &a->brain, (float)(a->last - a->t0) + (float)(a->seed % 97));
 	render(&a->cat, w->pixels, w->pw, w->ph, w->pw);
+	if (a->brain.purr > 0.05f)
+		hearts(w->pixels, w->pw, w->ph, (float)(a->last - a->t0), a->brain.purr, a->brain.lie > 0.5f ? 95.0f : a->brain.stand > 0.5f ? 70.0f : 55.0f);
 	int r[20][4], n = input_of(w->pixels, w->pw, w->ph, TOM_W, TOM_H, r);
 	if (n != a->ninput || memcmp(r, a->input, (size_t)n * sizeof(r[0]))) {
 		memcpy(a->input, r, (size_t)n * sizeof(r[0]));
@@ -1053,6 +1295,8 @@ static void on_held(struct wlwin *w, bool on, int x, int y)
 	if (!a->born)
 		return;
 	if (on) {
+		if (a->brain.mode != G_HELD && a->sound)
+			lm_meow_play(a->brain.rng);             /* "hey!" */
 		brain_carry(&a->brain, (float)x, (float)y);
 	} else if (a->brain.mode == G_HELD) {
 		a->brain.x = (float)x;
@@ -1072,15 +1316,15 @@ static void dump(const struct app *a)
 	FILE *f = fopen(path, "w");
 	if (!f)
 		return;
-	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
-		a->screen_off ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0);
+	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d purr=%d\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
+		a->screen_off ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0, a->brain.purr > 0.5f ? 1 : 0);
 	fclose(f);
 }
 
 static int run(uint32_t seed)
 {
 	static struct app a;
-	static const struct wlwin_ops ops = { .global = on_global, .paint = paint, .ledges = on_ledges, .held = on_held };
+	static const struct wlwin_ops ops = { .global = on_global, .paint = paint, .ledges = on_ledges, .held = on_held, .pet_pointer = on_pointer };
 	a.seed = seed;
 	a.placed = a.placed_z = a.placed_on = -2;
 	wlwin_argb();
@@ -1130,6 +1374,10 @@ static int run(uint32_t seed)
 		a.brain.dock_x1 = a.dock_x1;
 		a.brain.dock_top = a.dock_top;
 		brain_step(&a.brain, dt);
+		if (a.brain.purr > 0.5f && a.sound && now_s() - a.purred > 1.45) {
+			a.purred = now_s();
+			lm_purr_play(a.brain.rng);
+		}
 		int on = a.brain.on, x, z;
 		if (on > 0) {                   /* from the window's corner: he goes where it goes */
 			x = (int)lrintf(a.brain.x - a.brain.on_wx);
@@ -1147,9 +1395,10 @@ static int run(uint32_t seed)
 			a.placed_on = on;
 			wlwin_place_self(&a.win, x, z);
 		}
-		if (moved || state != a.brain.state)
+		int now_state = a.brain.state * 4 + (a.brain.purr > 0.5f ? 2 : 0) + (a.brain.mode == G_HELD ? 1 : 0);     /* what the dump says besides the place */
+		if (moved || state != now_state)
 			dump(&a);
-		state = a.brain.state;
+		state = now_state;
 		a.win.redraw = true;
 	}
 	wlwin_destroy(&a.win);
@@ -1201,6 +1450,16 @@ static bool pose_named(struct brain *b, const char *name)
 		b->swing = name[4] ? 0.35f : 0.0f;
 		return true;
 	}
+	if (!strcmp(name, "purr")) {
+		b->purr = 1.0f;
+		return true;
+	}
+	if (!strcmp(name, "watch")) {
+		b->gaze = 1.0f;
+		b->gaze_yaw = -1.0f;
+		b->gaze_pitch = -0.35f;
+		return true;
+	}
 	if (!strcmp(name, "stretch")) {
 		b->yaw = PI_F * 0.5f + 0.3f;
 		b->stand = b->bow = 1.0f;
@@ -1242,6 +1501,8 @@ static int shot(const char *path, const char *name)
 	}
 	pose(&c, &b, 3.0f);
 	render(&c, px, TOM_W, TOM_H, TOM_W);
+	if (b.purr > 0.0f)
+		hearts(px, TOM_W, TOM_H, 3.0f, b.purr, 55.0f);
 	FILE *f = fopen(path, "wb");
 	if (!f) {
 		perror(path);
@@ -1303,7 +1564,7 @@ static int selftest(void)
 			CHECK(b.stand >= 0.0f && b.stand <= 1.0f && b.lie >= 0.0f && b.lie <= 1.0f && !(b.stand > 0.0f && b.lie > 0.0f));
 			was = b.x;
 		}
-		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP)));   /* (no windows here: nothing to leap onto) */
+		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP | 1u << T_CHASE)));   /* (no windows and no pointer here) */
 		CHECK(ran);
 		brain_span(&b, 300.0f);
 		CHECK(b.x <= 60.0f && b.target <= 60.0f);
@@ -1448,6 +1709,55 @@ static int selftest(void)
 			brain_step(&b, 1.0f / 30.0f);
 		CHECK(b.on == 0 && b.z == 0.0f && b.mode == G_STAND);
 	}
+	{       /* stroked: back and forth over him; he stops, sits and purrs, and gets over it afterwards */
+		struct brain b;
+		brain_init(&b, 21, 2000.0f);
+		b.wait = 0.1f;
+		for (int i = 0; i < 600 && b.state != T_GO; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.state == T_GO);
+		for (int i = 0; i < 90; i++) {
+			brain_pointer(&b, b.x + 120.0f + 30.0f * sinf((float)i * 0.6f), b.z + 60.0f, true);
+			brain_step(&b, 1.0f / 30.0f);
+		}
+		CHECK(b.purr == 1.0f && b.state == T_SIT && b.walk == 0.0f);
+		for (int i = 0; i < 150; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.purr == 0.0f && b.petted == 0.0f);
+		for (int i = 0; i < 60; i++) {          /* just passing over him once is not a stroke */
+			brain_pointer(&b, b.x + 60.0f + 2.0f * (float)i, b.z + 60.0f, true);
+			brain_step(&b, 1.0f / 30.0f);
+		}
+		CHECK(b.petted == 0.0f);
+	}
+	{       /* watched and chased: a pointer that darts about near him */
+		struct brain b;
+		brain_init(&b, 4, 2000.0f);
+		b.x = 500.0f;
+		b.wait = 1000.0f;
+		b.eager = true;
+		brain_pointer(&b, 900.0f, 80.0f, false);
+		brain_pointer(&b, 901.0f, 80.0f, false);
+		for (int i = 0; i < 30; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.gaze == 1.0f && b.gaze_yaw < -0.5f && b.state == T_SIT);        /* it is to his right, slow: only watched */
+		bool chased = false, jumped = false;
+		for (int i = 0; i < 600 && !jumped; i++) {
+			float away = i < 60 ? 40.0f * sinf((float)i * 0.9f) : 0.5f * sinf((float)i);
+			brain_pointer(&b, 900.0f + away, 120.0f, false);
+			brain_step(&b, 1.0f / 30.0f);
+			chased = chased || b.state == T_CHASE;
+			jumped = jumped || (b.state == T_CHASE && b.air > 0.05f);
+		}
+		CHECK(chased && jumped && fabsf(b.x + 120.0f - 900.0f) < 90.0f);
+		for (int i = 0; i < 300; i++)           /* it stops: he gives up and sits */
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.state == T_SIT && b.stand == 0.0f && !b.chasing);
+		b.still = 300.0f;                       /* left alone for long: he goes to sleep */
+		b.wait = 0.0f;
+		brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.state == T_LIE_DOWN && b.dozes);
+	}
 	{       /* hours among three windows: he goes up, across and down, and never stands on air */
 		struct brain b;
 		struct ledge l[3] = { { 1, 100.0f, 100.0f, 700.0f, 300.0f }, { 2, 800.0f, 800.0f, 1300.0f, 550.0f }, { 3, 1500.0f, 1500.0f, 1640.0f, 200.0f } };
@@ -1469,7 +1779,7 @@ static int selftest(void)
 		CHECK(seen[0] && seen[1] && seen[2] && seen[3] && downs > 3);
 	}
 	/* the picture: see-through corners, a solid middle, colour never above alpha, nothing cut off at the top and the sides */
-	static const char *const names[] = { "sit", "walk", "run", "lie", "hop", "left", "behind", "loose", "loose-left", "low", "wash", "wash-side", "stretch", "sleep", "held", "held-swing" };
+	static const char *const names[] = { "sit", "walk", "run", "lie", "hop", "left", "behind", "loose", "loose-left", "low", "wash", "wash-side", "stretch", "sleep", "held", "held-swing", "purr", "watch" };
 	static uint32_t px[TOM_W * TOM_H];
 	for (int n = 0; n < (int)(sizeof(names) / sizeof(names[0])); n++) {
 		struct brain b;

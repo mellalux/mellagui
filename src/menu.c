@@ -213,3 +213,14 @@ void lm_menu_held(struct lm_server *srv, struct lm_client *client, bool on, int3
         if (b->allowed && b->res->client == client && b->res->version >= 3)
             lm_resource_post(b->res, LM_MELLAGUI_MENU_V1_EVT_HELD, (int32_t)on, x, y);
 }
+
+void lm_menu_pointer(struct lm_server *srv, struct lm_client *client, int32_t x, int32_t y, bool over)
+{
+    struct lm_menu *m = srv->menu;
+    if (!m)
+        return;
+    struct mbind *b;
+    lm_list_for_each(b, &m->binds, link)
+        if (b->allowed && b->res->client == client && b->res->version >= 4)
+            lm_resource_post(b->res, LM_MELLAGUI_MENU_V1_EVT_POINTER, x, y, (int32_t)over);
+}

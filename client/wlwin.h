@@ -46,6 +46,8 @@ struct wlwin_ops {
     void (*ledges)(struct wlwin *w, const char *list);
     /* Optional: mellagui_menu_v1 `held` (only mellagui-tom is sent it). */
     void (*held)(struct wlwin *w, bool on, int x, int y);
+    /* Optional: mellagui_menu_v1 `pointer` (only mellagui-tom is sent it). */
+    void (*pet_pointer)(struct wlwin *w, int x, int y, bool over);
 };
 
 /* CARD WINDOWS: a part of the picture (a dialog card, a panel) that is a window of its own, so it can be dragged anywhere on the screen. The program

@@ -17442,6 +17442,26 @@ class TestServer(Base):
         self.assertNotIn('hit tmtoggle 1 ', text, 'a timer of the system (static) has no switch')
         self.assertEqual(self.helper_calls(), [], 'looking needs no administrator')
 
+    def test_the_cron_jobs_of_the_system_crontabs_are_listed_in_words_and_their_file_is_edited_as_a_copy(self):
+        self.start()
+        os.makedirs(os.path.join(self.root, 'etc', 'cron.d'), exist_ok=True)
+        with open(os.path.join(self.root, 'etc', 'crontab'), 'w') as f:
+            f.write('# crontab\nSHELL=/bin/sh\n17 *\t* * *\troot    cd / && run-parts --report /etc/cron.hourly\n')
+        with open(os.path.join(self.root, 'etc', 'cron.d', 'backup'), 'w') as f:
+            f.write('MAILTO=ada\n30 3 * * 1 root /usr/local/bin/backup --all\n@reboot ada /home/ada/start.sh\n')
+        with open(os.path.join(self.root, 'etc', 'cron.d', 'not.a.name'), 'w') as f:
+            f.write('* * * * * root /bin/false\n')                                  # (cron ignores names with a dot)
+        self.to_page('schedule')
+        text = self.dump(r'^cron n=3$')
+        self.assertRegex(text, r'(?m)^cronjob 0 /etc/crontab:3 user=root when=17 \* \* \* \* plain=every hour at :17 cmd=cd / && run-parts --report /etc/cron\.hourly$')
+        self.assertRegex(text, r'(?m)^cronjob 1 /etc/cron\.d/backup:2 user=root when=30 3 \* \* 1 plain=every Monday at 03:30 cmd=/usr/local/bin/backup --all$')
+        self.assertRegex(text, r'(?m)^cronjob 2 /etc/cron\.d/backup:3 user=ada when=@reboot plain=at start-up cmd=/home/ada/start\.sh$')
+        self.assertNotIn('/bin/false', text)
+        self.assertEqual(self.helper_calls(), [])
+        self.press('cronfile', 1)
+        self.dump(r'^msg=Editing a copy of /etc/cron\.d/backup')
+        self.assertTrue(self.copy_of('backup'))
+
     def test_a_timer_is_turned_off_and_on_and_run_now_through_the_helper(self):
         self.start()
         self.to_page('schedule')

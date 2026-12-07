@@ -65,6 +65,7 @@
 #include "protocol.h"
 #include "srvai.h"
 #include "srvcont.h"
+#include "srvcron.h"
 #include "srvdisk.h"
 #include "srvtimer.h"
 #include "srvfstab.h"
@@ -292,11 +293,11 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST, H_CTRLOG, H_CTRDEL, H_CRONFILE
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest", "ctrlog", "ctrdel", "cronfile" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER };    /* what was asked for before logging in */
@@ -499,6 +500,9 @@ struct app {
     bool ctr_log_wait;
     struct srv_timer tm[SRV_TIMER_MAX]; /* the systemd timers (the Schedule page; readable by anyone, turning one needs the administrator) */
     int ntm, tm_state;                  /* 0 not asked, 1 asked, 2 the list is there, 3 it cannot be (tm_err says why) */
+    struct srv_cron cron[SRV_CRON_MAX]; /* the jobs of /etc/crontab and /etc/cron.d (read as the person: no administrator needed) */
+    int ncron;
+    bool cron_scanned;
     char tm_err[200], tm_files[24000];  /* tm_files: what list-unit-files said, kept because the two answers come in either order */
     /* the address form of the Network page */
     int net_state;                      /* 0 not asked, 1 asked, 2 the form is there, 3 it cannot be (net_err says why) */
@@ -2008,6 +2012,7 @@ static void queue_page(struct app *a)
     } else if (a->page == P_TIMERS) {
         const char *sc = prog("MELLAGUI_SYSTEMCTL", "systemctl");
         a->tm_state = 1;
+        a->cron_scanned = false;
         JOB(a, J_TFILES, "", 15000, sc, "list-unit-files", "--type=timer", "--no-legend", "--no-pager");
         JOB(a, J_TIMERS, "", 15000, sc, "list-timers", "--all", "--no-pager", "--output=json");
     }
@@ -4260,6 +4265,7 @@ static void reply_arrived(struct app *a, int tag, const char *word, const char *
             break;
         }
         a->fstab_scanned = false;                                       /* (it may have been fstab) */
+        a->cron_scanned = false;                                        /* (or a cron file) */
         if (!ok && a->op.side < 0 && a->op.draft >= 0 && a->drafts.d[a->op.draft].used)
             snprintf(a->drafts.d[a->op.draft].err, sizeof(a->drafts.d[0].err), "%.1999s", text);
         op_end(a, ok, why);
@@ -4866,6 +4872,47 @@ static int paint_disks(struct app *a, int y)
     return paint_drives(a, x, y, cw);
 }
 
+/* The jobs of /etc/crontab and of every file in /etc/cron.d (Debian's rule for the names: letters, digits, _ and -). */
+static void cron_add(struct app *a, const char *path)
+{
+    size_t n = 0;
+    char *t = file_text(path, &n);
+    if (t) {
+        a->ncron += srv_cron_parse(t, n, path, a->cron + a->ncron, SRV_CRON_MAX - a->ncron);
+        free(t);
+    }
+}
+
+static int name_cmp(const void *x, const void *y)
+{
+    return strcmp((const char *)x, (const char *)y);
+}
+
+static void cron_scan(struct app *a)
+{
+    a->ncron = 0;
+    cron_add(a, "/etc/crontab");
+    char p[PATH_MAX], names[64][100];
+    int nn = 0;
+    DIR *d = opendir(sys_path("/etc/cron.d", p, sizeof(p)));
+    for (struct dirent *e = d ? readdir(d) : NULL; e && nn < 64; e = readdir(d)) {
+        bool ok = e->d_name[0] != 0;
+        for (const char *c = e->d_name; *c; c++)
+            ok = ok && (isalnum((unsigned char)*c) || *c == '_' || *c == '-');
+        if (ok && strlen(e->d_name) < 80)
+            snprintf(names[nn++], sizeof(names[0]), "%s", e->d_name);
+    }
+    if (d)
+        closedir(d);
+    qsort(names, (size_t)nn, sizeof(names[0]), name_cmp);
+    for (int i = 0; i < nn; i++) {
+        char path[160];
+        snprintf(path, sizeof(path), "/etc/cron.d/%.80s", names[i]);
+        cron_add(a, path);
+    }
+    a->cron_scanned = true;
+}
+
 /* The Schedule page: what systemd runs by the clock. */
 static int paint_timers(struct app *a, int y)
 {
@@ -4914,6 +4961,24 @@ static int paint_timers(struct app *a, int y)
         }
         rx -= text_w("Run now") + 28;
         pill_colour(a, rx, y + 11, "Run now", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_TMRUN, i, !busy && srv_unit_ok(t->activates));
+        y += 56;
+    }
+    y += 10;
+    heading(a, x, y, cw, "Cron jobs");
+    y += 34;
+    if (!a->ncron) {
+        wlwin_text(w, x, y, "None in /etc/crontab or /etc/cron.d (what a person keeps in their own crontab is not shown here).", 1, COL_DIM, cw);
+        return y + ROW_H + 10;
+    }
+    for (int i = 0; i < a->ncron; i++) {
+        const struct srv_cron *c = &a->cron[i];
+        wlwin_round_fill(w, x, y, cw, 48, 12, COL_CARD);
+        char when[96], l1[200];
+        srv_cron_describe(c->when, when, sizeof(when));
+        snprintf(l1, sizeof(l1), "%s   as %s", when, c->user);
+        wlwin_text_bold(w, x + 14, y + 6, l1, 1, COL_BRIGHT, cw - 200);
+        wlwin_text(w, x + 14, y + 26, c->cmd, 1, COL_DIM, cw - 200);
+        pill(a, x + cw - 14 - text_w("Edit file") - 28, y + 11, "Edit file", H_CRONFILE, i, true);
         y += 56;
     }
     return y + 6;
@@ -7750,6 +7815,12 @@ static void dump(struct app *a)
         return;
     const struct entry *e = cur_entry(a);
     if (a->page == P_TIMERS) {
+        fprintf(f, "cron n=%d\n", a->ncron);
+        for (int i = 0; i < a->ncron; i++) {
+            char plain[96];
+            srv_cron_describe(a->cron[i].when, plain, sizeof(plain));
+            fprintf(f, "cronjob %d %s:%d user=%s when=%s plain=%s cmd=%s\n", i, a->cron[i].file, a->cron[i].lineno, a->cron[i].user, a->cron[i].when, plain, a->cron[i].cmd);
+        }
         fprintf(f, "timers state=%d n=%d err=%s\n", a->tm_state, a->ntm, a->tm_err);
         for (int i = 0; i < a->ntm; i++)
             fprintf(f, "timer %d %s activates=%s next=%lld last=%lld enabled=%d\n", i, a->tm[i].unit, a->tm[i].activates, a->tm[i].next_us, a->tm[i].last_us, a->tm[i].enabled);
@@ -8074,6 +8145,10 @@ static void press_hit(struct app *a, const struct hit *h)
     case H_CTRACT:
         if (h->arg >= 0 && h->arg / 3 < a->nctr)
             ctr_act(a, a->ctr[h->arg / 3].engine, a->ctr[h->arg / 3].name, h->arg % 3);
+        break;
+    case H_CRONFILE:
+        if (h->arg >= 0 && h->arg < a->ncron)
+            edit_file(a, a->cron[h->arg].file);
         break;
     case H_TMTOGGLE:
     case H_TMRUN:
@@ -9075,6 +9150,27 @@ static int selftest(void)
                     CHECK(!srv_nfs_add(ex, strlen(ex), "/srv/c", "bad(", &nl));
                 }
                 {
+                    static const char *const cr = "# m h dom mon dow user command\nSHELL=/bin/sh\nPATH=/usr/bin\n\n17 *\t* * *\troot    cd / && run-parts --report /etc/cron.hourly\n"
+                                                  "*/5 * * * * www-data /usr/bin/php /var/www/cron.php\n@reboot backup /opt/start.sh\n30 3 * * 1 root /usr/local/bin/weekly\n5 4 * *\n";
+                    struct srv_cron cj[8];
+                    int ncj = srv_cron_parse(cr, strlen(cr), "/etc/crontab", cj, 8);
+                    CHECK(ncj == 4 && cj[0].lineno == 5 && !strcmp(cj[0].user, "root") && !strcmp(cj[0].cmd, "cd / && run-parts --report /etc/cron.hourly") && !strcmp(cj[0].when, "17 * * * *"));
+                    CHECK(!strcmp(cj[1].user, "www-data") && !strcmp(cj[2].when, "@reboot") && !strcmp(cj[2].user, "backup") && !strcmp(cj[3].when, "30 3 * * 1"));
+                    char dsc[96];
+                    srv_cron_describe("*/5 * * * *", dsc, sizeof(dsc));
+                    CHECK(!strcmp(dsc, "every 5 minutes"));
+                    srv_cron_describe("30 3 * * *", dsc, sizeof(dsc));
+                    CHECK(!strcmp(dsc, "every day at 03:30"));
+                    srv_cron_describe("30 3 * * 1", dsc, sizeof(dsc));
+                    CHECK(!strcmp(dsc, "every Monday at 03:30"));
+                    srv_cron_describe("17 * * * *", dsc, sizeof(dsc));
+                    CHECK(!strcmp(dsc, "every hour at :17"));
+                    srv_cron_describe("0 0 1,15 * *", dsc, sizeof(dsc));
+                    CHECK(!strcmp(dsc, "0 0 1,15 * *"));
+                    srv_cron_describe("@reboot", dsc, sizeof(dsc));
+                    CHECK(!strcmp(dsc, "at start-up"));
+                }
+                {
                     static const char *const tj = "[{\"next\":1796629140000000,\"last\":1796627341470914,\"unit\":\"backup.timer\",\"activates\":\"backup.service\"},"
                                                   "{\"next\":0,\"unit\":\"old.timer\",\"activates\":\"old.service\"},{\"unit\":\"bad name.timer\"}]";
                     struct srv_timer tm[4];
@@ -9457,6 +9553,10 @@ int main(int argc, char **argv)
         }
         if (a.page == P_TIMERS && a.tm_state == 0 && !job_waiting(&a, J_TIMERS))
             queue_page(&a);
+        if (a.page == P_TIMERS && !a.cron_scanned) {
+            cron_scan(&a);
+            a.win.redraw = true;
+        }
         if (a.page == P_DISKS) {
             if (a.blk_state == 0 && !job_waiting(&a, J_DISKS))
                 queue_page(&a);

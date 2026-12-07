@@ -17229,7 +17229,23 @@ class TestServer(Base):
         self.assertNotIn('SECRET123', text, 'the serial number is not shown or written')
         self.press('diskhealth', 3)                                               # sdb
         text = self.dump(r'^smart sdb health=FAILED temp=34 hours=12345 used=-1 realloc=88 pending=3 err=$')
-        self.assertIn('smartctl -H -A -i /dev/sdb', self.helper_calls())
+        self.assertIn('smartctl -H -A -i -l selftest /dev/sdb', self.helper_calls())
+
+    def test_a_short_self_test_is_started_and_the_log_says_how_it_went(self):
+        self.drives_start()
+        self.dump(r'^drives state=2 n=5 ')
+        self.press('diskhealth', 0)                                               # sda: the log has an old good test
+        self.log_in()
+        text = self.dump(r'^selftest sda running=0 hours=12000 text=Short offline: Completed without error$')
+        self.press('disktest', 0)
+        self.dump(r'^msg=A short self test of sda is started')
+        self.assertIn('smartctl -t short /dev/sda', self.helper_calls())
+        self.press('diskhealth', 0)
+        self.dump(r'^selftest sda running=1 hours=12345 text=Short offline: Self-test routine in progress \(90% left\)$')
+        self.press('diskhealth', 3)                                               # sdb: none logged
+        self.dump(r'^smart sdb health=FAILED ')
+        self.assertNotIn('selftest sdb', self.dump(r'^smart sdb '))
+        self.assertNotIn('smartctl -t short /dev/sdb', self.helper_calls())
 
     def test_a_partition_is_mounted_and_let_go_and_ctrl_z_takes_it_back_but_the_system_is_left_alone(self):
         self.drives_start()

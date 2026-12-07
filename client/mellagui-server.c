@@ -292,11 +292,11 @@ enum hit_kind {
     H_AIASK, H_AIFIELD, H_AISET, H_AISEND, H_AICANCEL, H_AIALERT, H_AICOPY,
     H_APTCHECK, H_APTUP, H_APTFULL, H_APTREMOVE, H_AIUPDATES, H_REBOOT,
     H_SMBADD, H_SMBPASS, H_SMBDEL, H_DISKHEALTH, H_DISKMOUNT, H_DISKBOOT,
-    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN
+    H_NFSRO, H_NFSEDIT, H_NFSDEL, H_NFSNEW, H_NFSREVIEW, H_NFSFILES, H_CTRACT, H_CTRLOOK, H_TMTOGGLE, H_TMRUN, H_DISKTEST
 };
 static const char *const HIT_NAMES[] = { "none", "side", "tab", "switch", "uswitch", "file", "openlogs", "alert", "logpri", "logtime", "search",
     "unitclear", "allrow", "system", "reload", "line", "login", "review", "restore", "apply", "discard", "edit", "port", "sshpw", "sshroot",
-    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun" };
+    "sshsave", "undo", "redo", "uadd", "upass", "uadmin", "udel", "gadd", "gdel", "gmem", "member", "nif", "nmode", "nfield", "nsave", "fwon", "fwin", "fwout", "fwdel", "fwact", "fwproto", "fwfield", "fwadd", "fmfield", "fmopt", "fmsave", "site", "mod", "webedit", "webfiles", "webmods", "webfilter", "webnew", "shro", "shguest", "shedit", "shdel", "shnew", "shreview", "shfiles", "aiask", "aifield", "aiset", "aisend", "aicancel", "aialert", "aicopy", "aptcheck", "aptup", "aptfull", "aptremove", "aiupdates", "reboot", "smbadd", "smbpass", "smbdel", "diskhealth", "diskmount", "diskboot", "nfsro", "nfsedit", "nfsdel", "nfsnew", "nfsreview", "nfsfiles", "ctract", "ctrlook", "tmtoggle", "tmrun", "disktest" };
 enum card { C_NONE, C_OFF, C_LOGIN, C_GUARD, C_RESTORE, C_QUIT, C_HIST, C_ACCT, C_WEB, C_APT, C_REBOOT };     /* the modal card that is open */
 enum { R_LOGIN, R_UNDO, R_REDO, N_RAIL };      /* the rail at the left */
 enum pend_kind { PEND_NONE, PEND_SWITCH, PEND_FILE, PEND_APPLY, PEND_RESTORE, PEND_HIST, PEND_ACCT, PEND_FW, PEND_WEB, PEND_APT, PEND_REBOOT, PEND_DISK, PEND_CTR, PEND_TIMER };    /* what was asked for before logging in */
@@ -4015,6 +4015,21 @@ static void disk_mount(struct app *a, const struct srv_blk *b, bool on)
     helper_step(a, T_ACCT, cmd, undo, what, wu, wd, NULL, 0);
 }
 
+/* A short self test of one disk (it runs inside the disk and the disk stays usable): not a step to take back, the log says what came of it. */
+static void disk_selftest(struct app *a, const char *name)
+{
+    if (a->sess.state != SS_ON) {
+        open_login(a, PEND_DISK, 3, name);
+        return;
+    }
+    if (!srv_disk_name_ok(name))
+        return;
+    char cmd[80], what[160];
+    snprintf(cmd, sizeof(cmd), "disk selftest %s", name);
+    snprintf(what, sizeof(what), "A short self test of %s is started: press Health in a few minutes to read how it went", name);
+    helper_step(a, T_ACCT, cmd, NULL, what, "", "", NULL, 0);
+}
+
 /* The health of one disk (smartctl, through the helper: the administrator). */
 static void disk_health(struct app *a, const char *name)
 {
@@ -4068,6 +4083,8 @@ static void run_pending(struct app *a)
         char eng[16], nm[100];
         if (sscanf(a->pend.path, "%15s %99s", eng, nm) == 2)
             ctr_act(a, eng, nm, a->pend.j);
+    } else if (what == PEND_DISK && a->pend.j == 3) {
+        disk_selftest(a, a->pend.path);
     } else if (what == PEND_DISK && a->pend.j == 0)
         disk_health(a, a->pend.path);
     else if (what == PEND_DISK) {
@@ -6688,7 +6705,8 @@ static int paint_drives(struct app *a, int x, int y, int cw)
         for (int j = i + 1; j < a->nblk && a->blk[j].depth > 0; j++)
             prow += blk_mountable(&a->blk[j]) ? 34 : ROW_H - 2;
         (void)rows;
-        int ch = 12 + ROW_H + 6 + (si >= 0 ? ROW_H + 4 : 0) + prow + 10;
+        bool has_test = si >= 0 && !a->smart[si].err[0] && a->smart[si].s.selftest[0];
+        int ch = 12 + ROW_H + 6 + (si >= 0 ? ROW_H + 4 : 0) + (has_test ? ROW_H + 4 : 0) + prow + 10;
         wlwin_round_fill(w, x, y, cw, ch, 12, COL_CARD);
         char sz[24], t[300];
         human_bytes((double)d->size, sz, sizeof(sz));
@@ -6699,6 +6717,8 @@ static int paint_drives(struct app *a, int x, int y, int cw)
         bool asking = a->smart_for[0] != 0;
         pill_colour(a, x + cw - 14 - text_w(asking && !strcmp(a->smart_for, d->name) ? "Asking ..." : "Health") - 28, y + 6,
                     asking && !strcmp(a->smart_for, d->name) ? "Asking ..." : "Health", lm_theme.btn_grey, lm_theme.btn_grey_lit, H_DISKHEALTH, i, !asking);
+        pill_colour(a, x + cw - 14 - text_w(asking && !strcmp(a->smart_for, d->name) ? "Asking ..." : "Health") - 28 - 8 - text_w("Self test") - 28, y + 6, "Self test",
+                    lm_theme.btn_grey, lm_theme.btn_grey_lit, H_DISKTEST, i, !a->action_busy && !asking);
         int ly = y + 12 + ROW_H + 6;
         if (si >= 0) {
             const struct srv_smart *sm = &a->smart[si].s;
@@ -6720,6 +6740,20 @@ static int paint_drives(struct app *a, int x, int y, int cw)
                 wlwin_text(w, x + 14, ly, t, 1, bad ? lm_theme.error : sm->health[0] ? COL_TEXT : COL_DIM, cw - 28);
             }
             ly += ROW_H + 4;
+            if (has_test) {
+                const struct srv_smart *st = &a->smart[si].s;
+                char ago[48] = "";
+                if (st->selftest_hours >= 0 && st->hours >= st->selftest_hours) {
+                    if (st->hours == st->selftest_hours)
+                        snprintf(ago, sizeof(ago), "   (just now)");
+                    else
+                        snprintf(ago, sizeof(ago), "   (%lld h ago)", st->hours - st->selftest_hours);
+                }
+                snprintf(t, sizeof(t), "Last self test: %s%s", st->selftest, ago);
+                bool bad = !st->selftest_running && !strstr(st->selftest, "Completed without error");
+                wlwin_text(w, x + 14, ly, t, 1, bad ? lm_theme.error : st->selftest_running ? lm_theme.warn : COL_TEXT, cw - 28);
+                ly += ROW_H + 4;
+            }
         }
         for (int j = i + 1; j < a->nblk && a->blk[j].depth > 0; j++) {
             const struct srv_blk *p = &a->blk[j];
@@ -7622,6 +7656,9 @@ static void dump(struct app *a)
         for (int i = 0; i < a->nfl; i++)
             fprintf(f, "fline %d %s %s %s\n", i, a->fl[i].spec, a->fl[i].dir, a->fl[i].type);
         for (int i = 0; i < a->nsmart; i++)
+            if (a->smart[i].s.selftest[0])
+                fprintf(f, "selftest %s running=%d hours=%lld text=%s\n", a->smart[i].dev, a->smart[i].s.selftest_running ? 1 : 0, a->smart[i].s.selftest_hours, a->smart[i].s.selftest);
+        for (int i = 0; i < a->nsmart; i++)
             fprintf(f, "smart %s health=%s temp=%d hours=%lld used=%d realloc=%lld pending=%lld err=%s\n", a->smart[i].dev, a->smart[i].s.health, a->smart[i].s.temp_c,
                     a->smart[i].s.hours, a->smart[i].s.used_pct, a->smart[i].s.realloc, a->smart[i].s.pending, a->smart[i].err);
     }
@@ -7929,6 +7966,10 @@ static void press_hit(struct app *a, const struct hit *h)
         break;
     case H_CTRLOOK:
         a->ctr_state = 0;
+        break;
+    case H_DISKTEST:
+        if (h->arg >= 0 && h->arg < a->nblk)
+            disk_selftest(a, a->blk[h->arg].name);
         break;
     case H_DISKHEALTH:
         if (h->arg >= 0 && h->arg < a->nblk)
@@ -8874,6 +8915,13 @@ static int selftest(void)
                 CHECK(srv_smart_parse("SMART overall-health self-assessment test result: PASSED\nTemperature:                        35 Celsius\nPower On Hours:                     1,234\nPercentage Used:                    7%\n", &sm2) &&
                       sm2.temp_c == 35 && sm2.hours == 1234 && sm2.used_pct == 7);
                 CHECK(!srv_smart_parse("nothing useful here\n", &sm2));
+                {
+                    struct srv_smart st;
+                    CHECK(srv_smart_parse("SMART overall-health self-assessment test result: PASSED\n# 1  Short offline       Completed without error       00%     12345         -\n# 2  Extended offline    Completed: read failure       10%     12000         123\n", &st));
+                    CHECK(!strcmp(st.selftest, "Short offline: Completed without error") && st.selftest_hours == 12345 && !st.selftest_running);
+                    CHECK(srv_smart_parse("SMART overall-health self-assessment test result: PASSED\n# 1  Short offline       Self-test routine in progress 90%     12345         -\n", &st) && st.selftest_running);
+                    CHECK(srv_smart_parse("SMART overall-health self-assessment test result: PASSED\nNo self-tests have been logged.\n", &st) && !st.selftest[0] && st.selftest_hours == -1);
+                }
                 {
                     static const char *const ex = "# e\n/srv/a 10.0.0.0/24(rw,sync) *(ro)\n\n/srv/b host\n";
                     struct srv_nfs_export nx[4];

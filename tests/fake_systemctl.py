@@ -26,6 +26,9 @@ if server and os.environ.get('FAKE_SYSTEMCTL_NET'):                 # (a machine
 if server and os.environ.get('FAKE_SYSTEMCTL_FW'):                  # (a machine with ufw: the firewall form's tests)
     UNITS.append(('ufw.service', 'active', 'exited', 'enabled', 'Firewall'))
 
+if server and os.environ.get('FAKE_SYSTEMCTL_MAIL'):                # (a machine with Postfix: the mail queue)
+    UNITS.append(('postfix.service', 'active', 'exited', 'enabled', 'Postfix Mail Transport Agent'))
+
 if server and os.environ.get('FAKE_SYSTEMCTL_CTR'):                 # (a machine with Docker and LXD: the containers)
     UNITS.append(('docker.service', 'active', 'running', 'enabled', 'Docker Application Container Engine'))
     UNITS.append(('snap.lxd.daemon.service', 'active', 'running', 'enabled', 'LXD'))

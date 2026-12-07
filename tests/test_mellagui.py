@@ -15573,7 +15573,7 @@ class TestServer(Base):
         bin = os.path.join(d, 'bin')
         os.makedirs(bin)
         for name in ('systemctl', 'sshd', 'apache2ctl', 'useradd', 'userdel', 'groupadd', 'groupdel', 'gpasswd', 'chpasswd', 'netplan', 'ufw', 'php-fpm8.5', 'fail2ban-client',
-                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc'):
+                     'a2ensite', 'a2dissite', 'a2enmod', 'a2dismod', 'testparm', 'apt-get', 'pdbedit', 'smbpasswd', 'smartctl', 'findmnt', 'mount', 'umount', 'exportfs', 'docker', 'lxc', 'postqueue', 'postsuper'):
             os.symlink(os.path.join(ROOT, 'tests', 'fake_server_prog.py'), os.path.join(bin, name))
         e = dict(os.environ, MELLAGUI_SUDO=os.path.join(ROOT, 'tests', 'fake_sudo.py'), MELLAGUI_SERVER_HELPER=self.HELPER,
                  MELLAGUI_HELPER_ROOT=self.root, MELLAGUI_HELPER_BIN=bin, FAKE_HELPER_LOG=self.helperlog, FAKE_SUDO_LOG=os.path.join(d, 'sudo.log'),
@@ -17588,6 +17588,34 @@ class TestServer(Base):
         self.assertNotIn(' docker db ', self.dump(r'^ctr state=2 n=3 '))
         undo = self.dump(r'^history undo=')
         self.assertRegex(undo, r'(?m)^history undo=0 ')                           # nothing to take back
+
+    def test_the_mail_queue_is_listed_flushed_and_a_letter_is_deleted_after_the_question(self):
+        self.start(FAKE_SYSTEMCTL_MAIL='1')
+        self.to_service('Mail')
+        self.dump(r'^mailq state=0 n=0 ')
+        self.assertEqual(self.helper_calls(), [], 'the queue is read by the administrator: nothing is asked before the login')
+        self.rail('login')
+        self.log_in()
+        text = self.dump(r'^mailq state=2 n=2 err=$')
+        self.assertRegex(text, r'(?m)^letter 0 4F1A2B3C4D queue=deferred size=2048 from=ada@example\.org to=bob@far\.example n=2 reason=connect to far\.example\[203\.0\.113\.7\]:25: Connection timed out$')
+        self.assertRegex(text, r'(?m)^letter 1 9Z8Y7X6W5V queue=active size=512 from= to=root@localhost n=1 reason=$')
+        self.assertIn('postqueue -j', self.helper_calls())
+        self.press('mailflush')
+        self.dump(r'^msg=Postfix is trying the queue again')
+        self.assertIn('postqueue -f', self.helper_calls())
+        self.dump(r'^mailq state=2 n=2 ')
+        self.press('maildel', 0)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ESC)                                                          # no
+        self.dump(r'confirm=0 ')
+        self.assertFalse([c for c in self.helper_calls() if c.startswith('postsuper')])
+        self.press('maildel', 0)
+        self.dump(r'confirm=8 ')
+        ctl.tap(KEY_ENTER)
+        self.dump(r'^msg=Took the letter 4F1A2B3C4D out of the queue')
+        text = self.dump(r'^mailq state=2 n=1 ')
+        self.assertNotIn('4F1A2B3C4D queue', text)
+        self.assertIn('postsuper -d 4F1A2B3C4D', self.helper_calls())
 
     def test_docker_that_does_not_answer_is_said_and_lxd_is_still_listed(self):
         self.ctr_start()

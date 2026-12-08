@@ -22751,8 +22751,110 @@ class TestDefaultConfigHasEveryProgram(Base):
         both = '\n'.join(sections['dock-apps'] + sections['launcher-apps'])
         for prog in ('mellagui-files', 'mellagui-edit', 'mellagui-calc', 'mellagui-cam', 'mellagui-record', 'mellagui-top', 'mellagui-du', 'mellagui-monitor',
                      'mellagui-keys', 'mellagui-notes', 'mellagui-bluetooth', 'mellagui-shot', 'mellagui-timer', 'mellagui-smart', 'mellagui-archive',
-                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', '@terminal', '@view', '@run', '@settings'):
+                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', '@terminal', '@view', '@run', '@settings'):
             self.assertIn(prog, both, prog + ' is in neither list')
+
+
+class TestMahjong(Base):
+    """client/mellagui-mahjong.c: mahjong solitaire. The rules through --selftest, the window through its dump."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-mahjong')
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-mahjong not built')
+
+    def start(self, *args):
+        for w in ctl.windows()['windows']:
+            self.assertNotEqual(w['app_id'], 'mellagui.mahjong', 'a window of an earlier test is still open')
+        self.dump = os.path.join(tmp, 'mj-%d.dump' % int(time.time() * 1000))
+        self.cfg = tempfile.mkdtemp(prefix='mj-cfg-', dir=tmp)
+        self.addCleanup(shutil.rmtree, self.cfg, ignore_errors=True)
+        p = subprocess.Popen([self.EXE, '--size', '900x640'] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             env=dict(os.environ, MELLAGUI_MAHJONG_DUMP=self.dump, XDG_CONFIG_HOME=self.cfg))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.mahjong'), 'the window did not appear')
+        self.wait(lambda s: 'state' in s)
+        ctl.abs(3, 590)
+        time.sleep(0.15)
+        return p
+
+    def state(self):
+        st = {'tile': {}, 'btn': {}, 'cbtn': {}}
+        try:
+            lines = open(self.dump).read().splitlines()
+        except OSError:
+            return {}
+        for l in lines:
+            f = l.split()
+            if not f:
+                continue
+            kv = {k: int(v) for k, v in (x.split('=', 1) for x in f[1:] if '=' in x)}
+            if f[0] == 'state':
+                st['state'] = kv
+            elif f[0] == 'tile':
+                st['tile'][int(f[1])] = kv
+            elif f[0] == 'hint':
+                st['hint'] = (int(f[1]), int(f[2]))
+            elif f[0] == 'btn':
+                st['btn'][f[1]] = kv
+            elif f[0] == 'cbtn':
+                st['cbtn'][int(f[1])] = tuple(int(v) for v in f[2:6])
+        return st
+
+    def wait(self, pred, timeout=4.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.state()
+            try:
+                if st and pred(st):
+                    return st
+            except (KeyError, ValueError, IndexError):
+                pass
+            time.sleep(0.03)
+        self.fail('the state never became right: %r' % self.state().get('state'))
+
+    def click(self, x, y):
+        w = [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.mahjong'][0]
+        ctl.click(w['x'] + x, w['y'] + y)
+
+    def click_tile(self, st, i):
+        t = st['tile'][i]
+        self.click(t['x'] + t['w'] // 2, t['y'] + t['h'] // 2)
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('selftest ok', r.stdout)
+
+    def test_a_pair_is_taken_and_taken_back(self):
+        self.start('--seed', '5')
+        st = self.wait(lambda s: s['state']['left'] == 144 and 'hint' in s)
+        a, b = st['hint']
+        self.click_tile(st, a)
+        self.wait(lambda s: s['state']['sel'] == a)
+        self.click_tile(st, b)
+        self.wait(lambda s: s['state']['left'] == 142 and a not in s['tile'] and b not in s['tile'])
+        ctl.tap(22)                                                                          # U
+        self.wait(lambda s: s['state']['left'] == 144 and s['state']['undo'] == 0)
+        self.click_tile(st, 1)                                                               # the second tile of a row is not free
+        time.sleep(0.2)
+        self.assertEqual(self.state()['state']['sel'], -1)
+
+    def test_the_last_pair_wins(self):
+        self.start('--setup', 'almost')
+        st = self.wait(lambda s: s['state']['left'] == 2)
+        self.click_tile(st, 0)
+        self.wait(lambda s: s['state']['sel'] == 0)
+        self.click_tile(st, 1)
+        self.wait(lambda s: s['state']['won'] == 1 and s['state']['wins'] == 1 and s['state']['prompt'] == 2)
+        self.assertIn('won = 1', open(os.path.join(self.cfg, 'mellagui', 'mahjong.conf')).read())
+
+    def test_no_pair_free_is_mixed(self):
+        self.start('--setup', 'stuck')
+        self.wait(lambda s: s['state']['left'] == 4 and s['state']['pairs'] == 0)
+        ctl.tap(31)                                                                          # S
+        self.wait(lambda s: s['state']['shuffles'] == 1 and s['state']['pairs'] > 0 and s['state']['left'] == 4)
 
 
 class TestCardSounds(Base):

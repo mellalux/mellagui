@@ -402,7 +402,7 @@ static void ca_body(struct ca_px *p, float u, float v, float aa)
     ca_lay(p, d + 0.008f, aa, CA_FACE, 1.0f);
 }
 
-static uint32_t *cardart_face(int rank, int suit, int w, int h)
+static inline uint32_t *cardart_face(int rank, int suit, int w, int h)
 {
     uint32_t *out = malloc((size_t)w * (size_t)h * 4);
     if (!out)
@@ -445,7 +445,7 @@ static uint32_t *cardart_face(int rank, int suit, int w, int h)
     return out;
 }
 
-static uint32_t *cardart_back(int w, int h)
+static inline uint32_t *cardart_back(int w, int h)
 {
     uint32_t *out = malloc((size_t)w * (size_t)h * 4);
     if (!out)
@@ -483,7 +483,7 @@ static uint32_t *cardart_back(int w, int h)
     return out;
 }
 
-static uint32_t *cardart_suit(int suit, int size, uint32_t rgb)
+static inline uint32_t *cardart_suit(int suit, int size, uint32_t rgb)
 {
     uint32_t *out = malloc((size_t)size * (size_t)size * 4);
     if (!out)

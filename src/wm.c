@@ -681,7 +681,7 @@ void lm_wm_destroy(struct lm_wm *wm)
     if (wm->grab_kind != GRAB_NONE && wm->srv->seat)
         lm_seat_pointer_ungrab(wm->srv->seat, &wm->grab);
     gadget_procs_stop(wm);                                      /* the gadget programs end with the compositor */
-    pet_stop(wm);
+    pet_finish(wm);
     if (wm->note_timer)
         lm_timer_destroy(wm->note_timer);
     if (wm->dock_timer)
@@ -843,8 +843,7 @@ struct lm_window *lm_wm_window_create(struct lm_wm *wm, struct lm_surface *surfa
 
 void lm_wm_window_destroy(struct lm_window *w)
 {
-    if (win_is_pet(w))
-        pet_release(w->wm);                                     /* (switched off or gone while it was held) */
+    pet_gone(w->wm, w);                                         /* (a cat switched off or gone while it was held) */
     struct lm_wm *wm = w->wm;
     for (int i = 0; i < wm->zoomglue.n; i++)
         if (wm->zoomglue.win[i] == w)
@@ -859,7 +858,7 @@ void lm_wm_window_destroy(struct lm_window *w)
     if (wm->hover_task == w) wm->hover_task = NULL;
     if (wm->press_win == w) { wm->press_win = NULL; wm->press_bits = 0; }
     if (wm->last_click_win == w) wm->last_click_win = NULL;
-    if (wm->menu_open && wm->menu_owner == 3 && wm->menu_window == w)
+    if (wm->menu_open && (wm->menu_owner == 3 || wm->menu_owner == 5) && wm->menu_window == w)
         menu_close(wm, true);                                  /* the menu is of this window */
     sw_close(wm);                                               /* the list holds window pointers */
     struct lm_window *c;
@@ -874,6 +873,7 @@ void lm_wm_window_destroy(struct lm_window *w)
     lm_list_remove(&w->link);
     free(w->title);
     free(w->app_id);
+    free(WIN(w)->pet);
     free(w);
     refresh_pointer(wm);
 }

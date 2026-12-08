@@ -22751,7 +22751,7 @@ class TestDefaultConfigHasEveryProgram(Base):
         both = '\n'.join(sections['dock-apps'] + sections['launcher-apps'])
         for prog in ('mellagui-files', 'mellagui-edit', 'mellagui-calc', 'mellagui-cam', 'mellagui-record', 'mellagui-top', 'mellagui-du', 'mellagui-monitor',
                      'mellagui-keys', 'mellagui-notes', 'mellagui-bluetooth', 'mellagui-shot', 'mellagui-timer', 'mellagui-smart', 'mellagui-archive',
-                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', '@terminal', '@view', '@run', '@settings'):
+                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', '@terminal', '@view', '@run', '@settings'):
             self.assertIn(prog, both, prog + ' is in neither list')
 
 
@@ -35666,7 +35666,7 @@ class TestTom(Base):
         put(os.path.join(mouse, 'capacity_level'), 'Low')
         self.assertTrue(self.wait(lambda: says('state=beg'), 30.0), open(dump).read())
         w = self.tom(c)
-        self.assertLess(abs(w['x'] + w['w'] // 2 - 400), 6)                     # in the middle
+        self.assertLess(abs(w['x'] + w['w'] // 2 - 400), 256)                   # towards the middle (every cat at a spot of its own)
         put(os.path.join(mouse, 'status'), 'Charging')
         self.assertTrue(self.wait(lambda: says('hungry=0') and not says('state=beg'), 8.0), open(dump).read())
 
@@ -35689,6 +35689,7 @@ class TestTom(Base):
             return open(dump).read() if os.path.exists(dump) else ''
         self.assertTrue(self.wait(lambda: 'state=dance' in line(), 25.0), line())
         self.assertTrue(self.wait(lambda: any('bpm=%d' % v in line() for v in (127, 128, 129)), 10.0), line())
+        self.assertIn('beat=1', line())                                         # (a steady beat is what got him up)
 
         def listeners():                                                        # fake parecs that this compositor's Tom started
             n = 0
@@ -35861,10 +35862,6 @@ class TestTom(Base):
         time.sleep(0.2)
         self.assertEqual(said('held'), 0)
         c.abs(t['x'] + 120, t['y'] + 135)                                       # on the sitting cat
-        c.button(273, True)                                                     # the right button is not for him
-        c.button(273, False)
-        time.sleep(0.2)
-        self.assertEqual(said('held'), 0)
         c.button(272, True)
         self.assertTrue(self.wait(lambda: said('held') == 1, 3.0), open(dump).read())
         at = self.tom(c)
@@ -35891,6 +35888,79 @@ class TestTom(Base):
         c.button(272, False)
         self.assertTrue(self.wait(lambda: said('on') == w['id'], 6.0), open(dump).read())
         self.assertTrue(self.wait(lambda: abs(self.tom(c)['y'] + self.tom(c)['h'] - 14 - shelf) <= 4, 3.0), (self.tom(c), shelf))
+
+    def test_every_cat_has_its_own_life_and_a_right_click_shuts_it_down(self):
+        conf = os.path.join(tmp, 'tom10.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tom10', '--config', conf)
+
+        def cats():
+            return {w['id']: w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom'}
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: len(cats()) == 1))
+        first = next(iter(cats()))
+
+        def menu_on(i):                                                         # a right click on the cat: he moves, so try a few places
+            for dy in (135, 120, 150, 105):
+                w = cats()[i]
+                c.click(w['x'] + 120, w['y'] + dy, 273)
+                if any('owner=5' in line for line in c.cmd('dockmenu')):
+                    return True
+            return False
+
+        def choose(n, label):
+            entry = next(line for line in c.cmd('dockmenu') if line.startswith('entry %d ' % n))
+            self.assertIn('"%s"' % label, entry)
+            v = dict(part.split('=') for part in entry.split('"')[2].split())
+            c.click(int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2)
+
+        time.sleep(0.5)
+        self.assertTrue(menu_on(first))
+        choose(0, 'Another Tom')
+        self.assertTrue(self.wait(lambda: len(cats()) == 2), cats())
+        second = next(i for i in cats() if i != first)
+        seen = {first: set(), second: set()}
+        apart = []
+
+        def both_walk():
+            now = cats()
+            for i in seen:
+                seen[i].add(now[i]['x'])
+                self.assertEqual(now[i]['y'] + now[i]['h'], 500)
+            apart.append(now[first]['x'] - now[second]['x'])
+            return all(len(v) >= 5 for v in seen.values())
+        self.assertTrue(self.wait(both_walk, 40.0), seen)
+        self.assertGreater(len(set(apart)), 1)
+
+        c.abs(5, 100)
+        self.assertTrue(menu_on(second))
+        choose(1, 'Shut down')
+        self.assertTrue(self.wait(lambda: list(cats()) == [first]), cats())     # only that one goes
+        c.cmd('setting tom')
+        self.assertEqual(c.last, 'ok 1')
+        c.abs(5, 100)
+        self.assertTrue(menu_on(first))
+        choose(1, 'Shut down')
+        self.assertTrue(self.wait(lambda: not cats()), cats())                  # the setting's own: the setting goes off with him
+        c.cmd('setting tom')
+        self.assertEqual(c.last, 'ok 0')
+
+    def test_a_button_of_his_brings_another_cat_every_time(self):
+        conf = os.path.join(tmp, 'tom11.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock-apps]\nTom = [cat] mellagui-tom\n')
+        p, c, stop = self.private_compositor('tom11', '--config', conf)
+
+        def cats():
+            return [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom']
+        icon = next(line for line in c.cmd('dock') if line.startswith('icon ') and '"Tom"' in line)
+        v = dict(part.split('=') for part in icon.split('"')[2].split()[:4])
+        for n in (1, 2):                                                        # (the second click does not just bring the first one forward)
+            c.click(int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2)
+            self.assertTrue(self.wait(lambda: len(cats()) == n), cats())
+            c.abs(5, 100)
+            time.sleep(0.3)
 
     def test_he_is_stroked_and_chases_a_pointer_that_teases_him(self):
         dump = os.path.join(tmp, 'tom7.state')

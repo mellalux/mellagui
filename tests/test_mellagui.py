@@ -23964,8 +23964,19 @@ class TestChess(Base):
         self.start('--level', '0', cfg=cfg)
         self.key(self.K['5'])
         self.wait(lambda s: s['state']['level'] == '5')
-        self.button('Level')
+        self.key(self.K['l'])
         self.wait(lambda s: s['state']['level'] == '6')
+        self.button('Level')                                                    # a list: an entry's place is its level
+        end = time.time() + 4
+        entries = []
+        while not entries and time.time() < end:
+            entries = [line for line in ctl.cmd('dockmenu') if line.startswith('entry ')]
+            time.sleep(0.05)
+        self.assertEqual(len(entries), 11, entries)
+        self.assertIn('Two players', entries[0])
+        v = dict(part.split('=') for part in entries[8].split('"')[2].split())
+        ctl.click(int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2)
+        self.wait(lambda s: s['state']['level'] == '8')
         self.key(self.K['0'])
         self.wait(lambda s: s['state']['level'] == '0' and s['state']['human'] == '-')
         self.key(self.K['3'])

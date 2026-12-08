@@ -7,7 +7,7 @@
  *   mellagui-chess --selftest | --sheet FILE.ppm [SIZE]      (the pieces on a board, to look at)
  *
  * Level 0 = two players on one screen, 1..9 = the engine (chai_level).  Move a piece by dragging it or by a click on it and a click on where it goes;
- * the arrow keys and Enter do the same; N new game, U / Backspace take a move back, H asks the engine for a hint, F turns the board, 0..9 the level.
+ * the arrow keys and Enter do the same; the level button opens a list of the opponents; N new game, U / Backspace take a move back, H asks the engine for a hint, F turns the board, 0..9 the level.
  * The engine thinks in a thread (it never stops the window) and answers after at least --delay ms, so a move can be seen.
  * One step above 9 the opponent is Claude (A; chessclaude.c, Settings > Assistant): its move and a sentence come over the network, its clock
  * stands while it is asked, and R asks again when no answer came. No book there.
@@ -1269,7 +1269,7 @@ static void rails(const struct app *a, struct wlrail *L)
 {
     static char clock_tip[64];
     snprintf(clock_tip, sizeof(clock_tip), "Clock: %s  C", a->cli_base >= 0 ? "set on the command line" : k_clocks[a->st.clock].name);
-    const char *tips[B_COUNT] = { "New game  N", "Take a move back  U", "A hint  H", "Turn the board  F", clock_tip, "Level  L (or 0 .. 9, A = Claude)", "Keys  F1" };
+    const char *tips[B_COUNT] = { "New game  N", "Take a move back  U", "A hint  H", "Turn the board  F", clock_tip, "Level  (L steps, 0 .. 9, A = Claude)", "Keys  F1" };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { NULL, ic_undo, NULL, ic_flip, ic_clock, NULL, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_teal, lm_theme.btn_slate, lm_theme.btn_blue, lm_theme.btn_purple, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_green_lit, lm_theme.btn_amber_lit, lm_theme.btn_teal_lit, lm_theme.btn_slate_lit, lm_theme.btn_blue_lit, lm_theme.btn_purple_lit, lm_theme.btn_rose_lit };
@@ -1294,6 +1294,34 @@ static void rails(const struct app *a, struct wlrail *L)
 }
 
 static void press_button(struct app *a, int i);
+
+/* The level button's list, drawn by the compositor at the pointer: an entry's place is its level (0 two players, 1 .. 9, Claude). */
+static bool level_menu(struct app *a)
+{
+    char t[600] = "";
+    size_t n = 0;
+    for (int l = 0; l <= LEVEL_CLAUDE && n < sizeof(t); l++) {
+        const char *mark = l == a->level ? "  \xe2\x80\xa2" : "";       /* a dot after the one that is on */
+        int k;
+        if (l == LEVEL_CLAUDE)
+            k = snprintf(t + n, sizeof(t) - n, "\n%s%s", aiconf_ready() ? "Claude (AI)" : "~Claude (AI) - see Settings > Assistant", mark);
+        else if (l == 0)
+            k = snprintf(t + n, sizeof(t) - n, "Two players%s", mark);
+        else
+            k = snprintf(t + n, sizeof(t) - n, "\n%d   %s%s", l, level_name(l), mark);
+        n += k > 0 ? (size_t)k : 0;
+    }
+    return wlwin_menu(&a->win, t);
+}
+
+static void menu_event(struct wlwin *w, int index)
+{
+    struct app *a = w->data;
+    wlrail_release(&a->ran);                                /* (the menu took the button's release) */
+    if (index >= 0)
+        set_level(a, index);
+    w->redraw = true;
+}
 
 /* the clock for the next game; before the first move it is the clock of this game too */
 static void step_clock(struct app *a)
@@ -1532,6 +1560,12 @@ static void paint(struct wlwin *w)
 
 /* ---- what the buttons, the pointer and the keys do ---- */
 
+/* 1 .. 9, Claude when it is ready, then two players, then 1 again */
+static void step_level(struct app *a)
+{
+    set_level(a, a->level == LEVEL_CLAUDE || (a->level == chai_level_count() && !aiconf_ready()) ? 0 : a->level + 1);
+}
+
 static void press_button(struct app *a, int i)
 {
     switch (i) {
@@ -1552,8 +1586,9 @@ static void press_button(struct app *a, int i)
         step_clock(a);
         break;
     case B_LEVEL:
-        /* 1 .. 9, Claude when it is ready, then two players, then 1 again */
-        set_level(a, a->level == LEVEL_CLAUDE || (a->level == chai_level_count() && !aiconf_ready()) ? 0 : a->level + 1);
+        if (level_menu(a))
+            break;
+        step_level(a);                                      /* (without the compositor's menus) */
         break;
     case B_HELP:
         a->prompt = P_HELP;
@@ -1793,7 +1828,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (c == 'u' || ks == LM_KS_BackSpace) { undo(a); return; }
     if (c == 'h') { ask_hint(a); return; }
     if (c == 'f') { a->flipped = !a->flipped; return; }
-    if (c == 'l') { press_button(a, B_LEVEL); return; }
+    if (c == 'l') { step_level(a); return; }
     if (c == 'c') { press_button(a, B_CLOCK); return; }
     if (c >= '0' && c <= '9') { set_level(a, c - '0'); return; }
     if (c == 'a') { set_level(a, LEVEL_CLAUDE); return; }
@@ -2210,7 +2245,7 @@ int main(int argc, char **argv)
     if (!a.ai)
         return 1;
     wlrail_init(&a.ran);
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .close = close_event };
     if (wlwin_connect(&a.win, "mellagui-chess", &ops, &a) < 0)
         return 1;
     if (wlwin_open(&a.win, "Chess", "mellagui.chess", win_w, win_h, 460, 380) < 0)

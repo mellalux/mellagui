@@ -38623,6 +38623,16 @@ class TestCctv(Base):
         def line(p):
             return 'Yard path=' + ','.join(str(v) for v in p)
         self.assertEqual(saved(), line(got) + ' leave arrive')
+        def middle(p):                                                      # of a side, on the screen
+            qx, qy, qw, qh = self.state()['pic'][0]
+            return self.color_at(at(qx + qw * (p[0] + p[2]) // 2000, qy + qh * (p[1] + p[3]) // 2000))
+        def orange(c):
+            return c[0] > 200 and 120 < c[1] < 200 and c[2] < 70
+        def green(c):
+            return c[0] < 90 and c[1] > 170 and c[2] < 130
+        time.sleep(0.2)
+        self.assertTrue(orange(middle(got[:4])), middle(got[:4]))           # one side leaves,
+        self.assertTrue(green(middle(got[4:])), middle(got[4:]))            # the other arrives
         press(2)                                                            # Swap ends
         swapped = got[2:4] + got[0:2] + got[6:8] + got[4:6]
         self.wait(lambda s: s['path']['at'] == ','.join(str(v) for v in swapped), 'swapped')
@@ -38641,10 +38651,8 @@ class TestCctv(Base):
         self.wait(lambda s: 'open' not in s.get('path', {}) and s['view'] == '0', 'closed')
         self.assertEqual(self.lines(log, 'ptz'), [])
         self.assertEqual(saved(), line(swapped) + ' leave arrive-sound=Bell')
-        st = self.state()                                                   # it stays on the picture
-        qx, qy, qw, qh = st['pic'][0]
-        r, g, b = self.color_at(at(qx + qw * (swapped[0] + swapped[2]) // 2000, qy + qh * (swapped[1] + swapped[3]) // 2000))
-        self.assertTrue(r > 200 and g > 170 and b < 90, (r, g, b))
+        time.sleep(0.2)
+        self.assertFalse(orange(middle(swapped[:4])), middle(swapped[:4]))  # drawn only while it is set
         self.choose(38, '* Path: leaving / arriving...')
         self.wait(lambda s: s['path']['open'] == '1' and s['path']['set'] == '1', 'again')
         press(3)                                                            # Remove path

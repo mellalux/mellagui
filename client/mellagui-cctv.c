@@ -3042,19 +3042,21 @@ static void paint_path(struct app *a)
         const int *p = wt->path + 4 * s;
         if (p[0] == p[2] && p[1] == p[3])
             continue;
-        stroke(w, x[2 * s], y[2 * s], x[2 * s + 1], y[2 * s + 1], 4, 0xffd60a);
-    }
-    if (wt->has_path) {                     /* an arrow from the door's end to the exit's: that way one leaves */
-        double dx = (x[0] + x[2]) / 2, dy = (y[0] + y[2]) / 2, ex = (x[1] + x[3]) / 2, ey = (y[1] + y[3]) / 2, len = hypot(ex - dx, ey - dy);
-        path_tag(a, dx, dy, "Door");
-        path_tag(a, ex, ey, "Exit");
-        if (len > 80) {
-            double ux = (ex - dx) / len, uy = (ey - dy) / len, tx = dx + ux * len * 0.65, ty = dy + uy * len * 0.65;
-            stroke(w, dx + ux * len * 0.35, dy + uy * len * 0.35, tx, ty, 3, 0xff3b30);
-            stroke(w, tx, ty, tx - ux * 12 - uy * 9, ty - uy * 12 + ux * 9, 3, 0xff3b30);
-            stroke(w, tx, ty, tx - ux * 12 + uy * 9, ty - uy * 12 - ux * 9, 3, 0xff3b30);
-            path_tag(a, (x[0] + x[1] + x[2] + x[3]) / 4 + 42, (y[0] + y[1] + y[2] + y[3]) / 4, "Leaving");
+        /* one side wears the arrow of leaving (towards the exit), the other that of arriving (towards the door) */
+        uint32_t colour = s ? 0x30d158 : 0xff9f0a;
+        double x1 = x[2 * s + s], y1 = y[2 * s + s], x2 = x[2 * s + 1 - s], y2 = y[2 * s + 1 - s], len = hypot(x2 - x1, y2 - y1);
+        stroke(w, x1, y1, x2, y2, 4, colour);
+        if (len <= 20 || (a->path_drag && s == a->path_half))      /* (no head while the side is being drawn: either way will do) */
+            continue;
+        double ux = (x2 - x1) / len, uy = (y2 - y1) / len, tx = x2, ty = y2;
+        struct lm_rect under = { L.all.x - 14, L.all.y - 14, L.all.w + 28, L.all.h + 28 };
+        for (int back = 4; back < len - 20 && in_rect(under, tx, ty); back += 4) {  /* (only a head the buttons would hide moves back) */
+            tx = x2 - ux * back;
+            ty = y2 - uy * back;
         }
+        stroke(w, tx, ty, tx - ux * 20 - uy * 12, ty - uy * 20 + ux * 12, 4, colour);
+        stroke(w, tx, ty, tx - ux * 20 + uy * 12, ty - uy * 20 - ux * 12, 4, colour);
+        path_tag(a, (x1 + x2) / 2 + (s ? 56 : -56), (y1 + y2) / 2, s ? "Arriving" : "Leaving");
     }
     wlwin_round_fill(w, L.all.x, L.all.y, L.all.w, L.all.h, 10, 0x101418);
     static const char *const LABEL[LB_N] = { "When leaving...", "When arriving...", "Swap ends", "Remove path", "Done" };
@@ -4113,18 +4115,6 @@ static void write_dump(struct app *a)
     if (rename(tmp, g_dump) < 0) {}
 }
 
-/* The path of a camera lies on its picture all the time, thinly (while it is set, paint_path draws it with all that belongs to it). */
-static void paint_path_kept(struct app *a, int i)
-{
-    const struct cam *c = a->cam[i];
-    const struct cctv_want *wt = &a->want[i];
-    if (!wt->has_path || a->arch >= 0 || (a->single == i && (a->zoom > 1 || a->path_open)))
-        return;
-    for (int s = 0; s < CCTV_PATH_N; s += 4)
-        stroke(&a->win, c->pic.x + wt->path[s] * c->pic.w / 1000.0, c->pic.y + wt->path[s + 1] * c->pic.h / 1000.0,
-               c->pic.x + wt->path[s + 2] * c->pic.w / 1000.0, c->pic.y + wt->path[s + 3] * c->pic.h / 1000.0, 2, 0xffd60a);
-}
-
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
@@ -4153,8 +4143,6 @@ static void paint(struct wlwin *w)
             wlwin_blit(w, c->pic.x, c->pic.y, c->pic.w, c->pic.h, c->px, c->w, c->h, c->w);
         int fps10 = c->fps10, sw = c->src_w, sh = c->src_h, kbps = c->kbps;
         pthread_mutex_unlock(&c->lock);
-        if (have)
-            paint_path_kept(a, i);
         uint32_t dot = st == ST_LIVE ? lm_theme.ok : st == ST_REFUSED || st == ST_RETRY ? lm_theme.error : lm_theme.warn;
         if (!have)
             centred(w, c->tile, msg[0] ? msg : "...", st == ST_REFUSED || st == ST_RETRY ? 0xff9a8f : 0xc8ccd2);

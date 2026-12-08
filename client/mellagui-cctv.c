@@ -175,6 +175,9 @@ struct app {
     struct cctv_scene scenes[CCTV_SCENES_MAX];      /* of the smart home, as the alarm menu last asked */
     int nscenes;
     struct cctv_want want[MAX_CAMS];        /* what to do on an alarm */
+    bool path_open, path_drag, path_half;   /* the path of the camera shown alone is being set; a side is being drawn; only the first one is there */
+    struct cctv_want path_old;              /* as it was before the first side */
+    int pick_side;                          /* the lists of sounds and scenes are for this way along the path, -1 = for the alarm */
     bool pos_open;                          /* the panel of positions (of the camera shown alone) */
     bool talk_open;                         /* the panel for talking to the camera and its loudspeaker's volume (T) */
     struct cctv_talk *talk;                 /* the microphone that goes to the camera, NULL = it is off (closing the panel ends it) */
@@ -1492,7 +1495,7 @@ static void toggle_sound(struct app *a)
 /* ---- steering ---- */
 
 static const char *const DIRECTION[4] = { "DirectionUp", "DirectionDown", "DirectionLeft", "DirectionRight" };
-enum { MENU_NONE, MENU_NIGHT, MENU_ALARM, MENU_CAM, MENU_FIELD, MENU_ASOUND, MENU_ASCENE, MENU_AAFTER };
+enum { MENU_NONE, MENU_NIGHT, MENU_ALARM, MENU_CAM, MENU_FIELD, MENU_ASOUND, MENU_ASCENE, MENU_AAFTER, MENU_SIDE };
 #define DO_EDIT 500
 #define DO_REMOVE 501
 #define DO_ADD 502
@@ -1502,6 +1505,7 @@ enum { MENU_NONE, MENU_NIGHT, MENU_ALARM, MENU_CAM, MENU_FIELD, MENU_ASOUND, MEN
 #define DO_ASOUND 402                       /* "Sound on the camera: ..." opens the list of sounds, and so on */
 #define DO_ASCENE 403
 #define DO_AAFTER 404
+#define DO_APATH 405                        /* the path: drawn on the picture */
 #define DO_PICK 600                         /* in such a list: DO_PICK = none, DO_PICK + 1 + i = entry i */
 #define DO_PICK_PAGE 700                    /* DO_PICK_PAGE + p = page p of a list that does not fit one menu (the sounds) */
 #define PICK_MAX 10
@@ -1926,7 +1930,7 @@ static void layout(struct app *a);
 /* The + and - buttons at the picture's left side (and the number between them). */
 static bool zoom_buttons(const struct app *a, struct lm_rect *in, struct lm_rect *out)
 {
-    if (a->single < 0 || a->arch >= 0)
+    if (a->single < 0 || a->arch >= 0 || a->path_open)
         return false;
     const struct cam *c = a->cam[a->single];
     if (c->pic.w < 200 || c->pic.h < 150)
@@ -2715,7 +2719,9 @@ static const char *scene_name(const struct app *a, const char *id)
 static void pick_menu(struct app *a, int what, int page)
 {
     const struct cctv_want *wt = &a->want[a->menu_cam];
-    const char *now = what == DO_ASOUND ? wt->sound : what == DO_ASCENE ? wt->scene : wt->after;
+    int way = a->pick_side;
+    const char *now = way >= 0 ? what == DO_ASOUND ? wt->side[way].sound : wt->side[way].scene
+                      : what == DO_ASOUND ? wt->sound : what == DO_ASCENE ? wt->scene : wt->after;
     char menu[700], dir[PATH_MAX];
     if (what == DO_ASOUND) {
         sounds_dir(a, dir, sizeof(dir));
@@ -2724,8 +2730,11 @@ static void pick_menu(struct app *a, int what, int page)
         note(a, "There are no scenes yet: make one in Smart home first");
         return;
     }
-    size_t o = (size_t)snprintf(menu, sizeof(menu), "~%s\n%sNone", what == DO_ASOUND ? "Play on the camera's loudspeaker" : what == DO_ASCENE ?
-                                "Scene when something moves" : "Scene when it is quiet again", now[0] ? "   " : "* ");
+    const char *head = what == DO_ASOUND ? "Play on the camera's loudspeaker" : what == DO_ASCENE ? "Scene when something moves" : "Scene when it is quiet again";
+    if (way >= 0)
+        head = what == DO_ASOUND ? way == CCTV_LEAVING ? "Sound when someone is leaving" : "Sound when someone is arriving"
+                                 : way == CCTV_LEAVING ? "Scene when someone is leaving" : "Scene when someone is arriving";
+    size_t o = (size_t)snprintf(menu, sizeof(menu), "~%s\n%sNone", head, now[0] ? "   " : "* ");
     a->menu_do[0] = -1;
     a->menu_do[1] = DO_PICK;
     int all = what == DO_ASOUND ? a->nsounds : a->nscenes;
@@ -2764,15 +2773,18 @@ static void alarm_menu(struct app *a)
     a->nscenes = cctv_scenes_list(a->scenes, CCTV_SCENES_MAX);
     char menu[500];
     snprintf(menu, sizeof(menu), "~When this camera raises an alarm\n%sShow a notification\n%sRecord the movement\n"
-             "%sSound: %.24s...\n%sSmart home: %.22s...\n%sWhen quiet again: %.18s...",
+             "%sSound: %.24s...\n%sSmart home: %.22s...\n%sWhen quiet again: %.18s...\n%sPath: leaving / arriving...",
              wt->notify ? "* " : "   ", wt->record ? "* " : "   ", wt->sound[0] ? "* " : "   ", wt->sound[0] ? wt->sound : "none",
-             wt->scene[0] ? "* " : "   ", scene_name(a, wt->scene), wt->after[0] ? "* " : "   ", scene_name(a, wt->after));
+             wt->scene[0] ? "* " : "   ", scene_name(a, wt->scene), wt->after[0] ? "* " : "   ", scene_name(a, wt->after),
+             wt->has_path ? "* " : "   ");
     a->menu_do[0] = -1;
     a->menu_do[1] = DO_NOTIFY;
     a->menu_do[2] = DO_RECORD;
     a->menu_do[3] = DO_ASOUND;
     a->menu_do[4] = DO_ASCENE;
     a->menu_do[5] = DO_AAFTER;
+    a->menu_do[6] = DO_APATH;
+    a->pick_side = -1;
     a->menu = wlwin_menu(&a->win, menu) ? MENU_ALARM : MENU_NONE;
     a->menu_cam = a->single;
 }
@@ -2794,7 +2806,13 @@ static void pick_want(struct app *a, int i, int menu, int index)
 {
     struct cctv_want old = a->want[i];
     int k = index - 1;
-    if (menu == MENU_ASOUND)
+    if (a->pick_side >= 0) {
+        struct cctv_side *s = &a->want[i].side[a->pick_side];
+        if (menu == MENU_ASOUND)
+            snprintf(s->sound, sizeof(s->sound), "%.39s", k >= 0 && k < a->nsounds ? a->sounds[k].name : "");
+        else
+            snprintf(s->scene, sizeof(s->scene), "%s", k >= 0 && k < a->nscenes ? a->scenes[k].id : "");
+    } else if (menu == MENU_ASOUND)
         snprintf(a->want[i].sound, sizeof(a->want[i].sound), "%.39s", k >= 0 && k < a->nsounds ? a->sounds[k].name : "");
     else
         snprintf(menu == MENU_ASCENE ? a->want[i].scene : a->want[i].after, sizeof(a->want[i].scene), "%s", k >= 0 && k < a->nscenes ? a->scenes[k].id : "");
@@ -2813,6 +2831,243 @@ static void save_want(struct app *a, int i, struct cctv_want old)
     }
     watcher_start(a);                       /* (one that runs reads the file anew by itself) */
     note(a, cctv_wanted(&a->want[i]) ? "The camera is watched, also when this window is closed" : "The camera is not watched any more");
+}
+
+/* ---- the path: who goes along it, and which way --------------------------------------------------------------------------- */
+
+enum { LB_LEAVE, LB_ARRIVE, LB_SWAP, LB_REMOVE, LB_DONE, LB_N };
+#define PATH_BTN 26
+
+struct path_layout {
+    struct lm_rect all, btn[LB_N];
+};
+
+static bool path_layout(const struct app *a, struct path_layout *L)
+{
+    if (!a->path_open || a->single < 0 || a->arch >= 0)
+        return false;
+    const struct cam *c = a->cam[a->single];
+    if (c->pic.w < 200 || c->pic.h < 150)
+        return false;
+    int w = LM_MIN(380, c->pic.w - 8), h = 2 * PATH_BTN + 18;
+    L->all = (struct lm_rect){ c->pic.x + c->pic.w - w - 4, c->pic.y + c->pic.h - h - 4, w, h };    /* (to the right: the door is often low on the left) */
+    int two = (w - 18) / 2, three = (w - 24) / 3, y = L->all.y + 6;
+    for (int i = 0; i < 2; i++)
+        L->btn[i] = (struct lm_rect){ L->all.x + 6 + i * (two + 6), y, two, PATH_BTN };
+    for (int i = 0; i < 3; i++)
+        L->btn[LB_SWAP + i] = (struct lm_rect){ L->all.x + 6 + i * (three + 6), y + PATH_BTN + 6, three, PATH_BTN };
+    return true;
+}
+
+/* A path that is not finished is forgotten. */
+static void path_drop(struct app *a)
+{
+    if ((a->path_drag || a->path_half) && a->single >= 0)
+        a->want[a->single] = a->path_old;
+    a->path_drag = a->path_half = false;
+}
+
+static void path_close(struct app *a)
+{
+    if (!a->path_open)
+        return;
+    path_drop(a);
+    a->path_open = false;
+    a->win.redraw = true;
+}
+
+static void path_edit(struct app *a)
+{
+    if (a->single < 0)
+        return;
+    move_stop(a);
+    positions_close(a);
+    talk_close(a);
+    setup_close(a);
+    zoom_reset(a);
+    a->path_open = true;
+    a->path_drag = a->path_half = false;
+    layout(a);
+}
+
+/* Where the pointer is on the picture, in thousandths. */
+static void path_point(const struct app *a, int *x, int *y)
+{
+    const struct cam *c = a->cam[a->single];
+    *x = LM_CLAMP((int)((a->px - c->pic.x) * 1000 / LM_MAX(c->pic.w, 1) + 0.5), 0, 1000);
+    *y = LM_CLAMP((int)((a->py - c->pic.y) * 1000 / LM_MAX(c->pic.h, 1) + 0.5), 0, 1000);
+}
+
+static void path_move(struct app *a)
+{
+    if (a->path_drag && a->single >= 0) {
+        int *p = a->want[a->single].path + (a->path_half ? 4 : 0);
+        path_point(a, &p[2], &p[3]);
+    }
+}
+
+static void path_release(struct app *a)
+{
+    if (!a->path_drag || a->single < 0)
+        return;
+    a->path_drag = false;
+    struct cctv_want *wt = &a->want[a->single];
+    int *p = wt->path + (a->path_half ? 4 : 0);
+    if (abs(p[2] - p[0]) + abs(p[3] - p[1]) < 80) {     /* (a click, not a side) */
+        if (!a->path_half)
+            *wt = a->path_old;
+        else
+            memset(p, 0, 4 * sizeof(*p));
+        return;
+    }
+    if (!a->path_half) {
+        a->path_half = true;
+        return;
+    }
+    const int *q = wt->path;                /* the second side goes the way the first one does, however it was drawn */
+    if ((p[2] - p[0]) * (q[2] - q[0]) + (p[3] - p[1]) * (q[3] - q[1]) < 0) {
+        int x = p[0], y = p[1];
+        p[0] = p[2];
+        p[1] = p[3];
+        p[2] = x;
+        p[3] = y;
+    }
+    char text[80];
+    int check[CCTV_PATH_N];
+    snprintf(text, sizeof(text), "%d,%d,%d,%d,%d,%d,%d,%d", q[0], q[1], q[2], q[3], p[0], p[1], p[2], p[3]);
+    a->path_half = false;
+    if (!cctv_path_parse(text, check)) {
+        *wt = a->path_old;
+        note(a, "That is too small for a path");
+        return;
+    }
+    wt->has_path = true;
+    if (!a->path_old.has_path)              /* a new path tells of both ways at once */
+        wt->side[CCTV_LEAVING].notify = wt->side[CCTV_ARRIVING].notify = true;
+    save_want(a, a->single, a->path_old);
+}
+
+static void side_menu(struct app *a, int way)
+{
+    const struct cctv_side *s = &a->want[a->single].side[way];
+    a->nscenes = cctv_scenes_list(a->scenes, CCTV_SCENES_MAX);
+    char menu[300];
+    snprintf(menu, sizeof(menu), "~When someone is %s\n%sShow a notification\n%sSound: %.24s...\n%sSmart home: %.22s...",
+             way == CCTV_LEAVING ? "leaving" : "arriving", s->notify ? "* " : "   ", s->sound[0] ? "* " : "   ", s->sound[0] ? s->sound : "none",
+             s->scene[0] ? "* " : "   ", scene_name(a, s->scene));
+    for (int i = 0; i < (int)LM_ARRAY_LEN(a->menu_do); i++)
+        a->menu_do[i] = -1;
+    a->menu_do[1] = DO_NOTIFY;
+    a->menu_do[2] = DO_ASOUND;
+    a->menu_do[3] = DO_ASCENE;
+    a->pick_side = way;
+    a->menu_cam = a->single;
+    a->menu = wlwin_menu(&a->win, menu) ? MENU_SIDE : MENU_NONE;
+}
+
+/* A press while the path is being set. */
+static void path_press(struct app *a)
+{
+    struct path_layout L;
+    if (!path_layout(a, &L))
+        return;
+    struct cctv_want *wt = &a->want[a->single];
+    for (int i = 0; i < LB_N; i++) {
+        if (!in_rect(L.btn[i], a->px, a->py))
+            continue;
+        if (i == LB_DONE) {
+            path_close(a);
+            return;
+        }
+        path_drop(a);
+        struct cctv_want old = *wt;
+        if (!wt->has_path) {
+            note(a, "Draw the path first: both of its sides, from the door towards the exit");
+        } else if (i == LB_LEAVE || i == LB_ARRIVE) {
+            side_menu(a, i == LB_LEAVE ? CCTV_LEAVING : CCTV_ARRIVING);
+        } else if (i == LB_SWAP) {
+            for (int k = 0; k < CCTV_PATH_N; k++)
+                wt->path[k] = old.path[k ^ 2];      /* each side's ends change places */
+            save_want(a, a->single, old);
+        } else {
+            wt->has_path = false;
+            memset(wt->path, 0, sizeof(wt->path));
+            memset(wt->side, 0, sizeof(wt->side));
+            save_want(a, a->single, old);
+        }
+        return;
+    }
+    const struct cam *c = a->cam[a->single];
+    if (in_rect(L.all, a->px, a->py) || !in_rect(c->pic, a->px, a->py))
+        return;
+    if (!a->path_half) {                    /* the first side: what was there goes */
+        a->path_old = *wt;
+        wt->has_path = false;
+        memset(wt->path, 0, sizeof(wt->path));
+    }
+    int *p = wt->path + (a->path_half ? 4 : 0);
+    a->path_drag = true;
+    path_point(a, &p[0], &p[1]);
+    path_point(a, &p[2], &p[3]);
+}
+
+static void stroke(struct wlwin *w, double x1, double y1, double x2, double y2, int thick, uint32_t rgb)
+{
+    int n = LM_MAX((int)LM_MAX(fabs(x2 - x1), fabs(y2 - y1)), 1);
+    for (int i = 0; i <= n; i++)
+        wlwin_fill(w, (int)(x1 + (x2 - x1) * i / n) - thick / 2, (int)(y1 + (y2 - y1) * i / n) - thick / 2, thick, thick, rgb);
+}
+
+static void path_tag(struct app *a, double x, double y, const char *text)
+{
+    const struct cam *c = a->cam[a->single];
+    int tw = wlcard_text_w(text) + 20;
+    chip(&a->win, LM_CLAMP((int)x - tw / 2, c->pic.x, c->pic.x + c->pic.w - tw), LM_CLAMP((int)y - 12, c->pic.y, c->pic.y + c->pic.h - 24), text, tw, 0);
+}
+
+static void paint_path(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct path_layout L;
+    if (!path_layout(a, &L))
+        return;
+    const struct cam *c = a->cam[a->single];
+    const struct cctv_want *wt = &a->want[a->single];
+    double x[4], y[4];                      /* door 1, exit 1, door 2, exit 2 */
+    for (int i = 0; i < 4; i++) {
+        x[i] = c->pic.x + wt->path[2 * i] * c->pic.w / 1000.0;
+        y[i] = c->pic.y + wt->path[2 * i + 1] * c->pic.h / 1000.0;
+    }
+    for (int s = 0; s < 2; s++) {
+        const int *p = wt->path + 4 * s;
+        if (p[0] == p[2] && p[1] == p[3])
+            continue;
+        stroke(w, x[2 * s], y[2 * s], x[2 * s + 1], y[2 * s + 1], 4, 0xffd60a);
+    }
+    if (wt->has_path) {                     /* an arrow from the door's end to the exit's: that way one leaves */
+        double dx = (x[0] + x[2]) / 2, dy = (y[0] + y[2]) / 2, ex = (x[1] + x[3]) / 2, ey = (y[1] + y[3]) / 2, len = hypot(ex - dx, ey - dy);
+        path_tag(a, dx, dy, "Door");
+        path_tag(a, ex, ey, "Exit");
+        if (len > 80) {
+            double ux = (ex - dx) / len, uy = (ey - dy) / len, tx = dx + ux * len * 0.65, ty = dy + uy * len * 0.65;
+            stroke(w, dx + ux * len * 0.35, dy + uy * len * 0.35, tx, ty, 3, 0xff3b30);
+            stroke(w, tx, ty, tx - ux * 12 - uy * 9, ty - uy * 12 + ux * 9, 3, 0xff3b30);
+            stroke(w, tx, ty, tx - ux * 12 + uy * 9, ty - uy * 12 - ux * 9, 3, 0xff3b30);
+            path_tag(a, (x[0] + x[1] + x[2] + x[3]) / 4 + 42, (y[0] + y[1] + y[2] + y[3]) / 4, "Leaving");
+        }
+    }
+    wlwin_round_fill(w, L.all.x, L.all.y, L.all.w, L.all.h, 10, 0x101418);
+    static const char *const LABEL[LB_N] = { "When leaving...", "When arriving...", "Swap ends", "Remove path", "Done" };
+    for (int i = 0; i < LB_N; i++) {
+        struct lm_rect b = L.btn[i];
+        bool can = wt->has_path || i == LB_DONE, over = can && in_rect(b, a->px, a->py);
+        bool lit = (i == LB_LEAVE || i == LB_ARRIVE) && wt->has_path && cctv_side_wanted(&wt->side[i == LB_LEAVE ? CCTV_LEAVING : CCTV_ARRIVING]);
+        if (can)
+            wlwin_drop(w, b.x, b.y, b.w, b.h, lm_button_radius(b.h / 2), over ? lm_theme.btn_blue_lit : lit ? lm_theme.btn_blue : lm_theme.btn_slate);
+        else                                /* flat and dark, so that what it will say can still be read */
+            wlwin_round_fill(w, b.x, b.y, b.w, b.h, lm_button_radius(b.h / 2), 0x262c34);
+        wlwin_text(w, b.x + LM_MAX((b.w - wlcard_text_w(LABEL[i])) / 2, 4), b.y + (b.h - LM_FONT_H) / 2 - 1, LABEL[i], 1, can ? lm_theme.on_colour : 0x9aa3ad, b.w - 8);
+    }
 }
 
 /* ---- the recordings on the card ---- */
@@ -3411,8 +3666,20 @@ static void menu_event(struct wlwin *w, int index)
             form_open(a, a->menu_cam, d == DO_REMOVE);
         return;
     }
+    if (menu == MENU_SIDE) {
+        if (d == DO_ASOUND || d == DO_ASCENE)
+            pick_menu(a, d, 0);
+        else if (d == DO_NOTIFY && a->pick_side >= 0) {
+            struct cctv_want old = a->want[a->menu_cam];
+            a->want[a->menu_cam].side[a->pick_side].notify = !old.side[a->pick_side].notify;
+            save_want(a, a->menu_cam, old);
+        }
+        return;
+    }
     if (menu == MENU_ALARM) {
-        if (d >= DO_ASOUND && d <= DO_AAFTER)
+        if (d == DO_APATH)
+            path_edit(a);
+        else if (d >= DO_ASOUND && d <= DO_AAFTER)
             pick_menu(a, d, 0);
         else if (d >= DO_NOTIFY)
             change_want(a, a->menu_cam, d);
@@ -3468,7 +3735,7 @@ static void watch_steering(struct app *a)
 
 static bool pad_centre(struct app *a, int *cx, int *cy)
 {
-    if (a->single < 0 || a->arch >= 0 || a->setup_open)
+    if (a->single < 0 || a->arch >= 0 || a->setup_open || a->path_open)
         return false;
     struct cam *c = a->cam[a->single];
     if (c->pic.w < 200 || c->pic.h < 150 || !is_live(c))
@@ -3796,6 +4063,16 @@ static void write_dump(struct app *a)
             fprintf(f, "pset %d %d %d %d %d\n", i + 1, L.set[i].x, L.set[i].y, L.set[i].w, L.set[i].h);
         }
     }
+    struct path_layout LL;
+    if (path_layout(a, &LL)) {
+        const struct cctv_want *wt = &a->want[a->single];
+        const int *p = wt->path;
+        fprintf(f, "path open=1 set=%d half=%d at=%d,%d,%d,%d,%d,%d,%d,%d\n", wt->has_path, a->path_half, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
+        for (int i = 0; i < LB_N; i++)
+            fprintf(f, "lbtn %d %d %d %d %d\n", i, LL.btn[i].x, LL.btn[i].y, LL.btn[i].w, LL.btn[i].h);
+        for (int k = 0; k < CCTV_WAYS; k++)
+            fprintf(f, "way %d notify=%d sound=%d scene=%s\n", k, wt->side[k].notify, wt->side[k].sound[0] != 0, wt->side[k].scene[0] ? wt->side[k].scene : "-");
+    }
     for (int i = 0; i < a->n; i++) {
         fprintf(f, "want %d notify=%d record=%d\n", i, a->want[i].notify, a->want[i].record);
         if (a->want[i].sound[0] || a->want[i].scene[0] || a->want[i].after[0])
@@ -3836,6 +4113,18 @@ static void write_dump(struct app *a)
     if (rename(tmp, g_dump) < 0) {}
 }
 
+/* The path of a camera lies on its picture all the time, thinly (while it is set, paint_path draws it with all that belongs to it). */
+static void paint_path_kept(struct app *a, int i)
+{
+    const struct cam *c = a->cam[i];
+    const struct cctv_want *wt = &a->want[i];
+    if (!wt->has_path || a->arch >= 0 || (a->single == i && (a->zoom > 1 || a->path_open)))
+        return;
+    for (int s = 0; s < CCTV_PATH_N; s += 4)
+        stroke(&a->win, c->pic.x + wt->path[s] * c->pic.w / 1000.0, c->pic.y + wt->path[s + 1] * c->pic.h / 1000.0,
+               c->pic.x + wt->path[s + 2] * c->pic.w / 1000.0, c->pic.y + wt->path[s + 3] * c->pic.h / 1000.0, 2, 0xffd60a);
+}
+
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
@@ -3864,6 +4153,8 @@ static void paint(struct wlwin *w)
             wlwin_blit(w, c->pic.x, c->pic.y, c->pic.w, c->pic.h, c->px, c->w, c->h, c->w);
         int fps10 = c->fps10, sw = c->src_w, sh = c->src_h, kbps = c->kbps;
         pthread_mutex_unlock(&c->lock);
+        if (have)
+            paint_path_kept(a, i);
         uint32_t dot = st == ST_LIVE ? lm_theme.ok : st == ST_REFUSED || st == ST_RETRY ? lm_theme.error : lm_theme.warn;
         if (!have)
             centred(w, c->tile, msg[0] ? msg : "...", st == ST_REFUSED || st == ST_RETRY ? 0xff9a8f : 0xc8ccd2);
@@ -3874,8 +4165,8 @@ static void paint(struct wlwin *w)
         if (cctv_wanted(&a->want[i])) {
             const struct cctv_want *wt = &a->want[i];
             char what[96];
-            snprintf(what, sizeof(what), "Alarms:%s%s%s%s", wt->notify ? " notify" : "", wt->record ? " record" : "", wt->sound[0] ? " sound" : "",
-                     wt->scene[0] || wt->after[0] ? " smart home" : "");
+            snprintf(what, sizeof(what), "Alarms:%s%s%s%s%s", wt->notify ? " notify" : "", wt->record ? " record" : "", wt->sound[0] ? " sound" : "",
+                     wt->scene[0] || wt->after[0] ? " smart home" : "", cctv_path_wanted(wt) ? " path" : "");
             chip(w, c->tile.x + 8, cy, what, c->tile.w - 16, lm_theme.warn);
             cy += 30;
         }
@@ -3902,6 +4193,7 @@ static void paint(struct wlwin *w)
         paint_talk(a);
         paint_setup(a);
         paint_pad(a);
+        paint_path(a);
     }
     int sy = w->bh - STAT_H;
     wlwin_fill(w, 0, sy, w->bw, STAT_H, lm_theme.bar);
@@ -3927,6 +4219,9 @@ static void paint(struct wlwin *w)
         snprintf(status, sizeof(status), "Enter: play  S: save  arrows: choose, other day  F: movement only  Esc: back");
     else if (recording && a->single >= 0 && !a->cam[a->single]->rec)
         snprintf(status, sizeof(status), "Recording %d other camera%s  -  Esc: all cameras", recording, recording > 1 ? "s" : "");
+    else if (a->path_open)
+        snprintf(status, sizeof(status), a->path_half ? "Now the other side of the path  -  Esc: done"
+                                                      : "Drag one side of the path, from the door towards the exit, then the other  -  Esc: done");
     else if (a->setup_open)
         snprintf(status, sizeof(status), "A lit button is on  -  timelapse: how often a picture  -  patrol: how long at a position  -  Esc: close");
     else if (a->talk_open)
@@ -3952,6 +4247,7 @@ static void paint(struct wlwin *w)
 
 static void show(struct app *a, int i)
 {
+    path_close(a);
     move_stop(a);
     arch_close(a);
     positions_close(a);
@@ -3969,6 +4265,7 @@ static void show(struct app *a, int i)
 
 static void form_open(struct app *a, int cam, bool removing)
 {
+    path_close(a);
     if (cam < 0 && a->n >= MAX_CAMS) {
         note(a, "The list is full: 8 cameras at most");
         return;
@@ -4141,6 +4438,8 @@ static void press_button(struct app *a, int b)
 static void press_side(struct app *a, int b)
 {
     bool arch = a->arch >= 0;
+    if (b == S_NIGHT || b == S_POS || b == S_TALK || b == S_MORE || b == S_ALARM || b == S_ARCH)
+        path_close(a);
     if (b == S_SHOT && g_ffmpeg && !arch)
         snapshot(a);
     else if (b == S_REC && g_ffmpeg && !arch)
@@ -4185,6 +4484,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     } else if (op == LM_WL_POINTER_EVT_LEAVE) {
         a->hover = a->rhover = a->shover = a->form.hot = -1;
         volume_release(a);
+        path_release(a);
         a->panning = false;
         wlrail_release(&a->ran);
         wlrail_release(&a->san);
@@ -4224,7 +4524,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         if (a->vol_drag)
             volume_drag(a, a->px);
         pan_move(a);
-        if (a->single >= 0 && a->arch < 0) {
+        path_move(a);
+        if (a->path_open)
+            w->redraw = true;
+        if (a->single >= 0 && a->arch < 0 && !a->path_open) {
             const struct cam *c = a->cam[a->single];
             w->redraw = true;               /* (the zoom buttons light up) */
             if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && c->pic.w > 0 && in_rect(c->pic, a->px, a->py) && !talk_at(a, a->px, a->py) &&
@@ -4240,6 +4543,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         wlrail_release(&a->san);
         if (args[2].u == 272) {
             volume_release(a);
+            path_release(a);
             a->panning = false;
         }
         if (args[2].u == 272 && !a->move_key)
@@ -4281,6 +4585,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     }
     if (a->arch >= 0) {
         arch_pointer(a, op, args);
+        return;
+    }
+    if (a->path_open) {
+        path_press(a);
+        w->redraw = true;
         return;
     }
     int pd = pad_at(a, a->px, a->py);
@@ -4387,6 +4696,11 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             play_key(a, ks);
         else
             arch_key(a, ks);
+        return;
+    }
+    if (a->path_open) {                     /* (the arrows must not move the camera now: the path belongs to this view) */
+        if (ks == LM_KS_Escape || ks == LM_KS_Return)
+            path_close(a);
         return;
     }
     if (a->single >= 0) {                   /* zoom: PgUp / PgDn, = and -, Home; Shift+arrows move what is seen */
@@ -4767,6 +5081,13 @@ int main(int argc, char **argv)
             list = true;
         } else if (!strcmp(argv[i], "--watch")) {
             watch = true;
+        } else if (!strcmp(argv[i], "--path-test") && i + 2 < argc) {      /* FILE PATH [-v] */
+            int path[CCTV_PATH_N];
+            if (!cctv_path_parse(argv[i + 2], path)) {
+                fprintf(stderr, "mellagui-cctv: a path is two sides, each from the door to the exit: X1,Y1,X2,Y2,X3,Y3,X4,Y4 in thousandths of the picture\n");
+                return 2;
+            }
+            return cctv_path_test(argv[i + 1], path, ffpipe_ffmpeg_path(), i + 3 < argc && !strcmp(argv[i + 3], "-v"));
         } else if (!strcmp(argv[i], "--card") && i + 1 < argc) {
             card = argv[++i];
         } else if (!strcmp(argv[i], "--timelapse") && i + 1 < argc) {

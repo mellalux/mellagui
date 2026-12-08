@@ -125,10 +125,8 @@ static bool arg_source(struct argvb *a, const char *spec)
         arg(a, "-re");
     arg(a, "-thread_queue_size");
     arg(a, "1024");
-    if (!synthetic) {
-        arg(a, "-use_wallclock_as_timestamps");
-        arg(a, "1");
-    }
+    /* no -use_wallclock_as_timestamps here: the sound devices' demuxers stamp their packets from the wall clock themselves, and overriding those stamps
+     * made ffmpeg 8 throw most of the sound away (3 s of 20 left in the file) */
     arg(a, "-f");
     arg(a, fmt);
     arg(a, "-i");

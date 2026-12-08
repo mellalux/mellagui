@@ -1,8 +1,9 @@
 /* Part of the window manager (see wm_priv.h): Tom, the cat on the desktop.
  *
  * `mellagui-tom` is a program of its own, started while the setting `tom` is on; more of them can be started by hand, and every one is a cat of its
- * own (struct wm_pet: where it is, what it stands on, what its program was told). A right press on a cat opens a menu: "Another Tom" starts another
- * cat; "Shut down" (the one the setting started: the setting goes off; another: its window is asked to close). Its window (app id "mellagui.tom") stands on the bottom edge of the
+ * own (struct wm_pet: where it is, what it stands on, what its program was told), at most PET_MAX at once. A right press on a cat opens a menu: "Another
+ * Tom" starts another cat; "Shut down" closes this one (the last one takes the setting `tom` off with it); "Shut down all Toms" closes every one and
+ * takes the setting off, and so does switching the setting off. Its window (app id "mellagui.tom") stands on the bottom edge of the
  * first output, or above it where the program says (on the dock, or in the air on the way there). It has no frame, is on every workspace,
  * never focused and left out of every list (win_is_aux) and out of the ordinary pointer picking. Its input region is the shape of the cat: a left press
  * there picks him up (pet_press, a pointer grab of its own), everything else goes to what is behind. Where it is is the program's to say (mellagui_menu_v1 `place`: x from the floor's left end, y = how high above the
@@ -73,7 +74,7 @@ void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n)
 #define PET_STAND 130                   /* a window above covers a stretch when it reaches into this much over it */
 #define PET_NARROW 100                  /* a stretch narrower than this is no place for a cat */
 
-#define PET_MAX 32                      /* cats that are looked after at once */
+#define PET_MAX 10                      /* cats at once: one more is asked to close as it comes */
 
 /* What the wm keeps for one cat's window. */
 struct wm_pet {
@@ -84,6 +85,7 @@ struct wm_pet {
     bool ptr_over, ptr_dirty;
     uint32_t ptr_ms;                    /* when it was last told */
     bool own;                           /* MellaGUI's own program (only such a one takes the pointer's buttons) */
+    bool refused;                       /* one more than PET_MAX: asked to close, not a cat */
 };
 
 static struct wm_pet *pet_of(struct lm_window *w)
@@ -99,7 +101,7 @@ static int pets(const struct lm_wm *wm, struct lm_window **out)
     int n = 0;
     struct lm_window *w;
     lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link)
-        if (n < PET_MAX && w->mapped && win_is_pet(w) && WIN(w)->pet)
+        if (n < PET_MAX && w->mapped && win_is_pet(w) && WIN(w)->pet && !WIN(w)->pet->refused)
             out[n++] = w;
     return n;
 }
@@ -504,7 +506,13 @@ bool pet_room(const struct lm_wm *wm)
     return pets(wm, all) < PET_MAX;
 }
 
-/* "Shut down": the program the setting started goes with the setting (so it stays gone); one started by hand is asked to close its window. */
+static void pet_close_all(struct lm_wm *wm)
+{
+    struct lm_window *all[PET_MAX];
+    for (int i = 0, n = pets(wm, all); i < n; i++)
+        lm_wm_window_close(all[i]);
+}
+
 void pet_menu_chosen(struct lm_wm *wm, int which)
 {
     struct lm_window *w = wm->menu_window;
@@ -516,9 +524,16 @@ void pet_menu_chosen(struct lm_wm *wm, int which)
         pet_spawn_command(wm, &pid);
         return;
     }
-    pid_t pid = w->surface->resource->client->pid;
-    if (wm->pet_pid > 0 && pid > 0 && getpgid(pid) == wm->pet_pid && wm->srv->settings && lm_settings_set(wm->srv->settings, "tom", "0"))
+    struct lm_window *all[PET_MAX];
+    if (which == 2 || pets(wm, all) <= 1) {                         /* all of them, or the last one: the setting goes off */
+        pet_close_all(wm);
+        if (wm->srv->settings)
+            lm_settings_set(wm->srv->settings, "tom", "0");
         return;
+    }
+    pid_t pid = w->surface->resource->client->pid;
+    if (wm->pet_pid > 0 && pid > 0 && getpgid(pid) == wm->pet_pid)
+        wm->pet_pid = 0;                                            /* the setting's own goes, the others keep the setting on */
     lm_wm_window_close(w);
 }
 
@@ -630,6 +645,11 @@ void pet_map(struct lm_wm *wm, struct lm_window *w)
     w->minimized = false;
     struct wm_pet *pet = pet_of(w);
     if (pet) {
+        w->mapped = false;                                      /* (not to be counted itself) */
+        pet->refused = !pet_room(wm);
+        w->mapped = true;
+        if (pet->refused)
+            lm_wm_window_close(w);
         pet->ledges[0] = 0;                                     /* (told again: the program may have missed them) */
         pet->own = lm_settings_client_allowed(wm->srv, w->surface->resource->client);
     }
@@ -690,6 +710,7 @@ void lm_wm_tom_sync(struct lm_wm *wm)
     lm_wm_tom_dock(wm, wm->pet_dock, sizeof(wm->pet_dock));
     if (!wm->srv->config.tom || wm->srv->config.kiosk) {
         pet_stop(wm);
+        pet_close_all(wm);                                      /* those started by hand or by "Another Tom" too */
         return;
     }
     if (!pet_alive(wm))

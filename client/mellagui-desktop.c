@@ -1422,7 +1422,7 @@ static void menu_show(struct app *a, enum menu_what what, int item)
         if (!wlwin_menu(&a->win, entries))
             a->menu = M_NONE;
     } else {
-        if (!wlwin_menu(&a->win, "New folder\nNew text file\nSelect all\nArrange the icons\nOpen the Desktop folder\nChange the wallpaper..."))
+        if (!wlwin_menu(&a->win, "New folder\nNew text file\nSelect all\nArrange the icons\nOpen the Desktop folder\nChange the wallpaper...\nStart Tom"))
             a->menu = M_NONE;
     }
 }
@@ -1469,6 +1469,8 @@ static void menu_event(struct wlwin *w, int index)
             open_in_files(a, a->dir);
         } else if (index == 5) {
             spawn((char *[]){ "mellagui-settings", NULL }, NULL);
+        } else if (index == 6) {                    /* a cat like one from the launcher: the setting `tom` stays as it is */
+            spawn((char *[]){ "mellagui-tom", NULL }, NULL);
         }
     }
     w->redraw = true;

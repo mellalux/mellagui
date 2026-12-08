@@ -35946,6 +35946,57 @@ class TestTom(Base):
         c.cmd('setting tom')
         self.assertEqual(c.last, 'ok 0')
 
+    def test_ten_cats_at_most_and_the_setting_goes_off_with_the_last_one(self):
+        conf = os.path.join(tmp, 'tom12.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n[dock-apps]\nTom = [cat] mellagui-tom\n')
+        p, c, stop = self.private_compositor('tom12', '--config', conf)
+
+        def cats():
+            return [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom']
+
+        def setting():
+            c.cmd('setting tom')
+            return c.last
+
+        def choose(n, label):                                                   # a right click on any cat, then the entry
+            c.abs(5, 100)
+            for _ in range(5):
+                for w in reversed(cats()):
+                    for dy in (135, 120, 150, 105):
+                        c.click(w['x'] + 120, w['y'] + dy, 273)
+                        menu = c.cmd('dockmenu')
+                        if any('owner=5' in line for line in menu):
+                            entry = next(line for line in menu if line.startswith('entry %d ' % n))
+                            self.assertIn('"%s"' % label, entry)
+                            v = dict(part.split('=') for part in entry.split('"')[2].split())
+                            c.click(int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2)
+                            return
+            self.fail('no menu on a cat')
+
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: len(cats()) == 1))
+        time.sleep(0.5)
+        for n in range(2, 11):
+            choose(0, 'Another Tom')
+            self.assertTrue(self.wait(lambda: len(cats()) == n), cats())
+        choose(0, 'Another Tom')                                                # dim now
+        time.sleep(1.0)
+        self.assertEqual(len(cats()), 10)
+        c.key(1, True)                                                          # (Esc: the menu goes)
+        c.key(1, False)
+        choose(2, 'Shut down all Toms')
+        self.assertTrue(self.wait(lambda: not cats()), cats())
+        self.assertEqual(setting(), 'ok 0')
+
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: len(cats()) == 1))
+        time.sleep(0.5)
+        choose(0, 'Another Tom')
+        self.assertTrue(self.wait(lambda: len(cats()) == 2), cats())
+        c.cmd('settings tom 0')                                                 # unticked: every one goes
+        self.assertTrue(self.wait(lambda: not cats()), cats())
+
     def test_a_button_of_his_brings_another_cat_every_time(self):
         conf = os.path.join(tmp, 'tom11.conf')
         with open(conf, 'w') as f:
@@ -36940,6 +36991,25 @@ class TestDesktop(Base):
     def centre(self, name):
         it = self.state()[1][name]
         return int(it['x']) + 48, int(it['y']) + 32 + 30                  # the window lies under the 32 px panel
+
+    def test_a_right_click_on_the_desktop_starts_tom(self):
+        os.environ['MELLAGUI_TOM_SOUND'] = 'none'
+        self.addCleanup(os.environ.pop, 'MELLAGUI_TOM_SOUND', None)
+        c = self.start('tom')
+        self.state(lambda s, i: len(i) == 4)
+        c.click(800, 400, 273)
+        end = time.time() + 4
+        entry = None
+        while entry is None and time.time() < end:
+            entry = next((line for line in c.cmd('dockmenu') if '"Start Tom"' in line), None)
+            time.sleep(0.05)
+        self.assertIsNotNone(entry)
+        v = dict(part.split('=') for part in entry.split('"')[2].split())
+        c.click(int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2)
+        end = time.time() + 8
+        while time.time() < end and not any(w['app_id'] == 'mellagui.tom' for w in c.windows()['windows']):
+            time.sleep(0.05)
+        self.assertTrue(any(w['app_id'] == 'mellagui.tom' for w in c.windows()['windows']), c.windows())
 
     def test_the_icons_show_and_can_be_chosen_and_carried(self):
         c = self.start('icons')

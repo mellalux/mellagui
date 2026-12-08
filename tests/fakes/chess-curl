@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Stands in for curl when mellagui-chess asks Claude: reads the settings from stdin, keeps them and the request beside $FAKE_CHESS_DIR and answers
+with the first move the request's schema allows. While the file $FAKE_CHESS_DIR/fail exists it answers with the service's error instead."""
+import json, os, re, sys, time
+
+d = os.environ['FAKE_CHESS_DIR']
+conf = sys.stdin.read()
+body = json.load(open(re.search(r'data-binary = "@([^"]+)"', conf).group(1)))
+with open(os.path.join(d, 'requests'), 'a') as f:
+    f.write(json.dumps({'argv': sys.argv[1:], 'config': conf, 'body': body}) + '\n')
+time.sleep(float(os.environ.get('FAKE_CHESS_WAIT', '0.2')))
+if os.path.exists(os.path.join(d, 'fail')):
+    print(json.dumps({'type': 'error', 'error': {'type': 'overloaded_error', 'message': 'Overloaded'}}))
+else:
+    move = body['output_config']['format']['schema']['properties']['move']['enum'][0]
+    text = json.dumps({'move': move, 'comment': 'I answer with %s and keep an eye on the middle of the board, so take care.' % move})
+    print(json.dumps({'type': 'message', 'stop_reason': 'end_turn', 'content': [{'type': 'thinking', 'thinking': ''}, {'type': 'text', 'text': text}]}))

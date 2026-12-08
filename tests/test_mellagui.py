@@ -38673,6 +38673,17 @@ class TestCctv(Base):
         self.choose(None, 'Bell')
         self.wait(lambda s: s['ubtn'][56][4] == 1 and s['ubtn'][53][4] == 0, 'a sound for arriving only')
         self.assertEqual(saved(), line(swapped) + ' leave arrive-sound=Bell')
+        self.setup_press(58)                                                # a stranger: a card of its own,
+        self.wait(lambda s: s['ubtn'][58][4] == 1, 'stranger')
+        self.setup_press(59)                                                # and a sound
+        self.choose(None, 'Meow')
+        self.wait(lambda s: s['ubtn'][59][4] == 1, 'its sound')
+        self.assertEqual(saved(), line(swapped) + ' leave arrive-sound=Bell stranger stranger-sound=Meow')
+        self.setup_press(58)
+        self.wait(lambda s: s['ubtn'][58][4] == 0, 'no card')
+        self.setup_press(59)
+        self.choose(None, 'None')
+        self.wait(lambda s: s['ubtn'][59][4] == 0, 'no sound')
         self.setup_press(50)                                                # change the path
         self.wait(lambda s: s.get('path', {}).get('open') == '1' and 'setup' not in s, 'the editor again')
         drag(200, 600, 300, 300)                                            # a new first side, left unfinished
@@ -38767,23 +38778,30 @@ class TestCctv(Base):
         self.assertEqual(self.lines(log, 'ptz'), [])                        # the keys did not move the camera
         p.terminate()
 
-    def test_who_arrives_is_looked_for_and_greeted(self):
-        # needs the two models (client/faceid.h) and one of OpenCV's sample pictures, neither is part of the repository
+    def arrival(self, known, shows, **extra):
+        """One arrival: `known` = the sample picture of the only person known (it greets with Whistle), `shows` = what the camera's big picture shows (a
+        sample picture, None = a grey wall). Returns the cards and what the watcher says of it, once it has said it."""
         models = os.path.expanduser('~/.local/share/mellagui/models')
         samples = '/var/www/html/opencv/opencv-4.x.zip'
         if not os.path.exists(os.path.join(models, 'face_recognition_sface_2021dec.onnx')) or not os.path.exists(samples):
             self.skipTest('needs the face models and the sample pictures')
         import zipfile
-        lena = os.path.join(self.dir, 'cctv-people', 'Lena')
-        os.makedirs(lena)
-        with zipfile.ZipFile(samples) as z, open(os.path.join(lena, 'one.jpg'), 'wb') as f:
-            f.write(z.read('opencv-4.x/samples/data/lena.jpg'))
-        with open(os.path.join(lena, 'sound'), 'w') as f:
+        person = os.path.join(self.dir, 'cctv-people', 'Ann')
+        os.makedirs(person)
+        pictures = {}
+        with zipfile.ZipFile(samples) as z:
+            for name, to in ((known, os.path.join(person, 'one.jpg')), (shows, os.path.join(self.dir, 'shows.jpg'))):
+                if name:
+                    pictures[to] = z.read('opencv-4.x/samples/data/' + name)
+        for to, data in pictures.items():
+            with open(to, 'wb') as f:
+                f.write(data)
+        with open(os.path.join(person, 'sound'), 'w') as f:
             f.write('Whistle\n')
         self.walker(os.path.join(self.dir, 'sub.h264'), (352, 264), 'both')          # leaving, then arriving
-        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-loop', '1', '-i', os.path.join(lena, 'one.jpg'), '-t', '4', '-r', '10', '-c:v', 'libx264',
-                        '-pix_fmt', 'yuv420p', '-g', '10', '-bf', '0', '-x264-params', 'aud=1:repeat-headers=1', '-f', 'h264', os.path.join(self.dir, 'main.h264')],
-                       check=True, timeout=60)
+        source = ['-loop', '1', '-i', os.path.join(self.dir, 'shows.jpg')] if shows else ['-f', 'lavfi', '-i', 'color=c=gray:s=512x512']
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y'] + source + ['-vf', 'scale=512:512', '-t', '4', '-r', '10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+                        '-g', '10', '-bf', '0', '-x264-params', 'aud=1:repeat-headers=1', '-f', 'h264', os.path.join(self.dir, 'main.h264')], check=True, timeout=60)
         with open(os.path.join(self.dir, 'main.size'), 'w') as f:
             f.write('512 512')
         told = os.path.join(self.dir, 'told')
@@ -38797,26 +38815,45 @@ class TestCctv(Base):
             f.write('Yard 127.0.0.1:%d admin -\n' % port)
         os.chmod(conf, 0o600)
         with open(os.path.join(self.dir, 'cctv-alarms.conf'), 'w') as f:
-            f.write('Yard path=%s arrive arrive-sound=Bell\n' % self.PATH)
-        env = dict(os.environ, MELLAGUI_CCTV_CONF=conf, MELLAGUI_CCTV_NOTIFY=teller, MELLAGUI_CCTV_DIR=os.path.join(self.dir, 'saved'), MELLAGUI_FACE_MODELS=models)
+            f.write('Yard path=%s arrive arrive-sound=Bell stranger stranger-sound=Meow\n' % self.PATH)
+        env = dict(os.environ, MELLAGUI_CCTV_CONF=conf, MELLAGUI_CCTV_NOTIFY=teller, MELLAGUI_CCTV_DIR=os.path.join(self.dir, 'saved'),
+                   MELLAGUI_FACE_MODELS=models, **extra)
         env.pop('WAYLAND_DISPLAY', None)
         env.pop('MELLAGUI_CCTV_PEOPLE', None)
-        w = subprocess.Popen([self.EXE, '--watch'], env=env)
+        said = os.path.join(self.dir, 'said')
+        with open(said, 'w') as err:
+            w = subprocess.Popen([self.EXE, '--watch'], env=env, stderr=err)
         self.addCleanup(lambda: (w.poll() is None) and (w.kill(), w.wait()))
-        def cards():
-            if not os.path.exists(told):
-                return []
-            with open(told) as f:
-                return f.read().splitlines()
         end = time.time() + 60
-        while time.time() < end and len(cards()) < 2:
+        line = None
+        while time.time() < end and not line:
             time.sleep(0.05)
-        # her own sound, not the one of arriving, and the first card names none
-        self.assertEqual(cards()[:2], ['Camera Yard Someone is arriving', 'Camera Yard Lena is arriving - sound: Whistle'])
+            with open(said) as f:
+                line = next((l for l in f.read().splitlines() if 'arriving' in l), None)
+        self.assertTrue(line)
+        time.sleep(1.0)                                                     # the card, and the sound's beginning
         self.assertIn('claim Main', self.lines(log, 'claim'))
-        self.assertEqual(os.stat(os.path.join(self.dir, 'cctv-people', '.prints')).st_mode & 0o777, 0o600)
+        self.assertEqual([c for c in self.lines(log, 'claim') if c.startswith('claim talk')], ['claim talk G711_ALAW'])
         w.terminate()
         self.assertEqual(w.wait(10), 0)
+        cards = []
+        if os.path.exists(told):
+            with open(told) as f:
+                cards = f.read().splitlines()
+        return cards, line.split('Yard: ', 1)[1]
+
+    def test_somebody_known_who_arrives_gets_only_their_greeting(self):
+        cards, said = self.arrival('lena.jpg', 'lena.jpg')
+        self.assertEqual((cards, said), ([], 'Ann is arriving, sound: Whistle'))
+        self.assertEqual(os.stat(os.path.join(self.dir, 'cctv-people', '.prints')).st_mode & 0o777, 0o600)
+
+    def test_a_face_nobody_known_has_is_a_stranger(self):
+        cards, said = self.arrival('messi5.jpg', 'lena.jpg')
+        self.assertEqual((cards, said), (['Camera Yard A stranger is arriving - sound: Meow'], 'A stranger is arriving, sound: Meow'))
+
+    def test_who_shows_no_face_is_told_as_arriving(self):
+        cards, said = self.arrival('lena.jpg', None, MELLAGUI_CCTV_WHO_MS='3000')
+        self.assertEqual((cards, said), (['Camera Yard Someone is arriving (no face seen) - sound: Bell'], 'Someone is arriving (no face seen), sound: Bell'))
 
     def test_a_person_s_sound_is_chosen_in_the_settings(self):
         ann = os.path.join(self.dir, 'cctv-people', 'Ann')

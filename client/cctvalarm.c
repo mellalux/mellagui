@@ -24,7 +24,7 @@
 
 #define MAX_WATCHED CCTV_MAX
 
-static const char *const WAY[CCTV_WAYS] = { "leave", "arrive" };
+static const char *const WAY[CCTV_SIDES] = { "leave", "arrive", "stranger" };
 
 /* A sound's name out of the file (spaces are written %20). */
 static void unspaced(const char *p, char *out, size_t cap)
@@ -51,10 +51,10 @@ static void put_sound(FILE *f, const char *key, const char *name)
             fputc((unsigned char)*p < 0x20 ? '_' : *p, f);
 }
 
-/* The words of a path's two ways. */
+/* The words of a path's two ways, and of a stranger. */
 static void side_word(struct cctv_want *want, const char *w)
 {
-    for (int k = 0; k < CCTV_WAYS; k++) {
+    for (int k = 0; k < CCTV_SIDES; k++) {
         size_t n = strlen(WAY[k]);
         if (strncmp(w, WAY[k], n))
             continue;
@@ -120,7 +120,7 @@ bool cctv_wants_save(const char *path, const char *const *name, const struct cct
             close(fd);
         return false;
     }
-    fprintf(f, "# What mellagui-cctv --watch does when a camera raises an alarm: NAME [notify] [record] [sound=S] [scene=ID] [after=ID] [path=X1,Y1,...,X4,Y4 [leave|arrive[-sound=S|-scene=ID]]]\n");
+    fprintf(f, "# What mellagui-cctv --watch does when a camera raises an alarm: NAME [notify] [record] [sound=S] [scene=ID] [after=ID] [path=X1,Y1,...,X4,Y4 [leave|arrive[-sound=S|-scene=ID]] [stranger] [stranger-sound=S]]\n");
     for (int i = 0; i < n; i++) {
         if (!cctv_wanted(&want[i]) && !want[i].has_path)
             continue;
@@ -134,7 +134,7 @@ bool cctv_wants_save(const char *path, const char *const *name, const struct cct
         if (want[i].has_path) {
             const int *l = want[i].path;
             fprintf(f, " path=%d,%d,%d,%d,%d,%d,%d,%d", l[0], l[1], l[2], l[3], l[4], l[5], l[6], l[7]);
-            for (int k = 0; k < CCTV_WAYS; k++) {
+            for (int k = 0; k < CCTV_SIDES; k++) {
                 const struct cctv_side *s = &want[i].side[k];
                 char key[24];
                 if (s->notify)
@@ -177,7 +177,7 @@ struct watched {
     size_t who_len;
     int64_t who_kill, who_at;               /* when it is given up on; when `who` was said */
     char who[CCTV_PERSON_NAME];             /* its answer: a name, "?" or "-"; "" = none yet */
-    bool greet, held;                       /* an arrival waits for the answer; its sound waits too */
+    bool greet;                             /* an arrival waits for the answer */
     bool no_who;                            /* the login was refused to it: not tried again */
 };
 
@@ -369,31 +369,24 @@ static void sound_in_turn(const struct heard *h, const char *name)
 
 #define WHO_FRESH_MS 20000              /* an answer got before the arrival was told counts this long */
 
-/* Is there anybody with pictures (*greeting: with a sound of their own)? */
-static bool known_people(const char *conf, bool *greeting)
+/* Is there anybody with pictures? */
+static bool known_people(const char *conf)
 {
     static char name[CCTV_PEOPLE_MAX][CCTV_PERSON_NAME];
     int pictures[CCTV_PEOPLE_MAX];
-    char dir[PATH_MAX], sound[40];
+    char dir[PATH_MAX];
     cctv_people_dir(dir, sizeof(dir), conf);
     int n = cctv_people_names(dir, name, pictures, CCTV_PEOPLE_MAX);
-    bool any = false;
-    *greeting = false;
-    for (int i = 0; i < n; i++) {
-        if (!pictures[i])
-            continue;
-        any = true;
-        cctv_person_sound(dir, name[i], sound, sizeof(sound));
-        *greeting |= sound[0] != 0;
-    }
-    return any;
+    for (int i = 0; i < n; i++)
+        if (pictures[i])
+            return true;
+    return false;
 }
 
-static bool naming_wanted(const struct heard *h, bool *greeting)
+static bool naming_wanted(const struct heard *h)
 {
-    const struct cctv_side *s = &h->want->side[CCTV_ARRIVING];
-    *greeting = false;
-    return h->ffmpeg && !h->w->no_who && cctv_side_wanted(s) && faceid_installed() && known_people(h->conf, greeting) && (s->notify || *greeting);
+    return h->ffmpeg && !h->w->no_who && (cctv_side_wanted(&h->want->side[CCTV_ARRIVING]) || cctv_side_wanted(&h->want->side[CCTV_STRANGER]))
+           && faceid_installed() && known_people(h->conf);
 }
 
 static void who_stop(struct watched *w)
@@ -477,29 +470,27 @@ static void who_read(struct watched *w, int64_t now)
     w->who_at = now;
 }
 
-/* The answer for an arrival that waits: the person's own sound, else the one of arriving; a card with the name. */
+/* The answer for an arrival that waits. Somebody known: their own sound and no card. Else a card and a sound: a stranger's, or arriving's. */
 static void greet(const struct heard *h)
 {
     struct watched *w = h->w;
-    const struct cctv_side *s = &h->want->side[CCTV_ARRIVING];
-    bool name = strcmp(w->who, "?") && strcmp(w->who, "-");
-    char sound[40] = "";
-    if (name && w->held) {
-        char dir[PATH_MAX];
+    bool unknown = !strcmp(w->who, "?"), noface = !strcmp(w->who, "-");
+    if (!unknown && !noface) {
+        char dir[PATH_MAX], sound[40];
         cctv_people_dir(dir, sizeof(dir), h->conf);
         cctv_person_sound(dir, w->who, sound, sizeof(sound));
-    }
-    if (!sound[0] && w->held)
-        snprintf(sound, sizeof(sound), "%s", s->sound);
-    if (sound[0])
-        sound_in_turn(h, sound);
-    if (s->notify && (name || !strcmp(w->who, "?") || sound[0])) {
-        char text[CCTV_PERSON_NAME + 40];
-        if (name)
-            snprintf(text, sizeof(text), "%s is arriving", w->who);
-        else
-            snprintf(text, sizeof(text), "Arriving: %s", !strcmp(w->who, "?") ? "not recognised" : "no face seen");
-        tell(w->t.name, text, sound);
+        fprintf(stderr, "mellagui-cctv: %s: %s is arriving, sound: %s\n", w->t.name, w->who, sound[0] ? sound : "none");
+        if (sound[0])
+            sound_in_turn(h, sound);
+    } else {
+        bool stranger = unknown && cctv_side_wanted(&h->want->side[CCTV_STRANGER]);
+        const struct cctv_side *s = &h->want->side[stranger ? CCTV_STRANGER : CCTV_ARRIVING];
+        const char *text = stranger ? "A stranger is arriving" : unknown ? "Someone is arriving (not recognised)" : "Someone is arriving (no face seen)";
+        fprintf(stderr, "mellagui-cctv: %s: %s, sound: %s\n", w->t.name, text, s->sound[0] ? s->sound : "none");
+        if (s->notify)
+            tell(w->t.name, text, s->sound);
+        if (s->sound[0])
+            sound_in_turn(h, s->sound);
     }
     w->greet = false;
     w->who[0] = 0;
@@ -511,26 +502,26 @@ static void walked(const struct heard *h, int way)
     struct watched *w = h->w;
     const struct cctv_side *s = &h->want->side[way];
     int64_t now = now_ms();
-    if (!cctv_side_wanted(s) || (w->told_way[way] && now - w->told_way[way] < CCTV_WAY_EVERY_MS))
+    bool naming = way == CCTV_ARRIVING && naming_wanted(h);
+    if ((!naming && !cctv_side_wanted(s)) || (w->told_way[way] && now - w->told_way[way] < CCTV_WAY_EVERY_MS))
         return;
     w->told_way[way] = now;
-    bool greeting = false, naming = way == CCTV_ARRIVING && naming_wanted(h, &greeting);
-    if (s->notify)
-        tell(w->t.name, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving", greeting ? "" : s->sound);
     if (s->scene[0])
         run_scene(s->scene);
-    if (s->sound[0] && !greeting)
-        sound_in_turn(h, s->sound);
-    if (!naming)
+    if (!naming) {
+        if (s->notify)
+            tell(w->t.name, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving", s->sound);
+        if (s->sound[0])
+            sound_in_turn(h, s->sound);
         return;
+    }
     if (w->who[0] && (!strcmp(w->who, "-") || now - w->who_at > WHO_FRESH_MS))
         w->who[0] = 0;                      /* (what was seen before is of no use: look again) */
     if (!w->who[0])
         who_start(h);
     if (w->who_pid <= 0 && !w->who[0])
         snprintf(w->who, sizeof(w->who), "-");
-    w->greet = true;
-    w->held = greeting;
+    w->greet = true;                        /* (the card and the sound follow when it is known who: greet) */
 }
 
 static void drop(struct watched *w, int64_t now)
@@ -655,10 +646,9 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
             }
             if (w[i].follow) {
                 unsigned x = cctv_follow_take(w[i].follow);
-                bool greeting;
                 if (w[i].who[0] && !w[i].greet && now - w[i].who_at > WHO_FRESH_MS)
                     w[i].who[0] = 0;
-                if ((x & CCTV_SOMEBODY) && !w[i].who[0] && naming_wanted(&h, &greeting))
+                if ((x & CCTV_SOMEBODY) && !w[i].who[0] && naming_wanted(&h))
                     who_start(&h);          /* the faces are looked at before the way is known */
                 if ((x & 1u << CCTV_LEAVING) && !(x & 1u << CCTV_ARRIVING) && !w[i].greet)
                     who_stop(&w[i]);
@@ -703,8 +693,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
             if (path && !w[i].follow && w[i].s.ctl >= 0) {      /* (only with a login that was just let in) */
                 w[i].follow = cctv_follow_start(&w[i].t, want[i].path, ffmpeg);
                 memcpy(w[i].path, want[i].path, sizeof(w[i].path));
-                bool greeting;
-                if (naming_wanted(&h, &greeting))
+                if (naming_wanted(&h))
                     who_ready(&h);
             }
             if (w[i].s.ctl >= 0 || w[i].refused || now < w[i].next_try)

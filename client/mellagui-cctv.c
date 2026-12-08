@@ -2587,7 +2587,9 @@ static void pick_menu(struct app *a, int what, int page)
         return;
     }
     const char *head = what == DO_ASOUND ? "Play on the camera's loudspeaker" : what == DO_ASCENE ? "Scene when something moves" : "Scene when it is quiet again";
-    if (way >= 0)
+    if (way == CCTV_STRANGER)
+        head = "Sound when a stranger is arriving";
+    else if (way >= 0)
         head = what == DO_ASOUND ? way == CCTV_LEAVING ? "Sound when someone is leaving" : "Sound when someone is arriving"
                                  : way == CCTV_LEAVING ? "Scene when someone is leaving" : "Scene when someone is arriving";
     char greet[96];
@@ -3969,14 +3971,16 @@ static bool settings_view(const struct app *a, struct set_view *v)
         set_button(v, SE_PATH, wt->has_path ? "Change the path..." : "Draw the path...", false, watch);
         if (wt->has_path)
             set_button(v, SE_PATH_OFF, "Remove", false, true);
-        for (int way = 0; way < CCTV_WAYS; way++) {
+        for (int way = 0; way < CCTV_SIDES; way++) {
             const struct cctv_side *side = &wt->side[way];
-            set_row(v, way == CCTV_LEAVING ? "Leaving" : "Arriving");
+            set_row(v, way == CCTV_LEAVING ? "Leaving" : way == CCTV_ARRIVING ? "Arriving" : "Stranger");
             set_button(v, SE_WAY + way * 3, "Notification", side->notify, wt->has_path);
             set_sound_button(v, SE_WAY + way * 3 + 1, side->sound, wt->has_path);
-            set_scene_button(a, v, SE_WAY + way * 3 + 2, "Scene", side->scene, wt->has_path);
+            if (way != CCTV_STRANGER)
+                set_scene_button(a, v, SE_WAY + way * 3 + 2, "Scene", side->scene, wt->has_path);
         }
-        set_note(v, "Draw the way between your door and the way out. The computer then watches it all the time and tells which way somebody goes.");
+        set_note(v, "Draw the way between your door and the way out. With people known (page People), somebody known gets only their own sound; Stranger is for "
+                    "a face that nobody known has; Arriving for the rest.");
         break;
     }
     case PG_PEOPLE: {
@@ -3997,7 +4001,7 @@ static bool settings_view(const struct app *a, struct set_view *v)
             snprintf(more, sizeof(more), "%d more do not fit: make the window taller.", a->npeople - shown);
             set_note(v, more);
         }
-        set_note(v, faceid_installed() ? "Who arrives along the path is looked for when arriving has a notification or somebody has a sound here (see Arrivals)."
+        set_note(v, faceid_installed() ? "Somebody known who arrives along the path gets their sound and no message. Arrivals must have something on for Arriving or Stranger."
                                        : "The face models are not installed: nobody can be recognised.");
         break;
     }
@@ -4109,7 +4113,7 @@ static void settings_do(struct app *a, int id)
         memset(wt->path, 0, sizeof(wt->path));
         memset(wt->side, 0, sizeof(wt->side));
         save_want(a, a->single, old);
-    } else if (id >= SE_WAY && id < SE_WAY + 3 * CCTV_WAYS) {
+    } else if (id >= SE_WAY && id < SE_WAY + 3 * CCTV_SIDES - 1) {
         int way = (id - SE_WAY) / 3, what = (id - SE_WAY) % 3;
         if (!what) {
             struct cctv_want old = *wt;
@@ -4348,7 +4352,7 @@ static void write_dump(struct app *a)
         fprintf(f, "path open=1 set=%d half=%d at=%d,%d,%d,%d,%d,%d,%d,%d\n", wt->has_path, a->path_half, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
         for (int i = 0; i < LB_N; i++)
             fprintf(f, "lbtn %d %d %d %d %d\n", i, LL.btn[i].x, LL.btn[i].y, LL.btn[i].w, LL.btn[i].h);
-        for (int k = 0; k < CCTV_WAYS; k++)
+        for (int k = 0; k < CCTV_SIDES; k++)
             fprintf(f, "way %d notify=%d sound=%d scene=%s\n", k, wt->side[k].notify, wt->side[k].sound[0] != 0, wt->side[k].scene[0] ? wt->side[k].scene : "-");
     }
     for (int i = 0; i < a->n; i++) {

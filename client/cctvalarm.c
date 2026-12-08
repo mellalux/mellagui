@@ -289,6 +289,19 @@ static void play_sound(const struct heard *h, const char *name)
         }
 }
 
+/* What an alert's card says, with the name of the sound that goes with it, if any. */
+static void tell(const char *camera, const char *text, const char *sound)
+{
+    char title[96], body[256], name[40];
+    snprintf(title, sizeof(title), "Camera %s", camera);
+    snprintf(name, sizeof(name), "%s", sound);
+    for (char *p = name; *p; p++)
+        if (*p == '_')
+            *p = ' ';
+    snprintf(body, sizeof(body), "%s%s%s", text, name[0] ? " - sound: " : "", name);
+    notify(title, body);
+}
+
 static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
 {
     struct heard *h = ud;
@@ -313,9 +326,11 @@ static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
         w->quiet_at = now + h->quiet_ms;
         snprintf(w->after, sizeof(w->after), "%s", h->want->after);
     }
+    const char *sound = "";                 /* the one this event sets off */
     if (motion && begins && h->want->sound[0] && !w->talk && (!w->told_sound || now - w->told_sound >= CCTV_SOUND_EVERY_MS)) {
         w->told_sound = now;
         play_sound(h, h->want->sound);
+        sound = h->want->sound;
     }
     if (!begins || !h->want->notify)
         return;
@@ -323,13 +338,12 @@ static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
     if (*told && now - *told < CCTV_NOTIFY_EVERY_MS)
         return;
     *told = now;
-    char title[96], text[160];
-    snprintf(title, sizeof(title), "Camera %s", w->t.name);
+    char text[160];
     if (motion)
         snprintf(text, sizeof(text), "%s%s", human ? "A person is moving" : "Something is moving", h->want->record ? " - recording" : "");
     else
         snprintf(text, sizeof(text), "Alarm: %s", event);
-    notify(title, text);
+    tell(w->t.name, text, sound);
 }
 
 /* Somebody goes along the path. */
@@ -341,11 +355,8 @@ static void walked(const struct heard *h, int way)
     if (!cctv_side_wanted(s) || (w->told_way[way] && now - w->told_way[way] < CCTV_WAY_EVERY_MS))
         return;
     w->told_way[way] = now;
-    if (s->notify) {
-        char title[96];
-        snprintf(title, sizeof(title), "Camera %s", w->t.name);
-        notify(title, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving");
-    }
+    if (s->notify)
+        tell(w->t.name, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving", s->sound);
     if (s->scene[0])
         run_scene(s->scene);
     if (s->sound[0]) {

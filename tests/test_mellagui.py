@@ -37746,13 +37746,13 @@ class TestCctv(Base):
                 st.update(x.split('=') for x in f[1:])
             elif f[0] in ('cam', 'rec', 'ctl', 'want', 'act', 'way'):
                 st[f[0]][int(f[1])] = dict(x.split('=', 1) for x in f[2:])
-            elif f[0] in ('arch', 'play', 'pos', 'form', 'found', 'talk', 'zoom', 'sounds', 'setup', 'path'):
+            elif f[0] in ('arch', 'play', 'pos', 'form', 'found', 'talk', 'zoom', 'sounds', 'setup', 'path', 'help'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
             elif f[0] in ('fvalue', 'fhost'):
                 st[f[0]][int(f[1])] = ' '.join(f[2:])
             elif f[0] == 'formmsg':
                 st['formmsg'] = ' '.join(f[1:])
-            elif f[0] in ('playmsg', 'pbtn', 'pbar'):
+            elif f[0] in ('playmsg', 'pbtn', 'pbar', 'hpage', 'hbtn', 'hbar'):
                 pass
             elif f[0] == 'row':
                 st['row'][int(f[1])] = (f[2], f[3], int(f[4]), int(f[5]))
@@ -38660,6 +38660,14 @@ class TestCctv(Base):
         with open(wants) as f:
             self.assertNotIn('Yard', f.read())
         press(4)                                                            # Done
+        self.wait(lambda s: 'open' not in s.get('path', {}), 'done')
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
+        def rail_button():                                                  # on the right rail, the 10th that shows (under the bell)
+            ctl.click(w['x'] + w['w'] - self.RAIL // 2, w['y'] + 6 + 9 * 36 + 10 + 16)
+        rail_button()
+        self.wait(lambda s: s.get('path', {}).get('open') == '1', 'the button opens the editor')
+        rail_button()
+        self.wait(lambda s: 'open' not in s.get('path', {}), 'and closes it')
 
     def test_going_along_the_path_is_told_without_waiting_for_the_camera(self):
         self.walker(os.path.join(self.dir, 'sub.h264'), (352, 264), 'up')
@@ -38674,7 +38682,7 @@ class TestCctv(Base):
             f.write('Yard 127.0.0.1:%d admin -\n' % port)
         os.chmod(conf, 0o600)
         with open(os.path.join(self.dir, 'cctv-alarms.conf'), 'w') as f:
-            f.write('Yard path=%s leave arrive\n' % self.PATH)
+            f.write('Yard path=%s leave leave-sound=Bell arrive\n' % self.PATH)
         env = dict(os.environ, MELLAGUI_CCTV_CONF=conf, MELLAGUI_CCTV_NOTIFY=teller, MELLAGUI_CCTV_DIR=os.path.join(self.dir, 'saved'))
         env.pop('WAYLAND_DISPLAY', None)
         w = subprocess.Popen([self.EXE, '--watch'], env=env)
@@ -38684,10 +38692,35 @@ class TestCctv(Base):
             time.sleep(0.05)
         time.sleep(1.0)
         with open(told) as f:
-            self.assertEqual(f.read().splitlines(), ['Camera Yard Someone is leaving'])
-        self.assertEqual(self.lines(log, 'claim'), ['claim Extra1'])
+            self.assertEqual(f.read().splitlines(), ['Camera Yard Someone is leaving - sound: Bell'])
+        self.assertEqual(self.lines(log, 'claim'), ['claim Extra1', 'claim talk G711_ALAW'])
         w.terminate()
         self.assertEqual(w.wait(10), 0)
+
+    def test_the_help_has_pages(self):
+        port, log = self.camera('')
+        self.start('Yard 127.0.0.1:%d admin -\n' % port)
+        self.live(1)
+        def page(n, why):
+            self.wait(lambda s: s.get('help', {}).get('page') == str(n), why)
+        def closed(why):
+            self.wait(lambda s: 'help' not in s, why)
+        ctl.tap(59)                                                         # F1
+        page(0, 'the help')
+        ctl.tap(106)                                                        # Right
+        page(1, 'the next page')
+        ctl.tap(9)                                                          # 8
+        page(7, 'a page by its number')
+        self.assertEqual(self.state()['help']['title'], 'Leaving,_arriving')
+        ctl.tap(47)                                                         # V: the card takes the keys, nothing is recorded
+        ctl.tap(1)                                                          # Esc
+        closed('Esc closes')
+        self.assertEqual(self.state()['rec'][0]['on'], '0')
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
+        ctl.click(w['x'] + self.RAIL // 2, w['y'] + w['h'] - 46)            # the ? at the foot of the left rail
+        page(7, 'the button opens the page last read')
+        ctl.tap(59)
+        closed('F1 closes')
 
     def test_a_camera_can_be_a_card_on_the_desktop(self):
         gadgets = os.path.join(self.dir, 'gadgets')

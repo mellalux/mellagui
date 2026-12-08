@@ -26,7 +26,8 @@
  * C opens the camera's settings (picture, detection, clock, restart), a timelapse, a patrol and a card of the camera for the desktop.
  * L chooses what happens when it raises an alarm (a card, a recording): that is done by `mellagui-cctv --watch`, a process without a window that goes on
  * when this one is closed (cctvalarm.c). A opens the recordings on its memory card, a day at a time (cctvarch.c): Enter plays one here as it arrives
- * from the camera - nothing is written to the disk; Space pauses, the arrows and the bar move in it, M gives its sound -, S saves it into the folder.
+ * from the camera - nothing is written to the disk; Space pauses, the arrows and the bar move in it, M gives its sound -, S saves it into the folder. F1 (or the ? button) opens the help,
+ * pages of text (cctvhelp.h).
  *
  * Every camera has a thread of its own: it keeps the connection, feeds ffmpeg and takes its pictures; the window only shows the newest one.
  */
@@ -56,6 +57,7 @@
 #include "cctvtalk.h"
 #include "cctvsounds.h"
 #include "cctvform.h"
+#include "cctvhelp.h"
 #include "cctvlapse.h"
 #include "cctvrec.h"
 #include "dvrip.h"
@@ -166,6 +168,9 @@ struct app {
     int hover, rhover, shover;              /* the tile, the button of the left and of the right rail under the pointer */
     double px, py;
     struct wlrail_anim ran, san;
+    struct wlhelp help;                     /* F1 */
+    bool help_open;
+    int help_hover, help_down;              /* its Close button */
     const char *conf;
     bool sound;                             /* M */
     int moving, move_dir;                   /* the camera that is being moved (-1 = none) and which way */
@@ -3827,8 +3832,8 @@ static void gear_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 /* ---- the window ---- */
 
 /* the left rail chooses what is shown, the right one does things with it */
-enum { B_ALL, B_CAM0, B_ADD = B_CAM0 + MAX_CAMS, B_FOLDER, B_AGAIN, B_COUNT };
-enum { S_SHOT, S_REC, S_SOUND, S_FOLDER, S_SHARE, S_NIGHT, S_POS, S_TALK, S_MORE, S_ALARM, S_ARCH, S_COUNT };
+enum { B_ALL, B_CAM0, B_ADD = B_CAM0 + MAX_CAMS, B_FOLDER, B_AGAIN, B_HELP, B_COUNT };
+enum { S_SHOT, S_REC, S_SOUND, S_FOLDER, S_SHARE, S_NIGHT, S_POS, S_TALK, S_MORE, S_ALARM, S_PATH, S_ARCH, S_COUNT };
 _Static_assert(B_COUNT <= WLRAIL_MAX && S_COUNT <= WLRAIL_MAX, "the rails hold the buttons");
 
 static void bell_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
@@ -3838,6 +3843,15 @@ static void bell_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_fill(w, cx - 5, cy - 1, 10, 5, c);
     wlwin_fill(w, cx - 8, cy + 3, 16, 2, c);
     wlwin_round_fill(w, cx - 2, cy + 6, 4, 3, 1, c);
+}
+
+static void path_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    stroke(w, cx - 7, cy + 7, cx - 3, cy - 7, 2, c);            /* a way that goes off into the distance */
+    stroke(w, cx + 7, cy + 7, cx + 3, cy - 7, 2, c);
+    for (int i = 0; i < 3; i++)
+        wlwin_fill(w, cx - 1, cy - 7 + 6 * i, 2, 3, c);
 }
 
 static void share_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
@@ -3882,6 +3896,8 @@ static void rail(struct app *a, struct wlrail *L)
                                          .lite = lm_theme.btn_green_lit, .show = true, .gap = true, .idle = a->n >= MAX_CAMS };
     L->it[B_FOLDER] = (struct wlrail_item){ .tip = "Open the folder (O)", .icon = wlrail_ic_open, .base = lm_theme.btn_slate, .lite = lm_theme.btn_slate_lit,
                                             .show = true, .bottom = true };
+    L->it[B_HELP] = (struct wlrail_item){ .tip = "Help (F1)", .text = "?", .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit, .show = true,
+                                          .bottom = true, .lit = a->help_open };
     L->it[B_AGAIN] = (struct wlrail_item){ .tip = "Connect again (R)", .icon = wlrail_ic_swap, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit,
                                            .show = true, .bottom = true, .idle = !a->n };
 }
@@ -3918,6 +3934,9 @@ static void side_rail(struct app *a, struct wlrail *S)
                                           .base = lm_theme.btn_slate, .lite = lm_theme.btn_slate_lit, .show = true, .lit = a->setup_open && live_one, .idle = !live_one };
     S->it[S_ALARM] = (struct wlrail_item){ .tip = one ? "Alarms (L)" : "Alarms (L): one camera alone", .icon = bell_icon, .base = lm_theme.btn_amber,
                                            .lite = lm_theme.btn_amber_lit, .show = true, .lit = watched && live_one, .idle = !live_one };
+    bool pathed = one && a->want[a->single].has_path;
+    S->it[S_PATH] = (struct wlrail_item){ .tip = one ? "Path: leaving / arriving" : "Path: one camera alone", .icon = path_icon, .base = lm_theme.btn_green,
+                                          .lite = lm_theme.btn_green_lit, .show = true, .lit = (pathed || a->path_open) && live_one, .idle = !live_one };
     S->it[S_ARCH] = (struct wlrail_item){ .tip = !one ? "Recordings (A): one camera alone" : arch ? "Back to the live picture (A)" : "Recordings on the card (A)",
                                           .icon = card_icon, .base = lm_theme.btn_rose, .lite = lm_theme.btn_rose_lit, .show = true, .lit = arch, .idle = !one };
 }
@@ -3992,6 +4011,28 @@ static void centred(struct wlwin *w, struct lm_rect r, const char *text, uint32_
         snprintf(line, sizeof(line), "%.*s", len[i], lines[i]);
         wlwin_text(w, r.x + (r.w - wlcard_text_w(line)) / 2, y + i * (LM_FONT_H + 2), line, 1, color, r.w - 8);
     }
+}
+
+/* ---- the help ---- */
+
+static void help_rect(const struct app *a, struct wlcard *c)
+{
+    c->w = LM_MIN(900, a->win.bw - 16);
+    c->h = LM_MIN(560, a->win.bh - 16);
+    wlcard_center(&a->win, c);
+}
+
+static void help_paint(struct app *a)
+{
+    if (!a->help_open)
+        return;
+    struct wlcard c;
+    help_rect(a, &c);
+    wlcard_frame(&a->win, &c, c.w, c.h, "Cameras - help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlhelp_paint(&a->help, &a->win, &c, a->px, a->py, true);
+    const char *label[1] = { "Close" };
+    uint32_t colour[1] = { lm_theme.btn_blue };
+    wlcard_buttons(&a->win, &c, label, 1, colour, a->help_hover, a->help_down, lm_theme.on_colour);
 }
 
 static void write_dump(struct app *a)
@@ -4110,6 +4151,11 @@ static void write_dump(struct app *a)
         fprintf(f, "pbar %d %d %d %d\n", b.x, b.y, b.w, b.h);
     }
     cctvform_dump(&a->form, f);
+    if (a->help_open) {
+        struct wlcard c;
+        help_rect(a, &c);
+        wlhelp_dump(&a->help, f, &c);
+    }
     fprintf(f, "note %s\n", a->note);
     fclose(f);
     if (rename(tmp, g_dump) < 0) {}
@@ -4229,6 +4275,7 @@ static void paint(struct wlwin *w)
     side_rail(a, &S);
     wlrail_paint(w, &S, &a->san, a->shover, now_ms(), lm_theme.bar, lm_theme.bar, lm_theme.accent, lm_theme.text);
     wlrail_paint(w, &L, &a->ran, a->rhover, now_ms(), lm_theme.bar, lm_theme.bar, lm_theme.accent, lm_theme.text);
+    help_paint(a);
     cctvform_paint(&a->form, w);            /* (last: the card is over everything) */
     write_dump(a);
 }
@@ -4407,9 +4454,92 @@ static void cam_menu(struct app *a, int i)
     a->menu_cam = i;
 }
 
+static void help_show(struct app *a)
+{
+    move_stop(a);                           /* nothing is left going on behind the card: a moving camera, an open microphone, a drag */
+    talk_close(a);
+    volume_release(a);
+    path_release(a);
+    a->panning = false;
+    a->help_open = true;
+    a->help_hover = a->help_down = -1;
+    wlhelp_open(&a->help);
+    a->win.redraw = true;
+}
+
+static void help_close(struct app *a)
+{
+    a->help_open = false;
+    a->help.grab = -1;
+    wlcard_drag_release(&a->win);
+    a->win.redraw = true;
+}
+
+static void help_key(struct app *a, uint32_t ks)
+{
+    struct wlcard c;
+    help_rect(a, &c);
+    if (ks == LM_KS_Escape || ks == LM_KS_Return || ks == LM_KS_KP_Enter || ks == LM_KS_F1)
+        help_close(a);
+    else if (ks == LM_KS_Left || ks == LM_KS_Right)
+        wlhelp_nav(&a->help, &c, ks == LM_KS_Left ? WLHELP_LEFT : WLHELP_RIGHT, 0);
+    else if (ks == LM_KS_Up || ks == LM_KS_Down)
+        wlhelp_nav(&a->help, &c, ks == LM_KS_Up ? WLHELP_UP : WLHELP_DOWN, 0);
+    else if (ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ks == ' ')
+        wlhelp_nav(&a->help, &c, ks == LM_KS_Page_Up ? WLHELP_PGUP : WLHELP_PGDN, 0);
+    else if (ks == LM_KS_Home || ks == LM_KS_End)
+        wlhelp_nav(&a->help, &c, ks == LM_KS_Home ? WLHELP_HOME : WLHELP_END, 0);
+    else if (ks >= '0' && ks <= '9')
+        wlhelp_nav(&a->help, &c, WLHELP_PAGE, ks == '0' ? 9 : (int)(ks - '1'));
+    a->win.redraw = true;
+}
+
+/* The pointer while the help is open: all of it is the card's. */
+static void help_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlcard c;
+    help_rect(a, &c);
+    a->win.redraw = true;
+    if (op == LM_WL_POINTER_EVT_AXIS) {
+        if (args[1].u == 0)
+            wlhelp_scroll(&a->help, &c, lm_fixed_to_double(args[2].f) > 0 ? WLHELP_LH * 3 : -WLHELP_LH * 3);
+        return;
+    }
+    if (op != LM_WL_POINTER_EVT_BUTTON) {
+        if (wlcard_drag_motion(&a->win, &c, a->px, a->py))
+            return;
+        wlhelp_motion(&a->help, &c, a->px, a->py);
+        a->help_hover = wlcard_button_at(&c, 1, (int)a->px, (int)a->py);
+        return;
+    }
+    if (args[3].u != 1) {                   /* (also the release after the ? button) */
+        wlrail_release(&a->ran);
+        wlrail_release(&a->san);
+    }
+    if (args[2].u != 272)
+        return;
+    int k = wlcard_button_at(&c, 1, (int)a->px, (int)a->py);
+    if (args[3].u == 1) {
+        if (k >= 0)
+            a->help_down = k;
+        else if (!wlcard_drag_press(&a->win, &c, a->px, a->py) && !wlhelp_press(&a->help, &c, a->px, a->py) && !wlcard_has(&c, (int)a->px, (int)a->py))
+            help_close(a);
+        return;
+    }
+    wlcard_drag_release(&a->win);
+    if (a->help_down < 0)
+        wlhelp_release(&a->help, &c, a->px, a->py);
+    else if (a->help_down == k)
+        help_close(a);
+    a->help.grab = -1;
+    a->help_down = -1;
+}
+
 static void press_button(struct app *a, int b)
 {
-    if (b == B_ALL)
+    if (b == B_HELP)
+        help_show(a);
+    else if (b == B_ALL)
         show(a, -1);
     else if (b >= B_CAM0 && b < B_CAM0 + a->n)
         show(a, b - B_CAM0);
@@ -4448,6 +4578,10 @@ static void press_side(struct app *a, int b)
         setup_toggle(a);
     else if (b == S_ALARM && !arch)
         alarm_menu(a);
+    else if (b == S_PATH && !arch && a->path_open)
+        path_close(a);
+    else if (b == S_PATH && !arch && a->single >= 0 && (cctv_wanted(&a->want[a->single]) || is_live(a->cam[a->single])))
+        path_edit(a);                       /* (the same condition as the alarm menu's) */
     else if (b == S_ARCH)
         arch_open(a);
 }
@@ -4485,6 +4619,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     }
     if (op == LM_WL_POINTER_EVT_BUTTON)
         a->clip.serial = args[0].u;
+    if (a->help_open) {
+        help_pointer(a, op, args);
+        return;
+    }
     if (a->form.mode != CCTVFORM_CLOSED) {
         bool menu = false;
         int r = cctvform_pointer(&a->form, w, op, args, a->px, a->py, &menu);
@@ -4675,6 +4813,14 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             form_result(a, cctvform_key(&a->form, w, &a->clip, ks));
         return;
     }
+    if (a->help_open) {
+        help_key(a, ks);
+        return;
+    }
+    if (ks == LM_KS_F1) {                   /* (from every view) */
+        help_show(a);
+        return;
+    }
     if (a->arch >= 0) {
         if (ks >= '1' && ks <= '0' + (uint32_t)a->n)
             show(a, (int)(ks - '1'));
@@ -4806,6 +4952,17 @@ static void count_frame(void *ud, const struct dv_frame *f)
 
 static int selftest(void)
 {
+    static struct wlhelp hp;
+    wlhelp_init(&hp, CCTV_HELP, CCTV_HELP_N);
+    for (int p = 0; p < CCTV_HELP_N; p++) {
+        static const int widths[] = { 270, 500, 680 };
+        for (size_t k = 0; k < LM_ARRAY_LEN(widths); k++) {
+            hp.page = p;
+            hp.lpage = -1;
+            wlhelp_layout(&hp, widths[k]);
+            CHECK(hp.nl > 3 && hp.nl < WLHELP_MAX && hp.h > 0);
+        }
+    }
     char h[9];
     dv_hash("", h);
     CHECK(!strcmp(h, "tlJwpbo6"));                           /* the well known value of an empty password */
@@ -5150,12 +5307,13 @@ int main(int argc, char **argv)
     g_dump = getenv("MELLAGUI_CCTV_DUMP");
     wlrail_init(&a.ran);
     wlrail_init(&a.san);
+    wlhelp_init(&a.help, CCTV_HELP, CCTV_HELP_N);
     watcher_start(&a);
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event };
     if (wlwin_connect(&a.win, "mellagui-cctv", &ops, &a) < 0)
         return 1;
     wlwin_set_inset(&a.win, WLRAIL_W);
-    if (wlwin_open(&a.win, "Cameras", "mellagui.cctv", win_w, win_h, 520, 440) < 0)
+    if (wlwin_open(&a.win, "Cameras", "mellagui.cctv", win_w, win_h, 520, 450) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     for (int i = 0; i < a.n; i++)

@@ -23580,7 +23580,7 @@ class TestChess(Base):
     (MELLAGUI_CHESS_DUMP: the state, the FEN, the legal moves, the move list, the buttons); the pieces and the geometry through --selftest."""
     EXE = os.path.join(ROOT, 'build', 'mellagui-chess')
     K_UP, K_DOWN, K_LEFT, K_RIGHT, K_ENTER, K_SPACE, K_ESC = 103, 108, 105, 106, 28, 57, 1
-    K = dict(n=49, u=22, h=35, f=33, l=38, c=46, q=16, r=19, b=48, w=17, z=44, **{str(i): 2 + i - 1 for i in range(1, 10)}, **{'0': 11})
+    K = dict(n=49, u=22, h=35, f=33, l=38, c=46, q=16, r=19, b=48, w=17, z=44, a=30, **{str(i): 2 + i - 1 for i in range(1, 10)}, **{'0': 11})
     START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
 
     def setUp(self):
@@ -23604,6 +23604,75 @@ class TestChess(Base):
         time.sleep(0.15)
         self.proc = p
         return p
+
+    def claude_setup(self, ready=True):
+        """A config folder with the assistant on and a key that is no key, and a fake curl (tests/fakes/chess-curl) in curl's place."""
+        cfg = tempfile.mkdtemp(prefix='chess-ai-', dir=tmp)
+        os.makedirs(os.path.join(cfg, 'mellagui'))
+        if ready:
+            with open(os.path.join(cfg, 'mellagui', 'ai.conf'), 'w') as f:
+                f.write('enabled = yes\n')
+            with open(os.path.join(cfg, 'mellagui', 'anthropic-key'), 'w') as f:
+                f.write('sk-test-not-a-real-key-0000000000')
+            os.chmod(os.path.join(cfg, 'mellagui', 'anthropic-key'), 0o600)
+        env = {'MELLAGUI_CURL': os.path.join(ROOT, 'tests', 'fakes', 'chess-curl'), 'FAKE_CHESS_DIR': cfg, 'MELLAGUI_AI_CONF': None,
+               'MELLAGUI_AI_KEY': None, 'MELLAGUI_AI_MODEL': None, 'MELLAGUI_AI_URL': None}
+        for k, v in env.items():
+            old = os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+            self.addCleanup(lambda k=k, old=old: os.environ.pop(k, None) if old is None else os.environ.__setitem__(k, old))
+        return cfg
+
+    def requests(self, cfg):
+        try:
+            with open(os.path.join(cfg, 'requests')) as f:
+                return [json.loads(line) for line in f]
+        except OSError:
+            return []
+
+    def dump_lines(self, want, secs=8.0):
+        end = time.time() + secs
+        while True:
+            try:
+                with open(self.dump) as f:
+                    lines = f.read().splitlines()
+            except OSError:
+                lines = []
+            if (lines and want(lines)) or time.time() > end:
+                self.assertTrue(lines and want(lines), lines)
+                return lines
+            time.sleep(0.05)
+
+    def test_claude_answers_with_a_legal_move_and_a_sentence(self):
+        cfg = self.claude_setup()
+        open(os.path.join(cfg, 'fail'), 'w').close()
+        self.start('--level', 'ai', '--black', cfg=cfg)                       # White is Claude's: it is asked at once
+        self.dump_lines(lambda l: 'claude asking=0 failed=1' in l)
+        time.sleep(0.6)
+        self.assertEqual(len(self.requests(cfg)), 1)                           # a failure is not asked again by itself
+        os.remove(os.path.join(cfg, 'fail'))
+        ctl.key(self.K['r'], True)
+        ctl.key(self.K['r'], False)
+        lines = self.dump_lines(lambda l: any(x.startswith('san 1 ') for x in l))
+        self.assertTrue(any(x.startswith('comment I answer with ') for x in lines), lines)
+        req = self.requests(cfg)[-1]
+        self.assertEqual(req['argv'], ['-q', '-K', '-'])                       # the key is not on the command line
+        self.assertIn('x-api-key: sk-test', req['config'])
+        self.assertEqual(req['body']['model'], 'claude-sonnet-5-5')
+        self.assertEqual(len(req['body']['output_config']['format']['schema']['properties']['move']['enum']), 20)
+        self.assertIn('You play White', req['body']['messages'][0]['content'])
+        body = req['config'].split('data-binary = "@')[1].split('"')[0]
+        self.assertFalse(os.path.exists(body))
+
+    def test_claude_is_not_offered_without_the_assistant(self):
+        cfg = self.claude_setup(ready=False)
+        self.start('--level', '2', cfg=cfg)
+        ctl.key(self.K['a'], True)
+        ctl.key(self.K['a'], False)
+        time.sleep(0.5)
+        self.assertIn(' level=2 ', self.dump_lines(lambda l: True)[0])
+        self.assertEqual(self.requests(cfg), [])
 
     def read_dump(self):
         st = {'rank': {}, 'san': [], 'cbtn': {}, 'btn': {}}

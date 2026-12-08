@@ -132,11 +132,12 @@ static const struct entry table[] = {
       "To change anything on this page you must first give the current secret.\n"
       "The two times below are used only while the screensaver is off. With the screensaver on, its page decides when the screen locks and sleeps." },
     { "@Assistant (Claude)", NULL, "Assistant",
-      "Programs of MellaGUI that can ask Claude (an AI made by Anthropic) to explain something - today the Server program's journal. "
-      "It reads only the text a program shows you and sends it when you press that program's Send button. It cannot run anything or change anything on this computer." },
+      "Programs of MellaGUI that can ask Claude (an AI made by Anthropic): the Server program explains its journal, and Chess can have Claude as your opponent. "
+      "Claude gets only what that program sends: the Server program shows you the text and waits for Send; Chess sends the position and the moves at each of Claude's turns. "
+      "It cannot run anything or change anything on this computer." },
     { "ai-enabled", NULL, "Let programs ask Claude",
-      "The master switch. Off (the way it starts), no program offers to send anything anywhere. On, a program may offer it, but it still shows you exactly what would be sent "
-      "(addresses and names blotted out) and waits for you to press Send. Turning it off keeps the key." },
+      "The master switch. Off (the way it starts), no program offers to send anything anywhere. On, a program may offer it: the Server program shows you exactly what would be sent "
+      "(addresses and names blotted out) and waits for you to press Send; in Chess, choosing Claude as the opponent is the permission, and each of its moves is a request. Turning it off keeps the key." },
     { "@API key", NULL, "API key",
       "The key that lets the programs ask. Make it at platform.claude.com/settings/keys (Settings > API keys; it starts with sk-ant-); it is not the same as a Claude subscription, and asking costs a little each time. "
       "It is kept in ~/.config/mellagui/anthropic-key, readable by you only, and is never shown again or sent anywhere but to Anthropic when you ask." },

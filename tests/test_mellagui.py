@@ -37733,7 +37733,7 @@ class TestCctv(Base):
         return p
 
     def state(self):
-        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {}, 'tsnd': {}, 'zbtn': {}, 'ubtn': {}, 'act': {}, 'lbtn': {}, 'way': {},
+        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {}, 'tsnd': {}, 'zbtn': {}, 'ubtn': {}, 'act': {}, 'lbtn': {}, 'way': {}, 'utab': {},
               'fbtn': {}, 'ffield': {}, 'fvalue': {}, 'fside': {}, 'frow': {}, 'fhost': {}}
         try:
             with open(self.dump) as f:
@@ -37746,12 +37746,16 @@ class TestCctv(Base):
                 st.update(x.split('=') for x in f[1:])
             elif f[0] in ('cam', 'rec', 'ctl', 'want', 'act', 'way'):
                 st[f[0]][int(f[1])] = dict(x.split('=', 1) for x in f[2:])
-            elif f[0] in ('arch', 'play', 'pos', 'form', 'found', 'talk', 'zoom', 'sounds', 'setup', 'path', 'help'):
+            elif f[0] in ('arch', 'play', 'pos', 'form', 'found', 'talk', 'zoom', 'sounds', 'setup', 'path', 'help', 'add'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
             elif f[0] in ('fvalue', 'fhost'):
                 st[f[0]][int(f[1])] = ' '.join(f[2:])
             elif f[0] == 'formmsg':
                 st['formmsg'] = ' '.join(f[1:])
+            elif f[0] in ('addname', 'addfile', 'addmsg'):
+                st[f[0]] = ' '.join(f[1:])
+            elif f[0] == 'addbtn':
+                st.setdefault('addbtn', {})[int(f[1])] = tuple(int(v) for v in f[2:])
             elif f[0] in ('playmsg', 'pbtn', 'pbar', 'hpage', 'hbtn', 'hbar'):
                 pass
             elif f[0] == 'row':
@@ -38049,21 +38053,24 @@ class TestCctv(Base):
 
     def test_night_picture_lamp_and_positions(self):
         p, log, st = self.alone()
-        labels = self.choose(49, 'Always black and white')                  # N
-        self.assertIn('* Smart: lamp on movement', labels)
-        self.assertIn('* Off', labels)
+        ctl.tap(49)                                                         # N: the settings' picture page
+        self.wait(lambda s: s.get('setup', {}).get('page') == '0' and 23 in s['ubtn'] and 30 in s['ubtn'], 'the night and the lamp')
+        self.assertEqual([self.state()['ubtn'][i][4] for i in (23, 30, 25)], [1, 1, 0])       # smart, lamp off
+        self.setup_press(25)                                                # black and white
         self.wait(lambda s: s['ctl'][0]['night'] == '2', 'changed')
         sets = self.lines(log, 'set')
         self.assertEqual(len(sets), 1)
         value = json.loads(sets[0].split(' ', 2)[2])
         self.assertEqual(value[0]['DayNightColor'], '0x00000002')           # that one value, the rest as it was
         self.assertEqual((value[0]['AeSensitivity'], value[0]['PictureFlip'], value[0]['Odd']), (5, '0x1', {'DayNightColors': ['}', ']']}))
-        self.choose(49, 'Always on')
+        self.setup_press(31)                                                # the lamp always on
         self.wait(lambda s: s['ctl'][0]['lamp'] == 'KeepOpen', 'lamp')
         sets = self.lines(log, 'set')
         self.assertEqual(sets[1].split()[1], 'Camera.WhiteLight')
         self.assertEqual(json.loads(sets[1].split(' ', 2)[2]), {'Brightness': 50, 'WorkMode': 'KeepOpen', 'WorkPeriod': {'EHour': 6}})
         self.assertEqual(self.lines(log, 'ptz'), [])
+        ctl.tap(1)
+        self.wait(lambda s: 'setup' not in s and s['view'] == '0', 'the settings closed')
         ctl.tap(25)                                                         # P: the strip of positions
         st = self.wait(lambda s: s['pos']['open'] == '1' and len(s['pset']) == 4, 'the positions')
         self.assertEqual([st['ptile'][n][4] for n in range(1, 5)], [0, 0, 0, 0])          # no pictures yet
@@ -38374,6 +38381,17 @@ class TestCctv(Base):
         self.wait(lambda s: s['view'] == '-1', 'and then all cameras')
         p.terminate()
 
+    # the settings card: its pages, and the numbers of its buttons beyond the camera's own (0..16)
+    PICTURE, DETECTION, ALARMS, ARRIVALS, PEOPLE, CAMERA = range(6)
+
+    def settings(self, key, page):
+        """The settings of the camera shown alone, opened with `key` (None: open already), at `page`."""
+        if key is not None:
+            ctl.tap(key)
+        self.wait(lambda s: s.get('setup', {}).get('open') == '1', 'the settings')
+        ctl.tap(2 + page)                                                   # 1..6
+        self.wait(lambda s: s.get('setup', {}).get('page') == str(page), 'the page')
+
     def setup_press(self, i):
         w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
         x, y, bw, bh = self.state()['ubtn'][i][:4]
@@ -38382,9 +38400,12 @@ class TestCctv(Base):
     def test_the_settings_panel_changes_one_value_at_a_time_and_sets_the_clock(self):
         p, log, st = self.alone()
         ctl.tap(46)                                                         # C
-        st = self.wait(lambda s: s['setup']['known'] == '1' and len(s['ubtn']) == 17, 'the panel')
+        st = self.wait(lambda s: s.get('setup', {}).get('known') == '1' and 0 in s['ubtn'], 'the settings')
         self.assertEqual(st['setup']['card'], '60928')
-        lit = [st['ubtn'][i][4] for i in range(8)]
+        lit = [st['ubtn'][i][4] for i in (0, 1)]
+        self.settings(None, self.DETECTION)
+        lit += [self.state()['ubtn'][i][4] for i in range(2, 8)]
+        self.settings(None, self.PICTURE)
         self.assertEqual(lit, [1, 0, 1, 0, 0, 0, 1, 0])                     # upside down, movement on, medium
         self.assertEqual(self.lines(log, 'set'), [])                        # looking changes nothing
         def changed(n):
@@ -38397,6 +38418,7 @@ class TestCctv(Base):
         name, value = changed(1)
         self.assertEqual((name, value[0]['PictureMirror'], value[0]['PictureFlip'], value[0]['AeSensitivity']), ('Camera.Param', '0x00000001', '0x1', 5))
         self.wait(lambda s: s['ubtn'][1][4] == 1, 'lit')
+        self.settings(None, self.DETECTION)
         self.setup_press(7)                                                 # high
         name, value = changed(2)
         self.assertEqual((name, value), ('Detect.MotionDetect', [{'AlarmType': 0, 'Enable': True, 'EventHandler': {'Level': 9, 'Enable': False}, 'Level': 6}]))
@@ -38406,6 +38428,7 @@ class TestCctv(Base):
         self.wait(lambda s: s['ubtn'][3][4] == 1, 'person')
         self.setup_press(4)                                                 # follow: a number, so a number goes back
         self.assertEqual(changed(4), ('Detect.DetectTrack', {'Enable': 1, 'ReturnTime': 3, 'Sensitivity': 2}))
+        self.settings(None, self.CAMERA)
         self.setup_press(8)                                                 # the clock
         self.wait(lambda s: s['note'] == "Yard: The camera's clock is set", 'set')
         order = self.lines(log, 'order')[0].split(' ', 2)
@@ -38429,8 +38452,8 @@ class TestCctv(Base):
         self.live(1)
         ctl.tap(2)
         self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
-        ctl.tap(46)
-        self.wait(lambda s: s['setup']['known'] == '1', 'the panel')
+        self.settings(46, self.CAMERA)
+        self.wait(lambda s: s['setup']['known'] == '1', 'the camera answered')
         self.setup_press(10)                                                # a picture every "10 s" (here: a second)
         self.wait(lambda s: s['setup']['lapse'] == '10' and int(s['setup']['pictures']) >= 2, 'pictures are kept', 20)
         self.assertEqual([self.state()['ubtn'][i][5] for i in (10, 11, 12)], [1, 0, 0])      # one at a time
@@ -38441,7 +38464,7 @@ class TestCctv(Base):
         self.live(1)
         ctl.tap(2)
         self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
-        ctl.tap(46)
+        self.settings(46, self.CAMERA)
         self.wait(lambda s: s['setup']['lapse'] == '10' and int(s['setup']['pictures']) >= 3, '... and it has gone on', 20)
         self.setup_press(10)                                                # stop: the video is made
         end = time.time() + 20
@@ -38465,10 +38488,12 @@ class TestCctv(Base):
         self.live(1)
         ctl.tap(2)
         self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live' and 0 in s['pad'], 'alone')
-        ctl.tap(46)
-        self.wait(lambda s: s['setup']['known'] == '1', 'the panel')
+        self.settings(46, self.CAMERA)
+        self.wait(lambda s: s['setup']['known'] == '1', 'the camera answered')
         self.setup_press(13)
         self.wait(lambda s: s['note'].startswith('A patrol needs two positions'), 'none are set')
+        ctl.tap(1)                                                          # Esc: the settings close
+        self.wait(lambda s: 'setup' not in s, 'closed')
         ctl.tap(25)                                                         # P
         self.wait(lambda s: s.get('pos', {}).get('open') == '1' and len(s['pset']) == 4, 'the positions')
         w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
@@ -38476,15 +38501,17 @@ class TestCctv(Base):
             x, y, bw, bh = self.state()['pset'][n][:4]
             ctl.click(w['x'] + self.RAIL + x + bw // 2, w['y'] + y + bh // 2)
             self.wait(lambda s: s['ptile'][n][4] == 1, 'kept')
-        ctl.tap(46)
-        self.wait(lambda s: 'setup' in s, 'the panel again')
+        self.settings(46, self.CAMERA)
         self.setup_press(13)                                                # "30 s" (here: 0.6 s at each)
         self.wait(lambda s: s['setup']['patrol'] == '30', 'on')
+        ctl.tap(1)
+        self.wait(lambda s: 'setup' not in s, 'closed again')
         end = time.time() + 10
         while time.time() < end and len([l for l in self.lines(log, 'ptz') if 'Goto' in l]) < 4:
             time.sleep(0.05)
         self.assertEqual([l for l in self.lines(log, 'ptz') if 'Goto' in l][:4], ['ptz GotoPreset 2 5', 'ptz GotoPreset 4 5'] * 2)
         ctl.tap(105)                                                        # a hand on it: the left arrow
+        self.settings(46, self.CAMERA)
         self.wait(lambda s: s['setup']['patrol'] == '0', 'off')
         time.sleep(0.3)
         n = len(self.lines(log, 'ptz'))
@@ -38495,16 +38522,16 @@ class TestCctv(Base):
     def test_the_alarm_menu_saves_what_is_wanted(self):
         p, log, st = self.alone()
         wants = os.path.join(self.dir, 'cctv-alarms.conf')
-        self.choose(38, 'Record the movement')                              # L
+        self.settings(38, self.ALARMS)                                      # L
+        self.setup_press(41)                                                # record
         self.wait(lambda s: s['want'][0] == {'notify': '0', 'record': '1'}, 'record')
-        labels = self.choose(38, 'Show a notification')
-        self.assertIn('* Record the movement', labels)
-        self.wait(lambda s: s['want'][0] == {'notify': '1', 'record': '1'}, 'both')
+        self.setup_press(40)                                                # a notification
+        self.wait(lambda s: s['want'][0] == {'notify': '1', 'record': '1'} and s['ubtn'][40][4] == 1, 'both')
         with open(wants) as f:
             self.assertIn('Yard notify record\n', f.read())
         self.assertEqual(os.stat(wants).st_mode & 0o777, 0o600)
-        self.choose(38, '* Record the movement')
-        self.choose(38, '* Show a notification')
+        self.setup_press(41)
+        self.setup_press(40)
         self.wait(lambda s: s['want'][0] == {'notify': '0', 'record': '0'}, 'neither')
         with open(wants) as f:
             self.assertNotIn('Yard', f.read())
@@ -38522,14 +38549,14 @@ class TestCctv(Base):
         self.live(1)
         ctl.tap(2)
         self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
-        labels = self.choose(38, 'Sound: none...')                          # L
-        self.assertIn('Smart home: none...', ' '.join(labels))
+        self.settings(38, self.ALARMS)                                      # L
+        self.setup_press(42)                                                # the sound
         self.choose(None, 'Bell')
         self.wait(lambda s: s['act'][0]['sound'] == '1', 'the sound')
-        self.choose(38, 'Smart home: none...')
+        self.setup_press(43)
         self.choose(None, 'Lamp on')
         self.wait(lambda s: s['act'][0]['scene'] == 's1', 'the scene')
-        self.choose(38, 'When quiet again: none...')
+        self.setup_press(44)
         self.choose(None, 'Lamp (off)')
         self.wait(lambda s: s['act'][0]['after'] == 's2', 'the one after')
         wants = os.path.join(self.dir, 'cctv-alarms.conf')
@@ -38594,7 +38621,8 @@ class TestCctv(Base):
         self.live(1)
         ctl.tap(2)
         self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
-        self.choose(38, 'Path: leaving / arriving...')                       # L
+        self.settings(38, self.ARRIVALS)
+        self.setup_press(50)                                                # draw the path
         st = self.wait(lambda s: s['path']['open'] == '1' and s['path']['set'] == '0', 'the editor')
         w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
         px, py, pw, ph = st['pic'][0]
@@ -38633,17 +38661,20 @@ class TestCctv(Base):
         time.sleep(0.2)
         self.assertTrue(orange(middle(got[:4])), middle(got[:4]))           # one side leaves,
         self.assertTrue(green(middle(got[4:])), middle(got[4:]))            # the other arrives
-        press(2)                                                            # Swap ends
+        press(0)                                                            # Swap ends
         swapped = got[2:4] + got[0:2] + got[6:8] + got[4:6]
         self.wait(lambda s: s['path']['at'] == ','.join(str(v) for v in swapped), 'swapped')
-        press(1)                                                            # When arriving...
-        self.choose(None, '* Show a notification')
-        self.wait(lambda s: s['way'][1]['notify'] == '0', 'no card when arriving')
-        press(1)
-        self.choose(None, 'Sound: none...')
+        press(2)                                                            # Done
+        self.settings(38, self.ARRIVALS)
+        self.assertEqual([self.state()['ubtn'][i][4] for i in (52, 55)], [1, 1])
+        self.setup_press(55)                                                # arriving: no notification
+        self.wait(lambda s: s['ubtn'][55][4] == 0, 'no card when arriving')
+        self.setup_press(56)                                                # arriving: a sound
         self.choose(None, 'Bell')
-        self.wait(lambda s: s['way'][1]['sound'] == '1' and s['way'][0]['sound'] == '0', 'a sound for arriving only')
+        self.wait(lambda s: s['ubtn'][56][4] == 1 and s['ubtn'][53][4] == 0, 'a sound for arriving only')
         self.assertEqual(saved(), line(swapped) + ' leave arrive-sound=Bell')
+        self.setup_press(50)                                                # change the path
+        self.wait(lambda s: s.get('path', {}).get('open') == '1' and 'setup' not in s, 'the editor again')
         drag(200, 600, 300, 300)                                            # a new first side, left unfinished
         self.wait(lambda s: s['path']['half'] == '1', 'begun anew')
         ctl.tap(105)                                                        # Left: the camera must not move now
@@ -38653,21 +38684,15 @@ class TestCctv(Base):
         self.assertEqual(saved(), line(swapped) + ' leave arrive-sound=Bell')
         time.sleep(0.2)
         self.assertFalse(orange(middle(swapped[:4])), middle(swapped[:4]))  # drawn only while it is set
-        self.choose(38, '* Path: leaving / arriving...')
-        self.wait(lambda s: s['path']['open'] == '1' and s['path']['set'] == '1', 'again')
-        press(3)                                                            # Remove path
+        self.settings(38, self.ARRIVALS)
+        self.setup_press(50)
+        self.wait(lambda s: s.get('path', {}).get('open') == '1' and s['path']['set'] == '1', 'again')
+        press(1)                                                            # Remove path
         self.wait(lambda s: s['path']['set'] == '0', 'gone')
         with open(wants) as f:
             self.assertNotIn('Yard', f.read())
-        press(4)                                                            # Done
+        press(2)                                                            # Done
         self.wait(lambda s: 'open' not in s.get('path', {}), 'done')
-        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
-        def rail_button():                                                  # on the right rail, the 10th that shows (under the bell)
-            ctl.click(w['x'] + w['w'] - self.RAIL // 2, w['y'] + 6 + 9 * 36 + 10 + 16)
-        rail_button()
-        self.wait(lambda s: s.get('path', {}).get('open') == '1', 'the button opens the editor')
-        rail_button()
-        self.wait(lambda s: 'open' not in s.get('path', {}), 'and closes it')
 
     def test_going_along_the_path_is_told_without_waiting_for_the_camera(self):
         self.walker(os.path.join(self.dir, 'sub.h264'), (352, 264), 'up')
@@ -38697,6 +38722,120 @@ class TestCctv(Base):
         w.terminate()
         self.assertEqual(w.wait(10), 0)
 
+    def test_a_person_is_added_in_the_window(self):
+        # the card and what it refuses; the cutting of faces needs the models (client/faceid.h) and an OpenCV sample picture, else that part is not done
+        models = os.path.expanduser('~/.local/share/mellagui/models')
+        samples = '/var/www/html/opencv/opencv-4.x.zip'
+        whole = os.path.exists(os.path.join(models, 'face_recognition_sface_2021dec.onnx')) and os.path.exists(samples)
+        saved = os.path.join(self.dir, 'saved')                             # the list of files begins where the recordings are
+        os.makedirs(saved, exist_ok=True)
+        if whole:
+            import zipfile
+            with zipfile.ZipFile(samples) as z, open(os.path.join(saved, 'lena.jpg'), 'wb') as f:
+                f.write(z.read('opencv-4.x/samples/data/lena.jpg'))
+        port, log = self.camera('')
+        p = self.start('Yard 127.0.0.1:%d admin -\n' % port, MELLAGUI_FACE_MODELS=models)
+        self.live(1)
+        ctl.tap(2)
+        self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
+        self.settings(46, self.PEOPLE)
+        self.setup_press(130)                                               # Add person...
+        self.wait(lambda s: s.get('add', {}).get('open') == '1' and s['add']['known'] == '0', 'the card')
+        ctl.tap(28)                                                         # Enter in the name: on to the file
+        self.wait(lambda s: s['add']['focus'] == '1', 'the file')
+        ctl.tap(28)
+        self.wait(lambda s: s.get('addmsg') == "Write the person's name first.", 'a name is needed')
+        for key in (38, 18, 49, 30):                                        # l e n a
+            ctl.tap(key)
+        self.wait(lambda s: s['addname'] == 'lena' and s['add']['focus'] == '0', 'typed')
+        ctl.tap(28)
+        ctl.tap(28)
+        self.wait(lambda s: s.get('addmsg') == 'Choose a video or a picture from the list.', 'a file is needed')
+        if whole:
+            ctl.tap(108)                                                    # Down: ".."
+            ctl.tap(108)                                                    # Down: the picture
+            ctl.tap(28)
+            st = self.wait(lambda s: s['add']['done'] == '1', 'cut out', 60.0)
+            self.assertEqual((st['add']['added'], st['addmsg']), ('1', '1 picture of lena added.'))
+            folder = os.path.join(self.dir, 'cctv-people', 'lena')
+            self.assertEqual(len([n for n in os.listdir(folder) if n.endswith('.jpg')]), 1)
+            ctl.tap(28)                                                     # Done
+        else:
+            ctl.tap(1)
+        self.wait(lambda s: 'add' not in s and s.get('setup', {}).get('page') == str(self.PEOPLE), 'back on the page')
+        self.assertEqual(self.state()['setup']['people'], '1' if whole else '0')
+        self.assertEqual(self.lines(log, 'ptz'), [])                        # the keys did not move the camera
+        p.terminate()
+
+    def test_who_arrives_is_looked_for_and_greeted(self):
+        # needs the two models (client/faceid.h) and one of OpenCV's sample pictures, neither is part of the repository
+        models = os.path.expanduser('~/.local/share/mellagui/models')
+        samples = '/var/www/html/opencv/opencv-4.x.zip'
+        if not os.path.exists(os.path.join(models, 'face_recognition_sface_2021dec.onnx')) or not os.path.exists(samples):
+            self.skipTest('needs the face models and the sample pictures')
+        import zipfile
+        lena = os.path.join(self.dir, 'cctv-people', 'Lena')
+        os.makedirs(lena)
+        with zipfile.ZipFile(samples) as z, open(os.path.join(lena, 'one.jpg'), 'wb') as f:
+            f.write(z.read('opencv-4.x/samples/data/lena.jpg'))
+        with open(os.path.join(lena, 'sound'), 'w') as f:
+            f.write('Whistle\n')
+        self.walker(os.path.join(self.dir, 'sub.h264'), (352, 264), 'both')          # leaving, then arriving
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-loop', '1', '-i', os.path.join(lena, 'one.jpg'), '-t', '4', '-r', '10', '-c:v', 'libx264',
+                        '-pix_fmt', 'yuv420p', '-g', '10', '-bf', '0', '-x264-params', 'aud=1:repeat-headers=1', '-f', 'h264', os.path.join(self.dir, 'main.h264')],
+                       check=True, timeout=60)
+        with open(os.path.join(self.dir, 'main.size'), 'w') as f:
+            f.write('512 512')
+        told = os.path.join(self.dir, 'told')
+        teller = os.path.join(self.dir, 'teller')
+        with open(teller, 'w') as f:
+            f.write('#!/bin/sh\necho "$@" >> %s\n' % told)
+        os.chmod(teller, 0o700)
+        port, log = self.camera('')
+        conf = os.path.join(self.dir, 'cctv.conf')
+        with open(conf, 'w') as f:
+            f.write('Yard 127.0.0.1:%d admin -\n' % port)
+        os.chmod(conf, 0o600)
+        with open(os.path.join(self.dir, 'cctv-alarms.conf'), 'w') as f:
+            f.write('Yard path=%s arrive arrive-sound=Bell\n' % self.PATH)
+        env = dict(os.environ, MELLAGUI_CCTV_CONF=conf, MELLAGUI_CCTV_NOTIFY=teller, MELLAGUI_CCTV_DIR=os.path.join(self.dir, 'saved'), MELLAGUI_FACE_MODELS=models)
+        env.pop('WAYLAND_DISPLAY', None)
+        env.pop('MELLAGUI_CCTV_PEOPLE', None)
+        w = subprocess.Popen([self.EXE, '--watch'], env=env)
+        self.addCleanup(lambda: (w.poll() is None) and (w.kill(), w.wait()))
+        def cards():
+            if not os.path.exists(told):
+                return []
+            with open(told) as f:
+                return f.read().splitlines()
+        end = time.time() + 60
+        while time.time() < end and len(cards()) < 2:
+            time.sleep(0.05)
+        # her own sound, not the one of arriving, and the first card names none
+        self.assertEqual(cards()[:2], ['Camera Yard Someone is arriving', 'Camera Yard Lena is arriving - sound: Whistle'])
+        self.assertIn('claim Main', self.lines(log, 'claim'))
+        self.assertEqual(os.stat(os.path.join(self.dir, 'cctv-people', '.prints')).st_mode & 0o777, 0o600)
+        w.terminate()
+        self.assertEqual(w.wait(10), 0)
+
+    def test_a_person_s_sound_is_chosen_in_the_settings(self):
+        ann = os.path.join(self.dir, 'cctv-people', 'Ann')
+        os.makedirs(ann)
+        open(os.path.join(ann, 'one.jpg'), 'w').close()                    # (only counted here, never looked at)
+        p, log, st = self.alone()
+        self.settings(46, self.PEOPLE)
+        self.wait(lambda s: s['setup']['people'] == '1' and 90 in s['ubtn'], 'Ann')
+        self.setup_press(90)
+        self.choose(None, 'Bell')
+        self.wait(lambda s: s['ubtn'][90][4] == 1, 'chosen')
+        with open(os.path.join(ann, 'sound')) as f:
+            self.assertEqual(f.read(), 'Bell\n')
+        self.setup_press(90)
+        self.choose(None, 'None')
+        self.wait(lambda s: s['ubtn'][90][4] == 0, 'none again')
+        self.assertFalse(os.path.exists(os.path.join(ann, 'sound')))
+        p.terminate()
+
     def test_the_help_has_pages(self):
         port, log = self.camera('')
         self.start('Yard 127.0.0.1:%d admin -\n' % port)
@@ -38722,6 +38861,26 @@ class TestCctv(Base):
         ctl.tap(59)
         closed('F1 closes')
 
+    def test_a_face_is_found_and_told_from_another(self):
+        # needs the two models (client/faceid.h) and OpenCV's sample pictures, neither is part of the repository
+        models = os.path.expanduser('~/.local/share/mellagui/models')
+        samples = '/var/www/html/opencv/opencv-4.x.zip'
+        if not os.path.exists(os.path.join(models, 'face_recognition_sface_2021dec.onnx')) or not os.path.exists(samples):
+            self.skipTest('needs the face models and the sample pictures')
+        import zipfile
+        with zipfile.ZipFile(samples) as z:
+            for name in ('lena.jpg', 'messi5.jpg'):
+                with open(os.path.join(self.dir, name), 'wb') as f:
+                    f.write(z.read('opencv-4.x/samples/data/' + name))
+        def alike(name):
+            out = subprocess.run([self.EXE, '--face-test', os.path.join(self.dir, name), os.path.join(self.dir, 'lena.jpg')], capture_output=True, text=True,
+                                 check=True, timeout=60, env=dict(os.environ, MELLAGUI_FACE_MODELS=models)).stdout
+            found = [l.split() for l in out.splitlines() if ' face ' in l]
+            self.assertEqual(len(found), 1, out)
+            return float(found[0][-1])
+        self.assertGreater(alike('lena.jpg'), 0.99)
+        self.assertLess(alike('messi5.jpg'), 0.3)
+
     def test_a_camera_can_be_a_card_on_the_desktop(self):
         gadgets = os.path.join(self.dir, 'gadgets')
         card = os.path.join(self.dir, 'card')
@@ -38730,8 +38889,8 @@ class TestCctv(Base):
         self.live(1)
         ctl.tap(2)
         self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
-        ctl.tap(46)
-        self.wait(lambda s: s['setup']['known'] == '1', 'the panel')
+        self.settings(46, self.CAMERA)
+        self.wait(lambda s: s['setup']['known'] == '1', 'the camera answered')
         def cards():                                # (the compositor lists no gadgets among its windows: the processes)
             return subprocess.run(['pgrep', '-f', 'mellagui-cctv.*%s.*--card' % self.dir], capture_output=True, text=True).stdout.split()
         def gone():
@@ -38772,7 +38931,8 @@ class TestCctv(Base):
         self.live(1)
         ctl.tap(2)
         self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
-        self.choose(38, 'Sound: none...')                                   # L
+        self.settings(38, self.ALARMS)                                      # L
+        self.setup_press(42)
         first = self.choose(None, 'More sounds...')
         self.assertEqual(len(first), 12)
         self.choose(None, 'own8')
@@ -38780,7 +38940,7 @@ class TestCctv(Base):
         self.wait(lambda s: s['act'][0]['sound'] == '1', 'the sound')
         with open(wants) as f:
             self.assertIn('Yard sound=own8\n', f.read())
-        self.choose(38, '* Sound: own8...')
+        self.setup_press(42)
         labels = self.choose(None, '* More sounds...')                      # the chosen one is on the other page
         self.assertNotIn('* None', labels)
         second = self.choose(None, 'First ones...')
@@ -38795,8 +38955,8 @@ class TestCctv(Base):
         self.live(1)
         ctl.tap(2)
         self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
-        ctl.tap(46)                                                         # C
-        self.wait(lambda s: s['setup']['known'] == '1', 'the panel')
+        self.settings(46, self.DETECTION)                                   # C
+        self.wait(lambda s: s['setup']['known'] == '1', 'the camera answered')
         for i in (3, 2):                                                    # Person off, then Movement off
             if self.state()['ubtn'][i][4]:
                 self.setup_press(i)

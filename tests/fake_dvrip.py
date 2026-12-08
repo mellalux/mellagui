@@ -5,6 +5,7 @@
 
 DIR holds main.h264 and sub.h264 (Annex B, an access unit delimiter in front of every frame, no B frames); they are sent over and over, ten
 frames a second, cut into messages anywhere. Prints "port N" when it listens; every login, claim and start is a line on stdout. A file
+With a file DIR/live the two streams go by one clock, as a live camera's do: a stream begins where the clock is (at the next key frame), not at the start.
 DIR/drop, when it appears, is removed and the stream's connection is closed (a camera that goes away for a moment).
 DIR/alarm ("EVENT Start|Stop"), when it appears, is removed and told to whoever asked for alarms. DIR/files.json lists the recordings of the
 card; each, fetched, is 30 pictures of the small stream with six seconds of sound, sent slowly while DIR/slow is there. Played ("Start") it is as long as
@@ -79,6 +80,7 @@ class Camera:
         self.folder, self.password = folder, password
         self.claimed = {}               # (session, stream type) -> the data connection
         self.sessions = 41
+        self.began = None               # DIR/live: when the first stream was started
         self.config = {"Camera.Param": PARAM, "Camera.WhiteLight": LAMP, "fVideo.Volume": [{"AudioMode": "Single", "LeftVolume": 78, "RightVolume": 78}],
                        # (the same names deeper inside must be left alone)
                        "Detect.MotionDetect": [{"AlarmType": 0, "Enable": True, "EventHandler": {"Level": 9, "Enable": False}, "Level": 3}],
@@ -91,12 +93,19 @@ class Camera:
         w, h = (int(v) for v in open(os.path.join(self.folder, name + ".size")).read().split())
         pending = b""
         n = 0
+        if os.path.exists(os.path.join(self.folder, "live")):
+            if self.began is None:
+                self.began = time.time()
+            n = int((time.time() - self.began) * 10)
+            while not units[n % len(units)][0]:
+                n += 1
+            time.sleep(max(0.0, n / 10 - (time.time() - self.began)))
         try:
             while True:
                 key, unit = units[n % len(units)]
                 n += 1
                 if key:
-                    head = struct.pack("<4sBBBBII", b"\x00\x00\x01\xfc", 2, 10, w // 8, h // 8, 0, len(unit))
+                    head = struct.pack("<4sBBBBII", b"\x00\x00\x01\xfc", 2, 10, min(w // 8, 255), min(h // 8, 255), 0, len(unit))
                 else:
                     head = struct.pack("<4sI", b"\x00\x00\x01\xfd", len(unit))
                 pending += head + unit + struct.pack("<4sBBH", b"\x00\x00\x01\xfa", 14, 2, 800) + TONE
@@ -138,7 +147,7 @@ class Camera:
         data = b""
         for n in range(30):
             key, unit = units[n % len(units)]
-            head = struct.pack("<4sBBBBII", b"\x00\x00\x01\xfc", 2, 10, w // 8, h // 8, 0, len(unit)) if key else struct.pack("<4sI", b"\x00\x00\x01\xfd", len(unit))
+            head = struct.pack("<4sBBBBII", b"\x00\x00\x01\xfc", 2, 10, min(w // 8, 255), min(h // 8, 255), 0, len(unit)) if key else struct.pack("<4sI", b"\x00\x00\x01\xfd", len(unit))
             data += head + unit + struct.pack("<4sBBH", b"\x00\x00\x01\xfa", 14, 2, 1600) + TONE + TONE      # (6 s of sound: not the rate the stream claims)
         try:
             for at in range(0, len(data), 900):

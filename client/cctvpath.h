@@ -32,6 +32,12 @@
 
 enum { CCTV_LEAVING, CCTV_ARRIVING, CCTV_WAYS };
 
+/* A further bit of cctv_walk_picture: something as big as a person has come into view and moves (once for each such thing). It comes before the ways are
+ * known: time to look at faces. */
+#define CCTV_SOMEBODY (1u << CCTV_WAYS)
+#define CCTV_SOMEBODY_CELLS 100
+#define CCTV_SOMEBODY_MOVED 0.12
+
 struct cctv_walk;
 
 struct cctv_walk *cctv_walk_new(const int path[CCTV_PATH_N]);

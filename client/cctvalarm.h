@@ -16,6 +16,9 @@
  * A camera can have a PATH (cctvpath.h), kept as `path=X1,Y1,...,X4,Y4`, with actions of its own for each way along it: `leave` / `arrive` (a card),
  * `leave-sound=S` / `arrive-sound=S` and `leave-scene=ID` / `arrive-scene=ID`. While one of them is wanted the watcher watches the camera's small stream
  * all the time (it does not wait for the camera's alarms); the same way is acted on at most once in CCTV_WAY_EVERY_MS.
+ *
+ * When people are known by their faces (cctvpeople.h), somebody coming along the path is named by a helper process (cctvwho.h) that is started as soon as
+ * something of a person's size moves, often before the way is known. A card says the name; the person's own sound is played instead of arriving's.
  */
 
 #include <stdbool.h>

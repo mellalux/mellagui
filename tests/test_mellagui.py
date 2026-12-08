@@ -22850,6 +22850,28 @@ class TestMahjong(Base):
         self.wait(lambda s: s['state']['won'] == 1 and s['state']['wins'] == 1 and s['state']['prompt'] == 2)
         self.assertIn('won = 1', open(os.path.join(self.cfg, 'mellagui', 'mahjong.conf')).read())
 
+    def test_the_layout_list_deals_another_layout(self):
+        self.start('--seed', '5')
+        st = self.wait(lambda s: s['state']['left'] == 144 and 'Layout' in s['btn'])
+        b = st['btn']['Layout']
+        self.click(b['x'] + b['w'] // 2, b['y'] + b['h'] // 2)
+        end = time.time() + 4
+        entries = []
+        while not entries and time.time() < end:
+            entries = [line for line in ctl.cmd('dockmenu') if line.startswith('entry ')]
+            time.sleep(0.05)
+        self.assertEqual(len(entries), 4, entries)
+        self.assertIn('Quick - 48 tiles', entries[0])
+        v = dict(part.split('=') for part in entries[0].split('"')[2].split())
+        ctl.click(int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2)
+        st = self.wait(lambda s: s['state']['layout'] == 0 and s['state']['left'] == 48 and 'hint' in s)
+        self.assertIn('layout = quick', open(os.path.join(self.cfg, 'mellagui', 'mahjong.conf')).read())
+        a, b = st['hint']
+        self.click_tile(st, a)
+        self.wait(lambda s: s['state']['sel'] == a)
+        self.click_tile(st, b)
+        self.wait(lambda s: s['state']['left'] == 46 and s['state']['gone'] == 0)              # the pair has faded away
+
     def test_no_pair_free_is_mixed(self):
         self.start('--setup', 'stuck')
         self.wait(lambda s: s['state']['left'] == 4 and s['state']['pairs'] == 0)

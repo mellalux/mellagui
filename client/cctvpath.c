@@ -48,6 +48,7 @@ struct shape {
 
 struct track {
     bool used, anchored, came, inside;  /* came: it was first seen at the exit; inside: it has been in the door's half */
+    bool somebody;                      /* CCTV_SOMEBODY has been said of it */
     unsigned told;
     double cx, cy, fx, fy;
     int count, miss, age;
@@ -290,6 +291,10 @@ unsigned cctv_walk_picture(struct cctv_walk *c, const uint8_t *grey)
             now |= 1u << CCTV_LEAVING;
         told |= now & ~t->told;
         t->told |= now;
+        if (!t->somebody && t->age >= SURE && s[i].cells >= CCTV_SOMEBODY_CELLS && fabs(along - t->from) >= CCTV_SOMEBODY_MOVED) {
+            t->somebody = true;
+            told |= CCTV_SOMEBODY;
+        }
     }
     for (int k = 0; k < TRACKS; k++)
         if (c->t[k].used && !seen[k] && ++c->t[k].miss > LOST)
@@ -381,6 +386,8 @@ int cctv_path_test(const char *file, const int path[CCTV_PATH_N], const char *ff
         if (verbose)
             printf("%.2f\n", i / 12.0);
         unsigned x = cctv_walk_picture(c, all + (size_t)i * PIX);
+        if ((x & CCTV_SOMEBODY) && verbose)
+            printf("%.1f somebody\n", i / 12.0);
         if (x & 1u << CCTV_LEAVING)
             printf("%.1f leaving\n", i / 12.0);
         if (x & 1u << CCTV_ARRIVING)

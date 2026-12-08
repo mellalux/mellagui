@@ -316,7 +316,7 @@ static int game_pairs(const struct game *g, int *ha, int *hb)
 #define STAT_H 24
 #define MAX_UNDO 256
 #define MAX_GONE 8
-#define GONE_MS 340                                         /* how long a pair that was taken takes to fade away */
+#define GONE_MS 800                                         /* how long a pair that was taken takes to fade away */
 
 enum prompt { P_NONE, P_NEW, P_WON, P_STUCK, P_HELP };
 enum { B_NEW, B_LAYOUT, B_UNDO, B_HINT, B_SHUFFLE, B_DIM, B_HELP, B_COUNT };
@@ -756,7 +756,7 @@ static void paint_gone(struct app *a, const struct lay *L, const struct gone *g,
     if (!a->face[g->kind])
         a->face[g->kind] = tileart_tile(g->kind, a->sfw, a->sfh, a->sd);
     const uint32_t *src = a->face[g->kind];
-    double scale = 1.0 + 0.3 * t, alpha = t < 0.25 ? 1.0 : 1.0 - (t - 0.25) / 0.75, light = t < 0.25 ? t * 4 : 1.0;
+    double scale = 1.0 + 0.3 * t, alpha = t < 0.4 ? 1.0 : 1.0 - (t - 0.4) / 0.6, light = t < 0.25 ? t * 4 : 1.0;
     int dw = (int)(sw * scale), dh = (int)(sh * scale);
     uint32_t *img = src && dw > 0 && dh > 0 ? malloc((size_t)dw * (size_t)dh * 4) : NULL;
     if (!img)

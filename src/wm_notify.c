@@ -143,7 +143,7 @@ void lm_wm_notify(struct lm_wm *wm, const char *title, const char *body, int tim
     }
     if (!wm->srv->config.dnd) {
         notify_card(wm, title, body, timeout_ms);
-        if (wm->srv->config.tom && wm->srv->settings) {                /* (Tom starts at it) */
+        if ((wm->srv->config.tom || pet_any(wm)) && wm->srv->settings) {        /* (Tom starts at it) */
             wm->pet_notes++;
             lm_settings_changed(wm->srv->settings);
         }

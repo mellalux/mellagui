@@ -128,6 +128,7 @@ struct wm_win {
     /* (of the window the cards belong to) where the user left its floating panel [0] and its tool panel [1], from its corner */
     int32_t kept_x[2], kept_y[2];
     bool kept[2];
+    struct wm_pet *pet;         /* a cat's window (win_is_pet): what the wm keeps for it (wm_pet.c), NULL until it is needed */
 };
 
 struct wm_popup {
@@ -280,20 +281,14 @@ struct lm_wm {
     pid_t cal_pid;                      /* the calendar program we started (0 = none) */
     pid_t desk_pid[8];                  /* the desktop programs, one for every output from the left (0 = none): wm_desktop.c */
     bool desk_started;                  /* the first desktops_sync ran (the compositor is listening) */
-    pid_t pet_pid;                      /* mellagui-tom, 0 = not running: wm_pet.c */
-    int32_t pet_x, pet_y;               /* where its window is wanted: from the floor's left end, and above the floor */
-    char pet_dock[48];                  /* the `tom-dock` the program was told last */
-    bool pet_hidden;                    /* the `tom-hidden` the program was told last */
+    pid_t pet_pid;                      /* the mellagui-tom the setting `tom` started, 0 = not running: wm_pet.c (others may have been started by hand) */
+    char pet_dock[48];                  /* the `tom-dock` the programs were told last */
+    bool pet_hidden;                    /* the `tom-hidden` they were told last */
     unsigned pet_notes;                 /* notification cards shown so far (`tom-notes`) */
-    int pet_on, pet_on_next;            /* what he stands on: 0 floor (or in the air), a window's id (`perch`; applied by `place`) */
-    char pet_ledges[1400];               /* the ledges the program was told last */
-    struct lm_timer *pet_timer;         /* looks for changed ledges while he is there */
-    bool pet_held;                      /* the user carries him by the scruff (`pet_grab`) */
+    struct lm_timer *pet_timer;         /* looks for changed ledges while a cat is there */
+    struct lm_window *pet_held;         /* the cat the user carries by the scruff (`pet_grab`), NULL none */
     struct lm_pointer_grab pet_grab;
-    int32_t pet_ptr_x, pet_ptr_y;       /* the `pointer` the program is to be told: from the floor, and whether it is on him */
-    bool pet_ptr_over, pet_ptr_dirty;
-    uint32_t pet_ptr_ms;                /* when it was last told */
-    int pet_span;                       /* the floor's width the program was told last */
+    int pet_span;                       /* the floor's width they were told last */
     bool cal_pending;                   /* a click started it: show it when its window appears */
     uint64_t cal_pending_ms;
     struct lm_rect cal_clock;           /* where the clock was clicked (the calendar opens under it) */
@@ -348,8 +343,8 @@ struct lm_wm {
     int osk_press_x, osk_press_y;
     struct lm_osk_place osk_start;   /* the place when the drag began */
     uint32_t osk_down_code, osk_down_mods;   /* what was pressed for the held key: its code and the latched modifiers pressed with it */
-    bool menu_open;             /* a menu is showing in the card menu_rect: the dock icon's (owner 0, for dock item menu_dock_item) or a program's (owner 1); 2 a launcher field's, 3 a window's, 4 the magnifier's */
-    struct lm_window *menu_window;      /* owner 3: the window whose title bar / taskbar button was right-clicked */
+    bool menu_open;             /* a menu is showing in the card menu_rect: the dock icon's (owner 0, for dock item menu_dock_item) or a program's (owner 1); 2 a launcher field's, 3 a window's, 4 the magnifier's, 5 a cat's (Tom) */
+    struct lm_window *menu_window;      /* owner 3: the window whose title bar / taskbar button was right-clicked; 5: the cat */
     int menu_owner, menu_dock_item, menu_sel, menu_n;
     struct lm_rect menu_rect;
     char menu_title[LM_DOCK_NAME_MAX], menu_label[LM_MENU_MAX][48];
@@ -524,7 +519,14 @@ bool win_is_pet(const struct lm_window *w);
 void pet_map(struct lm_wm *wm, struct lm_window *w);
 void pet_fit(struct lm_wm *wm);                                     /* the outputs or the dock changed */
 bool pet_place(struct lm_wm *wm, struct lm_surface *surface, int32_t x, int32_t y);     /* false: not his surface */
-void pet_stop(struct lm_wm *wm);
+void pet_stop(struct lm_wm *wm);                                    /* ends the program the setting started */
+void pet_finish(struct lm_wm *wm);                                  /* the wm goes */
+void pet_gone(struct lm_wm *wm, struct lm_window *w);               /* any window is destroyed */
+bool pet_any(const struct lm_wm *wm);                               /* is a cat on the screen (also one started by hand)? */
+bool pet_menu_press(struct lm_wm *wm, const struct lm_pick *pick);  /* a right press on a cat opens its menu */
+void pet_menu_open(struct lm_wm *wm, struct lm_window *w);          /* wm_menu.c */
+void pet_menu_chosen(struct lm_wm *wm, int which);                  /* ... 0 another cat, 1 shut down wm->menu_window's */
+bool pet_room(const struct lm_wm *wm);                              /* may there be another cat? */
 void pet_follow(struct lm_wm *wm);                                  /* a window moved: Tom goes with the one he is on */
 bool pet_press(struct lm_wm *wm, const struct lm_pick *pick);        /* a left press on him picks him up; true = the click is his */
 void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick);      /* the pointer moved: tell the program (and whether it strokes him) */

@@ -1,6 +1,8 @@
 /* Part of the window manager (see wm_priv.h): Tom, the cat on the desktop.
  *
- * `mellagui-tom` is a program of its own, started while the setting `tom` is on. Its window (app id "mellagui.tom") stands on the bottom edge of the
+ * `mellagui-tom` is a program of its own, started while the setting `tom` is on; more of them can be started by hand, and every one is a cat of its
+ * own (struct wm_pet: where it is, what it stands on, what its program was told). A right press on a cat opens a menu: "Another Tom" starts another
+ * cat; "Shut down" (the one the setting started: the setting goes off; another: its window is asked to close). Its window (app id "mellagui.tom") stands on the bottom edge of the
  * first output, or above it where the program says (on the dock, or in the air on the way there). It has no frame, is on every workspace,
  * never focused and left out of every list (win_is_aux) and out of the ordinary pointer picking. Its input region is the shape of the cat: a left press
  * there picks him up (pet_press, a pointer grab of its own), everything else goes to what is behind. Where it is is the program's to say (mellagui_menu_v1 `place`: x from the floor's left end, y = how high above the
@@ -17,12 +19,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "launchers.h"
 #include "menu.h"
 #include "seat.h"
 #include "surface.h"
 #include "lock.h"
+#include "settings.h"
 #include "protocol.h"
 #include "wm_priv.h"
 
@@ -69,13 +73,41 @@ void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n)
 #define PET_STAND 130                   /* a window above covers a stretch when it reaches into this much over it */
 #define PET_NARROW 100                  /* a stretch narrower than this is no place for a cat */
 
-static struct lm_window *pet_window(const struct lm_wm *wm)
+#define PET_MAX 32                      /* cats that are looked after at once */
+
+/* What the wm keeps for one cat's window. */
+struct wm_pet {
+    int32_t x, y;                       /* where the window is wanted: from the floor's left end, and above the floor */
+    int on, on_next;                    /* what he stands on: 0 floor (or in the air), a window's id (`perch`; applied by `place`) */
+    char ledges[1400];                  /* the ledges its program was told last */
+    int32_t ptr_x, ptr_y;               /* the `pointer` the program is to be told: from the floor, and whether it is on him */
+    bool ptr_over, ptr_dirty;
+    uint32_t ptr_ms;                    /* when it was last told */
+    bool own;                           /* MellaGUI's own program (only such a one takes the pointer's buttons) */
+};
+
+static struct wm_pet *pet_of(struct lm_window *w)
 {
+    if (!WIN(w)->pet)
+        WIN(w)->pet = calloc(1, sizeof(struct wm_pet));
+    return WIN(w)->pet;
+}
+
+/* The cats on the screen, the lowest first (as they are painted). */
+static int pets(const struct lm_wm *wm, struct lm_window **out)
+{
+    int n = 0;
     struct lm_window *w;
     lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link)
-        if (w->mapped && win_is_pet(w))
-            return w;
-    return NULL;
+        if (n < PET_MAX && w->mapped && win_is_pet(w) && WIN(w)->pet)
+            out[n++] = w;
+    return n;
+}
+
+bool pet_any(const struct lm_wm *wm)
+{
+    struct lm_window *all[PET_MAX];
+    return pets(wm, all) > 0;
 }
 
 static bool shown_here(const struct lm_wm *wm, const struct lm_window *w)
@@ -116,8 +148,8 @@ static int free_sides(const struct lm_wm *wm, const struct lm_output *o, const s
     return sides;
 }
 
-/* "id,wx,x0,x1,top,wr,bottom,sides;..." (menu.h `ledges`): for every ordinary window with room above it the stretches of its top that no window above covers. */
-static void ledges_text(const struct lm_wm *wm, char *out, size_t n)
+/* "id,wx,x0,x1,top,wr,bottom,sides;..." (menu.h `ledges`, for the cat that stands on window `stands`): for every ordinary window with room above it the stretches of its top that no window above covers. */
+static void ledges_text(const struct lm_wm *wm, int stands, char *out, size_t n)
 {
     out[0] = 0;
     struct lm_output *o = wm->srv->backend ? lm_output_primary(wm->srv) : NULL;
@@ -173,16 +205,16 @@ static void ledges_text(const struct lm_wm *wm, char *out, size_t n)
             count++;
         }
     }
-    struct lm_window *on = perch_window(wm, wm->pet_on);            /* no footing left on his window (too high, covered, maximized): still say */
+    struct lm_window *on = perch_window(wm, stands);                /* no footing left on his window (too high, covered, maximized): still say */
     if (on) {                                                       /* where it is, with an empty stretch, so that he falls from there */
         char key[16];
-        snprintf(key, sizeof(key), "%d,", wm->pet_on);
+        snprintf(key, sizeof(key), "%d,", stands);
         size_t kl = strlen(key);
         for (const char *e = out; *e; e = strchr(e, ';') + 1)
             if (!strncmp(e, key, kl))
                 return;
         struct lm_rect r = frame_outer(on);
-        int k = snprintf(out + len, n - len, "%d,%d,0,0,%d,%d,%d,0;", wm->pet_on, r.x - o->x, o->y + o->height - r.y, r.x + r.w - o->x, o->y + o->height - (r.y + r.h));
+        int k = snprintf(out + len, n - len, "%d,%d,0,0,%d,%d,%d,0;", stands, r.x - o->x, o->y + o->height - r.y, r.x + r.w - o->x, o->y + o->height - (r.y + r.h));
         if (k < 0 || (size_t)k >= n - len)
             out[len] = 0;
     }
@@ -209,23 +241,24 @@ static void wobble_offset(const struct lm_wm *wm, const struct lm_window *on, in
 static void pet_put(struct lm_wm *wm, struct lm_window *w)
 {
     int32_t fx, fw, fy;
-    if (wm->pet_held || !floor_of(wm, &fx, &fw, &fy))
+    struct wm_pet *pet = WIN(w)->pet;
+    if (!pet || wm->pet_held == w || !floor_of(wm, &fx, &fw, &fy))
         return;
     int32_t x, y;
-    struct lm_window *on = perch_window(wm, wm->pet_on);
+    struct lm_window *on = perch_window(wm, pet->on);
     if (on) {
         struct lm_rect r = frame_outer(on);
-        x = r.x + wm->pet_x;
-        y = r.y - w->height - wm->pet_y;
+        x = r.x + pet->x;
+        y = r.y - w->height - pet->y;
         int32_t dx, dy;
         wobble_offset(wm, on, x + w->width / 2, &dx, &dy);
         x += dx;
         y += dy;
-    } else if (wm->pet_on > 0) {
+    } else if (pet->on > 0) {
         return;                                                     /* (his window has gone: he stays where he was until the program says) */
     } else {
-        x = fx + LM_CLAMP(wm->pet_x, -w->width / 2, LM_MAX(fw - w->width / 2, 0));      /* (his middle stays on the screen) */
-        y = fy - w->height - LM_MAX(wm->pet_y, 0);
+        x = fx + LM_CLAMP(pet->x, -w->width / 2, LM_MAX(fw - w->width / 2, 0));         /* (his middle stays on the screen) */
+        y = fy - w->height - LM_MAX(pet->y, 0);
     }
     if (x == w->x && y == w->y)
         return;
@@ -241,10 +274,9 @@ static void pet_put(struct lm_wm *wm, struct lm_window *w)
 
 void pet_follow(struct lm_wm *wm)
 {
-    struct lm_window *w = wm->pet_pid > 0 && !wm->pet_held ? pet_window(wm) : NULL;
-    if (!w)
-        return;
-    pet_put(wm, w);
+    struct lm_window *all[PET_MAX];
+    for (int i = 0, n = pets(wm, all); i < n; i++)
+        pet_put(wm, all[i]);
 }
 
 /* Is he to be seen now? (Not over a full screen video, nor the overview, nor a locked screen.) */
@@ -292,15 +324,16 @@ static void pet_let_go(struct lm_wm *wm)
 {
     if (!wm->pet_held)
         return;
-    wm->pet_held = false;
     lm_seat_set_cursor_override(wm->srv->seat, LM_CURSOR_NONE);
-    struct lm_window *w = pet_window(wm);
+    struct lm_window *w = wm->pet_held;
+    wm->pet_held = NULL;
     int32_t fx, fw, fy;
-    if (!w || !floor_of(wm, &fx, &fw, &fy))
+    struct wm_pet *pet = WIN(w)->pet;
+    if (!w->mapped || !floor_of(wm, &fx, &fw, &fy))
         return;
-    wm->pet_on = wm->pet_on_next = 0;
-    wm->pet_x = w->x - fx;
-    wm->pet_y = fy - (w->y + w->height);
+    pet->on = pet->on_next = 0;
+    pet->x = w->x - fx;
+    pet->y = fy - (w->y + w->height);
     pet_tell(wm, w, false);
 }
 
@@ -316,9 +349,8 @@ static void pet_grab_motion(struct lm_pointer_grab *g, uint32_t time_ms, double 
 {
     (void)time_ms;
     struct lm_wm *wm = g->data;
-    struct lm_window *w = pet_window(wm);
-    if (w)
-        pet_carry(wm, w, x, y);
+    if (wm->pet_held && wm->pet_held->mapped)
+        pet_carry(wm, wm->pet_held, x, y);
 }
 
 static void pet_grab_button(struct lm_pointer_grab *g, uint32_t time_ms, uint32_t button, bool pressed)
@@ -373,33 +405,65 @@ static bool pet_under(struct lm_wm *wm, struct lm_window *w, const struct lm_pic
 
 static void pet_pointer_send(struct lm_wm *wm, struct lm_window *w, uint32_t now)
 {
-    wm->pet_ptr_dirty = false;
-    wm->pet_ptr_ms = now;
-    lm_menu_pointer(wm->srv, w->surface->resource->client, wm->pet_ptr_x, wm->pet_ptr_y, wm->pet_ptr_over);
+    struct wm_pet *pet = WIN(w)->pet;
+    pet->ptr_dirty = false;
+    pet->ptr_ms = now;
+    lm_menu_pointer(wm->srv, w->surface->resource->client, pet->ptr_x, pet->ptr_y, pet->ptr_over);
 }
 
 void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick)
 {
-    struct lm_window *w = wm->pet_pid > 0 && wm->srv->seat ? pet_window(wm) : NULL;
+    struct lm_window *all[PET_MAX];
+    int n = wm->srv->seat ? pets(wm, all) : 0;
     int32_t fx, fw, fy;
-    if (!w || wm->pet_held || !pet_shown(wm, w) || !floor_of(wm, &fx, &fw, &fy))
+    if (!n || !floor_of(wm, &fx, &fw, &fy))
         return;
     double px, py;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
-    bool over = pet_under(wm, w, pick, PET_STROKE_REACH), changed = over != wm->pet_ptr_over;
-    wm->pet_ptr_x = (int32_t)px - fx;
-    wm->pet_ptr_y = fy - (int32_t)py;
-    wm->pet_ptr_over = over;
-    wm->pet_ptr_dirty = true;
     uint32_t now = lm_now_msec32();
-    if (changed || now - wm->pet_ptr_ms >= 30)
-        pet_pointer_send(wm, w, now);                               /* (what is held back goes out with the next tick) */
+    bool taken = false;
+    for (int i = n - 1; i >= 0; i--) {                              /* the top one first: only one is stroked */
+        struct lm_window *w = all[i];
+        struct wm_pet *pet = WIN(w)->pet;
+        if (wm->pet_held == w || !pet->own || !pet_shown(wm, w))
+            continue;
+        bool over = !wm->pet_held && !taken && pet_under(wm, w, pick, PET_STROKE_REACH), changed = over != pet->ptr_over;
+        taken = taken || over;
+        pet->ptr_x = (int32_t)px - fx;
+        pet->ptr_y = fy - (int32_t)py;
+        pet->ptr_over = over;
+        pet->ptr_dirty = true;
+        if (changed || now - pet->ptr_ms >= 30)
+            pet_pointer_send(wm, w, now);                           /* (what is held back goes out with the next tick) */
+    }
+}
+
+/* The cat right under the pointer, NULL none. */
+static struct lm_window *pet_hit(struct lm_wm *wm, const struct lm_pick *pick)
+{
+    struct lm_window *all[PET_MAX];
+    for (int i = (wm->srv->seat ? pets(wm, all) : 0) - 1; i >= 0; i--)
+        if (WIN(all[i])->pet->own && pet_under(wm, all[i], pick, 0))
+            return all[i];
+    return NULL;
+}
+
+/* He is painted over the other cats from now on. */
+static void pet_to_top(struct lm_wm *wm, struct lm_window *w)
+{
+    struct lm_window *all[PET_MAX];
+    int n = pets(wm, all);
+    if (n < 2 || all[n - 1] == w)
+        return;
+    lm_list_remove(&w->link);
+    lm_list_insert(&all[n - 1]->link, &w->link);
+    damage_frame(wm, w);
 }
 
 bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
 {
-    struct lm_window *w = wm->pet_pid > 0 && wm->srv->seat ? pet_window(wm) : NULL;
-    if (!w || wm->pet_held || wm->grab_kind != GRAB_NONE || !pet_under(wm, w, pick, 0))          /* (to be picked up he must be hit) */
+    struct lm_window *w = wm->pet_held || wm->grab_kind != GRAB_NONE ? NULL : pet_hit(wm, pick);       /* (to be picked up he must be hit) */
+    if (!w)
         return false;
     double px, py;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
@@ -407,55 +471,108 @@ bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
     wm->pet_grab.data = wm;
     if (lm_seat_pointer_grab(wm->srv->seat, &wm->pet_grab) < 0)
         return false;
-    wm->pet_held = true;
+    wm->pet_held = w;
+    pet_to_top(wm, w);
     lm_seat_set_cursor_override(wm->srv->seat, LM_CURSOR_MOVE);
     pet_carry(wm, w, px, py);
     return true;
 }
 
-bool pet_scene(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data)
+bool pet_menu_press(struct lm_wm *wm, const struct lm_pick *pick)
 {
-    struct lm_window *w = pet_window(wm);
-    if (!pet_shown(wm, w))
-        return true;
-    int32_t ox, oy;
-    win_origin(w, &ox, &oy);
-    struct lm_rect r = frame_outer(w);
-    if (clip && !lm_rect_overlaps(&r, clip))
-        return true;
-    struct lm_scene_item it;
-    memset(&it, 0, sizeof(it));
-    it.kind = LM_SCENE_SURFACE;
-    it.u.surface.root = w->surface;
-    it.u.surface.x = ox;
-    it.u.surface.y = oy;
-    return fn(&it, data);
+    struct lm_window *w = wm->pet_held || wm->grab_kind != GRAB_NONE ? NULL : pet_hit(wm, pick);
+    if (!w)
+        return false;
+    pet_menu_open(wm, w);
+    return true;
 }
 
-/* While he is there: tell the program when the window tops changed (soon again while they do: a window being dragged), and keep him on his perch. */
+static void pet_spawn_command(struct lm_wm *wm, pid_t *pid)
+{
+    *pid = 0;
+    if (getenv("MELLAGUI_NO_GADGET_PROCS"))                          /* (the fuzzer: no program may connect to it) */
+        return;
+    char cmd[PATH_MAX + 64];
+    lm_launch_expand("mellagui-tom", cmd, sizeof(cmd));
+    pid_t p = lm_server_spawn(wm->srv, cmd);
+    *pid = p > 0 ? p : 0;
+}
+
+bool pet_room(const struct lm_wm *wm)
+{
+    struct lm_window *all[PET_MAX];
+    return pets(wm, all) < PET_MAX;
+}
+
+/* "Shut down": the program the setting started goes with the setting (so it stays gone); one started by hand is asked to close its window. */
+void pet_menu_chosen(struct lm_wm *wm, int which)
+{
+    struct lm_window *w = wm->menu_window;
+    wm->menu_window = NULL;
+    if (!w)
+        return;
+    if (which == 0) {                                               /* a cat like one started by hand: the setting does not know of it */
+        pid_t pid;
+        pet_spawn_command(wm, &pid);
+        return;
+    }
+    pid_t pid = w->surface->resource->client->pid;
+    if (wm->pet_pid > 0 && pid > 0 && getpgid(pid) == wm->pet_pid && wm->srv->settings && lm_settings_set(wm->srv->settings, "tom", "0"))
+        return;
+    lm_wm_window_close(w);
+}
+
+bool pet_scene(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data)
+{
+    struct lm_window *all[PET_MAX];
+    for (int i = 0, n = pets(wm, all); i < n; i++) {
+        struct lm_window *w = all[i];
+        if (!pet_shown(wm, w))
+            continue;
+        int32_t ox, oy;
+        win_origin(w, &ox, &oy);
+        struct lm_rect r = frame_outer(w);
+        if (clip && !lm_rect_overlaps(&r, clip))
+            continue;
+        struct lm_scene_item it;
+        memset(&it, 0, sizeof(it));
+        it.kind = LM_SCENE_SURFACE;
+        it.u.surface.root = w->surface;
+        it.u.surface.x = ox;
+        it.u.surface.y = oy;
+        if (!fn(&it, data))
+            return false;
+    }
+    return true;
+}
+
+/* While a cat is there: tell its program when the window tops changed (soon again while they do: a window being dragged), and keep him on his perch. */
 static void pet_tick(void *data)
 {
     struct lm_wm *wm = data;
-    struct lm_window *w = pet_window(wm);
+    struct lm_window *all[PET_MAX];
+    int n = pets(wm, all);
     uint32_t next = 120;
-    bool hidden = w && !pet_shown(wm, w);                       /* nobody sees him: the program need not draw */
+    bool hidden = n && !pet_shown(wm, all[0]);                  /* nobody sees them: the programs need not draw */
     if (hidden != wm->pet_hidden) {
         wm->pet_hidden = hidden;
         lm_settings_changed(wm->srv->settings);
     }
-    if (w) {
-        char now[sizeof(wm->pet_ledges)];
-        ledges_text(wm, now, sizeof(now));
-        if (strcmp(now, wm->pet_ledges)) {
-            memcpy(wm->pet_ledges, now, sizeof(wm->pet_ledges));
+    for (int i = 0; i < n; i++) {
+        struct lm_window *w = all[i];
+        struct wm_pet *pet = WIN(w)->pet;
+        char now[sizeof(pet->ledges)];
+        ledges_text(wm, pet->on, now, sizeof(now));
+        if (strcmp(now, pet->ledges)) {
+            memcpy(pet->ledges, now, sizeof(pet->ledges));
             lm_menu_ledges(wm->srv, w->surface->resource->client, now);
             next = 33;
         }
-        pet_follow(wm);
-        if (wm->pet_ptr_dirty && !wm->pet_held)
+        pet_put(wm, w);
+        if (pet->ptr_dirty && wm->pet_held != w)
             pet_pointer_send(wm, w, lm_now_msec32());
     }
-    if (wm->pet_timer)
+    if (n && wm->pet_timer)                                     /* (pet_map starts it again) */
         lm_timer_arm_ms(wm->pet_timer, next, 0);
 }
 
@@ -472,7 +589,7 @@ void pet_fit(struct lm_wm *wm)
     if (span != wm->pet_span || strcmp(dock, wm->pet_dock)) {
         wm->pet_span = span;
         memcpy(wm->pet_dock, dock, sizeof(wm->pet_dock));
-        if (wm->srv->config.tom)                                /* (nobody else asks) */
+        if (wm->srv->config.tom || pet_any(wm))                 /* (nobody else asks) */
             lm_settings_changed(wm->srv->settings);
     }
 }
@@ -481,8 +598,8 @@ void lm_wm_perch_surface(struct lm_wm *wm, struct lm_surface *surface, int32_t o
 {
     struct lm_window *w;
     lm_list_for_each(w, &wm->windows, link)
-        if (w->surface == surface && win_is_pet(w))
-            wm->pet_on_next = LM_MAX(on, 0);
+        if (w->surface == surface && win_is_pet(w) && pet_of(w))
+            WIN(w)->pet->on_next = LM_MAX(on, 0);
 }
 
 bool pet_place(struct lm_wm *wm, struct lm_surface *surface, int32_t x, int32_t y)
@@ -491,11 +608,12 @@ bool pet_place(struct lm_wm *wm, struct lm_surface *surface, int32_t x, int32_t 
     lm_list_for_each(w, &wm->windows, link) {
         if (w->surface != surface || !win_is_pet(w))
             continue;
-        if (wm->pet_held)
+        struct wm_pet *pet = pet_of(w);
+        if (!pet || wm->pet_held == w)
             return true;                                            /* (the user carries him: the compositor says where) */
-        wm->pet_on = wm->pet_on_next;
-        wm->pet_x = LM_CLAMP(x, -100000, 100000);
-        wm->pet_y = LM_CLAMP(y, -4000, 4000);                      /* (climbing a tall window's side he is far below its top) */
+        pet->on = pet->on_next;
+        pet->x = LM_CLAMP(x, -100000, 100000);
+        pet->y = LM_CLAMP(y, -4000, 4000);                         /* (climbing a tall window's side he is far below its top) */
         if (w->mapped) {
             pet_put(wm, w);
         }
@@ -510,13 +628,17 @@ void pet_map(struct lm_wm *wm, struct lm_window *w)
     w->mapped = true;
     w->workspace = wm->workspace;
     w->minimized = false;
-    wm->pet_ledges[0] = 0;                                      /* (told again: the program may have missed them) */
+    struct wm_pet *pet = pet_of(w);
+    if (pet) {
+        pet->ledges[0] = 0;                                     /* (told again: the program may have missed them) */
+        pet->own = lm_settings_client_allowed(wm->srv, w->surface->resource->client);
+    }
     pet_put(wm, w);
-    struct lm_window *c, *under = NULL;                         /* (in the window list; what he is painted over is pet_scene's business) */
+    struct lm_window *c, *under = NULL;                         /* (in the window list, over the cats that were there; what else he is painted over is pet_scene's business) */
     lm_list_for_each(c, &wm->windows, link) {
         if (c == w)
             continue;
-        if (!win_is_desktop(c) && !win_is_gadget(c))
+        if (!win_is_desktop(c) && !win_is_gadget(c) && !win_is_pet(c))
             break;
         under = c;
     }
@@ -525,6 +647,14 @@ void pet_map(struct lm_wm *wm, struct lm_window *w)
     update_outputs(wm, w);
     damage_frame(wm, w);
     refresh_pointer(wm);
+    if (wm->pet_timer || (wm->pet_timer = lm_loop_add_timer(wm->srv->loop, pet_tick, wm)))
+        lm_timer_arm_ms(wm->pet_timer, 120, 0);
+}
+
+void pet_gone(struct lm_wm *wm, struct lm_window *w)
+{
+    if (wm->pet_held == w)
+        pet_release(wm);
 }
 
 /* ---- the program --------------------------------------------------------------------------------------------------------------- */
@@ -536,15 +666,19 @@ static bool pet_alive(const struct lm_wm *wm)
 
 void pet_stop(struct lm_wm *wm)
 {
+    if (pet_alive(wm))
+        kill(-wm->pet_pid, SIGTERM);                            /* the whole process group: the shell and the program */
+    wm->pet_pid = 0;
+}
+
+void pet_finish(struct lm_wm *wm)
+{
     pet_release(wm);
+    pet_stop(wm);
     if (wm->pet_timer) {
         lm_timer_destroy(wm->pet_timer);
         wm->pet_timer = NULL;
     }
-    if (pet_alive(wm))
-        kill(-wm->pet_pid, SIGTERM);                            /* the whole process group: the shell and the program */
-    wm->pet_pid = 0;
-    wm->pet_hidden = false;
 }
 
 /* Starts or ends the program, as the setting `tom` says (main.c once the compositor listens; the setting after that). */
@@ -558,15 +692,6 @@ void lm_wm_tom_sync(struct lm_wm *wm)
         pet_stop(wm);
         return;
     }
-    if (pet_alive(wm) || getenv("MELLAGUI_NO_GADGET_PROCS"))         /* (the fuzzer: no program may connect to it) */
-        return;
-    char cmd[PATH_MAX + 64];
-    lm_launch_expand("mellagui-tom", cmd, sizeof(cmd));
-    wm->pet_on = wm->pet_on_next = 0;                           /* a new program starts on the floor (its `place` comes before its window is mapped) */
-    wm->pet_x = wm->pet_y = 0;
-    wm->pet_pid = lm_server_spawn(wm->srv, cmd);
-    if (wm->pet_pid < 0)
-        wm->pet_pid = 0;
-    else if (!wm->pet_timer && (wm->pet_timer = lm_loop_add_timer(wm->srv->loop, pet_tick, wm)))
-        lm_timer_arm_ms(wm->pet_timer, 120, 0);
+    if (!pet_alive(wm))
+        pet_spawn_command(wm, &wm->pet_pid);
 }

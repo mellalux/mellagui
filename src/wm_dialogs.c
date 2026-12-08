@@ -377,6 +377,8 @@ bool lm_wm_pointer_button(struct lm_wm *wm, const struct lm_pick *pick, uint32_t
         tooltip_dismiss(wm);
     if (pressed && button == BTN_LEFT && pet_press(wm, pick))   /* Tom is taken by the scruff */
         return true;
+    if (pressed && button == BTN_RIGHT && pet_menu_press(wm, pick))     /* ... or asked to go */
+        return true;
     if (!pressed && wm->dlg_drag && button == BTN_LEFT) {        /* a carried dialog is put down where it is */
         wm->dlg_drag = 0;
         return true;

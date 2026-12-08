@@ -56,7 +56,8 @@ struct lm_dock_settings lm_dock = { .enabled = true, .icon_size = 48, .zoom = 16
     "Tetris        = [blocks] mellagui-tetris\n" \
     "Chess         = [chess] mellagui-chess\n" \
     "Blocks        = [cube] mellagui-blocks\n" \
-    "Cameras       = [cctv] mellagui-cctv\n"
+    "Cameras       = [cctv] mellagui-cctv\n" \
+    "Tom           = [cat] mellagui-tom\n"
 
 #define DEFAULT_SETTINGS \
     "[dock]\n" \

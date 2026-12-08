@@ -7,6 +7,10 @@
 #define SLICES_A_SECOND (RATE / (float)TOMBEAT_SLICE)
 #define LAG_MIN 28                      /* 185 beats a minute */
 #define LAG_MAX 75                      /* 69 */
+#define FOUND_SURE 0.25f                /* how clear a beat must be to be taken for one (talk is seldom above this for long) */
+#define KEEP_SURE 0.15f                 /* ... and to go on being one */
+#define FOUND_RUNS 6                    /* 3 s */
+#define LOST 8                          /* 4 s: a break or a fill does not stop him */
 
 void tombeat_reset(struct tombeat *t)
 {
@@ -69,6 +73,27 @@ static void find_tempo(struct tombeat *t)
     t->sure = sure < 0.0f ? 0.0f : sure > 1.0f ? 1.0f : sure;
 }
 
+/* Steady or not: found when the tempo has been clear and the same FOUND_RUNS times on end, lost when it was not found again LOST times on end. */
+static void judge(struct tombeat *t)
+{
+    bool same = t->period > 0.0f && t->held > 0.0f && fabsf(t->period - t->held) < 0.05f * t->held;
+    if (t->steady) {
+        if (same && t->sure > KEEP_SURE) {
+            t->held = t->period;
+            t->missed = 0;
+        } else if (++t->missed >= LOST) {
+            t->steady = false;
+            t->held = 0.0f;
+            t->run = t->missed = 0;
+        }
+        return;
+    }
+    bool clear = t->period > 0.0f && t->sure > FOUND_SURE;
+    t->run = clear && same ? t->run + 1 : 0;
+    t->held = clear ? t->period : 0.0f;
+    t->steady = t->run >= FOUND_RUNS;
+}
+
 static void slice(struct tombeat *t)
 {
     float low = t->sum_low / (float)TOMBEAT_SLICE, all = t->sum_all / (float)TOMBEAT_SLICE;
@@ -84,6 +109,7 @@ static void slice(struct tombeat *t)
     if (++t->since >= 43) {                             /* twice a second */
         t->since = 0;
         find_tempo(t);
+        judge(t);
     }
     t->sum_low = t->sum_all = 0.0f;
     t->gathered = 0;
@@ -125,4 +151,10 @@ float tombeat_get(const struct tombeat *t, float *bpm, float *phase)
     float p = ((float)at + (float)t->gathered / (float)TOMBEAT_SLICE) / t->period;
     *phase = p - floorf(p);
     return t->sure;
+}
+
+bool tombeat_steady(const struct tombeat *t, float *bpm)
+{
+    *bpm = t->steady ? 60.0f * SLICES_A_SECOND / t->held : 0.0f;
+    return t->steady;
 }

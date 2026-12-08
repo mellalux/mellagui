@@ -277,6 +277,21 @@ static void magnifier_menu_activate(struct lm_wm *wm, int which)
     lm_settings_set(wm->srv->settings, "magnifier", which > 0 ? "1" : "0");
 }
 
+/* Right click on a cat (Tom, wm_pet.c). */
+void pet_menu_open(struct lm_wm *wm, struct lm_window *w)
+{
+    static const char *const labels[2] = { "Another Tom", "Shut down" };
+    bool enabled[2] = { pet_room(wm), true };
+    double px = 0, py = 0;
+    lm_seat_pointer_position(wm->srv->seat, &px, &py);
+    struct lm_output *o = lm_output_nearest(wm->srv, px, py);
+    int mw, mh;
+    if (!o || !menu_fill(wm, 5, "Tom", labels, enabled, 2, &mw, &mh))
+        return;
+    wm->menu_window = w;
+    menu_place(wm, (int)px - 4, (int)py - 4, mw, mh, o);
+}
+
 /* An entry was chosen: whoever asked for the menu gets it. */
 void menu_activate(struct lm_wm *wm, int which)
 {
@@ -292,6 +307,8 @@ void menu_activate(struct lm_wm *wm, int which)
         window_menu_activate(wm, which);
     else if (owner == 4)
         magnifier_menu_activate(wm, which);
+    else if (owner == 5)
+        pet_menu_chosen(wm, which);
     else
         lm_menu_chosen(wm->srv, which);
 }

@@ -37733,7 +37733,7 @@ class TestCctv(Base):
         return p
 
     def state(self):
-        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {}, 'tsnd': {}, 'zbtn': {}, 'ubtn': {}, 'act': {},
+        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {}, 'tsnd': {}, 'zbtn': {}, 'ubtn': {}, 'act': {}, 'lbtn': {}, 'way': {},
               'fbtn': {}, 'ffield': {}, 'fvalue': {}, 'fside': {}, 'frow': {}, 'fhost': {}}
         try:
             with open(self.dump) as f:
@@ -37744,9 +37744,9 @@ class TestCctv(Base):
             f = l.split()
             if f[0] == 'state':
                 st.update(x.split('=') for x in f[1:])
-            elif f[0] in ('cam', 'rec', 'ctl', 'want', 'act'):
+            elif f[0] in ('cam', 'rec', 'ctl', 'want', 'act', 'way'):
                 st[f[0]][int(f[1])] = dict(x.split('=', 1) for x in f[2:])
-            elif f[0] in ('arch', 'play', 'pos', 'form', 'found', 'talk', 'zoom', 'sounds', 'setup'):
+            elif f[0] in ('arch', 'play', 'pos', 'form', 'found', 'talk', 'zoom', 'sounds', 'setup', 'path'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
             elif f[0] in ('fvalue', 'fhost'):
                 st[f[0]][int(f[1])] = ' '.join(f[2:])
@@ -38558,6 +38558,126 @@ class TestCctv(Base):
         self.assertEqual(done(), ['--scene s1 --notify', '--scene s2 --notify'])
         self.assertEqual(self.lines(log, 'claim talk'), ['claim talk G711_ALAW'])       # one sound in a minute
         self.assertTrue(int(self.lines(log, 'talk sound')[0].split()[2]) > 50)
+        w.terminate()
+        self.assertEqual(w.wait(10), 0)
+
+    def walker(self, path, size, going):
+        """A grey scene in which a dark block goes up the picture (going = 'up'), or up and later down ('both'); 6 s ('both': 10 s)."""
+        w, h = size
+        up = "between(t,2,4.5)"
+        graph = "[0][1]overlay=x=%d:y='%d-(t-2)*%d':enable='%s'" % (w * 2 // 5, h - h // 3, h // 4, up)
+        inputs = ['-f', 'lavfi', '-i', 'color=c=gray:s=%dx%d:r=10' % size, '-f', 'lavfi', '-i', 'color=c=black:s=%dx%d:r=10' % (w // 6, h // 3)]
+        if going == 'both':
+            graph += "[a];[a][2]overlay=x=%d:y='%d+(t-6)*%d':enable='between(t,6,8.5)'" % (w * 2 // 5, h // 24, h // 4)
+            inputs += ['-f', 'lavfi', '-i', 'color=c=black:s=%dx%d:r=10' % (w // 6, h // 3)]
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y'] + inputs + ['-filter_complex', graph, '-t', '10' if going == 'both' else '6', '-c:v', 'libx264',
+                        '-pix_fmt', 'yuv420p', '-g', '10', '-bf', '0'] + (['-f', 'mp4'] if path.endswith('.mp4') else ['-x264-params', 'aud=1:repeat-headers=1', '-f', 'h264'])
+                       + [path], check=True, timeout=60)
+
+    # a path in the middle of the picture, its door end low and its exit end a good way up
+    PATH = '300,950,300,400,700,950,700,400'
+
+    def test_the_path_detector_tells_which_way_something_went(self):
+        video = os.path.join(self.dir, 'walk.mp4')
+        self.walker(video, (320, 240), 'both')
+        def told(path):
+            out = subprocess.run([self.EXE, '--path-test', video, path], capture_output=True, text=True, check=True, timeout=60).stdout
+            return [l.split()[1] for l in out.splitlines()]
+        self.assertEqual(told(self.PATH), ['leaving', 'arriving'])
+        self.assertEqual(told('300,400,300,950,700,400,700,950'), ['arriving', 'leaving'])     # the door at the other end
+        self.assertEqual(told('750,950,750,400,950,950,950,400'), [])           # beside where it goes
+        self.assertEqual(told('300,950,300,50,700,950,700,50'), [])             # it steps out and comes back: never near the exit
+
+    def test_a_path_is_drawn_on_the_picture_and_each_way_has_its_own_actions(self):
+        port, log = self.camera('')
+        self.start('Yard 127.0.0.1:%d admin -\n' % port)
+        self.live(1)
+        ctl.tap(2)
+        self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
+        self.choose(38, 'Path: leaving / arriving...')                       # L
+        st = self.wait(lambda s: s['path']['open'] == '1' and s['path']['set'] == '0', 'the editor')
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
+        px, py, pw, ph = st['pic'][0]
+        def at(x, y):
+            return w['x'] + self.RAIL + x, w['y'] + y
+        def press(i):
+            x, y, bw, bh = self.state()['lbtn'][i]
+            ctl.click(*at(x + bw // 2, y + bh // 2))
+        def drag(x1, y1, x2, y2):
+            ctl.abs(*at(px + pw * x1 // 1000, py + ph * y1 // 1000))
+            ctl.button(272, True)
+            ctl.abs(*at(px + pw * (x1 + x2) // 2000, py + ph * (y1 + y2) // 2000))
+            ctl.abs(*at(px + pw * x2 // 1000, py + ph * y2 // 1000))
+            ctl.button(272, False)
+        drag(150, 800, 300, 300)                                            # one side, from the door
+        self.wait(lambda s: s['path']['half'] == '1' and s['path']['set'] == '0', 'half a path')
+        drag(800, 300, 700, 750)                                            # the other one drawn the wrong way round
+        st = self.wait(lambda s: s['path']['set'] == '1' and s['way'][0]['notify'] == '1', 'a path')
+        got = [int(v) for v in st['path']['at'].split(',')]
+        for have, want in zip(got, (150, 800, 300, 300, 700, 750, 800, 300)):
+            self.assertLess(abs(have - want), 12, got)
+        wants = os.path.join(self.dir, 'cctv-alarms.conf')
+        def saved():
+            with open(wants) as f:
+                return f.read().splitlines()[-1]
+        def line(p):
+            return 'Yard path=' + ','.join(str(v) for v in p)
+        self.assertEqual(saved(), line(got) + ' leave arrive')
+        press(2)                                                            # Swap ends
+        swapped = got[2:4] + got[0:2] + got[6:8] + got[4:6]
+        self.wait(lambda s: s['path']['at'] == ','.join(str(v) for v in swapped), 'swapped')
+        press(1)                                                            # When arriving...
+        self.choose(None, '* Show a notification')
+        self.wait(lambda s: s['way'][1]['notify'] == '0', 'no card when arriving')
+        press(1)
+        self.choose(None, 'Sound: none...')
+        self.choose(None, 'Bell')
+        self.wait(lambda s: s['way'][1]['sound'] == '1' and s['way'][0]['sound'] == '0', 'a sound for arriving only')
+        self.assertEqual(saved(), line(swapped) + ' leave arrive-sound=Bell')
+        drag(200, 600, 300, 300)                                            # a new first side, left unfinished
+        self.wait(lambda s: s['path']['half'] == '1', 'begun anew')
+        ctl.tap(105)                                                        # Left: the camera must not move now
+        ctl.tap(1)                                                          # Esc: the path stays as it was
+        self.wait(lambda s: 'open' not in s.get('path', {}) and s['view'] == '0', 'closed')
+        self.assertEqual(self.lines(log, 'ptz'), [])
+        self.assertEqual(saved(), line(swapped) + ' leave arrive-sound=Bell')
+        st = self.state()                                                   # it stays on the picture
+        qx, qy, qw, qh = st['pic'][0]
+        r, g, b = self.color_at(at(qx + qw * (swapped[0] + swapped[2]) // 2000, qy + qh * (swapped[1] + swapped[3]) // 2000))
+        self.assertTrue(r > 200 and g > 170 and b < 90, (r, g, b))
+        self.choose(38, '* Path: leaving / arriving...')
+        self.wait(lambda s: s['path']['open'] == '1' and s['path']['set'] == '1', 'again')
+        press(3)                                                            # Remove path
+        self.wait(lambda s: s['path']['set'] == '0', 'gone')
+        with open(wants) as f:
+            self.assertNotIn('Yard', f.read())
+        press(4)                                                            # Done
+
+    def test_going_along_the_path_is_told_without_waiting_for_the_camera(self):
+        self.walker(os.path.join(self.dir, 'sub.h264'), (352, 264), 'up')
+        told = os.path.join(self.dir, 'told')
+        teller = os.path.join(self.dir, 'teller')
+        with open(teller, 'w') as f:
+            f.write('#!/bin/sh\necho "$@" >> %s\n' % told)
+        os.chmod(teller, 0o700)
+        port, log = self.camera('')
+        conf = os.path.join(self.dir, 'cctv.conf')
+        with open(conf, 'w') as f:
+            f.write('Yard 127.0.0.1:%d admin -\n' % port)
+        os.chmod(conf, 0o600)
+        with open(os.path.join(self.dir, 'cctv-alarms.conf'), 'w') as f:
+            f.write('Yard path=%s leave arrive\n' % self.PATH)
+        env = dict(os.environ, MELLAGUI_CCTV_CONF=conf, MELLAGUI_CCTV_NOTIFY=teller, MELLAGUI_CCTV_DIR=os.path.join(self.dir, 'saved'))
+        env.pop('WAYLAND_DISPLAY', None)
+        w = subprocess.Popen([self.EXE, '--watch'], env=env)
+        self.addCleanup(lambda: (w.poll() is None) and (w.kill(), w.wait()))
+        end = time.time() + 30                                              # no alarm is raised
+        while time.time() < end and not os.path.exists(told):
+            time.sleep(0.05)
+        time.sleep(1.0)
+        with open(told) as f:
+            self.assertEqual(f.read().splitlines(), ['Camera Yard Someone is leaving'])
+        self.assertEqual(self.lines(log, 'claim'), ['claim Extra1'])
         w.terminate()
         self.assertEqual(w.wait(10), 0)
 

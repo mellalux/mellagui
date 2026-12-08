@@ -12,10 +12,15 @@
  * When something moves it can also play a sound on the camera's loudspeaker (cctvsounds.h, by name, spaces written %20; at most one in
  * CCTV_SOUND_EVERY_MS) and run a scene of the smart home (`mellagui-smart --scene ID --notify`, $MELLAGUI_SMART_BIN): `scene` when a movement begins after
  * quiet, `after` when there has been none for CCTV_QUIET_MS ($MELLAGUI_CCTV_QUIET_MS) - also when the watcher ends in between.
+ *
+ * A camera can have a PATH (cctvpath.h), kept as `path=X1,Y1,...,X4,Y4`, with actions of its own for each way along it: `leave` / `arrive` (a card),
+ * `leave-sound=S` / `arrive-sound=S` and `leave-scene=ID` / `arrive-scene=ID`. While one of them is wanted the watcher watches the camera's small stream
+ * all the time (it does not wait for the camera's alarms); the same way is acted on at most once in CCTV_WAY_EVERY_MS.
  */
 
 #include <stdbool.h>
 
+#include "cctvpath.h"
 #include "cctvrec.h"
 
 #define CCTV_AFTER_MS 30000
@@ -25,17 +30,37 @@
 #define CCTV_SOUND_EVERY_MS 60000
 #define CCTV_QUIET_MS 120000
 #define CCTV_SCENES_MAX 10
+#define CCTV_WAY_EVERY_MS 20000
+
+struct cctv_side {                      /* what is done when somebody goes one way along the path */
+    bool notify;
+    char sound[40], scene[40];          /* "" = none */
+};
 
 struct cctv_want {
+    bool has_path;
+    int path[CCTV_PATH_N];              /* thousandths of the picture */
+    struct cctv_side side[CCTV_WAYS];   /* CCTV_LEAVING, CCTV_ARRIVING */
     bool notify, record;
     char sound[40];                     /* "" = none */
     char scene[40], after[40];          /* smart home scenes (their ids), "" = none */
 };
 
+static inline bool cctv_side_wanted(const struct cctv_side *s)
+{
+    return s->notify || s->sound[0] || s->scene[0];
+}
+
+/* Is there a path that something is done about? */
+static inline bool cctv_path_wanted(const struct cctv_want *w)
+{
+    return w->has_path && (cctv_side_wanted(&w->side[CCTV_LEAVING]) || cctv_side_wanted(&w->side[CCTV_ARRIVING]));
+}
+
 /* Is anything at all wanted? */
 static inline bool cctv_wanted(const struct cctv_want *w)
 {
-    return w->notify || w->record || w->sound[0] || w->scene[0] || w->after[0];
+    return w->notify || w->record || w->sound[0] || w->scene[0] || w->after[0] || cctv_path_wanted(w);
 }
 
 struct cctv_scene {

@@ -1,14 +1,15 @@
 /*
- * mellagui-mahjong - mahjong solitaire for MellaGUI: take the tiles of the "turtle" away in pairs.
+ * mellagui-mahjong - mahjong solitaire for MellaGUI: take a pile of tiles away in pairs.
  *
- *   mellagui-mahjong [--seed N] [--size WxH]         a game (the seed names the deal: the same seed is the same game)
+ *   mellagui-mahjong [--seed N] [--layout NAME] [--size WxH]
+ *                                                    a game (layout quick, bridge, pyramid or turtle; the same seed and layout is the same game)
  *   mellagui-mahjong --selftest                      the rules without a display
  *   mellagui-mahjong --sheet FILE.ppm [W]            the 42 pictures of the tiles
  *
  * A tile is FREE when nothing lies on it and its left or its right side is open. Click a free tile, then the free tile that matches it (the same
  * picture; any flower takes any flower, any season any season) and both go. Every deal can be finished. Keys: U / Ctrl+Z takes a pair back, H shows a
- * pair, S mixes the tiles that are left (so that they can be finished again), D dims the tiles that are not free, N a new game, Esc lets a tile go,
- * F1 the help, Ctrl+Q quits. Wins and the best time are kept in $XDG_CONFIG_HOME/mellagui/mahjong.conf.
+ * pair, S mixes the tiles that are left (so that they can be finished again), D dims the tiles that are not free, L chooses the layout, N a new game, Esc lets a tile go,
+ * F1 the help, Ctrl+Q quits. Wins, the layout and the best time of each layout are kept in $XDG_CONFIG_HOME/mellagui/mahjong.conf.
  *
  * $MELLAGUI_MAHJONG_DUMP=FILE writes the state after every paint for the tests; `--setup almost` is a game one pair from won and `--setup stuck`
  * one with no pair free (also for the tests).
@@ -39,41 +40,83 @@
 
 /* ================================================================ the rules (no display needed) ================================================================ */
 
-#define NT 144                                              /* tiles: and places of the layout */
+#define NT 144                                              /* tiles in a full set: the most a layout has */
 
 /* A place: x and y in HALF tiles (a tile covers 2 x 2), z the layer. */
 struct place {
     int8_t x, y, z;
 };
 
-static struct place g_place[NT];
+enum { L_QUICK, L_BRIDGE, L_PYRAMID, L_TURTLE, NL };
 
-/* The classic turtle: 87 + 36 + 16 + 4 + 1 places. */
-static void layout_turtle(void)
+/* A layout: its places (always a multiple of four, so the tiles are whole sets of four pictures) and how far they reach. */
+struct shape {
+    const char *key, *name;
+    struct place p[NT];
+    int n;
+    int w, h, layers;                                       /* in half tiles, and the number of layers */
+};
+
+static struct shape g_shape[NL] = {
+    [L_QUICK] = { .key = "quick", .name = "Quick" },
+    [L_BRIDGE] = { .key = "bridge", .name = "Bridge" },
+    [L_PYRAMID] = { .key = "pyramid", .name = "Pyramid" },
+    [L_TURTLE] = { .key = "turtle", .name = "Turtle" },
+};
+
+static void put(struct shape *s, int x, int y, int z)
 {
+    s->p[s->n++] = (struct place){ (int8_t)x, (int8_t)y, (int8_t)z };
+    s->w = LM_MAX(s->w, x + 2);
+    s->h = LM_MAX(s->h, y + 2);
+    s->layers = LM_MAX(s->layers, z + 1);
+}
+
+/* a block of cols x rows tiles side by side, its first one at (x, y) in half tiles */
+static void block(struct shape *s, int x, int y, int cols, int rows, int z)
+{
+    for (int r = 0; r < rows; r++)
+        for (int c = 0; c < cols; c++)
+            put(s, x + 2 * c, y + 2 * r, z);
+}
+
+static void shapes_init(void)
+{
+    struct shape *s = &g_shape[L_QUICK];                    /* 32 + 12 + 4 = 48 */
+    block(s, 0, 0, 8, 4, 0);
+    block(s, 2, 2, 6, 2, 1);
+    block(s, 4, 3, 4, 1, 2);
+
+    s = &g_shape[L_BRIDGE];                                 /* two towers of 12 + 6 + 2 and a bridge of 12 + 4 = 56 */
+    for (int side = 0; side <= 18; side += 18) {
+        block(s, side, 0, 3, 4, 0);
+        block(s, side, 2, 3, 2, 1);
+        block(s, side + 2, 2, 1, 2, 2);
+    }
+    block(s, 6, 2, 6, 2, 0);
+    block(s, 8, 3, 4, 1, 1);
+
+    s = &g_shape[L_PYRAMID];                                /* 60 + 32 + 12 + 4 = 108 */
+    block(s, 0, 0, 10, 6, 0);
+    block(s, 2, 2, 8, 4, 1);
+    block(s, 4, 4, 6, 2, 2);
+    block(s, 6, 5, 4, 1, 3);
+
+    s = &g_shape[L_TURTLE];                                 /* the classic: 87 + 36 + 16 + 4 + 1 = 144 */
     static const int8_t row0[8][2] = { { 1, 12 }, { 3, 10 }, { 2, 11 }, { 1, 12 }, { 1, 12 }, { 2, 11 }, { 3, 10 }, { 1, 12 } };
-    int n = 0;
-#define PUT(px, py, pz) g_place[n++] = (struct place){ (int8_t)(px), (int8_t)(py), (int8_t)(pz) }
     for (int r = 0; r < 8; r++)
-        for (int c = row0[r][0]; c <= row0[r][1]; c++)
-            PUT(2 * c, 2 * r, 0);
-    PUT(0, 7, 0);                                           /* the head and the tail, half a row down */
-    PUT(26, 7, 0);
-    PUT(28, 7, 0);
-    for (int r = 1; r <= 6; r++)
-        for (int c = 4; c <= 9; c++)
-            PUT(2 * c, 2 * r, 1);
-    for (int r = 2; r <= 5; r++)
-        for (int c = 5; c <= 8; c++)
-            PUT(2 * c, 2 * r, 2);
-    for (int r = 3; r <= 4; r++)
-        for (int c = 6; c <= 7; c++)
-            PUT(2 * c, 2 * r, 3);
-    PUT(13, 7, 4);
-#undef PUT
+        block(s, 2 * row0[r][0], 2 * r, row0[r][1] - row0[r][0] + 1, 1, 0);
+    put(s, 0, 7, 0);                                        /* the head and the tail, half a row down */
+    put(s, 26, 7, 0);
+    put(s, 28, 7, 0);
+    block(s, 8, 2, 6, 6, 1);
+    block(s, 10, 4, 4, 4, 2);
+    block(s, 12, 6, 2, 2, 3);
+    put(s, 13, 7, 4);
 }
 
 struct game {
+    uint8_t shape;                                          /* L_* */
     uint8_t face[NT];                                       /* the picture of the tile at each place (tileart.h's kinds) */
     uint8_t on[NT];                                         /* it is still there */
     int left;
@@ -94,16 +137,17 @@ static uint32_t rng_next(uint32_t *s)
     return x;
 }
 
-static bool is_free_in(const uint8_t *on, int i)
+static bool is_free_in(int shape, const uint8_t *on, int i)
 {
     if (!on[i])
         return false;
-    const struct place *p = &g_place[i];
+    const struct shape *s = &g_shape[shape];
+    const struct place *p = &s->p[i];
     bool left = false, right = false;
-    for (int k = 0; k < NT; k++) {
+    for (int k = 0; k < s->n; k++) {
         if (!on[k] || k == i)
             continue;
-        const struct place *q = &g_place[k];
+        const struct place *q = &s->p[k];
         int dx = q->x - p->x, dy = q->y - p->y;
         if (abs(dy) >= 2)
             continue;
@@ -117,7 +161,7 @@ static bool is_free_in(const uint8_t *on, int i)
     return !(left && right);
 }
 
-static bool is_free(const struct game *g, int i) { return is_free_in(g->on, i); }
+static bool is_free(const struct game *g, int i) { return is_free_in(g->shape, g->on, i); }
 
 /*
  * Put the pictures that are on the table back on the same places so that the game CAN be finished: take the places apart two free ones at a time (the
@@ -169,7 +213,7 @@ static bool arrange(struct game *g, uint32_t *rng, int *order)
         while (done < n) {
             int fr[NT], nf = 0;
             for (int i = 0; i < NT; i++)
-                if (is_free_in(on, i))
+                if (is_free_in(g->shape, on, i))
                     fr[nf++] = i;
             if (nf < 2)
                 break;                                      /* a dead end: begin again */
@@ -192,18 +236,30 @@ static bool arrange(struct game *g, uint32_t *rng, int *order)
     return false;
 }
 
-static void game_deal(struct game *g, uint32_t seed, int *order)
+static void game_deal(struct game *g, int shape, uint32_t seed, int *order)
 {
     memset(g, 0, sizeof(*g));
+    g->shape = (uint8_t)shape;
     g->seed = seed;
-    g->left = NT;
-    for (int i = 0; i < NT; i++) {
-        g->face[i] = (uint8_t)(i < 136 ? i % 34 : 34 + (i - 136));      /* four of the 34, one of each flower and season */
-        g->on[i] = 1;
-    }
+    g->left = g_shape[shape].n;
     uint32_t s = seed * 2654435761u + 12345u;
     for (int i = 0; i < 8; i++)
         rng_next(&s);
+    int group[36];                                          /* the 34 pictures, the flowers, the seasons: four tiles each */
+    for (int i = 0; i < 36; i++)
+        group[i] = i;
+    if (g->left < NT) {                                     /* a small layout: which sets of four are in it is chance */
+        for (int i = 35; i > 0; i--) {
+            int k = (int)(rng_next(&s) % (uint32_t)(i + 1)), t = group[i];
+            group[i] = group[k];
+            group[k] = t;
+        }
+    }
+    for (int i = 0; i < g->left; i++) {
+        int k = group[i / 4];
+        g->face[i] = (uint8_t)(k < 34 ? k : 34 + (k - 34) * 4 + i % 4);
+        g->on[i] = 1;
+    }
     arrange(g, &s, order);
 }
 
@@ -241,7 +297,7 @@ static int game_pairs(const struct game *g, int *ha, int *hb)
             on[fr[a]] = on[fr[b]] = 0;
             int score = 0, same = 0;
             for (int i = 0; i < NT; i++)
-                score += is_free_in(on, i);
+                score += is_free_in(g->shape, on, i);
             for (int i = 0; i < nf; i++)
                 same += matches(g->face[fr[a]], g->face[fr[i]]);
             score += same == 4 ? 1000 : 0;
@@ -259,14 +315,22 @@ static int game_pairs(const struct game *g, int *ha, int *hb)
 
 #define STAT_H 24
 #define MAX_UNDO 256
+#define MAX_GONE 8
+#define GONE_MS 340                                         /* how long a pair that was taken takes to fade away */
 
 enum prompt { P_NONE, P_NEW, P_WON, P_STUCK, P_HELP };
-enum { B_NEW, B_UNDO, B_HINT, B_SHUFFLE, B_DIM, B_HELP, B_COUNT };
+enum { B_NEW, B_LAYOUT, B_UNDO, B_HINT, B_SHUFFLE, B_DIM, B_HELP, B_COUNT };
 enum { T_BLOCKED, T_HOVER, T_SELECT, T_HINT, T_SHADOW, T_COUNT };
 
 struct stats {
-    int played, won, best;                                  /* best time in seconds, 0 = none yet */
-    int dim;
+    int played, won;
+    int best[NL];                                           /* best time in seconds of each layout, 0 = none yet */
+    int dim, shape;
+};
+
+struct gone {                                               /* a tile that was just taken: only its picture is left, fading */
+    int i, kind;
+    int64_t t0;
 };
 
 struct app {
@@ -279,7 +343,11 @@ struct app {
     int over;                                               /* the free tile under the pointer, -1 = none */
     struct wlrail_anim ran;
     int sel;                                                /* the tile chosen, -1 = none */
-    enum prompt prompt;
+    enum prompt prompt, later;                              /* later: the card that opens when the last tiles have faded */
+    int want_shape;                                         /* the layout of the next new game */
+    struct gone gone[MAX_GONE];
+    int ngone;
+    int64_t frame_ms;
     int pc_hover, pc_down;
     bool timing, won, counted;
     int64_t t0, elapsed_ms;
@@ -296,7 +364,7 @@ struct app {
 };
 
 static const char *g_dump;
-static int g_order[NT];                                     /* the draw order of the places: bottom layer first, then from the top left */
+static int g_order[NL][NT];                                 /* the draw order of the places: bottom layer first, then from the top left */
 
 static int64_t now_ms(void) { return wlrail_now(); }
 
@@ -339,22 +407,38 @@ static void stats_path(char *out, size_t n)
         snprintf(out, n, "%s/.config/mellagui/mahjong.conf", h && *h ? h : ".");
 }
 
+/* the turtle's best time is `best` (as it was when there was only the turtle), the others best-quick ... */
+static void best_key(int shape, char *out, size_t n)
+{
+    snprintf(out, n, "best%s%s", shape == L_TURTLE ? "" : "-", shape == L_TURTLE ? "" : g_shape[shape].key);
+}
+
 static void stats_load(struct stats *s)
 {
     memset(s, 0, sizeof(*s));
     s->dim = 1;
+    s->shape = L_TURTLE;
     char path[PATH_MAX];
     stats_path(path, sizeof(path));
     FILE *f = fopen(path, "r");
     if (!f)
         return;
-    char line[128];
+    char line[128], key[32], val[32];
     while (fgets(line, sizeof(line), f)) {
-        int v;
-        if (sscanf(line, "played = %d", &v) == 1) s->played = v;
-        else if (sscanf(line, "won = %d", &v) == 1) s->won = v;
-        else if (sscanf(line, "best = %d", &v) == 1) s->best = v;
-        else if (sscanf(line, "dim = %d", &v) == 1) s->dim = v != 0;
+        if (sscanf(line, "%31s = %31s", key, val) != 2)
+            continue;
+        int v = atoi(val);
+        if (!strcmp(key, "played")) s->played = v;
+        else if (!strcmp(key, "won")) s->won = v;
+        else if (!strcmp(key, "dim")) s->dim = v != 0;
+        for (int l = 0; l < NL; l++) {
+            char b[32];
+            best_key(l, b, sizeof(b));
+            if (!strcmp(key, b))
+                s->best[l] = v;
+            if (!strcmp(key, "layout") && !strcmp(val, g_shape[l].key))
+                s->shape = l;
+        }
     }
     fclose(f);
 }
@@ -379,7 +463,12 @@ static void stats_save(const struct stats *s)
     FILE *f = fopen(path, "w");
     if (!f)
         return;
-    fprintf(f, "played = %d\nwon = %d\nbest = %d\ndim = %d\n", s->played, s->won, s->best, s->dim);
+    fprintf(f, "played = %d\nwon = %d\ndim = %d\nlayout = %s\n", s->played, s->won, s->dim, g_shape[s->shape].key);
+    for (int l = 0; l < NL; l++) {
+        char b[32];
+        best_key(l, b, sizeof(b));
+        fprintf(f, "%s = %d\n", b, s->best[l]);
+    }
     fclose(f);
 }
 
@@ -426,6 +515,24 @@ static void open_prompt(struct app *a, enum prompt p)
     a->win.redraw = true;
 }
 
+/* forget the pictures still fading and the card that waits for them (the table changes in another way) */
+static void clear_gone(struct app *a)
+{
+    a->ngone = 0;
+    a->later = P_NONE;
+}
+
+static void add_gone(struct app *a, int i)
+{
+    if (lm_metrics.animation_ms <= 0)                       /* [windows] animation-ms 0: nothing moves */
+        return;
+    if (a->ngone == MAX_GONE) {
+        memmove(a->gone, a->gone + 1, (MAX_GONE - 1) * sizeof(a->gone[0]));
+        a->ngone--;
+    }
+    a->gone[a->ngone++] = (struct gone){ i, a->g.face[i], now_ms() };
+}
+
 static void after_move(struct app *a)
 {
     clear_marks(a);
@@ -439,14 +546,19 @@ static void after_move(struct app *a)
             a->timing = false;
         }
         a->st.won++;
-        if (!a->st.best || secs < a->st.best)
-            a->st.best = secs ? secs : 1;
+        int *best = &a->st.best[a->g.shape];
+        if (!*best || secs < *best)
+            *best = secs ? secs : 1;
         stats_save(&a->st);
-        open_prompt(a, P_WON);
+        a->later = P_WON;
         sound(a, "win");
     } else if (!game_pairs(&a->g, NULL, NULL)) {
-        open_prompt(a, P_STUCK);
+        a->later = P_STUCK;
         sound(a, "no");
+    }
+    if (a->later != P_NONE && !a->ngone) {
+        open_prompt(a, a->later);
+        a->later = P_NONE;
     }
 }
 
@@ -458,6 +570,8 @@ static void do_take(struct app *a, int i, int j)
     push_undo(a, &before);
     clock_start(a);
     sound(a, "place");
+    add_gone(a, i);
+    add_gone(a, j);
     after_move(a);
 }
 
@@ -473,6 +587,7 @@ static void do_undo(struct app *a)
         a->t0 = now_ms();
     }
     a->prompt = P_NONE;
+    clear_gone(a);
     a->g = a->undo[--a->nundo];
     clear_marks(a);
     sound(a, "draw");
@@ -506,6 +621,7 @@ static void do_shuffle(struct app *a)
     }
     a->g.shuffles++;
     push_undo(a, &before);
+    clear_gone(a);
     clock_start(a);
     clear_marks(a);
     a->prompt = P_NONE;
@@ -513,19 +629,33 @@ static void do_shuffle(struct app *a)
     a->win.redraw = true;
 }
 
-static void new_game(struct app *a, uint32_t seed)
+static void new_game(struct app *a, uint32_t seed, int shape)
 {
     bool first = a->g.seed == 0;
-    game_deal(&a->g, seed, NULL);
+    game_deal(&a->g, shape, seed, NULL);
     if (!first)
         sound(a, "shuffle");
+    a->want_shape = shape;
     a->nundo = 0;
     a->timing = a->won = a->counted = false;
     a->elapsed_ms = 0;
     a->over = -1;
     a->prompt = P_NONE;
     clear_marks(a);
+    clear_gone(a);
     a->win.redraw = true;
+}
+
+static uint32_t fresh_seed(void);
+
+/* the player chose it: the next window opens with this layout too */
+static void new_game_of(struct app *a, int shape)
+{
+    if (a->st.shape != shape) {
+        a->st.shape = shape;
+        stats_save(&a->st);
+    }
+    new_game(a, fresh_seed(), shape);
 }
 
 static uint32_t fresh_seed(void)
@@ -544,29 +674,32 @@ struct lay {
 
 static void layout(const struct app *a, struct lay *L)
 {
+    const struct shape *s = &g_shape[a->g.shape];
     int aw = a->win.bw - WLRAIL_W - 24, ah = a->win.bh - STAT_H - 24;
-    /* 15 tiles wide and 8 high, plus the thickness of five layers (a tile is 3 : 4, its thickness a sixth of its width) */
-    int tw = LM_MIN(aw * 6 / (15 * 6 + 5), ah * 6 / 69);
-    tw = LM_CLAMP(tw, 24, 90);
+    /* a tile is 3 : 4 and its thickness a sixth of its width: the width is s->w / 2 tiles and the thickness of every layer, the height likewise */
+    int tw = LM_MIN(aw * 6 / (3 * s->w + s->layers), ah * 6 / (4 * s->h + s->layers));
+    tw = LM_CLAMP(tw, 24, 96);
     tw -= tw % 3;
     L->tw = tw;
     L->th = tw * 4 / 3;
     L->d = LM_MAX(4, tw / 6);
-    int w = 15 * L->tw + 5 * L->d, h = 8 * L->th + 5 * L->d;
-    L->ox = WLRAIL_W + 12 + (aw - w) / 2 + 4 * L->d;
-    L->oy = 12 + (ah - h) / 2 + 4 * L->d;
+    int w = s->w * L->tw / 2 + s->layers * L->d, h = s->h * L->th / 2 + s->layers * L->d;
+    L->ox = WLRAIL_W + 12 + (aw - w) / 2 + (s->layers - 1) * L->d;
+    L->oy = 12 + (ah - h) / 2 + (s->layers - 1) * L->d;
 }
 
-static void tile_xy(const struct lay *L, int i, int *x, int *y)
+static void tile_xy(const struct app *a, const struct lay *L, int i, int *x, int *y)
 {
-    const struct place *p = &g_place[i];
+    const struct place *p = &g_shape[a->g.shape].p[i];
     *x = L->ox + p->x * L->tw / 2 - p->z * L->d;
     *y = L->oy + p->y * L->th / 2 - p->z * L->d;
 }
 
+static const struct shape *g_sorting;
+
 static int cmp_order(const void *a, const void *b)
 {
-    const struct place *p = &g_place[*(const int *)a], *q = &g_place[*(const int *)b];
+    const struct place *p = &g_sorting->p[*(const int *)a], *q = &g_sorting->p[*(const int *)b];
     if (p->z != q->z)
         return p->z - q->z;
     if (p->x + p->y != q->x + q->y)                         /* a tile's thickness is covered by its neighbour to the right and below */
@@ -576,10 +709,13 @@ static int cmp_order(const void *a, const void *b)
 
 static void order_init(void)
 {
-    layout_turtle();
-    for (int i = 0; i < NT; i++)
-        g_order[i] = i;
-    qsort(g_order, NT, sizeof(g_order[0]), cmp_order);
+    shapes_init();
+    for (int l = 0; l < NL; l++) {
+        for (int i = 0; i < g_shape[l].n; i++)
+            g_order[l][i] = i;
+        g_sorting = &g_shape[l];
+        qsort(g_order[l], (size_t)g_shape[l].n, sizeof(g_order[l][0]), cmp_order);
+    }
 }
 
 /* The topmost tile whose face is under the point, -1 = none. */
@@ -587,11 +723,11 @@ static int hit(const struct app *a, double x, double y)
 {
     struct lay L;
     layout(a, &L);
-    for (int k = NT - 1; k >= 0; k--) {
-        int i = g_order[k], tx, ty;
+    for (int k = g_shape[a->g.shape].n - 1; k >= 0; k--) {
+        int i = g_order[a->g.shape][k], tx, ty;
         if (!a->g.on[i])
             continue;
-        tile_xy(&L, i, &tx, &ty);
+        tile_xy(a, &L, i, &tx, &ty);
         if (x >= tx && x < tx + L.tw && y >= ty && y < ty + L.th)
             return i;
     }
@@ -612,6 +748,39 @@ static void sprites_free(struct app *a)
     }
 }
 
+/* A taken tile at `t` (0 .. 1 of its time): it lights up, swells, rises a little and fades away. */
+static void paint_gone(struct app *a, const struct lay *L, const struct gone *g, double t)
+{
+    struct wlwin *w = &a->win;
+    int sw = a->sfw + a->sd, sh = a->sfh + a->sd;
+    if (!a->face[g->kind])
+        a->face[g->kind] = tileart_tile(g->kind, a->sfw, a->sfh, a->sd);
+    const uint32_t *src = a->face[g->kind];
+    double scale = 1.0 + 0.3 * t, alpha = t < 0.25 ? 1.0 : 1.0 - (t - 0.25) / 0.75, light = t < 0.25 ? t * 4 : 1.0;
+    int dw = (int)(sw * scale), dh = (int)(sh * scale);
+    uint32_t *img = src && dw > 0 && dh > 0 ? malloc((size_t)dw * (size_t)dh * 4) : NULL;
+    if (!img)
+        return;
+    uint32_t mix = (uint32_t)(light * 150);                 /* towards gold, of 256 */
+    for (int j = 0; j < dh; j++) {
+        const uint32_t *row = src + (size_t)(j * sh / dh) * (size_t)sw;
+        for (int i = 0; i < dw; i++) {
+            uint32_t p = row[i * sw / dw];
+            uint32_t al = (uint32_t)((p >> 24) * alpha);
+            uint32_t r = (((p >> 16) & 255) * (256 - mix) + 255 * mix) >> 8;
+            uint32_t gr = (((p >> 8) & 255) * (256 - mix) + 214 * mix) >> 8;
+            uint32_t b = ((p & 255) * (256 - mix) + 70 * mix) >> 8;
+            img[(size_t)j * (size_t)dw + (size_t)i] = al << 24 | r << 16 | gr << 8 | b;
+        }
+    }
+    int x, y, sc = wlwin_scale(w);
+    tile_xy(a, L, g->i, &x, &y);
+    x -= (dw - sw) / (2 * sc);
+    y -= (dh - sh) / (2 * sc) + (int)(t * L->th / 5);
+    wlwin_blit_px_over(w, x, y, img, dw, dh, dw);
+    free(img);
+}
+
 static void paint_table(struct app *a)
 {
     static const uint32_t tints[T_COUNT] = { 0x5c1a2230u, 0x40fff7c8u, 0x80ffc400u, 0x7a1fd1c1u, 0x55000000u };
@@ -630,11 +799,11 @@ static void paint_table(struct app *a)
     bool hint = a->hint_until && now_ms() < a->hint_until;
     if (!a->tint[T_SHADOW])
         a->tint[T_SHADOW] = tileart_tint(fw, fh, tints[T_SHADOW]);
-    for (int k = 0; k < NT; k++) {
-        int i = g_order[k], x, y;
+    for (int k = 0; k < g_shape[a->g.shape].n; k++) {
+        int i = g_order[a->g.shape][k], x, y;
         if (!a->g.on[i])
             continue;
-        tile_xy(&L, i, &x, &y);
+        tile_xy(a, &L, i, &x, &y);
         int kind = a->g.face[i];
         if (!a->face[kind])
             a->face[kind] = tileart_tile(kind, fw, fh, d);
@@ -651,6 +820,11 @@ static void paint_table(struct app *a)
         if (a->tint[t])
             wlwin_blit_px_over(w, x, y, a->tint[t], fw, fh, fw);
     }
+    for (int k = 0; k < a->ngone; k++) {                    /* over everything: they are on their way off the table */
+        double t = (double)(now_ms() - a->gone[k].t0) / GONE_MS;
+        if (t < 1.0)
+            paint_gone(a, &L, &a->gone[k], t < 0 ? 0 : t);
+    }
 }
 
 static void fmt_time(int s, char *out, size_t n)
@@ -666,10 +840,10 @@ static void paint_status(struct app *a)
     char t[16], line[200], right[100], best[16] = "-";
     a->shown_s = elapsed_s(a);
     fmt_time(a->shown_s, t, sizeof(t));
-    snprintf(line, sizeof(line), "Tiles %d   Free pairs %d   Time %s   Game %u", a->g.left, game_pairs(&a->g, NULL, NULL), t, a->g.seed);
+    snprintf(line, sizeof(line), "%s   Tiles %d   Free pairs %d   Time %s   Game %u", g_shape[a->g.shape].name, a->g.left, game_pairs(&a->g, NULL, NULL), t, a->g.seed);
     wlwin_text(w, WLRAIL_W + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, COL_TEXT, w->bw - WLRAIL_W - 24);
-    if (a->st.best)
-        fmt_time(a->st.best, best, sizeof(best));
+    if (a->st.best[a->g.shape])
+        fmt_time(a->st.best[a->g.shape], best, sizeof(best));
     snprintf(right, sizeof(right), "Won %d of %d   Best %s", a->st.won, a->st.played, best);
     int rw = lm_font_text_width(right);
     if (a->msg[0] && now_ms() - a->msg_ms < 6000)
@@ -722,12 +896,20 @@ static void ic_dim(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_fill(w, cx + 4, cy - 5, 3, 10, bg);
 }
 
+static void ic_layout(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_fill(w, cx - 8, cy + 3, 16, 4, c);                            /* a pile of three layers */
+    wlwin_fill(w, cx - 5, cy - 2, 10, 4, c);
+    wlwin_fill(w, cx - 2, cy - 7, 4, 4, c);
+}
+
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "New game  N", "Take a pair back  U", "Show a pair  H", "Mix the tiles  S", "Dim blocked tiles  D", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_new, ic_undo, ic_hint, ic_shuffle, ic_dim, NULL };
-    const uint32_t base[B_COUNT] = { lm_theme.btn_green, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_purple, lm_theme.btn_blue, lm_theme.btn_rose };
-    const uint32_t lite[B_COUNT] = { lm_theme.btn_green_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_purple_lit, lm_theme.btn_blue_lit, lm_theme.btn_rose_lit };
+    static const char *const tips[B_COUNT] = { "New game  N", "Layout  L", "Take a pair back  U", "Show a pair  H", "Mix the tiles  S", "Dim blocked tiles  D", "Help  F1" };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_new, ic_layout, ic_undo, ic_hint, ic_shuffle, ic_dim, NULL };
+    const uint32_t base[B_COUNT] = { lm_theme.btn_green, lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_purple, lm_theme.btn_blue, lm_theme.btn_rose };
+    const uint32_t lite[B_COUNT] = { lm_theme.btn_green_lit, lm_theme.btn_blue_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_purple_lit, lm_theme.btn_blue_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh - STAT_H : 400;
     L->n = B_COUNT;
@@ -748,14 +930,15 @@ static const char *const HELP_LINES[] = {
     "and any season (in a ring) any season.",
     "Click a free tile, then its pair. Esc lets a tile go.",
     "U or Ctrl+Z takes back, H shows a pair, S mixes the",
-    "tiles left, D dims the blocked ones, N a new game.",
+    "tiles left, D dims the blocked ones, N a new game,",
+    "L another layout.",
 };
 
 static void card_rect(const struct app *a, struct wlcard *c, int *nb)
 {
     *nb = a->prompt == P_HELP ? 1 : a->prompt == P_STUCK ? 3 : 2;
     c->w = LM_MIN(a->prompt == P_HELP ? 540 : 440, a->win.bw - 16);
-    c->h = LM_MIN(a->prompt == P_HELP ? 250 : 130, a->win.bh - 16);
+    c->h = LM_MIN(a->prompt == P_HELP ? 270 : 130, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
 
@@ -807,8 +990,10 @@ static void card_accept(struct app *a, int which)
     enum prompt p = a->prompt;
     a->prompt = P_NONE;
     a->win.redraw = true;
-    if (p == P_HELP || which == 0)
+    if (p == P_HELP || which == 0) {
+        a->want_shape = a->g.shape;                         /* another layout was asked for and not wanted after all */
         return;
+    }
     if (p == P_STUCK) {
         if (which == 1)
             do_undo(a);
@@ -816,7 +1001,7 @@ static void card_accept(struct app *a, int which)
             do_shuffle(a);
         return;
     }
-    new_game(a, fresh_seed());
+    new_game_of(a, p == P_NEW ? a->want_shape : a->g.shape);
 }
 
 /* ---- paint and the dump ---- */
@@ -831,7 +1016,7 @@ static void write_dump(struct app *a)
     if (!f)
         return;
     int ha = -1, hb = -1, pairs = game_pairs(&a->g, &ha, &hb);
-    fprintf(f, "state left=%d pairs=%d moves=%d time=%d won=%d seed=%u prompt=%d undo=%d sel=%d dim=%d shuffles=%d played=%d wins=%d\n", a->g.left, pairs, a->g.moves,
+    fprintf(f, "state layout=%d gone=%d left=%d pairs=%d moves=%d time=%d won=%d seed=%u prompt=%d undo=%d sel=%d dim=%d shuffles=%d played=%d wins=%d\n", a->g.shape, a->ngone, a->g.left, pairs, a->g.moves,
             elapsed_s(a), a->won, a->g.seed, (int)a->prompt, a->nundo, a->sel, a->st.dim, a->g.shuffles, a->st.played, a->st.won);
     struct lay L;
     layout(a, &L);
@@ -839,8 +1024,8 @@ static void write_dump(struct app *a)
         if (!a->g.on[i])
             continue;
         int x, y;
-        tile_xy(&L, i, &x, &y);
-        fprintf(f, "tile %d kind=%d x=%d y=%d w=%d h=%d z=%d free=%d\n", i, a->g.face[i], x, y, L.tw, L.th, g_place[i].z, is_free(&a->g, i));
+        tile_xy(a, &L, i, &x, &y);
+        fprintf(f, "tile %d kind=%d x=%d y=%d w=%d h=%d z=%d free=%d\n", i, a->g.face[i], x, y, L.tw, L.th, g_shape[a->g.shape].p[i].z, is_free(&a->g, i));
     }
     if (pairs)
         fprintf(f, "hint %d %d\n", ha, hb);
@@ -858,7 +1043,7 @@ static void write_dump(struct app *a)
     rails(a, &R);
     int ys[WLRAIL_MAX];
     wlrail_layout(&R, ys);
-    static const char *const names[B_COUNT] = { "New", "Undo", "Hint", "Shuffle", "Dim", "Help" };
+    static const char *const names[B_COUNT] = { "New", "Layout", "Undo", "Hint", "Shuffle", "Dim", "Help" };
     for (int i = 0; i < R.n; i++)
         if (ys[i] >= 0)
             fprintf(f, "btn %s x=%d y=%d w=%d h=%d\n", names[i], R.x + (WLRAIL_W - WLRAIL_D) / 2, ys[i], WLRAIL_D, WLRAIL_D);
@@ -882,15 +1067,52 @@ static void paint(struct wlwin *w)
 
 /* ---- what the buttons and the pointer do ---- */
 
+/* Another layout: at once before the first pair, else after the question. */
+static void choose_shape(struct app *a, int shape)
+{
+    if (shape < 0 || shape >= NL || shape == a->g.shape)
+        return;
+    if (a->g.moves > 0 && !a->won) {
+        a->want_shape = shape;
+        open_prompt(a, P_NEW);
+    } else {
+        new_game_of(a, shape);
+    }
+}
+
+/* the list at the pointer, drawn by the compositor; without it the next layout */
+static void layout_menu(struct app *a)
+{
+    char t[200] = "";
+    size_t n = 0;
+    for (int l = 0; l < NL && n < sizeof(t); l++) {
+        int k = snprintf(t + n, sizeof(t) - n, "%s%s - %d tiles%s", l ? "\n" : "", g_shape[l].name, g_shape[l].n, l == a->g.shape ? "  \xe2\x80\xa2" : "");
+        n += k > 0 ? (size_t)k : 0;
+    }
+    if (!wlwin_menu(&a->win, t))
+        choose_shape(a, (a->g.shape + 1) % NL);
+}
+
+static void menu_event(struct wlwin *w, int index)
+{
+    struct app *a = w->data;
+    wlrail_release(&a->ran);                                /* (the menu took the button's release) */
+    if (index >= 0)
+        choose_shape(a, index);
+    w->redraw = true;
+}
+
 static void press_button(struct app *a, int i)
 {
     switch (i) {
     case B_NEW:
+        a->want_shape = a->g.shape;
         if (a->g.moves > 0 && !a->won)
             open_prompt(a, P_NEW);
         else
-            new_game(a, fresh_seed());
+            new_game(a, fresh_seed(), a->g.shape);
         break;
+    case B_LAYOUT: layout_menu(a); break;
     case B_UNDO: do_undo(a); break;
     case B_HINT: do_hint(a); break;
     case B_SHUFFLE: do_shuffle(a); break;
@@ -1023,7 +1245,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     w->redraw = true;
     if (a->prompt != P_NONE) {
         if (ks == LM_KS_Escape)
-            a->prompt = P_NONE;
+            card_accept(a, 0);
         else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
             card_accept(a, a->prompt == P_STUCK ? 2 : 1);
         return;
@@ -1051,6 +1273,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         press_button(a, B_DIM);
     else if (c == 'n')
         press_button(a, B_NEW);
+    else if (c == 'l')
+        press_button(a, B_LAYOUT);
 }
 
 static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t version)
@@ -1067,40 +1291,49 @@ static int selftest(void)
 {
     int bad = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { fprintf(stderr, "selftest: " __VA_ARGS__); fputc('\n', stderr); bad++; } } while (0)
-    for (int i = 0; i < NT; i++)                            /* no two places overlap in a layer */
-        for (int k = i + 1; k < NT; k++)
-            CHECK(g_place[i].z != g_place[k].z || abs(g_place[i].x - g_place[k].x) >= 2 || abs(g_place[i].y - g_place[k].y) >= 2, "places %d and %d overlap", i, k);
-    for (uint32_t seed = 1; seed <= 200 && bad < 10; seed++) {          /* every deal is the whole set, and the order it was made in finishes it */
-        struct game g;
-        int order[NT], seen[TA_KINDS] = { 0 };
-        game_deal(&g, seed, order);
-        for (int i = 0; i < NT; i++)
-            seen[g.face[i]]++;
-        for (int k = 0; k < TA_KINDS; k++)
-            CHECK(seen[k] == (k < 34 ? 4 : 1), "deal %u: kind %d is there %d times", seed, k, seen[k]);
-        for (int k = 0; k < NT; k += 2) {
-            if (k == 60) {                                  /* mixed in the middle: still finishable, the same pictures */
-                uint32_t s = seed + 99;
-                int before[36] = { 0 }, after[36] = { 0 }, rest[NT];
-                for (int i = 0; i < NT; i++)
-                    if (g.on[i])
-                        before[group_of(g.face[i])]++;
-                CHECK(arrange(&g, &s, rest), "deal %u: the mix failed", seed);
-                for (int i = 0; i < NT; i++)
-                    if (g.on[i])
-                        after[group_of(g.face[i])]++;
-                CHECK(!memcmp(before, after, sizeof(before)), "deal %u: the mix changed the pictures", seed);
-                memcpy(order + k, rest, (size_t)(NT - k) * sizeof(order[0]));
+    static const int sizes[NL] = { 48, 56, 108, 144 };
+    for (int l = 0; l < NL; l++) {
+        const struct shape *sh = &g_shape[l];
+        int n = sh->n;
+        CHECK(n == sizes[l], "%s has %d places", sh->key, n);
+        for (int i = 0; i < n; i++)                         /* no two places overlap in a layer */
+            for (int k = i + 1; k < n; k++)
+                CHECK(sh->p[i].z != sh->p[k].z || abs(sh->p[i].x - sh->p[k].x) >= 2 || abs(sh->p[i].y - sh->p[k].y) >= 2, "%s: places %d and %d overlap", sh->key, i, k);
+        for (uint32_t seed = 1; seed <= 200 && bad < 10; seed++) {      /* every deal is whole sets of four, and the order it was made in finishes it */
+            struct game g;
+            int order[NT], seen[36] = { 0 }, sets = 0, half = n / 2;
+            game_deal(&g, l, seed, order);
+            for (int i = 0; i < n; i++)
+                seen[group_of(g.face[i])]++;
+            for (int k = 0; k < 36; k++) {
+                CHECK(seen[k] == 0 || seen[k] == 4, "%s deal %u: group %d is there %d times", sh->key, seed, k, seen[k]);
+                sets += seen[k] == 4;
             }
-            CHECK(game_take(&g, order[k], order[k + 1]), "deal %u: pair %d cannot be taken", seed, k / 2);
+            CHECK(sets * 4 == n && g.left == n, "%s deal %u: %d sets", sh->key, seed, sets);
+            for (int k = 0; k < n; k += 2) {
+                if (k == half) {                            /* mixed in the middle: still finishable, the same pictures */
+                    uint32_t s = seed + 99;
+                    int before[36] = { 0 }, after[36] = { 0 }, rest[NT];
+                    for (int i = 0; i < n; i++)
+                        if (g.on[i])
+                            before[group_of(g.face[i])]++;
+                    CHECK(arrange(&g, &s, rest), "%s deal %u: the mix failed", sh->key, seed);
+                    for (int i = 0; i < n; i++)
+                        if (g.on[i])
+                            after[group_of(g.face[i])]++;
+                    CHECK(!memcmp(before, after, sizeof(before)), "%s deal %u: the mix changed the pictures", sh->key, seed);
+                    memcpy(order + k, rest, (size_t)(n - k) * sizeof(order[0]));
+                }
+                CHECK(game_take(&g, order[k], order[k + 1]), "%s deal %u: pair %d cannot be taken", sh->key, seed, k / 2);
+            }
+            CHECK(g.left == 0 && g.moves == n / 2, "%s deal %u: %d tiles left", sh->key, seed, g.left);
         }
-        CHECK(g.left == 0 && g.moves == NT / 2, "deal %u: %d tiles left", seed, g.left);
     }
     struct game a, b;
-    game_deal(&a, 7, NULL);
-    game_deal(&b, 7, NULL);
+    game_deal(&a, L_TURTLE, 7, NULL);
+    game_deal(&b, L_TURTLE, 7, NULL);
     CHECK(!memcmp(&a, &b, sizeof(a)), "the same seed is not the same deal");
-    game_deal(&b, 8, NULL);
+    game_deal(&b, L_TURTLE, 8, NULL);
     CHECK(memcmp(a.face, b.face, sizeof(a.face)) != 0, "two seeds gave the same deal");
     CHECK(matches(34, 37) && matches(38, 41) && !matches(37, 38) && !matches(0, 1), "what matches what");
     /* free: the ends of a row, not the middle; nothing under another */
@@ -1108,6 +1341,7 @@ static int selftest(void)
     CHECK(is_free(&a, NT - 1) && !is_free(&a, NT - 2), "the top tile, and the one under it");
     /* one on the other cannot be mixed into a game that ends */
     memset(&a, 0, sizeof(a));
+    a.shape = L_TURTLE;
     a.on[NT - 1] = a.on[NT - 2] = 1;
     a.left = 2;
     uint32_t s = 5;
@@ -1168,7 +1402,7 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     order_init();
     uint32_t seed = 0;
-    int win_w = 1040, win_h = 740, setup = 0;
+    int win_w = 1040, win_h = 740, setup = 0, shape = -1;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--selftest"))
             return selftest();
@@ -1176,6 +1410,14 @@ int main(int argc, char **argv)
             return write_sheet(argv[i + 1], i + 2 < argc ? LM_CLAMP(atoi(argv[i + 2]), 30, 400) : 90);
         if (!strcmp(argv[i], "--seed") && i + 1 < argc) {
             seed = (uint32_t)strtoul(argv[++i], NULL, 10);
+        } else if (!strcmp(argv[i], "--layout") && i + 1 < argc) {
+            const char *key = argv[++i];
+            for (shape = NL - 1; shape >= 0 && strcmp(g_shape[shape].key, key); shape--)
+                ;
+            if (shape < 0) {
+                fprintf(stderr, "mellagui-mahjong: --layout wants quick, bridge, pyramid or turtle\n");
+                return 2;
+            }
         } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
             char junk;
             if (sscanf(argv[++i], "%dx%d%c", &win_w, &win_h, &junk) != 2 || win_w < 300 || win_h < 300) {
@@ -1185,7 +1427,7 @@ int main(int argc, char **argv)
         } else if (!strcmp(argv[i], "--setup") && i + 1 < argc && (!strcmp(argv[i + 1], "almost") || !strcmp(argv[i + 1], "stuck"))) {
             setup = !strcmp(argv[++i], "almost") ? 1 : 2;
         } else {
-            fprintf(stderr, "usage: mellagui-mahjong [--seed N] [--size WxH] | --selftest | --sheet FILE.ppm [W]\n");
+            fprintf(stderr, "usage: mellagui-mahjong [--seed N] [--layout quick|bridge|pyramid|turtle] [--size WxH] | --selftest | --sheet FILE.ppm [W]\n");
             return 2;
         }
     }
@@ -1195,12 +1437,12 @@ int main(int argc, char **argv)
     a.hover = a.over = a.sel = a.hint_a = a.hint_b = -1;
     a.pc_hover = a.pc_down = -1;
     wlrail_init(&a.ran);
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event };
     if (wlwin_connect(&a.win, "mellagui-mahjong", &ops, &a) < 0)
         return 1;
     if (wlwin_open(&a.win, "Mahjong", "mellagui.mahjong", win_w, win_h, 640, 480) < 0)
         return 1;
-    new_game(&a, seed ? seed : fresh_seed());
+    new_game(&a, seed ? seed : fresh_seed(), shape >= 0 ? shape : a.st.shape);
     if (setup) {                                            /* for the tests: a few tiles of the first row only */
         memset(a.g.on, 0, sizeof(a.g.on));
         if (setup == 1) {
@@ -1233,9 +1475,23 @@ int main(int argc, char **argv)
             if (timeout < 0 || timeout > left)
                 timeout = left;
         }
+        if (a.ngone && (timeout < 0 || timeout > 16))
+            timeout = 16;
         if (!wlwin_step(&a.win, timeout))
             break;
         now = now_ms();
+        if (a.ngone && now - a.frame_ms >= 15) {            /* a picture a frame while tiles fade (not one on every wake up) */
+            a.frame_ms = now;
+            while (a.ngone && now - a.gone[0].t0 >= GONE_MS) {
+                memmove(a.gone, a.gone + 1, (size_t)(a.ngone - 1) * sizeof(a.gone[0]));
+                a.ngone--;
+            }
+            if (!a.ngone && a.later != P_NONE) {
+                open_prompt(&a, a.later);
+                a.later = P_NONE;
+            }
+            a.win.redraw = true;
+        }
         if (a.timing && elapsed_s(&a) != a.shown_s)         /* a picture only when something shown has changed */
             a.win.redraw = true;
         if (a.hint_until && now >= a.hint_until) {

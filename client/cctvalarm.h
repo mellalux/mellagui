@@ -18,7 +18,9 @@
  * all the time (it does not wait for the camera's alarms); the same way is acted on at most once in CCTV_WAY_EVERY_MS.
  *
  * When people are known by their faces (cctvpeople.h), somebody coming along the path is named by a helper process (cctvwho.h) that is started as soon as
- * something of a person's size moves, often before the way is known. A card says the name; the person's own sound is played instead of arriving's.
+ * something of a person's size moves, often before the way is known; arriving's card and sound wait for it. Somebody KNOWN gets only their own sound (no
+ * card). A face that nobody known has gets what is wanted of a STRANGER (`stranger` a card, `stranger-sound=S`), or arriving's when that is nothing. No
+ * face seen: arriving's. Arriving's scene is run at once, whoever it is.
  */
 
 #include <stdbool.h>
@@ -35,6 +37,9 @@
 #define CCTV_SCENES_MAX 10
 #define CCTV_WAY_EVERY_MS 20000
 
+#define CCTV_STRANGER CCTV_WAYS         /* in side[]: a face that nobody known has (it has no scene) */
+#define CCTV_SIDES (CCTV_WAYS + 1)
+
 struct cctv_side {                      /* what is done when somebody goes one way along the path */
     bool notify;
     char sound[40], scene[40];          /* "" = none */
@@ -43,7 +48,7 @@ struct cctv_side {                      /* what is done when somebody goes one w
 struct cctv_want {
     bool has_path;
     int path[CCTV_PATH_N];              /* thousandths of the picture */
-    struct cctv_side side[CCTV_WAYS];   /* CCTV_LEAVING, CCTV_ARRIVING */
+    struct cctv_side side[CCTV_SIDES];  /* CCTV_LEAVING, CCTV_ARRIVING, CCTV_STRANGER */
     bool notify, record;
     char sound[40];                     /* "" = none */
     char scene[40], after[40];          /* smart home scenes (their ids), "" = none */
@@ -57,7 +62,7 @@ static inline bool cctv_side_wanted(const struct cctv_side *s)
 /* Is there a path that something is done about? */
 static inline bool cctv_path_wanted(const struct cctv_want *w)
 {
-    return w->has_path && (cctv_side_wanted(&w->side[CCTV_LEAVING]) || cctv_side_wanted(&w->side[CCTV_ARRIVING]));
+    return w->has_path && (cctv_side_wanted(&w->side[CCTV_LEAVING]) || cctv_side_wanted(&w->side[CCTV_ARRIVING]) || cctv_side_wanted(&w->side[CCTV_STRANGER]));
 }
 
 /* Is anything at all wanted? */

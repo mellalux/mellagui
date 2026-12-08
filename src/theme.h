@@ -127,6 +127,7 @@
     X("icon-archive",         icon_archive,      0xa8743c) /* the archiver */ \
     X("icon-paint",           icon_paint,        0xd6336c) /* the picture editor */ \
     X("icon-cards",           icon_cards,        0x2b8a3e) /* the solitaire game */ \
+    X("icon-mahjong",         icon_mahjong,      0x1d7a80) /* the mahjong game */ \
     X("icon-blocks",          icon_blocks,       0x1c8fd6) /* the tetris game */ \
     X("icon-chess",           icon_chess,        0x6d4c9f) /* the chess game */ \
     X("icon-cube",            icon_cube,         0x4c9a2a) /* the blocks game */ \

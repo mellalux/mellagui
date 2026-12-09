@@ -687,13 +687,13 @@ static void brain_mind(struct brain *b, float dt)
 	if (b->nprey && b->state == T_SIT && b->wait > b->time + 2.5f && b->petted <= 0.0f)
 		b->wait = b->time + 2.5f;
 	float prey_d = 0.0f;
-	bool sees = grounded && b->nprey && !b->begging && b->petted <= 0.0f && b->stalk_gap <= 0.0f && prey_near(b, &prey_d) && fabsf(prey_d) < 900.0f
+	bool sees = grounded && b->nprey && !b->begging && b->petted <= 0.0f && b->stalk_gap <= 0.0f && prey_near(b, &prey_d) && fabsf(prey_d) < 6000.0f
 		    && (b->state == T_SIT || b->state == T_GO || b->state == T_SETTLE || b->state == T_ROUND || b->state == T_WASH || (b->state == T_LIE && !b->dozes));
 	b->stalk_see = sees ? b->stalk_see + dt : 0.0f;
 	if (b->stalk_see > (b->eager ? 0.2f : 1.2f)) {
 		b->stalk_see = 0.0f;
 		if (b->state == T_LIE) {
-			b->stalk_gap = 6.0f;            /* (lying, he only watches) */
+			b->wait = b->time;              /* (lying, he first gets up: he sees a mouse and lies no longer) */
 		} else {
 			stalk_begin(b);
 			return;
@@ -2830,6 +2830,26 @@ static int selftest(void)
 		for (int i = 0; i < 60 * 3; i++)
 			brain_step(&b, 1.0f / 60.0f);
 		CHECK(b.state != T_STALK);                              /* (he does not hunt a mouse again at once) */
+		/* a mouse far off (a wide screen) is hunted too, by a cat that is not in a hurry, and a cat that lies awake gets up for it */
+		int far_hunts = 0, got_up = 0;
+		for (uint32_t seed = 21; seed < 25; seed++) {
+			brain_init(&b, seed, 3000.0f);
+			b.x = 200.0f;
+			prey_set(&b, "2400,0,0,96;", 0.0f);
+			for (int i = 0; i < 60 * 150 && b.state != T_STALK; i++)
+				brain_step(&b, 1.0f / 60.0f);
+			far_hunts += b.state == T_STALK;
+			brain_init(&b, seed, 3000.0f);
+			b.x = 200.0f;
+			enter(&b, T_LIE);
+			b.dozes = false;
+			b.wait = b.time + 600.0f;
+			prey_set(&b, "1500,0,0,96;", 0.0f);
+			for (int i = 0; i < 60 * 12 && b.state == T_LIE; i++)
+				brain_step(&b, 1.0f / 60.0f);
+			got_up += b.state != T_LIE;
+		}
+		CHECK(far_hunts == 4 && got_up == 4);
 		/* a mouse of another footing is not hunted: he goes for its window instead */
 		struct ledge l = { 9, 900.0f, 900.0f, 1500.0f, 250.0f, 1500.0f, 100.0f, 3 };
 		brain_init(&b, 6, 1920.0f);

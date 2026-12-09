@@ -88,6 +88,8 @@ struct wlwin {
     uint32_t out_id[8];             /* the wl_outputs bound, and the scale each announced */
     int out_scale[8], nout;
     uint32_t *pixels;
+    uint32_t *last;                 /* the picture the compositor has (a copy of what was committed last), NULL: none yet; damage.h */
+    size_t last_size;               /* its size in bytes (= map_size when it is valid) */
     size_t map_size;
     bool configured, running, buffer_busy, redraw;
     uint32_t mods;                  /* LM_MOD_* bits, from wl_keyboard.modifiers */

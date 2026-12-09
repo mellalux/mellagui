@@ -10,6 +10,7 @@
 
 #include "font.h"
 #include "keymap.h"
+#include "damage.h"
 #include "uikit.h"
 #include "util.h"
 
@@ -77,6 +78,9 @@ static void setup_buffer(struct wlwin *w)
     }
     if (w->pixels)
         munmap(w->pixels, w->map_size);
+    free(w->last);                                              /* (another size: the compositor's picture is not the one to compare with) */
+    w->last = NULL;
+    w->last_size = 0;
     w->bw = content_w(w);
     w->bh = content_h(w);
     w->scale = 1;
@@ -398,6 +402,36 @@ static void panes_commit(struct wlwin *w)
     }
 }
 
+/* The damage of the picture just painted: the rows that differ from the one the compositor already has (`last`, a copy of what the previous commit
+ * sent: whoever wrote into `pixels`, the comparison finds it). The first picture, or one after a new size, is everything. The compositor copies and
+ * uploads only what is named here. A picture that did not change still sends one row (no damage at all makes the compositor take the whole buffer). */
+static void send_damage(struct wlwin *w)
+{
+    int y0[LM_DAMAGE_RUNS], y1[LM_DAMAGE_RUNS], n = 0;
+    if (w->last && w->last_size == w->map_size) {
+        n = lm_damage_rows(w->pixels, w->last, w->pw, w->ph, y0, y1);
+        if (n == 0) {
+            y0[0] = 0;
+            y1[0] = 1;
+            n = 1;
+        }
+        for (int i = 0; i < n; i++) {
+            int top = y0[i] / w->scale, bottom = LM_MIN((y1[i] + w->scale - 1) / w->scale, w->h);        /* the surface's units, not the buffer's */
+            WLC_SEND(w->c, w->surface, LM_WL_SURFACE_REQ_DAMAGE, { .i = 0 }, { .i = top }, { .i = w->w }, { .i = bottom - top });
+            memcpy(w->last + (size_t)y0[i] * (size_t)w->pw, w->pixels + (size_t)y0[i] * (size_t)w->pw, (size_t)(y1[i] - y0[i]) * (size_t)w->pw * 4);
+        }
+        return;
+    }
+    WLC_SEND(w->c, w->surface, LM_WL_SURFACE_REQ_DAMAGE, { .i = 0 }, { .i = 0 }, { .i = w->w }, { .i = w->h });
+    free(w->last);
+    w->last = malloc(w->map_size);
+    w->last_size = 0;
+    if (w->last) {
+        memcpy(w->last, w->pixels, w->map_size);
+        w->last_size = w->map_size;
+    }
+}
+
 static void draw(struct wlwin *w)
 {
     if (w->bw != content_w(w) || w->bh != content_h(w) || w->pw != w->w * w->scale || !w->pixels || w->scale != wanted_scale(w)) {
@@ -417,7 +451,7 @@ static void draw(struct wlwin *w)
     WLC_SEND(w->c, w->pool, LM_WL_SHM_POOL_REQ_CREATE_BUFFER, { .n = w->buffer }, { .i = 0 }, { .i = w->pw },
              { .i = w->ph }, { .i = w->pw * 4 }, { .u = w->argb ? LM_WL_SHM_FORMAT_ARGB8888 : LM_WL_SHM_FORMAT_XRGB8888 });
     WLC_SEND(w->c, w->surface, LM_WL_SURFACE_REQ_ATTACH, { .o = w->buffer }, { .i = 0 }, { .i = 0 });
-    WLC_SEND(w->c, w->surface, LM_WL_SURFACE_REQ_DAMAGE, { .i = 0 }, { .i = 0 }, { .i = w->w }, { .i = w->h });
+    send_damage(w);
     WLC_SEND0(w->c, w->surface, LM_WL_SURFACE_REQ_COMMIT);
     w->buffer_busy = true;
     w->redraw = false;

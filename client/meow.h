@@ -25,6 +25,13 @@ void lm_meow_play(uint32_t seed);
 size_t lm_purr_render(int16_t *buf, size_t cap, uint32_t seed);
 void lm_purr_play(uint32_t seed);
 
+/* A mouse's squeak (two quick chirps around 3 kHz, ~0.25 s) and a cat's growl (a gravelly rumble of ~55 pulses a second through two low formants, ~0.9 s,
+ * louder in the middle), and playing them, with the same environment variables as the meow. */
+size_t lm_squeak_render(int16_t *buf, size_t cap, uint32_t seed);
+void lm_squeak_play(uint32_t seed);
+size_t lm_growl_render(int16_t *buf, size_t cap, uint32_t seed);
+void lm_growl_play(uint32_t seed);
+
 /* Writes the meow as a WAV file (the test and `mellagui-matrix --meow-wav`); true on success. */
 int lm_meow_write_wav(const char *path, uint32_t seed);
 

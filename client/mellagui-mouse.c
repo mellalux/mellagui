@@ -25,6 +25,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "meow.h"
 #include "wlwin.h"
 #include "../src/protocol.h"
 #include "../src/util.h"
@@ -73,6 +74,7 @@ struct mouse {
 	bool gone;                      /* it got away */
 	bool fled_off;                  /* the fall that is on was a leap off a window while fleeing */
 	float fall_top;                 /* how high the fall began (a long one dazes) */
+	int squeaks;                    /* counts up when it has something to say (it saw the cat); the program squeaks when it changes */
 };
 
 static float rnd(struct mouse *m)
@@ -290,6 +292,7 @@ static void flee_start(struct mouse *m, float away)
 {
 	m->dir = flee_way(m, away);
 	m->alert = 1.0f;
+	m->squeaks++;
 	enter(m, M_FLEE);
 }
 
@@ -623,6 +626,8 @@ struct app {
 	struct mouse m;
 	uint32_t seed;
 	bool born, screen_off, hidden;
+	bool sound;                     /* the setting "sound" (Sound feedback) */
+	int squeaked;                   /* m.squeaks answered */
 	float span;
 	float hole;                     /* the setting tom-hole (0 none) */
 	bool hole_mode;                 /* this program is the hole's picture */
@@ -645,6 +650,8 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 	struct app *a = data;
 	if (op != LM_MELLAGUI_SETTINGS_V1_EVT_VALUE)
 		return;
+	if (!strcmp(args[0].s, "sound"))
+		a->sound = !strcmp(args[1].s, "1");
 	if (!strcmp(args[0].s, "screen-off"))
 		a->screen_off = !strcmp(args[1].s, "1");
 	else if (!strcmp(args[0].s, "tom-hidden"))
@@ -695,6 +702,8 @@ static void on_held(struct wlwin *w, bool on, int x, int y)
 		return;
 	if (on) {
 		if (m->state != M_HELD) {
+			if (a->sound)
+				lm_squeak_play(m->rng);                     /* "eek!" */
 			m->state = M_HELD;
 			m->on = 0;
 			m->swing = 0.0f;
@@ -845,6 +854,11 @@ static int run(uint32_t seed)
 		dt = LM_MIN(dt, 0.1f);
 		for (float left = dt; left > 0.0f; left -= 1.0f / 60.0f)
 			step(&a.m, LM_MIN(left, 1.0f / 60.0f));
+		if (a.m.squeaks != a.squeaked) {
+			a.squeaked = a.m.squeaks;
+			if (a.sound)
+				lm_squeak_play(a.m.rng + (uint32_t)a.squeaked);
+		}
 		if (a.m.gone)
 			break;
 		int on = a.m.on, x, z;
@@ -1093,6 +1107,22 @@ static int selftest(void)
 		for (int y = GY + 5; y < H; y++)                            /* the feet are on the row GY: only the rim below */
 			for (int x = 0; x < W; x++)
 				CHECK((a[y * W + x] >> 24) == 0);
+	}
+	/* the squeak: short, high, loud enough and not clipping, another one for another seed */
+	{
+		static int16_t a[LM_MEOW_MAX], b[LM_MEOW_MAX];
+		size_t na = lm_squeak_render(a, LM_MEOW_MAX, 1), nb = lm_squeak_render(b, LM_MEOW_MAX, 2);
+		CHECK(na > LM_MEOW_RATE / 6 && na < LM_MEOW_RATE / 2 && nb > LM_MEOW_RATE / 6 && nb < LM_MEOW_RATE / 2);
+		int peak = 0, cross = 0;
+		for (size_t i = 0; i < na; i++) {
+			peak = LM_MAX(peak, abs(a[i]));
+			cross += i && (a[i] < 0) != (a[i - 1] < 0);
+		}
+		CHECK(peak > 4000 && peak < 12000);
+		float hz = (float)cross * 0.5f * LM_MEOW_RATE / (float)na;       /* (about the pitch, counted from the zero crossings) */
+		CHECK(hz > 1500.0f && hz < 7000.0f);
+		CHECK(na != nb || memcmp(a, b, na * 2));
+		CHECK(a[na - 1] == 0 || abs(a[na - 1]) < 200);
 	}
 	if (g_fail) {
 		fprintf(stderr, "selftest: %d checks failed\n", g_fail);

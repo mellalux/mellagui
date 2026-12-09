@@ -3107,6 +3107,40 @@ class TestClients(Base):
         self.assertEqual(result(), three)
         self.assertTrue(alive_p(p))
 
+    def test_a_window_damages_only_the_rows_that_changed(self):
+        # wlwin.c (every program but the terminal) said "the whole window" at every commit; it keeps the picture the compositor has now and names the
+        # rows that differ. The hover of one key of the calculator is a few rows; what is on the screen must be right all the same.
+        if os.environ.get('MELLAGUI_RENDERER') == 'gl':
+            self.skipTest('the GL renderer draws the whole output every frame; the saving is in the copies and the upload (see docs/claude)')
+        p = self.spawn('mellagui-calc')
+        win = wait_for_window('mellagui.calc')
+        self.assertIsNotNone(win, 'calculator window did not appear')
+        ctl.abs(900, 500)
+        time.sleep(0.5)
+        before = ctl.dump(os.path.join(tmp, 'calc-damage-0.ppm'))
+        ctl.cmd('damage reset')
+        ctl.abs(win['x'] + 8 + 30, win['y'] + 89 + 5 * 50 + 21)                    # onto the key "1"
+        ctl.sync()
+        time.sleep(0.4)
+        area = int(re.search(r'area=(\d+)', [l for l in ctl.cmd('damage') if l.startswith('damage')][0]).group(1))
+        self.assertGreater(area, 0)
+        self.assertLess(area, win['w'] * win['h'] // 2, 'a hover damaged %d px of a %dx%d window' % (area, win['w'], win['h']))
+        hot = ctl.dump(os.path.join(tmp, 'calc-damage-1.ppm'))
+        ctl.abs(900, 500)                                                          # away again: the picture must be the first one, pixel for pixel
+        ctl.sync()
+        time.sleep(0.4)
+        back = ctl.dump(os.path.join(tmp, 'calc-damage-2.ppm'))
+        rows = range(win['y'], win['y'] + win['h'])
+        differs = [y for y in rows if any(before.px(x, y) != hot.px(x, y) for x in range(win['x'], win['x'] + win['w']))]
+        self.assertTrue(differs, 'the hover did not show')
+        self.assertLess(max(differs) - min(differs), 70, 'rows far from the key changed: %d..%d' % (min(differs), max(differs)))
+        stale = [y for y in rows if any(before.px(x, y) != back.px(x, y) for x in range(win['x'], win['x'] + win['w']))]
+        self.assertEqual(stale, [], 'the picture after the hover is gone is not the first one (rows %s)' % stale[:5])
+        ctl.key(KEY_LEFTMETA, True)
+        ctl.tap(KEY_Q)
+        ctl.key(KEY_LEFTMETA, False)
+        self.assertEqual(p.wait(timeout=5), 0)
+
     def test_calc_clicks_and_keys(self):
         p = self.spawn('mellagui-calc')
         win = wait_for_window('mellagui.calc')
@@ -7549,6 +7583,39 @@ class TestClients(Base):
         cols = {ppm.px(win['x'] + x, win['y'] + 5) for x in range(0, 300)}
         self.assertGreaterEqual(len(cols), 2)
         # Super+Q closes it politely
+        ctl.key(KEY_LEFTMETA, True)
+        ctl.tap(KEY_Q)
+        ctl.key(KEY_LEFTMETA, False)
+        self.assertEqual(p.wait(timeout=5), 0)
+
+    def test_terminal_damages_only_the_rows_that_changed(self):
+        # The window used to say "everything changed" at every commit: the compositor copied the whole window and (on the GPU) uploaded it again for
+        # a blinking cursor or one typed letter. The terminal now names the rows that differ from the picture the compositor already has.
+        if os.environ.get('MELLAGUI_RENDERER') == 'gl':
+            self.skipTest('the GL renderer draws the whole output every frame; the saving is in the copies and the upload (see docs/claude)')
+        out = os.path.join(tmp, 'term-damage.txt')
+        script = os.path.join(tmp, 'shell-damage.sh')
+        with open(script, 'w') as f:
+            f.write('#!/bin/sh\nread line\necho "got:$line" > "%s"\nread line2\n' % out)
+        os.chmod(script, 0o755)
+        p = self.spawn('mellagui-term', SHELL=script)
+        win = wait_for_window('mellagui.term')
+        self.assertIsNotNone(win, 'terminal window did not appear')
+        time.sleep(0.6)
+        before = ctl.dump(os.path.join(tmp, 'term-damage-0.ppm'))
+        ctl.cmd('damage reset')
+        type_text('a')
+        ctl.sync()
+        time.sleep(0.4)
+        area = int(re.search(r'area=(\d+)', [l for l in ctl.cmd('damage') if l.startswith('damage')][0]).group(1))
+        self.assertGreater(area, 0)
+        self.assertLess(area, win['w'] * win['h'] // 3, 'one letter damaged %d px of a %dx%d window' % (area, win['w'], win['h']))
+        # ... and what is on the screen is still right: the letter is there, a row far from it did not change
+        after = ctl.dump(os.path.join(tmp, 'term-damage-1.ppm'))
+        changed = [y for y in range(win['y'], win['y'] + win['h'])
+                   if any(before.px(x, y) != after.px(x, y) for x in range(win['x'], win['x'] + win['w'], 3))]
+        self.assertTrue(changed, 'the typed letter did not show')
+        self.assertLess(max(changed) - min(changed), 60, 'something far from the letter changed: %d..%d' % (min(changed), max(changed)))
         ctl.key(KEY_LEFTMETA, True)
         ctl.tap(KEY_Q)
         ctl.key(KEY_LEFTMETA, False)

@@ -49,6 +49,7 @@
 #include "wlc.h"
 #include "wlrail.h"
 #include "charwidth.h"
+#include "damage.h"
 #include "wltabs.h"
 #include "termcore.h"
 
@@ -94,6 +95,7 @@ struct app {
     uint32_t surface, xsurface, toplevel, deco, pointer, keyboard, ddev, dsrc;
     uint32_t frame_cb, pool, buffers[2];
     bool buf_busy[2];
+    int last_idx;               /* the buffer the compositor has the picture of (the last one committed); -1: none, the next commit damages everything */
     int bw, bh;
     uint32_t *pixels;
     size_t map_size;
@@ -761,6 +763,29 @@ static void sb_drag_to(double py)
     A.dirty = true;
 }
 
+/* The damage of the picture just drawn into buffer `idx`: the rows that differ from the picture the compositor already has (the one in the buffer
+ * committed before, it is untouched: the two buffers take turns; damage.h). Without such a picture (the first one, a new size) it is everything.
+ * A picture that did not change still sends one row (a commit with no damage at all makes the compositor take the whole buffer). */
+static void send_damage(int idx)
+{
+    size_t one = (size_t)A.pw * (size_t)A.ph;
+    if (A.last_idx < 0 || A.last_idx == idx) {
+        WLC_SEND(A.c, A.surface, LM_WL_SURFACE_REQ_DAMAGE, { .i = 0 }, { .i = 0 }, { .i = A.bw }, { .i = A.bh });
+        return;
+    }
+    int y0[LM_DAMAGE_RUNS], y1[LM_DAMAGE_RUNS];
+    int n = lm_damage_rows(A.pixels + one * (size_t)idx, A.pixels + one * (size_t)A.last_idx, A.pw, A.ph, y0, y1);
+    if (n == 0) {
+        y0[0] = 0;
+        y1[0] = 1;
+        n = 1;
+    }
+    for (int i = 0; i < n; i++) {
+        int top = y0[i] / A.k, bottom = LM_MIN((y1[i] + A.k - 1) / A.k, A.bh);          /* the surface's units, not the buffer's */
+        WLC_SEND(A.c, A.surface, LM_WL_SURFACE_REQ_DAMAGE, { .i = 0 }, { .i = top }, { .i = A.bw }, { .i = bottom - top });
+    }
+}
+
 static void render(void)
 {
     struct term *t = &CUR->t;
@@ -785,6 +810,7 @@ static void render(void)
         A.k = want_k();
         A.pw = need_w * A.k;
         A.ph = need_h * A.k;
+        A.last_idx = -1;                                        /* the compositor has no picture of this size yet: the first damage is everything */
         WLC_SEND(A.c, A.surface, LM_WL_SURFACE_REQ_SET_BUFFER_SCALE, { .i = A.k });
         size_t one = (size_t)A.pw * (size_t)A.ph * 4;
         A.map_size = one * 2;
@@ -800,8 +826,10 @@ static void render(void)
         close(fd);
     }
     int idx = -1;
-    for (int i = 0; i < 2; i++)
+    for (int k = 0; k < 2; k++) {                               /* the one NOT committed last first: it still holds the picture to compare with */
+        int i = (A.last_idx + 1 + k) & 1;
         if (!A.buf_busy[i]) { idx = i; break; }
+    }
     if (idx < 0)
         return;     /* both buffers still held by the compositor: retry on release */
 
@@ -828,7 +856,8 @@ static void render(void)
     }
     A.buf_busy[idx] = true;
     WLC_SEND(A.c, A.surface, LM_WL_SURFACE_REQ_ATTACH, { .o = A.buffers[idx] }, { .i = 0 }, { .i = 0 });
-    WLC_SEND(A.c, A.surface, LM_WL_SURFACE_REQ_DAMAGE, { .i = 0 }, { .i = 0 }, { .i = A.bw }, { .i = A.bh });
+    send_damage(idx);
+    A.last_idx = idx;
     WLC_SEND(A.c, A.xsurface, LM_XDG_SURFACE_REQ_SET_WINDOW_GEOMETRY, { .i = 0 }, { .i = 0 }, { .i = A.bw }, { .i = A.bh });
     WLC_SEND0(A.c, A.surface, LM_WL_SURFACE_REQ_COMMIT);
     A.dirty = false;

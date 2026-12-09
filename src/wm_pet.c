@@ -33,7 +33,13 @@
 
 bool win_is_pet(const struct lm_window *w)
 {
-    return w->app_id && (!strcmp(w->app_id, "mellagui.tom") || !strcmp(w->app_id, "mellagui.mouse"));
+    return w->app_id && (!strcmp(w->app_id, "mellagui.tom") || !strcmp(w->app_id, "mellagui.mouse") || !strcmp(w->app_id, "mellagui.mousehole"));
+}
+
+/* The mouse hole of the hunt (app id "mellagui.mousehole"): a picture on the floor that the mice run into to get away. */
+static bool win_is_hole(const struct lm_window *w)
+{
+    return w->app_id && !strcmp(w->app_id, "mellagui.mousehole");
 }
 
 /* A mouse (app id "mellagui.mouse"): a pet window of its own kind - the cats' quarry. */
@@ -82,7 +88,7 @@ void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n)
 
 #define PET_MAX 10                      /* cats at once: one more is asked to close as it comes */
 #define MOUSE_MAX 3                     /* mice at once (the same) */
-#define PET_ALL (PET_MAX + MOUSE_MAX)
+#define PET_ALL (PET_MAX + MOUSE_MAX + 1)          /* (+ the mouse hole) */
 #define CATCH_REACH 130                 /* a pounce gets a mouse whose middle is this near his middle along the floor ... */
 #define CATCH_UP 80                     /* ... and no higher or lower than this */
 #define HUNT_GAP_MS 9000                /* the hunt lets the next mouse out this long after one is caught or gone */
@@ -98,6 +104,7 @@ struct wm_pet {
     bool own;                           /* MellaGUI's own program (only such a one takes the pointer's buttons) */
     bool refused;                       /* one more than PET_MAX (MOUSE_MAX): asked to close, not a cat */
     bool mouse;                         /* a mouse, not a cat */
+    bool hole;                          /* the mouse hole (neither): it is only painted */
     bool quiet;                         /* a mouse closed on purpose (caught, hunt over): it did not get away */
     char crowd[400];                    /* the `crowd` its program was told last */
     uint32_t crowd_ms;
@@ -137,7 +144,17 @@ static int count_kind(const struct lm_wm *wm, bool mice)
     struct lm_window *all[PET_ALL];
     int k = 0;
     for (int i = 0, n = pets(wm, all); i < n; i++)
-        if (WIN(all[i])->pet->mouse == mice)
+        if (!WIN(all[i])->pet->hole && WIN(all[i])->pet->mouse == mice)
+            k++;
+    return k;
+}
+
+static int count_holes(const struct lm_wm *wm)
+{
+    struct lm_window *all[PET_ALL];
+    int k = 0;
+    for (int i = 0, n = pets(wm, all); i < n; i++)
+        if (WIN(all[i])->pet->hole)
             k++;
     return k;
 }
@@ -568,14 +585,40 @@ int lm_wm_mice_caught(const struct lm_wm *wm)
     return wm ? wm->mice_caught : 0;
 }
 
+/* The hunt is over (or never was): the mice and the hole go. */
 static void pet_close_mice(struct lm_wm *wm)
 {
     struct lm_window *all[PET_ALL];
     for (int i = 0, n = pets(wm, all); i < n; i++)
-        if (WIN(all[i])->pet->mouse) {
+        if (WIN(all[i])->pet->mouse || WIN(all[i])->pet->hole) {
             WIN(all[i])->pet->quiet = true;
             lm_wm_window_close(all[i]);
         }
+    if (wm->hunt_hole != -1) {
+        wm->hunt_hole = -1;
+        lm_settings_changed(wm->srv->settings);
+    }
+}
+
+/* The hunt begins: the hole is where the program is told by `tom-hole`, somewhere along the floor but not at its ends. */
+static void pet_open_hole(struct lm_wm *wm)
+{
+    int span = lm_wm_tom_span(wm);
+    if (span < 300)
+        return;
+    wm->hunt_hole = span * 15 / 100 + (int)((lm_now_msec32() * 2654435761u >> 8) % (uint32_t)(span * 70 / 100));
+    lm_settings_changed(wm->srv->settings);
+    if (getenv("MELLAGUI_NO_GADGET_PROCS"))
+        return;
+    char cmd[PATH_MAX + 64];
+    lm_launch_expand("mellagui-mouse --hole", cmd, sizeof(cmd));
+    lm_server_spawn(wm->srv, cmd);
+    wm->hole_spawned = lm_now_msec32();
+}
+
+int lm_wm_tom_hole(const struct lm_wm *wm)
+{
+    return wm ? wm->hunt_hole : -1;
 }
 
 static void pet_close_all(struct lm_wm *wm)
@@ -601,10 +644,12 @@ void pet_menu_chosen(struct lm_wm *wm, int which)
     }
     if (which == 3) {                                               /* the mouse hunt: on lets the first mouse out soon, off sends them home */
         wm->pet_hunt = !wm->pet_hunt;
-        if (wm->pet_hunt)
-            wm->hunt_at = lm_now_msec32() + 1500;
-        else
+        if (wm->pet_hunt) {
+            wm->hunt_at = lm_now_msec32() + 2500;                   /* (the hole first, then the first mouse comes out of it) */
+            pet_open_hole(wm);
+        } else {
             pet_close_mice(wm);
+        }
         return;
     }
     if (which == 4)
@@ -652,9 +697,9 @@ static void crowd_send(struct lm_wm *wm, struct lm_window *w, struct lm_window *
     char now[sizeof(pet->crowd)];
     size_t len = 0;
     now[0] = 0;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n && !pet->hole; i++) {
         struct wm_pet *o = WIN(all[i])->pet;
-        if (o->mouse == pet->mouse || o->quiet)
+        if (o->hole || o->mouse == pet->mouse || o->quiet)
             continue;
         int k = snprintf(now + len, sizeof(now) - len, "%d,%d,%d,%d;", o->x, o->y, o->on, all[i]->width);
         if (k < 0 || (size_t)k >= sizeof(now) - len)
@@ -678,6 +723,8 @@ static void hunt_step(struct lm_wm *wm)
         pet_close_mice(wm);
         return;
     }
+    if (wm->hunt_hole >= 0 && count_holes(wm) == 0 && now - wm->hole_spawned > 6000)       /* (the hole's program died) */
+        pet_open_hole(wm);
     if (count_kind(wm, true) == 0 && (int32_t)(now - wm->hunt_at) >= 0 && now - wm->mouse_spawned > 4000)
         pet_spawn_mouse(wm);
 }
@@ -688,7 +735,7 @@ void lm_wm_catch_surface(struct lm_wm *wm, struct lm_surface *surface)
     struct lm_window *all[PET_ALL], *cat = NULL;
     int n = pets(wm, all);
     for (int i = 0; i < n; i++)
-        if (all[i]->surface == surface && !WIN(all[i])->pet->mouse)
+        if (all[i]->surface == surface && !WIN(all[i])->pet->mouse && !WIN(all[i])->pet->hole)
             cat = all[i];
     if (!cat)
         return;
@@ -801,7 +848,8 @@ void pet_map(struct lm_wm *wm, struct lm_window *w)
     if (pet) {
         w->mapped = false;                                      /* (not to be counted itself) */
         pet->mouse = win_is_mouse(w);
-        pet->refused = pet->mouse ? count_kind(wm, true) >= MOUSE_MAX : !pet_room(wm);
+        pet->hole = win_is_hole(w);
+        pet->refused = pet->hole ? count_holes(wm) >= 1 : pet->mouse ? count_kind(wm, true) >= MOUSE_MAX : !pet_room(wm);
         w->mapped = true;
         if (pet->refused)
             lm_wm_window_close(w);
@@ -814,6 +862,8 @@ void pet_map(struct lm_wm *wm, struct lm_window *w)
         if (c == w)
             continue;
         if (!win_is_desktop(c) && !win_is_gadget(c) && !win_is_pet(c))
+            break;
+        if (pet && pet->hole && win_is_pet(c))              /* (the hole is under every cat and mouse) */
             break;
         under = c;
     }

@@ -36677,6 +36677,13 @@ class TestTom(Base):
         label, x, y = entry(menu(), 3)
         self.assertEqual(label, 'Start the mouse hunt')
         c.click(x, y)
+        def holes():
+            return [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.mousehole']
+        self.assertTrue(self.wait(lambda: len(holes()) == 1, 10.0), holes())      # the hole is on the floor first, and says where it is
+        c.cmd('setting tom-hole')
+        at = int(c.last.split()[-1])
+        self.assertTrue(120 <= at <= 680, at)
+        self.assertTrue(self.wait(lambda: holes() and holes()[0]['x'] + holes()[0]['w'] // 2 == at and holes()[0]['y'] + holes()[0]['h'] == 500, 5.0), (holes(), at))
         self.assertTrue(self.wait(lambda: len(mice()) == 1, 10.0), mice())
         m = mice()[0]
         self.assertEqual((m['w'], m['h']), (96, 56))
@@ -36686,14 +36693,18 @@ class TestTom(Base):
         c.key(1, True)
         c.key(1, False)
         seen = set()
-        done = lambda: stats()[0] >= 2                                          # (two mice: one comes after the other; these never notice him)
-        self.assertTrue(self.wait(done, 150.0), (stats(), open(dump).read() if os.path.exists(dump) else ''))
+        end = time.time() + 150.0                                               # (two mice: one comes after the other; these never notice him)
+        while stats()[0] < 2 and time.time() < end:
+            time.sleep(8.0)                                                     # (the pointer at the menu would pet him and put him off the hunt)
+        self.assertGreaterEqual(stats()[0], 2, open(dump).read() if os.path.exists(dump) else '')
         self.assertEqual(stats()[1], 0)
         label, x, y = entry(menu(), 3)
         c.click(x, y)                                                           # the hunt off: the mouse that is out goes home
-        self.assertTrue(self.wait(lambda: not mice(), 5.0), mice())
+        self.assertTrue(self.wait(lambda: not mice() and not holes(), 5.0), (mice(), holes()))
         time.sleep(1.5)
         self.assertFalse(mice())                                                # (and no new one)
+        c.cmd('setting tom-hole')
+        self.assertEqual(c.last.split()[-1], '-1')
 
     def test_a_mouse_is_picked_up_by_its_back_and_put_down_dazed(self):
         dump = os.path.join(tmp, 'mouse2.state')

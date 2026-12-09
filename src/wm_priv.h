@@ -289,6 +289,8 @@ struct lm_wm {
     struct lm_window *pet_held;         /* the cat the user carries by the scruff (`pet_grab`), NULL none */
     struct lm_pointer_grab pet_grab;
     int pet_span;                       /* the floor's width they were told last */
+    int hunt_hole;                      /* where the mouse hole is (the middle, from the floor's left end), -1 none; set while the hunt is on */
+    uint32_t hole_spawned;              /* when the hole's program was started last (ms) */
     bool pet_hunt;                      /* the mouse hunt is on (the cat's menu): mice are let out one at a time */
     int mice_caught, mice_away;         /* how many the cats caught / ran off the screen since the compositor started */
     uint32_t hunt_at, mouse_spawned;    /* when the next mouse may come out; when one was started last (ms) */

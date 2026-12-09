@@ -19655,6 +19655,45 @@ class TestPaint(Base):
         pull((cx + 150, gscreen), (cx + 150, 6))
         st = self.wait(lambda s: s['rulers']['guides'] == '1')
 
+    def test_guides_are_kept_in_an_ora_file(self):
+        out = os.path.join(tmp, 'paint-guides.ora')
+        if os.path.exists(out):
+            os.unlink(out)
+        p = self.start('--new', '120x80')
+        st = self.wait(lambda s: s['image']['w'] == '120')
+        self.chord(KEYCODES['l'], KEY_LEFTCTRL)
+        st = self.wait(lambda s: s['rulers']['on'] == '1')
+        cx, z = int(st['canvas']['x']), int(st['state']['zoom']) / 100.0
+        vx, vy = float(st['canvas']['vx']), float(st['canvas']['vy'])
+        wx, wy = self.win_xy()
+        def pull(a, b):
+            ctl.abs(wx + int(a[0]), wy + int(a[1]))
+            time.sleep(0.05)
+            ctl.button(272, True)
+            for i in range(1, 5):
+                ctl.abs(wx + int(a[0] + (b[0] - a[0]) * i / 4), wy + int(a[1] + (b[1] - a[1]) * i / 4))
+                time.sleep(0.03)
+            ctl.button(272, False)
+            time.sleep(0.15)
+        pull((cx + 150, 8), (cx + 150, vy + 30 * z))
+        self.wait(lambda s: s['rulers']['guides'] == '1')
+        pull((cx + 8, 200), (vx + cx + 60 * z, 200))
+        self.wait(lambda s: s['rulers']['guides'] == '2')
+        want = [(r['id'], r['pos']) for r in self.rows('guide')]
+        self.save_as(out)
+        import zipfile
+        xml = zipfile.ZipFile(out).read('stack.xml').decode()
+        self.assertIn('mellagui-guides="', xml)
+        p.kill()
+        p.wait()
+        end = time.time() + 5
+        while time.time() < end and any(w['app_id'] == 'mellagui.paint' for w in ctl.windows()['windows']):
+            time.sleep(0.1)
+        self.start(out)                                                                       # opened again: the guides are there and the rulers are on
+        st = self.wait(lambda s: s['image']['w'] == '120' and s['rulers']['guides'] == '2')
+        self.assertEqual(st['rulers']['on'], '1')
+        self.assertEqual([(r['id'], r['pos']) for r in self.rows('guide')], want)
+
     def png_clipboard(self, png):
         """Another client owns the clipboard with a picture (image/png) that it serves to whoever asks."""
         import threading
@@ -19943,6 +19982,22 @@ class TestPaint(Base):
             self.assertEqual(fr.getpixel((i * 5, 3))[3], 0, 'the see-through pixel stays see-through')
         self.assertEqual(durations, [80, 250, 80])
         self.assertEqual(colours, [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255)])
+        raw = open(gif, 'rb').read()
+        self.assertTrue(raw[10] & 0x80, 'few colours: ONE global palette')                    # (the logical screen's packed byte)
+        # more colours than one table holds: a table in each frame again (and the frames still read right)
+        import random
+        rnd = random.Random(5)
+        many = []
+        for i in range(2):
+            im = Image.new('RGB', (40, 30))
+            im.putdata([(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)) for _ in range(40 * 30)])
+            n = os.path.join(d, 'm%d.png' % i)
+            im.save(n)
+            many.append(n)
+        mg = os.path.join(d, 'many.gif')
+        self.assertEqual(run(mg, *many).returncode, 0)
+        self.assertFalse(open(mg, 'rb').read()[10] & 0x80, 'too many colours: a table for each frame')
+        self.assertEqual(Image.open(mg).n_frames, 2)
         webp = os.path.join(d, 'a.webp')
         r = run(webp, *names, '--delay', '80', '--pingpong')                                  # ping-pong: 0 1 2 1
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -20048,6 +20103,7 @@ class TestPaint(Base):
             time.sleep(0.2)
         self.assertEqual(len(self.rows('layer')), 3)
         modified_before = self.state()['image']['modified']
+        normal = self.state()['image']['hash']
         self.click_button(self.state(), 'Effects')
         self.wait(lambda s: s['state']['prompt'] == '14')
         self.click_box(self.row('efx', 'Animation...'))
@@ -20056,8 +20112,15 @@ class TestPaint(Base):
         self.click_at(int(r['tx']) + int(int(r['tw']) * 0.1), int(r['ty']))                   # a short delay
         self.wait(lambda s: 100 < int(self.row('adjust', 'Delay')['value']) < 400)
         delay = int(self.row('adjust', 'Delay')['value'])
+        seen = set()                                                                          # the card plays the frames on the picture while it is open
+        for _ in range(40):
+            seen.add(self.state()['image']['hash'])
+            time.sleep(0.05)
+        self.assertGreaterEqual(len(seen), 3, 'one picture for each frame: %r' % seen)
+        self.assertIn(normal, seen)                                                           # (the last frame is the whole picture too)
         self.click_box(self.row('cbtn', '2'))                                                 # Apply: the Save as card asks where
         st = self.wait(lambda s: s['state']['prompt'] == '2')
+        self.wait(lambda s: s['image']['hash'] == normal)                                     # the picture shows its layers again, not a frame
         self.chord(KEYCODES['a'], KEY_LEFTCTRL)
         self.type_text(out)
         ctl.tap(KEY_ENTER)

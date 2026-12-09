@@ -16,6 +16,8 @@
  *                    toplevel with a parent whose app id ends in ".card" (a dialog), ".panel" (a floating panel) or ".tool" (a panel that stays beside the program). The wm gives
  *                    it no frame, keeps it above its parent, lets the user drag it anywhere (xdg_toplevel.move) and never gives it the keyboard
  *                    (the parent keeps it). Once the user has moved it, `place` is not obeyed.
+ *                    A mouse (app id "mellagui.mouse") that places itself at x <= LM_MOUSE_GONE_X (protocol.h) says that it got away: it is not moved, and
+ *                    counts as one that got away when it ends (the score of the mouse hunt).
  *                    For Tom's window (app id "mellagui.tom", wm_pet.c) `x` is where along the floor it stands and `y` how high above it. Every such window is a cat of its own.
  *   perch(surface, on)   (since 3, Tom's window only) what he stands on, applied with the next `place`: 0 the floor (also while he is in the air),
  *                    or a window's id from `ledges` - `place` x is then from the window frame's left edge and y from its top, so he goes where the

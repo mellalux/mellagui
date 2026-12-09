@@ -106,6 +106,7 @@ struct wm_pet {
     bool mouse;                         /* a mouse, not a cat */
     bool hole;                          /* the mouse hole (neither): it is only painted */
     bool quiet;                         /* a mouse closed on purpose (caught, hunt over): it did not get away */
+    bool escaped;                       /* the mouse said it is in the hole / off the floor (place x <= LM_MOUSE_GONE_X): its end then is a getaway */
     char crowd[400];                    /* the `crowd` its program was told last */
     uint32_t crowd_ms;
 };
@@ -577,12 +578,21 @@ bool pet_hunting(const struct lm_wm *wm)
 
 int pet_mice_away(const struct lm_wm *wm)
 {
-    return wm->mice_away;
+    return wm->srv->config.mice_away;
 }
 
 int lm_wm_mice_caught(const struct lm_wm *wm)
 {
-    return wm ? wm->mice_caught : 0;
+    return wm ? wm->srv->config.mice_caught : 0;
+}
+
+/* The score is a saved setting: one more caught / got away (the file is written a moment later). */
+static void score_add(struct lm_wm *wm, const char *key, int now)
+{
+    char v[16];
+    snprintf(v, sizeof(v), "%d", now < 1000000000 ? now + 1 : now);
+    if (wm->srv->settings)
+        lm_settings_set(wm->srv->settings, key, v);
 }
 
 /* The hunt is over (or never was): the mice and the hole go. */
@@ -654,6 +664,13 @@ void pet_menu_chosen(struct lm_wm *wm, int which)
     }
     if (which == 4)
         return;
+    if (which == 5) {                                               /* the score back to nothing */
+        if (wm->srv->settings) {
+            lm_settings_set(wm->srv->settings, "mice-caught", "0");
+            lm_settings_set(wm->srv->settings, "mice-away", "0");
+        }
+        return;
+    }
     if (which == 2 || count_kind(wm, false) <= 1) {                         /* all of them, or the last one: the setting goes off */
         pet_close_all(wm);
         if (wm->srv->settings)
@@ -755,8 +772,8 @@ void lm_wm_catch_surface(struct lm_wm *wm, struct lm_surface *surface)
     if (!best)
         return;
     WIN(best)->pet->quiet = true;
-    wm->mice_caught++;
-    lm_menu_caught(wm->srv, surface->resource->client, wm->mice_caught);
+    score_add(wm, "mice-caught", wm->srv->config.mice_caught);
+    lm_menu_caught(wm->srv, surface->resource->client, wm->srv->config.mice_caught);
     lm_wm_window_close(best);
 }
 
@@ -827,6 +844,10 @@ bool pet_place(struct lm_wm *wm, struct lm_surface *surface, int32_t x, int32_t 
         struct wm_pet *pet = pet_of(w);
         if (!pet || wm->pet_held == w)
             return true;                                            /* (the user carries him: the compositor says where) */
+        if (pet->mouse && x <= LM_MOUSE_GONE_X) {                   /* "I am gone": the mouse is out of the world; it ends next */
+            pet->escaped = true;
+            return true;
+        }
         pet->on = pet->on_next;
         pet->x = LM_CLAMP(x, -100000, 100000);
         pet->y = LM_CLAMP(y, -4000, 4000);                         /* (climbing a tall window's side he is far below its top) */
@@ -882,8 +903,8 @@ void pet_gone(struct lm_wm *wm, struct lm_window *w)
         pet_release(wm);
     struct wm_pet *pet = win_is_pet(w) ? WIN(w)->pet : NULL;
     if (pet && pet->mouse && !pet->refused) {
-        if (!pet->quiet)
-            wm->mice_away++;                                        /* it ran off the screen on its own: it got away */
+        if (pet->escaped && !pet->quiet)
+            score_add(wm, "mice-away", wm->srv->config.mice_away);   /* it ran off the screen on its own: it got away */
         wm->hunt_at = lm_now_msec32() + hunt_gap();
     }
 }

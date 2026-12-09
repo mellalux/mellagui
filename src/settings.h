@@ -21,6 +21,8 @@
  *   saver           0 | 1                      start the screensaver (mellagui-matrix, [commands] saver) when nothing was touched for saver-minutes
  *   saver-minutes   0 .. 240                   that many minutes of idle time, 0 = never (default 10; saved)
  *   tom             0 | 1                      Tom, the cat, walks at the bottom of the desktop (mellagui-tom; default 0; saved)
+ *   mice-caught     0 .. 1000000000            the score of Tom's mouse hunt: mice he has caught (default 0; saved; a cat's menu resets it)
+ *   mice-away       0 .. 1000000000            ... and mice that got away (default 0; saved)
  *   tom-span        (read only)                the width of the floor he walks on, pixels
  *   tom-dock        (read only)                "X0,X1,TOP" of the dock that is out (ends along the floor, height of the icons' tops), "0,0,0" none
  *   tom-hidden      (read only)                1 = he is not shown now (a full screen window, the overview, a locked screen): the program rests

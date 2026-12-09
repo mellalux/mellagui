@@ -33,7 +33,13 @@
 
 bool win_is_pet(const struct lm_window *w)
 {
-    return w->app_id && !strcmp(w->app_id, "mellagui.tom");
+    return w->app_id && (!strcmp(w->app_id, "mellagui.tom") || !strcmp(w->app_id, "mellagui.mouse"));
+}
+
+/* A mouse (app id "mellagui.mouse"): a pet window of its own kind - the cats' quarry. */
+static bool win_is_mouse(const struct lm_window *w)
+{
+    return w->app_id && !strcmp(w->app_id, "mellagui.mouse");
 }
 
 /* The floor: its left end, its width and the y a window stands on. false without an output. */
@@ -75,6 +81,11 @@ void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n)
 #define PET_NARROW 100                  /* a stretch narrower than this is no place for a cat */
 
 #define PET_MAX 10                      /* cats at once: one more is asked to close as it comes */
+#define MOUSE_MAX 3                     /* mice at once (the same) */
+#define PET_ALL (PET_MAX + MOUSE_MAX)
+#define CATCH_REACH 130                 /* a pounce gets a mouse whose middle is this near his middle along the floor ... */
+#define CATCH_UP 80                     /* ... and no higher or lower than this */
+#define HUNT_GAP_MS 9000                /* the hunt lets the next mouse out this long after one is caught or gone */
 
 /* What the wm keeps for one cat's window. */
 struct wm_pet {
@@ -85,7 +96,11 @@ struct wm_pet {
     bool ptr_over, ptr_dirty;
     uint32_t ptr_ms;                    /* when it was last told */
     bool own;                           /* MellaGUI's own program (only such a one takes the pointer's buttons) */
-    bool refused;                       /* one more than PET_MAX: asked to close, not a cat */
+    bool refused;                       /* one more than PET_MAX (MOUSE_MAX): asked to close, not a cat */
+    bool mouse;                         /* a mouse, not a cat */
+    bool quiet;                         /* a mouse closed on purpose (caught, hunt over): it did not get away */
+    char crowd[400];                    /* the `crowd` its program was told last */
+    uint32_t crowd_ms;
 };
 
 static struct wm_pet *pet_of(struct lm_window *w)
@@ -101,14 +116,35 @@ static int pets(const struct lm_wm *wm, struct lm_window **out)
     int n = 0;
     struct lm_window *w;
     lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link)
-        if (n < PET_MAX && w->mapped && win_is_pet(w) && WIN(w)->pet && !WIN(w)->pet->refused)
+        if (n < PET_ALL && w->mapped && win_is_pet(w) && WIN(w)->pet && !WIN(w)->pet->refused)
             out[n++] = w;
     return n;
 }
 
+static uint32_t hunt_gap(void)
+{
+    static uint32_t gap;
+    if (!gap) {
+        const char *e = getenv("MELLAGUI_HUNT_GAP_MS");         /* (the tests) */
+        gap = e && atoi(e) > 0 ? (uint32_t)atoi(e) : HUNT_GAP_MS;
+    }
+    return gap;
+}
+
+/* How many cats (mice = false) or mice there are. */
+static int count_kind(const struct lm_wm *wm, bool mice)
+{
+    struct lm_window *all[PET_ALL];
+    int k = 0;
+    for (int i = 0, n = pets(wm, all); i < n; i++)
+        if (WIN(all[i])->pet->mouse == mice)
+            k++;
+    return k;
+}
+
 bool pet_any(const struct lm_wm *wm)
 {
-    struct lm_window *all[PET_MAX];
+    struct lm_window *all[PET_ALL];
     return pets(wm, all) > 0;
 }
 
@@ -276,7 +312,7 @@ static void pet_put(struct lm_wm *wm, struct lm_window *w)
 
 void pet_follow(struct lm_wm *wm)
 {
-    struct lm_window *all[PET_MAX];
+    struct lm_window *all[PET_ALL];
     for (int i = 0, n = pets(wm, all); i < n; i++)
         pet_put(wm, all[i]);
 }
@@ -310,7 +346,8 @@ static void pet_tell(struct lm_wm *wm, struct lm_window *w, bool held)
 
 static void pet_carry(struct lm_wm *wm, struct lm_window *w, double px, double py)
 {
-    int32_t x = (int32_t)px - LM_PET_SCRUFF_X, y = (int32_t)py - LM_PET_SCRUFF_Y;
+    bool mouse = win_is_mouse(w);
+    int32_t x = (int32_t)px - (mouse ? LM_MOUSE_SCRUFF_X : LM_PET_SCRUFF_X), y = (int32_t)py - (mouse ? LM_MOUSE_SCRUFF_Y : LM_PET_SCRUFF_Y);
     if (x != w->x || y != w->y) {
         damage_frame(wm, w);
         w->x = x;
@@ -415,7 +452,7 @@ static void pet_pointer_send(struct lm_wm *wm, struct lm_window *w, uint32_t now
 
 void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick)
 {
-    struct lm_window *all[PET_MAX];
+    struct lm_window *all[PET_ALL];
     int n = wm->srv->seat ? pets(wm, all) : 0;
     int32_t fx, fw, fy;
     if (!n || !floor_of(wm, &fx, &fw, &fy))
@@ -443,7 +480,7 @@ void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick)
 /* The cat right under the pointer, NULL none. */
 static struct lm_window *pet_hit(struct lm_wm *wm, const struct lm_pick *pick)
 {
-    struct lm_window *all[PET_MAX];
+    struct lm_window *all[PET_ALL];
     for (int i = (wm->srv->seat ? pets(wm, all) : 0) - 1; i >= 0; i--)
         if (WIN(all[i])->pet->own && pet_under(wm, all[i], pick, 0))
             return all[i];
@@ -453,7 +490,7 @@ static struct lm_window *pet_hit(struct lm_wm *wm, const struct lm_pick *pick)
 /* He is painted over the other cats from now on. */
 static void pet_to_top(struct lm_wm *wm, struct lm_window *w)
 {
-    struct lm_window *all[PET_MAX];
+    struct lm_window *all[PET_ALL];
     int n = pets(wm, all);
     if (n < 2 || all[n - 1] == w)
         return;
@@ -485,7 +522,8 @@ bool pet_menu_press(struct lm_wm *wm, const struct lm_pick *pick)
     struct lm_window *w = wm->pet_held || wm->grab_kind != GRAB_NONE ? NULL : pet_hit(wm, pick);
     if (!w)
         return false;
-    pet_menu_open(wm, w);
+    if (!WIN(w)->pet->mouse)                                        /* (a mouse has no menu: the click is only not passed on) */
+        pet_menu_open(wm, w);
     return true;
 }
 
@@ -500,17 +538,54 @@ static void pet_spawn_command(struct lm_wm *wm, pid_t *pid)
     *pid = p > 0 ? p : 0;
 }
 
+static void pet_spawn_mouse(struct lm_wm *wm)
+{
+    if (getenv("MELLAGUI_NO_GADGET_PROCS"))
+        return;
+    char cmd[PATH_MAX + 64];
+    lm_launch_expand("mellagui-mouse", cmd, sizeof(cmd));
+    lm_server_spawn(wm->srv, cmd);
+    wm->mouse_spawned = lm_now_msec32();
+}
+
 bool pet_room(const struct lm_wm *wm)
 {
-    struct lm_window *all[PET_MAX];
-    return pets(wm, all) < PET_MAX;
+    return count_kind(wm, false) < PET_MAX;
+}
+
+bool pet_hunting(const struct lm_wm *wm)
+{
+    return wm->pet_hunt;
+}
+
+int pet_mice_away(const struct lm_wm *wm)
+{
+    return wm->mice_away;
+}
+
+int lm_wm_mice_caught(const struct lm_wm *wm)
+{
+    return wm ? wm->mice_caught : 0;
+}
+
+static void pet_close_mice(struct lm_wm *wm)
+{
+    struct lm_window *all[PET_ALL];
+    for (int i = 0, n = pets(wm, all); i < n; i++)
+        if (WIN(all[i])->pet->mouse) {
+            WIN(all[i])->pet->quiet = true;
+            lm_wm_window_close(all[i]);
+        }
 }
 
 static void pet_close_all(struct lm_wm *wm)
 {
-    struct lm_window *all[PET_MAX];
+    struct lm_window *all[PET_ALL];
+    wm->pet_hunt = false;
+    pet_close_mice(wm);
     for (int i = 0, n = pets(wm, all); i < n; i++)
-        lm_wm_window_close(all[i]);
+        if (!WIN(all[i])->pet->mouse)
+            lm_wm_window_close(all[i]);
 }
 
 void pet_menu_chosen(struct lm_wm *wm, int which)
@@ -524,8 +599,17 @@ void pet_menu_chosen(struct lm_wm *wm, int which)
         pet_spawn_command(wm, &pid);
         return;
     }
-    struct lm_window *all[PET_MAX];
-    if (which == 2 || pets(wm, all) <= 1) {                         /* all of them, or the last one: the setting goes off */
+    if (which == 3) {                                               /* the mouse hunt: on lets the first mouse out soon, off sends them home */
+        wm->pet_hunt = !wm->pet_hunt;
+        if (wm->pet_hunt)
+            wm->hunt_at = lm_now_msec32() + 1500;
+        else
+            pet_close_mice(wm);
+        return;
+    }
+    if (which == 4)
+        return;
+    if (which == 2 || count_kind(wm, false) <= 1) {                         /* all of them, or the last one: the setting goes off */
         pet_close_all(wm);
         if (wm->srv->settings)
             lm_settings_set(wm->srv->settings, "tom", "0");
@@ -539,7 +623,7 @@ void pet_menu_chosen(struct lm_wm *wm, int which)
 
 bool pet_scene(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data)
 {
-    struct lm_window *all[PET_MAX];
+    struct lm_window *all[PET_ALL];
     for (int i = 0, n = pets(wm, all); i < n; i++) {
         struct lm_window *w = all[i];
         if (!pet_shown(wm, w))
@@ -561,11 +645,79 @@ bool pet_scene(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, voi
     return true;
 }
 
+/* The others of the hunt for `w`: for a cat the mice, for a mouse the cats - "x,y,on,w;..." (menu.h `crowd`). */
+static void crowd_send(struct lm_wm *wm, struct lm_window *w, struct lm_window **all, int n)
+{
+    struct wm_pet *pet = WIN(w)->pet;
+    char now[sizeof(pet->crowd)];
+    size_t len = 0;
+    now[0] = 0;
+    for (int i = 0; i < n; i++) {
+        struct wm_pet *o = WIN(all[i])->pet;
+        if (o->mouse == pet->mouse || o->quiet)
+            continue;
+        int k = snprintf(now + len, sizeof(now) - len, "%d,%d,%d,%d;", o->x, o->y, o->on, all[i]->width);
+        if (k < 0 || (size_t)k >= sizeof(now) - len)
+            break;
+        len += (size_t)k;
+    }
+    if (!strcmp(now, pet->crowd))
+        return;
+    memcpy(pet->crowd, now, sizeof(pet->crowd));
+    lm_menu_crowd(wm->srv, w->surface->resource->client, now);
+}
+
+/* The hunt, while it is on: a mouse is let out when none is out and the pause since the last one is over; no cat, no hunt. */
+static void hunt_step(struct lm_wm *wm)
+{
+    if (!wm->pet_hunt)
+        return;
+    uint32_t now = lm_now_msec32();
+    if (count_kind(wm, false) == 0) {
+        wm->pet_hunt = false;
+        pet_close_mice(wm);
+        return;
+    }
+    if (count_kind(wm, true) == 0 && (int32_t)(now - wm->hunt_at) >= 0 && now - wm->mouse_spawned > 4000)
+        pet_spawn_mouse(wm);
+}
+
+/* A cat pounced (menu.h `catch`): a mouse of the same footing close to his middle is caught - its window is closed and the cat is told. */
+void lm_wm_catch_surface(struct lm_wm *wm, struct lm_surface *surface)
+{
+    struct lm_window *all[PET_ALL], *cat = NULL;
+    int n = pets(wm, all);
+    for (int i = 0; i < n; i++)
+        if (all[i]->surface == surface && !WIN(all[i])->pet->mouse)
+            cat = all[i];
+    if (!cat)
+        return;
+    struct wm_pet *cp = WIN(cat)->pet;
+    struct lm_window *best = NULL;
+    int best_d = CATCH_REACH + 1;
+    for (int i = 0; i < n; i++) {
+        struct wm_pet *mp = WIN(all[i])->pet;
+        if (!mp->mouse || mp->quiet || mp->on != cp->on || wm->pet_held == all[i] || abs(mp->y - cp->y) > CATCH_UP)
+            continue;
+        int d = abs((mp->x + all[i]->width / 2) - (cp->x + cat->width / 2));
+        if (d < best_d) {
+            best_d = d;
+            best = all[i];
+        }
+    }
+    if (!best)
+        return;
+    WIN(best)->pet->quiet = true;
+    wm->mice_caught++;
+    lm_menu_caught(wm->srv, surface->resource->client, wm->mice_caught);
+    lm_wm_window_close(best);
+}
+
 /* While a cat is there: tell its program when the window tops changed (soon again while they do: a window being dragged), and keep him on his perch. */
 static void pet_tick(void *data)
 {
     struct lm_wm *wm = data;
-    struct lm_window *all[PET_MAX];
+    struct lm_window *all[PET_ALL];
     int n = pets(wm, all);
     uint32_t next = 120;
     bool hidden = n && !pet_shown(wm, all[0]);                  /* nobody sees them: the programs need not draw */
@@ -586,7 +738,9 @@ static void pet_tick(void *data)
         pet_put(wm, w);
         if (pet->ptr_dirty && wm->pet_held != w)
             pet_pointer_send(wm, w, lm_now_msec32());
+        crowd_send(wm, w, all, n);
     }
+    hunt_step(wm);
     if (n && wm->pet_timer)                                     /* (pet_map starts it again) */
         lm_timer_arm_ms(wm->pet_timer, next, 0);
 }
@@ -646,7 +800,8 @@ void pet_map(struct lm_wm *wm, struct lm_window *w)
     struct wm_pet *pet = pet_of(w);
     if (pet) {
         w->mapped = false;                                      /* (not to be counted itself) */
-        pet->refused = !pet_room(wm);
+        pet->mouse = win_is_mouse(w);
+        pet->refused = pet->mouse ? count_kind(wm, true) >= MOUSE_MAX : !pet_room(wm);
         w->mapped = true;
         if (pet->refused)
             lm_wm_window_close(w);
@@ -675,6 +830,12 @@ void pet_gone(struct lm_wm *wm, struct lm_window *w)
 {
     if (wm->pet_held == w)
         pet_release(wm);
+    struct wm_pet *pet = win_is_pet(w) ? WIN(w)->pet : NULL;
+    if (pet && pet->mouse && !pet->refused) {
+        if (!pet->quiet)
+            wm->mice_away++;                                        /* it ran off the screen on its own: it got away */
+        wm->hunt_at = lm_now_msec32() + hunt_gap();
+    }
 }
 
 /* ---- the program --------------------------------------------------------------------------------------------------------------- */

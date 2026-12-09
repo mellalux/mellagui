@@ -49,6 +49,9 @@ struct wlwin_ops {
     void (*held)(struct wlwin *w, bool on, int x, int y);
     /* Optional: mellagui_menu_v1 `pointer` (only mellagui-tom is sent it). */
     void (*pet_pointer)(struct wlwin *w, int x, int y, bool over);
+    /* Optional: mellagui_menu_v1 `crowd` (the cats for a mouse, the mice for a cat) and `caught` (only mellagui-tom). */
+    void (*crowd)(struct wlwin *w, const char *list);
+    void (*caught)(struct wlwin *w, int count);
     /* Optional: what the folder named in wlwin_watch_dir holds changed (a burst of changes is one call). Read the folder again and set `redraw`. */
     void (*watch)(struct wlwin *w);
 };
@@ -176,6 +179,7 @@ void wlwin_input_through(struct wlwin *w);
 void wlwin_place_self(struct wlwin *w, int x, int y);
 /* The surface takes the pointer only in these rectangles (x, y, width, height each, surface pixels); applied with the next commit. n = 0: nowhere. */
 void wlwin_input_rects(struct wlwin *w, const int (*r)[4], int n);
+void wlwin_catch_self(struct wlwin *w);                  /* mellagui_menu_v1 `catch` (menu.h): he pounced, did he get a mouse? */
 void wlwin_perch_self(struct wlwin *w, int on);          /* mellagui_menu_v1 `perch` (menu.h): applied with the next wlwin_place_self */
 void wlwin_move(struct wlwin *w, uint32_t serial);
 void wlwin_resize(struct wlwin *w, uint32_t serial, uint32_t edges);

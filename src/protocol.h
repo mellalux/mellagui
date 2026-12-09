@@ -155,7 +155,7 @@ extern const struct lm_interface lm_mellagui_tray_item_v1_interface;
 #define LM_MELLAGUI_SETTINGS_V1_VERSION        1
 #define LM_MELLAGUI_CAPTURE_V1_VERSION         1
 #define LM_MELLAGUI_TRAY_V1_VERSION            4
-#define LM_MELLAGUI_MENU_V1_VERSION            4
+#define LM_MELLAGUI_MENU_V1_VERSION            5
 
 /* ---- wl_display (version 1) ------------------------------------------------- */
 enum {
@@ -684,6 +684,11 @@ enum {
 /* Where the pinched scruff of Tom's picture is in his window while he is held: the compositor keeps that point at the pointer. */
 #define LM_PET_SCRUFF_X 118
 #define LM_PET_SCRUFF_Y 50
+/* ... and the mouse (app id "mellagui.mouse", 96 x 56): the middle of its back, the way a mouse is picked up (the same whichever way it faces). */
+#define LM_MOUSE_W 96
+#define LM_MOUSE_H 56
+#define LM_MOUSE_SCRUFF_X 48
+#define LM_MOUSE_SCRUFF_Y 24
 
 /* ---- mellagui_menu_v1 (see menu.h) --------------------------------------------------------------------------------- */
 enum {
@@ -693,11 +698,14 @@ enum {
     LM_MELLAGUI_MENU_V1_REQ_WARP = 2,          /* "ii" move the pointer to this place of the surface it is over (surface pixels): see menu.h */
     LM_MELLAGUI_MENU_V1_REQ_PLACE = 4,         /* "oii" since 2: where a card window of this program opens, from its parent's top left corner (see menu.h) */
     LM_MELLAGUI_MENU_V1_REQ_PERCH = 5,         /* "oi" since 3: what Tom's window stands on (see menu.h) */
+    LM_MELLAGUI_MENU_V1_REQ_CATCH = 6,         /* "o" since 5: Tom's window says he has pounced: did he get a mouse? (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_CHOSEN = 0,        /* "i" the entry */
     LM_MELLAGUI_MENU_V1_EVT_CLOSED = 1,        /* "" the menu went away without a choice */
     LM_MELLAGUI_MENU_V1_EVT_LEDGES = 2,        /* "s" since 3: the window tops Tom can stand on (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_HELD = 3,          /* "iii" since 3: Tom is carried with the pointer (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_POINTER = 4,       /* "iii" since 4: where the pointer is, for Tom (see menu.h) */
+    LM_MELLAGUI_MENU_V1_EVT_CROWD = 5,         /* "s" since 5: the cats (to a mouse) or the mice (to a cat) on the screen (see menu.h) */
+    LM_MELLAGUI_MENU_V1_EVT_CAUGHT = 6,        /* "i" since 5: Tom caught a mouse; how many he has caught (see menu.h) */
 };
 
 /* ---- mellagui_tray_v1 / mellagui_tray_item_v1 (see tray.h) -------------------------------------------------------- */

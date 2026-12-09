@@ -83,12 +83,19 @@
 /* on his feet (or sitting) on something; startled by the ground coming up; about to drop; flying; landing */
 enum { G_STAND, G_STARTLE, G_SLIP, G_FLY, G_LAND, G_HELD, G_CLIMB };
 
-enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_CHASE, T_CLIMB, T_DESCEND, T_FRIGHT, T_BEG, T_DANCE, T_STATES };
-static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap", "chase", "climb", "descend", "fright", "beg", "dance" };
+enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_CHASE, T_CLIMB, T_DESCEND, T_FRIGHT, T_BEG, T_DANCE, T_STALK, T_STATES };
+static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap", "chase", "climb", "descend", "fright", "beg", "dance", "stalk" };
 
 /* a free stretch of a window's top (menu.h `ledges`): the window's id, its left edge, the stretch, the top's height above the screen's bottom, the
  * right edge, the bottom's height, and which sides are free to climb (1 left, 2 right) */
 struct ledge { int id; float wx, x0, x1, top, wr, bot; int sides; };
+
+/* a mouse of the hunt (menu.h `crowd`): its window's left edge from its footing's left edge (the floor's, or the window's it stands on), its height above
+ * that footing, which footing, the window's width, and how fast it goes along it (pixels a second, from the news) */
+struct prey { float x, y, w; int on; float speed, seen_x, seen_t; };
+#define PREY_MAX 8
+#define STALK_PXS 42.0f                 /* the hunting walk, pixels a second (he is not noticed by a mouse until he is near) */
+#define LUNGE_FROM 190.0f               /* he lunges from this far (middle to middle) */
 
 struct brain {
 	uint32_t rng;
@@ -145,6 +152,16 @@ struct brain {
 	float twist;                    /* pushed off a side: the way he turns in the air, 0 none */
 	bool eager;                     /* leaps at every chance (the tests: $MELLAGUI_TOM_CLIMB) */
 	float beg_off;                  /* where he asks for a battery, from the middle of the floor (several cats do not sit in one another) */
+	/* the mouse hunt */
+	struct prey prey[PREY_MAX];     /* the mice there are, as `crowd` last said */
+	int nprey;
+	float prey_t;                   /* the clock of the news (seconds) */
+	bool stalking;                  /* he is going to / is hunting a mouse (as `chasing` for the pointer) */
+	float stalk_gap, stalk_see;     /* until he hunts again; how long he has seen one he could hunt */
+	float lunge_from, lunge_to;     /* the lunge: from where to where (his left edge) */
+	float lunge_wait;               /* how long he crouches before the lunge */
+	bool catch_ask, catch_asked;    /* the program is to say `catch` (set when he lands); said for this lunge */
+	int catches;                    /* mice he has caught (the program's meow, the tests) */
 };
 
 static float rnd(struct brain *b)
@@ -161,6 +178,8 @@ static void enter(struct brain *b, int state)
 {
 	if (state != T_CHASE && state != T_RISE)
 		b->chasing = false;
+	if (state != T_STALK && state != T_RISE)
+		b->stalking = false;
 	if (state == T_CHASE)
 		b->wait = 0.4f;                 /* (the first pounce may come soon) */
 	b->state = state;
@@ -462,6 +481,63 @@ static bool maybe_leap(struct brain *b)
 	return true;
 }
 
+/* The mouse he hunts: on his own footing and not far above or below, the nearest. NULL none. `d` = from his middle to its middle along the footing. */
+static const struct prey *prey_near(const struct brain *b, float *d)
+{
+	const struct prey *best = NULL;
+	float own = b->x - (b->on > 0 ? b->on_wx : 0.0f) + TOM_W * 0.5f, own_y = b->on > 0 ? b->z - b->on_top : b->z;
+	for (int i = 0; i < b->nprey; i++) {
+		const struct prey *p = &b->prey[i];
+		if (p->on != b->on || fabsf(p->y - own_y) > 70.0f)
+			continue;
+		float dd = p->x + p->w * 0.5f - own;
+		if (!best || fabsf(dd) < fabsf(*d)) {
+			best = p;
+			*d = dd;
+		}
+	}
+	return best;
+}
+
+/* A mouse is about but not on his footing: the way to it - down to the floor, or a leap / climb to its window. false: none to go for. */
+static bool prey_route(struct brain *b)
+{
+	float d = 0.0f;
+	if (b->nprey == 0 || prey_near(b, &d) || (!b->eager && rnd(b) >= 0.75f))
+		return false;
+	const struct prey *best = NULL;
+	for (int i = 0; i < b->nprey; i++)
+		if (b->prey[i].on != b->on && (!best || fabsf(b->prey[i].x - b->x) < fabsf(best->x - b->x)))
+			best = &b->prey[i];
+	if (!best)
+		return false;
+	if (best->on == 0) {
+		if (b->on > 0) {
+			go_down(b);
+			return true;
+		}
+		return false;
+	}
+	const struct ledge *l = NULL;
+	for (int i = 0; i < b->nledge; i++)
+		if (b->ledge[i].id == best->on)
+			l = &b->ledge[i];
+	if (!l || l->x1 - l->x0 < 2.0f * LEDGE_IN)
+		return false;
+	if (l->top - PAWS_UP > b->z + 60.0f) {                  /* higher: by its side */
+		for (int way = -1; way <= 1; way += 2)
+			if (can_climb(b, l, way)) {
+				climb_to(b, l->id, way);
+				return true;
+			}
+		return false;
+	}
+	float mid = best->x + best->w * 0.5f + l->wx;
+	mid = LM_CLAMP(mid, l->x0 + LEDGE_IN, l->x1 - LEDGE_IN);
+	leap_to(b, l->id, mid - TOM_W * 0.5f);
+	return true;
+}
+
 static float toward(float v, float goal, float step);
 
 /* The pointer is there and moved (or came onto him, or left). Strokes are counted here: back and forth over him. */
@@ -519,6 +595,40 @@ static void chase_end(struct brain *b)
 	enter(b, T_SETTLE);
 }
 
+/* A mouse on his footing: up (if he is down) and after it. */
+static void stalk_begin(struct brain *b)
+{
+	b->hops = 0;
+	b->goes = b->bow_first = b->dozes = false;
+	b->aim_next = -1;
+	b->interest = b->pounce = 0.0f;
+	b->stalking = true;
+	b->catch_asked = false;
+	enter(b, b->stand >= 1.0f ? T_STALK : T_RISE);
+}
+
+static void stalk_end(struct brain *b, float gap)
+{
+	b->stalking = false;
+	b->walk = b->run = b->pounce = 0.0f;
+	b->stalk_gap = gap;
+	b->goes = false;
+	enter(b, T_SETTLE);
+}
+
+/* The compositor says the lunge got a mouse: he is pleased with himself. */
+static void brain_caught(struct brain *b)
+{
+	b->catches++;
+	b->meows++;
+	b->pounce = b->walk = b->run = 0.0f;
+	b->stalking = false;
+	b->stalk_gap = b->eager ? 2.0f : 12.0f;
+	b->petted = 3.5f;
+	if (b->mode == G_STAND)
+		enter(b, T_SETTLE);
+}
+
 /* What the pointer does to him, whatever he is doing: being stroked, watching it, getting interested. */
 static void brain_mind(struct brain *b, float dt)
 {
@@ -571,6 +681,23 @@ static void brain_mind(struct brain *b, float dt)
 		b->gaze_yaw += (yaw - b->gaze_yaw) * k;
 		b->gaze_pitch += (pitch - b->gaze_pitch) * k;
 	}
+	/* a mouse in sight on his own footing is something to hunt; one about makes him get up sooner */
+	b->stalk_gap = LM_MAX(b->stalk_gap - dt, 0.0f);
+	if (b->nprey && b->state == T_SIT && b->wait > b->time + 2.5f && b->petted <= 0.0f)
+		b->wait = b->time + 2.5f;
+	float prey_d = 0.0f;
+	bool sees = grounded && b->nprey && !b->begging && b->petted <= 0.0f && b->stalk_gap <= 0.0f && prey_near(b, &prey_d) && fabsf(prey_d) < 900.0f
+		    && (b->state == T_SIT || b->state == T_GO || b->state == T_SETTLE || b->state == T_ROUND || b->state == T_WASH || (b->state == T_LIE && !b->dozes));
+	b->stalk_see = sees ? b->stalk_see + dt : 0.0f;
+	if (b->stalk_see > (b->eager ? 0.2f : 1.2f)) {
+		b->stalk_see = 0.0f;
+		if (b->state == T_LIE) {
+			b->stalk_gap = 6.0f;            /* (lying, he only watches) */
+		} else {
+			stalk_begin(b);
+			return;
+		}
+	}
 	/* a pointer that darts about near him is something to catch */
 	bool teased = grounded && !b->begging && b->seen && !b->over && b->bored <= 0.0f && b->petted <= 0.0f && b->speed > 160.0f && fabsf(dx) < 430.0f && dy > -160.0f && dy < 300.0f
 		      && (b->state == T_SIT || b->state == T_GO || b->state == T_SETTLE || (b->state == T_LIE && !b->dozes));
@@ -603,6 +730,8 @@ static void decide(struct brain *b)
 		enter(b, T_LIE_DOWN);
 		return;
 	}
+	if (!first && prey_route(b))
+		return;
 	if ((!first || b->eager) && maybe_leap(b))
 		return;
 	walk_range(b, &lo, &hi);
@@ -1122,7 +1251,7 @@ static void brain_tick(struct brain *b, float dt)
 	case T_RISE:
 		b->stand = LM_MIN(b->time / 0.9f, 1.0f);
 		if (b->time >= 0.9f)
-			enter(b, b->chasing ? T_CHASE : b->bow_first ? T_BOW : b->hops > 0 ? T_HOP : b->goes ? T_TURN : b->aim_next < 0 ? T_SETTLE : b->down ? T_DESCEND : b->climb_way ? T_CLIMB : T_LEAP);
+			enter(b, b->stalking ? T_STALK : b->chasing ? T_CHASE : b->bow_first ? T_BOW : b->hops > 0 ? T_HOP : b->goes ? T_TURN : b->aim_next < 0 ? T_SETTLE : b->down ? T_DESCEND : b->climb_way ? T_CLIMB : T_LEAP);
 		break;
 	case T_BOW:                     /* down in front, hold, up again */
 		b->stand = 1.0f;
@@ -1348,6 +1477,77 @@ static void brain_tick(struct brain *b, float dt)
 		}
 		break;
 	}
+	case T_STALK: {                 /* creeps up on a mouse of his own footing, crouches, lunges; a mouse that bolts is run after for a while */
+		float d = 0.0f, lo, hi;
+		const struct prey *p = prey_near(b, &d);
+		b->stand = 1.0f;
+		b->lie = 0.0f;
+		if (b->pounce > 0.0f) {                         /* crouch, lunge, land, and ask whether he got it */
+			float s = b->pounce += dt;
+			b->walk = 0.0f;
+			if (s < 0.35f) {
+				b->crouch = sinf(PI_F * 0.5f * s / 0.35f);
+			} else if (s < 0.9f) {
+				float u = (s - 0.35f) / 0.55f;
+				b->air = 0.17f * 4.0f * u * (1.0f - u);
+				b->tuck = 0.3f * sinf(PI_F * u);
+				b->stretch = 1.0f - b->tuck;
+				b->x = b->lunge_from + (b->lunge_to - b->lunge_from) * u;
+			} else if (s < 1.25f) {
+				b->crouch = LM_MAX(1.0f - (s - 0.9f) / 0.35f, 0.0f);
+				if (!b->catch_asked) {
+					b->catch_asked = true;
+					b->catch_ask = true;
+				}
+			} else {
+				stalk_end(b, 6.0f + 4.0f * rnd(b));     /* (nothing: it is gone, he looks away) */
+			}
+			break;
+		}
+		if (!p || b->time > 25.0f || b->mode != G_STAND) {
+			stalk_end(b, 5.0f);
+			break;
+		}
+		walk_range(b, &lo, &hi);
+		float rel_mid = b->x - (b->on > 0 ? b->on_wx : 0.0f) + TOM_W * 0.5f;
+		float to = b->x + (p->x + p->w * 0.5f - rel_mid) - 0.0f;       /* (his left edge when the middles are one) */
+		to = to < lo ? lo : to > hi ? hi : to;
+		b->target = to;
+		float dist = fabsf(d);
+		bool bolted = p->speed > 150.0f;
+		if (bolted && b->time > 2.0f && dist > 260.0f) {         /* lost it */
+			stalk_end(b, 8.0f);
+			break;
+		}
+		if (!turn_to(b, heading_to(b), 2.4f * dt)) {
+			b->walk = 0.5f;
+			b->dist += 0.15f * dt;
+			break;
+		}
+		if (dist > (bolted ? 190.0f : LUNGE_FROM) && fabsf(to - b->x) > 4.0f) {
+			bool far_ = dist > 360.0f || bolted;
+			float pace = far_ ? RUN_MS * PPM * 0.9f : STALK_PXS;
+			float step = LM_MIN(pace * dt, fabsf(to - b->x));
+			b->run = far_ ? 1.0f : 0.0f;
+			b->walk = 1.0f;
+			b->crouch = far_ ? 0.0f : 0.4f;
+			b->x += to > b->x ? step : -step;
+			b->dist += step / PPM;
+			b->lunge_wait = 0.0f;
+		} else {                                        /* near: he waits a moment, low, then lunges */
+			b->walk = b->run = 0.0f;
+			b->crouch = 0.55f;
+			b->lunge_wait += dt;
+			if (b->lunge_wait >= (bolted ? 0.0f : 0.4f)) {
+				b->lunge_from = b->x;
+				b->lunge_to = to + (to > b->x ? 25.0f : -25.0f);
+				b->lunge_to = LM_CLAMP(b->lunge_to, lo, hi);
+				b->catch_asked = false;
+				b->pounce = dt;
+			}
+		}
+		break;
+	}
 	case T_ROUND:
 		b->walk = 0.5f;
 		b->dist += 0.15f * dt;
@@ -1453,7 +1653,7 @@ static int frame_ms(const struct brain *b)
 {
 	if (b->mode != G_STAND || b->state == T_FRIGHT)
 		return 33;
-	if (b->state == T_CHASE)
+	if (b->state == T_CHASE || b->state == T_STALK)
 		return 45;
 	if (b->purr > 0.0f)
 		return 50;
@@ -2031,6 +2231,48 @@ static void paint(struct wlwin *w)
 	}
 }
 
+/* "x,y,on,w;..." (menu.h `crowd`): the mice. A mouse that is the same one as before (the nearest one on the same footing) gets its speed from how far it went. */
+static void prey_set(struct brain *b, const char *list, float now)
+{
+	struct prey old[PREY_MAX];
+	int nold = b->nprey, x, y, on, w, used;
+	memcpy(old, b->prey, sizeof(old));
+	b->nprey = 0;
+	while (b->nprey < PREY_MAX && sscanf(list, "%d,%d,%d,%d;%n", &x, &y, &on, &w, &used) == 4) {
+		struct prey p = { (float)x, (float)y, (float)w, on, 0.0f, (float)x, now };
+		int best = -1;
+		float bd = 140.0f;
+		for (int i = 0; i < nold; i++)
+			if (old[i].on == on && fabsf(old[i].x - p.x) < bd) {
+				bd = fabsf(old[i].x - p.x);
+				best = i;
+			}
+		if (best >= 0) {
+			float dt = now - old[best].seen_t;
+			float v = dt > 0.02f ? fabsf(p.x - old[best].x) / dt : old[best].speed;
+			p.speed = old[best].speed + (v - old[best].speed) * 0.6f;
+		}
+		b->prey[b->nprey++] = p;
+		list += used;
+	}
+	b->prey_t = now;
+}
+
+static void on_crowd(struct wlwin *w, const char *list)
+{
+	struct app *a = w->data;
+	prey_set(&a->brain, list, (float)(now_s() - a->t0));
+}
+
+static void on_caught(struct wlwin *w, int count)
+{
+	struct app *a = w->data;
+	(void)count;
+	if (a->born)
+		brain_caught(&a->brain);
+	a->ledges_new = true;
+}
+
 static void on_held(struct wlwin *w, bool on, int x, int y)
 {
 	struct app *a = w->data;
@@ -2058,8 +2300,8 @@ static void dump(const struct app *a)
 	FILE *f = fopen(path, "w");
 	if (!f)
 		return;
-	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d purr=%d music=%d hungry=%d bpm=%d beat=%d\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
-		a->screen_off || a->hidden ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0, a->brain.purr > 0.5f ? 1 : 0, a->brain.music ? 1 : 0, a->brain.hungry ? 1 : 0, (int)lrintf(a->brain.tempo * 60.0f), a->brain.beat ? 1 : 0);
+	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d purr=%d music=%d hungry=%d bpm=%d beat=%d mice=%d catches=%d\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
+		a->screen_off || a->hidden ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0, a->brain.purr > 0.5f ? 1 : 0, a->brain.music ? 1 : 0, a->brain.hungry ? 1 : 0, (int)lrintf(a->brain.tempo * 60.0f), a->brain.beat ? 1 : 0, a->brain.nprey, a->brain.catches);
 	fclose(f);
 }
 
@@ -2074,7 +2316,7 @@ static void on_end(int sig)
 static int run(uint32_t seed)
 {
 	static struct app a;
-	static const struct wlwin_ops ops = { .global = on_global, .paint = paint, .ledges = on_ledges, .held = on_held, .pet_pointer = on_pointer };
+	static const struct wlwin_ops ops = { .global = on_global, .paint = paint, .ledges = on_ledges, .held = on_held, .pet_pointer = on_pointer, .crowd = on_crowd, .caught = on_caught };
 	a.seed = seed;
 	a.placed = a.placed_z = a.placed_on = -2;
 	wlwin_argb();
@@ -2146,7 +2388,14 @@ static int run(uint32_t seed)
 			a.startle = false;
 			brain_notice(&a.brain);
 		}
+		for (int i = 0; i < a.brain.nprey; i++)                 /* (no news = the mouse is still) */
+			if ((float)(now - a.t0) - a.brain.prey_t > 0.35f)
+				a.brain.prey[i].speed *= 0.5f;
 		brain_step(&a.brain, dt);
+		if (a.brain.catch_ask) {                                /* he landed from a lunge: did he get one? */
+			a.brain.catch_ask = false;
+			wlwin_catch_self(&a.win);
+		}
 		if (a.brain.meows != a.meows) {
 			a.meows = a.brain.meows;
 			if (a.sound)
@@ -2173,7 +2422,7 @@ static int run(uint32_t seed)
 			a.placed_on = on;
 			wlwin_place_self(&a.win, x, z);
 		}
-		int now_state = a.brain.state * 16 + (int)lrintf(a.brain.tempo * 60.0f) * 1024 + (a.brain.beat ? 512 : 0) + (a.brain.music ? 8 : 0) + (a.brain.hungry ? 4 : 0) + (a.brain.purr > 0.5f ? 2 : 0) + (a.brain.mode == G_HELD ? 1 : 0);     /* what the dump says besides the place */
+		int now_state = a.brain.state * 16 + (int)lrintf(a.brain.tempo * 60.0f) * 1024 + (a.brain.beat ? 512 : 0) + (a.brain.music ? 8 : 0) + (a.brain.hungry ? 4 : 0) + (a.brain.purr > 0.5f ? 2 : 0) + (a.brain.mode == G_HELD ? 1 : 0) + a.brain.nprey * 65536 + a.brain.catches * 1048576;     /* what the dump says besides the place */
 		if (moved || state != now_state)
 			dump(&a);
 		state = now_state;
@@ -2382,7 +2631,7 @@ static int selftest(void)
 			CHECK(b.stand >= 0.0f && b.stand <= 1.0f && b.lie >= 0.0f && b.lie <= 1.0f && !(b.stand > 0.0f && b.lie > 0.0f));
 			was = b.x;
 		}
-		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP | 1u << T_CHASE | 1u << T_CLIMB | 1u << T_DESCEND | 1u << T_FRIGHT | 1u << T_BEG | 1u << T_DANCE)));   /* (no windows and no pointer here) */
+		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP | 1u << T_CHASE | 1u << T_CLIMB | 1u << T_DESCEND | 1u << T_FRIGHT | 1u << T_BEG | 1u << T_DANCE | 1u << T_STALK)));   /* (no windows and no pointer here) */
 		CHECK(ran);
 		brain_span(&b, 300.0f);
 		CHECK(b.x <= 60.0f && b.target <= 60.0f);
@@ -2528,6 +2777,63 @@ static int selftest(void)
 		l.sides = 2;
 		brain_ledges(&b, &l, 1);
 		CHECK(!can_climb(&b, &b.ledge[0], 1) && can_climb(&b, &b.ledge[0], -1));
+	}
+	{       /* the mouse hunt: a mouse on his floor is crept up on, he lunges, asks, and is pleased when told he got it; one that bolts is let go */
+		struct brain b;
+		brain_init(&b, 5, 1920.0f);
+		b.x = 300.0f;
+		b.eager = true;
+		prey_set(&b, "1000,0,0,96;", 0.0f);                     /* a mouse 580 px to his right (middles: 1048 and 420) */
+		CHECK(b.nprey == 1);
+		float d = 0.0f;
+		CHECK(prey_near(&b, &d) && fabsf(d - 628.0f) < 1.0f);
+		bool stalked = false, lunged = false, asked = false;
+		for (int i = 0; i < 60 * 40 && !asked; i++) {
+			brain_step(&b, 1.0f / 60.0f);
+			stalked = stalked || b.state == T_STALK;
+			lunged = lunged || (b.state == T_STALK && b.pounce > 0.4f);
+			asked = asked || b.catch_ask;
+			CHECK(b.stand >= 0.0f && b.stand <= 1.0f && !(b.stand > 0.0f && b.lie > 0.0f));
+		}
+		CHECK(stalked && lunged && asked);
+		CHECK(fabsf((b.x + TOM_W * 0.5f) - 1048.0f) < 120.0f);  /* he is where the mouse was */
+		b.catch_ask = false;
+		brain_caught(&b);
+		CHECK(b.catches == 1 && b.petted > 3.0f && !b.stalking && b.stalk_gap > 1.0f);
+		for (int i = 0; i < 60 * 3; i++)
+			brain_step(&b, 1.0f / 60.0f);
+		CHECK(b.state != T_STALK);                              /* (he does not hunt a mouse again at once) */
+		/* a mouse of another footing is not hunted: he goes for its window instead */
+		struct ledge l = { 9, 900.0f, 900.0f, 1500.0f, 250.0f, 1500.0f, 100.0f, 3 };
+		brain_init(&b, 6, 1920.0f);
+		b.eager = true;
+		b.x = 500.0f;
+		brain_ledges(&b, &l, 1);
+		prey_set(&b, "200,0,9,96;", 0.0f);
+		CHECK(!prey_near(&b, &d));
+		bool went = false;
+		for (int i = 0; i < 60 * 60 && !went; i++) {
+			brain_step(&b, 1.0f / 60.0f);
+			went = b.on == 9;
+		}
+		CHECK(went);
+		/* a mouse that bolts: he runs after it a little and gives up */
+		brain_init(&b, 7, 1920.0f);
+		b.eager = true;
+		b.x = 300.0f;
+		float mx = 900.0f;
+		bool gave_up = false;
+		for (int i = 0; i < 60 * 30 && !gave_up; i++) {
+			char list[64];
+			mx = LM_MIN(mx + 310.0f / 60.0f, 1800.0f);
+			if (i % 7 == 0) {
+				snprintf(list, sizeof(list), "%d,0,0,96;", (int)mx);
+				prey_set(&b, list, (float)i / 60.0f);
+			}
+			brain_step(&b, 1.0f / 60.0f);
+			gave_up = i > 120 && b.state != T_STALK && b.state != T_RISE && b.stalk_gap > 0.0f;
+		}
+		CHECK(gave_up);
 	}
 	{       /* taken by the scruff: he hangs, swings behind the hand, and lands where he is let go */
 		struct brain b;

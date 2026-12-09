@@ -817,7 +817,7 @@ static void build_desktop(struct app *a, int x, int y, int w)
     y += ROW_H + 4;                                     /* (below the wallpaper, so the rows above keep their places) */
     add_check(a, x, y, w, "Icons of the files in ~/Desktop", "desktop-icons", kv_int(a, "desktop-icons", 1) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "Tom, the cat, walks at the bottom of the screen", "tom", kv_int(a, "tom", 0) != 0);
+    add_check(a, x, y, w, "Tom da Cat walks at the bottom of the screen", "tom", kv_int(a, "tom", 0) != 0);
 }
 
 static struct widget *add_radio(struct app *a, int x, int y, int w, const char *text, const char *key, const char *arg, bool on)
@@ -1211,11 +1211,11 @@ static void build_saver(struct app *a, int x, int y, int w)
     add_radio(a, x + 80, y, 170, "Room (3D)", "saver-style", "room", strcmp(style, "flat") != 0);
     add_radio(a, x + 260, y, 170, "Flat", "saver-style", "flat", !strcmp(style, "flat"));
     y += ROW_H;
-    add_check(a, x, y, w, "A cat lives in the room (Tom)", "saver-cat", kv_int(a, "saver-cat", 1) != 0);
+    add_check(a, x, y, w, "A cat lives in the room (Tom da Cat)", "saver-cat", kv_int(a, "saver-cat", 1) != 0);
     y += ROW_H;
     add_check(a, x, y, w, "A turtle swims through the room (Filip)", "saver-turtle", kv_int(a, "saver-turtle", 1) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "Tom meows when he looks at you (a sound)", "saver-meow", kv_int(a, "saver-meow", 0) != 0);
+    add_check(a, x, y, w, "Tom da Cat meows when he looks at you (a sound)", "saver-meow", kv_int(a, "saver-meow", 0) != 0);
     y += ROW_H + 8;
     add_button(a, x, y, 230, "Show it now (any key ends it)", "saver-now");
     y += ROW_H + 10;

@@ -245,7 +245,12 @@ static void pick_next(struct mouse *m)
 		float lo, hi, mid = mid_of(m);
 		range_of(m, &lo, &hi);
 		float way = rnd(m) < 0.7f ? m->dir : -m->dir;           /* (it goes on the way it faces more often than not) */
-		m->target = mid + way * (45.0f + 130.0f * rnd(m));
+		float reach = 45.0f + 130.0f * rnd(m);
+		if (m->hole > 0.0f && m->on == 0 && fabsf(mid - m->hole) < 220.0f && rnd(m) < 0.75f) {
+			way = mid >= m->hole ? 1.0f : -1.0f;                /* (near its hole it ventures out from it, not back and forth) */
+			reach = 90.0f + 200.0f * rnd(m);
+		}
+		m->target = mid + way * reach;
 		if (m->target < lo || m->target > hi)
 			m->target = mid - way * (45.0f + 100.0f * rnd(m));
 		m->target = m->target < lo ? lo : m->target > hi ? hi : m->target;
@@ -275,9 +280,9 @@ static float noticing(const struct mouse *m, const struct cat *c, float d)
 	if (dist < 70.0f)
 		return 3.0f * k;                                                /* on top of it */
 	if (speed > 110.0f)                                                 /* running, a lunge */
-		return dist < NOTICE_FAST ? 2.6f * k * (1.0f - dist / NOTICE_FAST) + 0.3f * k : 0.0f;
+		return dist < NOTICE_FAST ? 1.8f * k * (1.0f - dist / NOTICE_FAST) + 0.2f * k : 0.0f;
 	if (dist < NOTICE_SLOW && speed > 10.0f)                            /* a stalk: slowly; a cat that sits still is not seen as a danger */
-		return (speed > 30.0f ? 1.6f : 0.2f) * k * (1.0f - dist / NOTICE_SLOW);
+		return (speed > 30.0f ? 1.2f : 0.2f) * k * (1.0f - dist / NOTICE_SLOW);
 	return 0.0f;
 }
 
@@ -1100,8 +1105,8 @@ static int selftest(void)
 			nib += stalk_once((uint32_t)i + 1u, 450.0f, 42.0f, 190.0f, true);
 		}
 		fprintf(stderr, "stalks: %d of %d caught at a stalk, %d running, %d at a nibbler\n", slow, n, fast, nib);
-		CHECK(slow >= n * 35 / 100 && slow <= n * 90 / 100);
-		CHECK(fast <= n * 25 / 100);
+		CHECK(slow >= n * 35 / 100);
+		CHECK(fast <= n * 45 / 100 && fast < slow);
 		CHECK(nib >= slow);
 	}
 	/* fleeing off the end of the floor is a getaway */

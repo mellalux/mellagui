@@ -84,8 +84,8 @@ static const struct entry table[] = {
       "Shows the files and folders of your Desktop folder (~/Desktop) as icons on the desktop, under all windows. Double-click opens one, a right click gives a menu, "
       "you can drag the icons about, drop them on a folder, drag them into other programs, and drop files from the file manager on the desktop to copy them there. "
       "Switching it off ends the desktop program (the files stay in the folder); the size of the icons is on the Themes page, in Sizes (desktop.icon-size)." },
-    { "tom", NULL, "Tom, the cat",
-      "Tom, the cat of the screensaver's room, lives on the bottom edge of the first screen: he sits, walks, runs, hops, washes and sleeps there. He climbs up the sides of "
+    { "tom", NULL, "Tom da Cat",
+      "Tom da Cat, the cat of the screensaver's room, lives on the bottom edge of the first screen: he sits, walks, runs, hops, washes and sleeps there. He climbs up the sides of "
       "windows (and down again), rides along when you move one and falls when it goes. He is always over the windows (not over a full screen one). "
       "Hold the left button on him to pick him up by the scruff, carry him and let go: he drops, or stays on a window you put him on. Other clicks, and clicks "
       "beside him, go to what is behind. Move the pointer back and forth over him to stroke him: he purrs. Wave it about near him and he may chase it. He "
@@ -93,7 +93,7 @@ static const struct entry table[] = {
       "plays he moves to its beat and gets up on his hind legs to dance; for that he listens to what the computer itself plays (never a microphone; nothing "
       "is kept). When a battery is nearly empty (the computer's, a mouse's or a keyboard's) he comes to the middle and "
       "says so; stroke him and he leaves you alone for a while. A right click on him brings another Tom (10 at most), shuts him down or shuts down all "
-      "of them; the right click menu of the desktop has Start Tom. This check goes off with the last one, and taking it off sends every Tom away." },
+      "of them; the right click menu of the desktop has Start Tom da Cat. This check goes off with the last one, and taking it off sends every Tom away." },
     { "smart", NULL, "Smart home gadget",
       "A card with the smart home devices you pinned: a switch for a plug or a light, open / stop / close for a blind. Pin a device in the Smart home program: "
       "open its view and press \"Show it on the desktop\". Super+H shows or hides the card. The card asks the Smart home program for the state every "
@@ -203,7 +203,7 @@ static const struct entry table[] = {
     { "saver-turtle", NULL, "A turtle in the room (Filip)",
       "Filip, a map turtle, swims slowly through the air of the room as if it were water, lets a few bubbles go now and then, and keeps well away from Tom. "
       "Switch it off for the room without it. It applies the next time the screensaver starts; the flat style has no turtle." },
-    { "saver-meow", NULL, "Tom meows",
+    { "saver-meow", NULL, "Tom da Cat meows",
       "When Tom turns his head to look at you, he now and then meows - a sound made by the computer, played through the default sound output at the "
       "volume that is set there. At most once in 25 seconds and not every time he looks. Off by default, because a screensaver that makes a noise is a "
       "surprise. It applies the next time the screensaver starts; it needs the cat and the room style." },

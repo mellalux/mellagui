@@ -12316,7 +12316,7 @@ class TestThemes(Base):
         c = self.start('mellagui-th1', '')
         c.cmd('setting theme-name')
         self.assertEqual(c.last, 'ok colorful')
-        self.assertEqual(self.names(c), ['colorful*', 'graphite', 'light', 'contrast'])
+        self.assertEqual(self.names(c), ['colorful*', 'graphite', 'light', 'contrast', 'aqua-splash'])
         self.assertEqual(self.colours(c)['accent'], '#6fa8ff')
 
     def test_a_named_theme_changes_the_palette_and_single_colours_stay_on_top_in_any_order(self):
@@ -12340,7 +12340,7 @@ class TestThemes(Base):
                        {'sea.conf': '# mine\nbase = graphite\naccent = #00ffcc\nframe = #004455\n'})
         cols = self.colours(c)
         self.assertEqual((cols['accent'], cols['frame'], cols['background']), ('#00ffcc', '#004455', '#1b1c1e'))
-        self.assertEqual(self.names(c), ['colorful', 'graphite', 'light', 'contrast', 'sea*'])
+        self.assertEqual(self.names(c), ['colorful', 'graphite', 'light', 'contrast', 'aqua-splash', 'sea*'])
 
     def test_theme_use_rewrites_the_section_and_drops_the_old_colours(self):
         c = self.start('mellagui-th4', '[keys]\nSuper+T = run\n\n[theme]\naccent = #ff0000\n')

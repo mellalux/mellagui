@@ -88,6 +88,36 @@ static const struct { const char *name, *desc, *colors; } presets[] = {
       "current-line=#1a1a1a terminal-button-on=#4d4d4d menu-border=#ffffff menu-current=#ffd400 plate-dark=#000000 "
       "progress=#007a3d picture=#e0a0ff calc-key=#333333 calc-key-lit=#4d4d4d "
       "syntax-comment=#b0b0b0 syntax-keyword=#ff8bd0 syntax-string=#7dff9b syntax-number=#ffb000 syntax-type=#5fe3ff syntax-function=#9bbcff syntax-preproc=#ffd400" },
+    /* Pantone's Colour of the Year 2027, Aqua Splash (PANTONE 14-4812, screen value #85CED1, announced 2026-12-01):
+     * the accent; the rest are dark teal shades of the same hue, light ones (launcher) tinted with it. The hue-* / icon-* / btn-*
+     * colours keep each default's lightness but move to the aqua family (aqua, sea green, blue) with a little coral and sand
+     * so the dock's icons and the programs' buttons stay apart. */
+    { "aqua-splash", "Pantone 2027 Aqua Splash (#85ced1): deep teal with a water-blue accent.",
+      "wallpaper-top=#0d2a30 wallpaper-bottom=#4aa5ab frame=#1f5a60 frame-idle=#1c2b2e content=#0c1618 title-text-idle=#8fb0b3 "
+      "title-button-hover=#3a8a90 title-button-pressed=#1b4a4f background=#101c1f field=#0a1315 card=#14242a border=#2f4a50 "
+      "button=#1f4a50 button-hover=#2d6a70 button-down=#3f8a90 button-alt=#285a60 bar=#1b2d31 accent=#85ced1 text=#e6f2f2 "
+      "text-soft=#d4e8e8 text-dim=#6f9094 muted=#9ab8bb ink=#071416 task-text=#bcd6d8 text-shadow=#071416 "
+      "lock-box=#14262a panel-line=#203b40 sticky-hot=#a8e0e2 help-card=#12242a glass-hint=#e0f0f0 glass-shadow=#071416 "
+      "launcher-body=#eef7f7 launcher-text=#12282c launcher-hint=#4f6f74 key-modifier=#5a8a90 bar-deep=#0a1416 "
+      "bar-text=#cfe4e5 bar-text-bright=#eaf6f6 viewer-button=#173238 viewer-button-hover=#245057 viewer-button-down=#2d6a70 "
+      "divider=#2a454a control=#245057 control-hot=#2d6a70 control-idle=#2f4a50 gutter=#0b1618 current-line=#12262a "
+      "terminal-button-on=#3f8a90 menu-border=#3f6a70 menu-current=#85ced1 plate-dark=#1a3035 tile-other=#4a6a70 "
+      "calc-key=#245057 calc-key-lit=#2d6a70 "
+      "hue-1=#6ed9dd hue-2=#48b07c hue-3=#d19a3b hue-4=#86b1e2 hue-5=#36ab93 hue-6=#d86d58 hue-7=#cfaa31 hue-8=#c97384 "
+      "icon-generic=#698186 icon-terminal=#303a3c icon-calculator=#d19a3b icon-files=#50d1d6 icon-editor=#389f6c "
+      "icon-images=#629ada icon-settings=#748d92 icon-code=#3980d1 icon-web=#c6482e icon-run=#2a7f55 "
+      "icon-launcher=#63a0bf icon-camera=#ca3f5b icon-record=#bd4c36 icon-monitor=#1f8671 icon-overview=#59d4d8 "
+      "icon-keyboard=#5f757a icon-bell=#c2a02e icon-bluetooth=#2e74c4 icon-shot=#bf4860 icon-disk=#23945c "
+      "icon-display=#5894d8 icon-archive=#a07e44 icon-paint=#ca3f5b icon-cards=#32835a icon-mahjong=#247968 "
+      "icon-crate=#9f7835 icon-reversi=#26734d icon-blocks=#2e74c4 icon-chess=#4973a2 icon-cube=#329262 "
+      "icon-cat=#cc9638 icon-server=#4a87a5 icon-cctv=#366d88 icon-timer=#c6482e icon-note=#c8a42f icon-home=#22907a "
+      "btn-green=#43966d btn-green-lit=#59b587 btn-blue=#4675ab btn-blue-lit=#5e8fc7 btn-amber=#af9643 "
+      "btn-amber-lit=#cab05a btn-teal=#379280 btn-teal-lit=#4dad9a btn-purple=#6b91bc btn-purple-lit=#8caacc "
+      "btn-red=#af5e4e btn-red-lit=#cd7968 btn-slate=#47809d btn-slate-lit=#679eba btn-grey=#657c80 "
+      "btn-grey-lit=#82989c btn-orange=#b5883a btn-orange-lit=#d3a351 btn-deep-teal=#368588 btn-deep-teal-lit=#4da7aa "
+      "btn-rust=#ac5645 btn-rust-lit=#c76d5b btn-sky=#45a8ac btn-sky-lit=#5fc2c6 btn-lime=#42946b btn-lime-lit=#55b284 "
+      "btn-rose=#b15164 btn-rose-lit=#cd6c7f btn-olive=#379265 btn-olive-lit=#51b181 btn-maroon=#84473a "
+      "btn-maroon-lit=#aa5c4d btn-steel=#4b88a7" },
 };
 #define NPRESETS ((int)(sizeof(presets) / sizeof(presets[0])))
 

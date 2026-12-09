@@ -18384,6 +18384,91 @@ class TestTop(Base):
             time.sleep(0.1)
         self.assertEqual(v.poll(), -15)
 
+    def ask(self, dump, key=20):
+        """Presses the key that asks (T = end it) and waits until the question is on the screen as its own window (a click sooner would reach the window under it)."""
+        if os.path.exists(dump):
+            os.remove(dump)
+        ctl.tap(key)
+        end = time.time() + 4
+        rows = None
+        while time.time() < end:
+            try:
+                lines = open(dump).read().splitlines()
+                if lines and lines[0].startswith('card '):
+                    rows = [dict(x.split('=', 1) for x in r.split() if '=' in x) for r in lines]
+            except OSError:
+                pass
+            if rows and [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.top.card']:
+                time.sleep(0.2)
+                return rows
+            time.sleep(0.05)
+        self.fail('the question did not show')
+
+    def test_the_question_is_a_card_the_window_waits_for(self):
+        v, n = self.victim(6)
+        dump = os.path.join(tmp, 'top-card.dump')
+        p = self.start(MELLAGUI_TOP_DUMP=dump)
+        self.type_filter(n)
+        win = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.top'][0]
+        before = ctl.dump(os.path.join(tmp, 'top-card-0.ppm'))
+        rows = self.ask(dump)                                                     # T: end it ... asks
+        after = ctl.dump(os.path.join(tmp, 'top-card-1.ppm'))
+        self.assertNotEqual(before.px(win['x'] + 8, win['y'] + 70), after.px(win['x'] + 8, win['y'] + 70), 'the page behind the card should be dimmed')
+        cancel, yes = rows[1], rows[2]
+        self.assertEqual((cancel['label'], yes['label']), ('Cancel', 'End'))
+        # the window behind it waits: other keys do nothing (S would stop the process, K would change the question)
+        ctl.tap(31)
+        ctl.tap(37)
+        time.sleep(0.4)
+        self.assertNotEqual(self.state_of(v.pid)[0], 'T', 'S must not reach the window under the card')
+        self.assertEqual(self.ask_still_up(dump), True, 'other keys must leave the question as it is')
+        # Cancel
+        ctl.click(win['x'] + int(cancel['x']) + 40, win['y'] + int(cancel['y']) + 14)
+        time.sleep(0.5)
+        self.assertIsNone(v.poll(), 'Cancel must keep the process')
+        self.assertFalse([w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.top.card'], 'Cancel closes the card')
+        # a click outside the card says no, too, and does not act on what is under it (the row, the buttons)
+        rows = self.ask(dump)
+        ctl.click(win['x'] + 20, win['y'] + 20)
+        time.sleep(0.5)
+        self.assertIsNone(v.poll())
+        self.assertFalse([w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.top.card'], 'a click outside closes the card')
+        # End
+        rows = self.ask(dump)
+        ctl.click(win['x'] + int(rows[2]['x']) + 40, win['y'] + int(rows[2]['y']) + 14)
+        for _ in range(30):
+            if v.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.assertEqual(v.poll(), -15)
+
+    def ask_still_up(self, dump):
+        return bool([w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.top.card'])
+
+    def test_the_compositor_cannot_be_paused_from_here(self):
+        n = 30000 + 7
+        code = 'import ctypes, time; ctypes.CDLL(None).prctl(15, b"mellagui"); time.sleep(120)'          # a process whose name (comm) is the compositor's
+        v = subprocess.Popen([sys.executable, '-c', code, str(n)])
+        self.addCleanup(lambda: (v.poll() is None) and (v.kill(), v.wait()))
+        for _ in range(50):
+            if open('/proc/%d/comm' % v.pid).read().strip() == 'mellagui':
+                break
+            time.sleep(0.05)
+        p = self.start()
+        self.type_filter(str(n))
+        win = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.top'][0]
+        self.assertTrue(ctl.dump(os.path.join(tmp, 'top-keep.ppm')), 'a picture')
+        ctl.tap(31)                                                               # S
+        time.sleep(0.6)
+        self.assertNotEqual(self.state_of(v.pid)[0], 'T', 'the compositor must not be stopped')
+        self.right_click(win['x'] + 200, win['y'] + 62 + 32 + 20 + 9)           # the one row of the list: the menu's Pause is refused the same way
+        m = self.menu_state()
+        self.assertEqual([e['label'] for e in m['entries']][:3], ['Terminate', 'Kill', 'Pause'], 'the process was not in the list')
+        ctl.click(m['entries'][2]['x'], m['entries'][2]['y'])
+        time.sleep(0.6)
+        self.assertNotEqual(self.state_of(v.pid)[0], 'T')
+        self.assertIsNone(v.poll())
+
     def test_a_process_is_killed_stopped_and_continued(self):
         v, n = self.victim(3)
         p = self.start()

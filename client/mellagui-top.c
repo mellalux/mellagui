@@ -8,7 +8,8 @@
  * Processes: every process of the machine, read from /proc once a second (CPU of one core in percent, resident memory, state, nice value, the
  * user and the command line), with a header of the whole machine (CPU with a history graph, memory, swap, load, uptime). Click a column or press
  * C / M / P / N to sort, U shows only your own processes, / filters (name, command, user or number), Space stops the refresh. T / Delete ends the
- * selected process (SIGTERM), K / Shift+Delete kills it (SIGKILL) - both ask first - S pauses it (SIGSTOP), R lets it go on, + / - change its nice
+ * selected process (SIGTERM), K / Shift+Delete kills it (SIGKILL) - both ask first, in a card that nothing else in the window answers while it is up (the
+ * buttons, or Enter / Y and Esc / N) - S pauses it (SIGSTOP; not the compositor or the login manager: a stopped screen cannot be told to go on), R lets it go on, + / - change its nice
  * value (lower priority / higher: only root may raise), a right click gives the same as a menu. Only what the user may signal works: the
  * message says when the system refuses.
  *
@@ -46,6 +47,7 @@
 #include "uikit.h"
 #include "util.h"
 #include "wlc.h"
+#include "wlcard.h"
 #include "wlclip.h"
 #include "wltext.h"
 #include "wlrail.h"
@@ -144,6 +146,7 @@ struct app {
     char filter[96];
     bool ffocus;
     enum confirm confirm;
+    int chover;                         /* the button of the confirmation card under the pointer (0 Cancel, 1 the action), -1 none */
     char msg[240];
     int64_t msg_until, next_refresh;
     double px, py;
@@ -769,6 +772,13 @@ static void refresh(struct app *a)
     a->win.redraw = true;
 }
 
+/* The compositor and the login manager must not be paused: with the compositor stopped the screen, the keyboard and the pointer are dead, and this
+ * program is one of its windows - nothing is left that could press "go on". (Ending or killing them is the user's right and asks first.) */
+static bool keeps_running(const struct proc *p)
+{
+    return !strcmp(p->name, "mellagui") || !strcmp(p->name, "mellagui-greetd");
+}
+
 static void send_signal(struct app *a, int sig, const char *what)
 {
     const struct proc *p = selected_proc(a);
@@ -778,6 +788,10 @@ static void send_signal(struct app *a, int sig, const char *what)
     }
     if (p->pid == getpid()) {
         msg(a, "That is this program");
+        return;
+    }
+    if ((sig == SIGSTOP || sig == SIGTSTP) && keeps_running(p)) {
+        msg(a, "%s (%d) is not paused: the screen would freeze and nothing could tell it to go on", p->name, p->pid);
         return;
     }
     if (kill(p->pid, sig) < 0)
@@ -807,6 +821,7 @@ static void ask(struct app *a, enum confirm c)
     if (!need_selection(a))
         return;
     a->confirm = c;
+    a->chover = -1;
     a->win.redraw = true;
 }
 
@@ -1216,6 +1231,53 @@ static void top_rail(const struct app *a, struct wlrail *L)
     }
 }
 
+/* ---- the question: a card, the rest of the window waits ------------------------------------------------------------------------------ */
+
+static void confirm_card(const struct app *a, struct wlcard *c)
+{
+    c->w = LM_CLAMP(a->win.bw - 40, 240, 440);
+    c->h = 156;
+    wlcard_center(&a->win, c);
+}
+
+static void paint_confirm(struct app *a, struct wlwin *w)
+{
+    struct wlcard c;
+    confirm_card(a, &c);
+    const struct proc *p = selected_proc(a);
+    const struct svc *s = selected_svc(a);
+    bool kill_it = a->confirm == C_KILL, svc = a->confirm == C_SVC_STOP;
+    uint32_t accent = kill_it ? lm_theme.error : lm_theme.warn;
+    wlcard_frame(w, &c, c.w, c.h, svc ? "Stop service" : kill_it ? "Kill process" : "End process", accent, lm_theme.bar, accent);
+    char line[320];
+    int tx = c.x + WLCARD_PAD, tw = c.w - 2 * WLCARD_PAD, ty = c.y + WLCARD_TITLE_H + 6;
+    if (svc)
+        snprintf(line, sizeof(line), "Stop %s?", s ? s->unit : "?");
+    else
+        snprintf(line, sizeof(line), "%s %s (pid %d)?", kill_it ? "Kill" : "End", p ? p->name : "?", p ? p->pid : 0);
+    wlwin_text(w, tx, ty, line, 1, lm_theme.text, tw);
+    const char *note = svc ? "It stops now; it stays enabled for the next start." : kill_it ? "It stops at once and loses what it has not saved." : "It is asked to end and may save its work first.";
+    wlwin_text(w, tx, ty + 22, note, 1, lm_theme.text_dim, tw);
+    if (!svc && p && !strcmp(p->name, "mellagui"))
+        wlwin_text(w, tx, ty + 44, "This is the desktop: everything in it closes.", 1, lm_theme.caution, tw);
+    const char *labels[2] = { "Cancel", svc ? "Stop" : kill_it ? "Kill" : "End" };
+    uint32_t cols[2] = { lm_theme.btn_slate, kill_it ? lm_theme.btn_red : lm_theme.btn_amber };
+    wlcard_buttons(w, &c, labels, 2, cols, a->chover, -1, lm_theme.on_colour);
+    const char *dump = getenv("MELLAGUI_TOP_DUMP");                      /* the tests: where the card and its buttons are (window pixels) */
+    if (dump && *dump) {
+        FILE *f = fopen(dump, "w");
+        if (f) {
+            int bx, by, bw, bh;
+            fprintf(f, "card x=%d y=%d w=%d h=%d\n", c.x, c.y, c.w, c.h);
+            for (int k = 0; k < 2; k++) {
+                wlcard_button_rect(&c, k, 2, &bx, &by, &bw, &bh);
+                fprintf(f, "button %d x=%d y=%d w=%d h=%d label=%s\n", k, bx, by, bw, bh, labels[k]);
+            }
+            fclose(f);
+        }
+    }
+}
+
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
@@ -1235,15 +1297,7 @@ static void paint(struct wlwin *w)
     int sy = w->bh - STATUS_H;
     wlwin_fill(w, 0, sy, w->bw, STATUS_H, COL_BAR);
     char line[400];
-    if (a->confirm != C_NONE) {
-        const struct proc *p = selected_proc(a);
-        const struct svc *s = selected_svc(a);
-        if (a->confirm == C_SVC_STOP)
-            snprintf(line, sizeof(line), "Stop %s? Enter = yes, Esc = no", s ? s->unit : "?");
-        else
-            snprintf(line, sizeof(line), "%s %s (pid %d)? Enter = yes, Esc = no", a->confirm == C_KILL ? "Kill" : "End", p ? p->name : "?", p ? p->pid : 0);
-        wlwin_text(w, PAD, sy + 4, line, 1, a->confirm == C_KILL ? lm_theme.error : lm_theme.warn, w->bw - 2 * PAD);
-    } else if (a->ffocus || a->filter[0]) {
+    if (a->ffocus || a->filter[0]) {
         wlwin_text(w, PAD, sy + 4, "Filter: ", 1, COL_DIM, 0);
         wltext_paint(w, PAD + 8 * LM_FONT_W, sy + 4, w->bw - 2 * PAD - 8 * LM_FONT_W, a->filter, a->ffocus, COL_TEXT, lm_theme.button_hover, COL_TEXT);
     } else if (a->msg[0] && now_ms() < a->msg_until) {
@@ -1263,6 +1317,8 @@ static void paint(struct wlwin *w)
         wlrail_paint(w, &L, &a->ran, a->hover, wlrail_now(), COL_BAR, COL_BAR, COL_SEL, COL_TEXT);
         wlrail_foot(w, &L, COL_BAR);
     }
+    if (a->confirm != C_NONE)
+        paint_confirm(a, w);
 }
 
 /* ---- input ----------------------------------------------------------------------------------------------------------------- */
@@ -1382,6 +1438,18 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     case LM_WL_POINTER_EVT_MOTION: {
         a->px = lm_fixed_to_double(args[1].f);
         a->py = lm_fixed_to_double(args[2].f);
+        if (a->confirm != C_NONE) {                                     /* the card is up: only it takes the pointer */
+            struct wlcard c;
+            confirm_card(a, &c);
+            int k = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
+            if (k != a->chover) {
+                a->chover = k;
+                w->redraw = true;
+            }
+            if (wlcard_drag_motion(w, &c, a->px, a->py))
+                w->redraw = true;
+            break;
+        }
         int h = button_at(a, a->px, a->py);
         if (h != a->hover) {
             a->hover = h;
@@ -1407,11 +1475,26 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         bool left = args[2].u == 272, right = args[2].u == 273, down = args[3].u == 1;
         if (!down) {
             a->sb_drag = false;
+            wlcard_drag_release(w);
             wlrail_release(&a->ran);                                    /* (the drop springs back) */
             w->redraw = true;
             break;
         }
-        a->confirm = C_NONE;
+        if (a->confirm != C_NONE) {                                     /* the question: its buttons, its title (to move it); a click outside it says no */
+            struct wlcard c;
+            confirm_card(a, &c);
+            int k = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
+            if (left && k < 0 && wlcard_drag_press(w, &c, a->px, a->py)) {
+                w->redraw = true;
+                break;
+            }
+            if (left && k == 1)
+                do_confirmed(a);
+            else if ((left && k == 0) || !wlcard_has(&c, (int)a->px, (int)a->py))
+                a->confirm = C_NONE;
+            w->redraw = true;
+            break;
+        }
         int bi = button_at(a, a->px, a->py);
         if (left && bi >= 0) {
             if (g_rail)
@@ -1468,6 +1551,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         break;
     }
     case LM_WL_POINTER_EVT_AXIS:
+        if (a->confirm != C_NONE)
+            break;
         if (args[1].u == 0) {
             double v = lm_fixed_to_double(args[2].f);
             int step = v > 0 ? 3 : v < 0 ? -3 : 0;
@@ -1499,10 +1584,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     char c = tl == 1 && !ctrl && !alt ? txt[0] : 0;
     w->redraw = true;
 
-    if (a->confirm != C_NONE) {                                         /* a question: only Enter / Y and Esc / N answer it */
+    if (a->confirm != C_NONE) {                                         /* the question is a card: Enter / Y say yes, Esc / N no, nothing else reaches the window */
         if (ks == LM_KS_Return || ks == LM_KS_KP_Enter || c == 'y' || c == 'Y')
             do_confirmed(a);
-        else
+        else if (ks == LM_KS_Escape || c == 'n' || c == 'N')
             a->confirm = C_NONE;
         return;
     }

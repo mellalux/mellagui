@@ -128,6 +128,8 @@
     X("icon-paint",           icon_paint,        0xd6336c) /* the picture editor */ \
     X("icon-cards",           icon_cards,        0x2b8a3e) /* the solitaire game */ \
     X("icon-mahjong",         icon_mahjong,      0x1d7a80) /* the mahjong game */ \
+    X("icon-crate",           icon_crate,        0xa86b2c) /* the sokoban game */ \
+    X("icon-reversi",         icon_reversi,      0x1f7a46) /* the reversi game */ \
     X("icon-blocks",          icon_blocks,       0x1c8fd6) /* the tetris game */ \
     X("icon-chess",           icon_chess,        0x6d4c9f) /* the chess game */ \
     X("icon-cube",            icon_cube,         0x4c9a2a) /* the blocks game */ \

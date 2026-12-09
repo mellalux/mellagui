@@ -859,8 +859,11 @@ static int run(uint32_t seed)
 			if (a.sound)
 				lm_squeak_play(a.m.rng + (uint32_t)a.squeaked);
 		}
-		if (a.m.gone)
+		if (a.m.gone) {
+			wlwin_place_self(&a.win, LM_MOUSE_GONE_X - 10, 0);      /* (say so: only a mouse that says it got away is counted as one) */
+			wlc_roundtrip(a.win.c);
 			break;
+		}
 		int on = a.m.on, x, z;
 		if (on > 0) {
 			x = (int)lrintf(a.m.x - a.m.on_wx);

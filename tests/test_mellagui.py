@@ -36638,7 +36638,7 @@ class TestTom(Base):
         conf = os.path.join(tmp, 'mouse1.conf')
         with open(conf, 'w') as f:
             f.write('[dock]\nautohide = yes\n')
-        p, c, stop = self.private_compositor('mouse1', '--config', conf, env={'MELLAGUI_MOUSE_DUMP': dump, 'MELLAGUI_TOM_CLIMB': '1', 'MELLAGUI_HUNT_GAP_MS': '600', 'MELLAGUI_MOUSE_CALM': '1', 'MELLAGUI_MEOW_WAV': os.path.join(tmp, 'mouse1.wav')})
+        p, c, stop = self.private_compositor('mouse1', '--config', conf, '--settings', os.path.join(tmp, 'mouse1.settings'), env={'MELLAGUI_MOUSE_DUMP': dump, 'MELLAGUI_TOM_CLIMB': '1', 'MELLAGUI_HUNT_GAP_MS': '600', 'MELLAGUI_MOUSE_CALM': '1', 'MELLAGUI_MEOW_WAV': os.path.join(tmp, 'mouse1.wav')})
 
         def cats():
             return [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom']
@@ -36707,6 +36707,55 @@ class TestTom(Base):
         self.assertFalse(mice())                                                # (and no new one)
         c.cmd('setting tom-hole')
         self.assertEqual(c.last.split()[-1], '-1')
+
+    def test_the_score_of_the_hunt_is_saved_kept_over_a_restart_and_reset_from_the_menu(self):
+        path = os.path.join(tmp, 'mouse3.settings')
+        if os.path.exists(path):
+            os.unlink(path)
+        conf = os.path.join(tmp, 'mouse3.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('mouse3', '--config', conf, '--settings', path)
+        c.cmd('setting mice-caught')
+        self.assertEqual(c.last.split()[-1], '0')
+        c.cmd('settings mice-caught 7')
+        c.cmd('settings mice-away 3')
+        with self.assertRaises(RuntimeError):
+            c.cmd('settings mice-caught lots')                                  # (not a number: refused, the score stays)
+        c.cmd('setting mice-caught')
+        self.assertEqual(c.last.split()[-1], '7')
+        stop()                                                                  # (quitting writes the file)
+        lines = open(path).read().split('\n')
+        self.assertIn('mice-caught=7', lines)
+        self.assertIn('mice-away=3', lines)
+        p, c, stop = self.private_compositor('mouse3b', '--config', conf, '--settings', path)
+        c.cmd('settings tom 1')
+
+        def cats():
+            return [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom']
+        self.assertTrue(self.wait(lambda: len(cats()) == 1))
+        time.sleep(0.5)
+
+        def menu():
+            c.abs(5, 100)
+            for _ in range(5):
+                for dy in (135, 120, 150, 105):
+                    for w in cats():
+                        c.click(w['x'] + 120, w['y'] + dy, 273)
+                        lines = c.cmd('dockmenu')
+                        if any('owner=5' in line for line in lines):
+                            return lines
+            self.fail('no menu on the cat')
+        lines = menu()
+        self.assertIn('"Mice: 7 caught, 3 got away"', next(l for l in lines if l.startswith('entry 4 ')))
+        entry = next(l for l in lines if l.startswith('entry 5 '))
+        self.assertIn('"Reset the score"', entry)
+        v = dict(part.split('=') for part in entry.split('"')[2].split())
+        c.click(int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2)
+        c.cmd('setting mice-caught')
+        self.assertEqual(c.last.split()[-1], '0')
+        c.cmd('setting mice-away')
+        self.assertEqual(c.last.split()[-1], '0')
 
     def test_a_mouse_is_picked_up_by_its_back_and_put_down_dazed(self):
         dump = os.path.join(tmp, 'mouse2.state')

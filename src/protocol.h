@@ -687,6 +687,7 @@ enum {
 /* ... and the mouse (app id "mellagui.mouse", 96 x 56): the middle of its back, the way a mouse is picked up (the same whichever way it faces). */
 #define LM_MOUSE_W 96
 #define LM_MOUSE_H 56
+#define LM_MOUSE_GONE_X (-90000)         /* a mouse that places itself at x <= this is saying that it got away (into the hole, off the floor): it is counted as one that got away when it ends */
 #define LM_MOUSE_SCRUFF_X 48
 #define LM_MOUSE_SCRUFF_Y 24
 

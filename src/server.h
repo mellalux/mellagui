@@ -179,6 +179,7 @@ struct lm_config {
     bool cal_enabled;           /* a click on the clock shows the calendar (settings: cal-enabled; default true) */
     int cal_week_start;         /* the calendar's first weekday: 1 Monday (default), 0 Sunday (settings: cal-week-start mon|sun) */
     bool cal_weeknum;           /* ... with ISO week numbers (settings: cal-weeks; default false) */
+    int mice_caught, mice_away; /* the score of Tom's mouse hunt (settings: mice-caught, mice-away; saved) */
     bool desktop_icons;         /* the icons of ~/Desktop are shown (settings: desktop-icons; default true); off ends the desktop programs */
     bool tom;                   /* Tom, the cat, walks at the bottom of the desktop (settings: tom; default false): mellagui-tom, wm_pet.c */
     bool osk_avoid;             /* windows keep out of the on-screen keyboard's way (settings: osk-avoid; default true) */

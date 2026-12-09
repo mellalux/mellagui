@@ -292,7 +292,6 @@ struct lm_wm {
     int hunt_hole;                      /* where the mouse hole is (the middle, from the floor's left end), -1 none; set while the hunt is on */
     uint32_t hole_spawned;              /* when the hole's program was started last (ms) */
     bool pet_hunt;                      /* the mouse hunt is on (the cat's menu): mice are let out one at a time */
-    int mice_caught, mice_away;         /* how many the cats caught / ran off the screen since the compositor started */
     uint32_t hunt_at, mouse_spawned;    /* when the next mouse may come out; when one was started last (ms) */
     bool cal_pending;                   /* a click started it: show it when its window appears */
     uint64_t cal_pending_ms;
@@ -530,7 +529,7 @@ void pet_gone(struct lm_wm *wm, struct lm_window *w);               /* any windo
 bool pet_any(const struct lm_wm *wm);                               /* is a cat on the screen (also one started by hand)? */
 bool pet_menu_press(struct lm_wm *wm, const struct lm_pick *pick);  /* a right press on a cat opens its menu */
 void pet_menu_open(struct lm_wm *wm, struct lm_window *w);          /* wm_menu.c */
-void pet_menu_chosen(struct lm_wm *wm, int which);                  /* ... 0 another cat, 1 shut down wm->menu_window's, 2 all, 3 the mouse hunt on / off */
+void pet_menu_chosen(struct lm_wm *wm, int which);                  /* ... 0 another cat, 1 shut down wm->menu_window's, 2 all, 3 the mouse hunt on / off, 5 the score reset */
 bool pet_room(const struct lm_wm *wm);                              /* may there be another cat? */
 bool pet_hunting(const struct lm_wm *wm);                           /* is the mouse hunt on? (the cat's menu) */
 int pet_mice_away(const struct lm_wm *wm);                          /* how many mice got away */

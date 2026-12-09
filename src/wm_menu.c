@@ -282,13 +282,13 @@ void pet_menu_open(struct lm_wm *wm, struct lm_window *w)
 {
     char stats[48];
     snprintf(stats, sizeof(stats), "Mice: %d caught, %d got away", lm_wm_mice_caught(wm), pet_mice_away(wm));
-    const char *labels[5] = { "Another Tom", "Shut down", "Shut down all Toms", pet_hunting(wm) ? "Stop the mouse hunt" : "Start the mouse hunt", stats };
-    bool enabled[5] = { pet_room(wm), true, true, true, false };
+    const char *labels[6] = { "Another Tom", "Shut down", "Shut down all Toms", pet_hunting(wm) ? "Stop the mouse hunt" : "Start the mouse hunt", stats, "Reset the score" };
+    bool enabled[6] = { pet_room(wm), true, true, true, false, lm_wm_mice_caught(wm) + pet_mice_away(wm) > 0 };
     double px = 0, py = 0;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
     struct lm_output *o = lm_output_nearest(wm->srv, px, py);
     int mw, mh;
-    if (!o || !menu_fill(wm, 5, "Tom", labels, enabled, 5, &mw, &mh))
+    if (!o || !menu_fill(wm, 5, "Tom", labels, enabled, 6, &mw, &mh))
         return;
     wm->menu_window = w;
     menu_place(wm, (int)px - 4, (int)py - 4, mw, mh, o);

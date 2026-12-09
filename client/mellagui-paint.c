@@ -2876,9 +2876,9 @@ enum after { AF_NONE, AF_OPEN, AF_NEW, AF_QUIT, AF_CLIPNEW, AF_CLOSE };       /*
 
 /* The two rails' buttons. */
 enum btn { B_SELECT, B_MOVE, B_PEN, B_RETOUCH, B_ERASER, B_SHAPES, B_FILL, B_GRADIENT, B_TEXT, B_PICK,        /* the left rail: the tools */
-           B_NEW, B_OPEN, B_SAVE, B_UNDO, B_REDO, B_TRANSFORM, B_FX, B_CROP, B_FIT, B_HELP, B_COUNT };
+           B_NEW, B_OPEN, B_SAVE, B_SAVEAS, B_UNDO, B_REDO, B_TRANSFORM, B_FX, B_CROP, B_FIT, B_HELP, B_COUNT };
 #define N_LEFT 10
-#define N_RIGHT 10
+#define N_RIGHT 11
 
 static bool tool_in_select(enum tool t) { return t == T_SELECT || t == T_ELLIPSE_SEL || t == T_LASSO || t == T_WAND; }
 static bool tool_in_shapes(enum tool t) { return t == T_LINE || t == T_BOX || t == T_CIRCLE || t == T_POLY || t == T_FREEPOLY || t == T_CURVE; }
@@ -6610,7 +6610,7 @@ static const char *const HP_FILES[] = {
     "# Files",
     "|Ctrl+O|Open: a list of the folder you type, filtering as you type (Up, Down, Enter; Tab completes the name).",
     "|Ctrl+S|Save. A picture with no name asks for one.",
-    "|Ctrl+Shift+S|Save as: click a format and the extension in the name changes.",
+    "|Ctrl+Shift+S|Save as (also the button under Save): the name offered is one the folder does not have yet (picture 001.png ...); click a format and the extension changes.",
     "|Ctrl+N|New picture: type a size, 800x600. White paper or a transparent first layer.",
     "- .ora (OpenRaster, which GIMP and Krita read) keeps layers, groups, masks and text. .png, .webp, .gif, .tif, .bmp, .tga, .jpg and .ppm get the flat picture; saving layers as one of those says so. See-through is kept by .png, .webp, .gif, .tif, .bmp and .tga; .jpg and .ppm lay the picture on white.",
     "- Transform > Place picture as a layer puts another picture on a layer of its own.",
@@ -7107,16 +7107,47 @@ static void ask_place(struct app *a)
     prompt_open(a, P_PLACE, d);
 }
 
+/* A name for a new file that no file of the folder has: PATH itself when it is free, else the name with " 001", " 002" ... before the extension
+   (a name that already ends in a separator and three digits is counted on: "Holiday 001.png" -> "Holiday 002.png"). */
+static void free_name(const char *path, char *out, size_t n)
+{
+    struct stat st;
+    snprintf(out, n, "%s", path);
+    if (stat(out, &st) != 0)
+        return;
+    char stem[PATH_MAX], ext[32] = "";
+    snprintf(stem, sizeof(stem), "%s", path);
+    char *slash = strrchr(stem, '/'), *dot = strrchr(stem, '.');
+    if (dot && (!slash || dot > slash + 1) && strlen(dot) < sizeof(ext)) {
+        snprintf(ext, sizeof(ext), "%s", dot);
+        *dot = 0;
+    }
+    size_t l = strlen(stem);
+    int first = 1;
+    if (l >= 4 && isdigit((unsigned char)stem[l - 1]) && isdigit((unsigned char)stem[l - 2]) && isdigit((unsigned char)stem[l - 3]) &&
+        (stem[l - 4] == ' ' || stem[l - 4] == '_' || stem[l - 4] == '-')) {
+        first = atoi(stem + l - 3) + 1;
+        stem[l - 3] = 0;
+    } else if (l + 5 < sizeof(stem))
+        strcat(stem, " ");
+    for (int i = first; i < 1000; i++) {
+        snprintf(out, n, "%s%03d%s", stem, i, ext);
+        if (stat(out, &st) != 0)
+            return;
+    }
+}
+
 static void ask_saveas(struct app *a)
 {
-    char d[PATH_MAX];
+    char d[PATH_MAX], want[PATH_MAX];
     const char *def = a->doc.n > 1 ? "picture.ora" : "picture.png";
     if (a->path[0])
-        snprintf(d, sizeof(d), "%s", a->path);
+        snprintf(want, sizeof(want), "%s", a->path);
     else {
-        default_dir(a, d, sizeof(d));
-        strncat(d, def, sizeof(d) - strlen(d) - 1);
+        default_dir(a, want, sizeof(want));
+        strncat(want, def, sizeof(want) - strlen(want) - 1);
     }
+    free_name(want, d, sizeof(d));                                      /* (the name offered is never one the folder has: Save as makes a new file) */
     prompt_open(a, P_SAVEAS, d);
 }
 
@@ -7134,7 +7165,11 @@ static void ask_saveas_anim(struct app *a)
         default_dir(a, d, sizeof(d));
         strncat(d, "animation.gif", sizeof(d) - strlen(d) - 1);
     }
-    prompt_open(a, P_SAVEAS, d);
+    {
+        char f[PATH_MAX];
+        free_name(d, f, sizeof(f));
+        prompt_open(a, P_SAVEAS, f);
+    }
     a->anim_save = true;
     say(a, "The animation is saved as .gif or .webp");
 }
@@ -8531,7 +8566,7 @@ static void ic_hand(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 }
 
 static const int LEFT_IDS[N_LEFT] = { B_SELECT, B_MOVE, B_PEN, B_RETOUCH, B_ERASER, B_SHAPES, B_FILL, B_GRADIENT, B_TEXT, B_PICK };
-static const int RIGHT_IDS[N_RIGHT] = { B_NEW, B_OPEN, B_SAVE, B_UNDO, B_REDO, B_TRANSFORM, B_FX, B_CROP, B_FIT, B_HELP };
+static const int RIGHT_IDS[N_RIGHT] = { B_NEW, B_OPEN, B_SAVE, B_SAVEAS, B_UNDO, B_REDO, B_TRANSFORM, B_FX, B_CROP, B_FIT, B_HELP };
 
 
 static icon_fn tool_icon(enum tool t)
@@ -8567,16 +8602,16 @@ static void rails(const struct app *a, struct wlrail *L, struct wlrail *R)
     static char tipbuf[B_COUNT][64];
     static const char *const tips[B_COUNT] = {
         NULL, "Move  M", NULL, NULL, "Eraser  E", NULL, "Fill  F", "Gradient  G", "Text  T", "Picker  I",
-        "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Undo  Ctrl+Z", "Redo  Ctrl+Y", "Turn, flip, size, canvas", "Effects", "Crop to the selection  Enter", "Fit the window  0", "Keys  F1" };
+        "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Save as a new file  Ctrl+Shift+S", "Undo  Ctrl+Z", "Redo  Ctrl+Y", "Turn, flip, size, canvas", "Effects", "Crop to the selection  Enter", "Fit the window  0", "Keys  F1" };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = {
         NULL, ic_move, NULL, NULL, ic_eraser, NULL, ic_fill, ic_gradient, ic_text, ic_pick,
-        ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_undo, wlrail_ic_redo, ic_rot_r, ic_fx, ic_crop, ic_fit, NULL };
+        ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_saveas, wlrail_ic_undo, wlrail_ic_redo, ic_rot_r, ic_fx, ic_crop, ic_fit, NULL };
     const uint32_t base[B_COUNT] = {
         lm_theme.btn_slate, lm_theme.btn_teal, lm_theme.btn_blue, lm_theme.btn_sky, lm_theme.btn_rust, lm_theme.btn_purple, lm_theme.btn_orange, lm_theme.btn_olive, lm_theme.btn_lime, lm_theme.btn_amber,
-        lm_theme.btn_green, lm_theme.btn_blue, lm_theme.btn_amber, lm_theme.btn_slate, lm_theme.btn_slate, lm_theme.btn_teal, lm_theme.btn_orange, lm_theme.btn_rust, lm_theme.btn_grey, lm_theme.btn_rose };
+        lm_theme.btn_green, lm_theme.btn_blue, lm_theme.btn_amber, lm_theme.btn_orange, lm_theme.btn_slate, lm_theme.btn_slate, lm_theme.btn_teal, lm_theme.btn_orange, lm_theme.btn_rust, lm_theme.btn_grey, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = {
         lm_theme.btn_slate_lit, lm_theme.btn_teal_lit, lm_theme.btn_blue_lit, lm_theme.btn_sky_lit, lm_theme.btn_rust_lit, lm_theme.btn_purple_lit, lm_theme.btn_orange_lit, lm_theme.btn_olive_lit,
-        lm_theme.btn_lime_lit, lm_theme.btn_amber_lit, lm_theme.btn_green_lit, lm_theme.btn_blue_lit, lm_theme.btn_amber_lit, lm_theme.btn_slate_lit, lm_theme.btn_slate_lit,
+        lm_theme.btn_lime_lit, lm_theme.btn_amber_lit, lm_theme.btn_green_lit, lm_theme.btn_blue_lit, lm_theme.btn_amber_lit, lm_theme.btn_orange_lit, lm_theme.btn_slate_lit, lm_theme.btn_slate_lit,
         lm_theme.btn_teal_lit, lm_theme.btn_orange_lit, lm_theme.btn_rust_lit, lm_theme.btn_grey_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));
     memset(R, 0, sizeof(*R));
@@ -10709,7 +10744,7 @@ static void write_dump(struct app *a)
         if (ys[i] >= 0)
             fprintf(f, "btn %s x=%d y=%d w=%d h=%d\n", lnames[i], L.x + (WLRAIL_W - WLRAIL_D) / 2, ys[i] - WLTABS_H, WLRAIL_D, WLRAIL_D);
     wlrail_layout(&R, ys);
-    static const char *const names[] = { "New", "Open", "Save", "Undo", "Redo", "Transform", "Effects", "Crop", "Fit", "Help" };
+    static const char *const names[] = { "New", "Open", "Save", "Saveas", "Undo", "Redo", "Transform", "Effects", "Crop", "Fit", "Help" };
     for (int j = 0; j < R.n; j++)
         if (ys[j] >= 0)
             fprintf(f, "btn %s x=%d y=%d w=%d h=%d\n", names[j], R.x + (WLRAIL_W - WLRAIL_D) / 2, ys[j] - WLTABS_H, WLRAIL_D, WLRAIL_D);
@@ -12186,6 +12221,7 @@ static void press_button(struct app *a, int id)
     case B_NEW: guard(a, AF_NEW); break;
     case B_OPEN: guard(a, AF_OPEN); break;
     case B_SAVE: do_save(a); break;
+    case B_SAVEAS: finish_pending(a); ask_saveas(a); break;
     case B_UNDO: do_undo(a, false); break;
     case B_REDO: do_undo(a, true); break;
     case B_TRANSFORM:

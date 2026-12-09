@@ -18953,6 +18953,39 @@ class TestPaint(Base):
         ctl.tap(KEY_ENTER)
         self.wait(lambda s: s['state']['prompt'] == '0' and s['image']['path'] == path)
 
+    def card_field(self):
+        """The text in the open card's field (it may hold spaces, so not through rows())."""
+        for l in open(self.dump).read().splitlines():
+            if l.startswith('card ') and ' field=' in l:
+                return l.split(' field=', 1)[1]
+        return None
+
+    def test_save_as_offers_a_name_the_folder_does_not_have_and_has_a_button(self):
+        d = os.path.join(tmp, 'paint-freename')
+        os.makedirs(d, exist_ok=True)
+        for f in os.listdir(d):
+            os.unlink(os.path.join(d, f))
+        base = os.path.join(d, 'pic.png')
+        self.start('--new', '30x20', base)
+        st = self.wait(lambda s: s['image']['w'] == '30')
+        self.drag(st, (3, 3), (20, 10))
+        self.wait(lambda s: s['image']['modified'] == '1')
+        self.chord(self.KEY_S, KEY_LEFTCTRL)
+        self.wait(lambda s: s['image']['modified'] == '0')
+        self.assertTrue(os.path.exists(base))
+        b = self.row('btn', 'Saveas')                                                         # the Save as button under Save
+        self.click_box(b)
+        st = self.wait(lambda s: s['state']['prompt'] == '2')
+        self.assertEqual(self.card_field(), os.path.join(d, 'pic 001.png'))            # not the file itself
+        ctl.tap(KEY_ENTER)
+        self.wait(lambda s: s['state']['prompt'] == '0' and s['image']['path'] == os.path.join(d, 'pic'))     # (the dump's fields end at a space)
+        self.assertTrue(os.path.exists(os.path.join(d, 'pic 001.png')))
+        self.chord(self.KEY_S, KEY_LEFTCTRL, KEY_LEFTSHIFT)                                   # again: the number counts on
+        self.wait(lambda s: s['state']['prompt'] == '2')
+        self.assertEqual(self.card_field(), os.path.join(d, 'pic 002.png'))
+        ctl.tap(KEY_ESC)
+        self.wait(lambda s: s['state']['prompt'] == '0')
+
     def test_the_colour_card_has_a_hex_field_quick_colours_and_cancels(self):
         self.start('--new', '40x30')
         st = self.wait(lambda s: s['image']['w'] == '40')
@@ -19191,7 +19224,7 @@ class TestPaint(Base):
         self.type_text(base + '.png')
         for label, want in (('WEBP', 'WEBP'), ('GIF', 'GIF'), ('BMP', 'BMP'), ('TIFF', 'TIFF'), ('JPG', 'JPEG'), ('PNG', 'PNG')):
             self.click_box(self.row('fmt', label))                                            # the chip changes the extension of the name in the field
-            self.wait(lambda s, l=label: self.row('fmt', l)['on'] == '1' and self.row('card')['field'].lower().endswith(('.tif' if l == 'TIFF' else '.' + l.lower())))
+            self.wait(lambda s, l=label: self.row('fmt', l)['on'] == '1' and self.card_field().lower().endswith(('.tif' if l == 'TIFF' else '.' + l.lower())))
             ctl.tap(KEY_ENTER)
             st = self.wait(lambda s: s['state']['prompt'] == '0')
             path = self.state()['image']['path']
@@ -19204,6 +19237,8 @@ class TestPaint(Base):
                 self.wait(lambda s: s['state']['prompt'] == '2')
             self.assertIsNotNone(card_window(ctl, 'mellagui.paint'))                          # the card is a window: a click before it is there would be one beside it
             time.sleep(0.15)
+            self.chord(KEYCODES['a'], KEY_LEFTCTRL)                                           # (the card offers a free name now: write the base name again)
+            self.type_text(base + '.png')
         ctl.tap(KEY_ESC)
 
     def test_a_name_given_on_the_command_line_decides_the_format(self):

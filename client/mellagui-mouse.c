@@ -38,6 +38,7 @@
 #define PI_F 3.14159265f
 #define GRAVITY 1500.0f
 #define WALK_PXS 70.0f                  /* pixels a second */
+#define DART_PXS 150.0f                 /* a dart: quick, in short runs */
 #define FLEE_PXS 310.0f                 /* faster than Tom runs (1.15 m/s of 140 px = 161) */
 #define LEDGE_MAX 24
 #define CAT_MAX 12
@@ -61,6 +62,7 @@ struct mouse {
 	int on;                         /* a window's id, 0 the floor */
 	float on_wx, on_top;
 	float target;                   /* where the run goes (the middle, along the floor) */
+	int coat;                       /* 0 brown, 1 grey, 2 cream: by the seed */
 	float alert, twitch;            /* 0..1: the cat is noticed at 1; how sharp this mouse is (0.6 .. 1.5) */
 	float phase, run, nib, up, daze, swing;     /* the picture */
 	float clock;                    /* seconds since it was born */
@@ -238,19 +240,24 @@ static void range_of(const struct mouse *m, float *lo, float *hi)
 static void pick_next(struct mouse *m)
 {
 	float r = rnd(m);
-	m->wait = 0.8f + 2.4f * rnd(m);
-	if (r < 0.5f) {
+	m->wait = 0.6f + 1.8f * rnd(m);
+	if (r < 0.55f) {                                            /* a dart: a short quick run, then it freezes and sniffs */
 		float lo, hi, mid = mid_of(m);
 		range_of(m, &lo, &hi);
-		m->target = lo + (hi - lo) * rnd(m);
-		if (fabsf(m->target - mid) < 40.0f)
-			m->target = mid + (mid < (lo + hi) * 0.5f ? 90.0f : -90.0f);
+		float way = rnd(m) < 0.7f ? m->dir : -m->dir;           /* (it goes on the way it faces more often than not) */
+		m->target = mid + way * (45.0f + 130.0f * rnd(m));
+		if (m->target < lo || m->target > hi)
+			m->target = mid - way * (45.0f + 100.0f * rnd(m));
+		m->target = m->target < lo ? lo : m->target > hi ? hi : m->target;
+		if (fabsf(m->target - mid) < 30.0f)
+			m->target = mid + (mid < (lo + hi) * 0.5f ? 60.0f : -60.0f);
 		m->target = m->target < lo ? lo : m->target > hi ? hi : m->target;
 		enter(m, M_RUN);
-	} else if (r < 0.78f) {
+	} else if (r < 0.80f) {
 		m->wait = 1.6f + 2.2f * rnd(m);
 		enter(m, M_NIBBLE);
 	} else {
+		m->wait = 1.0f + 2.4f * rnd(m);                         /* up on its hind legs, nose going */
 		enter(m, M_SIT);
 	}
 }
@@ -362,7 +369,7 @@ static void step(struct mouse *m, float dt)
 	} else if (m->state != M_FLEE) {
 		m->alert = LM_MAX(m->alert - 0.5f * dt, 0.0f);
 	}
-	m->up = toward(m->up, m->alert > 0.3f || m->state == M_SIT ? LM_MIN(m->alert * 1.5f, 1.0f) * 0.7f + (m->state == M_SIT ? 0.3f : 0.0f) : 0.0f, dt * 5.0f);
+	m->up = toward(m->up, m->alert > 0.3f || m->state == M_SIT ? LM_MIN(m->alert * 1.5f, 1.0f) * 0.5f + (m->state == M_SIT ? 0.5f : 0.0f) : 0.0f, dt * 5.0f);
 	switch (m->state) {
 	case M_DAZE:
 		m->run = m->nib = 0.0f;
@@ -389,12 +396,12 @@ static void step(struct mouse *m, float dt)
 		}
 		break;
 	case M_RUN: {
-		float mid = mid_of(m), left = fabsf(m->target - mid), stepx = LM_MIN(WALK_PXS * 1.6f * dt, left);
+		float mid = mid_of(m), left = fabsf(m->target - mid), stepx = LM_MIN(DART_PXS * dt, left);
 		m->nib = toward(m->nib, 0.0f, dt * 6.0f);
 		m->dir = m->target >= mid ? 1.0f : -1.0f;
 		m->x += m->dir * stepx;
 		m->run = toward(m->run, 0.55f, dt * 6.0f);
-		m->phase += stepx * 0.28f;
+		m->phase += stepx * 0.42f;                              /* (little legs: a quick patter) */
 		if (left < 2.0f) {
 			m->wait = 0.8f + 1.8f * rnd(m);
 			enter(m, M_SIT);
@@ -495,67 +502,113 @@ static void cap(float x0, float y0, float x1, float y1, float r0, float r1, cons
 		}
 }
 
-static const float FUR[3] = { 0.58f, 0.52f, 0.46f }, BELLY[3] = { 0.80f, 0.74f, 0.68f }, PINK[3] = { 0.93f, 0.62f, 0.66f }, DARK[3] = { 0.10f, 0.08f, 0.08f }, WHITE[3] = { 0.95f, 0.95f, 0.95f };
+static const float COATS[3][2][3] = { { { 0.58f, 0.52f, 0.46f }, { 0.80f, 0.74f, 0.68f } }, { { 0.50f, 0.53f, 0.58f }, { 0.78f, 0.80f, 0.84f } }, { { 0.90f, 0.87f, 0.82f }, { 0.98f, 0.95f, 0.92f } } };
+static const float PINK[3] = { 0.93f, 0.62f, 0.66f }, DARK[3] = { 0.10f, 0.08f, 0.08f }, WHITE[3] = { 0.95f, 0.95f, 0.95f };
+
+/* The front half sits up on the hind legs: its parts are turned about the hind feet by g_a (a negative angle lifts the head). */
+static float g_px, g_py, g_a, g_c, g_s;
+
+static void tr(float *x, float *y)
+{
+	float dx = *x - g_px, dy = *y - g_py;
+	*x = g_px + dx * g_c - dy * g_s;
+	*y = g_py + dx * g_s + dy * g_c;
+}
+
+static void ellr(float cx, float cy, float rx, float ry, float rot, const float *col, float grow)
+{
+	tr(&cx, &cy);
+	ell(cx, cy, rx, ry, rot + g_a, col, grow);
+}
+
+static void capr(float x0, float y0, float x1, float y1, float r0, float r1, const float *col, float grow)
+{
+	tr(&x0, &y0);
+	tr(&x1, &y1);
+	cap(x0, y0, x1, y1, r0, r1, col, grow);
+}
+
+#define SIT_TILT 0.42f                                  /* how far up it rears (radians) */
 
 /* One pass of the mouse facing right, the feet on row `gy`. */
 static void draw_pass(const struct mouse *m, float grow, float t)
 {
+	const float *FUR = COATS[m->coat % 3][0], *BELLY = COATS[m->coat % 3][1];
+	const float FARPINK[3] = { PINK[0] * 0.8f, PINK[1] * 0.75f, PINK[2] * 0.75f };
+	const float FAR[3] = { FUR[0] * 0.82f, FUR[1] * 0.82f, FUR[2] * 0.82f };
 	float run = m->run, nib = m->nib, up = m->up, ph = m->phase;
 	bool held = m->state == M_HELD;
 	float lift = held ? 9.0f : 0.0f;                       /* a mouse that hangs: its feet are off the ground */
 	float gy = (float)GY - lift;
 	float bounce = run > 0.2f ? fabsf(sinf(ph)) * 2.0f * run : 0.0f;
 	float bx = 44.0f, by = gy - 12.0f - bounce + nib * 2.0f;
-	float hx = 69.0f + run * 3.0f - nib * 3.0f, hy = by - 2.0f - up * 6.0f + nib * 9.0f;
+	float hx = 71.0f + run * 4.0f - nib * 3.0f, hy = by - 3.0f + nib * 9.0f - run * 2.0f;
 	float sw = held ? m->swing : 0.0f;
-	/* tail */
+	bool sniff = m->state == M_SIT || m->alert > 0.3f;
+	float twitch = sniff ? sinf(t * 31.0f) : (nib > 0.2f ? sinf(t * 22.0f) : 0.0f);   /* the nose and the whiskers never keep still */
+	g_px = 32.0f;
+	g_py = gy;
+	g_a = -up * SIT_TILT;
+	g_c = cosf(g_a);
+	g_s = sinf(g_a);
+	/* tail: long, thin and bare, trailing */
 	{
-		float px = bx - 24.0f, py = by + 3.0f;
+		float px = bx - 24.0f, py = by + 4.0f;
 		float lastx = px, lasty = py;
-		for (int i = 1; i <= 12; i++) {
-			float k = (float)i / 12.0f;
-			float wave = sinf(ph * 0.5f + k * 5.0f + t * 2.0f * (1.0f + run)) * (2.0f + 3.0f * k) * (held ? 1.4f : 1.0f);
-			float x = px - (float)i * 1.55f * (1.0f - 0.2f * run) + sw * k * 10.0f;
-			float y = held ? py + (float)i * 1.5f + wave * 0.35f : LM_MIN(py + (float)i * 0.5f + wave * (run > 0.3f ? 0.5f : 1.0f) - run * 4.0f * k, gy);
-			cap(lastx, lasty, x, y, 2.3f - 1.3f * (k - 1.0f / 12.0f), 2.3f - 1.3f * k, PINK, grow);
+		for (int i = 1; i <= 14; i++) {
+			float k = (float)i / 14.0f;
+			float wave = sinf(ph * 0.5f + k * 5.0f + t * 2.0f * (1.0f + run)) * (1.5f + 3.0f * k) * (held ? 1.4f : 1.0f);
+			float x = px - (float)i * 1.3f * (1.0f - 0.2f * run) + sw * k * 10.0f;
+			float y = held ? py + (float)i * 1.5f + wave * 0.35f : LM_MIN(py + (float)i * 0.4f + wave * (run > 0.3f ? 0.5f : 1.0f) - run * 4.0f * k, gy);
+			cap(lastx, lasty, x, y, 1.7f - 0.9f * (k - 1.0f / 14.0f), 1.7f - 0.9f * k, PINK, grow);
 			lastx = x;
 			lasty = y;
 		}
 	}
-	/* legs: two pairs that swap when it runs; dangling when held */
+	/* hind feet: long and flat; the front paws are tiny (at the chest when it rears or nibbles, else on the ground) */
 	for (int i = 0; i < 4; i++) {
 		float side = i < 2 ? 1.0f : 0.0f;               /* front or back pair */
 		float far_ = (i & 1) ? 0.0f : 1.0f;
 		float off = sinf(ph + (side > 0.5f ? 0.0f : PI_F) + far_ * 1.2f) * run * 8.0f;
-		float lx = (side > 0.5f ? 60.0f : 29.0f) + off + (far_ > 0.5f ? 4.0f : 0.0f);
+		float lx = (side > 0.5f ? 62.0f : 29.0f) + off + (far_ > 0.5f ? 4.0f : 0.0f);
 		float ly = gy - 1.0f - (held ? -3.0f : (off > 0.0f ? off * 0.25f : 0.0f));
-		if (nib > 0.2f && side > 0.5f)
-			ly = by + 2.0f, lx = hx - 8.0f;                     /* the fore paws are at the mouth */
-		ell(lx, ly, 4.6f, 2.6f, 0.0f, far_ > 0.5f ? PINK : FUR, grow);
-	}
-	/* body */
-	ell(bx, by, 25.0f + run * 3.0f, 12.0f - run * 1.5f, sw * 0.4f, FUR, grow);
-	if (grow == 0.0f)
-		ell(bx + 2.0f, by + 6.0f, 18.0f, 5.0f, 0.0f, BELLY, 0.0f);
-	/* head, snout, ear */
-	ell(hx, hy, 12.5f, 9.5f, 0.0f, FUR, grow);
-	ell(hx + 9.0f, hy + 2.0f, 8.0f, 5.0f, 0.12f - up * 0.1f, FUR, grow);
-	ell(hx - 4.0f, hy - 8.0f - up * 1.5f, 7.5f, 8.0f, -0.2f, FUR, grow);
-	if (grow == 0.0f) {
-		ell(hx - 4.0f, hy - 8.0f - up * 1.5f, 4.5f, 5.5f, -0.2f, PINK, 0.0f);
-		ell(hx + 16.5f, hy + 2.5f + nib, 2.7f, 2.3f, 0.0f, PINK, 0.0f);           /* the nose */
-		float ey = hy - 2.0f;
-		if (m->daze > 0.5f) {                                                      /* a dazed mouse: crossed eyes */
-			cap(hx + 5.0f, ey - 2.5f, hx + 9.0f, ey + 1.5f, 0.7f, 0.7f, DARK, 0.0f);
-			cap(hx + 9.0f, ey - 2.5f, hx + 5.0f, ey + 1.5f, 0.7f, 0.7f, DARK, 0.0f);
-		} else if (fmodf(t, 4.3f) < 0.12f) {                                       /* a blink */
-			cap(hx + 4.5f, ey, hx + 9.5f, ey, 0.7f, 0.7f, DARK, 0.0f);
+		if (side < 0.5f) {
+			ell(lx + 1.5f, ly, 6.2f, 2.4f, 0.0f, far_ > 0.5f ? PINK : FUR, grow);
+		} else if (nib > 0.2f) {
+			ell(hx - 4.0f + (far_ > 0.5f ? 3.0f : 0.0f), by + 3.0f, 3.0f, 2.4f, 0.0f, far_ > 0.5f ? PINK : FUR, grow);      /* the fore paws are at the mouth */
+		} else if (up > 0.25f) {
+			ellr(bx + 17.0f + (far_ > 0.5f ? 3.0f : 0.0f), by + 3.0f, 3.0f, 2.4f, 0.0f, far_ > 0.5f ? PINK : FUR, grow);   /* held up at the chest */
 		} else {
-			ell(hx + 7.0f, ey, 2.6f + up * 0.4f, 2.8f + up * 0.6f, 0.0f, DARK, 0.0f);
-			ell(hx + 7.8f, ey - 1.0f, 0.9f, 0.9f, 0.0f, WHITE, 0.0f);
+			ell(lx, ly, 3.4f, 2.2f, 0.0f, far_ > 0.5f ? PINK : FUR, grow);
+		}
+	}
+	/* body: a round rump and a narrower chest (a pear) */
+	ellr(bx - 6.0f, by + 0.5f, 19.5f + run * 2.0f, 13.0f - run * 1.5f, sw * 0.4f, FUR, grow);
+	ellr(bx + 12.0f, by + 1.5f, 14.5f + run * 2.0f, 10.5f - run * 1.2f, 0.0f, FUR, grow);
+	if (grow == 0.0f)
+		ellr(bx + 2.0f, by + 7.0f, 17.0f, 4.5f, 0.0f, BELLY, 0.0f);
+	/* head: a small skull and a pointed snout; big round ears, the far one darker */
+	ellr(hx - 1.0f, hy, 10.0f, 8.5f, 0.0f, FUR, grow);
+	capr(hx + 3.0f, hy + 1.5f, hx + 17.0f, hy + 3.5f + nib * 0.5f, 6.4f, 2.3f, FUR, grow);
+	float ear = sinf(t * 1.3f) > 0.97f ? 0.35f : 0.0f;                                   /* (now and then an ear flicks) */
+	ellr(hx + 4.0f, hy - 9.0f, 6.0f, 7.0f, 0.2f, FAR, grow);
+	ellr(hx - 7.0f, hy - 8.5f + ear * 3.0f, 8.0f, 9.0f, -0.15f - ear, FUR, grow);
+	if (grow == 0.0f) {
+		ellr(hx + 4.0f, hy - 9.0f, 2.6f, 3.6f, 0.2f, FARPINK, 0.0f);
+		ellr(hx - 7.0f, hy - 8.5f + ear * 3.0f, 5.2f, 6.2f, -0.15f - ear, PINK, 0.0f);
+		ellr(hx + 18.5f, hy + 3.5f + nib + twitch * 0.5f, 2.3f, 2.0f, 0.0f, PINK, 0.0f);           /* the nose */
+		float ey = hy - 1.5f;
+		if (m->daze > 0.5f) {                                                      /* a dazed mouse: crossed eyes */
+			capr(hx + 4.0f, ey - 2.5f, hx + 8.0f, ey + 1.5f, 0.7f, 0.7f, DARK, 0.0f);
+			capr(hx + 8.0f, ey - 2.5f, hx + 4.0f, ey + 1.5f, 0.7f, 0.7f, DARK, 0.0f);
+		} else if (fmodf(t, 4.3f) < 0.12f) {                                       /* a blink */
+			capr(hx + 3.5f, ey, hx + 8.5f, ey, 0.7f, 0.7f, DARK, 0.0f);
+		} else {
+			ellr(hx + 6.0f, ey, 2.4f + up * 0.3f, 2.7f + up * 0.4f, 0.0f, DARK, 0.0f);
+			ellr(hx + 6.8f, ey - 1.0f, 0.9f, 0.9f, 0.0f, WHITE, 0.0f);
 		}
 		for (int i = -1; i <= 1; i++)                                              /* whiskers */
-			cap(hx + 13.0f, hy + 3.0f, hx + 24.0f, hy + 3.0f + (float)i * 4.0f + (nib > 0.2f ? sinf(ph) * 1.5f : 0.0f), 0.35f, 0.35f, WHITE, 0.0f);
+			capr(hx + 13.5f, hy + 3.5f, hx + 26.0f, hy + 3.5f + (float)i * 4.5f + twitch * 1.4f * (float)(i + 2), 0.35f, 0.35f, WHITE, 0.0f);
 	}
 }
 
@@ -773,6 +826,7 @@ static void born(struct app *a)
 	m->dir = rnd(m) < 0.5f ? -1.0f : 1.0f;
 	m->twitch = getenv("MELLAGUI_MOUSE_CALM") ? 0.0f : 0.7f + 0.8f * rnd(m);       /* (the tests: it never notices a cat) */
 	m->x = 120.0f + (m->span - 340.0f) * rnd(m);
+	m->coat = (int)(rnd(m) * 3.0f) % 3;
 	m->hole = a->hole;
 	if (m->hole > 0.0f)
 		m->x = m->hole - W * 0.5f;                              /* it comes out of the hole */
@@ -919,6 +973,8 @@ static int shot(const char *file, const char *pose)
 {
 	struct mouse m;
 	pose_set(&m, pose);
+	if (getenv("MELLAGUI_MOUSE_COAT"))
+		m.coat = atoi(getenv("MELLAGUI_MOUSE_COAT")) % 3;
 	enum { S = 4 };                                         /* (a sheet at four times: the mouse is small) */
 	static uint32_t px[W * H], big[(W * S) * (H * S)];
 	if (!strcmp(pose, "hole"))

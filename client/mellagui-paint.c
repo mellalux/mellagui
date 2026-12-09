@@ -2288,8 +2288,16 @@ static bool tx_from_attr(const char *attr, struct ltext *t)
     return t->on;
 }
 
-/* Writes the layers (the top one first in stack.xml, as the format wants) and the flattened picture. */
-static bool write_ora(const struct doc *d, const char *path, char *err, size_t errsz)
+/* The guides of a picture as they are kept in an .ora file (the attribute mellagui-guides of <image>: "v120 h40 ...", a letter and the position in picture pixels);
+ * `g_ora_guides` is what the last load_doc found. */
+struct guides {
+    int n;
+    struct { bool vert; int pos; } g[32];
+};
+static struct guides g_ora_guides;
+
+/* Writes the layers (the top one first in stack.xml, as the format wants) and the flattened picture; `gd` = the guides to keep in it (NULL for none). */
+static bool write_ora(const struct doc *d, const char *path, const struct guides *gd, char *err, size_t errsz)
 {
     char tmp[PATH_MAX + 32];
     snprintf(tmp, sizeof(tmp), "%s.paint-%ld.tmp", path, (long)getpid());
@@ -2308,7 +2316,12 @@ static bool write_ora(const struct doc *d, const char *path, char *err, size_t e
     char *xml = malloc(xcap);
     ok = ok && xml;
     if (ok) {
-        xn += (size_t)snprintf(xml + xn, xcap - xn, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" w=\"%d\" h=\"%d\" mellagui-paper=\"%08x\"><stack>\n", doc_w(d), doc_h(d), d->paper);
+        char gattr[32 * 14 + 40] = "";
+        for (int i = 0; gd && i < gd->n && i < 32; i++)
+            snprintf(gattr + strlen(gattr), sizeof(gattr) - strlen(gattr), "%s%c%d", i ? " " : " mellagui-guides=\"", gd->g[i].vert ? 'v' : 'h', gd->g[i].pos);
+        if (gattr[0])
+            strncat(gattr, "\"", sizeof(gattr) - strlen(gattr) - 1);
+        xn += (size_t)snprintf(xml + xn, xcap - xn, "<?xml version='1.0' encoding='UTF-8'?>\n<image version=\"0.0.3\" w=\"%d\" h=\"%d\" mellagui-paper=\"%08x\"%s><stack>\n", doc_w(d), doc_h(d), d->paper, gattr);
         int open[MAX_GROUPS], nopen = 0;                                /* the groups that are open: <stack> inside <stack>, the top layer first */
         for (int l = d->n - 1; l >= 0 && ok; l--) {
             int ch[MAX_GROUPS], cl = gchain(d, d->L[l].gid, ch), p = 0;
@@ -2515,6 +2528,18 @@ static bool load_ora(const char *path, struct doc *d, char *err, size_t errsz)
                 h = atoi(val);
             if (e && xml_attr(img, e, "mellagui-paper", val, sizeof(val)))
                 paper = (uint32_t)strtoul(val, NULL, 16);
+            if (e && xml_attr(img, e, "mellagui-guides", val, sizeof(val))) {
+                for (const char *q = val; *q && g_ora_guides.n < 32;) {
+                    while (*q == ' ')
+                        q++;
+                    if ((*q == 'v' || *q == 'h') && (isdigit((unsigned char)q[1]) || q[1] == '-')) {
+                        g_ora_guides.g[g_ora_guides.n].vert = *q == 'v';
+                        g_ora_guides.g[g_ora_guides.n++].pos = atoi(q + 1);
+                    }
+                    while (*q && *q != ' ')
+                        q++;
+                }
+            }
         }
         struct { char src[200], name[40], mask[200]; int x, y, opacity, blend, gid; bool visible; struct ltext tx; } ent[MAX_LAYERS];
         int ne = 0, ng = 0, gstk[MAX_GROUPS + 8], sp = 0, nstack = 0;
@@ -2724,6 +2749,7 @@ static int load_gif_frames(const char *path, struct doc *d, char *err, size_t er
 static bool load_doc(const char *path, struct doc *d, char *err, size_t errsz)
 {
     err[0] = 0;
+    memset(&g_ora_guides, 0, sizeof(g_ora_guides));
     if (is_ora(path))
         return load_ora(path, d, err, errsz);
     int ga = load_gif_frames(path, d, err, errsz);
@@ -3097,6 +3123,8 @@ struct app {
         int len, caret;                         /* bytes */
     } txt;
     struct pix tbefore;                         /* the layer as it was when the text began */
+    int64_t prev_due;                           /* the animation card plays the frames on the picture: when the next one comes, and which one shows now */
+    int prev_k;
     int anim_delay, anim_loops;                 /* the animation card's answers ... */
     bool anim_bg, anim_ping, anim_go, anim_save;  /* ... and where it stands: go = ask for the file, save = the next Save as writes an animation */
     int lmenu[16], nlmenu;                      /* what each entry of the open layer / group menu does (LA_* / GA_*) */
@@ -3622,6 +3650,18 @@ static bool open_image(struct app *a, const char *path)
     finish_pending(a);
     doc_free(&a->doc);
     a->doc = d;
+    a->nguides = 0;                                                     /* the guides of the file (an .ora keeps them), else none */
+    for (int i = 0; i < g_ora_guides.n; i++) {
+        int lim = g_ora_guides.g[i].vert ? doc_w(&d) : doc_h(&d);
+        if (g_ora_guides.g[i].pos >= 0 && g_ora_guides.g[i].pos <= lim) {
+            a->guide[a->nguides].vert = g_ora_guides.g[i].vert;
+            a->guide[a->nguides++].pos = g_ora_guides.g[i].pos;
+        }
+    }
+    if (a->nguides && !a->rulers) {
+        a->rulers = true;                                               /* (a guide can only be seen with the rulers on) */
+        a->vdirty = true;
+    }
     drop_snaps(a->undo, &a->nundo);
     drop_snaps(a->redo, &a->nredo);
     char real[PATH_MAX];
@@ -3791,9 +3831,14 @@ static bool write_image(struct app *a, const char *path)
     a->anim_save = false;
     bool ok;
     int layers = a->doc.n;
-    if (is_ora(path))
-        ok = write_ora(&a->doc, path, err, sizeof(err));
-    else {
+    if (is_ora(path)) {
+        struct guides gd = { .n = a->nguides };
+        for (int i = 0; i < a->nguides && i < 32; i++) {
+            gd.g[i].vert = a->guide[i].vert;
+            gd.g[i].pos = a->guide[i].pos;
+        }
+        ok = write_ora(&a->doc, path, &gd, err, sizeof(err));
+    } else {
         struct pix flat;
         ok = doc_flatten(&a->doc, &flat) && save_file(&flat, path, err, sizeof(err));
         if (flat.p)
@@ -6208,6 +6253,8 @@ static void fx_open(struct app *a, int kind)
     a->prompt = P_ADJUST;
     a->perr[0] = 0;
     a->pcard_hover = a->pcard_down = -1;
+    a->prev_k = -1;                                                     /* (the Animation card plays at once) */
+    a->prev_due = 0;
     fx_update(a);
     a->win.redraw = true;
 }
@@ -6291,6 +6338,8 @@ static void fx_close(struct app *a, bool apply)
         break;
     default: break;
     }
+    if (a->fxk == K_ANIM)
+        flat_mark_all(a);                                               /* (the picture was showing the frames: it shows the layers again) */
     pix_free(&a->adj_before);
     sel_clear(&a->fx_sel0);
     a->fx_box = (struct irect){ 0, 0, 0, 0 };
@@ -6580,7 +6629,7 @@ static const char *const HP_RULERS[] = {
     "- The status line then also tells the pointer's place in that unit.",
     "# Guides",
     "- Drag out of a ruler to make a guide (up to 32). Drag it again to move it. Drag it back onto a ruler, or off the picture, to take it away.",
-    "- Guides are only for the eye and for snapping; they are not saved in the file.",
+    "- Guides are for the eye and for snapping. A picture saved as .ora keeps them (and shows them again when opened); the other formats do not.",
     "# Snapping",
     "Ctrl+B makes the selection, shape, gradient and text tools stick to a guide, to the edges and to the middle of the picture when they come within a few pixels.",
     "# Grid",
@@ -6631,6 +6680,7 @@ static const char *const HP_ANIM[] = {
     "|Loops|How many times it plays; 0 is for ever.",
     "|Background|The first layer stays under every frame instead of being a frame.",
     "|Ping-pong|After the last frame it goes back again (without showing the ends twice).",
+    "While the card is open the picture plays the animation, frame after frame, so Delay, Background and Ping-pong can be seen at once (a layer named \"... @250\" lasts 250 ms). The Loops number is for the file only.",
     "Apply asks where to save: a name ending in .gif or .webp (.gif is suggested). The picture itself stays as it is; the animation is a separate file.",
     "- A layer or group named like Walk @250 is shown for 250 ms, whatever the Delay says.",
     "- Hidden layers are left out.",
@@ -12584,7 +12634,7 @@ static int selftest(void)
     char opath[96];
     snprintf(opath, sizeof(opath), "/tmp/mellagui-paint-selftest-%ld.ora", (long)getpid());
     char err[160] = "";
-    CHECK(write_ora(&dc, opath, err, sizeof(err)), "write ora: %s", err);
+    CHECK(write_ora(&dc, opath, NULL, err, sizeof(err)), "write ora: %s", err);
     struct doc back;
     memset(&back, 0, sizeof(back));
     CHECK(load_doc(opath, &back, err, sizeof(err)), "load ora: %s", err);
@@ -14593,6 +14643,71 @@ static void win_free(struct app *a)
     free(a);
 }
 
+/* ---- the animation card plays the frames on the picture ------------------------------------------------------------------------------- */
+
+/* The frames in the order they play (what write_anim writes, with the card's Delay, Background and Ping-pong as they stand now): `seq[k]` is the frame's item,
+ * `bgi` the item that stays under every frame (-1 for none). Returns how many there are, 0 when the picture has no two visible layers. */
+static int anim_sequence(const struct doc *d, bool bg, bool ping, int delay_ms, struct aitem *items, int *seq, int *dl, int *bgi)
+{
+    int ni = anim_items(d, items), vis[MAX_LAYERS], nv = 0, no = 0;
+    for (int i = 0; i < ni; i++)
+        if (items[i].visible)
+            vis[nv++] = i;
+    *bgi = -1;
+    if (nv < 2)
+        return 0;
+    int first = bg ? 1 : 0, nf = nv - first;
+    if (bg)
+        *bgi = vis[0];
+    int order[MAX_LAYERS * 2];
+    for (int f = 0; f < nf; f++)
+        order[no++] = f;
+    if (ping)
+        for (int f = nf - 2; f >= 1; f--)
+            order[no++] = f;
+    for (int k = 0; k < no; k++) {
+        const struct aitem *it = &items[vis[first + order[k]]];
+        const char *at = strrchr(it->name, '@');
+        int own = at ? atoi(at + 1) : 0;
+        seq[k] = vis[first + order[k]];
+        dl[k] = own > 0 ? LM_CLAMP(own, 10, 60000) : delay_ms;
+    }
+    return no;
+}
+
+static bool preview_on(const struct app *a) { return a->prompt == P_ADJUST && a->fxk == K_ANIM; }
+
+/* While the Animation card is open the picture shows the animation, frame after frame, for ever (the loop count is for the file). Returns the ms until the next
+ * frame, -1 when nothing plays. */
+static int preview_tick(struct app *a)
+{
+    if (!preview_on(a))
+        return -1;
+    struct aitem items[MAX_LAYERS];
+    int seq[MAX_LAYERS * 2], dl[MAX_LAYERS * 2], bgi, no = anim_sequence(&a->doc, a->fxv[2] != 0, a->fxv[3] != 0, a->fxv[0], items, seq, dl, &bgi);
+    if (no < 1)
+        return -1;
+    int64_t now = now_ms();
+    if (a->prev_k >= 0 && now < a->prev_due)
+        return (int)LM_MAX(a->prev_due - now, 1);
+    a->prev_k = a->prev_k + 1 >= no ? 0 : a->prev_k + 1;
+    uint8_t incl[MAX_LAYERS] = { 0 };
+    if (bgi >= 0)
+        for (int i = items[bgi].lo; i <= items[bgi].hi; i++)
+            incl[i] = 1;
+    for (int i = items[seq[a->prev_k]].lo; i <= items[seq[a->prev_k]].hi; i++)
+        incl[i] = 1;
+    if (a->flat.w != CW(a) || a->flat.h != CH(a))
+        flat_refresh(a);
+    composite_px(&a->doc, incl, a->doc.paper, &a->flat, (struct irect){ 0, 0, CW(a), CH(a) });
+    a->fdirty = (struct irect){ 0, 0, 0, 0 };
+    a->vdirty = true;
+    a->win.redraw = true;
+    a->prev_due = now + dl[a->prev_k];
+    say(a, "Playing: frame %d of %d, %d ms", a->prev_k + 1, no, dl[a->prev_k]);
+    return dl[a->prev_k];
+}
+
 /* The program: every window's events, until the last window has gone. */
 static void windows_run(void)
 {
@@ -14610,6 +14725,9 @@ static void windows_run(void)
                 timeout = 500;                                          /* the message goes away by itself */
             if (a->drag && a->tool == T_SPRAY)
                 timeout = 25;                                           /* the airbrush keeps spraying while the button is held */
+            int pt = preview_tick(a);                                   /* the Animation card: the next frame */
+            if (pt >= 0 && (timeout < 0 || pt < timeout))
+                timeout = pt;
         }
         for (int i = 0; i < g_nwins; i++)                               /* paint what has changed, take what has arrived */
             if (!g_wins[i]->gone && g_wins[i]->win.running) {

@@ -553,23 +553,90 @@ uint8_t *lm_enc_gif(const uint32_t *px, int w, int h, size_t *out_n)
     return finish(&b, out_n);
 }
 
-/* An animated GIF: every frame is a whole picture of w x h pixels with its own palette (and a transparent colour when something in it is see-through, in which case the
- * frame before is cleared first), `delay_cs[i]` hundredths of a second long; `loops` = how many times it plays (0 = for ever). */
+/* The colours of ALL the frames of an animation as one palette, when they fit (255, one more for the transparent): the same exact colours `gif_quantize` keeps for one
+ * picture. `idx` has n * np bytes, the transparent pixels get index `*npal_out`. False when there are too many colours (the frames then keep a table each). */
+static bool gif_palette_shared(const uint32_t *const *frames, int n, size_t np, bool transparent, uint8_t *idx, uint32_t *pal, int *npal_out)
+{
+    int maxcol = transparent ? 255 : 256, npal = 0;
+    uint32_t tab[1024] = { 0 };
+    int tabidx[1024];
+    for (int f = 0; f < n; f++) {
+        const uint32_t *px = frames[f];
+        uint8_t *ix = idx + (size_t)f * np;
+        for (size_t i = 0; i < np; i++) {
+            if ((px[i] >> 24) < 128) {
+                ix[i] = 255;                                            /* (the transparent index is known at the end) */
+                continue;
+            }
+            uint32_t c = 0x01000000u | (px[i] & 0xffffffu);
+            unsigned hh = (c * 2654435761u) >> 22;
+            while (tab[hh] && tab[hh] != c)
+                hh = (hh + 1) & 1023;
+            if (!tab[hh]) {
+                if (npal >= maxcol)
+                    return false;
+                tab[hh] = c;
+                tabidx[hh] = npal;
+                pal[npal++] = c & 0xffffffu;
+            }
+            ix[i] = (uint8_t)tabidx[hh];
+        }
+    }
+    if (transparent)
+        for (size_t i = 0; i < np * (size_t)n; i++) {
+            if ((frames[i / np][i % np] >> 24) < 128)
+                idx[i] = (uint8_t)npal;
+        }
+    *npal_out = npal;
+    return true;
+}
+
+/* An animated GIF: every frame is a whole picture of w x h pixels. When the colours of all the frames together fit in one table (255 + a transparent one) the file has ONE
+ * global palette and no table in the frames; otherwise each frame has its own palette. A frame with something see-through has a transparent colour, and the frame before
+ * is cleared first; `delay_cs[i]` hundredths of a second long; `loops` = how many times it plays (0 = for ever). */
 uint8_t *lm_enc_gif_anim(const uint32_t *const *frames, int n, int w, int h, const int *delay_cs, int loops, size_t *out_n)
 {
     if (n < 1 || w < 1 || h < 1 || w > 65535 || h > 65535)
         return NULL;
     size_t np = (size_t)w * (size_t)h;
-    uint8_t *idx = malloc(np);
+    bool any_tr = false;
+    for (int f = 0; f < n && !any_tr; f++)
+        for (size_t i = 0; i < np; i++)
+            if ((frames[f][i] >> 24) < 128) {
+                any_tr = true;
+                break;
+            }
+    uint8_t *idx = NULL;
+    uint32_t gpal[256];
+    int gnpal = 0, gk = 1;
+    bool shared = false;
+    if (n > 1 && (uint64_t)np * (uint64_t)n < ((uint64_t)1 << 31)) {
+        idx = malloc(np * (size_t)n);
+        shared = idx && gif_palette_shared(frames, n, np, any_tr, idx, gpal, &gnpal);
+    }
+    if (!shared) {
+        free(idx);
+        idx = malloc(np);
+    }
     struct buf b = { 0 };
     if (!idx)
         return NULL;
+    if (shared)
+        while ((1 << gk) < gnpal + (any_tr ? 1 : 0))
+            gk++;
     bput(&b, "GIF89a", 6);
     b16(&b, (unsigned)w);
     b16(&b, (unsigned)h);
-    b8(&b, 0x70);                                                       /* no global colour table: each frame has its own */
+    b8(&b, shared ? (0x80u | (7u << 4) | (unsigned)(gk - 1)) : 0x70u);   /* the global colour table, or none: each frame has its own */
     b8(&b, 0);
     b8(&b, 0);
+    if (shared)
+        for (int i = 0; i < (1 << gk); i++) {
+            uint32_t c = i < gnpal ? gpal[i] : 0;
+            b8(&b, c >> 16);
+            b8(&b, c >> 8);
+            b8(&b, c);
+        }
     bput(&b, "\x21\xff\x0b" "NETSCAPE2.0\x03\x01", 16);              /* the loop count */
     b16(&b, (unsigned)(loops < 0 ? 0 : loops > 65535 ? 65535 : loops));
     b8(&b, 0);
@@ -583,14 +650,21 @@ uint8_t *lm_enc_gif_anim(const uint32_t *const *frames, int n, int w, int h, con
                 break;
             }
         uint32_t pal[256];
-        int npal = 0, tidx = 0;
-        if (!gif_quantize(px, np, transparent, idx, pal, &npal, &tidx)) {
-            ok = false;
-            break;
+        int npal = 0, tidx = 0, k = 1;
+        const uint8_t *ix = idx;
+        if (shared) {
+            tidx = gnpal;
+            k = gk;
+            ix = idx + (size_t)f * np;
+        } else {
+            if (!gif_quantize(px, np, transparent, idx, pal, &npal, &tidx)) {
+                ok = false;
+                break;
+            }
+            int ncol = npal + (transparent ? 1 : 0);
+            while ((1 << k) < ncol)
+                k++;
         }
-        int ncol = npal + (transparent ? 1 : 0), k = 1;
-        while ((1 << k) < ncol)
-            k++;
         int dl = delay_cs ? delay_cs[f] : 10;
         b8(&b, 0x21);
         b8(&b, 0xf9);
@@ -604,14 +678,18 @@ uint8_t *lm_enc_gif_anim(const uint32_t *const *frames, int n, int w, int h, con
         b16(&b, 0);
         b16(&b, (unsigned)w);
         b16(&b, (unsigned)h);
-        b8(&b, 0x80 | (unsigned)(k - 1));                               /* a local colour table */
-        for (int i = 0; i < (1 << k); i++) {
-            uint32_t c = i < npal ? pal[i] : 0;
-            b8(&b, c >> 16);
-            b8(&b, c >> 8);
-            b8(&b, c);
+        if (shared)
+            b8(&b, 0);                                                  /* no local table */
+        else {
+            b8(&b, 0x80 | (unsigned)(k - 1));                           /* a local colour table */
+            for (int i = 0; i < (1 << k); i++) {
+                uint32_t c = i < npal ? pal[i] : 0;
+                b8(&b, c >> 16);
+                b8(&b, c >> 8);
+                b8(&b, c);
+            }
         }
-        ok = gif_lzw(&b, idx, np, k < 2 ? 2 : k);
+        ok = gif_lzw(&b, ix, np, k < 2 ? 2 : k);
     }
     b8(&b, 0x3b);
     free(idx);

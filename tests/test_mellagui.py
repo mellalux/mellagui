@@ -36532,7 +36532,7 @@ class TestTom(Base):
 
         time.sleep(0.5)
         self.assertTrue(menu_on(first))
-        choose(0, 'Another Tom')
+        choose(0, 'Another cat')
         self.assertTrue(self.wait(lambda: len(cats()) == 2), cats())
         second = next(i for i in cats() if i != first)
         seen = {first: set(), second: set()}
@@ -36593,21 +36593,21 @@ class TestTom(Base):
         self.assertTrue(self.wait(lambda: len(cats()) == 1))
         time.sleep(0.5)
         for n in range(2, 11):
-            choose(0, 'Another Tom')
+            choose(0, 'Another cat')
             self.assertTrue(self.wait(lambda: len(cats()) == n), cats())
-        choose(0, 'Another Tom')                                                # dim now
+        choose(0, 'Another cat')                                                # dim now
         time.sleep(1.0)
         self.assertEqual(len(cats()), 10)
         c.key(1, True)                                                          # (Esc: the menu goes)
         c.key(1, False)
-        choose(2, 'Shut down all Toms')
+        choose(2, 'Shut down all cats')
         self.assertTrue(self.wait(lambda: not cats()), cats())
         self.assertEqual(setting(), 'ok 0')
 
         c.cmd('settings tom 1')
         self.assertTrue(self.wait(lambda: len(cats()) == 1))
         time.sleep(0.5)
-        choose(0, 'Another Tom')
+        choose(0, 'Another cat')
         self.assertTrue(self.wait(lambda: len(cats()) == 2), cats())
         c.cmd('settings tom 0')                                                 # unticked: every one goes
         self.assertTrue(self.wait(lambda: not cats()), cats())
@@ -37791,7 +37791,7 @@ class TestDesktop(Base):
         end = time.time() + 4
         entry = None
         while entry is None and time.time() < end:
-            entry = next((line for line in c.cmd('dockmenu') if '"Start Tom"' in line), None)
+            entry = next((line for line in c.cmd('dockmenu') if '"Start Tom da Cat"' in line), None)
             time.sleep(0.05)
         self.assertIsNotNone(entry)
         v = dict(part.split('=') for part in entry.split('"')[2].split())

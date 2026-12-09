@@ -1422,7 +1422,7 @@ static void menu_show(struct app *a, enum menu_what what, int item)
         if (!wlwin_menu(&a->win, entries))
             a->menu = M_NONE;
     } else {
-        if (!wlwin_menu(&a->win, "New folder\nNew text file\nSelect all\nArrange the icons\nOpen the Desktop folder\nChange the wallpaper...\nStart Tom"))
+        if (!wlwin_menu(&a->win, "New folder\nNew text file\nSelect all\nArrange the icons\nOpen the Desktop folder\nChange the wallpaper...\nStart Tom da Cat"))
             a->menu = M_NONE;
     }
 }

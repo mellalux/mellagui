@@ -120,7 +120,7 @@ static void send_line(struct app *a, const char *fmt, ...)
         }
         off += (int)w;
     }
-    memset(line, 0, sizeof(line));
+    explicit_bzero(line, sizeof(line));
 }
 
 static void set_msg(struct app *a, bool err, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
@@ -174,8 +174,8 @@ static void fit_offset(struct app *a)
 
 static void clear_secret(struct app *a)
 {
-    memset(a->pw, 0, sizeof(a->pw));
-    memset(a->pending, 0, sizeof(a->pending));
+    explicit_bzero(a->pw, sizeof(a->pw));
+    explicit_bzero(a->pending, sizeof(a->pending));
     a->pwn = 0;
     a->have_pending = false;
 }
@@ -203,7 +203,7 @@ static void begin_login(struct app *a)
     }
     snprintf(a->pending, sizeof(a->pending), "%s", a->pw);
     a->have_pending = true;
-    memset(a->pw, 0, sizeof(a->pw));
+    explicit_bzero(a->pw, sizeof(a->pw));
     a->pwn = 0;
     a->phase = PH_WAIT;
     a->msg[0] = 0;
@@ -263,7 +263,7 @@ static void handle_line(struct app *a, char *l)
     } else if (!strncmp(l, "prompt ", 7)) {
         if (a->have_pending && !strncmp(l + 7, "secret", 6)) {                    /* the first question is the password we have */
             snprintf(a->pw, sizeof(a->pw), "%s", a->pending);
-            memset(a->pending, 0, sizeof(a->pending));
+            explicit_bzero(a->pending, sizeof(a->pending));
             a->have_pending = false;
             answer_prompt(a);
         } else {

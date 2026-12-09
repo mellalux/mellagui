@@ -51,7 +51,16 @@ CSTD    := -std=gnu11
 WARN    := -Wall -Wextra
 OPT     := -O2 -g
 CFLAGS  ?= $(OPT)
-override CFLAGS := $(CSTD) $(WARN) $(CFLAGS)
+# Hardening (HARDEN=0 turns it off): stack protector, position independent code, full RELRO + immediate binding; _FORTIFY_SOURCE only when the
+# compiler does not set it already (Ubuntu / Fedora do, with a level that must not be lowered).
+HARDEN  ?= 1
+ifeq ($(HARDEN),1)
+HARDEN_FLAGS := -fstack-protector-strong -fPIE -pie -Wl,-z,relro,-z,now
+ifeq ($(shell echo | $(CC) -O2 -dM -E -x c - 2>/dev/null | grep -c _FORTIFY_SOURCE),0)
+HARDEN_FLAGS += -D_FORTIFY_SOURCE=2
+endif
+endif
+override CFLAGS := $(CSTD) $(WARN) $(CFLAGS) $(HARDEN_FLAGS)
 PKG_CONFIG ?= pkg-config
 LIBDRM_INC ?= /usr/include/libdrm
 CPPFLAGS += -D_GNU_SOURCE -Isrc -Iclient -I$(BUILD) $(shell $(PKG_CONFIG) --cflags libdrm 2>/dev/null || echo -I$(LIBDRM_INC)) -MMD -MP

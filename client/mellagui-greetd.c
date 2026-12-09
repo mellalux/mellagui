@@ -431,7 +431,7 @@ static int pam_conversation(int n, const struct pam_message **msg, struct pam_re
             } else {
                 r[i].resp = strdup(line + 7);
             }
-            memset(line, 0, sizeof(line));
+            explicit_bzero(line, sizeof(line));
             if (!r[i].resp)
                 goto fail;
             break;
@@ -449,7 +449,7 @@ static int pam_conversation(int n, const struct pam_message **msg, struct pam_re
 fail:
     for (int i = 0; i < n; i++)
         if (r[i].resp) {
-            memset(r[i].resp, 0, strlen(r[i].resp));
+            explicit_bzero(r[i].resp, strlen(r[i].resp));
             free(r[i].resp);
         }
     free(r);
@@ -615,7 +615,7 @@ static int login_worker(struct conn *c, int to_daemon, int from_daemon, const ch
         send_line(c->fd, "prompt secret Password: ");
         if (read_line(c, line, sizeof(line), 120000) == 1 && !strncmp(line, "answer", 6))
             authed = fake_check(user, line[6] == ' ' ? line + 7 : "");
-        memset(line, 0, sizeof(line));
+        explicit_bzero(line, sizeof(line));
     } else {
         if (!pam_load()) {
             send_line(c->fd, "fail The login service is not available");

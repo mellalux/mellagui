@@ -110,7 +110,8 @@ bool cctv_person_set_sound(const char *dir, const char *name, const char *sound)
     if (!sound[0])
         return !unlink(path) || errno == ENOENT;
     snprintf(tmp, sizeof(tmp), "%s.new", path);
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    unlink(tmp);                                            /* (a leftover of a crash, or a planted link: never written through) */
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0)
         return false;
     bool ok = dprintf(fd, "%s\n", sound) > 0;
@@ -152,7 +153,8 @@ static void kept_save(const char *dir, const struct kept *k, int n)
     char path[PATH_MAX], tmp[PATH_MAX + 16];
     snprintf(path, sizeof(path), "%s/.prints", dir);
     snprintf(tmp, sizeof(tmp), "%s.%d", path, (int)getpid());
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    unlink(tmp);                                            /* (a leftover of a crash, or a planted link: never written through) */
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     FILE *f = fd >= 0 ? fdopen(fd, "w") : NULL;
     if (!f) {
         if (fd >= 0)

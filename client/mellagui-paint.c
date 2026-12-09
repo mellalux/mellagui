@@ -14581,7 +14581,7 @@ static void windows_run(void)
                     g_wins[i]->win.running = false;
                 tools_share(g_wins[i]);
             }
-        struct pollfd pf[MAX_WINS];
+        struct pollfd pf[MAX_WINS * 3];
         int n = 0;
         for (int i = 0; i < g_nwins; i++) {
             struct app *a = g_wins[i];
@@ -14593,6 +14593,10 @@ static void windows_run(void)
                 timeout = 0;
             wlc_flush(a->win.c);
             pf[n++] = (struct pollfd){ .fd = wlc_fd(a->win.c), .events = POLLIN };
+            for (int k = 0; k < 2; k++)                                 /* the folder of the Open list, when it is up (wlwin_watch_frame) */
+                if (wlwin_watch_fd(&a->win, k) >= 0)
+                    pf[n++] = (struct pollfd){ .fd = wlwin_watch_fd(&a->win, k), .events = POLLIN };
+            timeout = wlwin_watch_timeout(&a->win, timeout);
         }
         if (n && poll(pf, (nfds_t)n, timeout) < 0 && errno != EINTR)
             break;

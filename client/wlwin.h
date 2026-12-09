@@ -20,6 +20,7 @@
 #include <stdint.h>
 
 #include "wlc.h"
+#include "wlwatch.h"
 
 struct wlwin;
 
@@ -48,6 +49,8 @@ struct wlwin_ops {
     void (*held)(struct wlwin *w, bool on, int x, int y);
     /* Optional: mellagui_menu_v1 `pointer` (only mellagui-tom is sent it). */
     void (*pet_pointer)(struct wlwin *w, int x, int y, bool over);
+    /* Optional: what the folder named in wlwin_watch_dir holds changed (a burst of changes is one call). Read the folder again and set `redraw`. */
+    void (*watch)(struct wlwin *w);
 };
 
 /* CARD WINDOWS: a part of the picture (a dialog card, a panel) that is a window of its own, so it can be dragged anywhere on the screen. The program
@@ -88,6 +91,9 @@ struct wlwin {
     uint32_t out_id[8];             /* the wl_outputs bound, and the scale each announced */
     int out_scale[8], nout;
     uint32_t *pixels;
+    struct wlwatch watch[2];        /* [0]: the program's folder (wlwin_watch_dir -> ops->watch), [1]: the Open / Save as list's (wlwin_watch_frame, wlpicker.h) */
+    unsigned watch_hit;             /* bit 1: the folder of watch[1] changed and the list has not read it again yet */
+    bool watch_seen;                /* wlwin_watch_frame was called while the picture was being painted */
     uint32_t *last;                 /* the picture the compositor has (a copy of what was committed last), NULL: none yet; damage.h */
     size_t last_size;               /* its size in bytes (= map_size when it is valid) */
     size_t map_size;
@@ -138,6 +144,16 @@ bool wlwin_step(struct wlwin *w, int timeout_ms);
 /* The same, waking also when `fd` has something to read (or has hung up): a program with a pty or a pipe besides its window. The caller reads it
  * (non-blocking). */
 bool wlwin_step_fd(struct wlwin *w, int timeout_ms, int fd);
+
+/* Watch a folder (NULL or "" stops): ops->watch is called once after a burst of changes in it (not in the folders below it). One folder; call again with
+ * another to move the watch. A program with a poll of its own adds wlwin_watch_fd(w, 0) to it and takes wlwin_watch_timeout into its timeout. */
+void wlwin_watch_dir(struct wlwin *w, const char *dir);
+/* For a list that shows a folder only while it is painted (wlpicker.h): call it from the paint with the folder shown. The watch ends by itself with the
+ * first picture that does not call it. wlwin_watch_hit() says (once) that the folder changed since the list was read: read it again. */
+void wlwin_watch_frame(struct wlwin *w, const char *dir);
+bool wlwin_watch_hit(struct wlwin *w);
+int wlwin_watch_fd(const struct wlwin *w, int slot);               /* the descriptor of watch `slot` (0: wlwin_watch_dir, 1: the list), -1 when it is off */
+int wlwin_watch_timeout(const struct wlwin *w, int timeout_ms);    /* timeout_ms, or less when the end of a burst is due sooner (-1 = for ever) */
 
 void wlwin_destroy(struct wlwin *w);
 

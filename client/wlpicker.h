@@ -132,12 +132,9 @@ static inline int wlpicker_cmp(const void *x, const void *y)
     return strcasecmp(a->name, b->name);
 }
 
-static inline void wlpicker_load(struct wlpicker *p, const char *base, const char *dirtext)
+/* Reads the folder `full` into the list (p->dir is set to it). */
+static inline void wlpicker_read(struct wlpicker *p, const char *full)
 {
-    char full[PATH_MAX];
-    lm_resolve_path(base, dirtext[0] ? dirtext : ".", full, sizeof(full));
-    if (!strcmp(full, p->dir) && p->ent)
-        return;
     snprintf(p->dir, sizeof(p->dir), "%s", full);
     p->n = 0;
     DIR *d = opendir(full);
@@ -169,6 +166,43 @@ static inline void wlpicker_load(struct wlpicker *p, const char *base, const cha
     closedir(d);
     if (p->n > 1)
         qsort(p->ent, (size_t)p->n, sizeof(p->ent[0]), wlpicker_cmp);
+}
+
+static inline void wlpicker_load(struct wlpicker *p, const char *base, const char *dirtext)
+{
+    char full[PATH_MAX];
+    lm_resolve_path(base, dirtext[0] ? dirtext : ".", full, sizeof(full));
+    if (!strcmp(full, p->dir) && p->ent)
+        return;
+    wlpicker_read(p, full);
+}
+
+/* The folder on the list is read again now (F5, or the folder changed): the marked files stay marked by name, the scroll place stays; the chosen row
+ * does not (the rows may have moved). */
+static inline void wlpicker_refresh(struct wlpicker *p)
+{
+    if (!p->dir[0] || !p->ent) {
+        p->dir[0] = 0;                                  /* (not read yet: the next list reads it) */
+        return;
+    }
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s", p->dir);
+    struct wlpicker_ent *old = p->ent;
+    int on = p->n;
+    p->ent = NULL;
+    p->cap = 0;
+    wlpicker_read(p, dir);
+    for (int j = 0; j < on; j++) {
+        if (!old[j].mark)
+            continue;
+        for (int i = 0; i < p->n; i++)
+            if (p->ent[i].dir == old[j].dir && !strcmp(p->ent[i].name, old[j].name)) {
+                p->ent[i].mark = true;
+                break;
+            }
+    }
+    free(old);
+    p->sel = -1;
 }
 
 /* The rows that show: ".." first (not at the root, nor while a name is being typed), then what starts with the typed name. idx[k] = -1 is "..". */
@@ -239,6 +273,10 @@ static inline int wlpicker_key(struct wlpicker *p, const char *base, char *field
 {
     if (rows <= 0)
         return WLPICKER_NOTHING;
+    if (ks == LM_KS_F1 + 4) {                                                   /* F5: the folder is read again */
+        wlpicker_refresh(p);
+        return WLPICKER_MOVED;
+    }
     if (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down) {
         int idx[WLPICKER_MAX_ENTRIES + 1];
         int n = wlpicker_list(p, base, field, idx, WLPICKER_MAX_ENTRIES);
@@ -339,7 +377,10 @@ static inline void wlpicker_paint(struct wlwin *w, struct wlpicker *p, const cha
                                   double px, double py, bool has_pointer)
 {
     int idx[WLPICKER_MAX_ENTRIES + 1];
+    if (wlwin_watch_hit(w))                                                     /* something was made, moved or removed in the folder shown */
+        wlpicker_refresh(p);
     int n = wlpicker_list(p, base, field, idx, WLPICKER_MAX_ENTRIES);
+    wlwin_watch_frame(w, p->dir);                                               /* (watched while this list is painted) */
     p->top = p->top < 0 ? 0 : p->top > n - rows ? (n - rows > 0 ? n - rows : 0) : p->top;
     wlwin_round_fill(w, x, y, wd, rows * WLPICKER_ROW_H + 8, 10, lm_theme.background);
     if (n == 0)

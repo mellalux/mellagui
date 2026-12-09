@@ -5031,6 +5031,50 @@ class TestClients(Base):
         again = ctl.dump(os.path.join(tmp, 'exif-c.ppm'))
         self.assertEqual(again.px(x, y), before.px(x, y), 'I again takes it away')
 
+    def test_the_viewer_follows_its_folder(self):
+        """A picture that another program makes, renames or removes in the folder shows in the viewer's list (and F5 reads it again)."""
+        viewer = os.path.join(ROOT, 'build', 'mellagui-view')
+        if not os.path.exists(viewer):
+            self.skipTest('mellagui-view not built')
+        d = tempfile.mkdtemp(prefix='view-watch-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        def ppm(name, rgb):
+            with open(os.path.join(d, name), 'wb') as f:
+                f.write(b'P6\n4 4\n255\n' + bytes(rgb) * 16)
+        ppm('a.ppm', (200, 30, 30))
+        ppm('b.ppm', (30, 200, 30))
+        dump = os.path.join(d, 'view.dump')
+        env = dict(os.environ, MELLAGUI_FONT='bitmap', MELLAGUI_VIEW_DUMP=dump, MELLAGUI_VIEW_SINGLE='0')
+        p = subprocess.Popen([viewer, d], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.view'), 'the viewer did not appear')
+        def state():
+            try:
+                line = [l for l in open(dump).read().splitlines() if l.startswith('state ')][0]
+            except (OSError, IndexError):
+                return {}
+            return dict(x.split('=', 1) for x in line.split()[1:] if '=' in x)
+        def wait_state(pred, what):
+            end = time.time() + 6
+            while time.time() < end:
+                if pred(state()):
+                    return state()
+                time.sleep(0.05)
+            self.fail('%s: %r' % (what, state()))
+        wait_state(lambda s: s.get('n') == '2', 'two pictures at the start')
+        ppm('c.ppm', (30, 30, 200))                                                            # made meanwhile
+        st = wait_state(lambda s: s.get('n') == '3', 'a new picture should show')
+        self.assertEqual(st['name'], 'b.ppm')                                                 # the one on the screen stays where it is
+        os.rename(os.path.join(d, 'a.ppm'), os.path.join(d, 'z.ppm'))
+        wait_state(lambda s: s.get('n') == '3' and s.get('name') == 'b.ppm', 'a rename of another one keeps the picture on the screen')
+        os.remove(os.path.join(d, 'b.ppm'))                                                    # the one on the screen goes away: another one comes
+        wait_state(lambda s: s.get('n') == '2' and s.get('name') in ('c.ppm', 'z.ppm'), 'the removed picture should leave')
+        ppm('m.ppm', (9, 9, 9))
+        wait_state(lambda s: s.get('n') == '3', 'one more')
+        ctl.tap(63)                                                                            # F5: the folder again (nothing changes: still the same list)
+        time.sleep(0.3)
+        self.assertEqual(wait_state(lambda s: s.get('n') == '3', 'F5 keeps the list')['n'], '3')
+
     def test_files_previews_fonts_with_a_sample_in_the_font(self):
         import struct
         import zlib
@@ -18705,6 +18749,37 @@ class TestPaint(Base):
         self.assertEqual(int(lst['count']), 2)
         ctl.tap(KEY_ESC)
         self.wait(lambda s: s['state']['prompt'] == '0')
+
+    def test_the_open_card_follows_the_folder_while_it_is_open(self):
+        """What another program makes or removes in the folder shows in the list at once (wlwin_watch_frame), the typed filter and the place stay."""
+        from PIL import Image
+        d = tempfile.mkdtemp(prefix='paint-watch-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        for name in ('a.png', 'b.png'):
+            Image.new('RGB', (10, 7), (200, 30, 30)).save(os.path.join(d, name))
+        self.start(os.path.join(d, 'a.png'))
+        self.wait(lambda s: s['image']['w'] == '10')
+        names = lambda: [l.split('name=', 1)[1] for l in open(self.dump).read().splitlines() if l.startswith('crow ')]
+        self.chord(24, KEY_LEFTCTRL)
+        self.wait(lambda s: 'clist' in s)
+        self.assertEqual(names(), ['..', 'a.png', 'b.png'])
+        Image.new('RGB', (10, 7), (30, 30, 200)).save(os.path.join(d, 'c.png'))                  # made by "another program"
+        self.eventually(lambda: names() == ['..', 'a.png', 'b.png', 'c.png'], 5)
+        os.makedirs(os.path.join(d, 'sub'))
+        self.eventually(lambda: names() == ['..', 'sub', 'a.png', 'b.png', 'c.png'], 5)
+        os.remove(os.path.join(d, 'b.png'))
+        self.eventually(lambda: names() == ['..', 'sub', 'a.png', 'c.png'], 5)
+        os.rename(os.path.join(d, 'c.png'), os.path.join(d, 'z.png'))
+        self.eventually(lambda: names() == ['..', 'sub', 'a.png', 'z.png'], 5)
+        ctl.tap(KEY_ESC)
+        self.wait(lambda s: s['state']['prompt'] == '0')
+        # the card is closed: nothing is watched for it any more, and the next time it shows the folder as it is
+        os.remove(os.path.join(d, 'z.png'))
+        time.sleep(0.5)
+        self.chord(24, KEY_LEFTCTRL)
+        self.wait(lambda s: 'clist' in s)
+        self.assertEqual(names(), ['..', 'sub', 'a.png'])
+        ctl.tap(KEY_ESC)
 
     # ---- helpers of the newer tests ----
 

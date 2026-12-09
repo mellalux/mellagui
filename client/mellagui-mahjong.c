@@ -9,7 +9,8 @@
  * A tile is FREE when nothing lies on it and its left or its right side is open. Click a free tile, then the free tile that matches it (the same
  * picture; any flower takes any flower, any season any season) and both go. Every deal can be finished. Keys: U / Ctrl+Z takes a pair back, H shows a
  * pair, S mixes the tiles that are left (so that they can be finished again), D dims the tiles that are not free, L chooses the layout, N a new game, Esc lets a tile go,
- * F1 the help, Ctrl+Q quits. Wins, the layout and the best time of each layout are kept in $XDG_CONFIG_HOME/mellagui/mahjong.conf.
+ * F1 the help, Ctrl+Q quits. Wins, the layout and the best time of each layout are kept in $XDG_CONFIG_HOME/mellagui/mahjong.conf, a game that
+ * is not finished in mahjong.save beside it: the next window goes on with it (unless --seed, --layout or --setup ask for something else).
  *
  * $MELLAGUI_MAHJONG_DUMP=FILE writes the state after every paint for the tests; `--setup almost` is a game one pair from won and `--setup stuck`
  * one with no pair free (also for the tests).
@@ -472,6 +473,115 @@ static void stats_save(const struct stats *s)
     fclose(f);
 }
 
+/* ---- the game that is not finished ---- */
+
+/*
+ * mahjong.save: "mahjong 1", then "<layout> <seed> <milliseconds played> <positions>", then one line a position, the oldest of the undo first and the
+ * table as it is now last: "<moves> <mixes> <a character a place>" ('.' = the tile is gone, else '0' + its picture).
+ */
+static void save_path(char *out, size_t n)
+{
+    stats_path(out, n);
+    char *dot = strrchr(out, '.');
+    if (dot)
+        snprintf(dot, n - (size_t)(dot - out), ".save");
+}
+
+static void save_remove(void)
+{
+    char path[PATH_MAX];
+    save_path(path, sizeof(path));
+    unlink(path);
+}
+
+static void save_position(FILE *f, const struct game *g)
+{
+    char t[NT + 1];
+    int n = g_shape[g->shape].n;
+    for (int i = 0; i < n; i++)
+        t[i] = g->on[i] ? (char)('0' + g->face[i]) : '.';
+    t[n] = 0;
+    fprintf(f, "%d %d %s\n", g->moves, g->shuffles, t);
+}
+
+static bool load_position(FILE *f, struct game *g, int shape, uint32_t seed)
+{
+    char line[NT + 64], t[NT + 2];
+    memset(g, 0, sizeof(*g));
+    g->shape = (uint8_t)shape;
+    g->seed = seed;
+    int n = g_shape[shape].n, count[36] = { 0 };
+    if (!fgets(line, sizeof(line), f) || sscanf(line, "%d %d %145s", &g->moves, &g->shuffles, t) != 3 || (int)strlen(t) != n || g->moves < 0 || g->shuffles < 0)
+        return false;
+    for (int i = 0; i < n; i++) {
+        if (t[i] == '.')
+            continue;
+        if (t[i] < '0' || t[i] >= '0' + TA_KINDS)
+            return false;
+        g->face[i] = (uint8_t)(t[i] - '0');
+        g->on[i] = 1;
+        g->left++;
+        count[group_of(g->face[i])]++;
+    }
+    for (int k = 0; k < 36; k++)
+        if (count[k] % 2)
+            return false;                                   /* a picture without its pair: not a table this program made */
+    return g->left > 0;
+}
+
+/* After every change of the table (and when the window closes): a game that is lost with the window is a game not saved. */
+static void save_game(struct app *a)
+{
+    if (a->won || !a->counted)
+        return;
+    char path[PATH_MAX], tmp[PATH_MAX];
+    save_path(path, sizeof(path));
+    snprintf(tmp, sizeof(tmp), "%.*s.new", PATH_MAX - 8, path);
+    FILE *f = fopen(tmp, "w");                              /* (the folder is there: clock_start wrote the wins first) */
+    if (!f)
+        return;
+    long long ms = (long long)(a->elapsed_ms + (a->timing ? now_ms() - a->t0 : 0));
+    fprintf(f, "mahjong 1\n%s %u %lld %d\n", g_shape[a->g.shape].key, a->g.seed, ms, a->nundo + 1);
+    for (int i = 0; i < a->nundo; i++)
+        save_position(f, &a->undo[i]);
+    save_position(f, &a->g);
+    if (fclose(f) == 0)
+        rename(tmp, path);
+}
+
+/* The saved game back on the table; false (and nothing changed) without one that can be read whole. The clock goes on with the next pair. */
+static bool load_game(struct app *a)
+{
+    char path[PATH_MAX], line[128], key[16];
+    save_path(path, sizeof(path));
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return false;
+    unsigned seed = 0;
+    long long ms = 0;
+    int count = 0, shape = -1;
+    bool ok = fgets(line, sizeof(line), f) && !strcmp(line, "mahjong 1\n") && fgets(line, sizeof(line), f)
+              && sscanf(line, "%15s %u %lld %d", key, &seed, &ms, &count) == 4 && seed && ms >= 0 && count >= 1 && count <= MAX_UNDO + 1;
+    for (int l = 0; ok && l < NL; l++)
+        if (!strcmp(key, g_shape[l].key))
+            shape = l;
+    struct game *g = ok && shape >= 0 ? calloc((size_t)count, sizeof(*g)) : NULL;
+    ok = g != NULL;
+    for (int i = 0; ok && i < count; i++)
+        ok = load_position(f, &g[i], shape, seed);
+    fclose(f);
+    if (ok) {
+        a->nundo = count - 1;
+        memcpy(a->undo, g, (size_t)a->nundo * sizeof(*g));
+        a->g = g[count - 1];
+        a->want_shape = shape;
+        a->elapsed_ms = ms;
+        a->counted = true;
+    }
+    free(g);
+    return ok;
+}
+
 /* ---- the moves of the window ---- */
 
 static void push_undo(struct app *a, const struct game *g)
@@ -550,6 +660,7 @@ static void after_move(struct app *a)
         if (!*best || secs < *best)
             *best = secs ? secs : 1;
         stats_save(&a->st);
+        save_remove();
         a->later = P_WON;
         sound(a, "win");
     } else if (!game_pairs(&a->g, NULL, NULL)) {
@@ -573,6 +684,7 @@ static void do_take(struct app *a, int i, int j)
     add_gone(a, i);
     add_gone(a, j);
     after_move(a);
+    save_game(a);
 }
 
 static void do_undo(struct app *a)
@@ -591,6 +703,7 @@ static void do_undo(struct app *a)
     a->g = a->undo[--a->nundo];
     clear_marks(a);
     sound(a, "draw");
+    save_game(a);
     a->win.redraw = true;
 }
 
@@ -626,6 +739,7 @@ static void do_shuffle(struct app *a)
     clear_marks(a);
     a->prompt = P_NONE;
     sound(a, "shuffle");
+    save_game(a);
     a->win.redraw = true;
 }
 
@@ -633,8 +747,10 @@ static void new_game(struct app *a, uint32_t seed, int shape)
 {
     bool first = a->g.seed == 0;
     game_deal(&a->g, shape, seed, NULL);
-    if (!first)
+    if (!first) {                                           /* the player gave the old game up (the deal at the start leaves a saved one alone) */
+        save_remove();
         sound(a, "shuffle");
+    }
     a->want_shape = shape;
     a->nundo = 0;
     a->timing = a->won = a->counted = false;
@@ -1442,7 +1558,13 @@ int main(int argc, char **argv)
         return 1;
     if (wlwin_open(&a.win, "Mahjong", "mellagui.mahjong", win_w, win_h, 640, 480) < 0)
         return 1;
-    new_game(&a, seed ? seed : fresh_seed(), shape >= 0 ? shape : a.st.shape);
+    if (!seed && shape < 0 && !setup && load_game(&a)) {
+        say(&a, "Your last game goes on (N starts a new one)");
+        if (!game_pairs(&a.g, NULL, NULL))
+            open_prompt(&a, P_STUCK);
+    } else {
+        new_game(&a, seed ? seed : fresh_seed(), shape >= 0 ? shape : a.st.shape);
+    }
     if (setup) {                                            /* for the tests: a few tiles of the first row only */
         memset(a.g.on, 0, sizeof(a.g.on));
         if (setup == 1) {
@@ -1503,6 +1625,7 @@ int main(int argc, char **argv)
             a.win.redraw = true;
         }
     }
+    save_game(&a);                                          /* (the time since the last pair) */
     sprites_free(&a);
     wlwin_destroy(&a.win);
     return 0;

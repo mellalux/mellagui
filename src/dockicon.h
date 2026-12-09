@@ -43,6 +43,8 @@ enum lm_dockicon {
     LM_DOCKICON_SERVER,         /* the server settings: two rack units with their lights */
     LM_DOCKICON_CAT,            /* Tom, the cat: a cat's head */
     LM_DOCKICON_MAHJONG,        /* the mahjong game: a thick tile with three dots */
+    LM_DOCKICON_CRATE,          /* the sokoban game: a crate with a brace */
+    LM_DOCKICON_REVERSI,        /* the reversi game: a ring and a full disc */
     LM_DOCKICON_COUNT
 };
 

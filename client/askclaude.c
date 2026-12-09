@@ -1,0 +1,178 @@
+#include "askclaude.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "srvai.h"                      /* the curl settings: the same as the server program's (and aiconf.h) */
+
+#define OUT_MAX (1u << 20)
+
+struct askclaude {
+    pid_t pid;                              /* 0 once reaped */
+    int fd;                                 /* curl's output (and its complaints), -1 once closed */
+    char body[PATH_MAX];
+    char *out;
+    size_t n, cap;
+};
+
+void askclaude_model(char *out, size_t n)
+{
+    const char *env = getenv("MELLAGUI_AI_MODEL");
+    if (env && *env)
+        snprintf(out, n, "%s", env);
+    else if (!aiconf_get("model", out, n) || !*out)
+        snprintf(out, n, "%s", SRV_AI_DEFAULT_MODEL);
+}
+
+bool askclaude_takes_fallbacks(const char *model)        /* the models the service re-asks elsewhere when one declines */
+{
+    return !strcmp(model, "claude-sonnet-5-5") || !strcmp(model, "claude-opus-5-5");
+}
+
+static int body_file(const char *text, char *path, size_t n)
+{
+    const char *dir = getenv("XDG_RUNTIME_DIR");
+    snprintf(path, n, "%s/mellagui-ask-XXXXXX", dir && *dir ? dir : "/tmp");
+    int fd = mkstemp(path);                  /* (0600) */
+    if (fd < 0)
+        return -1;
+    size_t len = strlen(text);
+    ssize_t k = write(fd, text, len);
+    close(fd);
+    if (k != (ssize_t)len) {
+        unlink(path);
+        return -1;
+    }
+    return 0;
+}
+
+struct askclaude *askclaude_start(const char *body, const char *model, int max_seconds, char *err, size_t en)
+{
+    char key[256];
+    if (!aiconf_enabled() || !aiconf_key_read(key, sizeof(key))) {
+        snprintf(err, en, "%s", "Switch the assistant on and give a key in Settings > Assistant.");
+        return NULL;
+    }
+    const char *url = getenv("MELLAGUI_AI_URL"), *curl = getenv("MELLAGUI_CURL");
+    struct askclaude *c = calloc(1, sizeof(*c));
+    char *cfg = NULL;
+    int in[2] = { -1, -1 }, out[2] = { -1, -1 };
+    snprintf(err, en, "%s", "Cannot ask Claude.");
+    if (!c || !body || body_file(body, c->body, sizeof(c->body)) < 0)
+        goto fail;
+    c->fd = -1;
+    cfg = srv_ai_config(c->body, key, url && *url ? url : SRV_AI_DEFAULT_URL);
+    if (!cfg || pipe2(in, O_CLOEXEC) < 0 || pipe2(out, O_CLOEXEC) < 0)
+        goto fail;
+    pid_t parent = getpid();
+    c->pid = fork();
+    if (c->pid == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() != parent)
+            _exit(1);
+        dup2(in[0], 0);
+        dup2(out[1], 1);
+        dup2(out[1], 2);
+        const char *prog = curl && *curl ? curl : "curl";
+        execlp(prog, prog, "-q", "-K", "-", (char *)NULL);
+        static const char no[] = "curl could not be started (is it installed?)\n";
+        if (write(1, no, sizeof(no) - 1) < 0) {}
+        _exit(127);
+    }
+    if (c->pid < 0) {
+        c->pid = 0;
+        goto fail;
+    }
+    close(in[0]);
+    close(out[1]);
+    /* the settings are far smaller than a pipe holds; a later line of curl's settings wins over an earlier one */
+    char more[200];
+    snprintf(more, sizeof(more), "max-time = %d\n%s", max_seconds,
+             askclaude_takes_fallbacks(model) ? "header = \"anthropic-beta: server-side-fallback-2026-07-01\"\n" : "");
+    if (write(in[1], cfg, strlen(cfg)) < 0 || write(in[1], more, strlen(more)) < 0) {}
+    close(in[1]);
+    fcntl(out[0], F_SETFL, O_NONBLOCK);
+    c->fd = out[0];
+    memset(key, 0, sizeof(key));
+    memset(cfg, 0, strlen(cfg));
+    free(cfg);
+    err[0] = 0;
+    return c;
+fail:
+    for (int i = 0; i < 2; i++) {
+        if (in[i] >= 0)
+            close(in[i]);
+        if (out[i] >= 0)
+            close(out[i]);
+    }
+    memset(key, 0, sizeof(key));
+    if (cfg)
+        memset(cfg, 0, strlen(cfg));
+    free(cfg);
+    if (c && c->body[0])
+        unlink(c->body);
+    free(c);
+    return NULL;
+}
+
+bool askclaude_poll(struct askclaude *c, const char **text)
+{
+    while (c->fd >= 0) {
+        if (c->n + 4096 > c->cap) {
+            size_t cap = c->cap * 2 + 16384;
+            char *s = cap <= OUT_MAX ? realloc(c->out, cap) : NULL;
+            if (!s) {
+                close(c->fd);               /* far too long: what there is will not parse, the caller says so */
+                c->fd = -1;
+                break;
+            }
+            c->out = s;
+            c->cap = cap;
+        }
+        ssize_t k = read(c->fd, c->out + c->n, c->cap - c->n - 1);
+        if (k > 0) {
+            c->n += (size_t)k;
+        } else if (k < 0 && errno == EINTR) {
+            continue;
+        } else if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            return false;
+        } else {
+            close(c->fd);
+            c->fd = -1;
+        }
+    }
+    if (c->pid > 0) {
+        int status;
+        if (waitpid(c->pid, &status, WNOHANG) == 0)
+            return false;                   /* (the output is closed, the process is not quite gone) */
+        c->pid = 0;
+    }
+    if (c->out)
+        c->out[c->n] = 0;
+    *text = c->out ? c->out : "";
+    return true;
+}
+
+void askclaude_free(struct askclaude *c)
+{
+    if (!c)
+        return;
+    if (c->pid > 0) {
+        kill(c->pid, SIGKILL);
+        while (waitpid(c->pid, NULL, 0) < 0 && errno == EINTR)
+            ;
+    }
+    if (c->fd >= 0)
+        close(c->fd);
+    unlink(c->body);
+    free(c->out);
+    free(c);
+}

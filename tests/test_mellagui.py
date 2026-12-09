@@ -22751,7 +22751,7 @@ class TestDefaultConfigHasEveryProgram(Base):
         both = '\n'.join(sections['dock-apps'] + sections['launcher-apps'])
         for prog in ('mellagui-files', 'mellagui-edit', 'mellagui-calc', 'mellagui-cam', 'mellagui-record', 'mellagui-top', 'mellagui-du', 'mellagui-monitor',
                      'mellagui-keys', 'mellagui-notes', 'mellagui-bluetooth', 'mellagui-shot', 'mellagui-timer', 'mellagui-smart', 'mellagui-archive',
-                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', '@terminal', '@view', '@run', '@settings'):
+                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', '@terminal', '@view', '@run', '@settings'):
             self.assertIn(prog, both, prog + ' is in neither list')
 
 
@@ -22764,11 +22764,11 @@ class TestMahjong(Base):
         if not os.path.exists(self.EXE):
             self.skipTest('mellagui-mahjong not built')
 
-    def start(self, *args):
+    def start(self, *args, cfg=None):
         for w in ctl.windows()['windows']:
             self.assertNotEqual(w['app_id'], 'mellagui.mahjong', 'a window of an earlier test is still open')
         self.dump = os.path.join(tmp, 'mj-%d.dump' % int(time.time() * 1000))
-        self.cfg = tempfile.mkdtemp(prefix='mj-cfg-', dir=tmp)
+        self.cfg = cfg or tempfile.mkdtemp(prefix='mj-cfg-', dir=tmp)
         self.addCleanup(shutil.rmtree, self.cfg, ignore_errors=True)
         p = subprocess.Popen([self.EXE, '--size', '900x640'] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                              env=dict(os.environ, MELLAGUI_MAHJONG_DUMP=self.dump, XDG_CONFIG_HOME=self.cfg))
@@ -22872,11 +22872,195 @@ class TestMahjong(Base):
         self.click_tile(st, b)
         self.wait(lambda s: s['state']['left'] == 46 and s['state']['gone'] == 0)              # the pair has faded away
 
+    def test_an_unfinished_game_goes_on_in_the_next_window(self):
+        p = self.start('--seed', '5', '--layout', 'quick')
+        st = self.wait(lambda s: s['state']['left'] == 48 and 'hint' in s)
+        a, b = st['hint']
+        self.click_tile(st, a)
+        self.wait(lambda s: s['state']['sel'] == a)
+        self.click_tile(st, b)
+        st = self.wait(lambda s: s['state']['left'] == 46 and s['state']['gone'] == 0)
+        table = {i: t['kind'] for i, t in st['tile'].items()}
+        save = os.path.join(self.cfg, 'mellagui', 'mahjong.save')
+        self.assertTrue(os.path.exists(save))
+        p.kill()                                                                             # written after the pair, not only at a tidy end
+        p.wait()
+        end = time.time() + 4
+        while any(w['app_id'] == 'mellagui.mahjong' for w in ctl.windows()['windows']) and time.time() < end:
+            time.sleep(0.05)
+        self.start(cfg=self.cfg)
+        st = self.wait(lambda s: s['state']['left'] == 46)
+        self.assertEqual((st['state']['layout'], st['state']['seed'], st['state']['undo'], st['state']['played']), (0, 5, 1, 1))
+        self.assertEqual({i: t['kind'] for i, t in st['tile'].items()}, table)
+        ctl.tap(22)                                                                          # U: the pair taken before can be taken back
+        self.wait(lambda s: s['state']['left'] == 48)
+        ctl.tap(49)                                                                          # N, nothing taken: a new deal at once, the saved game is gone
+        self.wait(lambda s: s['state']['seed'] != 5)
+        self.assertFalse(os.path.exists(save))
+
     def test_no_pair_free_is_mixed(self):
         self.start('--setup', 'stuck')
         self.wait(lambda s: s['state']['left'] == 4 and s['state']['pairs'] == 0)
         ctl.tap(31)                                                                          # S
         self.wait(lambda s: s['state']['shuffles'] == 1 and s['state']['pairs'] > 0 and s['state']['left'] == 4)
+
+
+class DumpedGame:
+    """what the tests of the games with a line based dump share"""
+
+    def launch(self, name, args, cfg=None, extra=None):
+        app = 'mellagui.' + name
+        end = time.time() + 4
+        while any(w['app_id'] == app for w in ctl.windows()['windows']) and time.time() < end:
+            time.sleep(0.05)
+        self.app = app
+        self.dump = os.path.join(tmp, '%s-%d.dump' % (name, int(time.time() * 1000)))
+        if cfg is None:
+            cfg = tempfile.mkdtemp(prefix=name + '-cfg-', dir=tmp)
+        self.addCleanup(shutil.rmtree, cfg, ignore_errors=True)
+        self.cfg = cfg
+        exe = os.path.join(ROOT, 'build', 'mellagui-' + name)
+        p = subprocess.Popen([exe, '--size', '900x640'] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             env=dict(os.environ, XDG_CONFIG_HOME=cfg, **{'MELLAGUI_%s_DUMP' % name.upper(): self.dump}))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window(app), 'the window did not appear')
+        self.wait(lambda s: 'state' in s)
+        ctl.abs(3, 590)
+        time.sleep(0.15)
+        return p
+
+    def state(self):
+        st = {}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return st
+        for l in lines:
+            f = l.split()
+            if not f:
+                continue
+            if f[0] == 'state':
+                st['state'] = {k: int(v) for k, v in (x.split('=') for x in f[1:])}
+            elif f[0] == 'square':
+                st.setdefault('square', {})[f[1]] = tuple(int(v) for v in f[2:7])
+            elif f[0] in ('cbtn', 'lev'):
+                st.setdefault(f[0], {})[int(f[1])] = tuple(int(v) for v in f[2:6])
+            else:
+                st[f[0]] = ' '.join(f[1:])
+        return st
+
+    def wait(self, pred, timeout=6.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.state()
+            try:
+                if st and pred(st):
+                    return st
+            except (KeyError, ValueError, IndexError):
+                pass
+            time.sleep(0.03)
+        self.fail('the state never became right: %r' % self.state().get('state'))
+
+    def click_rect(self, r):
+        w = [x for x in ctl.windows()['windows'] if x['app_id'] == self.app][0]
+        ctl.click(w['x'] + r[0] + r[2] // 2, w['y'] + r[1] + r[3] // 2)
+
+    def gone(self, p):
+        p.kill()
+        p.wait()
+
+
+class TestSokoban(DumpedGame, Base):
+    """client/mellagui-sokoban.c. The rules and every level through --selftest, the window through its dump."""
+    LEFT, RIGHT, DOWN, U, N = 105, 106, 108, 22, 49
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-sokoban')):
+            self.skipTest('mellagui-sokoban not built')
+
+    def test_selftest(self):
+        r = subprocess.run([os.path.join(ROOT, 'build', 'mellagui-sokoban'), '--selftest'], capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('selftest ok', r.stdout)
+
+    def test_a_level_is_solved_and_the_next_one_opens(self):
+        self.launch('sokoban', ['--level', '1'])
+        keys = [self.LEFT, self.LEFT, self.RIGHT, self.RIGHT, self.DOWN, self.LEFT, self.LEFT]
+        for n, k in enumerate(keys, 1):
+            ctl.tap(k)
+            self.wait(lambda s: s['state']['moves'] == n)
+        st = self.wait(lambda s: s['state']['solved'] == 1 and s['state']['prompt'] == 1)
+        self.assertEqual((st['state']['pushes'], st['state']['nsolved']), (4, 1))
+        with open(os.path.join(self.cfg, 'mellagui', 'sokoban.conf')) as f:
+            self.assertIn('best 1 = 7 4', f.read())
+        self.click_rect(st['cbtn'][1])
+        self.wait(lambda s: s['state']['level'] == 2 and s['state']['moves'] == 0)
+
+    def test_a_try_goes_on_in_the_next_window_and_can_be_taken_back(self):
+        p = self.launch('sokoban', ['--level', '1'])
+        ctl.tap(self.LEFT)
+        self.wait(lambda s: s['state']['moves'] == 1 and s['state']['pushes'] == 1)
+        self.gone(p)
+        self.launch('sokoban', [], cfg=self.cfg)
+        self.wait(lambda s: s['state']['level'] == 1 and s['state']['moves'] == 1 and s['hist'] == 'L')
+        ctl.tap(self.U)
+        self.wait(lambda s: s['state']['moves'] == 0 and s['state']['pushes'] == 0)
+
+    def test_a_click_walks_there(self):
+        self.launch('sokoban', ['--level', '1'])
+        ox, oy, c, w, h = (int(v) for v in self.state()['grid'].split())
+        self.click_rect((ox + 4 * c, oy + 3 * c, c, c))                                      # two steps below the keeper
+        self.wait(lambda s: s['state']['man'] == 3 * 16 + 4 and s['state']['moves'] == 2 and s['state']['walking'] == 0)
+
+
+class TestReversi(DumpedGame, Base):
+    """client/mellagui-reversi.c. The rules, the computer and the request through --selftest, the window through its dump."""
+    U = 22
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-reversi')):
+            self.skipTest('mellagui-reversi not built')
+
+    def test_selftest(self):
+        r = subprocess.run([os.path.join(ROOT, 'build', 'mellagui-reversi'), '--selftest'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('selftest ok', r.stdout)
+
+    def test_the_computer_answers_and_the_game_goes_on_later(self):
+        p = self.launch('reversi', ['--level', '2', '--delay', '50'])
+        st = self.wait(lambda s: s['state']['n'] == 0 and s['square']['d3'][4] == 1)
+        self.click_rect(st['square']['a1'])                                                  # catches nothing
+        time.sleep(0.2)
+        self.assertEqual(self.state()['state']['n'], 0)
+        self.click_rect(st['square']['d3'])
+        st = self.wait(lambda s: s['state']['n'] == 2 and s['state']['turn'] == 0)
+        self.gone(p)
+        self.launch('reversi', ['--delay', '50'], cfg=self.cfg)
+        self.wait(lambda s: s['state']['n'] == 2 and s['state']['black'] == st['state']['black'])
+        ctl.tap(self.U)
+        self.wait(lambda s: s['state']['n'] == 0 and s['state']['black'] == 2)
+
+    def test_claude_answers_with_a_legal_move_and_a_sentence(self):
+        cfg = TestChess.claude_setup(self)
+        open(os.path.join(cfg, 'fail'), 'w').close()
+        self.launch('reversi', ['--level', 'ai', '--play', 'black', '--delay', '50'], cfg=cfg)
+        st = self.wait(lambda s: s['square']['d3'][4] == 1)
+        self.click_rect(st['square']['d3'])
+        self.wait(lambda s: s['state']['failed'] == 1 and s['state']['asking'] == 0)
+        time.sleep(0.5)
+        requests = lambda: [json.loads(l) for l in open(os.path.join(cfg, 'requests'))]
+        self.assertEqual(len(requests()), 1)                                                  # a failure is not asked again by itself
+        os.remove(os.path.join(cfg, 'fail'))
+        ctl.tap(19)                                                                          # R
+        st = self.wait(lambda s: s['state']['n'] == 2)
+        self.assertTrue(st['comment'].startswith('I answer with '), st['comment'])
+        req = requests()[-1]
+        self.assertEqual(req['argv'], ['-q', '-K', '-'])
+        self.assertIn('x-api-key: sk-test', req['config'])
+        self.assertEqual(req['body']['model'], 'claude-sonnet-5-5')
 
 
 class TestCardSounds(Base):

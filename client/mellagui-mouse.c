@@ -7,6 +7,10 @@
  *   - Not noticing a cat: it wanders (sit, sniff, run a little, nibble). A cat that comes slowly (stalks) is noticed late, one that runs or lunges at
  *     once; a mouse nibbling notices half as well. `alert` runs up to 1 and the mouse flees: away from the cat, fast (faster than Tom runs), over the
  *     edge of a window, off the end of the floor - which is a getaway: the program ends, the compositor counts a mouse that got away.
+ *   - The hole: while a hunt is on the compositor says where the mouse hole is (the read-only setting `tom-hole`, from the floor's left end; -1 = none)
+ *     and `mellagui-mouse --hole` is the window that shows it (app id "mellagui.mousehole", only painted). With a hole the floor's ends are walls: a
+ *     mouse that flees runs to the hole (the way that does not go past the cat, else it darts past him now and then) and is gone when it gets there -
+ *     a getaway; at a wall it turns round. Without one (a mouse started by hand) the end of the floor is the way out. A mouse comes out of the hole.
  *   - Taken by the middle of the back (the compositor carries the window, `held`): it hangs, and put down it is dazed for a moment - the user can put it
  *     in front of the cat.
  *   - Caught: Tom's `catch` (the compositor decides) closes the window, which ends the program.
@@ -60,6 +64,7 @@ struct mouse {
 	float phase, run, nib, up, daze, swing;     /* the picture */
 	float clock;                    /* seconds since it was born */
 	float span;
+	float hole;                     /* where the mouse hole is (the middle along the floor), 0 none */
 	float now;                      /* the clock `crowd` is stamped with */
 	struct ledge ledge[LEDGE_MAX];
 	int nledge;
@@ -267,9 +272,23 @@ static float noticing(const struct mouse *m, const struct cat *c, float d)
 	return 0.0f;
 }
 
+/* Which way a mouse on the floor runs: `away` is the way from the cat (0 = no cat). With a hole: to the hole when that is not past the cat, else away from the
+ * cat - and when there is no room that way (a wall) or by chance, past him. */
+static float flee_way(struct mouse *m, float away)
+{
+	float mid = mid_of(m);
+	if (m->on > 0 || m->hole <= 0.0f)
+		return away >= 0.0f ? 1.0f : -1.0f;
+	float to_hole = m->hole >= mid ? 1.0f : -1.0f;
+	if (away == 0.0f || to_hole == (away >= 0.0f ? 1.0f : -1.0f))
+		return to_hole;
+	bool wall = away > 0.0f ? mid > m->span - 80.0f : mid < 80.0f;
+	return wall || rnd(m) < 0.3f ? to_hole : (away >= 0.0f ? 1.0f : -1.0f);
+}
+
 static void flee_start(struct mouse *m, float away)
 {
-	m->dir = away >= 0.0f ? 1.0f : -1.0f;
+	m->dir = flee_way(m, away);
 	m->alert = 1.0f;
 	enter(m, M_FLEE);
 }
@@ -302,8 +321,12 @@ static void step(struct mouse *m, float dt)
 				bool leapt = m->fled_off;
 				m->fled_off = false;
 				land(m, on, h);
-				if (leapt)
+				if (leapt) {
+					float d = 0.0f;
+					const struct cat *c = cat_near(m, &d);
+					m->dir = flee_way(m, c ? -d : m->dir);
 					enter(m, M_FLEE);       /* (it runs on: the cat is still behind it) */
+				}
 				else if (drop > 120.0f) {
 					m->daze = 1.0f;
 					m->wait = 0.8f;
@@ -393,8 +416,13 @@ static void step(struct mouse *m, float dt)
 				m->fall_top = m->z;
 				enter(m, M_FALL);
 			}
+		} else if (m->hole > 0.0f) {
+			if (fabsf(mid - m->hole) < 14.0f)
+				m->gone = true;                                     /* into the hole: it got away */
+			else if (mid < 40.0f || mid > m->span - 40.0f)
+				m->dir = mid < 40.0f ? 1.0f : -1.0f;                /* a wall: round and back, past the cat if need be */
 		} else if (mid < 8.0f || mid > m->span - 8.0f) {
-			m->gone = true;                                         /* the hole in the wall: it got away */
+			m->gone = true;                                         /* off the end of the floor: it got away */
 		}
 		if (c && m->time > 1.0f && fabsf(d) > NOTICE_FAST + 80.0f && m->alert < 0.3f) {
 			m->wait = 1.0f;
@@ -547,6 +575,46 @@ static void draw(const struct mouse *m, uint32_t *dst, int stride)
 		}
 }
 
+/* ---- the hole ---------------------------------------------------------------------------------------------------------------------- */
+
+#define HOLE_W 80
+#define HOLE_H 48
+
+/* A soft ellipse with its own opacity; rows below `clip` (when >= 0) are left out: the arch stands on the floor line. */
+static void blob(float cx, float cy, float rx, float ry, const float *col, float alpha, float clip)
+{
+	for (int y = (int)(cy - ry - 1.0f); y <= (int)(cy + ry + 1.0f); y++)
+		for (int x = (int)(cx - rx - 1.0f); x <= (int)(cx + rx + 1.0f); x++) {
+			if (clip >= 0.0f && (float)y + 0.5f > clip)
+				continue;
+			float u = ((float)x + 0.5f - cx) / rx, v = ((float)y + 0.5f - cy) / ry, d = sqrtf(u * u + v * v);
+			float cov = ((1.0f - d) * LM_MIN(rx, ry) + 0.5f) * alpha;
+			if (cov > 0.0f)
+				put(x, y, col[0], col[1], col[2], cov > 1.0f ? 1.0f : cov);
+		}
+}
+
+/* The hole in the skirting board, seen from the front, on the floor line of the mice (the same row as their feet). */
+static void draw_hole(uint32_t *dst, int stride)
+{
+	static const float WOOD[3] = { 0.47f, 0.31f, 0.19f }, WOOD_LIGHT[3] = { 0.66f, 0.48f, 0.30f }, BLACK[3] = { 0.03f, 0.02f, 0.02f }, DEEP[3] = { 0.16f, 0.09f, 0.07f };
+	float by = (float)(HOLE_H - 1 - FEET_UP), cx = HOLE_W * 0.5f;
+	memset(g_img, 0, sizeof(g_img));
+	blob(cx, by + 4.0f, 36.0f, 4.5f, BLACK, 0.25f, -1.0f);                      /* the shadow on the floor */
+	blob(cx, by, 31.0f, 36.0f, WOOD_LIGHT, 1.0f, by + 1.0f);                     /* the frame of the arch (its edge lit) */
+	blob(cx, by, 28.0f, 33.0f, WOOD, 1.0f, by + 1.0f);
+	blob(cx, by, 24.0f, 29.0f, BLACK, 1.0f, by + 1.0f);                          /* the dark inside */
+	blob(cx, by - 1.0f, 17.0f, 15.0f, DEEP, 0.55f, by + 1.0f);                   /* the floor inside shows a little */
+	blob(cx, by + 1.0f, 29.0f, 3.2f, WOOD_LIGHT, 1.0f, -1.0f);                   /* the doorstep */
+	for (int y = 0; y < HOLE_H; y++)
+		for (int x = 0; x < HOLE_W; x++) {
+			const struct pix *p = &g_img[y][x];
+			uint32_t a = (uint32_t)(p->a * 255.0f + 0.5f);
+			uint32_t r = LM_MIN((uint32_t)(p->r * 255.0f + 0.5f), a), g = LM_MIN((uint32_t)(p->g * 255.0f + 0.5f), a), b = LM_MIN((uint32_t)(p->b * 255.0f + 0.5f), a);
+			dst[(size_t)y * stride + x] = a << 24 | r << 16 | g << 8 | b;
+		}
+}
+
 /* ---- the window ------------------------------------------------------------------------------------------------------------------ */
 
 struct app {
@@ -556,6 +624,8 @@ struct app {
 	uint32_t seed;
 	bool born, screen_off, hidden;
 	float span;
+	float hole;                     /* the setting tom-hole (0 none) */
+	bool hole_mode;                 /* this program is the hole's picture */
 	int placed, placed_z, placed_on;
 	int input_dir;
 	double t0, last;
@@ -581,6 +651,11 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 		a->hidden = !strcmp(args[1].s, "1");
 	else if (!strcmp(args[0].s, "tom-span"))
 		a->span = (float)atoi(args[1].s);
+	else if (!strcmp(args[0].s, "tom-hole")) {
+		a->hole = (float)LM_MAX(atoi(args[1].s), 0);
+		if (a->born)
+			a->m.hole = a->hole;
+	}
 }
 
 static void on_global(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
@@ -644,6 +719,10 @@ static void on_held(struct wlwin *w, bool on, int x, int y)
 static void paint(struct wlwin *w)
 {
 	struct app *a = w->data;
+	if (a->hole_mode) {
+		draw_hole(w->pixels, w->pw);
+		return;
+	}
 	if (!a->born)
 		return;
 	draw(&a->m, w->pixels, w->pw);
@@ -685,7 +764,46 @@ static void born(struct app *a)
 	m->dir = rnd(m) < 0.5f ? -1.0f : 1.0f;
 	m->twitch = getenv("MELLAGUI_MOUSE_CALM") ? 0.0f : 0.7f + 0.8f * rnd(m);       /* (the tests: it never notices a cat) */
 	m->x = 120.0f + (m->span - 340.0f) * rnd(m);
+	m->hole = a->hole;
+	if (m->hole > 0.0f)
+		m->x = m->hole - W * 0.5f;                              /* it comes out of the hole */
 	m->wait = 0.5f + 1.5f * rnd(m);
+}
+
+/* The hole's own program: one picture, put where the compositor says (`tom-hole`), gone when that says there is no hunt. */
+static int run_hole(void)
+{
+	static struct app a;
+	static const struct wlwin_ops ops = { .global = on_global, .paint = paint };
+	a.hole_mode = true;
+	wlwin_argb();
+	if (wlwin_connect(&a.win, "mellagui-mousehole", &ops, &a) < 0)
+		return 1;
+	if (!a.settings) {
+		fprintf(stderr, "mellagui-mouse: the compositor offers no mellagui_settings_v1 (or not to this program)\n");
+		return 1;
+	}
+	wlc_roundtrip(a.win.c);
+	if (wlwin_open(&a.win, "Mouse hole", "mellagui.mousehole", HOLE_W, HOLE_H, HOLE_W, HOLE_H) < 0)
+		return 1;
+	wlwin_input_through(&a.win);
+	struct sigaction sa = { .sa_handler = on_end };
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+	int placed = -1;
+	a.win.redraw = true;
+	while (!g_end && wlwin_step(&a.win, 500)) {
+		int at = (int)a.hole;
+		if (at <= 0 && placed > 0)
+			break;                                                  /* the hunt is over */
+		if (at > 0 && at != placed) {
+			placed = at;
+			wlwin_place_self(&a.win, at - HOLE_W / 2, 0);
+			a.win.redraw = true;
+		}
+	}
+	wlwin_destroy(&a.win);
+	return 0;
 }
 
 static int run(uint32_t seed)
@@ -786,7 +904,10 @@ static int shot(const char *file, const char *pose)
 	pose_set(&m, pose);
 	enum { S = 4 };                                         /* (a sheet at four times: the mouse is small) */
 	static uint32_t px[W * H], big[(W * S) * (H * S)];
-	draw(&m, px, W);
+	if (!strcmp(pose, "hole"))
+		draw_hole(px, W);                                   /* (beside a walking mouse: the sizes) */
+	else
+		draw(&m, px, W);
 	for (int y = 0; y < H * S; y++)
 		for (int x = 0; x < W * S; x++) {
 			uint32_t p = px[(y / S) * W + x / S], a = p >> 24;
@@ -990,13 +1111,15 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--selftest"))
 			return selftest();
+		if (!strcmp(argv[i], "--hole"))
+			return run_hole();
 		if (!strcmp(argv[i], "--shot") && i + 2 < argc)
 			return shot(argv[i + 1], argv[i + 2]);
 		if (!strcmp(argv[i], "--seed") && i + 1 < argc) {
 			seed = (uint32_t)strtoul(argv[++i], NULL, 10);
 			continue;
 		}
-		fprintf(stderr, "usage: mellagui-mouse [--seed N] | --selftest | --shot FILE.ppm POSE\n");
+		fprintf(stderr, "usage: mellagui-mouse [--seed N] | --hole | --selftest | --shot FILE.ppm POSE|hole\n");
 		return 1;
 	}
 	signal(SIGPIPE, SIG_IGN);

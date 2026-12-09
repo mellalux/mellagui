@@ -918,6 +918,7 @@ void lm_wm_tom_sync(struct lm_wm *wm);
 int lm_wm_tom_span(const struct lm_wm *wm);
 void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n);       /* the read-only setting `tom-dock` */
 bool lm_wm_tom_hidden(const struct lm_wm *wm);                         /* the read-only setting `tom-hidden` */
+int lm_wm_tom_hole(const struct lm_wm *wm);                            /* the read-only setting `tom-hole` */
 unsigned lm_wm_tom_notes(const struct lm_wm *wm);                      /* the read-only setting `tom-notes` */
 void lm_wm_perch_surface(struct lm_wm *wm, struct lm_surface *surface, int32_t on);       /* mellagui_menu_v1 `perch` (menu.h) */
 void lm_wm_catch_surface(struct lm_wm *wm, struct lm_surface *surface);                     /* mellagui_menu_v1 `catch` (menu.h): a cat pounced */

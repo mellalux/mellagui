@@ -647,6 +647,7 @@ struct lm_wm *lm_wm_create(struct lm_server *srv)
     lm_list_init(&wm->windows);
     lm_list_init(&wm->popups);
     wm->hover_panel_ws = -1;
+    wm->hunt_hole = -1;
     wm->osk_hover = wm->osk_down = -1;
     wm->hover_dock = -1;
     wm->gad[LM_GADGET_CLIPBOARD].visible = srv->config.gadget;

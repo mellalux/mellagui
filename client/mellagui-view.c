@@ -106,6 +106,7 @@ struct app {
     char dir[PATH_MAX];
     char **names;
     int n, cur;
+    long long stamp;                    /* modification time and size of the current file when it was loaded (a change of it loads it again: watch_event) */
     struct lm_image img;
     char err[160];
     bool fit;
@@ -269,6 +270,36 @@ static void scan_dir(struct app *a, const char *keep)           /* keep: name to
         if (!strcmp(a->names[i], keep))
             a->cur = i;
     th_reset(a);
+}
+
+/* The folder is read again with the small pictures that were made kept (both lists are sorted by name) and the strip where it was. */
+static void rescan_keep(struct app *a, const char *keep)
+{
+    char **on = a->names;
+    int n = a->n, tn = a->thn;
+    struct vthumb *ot = a->thm;
+    double sx = a->strip_x;
+    a->names = NULL;
+    a->n = 0;
+    a->thm = NULL;
+    a->thn = 0;
+    scan_dir(a, keep);
+    int j = 0;
+    for (int i = 0; i < a->n && a->thm; i++) {
+        while (j < n && strcmp(on[j], a->names[i]) < 0)
+            j++;
+        if (j < n && !strcmp(on[j], a->names[i]) && j < tn) {
+            a->thm[i] = ot[j];
+            ot[j].px = NULL;                                    /* (now the new list's) */
+        }
+    }
+    for (int k = 0; k < tn; k++)
+        free(ot[k].px);
+    free(ot);
+    for (int k = 0; k < n; k++)
+        free(on[k]);
+    free(on);
+    a->strip_x = sx;
 }
 
 /* ---- image, zoom ---------------------------------------------------------------------------------------------------- */
@@ -997,6 +1028,15 @@ static void fmt_time(char *out, size_t n, uint64_t ms)
         snprintf(out, n, "%02u:%02u", s / 60, s % 60);
 }
 
+/* Modification time (nanoseconds) and size of a file in one number; 0 when it is not there. */
+static long long file_stamp(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) != 0)
+        return 0;
+    return (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec + (long long)st.st_size;
+}
+
 static void load_current(struct app *a)
 {
     lm_img_free(&a->img);
@@ -1025,6 +1065,7 @@ static void load_current(struct app *a)
     if (a->n) {
         char path[PATH_MAX + 300];
         item_path(a, a->cur, path, sizeof(path));
+        a->stamp = file_stamp(path);
         if (is_video_name(a->names[a->cur])) {
             char why[160] = "";
             snprintf(g_ff_path, sizeof(g_ff_path), "%s", path);
@@ -1283,6 +1324,8 @@ static void paint_audio(struct app *a, struct wlwin *w, int vw, int vh, char *st
 
 /* ---- what is shown: a file (its folder, starting at it) or a folder (its newest picture) ---------------------------------------------------- */
 
+static void watch_folder(struct app *a);
+
 static void set_target(struct app *a, const char *arg, bool load)
 {
     struct stat st;
@@ -1304,6 +1347,7 @@ static void set_target(struct app *a, const char *arg, bool load)
         snprintf(a->dir, sizeof(a->dir), "%s", home && *home ? home : "/");   /* (for the Open card) */
         a->hold = netstream_hold(arg);
         th_reset(a);
+        watch_folder(a);
         if (load)
             load_current(a);
         return;
@@ -1322,6 +1366,7 @@ static void set_target(struct app *a, const char *arg, bool load)
             a->dir[--l] = 0;
     }
     scan_dir(a, keep);
+    watch_folder(a);
     if (load)
         load_current(a);
 }
@@ -1836,6 +1881,49 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     }
 }
 
+/* The folder of the pictures is watched (a network file has none): what a download, a terminal or another program makes, renames or removes there shows
+ * in the strip at once, as the list of the Open card does. */
+static void watch_folder(struct app *a)
+{
+    wlwin_watch_dir(&a->win, a->url[0] ? NULL : a->dir);
+}
+
+/* F5 or r: the folder again, and the current picture (it may have been changed) */
+static void refresh_folder(struct app *a)
+{
+    if (a->url[0]) {
+        load_current(a);
+        return;
+    }
+    scan_dir(a, NULL);                                          /* and on to the newest one */
+    load_current(a);
+}
+
+/* The folder changed: the names are read again and the strip keeps its small pictures. The picture on the screen stays unless it is gone (then the last
+ * one comes) or the file itself was written again (a picture that is saved over by the editor); a playing video or sound is not restarted. */
+static void watch_event(struct wlwin *w)
+{
+    struct app *a = w->data;
+    if (a->url[0])
+        return;
+    char name[512] = "";
+    if (a->n)
+        snprintf(name, sizeof(name), "%s", a->names[a->cur]);
+    rescan_keep(a, name[0] ? name : NULL);
+    bool present = a->n && name[0] && !strcmp(a->names[a->cur], name);
+    bool media = present && (is_video_name(name) || is_audio_name(name));
+    bool changed = !present;
+    if (present && !media) {
+        char path[PATH_MAX + 300];
+        item_path(a, a->cur, path, sizeof(path));
+        changed = file_stamp(path) != a->stamp;
+    }
+    if (changed)
+        load_current(a);
+    strip_show(a);
+    w->redraw = true;
+}
+
 static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *args)
 {
     struct app *a = w->data;
@@ -1932,10 +2020,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     } else if (c == 'f' || c == 'F') {
         a->fit = true;
         w->redraw = true;
-    } else if (c == 'r' || c == 'R') {
-        if (!a->url[0])
-            scan_dir(a, NULL);                          /* and on to the newest one */
-        load_current(a);
+    } else if (c == 'r' || c == 'R' || ks == LM_KS_F1 + 4) {
+        refresh_folder(a);
     }
 }
 
@@ -2394,12 +2480,13 @@ int main(int argc, char **argv)
     wlpicker_init(&a.pk, card_want);
     set_target(&a, arg, false);
 
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .watch = watch_event };
     if (wlwin_connect(&a.win, "mellagui-view", &ops, &a) < 0)
         return 1;
     if (wlwin_open(&a.win, "Images", "mellagui.view", 860, 520, 240, 160) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
+    watch_folder(&a);
     load_current(&a);
     while (a.win.running) {
         if (!wlwin_step(&a.win, 0))
@@ -2421,8 +2508,10 @@ int main(int argc, char **argv)
             timeout = timeout < 0 ? 50 : LM_MIN(timeout, 50);
         if (a.win.redraw && a.win.configured && !a.win.buffer_busy)
             timeout = 0;
-        struct pollfd pf[2] = { { .fd = wlc_fd(a.win.c), .events = POLLIN }, { .fd = a.ipc, .events = POLLIN } };
-        int pn = poll(pf, a.ipc >= 0 ? 2 : 1, timeout);
+        struct pollfd pf[4] = { { .fd = wlc_fd(a.win.c), .events = POLLIN }, { .fd = a.ipc, .events = POLLIN },
+                                { .fd = wlwin_watch_fd(&a.win, 0), .events = POLLIN }, { .fd = wlwin_watch_fd(&a.win, 1), .events = POLLIN } };
+        timeout = wlwin_watch_timeout(&a.win, timeout);         /* (the folders: a negative descriptor is skipped by poll) */
+        int pn = poll(pf, 4, timeout);
         if (pn > 0 && a.ipc >= 0 && (pf[1].revents & POLLIN))
             ipc_serve(&a);
     }

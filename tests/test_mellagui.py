@@ -36638,7 +36638,7 @@ class TestTom(Base):
         conf = os.path.join(tmp, 'mouse1.conf')
         with open(conf, 'w') as f:
             f.write('[dock]\nautohide = yes\n')
-        p, c, stop = self.private_compositor('mouse1', '--config', conf, env={'MELLAGUI_MOUSE_DUMP': dump, 'MELLAGUI_TOM_CLIMB': '1', 'MELLAGUI_HUNT_GAP_MS': '600', 'MELLAGUI_MOUSE_CALM': '1'})
+        p, c, stop = self.private_compositor('mouse1', '--config', conf, env={'MELLAGUI_MOUSE_DUMP': dump, 'MELLAGUI_TOM_CLIMB': '1', 'MELLAGUI_HUNT_GAP_MS': '600', 'MELLAGUI_MOUSE_CALM': '1', 'MELLAGUI_MEOW_WAV': os.path.join(tmp, 'mouse1.wav')})
 
         def cats():
             return [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom']
@@ -36669,6 +36669,7 @@ class TestTom(Base):
             m = re.match(r'Mice: (\d+) caught, (\d+) got away', label)
             self.assertTrue(m, label)
             return int(m.group(1)), int(m.group(2))
+        c.cmd('settings sound 1')
         c.cmd('settings tom 1')
         self.assertTrue(self.wait(lambda: len(cats()) == 1))
         time.sleep(0.5)
@@ -36698,6 +36699,7 @@ class TestTom(Base):
             time.sleep(8.0)                                                     # (the pointer at the menu would pet him and put him off the hunt)
         self.assertGreaterEqual(stats()[0], 2, open(dump).read() if os.path.exists(dump) else '')
         self.assertEqual(stats()[1], 0)
+        self.assertTrue(os.path.getsize(os.path.join(tmp, 'mouse1.wav')) > 10000)      # his growl at a lunge, the mouse's squeak at the catch (the last one is in the file)
         label, x, y = entry(menu(), 3)
         c.click(x, y)                                                           # the hunt off: the mouse that is out goes home
         self.assertTrue(self.wait(lambda: not mice() and not holes(), 5.0), (mice(), holes()))

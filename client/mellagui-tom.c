@@ -161,7 +161,8 @@ struct brain {
 	float lunge_from, lunge_to;     /* the lunge: from where to where (his left edge) */
 	float lunge_wait;               /* how long he crouches before the lunge */
 	bool catch_ask, catch_asked;    /* the program is to say `catch` (set when he lands); said for this lunge */
-	int catches;                    /* mice he has caught (the program's meow, the tests) */
+	int catches;                    /* mice he has caught (the tests) */
+	int growls, squeaks;            /* count up when a lunge begins (the growl) / a mouse is caught (its last squeak); the program plays them */
 };
 
 static float rnd(struct brain *b)
@@ -620,7 +621,7 @@ static void stalk_end(struct brain *b, float gap)
 static void brain_caught(struct brain *b)
 {
 	b->catches++;
-	b->meows++;
+	b->squeaks++;
 	b->pounce = b->walk = b->run = 0.0f;
 	b->stalking = false;
 	b->stalk_gap = b->eager ? 2.0f : 12.0f;
@@ -1543,6 +1544,7 @@ static void brain_tick(struct brain *b, float dt)
 				b->lunge_to = to + (to > b->x ? 25.0f : -25.0f);
 				b->lunge_to = LM_CLAMP(b->lunge_to, lo, hi);
 				b->catch_asked = false;
+				b->growls++;
 				b->pounce = dt;
 			}
 		}
@@ -1986,7 +1988,7 @@ struct app {
 	double cap_loud, cap_quiet, cap_not_before, beat_told;  /* since when there is something to hear (0 = not), and since when not; no new listening before; the beat said last */
 	unsigned notes;                         /* the setting tom-notes as last seen */
 	bool noted, startle;                    /* it has been seen; it grew */
-	int meows;                              /* brain.meows answered */
+	int meows, growls, squeaks;             /* brain.meows, .growls and .squeaks answered */
 	int input[20][4], ninput;               /* where the pointer finds him: the input region sent last */
 	struct ledge ledge[LEDGE_MAX];          /* mellagui_menu_v1 `ledges`, as it came */
 	int nledge;
@@ -2396,6 +2398,16 @@ static int run(uint32_t seed)
 			a.brain.catch_ask = false;
 			wlwin_catch_self(&a.win);
 		}
+		if (a.brain.growls != a.growls) {
+			a.growls = a.brain.growls;
+			if (a.sound)
+				lm_growl_play(a.brain.rng);
+		}
+		if (a.brain.squeaks != a.squeaks) {
+			a.squeaks = a.brain.squeaks;
+			if (a.sound)
+				lm_squeak_play(a.brain.rng);
+		}
 		if (a.brain.meows != a.meows) {
 			a.meows = a.brain.meows;
 			if (a.sound)
@@ -2778,6 +2790,20 @@ static int selftest(void)
 		brain_ledges(&b, &l, 1);
 		CHECK(!can_climb(&b, &b.ledge[0], 1) && can_climb(&b, &b.ledge[0], -1));
 	}
+	{       /* the growl: about a second, low, rough (loud enough, not clipping) and another one for another seed */
+		static int16_t a[LM_MEOW_MAX], b[LM_MEOW_MAX];
+		size_t na = lm_growl_render(a, LM_MEOW_MAX, 1), nb = lm_growl_render(b, LM_MEOW_MAX, 2);
+		CHECK(na > LM_MEOW_RATE * 7 / 10 && na < LM_MEOW_RATE * 12 / 10 && nb > LM_MEOW_RATE / 2);
+		int peak = 0, cross = 0;
+		for (size_t i = 0; i < na; i++) {
+			peak = LM_MAX(peak, abs(a[i]));
+			cross += i && (a[i] < 0) != (a[i - 1] < 0);
+		}
+		CHECK(peak > 5000 && peak < 12000);
+		float hz = (float)cross * 0.5f * LM_MEOW_RATE / (float)na;
+		CHECK(hz > 150.0f && hz < 2500.0f);                     /* (a low sound: nothing like the squeak) */
+		CHECK(abs(a[0]) < 300 && abs(a[na - 1]) < 300 && memcmp(a, b, 2 * LM_MIN(na, nb)));
+	}
 	{       /* the mouse hunt: a mouse on his floor is crept up on, he lunges, asks, and is pleased when told he got it; one that bolts is let go */
 		struct brain b;
 		brain_init(&b, 5, 1920.0f);
@@ -2799,6 +2825,7 @@ static int selftest(void)
 		CHECK(fabsf((b.x + TOM_W * 0.5f) - 1048.0f) < 120.0f);  /* he is where the mouse was */
 		b.catch_ask = false;
 		brain_caught(&b);
+		CHECK(b.growls == 1 && b.squeaks == 1);                 /* (a growl at the lunge, the mouse's last squeak at the catch) */
 		CHECK(b.catches == 1 && b.petted > 3.0f && !b.stalking && b.stalk_gap > 1.0f);
 		for (int i = 0; i < 60 * 3; i++)
 			brain_step(&b, 1.0f / 60.0f);

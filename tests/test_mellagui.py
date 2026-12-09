@@ -36628,6 +36628,119 @@ class TestTom(Base):
             c.abs(5, 100)
             time.sleep(0.3)
 
+    def test_the_mouse_program_passes_its_own_checks(self):
+        r = subprocess.run([os.path.join(os.path.dirname(BIN), 'mellagui-mouse'), '--selftest'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('selftest ok', r.stdout)
+
+    def test_the_mouse_hunt_lets_mice_out_and_the_cat_catches_them(self):
+        dump = os.path.join(tmp, 'mouse1.state')
+        conf = os.path.join(tmp, 'mouse1.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('mouse1', '--config', conf, env={'MELLAGUI_MOUSE_DUMP': dump, 'MELLAGUI_TOM_CLIMB': '1', 'MELLAGUI_HUNT_GAP_MS': '600', 'MELLAGUI_MOUSE_CALM': '1'})
+
+        def cats():
+            return [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom']
+
+        def mice():
+            return [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.mouse']
+
+        def menu():                                                             # a right click on the cat: he moves, so try a few places
+            c.abs(5, 100)
+            for _ in range(5):
+                for dy in (135, 120, 150, 105):
+                    for w in cats():
+                        c.click(w['x'] + 120, w['y'] + dy, 273)
+                        lines = c.cmd('dockmenu')
+                        if any('owner=5' in line for line in lines):
+                            return lines
+            self.fail('no menu on the cat')
+
+        def entry(lines, n):
+            line = next(l for l in lines if l.startswith('entry %d ' % n))
+            v = dict(part.split('=') for part in line.split('"')[2].split())
+            return line.split('"')[1], int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2
+
+        def stats():
+            label = entry(menu(), 4)[0]
+            c.key(1, True)                                                      # (Esc: the menu goes)
+            c.key(1, False)
+            m = re.match(r'Mice: (\d+) caught, (\d+) got away', label)
+            self.assertTrue(m, label)
+            return int(m.group(1)), int(m.group(2))
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: len(cats()) == 1))
+        time.sleep(0.5)
+        self.assertEqual(stats(), (0, 0))
+        self.assertFalse(mice())                                                # no hunt, no mouse
+        label, x, y = entry(menu(), 3)
+        self.assertEqual(label, 'Start the mouse hunt')
+        c.click(x, y)
+        self.assertTrue(self.wait(lambda: len(mice()) == 1, 10.0), mice())
+        m = mice()[0]
+        self.assertEqual((m['w'], m['h']), (96, 56))
+        self.assertTrue(self.wait(lambda: mice() and mice()[0]['y'] + mice()[0]['h'] == 500 or not mice(), 5.0))
+        label, x, y = entry(menu(), 3)
+        self.assertEqual(label, 'Stop the mouse hunt')
+        c.key(1, True)
+        c.key(1, False)
+        seen = set()
+        done = lambda: stats()[0] >= 2                                          # (two mice: one comes after the other; these never notice him)
+        self.assertTrue(self.wait(done, 150.0), (stats(), open(dump).read() if os.path.exists(dump) else ''))
+        self.assertEqual(stats()[1], 0)
+        label, x, y = entry(menu(), 3)
+        c.click(x, y)                                                           # the hunt off: the mouse that is out goes home
+        self.assertTrue(self.wait(lambda: not mice(), 5.0), mice())
+        time.sleep(1.5)
+        self.assertFalse(mice())                                                # (and no new one)
+
+    def test_a_mouse_is_picked_up_by_its_back_and_put_down_dazed(self):
+        dump = os.path.join(tmp, 'mouse2.state')
+        conf = os.path.join(tmp, 'mouse2.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('mouse2', '--config', conf, env={'MELLAGUI_MOUSE_DUMP': dump})
+        cl = Client(name='mouse2')
+        self.clients.append(cl)
+        Window(cl, 400, 120, title='shelf')
+        cl.wl.roundtrip()
+        first = next(w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.test')
+        c.abs(first['x'] + 60, first['y'] - 12)                                 # the window lower: a shelf
+        c.button(272, True)
+        c.abs(first['x'] + 60, first['y'] + 188)
+        c.button(272, False)
+        shelf = next(w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.test')
+
+        def mouse():
+            return next((w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.mouse'), None)
+
+        def said(key):
+            try:
+                return (' ' + open(dump).read()).split(' %s=' % key)[1].split()[0]
+            except (OSError, IndexError):
+                return ''
+        prog = subprocess.Popen([os.path.join(os.path.dirname(BIN), 'mellagui-mouse')], env=dict(os.environ, WAYLAND_DISPLAY='mouse2', MELLAGUI_MOUSE_DUMP=dump), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (prog.terminate(), prog.wait(timeout=5)))
+        self.assertTrue(self.wait(lambda: mouse(), 10.0))
+        time.sleep(0.5)
+        m = mouse()
+        self.assertEqual(m['y'] + m['h'], 500)
+        c.click(m['x'] + 2, m['y'] + 2)                                         # an empty corner of its window: not the mouse
+        time.sleep(0.2)
+        self.assertEqual(said('held'), '0')
+        m = mouse()
+        c.abs(m['x'] + 48, m['y'] + 36)                                         # on its back
+        c.button(272, True)
+        self.assertTrue(self.wait(lambda: said('held') == '1', 3.0), open(dump).read())
+        at = mouse()
+        self.assertEqual((at['x'], at['y']), (m['x'] + 48 - 48, m['y'] + 36 - 24))
+        c.abs(shelf['x'] + 100, shelf['y'] - 150)                               # over the shelf
+        c.button(272, False)
+        self.assertTrue(self.wait(lambda: said('held') == '0' and said('on') == str(shelf['id']), 5.0), open(dump).read())
+        self.assertTrue(self.wait(lambda: abs(mouse()['y'] + mouse()['h'] - 8 - (shelf['y'] - 28)) <= 4, 3.0), (mouse(), shelf))
+        self.assertTrue(self.wait(lambda: said('state') in ('daze', 'sit', 'run', 'nibble'), 3.0), open(dump).read())
+
     def test_he_is_stroked_and_chases_a_pointer_that_teases_him(self):
         dump = os.path.join(tmp, 'tom7.state')
         conf = os.path.join(tmp, 'tom7.conf')

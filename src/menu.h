@@ -28,6 +28,14 @@
  *                    he moves), 0 when let go; x, y as `place` has them for the floor, where the window is
  *   pointer(x, y, over)  (since 4, to Tom's program) where the pointer is: x from the floor's left end, y = how high above the floor; over = 1 when it
  *                    is on the cat himself (his input region) or a few pixels beside it, and nothing is over him. Sent as it moves (at most every 30 ms), not while he is not shown
+ *   crowd(list)      (since 5, to Tom's and the mouse's program, with the ledges) the others of the hunt: "x,y,on,w;..." - for a cat the mice, for a mouse
+ *                    the cats; x, y, on as that one's last `place` / `perch` (x from the floor's left end or the perched window's left edge, y above it),
+ *                    w its window's width. Same `on` = the same footing, so the numbers can be compared at once. Sent when they change, at most
+ *                    every 100 ms
+ *   catch(surface)   (since 5, from Tom's program) he has pounced at his feet: the compositor looks for a mouse of the same footing close to his
+ *                    mouth (CATCH_REACH x, CATCH_UP y); if there is one its window is closed, the count of the mice caught goes up and the cat is
+ *                    answered with caught(count). No mouse near: nothing
+ *   caught(count)    (since 5, to Tom's program) the pounce got a mouse; `count` = how many mice have been caught since the compositor started
  *   closed()         the menu went away without a choice (a click elsewhere, Esc, another menu, the screen was locked)
  *
  * One menu at a time; a new popup closes the old one (which gets `closed`). Served only to MellaGUI's own programs (lm_settings_client_allowed);
@@ -51,5 +59,7 @@ void lm_menu_closed(struct lm_server *srv);
 void lm_menu_ledges(struct lm_server *srv, struct lm_client *client, const char *list);
 void lm_menu_pointer(struct lm_server *srv, struct lm_client *client, int32_t x, int32_t y, bool over);
 void lm_menu_held(struct lm_server *srv, struct lm_client *client, bool on, int32_t x, int32_t y);
+void lm_menu_crowd(struct lm_server *srv, struct lm_client *client, const char *list);
+void lm_menu_caught(struct lm_server *srv, struct lm_client *client, int32_t count);
 
 #endif

@@ -289,6 +289,9 @@ struct lm_wm {
     struct lm_window *pet_held;         /* the cat the user carries by the scruff (`pet_grab`), NULL none */
     struct lm_pointer_grab pet_grab;
     int pet_span;                       /* the floor's width they were told last */
+    bool pet_hunt;                      /* the mouse hunt is on (the cat's menu): mice are let out one at a time */
+    int mice_caught, mice_away;         /* how many the cats caught / ran off the screen since the compositor started */
+    uint32_t hunt_at, mouse_spawned;    /* when the next mouse may come out; when one was started last (ms) */
     bool cal_pending;                   /* a click started it: show it when its window appears */
     uint64_t cal_pending_ms;
     struct lm_rect cal_clock;           /* where the clock was clicked (the calendar opens under it) */
@@ -525,8 +528,10 @@ void pet_gone(struct lm_wm *wm, struct lm_window *w);               /* any windo
 bool pet_any(const struct lm_wm *wm);                               /* is a cat on the screen (also one started by hand)? */
 bool pet_menu_press(struct lm_wm *wm, const struct lm_pick *pick);  /* a right press on a cat opens its menu */
 void pet_menu_open(struct lm_wm *wm, struct lm_window *w);          /* wm_menu.c */
-void pet_menu_chosen(struct lm_wm *wm, int which);                  /* ... 0 another cat, 1 shut down wm->menu_window's, 2 all */
+void pet_menu_chosen(struct lm_wm *wm, int which);                  /* ... 0 another cat, 1 shut down wm->menu_window's, 2 all, 3 the mouse hunt on / off */
 bool pet_room(const struct lm_wm *wm);                              /* may there be another cat? */
+bool pet_hunting(const struct lm_wm *wm);                           /* is the mouse hunt on? (the cat's menu) */
+int pet_mice_away(const struct lm_wm *wm);                          /* how many mice got away */
 void pet_follow(struct lm_wm *wm);                                  /* a window moved: Tom goes with the one he is on */
 bool pet_press(struct lm_wm *wm, const struct lm_pick *pick);        /* a left press on him picks him up; true = the click is his */
 void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick);      /* the pointer moved: tell the program (and whether it strokes him) */

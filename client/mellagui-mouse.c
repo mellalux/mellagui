@@ -1,0 +1,1004 @@
+/*
+ * mellagui-mouse: the quarry of Tom's mouse hunt. A mouse is a small see-through window (app id "mellagui.mouse", 96 x 56) that the compositor keeps
+ * where this program says, like Tom's (src/wm_pet.c: `place` / `perch` of mellagui_menu_v1, the `ledges` it is sent, the floor's width `tom-span`);
+ * it is started by the hunt (the cat's right-click menu), runs about the floor and the tops of the windows, and is told by `crowd` where the cats
+ * are (menu.h). It cannot climb: it falls off the edge of a window when it flees, never goes up.
+ *
+ *   - Not noticing a cat: it wanders (sit, sniff, run a little, nibble). A cat that comes slowly (stalks) is noticed late, one that runs or lunges at
+ *     once; a mouse nibbling notices half as well. `alert` runs up to 1 and the mouse flees: away from the cat, fast (faster than Tom runs), over the
+ *     edge of a window, off the end of the floor - which is a getaway: the program ends, the compositor counts a mouse that got away.
+ *   - Taken by the middle of the back (the compositor carries the window, `held`): it hangs, and put down it is dazed for a moment - the user can put it
+ *     in front of the cat.
+ *   - Caught: Tom's `catch` (the compositor decides) closes the window, which ends the program.
+ *
+ * Usage: mellagui-mouse [--seed N] | --selftest | --shot FILE.ppm POSE   ($MELLAGUI_MOUSE_DUMP: a line for the tests; $MELLAGUI_MOUSE_CALM: it never notices a cat)
+ */
+#include <math.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "wlwin.h"
+#include "../src/protocol.h"
+#include "../src/util.h"
+#include "../src/wlc.h"
+
+#define W LM_MOUSE_W
+#define H LM_MOUSE_H
+#define GY (H - 1 - FEET_UP)            /* the row of the feet */
+#define FEET_UP 8                       /* the feet are this far above the window's bottom edge (as the cat's paws: z = top - FEET_UP on a window) */
+#define PI_F 3.14159265f
+#define GRAVITY 1500.0f
+#define WALK_PXS 70.0f                  /* pixels a second */
+#define FLEE_PXS 310.0f                 /* faster than Tom runs (1.15 m/s of 140 px = 161) */
+#define LEDGE_MAX 24
+#define CAT_MAX 12
+#define NONE (-1000.0f)
+#define NOTICE_FAST 420.0f              /* how far a running cat is seen ... */
+#define NOTICE_SLOW 300.0f              /* ... and a stalking one */
+
+enum { M_SIT, M_RUN, M_NIBBLE, M_FLEE, M_FALL, M_HELD, M_DAZE, M_STATES };
+static const char *const state_name[M_STATES] = { "sit", "run", "nibble", "flee", "fall", "held", "daze" };
+
+struct ledge { int id; float wx, x0, x1, top, wr, bot; int sides; };
+struct cat { float x, y, w; int on; float seen_x, speed, seen_t; };   /* as `crowd` said; speed in pixels a second along the footing */
+
+struct mouse {
+	uint32_t rng;
+	int state;
+	float time, wait;
+	float x, z;                     /* the window's left edge along the floor, and how high above the floor its bottom is */
+	float dir;                      /* 1 faces right, -1 left */
+	float vz, vx;                   /* falling */
+	int on;                         /* a window's id, 0 the floor */
+	float on_wx, on_top;
+	float target;                   /* where the run goes (the middle, along the floor) */
+	float alert, twitch;            /* 0..1: the cat is noticed at 1; how sharp this mouse is (0.6 .. 1.5) */
+	float phase, run, nib, up, daze, swing;     /* the picture */
+	float clock;                    /* seconds since it was born */
+	float span;
+	float now;                      /* the clock `crowd` is stamped with */
+	struct ledge ledge[LEDGE_MAX];
+	int nledge;
+	struct cat cat[CAT_MAX];
+	int ncat;
+	bool gone;                      /* it got away */
+	bool fled_off;                  /* the fall that is on was a leap off a window while fleeing */
+	float fall_top;                 /* how high the fall began (a long one dazes) */
+};
+
+static float rnd(struct mouse *m)
+{
+	m->rng ^= m->rng << 13;
+	m->rng ^= m->rng >> 17;
+	m->rng ^= m->rng << 5;
+	return (float)(m->rng >> 8) / 16777216.0f;
+}
+
+static float mid_of(const struct mouse *m) { return m->x + W * 0.5f; }
+
+static void enter(struct mouse *m, int s)
+{
+	m->state = s;
+	m->time = 0.0f;
+}
+
+/* ---- where it can stand ---------------------------------------------------------------------------------------------------------- */
+
+static const struct ledge *ledge_of(const struct mouse *m, int id, float mid)
+{
+	for (int i = 0; i < m->nledge; i++)
+		if (m->ledge[i].id == id && mid >= m->ledge[i].x0 + 6.0f && mid <= m->ledge[i].x1 - 6.0f)
+			return &m->ledge[i];
+	return NULL;
+}
+
+static const struct ledge *window_of(const struct mouse *m, int id)
+{
+	for (int i = 0; i < m->nledge; i++)
+		if (m->ledge[i].id == id)
+			return &m->ledge[i];
+	return NULL;
+}
+
+/* The height of the window's bottom while the mouse stands on `id` here; NONE when that window is not under it. */
+static float support(const struct mouse *m)
+{
+	if (m->on <= 0)
+		return 0.0f;
+	const struct ledge *l = ledge_of(m, m->on, mid_of(m));
+	return l ? l->top - FEET_UP : NONE;
+}
+
+/* Where a fall from `z` ends: the highest footing that is not above it. */
+static float below(const struct mouse *m, float z, int *on)
+{
+	float best = 0.0f, mid = mid_of(m);
+	*on = 0;
+	for (int i = 0; i < m->nledge; i++) {
+		const struct ledge *l = &m->ledge[i];
+		float h = l->top - FEET_UP;
+		if (mid >= l->x0 + 6.0f && mid <= l->x1 - 6.0f && h <= z + 0.5f && h > best) {
+			best = h;
+			*on = l->id;
+		}
+	}
+	return best;
+}
+
+static void land(struct mouse *m, int on, float z)
+{
+	m->on = on;
+	m->z = z;
+	m->vz = m->vx = 0.0f;
+	if (on > 0) {
+		const struct ledge *l = window_of(m, on);
+		if (l) {
+			m->on_wx = l->wx;
+			m->on_top = l->top;
+		}
+	} else {
+		m->on_wx = m->on_top = 0.0f;
+	}
+}
+
+static void ledges_set(struct mouse *m, const struct ledge *list, int n)
+{
+	m->nledge = LM_MIN(n, LEDGE_MAX);
+	if (m->nledge > 0)
+		memcpy(m->ledge, list, (size_t)m->nledge * sizeof(list[0]));
+	if (m->on <= 0 || m->state == M_HELD)
+		return;
+	const struct ledge *l = window_of(m, m->on);
+	if (!l)
+		return;                 /* gone: it finds out by itself */
+	float d = l->wx - m->on_wx;
+	m->x += d;
+	m->target += d;
+	m->on_wx = l->wx;
+	m->on_top = l->top;
+	m->z = l->top - FEET_UP;        /* (up and down with it) */
+}
+
+/* "x,y,on,w;..." (menu.h `crowd`): the cats. x is from the footing's left edge (the window's, or the floor's), y above it. */
+static void crowd_set(struct mouse *m, const char *list, float now)
+{
+	struct cat old[CAT_MAX];
+	int nold = m->ncat;
+	memcpy(old, m->cat, sizeof(old));
+	m->ncat = 0;
+	int x, y, on, w, used;
+	while (m->ncat < CAT_MAX && sscanf(list, "%d,%d,%d,%d;%n", &x, &y, &on, &w, &used) == 4) {
+		struct cat c = { (float)x, (float)y, (float)w, on, (float)x, 0.0f, now };
+		int best = -1;
+		float bd = 90.0f;                       /* the same cat as before: the nearest one that is on the same footing */
+		for (int i = 0; i < nold; i++)
+			if (old[i].on == on && fabsf(old[i].x - c.x) < bd) {
+				bd = fabsf(old[i].x - c.x);
+				best = i;
+			}
+		if (best >= 0) {
+			float dt = now - old[best].seen_t;
+			float v = dt > 0.02f ? fabsf(c.x - old[best].x) / dt : old[best].speed;
+			c.speed = old[best].speed + (v - old[best].speed) * 0.6f;
+		}
+		m->cat[m->ncat++] = c;
+		list += used;
+	}
+}
+
+/* ---- what it does ---------------------------------------------------------------------------------------------------------------- */
+
+/* The cat that matters: on the same footing, near the ground (not in the air over it), the nearest. NULL none. d = along the footing from the mouse's middle. */
+static const struct cat *cat_near(const struct mouse *m, float *d)
+{
+	const struct cat *best = NULL;
+	float mid = m->x - (m->on > 0 ? m->on_wx : 0.0f) + W * 0.5f;
+	for (int i = 0; i < m->ncat; i++) {
+		const struct cat *c = &m->cat[i];
+		if (c->on != m->on || c->y > 130.0f)
+			continue;
+		float dd = c->x + c->w * 0.5f - mid;
+		if (!best || fabsf(dd) < fabsf(*d)) {
+			best = c;
+			*d = dd;
+		}
+	}
+	return best;
+}
+
+/* Where it may walk to: the middle stays in [lo, hi]. */
+static void range_of(const struct mouse *m, float *lo, float *hi)
+{
+	*lo = 40.0f;
+	*hi = m->span - 40.0f;
+	if (m->on > 0) {
+		const struct ledge *l = ledge_of(m, m->on, mid_of(m));
+		if (l) {
+			*lo = l->x0 + 24.0f;
+			*hi = l->x1 - 24.0f;
+		} else {
+			*lo = *hi = mid_of(m);
+		}
+		if (*hi < *lo)
+			*lo = *hi = (*lo + *hi) * 0.5f;
+	}
+}
+
+static void pick_next(struct mouse *m)
+{
+	float r = rnd(m);
+	m->wait = 0.8f + 2.4f * rnd(m);
+	if (r < 0.5f) {
+		float lo, hi, mid = mid_of(m);
+		range_of(m, &lo, &hi);
+		m->target = lo + (hi - lo) * rnd(m);
+		if (fabsf(m->target - mid) < 40.0f)
+			m->target = mid + (mid < (lo + hi) * 0.5f ? 90.0f : -90.0f);
+		m->target = m->target < lo ? lo : m->target > hi ? hi : m->target;
+		enter(m, M_RUN);
+	} else if (r < 0.78f) {
+		m->wait = 1.6f + 2.2f * rnd(m);
+		enter(m, M_NIBBLE);
+	} else {
+		enter(m, M_SIT);
+	}
+}
+
+static float toward(float v, float to, float step)
+{
+	return v < to ? LM_MIN(v + step, to) : LM_MAX(v - step, to);
+}
+
+/* How much of the cat's coming the mouse takes in this second, 0 .. about 2. */
+static float noticing(const struct mouse *m, const struct cat *c, float d)
+{
+	float dist = fabsf(d), speed = c->speed;
+	float k = m->twitch * (m->state == M_NIBBLE ? 0.8f : 1.0f);
+	if (dist < 70.0f)
+		return 3.0f * k;                                                /* on top of it */
+	if (speed > 110.0f)                                                 /* running, a lunge */
+		return dist < NOTICE_FAST ? 2.6f * k * (1.0f - dist / NOTICE_FAST) + 0.3f * k : 0.0f;
+	if (dist < NOTICE_SLOW && speed > 10.0f)                            /* a stalk: slowly; a cat that sits still is not seen as a danger */
+		return (speed > 30.0f ? 1.6f : 0.2f) * k * (1.0f - dist / NOTICE_SLOW);
+	return 0.0f;
+}
+
+static void flee_start(struct mouse *m, float away)
+{
+	m->dir = away >= 0.0f ? 1.0f : -1.0f;
+	m->alert = 1.0f;
+	enter(m, M_FLEE);
+}
+
+static void step(struct mouse *m, float dt)
+{
+	m->clock += dt;
+	m->time += dt;
+	m->now += dt;
+	for (int i = 0; i < m->ncat; i++)
+		if (m->now - m->cat[i].seen_t > 0.35f)
+			m->cat[i].speed *= 1.0f - LM_MIN(dt * 6.0f, 1.0f);              /* (no news = it stands still) */
+	if (m->state == M_HELD) {
+		m->run = m->nib = m->up = 0.0f;
+		m->alert = 0.0f;
+		return;
+	}
+	if (m->state == M_FALL) {
+		float was = m->z;
+		m->fall_top = LM_MAX(m->fall_top, m->z);
+		m->vz -= GRAVITY * dt;
+		m->z += m->vz * dt;
+		m->x += m->vx * dt;
+		m->run = toward(m->run, 0.0f, dt * 4.0f);
+		if (m->vz <= 0.0f) {
+			int on;
+			float h = below(m, was, &on);
+			if (m->z <= h) {
+				float drop = m->fall_top - h;
+				bool leapt = m->fled_off;
+				m->fled_off = false;
+				land(m, on, h);
+				if (leapt)
+					enter(m, M_FLEE);       /* (it runs on: the cat is still behind it) */
+				else if (drop > 120.0f) {
+					m->daze = 1.0f;
+					m->wait = 0.8f;
+					enter(m, M_DAZE);
+				} else {
+					pick_next(m);
+				}
+			}
+		}
+		return;
+	}
+	float under = support(m);                                               /* its window went from under it */
+	if (m->on > 0 && under == NONE) {
+		m->on = 0;
+		m->vz = m->vx = 0.0f;
+		m->fall_top = m->z;
+		enter(m, M_FALL);
+		return;
+	}
+	if (m->on > 0)
+		m->z = under;
+	m->twitch = m->twitch;
+	float d = 0.0f;
+	const struct cat *c = m->state == M_DAZE ? NULL : cat_near(m, &d);
+	if (c) {
+		float gain = noticing(m, c, d);
+		m->alert = gain > 0.0f ? LM_MIN(m->alert + gain * dt, 1.2f) : LM_MAX(m->alert - 0.35f * dt, 0.0f);
+		if (m->alert >= 1.0f && m->state != M_FLEE)
+			flee_start(m, -d);
+	} else if (m->state != M_FLEE) {
+		m->alert = LM_MAX(m->alert - 0.5f * dt, 0.0f);
+	}
+	m->up = toward(m->up, m->alert > 0.3f || m->state == M_SIT ? LM_MIN(m->alert * 1.5f, 1.0f) * 0.7f + (m->state == M_SIT ? 0.3f : 0.0f) : 0.0f, dt * 5.0f);
+	switch (m->state) {
+	case M_DAZE:
+		m->run = m->nib = 0.0f;
+		m->daze = 1.0f;
+		m->alert = 0.0f;
+		if (m->time >= 1.6f) {
+			m->daze = 0.0f;
+			pick_next(m);
+		}
+		break;
+	case M_SIT:
+		m->run = toward(m->run, 0.0f, dt * 6.0f);
+		m->nib = toward(m->nib, 0.0f, dt * 5.0f);
+		if (m->time >= m->wait)
+			pick_next(m);
+		break;
+	case M_NIBBLE:
+		m->run = toward(m->run, 0.0f, dt * 6.0f);
+		m->nib = toward(m->nib, 1.0f, dt * 5.0f);
+		m->phase += dt * 22.0f;
+		if (m->time >= m->wait) {
+			m->nib = 0.0f;
+			pick_next(m);
+		}
+		break;
+	case M_RUN: {
+		float mid = mid_of(m), left = fabsf(m->target - mid), stepx = LM_MIN(WALK_PXS * 1.6f * dt, left);
+		m->nib = toward(m->nib, 0.0f, dt * 6.0f);
+		m->dir = m->target >= mid ? 1.0f : -1.0f;
+		m->x += m->dir * stepx;
+		m->run = toward(m->run, 0.55f, dt * 6.0f);
+		m->phase += stepx * 0.28f;
+		if (left < 2.0f) {
+			m->wait = 0.8f + 1.8f * rnd(m);
+			enter(m, M_SIT);
+		}
+		break;
+	}
+	case M_FLEE: {
+		float lo, hi, mid = mid_of(m);
+		range_of(m, &lo, &hi);
+		m->nib = 0.0f;
+		m->run = toward(m->run, 1.0f, dt * 10.0f);
+		m->x += m->dir * FLEE_PXS * dt;
+		m->phase += FLEE_PXS * dt * 0.2f;
+		mid = mid_of(m);
+		if (m->on > 0) {
+			const struct ledge *l = window_of(m, m->on);
+			if (!l || mid < l->x0 + 6.0f || mid > l->x1 - 6.0f) {   /* off the edge: a leap down, running on */
+				m->vx = m->dir * FLEE_PXS * 0.8f;
+				m->vz = 120.0f;
+				m->on = 0;
+				m->fled_off = true;
+				m->fall_top = m->z;
+				enter(m, M_FALL);
+			}
+		} else if (mid < 8.0f || mid > m->span - 8.0f) {
+			m->gone = true;                                         /* the hole in the wall: it got away */
+		}
+		if (c && m->time > 1.0f && fabsf(d) > NOTICE_FAST + 80.0f && m->alert < 0.3f) {
+			m->wait = 1.0f;
+			enter(m, M_SIT);
+		}
+		if (!c && m->time > 1.5f)
+			enter(m, M_SIT);
+		m->alert = c ? LM_MAX(m->alert - 0.4f * dt, 0.5f) : m->alert;
+		break;
+	}
+	default:
+		break;
+	}
+	m->swing = toward(m->swing, 0.0f, dt * 2.0f);
+}
+
+/* ---- the picture ----------------------------------------------------------------------------------------------------------------- */
+
+struct pix { float r, g, b, a; };                       /* premultiplied */
+
+static struct pix g_img[H][W];
+
+static void put(int x, int y, float r, float g, float b, float cov)
+{
+	if (x < 0 || y < 0 || x >= W || y >= H || cov <= 0.0f)
+		return;
+	cov = cov > 1.0f ? 1.0f : cov;
+	struct pix *p = &g_img[y][x];
+	p->r = r * cov + p->r * (1.0f - cov);
+	p->g = g * cov + p->g * (1.0f - cov);
+	p->b = b * cov + p->b * (1.0f - cov);
+	p->a = cov + p->a * (1.0f - cov);
+}
+
+/* `grow` > 0 = the dark rim pass (every shape a little bigger and in the rim colour). */
+static void ell(float cx, float cy, float rx, float ry, float rot, const float *col, float grow)
+{
+	float rr = grow > 0.0f ? 0.2f : 1.0f;
+	float c = cosf(rot), s = sinf(rot), ex = rx + grow, ey = ry + grow;
+	float ext = LM_MAX(ex, ey) + 1.0f;
+	for (int y = (int)(cy - ext); y <= (int)(cy + ext); y++)
+		for (int x = (int)(cx - ext); x <= (int)(cx + ext); x++) {
+			float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+			float u = (dx * c + dy * s) / ex, v = (-dx * s + dy * c) / ey;
+			float d = sqrtf(u * u + v * v);
+			float cov = (1.0f - d) * LM_MIN(ex, ey) + 0.5f;
+			if (cov > 0.0f)
+				put(x, y, col[0] * (grow > 0.0f ? rr : 1.0f), col[1] * (grow > 0.0f ? rr : 1.0f), col[2] * (grow > 0.0f ? rr : 1.0f), cov);
+		}
+}
+
+static void cap(float x0, float y0, float x1, float y1, float r0, float r1, const float *col, float grow)
+{
+	float minx = LM_MIN(x0, x1) - LM_MAX(r0, r1) - grow - 1.0f, maxx = LM_MAX(x0, x1) + LM_MAX(r0, r1) + grow + 1.0f;
+	float miny = LM_MIN(y0, y1) - LM_MAX(r0, r1) - grow - 1.0f, maxy = LM_MAX(y0, y1) + LM_MAX(r0, r1) + grow + 1.0f;
+	float vx = x1 - x0, vy = y1 - y0, len2 = vx * vx + vy * vy;
+	for (int y = (int)miny; y <= (int)maxy; y++)
+		for (int x = (int)minx; x <= (int)maxx; x++) {
+			float px = x + 0.5f - x0, py = y + 0.5f - y0;
+			float t = len2 > 0.0f ? (px * vx + py * vy) / len2 : 0.0f;
+			t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+			float dx = px - vx * t, dy = py - vy * t, d = sqrtf(dx * dx + dy * dy);
+			float r = r0 + (r1 - r0) * t + grow;
+			float cov = r - d + 0.5f;
+			if (cov > 0.0f)
+				put(x, y, col[0] * (grow > 0.0f ? 0.2f : 1.0f), col[1] * (grow > 0.0f ? 0.2f : 1.0f), col[2] * (grow > 0.0f ? 0.2f : 1.0f), cov);
+		}
+}
+
+static const float FUR[3] = { 0.58f, 0.52f, 0.46f }, BELLY[3] = { 0.80f, 0.74f, 0.68f }, PINK[3] = { 0.93f, 0.62f, 0.66f }, DARK[3] = { 0.10f, 0.08f, 0.08f }, WHITE[3] = { 0.95f, 0.95f, 0.95f };
+
+/* One pass of the mouse facing right, the feet on row `gy`. */
+static void draw_pass(const struct mouse *m, float grow, float t)
+{
+	float run = m->run, nib = m->nib, up = m->up, ph = m->phase;
+	bool held = m->state == M_HELD;
+	float lift = held ? 9.0f : 0.0f;                       /* a mouse that hangs: its feet are off the ground */
+	float gy = (float)GY - lift;
+	float bounce = run > 0.2f ? fabsf(sinf(ph)) * 2.0f * run : 0.0f;
+	float bx = 44.0f, by = gy - 12.0f - bounce + nib * 2.0f;
+	float hx = 69.0f + run * 3.0f - nib * 3.0f, hy = by - 2.0f - up * 6.0f + nib * 9.0f;
+	float sw = held ? m->swing : 0.0f;
+	/* tail */
+	{
+		float px = bx - 24.0f, py = by + 3.0f;
+		float lastx = px, lasty = py;
+		for (int i = 1; i <= 12; i++) {
+			float k = (float)i / 12.0f;
+			float wave = sinf(ph * 0.5f + k * 5.0f + t * 2.0f * (1.0f + run)) * (2.0f + 3.0f * k) * (held ? 1.4f : 1.0f);
+			float x = px - (float)i * 1.55f * (1.0f - 0.2f * run) + sw * k * 10.0f;
+			float y = held ? py + (float)i * 1.5f + wave * 0.35f : LM_MIN(py + (float)i * 0.5f + wave * (run > 0.3f ? 0.5f : 1.0f) - run * 4.0f * k, gy);
+			cap(lastx, lasty, x, y, 2.3f - 1.3f * (k - 1.0f / 12.0f), 2.3f - 1.3f * k, PINK, grow);
+			lastx = x;
+			lasty = y;
+		}
+	}
+	/* legs: two pairs that swap when it runs; dangling when held */
+	for (int i = 0; i < 4; i++) {
+		float side = i < 2 ? 1.0f : 0.0f;               /* front or back pair */
+		float far_ = (i & 1) ? 0.0f : 1.0f;
+		float off = sinf(ph + (side > 0.5f ? 0.0f : PI_F) + far_ * 1.2f) * run * 8.0f;
+		float lx = (side > 0.5f ? 60.0f : 29.0f) + off + (far_ > 0.5f ? 4.0f : 0.0f);
+		float ly = gy - 1.0f - (held ? -3.0f : (off > 0.0f ? off * 0.25f : 0.0f));
+		if (nib > 0.2f && side > 0.5f)
+			ly = by + 2.0f, lx = hx - 8.0f;                     /* the fore paws are at the mouth */
+		ell(lx, ly, 4.6f, 2.6f, 0.0f, far_ > 0.5f ? PINK : FUR, grow);
+	}
+	/* body */
+	ell(bx, by, 25.0f + run * 3.0f, 12.0f - run * 1.5f, sw * 0.4f, FUR, grow);
+	if (grow == 0.0f)
+		ell(bx + 2.0f, by + 6.0f, 18.0f, 5.0f, 0.0f, BELLY, 0.0f);
+	/* head, snout, ear */
+	ell(hx, hy, 12.5f, 9.5f, 0.0f, FUR, grow);
+	ell(hx + 9.0f, hy + 2.0f, 8.0f, 5.0f, 0.12f - up * 0.1f, FUR, grow);
+	ell(hx - 4.0f, hy - 8.0f - up * 1.5f, 7.5f, 8.0f, -0.2f, FUR, grow);
+	if (grow == 0.0f) {
+		ell(hx - 4.0f, hy - 8.0f - up * 1.5f, 4.5f, 5.5f, -0.2f, PINK, 0.0f);
+		ell(hx + 16.5f, hy + 2.5f + nib, 2.7f, 2.3f, 0.0f, PINK, 0.0f);           /* the nose */
+		float ey = hy - 2.0f;
+		if (m->daze > 0.5f) {                                                      /* a dazed mouse: crossed eyes */
+			cap(hx + 5.0f, ey - 2.5f, hx + 9.0f, ey + 1.5f, 0.7f, 0.7f, DARK, 0.0f);
+			cap(hx + 9.0f, ey - 2.5f, hx + 5.0f, ey + 1.5f, 0.7f, 0.7f, DARK, 0.0f);
+		} else if (fmodf(t, 4.3f) < 0.12f) {                                       /* a blink */
+			cap(hx + 4.5f, ey, hx + 9.5f, ey, 0.7f, 0.7f, DARK, 0.0f);
+		} else {
+			ell(hx + 7.0f, ey, 2.6f + up * 0.4f, 2.8f + up * 0.6f, 0.0f, DARK, 0.0f);
+			ell(hx + 7.8f, ey - 1.0f, 0.9f, 0.9f, 0.0f, WHITE, 0.0f);
+		}
+		for (int i = -1; i <= 1; i++)                                              /* whiskers */
+			cap(hx + 13.0f, hy + 3.0f, hx + 24.0f, hy + 3.0f + (float)i * 4.0f + (nib > 0.2f ? sinf(ph) * 1.5f : 0.0f), 0.35f, 0.35f, WHITE, 0.0f);
+	}
+}
+
+/* Paints the mouse into `dst` (W x H, premultiplied ARGB); dir < 0 faces left. */
+static void draw(const struct mouse *m, uint32_t *dst, int stride)
+{
+	memset(g_img, 0, sizeof(g_img));
+	float t = m->clock;
+	draw_pass(m, 1.2f, t);
+	draw_pass(m, 0.0f, t);
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++) {
+			const struct pix *p = &g_img[y][m->dir < 0.0f ? W - 1 - x : x];
+			uint32_t a = (uint32_t)(p->a * 255.0f + 0.5f);
+			uint32_t r = (uint32_t)(p->r * 255.0f + 0.5f), g = (uint32_t)(p->g * 255.0f + 0.5f), b = (uint32_t)(p->b * 255.0f + 0.5f);
+			r = LM_MIN(r, a);
+			g = LM_MIN(g, a);
+			b = LM_MIN(b, a);
+			dst[(size_t)y * stride + x] = a << 24 | r << 16 | g << 8 | b;
+		}
+}
+
+/* ---- the window ------------------------------------------------------------------------------------------------------------------ */
+
+struct app {
+	struct wlwin win;
+	uint32_t settings;
+	struct mouse m;
+	uint32_t seed;
+	bool born, screen_off, hidden;
+	float span;
+	int placed, placed_z, placed_on;
+	int input_dir;
+	double t0, last;
+};
+
+static double now_s(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
+{
+	(void)c;
+	(void)id;
+	struct app *a = data;
+	if (op != LM_MELLAGUI_SETTINGS_V1_EVT_VALUE)
+		return;
+	if (!strcmp(args[0].s, "screen-off"))
+		a->screen_off = !strcmp(args[1].s, "1");
+	else if (!strcmp(args[0].s, "tom-hidden"))
+		a->hidden = !strcmp(args[1].s, "1");
+	else if (!strcmp(args[0].s, "tom-span"))
+		a->span = (float)atoi(args[1].s);
+}
+
+static void on_global(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
+{
+	(void)ver;
+	struct app *a = w->data;
+	if (!strcmp(iface, "mellagui_settings_v1"))
+		a->settings = wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, settings_event, a);
+}
+
+static void on_ledges(struct wlwin *w, const char *list)
+{
+	struct app *a = w->data;
+	struct ledge l[LEDGE_MAX];
+	int n = 0, id, sides, used;
+	float wx, x0, x1, top, wr, bot;
+	while (n < LEDGE_MAX && sscanf(list, "%d,%f,%f,%f,%f,%f,%f,%d;%n", &id, &wx, &x0, &x1, &top, &wr, &bot, &sides, &used) == 8) {
+		if (id > 0 && x1 >= x0)
+			l[n++] = (struct ledge){ id, wx, x0, x1, top, wr, bot, sides };
+		list += used;
+	}
+	ledges_set(&a->m, l, n);
+}
+
+static void on_crowd(struct wlwin *w, const char *list)
+{
+	struct app *a = w->data;
+	crowd_set(&a->m, list, (float)(now_s() - a->t0));
+	a->m.now = (float)(now_s() - a->t0);
+}
+
+static void on_held(struct wlwin *w, bool on, int x, int y)
+{
+	struct app *a = w->data;
+	struct mouse *m = &a->m;
+	if (!a->born)
+		return;
+	if (on) {
+		if (m->state != M_HELD) {
+			m->state = M_HELD;
+			m->on = 0;
+			m->swing = 0.0f;
+			m->alert = 0.0f;
+		}
+		float v = ((float)x - m->x) * 0.02f;
+		m->swing = LM_CLAMP(m->swing - v, -0.8f, 0.8f);
+		m->x = (float)x;
+		m->z = (float)y;
+	} else if (m->state == M_HELD) {
+		m->x = (float)x;
+		m->z = (float)y;
+		m->vz = 0.0f;
+		m->vx = 0.0f;
+		m->fled_off = false;
+		m->fall_top = m->z;
+		enter(m, M_FALL);
+		a->placed = a->placed_z = a->placed_on = -2;
+	}
+}
+
+static void paint(struct wlwin *w)
+{
+	struct app *a = w->data;
+	if (!a->born)
+		return;
+	draw(&a->m, w->pixels, w->pw);
+	int dir = a->m.dir < 0.0f ? -1 : 1;
+	if (dir != a->input_dir) {
+		a->input_dir = dir;
+		int r[1][4] = { { dir > 0 ? 14 : 8, 18, 74, 31 } };
+		wlwin_input_rects(w, (const int (*)[4])r, 1);
+	}
+}
+
+static void dump(const struct app *a)
+{
+	const char *path = getenv("MELLAGUI_MOUSE_DUMP");
+	if (!path || !*path)
+		return;
+	FILE *f = fopen(path, "w");
+	if (!f)
+		return;
+	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d cats=%d alert=%d held=%d\n", state_name[a->m.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->m.nledge, a->m.ncat,
+		(int)lrintf(a->m.alert * 100.0f), a->m.state == M_HELD ? 1 : 0);
+	fclose(f);
+}
+
+static volatile sig_atomic_t g_end;
+
+static void on_end(int sig)
+{
+	(void)sig;
+	g_end = 1;
+}
+
+static void born(struct app *a)
+{
+	struct mouse *m = &a->m;
+	memset(m, 0, sizeof(*m));
+	m->rng = a->seed ? a->seed : 1u;
+	m->span = a->span;
+	m->dir = rnd(m) < 0.5f ? -1.0f : 1.0f;
+	m->twitch = getenv("MELLAGUI_MOUSE_CALM") ? 0.0f : 0.7f + 0.8f * rnd(m);       /* (the tests: it never notices a cat) */
+	m->x = 120.0f + (m->span - 340.0f) * rnd(m);
+	m->wait = 0.5f + 1.5f * rnd(m);
+}
+
+static int run(uint32_t seed)
+{
+	static struct app a;
+	static const struct wlwin_ops ops = { .global = on_global, .paint = paint, .ledges = on_ledges, .held = on_held, .crowd = on_crowd };
+	a.seed = seed;
+	a.placed = a.placed_z = a.placed_on = -2;
+	wlwin_argb();
+	if (wlwin_connect(&a.win, "mellagui-mouse", &ops, &a) < 0)
+		return 1;
+	if (!a.settings) {
+		fprintf(stderr, "mellagui-mouse: the compositor offers no mellagui_settings_v1 (or not to this program)\n");
+		return 1;
+	}
+	wlc_roundtrip(a.win.c);
+	if (wlwin_open(&a.win, "Mouse", "mellagui.mouse", W, H, W, H) < 0)
+		return 1;
+	a.t0 = a.last = now_s();
+	struct sigaction sa = { .sa_handler = on_end };
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+	int state = -1;
+	while (!g_end && wlwin_step(&a.win, a.screen_off || a.hidden ? 1000 : a.born && a.m.state != M_SIT ? 25 : 60)) {
+		double now = now_s();
+		float dt = (float)(now - a.last);
+		if (!a.born) {
+			if (a.span < 1.0f)
+				continue;
+			born(&a);
+			a.born = true;
+			a.win.redraw = true;
+		}
+		if (dt < 0.015f)
+			continue;
+		a.last = now;
+		if (a.screen_off || a.hidden)
+			continue;
+		dt = LM_MIN(dt, 0.1f);
+		for (float left = dt; left > 0.0f; left -= 1.0f / 60.0f)
+			step(&a.m, LM_MIN(left, 1.0f / 60.0f));
+		if (a.m.gone)
+			break;
+		int on = a.m.on, x, z;
+		if (on > 0) {
+			x = (int)lrintf(a.m.x - a.m.on_wx);
+			z = (int)lrintf(a.m.z - a.m.on_top);
+		} else {
+			x = (int)lrintf(a.m.x);
+			z = (int)lrintf(a.m.z);
+		}
+		bool moved = x != a.placed || z != a.placed_z || on != a.placed_on;
+		if (moved && a.m.state != M_HELD) {
+			a.placed = x;
+			a.placed_z = z;
+			if (on != a.placed_on)
+				wlwin_perch_self(&a.win, on);
+			a.placed_on = on;
+			wlwin_place_self(&a.win, x, z);
+		}
+		int now_state = a.m.state * 4 + (a.m.alert > 0.5f ? 1 : 0);
+		if (moved || state != now_state)
+			dump(&a);
+		state = now_state;
+		a.win.redraw = true;
+	}
+	wlwin_destroy(&a.win);
+	return 0;
+}
+
+/* ---- looking at it without a window; checks ---------------------------------------------------------------------------------------- */
+
+static void pose_set(struct mouse *m, const char *name)
+{
+	memset(m, 0, sizeof(*m));
+	m->dir = 1.0f;
+	m->span = 1920.0f;
+	m->clock = 1.0f;
+	if (!strcmp(name, "run"))
+		m->run = 1.0f, m->phase = 1.3f;
+	else if (!strcmp(name, "walk"))
+		m->run = 0.55f, m->phase = 0.7f;
+	else if (!strcmp(name, "nibble"))
+		m->nib = 1.0f;
+	else if (!strcmp(name, "alert"))
+		m->up = 1.0f, m->alert = 0.9f;
+	else if (!strcmp(name, "held"))
+		m->state = M_HELD, m->swing = 0.3f;
+	else if (!strcmp(name, "daze"))
+		m->daze = 1.0f, m->state = M_DAZE;
+	else if (!strcmp(name, "left"))
+		m->dir = -1.0f, m->run = 0.55f;
+}
+
+static int shot(const char *file, const char *pose)
+{
+	struct mouse m;
+	pose_set(&m, pose);
+	enum { S = 4 };                                         /* (a sheet at four times: the mouse is small) */
+	static uint32_t px[W * H], big[(W * S) * (H * S)];
+	draw(&m, px, W);
+	for (int y = 0; y < H * S; y++)
+		for (int x = 0; x < W * S; x++) {
+			uint32_t p = px[(y / S) * W + x / S], a = p >> 24;
+			uint32_t bg = ((x / 16 + y / 16) & 1) ? 0xd8 : 0xf4;                  /* (a chequer: the transparent parts show) */
+			uint32_t r = ((p >> 16) & 255) + bg * (255 - a) / 255, g = ((p >> 8) & 255) + bg * (255 - a) / 255, b = (p & 255) + bg * (255 - a) / 255;
+			big[(size_t)y * W * S + x] = LM_MIN(r, 255u) << 16 | LM_MIN(g, 255u) << 8 | LM_MIN(b, 255u);
+		}
+	FILE *f = fopen(file, "wb");
+	if (!f)
+		return 1;
+	fprintf(f, "P6\n%d %d\n255\n", W * S, H * S);
+	for (size_t i = 0; i < (size_t)W * S * H * S; i++)
+		fputc((int)(big[i] >> 16 & 255), f), fputc((int)(big[i] >> 8 & 255), f), fputc((int)(big[i] & 255), f);
+	fclose(f);
+	return 0;
+}
+
+static int g_fail;
+#define CHECK(c) do { if (!(c)) { g_fail++; fprintf(stderr, "selftest: %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+/* A cat that stalks: along the floor towards the mouse at `speed` pixels a second from `from` away, crouches 0.35 s at `lunge` away, then
+ * leaps over 0.55 s towards where the mouse is. true = the mouse is within the compositor's reach (110 px) of the cat's middle at the landing. */
+static bool stalk_once(uint32_t seed, float from, float speed, float lunge, bool nibbling)
+{
+	struct mouse m;
+	memset(&m, 0, sizeof(m));
+	m.rng = seed * 2654435761u + 1u;
+	m.span = 1920.0f;
+	m.twitch = 0.7f + 0.8f * rnd(&m);
+	m.x = 900.0f;
+	m.dir = 1.0f;
+	enter(&m, nibbling ? M_NIBBLE : M_SIT);
+	m.wait = 40.0f;
+	float cx = m.x + W * 0.5f - from, t = 0.0f;   /* (the compositor's reach is 130 px) */
+	char list[64];
+	float lunge_at = -1.0f;
+	for (int tick = 0; tick < 60 * 40; tick++) {
+		float dt = 1.0f / 60.0f, mid = m.x + W * 0.5f, d = mid - cx;
+		if (lunge_at < 0.0f && fabsf(d) <= lunge)
+			lunge_at = t;
+		if (lunge_at < 0.0f) {
+			cx += (d > 0 ? 1.0f : -1.0f) * speed * dt;
+		} else if (t - lunge_at >= 0.35f) {
+			float k = LM_MIN((t - lunge_at - 0.35f) / 0.55f, 1.0f);
+			cx += (d > 0 ? 1.0f : -1.0f) * LM_MIN(lunge * 1.2f * dt / 0.55f, fabsf(d));
+			if (k >= 1.0f)
+				return fabsf(m.x + W * 0.5f - cx) <= 130.0f;
+		}
+		if (tick % 7 == 0) {                                /* (what the compositor tells every ~120 ms) */
+			snprintf(list, sizeof(list), "%d,0,0,240;", (int)(cx - 120.0f));
+			crowd_set(&m, list, t);
+			m.now = t;
+		}
+		step(&m, dt);
+		t += dt;
+		if (m.gone)
+			return false;
+	}
+	return false;
+}
+
+static int selftest(void)
+{
+	/* the rules of the fall and the footing */
+	{
+		struct mouse m;
+		memset(&m, 0, sizeof(m));
+		m.span = 1920.0f;
+		m.rng = 7;
+		m.x = 500.0f;
+		struct ledge l = { 5, 400.0f, 420.0f, 900.0f, 300.0f, 900.0f, 100.0f, 3 };
+		ledges_set(&m, &l, 1);
+		int on;
+		float h = below(&m, 1000.0f, &on);
+		CHECK(on == 5 && fabsf(h - (300.0f - FEET_UP)) < 0.01f);
+		m.x = 1200.0f;
+		h = below(&m, 1000.0f, &on);
+		CHECK(on == 0 && h == 0.0f);
+		m.x = 500.0f;
+		m.z = 700.0f;
+		m.fall_top = m.z;
+		enter(&m, M_FALL);
+		for (int i = 0; i < 300 && m.state == M_FALL; i++)
+			step(&m, 1.0f / 60.0f);
+		CHECK(m.state != M_FALL && m.on == 5 && fabsf(m.z - (300.0f - FEET_UP)) < 0.01f);
+		/* the window goes: it falls to the floor */
+		ledges_set(&m, NULL, 0);
+		for (int i = 0; i < 300 && m.on != 0; i++)
+			step(&m, 1.0f / 60.0f);
+		for (int i = 0; i < 300; i++)
+			step(&m, 1.0f / 60.0f);
+		CHECK(m.on == 0 && m.z == 0.0f);
+	}
+	/* wandering for a long time: never off the floor, never a number that is not one */
+	{
+		struct mouse m;
+		memset(&m, 0, sizeof(m));
+		m.span = 1920.0f;
+		m.rng = 99;
+		m.twitch = 1.0f;
+		m.x = 800.0f;
+		for (int i = 0; i < 60 * 600; i++) {
+			step(&m, 1.0f / 60.0f);
+			if (!(isfinite(m.x) && isfinite(m.z)) || m.x + W * 0.5f < 0.0f || m.x + W * 0.5f > 1920.0f) {
+				CHECK(false);
+				break;
+			}
+		}
+		CHECK(!m.gone);
+	}
+	/* a cat that comes at a walking pace is mostly not noticed, one that runs at it is; a mouse that nibbles is caught the easier */
+	{
+		int slow = 0, fast = 0, nib = 0, n = 200;
+		for (int i = 0; i < n; i++) {
+			slow += stalk_once((uint32_t)i + 1u, 450.0f, 42.0f, 190.0f, false);
+			fast += stalk_once((uint32_t)i + 1u, 450.0f, 170.0f, 190.0f, false);
+			nib += stalk_once((uint32_t)i + 1u, 450.0f, 42.0f, 190.0f, true);
+		}
+		fprintf(stderr, "stalks: %d of %d caught at a stalk, %d running, %d at a nibbler\n", slow, n, fast, nib);
+		CHECK(slow >= n * 35 / 100 && slow <= n * 90 / 100);
+		CHECK(fast <= n * 25 / 100);
+		CHECK(nib >= slow);
+	}
+	/* fleeing off the end of the floor is a getaway */
+	{
+		struct mouse m;
+		memset(&m, 0, sizeof(m));
+		m.span = 1000.0f;
+		m.rng = 5;
+		m.x = 800.0f;
+		m.twitch = 1.0f;
+		char list[64];
+		for (int i = 0; i < 60 * 10 && !m.gone; i++) {
+			snprintf(list, sizeof(list), "%d,0,0,240;", (int)(m.x - 100.0f));      /* (a cat on its heels, running) */
+			if (i % 7 == 0) {
+				crowd_set(&m, list, (float)i / 60.0f);
+				m.now = (float)i / 60.0f;
+			}
+			step(&m, 1.0f / 60.0f);
+		}
+		CHECK(m.gone);
+	}
+	/* a mouse taken by its back does not move by itself; put down it is dazed, and then goes on */
+	{
+		struct mouse m;
+		memset(&m, 0, sizeof(m));
+		m.span = 1920.0f;
+		m.rng = 3;
+		m.state = M_HELD;
+		m.x = 700.0f;
+		m.z = 200.0f;
+		for (int i = 0; i < 120; i++)
+			step(&m, 1.0f / 60.0f);
+		CHECK(m.x == 700.0f && m.z == 200.0f && m.state == M_HELD);
+		m.state = M_FALL;
+		m.fled_off = false;
+		m.fall_top = m.z;
+		for (int i = 0; i < 400 && m.z > 0.0f; i++)
+			step(&m, 1.0f / 60.0f);
+		CHECK(m.z == 0.0f && m.state == M_DAZE);
+		for (int i = 0; i < 60 * 3; i++)
+			step(&m, 1.0f / 60.0f);
+		CHECK(m.state != M_DAZE);
+	}
+	/* the picture: solid enough to be hit, see-through at the corners, facing left is the mirror of facing right */
+	{
+		static uint32_t a[W * H], b[W * H];
+		struct mouse m;
+		pose_set(&m, "walk");
+		draw(&m, a, W);
+		int solid = 0;
+		for (int i = 0; i < W * H; i++)
+			solid += (a[i] >> 24) > 200;
+		CHECK(solid > 900 && solid < 2600);
+		CHECK((a[0] >> 24) == 0 && (a[W - 1] >> 24) == 0 && (a[(H - 1) * W] >> 24) == 0);
+		m.dir = -1.0f;
+		draw(&m, b, W);
+		bool mirror = true;
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W; x++)
+				mirror = mirror && a[y * W + x] == b[y * W + (W - 1 - x)];
+		CHECK(mirror);
+		for (int y = GY + 5; y < H; y++)                            /* the feet are on the row GY: only the rim below */
+			for (int x = 0; x < W; x++)
+				CHECK((a[y * W + x] >> 24) == 0);
+	}
+	if (g_fail) {
+		fprintf(stderr, "selftest: %d checks failed\n", g_fail);
+		return 1;
+	}
+	printf("mellagui-mouse selftest ok\n");
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	uint32_t seed = (uint32_t)time(NULL) ^ (uint32_t)getpid() << 12;
+	seed = (seed ^ seed >> 16) * 0x85ebca6bu;
+	seed = (seed ^ seed >> 13) * 0xc2b2ae35u;
+	seed ^= seed >> 16;
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--selftest"))
+			return selftest();
+		if (!strcmp(argv[i], "--shot") && i + 2 < argc)
+			return shot(argv[i + 1], argv[i + 2]);
+		if (!strcmp(argv[i], "--seed") && i + 1 < argc) {
+			seed = (uint32_t)strtoul(argv[++i], NULL, 10);
+			continue;
+		}
+		fprintf(stderr, "usage: mellagui-mouse [--seed N] | --selftest | --shot FILE.ppm POSE\n");
+		return 1;
+	}
+	signal(SIGPIPE, SIG_IGN);
+	return run(seed);
+}

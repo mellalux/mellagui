@@ -280,13 +280,15 @@ static void magnifier_menu_activate(struct lm_wm *wm, int which)
 /* Right click on a cat (Tom, wm_pet.c). */
 void pet_menu_open(struct lm_wm *wm, struct lm_window *w)
 {
-    static const char *const labels[3] = { "Another Tom", "Shut down", "Shut down all Toms" };
-    bool enabled[3] = { pet_room(wm), true, true };
+    char stats[48];
+    snprintf(stats, sizeof(stats), "Mice: %d caught, %d got away", lm_wm_mice_caught(wm), pet_mice_away(wm));
+    const char *labels[5] = { "Another Tom", "Shut down", "Shut down all Toms", pet_hunting(wm) ? "Stop the mouse hunt" : "Start the mouse hunt", stats };
+    bool enabled[5] = { pet_room(wm), true, true, true, false };
     double px = 0, py = 0;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
     struct lm_output *o = lm_output_nearest(wm->srv, px, py);
     int mw, mh;
-    if (!o || !menu_fill(wm, 5, "Tom", labels, enabled, 3, &mw, &mh))
+    if (!o || !menu_fill(wm, 5, "Tom", labels, enabled, 5, &mw, &mh))
         return;
     wm->menu_window = w;
     menu_place(wm, (int)px - 4, (int)py - 4, mw, mh, o);

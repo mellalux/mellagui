@@ -127,12 +127,19 @@ int tvremind_find(const struct tv_reminders *r, const char *url, int64_t start)
     return -1;
 }
 
+void tvremind_remove(struct tv_reminders *r, int i)
+{
+    if (i < 0 || i >= r->n)
+        return;
+    memmove(&r->v[i], &r->v[i + 1], (size_t)(r->n - i - 1) * sizeof(r->v[0]));
+    r->n--;
+}
+
 bool tvremind_toggle(struct tv_reminders *r, int kind, const char *chan, const char *url, int64_t start, int64_t stop, const char *title)
 {
     int i = tvremind_find(r, url, start);
     if (i >= 0) {
-        memmove(&r->v[i], &r->v[i + 1], (size_t)(r->n - i - 1) * sizeof(r->v[0]));
-        r->n--;
+        tvremind_remove(r, i);
         return false;
     }
     struct tv_reminder m = { .start = start, .stop = stop > start ? stop : start + 1800, .kind = kind };

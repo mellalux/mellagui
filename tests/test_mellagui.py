@@ -23990,6 +23990,36 @@ class TestTv(Base):
         st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 11)
         self.assertEqual([p[4] for p in st['spill']][:8], [0, 1, 2, 5, 10, 15, 20, 30])
 
+    def test_settings_list_the_reminders_and_delete_them(self):
+        self.proc = self.launch(tab=0)
+        now = int(time.time())
+        rows = [('ETV', 'Told Before', -600, 1), ('ETV2', 'Evening News', 3600, 0), ('Vikerraadio', 'Talk', 7200, 0), ('ETV', 'Film One', 10800, 0),
+                ('ETV+', 'Film Two', 14400, 0), ('ETV2', 'Night Film', 18000, 0), ('ETV', 'Morning', 90000, 0)]
+        with open(os.path.join(self.cfg, 'mellagui', 'tv-reminders'), 'w') as f:
+            f.write('lead = 5\n')
+            for k, (ch, title, dt, fired) in enumerate(rows):
+                f.write('r = %d\t%d\t%d\ttv\t%s\thttps://x/%d\t%s\n' % (now + dt, now + dt + 1800, fired, ch, k, title))
+        self.relaunch_with_config()
+        st = self.wait(lambda s: 8 in s['rail'] and s['reminders']['n'] == '7')
+        rx, ry, rw, rh = st['rail'][8]
+        self.click(rx + rw // 2, ry + rh // 2)
+        st = self.wait(lambda s: s['settings']['open'] == '1' and any(p[4] <= -100 for p in s.get('spill', [])))
+        dels = [p for p in st['spill'] if p[4] <= -100]
+        self.assertEqual([-100 - p[4] for p in dels], [0, 1, 2, 3, 4], 'five shown, by their start')
+        x, y, w, h, v = dels[1]                             # Evening News goes
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: s['reminders']['n'] == '6')
+        with open(os.path.join(self.cfg, 'mellagui', 'tv-reminders')) as f:
+            text = f.read()
+        self.assertNotIn('Evening News', text)
+        self.assertIn('Told Before', text)
+        win = [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.tv'][0]
+        x, y, w, h, v = [p for p in st['spill'] if p[4] <= -100][0]
+        ctl.abs(win['x'] + x - 100, win['y'] + y + 5)       # the wheel over the list shows the last one
+        ctl.cmd('axis v 15 1')
+        st = self.wait(lambda s: [p[4] for p in s.get('spill', []) if p[4] <= -100][-1] == -105)
+        self.assertEqual(len([p for p in st['spill'] if p[4] <= -100]), 5)
+
     def relaunch_with_config(self):
         """The window again, with the same configuration folder."""
         cfg = self.cfg

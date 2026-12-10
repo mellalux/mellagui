@@ -129,8 +129,10 @@ struct app {
     int help_hover, help_down;
     bool set_open;                                  /* the Settings card (reminders, quality) */
     int set_hover, set_down;                        /* its Close button */
-    struct { int x, y, w, h, v; } set_hit[16];      /* its choices: v = minutes before (>= 0), SET_BEST, SET_LIGHT */
+    struct { int x, y, w, h, v; } set_hit[32];      /* its choices: v = minutes before (>= 0), SET_BEST, SET_LIGHT, SET_DEL - reminder */
     int set_nhit, set_over;
+    int set_top;                                    /* the first reminder shown in its list */
+    struct { int x, y, w, h; } set_list;            /* the list (the wheel scrolls it) */
     /* the rail and the list are painted again only when something in them changed (a picture plays 25 times a second beside them) */
     uint32_t *side_px;
     size_t side_cap;
@@ -1492,7 +1494,7 @@ static const char *const HP_WELCOME[] = {
     "",
     "The programme guide (G, or the list button at the left) shows what is on: ERR's own schedules for ETV, ETV2, ETV+ and the radios Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4 and Raadio Tallinn, and for many TV channels of the world the guides of epgshare01.online. A row of the list shows the programme on the air and how far it is. A radio station without a guide lists there the titles it sends while it plays.",
     "",
-    "Reminders: open a programme to come in the guide and press Remind me (or R). A card tells you 5 minutes before it starts (Settings, the gear at the bottom left: how long before), also when this window is closed then (a small process without a window waits for it; it ends when no reminder is left). A bell marks the programmes you will be reminded of.",
+    "Reminders: open a programme to come in the guide and press Remind me (or R). A card tells you 5 minutes before it starts (Settings, the gear at the bottom left: how long before, and the list of your reminders, where x deletes one), also when this window is closed then (a small process without a window waits for it; it ends when no reminder is left). A bell marks the programmes you will be reminded of.",
     "",
     "Some programmes are not allowed on the internet: ETV then shows a picture that says so for as long as the programme lasts. Some channels of the world lists show only in their own country, and some of their addresses no longer work: the program says what the server answered.",
 };
@@ -1575,7 +1577,9 @@ static void help_close(struct app *a)
 
 /* ---- the Settings card: how long before a programme a reminder tells, the picture's quality ---- */
 
-enum { SET_BEST = -1, SET_LIGHT = -2 };
+enum { SET_BEST = -1, SET_LIGHT = -2, SET_DEL = -100 };  /* SET_DEL - i: the delete button of reminder i */
+#define SET_ROWS 5                                          /* reminders shown at once in the card */
+#define SET_ROW_H 28
 static const int SET_LEADS[] = { 0, 1, 2, 5, 10, 15, 30, 60 };
 
 static void set_quality(struct app *a, bool high)
@@ -1606,9 +1610,99 @@ static void set_lead(struct app *a, int min)
 
 static void set_rect(const struct app *a, struct wlcard *c)
 {
+    int rows = LM_MIN(a->rem.n, SET_ROWS);
     c->w = LM_MIN(640, a->win.bw - 16);
-    c->h = LM_MIN(a->win.bw < 600 ? 330 : 290, a->win.bh - 16);   /* (a narrow window: the minutes take two lines) */
+    c->h = LM_MIN((a->win.bw < 600 ? 330 : 290) + (rows ? rows * SET_ROW_H + 6 : 0), a->win.bh - 16);   /* (a narrow window: the minutes take two lines) */
     wlcard_center(&a->win, c);
+}
+
+/* the reminders by their start: idx[] gets indexes of a->rem.v; returns how many */
+static int set_order(const struct app *a, int *idx, int max)
+{
+    int n = 0;
+    for (int i = 0; i < a->rem.n && n < max; i++) {
+        int k = n++;
+        while (k > 0 && a->rem.v[idx[k - 1]].start > a->rem.v[i].start) {
+            idx[k] = idx[k - 1];
+            k--;
+        }
+        idx[k] = i;
+    }
+    return n;
+}
+
+/* "Today 20:00", "Tomorrow 06:30", "Sat 12.12. 21:00" */
+static void set_when(int64_t t, char *out, size_t n)
+{
+    time_t tt = (time_t)t, now = time(NULL), tom = now + 86400;
+    struct tm tm, tn, tt2;
+    localtime_r(&tt, &tm);
+    localtime_r(&now, &tn);
+    localtime_r(&tom, &tt2);
+    char hm[8];
+    strftime(hm, sizeof(hm), "%H:%M", &tm);
+    if (tm.tm_year == tn.tm_year && tm.tm_yday == tn.tm_yday)
+        snprintf(out, n, "Today %s", hm);
+    else if (tm.tm_year == tt2.tm_year && tm.tm_yday == tt2.tm_yday)
+        snprintf(out, n, "Tomorrow %s", hm);
+    else {
+        char d[24];
+        strftime(d, sizeof(d), "%a %d.%m.", &tm);
+        snprintf(out, n, "%s %s", d, hm);
+    }
+}
+
+/* the list of reminders with a delete button each (y: its top; returns the y after it) */
+static int set_reminders(struct app *a, int x, int y, int tw)
+{
+    struct wlwin *w = &a->win;
+    static int idx[512];
+    int n = set_order(a, idx, (int)LM_ARRAY_LEN(idx));
+    int rows = LM_MIN(n, SET_ROWS);
+    a->set_top = LM_CLAMP(a->set_top, 0, LM_MAX(0, n - rows));
+    a->set_list.x = x;
+    a->set_list.y = y;
+    a->set_list.w = tw;
+    a->set_list.h = rows * SET_ROW_H;
+    int64_t now = (int64_t)time(NULL);
+    int sbw = n > rows ? 8 : 0;                             /* a scroll bar when they are more than shown */
+    for (int r = 0; r < rows; r++) {
+        int i = idx[a->set_top + r], ry = y + r * SET_ROW_H;
+        const struct tv_reminder *m = &a->rem.v[i];
+        bool on = m->start <= now, told = m->fired;
+        wlwin_round_fill(w, x, ry + 1, tw - sbw - (sbw ? 4 : 0), SET_ROW_H - 2, 6, lm_mix_rgb(lm_theme.background, lm_theme.text, r % 2 ? 0.05 : 0.09));
+        char when[48], what[300];
+        set_when(m->start, when, sizeof(when));
+        uint32_t ink = told ? lm_theme.text_dim : lm_theme.text;
+        int ty = ry + (SET_ROW_H - LM_FONT_H) / 2;
+        wlwin_text_small(w, x + 10, ty, when, 0.85, told ? lm_theme.text_dim : lm_theme.text_bright, 128);
+        wlwin_text_small(w, x + 146, ty, m->chan, 0.85, ink, 120);
+        snprintf(what, sizeof(what), "%s%s", m->title, told && on ? "  (on now)" : told ? "  (told)" : on ? "  (on now)" : "");
+        int bx = x + tw - sbw - (sbw ? 4 : 0) - 30;
+        wlwin_text_small(w, x + 274, ty, what, 0.85, ink, bx - (x + 274) - 6);
+        if (a->set_nhit < (int)LM_ARRAY_LEN(a->set_hit)) {  /* the delete button: a round x */
+            bool over = a->set_over == a->set_nhit;
+            int bs = 22, by = ry + (SET_ROW_H - bs) / 2;
+            wlwin_round_fill(w, bx, by, bs, bs, bs / 2, over ? lm_theme.btn_red : lm_mix_rgb(lm_theme.background, lm_theme.text, 0.18));
+            uint32_t xc = over ? 0xffffff : lm_theme.text;
+            for (int k = -4; k <= 4; k++) {
+                wlwin_fill(w, bx + bs / 2 + k - 1, by + bs / 2 + k - 1, 2, 2, xc);
+                wlwin_fill(w, bx + bs / 2 + k - 1, by + bs / 2 - k - 1, 2, 2, xc);
+            }
+            a->set_hit[a->set_nhit].x = bx;
+            a->set_hit[a->set_nhit].y = by;
+            a->set_hit[a->set_nhit].w = bs;
+            a->set_hit[a->set_nhit].h = bs;
+            a->set_hit[a->set_nhit].v = SET_DEL - i;
+            a->set_nhit++;
+        }
+    }
+    if (sbw) {
+        int th = rows * SET_ROW_H, kh = LM_MAX(16, th * rows / n), ky = y + (th - kh) * a->set_top / LM_MAX(1, n - rows);
+        wlwin_round_fill(w, x + tw - sbw, y, sbw, th, sbw / 2, lm_mix_rgb(lm_theme.background, lm_theme.text, 0.08));
+        wlwin_round_fill(w, x + tw - sbw, ky, sbw, kh, sbw / 2, lm_mix_rgb(lm_theme.background, lm_theme.text, 0.35));
+    }
+    return y + rows * SET_ROW_H + 6;
 }
 
 /* a row of pill choices (kept for the pointer), on more lines when they do not fit before x1; *y = the last line's */
@@ -1675,17 +1769,16 @@ static void set_paint(struct app *a)
     }
     set_pills(a, x, &y, x + tw, lab, val, n, a->rem.lead);
     y += 36;
-    int waits = 0;
-    for (int i = 0; i < a->rem.n; i++)
-        waits += !a->rem.v[i].fired && a->rem.v[i].stop > (int64_t)time(NULL);
     char line[160];
-    if (waits)
-        snprintf(line, sizeof(line), "%d reminder%s wait%s. Set one in the programme guide (G): open a programme, then Remind me.", waits, waits == 1 ? "" : "s",
-                 waits == 1 ? "s" : "");
+    if (a->rem.n)
+        snprintf(line, sizeof(line), "Your reminders (%d; x deletes one). A new one: in the programme guide (G), open a programme, then Remind me.", a->rem.n);
     else
         snprintf(line, sizeof(line), "No reminder waits. Set one in the programme guide (G): open a programme, then Remind me.");
     wlwin_text_small(w, x, y, line, 0.8, lm_theme.text_dim, tw);
-    y += 30;
+    y += 22;
+    if (a->rem.n)
+        y = set_reminders(a, x, y, tw);
+    y += 8;
     wlwin_text_bold(w, x, y, "Picture quality", 1, lm_theme.text_bright, tw);
     y += 22;
     wlwin_text_small(w, x, y, "Of the channels that offer several (ERR's and many others):", 0.85, lm_theme.text_dim, tw);
@@ -1704,6 +1797,7 @@ static void set_open(struct app *a)
         return;
     a->set_open = true;
     a->set_hover = a->set_down = a->set_over = -1;
+    a->set_top = 0;
     a->search_focus = false;
     a->win.redraw = true;
 }
@@ -1725,7 +1819,15 @@ static int set_hit_at(const struct app *a, double px, double py)
 
 static void set_choose(struct app *a, int v)
 {
-    if (v == SET_BEST || v == SET_LIGHT)
+    if (v <= SET_DEL) {                                     /* a reminder deleted */
+        int i = SET_DEL - v;
+        if (i < a->rem.n) {
+            osd(a, "No reminder for %s", a->rem.v[i].title);
+            tvremind_remove(&a->rem, i);
+            tvremind_save(&a->rem);
+            a->set_over = -1;
+        }
+    } else if (v == SET_BEST || v == SET_LIGHT)
         set_quality(a, v == SET_BEST);
     else
         set_lead(a, v);
@@ -1737,8 +1839,14 @@ static void set_pointer(struct app *a, uint32_t op, const union lm_arg *args)
     struct wlcard c;
     set_rect(a, &c);
     a->win.redraw = true;
-    if (op == LM_WL_POINTER_EVT_AXIS)
+    if (op == LM_WL_POINTER_EVT_AXIS) {                     /* the wheel scrolls the reminders */
+        if (args[1].u == 0 && a->px >= a->set_list.x && a->px < a->set_list.x + a->set_list.w && a->py >= a->set_list.y &&
+            a->py < a->set_list.y + a->set_list.h) {
+            a->set_top += lm_fixed_to_double(args[2].f) > 0 ? 1 : -1;
+            a->set_over = -1;
+        }
         return;
+    }
     if (op != LM_WL_POINTER_EVT_BUTTON) {
         if (wlcard_drag_motion(&a->win, &c, a->px, a->py))
             return;

@@ -529,7 +529,10 @@ void pet_gone(struct lm_wm *wm, struct lm_window *w);               /* any windo
 bool pet_any(const struct lm_wm *wm);                               /* is a cat on the screen (also one started by hand)? */
 bool pet_menu_press(struct lm_wm *wm, const struct lm_pick *pick);  /* a right press on a cat opens its menu */
 void pet_menu_open(struct lm_wm *wm, struct lm_window *w);          /* wm_menu.c */
-void pet_menu_chosen(struct lm_wm *wm, int which);                  /* ... 0 another cat, 1 shut down wm->menu_window's, 2 all, 3 the mouse hunt on / off, 5 the score reset */
+#define PET_MENU_N 9                                                    /* the cat's menu: 0 another cat, 1 shut down wm->menu_window's, 2 all, 3 the mouse hunt on / off, */
+                                                                        /* 4..6 one, two or three mice at a time, 7 the score (dim), 8 the score reset */
+void pet_menu_chosen(struct lm_wm *wm, int which);
+int pet_hunt_mice(const struct lm_wm *wm);                          /* how many mice the hunt lets out at once (setting hunt-mice, 1..3) */
 bool pet_room(const struct lm_wm *wm);                              /* may there be another cat? */
 bool pet_hunting(const struct lm_wm *wm);                           /* is the mouse hunt on? (the cat's menu) */
 int pet_mice_away(const struct lm_wm *wm);                          /* how many mice got away */

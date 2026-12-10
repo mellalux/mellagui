@@ -37028,7 +37028,7 @@ class TestTom(Base):
             return line.split('"')[1], int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2
 
         def stats():
-            label = entry(menu(), 4)[0]
+            label = entry(menu(), 7)[0]
             c.key(1, True)                                                      # (Esc: the menu goes)
             c.key(1, False)
             m = re.match(r'Mice: (\d+) caught, (\d+) got away', label)
@@ -37112,8 +37112,8 @@ class TestTom(Base):
                             return lines
             self.fail('no menu on the cat')
         lines = menu()
-        self.assertIn('"Mice: 7 caught, 3 got away"', next(l for l in lines if l.startswith('entry 4 ')))
-        entry = next(l for l in lines if l.startswith('entry 5 '))
+        self.assertIn('"Mice: 7 caught, 3 got away"', next(l for l in lines if l.startswith('entry 7 ')))
+        entry = next(l for l in lines if l.startswith('entry 8 '))
         self.assertIn('"Reset the score"', entry)
         v = dict(part.split('=') for part in entry.split('"')[2].split())
         c.click(int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2)
@@ -37121,6 +37121,64 @@ class TestTom(Base):
         self.assertEqual(c.last.split()[-1], '0')
         c.cmd('setting mice-away')
         self.assertEqual(c.last.split()[-1], '0')
+
+    def test_the_cats_menu_chooses_how_many_mice_the_hunt_lets_out_at_once(self):
+        path = os.path.join(tmp, 'mouse4.settings')
+        if os.path.exists(path):
+            os.unlink(path)
+        conf = os.path.join(tmp, 'mouse4.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('mouse4', '--config', conf, '--settings', path, env={'MELLAGUI_HUNT_GAP_MS': '600', 'MELLAGUI_MOUSE_CALM': '1'})
+        c.cmd('setting hunt-mice')
+        self.assertEqual(c.last.split()[-1], '1')                               # (one at a time unless chosen)
+        for bad in ('0', '4', 'two'):
+            with self.assertRaises(RuntimeError):
+                c.cmd('settings hunt-mice ' + bad)
+        c.cmd('settings tom 1')
+
+        def cats():
+            return [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom']
+
+        def mice():
+            return [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.mouse']
+        self.assertTrue(self.wait(lambda: len(cats()) == 1))
+        time.sleep(0.5)
+
+        def menu():
+            c.abs(5, 100)
+            for _ in range(5):
+                for dy in (135, 120, 150, 105):
+                    for w in cats():
+                        c.click(w['x'] + 120, w['y'] + dy, 273)
+                        lines = c.cmd('dockmenu')
+                        if any('owner=5' in line for line in lines):
+                            return lines
+            self.fail('no menu on the cat')
+
+        def entry(lines, n):
+            line = next(l for l in lines if l.startswith('entry %d ' % n))
+            v = dict(part.split('=') for part in line.split('"')[2].split())
+            return line.split('"')[1], int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2
+        lines = menu()
+        self.assertEqual([entry(lines, n)[0] for n in (4, 5, 6)], ['1 mouse at a time  \u2022', '2 mice at a time', '3 mice at a time'])
+        label, x, y = entry(lines, 5)
+        c.click(x, y)                                                           # two at a time
+        c.cmd('setting hunt-mice')
+        self.assertEqual(c.last.split()[-1], '2')
+        lines = menu()
+        self.assertEqual([entry(lines, n)[0] for n in (4, 5, 6)], ['1 mouse at a time', '2 mice at a time  \u2022', '3 mice at a time'])
+        label, x, y = entry(lines, 3)
+        self.assertEqual(label, 'Start the mouse hunt')
+        c.click(x, y)
+        self.assertTrue(self.wait(lambda: len(mice()) == 2, 25.0), mice())     # the second follows the first out of the hole
+        time.sleep(7.0)
+        self.assertLessEqual(len(mice()), 2)                                    # (and no third)
+        label, x, y = entry(menu(), 3)
+        c.click(x, y)                                                           # the hunt off: both go home
+        self.assertTrue(self.wait(lambda: not mice(), 5.0), mice())
+        stop()
+        self.assertIn('hunt-mice=2', open(path).read().split('\n'))           # (saved)
 
     def test_a_mouse_is_picked_up_by_its_back_and_put_down_dazed(self):
         dump = os.path.join(tmp, 'mouse2.state')

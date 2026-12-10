@@ -97,12 +97,39 @@ struct tv_conf {
     char last[1024];                /* the address played last */
     int tab;                        /* the list shown last */
     char subs[8];                   /* the subtitles' language ("et", "ru", "en"; "" = none) */
+    bool show_broken;               /* channels that did not play: shown dimmed in the world lists (else hidden there) */
 };
 
 void tvconf_path(char *out, size_t n, const char *file);           /* $XDG_CONFIG_HOME/mellagui/FILE */
 void tvcache_path(char *out, size_t n, const char *file);          /* $XDG_CACHE_HOME/mellagui/tv/FILE (the folders are made) */
 bool tvconf_load(struct tv_conf *c, struct tv_list *fav);
 bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav);
+
+/* ---- channels that did not play ---- */
+
+/* A channel that failed without playing at all (after its tries) is remembered by its address for TVBROKEN_DAYS; one that plays is forgotten.
+ * Kept in $XDG_CACHE_HOME/mellagui/tv/broken: "<fnv64 of the address in hex>\t<times>\t<last Unix time>\t<name>" a line. */
+#define TVBROKEN_DAYS 14
+struct tv_broken_one {
+    uint64_t key;
+    int times;
+    int64_t last;
+};
+struct tv_broken {
+    struct tv_broken_one *v;
+    int n, cap;
+};
+void tvbroken_free(struct tv_broken *b);
+bool tvbroken_load(struct tv_broken *b, const char *path);         /* path NULL = the cache's */
+bool tvbroken_save(const struct tv_broken *b, const char *path);
+/* It failed (now = Unix time); true when it was not remembered yet. */
+bool tvbroken_failed(struct tv_broken *b, const char *url, int64_t now);
+/* It played: forgotten. True when it was remembered. */
+bool tvbroken_played(struct tv_broken *b, const char *url);
+/* Remembered and not older than TVBROKEN_DAYS: when (Unix time), else 0. */
+int64_t tvbroken_when(const struct tv_broken *b, const char *url, int64_t now);
+/* How many are remembered and not too old. */
+int tvbroken_count(const struct tv_broken *b, int64_t now);
 
 /* ---- fetching ---- */
 

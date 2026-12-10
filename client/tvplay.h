@@ -48,6 +48,7 @@ struct tvplay_info {
     bool has_video, has_audio;      /* the parts that are played */
     double start;                   /* the stream's own time of its first sound / picture ("start:" of ffmpeg's Duration line), seconds; 0 = not told */
     int forbidden;                  /* how many times ffmpeg was refused (HTTP 403) - ERR's live.err.ee refuses a programme without web rights */
+    bool offline;                   /* ffmpeg said this computer is not on the net (no name resolution, no route): the stream is not to blame */
 };
 
 /* Starts ffmpeg (and the player). NULL with a message in err when it cannot be started (no ffmpeg ...). */

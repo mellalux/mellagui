@@ -1009,7 +1009,7 @@ static void menu_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_a
 {
     (void)c; (void)id; (void)data;
     if (op == LM_MELLAGUI_MENU_V1_EVT_LOOK) {
-        term_look();                                    /* (a scheme of its own keeps its colours; the sizes are read again) */
+        term_look();                                    /* (the window takes the new theme; a scheme of its own keeps the text area's colours) */
         return;
     }
     if (op == LM_MELLAGUI_MENU_V1_EVT_CLOSED && A.menu_kind) {
@@ -1108,21 +1108,14 @@ static bool conf_path(char *out, size_t n)
     return w > 0 && (size_t)w < n;
 }
 
-/* The look: the sizes always come from the desktop's configuration; the colours too only with "desktop". A scheme of its own puts the built-in
- * look (or the light one, for a light scheme) around its background and text, so that the window does not change with the desktop's theme. */
+/* The look: the window (rails, tabs, bars, the status line) always wears the desktop's theme and sizes, and takes a new one at once (`look`); the
+ * text area wears the colour scheme (term_rgb), which the desktop's theme does not touch unless it is "desktop". */
 static void term_look(void)
 {
     term_scheme = term_scheme_find(A.scheme);
     lm_theme_reset();
     lm_metrics_reset();
     lm_theme_load_env();
-    if (term_scheme) {
-        lm_theme_reset();
-        if (term_scheme->light)
-            lm_theme_use("light");
-        lm_theme.background = term_scheme->bg;
-        lm_theme.text_soft = term_scheme->fg;
-    }
     A.dirty = true;
 }
 

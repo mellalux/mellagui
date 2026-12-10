@@ -23587,11 +23587,13 @@ class TestTv(Base):
             f = l.split()
             if not f:
                 continue
-            if f[0] in ('state', 'info', 'error'):
+            if f[0] in ('state', 'info', 'error', 'guide'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
+            elif f[0] == 'gprog':
+                st.setdefault('gprog', []).append(tuple(int(v) for v in f[1:4]))
             elif f[0] == 'row':
                 st['rows'][int(f[1])] = dict(rect=tuple(int(v) for v in f[2:6]), star=tuple(int(v) for v in f[6].split('=')[1].split(',')),
-                                             fav=f[7] == 'fav=1', name=f[8].split('=', 1)[1], logo=f[9] == 'logo=1')
+                                             fav=f[7] == 'fav=1', name=f[8].split('=', 1)[1], logo=f[9] == 'logo=1', now=f[10].split('=', 1)[1])
             elif f[0] == 'rail':
                 st['rail'][int(f[1])] = tuple(int(v) for v in f[2:6])
             else:
@@ -23768,6 +23770,72 @@ class TestTv(Base):
                     'XDG_CACHE_HOME': os.path.join(os.path.dirname(logos), '..', '..')})
         self.wait(lambda s: s['rows'][0]['logo'])
         self.assertEqual(len(asked), n, 'a kept logo was fetched again')
+
+    def test_the_programme_guide_from_err_and_from_a_country_xmltv(self):
+        curl = shutil.which('curl')
+        if not curl:
+            self.skipTest('curl not installed')
+        import gzip, http.server, json as js, threading
+        d = tempfile.mkdtemp(prefix='tv-epg-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        now = int(time.time())
+        os.makedirs(os.path.join(d, 'err'))
+        os.makedirs(os.path.join(d, 'x'))
+        progs = [dict(startTime=now - 4000, endTime=now - 600, programName='Morning', lead=''),
+                 dict(startTime=now - 600, endTime=now + 1200, programName='News Hour', lead='What happened today, and the weather.'),
+                 dict(startTime=now + 1200, endTime=now + 4800, programName='Film', lead='A long one.')]
+        with open(os.path.join(d, 'err', 'etv'), 'w') as f:
+            js.dump(dict(apiVersion='2.0', data=progs), f)
+        def t(x):
+            return time.strftime('%Y%m%d%H%M%S +0000', time.gmtime(x))
+        xml = ('<?xml version="1.0"?><tv><channel id="Alpha.zz"><display-name>Alpha</display-name></channel>'
+               '<programme start="%s" stop="%s" channel="Alpha.zz"><title>Alpha &amp; Now</title><desc>On the air.</desc></programme>'
+               '<programme start="%s" stop="%s" channel="Alpha.zz"><title>Alpha Later</title></programme></tv>'
+               % (t(now - 300), t(now + 900), t(now + 900), t(now + 2700)))
+        with open(os.path.join(d, 'x', 'epg_ripper_ZZ1.xml.gz'), 'wb') as f:
+            f.write(gzip.compress(xml.encode()))
+        asked = []
+        class H(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **k):
+                super().__init__(*a, directory=d, **k)
+            def log_message(self, *a):
+                asked.append(self.path)
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        base = 'http://127.0.0.1:%d/' % srv.server_address[1]
+        world = os.path.join(d, 'world.m3u')
+        with open(world, 'w') as f:
+            f.write('#EXTM3U\n#EXTINF:-1 tvg-id="Alpha.zz@SD" group-title="Zedland",Alpha\nhttp://127.0.0.1:9/a.m3u8\n'
+                    '#EXTINF:-1 group-title="Zedland",Bravo\nhttp://127.0.0.1:9/b.m3u8\n')
+        self.launch(tab=0, env={'MELLAGUI_TV_CURL': curl, 'MELLAGUI_TV_EPG_ERR': base + 'err/', 'MELLAGUI_TV_EPG_XMLTV': base + 'x/',
+                                'MELLAGUI_TV_WORLD': world})
+        st = self.wait(lambda s: s['rows'][0]['now'] == 'News_Hour')    # ERR's guide: the row says what is on
+        self.assertEqual(st['rows'][3]['now'], '', 'a radio has no programme')
+        ctl.tap(34)                                         # G: the guide of the chosen channel (ETV)
+        st = self.wait(lambda s: s['guide']['open'] == '1' and s['guide']['state'] == '2' and 'gprog' in s)
+        self.assertEqual((st['guide']['channel'], st['guide']['now'], st['guide']['n']), ('ETV', 'News_Hour', '3'))
+        self.assertEqual([g[0] for g in st['gprog']], [0, 1, 2], 'the programme before the one on the air is shown too')
+        w = [x for x in ctl.windows()['windows'] if x['app_id'] == 'mellagui.tv'][0]
+        gx = st['view'][0] + st['view'][2] - 100
+        i, gy, gh = st['gprog'][2]
+        self.click(gx, gy + 8)                              # the film opens
+        self.wait(lambda s: s['guide']['pick'] == '2')
+        ctl.key(self.CTRL, True)
+        ctl.tap(self.THREE)
+        ctl.key(self.CTRL, False)
+        st = self.wait(lambda s: s['state']['tab'] == '2' and s['guide']['channel'] == 'Alpha' and s['guide']['state'] == '2', timeout=15)
+        self.assertEqual((st['guide']['now'], st['guide']['n'], st['rows'][0]['now']), ('Alpha_&_Now', '2', 'Alpha_&_Now'))
+        ctl.tap(self.DOWN)                                  # Bravo has no guide id
+        st = self.wait(lambda s: s['guide']['channel'] == 'Bravo')
+        self.assertEqual(st['guide']['state'], '0')
+        ctl.tap(self.ESC)                                   # Esc closes the guide first
+        self.wait(lambda s: s['guide']['open'] == '0')
+        self.assertEqual(sorted(set(asked)), ['/err/etv', '/err/etv2', '/err/etvpluss', '/x/', '/x/epg_ripper_ZZ1.xml.gz'])
+        self.assertEqual(asked.count('/x/epg_ripper_ZZ1.xml.gz'), 1)
+        epg = os.path.join(os.path.dirname(self.cfg), 'cache', 'mellagui', 'tv', 'epg')
+        self.assertEqual(sorted(os.listdir(epg)), ['epg_ripper_ZZ1.xml.gz.txt', 'err-etv.json', 'index.html'], 'the packed guide is not kept, a failed one leaves nothing')
 
     def test_a_missing_stream_says_why(self):
         self.launch([('tv', 'Nowhere', '/nonexistent/stream.ts')], tab=1)

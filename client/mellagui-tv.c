@@ -8,7 +8,8 @@
  *
  * The streams are played by ffmpeg (client/tvplay.c: one ffmpeg, the picture and the sound in step), the lists are fetched by curl (client/tvlist.c).
  * Up / Down and Enter choose in the list, digits play the channel with that number, Space stops / plays, M mutes, + / - the volume, F full screen
- * (there Up / Down change the channel), S stars the channel that plays, / or Ctrl+F searches, Ctrl+1 .. 4 the lists, F1 help, Ctrl+Q.
+ * (there Up / Down change the channel), S stars the channel that plays, / or Ctrl+F searches, Ctrl+1 .. 4 the lists, G the programme guide
+ * (client/tvepg.c: ERR's schedule, the world's XMLTV guides of epgshare01.online), F1 help, Ctrl+Q.
  * Settings and favourites: $XDG_CONFIG_HOME/mellagui/tv.conf; the world lists are kept in $XDG_CACHE_HOME/mellagui/tv/.
  * $MELLAGUI_TV_DUMP=FILE writes the state after every paint for the tests; $MELLAGUI_TV_WORLD=FILE is read instead of fetching the world TV list;
  * the channels' logos (client/tvlogo.c) are kept in $XDG_CACHE_HOME/mellagui/tv/logos/ ($MELLAGUI_TV_LOGOS=DIR another folder).
@@ -34,6 +35,7 @@
 #include "metrics.h"
 #include "protocol.h"
 #include "theme.h"
+#include "tvepg.h"
 #include "tvlist.h"
 #include "tvlogo.h"
 #include "tvplay.h"
@@ -64,7 +66,7 @@
 #define RETRIES 5
 
 enum { TAB_EE, TAB_FAV, TAB_WTV, TAB_WRADIO, TAB_N };
-enum { RB_EE, RB_FAV, RB_WTV, RB_WRADIO, RB_STOP, RB_MUTE, RB_FULL, RB_HELP, RB_N };
+enum { RB_EE, RB_FAV, RB_WTV, RB_WRADIO, RB_STOP, RB_MUTE, RB_FULL, RB_GUIDE, RB_HELP, RB_N };
 enum { PS_IDLE, PS_RESOLVING, PS_PLAYING };
 enum { M_PLAY, M_FAV, M_COPY, M_QUALITY, M_FULL, M_N };
 
@@ -127,6 +129,13 @@ struct app {
     uint64_t side_sig;
     unsigned fav_gen, look_gen;
     struct tvlogo *logos;                           /* the channels' logos (fetched for the rows painted) */
+    /* the programme guide */
+    struct tvepg *epg;
+    bool guide;                                     /* its panel is open (over the right of the picture) */
+    int guide_top, guide_pick;                      /* the first programme shown; the one opened (-1 = the one on the air) */
+    char guide_url[1024];                           /* the channel it shows (another one: back to the programme on the air) */
+    struct { int y, h, i; } guide_hit[48];
+    int guide_nhit;
     /* the screen stays on while a picture plays */
     uint32_t idle_mgr, inhibitor;
 };
@@ -475,6 +484,8 @@ static void play(struct app *a, const struct tv_channel *c)
     a->retries = 0;
     start_stream(a);
     osd(a, "%s", a->now.v[0].name);
+    enum tvepg_state es;
+    tvepg_get(a->epg, &a->now.v[0], (int64_t)time(NULL), true, &es);   /* its guide is fetched (the status line shows what is on) */
     for (int k = 0; k < a->nvis; k++)                       /* its row is the one chosen */
         if (!strcmp(a->list[a->tab].v[a->vis[k]].url, a->now.v[0].url)) {
             a->sel = k;
@@ -632,6 +643,8 @@ static void tick(struct app *a)
     }
     if (tvlogo_poll(a->logos, now))
         a->win.redraw = true;
+    if (tvepg_poll(a->epg, (int64_t)time(NULL)))
+        a->win.redraw = true;
     if (a->osd_until && now >= a->osd_until) {
         a->osd_until = 0;
         a->win.redraw = true;
@@ -678,6 +691,61 @@ static void pic_rect(const struct app *a, int vx, int vy, int vw, int vh, int *x
     }
     *x = vx + (vw - *w) / 2;
     *y = vy + (vh - *h) / 2;
+}
+
+/* ---- the programme guide ---- */
+
+/* The channel the guide shows: the one chosen in the list (it follows the cursor), in full screen the one that plays. */
+static const struct tv_channel *guide_channel(const struct app *a)
+{
+    if (!a->fullscreen && a->sel >= 0 && a->sel < a->nvis)
+        return &a->list[a->tab].v[a->vis[a->sel]];
+    return playing(a);
+}
+
+static void guide_rect(const struct app *a, int *x, int *y, int *w, int *h)
+{
+    int vx, vy, vw, vh;
+    view_rect(a, &vx, &vy, &vw, &vh);
+    *w = LM_MIN(400, vw - 40);
+    *x = vx + vw - *w;
+    *y = vy;
+    *h = vh;
+}
+
+static bool in_guide(const struct app *a, double px, double py)
+{
+    if (!a->guide)
+        return false;
+    int x, y, w, h;
+    guide_rect(a, &x, &y, &w, &h);
+    return px >= x && py >= y && px < x + w && py < y + h;
+}
+
+static void toggle_guide(struct app *a)
+{
+    a->guide = !a->guide;
+    a->guide_url[0] = 0;                                    /* (opened again: from the programme on the air) */
+    a->guide_pick = -1;
+    a->win.redraw = true;
+}
+
+static void hhmm(int64_t t, char *out, size_t n)
+{
+    time_t tt = (time_t)t;
+    struct tm tm;
+    localtime_r(&tt, &tm);
+    strftime(out, n, "%H:%M", &tm);
+}
+
+/* The programme on the air now, or NULL (fetch: its guide is fetched when there is none yet). */
+static const struct tv_prog *on_air(struct app *a, const struct tv_channel *c, bool fetch)
+{
+    enum tvepg_state es;
+    int64_t now = (int64_t)time(NULL);
+    const struct tv_sched *sc = c ? tvepg_get(a->epg, c, now, fetch, &es) : NULL;
+    int i = tvepg_now(sc, now);
+    return i >= 0 ? &sc->v[i] : NULL;
 }
 
 /* a five-pointed star, filled or as a rim, in a box of `s` pixels */
@@ -781,13 +849,22 @@ static void ic_full(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
         }
 }
 
+static void ic_guide(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    for (int i = -1; i <= 1; i++) {                         /* a schedule: three times and three titles */
+        wlwin_fill(w, cx - 9, cy + i * 6 - 1, 4, 3, c);
+        wlwin_fill(w, cx - 3, cy + i * 6 - 1, i ? 12 : 9, 3, c);
+    }
+}
+
 static void rails(const struct app *a, struct wlrail *L)
 {
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh : 400;
     L->n = RB_N;
     bool active = a->ps != PS_IDLE || a->retry_at;
-    static const char *const tips[RB_N] = { "Estonia  Ctrl+1", "Favourites  Ctrl+2", "World TV  Ctrl+3", "World radio  Ctrl+4", NULL, NULL, "Full screen  F", "Help  F1" };
+    static const char *const tips[RB_N] = { "Estonia  Ctrl+1", "Favourites  Ctrl+2", "World TV  Ctrl+3", "World radio  Ctrl+4", NULL, NULL, "Full screen  F", "Programme guide  G", "Help  F1" };
     L->it[RB_EE] = (struct wlrail_item){ .tip = tips[RB_EE], .text = "EE", .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit };
     L->it[RB_FAV] = (struct wlrail_item){ .tip = tips[RB_FAV], .icon = ic_star, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit };
     L->it[RB_WTV] = (struct wlrail_item){ .tip = tips[RB_WTV], .icon = ic_tv, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit };
@@ -797,6 +874,7 @@ static void rails(const struct app *a, struct wlrail *L)
     L->it[RB_MUTE] = (struct wlrail_item){ .tip = a->muted ? "Sound on  M" : "Sound off  M", .icon = a->muted ? ic_muted : ic_sound, .base = lm_theme.btn_slate,
                                            .lite = lm_theme.btn_slate_lit, .lit = a->muted };
     L->it[RB_FULL] = (struct wlrail_item){ .tip = tips[RB_FULL], .icon = ic_full, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit };
+    L->it[RB_GUIDE] = (struct wlrail_item){ .tip = tips[RB_GUIDE], .icon = ic_guide, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit, .lit = a->guide };
     L->it[RB_HELP] = (struct wlrail_item){ .tip = tips[RB_HELP], .text = "?", .base = lm_theme.btn_grey, .lite = lm_theme.btn_slate_lit, .bottom = true };
     for (int i = 0; i < RB_N; i++)
         L->it[i].show = true;
@@ -914,9 +992,22 @@ static void paint_list(struct app *a)
         int tx = x + ROW_TEXT_X, tw = rw - ROW_TEXT_X - 30;
         (now ? wlwin_text_bold : wlwin_text)(w, tx, y + 5, c->name, 1, now ? lm_theme.text_bright : lm_theme.text, tw);
         char sub[300];
-        const char *grp = a->tab == TAB_EE ? "" : c->group;
-        snprintf(sub, sizeof(sub), "%s%s%s", grp, grp[0] && c->note[0] ? " · " : "", c->note);
-        wlwin_text_small(w, tx, y + 24, sub, 0.8, lm_theme.text_dim, tw);
+        const struct tv_prog *pr = on_air(a, c, a->tab == TAB_EE || a->tab == TAB_FAV);   /* (the long world lists never start downloads) */
+        if (pr) {                                           /* what is on: its start, its title and how far it is */
+            char t[16];
+            hhmm(pr->start, t, sizeof(t));
+            snprintf(sub, sizeof(sub), "%s  %s", t, pr->title);
+            wlwin_text_small(w, tx, y + 24, sub, 0.8, lm_theme.text_soft, tw);
+            int64_t nw = (int64_t)time(NULL);
+            double f = (double)(nw - pr->start) / (double)LM_MAX(1, pr->stop - pr->start);
+            int bw = LM_MIN(tw, 120);
+            wlwin_fill(w, tx, y + rh - 4, bw, 2, lm_theme.control);
+            wlwin_fill(w, tx, y + rh - 4, LM_MAX(2, (int)(bw * f)), 2, now ? lm_theme.accent : lm_theme.text_dim);
+        } else {
+            const char *grp = a->tab == TAB_EE ? "" : c->group;
+            snprintf(sub, sizeof(sub), "%s%s%s", grp, grp[0] && c->note[0] ? " · " : "", c->note);
+            wlwin_text_small(w, tx, y + 24, sub, 0.8, lm_theme.text_dim, tw);
+        }
         bool fav = is_fav(a, c->url);
         if (fav || k == a->row_hover || k == a->star_hover)
             star(w, x + rw - 28, y + 13, 18, fav ? lm_theme.warn : k == a->star_hover ? lm_theme.text : lm_theme.text_dim, fav);
@@ -1006,12 +1097,138 @@ static void paint_radio(struct app *a, int vx, int vy, int vw, int vh)
     }
 }
 
+/* Words wrapped into lines of at most maxw pixels (scale `sc`); at most `maxl` lines, the last one cut. Returns the lines painted. */
+static int wrapped(struct wlwin *w, int x, int y, int maxw, const char *s, double sc, uint32_t col, int lh, int maxl)
+{
+    int lines = 0;
+    while (*s && lines < maxl) {
+        while (*s == ' ')
+            s++;
+        int fit = lm_font_fit(s, (int)(maxw / sc)), len = (int)strlen(s);
+        if (fit <= 0)
+            break;
+        if (fit < len && lines + 1 < maxl) {
+            int sp = fit;
+            while (sp > 0 && s[sp] != ' ')
+                sp--;
+            fit = sp > 0 ? sp : fit;
+        }
+        char line[512];
+        snprintf(line, sizeof(line), "%.*s", LM_MIN(fit, (int)sizeof(line) - 1), s);
+        wlwin_text_small(w, x, y + lines * lh, line, sc, col, maxw);
+        lines++;
+        s += fit;
+    }
+    return lines;
+}
+
+static void paint_guide(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    int gx, gy, gw, gh;
+    guide_rect(a, &gx, &gy, &gw, &gh);
+    wlwin_fill(w, gx, gy, gw, gh, 0x12161f);
+    wlwin_fill(w, gx, gy, 1, gh, 0x2c3446);
+    a->guide_nhit = 0;
+    const struct tv_channel *c = guide_channel(a);
+    if (!c) {
+        wlwin_text(w, gx + 18, gy + 18, "Choose a channel to see its programmes.", 1, 0x9aa3b5, gw - 36);
+        return;
+    }
+    enum tvepg_state es;
+    int64_t now = (int64_t)time(NULL);
+    const struct tv_sched *sc = tvepg_get(a->epg, c, now, true, &es);
+    wlwin_text_bold(w, gx + 18, gy + 14, c->name, 1, 0xffffff, gw - 36);
+    int cur = tvepg_now(sc, now);
+    if (strcmp(a->guide_url, c->url)) {                     /* another channel: from the programme on the air */
+        snprintf(a->guide_url, sizeof(a->guide_url), "%s", c->url);
+        a->guide_pick = -1;
+        a->guide_top = -1;
+    }
+    if (!sc || !sc->n) {
+        const char *why = c->kind == TV_RADIO ? "Radio stations have no programme guide; the title of what plays is shown with the station."
+                        : es == TVEPG_LOADING ? "Fetching the programme guide..."
+                        : es == TVEPG_FAILED  ? "The programme guide could not be fetched (no connection?)."
+                        : sc                  ? "The guide has no programmes for this channel now."
+                                              : "No programme guide is known for this channel.";
+        wrapped(w, gx + 18, gy + 44, gw - 36, why, 0.9, 0x9aa3b5, 18, 4);
+        return;
+    }
+    if (a->guide_top < 0) {                                 /* the one before the programme on the air is shown too */
+        int first = 0;
+        while (first < sc->n && sc->v[first].stop <= now)
+            first++;
+        a->guide_top = LM_MAX(0, (cur >= 0 ? cur : first) - 1);
+    }
+    a->guide_top = LM_MAX(0, LM_MIN(a->guide_top, sc->n - 1));
+    char day[64];
+    {
+        time_t tt = (time_t)sc->v[a->guide_top].start;
+        struct tm tm;
+        localtime_r(&tt, &tm);
+        strftime(day, sizeof(day), "Programme guide · %A %d.%m.", &tm);
+    }
+    wlwin_text_small(w, gx + 18, gy + 34, day, 0.8, 0x8a93a6, gw - 36);
+    int y = gy + 58, tx = gx + 76, tw = gw - 76 - 16, last_day = -1;
+    for (int i = a->guide_top; i < sc->n && y < gy + gh - 22; i++) {
+        const struct tv_prog *p = &sc->v[i];
+        time_t tt = (time_t)p->start;
+        struct tm tm;
+        localtime_r(&tt, &tm);
+        if (last_day >= 0 && tm.tm_yday != last_day) {      /* a new day */
+            char d[48];
+            strftime(d, sizeof(d), "%A %d.%m.", &tm);
+            wlwin_fill(w, gx + 18, y + 6, gw - 36, 1, 0x2c3446);
+            wlwin_text_small(w, gx + 18, y + 10, d, 0.8, 0x8a93a6, gw - 36);
+            y += 30;
+        }
+        last_day = tm.tm_yday;
+        bool on = i == cur, past = p->stop <= now, open = i == a->guide_pick || (a->guide_pick < 0 && on);
+        int y0 = y;
+        char t[16];
+        hhmm(p->start, t, sizeof(t));
+        if (on)
+            wlwin_round_fill(w, gx + 8, y - 2, 3, 22, 1, lm_theme.accent);
+        wlwin_text(w, gx + 18, y, t, 1, past ? 0x5d6576 : on ? 0xffffff : 0xa9b2c3, 0);
+        (on ? wlwin_text_bold : wlwin_text)(w, tx, y, p->title, 1, past ? 0x6f7787 : on ? 0xffffff : 0xd6dbe5, tw);
+        y += 22;
+        if (open) {
+            if (on) {                                       /* how far it is, and how long is left */
+                double f = (double)(now - p->start) / (double)LM_MAX(1, p->stop - p->start);
+                int bw = tw - 70;
+                wlwin_round_fill(w, tx, y + 5, bw, 4, 2, 0x2c3446);
+                wlwin_round_fill(w, tx, y + 5, LM_MAX(4, (int)(bw * f)), 4, 2, lm_theme.accent);
+                char left[32];
+                snprintf(left, sizeof(left), "%d min left", (int)((p->stop - now + 59) / 60));
+                wlwin_text_small(w, tx + bw + 8, y, left, 0.75, 0x8a93a6, 0);
+                y += 16;
+            } else {
+                char e[16], span[48];
+                hhmm(p->stop, e, sizeof(e));
+                snprintf(span, sizeof(span), "%s - %s, %d min", t, e, (int)((p->stop - p->start + 30) / 60));
+                wlwin_text_small(w, tx, y, span, 0.75, 0x8a93a6, tw);
+                y += 16;
+            }
+            if (p->desc[0])
+                y += wrapped(w, tx, y + 2, tw, p->desc, 0.85, 0xb8c0d0, 17, 7) * 17 + 4;
+            y += 6;
+        }
+        if (a->guide_nhit < (int)(sizeof(a->guide_hit) / sizeof(a->guide_hit[0])))
+            a->guide_hit[a->guide_nhit++] = (typeof(a->guide_hit[0])){ y0 - 2, y - y0, i };
+    }
+}
+
 static void paint_view(struct app *a)
 {
     struct wlwin *w = &a->win;
     int vx, vy, vw, vh;
     view_rect(a, &vx, &vy, &vw, &vh);
     wlwin_fill(w, vx, vy, vw, vh, 0x000000);
+    if (a->guide) {                                         /* the picture makes room for the guide beside it */
+        int gx, gy, gw, gh;
+        guide_rect(a, &gx, &gy, &gw, &gh);
+        vw -= gw;
+    }
     const struct tv_channel *c = playing(a);
     const uint32_t *frame = NULL;
     unsigned serial = 0;
@@ -1045,6 +1262,8 @@ static void paint_view(struct app *a)
             }
         }
     }
+    if (a->guide)
+        paint_guide(a);
     int64_t now = now_ms();
     if (a->osd_until > now && a->osd[0]) {                  /* what just changed, at the top of the picture */
         int tw = LM_MIN(lm_font_text_width_bold(a->osd) + 28, vw - 20);
@@ -1082,7 +1301,8 @@ static void paint_status(struct app *a)
             snprintf(v, sizeof(v), " · %s %dx%d%s%.0f%s", in->vcodec, in->src_w, in->src_h, in->fps > 0 ? " " : "", in->fps, in->fps > 0 ? " fps" : "");
         if (in->has_audio && in->acodec[0])
             snprintf(s, sizeof(s), " · %s %d kHz", in->acodec, (in->rate + 500) / 1000);
-        snprintf(line, sizeof(line), "%s%s%s", c->name, v, s);
+        const struct tv_prog *pr = on_air(a, c, false);
+        snprintf(line, sizeof(line), "%s%s%s%s%s", c->name, pr ? " · " : "", pr ? pr->title : "", v, s);
     } else if (c) {
         snprintf(line, sizeof(line), "%s · %s", c->name, a->ps == PS_RESOLVING || a->pl ? "connecting" : a->retry_at ? "trying again" : "stopped");
     } else {
@@ -1112,6 +1332,8 @@ static const char *const HP_WELCOME[] = {
     "- World radio: the stations of radio-browser.info, a database that radio listeners keep. At first the most liked ones; type a name, a genre (jazz, rock, news) or a country and press Enter.",
     "- Favourites: the channels you starred.",
     "",
+    "The programme guide (G, or the list button at the left) shows what is on: ERR's own schedule for ETV, ETV2 and ETV+, and for many channels of the world the guides of epgshare01.online. A row of the list shows the programme on the air and how far it is.",
+    "",
     "Some programmes are not allowed on the internet: ETV then shows a picture that says so for as long as the programme lasts. Some channels of the world lists show only in their own country, and some of their addresses no longer work: the program says what the server answered.",
 };
 static const char *const HP_KEYS[] = {
@@ -1124,6 +1346,7 @@ static const char *const HP_KEYS[] = {
     "|+, -|Louder, softer (also the mouse wheel over the picture)",
     "|F, F11, double click|Full screen; Esc leaves it",
     "|S|Star the channel that plays (a favourite), or take the star away",
+    "|G|The programme guide of the channel chosen (the mouse wheel scrolls it, a click opens a programme); Esc closes it",
     "|/, Ctrl+F|Search the list",
     "|Ctrl+1 .. 4|Estonia, Favourites, World TV, World radio",
     "|F1|This help",
@@ -1136,10 +1359,11 @@ static const char *const HP_HOW[] = {
     "ffmpeg plays every stream: one ffmpeg gives the picture and the sound, the sound goes to the loudspeakers through pw-cat (PipeWire), paplay or aplay, and the picture waits for the sound so that the words and the lips meet.",
     "When a TV channel has several qualities, the best one is taken. A right click > Quality: lightest takes the one that needs the least data (for a slow connection).",
     "A stream that breaks off is opened again by itself, a few times.",
+    "The programme guide: ERR's schedule for its TV channels (today's programmes); for the world's channels a country's whole guide from epgshare01.online, found by the channel's id in the iptv-org list or by its name. Not every channel is in a guide, and radio stations are not.",
     "",
     "# Files",
     "- Favourites, the volume and the list shown last: ~/.config/mellagui/tv.conf",
-    "- The world lists: ~/.cache/mellagui/tv/",
+    "- The world lists, the logos and the programme guides: ~/.cache/mellagui/tv/",
     "",
     "# When nothing plays",
     "- ffmpeg must be installed (it plays) and curl (it fetches the lists).",
@@ -1247,7 +1471,21 @@ static void write_dump(struct app *a)
         dump_word(f, "name", ch->name);
         struct tvlogo_pic pic;
         fprintf(f, " logo=%d", tvlogo_get(a->logos, ch->logo, (ROW_TILE_W - 6) * wlwin_scale(&a->win), (ROW_TILE_H - 6) * wlwin_scale(&a->win), now_ms(), &pic));
+        const struct tv_prog *pr = on_air(a, ch, false);
+        dump_word(f, "now", pr ? pr->title : "");
         fputc('\n', f);
+    }
+    {
+        const struct tv_channel *gc = guide_channel(a);
+        enum tvepg_state es = TVEPG_NONE;
+        const struct tv_sched *sc = gc ? tvepg_get(a->epg, gc, (int64_t)time(NULL), false, &es) : NULL;
+        int cur = tvepg_now(sc, (int64_t)time(NULL));
+        fprintf(f, "guide open=%d state=%d n=%d top=%d pick=%d", a->guide, (int)es, sc ? sc->n : 0, a->guide_top, a->guide_pick);
+        dump_word(f, "channel", gc ? gc->name : "");
+        dump_word(f, "now", cur >= 0 ? sc->v[cur].title : "");
+        fputc('\n', f);
+        for (int i = 0; a->guide && i < a->guide_nhit; i++)
+            fprintf(f, "gprog %d %d %d\n", a->guide_hit[i].i, a->guide_hit[i].y, a->guide_hit[i].h);
     }
     if (a->help_open) {
         struct wlcard hc;
@@ -1272,7 +1510,7 @@ static uint64_t side_signature(const struct app *a)
     int v[] = { a->win.bw, a->win.bh, a->win.pw, a->win.ph, a->tab, a->top, a->sel, a->row_hover, a->star_hover, a->search_focus, a->nvis, a->list[a->tab].n,
                 (int)a->fav_gen, a->ps != PS_IDLE || a->retry_at, a->muted, a->sb_hot, a->sb_grab >= 0, a->hover, (int)a->look_gen, a->ran.down,
                 (int)wltext_cursor(a->query[a->tab]), searching_online(a), a->wtv.pid != 0, (int)lm_theme.background, (int)lm_theme.bar,
-                (int)tvlogo_gen(a->logos) };
+                (int)tvlogo_gen(a->logos), (int)tvepg_gen(a->epg), (int)(time(NULL) / 60) };
     uint64_t h = fnv(1469598103934665603ull, v, sizeof(v));
     h = fnv(h, a->ran.d, sizeof(a->ran.d));
     h = fnv(h, a->query[a->tab], strlen(a->query[a->tab]) + 1);
@@ -1379,6 +1617,7 @@ static void press_rail(struct app *a, int i)
     case RB_STOP: stop_or_play(a); break;
     case RB_MUTE: toggle_mute(a); break;
     case RB_FULL: set_fullscreen(a, true); break;
+    case RB_GUIDE: toggle_guide(a); break;
     case RB_HELP: help_open(a); break;
     default: break;
     }
@@ -1493,7 +1732,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         if (args[1].u != 0)
             return;
         double v = lm_fixed_to_double(args[2].f);
-        if (in_view(a, a->px, a->py) || on_volume(a, a->px, a->py)) {
+        if (in_guide(a, a->px, a->py)) {
+            a->guide_top += v > 0 ? 1 : -1;                 /* (kept within the programmes when painted) */
+        } else if (in_view(a, a->px, a->py) || on_volume(a, a->px, a->py)) {
             set_volume(a, a->conf.volume + (v > 0 ? -5 : 5));
         } else if (a->px >= WLRAIL_W && a->px < WLRAIL_W + LIST_W) {
             a->top += v > 0 ? 3 : -3;
@@ -1587,6 +1828,12 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         }
     }
     a->search_focus = false;
+    if (in_guide(a, a->px, a->py)) {                        /* a programme: its description opens (again: the one on the air) */
+        for (int i = 0; i < a->guide_nhit; i++)
+            if (a->py >= a->guide_hit[i].y && a->py < a->guide_hit[i].y + a->guide_hit[i].h)
+                a->guide_pick = a->guide_pick == a->guide_hit[i].i ? -1 : a->guide_hit[i].i;
+        return;
+    }
     if (row >= 0) {
         const struct tv_channel *c = &a->list[a->tab].v[a->vis[row]];
         if (star_on) {
@@ -1717,7 +1964,9 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (ks == LM_KS_F1) {
         help_open(a);
     } else if (ks == LM_KS_Escape) {
-        if (a->fullscreen)
+        if (a->guide)
+            toggle_guide(a);
+        else if (a->fullscreen)
             set_fullscreen(a, false);
         else if (a->digits)
             a->digits = 0;
@@ -1744,6 +1993,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         stop_or_play(a);
     } else if (c == 'm') {
         toggle_mute(a);
+    } else if (c == 'g') {
+        toggle_guide(a);
     } else if (c == '+' || c == '=') {
         set_volume(a, a->conf.volume + 5);
     } else if (c == '-') {
@@ -1980,6 +2231,69 @@ static int selftest(void)
             rmdir(dir);
         }
     }
+    {   /* the programme guide: ERR's JSON, XMLTV (times, entities, the hours kept), gzip, the index, finding a channel */
+        struct tv_sched sc;
+        CHECK(tvepg_parse_err("{\"apiVersion\":\"2.0\",\"data\":[{\"startTime\":2000,\"endTime\":3000,\"programName\":\"B\",\"lead\":\"two\\nlines\"},"
+                              "{\"startTime\":1000,\"endTime\":2000,\"programName\":\"A\",\"lead\":\"\"},{\"startTime\":3000,\"programName\":\"C\"},"
+                              "{\"startTime\":0,\"programName\":\"bad\"}]}", &sc) && sc.n == 3, "ERR's schedule (%d)", sc.n);
+        CHECK(sc.n == 3 && !strcmp(sc.v[0].title, "A") && !strcmp(sc.v[1].desc, "two lines") && sc.v[2].stop == 4800, "sorted, a lead in one line, an end made");
+        CHECK(tvepg_now(&sc, 999) == -1 && tvepg_now(&sc, 1000) == 0 && tvepg_now(&sc, 2999) == 1 && tvepg_now(&sc, 4800) == -1, "the programme on the air");
+        tvepg_sched_free(&sc);
+        struct tv_sched none;
+        CHECK(!tvepg_parse_err("<html>", &none) && !tvepg_parse_err("{\"error\":1}", &none), "not a schedule");
+        CHECK(tvepg_xmltv_time("20261210042500 +0000") == 1796876700 && tvepg_xmltv_time("20261210062500 +0200") == 1796876700 &&
+                  tvepg_xmltv_time("20261210012500 -0300") == 1796876700 && tvepg_xmltv_time("2026121") == -1, "XMLTV times");
+        static const char xml[] =
+            "<?xml version=\"1.0\"?>\n<tv generator-info-name=\"x\">\n"
+            "<channel id=\"Das.Erste.de\"><display-name lang=\"de\">Das Erste</display-name><icon src=\"x\"/></channel>\n"
+            "<channel id=\"3sat.de\"><display-name>3sat</display-name></channel>\n"
+            "<programme start=\"20261210180000 +0000\" stop=\"20261210190000 +0000\" channel=\"3sat.de\">\n"
+            "  <title lang=\"de\">Kultur &amp; Natur</title><sub-title>x</sub-title>\n  <desc lang=\"de\">Eine\tReise\\n\\nnach &#252;berall &#x263A;\n"
+            " weiter</desc>\n</programme>\n"
+            "<programme start=\"20261201000000 +0000\" stop=\"20261201010000 +0000\" channel=\"3sat.de\"><title>Old</title></programme>\n"
+            "<programme start=\"20261220000000 +0000\" stop=\"20261220010000 +0000\" channel=\"3sat.de\"><title>Far</title></programme>\n"
+            "<programme start=\"20261210190000 +0000\" stop=\"20261210200000 +0000\" channel=\"Das.Erste.de\"><title><![CDATA[Tagesschau]]></title></programme>\n"
+            "</tv>\n";
+        char *out = NULL;
+        size_t outn = 0;
+        FILE *mf = open_memstream(&out, &outn);
+        long np = mf ? tvepg_xmltv_compact(xml, strlen(xml), mf, 1796940000 - 86400, 1796940000 + 86400) : -2;
+        if (mf)
+            fclose(mf);
+        CHECK(np == 2, "XMLTV: the programmes of the hours kept (%ld)", np);
+        CHECK(out && strstr(out, "C\tDas.Erste.de\tDas Erste\n") && strstr(out, "C\t3sat.de\t3sat\n"), "XMLTV channels: %s", out ? out : "");
+        CHECK(out && strstr(out, "P\t3sat.de\t1796925600\t1796929200\tKultur & Natur\tEine Reise nach \xc3\xbc" "berall \xe2\x98\xba weiter\n"),
+              "XMLTV programme: %s", out ? out : "");
+        CHECK(out && strstr(out, "\tTagesschau\t\n") && !strstr(out, "Old") && !strstr(out, "Far"), "CDATA, the hours");
+        free(out);
+        FILE *nf = fopen("/dev/null", "w");
+        CHECK(nf && tvepg_xmltv_compact("<html><body>no</body></html>", 28, nf, 0, 1) == -1, "not XMLTV");
+        if (nf)
+            fclose(nf);
+        uint8_t gz[64] = { 0x1f, 0x8b, 8, 8, 0, 0, 0, 0, 0, 3, 'x', '.', 'x', 'm', 'l', 0, 1, 5, 0, 0xfa, 0xff, 'h', 'e', 'l', 'l', 'o', 0, 0, 0, 0, 5, 0, 0, 0 };
+        size_t gl = 0;
+        char *un = tvepg_gunzip(gz, 34, 100, &gl);          /* (a stored block, with a file name in the header) */
+        CHECK(un && gl == 5 && !strcmp(un, "hello"), "gunzip");
+        free(un);
+        CHECK(!tvepg_gunzip(gz, 34, 4, &gl) && !tvepg_gunzip((const uint8_t *)"plain text that is long", 23, 100, &gl), "gunzip: too big, not gzip");
+        char names[8][48];
+        const char *html = "<a href=\"epg_ripper_DE1.xml.gz\">epg_ripper_DE1.xml.gz</a> <a href=\"epg_ripper_DELUXEMUSIC1.xml.gz\"> epg_ripper_IN1.xml.gz "
+                           "epg_ripper_IN4.xml.gz epg_ripper_US_LOCALS1.xml.gz epg_ripper_US2.xml.gz";
+        CHECK(tvepg_index_files(html, "de", names, 8) == 1 && !strcmp(names[0], "epg_ripper_DE1.xml.gz"), "the index: one German file");
+        CHECK(tvepg_index_files(html, "in", names, 8) == 2 && !strcmp(names[1], "epg_ripper_IN4.xml.gz"), "the index: two Indian files");
+        CHECK(tvepg_index_files(html, "us", names, 8) == 1 && tvepg_index_files(html, "ee", names, 8) == 0, "the index: US, none for Estonia");
+        char cc[3];
+        CHECK(tvepg_country("Nelonen.fi@SD", cc) && !strcmp(cc, "fi") && tvepg_country("3sat.de", cc) && !strcmp(cc, "de") &&
+                  !tvepg_country("Nothing", cc) && !tvepg_country("A.abc@HD", cc), "the country of a guide id");
+        char nb[32];
+        tvepg_norm("Das.Erste-HD 2", nb, sizeof(nb));
+        CHECK(!strcmp(nb, "daserstehd2"), "normalised names (%s)", nb);
+        struct tv_list ee = { 0 };
+        tvlist_estonia(&ee);
+        CHECK(ee.n > 4 && tvepg_err_name(&ee.v[0]) && !strcmp(tvepg_err_name(&ee.v[0]), "etv") && !strcmp(tvepg_err_name(&ee.v[2]), "etvpluss") &&
+                  !tvepg_err_name(&ee.v[3]), "ERR's schedule names");
+        tvlist_free(&ee);
+    }
     /* a stream made on the spot: the picture and the sound come, in step */
     if (ffpipe_ffmpeg_path()) {
         char tdir[] = "/tmp/mellagui-tv-play-XXXXXX", file[PATH_MAX];
@@ -2086,6 +2400,8 @@ int main(int argc, char **argv)
         }
     }
     a.logos = tvlogo_new(getenv("MELLAGUI_TV_LOGOS"));
+    a.epg = tvepg_new();
+    a.guide_pick = -1;
     wlrail_init(&a.ran);
     wlhelp_init(&a.help, TV_HELP, WLHELP_N(TV_HELP));
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .look = look_event };
@@ -2128,8 +2444,10 @@ int main(int argc, char **argv)
                 int left = (int)LM_MAX(1, wake[k] - now);
                 timeout = timeout < 0 || timeout > left ? left : timeout;
             }
-        if (a.master.pid || a.wtv.pid || searching_online(&a) || a.digits || tvlogo_busy(a.logos))
+        if (a.master.pid || a.wtv.pid || searching_online(&a) || a.digits || tvlogo_busy(a.logos) || tvepg_busy(a.epg))
             timeout = timeout < 0 || timeout > 100 ? 100 : timeout;
+        int to_minute = (int)(60000 - (int64_t)time(NULL) % 60 * 1000) + 50;   /* the programmes on the air change on the minute */
+        timeout = timeout < 0 || timeout > to_minute ? to_minute : timeout;
         if (a.win.redraw && a.win.configured && !a.win.buffer_busy)
             timeout = 0;
         poll(pf, (nfds_t)n, timeout);
@@ -2141,6 +2459,7 @@ int main(int argc, char **argv)
     conf_save(&a);
     wlwin_destroy(&a.win);
     tvlogo_free(a.logos);
+    tvepg_free(a.epg);
     for (int t = 0; t < TAB_N; t++)
         tvlist_free(&a.list[t]);
     tvlist_free(&a.now);

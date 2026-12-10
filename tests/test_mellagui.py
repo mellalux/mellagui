@@ -3077,17 +3077,17 @@ class TestClients(Base):
 
         def result():
             n[0] += 1
-            ctl.abs(win['x'] + 100, win['y'] + 120)           # the pointer inside the window: the keyboard goes here; away from the keys
+            ctl.abs(win['x'] + 100, win['y'] + 100)           # the pointer inside the window: the keyboard goes here; on the display, away from the keys
             time.sleep(0.1)
             ppm = ctl.dump(os.path.join(tmp, 'calcf%d.ppm' % n[0]))
-            return [ppm.px(win['x'] + x, win['y'] + y) for y in range(36, 76, 2) for x in range(8, 272, 2)]
+            return [ppm.px(win['x'] + x, win['y'] + y) for y in range(70, 110, 2) for x in range(8, 272, 2)]
 
         def keys(*codes):
             for c in codes:
                 ctl.tap(c)
             time.sleep(0.1)
 
-        ctl.abs(win['x'] + 100, win['y'] + 120)
+        ctl.abs(win['x'] + 100, win['y'] + 100)
         zero = result()
         keys(4)                                                 # 3
         three = result()
@@ -3119,7 +3119,7 @@ class TestClients(Base):
         time.sleep(0.5)
         before = ctl.dump(os.path.join(tmp, 'calc-damage-0.ppm'))
         ctl.cmd('damage reset')
-        ctl.abs(win['x'] + 8 + 30, win['y'] + 89 + 5 * 50 + 21)                    # onto the key "1"
+        ctl.abs(win['x'] + 8 + 30, win['y'] + 123 + 5 * 50 + 21)                   # onto the key "1"
         ctl.sync()
         time.sleep(0.4)
         area = int(re.search(r'area=(\d+)', [l for l in ctl.cmd('damage') if l.startswith('damage')][0]).group(1))
@@ -3145,12 +3145,12 @@ class TestClients(Base):
         p = self.spawn('mellagui-calc')
         win = wait_for_window('mellagui.calc')
         self.assertIsNotNone(win, 'calculator window did not appear')
-        self.assertEqual((win['w'], win['h']), (280, 440))
+        self.assertEqual((win['w'], win['h']), (280, 474))
         time.sleep(0.3)
         n = [0]
 
-        def centre(row, col):       # layout: 8px padding and gaps, 60x42 keys, 73px display on top
-            return win['x'] + 8 + col * 68 + 30, win['y'] + 89 + row * 50 + 21
+        def centre(row, col):       # layout: 8px padding and gaps, 60x42 keys, the tabs (26px) and the 73px display on top
+            return win['x'] + 8 + col * 68 + 30, win['y'] + 123 + row * 50 + 21
 
         def click(row, col):
             ctl.click(*centre(row, col))
@@ -3161,7 +3161,7 @@ class TestClients(Base):
             ctl.abs(900, 500)       # keep the hover highlight out of the picture
             time.sleep(0.1)
             ppm = ctl.dump(os.path.join(tmp, 'calc%d.ppm' % n[0]))
-            return [ppm.px(win['x'] + x, win['y'] + y) for y in range(36, 76, 2) for x in range(8, 272, 2)]     # the result, not the sum above it
+            return [ppm.px(win['x'] + x, win['y'] + y) for y in range(70, 110, 2) for x in range(8, 272, 2)]    # the result, not the sum above it
 
         zero = display()
         # grid: row0 MC MR M+ M- | row1 sqrt x2 1/x / | row2 C <- % x | row3 7 8 9 - | row4 4 5 6 + | row5 1 2 3 = | row6 +/- 0 .
@@ -3186,6 +3186,186 @@ class TestClients(Base):
         ctl.tap(KEY_Q)
         ctl.key(KEY_LEFTMETA, False)
         self.assertEqual(p.wait(timeout=5), 0)
+
+    RATES_XML = ("<?xml version='1.0' encoding='UTF-8'?><gesmes:Envelope><Cube><Cube time='2026-12-09'>"
+                 "<Cube currency='USD' rate='1.1000'/><Cube currency='GBP' rate='0.8000'/></Cube></Cube></gesmes:Envelope>\n")
+
+    def calc_rates_env(self):
+        d = tempfile.mkdtemp(prefix='calc-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        with open(os.path.join(d, 'ecb.xml'), 'w') as f:
+            f.write(self.RATES_XML)
+        with open(os.path.join(d, 'gecko.json'), 'w') as f:
+            f.write('{"bitcoin":{"eur":80000},"ethereum":{"eur":2500}}')
+        env = dict(XDG_CACHE_HOME=os.path.join(d, 'cache'), XDG_CONFIG_HOME=os.path.join(d, 'cfg'),
+                   MELLAGUI_RATES_URLS='file://%s/ecb.xml file://%s/gecko.json' % (d, d))
+        return d, env
+
+    def test_calc_convert_command_fetches_and_keeps_the_rates(self):
+        path = os.path.join(ROOT, 'build', 'mellagui-calc')
+        if not os.path.exists(path) or not shutil.which('curl'):
+            self.skipTest('mellagui-calc or curl missing')
+        d, env = self.calc_rates_env()
+        e = dict(os.environ, **env)
+        r = subprocess.run([path, '--convert', '100', 'km', 'mi'], capture_output=True, text=True, timeout=10, env=e)
+        self.assertEqual((r.returncode, r.stdout.split('\n')[0]), (0, '62.13711922 mi'), r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(d, 'cache', 'mellagui', 'rates.txt')), 'a unit conversion went to the network')
+        r = subprocess.run([path, '--convert', '22', 'USD', 'GBP'], capture_output=True, text=True, timeout=30, env=e)
+        self.assertEqual((r.returncode, r.stdout.split('\n')[0]), (0, '16.00 GBP'), r.stderr)
+        r = subprocess.run([path, '--convert', '1', 'BTC', 'EUR'], capture_output=True, text=True, timeout=30, env=e)
+        self.assertEqual(r.stdout.split('\n')[0], '80000.00 EUR', r.stderr)
+        with open(os.path.join(d, 'cache', 'mellagui', 'rates.txt')) as f:
+            cache = f.read()
+        self.assertIn('date=2026-12-09', cache)
+        self.assertIn('USD=1.1', cache)
+        os.remove(os.path.join(d, 'ecb.xml'))                                       # offline: the saved rates still answer
+        r = subprocess.run([path, '--convert', '10', 'EUR', 'USD'], capture_output=True, text=True, timeout=30, env=e)
+        self.assertEqual(r.stdout.split('\n')[0], '11.00 USD', r.stderr)
+        r = subprocess.run([path, '--convert', '1', 'km', 'kg'], capture_output=True, text=True, timeout=10, env=e)
+        self.assertEqual(r.returncode, 2)
+
+    def test_calc_converter_and_tape(self):
+        if not shutil.which('curl'):
+            self.skipTest('curl missing')
+        d, env = self.calc_rates_env()
+        p = self.spawn('mellagui-calc', **env)
+        win = wait_for_window('mellagui.calc')
+        self.assertIsNotNone(win)
+        time.sleep(0.3)
+        ctl.abs(win['x'] + 100, win['y'] + 100)
+        tape = os.path.join(d, 'cfg', 'mellagui', 'calc-tape.txt')
+
+        def keys(*codes):
+            for c in codes:
+                ctl.tap(c)
+                time.sleep(0.03)
+            time.sleep(0.2)
+
+        def wait_file(path, text):
+            end = time.time() + 10
+            while time.time() < end:
+                if os.path.exists(path) and text in open(path).read():
+                    return True
+                time.sleep(0.1)
+            return False
+
+        keys(3)                                                                       # 2 + 3 Enter: a line on the tape
+        ctl.key(42, True); ctl.tap(13); ctl.key(42, False)                           # (Shift+= is +)
+        keys(4, 28)
+        self.assertTrue(wait_file(tape, '2 + 3 =\t5\n'), 'the sum is not on the tape')
+        keys(15, 15, 15)                                                              # Tab x3: scientific, programmer, then the converter (Currency first: the rates are fetched)
+        self.assertTrue(wait_file(os.path.join(d, 'cache', 'mellagui', 'rates.txt'), 'USD=1.1'), 'the rates were not fetched')
+        time.sleep(0.3)
+        keys(2, 11, 28)                                                               # 10 Enter: EUR -> USD
+        self.assertTrue(wait_file(tape, '10 EUR =\t11.00 USD\n'), 'the conversion is not on the tape')
+        keys(31, 1, 5, 5, 28)                                                         # s swaps the units; Esc, 44 Enter: USD -> EUR
+        self.assertTrue(wait_file(tape, '44 USD =\t40.00 EUR\n'), 'the swap did not turn the conversion round')
+        with open(os.path.join(d, 'cfg', 'mellagui', 'calc.conf')) as f:
+            conf = f.read()
+        self.assertIn('mode=convert', conf)
+        self.assertIn('units.Currency=USD>EUR', conf)
+        before = win['w']
+        ctl.key(29, True); ctl.tap(20); ctl.key(29, False)                           # Ctrl+T shows the tape: the window grows by it
+        time.sleep(0.5)
+        grown = wait_for_window('mellagui.calc')
+        self.assertGreater(grown['w'], before + 150)
+        self.assertTrue(alive_p(p))
+
+    def test_calc_scientific_and_rail(self):
+        d = tempfile.mkdtemp(prefix='calc-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        p = self.spawn('mellagui-calc', MELLAGUI_RAILS='1', XDG_CONFIG_HOME=d)
+        win = wait_for_window('mellagui.calc')
+        self.assertIsNotNone(win)
+        self.assertEqual((win['w'], win['h']), (52 + 280, 440))                     # the rail at the left, no tab row
+        time.sleep(0.3)
+        ctl.click(win['x'] + 26, win['y'] + 6 + 36 + 16)                            # the rail's second drop: Scientific; the window grows
+        time.sleep(0.4)
+        sci = wait_for_window('mellagui.calc')
+        self.assertEqual(sci['w'], 52 + 476)
+        ctl.abs(sci['x'] + 300, sci['y'] + 30)
+        for c in (3,):                                                               # 2 + 3 * 4 ^ 2 Enter = 50 (precedence, not left to right)
+            ctl.tap(c)
+        ctl.key(42, True); ctl.tap(13); ctl.key(42, False)
+        ctl.tap(4)
+        ctl.key(42, True); ctl.tap(9); ctl.key(42, False)
+        ctl.tap(5)
+        ctl.key(42, True); ctl.tap(7); ctl.key(42, False)
+        ctl.tap(3)
+        ctl.tap(28)
+        tape = os.path.join(d, 'mellagui', 'calc-tape.txt')
+
+        def tape_text():
+            if not os.path.exists(tape):
+                return ''
+            with open(tape, encoding='utf-8') as f:
+                return f.read()
+        end = time.time() + 5
+        while time.time() < end and '\t50\n' not in tape_text():
+            time.sleep(0.1)
+        self.assertIn('2+3×4^2 =\t50\n', tape_text())
+        for c in (31, 4, 11):                                                        # s 3 0 ) Enter: sin(30) in degrees
+            ctl.tap(c)
+        ctl.key(42, True); ctl.tap(11); ctl.key(42, False)
+        ctl.tap(28)
+        end = time.time() + 5
+        while time.time() < end and 'sin(30) =' not in tape_text():
+            time.sleep(0.1)
+        self.assertIn('sin(30) =\t0.5\n', tape_text())
+        ctl.key(29, True); ctl.tap(2); ctl.key(29, False)                           # Ctrl+1: the plain calculator, the window as it was
+        time.sleep(0.4)
+        self.assertEqual(wait_for_window('mellagui.calc')['w'], 52 + 280)
+        with open(os.path.join(d, 'mellagui', 'calc.conf')) as f:
+            self.assertIn('mode=calc', f.read())
+        self.assertTrue(alive_p(p))
+
+    def test_calc_programmer(self):
+        d = tempfile.mkdtemp(prefix='calc-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        p = self.spawn('mellagui-calc', MELLAGUI_RAILS='1', XDG_CONFIG_HOME=d)
+        win = wait_for_window('mellagui.calc')
+        self.assertIsNotNone(win)
+        time.sleep(0.3)
+        ctl.abs(win['x'] + 200, win['y'] + 30)
+        ctl.key(29, True); ctl.tap(4); ctl.key(29, False)                           # Ctrl+3: the programmer's; the window grows
+        time.sleep(0.4)
+        win = wait_for_window('mellagui.calc')
+        self.assertEqual(win['w'], 52 + 520)
+        self.assertGreater(win['h'], 500)                                            # (540 asked: the test screen may hold a little less)
+        tape = os.path.join(d, 'mellagui', 'calc-tape.txt')
+
+        def tape_text():
+            if not os.path.exists(tape):
+                return ''
+            with open(tape, encoding='utf-8') as f:
+                return f.read()
+
+        def wait_tape(text):
+            end = time.time() + 5
+            while time.time() < end and text not in tape_text():
+                time.sleep(0.1)
+            return tape_text()
+
+        ctl.tap(63)                                                                  # F5: hex; F F & 0 F Enter
+        ctl.tap(33); ctl.tap(33)
+        ctl.key(42, True); ctl.tap(8); ctl.key(42, False)
+        ctl.tap(11); ctl.tap(33)
+        ctl.tap(28)
+        self.assertIn('FF AND 0F =\tF HEX\n', wait_tape('F HEX'))
+        ctl.click(win['x'] + 52 + 424, win['y'] + 204)                              # the bit 4 turned on: 1F
+        time.sleep(0.2)
+        ctl.tap(28)
+        self.assertIn('1F =\t1F HEX\n', wait_tape('1F HEX'))
+        ctl.click(win['x'] + 52 + 100, win['y'] + 106)                              # the DEC row: decimal from now on
+        time.sleep(0.2)
+        ctl.tap(10); ctl.tap(12); ctl.tap(9)                                        # 9 - 8 ... "9-8"
+        ctl.tap(28)
+        self.assertIn('9-8 =\t1 DEC\n', wait_tape('1 DEC'))
+        with open(os.path.join(d, 'mellagui', 'calc.conf')) as f:
+            conf = f.read()
+        self.assertIn('mode=programmer', conf)
+        self.assertIn('base=10', conf)
+        self.assertTrue(alive_p(p))
 
     LETTERS = dict(zip('qwertyuiop', range(16, 26)), **dict(zip('asdfghjkl', range(30, 39))),
                    **dict(zip('zxcvbnm', range(44, 51))))

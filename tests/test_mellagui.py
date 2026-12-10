@@ -23587,10 +23587,12 @@ class TestTv(Base):
             f = l.split()
             if not f:
                 continue
-            if f[0] in ('state', 'info', 'error', 'guide'):
+            if f[0] in ('state', 'info', 'error', 'guide', 'reminders'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
             elif f[0] == 'gprog':
-                st.setdefault('gprog', []).append(tuple(int(v) for v in f[1:4]))
+                st.setdefault('gprog', []).append(tuple(int(v) for v in f[1:5]))
+            elif f[0] == 'gbell':
+                st['gbell'] = tuple(int(v) for v in f[1:6])
             elif f[0] == 'row':
                 st['rows'][int(f[1])] = dict(rect=tuple(int(v) for v in f[2:6]), star=tuple(int(v) for v in f[6].split('=')[1].split(',')),
                                              fav=f[7] == 'fav=1', name=f[8].split('=', 1)[1], logo=f[9] == 'logo=1', now=f[10].split('=', 1)[1])
@@ -23756,7 +23758,10 @@ class TestTv(Base):
         r, g, b = tile(1)
         self.assertTrue(b > 200 and r < 60 and g < 60, 'the blue logo is not in its row: %r' % ((r, g, b),))
         logos = os.path.join(os.path.dirname(self.cfg), 'cache', 'mellagui', 'tv', 'logos')
-        files = sorted(os.path.getsize(os.path.join(logos, f)) for f in os.listdir(logos))
+        end = time.time() + 5                               # (the missing one's answer may come a moment later)
+        while time.time() < end and len([f for f in os.listdir(logos) if not f.endswith('.part')]) < 2:
+            time.sleep(0.05)
+        files = sorted(os.path.getsize(os.path.join(logos, f)) for f in os.listdir(logos) if not f.endswith('.part'))
         self.assertEqual(len(files), 2)
         self.assertEqual(files[0], 0, 'a logo that is not there is remembered as an empty file')
         self.assertGreater(files[1], 50)
@@ -23823,7 +23828,7 @@ class TestTv(Base):
         self.assertEqual([g[0] for g in st['gprog']], [0, 1, 2], 'the programme before the one on the air is shown too')
         w = [x for x in ctl.windows()['windows'] if x['app_id'] == 'mellagui.tv'][0]
         gx = st['view'][0] + st['view'][2] - 100
-        i, gy, gh = st['gprog'][2]
+        i, gy, gh = st['gprog'][2][:3]
         self.click(gx, gy + 8)                              # the film opens
         self.wait(lambda s: s['guide']['pick'] == '2')
         ctl.key(self.CTRL, True)
@@ -23842,6 +23847,135 @@ class TestTv(Base):
         epg = os.path.join(os.path.dirname(self.cfg), 'cache', 'mellagui', 'tv', 'epg')
         self.assertEqual(sorted(os.listdir(epg)), ['epg_ripper_ZZ1.xml.gz.txt', 'err-etv.json', 'err-radio-vikerraadio.json', 'index.html'],
                          'the packed guide is not kept, a failed one leaves nothing')
+
+    def epg_server(self, d, progs):
+        """A local server of ERR's TV schedule (ETV = progs); its base address."""
+        import http.server, json as js, threading
+        os.makedirs(os.path.join(d, 'err'), exist_ok=True)
+        with open(os.path.join(d, 'err', 'etv'), 'w') as f:
+            js.dump(dict(apiVersion='2.0', data=progs), f)
+        class H(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **k):
+                super().__init__(*a, directory=d, **k)
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return 'http://127.0.0.1:%d/' % srv.server_address[1]
+
+    @staticmethod
+    def notes():
+        return [l for l in ctl.cmd('notes') if l.startswith('note ')]
+
+    def reminder_daemon(self):
+        """The pid of a running `mellagui-tv --reminders`, or None."""
+        try:
+            with open(os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-tv-reminders.pid')) as f:
+                pid = int(f.read())
+            with open('/proc/%d/cmdline' % pid, 'rb') as f:
+                cmd = f.read()
+            with open('/proc/%d/stat' % pid) as f:
+                zombie = f.read().rsplit(')', 1)[1].split()[0] in 'ZX'
+            return pid if b'--reminders' in cmd and not zombie else None
+        except (OSError, ValueError):
+            return None
+
+    def stop_daemon(self):
+        pid = self.reminder_daemon()
+        if pid:
+            os.kill(pid, signal.SIGTERM)
+
+    def test_a_reminder_tells_before_the_programme_starts(self):
+        curl = shutil.which('curl')
+        if not curl:
+            self.skipTest('curl not installed')
+        self.addCleanup(self.stop_daemon)
+        d = tempfile.mkdtemp(prefix='tv-remind-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        now = int(time.time())
+        base = self.epg_server(d, [dict(startTime=now - 600, endTime=now + 1200, programName='News Hour', lead=''),
+                                   dict(startTime=now + 1200, endTime=now + 4800, programName='Late Film', lead='A long one.'),
+                                   dict(startTime=now + 4800, endTime=now + 9000, programName='Night Talk', lead='')])
+        env = {'MELLAGUI_TV_CURL': curl, 'MELLAGUI_TV_EPG_ERR': base + 'err/', 'MELLAGUI_TV_EPG_ERR_RADIO': base + 'none/%s'}
+        p = self.launch(tab=0, env=env)
+        with open(os.path.join(self.cfg, 'mellagui', 'tv-reminders'), 'w') as f:
+            f.write('lead = 20\n')                          # (read at the start: the next start reads it)
+        p.kill()
+        p.wait()
+        end = time.time() + 5
+        while time.time() < end and any(x['app_id'] == 'mellagui.tv' for x in ctl.windows()['windows']):
+            time.sleep(0.05)
+        cfg = self.cfg
+        before = len(self.notes())
+        p = self.launch(tab=0, env=dict(env, XDG_CONFIG_HOME=cfg))
+        self.cfg = cfg
+        st = self.wait(lambda s: s['rows'][0]['now'] == 'News_Hour' and s['reminders']['lead'] == '20')
+        ctl.tap(34)                                         # G
+        st = self.wait(lambda s: s['guide']['state'] == '2' and len(s.get('gprog', [])) >= 3)
+        gx = st['view'][0] + st['view'][2] - 100
+        i, gy, gh, rem = st['gprog'][1]
+        self.assertEqual((i, rem), (1, 0))
+        self.click(gx, gy + 8)                              # Late Film opens: its "Remind me"
+        st = self.wait(lambda s: s['guide']['pick'] == '1' and 'gbell' in s)
+        bx, by, bw, bh, bi = st['gbell']
+        self.assertEqual(bi, 1)
+        self.click(bx + bw // 2, by + bh // 2)
+        st = self.wait(lambda s: s['reminders']['n'] == '1' and s['gprog'][1][3] == 1)
+        end = time.time() + 5                               # 20 minutes before: at once
+        while time.time() < end and len(self.notes()) == before:
+            time.sleep(0.05)
+        note = self.notes()[0]
+        self.assertIn('ETV at ', note)
+        self.assertIn('Late Film starts in 20 minutes.', note)
+        with open(os.path.join(cfg, 'mellagui', 'tv-reminders')) as f:
+            text = f.read()
+        self.assertRegex(text, r'r = %d\t%d\t1\ttv\tETV\thttps://sb.err.ee/live/etv.m3u8\tLate Film' % (now + 1200, now + 4800))
+        st = self.state()
+        i, gy, gh, rem = [g for g in st['gprog'] if g[0] == 2][0]
+        self.click(gx, gy + 8)                              # Night Talk opens
+        self.wait(lambda s: s['guide']['pick'] == '2')
+        ctl.tap(19)                                         # R: a reminder for the programme opened
+        self.wait(lambda s: s['reminders']['n'] == '2' and s['reminders']['pending'] == '1')
+        ctl.key(self.CTRL, True)                            # Ctrl+Q: a reminder waits, a process without a window takes it
+        ctl.tap(16)
+        ctl.key(self.CTRL, False)
+        self.assertEqual(p.wait(timeout=5), 0)
+        end = time.time() + 5
+        while time.time() < end and (not self.reminder_daemon() or any(x['app_id'] == 'mellagui.tv' for x in ctl.windows()['windows'])):
+            time.sleep(0.05)
+        pid = self.reminder_daemon()
+        self.assertTrue(pid, 'no mellagui-tv --reminders after the window closed')
+        p = self.launch(tab=0, env=dict(env, XDG_CONFIG_HOME=cfg))   # the window takes them over
+        end = time.time() + 5
+        while time.time() < end and self.reminder_daemon():
+            time.sleep(0.05)
+        self.assertIsNone(self.reminder_daemon(), 'the window did not stop the process without a window')
+        self.wait(lambda s: s['reminders']['n'] == '2')
+
+    def test_the_reminders_fire_without_a_window(self):
+        self.addCleanup(self.stop_daemon)
+        d = tempfile.mkdtemp(prefix='tv-remind-d-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        os.makedirs(os.path.join(d, 'mellagui'))
+        now = int(time.time())
+        with open(os.path.join(d, 'mellagui', 'tv-reminders'), 'w') as f:
+            f.write('lead = 5\nr = %d\t%d\t0\tradio\tVikerraadio\thttps://icecast.err.ee/vikerraadiokorge.mp3\tMorning Talk\n' % (now + 302, now + 900))
+            f.write('r = %d\t%d\t1\ttv\tETV\thttps://sb.err.ee/live/etv.m3u8\tFired Before\n' % (now + 100, now + 900))
+            f.write('r = %d\t%d\t0\ttv\tETV\thttps://sb.err.ee/live/etv.m3u8\tLong Over\n' % (now - 4000, now - 100))
+        before = len(self.notes())
+        p = subprocess.Popen([self.EXE, '--reminders'], env=dict(os.environ, XDG_CONFIG_HOME=d), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertEqual(p.wait(timeout=20), 0, 'it did not end when nothing waited any more')
+        notes = self.notes()
+        self.assertEqual(len(notes) - before, 1, notes[:3])
+        self.assertIn('Vikerraadio at ', notes[0])
+        self.assertIn('Morning Talk starts in 5 minutes.', notes[0])
+        with open(os.path.join(d, 'mellagui', 'tv-reminders')) as f:
+            text = f.read()
+        self.assertIn('\t1\tradio\tVikerraadio', text)
+        self.assertNotIn('Long Over', text)
 
     def test_a_radio_without_a_guide_lists_the_titles_it_sends(self):
         ffmpeg = shutil.which('ffmpeg')

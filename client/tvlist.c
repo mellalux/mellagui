@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <strings.h>
 #include <sys/prctl.h>
 #include <sys/stat.h>
@@ -710,6 +711,128 @@ void tvlist_urlencode(const char *s, char *out, size_t n)
     out[o] = 0;
 }
 
+/* ---- channels that did not play ---- */
+
+static uint64_t url_key(const char *url)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (const unsigned char *p = (const unsigned char *)url; *p; p++)
+        h = (h ^ *p) * 1099511628211ull;
+    return h;
+}
+
+void tvbroken_free(struct tv_broken *b)
+{
+    free(b->v);
+    b->v = NULL;
+    b->n = b->cap = 0;
+}
+
+static int broken_find(const struct tv_broken *b, uint64_t key)
+{
+    for (int i = 0; i < b->n; i++)
+        if (b->v[i].key == key)
+            return i;
+    return -1;
+}
+
+static bool broken_add(struct tv_broken *b, uint64_t key, int times, int64_t last)
+{
+    if (b->n == b->cap) {
+        int cap = b->cap ? b->cap * 2 : 64;
+        struct tv_broken_one *v = realloc(b->v, (size_t)cap * sizeof(*v));
+        if (!v)
+            return false;
+        b->v = v;
+        b->cap = cap;
+    }
+    b->v[b->n++] = (struct tv_broken_one){ key, times, last };
+    return true;
+}
+
+bool tvbroken_load(struct tv_broken *b, const char *path)
+{
+    tvbroken_free(b);
+    char p[PATH_MAX];
+    if (path)
+        snprintf(p, sizeof(p), "%s", path);
+    else
+        tvcache_path(p, sizeof(p), "broken");
+    char *text = tvlist_read_file(p, 8 << 20, NULL);
+    if (!text)
+        return false;
+    for (char *s = text; s && *s;) {
+        char *e = strchr(s, '\n');
+        if (e)
+            *e = 0;
+        unsigned long long key;
+        int times;
+        long long last;
+        if (s[0] != '#' && sscanf(s, "%llx\t%d\t%lld", &key, &times, &last) == 3 && times > 0 && last > 0 && broken_find(b, key) < 0)
+            broken_add(b, key, times, last);
+        s = e ? e + 1 : NULL;
+    }
+    free(text);
+    return true;
+}
+
+bool tvbroken_save(const struct tv_broken *b, const char *path)
+{
+    char p[PATH_MAX], tmp[PATH_MAX + 8];
+    if (path)
+        snprintf(p, sizeof(p), "%s", path);
+    else
+        tvcache_path(p, sizeof(p), "broken");
+    snprintf(tmp, sizeof(tmp), "%s.new", p);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return false;
+    fprintf(f, "# mellagui-tv: channels that did not play (a hash of the address, times, last Unix time)\n");
+    int64_t old = (int64_t)time(NULL) - (int64_t)TVBROKEN_DAYS * 86400;
+    for (int i = 0; i < b->n; i++)
+        if (b->v[i].last > old)
+            fprintf(f, "%016llx\t%d\t%lld\n", (unsigned long long)b->v[i].key, b->v[i].times, (long long)b->v[i].last);
+    bool ok = fclose(f) == 0;
+    return ok && rename(tmp, p) == 0;
+}
+
+bool tvbroken_failed(struct tv_broken *b, const char *url, int64_t now)
+{
+    uint64_t key = url_key(url);
+    int i = broken_find(b, key);
+    if (i >= 0) {
+        bool fresh = now - b->v[i].last >= (int64_t)TVBROKEN_DAYS * 86400;
+        b->v[i].times++;
+        b->v[i].last = now;
+        return fresh;
+    }
+    broken_add(b, key, 1, now);
+    return true;
+}
+
+bool tvbroken_played(struct tv_broken *b, const char *url)
+{
+    int i = broken_find(b, url_key(url));
+    if (i < 0)
+        return false;
+    b->v[i] = b->v[--b->n];
+    return true;
+}
+
+int64_t tvbroken_when(const struct tv_broken *b, const char *url, int64_t now)
+{
+    int i = b->n ? broken_find(b, url_key(url)) : -1;
+    return i >= 0 && now - b->v[i].last < (int64_t)TVBROKEN_DAYS * 86400 ? b->v[i].last : 0;
+}
+
+int tvbroken_count(const struct tv_broken *b, int64_t now)
+{
+    int n = 0;
+    for (int i = 0; i < b->n; i++)
+        n += now - b->v[i].last < (int64_t)TVBROKEN_DAYS * 86400;
+    return n;
+}
+
 /* ---- files ---- */
 
 static void make_dirs(char *path)
@@ -793,8 +916,8 @@ bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav)
     if (!f)
         return false;
     fprintf(f, "# mellagui-tv: the settings and the favourites (one a line: kind, name, address, group, logo, user agent, referer, note, guide id; tabs between)\n");
-    fprintf(f, "volume = %d\nquality = %s\ntab = %d\nlast = %s\nsubtitles = %s\n", c->volume, c->high ? "high" : "low", c->tab, c->last,
-            c->subs[0] ? c->subs : "off");
+    fprintf(f, "volume = %d\nquality = %s\ntab = %d\nlast = %s\nsubtitles = %s\nbroken = %s\n", c->volume, c->high ? "high" : "low", c->tab, c->last,
+            c->subs[0] ? c->subs : "off", c->show_broken ? "show" : "hide");
     for (int i = 0; fav && i < fav->n; i++) {
         const struct tv_channel *ch = &fav->v[i];
         fprintf(f, "fav = %s\t", ch->kind == TV_RADIO ? "radio" : "tv");
@@ -818,6 +941,7 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav)
     c->last[0] = 0;
     c->tab = 0;
     c->subs[0] = 0;
+    c->show_broken = false;
     char path[PATH_MAX];
     tvconf_path(path, sizeof(path), "tv.conf");
     char *text = tvlist_read_file(path, 4 << 20, NULL);
@@ -839,6 +963,8 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav)
                 c->tab = atoi(v);
             else if (!strcmp(s, "last"))
                 snprintf(c->last, sizeof(c->last), "%s", v);
+            else if (!strcmp(s, "broken"))
+                c->show_broken = !strcmp(v, "show");
             else if (!strcmp(s, "subtitles"))
                 snprintf(c->subs, sizeof(c->subs), "%s", strcmp(v, "off") && strlen(v) < 8 && !strchr(v, ' ') ? v : "");
             else if (!strcmp(s, "fav") && fav) {

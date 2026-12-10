@@ -23597,7 +23597,10 @@ class TestTv(Base):
                 st['gbell'] = tuple(int(v) for v in f[1:6])
             elif f[0] == 'row':
                 st['rows'][int(f[1])] = dict(rect=tuple(int(v) for v in f[2:6]), star=tuple(int(v) for v in f[6].split('=')[1].split(',')),
-                                             fav=f[7] == 'fav=1', name=f[8].split('=', 1)[1], logo=f[9] == 'logo=1', now=f[10].split('=', 1)[1])
+                                             fav=f[7] == 'fav=1', name=f[8].split('=', 1)[1], logo=f[9] == 'logo=1', now=f[10].split('=', 1)[1],
+                                             broken=len(f) > 11 and f[11] == 'broken=1')
+            elif f[0] == 'broken':
+                st['broken'] = dict(kv.split('=', 1) for kv in f[1:])
             elif f[0] == 'rail':
                 st['rail'][int(f[1])] = tuple(int(v) for v in f[2:6])
             else:
@@ -23960,8 +23963,8 @@ class TestTv(Base):
         self.proc = self.launch(tab=0)
         self.wait(lambda s: s['settings']['open'] == '0' and s['settings']['lead'] == '5')
         self.click_gear()
-        st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 14)
-        self.assertEqual([p[4] for p in st['spill']], [0, 1, 2, 5, 10, 15, 30, 60, -1, -2, -10, -11, -12, -13])
+        st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 16)
+        self.assertEqual([p[4] for p in st['spill']], [0, 1, 2, 5, 10, 15, 30, 60, -1, -2, -10, -11, -12, -13, -3, -4])
         x, y, w, h, v = [p for p in st['spill'] if p[4] == 15][0]
         self.click(x + w // 2, y + h // 2)
         self.wait(lambda s: s['settings']['lead'] == '15')
@@ -23990,7 +23993,7 @@ class TestTv(Base):
         self.relaunch_with_config()
         self.wait(lambda s: s['settings']['lead'] == '20')
         self.click_gear()
-        st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 15)
+        st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 17)
         self.assertEqual([p[4] for p in st['spill']][:8], [0, 1, 2, 5, 10, 15, 20, 30])
 
     def test_settings_list_the_reminders_and_delete_them(self):
@@ -24023,10 +24026,23 @@ class TestTv(Base):
         self.assertEqual(len([p for p in st['spill'] if p[4] <= -100]), 5)
 
     def click_gear(self):
-        """The Settings button, once the rail is laid out for the window's own height (the first picture may be laid out before it is known)."""
-        h = [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.tv'][0]['h']
-        st = self.wait(lambda s: 9 in s['rail'] and s['rail'][9][1] + s['rail'][9][3] > h - 60)
-        rx, ry, rw, rh = st['rail'][8]
+        """The Settings button, once the rail is laid out for the window's own height and that height stays (the first picture may be laid
+        out before it is known, and the compositor may make a new window smaller right after it maps)."""
+        def laid_out():
+            h = [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.tv'][0]['h']
+            s = self.state()
+            return h, s if 9 in s.get('rail', {}) and s['rail'][9][1] + s['rail'][9][3] > h - 60 else None
+        deadline = time.time() + 10
+        while True:
+            h, st = laid_out()
+            if st:
+                time.sleep(0.4)
+                h2, st2 = laid_out()
+                if st2 and h2 == h and st2['rail'][8] == st['rail'][8]:
+                    break
+            self.assertLess(time.time(), deadline, 'the rail was never laid out for the window')
+            time.sleep(0.1)
+        rx, ry, rw, rh = st2['rail'][8]
         self.click(rx + rw // 2, ry + rh // 2)
 
     def relaunch_with_config(self):
@@ -24139,6 +24155,38 @@ class TestTv(Base):
         self.assertIn('\thttps://live.err.ee/live/etv2.m3u8\t', text)
         self.assertIn('\thttps://sb.err.ee/live/r4.m3u8\t', text, 'only ETV, ETV2 and ETV+ moved')
         self.assertIn('https://i.imgur.com/fUjGHDa.png', text, 'ERR\'s own logo for the moved favourite')
+
+    def test_a_channel_that_did_not_play_is_hidden_in_the_world_list(self):
+        d = self.media()
+        w = tempfile.mkdtemp(prefix='tv-broken-', dir=tmp)
+        self.addCleanup(shutil.rmtree, w, ignore_errors=True)
+        world = os.path.join(w, 'world.m3u')
+        with open(world, 'w') as f:
+            f.write('#EXTM3U\n#EXTINF:-1 group-title="Nowhere",Alpha Broken\n%s\n#EXTINF:-1 group-title="Nowhere",Bravo Good\n%s\n'
+                    % (os.path.join(w, 'missing.ts'), os.path.join(d, 'one.ts')))
+        self.launch(env={'MELLAGUI_TV_WORLD': world})
+        ctl.key(self.CTRL, True)
+        ctl.tap(self.THREE)
+        ctl.key(self.CTRL, False)
+        self.wait(lambda s: s['state']['tab'] == '2' and s['state']['vis'] == '2')
+        ctl.tap(self.ENTER)                                 # Alpha: there is no such file
+        st = self.wait(lambda s: s['broken']['n'] == '1')
+        self.assertEqual(st['state']['vis'], '2', 'the one just tried stays in the list')
+        self.assertTrue(st['rows'][0]['broken'] and not st['rows'][1]['broken'])
+        with open(os.path.join(self.cfg, '..', 'cache', 'mellagui', 'tv', 'broken')) as f:
+            self.assertEqual(len([l for l in f if not l.startswith('#')]), 1)
+        ctl.tap(self.DOWN)
+        ctl.tap(self.ENTER)                                 # Bravo plays: Alpha is hidden now
+        st = self.wait(lambda s: s['state']['stream'] == 'playing' and s['state']['vis'] == '1')
+        self.assertEqual((st['rows'][0]['name'], st['broken']['hidden'], st['state']['sel']), ('Bravo_Good', '1', '0'))
+        x, y, hw, hh = (int(v) for v in st['broken']['hit'].split(','))
+        self.assertGreater(hw, 0, 'the line "1 that did not play is hidden. Show them"')
+        self.click(x + 20, y + hh // 2)
+        st = self.wait(lambda s: s['state']['vis'] == '2' and s['broken']['show'] == '1')
+        self.assertTrue(st['rows'][0]['broken'])
+        self.assertEqual(st['state']['sel'], '1', 'Bravo stays chosen')
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('broken = show\n', f.read())
 
     def test_a_radio_without_a_guide_lists_the_titles_it_sends(self):
         ffmpeg = shutil.which('ffmpeg')

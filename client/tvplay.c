@@ -279,6 +279,7 @@ static bool launch(struct tvplay *p, char *err, size_t errsz)
     p->missing = 0;
     p->info.start = 0;                                      /* (a new ffmpeg joins the stream where it is now) */
     p->info.forbidden = 0;
+    p->info.offline = false;
     p->audio_base = p->audio_bytes;
     p->frames_base = p->frames;
     p->llen = 0;
@@ -430,6 +431,8 @@ int tvplay_parse_line(const char *line, bool out_video, struct tvplay_info *info
         }
         return 0;
     }
+    if (strstr(line, "Temporary failure in name resolution") || strstr(line, "Network is unreachable") || strstr(line, "No route to host"))
+        info->offline = true;
     if (strstr(line, "HTTP error 403"))
         info->forbidden++;                                  /* (and below it is the error to show, as any other) */
     /* "  Duration: N/A, start: 1796924679.389313, bitrate: 1157 kb/s" (the input's; an output's has no start) */

@@ -151,6 +151,11 @@ struct app {
     struct tv_reminders rem;                        /* the programme reminders (the window fires them while it runs) */
     struct tvsubs *subs;                            /* the subtitles followed (tvsubs.h) */
     char play_url[1100];                            /* what start_stream opened: the channel's address, or ERR's old one (web_rights) */
+    struct tv_broken broken;                        /* the channels that did not play (tvlist.h) */
+    int nhidden;                                    /* of the list shown, hidden for that */
+    bool ever_played;                               /* the channel that plays reached the picture / sound in one of its tries */
+    bool played_on;                                 /* ... and went on 5 s (then it is forgotten as one that did not play) */
+    struct { int x, y, w, h; } hidden_hit;          /* "N that did not play are hidden": a click shows them */
     bool no_web_rights;                             /* ERR's live.err.ee refused the programme on now: its sb.err.ee stream (ERR's picture saying so) */
     int64_t no_rights_prog;                         /* the start of that programme (when the guide shows another one, live.err.ee again) */
     int64_t no_rights_ms;                           /* since when (without a guide: live.err.ee again after 15 minutes) */
@@ -203,10 +208,18 @@ static void refilter(struct app *a)
     }
     const char *q = a->query[a->tab];
     bool all = !q[0] || (a->tab == TAB_WRADIO && !strcmp(q, a->rdone));
-    a->nvis = 0;
+    bool hide = !a->conf.show_broken && (a->tab == TAB_WTV || a->tab == TAB_WRADIO) && a->broken.n;   /* (a favourite or ERR's is never hidden) */
+    int64_t now = (int64_t)time(NULL);
+    const char *cur = a->now.n ? a->now.v[0].url : "";
+    a->nvis = a->nhidden = 0;
     for (int i = 0; i < l->n; i++)
-        if (all || tvlist_match(&l->v[i], q))
+        if (all || tvlist_match(&l->v[i], q)) {
+            if (hide && tvbroken_when(&a->broken, l->v[i].url, now) && strcmp(l->v[i].url, cur)) {   /* (the one just tried stays) */
+                a->nhidden++;
+                continue;
+            }
             a->vis[a->nvis++] = i;
+        }
     if (a->sel >= a->nvis)
         a->sel = a->nvis - 1;
     if (a->sel < 0 && a->nvis)
@@ -626,6 +639,9 @@ static void play(struct app *a, const struct tv_channel *c)
     conf_save(a);
     a->retries = 0;
     a->no_web_rights = false;
+    a->ever_played = a->played_on = false;
+    if (a->broken.n && !a->conf.show_broken)
+        refilter(a);                                        /* (the one tried before may be hidden now) */
     a->icy_n = 0;                                           /* (a new station: its titles start again) */
     start_stream(a);
     osd(a, "%s", a->now.v[0].name);
@@ -753,6 +769,7 @@ static void icy_remember(struct app *a, const char *t)
 /* Called every loop turn: the stream's news, retries, the fetches. */
 static const struct tv_prog *on_air(struct app *a, const struct tv_channel *c, bool fetch);
 
+
 static void tick(struct app *a)
 {
     int64_t now = now_ms();
@@ -765,8 +782,18 @@ static void tick(struct app *a)
         if (serial != a->sserial)
             a->win.redraw = true;
         enum tvplay_state st = tvplay_state(a->pl);
-        if (st == TVP_PLAYING && before != TVP_PLAYING)
+        if (st == TVP_PLAYING && before != TVP_PLAYING) {
             a->playing_since = now;
+            a->ever_played = true;
+        }
+        if (st == TVP_PLAYING && a->playing_since && now - a->playing_since > 5000 && !a->played_on) {
+            a->played_on = true;                            /* it plays: not one that does not */
+            const struct tv_channel *pc = playing(a);
+            if (pc && tvbroken_played(&a->broken, pc->url)) {
+                tvbroken_save(&a->broken, getenv("MELLAGUI_TV_BROKEN"));
+                a->win.redraw = true;
+            }
+        }
         if (st == TVP_PLAYING && a->playing_since && now - a->playing_since > 30000)
             a->retries = 0;                                 /* it played for a while: a later break may be retried again */
         char old[1100];
@@ -791,6 +818,7 @@ static void tick(struct app *a)
             }
         }
         if (st == TVP_FAILED || st == TVP_ENDED) {
+            bool offline = tvplay_info(a->pl)->offline;
             snprintf(a->perr, sizeof(a->perr), "%s", tvplay_error(a->pl));
             bool again = st == TVP_ENDED || (a->retries == 0 && a->playing_since);
             tvplay_close(a->pl);
@@ -799,6 +827,11 @@ static void tick(struct app *a)
             if (again && a->retries < RETRIES) {
                 a->retries++;
                 a->retry_at = now + 1500 * a->retries;
+            } else if (!a->ever_played && pc && !offline) {   /* it never played: remembered (hidden in the world lists) */
+                tvbroken_failed(&a->broken, pc->url, (int64_t)time(NULL));
+                tvbroken_save(&a->broken, getenv("MELLAGUI_TV_BROKEN"));
+                if (!a->conf.show_broken && (a->tab == TAB_WTV || a->tab == TAB_WRADIO) && tvlist_find_url(&a->list[a->tab], pc->url) >= 0)
+                    osd(a, "It did not play: hidden from this list for %d days (Settings)", TVBROKEN_DAYS);
             }
             a->win.redraw = true;
         }
@@ -1206,7 +1239,17 @@ static void paint_list(struct app *a)
         msg = "Star a channel (S, or the star of its row) to keep it here.";
     if (!msg[0] && a->tab == TAB_EE)
         msg = "ERR's own channels, free to watch.";
-    wlwin_text_small(w, lx + 12, sy + sh + 4, msg, 0.8, lm_theme.text_dim, LIST_W - 24);
+    char hid[200];
+    a->hidden_hit.w = 0;
+    if (a->nhidden && !searching_online(a)) {               /* (instead of the line: what is hidden, and a click shows it) */
+        snprintf(hid, sizeof(hid), "%d hidden: did not play. Show", a->nhidden);
+        msg = hid;
+        a->hidden_hit.x = lx + 12;
+        a->hidden_hit.y = sy + sh + 2;
+        a->hidden_hit.w = LM_MIN(LIST_W - 24, (int)(lm_font_text_width(hid) * 0.8) + 4);
+        a->hidden_hit.h = 16;
+    }
+    wlwin_text_small(w, lx + 12, sy + sh + 4, msg, 0.8, msg == hid ? lm_theme.accent : lm_theme.text_dim, LIST_W - 24);
     const struct tv_channel *p = playing(a);
     int vis = rows_visible(a);
     for (int k = a->top; k < a->nvis && k < a->top + vis + 1; k++) {
@@ -1233,7 +1276,8 @@ static void paint_list(struct app *a)
             (c->kind == TV_RADIO ? ic_radio : ic_tv)(w, lx0 + ROW_TILE_W / 2, ly0 + ROW_TILE_H / 2, now ? lm_theme.accent : lm_theme.text_dim, tile);
         }
         int tx = x + ROW_TEXT_X, tw = rw - ROW_TEXT_X - 30;
-        (now ? wlwin_text_bold : wlwin_text)(w, tx, y + 5, c->name, 1, now ? lm_theme.text_bright : lm_theme.text, tw);
+        bool broken = a->broken.n && tvbroken_when(&a->broken, c->url, (int64_t)time(NULL));
+        (now ? wlwin_text_bold : wlwin_text)(w, tx, y + 5, c->name, 1, now ? lm_theme.text_bright : broken ? lm_theme.text_dim : lm_theme.text, tw);
         char sub[300];
         const struct tv_prog *pr = on_air(a, c, a->tab == TAB_EE || a->tab == TAB_FAV);   /* (the long world lists never start downloads) */
         if (pr) {                                           /* what is on: its start, its title and how far it is */
@@ -1248,7 +1292,7 @@ static void paint_list(struct app *a)
             wlwin_fill(w, tx, y + rh - 4, LM_MAX(2, (int)(bw * f)), 2, now ? lm_theme.accent : lm_theme.text_dim);
         } else {
             const char *grp = a->tab == TAB_EE ? "" : c->group;
-            snprintf(sub, sizeof(sub), "%s%s%s", grp, grp[0] && c->note[0] ? " · " : "", c->note);
+            snprintf(sub, sizeof(sub), "%s%s%s%s", broken ? "Did not play · " : "", grp, grp[0] && c->note[0] ? " · " : "", c->note);
             wlwin_text_small(w, tx, y + 24, sub, 0.8, lm_theme.text_dim, tw);
         }
         bool fav = is_fav(a, c->url);
@@ -1814,7 +1858,7 @@ static void help_close(struct app *a)
 
 /* ---- the Settings card: how long before a programme a reminder tells, the picture's quality ---- */
 
-enum { SET_BEST = -1, SET_LIGHT = -2, SET_SUB = -10, SET_DEL = -100 };  /* SET_SUB - k: subtitles SET_SUBS[k]; SET_DEL - i: the delete button of reminder i */
+enum { SET_BEST = -1, SET_LIGHT = -2, SET_HIDE = -3, SET_SHOW = -4, SET_SUB = -10, SET_DEL = -100 };  /* SET_SUB - k: subtitles SET_SUBS[k]; SET_DEL - i: the delete button of reminder i */
 static const char *const SET_SUBS[] = { "", "et", "ru", "en" };
 #define SET_ROWS 5                                          /* reminders shown at once in the card */
 #define SET_ROW_H 28
@@ -1850,7 +1894,7 @@ static void set_rect(const struct app *a, struct wlcard *c)
 {
     int rows = LM_MIN(a->rem.n, SET_ROWS);
     c->w = LM_MIN(640, a->win.bw - 16);
-    c->h = LM_MIN((a->win.bw < 600 ? 330 : 290) + 72 + (rows ? rows * SET_ROW_H + 6 : 0), a->win.bh - 16);   /* (a narrow window: the minutes take two lines) */
+    c->h = LM_MIN((a->win.bw < 600 ? 330 : 290) + 144 + (rows ? rows * SET_ROW_H + 6 : 0), a->win.bh - 16);   /* (a narrow window: the minutes take two lines) */
     wlcard_center(&a->win, c);
 }
 
@@ -2037,6 +2081,16 @@ static void set_paint(struct app *a)
         if (!strcmp(a->conf.subs, SET_SUBS[k]))
             son = SET_SUB - k;
     set_pills(a, x, &y, x + tw, slab, sval, 4, son);
+    y += 40;
+    wlwin_text_bold(w, x, y, "Channels that did not play", 1, lm_theme.text_bright, tw);
+    y += 22;
+    int nb = tvbroken_count(&a->broken, (int64_t)time(NULL));
+    snprintf(line, sizeof(line), "In the world's lists, for %d days (%d now). Favourites stay.", TVBROKEN_DAYS, nb);
+    wlwin_text_small(w, x, y, line, 0.85, lm_theme.text_dim, tw);
+    y += 22;
+    static const char *const blab[2] = { "Hide them", "Show them" };
+    static const int bval[2] = { SET_HIDE, SET_SHOW };
+    set_pills(a, x, &y, x + tw, blab, bval, 2, a->conf.show_broken ? SET_SHOW : SET_HIDE);
     const char *label[1] = { "Close" };
     uint32_t colour[1] = { lm_theme.btn_blue };
     wlcard_buttons(w, &c, label, 1, colour, a->set_hover, a->set_down, lm_theme.on_colour);
@@ -2068,6 +2122,24 @@ static int set_hit_at(const struct app *a, double px, double py)
     return -1;
 }
 
+static void set_show_broken(struct app *a, bool show)
+{
+    if (a->conf.show_broken == show)
+        return;
+    a->conf.show_broken = show;
+    conf_save(a);
+    char keep[1100] = "";                                   /* the chosen row stays chosen */
+    if (a->sel >= 0 && a->sel < a->nvis)
+        snprintf(keep, sizeof(keep), "%s", a->list[a->tab].v[a->vis[a->sel]].url);
+    refilter(a);
+    for (int k = 0; keep[0] && k < a->nvis; k++)
+        if (!strcmp(a->list[a->tab].v[a->vis[k]].url, keep)) {
+            a->sel = k;
+            break;
+        }
+    show_sel(a);
+}
+
 static void set_choose(struct app *a, int v)
 {
     if (v <= SET_SUB && v > SET_SUB - 4) {                  /* the subtitles' language */
@@ -2082,6 +2154,8 @@ static void set_choose(struct app *a, int v)
         }
     } else if (v == SET_BEST || v == SET_LIGHT)
         set_quality(a, v == SET_BEST);
+    else if (v == SET_HIDE || v == SET_SHOW)
+        set_show_broken(a, v == SET_SHOW);
     else
         set_lead(a, v);
     a->win.redraw = true;
@@ -2176,6 +2250,8 @@ static void write_dump(struct app *a)
     dump_word(f, "name", c ? c->name : "");
     dump_word(f, "query", a->query[a->tab]);
     fputc('\n', f);
+    fprintf(f, "broken n=%d hidden=%d show=%d hit=%d,%d,%d,%d\n", tvbroken_count(&a->broken, (int64_t)time(NULL)), a->nhidden, a->conf.show_broken,
+            a->hidden_hit.x, a->hidden_hit.y, a->hidden_hit.w, a->hidden_hit.h);
     if (a->pl) {
         const struct tvplay_info *in = tvplay_info(a->pl);
         fprintf(f, "info video=%d audio=%d w=%d h=%d", in->has_video, in->has_audio, in->src_w, in->src_h);
@@ -2212,7 +2288,7 @@ static void write_dump(struct app *a)
         fprintf(f, " logo=%d", tvlogo_get(a->logos, ch->logo, (ROW_TILE_W - 6) * wlwin_scale(&a->win), (ROW_TILE_H - 6) * wlwin_scale(&a->win), now_ms(), &pic));
         const struct tv_prog *pr = on_air(a, ch, false);
         dump_word(f, "now", pr ? pr->title : "");
-        fputc('\n', f);
+        fprintf(f, " broken=%d\n", tvbroken_when(&a->broken, ch->url, (int64_t)time(NULL)) != 0);
     }
     {
         const struct tv_channel *gc = guide_channel(a);
@@ -2583,6 +2659,12 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             wltext_click(a->query[a->tab], (int)a->px - sx - 12, (w->mods & LM_MOD_SHIFT) != 0);
             return;
         }
+        if (a->hidden_hit.w && a->px >= a->hidden_hit.x && a->px < a->hidden_hit.x + a->hidden_hit.w && a->py >= a->hidden_hit.y &&
+            a->py < a->hidden_hit.y + a->hidden_hit.h) {
+            set_show_broken(a, true);                       /* "N that did not play are hidden. Show them" */
+            osd(a, "Channels that did not play are shown (Settings hides them again)");
+            return;
+        }
         if (on_volume(a, a->px, a->py)) {
             a->vol_drag = true;
             volume_at(a, a->px);
@@ -2901,6 +2983,27 @@ static int selftest(void)
     CHECK(tvplay_parse_line("    StreamTitle     : SMILERS - Ahvatlused", false, &in, err, sizeof(err)) == 1 && !strcmp(in.title, "SMILERS - Ahvatlused"), "StreamTitle");
     CHECK(tvplay_parse_line("[https @ 0x55d5] HTTP error 403 Forbidden", true, &in, err, sizeof(err)) == 2 && !strcmp(err, "HTTP error 403 Forbidden") &&
               in.forbidden == 1, "error '%s'", err);
+    memset(&in, 0, sizeof(in));
+    tvplay_parse_line("[tcp @ 0x5d] Failed to resolve hostname x.example: Temporary failure in name resolution", true, &in, err, sizeof(err));
+    CHECK(in.offline, "not on the net");
+    {                                                       /* the channels that did not play */
+        char bp[PATH_MAX];
+        snprintf(bp, sizeof(bp), "/tmp/mellagui-tv-selftest-%d.broken", (int)getpid());
+        struct tv_broken b = { 0 };
+        int64_t t = (int64_t)time(NULL);
+        CHECK(tvbroken_failed(&b, "http://a/1", t - 86400) && !tvbroken_failed(&b, "http://a/1", t) && tvbroken_failed(&b, "http://a/2", t - 20 * 86400),
+              "failed: new once");
+        CHECK(tvbroken_when(&b, "http://a/1", t) == t && !tvbroken_when(&b, "http://a/2", t) && !tvbroken_when(&b, "http://a/3", t) &&
+                  tvbroken_count(&b, t) == 1, "only the fresh ones");
+        CHECK(tvbroken_failed(&b, "http://a/2", t), "an old one fails again: new");
+        CHECK(tvbroken_save(&b, bp), "saved");
+        struct tv_broken c = { 0 };
+        CHECK(tvbroken_load(&c, bp) && c.n == 2 && tvbroken_when(&c, "http://a/1", t) == t && c.v[0].times + c.v[1].times == 4, "loaded %d", c.n);
+        CHECK(tvbroken_played(&c, "http://a/1") && !tvbroken_played(&c, "http://a/1") && !tvbroken_when(&c, "http://a/1", t) && c.n == 1, "played: forgotten");
+        tvbroken_free(&b);
+        tvbroken_free(&c);
+        unlink(bp);
+    }
     CHECK(tvplay_parse_line("  Duration: N/A, start: 1796924679.389313, bitrate: 1157 kb/s", true, &in, err, sizeof(err)) == 1 &&
               fabs(in.start - 1796924679.389313) < 1e-6, "the stream's start: %f", in.start);
     CHECK(tvplay_parse_line("Stream map '0:v:0' matches no streams.", true, &in, err, sizeof(err)) == 3, "no picture");
@@ -3362,6 +3465,7 @@ int main(int argc, char **argv)
     a.guide_pick = -1;
     a.guide_bell.i = -1;
     a.subs = tvsubs_new(getenv("MELLAGUI_TV_SUBS_DIR"));
+    tvbroken_load(&a.broken, getenv("MELLAGUI_TV_BROKEN"));
     tvremind_stop_daemon();                                 /* (the window fires the reminders now) */
     tvremind_load(&a.rem);
     bool rmoved = false;
@@ -3437,6 +3541,7 @@ int main(int argc, char **argv)
         tvremind_spawn_daemon();
     tvremind_free(&a.rem);
     tvsubs_free(a.subs);
+    tvbroken_free(&a.broken);
     tvlogo_free(a.logos);
     tvepg_free(a.epg);
     for (int t = 0; t < TAB_N; t++)

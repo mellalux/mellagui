@@ -91,6 +91,19 @@ const char *ffaudio_player_name(int i)
     return g_order[i] < 0 ? g_forced : g_players[g_order[i]].name;
 }
 
+void ffaudio_exec_player(int i)
+{
+    find_players();
+    if (i < 0 || i >= g_n)
+        return;
+    if (g_order[i] < 0) {
+        execlp(g_forced, g_forced, (char *)NULL);
+    } else {
+        const char *const *av = g_players[g_order[i]].argv;
+        execvp(av[0], (char *const *)av);
+    }
+}
+
 struct ffaudio *ffaudio_start(const char *path, uint64_t start_ms, int player, char *err, size_t errsz)
 {
     find_players();
@@ -137,12 +150,7 @@ struct ffaudio *ffaudio_start(const char *path, uint64_t start_ms, int player, c
         dup2(pcm[0], 0);
         dup2(nul, 1);
         dup2(nul, 2);
-        if (g_order[player] < 0) {
-            execlp(g_forced, g_forced, (char *)NULL);
-        } else {
-            const char *const *av = g_players[g_order[player]].argv;
-            execvp(av[0], (char *const *)av);
-        }
+        ffaudio_exec_player(player);
         int e = errno;
         if (write(st[1], &e, sizeof(e)) < 0) {}
         _exit(127);

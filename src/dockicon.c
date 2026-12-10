@@ -43,6 +43,7 @@ static const struct { const char *name; uint32_t color; } icons[LM_DOCKICON_COUN
     [LM_DOCKICON_MAHJONG] = { "mahjong", 0 },
     [LM_DOCKICON_CRATE] = { "crate", 0 },
     [LM_DOCKICON_REVERSI] = { "reversi", 0 },
+    [LM_DOCKICON_TV] = { "tv", 0 },
     [LM_DOCKICON_BLOCKS] = { "blocks", 0 },
     [LM_DOCKICON_CHESS] = { "chess", 0 },
     [LM_DOCKICON_CUBE] = { "cube", 0 },
@@ -83,6 +84,7 @@ static uint32_t icon_color(int kind)
     case LM_DOCKICON_MAHJONG: return lm_theme.icon_mahjong;
     case LM_DOCKICON_CRATE: return lm_theme.icon_crate;
     case LM_DOCKICON_REVERSI: return lm_theme.icon_reversi;
+    case LM_DOCKICON_TV: return lm_theme.icon_tv;
     case LM_DOCKICON_DISPLAY: return lm_theme.icon_display;
     case LM_DOCKICON_BLOCKS: return lm_theme.icon_blocks;
     case LM_DOCKICON_CHESS: return lm_theme.icon_chess;
@@ -110,7 +112,7 @@ int lm_dockicon_by_name(const char *name)
 int lm_dockicon_guess(const char *entry_name)
 {
     static const struct { const char *part; int kind; } hints[] = {
-        { "server", LM_DOCKICON_SERVER }, { "mellagui-tom", LM_DOCKICON_CAT }, { "cctv", LM_DOCKICON_CCTV }, { "surveillance", LM_DOCKICON_CCTV }, { "chess", LM_DOCKICON_CHESS }, { "voxel", LM_DOCKICON_CUBE }, { "cube", LM_DOCKICON_CUBE }, { "sandbox", LM_DOCKICON_CUBE }, { "tetris", LM_DOCKICON_BLOCKS }, { "blocks", LM_DOCKICON_BLOCKS }, { "mahjong", LM_DOCKICON_MAHJONG }, { "sokoban", LM_DOCKICON_CRATE }, { "reversi", LM_DOCKICON_REVERSI }, { "solitaire", LM_DOCKICON_CARDS }, { "cards", LM_DOCKICON_CARDS }, { "game", LM_DOCKICON_CARDS }, { "paint", LM_DOCKICON_PAINT }, { "picture editor", LM_DOCKICON_PAINT }, { "draw", LM_DOCKICON_PAINT }, { "archive", LM_DOCKICON_ARCHIVE }, { "zip", LM_DOCKICON_ARCHIVE }, { "compress", LM_DOCKICON_ARCHIVE }, { "overview", LM_DOCKICON_OVERVIEW }, { "bluetooth", LM_DOCKICON_BLUETOOTH }, { "shortcut", LM_DOCKICON_KEYBOARD }, { "keyboard", LM_DOCKICON_KEYBOARD },
+        { "server", LM_DOCKICON_SERVER }, { "mellagui-tom", LM_DOCKICON_CAT }, { "cctv", LM_DOCKICON_CCTV }, { "surveillance", LM_DOCKICON_CCTV }, { "chess", LM_DOCKICON_CHESS }, { "voxel", LM_DOCKICON_CUBE }, { "cube", LM_DOCKICON_CUBE }, { "sandbox", LM_DOCKICON_CUBE }, { "tetris", LM_DOCKICON_BLOCKS }, { "blocks", LM_DOCKICON_BLOCKS }, { "mahjong", LM_DOCKICON_MAHJONG }, { "sokoban", LM_DOCKICON_CRATE }, { "reversi", LM_DOCKICON_REVERSI }, { "television", LM_DOCKICON_TV }, { "mellagui-tv", LM_DOCKICON_TV }, { "radio", LM_DOCKICON_TV }, { "iptv", LM_DOCKICON_TV }, { "solitaire", LM_DOCKICON_CARDS }, { "cards", LM_DOCKICON_CARDS }, { "game", LM_DOCKICON_CARDS }, { "paint", LM_DOCKICON_PAINT }, { "picture editor", LM_DOCKICON_PAINT }, { "draw", LM_DOCKICON_PAINT }, { "archive", LM_DOCKICON_ARCHIVE }, { "zip", LM_DOCKICON_ARCHIVE }, { "compress", LM_DOCKICON_ARCHIVE }, { "overview", LM_DOCKICON_OVERVIEW }, { "bluetooth", LM_DOCKICON_BLUETOOTH }, { "shortcut", LM_DOCKICON_KEYBOARD }, { "keyboard", LM_DOCKICON_KEYBOARD },
         { "notification", LM_DOCKICON_BELL }, { "bell", LM_DOCKICON_BELL }, { "screenshot", LM_DOCKICON_SHOT }, { "disk", LM_DOCKICON_DISK }, { "timer", LM_DOCKICON_TIMER }, { "pomodoro", LM_DOCKICON_TIMER }, { "stopwatch", LM_DOCKICON_TIMER }, { "sticky", LM_DOCKICON_NOTE }, { "memo", LM_DOCKICON_NOTE },
         { "display", LM_DOCKICON_DISPLAY }, { "record", LM_DOCKICON_RECORD }, { "process", LM_DOCKICON_MONITOR }, { "monitor", LM_DOCKICON_MONITOR }, { "task", LM_DOCKICON_MONITOR },
         { "cam", LM_DOCKICON_CAMERA },   /* before "web": a Webcam is a camera */
@@ -343,6 +345,15 @@ static float glyph(int kind, float u, float v)
         float ring = sd_sub(sd_circle(u, v, -0.13f, -0.13f, 0.22f), sd_circle(u, v, -0.13f, -0.13f, 0.13f));
         ring = sd_sub(ring, sd_circle(u, v, 0.12f, 0.12f, 0.26f));
         return fminf2(ring, sd_circle(u, v, 0.12f, 0.12f, 0.22f));
+    }
+    case LM_DOCKICON_TV: {                              /* a TV set: the screen cut out, two knobs, the antenna, two feet */
+        float d = sd_sub(sd_box(u, v, 0.0f, 0.06f, 0.34f, 0.25f, 0.07f), sd_box(u, v, -0.06f, 0.06f, 0.22f, 0.17f, 0.04f));
+        d = sd_sub(d, sd_circle(u, v, 0.245f, 0.0f, 0.035f));
+        d = sd_sub(d, sd_circle(u, v, 0.245f, 0.12f, 0.035f));
+        d = fminf2(d, sd_line(u, v, 0.0f, -0.19f, -0.15f, -0.37f, 0.03f));
+        d = fminf2(d, sd_line(u, v, 0.0f, -0.19f, 0.13f, -0.35f, 0.03f));
+        d = fminf2(d, sd_box(u, v, -0.2f, 0.34f, 0.05f, 0.03f, 0.01f));
+        return fminf2(d, sd_box(u, v, 0.2f, 0.34f, 0.05f, 0.03f, 0.01f));
     }
     case LM_DOCKICON_BLOCKS: {                          /* a T of four blocks with a gap between them (the tetris game) */
         float d = sd_box(u, v, -0.24f, -0.16f, 0.105f, 0.105f, 0.02f);

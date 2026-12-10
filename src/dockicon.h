@@ -45,6 +45,7 @@ enum lm_dockicon {
     LM_DOCKICON_MAHJONG,        /* the mahjong game: a thick tile with three dots */
     LM_DOCKICON_CRATE,          /* the sokoban game: a crate with a brace */
     LM_DOCKICON_REVERSI,        /* the reversi game: a ring and a full disc */
+    LM_DOCKICON_TV,             /* television and radio: a TV set with its antenna */
     LM_DOCKICON_COUNT
 };
 

@@ -40,6 +40,8 @@ bool ffaudio_cover(const char *path, struct lm_image *img);
 /* How many players this machine has (0 = no sound possible) and the name of number i. */
 int ffaudio_players(void);
 const char *ffaudio_player_name(int i);
+/* In a child whose standard input is the raw sound (s16le, 48 kHz, stereo): becomes player number i. Returns only when it could not be started. */
+void ffaudio_exec_player(int i);
 
 /* Starts the sound of `path` at `start_ms` with player number `player`. NULL with a message in err when it cannot be started. */
 struct ffaudio *ffaudio_start(const char *path, uint64_t start_ms, int player, char *err, size_t errsz);

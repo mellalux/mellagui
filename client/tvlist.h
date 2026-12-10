@@ -1,0 +1,102 @@
+#ifndef MELLAGUI_TVLIST_H
+#define MELLAGUI_TVLIST_H
+
+/*
+ * The channels of mellagui-tv: where they come from and how they are kept (no window, no stream: --selftest checks all of it).
+ *
+ *  - Estonia: built in (ERR's own streams: ETV, ETV2, ETV+ and the ERR radios).
+ *  - World TV: the iptv-org project's list of TV channels that are free to watch (https://github.com/iptv-org/iptv: an M3U playlist of public streams,
+ *    grouped by country), fetched once and kept in the cache for a week.
+ *  - World radio: the community database radio-browser.info (https://www.radio-browser.info), asked through its JSON API: the most liked stations, or
+ *    a search by name, by tag (genre) and by country at once.
+ *  - Favourites: what the user starred, in $XDG_CONFIG_HOME/mellagui/tv.conf.
+ *
+ * Fetching is done by curl in a child (tvfetch_*), never waited for: the window polls it.
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+enum tv_kind { TV_TV, TV_RADIO };
+
+struct tv_channel {
+    char *name, *url;
+    char *group;                    /* the country (iptv-org) or "Country · tags" (radio-browser), "" = none */
+    char *logo;                     /* URL of its logo, "" = none */
+    char *ua, *ref;                 /* the HTTP User-Agent and Referer the stream wants ("" = any) */
+    char *note;                     /* "MP3 128k", "1080p" ... */
+    int kind;                       /* enum tv_kind */
+    int votes;                      /* radio-browser's votes (for the order), 0 otherwise */
+};
+
+struct tv_list {
+    struct tv_channel *v;
+    int n, cap;
+};
+
+void tvlist_free(struct tv_list *l);
+/* Copies the strings (NULL = ""). Returns the new entry, NULL when out of memory. */
+struct tv_channel *tvlist_add(struct tv_list *l, int kind, const char *name, const char *url, const char *group, const char *logo, const char *note);
+void tvlist_copy_one(struct tv_list *l, const struct tv_channel *c);
+int tvlist_find_url(const struct tv_list *l, const char *url);       /* index or -1 */
+void tvlist_remove(struct tv_list *l, int i);
+
+/* The built-in Estonian channels. */
+void tvlist_estonia(struct tv_list *l);
+
+/* An M3U playlist (#EXTINF lines with tvg-logo= and group-title=, #EXTVLCOPT:http-user-agent= / http-referrer=). Entries are added with `kind`.
+ * Returns how many. */
+int tvlist_parse_m3u(struct tv_list *l, const char *text, int kind);
+/* radio-browser.info's answer (a JSON array of stations). Returns how many (stations without an address or seen already are skipped). */
+int tvlist_parse_radiobrowser(struct tv_list *l, const char *json);
+/* Sorts the radio stations by votes, most first (stable). */
+void tvlist_sort_votes(struct tv_list *l);
+
+/* Does the channel match the search: every word of `query` is found in its name, group or note, case and accents ignored ("eesti" finds "Eesti",
+ * "cafe" finds "Café"). An empty query matches everything. */
+bool tvlist_match(const struct tv_channel *c, const char *query);
+
+/* An HLS master playlist: the address of its variant with the highest bandwidth (best) or the lowest, made absolute against `base`. False when it is no
+ * master playlist (it is a media playlist already) or the sound comes in a separate rendition (then the master itself has to be played). */
+bool tvlist_hls_variant(const char *master, const char *base, bool best, char *out, size_t n);
+
+/* `s` written for a URL query (%XX for everything but letters, digits and -_.~). */
+void tvlist_urlencode(const char *s, char *out, size_t n);
+
+/* ---- tv.conf: the favourites and the settings ---- */
+
+struct tv_conf {
+    int volume;                     /* 0 .. 150 */
+    bool high;                      /* the best quality of an HLS stream (else the lowest) */
+    char last[1024];                /* the address played last */
+    int tab;                        /* the list shown last */
+};
+
+void tvconf_path(char *out, size_t n, const char *file);           /* $XDG_CONFIG_HOME/mellagui/FILE */
+void tvcache_path(char *out, size_t n, const char *file);          /* $XDG_CACHE_HOME/mellagui/tv/FILE (the folders are made) */
+bool tvconf_load(struct tv_conf *c, struct tv_list *fav);
+bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav);
+
+/* ---- fetching ---- */
+
+struct tvfetch {
+    pid_t pid;                      /* 0 = not running */
+    bool icy;                       /* tvfetch_icy_start: a stream that never ends, cut after a few seconds */
+    char out[4096], tmp[4200];
+};
+
+/* Starts `curl URL` into `out` (through a temporary file beside it: `out` is whole or not touched). False when curl cannot be started. */
+bool tvfetch_start(struct tvfetch *f, const char *url, const char *out, int max_seconds);
+/* 0 while it runs, 1 when `out` was written, -1 when it failed. Never waits. */
+int tvfetch_poll(struct tvfetch *f);
+void tvfetch_cancel(struct tvfetch *f);
+/* What an Icecast / Shoutcast radio plays now: the first seconds of the stream with "Icy-MetaData: 1" go to `out` and its headers to `out`.hdr. */
+bool tvfetch_icy_start(struct tvfetch *f, const char *url, const char *out);
+/* From those two files: the StreamTitle of the first metadata block that has one (a Latin-1 title is made UTF-8). False when there is none. */
+bool tvlist_icy_title(const char *headers_path, const char *body_path, char *title, size_t n);
+/* Reads a whole file (NUL terminated); NULL when it cannot. */
+char *tvlist_read_file(const char *path, size_t max, size_t *len);
+
+#endif

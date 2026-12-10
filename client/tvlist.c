@@ -906,7 +906,44 @@ static void put_field(FILE *f, const char *s, bool last)
     fputc(last ? '\n' : '\t', f);
 }
 
-bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav)
+static void put_channel(FILE *f, const char *key, const struct tv_channel *ch)
+{
+    fprintf(f, "%s = %s\t", key, ch->kind == TV_RADIO ? "radio" : "tv");
+    put_field(f, ch->name, false);
+    put_field(f, ch->url, false);
+    put_field(f, ch->group, false);
+    put_field(f, ch->logo, false);
+    put_field(f, ch->ua, false);
+    put_field(f, ch->ref, false);
+    put_field(f, ch->note, false);
+    put_field(f, ch->id, true);
+}
+
+/* "kind<TAB>name<TAB>url..." of a "fav = " or "now = " line into l (not twice the same address) */
+static void get_channel(struct tv_list *l, char *v)
+{
+    char *f[9] = { 0 };
+    int k = 0;
+    char *p = v;
+    while (k < 9) {
+        f[k++] = p;
+        char *t = strchr(p, '\t');
+        if (!t)
+            break;
+        *t = 0;
+        p = t + 1;
+    }
+    if (k >= 3 && f[2][0] && tvlist_find_url(l, f[2]) < 0) {
+        struct tv_channel *ch = tvlist_add(l, !strcmp(f[0], "radio") ? TV_RADIO : TV_TV, f[1], f[2], k > 3 ? f[3] : "", k > 4 ? f[4] : "", k > 7 ? f[7] : "");
+        if (ch) {
+            set_str(&ch->ua, k > 5 ? f[5] : "");
+            set_str(&ch->ref, k > 6 ? f[6] : "");
+            set_str(&ch->id, k > 8 ? f[8] : "");
+        }
+    }
+}
+
+bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav, const struct tv_list *now)
 {
     char path[PATH_MAX], tmp[PATH_MAX + 8];
     tvconf_path(path, sizeof(path), "tv.conf");
@@ -916,25 +953,17 @@ bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav)
     if (!f)
         return false;
     fprintf(f, "# mellagui-tv: the settings and the favourites (one a line: kind, name, address, group, logo, user agent, referer, note, guide id; tabs between)\n");
-    fprintf(f, "volume = %d\nquality = %s\ntab = %d\nlast = %s\nsubtitles = %s\nbroken = %s\n", c->volume, c->high ? "high" : "low", c->tab, c->last,
-            c->subs[0] ? c->subs : "off", c->show_broken ? "show" : "hide");
-    for (int i = 0; fav && i < fav->n; i++) {
-        const struct tv_channel *ch = &fav->v[i];
-        fprintf(f, "fav = %s\t", ch->kind == TV_RADIO ? "radio" : "tv");
-        put_field(f, ch->name, false);
-        put_field(f, ch->url, false);
-        put_field(f, ch->group, false);
-        put_field(f, ch->logo, false);
-        put_field(f, ch->ua, false);
-        put_field(f, ch->ref, false);
-        put_field(f, ch->note, false);
-        put_field(f, ch->id, true);
-    }
+    fprintf(f, "volume = %d\nquality = %s\ntab = %d\nlast = %s\nresume = %s\nsubtitles = %s\nbroken = %s\n", c->volume, c->high ? "high" : "low", c->tab,
+            c->last, c->resume ? "yes" : "no", c->subs[0] ? c->subs : "off", c->show_broken ? "show" : "hide");
+    if (now && now->n)
+        put_channel(f, "now", &now->v[0]);
+    for (int i = 0; fav && i < fav->n; i++)
+        put_channel(f, "fav", &fav->v[i]);
     bool ok = fclose(f) == 0;
     return ok && rename(tmp, path) == 0;
 }
 
-bool tvconf_load(struct tv_conf *c, struct tv_list *fav)
+bool tvconf_load(struct tv_conf *c, struct tv_list *fav, struct tv_list *now)
 {
     c->volume = 100;
     c->high = true;
@@ -942,11 +971,13 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav)
     c->tab = 0;
     c->subs[0] = 0;
     c->show_broken = false;
+    c->resume = false;
     char path[PATH_MAX];
     tvconf_path(path, sizeof(path), "tv.conf");
     char *text = tvlist_read_file(path, 4 << 20, NULL);
     if (!text)
         return false;
+    bool told = false;
     for (char *s = text; s && *s;) {
         char *e = strchr(s, '\n');
         if (e)
@@ -967,32 +998,20 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav)
                 c->show_broken = !strcmp(v, "show");
             else if (!strcmp(s, "subtitles"))
                 snprintf(c->subs, sizeof(c->subs), "%s", strcmp(v, "off") && strlen(v) < 8 && !strchr(v, ' ') ? v : "");
-            else if (!strcmp(s, "fav") && fav) {
-                char *f[9] = { 0 };
-                int k = 0;
-                char *p = (char *)v;
-                while (k < 9) {
-                    f[k++] = p;
-                    char *t = strchr(p, '\t');
-                    if (!t)
-                        break;
-                    *t = 0;
-                    p = t + 1;
-                }
-                if (k >= 3 && f[2][0] && tvlist_find_url(fav, f[2]) < 0) {
-                    struct tv_channel *ch = tvlist_add(fav, !strcmp(f[0], "radio") ? TV_RADIO : TV_TV, f[1], f[2], k > 3 ? f[3] : "", k > 4 ? f[4] : "",
-                                                       k > 7 ? f[7] : "");
-                    if (ch) {
-                        set_str(&ch->ua, k > 5 ? f[5] : "");
-                        set_str(&ch->ref, k > 6 ? f[6] : "");
-                        set_str(&ch->id, k > 8 ? f[8] : "");
-                    }
-                }
+            else if (!strcmp(s, "resume")) {
+                c->resume = !strcmp(v, "yes");
+                told = true;
             }
+            else if (!strcmp(s, "fav") && fav)
+                get_channel(fav, (char *)v);
+            else if (!strcmp(s, "now") && now && !now->n)
+                get_channel(now, (char *)v);
         }
         s = e ? e + 1 : NULL;
     }
     free(text);
+    if (!told)                                              /* (a file of before "resume": what played last plays again) */
+        c->resume = c->last[0] != 0;
     return true;
 }
 

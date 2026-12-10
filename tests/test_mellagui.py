@@ -24156,6 +24156,29 @@ class TestTv(Base):
         self.assertIn('\thttps://sb.err.ee/live/r4.m3u8\t', text, 'only ETV, ETV2 and ETV+ moved')
         self.assertIn('https://i.imgur.com/fUjGHDa.png', text, 'ERR\'s own logo for the moved favourite')
 
+    def test_the_window_opens_playing_what_played_when_it_closed(self):
+        d = self.media()
+        self.proc = self.launch([('tv', 'Channel One', os.path.join(d, 'one.ts')), ('tv', 'Channel Two', os.path.join(d, 'two.ts'))], tab=1)
+        ctl.tap(self.DOWN)
+        ctl.tap(self.ENTER)
+        self.wait(lambda s: s['state']['stream'] == 'playing' and s['state']['name'] == 'Channel_Two')
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            text = f.read()
+        self.assertIn('resume = yes\n', text)
+        self.assertIn('now = tv\tChannel Two\t%s\t' % os.path.join(d, 'two.ts'), text)
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf'), 'w') as f:   # the favourite gone: the channel is still known whole
+            f.write(''.join(l + '\n' for l in text.splitlines() if not l.startswith('fav = ')))
+        self.relaunch_with_config()
+        st = self.wait(lambda s: s['state']['stream'] == 'playing')
+        self.assertEqual((st['state']['name'], st['state']['fav']), ('Channel_Two', '0'))
+        ctl.tap(57)                                         # Space: stopped by hand
+        self.wait(lambda s: s['state']['stream'] == 'none')
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('resume = no\n', f.read())
+        self.relaunch_with_config()
+        time.sleep(1.5)
+        self.assertEqual(self.state()['state']['stream'], 'none', 'stopped by hand: the window opens quiet')
+
     def test_a_channel_that_did_not_play_is_hidden_in_the_world_list(self):
         d = self.media()
         w = tempfile.mkdtemp(prefix='tv-broken-', dir=tmp)

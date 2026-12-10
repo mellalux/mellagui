@@ -186,7 +186,7 @@ static const struct tv_channel *playing(const struct app *a) { return a->now.n ?
 static void conf_save(struct app *a)
 {
     a->conf.tab = a->tab;
-    tvconf_save(&a->conf, &a->list[TAB_FAV]);
+    tvconf_save(&a->conf, &a->list[TAB_FAV], &a->now);
 }
 
 /* ================================================================ the lists ================================================================ */
@@ -636,6 +636,7 @@ static void play(struct app *a, const struct tv_channel *c)
     if (!a->now.n)
         return;
     snprintf(a->conf.last, sizeof(a->conf.last), "%s", a->now.v[0].url);
+    a->conf.resume = true;                                  /* (it plays again when the window opens next time) */
     conf_save(a);
     a->retries = 0;
     a->no_web_rights = false;
@@ -660,8 +661,14 @@ static void stop_or_play(struct app *a)
     if (a->ps != PS_IDLE || a->retry_at) {
         stop_stream(a);
         osd(a, "Stopped");
+        a->conf.resume = false;                             /* stopped by hand: the window opens without it */
+        conf_save(a);
     } else if (playing(a)) {
         a->retries = 0;
+        if (!a->conf.resume) {
+            a->conf.resume = true;
+            conf_save(a);
+        }
         start_stream(a);
     } else if (a->sel >= 0 && a->sel < a->nvis) {
         play(a, &a->list[a->tab].v[a->vis[a->sel]]);
@@ -3055,10 +3062,22 @@ static int selftest(void)
             ch->ua = strdup("Agent 1");
         }
         tvlist_add(&f, TV_TV, "ETV", "https://sb.err.ee/live/etv.m3u8", "", "", "");
-        CHECK(tvconf_save(&c, &f), "tv.conf cannot be written");
+        struct tv_list nw = { 0 }, nw2 = { 0 };
+        struct tv_channel *lc = tvlist_add(&nw, TV_TV, "Far Away TV", "https://x/y.m3u8", "Peru", "https://x/logo.png", "720p");
+        if (lc) {
+            free(lc->ref);
+            lc->ref = strdup("https://x/");
+        }
+        CHECK(tvconf_save(&c, &f, &nw), "tv.conf cannot be written");
         struct tv_conf c2;
         struct tv_list f2 = { 0 };
-        CHECK(tvconf_load(&c2, &f2) && c2.volume == 70 && !c2.high && c2.tab == 2 && !strcmp(c2.last, c.last), "tv.conf settings");
+        CHECK(tvconf_load(&c2, &f2, &nw2) && c2.volume == 70 && !c2.high && c2.tab == 2 && !strcmp(c2.last, c.last) && !c2.resume, "tv.conf settings");
+        CHECK(nw2.n == 1 && !strcmp(nw2.v[0].name, "Far Away TV") && !strcmp(nw2.v[0].logo, "https://x/logo.png") && !strcmp(nw2.v[0].ref, "https://x/") &&
+                  !strcmp(nw2.v[0].group, "Peru"), "tv.conf: the channel played last (%d)", nw2.n);
+        tvlist_free(&nw);
+        tvlist_free(&nw2);
+        c.resume = true;
+        CHECK(tvconf_save(&c, &f, NULL) && tvconf_load(&c2, NULL, &nw2) && c2.resume && !nw2.n, "tv.conf: resume");
         CHECK(f2.n == 2 && !strcmp(f2.v[0].name, "Tab here") && f2.v[0].kind == TV_RADIO && !strcmp(f2.v[0].ua, "Agent 1") && !strcmp(f2.v[0].note, "MP3 128k") &&
                   !strcmp(f2.v[1].url, "https://sb.err.ee/live/etv.m3u8") && f2.v[1].kind == TV_TV,
               "tv.conf favourites (%d)", f2.n);
@@ -3438,9 +3457,19 @@ int main(int argc, char **argv)
     static struct app a;
     a.hover = a.row_hover = a.star_hover = a.sb_grab = -1;
     a.help_hover = a.help_down = -1;
-    tvconf_load(&a.conf, &a.list[TAB_FAV]);
+    struct tv_list last = { 0 };                            /* the channel played last (whole: a world list's or a search's may not be here yet) */
+    tvconf_load(&a.conf, &a.list[TAB_FAV], &last);
     tvlist_estonia(&a.list[TAB_EE]);
     bool moved = tvlist_err_new_url(a.conf.last, sizeof(a.conf.last));
+    if (last.n) {
+        char nu[1100];
+        snprintf(nu, sizeof(nu), "%s", last.v[0].url);
+        char *u = tvlist_err_new_url(nu, sizeof(nu)) ? strdup(nu) : NULL;
+        if (u) {
+            free(last.v[0].url);
+            last.v[0].url = u;
+        }
+    }
     for (int i = 0; i < a.list[TAB_FAV].n; i++) {          /* a favourite starred before ERR's channels had logos gets theirs */
         struct tv_channel *f = &a.list[TAB_FAV].v[i];
         char nu[1100];
@@ -3459,7 +3488,7 @@ int main(int argc, char **argv)
         }
     }
     if (moved)
-        tvconf_save(&a.conf, &a.list[TAB_FAV]);
+        tvconf_save(&a.conf, &a.list[TAB_FAV], &last);
     a.logos = tvlogo_new(getenv("MELLAGUI_TV_LOGOS"));
     a.epg = tvepg_new();
     a.guide_pick = -1;
@@ -3497,7 +3526,14 @@ int main(int argc, char **argv)
         if (one.n)
             play(&a, &one.v[0]);
         tvlist_free(&one);
+    } else if (a.conf.resume && a.conf.last[0]) {           /* what played when the window closed plays again */
+        int e = last.n ? -1 : tvlist_find_url(&a.list[TAB_EE], a.conf.last);
+        int f = last.n || e >= 0 ? -1 : tvlist_find_url(&a.list[TAB_FAV], a.conf.last);   /* (a file of before "now = ": ERR's or a favourite) */
+        const struct tv_channel *c = last.n ? &last.v[0] : e >= 0 ? &a.list[TAB_EE].v[e] : f >= 0 ? &a.list[TAB_FAV].v[f] : NULL;
+        if (c)
+            play(&a, c);
     }
+    tvlist_free(&last);
     while (a.win.running) {
         if (!wlwin_step(&a.win, 0))
             break;

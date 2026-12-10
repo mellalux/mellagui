@@ -40078,7 +40078,7 @@ class TestCctv(Base):
         end = time.time() + 15
         while time.time() < end and not (os.path.exists(card) and 'live=1 have=1' in open(card).read()):
             time.sleep(0.05)
-        self.assertIn('live=1 have=1 w=320 h=200', open(card).read())
+        self.assertIn('live=1 have=1 w=320 h=240', open(card).read())
         self.assertEqual(len(cards()), 1)
         self.assertNotIn('mellagui.gadget.camera-tom-s_cam', [w['app_id'] for w in ctl.windows()['windows']])      # a card, not a window among the others
         if os.environ.get('SHOTDIR'):
@@ -40095,6 +40095,102 @@ class TestCctv(Base):
         gone()
         self.assertFalse(os.path.exists(os.path.join(gadgets, 'camera-tom-s_cam.conf')))
         p.terminate()
+
+    def test_a_camera_card_has_a_menu_pause_fill_and_close(self):
+        port, log = self.camera('')
+        conf, card, gadgets, saved, heard = (os.path.join(self.dir, n) for n in ('cctv.conf', 'card', 'gadgets', 'saved', 'heard'))
+        player = os.path.join(self.dir, 'player')
+        with open(player, 'w') as f:
+            f.write('#!/bin/sh\nexec cat >> %s\n' % heard)
+        os.chmod(player, 0o700)
+        with open(conf, 'w') as f:
+            f.write('Yard 127.0.0.1:%d admin -\n' % port)
+        os.chmod(conf, 0o600)
+        os.makedirs(gadgets, exist_ok=True)
+        with open(os.path.join(gadgets, 'camera-yard.conf'), 'w') as f:
+            f.write('command = %s --config %s --card Yard\nsize = 320x240\n' % (self.EXE, conf))
+        _, c, _ = self.private_compositor('mellagui-cardmenu', '--config', 'none', env={'MELLAGUI_GADGET_DIR': gadgets, 'MELLAGUI_CCTV_CARD_DUMP': card,
+                                                                                          'MELLAGUI_CCTV_DIR': saved, 'MELLAGUI_CCTV_PLAYER': player})
+
+        def dump():
+            return open(card).read() if os.path.exists(card) else ''
+
+        def until(pred, what):
+            end = time.time() + 15
+            while time.time() < end and not pred():
+                time.sleep(0.05)
+            self.assertTrue(pred(), what + ': ' + dump())
+
+        def rect():
+            c.cmd('gadget-rect camera-yard')
+            v = c.last.split()
+            return None if v[1] in ('hidden', 'starting') else tuple(int(x) for x in v[1:5])
+        until(lambda: 'live=1 have=1 w=320 h=240' in dump() and rect(), 'the picture')
+        x, y, w, h = rect()
+        middle = (x + w // 2, y + h // 2)
+        if os.environ.get('SHOTDIR'):
+            c.sync()
+            c.dump(os.path.join(os.environ['SHOTDIR'], 'card-live.ppm'))
+
+        def menu():
+            c.click(*middle, code=273)
+            return TestMixer.menu_entries(c, again=None)
+        names = [e[0] for e in menu()]
+        self.assertEqual([n.lstrip('~') for n in names], ['Pause', 'Sound on', 'Take a picture', 'Record', 'Fill the card', 'Connect again', 'Open Cameras',
+                                                          'Close', 'Take this card off the desktop'])
+        c.tap(1)                                                            # (Esc closes the menu)
+        until(lambda: 'open=0' in c.cmd('dockmenu')[0], 'the menu closed')
+        # the steering arrows show while the pointer is on the card; one held moves the camera, let go stops it
+        wiggle = iter(range(10 ** 6))
+        until(lambda: c.abs(x + 40 + next(wiggle) % 2, y + 60) or dump().count('pad ') == 1, 'the arrows')     # (the menu had the pointer)
+        cx, cy, r = (int(v) for v in [l for l in dump().splitlines() if l.startswith('pad ')][0].split()[1:])
+        c.abs(x + cx - 19, y + cy)
+        c.button(272, True)
+        until(lambda: self.lines(log, 'ptz') == ['ptz DirectionLeft 65535 5'] and 'moving=2' in dump(), 'moving left')
+        c.button(272, False)
+        until(lambda: self.lines(log, 'ptz')[1:] == ['ptz DirectionLeft -1 5'] and 'moving=-1' in dump(), 'stopped')
+        # the sound
+        ents = dict((e[0], e[1:]) for e in menu())
+        c.click(*ents['Sound on'])
+        until(lambda: 'sound=1' in dump() and os.path.exists(heard) and os.path.getsize(heard) > 4000, 'heard')
+        ents = dict((e[0], e[1:]) for e in menu())
+        c.click(*ents['Sound off'])
+        until(lambda: 'sound=0' in dump(), 'sound off')
+        # a recording of its own: it goes on until it is stopped
+        ents = dict((e[0], e[1:]) for e in menu())
+        c.click(*ents['Record'])
+        until(lambda: 'rec=1' in dump() and self.lines(log, 'start Main'), 'recording')
+        time.sleep(2.0)
+        if os.environ.get('SHOTDIR'):
+            c.abs(x + 40, y + 60)
+            time.sleep(0.3)
+            c.sync()
+            c.dump(os.path.join(os.environ['SHOTDIR'], 'card-rec.ppm'))
+        ents = dict((e[0], e[1:]) for e in menu())
+        c.click(*ents['Stop recording'])
+        until(lambda: 'rec=0' in dump() and 'note Recording saved' in dump(), 'the recording is saved')
+        self.assertEqual(len([f for f in os.listdir(saved) if f.endswith('.mp4')]), 1)
+        ents = dict((e[0], e[1:]) for e in menu())
+        c.click(*ents['Pause'])
+        until(lambda: 'paused=1' in dump() and self.lines(log, 'stream closed'), 'paused: the stream is let go')
+        self.assertIn('have=1', dump())                                     # the last picture stays
+        if os.environ.get('SHOTDIR'):
+            c.abs(0, 300)
+            time.sleep(0.3)
+            c.sync()
+            c.dump(os.path.join(os.environ['SHOTDIR'], 'card-paused.ppm'))
+        ents = dict((e[0], e[1:]) for e in menu())
+        self.assertIn('Resume', ents)
+        c.click(*ents['Resume'])
+        until(lambda: 'paused=0' in dump() and len(self.lines(log, 'start Extra1')) == 2 and 'live=1' in dump(), 'the stream again')
+        ents = dict((e[0], e[1:]) for e in menu())
+        c.click(*ents['Fill the card'])
+        until(lambda: 'fill=1' in dump(), 'fill')
+        ents = dict((e[0], e[1:]) for e in menu())
+        self.assertIn('Show the whole picture', ents)
+        c.click(*ents['Close'])                                             # ends now; the file stays, so it is back at the next login
+        until(lambda: rect() is None, 'the card is gone')
+        self.assertTrue(os.path.exists(os.path.join(gadgets, 'camera-yard.conf')))
 
     def test_the_alarm_menu_reaches_every_sound_of_the_folder(self):
         folder = os.path.join(self.dir, 'cctv-sounds')

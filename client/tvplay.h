@@ -12,6 +12,9 @@
  * sound is played. ffmpeg also reads at the stream's own pace (-re), which is the clock when there is no sound (a stream without a sound track,
  * a machine without a player).
  *
+ * A path ending in .m3u8 is a playlist of this program's own (a channel's master cut down to one picture and one sound): ffmpeg may follow its
+ * http(s) addresses.
+ *
  * A stream without a sound track, or (for a TV channel) without a picture, is started again without the missing part. Nothing here blocks: the
  * program polls the descriptors of tvplay_poll() and calls tvplay_pump() when any of them is ready (or its timeout ran out).
  */
@@ -43,6 +46,8 @@ struct tvplay_info {
     char icy_name[96], icy_genre[64], icy_desc[128];      /* what an Icecast / Shoutcast server says about itself */
     char title[200];                /* StreamTitle (the song) or the stream's own title, as it was when it was opened */
     bool has_video, has_audio;      /* the parts that are played */
+    double start;                   /* the stream's own time of its first sound / picture ("start:" of ffmpeg's Duration line), seconds; 0 = not told */
+    int forbidden;                  /* how many times ffmpeg was refused (HTTP 403) - ERR's live.err.ee refuses a programme without web rights */
 };
 
 /* Starts ffmpeg (and the player). NULL with a message in err when it cannot be started (no ffmpeg ...). */
@@ -69,6 +74,9 @@ void tvplay_set_volume(struct tvplay *p, int volume);
 void tvplay_level(const struct tvplay *p, float *l, float *r);
 /* How long the sound takes from ffmpeg to the loudspeaker now (the pictures wait that long), ms. */
 int tvplay_delay_ms(const struct tvplay *p);
+/* The stream's own time (its timestamps, seconds) of what is heard and seen now: info.start + the sound that left the loudspeaker (or, without
+ * sound, the pictures shown at the stream's rate). 0 = not known yet. Subtitles are matched to it (tvsubs.h). */
+double tvplay_position(const struct tvplay *p);
 /* Pictures shown and sound played so far (seconds of it), for the tests and the status line. */
 unsigned tvplay_frames(const struct tvplay *p);
 double tvplay_audio_seconds(const struct tvplay *p);

@@ -117,9 +117,9 @@ void tvlist_estonia(struct tv_list *l)
 #define FAV_ "https://s.err.ee/www/images/favicon/"
     static const char ERR_[] = "https://klara.err.ee/assets/icons/favicon.png", R2_[] = FAV_ "R2Favicon@2x.png";
     static const struct { int kind; const char *name, *url, *note, *logo; } E[] = {
-        { TV_TV, "ETV", "https://sb.err.ee/live/etv.m3u8", "ERR", "https://i.imgur.com/5URjPgG.png" },
-        { TV_TV, "ETV2", "https://sb.err.ee/live/etv2.m3u8", "ERR", "https://i.imgur.com/fUjGHDa.png" },
-        { TV_TV, "ETV+", "https://sb.err.ee/live/etvpluss.m3u8", "ERR, in Russian", "https://upload.wikimedia.org/wikipedia/commons/a/a2/ETV%2B_logo.png" },
+        { TV_TV, "ETV", "https://live.err.ee/live/etv.m3u8", "ERR", "https://i.imgur.com/5URjPgG.png" },
+        { TV_TV, "ETV2", "https://live.err.ee/live/etv2.m3u8", "ERR", "https://i.imgur.com/fUjGHDa.png" },
+        { TV_TV, "ETV+", "https://live.err.ee/live/etvpluss.m3u8", "ERR, in Russian", "https://upload.wikimedia.org/wikipedia/commons/a/a2/ETV%2B_logo.png" },
         { TV_RADIO, "Vikerraadio", "https://icecast.err.ee/vikerraadiokorge.mp3", "ERR", FAV_ "Vikr_favicon@2x.png" },
         { TV_RADIO, "Raadio 2", "https://icecast.err.ee/raadio2korge.mp3", "ERR", R2_ },
         { TV_RADIO, "Klassikaraadio", "https://icecast.err.ee/klassikaraadiokorge.mp3", "ERR", ERR_ },
@@ -524,6 +524,176 @@ bool tvlist_hls_variant(const char *master, const char *base, bool best, char *o
     return true;
 }
 
+bool tvlist_hls_attr(const char *line, const char *key, char *out, size_t n)
+{
+    size_t kl = strlen(key);
+    const char *c = strchr(line, ':');
+    for (const char *p = c ? c + 1 : line; p && *p;) {
+        while (*p == ' ' || *p == ',')
+            p++;
+        const char *eq = strchr(p, '=');
+        if (!eq)
+            break;
+        bool match = (size_t)(eq - p) == kl && !strncmp(p, key, kl);
+        const char *v = eq + 1, *end;
+        if (*v == '"') {
+            v++;
+            end = strchr(v, '"');
+            if (!end)
+                end = v + strlen(v);
+            p = *end ? end + 1 : end;
+        } else {
+            end = strchr(v, ',');
+            if (!end)
+                end = v + strlen(v);
+            p = end;
+        }
+        if (match) {
+            snprintf(out, n, "%.*s", (int)(end - v), v);
+            return true;
+        }
+    }
+    if (n)
+        out[0] = 0;
+    return false;
+}
+
+/* the language codes of one language: "et" and "est", "ru" and "rus" ... */
+static bool same_lang(const char *a, const char *b)
+{
+    static const char *const pairs[][2] = { { "et", "est" }, { "ru", "rus" }, { "en", "eng" }, { "fi", "fin" }, { "lv", "lav" }, { "lt", "lit" },
+                                            { "de", "deu" }, { "de", "ger" }, { "fr", "fra" }, { "fr", "fre" }, { "nl", "nld" }, { "nl", "dut" } };
+    if (!a[0] || !b[0])
+        return false;
+    if (!strcasecmp(a, b))
+        return true;
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); i++)
+        for (int k = 0; k < 2; k++)
+            if (!strcasecmp(a, pairs[i][k]) && !strcasecmp(b, pairs[i][!k]))
+                return true;
+    const char *da = strchr(a, '-'), *db = strchr(b, '-');  /* "et-EE": the language without its country */
+    if (!da && !db)
+        return false;
+    char a2[8], b2[8];
+    snprintf(a2, sizeof(a2), "%.*s", da ? (int)(da - a) : (int)strlen(a), a);
+    snprintf(b2, sizeof(b2), "%.*s", db ? (int)(db - b) : (int)strlen(b), b);
+    return !strchr(a2, '-') && !strchr(b2, '-') && same_lang(a2, b2);
+}
+
+bool tvlist_hls_cut(const char *master, const char *base, bool best, const char *lang, char *out, size_t n)
+{
+    struct { char group[64], lang[16], uri[1024]; bool def; } aud[16];
+    int na = 0;
+    long pick_bw = -1, bw = 0;
+    bool want_uri = false;
+    char pick[1024] = "", pick_inf[1024] = "", inf[1024] = "", pick_group[64] = "";
+    for (const char *s = master; s && *s;) {
+        const char *e = strchr(s, '\n');
+        size_t len = e ? (size_t)(e - s) : strlen(s);
+        while (len && (s[len - 1] == '\r' || s[len - 1] == ' '))
+            len--;
+        char line[1024];
+        snprintf(line, sizeof(line), "%.*s", (int)len, s);
+        char v[1024];
+        if (!strncmp(line, "#EXT-X-MEDIA:", 13) && tvlist_hls_attr(line, "TYPE", v, sizeof(v)) && !strcmp(v, "AUDIO") && na < 16 &&
+            tvlist_hls_attr(line, "URI", aud[na].uri, sizeof(aud[na].uri))) {
+            tvlist_hls_attr(line, "GROUP-ID", aud[na].group, sizeof(aud[na].group));
+            tvlist_hls_attr(line, "LANGUAGE", aud[na].lang, sizeof(aud[na].lang));
+            aud[na].def = tvlist_hls_attr(line, "DEFAULT", v, sizeof(v)) && !strcmp(v, "YES");
+            na++;
+        } else if (!strncmp(line, "#EXT-X-STREAM-INF:", 18)) {
+            bw = tvlist_hls_attr(line, "BANDWIDTH", v, sizeof(v)) ? atol(v) : 0;
+            snprintf(inf, sizeof(inf), "%s", line);
+            want_uri = true;
+        } else if (len && line[0] != '#' && want_uri) {
+            want_uri = false;
+            if (pick_bw < 0 || (best ? bw > pick_bw : bw < pick_bw)) {
+                pick_bw = bw;
+                snprintf(pick, sizeof(pick), "%s", line);
+                snprintf(pick_inf, sizeof(pick_inf), "%s", inf);
+                if (!tvlist_hls_attr(inf, "AUDIO", pick_group, sizeof(pick_group)))
+                    pick_group[0] = 0;
+            }
+        }
+        s = e ? e + 1 : NULL;
+    }
+    if (!na || !pick[0])
+        return false;
+    int k = -1;
+    for (int pass = 0; pass < 3 && k < 0; pass++)          /* the language asked for, the default, the first - of the picture's group */
+        for (int i = 0; i < na && k < 0; i++)
+            if ((!pick_group[0] || !strcmp(aud[i].group, pick_group)) &&
+                (pass == 0 ? lang && same_lang(aud[i].lang, lang) : pass == 1 ? aud[i].def : true))
+                k = i;
+    if (k < 0)
+        return false;
+    char vu[4096], au[4096], res[64] = "", codecs[256] = "";
+    absolute(base, pick, vu, sizeof(vu));
+    absolute(base, aud[k].uri, au, sizeof(au));
+    tvlist_hls_attr(pick_inf, "RESOLUTION", res, sizeof(res));
+    tvlist_hls_attr(pick_inf, "CODECS", codecs, sizeof(codecs));
+    int w = snprintf(out, n,
+                     "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",LANGUAGE=\"%s\",NAME=\"sound\",DEFAULT=YES,AUTOSELECT=YES,URI=\"%s\"\n"
+                     "#EXT-X-STREAM-INF:BANDWIDTH=%ld%s%s%s%s%s,AUDIO=\"a\"\n%s\n",
+                     aud[k].lang[0] ? aud[k].lang : "und", au, pick_bw > 0 ? pick_bw : 1, res[0] ? ",RESOLUTION=" : "", res, codecs[0] ? ",CODECS=\"" : "",
+                     codecs, codecs[0] ? "\"" : "", vu);
+    return w > 0 && (size_t)w < n;
+}
+
+int tvlist_hls_subs(const char *master, const char *base, struct tv_subtrack *out, int max)
+{
+    int k = 0;
+    for (const char *s = master; s && *s && k < max;) {
+        const char *e = strchr(s, '\n');
+        size_t len = e ? (size_t)(e - s) : strlen(s);
+        while (len && (s[len - 1] == '\r' || s[len - 1] == ' '))
+            len--;
+        char line[1024], v[1024];
+        snprintf(line, sizeof(line), "%.*s", (int)len, s);
+        if (!strncmp(line, "#EXT-X-MEDIA:", 13) && tvlist_hls_attr(line, "TYPE", v, sizeof(v)) && !strcmp(v, "SUBTITLES") &&
+            tvlist_hls_attr(line, "URI", v, sizeof(v))) {
+            absolute(base, v, out[k].uri, sizeof(out[k].uri));
+            tvlist_hls_attr(line, "LANGUAGE", out[k].lang, sizeof(out[k].lang));
+            tvlist_hls_attr(line, "NAME", out[k].name, sizeof(out[k].name));
+            k++;
+        }
+        s = e ? e + 1 : NULL;
+    }
+    return k;
+}
+
+bool tvlist_same_lang(const char *a, const char *b) { return same_lang(a, b); }
+
+bool tvlist_err_old_url(const char *url, char *out, size_t n)
+{
+    static const char *const ch[] = { "etv.m3u8", "etv2.m3u8", "etvpluss.m3u8" };
+    const char *now = "https://live.err.ee/live/";
+    if (strncmp(url, now, strlen(now)))
+        return false;
+    for (size_t i = 0; i < sizeof(ch) / sizeof(ch[0]); i++)
+        if (!strcmp(url + strlen(now), ch[i])) {
+            snprintf(out, n, "https://sb.err.ee/live/%s", ch[i]);
+            return true;
+        }
+    return false;
+}
+
+bool tvlist_err_new_url(char *url, size_t n)
+{
+    static const char *const ch[] = { "etv.m3u8", "etv2.m3u8", "etvpluss.m3u8" };
+    const char *old = "https://sb.err.ee/live/";
+    if (strncmp(url, old, strlen(old)))
+        return false;
+    for (size_t i = 0; i < sizeof(ch) / sizeof(ch[0]); i++)
+        if (!strcmp(url + strlen(old), ch[i])) {
+            snprintf(url, n, "https://live.err.ee/live/%s", ch[i]);
+            return true;
+        }
+    return false;
+}
+
+void tvlist_absolute(const char *base, const char *uri, char *out, size_t n) { absolute(base, uri, out, n); }
+
 void tvlist_urlencode(const char *s, char *out, size_t n)
 {
     static const char hex[] = "0123456789ABCDEF";
@@ -623,7 +793,8 @@ bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav)
     if (!f)
         return false;
     fprintf(f, "# mellagui-tv: the settings and the favourites (one a line: kind, name, address, group, logo, user agent, referer, note, guide id; tabs between)\n");
-    fprintf(f, "volume = %d\nquality = %s\ntab = %d\nlast = %s\n", c->volume, c->high ? "high" : "low", c->tab, c->last);
+    fprintf(f, "volume = %d\nquality = %s\ntab = %d\nlast = %s\nsubtitles = %s\n", c->volume, c->high ? "high" : "low", c->tab, c->last,
+            c->subs[0] ? c->subs : "off");
     for (int i = 0; fav && i < fav->n; i++) {
         const struct tv_channel *ch = &fav->v[i];
         fprintf(f, "fav = %s\t", ch->kind == TV_RADIO ? "radio" : "tv");
@@ -646,6 +817,7 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav)
     c->high = true;
     c->last[0] = 0;
     c->tab = 0;
+    c->subs[0] = 0;
     char path[PATH_MAX];
     tvconf_path(path, sizeof(path), "tv.conf");
     char *text = tvlist_read_file(path, 4 << 20, NULL);
@@ -667,6 +839,8 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav)
                 c->tab = atoi(v);
             else if (!strcmp(s, "last"))
                 snprintf(c->last, sizeof(c->last), "%s", v);
+            else if (!strcmp(s, "subtitles"))
+                snprintf(c->subs, sizeof(c->subs), "%s", strcmp(v, "off") && strlen(v) < 8 && !strchr(v, ' ') ? v : "");
             else if (!strcmp(s, "fav") && fav) {
                 char *f[9] = { 0 };
                 int k = 0;

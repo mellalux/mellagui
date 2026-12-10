@@ -280,9 +280,9 @@ const char *tvepg_err_radio_name(const struct tv_channel *c)
 const char *tvepg_err_name(const struct tv_channel *c)
 {
     static const char *const N[] = { "etv", "etv2", "etvpluss" };
-    const char *p = strstr(c->url, "sb.err.ee/live/");
+    const char *p = strstr(c->url, ".err.ee/live/");        /* sb.err.ee (the old address), live.err.ee (the one with subtitles) */
     if (p) {
-        p += 15;
+        p += 13;
         for (size_t i = 0; i < sizeof(N) / sizeof(N[0]); i++) {
             size_t k = strlen(N[i]);
             if (!strncmp(p, N[i], k) && p[k] == '.')

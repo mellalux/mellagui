@@ -284,6 +284,12 @@ void wlwin_text(struct wlwin *w, int x, int y, const char *s, int scale, uint32_
 void wlwin_text_bold(struct wlwin *w, int x, int y, const char *s, int scale, uint32_t rgb, int max_w);
 /* Text at a fraction of the normal size (0.5 .. 1, e.g. 0.8 for fine print); the proportional font only - with the bitmap font it is the normal size. */
 void wlwin_text_small(struct wlwin *w, int x, int y, const char *s, double size, uint32_t rgb, int max_w);
+/* Text at any size (size x the normal line's height, 0.5 .. 8; the line is round(LM_FONT_H * size) high, from y), regular or bold, drawn
+ * sharp at the buffer's scale; the bitmap font takes the nearest whole scale. wlwin_text_sized_w: how wide it is (logical pixels). */
+void wlwin_text_sized(struct wlwin *w, int x, int y, const char *s, double size, bool bold, uint32_t rgb, int max_w);
+int wlwin_text_sized_w(const struct wlwin *w, const char *s, double size, bool bold);
+/* Darkens (or with 0xRRGGBB mixes towards) a rectangle: alpha 0 .. 255 of rgb over what is there. */
+void wlwin_shade(struct wlwin *w, int x, int y, int width, int height, uint32_t rgb, int alpha);
 /* Text in cells of LM_FONT_W * scale (tables, text fields): always one cell per character. */
 void wlwin_text_cells(struct wlwin *w, int x, int y, const char *s, int scale, uint32_t rgb, int max_w);
 

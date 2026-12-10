@@ -63,6 +63,29 @@ bool tvlist_match(const struct tv_channel *c, const char *query);
  * master playlist (it is a media playlist already) or the sound comes in a separate rendition (then the master itself has to be played). */
 bool tvlist_hls_variant(const char *master, const char *base, bool best, char *out, size_t n);
 
+/* A master whose sound is a rendition of its own (#EXT-X-MEDIA TYPE=AUDIO with a URI, like ERR's live.err.ee): a playlist of two lines written
+ * into `out` with absolute addresses - the best (or lightest) picture and its group's sound in `lang` (else the DEFAULT one, else the first) -
+ * so that ffmpeg opens these two and nothing else. False when the master is not like that (then tvlist_hls_variant). */
+bool tvlist_hls_cut(const char *master, const char *base, bool best, const char *lang, char *out, size_t n);
+
+/* The subtitle renditions of a master (#EXT-X-MEDIA TYPE=SUBTITLES): language ("et", "ru", "und" ... "" when not said), name, absolute URI. */
+struct tv_subtrack {
+    char lang[16], name[64], uri[1024];
+};
+int tvlist_hls_subs(const char *master, const char *base, struct tv_subtrack *out, int max);
+/* ERR's channels moved from sb.err.ee to live.err.ee (the stream with subtitles): an old address of ETV, ETV2 or ETV+ is written anew
+ * in place (favourites, the last one played, reminders). True when it was one. */
+bool tvlist_err_new_url(char *url, size_t n);
+/* The other way: ERR's live.err.ee address of a channel -> its sb.err.ee one (that stream shows ERR's "no web rights" picture while a
+ * programme without them is on, when live.err.ee refuses its segments). False when it is not one. */
+bool tvlist_err_old_url(const char *url, char *out, size_t n);
+/* `uri` made absolute against the playlist `base` it was in. */
+void tvlist_absolute(const char *base, const char *uri, char *out, size_t n);
+/* "et" / "est" / "et-EE" are one language. */
+bool tvlist_same_lang(const char *a, const char *b);
+/* An attribute of an #EXT-X-... line (quoted or not) into out; false when it is not there. */
+bool tvlist_hls_attr(const char *line, const char *key, char *out, size_t n);
+
 /* `s` written for a URL query (%XX for everything but letters, digits and -_.~). */
 void tvlist_urlencode(const char *s, char *out, size_t n);
 
@@ -73,6 +96,7 @@ struct tv_conf {
     bool high;                      /* the best quality of an HLS stream (else the lowest) */
     char last[1024];                /* the address played last */
     int tab;                        /* the list shown last */
+    char subs[8];                   /* the subtitles' language ("et", "ru", "en"; "" = none) */
 };
 
 void tvconf_path(char *out, size_t n, const char *file);           /* $XDG_CONFIG_HOME/mellagui/FILE */

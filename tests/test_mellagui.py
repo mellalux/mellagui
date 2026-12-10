@@ -24027,24 +24027,28 @@ class TestTv(Base):
         st = self.wait(lambda s: [p[4] for p in s.get('spill', []) if p[4] <= -100][-1] == -105)
         self.assertEqual(len([p for p in st['spill'] if p[4] <= -100]), 5)
 
-    def click_gear(self):
-        """The Settings button, once the rail is laid out for the window's own height and that height stays (the first picture may be laid
-        out before it is known, and the compositor may make a new window smaller right after it maps)."""
+    def settled(self):
+        """The state once the window's size stays and the window is laid out for it (the first picture may be laid out before the size is
+        known, and the compositor may make a new window smaller right after it maps)."""
         def laid_out():
-            h = [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.tv'][0]['h']
+            win = [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.tv'][0]
             s = self.state()
-            return h, s if 9 in s.get('rail', {}) and s['rail'][9][1] + s['rail'][9][3] > h - 60 else None
+            ok = 9 in s.get('rail', {}) and s['rail'][9][1] + s['rail'][9][3] > win['h'] - 60
+            return (win['x'], win['y'], win['w'], win['h']), s if ok else None
         deadline = time.time() + 10
         while True:
-            h, st = laid_out()
+            g, st = laid_out()
             if st:
                 time.sleep(0.4)
-                h2, st2 = laid_out()
-                if st2 and h2 == h and st2['rail'][8] == st['rail'][8]:
-                    break
-            self.assertLess(time.time(), deadline, 'the rail was never laid out for the window')
+                g2, st2 = laid_out()
+                if st2 and g2 == g and st2['rail'][8] == st['rail'][8]:
+                    return st2
+            self.assertLess(time.time(), deadline, 'the window was never laid out for its size')
             time.sleep(0.1)
-        rx, ry, rw, rh = st2['rail'][8]
+
+    def click_gear(self):
+        """The Settings button."""
+        rx, ry, rw, rh = self.settled()['rail'][8]
         self.click(rx + rw // 2, ry + rh // 2)
 
     def relaunch_with_config(self):
@@ -24275,6 +24279,51 @@ class TestTv(Base):
         self.relaunch_with_config()
         time.sleep(1.5)
         self.assertEqual(self.state()['state']['stream'], 'none', 'stopped by hand: the window opens quiet')
+
+    def test_favourites_are_put_in_order_by_dragging_and_by_ctrl_and_the_arrows(self):
+        d = self.media()
+        names = ['Alpha', 'Bravo', 'Charlie', 'Delta']
+        self.launch([('tv', n, os.path.join(d, 'one.ts') if n == 'Delta' else '/nonexistent/%s.ts' % n) for n in names], tab=1)
+        self.wait(lambda s: s['state']['vis'] == '4')
+        st = self.settled()
+        def order(s):
+            return [s['rows'][k]['name'] for k in sorted(s['rows'])]
+        def saved():
+            with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+                return [l.split('\t')[1] for l in f if l.startswith('fav = ')]
+        win = [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.tv'][0]
+        def centre(s, k):
+            x, y, w, h = s['rows'][k]['rect']
+            return win['x'] + x + w // 3, win['y'] + y + h // 2
+        x0, y0 = centre(st, 0)
+        x2, y2 = centre(st, 2)
+        ctl.abs(x0, y0)
+        ctl.button(272, True)
+        for i in range(1, 11):                              # Alpha is dragged down two rows
+            ctl.abs(x0, y0 + (y2 - y0) * i // 10)
+            time.sleep(0.03)
+        st = self.wait(lambda s: order(s) == ['Bravo', 'Charlie', 'Alpha', 'Delta'])
+        self.assertEqual(st['state']['sel'], '2', 'the row moved is the one chosen')
+        ctl.button(272, False)
+        self.wait(lambda s: saved() == ['Bravo', 'Charlie', 'Alpha', 'Delta'])
+        time.sleep(0.5)
+        self.assertEqual(self.state()['state']['stream'], 'none', 'a drag does not play the channel')
+        ctl.key(self.CTRL, True)                            # Ctrl+Down: Alpha goes one lower
+        ctl.tap(self.DOWN)
+        ctl.key(self.CTRL, False)
+        st = self.wait(lambda s: order(s) == ['Bravo', 'Charlie', 'Delta', 'Alpha'] and s['state']['sel'] == '3')
+        self.wait(lambda s: saved() == ['Bravo', 'Charlie', 'Delta', 'Alpha'])
+        ctl.key(self.CTRL, True)                            # Ctrl+Up twice
+        ctl.tap(self.UP)
+        ctl.tap(self.UP)
+        ctl.key(self.CTRL, False)
+        self.wait(lambda s: order(s) == ['Bravo', 'Alpha', 'Charlie', 'Delta'] and s['state']['sel'] == '1')
+        x, y = centre(self.state(), 3)                      # a click without moving: Delta plays
+        ctl.abs(x, y)
+        ctl.button(272, True)
+        ctl.button(272, False)
+        self.wait(lambda s: s['state']['stream'] == 'playing' and s['state']['name'] == 'Delta')
+        self.assertEqual(saved(), ['Bravo', 'Alpha', 'Charlie', 'Delta'])
 
     def test_a_channel_that_did_not_play_is_hidden_in_the_world_list(self):
         d = self.media()

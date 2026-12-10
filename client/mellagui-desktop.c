@@ -612,6 +612,14 @@ static void icon_make(struct app *a, struct item *it, int P)
     }
 }
 
+/* The desktop's theme changed (mellagui_menu_v1 `look`): the icons are made again in its colours when they are next painted. */
+static void look_event(struct wlwin *w)
+{
+    struct app *a = w->data;
+    for (int i = 0; i < a->n; i++)
+        a->it[i].img_p = 0;
+}
+
 /* One picture's small copy a turn of the loop: a big JPEG takes a moment. */
 static void thumbs_lazy(struct app *a)
 {
@@ -2125,7 +2133,7 @@ int main(int argc, char **argv)
     a.drop_over = -1;
     a.click_item = -1;
     a.down_item = -1;
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .close = keep_open };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .close = keep_open, .look = look_event };
     if (wlwin_connect(&a.win, "mellagui-desktop", &ops, &a) < 0)
         return 1;
     if (!a.win.seat) {

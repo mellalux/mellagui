@@ -548,8 +548,9 @@ static const struct lm_message mellagui_menu_events[] = {
     MSG("pointer", "iii", 4, NULL),
     MSG("crowd", "s", 5, NULL),
     MSG("caught", "i", 5, NULL),
+    MSG("look", "u", 6, NULL),
 };
-DEFINE_IFACE(lm_mellagui_menu_v1_interface, "mellagui_menu_v1", 5, mellagui_menu_requests, mellagui_menu_events);
+DEFINE_IFACE(lm_mellagui_menu_v1_interface, "mellagui_menu_v1", 6, mellagui_menu_requests, mellagui_menu_events);
 
 /* ---- mellagui_tray_v1 ---------------------------------------------------------------- */
 static const struct lm_message mellagui_tray_requests[] = {

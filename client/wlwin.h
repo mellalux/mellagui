@@ -54,6 +54,9 @@ struct wlwin_ops {
     void (*caught)(struct wlwin *w, int count);
     /* Optional: what the folder named in wlwin_watch_dir holds changed (a burst of changes is one call). Read the folder again and set `redraw`. */
     void (*watch)(struct wlwin *w);
+    /* Optional: the compositor's theme or sizes changed (mellagui_menu_v1 `look`) and lm_theme / lm_metrics have been read again; the window is
+     * painted anew by itself. Only a program that keeps colours or sizes in its own variables (a picture made once ...) needs this. */
+    void (*look)(struct wlwin *w);
 };
 
 /* CARD WINDOWS: a part of the picture (a dialog card, a panel) that is a window of its own, so it can be dragged anywhere on the screen. The program
@@ -171,6 +174,9 @@ void wlwin_hidpi(void);                                  /* call it first in mai
 /* A program that calls this (first in main) draws into a premultiplied ARGB buffer, cleared to transparent before every paint; wlwin_fill and
  * wlwin_round_fill keep the alpha right (a card with rounded corners over the desktop). */
 void wlwin_argb(void);
+/* Reads [theme] and [windows] again (what mellagui_menu_v1 `look` does before ops->look); a program with a loop of its own calls it on that event.
+ * The same generation twice reads once. */
+void wlwin_reload_look(uint32_t generation);
 /* Ask the compositor to move / resize the window with the pointer that has the button down (the serial of the button event). `edges` are
  * LM_EDGE_* bits of xdg_toplevel.resize_edge (1 top, 2 bottom, 4 left, 8 right: LM_EDGE_*). */
 /* The window takes no pointer input at all (an empty input region): what is under it gets the clicks. Applied with the next commit. */

@@ -7000,9 +7000,13 @@ static const uint32_t *icon_art(int which, int P)
 {
     static uint32_t *art[ART_N];
     static int size[ART_N];
-    static uint32_t made_with;                                          /* the folder's colour (the theme can change) */
-    if (which == ART_FOLDER && made_with != COL_DIR)
+    static uint32_t made_with, made_gen;                                /* the folder's colour and the palette they were made with (the theme can change) */
+    if ((which == ART_FOLDER && made_with != COL_DIR) || made_gen != lm_theme_generation()) {
+        if (made_gen != lm_theme_generation())
+            memset(size, 0, sizeof(size));
+        made_gen = lm_theme_generation();
         size[which] = 0;
+    }
     if (size[which] != P) {
         free(art[which]);
         art[which] = calloc((size_t)P * (size_t)P, 4);

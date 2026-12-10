@@ -38,6 +38,9 @@
  *                    mouth (CATCH_REACH x, CATCH_UP y); if there is one its window is closed, the count of the mice caught goes up and the cat is
  *                    answered with caught(count). No mouse near: nothing
  *   caught(count)    (since 5, to Tom's program) the pounce got a mouse; `count` = how many mice have been caught since the compositor started
+ *   look(generation) (since 6, to every one of MellaGUI's programs) the configuration was read again and its colours ([theme]) or sizes ([windows],
+ *                    [gadgets], [desktop]) are not what they were: the program reads them again from the same file (lm_theme_load_env) and
+ *                    paints itself anew, so a theme chosen in the settings shows at once everywhere. `generation` only goes up (lm_theme_generation)
  *   closed()         the menu went away without a choice (a click elsewhere, Esc, another menu, the screen was locked)
  *
  * One menu at a time; a new popup closes the old one (which gets `closed`). Served only to MellaGUI's own programs (lm_settings_client_allowed);
@@ -63,5 +66,7 @@ void lm_menu_pointer(struct lm_server *srv, struct lm_client *client, int32_t x,
 void lm_menu_held(struct lm_server *srv, struct lm_client *client, bool on, int32_t x, int32_t y);
 void lm_menu_crowd(struct lm_server *srv, struct lm_client *client, const char *list);
 void lm_menu_caught(struct lm_server *srv, struct lm_client *client, int32_t count);
+/* From main.c (reload_config): the `look` event to every one of MellaGUI's programs (version 6 and up). */
+void lm_menu_look(struct lm_server *srv, uint32_t generation);
 
 #endif

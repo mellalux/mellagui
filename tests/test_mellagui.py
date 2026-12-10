@@ -23786,6 +23786,10 @@ class TestTv(Base):
                  dict(startTime=now + 1200, endTime=now + 4800, programName='Film', lead='A long one.')]
         with open(os.path.join(d, 'err', 'etv'), 'w') as f:
             js.dump(dict(apiVersion='2.0', data=progs), f)
+        os.makedirs(os.path.join(d, 'radio'))
+        with open(os.path.join(d, 'radio', 'vikerraadio'), 'w') as f:      # the radios' answer: the array itself, the lead in HTML
+            js.dump([dict(startTime=now - 900, endTime=now + 900, programName='Morning Show*',
+                          contents=[dict(heading='Morning Show. Guests', lead='<p>Two <b>guests</b> and music.</p>')])], f)
         def t(x):
             return time.strftime('%Y%m%d%H%M%S +0000', time.gmtime(x))
         xml = ('<?xml version="1.0"?><tv><channel id="Alpha.zz"><display-name>Alpha</display-name></channel>'
@@ -23810,9 +23814,9 @@ class TestTv(Base):
             f.write('#EXTM3U\n#EXTINF:-1 tvg-id="Alpha.zz@SD" group-title="Zedland",Alpha\nhttp://127.0.0.1:9/a.m3u8\n'
                     '#EXTINF:-1 group-title="Zedland",Bravo\nhttp://127.0.0.1:9/b.m3u8\n')
         self.launch(tab=0, env={'MELLAGUI_TV_CURL': curl, 'MELLAGUI_TV_EPG_ERR': base + 'err/', 'MELLAGUI_TV_EPG_XMLTV': base + 'x/',
-                                'MELLAGUI_TV_WORLD': world})
-        st = self.wait(lambda s: s['rows'][0]['now'] == 'News_Hour')    # ERR's guide: the row says what is on
-        self.assertEqual(st['rows'][3]['now'], '', 'a radio has no programme')
+                                'MELLAGUI_TV_EPG_ERR_RADIO': base + 'radio/%s', 'MELLAGUI_TV_WORLD': world})
+        st = self.wait(lambda s: s['rows'][0]['now'] == 'News_Hour' and s['rows'][3]['now'] == 'Morning_Show*')   # ERR's guides: the rows say what is on
+        self.assertEqual((st['rows'][3]['name'], st['rows'][8]['now']), ('Vikerraadio', ''), 'R2 Eesti has no programme')
         ctl.tap(34)                                         # G: the guide of the chosen channel (ETV)
         st = self.wait(lambda s: s['guide']['open'] == '1' and s['guide']['state'] == '2' and 'gprog' in s)
         self.assertEqual((st['guide']['channel'], st['guide']['now'], st['guide']['n']), ('ETV', 'News_Hour', '3'))
@@ -23832,10 +23836,28 @@ class TestTv(Base):
         self.assertEqual(st['guide']['state'], '0')
         ctl.tap(self.ESC)                                   # Esc closes the guide first
         self.wait(lambda s: s['guide']['open'] == '0')
-        self.assertEqual(sorted(set(asked)), ['/err/etv', '/err/etv2', '/err/etvpluss', '/x/', '/x/epg_ripper_ZZ1.xml.gz'])
+        self.assertEqual(sorted(set(asked)), ['/err/etv', '/err/etv2', '/err/etvpluss', '/radio/klassikaraadio', '/radio/raadio2', '/radio/raadio4',
+                                              '/radio/raadiotallinn', '/radio/vikerraadio', '/x/', '/x/epg_ripper_ZZ1.xml.gz'])
         self.assertEqual(asked.count('/x/epg_ripper_ZZ1.xml.gz'), 1)
         epg = os.path.join(os.path.dirname(self.cfg), 'cache', 'mellagui', 'tv', 'epg')
-        self.assertEqual(sorted(os.listdir(epg)), ['epg_ripper_ZZ1.xml.gz.txt', 'err-etv.json', 'index.html'], 'the packed guide is not kept, a failed one leaves nothing')
+        self.assertEqual(sorted(os.listdir(epg)), ['epg_ripper_ZZ1.xml.gz.txt', 'err-etv.json', 'err-radio-vikerraadio.json', 'index.html'],
+                         'the packed guide is not kept, a failed one leaves nothing')
+
+    def test_a_radio_without_a_guide_lists_the_titles_it_sends(self):
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg:
+            self.skipTest('ffmpeg not installed')
+        d = tempfile.mkdtemp(prefix='tv-played-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        song = os.path.join(d, 'song.mp3')                  # (its ID3 title is what ffmpeg reports, like a radio's StreamTitle)
+        subprocess.run([ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=500', '-t', '30', '-metadata', 'title=Song One', '-c:a', 'libmp3lame',
+                        song], check=True, timeout=60)
+        self.launch([('radio', 'Station', song)], tab=1)
+        ctl.tap(self.ENTER)
+        self.wait(lambda s: s['state']['stream'] == 'playing')
+        ctl.tap(34)                                         # G
+        st = self.wait(lambda s: s['guide']['open'] == '1' and s['guide']['played'] == '1')
+        self.assertEqual((st['guide']['state'], st['guide']['channel']), ('0', 'Station'))
 
     def test_a_missing_stream_says_why(self):
         self.launch([('tv', 'Nowhere', '/nonexistent/stream.ts')], tab=1)

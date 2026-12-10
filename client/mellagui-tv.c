@@ -92,6 +92,8 @@ struct app {
     struct tvfetch wtv, radio[3], master, icy;
     int64_t icy_next;                               /* when to ask the radio again what it plays */
     char icy_title[200];
+    struct { int64_t t; char title[200]; } icy_hist[24];   /* what the radio said it played, newest last (the guide of a radio without one) */
+    int icy_n;
     bool wtv_tried, radio_tried;
     char lmsg[TAB_N][160];                          /* a line under the search: "Fetching ...", "Could not ..." */
     /* playing */
@@ -482,6 +484,7 @@ static void play(struct app *a, const struct tv_channel *c)
     snprintf(a->conf.last, sizeof(a->conf.last), "%s", a->now.v[0].url);
     conf_save(a);
     a->retries = 0;
+    a->icy_n = 0;                                           /* (a new station: its titles start again) */
     start_stream(a);
     osd(a, "%s", a->now.v[0].name);
     enum tvepg_state es;
@@ -551,6 +554,21 @@ static void zap(struct app *a, int d)
     play(a, &a->list[a->tab].v[a->vis[at]]);
 }
 
+/* A title the radio sent: kept for its guide panel ("Played lately"). */
+static void icy_remember(struct app *a, const char *t)
+{
+    if (!t[0] || (a->icy_n && !strcmp(a->icy_hist[a->icy_n - 1].title, t)))
+        return;
+    int max = (int)(sizeof(a->icy_hist) / sizeof(a->icy_hist[0]));
+    if (a->icy_n == max) {
+        memmove(a->icy_hist, a->icy_hist + 1, sizeof(a->icy_hist[0]) * (size_t)(max - 1));
+        a->icy_n--;
+    }
+    a->icy_hist[a->icy_n].t = (int64_t)time(NULL);
+    snprintf(a->icy_hist[a->icy_n].title, sizeof(a->icy_hist[0].title), "%s", t);
+    a->icy_n++;
+}
+
 /* Called every loop turn: the stream's news, retries, the fetches. */
 static void tick(struct app *a)
 {
@@ -580,6 +598,9 @@ static void tick(struct app *a)
             }
             a->win.redraw = true;
         }
+        if (a->pl && st == TVP_PLAYING && tvplay_info(a->pl)->title[0] && (!a->icy_n || strcmp(a->icy_hist[a->icy_n - 1].title, tvplay_info(a->pl)->title)) &&
+            strcmp(a->icy_title, tvplay_info(a->pl)->title))
+            icy_remember(a, tvplay_info(a->pl)->title);       /* (ffmpeg reads the stream's titles too) */
         if (a->pl && st == TVP_PLAYING && tvplay_info(a->pl)->has_audio && now - a->hist_ms >= 80) {
             float l, r;
             tvplay_level(a->pl, &l, &r);
@@ -607,6 +628,7 @@ static void tick(struct app *a)
             snprintf(hdr, sizeof(hdr), "%s.hdr", a->icy.out);
             if (tvlist_icy_title(hdr, a->icy.out, t, sizeof(t)) && strcmp(t, a->icy_title)) {
                 snprintf(a->icy_title, sizeof(a->icy_title), "%s", t);
+                icy_remember(a, t);
                 a->win.redraw = true;
             } else if (!t[0]) {
                 a->icy_next = 0;                            /* the stream does not tell: no more questions */
@@ -1074,6 +1096,15 @@ static void paint_radio(struct app *a, int vx, int vy, int vw, int vh)
     view_logo(a, c->logo, cx, y, vy + 12);
     centred(w, cx, y, c->name, 2, 0xffffff, vw - 40, true);
     y += LM_FONT_H * 2 + 14;
+    const struct tv_prog *pr = on_air(a, c, false);
+    if (pr) {                                               /* the programme on the air (ERR's radios) */
+        char t0[16], t1[16], line0[400];
+        hhmm(pr->start, t0, sizeof(t0));
+        hhmm(pr->stop, t1, sizeof(t1));
+        snprintf(line0, sizeof(line0), "%s - %s  %s", t0, t1, pr->title);
+        centred(w, cx, y, line0, 1, 0x9fd0ff, vw - 40, true);
+        y += LM_FONT_H + 6;
+    }
     const char *title = a->icy_title[0] ? a->icy_title : in ? in->title : "";
     if (title[0]) {
         centred(w, cx, y, title, 1, 0xffe9a8, vw - 40, false);
@@ -1145,8 +1176,25 @@ static void paint_guide(struct app *a)
         a->guide_pick = -1;
         a->guide_top = -1;
     }
+    const struct tv_channel *pl = playing(a);
+    if ((!sc || !sc->n) && c->kind == TV_RADIO && pl && !strcmp(pl->url, c->url) && a->icy_n) {
+        wlwin_text_small(w, gx + 18, gy + 34, "Played lately (the station's own titles)", 0.8, 0x8a93a6, gw - 36);
+        int y = gy + 58;
+        for (int i = a->icy_n - 1; i >= 0 && y < gy + gh - 22; i--) {   /* newest first */
+            char t[16];
+            hhmm(a->icy_hist[i].t, t, sizeof(t));
+            bool newest = i == a->icy_n - 1;
+            if (newest)
+                wlwin_round_fill(w, gx + 8, y - 2, 3, 22, 1, lm_theme.accent);
+            wlwin_text(w, gx + 18, y, t, 1, newest ? 0xffffff : 0xa9b2c3, 0);
+            int lines = wrapped(w, gx + 76, y, gw - 76 - 16, a->icy_hist[i].title, 1.0, newest ? 0xffffff : 0xd6dbe5, 20, 2);
+            y += LM_MAX(1, lines) * 20 + 4;
+        }
+        return;
+    }
     if (!sc || !sc->n) {
-        const char *why = c->kind == TV_RADIO ? "Radio stations have no programme guide; the title of what plays is shown with the station."
+        const char *why = c->kind == TV_RADIO ? (pl && !strcmp(pl->url, c->url) ? "This station sends no programme guide. The titles it sends of what it plays are listed here as they come."
+                                                                                  : "This station sends no programme guide. While it plays, the titles it sends of what it plays are listed here.")
                         : es == TVEPG_LOADING ? "Fetching the programme guide..."
                         : es == TVEPG_FAILED  ? "The programme guide could not be fetched (no connection?)."
                         : sc                  ? "The guide has no programmes for this channel now."
@@ -1332,7 +1380,7 @@ static const char *const HP_WELCOME[] = {
     "- World radio: the stations of radio-browser.info, a database that radio listeners keep. At first the most liked ones; type a name, a genre (jazz, rock, news) or a country and press Enter.",
     "- Favourites: the channels you starred.",
     "",
-    "The programme guide (G, or the list button at the left) shows what is on: ERR's own schedule for ETV, ETV2 and ETV+, and for many channels of the world the guides of epgshare01.online. A row of the list shows the programme on the air and how far it is.",
+    "The programme guide (G, or the list button at the left) shows what is on: ERR's own schedules for ETV, ETV2, ETV+ and the radios Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4 and Raadio Tallinn, and for many TV channels of the world the guides of epgshare01.online. A row of the list shows the programme on the air and how far it is. A radio station without a guide lists there the titles it sends while it plays.",
     "",
     "Some programmes are not allowed on the internet: ETV then shows a picture that says so for as long as the programme lasts. Some channels of the world lists show only in their own country, and some of their addresses no longer work: the program says what the server answered.",
 };
@@ -1359,7 +1407,7 @@ static const char *const HP_HOW[] = {
     "ffmpeg plays every stream: one ffmpeg gives the picture and the sound, the sound goes to the loudspeakers through pw-cat (PipeWire), paplay or aplay, and the picture waits for the sound so that the words and the lips meet.",
     "When a TV channel has several qualities, the best one is taken. A right click > Quality: lightest takes the one that needs the least data (for a slow connection).",
     "A stream that breaks off is opened again by itself, a few times.",
-    "The programme guide: ERR's schedule for its TV channels (today's programmes); for the world's channels a country's whole guide from epgshare01.online, found by the channel's id in the iptv-org list or by its name. Not every channel is in a guide, and radio stations are not.",
+    "The programme guide: ERR's schedule for its TV channels (today's programmes); for the world's channels a country's whole guide from epgshare01.online, found by the channel's id in the iptv-org list or by its name. Not every channel is in a guide. ERR's radios have their day's schedule (it ends at midnight; the next day comes after it); the world's radio stations have none, but many send the title of what they play.",
     "",
     "# Files",
     "- Favourites, the volume and the list shown last: ~/.config/mellagui/tv.conf",
@@ -1480,7 +1528,7 @@ static void write_dump(struct app *a)
         enum tvepg_state es = TVEPG_NONE;
         const struct tv_sched *sc = gc ? tvepg_get(a->epg, gc, (int64_t)time(NULL), false, &es) : NULL;
         int cur = tvepg_now(sc, (int64_t)time(NULL));
-        fprintf(f, "guide open=%d state=%d n=%d top=%d pick=%d", a->guide, (int)es, sc ? sc->n : 0, a->guide_top, a->guide_pick);
+        fprintf(f, "guide open=%d state=%d n=%d top=%d pick=%d played=%d", a->guide, (int)es, sc ? sc->n : 0, a->guide_top, a->guide_pick, a->icy_n);
         dump_word(f, "channel", gc ? gc->name : "");
         dump_word(f, "now", cur >= 0 ? sc->v[cur].title : "");
         fputc('\n', f);
@@ -2241,6 +2289,13 @@ static int selftest(void)
         tvepg_sched_free(&sc);
         struct tv_sched none;
         CHECK(!tvepg_parse_err("<html>", &none) && !tvepg_parse_err("{\"error\":1}", &none), "not a schedule");
+        CHECK(tvepg_parse_err("[{\"startTime\":100,\"endTime\":200,\"programName\":\"Reporteritund*\",\"contents\":[{\"heading\":\"Reporteritund. Majandus\","
+                              "\"lead\":\"<p>R\xc3\xa4\xc3\xa4gime <b>BRICSist</b>.</p>\\n<p>Teine&nbsp;l\xc3\xb5ik &amp; l\xc3\xb5pp</p>\"}]},"
+                              "{\"startTime\":200,\"endTime\":300,\"programName\":\"Sport\",\"contents\":[{\"heading\":\"Sport\",\"lead\":\"\"}]}]", &sc) &&
+                  sc.n == 2, "a radio's day (%d)", sc.n);
+        CHECK(sc.n == 2 && !strcmp(sc.v[0].desc, "Reporteritund. Majandus - R\xc3\xa4\xc3\xa4gime BRICSist. Teine l\xc3\xb5ik & l\xc3\xb5pp") && !sc.v[1].desc[0],
+              "a radio's heading and its lead without HTML (%s)", sc.n ? sc.v[0].desc : "");
+        tvepg_sched_free(&sc);
         CHECK(tvepg_xmltv_time("20261210042500 +0000") == 1796876700 && tvepg_xmltv_time("20261210062500 +0200") == 1796876700 &&
                   tvepg_xmltv_time("20261210012500 -0300") == 1796876700 && tvepg_xmltv_time("2026121") == -1, "XMLTV times");
         static const char xml[] =
@@ -2292,6 +2347,11 @@ static int selftest(void)
         tvlist_estonia(&ee);
         CHECK(ee.n > 4 && tvepg_err_name(&ee.v[0]) && !strcmp(tvepg_err_name(&ee.v[0]), "etv") && !strcmp(tvepg_err_name(&ee.v[2]), "etvpluss") &&
                   !tvepg_err_name(&ee.v[3]), "ERR's schedule names");
+        CHECK(!strcmp(tvepg_err_radio_name(&ee.v[3]), "vikerraadio") && !strcmp(tvepg_err_radio_name(&ee.v[4]), "raadio2") &&
+                  !strcmp(tvepg_err_radio_name(&ee.v[7]), "raadiotallinn") && !tvepg_err_radio_name(&ee.v[8]) && !tvepg_err_radio_name(&ee.v[0]), "ERR's radio schedule names");
+        struct tv_channel opus = ee.v[3];
+        opus.url = (char *)"http://icecast.err.ee/vikerraadio.opus";
+        CHECK(tvepg_err_radio_name(&opus) && !strcmp(tvepg_err_radio_name(&opus), "vikerraadio"), "an ERR radio from radio-browser");
         tvlist_free(&ee);
     }
     /* a stream made on the spot: the picture and the sound come, in step */

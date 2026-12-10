@@ -152,6 +152,10 @@ struct app {
     struct tvsubs *subs;                            /* the subtitles followed (tvsubs.h) */
     char play_url[1100];                            /* what start_stream opened: the channel's address, or ERR's old one (web_rights) */
     struct tv_broken broken;                        /* the channels that did not play (tvlist.h) */
+    int fdrag;                                      /* the favourite (row) the pointer holds, -1 = none: a drag moves it, a click plays it */
+    bool fdrag_moved;
+    double fdrag_y0;
+    int64_t fdrag_ms;                               /* the last scroll while it is held at an edge */
     struct tv_sound snd[8];                         /* the playing channel's sounds: its renditions (snd_hls) or the stream's own (ffmpeg's 0:a:N) */
     int nsnd, snd_cur;                              /* how many, the one heard */
     bool snd_hls;                                   /* they are renditions of its master (a new cut of it changes the sound) */
@@ -248,6 +252,26 @@ static void show_sel(struct app *a)
     else if (a->sel >= a->top + vis)
         a->top = a->sel - vis + 1;
     clamp_top(a);
+}
+
+/* The favourite of row `from` goes to the place of row `to` (rows of the list shown, a search's too); the chosen row follows it. */
+static void fav_move(struct app *a, int from, int to)
+{
+    struct tv_list *l = &a->list[TAB_FAV];
+    if (a->tab != TAB_FAV || from < 0 || to < 0 || from >= a->nvis || to >= a->nvis || from == to)
+        return;
+    int i = a->vis[from], j = a->vis[to];
+    struct tv_channel t = l->v[i];
+    if (i < j)
+        memmove(&l->v[i], &l->v[i + 1], (size_t)(j - i) * sizeof(l->v[0]));
+    else
+        memmove(&l->v[j + 1], &l->v[j], (size_t)(i - j) * sizeof(l->v[0]));
+    l->v[j] = t;
+    refilter(a);
+    for (int k = 0; k < a->nvis; k++)
+        if (a->vis[k] == j)
+            a->sel = k;
+    a->win.redraw = true;
 }
 
 static bool file_fresh(const char *path, int max_age)
@@ -870,10 +894,19 @@ static void icy_remember(struct app *a, const char *t)
 
 /* Called every loop turn: the stream's news, retries, the fetches. */
 static const struct tv_prog *on_air(struct app *a, const struct tv_channel *c, bool fetch);
-
+static void fav_drag_to(struct app *a);
 
 static void tick(struct app *a)
 {
+    if (a->fdrag >= 0 && a->fdrag_moved && now_ms() - a->fdrag_ms > 90) {   /* held at the list's top or bottom: it scrolls */
+        int dir = a->py < HEAD_H + ROW_H / 2 ? -1 : a->py > a->win.bh - ROW_H / 2 ? 1 : 0;
+        int top = LM_CLAMP(a->top + dir, 0, LM_MAX(0, a->nvis - rows_visible(a)));
+        if (dir && top != a->top) {
+            a->top = top;
+            a->fdrag_ms = now_ms();
+            fav_drag_to(a);
+        }
+    }
     int64_t now = now_ms();
     if (a->pl) {
         enum tvplay_state before = tvplay_state(a->pl);
@@ -1367,7 +1400,10 @@ static void paint_list(struct app *a)
             break;
         const struct tv_channel *c = &a->list[a->tab].v[a->vis[k]];
         bool now = p && !strcmp(p->url, c->url);
-        if (k == a->sel)
+        if (k == a->fdrag && a->fdrag_moved) {             /* the favourite being moved: lifted, with an edge */
+            wlwin_round_fill(w, x + 3, y, rw - 6, rh, 9, lm_theme.accent);
+            wlwin_round_fill(w, x + 5, y + 2, rw - 10, rh - 4, 7, lm_theme.button_hover);
+        } else if (k == a->sel)
             wlwin_round_fill(w, x + 4, y + 1, rw - 8, rh - 2, 8, a->search_focus ? lm_theme.control : lm_theme.button_hover);
         else if (k == a->row_hover)
             wlwin_round_fill(w, x + 4, y + 1, rw - 8, rh - 2, 8, lm_theme.control);
@@ -1904,6 +1940,7 @@ static const char *const HP_KEYS[] = {
     "|R|In the guide: a reminder for the programme opened (again: no reminder)",
     "|A|Sound: the channel's next one (ERR's ETV2: Estonian, no speech, Russian)",
     "|C|Subtitles: off, then each language the channel sends them in",
+    "|Ctrl+Up / Down|Favourites: the chosen one moves (or drag it with the mouse)",
     "|/, Ctrl+F|Search the list",
     "|Ctrl+1 .. 4|Estonia, Favourites, World TV, World radio",
     "|F1|This help",
@@ -2582,6 +2619,29 @@ static void press_rail(struct app *a, int i)
     }
 }
 
+static int row_at(const struct app *a, double px, double py, bool *on_star);
+
+/* The pointer moved (or the list scrolled under it) while it holds a favourite: past 6 px it is dragged, to the row under the pointer. */
+static void fav_drag_to(struct app *a)
+{
+    if (!a->fdrag_moved && fabs(a->py - a->fdrag_y0) < 6)
+        return;
+    a->fdrag_moved = true;
+    int x, y, rw, rh, to;
+    row_rect(a, a->top, &x, &y, &rw, &rh);
+    if (a->py < y)
+        to = a->top;
+    else {
+        to = a->top + (int)((a->py - y) / ROW_H);
+        to = LM_MIN(to, LM_MIN(a->nvis - 1, a->top + rows_visible(a) - 1));
+    }
+    if (to != a->fdrag && to >= 0) {
+        fav_move(a, a->fdrag, to);
+        a->fdrag = to;
+    }
+    a->win.redraw = true;
+}
+
 static int row_at(const struct app *a, double px, double py, bool *on_star)
 {
     if (a->fullscreen || px < WLRAIL_W || py < HEAD_H)
@@ -2711,6 +2771,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             volume_at(a, a->px);
             return;
         }
+        if (a->fdrag >= 0) {
+            fav_drag_to(a);
+            return;
+        }
         if (a->sb_grab >= 0) {
             struct wlsbar s = list_sbar(a);
             a->top = wlsbar_drag(&s, (int)a->py, a->sb_grab);
@@ -2740,6 +2804,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (args[3].u != 1) {
         wlrail_release(&a->ran);
         a->sb_grab = -1;
+        if (a->fdrag >= 0 && button == 272) {
+            int r = a->fdrag;
+            a->fdrag = -1;
+            if (a->fdrag_moved)
+                conf_save(a);                               /* (the new order) */
+            else if (r < a->nvis)
+                play(a, &a->list[a->tab].v[a->vis[r]]);     /* not moved: a click, it plays */
+        }
         if (a->vol_drag) {
             a->vol_drag = false;
             conf_save(a);
@@ -2819,6 +2891,12 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             return;
         }
         a->sel = row;
+        if (a->tab == TAB_FAV) {                            /* a favourite: it plays when the button is let go, unless it was dragged */
+            a->fdrag = row;
+            a->fdrag_moved = false;
+            a->fdrag_y0 = a->py;
+            return;
+        }
         play(a, c);
         return;
     }
@@ -2935,7 +3013,14 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             wltext_select_all(a->query[a->tab]);
         } else if (c >= '1' && c <= '4')
             set_tab(a, c - '1');
-        else if (a->search_focus)
+        else if ((ks == LM_KS_Up || ks == LM_KS_Down) && a->tab == TAB_FAV && !a->fullscreen && a->sel >= 0) {
+            int to = a->sel + (ks == LM_KS_Down ? 1 : -1);  /* Ctrl+Up / Down: the favourite chosen moves */
+            if (to >= 0 && to < a->nvis) {
+                fav_move(a, a->sel, to);
+                show_sel(a);
+                conf_save(a);
+            }
+        } else if (a->search_focus)
             search_key(a, ks, w->mods);
         return;
     }
@@ -3616,6 +3701,7 @@ int main(int argc, char **argv)
     g_dump = getenv("MELLAGUI_TV_DUMP");
     static struct app a;
     a.hover = a.row_hover = a.star_hover = a.sb_grab = -1;
+    a.fdrag = -1;
     a.help_hover = a.help_down = -1;
     struct tv_list last = { 0 };                            /* the channel played last (whole: a world list's or a search's may not be here yet) */
     tvconf_load(&a.conf, &a.list[TAB_FAV], &last);

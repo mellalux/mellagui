@@ -7,8 +7,11 @@
  *
  * A path is two sides, each a line from its DOOR end to its EXIT end: {door1 x, y, exit1 x, y, door2 x, y, exit2 x, y} in thousandths of the picture.
  *
- * The detector (struct cctv_walk) is given grey pictures of CCTV_PATH_W x CCTV_PATH_H one after another; the first is taken as the scene and the scene
- * follows slow changes. What differs from it is grouped into shapes, each followed from picture to picture; the place a shape stands on (the middle of its
+ * The detector (struct cctv_walk) is given grey pictures of CCTV_PATH_W x CCTV_PATH_H one after another; the first second of them only makes the scene
+ * (each picture moves it a few grey levels at most, so that snow or somebody passing by then does not stay in it), and the scene follows slow changes.
+ * A pixel counts when it has differed from the scene in three new pictures in a row (a picture given twice is not a new one): snow and rain falling
+ * past the camera's lamp are long bright streaks all over the picture, but somewhere else in the next one. What counts is grouped into shapes, each
+ * followed from picture to picture; the place a shape stands on (the middle of its
  * lowest part) is what counts, and it is told of once at most, when it is on the path or next to it. The two ways are not alike:
  * ARRIVING has to be told at once, before the door is reached: a shape first seen at the exit end (not just anywhere far off: chairs stand there) that
  * has moved CCTV_MOVED of the picture's height towards the door. LEAVING is only so when somebody gets away (people step out of the door and go back in):

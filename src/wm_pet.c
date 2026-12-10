@@ -92,6 +92,7 @@ void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n)
 #define CATCH_REACH 130                 /* a pounce gets a mouse whose middle is this near his middle along the floor ... */
 #define CATCH_UP 80                     /* ... and no higher or lower than this */
 #define HUNT_GAP_MS 9000                /* the hunt lets the next mouse out this long after one is caught or gone */
+#define HUNT_MORE_MS 5000               /* with hunt-mice 2 or 3: while some are out, the next comes this long after the last one came */
 
 /* What the wm keeps for one cat's window. */
 struct wm_pet {
@@ -579,6 +580,12 @@ bool pet_hunting(const struct lm_wm *wm)
     return wm->pet_hunt;
 }
 
+int pet_hunt_mice(const struct lm_wm *wm)
+{
+    int n = wm->srv->config.hunt_mice;
+    return n < 1 ? 1 : n > MOUSE_MAX ? MOUSE_MAX : n;
+}
+
 int pet_mice_away(const struct lm_wm *wm)
 {
     return wm->srv->config.mice_away;
@@ -665,9 +672,16 @@ void pet_menu_chosen(struct lm_wm *wm, int which)
         }
         return;
     }
-    if (which == 4)
+    if (which >= 4 && which <= 6) {                                 /* one, two or three mice at a time (saved); a hunt that is on lets the next out soon */
+        char v[4];
+        snprintf(v, sizeof(v), "%d", which - 3);
+        if (wm->srv->settings)
+            lm_settings_set(wm->srv->settings, "hunt-mice", v);
         return;
-    if (which == 5) {                                               /* the score back to nothing */
+    }
+    if (which == 7)
+        return;
+    if (which == 8) {                                               /* the score back to nothing */
         if (wm->srv->settings) {
             lm_settings_set(wm->srv->settings, "mice-caught", "0");
             lm_settings_set(wm->srv->settings, "mice-away", "0");
@@ -732,7 +746,7 @@ static void crowd_send(struct lm_wm *wm, struct lm_window *w, struct lm_window *
     lm_menu_crowd(wm->srv, w->surface->resource->client, now);
 }
 
-/* The hunt, while it is on: a mouse is let out when none is out and the pause since the last one is over; no cat, no hunt. */
+/* The hunt, while it is on: a mouse is let out while fewer than hunt-mice are out and the pause since the last one is over; no cat, no hunt. */
 /* How far the nearest cat of the floor is from `at` along it (a big number: none). */
 static int cat_gap(struct lm_wm *wm, int at)
 {
@@ -786,7 +800,8 @@ static void hunt_step(struct lm_wm *wm)
     }
     if (wm->hunt_hole >= 0 && count_holes(wm) == 0 && now - wm->hole_spawned > 6000)       /* (the hole's program died) */
         pet_open_hole(wm);
-    if (count_kind(wm, true) == 0 && (int32_t)(now - wm->hunt_at) >= 0 && now - wm->mouse_spawned > 4000) {
+    int out = count_kind(wm, true);
+    if (out < pet_hunt_mice(wm) && (int32_t)(now - wm->hunt_at) >= 0 && now - wm->mouse_spawned > (out ? HUNT_MORE_MS : 4000)) {
         if (hole_crowded(wm, wm->hunt_hole) && move_hole(wm))
             return;                                             /* (a cat sits by the hole: the hole is somewhere else, the mouse comes next) */
         pet_spawn_mouse(wm);

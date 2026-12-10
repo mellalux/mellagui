@@ -23,6 +23,7 @@
  *   tom             0 | 1                      Tom, the cat, walks at the bottom of the desktop (mellagui-tom; default 0; saved)
  *   mice-caught     0 .. 1000000000            the score of Tom's mouse hunt: mice he has caught (default 0; saved; a cat's menu resets it)
  *   mice-away       0 .. 1000000000            ... and mice that got away (default 0; saved)
+ *   hunt-mice       1 .. 3                     how many mice the hunt lets out at once (default 1; saved; a cat's menu chooses it)
  *   tom-span        (read only)                the width of the floor he walks on, pixels
  *   tom-dock        (read only)                "X0,X1,TOP" of the dock that is out (ends along the floor, height of the icons' tops), "0,0,0" none
  *   tom-hidden      (read only)                1 = he is not shown now (a full screen window, the overview, a locked screen): the program rests

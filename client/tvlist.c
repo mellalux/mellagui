@@ -31,6 +31,7 @@ static void free_one(struct tv_channel *c)
     free(c->ua);
     free(c->ref);
     free(c->note);
+    free(c->id);
 }
 
 void tvlist_free(struct tv_list *l)
@@ -62,7 +63,8 @@ struct tv_channel *tvlist_add(struct tv_list *l, int kind, const char *name, con
     c->ua = dup0(NULL);
     c->ref = dup0(NULL);
     c->note = dup0(note);
-    if (!c->name || !c->url || !c->group || !c->logo || !c->ua || !c->ref || !c->note) {
+    c->id = dup0(NULL);
+    if (!c->name || !c->url || !c->group || !c->logo || !c->ua || !c->ref || !c->note || !c->id) {
         free_one(c);
         return NULL;
     }
@@ -86,6 +88,7 @@ void tvlist_copy_one(struct tv_list *l, const struct tv_channel *c)
         return;
     set_str(&d->ua, c->ua);
     set_str(&d->ref, c->ref);
+    set_str(&d->id, c->id);
     d->votes = c->votes;
 }
 
@@ -238,7 +241,7 @@ int tvlist_parse_m3u(struct tv_list *l, const char *text, int kind)
     struct seen seen = { 0 };
     if (!seen_grow(&seen, l))
         return 0;
-    char name[256] = "", logo[512] = "", group[128] = "", ua[256] = "", ref[512] = "";
+    char name[256] = "", logo[512] = "", group[128] = "", ua[256] = "", ref[512] = "", tid[128] = "";
     bool have = false;
     for (const char *s = text; s && *s;) {
         const char *e = strchr(s, '\n');
@@ -248,6 +251,7 @@ int tvlist_parse_m3u(struct tv_list *l, const char *text, int kind)
         if (len > 8 && !strncmp(s, "#EXTINF:", 8)) {
             m3u_attr(s, len, "tvg-logo", logo, sizeof(logo));
             m3u_attr(s, len, "group-title", group, sizeof(group));
+            m3u_attr(s, len, "tvg-id", tid, sizeof(tid));
             bool q = false;
             const char *comma = NULL;
             for (const char *p = s + 8; p < s + len; p++) {
@@ -303,7 +307,7 @@ int tvlist_parse_m3u(struct tv_list *l, const char *text, int kind)
                     set_str(&o->group, g);
                 }
                 have = false;
-                name[0] = logo[0] = group[0] = ua[0] = ref[0] = 0;
+                name[0] = logo[0] = group[0] = ua[0] = ref[0] = tid[0] = 0;
                 s = e ? e + 1 : NULL;
                 continue;
             }
@@ -312,10 +316,11 @@ int tvlist_parse_m3u(struct tv_list *l, const char *text, int kind)
                 *slot = l->n - 1;
                 set_str(&c->ua, ua);
                 set_str(&c->ref, ref);
+                set_str(&c->id, tid);
                 added++;
             }
             have = false;
-            name[0] = logo[0] = group[0] = ua[0] = ref[0] = 0;
+            name[0] = logo[0] = group[0] = ua[0] = ref[0] = tid[0] = 0;
         }
         s = e ? e + 1 : NULL;
     }
@@ -617,7 +622,7 @@ bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav)
     FILE *f = fopen(tmp, "w");
     if (!f)
         return false;
-    fprintf(f, "# mellagui-tv: the settings and the favourites (one a line: kind, name, address, group, logo, user agent, referer, note; tabs between)\n");
+    fprintf(f, "# mellagui-tv: the settings and the favourites (one a line: kind, name, address, group, logo, user agent, referer, note, guide id; tabs between)\n");
     fprintf(f, "volume = %d\nquality = %s\ntab = %d\nlast = %s\n", c->volume, c->high ? "high" : "low", c->tab, c->last);
     for (int i = 0; fav && i < fav->n; i++) {
         const struct tv_channel *ch = &fav->v[i];
@@ -628,7 +633,8 @@ bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav)
         put_field(f, ch->logo, false);
         put_field(f, ch->ua, false);
         put_field(f, ch->ref, false);
-        put_field(f, ch->note, true);
+        put_field(f, ch->note, false);
+        put_field(f, ch->id, true);
     }
     bool ok = fclose(f) == 0;
     return ok && rename(tmp, path) == 0;
@@ -662,10 +668,10 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav)
             else if (!strcmp(s, "last"))
                 snprintf(c->last, sizeof(c->last), "%s", v);
             else if (!strcmp(s, "fav") && fav) {
-                char *f[8] = { 0 };
+                char *f[9] = { 0 };
                 int k = 0;
                 char *p = (char *)v;
-                while (k < 8) {
+                while (k < 9) {
                     f[k++] = p;
                     char *t = strchr(p, '\t');
                     if (!t)
@@ -679,6 +685,7 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav)
                     if (ch) {
                         set_str(&ch->ua, k > 5 ? f[5] : "");
                         set_str(&ch->ref, k > 6 ? f[6] : "");
+                        set_str(&ch->id, k > 8 ? f[8] : "");
                     }
                 }
             }

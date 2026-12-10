@@ -27,6 +27,7 @@ struct tv_channel {
     char *logo;                     /* URL of its logo, "" = none */
     char *ua, *ref;                 /* the HTTP User-Agent and Referer the stream wants ("" = any) */
     char *note;                     /* "MP3 128k", "1080p" ... */
+    char *id;                       /* the M3U's tvg-id ("Nelonen.fi@SD"): what a programme guide knows it by; "" = none */
     int kind;                       /* enum tv_kind */
     int votes;                      /* radio-browser's votes (for the order), 0 otherwise */
 };

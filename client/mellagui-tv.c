@@ -71,7 +71,7 @@
 enum { TAB_EE, TAB_FAV, TAB_WTV, TAB_WRADIO, TAB_N };
 enum { RB_EE, RB_FAV, RB_WTV, RB_WRADIO, RB_STOP, RB_MUTE, RB_FULL, RB_GUIDE, RB_SET, RB_HELP, RB_N };
 enum { PS_IDLE, PS_RESOLVING, PS_PLAYING };
-enum { M_PLAY, M_FAV, M_COPY, M_QUALITY, M_SUBS, M_FULL, M_SET, M_N };
+enum { M_PLAY, M_FAV, M_COPY, M_QUALITY, M_SOUND, M_SUBS, M_FULL, M_SET, M_N };
 
 static const char *const TAB_NAME[TAB_N] = { "Estonia", "Favourites", "World TV", "World radio" };
 
@@ -152,6 +152,11 @@ struct app {
     struct tvsubs *subs;                            /* the subtitles followed (tvsubs.h) */
     char play_url[1100];                            /* what start_stream opened: the channel's address, or ERR's old one (web_rights) */
     struct tv_broken broken;                        /* the channels that did not play (tvlist.h) */
+    struct tv_sound snd[8];                         /* the playing channel's sounds: its renditions (snd_hls) or the stream's own (ffmpeg's 0:a:N) */
+    int nsnd, snd_cur;                              /* how many, the one heard */
+    bool snd_hls;                                   /* they are renditions of its master (a new cut of it changes the sound) */
+    int snd_stream;                                 /* the stream's own sound asked of ffmpeg (0:a:N) */
+    bool snd_switched;                              /* the sound chosen for the channel was looked for in its stream (once a play) */
     int nhidden;                                    /* of the list shown, hidden for that */
     bool ever_played;                               /* the channel that plays reached the picture / sound in one of its tries */
     bool played_on;                                 /* ... and went on 5 s (then it is forgotten as one that did not play) */
@@ -445,6 +450,7 @@ static void open_stream(struct app *a, const char *url)
     struct tvplay_req r = {
         .url = url, .user_agent = c->ua[0] ? c->ua : NULL, .referer = c->ref[0] ? c->ref : NULL, .video = c->kind == TV_TV,
         .w = a->canvas_w, .h = a->canvas_h, .player = ffaudio_players() > 0 ? 0 : -1, .volume = a->muted ? 0 : a->conf.volume,
+        .audio = a->snd_hls ? 0 : a->snd_stream,
     };
     a->perr[0] = 0;
     a->pl = tvplay_open(&r, a->perr, sizeof(a->perr));
@@ -477,6 +483,9 @@ static void start_stream(struct app *a)
     a->pl = NULL;
     tvsubs_follow(a->subs, NULL, 0);
     a->nsubtr = 0;
+    a->nsnd = 0;
+    a->snd_cur = 0;
+    a->snd_hls = false;
     pick_canvas(a);
     if (!a->no_web_rights || !tvlist_err_old_url(c->url, a->play_url, sizeof(a->play_url)))
         snprintf(a->play_url, sizeof(a->play_url), "%s", c->url);
@@ -575,6 +584,83 @@ static void set_subs(struct app *a, const char *lang)
 }
 
 /* C: off, then each language the channel has, then off */
+/* ---- the sound ---- */
+
+/* The words for a sound: its language's name, "No speech" (zxx), else the master's NAME or "Sound N". */
+static const char *sound_name(const struct tv_sound *s, int i, char *buf, size_t n)
+{
+    static const char *const codes[] = { "et", "ru", "en", "fi", "lv", "lt", "de", "fr", "nl", "sv", "uk" };
+    if (!strcmp(s->lang, "zxx"))
+        return "No speech";
+    for (size_t k = 0; k < LM_ARRAY_LEN(codes); k++)
+        if (s->lang[0] && tvlist_same_lang(s->lang, codes[k]))
+            return lang_name(codes[k]);
+    if (s->name[0] && strcmp(s->lang, "und"))
+        snprintf(buf, n, "%s", s->name);
+    else if (s->lang[0] && strcmp(s->lang, "und"))
+        snprintf(buf, n, "%s", s->lang);
+    else
+        snprintf(buf, n, "Sound %d", i + 1);
+    return buf;
+}
+
+/* ffmpeg listed the stream's own sounds: they are the channel's (when its master had none of its own), and the one chosen for the
+ * channel by its language is asked for (once a play). */
+static void sound_stream_check(struct app *a)
+{
+    const struct tv_channel *c = playing(a);
+    if (!c || !a->pl || a->snd_hls || a->nsnd)
+        return;
+    const struct tvplay_info *in = tvplay_info(a->pl);
+    if (in->naudio < 1 || tvplay_state(a->pl) != TVP_PLAYING)
+        return;
+    a->nsnd = LM_MIN(in->naudio, (int)LM_ARRAY_LEN(a->snd));
+    for (int i = 0; i < a->nsnd; i++) {
+        snprintf(a->snd[i].lang, sizeof(a->snd[i].lang), "%s", in->alang[i]);
+        a->snd[i].name[0] = 0;
+        a->snd[i].def = i == 0;
+    }
+    a->snd_cur = LM_MIN(a->snd_stream, a->nsnd - 1);
+    const char *pref = tvconf_sound(&a->conf, c->url);
+    if (!a->snd_switched && pref[0] && pref[0] != '#') {
+        a->snd_switched = true;
+        for (int i = 0; i < a->nsnd; i++)
+            if (tvlist_same_lang(a->snd[i].lang, pref) && i != a->snd_stream) {
+                a->snd_stream = i;                          /* (ffmpeg again, with that sound) */
+                start_stream(a);
+                return;
+            }
+    }
+    a->win.redraw = true;
+}
+
+static void cycle_sound(struct app *a)
+{
+    const struct tv_channel *c = playing(a);
+    if (!c || a->nsnd < 2) {
+        osd(a, !c ? "Sound: choose a channel first" : a->nsnd ? "This channel has one sound" : "Sound: wait until the channel plays");
+        return;
+    }
+    int next = (a->snd_cur + 1) % a->nsnd;
+    bool unique = a->snd[next].lang[0];
+    for (int i = 0; i < a->nsnd && unique; i++)
+        unique = i == next || !tvlist_same_lang(a->snd[i].lang, a->snd[next].lang);
+    char pref[16];
+    if (unique)
+        snprintf(pref, sizeof(pref), "%.7s", a->snd[next].lang);
+    else
+        snprintf(pref, sizeof(pref), "#%d", next);
+    tvconf_set_sound(&a->conf, c->url, pref);
+    conf_save(a);
+    char buf[64];
+    osd(a, "Sound: %s", sound_name(&a->snd[next], next, buf, sizeof(buf)));
+    if (!a->snd_hls) {
+        a->snd_stream = next;
+        a->snd_switched = true;
+    }
+    start_stream(a);                                        /* (a live channel goes on where it is now) */
+}
+
 static void cycle_subs(struct app *a)
 {
     char langs[8][8];
@@ -604,7 +690,13 @@ static void master_done(struct app *a, int r)
         static char cut[8192];
         if (text) {
             a->nsubtr = tvlist_hls_subs(text, a->play_url, a->subtr, (int)LM_ARRAY_LEN(a->subtr));
-            if (tvlist_hls_cut(text, a->play_url, a->conf.high, NULL, cut, sizeof(cut))) {
+            a->nsnd = tvlist_hls_sounds(text, a->conf.high, a->snd, (int)LM_ARRAY_LEN(a->snd));
+            const char *pref = tvconf_sound(&a->conf, c->url);
+            a->snd_cur = pref[0] == '#' ? atoi(pref + 1) : tvlist_sound_pick(a->snd, a->nsnd, pref);
+            if (a->snd_cur < 0 || a->snd_cur >= a->nsnd)
+                a->snd_cur = tvlist_sound_pick(a->snd, a->nsnd, NULL);
+            a->snd_hls = a->nsnd > 0;
+            if (tvlist_hls_cut_k(text, a->play_url, a->conf.high, a->snd_cur, cut, sizeof(cut))) {
                 /* the sound is a rendition of its own (ERR's live.err.ee): a playlist of the one picture and the one sound, so that ffmpeg
                  * opens nothing else (the subtitles are fetched here, tvsubs.h) */
                 char path[PATH_MAX];
@@ -641,6 +733,9 @@ static void play(struct app *a, const struct tv_channel *c)
     a->retries = 0;
     a->no_web_rights = false;
     a->ever_played = a->played_on = false;
+    const char *pref = tvconf_sound(&a->conf, a->now.v[0].url);
+    a->snd_stream = pref[0] == '#' ? LM_CLAMP(atoi(pref + 1), 0, 7) : 0;   /* (a language: looked for when ffmpeg lists the stream's sounds) */
+    a->snd_switched = false;
     if (a->broken.n && !a->conf.show_broken)
         refilter(a);                                        /* (the one tried before may be hidden now) */
     a->icy_n = 0;                                           /* (a new station: its titles start again) */
@@ -789,6 +884,12 @@ static void tick(struct app *a)
         if (serial != a->sserial)
             a->win.redraw = true;
         enum tvplay_state st = tvplay_state(a->pl);
+        if (st == TVP_PLAYING && !a->nsnd && !a->snd_hls) {
+            sound_stream_check(a);
+            if (!a->pl)
+                return;
+            st = tvplay_state(a->pl);
+        }
         if (st == TVP_PLAYING && before != TVP_PLAYING) {
             a->playing_since = now;
             a->ever_played = true;
@@ -1746,8 +1847,11 @@ static void paint_status(struct app *a)
             snprintf(v, sizeof(v), " · %s %dx%d%s%.0f%s", in->vcodec, in->src_w, in->src_h, in->fps > 0 ? " " : "", in->fps, in->fps > 0 ? " fps" : "");
         if (in->has_audio && in->acodec[0])
             snprintf(s, sizeof(s), " · %s %d kHz", in->acodec, (in->rate + 500) / 1000);
+        char snd[96] = "", buf[64];
+        if (a->nsnd > 1 && a->snd_cur >= 0 && a->snd_cur < a->nsnd)
+            snprintf(snd, sizeof(snd), " · sound: %s", sound_name(&a->snd[a->snd_cur], a->snd_cur, buf, sizeof(buf)));
         const struct tv_prog *pr = on_air(a, c, false);
-        snprintf(line, sizeof(line), "%s%s%s%s%s", c->name, pr ? " · " : "", pr ? pr->title : "", v, s);
+        snprintf(line, sizeof(line), "%s%s%s%s%s%s", c->name, pr ? " · " : "", pr ? pr->title : "", snd, v, s);
     } else if (c) {
         snprintf(line, sizeof(line), "%s · %s", c->name, a->ps == PS_RESOLVING || a->pl ? "connecting" : a->retry_at ? "trying again" : "stopped");
     } else {
@@ -1780,6 +1884,7 @@ static const char *const HP_WELCOME[] = {
     "The programme guide (G, or the list button at the left) shows what is on: ERR's own schedules for ETV, ETV2, ETV+ and the radios Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4 and Raadio Tallinn, and for many TV channels of the world the guides of epgshare01.online. A row of the list shows the programme on the air and how far it is. A radio station without a guide lists there the titles it sends while it plays.",
     "",
     "Subtitles: C switches them (off, then each language the channel sends them in; also in Settings). ERR's channels send Estonian ones - the made subtitles of foreign programmes, and the words of its own programmes written as they are spoken - and sometimes Russian ones. Other channels seldom send any.",
+    "Sound: when a channel has more than one, A (or the channel's menu) takes the next and the status line names the one you hear; each channel keeps its own choice. ERR's ETV has Estonian and No speech (the picture's own sounds, without the words), ETV2 also Russian, ETV+ Russian and Estonian; many channels of the world send two languages in one stream.",
     "",
     "Reminders: open a programme to come in the guide and press Remind me (or R). A card tells you 5 minutes before it starts (Settings, the gear at the bottom left: how long before, and the list of your reminders, where x deletes one), also when this window is closed then (a small process without a window waits for it; it ends when no reminder is left). A bell marks the programmes you will be reminded of.",
     "",
@@ -1797,6 +1902,7 @@ static const char *const HP_KEYS[] = {
     "|S|Star the channel that plays (a favourite), or take the star away",
     "|G|The programme guide of the channel chosen (the mouse wheel scrolls it, a click opens a programme); Esc closes it",
     "|R|In the guide: a reminder for the programme opened (again: no reminder)",
+    "|A|Sound: the channel's next one (ERR's ETV2: Estonian, no speech, Russian)",
     "|C|Subtitles: off, then each language the channel sends them in",
     "|/, Ctrl+F|Search the list",
     "|Ctrl+1 .. 4|Estonia, Favourites, World TV, World radio",
@@ -2257,6 +2363,14 @@ static void write_dump(struct app *a)
     dump_word(f, "name", c ? c->name : "");
     dump_word(f, "query", a->query[a->tab]);
     fputc('\n', f);
+    {
+        char ls[80] = "";
+        for (int i = 0; i < a->nsnd; i++)
+            snprintf(ls + strlen(ls), sizeof(ls) - strlen(ls), "%s%s", i ? "," : "", a->snd[i].lang[0] ? a->snd[i].lang : "-");
+        const struct tv_channel *pc = playing(a);
+        fprintf(f, "sound n=%d cur=%d langs=%s hls=%d stream=%d pref=%s\n", a->nsnd, a->snd_cur, ls[0] ? ls : "-", a->snd_hls, a->snd_stream,
+                pc && tvconf_sound(&a->conf, pc->url)[0] ? tvconf_sound(&a->conf, pc->url) : "-");
+    }
     fprintf(f, "broken n=%d hidden=%d show=%d hit=%d,%d,%d,%d\n", tvbroken_count(&a->broken, (int64_t)time(NULL)), a->nhidden, a->conf.show_broken,
             a->hidden_hit.x, a->hidden_hit.y, a->hidden_hit.w, a->hidden_hit.h);
     if (a->pl) {
@@ -2415,9 +2529,12 @@ static void open_menu(struct app *a, const struct tv_channel *c)
     bool fav = c && is_fav(a, c->url);
     const struct tv_channel *p = playing(a);
     bool this_plays = c && p && !strcmp(p->url, c->url) && (a->ps != PS_IDLE || a->retry_at);
-    snprintf(m, sizeof(m), "%s%s\n%s%s\n%sCopy the address\nQuality: %s\nSubtitles: %s (click: next)\n%s\nSettings...", c ? "" : "~",
+    char snd[120] = "Sound: the channel's own", buf[64];
+    if (a->nsnd > 1 && a->snd_cur >= 0 && a->snd_cur < a->nsnd)
+        snprintf(snd, sizeof(snd), "Sound: %s (click: next of %d)", sound_name(&a->snd[a->snd_cur], a->snd_cur, buf, sizeof(buf)), a->nsnd);
+    snprintf(m, sizeof(m), "%s%s\n%s%s\n%sCopy the address\nQuality: %s\n%s%s\nSubtitles: %s (click: next)\n%s\nSettings...", c ? "" : "~",
              this_plays ? "Stop" : "Play", c ? "" : "~", fav ? "Remove from the favourites" : "Add to the favourites", c ? "" : "~",
-             a->conf.high ? "best (click: lightest)" : "lightest (click: best)", a->conf.subs[0] ? lang_name(a->conf.subs) : "off",
+             a->conf.high ? "best (click: lightest)" : "lightest (click: best)", a->nsnd > 1 ? "" : "~", snd, a->conf.subs[0] ? lang_name(a->conf.subs) : "off",
              a->fullscreen ? "Leave full screen" : "Full screen");
     wlwin_menu(&a->win, m);
 }
@@ -2442,6 +2559,7 @@ static void menu_event(struct wlwin *w, int index)
         }
         break;
     case M_QUALITY: set_quality(a, !a->conf.high); break;
+    case M_SOUND: cycle_sound(a); break;
     case M_SUBS: cycle_subs(a); break;
     case M_FULL: set_fullscreen(a, !a->fullscreen); break;
     case M_SET: set_open(a); break;
@@ -2859,6 +2977,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         toggle_mute(a);
     } else if (c == 'g') {
         toggle_guide(a);
+    } else if (c == 'a') {
+        cycle_sound(a);
     } else if (c == 'c') {
         cycle_subs(a);
     } else if (c == 'r' && a->guide) {                      /* a reminder for the programme opened, else the next one */
@@ -2990,6 +3110,42 @@ static int selftest(void)
     CHECK(tvplay_parse_line("    StreamTitle     : SMILERS - Ahvatlused", false, &in, err, sizeof(err)) == 1 && !strcmp(in.title, "SMILERS - Ahvatlused"), "StreamTitle");
     CHECK(tvplay_parse_line("[https @ 0x55d5] HTTP error 403 Forbidden", true, &in, err, sizeof(err)) == 2 && !strcmp(err, "HTTP error 403 Forbidden") &&
               in.forbidden == 1, "error '%s'", err);
+    {                                                       /* the sounds: renditions of a master, and the stream's own */
+        const char *m = "#EXTM3U\n"
+                        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"lo\",LANGUAGE=\"et\",NAME=\"Estonian\",DEFAULT=YES,URI=\"lo-et.m3u8\"\n"
+                        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"hi\",LANGUAGE=\"et\",NAME=\"Estonian\",DEFAULT=YES,URI=\"hi-et.m3u8\"\n"
+                        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"hi\",LANGUAGE=\"zxx\",NAME=\"No linguistic content\",URI=\"hi-zxx.m3u8\"\n"
+                        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"hi\",LANGUAGE=\"ru\",NAME=\"Russian\",URI=\"hi-ru.m3u8\"\n"
+                        "#EXT-X-STREAM-INF:BANDWIDTH=300000,AUDIO=\"lo\"\nlo.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,AUDIO=\"hi\"\nhi.m3u8\n";
+        struct tv_sound sv[8];
+        int ns = tvlist_hls_sounds(m, true, sv, 8);
+        CHECK(ns == 3 && !strcmp(sv[0].lang, "et") && sv[0].def && !strcmp(sv[1].lang, "zxx") && !strcmp(sv[2].name, "Russian") && !sv[2].def,
+              "the best picture's sounds (%d)", ns);
+        CHECK(tvlist_hls_sounds(m, false, sv, 8) == 1, "the lightest picture's sounds");
+        ns = tvlist_hls_sounds(m, true, sv, 8);
+        CHECK(tvlist_sound_pick(sv, ns, "rus") == 2 && tvlist_sound_pick(sv, ns, "fi") == 0 && tvlist_sound_pick(sv, ns, NULL) == 0, "the sound picked");
+        char cut[2048];
+        CHECK(tvlist_hls_cut_k(m, "https://h/live/master.m3u8", true, 2, cut, sizeof(cut)) && strstr(cut, "https://h/live/hi-ru.m3u8") &&
+                  strstr(cut, "https://h/live/hi.m3u8"), "cut with the third sound: %s", cut);
+        CHECK(tvlist_hls_cut_k(m, "https://h/live/master.m3u8", true, 9, cut, sizeof(cut)) && strstr(cut, "hi-et.m3u8"), "cut, no such sound: the default");
+        char b[64];
+        CHECK(!strcmp(sound_name(&sv[1], 1, b, sizeof(b)), "No speech") && !strcmp(sound_name(&sv[2], 2, b, sizeof(b)), "Russian"), "sound names");
+        struct tv_sound un = { "", "", false }, odd = { "tur", "", false };
+        CHECK(!strcmp(sound_name(&un, 1, b, sizeof(b)), "Sound 2") && !strcmp(sound_name(&odd, 0, b, sizeof(b)), "tur"), "sound names of a stream");
+        memset(&in, 0, sizeof(in));
+        tvplay_parse_line("  Stream #0:1[0x101](est): Audio: aac (LC), 48000 Hz, stereo, fltp", true, &in, err, sizeof(err));
+        tvplay_parse_line("  Stream #0:2[0x102]: Audio: mp2, 48000 Hz, stereo, fltp", true, &in, err, sizeof(err));
+        tvplay_parse_line("  Stream #1:0: Audio: pcm_s16le, 48000 Hz, stereo, s16, 1536 kb/s", true, &in, err, sizeof(err));
+        CHECK(in.naudio == 2 && !strcmp(in.alang[0], "est") && !in.alang[1][0] && !strcmp(in.acodec, "aac (LC)"), "the stream's own sounds (%d)", in.naudio);
+        struct tv_conf sc = { 0 };
+        tvconf_set_sound(&sc, "http://a/1", "ru");
+        tvconf_set_sound(&sc, "http://a/2", "#1");
+        tvconf_set_sound(&sc, "http://a/1", "zxx");
+        CHECK(sc.nsound == 2 && !strcmp(tvconf_sound(&sc, "http://a/1"), "zxx") && !strcmp(tvconf_sound(&sc, "http://a/2"), "#1") &&
+                  !tvconf_sound(&sc, "http://a/3")[0], "a channel's sound");
+        tvconf_set_sound(&sc, "http://a/2", "");
+        CHECK(sc.nsound == 1, "a channel's sound forgotten");
+    }
     memset(&in, 0, sizeof(in));
     tvplay_parse_line("[tcp @ 0x5d] Failed to resolve hostname x.example: Temporary failure in name resolution", true, &in, err, sizeof(err));
     CHECK(in.offline, "not on the net");
@@ -3077,7 +3233,11 @@ static int selftest(void)
         tvlist_free(&nw);
         tvlist_free(&nw2);
         c.resume = true;
+        tvconf_set_sound(&c, "https://x/etv2.m3u8", "ru");
+        tvconf_set_sound(&c, "http://y/1.ts", "#2");
         CHECK(tvconf_save(&c, &f, NULL) && tvconf_load(&c2, NULL, &nw2) && c2.resume && !nw2.n, "tv.conf: resume");
+        CHECK(c2.nsound == 2 && !strcmp(tvconf_sound(&c2, "https://x/etv2.m3u8"), "ru") && !strcmp(tvconf_sound(&c2, "http://y/1.ts"), "#2"),
+              "tv.conf: the channels' sounds (%d)", c2.nsound);
         CHECK(f2.n == 2 && !strcmp(f2.v[0].name, "Tab here") && f2.v[0].kind == TV_RADIO && !strcmp(f2.v[0].ua, "Agent 1") && !strcmp(f2.v[0].note, "MP3 128k") &&
                   !strcmp(f2.v[1].url, "https://sb.err.ee/live/etv.m3u8") && f2.v[1].kind == TV_TV,
               "tv.conf favourites (%d)", f2.n);

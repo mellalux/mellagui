@@ -23601,6 +23601,8 @@ class TestTv(Base):
                                              broken=len(f) > 11 and f[11] == 'broken=1')
             elif f[0] == 'broken':
                 st['broken'] = dict(kv.split('=', 1) for kv in f[1:])
+            elif f[0] == 'sound':
+                st['sound'] = dict(kv.split('=', 1) for kv in f[1:])
             elif f[0] == 'rail':
                 st['rail'][int(f[1])] = tuple(int(v) for v in f[2:6])
             else:
@@ -24146,6 +24148,101 @@ class TestTv(Base):
         self.assertEqual(self.state()['subs']['on'], '')
         ctl.tap(46)                                         # C: off
         self.wait(lambda s: s['subs']['lang'] == 'off' and s['subs']['tracks'] == '0' and s['subs']['on'] == '')
+
+    def pcm_hz(self, seconds=0.5):
+        """The pitch of the last sound the player got (zero crossings of the left channel)."""
+        import array
+        with open(self.pcm, 'rb') as f:
+            f.seek(0, 2)
+            n = int(seconds * 48000) * 4
+            f.seek(max(0, f.tell() - n))
+            b = f.read()
+        v = array.array('h', b[:len(b) // 4 * 4])[0::2]
+        ups = sum(1 for i in range(1, len(v)) if v[i - 1] < 0 <= v[i])
+        return ups / (len(v) / 48000.0) if v else 0
+
+    def wait_hz(self, hz):
+        end = time.time() + 20
+        got = 0
+        while time.time() < end:
+            got = self.pcm_hz()
+            if abs(got - hz) < hz * 0.1:
+                return got
+            time.sleep(0.3)
+        self.fail('the sound is %.0f Hz, not %d' % (got, hz))
+
+    def test_a_channel_with_sounds_of_its_own_switches_them(self):
+        """A master like ERR's ETV+: the sounds are renditions (Russian, the default, and Estonian); A takes the next, per channel."""
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg or 'libx264' not in subprocess.run([ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True).stdout:
+            self.skipTest('needs ffmpeg with libx264')
+        d = tempfile.mkdtemp(prefix='tv-sound-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        common = ['-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_segment_type', 'fmp4']
+        subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-t', '40', '-c:v', 'libx264', '-g', '25',
+                        '-pix_fmt', 'yuv420p'] + common + ['-hls_fmp4_init_filename', 'v-init.mp4', '-hls_segment_filename', os.path.join(d, 'v-%d.m4s'),
+                        os.path.join(d, 'v.m3u8')], check=True, timeout=120)
+        for lang, hz in (('ru', 440), ('et', 1000)):
+            subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=%d:sample_rate=48000' % hz, '-t', '40', '-c:a', 'aac', '-ac', '2'] +
+                           common + ['-hls_fmp4_init_filename', '%s-init.mp4' % lang, '-hls_segment_filename', os.path.join(d, lang + '-%d.m4s'),
+                           os.path.join(d, lang + '.m3u8')], check=True, timeout=120)
+        with open(os.path.join(d, 'master.m3u8'), 'w') as f:
+            f.write('#EXTM3U\n#EXT-X-VERSION:7\n'
+                    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="ru",NAME="Russian",DEFAULT=YES,URI="ru.m3u8"\n'
+                    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="et",NAME="Estonian",URI="et.m3u8"\n'
+                    '#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180,AUDIO="aud"\nv.m3u8\n')
+        import http.server, threading
+        class H(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **k):
+                super().__init__(*a, directory=d, **k)
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        url = 'http://127.0.0.1:%d/master.m3u8' % srv.server_address[1]
+        self.proc = self.launch(favourites=[('tv', 'Two Sounds', url)], tab=1, env={'MELLAGUI_TV_CURL': shutil.which('curl') or '/nonexistent/curl'})
+        if not shutil.which('curl'):
+            self.skipTest('curl not installed')
+        ctl.tap(self.ENTER)
+        st = self.wait(lambda s: s['state']['stream'] == 'playing' and s['sound']['n'] == '2', timeout=30)
+        self.assertEqual((st['sound']['langs'], st['sound']['cur'], st['sound']['hls'], st['sound']['pref']), ('ru,et', '0', '1', '-'))
+        self.wait_hz(440)
+        ctl.tap(30)                                         # A: Estonian
+        self.wait(lambda s: s['sound']['cur'] == '1' and s['sound']['pref'] == 'et' and s['state']['stream'] == 'playing', timeout=30)
+        self.wait_hz(1000)
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('sound = et\t%s\n' % url, f.read())
+        self.relaunch_with_config()                         # it plays again (resume), with the sound chosen for it
+        st = self.wait(lambda s: s['state']['stream'] == 'playing' and s['sound']['n'] == '2', timeout=30)
+        self.assertEqual(st['sound']['cur'], '1')
+        self.wait_hz(1000)
+
+    def test_a_stream_with_two_sounds_in_it_switches_them(self):
+        """A transport stream with two sounds of its own (as many of iptv-org's): ffmpeg's 0:a:N, and the language chosen is looked for."""
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg:
+            self.skipTest('ffmpeg not installed')
+        d = tempfile.mkdtemp(prefix='tv-sound2-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        ts = os.path.join(d, 'two.ts')
+        subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440',
+                        '-f', 'lavfi', '-i', 'sine=frequency=1000', '-t', '40', '-map', '0', '-map', '1', '-map', '2', '-c:v', 'mpeg2video', '-c:a', 'mp2',
+                        '-metadata:s:a:0', 'language=est', '-metadata:s:a:1', 'language=rus', ts], check=True, timeout=120)
+        self.proc = self.launch(favourites=[('tv', 'Two In One', ts)], tab=1)
+        ctl.tap(self.ENTER)
+        st = self.wait(lambda s: s['state']['stream'] == 'playing' and s['sound']['n'] == '2')
+        self.assertEqual((st['sound']['langs'], st['sound']['cur'], st['sound']['hls'], st['sound']['stream']), ('est,rus', '0', '0', '0'))
+        self.wait_hz(440)
+        ctl.tap(30)                                         # A: the second one
+        self.wait(lambda s: s['sound']['stream'] == '1' and s['sound']['cur'] == '1' and s['state']['stream'] == 'playing')
+        self.wait_hz(1000)
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('sound = rus\t%s\n' % ts, f.read())
+        self.relaunch_with_config()                         # the language is looked for when ffmpeg lists the sounds: ffmpeg again with it
+        st = self.wait(lambda s: s['state']['stream'] == 'playing' and s['sound']['stream'] == '1' and s['sound']['cur'] == '1')
+        self.wait_hz(1000)
 
     def test_erRs_old_addresses_move_to_the_stream_with_subtitles(self):
         self.launch(favourites=[('tv', 'ETV2', 'https://sb.err.ee/live/etv2.m3u8'), ('radio', 'R4', 'https://sb.err.ee/live/r4.m3u8')], tab=1)

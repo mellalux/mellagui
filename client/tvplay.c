@@ -47,6 +47,8 @@ struct tvplay {
     uint8_t aud[AUD_CAP];
     size_t an, ascaled;                 /* bytes held, of them already scaled to the volume (the first ascaled) */
     int volume;
+    int audio;                          /* 0:a:N */
+    char amap[16];
     float lvl_l, lvl_r, peak_l, peak_r;
     int64_t lvl_ms;
     uint64_t audio_bytes;
@@ -210,8 +212,9 @@ static bool start_ffmpeg(struct tvplay *p, char *err, size_t errsz)
         av[n++] = "pipe:1";
     }
     if (p->out_audio) {
+        snprintf(p->amap, sizeof(p->amap), "0:a:%d", p->audio);
         av[n++] = "-map";
-        av[n++] = "0:a:0";
+        av[n++] = p->amap;
         av[n++] = "-f";
         av[n++] = "s16le";
         av[n++] = "-ar";
@@ -280,6 +283,7 @@ static bool launch(struct tvplay *p, char *err, size_t errsz)
     p->info.start = 0;                                      /* (a new ffmpeg joins the stream where it is now) */
     p->info.forbidden = 0;
     p->info.offline = false;
+    p->info.naudio = 0;
     p->audio_base = p->audio_bytes;
     p->frames_base = p->frames;
     p->llen = 0;
@@ -316,6 +320,7 @@ struct tvplay *tvplay_open(const struct tvplay_req *req, char *err, size_t errsz
     p->vfd = p->afd = p->efd = p->pfd = -1;
     p->fill = p->shown = -1;
     p->volume = req->volume < 0 ? 0 : req->volume > 150 ? 150 : req->volume;
+    p->audio = req->audio < 0 || req->audio > 7 ? 0 : req->audio;
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     p->t0 = p->last_data = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
@@ -396,6 +401,13 @@ int tvplay_parse_line(const char *line, bool out_video, struct tvplay_info *info
         const char *d = strstr(m, video ? ": Video: " : ": Audio: ") + 9;
         if (!strncmp(d, "rawvideo", 8) || !strncmp(d, "pcm_s16le", 9))
             return 0;                                        /* (what we asked ffmpeg to write: the output's lines) */
+        if (!video && !strncmp(m, "Stream #0:", 10) && info->naudio < 8) {   /* the input's sounds, in order (0:a:N) */
+            const char *l = strchr(m, '('), *r = l ? strchr(l, ')') : NULL;
+            char *dst = info->alang[info->naudio++];
+            dst[0] = 0;
+            if (l && r && r < d && r - l - 1 < 8)
+                snprintf(dst, 8, "%.*s", (int)(r - l - 1), l + 1);
+        }
         if (video && !info->vcodec[0]) {
             codec_name(info->vcodec, sizeof(info->vcodec), d);
             for (const char *p = d; *p; p++) {

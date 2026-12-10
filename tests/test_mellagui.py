@@ -23555,8 +23555,9 @@ class TestTv(Base):
         os.makedirs(os.path.join(self.cfg, 'mellagui'))
         with open(os.path.join(self.cfg, 'mellagui', 'tv.conf'), 'w') as f:
             f.write('volume = 100\nquality = high\ntab = %d\nlast = \n' % tab)
-            for kind, name, url in favourites:
-                f.write('fav = %s\t%s\t%s\tTest\t\t\t\tlocal\n' % (kind, name, url))
+            for fv in favourites:
+                kind, name, url = fv[:3]
+                f.write('fav = %s\t%s\t%s\tTest\t%s\t\t\tlocal\n' % (kind, name, url, fv[3] if len(fv) > 3 else ''))
         self.pcm = os.path.join(d, 'pcm.raw')
         player = os.path.join(d, 'player')
         with open(player, 'w') as f:                       # takes the sound at the pace of a sound card and keeps it
@@ -23590,7 +23591,7 @@ class TestTv(Base):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
             elif f[0] == 'row':
                 st['rows'][int(f[1])] = dict(rect=tuple(int(v) for v in f[2:6]), star=tuple(int(v) for v in f[6].split('=')[1].split(',')),
-                                             fav=f[7] == 'fav=1', name=f[8].split('=', 1)[1])
+                                             fav=f[7] == 'fav=1', name=f[8].split('=', 1)[1], logo=f[9] == 'logo=1')
             elif f[0] == 'rail':
                 st['rail'][int(f[1])] = tuple(int(v) for v in f[2:6])
             else:
@@ -23714,6 +23715,59 @@ class TestTv(Base):
         self.wait(lambda s: s['state']['name'] == 'Channel_Two' and s['state']['stream'] == 'playing' and int(s['state']['frames']) > 5)
         ctl.tap(self.ESC)
         self.wait(lambda s: s['state']['full'] == '0')
+
+    def test_logos_are_shown_from_a_file_and_from_the_net_and_kept(self):
+        ffmpeg, curl = shutil.which('ffmpeg'), shutil.which('curl')
+        if not ffmpeg or not curl:
+            self.skipTest('ffmpeg or curl not installed')
+        import http.server, threading
+        d = tempfile.mkdtemp(prefix='tv-logo-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        for name, colour in (('red', 'red'), ('blue', 'blue')):
+            subprocess.run([ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=%s:s=64x32' % colour, '-frames:v', '1', os.path.join(d, name + '.png')],
+                           check=True, timeout=60)
+        asked = []
+        class H(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **k):
+                super().__init__(*a, directory=d, **k)
+            def log_message(self, *a):
+                asked.append(self.path)
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        port = srv.server_address[1]
+        p = self.launch([('tv', 'Red', '/nonexistent/a.ts', os.path.join(d, 'red.png')),
+                     ('radio', 'Blue', '/nonexistent/b.mp2', 'http://127.0.0.1:%d/blue.png' % port),
+                     ('radio', 'Gone', '/nonexistent/c.mp2', 'http://127.0.0.1:%d/missing.png' % port),
+                     ('tv', 'Plain', '/nonexistent/d.ts')], tab=1, env={'MELLAGUI_TV_CURL': curl})
+        st = self.wait(lambda s: s['rows'][0]['logo'] and s['rows'][1]['logo'] and len(asked) >= 2)
+        self.assertEqual([r['logo'] for _, r in sorted(st['rows'].items())], [True, True, False, False])
+        ctl.sync()
+        img = ctl.dump(os.path.join(tmp, 'tv-logos.ppm'))
+        w = [x for x in ctl.windows()['windows'] if x['app_id'] == 'mellagui.tv'][0]
+        def tile(k):
+            rx, ry, rw, rh = st['rows'][k]['rect']
+            return img.px(w['x'] + rx + 38 + 26, w['y'] + ry + rh // 2)
+        r, g, b = tile(0)
+        self.assertTrue(r > 200 and g < 60 and b < 60, 'the red logo is not in its row: %r' % ((r, g, b),))
+        r, g, b = tile(1)
+        self.assertTrue(b > 200 and r < 60 and g < 60, 'the blue logo is not in its row: %r' % ((r, g, b),))
+        logos = os.path.join(os.path.dirname(self.cfg), 'cache', 'mellagui', 'tv', 'logos')
+        files = sorted(os.path.getsize(os.path.join(logos, f)) for f in os.listdir(logos))
+        self.assertEqual(len(files), 2)
+        self.assertEqual(files[0], 0, 'a logo that is not there is remembered as an empty file')
+        self.assertGreater(files[1], 50)
+        n = len(asked)
+        p.kill()
+        p.wait()
+        end = time.time() + 5
+        while time.time() < end and any(x['app_id'] == 'mellagui.tv' for x in ctl.windows()['windows']):
+            time.sleep(0.05)
+        self.launch([('radio', 'Blue', '/nonexistent/b.mp2', 'http://127.0.0.1:%d/blue.png' % port)], tab=1, env={'MELLAGUI_TV_CURL': curl,
+                    'XDG_CACHE_HOME': os.path.join(os.path.dirname(logos), '..', '..')})
+        self.wait(lambda s: s['rows'][0]['logo'])
+        self.assertEqual(len(asked), n, 'a kept logo was fetched again')
 
     def test_a_missing_stream_says_why(self):
         self.launch([('tv', 'Nowhere', '/nonexistent/stream.ts')], tab=1)

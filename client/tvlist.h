@@ -95,6 +95,7 @@ struct tv_conf {
     int volume;                     /* 0 .. 150 */
     bool high;                      /* the best quality of an HLS stream (else the lowest) */
     char last[1024];                /* the address played last */
+    bool resume;                    /* it was playing when the window closed (not stopped): it plays again when the window opens */
     int tab;                        /* the list shown last */
     char subs[8];                   /* the subtitles' language ("et", "ru", "en"; "" = none) */
     bool show_broken;               /* channels that did not play: shown dimmed in the world lists (else hidden there) */
@@ -102,8 +103,9 @@ struct tv_conf {
 
 void tvconf_path(char *out, size_t n, const char *file);           /* $XDG_CONFIG_HOME/mellagui/FILE */
 void tvcache_path(char *out, size_t n, const char *file);          /* $XDG_CACHE_HOME/mellagui/tv/FILE (the folders are made) */
-bool tvconf_load(struct tv_conf *c, struct tv_list *fav);
-bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav);
+/* fav: the favourites ("fav = " lines); now: the channel played last, whole ("now = ", the same fields; NULL / empty = none) */
+bool tvconf_load(struct tv_conf *c, struct tv_list *fav, struct tv_list *now);
+bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav, const struct tv_list *now);
 
 /* ---- channels that did not play ---- */
 

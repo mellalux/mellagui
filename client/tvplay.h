@@ -34,6 +34,7 @@ struct tvplay_req {
     int w, h;                       /* the size of the pictures that come out (even, >= 64 x 36) */
     int player;                     /* number of the sound player (ffaudio_players()), -1 = no sound */
     int volume;                     /* 0 .. 150 per cent */
+    int audio;                      /* which of the stream's own sounds (ffmpeg's 0:a:N; 0 = the first) */
 };
 
 enum tvplay_state { TVP_CONNECTING, TVP_PLAYING, TVP_ENDED, TVP_FAILED };
@@ -49,6 +50,8 @@ struct tvplay_info {
     double start;                   /* the stream's own time of its first sound / picture ("start:" of ffmpeg's Duration line), seconds; 0 = not told */
     int forbidden;                  /* how many times ffmpeg was refused (HTTP 403) - ERR's live.err.ee refuses a programme without web rights */
     bool offline;                   /* ffmpeg said this computer is not on the net (no name resolution, no route): the stream is not to blame */
+    int naudio;                     /* the stream's own sounds, as ffmpeg listed them ("Stream #0:2[0x102](rus): Audio: ..."), at most 8 */
+    char alang[8][8];               /* ... their languages ("rus", "" = not told) */
 };
 
 /* Starts ffmpeg (and the player). NULL with a message in err when it cannot be started (no ffmpeg ...). */

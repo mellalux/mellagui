@@ -581,9 +581,10 @@ static bool same_lang(const char *a, const char *b)
     return !strchr(a2, '-') && !strchr(b2, '-') && same_lang(a2, b2);
 }
 
-bool tvlist_hls_cut(const char *master, const char *base, bool best, const char *lang, char *out, size_t n)
+/* the picture of the master (best or lightest) and the sounds of its group; want >= 0: that one of them, else lang's / the default / the first */
+static bool hls_cut(const char *master, const char *base, bool best, const char *lang, int want, char *out, size_t n, struct tv_sound *list, int *nlist)
 {
-    struct { char group[64], lang[16], uri[1024]; bool def; } aud[16];
+    struct { char group[64], lang[16], name[64], uri[1024]; bool def; } aud[16];
     int na = 0;
     long pick_bw = -1, bw = 0;
     bool want_uri = false;
@@ -598,8 +599,12 @@ bool tvlist_hls_cut(const char *master, const char *base, bool best, const char 
         char v[1024];
         if (!strncmp(line, "#EXT-X-MEDIA:", 13) && tvlist_hls_attr(line, "TYPE", v, sizeof(v)) && !strcmp(v, "AUDIO") && na < 16 &&
             tvlist_hls_attr(line, "URI", aud[na].uri, sizeof(aud[na].uri))) {
-            tvlist_hls_attr(line, "GROUP-ID", aud[na].group, sizeof(aud[na].group));
-            tvlist_hls_attr(line, "LANGUAGE", aud[na].lang, sizeof(aud[na].lang));
+            if (!tvlist_hls_attr(line, "GROUP-ID", aud[na].group, sizeof(aud[na].group)))
+                aud[na].group[0] = 0;
+            if (!tvlist_hls_attr(line, "LANGUAGE", aud[na].lang, sizeof(aud[na].lang)))
+                aud[na].lang[0] = 0;
+            if (!tvlist_hls_attr(line, "NAME", aud[na].name, sizeof(aud[na].name)))
+                aud[na].name[0] = 0;
             aud[na].def = tvlist_hls_attr(line, "DEFAULT", v, sizeof(v)) && !strcmp(v, "YES");
             na++;
         } else if (!strncmp(line, "#EXT-X-STREAM-INF:", 18)) {
@@ -618,9 +623,26 @@ bool tvlist_hls_cut(const char *master, const char *base, bool best, const char 
         }
         s = e ? e + 1 : NULL;
     }
+    if (nlist) {                                            /* (only the list asked for) */
+        int m = 0;
+        for (int i = 0; i < na && m < *nlist; i++)
+            if (!pick_group[0] || !strcmp(aud[i].group, pick_group)) {
+                snprintf(list[m].lang, sizeof(list[m].lang), "%s", aud[i].lang);
+                snprintf(list[m].name, sizeof(list[m].name), "%s", aud[i].name);
+                list[m++].def = aud[i].def;
+            }
+        *nlist = pick[0] ? m : 0;
+        return m > 0;
+    }
     if (!na || !pick[0])
         return false;
     int k = -1;
+    for (int i = 0, m = 0; i < na && want >= 0 && k < 0; i++)   /* the one chosen by its place */
+        if (!pick_group[0] || !strcmp(aud[i].group, pick_group)) {
+            if (m == want)
+                k = i;
+            m++;
+        }
     for (int pass = 0; pass < 3 && k < 0; pass++)          /* the language asked for, the default, the first - of the picture's group */
         for (int i = 0; i < na && k < 0; i++)
             if ((!pick_group[0] || !strcmp(aud[i].group, pick_group)) &&
@@ -639,6 +661,32 @@ bool tvlist_hls_cut(const char *master, const char *base, bool best, const char 
                      aud[k].lang[0] ? aud[k].lang : "und", au, pick_bw > 0 ? pick_bw : 1, res[0] ? ",RESOLUTION=" : "", res, codecs[0] ? ",CODECS=\"" : "",
                      codecs, codecs[0] ? "\"" : "", vu);
     return w > 0 && (size_t)w < n;
+}
+
+bool tvlist_hls_cut(const char *master, const char *base, bool best, const char *lang, char *out, size_t n)
+{
+    return hls_cut(master, base, best, lang, -1, out, n, NULL, NULL);
+}
+
+bool tvlist_hls_cut_k(const char *master, const char *base, bool best, int k, char *out, size_t n)
+{
+    return hls_cut(master, base, best, NULL, k, out, n, NULL, NULL);
+}
+
+int tvlist_hls_sounds(const char *master, bool best, struct tv_sound *out, int max)
+{
+    int n = max;
+    char none[4];
+    return hls_cut(master, "", best, NULL, -1, none, sizeof(none), out, &n) ? n : 0;
+}
+
+int tvlist_sound_pick(const struct tv_sound *v, int n, const char *lang)
+{
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < n; i++)
+            if (pass == 0 ? lang && lang[0] && same_lang(v[i].lang, lang) : v[i].def)
+                return i;
+    return n > 0 ? 0 : -1;
 }
 
 int tvlist_hls_subs(const char *master, const char *base, struct tv_subtrack *out, int max)
@@ -957,10 +1005,39 @@ bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav, const struc
             c->last, c->resume ? "yes" : "no", c->subs[0] ? c->subs : "off", c->show_broken ? "show" : "hide");
     if (now && now->n)
         put_channel(f, "now", &now->v[0]);
+    for (int i = 0; i < c->nsound; i++)
+        fprintf(f, "sound = %s\t%s\n", c->sound[i].lang, c->sound[i].url);
     for (int i = 0; fav && i < fav->n; i++)
         put_channel(f, "fav", &fav->v[i]);
     bool ok = fclose(f) == 0;
     return ok && rename(tmp, path) == 0;
+}
+
+const char *tvconf_sound(const struct tv_conf *c, const char *url)
+{
+    for (int i = 0; i < c->nsound; i++)
+        if (!strcmp(c->sound[i].url, url))
+            return c->sound[i].lang;
+    return "";
+}
+
+void tvconf_set_sound(struct tv_conf *c, const char *url, const char *lang)
+{
+    for (int i = 0; i < c->nsound; i++)
+        if (!strcmp(c->sound[i].url, url)) {
+            memmove(&c->sound[i], &c->sound[i + 1], (size_t)(c->nsound - i - 1) * sizeof(c->sound[0]));
+            c->nsound--;
+            break;
+        }
+    if (!lang[0] || strlen(lang) >= sizeof(c->sound[0].lang) || strlen(url) >= sizeof(c->sound[0].url) || strchr(url, '\t') || strchr(url, '\n'))
+        return;
+    if (c->nsound == 64) {                                  /* (the oldest goes) */
+        memmove(&c->sound[0], &c->sound[1], 63 * sizeof(c->sound[0]));
+        c->nsound--;
+    }
+    snprintf(c->sound[c->nsound].lang, sizeof(c->sound[0].lang), "%s", lang);
+    snprintf(c->sound[c->nsound].url, sizeof(c->sound[0].url), "%s", url);
+    c->nsound++;
 }
 
 bool tvconf_load(struct tv_conf *c, struct tv_list *fav, struct tv_list *now)
@@ -972,6 +1049,7 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav, struct tv_list *now)
     c->subs[0] = 0;
     c->show_broken = false;
     c->resume = false;
+    c->nsound = 0;
     char path[PATH_MAX];
     tvconf_path(path, sizeof(path), "tv.conf");
     char *text = tvlist_read_file(path, 4 << 20, NULL);
@@ -1002,7 +1080,16 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav, struct tv_list *now)
                 c->resume = !strcmp(v, "yes");
                 told = true;
             }
-            else if (!strcmp(s, "fav") && fav)
+            else if (!strcmp(s, "sound")) {
+                const char *t = strchr(v, '\t');
+                if (t && t > v && t - v < 8 && t[1] && !strchr(t + 1, '\t'))
+                    tvconf_set_sound(c, t + 1, "");             /* (once each: the last line wins) */
+                if (t && t > v && t - v < 8 && t[1] && !strchr(t + 1, '\t') && c->nsound < 64 && strlen(t + 1) < sizeof(c->sound[0].url)) {
+                    snprintf(c->sound[c->nsound].lang, sizeof(c->sound[0].lang), "%.*s", (int)(t - v), v);
+                    snprintf(c->sound[c->nsound].url, sizeof(c->sound[0].url), "%s", t + 1);
+                    c->nsound++;
+                }
+            } else if (!strcmp(s, "fav") && fav)
                 get_channel(fav, (char *)v);
             else if (!strcmp(s, "now") && now && !now->n)
                 get_channel(now, (char *)v);

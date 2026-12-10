@@ -67,6 +67,16 @@ bool tvlist_hls_variant(const char *master, const char *base, bool best, char *o
  * into `out` with absolute addresses - the best (or lightest) picture and its group's sound in `lang` (else the DEFAULT one, else the first) -
  * so that ffmpeg opens these two and nothing else. False when the master is not like that (then tvlist_hls_variant). */
 bool tvlist_hls_cut(const char *master, const char *base, bool best, const char *lang, char *out, size_t n);
+/* The same with the sound chosen by its place k among the picture's sounds (tvlist_hls_sounds; k out of range = as lang NULL). */
+bool tvlist_hls_cut_k(const char *master, const char *base, bool best, int k, char *out, size_t n);
+/* The sounds of the picture tvlist_hls_cut would take (its AUDIO group), in the master's order: language, name, DEFAULT. */
+struct tv_sound {
+    char lang[16], name[64];
+    bool def;
+};
+int tvlist_hls_sounds(const char *master, bool best, struct tv_sound *out, int max);
+/* Of those, the one a language asks for (the default, else the first, when none has it or lang is NULL / ""). */
+int tvlist_sound_pick(const struct tv_sound *v, int n, const char *lang);
 
 /* The subtitle renditions of a master (#EXT-X-MEDIA TYPE=SUBTITLES): language ("et", "ru", "und" ... "" when not said), name, absolute URI. */
 struct tv_subtrack {
@@ -99,6 +109,8 @@ struct tv_conf {
     int tab;                        /* the list shown last */
     char subs[8];                   /* the subtitles' language ("et", "ru", "en"; "" = none) */
     bool show_broken;               /* channels that did not play: shown dimmed in the world lists (else hidden there) */
+    struct { char lang[8], url[1024]; } sound[64];       /* the sound chosen for a channel ("sound = LANG<TAB>URL"; "#N" = the stream's N-th, no language told) */
+    int nsound;
 };
 
 void tvconf_path(char *out, size_t n, const char *file);           /* $XDG_CONFIG_HOME/mellagui/FILE */
@@ -106,6 +118,9 @@ void tvcache_path(char *out, size_t n, const char *file);          /* $XDG_CACHE
 /* fav: the favourites ("fav = " lines); now: the channel played last, whole ("now = ", the same fields; NULL / empty = none) */
 bool tvconf_load(struct tv_conf *c, struct tv_list *fav, struct tv_list *now);
 bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav, const struct tv_list *now);
+/* The sound chosen for a channel ("" = its own default) / chosen now ("" forgets it; the oldest goes when all 64 are taken). */
+const char *tvconf_sound(const struct tv_conf *c, const char *url);
+void tvconf_set_sound(struct tv_conf *c, const char *url, const char *lang);
 
 /* ---- channels that did not play ---- */
 

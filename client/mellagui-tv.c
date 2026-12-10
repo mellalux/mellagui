@@ -9,7 +9,8 @@
  * The streams are played by ffmpeg (client/tvplay.c: one ffmpeg, the picture and the sound in step), the lists are fetched by curl (client/tvlist.c).
  * Up / Down and Enter choose in the list, digits play the channel with that number, Space stops / plays, M mutes, + / - the volume, F full screen
  * (there Up / Down change the channel), S stars the channel that plays, / or Ctrl+F searches, Ctrl+1 .. 4 the lists, G the programme guide
- * (client/tvepg.c: ERR's schedule, the world's XMLTV guides of epgshare01.online), F1 help, Ctrl+Q.
+ * (client/tvepg.c: ERR's schedule, the world's XMLTV guides of epgshare01.online; R there a reminder of the programme opened, client/tvremind.c),
+ * F1 help, Ctrl+Q.  mellagui-tv --reminders: the reminders without a window (the window starts it when it closes with some waiting).
  * Settings and favourites: $XDG_CONFIG_HOME/mellagui/tv.conf; the world lists are kept in $XDG_CACHE_HOME/mellagui/tv/.
  * $MELLAGUI_TV_DUMP=FILE writes the state after every paint for the tests; $MELLAGUI_TV_WORLD=FILE is read instead of fetching the world TV list;
  * the channels' logos (client/tvlogo.c) are kept in $XDG_CACHE_HOME/mellagui/tv/logos/ ($MELLAGUI_TV_LOGOS=DIR another folder).
@@ -39,6 +40,7 @@
 #include "tvlist.h"
 #include "tvlogo.h"
 #include "tvplay.h"
+#include "tvremind.h"
 #include "uikit.h"
 #include "util.h"
 #include "wlc.h"
@@ -138,6 +140,9 @@ struct app {
     char guide_url[1024];                           /* the channel it shows (another one: back to the programme on the air) */
     struct { int y, h, i; } guide_hit[48];
     int guide_nhit;
+    struct { int x, y, w, h, i; } guide_bell;       /* the opened programme's "Remind me" button (i = -1: none shown) */
+    struct tv_reminders rem;                        /* the programme reminders (the window fires them while it runs) */
+    uint32_t settings;                              /* mellagui_settings_v1: the notification cards */
     /* the screen stays on while a picture plays */
     uint32_t idle_mgr, inhibitor;
 };
@@ -554,6 +559,45 @@ static void zap(struct app *a, int d)
     play(a, &a->list[a->tab].v[a->vis[at]]);
 }
 
+/* A reminder whose time has come: a notification card (and the line at the top of the picture). */
+static void remind_tick(struct app *a)
+{
+    int64_t now = (int64_t)time(NULL);
+    int i;
+    bool changed = false;
+    while ((i = tvremind_due(&a->rem, now)) >= 0) {
+        char title[200], body[400], msg[640];
+        tvremind_text(&a->rem.v[i], now, title, sizeof(title), body, sizeof(body));
+        a->rem.v[i].fired = true;
+        changed = true;
+        if (a->settings && a->win.c) {
+            snprintf(msg, sizeof(msg), "%s\t%s\t%d", title, body, 20000);
+            WLC_SEND(a->win.c, a->settings, LM_MELLAGUI_SETTINGS_V1_REQ_SET, { .s = "notify" }, { .s = msg });
+            wlc_flush(a->win.c);
+        }
+        osd(a, "%s: %s", title, body);
+    }
+    changed |= tvremind_prune(&a->rem, now);
+    if (changed) {
+        tvremind_save(&a->rem);
+        a->win.redraw = true;
+    }
+}
+
+/* The reminder of a programme of the guide's channel, on or off. */
+static void toggle_reminder(struct app *a, const struct tv_channel *c, const struct tv_prog *p)
+{
+    if (!c || !p || p->start <= (int64_t)time(NULL))
+        return;
+    bool on = tvremind_toggle(&a->rem, c->kind, c->name, c->url, p->start, p->stop, p->title);
+    tvremind_save(&a->rem);
+    if (on)
+        osd(a, "Reminder %d min before %s", a->rem.lead, p->title);
+    else
+        osd(a, "No reminder for %s", p->title);
+    a->win.redraw = true;
+}
+
 /* A title the radio sent: kept for its guide panel ("Played lately"). */
 static void icy_remember(struct app *a, const char *t)
 {
@@ -667,6 +711,7 @@ static void tick(struct app *a)
         a->win.redraw = true;
     if (tvepg_poll(a->epg, (int64_t)time(NULL)))
         a->win.redraw = true;
+    remind_tick(a);
     if (a->osd_until && now >= a->osd_until) {
         a->osd_until = 0;
         a->win.redraw = true;
@@ -1153,6 +1198,15 @@ static int wrapped(struct wlwin *w, int x, int y, int maxw, const char *s, doubl
     return lines;
 }
 
+/* a small bell (a reminder) at cx, cy */
+static void bell(struct wlwin *w, int cx, int cy, uint32_t c)
+{
+    wlwin_round_fill(w, cx - 5, cy - 6, 10, 11, 5, c);      /* the dome */
+    wlwin_fill(w, cx - 5, cy - 1, 10, 4, c);
+    wlwin_round_fill(w, cx - 7, cy + 3, 14, 3, 1, c);       /* the rim */
+    wlwin_round_fill(w, cx - 2, cy + 6, 4, 3, 1, c);        /* the clapper */
+}
+
 static void paint_guide(struct app *a)
 {
     struct wlwin *w = &a->win;
@@ -1161,6 +1215,7 @@ static void paint_guide(struct app *a)
     wlwin_fill(w, gx, gy, gw, gh, 0x12161f);
     wlwin_fill(w, gx, gy, 1, gh, 0x2c3446);
     a->guide_nhit = 0;
+    a->guide_bell.i = -1;
     const struct tv_channel *c = guide_channel(a);
     if (!c) {
         wlwin_text(w, gx + 18, gy + 18, "Choose a channel to see its programmes.", 1, 0x9aa3b5, gw - 36);
@@ -1238,7 +1293,10 @@ static void paint_guide(struct app *a)
         if (on)
             wlwin_round_fill(w, gx + 8, y - 2, 3, 22, 1, lm_theme.accent);
         wlwin_text(w, gx + 18, y, t, 1, past ? 0x5d6576 : on ? 0xffffff : 0xa9b2c3, 0);
-        (on ? wlwin_text_bold : wlwin_text)(w, tx, y, p->title, 1, past ? 0x6f7787 : on ? 0xffffff : 0xd6dbe5, tw);
+        bool reminded = tvremind_find(&a->rem, c->url, p->start) >= 0;
+        if (reminded)
+            bell(w, gx + gw - 24, y + 8, 0xffc04d);
+        (on ? wlwin_text_bold : wlwin_text)(w, tx, y, p->title, 1, past ? 0x6f7787 : on ? 0xffffff : 0xd6dbe5, tw - (reminded ? 22 : 0));
         y += 22;
         if (open) {
             if (on) {                                       /* how far it is, and how long is left */
@@ -1256,6 +1314,23 @@ static void paint_guide(struct app *a)
                 snprintf(span, sizeof(span), "%s - %s, %d min", t, e, (int)((p->stop - p->start + 30) / 60));
                 wlwin_text_small(w, tx, y, span, 0.75, 0x8a93a6, tw);
                 y += 16;
+                if (!past) {                                /* a programme to come: a reminder can be set */
+                    char lbl[64];
+                    if (reminded)
+                        snprintf(lbl, sizeof(lbl), "Reminder on, %d min before", a->rem.lead);
+                    else
+                        snprintf(lbl, sizeof(lbl), "Remind me");
+                    int bw = lm_font_text_width(lbl) * 85 / 100 + 44, bh = 24;
+                    wlwin_round_fill(w, tx, y + 4, bw, bh, bh / 2, reminded ? 0x5a4612 : 0x26304a);
+                    bell(w, tx + 16, y + 4 + bh / 2 - 1, reminded ? 0xffc04d : 0xc9d3e6);
+                    wlwin_text_small(w, tx + 30, y + 4 + (bh - (int)(LM_FONT_H * 0.85)) / 2, lbl, 0.85, reminded ? 0xffe3a3 : 0xe2e8f2, 0);
+                    a->guide_bell.x = tx;
+                    a->guide_bell.y = y + 4;
+                    a->guide_bell.w = bw;
+                    a->guide_bell.h = bh;
+                    a->guide_bell.i = i;
+                    y += bh + 8;
+                }
             }
             if (p->desc[0])
                 y += wrapped(w, tx, y + 2, tw, p->desc, 0.85, 0xb8c0d0, 17, 7) * 17 + 4;
@@ -1382,6 +1457,8 @@ static const char *const HP_WELCOME[] = {
     "",
     "The programme guide (G, or the list button at the left) shows what is on: ERR's own schedules for ETV, ETV2, ETV+ and the radios Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4 and Raadio Tallinn, and for many TV channels of the world the guides of epgshare01.online. A row of the list shows the programme on the air and how far it is. A radio station without a guide lists there the titles it sends while it plays.",
     "",
+    "Reminders: open a programme to come in the guide and press Remind me (or R). A card tells you 5 minutes before it starts, also when this window is closed then (a small process without a window waits for it; it ends when no reminder is left). A bell marks the programmes you will be reminded of.",
+    "",
     "Some programmes are not allowed on the internet: ETV then shows a picture that says so for as long as the programme lasts. Some channels of the world lists show only in their own country, and some of their addresses no longer work: the program says what the server answered.",
 };
 static const char *const HP_KEYS[] = {
@@ -1395,6 +1472,7 @@ static const char *const HP_KEYS[] = {
     "|F, F11, double click|Full screen; Esc leaves it",
     "|S|Star the channel that plays (a favourite), or take the star away",
     "|G|The programme guide of the channel chosen (the mouse wheel scrolls it, a click opens a programme); Esc closes it",
+    "|R|In the guide: a reminder for the programme opened (again: no reminder)",
     "|/, Ctrl+F|Search the list",
     "|Ctrl+1 .. 4|Estonia, Favourites, World TV, World radio",
     "|F1|This help",
@@ -1412,6 +1490,7 @@ static const char *const HP_HOW[] = {
     "# Files",
     "- Favourites, the volume and the list shown last: ~/.config/mellagui/tv.conf",
     "- The world lists, the logos and the programme guides: ~/.cache/mellagui/tv/",
+    "- The reminders: ~/.config/mellagui/tv-reminders (lead = how many minutes before the start, 5 at first)",
     "",
     "# When nothing plays",
     "- ffmpeg must be installed (it plays) and curl (it fetches the lists).",
@@ -1533,7 +1612,11 @@ static void write_dump(struct app *a)
         dump_word(f, "now", cur >= 0 ? sc->v[cur].title : "");
         fputc('\n', f);
         for (int i = 0; a->guide && i < a->guide_nhit; i++)
-            fprintf(f, "gprog %d %d %d\n", a->guide_hit[i].i, a->guide_hit[i].y, a->guide_hit[i].h);
+            fprintf(f, "gprog %d %d %d %d\n", a->guide_hit[i].i, a->guide_hit[i].y, a->guide_hit[i].h,
+                    sc && gc && a->guide_hit[i].i < sc->n && tvremind_find(&a->rem, gc->url, sc->v[a->guide_hit[i].i].start) >= 0);
+        if (a->guide && a->guide_bell.i >= 0)
+            fprintf(f, "gbell %d %d %d %d %d\n", a->guide_bell.x, a->guide_bell.y, a->guide_bell.w, a->guide_bell.h, a->guide_bell.i);
+        fprintf(f, "reminders n=%d pending=%d lead=%d\n", a->rem.n, (int)tvremind_pending(&a->rem, (int64_t)time(NULL)), a->rem.lead);
     }
     if (a->help_open) {
         struct wlcard hc;
@@ -1877,6 +1960,15 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     }
     a->search_focus = false;
     if (in_guide(a, a->px, a->py)) {                        /* a programme: its description opens (again: the one on the air) */
+        if (a->guide_bell.i >= 0 && a->px >= a->guide_bell.x && a->px < a->guide_bell.x + a->guide_bell.w && a->py >= a->guide_bell.y &&
+            a->py < a->guide_bell.y + a->guide_bell.h) {
+            enum tvepg_state es;
+            const struct tv_channel *gc = guide_channel(a);
+            const struct tv_sched *sc = gc ? tvepg_get(a->epg, gc, (int64_t)time(NULL), false, &es) : NULL;
+            if (sc && a->guide_bell.i < sc->n)
+                toggle_reminder(a, gc, &sc->v[a->guide_bell.i]);
+            return;
+        }
         for (int i = 0; i < a->guide_nhit; i++)
             if (a->py >= a->guide_hit[i].y && a->py < a->guide_hit[i].y + a->guide_hit[i].h)
                 a->guide_pick = a->guide_pick == a->guide_hit[i].i ? -1 : a->guide_hit[i].i;
@@ -2043,6 +2135,17 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         toggle_mute(a);
     } else if (c == 'g') {
         toggle_guide(a);
+    } else if (c == 'r' && a->guide) {                      /* a reminder for the programme opened, else the next one */
+        enum tvepg_state es;
+        const struct tv_channel *gc = guide_channel(a);
+        int64_t now = (int64_t)time(NULL);
+        const struct tv_sched *sc = gc ? tvepg_get(a->epg, gc, now, false, &es) : NULL;
+        int k = a->guide_pick;
+        if (sc && (k < 0 || k >= sc->n || sc->v[k].start <= now))
+            for (k = 0; k < sc->n && sc->v[k].start <= now; k++)
+                ;
+        if (sc && k >= 0 && k < sc->n)
+            toggle_reminder(a, gc, &sc->v[k]);
     } else if (c == '+' || c == '=') {
         set_volume(a, a->conf.volume + 5);
     } else if (c == '-') {
@@ -2071,6 +2174,8 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
     wlclip_global(&a->clip, w, name, iface, ver);
     if (!strcmp(iface, "zwp_idle_inhibit_manager_v1"))
         a->idle_mgr = wlc_bind(w->c, w->registry, name, &lm_zwp_idle_inhibit_manager_v1_interface, 1, NULL, a);
+    if (!strcmp(iface, "mellagui_settings_v1"))
+        a->settings = wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, NULL, a);
 }
 
 /* ================================================================ the self test ================================================================ */
@@ -2354,6 +2459,52 @@ static int selftest(void)
         CHECK(tvepg_err_radio_name(&opus) && !strcmp(tvepg_err_radio_name(&opus), "vikerraadio"), "an ERR radio from radio-browser");
         tvlist_free(&ee);
     }
+    {   /* reminders: when they fire, the words, the file */
+        char dir[] = "/tmp/mellagui-tv-remind-XXXXXX";
+        if (mkdtemp(dir)) {
+            char *old = getenv("XDG_CONFIG_HOME") ? strdup(getenv("XDG_CONFIG_HOME")) : NULL;
+            setenv("XDG_CONFIG_HOME", dir, 1);
+            struct tv_reminders r = { 0 };
+            CHECK(!tvremind_load(&r) && r.n == 0 && r.lead == 5, "no reminders yet, 5 minutes before");
+            int64_t t0 = 1796929200;                        /* 10.12.2026 20:00 UTC+2... (the words use the local time) */
+            CHECK(tvremind_toggle(&r, TV_TV, "ETV2", "https://sb.err.ee/live/etv2.m3u8", t0, t0 + 3600, "Film\tnight") && r.n == 1, "a reminder is set");
+            CHECK(tvremind_toggle(&r, TV_RADIO, "Vikerraadio", "https://icecast.err.ee/vikerraadiokorge.mp3", t0 + 7200, t0 + 7500, "News") && r.n == 2, "two");
+            CHECK(tvremind_due(&r, t0 - 301) == -1 && tvremind_due(&r, t0 - 300) == 0 && tvremind_next(&r, t0 - 1000) == t0 - 300, "it fires 5 minutes before");
+            char title[200], body[400];
+            tvremind_text(&r.v[0], t0 - 300, title, sizeof(title), body, sizeof(body));
+            CHECK(!strncmp(title, "ETV2 at ", 8) && !strcmp(body, "Film\tnight starts in 5 minutes."), "the card: %s / %s", title, body);
+            tvremind_text(&r.v[0], t0 - 59, title, sizeof(title), body, sizeof(body));
+            CHECK(!strcmp(body, "Film\tnight starts in 1 minute."), "one minute: %s", body);
+            tvremind_text(&r.v[0], t0 + 600, title, sizeof(title), body, sizeof(body));
+            CHECK(!strncmp(body, "Film\tnight started at ", 22), "a late one: %s", body);
+            r.v[0].fired = true;
+            CHECK(tvremind_due(&r, t0) == -1 && tvremind_next(&r, t0) == t0 + 7200 - 300 && tvremind_pending(&r, t0), "a fired one waits no more");
+            r.lead = 15;
+            CHECK(tvremind_save(&r), "the reminders cannot be written");
+            struct tv_reminders r2 = { 0 };
+            CHECK(tvremind_load(&r2) && r2.n == 2 && r2.lead == 15 && r2.v[0].fired && !r2.v[1].fired && r2.v[1].kind == TV_RADIO &&
+                      !strcmp(r2.v[0].title, "Film night") && !strcmp(r2.v[1].chan, "Vikerraadio") && r2.v[1].stop == t0 + 7500, "the file read back");
+            CHECK(tvremind_due(&r2, t0 + 7200 - 900) == 1, "lead 15 minutes");
+            CHECK(!tvremind_prune(&r2, t0 + 3599) && r2.n == 2 && tvremind_prune(&r2, t0 + 3600) && r2.n == 1 && !tvremind_pending(&r2, t0 + 7500),
+                  "an ended programme's reminder goes");
+            CHECK(!tvremind_toggle(&r2, TV_RADIO, "Vikerraadio", "https://icecast.err.ee/vikerraadiokorge.mp3", t0 + 7200, t0 + 7500, "News") && r2.n == 0,
+                  "a reminder is taken away");
+            tvremind_free(&r);
+            tvremind_free(&r2);
+            char p[PATH_MAX];
+            tvconf_path(p, sizeof(p), "tv-reminders");
+            unlink(p);
+            snprintf(p, sizeof(p), "%s/mellagui", dir);
+            rmdir(p);
+            rmdir(dir);
+            if (old) {
+                setenv("XDG_CONFIG_HOME", old, 1);
+                free(old);
+            } else {
+                unsetenv("XDG_CONFIG_HOME");
+            }
+        }
+    }
     /* a stream made on the spot: the picture and the sound come, in step */
     if (ffpipe_ffmpeg_path()) {
         char tdir[] = "/tmp/mellagui-tv-play-XXXXXX", file[PATH_MAX];
@@ -2435,12 +2586,14 @@ int main(int argc, char **argv)
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(argv[i], "--selftest"))
             return selftest();
+        if (!strcmp(argv[i], "--reminders"))               /* the reminders without a window (started when the window closes) */
+            return tvremind_daemon();
         if (!strcmp(argv[i], "--size") && v && sscanf(v, "%dx%d", &win_w, &win_h) == 2 && win_w >= 400 && win_h >= 300) {
             i++;
         } else if (argv[i][0] != '-' && !start_url) {
             start_url = argv[i];
         } else {
-            fprintf(stderr, "usage: mellagui-tv [URL] [--size WxH] | --selftest\n");
+            fprintf(stderr, "usage: mellagui-tv [URL] [--size WxH] | --reminders | --selftest\n");
             return 2;
         }
     }
@@ -2462,6 +2615,11 @@ int main(int argc, char **argv)
     a.logos = tvlogo_new(getenv("MELLAGUI_TV_LOGOS"));
     a.epg = tvepg_new();
     a.guide_pick = -1;
+    a.guide_bell.i = -1;
+    tvremind_stop_daemon();                                 /* (the window fires the reminders now) */
+    tvremind_load(&a.rem);
+    if (tvremind_prune(&a.rem, (int64_t)time(NULL)))
+        tvremind_save(&a.rem);
     wlrail_init(&a.ran);
     wlhelp_init(&a.help, TV_HELP, WLHELP_N(TV_HELP));
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .look = look_event };
@@ -2508,6 +2666,11 @@ int main(int argc, char **argv)
             timeout = timeout < 0 || timeout > 100 ? 100 : timeout;
         int to_minute = (int)(60000 - (int64_t)time(NULL) % 60 * 1000) + 50;   /* the programmes on the air change on the minute */
         timeout = timeout < 0 || timeout > to_minute ? to_minute : timeout;
+        int64_t rn = tvremind_next(&a.rem, (int64_t)time(NULL));
+        if (rn) {                                           /* (a reminder's time) */
+            int left = (int)LM_MIN(60000, LM_MAX(0, (rn - (int64_t)time(NULL)) * 1000) + 20);
+            timeout = timeout < 0 || timeout > left ? left : timeout;
+        }
         if (a.win.redraw && a.win.configured && !a.win.buffer_busy)
             timeout = 0;
         poll(pf, (nfds_t)n, timeout);
@@ -2518,6 +2681,9 @@ int main(int argc, char **argv)
         tvfetch_cancel(&a.radio[i]);
     conf_save(&a);
     wlwin_destroy(&a.win);
+    if (tvremind_pending(&a.rem, (int64_t)time(NULL)))     /* reminders wait: a process without a window fires them */
+        tvremind_spawn_daemon();
+    tvremind_free(&a.rem);
     tvlogo_free(a.logos);
     tvepg_free(a.epg);
     for (int t = 0; t < TAB_N; t++)

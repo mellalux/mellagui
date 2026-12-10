@@ -2344,7 +2344,7 @@ static void card_toggle(struct app *a)
     FILE *f = card_conf_path(cam, path, sizeof(path)) ? fopen(path, "w") : NULL;
     if (f) {
         fprintf(f, "# A live camera on the desktop, written by mellagui-cctv; deleting this file takes the card away for good.\n"
-                "command = mellagui-cctv --config %s --card %s\nautostart = yes\nsize = 320x200\n", conf, quoted);
+                "command = mellagui-cctv --config %s --card %s\nautostart = yes\nsize = 320x240\n", conf, quoted);
         fclose(f);
     }
     pid_t child = fork();                   /* (now; the compositor reads the file only when it starts) */
@@ -5281,23 +5281,122 @@ static int selftest(void)
 struct card {
     struct wlwin win;
     struct cam *cam;
+    const char *conf, *dir;                 /* the list of cameras; where pictures are saved */
     uint32_t click_ms;
+    double px, py;
     bool started;
     bool screen_off;                        /* the monitors sleep (the setting `screen-off`) */
     bool asleep;                            /* ... and so the stream is not asked for */
+    bool paused;                            /* the menu's Pause: no stream either; the last picture stays, dimmed */
+    bool streaming;                         /* what was last asked of the camera's thread */
+    bool fill;                              /* the picture fills the card (cut at two edges) instead of fitting in it */
+    struct cctv_job *snap;                  /* Take a picture */
+    struct cctv_job *rec;                   /* Record: a connection of its own to the main stream, goes on whatever the card shows */
+    int rec_secs;                           /* how long it has recorded (-1 = not yet) */
+    bool sound;                             /* the camera's sound is played (while the stream is there) */
+    struct cctv_ctl *ctl;                   /* the steering, made when an arrow is first pressed */
+    int moving;                             /* the arrow held (0..3, DIRECTION), -1 = none */
+    bool in;                                /* the pointer is on the card: the arrows show */
+    struct lm_rect pic;                     /* where the picture was painted */
+    char note[160];                         /* a word in the title row for a few seconds ("Saved", why a picture failed) */
+    int64_t note_until;
 };
+
+#define CARD_TOP 28                         /* the title row, as tall as the other cards' (mellagui-gadget's TITLE_H + 2) */
+#define CARD_PAD 7
+#define CARD_PAD_R 32                       /* the steering arrows: a disc in the picture's corner, shown while the pointer is on the card */
+
+static uint32_t card_veil(int a)            /* the desktop's light touch on a card (hairlines), as mellagui-gadget makes it */
+{
+    return lm_mix_rgb(lm_theme.card, lm_theme.veil, (double)a / 255.0);
+}
+
+static struct lm_rect card_picture_room(const struct wlwin *w)
+{
+    return (struct lm_rect){ CARD_PAD, CARD_TOP, LM_MAX(w->bw - 2 * CARD_PAD, 0), LM_MAX(w->bh - CARD_TOP - CARD_PAD, 0) };
+}
+
+/* The steering arrows' middle, false while they are not shown (the pointer elsewhere, no live picture, too small a picture). */
+static bool card_pad_centre(struct card *k, int *cx, int *cy)
+{
+    if (!k->in || k->paused || k->asleep || !is_live(k->cam) || k->pic.w < 150 || k->pic.h < 100)
+        return false;
+    *cx = k->pic.x + k->pic.w - CARD_PAD_R - 6;
+    *cy = k->pic.y + k->pic.h - CARD_PAD_R - 6;
+    return true;
+}
+
+/* 0..3 = an arrow (DIRECTION), -2 = elsewhere on the disc, -1 = not on it. */
+static int card_pad_at(struct card *k, double x, double y)
+{
+    int cx, cy;
+    if (!card_pad_centre(k, &cx, &cy))
+        return -1;
+    double dx = x - cx, dy = y - cy;
+    if (dx * dx + dy * dy > CARD_PAD_R * CARD_PAD_R)
+        return -1;
+    if (dx * dx + dy * dy < 8 * 8)
+        return -2;
+    return fabs(dx) > fabs(dy) ? (dx < 0 ? 2 : 3) : (dy < 0 ? 0 : 1);
+}
+
+static void card_paint_pad(struct card *k)
+{
+    struct wlwin *w = &k->win;
+    int cx, cy;
+    if (!card_pad_centre(k, &cx, &cy))
+        return;
+    wlwin_round_fill(w, cx - CARD_PAD_R, cy - CARD_PAD_R, 2 * CARD_PAD_R, 2 * CARD_PAD_R, CARD_PAD_R, lm_theme.card);
+    static const int at[4][2] = { { 0, -19 }, { 0, 19 }, { -19, 0 }, { 19, 0 } };
+    for (int d = 0; d < 4; d++) {
+        int x = cx + at[d][0], y = cy + at[d][1];
+        wlwin_round_fill(w, x - 11, y - 11, 22, 22, 11, k->moving == d ? lm_theme.accent : lm_theme.button);
+        uint32_t col = k->moving == d ? lm_theme.on_colour : lm_theme.text;
+        for (int i = 0; i < 5; i++) {       /* an arrow head, a line at a time */
+            if (d < 2)
+                wlwin_fill(w, x - i - 1, y + (d == 0 ? i - 3 : 2 - i), 2 * i + 2, 1, col);
+            else
+                wlwin_fill(w, x + (d == 2 ? i - 3 : 2 - i), y - i - 1, 1, 2 * i + 2, col);
+        }
+    }
+}
+
+static void card_move(struct card *k, int dir)
+{
+    if (dir == k->moving)
+        return;
+    if (dir >= 0 && !k->ctl && is_live(k->cam)) {
+        struct cam *c = k->cam;
+        struct cctv_target t = { .name = c->name, .host = c->host, .port = c->port, .user = c->user, .password = c->pass };
+        k->ctl = cctv_ctl_start(&t);
+    }
+    if (!k->ctl)
+        return;
+    cctv_ctl_move(k->ctl, dir >= 0 ? DIRECTION[dir] : NULL);    /* (a new direction stops the one before) */
+    k->moving = dir;
+    k->win.redraw = true;
+}
 
 static void card_dump(struct card *k)
 {
     struct cam *c = k->cam;
     const char *dump = getenv("MELLAGUI_CCTV_CARD_DUMP");
-    FILE *f = dump ? fopen(dump, "w") : NULL;
+    char tmp[PATH_MAX];
+    if (!dump || snprintf(tmp, sizeof(tmp), "%s.tmp", dump) >= (int)sizeof(tmp))
+        return;
+    FILE *f = fopen(tmp, "w");              /* (then renamed: a reader never sees half of it) */
     if (!f)
         return;
     pthread_mutex_lock(&c->lock);
-    fprintf(f, "card name=%s live=%d have=%d w=%d h=%d asleep=%d\n", c->name, c->state == ST_LIVE, c->px && c->w > 0, k->win.bw, k->win.bh, k->asleep);
+    fprintf(f, "card name=%s live=%d have=%d w=%d h=%d asleep=%d paused=%d fill=%d snap=%d sound=%d rec=%d moving=%d\n", c->name, c->state == ST_LIVE,
+            c->px && c->w > 0, k->win.bw, k->win.bh, k->asleep, k->paused, k->fill, k->snap != NULL, c->listen, k->rec != NULL, k->moving);
     pthread_mutex_unlock(&c->lock);
-    fclose(f);
+    int cx, cy;
+    if (card_pad_centre(k, &cx, &cy))
+        fprintf(f, "pad %d %d %d\n", cx, cy, CARD_PAD_R);
+    fprintf(f, "note %s\n", k->note[0] && now_ms() < k->note_until ? k->note : "-");
+    if (fclose(f) != 0 || rename(tmp, dump) < 0)
+        unlink(tmp);
 }
 
 static void card_setting(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
@@ -5315,53 +5414,135 @@ static void card_global(struct wlwin *w, uint32_t name, const char *iface, uint3
         wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, card_setting, w->data);
 }
 
-/* Asks the camera's thread for the small stream, or for nothing. A refused login is not tried again by this. */
-static void card_stream(struct card *k, bool on)
+/* Asks the camera's thread for the small stream, or for nothing. A refused login is not tried again by this (`again` = the menu's Connect again). */
+static void card_stream(struct card *k, bool on, bool again)
 {
     struct cam *c = k->cam;
+    struct lm_rect r = card_picture_room(&k->win);
     pthread_mutex_lock(&c->lock);
-    c->box_w = k->win.bw * wlwin_scale(&k->win);
-    c->box_h = k->win.bh * wlwin_scale(&k->win);
+    c->box_w = r.w * wlwin_scale(&k->win);
+    c->box_h = r.h * wlwin_scale(&k->win);
     c->want = on ? WANT_SUB : WANT_NONE;
-    if (c->state != ST_REFUSED)
+    c->listen = on && k->sound;
+    if (c->state != ST_REFUSED || again)
         c->cmd++;
+    if (again && c->state == ST_REFUSED)
+        c->state = ST_CONNECTING;
     pthread_mutex_unlock(&c->lock);
+    k->streaming = on;
     poke(c);
+}
+
+static void card_note(struct card *k, const char *text)
+{
+    snprintf(k->note, sizeof(k->note), "%s", text);
+    k->note_until = now_ms() + 4000;
+    k->win.redraw = true;
+}
+
+/* The picture in `room`: whole (bars at two sides, the card's colour) or filling it (cut at two sides). Gives where it went. */
+static struct lm_rect card_blit(struct wlwin *w, struct lm_rect room, const struct cam *c, bool fill)
+{
+    double asp = c->aspect > 0 ? c->aspect : (double)c->w / c->h, room_asp = (double)room.w / room.h;
+    if (!fill) {
+        int pw = LM_MAX(1, (int)(LM_MIN((double)room.w, room.h * asp) + 0.5)), ph = LM_CLAMP((int)(pw / asp + 0.5), 1, room.h);
+        struct lm_rect r = { room.x + (room.w - pw) / 2, room.y + (room.h - ph) / 2, pw, ph };
+        wlwin_blit(w, r.x, r.y, r.w, r.h, c->px, c->w, c->h, c->w);
+        return r;
+    }
+    int sx = 0, sy = 0, sw = c->w, sh = c->h;            /* the part of the source that has the room's shape (aspect counts non-square pixels) */
+    if (asp > room_asp)
+        sw = LM_CLAMP((int)(c->w * room_asp / asp + 0.5), 1, c->w), sx = (c->w - sw) / 2;
+    else
+        sh = LM_CLAMP((int)(c->h * asp / room_asp + 0.5), 1, c->h), sy = (c->h - sh) / 2;
+    wlwin_blit(w, room.x, room.y, room.w, room.h, c->px + (size_t)sy * (size_t)c->w + (size_t)sx, sw, sh, c->w);
+    return room;
+}
+
+/* Darkens what is painted in `r` (the paused picture). */
+static void card_darken(struct wlwin *w, struct lm_rect r, double t)
+{
+    double f = (double)w->pw / LM_MAX(w->bw, 1);
+    int x0 = LM_MAX((int)(r.x * f), 0), y0 = LM_MAX((int)(r.y * f), 0), x1 = LM_MIN((int)((r.x + r.w) * f + 0.5), w->pw), y1 = LM_MIN((int)((r.y + r.h) * f + 0.5), w->ph);
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
+            uint32_t *p = &w->pixels[(size_t)y * (size_t)w->pw + (size_t)x];
+            *p = (*p & 0xff000000u) | lm_mix_rgb(*p & 0xffffff, 0x000000, t);
+        }
 }
 
 static void card_paint(struct wlwin *w)
 {
     struct card *k = w->data;
     struct cam *c = k->cam;
-    wlwin_round_fill(w, 0, 0, w->bw, w->bh, 12, 0x101418);
-    int W = w->bw - 8, H = w->bh - 8;
+    wlwin_round_fill(w, 0, 0, w->bw, w->bh, 12, card_veil(0x2e));         /* the hairline and the body, like every card on the desktop */
+    wlwin_round_fill(w, 1, 1, w->bw - 2, w->bh - 2, 11, lm_theme.card);
+    struct lm_rect room = card_picture_room(w);
     pthread_mutex_lock(&c->lock);
     enum state st = c->state;
     char msg[240];
     snprintf(msg, sizeof(msg), "%s", c->msg);
-    bool have = c->px && c->w > 0;
-    c->box_w = W * wlwin_scale(w);
-    c->box_h = H * wlwin_scale(w);
-    if (have && W > 0 && H > 0) {
-        double asp = c->aspect > 0 ? c->aspect : (double)c->w / c->h;
-        int pw = LM_MAX(1, (int)(LM_MIN((double)W, H * asp) + 0.5)), ph = LM_CLAMP((int)(pw / asp + 0.5), 1, H);
-        wlwin_blit(w, 4 + (W - pw) / 2, 4 + (H - ph) / 2, pw, ph, c->px, c->w, c->h, c->w);
+    bool have = c->px && c->w > 0 && c->h > 0;
+    if (k->streaming) {
+        c->box_w = room.w * wlwin_scale(w);
+        c->box_h = room.h * wlwin_scale(w);
     }
+    struct lm_rect pic = room;
+    if (have && room.w > 0 && room.h > 0)
+        pic = card_blit(w, room, c, k->fill);
     pthread_mutex_unlock(&c->lock);
-    if (!have)
-        centred(w, (struct lm_rect){ 0, 0, w->bw, w->bh }, msg[0] ? msg : "...", st == ST_REFUSED || st == ST_RETRY ? 0xff9a8f : 0xc8ccd2);
-    chip(w, 10, 10, c->name, w->bw - 20, st == ST_LIVE ? lm_theme.ok : st == ST_REFUSED || st == ST_RETRY ? lm_theme.error : lm_theme.warn);
+    char *press = strstr(msg, " Press R");                  /* (the window's key; the card has the menu's Connect again) */
+    if (press)
+        *press = 0;
+    bool bad = st == ST_REFUSED || st == ST_RETRY;
+    if (k->paused && have) {
+        card_darken(w, pic, 0.45);
+    } else if (!have) {
+        wlwin_round_fill(w, room.x, room.y, room.w, room.h, 8, card_veil(0x10));
+        centred(w, room, k->paused ? "Paused" : k->asleep ? "The screen sleeps" : msg[0] ? msg : "...", bad && !k->paused ? lm_theme.error : lm_theme.text_dim);
+    }
+    k->pic = have ? pic : (struct lm_rect){ 0, 0, 0, 0 };
+    card_paint_pad(k);
+    if (k->paused && have) {                                /* a pause sign in a disc in the middle */
+        int cx = room.x + room.w / 2, cy = room.y + room.h / 2;
+        wlwin_round_fill(w, cx - 22, cy - 22, 44, 44, 22, lm_theme.card);
+        wlwin_round_fill(w, cx - 8, cy - 10, 6, 20, 2, lm_theme.text);
+        wlwin_round_fill(w, cx + 2, cy - 10, 6, 20, 2, lm_theme.text);
+    }
+    /* the title row: a dot that tells the state, the camera's name, at the right a short word */
+    uint32_t dot = k->paused ? lm_theme.text_dim : st == ST_LIVE ? lm_theme.ok : bad ? lm_theme.error : lm_theme.warn;
+    int ty = (CARD_TOP - LM_FONT_H) / 2;
+    wlwin_round_fill(w, 13, CARD_TOP / 2 - 4, 8, 8, 4, dot);
+    char rec[32] = "";
+    if (k->rec)
+        snprintf(rec, sizeof(rec), k->rec_secs >= 0 ? "REC %d:%02d" : "REC", k->rec_secs / 60, k->rec_secs % 60);
+    bool noting = k->note[0] && now_ms() < k->note_until;
+    const char *word = noting ? k->note : k->rec ? rec : k->snap ? "Taking a picture..." : k->paused ? "Paused" : "";
+    int right = w->bw - 12;
+    if (k->sound && k->streaming) {                         /* a small loudspeaker while the sound plays */
+        speaker_icon(w, right - 7, CARD_TOP / 2, lm_theme.accent, lm_theme.card);
+        right -= 22;
+    }
+    int word_w = word[0] ? LM_MIN(wlcard_text_w(word), w->bw / 2) : 0;
+    if (word[0]) {
+        bool red = k->rec && !noting;
+        if (red)                                            /* (the recording's dot beside its time) */
+            wlwin_round_fill(w, right - word_w - 12, CARD_TOP / 2 - 3, 7, 7, 3, lm_theme.error);
+        wlwin_text(w, right - word_w, ty, word, 1, red ? lm_theme.error : lm_theme.text_dim, word_w);
+        word_w += red ? 12 : 0;
+    }
+    wlwin_text_bold(w, 28, ty, c->name, 1, lm_theme.text, LM_MAX(right - 28 - word_w - (word_w ? 10 : 0), 0));
     card_dump(k);
 }
 
-static void card_open_window(struct card *k, const char *conf)
+/* The cameras' window (detached), with this camera shown alone. */
+static void card_open_window(struct card *k)
 {
-    (void)k;
     pid_t pid = fork();
     if (pid == 0) {
         if (fork() == 0) {
             setsid();
-            execl("/proc/self/exe", "mellagui-cctv", "--config", conf, (char *)NULL);
+            execl("/proc/self/exe", "mellagui-cctv", "--config", k->conf, "--show", k->cam->name, (char *)NULL);
             _exit(127);
         }
         _exit(0);
@@ -5370,32 +5551,124 @@ static void card_open_window(struct card *k, const char *conf)
         waitpid(pid, NULL, 0);
 }
 
-static const char *g_card_conf;
+static void card_snapshot(struct card *k)
+{
+    if (k->snap || !is_live(k->cam))
+        return;
+    struct cam *c = k->cam;
+    struct cctv_target t = { .name = c->name, .host = c->host, .port = c->port, .user = c->user, .password = c->pass };
+    k->snap = cctv_job_start(&t, CCTV_SNAPSHOT, k->dir, g_ffmpeg);
+    card_note(k, k->snap ? "Taking a picture..." : "Cannot take a picture");
+}
+
+static void card_snap_poll(struct card *k)
+{
+    if (!k->snap)
+        return;
+    struct cctv_status st;
+    cctv_job_status(k->snap, &st);
+    if (st.state != CCTV_DONE && st.state != CCTV_FAILED)
+        return;
+    if (st.state == CCTV_FAILED)
+        fprintf(stderr, "mellagui-cctv: %s: %s\n", k->cam->name, st.msg);
+    card_note(k, st.state == CCTV_DONE && st.file[0] ? "Picture saved" : "No picture");
+    cctv_job_free(k->snap);
+    k->snap = NULL;
+}
+
+static void card_record(struct card *k)
+{
+    if (k->rec) {
+        cctv_job_stop(k->rec);              /* (it ends its file; card_rec_poll puts it away) */
+        card_note(k, "Finishing the recording...");
+        return;
+    }
+    if (!is_live(k->cam))
+        return;
+    struct cam *c = k->cam;
+    struct cctv_target t = { .name = c->name, .host = c->host, .port = c->port, .user = c->user, .password = c->pass };
+    k->rec = cctv_job_start(&t, CCTV_RECORD, k->dir, g_ffmpeg);
+    k->rec_secs = -1;
+    if (!k->rec)
+        card_note(k, "Cannot record");
+    k->win.redraw = true;
+}
+
+static void card_rec_poll(struct card *k)
+{
+    if (!k->rec)
+        return;
+    struct cctv_status st;
+    cctv_job_status(k->rec, &st);
+    int secs = st.state == CCTV_RECORDING ? (int)((now_ms() - st.since_ms) / 1000) : -1;
+    if (secs != k->rec_secs) {
+        k->rec_secs = secs;
+        k->win.redraw = true;
+    }
+    if (st.state != CCTV_DONE && st.state != CCTV_FAILED)
+        return;
+    if (st.state == CCTV_FAILED)
+        fprintf(stderr, "mellagui-cctv: %s: %s\n", k->cam->name, st.msg);
+    card_note(k, st.state == CCTV_DONE && st.files ? "Recording saved" : "Nothing was recorded");
+    cctv_job_free(k->rec);
+    k->rec = NULL;
+}
+
+enum { CM_PAUSE, CM_SOUND, CM_PICTURE, CM_RECORD, CM_FILL, CM_AGAIN, CM_OPEN, CM_CLOSE, CM_REMOVE };
 
 static void card_pointer(struct wlwin *w, uint32_t op, const union lm_arg *args)
 {
     struct card *k = w->data;
-    static double px, py;
     if (op == LM_WL_POINTER_EVT_ENTER || op == LM_WL_POINTER_EVT_MOTION) {
         int at = op == LM_WL_POINTER_EVT_ENTER ? 2 : 1;
-        px = lm_fixed_to_double(args[at].f);
-        py = lm_fixed_to_double(args[at + 1].f);
+        k->px = lm_fixed_to_double(args[at].f);
+        k->py = lm_fixed_to_double(args[at + 1].f);
+        if (!k->in) {
+            k->in = true;
+            w->redraw = true;               /* (the arrows show) */
+        }
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_LEAVE) {
+        card_move(k, -1);
+        k->in = false;
+        w->redraw = true;
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u == 0 && args[2].u == 272) {
+        card_move(k, -1);                   /* an arrow let go */
         return;
     }
     if (op != LM_WL_POINTER_EVT_BUTTON || args[3].u != 1)
         return;
     if (args[2].u == 273) {
-        wlwin_menu(w, "Open Cameras\nTake this card off the desktop");
+        struct cam *c = k->cam;
+        pthread_mutex_lock(&c->lock);
+        bool live = c->state == ST_LIVE, stuck = c->state == ST_REFUSED || c->state == ST_RETRY;
+        pthread_mutex_unlock(&c->lock);
+        card_move(k, -1);
+        char menu[400];                     /* (in the order of CM_*; "~" = cannot be chosen now) */
+        snprintf(menu, sizeof(menu), "%s\n%s%s\n%sTake a picture\n%s%s\n%s\n%sConnect again\nOpen Cameras\nClose\nTake this card off the desktop",
+                 k->paused ? "Resume" : "Pause", k->paused || k->asleep ? "~" : "", k->sound ? "Sound off" : "Sound on",
+                 live && !k->paused && !k->snap ? "" : "~", live || k->rec ? "" : "~", k->rec ? "Stop recording" : "Record",
+                 k->fill ? "Show the whole picture" : "Fill the card", stuck && !k->paused && !k->asleep ? "" : "~");
+        wlwin_menu(w, menu);
         return;
     }
     if (args[2].u != 272)
         return;
+    double px = k->px, py = k->py;
     uint32_t edges = (px < 8 ? 4u : 0) | (px >= w->bw - 8 ? 8u : 0) | (py >= w->bh - 8 ? 2u : 0) | (py < 4 ? 1u : 0);
-    if (edges) {
+    int arrow = edges ? -1 : card_pad_at(k, px, py);
+    if (arrow >= 0) {
+        card_move(k, arrow);                /* while it is held */
+    } else if (arrow == -2) {
+        /* (the disc's middle: nothing; the card is not dragged from it) */
+    } else if (edges) {
         wlwin_resize(w, args[0].u, edges);
     } else if (k->click_ms && args[1].u - k->click_ms < (uint32_t)lm_metrics.double_click_ms) {
         k->click_ms = 0;
-        card_open_window(k, g_card_conf);
+        card_open_window(k);
     } else {
         k->click_ms = args[1].u;
         wlwin_move(w, args[0].u);
@@ -5405,16 +5678,47 @@ static void card_pointer(struct wlwin *w, uint32_t op, const union lm_arg *args)
 static void card_menu(struct wlwin *w, int index)
 {
     struct card *k = w->data;
-    if (index == 0) {
-        card_open_window(k, g_card_conf);
-    } else if (index == 1) {
+    switch (index) {
+    case CM_PAUSE:
+        k->paused = !k->paused;
+        w->redraw = true;                   /* (the loop asks the camera's thread) */
+        break;
+    case CM_SOUND:
+        k->sound = !k->sound;
+        pthread_mutex_lock(&k->cam->lock);
+        k->cam->listen = k->sound && k->streaming;
+        pthread_mutex_unlock(&k->cam->lock);
+        w->redraw = true;
+        break;
+    case CM_PICTURE:
+        card_snapshot(k);
+        break;
+    case CM_RECORD:
+        card_record(k);
+        break;
+    case CM_FILL:
+        k->fill = !k->fill;
+        w->redraw = true;
+        break;
+    case CM_AGAIN:
+        card_stream(k, true, true);
+        break;
+    case CM_OPEN:
+        card_open_window(k);
+        break;
+    case CM_CLOSE:                          /* only now: the file stays, so the card is back at the next login */
+        w->running = false;
+        break;
+    case CM_REMOVE:
         card_remove(k->cam->name);
         w->running = false;
+        break;
     }
+    card_dump(k);
 }
 
 /* mellagui-cctv --card NAME: the small stream of one camera in a card on the desktop, until the card is taken away or the session ends. */
-static int card_main(struct cam *c, const char *conf)
+static int card_main(struct cam *c, const char *conf, const char *dir)
 {
     char lock[PATH_MAX], app_id[48] = "mellagui.gadget.", text[32];
     if (!card_lock_path(c->name, lock, sizeof(lock)))
@@ -5426,28 +5730,39 @@ static int card_main(struct cam *c, const char *conf)
     if (ftruncate(lfd, 0) < 0 || pwrite(lfd, text, (size_t)n, 0) != n)
         return 1;
     card_name(c->name, app_id + 16, sizeof(app_id) - 16);
-    g_card_conf = conf;
     g_ffmpeg = ffpipe_ffmpeg_path();
     static struct card k;
     k.cam = c;
+    k.moving = -1;
+    k.conf = conf;
+    k.dir = dir;
     static const struct wlwin_ops ops = { .paint = card_paint, .global = card_global, .pointer = card_pointer, .menu = card_menu };
     wlwin_argb();
-    if (wlwin_connect(&k.win, "mellagui-cctv", &ops, &k) < 0 || wlwin_open(&k.win, c->name, app_id, 320, 200, 160, 100) < 0)
+    if (wlwin_connect(&k.win, "mellagui-cctv", &ops, &k) < 0 || wlwin_open(&k.win, c->name, app_id, 320, 240, 160, 120) < 0)
         return 1;
     struct sigaction sa = { .sa_handler = on_end };
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     if (!cam_run(c))
         return 1;
+    bool shown_note = false;
     while (k.win.running && !g_end) {
-        if (k.win.configured && (!k.started || k.asleep != k.screen_off)) {    /* nobody sees a sleeping monitor: no stream, no decoder */
+        bool want = !k.screen_off && !k.paused;             /* nobody sees a sleeping monitor or a paused card: no stream, no decoder */
+        if (k.win.configured && (!k.started || k.asleep != k.screen_off || k.streaming != want)) {
             k.started = true;
             k.asleep = k.screen_off;
-            card_stream(&k, !k.asleep);
+            card_stream(&k, want, false);
+            k.win.redraw = true;
             card_dump(&k);
         }
-        if (!wlwin_step(&k.win, k.asleep ? 1000 : 40))
+        bool noting = k.note[0] && now_ms() < k.note_until;
+        if (shown_note && !noting)
+            k.win.redraw = true;            /* (the word goes) */
+        shown_note = noting;
+        if (!wlwin_step(&k.win, !want && !k.snap && !k.rec && !noting ? 1000 : k.rec && !want ? 250 : 40))
             break;
+        card_snap_poll(&k);
+        card_rec_poll(&k);
         pthread_mutex_lock(&c->lock);
         if (c->serial != c->seen) {
             c->seen = c->serial;
@@ -5455,6 +5770,12 @@ static int card_main(struct cam *c, const char *conf)
         }
         pthread_mutex_unlock(&c->lock);
     }
+    if (k.snap)
+        cctv_job_free(k.snap);              /* (waits for it) */
+    if (k.rec)
+        cctv_job_free(k.rec);               /* (stops it: the file is finished) */
+    if (k.ctl)
+        cctv_ctl_free(k.ctl);               /* (stops a movement) */
     pthread_mutex_lock(&c->lock);
     c->quit = true;
     pthread_mutex_unlock(&c->lock);
@@ -5475,7 +5796,7 @@ int main(int argc, char **argv)
     const char *cli_conf = NULL;
     int win_w = 1000, win_h = 500;
     bool list = false, watch = false;
-    const char *lapse = NULL, *card = NULL;
+    const char *lapse = NULL, *card = NULL, *show_first = NULL;
     int every = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--selftest"))
@@ -5515,6 +5836,8 @@ int main(int argc, char **argv)
             return 1;
         } else if (!strcmp(argv[i], "--card") && i + 1 < argc) {
             card = argv[++i];
+        } else if (!strcmp(argv[i], "--show") && i + 1 < argc) {      /* NAME: the window starts with this camera shown alone (the card's Open Cameras) */
+            show_first = argv[++i];
         } else if (!strcmp(argv[i], "--timelapse") && i + 1 < argc) {
             lapse = argv[++i];
         } else if (!strcmp(argv[i], "--every") && i + 1 < argc) {
@@ -5528,7 +5851,7 @@ int main(int argc, char **argv)
                 return 2;
             }
         } else {
-            fprintf(stderr, "usage: mellagui-cctv [--config FILE] [--size WxH] | --list | --selftest | --watch\n");
+            fprintf(stderr, "usage: mellagui-cctv [--config FILE] [--size WxH] [--show NAME] | --card NAME | --list | --selftest | --watch\n");
             return 2;
         }
     }
@@ -5570,7 +5893,7 @@ int main(int argc, char **argv)
     if (card) {
         for (int i = 0; i < a.n; i++)
             if (!strcmp(a.cam[i]->name, card))
-                return card_main(a.cam[i], path);
+                return card_main(a.cam[i], path, a.dir);
         fprintf(stderr, "mellagui-cctv: no camera called %s\n", card);
         return 0;                           /* (not an error to be complained about at every start of the session) */
     }
@@ -5583,6 +5906,9 @@ int main(int argc, char **argv)
             fprintf(stderr, "mellagui-cctv: %s (%s)\n", a.conf_note, a.conf);
         return a.n ? 0 : 1;
     }
+    for (int i = 0; show_first && i < a.n; i++)
+        if (!strcmp(a.cam[i]->name, show_first))
+            a.single = i;                   /* (the first layout and connections follow it) */
     g_ffmpeg = ffpipe_ffmpeg_path();
     g_dump = getenv("MELLAGUI_CCTV_DUMP");
     wlrail_init(&a.ran);

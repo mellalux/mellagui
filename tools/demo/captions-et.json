@@ -1,0 +1,23 @@
+{
+ "The login screen": "Sisselogimiskuva",
+ "MellaGUI - a desktop built from scratch": "MellaGUI – nullist ehitatud töölaud",
+ "Dock - the icons swell under the pointer": "Dock – ikoonid suurenevad hiirekursori all",
+ "Launcher - every program, search and a calculator": "Käivitaja – kõik programmid, otsing ja kalkulaator",
+ "Files - two panes and previews, tiled with Super+Left": "Failihaldur – kaks paneeli ja eelvaated, aken vasakul (Super+←)",
+ "Network cameras (here: stand-in cameras)": "Võrgukaamerad (siin simuleeritud)",
+ "Workspace 2 - the smart home (Smart Life)": "Tööala 2 – nutikodu (Smart Life)",
+ "Server settings - services, logs, users": "Serveri seadistused – teenused, logid, kasutajad",
+ "Workspace 3 - Tetris": "Tööala 3 – Tetris",
+ "Chess against the computer": "Male arvuti vastu",
+ "Workspace 4 - Mahjong solitaire": "Tööala 4 – Mahjong-pasjanss",
+ "Solitaire": "Pasjanss",
+ "Settings - the desktop options": "Seaded – töölaua valikud",
+ "Tom da Cat lives on the desktop": "Kass Tom elab töölaual",
+ "Stroke him - and lift him by the scruff": "Teda saab paitada ja turjast üles tõsta",
+ "...and the mice come": "…ja tulevad hiired",
+ "Themes - the whole desktop changes colour": "Teemad – kogu töölaud vahetab värvi",
+ "Screensaver - the Matrix room, with Tom and Filip": "Ekraanisäästja – Matrixi tuba, kus on Tom ja Filip",
+ "On-screen keyboard": "Ekraaniklaviatuur",
+ "Desktop overview": "Töölaua ülevaade",
+ "Screen lock - a PIN, with its own on-screen number pad": "Ekraanilukk – PIN-kood ja oma numbriklahvistik ekraanil"
+}

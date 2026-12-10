@@ -307,3 +307,8 @@ The control socket takes one line per command (`dump <file.ppm>`, `windows`, `ke
 * Graphics-accelerated apps show nothing – they need `linux-dmabuf` (offered when a render node `/dev/dri/renderD*` exists; `--no-dmabuf` turns it off) or a software renderer; see Status.
 
 Architecture notes for developers: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [CLAUDE.md](CLAUDE.md).
+
+## Licence
+
+MellaGUI is released under the [MIT License](LICENSE). `client/facedet_data.h` (the face detector's cascade from OpenCV) keeps its
+own Intel licence, as its header says.

@@ -75,8 +75,8 @@ static bool g_rail;
 #define CELL_W cell_w()
 #define CELL_H cell_h()
 
-#define DEFAULT_FG (lm_theme.text_soft)
-#define DEFAULT_BG (lm_theme.background)
+#define DEFAULT_FG (term_rgb(TERM_FG))
+#define DEFAULT_BG (term_rgb(TERM_BG))
 #define MAX_TABS 16
 struct tab {
     struct term t;
@@ -109,6 +109,8 @@ struct app {
     int thover;                 /* tab under the pointer: 2 * index (+1 over its x mark), -1 none, -2 the + button */
     bool status;                /* the status bar at the bottom */
     int status_conf;            /* what terminal.conf says about it (-1: nothing: the line is only written once the user has chosen) */
+    char scheme[32];            /* the colour scheme's id (terminal.conf `scheme=`), "desktop" = the desktop's theme */
+    int menu_kind;              /* the compositor's menu that is open: 0 Copy / Paste / Colours, 1 the colour schemes */
     int64_t cwd_ms;             /* when the working folders were read */
     uint32_t mods;
     uint32_t last_serial;
@@ -315,8 +317,9 @@ static void btn_rect(int i, int *x, int *y, int *w, int *h)
 }
 
 /* The rails: Paste and friends at the left, the text size at the right (item ids of the rail mode; the bar above the text has the BTN_ ones). */
-enum { RB_NEW, RB_COPY, RB_PASTE, RB_CLEAR, RB_BOTTOM, RB_FILES, RB_BIGGER, RB_ZOOM, RB_SMALLER, RB_RESET, RB_N };
-static const int rb_left[6] = { RB_NEW, RB_COPY, RB_PASTE, RB_CLEAR, RB_BOTTOM, RB_FILES };
+enum { RB_NEW, RB_COPY, RB_PASTE, RB_CLEAR, RB_BOTTOM, RB_FILES, RB_SCHEME, RB_BIGGER, RB_ZOOM, RB_SMALLER, RB_RESET, RB_N };
+#define RB_LEFT_N 7
+static const int rb_left[RB_LEFT_N] = { RB_NEW, RB_COPY, RB_PASTE, RB_CLEAR, RB_BOTTOM, RB_FILES, RB_SCHEME };
 static const int rb_right[4] = { RB_BIGGER, RB_ZOOM, RB_SMALLER, RB_RESET };
 static void term_rail(struct wlrail *L, struct wlrail *R);
 
@@ -387,13 +390,26 @@ static void btn_colors(int i, uint32_t *base, uint32_t *hover)
     *hover = h[i];
 }
 
+/* The rail's Colours button: four dots of the scheme's colours around a ring. */
+static void scheme_icon(struct wlwin *w, int cx, int cy, uint32_t ink, uint32_t bg)
+{
+    (void)bg;
+    wlwin_round_fill(w, cx - 8, cy - 8, 16, 16, 8, ink);
+    static const int at[4][2] = { { -4, -4 }, { 4, -4 }, { -4, 4 }, { 4, 4 } };
+    for (int i = 0; i < 4; i++)
+        wlwin_round_fill(w, cx + at[i][0] - 3, cy + at[i][1] - 3, 6, 6, 3, term_rgb(TERM_ANSI | (uint32_t)(i + 1)));
+}
+
 static void term_rail(struct wlrail *L, struct wlrail *R)
 {
     static char zbuf[8];
-    static const char *const ltips[6] = { "New tab  Ctrl+Shift+T", "Copy the selection", "Paste", "Clear the screen and the scrollback", "Back to the newest line", "Files in this folder" };
-    static void (*const licons[6])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_term, wlrail_ic_copy, wlrail_ic_paste, NULL, wlrail_ic_down, wlrail_ic_open };
-    const uint32_t lbase[6] = { lm_theme.btn_teal, lm_theme.btn_sky, lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_slate, lm_theme.btn_blue };
-    const uint32_t llite[6] = { lm_theme.btn_teal_lit, lm_theme.btn_sky_lit, lm_theme.btn_green_lit, lm_theme.btn_amber_lit, lm_theme.btn_slate_lit, lm_theme.btn_blue_lit };
+    static const char *const ltips[RB_LEFT_N] = { "New tab  Ctrl+Shift+T", "Copy the selection", "Paste", "Clear the screen and the scrollback", "Back to the newest line",
+                                                  "Files in this folder", "Colours of the terminal" };
+    static void (*const licons[RB_LEFT_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_term, wlrail_ic_copy, wlrail_ic_paste, NULL, wlrail_ic_down,
+                                                                                              wlrail_ic_open, scheme_icon };
+    const uint32_t lbase[RB_LEFT_N] = { lm_theme.btn_teal, lm_theme.btn_sky, lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_slate, lm_theme.btn_blue, lm_theme.btn_purple };
+    const uint32_t llite[RB_LEFT_N] = { lm_theme.btn_teal_lit, lm_theme.btn_sky_lit, lm_theme.btn_green_lit, lm_theme.btn_amber_lit, lm_theme.btn_slate_lit, lm_theme.btn_blue_lit,
+                                        lm_theme.btn_purple_lit };
     static const char *const rtips[4] = { "Bigger text  Ctrl++", "Text size: a list of sizes", "Smaller text  Ctrl+-", "Normal size  Ctrl+0" };
     const uint32_t rbase[4] = { lm_theme.btn_teal, lm_theme.btn_purple, lm_theme.btn_blue, lm_theme.btn_amber };
     const uint32_t rlite[4] = { lm_theme.btn_teal_lit, lm_theme.btn_purple_lit, lm_theme.btn_blue_lit, lm_theme.btn_amber_lit };
@@ -403,10 +419,10 @@ static void term_rail(struct wlrail *L, struct wlrail *R)
     R->x = A.bw > 0 ? A.bw - WLRAIL_W : 0;
     L->y0 = R->y0 = 0;
     L->y1 = R->y1 = A.bh > 0 ? grid_bottom() : 400;
-    L->n = 6;
-    for (int i = 0; i < 6; i++)
+    L->n = RB_LEFT_N;
+    for (int i = 0; i < RB_LEFT_N; i++)
         L->it[i] = (struct wlrail_item){ .tip = ltips[i], .text = i == 3 ? "Cl" : NULL, .icon = licons[i], .base = lbase[i], .lite = llite[i], .show = true,
-                                         .idle = i == 1 && !CUR->t.sel_active, .gap = i == 1 || i == 3 || i == 5 };
+                                         .idle = i == 1 && !CUR->t.sel_active, .gap = i == 1 || i == 3 || i == 5, .bottom = i == 6, .lit = i == 6 && A.menu_kind == 1 };
     snprintf(zbuf, sizeof(zbuf), "%d", A.zoom);
     const char *rtext[4] = { "A+", zbuf, "A-", "1:1" };
     R->n = 4;
@@ -418,7 +434,7 @@ static void term_rail(struct wlrail *L, struct wlrail *R)
 static int rb_hover(bool right)
 {
     const int *ids = right ? rb_right : rb_left;
-    for (int k = 0; k < (right ? 4 : 6); k++)
+    for (int k = 0; k < (right ? 4 : RB_LEFT_N); k++)
         if (A.hover == ids[k])
             return k;
     return -1;
@@ -963,16 +979,61 @@ static void paste_text(const char *buf, size_t len)             /* to the progra
 
 static void paste(void);
 
-/* The answer of the right-click menu: 0 Copy (what is selected), 1 Paste. */
+static void term_look(void);
+static void conf_save(void);
+
+/* The list of colour schemes in the compositor's menu: the desktop's theme first, then the schemes; "* " marks the one in use. */
+static void scheme_menu(void)
+{
+    if (!A.menu)
+        return;
+    char text[32 * 48 + 64];
+    size_t n = (size_t)snprintf(text, sizeof(text), "%sFollow the desktop", strcmp(A.scheme, "desktop") ? "" : "* ");
+    for (int i = 0; i < term_scheme_count && n < sizeof(text); i++)
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "\n%s%s", strcmp(A.scheme, term_schemes[i].id) ? "" : "* ", term_schemes[i].name);
+    WLC_SEND(A.c, A.menu, LM_MELLAGUI_MENU_V1_REQ_POPUP, { .s = text });
+    A.menu_kind = 1;
+    A.dirty = true;
+}
+
+static void scheme_set(const char *id)
+{
+    snprintf(A.scheme, sizeof(A.scheme), "%s", id);
+    term_look();
+    conf_save();
+}
+
+/* The answers of the compositor's menus: the right-click menu (0 Copy what is selected, 1 Paste, 2 Colours...) and the list of schemes; and
+ * `look`: the desktop's theme or sizes changed. */
 static void menu_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
 {
     (void)c; (void)id; (void)data;
+    if (op == LM_MELLAGUI_MENU_V1_EVT_LOOK) {
+        term_look();                                    /* (a scheme of its own keeps its colours; the sizes are read again) */
+        return;
+    }
+    if (op == LM_MELLAGUI_MENU_V1_EVT_CLOSED && A.menu_kind) {
+        A.menu_kind = 0;
+        A.dirty = true;
+    }
     if (op != LM_MELLAGUI_MENU_V1_EVT_CHOSEN)
         return;
-    if (args[0].i == 0)
+    int kind = A.menu_kind;
+    A.menu_kind = 0;
+    A.dirty = true;
+    int i = args[0].i;
+    if (kind == 1) {
+        if (i == 0)
+            scheme_set("desktop");
+        else if (i >= 1 && i <= term_scheme_count)
+            scheme_set(term_schemes[i - 1].id);
+    } else if (i == 0) {
         copy_selection();
-    else if (args[0].i == 1)
+    } else if (i == 1) {
         paste();
+    } else if (i == 2) {
+        scheme_menu();
+    }
 }
 
 static const char *const paste_mimes[] = { "text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT" };
@@ -1047,6 +1108,24 @@ static bool conf_path(char *out, size_t n)
     return w > 0 && (size_t)w < n;
 }
 
+/* The look: the sizes always come from the desktop's configuration; the colours too only with "desktop". A scheme of its own puts the built-in
+ * look (or the light one, for a light scheme) around its background and text, so that the window does not change with the desktop's theme. */
+static void term_look(void)
+{
+    term_scheme = term_scheme_find(A.scheme);
+    lm_theme_reset();
+    lm_metrics_reset();
+    lm_theme_load_env();
+    if (term_scheme) {
+        lm_theme_reset();
+        if (term_scheme->light)
+            lm_theme_use("light");
+        lm_theme.background = term_scheme->bg;
+        lm_theme.text_soft = term_scheme->fg;
+    }
+    A.dirty = true;
+}
+
 static void conf_load(void)
 {
     char path[1024], line[128];
@@ -1062,6 +1141,10 @@ static void conf_load(void)
         else if (sscanf(line, "statusbar=%d", &v) == 1) {
             A.status_conf = v != 0 ? 1 : 0;
             A.status = A.status_conf != 0;
+        } else if (!strncmp(line, "scheme=", 7)) {
+            char id[32];
+            if (sscanf(line + 7, "%31s", id) == 1 && (!strcmp(id, "desktop") || term_scheme_find(id)))
+                snprintf(A.scheme, sizeof(A.scheme), "%s", id);
         }
     }
     fclose(f);
@@ -1087,6 +1170,8 @@ static void conf_save(void)
     fprintf(f, "# mellagui-term: written by the terminal itself\nzoom=%d\n", A.zoom);
     if (A.status_conf >= 0)
         fprintf(f, "statusbar=%d\n", A.status_conf);
+    if (strcmp(A.scheme, "mellagui"))
+        fprintf(f, "scheme=%s\n", A.scheme);                  /* (the default needs no line) */
     bool ok = fclose(f) == 0;
     if (!ok || rename(tmp, path) < 0)
         unlink(tmp);
@@ -1626,7 +1711,7 @@ static void tab_detach(int i)
 static int rb_hover_of(int id)                                  /* the item's place in its rail */
 {
     const int *ids = id >= RB_BIGGER ? rb_right : rb_left;
-    for (int k = 0; k < (id >= RB_BIGGER ? 4 : 6); k++)
+    for (int k = 0; k < (id >= RB_BIGGER ? 4 : RB_LEFT_N); k++)
         if (ids[k] == id)
             return k;
     return -1;
@@ -1836,7 +1921,8 @@ static void pointer_event(struct wlc *c, uint32_t id, uint32_t op, const union l
         if (args[3].u == 1 && stat_h() > 0 && A.py >= grid_bottom() && !t->sel_dragging)         /* the status bar is only to look at */
             break;
         if (args[2].u == 273 && args[3].u == 1 && !A.menu_open && A.py >= top_h() && A.py < grid_bottom() && A.px >= RAILX && A.px < A.bw - RAILR && A.menu) {       /* BTN_RIGHT: Copy / Paste, drawn by the compositor */
-            WLC_SEND(A.c, A.menu, LM_MELLAGUI_MENU_V1_REQ_POPUP, { .s = t->sel_active ? "Copy\nPaste" : "~Copy\nPaste" });
+            A.menu_kind = 0;
+            WLC_SEND(A.c, A.menu, LM_MELLAGUI_MENU_V1_REQ_POPUP, { .s = t->sel_active ? "Copy\nPaste\nColours..." : "~Copy\nPaste\nColours..." });
             break;
         }
         if (A.eat_release && args[3].u == 0) {          /* the release of the click that closed the zoom list */
@@ -1891,6 +1977,7 @@ static void pointer_event(struct wlc *c, uint32_t id, uint32_t op, const union l
                 case RB_CLEAR: clear_screen(); break;
                 case RB_BOTTOM: t->view_off = 0; A.dirty = true; break;
                 case RB_FILES: files_here(); break;
+                case RB_SCHEME: scheme_menu(); break;
                 case RB_BIGGER: set_zoom(1); break;
                 case RB_ZOOM: menu_set(true); break;
                 case RB_SMALLER: set_zoom(-1); break;
@@ -2047,7 +2134,7 @@ static void registry_event(struct wlc *c, uint32_t id, uint32_t op, const union 
     } else if (!strcmp(iface, "wl_data_device_manager"))
         A.ddm = wlc_bind(c, A.registry, name, &lm_wl_data_device_manager_interface, LM_MIN(ver, 3u), NULL, NULL);
     else if (!strcmp(iface, "mellagui_menu_v1"))
-        A.menu = wlc_bind(c, A.registry, name, &lm_mellagui_menu_v1_interface, 1, menu_event, NULL);
+        A.menu = wlc_bind(c, A.registry, name, &lm_mellagui_menu_v1_interface, LM_MIN(ver, 6u), menu_event, NULL);
     else if (!strcmp(iface, "zxdg_decoration_manager_v1"))
         A.decoration_mgr = wlc_bind(c, A.registry, name, &lm_zxdg_decoration_manager_v1_interface, 1, NULL, NULL);
 }
@@ -2094,7 +2181,9 @@ int main(int argc, char **argv)
     A.status_conf = -1;
     A.thover = -1;
     build_zoom_tables();
+    snprintf(A.scheme, sizeof(A.scheme), "mellagui");
     conf_load();                                                /* the size of last time */
+    term_look();
     const char *st = getenv("MELLAGUI_TERM_STATUS");           /* 0 / 1 decide over the settings file (the tests switch the bar off) */
     if (st && (!strcmp(st, "0") || !strcmp(st, "1")))
         A.status = *st == '1';

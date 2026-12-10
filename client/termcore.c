@@ -22,8 +22,61 @@
 #include "theme.h"
 #include "util.h"
 
-#define DEFAULT_FG (lm_theme.text_soft)
-#define DEFAULT_BG (lm_theme.background)
+#define DEFAULT_FG TERM_FG
+#define DEFAULT_BG TERM_BG
+
+static const uint32_t ANSI_BASE[16] = {                 /* without a scheme (the desktop's theme) */
+    0x1d1f21, 0xcc6666, 0xb5bd68, 0xf0c674, 0x81a2be, 0xb294bb, 0x8abeb7, 0xc5c8c6,
+    0x666666, 0xff7b7b, 0xc9e07a, 0xffd780, 0x9fc3e8, 0xd3a8e0, 0x9ee3da, 0xffffff,
+};
+
+const struct term_scheme *term_scheme;
+
+/* The schemes the terminal offers (the published palettes of each; "mellagui" = the colours the terminal always had with the built-in theme). */
+const struct term_scheme term_schemes[] = {
+    { "MellaGUI", "mellagui", 0xd8dee9, 0x14171f, 0, { 0x1d1f21, 0xcc6666, 0xb5bd68, 0xf0c674, 0x81a2be, 0xb294bb, 0x8abeb7, 0xc5c8c6,
+                                                       0x666666, 0xff7b7b, 0xc9e07a, 0xffd780, 0x9fc3e8, 0xd3a8e0, 0x9ee3da, 0xffffff }, false },
+    { "Solarized Dark", "solarized-dark", 0x839496, 0x002b36, 0x93a1a1, { 0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
+                                                                          0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3 }, false },
+    { "Solarized Light", "solarized-light", 0x657b83, 0xfdf6e3, 0x586e75, { 0x073642, 0xdc322f, 0x859900, 0xb58900, 0x268bd2, 0xd33682, 0x2aa198, 0xeee8d5,
+                                                                            0x002b36, 0xcb4b16, 0x586e75, 0x657b83, 0x839496, 0x6c71c4, 0x93a1a1, 0xfdf6e3 }, true },
+    { "Gruvbox Dark", "gruvbox-dark", 0xebdbb2, 0x282828, 0xebdbb2, { 0x282828, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0xa89984,
+                                                                      0x928374, 0xfb4934, 0xb8bb26, 0xfabd2f, 0x83a598, 0xd3869b, 0x8ec07c, 0xebdbb2 }, false },
+    { "Gruvbox Light", "gruvbox-light", 0x3c3836, 0xfbf1c7, 0x3c3836, { 0xfbf1c7, 0xcc241d, 0x98971a, 0xd79921, 0x458588, 0xb16286, 0x689d6a, 0x7c6f64,
+                                                                        0x928374, 0x9d0006, 0x79740e, 0xb57614, 0x076678, 0x8f3f71, 0x427b58, 0x3c3836 }, true },
+    { "Dracula", "dracula", 0xf8f8f2, 0x282a36, 0xf8f8f2, { 0x21222c, 0xff5555, 0x50fa7b, 0xf1fa8c, 0xbd93f9, 0xff79c6, 0x8be9fd, 0xf8f8f2,
+                                                            0x6272a4, 0xff6e6e, 0x69ff94, 0xffffa5, 0xd6acff, 0xff92df, 0xa4ffff, 0xffffff }, false },
+    { "Nord", "nord", 0xd8dee9, 0x2e3440, 0xd8dee9, { 0x3b4252, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x88c0d0, 0xe5e9f0,
+                                                      0x4c566a, 0xbf616a, 0xa3be8c, 0xebcb8b, 0x81a1c1, 0xb48ead, 0x8fbcbb, 0xeceff4 }, false },
+    { "One Dark", "one-dark", 0xabb2bf, 0x282c34, 0x528bff, { 0x282c34, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xabb2bf,
+                                                              0x5c6370, 0xe06c75, 0x98c379, 0xe5c07b, 0x61afef, 0xc678dd, 0x56b6c2, 0xffffff }, false },
+    { "Monokai", "monokai", 0xf8f8f2, 0x272822, 0xf8f8f0, { 0x272822, 0xf92672, 0xa6e22e, 0xf4bf75, 0x66d9ef, 0xae81ff, 0xa1efe4, 0xf8f8f2,
+                                                            0x75715e, 0xf92672, 0xa6e22e, 0xf4bf75, 0x66d9ef, 0xae81ff, 0xa1efe4, 0xf9f8f5 }, false },
+    { "Tango Light", "tango-light", 0x2e3436, 0xffffff, 0x2e3436, { 0x2e3436, 0xcc0000, 0x4e9a06, 0xc4a000, 0x3465a4, 0x75507b, 0x06989a, 0xd3d7cf,
+                                                                    0x555753, 0xef2929, 0x8ae234, 0xfce94f, 0x729fcf, 0xad7fa8, 0x34e2e2, 0xeeeeec }, true },
+    { "Green Screen", "green", 0x33ff66, 0x050a05, 0x33ff66, { 0x050a05, 0x1f8a3a, 0x33ff66, 0x7dff9a, 0x26b34a, 0x2ed158, 0x5cff85, 0x33ff66,
+                                                               0x145c26, 0x29b84d, 0x66ff8c, 0xa3ffb8, 0x40e066, 0x52f07a, 0x8cffa8, 0xccffd9 }, false },
+};
+const int term_scheme_count = (int)(sizeof(term_schemes) / sizeof(term_schemes[0]));
+
+const struct term_scheme *term_scheme_find(const char *id)
+{
+    for (int i = 0; i < term_scheme_count; i++)
+        if (!strcmp(term_schemes[i].id, id))
+            return &term_schemes[i];
+    return NULL;
+}
+
+uint32_t term_rgb(uint32_t c)
+{
+    if (c == TERM_FG)
+        return term_scheme ? term_scheme->fg : lm_theme.text_soft;
+    if (c == TERM_BG)
+        return term_scheme ? term_scheme->bg : lm_theme.background;
+    if (c & TERM_ANSI)
+        return (term_scheme ? term_scheme->ansi : ANSI_BASE)[c & 15];
+    return c & 0xffffff;
+}
 
 static struct term_io *g_io;    /* the program whose output term_feed is working on (its replies and title belong to it) */
 
@@ -293,12 +346,8 @@ static void erase_cells(struct term *t, int y, int x0, int x1)
 
 static uint32_t palette256(int i)
 {
-    static const uint32_t base[16] = {
-        0x1d1f21, 0xcc6666, 0xb5bd68, 0xf0c674, 0x81a2be, 0xb294bb, 0x8abeb7, 0xc5c8c6,
-        0x666666, 0xff7b7b, 0xc9e07a, 0xffd780, 0x9fc3e8, 0xd3a8e0, 0x9ee3da, 0xffffff,
-    };
     if (i < 16)
-        return base[i];
+        return TERM_ANSI | (uint32_t)i;             /* (the scheme decides, when painted) */
     if (i < 232) {
         i -= 16;
         int r = i / 36, g = (i / 6) % 6, b = i % 6;
@@ -909,7 +958,7 @@ void term_paint(const struct term *t, uint32_t *px, size_t stride, int left, int
                 else
                     cp = ' ';
             }
-            uint32_t fg = c->fg, bg = c->bg;
+            uint32_t fg = term_rgb(c->fg), bg = term_rgb(c->bg);
             if (c->attr & ATTR_BOLD)
                 fg = brighten(fg);
             if (c->attr & ATTR_DIM)
@@ -918,12 +967,17 @@ void term_paint(const struct term *t, uint32_t *px, size_t stride, int left, int
             bool cursor = t->view_off == 0 && t->cursor_visible && row == t->cy && t->cx >= col && t->cx < col + span;
             if (term_selected(t, row, col) || (span == 2 && term_selected(t, row, col + 1)))
                 rev = !rev;
-            if (cursor && focused)
+            bool block = cursor && focused && term_scheme && term_scheme->cursor;    /* the scheme's own cursor colour */
+            if (cursor && focused && !block)
                 rev = !rev;
             if (rev) {
                 uint32_t tmp = fg;
                 fg = bg;
                 bg = tmp;
+            }
+            if (block) {
+                fg = term_rgb(TERM_BG);
+                bg = term_scheme->cursor;
             }
             int cw = cell_w * span;
             int x0 = left + col * cell_w, y0 = top + row * ch;       /* the grid is exact in the buffer's own pixels */
@@ -945,12 +999,12 @@ void term_paint(const struct term *t, uint32_t *px, size_t stride, int left, int
             if (cursor && !focused) {
                 /* hollow cursor when unfocused */
                 for (int x = 0; x < cw; x++) {
-                    px[(size_t)y0 * stride + (size_t)(x0 + x)] = DEFAULT_FG;
-                    px[(size_t)(y0 + ch - 1) * stride + (size_t)(x0 + x)] = DEFAULT_FG;
+                    px[(size_t)y0 * stride + (size_t)(x0 + x)] = term_rgb(DEFAULT_FG);
+                    px[(size_t)(y0 + ch - 1) * stride + (size_t)(x0 + x)] = term_rgb(DEFAULT_FG);
                 }
                 for (int r = 0; r < ch; r++) {
-                    px[(size_t)(y0 + r) * stride + (size_t)x0] = DEFAULT_FG;
-                    px[(size_t)(y0 + r) * stride + (size_t)(x0 + cw - 1)] = DEFAULT_FG;
+                    px[(size_t)(y0 + r) * stride + (size_t)x0] = term_rgb(DEFAULT_FG);
+                    px[(size_t)(y0 + r) * stride + (size_t)(x0 + cw - 1)] = term_rgb(DEFAULT_FG);
                 }
             }
             col += span - 1;

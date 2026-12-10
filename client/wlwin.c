@@ -13,6 +13,7 @@
 #include "damage.h"
 #include "uikit.h"
 #include "util.h"
+#include "theme.h"
 
 /* ---- shm buffer ---------------------------------------------------------------------------------------------- */
 
@@ -726,12 +727,32 @@ static void menu_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_a
         w->ops->caught(w, args[0].i);
     if (op == LM_MELLAGUI_MENU_V1_EVT_HELD && w->ops->held)
         w->ops->held(w, args[0].i != 0, args[1].i, args[2].i);
+    if (op == LM_MELLAGUI_MENU_V1_EVT_LOOK) {
+        wlwin_reload_look(args[0].u);
+        if (w->ops->look)
+            w->ops->look(w);
+        w->redraw = true;
+        return;
+    }
     if (!w->ops->menu)
         return;
     if (op == LM_MELLAGUI_MENU_V1_EVT_CHOSEN)
         w->ops->menu(w, args[0].i);
     else if (op == LM_MELLAGUI_MENU_V1_EVT_CLOSED)
         w->ops->menu(w, -1);
+}
+
+void wlwin_reload_look(uint32_t generation)
+{
+    static bool seen;
+    static uint32_t last;
+    if (seen && generation == last)
+        return;                             /* (a program with several windows hears it once a window) */
+    seen = true;
+    last = generation;
+    lm_theme_reset();
+    lm_metrics_reset();
+    lm_theme_load_env();                    /* the same file the program started with ($MELLAGUI_CONFIG) */
 }
 
 void wlwin_warp_pointer(struct wlwin *w, int x, int y)
@@ -862,7 +883,7 @@ static void registry_event(struct wlc *c, uint32_t id, uint32_t op, const union 
         w->out_id[w->nout] = oid;
         w->out_scale[w->nout++] = 1;
     } else if (!strcmp(iface, "mellagui_menu_v1"))
-        w->menu = wlc_bind(c, w->registry, name, &lm_mellagui_menu_v1_interface, w->menu_ver = LM_MIN(ver, 5u), menu_event, w);
+        w->menu = wlc_bind(c, w->registry, name, &lm_mellagui_menu_v1_interface, w->menu_ver = LM_MIN(ver, 6u), menu_event, w);
     else if (!strcmp(iface, "zwp_pointer_constraints_v1"))
         w->pconstraints = wlc_bind(c, w->registry, name, &lm_zwp_pointer_constraints_v1_interface, 1, NULL, w);
     else if (!strcmp(iface, "zwp_relative_pointer_manager_v1"))

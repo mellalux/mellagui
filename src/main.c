@@ -272,7 +272,7 @@ static bool conf_line(void *ud, const char *section, const char *key, const char
 static char g_conf_path[PATH_MAX];      /* the mellagui.conf that was read at start ("" = none) */
 
 /* Read mellagui.conf again: theme, sizes, shortcuts, dock and commands start from the built-in values and the file is applied on top,
- * the command line (--terminal, --run, --app) stays. Programs that are already running keep the colours they started with.
+ * the command line (--terminal, --run, --app) stays. When the colours or the sizes changed, MellaGUI's running programs are told (menu.h `look`).
  * Returns the number of rejected lines, -1 when there is no (readable) file; nothing changes then. */
 static int reload_config(struct lm_server *srv, bool quiet)
 {
@@ -283,6 +283,10 @@ static int reload_config(struct lm_server *srv, bool quiet)
         lm_settings_changed(srv->settings);
         return -1;
     }
+    static struct lm_theme before_theme;                /* (static: the palette is big) */
+    static struct lm_metrics before_metrics;
+    before_theme = lm_theme;
+    before_metrics = lm_metrics;
     lm_theme_reset();
     lm_metrics_reset();
     lm_keys_defaults(&srv->config.keys);
@@ -295,6 +299,8 @@ static int reload_config(struct lm_server *srv, bool quiet)
     lm_launch_resolve(&srv->config);
     lm_dock_resolve();
     lm_info("reload: %s read again, %d line(s) ignored", g_conf_path, bad < 0 ? 0 : bad);
+    if (memcmp(&before_theme, &lm_theme, sizeof(lm_theme)) || memcmp(&before_metrics, &lm_metrics, sizeof(lm_metrics)))
+        lm_menu_look(srv, lm_theme_generation());       /* the running programs take the new look at once */
     srv->reload_result = bad < 0 ? 0 : bad;
     srv->reloaded = true;
     lm_settings_changed(srv->settings);

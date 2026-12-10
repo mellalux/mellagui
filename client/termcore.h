@@ -110,4 +110,28 @@ char *term_selection_text(const struct term *t);        /* malloc'd; NULL withou
 /* The grid, cells of cell_w x cell_h pixels, its top left at (left, top) of an XRGB buffer with `stride` pixels a row (which must be big enough). */
 void term_paint(const struct term *t, uint32_t *px, size_t stride, int left, int top, int cell_w, int cell_h, bool focused);
 
+/*
+ * Colours. A cell keeps the default colours and the 16 ANSI colours as what they ARE (TERM_FG, TERM_BG, TERM_ANSI | n), not as RGB, so a new
+ * colour scheme recolours what is already on the screen and in the scrollback; the 256 colour cube and 24 bit colours are RGB (top byte 0).
+ * term_rgb gives the RGB of one with the scheme in `term_scheme` (NULL = the desktop's theme: background, text-soft and the built-in ANSI 16).
+ */
+#define TERM_FG 0x01000000u
+#define TERM_BG 0x02000000u
+#define TERM_ANSI 0x04000000u
+
+struct term_scheme {
+    const char *name;               /* what the menu shows */
+    const char *id;                 /* what terminal.conf keeps */
+    uint32_t fg, bg, cursor;        /* cursor 0 = the reverse of the cell, as without a scheme */
+    uint32_t ansi[16];
+    bool light;                     /* a light background: the window around it takes the light look */
+};
+
+extern const struct term_scheme *term_scheme;
+extern const struct term_scheme term_schemes[];
+extern const int term_scheme_count;
+uint32_t term_rgb(uint32_t c);
+/* The scheme of that id, NULL when there is none (also for "desktop"). */
+const struct term_scheme *term_scheme_find(const char *id);
+
 #endif

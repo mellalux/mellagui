@@ -246,6 +246,17 @@ void lm_menu_crowd(struct lm_server *srv, struct lm_client *client, const char *
             lm_resource_post(b->res, LM_MELLAGUI_MENU_V1_EVT_CROWD, list);
 }
 
+void lm_menu_look(struct lm_server *srv, uint32_t generation)
+{
+    struct lm_menu *m = srv->menu;
+    if (!m)
+        return;
+    struct mbind *b;
+    lm_list_for_each(b, &m->binds, link)
+        if (b->allowed && b->res->version >= 6)
+            lm_resource_post(b->res, LM_MELLAGUI_MENU_V1_EVT_LOOK, generation);
+}
+
 void lm_menu_caught(struct lm_server *srv, struct lm_client *client, int32_t count)
 {
     struct lm_menu *m = srv->menu;

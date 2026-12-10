@@ -155,7 +155,7 @@ extern const struct lm_interface lm_mellagui_tray_item_v1_interface;
 #define LM_MELLAGUI_SETTINGS_V1_VERSION        1
 #define LM_MELLAGUI_CAPTURE_V1_VERSION         1
 #define LM_MELLAGUI_TRAY_V1_VERSION            4
-#define LM_MELLAGUI_MENU_V1_VERSION            5
+#define LM_MELLAGUI_MENU_V1_VERSION            6
 
 /* ---- wl_display (version 1) ------------------------------------------------- */
 enum {
@@ -707,6 +707,7 @@ enum {
     LM_MELLAGUI_MENU_V1_EVT_POINTER = 4,       /* "iii" since 4: where the pointer is, for Tom (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_CROWD = 5,         /* "s" since 5: the cats (to a mouse) or the mice (to a cat) on the screen (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_CAUGHT = 6,        /* "i" since 5: Tom caught a mouse; how many he has caught (see menu.h) */
+    LM_MELLAGUI_MENU_V1_EVT_LOOK = 7,          /* "u" since 6: the theme or the sizes changed: read [theme] / [windows] again (see menu.h) */
 };
 
 /* ---- mellagui_tray_v1 / mellagui_tray_item_v1 (see tray.h) -------------------------------------------------------- */

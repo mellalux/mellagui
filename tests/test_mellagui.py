@@ -8191,7 +8191,7 @@ class TestClients(Base):
         time.sleep(0.4)
         self.right_click(win['x'] + 200, win['y'] + 150)
         m = self.menu_state()
-        self.assertEqual((m['open'], [(e['label'], e['enabled']) for e in m['entries']]), (1, [('Copy', 0), ('Paste', 1)]))   # nothing is selected
+        self.assertEqual((m['open'], [(e['label'], e['enabled']) for e in m['entries']]), (1, [('Copy', 0), ('Paste', 1), ('Colours...', 1)]))   # nothing is selected
         ctl.click(m['entries'][1]['x'], m['entries'][1]['y'])
         for _ in range(60):
             if os.path.exists(out) and open(out).read().strip():
@@ -28923,6 +28923,90 @@ class TestReload(Base):
         self.assertNotIn('Super+T = workspace 2', keys)
         self.assertIn('Super+Q = close', keys)                               # defaults are back under the file
         self.assertEqual(dock_apps(c), ['Two|echo 2', 'Three|echo 3'])
+
+    def test_a_running_program_takes_the_new_theme_at_once(self):
+        """mellagui_menu_v1 `look`: after a reload that changed the colours the programs read [theme] again and paint themselves anew."""
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-calc')):
+            self.skipTest('mellagui-calc not built')
+        p, c = self.start('mellagui-rl6', '[theme]\nbackground = #102030\n[dock-apps]\nCalc = mellagui-calc\n')
+        c.click(400, 460)                                                    # its dock button
+        for _ in range(100):
+            wins = c.windows()['windows']
+            if wins:
+                break
+            time.sleep(0.05)
+        w = wins[0]
+        c.abs(900, 500)
+
+        def corners(name):
+            c.sync()
+            ppm = c.dump(os.path.join(tmp, name + '.ppm'))
+            return {ppm.px(w['x'] + 2, w['y'] + 2), ppm.px(w['x'] + w['w'] - 3, w['y'] + w['h'] - 3)}
+        end = time.time() + 5
+        while time.time() < end and (0x10, 0x20, 0x30) not in corners('rl6a'):
+            time.sleep(0.1)
+        self.assertIn((0x10, 0x20, 0x30), corners('rl6a'))
+        self.write('[theme]\nbackground = #304050\n[dock-apps]\nCalc = mellagui-calc\n')
+        c.cmd('reload')
+        end = time.time() + 5
+        while time.time() < end and (0x30, 0x40, 0x50) not in corners('rl6b'):
+            time.sleep(0.1)
+        self.assertIn((0x30, 0x40, 0x50), corners('rl6b'))                 # the same calculator, not started again
+        self.assertEqual([x['id'] for x in c.windows()['windows']], [w['id']])
+
+    def test_the_terminal_keeps_its_own_colours_unless_it_follows_the_desktop(self):
+        term = os.path.join(ROOT, 'build', 'mellagui-term')
+        if not os.path.exists(term):
+            self.skipTest('mellagui-term not built')
+        p, c = self.start('mellagui-rl7', '[theme]\nbackground = #102030\n')
+        cfg = os.path.join(tmp, 'rl7-config')
+        os.makedirs(cfg, exist_ok=True)
+        t = subprocess.Popen([term, '-e', 'sleep', '60'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, WAYLAND_DISPLAY='mellagui-rl7', MELLAGUI_CONFIG=self.path, XDG_CONFIG_HOME=cfg))
+        self.addCleanup(lambda: (t.poll() is None) and (t.kill(), t.wait()))
+        for _ in range(100):
+            wins = c.windows()['windows']
+            if wins:
+                break
+            time.sleep(0.05)
+        w = wins[0]
+        middle = (w['x'] + w['w'] // 2, w['y'] + w['h'] // 2)
+
+        def px(name):
+            c.abs(5, 300)
+            c.sync()
+            return c.dump(os.path.join(tmp, name + '.ppm')).px(*middle)
+
+        def until(want, name):
+            end = time.time() + 5
+            while time.time() < end and px(name) != want:
+                time.sleep(0.1)
+            self.assertEqual(px(name), want)
+        until((0x14, 0x17, 0x1f), 'rl7a')                                   # its own scheme (MellaGUI), not the desktop's background
+        self.write('[theme]\nbackground = #304050\n')
+        c.cmd('reload')
+        time.sleep(0.5)
+        until((0x14, 0x17, 0x1f), 'rl7b')                                   # ... and it does not change with it
+        c.click(*middle, code=273)
+        ents = dict((e[0], e[1:]) for e in TestMixer.menu_entries(c))
+        self.assertEqual([n.lstrip('~') for n in ents], ['Copy', 'Paste', 'Colours...'])
+        c.click(*ents['Colours...'])
+        ents = TestMixer.menu_entries(c)
+        names = [e[0] for e in ents]
+        self.assertEqual(names[:3], ['Follow the desktop', '* MellaGUI', 'Solarized Dark'])
+        c.click(*dict((e[0], e[1:]) for e in ents)['Solarized Dark'])
+        until((0x00, 0x2b, 0x36), 'rl7c')
+        if os.environ.get('SHOTDIR'):
+            shutil.copy(os.path.join(tmp, 'rl7c.ppm'), os.path.join(os.environ['SHOTDIR'], 'term-solarized.ppm'))
+        with open(os.path.join(cfg, 'mellagui', 'terminal.conf')) as f:
+            self.assertIn('scheme=solarized-dark', f.read())
+        c.click(*middle, code=273)
+        c.click(*dict((e[0], e[1:]) for e in TestMixer.menu_entries(c))['Colours...'])
+        c.click(*dict((e[0], e[1:]) for e in TestMixer.menu_entries(c))['Follow the desktop'])
+        until((0x30, 0x40, 0x50), 'rl7d')                                   # the desktop's
+        self.write('[theme]\nbackground = #506070\n')
+        c.cmd('reload')
+        until((0x50, 0x60, 0x70), 'rl7e')                                   # ... and from now on it follows it
 
     def test_maximized_windows_follow_the_new_panel_height(self):
         p, c = self.start('mellagui-rl2', '')

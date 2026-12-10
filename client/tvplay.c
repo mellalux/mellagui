@@ -1,6 +1,7 @@
 #include "tvplay.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -15,6 +16,7 @@
 
 #include "ffaudio.h"
 #include "ffpipe.h"
+#include "util.h"
 
 #define NBUF 18                         /* picture buffers: the queue, the one shown, the one being filled */
 #define AUD_CAP 8192                    /* sound held here between ffmpeg and the player (~43 ms) */
@@ -48,6 +50,8 @@ struct tvplay {
     float lvl_l, lvl_r, peak_l, peak_r;
     int64_t lvl_ms;
     uint64_t audio_bytes;
+    uint64_t audio_base;                /* audio_bytes and frames when this ffmpeg started (tvplay_position counts from there) */
+    unsigned frames_base;
     bool player_dead;
     /* the state */
     enum tvplay_state state;
@@ -185,6 +189,10 @@ static bool start_ffmpeg(struct tvplay *p, char *err, size_t errsz)
             av[n++] = "5";
         }
     }
+    if (!is_http(p->url) && is_hls(p->url)) {               /* our own playlist of a channel's parts */
+        av[n++] = "-protocol_whitelist";
+        av[n++] = "file,http,https,tcp,tls,crypto";
+    }
     av[n++] = "-re";
     av[n++] = "-i";
     av[n++] = p->url;
@@ -269,6 +277,10 @@ static bool start_ffmpeg(struct tvplay *p, char *err, size_t errsz)
 static bool launch(struct tvplay *p, char *err, size_t errsz)
 {
     p->missing = 0;
+    p->info.start = 0;                                      /* (a new ffmpeg joins the stream where it is now) */
+    p->info.forbidden = 0;
+    p->audio_base = p->audio_bytes;
+    p->frames_base = p->frames;
     p->llen = 0;
     p->fhave = 0;
     p->an = p->ascaled = 0;
@@ -417,6 +429,16 @@ int tvplay_parse_line(const char *line, bool out_video, struct tvplay_info *info
             return 1;
         }
         return 0;
+    }
+    if (strstr(line, "HTTP error 403"))
+        info->forbidden++;                                  /* (and below it is the error to show, as any other) */
+    /* "  Duration: N/A, start: 1796924679.389313, bitrate: 1157 kb/s" (the input's; an output's has no start) */
+    if ((m = strstr(line, "Duration: ")) && (m = strstr(m, ", start: ")) && !info->start) {
+        double v = strtod(m + 9, NULL);
+        if (v > 0 && isfinite(v)) {
+            info->start = v;
+            return 1;
+        }
     }
     /* metadata: "    icy-name        : Vikerraadio" */
     const char *colon = strstr(line, " : ");
@@ -810,3 +832,14 @@ void tvplay_level(const struct tvplay *p, float *l, float *r)
 int tvplay_delay_ms(const struct tvplay *p) { return p ? (int)p->delay : 0; }
 unsigned tvplay_frames(const struct tvplay *p) { return p ? p->frames : 0; }
 double tvplay_audio_seconds(const struct tvplay *p) { return p ? p->audio_bytes / (BYTES_PER_MS * 1000.0) : 0; }
+
+double tvplay_position(const struct tvplay *p)
+{
+    if (!p || p->info.start <= 0)
+        return 0;
+    if (p->out_audio && p->audio_bytes > p->audio_base)
+        return p->info.start + LM_MAX(0.0, (double)(p->audio_bytes - p->audio_base) / (BYTES_PER_MS * 1000.0) - p->delay / 1000.0);
+    if (p->frames > p->frames_base && p->info.fps > 1)
+        return p->info.start + (p->frames - p->frames_base) / p->info.fps;
+    return 0;
+}

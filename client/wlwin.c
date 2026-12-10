@@ -1260,6 +1260,77 @@ void wlwin_text_small(struct wlwin *w, int x, int y, const char *s, double size,
     }
 }
 
+void wlwin_text_sized(struct wlwin *w, int x, int y, const char *s, double size, bool bold, uint32_t rgb, int max_w)
+{
+    size = LM_CLAMP(size, 0.5, 8.0);
+    if (!lm_font_proportional()) {
+        wlwin_text_cells(w, x, y, s, LM_MAX(1, (int)lround(size)), rgb, max_w);
+        return;
+    }
+    x += w->inx;
+    y += w->iny;
+    double f = fscale(w);
+    size_t len = strlen(s);
+    int cum = 0, py = P(f, y), maxp = max_w > 0 ? (int)lround(max_w * f) : 0;
+    for (size_t i = 0; i < len;) {
+        int used;
+        uint32_t cp = lm_utf8_decode(s + i, (int)(len - i), &used);
+        i += used > 0 ? (size_t)used : 1;
+        struct lm_font_glyph g;
+        lm_font_label_scaled(cp, size * f, bold, &g);
+        if (maxp > 0 && cum + g.advance > maxp)
+            break;
+        int gx = P(f, x) + cum - g.left;
+        for (int r = 0; r < g.h; r++) {
+            int row_y = py + r;
+            if (row_y < 0 || row_y >= w->ph)
+                continue;
+            uint32_t *row = w->pixels + (size_t)row_y * (size_t)w->pw;
+            const uint8_t *src = g.px + (size_t)r * (size_t)g.w;
+            for (int cx = LM_MAX(0, -gx); cx < g.w && gx + cx < w->pw; cx++)
+                if (src[cx])
+                    row[gx + cx] = lm_font_mix(row[gx + cx], 0xff000000u | rgb, src[cx]);
+        }
+        cum += g.advance;                                   /* (in buffer pixels: no rounding piles up) */
+    }
+}
+
+int wlwin_text_sized_w(const struct wlwin *w, const char *s, double size, bool bold)
+{
+    size = LM_CLAMP(size, 0.5, 8.0);
+    if (!lm_font_proportional())
+        return (int)strlen(s) * LM_FONT_W * LM_MAX(1, (int)lround(size));
+    double f = fscale(w);
+    size_t len = strlen(s);
+    int cum = 0;
+    for (size_t i = 0; i < len;) {
+        int used;
+        uint32_t cp = lm_utf8_decode(s + i, (int)(len - i), &used);
+        i += used > 0 ? (size_t)used : 1;
+        struct lm_font_glyph g;
+        lm_font_label_scaled(cp, size * f, bold, &g);
+        cum += g.advance;
+    }
+    return (int)ceil(cum / f);
+}
+
+void wlwin_shade(struct wlwin *w, int x0, int y0, int width, int height, uint32_t rgb, int alpha)
+{
+    x0 += w->inx;
+    y0 += w->iny;
+    double f = fscale(w);
+    int ya = LM_MAX(P(f, y0), 0), yb = LM_MIN(P(f, y0 + height), w->ph), xa = LM_MAX(P(f, x0), 0), xb = LM_MIN(P(f, x0 + width), w->pw);
+    uint32_t a = (uint32_t)LM_CLAMP(alpha, 0, 255), na = 255 - a;
+    uint32_t cr = (rgb >> 16 & 255) * a, cg = (rgb >> 8 & 255) * a, cb = (rgb & 255) * a;
+    for (int y = ya; y < yb; y++) {
+        uint32_t *row = w->pixels + (size_t)y * (size_t)w->pw;
+        for (int x = xa; x < xb; x++) {
+            uint32_t d = row[x];
+            row[x] = 0xff000000u | ((((d >> 16 & 255) * na + cr) / 255) << 16) | ((((d >> 8 & 255) * na + cg) / 255) << 8) | (((d & 255) * na + cb) / 255);
+        }
+    }
+}
+
 void wlwin_text(struct wlwin *w, int x, int y, const char *s, int scale, uint32_t rgb, int max_w)
 {
     if (scale < 1)

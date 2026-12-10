@@ -23587,7 +23587,7 @@ class TestTv(Base):
             f = l.split()
             if not f:
                 continue
-            if f[0] in ('state', 'info', 'error', 'guide', 'reminders', 'settings'):
+            if f[0] in ('state', 'info', 'error', 'guide', 'reminders', 'settings', 'subs'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
             elif f[0] == 'gprog':
                 st.setdefault('gprog', []).append(tuple(int(v) for v in f[1:5]))
@@ -23933,7 +23933,7 @@ class TestTv(Base):
         self.assertIn('Late Film starts in 20 minutes.', note)
         with open(os.path.join(cfg, 'mellagui', 'tv-reminders')) as f:
             text = f.read()
-        self.assertRegex(text, r'r = %d\t%d\t1\ttv\tETV\thttps://sb.err.ee/live/etv.m3u8\tLate Film' % (now + 1200, now + 4800))
+        self.assertRegex(text, r'r = %d\t%d\t1\ttv\tETV\thttps://live.err.ee/live/etv.m3u8\tLate Film' % (now + 1200, now + 4800))
         st = self.state()
         i, gy, gh, rem = [g for g in st['gprog'] if g[0] == 2][0]
         self.click(gx, gy + 8)                              # Night Talk opens
@@ -23958,11 +23958,10 @@ class TestTv(Base):
 
     def test_settings_choose_how_long_before_a_reminder_tells(self):
         self.proc = self.launch(tab=0)
-        st = self.wait(lambda s: 8 in s['rail'] and s['settings']['open'] == '0' and s['settings']['lead'] == '5')
-        rx, ry, rw, rh = st['rail'][8]                      # the gear
-        self.click(rx + rw // 2, ry + rh // 2)
-        st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 10)
-        self.assertEqual([p[4] for p in st['spill']], [0, 1, 2, 5, 10, 15, 30, 60, -1, -2])
+        self.wait(lambda s: s['settings']['open'] == '0' and s['settings']['lead'] == '5')
+        self.click_gear()
+        st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 14)
+        self.assertEqual([p[4] for p in st['spill']], [0, 1, 2, 5, 10, 15, 30, 60, -1, -2, -10, -11, -12, -13])
         x, y, w, h, v = [p for p in st['spill'] if p[4] == 15][0]
         self.click(x + w // 2, y + h // 2)
         self.wait(lambda s: s['settings']['lead'] == '15')
@@ -23977,6 +23976,11 @@ class TestTv(Base):
         x, y, w, h, v = [p for p in self.state()['spill'] if p[4] == -2][0]
         self.click(x + w // 2, y + h // 2)                  # the lightest picture
         self.wait(lambda s: s['settings']['high'] == '0')
+        x, y, w, h, v = [p for p in self.state()['spill'] if p[4] == -12][0]
+        self.click(x + w // 2, y + h // 2)                  # Russian subtitles
+        self.wait(lambda s: s['subs']['lang'] == 'ru')
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('subtitles = ru\n', f.read())
         ctl.tap(1)                                          # Esc closes it
         self.wait(lambda s: s['settings']['open'] == '0')
         with open(path) as f:
@@ -23984,10 +23988,9 @@ class TestTv(Base):
         with open(path, 'w') as f:                          # a time written by hand shows as a choice of its own
             f.write('lead = 20\n')
         self.relaunch_with_config()
-        st = self.wait(lambda s: 8 in s['rail'] and s['settings']['lead'] == '20')
-        rx, ry, rw, rh = st['rail'][8]
-        self.click(rx + rw // 2, ry + rh // 2)
-        st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 11)
+        self.wait(lambda s: s['settings']['lead'] == '20')
+        self.click_gear()
+        st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 15)
         self.assertEqual([p[4] for p in st['spill']][:8], [0, 1, 2, 5, 10, 15, 20, 30])
 
     def test_settings_list_the_reminders_and_delete_them(self):
@@ -24000,9 +24003,8 @@ class TestTv(Base):
             for k, (ch, title, dt, fired) in enumerate(rows):
                 f.write('r = %d\t%d\t%d\ttv\t%s\thttps://x/%d\t%s\n' % (now + dt, now + dt + 1800, fired, ch, k, title))
         self.relaunch_with_config()
-        st = self.wait(lambda s: 8 in s['rail'] and s['reminders']['n'] == '7')
-        rx, ry, rw, rh = st['rail'][8]
-        self.click(rx + rw // 2, ry + rh // 2)
+        self.wait(lambda s: s['reminders']['n'] == '7')
+        self.click_gear()
         st = self.wait(lambda s: s['settings']['open'] == '1' and any(p[4] <= -100 for p in s.get('spill', [])))
         dels = [p for p in st['spill'] if p[4] <= -100]
         self.assertEqual([-100 - p[4] for p in dels], [0, 1, 2, 3, 4], 'five shown, by their start')
@@ -24019,6 +24021,13 @@ class TestTv(Base):
         ctl.cmd('axis v 15 1')
         st = self.wait(lambda s: [p[4] for p in s.get('spill', []) if p[4] <= -100][-1] == -105)
         self.assertEqual(len([p for p in st['spill'] if p[4] <= -100]), 5)
+
+    def click_gear(self):
+        """The Settings button, once the rail is laid out for the window's own height (the first picture may be laid out before it is known)."""
+        h = [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.tv'][0]['h']
+        st = self.wait(lambda s: 9 in s['rail'] and s['rail'][9][1] + s['rail'][9][3] > h - 60)
+        rx, ry, rw, rh = st['rail'][8]
+        self.click(rx + rw // 2, ry + rh // 2)
 
     def relaunch_with_config(self):
         """The window again, with the same configuration folder."""
@@ -24053,6 +24062,83 @@ class TestTv(Base):
             text = f.read()
         self.assertIn('\t1\tradio\tVikerraadio', text)
         self.assertNotIn('Long Over', text)
+
+    def test_subtitles_of_a_channel_with_its_sound_apart(self):
+        """A master like ERR's live.err.ee: the sound a rendition of its own, WebVTT subtitles in two languages, timestamps on the wall clock."""
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg or 'libx264' not in subprocess.run([ffmpeg, '-hide_banner', '-encoders'], capture_output=True, text=True).stdout:
+            self.skipTest('needs ffmpeg with libx264')
+        curl = shutil.which('curl')
+        if not curl:
+            self.skipTest('curl not installed')
+        d = tempfile.mkdtemp(prefix='tv-subs-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        t0 = int(time.time()) - 3600
+        common = ['-output_ts_offset', str(t0), '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0', '-hls_segment_type', 'fmp4']
+        subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-t', '30', '-c:v', 'libx264', '-g', '25',
+                        '-pix_fmt', 'yuv420p'] + common + ['-hls_fmp4_init_filename', 'v-init.mp4', '-hls_segment_filename', os.path.join(d, 'v-%d.m4s'),
+                        os.path.join(d, 'v.m3u8')], check=True, timeout=120)
+        subprocess.run([ffmpeg, '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '30', '-c:a', 'aac', '-ac', '2'] + common +
+                       ['-hls_fmp4_init_filename', 'a-init.mp4', '-hls_segment_filename', os.path.join(d, 'a-%d.m4s'), os.path.join(d, 'a.m3u8')],
+                       check=True, timeout=120)
+        def pdt(t):
+            return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t)) + '.000Z'
+        for lang, words in (('et', 'Line number %d'), ('ru', None)):
+            lines = ['#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-MEDIA-SEQUENCE:100', '#EXT-X-TARGETDURATION:2', '#EXT-X-PROGRAM-DATE-TIME:' + pdt(t0)]
+            for k in range(15):
+                lines += ['#EXTINF:2.0,', 's-%s-%d.vtt' % (lang, 100 + k)]
+                with open(os.path.join(d, 's-%s-%d.vtt' % (lang, 100 + k)), 'w') as f:
+                    f.write('WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000\n\n')
+                    if words:
+                        f.write('%d\n00:00:00.000 --> 00:00:02.000 line:85%%\n%s\n\n' % (k, words % k))
+            with open(os.path.join(d, 's-%s.m3u8' % lang), 'w') as f:
+                f.write('\n'.join(lines) + '\n')
+        with open(os.path.join(d, 'master.m3u8'), 'w') as f:
+            f.write('#EXTM3U\n#EXT-X-VERSION:7\n'
+                    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="et",NAME="Estonian",DEFAULT=YES,URI="a.m3u8"\n'
+                    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="txt",LANGUAGE="et",NAME="Estonian",URI="s-et.m3u8"\n'
+                    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="txt",LANGUAGE="rus",NAME="Russian",URI="s-ru.m3u8"\n'
+                    '#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180,AUDIO="aud",SUBTITLES="txt"\nv.m3u8\n')
+        import http.server, threading
+        class H(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *a, **k):
+                super().__init__(*a, directory=d, **k)
+            def log_message(self, *a):
+                pass
+        srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        url = 'http://127.0.0.1:%d/master.m3u8' % srv.server_address[1]
+        self.launch(favourites=[('tv', 'Subtitled', url)], tab=1, env={'MELLAGUI_TV_CURL': curl, 'MELLAGUI_TV_SUBS_DIR': os.path.join(d, 'subs')})
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('subtitles = off', f.read() + 'subtitles = off')
+        ctl.tap(28)                                         # Enter: it plays
+        st = self.wait(lambda s: s['state']['stream'] == 'playing' and int(s['state']['frames']) > 5 and float(s['state']['audio']) > 0.3 and
+                       s['subs']['langs'] == 'et,ru', timeout=30)
+        self.assertEqual(st['subs']['tracks'], '0', 'subtitles are off at first: nothing is fetched')
+        ctl.tap(46)                                         # C: Estonian
+        st = self.wait(lambda s: s['subs']['lang'] == 'et' and s['subs']['on'].startswith('Line_number_'), timeout=20)
+        self.assertEqual(st['subs']['tracks'], '1')
+        pos = float(st['subs']['pos'])
+        self.assertLess(abs(pos - (t0 + 2 * int(st['subs']['on'].split('_')[-1]) + 1)), 1.6, 'the cue shown is the one of the picture: %r' % st['subs'])
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('subtitles = et\n', f.read())
+        ctl.tap(46)                                         # C: Russian (it has none here)
+        st = self.wait(lambda s: s['subs']['lang'] == 'ru' and s['subs']['tracks'] == '1')
+        time.sleep(1)
+        self.assertEqual(self.state()['subs']['on'], '')
+        ctl.tap(46)                                         # C: off
+        self.wait(lambda s: s['subs']['lang'] == 'off' and s['subs']['tracks'] == '0' and s['subs']['on'] == '')
+
+    def test_erRs_old_addresses_move_to_the_stream_with_subtitles(self):
+        self.launch(favourites=[('tv', 'ETV2', 'https://sb.err.ee/live/etv2.m3u8'), ('radio', 'R4', 'https://sb.err.ee/live/r4.m3u8')], tab=1)
+        st = self.wait(lambda s: s['state']['vis'] == '2')
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            text = f.read()
+        self.assertIn('\thttps://live.err.ee/live/etv2.m3u8\t', text)
+        self.assertIn('\thttps://sb.err.ee/live/r4.m3u8\t', text, 'only ETV, ETV2 and ETV+ moved')
+        self.assertIn('https://i.imgur.com/fUjGHDa.png', text, 'ERR\'s own logo for the moved favourite')
 
     def test_a_radio_without_a_guide_lists_the_titles_it_sends(self):
         ffmpeg = shutil.which('ffmpeg')

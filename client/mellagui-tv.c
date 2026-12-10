@@ -41,6 +41,7 @@
 #include "tvlogo.h"
 #include "tvplay.h"
 #include "tvremind.h"
+#include "tvsubs.h"
 #include "uikit.h"
 #include "util.h"
 #include "wlc.h"
@@ -70,7 +71,7 @@
 enum { TAB_EE, TAB_FAV, TAB_WTV, TAB_WRADIO, TAB_N };
 enum { RB_EE, RB_FAV, RB_WTV, RB_WRADIO, RB_STOP, RB_MUTE, RB_FULL, RB_GUIDE, RB_SET, RB_HELP, RB_N };
 enum { PS_IDLE, PS_RESOLVING, PS_PLAYING };
-enum { M_PLAY, M_FAV, M_COPY, M_QUALITY, M_FULL, M_SET, M_N };
+enum { M_PLAY, M_FAV, M_COPY, M_QUALITY, M_SUBS, M_FULL, M_SET, M_N };
 
 static const char *const TAB_NAME[TAB_N] = { "Estonia", "Favourites", "World TV", "World radio" };
 
@@ -148,6 +149,14 @@ struct app {
     int guide_nhit;
     struct { int x, y, w, h, i; } guide_bell;       /* the opened programme's "Remind me" button (i = -1: none shown) */
     struct tv_reminders rem;                        /* the programme reminders (the window fires them while it runs) */
+    struct tvsubs *subs;                            /* the subtitles followed (tvsubs.h) */
+    char play_url[1100];                            /* what start_stream opened: the channel's address, or ERR's old one (web_rights) */
+    bool no_web_rights;                             /* ERR's live.err.ee refused the programme on now: its sb.err.ee stream (ERR's picture saying so) */
+    int64_t no_rights_prog;                         /* the start of that programme (when the guide shows another one, live.err.ee again) */
+    int64_t no_rights_ms;                           /* since when (without a guide: live.err.ee again after 15 minutes) */
+    struct tv_subtrack subtr[8];                    /* the subtitle renditions of the channel that plays (from its master) */
+    int nsubtr;
+    char subs_shown[800];                           /* the cues painted last, '|' between them (the dump's) */
     uint32_t settings;                              /* mellagui_settings_v1: the notification cards */
     /* the screen stays on while a picture plays */
     uint32_t idle_mgr, inhibitor;
@@ -397,6 +406,8 @@ static void stop_stream(struct app *a)
 {
     tvplay_close(a->pl);
     a->pl = NULL;
+    tvsubs_follow(a->subs, NULL, 0);
+    a->nsubtr = 0;
     tvfetch_cancel(&a->master);
     tvfetch_cancel(&a->icy);
     a->icy_next = 0;
@@ -451,11 +462,15 @@ static void start_stream(struct app *a)
         return;
     tvplay_close(a->pl);
     a->pl = NULL;
+    tvsubs_follow(a->subs, NULL, 0);
+    a->nsubtr = 0;
     pick_canvas(a);
-    if (is_http(c->url) && is_m3u8(c->url)) {               /* a playlist: its best (or lightest) variant is asked for directly, the others are never opened */
+    if (!a->no_web_rights || !tvlist_err_old_url(c->url, a->play_url, sizeof(a->play_url)))
+        snprintf(a->play_url, sizeof(a->play_url), "%s", c->url);
+    if (is_http(a->play_url) && is_m3u8(a->play_url)) {     /* a playlist: its best (or lightest) variant is asked for directly, the others are never opened */
         char path[PATH_MAX];
         tvcache_path(path, sizeof(path), "master.m3u8");
-        if (tvfetch_start(&a->master, c->url, path, 15)) {
+        if (tvfetch_start(&a->master, a->play_url, path, 15)) {
             a->ps = PS_RESOLVING;
             a->started_ms = now_ms();
             a->perr[0] = 0;
@@ -463,7 +478,106 @@ static void start_stream(struct app *a)
             return;
         }
     }
-    open_stream(a, c->url);
+    open_stream(a, a->play_url);
+}
+
+/* ---- subtitles ---- */
+
+/* A rendition's language, two letters where known ("est" -> "et"); ERR's renditions without one ("und") carry its Estonian subtitles. */
+static void sub_lang(const struct tv_channel *c, const struct tv_subtrack *t, char *out, size_t n)
+{
+    static const char *const known[] = { "et", "ru", "en", "fi", "lv", "lt", "de", "fr", "nl", "sv", "uk" };
+    if ((!t->lang[0] || !strcasecmp(t->lang, "und") || !strcasecmp(t->lang, "zxx")) && c && strstr(c->url, "err.ee/")) {
+        snprintf(out, n, "et");
+        return;
+    }
+    for (size_t i = 0; i < LM_ARRAY_LEN(known); i++)
+        if (tvlist_same_lang(t->lang, known[i])) {
+            snprintf(out, n, "%s", known[i]);
+            return;
+        }
+    snprintf(out, n, "%.7s", t->lang);
+}
+
+static const char *lang_name(const char *l)
+{
+    static const struct { const char *code, *name; } names[] = { { "et", "Estonian" }, { "ru", "Russian" }, { "en", "English" }, { "fi", "Finnish" },
+                                                                 { "lv", "Latvian" }, { "lt", "Lithuanian" }, { "de", "German" }, { "fr", "French" },
+                                                                 { "nl", "Dutch" }, { "sv", "Swedish" }, { "uk", "Ukrainian" } };
+    for (size_t i = 0; i < LM_ARRAY_LEN(names); i++)
+        if (!strcmp(l, names[i].code))
+            return names[i].name;
+    return l[0] ? l : "none";
+}
+
+/* The languages of the playing channel's subtitles (each once, in the master's order). */
+static int sub_langs(const struct app *a, char langs[][8], int max)
+{
+    const struct tv_channel *c = playing(a);
+    int n = 0;
+    for (int i = 0; i < a->nsubtr && n < max; i++) {
+        char l[8];
+        sub_lang(c, &a->subtr[i], l, sizeof(l));
+        bool seen = !l[0];
+        for (int k = 0; k < n && !seen; k++)
+            seen = !strcmp(langs[k], l);
+        if (!seen)
+            snprintf(langs[n++], 8, "%s", l);
+    }
+    return n;
+}
+
+/* Follows the renditions of the language chosen (none when subtitles are off or the channel has none in it). */
+static void subs_apply(struct app *a)
+{
+    const char *uris[TVSUBS_TRACKS];
+    int n = 0;
+    const struct tv_channel *c = playing(a);
+    for (int i = 0; a->conf.subs[0] && i < a->nsubtr && n < TVSUBS_TRACKS; i++) {
+        char l[8];
+        sub_lang(c, &a->subtr[i], l, sizeof(l));
+        if (!strcmp(l, a->conf.subs))
+            uris[n++] = a->subtr[i].uri;
+    }
+    tvsubs_follow(a->subs, uris, n);
+    a->win.redraw = true;
+}
+
+static void set_subs(struct app *a, const char *lang)
+{
+    snprintf(a->conf.subs, sizeof(a->conf.subs), "%s", lang);
+    conf_save(a);
+    subs_apply(a);
+    char langs[8][8];
+    int n = sub_langs(a, langs, 8);
+    bool here = false;
+    for (int i = 0; i < n; i++)
+        here |= !strcmp(langs[i], lang);
+    if (!lang[0])
+        osd(a, "Subtitles off");
+    else if (playing(a) && a->pl && !here)
+        osd(a, "Subtitles: %s (this channel has none in it)", lang_name(lang));
+    else
+        osd(a, "Subtitles: %s", lang_name(lang));
+}
+
+/* C: off, then each language the channel has, then off */
+static void cycle_subs(struct app *a)
+{
+    char langs[8][8];
+    int n = sub_langs(a, langs, 8);
+    if (!n) {
+        if (a->conf.subs[0])
+            set_subs(a, "");
+        else
+            osd(a, playing(a) ? "This channel has no subtitles" : "Subtitles: choose a channel first");
+        return;
+    }
+    int cur = -1;
+    for (int i = 0; i < n; i++)
+        if (!strcmp(langs[i], a->conf.subs))
+            cur = i;
+    set_subs(a, cur + 1 < n ? langs[cur + 1] : "");
 }
 
 static void master_done(struct app *a, int r)
@@ -474,11 +588,27 @@ static void master_done(struct app *a, int r)
     char variant[4096] = "";
     if (r > 0) {
         char *text = tvlist_read_file(a->master.out, 1 << 20, NULL);
-        if (text && !tvlist_hls_variant(text, c->url, a->conf.high, variant, sizeof(variant)))
-            variant[0] = 0;
+        static char cut[8192];
+        if (text) {
+            a->nsubtr = tvlist_hls_subs(text, a->play_url, a->subtr, (int)LM_ARRAY_LEN(a->subtr));
+            if (tvlist_hls_cut(text, a->play_url, a->conf.high, NULL, cut, sizeof(cut))) {
+                /* the sound is a rendition of its own (ERR's live.err.ee): a playlist of the one picture and the one sound, so that ffmpeg
+                 * opens nothing else (the subtitles are fetched here, tvsubs.h) */
+                char path[PATH_MAX];
+                tvcache_path(path, sizeof(path), "play.m3u8");
+                FILE *f = fopen(path, "w");
+                if (f && fputs(cut, f) >= 0 && fclose(f) == 0)
+                    snprintf(variant, sizeof(variant), "%s", path);
+                else if (f)
+                    fclose(f);
+            } else if (!tvlist_hls_variant(text, a->play_url, a->conf.high, variant, sizeof(variant))) {
+                variant[0] = 0;
+            }
+        }
         free(text);
     }
-    open_stream(a, variant[0] ? variant : c->url);
+    open_stream(a, variant[0] ? variant : a->play_url);
+    subs_apply(a);
 }
 
 static void play(struct app *a, const struct tv_channel *c)
@@ -495,6 +625,7 @@ static void play(struct app *a, const struct tv_channel *c)
     snprintf(a->conf.last, sizeof(a->conf.last), "%s", a->now.v[0].url);
     conf_save(a);
     a->retries = 0;
+    a->no_web_rights = false;
     a->icy_n = 0;                                           /* (a new station: its titles start again) */
     start_stream(a);
     osd(a, "%s", a->now.v[0].name);
@@ -620,6 +751,8 @@ static void icy_remember(struct app *a, const char *t)
 }
 
 /* Called every loop turn: the stream's news, retries, the fetches. */
+static const struct tv_prog *on_air(struct app *a, const struct tv_channel *c, bool fetch);
+
 static void tick(struct app *a)
 {
     int64_t now = now_ms();
@@ -636,6 +769,27 @@ static void tick(struct app *a)
             a->playing_since = now;
         if (st == TVP_PLAYING && a->playing_since && now - a->playing_since > 30000)
             a->retries = 0;                                 /* it played for a while: a later break may be retried again */
+        char old[1100];
+        const struct tv_channel *pc = playing(a);
+        if ((st == TVP_FAILED || st == TVP_ENDED || tvplay_info(a->pl)->forbidden >= 2) && pc && !a->no_web_rights &&
+            tvlist_err_old_url(pc->url, old, sizeof(old))) {
+            /* ERR's live.err.ee gives no segments while a programme without web rights is on (403): its old stream shows ERR's picture
+             * saying so; when the guide moves on, live.err.ee again (tick) */
+            const struct tv_prog *pr = on_air(a, pc, false);
+            a->no_web_rights = true;
+            a->no_rights_prog = pr ? pr->start : 0;
+            a->no_rights_ms = now;
+            start_stream(a);
+            return;
+        }
+        if (a->no_web_rights && pc && st == TVP_PLAYING) {
+            const struct tv_prog *pr = on_air(a, pc, false);
+            if ((pr && pr->start != a->no_rights_prog) || (!pr && now - a->no_rights_ms > 15 * 60000)) {
+                a->no_web_rights = false;                   /* another programme: perhaps one with web rights (and subtitles) */
+                start_stream(a);
+                return;
+            }
+        }
         if (st == TVP_FAILED || st == TVP_ENDED) {
             snprintf(a->perr, sizeof(a->perr), "%s", tvplay_error(a->pl));
             bool again = st == TVP_ENDED || (a->retries == 0 && a->playing_since);
@@ -716,6 +870,8 @@ static void tick(struct app *a)
     if (tvlogo_poll(a->logos, now))
         a->win.redraw = true;
     if (tvepg_poll(a->epg, (int64_t)time(NULL)))
+        a->win.redraw = true;
+    if (tvsubs_poll(a->subs, now_ms(), a->pl ? tvplay_position(a->pl) : 0, (double)time(NULL)))
         a->win.redraw = true;
     remind_tick(a);
     if (a->osd_until && now >= a->osd_until) {
@@ -1378,6 +1534,83 @@ static void paint_guide(struct app *a)
     }
 }
 
+/* The subtitles on now, over the bottom of the picture (x, y, pw, ph: the canvas; the stream's own picture inside it). */
+static void paint_subs(struct app *a, int x, int y, int pw, int ph)
+{
+    a->subs_shown[0] = 0;
+    if (!a->conf.subs[0] || !a->pl || !a->subs)
+        return;
+    const struct tvplay_info *in = tvplay_info(a->pl);
+    if (in->src_w > 0 && in->src_h > 0) {                   /* (the black bars of the canvas are not the picture) */
+        int cw = a->canvas_w, ch = a->canvas_h, iw = cw, ih = (int)((long long)cw * in->src_h / in->src_w);
+        if (ih > ch) {
+            ih = ch;
+            iw = (int)((long long)ch * in->src_w / in->src_h);
+        }
+        int nx = x + (int)((long long)(cw - iw) / 2 * pw / cw), ny = y + (int)((long long)(ch - ih) / 2 * ph / ch);
+        pw = (int)((long long)iw * pw / cw);
+        ph = (int)((long long)ih * ph / ch);
+        x = nx;
+        y = ny;
+    }
+    const struct tv_cue *cue[4];
+    int n = tvsubs_at(a->subs, tvplay_position(a->pl), (double)time(NULL), cue, 4);
+    if (!n)
+        return;
+    struct wlwin *w = &a->win;
+    double size = LM_CLAMP(ph / 19.0 / LM_FONT_H, 0.8, 4.0);
+    int lh = (int)lround(LM_FONT_H * size), pad = LM_MAX(4, lh / 4), maxw = pw * 9 / 10 - 2 * pad;
+    char lines[12][400];
+    int nl = 0;
+    for (int i = 0; i < n; i++) {
+        const char *s = cue[i]->text;
+        while (*s && nl < 12) {                             /* its lines, wrapped at words where they are too wide */
+            size_t len = strcspn(s, "\n");
+            char one[400];
+            snprintf(one, sizeof(one), "%.*s", (int)len, s);
+            char *p = one;
+            while (*p && nl < 12) {
+                size_t fit = strlen(p);
+                char save;
+                for (;;) {
+                    save = p[fit];
+                    p[fit] = 0;
+                    int tw = wlwin_text_sized_w(w, p, size, true);
+                    p[fit] = save;
+                    if (tw <= maxw || fit <= 1)
+                        break;
+                    size_t b = fit;
+                    while (b > 0 && p[b] != ' ')
+                        b--;
+                    if (b == 0) {                           /* one long word: cut where it fits */
+                        fit--;
+                        while (fit > 1 && (p[fit] & 0xc0) == 0x80)
+                            fit--;
+                    } else {
+                        fit = b;
+                    }
+                }
+                snprintf(lines[nl++], sizeof(lines[0]), "%.*s", (int)fit, p);
+                p += fit;
+                while (*p == ' ')
+                    p++;
+            }
+            s += len;
+            if (*s == '\n')
+                s++;
+        }
+        size_t o = strlen(a->subs_shown);                   /* (for the dump) */
+        snprintf(a->subs_shown + o, sizeof(a->subs_shown) - o, "%s%s", o ? "|" : "", cue[i]->text);
+    }
+    int gap = LM_MAX(1, lh / 10), total = nl * (lh + 2 * gap);
+    int ly = y + ph - ph / 14 - total;
+    for (int i = 0; i < nl; i++, ly += lh + 2 * gap) {
+        int tw = wlwin_text_sized_w(w, lines[i], size, true), bx = x + (pw - tw) / 2 - pad;
+        wlwin_shade(w, bx, ly, tw + 2 * pad, lh + 2 * gap, 0x000000, 175);
+        wlwin_text_sized(w, bx + pad, ly + gap, lines[i], size, true, 0xffffff, 0);
+    }
+}
+
 static void paint_view(struct app *a)
 {
     struct wlwin *w = &a->win;
@@ -1405,6 +1638,7 @@ static void paint_view(struct app *a)
         a->sserial = serial;
         if (a->scaled && a->sw == pw * k && a->sh == ph * k)
             wlwin_blit_px(w, x, y, a->scaled, a->sw, a->sh, a->sw, vx, vy, vw, vh);
+        paint_subs(a, x, y, pw, ph);
     }
     int cx = vx + vw / 2, cy = vy + vh / 2;
     if (!c) {
@@ -1494,6 +1728,8 @@ static const char *const HP_WELCOME[] = {
     "",
     "The programme guide (G, or the list button at the left) shows what is on: ERR's own schedules for ETV, ETV2, ETV+ and the radios Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4 and Raadio Tallinn, and for many TV channels of the world the guides of epgshare01.online. A row of the list shows the programme on the air and how far it is. A radio station without a guide lists there the titles it sends while it plays.",
     "",
+    "Subtitles: C switches them (off, then each language the channel sends them in; also in Settings). ERR's channels send Estonian ones - the made subtitles of foreign programmes, and the words of its own programmes written as they are spoken - and sometimes Russian ones. Other channels seldom send any.",
+    "",
     "Reminders: open a programme to come in the guide and press Remind me (or R). A card tells you 5 minutes before it starts (Settings, the gear at the bottom left: how long before, and the list of your reminders, where x deletes one), also when this window is closed then (a small process without a window waits for it; it ends when no reminder is left). A bell marks the programmes you will be reminded of.",
     "",
     "Some programmes are not allowed on the internet: ETV then shows a picture that says so for as long as the programme lasts. Some channels of the world lists show only in their own country, and some of their addresses no longer work: the program says what the server answered.",
@@ -1510,6 +1746,7 @@ static const char *const HP_KEYS[] = {
     "|S|Star the channel that plays (a favourite), or take the star away",
     "|G|The programme guide of the channel chosen (the mouse wheel scrolls it, a click opens a programme); Esc closes it",
     "|R|In the guide: a reminder for the programme opened (again: no reminder)",
+    "|C|Subtitles: off, then each language the channel sends them in",
     "|/, Ctrl+F|Search the list",
     "|Ctrl+1 .. 4|Estonia, Favourites, World TV, World radio",
     "|F1|This help",
@@ -1577,7 +1814,8 @@ static void help_close(struct app *a)
 
 /* ---- the Settings card: how long before a programme a reminder tells, the picture's quality ---- */
 
-enum { SET_BEST = -1, SET_LIGHT = -2, SET_DEL = -100 };  /* SET_DEL - i: the delete button of reminder i */
+enum { SET_BEST = -1, SET_LIGHT = -2, SET_SUB = -10, SET_DEL = -100 };  /* SET_SUB - k: subtitles SET_SUBS[k]; SET_DEL - i: the delete button of reminder i */
+static const char *const SET_SUBS[] = { "", "et", "ru", "en" };
 #define SET_ROWS 5                                          /* reminders shown at once in the card */
 #define SET_ROW_H 28
 static const int SET_LEADS[] = { 0, 1, 2, 5, 10, 15, 30, 60 };
@@ -1612,7 +1850,7 @@ static void set_rect(const struct app *a, struct wlcard *c)
 {
     int rows = LM_MIN(a->rem.n, SET_ROWS);
     c->w = LM_MIN(640, a->win.bw - 16);
-    c->h = LM_MIN((a->win.bw < 600 ? 330 : 290) + (rows ? rows * SET_ROW_H + 6 : 0), a->win.bh - 16);   /* (a narrow window: the minutes take two lines) */
+    c->h = LM_MIN((a->win.bw < 600 ? 330 : 290) + 72 + (rows ? rows * SET_ROW_H + 6 : 0), a->win.bh - 16);   /* (a narrow window: the minutes take two lines) */
     wlcard_center(&a->win, c);
 }
 
@@ -1786,6 +2024,19 @@ static void set_paint(struct app *a)
     static const char *const qlab[2] = { "The best", "The lightest" };
     static const int qval[2] = { SET_BEST, SET_LIGHT };
     set_pills(a, x, &y, x + tw, qlab, qval, 2, a->conf.high ? SET_BEST : SET_LIGHT);
+    y += 40;
+    wlwin_text_bold(w, x, y, "Subtitles", 1, lm_theme.text_bright, tw);
+    y += 22;
+    wlwin_text_small(w, x, y, "When the channel sends them (ERR's: Estonian, sometimes Russian). C switches them while you watch.", 0.85, lm_theme.text_dim,
+                     tw);
+    y += 22;
+    static const char *const slab[4] = { "Off", "Estonian", "Russian", "English" };
+    static const int sval[4] = { SET_SUB - 0, SET_SUB - 1, SET_SUB - 2, SET_SUB - 3 };
+    int son = SET_SUB - 0;
+    for (int k = 1; k < 4; k++)
+        if (!strcmp(a->conf.subs, SET_SUBS[k]))
+            son = SET_SUB - k;
+    set_pills(a, x, &y, x + tw, slab, sval, 4, son);
     const char *label[1] = { "Close" };
     uint32_t colour[1] = { lm_theme.btn_blue };
     wlcard_buttons(w, &c, label, 1, colour, a->set_hover, a->set_down, lm_theme.on_colour);
@@ -1819,7 +2070,9 @@ static int set_hit_at(const struct app *a, double px, double py)
 
 static void set_choose(struct app *a, int v)
 {
-    if (v <= SET_DEL) {                                     /* a reminder deleted */
+    if (v <= SET_SUB && v > SET_SUB - 4) {                  /* the subtitles' language */
+        set_subs(a, SET_SUBS[SET_SUB - v]);
+    } else if (v <= SET_DEL) {                              /* a reminder deleted */
         int i = SET_DEL - v;
         if (i < a->rem.n) {
             osd(a, "No reminder for %s", a->rem.v[i].title);
@@ -1983,6 +2236,18 @@ static void write_dump(struct app *a)
         wlhelp_dump(&a->help, f, &hc);
     }
     fprintf(f, "settings open=%d lead=%d high=%d\n", a->set_open, a->rem.lead, a->conf.high);
+    {
+        int st, sc, ss;
+        tvsubs_stats(a->subs, &st, &sc, &ss);
+        char langs[8][8], ls[80] = "";
+        int nl = sub_langs(a, langs, 8);
+        for (int i = 0; i < nl; i++)
+            snprintf(ls + strlen(ls), sizeof(ls) - strlen(ls), "%s%s", i ? "," : "", langs[i]);
+        fprintf(f, "subs lang=%s langs=%s tracks=%d cues=%d segs=%d pos=%.2f norights=%d", a->conf.subs[0] ? a->conf.subs : "off", ls[0] ? ls : "-",
+                st, sc, ss, a->pl ? tvplay_position(a->pl) : 0.0, a->no_web_rights);
+        dump_word(f, "on", a->subs_shown);
+        fputc('\n', f);
+    }
     for (int i = 0; a->set_open && i < a->set_nhit; i++)
         fprintf(f, "spill %d %d %d %d %d\n", a->set_hit[i].x, a->set_hit[i].y, a->set_hit[i].w, a->set_hit[i].h, a->set_hit[i].v);
     if (fclose(f) == 0)
@@ -2067,8 +2332,9 @@ static void open_menu(struct app *a, const struct tv_channel *c)
     bool fav = c && is_fav(a, c->url);
     const struct tv_channel *p = playing(a);
     bool this_plays = c && p && !strcmp(p->url, c->url) && (a->ps != PS_IDLE || a->retry_at);
-    snprintf(m, sizeof(m), "%s%s\n%s%s\n%sCopy the address\nQuality: %s\n%s\nSettings...", c ? "" : "~", this_plays ? "Stop" : "Play", c ? "" : "~",
-             fav ? "Remove from the favourites" : "Add to the favourites", c ? "" : "~", a->conf.high ? "best (click: lightest)" : "lightest (click: best)",
+    snprintf(m, sizeof(m), "%s%s\n%s%s\n%sCopy the address\nQuality: %s\nSubtitles: %s (click: next)\n%s\nSettings...", c ? "" : "~",
+             this_plays ? "Stop" : "Play", c ? "" : "~", fav ? "Remove from the favourites" : "Add to the favourites", c ? "" : "~",
+             a->conf.high ? "best (click: lightest)" : "lightest (click: best)", a->conf.subs[0] ? lang_name(a->conf.subs) : "off",
              a->fullscreen ? "Leave full screen" : "Full screen");
     wlwin_menu(&a->win, m);
 }
@@ -2093,6 +2359,7 @@ static void menu_event(struct wlwin *w, int index)
         }
         break;
     case M_QUALITY: set_quality(a, !a->conf.high); break;
+    case M_SUBS: cycle_subs(a); break;
     case M_FULL: set_fullscreen(a, !a->fullscreen); break;
     case M_SET: set_open(a); break;
     default: break;
@@ -2503,6 +2770,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         toggle_mute(a);
     } else if (c == 'g') {
         toggle_guide(a);
+    } else if (c == 'c') {
+        cycle_subs(a);
     } else if (c == 'r' && a->guide) {                      /* a reminder for the programme opened, else the next one */
         enum tvepg_state es;
         const struct tv_channel *gc = guide_channel(a);
@@ -2630,7 +2899,10 @@ static int selftest(void)
     CHECK(tvplay_parse_line("  Stream #0:0: Video: rawvideo (BGR[0] / 0x524742), bgr0, 1280x720", true, &in, err, sizeof(err)) == 0, "the output's own line");
     CHECK(tvplay_parse_line("    icy-name        : Vikerraadio", false, &in, err, sizeof(err)) == 1 && !strcmp(in.icy_name, "Vikerraadio"), "icy-name");
     CHECK(tvplay_parse_line("    StreamTitle     : SMILERS - Ahvatlused", false, &in, err, sizeof(err)) == 1 && !strcmp(in.title, "SMILERS - Ahvatlused"), "StreamTitle");
-    CHECK(tvplay_parse_line("[https @ 0x55d5] HTTP error 403 Forbidden", true, &in, err, sizeof(err)) == 2 && !strcmp(err, "HTTP error 403 Forbidden"), "error '%s'", err);
+    CHECK(tvplay_parse_line("[https @ 0x55d5] HTTP error 403 Forbidden", true, &in, err, sizeof(err)) == 2 && !strcmp(err, "HTTP error 403 Forbidden") &&
+              in.forbidden == 1, "error '%s'", err);
+    CHECK(tvplay_parse_line("  Duration: N/A, start: 1796924679.389313, bitrate: 1157 kb/s", true, &in, err, sizeof(err)) == 1 &&
+              fabs(in.start - 1796924679.389313) < 1e-6, "the stream's start: %f", in.start);
     CHECK(tvplay_parse_line("Stream map '0:v:0' matches no streams.", true, &in, err, sizeof(err)) == 3, "no picture");
     CHECK(tvplay_parse_line("Stream map '0:a:0' matches no streams.", true, &in, err, sizeof(err)) == 4, "no sound");
     CHECK(tvplay_parse_line("Failed to set value '0:v:0' for option 'map': Invalid argument", true, &in, err, sizeof(err)) == 3, "no picture (ffmpeg 8)");
@@ -2827,6 +3099,100 @@ static int selftest(void)
         CHECK(tvepg_err_radio_name(&opus) && !strcmp(tvepg_err_radio_name(&opus), "vikerraadio"), "an ERR radio from radio-browser");
         tvlist_free(&ee);
     }
+    {   /* subtitles: ERR's playlists and WebVTT segments, the master cut to one picture and one sound */
+        static const char master[] =
+            "#EXTM3U\n#EXT-X-VERSION:7\n"
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",LANGUAGE=\"et\",NAME=\"Estonian\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"2\",URI=\"etv-audio_est=1.m3u8?id=7\"\n"
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",LANGUAGE=\"ru\",NAME=\"Russian\",AUTOSELECT=YES,URI=\"etv-audio_rus=1.m3u8?id=7\"\n"
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"textstream\",LANGUAGE=\"et\",NAME=\"Estonian, \\\"made\\\"\",DEFAULT=YES,URI=\"etv-text_est=8000.m3u8?id=7\"\n"
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"textstream\",LANGUAGE=\"ru\",NAME=\"Russian\",URI=\"etv-text_rus=8000.m3u8?id=7\"\n"
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"textstream\",NAME=\"textstream_und\",URI=\"etv-text_und=8000.m3u8?id=7\"\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=743000,CODECS=\"mp4a.40.2,avc1.42E00D\",RESOLUTION=320x180,AUDIO=\"aud\",SUBTITLES=\"textstream\"\n"
+            "etv-video=454400.m3u8?id=7\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=3665000,CODECS=\"mp4a.40.2,avc1.640028\",RESOLUTION=1920x1080,AUDIO=\"aud\",SUBTITLES=\"textstream\"\n"
+            "etv-video=3110800.m3u8?id=7\n";
+        const char *base = "https://live.err.ee/live/etv.m3u8";
+        static char cut[4096];
+        CHECK(tvlist_hls_cut(master, base, true, NULL, cut, sizeof(cut)) && strstr(cut, "https://live.err.ee/live/etv-video=3110800.m3u8?id=7\n") &&
+                  strstr(cut, "URI=\"https://live.err.ee/live/etv-audio_est=1.m3u8?id=7\"") && strstr(cut, "RESOLUTION=1920x1080") && !strstr(cut, "rus"),
+              "the master cut to the best picture and the default sound: %s", cut);
+        CHECK(tvlist_hls_cut(master, base, false, "rus", cut, sizeof(cut)) && strstr(cut, "video=454400") && strstr(cut, "audio_rus"),
+              "the lightest picture and the Russian sound");
+        CHECK(!tvlist_hls_cut("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n", base, true, NULL, cut, sizeof(cut)), "a master with the sound in its picture is not cut");
+        struct tv_subtrack st[8];
+        int ns = tvlist_hls_subs(master, base, st, 8);
+        CHECK(ns == 3 && !strcmp(st[0].lang, "et") && !strcmp(st[0].uri, "https://live.err.ee/live/etv-text_est=8000.m3u8?id=7") && !strcmp(st[1].lang, "ru") &&
+                  !st[2].lang[0] && !strcmp(st[2].name, "textstream_und"),
+              "the subtitle renditions (%d)", ns);
+        struct tv_channel etv = { .kind = TV_TV, .name = "ETV", .url = (char *)base };
+        char l[8];
+        sub_lang(&etv, &st[2], l, sizeof(l));
+        CHECK(!strcmp(l, "et"), "ERR's rendition without a language is Estonian: %s", l);
+        struct tv_subtrack rus = { .lang = "rus" };
+        sub_lang(&etv, &rus, l, sizeof(l));
+        CHECK(!strcmp(l, "ru") && tvlist_same_lang("et-EE", "est") && !tvlist_same_lang("et", "en"), "language codes");
+        char ou[64] = "https://sb.err.ee/live/etv2.m3u8", other[64] = "https://sb.err.ee/live/etv2.m3u8?x", r4[64] = "https://sb.err.ee/live/r4.m3u8";
+        CHECK(tvlist_err_new_url(ou, sizeof(ou)) && !strcmp(ou, "https://live.err.ee/live/etv2.m3u8") && !tvlist_err_new_url(other, sizeof(other)) &&
+                  !tvlist_err_new_url(r4, sizeof(r4)) && !tvlist_err_new_url(ou, sizeof(ou)),
+              "ERR's old address of a channel is written anew: %s", ou);
+        struct tv_channel moved = { .url = ou, .id = "" };
+        CHECK(tvepg_err_name(&moved) && !strcmp(tvepg_err_name(&moved), "etv2"), "the guide knows ERR's new address");
+        char v[64];
+        CHECK(tvlist_hls_attr("#EXT-X-MEDIA:TYPE=SUBTITLES,NAME=\"a, b\",LANGUAGE=et", "LANGUAGE", v, sizeof(v)) && !strcmp(v, "et") &&
+                  tvlist_hls_attr("#EXT-X-MEDIA:NAME=\"a, b\",X=1", "NAME", v, sizeof(v)) && !strcmp(v, "a, b") &&
+                  !tvlist_hls_attr("#EXT-X-MEDIA:XNAME=1", "NAME", v, sizeof(v)),
+              "playlist attributes");
+
+        static const char pl[] = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA-SEQUENCE:935894329\n#EXT-X-TARGETDURATION:2\n"
+                                 "#EXT-X-PROGRAM-DATE-TIME:2026-12-10T15:38:30.729333Z\n"
+                                 "#EXTINF:1.92, no desc\nhls/etv-text_und=8000-935894329.webvtt\n#EXTINF:1.92, no desc\nhls/etv-text_und=8000-935894330.webvtt\n"
+                                 "#EXTINF:1.92, no desc\nhls/etv-text_und=8000-935894331.webvtt\n";
+        struct tvsubs_seg seg[2];
+        double target;
+        int ng = tvsubs_parse_playlist(pl, "https://live.err.ee/live/etv-text_und=8000.m3u8?id=7", seg, 2, &target, 0);
+        double t0 = 1796917110.729333;
+        CHECK(ng == 2 && target == 2 && seg[0].seq == 935894330 && seg[1].seq == 935894331 && fabs(seg[1].pdt - (t0 + 3.84)) < 1e-3 &&
+                  !strcmp(seg[1].uri, "https://live.err.ee/live/hls/etv-text_und=8000-935894331.webvtt"),
+              "a subtitle playlist: its last two segments (%d)", ng);
+        struct tvsubs_seg seg2[2];
+        ng = tvsubs_parse_playlist(pl, "https://live.err.ee/live/etv-text_und=8000.m3u8?id=7", seg2, 2, &target, t0 + 1.0);
+        CHECK(ng == 2 && seg2[0].seq == 935894329 && seg2[1].seq == 935894330, "the segments from a time on (%d, %lld)", ng, ng ? seg2[0].seq : 0);
+        ng = tvsubs_parse_playlist(pl, "https://live.err.ee/live/etv-text_und=8000.m3u8?id=7", seg2, 2, &target, t0 + 3.9);
+        CHECK(ng == 1 && seg2[0].seq == 935894331, "from a time near the end (%d)", ng);
+        CHECK(fabs(tvsubs_pdt("2026-12-10T17:38:30.5+02:00") - (t0 - 0.229333)) < 1e-3 && tvsubs_pdt("yesterday") == 0, "a date of the playlist");
+        char g[256];
+        CHECK(tvsubs_guess_uri(seg[1].uri, 935894331, 935894400, g, sizeof(g)) && !strcmp(g, "https://live.err.ee/live/hls/etv-text_und=8000-935894400.webvtt") &&
+                  !tvsubs_guess_uri("https://x/seg.vtt?n=935894331", 935894331, 1, g, sizeof(g)) && !tvsubs_guess_uri("https://x/a8000.vtt", 800, 1, g, sizeof(g)),
+              "the next segment's address: %s", g);
+
+        static const char vtt[] = "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:492339655,LOCAL:00:00:00.000\n\n"
+                                  "NOTE a note\n00:00:00.000 --> 00:00:01.000\n\n"
+                                  "4040087666\n00:00:00.000 --> 00:00:01.920 position:41% line:80% size:57% align:center\nS\xc3\xb5ites <i>Pri\xc5\xa1tinast</i> &amp; umbes\n10 kilomeetrit v\xc3\xa4lja,\n\n"
+                                  "17\n00:01.500 --> 00:01.920 line:72%\n-\n\n";
+        struct tv_cue cue[8];
+        int nc = tvsubs_parse_vtt(vtt, t0, cue, 8);
+        CHECK(nc == 1 && !strcmp(cue[0].text, "S\xc3\xb5ites Pri\xc5\xa1tinast & umbes\n10 kilomeetrit v\xc3\xa4lja,") && cue[0].line == 80 &&
+                  fabs(cue[0].t0 - t0) < 1e-6 && fabs(cue[0].t1 - (t0 + 1.92)) < 1e-6 && fabs(cue[0].m0 - 492339655 / 90000.0) < 1e-6,
+              "a WebVTT segment: its cue, tags and entities away, a NOTE and a dash left out (%d)", nc);
+        struct tv_cue list[4];
+        int n = 0;
+        n = tvsubs_merge(list, n, 4, &cue[0]);
+        struct tv_cue next = cue[0];
+        next.t0 += 1.92;
+        next.t1 += 1.92;
+        next.m0 += 1.92;
+        next.m1 += 1.92;
+        next.track = 1;
+        n = tvsubs_merge(list, n, 4, &next);
+        CHECK(n == 1 && fabs(list[0].t1 - (t0 + 3.84)) < 1e-6 && fabs(list[0].m1 - list[0].m0 - 3.84) < 1e-6 && list[0].track == 0,
+              "the pieces of a cue over two segments are one");
+        next.t0 += 30;
+        next.t1 += 30;
+        next.m0 += 30;
+        next.m1 += 30;
+        n = tvsubs_merge(list, n, 4, &next);
+        CHECK(n == 2, "the same words later are another cue");
+    }
     {   /* reminders: when they fire, the words, the file */
         char dir[] = "/tmp/mellagui-tv-remind-XXXXXX";
         if (mkdtemp(dir)) {
@@ -2971,8 +3337,17 @@ int main(int argc, char **argv)
     a.help_hover = a.help_down = -1;
     tvconf_load(&a.conf, &a.list[TAB_FAV]);
     tvlist_estonia(&a.list[TAB_EE]);
+    bool moved = tvlist_err_new_url(a.conf.last, sizeof(a.conf.last));
     for (int i = 0; i < a.list[TAB_FAV].n; i++) {          /* a favourite starred before ERR's channels had logos gets theirs */
         struct tv_channel *f = &a.list[TAB_FAV].v[i];
+        char nu[1100];
+        snprintf(nu, sizeof(nu), "%s", f->url);
+        char *u = tvlist_err_new_url(nu, sizeof(nu)) ? strdup(nu) : NULL;
+        if (u) {                                            /* (ERR's old address: the one with subtitles) */
+            free(f->url);
+            f->url = u;
+            moved = true;
+        }
         int e = tvlist_find_url(&a.list[TAB_EE], f->url);
         char *logo = e >= 0 && !f->logo[0] ? strdup(a.list[TAB_EE].v[e].logo) : NULL;
         if (logo) {
@@ -2980,13 +3355,19 @@ int main(int argc, char **argv)
             f->logo = logo;
         }
     }
+    if (moved)
+        tvconf_save(&a.conf, &a.list[TAB_FAV]);
     a.logos = tvlogo_new(getenv("MELLAGUI_TV_LOGOS"));
     a.epg = tvepg_new();
     a.guide_pick = -1;
     a.guide_bell.i = -1;
+    a.subs = tvsubs_new(getenv("MELLAGUI_TV_SUBS_DIR"));
     tvremind_stop_daemon();                                 /* (the window fires the reminders now) */
     tvremind_load(&a.rem);
-    if (tvremind_prune(&a.rem, (int64_t)time(NULL)))
+    bool rmoved = false;
+    for (int i = 0; i < a.rem.n; i++)
+        rmoved |= tvlist_err_new_url(a.rem.v[i].url, sizeof(a.rem.v[i].url));
+    if (tvremind_prune(&a.rem, (int64_t)time(NULL)) || rmoved)
         tvremind_save(&a.rem);
     wlrail_init(&a.ran);
     wlhelp_init(&a.help, TV_HELP, WLHELP_N(TV_HELP));
@@ -3034,6 +3415,9 @@ int main(int argc, char **argv)
             timeout = timeout < 0 || timeout > 100 ? 100 : timeout;
         int to_minute = (int)(60000 - (int64_t)time(NULL) % 60 * 1000) + 50;   /* the programmes on the air change on the minute */
         timeout = timeout < 0 || timeout > to_minute ? to_minute : timeout;
+        int st = tvsubs_timeout(a.subs, now_ms());
+        if (st >= 0)
+            timeout = timeout < 0 || timeout > st ? st : timeout;
         int64_t rn = tvremind_next(&a.rem, (int64_t)time(NULL));
         if (rn) {                                           /* (a reminder's time) */
             int left = (int)LM_MIN(60000, LM_MAX(0, (rn - (int64_t)time(NULL)) * 1000) + 20);
@@ -3052,6 +3436,7 @@ int main(int argc, char **argv)
     if (tvremind_pending(&a.rem, (int64_t)time(NULL)))     /* reminders wait: a process without a window fires them */
         tvremind_spawn_daemon();
     tvremind_free(&a.rem);
+    tvsubs_free(a.subs);
     tvlogo_free(a.logos);
     tvepg_free(a.epg);
     for (int t = 0; t < TAB_N; t++)

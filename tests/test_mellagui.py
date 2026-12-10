@@ -28958,7 +28958,7 @@ class TestReload(Base):
         term = os.path.join(ROOT, 'build', 'mellagui-term')
         if not os.path.exists(term):
             self.skipTest('mellagui-term not built')
-        p, c = self.start('mellagui-rl7', '[theme]\nbackground = #102030\n')
+        p, c = self.start('mellagui-rl7', '[theme]\nbackground = #102030\nbar = #203040\n')
         cfg = os.path.join(tmp, 'rl7-config')
         os.makedirs(cfg, exist_ok=True)
         t = subprocess.Popen([term, '-e', 'sleep', '60'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -28971,22 +28971,24 @@ class TestReload(Base):
             time.sleep(0.05)
         w = wins[0]
         middle = (w['x'] + w['w'] // 2, w['y'] + w['h'] // 2)
+        bar = (w['x'] + w['w'] - 6, w['y'] + 4)                             # the bar above the text (the window's own part)
 
-        def px(name):
+        def px(name, at=middle):
             c.abs(5, 300)
             c.sync()
-            return c.dump(os.path.join(tmp, name + '.ppm')).px(*middle)
+            return c.dump(os.path.join(tmp, name + '.ppm')).px(*at)
 
-        def until(want, name):
+        def until(want, name, at=middle):
             end = time.time() + 5
-            while time.time() < end and px(name) != want:
+            while time.time() < end and px(name, at) != want:
                 time.sleep(0.1)
-            self.assertEqual(px(name), want)
-        until((0x14, 0x17, 0x1f), 'rl7a')                                   # its own scheme (MellaGUI), not the desktop's background
-        self.write('[theme]\nbackground = #304050\n')
+            self.assertEqual(px(name, at), want)
+        until((0x14, 0x17, 0x1f), 'rl7a')                                   # the text area: its own scheme (MellaGUI), not the desktop's background
+        until((0x20, 0x30, 0x40), 'rl7a2', bar)                             # the bar: the desktop's theme
+        self.write('[theme]\nbackground = #304050\nbar = #405060\n')
         c.cmd('reload')
-        time.sleep(0.5)
-        until((0x14, 0x17, 0x1f), 'rl7b')                                   # ... and it does not change with it
+        until((0x40, 0x50, 0x60), 'rl7b2', bar)                             # the bar takes the new theme at once ...
+        until((0x14, 0x17, 0x1f), 'rl7b')                                   # ... the text area does not
         c.click(*middle, code=273)
         ents = dict((e[0], e[1:]) for e in TestMixer.menu_entries(c))
         self.assertEqual([n.lstrip('~') for n in ents], ['Copy', 'Paste', 'Colours...'])
@@ -28996,6 +28998,7 @@ class TestReload(Base):
         self.assertEqual(names[:3], ['Follow the desktop', '* MellaGUI', 'Solarized Dark'])
         c.click(*dict((e[0], e[1:]) for e in ents)['Solarized Dark'])
         until((0x00, 0x2b, 0x36), 'rl7c')
+        self.assertEqual(px('rl7c2', bar), (0x40, 0x50, 0x60))              # (the scheme is only the text area's)
         if os.environ.get('SHOTDIR'):
             shutil.copy(os.path.join(tmp, 'rl7c.ppm'), os.path.join(os.environ['SHOTDIR'], 'term-solarized.ppm'))
         with open(os.path.join(cfg, 'mellagui', 'terminal.conf')) as f:
@@ -29004,7 +29007,7 @@ class TestReload(Base):
         c.click(*dict((e[0], e[1:]) for e in TestMixer.menu_entries(c))['Colours...'])
         c.click(*dict((e[0], e[1:]) for e in TestMixer.menu_entries(c))['Follow the desktop'])
         until((0x30, 0x40, 0x50), 'rl7d')                                   # the desktop's
-        self.write('[theme]\nbackground = #506070\n')
+        self.write('[theme]\nbackground = #506070\nbar = #405060\n')
         c.cmd('reload')
         until((0x50, 0x60, 0x70), 'rl7e')                                   # ... and from now on it follows it
 

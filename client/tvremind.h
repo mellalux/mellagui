@@ -37,6 +37,8 @@ bool tvremind_save(const struct tv_reminders *r);
 int tvremind_find(const struct tv_reminders *r, const char *url, int64_t start);
 /* Adds (true) or takes away (false) the reminder of a programme. */
 bool tvremind_toggle(struct tv_reminders *r, int kind, const char *chan, const char *url, int64_t start, int64_t stop, const char *title);
+/* Takes away the i-th one. */
+void tvremind_remove(struct tv_reminders *r, int i);
 /* Takes away the ones whose programme has ended. True when one went. */
 bool tvremind_prune(struct tv_reminders *r, int64_t now);
 /* A reminder to fire now (not fired, its time has come, the programme not over), or -1. */

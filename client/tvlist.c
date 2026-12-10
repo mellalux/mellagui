@@ -110,26 +110,30 @@ void tvlist_remove(struct tv_list *l, int i)
 
 void tvlist_estonia(struct tv_list *l)
 {
-    static const struct { int kind; const char *name, *url, *note; } E[] = {
-        { TV_TV, "ETV", "https://sb.err.ee/live/etv.m3u8", "ERR" },
-        { TV_TV, "ETV2", "https://sb.err.ee/live/etv2.m3u8", "ERR" },
-        { TV_TV, "ETV+", "https://sb.err.ee/live/etvpluss.m3u8", "ERR, in Russian" },
-        { TV_RADIO, "Vikerraadio", "https://icecast.err.ee/vikerraadiokorge.mp3", "ERR" },
-        { TV_RADIO, "Raadio 2", "https://icecast.err.ee/raadio2korge.mp3", "ERR" },
-        { TV_RADIO, "Klassikaraadio", "https://icecast.err.ee/klassikaraadiokorge.mp3", "ERR" },
-        { TV_RADIO, "Raadio 4", "https://icecast.err.ee/raadio4.mp3", "ERR, in Russian" },
-        { TV_RADIO, "Raadio Tallinn", "https://icecast.err.ee/raadiotallinn.mp3", "ERR, news and music" },
-        { TV_RADIO, "R2 Eesti", "https://icecast.err.ee/r2eestikorge.mp3", "ERR, Estonian music" },
-        { TV_RADIO, "R2 Rock", "https://icecast.err.ee/r2rock.mp3", "ERR" },
-        { TV_RADIO, "R2 Pop", "https://icecast.err.ee/r2pop.opus", "ERR" },
-        { TV_RADIO, "R2 Chill", "https://icecast.err.ee/r2chill.opus", "ERR" },
-        { TV_RADIO, "R2 Alternatiiv", "https://icecast.err.ee/r2alternatiiv.opus", "ERR" },
-        { TV_RADIO, "KlaRa Klassika", "https://icecast.err.ee/klaraklassika.mp3", "ERR" },
-        { TV_RADIO, "KlaRa Jazz", "https://icecast.err.ee/klarajazz.mp3", "ERR" },
-        { TV_RADIO, "KlaRa Nostalgia", "https://icecast.err.ee/klaranostalgia.mp3", "ERR" },
+    /* the logos: ERR's own icons of its sites, the TV ones from the iptv-org database (checked 2026-12-10) */
+#define FAV_ "https://s.err.ee/www/images/favicon/"
+    static const char ERR_[] = "https://klara.err.ee/assets/icons/favicon.png", R2_[] = FAV_ "R2Favicon@2x.png";
+    static const struct { int kind; const char *name, *url, *note, *logo; } E[] = {
+        { TV_TV, "ETV", "https://sb.err.ee/live/etv.m3u8", "ERR", "https://i.imgur.com/5URjPgG.png" },
+        { TV_TV, "ETV2", "https://sb.err.ee/live/etv2.m3u8", "ERR", "https://i.imgur.com/fUjGHDa.png" },
+        { TV_TV, "ETV+", "https://sb.err.ee/live/etvpluss.m3u8", "ERR, in Russian", "https://upload.wikimedia.org/wikipedia/commons/a/a2/ETV%2B_logo.png" },
+        { TV_RADIO, "Vikerraadio", "https://icecast.err.ee/vikerraadiokorge.mp3", "ERR", FAV_ "Vikr_favicon@2x.png" },
+        { TV_RADIO, "Raadio 2", "https://icecast.err.ee/raadio2korge.mp3", "ERR", R2_ },
+        { TV_RADIO, "Klassikaraadio", "https://icecast.err.ee/klassikaraadiokorge.mp3", "ERR", ERR_ },
+        { TV_RADIO, "Raadio 4", "https://icecast.err.ee/raadio4.mp3", "ERR, in Russian", FAV_ "R4_favicon@2x.png" },
+        { TV_RADIO, "Raadio Tallinn", "https://icecast.err.ee/raadiotallinn.mp3", "ERR, news and music", FAV_ "R-TLN_Favicon@2x.png" },
+        { TV_RADIO, "R2 Eesti", "https://icecast.err.ee/r2eestikorge.mp3", "ERR, Estonian music", R2_ },
+        { TV_RADIO, "R2 Rock", "https://icecast.err.ee/r2rock.mp3", "ERR", R2_ },
+        { TV_RADIO, "R2 Pop", "https://icecast.err.ee/r2pop.opus", "ERR", R2_ },
+        { TV_RADIO, "R2 Chill", "https://icecast.err.ee/r2chill.opus", "ERR", R2_ },
+        { TV_RADIO, "R2 Alternatiiv", "https://icecast.err.ee/r2alternatiiv.opus", "ERR", R2_ },
+        { TV_RADIO, "KlaRa Klassika", "https://icecast.err.ee/klaraklassika.mp3", "ERR", ERR_ },
+        { TV_RADIO, "KlaRa Jazz", "https://icecast.err.ee/klarajazz.mp3", "ERR", ERR_ },
+        { TV_RADIO, "KlaRa Nostalgia", "https://icecast.err.ee/klaranostalgia.mp3", "ERR", ERR_ },
     };
+#undef FAV_
     for (size_t i = 0; i < sizeof(E) / sizeof(E[0]); i++)
-        tvlist_add(l, E[i].kind, E[i].name, E[i].url, "Estonia", "", E[i].note);
+        tvlist_add(l, E[i].kind, E[i].name, E[i].url, "Estonia", E[i].logo, E[i].note);
 }
 
 /* ---- M3U ---- */

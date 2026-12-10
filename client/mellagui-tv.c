@@ -10,7 +10,8 @@
  * Up / Down and Enter choose in the list, digits play the channel with that number, Space stops / plays, M mutes, + / - the volume, F full screen
  * (there Up / Down change the channel), S stars the channel that plays, / or Ctrl+F searches, Ctrl+1 .. 4 the lists, F1 help, Ctrl+Q.
  * Settings and favourites: $XDG_CONFIG_HOME/mellagui/tv.conf; the world lists are kept in $XDG_CACHE_HOME/mellagui/tv/.
- * $MELLAGUI_TV_DUMP=FILE writes the state after every paint for the tests; $MELLAGUI_TV_WORLD=FILE is read instead of fetching the world TV list.
+ * $MELLAGUI_TV_DUMP=FILE writes the state after every paint for the tests; $MELLAGUI_TV_WORLD=FILE is read instead of fetching the world TV list;
+ * the channels' logos (client/tvlogo.c) are kept in $XDG_CACHE_HOME/mellagui/tv/logos/ ($MELLAGUI_TV_LOGOS=DIR another folder).
  */
 #include <errno.h>
 #include <limits.h>
@@ -34,6 +35,7 @@
 #include "protocol.h"
 #include "theme.h"
 #include "tvlist.h"
+#include "tvlogo.h"
 #include "tvplay.h"
 #include "uikit.h"
 #include "util.h"
@@ -50,6 +52,10 @@
 #define HEAD_H 78
 #define ROW_H 44
 #define STAT_H 32
+#define ROW_TILE_X 38                               /* a row: its number, the logo's tile, the name */
+#define ROW_TILE_W 52
+#define ROW_TILE_H 30
+#define ROW_TEXT_X 98
 #define VOL_W 110
 #define WORLD_TV_URL "https://iptv-org.github.io/iptv/index.country.m3u"
 #define RADIO_API "https://all.api.radio-browser.info/json/stations"
@@ -120,6 +126,7 @@ struct app {
     size_t side_cap;
     uint64_t side_sig;
     unsigned fav_gen, look_gen;
+    struct tvlogo *logos;                           /* the channels' logos (fetched for the rows painted) */
     /* the screen stays on while a picture plays */
     uint32_t idle_mgr, inhibitor;
 };
@@ -623,6 +630,8 @@ static void tick(struct app *a)
         if (!busy)
             radio_answers(a);
     }
+    if (tvlogo_poll(a->logos, now))
+        a->win.redraw = true;
     if (a->osd_until && now >= a->osd_until) {
         a->osd_until = 0;
         a->win.redraw = true;
@@ -823,6 +832,33 @@ static struct wlsbar list_sbar(const struct app *a)
     return s;
 }
 
+/* A channel's logo on a tile of w x h (light, or dark for a light logo on a see-through ground), the logo inside `pad`; false = none (yet). */
+static bool logo_tile(struct app *a, const char *url, int x, int y, int w, int h, int r, int pad)
+{
+    struct wlwin *win = &a->win;
+    int k = wlwin_scale(win);
+    struct tvlogo_pic pic;
+    if (!tvlogo_get(a->logos, url, (w - 2 * pad) * k, (h - 2 * pad) * k, now_ms(), &pic))
+        return false;
+    wlwin_round_fill(win, x, y, w, h, r, pic.light ? 0x2b3242 : 0xf4f5f7);
+    wlwin_blit_px_over(win, x + pad + ((w - 2 * pad) * k - pic.w) / (2 * k), y + pad + ((h - 2 * pad) * k - pic.h) / (2 * k), pic.px, pic.w, pic.h, pic.w);
+    return true;
+}
+
+/* The big logo over a channel's name in the view (radio, connecting): its tile ends `gap` above `bottom`; false = none, or no room. */
+static bool view_logo(struct app *a, const char *url, int cx, int bottom, int top_limit)
+{
+    struct wlwin *win = &a->win;
+    int k = wlwin_scale(win), bw = 220, bh = 100, pad = 12;
+    struct tvlogo_pic pic;
+    if (!tvlogo_get(a->logos, url, bw * k, bh * k, now_ms(), &pic))
+        return false;
+    int tw = (pic.w + k - 1) / k + 2 * pad, th = (pic.h + k - 1) / k + 2 * pad, ty = bottom - 18 - th;
+    if (ty < top_limit)
+        return false;
+    return logo_tile(a, url, cx - tw / 2, ty, tw, th, 14, pad);
+}
+
 static void paint_list(struct app *a)
 {
     struct wlwin *w = &a->win;
@@ -864,16 +900,18 @@ static void paint_list(struct app *a)
         else if (k == a->row_hover)
             wlwin_round_fill(w, x + 4, y + 1, rw - 8, rh - 2, 8, lm_theme.control);
         if (now)
-            wlwin_round_fill(w, x + 5, y + 8, 4, rh - 16, 2, lm_theme.accent);
+            wlwin_round_fill(w, x + 4, y + 8, 3, rh - 16, 1, lm_theme.accent);
         char num[16];
         snprintf(num, sizeof(num), "%d", k + 1);
         int nw = (int)(lm_font_text_width(num) * 0.75);
-        wlwin_text_small(w, x + 38 - nw, y + 6, num, 0.75, lm_theme.text_dim, 0);
-        if (c->kind == TV_RADIO)
-            ic_radio(w, x + 26, y + 30, now ? lm_theme.accent : lm_theme.text_dim, k == a->sel ? lm_theme.button_hover : lm_theme.background);
-        else
-            ic_tv(w, x + 26, y + 30, now ? lm_theme.accent : lm_theme.text_dim, k == a->sel ? lm_theme.button_hover : lm_theme.background);
-        int tx = x + 46, tw = rw - 46 - 30;
+        wlwin_text_small(w, x + ROW_TILE_X - 5 - nw, y + (rh - (int)(LM_FONT_H * 0.75)) / 2, num, 0.75, lm_theme.text_dim, 0);
+        int lx0 = x + ROW_TILE_X, ly0 = y + (rh - ROW_TILE_H) / 2;
+        if (!logo_tile(a, c->logo, lx0, ly0, ROW_TILE_W, ROW_TILE_H, 6, 3)) {
+            uint32_t tile = lm_mix_rgb(k == a->sel ? lm_theme.button_hover : lm_theme.background, lm_theme.text_dim, 0.12);
+            wlwin_round_fill(w, lx0, ly0, ROW_TILE_W, ROW_TILE_H, 6, tile);
+            (c->kind == TV_RADIO ? ic_radio : ic_tv)(w, lx0 + ROW_TILE_W / 2, ly0 + ROW_TILE_H / 2, now ? lm_theme.accent : lm_theme.text_dim, tile);
+        }
+        int tx = x + ROW_TEXT_X, tw = rw - ROW_TEXT_X - 30;
         (now ? wlwin_text_bold : wlwin_text)(w, tx, y + 5, c->name, 1, now ? lm_theme.text_bright : lm_theme.text, tw);
         char sub[300];
         const char *grp = a->tab == TAB_EE ? "" : c->group;
@@ -942,6 +980,7 @@ static void paint_radio(struct app *a, int vx, int vy, int vw, int vh)
     for (int y = 0; y < vh; y += 4)                         /* a deep gradient */
         wlwin_fill(w, vx, vy + y, vw, 4, lm_mix_rgb(0x101828, 0x24163a, (double)y / vh));
     int cx = vx + vw / 2, y = vy + vh / 2 - 90;
+    view_logo(a, c->logo, cx, y, vy + 12);
     centred(w, cx, y, c->name, 2, 0xffffff, vw - 40, true);
     y += LM_FONT_H * 2 + 14;
     const char *title = a->icy_title[0] ? a->icy_title : in ? in->title : "";
@@ -1000,6 +1039,7 @@ static void paint_view(struct app *a)
         if (!radio_on) {
             const char *what = a->ps == PS_RESOLVING || (a->pl && tvplay_state(a->pl) == TVP_CONNECTING) ? "Connecting..." : a->retry_at ? "The stream broke off: trying again..." : a->perr[0] ? a->perr : "Stopped";
             if (!frame) {
+                view_logo(a, c->logo, cx, cy - 30, vy + 12);
                 centred(w, cx, cy - 30, c->name, 2, 0xffffff, vw - 40, true);
                 centred(w, cx, cy + 10, what, 1, a->perr[0] && !a->retry_at && a->ps == PS_IDLE ? 0xff9a8a : 0xb8c0d0, vw - 40, false);
             }
@@ -1205,6 +1245,8 @@ static void write_dump(struct app *a)
         const struct tv_channel *ch = &a->list[a->tab].v[a->vis[k]];
         fprintf(f, "row %d %d %d %d %d star=%d,%d fav=%d", k, x, y, rw, rh, x + rw - 19, y + 22, is_fav(a, ch->url));
         dump_word(f, "name", ch->name);
+        struct tvlogo_pic pic;
+        fprintf(f, " logo=%d", tvlogo_get(a->logos, ch->logo, (ROW_TILE_W - 6) * wlwin_scale(&a->win), (ROW_TILE_H - 6) * wlwin_scale(&a->win), now_ms(), &pic));
         fputc('\n', f);
     }
     if (a->help_open) {
@@ -1229,7 +1271,8 @@ static uint64_t side_signature(const struct app *a)
     const struct tv_channel *p = playing(a);
     int v[] = { a->win.bw, a->win.bh, a->win.pw, a->win.ph, a->tab, a->top, a->sel, a->row_hover, a->star_hover, a->search_focus, a->nvis, a->list[a->tab].n,
                 (int)a->fav_gen, a->ps != PS_IDLE || a->retry_at, a->muted, a->sb_hot, a->sb_grab >= 0, a->hover, (int)a->look_gen, a->ran.down,
-                (int)wltext_cursor(a->query[a->tab]), searching_online(a), a->wtv.pid != 0, (int)lm_theme.background, (int)lm_theme.bar };
+                (int)wltext_cursor(a->query[a->tab]), searching_online(a), a->wtv.pid != 0, (int)lm_theme.background, (int)lm_theme.bar,
+                (int)tvlogo_gen(a->logos) };
     uint64_t h = fnv(1469598103934665603ull, v, sizeof(v));
     h = fnv(h, a->ran.d, sizeof(a->ran.d));
     h = fnv(h, a->query[a->tab], strlen(a->query[a->tab]) + 1);
@@ -1881,6 +1924,62 @@ static int selftest(void)
         rmdir(p);
         rmdir(dir);
     }
+    {   /* logos: fitting, light or dark, a local file, a broken one, an address that is not fetched */
+        uint32_t src[4 * 2], dst[10 * 10];
+        for (int i = 0; i < 8; i++)
+            src[i] = i < 4 ? 0xffff0000u : 0x000000ffu;     /* the top row red, the bottom see-through */
+        int dw, dh;
+        tvlogo_fit(src, 4, 2, 10, 10, dst, &dw, &dh);
+        CHECK(dw == 10 && dh == 5, "a logo keeps its shape (%dx%d)", dw, dh);
+        CHECK((dst[0] & 0xffffffu) == 0xff0000 && dst[0] >> 24 == 255 && dst[4 * 10] >> 24 == 0, "bilinear enlarging (%08x %08x)", dst[0], dst[40]);
+        CHECK((dst[2 * 10 + 5] & 0xffffffu) == 0xff0000, "a see-through neighbour does not darken the colour (%08x)", dst[25]);
+        uint32_t big[8 * 8];
+        for (int i = 0; i < 64; i++)
+            big[i] = (i % 2) ? 0xffffffffu : 0xff000000u;
+        tvlogo_fit(big, 8, 8, 2, 2, dst, &dw, &dh);
+        CHECK(dw == 2 && dh == 2 && ((dst[0] >> 16) & 255) >= 126 && ((dst[0] >> 16) & 255) <= 129, "area average (%08x)", dst[0]);
+        uint32_t white[16];
+        for (int i = 0; i < 16; i++)
+            white[i] = i < 8 ? 0xfff0f0f0u : 0;
+        CHECK(tvlogo_is_light(white, 4, 4), "a white logo on nothing is light");
+        for (int i = 0; i < 8; i++)
+            white[i] = 0xff202020u;
+        CHECK(!tvlogo_is_light(white, 4, 4), "a dark logo is not");
+        for (int i = 0; i < 16; i++)
+            white[i] = 0xfff0f0f0u;
+        CHECK(!tvlogo_is_light(white, 4, 4), "an opaque light picture needs no dark tile");
+        char dir[] = "/tmp/mellagui-tv-logo-XXXXXX";
+        if (mkdtemp(dir)) {
+            char ppm[PATH_MAX], broken[PATH_MAX];
+            snprintf(ppm, sizeof(ppm), "%s/logo.ppm", dir);
+            snprintf(broken, sizeof(broken), "%s/bad.png", dir);
+            FILE *f = fopen(ppm, "wb");
+            if (f) {
+                fprintf(f, "P6\n40 20\n255\n");
+                for (int i = 0; i < 40 * 20; i++)
+                    fwrite("\x10\x80\xf0", 1, 3, f);
+                fclose(f);
+            }
+            f = fopen(broken, "wb");
+            if (f) {
+                fputs("<html>not found</html>", f);
+                fclose(f);
+            }
+            struct tvlogo *t = tvlogo_new(dir);
+            struct tvlogo_pic pic;
+            CHECK(tvlogo_get(t, ppm, 30, 30, 0, &pic) && pic.w == 30 && pic.h == 15 && pic.px[0] == 0xff1080f0u && !pic.light, "a local logo (%dx%d)", pic.w, pic.h);
+            CHECK(tvlogo_get(t, ppm, 60, 40, 0, &pic) && pic.w == 60 && pic.h == 30, "the same logo for a bigger box");
+            CHECK(!tvlogo_get(t, broken, 30, 30, 0, &pic) && !tvlogo_get(t, "/nonexistent/x.png", 30, 30, 0, &pic) && !tvlogo_busy(t), "no logo from a broken or a missing file");
+            CHECK(!tvlogo_get(t, "ftp://example.org/x.png", 30, 30, 0, &pic) && !tvlogo_get(t, "", 30, 30, 0, &pic) && !tvlogo_busy(t), "only http(s) is fetched");
+            CHECK(!tvlogo_get(t, "http://127.0.0.1:9/logo.png", 30, 30, 1000, &pic) && tvlogo_busy(t), "an address is queued");
+            tvlogo_poll(t, 1000 + 6000);                    /* not asked for again in 5 s: let go, not fetched */
+            CHECK(!tvlogo_busy(t), "a logo no longer shown is not fetched");
+            tvlogo_free(t);
+            unlink(ppm);
+            unlink(broken);
+            rmdir(dir);
+        }
+    }
     /* a stream made on the spot: the picture and the sound come, in step */
     if (ffpipe_ffmpeg_path()) {
         char tdir[] = "/tmp/mellagui-tv-play-XXXXXX", file[PATH_MAX];
@@ -1977,6 +2076,16 @@ int main(int argc, char **argv)
     a.help_hover = a.help_down = -1;
     tvconf_load(&a.conf, &a.list[TAB_FAV]);
     tvlist_estonia(&a.list[TAB_EE]);
+    for (int i = 0; i < a.list[TAB_FAV].n; i++) {          /* a favourite starred before ERR's channels had logos gets theirs */
+        struct tv_channel *f = &a.list[TAB_FAV].v[i];
+        int e = tvlist_find_url(&a.list[TAB_EE], f->url);
+        char *logo = e >= 0 && !f->logo[0] ? strdup(a.list[TAB_EE].v[e].logo) : NULL;
+        if (logo) {
+            free(f->logo);
+            f->logo = logo;
+        }
+    }
+    a.logos = tvlogo_new(getenv("MELLAGUI_TV_LOGOS"));
     wlrail_init(&a.ran);
     wlhelp_init(&a.help, TV_HELP, WLHELP_N(TV_HELP));
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .look = look_event };
@@ -2019,7 +2128,7 @@ int main(int argc, char **argv)
                 int left = (int)LM_MAX(1, wake[k] - now);
                 timeout = timeout < 0 || timeout > left ? left : timeout;
             }
-        if (a.master.pid || a.wtv.pid || searching_online(&a) || a.digits)
+        if (a.master.pid || a.wtv.pid || searching_online(&a) || a.digits || tvlogo_busy(a.logos))
             timeout = timeout < 0 || timeout > 100 ? 100 : timeout;
         if (a.win.redraw && a.win.configured && !a.win.buffer_busy)
             timeout = 0;
@@ -2031,6 +2140,7 @@ int main(int argc, char **argv)
         tvfetch_cancel(&a.radio[i]);
     conf_save(&a);
     wlwin_destroy(&a.win);
+    tvlogo_free(a.logos);
     for (int t = 0; t < TAB_N; t++)
         tvlist_free(&a.list[t]);
     tvlist_free(&a.now);

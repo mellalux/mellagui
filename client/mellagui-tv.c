@@ -68,9 +68,9 @@
 #define RETRIES 5
 
 enum { TAB_EE, TAB_FAV, TAB_WTV, TAB_WRADIO, TAB_N };
-enum { RB_EE, RB_FAV, RB_WTV, RB_WRADIO, RB_STOP, RB_MUTE, RB_FULL, RB_GUIDE, RB_HELP, RB_N };
+enum { RB_EE, RB_FAV, RB_WTV, RB_WRADIO, RB_STOP, RB_MUTE, RB_FULL, RB_GUIDE, RB_SET, RB_HELP, RB_N };
 enum { PS_IDLE, PS_RESOLVING, PS_PLAYING };
-enum { M_PLAY, M_FAV, M_COPY, M_QUALITY, M_FULL, M_N };
+enum { M_PLAY, M_FAV, M_COPY, M_QUALITY, M_FULL, M_SET, M_N };
 
 static const char *const TAB_NAME[TAB_N] = { "Estonia", "Favourites", "World TV", "World radio" };
 
@@ -127,6 +127,10 @@ struct app {
     bool help_open;
     struct wlhelp help;
     int help_hover, help_down;
+    bool set_open;                                  /* the Settings card (reminders, quality) */
+    int set_hover, set_down;                        /* its Close button */
+    struct { int x, y, w, h, v; } set_hit[16];      /* its choices: v = minutes before (>= 0), SET_BEST, SET_LIGHT */
+    int set_nhit, set_over;
     /* the rail and the list are painted again only when something in them changed (a picture plays 25 times a second beside them) */
     uint32_t *side_px;
     size_t side_cap;
@@ -925,13 +929,25 @@ static void ic_guide(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     }
 }
 
+static void ic_gear(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_fill(w, cx - 2, cy - 9, 4, 18, c);                /* the teeth: a cross and its corners */
+    wlwin_fill(w, cx - 9, cy - 2, 18, 4, c);
+    for (int dx = -1; dx <= 1; dx += 2)
+        for (int dy = -1; dy <= 1; dy += 2)
+            wlwin_round_fill(w, cx + dx * 5 - 2, cy + dy * 5 - 2, 5, 5, 1, c);
+    wlwin_round_fill(w, cx - 6, cy - 6, 12, 12, 6, c);
+    wlwin_round_fill(w, cx - 3, cy - 3, 6, 6, 3, bg);
+}
+
 static void rails(const struct app *a, struct wlrail *L)
 {
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh : 400;
     L->n = RB_N;
     bool active = a->ps != PS_IDLE || a->retry_at;
-    static const char *const tips[RB_N] = { "Estonia  Ctrl+1", "Favourites  Ctrl+2", "World TV  Ctrl+3", "World radio  Ctrl+4", NULL, NULL, "Full screen  F", "Programme guide  G", "Help  F1" };
+    static const char *const tips[RB_N] = { "Estonia  Ctrl+1", "Favourites  Ctrl+2", "World TV  Ctrl+3", "World radio  Ctrl+4", NULL, NULL, "Full screen  F", "Programme guide  G", "Settings",
+                                            "Help  F1" };
     L->it[RB_EE] = (struct wlrail_item){ .tip = tips[RB_EE], .text = "EE", .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit };
     L->it[RB_FAV] = (struct wlrail_item){ .tip = tips[RB_FAV], .icon = ic_star, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit };
     L->it[RB_WTV] = (struct wlrail_item){ .tip = tips[RB_WTV], .icon = ic_tv, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit };
@@ -942,6 +958,8 @@ static void rails(const struct app *a, struct wlrail *L)
                                            .lite = lm_theme.btn_slate_lit, .lit = a->muted };
     L->it[RB_FULL] = (struct wlrail_item){ .tip = tips[RB_FULL], .icon = ic_full, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit };
     L->it[RB_GUIDE] = (struct wlrail_item){ .tip = tips[RB_GUIDE], .icon = ic_guide, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit, .lit = a->guide };
+    L->it[RB_SET] = (struct wlrail_item){ .tip = tips[RB_SET], .icon = ic_gear, .base = lm_theme.btn_slate, .lite = lm_theme.btn_slate_lit, .bottom = true,
+                                          .lit = a->set_open };
     L->it[RB_HELP] = (struct wlrail_item){ .tip = tips[RB_HELP], .text = "?", .base = lm_theme.btn_grey, .lite = lm_theme.btn_slate_lit, .bottom = true };
     for (int i = 0; i < RB_N; i++)
         L->it[i].show = true;
@@ -1198,6 +1216,23 @@ static int wrapped(struct wlwin *w, int x, int y, int maxw, const char *s, doubl
     return lines;
 }
 
+/* how wide wlwin_text_small draws a text (logical pixels) */
+static int small_w(const char *s, double size)
+{
+    if (!lm_font_proportional() || size >= 1.0 || size < 0.5)
+        return wlcard_text_w(s);
+    int w = 0, len = (int)strlen(s);
+    for (int i = 0; i < len;) {
+        int used;
+        uint32_t cp = lm_utf8_decode(s + i, len - i, &used);
+        i += used > 0 ? used : 1;
+        struct lm_font_glyph g;
+        lm_font_label_scaled(cp, size, false, &g);
+        w += g.advance;
+    }
+    return w;
+}
+
 /* a small bell (a reminder) at cx, cy */
 static void bell(struct wlwin *w, int cx, int cy, uint32_t c)
 {
@@ -1320,10 +1355,10 @@ static void paint_guide(struct app *a)
                         snprintf(lbl, sizeof(lbl), "Reminder on, %d min before", a->rem.lead);
                     else
                         snprintf(lbl, sizeof(lbl), "Remind me");
-                    int bw = lm_font_text_width(lbl) * 85 / 100 + 44, bh = 24;
+                    int bw = small_w(lbl, 0.85) + 44, bh = 24;
                     wlwin_round_fill(w, tx, y + 4, bw, bh, bh / 2, reminded ? 0x5a4612 : 0x26304a);
                     bell(w, tx + 16, y + 4 + bh / 2 - 1, reminded ? 0xffc04d : 0xc9d3e6);
-                    wlwin_text_small(w, tx + 30, y + 4 + (bh - (int)(LM_FONT_H * 0.85)) / 2, lbl, 0.85, reminded ? 0xffe3a3 : 0xe2e8f2, 0);
+                    wlwin_text_small(w, tx + 30, y + 4 + (bh - LM_FONT_H) / 2, lbl, 0.85, reminded ? 0xffe3a3 : 0xe2e8f2, 0);
                     a->guide_bell.x = tx;
                     a->guide_bell.y = y + 4;
                     a->guide_bell.w = bw;
@@ -1457,7 +1492,7 @@ static const char *const HP_WELCOME[] = {
     "",
     "The programme guide (G, or the list button at the left) shows what is on: ERR's own schedules for ETV, ETV2, ETV+ and the radios Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4 and Raadio Tallinn, and for many TV channels of the world the guides of epgshare01.online. A row of the list shows the programme on the air and how far it is. A radio station without a guide lists there the titles it sends while it plays.",
     "",
-    "Reminders: open a programme to come in the guide and press Remind me (or R). A card tells you 5 minutes before it starts, also when this window is closed then (a small process without a window waits for it; it ends when no reminder is left). A bell marks the programmes you will be reminded of.",
+    "Reminders: open a programme to come in the guide and press Remind me (or R). A card tells you 5 minutes before it starts (Settings, the gear at the bottom left: how long before), also when this window is closed then (a small process without a window waits for it; it ends when no reminder is left). A bell marks the programmes you will be reminded of.",
     "",
     "Some programmes are not allowed on the internet: ETV then shows a picture that says so for as long as the programme lasts. Some channels of the world lists show only in their own country, and some of their addresses no longer work: the program says what the server answered.",
 };
@@ -1490,7 +1525,7 @@ static const char *const HP_HOW[] = {
     "# Files",
     "- Favourites, the volume and the list shown last: ~/.config/mellagui/tv.conf",
     "- The world lists, the logos and the programme guides: ~/.cache/mellagui/tv/",
-    "- The reminders: ~/.config/mellagui/tv-reminders (lead = how many minutes before the start, 5 at first)",
+    "- The reminders: ~/.config/mellagui/tv-reminders (lead = how many minutes before the start, 5 at first: chosen in Settings)",
     "",
     "# When nothing plays",
     "- ffmpeg must be installed (it plays) and curl (it fetches the lists).",
@@ -1535,6 +1570,222 @@ static void help_close(struct app *a)
     a->help_open = false;
     a->help.grab = -1;
     wlcard_drag_release(&a->win);
+    a->win.redraw = true;
+}
+
+/* ---- the Settings card: how long before a programme a reminder tells, the picture's quality ---- */
+
+enum { SET_BEST = -1, SET_LIGHT = -2 };
+static const int SET_LEADS[] = { 0, 1, 2, 5, 10, 15, 30, 60 };
+
+static void set_quality(struct app *a, bool high)
+{
+    if (a->conf.high == high)
+        return;
+    a->conf.high = high;
+    conf_save(a);
+    osd(a, high ? "Quality: the best" : "Quality: the lightest");
+    const struct tv_channel *p = playing(a);
+    if (p && a->ps != PS_IDLE && p->kind == TV_TV && is_m3u8(p->url))
+        start_stream(a);
+}
+
+static void set_lead(struct app *a, int min)
+{
+    min = LM_CLAMP(min, 0, 120);
+    if (a->rem.lead == min)
+        return;
+    a->rem.lead = min;
+    tvremind_save(&a->rem);
+    if (min)
+        osd(a, "Reminders: %d min before a programme starts", min);
+    else
+        osd(a, "Reminders: when a programme starts");
+    a->win.redraw = true;
+}
+
+static void set_rect(const struct app *a, struct wlcard *c)
+{
+    c->w = LM_MIN(640, a->win.bw - 16);
+    c->h = LM_MIN(a->win.bw < 600 ? 330 : 290, a->win.bh - 16);   /* (a narrow window: the minutes take two lines) */
+    wlcard_center(&a->win, c);
+}
+
+/* a row of pill choices (kept for the pointer), on more lines when they do not fit before x1; *y = the last line's */
+static void set_pills(struct app *a, int x, int *y, int x1, const char *const *label, const int *val, int n, int on)
+{
+    struct wlwin *w = &a->win;
+    int x0 = x;
+    for (int i = 0; i < n && a->set_nhit < (int)LM_ARRAY_LEN(a->set_hit); i++) {
+        int bw = small_w(label[i], 0.85) + 26, bh = 28;
+        if (x > x0 && x + bw > x1) {
+            x = x0;
+            *y += bh + 6;
+        }
+        bool lit = val[i] == on, over = a->set_over == a->set_nhit;
+        uint32_t bg = lit ? lm_theme.accent : over ? lm_mix_rgb(lm_theme.background, lm_theme.text, 0.22) : lm_mix_rgb(lm_theme.background, lm_theme.text, 0.12);
+        wlwin_round_fill(w, x, *y, bw, bh, bh / 2, bg);
+        wlwin_text_small(w, x + 13, *y + (bh - LM_FONT_H) / 2, label[i], 0.85, lit ? lm_theme.on_colour : lm_theme.text, 0);
+        a->set_hit[a->set_nhit].x = x;
+        a->set_hit[a->set_nhit].y = *y;
+        a->set_hit[a->set_nhit].w = bw;
+        a->set_hit[a->set_nhit].h = bh;
+        a->set_hit[a->set_nhit].v = val[i];
+        a->set_nhit++;
+        x += bw + 6;
+    }
+}
+
+static void set_paint(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    set_rect(a, &c);
+    wlcard_frame(w, &c, c.w, c.h, "Television and radio - settings", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    a->set_nhit = 0;
+    int x = c.x + WLCARD_PAD + 4, y = c.y + WLCARD_TITLE_H + 12, tw = c.w - 2 * WLCARD_PAD - 8;
+    wlwin_text_bold(w, x, y, "Reminders", 1, lm_theme.text_bright, tw);
+    y += 22;
+    wlwin_text_small(w, x, y, "A card tells you this long before a programme you chose starts:", 0.85, lm_theme.text_dim, tw);
+    y += 22;
+    const char *lab[LM_ARRAY_LEN(SET_LEADS) + 1];
+    int val[LM_ARRAY_LEN(SET_LEADS) + 1], n = 0;
+    char own[24] = "";
+    bool listed = false;
+    for (size_t i = 0; i < LM_ARRAY_LEN(SET_LEADS); i++)
+        listed |= SET_LEADS[i] == a->rem.lead;
+    static char words[LM_ARRAY_LEN(SET_LEADS)][16];
+    for (size_t i = 0; i < LM_ARRAY_LEN(SET_LEADS); i++) {
+        if (!listed && i > 0 && SET_LEADS[i - 1] < a->rem.lead && a->rem.lead < SET_LEADS[i]) {
+            snprintf(own, sizeof(own), "%d min", a->rem.lead);  /* (another one, written in the file by hand) */
+            lab[n] = own;
+            val[n++] = a->rem.lead;
+        }
+        if (SET_LEADS[i])
+            snprintf(words[i], sizeof(words[i]), "%d min", SET_LEADS[i]);
+        else
+            snprintf(words[i], sizeof(words[i]), "At the start");
+        lab[n] = words[i];
+        val[n++] = SET_LEADS[i];
+    }
+    if (!listed && a->rem.lead > SET_LEADS[LM_ARRAY_LEN(SET_LEADS) - 1]) {
+        snprintf(own, sizeof(own), "%d min", a->rem.lead);
+        lab[n] = own;
+        val[n++] = a->rem.lead;
+    }
+    set_pills(a, x, &y, x + tw, lab, val, n, a->rem.lead);
+    y += 36;
+    int waits = 0;
+    for (int i = 0; i < a->rem.n; i++)
+        waits += !a->rem.v[i].fired && a->rem.v[i].stop > (int64_t)time(NULL);
+    char line[160];
+    if (waits)
+        snprintf(line, sizeof(line), "%d reminder%s wait%s. Set one in the programme guide (G): open a programme, then Remind me.", waits, waits == 1 ? "" : "s",
+                 waits == 1 ? "s" : "");
+    else
+        snprintf(line, sizeof(line), "No reminder waits. Set one in the programme guide (G): open a programme, then Remind me.");
+    wlwin_text_small(w, x, y, line, 0.8, lm_theme.text_dim, tw);
+    y += 30;
+    wlwin_text_bold(w, x, y, "Picture quality", 1, lm_theme.text_bright, tw);
+    y += 22;
+    wlwin_text_small(w, x, y, "Of the channels that offer several (ERR's and many others):", 0.85, lm_theme.text_dim, tw);
+    y += 22;
+    static const char *const qlab[2] = { "The best", "The lightest" };
+    static const int qval[2] = { SET_BEST, SET_LIGHT };
+    set_pills(a, x, &y, x + tw, qlab, qval, 2, a->conf.high ? SET_BEST : SET_LIGHT);
+    const char *label[1] = { "Close" };
+    uint32_t colour[1] = { lm_theme.btn_blue };
+    wlcard_buttons(w, &c, label, 1, colour, a->set_hover, a->set_down, lm_theme.on_colour);
+}
+
+static void set_open(struct app *a)
+{
+    if (a->help_open)
+        return;
+    a->set_open = true;
+    a->set_hover = a->set_down = a->set_over = -1;
+    a->search_focus = false;
+    a->win.redraw = true;
+}
+
+static void set_close(struct app *a)
+{
+    a->set_open = false;
+    wlcard_drag_release(&a->win);
+    a->win.redraw = true;
+}
+
+static int set_hit_at(const struct app *a, double px, double py)
+{
+    for (int i = 0; i < a->set_nhit; i++)
+        if (px >= a->set_hit[i].x && px < a->set_hit[i].x + a->set_hit[i].w && py >= a->set_hit[i].y && py < a->set_hit[i].y + a->set_hit[i].h)
+            return i;
+    return -1;
+}
+
+static void set_choose(struct app *a, int v)
+{
+    if (v == SET_BEST || v == SET_LIGHT)
+        set_quality(a, v == SET_BEST);
+    else
+        set_lead(a, v);
+    a->win.redraw = true;
+}
+
+static void set_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlcard c;
+    set_rect(a, &c);
+    a->win.redraw = true;
+    if (op == LM_WL_POINTER_EVT_AXIS)
+        return;
+    if (op != LM_WL_POINTER_EVT_BUTTON) {
+        if (wlcard_drag_motion(&a->win, &c, a->px, a->py))
+            return;
+        a->set_hover = wlcard_button_at(&c, 1, (int)a->px, (int)a->py);
+        a->set_over = set_hit_at(a, a->px, a->py);
+        return;
+    }
+    if (args[3].u != 1)
+        wlrail_release(&a->ran);
+    if (args[2].u != 272)
+        return;
+    int k = wlcard_button_at(&c, 1, (int)a->px, (int)a->py);
+    if (args[3].u == 1) {
+        int h = set_hit_at(a, a->px, a->py);
+        if (k >= 0)
+            a->set_down = k;
+        else if (h >= 0)
+            set_choose(a, a->set_hit[h].v);
+        else if (!wlcard_drag_press(&a->win, &c, a->px, a->py) && !wlcard_has(&c, (int)a->px, (int)a->py))
+            set_close(a);
+        return;
+    }
+    wlcard_drag_release(&a->win);
+    if (a->set_down >= 0 && a->set_down == k)
+        set_close(a);
+    a->set_down = -1;
+}
+
+/* Esc / Enter close; Left / Right the reminders' time, Up / Down the quality */
+static void set_key(struct app *a, uint32_t ks)
+{
+    if (ks == LM_KS_Escape || ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+        set_close(a);
+    } else if (ks == LM_KS_Left || ks == LM_KS_Right) {
+        int n = (int)LM_ARRAY_LEN(SET_LEADS), i;
+        if (ks == LM_KS_Right) {
+            for (i = 0; i < n && SET_LEADS[i] <= a->rem.lead; i++)
+                ;
+            set_lead(a, i < n ? SET_LEADS[i] : a->rem.lead);
+        } else {
+            for (i = n - 1; i >= 0 && SET_LEADS[i] >= a->rem.lead; i--)
+                ;
+            set_lead(a, i >= 0 ? SET_LEADS[i] : a->rem.lead);
+        }
+    } else if (ks == LM_KS_Up || ks == LM_KS_Down) {
+        set_quality(a, ks == LM_KS_Up);
+    }
     a->win.redraw = true;
 }
 
@@ -1623,6 +1874,9 @@ static void write_dump(struct app *a)
         help_rect(a, &hc);
         wlhelp_dump(&a->help, f, &hc);
     }
+    fprintf(f, "settings open=%d lead=%d high=%d\n", a->set_open, a->rem.lead, a->conf.high);
+    for (int i = 0; a->set_open && i < a->set_nhit; i++)
+        fprintf(f, "spill %d %d %d %d %d\n", a->set_hit[i].x, a->set_hit[i].y, a->set_hit[i].w, a->set_hit[i].h, a->set_hit[i].v);
     if (fclose(f) == 0)
         rename(tmp, g_dump);
 }
@@ -1683,6 +1937,8 @@ static void paint(struct wlwin *w)
     }
     if (a->help_open)
         help_paint(a);
+    else if (a->set_open)
+        set_paint(a);
     write_dump(a);
 }
 
@@ -1703,7 +1959,7 @@ static void open_menu(struct app *a, const struct tv_channel *c)
     bool fav = c && is_fav(a, c->url);
     const struct tv_channel *p = playing(a);
     bool this_plays = c && p && !strcmp(p->url, c->url) && (a->ps != PS_IDLE || a->retry_at);
-    snprintf(m, sizeof(m), "%s%s\n%s%s\n%sCopy the address\nQuality: %s\n%s", c ? "" : "~", this_plays ? "Stop" : "Play", c ? "" : "~",
+    snprintf(m, sizeof(m), "%s%s\n%s%s\n%sCopy the address\nQuality: %s\n%s\nSettings...", c ? "" : "~", this_plays ? "Stop" : "Play", c ? "" : "~",
              fav ? "Remove from the favourites" : "Add to the favourites", c ? "" : "~", a->conf.high ? "best (click: lightest)" : "lightest (click: best)",
              a->fullscreen ? "Leave full screen" : "Full screen");
     wlwin_menu(&a->win, m);
@@ -1728,14 +1984,9 @@ static void menu_event(struct wlwin *w, int index)
             osd(a, "The address is on the clipboard");
         }
         break;
-    case M_QUALITY:
-        a->conf.high = !a->conf.high;
-        conf_save(a);
-        osd(a, a->conf.high ? "Quality: the best" : "Quality: the lightest");
-        if (p && a->ps != PS_IDLE && p->kind == TV_TV && is_m3u8(p->url))
-            start_stream(a);
-        break;
+    case M_QUALITY: set_quality(a, !a->conf.high); break;
     case M_FULL: set_fullscreen(a, !a->fullscreen); break;
+    case M_SET: set_open(a); break;
     default: break;
     }
     w->redraw = true;
@@ -1749,6 +2000,7 @@ static void press_rail(struct app *a, int i)
     case RB_MUTE: toggle_mute(a); break;
     case RB_FULL: set_fullscreen(a, true); break;
     case RB_GUIDE: toggle_guide(a); break;
+    case RB_SET: set_open(a); break;
     case RB_HELP: help_open(a); break;
     default: break;
     }
@@ -1857,6 +2109,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     }
     if (a->help_open) {
         help_pointer(a, op, args);
+        return;
+    }
+    if (a->set_open) {
+        set_pointer(a, op, args);
         return;
     }
     if (op == LM_WL_POINTER_EVT_AXIS) {
@@ -2080,6 +2336,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     uint32_t ks = lm_keymap_keysym(code, w->mods);
     if (a->help_open) {
         help_key(a, ks);
+        return;
+    }
+    if (a->set_open && !(w->mods & LM_MOD_CTRL)) {
+        set_key(a, ks);
         return;
     }
     char txt[8];

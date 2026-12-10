@@ -23587,10 +23587,12 @@ class TestTv(Base):
             f = l.split()
             if not f:
                 continue
-            if f[0] in ('state', 'info', 'error', 'guide', 'reminders'):
+            if f[0] in ('state', 'info', 'error', 'guide', 'reminders', 'settings'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
             elif f[0] == 'gprog':
                 st.setdefault('gprog', []).append(tuple(int(v) for v in f[1:5]))
+            elif f[0] == 'spill':
+                st.setdefault('spill', []).append(tuple(int(v) for v in f[1:6]))
             elif f[0] == 'gbell':
                 st['gbell'] = tuple(int(v) for v in f[1:6])
             elif f[0] == 'row':
@@ -23953,6 +23955,51 @@ class TestTv(Base):
             time.sleep(0.05)
         self.assertIsNone(self.reminder_daemon(), 'the window did not stop the process without a window')
         self.wait(lambda s: s['reminders']['n'] == '2')
+
+    def test_settings_choose_how_long_before_a_reminder_tells(self):
+        self.proc = self.launch(tab=0)
+        st = self.wait(lambda s: 8 in s['rail'] and s['settings']['open'] == '0' and s['settings']['lead'] == '5')
+        rx, ry, rw, rh = st['rail'][8]                      # the gear
+        self.click(rx + rw // 2, ry + rh // 2)
+        st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 10)
+        self.assertEqual([p[4] for p in st['spill']], [0, 1, 2, 5, 10, 15, 30, 60, -1, -2])
+        x, y, w, h, v = [p for p in st['spill'] if p[4] == 15][0]
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s['settings']['lead'] == '15')
+        path = os.path.join(self.cfg, 'mellagui', 'tv-reminders')
+        with open(path) as f:
+            self.assertIn('lead = 15\n', f.read())
+        ctl.tap(106)                                        # Right: the next choice
+        self.wait(lambda s: s['settings']['lead'] == '30')
+        ctl.tap(105)                                        # Left, Left
+        ctl.tap(105)
+        self.wait(lambda s: s['settings']['lead'] == '10')
+        x, y, w, h, v = [p for p in self.state()['spill'] if p[4] == -2][0]
+        self.click(x + w // 2, y + h // 2)                  # the lightest picture
+        self.wait(lambda s: s['settings']['high'] == '0')
+        ctl.tap(1)                                          # Esc closes it
+        self.wait(lambda s: s['settings']['open'] == '0')
+        with open(path) as f:
+            self.assertIn('lead = 10\n', f.read())
+        with open(path, 'w') as f:                          # a time written by hand shows as a choice of its own
+            f.write('lead = 20\n')
+        self.relaunch_with_config()
+        st = self.wait(lambda s: 8 in s['rail'] and s['settings']['lead'] == '20')
+        rx, ry, rw, rh = st['rail'][8]
+        self.click(rx + rw // 2, ry + rh // 2)
+        st = self.wait(lambda s: s['settings']['open'] == '1' and len(s.get('spill', [])) == 11)
+        self.assertEqual([p[4] for p in st['spill']][:8], [0, 1, 2, 5, 10, 15, 20, 30])
+
+    def relaunch_with_config(self):
+        """The window again, with the same configuration folder."""
+        cfg = self.cfg
+        self.proc.kill()
+        self.proc.wait()
+        end = time.time() + 5
+        while time.time() < end and any(x['app_id'] == 'mellagui.tv' for x in ctl.windows()['windows']):
+            time.sleep(0.05)
+        self.proc = self.launch(tab=0, env={'XDG_CONFIG_HOME': cfg})
+        self.cfg = cfg
 
     def test_the_reminders_fire_without_a_window(self):
         self.addCleanup(self.stop_daemon)

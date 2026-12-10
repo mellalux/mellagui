@@ -1,0 +1,2042 @@
+/*
+ * mellagui-tv - television and radio from the internet: ERR's own channels (ETV, ETV2, ETV+ and the ERR radios), the free TV channels of the whole
+ * world (the iptv-org list) and the radio stations of radio-browser.info, with favourites.
+ *
+ *   mellagui-tv [URL]                 a URL (or a file) plays at once
+ *   mellagui-tv --size WxH
+ *   mellagui-tv --selftest            the lists, the search, the playlists, ffmpeg's messages; with ffmpeg also a short stream made on the spot
+ *
+ * The streams are played by ffmpeg (client/tvplay.c: one ffmpeg, the picture and the sound in step), the lists are fetched by curl (client/tvlist.c).
+ * Up / Down and Enter choose in the list, digits play the channel with that number, Space stops / plays, M mutes, + / - the volume, F full screen
+ * (there Up / Down change the channel), S stars the channel that plays, / or Ctrl+F searches, Ctrl+1 .. 4 the lists, F1 help, Ctrl+Q.
+ * Settings and favourites: $XDG_CONFIG_HOME/mellagui/tv.conf; the world lists are kept in $XDG_CACHE_HOME/mellagui/tv/.
+ * $MELLAGUI_TV_DUMP=FILE writes the state after every paint for the tests; $MELLAGUI_TV_WORLD=FILE is read instead of fetching the world TV list.
+ */
+#include <errno.h>
+#include <limits.h>
+#include <math.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "ffaudio.h"
+#include "ffpipe.h"
+#include "font.h"
+#include "keymap.h"
+#include "mediakeys.h"
+#include "metrics.h"
+#include "protocol.h"
+#include "theme.h"
+#include "tvlist.h"
+#include "tvplay.h"
+#include "uikit.h"
+#include "util.h"
+#include "wlc.h"
+#include "wlcard.h"
+#include "wlclip.h"
+#include "wlhelp.h"
+#include "wlrail.h"
+#include "wlsbar.h"
+#include "wltext.h"
+#include "wlwin.h"
+
+#define LIST_W 330
+#define HEAD_H 78
+#define ROW_H 44
+#define STAT_H 32
+#define VOL_W 110
+#define WORLD_TV_URL "https://iptv-org.github.io/iptv/index.country.m3u"
+#define RADIO_API "https://all.api.radio-browser.info/json/stations"
+#define WORLD_MAX_AGE (7 * 24 * 3600)
+#define RADIO_TOP_MAX_AGE (24 * 3600)
+#define RETRIES 5
+
+enum { TAB_EE, TAB_FAV, TAB_WTV, TAB_WRADIO, TAB_N };
+enum { RB_EE, RB_FAV, RB_WTV, RB_WRADIO, RB_STOP, RB_MUTE, RB_FULL, RB_HELP, RB_N };
+enum { PS_IDLE, PS_RESOLVING, PS_PLAYING };
+enum { M_PLAY, M_FAV, M_COPY, M_QUALITY, M_FULL, M_N };
+
+static const char *const TAB_NAME[TAB_N] = { "Estonia", "Favourites", "World TV", "World radio" };
+
+struct app {
+    struct wlwin win;
+    struct wlclip clip;
+    struct wlrail_anim ran;
+    int hover;                                      /* the rail button under the pointer */
+    double px, py;
+    bool has_pointer;
+    /* the lists */
+    struct tv_list list[TAB_N];
+    int *vis, nvis, viscap;                         /* the rows of the list shown: indices into list[tab] that match the search */
+    char query[TAB_N][128];
+    char rdone[128];                                /* the search radio-browser answered last (the list holds its stations: no local filter) */
+    bool search_focus;
+    int tab, top, sel, row_hover, star_hover, sb_grab;
+    bool sb_hot;
+    struct tv_conf conf;
+    /* fetching */
+    struct tvfetch wtv, radio[3], master, icy;
+    int64_t icy_next;                               /* when to ask the radio again what it plays */
+    char icy_title[200];
+    bool wtv_tried, radio_tried;
+    char lmsg[TAB_N][160];                          /* a line under the search: "Fetching ...", "Could not ..." */
+    /* playing */
+    struct tv_list now;                             /* the channel that plays (0 or 1 entry) */
+    struct tvplay *pl;
+    int ps;
+    char perr[256];
+    int retries;
+    int64_t retry_at, started_ms, playing_since;
+    bool muted;
+    int canvas_w, canvas_h;
+    /* the picture */
+    uint32_t *scaled;
+    int sw, sh;
+    unsigned sserial;
+    float hist[64];                                 /* the radio's level, the last 64 steps */
+    int64_t hist_ms;
+    bool fullscreen;
+    char osd[160];
+    int64_t osd_until;
+    int64_t click_ms;
+    double click_x, click_y;
+    bool vol_drag;
+    int digits;
+    int64_t digit_ms;
+    const struct tv_channel *menu_ch;               /* (a copy is made at once: see menu_target) */
+    struct tv_list menu_copy;
+    /* the help */
+    bool help_open;
+    struct wlhelp help;
+    int help_hover, help_down;
+    /* the rail and the list are painted again only when something in them changed (a picture plays 25 times a second beside them) */
+    uint32_t *side_px;
+    size_t side_cap;
+    uint64_t side_sig;
+    unsigned fav_gen, look_gen;
+    /* the screen stays on while a picture plays */
+    uint32_t idle_mgr, inhibitor;
+};
+
+static const char *g_dump;
+
+static int64_t now_ms(void) { return wlrail_now(); }
+
+static void osd(struct app *a, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(a->osd, sizeof(a->osd), fmt, ap);
+    va_end(ap);
+    a->osd_until = now_ms() + 2500;
+    a->win.redraw = true;
+}
+
+static const struct tv_channel *playing(const struct app *a) { return a->now.n ? &a->now.v[0] : NULL; }
+
+static void conf_save(struct app *a)
+{
+    a->conf.tab = a->tab;
+    tvconf_save(&a->conf, &a->list[TAB_FAV]);
+}
+
+/* ================================================================ the lists ================================================================ */
+
+static bool searching_online(const struct app *a)
+{
+    return a->radio[0].pid || a->radio[1].pid || a->radio[2].pid;
+}
+
+static void refilter(struct app *a)
+{
+    struct tv_list *l = &a->list[a->tab];
+    if (a->viscap < l->n + 1) {
+        int *v = realloc(a->vis, (size_t)(l->n + 1) * sizeof(int));
+        if (!v)
+            return;
+        a->vis = v;
+        a->viscap = l->n + 1;
+    }
+    const char *q = a->query[a->tab];
+    bool all = !q[0] || (a->tab == TAB_WRADIO && !strcmp(q, a->rdone));
+    a->nvis = 0;
+    for (int i = 0; i < l->n; i++)
+        if (all || tvlist_match(&l->v[i], q))
+            a->vis[a->nvis++] = i;
+    if (a->sel >= a->nvis)
+        a->sel = a->nvis - 1;
+    if (a->sel < 0 && a->nvis)
+        a->sel = 0;
+    a->win.redraw = true;
+}
+
+static int rows_visible(const struct app *a) { return LM_MAX(1, (a->win.bh - HEAD_H) / ROW_H); }
+
+static void clamp_top(struct app *a)
+{
+    int vis = rows_visible(a), maxtop = LM_MAX(0, a->nvis - vis);
+    a->top = LM_CLAMP(a->top, 0, maxtop);
+}
+
+static void show_sel(struct app *a)
+{
+    int vis = rows_visible(a);
+    if (a->sel < a->top)
+        a->top = a->sel;
+    else if (a->sel >= a->top + vis)
+        a->top = a->sel - vis + 1;
+    clamp_top(a);
+}
+
+static bool file_fresh(const char *path, int max_age)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && st.st_size > 0 && time(NULL) - st.st_mtime < max_age;
+}
+
+/* The world TV list: from the cache, fetched again when it is a week old (the old one stays meanwhile). */
+static void wtv_load(struct app *a, bool fetch)
+{
+    char path[PATH_MAX];
+    const char *forced = getenv("MELLAGUI_TV_WORLD");
+    if (forced && *forced)
+        snprintf(path, sizeof(path), "%s", forced);
+    else
+        tvcache_path(path, sizeof(path), "iptv-countries.m3u");
+    if (!a->list[TAB_WTV].n) {
+        char *text = tvlist_read_file(path, 64u << 20, NULL);
+        if (text) {
+            int n = tvlist_parse_m3u(&a->list[TAB_WTV], text, TV_TV);
+            free(text);
+            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), "%d channels from iptv-org", n);
+        }
+    }
+    if (fetch && !(forced && *forced) && !a->wtv.pid && !a->wtv_tried && !file_fresh(path, WORLD_MAX_AGE)) {
+        a->wtv_tried = true;
+        if (tvfetch_start(&a->wtv, WORLD_TV_URL, path, 120))
+            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), "Fetching the list of the world's free channels...");
+        else
+            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), "curl is needed to fetch the list.");
+    }
+    if (a->tab == TAB_WTV)
+        refilter(a);
+}
+
+/* The radio stations: the most liked ones (kept for a day), or a search by name, tag and country at once (three questions, the answers merged). */
+static void radio_search(struct app *a, const char *q)
+{
+    for (int i = 0; i < 3; i++)
+        tvfetch_cancel(&a->radio[i]);
+    char path[PATH_MAX], url[1024], enc[400];
+    if (!q[0]) {
+        tvcache_path(path, sizeof(path), "radio-top.json");
+        a->rdone[0] = 0;
+        if (file_fresh(path, RADIO_TOP_MAX_AGE)) {
+            char *text = tvlist_read_file(path, 32u << 20, NULL);
+            if (text) {
+                tvlist_free(&a->list[TAB_WRADIO]);
+                int n = tvlist_parse_radiobrowser(&a->list[TAB_WRADIO], text);
+                free(text);
+                snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), "The %d most liked stations. Type and press Enter to search.", n);
+                refilter(a);
+                return;
+            }
+        }
+        snprintf(url, sizeof(url), "%s/search?limit=400&hidebroken=true&order=votes&reverse=true", RADIO_API);
+        if (tvfetch_start(&a->radio[0], url, path, 40))
+            snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), "Asking radio-browser.info...");
+        else
+            snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), "curl is needed to ask radio-browser.info.");
+        a->win.redraw = true;
+        return;
+    }
+    tvlist_urlencode(q, enc, sizeof(enc));
+    static const char *const by[3] = { "name", "tag", "country" };
+    bool any = false;
+    for (int i = 0; i < 3; i++) {
+        char name[32];
+        snprintf(name, sizeof(name), "radio-q%d.json", i);
+        tvcache_path(path, sizeof(path), name);
+        snprintf(url, sizeof(url), "%s/search?%s=%s&limit=300&hidebroken=true&order=votes&reverse=true", RADIO_API, by[i], enc);
+        any |= tvfetch_start(&a->radio[i], url, path, 40);
+    }
+    snprintf(a->rdone, sizeof(a->rdone), "%s", q);
+    snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), any ? "Searching radio-browser.info for \"%.80s\"..." : "curl is needed to ask radio-browser.info.", q);
+    a->win.redraw = true;
+}
+
+static void radio_answers(struct app *a)
+{
+    bool top = !a->rdone[0];
+    tvlist_free(&a->list[TAB_WRADIO]);
+    for (int i = 0; i < (top ? 1 : 3); i++) {
+        char path[PATH_MAX], name[32];
+        snprintf(name, sizeof(name), top ? "radio-top.json" : "radio-q%d.json", i);
+        tvcache_path(path, sizeof(path), name);
+        char *text = tvlist_read_file(path, 32u << 20, NULL);
+        if (text) {
+            tvlist_parse_radiobrowser(&a->list[TAB_WRADIO], text);
+            free(text);
+        }
+    }
+    tvlist_sort_votes(&a->list[TAB_WRADIO]);
+    int n = a->list[TAB_WRADIO].n;
+    if (top)
+        snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), n ? "The %d most liked stations. Type and press Enter to search." : "radio-browser.info did not answer.", n);
+    else if (n)
+        snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), "%d stations for \"%.80s\"", n, a->rdone);
+    else
+        snprintf(a->lmsg[TAB_WRADIO], sizeof(a->lmsg[0]), "Nothing found for \"%.80s\"", a->rdone);
+    a->sel = 0;
+    a->top = 0;
+    if (a->tab == TAB_WRADIO)
+        refilter(a);
+}
+
+static void set_tab(struct app *a, int tab)
+{
+    if (tab == a->tab && a->nvis)
+        return;
+    a->tab = tab;
+    a->top = 0;
+    a->sel = 0;
+    a->row_hover = a->star_hover = -1;
+    if (tab == TAB_WTV)
+        wtv_load(a, true);
+    if (tab == TAB_WRADIO && !a->list[TAB_WRADIO].n && !searching_online(a) && !a->radio_tried) {
+        a->radio_tried = true;
+        radio_search(a, "");
+    }
+    refilter(a);
+    const struct tv_channel *p = playing(a);             /* the channel that plays is chosen in the list when it is there */
+    for (int k = 0; p && k < a->nvis; k++)
+        if (!strcmp(a->list[tab].v[a->vis[k]].url, p->url)) {
+            a->sel = k;
+            show_sel(a);
+            break;
+        }
+    conf_save(a);
+    a->win.redraw = true;
+}
+
+static bool is_fav(const struct app *a, const char *url) { return tvlist_find_url(&a->list[TAB_FAV], url) >= 0; }
+
+static void toggle_fav(struct app *a, const struct tv_channel *c)
+{
+    if (!c)
+        return;
+    int i = tvlist_find_url(&a->list[TAB_FAV], c->url);
+    char name[100];
+    snprintf(name, sizeof(name), "%s", c->name);
+    if (i >= 0) {
+        tvlist_remove(&a->list[TAB_FAV], i);
+        osd(a, "%s is no longer a favourite", name);
+    } else {
+        tvlist_copy_one(&a->list[TAB_FAV], c);
+        osd(a, "%s is a favourite now", name);
+    }
+    a->fav_gen++;
+    conf_save(a);
+    if (a->tab == TAB_FAV)
+        refilter(a);
+}
+
+/* ================================================================ playing ================================================================ */
+
+static void inhibit_sync(struct app *a)
+{
+    if (!a->idle_mgr)
+        return;
+    bool want = a->pl && tvplay_state(a->pl) == TVP_PLAYING && tvplay_info(a->pl)->has_video;     /* (a radio does not keep the screen awake) */
+    if (want && !a->inhibitor) {
+        a->inhibitor = wlc_alloc(a->win.c, &lm_zwp_idle_inhibitor_v1_interface, NULL, a);
+        WLC_SEND(a->win.c, a->idle_mgr, LM_ZWP_IDLE_INHIBIT_MANAGER_V1_REQ_CREATE_INHIBITOR, { .n = a->inhibitor }, { .o = a->win.surface });
+    } else if (!want && a->inhibitor) {
+        WLC_SEND0(a->win.c, a->inhibitor, LM_ZWP_IDLE_INHIBITOR_V1_REQ_DESTROY);
+        wlc_forget(a->win.c, a->inhibitor);
+        a->inhibitor = 0;
+    }
+}
+
+static void stop_stream(struct app *a)
+{
+    tvplay_close(a->pl);
+    a->pl = NULL;
+    tvfetch_cancel(&a->master);
+    tvfetch_cancel(&a->icy);
+    a->icy_next = 0;
+    a->ps = PS_IDLE;
+    a->retry_at = 0;
+    a->win.redraw = true;
+}
+
+static bool is_http(const char *u) { return !strncasecmp(u, "http://", 7) || !strncasecmp(u, "https://", 8); }
+
+static bool is_m3u8(const char *u)
+{
+    size_t n = strcspn(u, "?#");
+    return n >= 5 && !strncasecmp(u + n - 5, ".m3u8", 5);
+}
+
+static void open_stream(struct app *a, const char *url)
+{
+    const struct tv_channel *c = playing(a);
+    if (!c)
+        return;
+    struct tvplay_req r = {
+        .url = url, .user_agent = c->ua[0] ? c->ua : NULL, .referer = c->ref[0] ? c->ref : NULL, .video = c->kind == TV_TV,
+        .w = a->canvas_w, .h = a->canvas_h, .player = ffaudio_players() > 0 ? 0 : -1, .volume = a->muted ? 0 : a->conf.volume,
+    };
+    a->perr[0] = 0;
+    a->pl = tvplay_open(&r, a->perr, sizeof(a->perr));
+    a->ps = a->pl ? PS_PLAYING : PS_IDLE;
+    a->started_ms = now_ms();
+    a->playing_since = 0;
+    a->sserial = 0;
+    memset(a->hist, 0, sizeof(a->hist));
+    tvfetch_cancel(&a->icy);
+    a->icy_title[0] = 0;
+    a->icy_next = is_http(url) && !is_m3u8(url) && c->kind == TV_RADIO ? now_ms() + 25000 : 0;
+    a->win.redraw = true;
+}
+
+/* The picture's size: 1280 x 720 (most streams are no bigger), 1920 x 1080 when the window shows more than 1280 pixels across. */
+static void pick_canvas(struct app *a)
+{
+    int k = wlwin_scale(&a->win);
+    bool big = (a->fullscreen ? a->win.bw : a->win.bw - WLRAIL_W - LIST_W) * k > 1300;
+    a->canvas_w = big ? 1920 : 1280;
+    a->canvas_h = big ? 1080 : 720;
+}
+
+static void start_stream(struct app *a)
+{
+    const struct tv_channel *c = playing(a);
+    if (!c)
+        return;
+    tvplay_close(a->pl);
+    a->pl = NULL;
+    pick_canvas(a);
+    if (is_http(c->url) && is_m3u8(c->url)) {               /* a playlist: its best (or lightest) variant is asked for directly, the others are never opened */
+        char path[PATH_MAX];
+        tvcache_path(path, sizeof(path), "master.m3u8");
+        if (tvfetch_start(&a->master, c->url, path, 15)) {
+            a->ps = PS_RESOLVING;
+            a->started_ms = now_ms();
+            a->perr[0] = 0;
+            a->win.redraw = true;
+            return;
+        }
+    }
+    open_stream(a, c->url);
+}
+
+static void master_done(struct app *a, int r)
+{
+    const struct tv_channel *c = playing(a);
+    if (!c)
+        return;
+    char variant[4096] = "";
+    if (r > 0) {
+        char *text = tvlist_read_file(a->master.out, 1 << 20, NULL);
+        if (text && !tvlist_hls_variant(text, c->url, a->conf.high, variant, sizeof(variant)))
+            variant[0] = 0;
+        free(text);
+    }
+    open_stream(a, variant[0] ? variant : c->url);
+}
+
+static void play(struct app *a, const struct tv_channel *c)
+{
+    if (!c)
+        return;
+    struct tv_list one = { 0 };
+    tvlist_copy_one(&one, c);                               /* (c may be the entry of a list that changes, even a->now itself) */
+    stop_stream(a);
+    tvlist_free(&a->now);
+    a->now = one;
+    if (!a->now.n)
+        return;
+    snprintf(a->conf.last, sizeof(a->conf.last), "%s", a->now.v[0].url);
+    conf_save(a);
+    a->retries = 0;
+    start_stream(a);
+    osd(a, "%s", a->now.v[0].name);
+    for (int k = 0; k < a->nvis; k++)                       /* its row is the one chosen */
+        if (!strcmp(a->list[a->tab].v[a->vis[k]].url, a->now.v[0].url)) {
+            a->sel = k;
+            show_sel(a);
+            break;
+        }
+}
+
+static void stop_or_play(struct app *a)
+{
+    if (a->ps != PS_IDLE || a->retry_at) {
+        stop_stream(a);
+        osd(a, "Stopped");
+    } else if (playing(a)) {
+        a->retries = 0;
+        start_stream(a);
+    } else if (a->sel >= 0 && a->sel < a->nvis) {
+        play(a, &a->list[a->tab].v[a->vis[a->sel]]);
+    }
+}
+
+static void set_volume(struct app *a, int v)
+{
+    a->conf.volume = LM_CLAMP(v, 0, 150);
+    a->muted = false;
+    tvplay_set_volume(a->pl, a->conf.volume);
+    osd(a, "Volume %d%%", a->conf.volume);
+    conf_save(a);
+}
+
+static void toggle_mute(struct app *a)
+{
+    a->muted = !a->muted;
+    tvplay_set_volume(a->pl, a->muted ? 0 : a->conf.volume);
+    osd(a, a->muted ? "Sound off" : "Sound on (%d%%)", a->conf.volume);
+}
+
+static void set_fullscreen(struct app *a, bool on)
+{
+    if (on == a->fullscreen)
+        return;
+    a->fullscreen = on;
+    if (on)
+        WLC_SEND(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_SET_FULLSCREEN, { .o = 0 });
+    else
+        WLC_SEND0(a->win.c, a->win.toplevel, LM_XDG_TOPLEVEL_REQ_UNSET_FULLSCREEN);
+    a->win.redraw = true;
+}
+
+/* The next / previous channel of the list (full screen: Up / Down). */
+static void zap(struct app *a, int d)
+{
+    if (!a->nvis)
+        return;
+    int at = -1;
+    const struct tv_channel *p = playing(a);
+    for (int k = 0; p && k < a->nvis; k++)
+        if (!strcmp(a->list[a->tab].v[a->vis[k]].url, p->url))
+            at = k;
+    at = at < 0 ? (d > 0 ? 0 : a->nvis - 1) : (at + d + a->nvis) % a->nvis;
+    a->sel = at;
+    show_sel(a);
+    play(a, &a->list[a->tab].v[a->vis[at]]);
+}
+
+/* Called every loop turn: the stream's news, retries, the fetches. */
+static void tick(struct app *a)
+{
+    int64_t now = now_ms();
+    if (a->pl) {
+        enum tvplay_state before = tvplay_state(a->pl);
+        unsigned serial;
+        if (tvplay_pump(a->pl, now))
+            a->win.redraw = true;
+        tvplay_frame(a->pl, &serial);
+        if (serial != a->sserial)
+            a->win.redraw = true;
+        enum tvplay_state st = tvplay_state(a->pl);
+        if (st == TVP_PLAYING && before != TVP_PLAYING)
+            a->playing_since = now;
+        if (st == TVP_PLAYING && a->playing_since && now - a->playing_since > 30000)
+            a->retries = 0;                                 /* it played for a while: a later break may be retried again */
+        if (st == TVP_FAILED || st == TVP_ENDED) {
+            snprintf(a->perr, sizeof(a->perr), "%s", tvplay_error(a->pl));
+            bool again = st == TVP_ENDED || (a->retries == 0 && a->playing_since);
+            tvplay_close(a->pl);
+            a->pl = NULL;
+            a->ps = PS_IDLE;
+            if (again && a->retries < RETRIES) {
+                a->retries++;
+                a->retry_at = now + 1500 * a->retries;
+            }
+            a->win.redraw = true;
+        }
+        if (a->pl && st == TVP_PLAYING && tvplay_info(a->pl)->has_audio && now - a->hist_ms >= 80) {
+            float l, r;
+            tvplay_level(a->pl, &l, &r);
+            memmove(a->hist, a->hist + 1, sizeof(a->hist) - sizeof(a->hist[0]));
+            a->hist[63] = (l + r) / 2;
+            a->hist_ms = now;
+            if (!tvplay_info(a->pl)->has_video)
+                a->win.redraw = true;
+        }
+    }
+    if (a->retry_at && now >= a->retry_at) {
+        a->retry_at = 0;
+        start_stream(a);
+    }
+    if (a->icy_next && now >= a->icy_next && !a->icy.pid && a->pl && tvplay_state(a->pl) == TVP_PLAYING && playing(a)) {
+        char path[PATH_MAX];                                /* what the radio plays now: every 25 seconds */
+        tvcache_path(path, sizeof(path), "icy.bin");
+        tvfetch_icy_start(&a->icy, playing(a)->url, path);
+        a->icy_next = now + 25000;
+    }
+    if (a->icy.pid) {
+        int r = tvfetch_poll(&a->icy);
+        if (r > 0) {
+            char hdr[PATH_MAX + 8], t[200];
+            snprintf(hdr, sizeof(hdr), "%s.hdr", a->icy.out);
+            if (tvlist_icy_title(hdr, a->icy.out, t, sizeof(t)) && strcmp(t, a->icy_title)) {
+                snprintf(a->icy_title, sizeof(a->icy_title), "%s", t);
+                a->win.redraw = true;
+            } else if (!t[0]) {
+                a->icy_next = 0;                            /* the stream does not tell: no more questions */
+            }
+            unlink(a->icy.out);
+            unlink(hdr);
+        } else if (r < 0) {
+            a->icy_next = 0;
+        }
+    }
+    if (a->master.pid) {
+        int r = tvfetch_poll(&a->master);
+        if (r)
+            master_done(a, r);
+    }
+    if (a->wtv.pid) {
+        int r = tvfetch_poll(&a->wtv);
+        if (r > 0) {
+            tvlist_free(&a->list[TAB_WTV]);
+            wtv_load(a, false);
+        } else if (r < 0) {
+            snprintf(a->lmsg[TAB_WTV], sizeof(a->lmsg[0]), a->list[TAB_WTV].n ? "Could not fetch a newer list; this one is older than a week."
+                                                                              : "Could not fetch the list of channels (no connection?).");
+            a->win.redraw = true;
+        }
+    }
+    if (searching_online(a)) {
+        bool busy = false;
+        for (int i = 0; i < 3; i++)
+            if (a->radio[i].pid)
+                busy |= tvfetch_poll(&a->radio[i]) == 0;
+        if (!busy)
+            radio_answers(a);
+    }
+    if (a->osd_until && now >= a->osd_until) {
+        a->osd_until = 0;
+        a->win.redraw = true;
+    }
+    if (a->digits && now - a->digit_ms > 1300) {            /* the number typed is complete */
+        int n = a->digits;
+        a->digits = 0;
+        if (n >= 1 && n <= a->nvis) {
+            a->sel = n - 1;
+            show_sel(a);
+            play(a, &a->list[a->tab].v[a->vis[n - 1]]);
+        } else {
+            osd(a, "There is no channel %d in this list", n);
+        }
+    }
+    inhibit_sync(a);
+}
+
+/* ================================================================ painting ================================================================ */
+
+static void view_rect(const struct app *a, int *x, int *y, int *w, int *h)
+{
+    if (a->fullscreen) {
+        *x = *y = 0;
+        *w = a->win.bw;
+        *h = a->win.bh;
+        return;
+    }
+    *x = WLRAIL_W + LIST_W;
+    *y = 0;
+    *w = LM_MAX(a->win.bw - *x, 1);
+    *h = LM_MAX(a->win.bh - STAT_H, 1);
+}
+
+/* the picture fitted into the view, 16:9 like the canvas */
+static void pic_rect(const struct app *a, int vx, int vy, int vw, int vh, int *x, int *y, int *w, int *h)
+{
+    int cw = a->canvas_w ? a->canvas_w : 16, ch = a->canvas_h ? a->canvas_h : 9;
+    *w = vw;
+    *h = (int)((long long)vw * ch / cw);
+    if (*h > vh) {
+        *h = vh;
+        *w = (int)((long long)vh * cw / ch);
+    }
+    *x = vx + (vw - *w) / 2;
+    *y = vy + (vh - *h) / 2;
+}
+
+/* a five-pointed star, filled or as a rim, in a box of `s` pixels */
+static void star(struct wlwin *w, int x, int y, int s, uint32_t c, bool filled)
+{
+    float px[10], py[10], cx = x + s / 2.0f, cy = y + s / 2.0f + s * 0.04f, R = s / 2.0f, r = R * 0.45f;
+    for (int i = 0; i < 10; i++) {
+        float ang = (float)(-M_PI / 2 + i * M_PI / 5), rad = i % 2 ? r : R;
+        px[i] = cx + rad * cosf(ang);
+        py[i] = cy + rad * sinf(ang);
+    }
+    if (!filled) {
+        for (int i = 0; i < 10; i++)
+            wlrail_line(w, (int)lroundf(px[i]), (int)lroundf(py[i]), (int)lroundf(px[(i + 1) % 10]), (int)lroundf(py[(i + 1) % 10]), 1, c);
+        return;
+    }
+    for (int yy = y; yy < y + s; yy++) {                    /* scan lines: the inside of the polygon (even-odd) */
+        float sy = yy + 0.5f, xs[10];
+        int n = 0;
+        for (int i = 0; i < 10; i++) {
+            int j = (i + 1) % 10;
+            if ((py[i] <= sy && py[j] > sy) || (py[j] <= sy && py[i] > sy))
+                xs[n++] = px[i] + (sy - py[i]) / (py[j] - py[i]) * (px[j] - px[i]);
+        }
+        for (int i = 1; i < n; i++)
+            for (int k = i; k > 0 && xs[k] < xs[k - 1]; k--) {
+                float t = xs[k];
+                xs[k] = xs[k - 1];
+                xs[k - 1] = t;
+            }
+        for (int i = 0; i + 1 < n; i += 2)
+            wlwin_fill(w, (int)lroundf(xs[i]), yy, LM_MAX(1, (int)lroundf(xs[i + 1]) - (int)lroundf(xs[i])), 1, c);
+    }
+}
+
+static void ic_tv(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_round_fill(w, cx - 9, cy - 5, 18, 13, 3, c);
+    wlwin_round_fill(w, cx - 7, cy - 3, 14, 9, 1, bg);
+    wlrail_line(w, cx - 4, cy - 10, cx, cy - 6, 2, c);
+    wlrail_line(w, cx + 4, cy - 10, cx, cy - 6, 2, c);
+}
+
+static void ic_radio(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_round_fill(w, cx - 9, cy - 4, 18, 12, 3, c);
+    wlwin_round_fill(w, cx - 7, cy - 1, 7, 7, 4, bg);
+    wlwin_fill(w, cx + 2, cy - 1, 5, 2, bg);
+    wlwin_fill(w, cx + 2, cy + 3, 5, 2, bg);
+    wlrail_line(w, cx - 6, cy - 5, cx + 6, cy - 10, 2, c);
+}
+
+static void ic_star(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    star(w, cx - 9, cy - 9, 18, c, true);
+}
+
+static void ic_stop(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_round_fill(w, cx - 6, cy - 6, 12, 12, 2, c);
+}
+
+static void ic_play(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    for (int i = 0; i < 12; i++) {                          /* a triangle pointing right */
+        int h = 14 - i * 14 / 12;
+        wlwin_fill(w, cx - 5 + i, cy - h / 2, 1, LM_MAX(1, h), c);
+    }
+}
+
+static void ic_speaker(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg, bool off)
+{
+    (void)bg;
+    wlwin_fill(w, cx - 8, cy - 3, 4, 6, c);
+    for (int i = 0; i < 5; i++)
+        wlwin_fill(w, cx - 4 + i, cy - 3 - i, 1, 6 + 2 * i, c);
+    if (off) {
+        wlrail_line(w, cx + 3, cy - 4, cx + 9, cy + 4, 2, c);
+        wlrail_line(w, cx + 9, cy - 4, cx + 3, cy + 4, 2, c);
+    } else {
+        wlrail_line(w, cx + 4, cy - 3, cx + 4, cy + 3, 2, c);
+        wlrail_line(w, cx + 7, cy - 6, cx + 8, cy, 2, c);
+        wlrail_line(w, cx + 8, cy, cx + 7, cy + 6, 2, c);
+    }
+}
+
+static void ic_sound(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg) { ic_speaker(w, cx, cy, c, bg, false); }
+static void ic_muted(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg) { ic_speaker(w, cx, cy, c, bg, true); }
+
+static void ic_full(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sy = -1; sy <= 1; sy += 2) {
+            int x = cx + sx * 8, y = cy + sy * 7;
+            wlwin_fill(w, sx < 0 ? x : x - 5, y - (sy > 0), 6, 2, c);
+            wlwin_fill(w, x - (sx > 0), sy < 0 ? y : y - 5, 2, 6, c);
+        }
+}
+
+static void rails(const struct app *a, struct wlrail *L)
+{
+    memset(L, 0, sizeof(*L));
+    L->y1 = a->win.bh > 0 ? a->win.bh : 400;
+    L->n = RB_N;
+    bool active = a->ps != PS_IDLE || a->retry_at;
+    static const char *const tips[RB_N] = { "Estonia  Ctrl+1", "Favourites  Ctrl+2", "World TV  Ctrl+3", "World radio  Ctrl+4", NULL, NULL, "Full screen  F", "Help  F1" };
+    L->it[RB_EE] = (struct wlrail_item){ .tip = tips[RB_EE], .text = "EE", .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit };
+    L->it[RB_FAV] = (struct wlrail_item){ .tip = tips[RB_FAV], .icon = ic_star, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit };
+    L->it[RB_WTV] = (struct wlrail_item){ .tip = tips[RB_WTV], .icon = ic_tv, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit };
+    L->it[RB_WRADIO] = (struct wlrail_item){ .tip = tips[RB_WRADIO], .icon = ic_radio, .base = lm_theme.btn_purple, .lite = lm_theme.btn_purple_lit };
+    L->it[RB_STOP] = (struct wlrail_item){ .tip = active ? "Stop  Space" : "Play  Space", .icon = active ? ic_stop : ic_play, .base = lm_theme.btn_red,
+                                           .lite = lm_theme.btn_red_lit, .gap = true, .idle = !active && !playing(a) && !a->nvis };
+    L->it[RB_MUTE] = (struct wlrail_item){ .tip = a->muted ? "Sound on  M" : "Sound off  M", .icon = a->muted ? ic_muted : ic_sound, .base = lm_theme.btn_slate,
+                                           .lite = lm_theme.btn_slate_lit, .lit = a->muted };
+    L->it[RB_FULL] = (struct wlrail_item){ .tip = tips[RB_FULL], .icon = ic_full, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit };
+    L->it[RB_HELP] = (struct wlrail_item){ .tip = tips[RB_HELP], .text = "?", .base = lm_theme.btn_grey, .lite = lm_theme.btn_slate_lit, .bottom = true };
+    for (int i = 0; i < RB_N; i++)
+        L->it[i].show = true;
+    for (int t = 0; t < TAB_N; t++)
+        L->it[t].lit = a->tab == t;
+}
+
+/* the search field's box and the list's top */
+static void search_rect(const struct app *a, int *x, int *y, int *w, int *h)
+{
+    (void)a;
+    *x = WLRAIL_W + 10;
+    *y = 32;
+    *w = LIST_W - 20;
+    *h = 26;
+}
+
+static void row_rect(const struct app *a, int k, int *x, int *y, int *w, int *h)
+{
+    struct wlsbar s = { 0 };
+    s.n = a->nvis;
+    s.vis = rows_visible(a);
+    s.h = a->win.bh - HEAD_H;
+    *x = WLRAIL_W;
+    *y = HEAD_H + (k - a->top) * ROW_H;
+    *w = LIST_W - (wlsbar_on(&s) ? wlsbar_w() : 0);
+    *h = ROW_H;
+}
+
+static struct wlsbar list_sbar(const struct app *a)
+{
+    struct wlsbar s = { .x = WLRAIL_W + LIST_W - wlsbar_w(), .y = HEAD_H, .w = wlsbar_w(), .h = a->win.bh - HEAD_H, .n = a->nvis, .vis = rows_visible(a), .top = a->top };
+    return s;
+}
+
+static void paint_list(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    int lx = WLRAIL_W;
+    wlwin_fill(w, lx, 0, LIST_W, w->bh, lm_theme.background);
+    wlwin_fill(w, lx + LIST_W - 1, 0, 1, w->bh, lm_theme.divider);
+    char head[96];
+    snprintf(head, sizeof(head), "%s", TAB_NAME[a->tab]);
+    wlwin_text_bold(w, lx + 12, 8, head, 1, lm_theme.text_bright, LIST_W - 100);
+    char count[48];
+    snprintf(count, sizeof(count), a->nvis == a->list[a->tab].n ? "%d" : "%d of %d", a->nvis, a->list[a->tab].n);
+    wlwin_text_small(w, lx + LIST_W - 12 - (int)(lm_font_text_width(count) * 0.85), 10, count, 0.85, lm_theme.text_dim, 0);
+    int sx, sy, sw, sh;
+    search_rect(a, &sx, &sy, &sw, &sh);
+    wlwin_round_fill(w, sx, sy, sw, sh, sh / 2, a->search_focus ? lm_theme.accent : lm_theme.border);
+    wlwin_round_fill(w, sx + 1, sy + 1, sw - 2, sh - 2, sh / 2 - 1, lm_theme.field);
+    const char *q = a->query[a->tab];
+    if (!q[0] && !a->search_focus)
+        wlwin_text(w, sx + 12, sy + (sh - LM_FONT_H) / 2, a->tab == TAB_WRADIO ? "Name, genre or country + Enter" : "Search", 1, lm_theme.text_dim, sw - 24);
+    else
+        wltext_paint(w, sx + 12, sy + (sh - LM_FONT_H) / 2, sw - 24, a->query[a->tab], a->search_focus, lm_theme.text_soft, lm_theme.button_hover, lm_theme.text_bright);
+    const char *msg = a->lmsg[a->tab];
+    if (!msg[0] && a->tab == TAB_FAV && !a->list[TAB_FAV].n)
+        msg = "Star a channel (S, or the star of its row) to keep it here.";
+    if (!msg[0] && a->tab == TAB_EE)
+        msg = "ERR's own channels, free to watch.";
+    wlwin_text_small(w, lx + 12, sy + sh + 4, msg, 0.8, lm_theme.text_dim, LIST_W - 24);
+    const struct tv_channel *p = playing(a);
+    int vis = rows_visible(a);
+    for (int k = a->top; k < a->nvis && k < a->top + vis + 1; k++) {
+        int x, y, rw, rh;
+        row_rect(a, k, &x, &y, &rw, &rh);
+        if (y >= w->bh)
+            break;
+        const struct tv_channel *c = &a->list[a->tab].v[a->vis[k]];
+        bool now = p && !strcmp(p->url, c->url);
+        if (k == a->sel)
+            wlwin_round_fill(w, x + 4, y + 1, rw - 8, rh - 2, 8, a->search_focus ? lm_theme.control : lm_theme.button_hover);
+        else if (k == a->row_hover)
+            wlwin_round_fill(w, x + 4, y + 1, rw - 8, rh - 2, 8, lm_theme.control);
+        if (now)
+            wlwin_round_fill(w, x + 5, y + 8, 4, rh - 16, 2, lm_theme.accent);
+        char num[16];
+        snprintf(num, sizeof(num), "%d", k + 1);
+        int nw = (int)(lm_font_text_width(num) * 0.75);
+        wlwin_text_small(w, x + 38 - nw, y + 6, num, 0.75, lm_theme.text_dim, 0);
+        if (c->kind == TV_RADIO)
+            ic_radio(w, x + 26, y + 30, now ? lm_theme.accent : lm_theme.text_dim, k == a->sel ? lm_theme.button_hover : lm_theme.background);
+        else
+            ic_tv(w, x + 26, y + 30, now ? lm_theme.accent : lm_theme.text_dim, k == a->sel ? lm_theme.button_hover : lm_theme.background);
+        int tx = x + 46, tw = rw - 46 - 30;
+        (now ? wlwin_text_bold : wlwin_text)(w, tx, y + 5, c->name, 1, now ? lm_theme.text_bright : lm_theme.text, tw);
+        char sub[300];
+        const char *grp = a->tab == TAB_EE ? "" : c->group;
+        snprintf(sub, sizeof(sub), "%s%s%s", grp, grp[0] && c->note[0] ? " · " : "", c->note);
+        wlwin_text_small(w, tx, y + 24, sub, 0.8, lm_theme.text_dim, tw);
+        bool fav = is_fav(a, c->url);
+        if (fav || k == a->row_hover || k == a->star_hover)
+            star(w, x + rw - 28, y + 13, 18, fav ? lm_theme.warn : k == a->star_hover ? lm_theme.text : lm_theme.text_dim, fav);
+    }
+    if (!a->nvis) {
+        const char *empty = a->list[a->tab].n ? "Nothing matches the search." : a->tab == TAB_FAV ? "No favourites yet." : searching_online(a) || a->wtv.pid ? "" : "The list is empty.";
+        wlwin_text(w, lx + 16, HEAD_H + 12, empty, 1, lm_theme.text_dim, LIST_W - 32);
+    }
+    struct wlsbar s = list_sbar(a);
+    wlsbar_paint(w, &s, a->sb_hot || a->sb_grab >= 0);
+}
+
+/* nearest-neighbour scaling of the picture into a buffer of the physical size it is shown at (made again only for a new picture or another size) */
+static void scale_into(struct app *a, const uint32_t *src, int sw, int sh, int dw, int dh)
+{
+    if (dw <= 0 || dh <= 0)
+        return;
+    if (a->sw != dw || a->sh != dh || !a->scaled) {
+        uint32_t *n = realloc(a->scaled, (size_t)dw * (size_t)dh * 4);
+        if (!n)
+            return;
+        a->scaled = n;
+        a->sw = dw;
+        a->sh = dh;
+    }
+    static int *xm;
+    static int xm_n;
+    if (xm_n < dw) {
+        int *n = realloc(xm, (size_t)dw * sizeof(int));
+        if (!n)
+            return;
+        xm = n;
+        xm_n = dw;
+    }
+    for (int x = 0; x < dw; x++)
+        xm[x] = (int)((long long)x * sw / dw);
+    for (int y = 0; y < dh; y++) {
+        const uint32_t *s = src + (size_t)((long long)y * sh / dh) * (size_t)sw;
+        uint32_t *d = a->scaled + (size_t)y * (size_t)dw;
+        if (dw == sw)
+            memcpy(d, s, (size_t)dw * 4);
+        else
+            for (int x = 0; x < dw; x++)
+                d[x] = s[xm[x]];
+    }
+}
+
+static void centred(struct wlwin *w, int cx, int y, const char *s, int scale, uint32_t c, int maxw, bool bold)
+{
+    int tw = (bold ? lm_font_text_width_bold(s) : lm_font_text_width(s)) * scale;
+    if (tw > maxw)
+        tw = maxw;
+    (bold ? wlwin_text_bold : wlwin_text)(w, cx - tw / 2, y, s, scale, c, maxw);
+}
+
+static void paint_radio(struct app *a, int vx, int vy, int vw, int vh)
+{
+    struct wlwin *w = &a->win;
+    const struct tv_channel *c = playing(a);
+    const struct tvplay_info *in = a->pl ? tvplay_info(a->pl) : NULL;
+    for (int y = 0; y < vh; y += 4)                         /* a deep gradient */
+        wlwin_fill(w, vx, vy + y, vw, 4, lm_mix_rgb(0x101828, 0x24163a, (double)y / vh));
+    int cx = vx + vw / 2, y = vy + vh / 2 - 90;
+    centred(w, cx, y, c->name, 2, 0xffffff, vw - 40, true);
+    y += LM_FONT_H * 2 + 14;
+    const char *title = a->icy_title[0] ? a->icy_title : in ? in->title : "";
+    if (title[0]) {
+        centred(w, cx, y, title, 1, 0xffe9a8, vw - 40, false);
+        y += LM_FONT_H + 6;
+    }
+    char line[300] = "";
+    if (in && in->icy_desc[0] && strcmp(in->icy_desc, c->name))
+        snprintf(line, sizeof(line), "%s", in->icy_desc);
+    else if (c->group[0])
+        snprintf(line, sizeof(line), "%s", c->group);
+    centred(w, cx, y, line, 1, 0xa9b4cc, vw - 40, false);
+    int bars = 64, bw = LM_MIN(8, LM_MAX(3, (vw - 80) / bars - 2)), total = bars * (bw + 2), bx = cx - total / 2, base = vy + vh / 2 + 80;
+    for (int i = 0; i < bars; i++) {                         /* the level of the last seconds, scrolling to the left, mirrored */
+        float v = a->hist[i];
+        int h = (int)(sqrtf(v) * 70);
+        uint32_t col = lm_mix_rgb(0x4fb3ff, 0xff7ad9, (double)i / bars);
+        if (h > 0) {
+            wlwin_round_fill(w, bx + i * (bw + 2), base - h, bw, h, bw / 2, col);
+            wlwin_round_fill(w, bx + i * (bw + 2), base + 2, bw, h / 3 + 1, bw / 2, lm_mix_rgb(col, 0x101828, 0.6));
+        }
+    }
+}
+
+static void paint_view(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    int vx, vy, vw, vh;
+    view_rect(a, &vx, &vy, &vw, &vh);
+    wlwin_fill(w, vx, vy, vw, vh, 0x000000);
+    const struct tv_channel *c = playing(a);
+    const uint32_t *frame = NULL;
+    unsigned serial = 0;
+    if (a->pl)
+        frame = tvplay_frame(a->pl, &serial);
+    if (c && c->kind == TV_RADIO && a->pl && tvplay_state(a->pl) == TVP_PLAYING) {
+        paint_radio(a, vx, vy, vw, vh);
+    } else if (frame) {
+        int x, y, pw, ph, fw, fh, k = wlwin_scale(w);
+        pic_rect(a, vx, vy, vw, vh, &x, &y, &pw, &ph);
+        tvplay_size(a->pl, &fw, &fh);
+        if (serial != a->sserial || a->sw != pw * k || a->sh != ph * k)
+            scale_into(a, frame, fw, fh, pw * k, ph * k);
+        a->sserial = serial;
+        if (a->scaled && a->sw == pw * k && a->sh == ph * k)
+            wlwin_blit_px(w, x, y, a->scaled, a->sw, a->sh, a->sw, vx, vy, vw, vh);
+    }
+    int cx = vx + vw / 2, cy = vy + vh / 2;
+    if (!c) {
+        centred(w, cx, cy - 40, "Television and radio", 2, 0xe8ecf4, vw - 40, true);
+        centred(w, cx, cy + 4, "Choose a channel at the left, or press Enter.", 1, 0x9aa3b5, vw - 40, false);
+        centred(w, cx, cy + 26, "World TV and World radio list thousands of free channels.", 1, 0x9aa3b5, vw - 40, false);
+    } else if (!frame || !a->pl || tvplay_state(a->pl) != TVP_PLAYING) {
+        bool radio_on = c->kind == TV_RADIO && a->pl && tvplay_state(a->pl) == TVP_PLAYING;
+        if (!radio_on) {
+            const char *what = a->ps == PS_RESOLVING || (a->pl && tvplay_state(a->pl) == TVP_CONNECTING) ? "Connecting..." : a->retry_at ? "The stream broke off: trying again..." : a->perr[0] ? a->perr : "Stopped";
+            if (!frame) {
+                centred(w, cx, cy - 30, c->name, 2, 0xffffff, vw - 40, true);
+                centred(w, cx, cy + 10, what, 1, a->perr[0] && !a->retry_at && a->ps == PS_IDLE ? 0xff9a8a : 0xb8c0d0, vw - 40, false);
+            }
+        }
+    }
+    int64_t now = now_ms();
+    if (a->osd_until > now && a->osd[0]) {                  /* what just changed, at the top of the picture */
+        int tw = LM_MIN(lm_font_text_width_bold(a->osd) + 28, vw - 20);
+        wlwin_round_fill(w, vx + (vw - tw) / 2, vy + 14, tw, 30, 15, 0x202634);
+        wlwin_text_bold(w, vx + (vw - tw) / 2 + 14, vy + 14 + (30 - LM_FONT_H) / 2, a->osd, 1, 0xffffff, tw - 28);
+    }
+    if (a->digits) {
+        char n[16];
+        snprintf(n, sizeof(n), "%d", a->digits);
+        wlwin_text_bold(w, vx + vw - 30 - lm_font_text_width_bold(n) * 3, vy + 20, n, 3, 0x7dff9a, 0);
+    }
+}
+
+static void vol_rect(const struct app *a, int *x, int *y, int *w, int *h)
+{
+    *w = VOL_W;
+    *h = 6;
+    *x = a->win.bw - VOL_W - 16;
+    *y = a->win.bh - STAT_H / 2 - 3;
+}
+
+static void paint_status(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    int vx, vy, vw, vh;
+    view_rect(a, &vx, &vy, &vw, &vh);
+    int y = w->bh - STAT_H;
+    wlwin_fill(w, vx, y, vw, STAT_H, lm_theme.bar);
+    char line[400] = "";
+    const struct tv_channel *c = playing(a);
+    if (c && a->pl && tvplay_state(a->pl) == TVP_PLAYING) {
+        const struct tvplay_info *in = tvplay_info(a->pl);
+        char v[96] = "", s[64] = "";
+        if (in->has_video && in->vcodec[0])
+            snprintf(v, sizeof(v), " · %s %dx%d%s%.0f%s", in->vcodec, in->src_w, in->src_h, in->fps > 0 ? " " : "", in->fps, in->fps > 0 ? " fps" : "");
+        if (in->has_audio && in->acodec[0])
+            snprintf(s, sizeof(s), " · %s %d kHz", in->acodec, (in->rate + 500) / 1000);
+        snprintf(line, sizeof(line), "%s%s%s", c->name, v, s);
+    } else if (c) {
+        snprintf(line, sizeof(line), "%s · %s", c->name, a->ps == PS_RESOLVING || a->pl ? "connecting" : a->retry_at ? "trying again" : "stopped");
+    } else {
+        snprintf(line, sizeof(line), "Nothing plays");
+    }
+    int vxr, vyr, vwr, vhr;
+    vol_rect(a, &vxr, &vyr, &vwr, &vhr);
+    wlwin_text(w, vx + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, lm_theme.text_soft, vxr - vx - 80);
+    char vol[24];
+    snprintf(vol, sizeof(vol), a->muted ? "off" : "%d%%", a->conf.volume);
+    wlwin_text_small(w, vxr - 8 - (int)(lm_font_text_width(vol) * 0.85), y + (STAT_H - LM_FONT_H) / 2 + 2, vol, 0.85, lm_theme.text_dim, 0);
+    wlwin_round_fill(w, vxr, vyr, vwr, vhr, 3, lm_theme.control);
+    int fill = vwr * a->conf.volume / 150;
+    wlwin_round_fill(w, vxr, vyr, fill, vhr, 3, a->muted ? lm_theme.text_dim : lm_theme.accent);
+    wlwin_fill(w, vxr + vwr * 100 / 150, vyr - 3, 1, vhr + 6, lm_theme.text_dim);         /* where 100 % is */
+    wlwin_round_fill(w, vxr + fill - 6, vyr - 4, 12, 14, 6, lm_theme.text_bright);
+}
+
+/* ---- the help ---- */
+
+static const char *const HP_WELCOME[] = {
+    "# Television and radio",
+    "This program plays TV channels and radio stations that are free to watch and to listen to on the internet.",
+    "",
+    "- Estonia: ERR's own channels: ETV, ETV2 and ETV+ with their pictures, and the ERR radios (Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4, Raadio Tallinn, the R2 and KlaRa channels).",
+    "- World TV: the free TV channels of the whole world, from the iptv-org project's list (github.com/iptv-org/iptv). The list is fetched once and kept for a week; the search finds a channel by its name or its country.",
+    "- World radio: the stations of radio-browser.info, a database that radio listeners keep. At first the most liked ones; type a name, a genre (jazz, rock, news) or a country and press Enter.",
+    "- Favourites: the channels you starred.",
+    "",
+    "Some programmes are not allowed on the internet: ETV then shows a picture that says so for as long as the programme lasts. Some channels of the world lists show only in their own country, and some of their addresses no longer work: the program says what the server answered.",
+};
+static const char *const HP_KEYS[] = {
+    "# Keys",
+    "|Up, Down|Choose in the list (full screen: the next or the previous channel)",
+    "|Enter|Play the channel chosen",
+    "|1 .. 9|Play the channel with that number (type two digits quickly for 10 and more)",
+    "|Space|Stop / play again",
+    "|M|Sound off / on",
+    "|+, -|Louder, softer (also the mouse wheel over the picture)",
+    "|F, F11, double click|Full screen; Esc leaves it",
+    "|S|Star the channel that plays (a favourite), or take the star away",
+    "|/, Ctrl+F|Search the list",
+    "|Ctrl+1 .. 4|Estonia, Favourites, World TV, World radio",
+    "|F1|This help",
+    "|Ctrl+Q|Quit",
+    "",
+    "A right click on a row or on the picture opens a menu: favourite, copy the address, the quality, full screen.",
+};
+static const char *const HP_HOW[] = {
+    "# How it works",
+    "ffmpeg plays every stream: one ffmpeg gives the picture and the sound, the sound goes to the loudspeakers through pw-cat (PipeWire), paplay or aplay, and the picture waits for the sound so that the words and the lips meet.",
+    "When a TV channel has several qualities, the best one is taken. A right click > Quality: lightest takes the one that needs the least data (for a slow connection).",
+    "A stream that breaks off is opened again by itself, a few times.",
+    "",
+    "# Files",
+    "- Favourites, the volume and the list shown last: ~/.config/mellagui/tv.conf",
+    "- The world lists: ~/.cache/mellagui/tv/",
+    "",
+    "# When nothing plays",
+    "- ffmpeg must be installed (it plays) and curl (it fetches the lists).",
+    "- No sound: pw-cat, paplay or aplay is needed; the picture plays without them.",
+    "- The message under the channel's name is the server's own answer: 403 or 404 means that the address is no longer served to us.",
+};
+static const struct wlhelp_page TV_HELP[] = {
+    { "Welcome", HP_WELCOME, WLHELP_N(HP_WELCOME) },
+    { "Keys", HP_KEYS, WLHELP_N(HP_KEYS) },
+    { "How it works", HP_HOW, WLHELP_N(HP_HOW) },
+};
+
+static void help_rect(const struct app *a, struct wlcard *c)
+{
+    c->w = LM_MIN(820, a->win.bw - 16);
+    c->h = LM_MIN(520, a->win.bh - 16);
+    wlcard_center(&a->win, c);
+}
+
+static void help_paint(struct app *a)
+{
+    struct wlcard c;
+    help_rect(a, &c);
+    wlcard_frame(&a->win, &c, c.w, c.h, "Television and radio - help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlhelp_paint(&a->help, &a->win, &c, a->px, a->py, a->has_pointer);
+    const char *label[1] = { "Close" };
+    uint32_t colour[1] = { lm_theme.btn_blue };
+    wlcard_buttons(&a->win, &c, label, 1, colour, a->help_hover, a->help_down, lm_theme.on_colour);
+}
+
+static void help_open(struct app *a)
+{
+    a->help_open = true;
+    a->help_hover = a->help_down = -1;
+    a->search_focus = false;
+    wlhelp_open(&a->help);
+    a->win.redraw = true;
+}
+
+static void help_close(struct app *a)
+{
+    a->help_open = false;
+    a->help.grab = -1;
+    wlcard_drag_release(&a->win);
+    a->win.redraw = true;
+}
+
+/* ---- the dump for the tests ---- */
+
+static void dump_word(FILE *f, const char *key, const char *s)
+{
+    fprintf(f, " %s=", key);
+    for (; *s; s++)
+        fputc(*s == ' ' ? '_' : *s == '\n' ? '_' : *s, f);
+}
+
+static void write_dump(struct app *a)
+{
+    if (!g_dump)
+        return;
+    char tmp[PATH_MAX];
+    snprintf(tmp, sizeof(tmp), "%.*s.new", PATH_MAX - 8, g_dump);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return;
+    const struct tv_channel *c = playing(a);
+    static const char *const st[] = { "connecting", "playing", "ended", "failed" };
+    fprintf(f, "state tab=%d n=%d vis=%d sel=%d top=%d fav=%d ps=%d stream=%s frames=%u audio=%.2f full=%d volume=%d muted=%d help=%d search=%d retries=%d",
+            a->tab, a->list[a->tab].n, a->nvis, a->sel, a->top, a->list[TAB_FAV].n, a->ps, a->pl ? st[tvplay_state(a->pl)] : "none", a->pl ? tvplay_frames(a->pl) : 0,
+            a->pl ? tvplay_audio_seconds(a->pl) : 0.0, a->fullscreen, a->conf.volume, a->muted, a->help_open, a->search_focus, a->retries);
+    dump_word(f, "name", c ? c->name : "");
+    dump_word(f, "query", a->query[a->tab]);
+    fputc('\n', f);
+    if (a->pl) {
+        const struct tvplay_info *in = tvplay_info(a->pl);
+        fprintf(f, "info video=%d audio=%d w=%d h=%d", in->has_video, in->has_audio, in->src_w, in->src_h);
+        dump_word(f, "vcodec", in->vcodec);
+        dump_word(f, "acodec", in->acodec);
+        dump_word(f, "title", a->icy_title[0] ? a->icy_title : in->title);
+        fputc('\n', f);
+    }
+    if (a->perr[0]) {
+        fprintf(f, "error");
+        dump_word(f, "text", a->perr);
+        fputc('\n', f);
+    }
+    int vx, vy, vw, vh;
+    view_rect(a, &vx, &vy, &vw, &vh);
+    fprintf(f, "view %d %d %d %d\n", vx, vy, vw, vh);
+    int sx, sy, sw, sh;
+    search_rect(a, &sx, &sy, &sw, &sh);
+    fprintf(f, "searchbox %d %d %d %d\n", sx, sy, sw, sh);
+    struct wlrail L;
+    rails(a, &L);
+    int ry[WLRAIL_MAX];
+    wlrail_layout(&L, ry);
+    for (int i = 0; i < L.n; i++)
+        if (ry[i] >= 0)
+            fprintf(f, "rail %d %d %d %d %d\n", i, L.x + (WLRAIL_W - WLRAIL_D) / 2, ry[i], WLRAIL_D, WLRAIL_D);
+    for (int k = a->top; k < a->nvis && k < a->top + rows_visible(a); k++) {
+        int x, y, rw, rh;
+        row_rect(a, k, &x, &y, &rw, &rh);
+        const struct tv_channel *ch = &a->list[a->tab].v[a->vis[k]];
+        fprintf(f, "row %d %d %d %d %d star=%d,%d fav=%d", k, x, y, rw, rh, x + rw - 19, y + 22, is_fav(a, ch->url));
+        dump_word(f, "name", ch->name);
+        fputc('\n', f);
+    }
+    if (a->help_open) {
+        struct wlcard hc;
+        help_rect(a, &hc);
+        wlhelp_dump(&a->help, f, &hc);
+    }
+    if (fclose(f) == 0)
+        rename(tmp, g_dump);
+}
+
+static uint64_t fnv(uint64_t h, const void *p, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        h = (h ^ ((const uint8_t *)p)[i]) * 1099511628211ull;
+    return h;
+}
+
+/* Everything the rail and the list show. */
+static uint64_t side_signature(const struct app *a)
+{
+    const struct tv_channel *p = playing(a);
+    int v[] = { a->win.bw, a->win.bh, a->win.pw, a->win.ph, a->tab, a->top, a->sel, a->row_hover, a->star_hover, a->search_focus, a->nvis, a->list[a->tab].n,
+                (int)a->fav_gen, a->ps != PS_IDLE || a->retry_at, a->muted, a->sb_hot, a->sb_grab >= 0, a->hover, (int)a->look_gen, a->ran.down,
+                (int)wltext_cursor(a->query[a->tab]), searching_online(a), a->wtv.pid != 0, (int)lm_theme.background, (int)lm_theme.bar };
+    uint64_t h = fnv(1469598103934665603ull, v, sizeof(v));
+    h = fnv(h, a->ran.d, sizeof(a->ran.d));
+    h = fnv(h, a->query[a->tab], strlen(a->query[a->tab]) + 1);
+    h = fnv(h, a->lmsg[a->tab], strlen(a->lmsg[a->tab]) + 1);
+    return p ? fnv(h, p->url, strlen(p->url)) : h;
+}
+
+static void paint(struct wlwin *w)
+{
+    struct app *a = w->data;
+    clamp_top(a);
+    paint_view(a);
+    if (!a->fullscreen) {
+        int sw = (WLRAIL_W + LIST_W) * wlwin_scale(w);
+        sw = LM_MIN(sw, w->pw);
+        uint64_t sig = side_signature(a);
+        size_t need = (size_t)sw * (size_t)w->ph;
+        if (sig == a->side_sig && a->side_px && a->side_cap == need) {
+            for (int y = 0; y < w->ph; y++)
+                memcpy(w->pixels + (size_t)y * (size_t)w->pw, a->side_px + (size_t)y * (size_t)sw, (size_t)sw * 4);
+        } else {
+            paint_list(a);
+            wlwin_fill(w, 0, 0, WLRAIL_W, w->bh, lm_theme.bar);
+            struct wlrail L;
+            rails(a, &L);
+            wlrail_paint(w, &L, &a->ran, a->hover, now_ms(), lm_theme.bar, lm_theme.bar, lm_theme.accent, lm_theme.text);
+            if (a->side_cap != need) {
+                free(a->side_px);
+                a->side_px = malloc(need * 4);
+                a->side_cap = a->side_px ? need : 0;
+            }
+            if (a->side_px) {
+                for (int y = 0; y < w->ph; y++)
+                    memcpy(a->side_px + (size_t)y * (size_t)sw, w->pixels + (size_t)y * (size_t)w->pw, (size_t)sw * 4);
+                a->side_sig = sig;
+            }
+        }
+        paint_status(a);
+    }
+    if (a->help_open)
+        help_paint(a);
+    write_dump(a);
+}
+
+/* ================================================================ input ================================================================ */
+
+static void menu_target(struct app *a, const struct tv_channel *c)
+{
+    tvlist_free(&a->menu_copy);
+    if (c)
+        tvlist_copy_one(&a->menu_copy, c);
+    a->menu_ch = a->menu_copy.n ? &a->menu_copy.v[0] : NULL;
+}
+
+static void open_menu(struct app *a, const struct tv_channel *c)
+{
+    menu_target(a, c);
+    char m[600];
+    bool fav = c && is_fav(a, c->url);
+    const struct tv_channel *p = playing(a);
+    bool this_plays = c && p && !strcmp(p->url, c->url) && (a->ps != PS_IDLE || a->retry_at);
+    snprintf(m, sizeof(m), "%s%s\n%s%s\n%sCopy the address\nQuality: %s\n%s", c ? "" : "~", this_plays ? "Stop" : "Play", c ? "" : "~",
+             fav ? "Remove from the favourites" : "Add to the favourites", c ? "" : "~", a->conf.high ? "best (click: lightest)" : "lightest (click: best)",
+             a->fullscreen ? "Leave full screen" : "Full screen");
+    wlwin_menu(&a->win, m);
+}
+
+static void menu_event(struct wlwin *w, int index)
+{
+    struct app *a = w->data;
+    const struct tv_channel *c = a->menu_ch;
+    const struct tv_channel *p = playing(a);
+    switch (index) {
+    case M_PLAY:
+        if (c && p && !strcmp(p->url, c->url) && (a->ps != PS_IDLE || a->retry_at))
+            stop_or_play(a);
+        else
+            play(a, c);
+        break;
+    case M_FAV: toggle_fav(a, c); break;
+    case M_COPY:
+        if (c) {
+            wlclip_copy(&a->clip, c->url);
+            osd(a, "The address is on the clipboard");
+        }
+        break;
+    case M_QUALITY:
+        a->conf.high = !a->conf.high;
+        conf_save(a);
+        osd(a, a->conf.high ? "Quality: the best" : "Quality: the lightest");
+        if (p && a->ps != PS_IDLE && p->kind == TV_TV && is_m3u8(p->url))
+            start_stream(a);
+        break;
+    case M_FULL: set_fullscreen(a, !a->fullscreen); break;
+    default: break;
+    }
+    w->redraw = true;
+}
+
+static void press_rail(struct app *a, int i)
+{
+    switch (i) {
+    case RB_EE: case RB_FAV: case RB_WTV: case RB_WRADIO: set_tab(a, i); break;
+    case RB_STOP: stop_or_play(a); break;
+    case RB_MUTE: toggle_mute(a); break;
+    case RB_FULL: set_fullscreen(a, true); break;
+    case RB_HELP: help_open(a); break;
+    default: break;
+    }
+}
+
+static int row_at(const struct app *a, double px, double py, bool *on_star)
+{
+    if (a->fullscreen || px < WLRAIL_W || py < HEAD_H)
+        return -1;
+    for (int k = a->top; k < a->nvis && k <= a->top + rows_visible(a); k++) {
+        int x, y, rw, rh;
+        row_rect(a, k, &x, &y, &rw, &rh);
+        if (px >= x && px < x + rw && py >= y && py < y + rh) {
+            if (on_star)
+                *on_star = px >= x + rw - 34;
+            return k;
+        }
+    }
+    return -1;
+}
+
+static bool in_view(const struct app *a, double px, double py)
+{
+    int vx, vy, vw, vh;
+    view_rect(a, &vx, &vy, &vw, &vh);
+    return px >= vx && py >= vy && px < vx + vw && py < vy + vh;
+}
+
+static bool on_volume(const struct app *a, double px, double py)
+{
+    if (a->fullscreen)
+        return false;
+    int x, y, w, h;
+    vol_rect(a, &x, &y, &w, &h);
+    return px >= x - 8 && px < x + w + 8 && py >= a->win.bh - STAT_H;
+}
+
+static void volume_at(struct app *a, double px)
+{
+    int x, y, w, h;
+    vol_rect(a, &x, &y, &w, &h);
+    int v = (int)lround((px - x) * 150 / w / 5) * 5;
+    if (abs(v - 100) <= 4)
+        v = 100;                                            /* 100 % is easy to hit */
+    set_volume(a, v);
+}
+
+static void help_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlcard c;
+    help_rect(a, &c);
+    a->win.redraw = true;
+    if (op == LM_WL_POINTER_EVT_AXIS) {
+        if (args[1].u == 0)
+            wlhelp_scroll(&a->help, &c, lm_fixed_to_double(args[2].f) > 0 ? WLHELP_LH * 3 : -WLHELP_LH * 3);
+        return;
+    }
+    if (op != LM_WL_POINTER_EVT_BUTTON) {
+        if (wlcard_drag_motion(&a->win, &c, a->px, a->py))
+            return;
+        wlhelp_motion(&a->help, &c, a->px, a->py);
+        a->help_hover = wlcard_button_at(&c, 1, (int)a->px, (int)a->py);
+        return;
+    }
+    if (args[3].u != 1)
+        wlrail_release(&a->ran);
+    if (args[2].u != 272)
+        return;
+    int k = wlcard_button_at(&c, 1, (int)a->px, (int)a->py);
+    if (args[3].u == 1) {
+        if (k >= 0)
+            a->help_down = k;
+        else if (!wlcard_drag_press(&a->win, &c, a->px, a->py) && !wlhelp_press(&a->help, &c, a->px, a->py) && !wlcard_has(&c, (int)a->px, (int)a->py))
+            help_close(a);
+        return;
+    }
+    wlcard_drag_release(&a->win);
+    if (a->help_down < 0)
+        wlhelp_release(&a->help, &c, a->px, a->py);
+    else if (a->help_down == k)
+        help_close(a);
+    a->help.grab = -1;
+    a->help_down = -1;
+}
+
+static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args)
+{
+    struct app *a = w->data;
+    if (op == LM_WL_POINTER_EVT_ENTER) {
+        a->px = lm_fixed_to_double(args[2].f);
+        a->py = lm_fixed_to_double(args[3].f);
+        a->has_pointer = true;
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_LEAVE) {
+        a->hover = a->row_hover = a->star_hover = -1;
+        a->has_pointer = false;
+        a->sb_hot = false;
+        wlrail_release(&a->ran);
+        w->redraw = true;
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        a->px = lm_fixed_to_double(args[1].f);
+        a->py = lm_fixed_to_double(args[2].f);
+    }
+    if (a->help_open) {
+        help_pointer(a, op, args);
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_AXIS) {
+        if (args[1].u != 0)
+            return;
+        double v = lm_fixed_to_double(args[2].f);
+        if (in_view(a, a->px, a->py) || on_volume(a, a->px, a->py)) {
+            set_volume(a, a->conf.volume + (v > 0 ? -5 : 5));
+        } else if (a->px >= WLRAIL_W && a->px < WLRAIL_W + LIST_W) {
+            a->top += v > 0 ? 3 : -3;
+            clamp_top(a);
+        }
+        w->redraw = true;
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        if (a->vol_drag) {
+            volume_at(a, a->px);
+            return;
+        }
+        if (a->sb_grab >= 0) {
+            struct wlsbar s = list_sbar(a);
+            a->top = wlsbar_drag(&s, (int)a->py, a->sb_grab);
+            clamp_top(a);
+            w->redraw = true;
+            return;
+        }
+        struct wlrail L;
+        rails(a, &L);
+        int hover = a->fullscreen ? -1 : wlrail_at(&L, a->px, a->py);
+        bool star_on = false;
+        int row = row_at(a, a->px, a->py, &star_on);
+        struct wlsbar s = list_sbar(a);
+        bool sb = !a->fullscreen && wlsbar_has(&s, a->px, a->py);
+        if (hover != a->hover || row != a->row_hover || (star_on ? row : -1) != a->star_hover || sb != a->sb_hot) {
+            a->hover = hover;
+            a->row_hover = row;
+            a->star_hover = star_on ? row : -1;
+            a->sb_hot = sb;
+            w->redraw = true;
+        }
+        return;
+    }
+    if (op != LM_WL_POINTER_EVT_BUTTON)
+        return;
+    uint32_t button = args[2].u;
+    if (args[3].u != 1) {
+        wlrail_release(&a->ran);
+        a->sb_grab = -1;
+        if (a->vol_drag) {
+            a->vol_drag = false;
+            conf_save(a);
+        }
+        w->redraw = true;
+        return;
+    }
+    bool star_on = false;
+    int row = row_at(a, a->px, a->py, &star_on);
+    if (button == 273) {                                    /* the right button: the menu of the row, or of what plays */
+        if (row >= 0)
+            open_menu(a, &a->list[a->tab].v[a->vis[row]]);
+        else if (in_view(a, a->px, a->py))
+            open_menu(a, playing(a));
+        return;
+    }
+    if (button != 272)
+        return;
+    w->redraw = true;
+    if (!a->fullscreen) {
+        struct wlrail L;
+        rails(a, &L);
+        int bi = wlrail_at(&L, a->px, a->py);
+        if (bi >= 0) {
+            wlrail_press(&a->ran, bi, now_ms());
+            if (!L.it[bi].idle)
+                press_rail(a, bi);
+            return;
+        }
+        struct wlsbar s = list_sbar(a);
+        int top = a->top, r = wlsbar_press(&s, a->px, a->py, &top, &a->sb_grab);
+        if (r) {
+            if (r == 2)
+                a->top = top;
+            clamp_top(a);
+            return;
+        }
+        int sx, sy, sw, sh;
+        search_rect(a, &sx, &sy, &sw, &sh);
+        if (a->px >= sx && a->px < sx + sw && a->py >= sy && a->py < sy + sh) {
+            a->search_focus = true;
+            wltext_click(a->query[a->tab], (int)a->px - sx - 12, (w->mods & LM_MOD_SHIFT) != 0);
+            return;
+        }
+        if (on_volume(a, a->px, a->py)) {
+            a->vol_drag = true;
+            volume_at(a, a->px);
+            return;
+        }
+    }
+    a->search_focus = false;
+    if (row >= 0) {
+        const struct tv_channel *c = &a->list[a->tab].v[a->vis[row]];
+        if (star_on) {
+            toggle_fav(a, c);
+            return;
+        }
+        a->sel = row;
+        play(a, c);
+        return;
+    }
+    if (in_view(a, a->px, a->py)) {                         /* a double click: full screen */
+        int64_t now = now_ms();
+        if (now - a->click_ms < lm_metrics.double_click_ms && fabs(a->px - a->click_x) < 6 && fabs(a->py - a->click_y) < 6) {
+            set_fullscreen(a, !a->fullscreen);
+            a->click_ms = 0;
+        } else {
+            a->click_ms = now;
+            a->click_x = a->px;
+            a->click_y = a->py;
+        }
+    }
+}
+
+static void help_key(struct app *a, uint32_t ks)
+{
+    struct wlcard c;
+    help_rect(a, &c);
+    if (ks == LM_KS_Escape || ks == LM_KS_Return || ks == LM_KS_KP_Enter || ks == LM_KS_F1)
+        help_close(a);
+    else if (ks == LM_KS_Left || ks == LM_KS_Right)
+        wlhelp_nav(&a->help, &c, ks == LM_KS_Left ? WLHELP_LEFT : WLHELP_RIGHT, 0);
+    else if (ks == LM_KS_Up || ks == LM_KS_Down)
+        wlhelp_nav(&a->help, &c, ks == LM_KS_Up ? WLHELP_UP : WLHELP_DOWN, 0);
+    else if (ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ks == ' ')
+        wlhelp_nav(&a->help, &c, ks == LM_KS_Page_Up ? WLHELP_PGUP : WLHELP_PGDN, 0);
+    else if (ks == LM_KS_Home || ks == LM_KS_End)
+        wlhelp_nav(&a->help, &c, ks == LM_KS_Home ? WLHELP_HOME : WLHELP_END, 0);
+    else if (ks >= '1' && ks <= '9')
+        wlhelp_nav(&a->help, &c, WLHELP_PAGE, (int)(ks - '1'));
+    a->win.redraw = true;
+}
+
+static void move_sel(struct app *a, int d)
+{
+    if (!a->nvis)
+        return;
+    a->sel = LM_CLAMP(a->sel + d, 0, a->nvis - 1);
+    show_sel(a);
+}
+
+static void search_key(struct app *a, uint32_t ks, uint32_t mods)
+{
+    char *q = a->query[a->tab];
+    if (ks == LM_KS_Escape) {
+        if (q[0]) {
+            q[0] = 0;
+            wltext_end(q);
+            if (a->tab == TAB_WRADIO && a->rdone[0])
+                radio_search(a, "");
+            refilter(a);
+        } else {
+            a->search_focus = false;
+        }
+        return;
+    }
+    if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+        if (a->tab == TAB_WRADIO && strcmp(q, a->rdone)) {
+            radio_search(a, q);
+            return;
+        }
+        a->search_focus = false;
+        if (a->nvis)
+            play(a, &a->list[a->tab].v[a->vis[LM_CLAMP(a->sel, 0, a->nvis - 1)]]);
+        return;
+    }
+    if (ks == LM_KS_Down || ks == LM_KS_Tab) {
+        a->search_focus = false;
+        return;
+    }
+    char before[128];
+    snprintf(before, sizeof(before), "%s", q);
+    if (wltext_edit(&a->clip, q, sizeof(a->query[0]), ks, mods) && strcmp(before, q)) {
+        a->sel = 0;
+        a->top = 0;
+        refilter(a);
+    }
+}
+
+static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *args)
+{
+    struct app *a = w->data;
+    if (op != LM_WL_KEYBOARD_EVT_KEY || args[3].u == 0)
+        return;
+    w->redraw = true;
+    uint32_t code = args[2].u;
+    if (code == MK_PLAYPAUSE || code == MK_PLAYCD || code == MK_STOPCD || code == MK_STOP) {
+        stop_or_play(a);
+        return;
+    }
+    if (code == MK_NEXTSONG || code == MK_PREVSONG) {
+        zap(a, code == MK_NEXTSONG ? 1 : -1);
+        return;
+    }
+    uint32_t ks = lm_keymap_keysym(code, w->mods);
+    if (a->help_open) {
+        help_key(a, ks);
+        return;
+    }
+    char txt[8];
+    int tl = lm_keysym_to_utf8(ks, txt);
+    char c = tl == 1 ? (char)(txt[0] >= 'A' && txt[0] <= 'Z' ? txt[0] + 32 : txt[0]) : 0;
+    if (w->mods & LM_MOD_CTRL) {
+        if (c == 'q')
+            w->running = false;
+        else if (c == 'f') {
+            a->search_focus = true;
+            wltext_select_all(a->query[a->tab]);
+        } else if (c >= '1' && c <= '4')
+            set_tab(a, c - '1');
+        else if (a->search_focus)
+            search_key(a, ks, w->mods);
+        return;
+    }
+    if (a->search_focus && !a->fullscreen) {
+        search_key(a, ks, w->mods);
+        return;
+    }
+    if (ks == LM_KS_F1) {
+        help_open(a);
+    } else if (ks == LM_KS_Escape) {
+        if (a->fullscreen)
+            set_fullscreen(a, false);
+        else if (a->digits)
+            a->digits = 0;
+        else if (a->query[a->tab][0])                       /* the search is emptied */
+            search_key(a, ks, w->mods);
+    } else if (c == 'f' || ks == LM_KS_F1 + 10) {
+        set_fullscreen(a, !a->fullscreen);
+    } else if (ks == LM_KS_Up || ks == LM_KS_Down) {
+        if (a->fullscreen)
+            zap(a, ks == LM_KS_Down ? 1 : -1);
+        else
+            move_sel(a, ks == LM_KS_Down ? 1 : -1);
+    } else if (ks == LM_KS_Page_Up || ks == LM_KS_Page_Down) {
+        if (a->fullscreen)
+            zap(a, ks == LM_KS_Page_Down ? 1 : -1);
+        else
+            move_sel(a, (ks == LM_KS_Page_Down ? 1 : -1) * LM_MAX(1, rows_visible(a) - 1));
+    } else if (ks == LM_KS_Home || ks == LM_KS_End) {
+        move_sel(a, ks == LM_KS_Home ? -1000000 : 1000000);
+    } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+        if (a->sel >= 0 && a->sel < a->nvis)
+            play(a, &a->list[a->tab].v[a->vis[a->sel]]);
+    } else if (c == ' ') {
+        stop_or_play(a);
+    } else if (c == 'm') {
+        toggle_mute(a);
+    } else if (c == '+' || c == '=') {
+        set_volume(a, a->conf.volume + 5);
+    } else if (c == '-') {
+        set_volume(a, a->conf.volume - 5);
+    } else if (c == 's') {
+        toggle_fav(a, playing(a));
+    } else if (c == '/') {
+        if (!a->fullscreen)
+            a->search_focus = true;
+    } else if (c >= '0' && c <= '9') {
+        int64_t now = now_ms();
+        a->digits = a->digits && now - a->digit_ms < 1300 && a->digits < 1000 ? a->digits * 10 + (c - '0') : c - '0';
+        a->digit_ms = now;
+    }
+}
+
+static void look_event(struct wlwin *w)
+{
+    struct app *a = w->data;
+    a->look_gen++;
+}
+
+static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
+{
+    struct app *a = w->data;
+    wlclip_global(&a->clip, w, name, iface, ver);
+    if (!strcmp(iface, "zwp_idle_inhibit_manager_v1"))
+        a->idle_mgr = wlc_bind(w->c, w->registry, name, &lm_zwp_idle_inhibit_manager_v1_interface, 1, NULL, a);
+}
+
+/* ================================================================ the self test ================================================================ */
+
+static int selftest(void)
+{
+    int bad = 0;
+#define CHECK(cond, ...) do { if (!(cond)) { fprintf(stderr, "selftest: " __VA_ARGS__); fputc('\n', stderr); bad++; } } while (0)
+    struct tv_list l = { 0 };
+    /* an iptv-org playlist */
+    const char *m3u = "#EXTM3U\n"
+                      "#EXTINF:-1 tvg-id=\"A.ee@SD\" tvg-logo=\"https://x/a.png\" group-title=\"Estonia\",Alpha TV (1080p) [Geo-blocked]\n"
+                      "#EXTVLCOPT:http-user-agent=Mozilla/5.0 Test\n"
+                      "#EXTVLCOPT:http-referrer=https://alpha.example/\n"
+                      "https://alpha.example/live/index.m3u8\r\n"
+                      "#EXTINF:-1 tvg-id=\"\" tvg-logo=\"\" group-title=\"Undefined\",Beta, the \"comma\" channel\n"
+                      "http://beta.example/s.m3u8\n"
+                      "#EXTINF:-1 group-title=\"Brazil;Portugal\",Café Brasil\n"
+                      "https://cafe.example/c.m3u8\n";
+    CHECK(tvlist_parse_m3u(&l, m3u, TV_TV) == 3 && l.n == 3, "m3u: %d entries", l.n);
+    if (l.n == 3) {
+        CHECK(!strcmp(l.v[0].name, "Alpha TV") && !strcmp(l.v[0].note, "1080p, geo-blocked"), "m3u name/note: '%s' '%s'", l.v[0].name, l.v[0].note);
+        CHECK(!strcmp(l.v[0].group, "Estonia") && !strcmp(l.v[0].logo, "https://x/a.png"), "m3u group/logo");
+        CHECK(!strcmp(l.v[0].ua, "Mozilla/5.0 Test") && !strcmp(l.v[0].ref, "https://alpha.example/"), "m3u ua/ref: '%s' '%s'", l.v[0].ua, l.v[0].ref);
+        CHECK(!strcmp(l.v[0].url, "https://alpha.example/live/index.m3u8"), "m3u url '%s'", l.v[0].url);
+        CHECK(!strcmp(l.v[1].name, "Beta, the \"comma\" channel") && !l.v[1].group[0] && !l.v[1].ua[0], "m3u second: '%s' '%s'", l.v[1].name, l.v[1].group);
+        CHECK(!strcmp(l.v[2].group, "Brazil, Portugal"), "m3u groups: '%s'", l.v[2].group);
+        CHECK(tvlist_match(&l.v[2], "cafe"), "search: accents");
+        CHECK(tvlist_match(&l.v[2], "BRASIL portugal"), "search: two words, case");
+        CHECK(!tvlist_match(&l.v[2], "cafe estonia"), "search: every word must match");
+        CHECK(tvlist_match(&l.v[0], "estonia") && tvlist_match(&l.v[0], ""), "search: the group, empty");
+    }
+    tvlist_free(&l);
+    /* the same stream under two countries: one entry with both */
+    CHECK(tvlist_parse_m3u(&l, "#EXTINF:-1 group-title=\"Austria\",X (Germany)\nhttp://x/1\n#EXTINF:-1 group-title=\"Germany\",X (Germany)\nhttp://x/1\n"
+                               "#EXTINF:-1 group-title=\"Germany\",Y\nhttp://y/1\n", TV_TV) == 2 && l.n == 2 && !strcmp(l.v[0].group, "Austria, Germany"),
+          "m3u: the same address twice (%d, '%s')", l.n, l.n ? l.v[0].group : "");
+    tvlist_free(&l);
+    struct tv_list e = { 0 };
+    tvlist_estonia(&e);
+    CHECK(e.n >= 10 && e.v[0].kind == TV_TV && !strcmp(e.v[0].name, "ETV"), "the Estonian list");
+    struct tv_channel cyr = { .name = "Радио Вера", .group = "", .note = "" };
+    CHECK(tvlist_match(&cyr, "радио") && tvlist_match(&cyr, "РАДИО"), "search: Cyrillic");
+    struct tv_channel ee = { .name = "Õhtu Äärel", .group = "Šveits", .note = "" };
+    CHECK(tvlist_match(&ee, "ohtu aarel sveits"), "search: Estonian letters");
+    tvlist_free(&e);
+    /* radio-browser */
+    const char *js = "[{\"name\":\" Jazz FM \",\"url\":\"http://j/pls\",\"url_resolved\":\"http://j/stream\",\"country\":\"The United States Of America\","
+                     "\"tags\":\"jazz,smooth jazz,easy,lounge\",\"codec\":\"MP3\",\"bitrate\":192,\"votes\":5,\"favicon\":\"http://j/f.ico\"},"
+                     "{\"name\":\"Rock\",\"url\":\"http://r\",\"url_resolved\":\"\",\"country\":\"Estonia\",\"tags\":\"\",\"codec\":\"AAC\",\"bitrate\":0,\"votes\":50},"
+                     "{\"name\":\"Dup\",\"url_resolved\":\"http://j/stream\",\"votes\":1},{\"name\":\"\",\"url_resolved\":\"http://n\"}]";
+    CHECK(tvlist_parse_radiobrowser(&l, js) == 2 && l.n == 2, "radio-browser: %d", l.n);
+    if (l.n == 2) {
+        CHECK(!strcmp(l.v[0].name, "Jazz FM") && !strcmp(l.v[0].url, "http://j/stream") && l.v[0].kind == TV_RADIO, "radio-browser first");
+        CHECK(!strcmp(l.v[0].group, "United States · jazz, smooth jazz, easy") && !strcmp(l.v[0].note, "MP3 192k"), "radio-browser group '%s' note '%s'",
+              l.v[0].group, l.v[0].note);
+        CHECK(!strcmp(l.v[1].url, "http://r") && !strcmp(l.v[1].note, "AAC"), "radio-browser second");
+        tvlist_sort_votes(&l);
+        CHECK(!strcmp(l.v[0].name, "Rock"), "radio-browser by votes");
+    }
+    tvlist_free(&l);
+    CHECK(tvlist_parse_radiobrowser(&l, "{\"error\":1}") == 0 && tvlist_parse_radiobrowser(&l, "not json") == 0, "radio-browser: no array");
+    /* HLS */
+    const char *master = "#EXTM3U\n#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=800000\nhttps://cdn/etv-kval1/index.m3u8?id=7\n"
+                         "#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=400000\nlow/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720\n/abs/hi.m3u8\n";
+    char out[512];
+    CHECK(tvlist_hls_variant(master, "https://sb.err.ee/live/etv.m3u8?x=1", true, out, sizeof(out)) && !strcmp(out, "https://sb.err.ee/abs/hi.m3u8"), "hls best '%s'", out);
+    CHECK(tvlist_hls_variant(master, "https://sb.err.ee/live/etv.m3u8?x=1", false, out, sizeof(out)) && !strcmp(out, "https://sb.err.ee/live/low/index.m3u8"),
+          "hls lightest '%s'", out);
+    CHECK(!tvlist_hls_variant("#EXTM3U\n#EXTINF:6,\nseg1.ts\n", "https://a/b.m3u8", true, out, sizeof(out)), "hls: a media playlist");
+    CHECK(!tvlist_hls_variant("#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"a.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"a\"\nv.m3u8\n", "https://a/b.m3u8", true,
+                              out, sizeof(out)), "hls: separate sound");
+    char enc[64];
+    tvlist_urlencode("jazz & blues/õ", enc, sizeof(enc));
+    CHECK(!strcmp(enc, "jazz%20%26%20blues%2F%C3%B5"), "urlencode '%s'", enc);
+    /* ffmpeg's messages */
+    struct tvplay_info in = { 0 };
+    char err[256] = "";
+    CHECK(tvplay_parse_line("  Stream #0:0[0x100]: Video: h264 (High) ([27][0][0][0] / 0x001B), yuv420p(progressive), 1280x720 [SAR 1:1 DAR 16:9], 25 fps, 25 tbr, 90k tbn",
+                            true, &in, err, sizeof(err)) == 1 && !strcmp(in.vcodec, "h264 (High)") && in.src_w == 1280 && in.src_h == 720 && in.fps == 25,
+          "ffmpeg video line: '%s' %dx%d %.1f", in.vcodec, in.src_w, in.src_h, in.fps);
+    CHECK(tvplay_parse_line("  Stream #0:1[0x101](und): Audio: aac (LC) ([15][0][0][0] / 0x000F), 44100 Hz, stereo, fltp, 128 kb/s", true, &in, err, sizeof(err)) == 1 &&
+          !strcmp(in.acodec, "aac (LC)") && in.rate == 44100, "ffmpeg audio line: '%s' %d", in.acodec, in.rate);
+    CHECK(tvplay_parse_line("  Stream #0:0: Video: rawvideo (BGR[0] / 0x524742), bgr0, 1280x720", true, &in, err, sizeof(err)) == 0, "the output's own line");
+    CHECK(tvplay_parse_line("    icy-name        : Vikerraadio", false, &in, err, sizeof(err)) == 1 && !strcmp(in.icy_name, "Vikerraadio"), "icy-name");
+    CHECK(tvplay_parse_line("    StreamTitle     : SMILERS - Ahvatlused", false, &in, err, sizeof(err)) == 1 && !strcmp(in.title, "SMILERS - Ahvatlused"), "StreamTitle");
+    CHECK(tvplay_parse_line("[https @ 0x55d5] HTTP error 403 Forbidden", true, &in, err, sizeof(err)) == 2 && !strcmp(err, "HTTP error 403 Forbidden"), "error '%s'", err);
+    CHECK(tvplay_parse_line("Stream map '0:v:0' matches no streams.", true, &in, err, sizeof(err)) == 3, "no picture");
+    CHECK(tvplay_parse_line("Stream map '0:a:0' matches no streams.", true, &in, err, sizeof(err)) == 4, "no sound");
+    CHECK(tvplay_parse_line("Failed to set value '0:v:0' for option 'map': Invalid argument", true, &in, err, sizeof(err)) == 3, "no picture (ffmpeg 8)");
+    CHECK(tvplay_parse_line("[out#1/s16le @ 0x5610] Output file does not contain any stream", true, &in, err, sizeof(err)) == 4, "no sound (out#1)");
+    CHECK(tvplay_parse_line("[out#0/s16le @ 0x5610] Output file does not contain any stream", false, &in, err, sizeof(err)) == 4, "no sound (out#0)");
+    int16_t s[4] = { 20000, -20000, 1000, -32768 };
+    float pl, pr;
+    tvplay_scale(s, 2, 150, &pl, &pr);
+    CHECK(s[0] == 30000 && s[1] == -30000 && s[3] == -32768 && pl > 0.89f && pr > 0.99f, "volume 150 %%: %d %d %d", s[0], s[1], s[3]);
+    tvplay_scale(s, 2, 0, &pl, &pr);
+    CHECK(!s[0] && !s[1] && !s[2] && !s[3] && pl == 0, "volume 0");
+    /* what an Icecast radio plays */
+    {
+        char d2[] = "/tmp/mellagui-tv-icy-XXXXXX";
+        if (mkdtemp(d2)) {
+            char hp[PATH_MAX], bp[PATH_MAX], t[200];
+            snprintf(hp, sizeof(hp), "%s/h", d2);
+            snprintf(bp, sizeof(bp), "%s/b", d2);
+            FILE *hf = fopen(hp, "w"), *bf = fopen(bp, "wb");
+            if (hf && bf) {
+                fprintf(hf, "HTTP/1.1 302 Found\r\nLocation: x\r\n\r\nHTTP/1.0 200 OK\r\nicy-name: R\r\nicy-metaint: 8\r\n\r\n");
+                fwrite("AAAAAAAA\0BBBBBBBB", 1, 17, bf);          /* an empty block first, then one with the title (Latin-1) */
+                const char meta[32] = "StreamTitle='Caf\xe9 - Song';";
+                fputc(2, bf);
+                fwrite(meta, 1, 32, bf);
+            }
+            if (hf)
+                fclose(hf);
+            if (bf)
+                fclose(bf);
+            CHECK(tvlist_icy_title(hp, bp, t, sizeof(t)) && !strcmp(t, "Café - Song"), "icy title '%s'", t);
+            unlink(hp);
+            unlink(bp);
+            rmdir(d2);
+        }
+    }
+    /* tv.conf */
+    char dir[] = "/tmp/mellagui-tv-test-XXXXXX";
+    if (mkdtemp(dir)) {
+        setenv("XDG_CONFIG_HOME", dir, 1);
+        struct tv_conf c = { .volume = 70, .high = false, .tab = 2 };
+        snprintf(c.last, sizeof(c.last), "https://x/y.m3u8");
+        struct tv_list f = { 0 };
+        struct tv_channel *ch = tvlist_add(&f, TV_RADIO, "Tab\there", "http://r/1", "Estonia · rock", "", "MP3 128k");
+        if (ch) {
+            free(ch->ua);
+            ch->ua = strdup("Agent 1");
+        }
+        tvlist_add(&f, TV_TV, "ETV", "https://sb.err.ee/live/etv.m3u8", "", "", "");
+        CHECK(tvconf_save(&c, &f), "tv.conf cannot be written");
+        struct tv_conf c2;
+        struct tv_list f2 = { 0 };
+        CHECK(tvconf_load(&c2, &f2) && c2.volume == 70 && !c2.high && c2.tab == 2 && !strcmp(c2.last, c.last), "tv.conf settings");
+        CHECK(f2.n == 2 && !strcmp(f2.v[0].name, "Tab here") && f2.v[0].kind == TV_RADIO && !strcmp(f2.v[0].ua, "Agent 1") && !strcmp(f2.v[0].note, "MP3 128k") &&
+                  !strcmp(f2.v[1].url, "https://sb.err.ee/live/etv.m3u8") && f2.v[1].kind == TV_TV,
+              "tv.conf favourites (%d)", f2.n);
+        tvlist_free(&f);
+        tvlist_free(&f2);
+        char p[PATH_MAX];
+        tvconf_path(p, sizeof(p), "tv.conf");
+        unlink(p);
+        snprintf(p, sizeof(p), "%s/mellagui", dir);
+        rmdir(p);
+        rmdir(dir);
+    }
+    /* a stream made on the spot: the picture and the sound come, in step */
+    if (ffpipe_ffmpeg_path()) {
+        char tdir[] = "/tmp/mellagui-tv-play-XXXXXX", file[PATH_MAX];
+        if (mkdtemp(tdir)) {
+            snprintf(file, sizeof(file), "%s/t.ts", tdir);
+            char cmd[PATH_MAX + 400];
+            snprintf(cmd, sizeof(cmd), "'%s' -hide_banner -loglevel error -nostdin -f lavfi -i testsrc=size=320x240:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100 "
+                     "-t 2 -c:v mpeg2video -c:a mp2 -y '%s'", ffpipe_ffmpeg_path(), file);
+            if (system(cmd) == 0) {
+                struct tvplay_req r = { .url = file, .video = true, .w = 160, .h = 90, .player = -1, .volume = 100 };
+                struct tvplay *p = tvplay_open(&r, err, sizeof(err));
+                CHECK(p, "tvplay_open: %s", err);
+                int64_t t0 = now_ms();
+                while (p && tvplay_state(p) <= TVP_PLAYING && now_ms() - t0 < 10000) {
+                    struct pollfd pf[TVPLAY_NPOLL];
+                    int timeout = 50, n = tvplay_poll(p, pf, now_ms(), &timeout);
+                    poll(pf, (nfds_t)n, timeout);
+                    tvplay_pump(p, now_ms());
+                }
+                if (p) {
+                    const struct tvplay_info *i2 = tvplay_info(p);
+                    CHECK(tvplay_state(p) == TVP_ENDED, "the stream did not end by itself: %d %s", tvplay_state(p), tvplay_error(p));
+                    CHECK(tvplay_frames(p) >= 30 && tvplay_frames(p) <= 51, "pictures shown: %u", tvplay_frames(p));
+                    CHECK(tvplay_audio_seconds(p) > 1.5 && tvplay_audio_seconds(p) < 2.5, "sound: %.2f s", tvplay_audio_seconds(p));
+                    CHECK(i2->src_w == 320 && i2->src_h == 240 && i2->has_video && i2->has_audio, "info %dx%d", i2->src_w, i2->src_h);
+                    CHECK(now_ms() - t0 >= 1700, "it played at its own pace (%lld ms)", (long long)(now_ms() - t0));
+                    tvplay_close(p);
+                }
+                /* a sound file played as TV: the picture is given up, the sound plays */
+                snprintf(cmd, sizeof(cmd), "'%s' -hide_banner -loglevel error -nostdin -f lavfi -i sine=frequency=440 -t 1 -c:a mp2 -y '%s/s.mp2'", ffpipe_ffmpeg_path(), tdir);
+                if (system(cmd) == 0) {
+                    char sfile[PATH_MAX + 8];
+                    snprintf(sfile, sizeof(sfile), "%s/s.mp2", tdir);
+                    r.url = sfile;
+                    p = tvplay_open(&r, err, sizeof(err));
+                    t0 = now_ms();
+                    while (p && tvplay_state(p) <= TVP_PLAYING && now_ms() - t0 < 10000) {
+                        struct pollfd pf[TVPLAY_NPOLL];
+                        int timeout = 50, n = tvplay_poll(p, pf, now_ms(), &timeout);
+                        poll(pf, (nfds_t)n, timeout);
+                        tvplay_pump(p, now_ms());
+                    }
+                    CHECK(p && tvplay_state(p) == TVP_ENDED && !tvplay_info(p)->has_video && tvplay_audio_seconds(p) > 0.8, "a sound file as TV: %d %.2f %s",
+                          p ? (int)tvplay_state(p) : -1, tvplay_audio_seconds(p), p ? tvplay_error(p) : err);
+                    tvplay_close(p);
+                    unlink(sfile);
+                }
+                /* nothing there */
+                r.url = "/nonexistent/stream.ts";
+                p = tvplay_open(&r, err, sizeof(err));
+                t0 = now_ms();
+                while (p && tvplay_state(p) <= TVP_PLAYING && now_ms() - t0 < 10000) {
+                    struct pollfd pf[TVPLAY_NPOLL];
+                    int timeout = 50, n = tvplay_poll(p, pf, now_ms(), &timeout);
+                    poll(pf, (nfds_t)n, timeout);
+                    tvplay_pump(p, now_ms());
+                }
+                CHECK(p && tvplay_state(p) == TVP_FAILED && strstr(tvplay_error(p), "No such file"), "a missing file: '%s'", p ? tvplay_error(p) : err);
+                tvplay_close(p);
+            }
+            unlink(file);
+            rmdir(tdir);
+        }
+    }
+    printf("mellagui-tv selftest %s\n", bad ? "FAILED" : "ok");
+    return bad ? 1 : 0;
+}
+
+/* ================================================================ main ================================================================ */
+
+int main(int argc, char **argv)
+{
+    wlwin_hidpi();
+    lm_theme_load_env();
+    signal(SIGPIPE, SIG_IGN);
+    int win_w = 1180, win_h = 640;
+    const char *start_url = NULL;
+    for (int i = 1; i < argc; i++) {
+        const char *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (!strcmp(argv[i], "--selftest"))
+            return selftest();
+        if (!strcmp(argv[i], "--size") && v && sscanf(v, "%dx%d", &win_w, &win_h) == 2 && win_w >= 400 && win_h >= 300) {
+            i++;
+        } else if (argv[i][0] != '-' && !start_url) {
+            start_url = argv[i];
+        } else {
+            fprintf(stderr, "usage: mellagui-tv [URL] [--size WxH] | --selftest\n");
+            return 2;
+        }
+    }
+    g_dump = getenv("MELLAGUI_TV_DUMP");
+    static struct app a;
+    a.hover = a.row_hover = a.star_hover = a.sb_grab = -1;
+    a.help_hover = a.help_down = -1;
+    tvconf_load(&a.conf, &a.list[TAB_FAV]);
+    tvlist_estonia(&a.list[TAB_EE]);
+    wlrail_init(&a.ran);
+    wlhelp_init(&a.help, TV_HELP, WLHELP_N(TV_HELP));
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .look = look_event };
+    if (wlwin_connect(&a.win, "mellagui-tv", &ops, &a) < 0)
+        return 1;
+    if (wlwin_open(&a.win, "Television", "mellagui.tv", win_w, win_h, 760, 420) < 0)
+        return 1;
+    wlclip_attach(&a.clip, &a.win);
+    a.tab = -1;
+    set_tab(&a, LM_CLAMP(a.conf.tab, 0, TAB_N - 1));
+    if (start_url) {                                        /* a URL of the command line: a channel of its own */
+        struct tv_list one = { 0 };
+        for (int t = 0; t < TAB_N && !one.n; t++) {           /* a channel of the lists keeps its name */
+            int i = tvlist_find_url(&a.list[t], start_url);
+            if (i >= 0)
+                tvlist_copy_one(&one, &a.list[t].v[i]);
+        }
+        const char *slash = strrchr(start_url, '/');
+        bool sound = ffaudio_name_is_audio(start_url) || strstr(start_url, "icecast") || strstr(start_url, ".mp3") || strstr(start_url, ".aac");
+        if (!one.n)
+            tvlist_add(&one, sound ? TV_RADIO : TV_TV, slash && slash[1] ? slash + 1 : start_url, start_url, "", "", "");
+        if (one.n)
+            play(&a, &one.v[0]);
+        tvlist_free(&one);
+    }
+    while (a.win.running) {
+        if (!wlwin_step(&a.win, 0))
+            break;
+        tick(&a);
+        struct wlrail L;
+        rails(&a, &L);
+        int timeout = wlrail_loop(&a.win, &a.ran, &L, a.hover, -1);
+        int64_t now = now_ms();
+        struct pollfd pf[2 + TVPLAY_NPOLL];
+        pf[0] = (struct pollfd){ .fd = wlc_fd(a.win.c), .events = POLLIN };
+        int n = 1 + tvplay_poll(a.pl, pf + 1, now, &timeout);
+        int64_t wake[2] = { a.retry_at, a.osd_until };
+        for (int k = 0; k < 2; k++)
+            if (wake[k]) {
+                int left = (int)LM_MAX(1, wake[k] - now);
+                timeout = timeout < 0 || timeout > left ? left : timeout;
+            }
+        if (a.master.pid || a.wtv.pid || searching_online(&a) || a.digits)
+            timeout = timeout < 0 || timeout > 100 ? 100 : timeout;
+        if (a.win.redraw && a.win.configured && !a.win.buffer_busy)
+            timeout = 0;
+        poll(pf, (nfds_t)n, timeout);
+    }
+    stop_stream(&a);
+    tvfetch_cancel(&a.wtv);
+    for (int i = 0; i < 3; i++)
+        tvfetch_cancel(&a.radio[i]);
+    conf_save(&a);
+    wlwin_destroy(&a.win);
+    for (int t = 0; t < TAB_N; t++)
+        tvlist_free(&a.list[t]);
+    tvlist_free(&a.now);
+    tvlist_free(&a.menu_copy);
+    free(a.vis);
+    free(a.scaled);
+    free(a.side_px);
+    return 0;
+}

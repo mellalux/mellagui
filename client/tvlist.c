@@ -1,0 +1,828 @@
+#include "tvlist.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "json.h"
+
+#define TV_UA "MellaGUI-TV/1.0"
+
+/* ---- the list ---- */
+
+static char *dup0(const char *s) { return strdup(s ? s : ""); }
+
+static void free_one(struct tv_channel *c)
+{
+    free(c->name);
+    free(c->url);
+    free(c->group);
+    free(c->logo);
+    free(c->ua);
+    free(c->ref);
+    free(c->note);
+}
+
+void tvlist_free(struct tv_list *l)
+{
+    for (int i = 0; i < l->n; i++)
+        free_one(&l->v[i]);
+    free(l->v);
+    l->v = NULL;
+    l->n = l->cap = 0;
+}
+
+struct tv_channel *tvlist_add(struct tv_list *l, int kind, const char *name, const char *url, const char *group, const char *logo, const char *note)
+{
+    if (l->n == l->cap) {
+        int cap = l->cap ? l->cap * 2 : 64;
+        struct tv_channel *v = realloc(l->v, (size_t)cap * sizeof(*v));
+        if (!v)
+            return NULL;
+        l->v = v;
+        l->cap = cap;
+    }
+    struct tv_channel *c = &l->v[l->n];
+    memset(c, 0, sizeof(*c));
+    c->kind = kind;
+    c->name = dup0(name);
+    c->url = dup0(url);
+    c->group = dup0(group);
+    c->logo = dup0(logo);
+    c->ua = dup0(NULL);
+    c->ref = dup0(NULL);
+    c->note = dup0(note);
+    if (!c->name || !c->url || !c->group || !c->logo || !c->ua || !c->ref || !c->note) {
+        free_one(c);
+        return NULL;
+    }
+    l->n++;
+    return c;
+}
+
+static void set_str(char **dst, const char *s)
+{
+    char *n = dup0(s);
+    if (n) {
+        free(*dst);
+        *dst = n;
+    }
+}
+
+void tvlist_copy_one(struct tv_list *l, const struct tv_channel *c)
+{
+    struct tv_channel *d = tvlist_add(l, c->kind, c->name, c->url, c->group, c->logo, c->note);
+    if (!d)
+        return;
+    set_str(&d->ua, c->ua);
+    set_str(&d->ref, c->ref);
+    d->votes = c->votes;
+}
+
+int tvlist_find_url(const struct tv_list *l, const char *url)
+{
+    for (int i = 0; i < l->n; i++)
+        if (!strcmp(l->v[i].url, url))
+            return i;
+    return -1;
+}
+
+void tvlist_remove(struct tv_list *l, int i)
+{
+    if (i < 0 || i >= l->n)
+        return;
+    free_one(&l->v[i]);
+    memmove(&l->v[i], &l->v[i + 1], (size_t)(l->n - i - 1) * sizeof(l->v[0]));
+    l->n--;
+}
+
+/* ---- Estonia ---- */
+
+void tvlist_estonia(struct tv_list *l)
+{
+    static const struct { int kind; const char *name, *url, *note; } E[] = {
+        { TV_TV, "ETV", "https://sb.err.ee/live/etv.m3u8", "ERR" },
+        { TV_TV, "ETV2", "https://sb.err.ee/live/etv2.m3u8", "ERR" },
+        { TV_TV, "ETV+", "https://sb.err.ee/live/etvpluss.m3u8", "ERR, in Russian" },
+        { TV_RADIO, "Vikerraadio", "https://icecast.err.ee/vikerraadiokorge.mp3", "ERR" },
+        { TV_RADIO, "Raadio 2", "https://icecast.err.ee/raadio2korge.mp3", "ERR" },
+        { TV_RADIO, "Klassikaraadio", "https://icecast.err.ee/klassikaraadiokorge.mp3", "ERR" },
+        { TV_RADIO, "Raadio 4", "https://icecast.err.ee/raadio4.mp3", "ERR, in Russian" },
+        { TV_RADIO, "Raadio Tallinn", "https://icecast.err.ee/raadiotallinn.mp3", "ERR, news and music" },
+        { TV_RADIO, "R2 Eesti", "https://icecast.err.ee/r2eestikorge.mp3", "ERR, Estonian music" },
+        { TV_RADIO, "R2 Rock", "https://icecast.err.ee/r2rock.mp3", "ERR" },
+        { TV_RADIO, "R2 Pop", "https://icecast.err.ee/r2pop.opus", "ERR" },
+        { TV_RADIO, "R2 Chill", "https://icecast.err.ee/r2chill.opus", "ERR" },
+        { TV_RADIO, "R2 Alternatiiv", "https://icecast.err.ee/r2alternatiiv.opus", "ERR" },
+        { TV_RADIO, "KlaRa Klassika", "https://icecast.err.ee/klaraklassika.mp3", "ERR" },
+        { TV_RADIO, "KlaRa Jazz", "https://icecast.err.ee/klarajazz.mp3", "ERR" },
+        { TV_RADIO, "KlaRa Nostalgia", "https://icecast.err.ee/klaranostalgia.mp3", "ERR" },
+    };
+    for (size_t i = 0; i < sizeof(E) / sizeof(E[0]); i++)
+        tvlist_add(l, E[i].kind, E[i].name, E[i].url, "Estonia", "", E[i].note);
+}
+
+/* ---- M3U ---- */
+
+/* the value of attr="..." in an #EXTINF line */
+static void m3u_attr(const char *line, size_t len, const char *attr, char *out, size_t n)
+{
+    out[0] = 0;
+    size_t al = strlen(attr);
+    for (const char *p = line; p + al + 2 <= line + len; p++) {
+        if ((p == line || p[-1] == ' ') && !strncmp(p, attr, al) && p[al] == '=' && p[al + 1] == '"') {
+            const char *v = p + al + 2, *e = memchr(v, '"', (size_t)(line + len - v));
+            if (!e)
+                return;
+            size_t k = (size_t)(e - v) < n - 1 ? (size_t)(e - v) : n - 1;
+            memcpy(out, v, k);
+            out[k] = 0;
+            return;
+        }
+    }
+}
+
+static void trim(char *s)
+{
+    size_t n = strlen(s), a = 0;
+    while (n && isspace((unsigned char)s[n - 1]))
+        s[--n] = 0;
+    while (s[a] && isspace((unsigned char)s[a]))
+        a++;
+    memmove(s, s + a, n - a + 1);
+}
+
+/* "Name (1080p) [Geo-blocked]" -> name "Name", note "1080p, geo-blocked" */
+static void split_name(char *name, char *note, size_t nn)
+{
+    note[0] = 0;
+    for (;;) {
+        trim(name);
+        size_t n = strlen(name);
+        if (!n || (name[n - 1] != ')' && name[n - 1] != ']'))
+            break;
+        char open = name[n - 1] == ')' ? '(' : '[';
+        char *o = strrchr(name, open);
+        if (!o || o == name)
+            break;
+        char part[64];
+        size_t k = (size_t)(name + n - 1 - (o + 1));
+        if (k >= sizeof(part))
+            break;
+        memcpy(part, o + 1, k);
+        part[k] = 0;
+        for (char *c = part; *c; c++)
+            *c = (char)(open == '[' ? tolower((unsigned char)*c) : *c);
+        char old[160];
+        snprintf(old, sizeof(old), "%s", note);
+        snprintf(note, nn, "%.60s%s%.90s", part, old[0] ? ", " : "", old);
+        *o = 0;
+    }
+}
+
+/* A table of the addresses already in the list (indices into l->v, -1 = empty), so that a channel that iptv-org lists under several countries is
+ * one entry with all of them. */
+struct seen {
+    int *slot;
+    size_t cap;
+};
+
+static uint32_t hash_str(const char *s)
+{
+    uint32_t h = 2166136261u;
+    for (; *s; s++)
+        h = (h ^ (uint8_t)*s) * 16777619u;
+    return h;
+}
+
+static int *seen_find(struct seen *t, const struct tv_list *l, const char *url)
+{
+    for (size_t i = hash_str(url) & (t->cap - 1);; i = (i + 1) & (t->cap - 1))
+        if (t->slot[i] < 0 || !strcmp(l->v[t->slot[i]].url, url))
+            return &t->slot[i];
+}
+
+static bool seen_grow(struct seen *t, const struct tv_list *l)
+{
+    size_t cap = t->cap ? t->cap * 2 : 1024;
+    int *slot = malloc(cap * sizeof(int));
+    if (!slot)
+        return false;
+    for (size_t i = 0; i < cap; i++)
+        slot[i] = -1;
+    struct seen n = { slot, cap };
+    for (int i = 0; i < l->n; i++)
+        *seen_find(&n, l, l->v[i].url) = i;
+    free(t->slot);
+    *t = n;
+    return true;
+}
+
+int tvlist_parse_m3u(struct tv_list *l, const char *text, int kind)
+{
+    int added = 0;
+    struct seen seen = { 0 };
+    if (!seen_grow(&seen, l))
+        return 0;
+    char name[256] = "", logo[512] = "", group[128] = "", ua[256] = "", ref[512] = "";
+    bool have = false;
+    for (const char *s = text; s && *s;) {
+        const char *e = strchr(s, '\n');
+        size_t len = e ? (size_t)(e - s) : strlen(s);
+        while (len && (s[len - 1] == '\r' || s[len - 1] == ' '))
+            len--;
+        if (len > 8 && !strncmp(s, "#EXTINF:", 8)) {
+            m3u_attr(s, len, "tvg-logo", logo, sizeof(logo));
+            m3u_attr(s, len, "group-title", group, sizeof(group));
+            bool q = false;
+            const char *comma = NULL;
+            for (const char *p = s + 8; p < s + len; p++) {
+                if (*p == '"')
+                    q = !q;
+                else if (*p == ',' && !q) {
+                    comma = p;
+                    break;
+                }
+            }
+            size_t k = comma ? (size_t)(s + len - comma - 1) : 0;
+            k = k < sizeof(name) - 1 ? k : sizeof(name) - 1;
+            memcpy(name, comma ? comma + 1 : "", k);
+            name[k] = 0;
+            ua[0] = ref[0] = 0;
+            have = true;
+        } else if (len > 12 && !strncmp(s, "#EXTVLCOPT:", 11)) {
+            const char *o = s + 11;
+            size_t ol = len - 11;
+            if (ol > 16 && !strncmp(o, "http-user-agent=", 16))
+                snprintf(ua, sizeof(ua), "%.*s", (int)(ol - 16), o + 16);
+            else if (ol > 15 && !strncmp(o, "http-referrer=", 14))
+                snprintf(ref, sizeof(ref), "%.*s", (int)(ol - 14), o + 14);
+        } else if (len && s[0] != '#') {
+            char url[4096];
+            size_t k = len < sizeof(url) - 1 ? len : sizeof(url) - 1;
+            memcpy(url, s, k);
+            url[k] = 0;
+            trim(url);
+            char note[160] = "";
+            if (!have)
+                snprintf(name, sizeof(name), "%.255s", url);
+            split_name(name, note, sizeof(note));
+            if (!strcmp(group, "Undefined"))
+                group[0] = 0;
+            char groups[sizeof(group)];                     /* "Brazil;Portugal" -> "Brazil, Portugal" */
+            size_t o = 0;
+            for (const char *c = group; *c && o + 3 < sizeof(groups); c++) {
+                groups[o++] = *c == ';' ? ',' : *c;
+                if (*c == ';')
+                    groups[o++] = ' ';
+            }
+            groups[o] = 0;
+            snprintf(group, sizeof(group), "%s", groups);
+            if ((size_t)(l->n + 1) * 2 > seen.cap && !seen_grow(&seen, l))
+                break;
+            int *slot = url[0] ? seen_find(&seen, l, url) : NULL;
+            if (slot && *slot >= 0) {                       /* listed already (under another country): the country is added to it */
+                struct tv_channel *o = &l->v[*slot];
+                if (group[0] && !strstr(o->group, group) && strlen(o->group) < 120) {
+                    char g[300];
+                    snprintf(g, sizeof(g), "%s%s%s", o->group, o->group[0] ? ", " : "", group);
+                    set_str(&o->group, g);
+                }
+                have = false;
+                name[0] = logo[0] = group[0] = ua[0] = ref[0] = 0;
+                s = e ? e + 1 : NULL;
+                continue;
+            }
+            struct tv_channel *c = url[0] ? tvlist_add(l, kind, name[0] ? name : url, url, group, logo, note) : NULL;
+            if (c) {
+                *slot = l->n - 1;
+                set_str(&c->ua, ua);
+                set_str(&c->ref, ref);
+                added++;
+            }
+            have = false;
+            name[0] = logo[0] = group[0] = ua[0] = ref[0] = 0;
+        }
+        s = e ? e + 1 : NULL;
+    }
+    free(seen.slot);
+    return added;
+}
+
+/* ---- radio-browser.info ---- */
+
+int tvlist_parse_radiobrowser(struct tv_list *l, const char *text)
+{
+    struct json *root = json_parse(text);
+    if (!root || root->type != JSON_ARR) {
+        json_free(root);
+        return 0;
+    }
+    int added = 0;
+    for (struct json *s = root->child; s; s = s->next) {
+        const char *url = json_str(s, "url_resolved", "");
+        if (!*url)
+            url = json_str(s, "url", "");
+        if (!*url || tvlist_find_url(l, url) >= 0)
+            continue;
+        char name[256], group[256], note[64], tags[160];
+        snprintf(name, sizeof(name), "%s", json_str(s, "name", ""));
+        trim(name);
+        if (!name[0])
+            continue;
+        snprintf(tags, sizeof(tags), "%s", json_str(s, "tags", ""));
+        int commas = 0;
+        for (char *c = tags; *c; c++)                       /* the first three tags are enough */
+            if (*c == ',' && ++commas == 3) {
+                *c = 0;
+                break;
+            }
+        const char *country = json_str(s, "country", "");
+        if (!strcmp(country, "The United States Of America"))
+            country = "United States";
+        else if (!strcmp(country, "The United Kingdom Of Great Britain And Northern Ireland"))
+            country = "United Kingdom";
+        else if (!strcmp(country, "The Russian Federation"))
+            country = "Russia";
+        char nice[200];                                     /* "pop,rock" -> "pop, rock" */
+        size_t o = 0;
+        for (const char *c = tags; *c && o + 3 < sizeof(nice); c++) {
+            nice[o++] = *c;
+            if (*c == ',' && c[1] != ' ')
+                nice[o++] = ' ';
+        }
+        nice[o] = 0;
+        snprintf(group, sizeof(group), "%s%s%s", country, *country && nice[0] ? " · " : "", nice);
+        int kbps = (int)json_num(s, "bitrate", 0);
+        const char *codec = json_str(s, "codec", "");
+        if (kbps > 0)
+            snprintf(note, sizeof(note), "%s %dk", codec, kbps);
+        else
+            snprintf(note, sizeof(note), "%s", codec);
+        if (!strcmp(note, "UNKNOWN"))
+            note[0] = 0;
+        struct tv_channel *c = tvlist_add(l, TV_RADIO, name, url, group, json_str(s, "favicon", ""), note);
+        if (c) {
+            c->votes = (int)json_num(s, "votes", 0);
+            added++;
+        }
+    }
+    json_free(root);
+    return added;
+}
+
+static int by_votes(const void *a, const void *b)
+{
+    const struct tv_channel *x = a, *y = b;
+    if (x->votes != y->votes)
+        return x->votes < y->votes ? 1 : -1;
+    return x < y ? -1 : x > y;                              /* (stable: the order they came in) */
+}
+
+void tvlist_sort_votes(struct tv_list *l)
+{
+    if (l->n > 1)
+        qsort(l->v, (size_t)l->n, sizeof(l->v[0]), by_votes);
+}
+
+/* ---- search ---- */
+
+/* Lower case, the accents of the Latin letters taken off, the Cyrillic ones lowered too: "Õhtu Café" -> "ohtu cafe". */
+static void fold(const char *s, char *out, size_t n)
+{
+    /* U+00C0 .. U+017F: the letter without its accent */
+    static const char L1[] = "aaaaaaaceeeeiiiidnooooo*ouuuuyts"         /* C0 .. DF */
+                             "aaaaaaaceeeeiiiidnooooo/ouuuuyty"         /* E0 .. FF */
+                             "aaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiijjjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
+    size_t o = 0;
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p && o + 3 < n) {
+        uint32_t cp;
+        int k;
+        if (*p < 0x80) {
+            cp = *p;
+            k = 1;
+        } else if ((*p & 0xe0) == 0xc0 && (p[1] & 0xc0) == 0x80) {
+            cp = ((uint32_t)(*p & 0x1f) << 6) | (p[1] & 0x3f);
+            k = 2;
+        } else if ((*p & 0xf0) == 0xe0 && (p[1] & 0xc0) == 0x80 && (p[2] & 0xc0) == 0x80) {
+            cp = ((uint32_t)(*p & 0x0f) << 12) | ((uint32_t)(p[1] & 0x3f) << 6) | (p[2] & 0x3f);
+            k = 3;
+        } else {
+            out[o++] = (char)*p++;
+            continue;
+        }
+        if (cp < 0x80) {
+            out[o++] = (char)tolower((int)cp);
+        } else if (cp >= 0xc0 && cp <= 0x17f && L1[cp - 0xc0] != '*' && L1[cp - 0xc0] != '/') {
+            out[o++] = L1[cp - 0xc0];
+        } else {
+            if (cp >= 0x410 && cp <= 0x42f)
+                cp += 0x20;
+            else if (cp >= 0x400 && cp <= 0x40f)
+                cp += 0x50;
+            if (cp < 0x800) {
+                out[o++] = (char)(0xc0 | (cp >> 6));
+                out[o++] = (char)(0x80 | (cp & 0x3f));
+            } else {
+                out[o++] = (char)(0xe0 | (cp >> 12));
+                out[o++] = (char)(0x80 | ((cp >> 6) & 0x3f));
+                out[o++] = (char)(0x80 | (cp & 0x3f));
+            }
+        }
+        p += k;
+    }
+    out[o] = 0;
+}
+
+bool tvlist_match(const struct tv_channel *c, const char *query)
+{
+    char q[256], hay[1024], tmp[900];
+    fold(query, q, sizeof(q));
+    snprintf(tmp, sizeof(tmp), "%s\n%s\n%s", c->name, c->group, c->note);
+    fold(tmp, hay, sizeof(hay));
+    for (char *w = strtok(q, " \t"); w; w = strtok(NULL, " \t"))
+        if (!strstr(hay, w))
+            return false;
+    return true;
+}
+
+/* ---- HLS ---- */
+
+static void absolute(const char *base, const char *uri, char *out, size_t n)
+{
+    if (strstr(uri, "://")) {
+        snprintf(out, n, "%s", uri);
+        return;
+    }
+    const char *scheme = strstr(base, "://");
+    if (uri[0] == '/' && scheme) {
+        const char *host_end = strchr(scheme + 3, '/');
+        int hl = host_end ? (int)(host_end - base) : (int)strlen(base);
+        snprintf(out, n, "%.*s%s", hl, base, uri);
+        return;
+    }
+    size_t bl = strcspn(base, "?#");
+    while (bl && base[bl - 1] != '/')
+        bl--;
+    snprintf(out, n, "%.*s%s", (int)bl, base, uri);
+}
+
+bool tvlist_hls_variant(const char *master, const char *base, bool best, char *out, size_t n)
+{
+    long pick_bw = -1;
+    bool want_uri = false;
+    long bw = 0;
+    char pick[4096] = "";
+    for (const char *s = master; s && *s;) {
+        const char *e = strchr(s, '\n');
+        size_t len = e ? (size_t)(e - s) : strlen(s);
+        while (len && (s[len - 1] == '\r' || s[len - 1] == ' '))
+            len--;
+        if (len > 13 && !strncmp(s, "#EXT-X-MEDIA:", 13)) {
+            char line[1024];
+            snprintf(line, sizeof(line), "%.*s", (int)len, s);
+            if (strstr(line, "TYPE=AUDIO") && strstr(line, "URI="))
+                return false;                               /* the sound is a rendition of its own: ffmpeg has to put them together */
+        } else if (len > 18 && !strncmp(s, "#EXT-X-STREAM-INF:", 18)) {
+            char line[1024];
+            snprintf(line, sizeof(line), "%.*s", (int)len, s);
+            const char *b = strstr(line, "BANDWIDTH=");
+            bw = b ? atol(b + 10) : 0;
+            want_uri = true;
+        } else if (len && s[0] != '#' && want_uri) {
+            want_uri = false;
+            if (pick_bw < 0 || (best ? bw > pick_bw : bw < pick_bw)) {
+                pick_bw = bw;
+                snprintf(pick, sizeof(pick), "%.*s", (int)len, s);
+            }
+        }
+        s = e ? e + 1 : NULL;
+    }
+    if (!pick[0])
+        return false;
+    absolute(base, pick, out, n);
+    return true;
+}
+
+void tvlist_urlencode(const char *s, char *out, size_t n)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p && o + 4 < n; p++) {
+        if (isalnum(*p) || *p == '-' || *p == '_' || *p == '.' || *p == '~') {
+            out[o++] = (char)*p;
+        } else {
+            out[o++] = '%';
+            out[o++] = hex[*p >> 4];
+            out[o++] = hex[*p & 15];
+        }
+    }
+    out[o] = 0;
+}
+
+/* ---- files ---- */
+
+static void make_dirs(char *path)
+{
+    for (char *p = path + 1; *p; p++)
+        if (*p == '/') {
+            *p = 0;
+            mkdir(path, 0700);
+            *p = '/';
+        }
+}
+
+void tvconf_path(char *out, size_t n, const char *file)
+{
+    const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+    if (x && *x)
+        snprintf(out, n, "%s/mellagui/%s", x, file);
+    else
+        snprintf(out, n, "%s/.config/mellagui/%s", h && *h ? h : ".", file);
+}
+
+void tvcache_path(char *out, size_t n, const char *file)
+{
+    const char *x = getenv("XDG_CACHE_HOME"), *h = getenv("HOME");
+    if (x && *x)
+        snprintf(out, n, "%s/mellagui/tv/%s", x, file);
+    else
+        snprintf(out, n, "%s/.cache/mellagui/tv/%s", h && *h ? h : ".", file);
+    make_dirs(out);
+}
+
+char *tvlist_read_file(const char *path, size_t max, size_t *len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    size_t cap = 65536, n = 0;
+    char *buf = malloc(cap + 1);
+    while (buf) {
+        if (n == cap) {
+            if (cap >= max)
+                break;
+            cap *= 2;
+            char *nb = realloc(buf, cap + 1);
+            if (!nb) {
+                free(buf);
+                buf = NULL;
+                break;
+            }
+            buf = nb;
+        }
+        size_t k = fread(buf + n, 1, cap - n, f);
+        if (!k)
+            break;
+        n += k;
+    }
+    fclose(f);
+    if (buf) {
+        buf[n] = 0;
+        if (len)
+            *len = n;
+    }
+    return buf;
+}
+
+/* a field of a favourite's line: no tabs, no line breaks */
+static void put_field(FILE *f, const char *s, bool last)
+{
+    for (; *s; s++)
+        fputc(*s == '\t' || *s == '\n' || *s == '\r' ? ' ' : *s, f);
+    fputc(last ? '\n' : '\t', f);
+}
+
+bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav)
+{
+    char path[PATH_MAX], tmp[PATH_MAX + 8];
+    tvconf_path(path, sizeof(path), "tv.conf");
+    make_dirs(path);
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return false;
+    fprintf(f, "# mellagui-tv: the settings and the favourites (one a line: kind, name, address, group, logo, user agent, referer, note; tabs between)\n");
+    fprintf(f, "volume = %d\nquality = %s\ntab = %d\nlast = %s\n", c->volume, c->high ? "high" : "low", c->tab, c->last);
+    for (int i = 0; fav && i < fav->n; i++) {
+        const struct tv_channel *ch = &fav->v[i];
+        fprintf(f, "fav = %s\t", ch->kind == TV_RADIO ? "radio" : "tv");
+        put_field(f, ch->name, false);
+        put_field(f, ch->url, false);
+        put_field(f, ch->group, false);
+        put_field(f, ch->logo, false);
+        put_field(f, ch->ua, false);
+        put_field(f, ch->ref, false);
+        put_field(f, ch->note, true);
+    }
+    bool ok = fclose(f) == 0;
+    return ok && rename(tmp, path) == 0;
+}
+
+bool tvconf_load(struct tv_conf *c, struct tv_list *fav)
+{
+    c->volume = 100;
+    c->high = true;
+    c->last[0] = 0;
+    c->tab = 0;
+    char path[PATH_MAX];
+    tvconf_path(path, sizeof(path), "tv.conf");
+    char *text = tvlist_read_file(path, 4 << 20, NULL);
+    if (!text)
+        return false;
+    for (char *s = text; s && *s;) {
+        char *e = strchr(s, '\n');
+        if (e)
+            *e = 0;
+        char *eq = strstr(s, " = ");
+        if (s[0] != '#' && eq) {
+            *eq = 0;
+            const char *v = eq + 3;
+            if (!strcmp(s, "volume"))
+                c->volume = atoi(v) < 0 ? 0 : atoi(v) > 150 ? 150 : atoi(v);
+            else if (!strcmp(s, "quality"))
+                c->high = strcmp(v, "low") != 0;
+            else if (!strcmp(s, "tab"))
+                c->tab = atoi(v);
+            else if (!strcmp(s, "last"))
+                snprintf(c->last, sizeof(c->last), "%s", v);
+            else if (!strcmp(s, "fav") && fav) {
+                char *f[8] = { 0 };
+                int k = 0;
+                char *p = (char *)v;
+                while (k < 8) {
+                    f[k++] = p;
+                    char *t = strchr(p, '\t');
+                    if (!t)
+                        break;
+                    *t = 0;
+                    p = t + 1;
+                }
+                if (k >= 3 && f[2][0] && tvlist_find_url(fav, f[2]) < 0) {
+                    struct tv_channel *ch = tvlist_add(fav, !strcmp(f[0], "radio") ? TV_RADIO : TV_TV, f[1], f[2], k > 3 ? f[3] : "", k > 4 ? f[4] : "",
+                                                       k > 7 ? f[7] : "");
+                    if (ch) {
+                        set_str(&ch->ua, k > 5 ? f[5] : "");
+                        set_str(&ch->ref, k > 6 ? f[6] : "");
+                    }
+                }
+            }
+        }
+        s = e ? e + 1 : NULL;
+    }
+    free(text);
+    return true;
+}
+
+/* ---- fetching ---- */
+
+static bool spawn_curl(struct tvfetch *f, const char *url, const char *out, int max_seconds, bool icy)
+{
+    tvfetch_cancel(f);
+    f->icy = icy;
+    snprintf(f->out, sizeof(f->out), "%s", out);
+    snprintf(f->tmp, sizeof(f->tmp), "%s.part", out);
+    char secs[16], hdr[4200];
+    snprintf(secs, sizeof(secs), "%d", max_seconds);
+    snprintf(hdr, sizeof(hdr), "%s.hdr", out);
+    pid_t parent = getpid();
+    pid_t pid = fork();
+    if (pid < 0)
+        return false;
+    if (pid == 0) {
+        setpgid(0, 0);
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() != parent)
+            _exit(1);
+        int nul = open("/dev/null", O_RDWR);
+        dup2(nul, 0);
+        dup2(nul, 1);
+        dup2(nul, 2);
+        const char *curl = getenv("MELLAGUI_TV_CURL");
+        if (!curl || !*curl)
+            curl = "curl";
+        if (icy)
+            execlp(curl, curl, "-s", "-f", "-L", "--max-time", secs, "-A", TV_UA, "-H", "Icy-MetaData: 1", "-D", hdr, "-o", f->tmp, "--", url, (char *)NULL);
+        else
+            execlp(curl, curl, "-s", "-f", "-L", "--compressed", "--max-time", secs, "-A", TV_UA, "-o", f->tmp, "--", url, (char *)NULL);
+        _exit(127);
+    }
+    f->pid = pid;
+    return true;
+}
+
+bool tvfetch_start(struct tvfetch *f, const char *url, const char *out, int max_seconds) { return spawn_curl(f, url, out, max_seconds, false); }
+bool tvfetch_icy_start(struct tvfetch *f, const char *url, const char *out) { return spawn_curl(f, url, out, 4, true); }
+
+static bool valid_utf8(const unsigned char *s)
+{
+    while (*s) {
+        int k = *s < 0x80 ? 0 : (*s & 0xe0) == 0xc0 ? 1 : (*s & 0xf0) == 0xe0 ? 2 : (*s & 0xf8) == 0xf0 ? 3 : -1;
+        if (k < 0)
+            return false;
+        s++;
+        for (int i = 0; i < k; i++, s++)
+            if ((*s & 0xc0) != 0x80)
+                return false;
+    }
+    return true;
+}
+
+bool tvlist_icy_title(const char *headers_path, const char *body_path, char *title, size_t n)
+{
+    title[0] = 0;
+    char *h = tvlist_read_file(headers_path, 1 << 16, NULL);
+    if (!h)
+        return false;
+    long metaint = 0;
+    for (char *p = h; (p = strchr(p, '\n')) != NULL;) {    /* the last one counts (after redirects) */
+        p++;
+        if (!strncasecmp(p, "icy-metaint:", 12))
+            metaint = atol(p + 12);
+    }
+    if (!strncasecmp(h, "icy-metaint:", 12))
+        metaint = atol(h + 12);
+    free(h);
+    if (metaint <= 0 || metaint > 1 << 20)
+        return false;
+    size_t len = 0;
+    char *b = tvlist_read_file(body_path, 8u << 20, &len);
+    if (!b)
+        return false;
+    bool found = false;
+    for (size_t at = (size_t)metaint; at < len && !found; at += (size_t)metaint) {
+        size_t ml = (size_t)(unsigned char)b[at] * 16;
+        if (at + 1 + ml > len)
+            break;
+        char meta[4097];
+        memcpy(meta, b + at + 1, ml);
+        meta[ml] = 0;
+        at += 1 + ml;
+        const char *t = strstr(meta, "StreamTitle='");
+        if (!t)
+            continue;
+        t += 13;
+        const char *e = strstr(t, "';");
+        size_t k = e ? (size_t)(e - t) : strlen(t);
+        char raw[1024];
+        k = k < sizeof(raw) - 1 ? k : sizeof(raw) - 1;
+        memcpy(raw, t, k);
+        raw[k] = 0;
+        if (valid_utf8((const unsigned char *)raw)) {
+            snprintf(title, n, "%s", raw);
+        } else {                                            /* Latin-1 */
+            size_t o = 0;
+            for (const unsigned char *c = (const unsigned char *)raw; *c && o + 3 < n; c++) {
+                if (*c < 0x80) {
+                    title[o++] = (char)*c;
+                } else {
+                    title[o++] = (char)(0xc0 | (*c >> 6));
+                    title[o++] = (char)(0x80 | (*c & 0x3f));
+                }
+            }
+            title[o] = 0;
+        }
+        trim(title);
+        found = title[0] != 0;
+    }
+    free(b);
+    return found;
+}
+
+int tvfetch_poll(struct tvfetch *f)
+{
+    if (!f->pid)
+        return -1;
+    int status;
+    pid_t r = waitpid(f->pid, &status, WNOHANG);
+    if (r == 0)
+        return 0;
+    f->pid = 0;
+    bool ok = r > 0 && WIFEXITED(status) && (WEXITSTATUS(status) == 0 || (f->icy && WEXITSTATUS(status) == 28));     /* (28: the time ran out: the radio goes on for ever) */
+    if (ok && rename(f->tmp, f->out) == 0)
+        return 1;
+    unlink(f->tmp);
+    return -1;
+}
+
+void tvfetch_cancel(struct tvfetch *f)
+{
+    if (!f->pid)
+        return;
+    kill(-f->pid, SIGKILL);
+    kill(f->pid, SIGKILL);
+    waitpid(f->pid, NULL, 0);
+    f->pid = 0;
+    unlink(f->tmp);
+}

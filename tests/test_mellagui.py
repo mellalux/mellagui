@@ -23256,7 +23256,7 @@ class TestDefaultConfigHasEveryProgram(Base):
         both = '\n'.join(sections['dock-apps'] + sections['launcher-apps'])
         for prog in ('mellagui-files', 'mellagui-edit', 'mellagui-calc', 'mellagui-cam', 'mellagui-record', 'mellagui-top', 'mellagui-du', 'mellagui-monitor',
                      'mellagui-keys', 'mellagui-notes', 'mellagui-bluetooth', 'mellagui-shot', 'mellagui-timer', 'mellagui-smart', 'mellagui-archive',
-                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', '@terminal', '@view', '@run', '@settings'):
+                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
             self.assertIn(prog, both, prog + ' is in neither list')
 
 
@@ -23518,6 +23518,208 @@ class TestSokoban(DumpedGame, Base):
         ox, oy, c, w, h = (int(v) for v in self.state()['grid'].split())
         self.click_rect((ox + 4 * c, oy + 3 * c, c, c))                                      # two steps below the keeper
         self.wait(lambda s: s['state']['man'] == 3 * 16 + 4 and s['state']['moves'] == 2 and s['state']['walking'] == 0)
+
+
+class TestTv(Base):
+    """client/mellagui-tv.c (TV and radio from the internet). The lists, the search, the playlists and a short stream through --selftest; the window
+    through its dump, with local files as the channels (the tests never go to the network: the world lists come from $MELLAGUI_TV_WORLD)."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-tv')
+    ENTER, ESC, DOWN, UP, F, M, SLASH, CTRL, THREE = 28, 1, 108, 103, 33, 50, 53, 29, 4
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-tv not built')
+
+    def media(self):
+        """Two TV channels and a radio station as files (made once)."""
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg:
+            self.skipTest('ffmpeg not installed')
+        d = os.path.join(tmp, 'tv-media')
+        if not os.path.exists(os.path.join(d, 'radio.mp2')):
+            os.makedirs(d, exist_ok=True)
+            for name, src in (('one', 'testsrc'), ('two', 'smptebars')):
+                subprocess.run([ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', '%s=size=320x240:rate=25' % src, '-f', 'lavfi', '-i', 'sine=frequency=440',
+                                '-t', '40', '-c:v', 'mpeg2video', '-c:a', 'mp2', os.path.join(d, name + '.ts')], check=True, timeout=120)
+            subprocess.run([ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=660', '-t', '40', '-c:a', 'mp2', os.path.join(d, 'radio.mp2')],
+                           check=True, timeout=60)
+        return d
+
+    def launch(self, favourites=(), tab=0, env=None):
+        for w in ctl.windows()['windows']:
+            self.assertNotEqual(w['app_id'], 'mellagui.tv', 'a window of an earlier test is still open')
+        d = tempfile.mkdtemp(prefix='tv-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.cfg = os.path.join(d, 'cfg')
+        os.makedirs(os.path.join(self.cfg, 'mellagui'))
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf'), 'w') as f:
+            f.write('volume = 100\nquality = high\ntab = %d\nlast = \n' % tab)
+            for kind, name, url in favourites:
+                f.write('fav = %s\t%s\t%s\tTest\t\t\t\tlocal\n' % (kind, name, url))
+        self.pcm = os.path.join(d, 'pcm.raw')
+        player = os.path.join(d, 'player')
+        with open(player, 'w') as f:                       # takes the sound at the pace of a sound card and keeps it
+            f.write('#!/usr/bin/env python3\nimport sys, time\nout = open(%r, "wb")\nt0 = time.time(); n = 0\nwhile True:\n'
+                    '    b = sys.stdin.buffer.read(3840)\n    if not b:\n        break\n    out.write(b); out.flush(); n += len(b)\n'
+                    '    ahead = n / 192000 - (time.time() - t0)\n    if ahead > 0.1:\n        time.sleep(ahead - 0.1)\n' % self.pcm)
+        os.chmod(player, 0o755)
+        self.dump = os.path.join(d, 'tv.dump')
+        e = dict(os.environ, XDG_CONFIG_HOME=self.cfg, XDG_CACHE_HOME=os.path.join(d, 'cache'), MELLAGUI_TV_DUMP=self.dump, MELLAGUI_AUDIO_PLAYER=player,
+                 MELLAGUI_TV_WORLD=os.path.join(d, 'world.m3u'), MELLAGUI_TV_CURL='/nonexistent/curl')
+        e.update(env or {})
+        p = subprocess.Popen([self.EXE, '--size', '900x560'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=e)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.win = wait_for_window('mellagui.tv')
+        self.assertIsNotNone(self.win, 'the window did not appear')
+        self.wait(lambda s: 'state' in s)
+        return p
+
+    def state(self):
+        st = {'rows': {}, 'rail': {}}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return {}
+        for l in lines:
+            f = l.split()
+            if not f:
+                continue
+            if f[0] in ('state', 'info', 'error'):
+                st[f[0]] = dict(x.split('=', 1) for x in f[1:])
+            elif f[0] == 'row':
+                st['rows'][int(f[1])] = dict(rect=tuple(int(v) for v in f[2:6]), star=tuple(int(v) for v in f[6].split('=')[1].split(',')),
+                                             fav=f[7] == 'fav=1', name=f[8].split('=', 1)[1])
+            elif f[0] == 'rail':
+                st['rail'][int(f[1])] = tuple(int(v) for v in f[2:6])
+            else:
+                st[f[0]] = tuple(int(v) for v in f[1:5]) if f[0] in ('view', 'searchbox') else f[1:]
+        return st
+
+    def wait(self, pred, timeout=8.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.state()
+            try:
+                if st and pred(st):
+                    return st
+            except (KeyError, ValueError, IndexError):
+                pass
+            time.sleep(0.05)
+        self.fail('the state never became right: %r' % (self.state().get('state'),))
+
+    def click(self, x, y, button=272):
+        w = [x for x in ctl.windows()['windows'] if x['app_id'] == 'mellagui.tv'][0]
+        ctl.click(w['x'] + x, w['y'] + y, button)
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('selftest ok', r.stdout)
+
+    def test_a_channel_plays_its_picture_and_its_sound_in_step(self):
+        d = self.media()
+        self.launch([('tv', 'Channel One', os.path.join(d, 'one.ts'))], tab=1)
+        st = self.wait(lambda s: s['state']['vis'] == '1' and s['rows'][0]['name'] == 'Channel_One')
+        self.click(st['rows'][0]['rect'][0] + 80, st['rows'][0]['rect'][1] + 20)
+        st = self.wait(lambda s: s['state']['stream'] == 'playing' and int(s['state']['frames']) >= 25 and float(s['state']['audio']) >= 1.0)
+        self.assertEqual((st['info']['video'], st['info']['audio'], st['info']['w'], st['info']['h']), ('1', '1', '320', '240'))
+        self.assertEqual(st['state']['name'], 'Channel_One')
+        self.assertTrue(os.path.getsize(self.pcm) > 100000, 'no sound reached the player')
+        frames, audio = int(st['state']['frames']), float(st['state']['audio'])
+        self.assertLess(abs(frames / 25 - audio), 1.0, 'the picture and the sound are apart: %d pictures, %.2f s of sound' % (frames, audio))
+        ctl.sync()
+        vx, vy, vw, vh = st['view']
+        img = ctl.dump(os.path.join(tmp, 'tv-shot.ppm'))
+        w = [x for x in ctl.windows()['windows'] if x['app_id'] == 'mellagui.tv'][0]
+        colours = {img.px(w['x'] + vx + vw * i // 8, w['y'] + vy + vh // 2) for i in range(1, 8)}
+        self.assertGreater(len(colours), 3, 'the test picture is not shown: %r' % colours)
+        ctl.tap(57)                                         # Space stops
+        self.wait(lambda s: s['state']['ps'] == '0' and s['state']['stream'] == 'none')
+
+    def test_a_radio_plays_its_sound_and_the_volume_and_the_mute_reach_it(self):
+        d = self.media()
+        self.launch([('radio', 'Radio Test', os.path.join(d, 'radio.mp2'))], tab=1)
+        ctl.tap(self.ENTER)
+        st = self.wait(lambda s: s['state']['stream'] == 'playing' and float(s['state']['audio']) >= 0.5)
+        self.assertEqual((st['info']['video'], st['info']['audio'], st['state']['frames']), ('0', '1', '0'))
+        ctl.tap(self.M)
+        self.wait(lambda s: s['state']['muted'] == '1')
+        time.sleep(1.2)                                     # what was already on its way has been played by now
+        with open(self.pcm, 'rb') as f:
+            f.seek(-9600, 2)
+            tail = f.read()
+        self.assertEqual(tail.count(0), len(tail), 'the sound did not go silent')
+        ctl.tap(self.M)
+        ctl.tap(13)                                         # = (louder)
+        self.wait(lambda s: s['state']['muted'] == '0' and s['state']['volume'] == '105')
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('volume = 105', f.read())
+
+    def test_the_search_finds_and_a_star_makes_a_favourite(self):
+        self.launch()
+        st = self.wait(lambda s: s['state']['tab'] == '0' and int(s['state']['vis']) >= 10)
+        ctl.tap(self.SLASH)
+        self.wait(lambda s: s['state']['search'] == '1')
+        for ch in 'klara':
+            ctl.tap(KEYCODES[ch])
+        st = self.wait(lambda s: s['state']['vis'] == '3' and s['state']['query'] == 'klara')
+        self.assertEqual(sorted(r['name'] for r in st['rows'].values()), ['KlaRa_Jazz', 'KlaRa_Klassika', 'KlaRa_Nostalgia'])
+        k = [i for i, r in st['rows'].items() if r['name'] == 'KlaRa_Klassika'][0]
+        sx, sy = st['rows'][k]['star']
+        self.click(sx, sy)
+        st = self.wait(lambda s: s['state']['fav'] == '1' and s['rows'][k]['fav'])
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('\tKlaRa Klassika\thttps://icecast.err.ee/klaraklassika.mp3', f.read())
+        ctl.tap(self.ESC)                                   # the search is emptied
+        self.wait(lambda s: s['state']['query'] == '' and int(s['state']['vis']) >= 10)
+        rx, ry, rw, rh = st['rail'][1]
+        self.click(rx + rw // 2, ry + rh // 2)              # the Favourites
+        st = self.wait(lambda s: s['state']['tab'] == '1' and s['state']['vis'] == '1')
+        self.assertEqual(st['rows'][0]['name'], 'KlaRa_Klassika')
+
+    def test_the_world_list_is_read_with_a_channel_of_several_countries_once(self):
+        d = tempfile.mkdtemp(prefix='tv-world-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        world = os.path.join(d, 'world.m3u')
+        with open(world, 'w') as f:
+            f.write('#EXTM3U\n#EXTINF:-1 tvg-logo="" group-title="Austria",Alpha (Germany) (720p)\nhttp://127.0.0.1:9/a.m3u8\n'
+                    '#EXTINF:-1 group-title="Germany",Alpha (Germany) (720p)\nhttp://127.0.0.1:9/a.m3u8\n'
+                    '#EXTINF:-1 group-title="France",Bravo\nhttp://127.0.0.1:9/b.m3u8\n')
+        self.launch(env={'MELLAGUI_TV_WORLD': world})
+        ctl.key(self.CTRL, True)
+        ctl.tap(self.THREE)
+        ctl.key(self.CTRL, False)
+        st = self.wait(lambda s: s['state']['tab'] == '2' and s['state']['n'] == '2')
+        self.assertEqual(st['rows'][0]['name'], 'Alpha')
+        ctl.tap(self.SLASH)
+        for ch in 'germany':
+            ctl.tap(KEYCODES[ch])
+        self.wait(lambda s: s['state']['vis'] == '1')
+
+    def test_full_screen_and_the_next_channel(self):
+        d = self.media()
+        self.launch([('tv', 'Channel One', os.path.join(d, 'one.ts')), ('tv', 'Channel Two', os.path.join(d, 'two.ts'))], tab=1)
+        ctl.tap(self.ENTER)
+        self.wait(lambda s: s['state']['stream'] == 'playing' and s['state']['name'] == 'Channel_One')
+        ctl.tap(self.F)
+        self.wait(lambda s: s['state']['full'] == '1')
+        end = time.time() + 5
+        while time.time() < end and 'fullscreen' not in [x for x in ctl.windows()['windows'] if x['app_id'] == 'mellagui.tv'][0]['flags']:
+            time.sleep(0.05)
+        w = [x for x in ctl.windows()['windows'] if x['app_id'] == 'mellagui.tv'][0]
+        self.assertIn('fullscreen', w['flags'])
+        ctl.tap(self.DOWN)                                  # full screen: Down is the next channel
+        self.wait(lambda s: s['state']['name'] == 'Channel_Two' and s['state']['stream'] == 'playing' and int(s['state']['frames']) > 5)
+        ctl.tap(self.ESC)
+        self.wait(lambda s: s['state']['full'] == '0')
+
+    def test_a_missing_stream_says_why(self):
+        self.launch([('tv', 'Nowhere', '/nonexistent/stream.ts')], tab=1)
+        ctl.tap(self.ENTER)
+        st = self.wait(lambda s: s['state']['ps'] == '0' and 'error' in s)
+        self.assertIn('No_such_file', st['error']['text'])
 
 
 class TestReversi(DumpedGame, Base):

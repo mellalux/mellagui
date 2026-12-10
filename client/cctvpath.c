@@ -38,6 +38,12 @@
 #define WENT_FROM 0.50                  /* who has been seen after this can leave ... */
 #define GONE 0.15                       /* ... and has, on getting this near the exit end */
 #define SHRUNK 0.04                     /* a top that sank this much while the foot rose: the shape lost its legs, it did not walk away */
+#define KEEP 3                          /* a pixel counts when it has differed in so many pictures in a row: snow and rain falling past the lamp
+                                         * (long bright streaks across the whole picture) are somewhere else in the next one, a person is still there */
+#define WARM 12                         /* pictures at the start (and after the light changed) that only make the scene, ... */
+#define WARM_STEP 12                    /* ... each moving it at most so many grey levels: what passes by (snow, somebody) does not stay in it */
+#define REPEAT 10                       /* a picture that differs from the one before by less than 1 / this of a grey level on average is the same
+                                         * again (the cameras' own streams repeat pictures, exactly; a new one differs by 0.3 or more) */
 
 struct shape {
     double cx, cy, fx, fy;              /* the middle, and the place it stands on; 0..1 of the picture */
@@ -61,7 +67,10 @@ struct cctv_walk {
     double nx, ny, exit, length;        /* along it towards the door: x * nx + y * ny; ... the exit end, and from there to the door end */
     uint16_t scene[PIX];                /* grey * 256 */
     uint8_t fg[PIX];
+    uint8_t held[PIX];                  /* pictures in a row the pixel has differed from the scene */
+    uint8_t last[PIX];                  /* the picture before */
     struct track t[TRACKS];
+    int warm;                           /* pictures still to make the scene of */
     bool begun, verbose;
 };
 
@@ -129,7 +138,7 @@ static bool on_path(const struct cctv_walk *c, double px, double py)
 }
 
 /* The shapes of what differs from the scene, the largest first; -1 when nearly everything does (the light or the camera changed). */
-static int shapes(struct cctv_walk *c, const uint8_t *grey, struct shape *out)
+static int shapes(struct cctv_walk *c, const uint8_t *grey, bool again, struct shape *out)
 {
     int hist[511] = { 0 };
     for (int i = 0; i < PIX; i++)
@@ -142,12 +151,16 @@ static int shapes(struct cctv_walk *c, const uint8_t *grey, struct shape *out)
     uint8_t cell[CELLS], wide[CELLS];
     int stack[CELLS], fg = 0;
     for (int i = 0; i < PIX; i++) {
-        c->fg[i] = abs(grey[i] - (c->scene[i] >> 8) - light) > DIFFERENT;
-        fg += c->fg[i];
+        bool now = abs(grey[i] - (c->scene[i] >> 8) - light) > DIFFERENT;
+        if (!again)
+            c->held[i] = now ? (uint8_t)(c->held[i] < KEEP ? c->held[i] + 1 : KEEP) : 0;
+        c->fg[i] = c->held[i] >= KEEP;
+        fg += now;
     }
     if (fg > PIX / 2) {
         for (int i = 0; i < PIX; i++)
             c->scene[i] = (uint16_t)(grey[i] << 8);
+        c->warm = WARM;
         return -1;
     }
     for (int i = 0; i < PIX; i++) {     /* the scene follows what is there: quickly where nothing happens, very slowly under a shape */
@@ -225,11 +238,29 @@ unsigned cctv_walk_picture(struct cctv_walk *c, const uint8_t *grey)
     if (!c->begun) {
         for (int i = 0; i < PIX; i++)
             c->scene[i] = (uint16_t)(grey[i] << 8);
+        memcpy(c->last, grey, PIX);
         c->begun = true;
+        c->warm = WARM;
         return 0;
     }
+    if (c->warm > 0) {                  /* towards each picture by a step: the scene becomes what is there most of the time */
+        for (int i = 0; i < PIX; i++) {
+            int d = (grey[i] << 8) - c->scene[i];
+            d = d > WARM_STEP << 8 ? WARM_STEP << 8 : d < -(WARM_STEP << 8) ? -(WARM_STEP << 8) : d;
+            c->scene[i] = (uint16_t)(c->scene[i] + d);
+        }
+        if (--c->warm == 0)
+            memset(c->held, 0, sizeof(c->held));
+        memcpy(c->last, grey, PIX);
+        return 0;
+    }
+    long change = 0;                    /* the same picture again (a stream or a file may give one twice): it does not make a pixel held longer */
+    for (int i = 0; i < PIX; i += 7)
+        change += abs(grey[i] - c->last[i]);
+    bool again = change * REPEAT < PIX / 7;
+    memcpy(c->last, grey, PIX);
     struct shape s[SHAPES];
-    int n = shapes(c, grey, s);
+    int n = shapes(c, grey, again, s);
     if (n < 0) {
         memset(c->t, 0, sizeof(c->t));
         return 0;

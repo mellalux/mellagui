@@ -40758,6 +40758,42 @@ class TestCctv(Base):
         self.assertEqual(told('750,950,750,400,950,950,950,400'), [])           # beside where it goes
         self.assertEqual(told('300,950,300,50,700,950,700,50'), [])             # it steps out and comes back: never near the exit
 
+    def snowfall(self, path, walker):
+        """Snow falling past the camera's lamp at night: 70 bright streaks somewhere else in every picture over a grey scene, 12 pictures a second, 10 s,
+        already in the first picture; with walker, the dark block of `walker` goes up between 2 and 4.5 s and down between 6 and 8.5 s."""
+        w, h, fps = 320, 240, 12
+        rnd = random.Random(7)
+        frames = bytearray()
+        for n in range(fps * 10):
+            t = n / fps
+            f = bytearray([128]) * (w * h)
+            y0 = int(h - h // 3 - (t - 2) * h // 4) if 2 <= t <= 4.5 else int(h // 24 + (t - 6) * h // 4) if 6 <= t <= 8.5 else None
+            if walker and y0 is not None:
+                for y in range(max(0, y0), min(h, y0 + h // 3)):
+                    f[y * w + w * 2 // 5:y * w + w * 2 // 5 + w // 6] = bytes(w // 6)
+            for _ in range(70):
+                x, y, length, dx = rnd.uniform(0, w), rnd.uniform(-40, h), rnd.randint(20, 70), rnd.uniform(-0.5, 0.2)
+                for k in range(length):
+                    for o in (0, 1, 2):
+                        px, py = int(x + dx * k) + o, int(y + k)
+                        if 0 <= px < w and 0 <= py < h:
+                            f[py * w + px] = 235
+            frames += f
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', '%dx%d' % (w, h), '-r', str(fps), '-i', '-',
+                        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '12', '-bf', '0', path], input=bytes(frames), check=True, timeout=60)
+
+    def test_snow_falling_past_the_lamp_goes_nowhere_and_hides_nobody(self):
+        # 2026-12-10: a snowy evening gave 40 "Someone is arriving / leaving" cards in 35 minutes on the real Garden camera
+        def told(video):
+            out = subprocess.run([self.EXE, '--path-test', video, self.PATH], capture_output=True, text=True, check=True, timeout=60).stdout
+            return [l.split()[1] for l in out.splitlines()]
+        snow = os.path.join(self.dir, 'snow.mp4')
+        self.snowfall(snow, False)
+        self.assertEqual(told(snow), [])
+        walk = os.path.join(self.dir, 'snowwalk.mp4')
+        self.snowfall(walk, True)
+        self.assertEqual(told(walk), ['leaving', 'arriving'])
+
     def test_a_path_is_drawn_on_the_picture_and_each_way_has_its_own_actions(self):
         port, log = self.camera('')
         self.start('Yard 127.0.0.1:%d admin -\n' % port)

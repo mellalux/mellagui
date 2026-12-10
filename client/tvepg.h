@@ -2,14 +2,16 @@
  * tvepg.h - the programme guide (EPG) of mellagui-tv's channels.
  *
  * Two sources:
- *  - ERR (ETV, ETV2, ETV+): ERR's own schedule API, today's programmes with their descriptions (a small JSON a channel, kept 3 hours).
+ *  - ERR (ETV, ETV2, ETV+): ERR's own schedule API, today's programmes with their descriptions (a small JSON a channel, kept 3 hours); ERR's
+ *    radios (Vikerraadio, Raadio 2, Klassikaraadio, Raadio 4, Raadio Tallinn) from its radio schedule API, a day (00-24) at a time.
  *  - the world: the XMLTV guides of epgshare01.online, one gzip file a country ("epg_ripper_DE1.xml.gz"; which ones there are is read from the
  *    folder's index, kept a week). A channel of the iptv-org list is found in its country's guide by its tvg-id ("3sat.de@SD" -> "3sat.de"),
  *    by that id without dots and case, or by its name. Such a file is megabytes: it is unpacked and read in a child process that writes only
  *    the programmes of the hours around now as a small text file (kept 12 hours), which the window then reads.
  *
  * Nothing waits: tvepg_get answers from what is in memory or on disk and (with `fetch`) starts fetching; tvepg_poll moves the fetches on.
- * Files: $XDG_CACHE_HOME/mellagui/tv/epg/. $MELLAGUI_TV_EPG_ERR and $MELLAGUI_TV_EPG_XMLTV replace the two addresses (tests).
+ * Files: $XDG_CACHE_HOME/mellagui/tv/epg/. $MELLAGUI_TV_EPG_ERR, $MELLAGUI_TV_EPG_ERR_RADIO (a pattern with one %s, the channel) and
+ * $MELLAGUI_TV_EPG_XMLTV replace the addresses (tests).
  */
 #ifndef MELLAGUI_TVEPG_H
 #define MELLAGUI_TVEPG_H
@@ -69,6 +71,8 @@ char *tvepg_gunzip(const uint8_t *gz, size_t len, size_t max, size_t *outlen);
 int tvepg_index_files(const char *html, const char *cc, char names[][48], int n);
 /* The channel's ERR schedule name ("etv", "etv2", "etvpluss") or NULL. */
 const char *tvepg_err_name(const struct tv_channel *c);
+/* An ERR radio's schedule name ("vikerraadio", "raadio2", "klassikaraadio", "raadio4", "raadiotallinn": by its icecast.err.ee address) or NULL. */
+const char *tvepg_err_radio_name(const struct tv_channel *c);
 /* "Nelonen.fi@SD" -> "fi"; false when the id has no country. */
 bool tvepg_country(const char *id, char cc[3]);
 /* Lower case letters and digits only ("3sat.de" -> "3satde"); the result is cut at n. */

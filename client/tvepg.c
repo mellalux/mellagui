@@ -21,6 +21,7 @@
 #include "tvepg.h"
 
 #define ERR_URL "https://services.err.ee/api/v2/schedule/getSchedule?channel="
+#define ERR_RADIO_URL "https://services.err.ee/api/radioSchedule/getTimelineSchedule?day=%d&month=%d&year=%d&channel=%s"
 #define XMLTV_URL "https://epgshare01.online/epgshare01/"
 #define ERR_FRESH (3 * 3600)
 #define X_FRESH (12 * 3600)
@@ -42,6 +43,7 @@ struct xchan {
 
 struct src {
     bool err;                           /* ERR's JSON, else a country's XMLTV */
+    bool radio;                         /* ERR's radio (a day at a time) */
     char name[48];                      /* "etv" / "epg_ripper_DE1.xml.gz" */
     int state;
     bool has, tried_disk;
@@ -84,6 +86,21 @@ static const char *err_base(void)
 {
     const char *u = getenv("MELLAGUI_TV_EPG_ERR");
     return u && *u ? u : ERR_URL;
+}
+
+/* the address of a radio's day: $MELLAGUI_TV_EPG_ERR_RADIO is a pattern with one %s (the channel), the date left out */
+static void err_radio_url(const char *name, int64_t now, char *out, size_t n)
+{
+    const char *u = getenv("MELLAGUI_TV_EPG_ERR_RADIO");
+    const char *pc = u ? strchr(u, '%') : NULL;
+    if (u && *u && pc && pc[1] == 's' && !strchr(pc + 1, '%')) {
+        snprintf(out, n, "%.*s%s%s", (int)(pc - u), u, name, pc + 2);
+        return;
+    }
+    time_t t = (time_t)now;
+    struct tm tm;
+    localtime_r(&t, &tm);
+    snprintf(out, n, ERR_RADIO_URL, tm.tm_mday, tm.tm_mon + 1, tm.tm_year + 1900, name);
 }
 
 static const char *x_base(void)
@@ -173,11 +190,50 @@ int tvepg_now(const struct tv_sched *s, int64_t now)
 
 /* ================================================================ ERR ================================================================ */
 
+static void xml_text(const char *s, const char *e, char *out, size_t n);
+
+/* HTML (a radio's lead is "<p>...</p>") as plain text in one line */
+static void html_plain(const char *in, char *out, size_t n)
+{
+    size_t len = strlen(in) < 8192 ? strlen(in) : 8192, o = 0;
+    char *tmp = malloc(len + 1);
+    if (!tmp) {
+        out[0] = 0;
+        return;
+    }
+    for (size_t i = 0; i < len; i++) {
+        if (in[i] == '<') {                                 /* a block's tag is a blank, <b> and the like nothing */
+            const char *gt = memchr(in + i, '>', len - i);
+            if (gt) {
+                const char *t = in + i + 1 + (in[i + 1] == '/');
+                static const char *const BLOCK[] = { "p", "br", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "tr", "td", "blockquote" };
+                for (size_t k = 0; k < sizeof(BLOCK) / sizeof(BLOCK[0]); k++) {
+                    size_t bl = strlen(BLOCK[k]);
+                    if (!strncasecmp(t, BLOCK[k], bl) && !isalnum((unsigned char)t[bl])) {
+                        tmp[o++] = ' ';
+                        break;
+                    }
+                }
+                i = (size_t)(gt - in);
+                continue;
+            }
+        }
+        if (!strncmp(in + i, "&nbsp;", 6)) {
+            tmp[o++] = ' ';
+            i += 5;
+            continue;
+        }
+        tmp[o++] = in[i];
+    }
+    xml_text(tmp, tmp + o, out, n);
+    free(tmp);
+}
+
 bool tvepg_parse_err(const char *text, struct tv_sched *out)
 {
     memset(out, 0, sizeof(*out));
     struct json *root = json_parse(text);
-    struct json *data = json_get(root, "data");
+    struct json *data = root && root->type == JSON_ARR ? root : json_get(root, "data");   /* (the radios' answer is the array itself) */
     if (!data || data->type != JSON_ARR) {
         json_free(root);
         return false;
@@ -187,16 +243,38 @@ bool tvepg_parse_err(const char *text, struct tv_sched *out)
         const char *title = json_str(p, "programName", "");
         if (start <= 0 || !title[0])
             continue;
-        char desc[MAX_DESC + 1];
-        snprintf(desc, sizeof(desc), "%s", json_str(p, "lead", ""));
-        for (char *c = desc; *c; c++)
-            if (*c == '\n' || *c == '\r' || *c == '\t')
-                *c = ' ';
+        struct json *cs = json_get(p, "contents");
+        struct json *c0 = cs && cs->type == JSON_ARR ? cs->child : NULL;
+        char heading[300], lead[MAX_DESC + 1], desc[MAX_DESC + 310], base[300];
+        html_plain(json_str(c0, "heading", ""), heading, sizeof(heading));
+        html_plain(json_str(p, "lead", "")[0] ? json_str(p, "lead", "") : json_str(c0, "lead", ""), lead, sizeof(lead));
+        snprintf(base, sizeof(base), "%s", title);
+        size_t bl = strlen(base);
+        if (bl && base[bl - 1] == '*')                     /* (ERR's mark of a repeat) */
+            base[bl - 1] = 0;
+        bool own = heading[0] && strcmp(heading, base) && strcmp(heading, title) && strcmp(heading, lead);   /* the episode's own heading */
+        snprintf(desc, sizeof(desc), "%s%s%s", own ? heading : "", own && lead[0] ? " - " : "", lead);
         sched_add(out, start, stop, title, desc);
     }
     json_free(root);
     sched_finish(out);
     return true;
+}
+
+const char *tvepg_err_radio_name(const struct tv_channel *c)
+{
+    static const struct { const char *file, *name; } R[] = {
+        { "vikerraadio", "vikerraadio" }, { "raadio2", "raadio2" }, { "klassikaraadio", "klassikaraadio" }, { "raadio4", "raadio4" },
+        { "raadiotallinn", "raadiotallinn" },
+    };
+    const char *p = strstr(c->url, "icecast.err.ee/");
+    if (!p)
+        return NULL;
+    p += 15;
+    for (size_t i = 0; i < sizeof(R) / sizeof(R[0]); i++)
+        if (!strncmp(p, R[i].file, strlen(R[i].file)))      /* vikerraadio.mp3, vikerraadiokorge.mp3, vikerraadio.opus ... */
+            return R[i].name;
+    return NULL;
 }
 
 const char *tvepg_err_name(const struct tv_channel *c)
@@ -590,15 +668,15 @@ void tvepg_free(struct tvepg *e)
 static void path_of(const struct tvepg *e, const struct src *s, char *out, size_t n, bool compact)
 {
     if (s->err)
-        snprintf(out, n, "%s/err-%s.json", e->dir, s->name);
+        snprintf(out, n, "%s/err-%s%s.json", e->dir, s->radio ? "radio-" : "", s->name);
     else
         snprintf(out, n, "%s/%s%s", e->dir, s->name, compact ? ".txt" : "");
 }
 
-static int src_find(struct tvepg *e, bool err, const char *name)
+static int src_find(struct tvepg *e, bool err, bool radio, const char *name)
 {
     for (int i = 0; i < e->ns; i++)
-        if (e->s[i].err == err && !strcmp(e->s[i].name, name))
+        if (e->s[i].err == err && e->s[i].radio == radio && !strcmp(e->s[i].name, name))
             return i;
     if (e->ns == e->caps) {
         int cap = e->caps ? e->caps * 2 : 16;
@@ -611,6 +689,7 @@ static int src_find(struct tvepg *e, bool err, const char *name)
     struct src *s = &e->s[e->ns];
     memset(s, 0, sizeof(*s));
     s->err = err;
+    s->radio = radio;
     snprintf(s->name, sizeof(s->name), "%s", name);
     return e->ns++;
 }
@@ -705,6 +784,13 @@ static bool stale(const struct src *s, int64_t now)
 {
     if (!s->has)
         return true;
+    if (s->radio) {                                         /* a day's schedule: the next day is fetched after midnight */
+        time_t a = (time_t)s->got_s, b = (time_t)now;
+        struct tm ta, tb;
+        localtime_r(&a, &ta);
+        localtime_r(&b, &tb);
+        return ta.tm_yday != tb.tm_yday || ta.tm_year != tb.tm_year || now - s->got_s > ERR_FRESH;
+    }
     if (s->err) {
         int64_t last = s->sched.n ? s->sched.v[s->sched.n - 1].stop : 0;
         return now - s->got_s > ERR_FRESH || (last < now + 2 * 3600 && now - s->got_s > 1200);
@@ -774,13 +860,13 @@ static struct link *link_of(struct tvepg *e, const struct tv_channel *c)
         return NULL;
     struct link *l = &e->l[e->nl];
     *l = (struct link){ .url = u, .key = key, .kind = L_NONE, .src = -1, .xs = -1, .xc = -1, .gen = ~0u };
-    const char *en = tvepg_err_name(c);
+    const char *en = c->kind == TV_RADIO ? tvepg_err_radio_name(c) : tvepg_err_name(c);
     if (en) {
         l->kind = L_ERR;
-        l->src = src_find(e, true, en);
+        l->src = src_find(e, true, c->kind == TV_RADIO, en);
         if (l->src < 0)
             l->kind = L_NONE;
-    } else if (c->id[0] && tvepg_country(c->id, l->cc)) {
+    } else if (c->kind == TV_TV && c->id[0] && tvepg_country(c->id, l->cc)) {
         l->kind = L_X;
     }
     int i = (int)(key & (uint64_t)(e->nslot - 1));
@@ -823,7 +909,7 @@ static void resolve(struct tvepg *e, struct link *l, const struct tv_channel *c,
 const struct tv_sched *tvepg_get(struct tvepg *e, const struct tv_channel *c, int64_t now, bool fetch, enum tvepg_state *state)
 {
     *state = TVEPG_NONE;
-    if (!e || !c || c->kind != TV_TV)
+    if (!e || !c)
         return NULL;
     struct link *l = link_of(e, c);
     if (!l || l->kind == L_NONE)
@@ -846,7 +932,7 @@ const struct tv_sched *tvepg_get(struct tvepg *e, const struct tv_channel *c, in
     int nf = tvepg_index_files(e->index, l->cc, names, MAX_FILES), srcs[MAX_FILES], n = 0;
     bool busy = false, failed = false;
     for (int i = 0; i < nf; i++) {
-        int k = src_find(e, false, names[i]);
+        int k = src_find(e, false, false, names[i]);
         if (k < 0)
             continue;
         want(e, &e->s[k], now, fetch);
@@ -999,7 +1085,10 @@ bool tvepg_poll(struct tvepg *e, int64_t now)
                 if (!s->err || s->state != S_QUEUED)
                     continue;
                 char url[600], path[PATH_MAX + 64];
-                snprintf(url, sizeof(url), "%s%s", err_base(), s->name);
+                if (s->radio)
+                    err_radio_url(s->name, now, url, sizeof(url));
+                else
+                    snprintf(url, sizeof(url), "%s%s", err_base(), s->name);
                 path_of(e, s, path, sizeof(path), false);
                 if (tvfetch_start(&e->small, url, path, 20)) {
                     s->state = S_FETCH;

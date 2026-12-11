@@ -30,7 +30,7 @@
 #include "img.h"
 
 #define LM_DOCK_MAX 16
-#define LM_LAUNCHER_APPS_MAX 32                         /* [launcher-apps] may be longer than the dock: MellaGUI's own programs alone are 14 and they keep coming */
+#define LM_LAUNCHER_APPS_MAX 64                         /* [launcher-apps] may be longer than the dock: MellaGUI's own programs alone are 28 (12.2026), a user's own come on top (32 was full) */
 #define LM_DOCK_NAME_MAX 64
 #define LM_DOCK_ICON_MAX 256
 #define LM_DOCK_CMD_MAX 1024

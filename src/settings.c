@@ -1610,10 +1610,11 @@ bool lm_settings_launcher_put(struct lm_server *srv, const char *name, const cha
 bool lm_settings_launcher_del(struct lm_server *srv, int raw_index) { return apps_del(srv, true, raw_index); }
 
 /* The built-in launcher buttons (dock.c DEFAULT_LAUNCHER) that the file's own lists do not have yet - by name or by command - are added to [launcher-apps].
- * Returns how many were added, -1 when nothing could be written (no file). */
-int lm_settings_launcher_add_defaults(struct lm_server *srv)
+ * Returns how many were added, -1 when nothing could be written (no file); *left counts the ones that did not fit in a full list. */
+int lm_settings_launcher_add_defaults(struct lm_server *srv, int *left)
 {
     int added = 0;
+    *left = 0;
     const char *nm, *ic, *cm, *n2, *i2, *c2;
     for (int i = 0; lm_launchapps_default(i, &nm, &ic, &cm); i++) {
         bool have = false;
@@ -1623,6 +1624,10 @@ int lm_settings_launcher_add_defaults(struct lm_server *srv)
             have = !strcasecmp(n2, nm) || !strcmp(c2, cm);
         if (have)
             continue;
+        if (lm_launchapps_raw_count() >= LM_LAUNCHER_APPS_MAX) {
+            (*left)++;                                          /* (a full list used to end this without a word) */
+            continue;
+        }
         if (!apps_put(srv, true, nm, ic, cm, -1))
             return added ? added : -1;
         added++;
@@ -2273,12 +2278,15 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
             return false;
         if (!b)
             return true;
-        int added = lm_settings_launcher_add_defaults(srv);
+        int left = 0, added = lm_settings_launcher_add_defaults(srv, &left);
         if (added < 0)
             return false;
         if (srv->wm) {
-            char msg[96];
-            if (added)
+            char msg[160];
+            if (left)
+                snprintf(msg, sizeof(msg), "%d added; %d did not fit: the launcher's list is full (%d). Remove some of your own buttons first", added, left,
+                         LM_LAUNCHER_APPS_MAX);
+            else if (added)
                 snprintf(msg, sizeof(msg), "%d MellaGUI program%s added to the launcher", added, added == 1 ? "" : "s");
             else
                 snprintf(msg, sizeof(msg), "The launcher has all of MellaGUI's programs already");

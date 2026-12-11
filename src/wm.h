@@ -922,6 +922,7 @@ int lm_wm_tom_hole(const struct lm_wm *wm);                            /* the re
 unsigned lm_wm_tom_notes(const struct lm_wm *wm);                      /* the read-only setting `tom-notes` */
 void lm_wm_perch_surface(struct lm_wm *wm, struct lm_surface *surface, int32_t on);       /* mellagui_menu_v1 `perch` (menu.h) */
 void lm_wm_catch_surface(struct lm_wm *wm, struct lm_surface *surface);                     /* mellagui_menu_v1 `catch` (menu.h): a cat pounced */
+void lm_wm_tail_surface(struct lm_wm *wm, struct lm_surface *surface, const char *list);    /* mellagui_menu_v1 `tail` (menu.h): where a cat's tail is */
 int lm_wm_mice_caught(const struct lm_wm *wm);                                              /* how many mice the cats have caught (tests, menu) */
 /* Quick settings (client/mellagui-quick.c, app id "mellagui.quick"): a program like the calendar - a hidden window that is shown right-aligned under the panel's
  * quick settings button (`anchor`, NULL = the primary output's button) and hides when it loses the focus. Started by the first call. False when there is no command. */

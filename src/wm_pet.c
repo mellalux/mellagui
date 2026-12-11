@@ -6,7 +6,8 @@
  * takes the setting off, and so does switching the setting off. Its window (app id "mellagui.tom") stands on the bottom edge of the
  * first output, or above it where the program says (on the dock, or in the air on the way there). It has no frame, is on every workspace,
  * never focused and left out of every list (win_is_aux) and out of the ordinary pointer picking. Its input region is the shape of the cat: a left press
- * there picks him up (pet_press, a pointer grab of its own), everything else goes to what is behind. Where it is is the program's to say (mellagui_menu_v1 `place`: x from the floor's left end, y = how high above the
+ * there picks him up (pet_press, a pointer grab of its own) by the scruff - or by the tail, when it is on one of the rectangles his program says
+ * his tail is in (`tail`; the program is told which with `grip`) - everything else goes to what is behind. Where it is is the program's to say (mellagui_menu_v1 `place`: x from the floor's left end, y = how high above the
  * floor); the floor's width is the read-only setting `tom-span`, the dock that is out the read-only setting `tom-dock`.
  *
  * He is painted over the windows, the panel and the dock (pet_scene); menus, notifications, dialogs and the lock screen go over him, and he is
@@ -112,6 +113,9 @@ struct wm_pet {
     bool escaped;                       /* the mouse said it is in the hole / off the floor (place x <= LM_MOUSE_GONE_X): its end then is a getaway */
     char crowd[400];                    /* the `crowd` its program was told last */
     uint32_t crowd_ms;
+    int32_t tail[LM_PET_TAIL_MAX][4];   /* where his tail is in the window (`tail`: x, y, w, h, surface pixels) */
+    int ntail;
+    bool by_tail;                       /* held: by the tail (LM_PET_TAIL_X/Y at the pointer), not by the scruff */
 };
 
 static struct wm_pet *pet_of(struct lm_window *w)
@@ -178,12 +182,41 @@ static struct lm_window *perch_window(const struct lm_wm *wm, int id)
 {
     struct lm_window *w;
     lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link)
-        if (id > 0 && WIN(w)->id == id && shown_here(wm, w) && !win_is_aux(w))
+        if (id > 0 && WIN(w)->id == (id & ~LM_PET_STATUS) && shown_here(wm, w) && !win_is_aux(w))
             return w;
     return NULL;
 }
 
 #define PET_BESIDE 40                   /* a window's side can be climbed when there is this much screen beside it and no window above covers that strip */
+#define PET_INSIDE 90                   /* ... and a side at the screen's edge from inside, when no window above covers this much of it */
+#define BAR_SINK 4                      /* sitting in a title bar, his paws are this far above its bottom ... */
+#define BAR_ROOM 90                     /* ... but at least this far below the screen's top: a cat lying there fits (sitting he would not) */
+#define STATUS_SINK 4                   /* on a window's status bar (its bottom, inside it: LM_PET_STATUS) his paws are this far above the window's bottom */
+#define STATUS_TALL 200                 /* ... a window this tall at least (a sitting cat fits in it) */
+
+/* The line a cat stands on, on window `w`: its frame's top - or, when there is no room above it (maximized, or right under the panel), the bottom of its
+ * title bar: he sits IN the bar. `bar` says which. */
+static int perch_top(const struct lm_wm *wm, const struct lm_window *w, bool *bar)
+{
+    struct lm_output *o = wm->srv->backend ? lm_output_primary(wm->srv) : NULL;
+    struct lm_rect r = frame_outer(w);
+    bool in = (w->states & LM_WINDOW_MAXIMIZED) || (o && r.y < o->y + LM_PANEL_HEIGHT + PET_HEADROOM);
+    if (bar)
+        *bar = in;
+    int sky = o ? o->y + BAR_ROOM : 0;
+    return in ? LM_MAX(r.y + LM_TITLEBAR_HEIGHT - BAR_SINK, sky) : r.y;
+}
+
+/* The line footing `id` is on window `w`: its top (perch_top) or, with LM_PET_STATUS, its status bar. */
+static int line_top(const struct lm_wm *wm, const struct lm_window *w, int id, bool *bar)
+{
+    if (id & LM_PET_STATUS) {
+        if (bar)
+            *bar = false;
+        return w->y + w->height - STATUS_SINK;
+    }
+    return perch_top(wm, w, bar);
+}
 
 static int free_sides(const struct lm_wm *wm, const struct lm_output *o, const struct lm_window *w, const struct lm_rect *r)
 {
@@ -204,10 +237,88 @@ static int free_sides(const struct lm_wm *wm, const struct lm_output *o, const s
         if (lm_rect_overlaps(&q, &right))
             sides &= ~2;
     }
-    return sides;
+    /* a side at the screen's edge: up the edge from inside, to the title bar (4 the left one, 8 the right one) */
+    int top = perch_top(wm, w, NULL), inner = (r->x - o->x < PET_BESIDE ? 4 : 0) | (o->x + o->width - (r->x + r->w) < PET_BESIDE ? 8 : 0);
+    above = false;
+    lm_list_for_each(c, &((struct lm_wm *)wm)->windows, link) {
+        if (c == w) {
+            above = true;
+            continue;
+        }
+        if (!above || !shown_here(wm, c) || win_is_pet(c) || win_is_gadget(c) || win_is_desktop(c))
+            continue;
+        struct lm_rect q = frame_outer(c);
+        struct lm_rect left = lm_rect_make(LM_MAX(r->x, o->x), top, PET_INSIDE, r->y + r->h - top), right = lm_rect_make(LM_MIN(r->x + r->w, o->x + o->width) - PET_INSIDE, top, PET_INSIDE, r->y + r->h - top);
+        if (lm_rect_overlaps(&q, &left))
+            inner &= ~4;
+        if (lm_rect_overlaps(&q, &right))
+            inner &= ~8;
+    }
+    return sides | inner;
 }
 
 /* "id,wx,x0,x1,top,wr,bottom,sides;..." (menu.h `ledges`, for the cat that stands on window `stands`): for every ordinary window with room above it the stretches of its top that no window above covers. */
+/* Window `w`'s stretches of the line `status` (its status bar) or not (its top) into `out`; false when `out` is full. */
+static bool ledges_of(const struct lm_wm *wm, const struct lm_output *o, struct lm_window *w, bool status, char *out, size_t n, size_t *len, int *count)
+{
+    struct lm_rect r = frame_outer(w);
+    bool bar;
+    int id = WIN(w)->id | (status ? LM_PET_STATUS : 0), top = line_top(wm, w, id, &bar);
+    if (top < o->y + LM_PANEL_HEIGHT || top > o->y + o->height - 40 || (status && w->height < STATUS_TALL))
+        return true;
+    struct { int a, b; } seg[8] = { { LM_MAX(r.x, o->x), LM_MIN(r.x + r.w, o->x + o->width) } };
+    if (bar) {                                                  /* in the title bar: not over its buttons */
+        struct lm_frame_info f;
+        frame_info(wm, w, &f);
+        seg[0].b = LM_MIN(seg[0].b, f.btn_min.x - 24);
+    }
+    if (status) {                                               /* (the status bar: inside the window, not on its frame) */
+        seg[0].a = LM_MAX(w->x, o->x);
+        seg[0].b = LM_MIN(w->x + w->width, o->x + o->width);
+    }
+    int ns = 1;
+    bool above = false;
+    struct lm_window *c;
+    lm_list_for_each(c, &((struct lm_wm *)wm)->windows, link) {
+        if (c == w) {
+            above = true;
+            continue;
+        }
+        if (!above || !shown_here(wm, c) || win_is_pet(c) || win_is_gadget(c) || win_is_desktop(c))
+            continue;
+        struct lm_rect q = frame_outer(c);
+        if (q.y >= top + 6 || q.y + q.h <= top - PET_STAND || (bar && q.y + q.h <= r.y))
+            continue;
+        for (int i = 0, was = ns; i < was; i++) {               /* cut [q.x, q.x + q.w) out of every stretch */
+            int a = seg[i].a, b = seg[i].b;
+            if (q.x >= b || q.x + q.w <= a)
+                continue;
+            seg[i].b = LM_MAX(q.x, a);                          /* what is left of it ... */
+            if (q.x + q.w < b && ns < 8) {                      /* ... and what is right of it */
+                seg[ns].a = q.x + q.w;
+                seg[ns].b = b;
+                ns++;
+            }
+        }
+    }
+    /* (16: a title bar, no room to sit up: he lies there; 32: a status bar, no side of it is climbed to) */
+    int sides = status ? 32 : free_sides(wm, o, w, &r) | (bar ? 16 : 0);
+    for (int i = 0; i < ns && *count < PET_LEDGES; i++) {
+        if (seg[i].b - seg[i].a < PET_NARROW)
+            continue;
+        int k = snprintf(out + *len, n - *len, "%d,%d,%d,%d,%d,%d,%d,%d;", id, r.x - o->x, seg[i].a - o->x, seg[i].b - o->x, o->y + o->height - top,
+                         r.x + r.w - o->x, o->y + o->height - (r.y + r.h), sides);
+        if (k < 0 || (size_t)k >= n - *len) {
+            out[*len] = 0;
+            return false;
+        }
+        *len += (size_t)k;
+        (*count)++;
+    }
+    return true;
+}
+
+/* menu.h `ledges`: the tops of the windows first, then their status bars (when there is room for them in the list). */
 static void ledges_text(const struct lm_wm *wm, int stands, char *out, size_t n)
 {
     out[0] = 0;
@@ -217,53 +328,13 @@ static void ledges_text(const struct lm_wm *wm, int stands, char *out, size_t n)
     int count = 0;
     size_t len = 0;
     struct lm_window *w;
-    lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link) {
-        if (!shown_here(wm, w) || win_is_aux(w) || (w->states & (LM_WINDOW_MAXIMIZED | LM_WINDOW_FULLSCREEN)))
-            continue;
-        struct lm_rect r = frame_outer(w);
-        int top = r.y;
-        if (top < o->y + LM_PANEL_HEIGHT + PET_HEADROOM || top > o->y + o->height - 40)
-            continue;
-        struct { int a, b; } seg[8] = { { LM_MAX(r.x, o->x), LM_MIN(r.x + r.w, o->x + o->width) } };
-        int ns = 1;
-        bool above = false;
-        struct lm_window *c;
-        lm_list_for_each(c, &((struct lm_wm *)wm)->windows, link) {
-            if (c == w) {
-                above = true;
+    for (int status = 0; status < 2; status++)
+        lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link) {
+            if (!shown_here(wm, w) || win_is_aux(w) || (w->states & LM_WINDOW_FULLSCREEN))
                 continue;
-            }
-            if (!above || !shown_here(wm, c) || win_is_pet(c) || win_is_gadget(c) || win_is_desktop(c))
-                continue;
-            struct lm_rect q = frame_outer(c);
-            if (q.y >= top + 6 || q.y + q.h <= top - PET_STAND)
-                continue;
-            for (int i = 0, was = ns; i < was; i++) {               /* cut [q.x, q.x + q.w) out of every stretch */
-                int a = seg[i].a, b = seg[i].b;
-                if (q.x >= b || q.x + q.w <= a)
-                    continue;
-                seg[i].b = LM_MAX(q.x, a);                          /* what is left of it ... */
-                if (q.x + q.w < b && ns < 8) {                      /* ... and what is right of it */
-                    seg[ns].a = q.x + q.w;
-                    seg[ns].b = b;
-                    ns++;
-                }
-            }
-        }
-        int sides = free_sides(wm, o, w, &r);
-        for (int i = 0; i < ns && count < PET_LEDGES; i++) {
-            if (seg[i].b - seg[i].a < PET_NARROW)
-                continue;
-            int k = snprintf(out + len, n - len, "%d,%d,%d,%d,%d,%d,%d,%d;", WIN(w)->id, r.x - o->x, seg[i].a - o->x, seg[i].b - o->x, o->y + o->height - top,
-                             r.x + r.w - o->x, o->y + o->height - (r.y + r.h), sides);
-            if (k < 0 || (size_t)k >= n - len) {
-                out[len] = 0;
+            if (!ledges_of(wm, o, w, status, out, n, &len, &count))
                 return;
-            }
-            len += (size_t)k;
-            count++;
         }
-    }
     struct lm_window *on = perch_window(wm, stands);                /* no footing left on his window (too high, covered, maximized): still say */
     if (on) {                                                       /* where it is, with an empty stretch, so that he falls from there */
         char key[16];
@@ -273,7 +344,8 @@ static void ledges_text(const struct lm_wm *wm, int stands, char *out, size_t n)
             if (!strncmp(e, key, kl))
                 return;
         struct lm_rect r = frame_outer(on);
-        int k = snprintf(out + len, n - len, "%d,%d,0,0,%d,%d,%d,0;", stands, r.x - o->x, o->y + o->height - r.y, r.x + r.w - o->x, o->y + o->height - (r.y + r.h));
+        int k = snprintf(out + len, n - len, "%d,%d,0,0,%d,%d,%d,0;", stands, r.x - o->x, o->y + o->height - line_top(wm, on, stands, NULL), r.x + r.w - o->x,
+                         o->y + o->height - (r.y + r.h));
         if (k < 0 || (size_t)k >= n - len)
             out[len] = 0;
     }
@@ -308,9 +380,10 @@ static void pet_put(struct lm_wm *wm, struct lm_window *w)
     if (on) {
         struct lm_rect r = frame_outer(on);
         x = r.x + pet->x;
-        y = r.y - w->height - pet->y;
-        int32_t dx, dy;
-        wobble_offset(wm, on, x + w->width / 2, &dx, &dy);
+        y = line_top(wm, on, pet->on, NULL) - w->height - pet->y;      /* (the line he stands on: the frame's top or, without room above, in the title bar; or its status bar) */
+        int32_t dx = 0, dy = 0;
+        if (!(pet->on & LM_PET_STATUS))                             /* (the mesh's top edge: a status bar is not on it) */
+            wobble_offset(wm, on, x + w->width / 2, &dx, &dy);
         x += dx;
         y += dy;
     } else if (pet->on > 0) {
@@ -368,8 +441,9 @@ static void pet_tell(struct lm_wm *wm, struct lm_window *w, bool held)
 
 static void pet_carry(struct lm_wm *wm, struct lm_window *w, double px, double py)
 {
-    bool mouse = win_is_mouse(w);
-    int32_t x = (int32_t)px - (mouse ? LM_MOUSE_SCRUFF_X : LM_PET_SCRUFF_X), y = (int32_t)py - (mouse ? LM_MOUSE_SCRUFF_Y : LM_PET_SCRUFF_Y);
+    bool mouse = win_is_mouse(w), tail = WIN(w)->pet->by_tail;
+    int32_t ax = mouse ? LM_MOUSE_SCRUFF_X : tail ? LM_PET_TAIL_X : LM_PET_SCRUFF_X, ay = mouse ? LM_MOUSE_SCRUFF_Y : tail ? LM_PET_TAIL_Y : LM_PET_SCRUFF_Y;
+    int32_t x = (int32_t)px - ax, y = (int32_t)py - ay;
     if (x != w->x || y != w->y) {
         damage_frame(wm, w);
         w->x = x;
@@ -532,6 +606,17 @@ bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
     wm->pet_grab.data = wm;
     if (lm_seat_pointer_grab(wm->srv->seat, &wm->pet_grab) < 0)
         return false;
+    struct wm_pet *pet = WIN(w)->pet;
+    int32_t ox, oy;
+    win_origin(w, &ox, &oy);
+    double lx = px - ox, ly = py - oy;
+    pet->by_tail = false;
+    for (int i = 0; i < pet->ntail && !pet->mouse; i++) {              /* (a little round the tail counts: it is thin) */
+        const int32_t *r = pet->tail[i];
+        if (lx >= r[0] - 3 && lx < r[0] + r[2] + 3 && ly >= r[1] - 3 && ly < r[1] + r[3] + 3)
+            pet->by_tail = true;
+    }
+    lm_menu_grip(wm->srv, w->surface->resource->client, pet->by_tail ? 1 : 0);
     wm->pet_held = w;
     pet_to_top(wm, w);
     lm_seat_set_cursor_override(wm->srv->seat, LM_CURSOR_MOVE);
@@ -886,6 +971,27 @@ void pet_fit(struct lm_wm *wm)
         memcpy(wm->pet_dock, dock, sizeof(wm->pet_dock));
         if (wm->srv->config.tom || pet_any(wm))                 /* (nobody else asks) */
             lm_settings_changed(wm->srv->settings);
+    }
+}
+
+void lm_wm_tail_surface(struct lm_wm *wm, struct lm_surface *surface, const char *list)
+{
+    struct lm_window *w;
+    lm_list_for_each(w, &wm->windows, link) {
+        if (w->surface != surface || !win_is_pet(w) || win_is_mouse(w) || !pet_of(w))
+            continue;
+        struct wm_pet *pet = WIN(w)->pet;
+        int x, y, rw, rh, used;
+        pet->ntail = 0;
+        while (pet->ntail < LM_PET_TAIL_MAX && sscanf(list, "%d,%d,%d,%d%n", &x, &y, &rw, &rh, &used) == 4) {
+            list += used;
+            if (*list == ';')
+                list++;
+            if (rw > 0 && rh > 0 && rw <= 4096 && rh <= 4096 && abs(x) <= 4096 && abs(y) <= 4096) {
+                int32_t *r = pet->tail[pet->ntail++];
+                r[0] = x; r[1] = y; r[2] = rw; r[3] = rh;
+            }
+        }
     }
 }
 

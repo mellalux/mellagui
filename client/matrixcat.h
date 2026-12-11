@@ -73,6 +73,12 @@ struct mcat {
     float ldir[3], lcol[3], lstr;       /* the room's key light: direction towards it, colour, strength (0 = none) */
     float att_k;                        /* how fast the room's glow fades with the distance: 1 / (1 + att_k d^2); 0.018 in the room (set by mcat_pose), a world in the open makes it smaller after the pose */
     float sh_w, sh_l, sh_h;             /* the shadow: half width and half length in the body's units, the height in metres */
+    /* the body turned about its own x axis (held by the tail: head down) through the point `tp` (body frame); tc = 1, ts = 0 upright. Everything of
+     * the body's frame - the parts, the tubes, the head - is turned with it, after the pose and before the yaw */
+    float tc, ts, tp[3];
+    float grip[3];                      /* held by the tail: the point the hand holds (world); break dancing: the crown of his head / the middle of his back */
+    float mouth;                        /* 0..1: the mouth open (a hiss) */
+    float blo[3], bhi[3], bsph[4];      /* a box round everything and a sphere round the body's parts (centre, radius squared), body frame before the turn */
 };
 
 /* Where Tom is and what he does at a time (his day, see mcat_cycle): the same for every model of him. */
@@ -96,6 +102,15 @@ struct mcat_state {
     float dance;                /* 0..1: up on his hind legs, dancing (with stand = 1); the beats are nod_beat's: down on every half (0.5, 1.5, ...) */
     float dance_move;           /* ... which of four ways, 0..3; between two numbers on the way from one to the next */
     float swing;                /* ... swinging: how far a point sticks out to the viewer's right, per metre below the scruff */
+    float tail;                 /* 0..1: held up BY THE TAIL - turned head down about the hand (mcat.grip), the tail straight up to it (with stand = 1) */
+    float tail_tilt;            /* ... radians he is turned beyond hanging straight down (a swing; + = the head goes the way his back is) */
+    float fight;                /* ... 0..1: how hard he struggles - the paws claw and kick, he curls up towards the hand, the tail bushes out */
+    float hiss;                 /* 0..1: the mouth wide open, the fangs showing (a hiss or a yowl) */
+    /* break dancing (the desktop's Tom): */
+    float crown;                /* 0|1 with `tail`: not held by the tail but standing on the crown of his head (a headspin) - mcat.grip is the crown */
+    float back;                 /* 0..1: rolled over onto his back (a backspin) - mcat.grip is the middle of his back */
+    float kick;                 /* ... 0..1: the legs bicycle in the air */
+    float freeze;               /* 0..1: on his head, still, one hind leg bent to the other knee (a freeze) */
 };
 void mcat_state(float t, struct mcat_state *out);
 /* The length of Tom's whole day in seconds (he sits, stands up, walks to another place, sits, lies down, gets up, walks back ...): the pose repeats every cycle. */
@@ -124,6 +139,9 @@ void mcat_cull(const struct mcat *c, const float o[3], const float axis[3], floa
 /* mcat_shade for a ray of such a bundle (`cull` NULL: everything is looked at), which also tells how much of what rgb held before still shows
  * (`through`, 1 = all of it; NULL: not wanted). The picture is the same, it only takes less work. */
 bool mcat_shade_in(const struct mcat *c, const struct mcat_cull *cull, const float o[3], const float dn[3], float tmax, float inv_f, float rgb[3], float *through);
+
+/* mcat_shade_in that also says whether the surface the ray meets is the tail (`tail` NULL: not wanted). */
+bool mcat_shade_part(const struct mcat *c, const struct mcat_cull *cull, const float o[3], const float dn[3], float tmax, float inv_f, float rgb[3], float *through, bool *tail);
 
 /* Bounding spheres (x, y, z, radius; world, metres) that together hold everything the cat can show - its parts, the tail, the head with whiskers and the eyes' glow - for
  * a coarse screen mask: returns how many (at most `max`). */

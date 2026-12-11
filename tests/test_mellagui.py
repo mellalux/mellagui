@@ -55,6 +55,7 @@ def setUpModule():
     os.environ['XDG_RUNTIME_DIR'] = tmp
     os.environ['WAYLAND_DISPLAY'] = 'mellagui-test'
     os.environ['XDG_CACHE_HOME'] = tmp        # mellagui-run keeps its history here
+    os.environ['MELLAGUI_PRICE_URL'] = 'http://127.0.0.1:9'             # the electricity prices are never fetched from the real service (the tests' fake curl)
     os.environ['XDG_CONFIG_HOME'] = os.path.join(tmp, 'config')      # the terminal saves its zoom there: never the real ~/.config
     os.environ['XDG_DATA_HOME'] = os.path.join(tmp, 'data')          # the file manager's trash: never the real ~/.local/share/Trash
     os.environ['MELLAGUI_RAILS'] = '0'                                # (the side rails of cam, du, top ... have tests of their own: MELLAGUI_RAILS=1)
@@ -24340,7 +24341,7 @@ class TestTv(Base):
         for k in range(1, 9):
             ctl.abs(win['x'] + x + w // 2, win['y'] + thumb_y + (y + h - thumb_y) * k // 8)
             time.sleep(0.03)
-        st = self.wait(lambda s: int(s['guide']['top']) >= 40 - vis - 1)
+        st = self.wait(lambda s: int(s['guide']['top']) >= 40 - int(s['guide']['sb'].split(',')[4]) - 1)   # (rows under a day's heading: how many fit changes)
         ctl.button(272, False)
 
     def test_favourites_are_put_in_order_by_dragging_and_by_ctrl_and_the_arrows(self):
@@ -24757,37 +24758,44 @@ class TestMusic(Base):
 
     def launch(self, args=(), fresh=True, net=False, extra_env=None, ready=None):
         """net: the songs are on a "network drive" (tests/fake_smblib.c over $FAKE_SMB_ROOT) and music.conf names smb://host/share/Music."""
+        end = time.time() + 3                                               # (a player just killed: the compositor sees it go a moment later)
+        while any(w['app_id'] == 'mellagui.music' for w in ctl.windows()['windows']) and time.time() < end:
+            time.sleep(0.05)
         for w in ctl.windows()['windows']:
             self.assertNotEqual(w['app_id'], 'mellagui.music', 'a window of an earlier test is still open')
         if fresh:
             d = tempfile.mkdtemp(prefix='music-', dir=tmp)
             self.addCleanup(shutil.rmtree, d, ignore_errors=True)
             self.d = d
-            self.music = os.path.join(d, 'smb', 'share', 'Music') if net else os.path.join(d, 'Music')
+            self.music = (os.path.join(d, 'sftp', 'srv', 'Music') if net == 'sftp' else os.path.join(d, 'smb', 'share', 'Music') if net else
+                          os.path.join(d, 'Music'))
             self.songs(self.music)
             self.cfg = os.path.join(d, 'cfg')
             os.makedirs(os.path.join(self.cfg, 'mellagui'))
             with open(os.path.join(self.cfg, 'mellagui', 'music.conf'), 'w') as f:
-                f.write('folder = %s\n' % ('smb://host/share/Music' if net else self.music))
+                f.write('folder = %s\n' % ('sftp://host/srv/Music' if net == 'sftp' else 'smb://host/share/Music' if net else self.music))
             self.pcm = os.path.join(d, 'pcm.raw')
             player = os.path.join(d, 'player')
             with open(player, 'w') as f:                   # takes the sound at the pace of a sound card and keeps it
-                f.write('#!/usr/bin/env python3\nimport sys, time\nout = open(%r, "ab")\nt0 = time.time(); n = 0\nwhile True:\n'
+                f.write('#!/usr/bin/env python3\nimport sys, time\nout = open(%r, "ab")\nopen(%r, "a").write("start\\n")\nt0 = time.time(); n = 0\nwhile True:\n'
                         '    b = sys.stdin.buffer.read(3840)\n    if not b:\n        break\n    out.write(b); out.flush(); n += len(b)\n'
-                        '    ahead = n / 192000 - (time.time() - t0)\n    if ahead > 0.1:\n        time.sleep(ahead - 0.1)\n' % self.pcm)
+                        '    ahead = n / 192000 - (time.time() - t0)\n    if ahead > 0.1:\n        time.sleep(ahead - 0.1)\n' % (self.pcm, self.pcm + '.starts'))
             os.chmod(player, 0o755)
             self.dump = os.path.join(d, 'music.dump')
             self.env = dict(os.environ, HOME=d, XDG_CONFIG_HOME=self.cfg, XDG_CACHE_HOME=os.path.join(d, 'cache'), MELLAGUI_MUSIC_DUMP=self.dump,
                             MELLAGUI_AUDIO_PLAYER=player)
             lib = os.path.join(d, 'fake_smblib.so')
             subprocess.run(['gcc', '-shared', '-fPIC', '-o', lib, os.path.join(ROOT, 'tests', 'fake_smblib.c')], check=True, timeout=60)
-            self.env.update(MELLAGUI_SMBLIB=lib, FAKE_SMB_ROOT=os.path.join(d, 'smb'))
+            self.env.update(MELLAGUI_SMBLIB=lib, FAKE_SMB_ROOT=os.path.join(d, 'smb'), MELLAGUI_SSH=os.path.join(ROOT, 'tests', 'fake_ssh.py'),
+                            FAKE_SFTP_ROOT=os.path.join(d, 'sftp'), FAKE_SSH_LOG=os.path.join(d, 'ssh.log'))
         env = dict(self.env)
         for k, v in (extra_env or {}).items():
             if v is None:
                 env.pop(k, None)
             else:
                 env[k] = v
+        if os.path.exists(self.dump):                                       # (an earlier start's state is not this one's)
+            os.unlink(self.dump)
         p = subprocess.Popen([self.EXE, '--size', '900x640'] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.win = wait_for_window('mellagui.music')
@@ -24804,7 +24812,8 @@ class TestMusic(Base):
             return st
         for line in lines:
             k, _, rest = line.partition(' ')
-            if k in ('state', 'player'):
+            if k in ('state', 'player', 'deskcard'):
+                st.setdefault(k, {})
                 for kv in rest.split(' '):
                     a, _, b = kv.partition('=')
                     st[k][a] = b
@@ -24940,6 +24949,104 @@ class TestMusic(Base):
         st = self.wait(lambda s: s['player']['paused'] == '1' and s['player']['cur'] == '0', timeout=10)
         self.assertEqual(st['now'].split('\t')[0], 'Liivalaul 1')
 
+    def test_an_album_plays_without_a_gap_between_its_songs(self):
+        self.launch()
+        st = self.state()
+        self.click(*self.row(st, 'Waves'))
+        st = self.wait(lambda s: s['state']['album'] != '-1' and len(s['row']) == 2)
+        hx, hy, _ = map(int, st['head'].split())
+        self.click(hx, hy)                                                  # Play: two songs of 2 s
+        st = self.wait(lambda s: s['player']['cur'] != '-1' and s['now'].split('\t')[0] == 'Wave 2', timeout=10)
+        self.assertLess(float(st['player']['pos']), 1.5)                    # the place counts from the second song's start
+        self.wait(lambda s: s['player']['paused'] == '1' and s['player']['cur'] == '0', timeout=10)
+        with open(self.pcm + '.starts') as f:
+            self.assertEqual(f.read().count('start'), 1)                    # one player heard both: no gap of a new one between them
+        secs = os.path.getsize(self.pcm) / 192000
+        self.assertAlmostEqual(secs, 4.0, delta=0.15)                       # and nothing was lost or added between them
+
+    def test_the_card_on_the_desktop_shows_what_plays_and_drives_the_player(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-gadget')):
+            self.skipTest('mellagui-gadget not built')
+        now = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-music.now')
+        p = self.launch()
+        st = self.state()
+        self.click(*self.row(st, 'Liiv ja tuul'))
+        st = self.wait(lambda s: s['state']['album'] != '-1' and len(s['row']) == 3)
+        hx, hy, _ = map(int, st['head'].split())
+        self.click(hx, hy)                                                  # Play
+        self.wait(lambda s: s['player']['playing'] == '1')
+        # the card: in a compositor of its own (the cards of a folder are placed by it; the player is in the shared one, the runtime folder is the same)
+        gd = os.path.join(self.d, 'gadgets')
+        os.makedirs(gd)
+        with open(os.path.join(gd, 'music.conf'), 'w') as f:
+            f.write('command = mellagui-gadget music\nsize = 300x128\n')
+        _, c, stop = self.private_compositor('mu1', env={'MELLAGUI_GADGET_DIR': gd, 'XDG_CONFIG_HOME': self.cfg})
+        end = time.time() + 5
+        while True:
+            c.cmd('gadget-rect music')
+            v = c.last.split()
+            if v[1] != 'starting' or time.time() > end:
+                break
+            time.sleep(0.05)
+        self.assertNotIn(v[1], ('hidden', 'starting'))
+        rx, ry = int(v[1]), int(v[2])
+
+        def card(want, wait=6.0):
+            end = time.time() + wait
+            body = ''
+            while time.time() < end:
+                try:
+                    with open(c.gadget_file('music')) as f:
+                        body = f.read()
+                except OSError:
+                    body = ''
+                if want in body and body.endswith('ok\n'):
+                    return body
+                time.sleep(0.05)
+            self.fail('the card never showed %r: %r' % (want, body))
+
+        def press(name, frac=0.5):
+            body = card('mbtn ' + name)
+            x, y, w, h = map(int, [l for l in body.splitlines() if l.startswith('mbtn %s ' % name)][0].split()[2:])
+            c.abs(rx + x + int(w * frac), ry + y + h // 2)
+            c.button(272, True)
+            time.sleep(0.3)
+            c.button(272, False)
+
+        body = card('state=playing')
+        self.assertIn('now Liivalaul 1\tÕnne Bänd\tLiiv ja tuul', body)
+        self.assertRegex(body, r'covered=[1-9]\d*x[1-9]')                  # the album's cover, through the player's picture file
+        press('bar', 0.75)                                                  # the time bar: three quarters of the 30 s song
+        st = self.wait(lambda s: float(s['player']['pos']) > 15.0)
+        self.assertAlmostEqual(float(st['player']['pos']), 22.5, delta=1.5)
+        card('state=playing pos=2')
+        press('play')                                                       # pause
+        self.wait(lambda s: s['player']['paused'] == '1')
+        card('state=paused')
+        press('next')
+        self.wait(lambda s: s['player']['cur'] == '1')
+        card('now Liivalaul 2')
+        self.key(self.CTRL, 16)                                             # the player ends: the card says so
+        p.wait(timeout=5)
+        self.assertFalse(os.path.exists(now))
+        card('music have=0')
+        stop()                                                              # (its card goes with it)
+        pidf = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-music-card.pid')
+        end = time.time() + 5
+        while os.path.exists(pidf) and time.time() < end:
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(pidf))
+        # C in the window: the card on the desktop (and the file that starts it next time), C again: away
+        self.launch(fresh=False, extra_env={'MELLAGUI_GADGET_DIR': gd + '2'})
+        self.assertEqual(self.state()['deskcard']['on'], '0')
+        self.key(46)
+        self.wait(lambda s: s['deskcard']['on'] == '1')
+        with open(os.path.join(gd + '2', 'music.conf')) as f:
+            self.assertIn('command = mellagui-gadget music', f.read())
+        self.key(46)
+        self.wait(lambda s: s['deskcard']['on'] == '0')
+        self.assertFalse(os.path.exists(os.path.join(gd + '2', 'music.conf')))
+
     def test_the_remote_the_media_key_and_a_second_start(self):
         self.launch(['--view', 'songs'])
         st = self.state()
@@ -25039,6 +25146,47 @@ class TestMusic(Base):
         self.assertEqual({a[0]: a[3] for a in self.wait(lambda s: len(s['album']) == 3 and all(a[3] != '0' for a in s['album']))['album']},
                          {'Liiv ja tuul': '1', 'Waves': '1', 'Party': '2'})
 
+    def test_a_folder_of_an_ssh_server_is_read_and_played(self):
+        p = self.launch(net='sftp')
+        st = self.wait(lambda s: s['state']['songs'] == '7' and s['state']['albums'] == '3' and s['state']['scanning'] == '0', timeout=20)
+        self.assertEqual((st['state']['read'], st['folder']), ('7', ['sftp://host/srv/Music']))
+        self.assertNotIn('fnote', st)
+        st = self.wait(lambda s: {a[0]: a[3] for a in s['album']} == {'Liiv ja tuul': '1', 'Waves': '1', 'Party': '2'})
+        with open(os.path.join(self.d, 'cache', 'mellagui', 'music', 'library.tsv')) as f:
+            self.assertIn('sftp://host/srv/Music/Ocean/Waves/1.flac\t', f.read())
+        with open(os.path.join(self.d, 'ssh.log')) as f:
+            self.assertEqual(f.read().count('args '), 1)                    # one ssh read the whole library
+        self.click(*self.row(st, 'Waves'))
+        st = self.wait(lambda s: s['state']['album'] != '-1' and len(s['row']) == 2)
+        hx, hy, _ = map(int, st['head'].split())
+        self.click(hx, hy)                                                  # Play: through the helper, which speaks SFTP itself
+        st = self.wait(lambda s: s['player']['playing'] == '1' and float(s['player']['pos']) > 0.3)
+        self.assertEqual((st['net']['url'], st['net']['for']), ('1', 'sftp://host/srv/Music/Ocean/Waves/1.flac'))
+        self.wait(lambda s: os.path.getsize(self.pcm) > 48000)
+        p.kill()
+        p.wait()
+        self.launch(fresh=False, extra_env={'FAKE_SSH_DOWN': '1'})          # the server is off: its songs stay
+        st = self.wait(lambda s: s['state']['scanning'] == '0' and 'fnote' in s, timeout=20)
+        self.assertEqual(st['state']['songs'], '7')
+        self.assertEqual(st['fnote'][0][:2], ['sftp://host/srv/Music', 'No route to the server'])
+
+    def test_an_ssh_server_asks_for_a_login(self):
+        self.launch(net='sftp', extra_env={'FAKE_SFTP_PASS': 'pw1'}, ready=lambda s: s['state']['prompt'] == '7')   # no key: a user name
+        self.type('mari')
+        self.key(self.ENTER)
+        self.wait(lambda s: s['state']['prompt'] == '8' and s['folder'] == ['sftp://mari@host/srv/Music'])
+        self.type('pw1')
+        self.key(self.ENTER)
+        st = self.wait(lambda s: s['state']['scanning'] == '0' and s['state']['songs'] == '7', timeout=20)
+        self.assertEqual(st['state']['prompt'], '0')
+        with open(os.path.join(self.d, 'ssh.log')) as f:
+            self.assertIn('password ok', f.read())
+        for root, _, names in os.walk(self.d):                              # the password is in no file
+            for n in names:
+                if not n.endswith(('.mp3', '.flac', '.opus', '.ogg', '.jpg', '.raw', '.so')):
+                    with open(os.path.join(root, n), 'rb') as f:
+                        self.assertNotIn(b'pw1', f.read(), n)
+
     def test_a_network_drive_that_is_off_keeps_its_songs(self):
         p = self.launch(net=True)
         self.wait(lambda s: s['state']['songs'] == '7' and s['state']['scanning'] == '0')
@@ -25099,7 +25247,7 @@ class TestMusic(Base):
         self.wait(lambda s: s['state']['prompt'] == '6')
         self.type('nothing')                                                 # not an address: said so
         self.key(self.ENTER)
-        self.wait(lambda s: s['state']['prompt'] == '6' and s.get('cerr') == 'Write it as smb://server/share/folder')
+        self.wait(lambda s: s['state']['prompt'] == '6' and s.get('cerr') == 'Write it as smb://server/share/folder or sftp://server/folder')
 
 
 class TestPhotos(Base):
@@ -33702,6 +33850,53 @@ class TestSaver(Base):
         self.assertLess(self.blue_sky('sv-sun6', '15:00', ['--sun', 'auto'], {'MELLAGUI_SMART_SUN': '09:17,15:21'}), 50)
         self.assertGreater(self.blue_sky('sv-sun7', '15:00', ['--sun', 'none'], {'MELLAGUI_SMART_SUN': '09:17,15:21'}), 2000)
 
+    @staticmethod
+    def weather_frame(name, args, env=None):
+        """A frame of the room at 14:00 (--bench 640x360, --at 30) with these options, as bytes."""
+        exe = os.path.join(ROOT, 'build', 'mellagui-matrix')
+        if not os.path.exists(exe):
+            raise unittest.SkipTest('mellagui-matrix not built')
+        path = os.path.join(tmp, name + '.ppm')
+        r = subprocess.run([exe, '--bench', '640x360', '--time', '14:00', '--seed', '3', '--at', '30', '--no-turtle'] + args, capture_output=True, text=True,
+                           timeout=60, env=dict(os.environ, MELLAGUI_MATRIX_PPM=path, **(env or {})))
+        assert r.returncode == 0, r.stderr
+        with open(path, 'rb') as f:
+            return f.read().split(b'\n', 3)[3]
+
+    def test_the_weather_shows_behind_the_window(self):
+        def count(px, good):
+            return sum(1 for i in range(0, len(px) - 2, 3) if good(px[i], px[i + 1], px[i + 2]))
+        blue = lambda r, g, b: b > r + 40 and b > 150
+        green = lambda r, g, b: g > r + 15 and g > b + 15 and g > 60                  # (the room's letters are green too: compare)
+        light = lambda r, g, b: min(r, g, b) > 120 and max(r, g, b) - min(r, g, b) < 40
+        none = self.weather_frame('wx-none', [])                                       # a fixed time: no weather unless asked for
+        self.assertEqual(none, self.weather_frame('wx-none2', ['--weather', 'none']))
+        self.assertGreater(count(none, blue), 1200)
+        cloudy = self.weather_frame('wx-cloudy', ['--weather', 'cloudy'])
+        self.assertLess(count(cloudy, blue), 50, 'an overcast sky is grey')
+        partly = self.weather_frame('wx-partly', ['--weather', 'partly'])
+        self.assertTrue(100 < count(partly, blue) < count(none, blue) * 0.85, 'clouds with blue between them')
+        snow = self.weather_frame('wx-snow', ['--weather', 'snow,2,-3,2'])
+        self.assertGreater(count(snow, light), count(none, light) + 3000, 'the land is white')
+        self.assertLess(count(snow, green), count(none, green) - 1000, 'no green fields under the snow')
+        rain = self.weather_frame('wx-rain', ['--weather', 'rain,2,6,6'])
+        self.assertNotEqual(rain, cloudy)
+        self.assertGreater(count(rain, green), count(snow, green) + 500, 'rain leaves the land green')
+        # auto: the weather program's summary, when it is new
+        cache = os.path.join(tmp, 'wx-cache')
+        os.makedirs(os.path.join(cache, 'mellagui', 'weather'), exist_ok=True)
+        now_txt = os.path.join(cache, 'mellagui', 'weather', 'now.txt')
+        with open(now_txt, 'w') as f:
+            f.write('# test\nplace=Tallinn\ntime=%d\ntemp=-3.0\nphen=Moderate snowfall\nicon=snow\nstrength=2\nwind=2.0\ngust=4.0\nwarn=0\n' % int(time.time()))
+        self.assertEqual(self.weather_frame('wx-auto', ['--weather', 'auto'], {'XDG_CACHE_HOME': cache}), snow)
+        with open(now_txt, 'w') as f:
+            f.write('time=%d\ntemp=-3.0\nicon=snow\nstrength=2\nwind=2.0\n' % (int(time.time()) - 5 * 3600))
+        self.assertEqual(self.weather_frame('wx-old', ['--weather', 'auto'], {'XDG_CACHE_HOME': cache}), none, 'a summary of five hours ago is not now')
+        exe = os.path.join(ROOT, 'build', 'mellagui-matrix')
+        for bad in ('drizzle', '', ',2'):
+            r = subprocess.run([exe, '--weather', bad], capture_output=True, text=True, timeout=10)
+            self.assertEqual(r.returncode, 2, bad)
+
     def test_a_bad_sun_option_is_refused(self):
         exe = os.path.join(ROOT, 'build', 'mellagui-matrix')
         if not os.path.exists(exe):
@@ -37537,6 +37732,21 @@ class TestLauncher(Base):
         self.assertIn('search="e"', c.cmd('launcher')[0])
 
 
+def price_json(path, cheap_hours, area='ee'):
+    """The electricity exchange's answer (client/spotprice.h) for yesterday, today and tomorrow in units of 15 minutes: 1 EUR/MWh in the local hours of
+    `cheap_hours`, 100 + the hour in the others."""
+    import json
+    t = time.localtime()
+    start = int(time.mktime((t.tm_year, t.tm_mon, t.tm_mday - 1, 0, 0, 0, 0, 0, -1)))
+    end = int(time.mktime((t.tm_year, t.tm_mon, t.tm_mday + 2, 0, 0, 0, 0, 0, -1)))
+    units = []
+    for ts in range(start, end, 900):
+        h = time.localtime(ts).tm_hour
+        units.append({'timestamp': ts, 'price': 1.0 if h in cheap_hours else 100.0 + h})
+    with open(path, 'w') as f:
+        json.dump({'success': True, 'data': {area: units, 'fi': units[:4]}}, f)
+
+
 class TestSmart(Base):
     """mellagui-smart: the devices of a Smart Life / Tuya account, against tests/fake_tuya.py (a stand-in for the cloud that checks the signature
     and the AES-GCM of every request with Python's own crypto)."""
@@ -38310,6 +38520,142 @@ class TestSmart(Base):
         self.assertEqual(self.state()['blind1']['status']['control'], 'stop')
         self.assertFalse(self.state()['plug1']['status']['switch_1'])
         pr.kill()
+
+    def price_env(self, cheap_hours):
+        """The prices through tests/fakes/price-curl, cached in a folder of the test's own."""
+        fake = os.path.join(self.dir, 'prices')
+        os.makedirs(fake, exist_ok=True)
+        if cheap_hours is not None:
+            price_json(os.path.join(fake, 'nps.json'), cheap_hours)
+        self.env.update(MELLAGUI_PRICE_CURL=os.path.join(HERE, 'fakes', 'price-curl'), FAKE_PRICE_DIR=fake,
+                        XDG_CACHE_HOME=os.path.join(self.dir, 'cache'))
+        return fake
+
+    def test_the_cheapest_hours_of_a_night_are_chosen_in_the_plugs_view(self):
+        self.cloud('cheap1')
+        self.price_env({2, 3})
+        self.assertEqual(self.cli('--login', 'abc123')[0], 0)
+        c = self.window('cheap1')
+        self.wait(self.devices_shown, 'the devices')
+        time.sleep(0.3)
+        conf = os.path.join(self.dir, 'cfg', 'mellagui', 'smart-schedule.conf')
+        self.press(('plug1', '-', 'details'))
+        self.wait(lambda: 'add' in self.edits(), 'the timetable of the plug')
+        self.edit('add')
+        self.wait(lambda: 'k:3' in self.edits(), 'the form has the cheapest hours')
+        self.assertEqual(self.edits()['k:3'][3], 'Cheapest hours')
+        self.edit('k:3')
+        texts = lambda: [t[4] for t in self.view()['mctl'][('plug1', '-', 'text')]]
+        self.wait(lambda: 'The cheapest 3 h, 22:00-07:00' in texts(), 'three hours of the night at first')
+        self.edit('c:-60')                                                      # two hours ...
+        self.edit('u:-60')                                                      # ... until 06:00 ...
+        self.edit('blk')                                                        # ... in one go
+        self.wait(lambda: 'The cheapest 2 h in one go, 22:00-06:00' in texts(), 'the form changed')
+        self.wait(lambda: any(t.endswith("by the exchange's price: 02:00-04:00") for t in texts()), 'the hours the prices choose\n%s' % texts())
+        self.assertIn('/api/nps/price?start=', open(os.path.join(self.dir, 'prices', 'log')).read())
+        e = self.edits()
+        on = [v for v, b in e.items() if v[0] == 'a' and v[1:].isdigit() and b[3].endswith(' on')]
+        self.assertTrue(on, e)
+        self.edit(on[0])
+        c.abs(self.x0 + 300, self.y0 + 500)                                     # (the plug's view is long: Save is under the window's edge)
+        for _ in range(20):
+            if 'save' in self.edits():
+                break
+            c.cmd('axis v 15 1')
+            time.sleep(0.1)
+        self.edit('save')
+        self.wait(lambda: os.path.exists(conf), 'the rule is saved')
+        self.assertIn('on block:120@22:00-06:00 MTWTFSS plug1 switch_1 true\n', open(conf).read())
+        self.wait(lambda: any('cheapest 2 h in one go, 22:00-06:00 (02:00-04:00) every day' in t for t in texts()), 'the list says the hours\n%s' % texts())
+        self.edit('ed:0')                                                       # the form of the rule holds what it says
+        self.wait(lambda: 'save' in self.edits(), 'the form of the rule')
+        e = self.edits()
+        self.assertTrue(e['k:3'][2] and e['blk'][2], e)
+        self.edit('blk')
+        self.edit('f:60')
+        for _ in range(20):
+            if 'save' in self.edits():
+                break
+            c.cmd('axis v 15 1')
+            time.sleep(0.1)
+        self.edit('save')
+        self.wait(lambda: 'on cheap:120@23:00-06:00 MTWTFSS plug1 switch_1 true\n' in open(conf).read(), 'changed: any two hours from 23:00')
+        self.assertEqual(open(conf).read().count('plug1'), 1)
+        self.assertNotIn('/commands', self.log())                               # the form tells the plug nothing
+
+    def test_the_background_process_switches_a_plug_on_in_the_cheap_hour_and_off_after_it(self):
+        self.cloud('cheap2')
+        fake = self.price_env({11})
+        self.assertEqual(self.cli('--login', 'abc123')[0], 0)
+        rules = os.path.join(self.dir, 'cfg', 'mellagui', 'smart-schedule.conf')
+        with open(rules, 'w') as f:
+            f.write('on cheap:60@10:00-12:00 MTWTFSS plug1 switch_1 true\n')
+        rt = os.path.join(self.dir, 'rt')
+        os.makedirs(rt)
+        clock = os.path.join(self.dir, 'now')
+        def at(hm):
+            with open(clock + '.new', 'w') as f:
+                f.write(hm + '\n')
+            os.rename(clock + '.new', clock)
+        at('10:15')
+        env = dict(os.environ, XDG_RUNTIME_DIR=rt, MELLAGUI_SMART_NOW=clock, MELLAGUI_SMART_TICK_MS='100', **self.env)
+        env.pop('WAYLAND_DISPLAY', None)
+        out = os.path.join(self.dir, 'bg.out')
+        pr = subprocess.Popen([self.exe, '--background'], env=env, stdout=open(out, 'w'), stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: (pr.poll() is None) and (pr.kill(), pr.wait()))
+        self.wait(lambda: os.path.exists(os.path.join(fake, 'log')), 'the prices are fetched')
+        time.sleep(1.0)
+        self.assertFalse(self.state()['plug1']['status']['switch_1'])           # 10:15 is dear: nothing goes out (not even off)
+        self.assertNotIn('/commands', self.log())
+        at('11:00')
+        self.wait(lambda: self.state()['plug1']['status']['switch_1'] is True, 'on in the cheap hour')
+        at('11:45')
+        time.sleep(0.6)
+        self.assertEqual(self.log().count('/commands'), 1)                      # once
+        at('12:00')
+        self.wait(lambda: self.state()['plug1']['status']['switch_1'] is False, 'off when the hour is over')
+        time.sleep(0.6)
+        self.assertEqual(self.log().count('/commands'), 2)
+        pr.kill()
+        pr.wait()
+        text = open(out).read()
+        self.assertIn('plug1 switch_1 = true (a cheap unit): sent', text)
+        self.assertIn('plug1 switch_1 = false (outside its hours): sent', text)
+        # no prices (no network): the window's first hour instead
+        os.unlink(os.path.join(fake, 'nps.json'))
+        shutil.rmtree(os.path.join(self.dir, 'cache'))
+        at('10:15')
+        pr = subprocess.Popen([self.exe, '--background'], env=env, stdout=open(out, 'w'), stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: (pr.poll() is None) and (pr.kill(), pr.wait()))
+        self.wait(lambda: self.state()['plug1']['status']['switch_1'] is True, 'on in the first hour of the window')
+        pr.kill()
+        pr.wait()
+        self.assertIn("(no prices: the window's first minutes): sent", open(out).read())
+
+    def test_the_price_card_is_put_on_the_desktop_from_the_rail(self):
+        self.cloud('cheap3')
+        self.price_env({3})
+        gd = os.path.join(self.dir, 'gadgets')
+        self.env['MELLAGUI_GADGET_DIR'] = gd
+        self.assertEqual(self.cli('--login', 'abc123')[0], 0)
+        c = self.window('cheap3')
+        self.wait(self.devices_shown, 'the devices')
+        self.wait(lambda: 'pricecard on=0' in open(self.dump_path).read(), 'no card')
+        c.key(18, 1)                                                            # E
+        c.key(18, 0)
+        self.wait(lambda: 'pricecard on=1' in open(self.dump_path).read(), 'the card is on')
+        with open(os.path.join(gd, 'price.conf')) as f:
+            text = f.read()
+        self.assertIn('command = mellagui-gadget price\n', text)
+        self.assertIn('size = 300x170\n', text)
+        c.key(18, 1)
+        c.key(18, 0)
+        self.wait(lambda: 'pricecard on=0' in open(self.dump_path).read(), 'and off')
+        self.assertFalse(os.path.exists(os.path.join(gd, 'price.conf')))
+        end = time.time() + 5
+        while time.time() < end and os.path.exists(os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-price-card.pid')):
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-price-card.pid')))
 
     def test_sunrise_and_sunset_are_worked_out_for_a_place(self):
         env = dict(os.environ, XDG_CONFIG_HOME=os.path.join(tmp, 'sunplace'), MELLAGUI_SMART_PLACE='')
@@ -39803,6 +40149,47 @@ class TestExtraGadgets(Base):
                 return body
             time.sleep(0.1)
         return body
+
+    def test_the_electricity_price_card_shows_the_price_of_now_and_the_hours(self):
+        exe = os.path.join(ROOT, 'build', 'mellagui-gadget')
+        if not os.path.exists(exe):
+            self.skipTest('mellagui-gadget not built')
+        base = os.path.join(tmp, 'price-card')
+        shutil.rmtree(base, ignore_errors=True)
+        fake, cfg = os.path.join(base, 'fake'), os.path.join(base, 'cfg', 'mellagui')
+        os.makedirs(fake)
+        os.makedirs(cfg)
+        with open(os.path.join(cfg, 'price.conf'), 'w') as f:
+            f.write('# the price of the exchange itself\nvat = 0\n')
+        hour = time.localtime().tm_hour
+        price_json(os.path.join(fake, 'nps.json'), {(hour + 3) % 24})
+        env = {'MELLAGUI_PRICE_CURL': os.path.join(HERE, 'fakes', 'price-curl'), 'FAKE_PRICE_DIR': fake,
+               'XDG_CACHE_HOME': os.path.join(base, 'cache'), 'XDG_CONFIG_HOME': os.path.join(base, 'cfg')}
+        c = self.start('pc1', {'price.conf': 'command = mellagui-gadget price\nsize = 300x170\n'}, env=env)
+        self.assertIsNotNone(self.rect(c, 'price'))
+        body = self.text_of(c, 'price', 'bars=4')                                # (at least today's hours)
+        m = re.search(r'price units=(\d+) step=(\d+) now=(\d+) cents=([-0-9.]+) area=ee vat=0 bars=(\d+)', body)
+        self.assertTrue(m, body)
+        units, step, now, cents, bars = int(m.group(1)), int(m.group(2)), int(m.group(3)), float(m.group(4)), int(m.group(5))
+        self.assertEqual((units, step), (288, 900))                             # yesterday, today and tomorrow in quarters of an hour
+        self.assertIn(round(cents, 1), (round((100 + hour) / 10, 1), round((100 + time.localtime().tm_hour) / 10, 1)))    # EUR/MWh / 10 = c/kWh, no VAT
+        self.assertEqual(bars, 48)                                              # today's and tomorrow's hours
+        self.assertIn('/api/nps/price?start=', open(os.path.join(fake, 'log')).read())
+        r = self.rect(c, 'price')
+        bar = [l.split() for l in body.splitlines() if l.startswith('pbar ')][(hour + 3) % 24]
+        chart = [l.split() for l in body.splitlines() if l.startswith('chart ')][0]
+        c.abs(r[0] + int(bar[2]) + 1, r[1] + int(chart[2]) - 4)                  # the pointer on the cheap hour's bar
+        body = self.text_of(c, 'price', 'hover=%d' % ((hour + 3) % 24))
+        self.assertIn('hover=%d' % ((hour + 3) % 24), body)
+        self.assertAlmostEqual(float(bar[5]), 0.1, places=2)
+        # no prices to be had: the card says so
+        os.unlink(os.path.join(fake, 'nps.json'))
+        shutil.rmtree(os.path.join(base, 'cache'))
+        c2 = self.start('pc2', {'price.conf': 'command = mellagui-gadget price\nsize = 300x170\n'}, env=env)
+        self.assertIsNotNone(self.rect(c2, 'price'))
+        body = self.text_of(c2, 'price', 'failed=1')
+        self.assertIn('units=0', body)
+        self.assertIn('failed=1', body)
 
     def test_a_gadget_from_the_folder_starts_and_shows_what_its_program_prints(self):
         c = self.start('xg1', {'hello.conf': 'command = mellagui-gadget text hello --title Hi --every 1 -- sh -c "echo one; echo two"\n'})

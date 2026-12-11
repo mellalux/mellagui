@@ -14,6 +14,7 @@
 #include "json.h"
 #include "smartscene.h"
 #include "smartsun.h"
+#include "spotprice.h"
 #include "tuya.h"
 
 static bool sched_path(char *out, size_t n)
@@ -29,10 +30,22 @@ static bool sched_path(char *out, size_t n)
     return w > 0 && (size_t)w < n;
 }
 
-/* "07:30", "sunrise", "sunset-20", "sunrise+15". */
+/* "07:30", "sunrise", "sunset-20", "sunrise+15", "cheap:180@22:00-07:00", "block:120@00:00-07:00". */
 static bool parse_time(const char *t, struct sched_rule *r)
 {
     char *end;
+    if (!strncmp(t, "cheap:", 6) || !strncmp(t, "block:", 6)) {
+        int m, h1, m1, h2, m2;
+        char tail;
+        if (sscanf(t + 6, "%d@%d:%d-%d:%d%c", &m, &h1, &m1, &h2, &m2, &tail) != 5 || m < 15 || m > 1440 || h1 < 0 || h1 > 23 || h2 < 0 || h2 > 23 ||
+            m1 < 0 || m1 > 59 || m2 < 0 || m2 > 59)
+            return false;
+        r->cheap = t[0] == 'c' ? 1 : 2;
+        r->cmin = m;
+        r->from = h1 * 60 + m1;
+        r->to = h2 * 60 + m2;
+        return true;
+    }
     if (!strncmp(t, "sunrise", 7) || !strncmp(t, "sunset", 6)) {
         r->sun = t[3] == 'r' ? 1 : 2;
         const char *o = t + (r->sun == 1 ? 7 : 6);
@@ -101,8 +114,11 @@ bool sched_save(const struct sched_rule *r, int n)
         for (int d = 0; d < 7; d++)
             days[d] = r[i].days & (1u << d) ? "MTWTFSS"[d] : '-';
         days[7] = 0;
-        char when[24];
-        if (r[i].sun && r[i].offset)
+        char when[40];
+        if (r[i].cheap)
+            snprintf(when, sizeof(when), "%s:%d@%02d:%02d-%02d:%02d", r[i].cheap == 2 ? "block" : "cheap", r[i].cmin, r[i].from / 60, r[i].from % 60,
+                     r[i].to / 60, r[i].to % 60);
+        else if (r[i].sun && r[i].offset)
             snprintf(when, sizeof(when), "%s%+d", r[i].sun == 1 ? "sunrise" : "sunset", r[i].offset);
         else if (r[i].sun)
             snprintf(when, sizeof(when), "%s", r[i].sun == 1 ? "sunrise" : "sunset");
@@ -119,7 +135,16 @@ bool sched_save(const struct sched_rule *r, int n)
 
 void sched_time_text(const struct sched_rule *r, char *out, size_t n)
 {
-    if (!r->sun)
+    if (r->cheap) {
+        char len[24];
+        if (r->cmin % 60 == 0)
+            snprintf(len, sizeof(len), "%d h", r->cmin / 60);
+        else if (r->cmin > 60)
+            snprintf(len, sizeof(len), "%d h %d min", r->cmin / 60, r->cmin % 60);
+        else
+            snprintf(len, sizeof(len), "%d min", r->cmin);
+        snprintf(out, n, "cheapest %s%s, %02d:%02d-%02d:%02d", len, r->cheap == 2 ? " in one go" : "", r->from / 60, r->from % 60, r->to / 60, r->to % 60);
+    } else if (!r->sun)
         snprintf(out, n, "%02d:%02d", r->hour, r->min);
     else if (!r->offset)
         snprintf(out, n, "%s", r->sun == 1 ? "sunrise" : "sunset");
@@ -129,6 +154,8 @@ void sched_time_text(const struct sched_rule *r, char *out, size_t n)
 
 bool sched_minute(const struct sched_rule *r, time_t when, int *minute)
 {
+    if (r->cheap)
+        return false;                                           /* (a price rule is not due at a minute) */
     if (!r->sun) {
         *minute = r->hour * 60 + r->min;
         return true;
@@ -141,6 +168,37 @@ bool sched_minute(const struct sched_rule *r, time_t when, int *minute)
         return false;
     *minute = m;
     return true;
+}
+
+/* The moment `minute` of the day that holds `day` (local time: a day of a clock change is right too). */
+static time_t at_minute(time_t day, int days_on, int minute)
+{
+    struct tm tm;
+    localtime_r(&day, &tm);
+    tm.tm_mday += days_on;
+    tm.tm_hour = minute / 60;
+    tm.tm_min = minute % 60;
+    tm.tm_sec = 0;
+    tm.tm_isdst = -1;
+    return mktime(&tm);
+}
+
+bool sched_window(const struct sched_rule *r, time_t now, time_t *from, time_t *to, bool *inside)
+{
+    if (!r->cheap || !(r->days & 0x7f))
+        return false;
+    for (int k = -1; k <= 7; k++) {                             /* the window that began yesterday may still be on */
+        time_t f = at_minute(now, k, r->from), t = at_minute(now, k + (r->to <= r->from ? 1 : 0), r->to);
+        struct tm tm;
+        localtime_r(&f, &tm);
+        if (!(r->days & (1u << ((tm.tm_wday + 6) % 7))) || t <= now)
+            continue;
+        *from = f;
+        *to = t;
+        *inside = f <= now;
+        return true;
+    }
+    return false;
 }
 
 void sched_days_text(unsigned days, char *out, size_t n)
@@ -230,6 +288,107 @@ static bool session_gone(void)
     return access(path, F_OK) != 0;
 }
 
+/* One command through the cloud (the value as JSON: a truth value or a number as it is, anything else as a string). */
+static bool cloud_set(const char *dev, const char *code, const char *value, char *json, size_t jn, char *err, size_t en)
+{
+    static struct tuya_session s;
+    char *end;
+    strtod(value, &end);
+    if (!strcmp(value, "true") || !strcmp(value, "false") || (value[0] && !*end))
+        snprintf(json, jn, "%s", value);
+    else
+        json_quote(value, json, jn);
+    bool ok = tuya_session_load(&s) && tuya_command(&s, dev, code, json, err, en);
+    if (!ok && !err[0])
+        snprintf(err, en, "not logged in");
+    return ok;
+}
+
+/* The price rules' state: what was sent last (-1 = nothing yet: the process has just begun) and the tries of a command that did not go out. */
+struct cheap_state {
+    char key[200];
+    int last, tries;
+};
+
+/* Every tick: is the unit of now one of the cheapest of the rule's window? A change sends the value (on) or its opposite (off). */
+static void cheap_rules(const struct sched_rule *rules, int n, time_t now, int h, int m)
+{
+    static struct spot sp;
+    static bool sp_ready;
+    static struct cheap_state st[SCHED_MAX];
+    static int nst;
+    static bool chosen[SP_MAX];
+    bool any = false;
+    for (int i = 0; i < n; i++)
+        any |= rules[i].on && rules[i].cheap;
+    if (!any)
+        return;
+    if (!sp_ready) {
+        sp_init(&sp);
+        sp_ready = true;
+    }
+    sp_tick(&sp, now);
+    for (int i = 0; i < n; i++) {
+        const struct sched_rule *r = &rules[i];
+        if (!r->on || !r->cheap)
+            continue;
+        char key[200];
+        snprintf(key, sizeof(key), "%d:%d@%d-%d %u %s %s %s", r->cheap, r->cmin, r->from, r->to, r->days, r->dev, r->code, r->value);
+        struct cheap_state *s = NULL;
+        for (int k = 0; k < nst; k++)
+            if (!strcmp(st[k].key, key))
+                s = &st[k];
+        if (!s) {
+            s = &st[nst < SCHED_MAX ? nst++ : 0];
+            snprintf(s->key, sizeof(s->key), "%s", key);
+            s->last = -1;
+            s->tries = 0;
+        }
+        time_t f, t;
+        bool inside = false;
+        int want = 0;
+        const char *how = "outside its hours";
+        if (sched_window(r, now, &f, &t, &inside) && inside) {
+            int u = sp_at(&sp.d, now);
+            if (u >= 0 && sp_cheapest(&sp.d, f, t, r->cmin, r->cheap == 2, chosen)) {
+                want = chosen[u];
+                how = want ? "a cheap unit" : "a dear unit";
+            } else if (sp_busy(&sp)) {
+                continue;                                       /* the prices are on their way: no guess before them */
+            } else {
+                want = now < f + (time_t)r->cmin * 60;          /* the prices are not known: the first minutes of the window */
+                how = "no prices: the window's first minutes";
+            }
+        }
+        if (want == s->last || (s->last < 0 && !want)) {
+            s->last = want;
+            s->tries = 0;
+            continue;
+        }
+        const char *value = r->value;
+        if (!want)
+            value = !strcmp(r->value, "true") ? "false" : !strcmp(r->value, "false") ? "true" : NULL;
+        if (!value) {                                           /* (no opposite to a value that is not a truth value) */
+            s->last = want;
+            continue;
+        }
+        char json[64], err[200] = "";
+        bool ok = cloud_set(r->dev, r->code, value, json, sizeof(json), err, sizeof(err));
+        s->tries++;
+        printf("%02d:%02d %s %s = %s (%s): %s\n", h, m, r->dev, r->code, json, how, ok ? "sent" : err);
+        fflush(stdout);
+        if (ok || s->tries >= 3) {
+            if (!ok) {
+                char body[300];
+                snprintf(body, sizeof(body), "The cheap hours' command (%s %s) did not go out: %s", r->code, value, err);
+                sched_notify(body);
+            }
+            s->last = want;
+            s->tries = 0;
+        }
+    }
+}
+
 struct fired {
     char key[160];
     long stamp;                         /* the minute it belongs to */
@@ -259,16 +418,37 @@ int sched_background(void)
         struct tm tm;
         localtime_r(&t, &tm);
         const char *now = getenv("MELLAGUI_SMART_NOW");
+        char now_file[16];
+        if (now && now[0] == '/') {                             /* (the tests: a file that holds the minute, so that the clock can go on) */
+            FILE *nf = fopen(now, "r");
+            now_file[0] = 0;
+            if (nf) {
+                if (!fgets(now_file, sizeof(now_file), nf))
+                    now_file[0] = 0;
+                fclose(nf);
+            }
+            now = now_file;
+        }
         int h = tm.tm_hour, m = tm.tm_min;
         if (now && sscanf(now, "%d:%d", &h, &m) != 2) {
             h = tm.tm_hour;
             m = tm.tm_min;
         }
         long stamp = ((long)tm.tm_year * 366 + tm.tm_yday) * 1440 + h * 60 + m;
+        time_t nowt = t;
+        if (now) {                                              /* (the tests' clock: today at that minute) */
+            struct tm tn = tm;
+            tn.tm_hour = h;
+            tn.tm_min = m;
+            tn.tm_sec = 0;
+            tn.tm_isdst = -1;
+            nowt = mktime(&tn);
+        }
+        cheap_rules(rules, n, nowt, h, m);
         unsigned today = 1u << ((tm.tm_wday + 6) % 7);
         for (int i = 0; i < n; i++) {
             struct sched_rule *r = &rules[i];
-            char key[160], err[200] = "", json[64], *end;
+            char key[160], err[200] = "", json[64];
             int due;
             if (!r->on || !(r->days & today) || !sched_minute(r, t, &due) || due != h * 60 + m)
                 continue;
@@ -315,15 +495,7 @@ int sched_background(void)
                     sched_notify(summary);
                 continue;
             }
-            static struct tuya_session s;
-            strtod(r->value, &end);
-            if (!strcmp(r->value, "true") || !strcmp(r->value, "false") || (r->value[0] && !*end))
-                snprintf(json, sizeof(json), "%s", r->value);
-            else
-                json_quote(r->value, json, sizeof(json));
-            bool ok = tuya_session_load(&s) && tuya_command(&s, r->dev, r->code, json, err, sizeof(err));
-            if (!ok && !err[0])
-                snprintf(err, sizeof(err), "not logged in");
+            bool ok = cloud_set(r->dev, r->code, r->value, json, sizeof(json), err, sizeof(err));
             f->tries++;
             printf("%02d:%02d %s %s = %s: %s\n", h, m, r->dev, r->code, json, ok ? "sent" : err);
             fflush(stdout);
@@ -363,6 +535,30 @@ int sched_selftest(void)
     CHECK(sched_parse("on sunset+10 MTWTFSS d c v", &r), "sunset+10");
     sched_time_text(&r, text, sizeof(text));
     CHECK(!strcmp(text, "sunset + 10 min"), "the text of a sunset rule");
+    CHECK(sched_parse("on cheap:180@22:00-07:00 MTWTFSS d switch_1 true", &r) && r.cheap == 1 && r.cmin == 180 && r.from == 22 * 60 && r.to == 7 * 60 &&
+          !strcmp(r.value, "true"), "a price rule");
+    sched_time_text(&r, text, sizeof(text));
+    CHECK(!strcmp(text, "cheapest 3 h, 22:00-07:00"), "the text of a price rule");
+    int dm;
+    CHECK(!sched_minute(&r, time(NULL), &dm), "a price rule has no minute");
+    CHECK(sched_parse("off block:90@00:00-06:30 -----SS d switch_1 true", &r) && r.cheap == 2 && r.cmin == 90 && !r.on, "a price rule in one go");
+    sched_time_text(&r, text, sizeof(text));
+    CHECK(!strcmp(text, "cheapest 1 h 30 min in one go, 00:00-06:30"), "the text of a run");
+    CHECK(!sched_parse("on cheap:5@22:00-07:00 MTWTFSS d c true", &r) && !sched_parse("on cheap:180@25:00-07:00 MTWTFSS d c true", &r) &&
+          !sched_parse("on cheap:180@22:00 MTWTFSS d c true", &r) && !sched_parse("on cheap:180@22:00-07:00x MTWTFSS d c true", &r), "bad price rules");
+    {                                                           /* the window: one that began yesterday evening holds the night */
+        struct tm tm = { .tm_year = 126, .tm_mon = 11, .tm_mday = 11, .tm_hour = 3, .tm_min = 0, .tm_isdst = -1 };     /* Fri 11.12.2026 03:00 */
+        time_t now = mktime(&tm), f, t;
+        bool in;
+        sched_parse("on cheap:180@22:00-07:00 MTWTFSS d c true", &r);
+        CHECK(sched_window(&r, now, &f, &t, &in) && in && t - f == 9 * 3600 && t > now && f < now, "inside the night's window");
+        sched_parse("on cheap:180@22:00-07:00 ---T--- d c true", &r);  /* only the window that begins on Thursday evening */
+        CHECK(sched_window(&r, now, &f, &t, &in) && in, "Thursday's window holds Friday morning");
+        sched_parse("on cheap:180@22:00-07:00 ----F-- d c true", &r);
+        CHECK(sched_window(&r, now, &f, &t, &in) && !in && f > now && f - now == 19 * 3600, "Friday's begins in the evening");
+        sched_parse("on cheap:60@08:00-16:00 MTWTFSS d c true", &r);
+        CHECK(sched_window(&r, now, &f, &t, &in) && !in && f - now == 5 * 3600 && t - f == 8 * 3600, "a day's window is ahead");
+    }
     sched_days_text(0x7f, text, sizeof(text));
     CHECK(!strcmp(text, "every day"), "every day");
     sched_days_text(0x1f, text, sizeof(text));

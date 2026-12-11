@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Stands in for curl when the price card or mellagui-smart fetch the electricity prices (`curl -s -f -L ... -o FILE -- URL`): copies
+$FAKE_PRICE_DIR/nps.json into FILE and writes the URL into $FAKE_PRICE_DIR/log. No nps.json = a failed fetch (exit 22, like curl -f)."""
+import os, shutil, sys
+
+d = os.environ['FAKE_PRICE_DIR']
+args = sys.argv[1:]
+out = args[args.index('-o') + 1]
+url = args[-1]
+with open(os.path.join(d, 'log'), 'a') as f:
+    f.write(url + '\n')
+src = os.path.join(d, 'nps.json')
+if '/api/nps/price?' not in url or not os.path.exists(src):
+    sys.exit(22)
+shutil.copyfile(src, out)

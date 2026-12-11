@@ -243,6 +243,36 @@ struct cam {
     float fx, fy, fz, rx, ry, rz, ux, uy, uz;       /* forward, right, up */
 };
 
+/* The weather behind the window (`--weather`, or the weather program's $XDG_CACHE_HOME/mellagui/weather/now.txt): what the sky, the land and the glass
+ * show. The numbers are 0..1; `cur` moves towards `want` in a few seconds when the weather changes. */
+enum wkind { WK_NONE, WK_CLEAR, WK_FEW, WK_PARTLY, WK_CLOUDY, WK_SHOWER, WK_RAIN, WK_SNOWSHOWER, WK_SNOW, WK_SLEET, WK_BLIZZARD, WK_HAIL, WK_THUNDER,
+             WK_FOG, WK_GLAZE, WK_COUNT };
+static const char *const WK_NAMES[WK_COUNT] = { "none", "clear", "few", "partly", "cloudy", "shower", "rain", "snowshower", "snow", "sleet", "blizzard",
+                                                "hail", "thunder", "fog", "glaze" };
+
+struct wxset {
+    float cloud;                        /* how much of the sky the clouds cover */
+    float dark;                         /* how dark they are (rain clouds) */
+    float rain, snow;                   /* how hard it rains / snows (sleet: both) */
+    float hail;                         /* the snow falls as hard white pellets */
+    float fog;
+    float frost;                        /* ice flowers in the glass's corners (a hard frost) */
+    float ground;                       /* snow on the land and on the window's ledge */
+    float wind;                         /* the slant of the rain, the drift of the snow and of the clouds (m/s / 15) */
+    float thunder;                      /* lightning now and then */
+};
+
+struct wxroom {
+    bool on;                            /* any weather at all (off: the sky as before) */
+    enum wkind kind;
+    int strength;                       /* 1 light .. 3 heavy */
+    float temp, wind_ms;
+    struct wxset want, cur;
+    float t;                            /* seconds (the room's clock): the fall, the drift */
+    float flash;                        /* 0..1: the lightning's light now */
+    uint32_t bolt;                      /* the flash's number (its bolt's shape) */
+};
+
 /* The sky behind the window, from the time of day: the sun and the moon in the sky, the colours, and which light falls on the floor. */
 struct sky {
     float sun[3], moon[3];              /* directions towards them (unit; x to the right, y up, z out of the window) */
@@ -253,6 +283,7 @@ struct sky {
     float light_dir[3], light_col[3];   /* the light on the floor: direction towards its source (z > 0) and its colour, already scaled by its strength */
     float light_str;                    /* 0 = no light */
     float phase;                        /* seconds, for the twinkling of the stars */
+    struct wxroom w;                    /* the weather */
 };
 
 struct room {
@@ -263,6 +294,8 @@ struct room {
     int rise, set;                      /* sunrise and sunset, minutes since midnight; 0 / 0 = the model's plain 06:00 and 18:00 */
     bool sun_auto;                      /* take today's from the place (smartsun), again when the day changes */
     int sun_day;                        /* the day (year * 400 + day of the year) `rise` / `set` are for */
+    bool wx_auto;                       /* the weather from the weather program's now.txt (looked at every minute) */
+    time_t wx_read;                     /* when it was looked at */
     struct rain s[NSURF];
     struct rain fr;                     /* the letters of the window's frame, bars and recess (finer) */
     bool ready;
@@ -309,6 +342,156 @@ static void sun_refresh(struct room *rm)
     } else {
         rm->rise = rm->set = 0;
     }
+}
+
+static inline float clamp01(float v);
+static float mixf(float a, float b, float t);
+static inline uint32_t hash3(int a, int b, int c);
+
+/* What a kind of weather looks like (strength 1..3, the temperature and the wind as the service gave them). */
+static void wx_set(struct wxroom *w, enum wkind kind, int strength, float temp, float wind)
+{
+    w->kind = kind;
+    w->strength = strength < 1 ? 1 : strength > 3 ? 3 : strength;
+    w->temp = temp;
+    w->wind_ms = wind;
+    w->on = kind != WK_NONE;
+    struct wxset z = { 0 };
+    float st = (float)w->strength;
+    switch (kind) {
+    case WK_NONE: case WK_CLEAR: z.cloud = kind == WK_CLEAR ? 0.04f : 0.0f; break;
+    case WK_FEW: z.cloud = 0.28f; break;
+    case WK_PARTLY: z.cloud = 0.55f; break;
+    case WK_CLOUDY: z.cloud = 0.97f; z.dark = 0.25f; break;
+    case WK_SHOWER: z.cloud = 0.75f; z.dark = 0.45f; z.rain = 0.25f + 0.15f * st; break;
+    case WK_RAIN: z.cloud = 1.0f; z.dark = 0.5f; z.rain = 0.25f + 0.22f * st; break;
+    case WK_SNOWSHOWER: z.cloud = 0.75f; z.dark = 0.3f; z.snow = 0.25f + 0.15f * st; break;
+    case WK_SNOW: z.cloud = 1.0f; z.dark = 0.35f; z.snow = 0.25f + 0.22f * st; break;
+    case WK_SLEET: z.cloud = 1.0f; z.dark = 0.45f; z.rain = 0.3f + 0.1f * st; z.snow = 0.2f + 0.1f * st; break;
+    case WK_BLIZZARD: z.cloud = 1.0f; z.dark = 0.4f; z.snow = 1.0f; z.fog = 0.35f; break;
+    case WK_HAIL: z.cloud = 0.9f; z.dark = 0.6f; z.snow = 0.45f; z.hail = 1.0f; break;
+    case WK_THUNDER: z.cloud = 1.0f; z.dark = 0.7f; z.rain = 0.55f + 0.12f * st; z.thunder = 1.0f; break;
+    case WK_FOG: z.cloud = 0.7f; z.dark = 0.1f; z.fog = 0.55f + 0.12f * st; break;
+    case WK_GLAZE: z.cloud = 1.0f; z.dark = 0.35f; z.rain = 0.3f; z.frost = 0.45f; break;
+    default: break;
+    }
+    if (z.snow > 0.0f && temp <= 1.5f)                                      /* snow that stays */
+        z.ground = 1.0f;
+    if (temp < -4.0f)                                                       /* a hard frost draws on the glass */
+        z.frost = fmaxf(z.frost, clamp01((-temp - 4.0f) / 12.0f) * 0.9f + 0.1f);
+    float wn = isnan(wind) ? 0.0f : wind;
+    z.wind = clamp01(wn / 15.0f) + (kind == WK_BLIZZARD ? 0.4f : 0.0f);
+    w->want = z;
+}
+
+/* --weather ICON[,STRENGTH[,TEMP[,WIND]]]: false when ICON is not one of the names. */
+static bool wx_parse(struct wxroom *w, const char *spec)
+{
+    char name[24];
+    int st = 1;
+    float temp = 5.0f, wind = 3.0f;
+    size_t n = strcspn(spec, ",");
+    if (n == 0 || n >= sizeof(name))
+        return false;
+    memcpy(name, spec, n);
+    name[n] = 0;
+    if (spec[n])
+        sscanf(spec + n + 1, "%d,%f,%f", &st, &temp, &wind);
+    for (int k = 0; k < WK_COUNT; k++)
+        if (!strcmp(name, WK_NAMES[k])) {
+            wx_set(w, (enum wkind)k, st, temp, wind);
+            w->cur = w->want;
+            return true;
+        }
+    return false;
+}
+
+/* The weather program's summary of the weather now (mellagui-weather and its card write it): used when it is less than three hours old. */
+static void wx_read_now(struct room *rm)
+{
+    time_t now = time(NULL);
+    if (!rm->wx_auto || (rm->wx_read && now - rm->wx_read < 60 && now >= rm->wx_read))
+        return;
+    rm->wx_read = now;
+    char path[4096];
+    const char *x = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+    if (x && *x)
+        snprintf(path, sizeof(path), "%s/mellagui/weather/now.txt", x);
+    else
+        snprintf(path, sizeof(path), "%s/.cache/mellagui/weather/now.txt", home ? home : "/tmp");
+    FILE *f = fopen(path, "r");
+    enum wkind kind = WK_NONE;
+    int strength = 1;
+    float temp = NAN, wind = NAN;
+    long long when = 0;
+    if (f) {
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            line[strcspn(line, "\n")] = 0;
+            if (!strncmp(line, "icon=", 5)) {
+                for (int k = 0; k < WK_COUNT; k++)
+                    if (!strcmp(line + 5, WK_NAMES[k]))
+                        kind = (enum wkind)k;
+            } else if (!strncmp(line, "strength=", 9)) {
+                strength = atoi(line + 9);
+            } else if (!strncmp(line, "temp=", 5)) {
+                temp = strtof(line + 5, NULL);
+            } else if (!strncmp(line, "wind=", 5)) {
+                wind = strtof(line + 5, NULL);
+            } else if (!strncmp(line, "time=", 5)) {
+                when = atoll(line + 5);
+            }
+        }
+        fclose(f);
+    }
+    if (!when || llabs((long long)now - when) > 3 * 3600)                   /* an old summary says nothing about now */
+        kind = WK_NONE;
+    bool first = !rm->sky.w.on && rm->sky.w.cur.cloud == 0.0f;
+    wx_set(&rm->sky.w, kind, strength, isnan(temp) ? 5.0f : temp, wind);
+    if (first)
+        rm->sky.w.cur = rm->sky.w.want;
+}
+
+/* One tick of the weather: towards what it should be, the lightning, and the sky's colours and the light on the floor under the clouds. */
+static void wx_step(struct sky *k, float t, float dt)
+{
+    struct wxroom *w = &k->w;
+    w->t = t;
+    float a = clamp01(dt / 4.0f);
+    float *c = &w->cur.cloud, *g = &w->want.cloud;
+    for (size_t i = 0; i < sizeof(struct wxset) / sizeof(float); i++)
+        c[i] += (g[i] - c[i]) * a;
+    w->flash = 0.0f;
+    if (w->cur.thunder > 0.05f) {                                           /* a flash every 9 s slot, three in four slots: two pulses */
+        int slot = (int)floorf(t / 9.0f);
+        uint32_t h = hash3(slot, 77, 31);
+        if ((h & 3u) != 0u) {
+            float start = (float)slot * 9.0f + 1.0f + (float)((h >> 4) & 1023) / 1023.0f * 6.0f, d = t - start;
+            float e = 0.0f;
+            if (d >= 0.0f)
+                e += expf(-d / 0.07f);
+            if (d >= 0.18f)
+                e += 0.7f * expf(-(d - 0.18f) / 0.06f);
+            w->flash = clamp01(e) * w->cur.thunder;
+            w->bolt = h;
+        }
+    }
+    if (!w->on && w->cur.cloud < 0.001f)
+        return;
+    const struct wxset *s = &w->cur;
+    float grey = clamp01((s->cloud - 0.45f) * 1.6f + s->fog * 0.5f), dim = 1.0f - 0.45f * s->dark * s->cloud;   /* (blue between scattered clouds) */
+    for (int q = 0; q < 2; q++) {                                           /* the sky goes grey under the clouds */
+        float *col = q == 0 ? k->zen : k->hor;
+        float lum = 0.3f * col[0] + 0.59f * col[1] + 0.11f * col[2];
+        float gc[3] = { lum * 0.96f, lum * 0.99f, lum * 1.04f + 4.0f };
+        for (int i = 0; i < 3; i++)
+            col[i] = mixf(col[i], gc[i], grey) * dim;
+    }
+    float shade = 1.0f - 0.85f * clamp01(s->cloud * 1.1f - 0.1f);           /* the sun's patch on the floor fades behind them */
+    k->light_str *= shade;
+    for (int i = 0; i < 3; i++)
+        k->light_col[i] *= shade;
+    k->land *= 1.0f - 0.25f * s->cloud - 0.35f * s->cloud * s->dark;
 }
 
 static bool room_init(struct room *rm, uint64_t seed, int speed_pct, int density)
@@ -358,6 +541,8 @@ static bool room_init(struct room *rm, uint64_t seed, int speed_pct, int density
     ridge_init();
     sun_refresh(rm);
     sky_update(&rm->sky, solar_minutes(rm->minutes, rm->rise, rm->set));
+    wx_read_now(rm);
+    wx_step(&rm->sky, rm->t, 0.0f);
     rm->ready = true;
     return true;
 }
@@ -419,6 +604,8 @@ static void room_step(struct room *rm)
     sun_refresh(rm);
     sky_update(&rm->sky, solar_minutes(rm->minutes, rm->rise, rm->set));
     rm->sky.phase = rm->t;
+    wx_read_now(rm);
+    wx_step(&rm->sky, rm->t, (float)TICK_MS / 1000.0f);
 }
 
 #define CAM_DIST_MID 7.5f               /* the camera is 5 .. 10 m from the window: this is the middle ... */
@@ -625,6 +812,75 @@ static inline uint32_t hash3(int a, int b, int c)
     return h;
 }
 
+/* Smooth value noise in two dimensions, 0..1. */
+static inline float vnoise2(float x, float y, int seed)
+{
+    float fx = floorf(x), fy = floorf(y), tx = x - fx, ty = y - fy;
+    int ix = (int)fx, iy = (int)fy;
+    tx = tx * tx * (3.0f - 2.0f * tx);
+    ty = ty * ty * (3.0f - 2.0f * ty);
+    float a = (float)(hash3(ix, iy, seed) & 0xffffu), b = (float)(hash3(ix + 1, iy, seed) & 0xffffu);
+    float c = (float)(hash3(ix, iy + 1, seed) & 0xffffu), d = (float)(hash3(ix + 1, iy + 1, seed) & 0xffffu);
+    return (a + (b - a) * tx + (c - a + (a - b - c + d) * tx) * ty) * (1.0f / 65535.0f);
+}
+
+/* ---- the weather in the sky and on the land ---------------------------------------------------------------------------------------------------- */
+
+/* How much of the direction (hx, hy, hz) the clouds hide (0..1), and how thick they are there (for their shading). */
+static float cloud_cover(const struct wxroom *w, float hx, float hy, float hz, float *thick)
+{
+    const struct wxset *s = &w->cur;
+    *thick = 0.0f;
+    if (s->cloud < 0.01f || hy < -0.03f)
+        return 0.0f;
+    float p = 1.0f / (hy + 0.07f);                                          /* a layer of clouds above: far ones crowd towards the horizon */
+    float drift = w->t * (0.004f + 0.02f * s->wind);
+    float u = hx * p * 2.4f + drift, v = hz * p * 0.8f + drift * 0.3f;
+    float n = 0.55f * vnoise2(u, v, 101) + 0.3f * vnoise2(u * 2.3f + 5.1f, v * 2.1f, 102) + 0.15f * vnoise2(u * 5.2f, v * 4.7f + 2.0f, 103);
+    float thr = 0.84f - s->cloud * 0.62f;                                   /* (the noise gathers round 0.5: few = puffs, partly = about half) */
+    float cov = clamp01((n - thr) / 0.12f);
+    cov = fmaxf(cov, clamp01((s->cloud - 0.8f) / 0.15f));                  /* overcast: no gaps */
+    *thick = clamp01((n - thr) / 0.5f);
+    return cov;
+}
+
+/* The lightning's bolt: how much of the direction it covers (a jagged line from the clouds to the hills, its shape from the flash's number). */
+static float bolt_at(const struct wxroom *w, float hx, float hy, float hz)
+{
+    if (w->flash < 0.35f || hz < 0.2f)
+        return 0.0f;
+    float u = hx / hz, v = hy / hz;
+    if (v < -0.01f || v > 0.32f)
+        return 0.0f;
+    float u0 = -0.14f + 0.28f * (float)((w->bolt >> 12) & 255) / 255.0f;     /* (in the window's reach from the camera) */
+    float pos = (0.32f - v) / 0.032f;                                       /* ten pieces from the top down */
+    int k = (int)pos;
+    float f = pos - (float)k;
+    float a = k == 0 ? 0.0f : ((float)(hash3((int)w->bolt, k, 5) & 255) / 255.0f - 0.5f) * 0.05f;
+    float b = ((float)(hash3((int)w->bolt, k + 1, 5) & 255) / 255.0f - 0.5f) * 0.05f;
+    float x = u0 + a + (b - a) * f + (float)k * 0.004f;
+    float d = fabsf(u - x);
+    return clamp01(1.0f - d / 0.0025f) + 0.35f * clamp01(1.0f - d / 0.02f);
+}
+
+/* The weather over the land: snow on it, fog over it (`deep` = how far away it is, 0 near .. 1 the hills). */
+static void land_weather(const struct sky *k, float deep, float rgb[3])
+{
+    const struct wxset *s = &k->w.cur;
+    if (s->ground > 0.01f && !(rgb[0] > 150.0f && rgb[0] > rgb[2] + 60.0f && k->night > 0.3f)) {      /* (the lights of the night stay) */
+        float lum = 0.3f * rgb[0] + 0.59f * rgb[1] + 0.11f * rgb[2];
+        float lit = 0.25f + 0.75f * k->land;
+        float snow[3] = { 214.0f * lit + 0.25f * lum, 222.0f * lit + 0.25f * lum, 236.0f * lit + 0.3f * lum + 6.0f };
+        for (int q = 0; q < 3; q++)
+            rgb[q] = mixf(rgb[q], snow[q], s->ground * 0.82f);
+    }
+    if (s->fog > 0.01f) {
+        float f = clamp01(s->fog * (0.45f + 0.75f * deep));
+        for (int q = 0; q < 3; q++)
+            rgb[q] = mixf(rgb[q], k->hor[q] * 1.05f + 6.0f, f);
+    }
+}
+
 /* ---- the land behind the window: three rows of hills, a meadow with fields and a path, village lights at night ---------------------------------- */
 
 static inline float noise1(float x, float p)
@@ -761,6 +1017,12 @@ static void sky_px(const struct sky *k, float hx, float hy, float hz, float rgb[
         for (int q = 0; q < 3; q++)
             rgb[q] = k->hor[q];
         land_px(k, hx, hy, hz, rgb);
+        if (k->w.on) {
+            land_weather(k, clamp01(1.0f + hy / 0.12f), rgb);
+            if (k->w.flash > 0.0f)
+                for (int q = 0; q < 3; q++)
+                    rgb[q] += k->w.flash * (q == 2 ? 60.0f : 45.0f);
+        }
         return;
     }
     float t = powf(clamp01(hy / 0.65f), 0.7f);
@@ -829,8 +1091,186 @@ static void sky_px(const struct sky *k, float hx, float hy, float hz, float rgb[
             rgb[q] = mixf(rgb[q], pale[q], core);
         }
     }
-    if (hy < 0.07f)
+    if (k->w.on || k->w.cur.cloud > 0.001f) {                               /* the clouds hide the stars, the sun and the moon */
+        float thick, cov = cloud_cover(&k->w, hx, hy, hz, &thick);
+        if (cov > 0.0f) {
+            const struct wxset *s = &k->w.cur;
+            float day = clamp01(k->day), lum = 0.3f * k->hor[0] + 0.59f * k->hor[1] + 0.11f * k->hor[2];
+            float top = mixf(lum * 0.55f + 18.0f, 232.0f, day) * (1.0f - 0.55f * s->dark);       /* lit tops, darker thick bellies */
+            float shade = 1.0f - 0.35f * thick * (0.4f + s->dark);
+            float cc[3] = { mixf(top, k->hor[0], 0.25f) * shade, mixf(top, k->hor[1], 0.22f) * shade, (mixf(top, k->hor[2], 0.2f) + 6.0f) * shade };
+            if (k->sun_el > -3.0f) {                                        /* the sun through thin cloud: a bright patch */
+                float cs = hx * k->sun[0] + hy * k->sun[1] + hz * k->sun[2];
+                if (cs > 0.9f) {
+                    float g = clamp01((cs - 0.9f) / 0.1f);
+                    g = g * g * (1.0f - thick) * 0.6f;
+                    for (int q = 0; q < 3; q++)
+                        cc[q] = mixf(cc[q], 250.0f, g);
+                }
+            }
+            for (int q = 0; q < 3; q++)
+                rgb[q] = mixf(rgb[q], cc[q], cov);
+        }
+        if (k->w.flash > 0.0f) {                                            /* the lightning lights the clouds, and its bolt */
+            float b = bolt_at(&k->w, hx, hy, hz);
+            for (int q = 0; q < 3; q++)
+                rgb[q] = rgb[q] + k->w.flash * (0.3f + 0.7f * cov) * (q == 2 ? 150.0f : 120.0f) + b * k->w.flash * 255.0f;
+        }
+    }
+    if (hy < 0.07f) {
+        float keep[3] = { rgb[0], rgb[1], rgb[2] };
         land_px(k, hx, hy, hz, rgb);                                        /* the hills rise above the horizon: they hide the sun and the stars behind them */
+        if (k->w.on && (rgb[0] != keep[0] || rgb[1] != keep[1] || rgb[2] != keep[2])) {
+            land_weather(k, 1.0f, rgb);
+            float f = 0.3f * k->w.flash;
+            for (int q = 0; q < 3; q++)
+                rgb[q] += f * (q == 2 ? 60.0f : 45.0f);
+        }
+    }
+}
+
+/* What falls behind the glass, over `rgb`: three layers of rain or snow at 1.2, 3 and 7 m (so they move with parallax), for the ray from the camera
+ * (c, d) that meets the glass. inv_f = the size of a pixel at 1 m. */
+static void wx_fall(const struct wxroom *w, const struct cam *c, float dx, float dy, float dz, float len, float inv_f, float rgb[3])
+{
+    const struct wxset *s = &w->cur;
+    static const float depth[3] = { 1.2f, 3.0f, 7.0f };
+    float lum = 0.3f * rgb[0] + 0.59f * rgb[1] + 0.11f * rgb[2];
+    for (int L = 2; L >= 0; L--) {                                          /* the far one first: the near ones over it */
+        float tl = (ZG + depth[L] - c->oz) / dz;
+        float X = c->ox + tl * dx, Y = c->oy + tl * dy, foot = tl * len * inv_f;     /* metres a pixel there */
+        if (s->rain > 0.01f) {                                              /* streaks, slanted by the wind, falling 6 m/s */
+            float slant = 0.08f + 0.45f * s->wind;
+            float yf = Y + 6.0f * w->t, xf = X + slant * yf;
+            const float cw = 0.16f + 0.12f * (float)L, ch = 1.4f;
+            int ix = (int)floorf(xf / cw), iy = (int)floorf(yf / ch);
+            uint32_t h = hash3(ix, iy, 41 + L);
+            if ((float)(h & 255u) < s->rain * 90.0f) {
+                float x0 = ((float)ix + 0.2f + 0.6f * (float)((h >> 8) & 255) / 255.0f) * cw;
+                float y0 = ((float)iy + 0.1f + 0.4f * (float)((h >> 16) & 255) / 255.0f) * ch, l = 0.3f + 0.25f * (float)((h >> 24) & 15) / 15.0f;
+                float along = yf - y0;
+                if (along > 0.0f && along < l) {
+                    float hw = fmaxf(0.002f, foot * 0.6f), d = fabsf(xf - x0);
+                    float a = clamp01(1.0f - d / hw) * fminf(1.0f, 0.009f / (2.0f * hw)) * (0.3f + 0.7f * along / l);
+                    a *= 0.6f - 0.12f * (float)L;
+                    float col = fminf(255.0f, lum + 55.0f);
+                    for (int q = 0; q < 3; q++)
+                        rgb[q] = mixf(rgb[q], q == 2 ? col + 12.0f : col, a);
+                }
+            }
+        }
+        if (s->snow > 0.01f) {                                              /* flakes that sway and drift (hail: small, fast, straight) */
+            float speed = s->hail > 0.5f ? 5.0f : 0.9f + 0.25f * (float)L;
+            const float cs = 0.3f + 0.15f * (float)L;
+            float yf = Y + speed * w->t, xf = X - s->wind * 2.2f * w->t;
+            int ix = (int)floorf(xf / cs), iy = (int)floorf(yf / cs);
+            uint32_t h = hash3(ix, iy, 61 + L);
+            if ((float)(h & 255u) < s->snow * 170.0f) {
+                float ph = (float)((h >> 8) & 255) / 255.0f * 6.283f;
+                float sway = s->hail > 0.5f ? 0.0f : 0.05f * sinf(w->t * 1.3f + ph);
+                float fx = ((float)ix + 0.3f + 0.4f * (float)((h >> 16) & 255) / 255.0f) * cs + sway;
+                float fy = ((float)iy + 0.3f + 0.4f * (float)((h >> 24) & 255) / 255.0f) * cs;
+                float r = (s->hail > 0.5f ? 0.009f : 0.016f + 0.018f * (float)((h >> 4) & 15) / 15.0f);
+                float rr = fmaxf(r, foot * 0.6f), d = hypotf(xf - fx, yf - fy);
+                if (d < rr) {
+                    float a = clamp01((rr - d) / fmaxf(foot, 0.002f)) * fminf(1.0f, (r * r) / (rr * rr)) * (0.95f - 0.15f * (float)L);
+                    float col = fminf(255.0f, 150.0f + lum * 0.5f);
+                    for (int q = 0; q < 3; q++)
+                        rgb[q] = mixf(rgb[q], q == 2 ? fminf(255.0f, col + 8.0f) : col, a);
+                }
+            }
+        }
+    }
+}
+
+/* The glass itself at (px, py) in the window's plane: drops of rain (beads that come and go, and some that run down), snow on the ledge outside, ice
+ * flowers in the corners. `base` is the view through the glass; a drop shows the view bent (upside down and narrow, like a lens). */
+static void wx_glass(const struct room *rm, float px, float py, float dx, float dy, float dz, float len, float foot, float rgb[3])
+{
+    const struct sky *k = &rm->sky;
+    const struct wxroom *w = &k->w;
+    const struct wxset *s = &w->cur;
+    if (s->ground > 0.01f) {                                                /* snow on the ledge outside, at the bottom of the glass */
+        float hgt = (0.03f + 0.018f * vnoise2(px * 9.0f, 0.5f, 71) + 0.008f * vnoise2(px * 40.0f, 0.5f, 72)) * s->ground;
+        float a = clamp01((OPEN_Y0 + hgt - py) / fmaxf(foot, 0.002f));
+        if (a > 0.0f) {
+            float lit = 0.3f + 0.7f * k->land, sh = 0.85f + 0.15f * clamp01((OPEN_Y0 + hgt - py) / 0.02f);
+            float sn[3] = { 220.0f * lit * sh + 10.0f, 226.0f * lit * sh + 10.0f, 238.0f * lit * sh + 16.0f };
+            for (int q = 0; q < 3; q++)
+                rgb[q] = mixf(rgb[q], sn[q], a);
+        }
+    }
+    float wet = s->rain + (w->temp > 0.5f ? s->snow * 0.2f : 0.0f);       /* (snow melts into drops only above zero) */
+    if (wet > 0.01f) {
+        float vx = dx / len, vy = dy / len, vz = dz / len;
+        /* beads: one in a cell of 4.5 cm or none; each lives 5..13 s, then another comes */
+        const float cell = 0.045f;
+        float gx = px / cell, gy = py / cell;
+        int ix = (int)floorf(gx), iy = (int)floorf(gy);
+        uint32_t h0 = hash3(ix, iy, 91);
+        float life = 5.0f + 8.0f * (float)(h0 & 255) / 255.0f, ph = (float)((h0 >> 8) & 255) / 255.0f * life;
+        int slot = (int)floorf((w->t + ph) / life);
+        uint32_t h = hash3(ix * 7 + slot, iy, 92);
+        float drop_a = 0.0f, ox = 0.0f, oy = 0.0f, rad = 0.0f;
+        if ((float)(h & 255u) < wet * 110.0f) {
+            float cx = (float)ix + 0.3f + 0.4f * (float)((h >> 8) & 255) / 255.0f, cy = (float)iy + 0.3f + 0.4f * (float)((h >> 16) & 255) / 255.0f;
+            float r = (0.12f + 0.16f * (float)((h >> 24) & 15) / 15.0f) * cell;
+            float age = fmodf(w->t + ph, life) / life;                        /* it grows in, then dries away */
+            r *= clamp01(age * 8.0f) * clamp01((1.0f - age) * 5.0f + 0.2f);
+            ox = (gx - cx) * cell;
+            oy = (gy - cy) * cell;
+            float d = hypotf(ox, oy);
+            if (r > 0.0f && d < r + foot) {
+                drop_a = clamp01((r - d) / fmaxf(foot, 0.0008f) + 0.5f);
+                rad = r;
+            }
+        }
+        /* runners: a few columns of 5 cm where a drop slides down, a trail of wet glass above it */
+        const float colw = 0.05f;
+        int ci = (int)floorf(px / colw);
+        uint32_t hc = hash3(ci, 0, 93);
+        if (drop_a <= 0.0f && (float)(hc & 255u) < wet * 70.0f) {
+            float period = 4.0f + 6.0f * (float)((hc >> 8) & 255) / 255.0f;
+            float run = OPEN_Y1 - OPEN_Y0 + 0.4f;
+            float head = OPEN_Y1 + 0.2f - fmodf(w->t + (float)((hc >> 16) & 255) / 255.0f * period, period) / period * run;
+            float cx = ((float)ci + 0.5f) * colw + 0.006f * sinf(py * 18.0f + (float)(hc >> 24));
+            float r = 0.009f, ddx = px - cx, ddy = py - head;
+            float d = hypotf(ddx, ddy * 0.8f);
+            if (d < r + foot) {
+                drop_a = clamp01((r - d) / fmaxf(foot, 0.0008f) + 0.5f);
+                ox = ddx; oy = ddy; rad = r;
+            } else if (py > head && py < head + 0.22f && fabsf(ddx) < 0.0035f + foot * 0.5f) {
+                float tr = (1.0f - (py - head) / 0.22f) * 0.35f * fminf(1.0f, 0.0032f / (0.0032f + foot));
+                for (int q = 0; q < 3; q++)
+                    rgb[q] = mixf(rgb[q], rgb[q] * 1.15f + 10.0f, tr);
+            }
+        }
+        if (drop_a > 0.0f && rad > 0.0f) {
+            float nx = ox / rad, ny = oy / rad, n2 = fminf(nx * nx + ny * ny, 1.0f);
+            float lens[3];
+            sky_px(k, vx - nx * 0.25f, vy - ny * 0.25f + 0.05f, vz, lens);  /* the drop bends the view: upside down, a wide angle */
+            float rim = 0.62f + 0.38f * (1.0f - n2 * n2);
+            float hl = clamp01(1.0f - hypotf(nx + 0.35f, ny - 0.4f) / 0.28f);
+            for (int q = 0; q < 3; q++) {
+                float dc = lens[q] * rim + hl * hl * 110.0f * (0.4f + 0.6f * k->day);
+                rgb[q] = mixf(rgb[q], dc, drop_a * 0.9f);
+            }
+        }
+    }
+    if (s->frost > 0.01f) {                                                 /* ice flowers growing from the corners */
+        float ex = fminf(px - OPEN_X0, OPEN_X1 - px), ey = fminf(py - OPEN_Y0, OPEN_Y1 - py);
+        float d = hypotf(ex, ey * 1.3f) - fminf(ex, ey) * 0.4f;
+        float n = vnoise2(px * 30.0f, py * 30.0f, 81) * 0.6f + vnoise2(px * 90.0f, py * 90.0f, 82) * 0.4f;
+        float reach = s->frost * (0.26f + 0.3f * n);
+        float a = clamp01((reach - d) / 0.06f);
+        if (a > 0.0f) {
+            float fern = 0.55f + 0.45f * fabsf(sinf((px * 0.7f + py) * 260.0f + n * 9.0f)) * fabsf(sinf((px - py * 0.7f) * 190.0f + n * 5.0f));
+            float lit = 0.35f + 0.65f * fmaxf(k->day, 0.15f);
+            float ice[3] = { 205.0f * lit + 30.0f, 222.0f * lit + 30.0f, 240.0f * lit + 15.0f };
+            for (int q = 0; q < 3; q++)
+                rgb[q] = mixf(rgb[q], ice[q], a * fern * 0.75f);
+        }
+    }
 }
 
 /* A ray (from the camera, direction d) that reaches the window's frame or opening before anything else of the room: its colour. `tf` = where it crosses the
@@ -872,7 +1312,10 @@ static bool window_trace(const struct room *rm, const struct cam *c, float dx, f
     float px = c->ox + tend * dx, py = c->oy + tend * dy, pz = c->oz + tend * dz;
     if (tend == tg) {                                                                        /* the glass */
         sky_px(&rm->sky, dx / len, dy / len, dz / len, rgb);                              /* the sky at infinity, seen along the ray */
-        (void)px; (void)py;
+        if (rm->sky.w.on) {
+            wx_fall(&rm->sky.w, c, dx, dy, dz, len, inv_f, rgb);                          /* the rain or the snow behind the glass */
+            wx_glass(rm, px, py, dx, dy, dz, len, dist * inv_f, rgb);                     /* and what is on it */
+        }
         return true;
     }
     float foot = dist * inv_f / 0.5f, k = 0.8f / (1.0f + 0.018f * dist * dist);              /* the sides of the recess: letters on the reveal */
@@ -963,6 +1406,12 @@ static void render_rows(const struct rjob *j)
                 } else if (do_tur) {
                     mturtle_shade(j->turtle, o3, dn, tmax, inv_f, rgb);
                 }
+            }
+            if (rm->sky.w.flash > 0.0f && !win) {                              /* the lightning lights the room too */
+                float fl = rm->sky.w.flash;
+                rgb[0] = rgb[0] * (1.0f + 0.6f * fl) + 16.0f * fl;
+                rgb[1] = rgb[1] * (1.0f + 0.6f * fl) + 18.0f * fl;
+                rgb[2] = rgb[2] * (1.0f + 0.6f * fl) + 28.0f * fl;
             }
             int r8 = (int)rgb[0], g8 = (int)rgb[1], b8 = (int)rgb[2];
             row[x] = 0xff000000u | ((uint32_t)(r8 > 255 ? 255 : r8) << 16) | ((uint32_t)(g8 > 255 ? 255 : g8) << 8) | (uint32_t)(b8 > 255 ? 255 : b8);
@@ -1223,6 +1672,43 @@ static int selftest_fail;
 
 static int selftest(void)
 {
+    {                                                                   /* the weather: the words, what they mean, the clouds */
+        struct wxroom w;
+        memset(&w, 0, sizeof(w));
+        CHECK(!wx_parse(&w, "drizzle") && !wx_parse(&w, "") && !wx_parse(&w, ",2"));
+        CHECK(wx_parse(&w, "snow,2,-3,6") && w.on && w.kind == WK_SNOW && w.strength == 2 && w.temp == -3.0f && w.cur.snow > 0.4f && w.cur.ground == 1.0f &&
+              w.cur.rain == 0.0f && fabsf(w.cur.wind - 0.4f) < 1e-4f);
+        CHECK(wx_parse(&w, "snow,1,4") && w.cur.ground == 0.0f);          /* snow at +4 does not stay */
+        CHECK(wx_parse(&w, "clear,1,-16") && w.cur.frost > 0.8f && w.cur.cloud < 0.1f);
+        CHECK(wx_parse(&w, "thunder") && w.cur.thunder == 1.0f && w.cur.rain > 0.5f);
+        CHECK(wx_parse(&w, "none") && !w.on);
+        float th, seen[3] = { 0 };
+        const char *kinds[3] = { "clear", "partly", "cloudy" };
+        for (int k = 0; k < 3; k++) {                                   /* more cloud, more of the sky hidden; overcast hides it all */
+            CHECK(wx_parse(&w, kinds[k]));
+            for (int i = 0; i < 400; i++) {
+                float hx = -0.3f + 0.6f * (float)(i % 20) / 19.0f, hy = 0.02f + 0.3f * (float)(i / 20) / 19.0f, l = sqrtf(hx * hx + hy * hy + 1.0f);
+                float cv = cloud_cover(&w, hx / l, hy / l, 1.0f / l, &th);
+                CHECK(cv >= 0.0f && cv <= 1.0f && th >= 0.0f && th <= 1.0f);
+                seen[k] += cv / 400.0f;
+            }
+        }
+        CHECK(seen[0] < 0.05f && seen[1] > 0.2f && seen[1] < 0.8f && seen[2] > 0.98f);
+        struct sky k;                                                   /* a flash now and then in a thunderstorm, never without one */
+        memset(&k, 0, sizeof(k));
+        CHECK(wx_parse(&k.w, "thunder"));
+        int flashes = 0;
+        for (int i = 0; i < 2250; i++) {
+            wx_step(&k, (float)i * 0.04f, 0.04f);
+            flashes += k.w.flash > 0.5f;
+        }
+        CHECK(flashes > 5 && flashes < 120);
+        CHECK(wx_parse(&k.w, "rain"));
+        for (int i = 0; i < 2250; i++) {
+            wx_step(&k, (float)i * 0.04f, 0.04f);
+            CHECK(k.w.flash == 0.0f);
+        }
+    }
     struct rain r = { .rng = 88172645463325252ull, .speed_pct = 100 };
     make_set(&r);
     CHECK(r.nset > 60 && r.nset <= GLYPHS_MAX);
@@ -1269,6 +1755,7 @@ static int selftest(void)
         CHECK(room_hit(&c, 0, -1, 0, &t) == 4 && room_hit(&c, 0, 1, 0, &t) == 5);            /* floor, ceiling */
         {                                                                /* the sky, hour by hour */
             struct sky k;
+            memset(&k, 0, sizeof(k));                                    /* (no weather) */
             float g[3];
             ridge_init();
             sky_update(&k, 12.0f * 60.0f);
@@ -1632,6 +2119,7 @@ int main(int argc, char **argv)
     bool at_given = false, seed_given = false;
     const char *meow_wav = NULL;
     bool sun_set = false;                                                 /* --sun was given */
+    bool weather_set = false;                                             /* --weather was given */
     a.rain.density = 260;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--selftest")) {
@@ -1679,6 +2167,17 @@ int main(int argc, char **argv)
                 fprintf(stderr, "mellagui-matrix: --sun wants HH:MM,HH:MM (sunrise, sunset), auto or none\n");
                 return 2;
             }
+        } else if (!strcmp(argv[i], "--weather") && i + 1 < argc) {           /* the weather behind the window: auto (the weather program's), none, or ICON[,STRENGTH[,TEMP[,WIND]]] */
+            const char *v = argv[++i];
+            weather_set = true;
+            if (!strcmp(v, "auto")) {
+                a.room.wx_auto = true;
+            } else if (!strcmp(v, "none")) {
+                a.room.wx_auto = false;
+            } else if (!wx_parse(&a.room.sky.w, v)) {
+                fprintf(stderr, "mellagui-matrix: --weather wants auto, none or a kind (clear, few, partly, cloudy, shower, rain, snowshower, snow, sleet, blizzard, hail, thunder, fog, glaze), then ,STRENGTH,TEMP,WIND\n");
+                return 2;
+            }
         } else if (!strcmp(argv[i], "--clock-speed") && i + 1 < argc) {      /* the day passes faster: this many minutes a second (to look at the sky) */
             double spd = atof(argv[++i]);                                       /* (a macro would evaluate argv[++i] several times) */
             a.room.clock_speed = (float)LM_CLAMP(spd, 0.0, 1440.0);
@@ -1691,7 +2190,7 @@ int main(int argc, char **argv)
             a.rain.rng = (uint64_t)atoll(argv[++i]) * 2654435761u + 1;
             seed_given = true;
         } else {
-            fprintf(stderr, "usage: mellagui-matrix [--windowed] [--flat] [--no-cat] [--no-turtle] [--meow] [--meow-wav FILE] [--at SECONDS] [--density PERCENT] [--time HH:MM] [--sun HH:MM,HH:MM|auto|none] [--clock-speed MIN_PER_S] [--speed PERCENT] [--seed N] [--bench WxH] [--selftest]\n");
+            fprintf(stderr, "usage: mellagui-matrix [--windowed] [--flat] [--no-cat] [--no-turtle] [--meow] [--meow-wav FILE] [--at SECONDS] [--density PERCENT] [--time HH:MM] [--sun HH:MM,HH:MM|auto|none] [--weather auto|none|KIND[,STRENGTH,TEMP,WIND]] [--clock-speed MIN_PER_S] [--speed PERCENT] [--seed N] [--bench WxH] [--selftest]\n");
             return 2;
         }
     }
@@ -1706,6 +2205,8 @@ int main(int argc, char **argv)
     make_set(&a.rain);
     if (!sun_set)                                                         /* the real clock gets the real sun; a fixed or fast clock the model's 06:00 / 18:00 */
         a.room.sun_auto = !a.room.fixed && a.room.clock_speed <= 0.0f;
+    if (!weather_set)                                                     /* ... and the real weather (the pictures of a fixed time stay the same) */
+        a.room.wx_auto = !a.room.fixed && a.room.clock_speed <= 0.0f;
     if (selftest_only)
         return selftest();
     long ncpu = sysconf(_SC_NPROCESSORS_ONLN);

@@ -118,8 +118,7 @@ struct brain {
 	float hang, swing, swing_v;     /* held by the scruff: struct mcat_state's, the swing a damped spring */
 	float climb, climb_step, pull;  /* climbing a window's side: struct mcat_state's, and how far over the top he has pulled himself (0..1) */
 	float reach, spring_z, grab, slide;     /* the jump at the side: struct mcat_state's, from where to where it goes; the slip after catching hold */
-	int climb_way;                  /* the side meant or being climbed: 1 the window's left one, -1 its right one (from outside); 2 / -2 the same from INSIDE the
-					 * window, where its side is the screen's edge (up to its title bar); 0 none */
+	int climb_way;                  /* the side meant or being climbed: 1 the window's left one, -1 its right one; 0 none */
 	float on_top;                   /* the height of his window's top as last seen */
 	float pull_x, pull_z;           /* where the pull over the top began */
 	float carried_x, carried_v;     /* ... where he was carried a moment ago and how fast the pointer takes him */
@@ -239,25 +238,6 @@ static const struct ledge *ledge_of(const struct brain *b, int id, bool anywhere
 		if (b->ledge[i].id == id && (anywhere || (mid >= b->ledge[i].x0 + 10.0f && mid <= b->ledge[i].x1 - 10.0f)))
 			return &b->ledge[i];
 	return NULL;
-}
-
-/* He is in a window's title bar (`ledges` sides 16): no room to sit up there, he lies. */
-static bool in_bar(const struct brain *b)
-{
-	const struct ledge *l = b->on > 0 ? ledge_of(b, b->on, true) : NULL;
-	return l && (l->sides & 16);
-}
-
-/* Down for a while where he is (in a title bar he does nothing else). */
-static void loaf(struct brain *b)
-{
-	b->dozes = !b->music && rnd(b) < 0.5f;
-	b->wait = b->dozes ? 40.0f + 60.0f * rnd(b) : 15.0f + 20.0f * rnd(b);
-	b->hops = 0;
-	b->aim_next = -1;
-	b->goes = b->bow_first = false;
-	b->walk = b->run = 0.0f;
-	enter(b, T_LIE_DOWN);
 }
 
 /* The window's height when he stands where he stands now; NONE when his window is not under him any more. */
@@ -389,20 +369,15 @@ static const struct ledge *window_of(const struct brain *b, int id)
 	return NULL;
 }
 
-/* The bit of `ledge.sides` that says side `way` can be climbed (menu.h `ledges`: 1 / 2 from outside, 4 / 8 the screen's edge from inside). */
-static int side_bit(int way) { return way == 1 ? 1 : way == -1 ? 2 : way == 2 ? 4 : way == -2 ? 8 : 0; }
-/* Which way he faces climbing side `way`: 1 right, -1 left (from outside he faces the window, from inside the screen's edge). */
-static float face_of(int way) { return way == 1 || way == -2 ? 1.0f : -1.0f; }
+/* The bit of `ledge.sides` that says side `way` can be climbed (menu.h `ledges`: 1 the left one, 2 the right one). */
+static int side_bit(int way) { return way > 0 ? 1 : 2; }
+/* Which way he faces climbing side `way`: 1 right, -1 left (he faces the window). */
+static float face_of(int way) { return way > 0 ? 1.0f : -1.0f; }
 
 /* Where his window is when he holds on to side `way` of that one. */
 static float grip_x(const struct ledge *l, int way)
 {
-	switch (way) {
-	case 1: return l->wx - GRIP_X;
-	case -1: return l->wr - ((float)TOM_W - GRIP_X);
-	case 2: return l->wx - ((float)TOM_W - GRIP_X);
-	default: return l->wr - GRIP_X;
-	}
+	return way > 0 ? l->wx - GRIP_X : l->wr - ((float)TOM_W - GRIP_X);
 }
 
 /* Can he get up side `way` of this stretch from what he stands on now? */
@@ -410,7 +385,7 @@ static bool can_climb(const struct brain *b, const struct ledge *l, int way)
 {
 	if (!(l->sides & side_bit(way)) || l->x1 - l->x0 < 2.0f * LEDGE_IN)
 		return false;
-	if (way > 0 ? l->x0 > l->wx + (way == 2 ? 200.0f : 2.0f) : l->x1 < l->wr - (way == -2 ? 200.0f : 2.0f))
+	if (way > 0 ? l->x0 > l->wx + 2.0f : l->x1 < l->wr - 2.0f)
 		return false;           /* (the top is covered at that end: nowhere to come over) */
 	if (l->bot - b->z > CLIMB_REACH || l->top - PAWS_UP < b->z + 40.0f)
 		return false;
@@ -450,7 +425,7 @@ static void climb_to(struct brain *b, int id, int way)
 /* Where his middle is on the top when he has come over side `way` (or is about to go down it). */
 static float edge_mid(const struct ledge *l, int way)
 {
-	float mid = way == 1 ? l->wx + 56.0f : way == -1 ? l->wr - 56.0f : way == 2 ? l->wx + 125.0f : l->wr - 125.0f;
+	float mid = way == 1 ? l->wx + 56.0f : l->wr - 56.0f;
 	return mid < l->x0 + LEDGE_IN ? l->x0 + LEDGE_IN : mid > l->x1 - LEDGE_IN ? l->x1 - LEDGE_IN : mid;
 }
 
@@ -459,7 +434,7 @@ static bool can_descend(const struct brain *b, const struct ledge *l, int way)
 {
 	if (b->on != l->id || !(l->sides & side_bit(way)) || l->x1 - l->x0 < 2.0f * LEDGE_IN)
 		return false;
-	if (way > 0 ? l->x0 > l->wx + (way == 2 ? 200.0f : 2.0f) : l->x1 < l->wr - (way == -2 ? 200.0f : 2.0f))
+	if (way > 0 ? l->x0 > l->wx + 2.0f : l->x1 < l->wr - 2.0f)
 		return false;
 	float at = grip_x(l, way);
 	return l->top - PAWS_UP > 150.0f && at >= -80.0f && at <= room_of(b) + 80.0f;
@@ -486,7 +461,7 @@ static bool descend_by(struct brain *b, int way)
 static void go_down(struct brain *b)
 {
 	int way = rnd(b) < 0.5f ? 1 : -1;
-	if ((b->eager || rnd(b) < 0.75f) && (descend_by(b, way) || descend_by(b, -way) || descend_by(b, 2 * way) || descend_by(b, -2 * way)))
+	if ((b->eager || rnd(b) < 0.75f) && (descend_by(b, way) || descend_by(b, -way)))
 		return;
 	const struct ledge *l = ledge_of(b, b->on, true);
 	float mid = b->x + TOM_W * 0.5f;
@@ -503,15 +478,15 @@ static bool maybe_leap(struct brain *b)
 		return false;
 	if (b->on > 0 && !b->eager && rnd(b) >= 0.28f)
 		return false;
-	struct { int i, way; } go[LEDGE_MAX * 4];
+	struct { int i, way; } go[LEDGE_MAX * 2];
 	int n = 0;
 	for (int i = 0; i < b->nledge; i++) {
 		const struct ledge *l = &b->ledge[i];
 		if (l->id == b->on || l->x1 - l->x0 < 2.0f * LEDGE_IN)
 			continue;
 		if (l->top - PAWS_UP > b->z + 60.0f) {          /* higher: only by its sides */
-			static const int ways[4] = { -1, 1, 2, -2 };       /* (the old order first: the same choices as before where no edge can be climbed) */
-			for (int k = 0; k < 4; k++)
+			static const int ways[2] = { -1, 1 };
+			for (int k = 0; k < 2; k++)
 				if (can_climb(b, l, ways[k])) {
 					int way = ways[k];
 					go[n].i = i;
@@ -822,13 +797,6 @@ static void decide(struct brain *b)
 		enter(b, T_LIE_DOWN);
 		return;
 	}
-	if (in_bar(b)) {                /* in a title bar: lie on, or go down */
-		if (rnd(b) < 0.5f)
-			loaf(b);
-		else
-			go_down(b);
-		return;
-	}
 	if (!first && prey_route(b))
 		return;
 	if ((!first || b->eager) && maybe_leap(b))
@@ -1028,10 +996,6 @@ static void over_edge(struct brain *b, const struct ledge *l, float p)
 	float in = p < 0.25f ? 0.0f : (p - 0.25f) / 0.75f;
 	in = in * in * (3.0f - 2.0f * in);
 	float mid = edge_mid(l, b->climb_way);
-	if (b->climb_way == 2 || b->climb_way == -2) {          /* from the screen's edge he turns round, past the viewer, into the title bar */
-		float hold = face_of(b->climb_way) > 0 ? PI_F * 0.5f + CLIMB_TURN : PI_F * 1.5f - CLIMB_TURN, into = face_of(b->climb_way) > 0 ? PI_F * 1.5f - 0.12f : PI_F * 0.5f + 0.12f;
-		b->yaw = hold + (into - hold) * in;
-	}
 	b->z = b->pull_z + (l->top - PAWS_UP - b->pull_z) * rise;
 	b->x = b->pull_x + (mid - TOM_W * 0.5f - b->pull_x) * in;
 	b->climb = p < 0.35f ? 1.0f : LM_MAX(1.0f - (p - 0.35f) / 0.45f, 0.0f);
@@ -1336,11 +1300,6 @@ static bool brain_ground(struct brain *b, float dt)
 		if (b->mode_time >= 0.25f) {
 			go_mode(b, G_STAND);
 			b->twist = 0.0f;
-			if (in_bar(b) && !b->flee) {    /* up in a title bar: he lies down there */
-				b->twist = 0.0f;
-				loaf(b);
-				return true;
-			}
 			if (b->flee) {          /* down after the tail: he runs off, as far as he can */
 				float lo, hi;
 				b->flee = false;
@@ -1762,7 +1721,6 @@ static void brain_tick(struct brain *b, float dt)
 		break;
 	case T_LIE_DOWN:
 		b->lie = LM_MIN(b->time / 3.0f, 1.0f);
-		b->stand = LM_MAX(b->stand - dt / 1.2f, 0.0f);         /* (from his feet: in a title bar he does not sit first) */
 		if (b->time >= 3.0f)
 			enter(b, T_LIE);
 		break;
@@ -1773,9 +1731,7 @@ static void brain_tick(struct brain *b, float dt)
 		break;
 	case T_GET_UP:
 		b->lie = LM_MAX(1.0f - b->time / 3.0f, 0.0f);
-		if (b->time >= 3.0f && in_bar(b)) {
-			decide(b);
-		} else if (b->time >= 3.0f) {
+		if (b->time >= 3.0f) {
 			if (rnd(b) < (b->dozes ? 0.8f : 0.3f)) {        /* up from a sleep a cat stretches */
 				b->dozes = false;
 				b->bow_first = true;
@@ -3256,46 +3212,6 @@ static int selftest(void)
 		for (int i = 0; i < 150; i++)
 			brain_step(&b, 1.0f / 30.0f);
 		CHECK(b.on == 0 && b.z == 0.0f && b.mode == G_STAND);
-	}
-	{       /* a maximized window: up the screen's left edge from inside, round into its title bar, and down the same way */
-		struct brain b;
-		struct ledge l = { 7, 0.0f, 8.0f, 1820.0f, 1040.0f, 2000.0f, 0.0f, 4 | 8 };     /* (sides 16 left out: he sits there) */
-		brain_init(&b, 9, 2000.0f);
-		b.eager = true;
-		brain_ledges(&b, &l, 1);
-		b.x = 600.0f;
-		CHECK(can_climb(&b, &l, 2) && can_climb(&b, &l, -2) && !can_climb(&b, &l, 1) && !can_climb(&b, &l, -1));
-		CHECK(grip_x(&l, 2) + TOM_W - GRIP_X == 0.0f && grip_x(&l, -2) + GRIP_X == 2000.0f);
-		climb_to(&b, 7, 2);
-		CHECK(b.climb_way == 2 && b.target > grip_x(&l, 2));    /* (he springs at the edge from inside the screen) */
-		bool faced_edge = false, up = false;
-		for (int i = 0; i < 30 * 40 && !(b.on == 7 && b.mode == G_STAND); i++) {
-			brain_step(&b, 1.0f / 30.0f);
-			faced_edge = faced_edge || (b.mode == G_CLIMB && b.pull <= 0.0f && sinf(b.yaw) < -0.9f);
-			up = up || (b.mode == G_CLIMB && b.z > 500.0f && fabsf(b.x - grip_x(&l, 2)) < 1.0f);
-		}
-		CHECK(faced_edge && up && b.on == 7 && b.mode == G_STAND && b.z == 1040.0f - PAWS_UP);
-		struct brain bar = b;                   /* (in a title bar, sides 16: he lies down there) */
-		struct ledge lb = l;
-		lb.sides |= 16;
-		brain_ledges(&bar, &lb, 1);
-		bar.mode = G_LAND;
-		bar.mode_time = 0.0f;
-		bar.state = T_CLIMB;
-		for (int i = 0; i < 30 * 5; i++)
-			brain_step(&bar, 1.0f / 30.0f);
-		CHECK(bar.on == 7 && (bar.state == T_LIE || bar.state == T_LIE_DOWN) && bar.stand == 0.0f && bar.lie > 0.5f);
-		CHECK(b.x + TOM_W * 0.5f >= l.x0 + LEDGE_IN - 1.0f && b.x + TOM_W * 0.5f < 250.0f);       /* in the bar, by the edge he came up */
-		for (int i = 0; i < 30 * 3; i++)
-			brain_step(&b, 1.0f / 30.0f);
-		b.state = T_SIT;
-		CHECK(descend_by(&b, 2));
-		bool down_edge = false;
-		for (int i = 0; i < 30 * 40 && !(b.on == 0 && b.mode == G_STAND); i++) {
-			brain_step(&b, 1.0f / 30.0f);
-			down_edge = down_edge || (b.mode == G_CLIMB && b.z < 600.0f && fabsf(b.x - grip_x(&l, 2)) < 1.0f);
-		}
-		CHECK(down_edge && b.on == 0 && b.z == 0.0f && b.x >= 0.0f);
 	}
 	{       /* break dancing: some phrases of a dance are down on the floor - a backspin or a headspin, and a freeze on the last two beats */
 		struct brain b;

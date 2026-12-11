@@ -40141,45 +40141,8 @@ class TestTom(Base):
     def test_he_climbs_onto_a_window_rides_it_and_falls_when_it_closes(self):
         self.climb_and_ride('tom4', {}, False)
 
-    def test_with_animations_he_rides_a_dragged_window_into_its_title_bar_when_it_goes_too_high(self):
+    def test_with_animations_he_rides_a_dragged_window_and_falls_when_it_goes_too_high(self):
         self.climb_and_ride('tom5', {'MELLAGUI_ANIMATIONS': '200'}, True)
-
-    def test_he_climbs_the_screens_edge_and_lies_in_a_maximized_windows_title_bar(self):
-        """A maximized window has no room above it and no screen beside it: he goes up the screen's edge from inside (ledges `sides` 4 / 8) and
-        lies down IN its title bar (his paws BAR_SINK = 4 px over the bar's bottom, but BAR_ROOM = 90 px under the screen's top), clear of its buttons."""
-        dump = os.path.join(tmp, 'tom12.state')
-        conf = os.path.join(tmp, 'tom12.conf')
-        with open(conf, 'w') as f:
-            f.write('[dock]\nautohide = yes\n')
-        p, c, stop = self.private_compositor('tom12', '--config', conf, env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_TOM_CLIMB': '1'})
-        cl = Client(name='tom12')
-        self.clients.append(cl)
-        win = Window(cl, 400, 300, title='big')
-        cl.wl.request(win.toplevel, 'set_maximized')
-        cl.wl.roundtrip()
-
-        def window():
-            return next(w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.test')
-
-        def said(key):
-            try:
-                return dict(kv.split('=', 1) for kv in open(dump).read().split()).get(key, '')
-            except (OSError, ValueError):
-                return ''
-        self.assertTrue(self.wait(lambda: 'maximized' in window()['flags'], 3.0), window())
-        w = window()
-        c.cmd('settings tom 1')
-        climbed = []
-        self.assertTrue(self.wait(lambda: climbed.append(said('state')) or said('on') == str(w['id']), 40.0), open(dump).read())
-        self.assertIn('climb', climbed)                                         # up the edge, not by a leap
-        self.assertTrue(self.wait(lambda: said('state') in ('lie-down', 'lie') and said('on') == str(w['id']), 20.0), open(dump).read())
-        t = self.tom(c)                                                         # lying (no room to sit up under the screen's top) ...
-        self.assertEqual(t['y'] + t['h'] - 14, max(w['y'] - 4, 90))             # ... in the title bar, just over its bottom (or low enough for his ears)
-        mid = t['x'] + 120
-        self.assertTrue(w['x'] < mid < w['x'] + w['w'] - 100, (t, w))       # (not over the buttons at its right end)
-        cl.wl.request(win.toplevel, 'unset_maximized')                          # the bar goes away from under him: he falls (or rides it down)
-        cl.wl.roundtrip()
-        self.assertTrue(self.wait(lambda: 'maximized' not in window()['flags'], 5.0))
 
     def test_he_walks_on_a_windows_status_bar(self):
         """A window's bottom, inside it, is a footing of its own (ledges id | LM_PET_STATUS, sides 32): he gets onto it (here by a leap from the
@@ -40281,9 +40244,9 @@ class TestTom(Base):
         self.assertEqual((moved['x'] - w['x'], moved['y'] - w['y']), (40, 60))
         self.assertTrue(self.wait(lambda: abs(paws() - top - 60) <= (3 if env else 0), 3.0), (paws(), top))   # (with the button still held)
         if too_high:
-            c.abs(w['x'] + 100, 20)                                             # the window as high as it goes: no room for a cat above it ...
-            time.sleep(1.0)
-            self.assertTrue(self.wait(lambda: on() != w['id'] and self.tom(c)['y'] + self.tom(c)['h'] == 500 or on() == w['id'] and self.tom(c)['y'] + self.tom(c)['h'] - 14 == max(window()['y'] - 4, 90), 6.0), open(dump).read())   # ... he is in its title bar (or has left it by himself, he is eager: on the floor)
+            c.abs(w['x'] + 100, 20)                                             # the window as high as it goes: no room for a cat
+            self.assertTrue(self.wait(lambda: on() == 0, 5.0), open(dump).read())
+            self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == 500, 6.0), self.tom(c))
         c.button(272, False)
         if too_high:
             return

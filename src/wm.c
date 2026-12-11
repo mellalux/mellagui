@@ -2134,7 +2134,7 @@ static void take_screenshot(struct lm_wm *wm, bool window, bool to_file)
 static bool run_keybind(struct lm_wm *wm, const struct lm_keybind *kb, bool pressed, bool repeat)
 {
     struct lm_window *f = wm->focused;
-    if (kb->action == LM_ACT_MEDIA && f && (!strcmp(f->app_id, "mellagui.view") || !strcmp(f->app_id, "mellagui.files")))
+    if (kb->action == LM_ACT_MEDIA && f && f->app_id && (!strcmp(f->app_id, "mellagui.view") || !strcmp(f->app_id, "mellagui.files")))
         return false;                                                   /* these play sound themselves: the key (press and release) goes to the window */
     if (!pressed)
         return true;
@@ -2195,6 +2195,17 @@ static bool run_keybind(struct lm_wm *wm, const struct lm_keybind *kb, bool pres
         if (!method)
             break;
         char cmd[1024];
+        struct lm_window *mw;
+        bool music = false;
+        lm_list_for_each(mw, &wm->windows, link)
+            music |= mw->app_id && !strcmp(mw->app_id, "mellagui.music");
+        if (music) {                                                    /* MellaGUI's own player has a window: it takes the key, wherever the focus is */
+            char spec[320];
+            snprintf(spec, sizeof(spec), "mellagui-music --remote %.255s", kb->arg);
+            lm_launch_expand(spec, cmd, sizeof(cmd));                   /* (mellagui-* beside the compositor first, as `exec` does) */
+            lm_server_spawn(wm->srv, cmd);
+            break;
+        }
         snprintf(cmd, sizeof(cmd),
                  "p=; for n in $(busctl --user list --no-legend 2>/dev/null | cut -d' ' -f1 | grep '^org.mpris.MediaPlayer2\\.'); do "
                  "[ -z \"$p\" ] && p=$n; "

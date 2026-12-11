@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Stands in for curl when mellagui-weather or the weather card fetch (`curl -s -f -L ... -o FILE -- URL`): copies the file of $FAKE_WEATHER_DIR that
+belongs to the URL into FILE and writes the URL into $FAKE_WEATHER_DIR/log. observations.php -> observations.xml, forecast.php -> forecast.xml,
+hoiatus.php -> warnings.xml, meteogram.php -> meteogram.json (meteogram-LAT.json when there is one for that latitude, cut to 2 decimals; a latitude
+outside 57.3 .. 59.9 gets the service's "Query failed"), GetCapabilities -> caps.xml, GetMap of ilm_alus_radar -> reach.png, of the counties'
+borders -> borders.png, of the counties -> land.png, of cmp_cap -> frame.png. A missing file is a failed fetch (exit 22, like curl -f)."""
+import os, re, shutil, sys
+
+d = os.environ['FAKE_WEATHER_DIR']
+args = sys.argv[1:]
+out = args[args.index('-o') + 1]
+url = args[-1]
+with open(os.path.join(d, 'log'), 'a') as f:
+    f.write(url + '\n')
+name = None
+if 'observations.php' in url:
+    name = 'observations.xml'
+elif 'forecast.php' in url:
+    name = 'forecast.xml'
+elif 'hoiatus.php' in url:
+    name = 'warnings.xml'
+elif 'meteogram.php' in url:
+    lat = float(re.search(r'coordinates=([-0-9.]+)', url).group(1))
+    if not 57.3 <= lat <= 59.9:
+        with open(out, 'w') as f:
+            f.write('{"error":{"message":"Query failed!!","HTTP_STATUS":"HTTP\\/1.0 400 Bad Request"}}')
+        sys.exit(0)
+    name = 'meteogram-%.2f.json' % lat
+    if not os.path.exists(os.path.join(d, name)):
+        name = 'meteogram.json'
+elif 'GetCapabilities' in url:
+    name = 'caps.xml'
+elif 'GetMap' in url:
+    name = 'reach.png' if 'ilm_alus_radar' in url else 'borders.png' if 'piirid_tume' in url else 'land.png' if 'ehak_maakond' in url else 'frame.png'
+src = os.path.join(d, name) if name else None
+if not src or not os.path.exists(src):
+    sys.exit(22)
+shutil.copyfile(src, out)

@@ -24450,6 +24450,494 @@ class TestTv(Base):
         self.assertIn('No_such_file', st['error']['text'])
 
 
+class TestWeather(Base):
+    """client/mellagui-weather.c and client/weather.c (the weather of a place from the Estonian Weather Service), and the card `mellagui-gadget weather`.
+    The parsers through --selftest; the window through its dump, with tests/fakes/weather-curl in curl's place (the tests never go to the network)."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-weather')
+    ENTER, ESC, SPACE, TWO, THREE, P, C, T, A, R = 28, 1, 57, 3, 4, 25, 46, 20, 30, 19
+    NOW = 1796983500                                    # 2026-12-11 10:05 UTC: the radar's newest picture in caps.xml
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-weather not built')
+
+    @staticmethod
+    def png(path, w, h, pixel):
+        """An RGBA PNG; pixel(x, y) -> (r, g, b, a)."""
+        import zlib
+        raw = bytearray()
+        for y in range(h):
+            raw.append(0)
+            for x in range(w):
+                raw.extend(pixel(x, y))
+        def chunk(t, data):
+            c = struct.pack('>I', len(data)) + t + data
+            return c + struct.pack('>I', zlib.crc32(t + data) & 0xffffffff)
+        with open(path, 'wb') as f:
+            f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(bytes(raw), 6)) + chunk(b'IEND', b''))
+
+    @staticmethod
+    def meteogram(temp, hours=30):
+        t0 = time.localtime(time.time() - 1800)
+        start = time.mktime((t0.tm_year, t0.tm_mon, t0.tm_mday, t0.tm_hour, 0, 0, 0, 0, -1))
+        rows = []
+        for k in range(hours):
+            at = time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(start + 3600 * k))
+            rows.append({'@attributes': {'from': at}, 'phenomen': {'@attributes': {'className': 'light_snowfall', 'en': 'Light snowfall'}},
+                         'precipitation': {'@attributes': {'value': '0.2'}}, 'windDirection': {'@attributes': {'deg': '113'}},
+                         'windSpeed': {'@attributes': {'mps': '4.2'}}, 'windGust': {'@attributes': {'mps': '8.1'}},
+                         'temperature': {'@attributes': {'value': str(temp)}}, 'pressure': {'@attributes': {'value': '993.8'}}})
+        today = time.strftime('%Y-%m-%d')
+        return json.dumps({'warningsByDate': json.dumps({today: {'MAX_LEVEL': '1', 'DATA': []}}), 'warnings': [], 'forecast': {'tabular': {'time': rows}}})
+
+    def fixtures(self, d):
+        stations = (('Tallinn-Harku', 59.3981, 24.6029, '-0.9', 'Light snowfall'), ('Pirita', 59.47, 24.83, '', ''),
+                    ('Tartu-Tõravere', 58.264, 26.466, '1.5', 'Overcast'), ('Pärnu', 58.38, 24.51, '0.4', ''))
+        with open(os.path.join(d, 'observations.xml'), 'w') as f:
+            f.write('<?xml version="1.0" encoding="UTF-8"?>\n<observations timestamp="%d">' % int(time.time()))
+            for n, la, lo, t, ph in stations:
+                f.write('<station><name>%s</name><longitude>%s</longitude><latitude>%s</latitude><phenomenon>%s</phenomenon><airtemperature>%s</airtemperature>'
+                        '<windspeed>3.9</windspeed><windspeedmax>5.4</windspeedmax><winddirection>110</winddirection><relativehumidity>88</relativehumidity>'
+                        '<waterlevel /></station>' % (n, lo, la, ph, t))
+            f.write('</observations>')
+        days = [time.strftime('%Y-%m-%d', time.localtime(time.time() + 86400 * k)) for k in range(2)]
+        with open(os.path.join(d, 'forecast.xml'), 'w') as f:
+            f.write('<forecasts>')
+            for day in days:
+                f.write('<forecast date="%s"><night><phenomenon>Snowstorm</phenomenon><tempmin>-4</tempmin><tempmax>3</tempmax><text>Snow and blizzard.</text></night>'
+                        '<day><phenomenon>Light snow shower</phenomenon><tempmin>-2</tempmin><tempmax>2</tempmax><text>Snow in many places.</text></day></forecast>' % day)
+            f.write('</forecasts>')
+        with open(os.path.join(d, 'warnings.xml'), 'w') as f:
+            f.write('<warnings><warning><timestamp>100</timestamp><area_eng>Lake Peipus</area_eng><content_eng>Wind 13 m/s.</content_eng></warning>'
+                    '<warning><timestamp>200</timestamp><area_eng>Harju county</area_eng><content_eng>Snowstorm.</content_eng></warning></warnings>')
+        with open(os.path.join(d, 'meteogram.json'), 'w') as f:
+            f.write(self.meteogram(-1))
+        with open(os.path.join(d, 'meteogram-58.26.json'), 'w') as f:
+            f.write(self.meteogram(4))
+        with open(os.path.join(d, 'caps.xml'), 'w') as f:
+            f.write('<WMT_MS_Capabilities><Layer><Name>cmp_cap</Name><Extent name="time" default="2026-12-11T10:05:00Z">2026-12-08T22:00:00.000Z</Extent>'
+                    '</Layer></WMT_MS_Capabilities>')
+        W, H = 768, 653
+        self.png(os.path.join(d, 'reach.png'), W, H, lambda x, y: (220, 220, 220, 0 if (x - 384) ** 2 + (y - 326) ** 2 < 300 ** 2 else 255))
+        self.png(os.path.join(d, 'land.png'), W, H, lambda x, y: (170, 170, 170, 255 if 260 < x < 640 and 240 < y < 490 else 0))
+        self.png(os.path.join(d, 'borders.png'), W, H, lambda x, y: (40, 40, 40, 255 if x in (260, 639) and 240 < y < 490 else 0))
+        self.png(os.path.join(d, 'frame.png'), W, H, lambda x, y: (0, 120, 255, 255 if (x - 450) ** 2 + (y - 270) ** 2 < 30 ** 2 else 0))
+
+    def launch(self, place=None, args=(), env=None):
+        for w in ctl.windows()['windows']:
+            self.assertNotEqual(w['app_id'], 'mellagui.weather', 'a window of an earlier test is still open')
+        d = tempfile.mkdtemp(prefix='weather-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.d = d
+        self.fake = os.path.join(d, 'fake')
+        os.makedirs(self.fake)
+        self.fixtures(self.fake)
+        self.cfg = os.path.join(d, 'cfg')
+        os.makedirs(os.path.join(self.cfg, 'mellagui'))
+        if place:
+            with open(os.path.join(self.cfg, 'mellagui', 'weather.conf'), 'w') as f:
+                f.write('place = %s\nlat = %s\nlon = %s\n' % place)
+        self.cache = os.path.join(d, 'cache')
+        self.gadgets = os.path.join(d, 'gadgets')
+        self.dump = os.path.join(d, 'weather.dump')
+        self.env = dict(os.environ, XDG_CONFIG_HOME=self.cfg, XDG_CACHE_HOME=self.cache, MELLAGUI_WEATHER_DUMP=self.dump, FAKE_WEATHER_DIR=self.fake,
+                        MELLAGUI_WEATHER_CURL=os.path.join(ROOT, 'tests', 'fakes', 'weather-curl'), MELLAGUI_GADGET_DIR=self.gadgets,
+                        MELLAGUI_GADGET_DUMP=os.path.join(d, 'gadget'), MELLAGUI_SMART_PLACE='59.437,24.745', TZ=os.environ.get('TZ', 'Europe/Tallinn'))
+        self.env.update(env or {})
+        p = subprocess.Popen([self.EXE, '--size', '900x640'] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.weather'), 'the window did not appear')
+        self.wait(lambda s: 'state' in s)
+        return p
+
+    def state(self):
+        st = {'warn': [], 'prow': [], 'btn': {}}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return {}
+        for l in lines:
+            f = l.split(' ')
+            if f[0] in ('state', 'radar'):
+                st[f[0]] = dict(x.split('=', 1) for x in f[1:] if '=' in x)
+            elif f[0] == 'warn':
+                st['warn'].append((int(f[1]), ' '.join(f[2:])))
+            elif f[0] == 'prow':
+                st['prow'].append((int(f[1]), int(f[2]), int(f[3]), ' '.join(f[4:])))
+            elif f[0] == 'btn':
+                st['btn'][int(f[1])] = (int(f[2]), int(f[3]))
+        return st
+
+    def wait(self, pred, timeout=8.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.state()
+            try:
+                if st and pred(st):
+                    return st
+            except (KeyError, ValueError, IndexError):
+                pass
+            time.sleep(0.05)
+        self.fail('the state never became right: %r' % (self.state(),))
+
+    def requests(self, part):
+        try:
+            with open(os.path.join(self.fake, 'log')) as f:
+                return [l for l in f.read().splitlines() if part in l]
+        except OSError:
+            return []
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('mellagui-weather selftest ok', r.stdout)
+
+    def test_the_nearest_station_the_hours_the_days_and_the_warnings(self):
+        self.launch(('Tallinn', '59.437', '24.745'))
+        st = self.wait(lambda s: s['state']['hours'] == '30' and s['state']['days'] == '2' and s['state']['warnings'] == '2' and s['state']['stations'] == '4')
+        self.assertEqual((st['state']['station'], st['state']['temp'], st['state']['phen']), ('Tallinn-Harku', '-0.9', 'Light'))   # (the dump cuts at a blank)
+        self.assertEqual(st['warn'], [(0, 'Harju county'), (1, 'Lake Peipus')])                    # the land first
+        self.assertEqual(len(self.requests('meteogram.php?coordinates=59.4370;24.7450')), 1)
+        with open(os.path.join(self.cache, 'mellagui', 'weather', 'now.txt')) as f:
+            now = dict(l.split('=', 1) for l in f.read().splitlines() if '=' in l)
+        self.assertEqual((now['place'], now['temp'], now['icon'], now['warn']), ('Tallinn', '-0.9', 'snow', '1'))
+        ctl.tap(self.TWO)
+        self.wait(lambda s: s['state']['view'] == 'days')
+
+    def test_a_station_is_chosen_by_typing_part_of_its_name(self):
+        self.launch(('Tallinn', '59.437', '24.745'))
+        self.wait(lambda s: s['state']['stations'] == '4')
+        ctl.tap(self.P)
+        for k in (self.T, self.A, self.R, self.T):
+            ctl.tap(k)
+        st = self.wait(lambda s: s['state']['prompt'] == '1' and [r[3] for r in s['prow']] == ['(time zone)', 'Tartu-Tõravere'])
+        ctl.tap(self.ENTER)
+        st = self.wait(lambda s: s['state']['place'] == 'Tartu-Tõravere' and s['state']['station'] == 'Tartu-Tõravere' and s['state']['temp'] == '1.5'
+                       and s['state']['prompt'] == '0')
+        with open(os.path.join(self.cfg, 'mellagui', 'weather.conf')) as f:
+            conf = f.read()
+        self.assertIn('place = Tartu-Tõravere', conf)
+        self.assertIn('lat = 58.26400', conf)
+        self.wait(lambda s: self.requests('coordinates=58.2640;26.4660'))
+
+    def test_a_place_outside_estonia_has_no_hours_and_is_not_asked_again_and_again(self):
+        self.launch(('Berlin', '52.52', '13.40'))
+        st = self.wait(lambda s: s['state']['days'] == '2' and s['state']['station'] != '-')
+        self.assertEqual(st['state']['hours'], '0')
+        self.assertEqual(st['state']['station'], 'Pärnu')                                   # the nearest that measures
+        time.sleep(1.0)
+        self.assertEqual(len(self.requests('meteogram.php')), 1)
+
+    def test_the_radar_fetches_its_pictures_and_plays_them(self):
+        self.launch(('Tallinn', '59.437', '24.745'), ['--view', 'radar'])
+        st = self.wait(lambda s: s['radar']['ready'] == '12' and s['radar']['base'] == '1', timeout=15)
+        self.assertEqual((st['radar']['frames'], st['radar']['latest'], st['radar']['playing']), ('12', str(self.NOW), '1'))
+        self.assertEqual(len(self.requests('cmp_cap')), 12)
+        self.assertTrue(any('TIME=2026-12-11T08:15:00Z' in u for u in self.requests('cmp_cap')), 'the oldest picture is two hours before the newest')
+        ctl.tap(self.SPACE)
+        self.wait(lambda s: s['radar']['playing'] == '0')
+        files = sorted(x for x in os.listdir(os.path.join(self.cache, 'mellagui', 'weather')) if x.startswith('radar-2'))
+        self.assertEqual(len(files), 12)
+
+    def test_the_card_goes_on_the_desktop_and_comes_off_again(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-gadget')):
+            self.skipTest('mellagui-gadget not built')
+        self.launch(('Tallinn', '59.437', '24.745'))
+        self.wait(lambda s: s['state']['hours'] == '30')
+        ctl.tap(self.C)
+        self.wait(lambda s: s['state']['card'] == '1')
+        conf = os.path.join(self.gadgets, 'weather.conf')
+        with open(conf) as f:
+            self.assertIn('command = mellagui-gadget weather', f.read())
+        gd = os.path.join(self.d, 'gadget.weather')                 # (a card started by hand is not in the control socket's lists: its dump says it)
+        end = time.time() + 8
+        while time.time() < end:
+            try:
+                with open(gd) as f:
+                    if 'temp=-0.9' in f.read():
+                        break
+            except OSError:
+                pass
+            time.sleep(0.05)
+        with open(gd) as f:
+            self.assertIn('weather place=Tallinn temp=-0.9', f.read())
+        ctl.tap(self.C)
+        self.wait(lambda s: s['state']['card'] == '0')
+        self.assertFalse(os.path.exists(conf))
+        time.sleep(3.5)                                             # the window looks for the card's process every 3 s: it is gone
+        self.assertEqual(self.state()['state']['card'], '0')
+
+
+class TestMusic(Base):
+    """client/mellagui-music.c (the music of this computer's folders) and client/musictags.c (the tags read without ffmpeg). The tags and the albums
+    through --selftest; the window through its dump, with songs that ffmpeg makes here and a player that takes the sound at a sound card's pace."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-music')
+    ENTER, ESC, SLASH, LEFT, RIGHT, CTRL, S, DELETE, L, SPACE = 28, 1, 53, 105, 106, 29, 31, 111, 38, 57
+    ONE, TWO, THREE, FOUR, FIVE = 2, 3, 4, 5, 6
+    PLAYPAUSE = 164
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-music not built')
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('mellagui-music selftest ok', r.stdout)
+
+    def songs(self, music):
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg:
+            self.skipTest('ffmpeg not installed')
+        def make(path, secs, freq, codec, tags, cover=None):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            cmd = [ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=%d:duration=%s' % (freq, secs)]
+            if cover:
+                cmd += ['-i', cover, '-map', '0', '-map', '1', '-c:v', 'copy', '-disposition:v', 'attached_pic', '-id3v2_version', '3']
+            cmd += ['-c:a', codec]
+            for k, v in tags.items():
+                cmd += ['-metadata', '%s=%s' % (k, v)]
+            subprocess.run(cmd + [path], check=True, timeout=60)
+        pic = os.path.join(self.d, 'cover.jpg')
+        subprocess.run([ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=200x200', '-frames:v', '1', pic], check=True, timeout=60)
+        rec = os.path.join(music, 'Kõrb', 'Liiv ja tuul')
+        for i, secs in ((1, 30), (2, 2), (3, 2)):
+            make(os.path.join(rec, '0%d.mp3' % i), secs, 300 + 100 * i, 'libmp3lame',
+                 {'title': 'Liivalaul %d' % i, 'artist': 'Õnne Bänd', 'album': 'Liiv ja tuul', 'track': str(i), 'date': '2019'}, pic if i == 1 else None)
+        for i in (1, 2):
+            make(os.path.join(music, 'Ocean', 'Waves', '%d.flac' % i), 2, 500 + 50 * i, 'flac', {'title': 'Wave %d' % i, 'artist': 'Blue Sea', 'album': 'Waves', 'track': str(i)})
+        shutil.copy(pic, os.path.join(music, 'Ocean', 'Waves', 'folder.jpg'))
+        make(os.path.join(music, 'Mix', 'a.opus'), 2, 700, 'libopus', {'title': 'Mix one', 'artist': 'DJ A', 'album': 'Party'})
+        make(os.path.join(music, 'Mix', 'b.ogg'), 2, 800, 'libvorbis', {'title': 'Mix two', 'artist': 'DJ B', 'album': 'Party'})
+
+    def launch(self, args=(), fresh=True):
+        for w in ctl.windows()['windows']:
+            self.assertNotEqual(w['app_id'], 'mellagui.music', 'a window of an earlier test is still open')
+        if fresh:
+            d = tempfile.mkdtemp(prefix='music-', dir=tmp)
+            self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+            self.d = d
+            self.music = os.path.join(d, 'Music')
+            self.songs(self.music)
+            self.cfg = os.path.join(d, 'cfg')
+            os.makedirs(os.path.join(self.cfg, 'mellagui'))
+            with open(os.path.join(self.cfg, 'mellagui', 'music.conf'), 'w') as f:
+                f.write('folder = %s\n' % self.music)
+            self.pcm = os.path.join(d, 'pcm.raw')
+            player = os.path.join(d, 'player')
+            with open(player, 'w') as f:                   # takes the sound at the pace of a sound card and keeps it
+                f.write('#!/usr/bin/env python3\nimport sys, time\nout = open(%r, "ab")\nt0 = time.time(); n = 0\nwhile True:\n'
+                        '    b = sys.stdin.buffer.read(3840)\n    if not b:\n        break\n    out.write(b); out.flush(); n += len(b)\n'
+                        '    ahead = n / 192000 - (time.time() - t0)\n    if ahead > 0.1:\n        time.sleep(ahead - 0.1)\n' % self.pcm)
+            os.chmod(player, 0o755)
+            self.dump = os.path.join(d, 'music.dump')
+            self.env = dict(os.environ, HOME=d, XDG_CONFIG_HOME=self.cfg, XDG_CACHE_HOME=os.path.join(d, 'cache'), MELLAGUI_MUSIC_DUMP=self.dump,
+                            MELLAGUI_AUDIO_PLAYER=player)
+        p = subprocess.Popen([self.EXE, '--size', '900x640'] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.win = wait_for_window('mellagui.music')
+        self.assertIsNotNone(self.win, 'the window did not appear')
+        self.wait(lambda s: s['state'].get('scanning') == '0' and s['state'].get('songs') != '0')
+        return p
+
+    def state(self):
+        st = {'state': {}, 'player': {}, 'row': [], 'album': [], 'btn': {}, 'q': [], 'playlist': [], 'folder': [], 'fdel': [], 'cbtn': {}, 'crow': []}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return st
+        for line in lines:
+            k, _, rest = line.partition(' ')
+            if k in ('state', 'player'):
+                for kv in rest.split(' '):
+                    a, _, b = kv.partition('=')
+                    st[k][a] = b
+            elif k == 'row':
+                i, x, y, name = rest.split(' ', 3)
+                st['row'].append((int(x), int(y), name))
+            elif k == 'album':
+                st['album'].append(rest.split(' ', 1)[1].split('\t'))
+            elif k == 'btn':
+                i, x, y = rest.split()
+                st['btn'][int(i)] = (int(x), int(y))
+            elif k == 'cbtn':
+                i, x, y = rest.split()
+                st['cbtn'][int(i)] = (int(x), int(y))
+            elif k == 'q':
+                st['q'].append(rest.split(' ', 2)[2])
+            elif k in ('playlist', 'folder', 'now', 'msg', 'field', 'head', 'bar'):
+                if k in ('playlist', 'folder'):
+                    st[k].append(rest)
+                else:
+                    st[k] = rest
+            elif k == 'fdel':
+                i, x, y = rest.split()
+                st['fdel'].append((int(x), int(y)))
+            elif k == 'crow':
+                st['crow'].append(rest)
+        return st
+
+    def wait(self, good, timeout=20.0):
+        end = time.time() + timeout
+        st = None
+        while time.time() < end:
+            st = self.state()
+            try:
+                if good(st):
+                    return st
+            except (KeyError, IndexError, ValueError):
+                pass
+            time.sleep(0.05)
+        self.fail('the music player never got there: %r' % (st,))
+
+    def click(self, x, y, button=272):
+        w = wait_for_window('mellagui.music')
+        ctl.click(w['x'] + x, w['y'] + y, button)
+
+    def card_click(self, x, y):
+        """A click at (x, y) of the window's coordinates on the card that is open: the card is a window of its own, wherever the compositor put it."""
+        with open(self.dump) as f:
+            card = [int(v) for v in [l for l in f.read().splitlines() if l.startswith('card ')][0].split()[1:]]
+        w = card_window(ctl, 'mellagui.music')
+        ctl.click(w['x'] + x - (card[0] - 1), w['y'] + y - (card[1] - 1))
+
+    def key(self, *codes):
+        for c in codes:
+            ctl.key(c, True)
+        for c in reversed(codes):
+            ctl.key(c, False)
+
+    def row(self, st, name):
+        for x, y, n in st['row']:
+            if n == name:
+                return x, y
+        self.fail('no row %r in %r' % (name, st['row']))
+
+    def test_the_library_is_read_into_albums_and_kept(self):
+        p = self.launch()
+        st = self.wait(lambda s: s['state']['songs'] == '7' and s['state']['albums'] == '3')
+        self.assertEqual(st['state']['artists'], '4')
+        self.assertEqual(st['state']['read'], '7')
+        albums = {a[0]: a for a in st['album']}
+        self.assertEqual(albums['Party'][1], 'Various artists')              # one folder, one album name, two artists
+        self.assertEqual(albums['Liiv ja tuul'][1:3], ['Õnne Bänd', '3'])
+        st = self.wait(lambda s: {a[0]: a[3] for a in s['album']} == {'Liiv ja tuul': '1', 'Waves': '1', 'Party': '2'})   # covers: in the file, in the folder, none
+        tsv = os.path.join(self.d, 'cache', 'mellagui', 'music', 'library.tsv')
+        with open(tsv) as f:
+            self.assertEqual(len([l for l in f if not l.startswith('#')]), 7)
+        self.key(self.SLASH)
+        for c in (50, 23, 45):                                              # "mix"
+            self.key(c)
+        st = self.wait(lambda s: s['state']['filter'] == 'mix' and s['state']['rows'] == '1')
+        self.assertEqual(st['row'][0][2], 'Party')
+        self.key(self.ESC)
+        self.wait(lambda s: s['state']['filter'] == '' and s['state']['rows'] == '3')
+        self.key(self.CTRL, 16)
+        p.wait(timeout=5)
+        self.launch(fresh=False)                                            # again: nothing changed, nothing is opened
+        st = self.wait(lambda s: s['state']['songs'] == '7')
+        self.assertEqual(st['state']['read'], '0')
+        self.assertEqual(st['state']['files'], '7')
+
+    def test_an_album_plays_and_the_next_song_follows(self):
+        self.launch()
+        st = self.state()
+        self.click(*self.row(st, 'Liiv ja tuul'))
+        st = self.wait(lambda s: s['state']['album'] != '-1' and len(s['row']) == 3)
+        self.assertEqual([r[2] for r in st['row']], ['Liivalaul 1', 'Liivalaul 2', 'Liivalaul 3'])
+        hx, hy, _ = map(int, st['head'].split())
+        self.click(hx, hy)                                                  # Play
+        st = self.wait(lambda s: s['player']['playing'] == '1' and float(s['player']['pos']) > 0.5)
+        self.assertEqual(st['now'].split('\t')[0], 'Liivalaul 1')
+        self.assertGreater(os.path.getsize(self.pcm), 48000)                # the sound went to the player
+        self.key(self.RIGHT)                                                # 10 s on
+        self.wait(lambda s: float(s['player']['pos']) >= 10.5)
+        self.key(self.SPACE)                                                # pause: the place stays
+        st = self.wait(lambda s: s['player']['paused'] == '1')
+        at = float(st['player']['pos'])
+        time.sleep(0.6)
+        self.assertAlmostEqual(float(self.state()['player']['pos']), at, delta=0.01)
+        self.key(self.SPACE)
+        self.wait(lambda s: s['player']['playing'] == '1' and float(s['player']['pos']) > at + 0.3)
+        self.key(self.CTRL, self.RIGHT)                                     # the next song; it ends, the last one follows, then the end
+        self.wait(lambda s: s['player']['cur'] == '1')
+        self.wait(lambda s: s['player']['cur'] == '2', timeout=10)
+        st = self.wait(lambda s: s['player']['paused'] == '1' and s['player']['cur'] == '0', timeout=10)
+        self.assertEqual(st['now'].split('\t')[0], 'Liivalaul 1')
+
+    def test_the_remote_the_media_key_and_a_second_start(self):
+        self.launch(['--view', 'songs'])
+        st = self.state()
+        self.click(*self.row(st, 'Liivalaul 1'))
+        self.key(self.ENTER)
+        self.wait(lambda s: s['player']['playing'] == '1')
+        r = subprocess.run([self.EXE, '--remote', 'play-pause'], env=self.env, timeout=10)
+        self.assertEqual(r.returncode, 0)
+        self.wait(lambda s: s['player']['paused'] == '1')
+        ctl.key(self.PLAYPAUSE, True)                                       # the compositor hands the key to the player, wherever the focus is
+        ctl.key(self.PLAYPAUSE, False)
+        self.wait(lambda s: s['player']['playing'] == '1')
+        song = os.path.join(self.music, 'Mix', 'b.ogg')
+        r = subprocess.run([self.EXE, song], env=self.env, timeout=10)      # a second start: the first one takes the file
+        self.assertEqual(r.returncode, 0)
+        st = self.wait(lambda s: s['now'].split('\t')[0] == 'Mix two')
+        self.assertEqual(st['state']['view'], 'queue')
+        self.assertEqual(st['q'][-1], 'Mix two')
+        self.assertEqual(len([w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.music']), 1)
+
+    def test_folders_and_playlists(self):
+        self.launch()
+        more = os.path.join(self.d, 'More')
+        os.makedirs(more)
+        shutil.copy(os.path.join(self.music, 'Mix', 'a.opus'), os.path.join(more, 'c.opus'))
+        self.key(self.L)
+        st = self.wait(lambda s: s['state']['prompt'] == '1' and s['cbtn'])
+        self.card_click(*st['cbtn'][0])                                     # Add...
+        st = self.wait(lambda s: s['state']['prompt'] == '2' and any('name=More' in r for r in s['crow']))
+        row = [r for r in st['crow'] if 'name=More' in r][0]
+        y = int(row.split('y=')[1].split()[0])
+        with open(self.dump) as f:
+            clist = [l for l in f.read().splitlines() if l.startswith('clist ')][0].split()
+        self.card_click(int(clist[1]) + 40, y + 8)                          # into More/
+        st = self.wait(lambda s: s.get('field', '').rstrip('/').endswith('More'))
+        self.card_click(*st['cbtn'][1])                                     # Add
+        st = self.wait(lambda s: s['state']['prompt'] == '1' and len(s['folder']) == 2 and s['state']['scanning'] == '0' and s['state']['songs'] == '8')
+        with open(os.path.join(self.cfg, 'mellagui', 'music.conf')) as f:
+            self.assertIn('folder = %s\n' % more, f.read())
+        self.card_click(*st['fdel'][1])                                     # its x: away again
+        st = self.wait(lambda s: len(s['folder']) == 1 and s['state']['scanning'] == '0' and s['state']['songs'] == '7')
+        self.key(self.ESC)
+        self.key(self.THREE)                                                # the songs: all of them into the queue, saved as a playlist
+        st = self.wait(lambda s: s['state']['view'] == 'songs' and len(s['row']) == 7)
+        self.click(*self.row(st, 'Wave 1'))
+        self.key(self.ENTER)
+        self.wait(lambda s: s['player']['queue'] == '7')
+        self.key(self.FOUR)
+        self.key(self.CTRL, self.S)
+        st = self.wait(lambda s: s['state']['prompt'] == '3')
+        self.key(self.ENTER)
+        self.wait(lambda s: s['state']['prompt'] == '0' and len(s['playlist']) == 1)
+        name = self.state()['playlist'][0]
+        path = os.path.join(self.cfg, 'mellagui', 'playlists', name + '.m3u')
+        with open(path) as f:
+            text = f.read()
+        self.assertEqual(text.count('#EXTINF:'), 7)
+        self.assertIn(os.path.join(self.music, 'Ocean', 'Waves', '1.flac'), text)
+        self.key(self.FIVE)
+        st = self.wait(lambda s: s['state']['view'] == 'playlists' and len(s['row']) == 1)
+        self.click(*self.row(st, name))
+        st = self.wait(lambda s: s['state']['list'] == '0' and len(s['row']) == 7)
+        self.key(self.DELETE)
+        self.wait(lambda s: s['state']['prompt'] == '4')
+        self.key(self.ENTER)
+        self.wait(lambda s: s['state']['prompt'] == '0' and not s['playlist'])
+        self.assertFalse(os.path.exists(path))
+
+
 class TestReversi(DumpedGame, Base):
     """client/mellagui-reversi.c. The rules, the computer and the request through --selftest, the window through its dump."""
     U = 22

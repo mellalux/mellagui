@@ -151,6 +151,7 @@ struct brain {
 	float brk, brk_to;              /* break dancing: how far down on the floor he is (0 up dancing, 1 down), where it is going */
 	int brk_kind;                   /* ... 0 a backspin (on his back), 1 a headspin (on his head) */
 	float spin, spin_v, frz;        /* ... how far he has spun round (radians) and how fast; the freeze at the end of a phrase */
+	float spin_dir;                 /* ... which way a backspin goes round this phrase (1 or -1; 0 = 1) */
 	bool begging;                   /* going to ask for a battery, or asking */
 	float beg_in, sign;             /* until he may ask again; how much of the empty battery over his head shows */
 	int meows;                      /* counts up when he has something to say */
@@ -876,13 +877,19 @@ static void brain_poses(struct brain *b, float dt)
 				b->brk_to = 1.0f;
 				b->brk_kind = rnd(b) < 0.5f ? 0 : 1;
 				b->spin_v = 0.0f;
+				b->spin_dir = rnd(b) < 0.5f ? -1.0f : 1.0f;
 			} else {
 				b->move_to += 1.0f + floorf(rnd(b) * 3.0f);     /* something else */
 			}
 		}
 		if (b->brk_to > 0.0f && b->brk > 0.8f) {         /* down: spinning, and on the last two beats of the phrase a freeze */
 			bool freeze = fmodf(b->nod_beat, DANCE_BEATS) >= DANCE_BEATS - 2.0f;
-			b->spin_v = toward(b->spin_v, freeze ? 0.0f : b->brk_kind ? 10.0f : 7.5f, dt * (freeze ? 30.0f : 9.0f));
+			float want = 10.0f;                             /* a headspin: round and round */
+			if (!b->brk_kind) {                             /* a backspin: slower, and pushed again on every beat (the legs swing it), slowing between the pushes */
+				float f = b->nod_beat - floorf(b->nod_beat), k = 1.0f - f;
+				want = (b->spin_dir < 0.0f ? -1.0f : 1.0f) * (1.6f + 2.6f * k * k);
+			}
+			b->spin_v = toward(b->spin_v, freeze ? 0.0f : want, dt * (freeze ? 30.0f : b->brk_kind ? 9.0f : 14.0f));
 			b->frz = toward(b->frz, freeze ? 1.0f : 0.0f, dt * 8.0f);
 		}
 		b->nod_beat = fmodf(b->nod_beat, 64.0f);
@@ -3229,7 +3236,7 @@ static int selftest(void)
 			CHECK(b.state == T_DANCE);
 			if (b.brk >= 1.0f) {
 				kinds[b.brk_kind] = true;
-				spun = spun || b.spin_v > 7.0f;
+				spun = spun || fabsf(b.spin_v) > (b.brk_kind ? 7.0f : 3.0f);
 				froze = froze || (b.frz >= 1.0f && b.spin_v == 0.0f && fmodf(b.nod_beat, DANCE_BEATS) >= DANCE_BEATS - 2.0f);
 			}
 			up_again = up_again || (kinds[0] && b.brk == 0.0f && b.dance >= 1.0f);

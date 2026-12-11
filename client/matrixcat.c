@@ -961,13 +961,13 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             toe_y = mixf(toe_y, paw[1] - 0.004f - 0.4f * pr[1] * fight, tailh);     /* (the toes spread: the claws are out) */
             toe_z = mixf(toe_z, paw[2] + 0.88f * pr[2], tailh);
         }
-        if (onback > 0.0f) {                                             /* on his back: the legs up in the air, bicycling */
-            float ph = t * 11.0f + (float)leg * 1.7f, h3[3], p3[3], k3[3];
+        if (onback > 0.0f) {                                             /* on his back, the back the one point on the floor: all four paws spread out and up in the air, waving a little */
+            float ph = t * 5.0f + (float)leg * 1.7f, h3[3], p3[3], k3[3];
             for (int k = 0; k < 3; k++)
                 h3[k] = d->hip[2][k];
-            p3[0] = h3[0] + 0.050f + 0.020f * sinf(0.5f * ph);
-            p3[1] = h3[1] - 0.165f + 0.045f * kick * sinf(ph);
-            p3[2] = h3[2] + (d->rear ? -0.020f : 0.040f) + 0.070f * kick * cosf(ph);
+            p3[0] = h3[0] + 0.150f + 0.030f * kick * sinf(0.5f * ph);        /* (out to the side ...) */
+            p3[1] = h3[1] - 0.140f + 0.025f * kick * sinf(ph);               /* (... up ...) */
+            p3[2] = h3[2] + (d->rear ? -0.095f : 0.095f) + 0.030f * kick * cosf(ph);     /* (... and the front ones forward, the hind ones back) */
             knee_of(h3, p3, !d->rear, k3);
             for (int k = 0; k < 3; k++) {
                 hip[k] = mixf(hip[k], h3[k], onback);

@@ -35,6 +35,9 @@ struct tvplay_req {
     int player;                     /* number of the sound player (ffaudio_players()), -1 = no sound */
     int volume;                     /* 0 .. 150 per cent */
     int audio;                      /* which of the stream's own sounds (ffmpeg's 0:a:N; 0 = the first) */
+    double seek;                    /* > 0: start this many seconds into it (a file: ffmpeg's -ss before -i) */
+    bool drain;                     /* at its end, the sound already given to the player is heard out before TVP_ENDED (a song: no last
+                                     * tenths of a second cut off); without it the player is stopped at once (a live stream) */
 };
 
 enum tvplay_state { TVP_CONNECTING, TVP_PLAYING, TVP_ENDED, TVP_FAILED };
@@ -81,6 +84,9 @@ int tvplay_delay_ms(const struct tvplay *p);
 /* The stream's own time (its timestamps, seconds) of what is heard and seen now: info.start + the sound that left the loudspeaker (or, without
  * sound, the pictures shown at the stream's rate). 0 = not known yet. Subtitles are matched to it (tvsubs.h). */
 double tvplay_position(const struct tvplay *p);
+/* Seconds of sound that have come out of the loudspeaker since tvplay_open (what went to the player less what it still holds); with
+ * req.seek added, where in a file the listener is. */
+double tvplay_heard(const struct tvplay *p);
 /* Pictures shown and sound played so far (seconds of it), for the tests and the status line. */
 unsigned tvplay_frames(const struct tvplay *p);
 double tvplay_audio_seconds(const struct tvplay *p);

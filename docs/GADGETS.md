@@ -2,7 +2,7 @@
 
 A gadget is a card on the desktop (clipboard history, volume mixer, system monitor, smart home). It is **a program of its own**, not part of
 the compositor: an ordinary Wayland client whose window the compositor treats in a special way. Four are part of MellaGUI
-(`mellagui-gadget clipboard|mixer|system|smart`); anyone can add more.
+(`mellagui-gadget clipboard|mixer|system|smart`); anyone can add more. `mellagui-gadget weather` is one that is not built in: `mellagui-weather` writes its `gadgets/weather.conf` (docs/claude/weather.md).
 
 ## What the compositor does with a gadget window
 

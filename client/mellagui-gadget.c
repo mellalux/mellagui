@@ -5,6 +5,8 @@
  *   mellagui-gadget mixer       the volume mixer (master, output, one slider per playing application)
  *   mellagui-gadget system      CPU, memory, temperature, fan speed and the device
  *   mellagui-gadget smart       the devices pinned in mellagui-smart (a switch, or open / stop / close for a blind)
+ *   mellagui-gadget weather     the weather now, the next hours and a warning (weather.c; mellagui-weather puts it on the desktop through
+ *                               gadgets/weather.conf; a double click opens mellagui-weather)
  *
  * The window is a frameless card (app id mellagui.gadget.NAME, premultiplied ARGB so that the corners are round): the compositor puts it at the
  * bottom of the window stack on every workspace, docks the gadgets in a column at the top right until one is moved, and never gives it the keyboard
@@ -20,10 +22,14 @@
  * text card stop their periodic work and look again at once when the picture is back (screen_apply).
  */
 #include <errno.h>
+#include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
 
 #include "audio.h"
 #include "font.h"
@@ -37,7 +43,9 @@
 #include "theme.h"
 #include "uikit.h"
 #include "util.h"
+#include "weather.h"
 #include "wlc.h"
+#include "wlrail.h"
 #include "wlwin.h"
 
 #define TITLE_H 26
@@ -50,7 +58,7 @@
 #define CLIP_MAX 50
 #define CLIP_LEN 124
 
-enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT };
+enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER };
 
 struct app {
     struct wlwin win;
@@ -94,6 +102,10 @@ struct app {
     struct lm_sysinfo *sys;
     /* smart */
     struct lm_smart *smart;
+    /* weather */
+    struct wx *wx;
+    int64_t wx_ms;                      /* when the cache was looked at last */
+    uint32_t body_ms;                   /* time of the last press on the body (a double click opens mellagui-weather) */
     /* text: the output of a program, shown in a card (mellagui-gadget text NAME ... -- PROGRAM ARGS) */
     char name[25];
     char title[48];
@@ -121,6 +133,8 @@ static const char *kind_name(enum kind k)
 {
     if (k == G_TEXT)
         return g_app.name;
+    if (k == G_WEATHER)
+        return "weather";
     return k == G_CLIP ? "clipboard" : k == G_MIXER ? "mixer" : k == G_SYS ? "system" : "smart";
 }
 
@@ -152,6 +166,11 @@ static void dump_state(struct app *a)
                 ss->gpu.busy, ss->gpu.busy_estimated ? 1 : 0, ss->gpu.freq_mhz, ss->gpu.freq_max_mhz, ss->gpu.temp_c, ss->gpu.vram_used_kb, ss->gpu.vram_total_kb);
         fprintf(f, "ok maker=%s|model=%s|cpu=%s|os=%s|kernel=%s|host=%s|uptime=%ld\n", ss->maker, ss->model, ss->cpu_model, ss->os_name, ss->kernel,
                 ss->host, ss->uptime_s);
+    } else if (a->kind == G_WEATHER) {
+        char phen[48];
+        double t = wx_temp_now(&a->wx->data, time(NULL), phen, sizeof(phen));
+        fprintf(f, "weather place=%s temp=%.1f phen=%s hours=%d warnings=%d w=%d h=%d zoom=%d\nok\n", a->wx->place.name, t, phen[0] ? phen : "-", a->wx->data.nhour,
+                a->wx->data.nwarn, a->win.bw, a->win.bh, a->zoom);
     } else if (a->kind == G_TEXT) {
         fprintf(f, "text name=%s got=%d w=%d h=%d zoom=%d\n", a->name, a->got ? 1 : 0, a->win.bw, a->win.bh, a->zoom);
         fputs(a->out, f);
@@ -1125,6 +1144,139 @@ static void screen_apply(struct app *a)
     }
 }
 
+/* ---- the weather ---- */
+
+static void paint_weather(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    const struct wx_data *d = &a->wx->data;
+    card_base(w);
+    header(w, "Weather", 14);
+    int pw = lm_font_text_width(a->wx->place.name);
+    text_fit(w, LM_MAX(80, w->bw - 14 - pw), (TITLE_H - LM_FONT_H) / 2, a->wx->place.name, w->bw - 94, lm_theme.text_dim);
+    time_t now = time(NULL);
+    if (!d->has_obs && !d->nhour) {
+        text(w, 14, TITLE_H + 10, wx_busy(a->wx) ? "Fetching the weather..." : "No weather yet", lm_theme.text_dim);
+        return;
+    }
+    char phen[48], t[16];
+    double temp = wx_temp_now(d, now, phen, sizeof(phen));
+    int strength;
+    enum wx_icon ic = wx_icon_of(phen, &strength);
+    int y = TITLE_H + 6, big = 54;
+    wx_draw_icon(w, 14 + big / 2, y + big / 2 + 2, big, ic, strength, wx_is_night(&a->wx->place, now), lm_theme.card);
+    wx_temp_text(temp, t, sizeof(t));
+    int tx = 14 + big + 10;
+    wlwin_text_sized(w, tx, y, t, 2.2, true, isnan(temp) ? lm_theme.text_dim : temp < 0 ? 0x5aa5f0 : 0xf08c2a, 0);
+    text_fit(w, tx, y + (int)(LM_FONT_H * 2.2) + 2, phen[0] ? phen : "-", w->bw - tx - 10, lm_theme.text);
+    int h = wx_hour_now(d, now);
+    double wind = d->has_obs && !isnan(d->obs.wind) ? d->obs.wind : h >= 0 ? d->hour[h].wind : NAN;
+    double gust = d->has_obs && !isnan(d->obs.gust) ? d->obs.gust : h >= 0 ? d->hour[h].gust : NAN;
+    double wdir = d->has_obs && !isnan(d->obs.wdir) ? d->obs.wdir : h >= 0 ? d->hour[h].wdir : NAN;
+    if (!isnan(wind)) {
+        char ws[64];
+        if (!isnan(gust))
+            snprintf(ws, sizeof(ws), "Wind %.0f m/s %s, gusts %.0f", wind, wx_compass(wdir), gust);
+        else
+            snprintf(ws, sizeof(ws), "Wind %.0f m/s %s", wind, wx_compass(wdir));
+        text_fit(w, tx, y + (int)(LM_FONT_H * 2.2) + LM_FONT_H + 4, ws, w->bw - tx - 10, lm_theme.text_dim);
+    }
+    y += LM_MAX(big + 8, (int)(LM_FONT_H * 2.2) + 2 * LM_FONT_H + 12);
+    /* the next hours, every second one */
+    int first = h >= 0 ? h + 1 : 0, cols = LM_MAX(1, (w->bw - 16) / 40);
+    int bottom = w->bh - 10;
+    char date[16];
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(date, sizeof(date), "%Y-%m-%d", &tm);
+    int level = wx_level(d, date), land = 0;
+    const struct wx_warn *wf = NULL;
+    for (int i = 0; i < d->nwarn; i++)
+        if (!d->warn[i].sea) {
+            land++;
+            if (!wf)
+                wf = &d->warn[i];
+        }
+    bool warn = level > 0 || land > 0;
+    if (warn)
+        bottom -= LM_FONT_H + 10;
+    if (y + LM_FONT_H * 2 + 26 <= bottom && first < d->nhour) {
+        int cw = (w->bw - 16) / cols;
+        for (int c = 0; c < cols; c++) {
+            int i = first + c * 2;
+            if (i >= d->nhour)
+                break;
+            const struct wx_hour *o = &d->hour[i];
+            int cx = 8 + c * cw + cw / 2;
+            char hl[8], tt[16];
+            localtime_r(&o->t, &tm);
+            snprintf(hl, sizeof(hl), "%02d", tm.tm_hour);
+            wlwin_text_small(w, cx - lm_font_text_width(hl) * 4 / 10, y, hl, 0.8, lm_theme.text_dim, 0);
+            int s;
+            enum wx_icon hic = wx_icon_of(o->phen, &s);
+            wx_draw_icon(w, cx, y + LM_FONT_H + 10, 22, hic, s, wx_is_night(&a->wx->place, o->t + 1800), lm_theme.card);
+            wx_temp_text(o->temp, tt, sizeof(tt));
+            wlwin_text_small(w, cx - lm_font_text_width(tt) * 4 / 10, y + LM_FONT_H + 22, tt, 0.8, lm_theme.text, 0);
+        }
+    }
+    if (warn) {
+        int wy = w->bh - 10 - LM_FONT_H - 6;
+        uint32_t col = level >= 3 ? 0xe03131 : level == 2 ? 0xf08c00 : 0xf2c200;
+        wlwin_round_fill(w, 10, wy, w->bw - 20, LM_FONT_H + 6, (LM_FONT_H + 6) / 2, col);
+        char line[200];
+        if (wf)
+            snprintf(line, sizeof(line), "Warning: %.60s - %.120s", wf->area, wf->text);
+        else
+            snprintf(line, sizeof(line), "A %s warning today", level >= 3 ? "red" : level == 2 ? "orange" : "yellow");
+        text_fit(w, 20, wy + 3, line, w->bw - 40, 0x1a1a1a);
+    }
+}
+
+static void weather_open_window(void)
+{
+    pid_t child = fork();
+    if (child == 0) {
+        if (fork() == 0) {
+            setsid();
+            signal(SIGCHLD, SIG_DFL);
+            char self[4096], prog[4200];
+            ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+            self[n > 0 ? n : 0] = 0;
+            char *slash = strrchr(self, '/');
+            if (slash) {
+                *slash = 0;
+                snprintf(prog, sizeof(prog), "%s/mellagui-weather", self);
+                execl(prog, "mellagui-weather", (char *)NULL);
+            }
+            execlp("mellagui-weather", "mellagui-weather", (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (child > 0)
+        waitpid(child, NULL, 0);
+}
+
+static void weather_tick(struct app *a)
+{
+    if (!a->wx || a->screen_off)
+        return;
+    int64_t ms = wlrail_now();
+    if (a->wx_ms && ms - a->wx_ms < 2000 && !wx_busy(a->wx))
+        return;
+    a->wx_ms = ms;
+    time_t now = time(NULL);
+    if (wx_tick(a->wx, now)) {
+        wx_write_summary(a->wx, now);
+        a->win.redraw = true;
+    }
+    static time_t minute;
+    if (now / 60 != minute) {                                           /* the hours move on */
+        minute = now / 60;
+        a->win.redraw = true;
+    }
+}
+
 static void paint_zoom_ui(struct app *a);
 
 static void paint(struct wlwin *w)
@@ -1136,6 +1288,7 @@ static void paint(struct wlwin *w)
     case G_MIXER: paint_mixer(a); break;
     case G_SYS: paint_system(a); break;
     case G_SMART: paint_smart(a); break;
+    case G_WEATHER: paint_weather(a); break;
     }
     paint_zoom_ui(a);
     dump_state(a);
@@ -1448,6 +1601,19 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         case G_CLIP: handled = clip_press(a); break;
         case G_MIXER: handled = mixer_press(a); break;
         case G_SMART: handled = smart_press(a); break;
+        case G_WEATHER:
+            if (a->py >= TITLE_H) {                                 /* the body: a double click opens the window, a drag carries the card */
+                uint32_t now = args[1].u;
+                if (a->body_ms && now - a->body_ms < (uint32_t)lm_metrics.double_click_ms) {
+                    a->body_ms = 0;
+                    weather_open_window();
+                } else {
+                    a->body_ms = now;
+                    wlwin_move(w, serial);
+                }
+                handled = true;
+            }
+            break;
         default: break;
         }
         if (!handled && a->py < TITLE_H) {
@@ -1553,6 +1719,12 @@ int main(int argc, char **argv)
                 return 2;
             }
         a->cmd = &argv[i];
+    } else if (argc >= 2 && !strcmp(argv[1], "weather")) {
+        kind = G_WEATHER;
+        snprintf(a->name, sizeof(a->name), "weather");
+        snprintf(a->title, sizeof(a->title), "Weather");
+        tw = 270;
+        th = 190;
     } else {
         for (int i = 1; i < argc; i++)
             for (int k = 0; k < 4; k++)
@@ -1560,7 +1732,7 @@ int main(int argc, char **argv)
                     kind = k;
     }
     if (kind < 0) {
-        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart | text NAME [options] -- PROGRAM [ARGS...]\n");
+        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather | text NAME [options] -- PROGRAM [ARGS...]\n");
         return 2;
     }
     a->kind = (enum kind)kind;
@@ -1570,9 +1742,13 @@ int main(int argc, char **argv)
     int dw = def[kind < 4 ? kind : 0].w, dh = def[kind < 4 ? kind : 0].h;
     int min_w = kind < 4 ? def[kind].min_w : 120, min_h = kind < 4 ? def[kind].min_h : 60;
     const char *app_name = kind < 4 ? def[kind].name : a->name, *title = kind < 4 ? def[kind].title : a->title;
-    if (kind == G_TEXT) {
+    if (kind == G_TEXT || kind == G_WEATHER) {
         dw = tw;
         dh = th;
+        if (kind == G_WEATHER) {
+            min_w = 200;
+            min_h = 110;
+        }
     } else if (kind == G_CLIP) {
         dw = lm_metrics.gadget_width;
         dh = TITLE_H + 5 * ENTRY_H + PAD;
@@ -1583,7 +1759,7 @@ int main(int argc, char **argv)
         dw = lm_metrics.sys_width;
         dh = lm_metrics.sys_height;
     }
-    signal(SIGCHLD, SIG_IGN);                                       /* fire-and-forget children (pactl, mellagui-smart --set) */
+    signal(SIGCHLD, kind == G_WEATHER ? SIG_DFL : SIG_IGN);         /* fire-and-forget children (pactl, mellagui-smart --set); the weather waits for its curl */
     signal(SIGPIPE, SIG_IGN);
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_ask, .menu = menu_event };
     if (wlwin_connect(&a->win, "mellagui-gadget", &ops, a) < 0)
@@ -1603,6 +1779,17 @@ int main(int argc, char **argv)
         a->smart = lm_smart_create(a->loop, changed, a);
     } else if (kind == G_TEXT) {
         a->tick = lm_loop_add_timer(a->loop, text_tick, a);
+    } else if (kind == G_WEATHER) {
+        static struct wx wx;
+        wx_init(&wx);
+        a->wx = &wx;
+        char path[4096];                                                /* mellagui-weather finds the card by this (its C button takes it away) */
+        wx_cache_path(path, sizeof(path), "card.pid");
+        FILE *pf = fopen(path, "w");
+        if (pf) {
+            fprintf(pf, "%d\n", (int)getpid());
+            fclose(pf);
+        }
     }
     screen_apply(a);
     if (kind == G_CLIP && wlc_roundtrip(a->win.c) < 0) {            /* the value burst */
@@ -1628,6 +1815,7 @@ int main(int argc, char **argv)
     signal(SIGUSR1, on_usr1);
     while (wlwin_step(&a->win, a->screen_off ? 1000 : 50)) {            /* asleep: settings still wake it at once */
         lm_loop_dispatch(a->loop, 0);
+        weather_tick(a);
         if (a->want_reset && !a->win.redraw && ++a->want_reset > 3) {
             a->want_reset = 0;
             send_set(a, "gadget-reset", kind_name(a->kind));
@@ -1637,6 +1825,15 @@ int main(int argc, char **argv)
             if (a->smart)
                 lm_smart_refresh(a->smart);
         }
+    }
+    if (a->wx) {
+        char path[4096];
+        wx_cache_path(path, sizeof(path), "card.pid");
+        char *t = wx_read_file(path, 64, NULL);
+        if (t && atoi(t) == (int)getpid())
+            unlink(path);
+        free(t);
+        wx_free(a->wx);
     }
     wlwin_destroy(&a->win);
     return 0;

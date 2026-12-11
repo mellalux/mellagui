@@ -64,6 +64,11 @@ struct tvplay {
     int missing;                        /* 3: ffmpeg found no picture, 4: no sound (tvplay_parse_line) */
     int64_t t0, last_data;
     bool got_data;
+    double seek;
+    char seek_s[32];
+    bool drain;
+    int64_t drain_ms;                   /* when ffmpeg ended and the player was left to play out what it has (0 = not yet) */
+    double drain_heard;                 /* tvplay_heard then */
 };
 
 static void set_cloexec_nb(int fd, bool nb)
@@ -195,6 +200,11 @@ static bool start_ffmpeg(struct tvplay *p, char *err, size_t errsz)
         av[n++] = "-protocol_whitelist";
         av[n++] = "file,http,https,tcp,tls,crypto";
     }
+    if (p->seek > 0) {
+        snprintf(p->seek_s, sizeof(p->seek_s), "%.3f", p->seek);
+        av[n++] = "-ss";
+        av[n++] = p->seek_s;
+    }
     av[n++] = "-re";
     av[n++] = "-i";
     av[n++] = p->url;
@@ -321,6 +331,8 @@ struct tvplay *tvplay_open(const struct tvplay_req *req, char *err, size_t errsz
     p->fill = p->shown = -1;
     p->volume = req->volume < 0 ? 0 : req->volume > 150 ? 150 : req->volume;
     p->audio = req->audio < 0 || req->audio > 7 ? 0 : req->audio;
+    p->seek = req->seek > 0 ? req->seek : 0;
+    p->drain = req->drain;
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     p->t0 = p->last_data = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
@@ -732,7 +744,7 @@ int tvplay_poll(struct tvplay *p, struct pollfd *pf, int64_t now, int *timeout)
         t = due < 1 ? 1 : (int)due;
     }
     if (p->state == TVP_CONNECTING || p->state == TVP_PLAYING) {
-        int tick = p->info.has_audio && p->state == TVP_PLAYING ? 40 : 500;      /* the meter; the checks for no answer */
+        int tick = (p->info.has_audio && p->state == TVP_PLAYING) || p->drain_ms ? 40 : 500;      /* the meter; the checks for no answer */
         t = t < 0 || t > tick ? tick : t;
     }
     if (t >= 0 && (*timeout < 0 || *timeout > t))
@@ -763,6 +775,23 @@ bool tvplay_pump(struct tvplay *p, int64_t now)
         p->info.has_video = p->out_video;
         p->info.has_audio = p->out_audio;
         changed = true;
+    }
+    if (p->drain_ms) {                                          /* ffmpeg is done; the player is being heard out */
+        if (p->pfd >= 0 && !p->an) {
+            close_fd(&p->pfd);                                  /* the end of its input: it plays what it has and ends */
+            p->drain_ms = now;
+        }
+        if (p->pfd < 0 && (waitpid(p->pl, NULL, WNOHANG) == p->pl || now - p->drain_ms > 3000)) {
+            if (now - p->drain_ms <= 3000)
+                p->pl = 0;
+            finish(p, TVP_ENDED, "The stream ended.");
+            return true;
+        }
+        if (p->pfd >= 0 && now - p->drain_ms > 5000) {         /* the player takes nothing more */
+            finish(p, TVP_ENDED, "The stream ended.");
+            return true;
+        }
+        return changed;
     }
     if (p->vfd < 0 && p->afd < 0 && p->ff > 0) {               /* ffmpeg is done */
         if (p->efd >= 0)
@@ -796,6 +825,11 @@ bool tvplay_pump(struct tvplay *p, int64_t now)
             p->err[0] = 0;
             if (!launch(p, p->err, sizeof(p->err)))
                 finish(p, TVP_FAILED, NULL);
+            return true;
+        }
+        if (p->got_data && p->drain && p->pl > 0 && p->pfd >= 0) {     /* the player plays out what it has; its end ends this */
+            p->drain_ms = now;
+            p->drain_heard = tvplay_heard(p);
             return true;
         }
         if (p->got_data)
@@ -847,6 +881,23 @@ void tvplay_level(const struct tvplay *p, float *l, float *r)
 int tvplay_delay_ms(const struct tvplay *p) { return p ? (int)p->delay : 0; }
 unsigned tvplay_frames(const struct tvplay *p) { return p ? p->frames : 0; }
 double tvplay_audio_seconds(const struct tvplay *p) { return p ? p->audio_bytes / (BYTES_PER_MS * 1000.0) : 0; }
+
+static int64_t mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+double tvplay_heard(const struct tvplay *p)
+{
+    if (!p)
+        return 0;
+    if (p->drain_ms && p->pfd < 0)                              /* the player has its last bit: the clock goes on by itself */
+        return p->drain_heard + LM_MAX(0.0, (double)(mono_ms() - p->drain_ms) / 1000.0);
+    double v = (double)p->audio_bytes / (BYTES_PER_MS * 1000.0) - audio_delay_now(p) / 1000.0;
+    return v > 0 ? v : 0;
+}
 
 double tvplay_position(const struct tvplay *p)
 {

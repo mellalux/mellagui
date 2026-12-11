@@ -69,7 +69,8 @@
 #define RETRIES 5
 
 enum { TAB_EE, TAB_FAV, TAB_WTV, TAB_WRADIO, TAB_N };
-enum { RB_EE, RB_FAV, RB_WTV, RB_WRADIO, RB_STOP, RB_MUTE, RB_FULL, RB_GUIDE, RB_SET, RB_HELP, RB_N };
+enum { RB_EE, RB_FAV, RB_WTV, RB_WRADIO, RB_HIDDEN, RB_STOP, RB_MUTE, RB_FULL, RB_GUIDE, RB_SOUND, RB_SUBS, RB_SET, RB_HELP, RB_N };
+enum { MK_CHANNEL, MK_SOUND, MK_SUBS };                 /* what the open menu is of */
 enum { PS_IDLE, PS_RESOLVING, PS_PLAYING };
 enum { M_PLAY, M_FAV, M_COPY, M_QUALITY, M_SOUND, M_SUBS, M_FULL, M_SET, M_N };
 
@@ -123,6 +124,9 @@ struct app {
     int digits;
     int64_t digit_ms;
     const struct tv_channel *menu_ch;               /* (a copy is made at once: see menu_target) */
+    int menu_kind;                                  /* MK_: a channel's menu, or the rail's choice of a sound / of the subtitles */
+    char menu_langs[8][8];                          /* the subtitles' languages the MK_SUBS menu offered (after "Off") */
+    int menu_nlangs;
     struct tv_list menu_copy;
     /* the help */
     bool help_open;
@@ -144,6 +148,9 @@ struct app {
     struct tvepg *epg;
     bool guide;                                     /* its panel is open (over the right of the picture) */
     int guide_top, guide_pick;                      /* the first programme shown; the one opened (-1 = the one on the air) */
+    struct wlsbar guide_sb;                         /* the guide's scroll bar, in programmes (n = 0: none painted) */
+    int guide_grab;                                 /* where its thumb is held, -1 = not */
+    bool guide_sb_hot;
     char guide_url[1024];                           /* the channel it shows (another one: back to the programme on the air) */
     struct { int y, h, i; } guide_hit[48];
     int guide_nhit;
@@ -658,14 +665,28 @@ static void sound_stream_check(struct app *a)
     a->win.redraw = true;
 }
 
-static void cycle_sound(struct app *a)
+/* false (and a word on the screen) when the channel has nothing to choose */
+static bool sound_choosable(struct app *a)
 {
     const struct tv_channel *c = playing(a);
     if (!c || a->nsnd < 2) {
         osd(a, !c ? "Sound: choose a channel first" : a->nsnd ? "This channel has one sound" : "Sound: wait until the channel plays");
+        return false;
+    }
+    return true;
+}
+
+/* The channel's sound `next` (its place among a->snd) is heard from now on, and kept for it. */
+static void set_sound(struct app *a, int next)
+{
+    const struct tv_channel *c = playing(a);
+    if (!c || next < 0 || next >= a->nsnd)
+        return;
+    if (next == a->snd_cur) {
+        char b[64];
+        osd(a, "Sound: %s", sound_name(&a->snd[next], next, b, sizeof(b)));
         return;
     }
-    int next = (a->snd_cur + 1) % a->nsnd;
     bool unique = a->snd[next].lang[0];
     for (int i = 0; i < a->nsnd && unique; i++)
         unique = i == next || !tvlist_same_lang(a->snd[i].lang, a->snd[next].lang);
@@ -685,6 +706,12 @@ static void cycle_sound(struct app *a)
     start_stream(a);                                        /* (a live channel goes on where it is now) */
 }
 
+static void cycle_sound(struct app *a)
+{
+    if (sound_choosable(a))
+        set_sound(a, (a->snd_cur + 1) % a->nsnd);
+}
+
 static void cycle_subs(struct app *a)
 {
     char langs[8][8];
@@ -701,6 +728,39 @@ static void cycle_subs(struct app *a)
         if (!strcmp(langs[i], a->conf.subs))
             cur = i;
     set_subs(a, cur + 1 < n ? langs[cur + 1] : "");
+}
+
+/* The rail's sound button: a menu of the channel's sounds ("* " marks the one heard); without the compositor's menu, the next one. */
+static void sound_menu(struct app *a)
+{
+    if (!sound_choosable(a))
+        return;
+    char m[800], b[64];
+    size_t o = (size_t)snprintf(m, sizeof(m), "~Sound of %.60s", playing(a)->name);
+    for (int i = 0; i < a->nsnd && o < sizeof(m); i++)
+        o += (size_t)snprintf(m + o, sizeof(m) - o, "\n%s%s", i == a->snd_cur ? "* " : "   ", sound_name(&a->snd[i], i, b, sizeof(b)));
+    if (wlwin_menu(&a->win, m))
+        a->menu_kind = MK_SOUND;
+    else
+        cycle_sound(a);
+}
+
+/* The rail's subtitles button: Off and the channel's languages ("* " the one chosen). */
+static void subs_menu(struct app *a)
+{
+    a->menu_nlangs = sub_langs(a, a->menu_langs, 8);
+    if (!a->menu_nlangs && !a->conf.subs[0]) {
+        osd(a, playing(a) ? "This channel has no subtitles" : "Subtitles: choose a channel first");
+        return;
+    }
+    char m[600];
+    size_t o = (size_t)snprintf(m, sizeof(m), "~Subtitles\n%sOff", a->conf.subs[0] ? "   " : "* ");
+    for (int i = 0; i < a->menu_nlangs && o < sizeof(m); i++)
+        o += (size_t)snprintf(m + o, sizeof(m) - o, "\n%s%s", !strcmp(a->conf.subs, a->menu_langs[i]) ? "* " : "   ", lang_name(a->menu_langs[i]));
+    if (wlwin_menu(&a->win, m))
+        a->menu_kind = MK_SUBS;
+    else
+        cycle_subs(a);
 }
 
 static void master_done(struct app *a, int r)
@@ -1272,24 +1332,87 @@ static void ic_gear(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_round_fill(w, cx - 3, cy - 3, 6, 6, 3, bg);
 }
 
+/* an eye: the channels that did not play are shown */
+static void ic_eye(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_round_fill(w, cx - 10, cy - 6, 20, 12, 6, c);
+    wlwin_round_fill(w, cx - 8, cy - 4, 16, 8, 4, bg);
+    wlwin_round_fill(w, cx - 3, cy - 3, 6, 6, 3, c);
+}
+
+/* the eye struck through: they are hidden */
+static void ic_eye_off(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    ic_eye(w, cx, cy, c, bg);
+    for (int i = -8; i <= 8; i++) {                         /* a stroke from the bottom left to the top right, with the ground around it */
+        wlwin_fill(w, cx + i - 1, cy - i - 2, 4, 4, bg);
+    }
+    for (int i = -8; i <= 8; i++)
+        wlwin_fill(w, cx + i, cy - i - 1, 2, 2, c);
+}
+
+/* a speech bubble: the sound's language */
+static void ic_speech(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_round_fill(w, cx - 10, cy - 8, 20, 13, 5, c);
+    for (int i = 0; i < 4; i++)                             /* its tail */
+        wlwin_fill(w, cx - 5 + i, cy + 5 + i - 1, 4 - i, 2, c);
+    for (int i = -1; i <= 1; i++)                           /* three dots: words */
+        wlwin_round_fill(w, cx + i * 5 - 1, cy - 3, 3, 3, 1, bg);
+}
+
+/* subtitles: a picture with two lines of text at its bottom */
+static void ic_subs(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_round_fill(w, cx - 10, cy - 7, 20, 14, 3, c);
+    wlwin_round_fill(w, cx - 8, cy - 5, 16, 10, 2, bg);
+    wlwin_fill(w, cx - 6, cy - 1, 8, 2, c);
+    wlwin_fill(w, cx + 3, cy - 1, 3, 2, c);
+    wlwin_fill(w, cx - 6, cy + 2, 4, 2, c);
+    wlwin_fill(w, cx - 1, cy + 2, 7, 2, c);
+}
+
 static void rails(const struct app *a, struct wlrail *L)
 {
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh : 400;
     L->n = RB_N;
     bool active = a->ps != PS_IDLE || a->retry_at;
-    static const char *const tips[RB_N] = { "Estonia  Ctrl+1", "Favourites  Ctrl+2", "World TV  Ctrl+3", "World radio  Ctrl+4", NULL, NULL, "Full screen  F", "Programme guide  G", "Settings",
-                                            "Help  F1" };
+    static const char *const tips[RB_N] = { "Estonia  Ctrl+1", "Favourites  Ctrl+2", "World TV  Ctrl+3", "World radio  Ctrl+4", NULL, NULL, NULL, "Full screen  F",
+                                            "Programme guide  G", NULL, NULL, "Settings", "Help  F1" };
+    static char stip[96], ctip[96];
+    char sb[64], sl[8][8];
+    if (a->nsnd > 1 && a->snd_cur >= 0 && a->snd_cur < a->nsnd)
+        snprintf(stip, sizeof(stip), "Sound: %s (%d of %d)  A", sound_name(&a->snd[a->snd_cur], a->snd_cur, sb, sizeof(sb)), a->snd_cur + 1, a->nsnd);
+    else
+        snprintf(stip, sizeof(stip), "Sound: %s  A", playing(a) ? "this channel has one" : "choose a channel first");
+    int nsl = sub_langs(a, sl, 8);
+    if (a->conf.subs[0])
+        snprintf(ctip, sizeof(ctip), "Subtitles: %s%s  C", lang_name(a->conf.subs), nsl || !playing(a) ? "" : " (none here)");
+    else
+        snprintf(ctip, sizeof(ctip), nsl ? "Subtitles: off (%d languages)  C" : "Subtitles: off  C", nsl);
+    static char htip[96];
+    int nb = tvbroken_count(&a->broken, (int64_t)time(NULL));
+    if (a->conf.show_broken)
+        snprintf(htip, sizeof(htip), "Channels that did not play: shown (%d)  H", nb);
+    else
+        snprintf(htip, sizeof(htip), nb ? "Channels that did not play: hidden (%d)  H" : "No channel is hidden  H", nb);
     L->it[RB_EE] = (struct wlrail_item){ .tip = tips[RB_EE], .text = "EE", .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit };
     L->it[RB_FAV] = (struct wlrail_item){ .tip = tips[RB_FAV], .icon = ic_star, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit };
     L->it[RB_WTV] = (struct wlrail_item){ .tip = tips[RB_WTV], .icon = ic_tv, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit };
     L->it[RB_WRADIO] = (struct wlrail_item){ .tip = tips[RB_WRADIO], .icon = ic_radio, .base = lm_theme.btn_purple, .lite = lm_theme.btn_purple_lit };
+    L->it[RB_HIDDEN] = (struct wlrail_item){ .tip = htip, .icon = a->conf.show_broken ? ic_eye : ic_eye_off, .base = lm_theme.btn_grey,
+                                             .lite = lm_theme.btn_slate_lit, .lit = a->conf.show_broken, .idle = !nb && !a->conf.show_broken };
     L->it[RB_STOP] = (struct wlrail_item){ .tip = active ? "Stop  Space" : "Play  Space", .icon = active ? ic_stop : ic_play, .base = lm_theme.btn_red,
                                            .lite = lm_theme.btn_red_lit, .gap = true, .idle = !active && !playing(a) && !a->nvis };
     L->it[RB_MUTE] = (struct wlrail_item){ .tip = a->muted ? "Sound on  M" : "Sound off  M", .icon = a->muted ? ic_muted : ic_sound, .base = lm_theme.btn_slate,
                                            .lite = lm_theme.btn_slate_lit, .lit = a->muted };
     L->it[RB_FULL] = (struct wlrail_item){ .tip = tips[RB_FULL], .icon = ic_full, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit };
     L->it[RB_GUIDE] = (struct wlrail_item){ .tip = tips[RB_GUIDE], .icon = ic_guide, .base = lm_theme.btn_teal, .lite = lm_theme.btn_teal_lit, .lit = a->guide };
+    L->it[RB_SOUND] = (struct wlrail_item){ .tip = a->menu_kind == MK_SOUND ? NULL : stip,   /* (no tip over its open menu) */ .icon = ic_speech, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit, .gap = true,
+                                            .idle = a->nsnd < 2 };
+    L->it[RB_SUBS] = (struct wlrail_item){ .tip = a->menu_kind == MK_SUBS ? NULL : ctip, .icon = ic_subs, .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit, .lit = a->conf.subs[0] != 0,
+                                           .idle = !nsl && !a->conf.subs[0] };
     L->it[RB_SET] = (struct wlrail_item){ .tip = tips[RB_SET], .icon = ic_gear, .base = lm_theme.btn_slate, .lite = lm_theme.btn_slate_lit, .bottom = true,
                                           .lit = a->set_open };
     L->it[RB_HELP] = (struct wlrail_item){ .tip = tips[RB_HELP], .text = "?", .base = lm_theme.btn_grey, .lite = lm_theme.btn_slate_lit, .bottom = true };
@@ -1595,6 +1718,7 @@ static void paint_guide(struct app *a)
     guide_rect(a, &gx, &gy, &gw, &gh);
     wlwin_fill(w, gx, gy, gw, gh, 0x12161f);
     wlwin_fill(w, gx, gy, 1, gh, 0x2c3446);
+    a->guide_sb.n = 0;
     a->guide_nhit = 0;
     a->guide_bell.i = -1;
     const struct tv_channel *c = guide_channel(a);
@@ -1653,8 +1777,10 @@ static void paint_guide(struct app *a)
         strftime(day, sizeof(day), "Programme guide · %A %d.%m.", &tm);
     }
     wlwin_text_small(w, gx + 18, gy + 34, day, 0.8, 0x8a93a6, gw - 36);
-    int y = gy + 58, tx = gx + 76, tw = gw - 76 - 16, last_day = -1;
+    int sbw = wlsbar_w() + 4;                               /* (room for the scroll bar at the right) */
+    int y = gy + 58, tx = gx + 76, tw = gw - 76 - 16 - sbw, last_day = -1, shown = 0;
     for (int i = a->guide_top; i < sc->n && y < gy + gh - 22; i++) {
+        shown++;
         const struct tv_prog *p = &sc->v[i];
         time_t tt = (time_t)p->start;
         struct tm tm;
@@ -1676,7 +1802,7 @@ static void paint_guide(struct app *a)
         wlwin_text(w, gx + 18, y, t, 1, past ? 0x5d6576 : on ? 0xffffff : 0xa9b2c3, 0);
         bool reminded = tvremind_find(&a->rem, c->url, p->start) >= 0;
         if (reminded)
-            bell(w, gx + gw - 24, y + 8, 0xffc04d);
+            bell(w, gx + gw - 24 - sbw, y + 8, 0xffc04d);
         (on ? wlwin_text_bold : wlwin_text)(w, tx, y, p->title, 1, past ? 0x6f7787 : on ? 0xffffff : 0xd6dbe5, tw - (reminded ? 22 : 0));
         y += 22;
         if (open) {
@@ -1719,6 +1845,13 @@ static void paint_guide(struct app *a)
         }
         if (a->guide_nhit < (int)(sizeof(a->guide_hit) / sizeof(a->guide_hit[0])))
             a->guide_hit[a->guide_nhit++] = (typeof(a->guide_hit[0])){ y0 - 2, y - y0, i };
+    }
+    /* the scroll bar, in programmes: a page is as many as show (they are not all of one height, so the thumb is near enough) */
+    struct wlsbar sb = { .x = gx + gw - wlsbar_w() - 2, .y = gy + 54, .w = wlsbar_w(), .h = gh - 58, .n = sc->n,
+                         .vis = LM_MAX(1, shown - (y >= gy + gh - 22 ? 1 : 0)), .top = a->guide_top };
+    if (wlsbar_on(&sb)) {
+        a->guide_sb = sb;
+        wlsbar_paint(w, &sb, a->guide_grab >= 0 || a->guide_sb_hot);
     }
 }
 
@@ -1940,6 +2073,7 @@ static const char *const HP_KEYS[] = {
     "|R|In the guide: a reminder for the programme opened (again: no reminder)",
     "|A|Sound: the channel's next one (ERR's ETV2: Estonian, no speech, Russian)",
     "|C|Subtitles: off, then each language the channel sends them in",
+    "|H|Channels that did not play: show them in the world's lists, or hide them again (the eye at the left)",
     "|Ctrl+Up / Down|Favourites: the chosen one moves (or drag it with the mouse)",
     "|/, Ctrl+F|Search the list",
     "|Ctrl+1 .. 4|Estonia, Favourites, World TV, World radio",
@@ -2290,6 +2424,21 @@ static void set_show_broken(struct app *a, bool show)
     show_sel(a);
 }
 
+/* the rail's eye (H): the channels that did not play are shown in the world's lists, or hidden again */
+static void toggle_hidden(struct app *a)
+{
+    int nb = tvbroken_count(&a->broken, (int64_t)time(NULL));
+    if (!nb && !a->conf.show_broken) {
+        osd(a, "No channel is hidden");
+        return;
+    }
+    set_show_broken(a, !a->conf.show_broken);
+    if (a->conf.show_broken)
+        osd(a, "Channels that did not play are shown (%d)", nb);
+    else
+        osd(a, "Channels that did not play are hidden (%d)", nb);
+}
+
 static void set_choose(struct app *a, int v)
 {
     if (v <= SET_SUB && v > SET_SUB - 4) {                  /* the subtitles' language */
@@ -2453,7 +2602,8 @@ static void write_dump(struct app *a)
         enum tvepg_state es = TVEPG_NONE;
         const struct tv_sched *sc = gc ? tvepg_get(a->epg, gc, (int64_t)time(NULL), false, &es) : NULL;
         int cur = tvepg_now(sc, (int64_t)time(NULL));
-        fprintf(f, "guide open=%d state=%d n=%d top=%d pick=%d played=%d", a->guide, (int)es, sc ? sc->n : 0, a->guide_top, a->guide_pick, a->icy_n);
+        fprintf(f, "guide open=%d state=%d n=%d top=%d pick=%d played=%d sb=%d,%d,%d,%d,%d", a->guide, (int)es, sc ? sc->n : 0, a->guide_top, a->guide_pick,
+                a->icy_n, a->guide_sb.x, a->guide_sb.y, a->guide_sb.w, a->guide_sb.h, a->guide_sb.n ? a->guide_sb.vis : 0);
         dump_word(f, "channel", gc ? gc->name : "");
         dump_word(f, "now", cur >= 0 ? sc->v[cur].title : "");
         fputc('\n', f);
@@ -2562,6 +2712,7 @@ static void menu_target(struct app *a, const struct tv_channel *c)
 static void open_menu(struct app *a, const struct tv_channel *c)
 {
     menu_target(a, c);
+    a->menu_kind = MK_CHANNEL;
     char m[600];
     bool fav = c && is_fav(a, c->url);
     const struct tv_channel *p = playing(a);
@@ -2579,6 +2730,21 @@ static void open_menu(struct app *a, const struct tv_channel *c)
 static void menu_event(struct wlwin *w, int index)
 {
     struct app *a = w->data;
+    int kind = a->menu_kind;
+    a->menu_kind = MK_CHANNEL;
+    w->redraw = true;
+    if (kind == MK_SOUND) {                                 /* (entry 0 is the title) */
+        if (index >= 1)
+            set_sound(a, index - 1);
+        return;
+    }
+    if (kind == MK_SUBS) {
+        if (index == 1)
+            set_subs(a, "");
+        else if (index >= 2 && index - 2 < a->menu_nlangs)
+            set_subs(a, a->menu_langs[index - 2]);
+        return;
+    }
     const struct tv_channel *c = a->menu_ch;
     const struct tv_channel *p = playing(a);
     switch (index) {
@@ -2609,10 +2775,13 @@ static void press_rail(struct app *a, int i)
 {
     switch (i) {
     case RB_EE: case RB_FAV: case RB_WTV: case RB_WRADIO: set_tab(a, i); break;
+    case RB_HIDDEN: toggle_hidden(a); break;
     case RB_STOP: stop_or_play(a); break;
     case RB_MUTE: toggle_mute(a); break;
     case RB_FULL: set_fullscreen(a, true); break;
     case RB_GUIDE: toggle_guide(a); break;
+    case RB_SOUND: sound_menu(a); break;
+    case RB_SUBS: subs_menu(a); break;
     case RB_SET: set_open(a); break;
     case RB_HELP: help_open(a); break;
     default: break;
@@ -2775,6 +2944,19 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             fav_drag_to(a);
             return;
         }
+        if (a->guide_grab >= 0) {                           /* the guide's thumb is held */
+            int top = wlsbar_drag(&a->guide_sb, (int)a->py, a->guide_grab);
+            if (top != a->guide_top) {
+                a->guide_top = LM_MAX(0, top);
+                w->redraw = true;
+            }
+            return;
+        }
+        bool ghot = a->guide && a->guide_sb.n && wlsbar_has(&a->guide_sb, a->px, a->py);
+        if (ghot != a->guide_sb_hot) {
+            a->guide_sb_hot = ghot;
+            w->redraw = true;
+        }
         if (a->sb_grab >= 0) {
             struct wlsbar s = list_sbar(a);
             a->top = wlsbar_drag(&s, (int)a->py, a->sb_grab);
@@ -2804,6 +2986,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (args[3].u != 1) {
         wlrail_release(&a->ran);
         a->sb_grab = -1;
+        a->guide_grab = -1;
         if (a->fdrag >= 0 && button == 272) {
             int r = a->fdrag;
             a->fdrag = -1;
@@ -2869,6 +3052,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         }
     }
     a->search_focus = false;
+    if (in_guide(a, a->px, a->py) && a->guide_sb.n) {      /* the guide's scroll bar: its thumb taken, or a page */
+        int top = a->guide_top, r = wlsbar_press(&a->guide_sb, a->px, a->py, &top, &a->guide_grab);
+        if (r) {
+            if (r == 2)
+                a->guide_top = LM_MAX(0, top);
+            return;
+        }
+    }
     if (in_guide(a, a->px, a->py)) {                        /* a programme: its description opens (again: the one on the air) */
         if (a->guide_bell.i >= 0 && a->px >= a->guide_bell.x && a->px < a->guide_bell.x + a->guide_bell.w && a->py >= a->guide_bell.y &&
             a->py < a->guide_bell.y + a->guide_bell.h) {
@@ -3064,6 +3255,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         toggle_guide(a);
     } else if (c == 'a') {
         cycle_sound(a);
+    } else if (c == 'h') {
+        toggle_hidden(a);
     } else if (c == 'c') {
         cycle_subs(a);
     } else if (c == 'r' && a->guide) {                      /* a reminder for the programme opened, else the next one */
@@ -3702,6 +3895,7 @@ int main(int argc, char **argv)
     static struct app a;
     a.hover = a.row_hover = a.star_hover = a.sb_grab = -1;
     a.fdrag = -1;
+    a.guide_grab = -1;
     a.help_hover = a.help_down = -1;
     struct tv_list last = { 0 };                            /* the channel played last (whole: a world list's or a search's may not be here yet) */
     tvconf_load(&a.conf, &a.list[TAB_FAV], &last);

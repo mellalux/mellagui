@@ -384,6 +384,110 @@ double st_eur(const struct stocks *s, const char *cur)
     return minor ? r / 100.0 : r;
 }
 
+/* ---------------------------------------------------------------- the currency of the totals ---------------------------------------------------------------- */
+
+static long long ns_of(const char *path, off_t *size);
+
+bool st_wconf_get(const struct stocks *s, const char *key, char *out, size_t n)
+{
+    FILE *f = fopen(s->wconf, "r");
+    if (!f)
+        return false;
+    char line[256];
+    size_t kl = strlen(key);
+    bool found = false;
+    while (!found && fgets(line, sizeof(line), f))
+        if (!strncmp(line, key, kl) && line[kl] == '=') {
+            snprintf(out, n, "%s", line + kl + 1);
+            out[strcspn(out, "\r\n")] = 0;
+            found = true;
+        }
+    fclose(f);
+    return found;
+}
+
+bool st_wconf_put(struct stocks *s, const char *key, const char *value)
+{
+    char lines[40][256];
+    int nl = 0;
+    FILE *f = fopen(s->wconf, "r");
+    size_t kl = strlen(key);
+    if (f) {
+        while (nl < 38 && fgets(lines[nl], sizeof(lines[0]), f))
+            if (!(!strncmp(lines[nl], key, kl) && lines[nl][kl] == '=') && lines[nl][0] != '#')
+                nl++;
+        fclose(f);
+    }
+    char tmp[560], dir[512];
+    snprintf(dir, sizeof(dir), "%s", s->wconf);
+    char *sl = strrchr(dir, '/');
+    if (sl) {
+        *sl = 0;
+        make_dirs(dir);
+    }
+    snprintf(tmp, sizeof(tmp), "%s.%d.part", s->wconf, (int)getpid());
+    f = fopen(tmp, "w");
+    if (!f)
+        return false;
+    fputs("# mellagui-stocks: the window and the totals\n", f);
+    for (int i = 0; i < nl; i++)
+        fputs(lines[i], f);
+    fprintf(f, "%s=%s\n", key, value);
+    if (fclose(f) != 0 || rename(tmp, s->wconf) != 0) {
+        unlink(tmp);
+        return false;
+    }
+    s->wconf_ns = ns_of(s->wconf, NULL);
+    return true;
+}
+
+static void total_read(struct stocks *s)
+{
+    char v[16];
+    s->total[0] = 0;
+    if (st_wconf_get(s, "total", v, sizeof(v)) && (!strcmp(v, "EUR") || !strcmp(v, "USD")))
+        memcpy(s->total, v, 4);
+}
+
+const char *st_total_cur(const struct stocks *s)
+{
+    if (s->total[0])
+        return s->total;
+    int usd = 0, other = 0;
+    for (int i = 0; i < s->n; i++) {
+        if (s->item[i].qty <= 0.0)
+            continue;
+        const struct st_meta *m = st_meta_of(s, s->item[i].sym);
+        if (!m || !m->currency[0])                                      /* (its currency is not known yet: it does not count) */
+            continue;
+        if (!strcmp(m->currency, "USD"))
+            usd++;
+        else
+            other++;
+    }
+    return usd > other ? "USD" : "EUR";
+}
+
+double st_total_rate(const struct stocks *s)
+{
+    return st_eur(s, st_total_cur(s));
+}
+
+const char *st_total_sign(const struct stocks *s)
+{
+    return strcmp(st_total_cur(s), "USD") ? "\xe2\x82\xac" : "$";
+}
+
+bool st_total_set(struct stocks *s, const char *currency)
+{
+    if (strcmp(currency, "EUR") && strcmp(currency, "USD"))
+        return false;
+    if (!st_wconf_put(s, "total", currency))
+        return false;
+    snprintf(s->total, sizeof(s->total), "%s", currency);
+    return true;
+}
+
 int st_open(const struct stocks *s, const char *sym, time_t now)
 {
     const struct st_meta *m = st_meta_of(s, sym);
@@ -540,6 +644,14 @@ static int wanted(const struct stocks *s, char (*out)[24], int max)
             have |= !strcmp(out[k], fx);
         if (!have && n < max)
             snprintf(out[n++], 24, "%s", fx);
+    }
+    char tfx[24];
+    if (s->n && fx_symbol(st_total_cur(s), tfx, sizeof(tfx))) {         /* (the rate the totals are divided by) */
+        bool have = false;
+        for (int k = 0; k < n; k++)
+            have |= !strcmp(out[k], tfx);
+        if (!have && n < max)
+            snprintf(out[n++], 24, "%s", tfx);
     }
     return n;
 }
@@ -744,7 +856,10 @@ void st_init(struct stocks *s, int spark_every)
     s->want_range = ST_1D;
     dir_of(s->dir, sizeof(s->dir), "XDG_CACHE_HOME", ".cache", "/stocks");
     dir_of(s->conf, sizeof(s->conf), "XDG_CONFIG_HOME", ".config", "/stocks.conf");
+    dir_of(s->wconf, sizeof(s->wconf), "XDG_CONFIG_HOME", ".config", "/stocks-window.conf");
     s->conf_ns = ns_of(s->conf, &s->conf_size);
+    s->wconf_ns = ns_of(s->wconf, NULL);
+    total_read(s);
     conf_read(s);
     read_meta(s);
     for (int b = 0; b < 4; b++)
@@ -820,6 +935,12 @@ static void fired_read(struct stocks *s);
 bool st_tick(struct stocks *s, time_t now)
 {
     bool changed = conf_changed(s);
+    long long wns = ns_of(s->wconf, NULL);
+    if (wns != s->wconf_ns) {                                           /* (the window or the card chose the currency of the totals) */
+        s->wconf_ns = wns;
+        total_read(s);
+        changed = true;
+    }
     long long fns = s->fired_ns;
     fired_read(s);
     changed |= fns != s->fired_ns;

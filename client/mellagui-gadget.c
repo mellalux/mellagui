@@ -2027,7 +2027,7 @@ static double stocks_day(const struct stocks *s, double *value, int *held)
         (*held)++;
         const struct st_quote *q = st_quote_of(s, it->sym);
         const struct st_meta *m = st_meta_of(s, it->sym);
-        double rate = m ? st_eur(s, m->currency) : NAN;
+        double rate = m ? st_eur(s, m->currency) / st_total_rate(s) : NAN;   /* (into the totals' currency: stocks.h) */
         if (!q || !isfinite(q->price) || !isfinite(rate))
             continue;
         known++;
@@ -2049,7 +2049,7 @@ static void paint_stocks(struct app *a)
     double value, day = stocks_day(s, &value, &held);
     if (held && isfinite(day)) {                                        /* the holdings' day in the title bar */
         char t[48];
-        snprintf(t, sizeof(t), "%+.2f \xe2\x82\xac", day);
+        snprintf(t, sizeof(t), "%+.2f %s", day, st_total_sign(s));
         pill_badge(w, t, w->bw - 12, stocks_colour(day));
     }
     a->st_rows = 0;

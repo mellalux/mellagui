@@ -105,8 +105,9 @@ struct stocks {
     bool search_failed;
     int spark_every;                    /* seconds */
     bool failed;                        /* the last fetch of the prices gave nothing */
-    char dir[512], conf[512];
-    long long conf_ns;
+    char dir[512], conf[512], wconf[512];       /* wconf: stocks-window.conf, the settings of the window and the totals (KEY=VALUE lines) */
+    long long conf_ns, wconf_ns;
+    char total[4];                      /* the currency of the totals: "EUR" or "USD", empty = chosen by what is held */
     off_t conf_size;
     /* (inside: the fetches and what was read) */
     struct st_fetch f_spark, f_meta, f_chart, f_search;
@@ -149,6 +150,17 @@ const struct st_quote *st_quote_of(const struct stocks *s, const char *sym);
 const struct st_meta *st_meta_of(const struct stocks *s, const char *sym);
 /* How many euros a unit of `currency` is (1 for EUR; GBp = pence), NAN when the rate is not known yet. */
 double st_eur(const struct stocks *s, const char *currency);
+
+/* The currency the totals are shown in: "EUR" or "USD". Set with st_total_set (kept as `total=` in stocks-window.conf, so the window and the card
+ * agree); not set: USD when most of the holdings are quoted in USD, else EUR. st_total_rate = euros in one unit of it (NAN while its rate is unknown),
+ * which the totals divide the euros by; `st_total_sign` = "\xe2\x82\xac" or "$". */
+const char *st_total_cur(const struct stocks *s);
+double st_total_rate(const struct stocks *s);
+const char *st_total_sign(const struct stocks *s);
+bool st_total_set(struct stocks *s, const char *currency);
+/* A line KEY=VALUE of stocks-window.conf: read (false when there is none) and written (the other lines stay). */
+bool st_wconf_get(const struct stocks *s, const char *key, char *out, size_t n);
+bool st_wconf_put(struct stocks *s, const char *key, const char *value);
 /* Is the symbol's market open at `now` (from its trading hours; crypto always)? -1 = not known. */
 int st_open(const struct stocks *s, const char *sym, time_t now);
 /* A price with the symbol's decimals ("181.56", "0.0123", "46 341.57"). */

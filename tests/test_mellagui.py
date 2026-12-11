@@ -24798,6 +24798,8 @@ class TestStocks(Base):
                 st[f[0]] = l[len(f[0]) + 1:]
             elif f[0] == 'cbtn':
                 st.setdefault('cbtn', {})[int(f[1])] = (int(f[2]), int(f[3]))
+            elif f[0] == 'cur':
+                st['cur'] = [f[1]] + [int(v) for v in f[2:]]
             elif f[0] in ('fields', 'alerts', 'split'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:] if '=' in x)
         return st
@@ -24926,8 +24928,8 @@ class TestStocks(Base):
         st = self.wait(lambda s: s['state']['prompt'] == 'none' and s['row']['BTC-USD']['qty'] == '0.5' and s['row']['BTC-USD']['cost'] == '40000')
         with open(self.conf) as fh:
             self.assertIn('BTC-USD 0.5 40000', fh.read())
-        st = self.wait(lambda s: s['worth']['known'] == '1')                # 0.5 x 50000 x 0.9 = 22500, today +450, gain 4500
-        self.assertEqual((st['worth']['value'], st['worth']['day'], st['worth']['gain']), ('22500.00', '450.00', '4500.00'))
+        st = self.wait(lambda s: s['worth']['known'] == '1')                # only USD held: the totals are in USD, 0.5 x 50000 = 25000, today +500, gain 5000
+        self.assertEqual((st['cur'][0], st['worth']['value'], st['worth']['day'], st['worth']['gain']), ('USD', '25000.00', '500.00', '5000.00'))
         # moved up twice with Ctrl+Up
         for _ in range(2):
             ctl.key(self.CTRL, True)
@@ -25017,6 +25019,25 @@ class TestStocks(Base):
             end = time.time() + 5
             while time.time() < end and self.alerts_pid():
                 time.sleep(0.05)
+
+    def test_the_totals_are_in_dollars_when_the_holdings_are_and_the_switch_changes_it(self):
+        self.launch(conf='AAPL 10 150\nNVDA 4\nSAP.DE\n', size='1000x500')
+        # AAPL, NVDA in USD (the fake has no NVDA price: unknown) -> USD; 10 x 200 = 2000, the card's list header says so too
+        st = self.wait(lambda s: s['worth']['known'] == '1' and s['row']['AAPL']['name'] == 'Apple Inc.')
+        self.assertEqual((st['cur'][0], st['worth']['value'], st['worth']['day'], st['worth']['gain']), ('USD', '2000.00', '100.00', '500.00'))
+        ctl.tap(self.TWO)
+        st = self.wait(lambda s: s['state']['view'] == 'portfolio' and s['cur'][3] > 0)
+        # to euros: 2000 x 0.9 = 1800, kept in stocks-window.conf
+        eur = st['cur'][1:5]
+        self.click(eur[0] + eur[2] // 2, eur[1] + eur[3] // 2)
+        st = self.wait(lambda s: s['cur'][0] == 'EUR' and s['worth']['value'] == '1800.00')
+        self.assertEqual((st['worth']['day'], st['worth']['gain']), ('90.00', '450.00'))
+        wconf = os.path.join(self.cfg, 'mellagui', 'stocks-window.conf')
+        self.assertIn('total=EUR\n', open(wconf).read())
+        usd = st['cur'][5:9]
+        self.click(usd[0] + usd[2] // 2, usd[1] + usd[3] // 2)
+        st = self.wait(lambda s: s['cur'][0] == 'USD' and s['worth']['value'] == '2000.00')
+        self.assertIn('total=USD\n', open(wconf).read())
 
     def test_a_row_is_dragged_to_another_place(self):
         self.launch(conf='AAPL 10 150\nLHV1T.TL\nSAP.DE 2\nBTC-USD\n', size='1000x500')

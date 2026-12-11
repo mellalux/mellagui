@@ -109,7 +109,7 @@ static const struct { const char *name, *desc, *colors; } presets[] = {
       "icon-launcher=#63a0bf icon-camera=#ca3f5b icon-record=#bd4c36 icon-monitor=#1f8671 icon-overview=#59d4d8 "
       "icon-keyboard=#5f757a icon-bell=#c2a02e icon-bluetooth=#2e74c4 icon-shot=#bf4860 icon-disk=#23945c "
       "icon-display=#5894d8 icon-archive=#a07e44 icon-paint=#ca3f5b icon-cards=#32835a icon-mahjong=#247968 "
-      "icon-crate=#9f7835 icon-reversi=#26734d icon-tv=#3a6ea5 icon-weather=#3d8fbf icon-music=#c4566f icon-photos=#c97a2a icon-blocks=#2e74c4 icon-chess=#4973a2 icon-cube=#329262 "
+      "icon-crate=#9f7835 icon-reversi=#26734d icon-tv=#3a6ea5 icon-weather=#3d8fbf icon-music=#c4566f icon-photos=#c97a2a icon-draughts=#a34a33 icon-blocks=#2e74c4 icon-chess=#4973a2 icon-cube=#329262 "
       "icon-cat=#cc9638 icon-server=#4a87a5 icon-cctv=#366d88 icon-timer=#c6482e icon-note=#c8a42f icon-home=#22907a "
       "btn-green=#43966d btn-green-lit=#59b587 btn-blue=#4675ab btn-blue-lit=#5e8fc7 btn-amber=#af9643 "
       "btn-amber-lit=#cab05a btn-teal=#379280 btn-teal-lit=#4dad9a btn-purple=#6b91bc btn-purple-lit=#8caacc "

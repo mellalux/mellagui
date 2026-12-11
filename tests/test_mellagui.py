@@ -29133,6 +29133,298 @@ class TestChessAI(unittest.TestCase):
         self.assertNotIn('no legal move', r.stdout)
 
 
+class TestDraughtsRules(unittest.TestCase):
+    """client/draughts.c and client/draughtsai.c, the rules and the search of the draughts game (Estonian kabe, the rules of Russian draughts),
+    through build/draughts-test (no compositor needed), and the rules against tests/draughts_ref.py, a second engine written apart."""
+    EXE = os.path.join(ROOT, 'build', 'draughts-test')
+    START = 'W:Wa1,c1,e1,g1,b2,d2,f2,h2,a3,c3,e3,g3:Bb6,d6,f6,h6,a7,c7,e7,g7,b8,d8,f8,h8'
+
+    def setUp(self):
+        if not os.path.exists(self.EXE):
+            self.skipTest('draughts-test not built')
+        sys.path.insert(0, HERE)
+        import draughts_ref
+        self.ref = draughts_ref
+
+    def test_the_rules_and_the_search(self):
+        r = subprocess.run([self.EXE], capture_output=True, text=True, timeout=180)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr)
+        self.assertIn('draughts-test: ok', r.stdout)
+        self.assertIn('0 failed', r.stdout)
+
+    def test_the_start_counted_by_both_engines(self):
+        b, s = self.ref.parse(self.START)
+        for d in range(1, 6):
+            c = int(subprocess.run([self.EXE, '--perft', 'start', str(d)], capture_output=True, text=True, timeout=60).stdout)
+            self.assertEqual(c, self.ref.perft(b, s, d), 'depth %d' % d)
+
+    def test_random_positions_have_the_same_moves_in_both_engines(self):
+        fens = subprocess.run([self.EXE, '--random', '120', '17'], capture_output=True, text=True, timeout=60).stdout.split()
+        self.assertEqual(len(fens), 120)
+        kings = captures = 0
+        for fen in fens:
+            got = subprocess.run([self.EXE, '--moves', fen], capture_output=True, text=True, timeout=30).stdout.split()
+            b, s = self.ref.parse(fen)
+            want = sorted(self.ref.text(m) for m in self.ref.moves(b, s))
+            self.assertEqual(sorted(got), want, fen)
+            c = int(subprocess.run([self.EXE, '--perft', fen, '2'], capture_output=True, text=True, timeout=30).stdout)
+            self.assertEqual(c, self.ref.perft(b, s, 2), fen)
+            kings += 'K' in fen
+            captures += bool(want) and ':' in want[0]
+        self.assertGreater(kings, 30)                                   # (the positions are worth it: kings and captures among them)
+        self.assertGreater(captures, 10)
+
+    def test_a_short_match_ends(self):
+        r = subprocess.run([self.EXE, '--match', 'd1', 'd2', '2'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr)
+        self.assertIn('d1 against d2', r.stdout)
+        self.assertNotIn('no legal move', r.stdout)
+
+
+class TestDraughts(Base):
+    """client/mellagui-draughts.c: the draughts window (rules draughts.c, search draughtsai.c). Through its dump (MELLAGUI_DRAUGHTS_DUMP: the
+    state, the position, the legal moves, the moves, the move list's bar, the buttons) and the compositor's pointer and keys."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-draughts')
+    K = dict(n=49, u=22, h=35, f=33, l=38, b=48, w=17, esc=1, enter=28, up=103, down=108, left=105, right=106, f1=59,
+             **{str(i): 2 + i - 1 for i in range(1, 10)}, **{'0': 11})
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-draughts not built')
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('mellagui-draughts selftest ok', r.stdout)
+
+    def start(self, *args, cfg=None, size='900x430'):
+        for w in ctl.windows()['windows']:
+            self.assertNotEqual(w['app_id'], 'mellagui.draughts', 'a window of an earlier test is still open')
+        self.dump = os.path.join(tmp, 'draughts-%d.dump' % int(time.time() * 1000))
+        self.cfg = cfg or tempfile.mkdtemp(prefix='draughts-cfg-', dir=tmp)
+        self.addCleanup(shutil.rmtree, self.cfg, ignore_errors=True)
+        p = subprocess.Popen([self.EXE, '--size', size, '--delay', '0'] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, MELLAGUI_DRAUGHTS_DUMP=self.dump, XDG_CONFIG_HOME=self.cfg))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.draughts'), 'the window did not appear')
+        self.wait(lambda s: 'state' in s)
+        return p
+
+    def state(self):
+        st = {'move': [], 'btn': {}, 'cbtn': {}, 'sbar': {}, 'rank': {}}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return {}
+        for l in lines:
+            f = l.split(' ')
+            if f[0] in ('state', 'lay'):
+                st[f[0]] = dict(x.split('=', 1) for x in f[1:] if '=' in x)
+            elif f[0] == 'fen':
+                st['fen'] = f[1]
+            elif f[0] == 'legal':
+                st['legal'] = f[1:]
+            elif f[0] == 'move':
+                st['move'].append(f[2])
+            elif f[0] == 'rank':
+                st['rank'][int(f[1])] = l[7:]
+            elif f[0] == 'btn':
+                st['btn'][f[1]] = dict(x.split('=', 1) for x in f[2:])
+            elif f[0] == 'cbtn':
+                st['cbtn'][int(f[1])] = [int(v) for v in f[2:]]
+            elif f[0] == 'sbar':
+                st['sbar'][f[1]] = [int(v) for v in f[2:]]
+        return st
+
+    def wait(self, pred, timeout=8.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.state()
+            try:
+                if st and 'state' in st and pred(st):
+                    return st
+            except (KeyError, ValueError, IndexError):
+                pass
+            time.sleep(0.05)
+        self.fail('the state never became right: %r' % (self.state(),))
+
+    def win(self):
+        return [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.draughts'][0]
+
+    def at(self, sq):
+        """The middle of a square (like 'c3') on the screen."""
+        st = self.state()
+        L, flipped = st['lay'], st['state']['flipped'] == '1'
+        cs, bx, by = int(L['cs']), int(L['bx']), int(L['by'])
+        f, r = ord(sq[0]) - ord('a'), int(sq[1]) - 1
+        col, row = (7 - f, r) if flipped else (f, 7 - r)
+        w = self.win()
+        return w['x'] + bx + col * cs + cs // 2, w['y'] + by + row * cs + cs // 2
+
+    def click(self, sq):
+        ctl.click(*self.at(sq))
+        time.sleep(0.05)
+
+    def key(self, name):
+        ctl.tap(self.K[name])
+
+    def button(self, name):
+        b = self.state()['btn'][name]
+        w = self.win()
+        ctl.click(w['x'] + int(b['x']) + int(b['w']) // 2, w['y'] + int(b['y']) + int(b['h']) // 2)
+
+    def card(self, k):
+        x, y, bw, bh = self.state()['cbtn'][k]
+        w = card_window(ctl, 'mellagui.draughts')
+        with open(self.dump) as f:
+            card = [int(v) for v in [l for l in f.read().splitlines() if l.startswith('card ')][0].split()[1:]]
+        ctl.click(w['x'] + x + bw // 2 - (card[0] - 1), w['y'] + y + bh // 2 - (card[1] - 1))
+
+    def test_a_move_by_two_clicks_and_by_dragging(self):
+        self.start('--level', '0')
+        st = self.wait(lambda s: s['state']['turn'] == 'w')
+        self.assertEqual(sorted(st['legal']), ['a3-b4', 'c3-b4', 'c3-d4', 'e3-d4', 'e3-f4', 'g3-f4', 'g3-h4'])
+        self.assertEqual(st['rank'][1], 'w w w w ')
+        self.click('c3')
+        self.wait(lambda s: s['state']['sel'] == 'c3')
+        self.click('d4')
+        st = self.wait(lambda s: s['move'] == ['c3-d4'] and s['state']['turn'] == 'b')
+        x0, y0 = self.at('f6')
+        x1, y1 = self.at('e5')
+        ctl.abs(x0, y0)
+        time.sleep(0.1)
+        ctl.button(272, True)
+        for i in range(1, 6):
+            ctl.abs(x0 + (x1 - x0) * i // 5, y0 + (y1 - y0) * i // 5)
+            time.sleep(0.03)
+        ctl.button(272, False)
+        st = self.wait(lambda s: s['move'] == ['c3-d4', 'f6-e5'])
+        self.assertEqual(st['state']['capture'], '1')                   # d4 must take e5
+        self.assertEqual(st['legal'], ['d4:f6'])
+        self.click('a3')                                                # a piece that cannot take: nothing
+        self.wait(lambda s: s['state']['sel'] == '-')
+        self.click('d4')
+        self.click('f6')
+        st = self.wait(lambda s: s['move'][-1] == 'd4:f6')
+        self.assertEqual(st['rank'][6], ' b b w b')                    # b6 d6 stay, f6 is White's now, h6
+        self.assertEqual(st['rank'][5], '. . . . ')                    # e5 was taken (a dark square: a dot)
+
+    def test_two_captures_to_one_square_are_told_apart_by_the_way(self):
+        self.start('--level', '0', '--fen', 'W:WKa1:Bb6,g3,g5,b2')
+        self.click('a1')
+        self.click('a7')                                                # two captures end there: it asks for the way
+        time.sleep(0.3)
+        st = self.state()
+        self.assertEqual((st['state']['plies'], st['state']['sel']), ('0', 'a1'))
+        self.click('f6')                                                # the way through f6: only one capture goes there
+        st = self.wait(lambda s: s['state']['plies'] == '1')
+        self.assertEqual(st['move'], ['a1:f6:h4:f2:a7'])
+        self.assertEqual(st['state']['status'], 'lost')                 # Black has nothing left
+        self.assertEqual(st['state']['prompt'], '2')
+
+    def test_the_computer_answers_and_undo_takes_two_moves_back(self):
+        self.start('--level', '1', '--white')
+        self.click('c3')
+        self.click('d4')
+        st = self.wait(lambda s: s['state']['plies'] == '2' and s['state']['thinking'] == '0')
+        self.assertEqual(st['move'][0], 'c3-d4')
+        self.key('u')
+        st = self.wait(lambda s: s['state']['plies'] == '0')
+        self.assertEqual(st['fen'], TestDraughtsRules.START)
+
+    def test_the_computer_moves_first_when_you_play_black(self):
+        self.start('--level', '2', '--black')
+        st = self.wait(lambda s: s['state']['plies'] == '1')
+        self.assertEqual((st['state']['human'], st['state']['flipped'], st['state']['turn']), ('b', '1', 'b'))
+        x, y = self.at('a1')
+        w = self.win()
+        self.assertLess(y - w['y'], 80)                                 # turned round: a1 at the top
+
+    def test_a_win_is_counted_and_saved(self):
+        self.start('--level', '1', '--white', '--fen', 'W:Wc3:Bd4')
+        self.click('c3')
+        self.click('e5')
+        st = self.wait(lambda s: s['state']['status'] == 'lost' and s['state']['won'] == '1')
+        with open(os.path.join(self.cfg, 'mellagui', 'draughts.conf')) as f:
+            conf = f.read()
+        self.assertIn('won = 1', conf)
+        self.assertIn('played = 1', conf)
+        self.card(1)                                                    # Play again
+        self.wait(lambda s: s['state']['plies'] == '0' and s['state']['prompt'] == '0')
+
+    def test_a_man_becomes_a_king(self):
+        self.start('--level', '0', '--fen', 'W:Wc7:Bh2')
+        self.click('c7')
+        self.click('d8')
+        st = self.wait(lambda s: s['state']['plies'] == '1')
+        self.assertEqual(st['rank'][8][3], 'W')
+
+    def test_the_keys_move_a_frame_and_play(self):
+        self.start('--level', '0')
+        self.key('up')                                                  # the frame starts on c3
+        self.wait(lambda s: s['state']['kb'] == 'c3')
+        self.key('enter')
+        self.wait(lambda s: s['state']['sel'] == 'c3')
+        self.key('right')                                               # d3 is a light square: the frame goes on to e3
+        self.wait(lambda s: s['state']['kb'] == 'e3')
+        self.key('up')                                                  # e4 is light: e5
+        self.wait(lambda s: s['state']['kb'] == 'e5')
+        self.key('esc')
+        self.wait(lambda s: s['state']['sel'] == '-')
+
+    def test_a_hint_and_the_level_keys(self):
+        self.start('--level', '3', '--white')
+        self.key('h')
+        st = self.wait(lambda s: s['state']['hint'] != '-', timeout=6)
+        self.assertIn(st['state']['hint'], st['legal'])
+        self.key('5')
+        self.wait(lambda s: s['state']['level'] == '5')
+        with open(os.path.join(self.cfg, 'mellagui', 'draughts.conf')) as f:
+            self.assertIn('level = 5', f.read())
+        self.key('0')
+        self.wait(lambda s: s['state']['level'] == '0' and s['state']['human'] == '-')
+
+    def test_the_move_list_has_a_scroll_bar(self):
+        self.start('--level', '0')
+        plies = 0
+        while plies < 34:
+            st = self.state()
+            if st['state']['status'] != 'ongoing':
+                break
+            m = st['legal'][0]
+            sqs = m.replace(':', '-').split('-')
+            self.click(sqs[0])
+            self.click(sqs[-1])
+            st = self.wait(lambda s: int(s['state']['plies']) == plies + 1)
+            plies += 1
+        st = self.wait(lambda s: 'moves' in s['sbar'])
+        n, vis, top, x, y, h, on = st['sbar']['moves']
+        self.assertEqual(on, 1, st['sbar'])
+        self.assertEqual(top, n - vis)                                  # the newest moves are in view
+        w = self.win()
+        ctl.abs(w['x'] + x - 60, w['y'] + y + 20)
+        time.sleep(0.1)
+        ctl.cmd('axis v -15 1')                                         # the wheel up: older moves
+        st = self.wait(lambda s: s['sbar']['moves'][2] < n - vis)
+        ctl.click(w['x'] + x, w['y'] + y + h - 4)                       # the track below the thumb: down again
+        self.wait(lambda s: s['sbar']['moves'][2] == n - vis)
+
+    def test_the_keys_card_and_a_new_game_as_black(self):
+        self.start('--level', '1', '--white')
+        self.key('f1')
+        self.wait(lambda s: s['state']['prompt'] == '3')
+        self.key('esc')
+        self.wait(lambda s: s['state']['prompt'] == '0')
+        self.key('n')
+        self.wait(lambda s: s['state']['prompt'] == '1')
+        self.key('b')
+        st = self.wait(lambda s: s['state']['human'] == 'b' and s['state']['plies'] == '1')
+        with open(os.path.join(self.cfg, 'mellagui', 'draughts.conf')) as f:
+            self.assertIn('side = 1', f.read())
+
+
 class TestNested(Base):
     """src/backend_wayland.c: `--backend wayland`, MellaGUI as a window of another compositor (WSLg ...): here the host is a headless MellaGUI."""
 

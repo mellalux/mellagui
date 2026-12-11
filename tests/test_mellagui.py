@@ -39876,7 +39876,7 @@ class TestCctv(Base):
         return p
 
     def state(self):
-        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {}, 'tsnd': {}, 'zbtn': {}, 'ubtn': {}, 'act': {}, 'lbtn': {}, 'way': {}, 'utab': {},
+        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {}, 'tsnd': {}, 'zbtn': {}, 'ubtn': {}, 'act': {}, 'lbtn': {}, 'way': {}, 'utab': {}, 'svol': {},
               'fbtn': {}, 'ffield': {}, 'fvalue': {}, 'fside': {}, 'frow': {}, 'fhost': {}}
         try:
             with open(self.dump) as f:
@@ -40437,6 +40437,39 @@ class TestCctv(Base):
         self.assertEqual(json.loads(sets[0].split(' ', 2)[2]), [{'AudioMode': 'Single', 'LeftVolume': 50, 'RightVolume': 50}])
         ctl.tap(1)                                                          # Esc closes the panel
         self.wait(lambda s: 'talk' not in s, 'closed')
+        p.terminate()
+
+    def test_the_speaker_s_volume_is_in_the_settings_too(self):
+        port, log = self.camera('')
+        p = self.start('Yard 127.0.0.1:%d admin -\n' % port)
+        self.live(1)
+        ctl.tap(2)
+        self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
+        self.settings(46, self.CAMERA)
+        st = self.wait(lambda s: 0 in s.get('svol', {}) and s['svol'][0][4] == 78, 'the slider, with the volume the camera has')
+        vx, vy, vw, vh = st['svol'][0][:4]
+        for i, b in st['ubtn'].items():                                     # it is in a row of its own
+            self.assertFalse(b[1] < vy + vh and vy < b[1] + b[3], (i, b, st['svol'][0]))
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.cctv')
+        ctl.abs(w['x'] + self.RAIL + vx + vw * 78 // 100, w['y'] + vy + vh // 2)
+        ctl.button(272, True)
+        for k in range(1, 5):
+            ctl.abs(w['x'] + self.RAIL + vx + vw * (78 - 7 * k) // 100, w['y'] + vy + vh // 2)
+            time.sleep(0.03)
+        self.wait(lambda s: s['svol'][0][4] == 50, 'the slider follows the pointer')
+        self.assertEqual(self.lines(log, 'set fVideo.Volume'), [])          # nothing is sent while it is held
+        ctl.button(272, False)
+        self.wait(lambda s: s['svol'][0][4] == 50 and s.get('setup', {}).get('open') == '1', 'the camera has the volume, the settings stay')
+        end = time.time() + 5
+        while time.time() < end and not self.lines(log, 'set fVideo.Volume'):
+            time.sleep(0.05)
+        sets = self.lines(log, 'set fVideo.Volume')
+        self.assertEqual(len(sets), 1)
+        self.assertEqual(json.loads(sets[0].split(' ', 2)[2]), [{'AudioMode': 'Single', 'LeftVolume': 50, 'RightVolume': 50}])
+        ctl.tap(1)                                                          # Esc closes the card; the T panel shows the same
+        self.wait(lambda s: 'svol' not in s or 0 not in s['svol'], 'closed')
+        ctl.tap(20)
+        self.wait(lambda s: s.get('talk', {}).get('open') == '1' and s['talk']['volume'] == '50', 'the T panel has it too')
         p.terminate()
 
     def test_the_sound_buttons_play_on_the_camera(self):

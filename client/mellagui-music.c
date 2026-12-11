@@ -27,6 +27,7 @@
 #include <limits.h>
 #include <math.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -42,12 +43,16 @@
 #include "ffaudio.h"
 #include "font.h"
 #include "img.h"
+#include "jpegenc.h"
 #include "keymap.h"
 #include "mediakeys.h"
 #include "metrics.h"
 #include "musictags.h"
+#include "netstream.h"
+#include "netstream_url.h"
 #include "pathcomp.h"
 #include "protocol.h"
+#include "smbfs.h"
 #include "theme.h"
 #include "tvplay.h"
 #include "uikit.h"
@@ -76,7 +81,7 @@
 
 enum view { V_ALBUMS, V_ARTISTS, V_SONGS, V_QUEUE, V_LISTS, V_COUNT };
 enum { B_ALBUMS, B_ARTISTS, B_SONGS, B_QUEUE, B_LISTS, B_FOLDERS, B_RESCAN, B_HELP, B_COUNT };
-enum prompt { P_NONE, P_FOLDERS, P_PICK, P_SAVE, P_DELETE, P_HELP };
+enum prompt { P_NONE, P_FOLDERS, P_PICK, P_SAVE, P_DELETE, P_HELP, P_NETADD, P_NETUSER, P_PASS };
 enum repeat { REP_OFF, REP_ALL, REP_ONE };
 enum sortkey { S_ARTIST, S_TITLE, S_ALBUM, S_YEAR, S_TIME };
 
@@ -146,6 +151,25 @@ struct app {
     char folders[MAX_FOLDERS][PATH_MAX];
     int nfolders;
     bool folders_set;                   /* music.conf names its folders (maybe none) */
+    /* the network folders (smb://, read by a thread: see "network folders") */
+    struct netjob *nj;                  /* the reading that runs (NULL none) */
+    bool nj_restart;                    /* the folders changed meanwhile: read again when it ends */
+    struct {
+        char folder[PATH_MAX];
+        int code;                       /* enum smbfs_code of the last reading */
+        char why[120];
+    } notes[MAX_FOLDERS];
+    int nnotes;
+    char ask_folder[PATH_MAX];          /* a folder whose server wants a login (asked when the reading ends) */
+    char asked[MAX_FOLDERS][200];       /* user@host whose login was not given this run (not asked again) */
+    int nasked;
+    char login_folder[PATH_MAX];        /* the folder the P_NETUSER / P_PASS card is for */
+    struct netplay *np;                 /* a helper being started for a song */
+    char net_for[PATH_MAX];             /* the network song that has (or waits for) a helper */
+    char net_url[PATH_MAX];             /* its address ("" = not yet) */
+    int net_hold;                       /* a connection that keeps the helper running */
+    bool net_wait;                      /* play it from net_at when the address comes */
+    double net_at;
     /* what is shown */
     char filter[128];
     bool search_focus;
@@ -703,6 +727,8 @@ static void cache_from_lib(struct app *a)
     qsort(a->cache, (size_t)a->ncache, sizeof(struct song), cmp_song_path);
 }
 
+static void net_begin(struct app *a);
+
 static void scan_start(struct app *a)
 {
     struct scan *s = &a->scan;
@@ -713,13 +739,17 @@ static void scan_start(struct app *a)
     lib_clear(&s->lib);
     s->files = s->read = 0;
     for (int i = a->nfolders - 1; i >= 0; i--)
-        scan_push(s, a->folders[i]);
+        if (!smbfs_is_url(a->folders[i]))
+            scan_push(s, a->folders[i]);
+    net_begin(a);
     s->on = true;
     s->started_ms = s->shown_ms = now_ms();
     a->win.redraw = true;
 }
 
 static void view_rows(struct app *a);
+static bool net_busy(struct app *a);
+static void ask_login(struct app *a, const char *folder);
 
 static void scan_done(struct app *a)
 {
@@ -732,7 +762,8 @@ static void scan_done(struct app *a)
     lib_group(&a->lib);
     for (int i = 0; i < a->lib.na; i++)
         for (int j = 0; j < old.na; j++)
-            if (old.a[j].thumb_state && !strcmp(old.a[j].name, a->lib.a[i].name) && !strcmp(old.a[j].artist, a->lib.a[i].artist)) {
+            if (old.a[j].thumb_state && !strcmp(old.a[j].name, a->lib.a[i].name) && !strcmp(old.a[j].artist, a->lib.a[i].artist) &&
+                !(old.a[j].thumb_state == 2 && old.a[j].n && smbfs_is_url(old.s[old.a[j].songs[0]].path))) {   /* (a network cover may have been made since) */
                 a->lib.a[i].thumb = old.a[j].thumb;
                 a->lib.a[i].thumb_state = old.a[j].thumb_state;
                 old.a[j].thumb = (struct lm_image){ 0 };
@@ -755,6 +786,12 @@ static void scan_done(struct app *a)
     a->ncache = 0;
     view_rows(a);
     a->win.redraw = true;
+    if (a->ask_folder[0] && (a->prompt == P_NONE || a->prompt == P_FOLDERS)) {
+        char f[PATH_MAX];
+        snprintf(f, sizeof(f), "%s", a->ask_folder);
+        ask_login(a, f);
+    }
+    a->ask_folder[0] = 0;
 }
 
 static void scan_file(struct app *a, const char *path, const struct stat *st)
@@ -832,7 +869,7 @@ static bool scan_step(struct app *a)
         }
         free(dir);
     }
-    if (!s->nd) {
+    if (!s->nd && !net_busy(a)) {
         scan_done(a);
         return true;
     }
@@ -917,8 +954,12 @@ static bool folder_picture(const char *song_path, struct lm_image *img)
     return ok;
 }
 
-static bool cover_of(const char *song_path, bool embedded, struct lm_image *thumb)
+static bool net_cover(const char *song_path, const char *album, bool embedded, struct lm_image *thumb);
+
+static bool cover_of(const char *song_path, const char *album, bool embedded, struct lm_image *thumb)
 {
+    if (smbfs_is_url(song_path))
+        return net_cover(song_path, album, embedded, thumb);
     struct lm_image img = { 0 };
     bool ok = (embedded && mtags_cover(song_path, &img)) || folder_picture(song_path, &img);
     if (ok)
@@ -937,9 +978,519 @@ static void album_thumb(struct app *a, int i)
     al->thumb_state = 2;
     for (int k = 0; k < al->n && al->thumb_state == 2 && k < 3; k++) {
         const struct song *s = &a->lib.s[al->songs[k]];
-        if (cover_of(s->path, s->cover, &al->thumb))
+        if (cover_of(s->path, s->album, s->cover, &al->thumb))
             al->thumb_state = 1;
     }
+}
+
+static int cmp_str(const void *x, const void *y);
+
+/* ================================================================ network folders ================================================================ */
+/*
+ * A folder of the library may be smb://[user@]host[:port]/share/dir. Such folders are walked by a thread of their own (net_thread) through
+ * libsmbclient (smbfs.h): the window never waits for a server. It lists the folders, compares each sound file with the cache (size and time),
+ * reads the tags of a new one in pieces (mtags_read_io), and makes the covers here: an album's stored picture or the folder's picture, cut to
+ * THUMB and kept as $XDG_CACHE_HOME/mellagui/music/covers/HASH.jpg (an empty file = there is none), so the albums' grid reads only local files.
+ * A folder that could not be read keeps its songs of the cache (a server that is off does not empty the library). A server that wants a login
+ * asks for it in a card (the password is kept for this run only). A song plays through `mellagui-music --stream` (netstream.h): a helper that
+ * gives the file out on 127.0.0.1 with byte ranges, so ffmpeg seeks in it; the window holds it while the song is the one playing.
+ */
+
+struct netjob {
+    pthread_t th;
+    int done, stop;                     /* atomic */
+    char folders[MAX_FOLDERS][PATH_MAX];
+    int n;
+    const struct song *cache;           /* (read only: the window does not change it while a job runs) */
+    int ncache;
+    char covers[PATH_MAX];
+    pthread_mutex_t mu;
+    struct song *out;                   /* found, not yet taken by the window */
+    int nout, cap;
+    int files, read;                    /* atomic */
+    int code[MAX_FOLDERS];
+    char why[MAX_FOLDERS][120];
+};
+
+struct netplay {                        /* netstream_start in a thread (it waits for the server) */
+    pthread_t th;
+    int done;                           /* atomic */
+    char path[PATH_MAX];
+    struct smb_conn conn;
+    struct smbfs_where where;
+    bool ok;
+    char url[PATH_MAX], err[200];
+};
+
+static void covers_dir(char *out, size_t n)
+{
+    char d[PATH_MAX - 32];
+    cache_dir(d, sizeof(d));
+    snprintf(out, n, "%s/covers", d);
+}
+
+static uint64_t fnv(const char *a, const char *b)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (const char *s = a; *s; s++)
+        h = (h ^ (unsigned char)*s) * 1099511628211ull;
+    if (b) {
+        h = (h ^ '\t') * 1099511628211ull;
+        for (const char *s = b; *s; s++)
+            h = (h ^ (unsigned char)*s) * 1099511628211ull;
+    }
+    return h;
+}
+
+/* the file of an album's stored cover (folder + album) or of a folder's picture (album NULL) */
+static void cover_file(const char *dir, const char *folder, const char *album, char *out, size_t n)
+{
+    snprintf(out, n, "%.3000s/%016llx.jpg", dir, (unsigned long long)fnv(folder, album));
+}
+
+static bool save_thumb(const char *file, const struct lm_image *img)
+{
+    struct lm_image t = { 0 };
+    bool ok = img && img->px && square(img, THUMB, &t);
+    size_t len = 0;
+    uint8_t *jpg = ok ? lm_jpeg_encode_xrgb(t.px, THUMB, THUMB, THUMB * 4, 85, &len) : NULL;
+    lm_img_free(&t);
+    char tmp[PATH_MAX + 8];
+    snprintf(tmp, sizeof(tmp), "%s.new", file);
+    FILE *f = fopen(tmp, "wb");                                         /* (none: an empty file, so it is not looked for again) */
+    if (f) {
+        if (jpg)
+            fwrite(jpg, 1, len, f);
+        if (fclose(f) == 0)
+            rename(tmp, file);
+    }
+    free(jpg);
+    return jpg != NULL;
+}
+
+static ssize_t net_pread(void *ud, void *buf, size_t n, uint64_t off) { return smbfs_pread(ud, buf, n, off); }
+
+static int cmp_cache_path(const void *k, const void *e) { return strcmp((const char *)k, ((const struct song *)e)->path); }
+
+static void job_put(struct netjob *j, struct song *s)
+{
+    pthread_mutex_lock(&j->mu);
+    if (j->nout == j->cap) {
+        int cap = j->cap ? j->cap * 2 : 64;
+        struct song *m = realloc(j->out, (size_t)cap * sizeof(*m));
+        if (!m) {
+            pthread_mutex_unlock(&j->mu);
+            song_free(s);
+            return;
+        }
+        j->out = m;
+        j->cap = cap;
+    }
+    j->out[j->nout++] = *s;
+    pthread_mutex_unlock(&j->mu);
+}
+
+/* one sound file of a network folder: from the cache, or its tags read; its album's cover made when there is none yet. *bare: it has no picture. */
+static void net_file(struct netjob *j, const char *dir, const struct smbfs_ent *e, bool *bare)
+{
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/%s", dir, e->name) >= (int)sizeof(path))
+        return;
+    __atomic_add_fetch(&j->files, 1, __ATOMIC_RELAXED);
+    const struct song *c = j->ncache ? bsearch(path, j->cache, (size_t)j->ncache, sizeof(struct song), cmp_cache_path) : NULL;
+    struct song n;
+    struct smbfs_file *f = NULL;
+    char err[120], cf[PATH_MAX];
+    int code;
+    if (c && c->mtime == e->mtime && c->size == e->size) {
+        n = song_copy(c);
+    } else {
+        struct mtags t;
+        memset(&t, 0, sizeof(t));
+        f = smbfs_open(path, &code, err, sizeof(err));
+        if (f) {
+            struct mtags_io io = { net_pread, f, (uint64_t)smbfs_size(f), e->name };
+            if (!mtags_read_io(&io, &t))
+                memset(&t, 0, sizeof(t));
+        }
+        __atomic_add_fetch(&j->read, 1, __ATOMIC_RELAXED);
+        memset(&n, 0, sizeof(n));
+        n.path = dupe(path);
+        n.title = dupe(t.title);
+        n.artist = dupe(t.artist);
+        n.album = dupe(t.album);
+        n.aartist = dupe(t.albumartist);
+        n.genre = dupe(t.genre);
+        n.track = t.track;
+        n.disc = t.disc;
+        n.year = t.year;
+        n.ms = t.duration_ms;
+        n.cover = t.cover;
+        snprintf(n.format, sizeof(n.format), "%s", t.format);
+        n.mtime = e->mtime;
+        n.size = e->size;
+    }
+    if (n.cover) {
+        cover_file(j->covers, dir, n.album, cf, sizeof(cf));
+        if (access(cf, F_OK) != 0) {
+            if (!f)
+                f = smbfs_open(path, &code, err, sizeof(err));
+            struct lm_image img = { 0 };
+            struct mtags_io io = { net_pread, f, (uint64_t)smbfs_size(f), e->name };
+            save_thumb(cf, f && mtags_cover_io(&io, &img) ? &img : NULL);
+            lm_img_free(&img);
+        }
+    } else {
+        *bare = true;
+    }
+    smbfs_close(f);
+    job_put(j, &n);
+}
+
+/* the picture of a folder, as folder_picture chooses it: cover / folder / front / album .jpg .jpeg .png, else any picture */
+static const char *pick_picture(const struct smbfs_ent *e, int n)
+{
+    static const char *const names[] = { "cover", "folder", "front", "album", "albumart" };
+    const char *any = NULL;
+    for (size_t k = 0; k < sizeof(names) / sizeof(names[0]); k++)
+        for (int i = 0; i < n; i++) {
+            const char *dot = strrchr(e[i].name, '.');
+            if (e[i].dir || !dot || (strcasecmp(dot, ".jpg") && strcasecmp(dot, ".jpeg") && strcasecmp(dot, ".png")))
+                continue;
+            if (!any)
+                any = e[i].name;
+            if ((size_t)(dot - e[i].name) == strlen(names[k]) && !strncasecmp(e[i].name, names[k], strlen(names[k])))
+                return e[i].name;
+        }
+    return any;
+}
+
+static void *net_thread(void *ud)
+{
+    struct netjob *j = ud;
+    for (int k = 0; k < j->n && !__atomic_load_n(&j->stop, __ATOMIC_RELAXED); k++) {
+        char **st = malloc(sizeof(char *));
+        int nst = st ? 1 : 0, cap = 1;
+        if (st)
+            st[0] = strdup(j->folders[k]);
+        bool top = true;
+        while (nst && !__atomic_load_n(&j->stop, __ATOMIC_RELAXED)) {
+            char *dir = st[--nst];
+            struct smbfs_ent *e = NULL;
+            int n = 0;
+            char err[120];
+            int code = dir ? smbfs_list(dir, &e, &n, err, sizeof(err)) : SMBFS_OTHER;
+            if (code != SMBFS_OK) {
+                if (top || code == SMBFS_NET || code == SMBFS_NOLIB) {   /* (a folder inside that is gone or shut is left out; a lost server is not) */
+                    j->code[k] = code;
+                    snprintf(j->why[k], sizeof(j->why[k]), "%s", dir ? err : "Out of memory");
+                }
+                free(dir);
+                if (top || code == SMBFS_NET || code == SMBFS_NOLIB)
+                    break;
+                continue;
+            }
+            top = false;
+            bool bare = false;
+            for (int i = 0; i < n; i++) {
+                if (e[i].dir) {
+                    if (nst == cap) {
+                        char **m = realloc(st, (size_t)(cap * 2) * sizeof(char *));
+                        if (!m)
+                            continue;
+                        st = m;
+                        cap *= 2;
+                    }
+                    char p[PATH_MAX];
+                    if (snprintf(p, sizeof(p), "%s/%s", dir, e[i].name) < (int)sizeof(p) && nst < 100000)
+                        st[nst++] = strdup(p);
+                } else if (mtags_name_ok(e[i].name)) {
+                    net_file(j, dir, &e[i], &bare);
+                }
+            }
+            const char *pic = bare ? pick_picture(e, n) : NULL;
+            char cf[PATH_MAX], pp[PATH_MAX];
+            if (pic) {
+                cover_file(j->covers, dir, NULL, cf, sizeof(cf));
+                if (access(cf, F_OK) != 0 && snprintf(pp, sizeof(pp), "%s/%s", dir, pic) < (int)sizeof(pp)) {
+                    uint8_t *data = NULL;
+                    size_t len = 0;
+                    struct lm_image img = { 0 };
+                    char why[120];
+                    bool ok = smbfs_read_all(pp, 32u << 20, &data, &len, err, sizeof(err)) == SMBFS_OK && lm_img_decode(data, len, &img, why, sizeof(why)) == 0;
+                    save_thumb(cf, ok ? &img : NULL);
+                    lm_img_free(&img);
+                    free(data);
+                }
+            }
+            free(e);
+            free(dir);
+        }
+        while (nst)
+            free(st[--nst]);
+        free(st);
+    }
+    __atomic_store_n(&j->done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+/* the songs found so far into the reading of the window */
+static void net_drain(struct app *a)
+{
+    struct netjob *j = a->nj;
+    if (!j)
+        return;
+    pthread_mutex_lock(&j->mu);
+    struct song *out = j->out;
+    int n = j->nout;
+    j->out = NULL;
+    j->nout = j->cap = 0;
+    pthread_mutex_unlock(&j->mu);
+    for (int i = 0; i < n; i++) {
+        struct song *s = a->nj_restart ? NULL : lib_add(&a->scan.lib);
+        if (s)
+            *s = out[i];
+        else
+            song_free(&out[i]);
+    }
+    free(out);
+}
+
+static void net_start(struct app *a)
+{
+    a->nj_restart = false;
+    struct netjob *j = calloc(1, sizeof(*j));
+    if (!j)
+        return;
+    for (int i = 0; i < a->nfolders; i++)
+        if (smbfs_is_url(a->folders[i]))
+            snprintf(j->folders[j->n++], PATH_MAX, "%s", a->folders[i]);
+    if (!j->n) {
+        free(j);
+        return;
+    }
+    j->cache = a->cache;
+    j->ncache = a->ncache;
+    covers_dir(j->covers, sizeof(j->covers));
+    make_dirs(j->covers);
+    pthread_mutex_init(&j->mu, NULL);
+    if (pthread_create(&j->th, NULL, net_thread, j) != 0) {
+        pthread_mutex_destroy(&j->mu);
+        free(j);
+        return;
+    }
+    a->nj = j;
+}
+
+/* a reading of the network folders; one at a time: one that runs is told to end and the new one starts after it */
+static void net_begin(struct app *a)
+{
+    if (a->nj) {
+        __atomic_store_n(&a->nj->stop, 1, __ATOMIC_RELAXED);
+        a->nj_restart = true;
+    } else {
+        net_start(a);
+    }
+}
+
+static void net_free(struct netjob *j)
+{
+    for (int i = 0; i < j->nout; i++)
+        song_free(&j->out[i]);
+    free(j->out);
+    pthread_mutex_destroy(&j->mu);
+    free(j);
+}
+
+static void net_note(struct app *a, const char *folder, int code, const char *why)
+{
+    int k = 0;
+    while (k < a->nnotes && strcmp(a->notes[k].folder, folder))
+        k++;
+    if (k == a->nnotes) {
+        if (!code || a->nnotes >= MAX_FOLDERS)
+            return;
+        a->nnotes++;
+    }
+    snprintf(a->notes[k].folder, sizeof(a->notes[k].folder), "%s", folder);
+    a->notes[k].code = code;
+    snprintf(a->notes[k].why, sizeof(a->notes[k].why), "%s", why);
+}
+
+static const char *net_why(const struct app *a, const char *folder)
+{
+    for (int k = 0; k < a->nnotes; k++)
+        if (!strcmp(a->notes[k].folder, folder) && a->notes[k].code)
+            return a->notes[k].why;
+    return NULL;
+}
+
+static void ask_login(struct app *a, const char *folder);
+
+/* true while network folders are still being read (the job is taken in when it ends) */
+static bool net_busy(struct app *a)
+{
+    struct netjob *j = a->nj;
+    if (!j)
+        return false;
+    net_drain(a);
+    if (!__atomic_load_n(&j->done, __ATOMIC_ACQUIRE))
+        return true;
+    pthread_join(j->th, NULL);
+    net_drain(a);
+    a->nj = NULL;
+    if (a->nj_restart) {                                                /* the folders changed while it read: again */
+        net_free(j);
+        net_start(a);
+        return a->nj != NULL;
+    }
+    struct scan *s = &a->scan;
+    s->files += j->files;
+    s->read += j->read;
+    /* a folder that could not be read keeps the songs it had */
+    int nfound = s->lib.n;
+    char **found = malloc((size_t)(nfound ? nfound : 1) * sizeof(char *));
+    for (int i = 0; found && i < nfound; i++)
+        found[i] = s->lib.s[i].path;
+    if (found)
+        qsort(found, (size_t)nfound, sizeof(char *), cmp_str);
+    const char *ask = NULL;
+    for (int k = 0; k < j->n; k++) {
+        net_note(a, j->folders[k], j->code[k], j->why[k]);
+        if (!j->code[k])
+            continue;
+        if (j->code[k] == SMBFS_AUTH && !ask)
+            ask = j->folders[k];
+        size_t pl = strlen(j->folders[k]);
+        for (int i = 0; i < a->ncache; i++) {
+            const struct song *c = &a->cache[i];
+            const char *key = c->path;
+            if (strncmp(c->path, j->folders[k], pl) || c->path[pl] != '/' || (found && bsearch(&key, found, (size_t)nfound, sizeof(char *), cmp_str)))
+                continue;
+            struct song *n = lib_add(&s->lib);
+            if (n)
+                *n = song_copy(c);
+        }
+    }
+    free(found);
+    if (ask)
+        snprintf(a->ask_folder, sizeof(a->ask_folder), "%s", ask);
+    net_free(j);
+    return false;
+}
+
+/* the cover made for a song of a network folder (only local files are read: they were made by the thread) */
+static bool net_cover(const char *song_path, const char *album, bool embedded, struct lm_image *thumb)
+{
+    char dir[PATH_MAX], covers[PATH_MAX], cf[PATH_MAX], err[128];
+    folder_of(song_path, dir, sizeof(dir));
+    covers_dir(covers, sizeof(covers));
+    for (int k = embedded ? 0 : 1; k < 2; k++) {
+        cover_file(covers, dir, k == 0 ? album : NULL, cf, sizeof(cf));
+        struct stat st;
+        struct lm_image img = { 0 };
+        if (stat(cf, &st) != 0 || st.st_size == 0 || lm_img_load(cf, &img, err, sizeof(err)) != 0)
+            continue;
+        if (img.w == THUMB && img.h == THUMB) {
+            *thumb = img;
+            return true;
+        }
+        bool ok = square(&img, THUMB, thumb);
+        lm_img_free(&img);
+        if (ok)
+            return true;
+        lm_img_free(thumb);
+    }
+    return false;
+}
+
+/* ---- playing a song of a network folder ---- */
+
+static void *stream_thread(void *ud)
+{
+    struct netplay *p = ud;
+    p->ok = netstream_start(&p->conn, p->where.share, p->where.path, p->url, sizeof(p->url), p->err, sizeof(p->err));
+    memset(p->conn.pass, 0, sizeof(p->conn.pass));
+    __atomic_store_n(&p->done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static void stream_release(struct app *a)
+{
+    if (a->net_hold >= 0)
+        close(a->net_hold);
+    a->net_hold = -1;
+    a->net_url[0] = a->net_for[0] = 0;
+    a->net_wait = false;
+}
+
+static void stream_begin(struct app *a)
+{
+    if (a->np || !a->net_for[0])
+        return;
+    struct netplay *p = calloc(1, sizeof(*p));
+    if (!p)
+        return;
+    snprintf(p->path, sizeof(p->path), "%s", a->net_for);
+    if (!smbfs_split(p->path, &p->where)) {
+        free(p);
+        say(a, "Not an address of a network drive");
+        return;
+    }
+    snprintf(p->conn.host, sizeof(p->conn.host), "%s", p->where.host);
+    snprintf(p->conn.user, sizeof(p->conn.user), "%s", p->where.user);
+    smbfs_get_password(p->where.host, p->where.user, p->conn.pass, sizeof(p->conn.pass));
+    p->conn.port = p->where.port;
+    if (pthread_create(&p->th, NULL, stream_thread, p) != 0) {
+        free(p);
+        return;
+    }
+    a->np = p;
+}
+
+/* the song `path` is to play from `at`: its address is asked for (start_at plays it when it comes) */
+static void stream_want(struct app *a, const char *path, double at)
+{
+    if (strcmp(a->net_for, path)) {
+        stream_release(a);
+        snprintf(a->net_for, sizeof(a->net_for), "%s", path);
+    }
+    a->net_at = at;
+    a->net_wait = true;
+    stream_begin(a);
+}
+
+static void start_at(struct app *a, double at);
+
+static bool stream_tick(struct app *a, int64_t now)
+{
+    struct netplay *p = a->np;
+    if (!p || !__atomic_load_n(&p->done, __ATOMIC_ACQUIRE))
+        return false;
+    pthread_join(p->th, NULL);
+    a->np = NULL;
+    bool mine = !strcmp(p->path, a->net_for);
+    if (mine && p->ok) {
+        snprintf(a->net_url, sizeof(a->net_url), "%s", p->url);
+        a->net_hold = netstream_hold(p->url);
+        if (a->net_wait && !a->paused && a->qcur >= 0 && !strcmp(a->q[a->qcur].path, p->path))
+            start_at(a, a->net_at);
+        a->net_wait = false;
+    } else if (mine) {
+        a->net_wait = false;
+        a->net_for[0] = 0;
+        say(a, "%s: %s", a->qcur >= 0 ? a->q[a->qcur].title : "", p->err);
+        if (a->qcur >= 0 && !a->paused) {
+            a->paused = true;
+            a->paused_at = 0;
+            if (++a->failed_row < a->nq)
+                a->next_at = now + 1200;
+        }
+    } else {
+        stream_begin(a);                                                /* (another song was chosen meanwhile) */
+    }
+    free(p);
+    return true;
 }
 
 /* a cover nobody has: the album's name's first letter on a colour of its name */
@@ -1092,7 +1643,7 @@ static void now_cover(struct app *a)
                 }
                 return;
             }
-    cover_of(path, true, &a->now_cover);
+    cover_of(path, a->q[a->qcur].album, true, &a->now_cover);
 }
 
 /* ffmpeg for the song qcur from `at` seconds */
@@ -1104,7 +1655,19 @@ static void start_at(struct app *a, double at)
     a->paused_at = at;
     if (a->qcur < 0 || a->qcur >= a->nq)
         return;
-    struct tvplay_req r = { .url = a->q[a->qcur].path, .video = false, .w = 64, .h = 36, .player = ffaudio_players() > 0 ? 0 : -1, .volume = a->volume,
+    const char *path = a->q[a->qcur].path;
+    if (smbfs_is_url(path)) {                                           /* a network song: through its helper, when it has one */
+        if (strcmp(a->net_for, path) || !a->net_url[0]) {
+            stream_want(a, path, at);
+            now_cover(a);
+            a->win.redraw = true;
+            return;
+        }
+        path = a->net_url;
+    } else if (a->net_for[0]) {
+        stream_release(a);
+    }
+    struct tvplay_req r = { .url = path, .video = false, .w = 64, .h = 36, .player = ffaudio_players() > 0 ? 0 : -1, .volume = a->volume,
                             .seek = at, .drain = true };
     char err[256];
     a->pl = tvplay_open(&r, err, sizeof(err));
@@ -1267,7 +1830,7 @@ static void q_remove(struct app *a, int k)
 /* What the player did: the next song when one ended, a message when it failed. */
 static bool player_tick(struct app *a, int64_t now)
 {
-    bool changed = false;
+    bool changed = stream_tick(a, now);
     if (a->pl && tvplay_pump(a->pl, now) && now - a->meter_ms >= 100) {    /* the level: ten pictures a second are enough */
         a->meter_ms = now;
         changed = true;
@@ -1284,6 +1847,8 @@ static bool player_tick(struct app *a, int64_t now)
     }
     if (a->pl && tvplay_state(a->pl) == TVP_FAILED) {
         say(a, "%s: %s", a->q[a->qcur].title, tvplay_error(a->pl));
+        if (a->net_for[0])
+            stream_release(a);                                          /* (a helper that is gone: a new one the next time) */
         stop_ffmpeg(a);
         a->paused = true;
         a->paused_at = 0;
@@ -1374,7 +1939,7 @@ static void list_load(struct app *a, int k)
         if (!line[0] || line[0] == '#')
             continue;
         char full[PATH_MAX];
-        if (line[0] == '/')
+        if (line[0] == '/' || smbfs_is_url(line))
             snprintf(full, sizeof(full), "%.4000s", line);
         else
             snprintf(full, sizeof(full), "%.2000s/%.2000s", d, line);
@@ -2260,14 +2825,18 @@ static void paint_folders(struct app *a)
     struct wlcard c;
     folders_rect(a, &c);
     wlcard_frame(w, &c, c.w, c.h, "Music folders", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    wlwin_text(w, c.x + WLCARD_PAD, c.y + 48, "The library is every sound file in these folders and the folders inside them.", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+    wlwin_text(w, c.x + WLCARD_PAD, c.y + 48, "The library is every sound file in these folders and the folders inside them (Network...: a share).", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     struct wlsbar sb;
     folders_sbar(a, &c, &sb);
     int right = folders_right(a, &c);
     for (int k = sb.top; k < a->nfolders && k < sb.top + sb.vis; k++) {
         int y = c.y + 76 + (k - sb.top) * ROW_H;
         wlwin_round_fill(w, c.x + WLCARD_PAD, y, right - c.x - WLCARD_PAD, ROW_H - 2, 6, lm_mix_rgb(lm_theme.background, lm_theme.text, 0.05));
-        wlwin_text(w, c.x + WLCARD_PAD + 10, y + 5, a->folders[k], 1, lm_theme.text, right - c.x - WLCARD_PAD - 50);
+        const char *why = smbfs_is_url(a->folders[k]) ? net_why(a, a->folders[k]) : NULL;
+        int ww = why ? LM_MIN(lm_font_text_width(why), (right - c.x) / 3) : 0;
+        wlwin_text(w, c.x + WLCARD_PAD + 10, y + 5, a->folders[k], 1, lm_theme.text, right - c.x - WLCARD_PAD - 50 - (why ? ww + 12 : 0));
+        if (why)
+            wlwin_text(w, right - 34 - ww, y + 5, why, 1, lm_theme.error, ww);
         bool hot = a->has_pointer && folder_x(a, &c, k, a->px, a->py);
         int xx = right - 16, yy = y + ROW_H / 2 - 1;
         wlrail_line(w, xx - 5, yy - 5, xx + 5, yy + 5, 2, hot ? lm_theme.danger : lm_theme.text_dim);
@@ -2276,9 +2845,9 @@ static void paint_folders(struct app *a)
     wlsbar_paint(w, &sb, a->fsb_grab >= 0 || (a->has_pointer && wlsbar_has(&sb, a->px, a->py)));
     if (!a->nfolders)
         wlwin_text(w, c.x + WLCARD_PAD + 10, c.y + 81, "No folders: the library is empty.", 1, lm_theme.text_dim, 0);
-    const char *labels[2] = { "Add...", "Close" };
-    uint32_t colours[2] = { lm_theme.btn_green, lm_theme.btn_blue };
-    wlcard_buttons(w, &c, labels, 2, colours, a->c_hover, a->c_down, lm_theme.on_colour);
+    const char *labels[3] = { "Add...", "Network...", "Close" };
+    uint32_t colours[3] = { lm_theme.btn_green, lm_theme.btn_teal, lm_theme.btn_blue };
+    wlcard_buttons(w, &c, labels, 3, colours, a->c_hover, a->c_down, lm_theme.on_colour);
 }
 
 struct pick_geom {
@@ -2347,6 +2916,41 @@ static void paint_save(struct app *a)
     const char *labels[2] = { "Cancel", "Save" };
     uint32_t colours[2] = { lm_theme.btn_slate, lm_theme.btn_green };
     wlcard_buttons(w, &c, labels, 2, colours, a->c_hover, a->c_down, lm_theme.on_colour);
+}
+
+/* a card of one line of text and a field: a network folder's address, a user name, a password */
+static void paint_field_card(struct app *a, const char *title, const char *text, const char *ok, bool secret)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    small_rect(a, &c);
+    wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, text, 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
+    wlwin_round_fill(w, c.x + WLCARD_PAD, c.y + 68, c.w - 2 * WLCARD_PAD, 26, 8, lm_theme.field);
+    if (secret)
+        wltext_paint_secret(w, c.x + WLCARD_PAD + 8, c.y + 73, c.w - 2 * WLCARD_PAD - 16, a->field, true, lm_theme.text, lm_theme.button_hover, lm_theme.accent);
+    else
+        wltext_paint(w, c.x + WLCARD_PAD + 8, c.y + 73, c.w - 2 * WLCARD_PAD - 16, a->field, true, lm_theme.text, lm_theme.button_hover, lm_theme.accent);
+    if (a->card_err[0])
+        wlwin_text(w, c.x + WLCARD_PAD, c.y + 100, a->card_err, 1, lm_theme.error, c.w - 2 * WLCARD_PAD);
+    const char *labels[2] = { "Cancel", ok };
+    uint32_t colours[2] = { lm_theme.btn_slate, lm_theme.btn_green };
+    wlcard_buttons(w, &c, labels, 2, colours, a->c_hover, a->c_down, lm_theme.on_colour);
+}
+
+static void paint_login(struct app *a)
+{
+    struct smbfs_where wh;
+    char text[300];
+    if (!smbfs_split(a->login_folder, &wh))
+        memset(&wh, 0, sizeof(wh));
+    if (a->prompt == P_NETUSER) {
+        snprintf(text, sizeof(text), "%s does not let a guest in. Your user name there:", wh.host);
+        paint_field_card(a, "Log in to the server", text, "Next", false);
+    } else {
+        snprintf(text, sizeof(text), "The password of %s on %s (kept until the player is closed):", wh.user, wh.host);
+        paint_field_card(a, "Log in to the server", text, "Log in", true);
+    }
 }
 
 static void paint_delete(struct app *a)
@@ -2420,6 +3024,8 @@ static void paint_help(struct app *a)
 
 /* ---- the whole ---- */
 
+static int card_btn_n(const struct app *a);
+
 static void write_dump(struct app *a)
 {
     if (!g_dump)
@@ -2469,6 +3075,10 @@ static void write_dump(struct app *a)
         fprintf(f, "playlist %s\n", a->lists[i]);
     for (int i = 0; i < a->nfolders; i++)
         fprintf(f, "folder %s\n", a->folders[i]);
+    for (int i = 0; i < a->nnotes; i++)
+        if (a->notes[i].code)
+            fprintf(f, "fnote %d %s\t%s\n", a->notes[i].code, a->notes[i].folder, a->notes[i].why);
+    fprintf(f, "net reading=%d stream=%d wait=%d url=%d for=%s\n", a->nj != NULL, a->np != NULL, a->net_wait, a->net_url[0] != 0, a->net_for);
     struct bar b;
     bar_geom(a, &b);
     fprintf(f, "bar play %d %d prev %d next %d shuffle %d repeat %d seek %d %d %d vol %d %d %d\n", b.play, b.by, b.prev, b.next, b.shuf, b.rep, b.sx, b.sy, b.sw, b.vx, b.vy, b.vw);
@@ -2481,7 +3091,8 @@ static void write_dump(struct app *a)
     wlrail_layout(&L, ys);
     for (int i = 0; i < L.n; i++)
         fprintf(f, "btn %d %d %d\n", i, L.x + WLRAIL_W / 2, ys[i] + WLRAIL_W / 2);
-    if (a->prompt == P_FOLDERS || a->prompt == P_PICK || a->prompt == P_SAVE || a->prompt == P_DELETE) {
+    if (a->prompt == P_FOLDERS || a->prompt == P_PICK || a->prompt == P_SAVE || a->prompt == P_DELETE || a->prompt == P_NETADD || a->prompt == P_NETUSER ||
+        a->prompt == P_PASS) {
         struct wlcard c;
         if (a->prompt == P_FOLDERS)
             folders_rect(a, &c);
@@ -2503,12 +3114,15 @@ static void write_dump(struct app *a)
                 fprintf(f, "fdel %d %d %d\n", k, folders_right(a, &c) - 11, c.y + 76 + (k - sb.top) * ROW_H + ROW_H / 2);
             fprintf(f, "sbar folders %d %d %d %d %d %d %d\n", sb.n, sb.vis, sb.top, sb.x + sb.w / 2, sb.y, sb.h, wlsbar_on(&sb));
         }
-        for (int k = 0; k < 2; k++) {
+        int nb = card_btn_n(a);
+        for (int k = 0; k < nb; k++) {
             int x, y, w2, h2;
-            wlcard_button_rect(&c, k, 2, &x, &y, &w2, &h2);
+            wlcard_button_rect(&c, k, nb, &x, &y, &w2, &h2);
             fprintf(f, "cbtn %d %d %d\n", k, x + w2 / 2, y + h2 / 2);
         }
-        fprintf(f, "field %s\n", a->field);
+        fprintf(f, "field %s\n", a->prompt == P_PASS ? (a->field[0] ? "***" : "") : a->field);
+        if (a->card_err[0])
+            fprintf(f, "cerr %s\n", a->card_err);
     }
     if (a->msg[0])
         fprintf(f, "msg %s\n", a->msg);
@@ -2549,6 +3163,9 @@ static void paint(struct wlwin *w)
     case P_SAVE: paint_save(a); break;
     case P_DELETE: paint_delete(a); break;
     case P_HELP: paint_help(a); break;
+    case P_NETADD: paint_field_card(a, "Add a network folder", "smb://server/share/folder - or smb://user@server/... to log in", "Add", false); break;
+    case P_NETUSER:
+    case P_PASS: paint_login(a); break;
     default: break;
     }
     write_dump(a);
@@ -2743,6 +3360,127 @@ static void pick_accept(struct app *a)
     scan_start(a);
 }
 
+static void open_netadd(struct app *a)
+{
+    a->prompt = P_NETADD;
+    snprintf(a->field, sizeof(a->field), "smb://");
+    wltext_end(a->field);
+    a->card_err[0] = 0;
+    a->c_hover = a->c_down = -1;
+}
+
+static void netadd_accept(struct app *a)
+{
+    char f[PATH_MAX];
+    snprintf(f, sizeof(f), "%s", a->field);
+    size_t l = strlen(f);
+    while (l && (f[l - 1] == ' ' || f[l - 1] == '/'))
+        f[--l] = 0;
+    char *b = f;
+    while (*b == ' ')
+        b++;
+    struct smbfs_where w;
+    if (!smbfs_split(b, &w)) {
+        snprintf(a->card_err, sizeof(a->card_err), "Write it as smb://server/share/folder");
+        return;
+    }
+    char full[PATH_MAX];
+    smbfs_join(&w, full, sizeof(full));
+    for (int i = 0; i < a->nfolders; i++)
+        if (!strcmp(a->folders[i], full)) {
+            snprintf(a->card_err, sizeof(a->card_err), "It is in the list already");
+            return;
+        }
+    if (a->nfolders >= MAX_FOLDERS) {
+        snprintf(a->card_err, sizeof(a->card_err), "That is %d folders already", MAX_FOLDERS);
+        return;
+    }
+    snprintf(a->folders[a->nfolders++], PATH_MAX, "%s", full);
+    a->ftop = a->nfolders;
+    a->folders_set = true;
+    conf_save(a);
+    a->prompt = P_FOLDERS;
+    a->c_hover = a->c_down = -1;
+    scan_start(a);
+}
+
+static void login_who(const char *folder, char *out, size_t n)
+{
+    struct smbfs_where w;
+    if (!smbfs_split(folder, &w))
+        memset(&w, 0, sizeof(w));
+    snprintf(out, n, "%s@%s", w.user, w.host);
+}
+
+/* the server of `folder` refused: a card asks for a user name (a guest was refused) or the password (none or a wrong one) */
+static void ask_login(struct app *a, const char *folder)
+{
+    struct smbfs_where w;
+    char who[200];
+    if (!smbfs_split(folder, &w))
+        return;
+    login_who(folder, who, sizeof(who));
+    for (int i = 0; i < a->nasked; i++)
+        if (!strcasecmp(a->asked[i], who))
+            return;                                                     /* (not given this run: the folder shows "Access denied", F5 asks again) */
+    snprintf(a->login_folder, sizeof(a->login_folder), "%s", folder);
+    a->field[0] = 0;
+    wltext_end(a->field);
+    a->card_err[0] = 0;
+    if (w.user[0] && smbfs_get_password(w.host, w.user, NULL, 0))
+        snprintf(a->card_err, sizeof(a->card_err), "Wrong user name or password");
+    a->c_hover = a->c_down = -1;
+    a->prompt = w.user[0] ? P_PASS : P_NETUSER;
+    a->win.redraw = true;
+}
+
+static void login_cancel(struct app *a)
+{
+    if (a->nasked < MAX_FOLDERS)
+        login_who(a->login_folder, a->asked[a->nasked++], sizeof(a->asked[0]));
+    memset(a->field, 0, sizeof(a->field));
+    a->prompt = P_NONE;
+}
+
+static void netuser_accept(struct app *a)
+{
+    char name[64];
+    size_t nl = strlen(a->field);
+    memcpy(name, a->field, nl < sizeof(name) ? nl + 1 : 1);
+    if (nl >= sizeof(name))
+        name[0] = 0;
+    struct smbfs_where w;
+    if (!name[0] || strpbrk(name, "@:/ ") || !smbfs_split(a->login_folder, &w)) {
+        snprintf(a->card_err, sizeof(a->card_err), "Give a user name");
+        return;
+    }
+    snprintf(w.user, sizeof(w.user), "%s", name);
+    char now[PATH_MAX];
+    smbfs_join(&w, now, sizeof(now));
+    for (int i = 0; i < a->nfolders; i++)                               /* the folder's address gets the user: it is asked for that one from now on */
+        if (!strcmp(a->folders[i], a->login_folder))
+            snprintf(a->folders[i], PATH_MAX, "%s", now);
+    a->folders_set = true;
+    conf_save(a);
+    net_note(a, a->login_folder, 0, "");                                /* (the old address is not in the list any more) */
+    snprintf(a->login_folder, sizeof(a->login_folder), "%s", now);
+    a->field[0] = 0;
+    wltext_end(a->field);
+    a->card_err[0] = 0;
+    a->prompt = P_PASS;
+}
+
+static void pass_accept(struct app *a)
+{
+    struct smbfs_where w;
+    if (smbfs_split(a->login_folder, &w))
+        smbfs_password(w.host, w.user, a->field);
+    memset(a->field, 0, sizeof(a->field));
+    a->prompt = P_NONE;
+    say(a, "Reading %s ...", w.host);
+    scan_start(a);
+}
+
 static void folder_remove(struct app *a, int k)
 {
     if (k < 0 || k >= a->nfolders)
@@ -2928,7 +3666,7 @@ static void songs_head_press(struct app *a)
 }
 
 /* the card's pointer: buttons, the drag of its title, a click outside closes */
-static int card_btn_n(const struct app *a) { return a->prompt == P_HELP ? 1 : 2; }
+static int card_btn_n(const struct app *a) { return a->prompt == P_HELP ? 1 : a->prompt == P_FOLDERS ? 3 : 2; }
 
 static void card_rect(const struct app *a, struct wlcard *c)
 {
@@ -2951,8 +3689,23 @@ static void card_ok(struct app *a, int k)
     case P_FOLDERS:
         if (k == 0)
             open_pick(a);
+        else if (k == 1)
+            open_netadd(a);
         else
             a->prompt = P_NONE;
+        break;
+    case P_NETADD:
+        if (k == 1)
+            netadd_accept(a);
+        else
+            a->prompt = P_FOLDERS;
+        break;
+    case P_NETUSER:
+    case P_PASS:
+        if (k == 1)
+            (a->prompt == P_PASS ? pass_accept : netuser_accept)(a);
+        else
+            login_cancel(a);
         break;
     case P_PICK:
         if (k == 1)
@@ -3029,7 +3782,10 @@ static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         if (a->prompt == P_HELP && wlhelp_press(&a->help, &c, a->px, a->py))
             return;
         if (!wlcard_has(&c, (int)a->px, (int)a->py)) {
-            a->prompt = a->prompt == P_PICK ? P_FOLDERS : P_NONE;
+            if (a->prompt == P_NETUSER || a->prompt == P_PASS)
+                login_cancel(a);
+            else
+                a->prompt = a->prompt == P_PICK || a->prompt == P_NETADD ? P_FOLDERS : P_NONE;
             return;
         }
         if (a->prompt == P_FOLDERS) {
@@ -3052,9 +3808,9 @@ static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             else if (g.rows && wlpicker_press(&a->pick, base, a->field, sizeof(a->field), g.fx, g.ly, g.fw, g.rows, a->px, a->py, args[1].u,
                                               (uint32_t)lm_metrics.double_click_ms) == WLPICKER_OPEN)
                 pick_accept(a);
-        } else if (a->prompt == P_SAVE) {
+        } else if (a->prompt == P_SAVE || a->prompt == P_NETADD || a->prompt == P_NETUSER || a->prompt == P_PASS) {
             if (a->py >= c.y + 68 && a->py < c.y + 94)
-                wltext_click(a->field, (int)a->px - (c.x + WLCARD_PAD + 8), (a->win.mods & LM_MOD_SHIFT) != 0);
+                (a->prompt == P_PASS ? wltext_click_secret : wltext_click)(a->field, (int)a->px - (c.x + WLCARD_PAD + 8), (a->win.mods & LM_MOD_SHIFT) != 0);
         }
         return;
     }
@@ -3236,6 +3992,8 @@ static void card_key(struct app *a, uint32_t ks, char c)
             a->prompt = P_NONE;
         else if (c == 'a' || ks == LM_KS_Insert)
             open_pick(a);
+        else if (c == 'n')
+            open_netadd(a);
         return;
     }
     if (a->prompt == P_DELETE) {
@@ -3243,6 +4001,22 @@ static void card_key(struct app *a, uint32_t ks, char c)
             a->prompt = P_NONE;
         else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
             delete_accept(a);
+        return;
+    }
+    if (a->prompt == P_NETADD || a->prompt == P_NETUSER || a->prompt == P_PASS) {
+        if (ks == LM_KS_Escape) {
+            if (a->prompt == P_NETADD)
+                a->prompt = P_FOLDERS;
+            else
+                login_cancel(a);
+        } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+            (a->prompt == P_NETADD ? netadd_accept : a->prompt == P_PASS ? pass_accept : netuser_accept)(a);
+        } else if (a->prompt == P_PASS && (((a->win.mods & LM_MOD_CTRL) && ks != 'v' && ks != 'V' && ks != 'a' && ks != 'A') ||
+                                           (ks == LM_KS_Delete && (a->win.mods & LM_MOD_SHIFT)))) {
+            /* a password is never copied or cut to the clipboard (as in the file manager) */
+        } else if (wltext_edit(&a->clip, a->field, sizeof(a->field), ks, a->win.mods)) {
+            a->card_err[0] = 0;
+        }
         return;
     }
     if (a->prompt == P_SAVE) {
@@ -3522,7 +4296,7 @@ static int selftest(void)
         perror("mkdtemp");
         return 1;
     }
-    int bad = mtags_selftest(dir);
+    int bad = mtags_selftest(dir) + smbfs_selftest();
     /* the albums: one folder with a record of two artists and no album artist is one album of "Various artists" */
     struct library l = { 0 };
     const char *rows[][5] = { { "/m/A/1.mp3", "One", "X", "Rec", "" }, { "/m/A/2.mp3", "Two", "Y", "Rec", "" }, { "/m/B/1.mp3", "Three", "X", "Rec", "" },
@@ -3572,6 +4346,8 @@ int main(int argc, char **argv)
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(argv[i], "--selftest"))
             return selftest();
+        if (!strcmp(argv[i], "--stream"))                               /* the helper of a network song (netstream.h starts this program so) */
+            return netstream_serve_main();
         if (!strcmp(argv[i], "--remote") && v) {
             static const char *const ok[] = { "play-pause", "play", "pause", "next", "previous", "stop" };
             for (size_t k = 0; k < sizeof(ok) / sizeof(ok[0]); k++)
@@ -3628,6 +4404,8 @@ int main(int argc, char **argv)
     a.c_hover = a.c_down = -1;
     a.rfd = -1;
     a.del_list = -1;
+    a.net_hold = -1;
+    lm_jpeg_encode_init();
     conf_load(&a);
     cache_load(&a);
     lists_read(&a);
@@ -3663,7 +4441,9 @@ int main(int argc, char **argv)
         if (a.rfd >= 0)
             pf[n++] = (struct pollfd){ .fd = a.rfd, .events = POLLIN };
         n += tvplay_poll(a.pl, pf + n, now, &timeout);
-        int want = a.scan.on ? 1 : a.pl && !a.paused ? 100 : a.next_at ? 100 : 5000;
+        int want = a.scan.on ? (a.scan.nd ? 1 : 50) : a.pl && !a.paused ? 100 : a.next_at || a.np ? 100 : 5000;
+        if (a.np)
+            want = LM_MIN(want, 50);
         if (a.msg[0] && now - a.msg_ms < 4300)
             want = LM_MIN(want, 300);
         if (timeout < 0 || timeout > want)
@@ -3674,6 +4454,9 @@ int main(int argc, char **argv)
             remote_read(&a);
     }
     stop_ffmpeg(&a);
+    stream_release(&a);
+    if (a.nj)
+        __atomic_store_n(&a.nj->stop, 1, __ATOMIC_RELAXED);            /* (not waited for: the process ends) */
     conf_save(&a);
     if (a.rfd >= 0) {
         close(a.rfd);

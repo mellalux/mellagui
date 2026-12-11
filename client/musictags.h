@@ -20,6 +20,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 struct lm_image;
 
@@ -37,6 +38,17 @@ struct mtags {
 bool mtags_read(const char *path, struct mtags *t);
 /* The stored picture decoded (XRGB); false when there is none or it cannot be decoded. */
 bool mtags_cover(const char *path, struct lm_image *img);
+/* The same for a file that is not a local one (a network drive's): `pread` reads n bytes at off (fewer at the end, -1 = an error), `size` is the
+ * file's size, `name` its name (its extension is a hint for an MP3 without a header). */
+struct mtags_io {
+    ssize_t (*pread)(void *ud, void *buf, size_t n, uint64_t off);
+    void *ud;
+    uint64_t size;
+    const char *name;
+};
+bool mtags_read_io(const struct mtags_io *io, struct mtags *t);
+bool mtags_cover_io(const struct mtags_io *io, struct lm_image *img);
+
 /* Is the name one of a sound file this reads (by its extension)? */
 bool mtags_name_ok(const char *name);
 

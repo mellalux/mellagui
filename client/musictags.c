@@ -31,6 +31,7 @@ struct cover {
 struct src {
     int fd;
     uint64_t size;
+    const struct mtags_io *io;                  /* reads through it instead of fd (a file of a network drive) */
 };
 
 static bool at(const struct src *s, uint64_t off, void *buf, size_t n)
@@ -39,7 +40,7 @@ static bool at(const struct src *s, uint64_t off, void *buf, size_t n)
         return false;
     size_t got = 0;
     while (got < n) {
-        ssize_t r = pread(s->fd, (char *)buf + got, n - got, (off_t)(off + got));
+        ssize_t r = s->io ? s->io->pread(s->io->ud, (char *)buf + got, n - got, off + got) : pread(s->fd, (char *)buf + got, n - got, (off_t)(off + got));
         if (r <= 0)
             return false;
         got += (size_t)r;
@@ -948,6 +949,8 @@ bool mtags_name_ok(const char *name)
     return false;
 }
 
+static bool parse_src(const struct src *sp, const char *path, struct mtags *t, struct cover *cv);
+
 static bool parse(const char *path, struct mtags *t, struct cover *cv)
 {
     memset(t, 0, sizeof(*t));
@@ -959,7 +962,16 @@ static bool parse(const char *path, struct mtags *t, struct cover *cv)
         close(fd);
         return false;
     }
-    struct src s = { fd, (uint64_t)st.st_size };
+    struct src s = { fd, (uint64_t)st.st_size, NULL };
+    bool ok = parse_src(&s, path, t, cv);
+    close(fd);
+    return ok;
+}
+
+static bool parse_src(const struct src *sp, const char *path, struct mtags *t, struct cover *cv)
+{
+    struct src s = *sp;
+    memset(t, 0, sizeof(*t));
     uint8_t h[12] = { 0 };
     at(&s, 0, h, MIN_SZ(12, s.size));
     bool ok = false;
@@ -999,13 +1011,34 @@ static bool parse(const char *path, struct mtags *t, struct cover *cv)
             ok = true;
         }
     }
-    close(fd);
     return ok;
 }
 
 bool mtags_read(const char *path, struct mtags *t)
 {
     return parse(path, t, NULL);
+}
+
+bool mtags_read_io(const struct mtags_io *io, struct mtags *t)
+{
+    struct src s = { -1, io->size, io };
+    return parse_src(&s, io->name ? io->name : "", t, NULL);
+}
+
+bool mtags_cover_io(const struct mtags_io *io, struct lm_image *img)
+{
+    struct mtags t;
+    struct cover cv = { .want = true };
+    struct src s = { -1, io->size, io };
+    memset(img, 0, sizeof(*img));
+    if (!parse_src(&s, io->name ? io->name : "", &t, &cv) || !cv.data) {
+        free(cv.data);
+        return false;
+    }
+    char err[128];
+    bool ok = lm_img_decode(cv.data, cv.len, img, err, sizeof(err)) == 0;
+    free(cv.data);
+    return ok;
 }
 
 bool mtags_cover(const char *path, struct lm_image *img)

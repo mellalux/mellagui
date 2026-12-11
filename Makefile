@@ -249,9 +249,9 @@ $(BUILD)/mellagui-weather: $(BUILD)/client/mellagui-weather.o $(BUILD)/client/we
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-music: $(BUILD)/client/mellagui-music.o $(BUILD)/client/musictags.o $(BUILD)/client/tvplay.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-music: $(BUILD)/client/mellagui-music.o $(BUILD)/client/musictags.o $(BUILD)/client/smbfs.o $(BUILD)/client/netstream.o $(BUILD)/client/sftp.o $(BUILD)/client/smb.o $(BUILD)/src/jpegenc.o $(BUILD)/client/tvplay.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
 $(BUILD)/mellagui-photos: $(BUILD)/client/mellagui-photos.o $(BUILD)/client/photothumb.o $(BUILD)/client/photofaces.o $(BUILD)/client/osmtiles.o $(BUILD)/client/faceid.o $(BUILD)/client/nn.o $(BUILD)/client/cctvpeople.o $(BUILD)/src/exif.o $(BUILD)/src/jpegenc.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)

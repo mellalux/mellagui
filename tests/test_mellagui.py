@@ -24755,19 +24755,20 @@ class TestMusic(Base):
         make(os.path.join(music, 'Mix', 'a.opus'), 2, 700, 'libopus', {'title': 'Mix one', 'artist': 'DJ A', 'album': 'Party'})
         make(os.path.join(music, 'Mix', 'b.ogg'), 2, 800, 'libvorbis', {'title': 'Mix two', 'artist': 'DJ B', 'album': 'Party'})
 
-    def launch(self, args=(), fresh=True):
+    def launch(self, args=(), fresh=True, net=False, extra_env=None, ready=None):
+        """net: the songs are on a "network drive" (tests/fake_smblib.c over $FAKE_SMB_ROOT) and music.conf names smb://host/share/Music."""
         for w in ctl.windows()['windows']:
             self.assertNotEqual(w['app_id'], 'mellagui.music', 'a window of an earlier test is still open')
         if fresh:
             d = tempfile.mkdtemp(prefix='music-', dir=tmp)
             self.addCleanup(shutil.rmtree, d, ignore_errors=True)
             self.d = d
-            self.music = os.path.join(d, 'Music')
+            self.music = os.path.join(d, 'smb', 'share', 'Music') if net else os.path.join(d, 'Music')
             self.songs(self.music)
             self.cfg = os.path.join(d, 'cfg')
             os.makedirs(os.path.join(self.cfg, 'mellagui'))
             with open(os.path.join(self.cfg, 'mellagui', 'music.conf'), 'w') as f:
-                f.write('folder = %s\n' % self.music)
+                f.write('folder = %s\n' % ('smb://host/share/Music' if net else self.music))
             self.pcm = os.path.join(d, 'pcm.raw')
             player = os.path.join(d, 'player')
             with open(player, 'w') as f:                   # takes the sound at the pace of a sound card and keeps it
@@ -24778,11 +24779,20 @@ class TestMusic(Base):
             self.dump = os.path.join(d, 'music.dump')
             self.env = dict(os.environ, HOME=d, XDG_CONFIG_HOME=self.cfg, XDG_CACHE_HOME=os.path.join(d, 'cache'), MELLAGUI_MUSIC_DUMP=self.dump,
                             MELLAGUI_AUDIO_PLAYER=player)
-        p = subprocess.Popen([self.EXE, '--size', '900x640'] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env)
+            lib = os.path.join(d, 'fake_smblib.so')
+            subprocess.run(['gcc', '-shared', '-fPIC', '-o', lib, os.path.join(ROOT, 'tests', 'fake_smblib.c')], check=True, timeout=60)
+            self.env.update(MELLAGUI_SMBLIB=lib, FAKE_SMB_ROOT=os.path.join(d, 'smb'))
+        env = dict(self.env)
+        for k, v in (extra_env or {}).items():
+            if v is None:
+                env.pop(k, None)
+            else:
+                env[k] = v
+        p = subprocess.Popen([self.EXE, '--size', '900x640'] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.win = wait_for_window('mellagui.music')
         self.assertIsNotNone(self.win, 'the window did not appear')
-        self.wait(lambda s: s['state'].get('scanning') == '0' and s['state'].get('songs') != '0')
+        self.wait(ready or (lambda s: s['state'].get('scanning') == '0' and s['state'].get('songs') != '0'))
         return p
 
     def state(self):
@@ -24821,7 +24831,26 @@ class TestMusic(Base):
                 st['fdel'].append((int(x), int(y)))
             elif k == 'crow':
                 st['crow'].append(rest)
+            elif k == 'net':                                                # (`for=` is last: a path with spaces)
+                head, _, path = rest.partition(' for=')
+                st['net'] = dict(kv.partition('=')[::2] for kv in head.split(' '))
+                st['net']['for'] = path
+            elif k == 'fnote':
+                st.setdefault('fnote', []).append(rest.split(' ', 1)[1].split('\t') + [rest.split(' ', 1)[0]])
+            elif k == 'cerr':
+                st['cerr'] = rest
         return st
+
+    def type(self, text):
+        """Letters, digits, '/' and ':' (Shift+;) into the field that has the focus."""
+        for ch in text:
+            if ch == '/':
+                ctl.tap(53)
+            elif ch == ':':
+                self.key(42, 39)
+            else:
+                ctl.tap(KEYCODES[ch])
+            time.sleep(0.01)
 
     def wait(self, good, timeout=20.0):
         end = time.time() + timeout
@@ -24978,6 +25007,99 @@ class TestMusic(Base):
         self.key(self.ENTER)
         self.wait(lambda s: s['state']['prompt'] == '0' and not s['playlist'])
         self.assertFalse(os.path.exists(path))
+
+    def test_a_folder_of_a_network_drive_is_read_kept_and_played(self):
+        p = self.launch(net=True)
+        st = self.wait(lambda s: s['state']['songs'] == '7' and s['state']['albums'] == '3' and s['state']['scanning'] == '0')
+        self.assertEqual(st['state']['read'], '7')
+        self.assertEqual(st['folder'], ['smb://host/share/Music'])
+        self.assertNotIn('fnote', st)
+        st = self.wait(lambda s: {a[0]: a[3] for a in s['album']} == {'Liiv ja tuul': '1', 'Waves': '1', 'Party': '2'})   # covers made by the reader
+        covers = os.path.join(self.d, 'cache', 'mellagui', 'music', 'covers')
+        self.assertEqual(len([f for f in os.listdir(covers) if os.path.getsize(os.path.join(covers, f)) > 0]), 2)   # the MP3's own one, folder.jpg
+        with open(os.path.join(self.d, 'cache', 'mellagui', 'music', 'library.tsv')) as f:
+            self.assertIn('smb://host/share/Music/Ocean/Waves/1.flac\t', f.read())
+        self.click(*self.row(st, 'Liiv ja tuul'))
+        st = self.wait(lambda s: s['state']['album'] != '-1' and len(s['row']) == 3)
+        hx, hy, _ = map(int, st['head'].split())
+        self.click(hx, hy)                                                  # Play: through `mellagui-music --stream`, ffmpeg reads http
+        st = self.wait(lambda s: s['player']['playing'] == '1' and float(s['player']['pos']) > 0.5)
+        self.assertEqual(st['net']['url'], '1')
+        self.assertEqual(st['net']['for'], 'smb://host/share/Music/Kõrb/Liiv ja tuul/01.mp3')
+        self.assertGreater(os.path.getsize(self.pcm), 48000)
+        self.key(self.RIGHT)                                                # a seek: a byte range of the same helper
+        self.wait(lambda s: float(s['player']['pos']) >= 10.5)
+        self.key(self.CTRL, self.RIGHT)                                     # the next song: a helper of its own
+        self.wait(lambda s: s['player']['cur'] == '1' and s['player']['playing'] == '1' and s['net']['for'].endswith('/02.mp3') and s['net']['url'] == '1')
+        p.kill()
+        p.wait()
+        self.launch(fresh=False)                                            # again: nothing is read, only listed
+        st = self.wait(lambda s: s['state']['scanning'] == '0' and s['state']['songs'] == '7')
+        self.assertEqual(st['state']['read'], '0')
+        self.assertEqual({a[0]: a[3] for a in self.wait(lambda s: len(s['album']) == 3 and all(a[3] != '0' for a in s['album']))['album']},
+                         {'Liiv ja tuul': '1', 'Waves': '1', 'Party': '2'})
+
+    def test_a_network_drive_that_is_off_keeps_its_songs(self):
+        p = self.launch(net=True)
+        self.wait(lambda s: s['state']['songs'] == '7' and s['state']['scanning'] == '0')
+        p.kill()
+        p.wait()
+        self.launch(fresh=False, extra_env={'FAKE_SMB_DOWN': '1'})
+        st = self.wait(lambda s: s['state']['scanning'] == '0' and 'fnote' in s)
+        self.assertEqual(st['state']['songs'], '7')                         # the cache's songs stay
+        self.assertEqual(st['fnote'][0][:2], ['smb://host/share/Music', 'The server does not answer'])
+        self.key(self.L)                                                    # the folders card says so too
+        self.wait(lambda s: s['state']['prompt'] == '1')
+
+    def test_a_network_folder_asks_for_a_login(self):
+        login = {'FAKE_SMB_USER': 'mari', 'FAKE_SMB_PASS': 'pw1'}
+        self.launch(net=True, extra_env=login, ready=lambda s: s['state']['prompt'] == '7')   # a guest is refused: a user name
+        self.type('mari')
+        self.key(self.ENTER)
+        st = self.wait(lambda s: s['state']['prompt'] == '8' and s['folder'] == ['smb://mari@host/share/Music'])
+        with open(os.path.join(self.cfg, 'mellagui', 'music.conf')) as f:
+            conf = f.read()
+        self.assertIn('folder = smb://mari@host/share/Music\n', conf)
+        self.type('bad')                                                     # a wrong password: asked again
+        st = self.wait(lambda s: s['field'] == '***')
+        self.key(self.ENTER)
+        st = self.wait(lambda s: s['state']['prompt'] == '8' and s['state']['scanning'] == '0' and s.get('cerr') == 'Wrong user name or password')
+        self.type('pw1')
+        self.key(self.ENTER)
+        st = self.wait(lambda s: s['state']['prompt'] == '0' and s['state']['songs'] == '7' and s['state']['scanning'] == '0')
+        for name in os.listdir(self.d):                                     # the password is written nowhere
+            path = os.path.join(self.d, name)
+            if os.path.isfile(path) and name != 'fake_smblib.so':
+                with open(path, 'rb') as f:
+                    self.assertNotIn(b'pw1', f.read(), name)
+        for root, dirs, files in os.walk(os.path.join(self.d, 'cfg')):
+            for n in files:
+                with open(os.path.join(root, n), 'rb') as f:
+                    self.assertNotIn(b'pw1', f.read(), n)
+        self.click(*self.row(st, 'Waves'))                                  # and it plays with that login
+        st = self.wait(lambda s: s['state']['album'] != '-1' and len(s['row']) == 2)
+        hx, hy, _ = map(int, st['head'].split())
+        self.click(hx, hy)
+        self.wait(lambda s: s['player']['playing'] == '1' and float(s['player']['pos']) > 0.3)
+
+    def test_a_network_folder_is_added_in_the_folders_card(self):
+        self.launch()
+        share = os.path.join(self.d, 'smb', 'share', 'more')
+        os.makedirs(share)
+        shutil.copy(os.path.join(self.music, 'Mix', 'a.opus'), os.path.join(share, 'x.opus'))
+        self.key(self.L)
+        st = self.wait(lambda s: s['state']['prompt'] == '1' and len(s['cbtn']) == 3)
+        self.card_click(*st['cbtn'][1])                                     # Network...
+        st = self.wait(lambda s: s['state']['prompt'] == '6' and s['field'] == 'smb://')
+        self.type('host/share/more/')
+        self.key(self.ENTER)
+        st = self.wait(lambda s: s['state']['prompt'] == '1' and len(s['folder']) == 2 and s['state']['scanning'] == '0' and s['state']['songs'] == '8')
+        self.assertEqual(st['folder'][1], 'smb://host/share/more')
+        self.card_click(*st['cbtn'][1])
+        self.wait(lambda s: s['state']['prompt'] == '6')
+        self.type('nothing')                                                 # not an address: said so
+        self.key(self.ENTER)
+        self.wait(lambda s: s['state']['prompt'] == '6' and s.get('cerr') == 'Write it as smb://server/share/folder')
 
 
 class TestPhotos(Base):
@@ -32625,6 +32747,21 @@ class TestLauncherDefaults(Base):
         self.assertEqual(open(self.path).read(), before)
         self.assertEqual(before.count('mellagui-run'), 1)                              # (Run was there under that command already)
 
+    def test_a_long_list_of_your_own_still_gets_them_and_a_full_one_says_so(self):
+        own = ''.join('Own %d = true\n' % i for i in range(32))                      # 32 lines: the old limit, all of them taken (12.2026)
+        c = self.start('mellagui-ld5', '[dock-apps]\nLauncher = [launcher] @launcher\n[launcher-apps]\n' + own)
+        c.cmd('settings launcher-defaults 1')
+        names = self.names(c)
+        for n in self.DEFAULTS + ['Overview', 'Photos', 'Draughts']:
+            self.assertIn(n, names)
+        self.assertTrue(any('MellaGUI programs added to the launcher' in l for l in c.cmd('notes')), c.cmd('notes'))
+        own = ''.join('Own %d = true\n' % i for i in range(62))                      # 62 + 2 fit; the rest are told about
+        c = self.start('mellagui-ld6', '[dock-apps]\nLauncher = [launcher] @launcher\n[launcher-apps]\n' + own)
+        c.cmd('settings launcher-defaults 1')
+        text = open(self.path).read()
+        self.assertEqual(text.count(' = '), 1 + 64)
+        self.assertTrue(any('did not fit' in l and 'full (64)' in l for l in c.cmd('notes')), c.cmd('notes'))
+
     def test_the_new_buttons_start_the_programs_and_have_their_own_icons(self):
         c = self.start('mellagui-ld4')
         c.cmd('launcher open')
@@ -35997,7 +36134,7 @@ class TestLauncherMoving(Base):
         self.assertIn('App02', [i[1] for i in d['icons']])                                       # ... and it is there
 
     def test_dropped_on_the_empty_part_of_a_short_page_it_goes_to_the_end_of_that_page(self):
-        c = self.start('mellagui-lm9', n=36)
+        c = self.start('mellagui-lm9', n=33)                                              # 32 lines: a short second page (it read 32 of 35 while that was the limit)
         d = self.info(c)
         ic = {i[1]: i[2] for i in d['icons']}
         card = d['card']

@@ -70,6 +70,7 @@ struct app {
     int chart_hover;                    /* the chart's point under the pointer, -1 */
     struct box chart_box;
     struct box rbtn[ST_RANGES];
+    struct box curbtn[2];               /* the Holdings view's EUR / USD: the currency of the totals */
     struct box dbtn[3];                 /* the detail's Holding..., Remove and Alerts... */
     int dbtn_hover;
     int rdrag;                          /* the row held by the pointer (-1 none); past 6 px it is dragged to another place */
@@ -142,8 +143,8 @@ static void pct_text(double p, char *out, size_t n)
         snprintf(out, n, "%+.2f%%", p);
 }
 
-/* Euros with groups: "12 345.67 €" (no sign) or "+1 234.56 €". */
-static void eur_text(double v, bool sign, char *out, size_t n)
+/* An amount with groups and the sign of the totals' currency: "12 345.67 €" (no sign) or "+1 234.56 $". */
+static void money_text(const char *cur_sign, double v, bool sign, char *out, size_t n)
 {
     if (!isfinite(v)) {
         snprintf(out, n, "-");
@@ -161,7 +162,7 @@ static void eur_text(double v, bool sign, char *out, size_t n)
             out[o++] = ' ';
         out[o++] = raw[i];
     }
-    snprintf(out + o, n - o, " \xe2\x82\xac");
+    snprintf(out + o, n - o, " %s", cur_sign);
 }
 
 /* ================================================================ the holdings in euros ================================================================ */
@@ -175,7 +176,7 @@ static bool holding_eur(const struct stocks *s, const struct st_item *it, double
 {
     const struct st_quote *q = st_quote_of(s, it->sym);
     const struct st_meta *m = st_meta_of(s, it->sym);
-    double rate = m ? st_eur(s, m->currency) : NAN;
+    double rate = m ? st_eur(s, m->currency) / st_total_rate(s) : NAN;        /* (into the totals' currency) */
     if (!q || !isfinite(q->price) || !isfinite(rate))
         return false;
     *value = q->price * it->qty * rate;
@@ -316,6 +317,23 @@ static int spark_w(int lw)
     return LM_CLAMP(64 + (lw - 340) / 2, 48, 200);
 }
 
+/* The place of the total in the list's header: the right part, the room the title leaves (none without holdings or room). */
+static struct box total_box(const struct app *a)
+{
+    const struct stocks *s = &a->st;
+    bool any = false;
+    for (int i = 0; i < s->n && !any; i++)
+        any = s->item[i].qty > 0.0;
+    if (!any)
+        return (struct box){ 0, 0, 0, 0 };
+    char head[64];
+    snprintf(head, sizeof(head), "Watchlist  %d", s->n);
+    int x0 = list_x() + 4 + lm_font_text_width(head) + 24, right = list_x() + list_w(a) - 6;
+    if (right - x0 < 70)
+        return (struct box){ 0, 0, 0, 0 };
+    return (struct box){ x0, (HEAD_H - LM_FONT_H) / 2, right - x0, LM_FONT_H + 4 };
+}
+
 static void paint_list(struct app *a)
 {
     struct wlwin *w = &a->win;
@@ -324,6 +342,17 @@ static void paint_list(struct app *a)
     char head[64];
     snprintf(head, sizeof(head), "Watchlist  %d", s->n);
     wlwin_text_bold(w, x0 + 4, (HEAD_H - LM_FONT_H) / 2 + 2, head, 1, lm_theme.text_bright, 0);
+    struct box tb = total_box(a);                                       /* what all you hold is worth, in euros: a click opens the Holdings view */
+    if (tb.w) {
+        struct worth wo = worth_of(s);
+        char v[64], t[96];
+        money_text(st_total_sign(s), wo.value, false, v, sizeof(v));
+        snprintf(t, sizeof(t), "%s%s", wo.known < wo.held ? "~" : "", v);
+        bool hot = a->prompt == P_NONE && a->has_pointer && in_box(tb, a->px, a->py);
+        wlwin_text_bold(w, tb.x + tb.w - lm_font_text_width(t), tb.y + 2, t, 1, hot ? lm_theme.accent : lm_theme.text_bright, 0);
+        if (tb.w > lm_font_text_width(t) + lm_font_text_width("Worth") + 8)
+            wlwin_text(w, tb.x, tb.y + 2, "Worth", 1, lm_theme.text_dim, 0);
+    }
     int rows = list_rows(a);
     a->ltop = LM_CLAMP(a->ltop, 0, LM_MAX(0, s->n - rows));
     if (!s->n) {
@@ -651,14 +680,14 @@ holding:
         st_price_text(s, sym, it->cost, cost, sizeof(cost));
         snprintf(a1, sizeof(a1), "%.10g%s%s", it->qty, it->cost > 0.0 ? " at " : "", it->cost > 0.0 ? cost : "");
         if (holding_eur(s, it, &v, &dd, &g)) {
-            eur_text(v, false, a2, sizeof(a2));
-            eur_text(dd, true, a3, sizeof(a3));
+            money_text(st_total_sign(s), v, false, a2, sizeof(a2));
+            money_text(st_total_sign(s), dd, true, a3, sizeof(a3));
             if (isfinite(g)) {
                 char gp[24];
                 double paid = v - g;
                 pct_text(paid > 0.0 ? g / paid * 100.0 : NAN, gp, sizeof(gp));
                 char ge[40];
-                eur_text(g, true, ge, sizeof(ge));
+                money_text(st_total_sign(s), g, true, ge, sizeof(ge));
                 snprintf(a4, sizeof(a4), "%s  %s", ge, gp);
             } else {
                 snprintf(a4, sizeof(a4), "no price paid");
@@ -714,6 +743,21 @@ static void paint_port(struct app *a)
     const struct stocks *s = &a->st;
     int x = list_x() + 4, right = w->bw - PAD, cw = right - x;
     wlwin_text_bold(w, x, (HEAD_H - LM_FONT_H) / 2 + 2, "Holdings", 1, lm_theme.text_bright, 0);
+    {                                                                   /* the currency of the totals: EUR | USD */
+        static const char *const CUR[2] = { "EUR", "USD" };
+        int bx = right;
+        for (int k = 1; k >= 0; k--) {
+            int bw = lm_font_text_width(CUR[k]) + 20;
+            bx -= bw;
+            a->curbtn[k] = (struct box){ bx, (HEAD_H - 24) / 2, bw, 24 };
+            bool on = !strcmp(st_total_cur(s), CUR[k]);
+            bool hot = a->prompt == P_NONE && a->has_pointer && in_box(a->curbtn[k], a->px, a->py);
+            wlwin_round_fill(w, bx, a->curbtn[k].y, bw, 24, 12, on ? lm_theme.accent : hot ? lm_theme.button_hover : lm_theme.button);
+            wlwin_text(w, bx + 10, a->curbtn[k].y + (24 - LM_FONT_H) / 2, CUR[k], 1, on ? lm_theme.on_colour : lm_theme.text, 0);
+            bx -= 4;
+        }
+        wlwin_text(w, bx - lm_font_text_width("Show in") - 6, (HEAD_H - LM_FONT_H) / 2 + 2, "Show in", 1, lm_theme.text_dim, 0);
+    }
     struct worth wo = worth_of(s);
     int idx[ST_MAX], n = held(a, idx, ST_MAX);
     if (!n) {
@@ -723,9 +767,9 @@ static void paint_port(struct app *a)
     }
     /* the totals */
     char v[64], d[64], g[64], gp[24], dp[24];
-    eur_text(wo.value, false, v, sizeof(v));
-    eur_text(wo.day, true, d, sizeof(d));
-    eur_text(wo.gain, true, g, sizeof(g));
+    money_text(st_total_sign(s), wo.value, false, v, sizeof(v));
+    money_text(st_total_sign(s), wo.day, true, d, sizeof(d));
+    money_text(st_total_sign(s), wo.gain, true, g, sizeof(g));
     pct_text(wo.value - wo.day > 0.0 ? wo.day / (wo.value - wo.day) * 100.0 : NAN, dp, sizeof(dp));
     pct_text(wo.paid > 0.0 ? wo.gain / wo.paid * 100.0 : NAN, gp, sizeof(gp));
     int ty = HEAD_H + 4;
@@ -782,9 +826,9 @@ static void paint_port(struct app *a)
         wlwin_text(w, cols[3], y + 8, t, 1, lm_theme.text, cols[4] - cols[3] - 6);
         double vv, dd, gg;
         bool ok = holding_eur(s, it, &vv, &dd, &gg);
-        eur_text(ok ? vv : NAN, false, t, sizeof(t));
+        money_text(st_total_sign(s), ok ? vv : NAN, false, t, sizeof(t));
         wlwin_text(w, cols[4], y + 8, t, 1, lm_theme.text, cols[5] - cols[4] - 6);
-        eur_text(ok ? dd : NAN, true, t, sizeof(t));
+        money_text(st_total_sign(s), ok ? dd : NAN, true, t, sizeof(t));
         wlwin_text(w, cols[5], y + 8, t, 1, change_colour(ok ? dd : NAN), cols[6] - cols[5] - 6);
         double paid = ok && isfinite(gg) ? vv - gg : NAN;
         pct_text(isfinite(paid) && paid > 0.0 ? gg / paid * 100.0 : NAN, t, sizeof(t));
@@ -1140,6 +1184,12 @@ static void write_dump(struct app *a)
     static const char *const VN[V_COUNT] = { "list", "portfolio" };
     static const char *const PN[5] = { "none", "add", "holding", "help", "alerts" };
     const char *sym = sel_sym(a);
+    {
+        struct box tb = total_box(a);
+        fprintf(f, "total %d %d %d %d\n", tb.x, tb.y, tb.w, tb.h);
+    }
+    fprintf(f, "cur %s %d %d %d %d %d %d %d %d\n", st_total_cur(s), a->curbtn[0].x, a->curbtn[0].y, a->curbtn[0].w, a->curbtn[0].h, a->curbtn[1].x,
+            a->curbtn[1].y, a->curbtn[1].w, a->curbtn[1].h);
     fprintf(f, "split x=%d list_w=%d spark=%d\n", divider_x(a), list_w(a), spark_w(list_right(a) - list_x()));
     fprintf(f, "state view=%s prompt=%s n=%d sel=%d sym=%s range=%s busy=%d card=%d failed=%d quotes=%d metas=%d armed=%d\n", VN[a->view], PN[a->prompt],
             s->n, a->sel, sym ? sym : "-", st_range_name(a->range), st_busy(s), a->card_on, s->failed, s->nq, s->nmeta, st_alerts_armed(s, time(NULL)));
@@ -1700,40 +1750,19 @@ static void row_drag_to(struct app *a)
 }
 
 /* A scroll bar of the page: true when it took the event. */
-/* stocks-window.conf beside stocks.conf: what the window looked like (list-width=PX, 0 = its share of the window) */
-static void window_conf_path(const struct app *a, char *out, size_t n)
-{
-    snprintf(out, n, "%s", a->st.conf);
-    char *sl = strrchr(out, '/');
-    size_t at = sl ? (size_t)(sl - out) + 1 : 0;
-    if (at < n)
-        snprintf(out + at, n - at, "stocks-window.conf");
-}
-
+/* stocks-window.conf beside stocks.conf (stocks.h: st_wconf_get / put): list-width=PX, 0 = its share of the window; total=EUR|USD */
 static void window_conf_read(struct app *a)
 {
-    char path[PATH_MAX + 32], line[128];
-    window_conf_path(a, path, sizeof(path));
-    FILE *f = fopen(path, "r");
-    if (!f)
-        return;
-    while (fgets(line, sizeof(line), f))
-        if (!strncmp(line, "list-width=", 11))
-            a->list_px = LM_CLAMP(atoi(line + 11), 0, 4000);
-    fclose(f);
+    char v[32];
+    if (st_wconf_get(&a->st, "list-width", v, sizeof(v)))
+        a->list_px = LM_CLAMP(atoi(v), 0, 4000);
 }
 
-static void window_conf_save(const struct app *a)
+static void window_conf_save(struct app *a)
 {
-    char path[PATH_MAX + 32], tmp[PATH_MAX + 48];
-    window_conf_path(a, path, sizeof(path));
-    snprintf(tmp, sizeof(tmp), "%s.%d.part", path, (int)getpid());
-    FILE *f = fopen(tmp, "w");
-    if (!f)
-        return;
-    fprintf(f, "# mellagui-stocks: the window\nlist-width=%d\n", a->list_px);
-    if (fclose(f) != 0 || rename(tmp, path) != 0)
-        unlink(tmp);
+    char v[16];
+    snprintf(v, sizeof(v), "%d", a->list_px);
+    st_wconf_put(&a->st, "list-width", v);
 }
 
 /* The divider between the watchlist and the detail: drag it, a double click puts it back. True when it took the event. */
@@ -1889,11 +1918,23 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         return;
     }
     if (a->view == V_PORT) {
+        for (int k = 0; k < 2; k++)
+            if (in_box(a->curbtn[k], a->px, a->py)) {
+                if (!st_total_set(&a->st, k ? "USD" : "EUR"))
+                    say(a, "The choice could not be kept");
+                a->win.redraw = true;
+                return;
+            }
         int i = port_at(a, a->px, a->py);
         if (i >= 0) {
             a->view = V_LIST;
             choose(a, i);
         }
+        return;
+    }
+    if (in_box(total_box(a), a->px, a->py)) {
+        a->view = V_PORT;
+        a->win.redraw = true;
         return;
     }
     int row = list_at(a, a->px, a->py);
@@ -2078,7 +2119,7 @@ static int selftest(void)
         bad++;
     }
     char t[40];
-    eur_text(-1234.567, true, t, sizeof(t));
+    money_text("\xe2\x82\xac", -1234.567, true, t, sizeof(t));
     if (strcmp(t, "-1 234.57 \xe2\x82\xac")) {
         fprintf(stderr, "selftest: eur_text %s\n", t);
         bad++;

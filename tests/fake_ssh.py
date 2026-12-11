@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A stand-in for `ssh -s ... sftp` ($MELLAGUI_SSH): the SFTP protocol version 3, as much as playing a file needs (init, open, fstat, read, close).
+"""A stand-in for `ssh -s ... sftp` ($MELLAGUI_SSH): the SFTP protocol version 3, as much as playing a file and reading folders needs (init, open,
+fstat, read, close, opendir, readdir, stat, lstat).
 
 The folder $FAKE_SFTP_ROOT is the root of the "server". $FAKE_SFTP_PASS: a login without that password (asked through $SSH_ASKPASS, as ssh does) fails.
 $FAKE_SSH_LOG: the arguments of every start and every file opened are appended there.
@@ -49,7 +50,18 @@ def status(ident, code):
     send(101, struct.pack('>III', ident, code, 0) + struct.pack('>I', 0))
 
 
+def attrs(st):
+    """size, permissions and times (flags 1 | 4 | 8)"""
+    return struct.pack('>IQIII', 1 | 4 | 8, st.st_size, st.st_mode & 0xffffffff, int(st.st_atime), int(st.st_mtime))
+
+
+def local(arg):
+    return os.path.join(root, os.path.normpath('/' + arg.decode().lstrip('/')).lstrip('/'))
+
+
 files = {}
+dirs = {}
+ndirs = 0
 while True:
     n, kind = struct.unpack('>IB', read(5))
     body = read(n - 1)
@@ -78,7 +90,44 @@ while True:
         else:
             status(ident, 1)
     elif kind == 4:
-        files.pop(arg).close()
+        if arg in files:
+            files.pop(arg).close()
+        else:
+            dirs.pop(arg, None)
         status(ident, 0)
+    elif kind == 11:                                        # opendir
+        path = local(arg)
+        log('opendir ' + os.path.normpath('/' + arg.decode().lstrip('/')))
+        if os.environ.get('FAKE_SSH_DOWN'):
+            sys.stderr.write('ssh: connect to host host port 22: No route to host\n')
+            sys.exit(255)
+        if not os.path.isdir(path):
+            status(ident, 2)
+            continue
+        ndirs += 1
+        h = b'd%d' % ndirs
+        dirs[h] = ['.', '..'] + sorted(os.listdir(path))
+        dirs[h + b'@'] = path
+        send(102, struct.pack('>II', ident, len(h)) + h)
+    elif kind == 12:                                        # readdir: three names a message
+        names, base = dirs.get(arg), dirs.get(arg + b'@')
+        if not names:
+            status(ident, 1)
+            continue
+        part, dirs[arg] = names[:3], names[3:]
+        body = struct.pack('>II', ident, len(part))
+        for nm in part:
+            st = os.lstat(os.path.join(base, nm))
+            b = nm.encode()
+            long_name = (('d' if os.path.isdir(os.path.join(base, nm)) and not os.path.islink(os.path.join(base, nm)) else
+                          'l' if os.path.islink(os.path.join(base, nm)) else '-') + 'rw-r--r-- 1 me me 0 Jan 1 00:00 ' + nm).encode()
+            body += struct.pack('>I', len(b)) + b + struct.pack('>I', len(long_name)) + long_name + attrs(st)
+        send(104, body)
+    elif kind in (7, 17):                                   # lstat, stat
+        try:
+            st = os.lstat(local(arg)) if kind == 7 else os.stat(local(arg))
+            send(105, struct.pack('>I', ident) + attrs(st))
+        except OSError:
+            status(ident, 2)
     else:
         status(ident, 8)

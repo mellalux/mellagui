@@ -87,6 +87,14 @@ double tvplay_position(const struct tvplay *p);
 /* Seconds of sound that have come out of the loudspeaker since tvplay_open (what went to the player less what it still holds); with
  * req.seek added, where in a file the listener is. */
 double tvplay_heard(const struct tvplay *p);
+/* Gapless: the sound of `url` follows in the same player when this one's ends (only without pictures and with req.drain). Its ffmpeg starts now
+ * and waits on its full pipe, so nothing is lost when it takes over. NULL takes it back - false when it has already begun (its first sound is
+ * on its way to the loudspeaker), or when it cannot be (pictures, no drain, the end, ffmpeg gone). A second call replaces the first. When the
+ * next file gives no sound at all, this one ends as before (TVP_ENDED). */
+bool tvplay_append(struct tvplay *p, const char *url);
+/* How many appended files have begun to be heard (0 = still the first); start = tvplay_heard() where the one heard now began. */
+int tvplay_segment(const struct tvplay *p, double *start);
+bool tvplay_next_pending(const struct tvplay *p);               /* an appended file waits or has begun but is not heard yet */
 /* Pictures shown and sound played so far (seconds of it), for the tests and the status line. */
 unsigned tvplay_frames(const struct tvplay *p);
 double tvplay_audio_seconds(const struct tvplay *p);

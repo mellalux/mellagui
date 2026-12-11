@@ -37,10 +37,12 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "ffaudio.h"
+#include "deskcard.h"
 #include "font.h"
 #include "img.h"
 #include "jpegenc.h"
@@ -52,6 +54,7 @@
 #include "netstream_url.h"
 #include "pathcomp.h"
 #include "protocol.h"
+#include "sftp.h"
 #include "smbfs.h"
 #include "theme.h"
 #include "tvplay.h"
@@ -80,7 +83,7 @@
 #define SEEK_STEP 10.0
 
 enum view { V_ALBUMS, V_ARTISTS, V_SONGS, V_QUEUE, V_LISTS, V_COUNT };
-enum { B_ALBUMS, B_ARTISTS, B_SONGS, B_QUEUE, B_LISTS, B_FOLDERS, B_RESCAN, B_HELP, B_COUNT };
+enum { B_ALBUMS, B_ARTISTS, B_SONGS, B_QUEUE, B_LISTS, B_FOLDERS, B_RESCAN, B_CARD, B_HELP, B_COUNT };
 enum prompt { P_NONE, P_FOLDERS, P_PICK, P_SAVE, P_DELETE, P_HELP, P_NETADD, P_NETUSER, P_PASS };
 enum repeat { REP_OFF, REP_ALL, REP_ONE };
 enum sortkey { S_ARTIST, S_TITLE, S_ALBUM, S_YEAR, S_TIME };
@@ -198,6 +201,15 @@ struct app {
     enum repeat repeat;
     struct tvplay *pl;
     double base;                        /* where in the song the ffmpeg that runs started */
+    char gap_path[PATH_MAX];            /* the next song given to the player to follow without a gap (tvplay_append), "" = none */
+    /* the desktop card (mellagui-gadget music): what plays, in $XDG_RUNTIME_DIR/mellagui-music.now (+ .cover.ppm) */
+    char now_sig[PATH_MAX + 64];        /* what the file says now (written again when it changes) */
+    double now_pos;                     /* the place it said, and when (CLOCK_REALTIME ms) */
+    int64_t now_at;
+    int cover_serial, cover_of;         /* the cover file's number, and the song it is of (-2 = none written) */
+    bool card_on;
+    int64_t card_ms;
+    int seg_seen;                       /* tvplay_segment() last looked at */
     bool paused;
     double paused_at;
     int volume;
@@ -1441,6 +1453,7 @@ static void stream_begin(struct app *a)
     snprintf(p->conn.user, sizeof(p->conn.user), "%s", p->where.user);
     smbfs_get_password(p->where.host, p->where.user, p->conn.pass, sizeof(p->conn.pass));
     p->conn.port = p->where.port;
+    p->conn.sftp = p->where.sftp;                                       /* (then share is "" and the path is from the server's root) */
     if (pthread_create(&p->th, NULL, stream_thread, p) != 0) {
         free(p);
         return;
@@ -1610,6 +1623,8 @@ static void stop_ffmpeg(struct app *a)
 {
     tvplay_close(a->pl);
     a->pl = NULL;
+    a->gap_path[0] = 0;
+    a->seg_seen = 0;
 }
 
 static double position(const struct app *a)
@@ -1827,6 +1842,67 @@ static void q_remove(struct app *a, int k)
     now_cover(a);
 }
 
+/* The song that will follow the one playing by itself (what step_song(a, 1, false) would start), -1 = none known now (the end with repeat off,
+ * or a new shuffled order to be made). */
+static int next_song(const struct app *a)
+{
+    if (a->qcur < 0 || !a->nq)
+        return -1;
+    if (a->repeat == REP_ONE)
+        return a->qcur;
+    int p = order_pos(a);
+    if (p < 0)
+        return -1;
+    if (p + 1 < a->nq)
+        return a->order[p + 1];
+    return a->repeat == REP_ALL && !a->shuffle ? a->order[0] : -1;
+}
+
+/* Gapless: some seconds before a song ends the next one (a file of this computer) is handed to the player, which goes on into it without a
+ * gap; when it is heard, it becomes the current song. A change of the order meanwhile takes it back. */
+static bool gapless_tick(struct app *a)
+{
+    if (!a->pl || a->paused)
+        return false;
+    double start;
+    int seg = tvplay_segment(a->pl, &start);
+    if (seg != a->seg_seen) {                                           /* the next song is heard now */
+        a->seg_seen = seg;
+        int k = next_song(a);                                           /* the song it was given for, else the same file elsewhere in the queue */
+        if (k >= 0 && (!a->gap_path[0] || strcmp(a->q[k].path, a->gap_path)))
+            k = -1;
+        for (int i = 0; i < a->nq && k < 0 && a->gap_path[0]; i++)
+            if (!strcmp(a->q[i].path, a->gap_path))
+                k = i;
+        a->gap_path[0] = 0;
+        if (k < 0) {                                                    /* (it was taken out of the queue meanwhile) */
+            stop_ffmpeg(a);
+            step_song(a, 1, false);
+            return true;
+        }
+        a->qcur = k;
+        a->base = -start;
+        a->failed_row = 0;
+        now_cover(a);
+        a->win.redraw = true;
+        return true;
+    }
+    int k = next_song(a);
+    if (a->gap_path[0] && (k < 0 || strcmp(a->q[k].path, a->gap_path))) {     /* the order changed: the wrong song is waiting */
+        if (tvplay_append(a->pl, NULL))
+            a->gap_path[0] = 0;
+        return false;
+    }
+    if (a->gap_path[0] || k < 0 || tvplay_state(a->pl) != TVP_PLAYING || smbfs_is_url(a->q[k].path) || a->net_for[0])
+        return false;
+    double len = a->q[a->qcur].ms / 1000.0;
+    if (len <= 0 || len - position(a) > 8)
+        return false;
+    if (tvplay_append(a->pl, a->q[k].path))
+        snprintf(a->gap_path, sizeof(a->gap_path), "%s", a->q[k].path);
+    return false;
+}
+
 /* What the player did: the next song when one ended, a message when it failed. */
 static bool player_tick(struct app *a, int64_t now)
 {
@@ -1835,6 +1911,7 @@ static bool player_tick(struct app *a, int64_t now)
         a->meter_ms = now;
         changed = true;
     }
+    changed |= gapless_tick(a);
     if (a->pl && !a->paused && now - a->tick_ms >= 500) {                 /* the time in the song */
         a->tick_ms = now;
         changed = true;
@@ -1931,7 +2008,7 @@ static void list_load(struct app *a, int k)
             artist[0] = 0;
             if (dash) {
                 *dash = 0;
-                snprintf(artist, sizeof(artist), "%s", title);
+                snprintf(artist, sizeof(artist), "%.*s", (int)sizeof(artist) - 1, title);
                 memmove(title, dash + 3, strlen(dash + 3) + 1);
             }
             continue;
@@ -2761,20 +2838,32 @@ static void ic_rescan(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlrail_line(w, cx + 1, cy - 6, cx - 3, cy - 2, 2, c);
 }
 
+static void ic_card(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_round_fill(w, cx - 9, cy - 7, 18, 14, 3, c);
+    wlwin_round_fill(w, cx - 7, cy - 5, 14, 10, 2, bg);
+    wlwin_round_fill(w, cx - 5, cy - 3, 5, 5, 2, c);
+    wlwin_fill(w, cx + 1, cy - 2, 4, 1, c);
+    wlwin_fill(w, cx + 1, cy + 1, 4, 1, c);
+}
+
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "Albums  1", "Artists  2", "Songs  3", "Queue  4", "Playlists  5", "Folders  L", "Read the folders again  F5", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_albums, ic_artists, ic_songs, ic_queue, ic_lists, ic_folder, ic_rescan, NULL };
-    const uint32_t base[B_COUNT] = { lm_theme.btn_rose, lm_theme.btn_purple, lm_theme.btn_blue, lm_theme.btn_teal, lm_theme.btn_amber, lm_theme.btn_green, lm_theme.btn_slate, lm_theme.btn_rose };
+    static const char *const tips[B_COUNT] = { "Albums  1", "Artists  2", "Songs  3", "Queue  4", "Playlists  5", "Folders  L", "Read the folders again  F5",
+                                               "Card on the desktop  C", "Help  F1" };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_albums, ic_artists, ic_songs, ic_queue, ic_lists, ic_folder, ic_rescan,
+                                                                                          ic_card, NULL };
+    const uint32_t base[B_COUNT] = { lm_theme.btn_rose, lm_theme.btn_purple, lm_theme.btn_blue, lm_theme.btn_teal, lm_theme.btn_amber, lm_theme.btn_green, lm_theme.btn_slate,
+                                     lm_theme.btn_teal, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_rose_lit, lm_theme.btn_purple_lit, lm_theme.btn_blue_lit, lm_theme.btn_teal_lit, lm_theme.btn_amber_lit, lm_theme.btn_green_lit,
-                                     lm_theme.btn_slate_lit, lm_theme.btn_rose_lit };
+                                     lm_theme.btn_slate_lit, lm_theme.btn_teal_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh : 400;
     L->n = B_COUNT;
     for (int i = 0; i < B_COUNT; i++)
         L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
                                          .lit = (i < V_COUNT && (int)a->view == i) || (i == B_FOLDERS && (a->prompt == P_FOLDERS || a->prompt == P_PICK)) ||
-                                                (i == B_RESCAN && a->scan.on),
+                                                (i == B_RESCAN && a->scan.on) || (i == B_CARD && a->card_on),
                                          .gap = i == B_FOLDERS, .bottom = i == B_HELP };
 }
 
@@ -2986,14 +3075,17 @@ static const char *const HP_KEYS[] = {
     "**S**  shuffle    **R**  repeat: off, all, one",
     "**1 .. 5**  the views    **Ctrl+F** or **/**  search    **Esc**  back",
     "**Delete**  in the queue: the song; in the playlists: the playlist",
-    "**L**  folders    **F5**  read the folders again    **F1**  help    **Ctrl+Q**  quit",
+    "**L**  folders    **F5**  read the folders again    **C**  the card on the desktop",
+    "**F1**  help    **Ctrl+Q**  quit",
     "The keyboard's play, next and previous keys work even when another window has the focus.",
 };
 
 static const char *const HP_MORE[] = {
     "# Good to know",
     "The folders are read again at every start and with F5. Only new and changed files are opened, so it is quick the second time.",
-    "A network drive works when it is mounted as a folder (for example with the system's file manager or /etc/fstab).",
+    "A folder of a network drive or of an SSH server is added in Folders with Network... (N): smb://server/share/folder or sftp://server/folder. Write user@server to log in as someone; a password is asked for and kept only while Music runs.",
+    "Songs follow each other without a gap when they are on this computer.",
+    "The card on the desktop (C, or the button under the folders) shows what plays, with its cover, a time bar and the buttons. A double click on it brings this window back. C again takes it away.",
     "The sound goes the same way as the rest of the desktop's (PipeWire or PulseAudio, else ALSA). Tom on the desktop dances to it.",
     "Another `mellagui-music FILE` while this one runs gives it the files: they are added to the queue and the first one plays.",
 };
@@ -3025,6 +3117,7 @@ static void paint_help(struct app *a)
 /* ---- the whole ---- */
 
 static int card_btn_n(const struct app *a);
+static void card_toggle(struct app *a);
 
 static void write_dump(struct app *a)
 {
@@ -3039,6 +3132,7 @@ static void write_dump(struct app *a)
     static const char *const RN[3] = { "off", "all", "one" };
     fprintf(f, "state view=%s prompt=%d songs=%d albums=%d artists=%d scanning=%d files=%d read=%d rows=%d sel=%d album=%d list=%d filter=%s artist=%s\n", VN[a->view],
             (int)a->prompt, a->lib.n, a->lib.na, a->lib.nar, a->scan.on, a->scan.files, a->scan.read, a->nrows, a->sel, a->album, a->list, a->filter, a->artist_only);
+    fprintf(f, "deskcard on=%d\n", a->card_on);
     fprintf(f, "player queue=%d cur=%d playing=%d paused=%d pos=%.2f vol=%d shuffle=%d repeat=%s state=%d heard=%.2f\n", a->nq, a->qcur, a->pl && !a->paused, a->paused,
             position(a), a->volume, a->shuffle, RN[a->repeat], a->pl ? (int)tvplay_state(a->pl) : -1, a->pl ? tvplay_heard(a->pl) : 0.0);
     if (a->qcur >= 0)
@@ -3163,7 +3257,7 @@ static void paint(struct wlwin *w)
     case P_SAVE: paint_save(a); break;
     case P_DELETE: paint_delete(a); break;
     case P_HELP: paint_help(a); break;
-    case P_NETADD: paint_field_card(a, "Add a network folder", "smb://server/share/folder - or smb://user@server/... to log in", "Add", false); break;
+    case P_NETADD: paint_field_card(a, "Add a network folder", "smb://server/share/folder or sftp://server/path - user@server to log in", "Add", false); break;
     case P_NETUSER:
     case P_PASS: paint_login(a); break;
     default: break;
@@ -3381,7 +3475,7 @@ static void netadd_accept(struct app *a)
         b++;
     struct smbfs_where w;
     if (!smbfs_split(b, &w)) {
-        snprintf(a->card_err, sizeof(a->card_err), "Write it as smb://server/share/folder");
+        snprintf(a->card_err, sizeof(a->card_err), "Write it as smb://server/share/folder or sftp://server/folder");
         return;
     }
     char full[PATH_MAX];
@@ -3560,6 +3654,7 @@ static void press_button(struct app *a, int i)
         if (!a->scan.on)
             scan_start(a);
         break;
+    case B_CARD: card_toggle(a); break;
     case B_HELP:
         a->prompt = P_HELP;
         a->c_hover = a->c_down = -1;
@@ -4140,6 +4235,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         say(a, a->repeat == REP_ALL ? "Repeat all" : a->repeat == REP_ONE ? "Repeat this song" : "Repeat off");
     } else if (c == 'l')
         open_folders(a);
+    else if (c == 'c')
+        card_toggle(a);
     else if (c == '+' || c == '=') {
         set_volume(a, a->volume + 5);
         conf_save(a);
@@ -4192,6 +4289,140 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
 {
     struct app *a = w->data;
     wlclip_global(&a->clip, w, name, iface, ver);
+}
+
+/* ================================================================ the desktop card ================================================================ */
+
+static volatile sig_atomic_t g_term;                                    /* SIGTERM / SIGHUP: end as by Ctrl+Q (the card's file goes away) */
+
+static void on_term(int sig)
+{
+    (void)sig;
+    g_term = 1;
+}
+
+static void runtime_file(const char *name, char *out, size_t n)
+{
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    snprintf(out, n, "%s/%s", rt && *rt ? rt : "/tmp", name);
+}
+
+static int64_t wall_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void one_line(char *dst, size_t n, const char *s)              /* (no line breaks in a value of the file) */
+{
+    snprintf(dst, n, "%s", s ? s : "");
+    for (char *c = dst; *c; c++)
+        if (*c == '\n' || *c == '\r')
+            *c = ' ';
+}
+
+/* The cover of the song playing for the card: a P6 picture (the card needs no decoder), written when the song's cover changes. */
+static void cover_write(struct app *a)
+{
+    if (a->cover_of == a->qcur)
+        return;
+    a->cover_of = a->qcur;
+    char path[PATH_MAX], tmp[PATH_MAX + 8];
+    runtime_file("mellagui-music.cover.ppm", path, sizeof(path));
+    if (!a->now_cover.px || a->now_cover.w <= 0 || a->now_cover.h <= 0) {
+        unlink(path);
+        a->cover_serial = 0;
+        return;
+    }
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f)
+        return;
+    int w = a->now_cover.w, h = a->now_cover.h;
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    uint8_t *row = malloc((size_t)w * 3);
+    for (int y = 0; row && y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            uint32_t p = a->now_cover.px[(size_t)y * (size_t)w + (size_t)x];
+            row[x * 3] = (uint8_t)(p >> 16);
+            row[x * 3 + 1] = (uint8_t)(p >> 8);
+            row[x * 3 + 2] = (uint8_t)p;
+        }
+        fwrite(row, 3, (size_t)w, f);
+    }
+    free(row);
+    if (fclose(f) == 0 && rename(tmp, path) == 0)
+        a->cover_serial++;
+    else
+        unlink(tmp);
+}
+
+/* $XDG_RUNTIME_DIR/mellagui-music.now: what plays, for the card. Written by the player that has the socket, when something in it changes (the place:
+ * when it is not where the last one said it would be by now). Taken away when the player ends. */
+static void now_write(struct app *a, bool gone)
+{
+    if (a->rfd < 0)
+        return;
+    char path[PATH_MAX], tmp[PATH_MAX + 8];
+    runtime_file("mellagui-music.now", path, sizeof(path));
+    if (gone) {
+        unlink(path);
+        runtime_file("mellagui-music.cover.ppm", path, sizeof(path));
+        unlink(path);
+        return;
+    }
+    if (a->qcur >= 0)
+        now_cover(a);
+    cover_write(a);
+    char title[400] = "", artist[200] = "", album[200] = "";
+    double len = 0, pos = position(a);
+    const char *state = a->qcur < 0 ? "stopped" : a->paused || !a->pl ? (a->np || a->net_wait ? "loading" : "paused") : "playing";
+    if (a->qcur >= 0 && a->qcur < a->nq) {
+        one_line(title, sizeof(title), a->q[a->qcur].title);
+        one_line(artist, sizeof(artist), a->q[a->qcur].artist);
+        one_line(album, sizeof(album), a->q[a->qcur].album);
+        len = a->q[a->qcur].ms / 1000.0;
+    }
+    if (!strcmp(state, "loading"))
+        state = "playing";
+    char sig[sizeof(a->now_sig)];
+    snprintf(sig, sizeof(sig), "%s|%d|%.300s|%d|%d|%d|%d", state, a->qcur, title, a->cover_serial, a->shuffle, (int)a->repeat, a->nq);
+    int64_t now = wall_ms();
+    double expect = a->now_pos + (!strcmp(state, "playing") ? (double)(now - a->now_at) / 1000.0 : 0);
+    if (!strcmp(sig, a->now_sig) && fabs(expect - pos) < 0.6)
+        return;
+    snprintf(a->now_sig, sizeof(a->now_sig), "%s", sig);
+    a->now_pos = pos;
+    a->now_at = now;
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return;
+    fprintf(f, "pid=%d\nstate=%s\ntitle=%s\nartist=%s\nalbum=%s\nlength=%.3f\npos=%.3f\nat=%lld\ncover=%d\nshuffle=%d\nrepeat=%s\nqueue=%d\n", (int)getpid(),
+            state, title, artist, album, len, pos, (long long)now, a->cover_serial, a->shuffle, a->repeat == REP_ALL ? "all" : a->repeat == REP_ONE ? "one" : "off",
+            a->nq);
+    if (fclose(f) == 0)
+        rename(tmp, path);
+    else
+        unlink(tmp);
+}
+
+/* the card's process, 0 = none: it writes its pid into $XDG_RUNTIME_DIR/mellagui-music-card.pid, and the process must still be
+ * "mellagui-gadget music" */
+static int card_pid(void)
+{
+    return deskcard_pid("music");
+}
+
+/* The card on the desktop and away again (deskcard.h). */
+static void card_toggle(struct app *a)
+{
+    int r = deskcard_toggle("music", "300x128", "What plays, on the desktop; written by mellagui-music");
+    a->card_on = r != 0;
+    say(a, r == 0 ? "The music card is off the desktop" : r == 1 ? "What plays is now a card on the desktop"
+                                                                 : "The card shows now, but could not be saved for the next time");
+    a->win.redraw = true;
 }
 
 /* ================================================================ one player: the socket ================================================================ */
@@ -4266,6 +4497,10 @@ static void remote_read(struct app *a)
             step_song(a, -1, true);
         else if (!strcmp(buf, "files"))
             remote_files(a, args, n, true);
+        else if (!strcmp(buf, "seek") && n >= 1)                       /* the card's time bar */
+            seek_to(a, atof(args[0]));
+        else if (!strcmp(buf, "show"))                                  /* the card: the window to the front */
+            wlwin_raise(&a->win);
         a->win.redraw = true;
     }
 }
@@ -4338,6 +4573,8 @@ static int selftest(void)
 
 int main(int argc, char **argv)
 {
+    if (getenv("MELLAGUI_ASKPASS"))                                     /* ssh asks for an SSH server's password through this program (sftp.h) */
+        return sftp_askpass_main();
     int win_w = 1060, win_h = 720;
     enum view view = V_ALBUMS;
     const char *files[256];
@@ -4389,6 +4626,8 @@ int main(int argc, char **argv)
     lm_theme_load_env();
     signal(SIGPIPE, SIG_IGN);
     signal(SIGCHLD, SIG_DFL);                                           /* (a parent that ignored it: tvplay waits for its ffmpeg) */
+    signal(SIGTERM, on_term);
+    signal(SIGHUP, on_term);
     srandom((unsigned)time(NULL) ^ (unsigned)getpid());
     g_dump = getenv("MELLAGUI_MUSIC_DUMP");
     static struct app a;
@@ -4398,6 +4637,7 @@ int main(int argc, char **argv)
     a.sel = -1;
     a.qcur = -1;
     a.now_cover_of = -1;
+    a.cover_of = -2;
     a.sb_grab = -1;
     a.fsb_grab = -1;
     a.click_row = -1;
@@ -4423,12 +4663,21 @@ int main(int argc, char **argv)
     scan_start(&a);
     if (nfiles)
         remote_files(&a, files, nfiles, true);
-    while (a.win.running) {
+    while (a.win.running && !g_term) {
         if (!wlwin_step(&a.win, 0))
             break;
         int64_t now = now_ms();
         if (player_tick(&a, now))
             a.win.redraw = true;
+        now_write(&a, false);
+        if (now - a.card_ms >= 3000) {                                  /* the card may have been closed elsewhere */
+            a.card_ms = now;
+            bool on = card_pid() != 0;
+            if (on != a.card_on) {
+                a.card_on = on;
+                a.win.redraw = true;
+            }
+        }
         scan_step(&a);
         if (a.msg[0] && now - a.msg_ms >= 4000 && now - a.msg_ms < 4300)
             a.win.redraw = true;
@@ -4441,7 +4690,7 @@ int main(int argc, char **argv)
         if (a.rfd >= 0)
             pf[n++] = (struct pollfd){ .fd = a.rfd, .events = POLLIN };
         n += tvplay_poll(a.pl, pf + n, now, &timeout);
-        int want = a.scan.on ? (a.scan.nd ? 1 : 50) : a.pl && !a.paused ? 100 : a.next_at || a.np ? 100 : 5000;
+        int want = a.scan.on ? (a.scan.nd ? 1 : 50) : a.pl && !a.paused ? 100 : a.next_at || a.np ? 100 : 3000;
         if (a.np)
             want = LM_MIN(want, 50);
         if (a.msg[0] && now - a.msg_ms < 4300)
@@ -4455,6 +4704,7 @@ int main(int argc, char **argv)
     }
     stop_ffmpeg(&a);
     stream_release(&a);
+    now_write(&a, true);
     if (a.nj)
         __atomic_store_n(&a.nj->stop, 1, __ATOMIC_RELAXED);            /* (not waited for: the process ends) */
     conf_save(&a);

@@ -13,6 +13,12 @@
  *
  * Who to be: the user of the address, empty = guest; the password of (host, user) given with smbfs_password for this run only (it is never written
  * anywhere by this module). A call blocks until the server answers or libsmbclient gives up (about 20 s).
+ *
+ * **SSH servers too**: sftp://[user@]host[:port]/path (the path from the server's root; `share` is "" then) are read the same way through ONE
+ * `ssh -s HOST sftp` this module keeps (the SFTP protocol, version 3: opendir / readdir / stat / open / read in pieces / close), started again for
+ * another server or when it has gone. Logging in as the file manager does (sftp.h): keys and the agent (BatchMode), or the password of
+ * (host, user) through ssh's askpass - the program must answer `MELLAGUI_ASKPASS` with sftp_askpass_main(). $MELLAGUI_SSH names another ssh
+ * (the tests' tests/fake_ssh.py). A refused login is SMBFS_AUTH, as for a share. The same one-thread rule holds.
  */
 
 #include <limits.h>
@@ -33,6 +39,7 @@ enum smbfs_code {
 };
 
 struct smbfs_where {
+    bool sftp;                          /* sftp://: an SSH server, `share` is "" and `path` is from its root */
     char user[64], host[128], share[256];
     char path[PATH_MAX];                /* inside the share, without a / at either end ("" = its top) */
     int port;                           /* 0 = the usual one */
@@ -46,9 +53,11 @@ struct smbfs_ent {
 
 struct smbfs_file;
 
-/* Does it start with smb:// ? */
+/* Does it start with smb:// or sftp:// ? */
 bool smbfs_is_url(const char *s);
-/* smb://[user@]host[:port]/share[/path] into its parts; false when it is not one (no host or no share, a name smb.h would refuse). */
+bool smbfs_is_sftp(const char *s);      /* sftp:// */
+/* smb://[user@]host[:port]/share[/path] or sftp://[user@]host[:port][/path] into its parts; false when it is not one (no host, no share for smb,
+ * a name smb.h / sftp.h would refuse). */
 bool smbfs_split(const char *url, struct smbfs_where *w);
 /* The address again from the parts (user@ when there is one), without a / at the end. */
 void smbfs_join(const struct smbfs_where *w, char *out, size_t n);
@@ -65,6 +74,8 @@ struct smbfs_file *smbfs_open(const char *url, int *code, char *err, size_t errs
 int64_t smbfs_size(const struct smbfs_file *f);
 ssize_t smbfs_pread(struct smbfs_file *f, void *buf, size_t n, uint64_t off);
 void smbfs_close(struct smbfs_file *f);
+/* Ends the SSH connection kept for sftp:// (also when the program ends: ssh is the program's child). */
+void smbfs_end(void);
 /* A whole small file (a picture): at most `max` bytes, else SMBFS_OTHER. */
 int smbfs_read_all(const char *url, size_t max, uint8_t **data, size_t *len, char *err, size_t errsz);
 

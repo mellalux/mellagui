@@ -224,11 +224,11 @@ $(BUILD)/mellagui-cctv: $(BUILD)/client/mellagui-cctv.o $(BUILD)/client/cctvrec.
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-smart: $(BUILD)/client/mellagui-smart.o $(BUILD)/client/tuya.o $(BUILD)/client/smartsched.o $(BUILD)/client/smartscene.o $(BUILD)/client/wltext.o $(BUILD)/client/wlclip.o $(BUILD)/client/tuyalan.o $(BUILD)/client/smartfav.o $(BUILD)/src/smartsun.o $(BUILD)/client/json.o $(BUILD)/client/qr.o $(BUILD)/src/aes.o $(BUILD)/src/md5.o $(BUILD)/src/sha256.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-smart: $(BUILD)/client/mellagui-smart.o $(BUILD)/client/deskcard.o $(BUILD)/client/tuya.o $(BUILD)/client/smartsched.o $(BUILD)/client/spotprice.o $(BUILD)/client/smartscene.o $(BUILD)/client/wltext.o $(BUILD)/client/wlclip.o $(BUILD)/client/tuyalan.o $(BUILD)/client/smartfav.o $(BUILD)/src/smartsun.o $(BUILD)/client/json.o $(BUILD)/client/qr.o $(BUILD)/src/aes.o $(BUILD)/src/md5.o $(BUILD)/src/sha256.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-gadget: $(BUILD)/client/mellagui-gadget.o $(BUILD)/client/weather.o $(BUILD)/client/json.o $(BUILD)/client/xmltree.o $(BUILD)/src/smartsun.o $(BUILD)/src/mixer.o $(BUILD)/src/sysinfo.o $(BUILD)/src/smarthome.o $(BUILD)/src/audio.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-gadget: $(BUILD)/client/mellagui-gadget.o $(BUILD)/client/weather.o $(BUILD)/client/spotprice.o $(BUILD)/client/json.o $(BUILD)/client/xmltree.o $(BUILD)/src/smartsun.o $(BUILD)/src/mixer.o $(BUILD)/src/sysinfo.o $(BUILD)/src/smarthome.o $(BUILD)/src/audio.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
@@ -256,7 +256,7 @@ $(BUILD)/mellagui-weather: $(BUILD)/client/mellagui-weather.o $(BUILD)/client/we
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-music: $(BUILD)/client/mellagui-music.o $(BUILD)/client/musictags.o $(BUILD)/client/smbfs.o $(BUILD)/client/netstream.o $(BUILD)/client/sftp.o $(BUILD)/client/smb.o $(BUILD)/src/jpegenc.o $(BUILD)/client/tvplay.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-music: $(BUILD)/client/mellagui-music.o $(BUILD)/client/deskcard.o $(BUILD)/client/musictags.o $(BUILD)/client/smbfs.o $(BUILD)/client/netstream.o $(BUILD)/client/sftp.o $(BUILD)/client/smb.o $(BUILD)/src/jpegenc.o $(BUILD)/client/tvplay.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 

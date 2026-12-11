@@ -22,11 +22,15 @@
  * text card stop their periodic work and look again at once when the picture is back (screen_apply).
  */
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -39,6 +43,7 @@
 #include "mixer.h"
 #include "protocol.h"
 #include "smarthome.h"
+#include "spotprice.h"
 #include "sysinfo.h"
 #include "theme.h"
 #include "uikit.h"
@@ -58,7 +63,7 @@
 #define CLIP_MAX 50
 #define CLIP_LEN 124
 
-enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER };
+enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER, G_MUSIC, G_PRICE };
 
 struct app {
     struct wlwin win;
@@ -106,6 +111,29 @@ struct app {
     struct wx *wx;
     int64_t wx_ms;                      /* when the cache was looked at last */
     uint32_t body_ms;                   /* time of the last press on the body (a double click opens mellagui-weather) */
+    /* price: the electricity exchange's price (spotprice.h) */
+    struct spot *sp;
+    int64_t sp_ms;
+    int sp_hover;                       /* the hour bar under the pointer (an index into the bars of the last paint), -1 */
+    int sp_nbar, sp_nbar_last;          /* the bars being laid out, and those of the last paint (the hover's) */
+    struct { int x, w; time_t t; double cents; } sp_bar[72];
+    int sp_chart_y0, sp_chart_y1;
+    /* music: what mellagui-music plays ($XDG_RUNTIME_DIR/mellagui-music.now and .cover.ppm) */
+    struct {
+        bool have;                      /* a player runs and said what it does */
+        char state[16], title[400], artist[200], album[200], repeat[8];
+        double length, pos;
+        int64_t at;                     /* CLOCK_REALTIME ms of pos */
+        int pid, cover, shuffle, queue;
+        int64_t mtime_ns;
+        off_t size;
+        uint32_t *px;                   /* the cover (opaque XRGB), cw x ch */
+        int cw, ch, cover_loaded;
+        int64_t ms;
+        int hover;                      /* the button under the pointer (MB_*), -1 */
+        bool seeking;                   /* the time bar is being dragged */
+        double seek_to;
+    } mu;
     /* text: the output of a program, shown in a card (mellagui-gadget text NAME ... -- PROGRAM ARGS) */
     char name[25];
     char title[48];
@@ -121,10 +149,18 @@ struct app {
 static struct app g_app;
 static volatile sig_atomic_t g_refresh;                         /* SIGUSR1: ask the smart home again now (the tests) */
 
+static volatile sig_atomic_t g_term;                            /* SIGTERM to a card that keeps a pid file: end the loop, take the file away */
+
 static void on_usr1(int sig)
 {
     (void)sig;
     g_refresh = 1;
+}
+
+static void on_term(int sig)
+{
+    (void)sig;
+    g_term = 1;
 }
 
 /* For the tests: the state, in the words of the headless control socket's replies, in $MELLAGUI_GADGET_DUMP.NAME after every change. */
@@ -135,6 +171,10 @@ static const char *kind_name(enum kind k)
         return g_app.name;
     if (k == G_WEATHER)
         return "weather";
+    if (k == G_MUSIC)
+        return "music";
+    if (k == G_PRICE)
+        return "price";
     return k == G_CLIP ? "clipboard" : k == G_MIXER ? "mixer" : k == G_SYS ? "system" : "smart";
 }
 
@@ -171,6 +211,12 @@ static void dump_state(struct app *a)
         double t = wx_temp_now(&a->wx->data, time(NULL), phen, sizeof(phen));
         fprintf(f, "weather place=%s temp=%.1f phen=%s hours=%d warnings=%d w=%d h=%d zoom=%d\nok\n", a->wx->place.name, t, phen[0] ? phen : "-", a->wx->data.nhour,
                 a->wx->data.nwarn, a->win.bw, a->win.bh, a->zoom);
+    } else if (a->kind == G_MUSIC) {
+        void music_dump(struct app *, FILE *);
+        music_dump(a, f);
+    } else if (a->kind == G_PRICE) {
+        void price_dump(struct app *, FILE *);
+        price_dump(a, f);
     } else if (a->kind == G_TEXT) {
         fprintf(f, "text name=%s got=%d w=%d h=%d zoom=%d\n", a->name, a->got ? 1 : 0, a->win.bw, a->win.bh, a->zoom);
         fputs(a->out, f);
@@ -1277,6 +1323,534 @@ static void weather_tick(struct app *a)
     }
 }
 
+
+/* ---- the electricity price ---- */
+
+static uint32_t price_colour(double v, double lo, double hi)
+{
+    double f = hi > lo ? (v - lo) / (hi - lo) : 0.5;
+    return f < 1.0 / 3.0 ? 0x3fa45a : f < 2.0 / 3.0 ? 0xd29a2a : 0xd9504a;      /* the cheap, the middle and the dear third of the day */
+}
+
+/* The hours shown: from today's midnight to the end of what is known (tomorrow's too after 14:00), the mean of each hour's units. */
+static int price_hours(const struct app *a, time_t now, time_t *t, double *cents, int max)
+{
+    const struct sp_data *d = &a->sp->d;
+    int n = 0;
+    for (time_t h = sp_day_start(now, 0); n < max && h < sp_day_start(now, 2); h += 3600) {
+        double sum = 0.0;
+        int k = 0;
+        for (int i = sp_at(d, h); i >= 0 && i < d->n && d->t[i] < h + 3600; i++, k++)
+            sum += d->eur_mwh[i];
+        if (!k)
+            break;
+        t[n] = h;
+        cents[n] = sp_cents(a->sp, sum / k);
+        n++;
+    }
+    return n;
+}
+
+static void paint_price(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    card_base(w);
+    header(w, "Electricity", 14);
+    char tag[40];
+    snprintf(tag, sizeof(tag), "%s%s", a->sp->area[0] == 'e' ? "EE" : a->sp->area[0] == 'f' ? "FI" : a->sp->area[1] == 'v' ? "LV" : "LT",
+             a->sp->vat > 0.0 ? ", with VAT" : ", no VAT");
+    text_fit(w, LM_MAX(100, w->bw - 14 - lm_font_text_width(tag)), (TITLE_H - LM_FONT_H) / 2, tag, w->bw - 114, lm_theme.text_dim);
+    time_t now = time(NULL);
+    const struct sp_data *d = &a->sp->d;
+    int cur = sp_at(d, now);
+    a->sp_nbar = 0;
+    if (cur < 0) {
+        text(w, 14, TITLE_H + 10, sp_busy(a->sp) ? "Fetching the prices..." : a->sp->failed ? "No prices: is the network there?" : "No prices yet", lm_theme.text_dim);
+        return;
+    }
+    time_t ht[48];
+    double hc[48];
+    int nh = price_hours(a, now, ht, hc, 48), today = 0;
+    time_t midnight = sp_day_start(now, 1);
+    double lo[2] = { 1e9, 1e9 }, hi[2] = { -1e9, -1e9 }, lo_t = 0, hi_t = 0;   /* today's and tomorrow's range: each day's bars are coloured by its own */
+    for (int i = 0; i < nh; i++) {
+        int dd = ht[i] >= midnight;
+        if (hc[i] < lo[dd]) { lo[dd] = hc[i]; if (!dd) lo_t = (double)ht[i]; }
+        if (hc[i] > hi[dd]) { hi[dd] = hc[i]; if (!dd) hi_t = (double)ht[i]; }
+        today += !dd;
+    }
+    /* the price now (its own unit, not the hour's mean), or of the hour under the pointer */
+    bool hov = a->in && a->sp_hover >= 0 && a->sp_hover < a->sp_nbar_last;
+    double c = hov ? a->sp_bar[a->sp_hover].cents : sp_cents(a->sp, d->eur_mwh[cur]);
+    int cday = hov && a->sp_bar[a->sp_hover].t >= midnight;
+    char big[32], unit[64], t1[8], t2[8];
+    snprintf(big, sizeof(big), "%.1f", c);
+    int y = TITLE_H + 6;
+    wlwin_text_sized(w, 14, y, big, 2.2, true, price_colour(c, lo[cday], hi[cday]), 0);
+    int bx = 14 + wlwin_text_sized_w(w, big, 2.2, true) + 8;
+    struct tm tm;
+    time_t ts = hov ? a->sp_bar[a->sp_hover].t : d->t[cur], te = hov ? ts + 3600 : d->t[cur] + d->step;
+    localtime_r(&ts, &tm);
+    strftime(t1, sizeof(t1), "%H:%M", &tm);
+    localtime_r(&te, &tm);
+    strftime(t2, sizeof(t2), "%H:%M", &tm);
+    text(w, bx, y + 2, "c/kWh", lm_theme.text);
+    snprintf(unit, sizeof(unit), "%s, %s-%s", !hov ? "now" : cday ? "tomorrow" : "today", t1, t2);
+    text_fit(w, bx, y + LM_FONT_H + 6, unit, w->bw - bx - 10, lm_theme.text_dim);
+    y += (int)(LM_FONT_H * 2.2) + 10;
+    /* the bars */
+    int bottom = w->bh - 12 - LM_FONT_H - 6, top = y + 4;
+    if (nh && bottom - top >= 24) {
+        double cmax = 0.0, cmin = 0.0;
+        for (int i = 0; i < nh; i++) {
+            cmax = fmax(cmax, hc[i]);
+            cmin = fmin(cmin, hc[i]);
+        }
+        if (cmax - cmin < 1.0)
+            cmax = cmin + 1.0;
+        int x0 = 12, x1 = w->bw - 12, span = x1 - x0;
+        int zero = top + (int)((bottom - top) * cmax / (cmax - cmin));
+        for (int i = 0; i < nh && i < 72; i++) {
+            int bx0 = x0 + span * i / nh, bx1 = x0 + span * (i + 1) / nh - 1;
+            int bh = (int)((bottom - top) * fabs(hc[i]) / (cmax - cmin) + 0.5);
+            bool now_hour = now >= ht[i] && now < ht[i] + 3600, hov = a->in && a->sp_hover == i;
+            int dd = ht[i] >= midnight;
+            uint32_t col = price_colour(hc[i], lo[dd], hi[dd]);
+            if (ht[i] + 3600 <= now)
+                col = over(col, lm_theme.card, 0x70);                   /* the past is dimmer */
+            if (hov)
+                col = over(col, 0xffffff, 0x50);
+            int by = hc[i] >= 0.0 ? zero - LM_MAX(bh, 1) : zero;
+            wlwin_fill(w, bx0, by, LM_MAX(1, bx1 - bx0), LM_MAX(bh, 1), col);
+            if (now_hour)
+                wlwin_fill(w, bx0, top - 3, LM_MAX(1, bx1 - bx0), 2, lm_theme.text_bright);
+            a->sp_bar[a->sp_nbar].x = bx0;
+            a->sp_bar[a->sp_nbar].w = LM_MAX(1, bx1 - bx0 + 1);
+            a->sp_bar[a->sp_nbar].t = ht[i];
+            a->sp_bar[a->sp_nbar].cents = hc[i];
+            a->sp_nbar++;
+            if (i && ht[i] == sp_day_start(now, 1)) {                   /* midnight: tomorrow begins */
+                wlwin_fill(w, bx0 - 1, top - 2, 1, bottom - top + 4, veil_mix(0x60));
+                wlwin_text_small(w, bx0 + 3, top - 2, "tomorrow", 0.75, lm_theme.text_dim, 0);
+            }
+        }
+        if (cmin < 0.0)
+            wlwin_fill(w, x0, zero, span, 1, veil_mix(0x50));
+        a->sp_chart_y0 = top - 4;
+        a->sp_chart_y1 = bottom;
+    }
+    a->sp_nbar_last = a->sp_nbar;
+    /* the line under them: today's cheapest and dearest hour */
+    char line[160];
+    if (today) {
+        time_t a1 = (time_t)lo_t, a2 = (time_t)hi_t;
+        char l1[8], l2[8];
+        localtime_r(&a1, &tm);
+        strftime(l1, sizeof(l1), "%H:00", &tm);
+        localtime_r(&a2, &tm);
+        strftime(l2, sizeof(l2), "%H:00", &tm);
+        snprintf(line, sizeof(line), "Low %.1f at %s   High %.1f at %s", lo[0], l1, hi[0], l2);
+    } else {
+        line[0] = 0;
+    }
+    text_fit(w, 14, w->bh - 10 - LM_FONT_H, line, w->bw - 28, lm_theme.text_dim);
+}
+
+static void price_tick(struct app *a)
+{
+    if (!a->sp || a->screen_off)
+        return;
+    int64_t ms = wlrail_now();
+    if (a->sp_ms && ms - a->sp_ms < 1000)
+        return;
+    a->sp_ms = ms;
+    time_t now = time(NULL);
+    if (sp_tick(a->sp, now))
+        a->win.redraw = true;
+    static time_t minute;
+    if (now / 60 != minute) {                                           /* the price changes every quarter of an hour */
+        minute = now / 60;
+        a->win.redraw = true;
+    }
+}
+
+static int price_hit(const struct app *a, double x, double y)
+{
+    if (y < a->sp_chart_y0 || y > a->sp_chart_y1)
+        return -1;
+    for (int i = 0; i < a->sp_nbar_last; i++)
+        if (x >= a->sp_bar[i].x && x < a->sp_bar[i].x + a->sp_bar[i].w)
+            return i;
+    return -1;
+}
+
+void price_dump(struct app *a, FILE *f)
+{
+    time_t now = time(NULL);
+    const struct sp_data *d = &a->sp->d;
+    int cur = sp_at(d, now);
+    fprintf(f, "price units=%d step=%d now=%d cents=%.2f area=%s vat=%.0f bars=%d busy=%d failed=%d w=%d h=%d zoom=%d\n", d->n, d->step, cur,
+            cur >= 0 ? sp_cents(a->sp, d->eur_mwh[cur]) : 0.0, a->sp->area, a->sp->vat, a->sp_nbar, sp_busy(a->sp), a->sp->failed, a->win.bw, a->win.bh, a->zoom);
+    for (int i = 0; i < a->sp_nbar; i++)
+        fprintf(f, "pbar %d %d %d %ld %.2f\n", i, a->sp_bar[i].x, a->sp_bar[i].w, (long)a->sp_bar[i].t, a->sp_bar[i].cents);
+    fprintf(f, "chart %d %d hover=%d\nok\n", a->sp_chart_y0, a->sp_chart_y1, a->sp_hover);
+}
+
+/* ---- the music: what mellagui-music plays ---- */
+
+enum { MB_PREV, MB_PLAY, MB_NEXT, MB_BAR, MB_OPEN, MB_COUNT };
+
+static void runtime_file(const char *name, char *out, size_t n)
+{
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    snprintf(out, n, "%s/%s", rt && *rt ? rt : "/tmp", name);
+}
+
+static int64_t wall_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* the player's words to its socket ("cmd\0arg\0"); false when no player took them */
+static bool music_send(const char *cmd, const char *arg)
+{
+    struct sockaddr_un sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    char path[PATH_MAX];
+    runtime_file("mellagui-music.sock", path, sizeof(path));
+    if (strlen(path) >= sizeof(sa.sun_path))
+        return false;
+    memcpy(sa.sun_path, path, strlen(path) + 1);
+    char msg[128];
+    size_t n = (size_t)snprintf(msg, sizeof(msg), "%s", cmd) + 1;
+    if (arg)
+        n += (size_t)snprintf(msg + n, sizeof(msg) - n, "%s", arg) + 1;
+    int fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return false;
+    bool ok = sendto(fd, msg, n, MSG_DONTWAIT, (struct sockaddr *)&sa, sizeof(sa)) == (ssize_t)n;
+    close(fd);
+    return ok;
+}
+
+static void music_start_player(void)
+{
+    pid_t child = fork();
+    if (child == 0) {
+        if (fork() == 0) {
+            setsid();
+            signal(SIGCHLD, SIG_DFL);
+            char self[4096], prog[4200];
+            ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+            self[n > 0 ? n : 0] = 0;
+            char *slash = strrchr(self, '/');
+            if (slash) {
+                *slash = 0;
+                snprintf(prog, sizeof(prog), "%s/mellagui-music", self);
+                execl(prog, "mellagui-music", (char *)NULL);
+            }
+            execlp("mellagui-music", "mellagui-music", (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (child > 0)
+        waitpid(child, NULL, 0);
+}
+
+static void music_cover_load(struct app *a)
+{
+    free(a->mu.px);
+    a->mu.px = NULL;
+    a->mu.cw = a->mu.ch = 0;
+    a->mu.cover_loaded = a->mu.cover;
+    if (!a->mu.cover)
+        return;
+    char path[PATH_MAX];
+    runtime_file("mellagui-music.cover.ppm", path, sizeof(path));
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return;
+    int w = 0, h = 0, max = 0;
+    if (fscanf(f, "P6 %d %d %d", &w, &h, &max) == 3 && fgetc(f) != EOF && w > 0 && h > 0 && w <= 1024 && h <= 1024 && max == 255) {
+        uint8_t *rgb = malloc((size_t)w * (size_t)h * 3);
+        a->mu.px = malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+        if (rgb && a->mu.px && fread(rgb, 3, (size_t)w * (size_t)h, f) == (size_t)w * (size_t)h) {
+            for (size_t i = 0; i < (size_t)w * (size_t)h; i++)
+                a->mu.px[i] = 0xff000000u | (uint32_t)rgb[i * 3] << 16 | (uint32_t)rgb[i * 3 + 1] << 8 | rgb[i * 3 + 2];
+            a->mu.cw = w;
+            a->mu.ch = h;
+        } else {
+            free(a->mu.px);
+            a->mu.px = NULL;
+        }
+        free(rgb);
+    }
+    fclose(f);
+}
+
+/* the player's file again when it changed; nothing when the player is gone */
+static void music_read(struct app *a)
+{
+    char path[PATH_MAX];
+    runtime_file("mellagui-music.now", path, sizeof(path));
+    struct stat st;
+    bool had = a->mu.have;
+    if (stat(path, &st) < 0) {
+        a->mu.have = false;
+        a->mu.mtime_ns = 0;
+    } else if ((int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec != a->mu.mtime_ns || st.st_size != a->mu.size) {
+        a->mu.mtime_ns = (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec;
+        a->mu.size = st.st_size;
+        FILE *f = fopen(path, "r");
+        if (f) {
+            char line[700];
+            a->mu.title[0] = a->mu.artist[0] = a->mu.album[0] = 0;
+            a->mu.cover = 0;
+            while (fgets(line, sizeof(line), f)) {
+                line[strcspn(line, "\n")] = 0;
+                char *eq = strchr(line, '=');
+                if (!eq)
+                    continue;
+                *eq = 0;
+                const char *k = line, *v = eq + 1;
+                if (!strcmp(k, "pid")) a->mu.pid = atoi(v);
+                else if (!strcmp(k, "state")) snprintf(a->mu.state, sizeof(a->mu.state), "%s", v);
+                else if (!strcmp(k, "title")) snprintf(a->mu.title, sizeof(a->mu.title), "%s", v);
+                else if (!strcmp(k, "artist")) snprintf(a->mu.artist, sizeof(a->mu.artist), "%s", v);
+                else if (!strcmp(k, "album")) snprintf(a->mu.album, sizeof(a->mu.album), "%s", v);
+                else if (!strcmp(k, "length")) a->mu.length = atof(v);
+                else if (!strcmp(k, "pos")) a->mu.pos = atof(v);
+                else if (!strcmp(k, "at")) a->mu.at = atoll(v);
+                else if (!strcmp(k, "cover")) a->mu.cover = atoi(v);
+                else if (!strcmp(k, "shuffle")) a->mu.shuffle = atoi(v);
+                else if (!strcmp(k, "repeat")) snprintf(a->mu.repeat, sizeof(a->mu.repeat), "%s", v);
+                else if (!strcmp(k, "queue")) a->mu.queue = atoi(v);
+            }
+            fclose(f);
+            a->mu.have = a->mu.pid > 0;
+            if (a->mu.cover != a->mu.cover_loaded)
+                music_cover_load(a);
+        }
+        a->win.redraw = true;
+    }
+    if (a->mu.have && kill(a->mu.pid, 0) < 0 && errno == ESRCH)        /* (a player that crashed leaves its file) */
+        a->mu.have = false;
+    if (had != a->mu.have)
+        a->win.redraw = true;
+}
+
+static double music_pos(const struct app *a)
+{
+    if (a->mu.seeking)
+        return a->mu.seek_to;
+    double p = a->mu.pos + (!strcmp(a->mu.state, "playing") ? (double)(wall_ms() - a->mu.at) / 1000.0 : 0);
+    if (a->mu.length > 0 && p > a->mu.length)
+        p = a->mu.length;
+    return p < 0 ? 0 : p;
+}
+
+/* where the parts are: the cover square, the text column, the time bar, the three buttons (or the one "Open Music") */
+struct music_lay {
+    struct lm_rect cover, bar, btn[MB_COUNT];
+    int tx, tw, ty;
+};
+
+static void music_layout(const struct app *a, struct music_lay *L)
+{
+    const struct wlwin *w = &a->win;
+    int top = TITLE_H + 8, bottom = w->bh - 10;
+    int cs = LM_CLAMP(bottom - top, 40, 140);
+    if (cs > w->bw / 2 - 12)
+        cs = LM_MAX(40, w->bw / 2 - 12);
+    L->cover = (struct lm_rect){ 12, top, cs, cs };
+    L->tx = 12 + cs + 12;
+    L->tw = LM_MAX(40, w->bw - L->tx - 12);
+    L->ty = top;
+    int by = bottom - 28;
+    L->bar = (struct lm_rect){ L->tx, by - 16, L->tw, 8 };
+    int d = 28, gap = 10, x0 = L->tx + (L->tw - 3 * d - 2 * gap) / 2;
+    for (int i = 0; i < 3; i++)
+        L->btn[i] = (struct lm_rect){ x0 + i * (d + gap), by, d, d };
+    L->btn[MB_BAR] = (struct lm_rect){ L->bar.x, L->bar.y - 6, L->bar.w, L->bar.h + 12 };
+    int ow = lm_font_text_width("Open Music") + 28;
+    L->btn[MB_OPEN] = (struct lm_rect){ L->tx, top + LM_FONT_H * 2 + 16, LM_MIN(ow, L->tw), 28 };
+}
+
+static void time_text(double s, char *out, size_t n)
+{
+    int t = (int)(s + 0.5);
+    if (t >= 3600)
+        snprintf(out, n, "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60);
+    else
+        snprintf(out, n, "%d:%02d", t / 60, t % 60);
+}
+
+static void music_icon(struct wlwin *w, struct lm_rect r, int which, bool playing, uint32_t c)
+{
+    int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    if (which == MB_PLAY && playing) {                                  /* two bars */
+        wlwin_fill(w, cx - 5, cy - 6, 4, 12, c);
+        wlwin_fill(w, cx + 1, cy - 6, 4, 12, c);
+        return;
+    }
+    int dir = which == MB_PREV ? -1 : 1, x0 = which == MB_PLAY ? cx - 3 : cx - dir * 4;
+    for (int i = 0; i <= 6; i++) {                                      /* a triangle, pointing `dir` */
+        int x = x0 + dir * i, h = 6 - i;
+        wlwin_fill(w, x, cy - h, 1, 2 * h + 1, c);
+    }
+    if (which != MB_PLAY)                                               /* and a bar at its point */
+        wlwin_fill(w, dir > 0 ? x0 + 7 : x0 - 8, cy - 6, 2, 13, c);
+}
+
+static void paint_music(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    card_base(w);
+    header(w, "Music", 14);
+    struct music_lay L;
+    music_layout(a, &L);
+    int hov = a->in ? a->mu.hover : -1;
+    if (!a->mu.have || !strcmp(a->mu.state, "stopped")) {
+        rr(w, L.cover, 8, veil_mix(0x18));
+        for (int i = 0; i < 2; i++) {                                   /* a note in the empty square */
+            int cx = L.cover.x + L.cover.w / 2 - 6 + i * 14, cy = L.cover.y + L.cover.h / 2 + 8 - i * 3;
+            wlwin_round_fill(w, cx - 6, cy - 5, 12, 10, 5, lm_theme.text_dim);
+            wlwin_fill(w, cx + 4, cy - 22 + i * 0, 2, 20, lm_theme.text_dim);
+        }
+        text_fit(w, L.tx, L.ty + 2, a->mu.have ? "Nothing is playing" : "The music player is closed", L.tw, lm_theme.text);
+        text_fit(w, L.tx, L.ty + LM_FONT_H + 8, a->mu.have ? "Choose something in Music" : "Start it to play your songs", L.tw, lm_theme.text_dim);
+        rr(w, L.btn[MB_OPEN], 14, hov == MB_OPEN ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
+        text_centered(w, L.btn[MB_OPEN], "Open Music", lm_theme.on_colour);
+        return;
+    }
+    if (a->mu.px)
+        wlwin_blit(w, L.cover.x, L.cover.y, L.cover.w, L.cover.h, a->mu.px, a->mu.cw, a->mu.ch, a->mu.cw);
+    else {
+        rr(w, L.cover, 8, veil_mix(0x18));
+        wlwin_round_fill(w, L.cover.x + L.cover.w / 2 - 7, L.cover.y + L.cover.h / 2, 12, 10, 5, lm_theme.text_dim);
+        wlwin_fill(w, L.cover.x + L.cover.w / 2 + 3, L.cover.y + L.cover.h / 2 - 18, 2, 20, lm_theme.text_dim);
+    }
+    int y = L.ty;
+    wlwin_text_bold(w, L.tx, y, a->mu.title[0] ? a->mu.title : "Untitled", 1, lm_theme.text_bright, L.tw);
+    y += LM_FONT_H + 4;
+    char who[420];
+    if (a->mu.artist[0] && a->mu.album[0])
+        snprintf(who, sizeof(who), "%s - %s", a->mu.artist, a->mu.album);
+    else
+        snprintf(who, sizeof(who), "%s", a->mu.artist[0] ? a->mu.artist : a->mu.album);
+    text_fit(w, L.tx, y, who, L.tw, lm_theme.text_dim);
+    /* the time bar */
+    double pos = music_pos(a), len = a->mu.length;
+    rr(w, L.bar, 4, veil_mix(0x30));
+    if (len > 0) {
+        int fw = (int)(L.bar.w * LM_CLAMP(pos / len, 0.0, 1.0));
+        if (fw > 0)
+            rr(w, (struct lm_rect){ L.bar.x, L.bar.y, fw, L.bar.h }, 4, lm_theme.accent);
+        if (hov == MB_BAR || a->mu.seeking)
+            wlwin_round_fill(w, L.bar.x + fw - 6, L.bar.y - 2, 12, 12, 6, lm_theme.text_bright);
+    }
+    char t1[16], t2[16];
+    time_text(pos, t1, sizeof(t1));
+    time_text(len, t2, sizeof(t2));
+    int side = L.btn[MB_PREV].x - L.tx - 4, ty = L.btn[MB_PREV].y + (L.btn[MB_PREV].h - LM_FONT_H * 8 / 10) / 2;  /* the times beside the buttons */
+    if (lm_font_text_width(t1) * 8 / 10 <= side)
+        wlwin_text_small(w, L.tx, ty, t1, 0.8, lm_theme.text_dim, 0);
+    if (len > 0 && lm_font_text_width(t2) * 8 / 10 <= side)
+        wlwin_text_small(w, L.tx + L.tw - lm_font_text_width(t2) * 8 / 10, ty, t2, 0.8, lm_theme.text_dim, 0);
+    bool playing = !strcmp(a->mu.state, "playing");
+    for (int i = MB_PREV; i <= MB_NEXT; i++) {
+        uint32_t bg = i == MB_PLAY ? (hov == i ? lm_theme.btn_blue_lit : lm_theme.btn_blue) : hov == i ? veil_mix(0x40) : veil_mix(0x20);
+        wlwin_round_fill(w, L.btn[i].x, L.btn[i].y, L.btn[i].w, L.btn[i].h, L.btn[i].w / 2, bg);
+        music_icon(w, L.btn[i], i, playing, i == MB_PLAY ? lm_theme.on_colour : lm_theme.text);
+    }
+}
+
+static int music_hit(const struct app *a, double x, double y)
+{
+    struct music_lay L;
+    music_layout(a, &L);
+    bool idle = !a->mu.have || !strcmp(a->mu.state, "stopped");
+    if (idle)
+        return in_rect(L.btn[MB_OPEN], x, y) ? MB_OPEN : -1;
+    for (int i = 0; i < MB_COUNT; i++)
+        if (i != MB_OPEN && in_rect(L.btn[i], x, y))
+            return i;
+    return -1;
+}
+
+static double music_bar_value(const struct app *a, double x)
+{
+    struct music_lay L;
+    music_layout(a, &L);
+    return LM_CLAMP((x - L.bar.x) / (double)LM_MAX(1, L.bar.w), 0.0, 1.0) * a->mu.length;
+}
+
+static void music_tick(struct app *a)
+{
+    if (a->kind != G_MUSIC || a->screen_off)
+        return;
+    int64_t ms = wlrail_now();
+    if (ms - a->mu.ms < 400)
+        return;
+    a->mu.ms = ms;
+    music_read(a);
+    if (a->mu.have && !strcmp(a->mu.state, "playing"))
+        a->win.redraw = true;                                           /* the time moves */
+}
+
+void music_dump(struct app *a, FILE *f)
+{
+    struct music_lay L;
+    music_layout(a, &L);
+    fprintf(f, "music have=%d state=%s pos=%.1f length=%.1f cover=%d covered=%dx%d w=%d h=%d zoom=%d\n", a->mu.have, a->mu.have ? a->mu.state : "-",
+            music_pos(a), a->mu.length, a->mu.cover, a->mu.cw, a->mu.ch, a->win.bw, a->win.bh, a->zoom);
+    fprintf(f, "now %s\t%s\t%s\n", a->mu.title, a->mu.artist, a->mu.album);
+    static const char *const names[MB_COUNT] = { "prev", "play", "next", "bar", "open" };
+    for (int i = 0; i < MB_COUNT; i++)
+        fprintf(f, "mbtn %s %d %d %d %d\n", names[i], L.btn[i].x, L.btn[i].y, L.btn[i].w, L.btn[i].h);
+    fprintf(f, "ok\n");
+}
+
+/* a press on the card's body: true when it was the music's */
+static bool music_press(struct app *a, uint32_t serial, uint32_t time_ms)
+{
+    if (a->py < TITLE_H)
+        return false;
+    int b = music_hit(a, a->px, a->py);
+    switch (b) {
+    case MB_PREV: music_send("previous", NULL); break;
+    case MB_PLAY: music_send("play-pause", NULL); break;
+    case MB_NEXT: music_send("next", NULL); break;
+    case MB_OPEN:
+        if (!a->mu.have || !music_send("show", NULL))
+            music_start_player();
+        break;
+    case MB_BAR:
+        if (a->mu.length > 0) {
+            a->mu.seeking = true;
+            a->mu.seek_to = music_bar_value(a, a->px);
+        }
+        break;
+    default:                                                            /* the body: a double click shows the player, a drag carries the card */
+        if (a->body_ms && time_ms - a->body_ms < (uint32_t)lm_metrics.double_click_ms) {
+            a->body_ms = 0;
+            if (!a->mu.have || !music_send("show", NULL))
+                music_start_player();
+        } else {
+            a->body_ms = time_ms;
+            wlwin_move(&a->win, serial);
+        }
+        break;
+    }
+    a->mu.ms = 0;                                                       /* (look at the player's answer soon) */
+    a->win.redraw = true;
+    return true;
+}
+
 static void paint_zoom_ui(struct app *a);
 
 static void paint(struct wlwin *w)
@@ -1289,6 +1863,8 @@ static void paint(struct wlwin *w)
     case G_SYS: paint_system(a); break;
     case G_SMART: paint_smart(a); break;
     case G_WEATHER: paint_weather(a); break;
+    case G_MUSIC: paint_music(a); break;
+    case G_PRICE: paint_price(a); break;
     }
     paint_zoom_ui(a);
     dump_state(a);
@@ -1552,6 +2128,20 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 a->hover = h;
                 w->redraw = true;
             }
+        } else if (a->kind == G_PRICE) {
+            int h = price_hit(a, a->px, a->py);
+            if (h != a->sp_hover) {
+                a->sp_hover = h;
+                w->redraw = true;
+            }
+        } else if (a->kind == G_MUSIC) {
+            if (a->mu.seeking)
+                a->mu.seek_to = music_bar_value(a, a->px);
+            int h = music_hit(a, a->px, a->py);
+            if (h != a->mu.hover || a->mu.seeking) {
+                a->mu.hover = h;
+                w->redraw = true;
+            }
         } else if (a->kind == G_MIXER && a->drag_part != LM_MIXER_NOTHING) {
             mixer_slide(a, a->drag_part, a->drag_index, a->px);
         } else if (a->kind == G_SMART && a->smart_drag >= 0) {
@@ -1579,6 +2169,16 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         if (args[3].u == 0) {                                       /* released */
             if (a->kind == G_MIXER && a->drag_part == LM_MIXER_MASTER_SLIDER)
                 mixer_beep_when_set(a);                             /* ... and the level where the drag ended */
+            if (a->kind == G_MUSIC && a->mu.seeking) {
+                char v[32];
+                snprintf(v, sizeof(v), "%.2f", a->mu.seek_to);
+                music_send("seek", v);
+                a->mu.pos = a->mu.seek_to;                          /* (shown there until the player's file says so) */
+                a->mu.at = wall_ms();
+                a->mu.seeking = false;
+                a->mu.ms = 0;
+                w->redraw = true;
+            }
             a->drag_part = LM_MIXER_NOTHING;
             if (a->kind == G_SMART && a->smart_drag >= 0) {
                 struct lm_smart_layout l;
@@ -1601,6 +2201,13 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         case G_CLIP: handled = clip_press(a); break;
         case G_MIXER: handled = mixer_press(a); break;
         case G_SMART: handled = smart_press(a); break;
+        case G_MUSIC: handled = music_press(a, serial, args[1].u); break;
+        case G_PRICE:
+            if (a->py >= TITLE_H) {                                 /* the body carries the card */
+                wlwin_move(w, serial);
+                handled = true;
+            }
+            break;
         case G_WEATHER:
             if (a->py >= TITLE_H) {                                 /* the body: a double click opens the window, a drag carries the card */
                 uint32_t now = args[1].u;
@@ -1725,6 +2332,18 @@ int main(int argc, char **argv)
         snprintf(a->title, sizeof(a->title), "Weather");
         tw = 270;
         th = 190;
+    } else if (argc >= 2 && !strcmp(argv[1], "price")) {
+        kind = G_PRICE;
+        snprintf(a->name, sizeof(a->name), "price");
+        snprintf(a->title, sizeof(a->title), "Electricity");
+        tw = 300;
+        th = 170;
+    } else if (argc >= 2 && !strcmp(argv[1], "music")) {
+        kind = G_MUSIC;
+        snprintf(a->name, sizeof(a->name), "music");
+        snprintf(a->title, sizeof(a->title), "Music");
+        tw = 300;
+        th = 128;
     } else {
         for (int i = 1; i < argc; i++)
             for (int k = 0; k < 4; k++)
@@ -1732,7 +2351,7 @@ int main(int argc, char **argv)
                     kind = k;
     }
     if (kind < 0) {
-        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather | text NAME [options] -- PROGRAM [ARGS...]\n");
+        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather|music|price | text NAME [options] -- PROGRAM [ARGS...]\n");
         return 2;
     }
     a->kind = (enum kind)kind;
@@ -1742,12 +2361,18 @@ int main(int argc, char **argv)
     int dw = def[kind < 4 ? kind : 0].w, dh = def[kind < 4 ? kind : 0].h;
     int min_w = kind < 4 ? def[kind].min_w : 120, min_h = kind < 4 ? def[kind].min_h : 60;
     const char *app_name = kind < 4 ? def[kind].name : a->name, *title = kind < 4 ? def[kind].title : a->title;
-    if (kind == G_TEXT || kind == G_WEATHER) {
+    if (kind == G_TEXT || kind == G_WEATHER || kind == G_MUSIC || kind == G_PRICE) {
         dw = tw;
         dh = th;
         if (kind == G_WEATHER) {
             min_w = 200;
             min_h = 110;
+        } else if (kind == G_MUSIC) {
+            min_w = 220;
+            min_h = 100;
+        } else if (kind == G_PRICE) {
+            min_w = 220;
+            min_h = 120;
         }
     } else if (kind == G_CLIP) {
         dw = lm_metrics.gadget_width;
@@ -1759,7 +2384,7 @@ int main(int argc, char **argv)
         dw = lm_metrics.sys_width;
         dh = lm_metrics.sys_height;
     }
-    signal(SIGCHLD, kind == G_WEATHER ? SIG_DFL : SIG_IGN);         /* fire-and-forget children (pactl, mellagui-smart --set); the weather waits for its curl */
+    signal(SIGCHLD, kind == G_WEATHER || kind == G_PRICE ? SIG_DFL : SIG_IGN);         /* fire-and-forget children (pactl, mellagui-smart --set); the weather waits for its curl */
     signal(SIGPIPE, SIG_IGN);
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_ask, .menu = menu_event };
     if (wlwin_connect(&a->win, "mellagui-gadget", &ops, a) < 0)
@@ -1779,6 +2404,28 @@ int main(int argc, char **argv)
         a->smart = lm_smart_create(a->loop, changed, a);
     } else if (kind == G_TEXT) {
         a->tick = lm_loop_add_timer(a->loop, text_tick, a);
+    } else if (kind == G_PRICE) {
+        static struct spot sp;
+        sp_init(&sp);
+        a->sp = &sp;
+        a->sp_hover = -1;
+        char path[PATH_MAX];                                            /* mellagui-smart finds the card by this */
+        runtime_file("mellagui-price-card.pid", path, sizeof(path));
+        FILE *pf = fopen(path, "w");
+        if (pf) {
+            fprintf(pf, "%d\n", (int)getpid());
+            fclose(pf);
+        }
+    } else if (kind == G_MUSIC) {
+        a->mu.hover = -1;
+        char path[PATH_MAX];                                            /* mellagui-music finds the card by this (its C button takes it away) */
+        runtime_file("mellagui-music-card.pid", path, sizeof(path));
+        FILE *pf = fopen(path, "w");
+        if (pf) {
+            fprintf(pf, "%d\n", (int)getpid());
+            fclose(pf);
+        }
+        music_read(a);
     } else if (kind == G_WEATHER) {
         static struct wx wx;
         wx_init(&wx);
@@ -1813,9 +2460,13 @@ int main(int argc, char **argv)
         return 1;
     zoom_limits(a);                                                     /* the compositor holds the card to these */
     signal(SIGUSR1, on_usr1);
-    while (wlwin_step(&a->win, a->screen_off ? 1000 : 50)) {            /* asleep: settings still wake it at once */
+    if (kind == G_MUSIC || kind == G_WEATHER || kind == G_PRICE)
+        signal(SIGTERM, on_term);
+    while (!g_term && wlwin_step(&a->win, a->screen_off ? 1000 : 50)) { /* asleep: settings still wake it at once */
         lm_loop_dispatch(a->loop, 0);
         weather_tick(a);
+        music_tick(a);
+        price_tick(a);
         if (a->want_reset && !a->win.redraw && ++a->want_reset > 3) {
             a->want_reset = 0;
             send_set(a, "gadget-reset", kind_name(a->kind));
@@ -1825,6 +2476,22 @@ int main(int argc, char **argv)
             if (a->smart)
                 lm_smart_refresh(a->smart);
         }
+    }
+    if (a->kind == G_MUSIC || a->kind == G_PRICE) {
+        char path[PATH_MAX];
+        runtime_file(a->kind == G_MUSIC ? "mellagui-music-card.pid" : "mellagui-price-card.pid", path, sizeof(path));
+        FILE *pf = fopen(path, "r");
+        int pid = 0;
+        if (pf) {
+            if (fscanf(pf, "%d", &pid) != 1)
+                pid = 0;
+            fclose(pf);
+        }
+        if (pid == (int)getpid())
+            unlink(path);
+        free(a->mu.px);
+        if (a->sp)
+            sp_free(a->sp);
     }
     if (a->wx) {
         char path[4096];

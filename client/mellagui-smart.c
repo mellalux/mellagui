@@ -48,6 +48,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "deskcard.h"
 #include "font.h"
 #include "json.h"
 #include "keymap.h"
@@ -58,6 +59,7 @@
 #include <math.h>
 #include "smartsched.h"
 #include "smartsun.h"
+#include "spotprice.h"
 #include "theme.h"
 #include "tuya.h"
 #include "tuyalan.h"
@@ -191,6 +193,8 @@ struct app {
     int sb_grab;                        /* ... and where it was taken, from its top */
     bool confirm_logout;                /* the foot asks "Log out?" */
     struct wlrail_anim ran;             /* the springs of the rail of buttons at the left (wlrail.h) */
+    bool price_card;                    /* the electricity price card is on the desktop (deskcard.h) */
+    uint64_t price_ms;
     int hovertool;                      /* the rail's button under the pointer, -1 = none */
     /* the timetable (smartsched.h) and the form that adds a rule to the open device */
     struct sched_rule rules[SCHED_MAX];
@@ -201,8 +205,10 @@ struct app {
         bool reveal;                    /* the form has just opened: the view scrolls so that it shows */
         int y0, y1;                     /* where the form lies in the view (build_layout) */
         int hour, min;
-        int kind;                       /* 0 = at hour:min, 1 = at sunrise, 2 = at sunset */
+        int kind;                       /* 0 = at hour:min, 1 = at sunrise, 2 = at sunset, 3 = the cheapest hours of a window */
         int offset;                     /* minutes after (+) or before (-) the sun, -180..180 */
+        int cmin, from, to;             /* kind 3: how many minutes, the window (minutes of the day) */
+        bool block;                     /* kind 3: in one go */
         unsigned days;
         int action;                     /* index into acts[] */
         double num;                     /* the number of an action that has one */
@@ -1299,6 +1305,42 @@ static void what_text(struct tuya_dev *d, const char *code, const char *value, c
 }
 
 /* "07:30  weekdays  Position 30%" (a scene's rule: "07:30  weekdays") */
+/* The exchange's prices (spotprice.h): the form and the list say which units a price rule takes. */
+static struct spot g_spot;
+
+/* "02:00-03:45, 05:15-05:30" for the units the rule takes in its window of now or the next one; "" when the prices of it are not known yet. *later:
+ * that window has not begun. */
+static void cheap_runs(const struct sched_rule *r, char *out, size_t n, bool *later)
+{
+    static bool chosen[SP_MAX];
+    time_t f, t;
+    bool inside;
+    out[0] = 0;
+    *later = false;
+    if (!sched_window(r, time(NULL), &f, &t, &inside) || !sp_cheapest(&g_spot.d, f, t, r->cmin, r->cheap == 2, chosen))
+        return;
+    *later = !inside;
+    size_t o = 0;
+    for (int i = 0; i < g_spot.d.n; i++) {
+        if (!chosen[i] || (i && chosen[i - 1]))
+            continue;
+        int j = i;
+        while (j + 1 < g_spot.d.n && chosen[j + 1])
+            j++;
+        time_t a = g_spot.d.t[i], b = g_spot.d.t[j] + g_spot.d.step;
+        struct tm ta, tb;
+        localtime_r(&a, &ta);
+        localtime_r(&b, &tb);
+        int k = snprintf(out + o, n - o, "%s%02d:%02d-%02d:%02d", o ? ", " : "", ta.tm_hour, ta.tm_min, tb.tm_hour, tb.tm_min);
+        if (k < 0 || (size_t)k >= n - o) {
+            if (n > 4 && o + 4 < n)
+                snprintf(out + o, n - o, "...");
+            break;
+        }
+        o += (size_t)k;
+    }
+}
+
 static void rule_text(struct tuya_dev *d, const struct sched_rule *r, char *out, size_t n)
 {
     char days[40], what[80] = "";
@@ -1314,7 +1356,11 @@ static void rule_text(struct tuya_dev *d, const struct sched_rule *r, char *out,
         if (strlen(at) + strlen(tail) < sizeof(at))
             strcat(at, tail);
     }
-    snprintf(out, n, "%s  %s%s%s", at, days, what[0] ? "  " : "", what);
+    char runs[96] = "";
+    bool later;
+    if (r->cheap)                                               /* a price rule says which units it takes */
+        cheap_runs(r, runs, sizeof(runs), &later);
+    snprintf(out, n, "%s%s%s%s  %s%s%s", at, runs[0] ? " (" : "", runs, runs[0] ? ")" : "", days, what[0] ? "  " : "", what);
 }
 
 static struct ctl *modal_ctl(struct flow *f, enum ctl_kind kind, int dp, struct box b, const char *label, const char *value, bool lit)
@@ -1328,6 +1374,7 @@ static struct ctl *modal_ctl(struct flow *f, enum ctl_kind kind, int dp, struct 
 }
 
 static void schedule_form(struct flow *f);
+static void price_card_toggle(struct app *a);
 
 /* Is the rule one of the open device's (d), or of the open scene's (d = NULL)? */
 static bool rule_for(const struct app *a, const struct tuya_dev *d, const struct sched_rule *r)
@@ -1402,12 +1449,12 @@ static void schedule_form(struct flow *f)
 {
     struct app *a = f->a;
     bool d = f->dev >= 0;                                       /* a device's rule says what to tell it, a scene's does not */
-    char text[120];
+    char text[200];
     static const char *const day[7] = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
     static const char *const step[4][2] = { { "h-", "- 1 h" }, { "h+", "+ 1 h" }, { "m-", "- 5 min" }, { "m+", "+ 5 min" } };
     static const char *const ostep[4][2] = { { "o:-30", "- 30 min" }, { "o:-5", "- 5 min" }, { "o:5", "+ 5 min" }, { "o:30", "+ 30 min" } };
-    static const char *const kinds[3][2] = { { "k:0", "At a time" }, { "k:1", "At sunrise" }, { "k:2", "At sunset" } };
-    for (int i = 0; i < 3; i++) {
+    static const char *const kinds[4][2] = { { "k:0", "At a time" }, { "k:1", "At sunrise" }, { "k:2", "At sunset" }, { "k:3", "Cheapest hours" } };
+    for (int i = 0; i < (d ? 4 : 3); i++) {                     /* (a scene runs once: it has no "off" for the end of the cheap hours) */
         struct ctl *c = flow_add(f, C_EDIT, -1, lm_font_text_width(kinds[i][1]) + 28, kinds[i][1], kinds[i][0]);
         if (c)
             c->lit = i == a->ed.kind;
@@ -1419,6 +1466,34 @@ static void schedule_form(struct flow *f)
         f->cy += 4;
         for (int i = 0; i < 4; i++)
             flow_add(f, C_EDIT, -1, lm_font_text_width(step[i][1]) + 24, step[i][1], step[i][0]);
+    } else if (a->ed.kind == 3) {
+        static const char *const cstep[4][2] = { { "c:-60", "- 1 h" }, { "c:60", "+ 1 h" }, { "c:-15", "- 15 min" }, { "c:15", "+ 15 min" } };
+        static const char *const wstep[4][2] = { { "f:-60", "From - 1 h" }, { "f:60", "From + 1 h" }, { "u:-60", "Until - 1 h" }, { "u:60", "Until + 1 h" } };
+        struct sched_rule probe = { .cheap = a->ed.block ? 2 : 1, .cmin = a->ed.cmin, .from = a->ed.from, .to = a->ed.to, .days = a->ed.days ? a->ed.days : 0x7f };
+        char at[80], runs[96];
+        bool later;
+        sched_time_text(&probe, at, sizeof(at));
+        snprintf(text, sizeof(text), "The %s", at);
+        flow_line(f, C_TEXT, text);
+        f->cy += 4;
+        for (int i = 0; i < 4; i++)
+            flow_add(f, C_EDIT, -1, lm_font_text_width(cstep[i][1]) + 24, cstep[i][1], cstep[i][0]);
+        struct ctl *c = flow_add(f, C_EDIT, -1, lm_font_text_width("In one go") + 28, "In one go", "blk");
+        if (c)
+            c->lit = a->ed.block;
+        flow_break(f);
+        for (int i = 0; i < 4; i++)
+            flow_add(f, C_EDIT, -1, lm_font_text_width(wstep[i][1]) + 24, wstep[i][1], wstep[i][0]);
+        flow_break(f);
+        cheap_runs(&probe, runs, sizeof(runs), &later);
+        if (runs[0])
+            snprintf(text, sizeof(text), "%s by the exchange's price: %s", later ? "Next" : "This time", runs);
+        else if (sp_busy(&g_spot))
+            snprintf(text, sizeof(text), "Fetching the exchange's prices...");
+        else
+            snprintf(text, sizeof(text), "The prices of those hours are not out yet (about 14:00 the day before)");
+        flow_line(f, C_TEXT, text);
+        flow_line(f, C_TEXT, "On in the cheap units, off after each run of them.");
     } else {
         struct sched_rule probe = { .sun = a->ed.kind, .offset = a->ed.offset };
         char at[48], hint[64] = "";
@@ -1923,7 +1998,7 @@ static void slider_track(struct box b, int *x0, int *x1)
         *x1 = *x0 + 40;
 }
 
-enum { R_REFRESH, R_SCENE, R_ACCOUNT, R_N };
+enum { R_REFRESH, R_SCENE, R_PRICE, R_ACCOUNT, R_N };
 
 static void ic_refresh(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
@@ -1945,6 +2020,14 @@ static void ic_logout(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
         wlwin_fill(w, cx + 4 + i, cy - 4 + i, 1, 8 - 2 * i, c);
 }
 
+static void ic_price(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    static const int h[5] = { 6, 11, 4, 14, 8 };                /* the price card's bars */
+    for (int i = 0; i < 5; i++)
+        wlwin_fill(w, cx - 9 + i * 4, cy + 7 - h[i], 3, h[i], c);
+}
+
 static void smart_rail(const struct app *a, struct wlrail *L)
 {
     bool idle = a->view != V_DEVICES || modal_open(a);
@@ -1956,6 +2039,8 @@ static void smart_rail(const struct app *a, struct wlrail *L)
                                              .show = true, .idle = idle };
     L->it[R_SCENE] = (struct wlrail_item){ .tip = "New scene  N", .icon = wlrail_ic_new, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit,
                                            .show = true, .idle = idle || !a->loaded };
+    L->it[R_PRICE] = (struct wlrail_item){ .tip = a->price_card ? "Take the electricity price card away  E" : "Electricity price on the desktop  E", .icon = ic_price,
+                                           .base = lm_theme.btn_amber, .lite = lm_theme.btn_amber_lit, .show = true, .idle = idle, .lit = a->price_card };
     L->it[R_ACCOUNT] = (struct wlrail_item){ .tip = a->confirm_logout ? "Stay logged in" : "Log out...", .icon = ic_logout,
                                              .base = a->confirm_logout ? lm_theme.btn_red : lm_theme.btn_slate,
                                              .lite = a->confirm_logout ? lm_theme.btn_red_lit : lm_theme.btn_slate_lit,
@@ -2006,6 +2091,8 @@ static void dump_state(struct app *a)
             wlrail_layout(&L, y);
             fprintf(f, "rail refresh %d %d %d %d\n", (WLRAIL_W - WLRAIL_D) / 2 - WLRAIL_W, y[R_REFRESH], WLRAIL_D, WLRAIL_D);
             fprintf(f, "rail scene %d %d %d %d\n", (WLRAIL_W - WLRAIL_D) / 2 - WLRAIL_W, y[R_SCENE], WLRAIL_D, WLRAIL_D);
+            fprintf(f, "rail price %d %d %d %d\n", (WLRAIL_W - WLRAIL_D) / 2 - WLRAIL_W, y[R_PRICE], WLRAIL_D, WLRAIL_D);
+            fprintf(f, "pricecard on=%d units=%d\n", a->price_card, g_spot.d.n);
         }
         for (int i = 0; i < a->ndev; i++)
             fprintf(f, "card %s %d %d %d %d\n", a->dev[i].id, a->card[i].x, a->card[i].y, a->card[i].w, a->card[i].h);
@@ -2670,8 +2757,12 @@ static void press_edit(struct app *a, const struct ctl *c)
         int act = rule_action(a, d, r), due;
         a->ed.open = a->ed.reveal = true;
         a->ed.rule = n;
-        a->ed.kind = r->sun;
+        a->ed.kind = r->cheap ? 3 : r->sun;
         a->ed.offset = r->sun ? r->offset : 0;
+        a->ed.cmin = r->cheap ? r->cmin : 180;
+        a->ed.from = r->cheap ? r->from : 22 * 60;
+        a->ed.to = r->cheap ? r->to : 7 * 60;
+        a->ed.block = r->cheap == 2;
         a->ed.hour = r->sun ? 7 : r->hour;
         a->ed.min = r->sun ? 30 : r->min;
         if (r->sun && sched_minute(r, time(NULL), &due)) {      /* "At a time" starts from what the sun makes of it today */
@@ -2692,6 +2783,10 @@ static void press_edit(struct app *a, const struct ctl *c)
         a->ed.min = 30;
         a->ed.kind = 0;
         a->ed.offset = 0;
+        a->ed.cmin = 180;
+        a->ed.from = 22 * 60;
+        a->ed.to = 7 * 60;
+        a->ed.block = false;
         a->ed.days = 0x7f;
         a->ed.action = 0;
         for (int i = 0; d && i < a->nacts; i++)                 /* a number starts at what the device has now */
@@ -2716,8 +2811,16 @@ static void press_edit(struct app *a, const struct ctl *c)
         a->ed.min = (a->ed.min / 5 * 5 + 5) % 60;
     } else if (!strcmp(v, "m-")) {
         a->ed.min = ((a->ed.min + 4) / 5 * 5 + 55) % 60;
-    } else if (!strncmp(v, "k:", 2) && n >= 0 && n <= 2) {
+    } else if (!strncmp(v, "k:", 2) && n >= 0 && n <= (d ? 3 : 2)) {
         a->ed.kind = n;
+    } else if (!strncmp(v, "c:", 2)) {
+        a->ed.cmin = LM_CLAMP(a->ed.cmin + n, 15, 1440);
+    } else if (!strncmp(v, "f:", 2)) {
+        a->ed.from = (a->ed.from + n + 1440) % 1440;
+    } else if (!strncmp(v, "u:", 2)) {
+        a->ed.to = (a->ed.to + n + 1440) % 1440;
+    } else if (!strcmp(v, "blk")) {
+        a->ed.block = !a->ed.block;
     } else if (!strncmp(v, "o:", 2)) {
         a->ed.offset = LM_CLAMP(a->ed.offset + n, -180, 180);
     } else if (!strcmp(v, "dw")) {
@@ -2739,6 +2842,10 @@ static void press_edit(struct app *a, const struct ctl *c)
             set_msg(a, true, "Choose at least one day");
             return;
         }
+        if (a->ed.kind == 3 && a->ed.from == a->ed.to) {
+            set_msg(a, true, "The hours need a start and an end that differ");
+            return;
+        }
         bool change = a->ed.rule >= 0 && a->ed.rule < a->nrules;
         if (!change && a->nrules >= SCHED_MAX) {
             set_msg(a, true, "The timetable is full");
@@ -2751,8 +2858,12 @@ static void press_edit(struct app *a, const struct ctl *c)
         }
         r->hour = a->ed.hour;
         r->min = a->ed.min;
-        r->sun = a->ed.kind;
-        r->offset = a->ed.kind ? a->ed.offset : 0;
+        r->sun = a->ed.kind <= 2 ? a->ed.kind : 0;
+        r->offset = r->sun ? a->ed.offset : 0;
+        r->cheap = a->ed.kind == 3 ? (a->ed.block ? 2 : 1) : 0;
+        r->cmin = a->ed.cmin;
+        r->from = a->ed.from;
+        r->to = a->ed.to;
         r->days = a->ed.days & 0x7f;
         copy(r->dev, sizeof(r->dev), d ? d->id : SCHED_SCENE);
         if (!d)
@@ -2945,6 +3056,8 @@ static void press_devices(struct app *a)
             refresh(a);
         else if (tool == R_SCENE)
             open_editor(a, NULL);
+        else if (tool == R_PRICE)
+            price_card_toggle(a);
         else
             a->confirm_logout = true;
         return;
@@ -3241,6 +3354,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         close_modal(a);
     else if ((ks == 'n' || ks == 'N') && !modal_open(a) && !a->confirm_logout && a->loaded)
         open_editor(a, NULL);
+    else if ((ks == 'e' || ks == 'E') && !modal_open(a) && !a->confirm_logout)
+        price_card_toggle(a);
     else if (ks == LM_KS_Escape)
         w->running = false;
     else if (ks == LM_KS_F1 + 4 || ks == 'r' || ks == 'R')
@@ -3362,9 +3477,32 @@ static void open_request_path(char *out, size_t n)
     snprintf(out, n, "%s/mellagui-smart-%s.open", rt && *rt ? rt : "/tmp", disp && *disp && !strchr(disp, '/') ? disp : "wayland-0");
 }
 
+/* The electricity price card on the desktop and away (deskcard.h). */
+static void price_card_toggle(struct app *a)
+{
+    int r = deskcard_toggle("price", "300x170", "The electricity exchange's price, on the desktop; written by mellagui-smart");
+    a->price_card = r != 0;
+    set_msg(a, r == 2, r == 0 ? "The price card is off the desktop" : r == 1 ? "The electricity price is now a card on the desktop"
+                                                                             : "The card shows now, but could not be saved for the next time");
+    a->win.redraw = true;
+}
+
 static void tick(struct app *a)
 {
     uint64_t now = mono_ms();
+    if (!a->price_ms || now - a->price_ms >= 2000) {             /* the prices (only while a price rule or the form wants them) and the card */
+        a->price_ms = now;
+        bool want = a->ed.open && a->ed.kind == 3;
+        for (int i = 0; i < a->nrules && !want; i++)
+            want = a->rules[i].cheap;
+        if (want && sp_tick(&g_spot, time(NULL)))
+            a->win.redraw = true;
+        bool card = deskcard_pid("price") != 0;
+        if (card != a->price_card) {
+            a->price_card = card;
+            a->win.redraw = true;
+        }
+    }
     if (g_open_req) {                                           /* `mellagui-smart --device ID` found this window running and left the id for it */
         g_open_req = 0;
         char path[320];
@@ -3822,7 +3960,7 @@ static int cmd_scan(int seconds)
 
 static int selftest(void)
 {
-    int bad = tuya_selftest() + qr_selftest() + tuyalan_selftest() + sched_selftest() + scene_selftest() + sun_selftest();
+    int bad = tuya_selftest() + qr_selftest() + tuyalan_selftest() + sched_selftest() + scene_selftest() + sun_selftest() + sp_selftest();
 #define CHECK(cond, ...) do { if (!(cond)) { fprintf(stderr, "mellagui-smart selftest: " __VA_ARGS__); fputc('\n', stderr); bad++; } } while (0)
     char s[64];
     pretty("switch_1", s, sizeof(s));
@@ -3849,7 +3987,7 @@ static int selftest(void)
     devs[1].dp[2] = (struct tuya_dp){ .code = "countdown_1", .type = TUYA_INT, .func = true, .has = true, .min = 0, .max = 86400, .step = 1 };
     devs[1].dp[3] = (struct tuya_dp){ .code = "cur_power", .type = TUYA_INT, .has = true, .num = 123, .scale = 1, .unit = "W" };
     build_layout(&a);
-    int kinds[9] = { 0 };
+    int kinds[C_SCSLIDER + 1] = { 0 };
     for (int i = 0; i < a.nctl; i++)
         kinds[a.ctl[i].kind]++;
     CHECK(kinds[C_BUTTON] == 3 && kinds[C_SLIDER] == 0 && kinds[C_TOGGLE] == 1 && kinds[C_DETAILS] == 2, "cards: %d buttons %d sliders %d toggles %d details",
@@ -4032,6 +4170,7 @@ int main(int argc, char **argv)
     copy(a.username, sizeof(a.username), a.sess.username);
     a.hovertool = -1;
     wlrail_init(&a.ran);
+    sp_init(&g_spot);
     if (wlwin_connect(&a.win, "mellagui-smart", &ops, &a) < 0)
         return 1;
     wlwin_set_inset(&a.win, WLRAIL_W);                          /* (after the connect, which clears the window; before the open: it makes room) */

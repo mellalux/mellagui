@@ -69,6 +69,14 @@ struct tvplay {
     bool drain;
     int64_t drain_ms;                   /* when ffmpeg ended and the player was left to play out what it has (0 = not yet) */
     double drain_heard;                 /* tvplay_heard then */
+    /* the next file, without a gap (tvplay_append): its ffmpeg is started at once and waits on its full pipe until this one ends */
+    char next_url[4096];
+    pid_t nff;
+    int nafd, nefd;
+    uint64_t bound;                     /* audio_bytes where the sound of the next file begins (valid when bound_ok) */
+    bool bound_ok, seg_data;            /* the next file gave sound; this ffmpeg (since the switch) gave sound */
+    int seg;                            /* the files heard so far after the first (tvplay_segment) */
+    double seg_start;                   /* tvplay_heard() where the file heard now began */
 };
 
 static void set_cloexec_nb(int fd, bool nb)
@@ -96,8 +104,21 @@ static void close_fd(int *fd)
     *fd = -1;
 }
 
+static void kill_next(struct tvplay *p)
+{
+    close_fd(&p->nafd);
+    close_fd(&p->nefd);
+    if (p->nff > 0) {
+        kill(p->nff, SIGKILL);
+        waitpid(p->nff, NULL, 0);
+        p->nff = 0;
+    }
+    p->next_url[0] = 0;
+}
+
 static void kill_all(struct tvplay *p)
 {
+    kill_next(p);
     close_fd(&p->vfd);
     close_fd(&p->afd);
     close_fd(&p->efd);
@@ -328,6 +349,7 @@ struct tvplay *tvplay_open(const struct tvplay_req *req, char *err, size_t errsz
     p->h = (req->h < 36 ? 36 : req->h) & ~1;
     p->fbytes = (size_t)p->w * (size_t)p->h * 4;
     p->vfd = p->afd = p->efd = p->pfd = -1;
+    p->nafd = p->nefd = -1;
     p->fill = p->shown = -1;
     p->volume = req->volume < 0 ? 0 : req->volume > 150 ? 150 : req->volume;
     p->audio = req->audio < 0 || req->audio > 7 ? 0 : req->audio;
@@ -590,6 +612,10 @@ static bool pump_audio(struct tvplay *p, int64_t now)
                 }
                 p->last_data = now;
                 p->got_data = true;
+                if (!p->seg_data && p->bound) {
+                    p->bound_ok = true;                     /* the next file really gave sound: the switch is where it begins */
+                }
+                p->seg_data = true;
                 any = moved = true;
             } else if (k == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)) {
                 close_fd(&p->afd);
@@ -793,12 +819,36 @@ bool tvplay_pump(struct tvplay *p, int64_t now)
         }
         return changed;
     }
+    if (p->bound_ok && tvplay_heard(p) * BYTES_PER_MS * 1000.0 >= (double)p->bound) {     /* the next file is heard now */
+        p->seg++;
+        p->seg_start = (double)p->bound / (BYTES_PER_MS * 1000.0);
+        p->bound = 0;
+        p->bound_ok = false;
+        changed = true;
+    }
     if (p->vfd < 0 && p->afd < 0 && p->ff > 0) {               /* ffmpeg is done */
         if (p->efd >= 0)
             read_messages(p);
         int status = 0;
         waitpid(p->ff, &status, 0);
         p->ff = 0;
+        if (p->nff > 0 && p->seg_data && !p->bound) {          /* the next file goes on in the same player: no gap */
+            close_fd(&p->efd);
+            p->ff = p->nff;
+            p->afd = p->nafd;
+            p->efd = p->nefd;
+            p->nff = 0;
+            p->nafd = p->nefd = -1;
+            snprintf(p->url, sizeof(p->url), "%s", p->next_url);
+            p->next_url[0] = 0;
+            p->bound = p->audio_bytes + p->an;
+            p->bound_ok = false;
+            p->seg_data = false;
+            p->llen = 0;
+            p->last_data = now;
+            return true;
+        }
+        kill_next(p);
         if (p->missing == 3 && p->out_video && p->out_audio && !p->got_data) {      /* no picture in it (a radio): the sound alone */
             close_fd(&p->efd);
             close_fd(&p->pfd);
@@ -898,6 +948,55 @@ double tvplay_heard(const struct tvplay *p)
     double v = (double)p->audio_bytes / (BYTES_PER_MS * 1000.0) - audio_delay_now(p) / 1000.0;
     return v > 0 ? v : 0;
 }
+
+bool tvplay_append(struct tvplay *p, const char *url)
+{
+    if (!p)
+        return false;
+    if (!url || !*url) {                                        /* take it back: only while it has not begun */
+        if (p->bound)
+            return false;
+        kill_next(p);
+        return true;
+    }
+    if (p->out_video || !p->drain || p->bound || p->state == TVP_ENDED || p->state == TVP_FAILED || p->drain_ms || p->ff <= 0)
+        return false;
+    kill_next(p);
+    /* start_ffmpeg works on the fields of the one that plays: it is given the next file's for a moment */
+    char keep_url[sizeof(p->url)];
+    memcpy(keep_url, p->url, sizeof(keep_url));
+    pid_t ff = p->ff;
+    int vfd = p->vfd, afd = p->afd, efd = p->efd;
+    double seek = p->seek;
+    snprintf(p->url, sizeof(p->url), "%s", url);
+    p->seek = 0;
+    char err[128];
+    bool ok = start_ffmpeg(p, err, sizeof(err));
+    if (ok) {
+        p->nff = p->ff;
+        p->nafd = p->afd;
+        p->nefd = p->efd;
+        if (p->vfd >= 0)
+            close_fd(&p->vfd);
+        snprintf(p->next_url, sizeof(p->next_url), "%s", url);
+    }
+    memcpy(p->url, keep_url, sizeof(p->url));
+    p->ff = ff;
+    p->vfd = vfd;
+    p->afd = afd;
+    p->efd = efd;
+    p->seek = seek;
+    return ok;
+}
+
+int tvplay_segment(const struct tvplay *p, double *start)
+{
+    if (start)
+        *start = p ? p->seg_start : 0;
+    return p ? p->seg : 0;
+}
+
+bool tvplay_next_pending(const struct tvplay *p) { return p && (p->nff > 0 || p->bound); }
 
 double tvplay_position(const struct tvplay *p)
 {

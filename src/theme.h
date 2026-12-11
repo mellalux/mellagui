@@ -133,6 +133,7 @@
     X("icon-tv",              icon_tv,           0x3559a8) /* television and radio */ \
     X("icon-weather",         icon_weather,      0x2f86c9) /* the weather */ \
     X("icon-music",           icon_music,        0xd2456b) /* the music player */ \
+    X("icon-photos",          icon_photos,       0xe0892e) /* the photo album */ \
     X("icon-blocks",          icon_blocks,       0x1c8fd6) /* the tetris game */ \
     X("icon-chess",           icon_chess,        0x6d4c9f) /* the chess game */ \
     X("icon-cube",            icon_cube,         0x4c9a2a) /* the blocks game */ \

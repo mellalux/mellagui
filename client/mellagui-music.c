@@ -153,6 +153,7 @@ struct app {
     int album;                          /* the album opened (-1 = the grid) */
     int list;                           /* the playlist opened (-1 = the list of them) */
     int scroll, scroll_max, sb_grab;
+    int ftop, fsb_grab;                 /* the folders card's list: its first row shown, the held scroll bar */
     int sel;                            /* the chosen row / tile (-1 none) */
     int *rows, nrows, rows_cap;         /* the songs / albums / artists the view shows, in order */
     enum sortkey sort;
@@ -2221,10 +2222,35 @@ static void folders_rect(const struct app *a, struct wlcard *c)
     wlcard_center(&a->win, c);
 }
 
-/* the ✕ of folder k */
-static bool folder_x(const struct wlcard *c, int k, double px, double py)
+/* how many folders the card shows at once, and its scroll bar (to the right of the rows) */
+static int folders_vis(const struct wlcard *c)
 {
-    int y = c->y + 76 + k * ROW_H, x = c->x + c->w - WLCARD_PAD - 22;
+    return LM_MAX(1, (c->h - 76 - WLCARD_BTN_H - WLCARD_PAD - 8) / ROW_H);
+}
+
+static void folders_sbar(const struct app *a, const struct wlcard *c, struct wlsbar *sb)
+{
+    int vis = folders_vis(c);
+    *sb = (struct wlsbar){ c->x + c->w - WLCARD_PAD - wlsbar_w() + 6, c->y + 76, wlsbar_w(), vis * ROW_H - 2, a->nfolders, vis,
+                           LM_CLAMP(a->ftop, 0, LM_MAX(0, a->nfolders - vis)) };
+}
+
+/* the right end of the folders' rows: shorter while the bar shows */
+static int folders_right(const struct app *a, const struct wlcard *c)
+{
+    struct wlsbar sb;
+    folders_sbar(a, c, &sb);
+    return c->x + c->w - WLCARD_PAD - (wlsbar_on(&sb) ? wlsbar_w() : 0);
+}
+
+/* the ✕ of folder k */
+static bool folder_x(const struct app *a, const struct wlcard *c, int k, double px, double py)
+{
+    struct wlsbar sb;
+    folders_sbar(a, c, &sb);
+    if (k < sb.top || k >= sb.top + sb.vis)
+        return false;
+    int y = c->y + 76 + (k - sb.top) * ROW_H, x = folders_right(a, c) - 22;
     return px >= x && px < x + 22 && py >= y && py < y + ROW_H - 2;
 }
 
@@ -2235,15 +2261,19 @@ static void paint_folders(struct app *a)
     folders_rect(a, &c);
     wlcard_frame(w, &c, c.w, c.h, "Music folders", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     wlwin_text(w, c.x + WLCARD_PAD, c.y + 48, "The library is every sound file in these folders and the folders inside them.", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
-    for (int k = 0; k < a->nfolders; k++) {
-        int y = c.y + 76 + k * ROW_H;
-        wlwin_round_fill(w, c.x + WLCARD_PAD, y, c.w - 2 * WLCARD_PAD, ROW_H - 2, 6, lm_mix_rgb(lm_theme.background, lm_theme.text, 0.05));
-        wlwin_text(w, c.x + WLCARD_PAD + 10, y + 5, a->folders[k], 1, lm_theme.text, c.w - 2 * WLCARD_PAD - 50);
-        bool hot = a->has_pointer && folder_x(&c, k, a->px, a->py);
-        int xx = c.x + c.w - WLCARD_PAD - 16, yy = y + ROW_H / 2 - 1;
+    struct wlsbar sb;
+    folders_sbar(a, &c, &sb);
+    int right = folders_right(a, &c);
+    for (int k = sb.top; k < a->nfolders && k < sb.top + sb.vis; k++) {
+        int y = c.y + 76 + (k - sb.top) * ROW_H;
+        wlwin_round_fill(w, c.x + WLCARD_PAD, y, right - c.x - WLCARD_PAD, ROW_H - 2, 6, lm_mix_rgb(lm_theme.background, lm_theme.text, 0.05));
+        wlwin_text(w, c.x + WLCARD_PAD + 10, y + 5, a->folders[k], 1, lm_theme.text, right - c.x - WLCARD_PAD - 50);
+        bool hot = a->has_pointer && folder_x(a, &c, k, a->px, a->py);
+        int xx = right - 16, yy = y + ROW_H / 2 - 1;
         wlrail_line(w, xx - 5, yy - 5, xx + 5, yy + 5, 2, hot ? lm_theme.danger : lm_theme.text_dim);
         wlrail_line(w, xx - 5, yy + 5, xx + 5, yy - 5, 2, hot ? lm_theme.danger : lm_theme.text_dim);
     }
+    wlsbar_paint(w, &sb, a->fsb_grab >= 0 || (a->has_pointer && wlsbar_has(&sb, a->px, a->py)));
     if (!a->nfolders)
         wlwin_text(w, c.x + WLCARD_PAD + 10, c.y + 81, "No folders: the library is empty.", 1, lm_theme.text_dim, 0);
     const char *labels[2] = { "Add...", "Close" };
@@ -2466,9 +2496,13 @@ static void write_dump(struct app *a)
         } else
             small_rect(a, &c);
         fprintf(f, "card %d %d %d %d\n", c.x, c.y, c.w, c.h);              /* (a card is a window of its own: the tests click it where it is) */
-        if (a->prompt == P_FOLDERS)
-            for (int k = 0; k < a->nfolders; k++)
-                fprintf(f, "fdel %d %d %d\n", k, c.x + c.w - WLCARD_PAD - 11, c.y + 76 + k * ROW_H + ROW_H / 2);
+        if (a->prompt == P_FOLDERS) {
+            struct wlsbar sb;
+            folders_sbar(a, &c, &sb);
+            for (int k = sb.top; k < a->nfolders && k < sb.top + sb.vis; k++)
+                fprintf(f, "fdel %d %d %d\n", k, folders_right(a, &c) - 11, c.y + 76 + (k - sb.top) * ROW_H + ROW_H / 2);
+            fprintf(f, "sbar folders %d %d %d %d %d %d %d\n", sb.n, sb.vis, sb.top, sb.x + sb.w / 2, sb.y, sb.h, wlsbar_on(&sb));
+        }
         for (int k = 0; k < 2; k++) {
             int x, y, w2, h2;
             wlcard_button_rect(&c, k, 2, &x, &y, &w2, &h2);
@@ -2702,6 +2736,7 @@ static void pick_accept(struct app *a)
         return;
     }
     snprintf(a->folders[a->nfolders++], PATH_MAX, "%s", full);
+    a->ftop = a->nfolders;                                              /* (the new one is shown: the list is cut back to its end) */
     a->folders_set = true;
     conf_save(a);
     a->prompt = P_FOLDERS;
@@ -2958,12 +2993,23 @@ static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             wlhelp_scroll(&a->help, &c, lm_fixed_to_double(args[2].f) > 0 ? WLHELP_LH * 3 : -WLHELP_LH * 3);
         else if (a->prompt == P_PICK && g.rows)
             wlpicker_wheel(&a->pick, args[2].f > 0 ? 1 : -1);
+        else if (a->prompt == P_FOLDERS) {
+            struct wlsbar sb;
+            folders_sbar(a, &c, &sb);
+            a->ftop = LM_CLAMP(sb.top + (args[2].f > 0 ? 1 : -1), 0, LM_MAX(0, a->nfolders - sb.vis));
+        }
         return;
     }
     int n = card_btn_n(a), k = wlcard_button_at(&c, n, (int)a->px, (int)a->py);
     if (op != LM_WL_POINTER_EVT_BUTTON) {
         if (wlcard_drag_motion(&a->win, &c, a->px, a->py))
             return;
+        if (a->prompt == P_FOLDERS && a->fsb_grab >= 0) {
+            struct wlsbar sb;
+            folders_sbar(a, &c, &sb);
+            a->ftop = wlsbar_drag(&sb, a->py, a->fsb_grab);
+            return;
+        }
         if (a->prompt == P_HELP)
             wlhelp_motion(&a->help, &c, a->px, a->py);
         if (a->prompt == P_PICK)
@@ -2987,8 +3033,15 @@ static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             return;
         }
         if (a->prompt == P_FOLDERS) {
+            struct wlsbar sb;
+            folders_sbar(a, &c, &sb);
+            int top = sb.top;
+            if (wlsbar_press(&sb, a->px, a->py, &top, &a->fsb_grab)) {
+                a->ftop = top;
+                return;
+            }
             for (int i = 0; i < a->nfolders; i++)
-                if (folder_x(&c, i, a->px, a->py)) {
+                if (folder_x(a, &c, i, a->px, a->py)) {
                     folder_remove(a, i);
                     return;
                 }
@@ -3006,6 +3059,7 @@ static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         return;
     }
     wlcard_drag_release(&a->win);
+    a->fsb_grab = -1;
     if (a->prompt == P_PICK)
         wlpicker_release(&a->pick);
     if (a->prompt == P_HELP) {
@@ -3569,6 +3623,7 @@ int main(int argc, char **argv)
     a.qcur = -1;
     a.now_cover_of = -1;
     a.sb_grab = -1;
+    a.fsb_grab = -1;
     a.click_row = -1;
     a.c_hover = a.c_down = -1;
     a.rfd = -1;

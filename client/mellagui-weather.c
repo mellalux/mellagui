@@ -42,6 +42,7 @@
 #include "wlcard.h"
 #include "wlhelp.h"
 #include "wlrail.h"
+#include "wlsbar.h"
 #include "wlwin.h"
 
 #define STAT_H 28
@@ -97,6 +98,8 @@ struct app {
     /* the place card */
     char filter[48];
     int ptop, phover, pc_hover, pc_down;
+    int psb_grab, vsb_grab, hsb_grab;   /* the scroll bars held: the stations' list, the page, the hours (-1 none) */
+    struct wlsbar hsb;                  /* the hours' bar lying down, where the last paint put it (n 0: no hours shown) */
     int order[WX_STATIONS + 1], norder;
     /* help */
     struct wlhelp help;
@@ -733,12 +736,18 @@ static void paint_now(struct app *a)
     }
     y += LM_MAX(big + 16, n * lh + 12) + 6;
     /* the hours */
+    a->hsb.n = 0;
     int first = h >= 0 ? h : 0;
     if (d->nhour > first) {
         int top = y, area_w = right - x0, cols = LM_MAX(1, area_w / COL_W);
         a->hscroll = LM_CLAMP(a->hscroll, 0, LM_MAX(0, d->nhour - first - cols));
         int i0 = first + a->hscroll, i1 = LM_MIN(d->nhour, i0 + cols);
-        wlwin_round_fill(w, x0 - 8, top, area_w + 16, 250, 12, lm_theme.card);
+        /* a bar lying down under the hours when they do not all fit: the card grows by it */
+        a->hsb = (struct wlsbar){ x0, top + 248, area_w, wlsbar_w(), d->nhour - first, cols, a->hscroll };
+        struct wlsbar hf = wlsbar_flip(&a->hsb);
+        int card_h = 250 + (wlsbar_on(&hf) ? wlsbar_w() + 2 : 0);
+        wlwin_round_fill(w, x0 - 8, top, area_w + 16, card_h, 12, lm_theme.card);
+        wlsbar_h_paint(w, &a->hsb, a->hsb_grab >= 0 || (a->has_pointer && a->prompt == P_NONE && wlsbar_h_has(&a->hsb, a->px, a->py)));
         double lo = 1e9, hi = -1e9, pmax = 1.0;
         for (int i = i0; i < i1; i++) {
             if (!isnan(d->hour[i].temp)) {
@@ -808,7 +817,7 @@ static void paint_now(struct app *a)
             wlwin_text_bold(w, x0 - 4, top + 54 - LM_FONT_H / 2, "<", 1, lm_theme.accent, 0);
         if (i1 < d->nhour)
             wlwin_text_bold(w, right - 4, top + 54 - LM_FONT_H / 2, ">", 1, lm_theme.accent, 0);
-        y = top + 250 + 14;
+        y = top + card_h + 14;
     } else if (d->hours_failed) {
         wlwin_text(w, x0, y, "The hours are known only for places in Estonia.", 1, lm_theme.text_dim, right - x0);
         y += LM_FONT_H + 14;
@@ -840,11 +849,20 @@ static void paint_now(struct app *a)
     }
 }
 
+/* the scroll bar of a page that scrolls (the days, the warnings): at the window's right */
+static void page_sbar(const struct app *a, struct wlsbar *sb)
+{
+    int h = a->win.bh - STAT_H - 2 * 6;
+    *sb = (struct wlsbar){ a->win.bw - wlsbar_w() - 2, 6, wlsbar_w(), h, a->vmax + h, h, a->vscroll };
+}
+
+static bool page_scrolls(const struct app *a) { return a->view == V_DAYS || a->view == V_WARN; }
+
 static void paint_days(struct app *a)
 {
     struct wlwin *w = &a->win;
     const struct wx_data *d = &a->wx.data;
-    int x0 = content_x(), right = w->bw - PAD, y = PAD - a->vscroll, start = y;
+    int x0 = content_x(), right = w->bw - PAD - wlsbar_w(), y = PAD - a->vscroll, start = y;
     if (!d->nday) {
         wlwin_text_sized(w, x0, PAD + 20, wx_busy(&a->wx) ? "Fetching the forecast..." : "No forecast yet.", 1.4, false, lm_theme.text_dim, right - x0);
         a->vmax = 0;
@@ -898,7 +916,7 @@ static void paint_warn(struct app *a)
 {
     struct wlwin *w = &a->win;
     const struct wx_data *d = &a->wx.data;
-    int x0 = content_x(), right = w->bw - PAD, y = PAD - a->vscroll, start = y;
+    int x0 = content_x(), right = w->bw - PAD - wlsbar_w(), y = PAD - a->vscroll, start = y;
     wlwin_text_sized(w, x0, y, "Warnings", 1.5, true, lm_theme.text_bright, 0);
     y += (int)(LM_FONT_H * 1.5) + 12;
     bool any_level = false;
@@ -1112,10 +1130,25 @@ static void place_rect(const struct app *a, struct wlcard *c)
 
 static int place_rows(const struct wlcard *c) { return LM_MAX(1, (c->h - 90 - WLCARD_BTN_H - WLCARD_PAD - 10) / 26); }
 
+/* the stations' scroll bar, at the list's right */
+static void place_sbar(const struct app *a, const struct wlcard *c, struct wlsbar *sb)
+{
+    int rows = place_rows(c);
+    *sb = (struct wlsbar){ c->x + c->w - WLCARD_PAD - wlsbar_w() + 6, c->y + 84, wlsbar_w(), rows * 26, a->norder, rows, a->ptop };
+}
+
+/* the right edge of the list's rows (they end before the scroll bar when there is one) */
+static int place_right(const struct app *a, const struct wlcard *c)
+{
+    struct wlsbar sb;
+    place_sbar(a, c, &sb);
+    return c->x + c->w - WLCARD_PAD - (wlsbar_on(&sb) ? wlsbar_w() : 0);
+}
+
 static int place_at(const struct app *a, const struct wlcard *c, double px, double py)
 {
     int y0 = c->y + 84, rows = place_rows(c);
-    if (px < c->x + WLCARD_PAD || px >= c->x + c->w - WLCARD_PAD || py < y0 || py >= y0 + rows * 26)
+    if (px < c->x + WLCARD_PAD || px >= place_right(a, c) || py < y0 || py >= y0 + rows * 26)
         return -1;
     int k = a->ptop + (int)((py - y0) / 26);
     return k < a->norder ? k : -1;
@@ -1133,21 +1166,25 @@ static void paint_place(struct app *a)
     int y0 = c.y + 84, rows = place_rows(&c);
     a->ptop = LM_CLAMP(a->ptop, 0, LM_MAX(0, a->norder - rows));
     const struct wx_data *d = &a->wx.data;
+    int right = place_right(a, &c), lw = right - c.x - WLCARD_PAD;
     for (int r = 0; r < rows && a->ptop + r < a->norder; r++) {
         int k = a->ptop + r, i = a->order[k], y = y0 + r * 26;
         if (k == a->phover)
-            wlwin_round_fill(w, c.x + WLCARD_PAD - 6, y, c.w - 2 * WLCARD_PAD + 12, 24, 6, lm_theme.button_hover);
+            wlwin_round_fill(w, c.x + WLCARD_PAD - 6, y, lw + 12 - (right < c.x + c.w - WLCARD_PAD ? 8 : 0), 24, 6, lm_theme.button_hover);
         if (i < 0) {
-            wlwin_text(w, c.x + WLCARD_PAD, y + 4, "Where the computer's clock is (the time zone)", 1, lm_theme.accent, c.w - 2 * WLCARD_PAD);
+            wlwin_text(w, c.x + WLCARD_PAD, y + 4, "Where the computer's clock is (the time zone)", 1, lm_theme.accent, lw);
             continue;
         }
         double km = wx_distance(a->wx.place.lat, a->wx.place.lon, d->st[i].lat, d->st[i].lon);
         char dist[32];
         snprintf(dist, sizeof(dist), "%.0f km", km);
         bool here = km < 0.5;
-        wlwin_text(w, c.x + WLCARD_PAD, y + 4, d->st[i].name, 1, here ? lm_theme.accent : lm_theme.text, c.w - 2 * WLCARD_PAD - 80);
-        wlwin_text(w, c.x + c.w - WLCARD_PAD - lm_font_text_width(dist), y + 4, dist, 1, lm_theme.text_dim, 0);
+        wlwin_text(w, c.x + WLCARD_PAD, y + 4, d->st[i].name, 1, here ? lm_theme.accent : lm_theme.text, lw - 80);
+        wlwin_text(w, right - 4 - lm_font_text_width(dist), y + 4, dist, 1, lm_theme.text_dim, 0);
     }
+    struct wlsbar sb;
+    place_sbar(a, &c, &sb);
+    wlsbar_paint(w, &sb, a->psb_grab >= 0 || (a->has_pointer && wlsbar_has(&sb, a->px, a->py)));
     if (!d->nst)
         wlwin_text(w, c.x + WLCARD_PAD, y0 + 30, "The stations come with the observations: they have not been fetched yet.", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
     const char *labels[1] = { "Close" };
@@ -1280,6 +1317,21 @@ static void write_dump(struct app *a)
             fprintf(f, "prow %d %d %d %s\n", c.x + WLCARD_PAD + 10, y0 + r * 26 + 12, a->ptop + r, i < 0 ? "(time zone)" : d->st[i].name);
         }
     }
+    if (a->prompt == P_PLACE) {
+        struct wlcard c;
+        place_rect(a, &c);
+        struct wlsbar sb;
+        place_sbar(a, &c, &sb);
+        fprintf(f, "sbar places %d %d %d %d %d %d %d\n", sb.n, sb.vis, sb.top, sb.x + sb.w / 2, sb.y, sb.h, wlsbar_on(&sb));
+        fprintf(f, "card %d %d %d %d\n", c.x, c.y, c.w, c.h);           /* (a card is a window of its own: the tests click it where it is) */
+    } else if (a->view == V_NOW && a->hsb.n > 0) {
+        struct wlsbar fl = wlsbar_flip(&a->hsb);                        /* sbar hours N VIS TOP X Y W ON: the track from X, W long, at Y */
+        fprintf(f, "sbar hours %d %d %d %d %d %d %d\n", a->hsb.n, a->hsb.vis, a->hsb.top, a->hsb.x, a->hsb.y + a->hsb.h / 2, a->hsb.w, wlsbar_on(&fl));
+    } else if (page_scrolls(a)) {
+        struct wlsbar sb;
+        page_sbar(a, &sb);
+        fprintf(f, "sbar page %d %d %d %d %d %d %d\n", sb.n, sb.vis, sb.top, sb.x + sb.w / 2, sb.y, sb.h, wlsbar_on(&sb));
+    }
     struct wlrail L;
     rails(a, &L);
     int ys[WLRAIL_MAX];
@@ -1302,6 +1354,12 @@ static void paint(struct wlwin *w)
     case V_RADAR: paint_radar(a); break;
     case V_WARN: paint_warn(a); break;
     default: break;
+    }
+    if (page_scrolls(a)) {
+        a->vscroll = LM_CLAMP(a->vscroll, 0, a->vmax);
+        struct wlsbar sb;
+        page_sbar(a, &sb);
+        wlsbar_paint(w, &sb, a->vsb_grab >= 0 || (a->has_pointer && a->prompt == P_NONE && wlsbar_has(&sb, a->px, a->py)));
     }
     if (a->msg[0] && now_ms() - a->msg_ms < 4000) {
         int tw = lm_font_text_width(a->msg) + 28, x = WLRAIL_W + (w->bw - WLRAIL_W - tw) / 2, y = w->bh - STAT_H - LM_FONT_H - 26;
@@ -1444,7 +1502,13 @@ static void place_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         return;
     }
     int k = wlcard_button_at(&c, 1, (int)a->px, (int)a->py);
+    struct wlsbar sb;
+    place_sbar(a, &c, &sb);
     if (op != LM_WL_POINTER_EVT_BUTTON) {
+        if (a->psb_grab >= 0) {
+            a->ptop = wlsbar_drag(&sb, a->py, a->psb_grab);
+            return;
+        }
         if (wlcard_drag_motion(&a->win, &c, a->px, a->py))
             return;
         a->pc_hover = k;
@@ -1454,6 +1518,14 @@ static void place_pointer(struct app *a, uint32_t op, const union lm_arg *args)
     if (args[2].u != 272)
         return;
     if (args[3].u == 1) {
+        int top = 0, r = wlsbar_press(&sb, a->px, a->py, &top, &a->psb_grab);
+        if (r) {
+            if (r == 2) {
+                a->ptop = top;
+                a->psb_grab = -1;
+            }
+            return;
+        }
         int row = place_at(a, &c, a->px, a->py);
         if (row >= 0)
             place_choose(a, row);
@@ -1464,6 +1536,7 @@ static void place_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         return;
     }
     wlcard_drag_release(&a->win);
+    a->psb_grab = -1;
     if (a->pc_down >= 0 && a->pc_down == k)
         a->prompt = P_NONE;
     a->pc_down = -1;
@@ -1498,6 +1571,52 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (a->prompt == P_PLACE) {
         place_pointer(a, op, args);
         return;
+    }
+    if (a->view == V_NOW && a->hsb.n > 0) {                             /* the hours' bar lying down */
+        if (op == LM_WL_POINTER_EVT_MOTION && a->hsb_grab >= 0) {
+            a->hscroll = wlsbar_h_drag(&a->hsb, a->px, a->hsb_grab);
+            w->redraw = true;
+            return;
+        }
+        if (op == LM_WL_POINTER_EVT_MOTION)
+            w->redraw = true;
+        if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u != 1)
+            a->hsb_grab = -1;
+        if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u == 1 && args[2].u == 272) {
+            int top = 0, r = wlsbar_h_press(&a->hsb, a->px, a->py, &top, &a->hsb_grab);
+            if (r) {
+                if (r == 2) {
+                    a->hscroll = top;
+                    a->hsb_grab = -1;
+                }
+                w->redraw = true;
+                return;
+            }
+        }
+    }
+    if (page_scrolls(a)) {                                              /* the page's scroll bar */
+        struct wlsbar sb;
+        page_sbar(a, &sb);
+        if (op == LM_WL_POINTER_EVT_MOTION && a->vsb_grab >= 0) {
+            a->vscroll = LM_CLAMP(wlsbar_drag(&sb, a->py, a->vsb_grab), 0, a->vmax);
+            w->redraw = true;
+            return;
+        }
+        if (op == LM_WL_POINTER_EVT_MOTION)
+            w->redraw = true;                                           /* (the bar lights under the pointer) */
+        if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u != 1)
+            a->vsb_grab = -1;
+        if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u == 1 && args[2].u == 272) {
+            int top = 0, r = wlsbar_press(&sb, a->px, a->py, &top, &a->vsb_grab);
+            if (r) {
+                if (r == 2) {
+                    a->vscroll = LM_CLAMP(top, 0, a->vmax);
+                    a->vsb_grab = -1;
+                }
+                w->redraw = true;
+                return;
+            }
+        }
     }
     if (op == LM_WL_POINTER_EVT_AXIS) {
         double v = lm_fixed_to_double(args[2].f);
@@ -1686,6 +1805,7 @@ int main(int argc, char **argv)
     g_dump = getenv("MELLAGUI_WEATHER_DUMP");
     static struct app a;
     a.hover = -1;
+    a.psb_grab = a.vsb_grab = a.hsb_grab = -1;
     a.pic_of = -2;
     wx_init(&a.wx);
     wlrail_init(&a.ran);

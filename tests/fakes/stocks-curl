@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Stands in for curl when mellagui-stocks or the stocks card fetch from Yahoo Finance (`curl -s -f -L ... -o FILE -- URL`): makes the answer from
+$FAKE_STOCKS_DIR/quotes.json ({"SYM": {"name", "currency", "exchange", "type", "price", "prev"}, ...}) and writes the URL into $FAKE_STOCKS_DIR/log.
+/v8/finance/spark?symbols=A,B -> the day's curve of each known symbol (a symbol it does not know is left out, as Yahoo does);
+/v8/finance/chart/SYM?range=R -> the meta and a curve of 40 points (a symbol it does not know: Yahoo's "Not Found" with exit 22, like curl -f on 404);
+/v1/finance/search?q=Q -> the known symbols whose symbol or name has Q in it. $FAKE_STOCKS_DIR/down makes every fetch fail (exit 7)."""
+import json, os, sys, time, urllib.parse
+
+d = os.environ['FAKE_STOCKS_DIR']
+args = sys.argv[1:]
+out = args[args.index('-o') + 1]
+url = args[-1]
+with open(os.path.join(d, 'log'), 'a') as f:
+    f.write(url + '\n')
+if os.path.exists(os.path.join(d, 'down')):
+    sys.exit(7)
+with open(os.path.join(d, 'quotes.json')) as f:
+    quotes = json.load(f)
+u = urllib.parse.urlparse(url)
+q = urllib.parse.parse_qs(u.query)
+now = int(time.time())
+
+
+def curve(p, prev, n):
+    """n points from prev to the price, a little wave between."""
+    return [round(prev + (p - prev) * k / (n - 1) + (0.002 * prev if k % 2 else 0) * (k not in (0, n - 1)), 4) for k in range(n)]
+
+
+if u.path.startswith('/v8/finance/spark'):
+    res = {}
+    for s in q.get('symbols', [''])[0].split(','):
+        v = quotes.get(s)
+        if not v:
+            continue
+        n = 8
+        res[s] = {'timestamp': [now - 900 * (n - 1 - k) for k in range(n)], 'symbol': s, 'previousClose': v['prev'], 'chartPreviousClose': v['prev'],
+                  'close': curve(v['price'], v['prev'], n), 'dataGranularity': 900}
+    body = json.dumps(res)
+elif u.path.startswith('/v8/finance/chart/'):
+    s = urllib.parse.unquote(u.path.rsplit('/', 1)[1])
+    v = quotes.get(s)
+    if not v:
+        with open(out, 'w') as f:
+            f.write('{"chart":{"result":null,"error":{"code":"Not Found","description":"No data found, symbol may be delisted"}}}')
+        sys.exit(22)
+    n = 40
+    day = now - now % 86400
+    meta = {'currency': v['currency'], 'symbol': s, 'exchangeName': v['exchange'], 'fullExchangeName': v['exchange'], 'instrumentType': v.get('type', 'EQUITY'),
+            'regularMarketPrice': v['price'], 'longName': v['name'], 'shortName': v['name'][:10] + '   ', 'chartPreviousClose': v['prev'],
+            'previousClose': v['prev'], 'priceHint': v.get('decimals', 2), 'regularMarketDayHigh': v['price'] * 1.01, 'regularMarketDayLow': v['prev'] * 0.99,
+            'fiftyTwoWeekHigh': v['price'] * 1.5, 'fiftyTwoWeekLow': v['price'] * 0.6, 'regularMarketVolume': 1234567,
+            'currentTradingPeriod': {'regular': {'start': day - 86400, 'end': day + 2 * 86400}}, 'range': q.get('range', ['1d'])[0]}
+    body = json.dumps({'chart': {'result': [{'meta': meta, 'timestamp': [now - 600 * (n - 1 - k) for k in range(n)],
+                                             'indicators': {'quote': [{'close': curve(v['price'], v['prev'], n)}]}}], 'error': None}})
+elif u.path.startswith('/v1/finance/search'):
+    term = q.get('q', [''])[0].lower()
+    found = [{'symbol': s, 'shortname': v['name'], 'longname': v['name'], 'exchDisp': v['exchange'], 'typeDisp': v.get('type', 'EQUITY').title(),
+              'quoteType': v.get('type', 'EQUITY')}
+             for s, v in quotes.items() if not s.endswith('=X') and (term in s.lower() or term in v['name'].lower())]
+    body = json.dumps({'quotes': found, 'news': []})
+else:
+    sys.exit(22)
+with open(out, 'w') as f:
+    f.write(body)

@@ -5,6 +5,8 @@
  *   mellagui-gadget mixer       the volume mixer (master, output, one slider per playing application)
  *   mellagui-gadget system      CPU, memory, temperature, fan speed and the device
  *   mellagui-gadget smart       the devices pinned in mellagui-smart (a switch, or open / stop / close for a blind)
+ *   mellagui-gadget stocks      the first stocks of mellagui-stocks' list: price, today's change and curve, and the holdings' day (stocks.c;
+ *                               mellagui-stocks puts it on the desktop through gadgets/stocks.conf; a double click opens mellagui-stocks)
  *   mellagui-gadget weather     the weather now, the next hours and a warning (weather.c; mellagui-weather puts it on the desktop through
  *                               gadgets/weather.conf; a double click opens mellagui-weather)
  *
@@ -44,6 +46,7 @@
 #include "protocol.h"
 #include "smarthome.h"
 #include "spotprice.h"
+#include "stocks.h"
 #include "sysinfo.h"
 #include "theme.h"
 #include "uikit.h"
@@ -63,7 +66,7 @@
 #define CLIP_MAX 50
 #define CLIP_LEN 124
 
-enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER, G_MUSIC, G_PRICE };
+enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER, G_MUSIC, G_PRICE, G_STOCKS };
 
 struct app {
     struct wlwin win;
@@ -127,6 +130,10 @@ struct app {
     off_t sp_plan_size, sp_names_size;
     char sp_names[2048];                /* "ID\tNAME\n" ... of the smart home's devices */
     char sp_foot[160];
+    /* stocks: the list of mellagui-stocks (stocks.h) */
+    struct stocks *st;
+    int64_t st_ms;
+    int st_rows;                        /* rows shown at the last paint */
     /* music: what mellagui-music plays ($XDG_RUNTIME_DIR/mellagui-music.now and .cover.ppm) */
     struct {
         bool have;                      /* a player runs and said what it does */
@@ -184,6 +191,8 @@ static const char *kind_name(enum kind k)
         return "music";
     if (k == G_PRICE)
         return "price";
+    if (k == G_STOCKS)
+        return "stocks";
     return k == G_CLIP ? "clipboard" : k == G_MIXER ? "mixer" : k == G_SYS ? "system" : "smart";
 }
 
@@ -223,6 +232,9 @@ static void dump_state(struct app *a)
     } else if (a->kind == G_MUSIC) {
         void music_dump(struct app *, FILE *);
         music_dump(a, f);
+    } else if (a->kind == G_STOCKS) {
+        void stocks_dump(struct app *, FILE *);
+        stocks_dump(a, f);
     } else if (a->kind == G_PRICE) {
         void price_dump(struct app *, FILE *);
         price_dump(a, f);
@@ -1287,7 +1299,7 @@ static void paint_weather(struct app *a)
     }
 }
 
-static void weather_open_window(void)
+static void open_program(const char *name)
 {
     pid_t child = fork();
     if (child == 0) {
@@ -1300,10 +1312,10 @@ static void weather_open_window(void)
             char *slash = strrchr(self, '/');
             if (slash) {
                 *slash = 0;
-                snprintf(prog, sizeof(prog), "%s/mellagui-weather", self);
-                execl(prog, "mellagui-weather", (char *)NULL);
+                snprintf(prog, sizeof(prog), "%s/%s", self, name);
+                execl(prog, name, (char *)NULL);
             }
-            execlp("mellagui-weather", "mellagui-weather", (char *)NULL);
+            execlp(name, name, (char *)NULL);
             _exit(127);
         }
         _exit(0);
@@ -1976,6 +1988,156 @@ static void music_icon(struct wlwin *w, struct lm_rect r, int which, bool playin
         wlwin_fill(w, dir > 0 ? x0 + 7 : x0 - 8, cy - 6, 2, 13, c);
 }
 
+/* ---- stocks ---- */
+
+static void stocks_tick(struct app *a)
+{
+    if (!a->st || a->screen_off)
+        return;
+    int64_t ms = wlrail_now();
+    if (a->st_ms && ms - a->st_ms < 1000)
+        return;
+    a->st_ms = ms;
+    time_t now = time(NULL);
+    if (st_tick(a->st, now))
+        a->win.redraw = true;
+    static time_t looked;                                               /* the price alerts' process runs while alerts wait (the card starts with the session) */
+    if (now - looked >= 60 || looked == 0) {
+        looked = now;
+        if (st_alerts_armed(a->st, now))
+            st_alerts_spawn();
+    }
+}
+
+static uint32_t stocks_colour(double d)
+{
+    return !isfinite(d) || fabs(d) < 1e-12 ? lm_theme.text_dim : d > 0 ? lm_theme.btn_green : lm_theme.btn_red;
+}
+
+/* Today's change of the holdings in euros (NAN when none is known) and how many holdings there are. */
+static double stocks_day(const struct stocks *s, double *value, int *held)
+{
+    double day = 0.0, val = 0.0;
+    int known = 0;
+    *held = 0;
+    for (int i = 0; i < s->n; i++) {
+        const struct st_item *it = &s->item[i];
+        if (it->qty <= 0.0)
+            continue;
+        (*held)++;
+        const struct st_quote *q = st_quote_of(s, it->sym);
+        const struct st_meta *m = st_meta_of(s, it->sym);
+        double rate = m ? st_eur(s, m->currency) : NAN;
+        if (!q || !isfinite(q->price) || !isfinite(rate))
+            continue;
+        known++;
+        val += q->price * it->qty * rate;
+        if (isfinite(q->prev))
+            day += (q->price - q->prev) * it->qty * rate;
+    }
+    *value = known ? val : NAN;
+    return known ? day : NAN;
+}
+
+static void paint_stocks(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    const struct stocks *s = a->st;
+    card_base(w);
+    header(w, "Stocks", 14);
+    int held = 0;
+    double value, day = stocks_day(s, &value, &held);
+    if (held && isfinite(day)) {                                        /* the holdings' day in the title bar */
+        char t[48];
+        snprintf(t, sizeof(t), "%+.2f \xe2\x82\xac", day);
+        pill_badge(w, t, w->bw - 12, stocks_colour(day));
+    }
+    a->st_rows = 0;
+    if (!s->n) {
+        text_wrap(w, 14, TITLE_H + 10, "No stocks yet: add some in the Stocks window (double click here).", w->bw - 28, 3, lm_theme.text_dim);
+        return;
+    }
+    int row_h = LM_FONT_H + 14, y = TITLE_H + 6, rows = LM_MAX(0, (w->bh - y - 8) / row_h);
+    for (int i = 0; i < s->n && i < rows; i++, y += row_h) {
+        const struct st_item *it = &s->item[i];
+        const struct st_quote *q = st_quote_of(s, it->sym);
+        double chg = q && isfinite(q->prev) && q->prev != 0.0 ? (q->price - q->prev) / q->prev * 100.0 : NAN;
+        char price[40], pct[24];
+        st_price_text(s, it->sym, q ? q->price : NAN, price, sizeof(price));
+        if (isfinite(chg))
+            snprintf(pct, sizeof(pct), "%+.2f%%", chg);
+        else
+            snprintf(pct, sizeof(pct), "-");
+        int ty = y + (row_h - LM_FONT_H) / 2, pw = lm_font_text_width("+00.00%") + 12, pctx = w->bw - 12 - pw;
+        int prw = lm_font_text_width(price), prx = pctx - 8 - prw;
+        int symw = LM_MIN(lm_font_text_width(it->sym), LM_MAX(40, prx - 8 - 14));   /* the symbol first, the curve in what is left (up to 70) */
+        int sx = 14 + symw + 10, sw = LM_MIN(70, prx - 8 - sx);
+        if (sw < 24) {                                                  /* narrow: no curve */
+            sw = 0;
+            symw = prx - 8 - 14;
+        } else {
+            sx = prx - 8 - sw;
+        }
+        text_fit(w, 14, ty, it->sym, symw, it->qty > 0.0 ? lm_theme.text_bright : lm_theme.text);
+        if (sw > 0 && q && q->n >= 2) {
+            double lo = q->c[0], hi = q->c[0];
+            for (int k = 0; k < q->n; k++) {
+                lo = fmin(lo, q->c[k]);
+                hi = fmax(hi, q->c[k]);
+            }
+            if (isfinite(q->prev)) {
+                lo = fmin(lo, q->prev);
+                hi = fmax(hi, q->prev);
+            }
+            if (hi - lo < 1e-12)
+                hi = lo + 1.0;
+            int top = y + 4, h = row_h - 8;
+            if (isfinite(q->prev)) {
+                int ry = top + h - 1 - (int)((q->prev - lo) / (hi - lo) * (h - 1) + 0.5);
+                for (int xx = sx; xx < sx + sw; xx += 4)
+                    wlwin_fill(w, xx, ry, 2, 1, veil_mix(0x50));
+            }
+            double t0 = (double)q->t[0], t1 = (double)q->t[q->n - 1];
+            if (t1 <= t0)
+                t1 = t0 + 1.0;
+            uint32_t col = stocks_colour(chg);
+            int px0 = -1, py0 = 0;
+            for (int k = 0; k < q->n; k++) {
+                int xx = sx + (int)(((double)q->t[k] - t0) / (t1 - t0) * (sw - 1) + 0.5);
+                int yy = top + h - 1 - (int)((q->c[k] - lo) / (hi - lo) * (h - 1) + 0.5);
+                if (px0 >= 0)
+                    wlrail_line(w, px0, py0, xx, yy, 1, col);
+                px0 = xx;
+                py0 = yy;
+            }
+        }
+        text(w, prx, ty, price, lm_theme.text);
+        struct lm_rect pr = lm_rect_make(pctx, y + 4, pw, row_h - 8);
+        rr(w, pr, (row_h - 8) / 2, stocks_colour(chg));
+        text_centered(w, pr, pct, lm_theme.on_colour);
+        a->st_rows++;
+    }
+    if (a->st_rows < s->n && rows > 0) {                                /* more than fit: say how many */
+        char more[32];
+        snprintf(more, sizeof(more), "+%d", s->n - a->st_rows);
+        wlwin_text(w, 14, w->bh - LM_FONT_H - 2, more, 1, lm_theme.text_dim, 0);
+    }
+}
+
+void stocks_dump(struct app *a, FILE *f)
+{
+    const struct stocks *s = a->st;
+    int held = 0;
+    double value, day = stocks_day(s, &value, &held);
+    fprintf(f, "stocks n=%d rows=%d quotes=%d held=%d day=%.2f value=%.2f busy=%d failed=%d w=%d h=%d zoom=%d\n", s->n, a->st_rows, s->nq, held, day, value,
+            st_busy(s), s->failed, a->win.bw, a->win.bh, a->zoom);
+    for (int i = 0; i < a->st_rows; i++) {
+        const struct st_quote *q = st_quote_of(s, s->item[i].sym);
+        fprintf(f, "srow %d %s price=%.6g prev=%.6g\n", i, s->item[i].sym, q ? q->price : NAN, q ? q->prev : NAN);
+    }
+    fprintf(f, "ok\n");
+}
+
 static void paint_music(struct app *a)
 {
     struct wlwin *w = &a->win;
@@ -2135,6 +2297,7 @@ static void paint(struct wlwin *w)
     case G_WEATHER: paint_weather(a); break;
     case G_MUSIC: paint_music(a); break;
     case G_PRICE: paint_price(a); break;
+    case G_STOCKS: paint_stocks(a); break;
     }
     paint_zoom_ui(a);
     dump_state(a);
@@ -2474,12 +2637,13 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         case G_SMART: handled = smart_press(a); break;
         case G_MUSIC: handled = music_press(a, serial, args[1].u); break;
         case G_PRICE: handled = price_press(a, serial); break;
+        case G_STOCKS:
         case G_WEATHER:
             if (a->py >= TITLE_H) {                                 /* the body: a double click opens the window, a drag carries the card */
                 uint32_t now = args[1].u;
                 if (a->body_ms && now - a->body_ms < (uint32_t)lm_metrics.double_click_ms) {
                     a->body_ms = 0;
-                    weather_open_window();
+                    open_program(a->kind == G_STOCKS ? "mellagui-stocks" : "mellagui-weather");
                 } else {
                     a->body_ms = now;
                     wlwin_move(w, serial);
@@ -2604,6 +2768,12 @@ int main(int argc, char **argv)
         snprintf(a->title, sizeof(a->title), "Electricity");
         tw = 300;
         th = 170;
+    } else if (argc >= 2 && !strcmp(argv[1], "stocks")) {
+        kind = G_STOCKS;
+        snprintf(a->name, sizeof(a->name), "stocks");
+        snprintf(a->title, sizeof(a->title), "Stocks");
+        tw = 300;
+        th = 230;
     } else if (argc >= 2 && !strcmp(argv[1], "music")) {
         kind = G_MUSIC;
         snprintf(a->name, sizeof(a->name), "music");
@@ -2617,7 +2787,7 @@ int main(int argc, char **argv)
                     kind = k;
     }
     if (kind < 0) {
-        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather|music|price | text NAME [options] -- PROGRAM [ARGS...]\n");
+        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather|music|price|stocks | text NAME [options] -- PROGRAM [ARGS...]\n");
         return 2;
     }
     a->kind = (enum kind)kind;
@@ -2627,7 +2797,7 @@ int main(int argc, char **argv)
     int dw = def[kind < 4 ? kind : 0].w, dh = def[kind < 4 ? kind : 0].h;
     int min_w = kind < 4 ? def[kind].min_w : 120, min_h = kind < 4 ? def[kind].min_h : 60;
     const char *app_name = kind < 4 ? def[kind].name : a->name, *title = kind < 4 ? def[kind].title : a->title;
-    if (kind == G_TEXT || kind == G_WEATHER || kind == G_MUSIC || kind == G_PRICE) {
+    if (kind == G_TEXT || kind == G_WEATHER || kind == G_MUSIC || kind == G_PRICE || kind == G_STOCKS) {
         dw = tw;
         dh = th;
         if (kind == G_WEATHER) {
@@ -2639,6 +2809,9 @@ int main(int argc, char **argv)
         } else if (kind == G_PRICE) {
             min_w = 220;
             min_h = 120;
+        } else if (kind == G_STOCKS) {
+            min_w = 200;
+            min_h = 110;
         }
     } else if (kind == G_CLIP) {
         dw = lm_metrics.gadget_width;
@@ -2650,7 +2823,7 @@ int main(int argc, char **argv)
         dw = lm_metrics.sys_width;
         dh = lm_metrics.sys_height;
     }
-    signal(SIGCHLD, kind == G_WEATHER || kind == G_PRICE ? SIG_DFL : SIG_IGN);         /* fire-and-forget children (pactl, mellagui-smart --set); the weather waits for its curl */
+    signal(SIGCHLD, kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS ? SIG_DFL : SIG_IGN);         /* fire-and-forget children (pactl, mellagui-smart --set); the weather waits for its curl */
     signal(SIGPIPE, SIG_IGN);
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_ask, .menu = menu_event };
     if (wlwin_connect(&a->win, "mellagui-gadget", &ops, a) < 0)
@@ -2680,6 +2853,17 @@ int main(int argc, char **argv)
         price_plan_read(a);
         char path[PATH_MAX];                                            /* mellagui-smart finds the card by this */
         runtime_file("mellagui-price-card.pid", path, sizeof(path));
+        FILE *pf = fopen(path, "w");
+        if (pf) {
+            fprintf(pf, "%d\n", (int)getpid());
+            fclose(pf);
+        }
+    } else if (kind == G_STOCKS) {
+        static struct stocks st;
+        st_init(&st, 120);
+        a->st = &st;
+        char path[PATH_MAX];                                            /* mellagui-stocks finds the card by this (its C button takes it away) */
+        runtime_file("mellagui-stocks-card.pid", path, sizeof(path));
         FILE *pf = fopen(path, "w");
         if (pf) {
             fprintf(pf, "%d\n", (int)getpid());
@@ -2729,13 +2913,14 @@ int main(int argc, char **argv)
         return 1;
     zoom_limits(a);                                                     /* the compositor holds the card to these */
     signal(SIGUSR1, on_usr1);
-    if (kind == G_MUSIC || kind == G_WEATHER || kind == G_PRICE)
+    if (kind == G_MUSIC || kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS)
         signal(SIGTERM, on_term);
     while (!g_term && wlwin_step(&a->win, a->screen_off ? 1000 : 50)) { /* asleep: settings still wake it at once */
         lm_loop_dispatch(a->loop, 0);
         weather_tick(a);
         music_tick(a);
         price_tick(a);
+        stocks_tick(a);
         if (a->want_reset && !a->win.redraw && ++a->want_reset > 3) {
             a->want_reset = 0;
             send_set(a, "gadget-reset", kind_name(a->kind));
@@ -2746,9 +2931,9 @@ int main(int argc, char **argv)
                 lm_smart_refresh(a->smart);
         }
     }
-    if (a->kind == G_MUSIC || a->kind == G_PRICE) {
+    if (a->kind == G_MUSIC || a->kind == G_PRICE || a->kind == G_STOCKS) {
         char path[PATH_MAX];
-        runtime_file(a->kind == G_MUSIC ? "mellagui-music-card.pid" : "mellagui-price-card.pid", path, sizeof(path));
+        runtime_file(a->kind == G_MUSIC ? "mellagui-music-card.pid" : a->kind == G_PRICE ? "mellagui-price-card.pid" : "mellagui-stocks-card.pid", path, sizeof(path));
         FILE *pf = fopen(path, "r");
         int pid = 0;
         if (pf) {
@@ -2761,6 +2946,8 @@ int main(int argc, char **argv)
         free(a->mu.px);
         if (a->sp)
             sp_free(a->sp);
+        if (a->st)
+            st_free(a->st);
     }
     if (a->wx) {
         char path[4096];

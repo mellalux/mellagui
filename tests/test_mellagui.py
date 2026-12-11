@@ -23525,6 +23525,7 @@ class TestTv(Base):
     through its dump, with local files as the channels (the tests never go to the network: the world lists come from $MELLAGUI_TV_WORLD)."""
     EXE = os.path.join(ROOT, 'build', 'mellagui-tv')
     ENTER, ESC, DOWN, UP, F, M, SLASH, CTRL, THREE = 28, 1, 108, 103, 33, 50, 53, 29, 4
+    HIDDEN, SOUND, SUBS, GEAR, HELP = 4, 9, 10, 11, 12     # the rail's buttons (dump "rail N")
 
     def setUp(self):
         super().setUp()
@@ -24033,7 +24034,7 @@ class TestTv(Base):
         def laid_out():
             win = [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.tv'][0]
             s = self.state()
-            ok = 9 in s.get('rail', {}) and s['rail'][9][1] + s['rail'][9][3] > win['h'] - 60
+            ok = self.HELP in s.get('rail', {}) and s['rail'][self.HELP][1] + s['rail'][self.HELP][3] > win['h'] - 60
             return (win['x'], win['y'], win['w'], win['h']), s if ok else None
         deadline = time.time() + 10
         while True:
@@ -24041,14 +24042,14 @@ class TestTv(Base):
             if st:
                 time.sleep(0.4)
                 g2, st2 = laid_out()
-                if st2 and g2 == g and st2['rail'][8] == st['rail'][8]:
+                if st2 and g2 == g and st2['rail'][self.GEAR] == st['rail'][self.GEAR]:
                     return st2
             self.assertLess(time.time(), deadline, 'the window was never laid out for its size')
             time.sleep(0.1)
 
     def click_gear(self):
         """The Settings button."""
-        rx, ry, rw, rh = self.settled()['rail'][8]
+        rx, ry, rw, rh = self.settled()['rail'][self.GEAR]
         self.click(rx + rw // 2, ry + rh // 2)
 
     def relaunch_with_config(self):
@@ -24152,6 +24153,32 @@ class TestTv(Base):
         self.assertEqual(self.state()['subs']['on'], '')
         ctl.tap(46)                                         # C: off
         self.wait(lambda s: s['subs']['lang'] == 'off' and s['subs']['tracks'] == '0' and s['subs']['on'] == '')
+        m = self.rail_menu(self.SUBS)                       # the rail's subtitles button: Off and the languages
+        self.assertEqual([e[0] for e in m], ['Subtitles', '* Off', '   Estonian', '   Russian'])
+        self.pick(m, 'Estonian')
+        self.wait(lambda s: s['subs']['lang'] == 'et' and s['subs']['on'].startswith('Line_number_'), timeout=20)
+        m = self.rail_menu(self.SUBS)
+        self.assertEqual([e[0] for e in m][1:3], ['   Off', '* Estonian'])
+        self.pick(m, 'Off')
+        self.wait(lambda s: s['subs']['lang'] == 'off' and s['subs']['tracks'] == '0')
+
+    def rail_menu(self, button):
+        """Click a rail button and return the compositor's menu that opens: [(label, x, y, enabled)] in screen coordinates."""
+        rx, ry, rw, rh = self.settled()['rail'][button]
+        self.click(rx + rw // 2, ry + rh // 2)
+        end = time.time() + 5
+        while time.time() < end:
+            m = self.menu_state()
+            if m.get('open') and m['entries']:
+                return [(e['label'], e['x'], e['y'], e['enabled']) for e in m['entries']]
+            time.sleep(0.05)
+        self.fail('no menu opened')
+
+    def pick(self, entries, label):
+        e = [e for e in entries if e[0].strip() == label][0]
+        ctl.abs(e[1], e[2])
+        ctl.button(272, True)
+        ctl.button(272, False)
 
     def pcm_hz(self, seconds=0.5):
         """The pitch of the last sound the player got (zero crossings of the left channel)."""
@@ -24222,6 +24249,12 @@ class TestTv(Base):
         st = self.wait(lambda s: s['state']['stream'] == 'playing' and s['sound']['n'] == '2', timeout=30)
         self.assertEqual(st['sound']['cur'], '1')
         self.wait_hz(1000)
+        m = self.rail_menu(self.SOUND)                      # the rail's sound button: a menu of the sounds
+        self.assertEqual([e[0] for e in m], ['Sound of Two Sounds', '   Russian', '* Estonian'])
+        self.assertEqual([e[3] for e in m], [0, 1, 1])
+        self.pick(m, 'Russian')
+        self.wait(lambda s: s['sound']['cur'] == '0' and s['sound']['pref'] == 'ru' and s['state']['stream'] == 'playing', timeout=30)
+        self.wait_hz(440)
 
     def test_a_stream_with_two_sounds_in_it_switches_them(self):
         """A transport stream with two sounds of its own (as many of iptv-org's): ffmpeg's 0:a:N, and the language chosen is looked for."""
@@ -24279,6 +24312,36 @@ class TestTv(Base):
         self.relaunch_with_config()
         time.sleep(1.5)
         self.assertEqual(self.state()['state']['stream'], 'none', 'stopped by hand: the window opens quiet')
+
+    def test_the_programme_guide_has_a_scroll_bar(self):
+        curl = shutil.which('curl')
+        if not curl:
+            self.skipTest('curl not installed')
+        d = tempfile.mkdtemp(prefix='tv-epg-sb-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        now = int(time.time())
+        base = self.epg_server(d, [dict(startTime=now - 600 + k * 1800, endTime=now + 1200 + k * 1800, programName='Show %d' % k, lead='')
+                                   for k in range(40)])
+        self.launch(tab=0, env={'MELLAGUI_TV_CURL': curl, 'MELLAGUI_TV_EPG_ERR': base + 'err/', 'MELLAGUI_TV_EPG_ERR_RADIO': base + 'none/%s'})
+        self.wait(lambda s: s['rows'][0]['now'] == 'Show_0')
+        ctl.tap(34)                                         # G
+        st = self.wait(lambda s: s['guide']['state'] == '2' and s['guide']['n'] == '40' and int(s['guide']['sb'].split(',')[4]) > 0)
+        x, y, w, h, vis = (int(v) for v in st['guide']['sb'].split(','))
+        self.assertEqual(st['guide']['top'], '0')
+        self.assertGreater(vis, 3)
+        self.assertGreater(x, st['view'][0] + st['view'][2] - 30, 'at the guide\'s right edge')
+        self.click(x + w // 2, y + h - 4)                   # a click low on the track: a page down
+        st = self.wait(lambda s: int(s['guide']['top']) >= vis - 1)
+        top = int(st['guide']['top'])
+        win = [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.tv'][0]
+        thumb_y = y + h * top // 40 + 6                     # the thumb, held and dragged to the bottom
+        ctl.abs(win['x'] + x + w // 2, win['y'] + thumb_y)
+        ctl.button(272, True)
+        for k in range(1, 9):
+            ctl.abs(win['x'] + x + w // 2, win['y'] + thumb_y + (y + h - thumb_y) * k // 8)
+            time.sleep(0.03)
+        st = self.wait(lambda s: int(s['guide']['top']) >= 40 - vis - 1)
+        ctl.button(272, False)
 
     def test_favourites_are_put_in_order_by_dragging_and_by_ctrl_and_the_arrows(self):
         d = self.media()
@@ -24354,6 +24417,13 @@ class TestTv(Base):
         st = self.wait(lambda s: s['state']['vis'] == '2' and s['broken']['show'] == '1')
         self.assertTrue(st['rows'][0]['broken'])
         self.assertEqual(st['state']['sel'], '1', 'Bravo stays chosen')
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('broken = show\n', f.read())
+        rx, ry, rw, rh = self.settled()['rail'][self.HIDDEN]      # the rail's eye hides them again
+        self.click(rx + rw // 2, ry + rh // 2)
+        st = self.wait(lambda s: s['broken']['show'] == '0' and s['state']['vis'] == '1' and s['broken']['hidden'] == '1')
+        ctl.tap(35)                                         # H: shown again
+        self.wait(lambda s: s['broken']['show'] == '1' and s['state']['vis'] == '2')
         with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
             self.assertIn('broken = show\n', f.read())
 

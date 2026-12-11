@@ -3784,7 +3784,7 @@ static void centred(struct wlwin *w, struct lm_rect r, const char *text, uint32_
 /* One card with a page for each matter. What is on a page is made anew whenever it is wanted (painting, the pointer, the dump): rows with a name at the
  * left and buttons beside it, lines of text under them. A button's number tells what it does; the camera's own settings keep their SU_ numbers. */
 enum { SE_NIGHT = 20, SE_LAMP = 30, SE_NOTIFY = 40, SE_RECORD, SE_SOUND, SE_SCENE, SE_AFTER, SE_PATH = 50, SE_PATH_OFF, SE_WAY, SE_EDIT = 60, SE_REMOVE,
-       SE_PFOLDER = 70, SE_PSOUND = 90, SE_PMORE = 110, SE_PADD = 130, SE_TAB = 200 };
+       SE_PFOLDER = 70, SE_PSOUND = 90, SE_PMORE = 110, SE_PADD = 130, SE_VOLUME = 140, SE_TAB = 200 };
 
 #define SET_ITEMS 48
 #define SET_ROWS 20
@@ -3809,7 +3809,12 @@ struct set_view {
     struct { int y; char text[48]; } row[SET_ROWS];
     struct { int y; char text[100]; } note[8];
     int x, right, cx, y;                    /* where the next button goes */
+    struct lm_rect vol;                     /* the loudspeaker's slider (w 0 = not on this page): the track's row */
+    int volume;                             /* what the camera has, -1 = none or not known yet */
+    bool vol_known;
 };
+
+#define SET_VOL_W 260
 
 static void set_row(struct set_view *v, const char *name)
 {
@@ -4011,6 +4016,11 @@ static bool settings_view(const struct app *a, struct set_view *v)
         set_camera_item(a, &cv, v, SU_RESTART);
         set_button(v, SE_EDIT, "Edit...", false, true);
         set_button(v, SE_REMOVE, "Remove...", false, true);
+        set_row(v, "Speaker");                  /* the same setting as the slider of the T panel */
+        v->vol = (struct lm_rect){ v->x + 8, v->y, LM_MIN(SET_VOL_W, v->right - v->x - 70), SET_BTN };
+        v->volume = c->ctl ? cv.volume : -1;
+        v->vol_known = cv.known;
+        v->cx = v->x + v->vol.w + 70;
         set_row(v, "Timelapse");
         for (int i = SU_LAPSE; i < SU_PATROL; i++)
             set_camera_item(a, &cv, v, i);
@@ -4073,6 +4083,7 @@ static void settings_open(struct app *a, int page)
 
 static void settings_shut(struct app *a)
 {
+    volume_release(a);
     setup_close(a);
     wlcard_drag_release(&a->win);
 }
@@ -4150,6 +4161,8 @@ static int settings_at(const struct set_view *v, double x, double y)
     for (int i = 0; i < v->n; i++)
         if (in_rect(v->item[i].r, x, y))
             return v->item[i].can ? v->item[i].id : -2;
+    if (v->vol.w > 0 && v->volume >= 0 && x >= v->vol.x - 8 && x < v->vol.x + v->vol.w + 8 && y >= v->vol.y && y < v->vol.y + v->vol.h)
+        return SE_VOLUME;
     return wlcard_has(&v->card, (int)x, (int)y) ? -2 : -1;
 }
 
@@ -4186,11 +4199,33 @@ static void settings_paint(struct app *a)
         wlwin_text(w, b.x + LM_MAX((b.w - wlcard_text_w(it->label)) / 2, 4), b.y + (b.h - LM_FONT_H) / 2 - 1, it->label, 1,
                    it->can ? lm_theme.on_colour : lm_theme.text_dim, b.w - 8);
     }
+    if (v.vol.w > 0) {
+        struct lm_rect t = { v.vol.x, v.vol.y + v.vol.h / 2 - 4, v.vol.w, 8 };
+        int vol = a->vol_drag ? a->vol_val : v.volume;
+        wlwin_round_fill(w, t.x, t.y, t.w, t.h, 4, lm_theme.control);
+        if (vol >= 0) {
+            int fx = t.w * vol / 100;
+            wlwin_round_fill(w, t.x, t.y, LM_MAX(fx, t.h), t.h, 4, lm_theme.accent);
+            wlwin_round_fill(w, t.x + fx - 8, t.y + t.h / 2 - 8, 16, 16, 8, a->vol_drag || over == SE_VOLUME ? lm_theme.text_bright : lm_theme.text);
+        }
+        char num[24];
+        if (vol >= 0)
+            snprintf(num, sizeof(num), "%d %%", vol);
+        else
+            snprintf(num, sizeof(num), "%s", v.vol_known ? "none" : "...");
+        wlwin_text(w, v.vol.x + v.vol.w + 16, v.vol.y + (v.vol.h - LM_FONT_H) / 2, num, 1, lm_theme.text_bright, 50);
+    }
     for (int i = 0; i < v.nnote; i++)
         wlwin_text(w, v.x - SET_LABEL, v.note[i].y, v.note[i].text, 1, lm_theme.text_dim, v.right - (v.x - SET_LABEL));
     const char *label[1] = { "Close" };
     uint32_t colour[1] = { lm_theme.btn_blue };
     wlcard_buttons(w, &c, label, 1, colour, wlcard_button_at(&c, 1, (int)a->px, (int)a->py), a->set_down == -3 ? 0 : -1, lm_theme.on_colour);
+}
+
+static int set_volume_at(const struct set_view *v, double x)
+{
+    double p = (x - v->vol.x) * 100.0 / v->vol.w;
+    return p < 0 ? 0 : p > 100 ? 100 : (int)(p + 0.5);
 }
 
 /* The pointer while the settings are open: all of it is the card's. */
@@ -4203,6 +4238,8 @@ static void settings_pointer(struct app *a, uint32_t op, const union lm_arg *arg
     if (op == LM_WL_POINTER_EVT_AXIS)
         return;
     if (op != LM_WL_POINTER_EVT_BUTTON) {
+        if (a->vol_drag)
+            a->vol_val = set_volume_at(&v, a->px);
         wlcard_drag_motion(&a->win, &v.card, a->px, a->py);
         return;
     }
@@ -4214,6 +4251,7 @@ static void settings_pointer(struct app *a, uint32_t op, const union lm_arg *arg
         return;
     bool close = wlcard_button_at(&v.card, 1, (int)a->px, (int)a->py) == 0;
     if (args[3].u != 1) {
+        volume_release(a);                  /* the camera is told once, when the slider is let go */
         wlcard_drag_release(&a->win);
         if (a->set_down == -3 && close)
             settings_shut(a);
@@ -4224,8 +4262,12 @@ static void settings_pointer(struct app *a, uint32_t op, const union lm_arg *arg
         a->set_down = -3;
     } else if (!wlcard_drag_press(&a->win, &v.card, a->px, a->py)) {
         int at = settings_at(&v, a->px, a->py);
-        if (at >= 0)
+        if (at == SE_VOLUME) {
+            a->vol_drag = true;
+            a->vol_val = set_volume_at(&v, a->px);
+        } else if (at >= 0) {
             settings_do(a, at);
+        }
         else if (at == -1)
             settings_shut(a);
     }
@@ -4318,6 +4360,8 @@ static void write_dump(struct app *a)
         }
         for (int i = 0; i < PG_N; i++)
             fprintf(f, "utab %d %d %d %d %d\n", i, SV.tab[i].x, SV.tab[i].y, SV.tab[i].w, SV.tab[i].h);
+        if (SV.vol.w > 0)
+            fprintf(f, "svol 0 %d %d %d %d %d\n", SV.vol.x, SV.vol.y, SV.vol.w, SV.vol.h, a->vol_drag ? a->vol_val : SV.volume);
     }
     struct talk_layout TL;
     if (talk_layout(a, &TL)) {

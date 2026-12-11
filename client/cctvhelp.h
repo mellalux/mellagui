@@ -68,7 +68,7 @@ static const char *const CH_TOOLS[] = {
     "|T|Opens the talk panel. Closing it also ends the talking.",
     "|Space, Enter|Talk and stop: the camera's loudspeaker gives out your microphone.",
     "|1 to 9|Play a sound on the camera: Meow, Bell, Whistle and others.",
-    "- The slider sets how loud the camera's loudspeaker is.",
+    "- The slider sets how loud the camera's loudspeaker is (also on the Camera page of the settings).",
     "- Your own sound files go into the folder that the Folder button opens.",
 };
 
@@ -80,7 +80,7 @@ static const char *const CH_SETTINGS[] = {
     "|Alarms|What happens when the camera notices something (L opens it).",
     "|Arrivals|The path that tells who is leaving and who is arriving.",
     "|People|The people the program knows by their pictures, and the sound for each.",
-    "|Camera|Set its clock, restart, edit or remove it, timelapse, patrol, a card on the desktop.",
+    "|Camera|Set its clock, restart, edit or remove it, the speaker's volume, timelapse, patrol, a card on the desktop.",
     "Picture and Detection are written into the camera itself.",
     "# Timelapse",
     "A picture every 10 seconds, minute or 10 minutes, made into a video when you press Stop. It goes on when the window is closed.",

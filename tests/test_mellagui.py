@@ -24494,6 +24494,7 @@ class TestWeather(Base):
     def fixtures(self, d):
         stations = (('Tallinn-Harku', 59.3981, 24.6029, '-0.9', 'Light snowfall'), ('Pirita', 59.47, 24.83, '', ''),
                     ('Tartu-Tõravere', 58.264, 26.466, '1.5', 'Overcast'), ('Pärnu', 58.38, 24.51, '0.4', ''))
+        stations += tuple(('Station %02d' % k, 57.6 + k * 0.05, 22.5 + k * 0.1, '0.0', '') for k in range(getattr(self, 'more_stations', 0)))
         with open(os.path.join(d, 'observations.xml'), 'w') as f:
             f.write('<?xml version="1.0" encoding="UTF-8"?>\n<observations timestamp="%d">' % int(time.time()))
             for n, la, lo, t, ph in stations:
@@ -24508,9 +24509,11 @@ class TestWeather(Base):
                 f.write('<forecast date="%s"><night><phenomenon>Snowstorm</phenomenon><tempmin>-4</tempmin><tempmax>3</tempmax><text>Snow and blizzard.</text></night>'
                         '<day><phenomenon>Light snow shower</phenomenon><tempmin>-2</tempmin><tempmax>2</tempmax><text>Snow in many places.</text></day></forecast>' % day)
             f.write('</forecasts>')
+        more = ''.join('<warning><timestamp>%d</timestamp><area_eng>County %d</area_eng><content_eng>%s</content_eng></warning>' % (300 + k, k, 'Snow and wind. ' * 12)
+                       for k in range(getattr(self, 'more_warnings', 0)))
         with open(os.path.join(d, 'warnings.xml'), 'w') as f:
             f.write('<warnings><warning><timestamp>100</timestamp><area_eng>Lake Peipus</area_eng><content_eng>Wind 13 m/s.</content_eng></warning>'
-                    '<warning><timestamp>200</timestamp><area_eng>Harju county</area_eng><content_eng>Snowstorm.</content_eng></warning></warnings>')
+                    '<warning><timestamp>200</timestamp><area_eng>Harju county</area_eng><content_eng>Snowstorm.</content_eng></warning>%s</warnings>' % more)
         with open(os.path.join(d, 'meteogram.json'), 'w') as f:
             f.write(self.meteogram(-1))
         with open(os.path.join(d, 'meteogram-58.26.json'), 'w') as f:
@@ -24552,7 +24555,7 @@ class TestWeather(Base):
         return p
 
     def state(self):
-        st = {'warn': [], 'prow': [], 'btn': {}}
+        st = {'warn': [], 'prow': [], 'btn': {}, 'sbar': {}}
         try:
             with open(self.dump) as f:
                 lines = f.read().splitlines()
@@ -24568,6 +24571,10 @@ class TestWeather(Base):
                 st['prow'].append((int(f[1]), int(f[2]), int(f[3]), ' '.join(f[4:])))
             elif f[0] == 'btn':
                 st['btn'][int(f[1])] = (int(f[2]), int(f[3]))
+            elif f[0] == 'sbar':                                        # n vis top x y h on
+                st['sbar'][f[1]] = [int(v) for v in f[2:]]
+            elif f[0] == 'card':
+                st['card'] = [int(v) for v in f[1:]]
         return st
 
     def wait(self, pred, timeout=8.0):
@@ -24621,6 +24628,41 @@ class TestWeather(Base):
         self.assertIn('place = Tartu-Tõravere', conf)
         self.assertIn('lat = 58.26400', conf)
         self.wait(lambda s: self.requests('coordinates=58.2640;26.4660'))
+
+    def test_a_long_page_and_a_long_list_of_stations_have_scroll_bars(self):
+        self.more_warnings, self.more_stations = 12, 30
+        self.launch(('Tallinn', '59.437', '24.745'))
+        st = self.wait(lambda s: s['state']['warnings'] == '14' and s['state']['stations'] == '34' and 'hours' in s['sbar'])
+        n, vis, top, x, y, length, on = st['sbar']['hours']             # the hours lie in a strip with a bar under it
+        self.assertEqual((on, top), (1, 0))
+        self.assertLess(vis, n)
+        w = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.weather'][0]
+        ctl.click(w['x'] + x + length - 6, w['y'] + y)                    # right of the thumb: the next hours
+        st = self.wait(lambda s: s['sbar']['hours'][2] > 0)
+        self.assertLessEqual(st['sbar']['hours'][2], n - vis)
+        ctl.tap(5)                                                      # 4: the warnings, a page longer than the window
+        st = self.wait(lambda s: s['state']['view'] == 'warnings' and s['sbar']['page'][6] == 1 and s['sbar']['page'][0] > s['sbar']['page'][1])
+        n, vis, top, x, y, h, on = st['sbar']['page']
+        self.assertEqual(top, 0)
+        w = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.weather'][0]
+        ctl.click(w['x'] + x, w['y'] + y + h - 10)                       # the track under the thumb: a page down
+        st = self.wait(lambda s: s['sbar']['page'][2] > 0)
+        self.assertLessEqual(st['sbar']['page'][2], vis)
+        ctl.tap(self.ESC)
+        ctl.tap(3)                                                      # 2: the days fit: no bar
+        self.wait(lambda s: s['state']['view'] == 'days' and s['sbar']['page'][6] == 0)
+        ctl.tap(self.P)                                                 # the places: 35 rows in a card
+        st = self.wait(lambda s: s['state']['prompt'] == '1' and 'places' in s['sbar'] and 'card' in s)
+        n, vis, top, x, y, h, on = st['sbar']['places']
+        self.assertEqual((n, on, top), (35, 1, 0))
+        self.assertLess(vis, n)
+        cw = card_window(ctl, 'mellagui.weather')
+        card = st['card']
+        ctl.click(cw['x'] + x - (card[0] - 1), cw['y'] + y + h - 6 - (card[1] - 1))
+        st = self.wait(lambda s: s['sbar']['places'][2] > 0)
+        self.assertLessEqual(st['sbar']['places'][2], n - vis)
+        self.assertEqual(st['prow'][0][2], st['sbar']['places'][2])     # the rows are the ones the bar says
+        ctl.tap(self.ESC)
 
     def test_a_place_outside_estonia_has_no_hours_and_is_not_asked_again_and_again(self):
         self.launch(('Berlin', '52.52', '13.40'))
@@ -24936,6 +24978,365 @@ class TestMusic(Base):
         self.key(self.ENTER)
         self.wait(lambda s: s['state']['prompt'] == '0' and not s['playlist'])
         self.assertFalse(os.path.exists(path))
+
+
+class TestPhotos(Base):
+    """client/mellagui-photos.c (the photos of this computer's folders), client/photothumb.c (the squares and the big picture), client/photofaces.c (the
+    faces and the people) and client/osmtiles.c (the map). The helpers through --selftest; the window through its dump, with pictures ffmpeg makes here
+    and EXIF blocks written by this test; the map's tiles come from a fake curl (the tests never go to the network)."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-photos')
+    ENTER, ESC, SLASH, LEFT, RIGHT, F, I, SPACE = 28, 1, 53, 105, 106, 33, 23, 57
+    ONE, TWO, THREE, FOUR, FIVE = 2, 3, 4, 5, 6
+    LETTER = {'a': 30, 'c': 46, 'e': 18, 'l': 38, 'n': 49, 'o': 24, '2': 3, '0': 11}
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-photos not built')
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('mellagui-photos selftest ok', r.stdout)
+
+    @staticmethod
+    def exif(make, model, taken, lat=None, lon=None, orient=1, thumb=None):
+        """A little-endian TIFF block as a camera writes it: IFD0 (make, model, orientation), the Exif IFD (DateTimeOriginal), the GPS IFD and IFD1 (a
+        small JPEG)."""
+        def ascii(s):
+            return s.encode() + b'\0'
+
+        def rat(v):
+            d = int(v)
+            m = int((v - d) * 60)
+            return struct.pack('<IIIIII', d, 1, m, 1, int(round((v - d - m / 60) * 3600 * 10000)), 10000)
+        buf = bytearray(b'II*\0' + struct.pack('<I', 8))
+
+        def ifd(entries):
+            at = len(buf)
+            buf.extend(b'\0' * (2 + 12 * len(entries) + 4))
+            rows = []
+            for tag, typ, val, cnt in sorted(entries, key=lambda e: e[0]):
+                if len(val) <= 4:
+                    rows.append(struct.pack('<HHI', tag, typ, cnt) + val.ljust(4, b'\0'))
+                else:
+                    if len(buf) & 1:
+                        buf.append(0)
+                    rows.append(struct.pack('<HHII', tag, typ, cnt, len(buf)))
+                    buf.extend(val)
+            buf[at:at + 2 + 12 * len(entries)] = struct.pack('<H', len(entries)) + b''.join(rows)
+            return at
+
+        def value_at(ifd_at, tag):
+            for i in range(struct.unpack('<H', buf[ifd_at:ifd_at + 2])[0]):
+                o = ifd_at + 2 + 12 * i
+                if struct.unpack('<H', buf[o:o + 2])[0] == tag:
+                    return o + 8
+        ent0 = [(0x010f, 2, ascii(make), len(make) + 1), (0x0110, 2, ascii(model), len(model) + 1), (0x0112, 3, struct.pack('<H', orient), 1),
+                (0x8769, 4, b'\0' * 4, 1)]
+        if lat is not None:
+            ent0.append((0x8825, 4, b'\0' * 4, 1))
+        a0 = ifd(ent0)
+        buf[value_at(a0, 0x8769):value_at(a0, 0x8769) + 4] = struct.pack('<I', ifd([(0x9003, 2, ascii(taken), 20)]))
+        if lat is not None:
+            g = ifd([(1, 2, b'N\0' if lat >= 0 else b'S\0', 2), (2, 5, rat(abs(lat)), 3), (3, 2, b'E\0' if lon >= 0 else b'W\0', 2), (4, 5, rat(abs(lon)), 3)])
+            buf[value_at(a0, 0x8825):value_at(a0, 0x8825) + 4] = struct.pack('<I', g)
+        if thumb:
+            if len(buf) & 1:
+                buf.append(0)
+            a1 = len(buf)
+            buf.extend(b'\0' * 30)
+            buf[a1:a1 + 30] = struct.pack('<H', 2) + struct.pack('<HHII', 0x0201, 4, 1, a1 + 30) + struct.pack('<HHII', 0x0202, 4, 1, len(thumb)) + b'\0' * 4
+            buf.extend(thumb)
+            nxt = a0 + 2 + 12 * len(ent0)
+            buf[nxt:nxt + 4] = struct.pack('<I', a1)
+        return bytes(buf)
+
+    def jpeg(self, out, size, src='testsrc2', exif=None):
+        tmpf = out + '.tmp.jpg'
+        subprocess.run([self.ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', '%s%ssize=%s:rate=1' % (src, ':' if '=' in src else '=', size), '-frames:v', '1', '-q:v', '4', tmpf], check=True)
+        with open(tmpf, 'rb') as f:
+            d = f.read()
+        os.unlink(tmpf)
+        if exif:
+            d = d[:2] + b'\xff\xe1' + struct.pack('>H', len(exif) + 8) + b'Exif\0\0' + exif + d[2:]
+        with open(out, 'wb') as f:
+            f.write(d)
+
+    def pictures(self, pics):
+        """Tallinn: two Canon photos of a summer day with a place and a stored small picture; Tartu: a phone's photo held on its side; Home: a PNG
+        without EXIF (its file's time counts)."""
+        self.ffmpeg = shutil.which('ffmpeg')
+        if not self.ffmpeg:
+            self.skipTest('ffmpeg is not installed')
+        for sub in ('Trip/Tallinn', 'Trip/Tartu', 'Home'):
+            os.makedirs(os.path.join(pics, sub))
+        th = os.path.join(pics, 'th.jpg')
+        self.jpeg(th, '160x120', 'color=c=red')
+        with open(th, 'rb') as f:
+            thumb = f.read()
+        os.unlink(th)
+        self.jpeg(os.path.join(pics, 'Trip/Tallinn/IMG_0001.jpg'), '1600x1200',
+                  exif=self.exif('Canon', 'Canon EOS 5D', '2024:07:14 10:30:00', 59.4370, 24.7536, thumb=thumb))
+        self.jpeg(os.path.join(pics, 'Trip/Tallinn/IMG_0002.jpg'), '1600x1200',
+                  exif=self.exif('Canon', 'Canon EOS 5D', '2024:07:14 11:00:00', 59.4372, 24.7540, thumb=thumb))
+        self.jpeg(os.path.join(pics, 'Trip/Tartu/IMG_0003.jpg'), '1600x1200', exif=self.exif('Apple', 'iPhone 12', '2024:07:15 18:00:00', 58.3780, 26.7290, orient=6))
+        png = os.path.join(pics, 'Home/drawing.png')
+        subprocess.run([self.ffmpeg, '-v', 'error', '-y', '-f', 'lavfi', '-i', 'mandelbrot=size=640x480:rate=1', '-frames:v', '1', png], check=True)
+        os.utime(png, (1600000000, 1600000000))
+
+    def launch(self, args=(), env=None, fresh=True, size='900x640', folders=()):
+        for w in ctl.windows()['windows']:
+            self.assertNotEqual(w['app_id'], 'mellagui.photos', 'a window of an earlier test is still open')
+        if fresh:
+            d = tempfile.mkdtemp(prefix='photos-', dir=tmp)
+            self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+            self.d = d
+            self.pics = os.path.join(d, 'pics')
+            self.pictures(self.pics)
+            os.makedirs(os.path.join(d, 'cfg', 'mellagui'))
+            with open(os.path.join(d, 'cfg', 'mellagui', 'photos.conf'), 'w') as f:
+                f.write('folder = %s\n' % self.pics)
+                for name in folders:
+                    os.makedirs(os.path.join(d, name))
+                    f.write('folder = %s\n' % os.path.join(d, name))
+            self.dump = os.path.join(d, 'photos.dump')
+            self.env = dict(os.environ, HOME=d, XDG_CONFIG_HOME=os.path.join(d, 'cfg'), XDG_CACHE_HOME=os.path.join(d, 'cache'), MELLAGUI_PHOTOS_DUMP=self.dump,
+                            MELLAGUI_PHOTOS_TILES='none', MELLAGUI_PHOTOS_FACES='no', TZ='UTC')
+            self.env.update(env or {})
+        if os.path.exists(self.dump):
+            os.unlink(self.dump)
+        p = subprocess.Popen([self.EXE, '--size', size] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.photos'), 'the window did not appear')
+        self.wait(lambda s: s['state']['scanning'] == '0' and s['state']['photos'] != '0')
+        return p
+
+    def state(self):
+        st = {'photo': {}, 'row': [], 'day': [], 'person': [], 'pin': [], 'vbtn': {}, 'btn': {}, 'sbar': {}, 'fdel': []}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return {}
+        for l in lines:
+            f = l.split(' ')
+            if f[0] == 'state':
+                st['state'] = dict(x.split('=', 1) for x in f[1:] if '=' in x)
+            elif f[0] == 'photo':
+                v = ' '.join(f[2:]).split('\t')
+                st['photo'][v[0]] = {'when': v[1], 'dated': v[2] == '1', 'size': (int(v[3]), int(v[4])), 'gps': v[5] == '1', 'fav': v[8] == '1',
+                                     'faces': int(v[9]), 'camera': v[10]}
+            elif f[0] == 'row':
+                st['row'].append((int(f[2]), int(f[3]), ' '.join(f[4:])))
+            elif f[0] == 'day':
+                st['day'].append((int(f[1]), int(f[2]), ' '.join(f[3:])))
+            elif f[0] == 'person':
+                v = ' '.join(f[2:]).split('\t')
+                st['person'].append((v[0], int(v[1]), int(v[2])))
+            elif f[0] == 'pin':
+                st['pin'].append((int(f[2]), int(f[3]), int(f[4])))
+            elif f[0] == 'vbtn':
+                st['vbtn'][f[1]] = (int(f[2]), int(f[3]))
+            elif f[0] in ('head', 'card'):
+                st[f[0]] = [int(v) for v in f[1:]]
+            elif f[0] == 'btn':
+                st['btn'][int(f[1])] = (int(f[2]), int(f[3]))
+            elif f[0] == 'sbar':                                        # n vis top x y h on
+                st['sbar'][f[1]] = [int(v) for v in f[2:]]
+            elif f[0] == 'fdel':
+                st['fdel'].append(int(f[1]))
+        return st
+
+    def wait(self, pred, timeout=10.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.state()
+            try:
+                if st and 'state' in st and pred(st):
+                    return st
+            except (KeyError, ValueError, IndexError):
+                pass
+            time.sleep(0.05)
+        self.fail('the state never became right: %r' % (self.state(),))
+
+    def click(self, x, y, code=272):
+        w = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.photos'][0]
+        ctl.click(w['x'] + x, w['y'] + y, code)
+
+    def card_click(self, x, y):
+        card = self.state()['card']
+        w = card_window(ctl, 'mellagui.photos')
+        ctl.click(w['x'] + x - (card[0] - 1), w['y'] + y - (card[1] - 1))
+
+    def row(self, st, name):
+        for x, y, n in st['row']:
+            if n == name:
+                return x, y
+        self.fail('no row %s in %r' % (name, st['row']))
+
+    def type(self, text):
+        for ch in text:
+            ctl.tap(self.LETTER[ch])
+
+    def test_the_photos_are_read_into_days_and_albums_and_kept(self):
+        self.launch()
+        st = self.wait(lambda s: s['state']['rows'] == '4' and s['state']['made'] == '4')
+        self.assertEqual([d[1:] for d in st['day']], [(1, 'Monday, 15 July 2024'), (2, 'Sunday, 14 July 2024'), (1, 'Sunday, 13 September 2020')])
+        self.assertEqual(list(st['photo']), ['IMG_0003.jpg', 'IMG_0002.jpg', 'IMG_0001.jpg', 'drawing.png'])       # the newest first
+        self.assertEqual([r[2] for r in st['row']][:3], ['IMG_0003.jpg', 'IMG_0002.jpg', 'IMG_0001.jpg'])     # (the last one is under the window's edge)
+        ph = st['photo']
+        self.assertEqual((ph['IMG_0001.jpg']['when'], ph['IMG_0001.jpg']['camera'], ph['IMG_0001.jpg']['gps']), ('2024-07-14 10:30:00', 'Canon EOS 5D', True))
+        self.assertEqual(ph['IMG_0003.jpg']['size'], (1200, 1600))                                  # held on its side: the size as it is shown
+        self.assertEqual(ph['IMG_0003.jpg']['camera'], 'Apple iPhone 12')
+        self.assertEqual((ph['drawing.png']['dated'], ph['drawing.png']['when'], ph['drawing.png']['size']), (False, '2020-09-13 12:26:40', (640, 480)))
+        self.assertEqual(st['state']['albums'], '3')
+        squares = [os.path.join(r, n) for r, _, ns in os.walk(os.path.join(self.d, 'cache', 'mellagui', 'photos', 'thumbs')) for n in ns]
+        self.assertEqual(len(squares), 4)
+        ctl.tap(self.TWO)
+        st = self.wait(lambda s: s['state']['view'] == 'albums' and len(s['row']) == 3)
+        self.assertEqual([r[2] for r in st['row']], ['Tartu', 'Tallinn', 'Home'])
+        self.click(*self.row(st, 'Tallinn'))
+        st = self.wait(lambda s: s['state']['album'] != '-1' and s['state']['rows'] == '2')
+        # a second start reads no file again, and its squares come from the disk
+        ctl.tap(self.ESC)
+        self.wait(lambda s: s['state']['album'] == '-1')
+        ctl.key(29, True)
+        ctl.tap(16)                                                     # Ctrl+Q
+        ctl.key(29, False)
+        end = time.time() + 5
+        while time.time() < end and any(w['app_id'] == 'mellagui.photos' for w in ctl.windows()['windows']):
+            time.sleep(0.05)
+        self.launch(fresh=False)
+        st = self.wait(lambda s: s['state']['rows'] == '4' and s['state']['disk'] == '4')
+        self.assertEqual((st['state']['read'], st['state']['made']), ('0', '0'))
+
+    def test_a_photo_opens_steps_becomes_a_favourite_and_is_found(self):
+        self.launch()
+        st = self.wait(lambda s: s['state']['rows'] == '4')
+        self.click(*self.row(st, 'IMG_0002.jpg'))
+        st = self.wait(lambda s: s['state']['viewing'] == '1')
+        ctl.tap(self.RIGHT)
+        self.wait(lambda s: s['state']['viewing'] == '2')
+        ctl.tap(self.F)
+        st = self.wait(lambda s: s['photo']['IMG_0001.jpg']['fav'])
+        with open(os.path.join(self.d, 'cfg', 'mellagui', 'photos-favourites')) as f:
+            self.assertEqual(f.read(), os.path.join(self.pics, 'Trip/Tallinn/IMG_0001.jpg') + '\n')
+        self.click(*st['vbtn']['info'])
+        st = self.wait(lambda s: s['state']['info'] == '1' and 'map' in s['vbtn'])
+        self.click(*st['vbtn']['map'])                                   # the details' Show on the map
+        self.wait(lambda s: s['state']['view'] == 'places' and s['state']['viewing'] == '-1')
+        ctl.tap(self.FIVE)
+        st = self.wait(lambda s: s['state']['view'] == 'favourites' and s['state']['rows'] == '1')
+        self.assertEqual(st['row'][0][2], 'IMG_0001.jpg')
+        ctl.tap(self.ONE)
+        ctl.tap(self.SLASH)
+        self.type('canon')
+        self.wait(lambda s: s['state']['filter'] == 'canon' and s['state']['rows'] == '2')
+        ctl.tap(self.ESC)
+        ctl.tap(self.SLASH)
+        self.type('2020')
+        st = self.wait(lambda s: s['state']['rows'] == '1')
+        self.assertEqual(st['row'][0][2], 'drawing.png')
+
+    def test_the_list_of_folders_scrolls_in_a_small_window(self):
+        extra = ['more%02d' % k for k in range(15)]
+        self.launch(size='900x400', folders=extra)
+        ctl.tap(self.LETTER['l'])                                       # L: the folders card, 16 folders in a card that shows fewer
+        st = self.wait(lambda s: s['state']['prompt'] == '1' and 'folders' in s['sbar'] and 'card' in s)
+        n, vis, top, x, y, h, on = st['sbar']['folders']
+        self.assertEqual((n, on, top), (16, 1, 0))
+        self.assertEqual(st['fdel'], list(range(vis)))
+        self.card_click(x, y + h - 4)                                   # the track under the thumb: a page down
+        st = self.wait(lambda s: s['sbar']['folders'][2] > 0)
+        self.assertEqual(st['fdel'][0], st['sbar']['folders'][2])
+        self.assertEqual(st['fdel'][-1], 15)
+        ctl.tap(self.ESC)
+        st = self.wait(lambda s: s['state']['prompt'] == '0' and s['state']['rows'] != '0')
+        self.click(*self.row(st, 'IMG_0001.jpg'))
+        self.wait(lambda s: s['state']['viewing'] != '-1')
+        ctl.tap(self.I)
+        st = self.wait(lambda s: s['state']['info'] == '1' and 'info' in s['sbar'])
+        n, vis, top, x, y, h, on = st['sbar']['info']
+        self.assertEqual((on, top), (0, 0))                              # the details fit a window of the smallest height (480): no bar
+        self.assertLessEqual(n, vis)
+        self.click(*st['vbtn']['map'])
+        self.wait(lambda s: s['state']['view'] == 'places')
+
+    def test_the_map_shows_where_the_photos_were_taken(self):
+        log = os.path.join(tmp, 'photos-tiles.log')
+        if os.path.exists(log):
+            os.unlink(log)
+        fake = os.path.join(tmp, 'photos-curl')
+        tile = os.path.join(tmp, 'photos-tile.png')
+        TestWeather.png(tile, 256, 256, lambda x, y: (200, 220, 200, 255))
+        with open(fake, 'w') as f:
+            f.write('#!/bin/sh\nfor a; do [ "$prev" = -o ] && o=$a; prev=$a; done\necho "$prev" >> %s\ncp %s "$o"\n' % (log, tile))
+        os.chmod(fake, 0o755)
+        self.launch(['--view', 'places'], env={'MELLAGUI_PHOTOS_TILES': 'https://tiles.invalid/%d/%d/%d.png', 'MELLAGUI_PHOTOS_CURL': fake})
+        st = self.wait(lambda s: len(s['pin']) == 2 and int(s['state']['tiles']) >= 4)
+        self.assertEqual(sorted(p[2] for p in st['pin']), [1, 2])                # Tallinn's two, Tartu's one
+        with open(log) as f:
+            urls = f.read().splitlines()
+        self.assertTrue(all(re.match(r'https://tiles\.invalid/\d+/\d+/\d+\.png$', u) for u in urls), urls)
+        self.assertEqual(len(urls), len(set(urls)))                             # a tile is fetched once
+        tallinn = [p for p in st['pin'] if p[2] == 2][0]
+        self.click(tallinn[0], tallinn[1])
+        st = self.wait(lambda s: s['state']['place'] == '2' and s['state']['rows'] == '2')
+        self.assertEqual(sorted(r[2] for r in st['row']), ['IMG_0001.jpg', 'IMG_0002.jpg'])
+        ctl.tap(self.ESC)
+        self.wait(lambda s: s['state']['place'] == '0' and len(s['pin']) == 2)
+
+    def test_faces_are_grouped_into_people_and_named(self):
+        # needs the two face models (client/faceid.h) and OpenCV's sample pictures, neither is part of the repository
+        models = os.path.expanduser('~/.local/share/mellagui/models')
+        samples = '/var/www/html/opencv/opencv-4.x.zip'
+        if not os.path.exists(os.path.join(models, 'face_recognition_sface_2021dec.onnx')) or not os.path.exists(samples):
+            self.skipTest('needs the face models and the sample pictures')
+        import zipfile
+        d = tempfile.mkdtemp(prefix='photos-faces-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        people = os.path.join(d, 'People')
+        os.makedirs(people)
+        with zipfile.ZipFile(samples) as z:
+            for name in ('lena.jpg', 'messi5.jpg'):
+                with open(os.path.join(people, name), 'wb') as f:
+                    f.write(z.read('opencv-4.x/samples/data/' + name))
+        ffmpeg = shutil.which('ffmpeg')
+        if not ffmpeg:
+            self.skipTest('ffmpeg is not installed')
+        subprocess.run([ffmpeg, '-v', 'error', '-y', '-i', os.path.join(people, 'lena.jpg'), '-vf', 'hflip,scale=400:-1', os.path.join(people, 'lena-mirror.jpg')],
+                       check=True)
+        self.launch(['--view', 'people'], env={'MELLAGUI_PHOTOS_FACES': 'yes', 'MELLAGUI_FACE_MODELS': models, 'MELLAGUI_CCTV_PEOPLE': os.path.join(d, 'none')})
+        with open(os.path.join(self.d, 'cfg', 'mellagui', 'photos.conf'), 'a') as f:
+            f.write('folder = %s\n' % people)
+        ctl.key(29, True)
+        ctl.tap(16)
+        ctl.key(29, False)
+        end = time.time() + 5
+        while time.time() < end and any(w['app_id'] == 'mellagui.photos' for w in ctl.windows()['windows']):
+            time.sleep(0.05)
+        self.launch(['--view', 'people'], fresh=False)
+        st = self.wait(lambda s: s['state']['left'] == '0' and s['state']['seen'] == '7' and s['state']['people'] == '1', timeout=60)
+        self.assertEqual((st['state']['faces'], st['state']['singles']), ('3', '1'))       # Lena twice is somebody; Messi once is not shown
+        self.assertEqual(st['person'], [('', 2, 2)])
+        self.assertEqual(st['photo']['IMG_0001.jpg']['faces'], 0)
+        self.click(st['row'][0][0], st['row'][0][1])
+        st = self.wait(lambda s: s['state']['person'] == '0' and s['state']['rows'] == '2' and 'head' in s)
+        self.click(*st['head'])                                          # Name...
+        st = self.wait(lambda s: s['state']['prompt'] == '3' and 'card' in s)
+        self.type('lena')
+        ctl.tap(self.ENTER)
+        st = self.wait(lambda s: s['person'] == [('lena', 2, 2)] and s['state']['prompt'] == '0')
+        with open(os.path.join(self.d, 'cfg', 'mellagui', 'photos-people.tsv')) as f:
+            self.assertIn('\nlena\t', f.read())
+        ctl.tap(self.ONE)
+        ctl.tap(self.SLASH)
+        self.type('lena')
+        st = self.wait(lambda s: s['state']['view'] == 'photos' and s['state']['rows'] == '2')
+        self.assertEqual(sorted(r[2] for r in st['row']), ['lena-mirror.jpg', 'lena.jpg'])
+        crops = [n for r, _, ns in os.walk(os.path.join(self.d, 'cache', 'mellagui', 'photos', 'faces')) for n in ns]
+        self.assertEqual(len(crops), 3)
 
 
 class TestReversi(DumpedGame, Base):

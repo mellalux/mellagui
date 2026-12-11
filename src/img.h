@@ -23,6 +23,9 @@ int lm_img_decode(const uint8_t *data, size_t len, struct lm_image *img, char *e
  * opaque. For the dock's icons. */
 int lm_img_load_alpha(const char *path, struct lm_image *img, char *err, size_t errsz);
 void lm_img_free(struct lm_image *img);
+/* Turns / mirrors a picture the way EXIF orientation 2..8 says (1 and others: nothing); for a picture that is not a JPEG file of its own (the small one
+ * a camera stores in its EXIF block). 0, or -1 when out of memory (the picture is as it was). jpeg.c */
+int lm_img_orient(struct lm_image *img, int orientation);
 
 /* A raw deflate stream (no zlib or gzip wrapper) into exactly `outlen` bytes; 0 = ok. */
 int lm_inflate_raw(const uint8_t *in, size_t inlen, uint8_t *out, size_t outlen);

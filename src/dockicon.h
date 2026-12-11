@@ -48,6 +48,7 @@ enum lm_dockicon {
     LM_DOCKICON_TV,             /* television and radio: a TV set with its antenna */
     LM_DOCKICON_WEATHER,        /* the weather: a sun behind a cloud */
     LM_DOCKICON_MUSIC,          /* the music player: two eighth notes joined by a beam */
+    LM_DOCKICON_PHOTOS,         /* the photo album: a picture's frame with a hill and a sun, another frame behind it */
     LM_DOCKICON_COUNT
 };
 

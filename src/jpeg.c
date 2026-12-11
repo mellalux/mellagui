@@ -787,6 +787,8 @@ static int orient(struct lm_image *img, int o)
     return 0;
 }
 
+int lm_img_orient(struct lm_image *img, int orientation) { return orient(img, orientation); }
+
 /* Progressive: every block's coefficients are complete, now dequantize and transform them. */
 static void finish_progressive(struct jpeg *j)
 {

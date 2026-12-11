@@ -197,7 +197,24 @@ bool lm_exif_parse_tiff(const uint8_t *tiff, size_t n, struct lm_exif *x)
         return false;
     struct tr t = { tiff, n, tiff[0] == 'M' };
     x->flash = -1;
-    walk(&t, g32(&t, 4), 0, x, 0);
+    size_t ifd0 = g32(&t, 4);
+    walk(&t, ifd0, 0, x, 0);
+    if (ifd0 + 2 <= n) {                                                    /* IFD1, after IFD0: the stored small picture */
+        size_t ifd1 = g32(&t, ifd0 + 2 + (size_t)g16(&t, ifd0) * 12);
+        unsigned cnt = ifd1 && ifd1 + 2 <= n ? g16(&t, ifd1) : 0;
+        uint32_t at = 0, len = 0;
+        for (unsigned i = 0; i < cnt && i < 64; i++) {
+            struct ent e = entry(&t, ifd1, i);
+            if (e.ok && e.tag == 0x0201)
+                at = (uint32_t)integer(&t, &e);
+            else if (e.ok && e.tag == 0x0202)
+                len = (uint32_t)integer(&t, &e);
+        }
+        if (at && len >= 4 && at < n && len <= n - at && tiff[at] == 0xff && tiff[at + 1] == 0xd8) {
+            x->thumb_at = at;
+            x->thumb_len = len;
+        }
+    }
     /* a Date in IFD0 only counts when the Exif block has none: walk() handles the order; the "any" flag is set by what is worth showing */
     x->any = x->make[0] || x->model[0] || x->lens[0] || x->taken[0] || x->exposure > 0 || x->fnumber > 0 || x->iso > 0 || x->has_gps || x->focal > 0 || x->artist[0] ||
              x->copyright[0] || x->description[0] || x->software[0];
@@ -229,8 +246,12 @@ bool lm_exif_read_mem(const uint8_t *d, size_t n, struct lm_exif *x)
             size_t len = (size_t)(d[p + 2] << 8 | d[p + 3]);
             if (len < 2 || p + 2 + len > n)
                 break;
-            if (m == 0xe1 && len >= 8 && !memcmp(d + p + 4, "Exif\0\0", 6))
-                return lm_exif_parse_tiff(d + p + 10, len - 8, x) && x->any;
+            if (m == 0xe1 && len >= 8 && !memcmp(d + p + 4, "Exif\0\0", 6)) {
+                bool ok = lm_exif_parse_tiff(d + p + 10, len - 8, x) && x->any;
+                if (x->thumb_len)
+                    x->thumb_at += p + 10;
+                return ok;
+            }
             p += 2 + len;
         }
         return false;
@@ -241,8 +262,12 @@ bool lm_exif_read_mem(const uint8_t *d, size_t n, struct lm_exif *x)
             uint32_t len = (uint32_t)d[p] << 24 | (uint32_t)d[p + 1] << 16 | (uint32_t)d[p + 2] << 8 | d[p + 3];
             if (len > n - p - 12)
                 break;
-            if (!memcmp(d + p + 4, "eXIf", 4))
-                return lm_exif_parse_tiff(d + p + 8, len, x) && x->any;
+            if (!memcmp(d + p + 4, "eXIf", 4)) {
+                bool ok = lm_exif_parse_tiff(d + p + 8, len, x) && x->any;
+                if (x->thumb_len)
+                    x->thumb_at += p + 8;
+                return ok;
+            }
             if (!memcmp(d + p + 4, "IDAT", 4))
                 break;
             p += 12 + len;
@@ -262,7 +287,10 @@ bool lm_exif_read_mem(const uint8_t *d, size_t n, struct lm_exif *x)
                     b += 6;
                     bl -= 6;
                 }
-                return lm_exif_parse_tiff(b, bl, x) && x->any;
+                bool ok = lm_exif_parse_tiff(b, bl, x) && x->any;
+                if (x->thumb_len)
+                    x->thumb_at += (size_t)(b - d);
+                return ok;
             }
             p += 8 + len + (len & 1);
         }
@@ -277,11 +305,16 @@ bool lm_exif_read_file(const char *path, struct lm_exif *x)
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return false;
-    enum { MAXB = 8 << 20 };                                                /* the metadata is at the start: the first 8 MB are enough */
+    enum { HEAD = 256 << 10, MAXB = 8 << 20 };                              /* the metadata is at the start: 256 KB for a JPEG, 8 MB at most */
     uint8_t *b = malloc(MAXB + 1);
-    ssize_t n = b ? read(fd, b, MAXB) : -1;
-    close(fd);
+    ssize_t n = b ? pread(fd, b, HEAD, 0) : -1;
     bool ok = n > 0 && lm_exif_read_mem(b, (size_t)n, x);
+    if (!ok && n == HEAD) {
+        ssize_t more = pread(fd, b + HEAD, MAXB - HEAD, HEAD);
+        if (more > 0)
+            ok = lm_exif_read_mem(b, (size_t)(HEAD + more), x);
+    }
+    close(fd);
     free(b);
     return ok;
 }

@@ -63,6 +63,7 @@ struct lm_dock_settings lm_dock = { .enabled = true, .icon_size = 48, .zoom = 16
     "Television    = [tv] mellagui-tv\n" \
     "Weather       = [weather] mellagui-weather\n" \
     "Music         = [music] mellagui-music\n" \
+    "Photos        = [photos] mellagui-photos\n" \
     "Tom           = [cat] mellagui-tom\n"
 
 #define DEFAULT_SETTINGS \

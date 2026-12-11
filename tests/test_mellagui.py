@@ -23256,7 +23256,7 @@ class TestDefaultConfigHasEveryProgram(Base):
         both = '\n'.join(sections['dock-apps'] + sections['launcher-apps'])
         for prog in ('mellagui-files', 'mellagui-edit', 'mellagui-calc', 'mellagui-cam', 'mellagui-record', 'mellagui-top', 'mellagui-du', 'mellagui-monitor',
                      'mellagui-keys', 'mellagui-notes', 'mellagui-bluetooth', 'mellagui-shot', 'mellagui-timer', 'mellagui-smart', 'mellagui-archive',
-                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
+                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-draughts', 'mellagui-gomoku', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
             self.assertIn(prog, both, prog + ' is in neither list')
 
 
@@ -29547,6 +29547,253 @@ class TestDraughts(Base):
             self.assertIn('side = 1', f.read())
 
 
+
+class TestGomokuRules(unittest.TestCase):
+    """client/gomoku.c, the rules and the computer player of five in a row, through build/gomoku-test (no compositor needed)."""
+    EXE = os.path.join(ROOT, 'build', 'gomoku-test')
+
+    def setUp(self):
+        if not os.path.exists(self.EXE):
+            self.skipTest('gomoku-test not built')
+
+    def test_the_rules_and_the_computer(self):
+        r = subprocess.run([self.EXE], capture_output=True, text=True, timeout=180)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr)
+        self.assertIn('gomoku-test: ok', r.stdout)
+
+    def test_a_stronger_level_beats_a_weaker_one(self):
+        r = subprocess.run([self.EXE, '--match', 'L1', 'L3', '2'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout[-2000:] + r.stderr)
+        self.assertNotIn('no legal move', r.stdout)
+        self.assertIn('L1 against L3: 0 won', r.stdout)
+
+
+def gomoku_no_five(n):
+    """The first n points of a full board that never has more than two in a row (a stripe pattern), in turn Black, White."""
+    pts = ['%s%d' % (chr(97 + x), y + 1) for y in range(15) for x in range(15)]
+    black = [p for p in pts if (ord(p[0]) - 97 + 2 * (int(p[1:]) - 1)) % 4 < 2]
+    white = [p for p in pts if p not in black]
+    return [black[i // 2] if i % 2 == 0 else white[i // 2] for i in range(n)]
+
+
+class TestGomoku(Base):
+    """client/mellagui-gomoku.c: the five in a row window (rules and search gomoku.c). Through its dump (MELLAGUI_GOMOKU_DUMP: the state,
+    the board's rows, the moves, the move list's bar, the buttons) and the compositor's pointer and keys."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-gomoku')
+    K = dict(n=49, u=22, h=35, m=50, l=38, b=48, w=17, esc=1, enter=28, space=57, up=103, down=108, left=105, right=106, f1=59,
+             **{str(i): 2 + i - 1 for i in range(1, 10)}, **{'0': 11})
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-gomoku not built')
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('mellagui-gomoku selftest ok', r.stdout)
+
+    def start(self, *args, size='860x480'):
+        for w in ctl.windows()['windows']:
+            self.assertNotEqual(w['app_id'], 'mellagui.gomoku', 'a window of an earlier test is still open')
+        self.dump = os.path.join(tmp, 'gomoku-%d.dump' % int(time.time() * 1000))
+        self.cfg = tempfile.mkdtemp(prefix='gomoku-cfg-', dir=tmp)
+        self.addCleanup(shutil.rmtree, self.cfg, ignore_errors=True)
+        p = subprocess.Popen([self.EXE, '--size', size, '--delay', '0'] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, MELLAGUI_GOMOKU_DUMP=self.dump, XDG_CONFIG_HOME=self.cfg))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.gomoku'), 'the window did not appear')
+        self.wait(lambda s: 'state' in s)
+        return p
+
+    def state(self):
+        st = {'move': [], 'btn': {}, 'cbtn': {}, 'sbar': {}, 'row': {}}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return {}
+        for l in lines:
+            f = l.split(' ')
+            if f[0] in ('state', 'lay'):
+                st[f[0]] = dict(x.split('=', 1) for x in f[1:] if '=' in x)
+            elif f[0] == 'row':
+                st['row'][int(f[1])] = f[2]
+            elif f[0] == 'move':
+                st['move'].append(f[2])
+            elif f[0] == 'btn':
+                st['btn'][f[1]] = dict(x.split('=', 1) for x in f[2:])
+            elif f[0] == 'cbtn':
+                st['cbtn'][int(f[1])] = [int(v) for v in f[2:]]
+            elif f[0] == 'sbar':
+                st['sbar'][f[1]] = [int(v) for v in f[2:]]
+        return st
+
+    def at_point(self, st, p):
+        return st['row'][int(p[1:])][ord(p[0]) - 97]
+
+    def wait(self, pred, timeout=8.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.state()
+            try:
+                if st and 'state' in st and pred(st):
+                    return st
+            except (KeyError, ValueError, IndexError):
+                pass
+            time.sleep(0.05)
+        self.fail('the state never became right: %r' % (self.state(),))
+
+    def win(self):
+        return [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.gomoku'][0]
+
+    def xy(self, p):
+        """A point (like 'h8') on the screen."""
+        L = self.state()['lay']
+        cs, bx, by = int(L['cs']), int(L['bx']), int(L['by'])
+        w = self.win()
+        return w['x'] + bx + (ord(p[0]) - 97) * cs, w['y'] + by + (15 - int(p[1:])) * cs
+
+    def click(self, p, off=(0, 0)):
+        x, y = self.xy(p)
+        ctl.click(x + off[0], y + off[1])
+        time.sleep(0.05)
+
+    def key(self, name):
+        ctl.tap(self.K[name])
+
+    def card(self, k):
+        x, y, bw, bh = self.state()['cbtn'][k]
+        w = card_window(ctl, 'mellagui.gomoku')
+        with open(self.dump) as f:
+            card = [int(v) for v in [l for l in f.read().splitlines() if l.startswith('card ')][0].split()[1:]]
+        ctl.click(w['x'] + x + bw // 2 - (card[0] - 1), w['y'] + y + bh // 2 - (card[1] - 1))
+
+    def test_two_players_put_stones_and_five_wins(self):
+        self.start('--level', '0', '--moves', 'a1 a3 b1 b3 c1 c3')
+        st = self.state()
+        self.assertEqual((st['state']['human'], st['state']['turn'], st['state']['stones']), ('-', 'b', '6'))
+        self.click('d1', off=(4, -3))                                   # near the point is enough
+        self.wait(lambda s: s['state']['stones'] == '7' and s['state']['last'] == 'd1')
+        self.click('d1')                                                # a taken point: nothing
+        time.sleep(0.2)
+        self.assertEqual(self.state()['state']['stones'], '7')
+        self.click('d3')
+        self.wait(lambda s: s['state']['stones'] == '8')
+        x, y = self.xy('e1')
+        ctl.abs(x, y)
+        self.wait(lambda s: s['state']['hover'] == 'e1')
+        self.click('e1')
+        st = self.wait(lambda s: s['state']['status'] == 'black')
+        self.assertEqual((st['state']['win'], st['state']['prompt']), ('a1-e1', '2'))
+        self.assertEqual(st['row'][1][:5], 'bbbbb')
+        self.assertEqual(st['state']['played'], '0')                    # two players: not counted
+
+    def test_the_computer_answers_and_undo_takes_two_stones_back(self):
+        self.start('--level', '2', '--black')
+        self.click('h8')
+        st = self.wait(lambda s: s['state']['stones'] == '2' and s['state']['thinking'] == '0')
+        self.assertEqual(st['move'][0], 'h8')
+        self.assertEqual(self.at_point(st, st['move'][1]), 'w')
+        self.key('u')
+        st = self.wait(lambda s: s['state']['stones'] == '0')
+        self.assertEqual(st['state']['turn'], 'b')
+
+    def test_the_computer_starts_in_the_middle_when_you_play_white(self):
+        self.start('--level', '1', '--white')
+        st = self.wait(lambda s: s['state']['stones'] == '1')
+        self.assertEqual((st['move'], st['state']['human'], st['state']['turn']), (['h8'], 'w', 'w'))
+
+    def test_the_computer_blocks_one_end_of_an_open_four(self):
+        self.start('--level', '1', '--white', '--moves', 'a1 h8 a3 i8 a5 j8 a7 k8')
+        st = self.wait(lambda s: s['state']['stones'] == '9')           # White (you) has an open four: the computer, Black, closes one end
+        blocked = st['move'][-1]
+        self.assertIn(blocked, ('g8', 'l8'))
+        self.click('l8' if blocked == 'g8' else 'g8')
+        st = self.wait(lambda s: s['state']['status'] == 'white' and s['state']['won'] == '1')
+        self.assertEqual(st['state']['prompt'], '2')
+
+    def test_a_win_is_counted_and_saved(self):
+        self.start('--level', '1', '--black', '--moves', 'h8 a1 i8 a3 j8 a5 k8 a7')
+        self.click('l8')
+        st = self.wait(lambda s: s['state']['status'] == 'black' and s['state']['won'] == '1')
+        self.assertEqual(st['state']['win'], 'h8-l8')
+        with open(os.path.join(self.cfg, 'mellagui', 'gomoku.conf')) as f:
+            conf = f.read()
+        self.assertIn('won = 1', conf)
+        self.assertIn('played = 1', conf)
+        self.card(1)                                                    # Play again
+        self.wait(lambda s: s['state']['stones'] == '0' and s['state']['prompt'] == '0')
+
+    def test_six_in_a_row_does_not_win_by_the_exact_rule(self):
+        self.start('--level', '0', '--rule', 'exact', '--moves', 'a1 a3 b1 b3 c1 c3 e1 e3 f1 o15')
+        self.click('d1')
+        st = self.wait(lambda s: s['state']['stones'] == '11')
+        self.assertEqual((st['state']['status'], st['state']['rule']), ('ongoing', 'exact'))
+        self.assertEqual(st['row'][1][:6], 'bbbbbb')
+        with open(os.path.join(self.cfg, 'mellagui', 'gomoku.conf')) as f:
+            self.assertIn('rule = exact', f.read())
+
+    def test_the_keys_move_a_frame_and_play(self):
+        self.start('--level', '0')
+        self.key('up')                                                  # the frame starts in the middle
+        self.wait(lambda s: s['state']['kb'] == 'h8')
+        self.key('right')
+        self.key('up')
+        self.wait(lambda s: s['state']['kb'] == 'i9')
+        self.key('enter')
+        self.wait(lambda s: s['state']['stones'] == '1' and s['move'] == ['i9'])
+        self.key('left')
+        self.key('space')
+        st = self.wait(lambda s: s['state']['stones'] == '2')
+        self.assertEqual(st['move'], ['i9', 'h9'])
+        self.key('m')
+        self.wait(lambda s: s['state']['numbers'] == '1')
+        self.key('esc')
+        self.wait(lambda s: s['state']['kb'] == '-')
+
+    def test_a_hint_and_the_level_keys(self):
+        self.start('--level', '3', '--black', '--moves', 'h8 a1 i8 a3 j8 a5')
+        self.key('h')
+        st = self.wait(lambda s: s['state']['hint'] != '-', timeout=6)
+        self.assertIn(st['state']['hint'], ('g8', 'k8'))               # an open three: the hint makes it an open four
+        self.click(st['state']['hint'])
+        self.wait(lambda s: s['state']['stones'] == '8')
+        self.key('5')
+        self.wait(lambda s: s['state']['level'] == '5')
+        with open(os.path.join(self.cfg, 'mellagui', 'gomoku.conf')) as f:
+            self.assertIn('level = 5', f.read())
+        self.key('0')
+        self.wait(lambda s: s['state']['level'] == '0' and s['state']['human'] == '-')
+
+    def test_the_move_list_has_a_scroll_bar(self):
+        self.start('--level', '0', '--moves', ' '.join(gomoku_no_five(80)))
+        st = self.wait(lambda s: 'moves' in s['sbar'])
+        n, vis, top, x, y, h, on = st['sbar']['moves']
+        self.assertEqual((n, on, st['state']['status']), (40, 1, 'ongoing'))
+        self.assertEqual(top, n - vis)                                  # the newest moves are in view
+        w = self.win()
+        ctl.abs(w['x'] + x - 60, w['y'] + y + 20)
+        time.sleep(0.1)
+        ctl.cmd('axis v -15 1')                                         # the wheel up: older moves
+        st = self.wait(lambda s: s['sbar']['moves'][2] < n - vis)
+        ctl.click(w['x'] + x, w['y'] + y + h - 4)                       # the track below the thumb: down again
+        self.wait(lambda s: s['sbar']['moves'][2] == n - vis)
+
+    def test_the_keys_card_and_a_new_game_as_white(self):
+        self.start('--level', '1', '--black')
+        self.key('f1')
+        self.wait(lambda s: s['state']['prompt'] == '3')
+        self.key('esc')
+        self.wait(lambda s: s['state']['prompt'] == '0')
+        self.key('n')
+        self.wait(lambda s: s['state']['prompt'] == '1')
+        self.key('w')
+        st = self.wait(lambda s: s['state']['human'] == 'w' and s['state']['stones'] == '1')
+        self.assertEqual(st['move'], ['h8'])
+        with open(os.path.join(self.cfg, 'mellagui', 'gomoku.conf')) as f:
+            self.assertIn('side = white', f.read())
+
 class TestNested(Base):
     """src/backend_wayland.c: `--backend wayland`, MellaGUI as a window of another compositor (WSLg ...): here the host is a headless MellaGUI."""
 
@@ -32752,7 +32999,7 @@ class TestLauncherDefaults(Base):
         c = self.start('mellagui-ld5', '[dock-apps]\nLauncher = [launcher] @launcher\n[launcher-apps]\n' + own)
         c.cmd('settings launcher-defaults 1')
         names = self.names(c)
-        for n in self.DEFAULTS + ['Overview', 'Photos', 'Draughts']:
+        for n in self.DEFAULTS + ['Overview', 'Photos', 'Draughts', 'Gomoku']:
             self.assertIn(n, names)
         self.assertTrue(any('MellaGUI programs added to the launcher' in l for l in c.cmd('notes')), c.cmd('notes'))
         own = ''.join('Own %d = true\n' % i for i in range(62))                      # 62 + 2 fit; the rest are told about

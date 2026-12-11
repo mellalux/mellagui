@@ -162,6 +162,7 @@ struct lm_config {
     int saver_style;            /* 0 = the 3D room, 1 = the classic flat rain: handed to mellagui-matrix as --flat (settings: saver-style; default room) */
     bool saver_cat;             /* the room has its cat (settings: saver-cat; default true); off: mellagui-matrix gets --no-cat */
     bool saver_turtle;          /* the room has its swimming map turtle (settings: saver-turtle; default true); off: mellagui-matrix gets --no-turtle */
+    bool saver_weather;         /* the room's window shows the weather of the weather program's cache (settings: saver-weather; default true); off: --weather none */
     bool saver_meow;            /* the cat meows when it looks at the camera (settings: saver-meow; default false: a screensaver that makes noise is a surprise); on: mellagui-matrix gets --meow */
     int saver_blank_min;        /* with the screensaver on: the monitors go to sleep (with a fade) this many minutes after the saver started, 0 = never (settings: saver-blank; default 15) */
     int saver_lock_min;         /* the screensaver locks the screen this many minutes after it started (it keeps running), 0 = never (settings: saver-lock; default 1) */
@@ -260,6 +261,7 @@ static inline void lm_config_defaults(struct lm_config *c)
         .saver_blank_min = 15,
         .saver_cat = true,
         .saver_turtle = true,
+        .saver_weather = true,
         .magnifier_zoom = 200,
         .scale_pct = 100,
         .startup_sound = true,

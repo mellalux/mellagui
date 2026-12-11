@@ -116,8 +116,17 @@ struct app {
     int64_t sp_ms;
     int sp_hover;                       /* the hour bar under the pointer (an index into the bars of the last paint), -1 */
     int sp_nbar, sp_nbar_last;          /* the bars being laid out, and those of the last paint (the hover's) */
-    struct { int x, w; time_t t; double cents; } sp_bar[72];
+    struct { int x, w; time_t t; double cents, fixed; bool planned; } sp_bar[72];
     int sp_chart_y0, sp_chart_y1;
+    bool sp_settings;                   /* the card shows its settings */
+    int sp_nbtn, sp_btn_hover;
+    struct { struct lm_rect r; char name[16]; } sp_btn[16];
+    struct { time_t from, to; char dev[40], code[40]; } sp_plan[32];   /* the price rules' runs (spotprice.h sp_plan_path) */
+    int sp_nplan;
+    time_t sp_plan_mtime, sp_names_mtime;
+    off_t sp_plan_size, sp_names_size;
+    char sp_names[2048];                /* "ID\tNAME\n" ... of the smart home's devices */
+    char sp_foot[160];
     /* music: what mellagui-music plays ($XDG_RUNTIME_DIR/mellagui-music.now and .cover.ppm) */
     struct {
         bool have;                      /* a player runs and said what it does */
@@ -1332,45 +1341,224 @@ static uint32_t price_colour(double v, double lo, double hi)
     return f < 1.0 / 3.0 ? 0x3fa45a : f < 2.0 / 3.0 ? 0xd29a2a : 0xd9504a;      /* the cheap, the middle and the dear third of the day */
 }
 
-/* The hours shown: from today's midnight to the end of what is known (tomorrow's too after 14:00), the mean of each hour's units. */
-static int price_hours(const struct app *a, time_t now, time_t *t, double *cents, int max)
+/* The hours shown: from today's midnight to the end of what is known (tomorrow's too after 14:00), the mean of each hour's units (what is shown, and
+ * its fixed part: the network and the fees). */
+static int price_hours(const struct app *a, time_t now, time_t *t, double *cents, double *fixed, int max)
 {
     const struct sp_data *d = &a->sp->d;
     int n = 0;
     for (time_t h = sp_day_start(now, 0); n < max && h < sp_day_start(now, 2); h += 3600) {
-        double sum = 0.0;
+        double sum = 0.0, fs = 0.0;
         int k = 0;
-        for (int i = sp_at(d, h); i >= 0 && i < d->n && d->t[i] < h + 3600; i++, k++)
-            sum += d->eur_mwh[i];
+        for (int i = sp_at(d, h); i >= 0 && i < d->n && d->t[i] < h + 3600; i++, k++) {
+            sum += sp_shown(a->sp, i);
+            fs += sp_fixed_shown(a->sp, i);
+        }
         if (!k)
             break;
         t[n] = h;
-        cents[n] = sp_cents(a->sp, sum / k);
+        cents[n] = sum / k;
+        fixed[n] = fs / k;
         n++;
     }
     return n;
+}
+
+/* A file read again when its time or size changed. */
+static bool file_changed(const char *path, time_t *mt, off_t *sz)
+{
+    struct stat st;
+    time_t m = 0;
+    off_t z = -1;
+    if (stat(path, &st) == 0) {
+        m = st.st_mtime;
+        z = st.st_size;
+    }
+    if (m == *mt && z == *sz)
+        return false;
+    *mt = m;
+    *sz = z;
+    return true;
+}
+
+/* The price rules' plan and the devices' names (written by mellagui-smart). */
+static bool price_plan_read(struct app *a)
+{
+    char path[PATH_MAX], line[256];
+    bool changed = false;
+    sp_plan_path(path, sizeof(path));
+    if (file_changed(path, &a->sp_plan_mtime, &a->sp_plan_size)) {
+        changed = true;
+        a->sp_nplan = 0;
+        FILE *f = fopen(path, "r");
+        while (f && fgets(line, sizeof(line), f) && a->sp_nplan < (int)(sizeof(a->sp_plan) / sizeof(a->sp_plan[0]))) {
+            long from, to;
+            char dev[40], code[40];
+            if (sscanf(line, "%ld %ld %39s %39s", &from, &to, dev, code) != 4 || to <= from)
+                continue;
+            a->sp_plan[a->sp_nplan].from = from;
+            a->sp_plan[a->sp_nplan].to = to;
+            snprintf(a->sp_plan[a->sp_nplan].dev, sizeof(a->sp_plan[0].dev), "%s", dev);
+            snprintf(a->sp_plan[a->sp_nplan].code, sizeof(a->sp_plan[0].code), "%s", code);
+            a->sp_nplan++;
+        }
+        if (f)
+            fclose(f);
+    }
+    sp_names_path(path, sizeof(path));
+    if (file_changed(path, &a->sp_names_mtime, &a->sp_names_size)) {
+        changed = true;
+        a->sp_names[0] = 0;
+        FILE *f = fopen(path, "r");
+        if (f) {
+            size_t n = fread(a->sp_names, 1, sizeof(a->sp_names) - 1, f);
+            a->sp_names[n] = 0;
+            fclose(f);
+        }
+    }
+    return changed;
+}
+
+/* The device's name from the smart home's list, else "A device". */
+static void price_dev_name(const struct app *a, const char *id, char *out, size_t n)
+{
+    size_t l = strlen(id);
+    for (const char *p = a->sp_names; *p; ) {
+        const char *e = strchr(p, '\n');
+        size_t len = e ? (size_t)(e - p) : strlen(p);
+        if (len > l && !strncmp(p, id, l) && p[l] == '\t') {
+            snprintf(out, n, "%.*s", (int)(len - l - 1), p + l + 1);
+            return;
+        }
+        if (!e)
+            break;
+        p = e + 1;
+    }
+    snprintf(out, n, "A device");
+}
+
+static void hm_text(time_t t, char *out, size_t n)
+{
+    struct tm tm;
+    localtime_r(&t, &tm);
+    snprintf(out, n, "%02d:%02d", tm.tm_hour, tm.tm_min);
+}
+
+/* "Plug 02:00-04:00" for a run of the plan (", tomorrow" when it begins after midnight). */
+static void plan_text(const struct app *a, int k, time_t now, char *out, size_t n)
+{
+    char name[64], t1[8], t2[8];
+    price_dev_name(a, a->sp_plan[k].dev, name, sizeof(name));
+    hm_text(a->sp_plan[k].from, t1, sizeof(t1));
+    hm_text(a->sp_plan[k].to, t2, sizeof(t2));
+    snprintf(out, n, "%s on %s-%s%s", name, t1, t2, a->sp_plan[k].from >= sp_day_start(now, 1) ? " tomorrow" : "");
+}
+
+static struct lm_rect price_add_btn(struct app *a, const char *name, int x, int y, int w, int h)
+{
+    struct lm_rect r = lm_rect_make(x, y, w, h);
+    if (a->sp_nbtn < (int)(sizeof(a->sp_btn) / sizeof(a->sp_btn[0]))) {
+        a->sp_btn[a->sp_nbtn].r = r;
+        snprintf(a->sp_btn[a->sp_nbtn].name, sizeof(a->sp_btn[0].name), "%s", name);
+        a->sp_nbtn++;
+    }
+    return r;
+}
+
+static bool price_btn_hot(const struct app *a, const char *name)
+{
+    return a->in && a->sp_btn_hover >= 0 && a->sp_btn_hover < a->sp_nbtn && !strcmp(a->sp_btn[a->sp_btn_hover].name, name);
+}
+
+/* A cog: the settings. */
+static void ic_cog(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_fill(w, cx - 1, cy - 7, 3, 14, c);
+    wlwin_fill(w, cx - 7, cy - 1, 14, 3, c);
+    for (int k = -1; k <= 1; k += 2) {
+        for (int i = 0; i < 3; i++) {
+            wlwin_fill(w, cx - 5 + i, cy + k * (5 - i) - 1, 2, 2, c);
+            wlwin_fill(w, cx + 4 - i, cy + k * (5 - i) - 1, 2, 2, c);
+        }
+    }
+    wlwin_round_fill(w, cx - 5, cy - 5, 11, 11, 5, c);
+    wlwin_round_fill(w, cx - 2, cy - 2, 5, 5, 2, bg);
+}
+
+/* The settings: a row each, [<] value [>]. */
+static void paint_price_settings(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    const struct spot *sp = a->sp;
+    header(w, "Electricity price", 14);
+    int dw = lm_font_text_width("Done") + 20;
+    struct lm_rect done = price_add_btn(a, "done", w->bw - 12 - dw, (TITLE_H - 20) / 2, dw, 20);
+    card_button(w, done, price_btn_hot(a, "done") ? lm_theme.btn_green_lit : lm_theme.btn_green);
+    text_centered(w, done, "Done", 0xffffff);
+    char val[4][48];
+    snprintf(val[0], sizeof(val[0]), "%s", sp->exchange_only ? "Exchange + VAT" : "All in");
+    snprintf(val[1], sizeof(val[1]), "%s", sp_net_name(sp->net));
+    snprintf(val[2], sizeof(val[2]), "%g %%", sp->vat);
+    snprintf(val[3], sizeof(val[3]), "%.2f c/kWh", sp->margin);
+    static const char *const LABEL[4] = { "Price", "Network", "VAT", "Seller's margin" };      /* (the area is in price.conf: area = fi) */
+    static const char *const NAME[4] = { "show", "net", "vat", "margin" };
+    int rows = 4, top = TITLE_H + 4, bottom = w->bh - 32, rh = LM_CLAMP((bottom - top) / rows, 18, 30);   /* (the zoom's buttons come up at the bottom) */
+    int bw = LM_MIN(20, rh - 2), vw = LM_MIN(130, w->bw / 2 - 10), x2 = w->bw - 12 - bw, x1 = x2 - vw - bw;
+    for (int r = 0; r < rows; r++) {
+        int y = top + r * rh, cy = y + (rh - bw) / 2;
+        text_fit(w, 14, y + (rh - LM_FONT_H) / 2, LABEL[r], x1 - 20, lm_theme.text_dim);
+        char nm[16];
+        snprintf(nm, sizeof(nm), "%s-", NAME[r]);
+        struct lm_rect lb = price_add_btn(a, nm, x1, cy, bw, bw);
+        snprintf(nm, sizeof(nm), "%s+", NAME[r]);
+        struct lm_rect rb = price_add_btn(a, nm, x2, cy, bw, bw);
+        for (int k = 0; k < 2; k++) {
+            struct lm_rect b = k ? rb : lb;
+            snprintf(nm, sizeof(nm), "%s%c", NAME[r], k ? '+' : '-');
+            rr(w, b, bw / 2, price_btn_hot(a, nm) ? lm_theme.button_hover : lm_theme.button);
+            int cx = b.x + b.w / 2, cyy = b.y + b.h / 2;
+            for (int i = 0; i < 4; i++)                             /* a small arrow head */
+                wlwin_fill(w, k ? cx - 2 + i : cx + 1 - i, cyy - 3 + i, 1, 7 - 2 * i, lm_theme.text);
+        }
+        int tw = lm_font_text_width(val[r]);
+        text_fit(w, x1 + bw + LM_MAX(4, (vw - tw) / 2), y + (rh - LM_FONT_H) / 2, val[r], vw - 8, lm_theme.text);
+    }
+    a->sp_foot[0] = 0;
 }
 
 static void paint_price(struct app *a)
 {
     struct wlwin *w = &a->win;
     card_base(w);
+    a->sp_nbtn = 0;
+    a->sp_nbar = 0;
+    if (a->sp_settings) {
+        paint_price_settings(a);
+        a->sp_nbar_last = 0;
+        return;
+    }
     header(w, "Electricity", 14);
-    char tag[40];
-    snprintf(tag, sizeof(tag), "%s%s", a->sp->area[0] == 'e' ? "EE" : a->sp->area[0] == 'f' ? "FI" : a->sp->area[1] == 'v' ? "LV" : "LT",
-             a->sp->vat > 0.0 ? ", with VAT" : ", no VAT");
-    text_fit(w, LM_MAX(100, w->bw - 14 - lm_font_text_width(tag)), (TITLE_H - LM_FONT_H) / 2, tag, w->bw - 114, lm_theme.text_dim);
+    struct lm_rect cog = price_add_btn(a, "settings", w->bw - 12 - 22, (TITLE_H - 22) / 2, 22, 22);
+    if (price_btn_hot(a, "settings"))
+        rr(w, cog, 11, lm_theme.button_hover);
+    ic_cog(w, cog.x + 11, cog.y + 11, price_btn_hot(a, "settings") ? lm_theme.text : lm_theme.text_dim, price_btn_hot(a, "settings") ? lm_theme.button_hover : lm_theme.card);
+    char tag[64];
+    snprintf(tag, sizeof(tag), "%s, %s", !strcmp(a->sp->area, "fi") ? "FI" : !strcmp(a->sp->area, "lv") ? "LV" : !strcmp(a->sp->area, "lt") ? "LT" : "EE",
+             a->sp->exchange_only ? "exchange + VAT" : a->sp->net == SP_NET_NONE ? "all in" : sp_net_name(a->sp->net));
+    int tagw = lm_font_text_width(tag);
+    text_fit(w, LM_MAX(110, cog.x - 6 - tagw), (TITLE_H - LM_FONT_H) / 2, tag, cog.x - 6 - 110, lm_theme.text_dim);
     time_t now = time(NULL);
     const struct sp_data *d = &a->sp->d;
     int cur = sp_at(d, now);
-    a->sp_nbar = 0;
+    a->sp_foot[0] = 0;
     if (cur < 0) {
         text(w, 14, TITLE_H + 10, sp_busy(a->sp) ? "Fetching the prices..." : a->sp->failed ? "No prices: is the network there?" : "No prices yet", lm_theme.text_dim);
+        a->sp_nbar_last = 0;
         return;
     }
     time_t ht[48];
-    double hc[48];
-    int nh = price_hours(a, now, ht, hc, 48), today = 0;
+    double hc[48], hf[48];
+    int nh = price_hours(a, now, ht, hc, hf, 48), today = 0;
     time_t midnight = sp_day_start(now, 1);
     double lo[2] = { 1e9, 1e9 }, hi[2] = { -1e9, -1e9 }, lo_t = 0, hi_t = 0;   /* today's and tomorrow's range: each day's bars are coloured by its own */
     for (int i = 0; i < nh; i++) {
@@ -1381,25 +1569,22 @@ static void paint_price(struct app *a)
     }
     /* the price now (its own unit, not the hour's mean), or of the hour under the pointer */
     bool hov = a->in && a->sp_hover >= 0 && a->sp_hover < a->sp_nbar_last;
-    double c = hov ? a->sp_bar[a->sp_hover].cents : sp_cents(a->sp, d->eur_mwh[cur]);
+    double c = hov ? a->sp_bar[a->sp_hover].cents : sp_shown(a->sp, cur);
     int cday = hov && a->sp_bar[a->sp_hover].t >= midnight;
     char big[32], unit[64], t1[8], t2[8];
     snprintf(big, sizeof(big), "%.1f", c);
     int y = TITLE_H + 6;
     wlwin_text_sized(w, 14, y, big, 2.2, true, price_colour(c, lo[cday], hi[cday]), 0);
     int bx = 14 + wlwin_text_sized_w(w, big, 2.2, true) + 8;
-    struct tm tm;
     time_t ts = hov ? a->sp_bar[a->sp_hover].t : d->t[cur], te = hov ? ts + 3600 : d->t[cur] + d->step;
-    localtime_r(&ts, &tm);
-    strftime(t1, sizeof(t1), "%H:%M", &tm);
-    localtime_r(&te, &tm);
-    strftime(t2, sizeof(t2), "%H:%M", &tm);
+    hm_text(ts, t1, sizeof(t1));
+    hm_text(te, t2, sizeof(t2));
     text(w, bx, y + 2, "c/kWh", lm_theme.text);
     snprintf(unit, sizeof(unit), "%s, %s-%s", !hov ? "now" : cday ? "tomorrow" : "today", t1, t2);
     text_fit(w, bx, y + LM_FONT_H + 6, unit, w->bw - bx - 10, lm_theme.text_dim);
     y += (int)(LM_FONT_H * 2.2) + 10;
-    /* the bars */
-    int bottom = w->bh - 12 - LM_FONT_H - 6, top = y + 4;
+    /* the bars: the whole price, its fixed part (network, fees) darker at the bottom, a strip under the hours a price rule takes */
+    int bottom = w->bh - 12 - LM_FONT_H - 10, top = y + 4;
     if (nh && bottom - top >= 24) {
         double cmax = 0.0, cmin = 0.0;
         for (int i = 0; i < nh; i++) {
@@ -1411,25 +1596,37 @@ static void paint_price(struct app *a)
         int x0 = 12, x1 = w->bw - 12, span = x1 - x0;
         int zero = top + (int)((bottom - top) * cmax / (cmax - cmin));
         for (int i = 0; i < nh && i < 72; i++) {
-            int bx0 = x0 + span * i / nh, bx1 = x0 + span * (i + 1) / nh - 1;
+            int bx0 = x0 + span * i / nh, bx1 = x0 + span * (i + 1) / nh - 1, bwid = LM_MAX(1, bx1 - bx0);
             int bh = (int)((bottom - top) * fabs(hc[i]) / (cmax - cmin) + 0.5);
-            bool now_hour = now >= ht[i] && now < ht[i] + 3600, hov = a->in && a->sp_hover == i;
+            bool now_hour = now >= ht[i] && now < ht[i] + 3600, hv = a->in && a->sp_hover == i, past = ht[i] + 3600 <= now;
             int dd = ht[i] >= midnight;
             uint32_t col = price_colour(hc[i], lo[dd], hi[dd]);
-            if (ht[i] + 3600 <= now)
+            if (past)
                 col = over(col, lm_theme.card, 0x70);                   /* the past is dimmer */
-            if (hov)
+            if (hv)
                 col = over(col, 0xffffff, 0x50);
             int by = hc[i] >= 0.0 ? zero - LM_MAX(bh, 1) : zero;
-            wlwin_fill(w, bx0, by, LM_MAX(1, bx1 - bx0), LM_MAX(bh, 1), col);
+            wlwin_fill(w, bx0, by, bwid, LM_MAX(bh, 1), col);
+            if (hc[i] > 0.0 && hf[i] > 0.0) {
+                int fh = (int)((bottom - top) * fmin(hf[i], hc[i]) / (cmax - cmin) + 0.5);
+                if (fh > 0)
+                    wlwin_fill(w, bx0, zero - fh, bwid, fh, over(col, lm_theme.card, 0x80));
+            }
             if (now_hour)
-                wlwin_fill(w, bx0, top - 3, LM_MAX(1, bx1 - bx0), 2, lm_theme.text_bright);
+                wlwin_fill(w, bx0, top - 3, bwid, 2, lm_theme.text_bright);
+            bool planned = false;
+            for (int k = 0; k < a->sp_nplan; k++)
+                planned |= a->sp_plan[k].from < ht[i] + 3600 && a->sp_plan[k].to > ht[i];
+            if (planned)
+                wlwin_fill(w, bx0, bottom + 3, bwid + (i + 1 < nh ? 1 : 0), 3, past ? over(0x3fb6c8, lm_theme.card, 0x70) : 0x3fb6c8);
             a->sp_bar[a->sp_nbar].x = bx0;
             a->sp_bar[a->sp_nbar].w = LM_MAX(1, bx1 - bx0 + 1);
             a->sp_bar[a->sp_nbar].t = ht[i];
             a->sp_bar[a->sp_nbar].cents = hc[i];
+            a->sp_bar[a->sp_nbar].fixed = hf[i];
+            a->sp_bar[a->sp_nbar].planned = planned;
             a->sp_nbar++;
-            if (i && ht[i] == sp_day_start(now, 1)) {                   /* midnight: tomorrow begins */
+            if (i && ht[i] == midnight) {                               /* midnight: tomorrow begins */
                 wlwin_fill(w, bx0 - 1, top - 2, 1, bottom - top + 4, veil_mix(0x60));
                 wlwin_text_small(w, bx0 + 3, top - 2, "tomorrow", 0.75, lm_theme.text_dim, 0);
             }
@@ -1437,23 +1634,42 @@ static void paint_price(struct app *a)
         if (cmin < 0.0)
             wlwin_fill(w, x0, zero, span, 1, veil_mix(0x50));
         a->sp_chart_y0 = top - 4;
-        a->sp_chart_y1 = bottom;
+        a->sp_chart_y1 = bottom + 6;
     }
     a->sp_nbar_last = a->sp_nbar;
-    /* the line under them: today's cheapest and dearest hour */
-    char line[160];
-    if (today) {
-        time_t a1 = (time_t)lo_t, a2 = (time_t)hi_t;
+    /* the line under them: the hovered hour's parts or the rule that takes it; else the next run of a rule, else today's cheapest and dearest */
+    char *line = a->sp_foot;
+    size_t ln = sizeof(a->sp_foot);
+    int next = -1;
+    for (int k = 0; k < a->sp_nplan; k++)
+        if (a->sp_plan[k].to > now && (next < 0 || a->sp_plan[k].from < a->sp_plan[next].from))
+            next = k;
+    uint32_t fcol = lm_theme.text_dim;
+    if (hov) {
+        const time_t h0 = a->sp_bar[a->sp_hover].t;
+        int k = -1;
+        for (int q = 0; q < a->sp_nplan && k < 0; q++)
+            if (a->sp_plan[q].from < h0 + 3600 && a->sp_plan[q].to > h0)
+                k = q;
+        if (k >= 0) {
+            plan_text(a, k, now, line, ln);
+            fcol = 0x3fb6c8;
+        } else if (!a->sp->exchange_only) {
+            double f = a->sp_bar[a->sp_hover].fixed;
+            snprintf(line, ln, "Exchange %.1f + network and fees %.1f", a->sp_bar[a->sp_hover].cents - f, f);
+        } else {
+            snprintf(line, ln, "The exchange's price with %g %% VAT", a->sp->vat);
+        }
+    } else if (next >= 0) {
+        plan_text(a, next, now, line, ln);
+        fcol = 0x3fb6c8;
+    } else if (today) {
         char l1[8], l2[8];
-        localtime_r(&a1, &tm);
-        strftime(l1, sizeof(l1), "%H:00", &tm);
-        localtime_r(&a2, &tm);
-        strftime(l2, sizeof(l2), "%H:00", &tm);
-        snprintf(line, sizeof(line), "Low %.1f at %s   High %.1f at %s", lo[0], l1, hi[0], l2);
-    } else {
-        line[0] = 0;
+        hm_text((time_t)lo_t, l1, sizeof(l1));
+        hm_text((time_t)hi_t, l2, sizeof(l2));
+        snprintf(line, ln, "Low %.1f at %s   High %.1f at %s", lo[0], l1, hi[0], l2);
     }
-    text_fit(w, 14, w->bh - 10 - LM_FONT_H, line, w->bw - 28, lm_theme.text_dim);
+    text_fit(w, 14, w->bh - 10 - LM_FONT_H, line, w->bw - 28, fcol);
 }
 
 static void price_tick(struct app *a)
@@ -1467,6 +1683,8 @@ static void price_tick(struct app *a)
     time_t now = time(NULL);
     if (sp_tick(a->sp, now))
         a->win.redraw = true;
+    if (price_plan_read(a))
+        a->win.redraw = true;
     static time_t minute;
     if (now / 60 != minute) {                                           /* the price changes every quarter of an hour */
         minute = now / 60;
@@ -1476,7 +1694,7 @@ static void price_tick(struct app *a)
 
 static int price_hit(const struct app *a, double x, double y)
 {
-    if (y < a->sp_chart_y0 || y > a->sp_chart_y1)
+    if (a->sp_settings || y < a->sp_chart_y0 || y > a->sp_chart_y1)
         return -1;
     for (int i = 0; i < a->sp_nbar_last; i++)
         if (x >= a->sp_bar[i].x && x < a->sp_bar[i].x + a->sp_bar[i].w)
@@ -1484,16 +1702,68 @@ static int price_hit(const struct app *a, double x, double y)
     return -1;
 }
 
+static int price_btn_at(const struct app *a, double x, double y)
+{
+    for (int i = 0; i < a->sp_nbtn; i++)
+        if (in_rect(a->sp_btn[i].r, x, y))
+            return i;
+    return -1;
+}
+
+/* A button of the card: the cog, Done, or a setting one step on (it is saved at once: the smart home's rules use it too). */
+static bool price_press(struct app *a, uint32_t serial)
+{
+    int b = price_btn_at(a, a->px, a->py);
+    if (b < 0) {
+        if (a->py >= TITLE_H) {                                         /* the body carries the card */
+            wlwin_move(&a->win, serial);
+            return true;
+        }
+        return false;
+    }
+    const char *n = a->sp_btn[b].name;
+    struct spot *sp = a->sp;
+    size_t l = strlen(n);
+    int dir = l && n[l - 1] == '+' ? 1 : -1;
+    bool save = true;
+    if (!strcmp(n, "settings")) {
+        a->sp_settings = true;
+        save = false;
+    } else if (!strcmp(n, "done")) {
+        a->sp_settings = false;
+        save = false;
+    } else if (!strncmp(n, "show", 4)) {
+        sp->exchange_only = !sp->exchange_only;
+    } else if (!strncmp(n, "net", 3)) {
+        sp_set_network(sp, (sp->net + dir + SP_NET_COUNT) % SP_NET_COUNT);
+    } else if (!strncmp(n, "vat", 3)) {
+        sp->vat = LM_CLAMP(round(sp->vat) + dir, 0, 50);
+    } else if (!strncmp(n, "margin", 6)) {
+        sp->margin = LM_CLAMP(round(sp->margin * 20.0 + dir) / 20.0, -5.0, 10.0);
+    }
+    if (save) {
+        sp_save(sp);
+        sp_tick(sp, time(NULL));
+    }
+    a->sp_btn_hover = -1;
+    a->win.redraw = true;
+    return true;
+}
+
 void price_dump(struct app *a, FILE *f)
 {
     time_t now = time(NULL);
     const struct sp_data *d = &a->sp->d;
     int cur = sp_at(d, now);
-    fprintf(f, "price units=%d step=%d now=%d cents=%.2f area=%s vat=%.0f bars=%d busy=%d failed=%d w=%d h=%d zoom=%d\n", d->n, d->step, cur,
-            cur >= 0 ? sp_cents(a->sp, d->eur_mwh[cur]) : 0.0, a->sp->area, a->sp->vat, a->sp_nbar, sp_busy(a->sp), a->sp->failed, a->win.bw, a->win.bh, a->zoom);
+    fprintf(f, "price units=%d step=%d now=%d cents=%.2f area=%s vat=%g show=%s net=%s margin=%.2f bars=%d plan=%d settings=%d busy=%d failed=%d w=%d h=%d "
+               "zoom=%d\n", d->n, d->step, cur, cur >= 0 ? sp_shown(a->sp, cur) : 0.0, a->sp->area, a->sp->vat, a->sp->exchange_only ? "exchange" : "all",
+            sp_net_word(a->sp->net), a->sp->margin, a->sp_nbar, a->sp_nplan, a->sp_settings, sp_busy(a->sp), a->sp->failed, a->win.bw, a->win.bh, a->zoom);
     for (int i = 0; i < a->sp_nbar; i++)
-        fprintf(f, "pbar %d %d %d %ld %.2f\n", i, a->sp_bar[i].x, a->sp_bar[i].w, (long)a->sp_bar[i].t, a->sp_bar[i].cents);
-    fprintf(f, "chart %d %d hover=%d\nok\n", a->sp_chart_y0, a->sp_chart_y1, a->sp_hover);
+        fprintf(f, "pbar %d %d %d %ld %.2f %.2f %d\n", i, a->sp_bar[i].x, a->sp_bar[i].w, (long)a->sp_bar[i].t, a->sp_bar[i].cents, a->sp_bar[i].fixed,
+                a->sp_bar[i].planned);
+    for (int i = 0; i < a->sp_nbtn; i++)
+        fprintf(f, "pbtn %s %d %d %d %d\n", a->sp_btn[i].name, a->sp_btn[i].r.x, a->sp_btn[i].r.y, a->sp_btn[i].r.w, a->sp_btn[i].r.h);
+    fprintf(f, "pfoot %s\nchart %d %d hover=%d\nok\n", a->sp_foot, a->sp_chart_y0, a->sp_chart_y1, a->sp_hover);
 }
 
 /* ---- the music: what mellagui-music plays ---- */
@@ -2129,9 +2399,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 w->redraw = true;
             }
         } else if (a->kind == G_PRICE) {
-            int h = price_hit(a, a->px, a->py);
-            if (h != a->sp_hover) {
+            int h = price_hit(a, a->px, a->py), b = price_btn_at(a, a->px, a->py);
+            if (h != a->sp_hover || b != a->sp_btn_hover) {
                 a->sp_hover = h;
+                a->sp_btn_hover = b;
                 w->redraw = true;
             }
         } else if (a->kind == G_MUSIC) {
@@ -2202,12 +2473,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         case G_MIXER: handled = mixer_press(a); break;
         case G_SMART: handled = smart_press(a); break;
         case G_MUSIC: handled = music_press(a, serial, args[1].u); break;
-        case G_PRICE:
-            if (a->py >= TITLE_H) {                                 /* the body carries the card */
-                wlwin_move(w, serial);
-                handled = true;
-            }
-            break;
+        case G_PRICE: handled = price_press(a, serial); break;
         case G_WEATHER:
             if (a->py >= TITLE_H) {                                 /* the body: a double click opens the window, a drag carries the card */
                 uint32_t now = args[1].u;
@@ -2409,6 +2675,9 @@ int main(int argc, char **argv)
         sp_init(&sp);
         a->sp = &sp;
         a->sp_hover = -1;
+        a->sp_btn_hover = -1;
+        a->sp_plan_size = a->sp_names_size = -2;
+        price_plan_read(a);
         char path[PATH_MAX];                                            /* mellagui-smart finds the card by this */
         runtime_file("mellagui-price-card.pid", path, sizeof(path));
         FILE *pf = fopen(path, "w");

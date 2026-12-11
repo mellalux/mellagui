@@ -311,6 +311,53 @@ struct cheap_state {
 };
 
 /* Every tick: is the unit of now one of the cheapest of the rule's window? A change sends the value (on) or its opposite (off). */
+/* The plan for the price card: a line "START END DEVICE CODE" (unix times) for every run of units the price rules take in their window of now or the
+ * next one; written only when it changes, removed when there is nothing. */
+static void write_plan(const struct spot *sp, const struct sched_rule *rules, int n, time_t now)
+{
+    static char last[4096] = "-";
+    static bool chosen[SP_MAX];
+    char buf[4096];
+    size_t o = 0;
+    buf[0] = 0;
+    for (int i = 0; i < n; i++) {
+        const struct sched_rule *r = &rules[i];
+        time_t f, t;
+        bool inside;
+        if (!r->on || !r->cheap || !sched_window(r, now, &f, &t, &inside) || !sp_cheapest(sp, f, t, r->cmin, r->cheap == 2, chosen))
+            continue;
+        for (int k = 0; k < sp->d.n; k++) {
+            if (!chosen[k] || (k && chosen[k - 1]))
+                continue;
+            int j = k;
+            while (j + 1 < sp->d.n && chosen[j + 1])
+                j++;
+            int w = snprintf(buf + o, sizeof(buf) - o, "%ld %ld %s %s\n", (long)sp->d.t[k], (long)(sp->d.t[j] + sp->d.step), r->dev, r->code);
+            if (w < 0 || (size_t)w >= sizeof(buf) - o) {
+                buf[o] = 0;
+                break;
+            }
+            o += (size_t)w;
+        }
+    }
+    if (!strcmp(buf, last))
+        return;
+    snprintf(last, sizeof(last), "%s", buf);
+    char path[600], tmp[620];
+    sp_plan_path(path, sizeof(path));
+    if (!buf[0]) {
+        unlink(path);
+        return;
+    }
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    FILE *fp = fopen(tmp, "w");
+    if (!fp)
+        return;
+    fputs(buf, fp);
+    if (fclose(fp) != 0 || rename(tmp, path) != 0)
+        unlink(tmp);
+}
+
 static void cheap_rules(const struct sched_rule *rules, int n, time_t now, int h, int m)
 {
     static struct spot sp;
@@ -321,13 +368,17 @@ static void cheap_rules(const struct sched_rule *rules, int n, time_t now, int h
     bool any = false;
     for (int i = 0; i < n; i++)
         any |= rules[i].on && rules[i].cheap;
-    if (!any)
+    if (!any) {
+        if (sp_ready)
+            write_plan(&sp, rules, 0, now);                     /* (the plan goes) */
         return;
+    }
     if (!sp_ready) {
         sp_init(&sp);
         sp_ready = true;
     }
     sp_tick(&sp, now);
+    write_plan(&sp, rules, n, now);
     for (int i = 0; i < n; i++) {
         const struct sched_rule *r = &rules[i];
         if (!r->on || !r->cheap)
@@ -350,7 +401,7 @@ static void cheap_rules(const struct sched_rule *rules, int n, time_t now, int h
         const char *how = "outside its hours";
         if (sched_window(r, now, &f, &t, &inside) && inside) {
             int u = sp_at(&sp.d, now);
-            if (u >= 0 && sp_cheapest(&sp.d, f, t, r->cmin, r->cheap == 2, chosen)) {
+            if (u >= 0 && sp_cheapest(&sp, f, t, r->cmin, r->cheap == 2, chosen)) {
                 want = chosen[u];
                 how = want ? "a cheap unit" : "a dear unit";
             } else if (sp_busy(&sp)) {
@@ -412,8 +463,12 @@ int sched_background(void)
         int n = sched_load(rules, SCHED_MAX), enabled = 0;
         for (int i = 0; i < n; i++)
             enabled += rules[i].on;
-        if (!enabled || session_gone())
+        if (!enabled || session_gone()) {
+            char plan[600];
+            sp_plan_path(plan, sizeof(plan));
+            unlink(plan);
             return 0;
+        }
         time_t t = time(NULL);
         struct tm tm;
         localtime_r(&t, &tm);

@@ -45,6 +45,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -1317,7 +1318,7 @@ static void cheap_runs(const struct sched_rule *r, char *out, size_t n, bool *la
     bool inside;
     out[0] = 0;
     *later = false;
-    if (!sched_window(r, time(NULL), &f, &t, &inside) || !sp_cheapest(&g_spot.d, f, t, r->cmin, r->cheap == 2, chosen))
+    if (!sched_window(r, time(NULL), &f, &t, &inside) || !sp_cheapest(&g_spot, f, t, r->cmin, r->cheap == 2, chosen))
         return;
     *later = !inside;
     size_t o = 0;
@@ -1375,6 +1376,7 @@ static struct ctl *modal_ctl(struct flow *f, enum ctl_kind kind, int dp, struct 
 
 static void schedule_form(struct flow *f);
 static void price_card_toggle(struct app *a);
+static void names_write(const struct app *a);
 
 /* Is the rule one of the open device's (d), or of the open scene's (d = NULL)? */
 static bool rule_for(const struct app *a, const struct tuya_dev *d, const struct sched_rule *r)
@@ -1487,7 +1489,7 @@ static void schedule_form(struct flow *f)
         flow_break(f);
         cheap_runs(&probe, runs, sizeof(runs), &later);
         if (runs[0])
-            snprintf(text, sizeof(text), "%s by the exchange's price: %s", later ? "Next" : "This time", runs);
+            snprintf(text, sizeof(text), "%s by the price: %s", later ? "Next" : "This time", runs);
         else if (sp_busy(&g_spot))
             snprintf(text, sizeof(text), "Fetching the exchange's prices...");
         else
@@ -3437,6 +3439,7 @@ static void apply_results(struct app *a)
                     if (!taken[i] && r.devs[i].online == (pass == 0))
                         a->dev[a->ndev++] = r.devs[i];
             a->loaded = true;
+            names_write(a);
             lan_values_apply(a);
             apply_holds(a);
             a->win.redraw = true;
@@ -3475,6 +3478,42 @@ static void open_request_path(char *out, size_t n)
 {
     const char *rt = getenv("XDG_RUNTIME_DIR"), *disp = getenv("WAYLAND_DISPLAY");
     snprintf(out, n, "%s/mellagui-smart-%s.open", rt && *rt ? rt : "/tmp", disp && *disp && !strchr(disp, '/') ? disp : "wayland-0");
+}
+
+/* The devices' names for the price card's labels (smartsched.h), written when they changed. */
+static void names_write(const struct app *a)
+{
+    static char last[8192];
+    char buf[8192];
+    size_t o = 0;
+    buf[0] = 0;
+    for (int i = 0; i < a->ndev; i++) {
+        int w = snprintf(buf + o, sizeof(buf) - o, "%s\t%s\n", a->dev[i].id, a->dev[i].name);
+        if (w < 0 || (size_t)w >= sizeof(buf) - o) {
+            buf[o] = 0;
+            break;
+        }
+        o += (size_t)w;
+    }
+    if (!strcmp(buf, last))
+        return;
+    char path[600], tmp[620];
+    sp_names_path(path, sizeof(path));
+    for (char *c = path + 1; *c; c++)                           /* the folders on the way */
+        if (*c == '/') {
+            *c = 0;
+            mkdir(path, 0700);
+            *c = '/';
+        }
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return;
+    fputs(buf, f);
+    if (fclose(f) == 0 && rename(tmp, path) == 0)
+        snprintf(last, sizeof(last), "%s", buf);
+    else
+        unlink(tmp);
 }
 
 /* The electricity price card on the desktop and away (deskcard.h). */

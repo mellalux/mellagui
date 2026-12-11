@@ -33226,7 +33226,7 @@ class TestSaver(Base):
 
     def test_defaults(self):
         p, c = self.start('mellagui-sv1', '--config', 'none')
-        self.assertEqual(self.saver(c), {'running': '0', 'enabled': '1', 'minutes': '10', 'lock': '1', 'blank': '0', 'shield': '0', 'style': 'room', 'cat': '1', 'meow': '0', 'turtle': '1'})        # (blank is 15 by default; the harness switches the monitor's sleep off)
+        self.assertEqual(self.saver(c), {'running': '0', 'enabled': '1', 'minutes': '10', 'lock': '1', 'blank': '0', 'shield': '0', 'style': 'room', 'cat': '1', 'meow': '0', 'turtle': '1', 'weather': '1'})        # (blank is 15 by default; the harness switches the monitor's sleep off)
 
     def test_it_starts_after_the_idle_time_full_screen_and_the_first_input_ends_it(self):
         p, c = self.start('mellagui-sv2', '--config', 'none')
@@ -33553,7 +33553,7 @@ class TestSaver(Base):
         c.cmd('quit')
         p.wait(timeout=5)
         p2, c2 = self.start('mellagui-sv8b', '--config', 'none', '--settings', conf)
-        self.assertEqual(self.saver(c2), {'running': '0', 'enabled': '0', 'minutes': '25', 'lock': '1', 'blank': '0', 'shield': '0', 'style': 'room', 'cat': '1', 'meow': '0', 'turtle': '1'})
+        self.assertEqual(self.saver(c2), {'running': '0', 'enabled': '0', 'minutes': '25', 'lock': '1', 'blank': '0', 'shield': '0', 'style': 'room', 'cat': '1', 'meow': '0', 'turtle': '1', 'weather': '1'})
 
     def test_a_preview_started_by_hand_survives_the_click_and_a_shaking_hand(self):
         p, c = self.start('mellagui-sv14', '--config', 'none', '--size', '800x500')
@@ -33687,6 +33687,18 @@ class TestSaver(Base):
         with self.assertRaises(RuntimeError):
             c.cmd('settings saver-turtle maybe')
         c.cmd('settings saver-turtle 1')
+        self.assertEqual(self.saver(c)['weather'], '1')                     # the weather is behind the window by default
+        c.cmd('settings saver-weather 0')
+        self.assertEqual(self.saver(c)['weather'], '0')
+        os.unlink(log)
+        c.cmd('saver stop')
+        time.sleep(0.3)
+        c.cmd('saver start')
+        self.wait(lambda: os.path.exists(log), 'started without the weather')
+        self.assertEqual(open(log).read().strip(), '--weather none')
+        with self.assertRaises(RuntimeError):
+            c.cmd('settings saver-weather maybe')
+        c.cmd('settings saver-weather 1')
         c.cmd('settings saver-style flat')
         time.sleep(0.6)
         c.cmd('quit')
@@ -38551,8 +38563,10 @@ class TestSmart(Base):
         self.edit('u:-60')                                                      # ... until 06:00 ...
         self.edit('blk')                                                        # ... in one go
         self.wait(lambda: 'The cheapest 2 h in one go, 22:00-06:00' in texts(), 'the form changed')
-        self.wait(lambda: any(t.endswith("by the exchange's price: 02:00-04:00") for t in texts()), 'the hours the prices choose\n%s' % texts())
+        self.wait(lambda: any(t.endswith("by the price: 02:00-04:00") for t in texts()), 'the hours the prices choose\n%s' % texts())
         self.assertIn('/api/nps/price?start=', open(os.path.join(self.dir, 'prices', 'log')).read())
+        with open(os.path.join(self.dir, 'cache', 'mellagui', 'smart-names')) as f:
+            self.assertIn('plug1\tPlug\n', f.read())                     # the names for the price card's labels
         e = self.edits()
         on = [v for v, b in e.items() if v[0] == 'a' and v[1:].isdigit() and b[3].endswith(' on')]
         self.assertTrue(on, e)
@@ -38607,6 +38621,12 @@ class TestSmart(Base):
         time.sleep(1.0)
         self.assertFalse(self.state()['plug1']['status']['switch_1'])           # 10:15 is dear: nothing goes out (not even off)
         self.assertNotIn('/commands', self.log())
+        plan = os.path.join(rt, 'mellagui-price-plan')
+        t = time.localtime()
+        eleven = int(time.mktime((t.tm_year, t.tm_mon, t.tm_mday, 11, 0, 0, 0, 0, -1)))
+        self.wait(lambda: os.path.exists(plan), 'the plan for the price card')
+        with open(plan) as f:
+            self.assertEqual(f.read(), '%d %d plug1 switch_1\n' % (eleven, eleven + 3600))
         at('11:00')
         self.wait(lambda: self.state()['plug1']['status']['switch_1'] is True, 'on in the cheap hour')
         at('11:45')
@@ -40160,7 +40180,7 @@ class TestExtraGadgets(Base):
         os.makedirs(fake)
         os.makedirs(cfg)
         with open(os.path.join(cfg, 'price.conf'), 'w') as f:
-            f.write('# the price of the exchange itself\nvat = 0\n')
+            f.write('# the price of the exchange itself\nvat = 0\nshow = exchange\n')
         hour = time.localtime().tm_hour
         price_json(os.path.join(fake, 'nps.json'), {(hour + 3) % 24})
         env = {'MELLAGUI_PRICE_CURL': os.path.join(HERE, 'fakes', 'price-curl'), 'FAKE_PRICE_DIR': fake,
@@ -40168,7 +40188,7 @@ class TestExtraGadgets(Base):
         c = self.start('pc1', {'price.conf': 'command = mellagui-gadget price\nsize = 300x170\n'}, env=env)
         self.assertIsNotNone(self.rect(c, 'price'))
         body = self.text_of(c, 'price', 'bars=4')                                # (at least today's hours)
-        m = re.search(r'price units=(\d+) step=(\d+) now=(\d+) cents=([-0-9.]+) area=ee vat=0 bars=(\d+)', body)
+        m = re.search(r'price units=(\d+) step=(\d+) now=(\d+) cents=([-0-9.]+) area=ee vat=0 show=exchange net=vork2 margin=0.00 bars=(\d+)', body)
         self.assertTrue(m, body)
         units, step, now, cents, bars = int(m.group(1)), int(m.group(2)), int(m.group(3)), float(m.group(4)), int(m.group(5))
         self.assertEqual((units, step), (288, 900))                             # yesterday, today and tomorrow in quarters of an hour
@@ -40182,6 +40202,59 @@ class TestExtraGadgets(Base):
         body = self.text_of(c, 'price', 'hover=%d' % ((hour + 3) % 24))
         self.assertIn('hover=%d' % ((hour + 3) % 24), body)
         self.assertAlmostEqual(float(bar[5]), 0.1, places=2)
+        self.assertEqual(float(bar[6]), 0.0)                                     # (the exchange alone has no fixed part)
+        # all in: Võrk 1 (7.72 at any hour), a margin of 0.5 and the fees of 2026 (0.84 + 0.758 + 0.21), read again when the file changes
+        time.sleep(1.1)
+        with open(os.path.join(cfg, 'price.conf'), 'w') as f:
+            f.write('vat = 0\nnetwork = vork1\nmargin = 0.5\n')
+        body = self.text_of(c, 'price', 'net=vork1', wait=5)
+        fixed = 0.5 + 7.72 + 0.84 + 0.758 + 0.21
+        m = re.search(r'cents=([-0-9.]+) area=ee vat=0 show=all net=vork1 margin=0.50', body)
+        self.assertTrue(m, body)
+        h = time.localtime().tm_hour
+        self.assertIn(round(float(m.group(1)), 1), (round((100 + hour) / 10 + fixed, 1), round((100 + h) / 10 + fixed, 1)))
+        bar = [l.split() for l in body.splitlines() if l.startswith('pbar ')][(hour + 3) % 24]
+        self.assertAlmostEqual(float(bar[5]), 0.1 + fixed, places=2)
+        self.assertAlmostEqual(float(bar[6]), fixed, places=2)
+        self.assertEqual(bar[7], '0')
+        # the hours a price rule takes (the smart home's background process writes them, its window the names)
+        t = time.localtime()
+        start = int(time.mktime((t.tm_year, t.tm_mon, t.tm_mday + 1, 2, 0, 0, 0, 0, -1)))
+        with open(os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-price-plan'), 'w') as f:
+            f.write('%d %d plug1 switch_1\n' % (start, start + 7200))
+        self.addCleanup(lambda: os.path.exists(os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-price-plan')) and
+                        os.unlink(os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-price-plan')))
+        os.makedirs(os.path.join(base, 'cache', 'mellagui'), exist_ok=True)
+        with open(os.path.join(base, 'cache', 'mellagui', 'smart-names'), 'w') as f:
+            f.write('plug1\tBoiler\n')
+        c.abs(5, 590)                                                           # (the pointer off the card)
+        body = self.text_of(c, 'price', 'plan=1', wait=5)
+        bars = [l.split() for l in body.splitlines() if l.startswith('pbar ')]
+        self.assertEqual([b[1] for b in bars if b[7] == '1'], ['26', '27'])    # tomorrow 02:00 and 03:00
+        body = self.text_of(c, 'price', 'pfoot Boiler on 02:00-04:00 tomorrow', wait=5)
+        self.assertIn('pfoot Boiler on 02:00-04:00 tomorrow', body)
+        # the settings on the card: the cog, the network one on, Done
+        def btn(body, name):
+            b = [l.split() for l in body.splitlines() if l.startswith('pbtn %s ' % name)][0]
+            c.abs(r[0] + int(b[2]) + int(b[4]) // 2, r[1] + int(b[3]) + int(b[5]) // 2)
+            c.button(272, True)
+            c.button(272, False)
+        btn(body, 'settings')
+        body = self.text_of(c, 'price', 'settings=1')
+        self.assertIn('pbtn net+ ', body)
+        btn(body, 'net+')
+        body = self.text_of(c, 'price', 'net=vork2')
+        with open(os.path.join(cfg, 'price.conf')) as f:
+            text = f.read()
+        self.assertIn('network = vork2\n', text)
+        self.assertIn('margin = 0.5\n', text)                                 # (the rest stays)
+        btn(body, 'vat+')
+        body = self.text_of(c, 'price', 'vat=1 ')
+        btn(body, 'done')
+        body = self.text_of(c, 'price', 'settings=0')
+        self.assertIn('settings=0', body)
+        with open(os.path.join(cfg, 'price.conf')) as f:
+            self.assertIn('vat = 1\n', f.read())
         # no prices to be had: the card says so
         os.unlink(os.path.join(fake, 'nps.json'))
         shutil.rmtree(os.path.join(base, 'cache'))

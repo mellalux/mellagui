@@ -203,6 +203,10 @@ static const struct entry table[] = {
     { "saver-turtle", NULL, "A turtle in the room (Filip)",
       "Filip, a map turtle, swims slowly through the air of the room as if it were water, lets a few bubbles go now and then, and keeps well away from Tom. "
       "Switch it off for the room without it. It applies the next time the screensaver starts; the flat style has no turtle." },
+    { "saver-weather", NULL, "The weather behind the window",
+      "The room's window shows the weather outside, as the Weather program last fetched it: clouds, rain with drops running down the glass, snow on "
+      "the sill, fog, frost on cold days, and lightning in a thunderstorm. A clear sky when it is off, or when the weather is older than three hours. "
+      "It applies the next time the screensaver starts; the flat style has no window." },
     { "saver-meow", NULL, "Tom da Cat meows",
       "When Tom turns his head to look at you, he now and then meows - a sound made by the computer, played through the default sound output at the "
       "volume that is set there. At most once in 25 seconds and not every time he looks. Off by default, because a screensaver that makes a noise is a "

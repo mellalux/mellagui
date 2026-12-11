@@ -109,7 +109,11 @@ bool lm_saver_start(struct lm_saver *s)
     if (!s->srv->config.saver_turtle && s->srv->config.saver_style == 0 && strstr(cmd, "mellagui-matrix") && !strstr(cmd, "--no-turtle")) {
         cmd = with_option(turtled, sizeof(turtled), cmd, "--no-turtle");       /* (the room without its turtle) */
     }
-    char meowed[1100];
+    char weathered[1200];
+    if (!s->srv->config.saver_weather && s->srv->config.saver_style == 0 && strstr(cmd, "mellagui-matrix") && !strstr(cmd, "--weather")) {
+        cmd = with_option(weathered, sizeof(weathered), cmd, "--weather none");  /* (a clear sky behind the window, whatever it is outside) */
+    }
+    char meowed[1300];
     if (s->srv->config.saver_cat && s->srv->config.saver_meow && s->srv->config.saver_style == 0 && strstr(cmd, "mellagui-matrix") && !strstr(cmd, "--meow")) {
         cmd = with_option(meowed, sizeof(meowed), cmd, "--meow");              /* (Tom meows when he looks at the camera) */
     }

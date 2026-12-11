@@ -40141,8 +40141,92 @@ class TestTom(Base):
     def test_he_climbs_onto_a_window_rides_it_and_falls_when_it_closes(self):
         self.climb_and_ride('tom4', {}, False)
 
-    def test_with_animations_he_rides_a_dragged_window_and_falls_when_it_goes_too_high(self):
+    def test_with_animations_he_rides_a_dragged_window_into_its_title_bar_when_it_goes_too_high(self):
         self.climb_and_ride('tom5', {'MELLAGUI_ANIMATIONS': '200'}, True)
+
+    def test_he_climbs_the_screens_edge_and_lies_in_a_maximized_windows_title_bar(self):
+        """A maximized window has no room above it and no screen beside it: he goes up the screen's edge from inside (ledges `sides` 4 / 8) and
+        lies down IN its title bar (his paws BAR_SINK = 4 px over the bar's bottom, but BAR_ROOM = 90 px under the screen's top), clear of its buttons."""
+        dump = os.path.join(tmp, 'tom12.state')
+        conf = os.path.join(tmp, 'tom12.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tom12', '--config', conf, env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_TOM_CLIMB': '1'})
+        cl = Client(name='tom12')
+        self.clients.append(cl)
+        win = Window(cl, 400, 300, title='big')
+        cl.wl.request(win.toplevel, 'set_maximized')
+        cl.wl.roundtrip()
+
+        def window():
+            return next(w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.test')
+
+        def said(key):
+            try:
+                return dict(kv.split('=', 1) for kv in open(dump).read().split()).get(key, '')
+            except (OSError, ValueError):
+                return ''
+        self.assertTrue(self.wait(lambda: 'maximized' in window()['flags'], 3.0), window())
+        w = window()
+        c.cmd('settings tom 1')
+        climbed = []
+        self.assertTrue(self.wait(lambda: climbed.append(said('state')) or said('on') == str(w['id']), 40.0), open(dump).read())
+        self.assertIn('climb', climbed)                                         # up the edge, not by a leap
+        self.assertTrue(self.wait(lambda: said('state') in ('lie-down', 'lie') and said('on') == str(w['id']), 20.0), open(dump).read())
+        t = self.tom(c)                                                         # lying (no room to sit up under the screen's top) ...
+        self.assertEqual(t['y'] + t['h'] - 14, max(w['y'] - 4, 90))             # ... in the title bar, just over its bottom (or low enough for his ears)
+        mid = t['x'] + 120
+        self.assertTrue(w['x'] < mid < w['x'] + w['w'] - 100, (t, w))       # (not over the buttons at its right end)
+        cl.wl.request(win.toplevel, 'unset_maximized')                          # the bar goes away from under him: he falls (or rides it down)
+        cl.wl.roundtrip()
+        self.assertTrue(self.wait(lambda: 'maximized' not in window()['flags'], 5.0))
+
+    def test_he_walks_on_a_windows_status_bar(self):
+        """A window's bottom, inside it, is a footing of its own (ledges id | LM_PET_STATUS, sides 32): he gets onto it (here by a leap from the
+        floor, the window's bottom being low) and walks along it, his paws STATUS_SINK = 4 px over the window's bottom; the window moved, he goes with it."""
+        dump = os.path.join(tmp, 'tom13.state')
+        conf = os.path.join(tmp, 'tom13.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tom13', '--config', conf, env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_TOM_CLIMB': '1'})
+        cl = Client(name='tom13')
+        self.clients.append(cl)
+        win = Window(cl, 700, 300, title='status')
+        cl.wl.roundtrip()
+
+        def window():
+            return next(w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.test')
+
+        def said(key):
+            try:
+                return dict(kv.split('=', 1) for kv in open(dump).read().split()).get(key, '')
+            except (OSError, ValueError):
+                return ''
+        first = window()
+        dy = 448 - (first['y'] + first['h'])                                    # its bottom 52 px over the screen's bottom (the line 4 under it: over the 40 px he needs, in the reach of a leap)
+        c.abs(first['x'] + 60, first['y'] - 12)
+        c.button(272, True)
+        c.abs(first['x'] + 60, first['y'] - 12 + dy)
+        self.wait(lambda: window()['y'] - first['y'] == dy, 3.0)
+        c.button(272, False)
+        w = window()
+        self.assertEqual(w['y'] + w['h'], 448)
+        status = str(w['id'] | 0x1000000)
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: said('on') == status and said('state') not in ('leap', 'fall', 'rise'), 60.0), open(dump).read())
+        seen = []
+
+        def settled():                                                          # (the dump is a moment ahead of the compositor)
+            t = self.tom(c)
+            seen.append(t['y'] + t['h'] - 14)
+            time.sleep(0.1)
+            return len(seen) >= 4 and len(set(seen[-4:])) == 1
+        self.assertTrue(self.wait(settled, 4.0), seen)
+        self.assertEqual(seen[-1], w['y'] + w['h'] - 4)                         # his paws in the status bar
+        mid = self.tom(c)['x'] + 120
+        self.assertTrue(w['x'] < mid < w['x'] + w['w'], (mid, w))
+        xs = set()                                                              # he walks along it (or leaves it: then he was there)
+        self.assertTrue(self.wait(lambda: said('on') != status or xs.add(self.tom(c)['x']) or len(xs) > 5, 60.0), (xs, open(dump).read()))
 
     def climb_and_ride(self, name, env, too_high):
         dump = os.path.join(tmp, name + '.state')
@@ -40197,9 +40281,9 @@ class TestTom(Base):
         self.assertEqual((moved['x'] - w['x'], moved['y'] - w['y']), (40, 60))
         self.assertTrue(self.wait(lambda: abs(paws() - top - 60) <= (3 if env else 0), 3.0), (paws(), top))   # (with the button still held)
         if too_high:
-            c.abs(w['x'] + 100, 20)                                             # the window as high as it goes: no room for a cat
-            self.assertTrue(self.wait(lambda: on() == 0, 5.0), open(dump).read())
-            self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == 500, 6.0), self.tom(c))
+            c.abs(w['x'] + 100, 20)                                             # the window as high as it goes: no room for a cat above it ...
+            time.sleep(1.0)
+            self.assertTrue(self.wait(lambda: on() != w['id'] and self.tom(c)['y'] + self.tom(c)['h'] == 500 or on() == w['id'] and self.tom(c)['y'] + self.tom(c)['h'] - 14 == max(window()['y'] - 4, 90), 6.0), open(dump).read())   # ... he is in its title bar (or has left it by himself, he is eager: on the floor)
         c.button(272, False)
         if too_high:
             return
@@ -40266,6 +40350,70 @@ class TestTom(Base):
         c.button(272, False)
         self.assertTrue(self.wait(lambda: said('on') == w['id'], 6.0), open(dump).read())
         self.assertTrue(self.wait(lambda: abs(self.tom(c)['y'] + self.tom(c)['h'] - 14 - shelf) <= 4, 3.0), (self.tom(c), shelf))
+
+    def test_he_is_taken_by_the_tail_hangs_head_down_and_holds_a_grudge(self):
+        """A press on his tail (the rectangles mellagui-tom gives with `tail`) takes him by it: the window hangs from LM_PET_TAIL_X/Y, he
+        yowls and hisses; let go he runs off and sulks. A press on his body is still the scruff."""
+        dump = os.path.join(tmp, 'tom11.state')
+        conf = os.path.join(tmp, 'tom11.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tom11', '--config', conf, env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_MEOW_WAV': os.path.join(tmp, 'tom11.wav')})
+
+        def state():
+            try:
+                return dict(kv.split('=', 1) for kv in open(dump).read().split())
+            except (OSError, ValueError):
+                return {}
+
+        def said(key):
+            try:
+                return int(state().get(key, '-1'))
+            except ValueError:
+                return -1
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+        self.assertTrue(self.wait(lambda: state().get('tail', '-') != '-', 6.0), state())
+        taken = False
+        for attempt in range(10):                                               # he moves: the tail is where the latest picture had it
+            t, rects = self.tom(c), state().get('tail', '-')
+            if rects == '-':
+                time.sleep(0.3)
+                continue
+            x, y, w, h = max((tuple(int(v) for v in r.split(',')) for r in rects.split(';')), key=lambda r: r[2] * r[3])
+            px, py = t['x'] + x + w // 2, t['y'] + y + h // 2
+            c.abs(px, py)
+            c.button(272, True)
+            if self.wait(lambda: said('held') == 1, 1.0) and said('by_tail') == 1:
+                taken = True
+                break
+            c.button(272, False)
+            time.sleep(0.8)
+        self.assertTrue(taken, state())
+        at = self.tom(c)
+        self.assertEqual((at['x'], at['y']), (px - 120, py - 10))                # hanging from the hand by the tail
+        self.assertTrue(self.wait(lambda: said('yowls') >= 1, 2.0), state())
+        c.abs(600, 150)
+        self.assertEqual((self.tom(c)['x'], self.tom(c)['y']), (600 - 120, 150 - 10))
+        self.assertTrue(self.wait(lambda: said('hisses') + said('yowls') >= 2, 8.0), state())     # (he thrashes: a hiss or another yowl)
+        self.assertEqual(state().get('tail', '-').split(';')[0].split(',')[1], '0')     # the tail goes up to the hand at the top of his window
+        before = said('hisses')
+        c.button(272, False)
+        self.assertTrue(self.wait(lambda: said('held') == 0 and said('sulk') == 1, 3.0), state())
+        self.assertGreater(said('hisses'), before)
+        self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == 500, 6.0), self.tom(c))
+        self.assertTrue(self.wait(lambda: state().get('state') in ('rise', 'turn', 'go'), 3.0), state())     # off he goes
+        time.sleep(1.5)
+        for dy in (135, 120, 150, 105):                                         # the body is still the scruff
+            t = self.tom(c)
+            c.abs(t['x'] + 120, t['y'] + dy)
+            c.button(272, True)
+            if self.wait(lambda: said('held') == 1, 1.0):
+                break
+            c.button(272, False)
+        if said('held') == 1:
+            self.assertEqual(said('by_tail'), 0, state())
+            c.button(272, False)
 
     def test_every_cat_has_its_own_life_and_a_right_click_shuts_it_down(self):
         conf = os.path.join(tmp, 'tom10.conf')

@@ -155,7 +155,7 @@ extern const struct lm_interface lm_mellagui_tray_item_v1_interface;
 #define LM_MELLAGUI_SETTINGS_V1_VERSION        1
 #define LM_MELLAGUI_CAPTURE_V1_VERSION         1
 #define LM_MELLAGUI_TRAY_V1_VERSION            4
-#define LM_MELLAGUI_MENU_V1_VERSION            6
+#define LM_MELLAGUI_MENU_V1_VERSION            7
 
 /* ---- wl_display (version 1) ------------------------------------------------- */
 enum {
@@ -684,6 +684,11 @@ enum {
 /* Where the pinched scruff of Tom's picture is in his window while he is held: the compositor keeps that point at the pointer. */
 #define LM_PET_SCRUFF_X 118
 #define LM_PET_SCRUFF_Y 50
+/* ... and where the hand holds his tail when he is taken by it (menu.h `tail`, `grip`): he hangs head down from there. */
+#define LM_PET_TAIL_X 120
+#define LM_PET_TAIL_Y 10
+#define LM_PET_TAIL_MAX 16
+#define LM_PET_STATUS 0x1000000          /* a footing's id with this bit (ledges, perch): the window's status bar - the bottom of window id & ~bit, inside it */              /* rectangles of the tail a program may give */
 /* ... and the mouse (app id "mellagui.mouse", 96 x 56): the middle of its back, the way a mouse is picked up (the same whichever way it faces). */
 #define LM_MOUSE_W 96
 #define LM_MOUSE_H 56
@@ -700,6 +705,7 @@ enum {
     LM_MELLAGUI_MENU_V1_REQ_PLACE = 4,         /* "oii" since 2: where a card window of this program opens, from its parent's top left corner (see menu.h) */
     LM_MELLAGUI_MENU_V1_REQ_PERCH = 5,         /* "oi" since 3: what Tom's window stands on (see menu.h) */
     LM_MELLAGUI_MENU_V1_REQ_CATCH = 6,         /* "o" since 5: Tom's window says he has pounced: did he get a mouse? (see menu.h) */
+    LM_MELLAGUI_MENU_V1_REQ_TAIL = 7,          /* "os" since 7: where Tom's tail is in his window, to be taken by (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_CHOSEN = 0,        /* "i" the entry */
     LM_MELLAGUI_MENU_V1_EVT_CLOSED = 1,        /* "" the menu went away without a choice */
     LM_MELLAGUI_MENU_V1_EVT_LEDGES = 2,        /* "s" since 3: the window tops Tom can stand on (see menu.h) */
@@ -708,6 +714,7 @@ enum {
     LM_MELLAGUI_MENU_V1_EVT_CROWD = 5,         /* "s" since 5: the cats (to a mouse) or the mice (to a cat) on the screen (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_CAUGHT = 6,        /* "i" since 5: Tom caught a mouse; how many he has caught (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_LOOK = 7,          /* "u" since 6: the theme or the sizes changed: read [theme] / [windows] again (see menu.h) */
+    LM_MELLAGUI_MENU_V1_EVT_GRIP = 8,          /* "i" since 7: how Tom is held, sent before the first `held` of a hold: 0 the scruff, 1 the tail (see menu.h) */
 };
 
 /* ---- mellagui_tray_v1 / mellagui_tray_item_v1 (see tray.h) -------------------------------------------------------- */

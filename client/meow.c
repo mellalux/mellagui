@@ -22,6 +22,7 @@ static uint32_t hash(uint32_t a)
 
 static float rnd(uint32_t a) { return (float)(hash(a) & 0xffffu) / 65535.0f; }
 static float lerp(float a, float b, float t) { return a + (b - a) * t; }
+#define mixf_ lerp
 static float sstep(float a, float b, float v) { float t = (v - a) / (b - a); t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t; return t * t * (3.0f - 2.0f * t); }
 
 /* A piecewise linear curve through (u, value) points, u in 0..1 */
@@ -203,6 +204,94 @@ size_t lm_growl_render(int16_t *buf, size_t cap, uint32_t seed)
     return n;
 }
 
+size_t lm_hiss_render(int16_t *buf, size_t cap, uint32_t seed)
+{
+    static float tmp[LM_MEOW_MAX];
+    size_t n = (size_t)((0.62f + 0.2f * rnd(seed + 41u)) * LM_MEOW_RATE);
+    if (n > cap)
+        n = cap;
+    struct reson r1, r2, r3;
+    memset(&r1, 0, sizeof(r1));
+    memset(&r2, 0, sizeof(r2));
+    memset(&r3, 0, sizeof(r3));
+    float lift = 0.9f + 0.2f * rnd(seed + 42u);
+    reson_set(&r1, 3000.0f * lift, 1800.0f);                           /* the teeth and the tongue: two wide bands of the noise */
+    reson_set(&r2, 5600.0f * lift, 2600.0f);
+    reson_set(&r3, 8200.0f * lift, 3000.0f);
+    uint32_t ns = seed * 2654435761u + 43u;
+    float prev = 0.0f, peak = 1e-6f, spit = 0.04f + 0.03f * rnd(seed + 44u);
+    for (size_t i = 0; i < n; i++) {
+        float u = (float)i / (float)n, t = (float)i / LM_MEOW_RATE;
+        ns = ns * 1664525u + 1013904223u;
+        float noise = (float)(ns >> 16) / 32768.0f - 1.0f, d = noise - prev;     /* (differenced: the low part goes, a hiss has none) */
+        prev = noise;
+        float v = 0.8f * reson_run(&r1, d) + reson_run(&r2, d) + 0.6f * reson_run(&r3, d);
+        float burst = expf(-(t - spit) * (t - spit) / (2.0f * 0.012f * 0.012f));             /* the spit at the start */
+        float env = sstep(0.0f, 0.02f, t) * (0.55f + 0.45f * burst * 2.0f) * (1.0f - sstep(0.55f, 1.0f, u)) * (0.9f + 0.1f * sinf(2.0f * (float)M_PI * 7.0f * t));
+        tmp[i] = v * env;
+        peak = fmaxf(peak, fabsf(tmp[i]));
+    }
+    for (size_t i = 0; i < n; i++)
+        buf[i] = (int16_t)(10000.0f * tanhf(1.3f * tmp[i] / peak));
+    return n;
+}
+
+size_t lm_yowl_render(int16_t *buf, size_t cap, uint32_t seed)
+{
+    static float y[LM_MEOW_MAX];
+    float dur = 1.05f + 0.3f * rnd(seed + 51u), pitch = 0.85f + 0.25f * rnd(seed + 52u);
+    size_t n = (size_t)(dur * LM_MEOW_RATE);
+    if (n > cap)
+        n = cap;
+    if (n > LM_MEOW_MAX)
+        n = LM_MEOW_MAX;
+    /* the pitch: a low start ("rrr"), up into a long wail, a waver, and a fall at the end */
+    static const float f0c[][2] = { { 0.0f, 230.0f }, { 0.15f, 300.0f }, { 0.40f, 470.0f }, { 0.62f, 440.0f }, { 0.80f, 400.0f }, { 1.0f, 250.0f } };
+    /* the formants: "rr" - "a" (open) - "oo" - "w" */
+    static const float f1c[][2] = { { 0.0f, 450.0f }, { 0.18f, 650.0f }, { 0.40f, 950.0f }, { 0.70f, 800.0f }, { 1.0f, 420.0f } };
+    static const float f2c[][2] = { { 0.0f, 1200.0f }, { 0.18f, 1500.0f }, { 0.40f, 1700.0f }, { 0.70f, 1250.0f }, { 1.0f, 850.0f } };
+    static const float amp[][2] = { { 0.0f, 0.0f }, { 0.05f, 0.45f }, { 0.20f, 0.75f }, { 0.40f, 1.0f }, { 0.75f, 0.9f }, { 0.92f, 0.45f }, { 1.0f, 0.0f } };
+    struct reson r1 = { 0 }, r2 = { 0 }, r3 = { 0 }, lp = { 0 };
+    reson_set(&lp, 2800.0f, 2000.0f);
+    reson_set(&r3, 2900.0f, 350.0f);
+    float phase = 0.0f, noise_lp = 0.0f, sum2 = 1e-6f, rattle = 28.0f + 8.0f * rnd(seed + 53u);
+    uint32_t ns = seed * 2654435761u + 59u;
+    for (size_t i = 0; i < n; i++) {
+        float u = (float)i / (float)n, t = (float)i / LM_MEOW_RATE;
+        if ((i & 31u) == 0u) {
+            reson_set(&r1, curve(f1c, 5, u), 110.0f);
+            reson_set(&r2, curve(f2c, 5, u), 170.0f);
+        }
+        float wob = 1.0f + 0.035f * sinf(2.0f * (float)M_PI * 6.5f * t) * sstep(0.3f, 0.6f, u) + 0.008f * (rnd((uint32_t)i / 180u + seed) - 0.5f);
+        float f0 = curve(f0c, 6, u) * pitch * wob;
+        phase += f0 / LM_MEOW_RATE;
+        if (phase >= 1.0f)
+            phase -= 1.0f;
+        float g = phase < 0.06f ? phase / 0.06f : 1.0f - (phase - 0.06f) / 0.94f;
+        g = 2.0f * g - 1.0f;
+        ns = ns * 1664525u + 1013904223u;
+        noise_lp += 0.35f * ((float)(ns >> 16) / 32768.0f - 1.0f - noise_lp);
+        float rough = 0.55f + 0.45f * sinf(2.0f * (float)M_PI * rattle * t);           /* (the rattle of an angry throat) */
+        rough = mixf_(rough, 1.0f, sstep(0.25f, 0.5f, u) * 0.6f);
+        float src = g * rough + (0.22f + 0.2f * (1.0f - rough)) * noise_lp * 2.0f;
+        float v = reson_run(&r1, src);
+        v = reson_run(&r2, v * 0.6f + src * 0.05f);
+        v = reson_run(&r3, v);
+        v = reson_run(&lp, v);
+        float a = curve(amp, 7, u);
+        y[i] = v * a * a * (3.0f - 2.0f * a);
+        sum2 += y[i] * y[i];
+    }
+    float gain = 2500.0f / sqrtf(sum2 / (float)(n ? n : 1));
+    for (size_t i = 0; i < n; i++) {
+        float f = y[i] * gain, e = i < 220 ? (float)i / 220.0f : 1.0f;
+        if (n - i < 440)
+            e *= (float)(n - i) / 440.0f;
+        buf[i] = (int16_t)(12000.0f * tanhf(f * e / 12000.0f));
+    }
+    return n;
+}
+
 static int write_wav(const char *path, const int16_t *pcm, size_t n)
 {
     FILE *f = n ? fopen(path, "wb") : NULL;
@@ -292,3 +381,5 @@ void lm_meow_play(uint32_t seed) { play(lm_meow_render, seed); }
 void lm_purr_play(uint32_t seed) { play(lm_purr_render, seed); }
 void lm_squeak_play(uint32_t seed) { play(lm_squeak_render, seed); }
 void lm_growl_play(uint32_t seed) { play(lm_growl_render, seed); }
+void lm_hiss_play(uint32_t seed) { play(lm_hiss_render, seed); }
+void lm_yowl_play(uint32_t seed) { play(lm_yowl_render, seed); }

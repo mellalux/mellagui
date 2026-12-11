@@ -32,6 +32,13 @@ void lm_squeak_play(uint32_t seed);
 size_t lm_growl_render(int16_t *buf, size_t cap, uint32_t seed);
 void lm_growl_play(uint32_t seed);
 
+/* An angry cat: a hiss (a spit, then breath forced through the teeth: noise between ~2 and 8 kHz, ~0.7 s) and a yowl (a long, low, rough "rrrOWWW":
+ * the meow's voice lower and slower, with a rattle in it, ~1.2 s), and playing them, with the same environment variables as the meow. */
+size_t lm_hiss_render(int16_t *buf, size_t cap, uint32_t seed);
+void lm_hiss_play(uint32_t seed);
+size_t lm_yowl_render(int16_t *buf, size_t cap, uint32_t seed);
+void lm_yowl_play(uint32_t seed);
+
 /* Writes the meow as a WAV file (the test and `mellagui-matrix --meow-wav`); true on success. */
 int lm_meow_write_wav(const char *path, uint32_t seed);
 

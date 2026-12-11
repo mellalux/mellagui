@@ -123,6 +123,15 @@ static void req_catch(struct lm_resource *res, const union lm_arg *args)
     lm_wm_catch_surface(b->menu->srv->wm, s);
 }
 
+static void req_tail(struct lm_resource *res, const union lm_arg *args)
+{
+    struct mbind *b = res->data;
+    struct lm_surface *s = args[0].r ? lm_surface_from_resource(args[0].r) : NULL;
+    if (!b || !b->allowed || !b->menu || !s || !b->menu->srv->wm || args[0].r->client != res->client)
+        return;
+    lm_wm_tail_surface(b->menu->srv->wm, s, args[1].s ? args[1].s : "");
+}
+
 static const lm_request_fn handlers[] = {
     [LM_MELLAGUI_MENU_V1_REQ_DESTROY] = req_destroy,
     [LM_MELLAGUI_MENU_V1_REQ_POPUP] = req_popup,
@@ -131,6 +140,7 @@ static const lm_request_fn handlers[] = {
     [LM_MELLAGUI_MENU_V1_REQ_PLACE] = req_place,
     [LM_MELLAGUI_MENU_V1_REQ_PERCH] = req_perch,
     [LM_MELLAGUI_MENU_V1_REQ_CATCH] = req_catch,
+    [LM_MELLAGUI_MENU_V1_REQ_TAIL] = req_tail,
 };
 
 static void menu_bind(struct lm_client *client, void *data, uint32_t version, uint32_t id)
@@ -222,6 +232,17 @@ void lm_menu_held(struct lm_server *srv, struct lm_client *client, bool on, int3
     lm_list_for_each(b, &m->binds, link)
         if (b->allowed && b->res->client == client && b->res->version >= 3)
             lm_resource_post(b->res, LM_MELLAGUI_MENU_V1_EVT_HELD, (int32_t)on, x, y);
+}
+
+void lm_menu_grip(struct lm_server *srv, struct lm_client *client, int32_t how)
+{
+    struct lm_menu *m = srv->menu;
+    if (!m)
+        return;
+    struct mbind *b;
+    lm_list_for_each(b, &m->binds, link)
+        if (b->allowed && b->res->client == client && b->res->version >= 7)
+            lm_resource_post(b->res, LM_MELLAGUI_MENU_V1_EVT_GRIP, how);
 }
 
 void lm_menu_pointer(struct lm_server *srv, struct lm_client *client, int32_t x, int32_t y, bool over)

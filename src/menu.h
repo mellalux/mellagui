@@ -24,10 +24,17 @@
  *                    window goes
  *   ledges(list)     (since 3, sent to Tom's program when it changes) the window tops he can stand on: "id,wx,x0,x1,top,wr,bottom,sides;..." - the window's id,
  *                    its frame's left edge, a stretch of its top that no other window covers, the height of that top above the floor, the frame's right
- *                    edge, the height of its bottom, and which sides are free to climb (1 left, 2 right); x from the floor's left end. The window he is on is listed even with no footing left (x0 = x1 = 0, sides = 0): where it is, so that he falls from there
+ *                    edge, the height of its bottom, and which sides are free to climb (1 left, 2 right; since 7 also 4 / 8: the left / right side is
+ *                    the screen's edge, climbed from inside the window, and 16: the "top" is in its title bar - maximized or right under the panel, no
+ *                    room above to sit up; 32: the line is the window's STATUS BAR - its bottom, inside it, listed with the id | LM_PET_STATUS (protocol.h),
+ *                    after all the tops, a window STATUS_TALL high at least; `perch` takes that id too); x from the floor's left end. The window he is on is listed even with no footing left (x0 = x1 = 0, sides = 0): where it is, so that he falls from there
  *   held(on, x, y)   (since 3, to Tom's program) the user has taken him by the scruff with the left button: the compositor carries his window so that
  *                    LM_PET_SCRUFF_X, _Y (protocol.h) is at the pointer, and ignores `place` meanwhile. on = 1 while held (sent when it starts and as
  *                    he moves), 0 when let go; x, y as `place` has them for the floor, where the window is
+ *   tail(surface, list)  (since 7, from Tom's program) where his tail is in his window: "x,y,w,h;..." (surface pixels, at most LM_PET_TAIL_MAX
+ *                    rectangles, "" none), sent when it changes. A left press in one of them takes him BY THE TAIL: the window is carried with
+ *                    LM_PET_TAIL_X, _Y at the pointer instead of the scruff
+ *   grip(how)        (since 7, to Tom's program) how he is held, sent just before the first `held` of a hold: 0 by the scruff, 1 by the tail
  *   pointer(x, y, over)  (since 4, to Tom's program) where the pointer is: x from the floor's left end, y = how high above the floor; over = 1 when it
  *                    is on the cat himself (his input region) or a few pixels beside it, and nothing is over him. Sent as it moves (at most every 30 ms), not while he is not shown
  *   crowd(list)      (since 5, to Tom's and the mouse's program, with the ledges) the others of the hunt: "x,y,on,w;..." - for a cat the mice, for a mouse
@@ -64,6 +71,7 @@ void lm_menu_closed(struct lm_server *srv);
 void lm_menu_ledges(struct lm_server *srv, struct lm_client *client, const char *list);
 void lm_menu_pointer(struct lm_server *srv, struct lm_client *client, int32_t x, int32_t y, bool over);
 void lm_menu_held(struct lm_server *srv, struct lm_client *client, bool on, int32_t x, int32_t y);
+void lm_menu_grip(struct lm_server *srv, struct lm_client *client, int32_t how);
 void lm_menu_crowd(struct lm_server *srv, struct lm_client *client, const char *list);
 void lm_menu_caught(struct lm_server *srv, struct lm_client *client, int32_t count);
 /* From main.c (reload_config): the `look` event to every one of MellaGUI's programs (version 6 and up). */

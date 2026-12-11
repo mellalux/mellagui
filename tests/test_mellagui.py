@@ -55,6 +55,7 @@ def setUpModule():
     os.environ['XDG_RUNTIME_DIR'] = tmp
     os.environ['WAYLAND_DISPLAY'] = 'mellagui-test'
     os.environ['XDG_CACHE_HOME'] = tmp        # mellagui-run keeps its history here
+    os.environ['MELLAGUI_STOCKS_URL'] = 'http://127.0.0.1:9'            # nor the stocks' (tests/fakes/stocks-curl answers in the tests that want prices)
     os.environ['MELLAGUI_PRICE_URL'] = 'http://127.0.0.1:9'             # the electricity prices are never fetched from the real service (the tests' fake curl)
     os.environ['XDG_CONFIG_HOME'] = os.path.join(tmp, 'config')      # the terminal saves its zoom there: never the real ~/.config
     os.environ['XDG_DATA_HOME'] = os.path.join(tmp, 'data')          # the file manager's trash: never the real ~/.local/share/Trash
@@ -23257,7 +23258,7 @@ class TestDefaultConfigHasEveryProgram(Base):
         both = '\n'.join(sections['dock-apps'] + sections['launcher-apps'])
         for prog in ('mellagui-files', 'mellagui-edit', 'mellagui-calc', 'mellagui-cam', 'mellagui-record', 'mellagui-top', 'mellagui-du', 'mellagui-monitor',
                      'mellagui-keys', 'mellagui-notes', 'mellagui-bluetooth', 'mellagui-shot', 'mellagui-timer', 'mellagui-smart', 'mellagui-archive',
-                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-draughts', 'mellagui-gomoku', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
+                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-draughts', 'mellagui-gomoku', 'mellagui-stocks', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
             self.assertIn(prog, both, prog + ' is in neither list')
 
 
@@ -24711,6 +24712,542 @@ class TestWeather(Base):
         self.assertFalse(os.path.exists(conf))
         time.sleep(3.5)                                             # the window looks for the card's process every 3 s: it is gone
         self.assertEqual(self.state()['state']['card'], '0')
+
+
+class TestStocks(Base):
+    """client/mellagui-stocks.c and client/stocks.c (shares, funds and crypto from Yahoo Finance), and the card `mellagui-gadget stocks`. The parsers
+    through --selftest; the window through its dump, with tests/fakes/stocks-curl in curl's place (the tests never go to the network)."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-stocks')
+    ENTER, ESC, ONE, TWO, A, H, C, TAB, DELETE, CTRL, Z, UP, DOWN, LEFT, RIGHT, F1, B = 28, 1, 2, 3, 30, 35, 46, 15, 111, 29, 44, 103, 108, 105, 106, 59, 48
+    QUOTES = {
+        'AAPL': {'name': 'Apple Inc.', 'currency': 'USD', 'exchange': 'NasdaqGS', 'price': 200.0, 'prev': 190.0},
+        'LHV1T.TL': {'name': 'LHV Group AS', 'currency': 'EUR', 'exchange': 'Tallinn', 'price': 3.5, 'prev': 3.6, 'decimals': 3},
+        'SAP.DE': {'name': 'SAP SE', 'currency': 'EUR', 'exchange': 'XETRA', 'price': 180.0, 'prev': 180.0},
+        'BTC-USD': {'name': 'Bitcoin USD', 'currency': 'USD', 'exchange': 'CCC', 'type': 'CRYPTOCURRENCY', 'price': 50000.0, 'prev': 49000.0},
+        'TAL1T.TL': {'name': 'AS Tallink Grupp', 'currency': 'EUR', 'exchange': 'Tallinn', 'price': 0.5, 'prev': 0.5, 'decimals': 3},
+        'USDEUR=X': {'name': 'USD/EUR', 'currency': 'EUR', 'exchange': 'CCY', 'type': 'CURRENCY', 'price': 0.9, 'prev': 0.9, 'decimals': 4},
+    }
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-stocks not built')
+
+    def launch(self, conf='AAPL 10 150\nLHV1T.TL\nSAP.DE 2\n', args=(), quotes=None, size='1000x660'):
+        for w in ctl.windows()['windows']:
+            self.assertNotEqual(w['app_id'], 'mellagui.stocks', 'a window of an earlier test is still open')
+        d = tempfile.mkdtemp(prefix='stocks-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.d = d
+        self.fake = os.path.join(d, 'fake')
+        os.makedirs(self.fake)
+        with open(os.path.join(self.fake, 'quotes.json'), 'w') as f:
+            json.dump(quotes or self.QUOTES, f)
+        self.cfg = os.path.join(d, 'cfg')
+        os.makedirs(os.path.join(self.cfg, 'mellagui'))
+        self.conf = os.path.join(self.cfg, 'mellagui', 'stocks.conf')
+        if conf is not None:
+            with open(self.conf, 'w') as f:
+                f.write(conf)
+        self.gadgets = os.path.join(d, 'gadgets')
+        self.dump = os.path.join(d, 'stocks.dump')
+        self.env = dict(os.environ, XDG_CONFIG_HOME=self.cfg, XDG_CACHE_HOME=os.path.join(d, 'cache'), MELLAGUI_STOCKS_DUMP=self.dump,
+                        FAKE_STOCKS_DIR=self.fake, MELLAGUI_STOCKS_CURL=os.path.join(ROOT, 'tests', 'fakes', 'stocks-curl'),
+                        MELLAGUI_GADGET_DIR=self.gadgets, MELLAGUI_GADGET_DUMP=os.path.join(d, 'gadget'), MELLAGUI_STOCKS_NOTIFY_MS='1000')
+        p = subprocess.Popen([self.EXE, '--size', size] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.stocks'), 'the window did not appear')
+        end = time.time() + 5                                           # (keys go to it only once it has the focus)
+        while time.time() < end and not any(w['app_id'] == 'mellagui.stocks' and 'focused' in w['flags'] for w in ctl.windows()['windows']):
+            time.sleep(0.05)
+        self.wait(lambda s: 'state' in s)
+        return p
+
+    def state(self):
+        st = {'row': {}, 'rows': [], 'rbtn': {}, 'dbtn': {}, 'btn': {}, 'sbar': {}, 'found': [], 'prow': []}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return {}
+        for l in lines:
+            f = l.split(' ')
+            if f[0] in ('state', 'worth'):
+                st[f[0]] = dict(x.split('=', 1) for x in f[1:] if '=' in x)
+            elif f[0] == 'row':
+                r = dict(x.split('=', 1) for x in l.split(' name=', 1)[0].split(' ')[7:] if '=' in x)
+                r.update(i=int(f[1]), sym=f[2], x=int(f[3]), y=int(f[4]), w=int(f[5]), h=int(f[6]))
+                r['name'] = l.split(' name=', 1)[1]
+                st['row'][f[2]] = r
+                st['rows'].append(f[2])
+            elif f[0] == 'chart':
+                st['chart'] = [int(v) for v in f[1:5]] + [dict(x.split('=', 1) for x in f[5:])]
+            elif f[0] in ('rbtn', 'dbtn'):
+                st[f[0]][f[1]] = [int(v) for v in f[2:6]]
+            elif f[0] == 'btn':
+                st['btn'][int(f[1])] = (int(f[2]), int(f[3]))
+            elif f[0] == 'sbar':
+                st['sbar'][f[1]] = [int(v) for v in f[2:]]
+            elif f[0] == 'card':
+                st['card'] = [int(v) for v in f[1:]]
+            elif f[0] == 'found':
+                st['found'].append((int(f[1]), f[2], int(f[3]), int(f[4]), f[5]))
+            elif f[0] == 'prow':
+                st['prow'].append((int(f[1]), f[2], int(f[3]), int(f[4])))
+            elif f[0] in ('query', 'searched', 'msg'):
+                st[f[0]] = l[len(f[0]) + 1:]
+            elif f[0] == 'cbtn':
+                st.setdefault('cbtn', {})[int(f[1])] = (int(f[2]), int(f[3]))
+            elif f[0] in ('fields', 'alerts', 'split'):
+                st[f[0]] = dict(x.split('=', 1) for x in f[1:] if '=' in x)
+        return st
+
+    def wait(self, pred, timeout=8.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.state()
+            try:
+                if st and pred(st):
+                    return st
+            except (KeyError, ValueError, IndexError):
+                pass
+            time.sleep(0.05)
+        self.fail('the state never became right: %r' % (self.state(),))
+
+    def requests(self, part):
+        try:
+            with open(os.path.join(self.fake, 'log')) as f:
+                return [l for l in f.read().splitlines() if part in l]
+        except OSError:
+            return []
+
+    def at(self, x, y):
+        """A point of the window, on the screen."""
+        w = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.stocks'][0]
+        return w['x'] + x, w['y'] + y
+
+    def click(self, x, y):
+        ctl.abs(*self.at(x, y))
+        time.sleep(0.1)
+        ctl.button(272, True)
+        ctl.button(272, False)
+
+    def card_click(self, kind, x, y):
+        cw = card_window(ctl, 'mellagui.stocks')
+        self.assertIsNotNone(cw, 'no card window')
+        st = self.state()
+        ctl.abs(cw['x'] + x - (st['card'][0] - 1), cw['y'] + y - (st['card'][1] - 1))
+        time.sleep(0.1)
+        ctl.button(272, True)
+        ctl.button(272, False)
+
+    def type(self, text):
+        for ch in text:
+            if ch.isupper():
+                ctl.key(42, True)
+                ctl.tap(KEYCODES[ch.lower()])
+                ctl.key(42, False)
+            elif ch == '.':
+                ctl.tap(52)
+            else:
+                ctl.tap(KEYCODES[ch])
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('mellagui-stocks selftest ok', r.stdout)
+
+    def test_the_list_its_prices_names_and_a_chart(self):
+        self.launch()
+        st = self.wait(lambda s: s['state']['metas'] == '3' and s['row']['AAPL']['price'] == '200' and s['chart'][4]['n'] == '40')
+        self.assertEqual(st['rows'], ['AAPL', 'LHV1T.TL', 'SAP.DE'])
+        self.assertEqual(st['row']['AAPL']['prev'], '190')
+        self.assertEqual(st['row']['AAPL']['name'], 'Apple Inc.')
+        self.assertEqual(st['row']['LHV1T.TL']['name'], 'LHV Group AS')
+        self.assertEqual((st['state']['sym'], st['state']['range']), ('AAPL', '1D'))
+        # the USD rate came with the prices: the holdings are worth 10 x 200 x 0.9 + 2 x 180 = 2160 EUR, today +90, gain (200 - 150) x 10 x 0.9 = 450
+        st = self.wait(lambda s: s['worth']['known'] == '2')
+        self.assertEqual((st['worth']['value'], st['worth']['day'], st['worth']['gain'], st['worth']['held']), ('2160.00', '90.00', '450.00', '2'))
+        self.assertTrue(self.requests('spark?symbols=AAPL,LHV1T.TL,SAP.DE'))
+        self.assertTrue(self.requests('USDEUR%3DX') or self.requests('USDEUR=X'))
+        # another row, another range: its chart is fetched
+        x, y, w, h = st['row']['SAP.DE']['x'], st['row']['SAP.DE']['y'], st['row']['SAP.DE']['w'], st['row']['SAP.DE']['h']
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: s['state']['sym'] == 'SAP.DE' and s['chart'][4]['n'] == '40')
+        bx, by, bw, bh = st['rbtn']['1Y']
+        self.click(bx + bw // 2, by + bh // 2)
+        st = self.wait(lambda s: s['state']['range'] == '1Y' and s['chart'][4]['n'] == '40')
+        self.assertTrue(self.requests('/chart/SAP.DE?range=1y&interval=1d'))
+        ctl.tap(self.LEFT)
+        self.wait(lambda s: s['state']['range'] == '6M' and s['chart'][4]['n'] == '40')
+        # the pointer over the chart picks a point
+        cx, cy, cw, ch = st['chart'][:4]
+        ctl.abs(*self.at(cx + cw // 2, cy + ch // 2))
+        self.wait(lambda s: int(s['chart'][4]['hover']) > 0)
+        ctl.tap(self.DOWN)
+        self.wait(lambda s: s['state']['sym'] == 'SAP.DE')                # (the last row: Down stays there)
+        ctl.tap(self.UP)
+        self.wait(lambda s: s['state']['sym'] == 'LHV1T.TL')
+
+    def test_a_stock_is_found_by_its_name_added_given_a_holding_moved_and_removed(self):
+        self.launch(conf='AAPL\n', size='1000x440')                    # (low: the Remove button is above the dock of the 600 pixels high screen)
+        self.wait(lambda s: s['row']['AAPL']['price'] == '200')
+        ctl.tap(self.A)
+        self.wait(lambda s: s['state']['prompt'] == 'add')
+        self.type('tallink')
+        st = self.wait(lambda s: s['searched'] == 'tallink' and [f[1] for f in s['found']] == ['TAL1T.TL'])
+        self.assertTrue(self.requests('/v1/finance/search?q=tallink'))
+        f = st['found'][0]
+        self.card_click('card', f[2], f[3])
+        st = self.wait(lambda s: s['state']['prompt'] == 'none' and s['rows'] == ['AAPL', 'TAL1T.TL'] and s['state']['sym'] == 'TAL1T.TL')
+        with open(self.conf) as fh:
+            self.assertEqual([l for l in fh.read().splitlines() if not l.startswith('#')], ['AAPL', 'TAL1T.TL'])
+        self.wait(lambda s: s['row']['TAL1T.TL']['name'] == 'AS Tallink Grupp' and s['row']['TAL1T.TL']['price'] == '0.5')
+        # a symbol typed and Enter: added though the search knows nothing of it
+        ctl.tap(self.A)
+        self.wait(lambda s: s['state']['prompt'] == 'add')
+        self.type('btc')
+        ctl.key(12, True)                                               # (minus)
+        ctl.key(12, False)
+        self.type('usd')
+        self.wait(lambda s: s['query'] == 'btc-usd' and s['searched'] == 'btc-usd')
+        ctl.tap(self.ENTER)
+        st = self.wait(lambda s: s['rows'] == ['AAPL', 'TAL1T.TL', 'BTC-USD'] and s['row']['BTC-USD']['price'] == '50000')
+        # the holding: 0,5 at 40000 (a comma is a decimal point too)
+        ctl.tap(self.H)
+        self.wait(lambda s: s['state']['prompt'] == 'holding')
+        self.type('0')
+        ctl.tap(51)                                                     # (comma)
+        self.type('5')
+        ctl.tap(self.TAB)
+        self.type('40000')
+        st = self.wait(lambda s: s['fields'] == {'qty': '0,5', 'cost': '40000', 'focus': '1'})
+        ctl.tap(self.ENTER)
+        st = self.wait(lambda s: s['state']['prompt'] == 'none' and s['row']['BTC-USD']['qty'] == '0.5' and s['row']['BTC-USD']['cost'] == '40000')
+        with open(self.conf) as fh:
+            self.assertIn('BTC-USD 0.5 40000', fh.read())
+        st = self.wait(lambda s: s['worth']['known'] == '1')                # 0.5 x 50000 x 0.9 = 22500, today +450, gain 4500
+        self.assertEqual((st['worth']['value'], st['worth']['day'], st['worth']['gain']), ('22500.00', '450.00', '4500.00'))
+        # moved up twice with Ctrl+Up
+        for _ in range(2):
+            ctl.key(self.CTRL, True)
+            ctl.tap(self.UP)
+            ctl.key(self.CTRL, False)
+        self.wait(lambda s: s['rows'] == ['BTC-USD', 'AAPL', 'TAL1T.TL'] and s['state']['sel'] == '0')
+        with open(self.conf) as fh:
+            self.assertEqual([l for l in fh.read().splitlines() if not l.startswith('#')], ['BTC-USD 0.5 40000', 'AAPL', 'TAL1T.TL'])
+        # the holdings view lists it; a click on its row goes back to the list
+        ctl.tap(self.TWO)
+        st = self.wait(lambda s: s['state']['view'] == 'portfolio' and [p[1] for p in s['prow']] == ['BTC-USD'])
+        self.click(st['prow'][0][2], st['prow'][0][3])
+        self.wait(lambda s: s['state']['view'] == 'list' and s['state']['sym'] == 'BTC-USD')
+        # removed with Delete, back with Ctrl+Z
+        ctl.tap(self.DELETE)
+        self.wait(lambda s: s['rows'] == ['AAPL', 'TAL1T.TL'] and 'Ctrl+Z' in s.get('msg', ''))
+        ctl.key(self.CTRL, True)
+        ctl.tap(self.Z)
+        ctl.key(self.CTRL, False)
+        self.wait(lambda s: s['rows'] == ['BTC-USD', 'AAPL', 'TAL1T.TL'] and s['row']['BTC-USD']['qty'] == '0.5')
+        # and with the Remove button
+        st = self.state()
+        bx, by, bw, bh = st['dbtn']['remove']
+        self.assertLess(self.at(0, by + bh)[1], 520)
+        self.click(bx + bw // 2, by + bh // 2)
+        self.wait(lambda s: s['rows'] == ['AAPL', 'TAL1T.TL'])
+
+    def test_an_unknown_symbol_and_no_network_do_not_hang_it(self):
+        self.launch(conf='AAPL\nNOPE.XX\n')
+        st = self.wait(lambda s: s['row']['AAPL']['price'] == '200' and s['state']['metas'] == '2' and s['state']['busy'] == '0')
+        self.assertEqual(st['row']['NOPE.XX']['price'], 'nan')
+        n = len(self.requests('spark?'))
+        time.sleep(2.5)                                                 # (the unknown symbol is not asked for again and again)
+        self.assertLessEqual(len(self.requests('spark?')), n + 1)
+        self.assertEqual(len(self.requests('/chart/NOPE.XX')), 1)
+        with open(os.path.join(self.fake, 'down'), 'w'):
+            pass
+        ctl.tap(63)                                                     # F5
+        st = self.wait(lambda s: s['state']['failed'] == '1' and s['state']['busy'] == '0')
+        self.assertEqual(st['row']['AAPL']['price'], '200')            # what was fetched stays
+
+    def test_the_first_start_has_a_list_of_every_market(self):
+        self.launch(conf=None)
+        st = self.wait(lambda s: s['state']['n'] == '8')
+        self.assertEqual(st['rows'], ['AAPL', 'NVDA', 'SAP.DE', 'NOKIA.HE', 'LHV1T.TL', 'TAL1T.TL', 'BTC-USD', 'ETH-USD'])
+        self.assertTrue(os.path.exists(self.conf))
+
+    def test_a_long_list_has_a_scroll_bar(self):
+        syms = ['S%02d' % k for k in range(25)]
+        quotes = dict(self.QUOTES)
+        quotes.update({s: {'name': 'Share %s' % s, 'currency': 'EUR', 'exchange': 'X', 'price': 10.0 + k, 'prev': 10.0} for k, s in enumerate(syms)})
+        self.launch(conf='\n'.join(syms) + '\n', quotes=quotes)
+        st = self.wait(lambda s: s['row']['S24']['price'] == '34' and s['state']['quotes'] == '25')
+        self.assertEqual(len(self.requests('spark?')), 2)                # in two batches of up to 20
+        n, vis, top, x, y, h, on = st['sbar']['list']
+        self.assertEqual((n, top, on), (25, 0, 1))
+        self.assertLess(vis, n)
+        for _ in range(30):
+            ctl.tap(self.DOWN)
+        st = self.wait(lambda s: s['state']['sym'] == 'S24' and s['sbar']['list'][2] == 25 - s['sbar']['list'][1])
+        self.assertGreaterEqual(st['row']['S24']['y'], 0)
+        self.click(x, y + 4)                                            # the track's top: a page up
+        self.wait(lambda s: s['sbar']['list'][2] < 25 - s['sbar']['list'][1])
+
+    @staticmethod
+    def notes():
+        return [l for l in ctl.cmd('notes') if l.startswith('note ')]
+
+    @staticmethod
+    def alerts_pid():
+        """The pid of a running `mellagui-stocks --alerts`, or None."""
+        try:
+            with open(os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-stocks-alerts.pid')) as f:
+                pid = int(f.read())
+            with open('/proc/%d/cmdline' % pid, 'rb') as f:
+                cmd = f.read()
+            with open('/proc/%d/stat' % pid) as f:
+                zombie = f.read().rsplit(')', 1)[1].split()[0] in 'ZX'
+        except (OSError, ValueError, IndexError):
+            return None
+        return pid if b'--alerts' in cmd and not zombie else None
+
+    def stop_alerts(self):
+        pid = self.alerts_pid()
+        if pid:
+            os.kill(pid, signal.SIGTERM)
+            end = time.time() + 5
+            while time.time() < end and self.alerts_pid():
+                time.sleep(0.05)
+
+    def test_a_row_is_dragged_to_another_place(self):
+        self.launch(conf='AAPL 10 150\nLHV1T.TL\nSAP.DE 2\nBTC-USD\n', size='1000x500')
+        st = self.wait(lambda s: s['rows'] == ['AAPL', 'LHV1T.TL', 'SAP.DE', 'BTC-USD'] and s['row']['AAPL']['name'] == 'Apple Inc.')
+        r = st['row']['AAPL']
+        x, y0 = r['x'] + 60, r['y'] + r['h'] // 2
+        ctl.abs(*self.at(x, y0))
+        time.sleep(0.1)
+        ctl.button(272, True)
+        for k in range(1, 9):                                           # down by two rows: the third place
+            ctl.abs(*self.at(x, y0 + r['h'] * 2 * k // 8))
+            time.sleep(0.03)
+        st = self.wait(lambda s: s['rows'] == ['LHV1T.TL', 'SAP.DE', 'AAPL', 'BTC-USD'] and s['state']['sym'] == 'AAPL')
+        with open(self.conf) as f:
+            self.assertTrue(f.read().startswith('AAPL'), 'saved before the button was let go')
+        ctl.button(272, False)
+        end = time.time() + 5
+        while time.time() < end and not open(self.conf).read().startswith('LHV1T.TL'):
+            time.sleep(0.05)
+        with open(self.conf) as f:
+            self.assertEqual([l.split()[0] for l in f if l.strip() and not l.startswith('#')], ['LHV1T.TL', 'SAP.DE', 'AAPL', 'BTC-USD'])
+        # a click without a drag only chooses
+        r = st['row']['BTC-USD']
+        self.click(r['x'] + 60, r['y'] + r['h'] // 2)
+        st = self.wait(lambda s: s['state']['sym'] == 'BTC-USD')
+        self.assertEqual(st['rows'], ['LHV1T.TL', 'SAP.DE', 'AAPL', 'BTC-USD'])
+
+    def test_the_watchlist_is_as_wide_as_it_is_dragged(self):
+        p = self.launch(size='1000x500')
+        st = self.wait(lambda s: s['row']['AAPL']['name'] == 'Apple Inc.')
+        sp = st['split']
+        self.assertEqual((sp['list_w'], sp['spark']), ('341', '64'))
+        y = st['row']['AAPL']['y'] + 20
+
+        def drag(x0, x1):
+            ctl.abs(*self.at(x0, y))
+            time.sleep(0.1)
+            ctl.button(272, True)
+            for k in range(1, 6):
+                ctl.abs(*self.at(x0 + (x1 - x0) * k // 5, y))
+                time.sleep(0.03)
+            ctl.button(272, False)
+        # wider: the rows and their curves grow, the detail moves right; kept in stocks-window.conf
+        drag(int(sp['x']), int(sp['x']) + 250)
+        st = self.wait(lambda s: s['split']['list_w'] == '591')
+        self.assertEqual(st['row']['AAPL']['w'], 591)
+        self.assertGreater(int(st['split']['spark']), 150)
+        self.assertGreater(st['rbtn']['1D'][0], 591 + 64)
+        wconf = os.path.join(self.cfg, 'mellagui', 'stocks-window.conf')
+        end = time.time() + 5
+        while time.time() < end and not (os.path.exists(wconf) and 'list-width=591\n' in open(wconf).read()):
+            time.sleep(0.05)
+        self.assertIn('list-width=591\n', open(wconf).read())
+        # only so far that the detail keeps 300 px
+        drag(int(st['split']['x']), 990)
+        st = self.wait(lambda s: int(s['split']['list_w']) > 591)
+        self.assertEqual(int(st['split']['list_w']), 1000 - 16 - 18 - 300 - st['row']['AAPL']['x'])
+        # narrow: no curve, the name and the price stay
+        drag(int(st['split']['x']), 100)
+        st = self.wait(lambda s: s['split']['list_w'] == '200')
+        self.assertEqual(st['split']['spark'], '0')
+        self.assertEqual(st['row']['LHV1T.TL']['name'], 'LHV Group AS')
+        # it opens as it was left (saved when the button is let go: the dump shows the width already while dragged)
+        end = time.time() + 5
+        while time.time() < end and 'list-width=200\n' not in open(wconf).read():
+            time.sleep(0.05)
+        p.kill()
+        p.wait()
+        end = time.time() + 5
+        while time.time() < end and any(w['app_id'] == 'mellagui.stocks' for w in ctl.windows()['windows']):
+            time.sleep(0.05)
+        os.unlink(self.dump)
+        q = subprocess.Popen([self.EXE, '--size', '1000x500'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env)
+        self.addCleanup(lambda: (q.poll() is None) and (q.kill(), q.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.stocks'))
+        st = self.wait(lambda s: 'split' in s and s['split']['list_w'] == '200')
+        # a double click on the divider puts it back
+        ctl.abs(*self.at(int(st['split']['x']), y))
+        time.sleep(0.1)
+        for _ in range(2):
+            ctl.button(272, True)
+            ctl.button(272, False)
+        self.wait(lambda s: s['split']['list_w'] == '341')
+        self.assertIn('list-width=0\n', open(wconf).read())
+
+    def quiet(self):
+        """The notification cards (at the top right: they would cover a window's buttons) are gone before the next test."""
+        self.addCleanup(time.sleep, 2.5)
+
+    def test_the_alerts_fire_without_a_window_once(self):
+        self.quiet()
+        self.addCleanup(self.stop_alerts)
+        self.stop_alerts()
+        d = tempfile.mkdtemp(prefix='stocks-alerts-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        fake, cfg = os.path.join(d, 'fake'), os.path.join(d, 'cfg')
+        os.makedirs(fake)
+        os.makedirs(os.path.join(cfg, 'mellagui'))
+        quotes = dict(self.QUOTES)
+        with open(os.path.join(fake, 'quotes.json'), 'w') as f:
+            json.dump(quotes, f)
+        with open(os.path.join(cfg, 'mellagui', 'stocks.conf'), 'w') as f:
+            f.write('AAPL 10 150 above=195 below=150\nLHV1T.TL below=3.0\nBTC-USD move=2\nSAP.DE\n')
+        env = dict(os.environ, XDG_CONFIG_HOME=cfg, XDG_CACHE_HOME=os.path.join(d, 'cache'), FAKE_STOCKS_DIR=fake, MELLAGUI_STOCKS_NOTIFY_MS='1000',
+                   MELLAGUI_STOCKS_CURL=os.path.join(ROOT, 'tests', 'fakes', 'stocks-curl'))
+        before = len(self.notes())
+        p = subprocess.Popen([self.EXE, '--alerts'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        end = time.time() + 10
+        while time.time() < end and len(self.notes()) - before < 2:
+            time.sleep(0.1)
+        notes = self.notes()
+        self.assertEqual(len(notes) - before, 2, notes[:4])
+        text = '\n'.join(notes[:2])
+        self.assertIn('AAPL at 200.00 USD', text)
+        self.assertIn('Apple Inc. is at or above your alert price 195.00.', text)
+        self.assertIn('BTC-USD +2.04% today', text)
+        self.assertIn('Bitcoin USD is at 50 000.00 USD, up 2.04% since the last close (your alert: a move of 2%).', text)
+        fired = os.path.join(d, 'cache', 'mellagui', 'stocks', 'alerts-fired')
+        with open(fired) as f:
+            lines = f.read().splitlines()
+        self.assertIn('AAPL above 195', lines)
+        self.assertIn('BTC-USD move 2 ' + time.strftime('%Y-%m-%d'), lines)
+        self.assertEqual(p.poll(), None, 'it ended though AAPL below and LHV1T.TL below wait')
+        self.assertEqual(self.alerts_pid(), p.pid)
+        # a second one does not start beside it
+        q = subprocess.run([self.EXE, '--alerts'], env=env, timeout=10)
+        self.assertEqual(q.returncode, 0)
+        self.assertEqual(self.alerts_pid(), p.pid)
+        # started again: nothing fires twice; LHV falls under 3.0, it fires and the process ends (nothing waits but AAPL below 150)
+        p.terminate()
+        p.wait(timeout=5)
+        quotes['LHV1T.TL'] = dict(quotes['LHV1T.TL'], price=2.95)
+        with open(os.path.join(fake, 'quotes.json'), 'w') as f:
+            json.dump(quotes, f)
+        with open(os.path.join(cfg, 'mellagui', 'stocks.conf'), 'w') as f:
+            f.write('AAPL 10 150 above=195\nLHV1T.TL below=3.0\nBTC-USD move=2\nSAP.DE\n')
+        before = len(self.notes())
+        p2 = subprocess.Popen([self.EXE, '--alerts'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p2.poll() is None) and (p2.kill(), p2.wait()))
+        self.assertEqual(p2.wait(timeout=15), 0, 'it did not end when nothing waited any more')
+        notes = self.notes()
+        self.assertEqual(len(notes) - before, 1, notes[:3])
+        self.assertIn('LHV1T.TL at 2.95 EUR', notes[0])
+        self.assertIn('LHV Group AS is at or below your alert price 3.00.', notes[0])
+
+    def test_alerts_are_set_in_the_window_and_their_process_starts(self):
+        self.quiet()
+        self.addCleanup(self.stop_alerts)
+        self.stop_alerts()
+        before = len(self.notes())
+        self.launch(conf='AAPL 10 150\nSAP.DE\n', size='640x500')            # (narrow: the notification cards at the top right do not cover it)
+        self.wait(lambda s: s['row']['AAPL']['price'] == '200' and s['row']['AAPL']['name'] == 'Apple Inc.')
+        self.assertIsNone(self.alerts_pid())                             # (no alerts: no process)
+        ctl.tap(self.B)
+        st = self.wait(lambda s: s['state']['prompt'] == 'alerts')
+        self.type('100')
+        ctl.tap(self.TAB)
+        self.type('150')
+        ctl.tap(self.ENTER)                                             # the lower price above the higher one: said, not saved
+        self.wait(lambda s: 'lower price' in s.get('msg', '') and s['state']['prompt'] == 'alerts')
+        ctl.tap(self.UP)
+        for _ in range(3):
+            ctl.tap(14)                                                 # (BackSpace)
+        self.type('210')
+        ctl.tap(self.TAB)
+        for _ in range(3):
+            ctl.tap(14)
+        ctl.tap(self.TAB)
+        self.type('5')
+        self.wait(lambda s: s['alerts'] == {'above': '210', 'below': '', 'move': '5', 'focus': '2'})
+        ctl.tap(self.ENTER)
+        st = self.wait(lambda s: s['state']['prompt'] == 'none' and s['row']['AAPL']['above'] == '210' and s['row']['AAPL']['move'] == '5')
+        with open(self.conf) as f:
+            self.assertIn('AAPL 10 150 above=210 move=5\n', f.read())
+        end = time.time() + 5
+        while time.time() < end and not self.alerts_pid():
+            time.sleep(0.05)
+        self.assertTrue(self.alerts_pid(), 'the alerts process did not start')
+        # today +5.26 % >= 5: it fires at once and the window shows it fired; 210 still waits
+        st = self.wait(lambda s: s['row']['AAPL']['fired'] == '--M' and s['state']['armed'] == '1', timeout=12)
+        self.assertTrue(any('AAPL +5.26% today' in n for n in self.notes()[:len(self.notes()) - before]))
+        # the alerts card through its button; "No alerts" takes them away and the process ends by itself
+        time.sleep(1.8)                                                 # (the 1 s notification card at the top right is gone: it could be over the button)
+        bx, by, bw, bh = st['dbtn']['alerts']
+        self.click(bx + bw // 2, by + bh // 2)
+        st = self.wait(lambda s: s['state']['prompt'] == 'alerts' and s['alerts']['above'] == '210')
+        self.card_click('card', *st['cbtn'][1])                         # No alerts
+        self.wait(lambda s: s['state']['prompt'] == 'none' and s['row']['AAPL']['above'] == '0' and s['state']['armed'] == '0')
+        with open(self.conf) as f:
+            self.assertIn('AAPL 10 150\n', f.read())
+        end = time.time() + 5
+        while time.time() < end and self.alerts_pid():
+            time.sleep(0.05)
+        self.assertIsNone(self.alerts_pid(), 'the alerts process did not end when no alert waited')
+
+    def test_help_has_pages(self):
+        self.launch()
+        ctl.tap(self.F1)
+        self.wait(lambda s: s['state']['prompt'] == 'help')
+        ctl.tap(self.ESC)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+
+    def test_the_card_goes_on_the_desktop_and_shows_the_list(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-gadget')):
+            self.skipTest('mellagui-gadget not built')
+        self.launch()
+        self.wait(lambda s: s['row']['AAPL']['price'] == '200')
+        ctl.tap(self.C)
+        self.wait(lambda s: s['state']['card'] == '1')
+        conf = os.path.join(self.gadgets, 'stocks.conf')
+        with open(conf) as f:
+            self.assertIn('command = mellagui-gadget stocks', f.read())
+        gd = os.path.join(self.d, 'gadget.stocks')                      # (a card started by hand is not in the control socket's lists: its dump says it)
+        end = time.time() + 10
+        text = ''
+        while time.time() < end:
+            try:
+                with open(gd) as f:
+                    text = f.read()
+                if 'held=2 day=90.00' in text and 'srow 2 SAP.DE price=180' in text:
+                    break
+            except OSError:
+                pass
+            time.sleep(0.05)
+        self.assertIn('stocks n=3 rows=3', text)
+        self.assertIn('held=2 day=90.00 value=2160.00', text)
+        self.assertIn('srow 0 AAPL price=200 prev=190', text)
+        ctl.tap(self.C)
+        self.wait(lambda s: s['state']['card'] == '0')
+        self.assertFalse(os.path.exists(conf))
 
 
 class TestMusic(Base):

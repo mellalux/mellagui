@@ -29,6 +29,9 @@ bool eqspec_update(struct eqspec *s);
 double eqspec_level(const struct eqspec *s, int band);
 double eqspec_peak(const struct eqspec *s, int band);
 double eqspec_total(const struct eqspec *s);
+/* The level of the left (0) / right (1) channel on its own (the peaks of the samples, -60 dB .. 0 dB = 0 .. 1; fast up, slow down) and its peak hold. */
+double eqspec_channel(const struct eqspec *s, int ch);
+double eqspec_channel_peak(const struct eqspec *s, int ch);
 /* Is there something to show (a level or a peak still up)? */
 bool eqspec_alive(const struct eqspec *s);
 

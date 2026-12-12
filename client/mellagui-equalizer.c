@@ -43,7 +43,7 @@
 
 enum item {
     I_BAND0 = 0, I_PRE = EQ_BANDS,
-    I_ONOFF, I_PRESET, I_SAVE, I_DELETE, I_RESET, I_CARD, I_NOCLIP, I_VOLMUTE, I_VOL, I_BAL, I_MONO,
+    I_ONOFF, I_PRESET, I_SAVE, I_DELETE, I_RESET, I_CARD, I_NOCLIP, I_VOLMUTE, I_VOL, I_BAL, I_MONO, I_WIDTH, I_DISCO,
     I_COUNT
 };
 
@@ -71,6 +71,7 @@ struct app {
     int click_item;
     bool running;                       /* the filter process is there */
     bool card_on;                       /* the card on the desktop runs */
+    bool disco_on;                      /* the disco ball (mellagui-disco) runs */
     long long stamp;                    /* equalizer.conf as this program wrote or read it last */
     int64_t card_ms;
     struct eqspec *spec;                /* the level of the sound in the bands (NULL: no picture) */
@@ -107,7 +108,7 @@ static void say(struct app *a, const char *fmt, ...)
 /* ================================================================ geometry ================================================================ */
 
 struct lay {
-    struct rc onoff, preset, save, del, reset, card, noclip, volmute, vol, bal, mono;
+    struct rc onoff, preset, save, del, reset, card, noclip, volmute, vol, bal, mono, wid, disco;
     struct rc graph;                    /* the curve */
     int tx0, ty0, ty1;                  /* the sliders: the first column's left edge, the track's top and bottom */
     int colw;
@@ -129,14 +130,18 @@ static void layout(const struct app *a, struct lay *L)
     L->noclip = (struct rc){ bw - PAD - cw, y3, cw, ROW_H };
     L->bal = (struct rc){ PAD + 64, y3, 210, ROW_H };                   /* (the track is inside it, the reading after it) */
     int mw = lm_font_text_width("Mono") + 40;
-    L->mono = (struct rc){ L->bal.x + L->bal.w + 70, y3, mw, ROW_H };
+    int y4 = y3 + ROW_H + 4;                                            /* the third row: the width (the same track as the balance's) and mono */
+    L->wid = (struct rc){ L->bal.x, y4, L->bal.w, ROW_H };
+    L->mono = (struct rc){ L->bal.x + L->bal.w + 70, y4, mw, ROW_H };
+    int dw = lm_font_text_width("Disco ball") + 40;
+    L->disco = (struct rc){ bw - PAD - dw, y4, dw, ROW_H };
     L->volmute = (struct rc){ PAD + 160, 10, 66, 30 };
     int vx = L->volmute.x + 66 + 10, vend = LM_MIN(vx + 300, L->onoff.x - 20 - 52);
     L->vol = (struct rc){ vx, 10, LM_MAX(60, vend - vx), 30 };             /* (the track is in the middle of it, the percent after it) */
     L->foot_y = bh - 34;
     L->tx0 = PAD + PRE_W + 14;
     L->colw = LM_MAX(34, (bw - PAD - L->tx0) / EQ_BANDS);
-    int top = y3 + ROW_H + 14;
+    int top = y4 + ROW_H + 12;
     int gh = LM_CLAMP((bh - top - 190) * 2 / 5, 70, 170);
     L->graph = (struct rc){ L->tx0, top, L->colw * EQ_BANDS, gh };
     L->ty0 = top + gh + 44;
@@ -161,6 +166,8 @@ static struct rc item_rect(const struct app *a, int item)
     case I_VOL: return L.vol;
     case I_BAL: return L.bal;
     case I_MONO: return L.mono;
+    case I_WIDTH: return L.wid;
+    case I_DISCO: return L.disco;
     case I_PRE: return (struct rc){ PAD, L.ty0 - 28, PRE_W, L.ty1 - L.ty0 + 56 };
     default: return (struct rc){ L.tx0 + item * L.colw, L.ty0 - 28, L.colw, L.ty1 - L.ty0 + 56 };
     }
@@ -245,7 +252,28 @@ static void bal_set(struct app *a, int v)
         return;
     a->e.balance = v;
     if (!a->e.enabled)
-        say(a, "The balance and mono work while the equalizer is On");
+        say(a, "The balance, width and mono work while the equalizer is On");
+    changed(a);
+}
+
+/* the width a pointer at x means: 0 .. 200 in steps of 5, and near the middle (100) it is the middle */
+static int width_at(const struct app *a, double x)
+{
+    struct lay L;
+    layout(a, &L);
+    double t = (x - (L.wid.x + 8)) / (double)(L.wid.w - 16);
+    int v = (int)lround(t * 200 / 5.0) * 5;
+    return LM_CLAMP(abs(v - 100) <= 5 ? 100 : v, 0, 200);
+}
+
+static void width_set(struct app *a, int v)
+{
+    v = LM_CLAMP(v, 0, 200);
+    if (v == a->e.width)
+        return;
+    a->e.width = v;
+    if (!a->e.enabled)
+        say(a, "The balance, width and mono work while the equalizer is On");
     changed(a);
 }
 
@@ -253,7 +281,7 @@ static void mono_toggle(struct app *a)
 {
     a->e.mono = !a->e.mono;
     if (!a->e.enabled)
-        say(a, "The balance and mono work while the equalizer is On");
+        say(a, "The balance, width and mono work while the equalizer is On");
     changed(a);
 }
 
@@ -360,6 +388,22 @@ static void card_toggle(struct app *a)
     a->card_on = r != 0;
     say(a, r == 0 ? "The equalizer card is off the desktop" : r == 1 ? "The equalizer is now a card on the desktop"
                                                                     : "The card shows now, but could not be saved for the next time");
+}
+
+static void disco_toggle(struct app *a)
+{
+    if (eq_disco_pid() > 0) {
+        eq_disco_stop();
+        a->e.disco = false;
+        a->disco_on = false;
+        say(a, "The disco ball is off");
+    } else {
+        a->e.disco = eq_disco_start();
+        a->disco_on = a->e.disco;
+        say(a, a->e.disco ? "The disco ball hangs on the screen" : "The disco ball could not be started");
+    }
+    a->save_at = now_ms();
+    a->win.redraw = true;
 }
 
 static void save_start(struct app *a)
@@ -569,6 +613,36 @@ static void paint(struct wlwin *w)
         }
         wlwin_text(w, bx + 28, m.y + (m.h - LM_FONT_H) / 2, "Mono", 1, lm_theme.text, 0);
     }
+    {                                                               /* the disco ball: a ball on the screen while it is lit */
+        struct rc m = L.disco;
+        int bx = m.x + 4, by = m.y + (m.h - 18) / 2;
+        wlwin_round_fill(w, bx, by, 18, 18, 4, a->disco_on ? lm_theme.accent : lm_mix_rgb(lm_theme.button, lm_theme.background, 0.2));
+        if (a->disco_on) {
+            wlwin_fill(w, bx + 4, by + 9, 3, 3, lm_theme.ink);
+            wlwin_fill(w, bx + 6, by + 11, 3, 3, lm_theme.ink);
+            for (int k = 0; k < 6; k++)
+                wlwin_fill(w, bx + 8 + k, by + 10 - k, 2, 3, lm_theme.ink);
+        }
+        wlwin_text(w, bx + 28, m.y + (m.h - LM_FONT_H) / 2, "Disco ball", 1, lm_theme.text, 0);
+    }
+    {                                                               /* the width: the middle (100 %) is as it is; to the left narrower, to the right wider */
+        struct rc r = L.wid;
+        bool live = a->e.enabled && !a->e.mono;
+        wlwin_text(w, PAD, r.y + (r.h - LM_FONT_H) / 2, "Width", 1, live ? lm_theme.text : lm_theme.text_dim, 0);
+        int tx = r.x + 8, tw = r.w - 16, ty = r.y + r.h / 2, mid = tx + tw / 2;
+        int kx = tx + (int)(tw * a->e.width / 200.0);
+        wlwin_round_fill(w, tx, ty - 3, tw, 6, 3, lm_mix_rgb(lm_theme.button, lm_theme.background, 0.35));
+        if (kx != mid)
+            wlwin_fill(w, LM_MIN(kx, mid), ty - 3, abs(kx - mid), 6, live ? lm_theme.accent : lm_theme.text_dim);
+        wlwin_fill(w, mid - 1, ty - 9, 2, 18, lm_theme.text_dim);
+        wlwin_round_fill(w, kx - 8, ty - 8, 16, 16, 8, a->hover == I_WIDTH || a->drag == I_WIDTH ? lm_theme.text_bright : lm_theme.text);
+        char rd[24];
+        if (a->e.width == 100)
+            snprintf(rd, sizeof(rd), "Normal");
+        else
+            snprintf(rd, sizeof(rd), "%d%%", a->e.width);
+        wlwin_text(w, r.x + r.w + 8, r.y + (r.h - LM_FONT_H) / 2, rd, 1, a->e.width != 100 ? lm_theme.text : lm_theme.text_dim, 0);
+    }
     /* the presets */
     {
         struct rc r = L.preset;
@@ -641,7 +715,7 @@ static void paint(struct wlwin *w)
         bool msg = a->msg[0] && now_ms() - a->msg_ms < 5000;
         wlwin_text(w, PAD, fy + 2, msg ? a->msg : status, 1, msg ? lm_theme.text_bright : lm_theme.text_dim, w->bw - 2 * PAD);
         if (!msg) {
-            const char *keys = "Arrows: change a band   0: level it   Page Up / Down: presets   Space: on / off   + / -: volume   M: mute   [ ]: balance   O: mono";
+            const char *keys = "Arrows: change a band   0: level it   Page Up / Down: presets   Space: on / off   + / -: volume   M: mute   [ ]: balance   , .: width   O: mono   D: disco";
             int kw = lm_font_text_width(keys);
             if (kw < w->bw - 2 * PAD - lm_font_text_width(status) - 30)
                 wlwin_text(w, w->bw - PAD - kw, fy + 2, keys, 1, lm_theme.text_dim, 0);
@@ -661,10 +735,10 @@ static void paint(struct wlwin *w)
             fprintf(f, "spec on=%d sparks=%d\n", a->spec != NULL, a->nsparks);
             for (int i = 0; a->spec && i < EQ_BANDS; i++)
                 fprintf(f, "level %d %.3f\n", i, eqspec_level(a->spec, i));
-            fprintf(f, "bal balance=%d mono=%d x=%d w=%d\n", a->e.balance, a->e.mono, L.bal.x + 8, L.bal.w - 16);
+            fprintf(f, "bal balance=%d width=%d mono=%d disco=%d x=%d w=%d\n", a->e.balance, a->e.width, a->e.mono, a->disco_on, L.bal.x + 8, L.bal.w - 16);
             fprintf(f, "vol ok=%d volume=%d mute=%d x=%d w=%d\n", vol_ok(a), vol_now(a), a->mixer ? lm_mixer_state(a->mixer)->mute : 0, a->vol_x, a->vol_w);
             fprintf(f, "track %d %d %d\n", L.ty0, db_y(a, 0), L.ty1);
-            static const char *const names[] = { "onoff", "preset", "save", "delete", "reset", "card", "noclip", "volmute", "volume", "balance", "mono" };
+            static const char *const names[] = { "onoff", "preset", "save", "delete", "reset", "card", "noclip", "volmute", "volume", "balance", "mono", "width", "disco" };
             for (int i = I_ONOFF; i < I_COUNT; i++) {
                 struct rc r = item_rect(a, i);
                 fprintf(f, "btn %s %d %d %d %d\n", names[i - I_ONOFF], r.x, r.y, r.w, r.h);
@@ -696,6 +770,18 @@ static void press(struct app *a, int item, uint32_t time_ms)
         changed(a);
         break;
     case I_MONO: mono_toggle(a); break;
+    case I_DISCO: disco_toggle(a); break;
+    case I_WIDTH:
+        if (a->click_item == I_WIDTH && (int64_t)time_ms - a->click_ms < lm_metrics.double_click_ms) {
+            width_set(a, 100);                                      /* a double click: as it is */
+            a->click_item = -1;
+            break;
+        }
+        a->click_item = I_WIDTH;
+        a->click_ms = time_ms;
+        a->drag = I_WIDTH;
+        width_set(a, width_at(a, a->px));
+        break;
     case I_BAL:
         if (a->click_item == I_BAL && (int64_t)time_ms - a->click_ms < lm_metrics.double_click_ms) {
             bal_set(a, 0);                                          /* a double click: the middle */
@@ -749,6 +835,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     case LM_WL_POINTER_EVT_MOTION:
         a->px = lm_fixed_to_double(args[1].f);
         a->py = lm_fixed_to_double(args[2].f);
+        if (a->drag == I_WIDTH) {
+            width_set(a, width_at(a, a->px));
+            w->redraw = true;
+            break;
+        }
         if (a->drag == I_BAL) {
             bal_set(a, bal_at(a, a->px));
             w->redraw = true;
@@ -776,7 +867,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             if (h >= 0)
                 press(a, h, args[1].u);
         } else if (a->drag >= 0) {
-            if (a->drag != I_VOL && a->drag != I_BAL)
+            if (a->drag != I_VOL && a->drag != I_BAL && a->drag != I_WIDTH)
                 a->save_at = now_ms();
             a->drag = -1;
             w->redraw = true;
@@ -788,7 +879,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             h = hit(a, a->px, a->py);
             if (v == 0)
                 break;
-            if (h == I_BAL) {
+            if (h == I_WIDTH) {
+                width_set(a, a->e.width + (v < 0 ? 5 : -5));
+            } else if (h == I_BAL) {
                 bal_set(a, a->e.balance + (v < 0 ? -5 : 5));
             } else if (h == I_VOL || h == I_VOLMUTE) {
                 vol_set(a, vol_now(a) + (v < 0 ? 5 : -5));
@@ -878,8 +971,14 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         bal_set(a, a->e.balance - 5);
     else if (c == ']')
         bal_set(a, a->e.balance + 5);
+    else if (c == ',')
+        width_set(a, a->e.width - 5);
+    else if (c == '.')
+        width_set(a, a->e.width + 5);
     else if (c == 'o')
         mono_toggle(a);
+    else if (c == 'd')
+        disco_toggle(a);
     else if (c == 'm' && vol_ok(a))
         lm_mixer_toggle_master_mute(a->mixer);
     else if (c == '-' || c == '_')
@@ -961,6 +1060,11 @@ static void tick(struct app *a)
     }
     if (now - a->card_ms >= 700) {
         a->card_ms = now;
+        bool disco = eq_disco_pid() > 0;
+        if (disco != a->disco_on) {
+            a->disco_on = disco;
+            a->win.redraw = true;
+        }
         bool on = deskcard_pid("equalizer") != 0;
         if (on != a->card_on) {
             a->card_on = on;
@@ -1005,10 +1109,37 @@ int main(int argc, char **argv)
         char err[200] = "";
         if (e.enabled && !eq_engine_sync(&e, err, sizeof(err)))
             fprintf(stderr, "mellagui-equalizer: %s\n", err);
+        if (e.disco)
+            eq_disco_start();                                       /* (the ball too, when it was left on) */
+        return 0;
+    }
+    if (argc > 2 && (!strcmp(argv[1], "--disco") || !strcmp(argv[1], "--spin"))) {   /* the disco ball's menu: do it, keep it, end */
+        struct eq e;
+        eq_load(&e);
+        if (!strcmp(argv[1], "--disco")) {
+            bool on = !strcmp(argv[2], "on") || (!strcmp(argv[2], "toggle") && eq_disco_pid() <= 0);
+            if (!on && strcmp(argv[2], "off") && strcmp(argv[2], "toggle")) {
+                fprintf(stderr, "usage: mellagui-equalizer --disco on|off|toggle\n");
+                return 2;
+            }
+            e.disco = on;
+            eq_save(&e);
+            if (on)
+                eq_disco_start();
+            else
+                eq_disco_stop();
+        } else {
+            if (strcmp(argv[2], "slow") && strcmp(argv[2], "normal") && strcmp(argv[2], "fast")) {
+                fprintf(stderr, "usage: mellagui-equalizer --spin slow|normal|fast\n");
+                return 2;
+            }
+            e.spin = !strcmp(argv[2], "slow") ? 0 : !strcmp(argv[2], "fast") ? 2 : 1;
+            eq_save(&e);
+        }
         return 0;
     }
     if (argc > 1) {
-        fprintf(stderr, "usage: mellagui-equalizer [--background | --selftest]\n");
+        fprintf(stderr, "usage: mellagui-equalizer [--background | --selftest | --disco on|off|toggle | --spin slow|normal|fast]\n");
         return 2;
     }
     wlwin_hidpi();
@@ -1029,6 +1160,9 @@ int main(int argc, char **argv)
     a.running = eq_engine_pid() > 0;
     a.stamp = eq_conf_stamp();
     a.card_on = deskcard_pid("equalizer") != 0;
+    a.disco_on = eq_disco_pid() > 0;
+    if (a.e.disco && !a.disco_on)                                    /* it was left on: the ball hangs again */
+        a.disco_on = eq_disco_start();
     static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .close = win_close, .menu = menu_event };
     if (wlwin_connect(&a.win, "mellagui-equalizer", &ops, &a) < 0)
         return 1;

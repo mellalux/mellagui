@@ -656,6 +656,8 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     c->neck[1] -= dance * 0.032f * dip;
     c->neck[1] -= 0.085f * curl;                                         /* (by the tail: the front curls up, towards the belly) */
     c->neck[2] -= 0.050f * curl;
+    c->neck[1] -= 0.170f * onback;                                       /* (on his back: the head is lifted off the floor, the chin to his chest - not lying on the nape) */
+    c->neck[2] -= 0.040f * onback;
     c->glyph = glyph;
     c->nglyph = nglyph;
     memcpy(c->ldir, ldir, sizeof(c->ldir));
@@ -1080,6 +1082,12 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             if (climb > 0.0f)                                            /* climbing: it hangs behind him and sways against his steps */
                 for (int k = 0; k < 3; k++)
                     tb->p[i][k] = mixf(tb->p[i][k], k_climb_tail[i][k] + (k == 0 ? tl[i][4] * (sw2 + 0.04f * sinf(cstep)) : 0.0f), climb);
+            if (onback > 0.0f) {                                         /* on his back: the tail up in the air behind (not under him: the body's up is world down here), the tip swaying */
+                float f = (float)i / 7.0f;
+                float ob[3] = { 0.050f * f * sinf(t * 3.0f - 2.0f * f) + 0.04f * f, 0.30f - 0.060f * (float)i, -0.25f - 0.055f * (float)i };
+                for (int k = 0; k < 3; k++)
+                    tb->p[i][k] = mixf(tb->p[i][k], ob[k], onback);
+            }
             if (tailh > 0.0f) {                                          /* by the tail: straight to the hand, the end beyond it lashing; bushed out in a fight */
                 float lash = i > TAIL_GRIP ? 0.035f * (float)(i - TAIL_GRIP) * sinf(t * 9.0f + (float)i) * (0.3f + fight) : 0.0f;
                 for (int k = 0; k < 3; k++)

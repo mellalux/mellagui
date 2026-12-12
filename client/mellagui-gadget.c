@@ -39,6 +39,7 @@
 
 #include "audio.h"
 #include "eq.h"
+#include "eqspec.h"
 #include "font.h"
 #include "keymap.h"
 #include "loop.h"
@@ -159,7 +160,11 @@ struct app {
         struct eq e;
         long long stamp;
         int hover;
-        int64_t ms;
+        int64_t ms, spec_ms;
+        struct eqspec *spec;            /* the level of the sound in the bands (the fireworks); NULL when asleep or there is no source */
+        double last[EQ_BANDS];
+        struct { float x, y, vx, vy, life; int band; } sparks[48];
+        int nsparks;
     } eqc;
     /* text: the output of a program, shown in a card (mellagui-gadget text NAME ... -- PROGRAM ARGS) */
     char name[25];
@@ -2469,12 +2474,79 @@ static void eqc_open_window(void)
         waitpid(child, NULL, 0);
 }
 
+/* the curve's box: the ten bars stand in it, a band's centre where the curve has it */
+static struct lm_rect eqc_bar(const struct lm_rect *c, int b, int *bottom)
+{
+    int inner = c->w - 8, x0 = c->x + 4 + inner * b / EQ_BANDS, x1 = c->x + 4 + inner * (b + 1) / EQ_BANDS;
+    *bottom = c->y + c->h - 2;
+    return (struct lm_rect){ x0 + 1, c->y + 2, LM_MAX(2, x1 - x0 - 2), c->h - 4 };
+}
+
+static void eqc_spectrum(struct app *a, int64_t ms)
+{
+    if (a->screen_off) {                                                /* asleep: no capture */
+        if (a->eqc.spec) {
+            eqspec_free(a->eqc.spec);
+            a->eqc.spec = NULL;
+            a->eqc.nsparks = 0;
+        }
+        return;
+    }
+    if (!a->eqc.spec) {
+        if (ms - a->eqc.spec_ms < 3000)                                 /* (no source: not asked again at once) */
+            return;
+        a->eqc.spec_ms = ms;
+        a->eqc.spec = eqspec_start();
+        if (!a->eqc.spec)
+            return;
+    }
+    if (ms - a->eqc.spec_ms < 30)
+        return;
+    double dt = LM_MIN(0.1, (ms - a->eqc.spec_ms) / 1000.0);
+    a->eqc.spec_ms = ms;
+    bool moved = eqspec_update(a->eqc.spec);
+    struct eqc_lay L;
+    eqc_layout(a, &L);
+    for (int b = 0; b < EQ_BANDS; b++) {
+        double lv = eqspec_level(a->eqc.spec, b), jump = lv - a->eqc.last[b];
+        a->eqc.last[b] = lv;
+        if (jump > 0.1 && lv > 0.3) {                                   /* a band that jumps throws sparks from its bar's top */
+            int bottom;
+            struct lm_rect r = eqc_bar(&L.curve, b, &bottom);
+            int n = 1 + (int)(jump * 6);
+            for (int k = 0; k < n && a->eqc.nsparks < (int)(sizeof(a->eqc.sparks) / sizeof(a->eqc.sparks[0])); k++) {
+                typeof(a->eqc.sparks[0]) *sp = &a->eqc.sparks[a->eqc.nsparks++];
+                sp->band = b;
+                sp->x = (float)(r.x + r.w / 2 + (random() % 9 - 4));
+                sp->y = (float)(bottom - lv * (bottom - r.y));
+                sp->vx = (float)(random() % 81 - 40);
+                sp->vy = -(float)(50 + random() % 90);
+                sp->life = 0.5f + (float)(random() % 30) / 100.0f;
+            }
+        }
+    }
+    for (int i = 0; i < a->eqc.nsparks;) {
+        typeof(a->eqc.sparks[0]) *sp = &a->eqc.sparks[i];
+        sp->x += sp->vx * (float)dt;
+        sp->y += sp->vy * (float)dt;
+        sp->vy += 220.0f * (float)dt;
+        sp->life -= (float)dt;
+        if (sp->life <= 0 || sp->y > L.curve.y + L.curve.h)
+            *sp = a->eqc.sparks[--a->eqc.nsparks];
+        else
+            i++;
+    }
+    if (moved || a->eqc.nsparks)
+        a->win.redraw = true;
+}
+
 static void eqc_tick(struct app *a)
 {
     if (a->kind != G_EQ)
         return;
     eq_engine_tick();
     int64_t ms = wlrail_now();
+    eqc_spectrum(a, ms);
     if (ms - a->eqc.ms < 400)
         return;
     a->eqc.ms = ms;
@@ -2504,6 +2576,19 @@ static void paint_eqc(struct app *a)
     rr(w, c, 6, veil_mix(0x14));
     int zero = c.y + c.h / 2, half = LM_MAX(2, c.h / 2 - 4);
     wlwin_fill(w, c.x + 4, zero, c.w - 8, 1, veil_mix(0x40));
+    if (a->eqc.spec) {                                                  /* the fireworks: a bar for each band, its peak, the sparks */
+        for (int b = 0; b < EQ_BANDS; b++) {
+            int bottom;
+            struct lm_rect r = eqc_bar(&c, b, &bottom);
+            int hh = bottom - r.y, top = bottom - (int)(eqspec_level(a->eqc.spec, b) * hh);
+            uint32_t hc = eqspec_hue_rgb(eqspec_band_hue(b), 0.75, 1.0);
+            for (int y = top; y < bottom; y += 2)
+                wlwin_fill(w, r.x, y, r.w, LM_MIN(2, bottom - y), lm_mix_rgb(lm_theme.background, hc, 0.6 - 0.4 * (y - top) / (double)LM_MAX(1, bottom - top)));
+            double pk = eqspec_peak(a->eqc.spec, b);
+            if (pk > 0.03)
+                wlwin_fill(w, r.x, bottom - (int)(pk * hh) - 1, r.w, 2, lm_mix_rgb(hc, 0xffffff, 0.45));
+        }
+    }
     uint32_t col = e->enabled ? lm_theme.accent : lm_theme.text_dim;
     int prev = -1000;
     for (int px = 4; px < c.w - 4; px++) {
@@ -2514,6 +2599,11 @@ static void paint_eqc(struct app *a)
         int y0 = prev == -1000 ? y : LM_MIN(y, prev), y1 = prev == -1000 ? y : LM_MAX(y, prev);
         wlwin_fill(w, c.x + px, y0 - 1, 1, y1 - y0 + 2, col);
         prev = y;
+    }
+    for (int i = 0; i < a->eqc.nsparks; i++) {
+        const typeof(a->eqc.sparks[0]) *k = &a->eqc.sparks[i];
+        uint32_t hc = lm_mix_rgb(eqspec_hue_rgb(eqspec_band_hue(k->band), 0.55, 1.0), 0xffffff, 0.3);
+        wlwin_fill(w, (int)k->x - 1, (int)k->y - 1, 3, 3, lm_mix_rgb(lm_theme.background, hc, LM_MIN(1.0, k->life * 1.8)));
     }
     int hov = a->in ? a->eqc.hover : -1;
     for (int i = 0; i < EB_COUNT; i++) {
@@ -2542,6 +2632,9 @@ void eqc_dump(struct app *a, FILE *f)
     fprintf(f, "eq enabled=%d changed=%d running=%d w=%d h=%d zoom=%d\n", e->enabled, e->preset[0] && !eq_matches_preset(e), eq_engine_pid() > 0 ? 1 : 0, a->win.bw,
             a->win.bh, a->zoom);
     fprintf(f, "preset %s\n", e->preset);
+    fprintf(f, "spec on=%d sparks=%d\n", a->eqc.spec != NULL, a->eqc.nsparks);
+    for (int i = 0; a->eqc.spec && i < EQ_BANDS; i++)
+        fprintf(f, "level %d %.3f\n", i, eqspec_level(a->eqc.spec, i));
     static const char *const names[EB_COUNT] = { "prev", "onoff", "next" };
     for (int i = 0; i < EB_COUNT; i++)
         fprintf(f, "ebtn %s %d %d %d %d\n", names[i], L.btn[i].x, L.btn[i].y, L.btn[i].w, L.btn[i].h);

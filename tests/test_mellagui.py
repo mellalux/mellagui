@@ -15645,6 +15645,50 @@ class TestQuickSettings(Base):
         with open(st) as f:
             self.assertFalse(json.load(f)['radio'], 'the Wi-Fi radio was not switched off')
 
+    def test_the_equalizer_is_switched_from_the_card(self):
+        d = os.path.join(tmp, 'qs-eq')
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(os.path.join(d, 'mellagui'))
+        log = os.path.join(d, 'fake.log')
+        conf = os.path.join(d, 'mellagui', 'equalizer.conf')
+        with open(conf, 'w') as f:
+            f.write('enabled = no\nnoclip = yes\npreamp = 0\ngains = 3 0 0 0 0 0 0 0 0 0\npreset = Custom\n')
+        fakes = os.path.join(ROOT, 'tests', 'fakes')
+        pidf = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-eq.pid')
+
+        def end_filter():
+            try:
+                with open(pidf) as f:
+                    os.kill(int(f.read().split()[0]), signal.SIGTERM)
+            except (OSError, ValueError, IndexError):
+                pass
+        self.addCleanup(end_filter)
+        c = self.start('mellagui-qs6', {'XDG_CONFIG_HOME': d, 'FAKE_EQ_LOG': log, 'MELLAGUI_PIPEWIRE': os.path.join(fakes, 'eq-pipewire'),
+                                        'MELLAGUI_PWCLI': os.path.join(fakes, 'eq-pw-cli'), 'MELLAGUI_PWDUMP': os.path.join(fakes, 'eq-pw-dump')})
+        x, y, w, h, win = self.button(c)
+        c.click(x + w // 2, y + h // 2)
+        card = self.card(c)
+        eq_y = card['y'] + 44 + 38 + 38 + 18 + 34 + 6 + 15 + 34 + 6             # the row under "Do not disturb"
+        c.click(card['x'] + 14 + 20, eq_y)                                     # Equalizer: On
+        end = time.time() + 6
+        while time.time() < end and 'enabled = yes' not in open(conf).read():
+            time.sleep(0.05)
+        self.assertIn('enabled = yes', open(conf).read())
+        self.assertTrue(os.path.exists(pidf))                                  # the filter runs, with the saved gains
+        end = time.time() + 6
+        while time.time() < end and not os.path.exists(log + '.conf'):
+            time.sleep(0.05)
+        self.assertIn('"Gain" = 3.00', open(log + '.conf').read())
+        c.click(card['x'] + 14 + 20, eq_y)                                     # again: Off, the filter ends
+        end = time.time() + 6
+        while time.time() < end and 'enabled = no' not in open(conf).read():
+            time.sleep(0.05)
+        self.assertIn('enabled = no', open(conf).read())
+        end = time.time() + 6
+        while time.time() < end and os.path.exists(pidf):
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(pidf))
+
 
 class TestPanelTooltips(Base):
     """The tooltips of the top panel (src/wm_tooltip.c)."""
@@ -44414,7 +44458,8 @@ class TestEqualizer(Base):
         fakes = os.path.join(ROOT, 'tests', 'fakes')
         self.env = dict(os.environ, HOME=self.d, XDG_CONFIG_HOME=self.cfg, MELLAGUI_EQ_DUMP=self.dump, FAKE_EQ_LOG=self.log,
                         MELLAGUI_PIPEWIRE=os.path.join(fakes, 'eq-pipewire'), MELLAGUI_PWCLI=os.path.join(fakes, 'eq-pw-cli'),
-                        MELLAGUI_PWDUMP=os.path.join(fakes, 'eq-pw-dump'))
+                        MELLAGUI_PWDUMP=os.path.join(fakes, 'eq-pw-dump'), MELLAGUI_EQ_SOURCE='none',       # (no picture of the sound: not the real one)
+                        PATH=fakes + ':' + os.environ['PATH'], MELLAGUI_FAKE_STATE=os.path.join(self.d, 'pactl.json'))       # (a fake sound server: not the real volume)
         self.pidf = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-eq.pid')
         self.addCleanup(self.end_filter)
 
@@ -44464,6 +44509,13 @@ class TestEqualizer(Base):
                 st['btn'][n] = (int(x) + int(w) // 2, int(y) + int(h) // 2)
             elif k == 'track':
                 st['track'] = tuple(int(v) for v in rest.split())
+            elif k == 'vol':
+                st['vol'] = dict(kv.partition('=')[::2] for kv in rest.split(' '))
+            elif k == 'spec':
+                st['spec'] = dict(kv.partition('=')[::2] for kv in rest.split(' '))
+            elif k == 'level':
+                i, v = rest.split()
+                st.setdefault('level', {})[int(i)] = float(v)
             elif k in ('preset', 'user'):
                 st[k].append(rest)
             elif k in ('msg', 'field'):
@@ -44668,6 +44720,77 @@ class TestEqualizer(Base):
             time.sleep(0.05)
         self.assertFalse(os.path.exists(pidf))
         stop()
+
+    def test_the_bands_show_the_level_of_the_sound(self):
+        fakes = os.path.join(ROOT, 'tests', 'fakes')
+        self.write_conf('enabled = no\nnoclip = yes\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\npreset = Flat\n')
+        p = self.launch(env={'MELLAGUI_PAREC': os.path.join(fakes, 'parec'), 'MELLAGUI_EQ_SOURCE': 'pulse:tone1000'})     # a 1 kHz sine: the sixth band
+        st = self.wait(lambda s: s['spec']['on'] == '1' and s['level'][5] > 0.5)
+        top = max(st['level'], key=lambda i: st['level'][i])
+        self.assertEqual(top, 5)
+        self.assertLess(st['level'][2], 0.3)
+        self.assertLess(st['level'][8], 0.3)
+        p.terminate()
+        p.wait()
+        os.unlink(self.dump)
+        self.launch(env={'MELLAGUI_EQ_SOURCE': 'none'})                         # no source, no picture
+        self.wait(lambda s: s['spec']['on'] == '0')
+
+    def test_the_volume_slider_sets_the_volume_of_the_output(self):
+        self.write_conf('enabled = no\nnoclip = yes\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\npreset = Flat\n')
+        self.launch()
+        st = self.wait(lambda s: s['vol']['ok'] == '1')
+        self.assertEqual(st['vol']['volume'], '64')                              # (the fake sound server's)
+        x, w = int(st['vol']['x']), int(st['vol']['w'])
+        y = st['btn']['volume'][1]
+
+        def sink():
+            with open(self.env['MELLAGUI_FAKE_STATE']) as f:
+                d = json.load(f)
+            return [k for k in d['sinks'] if k['name'] == d['default']][0]
+        self.click(x + w // 4, y)                                               # a click a quarter along: 25 %
+        self.wait(lambda s: s['vol']['volume'] == '25')
+        end = time.time() + 5
+        while abs(sink()['vol'] - 25) > 2 and time.time() < end:
+            time.sleep(0.05)
+        self.assertLessEqual(abs(sink()['vol'] - 25), 2)
+        self.key(13)                                                             # "=" (+): five more
+        self.wait(lambda s: s['vol']['volume'] == '30')
+        self.click(*st['btn']['volmute'])                                       # the mute button
+        self.wait(lambda s: s['vol']['mute'] == '1')
+        end = time.time() + 5
+        while not sink()['mute'] and time.time() < end:
+            time.sleep(0.05)
+        self.assertTrue(sink()['mute'])
+        self.click(*st['btn']['volmute'])
+        self.wait(lambda s: s['vol']['mute'] == '0')
+
+    def test_the_card_shows_the_level_of_the_sound_too(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-gadget')):
+            self.skipTest('mellagui-gadget not built')
+        self.write_conf('enabled = no\nnoclip = yes\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\npreset = Flat\n')
+        gd = os.path.join(self.d, 'gadgets')
+        os.makedirs(gd)
+        with open(os.path.join(gd, 'equalizer.conf'), 'w') as f:
+            f.write('command = mellagui-gadget equalizer\nsize = 300x150\n')
+        env = dict(self.env, MELLAGUI_GADGET_DIR=gd, MELLAGUI_PAREC=os.path.join(ROOT, 'tests', 'fakes', 'parec'), MELLAGUI_EQ_SOURCE='pulse:tone1000')
+        _, c, stop = self.private_compositor('eq2', env=env)
+        end = time.time() + 8
+        lv = {}
+        while time.time() < end:
+            try:
+                with open(c.gadget_file('equalizer')) as f:
+                    body = f.read()
+            except OSError:
+                body = ''
+            lv = {int(l.split()[1]): float(l.split()[2]) for l in body.splitlines() if l.startswith('level ')}
+            if lv.get(5, 0) > 0.5:
+                break
+            time.sleep(0.05)
+        stop()
+        self.assertGreater(lv.get(5, 0), 0.5)
+        self.assertLess(lv.get(2, 1), 0.3)
+        self.assertLess(lv.get(8, 1), 0.3)
 
     def test_it_needs_pipewire(self):
         self.launch(env={'MELLAGUI_PIPEWIRE': 'none'})

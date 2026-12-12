@@ -44458,7 +44458,7 @@ class TestEqualizer(Base):
         fakes = os.path.join(ROOT, 'tests', 'fakes')
         self.env = dict(os.environ, HOME=self.d, XDG_CONFIG_HOME=self.cfg, MELLAGUI_EQ_DUMP=self.dump, FAKE_EQ_LOG=self.log,
                         MELLAGUI_PIPEWIRE=os.path.join(fakes, 'eq-pipewire'), MELLAGUI_PWCLI=os.path.join(fakes, 'eq-pw-cli'),
-                        MELLAGUI_PWDUMP=os.path.join(fakes, 'eq-pw-dump'), MELLAGUI_EQ_SOURCE='none',       # (no picture of the sound: not the real one)
+                        MELLAGUI_PWDUMP=os.path.join(fakes, 'eq-pw-dump'), MELLAGUI_DISCO=os.path.join(ROOT, 'build', 'mellagui-disco'), MELLAGUI_EQ_SOURCE='none',       # (no picture of the sound: not the real one)
                         PATH=fakes + ':' + os.environ['PATH'], MELLAGUI_FAKE_STATE=os.path.join(self.d, 'pactl.json'))       # (a fake sound server: not the real volume)
         self.pidf = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-eq.pid')
         self.addCleanup(self.end_filter)
@@ -44469,7 +44469,12 @@ class TestEqualizer(Base):
                 os.kill(int(f.read().split()[0]), signal.SIGTERM)
         except (OSError, ValueError, IndexError):
             pass
-        for n in ('mellagui-eq.pid', 'mellagui-eq.conf', 'mellagui-eq.log'):
+        try:
+            with open(os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-disco.pid')) as f:      # (the disco ball, when a test left one)
+                os.kill(int(f.read().split()[0]), signal.SIGTERM)
+        except (OSError, ValueError, IndexError):
+            pass
+        for n in ('mellagui-eq.pid', 'mellagui-eq.conf', 'mellagui-eq.log', 'mellagui-disco.pid'):
             try:
                 os.unlink(os.path.join(os.environ['XDG_RUNTIME_DIR'], n))
             except OSError:
@@ -44799,7 +44804,7 @@ class TestEqualizer(Base):
         self.launch()
         self.wait_lines(self.log, 'start -c')
         conf = '\n'.join(self.lines(self.log + '.conf'))
-        self.assertIn('name = mixL label = mixer control = { "Gain 1" = 1.000 "Gain 2" = 0.000 }', conf)
+        self.assertIn('name = mixL label = mixer control = { "Gain 1" = 1.0 "Gain 2" = 1.000 }', conf)
         st = self.wait(lambda s: s['bal']['balance'] == '0')
         x, w = int(st['bal']['x']), int(st['bal']['w'])
         y = st['btn']['balance'][1]
@@ -44810,7 +44815,7 @@ class TestEqualizer(Base):
         self.wait(lambda s: s['bal']['balance'] == '0')
         self.click(*st['btn']['mono'])
         self.wait(lambda s: s['bal']['mono'] == '1')
-        self.wait_lines(self.log + '.cli', '"mixL:Gain 1" 0.500 "mixL:Gain 2" 0.500 "mixR:Gain 1" 0.500 "mixR:Gain 2" 0.500')
+        self.wait_lines(self.log + '.cli', '"mixL:Gain 2" 0.000 "mixR:Gain 2" 0.000')
         self.key(27)                                                            # "]": balance 5 more... a step of 5 is inside the notch
         self.key(27)
         self.wait(lambda s: s['bal']['balance'] == '10')
@@ -44820,6 +44825,101 @@ class TestEqualizer(Base):
         text = '\n'.join(self.lines(os.path.join(self.cfg, 'mellagui', 'equalizer.conf')))
         self.assertIn('balance = 10', text)
         self.assertIn('mono = no', text)
+
+    def test_the_stereo_width_goes_to_the_filter(self):
+        self.write_conf('enabled = yes\nnoclip = no\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\npreset = Flat\n')
+        self.launch()
+        st = self.wait(lambda s: s['bal']['width'] == '100')
+        x, w = int(st['bal']['x']), int(st['bal']['w'])
+        y = st['btn']['width'][1]
+        self.click(x + w // 4, y)                                               # a quarter along: 50 %
+        self.wait(lambda s: s['bal']['width'] == '50')
+        self.wait_lines(self.log + '.cli', '"mixL:Gain 2" 0.500 "mixR:Gain 2" 0.500')
+        time.sleep(0.7)                                                         # (two clicks close together are a double click: the middle)
+        self.click(x + w, y)                                                    # the end: 200 %, the sides pushed out
+        self.wait(lambda s: s['bal']['width'] == '200')
+        self.wait_lines(self.log + '.cli', '"mixL:Gain 2" 2.000 "mixR:Gain 2" 2.000')
+        time.sleep(0.7)
+        self.click(x + w // 2, y)                                               # the middle is a notch: as it is
+        self.wait(lambda s: s['bal']['width'] == '100')
+        self.key(52)                                                            # ".": 5 more, inside the notch (a step of 5)
+        self.wait(lambda s: s['bal']['width'] == '105')
+        self.key(51)
+        self.key(51)
+        self.wait(lambda s: s['bal']['width'] == '95')
+        self.click(*st['btn']['mono'])                                          # mono wins over the width
+        self.wait_lines(self.log + '.cli', '"mixL:Gain 2" 0.000')
+        time.sleep(1.0)
+        self.assertIn('width = 95', '\n'.join(self.lines(os.path.join(self.cfg, 'mellagui', 'equalizer.conf'))))
+
+    def test_the_disco_ball_hangs_on_the_screen_while_it_is_switched_on(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-disco')):
+            self.skipTest('mellagui-disco not built')
+        self.write_conf('enabled = no\nnoclip = yes\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\npreset = Flat\n')
+        self.launch()
+        st = self.wait(lambda s: s['bal']['disco'] == '0')
+        self.assertIsNone(wait_for_window('mellagui.disco', 0.3))
+        self.click(*st['btn']['disco'])
+        ball = wait_for_window('mellagui.disco')
+        self.assertIsNotNone(ball, 'the ball did not come')
+        self.assertTrue(10 < ball['y'] < 60, ball)                              # hung from the top, under the panel
+        self.assertEqual(ball['w'], 300)
+        self.wait(lambda s: s['bal']['disco'] == '1')
+        self.assertTrue(os.path.exists(os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-disco.pid')))
+        time.sleep(1.0)                                                         # (the save)
+        self.assertIn('disco = yes', '\n'.join(self.lines(os.path.join(self.cfg, 'mellagui', 'equalizer.conf'))))
+        # a second ball is not wanted: another process is closed by the compositor
+        second = subprocess.Popen([os.path.join(ROOT, 'build', 'mellagui-disco')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=self.env)
+        self.addCleanup(lambda: (second.poll() is None) and (second.kill(), second.wait()))
+        end = time.time() + 5
+        while second.poll() is None and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(len([w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.disco']), 1)
+        time.sleep(0.8)
+        self.click(*st['btn']['disco'])                                         # off: the ball goes
+        end = time.time() + 5
+        while wait_for_window('mellagui.disco', 0.1) and time.time() < end:
+            pass
+        self.assertIsNone(wait_for_window('mellagui.disco', 0.3))
+        self.wait(lambda s: s['bal']['disco'] == '0')
+        time.sleep(1.0)
+        self.assertIn('disco = no', '\n'.join(self.lines(os.path.join(self.cfg, 'mellagui', 'equalizer.conf'))))
+        # it was left on: the start-up brings it back
+        self.write_conf('enabled = no\nnoclip = yes\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\ndisco = yes\npreset = Flat\n')
+        r = subprocess.run([self.EXE, '--background'], env=self.env, timeout=20)
+        self.assertEqual(r.returncode, 0)
+        self.assertIsNotNone(wait_for_window('mellagui.disco'))
+
+    def test_the_disco_balls_right_button_menu(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-disco')):
+            self.skipTest('mellagui-disco not built')
+        self.write_conf('enabled = no\nnoclip = yes\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\ndisco = yes\npreset = Flat\n')
+        r = subprocess.run([self.EXE, '--background'], env=self.env, timeout=20)
+        self.assertEqual(r.returncode, 0)
+        ball = wait_for_window('mellagui.disco')
+        self.assertIsNotNone(ball)
+        end = time.time() + 5
+        while ball['w'] == 0 and time.time() < end:                              # (until it is mapped)
+            time.sleep(0.1)
+            ball = wait_for_window('mellagui.disco')
+        time.sleep(0.5)
+        mid = (ball['x'] + ball['w'] // 2, ball['y'] + 64 + 125)                 # the middle of the ball (the string is 64 high, the ball 125 round)
+        self.right_click(*mid)
+        m = self.menu_state()
+        self.assertEqual(m.get('open'), 1, m)
+        self.assertEqual(m['owner'], 5)
+        self.assertEqual([e['label'] for e in m['entries']],
+                         ['Equalizer...', 'Switch the disco ball off', 'Spin slowly', 'Spin at a normal speed', 'Spin fast'])
+        ctl.click(m['entries'][4]['x'], m['entries'][4]['y'])                    # Spin fast: the equalizer's program writes it
+        time.sleep(1.5)
+        self.right_click(*mid)
+        m = self.menu_state()
+        self.assertEqual(m.get('open'), 1, m)
+        ctl.click(m['entries'][1]['x'], m['entries'][1]['y'])                    # Switch off: the ball goes
+        end = time.time() + 6
+        while wait_for_window('mellagui.disco', 0.1) and time.time() < end:
+            pass
+        self.assertIsNone(wait_for_window('mellagui.disco', 0.3))
 
     def test_it_needs_pipewire(self):
         self.launch(env={'MELLAGUI_PIPEWIRE': 'none'})

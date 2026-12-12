@@ -34,7 +34,15 @@
 
 bool win_is_pet(const struct lm_window *w)
 {
-    return w->app_id && (!strcmp(w->app_id, "mellagui.tom") || !strcmp(w->app_id, "mellagui.mouse") || !strcmp(w->app_id, "mellagui.mousehole"));
+    return w->app_id && (!strcmp(w->app_id, "mellagui.tom") || !strcmp(w->app_id, "mellagui.mouse") || !strcmp(w->app_id, "mellagui.mousehole") ||
+                         !strcmp(w->app_id, "mellagui.disco"));
+}
+
+/* The disco ball (app id "mellagui.disco", the equalizer's): painted over everything like a cat, hanging from the top of the first screen, under the panel,
+ * in the middle. Neither a cat nor a mouse: it is not counted, takes no press and has no menu; its program ends it. */
+static bool win_is_disco(const struct lm_window *w)
+{
+    return w->app_id && !strcmp(w->app_id, "mellagui.disco");
 }
 
 /* The mouse hole of the hunt (app id "mellagui.mousehole"): a picture on the floor that the mice run into to get away. */
@@ -89,7 +97,7 @@ void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n)
 
 #define PET_MAX 10                      /* cats at once: one more is asked to close as it comes */
 #define MOUSE_MAX 3                     /* mice at once (the same) */
-#define PET_ALL (PET_MAX + MOUSE_MAX + 1)          /* (+ the mouse hole) */
+#define PET_ALL (PET_MAX + MOUSE_MAX + 2)          /* (+ the mouse hole and the disco ball) */
 #define CATCH_REACH 130                 /* a pounce gets a mouse whose middle is this near his middle along the floor ... */
 #define CATCH_UP 80                     /* ... and no higher or lower than this */
 #define HUNT_GAP_MS 9000                /* the hunt lets the next mouse out this long after one is caught or gone */
@@ -107,6 +115,7 @@ struct wm_pet {
     bool refused;                       /* one more than PET_MAX (MOUSE_MAX): asked to close, not a cat */
     bool mouse;                         /* a mouse, not a cat */
     bool hole;                          /* the mouse hole (neither): it is only painted */
+    bool disco;                         /* the disco ball (neither): it is only painted, at the top of the screen */
     uint32_t born_ms;                   /* when it was mapped (a mouse that is gone within 2 s was not hunted: not counted as one that got away) */
     bool placed;                        /* the program has said where it is (`place`): until then it is not painted (it would flash in the corner it is mapped at) */
     bool quiet;                         /* a mouse closed on purpose (caught, hunt over): it did not get away */
@@ -152,7 +161,17 @@ static int count_kind(const struct lm_wm *wm, bool mice)
     struct lm_window *all[PET_ALL];
     int k = 0;
     for (int i = 0, n = pets(wm, all); i < n; i++)
-        if (!WIN(all[i])->pet->hole && WIN(all[i])->pet->mouse == mice)
+        if (!WIN(all[i])->pet->hole && !WIN(all[i])->pet->disco && WIN(all[i])->pet->mouse == mice)
+            k++;
+    return k;
+}
+
+static int count_discos(const struct lm_wm *wm)
+{
+    struct lm_window *all[PET_ALL];
+    int k = 0;
+    for (int i = 0, n = pets(wm, all); i < n; i++)
+        if (WIN(all[i])->pet->disco)
             k++;
     return k;
 }
@@ -333,6 +352,24 @@ static void pet_put(struct lm_wm *wm, struct lm_window *w)
     if (!pet || wm->pet_held == w || !floor_of(wm, &fx, &fw, &fy))
         return;
     int32_t x, y;
+    if (pet->disco) {                                               /* hung from the top: in the middle of the first screen, under the panel */
+        struct lm_output *o = wm->srv->backend ? lm_output_primary(wm->srv) : NULL;
+        if (!o)
+            return;
+        x = o->x + (o->width - w->width) / 2;
+        y = o->y + LM_PANEL_HEIGHT;
+        if (x != w->x || y != w->y) {
+            struct lm_rect before = frame_outer(w);
+            w->x = x;
+            w->y = y;
+            if (w->mapped) {
+                damage_rect(wm, &before);
+                damage_frame(wm, w);
+                update_outputs(wm, w);
+            }
+        }
+        return;
+    }
     struct lm_window *on = perch_window(wm, pet->on);
     if (on) {
         struct lm_rect r = frame_outer(on);
@@ -531,11 +568,12 @@ void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick)
 }
 
 /* The cat right under the pointer, NULL none. */
-static struct lm_window *pet_hit(struct lm_wm *wm, const struct lm_pick *pick)
+/* The cat (or mouse) under the pointer; the disco ball only when it is its menu that is asked for (a left press goes through it). */
+static struct lm_window *pet_hit(struct lm_wm *wm, const struct lm_pick *pick, bool menu)
 {
     struct lm_window *all[PET_ALL];
     for (int i = (wm->srv->seat ? pets(wm, all) : 0) - 1; i >= 0; i--)
-        if (WIN(all[i])->pet->own && pet_under(wm, all[i], pick, 0))
+        if (WIN(all[i])->pet->own && (menu || !WIN(all[i])->pet->disco) && pet_under(wm, all[i], pick, 0))
             return all[i];
     return NULL;
 }
@@ -554,7 +592,7 @@ static void pet_to_top(struct lm_wm *wm, struct lm_window *w)
 
 bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
 {
-    struct lm_window *w = wm->pet_held || wm->grab_kind != GRAB_NONE ? NULL : pet_hit(wm, pick);       /* (to be picked up he must be hit) */
+    struct lm_window *w = wm->pet_held || wm->grab_kind != GRAB_NONE ? NULL : pet_hit(wm, pick, false);       /* (to be picked up he must be hit) */
     if (!w)
         return false;
     double px, py;
@@ -583,10 +621,12 @@ bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
 
 bool pet_menu_press(struct lm_wm *wm, const struct lm_pick *pick)
 {
-    struct lm_window *w = wm->pet_held || wm->grab_kind != GRAB_NONE ? NULL : pet_hit(wm, pick);
+    struct lm_window *w = wm->pet_held || wm->grab_kind != GRAB_NONE ? NULL : pet_hit(wm, pick, true);
     if (!w)
         return false;
-    if (!WIN(w)->pet->mouse)                                        /* (a mouse has no menu: the click is only not passed on) */
+    if (WIN(w)->pet->disco)
+        pet_disco_menu_open(wm, w);
+    else if (!WIN(w)->pet->mouse)                                        /* (a mouse has no menu: the click is only not passed on) */
         pet_menu_open(wm, w);
     return true;
 }
@@ -689,7 +729,7 @@ static void pet_close_all(struct lm_wm *wm)
     wm->pet_hunt = false;
     pet_close_mice(wm);
     for (int i = 0, n = pets(wm, all); i < n; i++)
-        if (!WIN(all[i])->pet->mouse)
+        if (!WIN(all[i])->pet->mouse && !WIN(all[i])->pet->disco)
             lm_wm_window_close(all[i]);
 }
 
@@ -699,6 +739,16 @@ void pet_menu_chosen(struct lm_wm *wm, int which)
     wm->menu_window = NULL;
     if (!w)
         return;
+    if (WIN(w)->pet && WIN(w)->pet->disco) {                        /* the ball's menu: the equalizer's program does what is asked (it keeps the state) */
+        static const char *const cmd[] = { "mellagui-equalizer", "mellagui-equalizer --disco off", "mellagui-equalizer --spin slow", "mellagui-equalizer --spin normal",
+                                           "mellagui-equalizer --spin fast" };
+        if (which >= 0 && which < PET_DISCO_MENU_N && !getenv("MELLAGUI_NO_GADGET_PROCS")) {
+            char line[PATH_MAX + 64];
+            lm_launch_expand(cmd[which], line, sizeof(line));
+            lm_server_spawn(wm->srv, line);
+        }
+        return;
+    }
     if (which == 0) {                                               /* a cat like one started by hand: the setting does not know of it */
         pid_t pid;
         pet_spawn_command(wm, &pid);
@@ -773,9 +823,9 @@ static void crowd_send(struct lm_wm *wm, struct lm_window *w, struct lm_window *
     char now[sizeof(pet->crowd)];
     size_t len = 0;
     now[0] = 0;
-    for (int i = 0; i < n && !pet->hole; i++) {
+    for (int i = 0; i < n && !pet->hole && !pet->disco; i++) {
         struct wm_pet *o = WIN(all[i])->pet;
-        if (o->hole || o->mouse == pet->mouse || o->quiet)
+        if (o->hole || o->disco || o->mouse == pet->mouse || o->quiet)
             continue;
         int k = snprintf(now + len, sizeof(now) - len, "%d,%d,%d,%d;", o->x, o->y, o->on, all[i]->width);
         if (k < 0 || (size_t)k >= sizeof(now) - len)
@@ -796,7 +846,7 @@ static int cat_gap(struct lm_wm *wm, int at)
     int best = 1 << 20;
     for (int i = 0, n = pets(wm, all); i < n; i++) {
         struct wm_pet *p = WIN(all[i])->pet;
-        if (p->mouse || p->hole || p->on != 0 || wm->pet_held == all[i])
+        if (p->mouse || p->hole || p->disco || p->on != 0 || wm->pet_held == all[i])
             continue;
         best = LM_MIN(best, abs(p->x + all[i]->width / 2 - at));
     }
@@ -856,7 +906,7 @@ void lm_wm_catch_surface(struct lm_wm *wm, struct lm_surface *surface)
     struct lm_window *all[PET_ALL], *cat = NULL;
     int n = pets(wm, all);
     for (int i = 0; i < n; i++)
-        if (all[i]->surface == surface && !WIN(all[i])->pet->mouse && !WIN(all[i])->pet->hole)
+        if (all[i]->surface == surface && !WIN(all[i])->pet->mouse && !WIN(all[i])->pet->hole && !WIN(all[i])->pet->disco)
             cat = all[i];
     if (!cat)
         return;
@@ -896,6 +946,10 @@ static void pet_tick(void *data)
     for (int i = 0; i < n; i++) {
         struct lm_window *w = all[i];
         struct wm_pet *pet = WIN(w)->pet;
+        if (pet->disco) {
+            pet_put(wm, w);                                         /* (the output changed: it hangs where it should) */
+            continue;
+        }
         char now[sizeof(pet->ledges)];
         ledges_text(wm, pet->on, now, sizeof(now));
         if (strcmp(now, pet->ledges)) {
@@ -997,7 +1051,10 @@ void pet_map(struct lm_wm *wm, struct lm_window *w)
         pet->mouse = win_is_mouse(w);
         pet->born_ms = lm_now_msec32();
         pet->hole = win_is_hole(w);
-        pet->refused = pet->hole ? count_holes(wm) >= 1 : pet->mouse ? count_kind(wm, true) >= MOUSE_MAX : !pet_room(wm);
+        pet->disco = win_is_disco(w);
+        if (pet->disco)
+            pet->placed = true;                                 /* (it is placed by the compositor alone) */
+        pet->refused = pet->disco ? count_discos(wm) >= 1 : pet->hole ? count_holes(wm) >= 1 : pet->mouse ? count_kind(wm, true) >= MOUSE_MAX : !pet_room(wm);
         w->mapped = true;
         if (pet->refused)
             lm_wm_window_close(w);
@@ -1011,7 +1068,7 @@ void pet_map(struct lm_wm *wm, struct lm_window *w)
             continue;
         if (!win_is_desktop(c) && !win_is_gadget(c) && !win_is_pet(c))
             break;
-        if (pet && pet->hole && win_is_pet(c))              /* (the hole is under every cat and mouse) */
+        if (pet && (pet->hole || pet->disco) && win_is_pet(c))              /* (the hole and the ball are under every cat and mouse) */
             break;
         under = c;
     }

@@ -27,6 +27,9 @@ struct eq {
     double preamp;                      /* dB */
     double gain[EQ_BANDS];              /* dB */
     int balance;                        /* -100 (left only) .. 100 (right only), 0 = the middle; not a part of a preset */
+    int width;                          /* the stereo width, 0 .. 200 %: 100 = as it is, 0 = both sides the same (= mono), more = the sides further apart; not a part of a preset */
+    int spin;                           /* how fast the disco ball turns: 0 slowly, 1 normal, 2 fast */
+    bool disco;                         /* the disco ball (mellagui-disco) is wanted on the screen */
     bool mono;                          /* both channels play what the two have together (the speakers' / the ears' own choice, not a part of a preset) */
     char preset[EQ_NAME];               /* the preset the gains came from ("" = none, the gains are the user's own) */
 };
@@ -60,6 +63,8 @@ double eq_response_db(const struct eq *e, double hz);
 double eq_peak_db(const struct eq *e);
 /* How much of the channels the filter's gains are: the balance's gain of the left and right (1 = as it is, down to 0). */
 void eq_balance_gains(const struct eq *e, double *left, double *right);
+/* The width as a factor of the sides' (S) part in M/S: 0 = mono (or mono is on), 1 = as it is, 2 = twice the sides. */
+double eq_width_factor(const struct eq *e);
 /* The preamp that is really used: the user's, less the highest boost when noclip is on. */
 double eq_effective_preamp(const struct eq *e);
 
@@ -80,6 +85,11 @@ void eq_engine_tick(void);
 /* What the last apply did: the node's id (0 = not found yet), how many pw-cli were started. */
 int eq_engine_node(void);
 int eq_engine_sent(void);
+/* The disco ball (mellagui-disco): the pid of the one that runs (0 = none; $XDG_RUNTIME_DIR/mellagui-disco.pid and /proc), start it (next to this program, else
+ * from PATH; $MELLAGUI_DISCO names another; detached) and end it. */
+int eq_disco_pid(void);
+bool eq_disco_start(void);
+void eq_disco_stop(void);
 /* The state made real: enabled -> a running filter with these values, not enabled -> none. False with the reason in err. */
 bool eq_engine_sync(const struct eq *e, char *err, size_t errsz);
 

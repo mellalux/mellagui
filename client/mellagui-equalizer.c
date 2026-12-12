@@ -31,8 +31,8 @@
 #include "util.h"
 #include "wlwin.h"
 
-#define WIN_W 940
-#define WIN_H 580
+#define WIN_W 720
+#define WIN_H 560
 #define PAD 18
 #define HEAD_H 50
 #define ROW_H 34
@@ -43,7 +43,7 @@
 
 enum item {
     I_BAND0 = 0, I_PRE = EQ_BANDS,
-    I_ONOFF, I_PRESET, I_SAVE, I_DELETE, I_RESET, I_CARD, I_NOCLIP, I_VOLMUTE, I_VOL,
+    I_ONOFF, I_PRESET, I_SAVE, I_DELETE, I_RESET, I_CARD, I_NOCLIP, I_VOLMUTE, I_VOL, I_BAL, I_MONO,
     I_COUNT
 };
 
@@ -107,7 +107,7 @@ static void say(struct app *a, const char *fmt, ...)
 /* ================================================================ geometry ================================================================ */
 
 struct lay {
-    struct rc onoff, preset, save, del, reset, card, noclip, volmute, vol;
+    struct rc onoff, preset, save, del, reset, card, noclip, volmute, vol, bal, mono;
     struct rc graph;                    /* the curve */
     int tx0, ty0, ty1;                  /* the sliders: the first column's left edge, the track's top and bottom */
     int colw;
@@ -119,20 +119,24 @@ static void layout(const struct app *a, struct lay *L)
     int bw = a->win.bw, bh = a->win.bh;
     L->onoff = (struct rc){ bw - PAD - 104, 10, 104, 30 };
     int y = HEAD_H + 4;
-    L->preset = (struct rc){ PAD, y, 250, ROW_H };
-    L->save = (struct rc){ PAD + 258, y, 100, ROW_H };
-    L->del = (struct rc){ PAD + 366, y, 82, ROW_H };
-    L->reset = (struct rc){ PAD + 456, y, 74, ROW_H };
-    L->card = (struct rc){ PAD + 538, y, 138, ROW_H };
+    L->preset = (struct rc){ PAD, y, 200, ROW_H };
+    L->save = (struct rc){ PAD + 208, y, 100, ROW_H };
+    L->del = (struct rc){ PAD + 316, y, 82, ROW_H };
+    L->reset = (struct rc){ PAD + 406, y, 74, ROW_H };
+    L->card = (struct rc){ PAD + 488, y, 138, ROW_H };
+    int y3 = y + ROW_H + 8;                                             /* the second row: balance, mono, the clipping guard */
     int cw = lm_font_text_width("Prevent clipping") + 40;
-    L->noclip = (struct rc){ bw - PAD - cw, y, cw, ROW_H };
+    L->noclip = (struct rc){ bw - PAD - cw, y3, cw, ROW_H };
+    L->bal = (struct rc){ PAD + 64, y3, 210, ROW_H };                   /* (the track is inside it, the reading after it) */
+    int mw = lm_font_text_width("Mono") + 40;
+    L->mono = (struct rc){ L->bal.x + L->bal.w + 70, y3, mw, ROW_H };
     L->volmute = (struct rc){ PAD + 160, 10, 66, 30 };
     int vx = L->volmute.x + 66 + 10, vend = LM_MIN(vx + 300, L->onoff.x - 20 - 52);
     L->vol = (struct rc){ vx, 10, LM_MAX(60, vend - vx), 30 };             /* (the track is in the middle of it, the percent after it) */
     L->foot_y = bh - 34;
     L->tx0 = PAD + PRE_W + 14;
     L->colw = LM_MAX(34, (bw - PAD - L->tx0) / EQ_BANDS);
-    int top = y + ROW_H + 14;
+    int top = y3 + ROW_H + 14;
     int gh = LM_CLAMP((bh - top - 190) * 2 / 5, 70, 170);
     L->graph = (struct rc){ L->tx0, top, L->colw * EQ_BANDS, gh };
     L->ty0 = top + gh + 44;
@@ -155,6 +159,8 @@ static struct rc item_rect(const struct app *a, int item)
     case I_NOCLIP: return L.noclip;
     case I_VOLMUTE: return L.volmute;
     case I_VOL: return L.vol;
+    case I_BAL: return L.bal;
+    case I_MONO: return L.mono;
     case I_PRE: return (struct rc){ PAD, L.ty0 - 28, PRE_W, L.ty1 - L.ty0 + 56 };
     default: return (struct rc){ L.tx0 + item * L.colw, L.ty0 - 28, L.colw, L.ty1 - L.ty0 + 56 };
     }
@@ -219,6 +225,37 @@ static void vol_set(struct app *a, int percent)
 }
 
 static int vol_now(const struct app *a) { return a->mixer ? lm_mixer_state(a->mixer)->volume : 0; }
+
+static void changed(struct app *a);
+
+/* the balance a pointer at x means: steps of 5, and near the middle it is the middle */
+static int bal_at(const struct app *a, double x)
+{
+    struct lay L;
+    layout(a, &L);
+    double t = (x - (L.bal.x + 8)) / (double)(L.bal.w - 16);
+    int v = (int)lround((t * 2 - 1) * 100 / 5.0) * 5;
+    return LM_CLAMP(abs(v) <= 5 ? 0 : v, -100, 100);
+}
+
+static void bal_set(struct app *a, int v)
+{
+    v = LM_CLAMP(v, -100, 100);
+    if (v == a->e.balance)
+        return;
+    a->e.balance = v;
+    if (!a->e.enabled)
+        say(a, "The balance and mono work while the equalizer is On");
+    changed(a);
+}
+
+static void mono_toggle(struct app *a)
+{
+    a->e.mono = !a->e.mono;
+    if (!a->e.enabled)
+        say(a, "The balance and mono work while the equalizer is On");
+    changed(a);
+}
 
 static double *level_of(struct app *a, int item) { return item == I_PRE ? &a->e.preamp : &a->e.gain[item]; }
 
@@ -503,6 +540,35 @@ static void paint(struct wlwin *w)
         snprintf(pc, sizeof(pc), ok ? "%d%%" : "-", vol);
         wlwin_text(w, r.x + r.w + 8, r.y + (r.h - LM_FONT_H) / 2, pc, 1, ok ? lm_theme.text : lm_theme.text_dim, 0);
     }
+    /* the second row: the balance (the middle is a notch), the reading, mono */
+    {
+        struct rc r = L.bal;
+        wlwin_text(w, PAD, r.y + (r.h - LM_FONT_H) / 2, "Balance", 1, a->e.enabled ? lm_theme.text : lm_theme.text_dim, 0);
+        int tx = r.x + 8, tw = r.w - 16, ty = r.y + r.h / 2, mid = tx + tw / 2;
+        int kx = mid + (int)(tw / 2.0 * a->e.balance / 100.0);
+        uint32_t fill = a->e.enabled ? lm_theme.accent : lm_theme.text_dim;
+        wlwin_round_fill(w, tx, ty - 3, tw, 6, 3, lm_mix_rgb(lm_theme.button, lm_theme.background, 0.35));
+        if (kx != mid)
+            wlwin_fill(w, LM_MIN(kx, mid), ty - 3, abs(kx - mid), 6, fill);          /* from the middle to where it is */
+        wlwin_fill(w, mid - 1, ty - 9, 2, 18, lm_theme.text_dim);
+        wlwin_round_fill(w, kx - 8, ty - 8, 16, 16, 8, a->hover == I_BAL || a->drag == I_BAL ? lm_theme.text_bright : lm_theme.text);
+        char rd[24];
+        if (!a->e.balance)
+            snprintf(rd, sizeof(rd), "Centre");
+        else
+            snprintf(rd, sizeof(rd), "%s %d%%", a->e.balance < 0 ? "Left" : "Right", abs(a->e.balance));
+        wlwin_text(w, r.x + r.w + 8, r.y + (r.h - LM_FONT_H) / 2, rd, 1, a->e.balance ? lm_theme.text : lm_theme.text_dim, 0);
+        struct rc m = L.mono;
+        int bx = m.x + 4, by = m.y + (m.h - 18) / 2;
+        wlwin_round_fill(w, bx, by, 18, 18, 4, a->e.mono ? lm_theme.accent : lm_mix_rgb(lm_theme.button, lm_theme.background, 0.2));
+        if (a->e.mono) {
+            wlwin_fill(w, bx + 4, by + 9, 3, 3, lm_theme.ink);
+            wlwin_fill(w, bx + 6, by + 11, 3, 3, lm_theme.ink);
+            for (int k = 0; k < 6; k++)
+                wlwin_fill(w, bx + 8 + k, by + 10 - k, 2, 3, lm_theme.ink);
+        }
+        wlwin_text(w, bx + 28, m.y + (m.h - LM_FONT_H) / 2, "Mono", 1, lm_theme.text, 0);
+    }
     /* the presets */
     {
         struct rc r = L.preset;
@@ -575,7 +641,7 @@ static void paint(struct wlwin *w)
         bool msg = a->msg[0] && now_ms() - a->msg_ms < 5000;
         wlwin_text(w, PAD, fy + 2, msg ? a->msg : status, 1, msg ? lm_theme.text_bright : lm_theme.text_dim, w->bw - 2 * PAD);
         if (!msg) {
-            const char *keys = "Arrows: change a band   0: level it   Page Up / Down: presets   Space: on / off   + / -: volume   M: mute";
+            const char *keys = "Arrows: change a band   0: level it   Page Up / Down: presets   Space: on / off   + / -: volume   M: mute   [ ]: balance   O: mono";
             int kw = lm_font_text_width(keys);
             if (kw < w->bw - 2 * PAD - lm_font_text_width(status) - 30)
                 wlwin_text(w, w->bw - PAD - kw, fy + 2, keys, 1, lm_theme.text_dim, 0);
@@ -595,9 +661,10 @@ static void paint(struct wlwin *w)
             fprintf(f, "spec on=%d sparks=%d\n", a->spec != NULL, a->nsparks);
             for (int i = 0; a->spec && i < EQ_BANDS; i++)
                 fprintf(f, "level %d %.3f\n", i, eqspec_level(a->spec, i));
+            fprintf(f, "bal balance=%d mono=%d x=%d w=%d\n", a->e.balance, a->e.mono, L.bal.x + 8, L.bal.w - 16);
             fprintf(f, "vol ok=%d volume=%d mute=%d x=%d w=%d\n", vol_ok(a), vol_now(a), a->mixer ? lm_mixer_state(a->mixer)->mute : 0, a->vol_x, a->vol_w);
             fprintf(f, "track %d %d %d\n", L.ty0, db_y(a, 0), L.ty1);
-            static const char *const names[] = { "onoff", "preset", "save", "delete", "reset", "card", "noclip", "volmute", "volume" };
+            static const char *const names[] = { "onoff", "preset", "save", "delete", "reset", "card", "noclip", "volmute", "volume", "balance", "mono" };
             for (int i = I_ONOFF; i < I_COUNT; i++) {
                 struct rc r = item_rect(a, i);
                 fprintf(f, "btn %s %d %d %d %d\n", names[i - I_ONOFF], r.x, r.y, r.w, r.h);
@@ -627,6 +694,18 @@ static void press(struct app *a, int item, uint32_t time_ms)
     case I_NOCLIP:
         a->e.noclip = !a->e.noclip;
         changed(a);
+        break;
+    case I_MONO: mono_toggle(a); break;
+    case I_BAL:
+        if (a->click_item == I_BAL && (int64_t)time_ms - a->click_ms < lm_metrics.double_click_ms) {
+            bal_set(a, 0);                                          /* a double click: the middle */
+            a->click_item = -1;
+            break;
+        }
+        a->click_item = I_BAL;
+        a->click_ms = time_ms;
+        a->drag = I_BAL;
+        bal_set(a, bal_at(a, a->px));
         break;
     case I_VOLMUTE:
         if (vol_ok(a))
@@ -670,6 +749,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     case LM_WL_POINTER_EVT_MOTION:
         a->px = lm_fixed_to_double(args[1].f);
         a->py = lm_fixed_to_double(args[2].f);
+        if (a->drag == I_BAL) {
+            bal_set(a, bal_at(a, a->px));
+            w->redraw = true;
+            break;
+        }
         if (a->drag == I_VOL) {
             vol_set(a, lm_mixer_slider_value(a->vol_x, a->vol_w, a->px));
             w->redraw = true;
@@ -692,7 +776,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             if (h >= 0)
                 press(a, h, args[1].u);
         } else if (a->drag >= 0) {
-            if (a->drag != I_VOL)
+            if (a->drag != I_VOL && a->drag != I_BAL)
                 a->save_at = now_ms();
             a->drag = -1;
             w->redraw = true;
@@ -704,7 +788,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             h = hit(a, a->px, a->py);
             if (v == 0)
                 break;
-            if (h == I_VOL || h == I_VOLMUTE) {
+            if (h == I_BAL) {
+                bal_set(a, a->e.balance + (v < 0 ? -5 : 5));
+            } else if (h == I_VOL || h == I_VOLMUTE) {
                 vol_set(a, vol_now(a) + (v < 0 ? 5 : -5));
             } else if (h >= 0 && h <= I_PRE) {
                 set_level(a, h, *level_of(a, h) + (v < 0 ? STEP_DB : -STEP_DB));
@@ -788,6 +874,12 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         preset_menu(a);
     else if (c == 'r')
         reset_all(a);
+    else if (c == '[')
+        bal_set(a, a->e.balance - 5);
+    else if (c == ']')
+        bal_set(a, a->e.balance + 5);
+    else if (c == 'o')
+        mono_toggle(a);
     else if (c == 'm' && vol_ok(a))
         lm_mixer_toggle_master_mute(a->mixer);
     else if (c == '-' || c == '_')
@@ -940,7 +1032,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .close = win_close, .menu = menu_event };
     if (wlwin_connect(&a.win, "mellagui-equalizer", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Equalizer", "mellagui.equalizer", WIN_W, WIN_H, 900, 480) < 0)
+    if (wlwin_open(&a.win, "Equalizer", "mellagui.equalizer", WIN_W, WIN_H, 700, 480) < 0)
         return 1;
     char pidp[512];                                                 /* the card finds the window by this (it does not start a second one) */
     snprintf(pidp, sizeof(pidp), "%s/mellagui-equalizer.pid", getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/tmp");

@@ -26,6 +26,8 @@ struct eq {
     bool noclip;                        /* the preamp is lowered by the highest boost (a boosted sound that is too loud would clip) */
     double preamp;                      /* dB */
     double gain[EQ_BANDS];              /* dB */
+    int balance;                        /* -100 (left only) .. 100 (right only), 0 = the middle; not a part of a preset */
+    bool mono;                          /* both channels play what the two have together (the speakers' / the ears' own choice, not a part of a preset) */
     char preset[EQ_NAME];               /* the preset the gains came from ("" = none, the gains are the user's own) */
 };
 
@@ -56,6 +58,8 @@ bool eq_matches_preset(const struct eq *e);
 double eq_response_db(const struct eq *e, double hz);
 /* The highest boost of the curve (0 or more). */
 double eq_peak_db(const struct eq *e);
+/* How much of the channels the filter's gains are: the balance's gain of the left and right (1 = as it is, down to 0). */
+void eq_balance_gains(const struct eq *e, double *left, double *right);
 /* The preamp that is really used: the user's, less the highest boost when noclip is on. */
 double eq_effective_preamp(const struct eq *e);
 

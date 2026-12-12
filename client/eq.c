@@ -124,6 +124,10 @@ bool eq_load(struct eq *e)
             e->noclip = strcmp(v, "no") != 0;
         else if (!strcmp(k, "preamp"))
             e->preamp = clampd(atof(v), -EQ_MAX_DB, EQ_MAX_DB);
+        else if (!strcmp(k, "balance"))
+            e->balance = (int)clampd(atof(v), -100, 100);
+        else if (!strcmp(k, "mono"))
+            e->mono = !strcmp(v, "yes");
         else if (!strcmp(k, "gains"))
             parse_gains(v, e->gain);
         else if (!strcmp(k, "preset"))
@@ -146,7 +150,7 @@ bool eq_save(const struct eq *e)
     fprintf(f, "# mellagui-equalizer\nenabled = %s\nnoclip = %s\npreamp = %.2f\ngains =", e->enabled ? "yes" : "no", e->noclip ? "yes" : "no", e->preamp);
     for (int i = 0; i < EQ_BANDS; i++)
         fprintf(f, " %.2f", e->gain[i]);
-    fprintf(f, "\npreset = %s\n", e->preset);
+    fprintf(f, "\nbalance = %d\nmono = %s\npreset = %s\n", e->balance, e->mono ? "yes" : "no", e->preset);
     if (fclose(f) != 0) {
         unlink(tmp);
         return false;
@@ -404,6 +408,13 @@ double eq_peak_db(const struct eq *e)
     return peak;
 }
 
+void eq_balance_gains(const struct eq *e, double *left, double *right)
+{
+    double b = clampd(e->balance, -100, 100) / 100.0;
+    *left = b > 0 ? 1.0 - b : 1.0;                                      /* towards the right: the left one is turned down */
+    *right = b < 0 ? 1.0 + b : 1.0;
+}
+
 double eq_effective_preamp(const struct eq *e)
 {
     return e->preamp - (e->noclip ? eq_peak_db(e) : 0);
@@ -512,7 +523,9 @@ bool eq_conf_write(const struct eq *e, const char *path)
     FILE *f = fopen(tmp, "w");
     if (!f)
         return false;
-    double pre = pow(10.0, eq_effective_preamp(e) / 20.0);
+    double pre = pow(10.0, eq_effective_preamp(e) / 20.0), bl, br;
+    eq_balance_gains(e, &bl, &br);
+    double own = e->mono ? 0.5 : 1.0, other = e->mono ? 0.5 : 0.0;      /* mono: each side is half of this one and half of the other */
     fprintf(f,
             "# written by mellagui-equalizer: the filter that the equalizer is (pipewire -c this file)\n"
             "context.properties = { log.level = 2 }\n"
@@ -528,9 +541,13 @@ bool eq_conf_write(const struct eq *e, const char *path)
             "      media.name = \"MellaGUI Equalizer\"\n"
             "      filter.graph = {\n"
             "        nodes = [\n"
+            "          { type = builtin name = cpL label = copy }\n"
+            "          { type = builtin name = cpR label = copy }\n"
+            "          { type = builtin name = mixL label = mixer control = { \"Gain 1\" = %.3f \"Gain 2\" = %.3f } }\n"
+            "          { type = builtin name = mixR label = mixer control = { \"Gain 1\" = %.3f \"Gain 2\" = %.3f } }\n"
             "          { type = builtin name = preL label = linear control = { \"Mult\" = %.6f \"Add\" = 0.0 } }\n"
             "          { type = builtin name = preR label = linear control = { \"Mult\" = %.6f \"Add\" = 0.0 } }\n",
-            pre, pre);
+            own, other, other, own, pre * bl, pre * br);
     for (int i = 0; i < EQ_BANDS; i++) {
         const char *label = i == 0 ? "bq_lowshelf" : i == EQ_BANDS - 1 ? "bq_highshelf" : "bq_peaking";
         double q = i == 0 || i == EQ_BANDS - 1 ? SHELF_Q : BAND_Q;
@@ -538,7 +555,13 @@ bool eq_conf_write(const struct eq *e, const char *path)
             fprintf(f, "          { type = builtin name = eq%c_%d label = %s control = { \"Freq\" = %d.0 \"Q\" = %.3f \"Gain\" = %.2f } }\n", ch ? 'R' : 'L', i + 1,
                     label, eq_freq[i], q, e->gain[i]);
     }
-    fprintf(f, "        ]\n        links = [\n");
+    fprintf(f, "        ]\n        links = [\n"
+               "          { output = \"cpL:Out\" input = \"mixL:In 1\" }\n"
+               "          { output = \"cpR:Out\" input = \"mixL:In 2\" }\n"
+               "          { output = \"cpL:Out\" input = \"mixR:In 1\" }\n"
+               "          { output = \"cpR:Out\" input = \"mixR:In 2\" }\n"
+               "          { output = \"mixL:Out\" input = \"preL:In\" }\n"
+               "          { output = \"mixR:Out\" input = \"preR:In\" }\n");
     for (int ch = 0; ch < 2; ch++) {
         char c = ch ? 'R' : 'L';
         fprintf(f, "          { output = \"pre%c:Out\" input = \"eq%c_1:In\" }\n", c, c);
@@ -547,7 +570,7 @@ bool eq_conf_write(const struct eq *e, const char *path)
     }
     fprintf(f,
             "        ]\n"
-            "        inputs = [ \"preL:In\" \"preR:In\" ]\n"
+            "        inputs = [ \"cpL:In\" \"cpR:In\" ]\n"
             "        outputs = [ \"eqL_%d:Out\" \"eqR_%d:Out\" ]\n"
             "      }\n"
             "      audio.channels = 2\n"
@@ -736,8 +759,11 @@ static pid_t spawn_cli(int node, const struct eq *e)
     if (!find_exec(prog_name("MELLAGUI_PWCLI", "pw-cli"), prog, sizeof(prog)))
         return -1;
     static char params[4096];
-    double pre = pow(10.0, eq_effective_preamp(e) / 20.0);
-    int n = snprintf(params, sizeof(params), "{ params = [ \"preL:Mult\" %.6f \"preR:Mult\" %.6f", pre, pre);
+    double pre = pow(10.0, eq_effective_preamp(e) / 20.0), bl, br;
+    eq_balance_gains(e, &bl, &br);
+    double own = e->mono ? 0.5 : 1.0, other = e->mono ? 0.5 : 0.0;
+    int n = snprintf(params, sizeof(params), "{ params = [ \"preL:Mult\" %.6f \"preR:Mult\" %.6f \"mixL:Gain 1\" %.3f \"mixL:Gain 2\" %.3f \"mixR:Gain 1\" %.3f \"mixR:Gain 2\" %.3f", pre * bl, pre * br,
+                     own, other, other, own);
     for (int i = 0; i < EQ_BANDS && n < (int)sizeof(params) - 128; i++)
         n += snprintf(params + n, sizeof(params) - (size_t)n, " \"eqL_%d:Gain\" %.2f \"eqR_%d:Gain\" %.2f", i + 1, e->gain[i], i + 1, e->gain[i]);
     snprintf(params + n, sizeof(params) - (size_t)n, " ] }");
@@ -889,10 +915,12 @@ int eq_selftest(void)
     e.enabled = true;
     e.preamp = 2;
     e.gain[3] = -4.5;
+    e.balance = -30;
+    e.mono = true;
     snprintf(e.preset, sizeof(e.preset), "Rock");
     CHECK(eq_save(&e));
     struct eq r;
-    CHECK(eq_load(&r) && r.enabled && r.noclip && fabs(r.preamp - 2) < 0.01 && fabs(r.gain[3] + 4.5) < 0.01 && !strcmp(r.preset, "Rock"));
+    CHECK(eq_load(&r) && r.balance == -30 && r.mono && r.enabled && r.noclip && fabs(r.preamp - 2) < 0.01 && fabs(r.gain[3] + 4.5) < 0.01 && !strcmp(r.preset, "Rock"));
     CHECK(!eq_matches_preset(&r));
     CHECK(eq_user_delete("Another") && !eq_user_delete("Another") && eq_user_list(names, EQ_USER_MAX) == 1);
     /* the filter's configuration */
@@ -906,6 +934,31 @@ int eq_selftest(void)
     if (f)
         fclose(f);
     CHECK(strstr(text, "libpipewire-module-filter-chain") && strstr(text, "filter.smart = true") && strstr(text, "name = eqR_10 label = bq_highshelf"));
+    CHECK(strstr(text, "name = mixL label = mixer control = { \"Gain 1\" = 0.500 \"Gain 2\" = 0.500 }") && strstr(text, "inputs = [ \"cpL:In\" \"cpR:In\" ]"));
+    double bl, br;
+    eq_balance_gains(&e, &bl, &br);                                     /* -30: the right one is turned down to 70 % */
+    CHECK(fabs(bl - 1) < 1e-9 && fabs(br - 0.7) < 1e-9);
+    e.balance = 100;
+    eq_balance_gains(&e, &bl, &br);
+    CHECK(fabs(bl) < 1e-9 && fabs(br - 1) < 1e-9);
+    e.balance = 0;
+    e.mono = false;
+    CHECK(eq_conf_write(&e, conf));
+    f = fopen(conf, "r");
+    k = f ? fread(text, 1, sizeof(text) - 1, f) : 0;
+    text[k] = 0;
+    if (f)
+        fclose(f);
+    CHECK(strstr(text, "name = mixL label = mixer control = { \"Gain 1\" = 1.000 \"Gain 2\" = 0.000 }"));
+    e.enabled = true;
+    e.preamp = 2;
+    e.gain[3] = -4.5;
+    CHECK(eq_conf_write(&e, conf));
+    f = fopen(conf, "r");
+    k = f ? fread(text, 1, sizeof(text) - 1, f) : 0;
+    text[k] = 0;
+    if (f)
+        fclose(f);
     CHECK(strstr(text, "name = eqL_1 label = bq_lowshelf") && strstr(text, "\"Gain\" = -4.50") && strstr(text, "node.name = \"mellagui_eq\""));
     char cmd[PATH_MAX + 32];
     snprintf(cmd, sizeof(cmd), "rm -rf -- '%s'", dir);

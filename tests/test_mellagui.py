@@ -44509,6 +44509,8 @@ class TestEqualizer(Base):
                 st['btn'][n] = (int(x) + int(w) // 2, int(y) + int(h) // 2)
             elif k == 'track':
                 st['track'] = tuple(int(v) for v in rest.split())
+            elif k == 'bal':
+                st['bal'] = dict(kv.partition('=')[::2] for kv in rest.split(' '))
             elif k == 'vol':
                 st['vol'] = dict(kv.partition('=')[::2] for kv in rest.split(' '))
             elif k == 'spec':
@@ -44791,6 +44793,33 @@ class TestEqualizer(Base):
         self.assertGreater(lv.get(5, 0), 0.5)
         self.assertLess(lv.get(2, 1), 0.3)
         self.assertLess(lv.get(8, 1), 0.3)
+
+    def test_the_balance_and_mono_go_to_the_filter(self):
+        self.write_conf('enabled = yes\nnoclip = no\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\npreset = Flat\n')
+        self.launch()
+        self.wait_lines(self.log, 'start -c')
+        conf = '\n'.join(self.lines(self.log + '.conf'))
+        self.assertIn('name = mixL label = mixer control = { "Gain 1" = 1.000 "Gain 2" = 0.000 }', conf)
+        st = self.wait(lambda s: s['bal']['balance'] == '0')
+        x, w = int(st['bal']['x']), int(st['bal']['w'])
+        y = st['btn']['balance'][1]
+        self.click(x + w * 3 // 4, y)                                           # three quarters along: 50 % to the right
+        self.wait(lambda s: s['bal']['balance'] == '50')
+        self.wait_lines(self.log + '.cli', '"preL:Mult" 0.500000 "preR:Mult" 1.000000')     # the left one is turned down to half
+        self.click(x + w // 2, y)                                               # (the middle is a notch)
+        self.wait(lambda s: s['bal']['balance'] == '0')
+        self.click(*st['btn']['mono'])
+        self.wait(lambda s: s['bal']['mono'] == '1')
+        self.wait_lines(self.log + '.cli', '"mixL:Gain 1" 0.500 "mixL:Gain 2" 0.500 "mixR:Gain 1" 0.500 "mixR:Gain 2" 0.500')
+        self.key(27)                                                            # "]": balance 5 more... a step of 5 is inside the notch
+        self.key(27)
+        self.wait(lambda s: s['bal']['balance'] == '10')
+        self.key(24)                                                            # "o": mono off
+        self.wait(lambda s: s['bal']['mono'] == '0')
+        time.sleep(1.0)                                                         # (the save)
+        text = '\n'.join(self.lines(os.path.join(self.cfg, 'mellagui', 'equalizer.conf')))
+        self.assertIn('balance = 10', text)
+        self.assertIn('mono = no', text)
 
     def test_it_needs_pipewire(self):
         self.launch(env={'MELLAGUI_PIPEWIRE': 'none'})

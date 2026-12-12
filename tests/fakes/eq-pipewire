@@ -1,0 +1,6 @@
+#!/bin/sh
+# A fake `pipewire -c CONF` for the equalizer's tests: keeps a copy of the configuration and a note of its start, then stays until it is asked to end.
+[ -n "$FAKE_EQ_LOG" ] && { cp "$2" "$FAKE_EQ_LOG.conf"; echo "start $*" >> "$FAKE_EQ_LOG"; }
+[ -n "$FAKE_EQ_FAIL" ] && exit 1
+trap 'echo stop >> "$FAKE_EQ_LOG"; exit 0' TERM
+while :; do sleep 0.2; done

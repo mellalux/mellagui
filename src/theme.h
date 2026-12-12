@@ -136,6 +136,7 @@
     X("icon-photos",          icon_photos,       0xe0892e) /* the photo album */ \
     X("icon-draughts",        icon_draughts,     0xb5543a) /* the draughts game */ \
     X("icon-gomoku",          icon_gomoku,       0x2e6f8e) /* the gomoku game */ \
+    X("icon-equalizer",       icon_equalizer,    0x7a5ab5) /* the equalizer */ \
     X("icon-stocks",          icon_stocks,       0x2f9a6a) /* the stocks */ \
     X("icon-blocks",          icon_blocks,       0x1c8fd6) /* the tetris game */ \
     X("icon-chess",           icon_chess,        0x6d4c9f) /* the chess game */ \

@@ -34,6 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -231,6 +232,10 @@ struct app {
     /* the remote */
     int rfd;
     char sock_path[108];
+    /* no window: the music goes on and the card drives it (see "the session") */
+    bool want_bg;                       /* the window was closed while music plays and the card is on the desktop */
+    bool want_show;                     /* (no window) the card asked for it */
+    bool scanned;                       /* the library was read once in this process */
 };
 
 static const char *g_dump;
@@ -4368,8 +4373,10 @@ static void now_write(struct app *a, bool gone)
     runtime_file("mellagui-music.now", path, sizeof(path));
     if (gone) {
         unlink(path);
-        runtime_file("mellagui-music.cover.ppm", path, sizeof(path));
-        unlink(path);
+        if (a->qcur < 0) {                                              /* (a remembered song keeps its cover for the card: see the session) */
+            runtime_file("mellagui-music.cover.ppm", path, sizeof(path));
+            unlink(path);
+        }
         return;
     }
     if (a->qcur >= 0)
@@ -4499,8 +4506,12 @@ static void remote_read(struct app *a)
             remote_files(a, args, n, true);
         else if (!strcmp(buf, "seek") && n >= 1)                       /* the card's time bar */
             seek_to(a, atof(args[0]));
-        else if (!strcmp(buf, "show"))                                  /* the card: the window to the front */
-            wlwin_raise(&a->win);
+        else if (!strcmp(buf, "show")) {                                /* the card: the window to the front (none: open it) */
+            if (a->win.c)
+                wlwin_raise(&a->win);
+            else
+                a->want_show = true;
+        }
         a->win.redraw = true;
     }
 }
@@ -4518,8 +4529,198 @@ static void remote_files(struct app *a, const char *const *files, int n, bool pl
     }
     if (play && a->nq > first) {
         play_index(a, first);
-        set_view(a, V_QUEUE);
+        if (a->win.c)
+            set_view(a, V_QUEUE);
     }
+}
+
+
+/* ================================================================ the session: what was playing, and no window ================================================================ */
+
+/* $XDG_CONFIG_HOME/mellagui/music-session: the queue, the song and the place, written when the player ends (or goes on without a window). The next
+ * player gets them back (paused), and the card shows them while no player runs; its Play starts a player without a window (--background). Same
+ * key=value lines as the .now file for the card, then one `song=PATH TAB TITLE TAB ARTIST TAB ALBUM TAB MS` line for each song of the queue. */
+#define SESSION_MAX 10000
+
+static void session_path(char *out, size_t n)
+{
+    char d[PATH_MAX - 32];
+    conf_dir(d, sizeof(d));
+    snprintf(out, n, "%s/music-session", d);
+}
+
+static void session_field(char *dst, size_t n, const char *s)
+{
+    one_line(dst, n, s);
+    for (char *c = dst; *c; c++)
+        if (*c == '\t')
+            *c = ' ';
+}
+
+static bool session_song_ok(const struct qitem *q)
+{
+    return !strpbrk(q->path, "\t\n\r");
+}
+
+static void session_save(struct app *a)
+{
+    if (a->rfd < 0)                                                     /* (only the player that has the socket: a second window is not the player) */
+        return;
+    char path[PATH_MAX], tmp[PATH_MAX + 8];
+    session_path(path, sizeof(path));
+    if (a->nq <= 0) {
+        unlink(path);
+        return;
+    }
+    char d[PATH_MAX];
+    conf_dir(d, sizeof(d));
+    make_dirs(d);
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return;
+    int cur = -1, n = 0;
+    for (int i = 0; i < a->nq && n < SESSION_MAX; i++) {
+        if (!session_song_ok(&a->q[i]))
+            continue;
+        if (i == a->qcur)
+            cur = n;
+        n++;
+    }
+    char title[400] = "", artist[200] = "", album[200] = "";
+    double len = 0;
+    if (cur >= 0) {
+        session_field(title, sizeof(title), a->q[a->qcur].title);
+        session_field(artist, sizeof(artist), a->q[a->qcur].artist);
+        session_field(album, sizeof(album), a->q[a->qcur].album);
+        len = a->q[a->qcur].ms / 1000.0;
+    }
+    fprintf(f, "state=paused\nqueue=%d\ncurrent=%d\npos=%.3f\nlength=%.3f\ntitle=%s\nartist=%s\nalbum=%s\n", n, cur, cur >= 0 ? position(a) : 0.0, len, title,
+            artist, album);
+    int k = 0;
+    for (int i = 0; i < a->nq && k < n; i++) {
+        const struct qitem *q = &a->q[i];
+        if (!session_song_ok(q))
+            continue;
+        char t[400], ar[200], al[200];
+        session_field(t, sizeof(t), q->title);
+        session_field(ar, sizeof(ar), q->artist);
+        session_field(al, sizeof(al), q->album);
+        fprintf(f, "song=%s\t%s\t%s\t%s\t%u\n", q->path, t, ar, al, (unsigned)q->ms);
+        k++;
+    }
+    if (fclose(f) == 0)
+        rename(tmp, path);
+    else
+        unlink(tmp);
+}
+
+/* The queue and the place of the last session, paused. False when there is none (or nothing of it can be played). */
+static bool session_restore(struct app *a)
+{
+    char path[PATH_MAX];
+    session_path(path, sizeof(path));
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return false;
+    char *line = NULL;
+    size_t cap = 0;
+    int cur = -1, idx = 0, mapped = -1;
+    double pos = 0;
+    while (getline(&line, &cap, f) > 0) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strncmp(line, "current=", 8)) {
+            cur = atoi(line + 8);
+        } else if (!strncmp(line, "pos=", 4)) {
+            pos = atof(line + 4);
+        } else if (!strncmp(line, "song=", 5) && idx < SESSION_MAX) {
+            char *fld[5] = { line + 5, NULL, NULL, NULL, NULL };
+            int nf = 1;
+            for (char *c = line + 5; *c && nf < 5; c++)
+                if (*c == '\t') {
+                    *c = 0;
+                    fld[nf++] = c + 1;
+                }
+            if (nf < 5)
+                continue;
+            int at = idx++;
+            if (fld[0][0] == '/' && access(fld[0], R_OK) < 0)           /* (a file that is gone: left out) */
+                continue;
+            if (at == cur)
+                mapped = a->nq;
+            q_add(a, a->nq, fld[0], fld[1], fld[2], fld[3], (uint32_t)strtoul(fld[4], NULL, 10));
+        }
+    }
+    free(line);
+    fclose(f);
+    if (a->nq == 0)
+        return false;
+    a->qcur = mapped;
+    a->paused = mapped >= 0;
+    a->paused_at = mapped >= 0 ? LM_MAX(0.0, pos) : 0;
+    make_order(a);
+    if (mapped >= 0)
+        now_cover(a);
+    return true;
+}
+
+/* The window was closed (the X button, not Ctrl+Q): when music plays and the card is on the desktop, the player goes on without a window. */
+static bool win_close(struct wlwin *w)
+{
+    struct app *a = w->data;
+    a->want_bg = a->rfd >= 0 && a->qcur >= 0 && !a->paused && card_pid() != 0;
+    return true;
+}
+
+static const struct wlwin_ops g_ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event,
+                                        .close = win_close };
+
+static void window_drop(struct app *a)
+{
+    wlclip_release(&a->clip);
+    memset(&a->clip, 0, sizeof(a->clip));
+    if (a->win.pixels)
+        munmap(a->win.pixels, a->win.map_size);
+    free(a->win.last);
+    wlwin_destroy(&a->win);
+    memset(&a->win, 0, sizeof(a->win));
+}
+
+static int window_open(struct app *a, int w, int h)
+{
+    if (wlwin_connect(&a->win, "mellagui-music", &g_ops, a) < 0)
+        return -1;
+    wlclip_attach(&a->clip, &a->win);
+    if (wlwin_open(&a->win, "Music", "mellagui.music", w, h, 640, 480) < 0)
+        return -1;
+    a->win.redraw = true;
+    return 0;
+}
+
+/* Without a window: the music plays, the card's words come through the socket. True = the window is asked for (open it), false = the end (paused,
+ * stopped, SIGTERM). */
+static bool bg_loop(struct app *a)
+{
+    while (!g_term) {
+        int64_t now = now_ms();
+        player_tick(a, now);
+        now_write(a, false);
+        if (a->want_show) {
+            a->want_show = false;
+            return true;
+        }
+        if (a->qcur < 0 || (a->paused && !a->next_at && !a->np))
+            return false;
+        struct pollfd pf[1 + TVPLAY_NPOLL];
+        int timeout = -1;
+        pf[0] = (struct pollfd){ .fd = a->rfd, .events = POLLIN };
+        int n = 1 + tvplay_poll(a->pl, pf + 1, now, &timeout);
+        if (timeout < 0 || timeout > 100)
+            timeout = 100;
+        if (poll(pf, (nfds_t)n, timeout) > 0 && (pf[0].revents & POLLIN))
+            remote_read(a);
+    }
+    return false;
 }
 
 /* ================================================================ main ================================================================ */
@@ -4579,6 +4780,7 @@ int main(int argc, char **argv)
     enum view view = V_ALBUMS;
     const char *files[256];
     int nfiles = 0;
+    const char *bg_word = NULL;                                         /* --background WORD: no window; the last session goes on (play|next|previous) */
     for (int i = 1; i < argc; i++) {
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(argv[i], "--selftest"))
@@ -4593,7 +4795,10 @@ int main(int argc, char **argv)
             fprintf(stderr, "mellagui-music: --remote play-pause|play|pause|next|previous|stop\n");
             return 2;
         }
-        if (!strcmp(argv[i], "--size") && v && sscanf(v, "%dx%d", &win_w, &win_h) == 2 && win_w >= 300 && win_h >= 300) {
+        if (!strcmp(argv[i], "--background") && v && (!strcmp(v, "play") || !strcmp(v, "next") || !strcmp(v, "previous"))) {
+            bg_word = v;
+            i++;
+        } else if (!strcmp(argv[i], "--size") && v && sscanf(v, "%dx%d", &win_w, &win_h) == 2 && win_w >= 300 && win_h >= 300) {
             i++;
         } else if (!strcmp(argv[i], "--view") && v) {
             view = !strcmp(v, "artists") ? V_ARTISTS : !strcmp(v, "songs") ? V_SONGS : !strcmp(v, "queue") ? V_QUEUE : !strcmp(v, "playlists") ? V_LISTS : V_ALBUMS;
@@ -4601,7 +4806,7 @@ int main(int argc, char **argv)
         } else if (argv[i][0] != '-' && nfiles < 256) {
             files[nfiles++] = argv[i];
         } else {
-            fprintf(stderr, "usage: mellagui-music [--size WxH] [--view albums|artists|songs|queue|playlists] [FILE ...] | --remote CMD | --selftest\n");
+            fprintf(stderr, "usage: mellagui-music [--size WxH] [--view albums|artists|songs|queue|playlists] [FILE ...] | --background play|next|previous | --remote CMD | --selftest\n");
             return 2;
         }
     }
@@ -4653,55 +4858,84 @@ int main(int argc, char **argv)
     wlhelp_init(&a.help, HELP, WLHELP_N(HELP));
     wlpicker_init(&a.pick, no_files);
     remote_listen(&a);
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event };
-    if (wlwin_connect(&a.win, "mellagui-music", &ops, &a) < 0)
-        return 1;
-    wlclip_attach(&a.clip, &a.win);
-    if (wlwin_open(&a.win, "Music", "mellagui.music", win_w, win_h, 640, 480) < 0)
-        return 1;
-    set_view(&a, view);
-    scan_start(&a);
-    if (nfiles)
-        remote_files(&a, files, nfiles, true);
-    while (a.win.running && !g_term) {
-        if (!wlwin_step(&a.win, 0))
-            break;
-        int64_t now = now_ms();
-        if (player_tick(&a, now))
-            a.win.redraw = true;
-        now_write(&a, false);
-        if (now - a.card_ms >= 3000) {                                  /* the card may have been closed elsewhere */
-            a.card_ms = now;
-            bool on = card_pid() != 0;
-            if (on != a.card_on) {
-                a.card_on = on;
-                a.win.redraw = true;
-            }
-        }
-        scan_step(&a);
-        if (a.msg[0] && now - a.msg_ms >= 4000 && now - a.msg_ms < 4300)
-            a.win.redraw = true;
-        struct wlrail L;
-        rails(&a, &L);
-        int timeout = wlrail_loop(&a.win, &a.ran, &L, a.hover, -1);
-        struct pollfd pf[2 + TVPLAY_NPOLL];
-        pf[0] = (struct pollfd){ .fd = wlc_fd(a.win.c), .events = POLLIN };
-        int n = 1;
-        if (a.rfd >= 0)
-            pf[n++] = (struct pollfd){ .fd = a.rfd, .events = POLLIN };
-        n += tvplay_poll(a.pl, pf + n, now, &timeout);
-        int want = a.scan.on ? (a.scan.nd ? 1 : 50) : a.pl && !a.paused ? 100 : a.next_at || a.np ? 100 : 3000;
-        if (a.np)
-            want = LM_MIN(want, 50);
-        if (a.msg[0] && now - a.msg_ms < 4300)
-            want = LM_MIN(want, 300);
-        if (timeout < 0 || timeout > want)
-            timeout = want;
-        if (a.win.redraw && a.win.configured && !a.win.buffer_busy)
-            timeout = 0;
-        if (poll(pf, (nfds_t)n, timeout) > 0 && a.rfd >= 0 && (pf[1].revents & POLLIN))
-            remote_read(&a);
+    if (bg_word) {                                                      /* the card's Play with no player: the last session, without a window */
+        if (a.rfd < 0)                                                  /* (a player runs already: it gets the word) */
+            return remote_send(bg_word, strlen(bg_word) + 1) ? 0 : 1;
+        if (!session_restore(&a) || a.qcur < 0)
+            return 1;
+        if (!strcmp(bg_word, "play"))
+            start_at(&a, a.paused_at);
+        else
+            step_song(&a, !strcmp(bg_word, "next") ? 1 : -1, true);
+        a.want_bg = true;
+    } else {
+        if (!nfiles && a.rfd >= 0)
+            session_restore(&a);
+        if (window_open(&a, win_w, win_h) < 0)
+            return 1;
+        set_view(&a, view);
+        scan_start(&a);
+        a.scanned = true;
+        if (nfiles)
+            remote_files(&a, files, nfiles, true);
     }
+    for (;;) {
+        while (a.win.c && a.win.running && !g_term) {
+            if (!wlwin_step(&a.win, 0))
+                break;
+            int64_t now = now_ms();
+            if (player_tick(&a, now))
+                a.win.redraw = true;
+            now_write(&a, false);
+            if (now - a.card_ms >= 3000) {                                  /* the card may have been closed elsewhere */
+                a.card_ms = now;
+                bool on = card_pid() != 0;
+                if (on != a.card_on) {
+                    a.card_on = on;
+                    a.win.redraw = true;
+                }
+            }
+            scan_step(&a);
+            if (a.msg[0] && now - a.msg_ms >= 4000 && now - a.msg_ms < 4300)
+                a.win.redraw = true;
+            struct wlrail L;
+            rails(&a, &L);
+            int timeout = wlrail_loop(&a.win, &a.ran, &L, a.hover, -1);
+            struct pollfd pf[2 + TVPLAY_NPOLL];
+            pf[0] = (struct pollfd){ .fd = wlc_fd(a.win.c), .events = POLLIN };
+            int n = 1;
+            if (a.rfd >= 0)
+                pf[n++] = (struct pollfd){ .fd = a.rfd, .events = POLLIN };
+            n += tvplay_poll(a.pl, pf + n, now, &timeout);
+            int want = a.scan.on ? (a.scan.nd ? 1 : 50) : a.pl && !a.paused ? 100 : a.next_at || a.np ? 100 : 3000;
+            if (a.np)
+                want = LM_MIN(want, 50);
+            if (a.msg[0] && now - a.msg_ms < 4300)
+                want = LM_MIN(want, 300);
+            if (timeout < 0 || timeout > want)
+                timeout = want;
+            if (a.win.redraw && a.win.configured && !a.win.buffer_busy)
+                timeout = 0;
+            if (poll(pf, (nfds_t)n, timeout) > 0 && a.rfd >= 0 && (pf[1].revents & POLLIN))
+                remote_read(&a);
+        }
+        if (g_term || !a.want_bg)
+            break;
+        a.want_bg = false;                                              /* the window is gone, the music goes on: the card is its window now */
+        session_save(&a);
+        if (a.win.c)
+            window_drop(&a);
+        if (!bg_loop(&a))
+            break;
+        if (window_open(&a, win_w, win_h) < 0)                          /* the card asked for the window */
+            break;
+        set_view(&a, a.view);
+        if (!a.scanned) {
+            scan_start(&a);
+            a.scanned = true;
+        }
+    }
+    session_save(&a);
     stop_ffmpeg(&a);
     stream_release(&a);
     now_write(&a, true);
@@ -4712,7 +4946,8 @@ int main(int argc, char **argv)
         close(a.rfd);
         unlink(a.sock_path);
     }
-    wlwin_destroy(&a.win);
+    if (a.win.c)
+        wlwin_destroy(&a.win);
     lib_clear(&a.lib);
     lib_clear(&a.scan.lib);
     return 0;

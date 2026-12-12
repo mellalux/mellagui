@@ -38,6 +38,7 @@
 #include <unistd.h>
 
 #include "audio.h"
+#include "eq.h"
 #include "font.h"
 #include "keymap.h"
 #include "loop.h"
@@ -66,7 +67,7 @@
 #define CLIP_MAX 50
 #define CLIP_LEN 124
 
-enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER, G_MUSIC, G_PRICE, G_STOCKS };
+enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER, G_MUSIC, G_PRICE, G_STOCKS, G_EQ };
 
 struct app {
     struct wlwin win;
@@ -137,6 +138,9 @@ struct app {
     /* music: what mellagui-music plays ($XDG_RUNTIME_DIR/mellagui-music.now and .cover.ppm) */
     struct {
         bool have;                      /* a player runs and said what it does */
+        bool saved;                     /* no player, but the last session is remembered (music-session): its song shows, Play starts it */
+        int64_t smtime_ns;
+        off_t ssize;
         char state[16], title[400], artist[200], album[200], repeat[8];
         double length, pos;
         int64_t at;                     /* CLOCK_REALTIME ms of pos */
@@ -150,6 +154,13 @@ struct app {
         bool seeking;                   /* the time bar is being dragged */
         double seek_to;
     } mu;
+    /* equalizer: the state of mellagui-equalizer (equalizer.conf), driven from here */
+    struct {
+        struct eq e;
+        long long stamp;
+        int hover;
+        int64_t ms;
+    } eqc;
     /* text: the output of a program, shown in a card (mellagui-gadget text NAME ... -- PROGRAM ARGS) */
     char name[25];
     char title[48];
@@ -193,6 +204,8 @@ static const char *kind_name(enum kind k)
         return "price";
     if (k == G_STOCKS)
         return "stocks";
+    if (k == G_EQ)
+        return "equalizer";
     return k == G_CLIP ? "clipboard" : k == G_MIXER ? "mixer" : k == G_SYS ? "system" : "smart";
 }
 
@@ -232,6 +245,9 @@ static void dump_state(struct app *a)
     } else if (a->kind == G_MUSIC) {
         void music_dump(struct app *, FILE *);
         music_dump(a, f);
+    } else if (a->kind == G_EQ) {
+        void eqc_dump(struct app *, FILE *);
+        eqc_dump(a, f);
     } else if (a->kind == G_STOCKS) {
         void stocks_dump(struct app *, FILE *);
         stocks_dump(a, f);
@@ -1818,7 +1834,7 @@ static bool music_send(const char *cmd, const char *arg)
     return ok;
 }
 
-static void music_start_player(void)
+static void music_start_player(const char *background)
 {
     pid_t child = fork();
     if (child == 0) {
@@ -1832,8 +1848,13 @@ static void music_start_player(void)
             if (slash) {
                 *slash = 0;
                 snprintf(prog, sizeof(prog), "%s/mellagui-music", self);
-                execl(prog, "mellagui-music", (char *)NULL);
+                if (background)
+                    execl(prog, "mellagui-music", "--background", background, (char *)NULL);
+                else
+                    execl(prog, "mellagui-music", (char *)NULL);
             }
+            if (background)
+                execlp("mellagui-music", "mellagui-music", "--background", background, (char *)NULL);
             execlp("mellagui-music", "mellagui-music", (char *)NULL);
             _exit(127);
         }
@@ -1874,6 +1895,76 @@ static void music_cover_load(struct app *a)
     fclose(f);
 }
 
+/* The key=value lines of the player's .now file or of the session file. False when it cannot be opened. */
+static bool music_parse(struct app *a, const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return false;
+    char line[700];
+    a->mu.title[0] = a->mu.artist[0] = a->mu.album[0] = 0;
+    a->mu.cover = 0;
+    a->mu.pid = 0;
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\n")] = 0;
+        char *eq = strchr(line, '=');
+        if (!eq)
+            continue;
+        *eq = 0;
+        const char *k = line, *v = eq + 1;
+        if (!strcmp(k, "pid")) a->mu.pid = atoi(v);
+        else if (!strcmp(k, "state")) snprintf(a->mu.state, sizeof(a->mu.state), "%s", v);
+        else if (!strcmp(k, "title")) snprintf(a->mu.title, sizeof(a->mu.title), "%s", v);
+        else if (!strcmp(k, "artist")) snprintf(a->mu.artist, sizeof(a->mu.artist), "%s", v);
+        else if (!strcmp(k, "album")) snprintf(a->mu.album, sizeof(a->mu.album), "%s", v);
+        else if (!strcmp(k, "length")) a->mu.length = atof(v);
+        else if (!strcmp(k, "pos")) a->mu.pos = atof(v);
+        else if (!strcmp(k, "at")) a->mu.at = atoll(v);
+        else if (!strcmp(k, "cover")) a->mu.cover = atoi(v);
+        else if (!strcmp(k, "shuffle")) a->mu.shuffle = atoi(v);
+        else if (!strcmp(k, "repeat")) snprintf(a->mu.repeat, sizeof(a->mu.repeat), "%s", v);
+        else if (!strcmp(k, "queue")) a->mu.queue = atoi(v);
+        else if (!strncmp(k, "song", 5)) break;                         /* (the session's list of songs: the head has all the card needs) */
+    }
+    fclose(f);
+    return true;
+}
+
+/* no player: the last session (mellagui-music's music-session in the config folder), read again when it changed */
+static void music_saved_read(struct app *a)
+{
+    const char *x = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+    char path[PATH_MAX];
+    if (x && *x)
+        snprintf(path, sizeof(path), "%.3000s/mellagui/music-session", x);
+    else
+        snprintf(path, sizeof(path), "%.3000s/.config/mellagui/music-session", home ? home : "/tmp");
+    struct stat st;
+    if (stat(path, &st) < 0) {
+        if (a->mu.saved)
+            a->win.redraw = true;
+        a->mu.saved = false;
+        a->mu.smtime_ns = 0;
+        return;
+    }
+    int64_t m = (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec;
+    if (m == a->mu.smtime_ns && st.st_size == a->mu.ssize)
+        return;
+    a->mu.smtime_ns = m;
+    a->mu.ssize = st.st_size;
+    a->win.redraw = true;
+    if (!music_parse(a, path)) {
+        a->mu.saved = false;
+        return;
+    }
+    a->mu.saved = a->mu.title[0] != 0;
+    snprintf(a->mu.state, sizeof(a->mu.state), "paused");
+    a->mu.at = 0;
+    a->mu.cover = 1 << 30;                                              /* (its own number: the cover file of the song that was playing) */
+    if (a->mu.saved)
+        music_cover_load(a);
+}
+
 /* the player's file again when it changed; nothing when the player is gone */
 static void music_read(struct app *a)
 {
@@ -1887,32 +1978,7 @@ static void music_read(struct app *a)
     } else if ((int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec != a->mu.mtime_ns || st.st_size != a->mu.size) {
         a->mu.mtime_ns = (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec;
         a->mu.size = st.st_size;
-        FILE *f = fopen(path, "r");
-        if (f) {
-            char line[700];
-            a->mu.title[0] = a->mu.artist[0] = a->mu.album[0] = 0;
-            a->mu.cover = 0;
-            while (fgets(line, sizeof(line), f)) {
-                line[strcspn(line, "\n")] = 0;
-                char *eq = strchr(line, '=');
-                if (!eq)
-                    continue;
-                *eq = 0;
-                const char *k = line, *v = eq + 1;
-                if (!strcmp(k, "pid")) a->mu.pid = atoi(v);
-                else if (!strcmp(k, "state")) snprintf(a->mu.state, sizeof(a->mu.state), "%s", v);
-                else if (!strcmp(k, "title")) snprintf(a->mu.title, sizeof(a->mu.title), "%s", v);
-                else if (!strcmp(k, "artist")) snprintf(a->mu.artist, sizeof(a->mu.artist), "%s", v);
-                else if (!strcmp(k, "album")) snprintf(a->mu.album, sizeof(a->mu.album), "%s", v);
-                else if (!strcmp(k, "length")) a->mu.length = atof(v);
-                else if (!strcmp(k, "pos")) a->mu.pos = atof(v);
-                else if (!strcmp(k, "at")) a->mu.at = atoll(v);
-                else if (!strcmp(k, "cover")) a->mu.cover = atoi(v);
-                else if (!strcmp(k, "shuffle")) a->mu.shuffle = atoi(v);
-                else if (!strcmp(k, "repeat")) snprintf(a->mu.repeat, sizeof(a->mu.repeat), "%s", v);
-                else if (!strcmp(k, "queue")) a->mu.queue = atoi(v);
-            }
-            fclose(f);
+        if (music_parse(a, path)) {
             a->mu.have = a->mu.pid > 0;
             if (a->mu.cover != a->mu.cover_loaded)
                 music_cover_load(a);
@@ -1921,8 +1987,22 @@ static void music_read(struct app *a)
     }
     if (a->mu.have && kill(a->mu.pid, 0) < 0 && errno == ESRCH)        /* (a player that crashed leaves its file) */
         a->mu.have = false;
+    if (a->mu.have) {
+        a->mu.saved = false;
+        a->mu.smtime_ns = 0;                                            /* (the session is read again when the player ends) */
+    } else {
+        if (had)
+            a->mu.saved = false;
+        music_saved_read(a);
+    }
     if (had != a->mu.have)
         a->win.redraw = true;
+}
+
+/* nothing to show: no player and nothing remembered, or a player with nothing */
+static bool music_idle(const struct app *a)
+{
+    return a->mu.have ? !strcmp(a->mu.state, "stopped") : !a->mu.saved;
 }
 
 static double music_pos(const struct app *a)
@@ -2146,7 +2226,7 @@ static void paint_music(struct app *a)
     struct music_lay L;
     music_layout(a, &L);
     int hov = a->in ? a->mu.hover : -1;
-    if (!a->mu.have || !strcmp(a->mu.state, "stopped")) {
+    if (music_idle(a)) {
         rr(w, L.cover, 8, veil_mix(0x18));
         for (int i = 0; i < 2; i++) {                                   /* a note in the empty square */
             int cx = L.cover.x + L.cover.w / 2 - 6 + i * 14, cy = L.cover.y + L.cover.h / 2 + 8 - i * 3;
@@ -2205,8 +2285,7 @@ static int music_hit(const struct app *a, double x, double y)
 {
     struct music_lay L;
     music_layout(a, &L);
-    bool idle = !a->mu.have || !strcmp(a->mu.state, "stopped");
-    if (idle)
+    if (music_idle(a))
         return in_rect(L.btn[MB_OPEN], x, y) ? MB_OPEN : -1;
     for (int i = 0; i < MB_COUNT; i++)
         if (i != MB_OPEN && in_rect(L.btn[i], x, y))
@@ -2238,8 +2317,8 @@ void music_dump(struct app *a, FILE *f)
 {
     struct music_lay L;
     music_layout(a, &L);
-    fprintf(f, "music have=%d state=%s pos=%.1f length=%.1f cover=%d covered=%dx%d w=%d h=%d zoom=%d\n", a->mu.have, a->mu.have ? a->mu.state : "-",
-            music_pos(a), a->mu.length, a->mu.cover, a->mu.cw, a->mu.ch, a->win.bw, a->win.bh, a->zoom);
+    fprintf(f, "music have=%d state=%s pos=%.1f length=%.1f cover=%d covered=%dx%d w=%d h=%d zoom=%d saved=%d\n", a->mu.have, a->mu.have ? a->mu.state : "-",
+            music_pos(a), a->mu.length, a->mu.cover, a->mu.cw, a->mu.ch, a->win.bw, a->win.bh, a->zoom, a->mu.saved);
     fprintf(f, "now %s\t%s\t%s\n", a->mu.title, a->mu.artist, a->mu.album);
     static const char *const names[MB_COUNT] = { "prev", "play", "next", "bar", "open" };
     for (int i = 0; i < MB_COUNT; i++)
@@ -2254,15 +2333,24 @@ static bool music_press(struct app *a, uint32_t serial, uint32_t time_ms)
         return false;
     int b = music_hit(a, a->px, a->py);
     switch (b) {
-    case MB_PREV: music_send("previous", NULL); break;
-    case MB_PLAY: music_send("play-pause", NULL); break;
-    case MB_NEXT: music_send("next", NULL); break;
+    case MB_PREV:
+        if (!music_send("previous", NULL) && a->mu.saved)               /* no player: the remembered one starts, without a window */
+            music_start_player("previous");
+        break;
+    case MB_PLAY:
+        if (!music_send("play-pause", NULL) && a->mu.saved)
+            music_start_player("play");
+        break;
+    case MB_NEXT:
+        if (!music_send("next", NULL) && a->mu.saved)
+            music_start_player("next");
+        break;
     case MB_OPEN:
         if (!a->mu.have || !music_send("show", NULL))
-            music_start_player();
+            music_start_player(NULL);
         break;
     case MB_BAR:
-        if (a->mu.length > 0) {
+        if (a->mu.length > 0 && a->mu.have) {
             a->mu.seeking = true;
             a->mu.seek_to = music_bar_value(a, a->px);
         }
@@ -2271,7 +2359,7 @@ static bool music_press(struct app *a, uint32_t serial, uint32_t time_ms)
         if (a->body_ms && time_ms - a->body_ms < (uint32_t)lm_metrics.double_click_ms) {
             a->body_ms = 0;
             if (!a->mu.have || !music_send("show", NULL))
-                music_start_player();
+                music_start_player(NULL);
         } else {
             a->body_ms = time_ms;
             wlwin_move(&a->win, serial);
@@ -2284,6 +2372,204 @@ static bool music_press(struct app *a, uint32_t serial, uint32_t time_ms)
 }
 
 static void paint_zoom_ui(struct app *a);
+
+
+/* ================================================================ the equalizer card (mellagui-gadget equalizer) ================================================================ */
+
+enum { EB_PREV, EB_ONOFF, EB_NEXT, EB_COUNT };
+
+struct eqc_lay {
+    struct lm_rect curve, btn[EB_COUNT];
+    int tx, ty, tw;
+};
+
+static void eqc_layout(const struct app *a, struct eqc_lay *L)
+{
+    const struct wlwin *w = &a->win;
+    int top = TITLE_H + 8, bottom = w->bh - 12, by = bottom - 30;
+    L->tx = 12;
+    L->tw = LM_MAX(40, w->bw - 24);
+    L->ty = top;
+    int cy = top + LM_FONT_H + 10;
+    L->curve = (struct lm_rect){ L->tx, cy, L->tw, LM_MAX(20, by - 10 - cy) };
+    int d = 30, ow = 76, gap = 10, x0 = L->tx + (L->tw - 2 * d - ow - 2 * gap) / 2;
+    L->btn[EB_PREV] = (struct lm_rect){ x0, by, d, d };
+    L->btn[EB_ONOFF] = (struct lm_rect){ x0 + d + gap, by, ow, d };
+    L->btn[EB_NEXT] = (struct lm_rect){ x0 + d + gap + ow + gap, by, d, d };
+}
+
+/* the built-in presets, then the user's: the one before / after the state's (round) */
+static void eqc_step(struct app *a, int dir)
+{
+    static char names[32 + EQ_USER_MAX][EQ_NAME];
+    int n = 0, cur = -1;
+    for (int i = 0; i < eq_builtin_count(); i++)
+        snprintf(names[n++], EQ_NAME, "%s", eq_builtin_name(i));
+    n += eq_user_list(names + n, EQ_USER_MAX);
+    for (int i = 0; i < n; i++)
+        if (!strcasecmp(names[i], a->eqc.e.preset))
+            cur = i;
+    int k = cur < 0 ? (dir > 0 ? 0 : n - 1) : (cur + dir + n) % n;
+    double g[EQ_BANDS], p = 0;
+    if (!eq_preset_find(names[k], g, &p, NULL))
+        return;
+    memcpy(a->eqc.e.gain, g, sizeof(g));
+    a->eqc.e.preamp = p;
+    snprintf(a->eqc.e.preset, sizeof(a->eqc.e.preset), "%.47s", names[k]);
+    eq_save(&a->eqc.e);
+    a->eqc.stamp = eq_conf_stamp();
+    if (a->eqc.e.enabled)
+        eq_engine_apply(&a->eqc.e);
+}
+
+static void eqc_toggle(struct app *a)
+{
+    char err[200] = "";
+    a->eqc.e.enabled = !a->eqc.e.enabled;
+    if (!eq_engine_sync(&a->eqc.e, err, sizeof(err)))
+        a->eqc.e.enabled = false;
+    eq_save(&a->eqc.e);
+    a->eqc.stamp = eq_conf_stamp();
+}
+
+/* the window (mellagui-equalizer) when none is open */
+static void eqc_open_window(void)
+{
+    char pidp[PATH_MAX];
+    runtime_file("mellagui-equalizer.pid", pidp, sizeof(pidp));
+    FILE *f = fopen(pidp, "r");
+    int pid = 0;
+    if (f) {
+        if (fscanf(f, "%d", &pid) != 1)
+            pid = 0;
+        fclose(f);
+    }
+    if (pid > 1 && kill(pid, 0) == 0)
+        return;
+    pid_t child = fork();
+    if (child == 0) {
+        if (fork() == 0) {
+            setsid();
+            signal(SIGCHLD, SIG_DFL);
+            char self[4096], prog[4200];
+            ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+            self[n > 0 ? n : 0] = 0;
+            char *slash = strrchr(self, '/');
+            if (slash) {
+                *slash = 0;
+                snprintf(prog, sizeof(prog), "%s/mellagui-equalizer", self);
+                execl(prog, "mellagui-equalizer", (char *)NULL);
+            }
+            execlp("mellagui-equalizer", "mellagui-equalizer", (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (child > 0)
+        waitpid(child, NULL, 0);
+}
+
+static void eqc_tick(struct app *a)
+{
+    if (a->kind != G_EQ)
+        return;
+    eq_engine_tick();
+    int64_t ms = wlrail_now();
+    if (ms - a->eqc.ms < 400)
+        return;
+    a->eqc.ms = ms;
+    long long st = eq_conf_stamp();
+    if (st != a->eqc.stamp) {                                           /* the window changed it */
+        eq_load(&a->eqc.e);
+        a->eqc.stamp = st;
+        a->win.redraw = true;
+    }
+}
+
+static void paint_eqc(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    card_base(w);
+    header(w, "Equalizer", 14);
+    struct eqc_lay L;
+    eqc_layout(a, &L);
+    const struct eq *e = &a->eqc.e;
+    char name[EQ_NAME + 4];
+    if (!e->preset[0])
+        snprintf(name, sizeof(name), "Custom");
+    else
+        snprintf(name, sizeof(name), "%s%s", e->preset, eq_matches_preset(e) ? "" : " *");
+    wlwin_text_bold(w, L.tx, L.ty, name, 1, e->enabled ? lm_theme.text_bright : lm_theme.text_dim, L.tw);
+    struct lm_rect c = L.curve;
+    rr(w, c, 6, veil_mix(0x14));
+    int zero = c.y + c.h / 2, half = LM_MAX(2, c.h / 2 - 4);
+    wlwin_fill(w, c.x + 4, zero, c.w - 8, 1, veil_mix(0x40));
+    uint32_t col = e->enabled ? lm_theme.accent : lm_theme.text_dim;
+    int prev = -1000;
+    for (int px = 4; px < c.w - 4; px++) {
+        double hz = 31.0 * pow(2.0, ((px - 4) / (double)(c.w - 8)) * 10.0 - 0.5);
+        double db = eq_response_db(e, hz);
+        db = db < -EQ_MAX_DB ? -EQ_MAX_DB : db > EQ_MAX_DB ? EQ_MAX_DB : db;
+        int y = zero - (int)(db / EQ_MAX_DB * half + (db < 0 ? -0.5 : 0.5));
+        int y0 = prev == -1000 ? y : LM_MIN(y, prev), y1 = prev == -1000 ? y : LM_MAX(y, prev);
+        wlwin_fill(w, c.x + px, y0 - 1, 1, y1 - y0 + 2, col);
+        prev = y;
+    }
+    int hov = a->in ? a->eqc.hover : -1;
+    for (int i = 0; i < EB_COUNT; i++) {
+        bool on = i == EB_ONOFF && e->enabled;
+        uint32_t bg = on ? (hov == i ? lm_theme.btn_blue_lit : lm_theme.btn_blue) : hov == i ? veil_mix(0x40) : veil_mix(0x20);
+        rr(w, L.btn[i], L.btn[i].h / 2, bg);
+        text_centered(w, L.btn[i], i == EB_PREV ? "<" : i == EB_NEXT ? ">" : e->enabled ? "On" : "Off", on ? lm_theme.on_colour : lm_theme.text);
+    }
+}
+
+static int eqc_hit(const struct app *a, double x, double y)
+{
+    struct eqc_lay L;
+    eqc_layout(a, &L);
+    for (int i = 0; i < EB_COUNT; i++)
+        if (in_rect(L.btn[i], x, y))
+            return i;
+    return -1;
+}
+
+void eqc_dump(struct app *a, FILE *f)
+{
+    struct eqc_lay L;
+    eqc_layout(a, &L);
+    const struct eq *e = &a->eqc.e;
+    fprintf(f, "eq enabled=%d changed=%d running=%d w=%d h=%d zoom=%d\n", e->enabled, e->preset[0] && !eq_matches_preset(e), eq_engine_pid() > 0 ? 1 : 0, a->win.bw,
+            a->win.bh, a->zoom);
+    fprintf(f, "preset %s\n", e->preset);
+    static const char *const names[EB_COUNT] = { "prev", "onoff", "next" };
+    for (int i = 0; i < EB_COUNT; i++)
+        fprintf(f, "ebtn %s %d %d %d %d\n", names[i], L.btn[i].x, L.btn[i].y, L.btn[i].w, L.btn[i].h);
+    fprintf(f, "ok\n");
+}
+
+/* a press on the card's body: true when it was the equalizer's */
+static bool eqc_press(struct app *a, uint32_t serial, uint32_t time_ms)
+{
+    if (a->py < TITLE_H)
+        return false;
+    switch (eqc_hit(a, a->px, a->py)) {
+    case EB_PREV: eqc_step(a, -1); break;
+    case EB_NEXT: eqc_step(a, 1); break;
+    case EB_ONOFF: eqc_toggle(a); break;
+    default:                                                            /* the body: a double click shows the window, a drag carries the card */
+        if (a->body_ms && time_ms - a->body_ms < (uint32_t)lm_metrics.double_click_ms) {
+            a->body_ms = 0;
+            eqc_open_window();
+        } else {
+            a->body_ms = time_ms;
+            wlwin_move(&a->win, serial);
+        }
+        break;
+    }
+    a->win.redraw = true;
+    return true;
+}
 
 static void paint(struct wlwin *w)
 {
@@ -2298,6 +2584,7 @@ static void paint(struct wlwin *w)
     case G_MUSIC: paint_music(a); break;
     case G_PRICE: paint_price(a); break;
     case G_STOCKS: paint_stocks(a); break;
+    case G_EQ: paint_eqc(a); break;
     }
     paint_zoom_ui(a);
     dump_state(a);
@@ -2568,6 +2855,12 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 a->sp_btn_hover = b;
                 w->redraw = true;
             }
+        } else if (a->kind == G_EQ) {
+            int h = eqc_hit(a, a->px, a->py);
+            if (h != a->eqc.hover) {
+                a->eqc.hover = h;
+                w->redraw = true;
+            }
         } else if (a->kind == G_MUSIC) {
             if (a->mu.seeking)
                 a->mu.seek_to = music_bar_value(a, a->px);
@@ -2637,6 +2930,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         case G_SMART: handled = smart_press(a); break;
         case G_MUSIC: handled = music_press(a, serial, args[1].u); break;
         case G_PRICE: handled = price_press(a, serial); break;
+        case G_EQ: handled = eqc_press(a, serial, args[1].u); break;
         case G_STOCKS:
         case G_WEATHER:
             if (a->py >= TITLE_H) {                                 /* the body: a double click opens the window, a drag carries the card */
@@ -2774,6 +3068,12 @@ int main(int argc, char **argv)
         snprintf(a->title, sizeof(a->title), "Stocks");
         tw = 300;
         th = 230;
+    } else if (argc >= 2 && !strcmp(argv[1], "equalizer")) {
+        kind = G_EQ;
+        snprintf(a->name, sizeof(a->name), "equalizer");
+        snprintf(a->title, sizeof(a->title), "Equalizer");
+        tw = 300;
+        th = 150;
     } else if (argc >= 2 && !strcmp(argv[1], "music")) {
         kind = G_MUSIC;
         snprintf(a->name, sizeof(a->name), "music");
@@ -2787,7 +3087,7 @@ int main(int argc, char **argv)
                     kind = k;
     }
     if (kind < 0) {
-        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather|music|price|stocks | text NAME [options] -- PROGRAM [ARGS...]\n");
+        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather|music|price|stocks|equalizer | text NAME [options] -- PROGRAM [ARGS...]\n");
         return 2;
     }
     a->kind = (enum kind)kind;
@@ -2797,7 +3097,7 @@ int main(int argc, char **argv)
     int dw = def[kind < 4 ? kind : 0].w, dh = def[kind < 4 ? kind : 0].h;
     int min_w = kind < 4 ? def[kind].min_w : 120, min_h = kind < 4 ? def[kind].min_h : 60;
     const char *app_name = kind < 4 ? def[kind].name : a->name, *title = kind < 4 ? def[kind].title : a->title;
-    if (kind == G_TEXT || kind == G_WEATHER || kind == G_MUSIC || kind == G_PRICE || kind == G_STOCKS) {
+    if (kind == G_TEXT || kind == G_WEATHER || kind == G_MUSIC || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ) {
         dw = tw;
         dh = th;
         if (kind == G_WEATHER) {
@@ -2812,6 +3112,9 @@ int main(int argc, char **argv)
         } else if (kind == G_STOCKS) {
             min_w = 200;
             min_h = 110;
+        } else if (kind == G_EQ) {
+            min_w = 220;
+            min_h = 120;
         }
     } else if (kind == G_CLIP) {
         dw = lm_metrics.gadget_width;
@@ -2823,7 +3126,7 @@ int main(int argc, char **argv)
         dw = lm_metrics.sys_width;
         dh = lm_metrics.sys_height;
     }
-    signal(SIGCHLD, kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS ? SIG_DFL : SIG_IGN);         /* fire-and-forget children (pactl, mellagui-smart --set); the weather waits for its curl */
+    signal(SIGCHLD, kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ ? SIG_DFL : SIG_IGN);         /* fire-and-forget children (pactl, mellagui-smart --set); the weather waits for its curl */
     signal(SIGPIPE, SIG_IGN);
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_ask, .menu = menu_event };
     if (wlwin_connect(&a->win, "mellagui-gadget", &ops, a) < 0)
@@ -2864,6 +3167,17 @@ int main(int argc, char **argv)
         a->st = &st;
         char path[PATH_MAX];                                            /* mellagui-stocks finds the card by this (its C button takes it away) */
         runtime_file("mellagui-stocks-card.pid", path, sizeof(path));
+        FILE *pf = fopen(path, "w");
+        if (pf) {
+            fprintf(pf, "%d\n", (int)getpid());
+            fclose(pf);
+        }
+    } else if (kind == G_EQ) {
+        a->eqc.hover = -1;
+        eq_load(&a->eqc.e);
+        a->eqc.stamp = eq_conf_stamp();
+        char path[PATH_MAX];                                            /* mellagui-equalizer finds the card by this (its Desktop card button takes it away) */
+        runtime_file("mellagui-equalizer-card.pid", path, sizeof(path));
         FILE *pf = fopen(path, "w");
         if (pf) {
             fprintf(pf, "%d\n", (int)getpid());
@@ -2913,7 +3227,7 @@ int main(int argc, char **argv)
         return 1;
     zoom_limits(a);                                                     /* the compositor holds the card to these */
     signal(SIGUSR1, on_usr1);
-    if (kind == G_MUSIC || kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS)
+    if (kind == G_MUSIC || kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ)
         signal(SIGTERM, on_term);
     while (!g_term && wlwin_step(&a->win, a->screen_off ? 1000 : 50)) { /* asleep: settings still wake it at once */
         lm_loop_dispatch(a->loop, 0);
@@ -2921,6 +3235,7 @@ int main(int argc, char **argv)
         music_tick(a);
         price_tick(a);
         stocks_tick(a);
+        eqc_tick(a);
         if (a->want_reset && !a->win.redraw && ++a->want_reset > 3) {
             a->want_reset = 0;
             send_set(a, "gadget-reset", kind_name(a->kind));
@@ -2931,9 +3246,9 @@ int main(int argc, char **argv)
                 lm_smart_refresh(a->smart);
         }
     }
-    if (a->kind == G_MUSIC || a->kind == G_PRICE || a->kind == G_STOCKS) {
+    if (a->kind == G_MUSIC || a->kind == G_PRICE || a->kind == G_STOCKS || a->kind == G_EQ) {
         char path[PATH_MAX];
-        runtime_file(a->kind == G_MUSIC ? "mellagui-music-card.pid" : a->kind == G_PRICE ? "mellagui-price-card.pid" : "mellagui-stocks-card.pid", path, sizeof(path));
+        runtime_file(a->kind == G_MUSIC ? "mellagui-music-card.pid" : a->kind == G_PRICE ? "mellagui-price-card.pid" : a->kind == G_EQ ? "mellagui-equalizer-card.pid" : "mellagui-stocks-card.pid", path, sizeof(path));
         FILE *pf = fopen(path, "r");
         int pid = 0;
         if (pf) {

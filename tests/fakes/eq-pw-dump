@@ -1,0 +1,21 @@
+#!/bin/sh
+# A fake `pw-dump`: one node that is the equalizer's (none when $FAKE_EQ_NONODE is set).
+if [ -n "$FAKE_EQ_NONODE" ]; then echo '[]'; exit 0; fi
+cat <<'JSON'
+[
+  {
+    "id": 31,
+    "type": "PipeWire:Interface:Node",
+    "info": { "props": { "node.name": "other" } }
+  },
+  {
+    "id": 62,
+    "type": "PipeWire:Interface:Node",
+    "info": {
+      "props": {
+        "node.name": "mellagui_eq"
+      }
+    }
+  }
+]
+JSON

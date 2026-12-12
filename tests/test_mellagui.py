@@ -23258,7 +23258,7 @@ class TestDefaultConfigHasEveryProgram(Base):
         both = '\n'.join(sections['dock-apps'] + sections['launcher-apps'])
         for prog in ('mellagui-files', 'mellagui-edit', 'mellagui-calc', 'mellagui-cam', 'mellagui-record', 'mellagui-top', 'mellagui-du', 'mellagui-monitor',
                      'mellagui-keys', 'mellagui-notes', 'mellagui-bluetooth', 'mellagui-shot', 'mellagui-timer', 'mellagui-smart', 'mellagui-archive',
-                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-draughts', 'mellagui-gomoku', 'mellagui-stocks', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
+                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-draughts', 'mellagui-gomoku', 'mellagui-equalizer', 'mellagui-stocks', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
             self.assertIn(prog, both, prog + ' is in neither list')
 
 
@@ -25604,6 +25604,108 @@ class TestMusic(Base):
         self.key(46)
         self.wait(lambda s: s['deskcard']['on'] == '0')
         self.assertFalse(os.path.exists(os.path.join(gd + '2', 'music.conf')))
+
+    def test_closing_the_window_leaves_the_music_to_the_card_and_the_session_is_remembered(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-gadget')):
+            self.skipTest('mellagui-gadget not built')
+        import socket as socketlib
+        rt = os.environ['XDG_RUNTIME_DIR']
+        now = os.path.join(rt, 'mellagui-music.now')
+        p = self.launch()
+        session = os.path.join(self.cfg, 'mellagui', 'music-session')
+        st = self.state()
+        self.click(*self.row(st, 'Liiv ja tuul'))
+        st = self.wait(lambda s: s['state']['album'] != '-1' and len(s['row']) == 3)
+        hx, hy, _ = map(int, st['head'].split())
+        self.click(hx, hy)                                                  # Play
+        self.wait(lambda s: s['player']['playing'] == '1')
+        gd = os.path.join(self.d, 'gadgets')
+        os.makedirs(gd)
+        with open(os.path.join(gd, 'music.conf'), 'w') as f:
+            f.write('command = mellagui-gadget music\nsize = 300x128\n')
+        _, c, stop = self.private_compositor('mu2', env=dict(self.env, MELLAGUI_GADGET_DIR=gd))      # (the player the card starts is its child: same sound, same dump)
+        end = time.time() + 5
+        while True:
+            c.cmd('gadget-rect music')
+            v = c.last.split()
+            if v[1] != 'starting' or time.time() > end:
+                break
+            time.sleep(0.05)
+        self.assertNotIn(v[1], ('hidden', 'starting'))
+        rx, ry = int(v[1]), int(v[2])
+
+        def card(want, wait=6.0):
+            end = time.time() + wait
+            body = ''
+            while time.time() < end:
+                try:
+                    with open(c.gadget_file('music')) as f:
+                        body = f.read()
+                except OSError:
+                    body = ''
+                if want in body and body.endswith('ok\n'):
+                    return body
+                time.sleep(0.05)
+            self.fail('the card never showed %r: %r' % (want, body))
+
+        def press(name):
+            body = card('mbtn ' + name)
+            x, y, w, h = map(int, [l for l in body.splitlines() if l.startswith('mbtn %s ' % name)][0].split()[2:])
+            c.abs(rx + x + w // 2, ry + y + h // 2)
+            c.button(272, True)
+            time.sleep(0.3)
+            c.button(272, False)
+
+        card('state=playing')
+        pidf = os.path.join(rt, 'mellagui-music-card.pid')
+        end = time.time() + 5
+        while not os.path.exists(pidf) and time.time() < end:
+            time.sleep(0.05)
+        # the window is closed (not Ctrl+Q) while the card is on the desktop: the player goes on, without a window
+        ctl.key(KEY_LEFTMETA, True)
+        ctl.tap(KEY_Q)
+        ctl.key(KEY_LEFTMETA, False)
+        end = time.time() + 5
+        while any(w['app_id'] == 'mellagui.music' for w in ctl.windows()['windows']) and time.time() < end:
+            time.sleep(0.05)
+        self.assertFalse(any(w['app_id'] == 'mellagui.music' for w in ctl.windows()['windows']))
+        self.assertIsNone(p.poll())                                         # (still there: it plays)
+        card('state=playing')
+        press('next')                                                       # the card drives it
+        card('now Liivalaul 2')
+        press('play')                                                       # pause: the player ends, its session stays
+        p.wait(timeout=5)
+        self.assertFalse(os.path.exists(now))
+        body = card('saved=1')
+        self.assertIn('music have=0', body)
+        self.assertIn('now Liivalaul 2\tÕnne Bänd\tLiiv ja tuul', body)
+        with open(session) as f:
+            text = f.read()
+        self.assertIn('current=1\n', text)
+        self.assertEqual(text.count('song='), 3)
+        press('play')                                                       # no player: the remembered song plays again, still without a window
+        card('state=playing')
+        self.assertTrue(os.path.exists(now))
+        if os.path.exists(self.dump):
+            os.unlink(self.dump)
+        sk = socketlib.socket(socketlib.AF_UNIX, socketlib.SOCK_DGRAM)       # the card's double click: the window comes back, the queue with it
+        sk.sendto(b'show\0', os.path.join(rt, 'mellagui-music.sock'))
+        sk.close()
+        st = self.wait(lambda s: s['player'].get('cur') == '1' and s['player'].get('playing') == '1')   # (painted: the dump is written; the card started it in its own compositor)
+        self.assertEqual(len(st['q']), 3)
+        with open(now) as f:
+            pid = int([l for l in f.read().splitlines() if l.startswith('pid=')][0][4:])
+        os.kill(pid, signal.SIGTERM)                                        # the end of it (its place is remembered)
+        end = time.time() + 5
+        while os.path.exists(now) and time.time() < end:
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(now))
+        stop()
+        # a new start: the same queue and song, paused
+        self.launch(fresh=False)
+        st = self.wait(lambda s: s['player'].get('cur') == '1')
+        self.assertEqual(st['player']['paused'], '1')
+        self.assertEqual(len(st['q']), 3)
 
     def test_the_remote_the_media_key_and_a_second_start(self):
         self.launch(['--view', 'songs'])
@@ -44288,6 +44390,316 @@ class TestCctv(Base):
         self.assertEqual(r.returncode, 0)
         self.assertIn('password set', r.stdout)
         self.assertNotIn('topsecret', r.stdout + r.stderr)
+
+
+class TestEqualizer(Base):
+    """client/mellagui-equalizer.c and client/eq.c: the equalizer of the whole computer. The curve, the presets and the filter's configuration through
+    --selftest; the window through its dump (MELLAGUI_EQ_DUMP); the filter is tests/fakes/eq-pipewire (a process that keeps the configuration it got), the
+    live changes are tests/fakes/eq-pw-cli (notes its arguments) with tests/fakes/eq-pw-dump (the node)."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-equalizer')
+    SPACE, UP, DOWN, LEFT, RIGHT, PGUP, PGDN, DEL, ENTER, ESC, BACKSPACE, CTRL, S, ZERO = 57, 103, 108, 105, 106, 104, 109, 111, 28, 1, 14, 29, 31, 11
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-equalizer not built')
+        for w in ctl.windows()['windows']:
+            self.assertNotEqual(w['app_id'], 'mellagui.equalizer', 'a window of an earlier test is still open')
+        self.d = tempfile.mkdtemp(prefix='eq-', dir=tmp)
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.cfg = os.path.join(self.d, 'cfg')
+        os.makedirs(os.path.join(self.cfg, 'mellagui'))
+        self.dump = os.path.join(self.d, 'eq.dump')
+        self.log = os.path.join(self.d, 'fake.log')
+        fakes = os.path.join(ROOT, 'tests', 'fakes')
+        self.env = dict(os.environ, HOME=self.d, XDG_CONFIG_HOME=self.cfg, MELLAGUI_EQ_DUMP=self.dump, FAKE_EQ_LOG=self.log,
+                        MELLAGUI_PIPEWIRE=os.path.join(fakes, 'eq-pipewire'), MELLAGUI_PWCLI=os.path.join(fakes, 'eq-pw-cli'),
+                        MELLAGUI_PWDUMP=os.path.join(fakes, 'eq-pw-dump'))
+        self.pidf = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-eq.pid')
+        self.addCleanup(self.end_filter)
+
+    def end_filter(self):
+        try:
+            with open(self.pidf) as f:
+                os.kill(int(f.read().split()[0]), signal.SIGTERM)
+        except (OSError, ValueError, IndexError):
+            pass
+        for n in ('mellagui-eq.pid', 'mellagui-eq.conf', 'mellagui-eq.log'):
+            try:
+                os.unlink(os.path.join(os.environ['XDG_RUNTIME_DIR'], n))
+            except OSError:
+                pass
+
+    def write_conf(self, text):
+        with open(os.path.join(self.cfg, 'mellagui', 'equalizer.conf'), 'w') as f:
+            f.write(text)
+
+    def launch(self, env=None):
+        e = dict(self.env)
+        e.update(env or {})
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=e)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.equalizer'), 'the window did not appear')
+        self.wait(lambda s: len(s['band']) == 11)
+        return p
+
+    def state(self):
+        st = {'current': '', 'state': {}, 'band': {}, 'btn': {}, 'preset': [], 'user': [], 'track': None, 'msg': '', 'field': ''}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return st
+        for line in lines:
+            k, _, rest = line.partition(' ')
+            if k == 'state':
+                st['state'] = dict(kv.partition('=')[::2] for kv in rest.split(' '))
+            elif k == 'current':
+                st['current'] = rest
+            elif k == 'band':
+                i, hz, db, cx, cy, rx, ry, rh = rest.split()
+                st['band'][int(i)] = {'hz': int(hz), 'db': float(db), 'x': int(cx), 'y': int(cy)}
+            elif k == 'btn':
+                n, x, y, w, h = rest.split()
+                st['btn'][n] = (int(x) + int(w) // 2, int(y) + int(h) // 2)
+            elif k == 'track':
+                st['track'] = tuple(int(v) for v in rest.split())
+            elif k in ('preset', 'user'):
+                st[k].append(rest)
+            elif k in ('msg', 'field'):
+                st[k] = rest
+        return st
+
+    def wait(self, good, timeout=15.0):
+        end = time.time() + timeout
+        st = None
+        while time.time() < end:
+            st = self.state()
+            try:
+                if good(st):
+                    return st
+            except (KeyError, IndexError, ValueError, TypeError):
+                pass
+            time.sleep(0.05)
+        self.fail('the equalizer never got there: %r' % (st,))
+
+    def click(self, x, y):
+        w = wait_for_window('mellagui.equalizer')
+        ctl.click(w['x'] + x, w['y'] + y)
+
+    def key(self, *codes):
+        for c in codes:
+            ctl.key(c, True)
+        for c in reversed(codes):
+            ctl.key(c, False)
+
+    def type(self, text):
+        for ch in text:
+            ctl.tap(KEYCODES[ch])
+            time.sleep(0.01)
+
+    def lines(self, path):
+        try:
+            with open(path) as f:
+                return f.read().splitlines()
+        except OSError:
+            return []
+
+    def wait_lines(self, path, want, timeout=6.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if any(want in l for l in self.lines(path)):
+                return
+            time.sleep(0.05)
+        self.fail('%r never came to %s: %r' % (want, path, self.lines(path)))
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('eq selftest ok', r.stdout)
+
+    def test_sliders_presets_and_the_filter(self):
+        self.launch()
+        st = self.state()
+        self.assertEqual((st['state']['enabled'], st['current'], st['state']['changed']), ('0', 'Flat', '0'))
+        self.assertEqual([b['hz'] for i, b in sorted(st['band'].items()) if i < 10], [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000])
+        ty0, yz, ty1 = st['track']
+        self.click(st['band'][5]['x'], ty0 + (ty1 - ty0) // 4)                  # a click on the 1 kHz slider a quarter down from the top: +6 dB
+        st = self.wait(lambda s: abs(s['band'][5]['db'] - 6.0) <= 0.5)
+        self.assertEqual((st['state']['changed'], st['current'], st['state']['sel']), ('1', 'Flat', '5'))
+        self.assertLess(float(st['state']['effective']), -5.0)                  # (the boost is taken off the preamp: no clipping)
+        self.key(self.ZERO)                                                     # the band that was touched is levelled
+        self.wait(lambda s: s['band'][5]['db'] == 0.0 and s['state']['changed'] == '0')
+        self.key(self.PGDN)                                                     # the next preset
+        st = self.wait(lambda s: s['current'] == 'Bass boost')
+        self.assertEqual((st['band'][0]['db'], st['band'][4]['db'], st['band'][9]['db']), (6.0, 1.0, 0.0))
+        self.key(self.PGUP)
+        self.key(self.PGUP)                                                     # (Flat, then round to the last of the list)
+        self.wait(lambda s: s['current'] == 'Headphones')
+        self.key(self.PGDN)
+        self.wait(lambda s: s['current'] == 'Flat')
+        # On: the filter process starts with the values; a change goes to it live
+        self.key(self.SPACE)
+        self.wait(lambda s: s['state']['enabled'] == '1' and s['state']['running'] == '1')
+        self.wait_lines(self.log, 'start -c')
+        conf = '\n'.join(self.lines(self.log + '.conf'))
+        self.assertIn('filter.smart = true', conf)
+        self.assertIn('name = eqL_6 label = bq_peaking', conf)
+        self.key(self.UP)                                                       # band 5 (the last one touched): +0.5 dB
+        self.wait_lines(self.log + '.cli', 'eqL_6:Gain" 0.50')
+        cli = [l for l in self.lines(self.log + '.cli') if 'eqL_6:Gain" 0.50' in l][-1]
+        self.assertTrue(cli.startswith('s 62 Props { params = ['), cli)         # the node of pw-dump
+        self.assertIn('"eqR_6:Gain" 0.50', cli)
+        self.assertIn('"preL:Mult"', cli)
+        self.key(self.SPACE)                                                    # Off: the process ends
+        self.wait(lambda s: s['state']['enabled'] == '0' and s['state']['running'] == '0')
+        self.wait_lines(self.log, 'stop')
+        self.assertFalse(os.path.exists(self.pidf))
+        text = '\n'.join(self.lines(os.path.join(self.cfg, 'mellagui', 'equalizer.conf')))
+        end = time.time() + 5
+        while 'enabled = no' not in text and time.time() < end:
+            time.sleep(0.05)
+            text = '\n'.join(self.lines(os.path.join(self.cfg, 'mellagui', 'equalizer.conf')))
+        self.assertIn('enabled = no', text)
+        self.assertIn('gains = 0.00 0.00 0.00 0.00 0.00 0.50', text)
+
+    def test_the_users_presets_are_saved_and_deleted(self):
+        self.launch()
+        self.key(self.PGDN)
+        self.key(self.PGDN)                                                     # Bass reducer
+        self.wait(lambda s: s['current'] == 'Bass reducer')
+        self.key(self.UP)                                                       # (band 5 is the one the keys change at the start)
+        self.wait(lambda s: s['state']['changed'] == '1')
+        self.key(self.CTRL, self.S)                                             # Save as...
+        self.wait(lambda s: s['state']['naming'] == '1')
+        self.type('rock')                                                       # (a built-in one's name is refused)
+        self.key(self.ENTER)
+        st = self.wait(lambda s: 'built-in' in s['msg'])
+        self.assertEqual(st['state']['naming'], '1')
+        for _ in range(4):
+            self.key(self.BACKSPACE)
+        self.type('mix')
+        self.key(self.ENTER)
+        st = self.wait(lambda s: s['state']['naming'] == '0' and s['current'] == 'mix')
+        self.assertEqual((st['state']['changed'], st['state']['user'], st['user']), ('0', '1', ['mix']))
+        path = os.path.join(self.cfg, 'mellagui', 'equalizer', 'mix.eq')
+        text = '\n'.join(self.lines(path))
+        self.assertIn('gains = -6.00', text)
+        self.assertIn('0.50', text)
+        self.key(self.PGUP)                                                     # the last built-in one, then back to the user's one by the list
+        self.wait(lambda s: s['current'] == 'Headphones')
+        self.key(self.PGDN)
+        self.wait(lambda s: s['current'] == 'mix')
+        self.key(self.PGDN)
+        self.wait(lambda s: s['current'] == 'Flat')                      # (the user's presets follow the built-in ones, then round)
+        self.key(self.PGUP)
+        self.wait(lambda s: s['current'] == 'mix' and s['state']['user'] == '1')
+        self.key(self.DEL)
+        self.wait(lambda s: s['current'] == '' and s['user'] == [])
+        self.assertFalse(os.path.exists(path))
+
+    def test_the_card_on_the_desktop_changes_the_preset_and_switches_it(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-gadget')):
+            self.skipTest('mellagui-gadget not built')
+        self.write_conf('enabled = no\nnoclip = yes\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\npreset = Flat\n')
+        gd = os.path.join(self.d, 'gadgets')
+        os.makedirs(gd)
+        with open(os.path.join(gd, 'equalizer.conf'), 'w') as f:
+            f.write('command = mellagui-gadget equalizer\nsize = 300x150\n')
+        env = dict(self.env, MELLAGUI_GADGET_DIR=gd)
+        _, c, stop = self.private_compositor('eq1', env=env)
+        end = time.time() + 5
+        while True:
+            c.cmd('gadget-rect equalizer')
+            v = c.last.split()
+            if v[1] != 'starting' or time.time() > end:
+                break
+            time.sleep(0.05)
+        self.assertNotIn(v[1], ('hidden', 'starting'))
+        rx, ry = int(v[1]), int(v[2])
+
+        def card(want, wait=6.0):
+            end = time.time() + wait
+            body = ''
+            while time.time() < end:
+                try:
+                    with open(c.gadget_file('equalizer')) as f:
+                        body = f.read()
+                except OSError:
+                    body = ''
+                if want in body and body.endswith('ok\n'):
+                    return body
+                time.sleep(0.05)
+            self.fail('the card never showed %r: %r' % (want, body))
+
+        def press(name):
+            body = card('ebtn ' + name)
+            x, y, w, h = map(int, [l for l in body.splitlines() if l.startswith('ebtn %s ' % name)][0].split()[2:])
+            c.abs(rx + x + w // 2, ry + y + h // 2)
+            c.button(272, True)
+            time.sleep(0.3)
+            c.button(272, False)
+
+        card('preset Flat')
+        press('next')                                                       # the next preset: written to the file
+        card('preset Bass boost')
+        self.assertIn('preset = Bass boost', '\n'.join(self.lines(os.path.join(self.cfg, 'mellagui', 'equalizer.conf'))))
+        press('onoff')                                                      # On: the filter starts, with the preset's values
+        card('enabled=1')
+        self.wait_lines(self.log, 'start -c')
+        self.assertIn('"Gain" = 6.00', '\n'.join(self.lines(self.log + '.conf')))
+        press('next')                                                       # a change goes to the filter live
+        card('preset Bass reducer')
+        self.wait_lines(self.log + '.cli', '"eqL_1:Gain" -6.00')
+        # the window follows what the card did, and the card what the window does
+        self.launch(env={'MELLAGUI_GADGET_DIR': gd})
+        st = self.wait(lambda s: s['current'] == 'Bass reducer' and s['state']['enabled'] == '1' and s['state']['card'] == '1')
+        self.key(self.PGDN)
+        card('preset Treble boost')
+        press('onoff')                                                      # Off from the card: the window says so, the filter ends
+        self.wait(lambda s: s['state']['enabled'] == '0')
+        self.wait_lines(self.log, 'stop')
+        self.assertFalse(os.path.exists(self.pidf))
+        self.click(*self.state()['btn']['card'])                            # the window's Desktop card button takes the card away
+        self.wait(lambda s: s['state']['card'] == '0')
+        pidf = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-equalizer-card.pid')
+        end = time.time() + 5
+        while os.path.exists(pidf) and time.time() < end:
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(pidf))
+        stop()
+
+    def test_it_needs_pipewire(self):
+        self.launch(env={'MELLAGUI_PIPEWIRE': 'none'})
+        st = self.state()
+        self.assertEqual(st['state']['avail'], '0')
+        self.key(self.SPACE)
+        st = self.wait(lambda s: 'PipeWire' in s['msg'])
+        self.assertEqual((st['state']['enabled'], st['state']['running']), ('0', '0'))
+        self.assertFalse(os.path.exists(self.pidf))
+
+    def test_the_filter_comes_back_at_start_up(self):
+        self.write_conf('enabled = yes\nnoclip = yes\npreamp = 1.5\ngains = 3 2 1 0 0 0 0 1 2 3\npreset = Custom\n')
+        r = subprocess.run([self.EXE, '--background'], env=self.env, timeout=20)  # what the compositor runs at the start of a session
+        self.assertEqual(r.returncode, 0)
+        self.assertTrue(os.path.exists(self.pidf))
+        self.wait_lines(self.log, 'start -c')
+        conf = '\n'.join(self.lines(self.log + '.conf'))
+        self.assertIn('name = eqL_1 label = bq_lowshelf control = { "Freq" = 31.0 "Q" = 0.707 "Gain" = 3.00', conf)
+        self.assertIn('name = eqR_10 label = bq_highshelf', conf)
+        before = self.lines(self.log).count([l for l in self.lines(self.log) if l.startswith('start')][0])
+        r = subprocess.run([self.EXE, '--background'], env=self.env, timeout=20)  # (one that runs is left alone)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(len([l for l in self.lines(self.log) if l.startswith('start')]), before)
+        self.launch()                                                           # the window finds it running
+        self.wait(lambda s: s['state']['enabled'] == '1' and s['state']['running'] == '1' and abs(s['band'][0]['db'] - 3.0) < 0.01)
+        self.write_conf('enabled = no\n')
+
+    def test_a_filter_that_cannot_start_is_said(self):
+        self.launch(env={'FAKE_EQ_FAIL': '1'})
+        self.key(self.SPACE)
+        st = self.wait(lambda s: 'could not start' in s['msg'])
+        self.assertEqual(st['state']['enabled'], '0')
 
 
 if __name__ == '__main__':

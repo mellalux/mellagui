@@ -1927,6 +1927,11 @@ static void build_sound_output(struct app *a, int x, int y, int w)
     add_check(a, x, y, w - 110, "Play the start-up chime", "startup-sound", kv_int(a, "startup-sound", 1) != 0);
     struct widget *pl = add_button(a, x + w - 100, y + 2, 84, "Play now", "startup-sound-play");
     pl->r.h = ROW_H - 6;
+    /* 5. the equalizer: a program of its own (ten bands and presets for all the sound of the computer) */
+    y += ROW_H + 8;
+    struct widget *eqb = add(a, W_BUTTON, (struct rect){ x, y, 260, ROW_H - 4 }, "Equalizer...");
+    snprintf(eqb->key, sizeof(eqb->key), "launch");
+    snprintf(eqb->arg, sizeof(eqb->arg), "mellagui-equalizer");
 }
 
 /* The microphone: which input applications record from, its level and mute. */

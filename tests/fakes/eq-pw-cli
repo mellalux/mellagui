@@ -1,0 +1,4 @@
+#!/bin/sh
+# A fake `pw-cli s NODE Props '{ params = [ ... ] }'`: notes the arguments.
+[ -n "$FAKE_EQ_LOG" ] && echo "$*" >> "$FAKE_EQ_LOG.cli"
+exit 0

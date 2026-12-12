@@ -3250,6 +3250,20 @@ static int selftest(void)
 		pose_named(&b, "break-head");
 		pose(&c, &b, 3.0f);
 		CHECK(fabsf(c.grip[0]) < 0.003f && fabsf(c.grip[1] - 0.01f) < 0.003f && fabsf(c.grip[2]) < 0.003f);
+		{       /* on his back nothing but the back is under him: the head is lifted (not on the nape), and the tail, the legs and the paws are above the floor */
+			struct brain bb;
+			brain_init(&bb, 1, 2000.0f);
+			pose_named(&bb, "break-back");
+			struct mcat cc;
+			pose(&cc, &bb, 3.0f);
+			float sp[64][4], low = 9.0f;
+			int n = mcat_spheres(&cc, sp, 64);
+			for (int i = 0; i < n; i++)
+				if (sp[i][3] < 0.2f)            /* (the small ones: the parts of the tail and the legs; the big ones hold the body and the head with its whiskers' reach) */
+					low = fminf(low, sp[i][1] - sp[i][3]);
+			CHECK(low > 0.02f);
+			CHECK(cc.eye[0][1] > 0.25f && cc.eye[1][1] > 0.25f);
+		}
 	}
 	{       /* taken by the tail: head down, a yowl, he thrashes in bursts with hisses; let go he runs off and will not be stroked for a while */
 		struct brain b;

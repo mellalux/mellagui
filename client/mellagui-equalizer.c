@@ -20,8 +20,11 @@
 
 #include "deskcard.h"
 #include "eq.h"
+#include "eqspec.h"
 #include "font.h"
 #include "keymap.h"
+#include "loop.h"
+#include "mixer.h"
 #include "protocol.h"
 #include "theme.h"
 #include "uikit.h"
@@ -40,7 +43,7 @@
 
 enum item {
     I_BAND0 = 0, I_PRE = EQ_BANDS,
-    I_ONOFF, I_PRESET, I_SAVE, I_DELETE, I_RESET, I_CARD, I_NOCLIP,
+    I_ONOFF, I_PRESET, I_SAVE, I_DELETE, I_RESET, I_CARD, I_NOCLIP, I_VOLMUTE, I_VOL,
     I_COUNT
 };
 
@@ -51,12 +54,15 @@ struct app {
     struct eq e;
     bool avail;                         /* pipewire and pw-cli are there */
     char why[160];
+    int vol_x, vol_w;                   /* the volume track (set when painted) */
     int hover, drag, sel;               /* an item / the item the keys change */
     double px, py;
     char msg[200];
     int64_t msg_ms;
     bool naming;                        /* the name of a new preset is being typed */
     char field[EQ_NAME];
+    struct lm_loop *loop;
+    struct lm_mixer *mixer;             /* the volume of the default output (src/mixer.c: pactl / wpctl / amixer) */
     char menu_names[EQ_USER_MAX + 32][EQ_NAME];
     int nmenu;
     char user[EQ_USER_MAX][EQ_NAME];
@@ -67,9 +73,16 @@ struct app {
     bool card_on;                       /* the card on the desktop runs */
     long long stamp;                    /* equalizer.conf as this program wrote or read it last */
     int64_t card_ms;
+    struct eqspec *spec;                /* the level of the sound in the bands (NULL: no picture) */
+    int64_t spec_ms;
+    double lastlev[EQ_BANDS];
+    struct spark { float x, y, vx, vy, life; int band; } sparks[160];
+    int nsparks;
 };
 
 static const char *g_dump;
+
+static double band_hue(int item) { return eqspec_band_hue(item == I_PRE ? -1 : item); }
 
 static int64_t now_ms(void)
 {
@@ -94,7 +107,7 @@ static void say(struct app *a, const char *fmt, ...)
 /* ================================================================ geometry ================================================================ */
 
 struct lay {
-    struct rc onoff, preset, save, del, reset, card, noclip;
+    struct rc onoff, preset, save, del, reset, card, noclip, volmute, vol;
     struct rc graph;                    /* the curve */
     int tx0, ty0, ty1;                  /* the sliders: the first column's left edge, the track's top and bottom */
     int colw;
@@ -113,6 +126,9 @@ static void layout(const struct app *a, struct lay *L)
     L->card = (struct rc){ PAD + 538, y, 138, ROW_H };
     int cw = lm_font_text_width("Prevent clipping") + 40;
     L->noclip = (struct rc){ bw - PAD - cw, y, cw, ROW_H };
+    L->volmute = (struct rc){ PAD + 160, 10, 66, 30 };
+    int vx = L->volmute.x + 66 + 10, vend = LM_MIN(vx + 300, L->onoff.x - 20 - 52);
+    L->vol = (struct rc){ vx, 10, LM_MAX(60, vend - vx), 30 };             /* (the track is in the middle of it, the percent after it) */
     L->foot_y = bh - 34;
     L->tx0 = PAD + PRE_W + 14;
     L->colw = LM_MAX(34, (bw - PAD - L->tx0) / EQ_BANDS);
@@ -137,6 +153,8 @@ static struct rc item_rect(const struct app *a, int item)
     case I_RESET: return L.reset;
     case I_CARD: return L.card;
     case I_NOCLIP: return L.noclip;
+    case I_VOLMUTE: return L.volmute;
+    case I_VOL: return L.vol;
     case I_PRE: return (struct rc){ PAD, L.ty0 - 28, PRE_W, L.ty1 - L.ty0 + 56 };
     default: return (struct rc){ L.tx0 + item * L.colw, L.ty0 - 28, L.colw, L.ty1 - L.ty0 + 56 };
     }
@@ -182,6 +200,25 @@ static int hit(const struct app *a, double x, double y)
 }
 
 /* ================================================================ the state ================================================================ */
+
+static void vol_changed(void *data)
+{
+    ((struct app *)data)->win.redraw = true;
+}
+
+static bool vol_ok(const struct app *a)
+{
+    const struct lm_mixer_state *st = a->mixer ? lm_mixer_state(a->mixer) : NULL;
+    return st && st->ready && st->backend != LM_MIXER_NONE;
+}
+
+static void vol_set(struct app *a, int percent)
+{
+    if (vol_ok(a))
+        lm_mixer_set_master(a->mixer, LM_CLAMP(percent, 0, 100));
+}
+
+static int vol_now(const struct app *a) { return a->mixer ? lm_mixer_state(a->mixer)->volume : 0; }
 
 static double *level_of(struct app *a, int item) { return item == I_PRE ? &a->e.preamp : &a->e.gain[item]; }
 
@@ -397,6 +434,18 @@ static void paint_slider(struct app *a, const struct lay *L, int item)
     int yv = db_y(a, v);
     if (a->sel == item)
         wlwin_round_fill(w, r.x + 2, r.y, r.w - 4, r.h, 8, lm_mix_rgb(lm_theme.background, lm_theme.text, 0.07));
+    if (a->spec) {                                                  /* the sound in this band: a bar that rises from the bottom, a peak that falls slowly */
+        double lv = item == I_PRE ? eqspec_total(a->spec) : eqspec_level(a->spec, item);
+        double pk = item == I_PRE ? lv : eqspec_peak(a->spec, item);
+        int bx = r.x + 7, bwid = r.w - 14, yb = y1 - (int)(lv * (y1 - y0));
+        uint32_t hc = eqspec_hue_rgb(band_hue(item), 0.75, 1.0);
+        for (int y = yb; y < y1; y += 2) {
+            double t = (y - yb) / (double)LM_MAX(1, y1 - yb);          /* 0 at the top of the bar, 1 at its foot */
+            wlwin_fill(w, bx, y, bwid, LM_MIN(2, y1 - y), lm_mix_rgb(lm_theme.background, hc, 0.62 - 0.42 * t));
+        }
+        if (pk > 0.02)
+            wlwin_fill(w, bx, y1 - (int)(pk * (y1 - y0)) - 1, bwid, 2, lm_mix_rgb(hc, 0xffffff, 0.45));
+    }
     wlwin_fill(w, cx - 2, y0, 4, y1 - y0 + 1, lm_mix_rgb(lm_theme.background, lm_theme.text, 0.22));
     wlwin_fill(w, cx - 9, yz, 18, 1, lm_theme.text_dim);
     uint32_t col = a->e.enabled ? lm_theme.accent : lm_theme.text_dim;
@@ -430,6 +479,29 @@ static void paint(struct wlwin *w)
         const char *t = on ? "On" : "Off";
         int tw = lm_font_text_width(t);
         wlwin_text(w, on ? r.x + (r.w - r.h - tw) / 2 + 6 : r.x + r.h + (r.w - r.h - tw) / 2 - 6, r.y + (r.h - LM_FONT_H) / 2, t, 1, on ? lm_theme.ink : lm_theme.text, 0);
+    }
+    /* the volume of the output: a mute button, a slider, the percent */
+    {
+        bool ok = vol_ok(a), mute = ok && lm_mixer_state(a->mixer)->mute;
+        int vol = vol_now(a);
+        struct rc m = L.volmute, r = L.vol;
+        wlwin_drop(w, m.x, m.y, m.w, m.h, lm_button_radius(m.h / 2), mute ? lm_theme.alert : a->hover == I_VOLMUTE ? lm_theme.button_hover : lm_theme.button);
+        const char *t = mute ? "Muted" : "Volume";
+        wlwin_text(w, m.x + (m.w - lm_font_text_width(t)) / 2, m.y + (m.h - LM_FONT_H) / 2, t, 1, mute ? lm_theme.ink : ok ? lm_theme.text : lm_theme.text_dim, m.w - 6);
+        int tx = r.x + 8, tw = r.w - 8, ty = r.y + r.h / 2;
+        a->vol_x = tx;
+        a->vol_w = tw;
+        uint32_t fill = !ok ? lm_theme.text_dim : mute ? lm_mix_rgb(lm_theme.button, lm_theme.background, 0.2) : lm_theme.accent;
+        wlwin_round_fill(w, tx, ty - 3, tw, 6, 3, lm_mix_rgb(lm_theme.button, lm_theme.background, 0.35));
+        int fw = tw * vol / 100;
+        if (ok && fw > 0)
+            wlwin_round_fill(w, tx, ty - 3, LM_MAX(6, fw), 6, 3, fill);
+        int kx = tx + fw;
+        if (ok)
+            wlwin_round_fill(w, kx - 8, ty - 8, 16, 16, 8, a->hover == I_VOL || a->drag == I_VOL ? lm_theme.text_bright : lm_theme.text);
+        char pc[16];
+        snprintf(pc, sizeof(pc), ok ? "%d%%" : "-", vol);
+        wlwin_text(w, r.x + r.w + 8, r.y + (r.h - LM_FONT_H) / 2, pc, 1, ok ? lm_theme.text : lm_theme.text_dim, 0);
     }
     /* the presets */
     {
@@ -472,6 +544,12 @@ static void paint(struct wlwin *w)
     paint_curve(a, &L);
     for (int i = 0; i <= I_PRE; i++)
         paint_slider(a, &L, i);
+    for (int i = 0; i < a->nsparks; i++) {                          /* the fireworks: sparks thrown up by a band that jumps */
+        const struct spark *k = &a->sparks[i];
+        uint32_t hc = lm_mix_rgb(eqspec_hue_rgb(band_hue(k->band), 0.55, 1.0), 0xffffff, 0.3);
+        int sz = k->life > 0.35f ? 4 : 3;
+        wlwin_fill(w, (int)k->x - sz / 2, (int)k->y - sz / 2, sz, sz, lm_mix_rgb(lm_theme.background, hc, LM_MIN(1.0, k->life * 1.8)));
+    }
     /* the foot: what is going on, or the name being typed */
     int fy = L.foot_y;
     wlwin_fill(w, PAD, fy - 8, w->bw - 2 * PAD, 1, lm_theme.border);
@@ -497,7 +575,7 @@ static void paint(struct wlwin *w)
         bool msg = a->msg[0] && now_ms() - a->msg_ms < 5000;
         wlwin_text(w, PAD, fy + 2, msg ? a->msg : status, 1, msg ? lm_theme.text_bright : lm_theme.text_dim, w->bw - 2 * PAD);
         if (!msg) {
-            const char *keys = "Arrows: choose and change a band   0: level it   Page Up / Down: presets   Space: on / off";
+            const char *keys = "Arrows: change a band   0: level it   Page Up / Down: presets   Space: on / off   + / -: volume   M: mute";
             int kw = lm_font_text_width(keys);
             if (kw < w->bw - 2 * PAD - lm_font_text_width(status) - 30)
                 wlwin_text(w, w->bw - PAD - kw, fy + 2, keys, 1, lm_theme.text_dim, 0);
@@ -514,8 +592,12 @@ static void paint(struct wlwin *w)
                 struct rc r = item_rect(a, i);
                 fprintf(f, "band %d %d %.2f %d %d %d %d %d\n", i, i == I_PRE ? 0 : eq_freq[i], *level_of(a, i), r.x + r.w / 2, db_y(a, *level_of(a, i)), r.x, r.y, r.h);
             }
+            fprintf(f, "spec on=%d sparks=%d\n", a->spec != NULL, a->nsparks);
+            for (int i = 0; a->spec && i < EQ_BANDS; i++)
+                fprintf(f, "level %d %.3f\n", i, eqspec_level(a->spec, i));
+            fprintf(f, "vol ok=%d volume=%d mute=%d x=%d w=%d\n", vol_ok(a), vol_now(a), a->mixer ? lm_mixer_state(a->mixer)->mute : 0, a->vol_x, a->vol_w);
             fprintf(f, "track %d %d %d\n", L.ty0, db_y(a, 0), L.ty1);
-            static const char *const names[] = { "onoff", "preset", "save", "delete", "reset", "card", "noclip" };
+            static const char *const names[] = { "onoff", "preset", "save", "delete", "reset", "card", "noclip", "volmute", "volume" };
             for (int i = I_ONOFF; i < I_COUNT; i++) {
                 struct rc r = item_rect(a, i);
                 fprintf(f, "btn %s %d %d %d %d\n", names[i - I_ONOFF], r.x, r.y, r.w, r.h);
@@ -545,6 +627,14 @@ static void press(struct app *a, int item, uint32_t time_ms)
     case I_NOCLIP:
         a->e.noclip = !a->e.noclip;
         changed(a);
+        break;
+    case I_VOLMUTE:
+        if (vol_ok(a))
+            lm_mixer_toggle_master_mute(a->mixer);
+        break;
+    case I_VOL:
+        a->drag = I_VOL;
+        vol_set(a, lm_mixer_slider_value(a->vol_x, a->vol_w, a->px));
         break;
     default:                                                        /* a slider: a double click levels it, else it follows the pointer */
         a->sel = item;
@@ -580,6 +670,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     case LM_WL_POINTER_EVT_MOTION:
         a->px = lm_fixed_to_double(args[1].f);
         a->py = lm_fixed_to_double(args[2].f);
+        if (a->drag == I_VOL) {
+            vol_set(a, lm_mixer_slider_value(a->vol_x, a->vol_w, a->px));
+            w->redraw = true;
+            break;
+        }
         if (a->drag >= 0) {
             set_level(a, a->drag, y_db(a, a->py));
             break;
@@ -597,8 +692,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             if (h >= 0)
                 press(a, h, args[1].u);
         } else if (a->drag >= 0) {
+            if (a->drag != I_VOL)
+                a->save_at = now_ms();
             a->drag = -1;
-            a->save_at = now_ms();
             w->redraw = true;
         }
         break;
@@ -608,7 +704,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             h = hit(a, a->px, a->py);
             if (v == 0)
                 break;
-            if (h >= 0 && h <= I_PRE) {
+            if (h == I_VOL || h == I_VOLMUTE) {
+                vol_set(a, vol_now(a) + (v < 0 ? 5 : -5));
+            } else if (h >= 0 && h <= I_PRE) {
                 set_level(a, h, *level_of(a, h) + (v < 0 ? STEP_DB : -STEP_DB));
                 a->sel = h;
             } else if (h == I_PRESET) {
@@ -690,6 +788,12 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         preset_menu(a);
     else if (c == 'r')
         reset_all(a);
+    else if (c == 'm' && vol_ok(a))
+        lm_mixer_toggle_master_mute(a->mixer);
+    else if (c == '-' || c == '_')
+        vol_set(a, vol_now(a) - 5);
+    else if (c == '+' || c == '=')
+        vol_set(a, vol_now(a) + 5);
     else if (c == 'c') {
         a->e.noclip = !a->e.noclip;
         changed(a);
@@ -712,10 +816,52 @@ static void menu_event(struct wlwin *w, int index)
 }
 
 /* every so often: the pending save, the filter's reaping, and a filter that went away (PipeWire was restarted) */
+static void spectrum_tick(struct app *a, int64_t now)
+{
+    if (!a->spec || now - a->spec_ms < 33)
+        return;
+    double dt = a->spec_ms ? (now - a->spec_ms) / 1000.0 : 0.033;
+    a->spec_ms = now;
+    bool changed = eqspec_update(a->spec);
+    struct lay L;
+    layout(a, &L);
+    for (int b = 0; b < EQ_BANDS; b++) {
+        double lv = eqspec_level(a->spec, b), jump = lv - a->lastlev[b];
+        a->lastlev[b] = lv;
+        if (jump > 0.1 && lv > 0.3) {                               /* a band that jumps throws sparks from the top of its bar */
+            struct rc r = item_rect(a, b);
+            int n = 2 + (int)(jump * 12);
+            for (int k = 0; k < n && a->nsparks < (int)(sizeof(a->sparks) / sizeof(a->sparks[0])); k++) {
+                struct spark *sp = &a->sparks[a->nsparks++];
+                sp->band = b;
+                sp->x = (float)(r.x + r.w / 2 + (random() % 17 - 8));
+                sp->y = (float)(L.ty1 - lv * (L.ty1 - L.ty0));
+                sp->vx = (float)(random() % 121 - 60);
+                sp->vy = -(float)(70 + random() % 150);
+                sp->life = 0.6f + (float)(random() % 40) / 100.0f;
+            }
+        }
+    }
+    for (int i = 0; i < a->nsparks;) {
+        struct spark *sp = &a->sparks[i];
+        sp->x += sp->vx * (float)dt;
+        sp->y += sp->vy * (float)dt;
+        sp->vy += 280.0f * (float)dt;
+        sp->life -= (float)dt;
+        if (sp->life <= 0 || sp->y > L.ty1)
+            *sp = a->sparks[--a->nsparks];
+        else
+            i++;
+    }
+    if (changed || a->nsparks)
+        a->win.redraw = true;
+}
+
 static void tick(struct app *a)
 {
     int64_t now = now_ms();
     eq_engine_tick();
+    spectrum_tick(a, now);
     if (a->save_at && now >= a->save_at) {
         a->save_at = 0;
         eq_save(&a->e);
@@ -760,7 +906,7 @@ int main(int argc, char **argv)
     signal(SIGPIPE, SIG_IGN);
     signal(SIGCHLD, SIG_DFL);                                       /* (a parent that ignored it: the filter and pw-cli are waited for) */
     if (argc > 1 && !strcmp(argv[1], "--selftest"))
-        return eq_selftest();
+        return eq_selftest() | eqspec_selftest();
     if (argc > 1 && !strcmp(argv[1], "--background")) {             /* start-up: the filter runs when the saved state says On */
         struct eq e;
         eq_load(&e);
@@ -803,8 +949,15 @@ int main(int argc, char **argv)
         fprintf(pf, "%d\n", (int)getpid());
         fclose(pf);
     }
-    while (a.win.running && wlwin_step(&a.win, 100))
-        tick(&a);
+    a.loop = lm_loop_create();
+    a.mixer = lm_mixer_create(a.loop, vol_changed, &a);
+    lm_mixer_set_active(a.mixer, true);
+    a.spec = eqspec_start();                                        /* (the picture of the sound: only while the window is open) */
+    srandom((unsigned)time(NULL));
+    while (a.win.running && wlwin_step(&a.win, a.spec && (eqspec_alive(a.spec) || a.nsparks) ? 33 : 100))
+        lm_loop_dispatch(a.loop, 0), tick(&a);
+    lm_mixer_destroy(a.mixer);
+    eqspec_free(a.spec);
     unlink(pidp);
     eq_save(&a.e);
     wlwin_destroy(&a.win);

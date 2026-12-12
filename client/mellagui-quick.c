@@ -21,6 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "eq.h"
 #include "font.h"
 #include "keymap.h"
 #include "protocol.h"
@@ -30,13 +31,13 @@
 #include "wlwin.h"
 
 #define WIN_W 340
-#define WIN_H 262
+#define WIN_H 302
 #define PAD 14
 #define ROW_H 34
 #define BTN 30                          /* the buttons' height */
 #define MUTE_W 54                       /* the mute buttons' width */
 
-enum item { I_VOL_MUTE, I_VOL, I_MIC_MUTE, I_MIC, I_WIFI, I_BT, I_DND, I_NIGHT, I_LOCK, I_DISPLAY, I_SETTINGS, I_COUNT };
+enum item { I_VOL_MUTE, I_VOL, I_MIC_MUTE, I_MIC, I_WIFI, I_BT, I_DND, I_NIGHT, I_EQ, I_EQ_OPEN, I_LOCK, I_DISPLAY, I_SETTINGS, I_COUNT };
 
 struct app {
     struct wlwin win;
@@ -44,6 +45,7 @@ struct app {
     int vol, mic;                       /* percent */
     bool vol_mute, mic_mute, have_mic, dnd, night;
     int wifi, bt;                       /* 1 on, 0 off, -1 not available */
+    int eq;                             /* the equalizer: 1 on, 0 off, -1 not available (no PipeWire) */
     int hover, drag;                    /* an item or -1 */
     int64_t last_send_ms;
     double px, py;
@@ -55,7 +57,7 @@ struct rc { int x, y, w, h; };
 
 static struct rc rect_of(int item)
 {
-    int y1 = 44, y2 = y1 + ROW_H + 4, y3 = y2 + ROW_H + 14, y4 = y3 + ROW_H + 6, y5 = y4 + ROW_H + 14;
+    int y1 = 44, y2 = y1 + ROW_H + 4, y3 = y2 + ROW_H + 14, y4 = y3 + ROW_H + 6, y5 = y4 + ROW_H + 6, y6 = y5 + ROW_H + 14;
     int half = (WIN_W - 2 * PAD - 8) / 2, third = (WIN_W - 2 * PAD - 16) / 3;
     switch (item) {
     case I_VOL_MUTE: return (struct rc){ PAD, y1, MUTE_W, BTN };
@@ -66,9 +68,11 @@ static struct rc rect_of(int item)
     case I_BT: return (struct rc){ PAD + half + 8, y3, half, BTN };
     case I_DND: return (struct rc){ PAD, y4, half, BTN };
     case I_NIGHT: return (struct rc){ PAD + half + 8, y4, half, BTN };
-    case I_LOCK: return (struct rc){ PAD, y5, third, BTN };
-    case I_DISPLAY: return (struct rc){ PAD + third + 8, y5, third, BTN };
-    default: return (struct rc){ PAD + 2 * (third + 8), y5, third, BTN };
+    case I_EQ: return (struct rc){ PAD, y5, half, BTN };
+    case I_EQ_OPEN: return (struct rc){ PAD + half + 8, y5, half, BTN };
+    case I_LOCK: return (struct rc){ PAD, y6, third, BTN };
+    case I_DISPLAY: return (struct rc){ PAD + third + 8, y6, third, BTN };
+    default: return (struct rc){ PAD + 2 * (third + 8), y6, third, BTN };
     }
 }
 
@@ -175,9 +179,30 @@ static bool tool_off(const char *prog)
     return !strcmp(prog, "none");
 }
 
+static void refresh_eq(struct app *a)
+{
+    char why[160];
+    struct eq e;
+    eq_load(&e);
+    a->eq = eq_engine_available(why, sizeof(why)) ? e.enabled : -1;
+}
+
+static void toggle_eq(struct app *a)
+{
+    char err[200];
+    struct eq e;
+    eq_load(&e);
+    e.enabled = !e.enabled;
+    if (!eq_engine_sync(&e, err, sizeof(err)))
+        e.enabled = false;
+    eq_save(&e);
+    refresh_eq(a);
+}
+
 static void refresh_radios(struct app *a)
 {
     char out[1024];
+    refresh_eq(a);
     a->wifi = -1;
     a->bt = -1;
     const char *nm = nmcli();
@@ -331,6 +356,8 @@ static void paint(struct wlwin *w)
     paint_button(a, I_BT, "Bluetooth", a->bt == 1, a->bt >= 0, lm_theme.accent);
     paint_button(a, I_DND, "Do not disturb", a->dnd, true, lm_theme.accent);
     paint_button(a, I_NIGHT, "Night light", a->night, true, lm_theme.accent);
+    paint_button(a, I_EQ, "Equalizer", a->eq == 1, a->eq >= 0, lm_theme.accent);
+    paint_button(a, I_EQ_OPEN, "Presets...", false, true, 0);
     paint_button(a, I_LOCK, "Lock", false, true, 0);
     paint_button(a, I_DISPLAY, "Display", false, true, 0);
     paint_button(a, I_SETTINGS, "Settings", false, true, 0);
@@ -379,6 +406,8 @@ static void press(struct app *a, int item)
     case I_MIC_MUTE: send_set(a, "source-mute", a->mic_mute ? "0" : "1"); break;
     case I_WIFI: if (a->wifi >= 0) toggle_wifi(a); break;
     case I_BT: if (a->bt >= 0) toggle_bt(a); break;
+    case I_EQ: if (a->eq >= 0) toggle_eq(a); break;
+    case I_EQ_OPEN: hide(a); launch_sibling("mellagui-equalizer"); break;
     case I_DND: send_set(a, "dnd", a->dnd ? "0" : "1"); break;
     case I_NIGHT: send_set(a, "night-light", a->night ? "off" : "on"); break;
     case I_LOCK: hide(a); send_set(a, "lock-now", "1"); break;
@@ -501,7 +530,7 @@ int main(int argc, char **argv)
         return selftest();
 
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = win_close };
-    struct app a = { .hover = -1, .drag = -1, .wifi = -1, .bt = -1, .vol = 50, .mic = 50 };
+    struct app a = { .hover = -1, .drag = -1, .wifi = -1, .bt = -1, .eq = -1, .vol = 50, .mic = 50 };
     int rc = 1;
     if (wlwin_connect(&a.win, "mellagui-quick", &ops, &a) < 0)
         return 1;

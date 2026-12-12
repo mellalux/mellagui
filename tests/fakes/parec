@@ -7,6 +7,9 @@ a = sys.argv[1:]
 for i, x in enumerate(a):
     if x == '-d' and i + 1 < len(a):
         dev = a[i + 1]
+only = ''
+if dev[-1:] in ('L', 'R'):                                      # "tone1000L": the left channel only
+    only, dev = dev[-1], dev[:-1]
 hz = 440.0
 beat = float(dev[4:]) if dev.startswith('beat') else 0.0
 if dev.startswith('tone'):
@@ -29,7 +32,7 @@ while True:
             v = int(9000 * math.exp(-since * 30) * math.sin(2 * math.pi * 60 * since))
         if quiet:
             v = 0
-        chunk += struct.pack('<hh', v, v)
+        chunk += struct.pack('<hh', 0 if only == 'R' else v, 0 if only == 'L' else v)
     n = want
     try:
         out.write(chunk)

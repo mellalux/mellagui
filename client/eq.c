@@ -128,6 +128,8 @@ bool eq_load(struct eq *e)
             e->preamp = clampd(atof(v), -EQ_MAX_DB, EQ_MAX_DB);
         else if (!strcmp(k, "balance"))
             e->balance = (int)clampd(atof(v), -100, 100);
+        else if (!strcmp(k, "colors"))
+            e->colors = !strcmp(v, "theme") ? 1 : !strcmp(v, "screen") ? 2 : !strcmp(v, "silver") ? 3 : !strcmp(v, "gold") ? 4 : 0;
         else if (!strcmp(k, "spin"))
             e->spin = !strcmp(v, "slow") ? 0 : !strcmp(v, "fast") ? 2 : 1;
         else if (!strcmp(k, "disco"))
@@ -158,8 +160,8 @@ bool eq_save(const struct eq *e)
     fprintf(f, "# mellagui-equalizer\nenabled = %s\nnoclip = %s\npreamp = %.2f\ngains =", e->enabled ? "yes" : "no", e->noclip ? "yes" : "no", e->preamp);
     for (int i = 0; i < EQ_BANDS; i++)
         fprintf(f, " %.2f", e->gain[i]);
-    fprintf(f, "\nbalance = %d\nwidth = %d\nmono = %s\ndisco = %s\nspin = %s\npreset = %s\n", e->balance, e->width, e->mono ? "yes" : "no", e->disco ? "yes" : "no",
-            e->spin == 0 ? "slow" : e->spin == 2 ? "fast" : "normal", e->preset);
+    fprintf(f, "\nbalance = %d\nwidth = %d\nmono = %s\ndisco = %s\nspin = %s\ncolors = %s\npreset = %s\n", e->balance, e->width, e->mono ? "yes" : "no", e->disco ? "yes" : "no",
+            e->spin == 0 ? "slow" : e->spin == 2 ? "fast" : "normal", e->colors == 1 ? "theme" : e->colors == 2 ? "screen" : e->colors == 3 ? "silver" : e->colors == 4 ? "gold" : "equalizer", e->preset);
     if (fclose(f) != 0) {
         unlink(tmp);
         return false;

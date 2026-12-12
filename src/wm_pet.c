@@ -741,7 +741,8 @@ void pet_menu_chosen(struct lm_wm *wm, int which)
         return;
     if (WIN(w)->pet && WIN(w)->pet->disco) {                        /* the ball's menu: the equalizer's program does what is asked (it keeps the state) */
         static const char *const cmd[] = { "mellagui-equalizer", "mellagui-equalizer --disco off", "mellagui-equalizer --spin slow", "mellagui-equalizer --spin normal",
-                                           "mellagui-equalizer --spin fast" };
+                                           "mellagui-equalizer --spin fast", "mellagui-equalizer --colors equalizer", "mellagui-equalizer --colors theme",
+                                           "mellagui-equalizer --colors screen", "mellagui-equalizer --colors silver", "mellagui-equalizer --colors gold" };
         if (which >= 0 && which < PET_DISCO_MENU_N && !getenv("MELLAGUI_NO_GADGET_PROCS")) {
             char line[PATH_MAX + 64];
             lm_launch_expand(cmd[which], line, sizeof(line));

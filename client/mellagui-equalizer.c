@@ -83,6 +83,13 @@ struct app {
 
 static const char *g_dump;
 
+/* the level meter's colours, always the usual ones: green, yellow towards the end, red at the top */
+static uint32_t meter_colour(double t)
+{
+    const uint32_t green = 0x35c05a, yellow = 0xe8cf3a, red = 0xe8453c;
+    return t < 0.7 ? lm_mix_rgb(green, yellow, t / 0.7) : lm_mix_rgb(yellow, red, (t - 0.7) / 0.3);
+}
+
 static double band_hue(int item) { return eqspec_band_hue(item == I_PRE ? -1 : item); }
 
 static int64_t now_ms(void)
@@ -573,10 +580,23 @@ static void paint(struct wlwin *w)
         a->vol_x = tx;
         a->vol_w = tw;
         uint32_t fill = !ok ? lm_theme.text_dim : mute ? lm_mix_rgb(lm_theme.button, lm_theme.background, 0.2) : lm_theme.accent;
-        wlwin_round_fill(w, tx, ty - 3, tw, 6, 3, lm_mix_rgb(lm_theme.button, lm_theme.background, 0.35));
+        uint32_t trk = lm_mix_rgb(lm_theme.button, lm_theme.background, 0.35);
+        if (a->spec) {                                              /* the sound of the two channels behind the slider: left above, right below, green .. yellow .. red */
+            for (int ch = 0; ch < 2; ch++) {
+                int by = ty - 11 + ch * 12, lw = (int)(tw * eqspec_channel(a->spec, ch)), pk = (int)(tw * eqspec_channel_peak(a->spec, ch));
+                wlwin_round_fill(w, tx, by, tw, 10, 4, trk);
+                for (int x = 0; x < lw; x++)
+                    wlwin_fill(w, tx + x, by + 1, 1, 8, meter_colour((double)x / (tw > 1 ? tw - 1 : 1)));
+                if (pk > 1 && pk < tw)
+                    wlwin_fill(w, tx + pk - 1, by, 2, 10, lm_mix_rgb(meter_colour((double)pk / tw), 0xffffff, 0.5));
+            }
+            wlwin_fill(w, tx, ty - 2, tw, 4, trk);
+        } else {
+            wlwin_round_fill(w, tx, ty - 3, tw, 6, 3, trk);
+        }
         int fw = tw * vol / 100;
         if (ok && fw > 0)
-            wlwin_round_fill(w, tx, ty - 3, LM_MAX(6, fw), 6, 3, fill);
+            wlwin_round_fill(w, tx, ty - 1, LM_MAX(2, fw), 2, 1, fill);          /* (the volume: a thin line through the middle) */
         int kx = tx + fw;
         if (ok)
             wlwin_round_fill(w, kx - 8, ty - 8, 16, 16, 8, a->hover == I_VOL || a->drag == I_VOL ? lm_theme.text_bright : lm_theme.text);
@@ -736,7 +756,8 @@ static void paint(struct wlwin *w)
             for (int i = 0; a->spec && i < EQ_BANDS; i++)
                 fprintf(f, "level %d %.3f\n", i, eqspec_level(a->spec, i));
             fprintf(f, "bal balance=%d width=%d mono=%d disco=%d x=%d w=%d\n", a->e.balance, a->e.width, a->e.mono, a->disco_on, L.bal.x + 8, L.bal.w - 16);
-            fprintf(f, "vol ok=%d volume=%d mute=%d x=%d w=%d\n", vol_ok(a), vol_now(a), a->mixer ? lm_mixer_state(a->mixer)->mute : 0, a->vol_x, a->vol_w);
+            fprintf(f, "vol ok=%d volume=%d mute=%d x=%d w=%d left=%.3f right=%.3f\n", vol_ok(a), vol_now(a), a->mixer ? lm_mixer_state(a->mixer)->mute : 0, a->vol_x, a->vol_w,
+                    a->spec ? eqspec_channel(a->spec, 0) : 0.0, a->spec ? eqspec_channel(a->spec, 1) : 0.0);
             fprintf(f, "track %d %d %d\n", L.ty0, db_y(a, 0), L.ty1);
             static const char *const names[] = { "onoff", "preset", "save", "delete", "reset", "card", "noclip", "volmute", "volume", "balance", "mono", "width", "disco" };
             for (int i = I_ONOFF; i < I_COUNT; i++) {
@@ -1113,7 +1134,7 @@ int main(int argc, char **argv)
             eq_disco_start();                                       /* (the ball too, when it was left on) */
         return 0;
     }
-    if (argc > 2 && (!strcmp(argv[1], "--disco") || !strcmp(argv[1], "--spin"))) {   /* the disco ball's menu: do it, keep it, end */
+    if (argc > 2 && (!strcmp(argv[1], "--disco") || !strcmp(argv[1], "--spin") || !strcmp(argv[1], "--colors"))) {   /* the disco ball's menu: do it, keep it, end */
         struct eq e;
         eq_load(&e);
         if (!strcmp(argv[1], "--disco")) {
@@ -1128,6 +1149,13 @@ int main(int argc, char **argv)
                 eq_disco_start();
             else
                 eq_disco_stop();
+        } else if (!strcmp(argv[1], "--colors")) {
+            if (strcmp(argv[2], "equalizer") && strcmp(argv[2], "theme") && strcmp(argv[2], "screen") && strcmp(argv[2], "silver") && strcmp(argv[2], "gold")) {
+                fprintf(stderr, "usage: mellagui-equalizer --colors equalizer|theme|screen|silver|gold\n");
+                return 2;
+            }
+            e.colors = !strcmp(argv[2], "theme") ? 1 : !strcmp(argv[2], "screen") ? 2 : !strcmp(argv[2], "silver") ? 3 : !strcmp(argv[2], "gold") ? 4 : 0;
+            eq_save(&e);
         } else {
             if (strcmp(argv[2], "slow") && strcmp(argv[2], "normal") && strcmp(argv[2], "fast")) {
                 fprintf(stderr, "usage: mellagui-equalizer --spin slow|normal|fast\n");
@@ -1139,7 +1167,7 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc > 1) {
-        fprintf(stderr, "usage: mellagui-equalizer [--background | --selftest | --disco on|off|toggle | --spin slow|normal|fast]\n");
+        fprintf(stderr, "usage: mellagui-equalizer [--background | --selftest | --disco on|off|toggle | --spin slow|normal|fast | --colors equalizer|theme|screen|silver|gold]\n");
         return 2;
     }
     wlwin_hidpi();

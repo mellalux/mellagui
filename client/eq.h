@@ -28,6 +28,7 @@ struct eq {
     double gain[EQ_BANDS];              /* dB */
     int balance;                        /* -100 (left only) .. 100 (right only), 0 = the middle; not a part of a preset */
     int width;                          /* the stereo width, 0 .. 200 %: 100 = as it is, 0 = both sides the same (= mono), more = the sides further apart; not a part of a preset */
+    int colors;                         /* the disco ball's colours: 0 the equalizer's (a hue for each band), 1 the theme's, 2 the screen's, 3 silver, 4 gold */
     int spin;                           /* how fast the disco ball turns: 0 slowly, 1 normal, 2 fast */
     bool disco;                         /* the disco ball (mellagui-disco) is wanted on the screen */
     bool mono;                          /* both channels play what the two have together (the speakers' / the ears' own choice, not a part of a preset) */

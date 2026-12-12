@@ -20,6 +20,8 @@ struct eqspec {
     int pos;
     long fed;
     double level[EQSPEC_BANDS], peak[EQSPEC_BANDS], total;
+    double chan[2], chan_peak[2];       /* the left and right channel's level and peak hold */
+    float cmax[2];                      /* the largest sample of each channel since the last update (0 .. 1) */
     float win[N];                       /* the Hann window */
     int lo[EQSPEC_BANDS], hi[EQSPEC_BANDS];     /* the bins of each band: lo .. hi - 1 */
 };
@@ -74,6 +76,11 @@ void eqspec_free(struct eqspec *s)
 void eqspec_feed(struct eqspec *s, const int16_t *f, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
+        for (int c = 0; c < 2; c++) {
+            float m = (float)abs(f[2 * i + c]) / 32768.0f;
+            if (m > s->cmax[c])
+                s->cmax[c] = m;
+        }
         s->ring[s->pos] = (float)(f[2 * i] + f[2 * i + 1]) / (2.0f * 32768.0f);
         s->pos = (s->pos + 1) % N;
     }
@@ -154,6 +161,17 @@ bool eqspec_update(struct eqspec *s)
         if (fabs(s->level[b] - old) > 0.004)
             changed = true;
     }
+    for (int c = 0; c < 2; c++) {                                       /* the two channels: the peak of what came since the last time, -60 dB .. 0 dB */
+        double db = 20.0 * log10((double)s->cmax[c] + 1e-9), now = (db + 60.0) / 60.0, old = s->chan[c];
+        now = now < 0 ? 0 : now > 1 ? 1 : now;
+        s->cmax[c] = 0;
+        double nl = now > old ? old + (now - old) * 0.7 : old + (now - old) * 0.15;
+        s->chan[c] = nl < 0.002 ? 0 : nl;
+        double pk = s->chan_peak[c] - 0.012;
+        s->chan_peak[c] = s->chan[c] > pk ? s->chan[c] : pk < 0 ? 0 : pk;
+        if (fabs(s->chan[c] - old) > 0.004)
+            changed = true;
+    }
     double tot = to_level(sqrt(energy / N) * 1.4);
     s->total = tot > s->total ? s->total + (tot - s->total) * 0.6 : s->total + (tot - s->total) * 0.12;
     if (s->total < 0.002)
@@ -164,13 +182,15 @@ bool eqspec_update(struct eqspec *s)
 double eqspec_level(const struct eqspec *s, int b) { return b >= 0 && b < EQSPEC_BANDS ? s->level[b] : 0; }
 double eqspec_peak(const struct eqspec *s, int b) { return b >= 0 && b < EQSPEC_BANDS ? s->peak[b] : 0; }
 double eqspec_total(const struct eqspec *s) { return s->total; }
+double eqspec_channel(const struct eqspec *s, int c) { return c >= 0 && c < 2 ? s->chan[c] : 0; }
+double eqspec_channel_peak(const struct eqspec *s, int c) { return c >= 0 && c < 2 ? s->chan_peak[c] : 0; }
 
 bool eqspec_alive(const struct eqspec *s)
 {
     for (int b = 0; b < EQSPEC_BANDS; b++)
         if (s->level[b] > 0 || s->peak[b] > 0)
             return true;
-    return s->total > 0;
+    return s->total > 0 || s->chan[0] > 0 || s->chan[1] > 0 || s->chan_peak[0] > 0 || s->chan_peak[1] > 0;
 }
 
 uint32_t eqspec_hue_rgb(double h, double sat, double val)
@@ -242,6 +262,24 @@ int eqspec_selftest(void)
         eqspec_update(s);
     }
     CHECK(!eqspec_alive(s));
+    {                                                                   /* the two channels on their own: a sound in the left one only */
+        static int16_t buf[2 * 1024];
+        for (int k = 0; k < 20; k++) {
+            for (int i = 0; i < 1024; i++) {
+                buf[2 * i] = (int16_t)(0.5 * 32767.0 * sin(2 * M_PI * 440.0 * (double)(k * 1024 + i) / RATE));
+                buf[2 * i + 1] = 0;
+            }
+            eqspec_feed(s, buf, 1024);
+            eqspec_update(s);
+        }
+        CHECK(eqspec_channel(s, 0) > 0.8 && eqspec_channel(s, 1) == 0);       /* -6 dB: 0.9 */
+        CHECK(eqspec_channel_peak(s, 0) >= eqspec_channel(s, 0) && eqspec_channel_peak(s, 1) == 0);
+        for (int i = 0; i < 200; i++) {                                 /* (and it dies away) */
+            tone(s, 100, 0.0, 1500);
+            eqspec_update(s);
+        }
+        CHECK(eqspec_channel(s, 0) == 0 && !eqspec_alive(s));
+    }
     eqspec_free(s);
     printf("eqspec selftest %s\n", bad ? "FAILED" : "ok");
     return bad ? 1 : 0;

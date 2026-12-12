@@ -44743,6 +44743,14 @@ class TestEqualizer(Base):
         self.launch(env={'MELLAGUI_EQ_SOURCE': 'none'})                         # no source, no picture
         self.wait(lambda s: s['spec']['on'] == '0')
 
+    def test_the_volume_slider_shows_the_level_of_the_two_channels(self):
+        fakes = os.path.join(ROOT, 'tests', 'fakes')
+        self.write_conf('enabled = no\nnoclip = yes\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\npreset = Flat\n')
+        self.launch(env={'MELLAGUI_PAREC': os.path.join(fakes, 'parec'), 'MELLAGUI_EQ_SOURCE': 'pulse:tone1000L'})        # a sine in the left channel only
+        st = self.wait(lambda s: s['vol']['ok'] == '1' and float(s['vol'].get('left', 0)) > 0.5)
+        self.assertEqual(float(st['vol']['right']), 0.0)
+        self.assertEqual(st['vol']['volume'], '64')                              # (the slider still works as before)
+
     def test_the_volume_slider_sets_the_volume_of_the_output(self):
         self.write_conf('enabled = no\nnoclip = yes\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\npreset = Flat\n')
         self.launch()
@@ -44909,7 +44917,8 @@ class TestEqualizer(Base):
         self.assertEqual(m.get('open'), 1, m)
         self.assertEqual(m['owner'], 5)
         self.assertEqual([e['label'] for e in m['entries']],
-                         ['Equalizer...', 'Switch the disco ball off', 'Spin slowly', 'Spin at a normal speed', 'Spin fast'])
+                         ['Equalizer...', 'Switch the disco ball off', 'Spin slowly', 'Spin at a normal speed', 'Spin fast', 'Colours of the equalizer',
+                          'Colours of the theme', 'Colours of the screen', 'Silver', 'Gold'])
         ctl.click(m['entries'][4]['x'], m['entries'][4]['y'])                    # Spin fast: the equalizer's program writes it
         time.sleep(1.5)
         self.right_click(*mid)
@@ -44920,6 +44929,45 @@ class TestEqualizer(Base):
         while wait_for_window('mellagui.disco', 0.1) and time.time() < end:
             pass
         self.assertIsNone(wait_for_window('mellagui.disco', 0.3))
+
+    def test_the_disco_balls_colour_schemes(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-disco')):
+            self.skipTest('mellagui-disco not built')
+        dump = os.path.join(self.d, 'disco.dump')
+        self.write_conf('enabled = no\nnoclip = yes\npreamp = 0\ngains = 0 0 0 0 0 0 0 0 0 0\ndisco = yes\npreset = Flat\n')   # (no colours said: the equalizer's)
+        self.env['MELLAGUI_DISCO_DUMP'] = dump
+
+        def ball(want, timeout=8.0):
+            end = time.time() + timeout
+            body = ''
+            while time.time() < end:
+                try:
+                    with open(dump) as f:
+                        body = f.read()
+                except OSError:
+                    body = ''
+                if want in body:
+                    return body
+                time.sleep(0.1)
+            self.fail('the ball never said %r: %r' % (want, body))
+        r = subprocess.run([self.EXE, '--background'], env=self.env, timeout=20)
+        self.assertEqual(r.returncode, 0)
+        ball('colors=0')                                                        # the default: the equalizer's colours
+        for name, num in (('gold', 4), ('silver', 3), ('theme', 1)):
+            r = subprocess.run([self.EXE, '--colors', name], env=self.env, timeout=20)
+            self.assertEqual(r.returncode, 0)
+            ball('colors=%d' % num)
+            self.assertIn('colors = %s' % name, '\n'.join(self.lines(os.path.join(self.cfg, 'mellagui', 'equalizer.conf'))))
+        r = subprocess.run([self.EXE, '--colors', 'screen'], env=self.env, timeout=20)
+        body = ball('colors=2')
+        body = ball('npal=', 1.0)
+        end = time.time() + 10                                                  # what is on the screen: a palette of its colours
+        while 'caps=0' in body and time.time() < end:
+            time.sleep(0.2)
+            body = ball('colors=2')
+        self.assertNotIn('caps=0', body)
+        self.assertNotIn('npal=0', body)
+        self.assertNotEqual(subprocess.run([self.EXE, '--colors', 'purple'], env=self.env, capture_output=True).returncode, 0)
 
     def test_it_needs_pipewire(self):
         self.launch(env={'MELLAGUI_PIPEWIRE': 'none'})

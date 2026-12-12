@@ -530,7 +530,7 @@ bool pet_any(const struct lm_wm *wm);                               /* is a cat 
 bool pet_menu_press(struct lm_wm *wm, const struct lm_pick *pick);  /* a right press on a cat opens its menu */
 void pet_menu_open(struct lm_wm *wm, struct lm_window *w);          /* wm_menu.c */
 void pet_disco_menu_open(struct lm_wm *wm, struct lm_window *w);    /* wm_menu.c: the disco ball's menu (owner 5 too; pet_menu_chosen sees which window it is) */
-#define PET_DISCO_MENU_N 5                                              /* 0 the equalizer, 1 switch off, 2 / 3 / 4 spin slow / normal / fast */
+#define PET_DISCO_MENU_N 10                                             /* 0 the equalizer, 1 switch off, 2 / 3 / 4 spin slow / normal / fast, 5 .. 9 colours of the equalizer / theme / screen / silver / gold */
 #define PET_MENU_N 9                                                    /* the cat's menu: 0 another cat, 1 shut down wm->menu_window's, 2 all, 3 the mouse hunt on / off, */
                                                                         /* 4..6 one, two or three mice at a time, 7 the score (dim), 8 the score reset */
 void pet_menu_chosen(struct lm_wm *wm, int which);

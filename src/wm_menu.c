@@ -300,8 +300,9 @@ void pet_menu_open(struct lm_wm *wm, struct lm_window *w)
 /* Right click on the disco ball (wm_pet.c): the equalizer's own program is asked to do what is chosen. */
 void pet_disco_menu_open(struct lm_wm *wm, struct lm_window *w)
 {
-    const char *labels[PET_DISCO_MENU_N] = { "Equalizer...", "Switch the disco ball off", "Spin slowly", "Spin at a normal speed", "Spin fast" };
-    bool enabled[PET_DISCO_MENU_N] = { true, true, true, true, true };
+    const char *labels[PET_DISCO_MENU_N] = { "Equalizer...", "Switch the disco ball off", "Spin slowly", "Spin at a normal speed", "Spin fast",
+                                             "Colours of the equalizer", "Colours of the theme", "Colours of the screen", "Silver", "Gold" };
+    bool enabled[PET_DISCO_MENU_N] = { true, true, true, true, true, true, true, true, true, true };
     double px = 0, py = 0;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
     struct lm_output *o = lm_output_nearest(wm->srv, px, py);

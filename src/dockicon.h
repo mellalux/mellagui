@@ -50,6 +50,7 @@ enum lm_dockicon {
     LM_DOCKICON_MUSIC,          /* the music player: two eighth notes joined by a beam */
     LM_DOCKICON_PHOTOS,         /* the photo album: a picture's frame with a hill and a sun, another frame behind it */
     LM_DOCKICON_DRAUGHTS,       /* the draughts game: a king from above, a disc with a groove and a crown cut out */
+    LM_DOCKICON_EQUALIZER,      /* the equalizer: three vertical sliders with their knobs at different heights */
     LM_DOCKICON_GOMOKU,         /* the gomoku game: five stones in a row along a diagonal, two rings (the other side) beside them */
     LM_DOCKICON_STOCKS,         /* the stocks: a line that falls and rises to an arrow's head, over three bars */
     LM_DOCKICON_COUNT

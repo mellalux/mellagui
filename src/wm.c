@@ -2199,6 +2199,21 @@ static bool run_keybind(struct lm_wm *wm, const struct lm_keybind *kb, bool pres
         bool music = false;
         lm_list_for_each(mw, &wm->windows, link)
             music |= mw->app_id && !strcmp(mw->app_id, "mellagui.music");
+        if (!music) {                                                   /* (or plays without a window, for the card on the desktop: its .now file names a live process) */
+            const char *rt = getenv("XDG_RUNTIME_DIR");
+            char np[512];
+            snprintf(np, sizeof(np), "%s/mellagui-music.now", rt && *rt ? rt : "/tmp");
+            FILE *nf = fopen(np, "r");
+            char nl[128];
+            while (nf && fgets(nl, sizeof(nl), nf))
+                if (!strncmp(nl, "pid=", 4)) {
+                    int pid = atoi(nl + 4);
+                    music = pid > 0 && (kill(pid, 0) == 0 || errno == EPERM);
+                    break;
+                }
+            if (nf)
+                fclose(nf);
+        }
         if (music) {                                                    /* MellaGUI's own player has a window: it takes the key, wherever the focus is */
             char spec[320];
             snprintf(spec, sizeof(spec), "mellagui-music --remote %.255s", kb->arg);

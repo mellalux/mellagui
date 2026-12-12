@@ -768,6 +768,12 @@ int main(int argc, char **argv)
         lm_server_spawn(srv, ccmd);
     }
 
+    if (srv->wm && !srv->config.kiosk && (!headless || getenv("MELLAGUI_EQ_PRELOAD"))) {
+        char ecmd[LM_DOCK_CMD_MAX];
+        lm_launch_expand("mellagui-equalizer --background", ecmd, sizeof(ecmd));   /* the equalizer's filter, when the saved state says On (it ends at once) */
+        lm_server_spawn(srv, ecmd);
+    }
+
     if (!headless && cfg.startup_sound && !srv->config.kiosk)
         lm_sound_startup();                                                /* the start-up chime (chime.h): a child plays it, nothing waits */
 

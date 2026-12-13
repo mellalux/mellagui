@@ -267,9 +267,9 @@ $(BUILD)/mellagui-stocks: $(BUILD)/client/mellagui-stocks.o $(BUILD)/client/stoc
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-mail: $(BUILD)/client/mellagui-mail.o $(BUILD)/client/imap.o $(BUILD)/client/mailnet.o $(BUILD)/client/smtp.o $(BUILD)/client/wlarea.o $(BUILD)/client/mailmsg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-mail: $(BUILD)/client/mellagui-mail.o $(BUILD)/client/imap.o $(BUILD)/client/mailnet.o $(BUILD)/client/smtp.o $(BUILD)/client/mailauto.o $(BUILD)/client/wlarea.o $(BUILD)/client/mailmsg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -lresolv
 
 $(BUILD)/mellagui-music: $(BUILD)/client/mellagui-music.o $(BUILD)/client/deskcard.o $(BUILD)/client/musictags.o $(BUILD)/client/smbfs.o $(BUILD)/client/netstream.o $(BUILD)/client/sftp.o $(BUILD)/client/smb.o $(BUILD)/src/jpegenc.o $(BUILD)/client/tvplay.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)

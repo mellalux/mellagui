@@ -29,6 +29,7 @@
 
 #include "font.h"
 #include "imap.h"
+#include "mailauto.h"
 #include "smtp.h"
 #include "wlarea.h"
 #include "keymap.h"
@@ -57,7 +58,7 @@
 #define MAX_SHOW (16u << 20)            /* a message bigger than this is not fetched to be shown */
 
 enum { B_REFRESH, B_NEW, B_REPLY, B_FORWARD, B_DELETE, B_READ, B_STAR, B_ACCOUNT, B_HELP, B_COUNT };
-enum prompt { P_NONE, P_ACCOUNT, P_HELP, P_CONFIRM, P_COMPOSE };
+enum prompt { P_NONE, P_ACCOUNT, P_HELP, P_CONFIRM, P_COMPOSE, P_ADD };
 enum phase { PH_NEW, PH_PASSCMD, PH_CONNECTING, PH_ONLINE, PH_FAILED };
 
 struct box { int x, y, w, h; };
@@ -70,6 +71,7 @@ struct conf {
     int port;
     enum imap_security sec;
     char smtp_host[220];                /* "smtp=host[:port]"; empty = made from the IMAP server's name */
+    char smtp_user[200];                /* "smtp-user="; empty = the IMAP user name (the password is the same one) */
     int smtp_port;
     int smtp_sec;                       /* -1 = not said: SSL/TLS (STARTTLS for an IMAP server that has no SSL, none for "plain") */
     char name[120], address[200];       /* "name=" (the From: name) and "address=" (empty: the user name, when it is an address) */
@@ -130,6 +132,11 @@ struct app {
     /* the cards */
     char f_host[220], f_user[200], f_pass[256];
     int f_sec, f_focus, f_hover, f_down;
+    int f_tab;                          /* the card's page: 0 incoming, 1 outgoing */
+    char f_shost[220], f_suser[200], f_fname[120], f_addr[200], f_err[160];
+    struct mailauto au;                 /* the servers being looked for (the card's server field was empty) */
+    bool f_gmail;                       /* the simple card's choice: Gmail, or any other */
+    int f_ssec, f_sent;                 /* outgoing security, "keep a copy in Sent": -1 = not chosen (the usual one is shown) */
     bool f_remember;                    /* the card's "Remember the password" */
     char pend_pass[256];                /* a password to keep once the login has worked */
     bool pend_save, pass_file;          /* ... and whether the password file exists */
@@ -241,6 +248,8 @@ static void conf_read(struct app *a)
             c->port = atoi(eq);
         else if (!strcmp(l, "smtp"))
             snprintf(c->smtp_host, sizeof(c->smtp_host), "%s", eq);
+        else if (!strcmp(l, "smtp-user"))
+            snprintf(c->smtp_user, sizeof(c->smtp_user), "%.199s", eq);
         else if (!strcmp(l, "smtp-port"))
             c->smtp_port = atoi(eq);
         else if (!strcmp(l, "smtp-security"))
@@ -308,6 +317,8 @@ static bool conf_save(struct app *a)
             fprintf(f, "pass-cmd=%s\n", c->pass_cmd);
         if (c->smtp_host[0])
             fprintf(f, "smtp=%s\n", c->smtp_host);
+        if (c->smtp_user[0])
+            fprintf(f, "smtp-user=%s\n", c->smtp_user);
         if (c->smtp_port)
             fprintf(f, "smtp-port=%d\n", c->smtp_port);
         if (c->smtp_sec >= 0)
@@ -970,6 +981,30 @@ static void passcmd_start(struct app *a)
     a->phase = PH_PASSCMD;
 }
 
+static bool sent_default(const char *host) { return !strcasestr(host, "gmail") && !strcasestr(host, "googlemail"); }
+
+/* SMTP: the server's name made from the IMAP one ("imap.example.com" -> "smtp.example.com") when nothing is said. */
+static void smtp_target(const struct conf *cf, char *host, size_t hn, int *port, enum imap_security *sec)
+{
+    snprintf(host, hn, "%s", cf->smtp_host);
+    int p = cf->smtp_port;
+    char *colon = strrchr(host, ':');
+    if (colon && colon[1] >= '0' && colon[1] <= '9') {
+        p = atoi(colon + 1);
+        *colon = 0;
+    }
+    if (!host[0]) {
+        if (!strncasecmp(cf->host, "imap.", 5))
+            snprintf(host, hn, "smtp.%s", cf->host + 5);
+        else if (!strncasecmp(cf->host, "imap-", 5) || !strncasecmp(cf->host, "mail.", 5))
+            snprintf(host, hn, "%s", cf->host);
+        else
+            snprintf(host, hn, "%s", cf->host);
+    }
+    *sec = cf->smtp_sec >= 0 ? (enum imap_security)cf->smtp_sec : cf->sec == IMAP_PLAIN ? IMAP_PLAIN : IMAP_SSL;
+    *port = p ? p : *sec == IMAP_SSL ? 465 : *sec == IMAP_STARTTLS ? 587 : 25;
+}
+
 static void open_account_card(struct app *a, bool for_edit)
 {
     snprintf(a->f_name, sizeof(a->f_name), "%s", a->cf.acct);
@@ -982,9 +1017,21 @@ static void open_account_card(struct app *a, bool for_edit)
     a->f_remember = a->pass_file;
     a->f_new = a->nacct == 0;
     a->f_rm_ask = false;
-    a->f_focus = a->cf.host[0] && !for_edit ? 3 : 1;
+    a->f_focus = a->cf.host[0] && !for_edit ? 1 : 0;
+    a->f_tab = 0;
+    a->f_err[0] = 0;
+    snprintf(a->f_shost, sizeof(a->f_shost), "%s", a->cf.smtp_host);
+    if (a->cf.smtp_host[0] && a->cf.smtp_port && !strchr(a->cf.smtp_host, ':'))
+        snprintf(a->f_shost + strlen(a->f_shost), sizeof(a->f_shost) - strlen(a->f_shost), ":%d", a->cf.smtp_port);
+    snprintf(a->f_suser, sizeof(a->f_suser), "%s", a->cf.smtp_user);
+    snprintf(a->f_fname, sizeof(a->f_fname), "%s", a->cf.name);
+    snprintf(a->f_addr, sizeof(a->f_addr), "%s", a->cf.address);
+    a->f_ssec = a->cf.smtp_sec;
+    a->f_sent = a->cf.save_sent;
     a->prompt = P_ACCOUNT;
+    wltext_end(a->f_user);
     wltext_end(a->f_host);
+    mailauto_cancel(&a->au);
     a->win.redraw = true;
 }
 
@@ -997,10 +1044,14 @@ static void new_account_card(struct app *a)
     }
     open_account_card(a, true);
     a->f_name[0] = a->f_host[0] = a->f_user[0] = 0;
+    a->f_shost[0] = a->f_suser[0] = a->f_fname[0] = a->f_addr[0] = 0;
+    a->f_ssec = a->f_sent = -1;
     a->f_sec = 0;
     a->f_remember = false;
     a->f_new = true;
-    a->f_focus = 0;
+    a->f_focus = 0;                     /* (the address) */
+    a->f_gmail = false;
+    a->prompt = P_ADD;                  /* the simple card; "By hand" or a failed looking goes to the whole one */
 }
 
 /* An unused name for an account ("Work", "Work 2" ...), and the part of its password file's name. */
@@ -1054,16 +1105,48 @@ static void account_connect(struct app *a)
         port = atoi(colon + 1);
         *colon = 0;
     }
-    if (!host[0] || !a->f_user[0] || strpbrk(host, " \t/\"'") || strpbrk(a->f_name, "[]\r\n"))
+    if (!a->f_user[0] || strpbrk(host, " \t/\"'") || strpbrk(a->f_name, "[]\r\n")) {
+        a->f_tab = 0;
+        snprintf(a->f_err, sizeof(a->f_err), "%s", strpbrk(a->f_name, "[]") ? "The account name cannot hold [ or ]" : !a->f_user[0] ? "Type your e-mail address" : "That is not a server name");
         return;
+    }
+    if (!host[0]) {                                             /* no server named: look for it */
+        a->f_tab = 0;
+        if (a->au.pid)
+            return;
+        if (!a->f_pass[0]) {
+            a->f_focus = 1;
+            snprintf(a->f_err, sizeof(a->f_err), "Type the password");
+        } else if (mailauto_start(&a->au, a->f_user)) {
+            snprintf(a->f_err, sizeof(a->f_err), "Looking for the servers...");
+        } else {
+            a->f_focus = 2;
+            snprintf(a->f_err, sizeof(a->f_err), "Type the server (it is found only from a whole e-mail address)");
+        }
+        return;
+    }
+    mailauto_cancel(&a->au);
+    if (strpbrk(a->f_shost, " \t/\"'") || (a->f_addr[0] && (!strchr(a->f_addr, '@') || strpbrk(a->f_addr, " \t<>,")))) {
+        a->f_tab = 1;
+        a->f_focus = strpbrk(a->f_shost, " \t/\"'") ? 0 : 3;
+        snprintf(a->f_err, sizeof(a->f_err), "%s", a->f_focus == 0 ? "That is not a server name" : "That is not an e-mail address");
+        return;
+    }
     bool changed = a->f_new || strcmp(host, a->cf.host) || strcmp(a->f_user, a->cf.user) || a->f_sec != (int)a->cf.sec;
     if (!a->f_pass[0]) {                                        /* nothing typed: the session's or the remembered one, when the account is the same */
-        if (changed)
+        if (changed) {
+            a->f_tab = 0;
+            a->f_focus = 1;
+            snprintf(a->f_err, sizeof(a->f_err), "Type the password");
             return;
+        }
         if (a->accts_pass[a->acur][0]) {
             snprintf(a->f_pass, sizeof(a->f_pass), "%s", a->accts_pass[a->acur]);
         } else if (!(a->pass_file && pass_load(a, a->f_pass, sizeof(a->f_pass))) && !a->cf.pass_cmd[0]) {
-            return;                                             /* (pass-cmd gives it: the command is run again below) */
+            a->f_tab = 0;                                       /* (with pass-cmd the command is run again below) */
+            a->f_focus = 1;
+            snprintf(a->f_err, sizeof(a->f_err), "Type the password");
+            return;
         }
     }
     if (a->f_new) {                                             /* a new account: the one in use is put away first */
@@ -1091,6 +1174,14 @@ static void account_connect(struct app *a)
     snprintf(a->cf.user, sizeof(a->cf.user), "%s", a->f_user);
     a->cf.sec = (enum imap_security)a->f_sec;
     a->cf.port = port ? port : a->cf.sec == IMAP_SSL ? 993 : 143;
+    if (a->f_shost[0] || a->cf.smtp_host[0])                    /* (the card holds "host:port"; a lone smtp-port= written by hand stays) */
+        a->cf.smtp_port = 0;
+    snprintf(a->cf.smtp_host, sizeof(a->cf.smtp_host), "%s", a->f_shost);
+    snprintf(a->cf.smtp_user, sizeof(a->cf.smtp_user), "%s", a->f_suser);
+    snprintf(a->cf.name, sizeof(a->cf.name), "%s", a->f_fname);
+    snprintf(a->cf.address, sizeof(a->cf.address), "%s", a->f_addr);
+    a->cf.smtp_sec = a->f_ssec;
+    a->cf.save_sent = a->f_sent;
     if (changed)
         a->cf.pass_cmd[0] = 0;
     if (a->f_remember) {                                        /* kept when the login has worked (a wrong one is not kept) */
@@ -1114,6 +1205,60 @@ static void account_connect(struct app *a)
         a->gen++;
         passcmd_start(a);
     }
+}
+
+/* The looking has ended: the card is filled in and, when the answer can be trusted, used at once. */
+static void detect_poll(struct app *a)
+{
+    if (!a->au.pid)
+        return;
+    if (a->prompt != P_ACCOUNT && a->prompt != P_ADD) {
+        mailauto_cancel(&a->au);
+        return;
+    }
+    struct mail_found f;
+    int r = mailauto_poll(&a->au, &f);
+    if (r == MAILAUTO_RUNNING)
+        return;
+    a->win.redraw = true;
+    if (r != MAILAUTO_FOUND) {
+        a->prompt = P_ACCOUNT;                                  /* by hand, with what was typed */
+        a->f_tab = 0;
+        a->f_focus = 2;
+        snprintf(a->f_err, sizeof(a->f_err), "The servers were not found: type the incoming server");
+        return;
+    }
+    snprintf(a->f_host, sizeof(a->f_host), "%.200s:%d", f.imap_host, f.imap_port);
+    a->f_sec = (int)f.imap_sec;
+    if (f.smtp_host[0] && !a->f_shost[0]) {
+        snprintf(a->f_shost, sizeof(a->f_shost), "%.200s:%d", f.smtp_host, f.smtp_port);
+        a->f_ssec = (int)f.smtp_sec;
+    }
+    char *at = strrchr(a->f_user, '@');
+    if (at) {
+        if (!a->f_addr[0])
+            snprintf(a->f_addr, sizeof(a->f_addr), "%.199s", a->f_user);
+        if (!a->f_name[0])
+            snprintf(a->f_name, sizeof(a->f_name), "%.79s", a->f_user);
+        if (f.user_local)
+            *at = 0;
+    }
+    if (strstr(f.imap_host, "gmail.com")) {                     /* (Google shows its app passwords in groups) */
+        size_t o = 0;
+        for (size_t i = 0; a->f_pass[i]; i++)
+            if (a->f_pass[i] != ' ')
+                a->f_pass[o++] = a->f_pass[i];
+        a->f_pass[o] = 0;
+    }
+    a->f_err[0] = 0;
+    wltext_end(a->f_user);
+    if (f.trusted) {
+        account_connect(a);
+        return;
+    }
+    a->prompt = P_ACCOUNT;                                      /* (show what was found before the password goes there) */
+    a->f_tab = 0;
+    snprintf(a->f_err, sizeof(a->f_err), "Found %.90s - press Connect if that is your server", f.imap_host);
 }
 
 /* Going to another account: the connection of this one ends, the other's password is the remembered one of the session, its file, its command, or asked. */
@@ -1188,7 +1333,10 @@ static void begin_account(struct app *a)
     a->pass_file = a->cf.host[0] && access(path, F_OK) == 0;
     if (!a->cf.host[0]) {                                       /* no account yet */
         a->phase = PH_NEW;
-        open_account_card(a, true);
+        if (a->nacct)
+            open_account_card(a, true);
+        else
+            new_account_card(a);
     } else if (a->accts_pass[a->acur][0]) {
         snprintf(a->f_pass, sizeof(a->f_pass), "%s", a->accts_pass[a->acur]);
         start_connect(a);
@@ -1439,7 +1587,7 @@ static int body_top(const struct app *a, const struct lay *L)
 
 static void paint_attach_chip(struct wlwin *w, struct box b, const struct mm_part *p, bool hot)
 {
-    wlwin_round_fill(w, b.x, b.y, b.w, b.h, b.h / 2, hot ? lm_theme.button_hover : lm_theme.button);
+    wlwin_drop(w, b.x, b.y, b.w, b.h, lm_button_radius(b.h / 2), hot ? lm_mix_rgb(lm_theme.button, 0xffffff, 0.18) : lm_theme.button);
     char t[260];
     if (p->len >= 1 << 20)
         snprintf(t, sizeof(t), "%s  %.1f MB", p->name[0] ? p->name : p->type, (double)p->len / (1 << 20));
@@ -1457,7 +1605,12 @@ static void paint_reading(struct app *a, const struct lay *L)
         const char *t = a->phase == PH_FAILED ? (a->nfo ? "The connection was lost" : "Could not connect") : a->phase == PH_NEW ? "No mail account yet" : "Connecting...";
         wlwin_text_bold(w, L->rx + 24, L->y0 + 30, t, 1, lm_theme.text_bright, L->rw - 48);
         if (a->phase == PH_FAILED)
+        {
             wlwin_text(w, L->rx + 24, L->y0 + 30 + LM_FONT_H + 10, a->fail, 1, lm_theme.text_dim, L->rw - 48);
+            const char *note = mailauto_note(a->cf.host);
+            if (note)
+                wlwin_text(w, L->rx + 24, L->y0 + 30 + 2 * (LM_FONT_H + 10), note, 1, lm_theme.warn, L->rw - 48);
+        }
         else if (a->phase == PH_NEW)
             wlwin_text(w, L->rx + 24, L->y0 + 30 + LM_FONT_H + 10, "Press the person button to add one.", 1, lm_theme.text_dim, L->rw - 48);
         return;
@@ -1675,11 +1828,42 @@ static struct box acct_sec(const struct wlcard *c, int k)
 
 static struct box acct_check(const struct wlcard *c) { return (struct box){ c->x + WLCARD_PAD, c->y + 66 + 4 * acct_pitch(c) + 70, c->w - 2 * WLCARD_PAD, 22 }; }
 
-static char *acct_buf(struct app *a, int k) { return k == 0 ? a->f_name : k == 1 ? a->f_host : k == 2 ? a->f_user : a->f_pass; }
+/* The two pages of the card, "Incoming" and "Outgoing": pills at the right of the title strip. */
+static struct box acct_tab(const struct wlcard *c, int k) { return (struct box){ c->x + c->w - WLCARD_PAD - 216 + k * 112, c->y + 6, 104, 26 }; }
+
+static char *acct_buf(struct app *a, int k, size_t *max)
+{
+    char *b[2][4] = { { a->f_user, a->f_pass, a->f_host, a->f_name }, { a->f_shost, a->f_suser, a->f_fname, a->f_addr } };
+    const size_t n[2][4] = { { sizeof(a->f_user), sizeof(a->f_pass), sizeof(a->f_host), sizeof(a->f_name) },
+                             { sizeof(a->f_shost), sizeof(a->f_suser), sizeof(a->f_fname), sizeof(a->f_addr) } };
+    if (max)
+        *max = n[a->f_tab][k];
+    return b[a->f_tab][k];
+}
+
+/* What sending will use with what the card holds now. */
+static void card_target(const struct app *a, char *host, size_t hn, int *port, enum imap_security *sec)
+{
+    struct conf t;
+    conf_defaults(&t);
+    snprintf(t.host, sizeof(t.host), "%s", a->f_host);
+    char *colon = strrchr(t.host, ':');
+    if (colon)
+        *colon = 0;
+    t.sec = (enum imap_security)a->f_sec;
+    snprintf(t.smtp_host, sizeof(t.smtp_host), "%s", a->f_shost);
+    t.smtp_sec = a->f_ssec;
+    smtp_target(&t, host, hn, port, sec);
+}
 
 /* The buttons of the card: Cancel, Connect; with an account that exists, Remove first (asked twice). The action of button k: 0 remove, 1 cancel, 2 connect. */
 static int acct_nbtn(const struct app *a) { return !a->f_new && a->nacct > 0 ? 3 : 2; }
 static int acct_action(const struct app *a, int k) { return acct_nbtn(a) == 3 ? k : k + 1; }
+
+static void paint_pill(struct wlwin *w, struct box b, const char *label, bool on, bool hot)
+{
+    wlcard_drop(w, b.x, b.y, b.w, b.h, on ? lm_theme.accent : lm_theme.button, hot && !on, false, label, on ? lm_theme.on_colour : lm_theme.text);
+}
 
 static void paint_account(struct app *a)
 {
@@ -1687,35 +1871,109 @@ static void paint_account(struct app *a)
     struct wlcard c;
     card_rect(a, &c, 520, 500);
     wlcard_frame(w, &c, c.w, c.h, a->f_new ? "New mail account" : "Mail account", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    static const char *const labels[4] = { "Account name (shown in the list; empty: the user name)", "Server (name or name:port)", "User name", "Password" };
+    paint_pill(w, acct_tab(&c, 0), "Incoming", a->f_tab == 0, a->f_hover == 20);
+    paint_pill(w, acct_tab(&c, 1), "Outgoing", a->f_tab == 1, a->f_hover == 21);
+    char host[220], lab0[300];
+    int port;
+    enum imap_security eff;
+    card_target(a, host, sizeof(host), &port, &eff);
+    if (a->f_shost[0])
+        snprintf(lab0, sizeof(lab0), "Outgoing server (SMTP): name or name:port");
+    else
+        snprintf(lab0, sizeof(lab0), "Outgoing server (empty: %.200s:%d)", host[0] ? host : "smtp...", port);
+    const char *labels[2][4] = { { "E-mail address (or user name)", "Password", "Server (empty: found from the address)", "Account name (empty: the address)" },
+                                 { lab0, "User name (empty: the same as incoming)", "Your name (the sender)", "E-mail address (empty: the user name)" } };
     for (int k = 0; k < 4; k++) {
         struct box b = acct_field(&c, k);
-        wlwin_text(w, b.x, b.y - LM_FONT_H - 2, labels[k], 1, lm_theme.text_dim, b.w);
-        paint_field(w, b, acct_buf(a, k), a->f_focus == k, k == 3);
+        wlwin_text(w, b.x, b.y - LM_FONT_H - 2, labels[a->f_tab][k], 1, lm_theme.text_dim, b.w);
+        paint_field(w, b, acct_buf(a, k, NULL), a->f_focus == k, a->f_tab == 0 && k == 1);
     }
     static const char *const sec[3] = { "SSL/TLS", "STARTTLS", "None" };
-    for (int k = 0; k < 3; k++) {
-        struct box b = acct_sec(&c, k);
-        bool on = a->f_sec == k;
-        wlwin_round_fill(w, b.x, b.y, b.w, b.h, b.h / 2, on ? lm_theme.accent : a->f_hover == 10 + k ? lm_theme.button_hover : lm_theme.button);
-        wlwin_text(w, b.x + (b.w - lm_font_text_width(sec[k])) / 2, b.y + (b.h - LM_FONT_H) / 2, sec[k], 1, on ? lm_theme.on_colour : lm_theme.text, 0);
-    }
-    if (a->f_sec == 2)
-        wlwin_text(w, c.x + WLCARD_PAD, c.y + 66 + 4 * acct_pitch(&c) + 40, "Not encrypted: the password travels in the clear.", 1, lm_theme.warn, c.w - 32);
+    int cur = a->f_tab == 0 ? a->f_sec : (int)eff;
+    for (int k = 0; k < 3; k++)
+        paint_pill(w, acct_sec(&c, k), sec[k], cur == k, a->f_hover == 10 + k);
+    int ny = c.y + 66 + 4 * acct_pitch(&c) + 40;
+    const char *note = a->f_tab == 0 ? mailauto_note(a->f_host[0] ? a->f_host : a->f_user) : NULL;
+    if (a->f_err[0])
+        wlwin_text(w, c.x + WLCARD_PAD, ny, a->f_err, 1, a->au.pid ? lm_theme.text : lm_theme.warn, c.w - 32);
+    else if (note)
+        wlwin_text(w, c.x + WLCARD_PAD, ny, note, 1, lm_theme.warn, c.w - 32);
+    else if (cur == 2)
+        wlwin_text(w, c.x + WLCARD_PAD, ny, "Not encrypted: the password travels in the clear.", 1, lm_theme.warn, c.w - 32);
     else
-        wlwin_text(w, c.x + WLCARD_PAD, c.y + 66 + 4 * acct_pitch(&c) + 40, "The server's certificate is checked.", 1, lm_theme.text_dim, c.w - 32);
+        wlwin_text(w, c.x + WLCARD_PAD, ny, a->f_tab == 0 ? "The server's certificate is checked." : "Certificate checked. The password is the incoming one.", 1,
+                   lm_theme.text_dim, c.w - 32);
+    bool on = a->f_tab == 0 ? a->f_remember : a->f_sent >= 0 ? a->f_sent : sent_default(a->f_host);
     struct box cb = acct_check(&c);
     wlwin_round_fill(w, cb.x, cb.y, 20, 20, 5, a->f_focus == 4 ? lm_theme.accent : lm_mix_rgb(lm_theme.background, lm_theme.text_dim, 0.5));
-    wlwin_round_fill(w, cb.x + 1, cb.y + 1, 18, 18, 4, a->f_remember ? lm_theme.accent : lm_theme.field);
-    if (a->f_remember) {
+    wlwin_round_fill(w, cb.x + 1, cb.y + 1, 18, 18, 4, on ? lm_theme.accent : lm_theme.field);
+    if (on) {
         wlrail_line(w, cb.x + 5, cb.y + 10, cb.x + 8, cb.y + 14, 2, lm_theme.on_colour);
         wlrail_line(w, cb.x + 8, cb.y + 14, cb.x + 15, cb.y + 5, 2, lm_theme.on_colour);
     }
-    wlwin_text(w, cb.x + 30, cb.y + 2, "Remember the password (kept in a file only you can read)", 1, lm_theme.text, c.w - 80);
+    wlwin_text(w, cb.x + 30, cb.y + 2, a->f_tab == 0 ? "Remember the password (kept in a file only you can read)" : "Keep a copy of sent mail in the Sent folder", 1,
+               lm_theme.text, c.w - 80);
     const char *bl[3] = { a->f_rm_ask ? "Sure?" : "Remove", "Cancel", "Connect" };
     uint32_t cols[3] = { lm_theme.btn_red, lm_theme.btn_grey, lm_theme.btn_green };
     int nb = acct_nbtn(a);
     wlcard_buttons(w, &c, bl + (3 - nb), nb, cols + (3 - nb), a->f_hover >= 0 && a->f_hover < 10 ? a->f_hover : -1, a->f_down, lm_theme.on_colour);
+}
+/* ---- the simple card for a new account: Gmail or other, the address and the password ---- */
+
+#define ADD_W 480
+#define ADD_H 384
+
+static struct box add_prov(const struct wlcard *c, int k)
+{
+    int bw = (c->w - 2 * WLCARD_PAD - 12) / 2;
+    return (struct box){ c->x + WLCARD_PAD + k * (bw + 12), c->y + 44, bw, 32 };
+}
+
+static struct box add_field(const struct wlcard *c, int k) { return (struct box){ c->x + WLCARD_PAD, c->y + 106 + k * 58, c->w - 2 * WLCARD_PAD, 30 }; }
+
+static struct box add_check(const struct wlcard *c) { return (struct box){ c->x + WLCARD_PAD, c->y + 276, c->w - 2 * WLCARD_PAD, 22 }; }
+
+static void paint_check(struct wlwin *w, struct box cb, bool on, bool focus, const char *label, int maxw)
+{
+    wlwin_round_fill(w, cb.x, cb.y, 20, 20, 5, focus ? lm_theme.accent : lm_mix_rgb(lm_theme.background, lm_theme.text_dim, 0.5));
+    wlwin_round_fill(w, cb.x + 1, cb.y + 1, 18, 18, 4, on ? lm_theme.accent : lm_theme.field);
+    if (on) {
+        wlrail_line(w, cb.x + 5, cb.y + 10, cb.x + 8, cb.y + 14, 2, lm_theme.on_colour);
+        wlrail_line(w, cb.x + 8, cb.y + 14, cb.x + 15, cb.y + 5, 2, lm_theme.on_colour);
+    }
+    wlwin_text(w, cb.x + 30, cb.y + 2, label, 1, lm_theme.text, maxw);
+}
+
+static void paint_add(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    card_rect(a, &c, ADD_W, ADD_H);
+    wlcard_frame(w, &c, c.w, c.h, "Add account", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    paint_pill(w, add_prov(&c, 0), "Gmail", a->f_gmail, a->f_hover == 20);
+    paint_pill(w, add_prov(&c, 1), "Other", !a->f_gmail, a->f_hover == 21);
+    const char *labels[2] = { a->f_gmail ? "Gmail address" : "E-mail address", a->f_gmail ? "App password (16 letters)" : "Password" };
+    for (int k = 0; k < 2; k++) {
+        struct box b = add_field(&c, k);
+        wlwin_text(w, b.x, b.y - LM_FONT_H - 3, labels[k], 1, lm_theme.text_dim, b.w);
+        paint_field(w, b, k ? a->f_pass : a->f_user, a->f_focus == k, k == 1);
+    }
+    int ny = c.y + 208, tw = c.w - 2 * WLCARD_PAD;
+    const char *note = mailauto_note(a->f_gmail ? "gmail.com" : a->f_user);
+    if (a->f_err[0]) {
+        wlwin_text(w, c.x + WLCARD_PAD, ny, a->f_err, 1, a->au.pid ? lm_theme.text : lm_theme.warn, tw);
+    } else if (a->f_gmail) {
+        wlwin_text(w, c.x + WLCARD_PAD, ny, "Not your usual password. Turn on 2-Step Verification, then", 1, lm_theme.text, tw);
+        wlwin_text(w, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, "make one at myaccount.google.com/apppasswords", 1, lm_theme.warn, tw);
+    } else {
+        wlwin_text(w, c.x + WLCARD_PAD, ny, "The servers are found from your address.", 1, lm_theme.text_dim, tw);
+        if (note)
+            wlwin_text(w, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, note, 1, lm_theme.warn, tw);
+    }
+    paint_check(w, add_check(&c), a->f_remember, a->f_focus == 2, "Remember the password", c.w - 80);
+    const char *bl[3] = { "By hand", "Cancel", "Add" };
+    uint32_t cols[3] = { lm_theme.btn_blue, lm_theme.btn_grey, lm_theme.btn_green };
+    wlcard_buttons(w, &c, bl, 3, cols, a->f_hover >= 0 && a->f_hover < 10 ? a->f_hover : -1, a->f_down, lm_theme.on_colour);
 }
 
 static void paint_confirm(struct app *a)
@@ -1763,10 +2021,12 @@ static const char *const HP_KEYS[] = {
 static const char *const HP_ACCOUNT[] = {
     "# Accounts",
     "Up to 8 accounts. The name above the folders opens the list: choose another one (its folders are read then), or \"Add account...\". The person button edits the one in use; its Remove button (asked twice) takes it off this computer, the mail stays on the server.",
+    "\"Add account...\" asks only for Gmail or other, your address and password: the servers are looked for by themselves (only the domain is asked about). If they are not found, or with \"By hand\", the whole card opens.",
+    "- Gmail: turn on 2-Step Verification in your Google account, make an app password at myaccount.google.com/apppasswords and use it here. iCloud and Yahoo want one too. Outlook / Hotmail do not work yet (OAuth2).",
     "An account has a name of your choice, the server, your user name and the password. Port 993 with SSL/TLS is what most providers want; STARTTLS is port 143.",
     "- The certificate of the server is checked. A server that fails it is refused, and the reason is shown.",
     "- The password is asked for again at every start unless you let it be remembered: the box under the fields keeps it in ~/.config/mellagui/mail-password, a file only you can read (and only after the login has worked). Safer: put a line `pass-cmd=COMMAND` in ~/.config/mellagui/mail.conf; the first line the command prints is the password (`pass show mail`, `secret-tool lookup service mail`).",
-    "- Sending uses the same user name and password. The sending server is made from the receiving one (imap.example.com -> smtp.example.com, port 465 with SSL/TLS). Other choices go into mail.conf: `smtp=host:port`, `smtp-security=ssl|starttls|plain`, `name=Your Name`, `address=you@example.com` (when the user name is not an address), `save-sent=0` (do not keep a copy in Sent).",
+    "- Sending uses the same user name and password. The sending server is made from the receiving one (imap.example.com -> smtp.example.com, port 465 with SSL/TLS). All of this can be changed on the Outgoing page of the account card (PageUp / PageDown or the pills at its top): the server and port, the security, another user name, your name, your address (when the user name is not one) and whether a copy is kept in Sent.",
     "- Providers that want an app password (Gmail, iCloud) need one made on their side.",
 };
 static const struct wlhelp_page HELP[] = {
@@ -1892,28 +2152,6 @@ static void compose_open(struct app *a, int mode)
     a->win.redraw = true;
 }
 
-/* SMTP: the server's name made from the IMAP one ("imap.example.com" -> "smtp.example.com") when nothing is said. */
-static void smtp_target(const struct app *a, char *host, size_t hn, int *port, enum imap_security *sec)
-{
-    snprintf(host, hn, "%s", a->cf.smtp_host);
-    int p = a->cf.smtp_port;
-    char *colon = strrchr(host, ':');
-    if (colon && colon[1] >= '0' && colon[1] <= '9') {
-        p = atoi(colon + 1);
-        *colon = 0;
-    }
-    if (!host[0]) {
-        if (!strncasecmp(a->cf.host, "imap.", 5))
-            snprintf(host, hn, "smtp.%s", a->cf.host + 5);
-        else if (!strncasecmp(a->cf.host, "imap-", 5) || !strncasecmp(a->cf.host, "mail.", 5))
-            snprintf(host, hn, "%s", a->cf.host);
-        else
-            snprintf(host, hn, "%s", a->cf.host);
-    }
-    *sec = a->cf.smtp_sec >= 0 ? (enum imap_security)a->cf.smtp_sec : a->cf.sec == IMAP_PLAIN ? IMAP_PLAIN : IMAP_SSL;
-    *port = p ? p : *sec == IMAP_SSL ? 465 : *sec == IMAP_STARTTLS ? 587 : 25;
-}
-
 static int sent_folder(const struct app *a)
 {
     for (int i = 0; i < a->nfo; i++)
@@ -1942,7 +2180,7 @@ static void compose_send(struct app *a)
         return;
     const char *me = my_address(a);
     if (!me[0]) {
-        snprintf(a->c_err, sizeof(a->c_err), "Say who you are: put address=you@example.com in mail.conf (or log in with your address)");
+        snprintf(a->c_err, sizeof(a->c_err), "Say who you are: the account card, Outgoing, E-mail address");
         return;
     }
     char to[20][256], cc[20][256];
@@ -1969,8 +2207,8 @@ static void compose_send(struct app *a)
     char host[220];
     int port;
     enum imap_security sec;
-    smtp_target(a, host, sizeof(host), &port, &sec);
-    if (!smtp_start(&a->sm, host, port, sec, a->cf.user, a->accts_pass[a->acur], me, rcpt, n, msg, len)) {
+    smtp_target(&a->cf, host, sizeof(host), &port, &sec);
+    if (!smtp_start(&a->sm, host, port, sec, a->cf.smtp_user[0] ? a->cf.smtp_user : a->cf.user, a->accts_pass[a->acur], me, rcpt, n, msg, len)) {
         snprintf(a->c_err, sizeof(a->c_err), "%s", a->sm.err[0] ? a->sm.err : "Sending could not be started");
         smtp_close(&a->sm);
         free(msg);
@@ -1989,7 +2227,7 @@ static void compose_finish(struct app *a)
     smtp_close(&a->sm);
     a->sending = false;
     a->prompt = P_NONE;
-    bool keep = a->cf.save_sent >= 0 ? a->cf.save_sent : !strcasestr(a->cf.host, "gmail") && !strcasestr(a->cf.host, "googlemail");
+    bool keep = a->cf.save_sent >= 0 ? a->cf.save_sent : sent_default(a->cf.host);
     int sf = keep ? sent_folder(a) : -1;
     char fa[600];
     if (sf >= 0 && a->phase == PH_ONLINE && imap_folder_arg(a->fo[sf].name, fa, sizeof(fa)) && a->out_msg)
@@ -2074,7 +2312,7 @@ static void write_dump(struct app *a, const struct lay *L)
     if (!f)
         return;
     static const char *const PH[] = { "new", "passcmd", "connecting", "online", "failed" };
-    static const char *const PN[] = { "none", "account", "help", "confirm", "compose" };
+    static const char *const PN[] = { "none", "account", "help", "confirm", "compose", "add" };
     fprintf(f, "state pwfile=%d phase=%s prompt=%s folder=%d nfolders=%d nmsgs=%d sel=%d exists=%ld lo=%ld loading=%d body=%d note=%s\n", a->pass_file, PH[a->phase], PN[a->prompt], a->fsel, a->nfo,
             a->nms, a->msel, a->exists, a->lo_seq, a->loading, a->loading_body, a->cur_note[0] ? "yes" : "no");
     fprintf(f, "fail %s\n", a->fail);
@@ -2115,9 +2353,22 @@ static void write_dump(struct app *a, const struct lay *L)
         card_rect(a, &c, 520, 500);
         struct box n = acct_sec(&c, 2);
         fprintf(f, "nosec %d %d\n", n.x + n.w / 2, n.y + n.h / 2);
+        fprintf(f, "outtab %d %d\n", acct_tab(&c, 1).x + acct_tab(&c, 1).w / 2, acct_tab(&c, 1).y + acct_tab(&c, 1).h / 2);
+        fprintf(f, "card tab=%d err=%d looking=%d\n", a->f_tab, a->f_err[0] != 0, a->au.pid != 0);
         for (int i = 0; i < acct_nbtn(a); i++) {
             int x, y, bw, bh;
             wlcard_button_rect(&c, i, acct_nbtn(a), &x, &y, &bw, &bh);
+            fprintf(f, "abtn %d %d %d %d %d\n", i, x, y, bw, bh);
+        }
+    }
+    if (a->prompt == P_ADD) {
+        struct wlcard c;
+        card_rect(a, &c, ADD_W, ADD_H);
+        fprintf(f, "card tab=0 err=%d looking=%d gmail=%d\n", a->f_err[0] != 0, a->au.pid != 0, a->f_gmail);
+        fprintf(f, "gmail %d %d\n", add_prov(&c, 0).x + add_prov(&c, 0).w / 2, add_prov(&c, 0).y + add_prov(&c, 0).h / 2);
+        for (int i = 0; i < 3; i++) {
+            int x, y, bw, bh;
+            wlcard_button_rect(&c, i, 3, &x, &y, &bw, &bh);
             fprintf(f, "abtn %d %d %d %d %d\n", i, x, y, bw, bh);
         }
     }
@@ -2174,6 +2425,8 @@ static void paint(struct wlwin *w)
         paint_confirm(a);
     else if (a->prompt == P_COMPOSE)
         paint_compose(a);
+    else if (a->prompt == P_ADD)
+        paint_add(a);
     write_dump(a, &L);
 }
 
@@ -2243,7 +2496,10 @@ static void press_button(struct app *a, int b)
         } else if (a->phase == PH_FAILED && a->cf.host[0] && a->pass_file && pass_load(a, a->f_pass, sizeof(a->f_pass))) {
             start_connect(a);
         } else if (a->phase == PH_FAILED || a->phase == PH_NEW) {
-            open_account_card(a, !a->cf.host[0]);
+            if (a->nacct)
+                open_account_card(a, !a->cf.host[0]);
+            else
+                new_account_card(a);
         } else {
             look_for_mail(a, true);
         }
@@ -2269,7 +2525,10 @@ static void press_button(struct app *a, int b)
             set_flag(a, a->msel, IMAP_FLAGGED, !(a->ms[a->msel].flags & IMAP_FLAGGED));
         break;
     case B_ACCOUNT:
-        open_account_card(a, true);
+        if (a->nacct)
+            open_account_card(a, true);
+        else
+            new_account_card(a);
         break;
     case B_HELP:
         wlhelp_open(&a->help);
@@ -2356,25 +2615,39 @@ static void account_pointer(struct app *a, uint32_t op, const union lm_arg *args
     card_rect(a, &c, 520, 500);
     a->win.redraw = true;
     if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && args[3].u == 1) {
+        a->f_err[0] = 0;
+        for (int t = 0; t < 2; t++)
+            if (in_box(acct_tab(&c, t), a->px, a->py)) {
+                a->f_tab = t;
+                a->f_focus = 0;
+                wltext_end(acct_buf(a, a->f_focus, NULL));
+                return;
+            }
         for (int f = 0; f < 4; f++) {
             struct box b = acct_field(&c, f);
             if (in_box(b, a->px, a->py)) {
                 a->f_focus = f;
                 a->f_rm_ask = false;
-                if (f == 3)
+                if (a->f_tab == 0 && f == 1)
                     wltext_click_secret(a->f_pass, (int)(a->px - b.x - 8), false);
                 else
-                    wltext_click(acct_buf(a, f), (int)(a->px - b.x - 8), false);
+                    wltext_click(acct_buf(a, f, NULL), (int)(a->px - b.x - 8), false);
                 return;
             }
         }
         for (int s = 0; s < 3; s++)
             if (in_box(acct_sec(&c, s), a->px, a->py)) {
-                a->f_sec = s;
+                if (a->f_tab == 0)
+                    a->f_sec = s;
+                else
+                    a->f_ssec = s;
                 return;
             }
         if (in_box(acct_check(&c), a->px, a->py)) {
-            a->f_remember = !a->f_remember;
+            if (a->f_tab == 0)
+                a->f_remember = !a->f_remember;
+            else
+                a->f_sent = !(a->f_sent >= 0 ? a->f_sent : sent_default(a->f_host));
             a->f_focus = 4;
             return;
         }
@@ -2390,6 +2663,9 @@ static void account_pointer(struct app *a, uint32_t op, const union lm_arg *args
         for (int s = 0; s < 3; s++)
             if (in_box(acct_sec(&c, s), a->px, a->py))
                 a->f_hover = 10 + s;
+        for (int t = 0; t < 2; t++)
+            if (in_box(acct_tab(&c, t), a->px, a->py))
+                a->f_hover = 20 + t;
     }
     if (clicked) {
         int act = acct_action(a, k);
@@ -2406,6 +2682,123 @@ static void account_pointer(struct app *a, uint32_t op, const union lm_arg *args
     }
     if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u != 1)
         a->f_down = -1;
+}
+
+/* "Add": the address must be a whole one (a Gmail name gets its ending), then the servers are looked for. */
+static void add_go(struct app *a)
+{
+    if (a->au.pid)
+        return;
+    if (a->f_gmail && a->f_user[0] && !strchr(a->f_user, '@') && strlen(a->f_user) + 11 < sizeof(a->f_user))
+        strcat(a->f_user, "@gmail.com");
+    const char *at = strchr(a->f_user, '@');
+    if (!at || at == a->f_user || !strchr(at, '.')) {
+        a->f_focus = 0;
+        snprintf(a->f_err, sizeof(a->f_err), "Type your whole e-mail address");
+        return;
+    }
+    wltext_end(a->f_user);
+    a->f_host[0] = 0;                                           /* (this card always looks) */
+    account_connect(a);
+}
+
+static void add_by_hand(struct app *a)
+{
+    mailauto_cancel(&a->au);
+    a->f_err[0] = 0;
+    a->f_tab = 0;
+    a->f_focus = a->f_user[0] ? 2 : 0;
+    a->prompt = P_ACCOUNT;
+}
+
+static void add_provider(struct app *a, bool gmail)
+{
+    mailauto_cancel(&a->au);
+    a->f_gmail = gmail;
+    a->f_err[0] = 0;
+    a->f_focus = 0;
+}
+
+static void add_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlcard c;
+    card_rect(a, &c, ADD_W, ADD_H);
+    a->win.redraw = true;
+    if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && args[3].u == 1) {
+        for (int k = 0; k < 2; k++)
+            if (in_box(add_prov(&c, k), a->px, a->py)) {
+                add_provider(a, k == 0);
+                return;
+            }
+        for (int k = 0; k < 2; k++) {
+            struct box b = add_field(&c, k);
+            if (in_box(b, a->px, a->py)) {
+                a->f_focus = k;
+                if (k)
+                    wltext_click_secret(a->f_pass, (int)(a->px - b.x - 8), false);
+                else
+                    wltext_click(a->f_user, (int)(a->px - b.x - 8), false);
+                return;
+            }
+        }
+        if (in_box(add_check(&c), a->px, a->py)) {
+            a->f_remember = !a->f_remember;
+            a->f_focus = 2;
+            return;
+        }
+        if (wlcard_button_at(&c, 3, (int)a->px, (int)a->py) < 0 && wlcard_drag_press(&a->win, &c, a->px, a->py))
+            return;
+    }
+    int k;
+    bool clicked;
+    int hv = a->f_hover;
+    card_pointer(a, &c, 3, &hv, &a->f_down, op, args, &k, &clicked);
+    if (op != LM_WL_POINTER_EVT_BUTTON) {
+        a->f_hover = k >= 0 ? k : -1;
+        for (int p = 0; p < 2; p++)
+            if (in_box(add_prov(&c, p), a->px, a->py))
+                a->f_hover = 20 + p;
+    }
+    if (clicked) {
+        if (k == 2) {
+            add_go(a);
+        } else if (k == 0) {
+            add_by_hand(a);
+        } else {
+            mailauto_cancel(&a->au);
+            a->prompt = P_NONE;
+        }
+    }
+    if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u != 1)
+        a->f_down = -1;
+}
+
+static void add_key(struct app *a, uint32_t ks)
+{
+    if (ks == LM_KS_Escape) {
+        mailauto_cancel(&a->au);
+        a->prompt = P_NONE;
+        return;
+    }
+    if (a->au.pid)
+        return;                                                 /* (the looking: only Escape) */
+    a->f_err[0] = 0;
+    if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
+        add_go(a);
+    else if (ks == LM_KS_Page_Up || ks == LM_KS_Page_Down)
+        add_provider(a, !a->f_gmail);
+    else if (ks == LM_KS_Tab || ks == LM_KS_Down)
+        a->f_focus = (a->f_focus + 1) % 3;
+    else if (ks == LM_KS_Up)
+        a->f_focus = (a->f_focus + 2) % 3;
+    else if (a->f_focus == 2) {
+        if (ks == ' ')
+            a->f_remember = !a->f_remember;
+    } else if (a->f_focus == 0) {
+        wltext_edit(&a->clip, a->f_user, sizeof(a->f_user), ks, a->win.mods);
+    } else {
+        wltext_edit(&a->clip, a->f_pass, sizeof(a->f_pass), ks, a->win.mods);
+    }
 }
 
 static void simple_card_pointer(struct app *a, uint32_t op, const union lm_arg *args, int w, int h, int nbtn, int *hover, int *down, void (*act)(struct app *, int))
@@ -2542,6 +2935,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         return account_pointer(a, op, args);
     if (a->prompt == P_COMPOSE)
         return compose_pointer(a, op, args);
+    if (a->prompt == P_ADD)
+        return add_pointer(a, op, args);
     if (a->prompt == P_CONFIRM)
         return simple_card_pointer(a, op, args, 440, 190, 2, &a->ask_hover, &a->ask_down, confirm_act);
     struct lay L;
@@ -2684,27 +3079,34 @@ pass_on:
 static void account_key(struct app *a, uint32_t ks)
 {
     a->f_rm_ask = false;
+    if (a->au.pid && ks != LM_KS_Escape)
+        return;                                                 /* (the looking: only Escape) */
+    a->f_err[0] = 0;
     if (ks == LM_KS_Escape)
         a->prompt = P_NONE;
     else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
         account_connect(a);
-    else if (ks == LM_KS_Tab || ks == LM_KS_Down)
+    else if (ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Tab || ks == 0xfe20) && (a->win.mods & LM_MOD_CTRL))) {
+        a->f_tab = !a->f_tab;
+        a->f_focus = 0;
+        wltext_end(acct_buf(a, a->f_focus, NULL));
+    } else if (ks == LM_KS_Tab || ks == LM_KS_Down)
         a->f_focus = (a->f_focus + 1) % 5;
     else if (ks == LM_KS_Up)
         a->f_focus = (a->f_focus + 4) % 5;
     else if (a->f_focus == 4) {
-        if (ks == ' ')
-            a->f_remember = !a->f_remember;
-    } else if (a->f_focus == 0)
-        wltext_edit(&a->clip, a->f_name, sizeof(a->f_name), ks, a->win.mods);
-    else if (a->f_focus == 1)
-        wltext_edit(&a->clip, a->f_host, sizeof(a->f_host), ks, a->win.mods);
-    else if (a->f_focus == 2)
-        wltext_edit(&a->clip, a->f_user, sizeof(a->f_user), ks, a->win.mods);
-    else
-        wltext_edit(&a->clip, a->f_pass, sizeof(a->f_pass), ks, a->win.mods);
-}
-static void compose_key(struct app *a, uint32_t ks)
+        if (ks == ' ') {
+            if (a->f_tab == 0)
+                a->f_remember = !a->f_remember;
+            else
+                a->f_sent = !(a->f_sent >= 0 ? a->f_sent : sent_default(a->f_host));
+        }
+    } else {
+        size_t max;
+        char *b = acct_buf(a, a->f_focus, &max);
+        wltext_edit(&a->clip, b, max, ks, a->win.mods);
+    }
+}static void compose_key(struct app *a, uint32_t ks)
 {
     bool ctrl = (a->win.mods & LM_MOD_CTRL) != 0, shift = (a->win.mods & LM_MOD_SHIFT) != 0;
     struct cgeo g;
@@ -2777,6 +3179,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         return account_key(a, ks);
     if (a->prompt == P_COMPOSE)
         return compose_key(a, ks);
+    if (a->prompt == P_ADD)
+        return add_key(a, ks);
     if (a->prompt == P_CONFIRM) {
         if (ks == LM_KS_Escape)
             a->prompt = P_NONE;
@@ -2834,7 +3238,7 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
 
 static int selftest(void)
 {
-    int bad = mm_selftest() + imap_selftest() + smtp_selftest();
+    int bad = mm_selftest() + imap_selftest() + smtp_selftest() + mailauto_selftest();
     printf("mellagui-mail selftest %s\n", bad ? "FAILED" : "ok");
     return bad ? 1 : 0;
 }
@@ -2950,6 +3354,7 @@ int main(int argc, char **argv)
         passcmd_poll(&a);
         watch_connection(&a);
         compose_poll(&a);
+        detect_poll(&a);
         if (a.msg[0] && now_ms() - a.msg_ms >= 4000 && now_ms() - a.msg_ms < 4300)
             a.win.redraw = true;
         struct wlrail R;
@@ -2958,7 +3363,7 @@ int main(int argc, char **argv)
         int want = a.phase == PH_PASSCMD || (a.phase == PH_CONNECTING || a.phase == PH_ONLINE) ? (imap_busy(&a.im) ? 50 : 1000) : 1000;
         if (a.msg[0] && now_ms() - a.msg_ms < 4300)
             want = LM_MIN(want, 300);
-        if (a.phase == PH_PASSCMD || a.sending)
+        if (a.phase == PH_PASSCMD || a.sending || a.au.pid)
             want = 50;
         if (timeout < 0 || timeout > want)
             timeout = want;
@@ -2966,6 +3371,7 @@ int main(int argc, char **argv)
         if (!wlwin_step_fd(&a.win, timeout, fd))
             break;
     }
+    mailauto_cancel(&a.au);
     if (a.sending)
         smtp_close(&a.sm);
     wlarea_free(&a.c_body);

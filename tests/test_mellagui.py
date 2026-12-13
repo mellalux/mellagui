@@ -25387,13 +25387,13 @@ class TestMail(Base):
                 f = head.split(' ')
                 name, _, aid = name.partition(' id=')
                 st.setdefault('acct', []).append(dict(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=name, id=aid))
-            elif k in ('nosec', 'rail_account'):
+            elif k in ('nosec', 'rail_account', 'outtab', 'gmail'):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'abtn':
                 st.setdefault('abtn', []).append([int(x) for x in rest.split()][1:])
             elif k == 'head':
                 st[k] = [int(x) for x in rest.split()]
-            elif k in ('state', 'cur', 'compose', 'accounts'):
+            elif k in ('state', 'cur', 'compose', 'accounts', 'card'):
                 st[k] = dict(x.split('=', 1) for x in rest.split(' ') if '=' in x)
             elif k == 'folder':
                 head, _, name = rest.partition(' name=')
@@ -25467,7 +25467,7 @@ class TestMail(Base):
     def test_selftest(self):
         r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        for line in ('mailmsg selftest ok', 'imap selftest ok', 'smtp selftest ok', 'mellagui-mail selftest ok'):
+        for line in ('mailmsg selftest ok', 'imap selftest ok', 'smtp selftest ok', 'mailauto selftest ok', 'mellagui-mail selftest ok'):
             self.assertIn(line, r.stdout)
 
     def test_the_folders_the_list_and_a_message(self):
@@ -25541,7 +25541,8 @@ class TestMail(Base):
         st = self.wait(lambda s: s['state']['prompt'] == 'account')
         self.assertEqual(st['state']['pwfile'], '0')
         self.type('wrong')
-        ctl.tap(15)                                                     # Tab: the check box
+        for _ in range(3):
+            ctl.tap(15)                                                 # Tab: server, name, the check box
         ctl.tap(57)                                                     # Space: remember it
         ctl.tap(28)                                                     # Enter
         self.wait(lambda s: s['state']['phase'] == 'failed')
@@ -25549,7 +25550,8 @@ class TestMail(Base):
         ctl.tap(self.F5)                                                # the card again (the host is there)
         self.wait(lambda s: s['state']['prompt'] == 'account')
         self.type('secret')
-        ctl.tap(15)
+        for _ in range(3):
+            ctl.tap(15)
         ctl.tap(57)
         ctl.tap(28)
         st = self.online()
@@ -25593,7 +25595,7 @@ class TestMail(Base):
 
     def test_no_account_asks_for_one(self):
         self.launch(conf=False, port=1)
-        st = self.wait(lambda s: s['state']['prompt'] == 'account')
+        st = self.wait(lambda s: s['state']['prompt'] == 'add')
         self.assertEqual(st['state']['phase'], 'new')
 
     def test_an_attachment_is_saved_in_the_downloads_folder(self):
@@ -25753,7 +25755,7 @@ class TestMail(Base):
         self.chord(29, KEYCODES['n'])
         self.wait(lambda s: s['state']['prompt'] == 'compose')
         self.chord(29, 28)
-        self.wait(lambda s: 'address=' in s['cerr'])
+        self.wait(lambda s: 'Outgoing' in s['cerr'])
 
     def test_the_parts_have_widths_that_can_be_dragged(self):
         self.launch()
@@ -25858,16 +25860,19 @@ class TestMail(Base):
         st = self.wait(lambda s: s['accounts']['menu'] == '1')
         row = st['acct'][0]
         self.click(row['x'] + 60, row['y'] + row['h'] + row['h'] // 2)      # the row under the accounts: "Add account..."
-        self.wait(lambda s: s['state']['prompt'] == 'account' and s['accounts']['new'] == '1')
-        self.typex('work')
-        ctl.tap(15)                                                     # Tab: the server
+        st = self.wait(lambda s: s['state']['prompt'] == 'add' and s['accounts']['new'] == '1')
+        bx, by, bw, bh = st['abtn'][0]                                  # "By hand": the whole card
+        self.click(bx + bw // 2, by + bh // 2)
+        self.wait(lambda s: s['state']['prompt'] == 'account')
+        self.typex('other')                                             # the user name, the password, the server, the name
+        ctl.tap(15)
+        self.typex('secret')
+        ctl.tap(15)
         self.typex('127.0.0.1')
         self.chord(42, 39)                                              # ":"
         self.typex(str(port2))
         ctl.tap(15)
-        self.typex('other')
-        ctl.tap(15)
-        self.typex('secret')
+        self.typex('work')
         st = self.state()
         self.click(*st['nosec'])                                        # "None": the test server has no TLS
         ctl.tap(28)
@@ -25890,6 +25895,92 @@ class TestMail(Base):
         self.assertEqual([a['name'] for a in st['acct']], ['test'])
         with open(self.conf) as f:
             self.assertNotIn('work', f.read())
+
+    def test_the_outgoing_page_of_the_account_card(self):
+        sp = self.smtp()
+        self.launch(size='1100x440')
+        self.online()
+        self.click(*self.state()['rail_account'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'account' and s['card']['tab'] == '0')
+        self.click(*st['outtab'])
+        self.wait(lambda s: s['card']['tab'] == '1')
+        self.typex('127.0.0.1')                                         # the outgoing server ...
+        self.chord(42, 39)
+        self.typex(str(sp))
+        self.click(*self.state()['nosec'])                              # ... without TLS
+        ctl.tap(15)                                                     # Tab: the user name stays empty
+        ctl.tap(15)
+        self.typex('joe')                                               # the name
+        ctl.tap(15)
+        self.typex('nobody')
+        ctl.tap(28)                                                     # not an address: said, the card stays
+        self.wait(lambda s: s['state']['prompt'] == 'account' and s['card']['err'] == '1')
+        self.typex('@x.org')
+        ctl.tap(28)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        self.online()
+        with open(self.conf) as f:
+            text = f.read()
+        for line in ('smtp=127.0.0.1:%d\n' % sp, 'smtp-security=plain\n', 'name=joe\n', 'address=nobody@x.org\n'):
+            self.assertIn(line, text)
+        self.assertNotIn('smtp-user', text)
+        self.assertNotIn('save-sent', text)                             # (not touched: the usual)
+        self.chord(29, KEYCODES['n'])                                   # and mail goes out through it
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        self.chord(29, 28)
+        msg, env = self.delivered()
+        self.assertEqual(env, ['nobody@x.org', 'bob@x.org'])
+        self.assertEqual(msg['From'].addresses[0].display_name, 'joe')
+
+    def test_the_servers_are_found_from_the_address(self):
+        sp = self.smtp()
+        port = self.server()
+        script = os.path.join(self.d, 'curl')
+        xml = ('<clientConfig><incomingServer type="imap"><hostname>127.0.0.1</hostname><port>%d</port><socketType>plain</socketType><username>%%EMAILLOCALPART%%</username>'
+               '</incomingServer><outgoingServer type="smtp"><hostname>127.0.0.1</hostname><port>%d</port><socketType>plain</socketType></outgoingServer></clientConfig>') % (port, sp)
+        with open(script, 'w') as f:
+            f.write('#!/usr/bin/env python3\nimport sys\nif sys.argv[-1] != "https://autoconfig.example.test/mail/config-v1.1.xml":\n    sys.exit(22)\nprint(%r)\n' % xml)
+        os.chmod(script, 0o755)
+        env = {'MELLAGUI_MAIL_CURL': script, 'MELLAGUI_MAIL_NODNS': '1', 'MELLAGUI_MAIL_AUTO_PLAIN': '1'}
+        old = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        self.addCleanup(lambda: [os.environ.pop(k) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])
+        log = self.log
+        self.launch(conf=False, port=port)
+        self.log = log
+        self.wait(lambda s: s['state']['prompt'] == 'add')
+        self.typex('test@nothing.test')                                 # nobody knows this one
+        ctl.tap(15)
+        self.typex('secret')
+        ctl.tap(28)                                                     # not found: the whole card, with what was typed
+        self.wait(lambda s: s['state']['prompt'] == 'account' and s['card']['err'] == '1' and s['card']['looking'] == '0')
+        ctl.tap(103)
+        ctl.tap(103)                                                    # from the server field back to the address
+        for _ in range(len('nothing.test')):
+            ctl.tap(14)
+        self.typex('example.test')
+        ctl.tap(28)
+        self.online()
+        with open(os.path.join(self.d, 'cfg', 'mellagui', 'mail.conf')) as f:
+            text = f.read()
+        for line in ('[test@example.test]\n', 'host=127.0.0.1\n', 'port=%d\n' % port, 'security=plain\n', 'user=test\n', 'address=test@example.test\n',
+                     'smtp=127.0.0.1:%d\n' % sp, 'smtp-security=plain\n'):
+            self.assertIn(line, text)
+        self.assertNotIn('secret', text)
+
+    def test_the_simple_card_for_a_new_account(self):
+        self.launch(conf=False, port=1)
+        st = self.wait(lambda s: s['state']['prompt'] == 'add')
+        self.assertEqual(st['card']['gmail'], '0')
+        self.click(*st['gmail'])
+        self.wait(lambda s: s['card']['gmail'] == '1')
+        ctl.tap(28)                                                     # nothing typed
+        self.wait(lambda s: s['state']['prompt'] == 'add' and s['card']['err'] == '1')
+        ctl.tap(1)                                                      # Escape, and the person button brings it back
+        st = self.wait(lambda s: s['state']['prompt'] == 'none')
+        self.click(*st['rail_account'])
+        self.wait(lambda s: s['state']['prompt'] == 'add' and s['card']['gmail'] == '0')
 
 
 class TestMusic(Base):

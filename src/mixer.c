@@ -78,7 +78,7 @@ int lm_mixer_parse_sinks(const char *text, struct lm_mixer_sink *out, int max)
     }
     int m = 0;
     for (int i = 0; i < n; i++)                                 /* a sink needs a name to be addressed */
-        if (out[i].name[0]) {
+        if (out[i].name[0] && strcmp(out[i].name, "mellagui_eq")) {  /* (the equalizer's filter is not an output to choose) */
             if (m != i)
                 out[m] = out[i];
             m++;

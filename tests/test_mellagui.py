@@ -9336,6 +9336,7 @@ esac
         self.settle(c)
         self.assertIn('alsa_output.hdmi-stereo|Built-in Audio Digital Stereo (HDMI)', g('sinks'))
         self.assertEqual(g('sink'), 'alsa_output.analog-stereo')
+        self.assertNotIn('mellagui_eq', g('sinks'))                            # the equalizer's filter is not an output
         c.cmd('settings sink alsa_output.hdmi-stereo')
         self.assertEqual(g('sink'), 'alsa_output.hdmi-stereo')                  # shown at once
         self.settle(c)

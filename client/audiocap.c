@@ -77,6 +77,13 @@ static void *reader_main(void *arg)
     }
 }
 
+static bool g_after_filters;
+
+void audiocap_after_filters(bool on)
+{
+    g_after_filters = on;
+}
+
 bool audiocap_available(void)
 {
     const char *prog = getenv("MELLAGUI_PAREC");
@@ -113,6 +120,7 @@ static bool start_source(struct audiocap *a, const char *spec, const char *label
     }
     char dev[256];
     snprintf(dev, sizeof(dev), "%s", spec + 6);
+    const char *stay = g_after_filters && strstr(dev, "MONITOR") ? "--property=node.dont-move=true" : NULL;     /* (NULL ends the list early) */
     pid_t pid = fork();
     if (pid < 0) {
         snprintf(err, en, "fork: %s", strerror(errno));
@@ -127,7 +135,7 @@ static bool start_source(struct audiocap *a, const char *spec, const char *label
             dup2(nul, 0);
             dup2(nul, 2);
         }
-        execlp(prog, prog, "--raw", "--format=s16le", "--rate=44100", "--channels=2", "--latency-msec=40", "--client-name=mellagui", "-d", dev, (char *)NULL);
+        execlp(prog, prog, "--raw", "--format=s16le", "--rate=44100", "--channels=2", "--latency-msec=40", "--client-name=mellagui", "-d", dev, stay, (char *)NULL);
         int e = errno;
         if (write(status[1], &e, sizeof(e)) < 0) {}
         _exit(127);

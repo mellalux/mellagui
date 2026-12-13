@@ -340,7 +340,7 @@ int lm_audio_list_sinks(char *list, size_t n, char *current, size_t cn)
                 char desc[120];
                 snprintf(desc, sizeof(desc), "%s", p + 13);
                 trim(desc);
-                if (lm_audio_name_ok(name)) {
+                if (lm_audio_name_ok(name) && strcmp(name, "mellagui_eq")) {    /* (not the equalizer's filter) */
                     add_entry(list, n, name, desc);
                     count++;
                 }

@@ -32,6 +32,10 @@ struct ffpipe_audio {
  * NULL when the environment says `none`. The pointer stays valid. */
 const char *ffpipe_audio_source(bool mic);
 
+/* on: the sound that the next ffpipe_start records through `pulse` is what comes OUT of the output, after PipeWire's smart filters (the equalizer), as
+ * audiocap_after_filters() does for parec. Such a recording does not follow a change of the default output. */
+void ffpipe_after_filters(bool on);
+
 /* The ffmpeg to use for decoding (any build): $MELLAGUI_FFMPEG, else the first one in $PATH; NULL when there is none ("none" switches it off). */
 const char *ffpipe_ffmpeg_path(void);
 

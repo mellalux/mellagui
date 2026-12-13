@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "audiocap.h"
 #include "eq.h"
@@ -13,9 +14,12 @@
 #define RATE 44100.0
 #define DB_LO -70.0
 #define DB_HI -10.0
+#define REOPEN_S 10                     /* this long without any sound: the capture is opened again (the default output may be another one now) */
 
 struct eqspec {
     struct audiocap *cap;
+    char src[256];
+    time_t heard;                       /* when sound last came, or the capture was opened */
     float ring[N];                      /* the last N samples (mono), newest at pos - 1 */
     int pos;
     long fed;
@@ -25,6 +29,13 @@ struct eqspec {
     float win[N];                       /* the Hann window */
     int lo[EQSPEC_BANDS], hi[EQSPEC_BANDS];     /* the bins of each band: lo .. hi - 1 */
 };
+
+static time_t seconds(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec;
+}
 
 static struct eqspec *make(void)
 {
@@ -56,7 +67,10 @@ struct eqspec *eqspec_start(void)
     if (!s)
         return NULL;
     char err[200];
-    s->cap = audiocap_start(src, NULL, err, sizeof(err));
+    snprintf(s->src, sizeof(s->src), "%s", src);
+    s->heard = seconds();
+    audiocap_after_filters(true);                       /* what is heard: after the equalizer */
+    s->cap = audiocap_start(s->src, NULL, err, sizeof(err));
     if (!s->cap) {
         free(s);
         return NULL;
@@ -135,6 +149,18 @@ bool eqspec_update(struct eqspec *s)
         int guard = 0;
         while ((k = audiocap_read(s->cap, buf, 4096)) > 0 && guard++ < 8)
             eqspec_feed(s, buf, k);
+    }
+    if (s->src[0]) {
+        time_t now = seconds();
+        if (s->cmax[0] > 0 || s->cmax[1] > 0) {
+            s->heard = now;
+        } else if (now - s->heard >= REOPEN_S) {
+            char err[200];
+            if (s->cap)
+                audiocap_stop(s->cap);
+            s->cap = audiocap_start(s->src, NULL, err, sizeof(err));
+            s->heard = now;
+        }
     }
     static float re[N], im[N];
     double energy = 0;

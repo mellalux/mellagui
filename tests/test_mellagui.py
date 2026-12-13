@@ -25316,6 +25316,582 @@ class TestStocks(Base):
         self.assertFalse(os.path.exists(conf))
 
 
+class TestMail(Base):
+    """client/mellagui-mail.c, client/imap.c and client/mailmsg.c (an IMAP mail client). The checks of the two libraries through --selftest; the window through its
+    dump, with tests/fake_imap.py (a small IMAP server on 127.0.0.1) in the place of a real one; the password comes from `pass-cmd=echo ...` of mail.conf."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-mail')
+    DELETE, F5, U, S, UP, DOWN = 111, 63, 22, 31, 103, 108
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-mail not built')
+
+    def server(self, **env):
+        d = tempfile.mkdtemp(prefix='mail-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.d = d
+        self.log = os.path.join(d, 'imap.log')
+        pf = os.path.join(d, 'port')
+        p = subprocess.Popen([sys.executable, '-I', os.path.join(ROOT, 'tests', 'fake_imap.py'), pf], env=dict(os.environ, FAKE_IMAP_LOG=self.log, **env))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        end = time.time() + 5
+        while time.time() < end and not (os.path.exists(pf) and os.path.getsize(pf)):
+            time.sleep(0.02)
+        with open(pf) as f:
+            return int(f.read())
+
+    def launch(self, conf=True, password='secret', port=None, size='1100x700', pass_cmd=True, pwfile=None, pwmode=0o600, extra='', **server_env):
+        for w in ctl.windows()['windows']:
+            self.assertNotEqual(w['app_id'], 'mellagui.mail', 'a window of an earlier test is still open')
+        if port is None:
+            port = self.server(**server_env)
+        else:
+            self.d = tempfile.mkdtemp(prefix='mail-', dir=tmp)
+            self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        cfg = os.path.join(self.d, 'cfg')
+        os.makedirs(os.path.join(cfg, 'mellagui'))
+        self.home = os.path.join(self.d, 'home')
+        os.makedirs(self.home)
+        if conf:
+            with open(os.path.join(cfg, 'mellagui', 'mail.conf'), 'w', encoding='utf-8') as f:
+                f.write('host=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\n' % port + ('pass-cmd=echo %s\n' % password if pass_cmd else '') + extra)
+            self.conf = os.path.join(cfg, 'mellagui', 'mail.conf')
+        self.pwpath = os.path.join(cfg, 'mellagui', 'mail-password')
+        if pwfile is not None:
+            with open(self.pwpath, 'w') as f:
+                f.write(pwfile + '\n')
+            os.chmod(self.pwpath, pwmode)
+        self.dump = os.path.join(self.d, 'mail.dump')
+        env = dict(os.environ, XDG_CONFIG_HOME=cfg, HOME=self.home, MELLAGUI_MAIL_DUMP=self.dump)
+        env.pop('XDG_DOWNLOAD_DIR', None)
+        p = subprocess.Popen([self.EXE, '--size', size], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.mail'), 'the window did not appear')
+        end = time.time() + 5                                           # (keys go to it only once it has the focus)
+        while time.time() < end and not any(w['app_id'] == 'mellagui.mail' and 'focused' in w['flags'] for w in ctl.windows()['windows']):
+            time.sleep(0.05)
+        return p
+
+    def state(self):
+        st = {'folders': [], 'msgs': [], 'att': [], 'text': []}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return {}
+        for l in lines:
+            k, _, rest = l.partition(' ')
+            if k == 'acct':
+                head, _, name = rest.partition(' name=')
+                f = head.split(' ')
+                name, _, aid = name.partition(' id=')
+                st.setdefault('acct', []).append(dict(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=name, id=aid))
+            elif k in ('nosec', 'rail_account'):
+                st[k] = [int(x) for x in rest.split()]
+            elif k == 'abtn':
+                st.setdefault('abtn', []).append([int(x) for x in rest.split()][1:])
+            elif k == 'head':
+                st[k] = [int(x) for x in rest.split()]
+            elif k in ('state', 'cur', 'compose', 'accounts'):
+                st[k] = dict(x.split('=', 1) for x in rest.split(' ') if '=' in x)
+            elif k == 'folder':
+                head, _, name = rest.partition(' name=')
+                f = head.split(' ')
+                d = dict(x.split('=', 1) for x in f[5:])
+                d.update(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=name)
+                st['folders'].append(d)
+            elif k == 'msg':
+                head, _, subject = rest.partition(' subject=')
+                head, _, frm = head.partition(' from=')
+                f = head.split(' ')
+                d = dict(x.split('=', 1) for x in f[5:])
+                d.update(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), subject=subject, frm=frm)
+                st['msgs'].append(d)
+            elif k == 'att':
+                head, _, name = rest.partition(' name=')
+                f = head.split(' ')
+                st['att'].append(dict(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=name.split(' type=')[0]))
+            elif k == 'text':
+                st['text'].append(rest)
+            elif k == 'layout':
+                st[k] = [int(x) for x in rest.split()]
+            elif k == 'cbtn':
+                st.setdefault('cbtn', []).append([int(x) for x in rest.split()])
+            elif k in ('fail', 'msg-line', 'cto', 'cc', 'csubj', 'cerr', 'cbody'):
+                st[k] = rest
+        return st
+
+    def wait(self, pred, timeout=8.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            st = self.state()
+            try:
+                if st and pred(st):
+                    return st
+            except (KeyError, ValueError, IndexError):
+                pass
+            time.sleep(0.05)
+        self.fail('the state never became right: %r' % (self.state(),))
+
+    def requests(self, part):
+        try:
+            with open(self.log) as f:
+                return [l for l in f.read().splitlines() if part in l]
+        except OSError:
+            return []
+
+    def sent(self, part, timeout=5.0):
+        """The server got a command with this text (the window's own state changes first: the command waits for the one before it)."""
+        end = time.time() + timeout
+        while time.time() < end:
+            if self.requests(part):
+                return True
+            time.sleep(0.05)
+        return False
+
+    def click(self, x, y):
+        w = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        ctl.abs(w['x'] + x, w['y'] + y)
+        time.sleep(0.1)
+        ctl.button(272, True)
+        ctl.button(272, False)
+
+    def click_msg(self, st, subject):
+        m = [m for m in st['msgs'] if m['subject'] == subject][0]
+        self.click(m['x'] + m['w'] // 2, m['y'] + m['h'] // 2)
+
+    def online(self):
+        return self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '6' and s['state']['loading'] == '0')
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for line in ('mailmsg selftest ok', 'imap selftest ok', 'smtp selftest ok', 'mellagui-mail selftest ok'):
+            self.assertIn(line, r.stdout)
+
+    def test_the_folders_the_list_and_a_message(self):
+        self.launch()
+        st = self.online()
+        # the folders come sorted (INBOX first, the others by their use), the names in UTF-8, the counts from STATUS
+        self.assertEqual([f['name'] for f in st['folders']], ['INBOX', 'Drafts', 'Sent', 'R\u00e4mps', 'Trash', '[Gone]'])
+        st = self.wait(lambda s: s['folders'][0]['unseen'] == '4' and s['folders'][3]['unseen'] == '1')
+        self.assertEqual(st['folders'][0]['msgs'], '6')
+        # the newest first; the headers are decoded
+        self.assertEqual([m['subject'] for m in st['msgs']][:4], ['Generated 5', 'Generated 4', 'Only HTML', 'Report with attachment'])
+        self.assertEqual([m['frm'] for m in st['msgs']][4], 'J\u00f5e K\u00e4rner')
+        self.assertEqual(st['msgs'][2]['flags'], '5')                                   # seen + flagged
+        # a message: its text in the character set it was sent in, the attachment, and it is read now
+        self.click_msg(st, 'Report with attachment')
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '102' and s['text'])
+        self.assertEqual(st['text'], ['K\u00e4\u00e4rid on k\u00f5ik.'])
+        self.assertEqual([a['name'] for a in st['att']], ['report.pdf'])
+        st = self.wait(lambda s: s['folders'][0]['unseen'] == '3')
+        self.assertEqual([m for m in st['msgs'] if m['uid'] == '102'][0]['flags'], '1')
+        self.assertTrue(self.sent('UID STORE 102 +FLAGS.SILENT (\\Seen)'))
+        self.assertTrue(self.sent('UID FETCH 102 (UID BODY.PEEK[])'))
+        # a message that is only HTML is shown as text
+        self.click_msg(st, 'Only HTML')
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '103' and s['cur']['html'] == '1')
+        self.assertEqual([t for t in st['text'] if t], ['Title', 'Some bold text & more.'])
+        # the password was never a command line of the server's log
+        self.assertFalse(self.requests('secret'))
+
+    def test_a_message_goes_to_the_trash_and_the_star_and_unread_work(self):
+        self.launch()
+        st = self.online()
+        self.click_msg(st, 'Hello there')
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '100')
+        ctl.tap(self.U)                                                 # unread again
+        st = self.wait(lambda s: [m for m in s['msgs'] if m['uid'] == '100'][0]['flags'] == '0')
+        self.assertTrue(self.sent('UID STORE 100 -FLAGS.SILENT (\\Seen)'))
+        ctl.tap(self.S)
+        self.wait(lambda s: [m for m in s['msgs'] if m['uid'] == '100'][0]['flags'] == '4')
+        self.assertTrue(self.sent('UID STORE 100 +FLAGS.SILENT (\\Flagged)'))
+        ctl.tap(self.DELETE)
+        st = self.wait(lambda s: s['state']['nmsgs'] == '5' and 'Moved to Trash' in s.get('msg-line', ''))
+        self.assertTrue(self.sent('UID MOVE 100 "Trash"'))
+        ctl.tap(self.F5)                                                # the counts come from the server again: the trash has it
+        st = self.wait(lambda s: [f for f in s['folders'] if f['name'] == 'Trash'][0]['msgs'] == '1')
+        self.assertEqual([f for f in st['folders'] if f['name'] == 'INBOX'][0]['msgs'], '5')
+
+    def test_a_server_without_move_gets_copy_flag_and_expunge(self):
+        self.launch(FAKE_IMAP_NOMOVE='1')
+        st = self.online()
+        self.click_msg(st, 'Generated 4')
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '104')
+        ctl.tap(self.DELETE)
+        self.wait(lambda s: s['state']['nmsgs'] == '5')
+        self.assertTrue(self.sent('UID COPY 104 "Trash"'))
+        self.assertTrue(self.sent('UID STORE 104 +FLAGS.SILENT (\\Deleted)'))
+        self.assertTrue(self.sent('UID EXPUNGE 104'))
+
+    def test_login_with_the_login_command_when_plain_is_not_offered(self):
+        self.launch(FAKE_IMAP_LOGINONLY='1')
+        self.online()
+        self.assertTrue(self.sent('LOGIN ***'))
+        self.assertFalse(self.requests('AUTHENTICATE'))
+
+    def type(self, text):
+        for ch in text:
+            ctl.tap(KEYCODES[ch])
+
+    def test_a_password_is_kept_only_after_the_login_worked(self):
+        self.launch(pass_cmd=False)
+        st = self.wait(lambda s: s['state']['prompt'] == 'account')
+        self.assertEqual(st['state']['pwfile'], '0')
+        self.type('wrong')
+        ctl.tap(15)                                                     # Tab: the check box
+        ctl.tap(57)                                                     # Space: remember it
+        ctl.tap(28)                                                     # Enter
+        self.wait(lambda s: s['state']['phase'] == 'failed')
+        self.assertFalse(os.path.exists(self.pwpath), 'a refused password was kept')
+        ctl.tap(self.F5)                                                # the card again (the host is there)
+        self.wait(lambda s: s['state']['prompt'] == 'account')
+        self.type('secret')
+        ctl.tap(15)
+        ctl.tap(57)
+        ctl.tap(28)
+        st = self.online()
+        end = time.time() + 5
+        while time.time() < end and not os.path.exists(self.pwpath):
+            time.sleep(0.05)
+        self.assertEqual(oct(os.stat(self.pwpath).st_mode & 0o777), '0o600')
+        with open(self.pwpath) as f:
+            self.assertEqual(f.read(), 'secret\n')
+        self.assertFalse(self.requests('secret'))
+        self.assertNotIn('secret', open(os.path.join(os.path.dirname(self.pwpath), 'mail.conf')).read())
+
+    def test_a_kept_password_is_used_at_the_start_without_asking(self):
+        self.launch(pass_cmd=False, pwfile='secret')
+        st = self.online()
+        self.assertEqual((st['state']['prompt'], st['state']['pwfile']), ('none', '1'))
+        self.assertTrue(self.sent('AUTHENTICATE ***'))
+
+    def test_a_kept_password_that_others_can_read_is_not_used(self):
+        self.launch(pass_cmd=False, pwfile='secret', pwmode=0o644)
+        st = self.wait(lambda s: s['state']['prompt'] == 'account')
+        self.assertEqual(st['state']['phase'], 'new')
+        self.assertFalse(self.requests('AUTHENTICATE'))
+
+    def test_a_kept_password_that_stopped_working_is_said(self):
+        self.launch(pass_cmd=False, pwfile='old-password')
+        st = self.wait(lambda s: s['state']['phase'] == 'failed')
+        self.assertIn('refused the login', st['fail'])
+        self.assertTrue(os.path.exists(self.pwpath))                    # (it is the user's to change: the card)
+
+    def test_a_wrong_password_is_said_in_words(self):
+        self.launch(password='wrong')
+        st = self.wait(lambda s: s['state']['phase'] == 'failed')
+        self.assertIn('refused the login', st['fail'])
+        self.assertIn('wrong user or password', st['fail'])
+
+    def test_a_server_that_is_not_there(self):
+        self.launch(port=1)
+        st = self.wait(lambda s: s['state']['phase'] == 'failed')
+        self.assertIn('refused the connection', st['fail'])
+
+    def test_no_account_asks_for_one(self):
+        self.launch(conf=False, port=1)
+        st = self.wait(lambda s: s['state']['prompt'] == 'account')
+        self.assertEqual(st['state']['phase'], 'new')
+
+    def test_an_attachment_is_saved_in_the_downloads_folder(self):
+        self.launch()
+        st = self.online()
+        self.click_msg(st, 'Report with attachment')
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '102' and s['att'])
+        a = st['att'][0]
+        self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)
+        path = os.path.join(self.home, 'Downloads', 'report.pdf')
+        end = time.time() + 5
+        while time.time() < end and not os.path.exists(path):
+            time.sleep(0.05)
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), b'%PDF-1.4\n')
+        self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)         # again: never over the file that is there
+        end = time.time() + 5
+        while time.time() < end and not os.path.exists(os.path.join(self.home, 'Downloads', 'report (1).pdf')):
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(os.path.join(self.home, 'Downloads', 'report (1).pdf')))
+
+    def test_answers_cut_in_small_pieces_are_read_the_same(self):
+        self.launch(FAKE_IMAP_CHUNK='13')
+        st = self.online()
+        self.click_msg(st, 'Report with attachment')
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '102' and s['text'])
+        self.assertEqual(st['text'], ['K\u00e4\u00e4rid on k\u00f5ik.'])
+
+    def test_a_connection_that_dies_is_said(self):
+        self.launch(FAKE_IMAP_DROP_AFTER='9')
+        st = self.wait(lambda s: s['state']['phase'] == 'failed', timeout=10)
+        self.assertTrue(st['fail'])
+
+    def smtp(self, **env):
+        d = tempfile.mkdtemp(prefix='smtp-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.sdir = os.path.join(d, 'out')
+        os.makedirs(self.sdir)
+        self.slog = os.path.join(d, 'smtp.log')
+        pf = os.path.join(d, 'port')
+        p = subprocess.Popen([sys.executable, '-I', os.path.join(ROOT, 'tests', 'fake_smtp.py'), pf], env=dict(os.environ, FAKE_SMTP_DIR=self.sdir, FAKE_SMTP_LOG=self.slog, **env))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        end = time.time() + 5
+        while time.time() < end and not (os.path.exists(pf) and os.path.getsize(pf)):
+            time.sleep(0.02)
+        with open(pf) as f:
+            return int(f.read())
+
+    def smtp_conf(self, port):
+        return 'smtp=127.0.0.1:%d\nsmtp-security=plain\naddress=test@example.com\nname=J\u00f5e Tester\n' % port
+
+    def chord(self, mod, code):
+        ctl.key(mod, True)
+        ctl.tap(code)
+        ctl.key(mod, False)
+
+    def typex(self, text):
+        for ch in text:
+            if ch == '@':
+                self.chord(42, KEYCODES['2'])
+            elif ch == '.':
+                ctl.tap(52)
+            elif ch == ',':
+                ctl.tap(51)
+            elif ch == '\n':
+                ctl.tap(28)
+            else:
+                ctl.tap(KEYCODES[ch])
+
+    def delivered(self, n=1, timeout=6.0):
+        import email
+        from email import policy
+        end = time.time() + timeout
+        while time.time() < end:
+            ok = sorted(x for x in os.listdir(self.sdir) if x.endswith('.eml'))
+            if len(ok) >= n and os.path.exists(os.path.join(self.sdir, '%d.env' % n)):
+                with open(os.path.join(self.sdir, ok[n - 1]), 'rb') as f:
+                    msg = email.message_from_bytes(f.read(), policy=policy.default)
+                with open(os.path.join(self.sdir, '%d.env' % n)) as f:
+                    env = f.read().split()
+                return msg, env
+            time.sleep(0.05)
+        self.fail('nothing was delivered')
+
+    def test_a_new_message_is_sent_and_a_copy_kept_in_sent(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        self.online()
+        self.chord(29, KEYCODES['n'])                                   # Ctrl+N
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org, anne@y.net')
+        ctl.tap(15)
+        ctl.tap(15)                                                     # Tab Tab: past Cc to the subject
+        self.typex('hello sent')
+        ctl.tap(15)
+        self.typex('first line\n.second')
+        st = self.wait(lambda s: s['compose']['dirty'] == '1' and s['cto'] == 'bob@x.org, anne@y.net' and s['csubj'] == 'hello sent')
+        self.assertEqual(st['cbody'], 'first line\\n.second')
+        self.chord(29, 28)                                              # Ctrl+Enter
+        self.wait(lambda s: s['state']['prompt'] == 'none' and 'Message sent' in s.get('msg-line', ''))
+        msg, env = self.delivered()
+        self.assertEqual(env, ['test@example.com', 'bob@x.org', 'anne@y.net'])
+        self.assertEqual(str(msg['Subject']), 'hello sent')
+        self.assertEqual(msg['From'].addresses[0].display_name, 'J\u00f5e Tester')
+        self.assertEqual([x.addr_spec for x in msg['To'].addresses], ['bob@x.org', 'anne@y.net'])
+        self.assertEqual(msg.get_content().replace('\r\n', '\n').strip(), 'first line\n.second')         # (the dot of a line is stuffed on the way and unstuffed by the server)
+        self.assertTrue(self.sent('APPEND "Sent" (\\Seen)'), self.requests('APPEND'))
+        with open(self.slog) as f:
+            log = f.read()
+        self.assertIn('AUTH ***', log)
+        self.assertNotIn('secret', log)
+        self.assertFalse(self.requests('secret'))
+
+    def test_a_reply_quotes_the_message_and_keeps_its_thread(self):
+        sp = self.smtp(FAKE_SMTP_LOGINONLY='1')                         # (AUTH LOGIN only: the other way of logging in)
+        self.launch(extra=self.smtp_conf(sp))
+        st = self.online()
+        self.click_msg(st, 'Hello there')
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '100')
+        ctl.tap(KEYCODES['r'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.assertEqual((st['cto'], st['csubj'], st['compose']['focus']), ('Anne <anne@example.com>', 'Re: Hello there', '3'))
+        self.assertTrue(st['cbody'].startswith('\\n\\nOn ') and '> Hi!\\n> Second line.' in st['cbody'], st['cbody'])
+        self.typex('thanks')                                            # the caret is above the quote
+        self.wait(lambda s: s['cbody'].startswith('thanks\\n\\nOn '))
+        self.chord(29, 28)
+        msg, env = self.delivered()
+        self.assertEqual(env, ['test@example.com', 'anne@example.com'])
+        self.assertEqual(str(msg['Subject']), 'Re: Hello there')
+        self.assertTrue(msg['In-Reply-To'].startswith('<') and msg['In-Reply-To'] == msg['References'])
+        text = msg.get_content().replace('\r\n', '\n')
+        self.assertTrue(text.startswith('thanks\n\nOn '), text)
+        self.assertIn('> Hi!', text)
+
+    def test_a_refused_receiver_keeps_the_window_and_says_why(self):
+        sp = self.smtp(FAKE_SMTP_REJECT='bob@x.org')
+        self.launch(extra=self.smtp_conf(sp))
+        self.online()
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        self.chord(29, 28)
+        st = self.wait(lambda s: 'refused bob@x.org' in s['cerr'] and s['compose']['sending'] == '0')
+        self.assertEqual(st['state']['prompt'], 'compose')
+        self.assertEqual([x for x in os.listdir(self.sdir) if x.endswith('.eml')], [])
+        # nobody typed into the message: Escape closes it at once; one that was typed into asks again
+        self.typex('carol@x.org')
+        ctl.tap(1)
+        self.wait(lambda s: s['compose']['dirty'] == '1' and 'Cancel again' in s['cerr'])
+        ctl.tap(1)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+
+    def test_no_receiver_and_no_address_are_told(self):
+        sp = self.smtp()
+        self.launch(extra='smtp=127.0.0.1:%d\nsmtp-security=plain\n' % sp)       # (no address=, and the user name "test" is not one)
+        self.online()
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.chord(29, 28)
+        self.wait(lambda s: 'address=' in s['cerr'])
+
+    def test_the_parts_have_widths_that_can_be_dragged(self):
+        self.launch()
+        st = self.online()
+        fx, fw, lx, lw = st['layout'][:4]
+        w = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        gx, y = w['x'] + fx + fw + 4, w['y'] + 200
+        ctl.abs(gx, y)
+        time.sleep(0.1)
+        ctl.button(272, True)
+        for dx in (20, 40, 70):
+            ctl.abs(gx + dx, y)
+            time.sleep(0.05)
+        ctl.button(272, False)
+        st = self.wait(lambda s: s['layout'][1] == fw + 70)
+        end = time.time() + 5
+        while time.time() < end and 'folders-width' not in open(self.conf).read():
+            time.sleep(0.05)
+        self.assertEqual(st['layout'][3], lw)                           # the list keeps its width, the reading part gives way
+        self.assertEqual(st['layout'][2], lx + 70)
+        with open(self.conf) as f:
+            self.assertIn('folders-width=%d' % (fw + 70), f.read())
+        # the second gap
+        gx2 = w['x'] + st['layout'][2] + st['layout'][3] + 4
+        ctl.abs(gx2, y)
+        time.sleep(0.1)
+        ctl.button(272, True)
+        ctl.abs(gx2 - 50, y)
+        time.sleep(0.05)
+        ctl.button(272, False)
+        st = self.wait(lambda s: s['layout'][3] == lw - 50)
+        end = time.time() + 5                                           # (written when the button is let go)
+        while time.time() < end and 'list-width=%d' % (lw - 50) not in open(self.conf).read():
+            time.sleep(0.05)
+
+    def two_accounts(self, **second):
+        """A first account on one server and a second on another: the file as the program writes it."""
+        p1 = self.server()
+        d, log = self.d, self.log
+        p2 = self.server(**(second or {'FAKE_IMAP_COUNT': '9', 'FAKE_IMAP_USER': 'other'}))
+        self.log2 = self.log
+        self.d, self.log = d, log
+        os.makedirs(os.path.join(d, 'cfg', 'mellagui'))
+        conf = os.path.join(d, 'cfg', 'mellagui', 'mail.conf')
+        with open(conf, 'w') as f:
+            f.write('last=Home\n[Home]\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\npass-cmd=echo secret\n'
+                    '[Work]\nid=Work\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=other\npass-cmd=echo secret\n' % (p1, p2))
+        return conf
+
+    def run_conf(self, conf):
+        """The program on a mail.conf that is there already (self.d holds it)."""
+        self.dump = os.path.join(self.d, 'mail.dump')
+        if os.path.exists(self.dump):
+            os.unlink(self.dump)
+        home = os.path.join(self.d, 'home')
+        os.makedirs(home, exist_ok=True)
+        env = dict(os.environ, XDG_CONFIG_HOME=os.path.dirname(os.path.dirname(conf)), HOME=home, MELLAGUI_MAIL_DUMP=self.dump)
+        p = subprocess.Popen([self.EXE, '--size', '1100x700'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.mail'), 'the window did not appear')
+        end = time.time() + 5
+        while time.time() < end and not any(w['app_id'] == 'mellagui.mail' and 'focused' in w['flags'] for w in ctl.windows()['windows']):
+            time.sleep(0.05)
+        return p
+
+    def inbox(self, n, cur):
+        return self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == str(n) and s['state']['loading'] == '0' and s['accounts']['cur'] == str(cur))
+
+    def test_two_accounts_are_switched_and_the_last_one_is_opened(self):
+        conf = self.two_accounts()
+        p = self.run_conf(conf)
+        st = self.inbox(6, 0)
+        self.assertEqual([x['name'] for x in st['acct']], ['Home', 'Work'])
+        x, y, w, h = st['head']
+        self.click(x + w // 2, y + h // 2)                              # the header opens the list
+        st = self.wait(lambda s: s['accounts']['menu'] == '1')
+        a = st['acct'][1]
+        self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)
+        self.inbox(9, 1)
+        with open(conf) as f:
+            self.assertIn('last=Work', f.read())
+        self.chord(29, KEYCODES['1'])                                   # Ctrl+1: the first one again
+        self.inbox(6, 0)
+        self.chord(29, KEYCODES['2'])
+        self.inbox(9, 1)
+        p.kill()
+        p.wait()
+        end = time.time() + 5
+        while time.time() < end and any(w['app_id'] == 'mellagui.mail' for w in ctl.windows()['windows']):
+            time.sleep(0.05)
+        self.run_conf(conf)
+        self.inbox(9, 1)                                                # the one used last
+
+    def test_an_account_is_added_from_the_list_and_removed(self):
+        self.launch(size='1100x440')                                    # (a low window: the card is tighter, and its buttons stay above the dock)
+        d, log = self.d, self.log
+        port2 = self.server(FAKE_IMAP_COUNT='9', FAKE_IMAP_USER='other')
+        self.d, self.log = d, log
+        st = self.online()
+        x, y, w, h = st['head']
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: s['accounts']['menu'] == '1')
+        row = st['acct'][0]
+        self.click(row['x'] + 60, row['y'] + row['h'] + row['h'] // 2)      # the row under the accounts: "Add account..."
+        self.wait(lambda s: s['state']['prompt'] == 'account' and s['accounts']['new'] == '1')
+        self.typex('work')
+        ctl.tap(15)                                                     # Tab: the server
+        self.typex('127.0.0.1')
+        self.chord(42, 39)                                              # ":"
+        self.typex(str(port2))
+        ctl.tap(15)
+        self.typex('other')
+        ctl.tap(15)
+        self.typex('secret')
+        st = self.state()
+        self.click(*st['nosec'])                                        # "None": the test server has no TLS
+        ctl.tap(28)
+        st = self.inbox(9, 1)
+        self.assertEqual([(a['name'], a['id']) for a in st['acct']], [('test', ''), ('work', 'work')])
+        with open(self.conf) as f:
+            text = f.read()
+        self.assertIn('[test]\n', text)
+        self.assertIn('[work]\nid=work\n', text)
+        self.assertNotIn('secret', text.replace('pass-cmd=echo secret', ''))
+        # Remove asks once more, then the other account is the one in use
+        ctl.tap(KEYCODES['r'])                                          # (no message chosen: nothing)
+        self.click(*self.state()['rail_account'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'account' and len(s.get('abtn', [])) == 3)
+        bx, by, bw, bh = st['abtn'][0]
+        self.click(bx + bw // 2, by + bh // 2)
+        self.wait(lambda s: s['state']['prompt'] == 'account' and s['accounts']['n'] == '2')
+        self.click(bx + bw // 2, by + bh // 2)
+        st = self.inbox(6, 0)
+        self.assertEqual([a['name'] for a in st['acct']], ['test'])
+        with open(self.conf) as f:
+            self.assertNotIn('work', f.read())
+
+
 class TestMusic(Base):
     """client/mellagui-music.c (the music of this computer's folders) and client/musictags.c (the tags read without ffmpeg). The tags and the albums
     through --selftest; the window through its dump, with songs that ffmpeg makes here and a player that takes the sound at a sound card's pace."""

@@ -608,10 +608,12 @@ bool eq_conf_write(const struct eq *e, const char *path)
             "        node.link-group = \"mellagui-eq\"\n"
             "        filter.smart = true\n"
             "        filter.smart.name = \"mellagui-eq\"\n"
+            "        state.restore-props = false\n"            /* (a volume once set on the filter must not come back) */
             "      }\n"
             "      playback.props = {\n"
             "        node.name = \"" NODE_NAME "_out\"\n"
             "        node.passive = true\n"
+            "        state.restore-props = false\n"
             "        node.link-group = \"mellagui-eq\"\n"
             "      }\n"
             "    }\n"
@@ -1067,6 +1069,7 @@ int eq_selftest(void)
     text[k] = 0;
     if (f)
         fclose(f);
+    CHECK(strstr(text, "state.restore-props = false"));
     CHECK(strstr(text, "name = eqL_1 label = bq_lowshelf") && strstr(text, "\"Gain\" = -4.50") && strstr(text, "node.name = \"mellagui_eq\""));
     char cmd[PATH_MAX + 32];
     snprintf(cmd, sizeof(cmd), "rm -rf -- '%s'", dir);

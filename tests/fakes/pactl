@@ -10,6 +10,7 @@ DEFAULT = {
     'sinks': [
         {'name': 'alsa_output.analog-stereo', 'desc': 'Built-in Audio Analog Stereo', 'vol': 64, 'mute': False},
         {'name': 'alsa_output.hdmi-stereo', 'desc': 'Built-in Audio Digital Stereo (HDMI)', 'vol': 100, 'mute': False},
+        {'name': 'mellagui_eq', 'desc': 'MellaGUI Equalizer', 'vol': 55, 'mute': False},   # the equalizer's filter: never listed
     ],
     'default_source': 'alsa_input.builtin-mic',
     'sources': [

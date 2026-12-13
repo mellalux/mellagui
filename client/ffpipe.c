@@ -88,6 +88,13 @@ bool ffpipe_available(void)
     return g_state > 0;
 }
 
+static bool g_after_filters;
+
+void ffpipe_after_filters(bool on)
+{
+    g_after_filters = on;
+}
+
 const char *ffpipe_audio_source(bool mic)
 {
     static char buf[2][256];
@@ -200,6 +207,13 @@ struct ffpipe *ffpipe_start(const char *path, int width, int height, int crf, co
         arg(&a, tail[i]);
     a.v[a.n] = NULL;
 
+    const char *pulse_prop = NULL;
+    if (g_after_filters && audio && audio->system) {                    /* (libpulse reads PULSE_PROP; only ffmpeg gets it) */
+        const char *old = getenv("PULSE_PROP");
+        static char prop[1024];
+        snprintf(prop, sizeof(prop), "%s%snode.dont-move=true", old ? old : "", old ? " " : "");
+        pulse_prop = prop;
+    }
     pid_t pid = fork();
     if (pid < 0) {
         snprintf(err, errsz, "fork: %s", strerror(errno));
@@ -209,6 +223,8 @@ struct ffpipe *ffpipe_start(const char *path, int width, int height, int crf, co
         return NULL;
     }
     if (pid == 0) {
+        if (pulse_prop)
+            setenv("PULSE_PROP", pulse_prop, 1);
         setpgid(0, 0);                                  /* Ctrl+C in a terminal is for the recorder, which ends the file itself */
         dup2(in[0], 0);
         int nul = open("/dev/null", O_WRONLY);

@@ -51,6 +51,7 @@
 #include <unistd.h>
 
 #include "audiocap.h"
+#include "eq.h"
 #include "ffpipe.h"
 #include "h264dec.h"
 #include "h264enc.h"
@@ -640,6 +641,9 @@ static bool start_recording(struct app *a)
     size_t frame_bytes = (size_t)a->rw * (size_t)a->rh * 4;
     long cpus = sysconf(_SC_NPROCESSORS_ONLN);
     a->nthreads = 0;
+    bool after_eq = a->snd_system && eq_engine_pid() > 0;               /* the equalizer is on: record what is heard, not what goes into it */
+    audiocap_after_filters(after_eq);
+    ffpipe_after_filters(after_eq);
     bool use_ff = a->codec_opt == 2 || (a->codec_opt == 0 && ffpipe_available());
     bool use_h264 = a->codec_opt == 3 || (a->codec_opt == 0 && !use_ff);        /* auto: x264 through ffmpeg when it is there, else our own H.264 */
     if (use_ff && !ffpipe_available()) {

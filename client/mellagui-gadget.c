@@ -2240,7 +2240,7 @@ static void paint_music(struct app *a)
         }
         text_fit(w, L.tx, L.ty + 2, a->mu.have ? "Nothing is playing" : "The music player is closed", L.tw, lm_theme.text);
         text_fit(w, L.tx, L.ty + LM_FONT_H + 8, a->mu.have ? "Choose something in Music" : "Start it to play your songs", L.tw, lm_theme.text_dim);
-        rr(w, L.btn[MB_OPEN], 14, hov == MB_OPEN ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
+        card_button(w, L.btn[MB_OPEN], hov == MB_OPEN ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
         text_centered(w, L.btn[MB_OPEN], "Open Music", lm_theme.on_colour);
         return;
     }
@@ -2280,9 +2280,9 @@ static void paint_music(struct app *a)
         wlwin_text_small(w, L.tx + L.tw - lm_font_text_width(t2) * 8 / 10, ty, t2, 0.8, lm_theme.text_dim, 0);
     bool playing = !strcmp(a->mu.state, "playing");
     for (int i = MB_PREV; i <= MB_NEXT; i++) {
-        uint32_t bg = i == MB_PLAY ? (hov == i ? lm_theme.btn_blue_lit : lm_theme.btn_blue) : hov == i ? veil_mix(0x40) : veil_mix(0x20);
-        wlwin_round_fill(w, L.btn[i].x, L.btn[i].y, L.btn[i].w, L.btn[i].h, L.btn[i].w / 2, bg);
-        music_icon(w, L.btn[i], i, playing, i == MB_PLAY ? lm_theme.on_colour : lm_theme.text);
+        uint32_t bg = i == MB_PLAY ? (hov == i ? lm_theme.btn_blue_lit : lm_theme.btn_blue) : hov == i ? lm_theme.btn_slate_lit : lm_theme.btn_slate;
+        card_button(w, L.btn[i], bg);
+        music_icon(w, L.btn[i], i, playing, lm_theme.on_colour);
     }
 }
 
@@ -2608,9 +2608,9 @@ static void paint_eqc(struct app *a)
     int hov = a->in ? a->eqc.hover : -1;
     for (int i = 0; i < EB_COUNT; i++) {
         bool on = i == EB_ONOFF && e->enabled;
-        uint32_t bg = on ? (hov == i ? lm_theme.btn_blue_lit : lm_theme.btn_blue) : hov == i ? veil_mix(0x40) : veil_mix(0x20);
-        rr(w, L.btn[i], L.btn[i].h / 2, bg);
-        text_centered(w, L.btn[i], i == EB_PREV ? "<" : i == EB_NEXT ? ">" : e->enabled ? "On" : "Off", on ? lm_theme.on_colour : lm_theme.text);
+        uint32_t bg = on ? (hov == i ? lm_theme.btn_blue_lit : lm_theme.btn_blue) : hov == i ? lm_theme.btn_slate_lit : lm_theme.btn_slate;
+        card_button(w, L.btn[i], bg);
+        text_centered(w, L.btn[i], i == EB_PREV ? "<" : i == EB_NEXT ? ">" : e->enabled ? "On" : "Off", lm_theme.on_colour);
     }
 }
 

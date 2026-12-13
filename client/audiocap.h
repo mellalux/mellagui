@@ -20,6 +20,9 @@
 
 struct audiocap;
 
+/* on: from now on the computer's own sound is what comes OUT of the output, after PipeWire's smart filters (the equalizer): WirePlumber would otherwise move a
+ * recording of the default output's monitor to the filter's input. Such a recording does not follow a change of the default output: start it again. */
+void audiocap_after_filters(bool on);
 /* Is the recorder program there (`parec`, or $MELLAGUI_PAREC)? */
 bool audiocap_available(void);
 /* Starts the sources that are not NULL. NULL with a message in err when none could be started. */

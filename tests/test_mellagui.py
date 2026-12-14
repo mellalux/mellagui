@@ -5,6 +5,7 @@ Environment:
     MELLAGUI_BIN   compositor binary (default build/mellagui; use build/mellagui-asan for sanitizers)
 """
 import base64
+import ctypes
 import math
 import io
 import random
@@ -30,6 +31,14 @@ from wlclient import *  # noqa: E402
 
 ROOT = os.path.dirname(HERE)
 BIN = os.environ.get('MELLAGUI_BIN', os.path.join(ROOT, 'build', 'mellagui'))
+
+_LIBC = ctypes.CDLL(None)
+
+
+def die_with_tests():
+    """preexec_fn of every compositor that keeps running: it gets SIGTERM when the test process dies. A run that was cut off (a time
+    limit, a kill) never reaches its clean-up; the orphan started the screensaver ten minutes later and drew it on four cores."""
+    _LIBC.prctl(1, signal.SIGTERM)          # PR_SET_PDEATHSIG; SIGTERM, so that it ends its screensaver on the way out
 
 KEY_ESC, KEY_1, KEY_2, KEY_Q, KEY_A, KEY_M, KEY_ENTER, KEY_F, KEY_TAB = 1, 2, 3, 16, 30, 50, 28, 33, 15
 KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT = 125, 42, 29, 56
@@ -85,7 +94,7 @@ def setUpModule():
     proc = subprocess.Popen([BIN, '--backend', 'headless', '--size', '1024x600', '--socket', 'mellagui-test',
                              '--control', os.path.join(tmp, 'ctl'), '--log-file', LOG, '--log-level', 'debug',
                              '--terminal', 'true'],
-                            env=env, stdout=open(OUT, 'wb'), stderr=subprocess.STDOUT)
+                            env=env, stdout=open(OUT, 'wb'), stderr=subprocess.STDOUT, preexec_fn=die_with_tests)
     for _ in range(100):
         if os.path.exists(os.path.join(tmp, 'ctl')) and os.path.exists(os.path.join(tmp, 'mellagui-test')):
             break
@@ -248,7 +257,7 @@ class Base(unittest.TestCase):
         env = dict(os.environ, ASAN_OPTIONS='detect_leaks=1:abort_on_error=0:exitcode=77', MELLAGUI_GADGETS_PRELOAD='1', **(env or {}))
         p = subprocess.Popen([BIN, '--backend', 'headless', '--size', '800x500', '--socket', name, '--control', sock,
                               '--terminal', 'true'] + list(args), env=env, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT)
+                             stderr=subprocess.STDOUT, preexec_fn=die_with_tests)
         for _ in range(100):
             if os.path.exists(sock) and os.path.exists(os.path.join(tmp, name)):
                 break
@@ -822,7 +831,7 @@ class TestWindows(Base):
         p2 = subprocess.Popen([BIN, '--backend', 'headless', '--size', '1024x600', '--socket', 'mellagui-exit',
                                '--control', os.path.join(d, 'ctl'), '--terminal', 'true'] + list(extra),
                               env=dict(os.environ, XDG_RUNTIME_DIR=d),
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, preexec_fn=die_with_tests)
         def cleanup():
             if p2.poll() is None:
                 p2.kill()
@@ -13256,7 +13265,7 @@ class TestGreeter(Base):
         self.assertIn('open=0', ' '.join(c.cmd('overview')))
         sock = os.path.join(tmp, 'kiosk2.ctl')
         q = subprocess.Popen([BIN, '--backend', 'headless', '--size', '800x500', '--socket', 'kiosk2', '--control', sock, '--kiosk',
-                              '--config', 'none', '--exec', 'sleep 0.5'], env=dict(os.environ, XDG_RUNTIME_DIR=tmp), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                              '--config', 'none', '--exec', 'sleep 0.5'], env=dict(os.environ, XDG_RUNTIME_DIR=tmp), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, preexec_fn=die_with_tests)
         self.addCleanup(lambda: (q.poll() is None) and (q.kill(), q.wait()))
         self.assertEqual(q.wait(timeout=10), 0)                                      # the program ended, so did the compositor
 
@@ -31580,7 +31589,7 @@ class TestNested(Base):
         env = dict(os.environ, WAYLAND_DISPLAY=name + '-host', MELLAGUI_NO_GADGET_PROCS='1')
         env.pop('MELLAGUI_RENDERER', None)
         proc = subprocess.Popen([BIN, '--backend', 'wayland', '--size', size, '--socket', inner_name, '--config', 'none', '--settings', 'none',
-                                 '--terminal', 'true', *extra], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                                 '--terminal', 'true', *extra], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, preexec_fn=die_with_tests)
         self.addCleanup(lambda: (proc.poll() is None) and (proc.terminate(), proc.wait(timeout=5)))
         for _ in range(100):
             if os.path.exists(os.path.join(tmp, inner_name)):
@@ -35456,7 +35465,7 @@ class TestSaver(Base):
             f.write('saver-cat=1\nsaver-cat-model=builtin\nsaver-cat-look=letters\nsaver-cat-bogus=1\n')
         env = dict(os.environ, XDG_RUNTIME_DIR=d)
         p = subprocess.Popen([BIN, '--backend', 'headless', '--size', '800x600', '--socket', 'retired0', '--control', os.path.join(d, 'ctl'), '--config', 'none', '--settings', conf],
-                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, preexec_fn=die_with_tests)
         time.sleep(1.0)
         p.terminate()
         err = p.communicate(timeout=10)[1]

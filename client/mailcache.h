@@ -20,6 +20,7 @@ char *mc_body_get(const char *account, const char *folder, uint32_t validity, ui
 void mc_body_drop(const char *account, const char *folder, uint32_t validity, uint32_t uid);
 void mc_list_put(const char *account, const char *folder, uint32_t validity, const struct imap_msg *m, int n);   /* the first 200 of them */
 int mc_list_get(const char *account, const char *folder, uint32_t *validity, struct imap_msg **m);               /* how many; *m as imap_msg_from makes them */
+void mc_folder_drop(const char *account, const char *folder);                   /* its list and every kept body */
 void mc_forget(const char *account);                            /* all of an account */
 void mc_trim(uint64_t limit);                                   /* the oldest files go until the rest fits */
 int mc_selftest(void);                                          /* (works in a directory of its own under /tmp) */

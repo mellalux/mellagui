@@ -213,6 +213,22 @@ int mc_list_get(const char *account, const char *folder, uint32_t *validity, str
     return n;
 }
 
+void mc_folder_drop(const char *account, const char *folder)
+{
+    char d[PATH_MAX], p[PATH_MAX + 300], pre[24];
+    if (!account_dir(account, false, d, sizeof(d)))
+        return;
+    snprintf(pre, sizeof(pre), "%016llx.", (unsigned long long)hash(folder));
+    DIR *dir = opendir(d);
+    for (struct dirent *e; dir && (e = readdir(dir));)
+        if (!strncmp(e->d_name, pre, strlen(pre))) {
+            snprintf(p, sizeof(p), "%s/%s", d, e->d_name);
+            unlink(p);
+        }
+    if (dir)
+        closedir(dir);
+}
+
 void mc_forget(const char *account)
 {
     char d[PATH_MAX], p[PATH_MAX + 300];

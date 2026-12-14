@@ -25736,6 +25736,15 @@ class TestMail(Base):
                 head_, _, name_ = rest.partition(' name=')
                 f_ = head_.split(' ')
                 st.setdefault(k, {})[int(f_[0])] = dict(x=int(f_[1]), y=int(f_[2]), w=int(f_[3]), h=int(f_[4]), unread=int(f_[5].split('=')[1]), name=name_)
+            elif k == 'xbtn':
+                st[k] = [int(x) for x in rest.split()]
+            elif k == 'kbtn':
+                st[k] = [int(x) for x in rest.split()]
+            elif k == 'bbox':
+                n_, *box = [int(x) for x in rest.split()]
+                st.setdefault(k, {})[n_] = box
+            elif k == 'bmore':
+                st[k] = rest.split('|')
             elif k == 'fbtn':
                 n_, *box = [int(x) for x in rest.split()]
                 st.setdefault(k, {})[n_] = box
@@ -26035,7 +26044,7 @@ class TestMail(Base):
         self.typex('hello sent')
         ctl.tap(15)
         self.typex('first line\n.second')
-        st = self.wait(lambda s: s['compose']['dirty'] == '1' and s['cto'] == 'bob@x.org, anne@y.net' and s['csubj'] == 'hello sent')
+        st = self.wait(lambda s: s['compose']['dirty'] == '1' and s['cto'] == 'bob@x.org, anne@y.net' and s['csubj'] == 'hello sent' and s['cbody'] == 'first line\\n.second')
         self.assertEqual(st['cbody'], 'first line\\n.second')
         self.chord(29, 28)                                              # Ctrl+Enter
         self.wait(lambda s: s['state']['prompt'] == 'none' and 'Message sent' in s.get('msg-line', ''))
@@ -26385,6 +26394,102 @@ class TestMail(Base):
         x, y, w, h = st['ac'][0]
         self.click(x + w // 2, y + h // 2)
         self.wait(lambda s: s['cto'] == 'Mari Tamm <mari@x.org>, bob@x.org, ')
+
+    def test_the_sender_of_a_letter_is_kept_with_more_than_an_address(self):
+        self.launch(size='900x470')
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '6' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Hello there')
+        st = self.wait(lambda s: 'kbtn' in s)
+        x, y, w, h = st['kbtn']
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: s['state']['prompt'] == 'book' and s.get('bfields', '').startswith('Anne|'))
+        self.typex('5551234')                                           # the cursor is in the phone field
+        ctl.tap(15)
+        self.typex('firm')
+        ctl.tap(28)
+        path = os.path.join(self.home, 'data', 'mellagui', 'contacts.vcf')
+        st = self.wait(lambda s: os.path.exists(path) and s.get('book', {}).get('n') == '1')
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+        self.assertIn('TEL:5551234', text)
+        self.assertIn('ORG:firm', text)
+        ctl.tap(1)
+        st = self.wait(lambda s: 'book' not in s and s.get('kbtn', [0, 0, 999])[2] < 100)    # "Contact" now
+        x, y, w, h = st['kbtn']
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: s.get('bmore', [''])[0] == '5551234' and s['bmore'][1] == 'firm')
+
+        def pick(field, entry):                                        # a right click on the field, then a line of its menu
+            x, y, w, h = st['bbox'][field]
+            win = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+            self.right_click(win['x'] + x + w // 2, win['y'] + y + h // 2)
+            m = self.menu_state()
+            self.assertEqual((m['open'], m['entries'][entry]['enabled']), (1, 1))
+            ctl.click(m['entries'][entry]['x'], m['entries'][entry]['y'])
+        pick(2, 1)                                                      # Copy the phone number
+        pick(4, 2)                                                      # Paste into the address
+        self.wait(lambda s: s['bmore'][2] == '5551234')
+        x, y, w, h = st['bbox'][7]                                      # the note: several lines, Enter does not keep
+        self.assertGreater(h, 60)
+        self.click(x + 20, y + 10)
+        self.typex('one')
+        ctl.tap(28)
+        self.typex('two ')
+        pick(7, 2)
+        time.sleep(0.3)
+        self.chord(29, 28)                                              # Ctrl+Enter keeps
+
+        def kept():
+            with open(path, encoding='utf-8') as f:
+                return f.read()
+        self.wait(lambda s: 'NOTE:one\\ntwo 5551234' in kept())
+        self.assertIn('ADR:;;5551234;;;;', kept())
+
+    def test_a_vcard_in_a_letter_goes_into_the_contacts(self):
+        letter = ('From: Boss <boss@x.org>\r\nTo: test@example.com\r\nSubject: Card\r\nDate: Sun, 13 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n'
+                  'Content-Type: multipart/mixed; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHere\r\n--b\r\nContent-Type: text/vcard\r\n'
+                  'Content-Disposition: attachment; filename="mari.vcf"\r\n\r\nBEGIN:VCARD\r\nFN:Mari\r\nEMAIL:mari@x.org\r\nTEL:777\r\nEND:VCARD\r\n--b--\r\n')
+        extra = os.path.join(tempfile.mkdtemp(prefix='vcf-', dir=tmp), 'card.eml')
+        with open(extra, 'w', newline='') as f:
+            f.write(letter)
+        self.launch(FAKE_IMAP_EXTRA=extra)
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Card')
+        st = self.wait(lambda s: [a['name'] for a in s['att']] == ['mari.vcf'])
+        a = st['att'][0]
+        self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)
+        self.wait(lambda s: s.get('msg-line') == '1 new contact')
+        with open(os.path.join(self.home, 'data', 'mellagui', 'contacts.vcf'), encoding='utf-8') as f:
+            self.assertIn('TEL:777', f.read())
+
+    def test_the_trash_is_emptied_after_asking(self):
+        self.launch()
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '6' and s['state']['loading'] == '0')
+        self.assertNotIn('xbtn', st)
+        for subject in ('Hello there', 'Only HTML'):                    # two of them into the trash
+            self.click_msg(self.state(), subject)
+            self.wait(lambda s: s['state']['sel'] != '-1' and s['state']['body'] == '0')
+            time.sleep(0.3)
+            ctl.tap(111)                                                # Delete
+            st = self.wait(lambda s: subject not in [m['subject'] for m in s['msgs']])
+        d = [f for f in st['folders'] if f['name'] == 'Trash'][0]
+        self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+        st = self.wait(lambda s: s['state']['nmsgs'] == '2' and 'xbtn' in s)
+        x, y, w, h = st['xbtn']
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s['state']['prompt'] == 'confirm')
+        ctl.tap(1)                                                      # Esc: nothing happens
+        st = self.wait(lambda s: s['state']['prompt'] == 'none' and s['state']['nmsgs'] == '2')
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s['state']['prompt'] == 'confirm')
+        ctl.tap(28)
+        self.wait(lambda s: s['state']['nmsgs'] == '0' and 'xbtn' not in s and s.get('msg-line') == 'The trash is empty')
+        inbox = [f for f in self.state()['folders'] if f['name'] == 'INBOX'][0]   # and it stays so
+        self.click(inbox['x'] + inbox['w'] // 2, inbox['y'] + inbox['h'] // 2)
+        self.wait(lambda s: s['state']['nmsgs'] == '4')
+        self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+        time.sleep(0.5)
+        self.wait(lambda s: s['state']['loading'] == '0' and s['state']['nmsgs'] == '0')
 
     def test_news_feeds_are_added_read_and_removed(self):
         self.launch(size='900x470', feeds=True)

@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -141,11 +142,19 @@ struct app {
     uint32_t topen[64];                 /* uids of opened conversations */
     int ntopen;
     struct box tbtn;                    /* the list header's button for them */
+    struct box ivbtn[3];                /* Accept / Maybe / Decline under an invitation */
+    uint32_t iv_uid;                    /* the letter that was answered in this run, and how */
+    int iv_said;
     bool sel_down, sel_on, sel_page;    /* marking text in the letter: the button is held, something is marked, on the HTML page (else the plain text) */
     int sel_a, sel_b;                   /* from where to where: the page's words, or bytes of the plain text */
     double sel_x, sel_y;                /* where the button went down */
     struct box tbox;                    /* where the plain text is painted */
     bool m_body;                        /* the right-click menu is the letter's */
+    int want_acct;                      /* the letter a notification's click asked for: its account and uid (0: none) */
+    uint32_t want_uid;
+    bool want_looked;                   /* the server was asked for new mail on its account */
+    int64_t want_ms;
+    char want_path[PATH_MAX];           /* where a second start leaves its wish for this window */
     struct box tpbtn;                   /* "Always" / "Stop" beside "Load pictures": this sender's pictures */
     long exists;                        /* the number of messages the server says the folder has */
     long lo_seq;                        /* the lowest message number (of the folder) that is in `ms` */
@@ -827,6 +836,7 @@ static void ask_counts(struct app *a)
 }
 
 static void watch_start(const struct app *a);
+static void invite_answer(struct app *a, int k);
 static const char *link_under(const struct app *a);
 static char *sel_text(const struct app *a);
 
@@ -2449,6 +2459,25 @@ static void paint_list(struct app *a, const struct lay *L)
     wlsbar_paint(w, &sb, a->lsb_grab >= 0);
 }
 
+static bool is_calendar(const struct mm_part *p);
+
+/* The part of the open letter that is an invitation someone else sent, -1 = none; org = who is answered. */
+static int invite_part(const struct app *a, char *org, size_t on, char *title, size_t tn)
+{
+    if (a->feed >= 0 || !a->have_cur || a->loading_body)
+        return -1;
+    for (int i = 0; i < a->cur.npart; i++) {
+        if (!is_calendar(&a->cur.part[i]))
+            continue;
+        char *r = ev_reply((const char *)a->cur.part[i].data, a->cur.part[i].len, "", NULL, org, on, title, tn);
+        if (r) {
+            free(r);
+            return strcasecmp(org, my_address(a)) ? i : -1;
+        }
+    }
+    return -1;
+}
+
 static int head_height(const struct app *a)
 {
     return 6 + 26 + 3 * (LM_FONT_H + 4) + 14 + (a->have_cur && a->mh.doc ? 34 : 0);     /* (a row of buttons for a page) */
@@ -2465,6 +2494,9 @@ static int body_top(const struct app *a, const struct lay *L)
         n += chip_shown(a, i);
     if (n)
         t += 34 * (1 + (n - 1) / 3);
+    char org[256], title[200];
+    if (invite_part(a, org, sizeof(org), title, sizeof(title)) >= 0)
+        t += 34 + LM_FONT_H + 4;                                /* (who is answered, and the buttons that do it) */
     return t;
 }
 
@@ -2505,6 +2537,7 @@ static void paint_reading(struct app *a, const struct lay *L)
     paint_panel(w, L->rx, L->y0, L->rw, L->y1 - L->y0);
     a->natt = 0;
     a->editbox = a->hbtn = a->pbtn = a->tpbtn = a->cbtn = a->hbody = (struct box){ 0, 0, 0, 0 };
+    memset(a->ivbtn, 0, sizeof(a->ivbtn));
     if (a->phase == PH_FAILED || (a->phase != PH_ONLINE && a->prompt == P_NONE)) {
         const char *t = a->phase == PH_FAILED ? (a->nfo ? "The connection was lost" : "Could not connect") : a->phase == PH_NEW ? "No mail account yet" : "Connecting...";
         wlwin_text_bold(w, L->rx + 24, L->y0 + 30, t, 1, lm_theme.text_bright, L->rw - 48);
@@ -2598,6 +2631,17 @@ static void paint_reading(struct app *a, const struct lay *L)
         }
     }
     int top = body_top(a, L);
+    char org[256], title[200];
+    if (!a->loading_body && !a->cur_note[0] && invite_part(a, org, sizeof(org), title, sizeof(title)) >= 0) {
+        static const char *const what[3] = { "Accept", "Maybe", "Decline" };
+        for (int k = 0; k < 3; k++) {
+            a->ivbtn[k] = (struct box){ x + k * 84, top - 40, 76, 26 };
+            paint_pill(w, a->ivbtn[k], what[k], a->iv_uid == a->cur_uid && a->iv_said == k, a->hover == 30010 + k);
+        }
+        char line[320];
+        snprintf(line, sizeof(line), "Answer %s:", org);
+        wlwin_text(w, x, top - 40 - LM_FONT_H - 4, line, 1, lm_theme.text_dim, cw);
+    }
     wlwin_fill(w, L->rx + 14, top - 6, L->rw - 28, 1, lm_mix_rgb(lm_theme.background, lm_theme.text_dim, 0.4));
     if (a->loading_body || a->cur_note[0] || !a->have_cur) {
         wlwin_text(w, x, top + 8, a->cur_note[0] ? a->cur_note : "Loading...", 1, lm_theme.text_dim, cw);
@@ -3091,9 +3135,10 @@ static const char *const HP_MAIL[] = {
     "This reads the mail of one IMAP account: the folders at the left, the messages of the chosen folder in the middle, the message at the right.",
     "- Choose a message and it opens; the dot before it goes away.",
     "- The envelope button marks it unread again, the star keeps it in sight, the bin moves it to the trash (a message that is in the trash, or an account with no trash, asks before it is deleted for ever).",
+    "- Under an invitation to a meeting: Accept, Maybe or Decline sends the answer to the organizer and puts the event into the calendar (Decline takes it out).",
     "- Text of a letter is marked by dragging over it (Ctrl+A: all of it, Esc: none) and copied with Ctrl+C or the right button's menu. A link opens when the button comes up without having moved.",
     "- The button beside the magnifying glass shows conversations: a letter and its answers in one row, with their number. A click (or Right) shows the others, a click on the number (or Left) hides them. Delete takes the one letter that is chosen.",
-    "- The bell switches the new mail notifications. They come with this window closed too, for every account whose password is remembered (or has pass-cmd), once a minute.",
+    "- The bell switches the new mail notifications. They come with this window closed too, for every account whose password is remembered (or has pass-cmd): at once where the server can IDLE, else once a minute.",
     "- A paperclip row of buttons above the text holds the attachments: a click saves one in the Downloads folder.",
     "- Writing: select words with the mouse or Shift and the arrows, then B, I, U (Ctrl+B, I, U), A- / A+ (size), Color, Title, List, Quote, Left / Centre / Right or Link (Ctrl+K). Files dragged onto the writing window are attached; a picture let go over the words goes into them. Picture puts a picture into the text (a copied screenshot can be pasted too; a large photo is made smaller); click it and Resize changes its width. Ctrl+Z takes back. A message with none of these is sent as plain text.",
     "- A letter in HTML is shown as a page. Text (H) shows it as plain text. Pictures on the net are fetched only when you press Load pictures (I): a letter that loads them by itself tells its sender that you read it. Always, beside it, fetches them for this sender without asking; Ask for pictures takes that back.",
@@ -4408,6 +4453,54 @@ static void compose_poll(struct app *a)
     }
 }
 
+/* The answer goes to the organizer through the writing card (it closes when the letter is away, and says what went wrong); the calendar follows. */
+static void invite_answer(struct app *a, int k)
+{
+    static const char *const stat[3] = { "ACCEPTED", "TENTATIVE", "DECLINED" }, *const word[3] = { "Accepted", "Tentative", "Declined" };
+    char org[256], title[200];
+    int p = invite_part(a, org, sizeof(org), title, sizeof(title));
+    const char *me = my_address(a);
+    if (p < 0 || a->phase != PH_ONLINE || a->sending)
+        return;
+    if (!me[0]) {
+        say(a, "Say who you are first: the account card, Outgoing, E-mail address");
+        return;
+    }
+    const struct mm_part *part = &a->cur.part[p];
+    char *ics = ev_reply((const char *)part->data, part->len, me, stat[k], org, sizeof(org), title, sizeof(title));
+    if (!ics)
+        return;
+    struct evlist l = { 0 }, one = { 0 };
+    ev_load(&l);
+    ev_import(&one, (const char *)part->data, part->len, NULL);
+    if (k < 2) {
+        ev_import(&l, (const char *)part->data, part->len, NULL);
+    } else {
+        for (int i = l.n - 1; one.n && i >= 0; i--)
+            if (!strcmp(l.v[i].uid, one.v[0].uid))
+                ev_remove(&l, i);
+    }
+    ev_save(&l);
+    ev_free(&l);
+    ev_free(&one);
+    uint32_t uid = a->cur_uid;
+    compose_open(a, 0);
+    if (a->prompt != P_COMPOSE) {
+        free(ics);
+        return;
+    }
+    snprintf(a->c_to, sizeof(a->c_to), "%s", org);
+    snprintf(a->c_subj, sizeof(a->c_subj), "%s: %s", word[k], title);
+    char body[300];
+    snprintf(body, sizeof(body), "%s: %s\n", word[k], title);
+    me_set_text(&a->ed, body);
+    if (!compose_add(a, "invite.ics", MM_REPLY_TYPE, (uint8_t *)ics, strlen(ics)))
+        return;
+    a->iv_uid = uid;
+    a->iv_said = k;
+    compose_send(a);
+}
+
 /* Cancel / Escape: a message that was typed into asks once more (any other key forgets it). */
 static void compose_cancel(struct app *a)
 {
@@ -4608,6 +4701,9 @@ static void write_dump(struct app *a, const struct lay *L)
             fprintf(f, "hbtn %d %d %d %d\n", a->hbtn.x, a->hbtn.y, a->hbtn.w, a->hbtn.h);
         if (a->cbtn.w)
             fprintf(f, "kbtn %d %d %d %d\n", a->cbtn.x, a->cbtn.y, a->cbtn.w, a->cbtn.h);
+        if (a->ivbtn[0].w)
+            for (int k = 0; k < 3; k++)
+                fprintf(f, "ivbtn %d %d %d\n", k, a->ivbtn[k].x + a->ivbtn[k].w / 2, a->ivbtn[k].y + a->ivbtn[k].h / 2);
         if (a->tpbtn.w)
             fprintf(f, "tpbtn %d %d %d %d\n", a->tpbtn.x, a->tpbtn.y, a->tpbtn.w, a->tpbtn.h);
         if (a->pbtn.w)
@@ -5070,6 +5166,7 @@ static int watch_accounts(struct mw_acct *v, int max, bool *on)
         struct mw_acct *m = &v[n];
         memset(m, 0, sizeof(*m));
         snprintf(m->name, sizeof(m->name), "%s", a->cf.acct);
+        m->index = i;
         snprintf(m->host, sizeof(m->host), "%s", a->cf.host);
         snprintf(m->user, sizeof(m->user), "%s", a->cf.user);
         snprintf(m->pass_cmd, sizeof(m->pass_cmd), "%s", a->cf.pass_cmd);
@@ -6120,6 +6217,9 @@ pass_on:
             h = 30003;
         if (a->tpbtn.w && in_box(a->tpbtn, a->px, a->py))
             h = 30004;
+        for (int k = 0; k < 3; k++)
+            if (a->ivbtn[k].w && in_box(a->ivbtn[k], a->px, a->py))
+                h = 30010 + k;
         const char *url = link_under(a);
         snprintf(a->link_hover, sizeof(a->link_hover), "%s", url ? url : "");
         a->hover = h;
@@ -6219,6 +6319,12 @@ pass_on:
         mh_load(&a->mh);
     else if (a->tpbtn.w && in_box(a->tpbtn, a->px, a->py))
         pictures_always(a);
+    else if (a->ivbtn[0].w && in_box(a->ivbtn[0], a->px, a->py))
+        invite_answer(a, 0);
+    else if (a->ivbtn[1].w && in_box(a->ivbtn[1], a->px, a->py))
+        invite_answer(a, 1);
+    else if (a->ivbtn[2].w && in_box(a->ivbtn[2], a->px, a->py))
+        invite_answer(a, 2);
     else if (sel_inside(a)) {                                   /* marking starts; a link is opened when the button comes up again */
         sel_clear(a);
         a->sel_page = page_shown(a);
@@ -6575,6 +6681,103 @@ static void watch_connection(struct app *a)
         look_for_mail(a, false);
 }
 
+/* ---- a letter asked for from outside (a click on a notification) ---- */
+
+static bool window_file(char *out, size_t n, const char *end)
+{
+    const char *dir = getenv("XDG_RUNTIME_DIR"), *d = getenv("WAYLAND_DISPLAY");
+    const char *sl = d ? strrchr(d, '/') : NULL;
+    return dir && *dir && (size_t)snprintf(out, n, "%s/mellagui-mail-%s.%s", dir, sl ? sl + 1 : d && *d ? d : "0", end) < n;
+}
+
+/* true: a Mail window of this session is open already and has been told. Else this one keeps the lock (while it runs) and remembers where wishes come. */
+static bool hand_over(struct app *a, int acct, uint32_t uid)
+{
+    char lock[PATH_MAX];
+    if (!window_file(lock, sizeof(lock), "lock") || !window_file(a->want_path, sizeof(a->want_path), "open")) {
+        a->want_path[0] = 0;
+        return false;
+    }
+    int fd = open(lock, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) == 0)
+        return false;                                           /* (fd stays open: the lock is this window's) */
+    close(fd);
+    if (!uid)
+        return false;                                           /* (a second window asked for by hand is given) */
+    int out = open(a->want_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (out < 0)
+        return false;
+    dprintf(out, "%d %u\n", acct, uid);
+    close(out);
+    return true;
+}
+
+static void want_set(struct app *a, int acct, uint32_t uid)
+{
+    a->want_acct = acct;
+    a->want_uid = uid;
+    a->want_looked = false;
+    a->want_ms = now_ms();
+}
+
+/* Every turn of the loop: a wish that was left, and the way to the letter - its account, INBOX, the server's news, the letter. */
+static void want_poll(struct app *a)
+{
+    int fd = a->want_path[0] ? open(a->want_path, O_RDONLY | O_CLOEXEC) : -1;
+    if (fd >= 0) {
+        char t[40] = "";
+        ssize_t r = read(fd, t, sizeof(t) - 1);
+        close(fd);
+        int acct;
+        unsigned uid;
+        if (r > 0 && sscanf(t, "%d %u", &acct, &uid) == 2) {
+            unlink(a->want_path);
+            want_set(a, acct, uid);
+        }
+    }
+    if (!a->want_uid)
+        return;
+    if (now_ms() - a->want_ms > 20000) {
+        a->want_uid = 0;
+        say(a, "The letter of the notification is not there any more");
+        return;
+    }
+    if (a->prompt != P_NONE)                                    /* (a card is open: nothing is taken from under the hands) */
+        return;
+    if (a->want_acct >= 0 && a->want_acct < a->nacct && a->want_acct != a->acur) {
+        switch_account(a, a->want_acct);
+        return;
+    }
+    if (a->phase != PH_ONLINE || a->loading || !a->nfo)
+        return;
+    int inbox = -1;
+    for (int i = 0; i < a->nfo; i++)
+        if (!strcasecmp(a->fo[i].path, "INBOX"))
+            inbox = i;
+    if (inbox < 0)
+        return;
+    if (a->fsel != inbox || a->feed >= 0 || a->found) {
+        select_folder(a, inbox);
+        return;
+    }
+    int i = find_uid(a, a->want_uid);
+    if (i < 0) {
+        if (!a->want_looked && a->exists >= 0 && !imap_busy(&a->im)) {
+            a->want_looked = true;
+            look_for_mail(a, false);
+        }
+        return;
+    }
+    a->want_uid = 0;
+    thread_show(a, i, true);
+    open_message(a, i);
+    rows_build(a);
+    int k = row_of(a, i), vis = LM_MAX(1, (a->win.bh - STAT_H - HEAD_H - 2 * PAD - 30) / ROW_H);
+    if (k >= 0 && (k < a->mtop || k >= a->mtop + vis))
+        a->mtop = k;
+    a->win.redraw = true;
+}
+
 int main(int argc, char **argv)
 {
     wlwin_hidpi();
@@ -6590,22 +6793,30 @@ int main(int argc, char **argv)
         free(tmp);
         return mw_run(watch_accounts, cp);
     }
-    int win_w = 1180, win_h = 720;
+    int win_w = 1180, win_h = 720, open_acct = 0;
+    uint32_t open_uid = 0;
     for (int i = 1; i < argc; i++) {
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(argv[i], "--selftest"))
             return selftest();
+        if (!strcmp(argv[i], "--open") && i + 2 < argc) {       /* a letter of INBOX: what a click on a notification asks */
+            open_acct = atoi(argv[++i]);
+            open_uid = (uint32_t)strtoul(argv[++i], NULL, 10);
+            continue;
+        }
         if (!strcmp(argv[i], "--size") && v && sscanf(v, "%dx%d", &win_w, &win_h) == 2 && win_w >= 500 && win_h >= 300) {
             i++;
         } else {
-            fprintf(stderr, "usage: mellagui-mail [--size WxH] | --watch | --selftest\n");
+            fprintf(stderr, "usage: mellagui-mail [--size WxH] [--open ACCOUNT UID] | --watch | --selftest\n");
             return 2;
         }
     }
+    static struct app a;
+    if (hand_over(&a, open_acct, open_uid))
+        return 0;
     g_dump = getenv("MELLAGUI_MAIL_DUMP");
     mc_trim(MC_LIMIT);
     signal(SIGCHLD, SIG_DFL);
-    static struct app a;
     a.hover = a.rail_hover = -1;
     a.fsb_grab = a.nsb_grab = a.lsb_grab = a.bsb_grab = -1;
     a.msel = a.fsel = a.feed = -1;
@@ -6633,6 +6844,8 @@ int main(int argc, char **argv)
     wlclip_attach(&a.clip, &a.win);
     wlclip_accept_drops(&a.clip, on_drop, &a);
     begin_account(&a);
+    if (open_uid)
+        want_set(&a, open_acct, open_uid);
     feeds_load(&a.feeds);
     a.last_feeds = now_ms();
     feeds_refresh_all(&a.feeds);
@@ -6646,6 +6859,7 @@ int main(int argc, char **argv)
                 feed_list(&a);
             a.win.redraw = true;
         }
+        want_poll(&a);
         passcmd_poll(&a);
         watch_connection(&a);
         compose_poll(&a);

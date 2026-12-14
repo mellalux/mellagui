@@ -301,7 +301,7 @@ struct lm_wm {
     uint64_t quick_pending_ms;
     struct lm_rect quick_anchor;        /* the button that was clicked (the card opens under it) */
     struct lm_timer *clock_timer;
-    struct note { int id; char title[LM_NOTIFY_COLS * 4 + 1]; char body[200]; int64_t expire; } notes[LM_NOTIFY_MAX];   /* newest first */
+    struct note { int id; char title[LM_NOTIFY_COLS * 4 + 1]; char body[200]; int64_t expire; int mail_acct; uint32_t mail_uid; } notes[LM_NOTIFY_MAX];   /* newest first */
     int nnotes, next_note_id;
     struct lm_timer *note_timer;
     char clock_text[40];
@@ -703,6 +703,7 @@ void menu_set(struct lm_wm *wm, bool open);
 void window_menu_activate(struct lm_wm *wm, int which);
 void magnifier_menu_open(struct lm_wm *wm);
 void window_menu_open(struct lm_wm *wm, struct lm_window *w);
+void note_open(struct lm_wm *wm, int id);
 void note_dismiss(struct lm_wm *wm, int id);
 bool note_rects(const struct lm_wm *wm, struct lm_rect *r);
 void note_tick(void *data);

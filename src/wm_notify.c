@@ -1,6 +1,7 @@
 /* Part of the window manager (see wm_priv.h): notifications */
 #include "font.h"
 #include "wm_priv.h"
+#include "launchers.h"
 
 /* ---- notifications ---------------------------------------------------------------------------------------------------- */
 
@@ -147,6 +148,40 @@ void lm_wm_notify(struct lm_wm *wm, const char *title, const char *body, int tim
             wm->pet_notes++;
             lm_settings_changed(wm->srv->settings);
         }
+    }
+}
+
+void lm_wm_notify_mail(struct lm_wm *wm, const char *title, const char *body, int timeout_ms, int acct, uint32_t uid)
+{
+    if (!wm)
+        return;
+    int was = wm->next_note_id;
+    lm_wm_notify(wm, title, body, timeout_ms);
+    if (wm->next_note_id != was && wm->nnotes) {                /* (a card was made: not under "do not disturb") */
+        wm->notes[0].mail_acct = acct;
+        wm->notes[0].mail_uid = uid;
+    }
+}
+
+/* A left click on a card that stands for a letter: Mail's window comes forward and is told which one (a second start hands it over), else Mail starts. */
+void note_open(struct lm_wm *wm, int id)
+{
+    for (int i = 0; i < wm->nnotes; i++) {
+        const struct note *nt = &wm->notes[i];
+        if (nt->id != id || !nt->mail_uid)
+            continue;
+        struct lm_window *w;
+        lm_list_for_each(w, &wm->windows, link)
+            if (w->mapped && w->app_id && !strcmp(w->app_id, "mellagui.mail")) {
+                lm_wm_focus_window(wm, w);
+                break;
+            }
+        char mail[1024], cmd[1100];
+        if (lm_launch_exists("mellagui-mail", mail, sizeof(mail))) {
+            snprintf(cmd, sizeof(cmd), "%s --open %d %u", mail, nt->mail_acct, nt->mail_uid);
+            lm_server_spawn(wm->srv, cmd);
+        }
+        return;
     }
 }
 

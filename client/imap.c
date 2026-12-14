@@ -35,6 +35,7 @@ struct imap_cmd {
     char tag[12];
     char *line;
     char *cont;                         /* sent when the server answers "+" */
+    bool idle;                          /* IDLE: its "+" starts the waiting */
     imap_done_fn done;
     void *ud;
     struct imap_reply reply;
@@ -328,6 +329,7 @@ static bool enqueue(struct imap *c, imap_done_fn done, void *ud, const char *con
     k->cont = cont ? strdup(cont) : NULL;
     k->done = done;
     k->ud = ud;
+    k->idle = !strcmp(line, "IDLE");
     if (!k->line) {
         cmd_free(k);
         return false;
@@ -381,6 +383,20 @@ bool imap_has(const struct imap *c, const char *cap)
     return strstr(c->caps, t) != NULL;
 }
 
+bool imap_idle(struct imap *c, imap_done_fn done, void *ud)
+{
+    return imap_cmd(c, done, ud, "IDLE");
+}
+
+void imap_idle_done(struct imap *c)
+{
+    if (!c->idling)
+        return;
+    c->idling = false;
+    c->last_io_ms = now_ms();                                   /* (the answer is waited for from now on) */
+    send_bytes(c, "DONE\r\n", 6);
+}
+
 bool imap_busy(const struct imap *c) { return c->infl || c->head || c->wlen || c->connecting || c->state == IMAP_LOGIN; }
 
 int imap_fd(const struct imap *c) { return c->rfd; }
@@ -428,6 +444,7 @@ static void fail_all(struct imap *c, const char *why)
 {
     struct imap_cmd *k = c->infl;
     c->infl = NULL;
+    c->idling = false;
     struct imap_cmd *list = k;
     if (list)
         list->next = c->head;
@@ -472,7 +489,9 @@ static void got_line(struct imap *c, const char *p, size_t n)
     if (n == 0)
         return;
     if (p[0] == '+') {
-        if (c->infl && c->infl->cont) {
+        if (c->infl && c->infl->idle) {
+            c->idling = true;
+        } else if (c->infl && c->infl->cont) {
             send_bytes(c, c->infl->cont, strlen(c->infl->cont));
             send_bytes(c, "\r\n", 2);
             explicit_bzero(c->infl->cont, strlen(c->infl->cont));
@@ -500,7 +519,7 @@ static void got_line(struct imap *c, const char *p, size_t n)
                     snprintf(bye + strlen(bye), sizeof(bye) - strlen(bye), "%s%s", bye[0] ? " " : "", k->s);
             snprintf(c->err, sizeof(c->err), "%s", bye);
         }
-        if (c->infl)
+        if (c->infl && !c->infl->idle)
             reply_add(&c->infl->reply, t);
         else {
             if (c->unsol)
@@ -526,6 +545,7 @@ static void got_line(struct imap *c, const char *p, size_t n)
     snprintf(text, sizeof(text), "%.*s", (int)(p + e - tx), tx);
     struct imap_cmd *k = c->infl;
     c->infl = NULL;
+    c->idling = false;
     imap_done_fn d = k->done;
     void *ud = k->ud;
     struct imap_reply r = k->reply;
@@ -874,7 +894,7 @@ bool imap_pump(struct imap *c)
         fail(c, why);
         return true;
     }
-    if (c->infl && t - c->last_io_ms > IMAP_IDLE_MS) {
+    if (c->infl && !c->idling && t - c->last_io_ms > IMAP_IDLE_MS) {
         fail(c, "The server stopped answering");
         return true;
     }

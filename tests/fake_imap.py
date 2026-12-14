@@ -13,10 +13,12 @@ The mailbox lives in memory and is shared by the connections. Environment:
     FAKE_IMAP_LOGINONLY=1             no AUTH=PLAIN (LOGIN is the only way)
     FAKE_IMAP_CHUNK=N                 the answers go out N bytes at a time (a client that cuts reads anywhere)
     FAKE_IMAP_DROP_AFTER=N            the connection is closed after the Nth command (a line that dies)
-    FAKE_IMAP_DELIVER=DIR             new mail: a file put into DIR goes into INBOX at the next NOOP
+    FAKE_IMAP_DELIVER=DIR             new mail: a file put into DIR goes into INBOX at the next NOOP, or at once during IDLE
+    FAKE_IMAP_NOIDLE=1                no IDLE capability
 """
 import base64
 import os
+import select
 import email
 import email.policy
 import re
@@ -155,7 +157,7 @@ class H(socketserver.StreamRequestHandler):
             self.wfile.flush()
 
     def caps(self):
-        c = 'IMAP4rev1 UIDPLUS LITERAL+ ' + ('' if os.environ.get('FAKE_IMAP_LOGINONLY') else 'AUTH=PLAIN ') + ('' if os.environ.get('FAKE_IMAP_NOMOVE') else 'MOVE ')
+        c = 'IMAP4rev1 UIDPLUS LITERAL+ ' + ('' if os.environ.get('FAKE_IMAP_LOGINONLY') else 'AUTH=PLAIN ') + ('' if os.environ.get('FAKE_IMAP_NOMOVE') else 'MOVE ') + ('' if os.environ.get('FAKE_IMAP_NOIDLE') else 'IDLE ')
         return c.strip()
 
     def handle(self):
@@ -179,6 +181,12 @@ class H(socketserver.StreamRequestHandler):
                 log('%s %s ***' % (tag, verb))
             else:
                 log(line)
+            if verb == 'IDLE' and self.sel:                     # (outside the lock: the others go on while this one waits)
+                done = self.idle(tag)
+                if done:
+                    self.out(done)
+                    continue
+                return
             with LOCK:
                 try:
                     done = self.dispatch(tag, verb, args)
@@ -188,6 +196,22 @@ class H(socketserver.StreamRequestHandler):
                 return
             if done:
                 self.out(done)
+
+    def idle(self, tag):
+        self.out('+ idling\r\n')
+        have = len(BOX[self.sel])
+        try:
+            while not select.select([self.connection], [], [], 0.05)[0]:
+                with LOCK:
+                    deliver()
+                    n = len(BOX[self.sel])
+                if n != have:
+                    have = n
+                    self.out('* %d EXISTS\r\n' % n)
+            word = self.rfile.readline().strip().upper()
+        except OSError:
+            return None
+        return '%s OK idle done\r\n' % tag if word == b'DONE' else None
 
     # ---- commands ----
     def dispatch(self, tag, verb, args):

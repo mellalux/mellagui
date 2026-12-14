@@ -1653,6 +1653,8 @@ static void multipart_close(struct sb *b, const char *bound)
 /* A type that may be written back into a header: "a/b" of plain characters. A multipart or a message is sent as plain bytes. */
 static const char *safe_type(const char *t)
 {
+    if (t && !strcmp(t, MM_REPLY_TYPE))                         /* (the one type with parameters: an answer to an invitation) */
+        return t;
     const char *sl = t ? strchr(t, '/') : NULL;
     if (!sl || sl == t || !sl[1] || strchr(sl + 1, '/') || !strncasecmp(t, "multipart/", 10) || !strncasecmp(t, "message/", 8))
         return "application/octet-stream";

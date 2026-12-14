@@ -24,6 +24,8 @@ struct box {
     struct mw_acct a;
     struct imap im;
     bool open, was_ready, pending;      /* pending: a look is on its way */
+    bool waiting;                       /* IDLE is out: the server rings */
+    bool ring, noidle;                  /* it rang; the server will not IDLE after all */
     uint32_t validity, next;            /* the first uid not seen yet (0: not known) */
     int64_t at;                         /* when to look / to connect again */
 };
@@ -120,8 +122,10 @@ static void beside(const char *name, char *out, size_t n)
         snprintf(out, n, "%s", name);
 }
 
-static void notify(const char *title, const char *body)
+static void notify(const char *title, const char *body, int acct, uint32_t uid)
 {
+    char action[40];
+    snprintf(action, sizeof(action), "mail/%d/%u", acct, uid);
     char prog[PATH_MAX + 32];
     const char *other = getenv("MELLAGUI_MAIL_NOTIFY");
     if (other && *other)
@@ -129,9 +133,9 @@ static void notify(const char *title, const char *body)
     else
         beside("mellagui-notify", prog, sizeof(prog));
     pid_t pid = fork();
-    if (pid == 0) {                                             /* (the card's program lives as long as the card: left to init, not waited for) */
+    if (pid == 0) {                                             /* (not waited for: a slow compositor must not stall the watching) */
         if (fork() == 0) {
-            execlp(prog, prog, "-t", "12000", title, body, (char *)NULL);
+            execlp(prog, prog, "-t", "12000", "-a", action, title, body, (char *)NULL);
             _exit(127);
         }
         _exit(0);
@@ -142,16 +146,54 @@ static void notify(const char *title, const char *body)
 
 /* ---- one account ---- */
 
+static void look(struct box *b);
+
+static void on_rung(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    (void)r;
+    struct box *b = ud;
+    b->waiting = false;
+    b->noidle = !ok;
+    if (ok && b->next) {
+        b->ring = false;
+        look(b);
+        b->at = now_ms() + g_every;
+    }
+}
+
+/* A server that can IDLE is asked to: it tells of new mail the moment it comes. It is ended now and then, which also finds a dead line. */
+static void rest(struct box *b)
+{
+    if (b->noidle || !imap_has(&b->im, "IDLE") || !imap_idle(&b->im, on_rung, b))
+        return;
+    b->waiting = true;
+    b->at = now_ms() + g_every * 5;
+}
+
+/* "* 7 EXISTS" while nothing else is asked. */
+static void on_unsol(struct imap *im, const struct imap_node *line, void *ud)
+{
+    (void)im;
+    for (const struct imap_node *k = line->kid; k; k = k->next)
+        if (imap_is(k, "EXISTS"))
+            ((struct box *)ud)->ring = true;
+}
+
 static void on_looked(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
     (void)im;
     (void)text;
     struct box *b = ud;
     b->pending = false;
-    if (!ok || !b->next)                                        /* (some servers refuse a range in an empty box: nothing is new there) */
+    if (!b->next)
+        return;
+    rest(b);
+    if (!ok)                                                    /* (some servers refuse a range in an empty box: nothing is new there) */
         return;
     int n = 0;
-    uint32_t top = b->next;
+    uint32_t top = b->next, newest = 0;
     char who[120] = "", what[200] = "", list[240] = "";
     for (int i = 0; i < r->n; i++) {
         struct imap_msg m;
@@ -163,6 +205,8 @@ static void on_looked(struct imap *im, bool ok, const char *text, const struct i
                 top = m.uid + 1;
             if (!(m.flags & (IMAP_SEEN | IMAP_DELETED))) {
                 n++;
+                if (m.uid > newest)
+                    newest = m.uid;
                 snprintf(who, sizeof(who), "%.119s", m.from && *m.from ? m.from : m.from_addr ? m.from_addr : "?");
                 snprintf(what, sizeof(what), "%.199s", m.subject && *m.subject ? m.subject : "(no subject)");
                 size_t l = strlen(list);
@@ -184,7 +228,7 @@ static void on_looked(struct imap *im, bool ok, const char *text, const struct i
         snprintf(title, sizeof(title), "%s%s%.100s", at, *at ? ": " : "New mail from ", who);
     else
         snprintf(title, sizeof(title), "%s%s%d new messages", at, *at ? ": " : "", n);
-    notify(title, n == 1 ? what : list);
+    notify(title, n == 1 ? what : list, b->a.index, newest);
 }
 
 static void look(struct box *b)
@@ -210,6 +254,7 @@ static void on_last(struct imap *im, bool ok, const char *text, const struct ima
             b->next = u + 1;
     }
     state_save();
+    rest(b);
 }
 
 static void on_examined(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
@@ -236,6 +281,7 @@ static void on_examined(struct imap *im, bool ok, const char *text, const struct
         b->next = (uint32_t)next;
         b->pending = false;
         state_save();
+        rest(b);
     } else {
         imap_cmd(&b->im, on_last, b, "UID FETCH * (UID)");
     }
@@ -285,7 +331,7 @@ static void drop(struct box *b)
 {
     if (b->open)
         imap_close(&b->im);
-    b->open = b->was_ready = b->pending = false;
+    b->open = b->was_ready = b->pending = b->waiting = b->ring = b->noidle = false;
 }
 
 static void connect_box(struct box *b)
@@ -300,6 +346,8 @@ static void connect_box(struct box *b)
         return;
     b->pending = true;
     b->at = now_ms() + g_every;
+    b->im.unsol = on_unsol;
+    b->im.unsol_ud = b;
     imap_cmd(&b->im, on_examined, b, "EXAMINE INBOX");
 }
 
@@ -405,7 +453,10 @@ int mw_run(mw_load_fn load, const char *conf_path)
                 drop(b);
                 b->at = now_ms() + (was ? RETRY_LOST : RETRY_LOGIN);
             }
-            if (now_ms() >= b->at) {
+            if (b->waiting) {                                   /* IDLE: ended when it rings, or for the look round */
+                if (b->im.idling && (b->ring || now_ms() >= b->at))
+                    imap_idle_done(&b->im);
+            } else if (now_ms() >= b->at) {
                 if (!b->open)
                     connect_box(b);
                 else if (!b->pending && b->was_ready && b->next) {
@@ -415,8 +466,10 @@ int mw_run(mw_load_fn load, const char *conf_path)
             }
             if (b->open) {
                 imap_pump(&b->im);
-                if (imap_busy(&b->im))
+                if (imap_busy(&b->im) && !b->im.idling)
                     wait = 100;
+                if (b->im.idling && b->ring)
+                    wait = 0;
                 int fd = imap_fd(&b->im);
                 if (fd >= 0)
                     p[np++] = (struct pollfd){ fd, POLLIN, 0 };

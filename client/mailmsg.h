@@ -87,6 +87,8 @@ struct mm_inline {
     size_t len;
 };
 
+#define MM_REPLY_TYPE "text/calendar; method=REPLY; charset=UTF-8"
+
 struct mm_out {
     const char *from_name, *from_addr;  /* From: Name <addr> */
     const char *to, *cc;                /* as typed: a comma list of "a@b.c" or "Name <a@b.c>" (names may be UTF-8) */

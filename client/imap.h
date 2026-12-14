@@ -85,6 +85,7 @@ struct imap {
     int64_t last_io_ms;                 /* the last time anything came from the server (a program that wants a NOOP every few minutes asks) */
     void (*unsol)(struct imap *c, const struct imap_node *line, void *ud);     /* an untagged line with no command waiting (a * 5 EXISTS) */
     void *unsol_ud;
+    bool idling;                        /* the server has said "+" to IDLE: it may be told DONE */
 };
 
 /* Connects (no waiting: false and c->err with a reason only when the program cannot even be started). The password is copied. */
@@ -92,6 +93,10 @@ bool imap_open(struct imap *c, const char *host, int port, enum imap_security se
 void imap_close(struct imap *c);                                            /* LOGOUT is not waited for: the child / the socket goes */
 int imap_fd(const struct imap *c);                                          /* to poll for reading */
 bool imap_pump(struct imap *c);                                             /* read, write, parse, call the `done`s: true when anything happened */
+/* IDLE (imap_has(c, "IDLE")): the server tells of changes by itself, to `unsol`, until imap_idle_done(); `done` runs when it has answered that. No other
+ * command goes out meanwhile, and a silent line is not taken for dead - the program ends the IDLE now and then to find out. */
+bool imap_idle(struct imap *c, imap_done_fn done, void *ud);
+void imap_idle_done(struct imap *c);
 bool imap_busy(const struct imap *c);                                       /* a command is in flight or waits, or bytes wait to be written */
 bool imap_has(const struct imap *c, const char *cap);                       /* "MOVE", "IDLE", "UIDPLUS" ... */
 /* Queue `fmt` as a command. The line must not contain CR / LF (false: refused). `done` may be NULL. */

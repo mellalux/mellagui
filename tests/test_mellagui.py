@@ -25633,7 +25633,7 @@ class TestMail(Base):
         os.makedirs(os.path.join(self.d, 'web'), exist_ok=True)
         return path
 
-    def launch(self, conf=True, password='secret', port=None, size='1100x700', pass_cmd=True, pwfile=None, pwmode=0o600, extra='', feeds=False, **server_env):
+    def launch(self, conf=True, password='secret', port=None, size='1100x700', pass_cmd=True, pwfile=None, pwmode=0o600, extra='', feeds=False, args=(), **server_env):
         for w in ctl.windows()['windows']:
             self.assertNotEqual(w['app_id'], 'mellagui.mail', 'a window of an earlier test is still open')
         if port is None:
@@ -25659,7 +25659,7 @@ class TestMail(Base):
         if feeds:
             env['MELLAGUI_MAIL_CURL'] = self.fake_curl()
         env.pop('XDG_DOWNLOAD_DIR', None)
-        p = subprocess.Popen([self.EXE, '--size', size], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        p = subprocess.Popen([self.EXE, '--size', size, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.mail'), 'the window did not appear')
         end = time.time() + 5                                           # (keys go to it only once it has the focus)
@@ -25742,6 +25742,9 @@ class TestMail(Base):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'seltext':
                 st[k] = rest
+            elif k == 'ivbtn':
+                v = [int(x) for x in rest.split()]
+                st.setdefault(k, {})[v[0]] = v[1:]
             elif k == 'tbtn':
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'thr':
@@ -26501,12 +26504,21 @@ class TestMail(Base):
         self.wait(lambda s: s['state']['loading'] == '0' and s['state']['nmsgs'] == '0')
 
     def test_new_mail_is_told_of_without_a_window(self):
+        self.watch_run(FAKE_IMAP_NOIDLE='1')
+
+    def test_new_mail_is_told_of_at_once_with_idle(self):
+        self.watch_run(every='30000')                                   # (a look round is 30 s off: only IDLE can tell in time)
+        with open(self.log) as f:
+            log = f.read()
+        self.assertIn(' IDLE', log)
+
+    def watch_run(self, every='200', **server):
         d = tempfile.mkdtemp(prefix='watch-', dir=tmp)
         drop, run, told = os.path.join(d, 'drop'), os.path.join(d, 'run'), os.path.join(d, 'told')
         cfg = os.path.join(d, 'cfg', 'mellagui')
         for p in (drop, run, cfg):
             os.makedirs(p, mode=0o700)
-        port = self.server(FAKE_IMAP_DELIVER=drop)
+        port = self.server(FAKE_IMAP_DELIVER=drop, **server)
         conf = os.path.join(cfg, 'mail.conf')
         with open(conf, 'w') as f:
             f.write('[Home]\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\n' % port)
@@ -26514,11 +26526,11 @@ class TestMail(Base):
             f.write('secret\n')
         script = os.path.join(d, 'notify')
         with open(script, 'w') as f:
-            f.write('#!/bin/sh\nprintf "%%s|%%s\\n" "$3" "$4" >> %s\n' % told)
+            f.write('#!/bin/sh\nprintf "%%s|%%s\\n" "$5" "$6" >> %s\nprintf "%%s\\n" "$4" >> %s.act\n' % (told, told))
         os.chmod(script, 0o755)
         open(os.path.join(run, 'wayland-t'), 'w').close()               # (all it asks of a session: its socket is there)
         env = dict(os.environ, XDG_CONFIG_HOME=os.path.dirname(cfg), XDG_STATE_HOME=os.path.join(d, 'state'), XDG_RUNTIME_DIR=run, WAYLAND_DISPLAY='wayland-t',
-                   MELLAGUI_MAIL_WATCH_MS='200', MELLAGUI_MAIL_NOTIFY=script)
+                   MELLAGUI_MAIL_WATCH_MS=every, MELLAGUI_MAIL_NOTIFY=script)
 
         def start():
             p = subprocess.Popen([os.path.join(ROOT, 'build', 'mellagui-mail'), '--watch'], env=env)
@@ -26550,6 +26562,8 @@ class TestMail(Base):
         letter('a.eml', 'Kati', 'Lunch')
         wait_for(lambda: said())
         self.assertEqual(said(), ['New mail from Kati|Lunch'])
+        with open(told + '.act') as f:
+            self.assertRegex(f.read(), r'^mail/0/\d+\n$')
         time.sleep(0.6)
         self.assertEqual(len(said()), 1)                                # and it is told once
         p.terminate()
@@ -26626,6 +26640,49 @@ class TestMail(Base):
         ctl.abs(win['x'] + x + w - 2, win['y'] + y + 8)
         ctl.button(272, False)
         self.wait(lambda s: s.get('seltext') == line)
+
+    def test_a_click_on_a_notification_opens_the_letter(self):
+        self.launch()
+        self.online()
+        subprocess.run([os.path.join(ROOT, 'build', 'mellagui-notify'), '-t', '0', '-a', 'mail/0/101', 'New mail', 'x'], check=True, timeout=10)
+        time.sleep(0.4)
+        ctl.click(1024 - 100, 60)                                        # the card, top right
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '101')
+        self.assertEqual(len([w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.mail']), 1)     # the open window got it: no second one
+
+    def test_a_start_for_a_notification_opens_that_letter(self):
+        self.launch(args=('--open', '0', '102'))
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '102' and s['state']['nmsgs'] == '6')
+
+    def test_an_invitation_is_answered(self):
+        d = tempfile.mkdtemp(prefix='inv-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        extra = os.path.join(d, 'invite.eml')
+        ics = ('BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:inv1\r\nSUMMARY:Planning\r\nORGANIZER;CN=Anne:mailto:anne@example.com\r\n'
+               'DTSTART:20261220T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n')
+        with open(extra, 'w', newline='') as f:
+            f.write('From: Anne <anne@example.com>\r\nTo: test@example.com\r\nSubject: Invitation\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n'
+                    '--B\r\nContent-Type: text/plain\r\n\r\nCome.\r\n--B\r\nContent-Type: text/calendar; method=REQUEST\r\n\r\n' + ics + '--B--\r\n')
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp), size='900x470', FAKE_IMAP_EXTRA=extra)
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Invitation')
+        st = self.wait(lambda s: 'ivbtn' in s and s['state']['loading'] == '0')
+        self.click(*st['ivbtn'][0])                                             # Accept
+        end = time.time() + 8
+        while time.time() < end and not [x for x in os.listdir(self.sdir) if x.endswith('.eml')]:
+            time.sleep(0.05)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        sent, env = self.delivered()
+        self.assertIn('anne@example.com', ' '.join(env))
+        self.assertEqual(str(sent['To']), 'anne@example.com')
+        self.assertEqual(str(sent['Subject']), 'Accepted: Planning')
+        part = [p for p in sent.walk() if p.get_content_type() == 'text/calendar'][0]
+        self.assertEqual(part.get_param('method'), 'REPLY')
+        reply = part.get_content()
+        reply = reply.decode() if isinstance(reply, bytes) else reply
+        self.assertIn('ATTENDEE;PARTSTAT=ACCEPTED:mailto:', reply)
+        self.assertIn('UID:inv1', reply)
 
     def test_news_feeds_are_added_read_and_removed(self):
         self.launch(size='900x470', feeds=True)
@@ -27027,7 +27084,7 @@ class TestMail(Base):
             os.unlink(self.dump)
         home = os.path.join(self.d, 'home')
         os.makedirs(home, exist_ok=True)
-        env = dict(os.environ, XDG_CONFIG_HOME=os.path.dirname(os.path.dirname(conf)), HOME=home, MELLAGUI_MAIL_DUMP=self.dump)
+        env = dict(os.environ, XDG_CONFIG_HOME=os.path.dirname(os.path.dirname(conf)), HOME=home, MELLAGUI_MAIL_DUMP=self.dump, MELLAGUI_MAIL_WATCH='0')
         p = subprocess.Popen([self.EXE, '--size', '1100x700'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.mail'), 'the window did not appear')

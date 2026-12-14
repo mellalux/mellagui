@@ -308,6 +308,36 @@ bool ev_on(const struct ev *e, int year, int month0, int day)
     return true;
 }
 
+bool ev_due(const struct ev *e, time_t now, int lead, time_t *occ)
+{
+    struct tm s;
+    localtime_r(&e->start, &s);
+    for (int off = 0; off < 2; off++) {                         /* today, and tomorrow for what starts right after midnight */
+        struct tm d;
+        localtime_r(&now, &d);
+        d.tm_mday += off;
+        d.tm_hour = e->allday ? 9 : s.tm_hour;
+        d.tm_min = e->allday ? 0 : s.tm_min;
+        d.tm_sec = 0;
+        d.tm_isdst = -1;
+        time_t t = mktime(&d);
+        if (e->freq) {
+            if (!ev_on(e, d.tm_year + 1900, d.tm_mon, d.tm_mday))
+                continue;
+        } else if (e->allday) {                                 /* (only its first day) */
+            if (d.tm_year != s.tm_year || d.tm_yday != s.tm_yday)
+                continue;
+        } else {
+            t = e->start;
+        }
+        if (e->allday ? !off && now >= t : now >= t - lead && now < t + 60) {
+            *occ = t;
+            return true;
+        }
+    }
+    return false;
+}
+
 int ev_day(const struct evlist *l, int year, int month0, int day, int *out, int max)
 {
     int n = 0;
@@ -433,6 +463,22 @@ int ev_selftest(void)
     if (!ev_add_typed(&l, 2026, 11, 14, "09.30-10:00 Coffee") || ev_add_typed(&l, 2026, 11, 14, "12:00 ") || ev_day(&l, 2026, 11, 14, idx, 8) != 2 ||
         strcmp(l.v[idx[0]].title, "Coffee") || l.v[idx[0]].end - l.v[idx[0]].start != 1800)
         bad = 3;
+    struct tm at = { .tm_year = 126, .tm_mon = 11, .tm_mday = 21, .tm_hour = 9, .tm_min = 55, .tm_isdst = -1 };   /* the weekly one, a week on */
+    time_t now = mktime(&at), occ = 0;
+    int team = -1, hol = -1;
+    for (int i = 0; i < l.n; i++) {
+        if (!strcmp(l.v[i].uid, "a1"))
+            team = i;
+        if (!strcmp(l.v[i].uid, "a2"))
+            hol = i;
+    }
+    if (team < 0 || hol < 0 || !ev_due(&l.v[team], now, 600, &occ) || occ != now + 300 || ev_due(&l.v[team], now - 600, 600, &occ) ||
+        ev_due(&l.v[team], now + 400, 600, &occ) || ev_due(&l.v[hol], now, 600, &occ))
+        bad = 5;
+    at = (struct tm){ .tm_year = 126, .tm_mon = 11, .tm_mday = 24, .tm_hour = 9, .tm_min = 1, .tm_isdst = -1 };
+    now = mktime(&at);
+    if (hol >= 0 && (!ev_due(&l.v[hol], now, 600, &occ) || ev_due(&l.v[hol], now - 120, 600, &occ) || ev_due(&l.v[hol], now + 86400, 600, &occ)))
+        bad = 6;
     static const char CANCEL[] = "BEGIN:VCALENDAR\nMETHOD:CANCEL\nBEGIN:VEVENT\nUID:a1\nDTSTART:20261214T100000Z\nEND:VEVENT\nEND:VCALENDAR\n";
     if (ev_import(&l, CANCEL, sizeof(CANCEL) - 1, NULL) != 1 || l.n != 2)
         bad = 4;

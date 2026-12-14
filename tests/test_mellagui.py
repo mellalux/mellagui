@@ -25681,7 +25681,7 @@ class TestMail(Base):
                 f = head.split(' ')
                 name, _, aid = name.partition(' id=')
                 st.setdefault('acct', []).append(dict(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=name, id=aid))
-            elif k in ('nosec', 'rail_account', 'outtab', 'gmail'):
+            elif k in ('nosec', 'rail_account', 'outtab', 'gmail', 'klink'):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'abtn':
                 st.setdefault('abtn', []).append([int(x) for x in rest.split()][1:])
@@ -27153,12 +27153,24 @@ class TestMail(Base):
         self.assertNotIn('secret', text)
 
     def test_the_simple_card_for_a_new_account(self):
+        opened = os.path.join(tempfile.mkdtemp(prefix='open-', dir=tmp), 'opened')
+        with open(opened + '.sh', 'w') as f:
+            f.write('#!/bin/sh\nprintf "%%s\\n" "$1" >> %s\n' % opened)
+        os.chmod(opened + '.sh', 0o755)
+        os.environ['MELLAGUI_XDG_OPEN'] = opened + '.sh'
+        self.addCleanup(os.environ.pop, 'MELLAGUI_XDG_OPEN', None)
         self.launch(conf=False, port=1)
         st = self.wait(lambda s: s['state']['prompt'] == 'add')
         self.assertEqual(st['card']['gmail'], '0')
         time.sleep(0.5)                                                  # (the first picture may be from before the window has its size)
         self.click(*self.state()['gmail'])
-        self.wait(lambda s: s['card']['gmail'] == '1')
+        st = self.wait(lambda s: s['card']['gmail'] == '1' and 'klink' in s)
+        self.click(*st['klink'])                                        # the address of the app passwords page is a link
+        end = time.time() + 5
+        while time.time() < end and not (os.path.exists(opened) and os.path.getsize(opened)):
+            time.sleep(0.05)
+        with open(opened) as f:
+            self.assertEqual(f.read(), 'https://myaccount.google.com/apppasswords\n')
         ctl.tap(28)                                                     # nothing typed
         self.wait(lambda s: s['state']['prompt'] == 'add' and s['card']['err'] == '1')
         ctl.tap(1)                                                      # Escape, and the person button brings it back
@@ -32703,6 +32715,33 @@ class TestCalendar(Base):
         r = subprocess.run([self.CAL, '--selftest'], capture_output=True, text=True, timeout=10)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('selftest ok', r.stdout)
+
+    def test_an_event_about_to_begin_is_told_of_once(self):
+        if not os.path.exists(self.CAL):
+            self.skipTest('mellagui-calendar not built')
+        d = tempfile.mkdtemp(prefix='rem-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        os.makedirs(os.path.join(d, 'mellagui'))
+        told = os.path.join(d, 'told')
+        script = os.path.join(d, 'notify')
+        with open(script, 'w') as f:
+            f.write('#!/bin/sh\nprintf "%%s|%%s\\n" "$3" "$4" >> %s\n' % told)
+        os.chmod(script, 0o755)
+        soon, later = time.gmtime(time.time() + 300), time.gmtime(time.time() + 3600)
+        with open(os.path.join(d, 'mellagui', 'events.ics'), 'w') as f:
+            f.write('BEGIN:VCALENDAR\r\n')
+            for uid, t, name in (('s', soon, 'Dentist'), ('l', later, 'Much later')):
+                f.write('BEGIN:VEVENT\r\nUID:%s\r\nSUMMARY:%s\r\nLOCATION:Room 2\r\nDTSTART:%s\r\nEND:VEVENT\r\n' % (uid, name, time.strftime('%Y%m%dT%H%M%SZ', t)))
+            f.write('END:VCALENDAR\r\n')
+        c = self.start('mellagui-cal-rem', env=dict(os.environ, XDG_DATA_HOME=d, MELLAGUI_CALENDAR_PRELOAD='1', MELLAGUI_CALENDAR_NOTIFY=script))
+        end = time.time() + 8
+        while time.time() < end and not os.path.exists(told):
+            time.sleep(0.05)
+        time.sleep(0.5)
+        with open(told) as f:
+            lines = f.read().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertRegex(lines[0], r'^Dentist\|Begins at \d\d:\d\d, Room 2$')
 
     def test_the_clock_follows_its_settings(self):
         c = self.start('mellagui-cal1')

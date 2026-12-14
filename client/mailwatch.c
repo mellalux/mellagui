@@ -129,9 +129,12 @@ static void notify(const char *title, const char *body)
     else
         beside("mellagui-notify", prog, sizeof(prog));
     pid_t pid = fork();
-    if (pid == 0) {
-        execlp(prog, prog, "-t", "12000", title, body, (char *)NULL);
-        _exit(127);
+    if (pid == 0) {                                             /* (the card's program lives as long as the card: left to init, not waited for) */
+        if (fork() == 0) {
+            execlp(prog, prog, "-t", "12000", title, body, (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
     }
     if (pid > 0)
         waitpid(pid, NULL, 0);

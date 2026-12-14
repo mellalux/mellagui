@@ -198,6 +198,7 @@ struct app {
     /* the cards */
     char f_host[220], f_user[200], f_pass[256];
     int f_sec, f_focus, f_hover, f_down;
+    struct box klink;                   /* the address of the app passwords page on the "Add account" card (w 0: not shown) */
     int f_tab;                          /* the card's page: 0 incoming, 1 outgoing */
     char f_shost[220], f_suser[200], f_fname[120], f_addr[200], f_err[160];
     struct mailauto au;                 /* the servers being looked for (the card's server field was empty) */
@@ -2986,6 +2987,20 @@ static void paint_check(struct wlwin *w, struct box cb, bool on, bool focus, con
     wlwin_text(w, cb.x + 30, cb.y + 2, label, 1, lm_theme.text, maxw);
 }
 
+#define APP_PASSWORDS "myaccount.google.com/apppasswords"
+
+/* "lead" and the address of the page as a link: underlined, opened in the browser by a click. */
+static void paint_app_link(struct app *a, int x, int y, const char *lead)
+{
+    struct wlwin *w = &a->win;
+    wlwin_text(w, x, y, lead, 1, lm_theme.warn, 0);
+    x += lm_font_text_width(lead);
+    a->klink = (struct box){ x, y, lm_font_text_width(APP_PASSWORDS), LM_FONT_H + 3 };
+    uint32_t col = a->f_hover == 30 ? lm_theme.text_bright : lm_theme.accent;
+    wlwin_text(w, x, y, APP_PASSWORDS, 1, col, 0);
+    wlwin_fill(w, x, y + LM_FONT_H + 1, a->klink.w, 1, col);
+}
+
 static void paint_add(struct app *a)
 {
     struct wlwin *w = &a->win;
@@ -3002,14 +3017,19 @@ static void paint_add(struct app *a)
     }
     int ny = c.y + 208, tw = c.w - 2 * WLCARD_PAD;
     const char *note = mailauto_note(a->f_gmail ? "gmail.com" : a->f_user);
+    a->klink = (struct box){ 0, 0, 0, 0 };
     if (a->f_err[0]) {
         wlwin_text(w, c.x + WLCARD_PAD, ny, a->f_err, 1, a->au.pid ? lm_theme.text : lm_theme.warn, tw);
+        if (a->f_gmail)
+            paint_app_link(a, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, "Make an app password: ");
     } else if (a->f_gmail) {
         wlwin_text(w, c.x + WLCARD_PAD, ny, "Not your usual password. Turn on 2-Step Verification, then", 1, lm_theme.text, tw);
-        wlwin_text(w, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, "make one at myaccount.google.com/apppasswords", 1, lm_theme.warn, tw);
+        paint_app_link(a, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, "make one at ");
     } else {
         wlwin_text(w, c.x + WLCARD_PAD, ny, "The servers are found from your address.", 1, lm_theme.text_dim, tw);
-        if (note)
+        if (note && strstr(note, APP_PASSWORDS))
+            paint_app_link(a, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, "Google needs an app password: ");
+        else if (note)
             wlwin_text(w, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, note, 1, lm_theme.warn, tw);
     }
     paint_check(w, add_check(&c), a->f_remember, a->f_focus == 2, "Remember the password", c.w - 80);
@@ -4650,6 +4670,8 @@ static void write_dump(struct app *a, const struct lay *L)
             wlcard_button_rect(&c, i, 3, &x, &y, &bw, &bh);
             fprintf(f, "abtn %d %d %d %d %d\n", i, x, y, bw, bh);
         }
+        if (a->klink.w)
+            fprintf(f, "klink %d %d\n", a->klink.x + a->klink.w / 2, a->klink.y + a->klink.h / 2);
     }
     if (a->prompt == P_COMPOSE) {
         struct cgeo g;
@@ -5228,6 +5250,11 @@ static void add_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             a->f_focus = 2;
             return;
         }
+        if (a->klink.w && in_box(a->klink, a->px, a->py)) {
+            open_link(a, "https://" APP_PASSWORDS);
+            a->win.redraw = true;
+            return;
+        }
         if (wlcard_button_at(&c, 3, (int)a->px, (int)a->py) < 0 && wlcard_drag_press(&a->win, &c, a->px, a->py))
             return;
     }
@@ -5237,6 +5264,8 @@ static void add_pointer(struct app *a, uint32_t op, const union lm_arg *args)
     card_pointer(a, &c, 3, &hv, &a->f_down, op, args, &k, &clicked);
     if (op != LM_WL_POINTER_EVT_BUTTON) {
         a->f_hover = k >= 0 ? k : -1;
+        if (a->klink.w && in_box(a->klink, a->px, a->py))
+            a->f_hover = 30;
         for (int p = 0; p < 2; p++)
             if (in_box(add_prov(&c, p), a->px, a->py))
                 a->f_hover = 20 + p;

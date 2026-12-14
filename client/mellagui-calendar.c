@@ -10,11 +10,16 @@
  * and the first weekday of the week (cal-week-start). Mouse: the arrows (or the wheel) change the month, a click on a day selects it
  * (a day of the next / previous month goes there), "Today" comes back. Keys: Left / Right / PgUp / PgDn month, Up / Down year, Home or T today,
  * Esc or Q hide. Opening it always starts at the current month.
+ *
+ * Because it runs all the time it also reminds of the events: a card (mellagui-notify) 10 minutes before a timed one, at 9:00 of an all-day one.
  */
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "clockfmt.h"
 #include "events.h"
@@ -68,6 +73,9 @@ struct app {
     int etop;                           /* the day's list, scrolled */
     bool typing;                        /* the field has the keys */
     char field[200];
+    time_t reminded_min;                /* the minute the reminders were last looked at */
+    char told[64][180];                 /* "uid|start" of what has been told of */
+    unsigned told_n;
     int day_idx[64], day_n;             /* the shown day's events (the selected day, else today) */
 };
 
@@ -339,6 +347,70 @@ static void paint(struct wlwin *w)
 
 /* ---- events ---------------------------------------------------------------------------------------------------------------- */
 
+#define REMIND_LEAD 600
+
+/* A card of mellagui-notify (the one beside this program). It lives as long as the card does, so it is left to init. */
+static void notify(const char *title, const char *body)
+{
+    char prog[PATH_MAX + 32] = "mellagui-notify", self[PATH_MAX];
+    const char *other = getenv("MELLAGUI_CALENDAR_NOTIFY");
+    ssize_t l = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (other && *other) {
+        snprintf(prog, sizeof(prog), "%s", other);
+    } else if (l > 0) {
+        self[l] = 0;
+        char *sl = strrchr(self, '/');
+        if (sl) {
+            *sl = 0;
+            snprintf(prog, sizeof(prog), "%s/mellagui-notify", self);
+        }
+    }
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() == 0) {
+            execlp(prog, prog, "-t", "30000", title, body, (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+}
+
+/* Once a minute: what is about to begin and has not been told of. (The list is its own: the window's indexes stay good.) */
+static void remind(struct app *a)
+{
+    time_t now = time(NULL), occ;
+    if (now / 60 == a->reminded_min)
+        return;
+    a->reminded_min = now / 60;
+    struct evlist l = { 0 };
+    ev_load(&l);
+    for (int i = 0; i < l.n; i++) {
+        const struct ev *e = &l.v[i];
+        if (!ev_due(e, now, REMIND_LEAD, &occ))
+            continue;
+        char key[180];
+        snprintf(key, sizeof(key), "%s|%lld", e->uid, (long long)occ);
+        bool told = false;
+        for (int k = 0; k < (int)LM_ARRAY_LEN(a->told); k++)
+            told |= !strcmp(a->told[k], key);
+        if (told)
+            continue;
+        snprintf(a->told[a->told_n++ % LM_ARRAY_LEN(a->told)], sizeof(*a->told), "%s", key);
+        char body[240] = "Today";
+        if (!e->allday) {
+            struct tm tm;
+            localtime_r(&occ, &tm);
+            snprintf(body, sizeof(body), "Begins at %02d:%02d", tm.tm_hour, tm.tm_min);
+        }
+        if (e->where[0])
+            snprintf(body + strlen(body), sizeof(body) - strlen(body), ", %s", e->where);
+        notify(e->title[0] ? e->title : "Event", body);
+    }
+    ev_free(&l);
+}
+
 static void hide(struct app *a)
 {
     if (a->win.toplevel)
@@ -566,6 +638,7 @@ int main(int argc, char **argv)
     ev_load(&a.ev);
     a.win.fixed_size = false;
     for (;;) {
+        remind(&a);
         if (!wlwin_step(&a.win, tick_timeout(&a)))
             break;
         char now[96];

@@ -37,6 +37,9 @@ void ev_remove(struct evlist *l, int i);
 /* Does it happen on that day? */
 bool ev_on(const struct ev *e, int year, int month0, int day);
 int ev_day(const struct evlist *l, int year, int month0, int day, int *out, int max);      /* how many; out = indexes */
+/* Is a reminder of this event due now? A timed one from `lead` seconds before it starts until a minute after, an all-day one from 9:00 of its day.
+ * *occ = when that occurrence starts (what tells one from the next of a repeating event). */
+bool ev_due(const struct ev *e, time_t now, int lead, time_t *occ);
 int ev_selftest(void);
 
 #endif

@@ -75,6 +75,9 @@ def fresh():
     for i in range(len(inbox), COUNT):
         inbox.append(dict(raw=msg('Gen <gen%d@example.com>' % i, 'test@example.com', 'Generated %d' % i, 'Body of message %d.\r\n' % i,
                                   date='Sat, 5 Jul 2003 %02d:00:00 +0000' % (i % 24)), flags=set()))
+    if os.environ.get('FAKE_IMAP_EXTRA'):                  # one more message, from a file
+        with open(os.environ['FAKE_IMAP_EXTRA'], 'rb') as f:
+            inbox.append(dict(raw=f.read(), flags=set()))
     box = {'INBOX': inbox, 'Sent': [dict(raw=msg('test@example.com', 'anne@example.com', 'Re: Hello there', 'Thanks.\r\n'), flags={'\\Seen'})],
            'Trash': [], 'Drafts': [], 'R\xe4mps': [dict(raw=msg('spam@example.com', 'test@example.com', 'Buy now', 'Cheap.\r\n'), flags=set())]}
     for name, lst in box.items():

@@ -253,8 +253,8 @@ static void flush(struct imap *c)
 {
     if (c->wfd < 0 || c->connecting)
         return;
-    while (c->wlen) {
-        ssize_t w = write(c->wfd, c->wbuf, c->wlen);
+    while (c->woff < c->wlen) {
+        ssize_t w = write(c->wfd, c->wbuf + c->woff, c->wlen - c->woff);
         if (w < 0) {
             if (errno == EINTR)
                 continue;
@@ -262,9 +262,10 @@ static void flush(struct imap *c)
                 fail(c, "Writing to the server failed");
             return;
         }
-        memmove(c->wbuf, c->wbuf + w, c->wlen - (size_t)w);
-        c->wlen -= (size_t)w;
+        c->woff += (size_t)w;
+        c->last_io_ms = now_ms();                 /* (a long upload is not a silent line) */
     }
+    c->woff = c->wlen = 0;
 }
 
 static void send_bytes(struct imap *c, const char *s, size_t n)

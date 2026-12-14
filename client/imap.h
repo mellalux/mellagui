@@ -73,7 +73,7 @@ struct imap {
     int rfd, wfd, efd;                  /* what the server's words come from, go to, and the child's complaints (-1: none) */
     pid_t pid;
     char *rbuf, *wbuf;
-    size_t rlen, rcap, rstart, scan, lit_left, wlen, wcap;
+    size_t rlen, rcap, rstart, scan, lit_left, wlen, wcap, woff;       /* (woff: what of wbuf has gone) */
     struct imap_cmd *head, *tail, *infl;
     unsigned tagno;
     char *user, *pass;

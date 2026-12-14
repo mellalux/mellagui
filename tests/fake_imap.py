@@ -13,6 +13,7 @@ The mailbox lives in memory and is shared by the connections. Environment:
     FAKE_IMAP_LOGINONLY=1             no AUTH=PLAIN (LOGIN is the only way)
     FAKE_IMAP_CHUNK=N                 the answers go out N bytes at a time (a client that cuts reads anywhere)
     FAKE_IMAP_DROP_AFTER=N            the connection is closed after the Nth command (a line that dies)
+    FAKE_IMAP_DELIVER=DIR             new mail: a file put into DIR goes into INBOX at the next NOOP
 """
 import base64
 import os
@@ -105,6 +106,16 @@ def log(line):
             f.write(line + '\n')
 
 
+def deliver():
+    d = os.environ.get('FAKE_IMAP_DELIVER')
+    for name in sorted(os.listdir(d)) if d else []:
+        if name.endswith('.eml'):
+            with open(os.path.join(d, name), 'rb') as f:
+                BOX['INBOX'].append(dict(raw=f.read(), flags=set(), uid=NEXT['INBOX'], date='17-Jul-1996 02:44:25 -0700'))
+            NEXT['INBOX'] += 1
+            os.unlink(os.path.join(d, name))
+
+
 def seqset(spec, top):
     out = []
     for part in spec.split(','):
@@ -183,6 +194,7 @@ class H(socketserver.StreamRequestHandler):
         if verb == 'CAPABILITY':
             return '* CAPABILITY %s\r\n%s OK done\r\n' % (self.caps(), tag)
         if verb == 'NOOP':
+            deliver()
             return '* %d EXISTS\r\n%s OK noop\r\n' % (len(BOX[self.sel]), tag) if self.sel else '%s OK noop\r\n' % tag
         if verb == 'LOGOUT':
             self.out('* BYE bye\r\n%s OK logout\r\n' % tag)

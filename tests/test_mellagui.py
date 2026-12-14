@@ -25655,7 +25655,7 @@ class TestMail(Base):
                 f.write(pwfile + '\n')
             os.chmod(self.pwpath, pwmode)
         self.dump = os.path.join(self.d, 'mail.dump')
-        env = dict(os.environ, XDG_CONFIG_HOME=cfg, HOME=self.home, XDG_CACHE_HOME=os.path.join(self.home, '.cache'), XDG_DATA_HOME=os.path.join(self.home, 'data'), MELLAGUI_MAIL_DUMP=self.dump)
+        env = dict(os.environ, XDG_CONFIG_HOME=cfg, HOME=self.home, XDG_CACHE_HOME=os.path.join(self.home, '.cache'), XDG_DATA_HOME=os.path.join(self.home, 'data'), MELLAGUI_MAIL_DUMP=self.dump, MELLAGUI_MAIL_WATCH='0')     # (no watcher left behind by the tests)
         if feeds:
             env['MELLAGUI_MAIL_CURL'] = self.fake_curl()
         env.pop('XDG_DOWNLOAD_DIR', None)
@@ -25737,6 +25737,8 @@ class TestMail(Base):
                 f_ = head_.split(' ')
                 st.setdefault(k, {})[int(f_[0])] = dict(x=int(f_[1]), y=int(f_[2]), w=int(f_[3]), h=int(f_[4]), unread=int(f_[5].split('=')[1]), name=name_)
             elif k == 'xbtn':
+                st[k] = [int(x) for x in rest.split()]
+            elif k == 'rail_bell':
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'kbtn':
                 st[k] = [int(x) for x in rest.split()]
@@ -26490,6 +26492,87 @@ class TestMail(Base):
         self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
         time.sleep(0.5)
         self.wait(lambda s: s['state']['loading'] == '0' and s['state']['nmsgs'] == '0')
+
+    def test_new_mail_is_told_of_without_a_window(self):
+        d = tempfile.mkdtemp(prefix='watch-', dir=tmp)
+        drop, run, told = os.path.join(d, 'drop'), os.path.join(d, 'run'), os.path.join(d, 'told')
+        cfg = os.path.join(d, 'cfg', 'mellagui')
+        for p in (drop, run, cfg):
+            os.makedirs(p, mode=0o700)
+        port = self.server(FAKE_IMAP_DELIVER=drop)
+        conf = os.path.join(cfg, 'mail.conf')
+        with open(conf, 'w') as f:
+            f.write('[Home]\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\n' % port)
+        with open(os.open(os.path.join(cfg, 'mail-password'), os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
+            f.write('secret\n')
+        script = os.path.join(d, 'notify')
+        with open(script, 'w') as f:
+            f.write('#!/bin/sh\nprintf "%%s|%%s\\n" "$3" "$4" >> %s\n' % told)
+        os.chmod(script, 0o755)
+        open(os.path.join(run, 'wayland-t'), 'w').close()               # (all it asks of a session: its socket is there)
+        env = dict(os.environ, XDG_CONFIG_HOME=os.path.dirname(cfg), XDG_STATE_HOME=os.path.join(d, 'state'), XDG_RUNTIME_DIR=run, WAYLAND_DISPLAY='wayland-t',
+                   MELLAGUI_MAIL_WATCH_MS='200', MELLAGUI_MAIL_NOTIFY=script)
+
+        def start():
+            p = subprocess.Popen([os.path.join(ROOT, 'build', 'mellagui-mail'), '--watch'], env=env)
+            self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+            return p
+
+        def wait_for(cond):
+            end = time.time() + 8
+            while not cond():
+                self.assertLess(time.time(), end)
+                time.sleep(0.05)
+
+        def said():
+            try:
+                with open(told, encoding='utf-8') as f:
+                    return f.read().splitlines()
+            except OSError:
+                return []
+
+        def letter(name, who, subject):
+            with open(os.path.join(drop, name), 'w', newline='') as f:
+                f.write('From: %s <x@y.org>\r\nTo: test@example.com\r\nSubject: %s\r\n\r\nHi\r\n' % (who, subject))
+        state = os.path.join(d, 'state', 'mellagui', 'mail-watch')
+        p = start()
+        wait_for(lambda: os.path.exists(state))
+        time.sleep(0.5)
+        self.assertEqual(said(), [])                                    # what was there already is not news
+        self.assertEqual(start().wait(5), 0)                            # one watcher in a session
+        letter('a.eml', 'Kati', 'Lunch')
+        wait_for(lambda: said())
+        self.assertEqual(said(), ['New mail from Kati|Lunch'])
+        time.sleep(0.6)
+        self.assertEqual(len(said()), 1)                                # and it is told once
+        p.terminate()
+        p.wait(5)
+        letter('b.eml', 'Mari', 'One')                                  # while nobody looked
+        letter('c.eml', 'Juri', 'Two')
+        with open(self.log) as f:
+            self.assertNotIn(' SELECT ', f.read())                      # it only ever looks: nothing is marked read
+        p = start()
+        wait_for(lambda: len(said()) == 2)
+        self.assertEqual(said()[1], '2 new messages|Mari: One; Juri: Two')
+        with open(conf, 'a') as f:
+            f.write('\n')
+        with open(conf, 'r+') as f:                                     # switched off: it ends by itself
+            text = f.read()
+            f.seek(0)
+            f.write('notify=no\n' + text)
+        self.assertEqual(p.wait(8), 0)
+
+    def test_the_bell_switches_the_notifications(self):
+        self.launch()
+        st = self.wait(lambda s: s['state']['phase'] == 'online')
+        x, y, on = st['rail_bell']
+        self.assertEqual(on, 1)
+        conf = self.conf
+        for want, line in ((0, True), (1, False)):
+            self.click(x, y)
+            self.wait(lambda s: s['rail_bell'][2] == want)
+            with open(conf, encoding='utf-8') as f:
+                self.assertEqual('notify=no\n' in f.read(), line)
 
     def test_news_feeds_are_added_read_and_removed(self):
         self.launch(size='900x470', feeds=True)

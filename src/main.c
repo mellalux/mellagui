@@ -798,6 +798,13 @@ int main(int argc, char **argv)
         lm_wm_gadgets_start(srv->wm, headless);                                  /* the gadgets that are switched on (tests start them with the setting) */
     if (srv->wm && !srv->config.kiosk && (!headless || getenv("MELLAGUI_CALENDAR_PRELOAD")))      /* the calendar waits hidden for a click on the clock (tests start it by that click) */
         lm_wm_calendar_start(srv->wm);
+    if (srv->wm && !srv->config.kiosk && !headless) {                      /* new mail is told of from the login on (mellagui-mail --watch ends when it has nothing to do) */
+        char mail[1024], cmd[1100];
+        if (lm_launch_exists("mellagui-mail", mail, sizeof(mail))) {
+            snprintf(cmd, sizeof(cmd), "%s --watch", mail);
+            lm_server_spawn(srv, cmd);
+        }
+    }
     if (srv->wm && !srv->config.kiosk)
         lm_wm_desktops_sync(srv->wm);                                      /* the icons of ~/Desktop, one program for every monitor (tests start them with MELLAGUI_DESKTOP_PRELOAD) */
     if (srv->wm && !srv->config.kiosk)

@@ -25740,6 +25740,8 @@ class TestMail(Base):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'rail_bell':
                 st[k] = [int(x) for x in rest.split()]
+            elif k == 'seltext':
+                st[k] = rest
             elif k == 'tbtn':
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'thr':
@@ -25767,7 +25769,7 @@ class TestMail(Base):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'rich':
                 st[k] = dict(x.split('=', 1) for x in rest.split(' '))
-            elif k in ('edit', 'sigtab', 'hbtn', 'ibtn', 'tpbtn', 'hbody', 'ebody', 'corig'):
+            elif k in ('edit', 'sigtab', 'hbtn', 'ibtn', 'tpbtn', 'hbody', 'ebody', 'corig', 'tbox'):
                 st[k] = [int(x) for x in rest.split()]
             elif k in ('cpick', 'sig'):
                 st[k] = rest
@@ -26607,6 +26609,24 @@ class TestMail(Base):
         ctl.tap(106)
         self.wait(lambda s: s.get('thr', {}).get(head) == [2, 0, 1])
 
+    def test_text_of_a_letter_is_marked_and_copied(self):
+        self.launch(size='900x470')
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '6' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Hello there')
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '100' and 'tbox' in s and s['text'])
+        line = st['text'][0]
+        self.chord(29, KEYCODES['a'])
+        st = self.wait(lambda s: s.get('seltext', '').startswith(line))
+        ctl.tap(1)
+        self.wait(lambda s: 'seltext' not in s)
+        x, y, w, h = st['tbox']
+        win = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        ctl.abs(win['x'] + x, win['y'] + y + 8)                                 # drag along the first line
+        ctl.button(272, True)
+        ctl.abs(win['x'] + x + w - 2, win['y'] + y + 8)
+        ctl.button(272, False)
+        self.wait(lambda s: s.get('seltext') == line)
+
     def test_news_feeds_are_added_read_and_removed(self):
         self.launch(size='900x470', feeds=True)
         self.online()
@@ -26879,6 +26899,18 @@ class TestMail(Base):
         self.click(x_ + w2 // 2, y_ + h2 // 2)                                  # Load pictures
         st = self.wait(lambda s: len(s.get('himg', [])) == 2 and s['html']['busy'] == '0')
         self.assertEqual(asked, ['/pic.png'])
+        st = self.state()
+        x, y = st['hbody'][:2]
+        word = lambda t: [l for l in st['hword'] if l['text'] == t][0]['box']
+        read, ask = word('Read'), word('ask')                                   # mark from one word to another: what is between comes too
+        ctl.abs(w_['x'] + x + read[0] + 2, w_['y'] + y + read[1] + 8)
+        ctl.button(272, True)
+        ctl.abs(w_['x'] + x + ask[0] + 4, w_['y'] + y + ask[1] + 8)
+        ctl.button(272, False)
+        self.wait(lambda s: s.get('seltext') == 'Read here or ask')
+        self.chord(29, KEYCODES['c'])
+        ctl.tap(1)                                                              # Escape: nothing marked
+        self.wait(lambda s: 'seltext' not in s)
         ctl.tap(KEYCODES['h'])                                                  # plain text, and back
         self.wait(lambda s: s['html']['view'] == '0' and 'plain words' in s['text'])
         ctl.tap(KEYCODES['h'])

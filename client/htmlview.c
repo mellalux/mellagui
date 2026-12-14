@@ -94,6 +94,7 @@ struct hv_doc {
     int nremote, capremote;
     struct item *it;
     int ni, capi;
+    int sel0, sel1;                             /* the marked items, sel1 < sel0: none */
     char *pool;
     size_t npool, cappool;
     int height;
@@ -1062,6 +1063,7 @@ struct hv_doc *hv_parse(const char *html, size_t n)
     struct hv_doc *d = calloc(1, sizeof(*d));
     if (!d)
         return NULL;
+    d->sel1 = -1;
     d->root = new_node(d, NULL, "html");
     if (!d->root) {
         free(d->node);
@@ -1964,6 +1966,8 @@ void hv_layout(struct hv_doc *d, int width, double scale, hv_image_fn image, voi
     bool was = lm_font_ui_cells_get();
     lm_font_ui_cells(false);
     d->ni = 0;
+    d->sel0 = 0;
+    d->sel1 = -1;
     d->npool = 0;
     d->ntok = 0;
     d->pend = 0;
@@ -2105,6 +2109,13 @@ void hv_paint(const struct hv_doc *d, uint32_t *px, int pw, int ph, int scroll)
                 break;
             int glyph = (int)lround(LM_FONT_H * (double)it->size / BASE_PX * f);
             int ty = y0 + (y1 - y0 - glyph) / 2;
+            if (i >= d->sel0 && i <= d->sel1) {                 /* marked: up to the next word of the line, so the space is marked too */
+                const struct item *nx = i < d->sel1 && i + 1 < d->ni ? &d->it[i + 1] : NULL;
+                int to = x1;
+                if (nx && nx->type == IT_TEXT && nx->y < it->y + it->h && nx->x >= it->x + it->w && nx->x - (it->x + it->w) < it->h)
+                    to = (int)lround(nx->x * f);
+                fill(&c, x0, y0, to, y1, 0xaed0ff);
+            }
             draw_text(d, &c, x0, ty, d->pool + it->off, it->size, it->fl, it->rgb);
             int th = LM_MAX(1, (int)lround(f));
             if (it->fl & TF_UNDER)
@@ -2143,6 +2154,65 @@ const char *hv_link_at(const struct hv_doc *d, int x, int y)
         }
     }
     return NULL;
+}
+
+int hv_text_at(const struct hv_doc *d, int x, int y)
+{
+    int best = -1;
+    float score = 0;
+    for (int i = 0; i < d->ni; i++) {
+        const struct item *it = &d->it[i];
+        if (it->type != IT_TEXT || it->off < 0)
+            continue;
+        float dx = x < it->x ? it->x - x : x > it->x + it->w ? x - (it->x + it->w) : 0;
+        float dy = y < it->y ? it->y - y : y >= it->y + it->h ? y - (it->y + it->h) + 1 : 0;
+        float sc = dy * 10000 + dx;                             /* (the line first, then along it) */
+        if (best < 0 || sc < score) {
+            best = i;
+            score = sc;
+        }
+    }
+    return best;
+}
+
+void hv_select(struct hv_doc *d, int a, int b)
+{
+    if (b < 0 || a < 0) {
+        d->sel0 = 0;
+        d->sel1 = -1;
+        return;
+    }
+    d->sel0 = a < b ? a : b;
+    d->sel1 = a < b ? b : a;
+}
+
+char *hv_selection(const struct hv_doc *d)
+{
+    char *out = NULL;
+    size_t n = 0;
+    FILE *f = d->sel1 >= d->sel0 ? open_memstream(&out, &n) : NULL;
+    if (!f)
+        return NULL;
+    const struct item *was = NULL;
+    for (int i = d->sel0; i <= d->sel1 && i < d->ni; i++) {
+        const struct item *it = &d->it[i];
+        if (it->type != IT_TEXT || it->off < 0)
+            continue;
+        if (was) {
+            bool same = it->y < was->y + was->h - 2 && it->y + it->h > was->y + 2 && it->x >= was->x;
+            if (!same)
+                fputs(it->y - (was->y + was->h) > was->h * 0.6f ? "\n\n" : "\n", f);
+            else if (it->x - (was->x + was->w) > 1)
+                fputc(' ', f);
+        }
+        fputs(d->pool + it->off, f);
+        was = it;
+    }
+    if (fclose(f) != 0 || !n) {
+        free(out);
+        return NULL;
+    }
+    return out;
 }
 
 void hv_dump(const struct hv_doc *d, FILE *f, int max)
@@ -2216,6 +2286,14 @@ int hv_selftest(void)
             hv_paint(d, px, 400, 300, hv_height(d) - 10);
             free(px);
         }
+        int first = hv_text_at(d, 0, 0);                /* marking: all of it, then nothing */
+        CHECK(first >= 0);
+        hv_select(d, d->ni - 1, 0);
+        char *all = hv_selection(d);
+        CHECK(all && strstr(all, "Head") && strchr(all, '\n'));
+        free(all);
+        hv_select(d, 0, -1);
+        CHECK(!hv_selection(d));
         hv_layout(d, 60, 2.0, NULL, NULL);              /* a narrow column: everything is still inside, or cut */
         CHECK(hv_height(d) > 100);
         hv_free(d);

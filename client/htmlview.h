@@ -37,6 +37,11 @@ void hv_layout(struct hv_doc *d, int width, double scale, hv_image_fn image, voi
 int hv_height(const struct hv_doc *d);
 void hv_paint(const struct hv_doc *d, uint32_t *px, int pw, int ph, int scroll);
 const char *hv_link_at(const struct hv_doc *d, int x, int y);
+/* Marking words to copy them (in the units of hv_link_at): the word nearest a point (-1: the page has none), the words from one to another (either way round;
+ * b < 0: nothing), and what is marked as text (malloc'd, NULL = nothing). A new layout forgets the marking. */
+int hv_text_at(const struct hv_doc *d, int x, int y);
+void hv_select(struct hv_doc *d, int a, int b);
+char *hv_selection(const struct hv_doc *d);
 int hv_nremote(const struct hv_doc *d);
 const char *hv_remote(const struct hv_doc *d, int i);
 /* For the tests: "text x y w h |words|", "img x y w h url", "link x y w h url" lines. */

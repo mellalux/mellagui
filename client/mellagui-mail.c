@@ -141,6 +141,11 @@ struct app {
     uint32_t topen[64];                 /* uids of opened conversations */
     int ntopen;
     struct box tbtn;                    /* the list header's button for them */
+    bool sel_down, sel_on, sel_page;    /* marking text in the letter: the button is held, something is marked, on the HTML page (else the plain text) */
+    int sel_a, sel_b;                   /* from where to where: the page's words, or bytes of the plain text */
+    double sel_x, sel_y;                /* where the button went down */
+    struct box tbox;                    /* where the plain text is painted */
+    bool m_body;                        /* the right-click menu is the letter's */
     struct box tpbtn;                   /* "Always" / "Stop" beside "Load pictures": this sender's pictures */
     long exists;                        /* the number of messages the server says the folder has */
     long lo_seq;                        /* the lowest message number (of the folder) that is in `ms` */
@@ -620,6 +625,7 @@ static void clear_current(struct app *a)
 {
     mh_close(&a->mh);
     a->link_hover[0] = 0;
+    a->sel_down = a->sel_on = false;
     if (a->have_cur)
         mm_free(&a->cur);
     a->have_cur = false;
@@ -821,6 +827,8 @@ static void ask_counts(struct app *a)
 }
 
 static void watch_start(const struct app *a);
+static const char *link_under(const struct app *a);
+static char *sel_text(const struct app *a);
 
 static void on_list(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
@@ -984,6 +992,7 @@ static void show_letter(struct app *a, const char *d, size_t l)
 {
     mm_parse(d, l, &a->cur);
     a->have_cur = true;
+    a->sel_down = a->sel_on = false;
     mh_open(&a->mh, &a->cur);
     if (mh_has_remote(&a->mh) && pictures_trusted(a, sender_of_current(a)))
         mh_load(&a->mh);
@@ -1451,6 +1460,7 @@ static void feed_open(struct app *a, int i)
     if (!a->cur.text)
         a->cur.text = strdup("");
     a->have_cur = true;
+    a->sel_down = a->sel_on = false;
     mh_open(&a->mh, &a->cur);
     a->as_text = false;
     feeds_set_read(&a->feeds, it->id, true);
@@ -2607,6 +2617,8 @@ static void paint_reading(struct app *a, const struct lay *L)
         wrap_body(a, cw);
     int lh = LM_FONT_H + 4, vis_h = L->y1 - top;
     int first = a->btop / lh;
+    a->tbox = (struct box){ x, top, cw, vis_h };
+    int s0 = LM_MIN(a->sel_a, a->sel_b), s1 = LM_MAX(a->sel_a, a->sel_b);
     for (int i = first; i < a->nwl; i++) {
         int yy = top + i * lh - a->btop;
         if (yy + lh > L->y1)
@@ -2616,6 +2628,18 @@ static void paint_reading(struct app *a, const struct lay *L)
             int n = LM_MIN(a->wl[i].len, (int)sizeof(tmp) - 1);
             memcpy(tmp, a->cur.text + a->wl[i].off, (size_t)n);
             tmp[n] = 0;
+            int off = a->wl[i].off, p = LM_MAX(s0 - off, 0), q = LM_MIN(s1 - off, n);
+            if (a->sel_on && !a->sel_page && q > p) {
+                char keep = tmp[p];
+                tmp[p] = 0;
+                int px = lm_font_text_width(tmp);
+                tmp[p] = keep;
+                keep = tmp[q];
+                tmp[q] = 0;
+                int qx = lm_font_text_width(tmp);
+                tmp[q] = keep;
+                wlwin_fill(w, x + px, yy, qx - px, lh, lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.45));
+            }
             wlwin_text(w, x, yy + 2, tmp, 1, lm_theme.text_soft, cw + 4);
         }
     }
@@ -3067,6 +3091,7 @@ static const char *const HP_MAIL[] = {
     "This reads the mail of one IMAP account: the folders at the left, the messages of the chosen folder in the middle, the message at the right.",
     "- Choose a message and it opens; the dot before it goes away.",
     "- The envelope button marks it unread again, the star keeps it in sight, the bin moves it to the trash (a message that is in the trash, or an account with no trash, asks before it is deleted for ever).",
+    "- Text of a letter is marked by dragging over it (Ctrl+A: all of it, Esc: none) and copied with Ctrl+C or the right button's menu. A link opens when the button comes up without having moved.",
     "- The button beside the magnifying glass shows conversations: a letter and its answers in one row, with their number. A click (or Right) shows the others, a click on the number (or Left) hides them. Delete takes the one letter that is chosen.",
     "- The bell switches the new mail notifications. They come with this window closed too, for every account whose password is remembered (or has pass-cmd), once a minute.",
     "- A paperclip row of buttons above the text holds the attachments: a click saves one in the Downloads folder.",
@@ -4568,6 +4593,16 @@ static void write_dump(struct app *a, const struct lay *L)
             const struct mm_part *p = &a->cur.part[a->attpart[k]];
             fprintf(f, "att %d %d %d %d %d name=%s type=%s len=%zu\n", k, a->attbox[k].x, a->attbox[k].y, a->attbox[k].w, a->attbox[k].h, p->name, p->type, p->len);
         }
+        char *marked = sel_text(a);
+        if (marked) {
+            for (char *p = marked; *p; p++)
+                if (*p == '\n')
+                    *p = '|';
+            fprintf(f, "seltext %s\n", marked);
+            free(marked);
+        }
+        if (!page_shown(a) && a->tbox.w)
+            fprintf(f, "tbox %d %d %d %d\n", a->tbox.x, a->tbox.y, a->tbox.w, a->tbox.h);
         fprintf(f, "html view=%d pics=%d busy=%d height=%d scroll=%d\n", page_shown(a), mh_has_remote(&a->mh), mh_busy(&a->mh), mh_height(&a->mh), a->btop);
         if (a->hbtn.w)
             fprintf(f, "hbtn %d %d %d %d\n", a->hbtn.x, a->hbtn.y, a->hbtn.w, a->hbtn.h);
@@ -4893,6 +4928,112 @@ static void open_link(struct app *a, const char *url)
     say(a, "Opened %.180s", url);
 }
 
+/* ---- marking text in the letter ---- */
+
+static bool sel_inside(const struct app *a)
+{
+    if (!a->have_cur || a->loading_body || a->cur_note[0])
+        return false;
+    return in_box(page_shown(a) ? a->hbody : a->tbox, a->px, a->py);
+}
+
+/* What is under the pointer: a word of the page, or a byte of the plain text (the gap nearest to it). */
+static int sel_hit(const struct app *a)
+{
+    if (a->sel_page)
+        return hv_text_at(a->mh.doc, (int)a->px - a->hbody.x, (int)a->py - a->hbody.y + a->btop);
+    int lh = LM_FONT_H + 4, y = (int)a->py - a->tbox.y + a->btop, i = y / lh;
+    if (y < 0 || !a->nwl)
+        return 0;
+    if (i >= a->nwl)
+        return a->wl[a->nwl - 1].off + a->wl[a->nwl - 1].len;
+    char tmp[1100];
+    int n = LM_MIN(a->wl[i].len, (int)sizeof(tmp) - 1), want = (int)a->px - a->tbox.x, at = 0, was = 0;
+    memcpy(tmp, a->cur.text + a->wl[i].off, (size_t)n);
+    while (at < n) {
+        int next = at + 1;
+        while (next < n && (tmp[next] & 0xc0) == 0x80)          /* (whole letters) */
+            next++;
+        char keep = tmp[next];
+        tmp[next] = 0;
+        int w = lm_font_text_width(tmp);
+        tmp[next] = keep;
+        if ((was + w) / 2 > want)
+            break;
+        was = w;
+        at = next;
+    }
+    return a->wl[i].off + at;
+}
+
+static char *sel_text(const struct app *a)
+{
+    if (!a->sel_on || !a->have_cur)
+        return NULL;
+    if (a->sel_page)
+        return a->mh.doc ? hv_selection(a->mh.doc) : NULL;
+    int s0 = LM_MIN(a->sel_a, a->sel_b), s1 = LM_MAX(a->sel_a, a->sel_b), len = (int)strlen(a->cur.text);
+    s1 = LM_MIN(s1, len);
+    return s0 >= 0 && s1 > s0 ? strndup(a->cur.text + s0, (size_t)(s1 - s0)) : NULL;
+}
+
+static void sel_clear(struct app *a)
+{
+    a->sel_on = false;
+    if (a->mh.doc)
+        hv_select(a->mh.doc, 0, -1);
+    a->win.redraw = true;
+}
+
+static void sel_all(struct app *a)
+{
+    if (!a->have_cur || !a->cur.text)
+        return;
+    a->sel_page = page_shown(a);
+    a->sel_a = 0;
+    a->sel_b = a->sel_page ? INT_MAX - 1 : (int)strlen(a->cur.text);
+    if (a->sel_page)
+        hv_select(a->mh.doc, a->sel_a, a->sel_b);
+    a->sel_on = true;
+    a->win.redraw = true;
+}
+
+static void sel_copy(struct app *a)
+{
+    char *t = sel_text(a);
+    if (!t)
+        return;
+    a->clip.serial = a->win.cur_serial;
+    wlclip_copy(&a->clip, t);
+    say(a, "Copied");
+    free(t);
+}
+
+/* The button is held in the letter: the marking follows, past an edge the letter scrolls. A press that did not move is a click (a link is opened). */
+static void sel_drag(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        double dx = a->px - a->sel_x, dy = a->py - a->sel_y;
+        if (!a->sel_on && dx * dx + dy * dy < 16)
+            return;
+        struct box b = a->sel_page ? a->hbody : a->tbox;
+        if (a->py < b.y)
+            a->btop = LM_MAX(0, a->btop - (LM_FONT_H + 4));
+        else if (a->py > b.y + b.h)
+            a->btop += LM_FONT_H + 4;
+        a->sel_b = sel_hit(a);
+        a->sel_on = true;
+        if (a->sel_page)
+            hv_select(a->mh.doc, a->sel_a, a->sel_b);
+        a->win.redraw = true;
+    } else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && args[3].u != 1) {
+        a->sel_down = false;
+        if (!a->sel_on && link_under(a))
+            open_link(a, link_under(a));
+        a->win.redraw = true;
+    }
+}
+
 /* The link under the pointer, NULL when there is none. */
 static const char *link_under(const struct app *a)
 {
@@ -4905,6 +5046,9 @@ static void toggle_page(struct app *a)
 {
     if (a->have_cur && a->mh.doc) {
         a->as_text = !a->as_text;
+        a->sel_down = a->sel_on = false;
+        if (a->mh.doc)
+            hv_select(a->mh.doc, 0, -1);
         a->btop = 0;
         a->link_hover[0] = 0;
         a->win.redraw = true;
@@ -5687,6 +5831,7 @@ static void help_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 
 static bool field_menu_open(struct app *a, char *buf, size_t max, bool secret)
 {
+    a->m_body = false;
     a->m_buf = buf;
     a->m_max = max;
     a->m_area = NULL;
@@ -5697,6 +5842,7 @@ static bool field_menu_open(struct app *a, char *buf, size_t max, bool secret)
 
 static bool area_menu_open(struct app *a, struct wlarea *area)
 {
+    a->m_body = false;
     a->m_buf = NULL;
     a->m_area = area;
     wlwin_menu(&a->win, *wlarea_text(area) ? "Cut all\nCopy all\nPaste\n~Select all\nClear" : "~Cut all\n~Copy all\nPaste\n~Select all\n~Clear");
@@ -5773,6 +5919,14 @@ static bool field_menu(struct app *a)
             return field_menu_open(a, a->s_text, sizeof(a->s_text), false);
         }
     }
+    if (a->prompt == P_NONE && sel_inside(a)) {
+        a->m_buf = NULL;
+        a->m_area = NULL;
+        a->m_body = true;
+        wlwin_menu(&a->win, a->sel_on ? "Copy\nSelect all" : "~Copy\nSelect all");
+        a->win.redraw = true;
+        return true;
+    }
     return false;
 }
 
@@ -5781,7 +5935,13 @@ static void menu_event(struct wlwin *w, int index)
     struct app *a = w->data;
     if (index < 0)
         return;
-    if (a->m_area) {
+    if (a->m_body) {
+        a->m_body = false;
+        if (index == 0)
+            sel_copy(a);
+        else if (index == 1)
+            sel_all(a);
+    } else if (a->m_area) {
         static const uint32_t KEY[] = { 'x', 'c', 'v' };
         if (index < 3)
             wlarea_key(a->m_area, &a->clip, KEY[index], LM_MOD_CTRL, 300, 4);
@@ -5933,6 +6093,10 @@ pass_on:
         w->redraw = true;
         return;
     }
+    if (a->sel_down && a->have_cur && (op == LM_WL_POINTER_EVT_MOTION || op == LM_WL_POINTER_EVT_BUTTON)) {
+        sel_drag(a, op, args);
+        return;
+    }
     struct wlrail R;
     rails(a, &R);
     if (op == LM_WL_POINTER_EVT_MOTION) {
@@ -6055,8 +6219,14 @@ pass_on:
         mh_load(&a->mh);
     else if (a->tpbtn.w && in_box(a->tpbtn, a->px, a->py))
         pictures_always(a);
-    else if (link_under(a))
-        open_link(a, link_under(a));
+    else if (sel_inside(a)) {                                   /* marking starts; a link is opened when the button comes up again */
+        sel_clear(a);
+        a->sel_page = page_shown(a);
+        a->sel_x = a->px;
+        a->sel_y = a->py;
+        a->sel_a = a->sel_b = sel_hit(a);
+        a->sel_down = a->sel_a >= 0;
+    }
 }
 
 static void account_key(struct app *a, uint32_t ks)
@@ -6278,7 +6448,13 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         a->win.redraw = true;
         return;
     }
-    if ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->editbox.w)
+    if (ctrl && c == 'c')
+        sel_copy(a);
+    else if (ctrl && c == 'a')
+        sel_all(a);
+    else if (ks == LM_KS_Escape && a->sel_on)
+        sel_clear(a);
+    else if ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->editbox.w)
         compose_open(a, 4);
     else if (ks == LM_KS_Delete)
         delete_message(a, false);

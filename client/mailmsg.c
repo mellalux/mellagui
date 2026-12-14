@@ -860,6 +860,12 @@ char *mm_html_text(const char *html, size_t n)
             bool brk = tag_is(t, tl, "br") || tag_is(t, tl, "hr");
             bool blk = tag_is(t, tl, "p") || tag_is(t, tl, "div") || tag_is(t, tl, "tr") || tag_is(t, tl, "table") || tag_is(t, tl, "blockquote") ||
                        tag_is(t, tl, "li") || tag_is(t, tl, "ul") || tag_is(t, tl, "ol") || (tl == 2 && (t[0] == 'h' || t[0] == 'H') && isdigit((unsigned char)t[1]));
+            /* a paragraph that an item begins with stays on the line of its mark */
+            bool marked = b.n >= 4 && !memcmp(b.p + b.n - 4, "\xe2\x80\xa2 ", 4);
+            if (marked && blk && !closing && !tag_is(t, tl, "li") && !tag_is(t, tl, "ul") && !tag_is(t, tl, "ol")) {
+                space = false;
+                continue;
+            }
             if (brk || blk) {
                 if (b.n && b.p[b.n - 1] != '\n')
                     sb_ch(&b, '\n');
@@ -1216,12 +1222,28 @@ static void walk_multipart(struct walk *w, const char *body, size_t n, const cha
                 pick = k;
             free(ct);
         }
-        walk_entity(w, part[pick >= 0 ? pick : np - 1].p, part[pick >= 0 ? pick : np - 1].n, depth + 1);
-        if (pick >= 0 && pick != np - 1 && !w->m->html) {       /* the plain part is the text; the page is the richest of the others */
+        /* an invitation is one of the alternatives, and is kept beside whichever is read */
+        bool cal[sizeof(part) / sizeof(part[0])];
+        int rich = -1;
+        for (int k = 0; k < np; k++) {
+            size_t hl, bo;
+            split_entity(part[k].p, part[k].n, &hl, &bo);
+            char *ct = mm_header_value(part[k].p, hl, "Content-Type");
+            cal[k] = ct && !strncasecmp(ct, "text/calendar", 13);
+            free(ct);
+            if (!cal[k])
+                rich = k;
+        }
+        int read = pick >= 0 ? pick : rich >= 0 ? rich : np - 1;
+        walk_entity(w, part[read].p, part[read].n, depth + 1);
+        if (pick >= 0 && rich >= 0 && pick != rich && !w->m->html) {    /* the plain part is the text; the page is the richest of the others */
             w->html_pass = true;
-            walk_entity(w, part[np - 1].p, part[np - 1].n, depth + 1);
+            walk_entity(w, part[rich].p, part[rich].n, depth + 1);
             w->html_pass = false;
         }
+        for (int k = 0; k < np; k++)
+            if (cal[k] && k != read)
+                walk_entity(w, part[k].p, part[k].n, depth + 1);
         return;
     }
     for (int k = 0; k < np; k++)
@@ -1286,6 +1308,8 @@ static void walk_entity(struct walk *w, const char *p, size_t n, int depth)
         } else {
             raw = decode_body(body, bn, cte, &l);
         }
+        if (!name[0] && !strcmp(type, "text/calendar"))
+            snprintf(name, sizeof(name), "invite.ics");
         if (raw)
             add_attachment(w, type, name, inl, raw, l);
         w->cid = NULL;
@@ -1563,6 +1587,69 @@ const char *mm_type_for(const char *name)
     return "application/octet-stream";
 }
 
+static void base64_body(struct sb *b, const uint8_t *data, size_t len)
+{
+    for (size_t i = 0; i < len; i += 57) {                      /* 76 characters a line */
+        b64_out(b, data + i, len - i < 57 ? len - i : 57);
+        sb_str(b, "\r\n");
+    }
+}
+
+/* A text entity of its own: the headers and the body, 7bit or quoted-printable. */
+static void text_entity(struct sb *b, const char *subtype, const char *body)
+{
+    bool ascii = true;
+    size_t line = 0;
+    for (const char *c = body; *c; c++) {
+        line = *c == '\n' ? 0 : line + 1;
+        if ((unsigned char)*c >= 0x80 || *c == '=' || line > 900)
+            ascii = false;
+    }
+    sb_str(b, "Content-Type: text/");
+    sb_str(b, subtype);
+    sb_str(b, "; charset=utf-8\r\n");
+    sb_str(b, ascii ? "Content-Transfer-Encoding: 7bit\r\n\r\n" : "Content-Transfer-Encoding: quoted-printable\r\n\r\n");
+    if (ascii) {
+        for (const char *c = body; *c; c++) {
+            if (*c == '\r')
+                continue;
+            if (*c == '\n')
+                sb_str(b, "\r\n");
+            else
+                sb_ch(b, *c);
+        }
+        sb_str(b, "\r\n");
+    } else {
+        qp_body(b, body);
+        sb_str(b, "\r\n");
+    }
+}
+
+static void multipart_open(struct sb *b, const char *subtype, char *bound, size_t n)
+{
+    static unsigned serial;
+    snprintf(bound, n, "=_mellagui_%llx_%x_%x_%u", (unsigned long long)time(NULL), (unsigned)getpid(), (unsigned)rand(), ++serial);
+    sb_str(b, "Content-Type: multipart/");
+    sb_str(b, subtype);
+    sb_str(b, ";\r\n boundary=\"");
+    sb_str(b, bound);
+    sb_str(b, "\"\r\n\r\n");
+}
+
+static void part_start(struct sb *b, const char *bound)
+{
+    sb_str(b, "--");
+    sb_str(b, bound);
+    sb_str(b, "\r\n");
+}
+
+static void multipart_close(struct sb *b, const char *bound)
+{
+    sb_str(b, "--");
+    sb_str(b, bound);
+    sb_str(b, "--\r\n");
+}
+
 /* A type that may be written back into a header: "a/b" of plain characters. A multipart or a message is sent as plain bytes. */
 static const char *safe_type(const char *t)
 {
@@ -1626,10 +1713,7 @@ static void attachment_out(struct sb *b, const struct mm_att *a)
     sb_str(b, "\r\nContent-Transfer-Encoding: base64\r\n");
     disposition(b, a->name && *a->name ? a->name : "attachment");
     sb_str(b, "\r\n");
-    for (size_t i = 0; i < a->len; i += 57) {                   /* 76 characters a line */
-        b64_out(b, a->data + i, a->len - i < 57 ? a->len - i : 57);
-        sb_str(b, "\r\n");
-    }
+    base64_body(b, a->data, a->len);
 }
 
 char *mm_build(const struct mm_out *o, size_t *len)
@@ -1669,44 +1753,36 @@ char *mm_build(const struct mm_out *o, size_t *len)
     header_line(&b, "In-Reply-To", o->in_reply_to);
     header_line(&b, "References", o->references);
     sb_str(&b, "MIME-Version: 1.0\r\n");
-    const char *body = o->body ? o->body : "";
-    bool ascii = true;
-    for (const char *c = body; *c; c++)
-        if ((unsigned char)*c >= 0x80 || *c == '=')
-            ascii = false;
     char bound[80] = "";
     if (o->natt > 0) {                                          /* ("=_" never comes out of base64 or quoted-printable) */
-        snprintf(bound, sizeof(bound), "=_mellagui_%llx_%x_%x", (unsigned long long)t, (unsigned)getpid(), (unsigned)rand());
-        sb_str(&b, "Content-Type: multipart/mixed;\r\n boundary=\"");
-        sb_str(&b, bound);
-        sb_str(&b, "\"\r\n\r\n--");
-        sb_str(&b, bound);
-        sb_str(&b, "\r\n");
+        multipart_open(&b, "mixed", bound, sizeof(bound));
+        part_start(&b, bound);
     }
-    sb_str(&b, "Content-Type: text/plain; charset=utf-8\r\n");
-    sb_str(&b, ascii ? "Content-Transfer-Encoding: 7bit\r\n\r\n" : "Content-Transfer-Encoding: quoted-printable\r\n\r\n");
-    if (ascii) {                                                /* (lines are cut at 998 by the soft-break rule only for QP: plain text is wrapped here) */
-        const char *c = body;
-        size_t col = 0;
-        for (; *c; c++) {
-            if (*c == '\r')
-                continue;
-            if (*c == '\n') {
-                sb_str(&b, "\r\n");
-                col = 0;
-                continue;
-            }
-            if (col >= 990) {
-                sb_str(&b, "\r\n");
-                col = 0;
-            }
-            sb_ch(&b, *c);
-            col++;
+    if (!o->html) {
+        text_entity(&b, "plain", o->body ? o->body : "");
+    } else {                                                    /* the words twice: plain, and with their looks */
+        char alt[80], rel[80] = "";
+        multipart_open(&b, "alternative", alt, sizeof(alt));
+        part_start(&b, alt);
+        text_entity(&b, "plain", o->body ? o->body : "");
+        part_start(&b, alt);
+        if (o->ninl > 0) {
+            multipart_open(&b, "related", rel, sizeof(rel));
+            part_start(&b, rel);
         }
-        sb_str(&b, "\r\n");
-    } else {
-        qp_body(&b, body);
-        sb_str(&b, "\r\n");
+        text_entity(&b, "html", o->html);
+        for (int i = 0; i < o->ninl; i++) {
+            part_start(&b, rel);
+            sb_str(&b, "Content-Type: ");
+            sb_str(&b, safe_type(o->inl[i].type));
+            sb_str(&b, "\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <");
+            sb_str(&b, o->inl[i].cid);
+            sb_str(&b, ">\r\nContent-Disposition: inline\r\n\r\n");
+            base64_body(&b, o->inl[i].data, o->inl[i].len);
+        }
+        if (o->ninl > 0)
+            multipart_close(&b, rel);
+        multipart_close(&b, alt);
     }
     for (int i = 0; i < o->natt; i++) {
         sb_str(&b, "--");
@@ -1714,11 +1790,8 @@ char *mm_build(const struct mm_out *o, size_t *len)
         sb_str(&b, "\r\n");
         attachment_out(&b, &o->att[i]);
     }
-    if (o->natt > 0) {
-        sb_str(&b, "--");
-        sb_str(&b, bound);
-        sb_str(&b, "--\r\n");
-    }
+    if (o->natt > 0)
+        multipart_close(&b, bound);
     char *out = sb_take(&b);
     if (len)
         *len = strlen(out);
@@ -1839,6 +1912,11 @@ int mm_selftest(void)
     static const char HH[] = "<html><head><style>p{}</style></head><body><p>Hello&nbsp;<b>there</b> &amp; &#228;&auml;</p><ul><li>one</li><li>two</li></ul>a<br>b</body>";
     s = mm_html_text(HH, sizeof(HH) - 1);
     CHECK(s && !strcmp(s, "Hello there & \xc3\xa4\xc3\xa4\n\n\xe2\x80\xa2 one\n\xe2\x80\xa2 two\na\nb"));
+    free(s);
+
+    static const char LI[] = "<ul><li>\n<p>one</p></li><li><div>two</div></li></ul>";
+    s = mm_html_text(LI, sizeof(LI) - 1);
+    CHECK(s && strstr(s, "\xe2\x80\xa2 one\n") && strstr(s, "\xe2\x80\xa2 two"));
     free(s);
 
     s = mm_utf7_encode("R\xc3\xa4mps & Co");

@@ -29,6 +29,7 @@ struct mailhtml {
     size_t bufcap;
 };
 
+bool mh_decodable(const uint8_t *data, size_t len);             /* a picture a decoder may be given: a usual kind, not a huge one */
 void mh_open(struct mailhtml *h, const struct mm_msg *m);       /* m->html becomes the page (none: closed). m must live until mh_close */
 void mh_close(struct mailhtml *h);
 void mh_layout(struct mailhtml *h, int width, int scale);       /* does nothing when it is laid out for this already */
@@ -40,5 +41,10 @@ void mh_load(struct mailhtml *h);
 bool mh_busy(const struct mailhtml *h);
 bool mh_poll(struct mailhtml *h);                               /* true when a picture came (the page must be painted again) */
 void mh_dump(const struct mailhtml *h, FILE *f);
+
+/* Somebody's letter made fit to be quoted under an answer or sent on: its <style> blocks and its body, without scripts, frames, forms, event attributes,
+ * javascript: addresses, <meta> / <base> / <link> and comments. malloc'd (NULL = no memory). */
+char *mh_quotable(const char *html);
+int mh_selftest(void);
 
 #endif

@@ -13,6 +13,7 @@
 #include <strings.h>
 
 #include "font.h"
+#include "mailface.h"
 #include "mailmsg.h"
 #include "util.h"
 
@@ -32,7 +33,8 @@
 enum { A_LEFT, A_CENTER, A_RIGHT };
 enum { D_INLINE, D_BLOCK, D_INLINE_BLOCK, D_NONE, D_ITEM, D_TABLE, D_ROW, D_CELL, D_GROUP };
 enum { V_MIDDLE, V_TOP, V_BOTTOM };
-enum { TF_BOLD = 1, TF_ITALIC = 2, TF_UNDER = 4, TF_STRIKE = 8 };
+enum { TF_BOLD = 1, TF_ITALIC = 2, TF_UNDER = 4, TF_STRIKE = 8, TF_SERIF = 16, TF_MONO = 32 };
+#define FACE(fl) ((fl) & TF_MONO ? MF_MONO : (fl) & TF_SERIF ? MF_SERIF : MF_SANS)
 
 struct len { float v; uint8_t unit; };          /* 0 none, 1 px, 2 percent, 3 auto */
 
@@ -759,6 +761,9 @@ static void apply(struct node *n, float parent_size, const char *p, const char *
             st->flags |= TF_BOLD;
         else if (!strncasecmp(v, "normal", 6) || (atoi(v) > 0 && atoi(v) < 600))
             st->flags &= (uint8_t)~TF_BOLD;
+    } else if (!strcmp(p, "font-family")) {
+        int face = mf_family(v);
+        st->flags = (uint8_t)((st->flags & ~(TF_SERIF | TF_MONO)) | (face == MF_SERIF ? TF_SERIF : face == MF_MONO ? TF_MONO : 0));
     } else if (!strcmp(p, "font-style")) {
         st->flags = !strncasecmp(v, "italic", 6) ? st->flags | TF_ITALIC : st->flags & (uint8_t)~TF_ITALIC;
     } else if (!strcmp(p, "text-decoration") || !strcmp(p, "text-decoration-line")) {
@@ -926,6 +931,7 @@ static void compute(struct hv_doc *d, struct node *n)
         bx->pad[3] = 12;
     } else if (is(n, "pre")) {
         st->pre = 1;
+        st->flags |= TF_MONO;
         bx->mar[0] = bx->mar[2] = 10;
     } else if (is(n, "dd")) {
         bx->pad[3] = 24;
@@ -963,8 +969,14 @@ static void compute(struct hv_doc *d, struct node *n)
     }
     if ((v = attr(n, "bgcolor")) && color_of(v, &bx->bg))
         bx->has_bg = 1;
+    if (is(n, "code") || is(n, "tt") || is(n, "kbd") || is(n, "samp"))
+        st->flags |= TF_MONO;
     if (is(n, "font")) {
         uint32_t c;
+        if ((v = attr(n, "face"))) {
+            int face = mf_family(v);
+            st->flags = (uint8_t)((st->flags & ~(TF_SERIF | TF_MONO)) | (face == MF_SERIF ? TF_SERIF : face == MF_MONO ? TF_MONO : 0));
+        }
         if ((v = attr(n, "color")) && color_of(v, &c))
             st->color = c;
         if ((v = attr(n, "size"))) {
@@ -1141,23 +1153,23 @@ static int pool_add(struct hv_doc *d, const char *s, size_t n)
 /* The characters that take no room: a newsletter's invisible filler. */
 static bool blank_cp(uint32_t cp) { return (cp >= 0x200b && cp <= 0x200f) || cp == 0xfeff || cp == 0xad || cp == 0x34f || cp == 0x2060; }
 
-static int advance(const struct hv_doc *d, uint32_t cp, float size, bool bold)
+static int advance(const struct hv_doc *d, uint32_t cp, float size, int fl)
 {
     if (blank_cp(cp))
         return 0;
     struct lm_font_glyph g;
-    lm_font_label_scaled(cp == 0xa0 ? ' ' : cp, (double)size / BASE_PX * d->f, bold, &g);
+    mf_glyph(FACE(fl), cp == 0xa0 ? ' ' : cp, (double)size / BASE_PX * d->f, fl & TF_BOLD, &g);
     return g.advance;
 }
 
-static float text_w(const struct hv_doc *d, const char *s, size_t n, float size, bool bold)
+static float text_w(const struct hv_doc *d, const char *s, size_t n, float size, int fl)
 {
     int cum = 0;
     for (size_t i = 0; i < n;) {
         int used;
         uint32_t cp = lm_utf8_decode(s + i, (int)(n - i), &used);
         i += used > 0 ? (size_t)used : 1;
-        cum += advance(d, cp, size, bold);
+        cum += advance(d, cp, size, fl);
     }
     return (float)(cum / d->f);
 }
@@ -1190,7 +1202,7 @@ static const struct hv_image *img_size(struct hv_doc *d, const struct node *n, f
     if (!im) {                                          /* a box in its place, so that the page does not jump much */
         const char *alt = attr(n, "alt");
         if (*w <= 0)
-            *w = alt && *alt ? text_w(d, alt, strlen(alt), 13, false) + 12 : 24;
+            *w = alt && *alt ? text_w(d, alt, strlen(alt), 13, 0) + 12 : 24;
         if (*h <= 0)
             *h = 24;
     }
@@ -1255,7 +1267,7 @@ static void push_word(struct hv_doc *d, struct toks *T, struct node *owner, cons
     struct tok *k = tpush(d, T, TK_WORD, owner);
     k->off = off;
     k->len = (int)n;
-    k->w = text_w(d, d->pool + off, n, owner->st.size, owner->st.flags & TF_BOLD);
+    k->w = text_w(d, d->pool + off, n, owner->st.size, owner->st.flags);
     k->h = line_of(owner->st.size);
 }
 
@@ -1339,7 +1351,7 @@ static void run_add(struct hv_doc *d, struct run *r, struct node *n)
         int ntok = d->ntok;
         size_t npool = d->npool;                        /* (measuring leaves nothing behind) */
         collect(d, n, &T);
-        float sp = text_w(d, " ", 1, n->parent->st.size, false);
+        float sp = text_w(d, " ", 1, n->parent->st.size, n->parent->st.flags);
         for (int i = 0; i < T.n; i++) {
             if (T.t[i].kind == TK_BR) {
                 run_end(r);
@@ -1459,7 +1471,7 @@ static float flow(struct hv_doc *d, struct toks *T, struct node *cont, float x, 
             kw = LM_CLAMP(want, 1.0f, w);
         }
         if (k && k->space && cx > 0)
-            sp = text_w(d, " ", 1, k->n->st.size, false);
+            sp = text_w(d, " ", 1, k->n->st.size, k->n->st.flags);
         bool brk = !k || k->kind == TK_BR;
         bool wrap = k && !brk && cx > 0 && cx + sp + kw > w + 0.5f && !k->n->st.nowrap;
         if (brk || wrap) {                                      /* the line is finished */
@@ -1487,7 +1499,7 @@ static float flow(struct hv_doc *d, struct toks *T, struct node *cont, float x, 
             while (fit < (size_t)len) {
                 int u;
                 uint32_t cp = lm_utf8_decode(d->pool + off + fit, len - (int)fit, &u);
-                float a = (float)(advance(d, cp, k->n->st.size, k->n->st.flags & TF_BOLD) / d->f);
+                float a = (float)(advance(d, cp, k->n->st.size, k->n->st.flags) / d->f);
                 if (fit && used + a > w)
                     break;
                 used += a;
@@ -1914,7 +1926,7 @@ static float block(struct hv_doc *d, struct node *n, float x, float avail, float
                     k += s->bx.display == D_ITEM;
                 snprintf(t, sizeof(t), "%d.", k);
             }
-            float tw = text_w(d, t, strlen(t), n->st.size, false);
+            float tw = text_w(d, t, strlen(t), n->st.size, n->st.flags);
             mark = d->ni;
             struct item *it = add(d, IT_TEXT, ix - tw - 8, y, tw, line_of(n->st.size), n->st.color, -1);
             it->size = n->st.size;
@@ -1924,6 +1936,12 @@ static float block(struct hv_doc *d, struct node *n, float x, float avail, float
         y = children(d, n, ix, iw, y, depth);
         if (mark >= 0 && y <= before)
             y = before + line_of(n->st.size);
+        /* the mark stands by the item's first line: a paragraph in the item has a margin of its own above it */
+        for (int i = mark + 1; mark >= 0 && i < d->ni; i++)
+            if (d->it[i].type == IT_TEXT) {
+                d->it[mark].y = d->it[i].y + d->it[i].h - d->it[mark].h;
+                break;
+            }
     }
     if (bx->pad[2] > 0 || b > 0) {
         y += d->pend + bx->pad[2] + b;
@@ -2010,7 +2028,7 @@ static void draw_text(const struct hv_doc *d, struct canvas *c, int x, int y, co
         if (blank_cp(cp))
             continue;
         struct lm_font_glyph g;
-        lm_font_label_scaled(cp == 0xa0 ? ' ' : cp, sc, fl & TF_BOLD, &g);
+        mf_glyph(FACE(fl), cp == 0xa0 ? ' ' : cp, sc, fl & TF_BOLD, &g);
         for (int r = 0; r < g.h; r++) {
             int py = y + r;
             if (py < 0 || py >= c->h)
@@ -2107,7 +2125,7 @@ void hv_paint(const struct hv_doc *d, uint32_t *px, int pw, int ph, int scroll)
             fill(&c, x0, y1 - 1, x1, y1, 0xc0c0c0);
             fill(&c, x0, y0, x0 + 1, y1, 0xc0c0c0);
             fill(&c, x1 - 1, y0, x1, y1, 0xc0c0c0);
-            if (it->off >= 0 && d->pool[it->off] && text_w(d, d->pool + it->off, strlen(d->pool + it->off), 13, false) + 8 <= it->w && it->h >= 18)
+            if (it->off >= 0 && d->pool[it->off] && text_w(d, d->pool + it->off, strlen(d->pool + it->off), 13, 0) + 8 <= it->w && it->h >= 18)
                 draw_text(d, &c, x0 + (int)lround(5 * f), y0 + (int)lround(3 * f), d->pool + it->off, 13, 0, 0x707070);
             break;
         }
@@ -2170,7 +2188,7 @@ int hv_selftest(void)
         "<p id=big>huge</p><script>var no = '<p>';</script>"
         "<table width=600 cellpadding=0 cellspacing=0><tr><td width=50% bgcolor=#00ff00>left</td><td valign=top>right</td></tr></table>"
         "<ol><li>one<li>two</ol><img src=\"https://e.example/p.png\" width=40 height=20 alt=pic><img src=\"https://t.example/dot\" width=1 height=1>"
-        "<img src=\"cid:x@y\">";
+        "<img src=\"cid:x@y\"><ul><li>\n<p>para</p></li></ul>";
     struct hv_doc *d = hv_parse(PAGE, sizeof(PAGE) - 1);
     CHECK(d != NULL);
     if (d) {
@@ -2185,6 +2203,11 @@ int hv_selftest(void)
         CHECK(l && r && r->x + r->w <= 400);
         CHECK(ln && ln->link >= 0 && !strcmp(hv_link_at(d, (int)ln->x + 1, (int)ln->y + 2), "https://e.example/a?b=1&c=2"));
         CHECK(find_word(d, "1.") && find_word(d, "2."));
+        const struct item *para = find_word(d, "para"), *dot = NULL;
+        for (int i = 0; i < d->ni; i++)
+            if (d->it[i].type == IT_TEXT && !strcmp(d->pool + d->it[i].off, "\xe2\x80\xa2"))
+                dot = &d->it[i];
+        CHECK(para && dot && dot->y + dot->h == para->y + para->h);      /* the mark is on the paragraph's line */
         CHECK(hv_nremote(d) == 1 && !strcmp(hv_remote(d, 0), "https://e.example/p.png"));
         uint32_t *px = malloc(400 * 300 * 4);
         if (px) {

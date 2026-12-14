@@ -80,6 +80,13 @@ struct mm_att {
     size_t len;
 };
 
+/* A picture the HTML shows ("cid:" + cid). */
+struct mm_inline {
+    const char *cid, *type;
+    const uint8_t *data;
+    size_t len;
+};
+
 struct mm_out {
     const char *from_name, *from_addr;  /* From: Name <addr> */
     const char *to, *cc;                /* as typed: a comma list of "a@b.c" or "Name <a@b.c>" (names may be UTF-8) */
@@ -89,6 +96,9 @@ struct mm_out {
     time_t date;                        /* 0 = now */
     const struct mm_att *att;           /* natt files: the message is multipart/mixed then, the text first */
     int natt;
+    const char *html;                   /* the same words with their looks: a multipart/alternative with `body` then */
+    const struct mm_inline *inl;        /* ninl pictures of it: multipart/related */
+    int ninl;
 };
 
 /* The message as it goes into SMTP / APPEND: CRLF line ends, headers folded under 78 columns, every non-ASCII header as RFC 2047 words, the body 7bit or

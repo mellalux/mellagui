@@ -17,6 +17,7 @@
 #include <time.h>
 
 #include "clockfmt.h"
+#include "events.h"
 #include "font.h"
 #include "keymap.h"
 #include "loop.h"
@@ -25,6 +26,8 @@
 #include "util.h"
 #include "wlc.h"
 #include "uikit.h"
+#include "wlclip.h"
+#include "wltext.h"
 #include "wlwin.h"
 
 #define PAD 12
@@ -38,7 +41,12 @@
 #define HEAD_Y 112
 #define GRID_Y 132
 #define TODAY_Y (GRID_Y + 6 * CELL_H + 8)
-#define WIN_H (TODAY_Y + 26 + PAD)
+#define LIST_Y (TODAY_Y + 26 + 10)
+#define EV_ROW 22
+#define EV_ROWS 4
+#define FIELD_Y (LIST_Y + EV_ROWS * EV_ROW + 6)
+#define FIELD_H 28
+#define WIN_H (FIELD_Y + FIELD_H + PAD)
 #define ARROW_W 30
 #define BTN_H 26
 
@@ -54,7 +62,13 @@ struct app {
     char stamp[96];                     /* what was drawn last (time + date), to repaint when it changes */
     double px, py;
     bool has_pointer;
-    int hover;                          /* 0 none, 1 prev, 2 next, 3 today button, 100 + cell */
+    int hover;                          /* 0 none, 1 prev, 2 next, 3 today button, 4 the field, 50 + row: its "x", 100 + cell */
+    struct wlclip clip;
+    struct evlist ev;
+    int etop;                           /* the day's list, scrolled */
+    bool typing;                        /* the field has the keys */
+    char field[200];
+    int day_idx[64], day_n;             /* the shown day's events (the selected day, else today) */
 };
 
 /* ---- time ------------------------------------------------------------------------------------------------------------------ */
@@ -166,11 +180,67 @@ static int hit(const struct app *a, double x, double y)
     if (in_rect(x, y, prev_x(), NAV_Y, ARROW_W, BTN_H)) return 1;
     if (in_rect(x, y, next_x(), NAV_Y, ARROW_W, BTN_H)) return 2;
     if (in_rect(x, y, today_x(), TODAY_Y, 100, BTN_H)) return 3;
-    (void)a;
+    if (in_rect(x, y, PAD, FIELD_Y, WIN_W - 2 * PAD, FIELD_H)) return 4;
+    for (int i = 0; i < EV_ROWS && i < a->day_n - a->etop; i++)
+        if (in_rect(x, y, WIN_W - PAD - 20, LIST_Y + i * EV_ROW + 1, 20, 20))
+            return 50 + i;
     for (int i = 0; i < 42; i++)
         if (in_rect(x, y, cell_x(i % 7), cell_y(i / 7), CELL_W, CELL_H))
             return 100 + i;
     return 0;
+}
+
+/* The day whose events are listed. */
+static void shown_day(const struct app *a, int *y, int *m, int *d)
+{
+    *y = a->sd ? a->sy : a->ty;
+    *m = a->sd ? a->sm : a->tm;
+    *d = a->sd ? a->sd : a->td;
+}
+
+static void list_day(struct app *a)
+{
+    int y, m, d;
+    shown_day(a, &y, &m, &d);
+    a->day_n = ev_day(&a->ev, y, m, d, a->day_idx, 64);
+    a->etop = LM_CLAMP(a->etop, 0, LM_MAX(a->day_n - EV_ROWS, 0));
+}
+
+static void paint_events(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    list_day(a);
+    wlwin_fill(w, PAD, LIST_Y - 5, WIN_W - 2 * PAD, 1, lm_theme.border);
+    if (!a->day_n)
+        wlwin_text(w, PAD + 4, LIST_Y + 4, "Nothing on this day", 1, lm_theme.text_dim, 0);
+    for (int i = 0; i < EV_ROWS && a->etop + i < a->day_n; i++) {
+        const struct ev *e = &a->ev.v[a->day_idx[a->etop + i]];
+        int yy = LIST_Y + i * EV_ROW;
+        char when[32] = "";
+        if (!e->allday) {
+            struct tm tm;
+            localtime_r(&e->start, &tm);
+            lm_clock_time_text(&a->fmt, &tm, when, sizeof(when));
+            if (a->fmt.seconds) {                               /* (no seconds in a list of appointments) */
+                char *c = strrchr(when, ':');
+                if (c)
+                    memmove(c, c + 3, strlen(c + 3) + 1);
+            }
+        }
+        int tx = PAD + 4;
+        if (when[0]) {
+            wlwin_text(w, tx, yy + (EV_ROW - LM_FONT_H) / 2, when, 1, lm_theme.accent, 0);
+            tx += lm_font_text_width(when) + 8;
+        }
+        wlwin_text(w, tx, yy + (EV_ROW - LM_FONT_H) / 2, e->title, 1, lm_theme.text, WIN_W - PAD - 24 - tx);
+        wlwin_drop(w, WIN_W - PAD - 20, yy + 1, 20, 20, lm_button_radius(10), a->hover == 50 + i ? lm_theme.btn_red_lit : lm_theme.btn_red);
+        wlwin_text(w, WIN_W - PAD - 10 - lm_font_text_width("x") / 2, yy + (EV_ROW - LM_FONT_H) / 2, "x", 1, lm_theme.on_colour, 0);
+    }
+    wlwin_round_fill(w, PAD, FIELD_Y, WIN_W - 2 * PAD, FIELD_H, 8, a->typing ? lm_theme.accent : lm_theme.button);
+    wlwin_round_fill(w, PAD + 1, FIELD_Y + 1, WIN_W - 2 * PAD - 2, FIELD_H - 2, 7, lm_theme.field);
+    if (!a->field[0] && !a->typing)
+        wlwin_text(w, PAD + 8, FIELD_Y + (FIELD_H - LM_FONT_H) / 2, "Add: 14:00 Dentist, Enter", 1, lm_theme.text_dim, WIN_W - 2 * PAD - 16);
+    wltext_paint(w, PAD + 8, FIELD_Y + (FIELD_H - LM_FONT_H) / 2, WIN_W - 2 * PAD - 16, a->field, a->typing, lm_theme.text_bright, lm_theme.accent, lm_theme.text_bright);
 }
 
 /* ---- painting -------------------------------------------------------------------------------------------------------------- */
@@ -249,6 +319,9 @@ static void paint(struct wlwin *w)
         char num[8];
         snprintf(num, sizeof(num), "%d", c.d);
         text_center(w, x + CELL_W / 2, yy + (CELL_H - LM_FONT_H) / 2, num, 1, fg);
+        int one;
+        if (ev_day(&a->ev, c.y, c.m, c.d, &one, 1))             /* a dot under a day that has something */
+            wlwin_round_fill(w, x + CELL_W / 2 - 2, yy + CELL_H - 7, 5, 5, 2, today ? lm_theme.background : lm_theme.warn);
         if (a->weeknum && i % 7 == 0) {
             /* the week of the row's Thursday (ISO: the week belongs to the year that holds its Thursday) */
             struct cell th;
@@ -260,6 +333,7 @@ static void paint(struct wlwin *w)
         }
     }
     button(a, today_x(), TODAY_Y, 100, "Today", a->hover == 3);
+    paint_events(a);
     stamp_now(a, a->stamp, sizeof(a->stamp));
 }
 
@@ -279,7 +353,18 @@ static bool win_close(struct wlwin *w)
 
 static void click(struct app *a, int h)
 {
-    if (h == 1) shift_month(a, -1);
+    a->typing = h == 4;
+    a->win.redraw = true;
+    if (h == 4) {
+        wltext_click(a->field, (int)(a->px - PAD - 8), false);
+    } else if (h >= 50 && h < 100) {
+        ev_load(&a->ev);                                        /* (the mail may have added some meanwhile) */
+        list_day(a);
+        if (a->etop + h - 50 < a->day_n) {
+            ev_remove(&a->ev, a->day_idx[a->etop + h - 50]);
+            ev_save(&a->ev);
+        }
+    } else if (h == 1) shift_month(a, -1);
     else if (h == 2) shift_month(a, 1);
     else if (h == 3) go_today(a);
     else if (h >= 100) {
@@ -288,6 +373,7 @@ static void click(struct app *a, int h)
         a->sy = c.y;
         a->sm = c.m;
         a->sd = c.d;
+        a->etop = 0;
         if (c.other) {
             a->vy = c.y;
             a->vm = c.m;
@@ -303,6 +389,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     switch (op) {
     case LM_WL_POINTER_EVT_ENTER:
         a->has_pointer = true;
+        ev_load(&a->ev);
+        w->redraw = true;
         a->px = lm_fixed_to_double(args[2].f);
         a->py = lm_fixed_to_double(args[3].f);
         h = hit(a, a->px, a->py);
@@ -325,7 +413,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     case LM_WL_POINTER_EVT_AXIS:
         if (args[1].u == 0) {
             double v = lm_fixed_to_double(args[2].f);
-            if (v != 0)
+            if (v != 0 && a->py >= LIST_Y) {
+                a->etop += v < 0 ? -1 : 1;
+                list_day(a);
+                w->redraw = true;
+            } else if (v != 0)
                 shift_month(a, v < 0 ? -1 : 1);
         }
         break;
@@ -336,6 +428,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 {
     struct app *a = w->data;
     if (op == LM_WL_KEYBOARD_EVT_ENTER) {               /* it was just shown: start at today again */
+        ev_load(&a->ev);
+        a->typing = false;
+        a->field[0] = 0;
+        a->etop = 0;
         go_today(a);
         return;
     }
@@ -345,6 +441,24 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     char txt[8];
     int tl = lm_keysym_to_utf8(ks, txt);
     char c = (tl == 1 && !(a->win.mods & (LM_MOD_CTRL | LM_MOD_ALT | LM_MOD_SUPER))) ? txt[0] : 0;
+    if (a->typing) {
+        if (ks == LM_KS_Escape) {
+            a->typing = false;
+        } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+            int y, m, d;
+            shown_day(a, &y, &m, &d);
+            ev_load(&a->ev);
+            if (ev_add_typed(&a->ev, y, m, d, a->field)) {
+                ev_save(&a->ev);
+                a->field[0] = 0;
+                wltext_end(a->field);
+            }
+        } else {
+            wltext_edit(&a->clip, a->field, sizeof(a->field), ks, a->win.mods);
+        }
+        a->win.redraw = true;
+        return;
+    }
     if (ks == LM_KS_Escape || c == 'q' || c == 'Q')
         hide(a);
     else if (ks == LM_KS_Left || ks == LM_KS_Page_Up)
@@ -384,8 +498,8 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 
 static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
 {
-    (void)ver;
     struct app *a = w->data;
+    wlclip_global(&a->clip, w, name, iface, ver);
     if (!strcmp(iface, "mellagui_settings_v1"))
         a->settings = wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, settings_event, a);
 }
@@ -426,6 +540,7 @@ static int selftest(void)
     bad += check(!strcmp(buf, "12:05:09 AM"), "midnight");
     if (!bad)
         printf("mellagui-calendar selftest ok\n");
+    bad += ev_selftest();
     return bad ? 1 : 0;
 }
 
@@ -447,6 +562,8 @@ int main(int argc, char **argv)
     go_today(&a);
     if (wlwin_open(&a.win, "Calendar", "mellagui.calendar", WIN_W, WIN_H, WIN_W, WIN_H) < 0)
         goto out;
+    wlclip_attach(&a.clip, &a.win);
+    ev_load(&a.ev);
     a.win.fixed_size = false;
     for (;;) {
         if (!wlwin_step(&a.win, tick_timeout(&a)))

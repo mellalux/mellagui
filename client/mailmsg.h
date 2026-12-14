@@ -26,12 +26,16 @@ struct mm_part {
     uint8_t *data;                      /* decoded; NUL terminated one byte past `len` */
     size_t len;
     bool inl;                           /* Content-Disposition: inline (a picture of the page) */
+    char cid[200];                      /* Content-ID without <> ("" = none) */
+    bool embedded;                      /* a picture the HTML shows ("cid:...") */
 };
 
 struct mm_msg {
     char *from, *to, *cc, *subject, *date_text, *msgid, *reply_to;       /* decoded headers (NULL when there is none) */
+    char *irt, *refs;                   /* In-Reply-To: and References: (a draft that is edited keeps them) */
     time_t date;                        /* the Date header, 0 when it cannot be read */
     char *text;                         /* the body to show, never NULL after mm_parse */
+    char *html;                         /* the HTML body as UTF-8, NULL when there is none */
     bool html_only;                     /* text came from an HTML part (nothing else was there) */
     struct mm_part *part;
     int npart;
@@ -60,11 +64,21 @@ size_t mm_base64(const char *s, size_t n, uint8_t *out);
 size_t mm_qp(const char *s, size_t n, uint8_t *out, bool header);
 /* HTML as plain text: tags dropped, <br> <p> <div> <li> <tr> become line ends, <style> and <script> go, &entities; read. malloc'd. */
 char *mm_html_text(const char *html, size_t n);
+/* "&amp;" "&#228;" "&euro;" at s: the bytes it takes and the character (0 = no entity there). */
+size_t mm_entity(const char *s, size_t n, uint32_t *cp);
 /* Modified UTF-7 (RFC 3501 5.1.3), the way folder names travel: both directions, malloc'd. */
 char *mm_utf7_decode(const char *s);
 char *mm_utf7_encode(const char *utf8);
 
 /* ---- writing a message ---- */
+
+/* A file that goes with a message. */
+struct mm_att {
+    const char *name;                   /* UTF-8 */
+    const char *type;                   /* "image/png"; NULL or odd = application/octet-stream */
+    const uint8_t *data;
+    size_t len;
+};
 
 struct mm_out {
     const char *from_name, *from_addr;  /* From: Name <addr> */
@@ -73,6 +87,8 @@ struct mm_out {
     const char *body;                   /* UTF-8, lines end LF */
     const char *in_reply_to, *references;      /* "<id>" / "<id> <id>" or NULL (a reply) */
     time_t date;                        /* 0 = now */
+    const struct mm_att *att;           /* natt files: the message is multipart/mixed then, the text first */
+    int natt;
 };
 
 /* The message as it goes into SMTP / APPEND: CRLF line ends, headers folded under 78 columns, every non-ASCII header as RFC 2047 words, the body 7bit or
@@ -88,6 +104,11 @@ char *mm_prefix_subject(const char *subject, const char *prefix);
 char *mm_quote_reply(const char *who, time_t date, const char *text);
 /* The Reply-To: or From: address, and for reply-all every address of To: and Cc: but `me`. n = how many (at most max). */
 int mm_reply_all(const struct mm_msg *m, const char *me, char (*addr)[256], int max);
+
+/* A header's addresses as a person edits them: "Name <a@b>, c@d", names decoded, one that holds a comma or a bracket quoted. malloc'd. */
+char *mm_edit_addresses(const char *value);
+/* The MIME type of a file by its name's ending (application/octet-stream when it says nothing). */
+const char *mm_type_for(const char *name);
 
 int mm_selftest(void);                  /* the checks, 0 when all pass (prints what failed) */
 

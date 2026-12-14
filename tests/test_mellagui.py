@@ -25681,8 +25681,24 @@ class TestMail(Base):
                 st['text'].append(rest)
             elif k == 'layout':
                 st[k] = [int(x) for x in rest.split()]
-            elif k == 'cbtn':
-                st.setdefault('cbtn', []).append([int(x) for x in rest.split()])
+            elif k in ('cbtn', 'pbtn'):
+                st.setdefault(k, []).append([int(x) for x in rest.split()][1:])
+            elif k == 'catt':
+                f, _, name = rest.partition(' name=')
+                st.setdefault('catt', []).append(dict(box=[int(x) for x in f.split()[1:5]], name=name))
+            elif k in ('hword', 'himg', 'hbox'):
+                f, _, text = rest.partition(' |')
+                st.setdefault(k, []).append(dict(box=[int(x) for x in f.split()], text=text[:-1]))
+            elif k == 'hlink':
+                st.setdefault(k, []).append(rest.split(' ', 4))
+            elif k == 'html':
+                st[k] = dict(x.split('=', 1) for x in rest.split(' '))
+            elif k == 'hover':
+                st[k] = rest
+            elif k in ('edit', 'sigtab', 'hbtn', 'ibtn', 'hbody'):
+                st[k] = [int(x) for x in rest.split()]
+            elif k in ('cpick', 'sig'):
+                st[k] = rest
             elif k in ('fail', 'msg-line', 'cto', 'cc', 'csubj', 'cerr', 'cbody'):
                 st[k] = rest
         return st
@@ -25748,6 +25764,8 @@ class TestMail(Base):
         self.assertEqual(st['msgs'][2]['flags'], '5')                                   # seen + flagged
         # a message: its text in the character set it was sent in, the attachment, and it is read now
         self.click_msg(st, 'Report with attachment')
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '102' and s.get('html', {}).get('view') == '1')
+        ctl.tap(KEYCODES['h'])                                                          # (it has a page too: H for the plain text)
         st = self.wait(lambda s: s.get('cur', {}).get('uid') == '102' and s['text'])
         self.assertEqual(st['text'], ['K\u00e4\u00e4rid on k\u00f5ik.'])
         self.assertEqual([a['name'] for a in st['att']], ['report.pdf'])
@@ -25755,9 +25773,11 @@ class TestMail(Base):
         self.assertEqual([m for m in st['msgs'] if m['uid'] == '102'][0]['flags'], '1')
         self.assertTrue(self.sent('UID STORE 102 +FLAGS.SILENT (\\Seen)'))
         self.assertTrue(self.sent('UID FETCH 102 (UID BODY.PEEK[])'))
-        # a message that is only HTML is shown as text
+        # a message that is only HTML: a page, and as text when asked
         self.click_msg(st, 'Only HTML')
-        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '103' and s['cur']['html'] == '1')
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '103' and s['cur']['html'] == '1' and s['html']['view'] == '1')
+        ctl.tap(KEYCODES['h'])
+        st = self.wait(lambda s: s['html']['view'] == '0' and s['text'])
         self.assertEqual([t for t in st['text'] if t], ['Title', 'Some bold text & more.'])
         # the password was never a command line of the server's log
         self.assertFalse(self.requests('secret'))
@@ -25886,6 +25906,8 @@ class TestMail(Base):
         self.launch(FAKE_IMAP_CHUNK='13')
         st = self.online()
         self.click_msg(st, 'Report with attachment')
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '102' and s.get('html', {}).get('view') == '1')
+        ctl.tap(KEYCODES['h'])
         st = self.wait(lambda s: s.get('cur', {}).get('uid') == '102' and s['text'])
         self.assertEqual(st['text'], ['K\u00e4\u00e4rid on k\u00f5ik.'])
 
@@ -25994,6 +26016,217 @@ class TestMail(Base):
         text = msg.get_content().replace('\r\n', '\n')
         self.assertTrue(text.startswith('thanks\n\nOn '), text)
         self.assertIn('> Hi!', text)
+
+    def pick(self, name):
+        """Ctrl+O, the name typed into the folder list's field ("~/" is there already), Enter."""
+        self.chord(29, KEYCODES['o'])
+        self.wait(lambda s: s.get('cpick', '').endswith('/'))
+        self.typex(name)
+        ctl.tap(28)
+
+    def test_files_are_attached_and_sent(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        self.online()
+        blob = bytes(range(256)) * 12000                                # 3 MB: more than a pipe takes at once
+        for name, data in (('notes.txt', b'one\ntwo\n'), ('big.bin', blob), ('unwanted', b'x')):
+            with open(os.path.join(self.home, name), 'wb') as f:
+                f.write(data)
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        self.pick('notes.txt')
+        self.wait(lambda s: [c['name'] for c in s.get('catt', [])] == ['notes.txt'])
+        self.pick('unwanted')
+        self.pick('big.bin')
+        st = self.wait(lambda s: [c['name'] for c in s.get('catt', [])] == ['notes.txt', 'unwanted', 'big.bin'])
+        x, y, w, h = st['catt'][1]['box']
+        self.click(x + w - 14, y + h // 2)                              # the x takes it off again
+        self.wait(lambda s: [c['name'] for c in s.get('catt', [])] == ['notes.txt', 'big.bin'])
+        self.chord(29, 28)
+        msg, _ = self.delivered(timeout=20)
+        got = {p.get_filename(): p.get_payload(decode=True) for p in msg.iter_attachments()}
+        self.assertEqual(sorted(got), ['big.bin', 'notes.txt'])
+        self.assertEqual(got['big.bin'], blob)
+        self.assertEqual(got['notes.txt'], b'one\ntwo\n')
+
+    def test_a_forward_takes_the_attachments_along(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        st = self.online()
+        self.click_msg(st, 'Report with attachment')
+        self.wait(lambda s: s.get('cur', {}).get('parts') == '1')
+        ctl.tap(KEYCODES['f'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose' and [c['name'] for c in s.get('catt', [])] == ['report.pdf'])
+        self.typex('bob@x.org')
+        self.chord(29, 28)
+        msg, _ = self.delivered()
+        self.assertEqual([(p.get_filename(), p.get_payload(decode=True)) for p in msg.iter_attachments()], [('report.pdf', b'%PDF-1.4\n')])
+
+    def test_a_draft_is_saved_edited_and_sent(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        st = self.online()
+
+        def drafts(n):
+            return self.wait(lambda s: [f for f in s['folders'] if f['name'] == 'Drafts'][0]['msgs'] == str(n))
+
+        with open(os.path.join(self.home, 'a.txt'), 'wb') as f:
+            f.write(b'attached\n')
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        ctl.tap(15)
+        ctl.tap(15)
+        self.typex('later')
+        ctl.tap(15)
+        self.typex('half')
+        self.pick('a.txt')
+        self.wait(lambda s: len(s.get('catt', [])) == 1)
+        self.chord(29, KEYCODES['s'])
+        self.wait(lambda s: s['state']['prompt'] == 'none' and 'Saved in Drafts' in s.get('msg-line', ''))
+        self.assertTrue(self.sent('APPEND "Drafts" (\\Draft \\Seen)'), self.requests('APPEND'))
+        st = drafts(1)
+        d = [f for f in st['folders'] if f['name'] == 'Drafts'][0]
+        self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+        st = self.wait(lambda s: s['state']['folder'] == str(d['i']) and s['state']['nmsgs'] == '1' and s['state']['loading'] == '0')
+        self.click_msg(st, 'later')
+        st = self.wait(lambda s: 'edit' in s and 'cur' in s)
+        x, y, w, h = st['edit']
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.assertEqual((st['cto'], st['csubj'], st['cbody'], [c['name'] for c in st['catt']]), ('bob@x.org', 'later', 'half', ['a.txt']))
+        self.typex('done ')                                             # the caret is at the start
+        self.chord(29, KEYCODES['s'])                                   # saved again: still one draft
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        self.assertTrue(self.sent('UID EXPUNGE 100'), self.requests('EXPUNGE'))
+        st = self.wait(lambda s: s['state']['nmsgs'] == '1' and s['msgs'][0]['uid'] == '101' and s['state']['loading'] == '0')
+        self.click_msg(st, 'later')
+        self.wait(lambda s: 'edit' in s and s.get('cur', {}).get('uid') == '101')
+        ctl.tap(28)                                                     # Enter edits it too
+        self.wait(lambda s: s['state']['prompt'] == 'compose' and s['cbody'] == 'done half')
+        self.chord(29, 28)
+        msg, env = self.delivered()
+        self.assertEqual(env, ['test@example.com', 'bob@x.org'])
+        self.assertEqual(msg.get_body(('plain',)).get_content().strip(), 'done half')
+        self.assertEqual([p.get_filename() for p in msg.iter_attachments()], ['a.txt'])
+        self.assertTrue(self.sent('UID EXPUNGE 101'), self.requests('EXPUNGE'))
+        self.wait(lambda s: s['state']['nmsgs'] == '0')
+
+    def test_the_signature_is_written_on_the_card_and_put_under_messages(self):
+        self.launch(size='1000x430')                                    # (low: the card's buttons stay above the dock)
+        self.online()
+        self.click(*self.state()['rail_account'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'account')
+        self.assertEqual(st['card']['kept'], '1')                       # (the empty password field says that there is one)
+        self.click(*st['sigtab'])
+        self.wait(lambda s: s['card']['tab'] == '2')
+        self.typex('mari\ntartu')
+        self.wait(lambda s: s['sig'] == 'mari\\ntartu')
+        ctl.tap(15)                                                     # (Tab does nothing here)
+        st = self.state()
+        x, y, w, h = st['abtn'][-1]                                     # Connect
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        self.online()
+        with open(self.conf) as f:
+            self.assertIn('signature=mari\\ntartu\n', f.read())
+        self.chord(29, KEYCODES['n'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.assertEqual(st['cbody'], '\\n\\n-- \\nmari\\ntartu')
+
+    def web(self):
+        """A web server that writes down what was asked: a letter's pictures on the net."""
+        import http.server, threading
+        asked = []
+        png = self.png(30, 10, (0, 0, 255))
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(png)))
+                self.end_headers()
+                self.wfile.write(png)
+
+            def log_message(self, *a):
+                pass
+
+        srv = http.server.HTTPServer(('127.0.0.1', 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv.server_address[1], asked
+
+    def png(self, w, h, rgb):
+        import struct, zlib
+        def chunk(t, d):
+            return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d))
+        raw = b''.join(b'\0' + bytes(rgb) * w for _ in range(h))
+        return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+
+    def newsletter(self, port):
+        from email.message import EmailMessage
+        m = EmailMessage()
+        m['From'] = 'Shop <shop@example.com>'
+        m['To'] = 'test@example.com'
+        m['Subject'] = 'News page'
+        m['Date'] = 'Sat, 12 Dec 2026 10:00:00 +0000'
+        m.set_content('plain words\n')
+        m.add_alternative('<html><body><h1>Offer</h1><p>Read <a href="https://shop.example/a?x=1&amp;y=2">here</a> or <a href="mailto:ask@example.com">ask</a></p>'
+                          '<img src="cid:logo@x"><br><img src="http://127.0.0.1:%d/pic.png" alt="far"><img src="http://127.0.0.1:%d/track" width="1" height="1">'
+                          '</body></html>' % (port, port), subtype='html')
+        m.get_payload()[1].add_related(self.png(40, 20, (255, 0, 0)), 'image', 'png', cid='<logo@x>', filename='logo.png')
+        d = tempfile.mkdtemp(prefix='eml-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        with open(os.path.join(d, 'n.eml'), 'wb') as f:
+            f.write(m.as_bytes().replace(b'\n', b'\r\n'))
+        return os.path.join(d, 'n.eml')
+
+    def test_an_html_letter_is_a_page(self):
+        port, asked = self.web()
+        opened = os.path.join(tempfile.mkdtemp(prefix='open-', dir=tmp), 'opened')
+        opener = opened + '.sh'
+        with open(opener, 'w') as f:
+            f.write('#!/bin/sh\nprintf "%%s\\n" "$1" >> %s\n' % opened)
+        os.chmod(opener, 0o755)
+        os.environ['MELLAGUI_XDG_OPEN'] = opener
+        self.addCleanup(os.environ.pop, 'MELLAGUI_XDG_OPEN', None)
+        self.launch(FAKE_IMAP_EXTRA=self.newsletter(port))
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'News page')
+        st = self.wait(lambda s: s.get('html', {}).get('view') == '1' and 'hword' in s)
+        self.assertIn('Offer', [w['text'] for w in st['hword']])
+        self.assertEqual([p['text'] for p in st['himg']], ['cid:logo@x'])      # the letter's own picture, at once
+        self.assertEqual([p['text'] for p in st['hbox']], ['far'])             # the one on the net waits
+        self.assertEqual(st['att'], [])                                         # ... and the page's picture is no attachment
+        self.assertEqual(st['html']['pics'], '1')
+        time.sleep(0.3)
+        self.assertEqual(asked, [])                                             # nothing was fetched: not the tracking dot either
+        # the pointer on a link says where it goes; a click opens it
+        x, y, w, h = st['hbody']
+        here = [l for l in st['hword'] if l['text'] == 'here'][0]['box']
+        w_ = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        ctl.abs(w_['x'] + x + here[0] + 3, w_['y'] + y + here[1] + 5)
+        self.wait(lambda s: s.get('hover') == 'https://shop.example/a?x=1&y=2')
+        ctl.button(272, True)
+        ctl.button(272, False)
+        end = time.time() + 5
+        while time.time() < end and not os.path.exists(opened):
+            time.sleep(0.05)
+        with open(opened) as f:
+            self.assertEqual(f.read(), 'https://shop.example/a?x=1&y=2\n')
+        x_, y_, w2, h2 = st['ibtn']
+        self.click(x_ + w2 // 2, y_ + h2 // 2)                                  # Load pictures
+        st = self.wait(lambda s: len(s.get('himg', [])) == 2 and s['html']['busy'] == '0')
+        self.assertEqual(asked, ['/pic.png'])
+        ctl.tap(KEYCODES['h'])                                                  # plain text, and back
+        self.wait(lambda s: s['html']['view'] == '0' and 'plain words' in s['text'])
+        ctl.tap(KEYCODES['h'])
+        st = self.wait(lambda s: s['html']['view'] == '1')
+        ask = [l for l in st['hword'] if l['text'] == 'ask'][0]['box']
+        self.click(x + ask[0] + 3, y + ask[1] + 5)                              # a mail address: the writing card
+        self.wait(lambda s: s['state']['prompt'] == 'compose' and s['cto'] == 'ask@example.com')
 
     def test_a_refused_receiver_keeps_the_window_and_says_why(self):
         sp = self.smtp(FAKE_SMTP_REJECT='bob@x.org')
@@ -26238,7 +26471,8 @@ class TestMail(Base):
         self.launch(conf=False, port=1)
         st = self.wait(lambda s: s['state']['prompt'] == 'add')
         self.assertEqual(st['card']['gmail'], '0')
-        self.click(*st['gmail'])
+        time.sleep(0.5)                                                  # (the first picture may be from before the window has its size)
+        self.click(*self.state()['gmail'])
         self.wait(lambda s: s['card']['gmail'] == '1')
         ctl.tap(28)                                                     # nothing typed
         self.wait(lambda s: s['state']['prompt'] == 'add' and s['card']['err'] == '1')

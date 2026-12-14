@@ -30,7 +30,7 @@ struct smtp {
     pid_t pid;
     bool connecting;
     char *rbuf, *wbuf;
-    size_t rlen, rcap, wlen, wcap;
+    size_t rlen, rcap, wlen, wcap, woff;       /* (woff: what of wbuf has gone) */
     char ebuf[2048];
     size_t elen;
     char *user, *pass, *from, *msg;

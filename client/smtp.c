@@ -71,8 +71,8 @@ static void flush(struct smtp *s)
 {
     if (s->wfd < 0 || s->connecting)
         return;
-    while (s->wlen) {
-        ssize_t w = write(s->wfd, s->wbuf, s->wlen);
+    while (s->woff < s->wlen) {
+        ssize_t w = write(s->wfd, s->wbuf + s->woff, s->wlen - s->woff);
         if (w < 0) {
             if (errno == EINTR)
                 continue;
@@ -80,9 +80,10 @@ static void flush(struct smtp *s)
                 fail(s, "Writing to the server failed");
             return;
         }
-        memmove(s->wbuf, s->wbuf + w, s->wlen - (size_t)w);
-        s->wlen -= (size_t)w;
+        s->woff += (size_t)w;
+        s->last_io_ms = now_ms();                 /* (a long upload is not a silent line) */
     }
+    s->woff = s->wlen = 0;
 }
 
 static void put(struct smtp *s, const char *d, size_t n)

@@ -764,12 +764,45 @@ static const struct { const char *n; uint32_t cp; } ENT[] = {
     { "reg", 0xae }, { "hellip", 0x2026 }, { "mdash", 0x2014 }, { "ndash", 0x2013 }, { "laquo", 0xab }, { "raquo", 0xbb }, { "lsquo", 0x2018 },
     { "rsquo", 0x2019 }, { "ldquo", 0x201c }, { "rdquo", 0x201d }, { "bull", 0x2022 }, { "middot", 0xb7 }, { "scaron", 0x161 }, { "Scaron", 0x160 },
     { "zcaron", 0x17e }, { "Zcaron", 0x17d }, { "eacute", 0xe9 }, { "egrave", 0xe8 }, { "aacute", 0xe1 }, { "deg", 0xb0 }, { "trade", 0x2122 },
+    { "times", 0xd7 }, { "divide", 0xf7 }, { "frac12", 0xbd }, { "pound", 0xa3 }, { "yen", 0xa5 }, { "cent", 0xa2 }, { "sect", 0xa7 }, { "para", 0xb6 },
+    { "plusmn", 0xb1 }, { "iquest", 0xbf }, { "iexcl", 0xa1 }, { "larr", 0x2190 }, { "rarr", 0x2192 }, { "zwnj", 0x200c }, { "zwj", 0x200d }, { "shy", 0xad },
+    { "ensp", 0x2002 }, { "emsp", 0x2003 }, { "thinsp", 0x2009 }, { "iacute", 0xed }, { "oacute", 0xf3 }, { "uacute", 0xfa }, { "ntilde", 0xf1 },
+    { "ccedil", 0xe7 }, { "aring", 0xe5 }, { "aelig", 0xe6 }, { "oslash", 0xf8 }, { "sbquo", 0x201a }, { "bdquo", 0x201e },
 };
 
 static bool tag_is(const char *t, size_t n, const char *name)
 {
     size_t l = strlen(name);
     return n == l && !strncasecmp(t, name, l);
+}
+
+size_t mm_entity(const char *s, size_t n, uint32_t *cp)
+{
+    if (n < 3 || s[0] != '&')
+        return 0;
+    size_t j = 1;
+    while (j < n && j < 10 && (isalnum((unsigned char)s[j]) || s[j] == '#'))
+        j++;
+    if (j >= n || s[j] != ';')
+        return 0;
+    uint32_t c = 0;
+    if (s[1] == '#') {
+        bool hex = s[2] == 'x' || s[2] == 'X';
+        for (size_t k = hex ? 3 : 2; k < j; k++) {
+            int d = isdigit((unsigned char)s[k]) ? s[k] - '0' : hex && isxdigit((unsigned char)s[k]) ? (tolower((unsigned char)s[k]) - 'a') + 10 : -1;
+            if (d < 0 || c > 0x110000)
+                return 0;
+            c = c * (hex ? 16 : 10) + (uint32_t)d;
+        }
+    } else {
+        for (size_t k = 0; k < sizeof(ENT) / sizeof(ENT[0]); k++)
+            if (strlen(ENT[k].n) == j - 1 && !strncmp(s + 1, ENT[k].n, j - 1))
+                c = ENT[k].cp == ' ' ? 0xa0 : ENT[k].cp;
+    }
+    if (!c || c >= 0x110000 || (c >= 0xd800 && c < 0xe000))
+        return 0;
+    *cp = c;
+    return j + 1;
 }
 
 char *mm_html_text(const char *html, size_t n)
@@ -1019,6 +1052,8 @@ struct walk {
     struct mm_msg *m;
     struct sb text;
     bool plain_seen;
+    const char *cid;                    /* the Content-ID of the entity being read */
+    bool html_pass;                     /* reading the HTML of an alternative: its text is not wanted, its pictures are */
     int nutf;
 };
 
@@ -1078,6 +1113,10 @@ static void add_attachment(struct walk *w, const char *type, const char *name, b
     snprintf(p->type, sizeof(p->type), "%s", type);
     snprintf(p->name, sizeof(p->name), "%s", name);
     p->inl = inl;
+    if (w->cid) {
+        const char *c = w->cid[0] == '<' ? w->cid + 1 : w->cid;
+        snprintf(p->cid, sizeof(p->cid), "%.*s", (int)strcspn(c, ">"), c);
+    }
     p->data = data;
     p->len = len;
 }
@@ -1178,6 +1217,11 @@ static void walk_multipart(struct walk *w, const char *body, size_t n, const cha
             free(ct);
         }
         walk_entity(w, part[pick >= 0 ? pick : np - 1].p, part[pick >= 0 ? pick : np - 1].n, depth + 1);
+        if (pick >= 0 && pick != np - 1 && !w->m->html) {       /* the plain part is the text; the page is the richest of the others */
+            w->html_pass = true;
+            walk_entity(w, part[np - 1].p, part[np - 1].n, depth + 1);
+            w->html_pass = false;
+        }
         return;
     }
     for (int k = 0; k < np; k++)
@@ -1219,15 +1263,22 @@ static void walk_entity(struct walk *w, const char *p, size_t n, int depth)
             w->nutf += bad;
             free(raw);
             if (u && !strcmp(type, "text/html")) {
+                if (!w->m->html && *u)
+                    w->m->html = strdup(u);             /* (the first one is the letter's page) */
                 char *t = mm_html_text(u, strlen(u));
                 free(u);
                 u = t;
             }
-            add_text(w, u, !strcmp(type, "text/html"));
+            if (w->html_pass)
+                free(u);                                /* (the plain part was read already) */
+            else
+                add_text(w, u, !strcmp(type, "text/html"));
         }
     } else {
         size_t l;
         uint8_t *raw;
+        char *id = mm_header_value(p, hl, "Content-ID");
+        w->cid = id;
         if (!strcmp(type, "message/rfc822")) {
             raw = decode_body(body, bn, cte, &l);
             if (!name[0])
@@ -1237,6 +1288,8 @@ static void walk_entity(struct walk *w, const char *p, size_t n, int depth)
         }
         if (raw)
             add_attachment(w, type, name, inl, raw, l);
+        w->cid = NULL;
+        free(id);
     }
     free(ct);
     free(cte);
@@ -1254,6 +1307,8 @@ int mm_parse(const char *raw, size_t n, struct mm_msg *m)
     m->cc = mm_header_value(raw, hl, "Cc");
     m->reply_to = mm_header_value(raw, hl, "Reply-To");
     m->msgid = mm_header_value(raw, hl, "Message-ID");
+    m->irt = mm_header_value(raw, hl, "In-Reply-To");
+    m->refs = mm_header_value(raw, hl, "References");
     m->date_text = mm_header_value(raw, hl, "Date");
     m->date = mm_date(m->date_text);
     char *sj = mm_header_value(raw, hl, "Subject");
@@ -1263,6 +1318,14 @@ int mm_parse(const char *raw, size_t n, struct mm_msg *m)
     }
     walk_entity(&w, raw, n, 0);
     m->html_only = w.text.n && !w.plain_seen;
+    for (int i = 0; m->html && i < m->npart; i++) {             /* the pictures that the page shows are no attachments */
+        struct mm_part *q = &m->part[i];
+        if (!q->cid[0] || strncmp(q->type, "image/", 6))
+            continue;
+        char ref[220];
+        snprintf(ref, sizeof(ref), "cid:%s", q->cid);
+        q->embedded = strstr(m->html, ref) != NULL;
+    }
     m->nutf = w.nutf;
     m->text = sb_take(&w.text);
     return 0;
@@ -1277,7 +1340,10 @@ void mm_free(struct mm_msg *m)
     free(m->date_text);
     free(m->msgid);
     free(m->reply_to);
+    free(m->irt);
+    free(m->refs);
     free(m->text);
+    free(m->html);
     for (int i = 0; i < m->npart; i++)
         free(m->part[i].data);
     free(m->part);
@@ -1444,6 +1510,128 @@ static void qp_body(struct sb *o, const char *s)
     }
 }
 
+char *mm_edit_addresses(const char *value)
+{
+    struct sb b = { 0 };
+    const char *p = value ? value : "", *it;
+    size_t len;
+    while (next_item(&p, &it, &len)) {
+        char name[256] = "", addr[256] = "";
+        one_address(it, len, name, sizeof(name), addr, sizeof(addr));
+        if (!addr[0])
+            continue;
+        if (b.n)
+            sb_str(&b, ", ");
+        if (!name[0] || !strcmp(name, addr)) {
+            sb_str(&b, addr);
+            continue;
+        }
+        bool special = strpbrk(name, "()<>[]:;@\\,\"") != NULL;
+        if (special)
+            sb_ch(&b, '"');
+        for (const char *c = name; *c; c++) {
+            if (special && (*c == '"' || *c == '\\'))
+                sb_ch(&b, '\\');
+            sb_ch(&b, *c);
+        }
+        if (special)
+            sb_ch(&b, '"');
+        sb_str(&b, " <");
+        sb_str(&b, addr);
+        sb_ch(&b, '>');
+    }
+    return sb_take(&b);
+}
+
+const char *mm_type_for(const char *name)
+{
+    static const char *const T[][2] = {
+        { "txt", "text/plain" }, { "md", "text/markdown" }, { "csv", "text/csv" }, { "htm", "text/html" }, { "html", "text/html" },
+        { "pdf", "application/pdf" }, { "png", "image/png" }, { "jpg", "image/jpeg" }, { "jpeg", "image/jpeg" }, { "gif", "image/gif" },
+        { "webp", "image/webp" }, { "svg", "image/svg+xml" }, { "mp3", "audio/mpeg" }, { "ogg", "audio/ogg" }, { "wav", "audio/wav" },
+        { "mp4", "video/mp4" }, { "webm", "video/webm" }, { "zip", "application/zip" }, { "gz", "application/gzip" },
+        { "7z", "application/x-7z-compressed" }, { "json", "application/json" }, { "xml", "application/xml" }, { "ics", "text/calendar" },
+        { "vcf", "text/vcard" }, { "doc", "application/msword" }, { "xls", "application/vnd.ms-excel" },
+        { "odt", "application/vnd.oasis.opendocument.text" }, { "ods", "application/vnd.oasis.opendocument.spreadsheet" },
+        { "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+        { "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+    };
+    const char *dot = name ? strrchr(name, '.') : NULL;
+    for (size_t k = 0; dot && k < sizeof(T) / sizeof(T[0]); k++)
+        if (!strcasecmp(dot + 1, T[k][0]))
+            return T[k][1];
+    return "application/octet-stream";
+}
+
+/* A type that may be written back into a header: "a/b" of plain characters. A multipart or a message is sent as plain bytes. */
+static const char *safe_type(const char *t)
+{
+    const char *sl = t ? strchr(t, '/') : NULL;
+    if (!sl || sl == t || !sl[1] || strchr(sl + 1, '/') || !strncasecmp(t, "multipart/", 10) || !strncasecmp(t, "message/", 8))
+        return "application/octet-stream";
+    for (const char *c = t; *c; c++)
+        if (!isalnum((unsigned char)*c) && !strchr("/+-._", *c))
+            return "application/octet-stream";
+    return t;
+}
+
+/* The file name: filename="x" when it is short plain ASCII, else RFC 2231 (filename*0*=UTF-8''...; pieces cut between characters). */
+static void disposition(struct sb *b, const char *name)
+{
+    sb_str(b, "Content-Disposition: attachment;\r\n");
+    if (ascii_only(name) && strlen(name) <= 60) {
+        sb_str(b, " filename=\"");
+        for (const char *c = name; *c; c++) {
+            if (*c == '"' || *c == '\\')
+                sb_ch(b, '\\');
+            sb_ch(b, *c);
+        }
+        sb_str(b, "\"\r\n");
+        return;
+    }
+    static const char H[] = "0123456789ABCDEF";
+    size_t n = strlen(name), i = 0;
+    for (int k = 0; i < n; k++) {
+        char tmp[40];
+        snprintf(tmp, sizeof(tmp), " filename*%d*=%s", k, k ? "" : "UTF-8''");
+        sb_str(b, tmp);
+        size_t col = 0;
+        while (i < n) {
+            int l = utf8_len((const unsigned char *)name + i, n - i);
+            if (l <= 0)
+                l = 1;
+            if (col && col + 3 * (size_t)l > 54)
+                break;
+            for (int j = 0; j < l; j++, i++) {
+                unsigned char c = (unsigned char)name[i];
+                if (isalnum(c) || c == '.' || c == '-' || c == '_') {
+                    sb_ch(b, (char)c);
+                    col++;
+                } else {
+                    sb_ch(b, '%');
+                    sb_ch(b, H[c >> 4]);
+                    sb_ch(b, H[c & 15]);
+                    col += 3;
+                }
+            }
+        }
+        sb_str(b, i < n ? ";\r\n" : "\r\n");
+    }
+}
+
+static void attachment_out(struct sb *b, const struct mm_att *a)
+{
+    sb_str(b, "Content-Type: ");
+    sb_str(b, safe_type(a->type));
+    sb_str(b, "\r\nContent-Transfer-Encoding: base64\r\n");
+    disposition(b, a->name && *a->name ? a->name : "attachment");
+    sb_str(b, "\r\n");
+    for (size_t i = 0; i < a->len; i += 57) {                   /* 76 characters a line */
+        b64_out(b, a->data + i, a->len - i < 57 ? a->len - i : 57);
+        sb_str(b, "\r\n");
+    }
+}
+
 char *mm_build(const struct mm_out *o, size_t *len)
 {
     if (!o->from_addr || !strchr(o->from_addr, '@'))
@@ -1486,6 +1674,15 @@ char *mm_build(const struct mm_out *o, size_t *len)
     for (const char *c = body; *c; c++)
         if ((unsigned char)*c >= 0x80 || *c == '=')
             ascii = false;
+    char bound[80] = "";
+    if (o->natt > 0) {                                          /* ("=_" never comes out of base64 or quoted-printable) */
+        snprintf(bound, sizeof(bound), "=_mellagui_%llx_%x_%x", (unsigned long long)t, (unsigned)getpid(), (unsigned)rand());
+        sb_str(&b, "Content-Type: multipart/mixed;\r\n boundary=\"");
+        sb_str(&b, bound);
+        sb_str(&b, "\"\r\n\r\n--");
+        sb_str(&b, bound);
+        sb_str(&b, "\r\n");
+    }
     sb_str(&b, "Content-Type: text/plain; charset=utf-8\r\n");
     sb_str(&b, ascii ? "Content-Transfer-Encoding: 7bit\r\n\r\n" : "Content-Transfer-Encoding: quoted-printable\r\n\r\n");
     if (ascii) {                                                /* (lines are cut at 998 by the soft-break rule only for QP: plain text is wrapped here) */
@@ -1510,6 +1707,17 @@ char *mm_build(const struct mm_out *o, size_t *len)
     } else {
         qp_body(&b, body);
         sb_str(&b, "\r\n");
+    }
+    for (int i = 0; i < o->natt; i++) {
+        sb_str(&b, "--");
+        sb_str(&b, bound);
+        sb_str(&b, "\r\n");
+        attachment_out(&b, &o->att[i]);
+    }
+    if (o->natt > 0) {
+        sb_str(&b, "--");
+        sb_str(&b, bound);
+        sb_str(&b, "--\r\n");
     }
     char *out = sb_take(&b);
     if (len)
@@ -1678,6 +1886,33 @@ int mm_selftest(void)
     CHECK(!strcmp(m.text, "Tere\nmaailm") && m.html_only);
     mm_free(&m);
 
+
+    {                                                           /* attachments go out and come back the same, their names too */
+        static uint8_t bin[1000];
+        for (size_t i = 0; i < sizeof(bin); i++)
+            bin[i] = (uint8_t)(i * 7);
+        const struct mm_att at[2] = { { "a \"b\".bin", "multipart/x", bin, sizeof(bin) },
+                                      { "\xc3\xbc" "levaade \xc3\xb5ppeaasta kohta, v\xc3\xa4ga pikk nimi \xc5\xa1\xc5\xbe.pdf", "application/pdf", bin, 3 } };
+        struct mm_out o = { .from_addr = "me@x.y", .to = "a@b.c", .subject = "s", .body = "tere \xc3\xb5\n", .att = at, .natt = 2, .in_reply_to = "<1@x>" };
+        size_t l = 0;
+        char *mb = mm_build(&o, &l);
+        CHECK(mb != NULL);
+        if (mb) {
+            mm_parse(mb, l, &m);
+            CHECK(!strcmp(m.text, "tere \xc3\xb5") && m.npart == 2 && m.irt && !strcmp(m.irt, "<1@x>"));
+            if (m.npart == 2) {
+                CHECK(!strcmp(m.part[0].name, at[0].name) && m.part[0].len == sizeof(bin) && !memcmp(m.part[0].data, bin, sizeof(bin)));
+                CHECK(!strcmp(m.part[0].type, "application/octet-stream"));
+                CHECK(!strcmp(m.part[1].name, at[1].name) && m.part[1].len == 3 && !strcmp(m.part[1].type, "application/pdf"));
+            }
+            mm_free(&m);
+            free(mb);
+        }
+        char *e = mm_edit_addresses("=?UTF-8?B?VGFtbSwgSsO8cmk=?= <j@x.y>, plain@x.y, \"A B\" <a@x.y>");
+        CHECK(e && !strcmp(e, "\"Tamm, J\xc3\xbcri\" <j@x.y>, plain@x.y, A B <a@x.y>"));
+        free(e);
+        CHECK(!strcmp(mm_type_for("x.PNG"), "image/png") && !strcmp(mm_type_for("noext"), "application/octet-stream"));
+    }
 
     /* writing: what is built is read back to the same */
     {

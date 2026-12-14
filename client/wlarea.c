@@ -112,10 +112,10 @@ static void layout(struct wlarea *a, int width)
                 a->lcap = nc;
             }
             size_t len = fit;
-            while (len > 0 && t[q + len - 1] == ' ')
-                len--;
             size_t nx = q + fit;
             bool last = nx >= e;
+            while (!last && len > 0 && t[q + len - 1] == ' ')    /* (spaces typed at the end of a line stay: the caret moves over them) */
+                len--;
             if (last)
                 nx = e < n ? e + 1 : e + 1;                     /* past the line end (or the end of the text) */
             a->ln[a->nln++] = (struct wlarea_line){ (int)q, (int)len, (int)nx };
@@ -153,9 +153,9 @@ static int line_of(const struct wlarea *a, size_t pos)
 
 static int caret_x(const struct wlarea *a, int li)
 {
-    size_t off = (size_t)a->ln[li].off, end = off + (size_t)a->ln[li].len;
-    size_t p = a->cur < off ? off : a->cur > end ? end : a->cur;
-    return span_w(a->text ? a->text : "", off, p);
+    size_t off = (size_t)a->ln[li].off;
+    int x = span_w(a->text ? a->text : "", off, a->cur < off ? off : a->cur);
+    return x > a->lw ? a->lw : x;                       /* (the blanks where a line was wrapped hang past its end) */
 }
 
 static void keep_in_view(struct wlarea *a, int width, int visible)

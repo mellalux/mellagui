@@ -18,7 +18,10 @@
  * needs the rights polkit gives: without them the program shows systemd's refusal. $MELLAGUI_SYSTEMCTL / $MELLAGUI_JOURNALCTL name other
  * programs (the tests use stand-ins).
  *
- * Tab switches between the two lists, Q or Esc (with no filter) closes.
+ * Logs: the log of the desktop ($MELLAGUI_LOG_FILE, else ~/.local/state/mellagui/mellagui.log), followed while its end is in view.
+ * E shows only warnings and errors, L the run before this one (.log.1), C copies the lines shown, / filters.
+ *
+ * Tab switches between the three lists, Q or Esc (with no filter) closes.
  */
 #include <ctype.h>
 #include <dirent.h>
@@ -102,7 +105,7 @@ struct svc {
 };
 
 enum sortkey { S_CPU, S_MEM, S_PID, S_NAME, S_USER };
-enum tab { T_PROCS, T_SVCS };
+enum tab { T_PROCS, T_SVCS, T_LOGS };
 enum confirm { C_NONE, C_TERM, C_KILL, C_SVC_STOP };
 
 struct vlist {
@@ -142,6 +145,10 @@ struct app {
     char **log;
     int nlog, logtop, logx;
     char log_unit[96];
+    /* the desktop's log (tab Logs; the lines are in log[] as the journal's are) */
+    bool errors_only, prev_run;
+    off_t log_size;
+    struct timespec log_mtime;
     /* input */
     char filter[96];
     bool ffocus;
@@ -726,6 +733,131 @@ static void log_free(struct app *a)
     a->nlog = 0;
 }
 
+/* 2 = an error, 1 = a warning, 0 = anything else: the compositor's own lines say it, the programs' are guessed from their words. */
+static int severity(const char *line)
+{
+    if (strstr(line, " INFO ") || strstr(line, " DEBUG ") || strstr(line, " TRACE "))
+        return 0;
+    if (strstr(line, " WARN "))
+        return 1;
+    if (strcasestr(line, "error") || strcasestr(line, "fail") || strcasestr(line, "sanitizer") || strcasestr(line, "segmentation") ||
+        strcasestr(line, "abort"))
+        return 2;
+    return strcasestr(line, "warn") ? 1 : 0;
+}
+
+/* Terminal colours and other control bytes out of a line, in place. */
+static void clean_line(char *s)
+{
+    char *d = s;
+    for (const char *p = s; *p; p++) {
+        if (*p == 27) {
+            if (p[1] == '[') {
+                for (p += 2; *p && !(*p >= '@' && *p <= '~'); p++)
+                    ;
+                if (!*p)
+                    break;
+            }
+            continue;
+        }
+        if (*p == '\t')
+            *d++ = ' ';
+        else if ((unsigned char)*p >= 32)
+            *d++ = *p;
+    }
+    *d = 0;
+}
+
+static void desk_log_path(const struct app *a, char *out, size_t n)
+{
+    const char *f = getenv("MELLAGUI_LOG_FILE"), *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+    char base[1024];
+    if (f && *f)
+        snprintf(base, sizeof(base), "%s", f);
+    else if (state && state[0] == '/')
+        snprintf(base, sizeof(base), "%s/mellagui/mellagui.log", state);
+    else
+        snprintf(base, sizeof(base), "%s/.local/state/mellagui/mellagui.log", home ? home : "");
+    snprintf(out, n, "%s%s", base, a->prev_run ? ".1" : "");
+}
+
+#define LOG_TAIL (256 * 1024)
+
+/* The newest MAX_LOG lines that pass the filter, out of the file's last LOG_TAIL bytes. The view stays at the end if it was there. */
+static void read_desk_log(struct app *a, bool to_end)
+{
+    int rows = list_rows(a);
+    to_end = to_end || a->logtop >= a->nlog - rows;
+    log_free(a);
+    char path[1040];
+    desk_log_path(a, path, sizeof(path));
+    a->log_size = -1;
+    a->log = calloc(MAX_LOG, sizeof(char *));
+    if (!a->log)
+        return;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) < 0) {
+        a->log[a->nlog++] = strdup(a->prev_run ? "(no log of an earlier run)" : "(no log yet: a session on the screen writes one, from its next start)");
+        if (fd >= 0)
+            close(fd);
+        a->logtop = 0;
+        return;
+    }
+    a->log_size = st.st_size;
+    a->log_mtime = st.st_mtim;
+    off_t from = st.st_size > LOG_TAIL ? st.st_size - LOG_TAIL : 0;
+    char *buf = malloc(LOG_TAIL + 1);
+    ssize_t got = buf ? pread(fd, buf, LOG_TAIL, from) : 0;
+    close(fd);
+    if (got > 0) {
+        buf[got] = 0;
+        char *s = buf;
+        if (from > 0 && strchr(s, '\n'))
+            s = strchr(s, '\n') + 1;                                     /* (a line that was cut) */
+        int first = 0;                                                  /* a ring: the oldest of the MAX_LOG kept */
+        while (s < buf + got) {
+            char *end = memchr(s, '\n', (size_t)(buf + got - s));
+            if (end)
+                *end = 0;
+            char *next = end ? end + 1 : buf + got;
+            clean_line(s);
+            if ((!a->errors_only || severity(s)) && contains_ci(s, a->filter)) {
+                if (a->nlog < MAX_LOG) {
+                    a->log[a->nlog++] = strdup(s);
+                } else {
+                    free(a->log[first]);
+                    a->log[first] = strdup(s);
+                    first = (first + 1) % MAX_LOG;
+                }
+            }
+            s = next;
+        }
+        if (first) {                                                    /* the ring straightened */
+            char **t = calloc(MAX_LOG, sizeof(char *));
+            if (t) {
+                for (int i = 0; i < a->nlog; i++)
+                    t[i] = a->log[(first + i) % a->nlog];
+                free(a->log);
+                a->log = t;
+            }
+        }
+    }
+    free(buf);
+    if (to_end)
+        a->logtop = LM_MAX(a->nlog - rows, 0);
+    a->win.redraw = true;
+}
+
+static void poll_desk_log(struct app *a)
+{
+    char path[1040];
+    desk_log_path(a, path, sizeof(path));
+    struct stat st;
+    if (stat(path, &st) == 0 && (st.st_size != a->log_size || st.st_mtim.tv_sec != a->log_mtime.tv_sec || st.st_mtim.tv_nsec != a->log_mtime.tv_nsec))
+        read_desk_log(a, false);
+}
+
 static void read_log(struct app *a)
 {
     log_free(a);
@@ -769,6 +901,8 @@ static void refresh(struct app *a)
     read_procs(a);
     rebuild_procs(a, false);
     a->next_refresh = now_ms() + REFRESH_MS;
+    if (a->tab == T_LOGS)
+        poll_desk_log(a);
     a->win.redraw = true;
 }
 
@@ -860,6 +994,10 @@ static void switch_tab(struct app *a, enum tab t)
     a->confirm = C_NONE;
     if (t == T_SVCS && !a->s)
         read_services(a);
+    if (t == T_LOGS) {
+        a->logx = 0;
+        read_desk_log(a, true);
+    }
     a->win.redraw = true;
 }
 
@@ -881,9 +1019,26 @@ static void copy_text(struct app *a, const char *what, const char *text)
     msg(a, "Copied %s", what);
 }
 
+static void copy_log(struct app *a)
+{
+    size_t n = 1;
+    for (int i = 0; i < a->nlog; i++)
+        n += strlen(a->log[i]) + 1;
+    char *t = malloc(n), *d = t;
+    if (!t)
+        return;
+    for (int i = 0; i < a->nlog; i++) {
+        d = stpcpy(d, a->log[i]);
+        *d++ = '\n';
+    }
+    *d = 0;
+    copy_text(a, "the lines", t);
+    free(t);
+}
+
 /* ---- buttons ----------------------------------------------------------------------------------------------------------- */
 
-enum btn_id { B_TAB_PROCS, B_TAB_SVCS, B_END, B_KILL, B_PAUSE, B_GO, B_MINE, B_START, B_STOP, B_RESTART, B_LOG, B_SCOPE, B_BACK, B_RELOAD, N_BTN };
+enum btn_id { B_TAB_PROCS, B_TAB_SVCS, B_END, B_KILL, B_PAUSE, B_GO, B_MINE, B_START, B_STOP, B_RESTART, B_LOG, B_SCOPE, B_BACK, B_RELOAD, B_TAB_LOGS, B_ERRORS, B_PREV, B_COPY, N_BTN };
 
 struct btn {
     enum btn_id id;
@@ -901,8 +1056,13 @@ static int build_buttons(const struct app *a, struct btn *b)
     int nd = 0;
     bool procs = a->tab == T_PROCS, has = procs ? selected_proc(a) != NULL : selected_svc(a) != NULL;
     defs[nd++] = (struct def){ B_TAB_PROCS, "Processes", lm_theme.btn_blue, lm_theme.btn_blue_lit, procs, true };
-    defs[nd++] = (struct def){ B_TAB_SVCS, "Services", lm_theme.btn_blue, lm_theme.btn_blue_lit, !procs, true };
-    if (a->logview) {
+    defs[nd++] = (struct def){ B_TAB_SVCS, "Services", lm_theme.btn_blue, lm_theme.btn_blue_lit, a->tab == T_SVCS, true };
+    defs[nd++] = (struct def){ B_TAB_LOGS, "Logs", lm_theme.btn_blue, lm_theme.btn_blue_lit, a->tab == T_LOGS, true };
+    if (a->tab == T_LOGS) {
+        defs[nd++] = (struct def){ B_ERRORS, "Errors", lm_theme.btn_amber, lm_theme.btn_amber_lit, a->errors_only, true };
+        defs[nd++] = (struct def){ B_PREV, "Last run", lm_theme.btn_purple, lm_theme.btn_purple_lit, a->prev_run, true };
+        defs[nd++] = (struct def){ B_COPY, "Copy", lm_theme.btn_teal, lm_theme.btn_teal_lit, false, a->nlog > 0 };
+    } else if (a->logview) {
         defs[nd++] = (struct def){ B_BACK, "Back", lm_theme.btn_grey, lm_theme.btn_grey_lit, false, true };
         defs[nd++] = (struct def){ B_RELOAD, "Reload", lm_theme.btn_teal, lm_theme.btn_teal_lit, false, true };
     } else if (procs) {
@@ -915,7 +1075,7 @@ static int build_buttons(const struct app *a, struct btn *b)
         defs[nd++] = (struct def){ B_START, "Start", lm_theme.btn_green, lm_theme.btn_green_lit, false, has };
         defs[nd++] = (struct def){ B_STOP, "Stop", lm_theme.btn_red, lm_theme.btn_red_lit, false, has };
         defs[nd++] = (struct def){ B_RESTART, "Restart", lm_theme.btn_amber, lm_theme.btn_amber_lit, false, has };
-        defs[nd++] = (struct def){ B_LOG, "Log", lm_theme.btn_teal, lm_theme.btn_teal_lit, false, has };
+        defs[nd++] = (struct def){ B_LOG, "Journal", lm_theme.btn_teal, lm_theme.btn_teal_lit, false, has };
         defs[nd++] = (struct def){ B_SCOPE, a->user_scope ? "User" : "System", lm_theme.btn_purple, lm_theme.btn_purple_lit, a->user_scope, true };
         defs[nd++] = (struct def){ B_RELOAD, "Reload", lm_theme.btn_grey, lm_theme.btn_grey_lit, false, true };
     }
@@ -928,7 +1088,7 @@ static int build_buttons(const struct app *a, struct btn *b)
         b[n].hover = defs[i].on ? lm_mix_rgb(defs[i].hover, 0xffffff, 0.25) : defs[i].hover;
         b[n].on = defs[i].on;
         b[n].enabled = defs[i].enabled;
-        x += b[n].w + 6 + (i == 1 ? 14 : 0);                            /* a gap after the tabs */
+        x += b[n].w + 6 + (i == 2 ? 14 : 0);                            /* a gap after the tabs */
         n++;
     }
     return n;
@@ -959,6 +1119,10 @@ static void press_button(struct app *a, enum btn_id id)
     switch (id) {
     case B_TAB_PROCS: switch_tab(a, T_PROCS); break;
     case B_TAB_SVCS: switch_tab(a, T_SVCS); break;
+    case B_TAB_LOGS: switch_tab(a, T_LOGS); break;
+    case B_ERRORS: a->errors_only = !a->errors_only; read_desk_log(a, true); break;
+    case B_PREV: a->prev_run = !a->prev_run; read_desk_log(a, true); break;
+    case B_COPY: copy_log(a); break;
     case B_END: ask(a, C_TERM); break;
     case B_KILL: ask(a, C_KILL); break;
     case B_PAUSE: send_signal(a, SIGSTOP, "Paused"); break;
@@ -1182,8 +1346,12 @@ static void paint_log(struct app *a, struct wlwin *w)
     int y = HEAD_H + TOOL_H;
     char t[300];
     wlwin_fill(w, 0, y, w->bw, COLH_H, COL_BAR);
-    snprintf(t, sizeof(t), "Journal of %s%s   (%d lines; Up / Down / PgUp / PgDn, Left / Right, R reads again, Esc goes back)", a->log_unit,
-             a->user_scope ? " (user)" : "", a->nlog);
+    if (a->tab == T_LOGS)
+        snprintf(t, sizeof(t), "%s%s   (%d lines; E errors only, L last run, C copy, / filter)",
+                 a->prev_run ? "The run before this one" : "This run", a->errors_only ? ", warnings and errors" : "", a->nlog);
+    else
+        snprintf(t, sizeof(t), "Journal of %s%s   (%d lines; Up / Down / PgUp / PgDn, Left / Right, R reads again, Esc goes back)", a->log_unit,
+                 a->user_scope ? " (user)" : "", a->nlog);
     wlwin_text(w, PAD, y + 2, t, 1, COL_TEXT, w->bw - 2 * PAD);
     y += COLH_H;
     int rows = list_rows(a);
@@ -1193,7 +1361,8 @@ static void paint_log(struct app *a, struct wlwin *w)
         const char *line = a->log[a->logtop + r];
         size_t l = strlen(line);
         size_t skip = LM_MIN((size_t)a->logx, l);
-        uint32_t col = strcasestr(line, "fail") || strcasestr(line, "error") ? lm_theme.error : strcasestr(line, "warn") ? lm_theme.warn : COL_TEXT;
+        int sev = severity(line);
+        uint32_t col = sev == 2 ? lm_theme.error : sev == 1 ? lm_theme.warn : COL_TEXT;
         wlwin_text_cells(w, PAD, y + r * ROW_H + 1, line + skip, 1, col, w->bw - 2 * PAD);    /* a log: columns, and logx scrolls by characters */
     }
     paint_scrollbar(a, w, a->nlog, a->logtop);
@@ -1213,6 +1382,10 @@ static void top_rail(const struct app *a, struct wlrail *L)
         switch (b[i].id) {
         case B_TAB_PROCS: t = "Pr"; break;
         case B_TAB_SVCS: t = "Sv"; break;
+        case B_TAB_LOGS: t = "Lo"; break;
+        case B_ERRORS: t = "Er"; break;
+        case B_PREV: t = "Pv"; break;
+        case B_COPY: t = "Cp"; break;
         case B_BACK: t = "<"; break;
         case B_RELOAD: t = "Rl"; break;
         case B_END: t = "End"; break;
@@ -1227,7 +1400,7 @@ static void top_rail(const struct app *a, struct wlrail *L)
         case B_SCOPE: t = b[i].label[0] == 'U' ? "Us" : "Sy"; break;
         default: break;
         }
-        L->it[i] = (struct wlrail_item){ .tip = b[i].label, .text = t, .base = b[i].base, .lite = b[i].hover, .show = true, .idle = !b[i].enabled, .gap = i == 2 };
+        L->it[i] = (struct wlrail_item){ .tip = b[i].label, .text = t, .base = b[i].base, .lite = b[i].hover, .show = true, .idle = !b[i].enabled, .gap = i == 3 };
     }
 }
 
@@ -1288,7 +1461,7 @@ static void paint(struct wlwin *w)
     int n = build_buttons(a, b);
     for (int i = 0; i < n && !g_rail; i++)
         draw_rbtn(w, &b[i], a->hover == i);
-    if (a->logview)
+    if (a->logview || a->tab == T_LOGS)
         paint_log(a, w);
     else if (a->tab == T_PROCS)
         paint_procs(a, w);
@@ -1306,8 +1479,13 @@ static void paint(struct wlwin *w)
         snprintf(line, sizeof(line), "%d of %d processes%s%s   / filters   T end   K kill   S pause   R go on   U mine   C M P N sort   Tab services",
                  a->nshown, a->np, a->mine ? " (yours)" : "", a->paused ? "   REFRESH STOPPED (Space)" : "");
         wlwin_text(w, PAD, sy + 4, line, 1, COL_DIM, w->bw - 2 * PAD);
+    } else if (a->tab == T_LOGS) {
+        char path[1040];
+        desk_log_path(a, path, sizeof(path));
+        snprintf(line, sizeof(line), "%.360s   Tab processes", path);
+        wlwin_text(w, PAD, sy + 4, line, 1, COL_DIM, w->bw - 2 * PAD);
     } else {
-        snprintf(line, sizeof(line), "%d of %d services%s   S start   X stop   R restart   E enable   D disable   Enter log   U %s   Tab processes", a->nsshown,
+        snprintf(line, sizeof(line), "%d of %d services%s   S start   X stop   R restart   E enable   D disable   Enter log   U %s   Tab logs", a->nsshown,
                  a->ns, a->user_scope ? " (user session)" : "", a->user_scope ? "system" : "user");
         wlwin_text(w, PAD, sy + 4, line, 1, COL_DIM, w->bw - 2 * PAD);
     }
@@ -1323,6 +1501,11 @@ static void paint(struct wlwin *w)
 
 /* ---- input ----------------------------------------------------------------------------------------------------------------- */
 
+static bool in_log(const struct app *a)
+{
+    return a->logview || a->tab == T_LOGS;
+}
+
 static struct vlist *cur_view(struct app *a)
 {
     return a->tab == T_PROCS ? &a->pv : &a->sv;
@@ -1330,13 +1513,13 @@ static struct vlist *cur_view(struct app *a)
 
 static int cur_total(const struct app *a)
 {
-    return a->logview ? a->nlog : a->tab == T_PROCS ? a->nshown : a->nsshown;
+    return a->logview || a->tab == T_LOGS ? a->nlog : a->tab == T_PROCS ? a->nshown : a->nsshown;
 }
 
 static void select_row(struct app *a, int row)
 {
     struct vlist *v = cur_view(a);
-    if (a->logview) {
+    if (in_log(a)) {
         a->logtop = LM_CLAMP(row, 0, LM_MAX(a->nlog - list_rows(a), 0));
         a->win.redraw = true;
         return;
@@ -1457,11 +1640,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         }
         if (a->sb_drag) {
             int total = cur_total(a), rows = list_rows(a), ty, th;
-            if (scrollbar_geom(a, total, a->logview ? a->logtop : cur_view(a)->top, &ty, &th)) {
+            if (scrollbar_geom(a, total, in_log(a) ? a->logtop : cur_view(a)->top, &ty, &th)) {
                 int area = rows * ROW_H - th, y0 = HEAD_H + TOOL_H + COLH_H;
                 int top = area > 0 ? (int)((a->py - a->sb_grab - y0) * (total - rows) / area) : 0;
                 top = LM_CLAMP(top, 0, LM_MAX(total - rows, 0));
-                if (a->logview)
+                if (in_log(a))
                     a->logtop = top;
                 else
                     cur_view(a)->top = top;
@@ -1506,14 +1689,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             break;
         }
         int total = cur_total(a), ty, th;
-        if (left && a->px >= w->bw - sbw && scrollbar_geom(a, total, a->logview ? a->logtop : cur_view(a)->top, &ty, &th) && a->py >= HEAD_H + TOOL_H + COLH_H &&
+        if (left && a->px >= w->bw - sbw && scrollbar_geom(a, total, in_log(a) ? a->logtop : cur_view(a)->top, &ty, &th) && a->py >= HEAD_H + TOOL_H + COLH_H &&
             a->py < HEAD_H + TOOL_H + COLH_H + list_rows(a) * ROW_H) {
             if (a->py >= ty && a->py < ty + th) {
                 a->sb_drag = true;
                 a->sb_grab = (int)a->py - ty;
             } else {                                                    /* beside the thumb: a page */
                 int page = list_rows(a) - 1;
-                if (a->logview)
+                if (in_log(a))
                     select_row(a, a->logtop + (a->py < ty ? -page : page));
                 else {
                     cur_view(a)->top = LM_CLAMP(cur_view(a)->top + (a->py < ty ? -page : page), 0, LM_MAX(total - list_rows(a), 0));
@@ -1522,14 +1705,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             }
             break;
         }
-        if (a->py >= HEAD_H + TOOL_H && a->py < HEAD_H + TOOL_H + COLH_H && left && a->tab == T_PROCS && !a->logview) {    /* the column heads sort */
+        if (a->py >= HEAD_H + TOOL_H && a->py < HEAD_H + TOOL_H + COLH_H && left && a->tab == T_PROCS) {    /* the column heads sort */
             int k = sort_column_at((int)a->px);
             if (k >= 0)
                 set_sort(a, (enum sortkey)k);
             break;
         }
         int r = row_at(a, a->py);
-        if ((left || right) && r >= 0 && !a->logview) {
+        if ((left || right) && r >= 0 && !in_log(a)) {
             struct vlist *v = cur_view(a);
             int i = v->top + r;
             if (i < total) {
@@ -1556,7 +1739,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         if (args[1].u == 0) {
             double v = lm_fixed_to_double(args[2].f);
             int step = v > 0 ? 3 : v < 0 ? -3 : 0;
-            if (a->logview)
+            if (in_log(a))
                 select_row(a, a->logtop + step);
             else {
                 struct vlist *vl = cur_view(a);
@@ -1602,8 +1785,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         }
         if (a->tab == T_PROCS)
             rebuild_procs(a, true);
-        else
+        else if (a->tab == T_SVCS)
             rebuild_svcs(a, true);
+        else
+            read_desk_log(a, true);
         return;
     }
     if (a->logview) {
@@ -1631,6 +1816,44 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         return;
     }
     int page = LM_MAX(list_rows(a) - 1, 1);
+    if (a->tab == T_LOGS) {
+        if (ks == LM_KS_Down)
+            select_row(a, a->logtop + 1);
+        else if (ks == LM_KS_Up)
+            select_row(a, a->logtop - 1);
+        else if (ks == LM_KS_Page_Down || c == ' ')
+            select_row(a, a->logtop + page);
+        else if (ks == LM_KS_Page_Up)
+            select_row(a, a->logtop - page);
+        else if (ks == LM_KS_Home)
+            select_row(a, 0);
+        else if (ks == LM_KS_End)
+            select_row(a, a->nlog);
+        else if (ks == LM_KS_Right)
+            a->logx += 8;
+        else if (ks == LM_KS_Left)
+            a->logx = LM_MAX(a->logx - 8, 0);
+        else if (c == 'e' || c == 'E')
+            press_button(a, B_ERRORS);
+        else if (c == 'l' || c == 'L')
+            press_button(a, B_PREV);
+        else if (c == 'c' || c == 'C')
+            copy_log(a);
+        else if (c == '/' || (ctrl && (ks == 'f' || ks == 'F'))) {
+            a->ffocus = true;
+            wltext_end(a->filter);
+        } else if (ks == LM_KS_Escape && a->filter[0]) {
+            a->filter[0] = 0;
+            read_desk_log(a, true);
+        } else if (ks == LM_KS_Escape || c == 'q' || c == 'Q') {
+            w->running = false;
+        } else if (ks == LM_KS_Tab || c == '1') {
+            switch_tab(a, T_PROCS);
+        } else if (c == '2') {
+            switch_tab(a, T_SVCS);
+        }
+        return;
+    }
     struct vlist *v = cur_view(a);
     if (ctrl && (c == 0) && (ks == 'f' || ks == 'F')) {
         a->ffocus = true;
@@ -1651,7 +1874,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     case LM_KS_Page_Down: select_row(a, v->sel + page); return;
     case LM_KS_Home: select_row(a, 0); return;
     case LM_KS_End: select_row(a, cur_total(a) - 1); return;
-    case LM_KS_Tab: switch_tab(a, a->tab == T_PROCS ? T_SVCS : T_PROCS); return;
+    case LM_KS_Tab: switch_tab(a, a->tab == T_PROCS ? T_SVCS : T_LOGS); return;
     case LM_KS_Delete: if (a->tab == T_PROCS) ask(a, shift ? C_KILL : C_TERM); return;
     case LM_KS_Return:
     case LM_KS_KP_Enter: if (a->tab == T_SVCS) open_log(a); return;
@@ -1664,6 +1887,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     case 'q': case 'Q': w->running = false; return;
     case '1': switch_tab(a, T_PROCS); return;
     case '2': switch_tab(a, T_SVCS); return;
+    case '3': switch_tab(a, T_LOGS); return;
     case ' ': if (a->tab == T_PROCS) { a->paused = !a->paused; if (!a->paused) a->next_refresh = 0; } return;
     default: break;
     }
@@ -1732,6 +1956,11 @@ static int selftest(void)
     CHECK(!parse_unit_line("LOAD   = Reflects whether the unit definition was properly loaded.", &s));
     CHECK(!parse_unit_line("", &s));
     CHECK(contains_ci("Firefox", "FIRE") && !contains_ci("Firefox", "chrome") && contains_ci("x", ""));
+    CHECK(severity("10:00:00.000 ERROR main.c:1: x") == 2 && severity("10:00:00.000 WARN  loop.c:1: stall") == 1);
+    CHECK(severity("10:00:00.000 INFO  a.c:1: no error here") == 0 && severity("foo: cannot open: Error 5") == 2 && severity("hello") == 0);
+    char colored[] = "\033[1;31mred\033[0m\tx\r";
+    clean_line(colored);
+    CHECK(!strcmp(colored, "red x"));
     CHECK(rank_active("failed") < rank_active("active") && rank_active("active") < rank_active("inactive"));
     {                                                                   /* a refresh on a timer must leave a scrolled list where it is */
         static struct app a;

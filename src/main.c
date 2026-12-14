@@ -75,7 +75,8 @@ static const char *usage_text =
     "  --output WxH             headless: one more output (repeatable, up to 3), to the right of the first one (testing)\n"
     "  --control PATH           headless control socket (testing)\n"
     "  --log-level LEVEL        error|warn|info|debug|trace\n"
-    "  --log-file PATH          additionally append the log to PATH\n"
+    "  --log-file PATH          additionally append the log to PATH; none = no log file. Without this option a session on the\n"
+    "                           screen logs to ~/.local/state/mellagui/mellagui.log (the last run: .log.1)\n"
     "  --settings FILE          where the settings panel saves (and the start reads) the user settings; \"none\" = nowhere\n"
     "                           (default drm: $XDG_CONFIG_HOME/mellagui/settings.conf, headless: none); options below win\n"
     "  --clipboard-file FILE    where the clipboard history is kept between runs (private file, newest entry first); \"none\" = nowhere\n"
@@ -322,6 +323,56 @@ static void sig_reload(int signo, void *data)
 {
     (void)signo;
     reload_config(data, false);
+}
+
+/* ---- the log of the desktop ------------------------------------------------------------------------------------------- */
+
+#define LOG_MAX_BYTES (8L << 20)
+
+static char g_log_path[1024];
+
+static void log_trim_timer(void *data)
+{
+    (void)data;
+    lm_log_trim(g_log_path, LOG_MAX_BYTES);
+}
+
+/* On the real screen the log goes to a file without being asked for (--log-file none: no). Where it is, is told to the
+ * programs in MELLAGUI_LOG_FILE (mellagui-top shows it). Returns the terminal that stderr was, or -1. */
+static int log_setup(struct lm_config *cfg)
+{
+    const char *host = getenv("WAYLAND_DISPLAY");
+    bool screen = !strcmp(cfg->backend, "drm") || (!strcmp(cfg->backend, "auto") && !(host && *host));
+    bool none = cfg->log_file && !strcmp(cfg->log_file, "none");
+    int tty = -1;
+    g_log_path[0] = 0;
+    if (none) {
+        cfg->log_file = NULL;
+    } else if (cfg->log_file) {
+        if (lm_log_set_file(cfg->log_file) < 0)
+            fprintf(stderr, "mellagui: cannot open log file %s: %s\n", cfg->log_file, strerror(errno));
+        else if (cfg->log_file[0] == '/')
+            snprintf(g_log_path, sizeof(g_log_path), "%s", cfg->log_file);
+    } else if ((screen && !cfg->kiosk) || getenv("MELLAGUI_AUTO_LOG")) {
+        const char *state = getenv("XDG_STATE_HOME"), *home = getenv("HOME");
+        int n = state && state[0] == '/' ? snprintf(g_log_path, sizeof(g_log_path), "%s/mellagui/mellagui.log", state)
+              : home && home[0] == '/' ? snprintf(g_log_path, sizeof(g_log_path), "%s/.local/state/mellagui/mellagui.log", home) : -1;
+        if (n < 0 || (size_t)n >= sizeof(g_log_path)) {
+            g_log_path[0] = 0;
+        } else {
+            if (isatty(STDERR_FILENO))
+                fprintf(stderr, "mellagui: the log is in %s\n", g_log_path);
+            if (lm_log_start_run(g_log_path, &tty) < 0) {
+                fprintf(stderr, "mellagui: cannot open log file %s: %s\n", g_log_path, strerror(errno));
+                g_log_path[0] = 0;
+            }
+        }
+    }
+    if (g_log_path[0])
+        setenv("MELLAGUI_LOG_FILE", g_log_path, 1);
+    else
+        unsetenv("MELLAGUI_LOG_FILE");                  /* (a session inside a session: not the outer one's) */
+    return tty;
 }
 
 int main(int argc, char **argv)
@@ -605,8 +656,6 @@ int main(int argc, char **argv)
     lm_launch_resolve(&cfg);                  /* terminal / run / settings / view commands */
     lm_dock_resolve();                        /* the dock's buttons (after the commands are known: @terminal ...) */
     lm_log_set_level((enum lm_log_level)cfg.log_level);
-    if (cfg.log_file && lm_log_set_file(cfg.log_file) < 0)
-        fprintf(stderr, "mellagui: cannot open log file %s: %s\n", cfg.log_file, strerror(errno));
 
     if (!ensure_runtime_dir()) {
         fprintf(stderr, "mellagui: XDG_RUNTIME_DIR is not set and /run/user/%u does not exist.\n"
@@ -615,6 +664,7 @@ int main(int argc, char **argv)
         return 1;
     }
     signal(SIGPIPE, SIG_IGN);
+    int log_tty = log_setup(&cfg);
 
     int rc = 1;
     struct lm_loop *loop = lm_loop_create();
@@ -625,6 +675,11 @@ int main(int argc, char **argv)
     {
         const char *sm = getenv("MELLAGUI_STALL_MS");
         lm_loop_set_stall_ms(loop, sm && *sm ? (unsigned)atoi(sm) : 16);       /* a callback of the loop that takes longer than a frame is logged (loop.h) */
+    }
+    if (g_log_path[0]) {
+        struct lm_timer *lt = lm_loop_add_timer(loop, log_trim_timer, NULL);
+        if (lt)
+            lm_timer_arm_ms(lt, 60000, 60000);
     }
     lm_work_init(loop);                                                  /* the worker thread: what waits for a program runs there (worker.h) */
     struct lm_server *srv = lm_server_create(loop, &cfg);
@@ -835,6 +890,8 @@ out:
     lm_server_destroy(srv);
     lm_loop_destroy(loop);
     lm_log_close();
+    if (rc && log_tty >= 0)                             /* what went wrong is in the file, not on the console it was started from */
+        dprintf(log_tty, "mellagui: it ended with an error; see %s\n", g_log_path);
     (void)g_srv;
     return rc;
 }

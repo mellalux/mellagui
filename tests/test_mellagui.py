@@ -76,7 +76,7 @@ def setUpModule():
     os.environ['MELLAGUI_EDIT_RAIL'] = '0'
     os.environ['MELLAGUI_TERM_STATUS'] = '0'                          # (the terminal's status bar changes its height; TestTerminalTabs turns it on)
     os.environ['MELLAGUI_FONT'] = 'bitmap'                           # the pixel tests know the built-in 8x16 font (TestFont picks others)
-    for leaked in ('MELLAGUI_FONT_UI', 'MELLAGUI_CONFIG'):           # the tests may run inside a MellaGUI session, which exports its own choices to every program it starts:
+    for leaked in ('MELLAGUI_FONT_UI', 'MELLAGUI_CONFIG', 'MELLAGUI_LOG_FILE', 'MELLAGUI_AUTO_LOG'):           # the tests may run inside a MellaGUI session, which exports its own choices to every program it starts:
         os.environ.pop(leaked, None)                                  # (the labels' font would win over a test's `ui = mono`, and a program started by hand would read the real config)
     os.environ['MELLAGUI_ICON_PATH'] = os.path.join(tmp, 'no-icons')  # the dock finds no icons of programs installed on this machine
     os.environ['MELLAGUI_APPS_DIRS'] = os.path.join(tmp, 'no-apps')    # the launcher's search finds none of the programs and files of this machine
@@ -18796,6 +18796,24 @@ class TestTop(Base):
         self.assertIn('systemctl --no-ask-password start gamma-system.service', self.calls())
         self.assertIsNone(p.poll())
 
+    def test_the_logs_tab_shows_the_desktop_log(self):
+        d = tempfile.mkdtemp(prefix='toplog-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        log = os.path.join(d, 'mellagui.log')
+        with open(log, 'w') as f:
+            f.write('10:00:00.000 INFO  a.c:1: quiet\n10:00:00.001 ERROR a.c:2: loud\n')
+        ctl.cmd('clip clear')
+        p = self.start(MELLAGUI_LOG_FILE=log)
+        ctl.tap(4)                                                                # "3": the logs
+        time.sleep(0.4)
+        ctl.tap(18)                                                               # "e": warnings and errors only
+        ctl.tap(KEY_C)                                                            # "c": what is shown goes to the clipboard
+        time.sleep(0.4)
+        self.assertIsNone(p.poll())
+        r = ctl.cmd('clip')
+        self.assertIn('loud', ' '.join(r))
+        self.assertNotIn('quiet', ' '.join(r))
+
     def test_q_closes_it(self):
         p = self.start()
         ctl.tap(KEY_Q)
@@ -35516,6 +35534,25 @@ class TestLauncherDefaults(Base):
             self.skipTest('mellagui-settings not built')
         r = subprocess.run([exe, '--selftest'], capture_output=True, timeout=20)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class TestAutoLog(Base):
+    """The log file of a session: on the screen by itself, in the tests with MELLAGUI_AUTO_LOG."""
+
+    def test_a_run_writes_its_log_and_keeps_the_one_before(self):
+        d = tempfile.mkdtemp(prefix='autolog-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        log = os.path.join(d, 'state', 'mellagui', 'mellagui.log')
+        env = dict(os.environ, XDG_RUNTIME_DIR=d, XDG_STATE_HOME=os.path.join(d, 'state'), MELLAGUI_AUTO_LOG='1')
+        cmd = [BIN, '--backend', 'headless', '--size', '320x200', '--socket', 'autolog', '--config', 'none', '--settings', 'none',
+               '--timeout', '1', '--exec', 'echo "$MELLAGUI_LOG_FILE" > ' + os.path.join(d, 'env')]
+        for _ in range(2):
+            subprocess.run(cmd, env=env, capture_output=True, timeout=20, check=True)
+        for path in (log, log + '.1'):
+            with open(path) as f:
+                self.assertIn('MellaGUI ready', f.read())
+        with open(os.path.join(d, 'env')) as f:
+            self.assertEqual(f.read().strip(), log)
 
 
 class TestSaver(Base):

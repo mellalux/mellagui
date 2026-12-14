@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -71,6 +72,65 @@ void lm_log_close(void)
     if (g_file_fd >= 0)
         close(g_file_fd);
     g_file_fd = -1;
+}
+
+static void copy_file(const char *from, const char *to)
+{
+    int in = open(from, O_RDONLY | O_CLOEXEC);
+    if (in < 0)
+        return;
+    int out = open(to, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    if (out >= 0) {
+        char buf[65536];
+        ssize_t n;
+        while ((n = read(in, buf, sizeof(buf))) > 0 && write(out, buf, (size_t)n) == n)
+            ;
+        close(out);
+    }
+    close(in);
+}
+
+int lm_log_start_run(const char *path, int *tty)
+{
+    char p[1024], old[1024];
+    *tty = -1;
+    if ((size_t)snprintf(p, sizeof(p), "%s", path) >= sizeof(p) || (size_t)snprintf(old, sizeof(old), "%s.1", path) >= sizeof(old)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+    for (char *s = strchr(p + 1, '/'); s; s = strchr(s + 1, '/')) {
+        *s = 0;
+        (void)mkdir(p, 0700);
+        *s = '/';
+    }
+    (void)rename(path, old);
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return -1;
+    if (!isatty(STDERR_FILENO)) {                   /* someone already keeps stderr (a journal, a file): the lines are added */
+        if (g_file_fd >= 0)
+            close(g_file_fd);
+        g_file_fd = fd;
+        return 0;
+    }
+    *tty = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 3);
+    dup2(fd, STDOUT_FILENO);
+    dup2(fd, STDERR_FILENO);
+    if (fd > STDERR_FILENO)
+        close(fd);
+    g_color = 0;
+    return 0;
+}
+
+void lm_log_trim(const char *path, long max)
+{
+    struct stat st;
+    char old[1024];
+    if (stat(path, &st) < 0 || st.st_size <= max || (size_t)snprintf(old, sizeof(old), "%s.1", path) >= sizeof(old))
+        return;
+    copy_file(path, old);
+    if (truncate(path, 0) < 0)
+        return;
 }
 
 static void write_all(int fd, const char *buf, size_t len)

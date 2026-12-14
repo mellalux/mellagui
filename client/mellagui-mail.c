@@ -40,6 +40,7 @@
 #include "feeds.h"
 #include "events.h"
 #include "mailwatch.h"
+#include "mailthread.h"
 #include "mailedit.h"
 #include "wlpicker.h"
 #include "keymap.h"
@@ -133,7 +134,14 @@ struct app {
     int nfo, fsel, ftop;
     int ntop, nsb_grab;                 /* the News box under the folders: its feeds scrolled */
     struct imap_msg *ms;
-    int nms, msel, mtop;
+    int nms, msel, mtop;                /* (mtop is a row of the list) */
+    bool threads;                       /* conversations ("threads=yes" in mail.conf) */
+    struct mt_row *rows;                /* what the list shows (rows_build) and the conversation of each message */
+    int *th, nrows, rows_cap;
+    uint32_t topen[64];                 /* uids of opened conversations */
+    int ntopen;
+    struct box tbtn;                    /* the list header's button for them */
+    struct box tpbtn;                   /* "Always" / "Stop" beside "Load pictures": this sender's pictures */
     long exists;                        /* the number of messages the server says the folder has */
     long lo_seq;                        /* the lowest message number (of the folder) that is in `ms` */
     bool loading;                       /* a fetch of headers is under way */
@@ -276,6 +284,7 @@ static void conf_read(struct app *a)
     a->nacct = 0;
     a->acur = 0;
     a->no_notify = false;
+    a->threads = false;
     conf_defaults(&a->cf);
     FILE *f = fopen(a->conf_path, "r");
     if (!f)
@@ -304,6 +313,10 @@ static void conf_read(struct app *a)
         }
         if (!strcmp(l, "list-width")) {
             a->lw = atoi(eq);
+            continue;
+        }
+        if (!strcmp(l, "threads")) {
+            a->threads = !strcmp(eq, "yes");
             continue;
         }
         if (!strcmp(l, "notify")) {
@@ -403,6 +416,8 @@ static bool conf_save(struct app *a)
         fprintf(f, "list-width=%d\n", a->lw);
     if (a->no_notify)
         fputs("notify=no\n", f);
+    if (a->threads)
+        fputs("threads=yes\n", f);
     if (a->nacct)
         fprintf(f, "last=%s\n", a->accts[a->acur].acct);
     for (int i = 0; i < a->nacct; i++) {
@@ -670,7 +685,7 @@ static void fetch_range(struct app *a, long lo, long hi)
         return;
     a->loading = true;
     void *c = mkctx(a, 0, (int)(lo > INT_MAX ? INT_MAX : lo));
-    imap_cmd(&a->im, on_headers, c, "FETCH %ld:%ld (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)])", lo, hi);
+    imap_cmd(&a->im, on_headers, c, "FETCH %ld:%ld (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)])", lo, hi);
 }
 
 static void on_headers(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
@@ -907,15 +922,88 @@ static void wrap_body(struct app *a, int width)
     }
 }
 
+/* The senders whose pictures are fetched without asking: mail-pictures beside mail.conf, one address a line. */
+static bool pictures_path(const struct app *a, char *out, size_t n)
+{
+    const char *sl = strrchr(a->conf_path, '/');
+    return sl && (size_t)snprintf(out, n, "%.*s/mail-pictures", (int)(sl - a->conf_path), a->conf_path) < n;
+}
+
+static const char *sender_of_current(const struct app *a)
+{
+    if (a->feed >= 0 || !a->have_cur || a->msel < 0 || a->msel >= a->nms || a->ms[a->msel].uid != a->cur_uid)
+        return "";
+    return a->ms[a->msel].from_addr ? a->ms[a->msel].from_addr : "";
+}
+
+static bool pictures_trusted(const struct app *a, const char *addr)
+{
+    char path[PATH_MAX], line[300];
+    FILE *f = addr[0] && pictures_path(a, path, sizeof(path)) ? fopen(path, "re") : NULL;
+    bool found = false;
+    while (f && !found && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        found = !strcasecmp(line, addr);
+    }
+    if (f)
+        fclose(f);
+    return found;
+}
+
+static bool pictures_trust(const struct app *a, const char *addr, bool on)
+{
+    char path[PATH_MAX], tmp[PATH_MAX + 8], line[300];
+    if (!addr[0] || !pictures_path(a, path, sizeof(path)))
+        return false;
+    snprintf(tmp, sizeof(tmp), "%s~", path);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    FILE *out = fd < 0 ? NULL : fdopen(fd, "w"), *in = out ? fopen(path, "re") : NULL;
+    if (!out) {
+        if (fd >= 0)
+            close(fd);
+        return false;
+    }
+    while (in && fgets(line, sizeof(line), in)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0] && strcasecmp(line, addr))
+            fprintf(out, "%s\n", line);
+    }
+    if (in)
+        fclose(in);
+    if (on)
+        fprintf(out, "%s\n", addr);
+    if (fclose(out) != 0 || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return false;
+    }
+    return true;
+}
+
 static void show_letter(struct app *a, const char *d, size_t l)
 {
     mm_parse(d, l, &a->cur);
     a->have_cur = true;
     mh_open(&a->mh, &a->cur);
+    if (mh_has_remote(&a->mh) && pictures_trusted(a, sender_of_current(a)))
+        mh_load(&a->mh);
     a->as_text = false;
     a->cur_note[0] = 0;
     a->nwl = 0;
     a->wl_w = 0;
+}
+
+static void pictures_always(struct app *a)
+{
+    const char *who = sender_of_current(a);
+    bool on = !pictures_trusted(a, who);
+    if (!pictures_trust(a, who, on)) {
+        say(a, "That could not be saved");
+        return;
+    }
+    if (on)
+        mh_load(&a->mh);
+    say(a, on ? "Pictures of %.80s are always loaded" : "Pictures of %.80s are asked for again", who);
+    a->win.redraw = true;
 }
 
 static void on_body(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
@@ -1023,17 +1111,80 @@ static void open_message(struct app *a, int i)
     a->win.redraw = true;
 }
 
+/* The rows of the list as they are now (made anew wherever they are used: it costs little and they are never out of date). */
+static void rows_build(struct app *a)
+{
+    if (a->nms > a->rows_cap) {
+        struct mt_row *r = realloc(a->rows, sizeof(*r) * (size_t)(a->nms + 64));
+        a->rows = r ? r : a->rows;
+        int *t = realloc(a->th, sizeof(*t) * (size_t)(a->nms + 64));
+        a->th = t ? t : a->th;
+        if (r && t)
+            a->rows_cap = a->nms + 64;
+    }
+    a->nrows = a->nms <= a->rows_cap && a->nms ? mt_rows(a->ms, a->nms, a->threads && a->feed < 0, a->topen, a->ntopen, a->rows, a->th) : 0;
+}
+
+/* The row of message i; a message of a closed conversation is at its first row. */
+static int row_of(const struct app *a, int i)
+{
+    for (int k = 0; k < a->nrows; k++)
+        if (a->rows[k].m == i)
+            return k;
+    for (int k = 0; k < a->nrows && i >= 0 && i < a->nms; k++)
+        if (a->rows[k].m == a->th[i])
+            return k;
+    return -1;
+}
+
+/* Opens (on) or closes the conversation of message i. */
+static void thread_show(struct app *a, int i, bool on)
+{
+    rows_build(a);
+    if (i < 0 || i >= a->nms || !a->nrows)
+        return;
+    int n = 0;
+    for (int o = 0; o < a->ntopen; o++) {                       /* without any mark of this conversation */
+        bool mine = false;
+        for (int j = 0; j < a->nms; j++)
+            mine |= a->th[j] == a->th[i] && a->ms[j].uid == a->topen[o];
+        if (!mine)
+            a->topen[n++] = a->topen[o];
+    }
+    a->ntopen = n;
+    if (on) {
+        if (a->ntopen == (int)LM_ARRAY_LEN(a->topen))
+            memmove(a->topen, a->topen + 1, sizeof(*a->topen) * (size_t)--a->ntopen);
+        a->topen[a->ntopen++] = a->ms[a->th[i]].uid;
+    }
+    rows_build(a);
+    a->win.redraw = true;
+}
+
+static void threads_toggle(struct app *a)
+{
+    a->threads = !a->threads;
+    a->ntopen = 0;
+    a->mtop = 0;
+    conf_save(a);
+    say(a, a->threads ? "Conversations: letters and their answers are one row" : "Every letter has its own row");
+}
+
 static void choose_next(struct app *a, int d)
 {
     if (!a->nms)
         return;
-    int i = a->msel < 0 ? (d > 0 ? 0 : a->nms - 1) : LM_CLAMP(a->msel + d, 0, a->nms - 1);
-    open_message(a, i);
+    rows_build(a);
+    if (!a->nrows)
+        return;
+    int k = row_of(a, a->msel);
+    k = k < 0 ? (d > 0 ? 0 : a->nrows - 1) : LM_CLAMP(k + d, 0, a->nrows - 1);
+    open_message(a, a->rows[k].m);
     int vis = LM_MAX(1, (a->win.bh - STAT_H - HEAD_H - 2 * PAD - 30) / ROW_H);
-    if (i < a->mtop)
-        a->mtop = i;
-    else if (i >= a->mtop + vis)
-        a->mtop = i - vis + 1;
+    if (k < a->mtop)
+        a->mtop = k;
+    else if (k >= a->mtop + vis)
+        a->mtop = k - vis + 1;
 }
 
 /* The trash of this account, -1 when there is none. */
@@ -1226,6 +1377,7 @@ static void feed_list(struct app *a)
         m->from_addr = strdup("");
         m->to = strdup("");
         m->msgid = strdup("");
+        m->ref = strdup("");
         if (subject && !strcmp(subject, it->title)) {
             a->msel = i;
             a->cur_uid = m->uid;                                /* (the open one stays open) */
@@ -1438,7 +1590,7 @@ static void on_search(struct imap *im, bool ok, const char *text, const struct i
             at += (size_t)snprintf(set + at, sizeof(set) - at, "%s%u", i ? "," : "", uid[i]);
         a->loading = true;
         imap_cmd(&a->im, on_headers, mkctx(a, 0, 0),
-                 "UID FETCH %s (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)])", set);
+                 "UID FETCH %s (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)])", set);
         if (n > show)
             say(a, "Showing the newest %d of %d found", show, n);
     }
@@ -1973,10 +2125,11 @@ static int split_at(const struct lay *L, double x, double y)
     return -1;
 }
 
-static void sbar_list(const struct app *a, const struct lay *L, struct wlsbar *s)
+static void sbar_list(struct app *a, const struct lay *L, struct wlsbar *s)
 {
+    rows_build(a);
     int vis = LM_MAX(1, (L->y1 - L->y0 - HEAD_H - 4) / ROW_H);
-    *s = (struct wlsbar){ L->lx + L->lw - wlsbar_w(), L->y0 + HEAD_H, wlsbar_w(), L->y1 - L->y0 - HEAD_H, a->nms + (a->lo_seq > 1 ? 1 : 0), vis, a->mtop };
+    *s = (struct wlsbar){ L->lx + L->lw - wlsbar_w(), L->y0 + HEAD_H, wlsbar_w(), L->y1 - L->y0 - HEAD_H, a->nrows + (a->lo_seq > 1 ? 1 : 0), vis, a->mtop };
 }
 
 /* "News" is a box of its own at the bottom of the folder column: its heading stays, its feeds scroll; at most half of the column. */
@@ -2182,6 +2335,14 @@ static void paint_list(struct app *a, const struct lay *L)
     paint_panel(w, L->lx, L->y0, L->lw, L->y1 - L->y0);
     struct box fb = find_btn(L);
     a->xbtn = (struct box){ 0, 0, 0, 0 };
+    a->tbtn = (struct box){ 0, 0, 0, 0 };
+    if (!a->s_open && a->feed < 0) {
+        a->tbtn = (struct box){ fb.x - fb.w - 6, fb.y, fb.w, fb.h };
+        bool hot = a->has_pointer && in_box(a->tbtn, a->px, a->py);
+        wlwin_drop(w, a->tbtn.x, a->tbtn.y, a->tbtn.w, a->tbtn.h, lm_button_radius(a->tbtn.h / 2), a->threads ? hot ? lm_theme.btn_green_lit : lm_theme.btn_green : hot ? lm_theme.btn_blue_lit : lm_theme.btn_slate);
+        for (int k = 0; k < 3; k++)                             /* a letter and its answers */
+            wlwin_fill(w, a->tbtn.x + (k ? 11 : 6), a->tbtn.y + 6 + k * 5, a->tbtn.w - (k ? 17 : 12), 2, lm_theme.on_colour);
+    }
     bool over = a->has_pointer && in_box(fb, a->px, a->py);
     wlwin_drop(w, fb.x, fb.y, fb.w, fb.h, lm_button_radius(fb.h / 2), a->s_open ? lm_theme.btn_red : over ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
     if (a->s_open) {
@@ -2206,9 +2367,10 @@ static void paint_list(struct app *a, const struct lay *L)
         if (a->exists > 0) {
             char c[40];
             snprintf(c, sizeof(c), "%ld", a->exists);
-            wlwin_text(w, fb.x - 8 - lm_font_text_width(c), L->y0 + (HEAD_H - LM_FONT_H) / 2, c, 1, lm_theme.text_dim, 0);
+            int cr = a->tbtn.w ? a->tbtn.x : fb.x;
+            wlwin_text(w, cr - 8 - lm_font_text_width(c), L->y0 + (HEAD_H - LM_FONT_H) / 2, c, 1, lm_theme.text_dim, 0);
             if (can_empty(a)) {
-                a->xbtn = (struct box){ fb.x - 16 - lm_font_text_width(c) - 66, L->y0 + (HEAD_H - 24) / 2, 66, 24 };
+                a->xbtn = (struct box){ cr - 16 - lm_font_text_width(c) - 66, L->y0 + (HEAD_H - 24) / 2, 66, 24 };
                 bool hot = a->has_pointer && in_box(a->xbtn, a->px, a->py);
                 wlwin_drop(w, a->xbtn.x, a->xbtn.y, a->xbtn.w, a->xbtn.h, lm_button_radius(12), hot ? lm_theme.btn_red_lit : lm_theme.btn_red);
                 wlwin_text(w, a->xbtn.x + (a->xbtn.w - lm_font_text_width("Empty")) / 2, a->xbtn.y + (24 - LM_FONT_H) / 2, "Empty", 1, lm_theme.on_colour, 0);
@@ -2224,7 +2386,8 @@ static void paint_list(struct app *a, const struct lay *L)
                         : a->loading ? a->found ? "Searching..." : "Loading..." : a->found ? "Nothing found" : a->phase == PH_ONLINE ? "No messages" : "";
         wlwin_text(w, L->lx + 16, L->y0 + HEAD_H + 12, t, 1, lm_theme.text_dim, L->lw - 32);
     }
-    for (int k = 0, i = a->mtop; i <= a->nms && k < sb.vis + 1; i++, k++) {
+    for (int k = 0, row = a->mtop; row <= a->nrows && k < sb.vis + 1; row++, k++) {
+        int i = row < a->nrows ? a->rows[row].m : a->nms;
         int y = L->y0 + HEAD_H + k * ROW_H;
         if (y + ROW_H > L->y1)
             break;
@@ -2238,27 +2401,39 @@ static void paint_list(struct app *a, const struct lay *L)
             break;
         }
         const struct imap_msg *m = &a->ms[i];
-        bool unread = !(m->flags & IMAP_SEEN);
-        if (i == a->msel)
+        const struct mt_row *r = &a->rows[row];
+        bool unread = r->count && !r->open ? r->unread : !(m->flags & IMAP_SEEN);
+        int in = r->child ? 16 : 0;                             /* (the further letters of a conversation stand in) */
+        if (r->child)
+            wlwin_fill(w, L->lx + 14, y, 2, ROW_H, lm_theme.button);
+        if (row_of(a, a->msel) == row)
             wlwin_round_fill(w, L->lx + 4, y + 1, rw, ROW_H - 2, 9, lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.28));
         else if (a->hover == 10000 + i)
             wlwin_round_fill(w, L->lx + 4, y + 1, rw, ROW_H - 2, 9, lm_theme.button_hover);
         if (unread)
-            wlwin_round_fill(w, L->lx + 11, y + 11, 8, 8, 4, lm_theme.accent);
+            wlwin_round_fill(w, L->lx + 11 + in, y + 11, 8, 8, 4, lm_theme.accent);
         char date[40];
         format_date(m->date, date, sizeof(date));
         int dw = lm_font_text_width(date);
-        int tx = L->lx + 26;
+        int tx = L->lx + 26 + in, pw = 0;
+        if (r->count) {
+            char c[16];
+            snprintf(c, sizeof(c), "%d %s", r->count, r->open ? "-" : "+");
+            pw = lm_font_text_width(c) + 16;
+            struct box p = { L->lx + 4 + rw - pw - 8, y + 6 + LM_FONT_H + 3, pw, LM_FONT_H + 4 };
+            wlwin_round_fill(w, p.x, p.y, p.w, p.h, p.h / 2, r->open ? lm_theme.accent : lm_theme.button);
+            wlwin_text(w, p.x + 8, p.y + 2, c, 1, lm_theme.text_bright, 0);
+        }
         const char *who = a->fsel >= 0 && a->fsel < a->nfo && (a->fo[a->fsel].attr & (IMAP_F_SENT | IMAP_F_DRAFTS)) ? m->to : m->from;
         if (m->flags & IMAP_FLAGGED) {
             wlwin_text(w, L->lx + 4 + rw - dw - 22, y + 6, "*", 1, flag_colour(), 0);
         }
         wlwin_text(w, L->lx + 4 + rw - dw - 8, y + 6, date, 1, lm_theme.text_dim, 0);
         if (unread)
-            wlwin_text_bold(w, tx, y + 6, who[0] ? who : "(no sender)", 1, lm_theme.text_bright, rw - 40 - dw - 30);
+            wlwin_text_bold(w, tx, y + 6, who[0] ? who : "(no sender)", 1, lm_theme.text_bright, rw - 40 - dw - 30 - in);
         else
-            wlwin_text(w, tx, y + 6, who[0] ? who : "(no sender)", 1, lm_theme.text, rw - 40 - dw - 30);
-        wlwin_text(w, tx, y + 6 + LM_FONT_H + 5, m->subject[0] ? m->subject : "(no subject)", 1, unread ? lm_theme.text_bright : lm_theme.text_dim, rw - 36);
+            wlwin_text(w, tx, y + 6, who[0] ? who : "(no sender)", 1, lm_theme.text, rw - 40 - dw - 30 - in);
+        wlwin_text(w, tx, y + 6 + LM_FONT_H + 5, m->subject[0] ? m->subject : "(no subject)", 1, unread ? lm_theme.text_bright : lm_theme.text_dim, rw - 36 - in - (pw ? pw + 8 : 0));
     }
     wlsbar_paint(w, &sb, a->lsb_grab >= 0);
 }
@@ -2318,7 +2493,7 @@ static void paint_reading(struct app *a, const struct lay *L)
     struct wlwin *w = &a->win;
     paint_panel(w, L->rx, L->y0, L->rw, L->y1 - L->y0);
     a->natt = 0;
-    a->editbox = a->hbtn = a->pbtn = a->cbtn = a->hbody = (struct box){ 0, 0, 0, 0 };
+    a->editbox = a->hbtn = a->pbtn = a->tpbtn = a->cbtn = a->hbody = (struct box){ 0, 0, 0, 0 };
     if (a->phase == PH_FAILED || (a->phase != PH_ONLINE && a->prompt == P_NONE)) {
         const char *t = a->phase == PH_FAILED ? (a->nfo ? "The connection was lost" : "Could not connect") : a->phase == PH_NEW ? "No mail account yet" : "Connecting...";
         wlwin_text_bold(w, L->rx + 24, L->y0 + 30, t, 1, lm_theme.text_bright, L->rw - 48);
@@ -2388,6 +2563,14 @@ static void paint_reading(struct app *a, const struct lay *L)
         if (!a->as_text && mh_has_remote(&a->mh)) {
             a->pbtn = (struct box){ a->hbtn.x + a->hbtn.w + 8, y - 2, 128, 26 };
             paint_pill(w, a->pbtn, "Load pictures", false, a->hover == 30002);
+        }
+        const char *who = sender_of_current(a);
+        if (!a->as_text && who[0]) {                            /* beside it: this sender's pictures without asking, and taking that back */
+            bool trusted = pictures_trusted(a, who);
+            if (trusted || a->pbtn.w) {
+                a->tpbtn = (struct box){ (a->pbtn.w ? a->pbtn.x + a->pbtn.w : a->hbtn.x + a->hbtn.w) + 8, y - 2, trusted ? 150 : 76, 26 };
+                paint_pill(w, a->tpbtn, trusted ? "Ask for pictures" : "Always", false, a->hover == 30004);
+            }
         }
         y += 34;
     }
@@ -2864,10 +3047,11 @@ static const char *const HP_MAIL[] = {
     "This reads the mail of one IMAP account: the folders at the left, the messages of the chosen folder in the middle, the message at the right.",
     "- Choose a message and it opens; the dot before it goes away.",
     "- The envelope button marks it unread again, the star keeps it in sight, the bin moves it to the trash (a message that is in the trash, or an account with no trash, asks before it is deleted for ever).",
+    "- The button beside the magnifying glass shows conversations: a letter and its answers in one row, with their number. A click (or Right) shows the others, a click on the number (or Left) hides them. Delete takes the one letter that is chosen.",
     "- The bell switches the new mail notifications. They come with this window closed too, for every account whose password is remembered (or has pass-cmd), once a minute.",
     "- A paperclip row of buttons above the text holds the attachments: a click saves one in the Downloads folder.",
     "- Writing: select words with the mouse or Shift and the arrows, then B, I, U (Ctrl+B, I, U), A- / A+ (size), Color, Title, List, Quote, Left / Centre / Right or Link (Ctrl+K). Files dragged onto the writing window are attached; a picture let go over the words goes into them. Picture puts a picture into the text (a copied screenshot can be pasted too; a large photo is made smaller); click it and Resize changes its width. Ctrl+Z takes back. A message with none of these is sent as plain text.",
-    "- A letter in HTML is shown as a page. Text (H) shows it as plain text. Pictures on the net are fetched only when you press Load pictures (I): a letter that loads them by itself tells its sender that you read it.",
+    "- A letter in HTML is shown as a page. Text (H) shows it as plain text. Pictures on the net are fetched only when you press Load pictures (I): a letter that loads them by itself tells its sender that you read it. Always, beside it, fetches them for this sender without asking; Ask for pictures takes that back.",
     "- The bar at the bottom shows where a link goes before you click it; web links open in the browser, mail addresses in the writing window.",
     "- In the writing window Attach (Ctrl+O) opens the folder list: click a file and Attach, or mark several with Ctrl / Shift click. The x on a file takes it off. 20 MB together at most. A forwarded message takes the files of the original with it.",
     "- Save draft (Ctrl+S) keeps the message in the Drafts folder on the server. Open a draft there and press Edit draft (or Enter): when it is sent or saved again, the old one goes.",
@@ -4345,10 +4529,15 @@ static void write_dump(struct app *a, const struct lay *L)
             continue;
         fprintf(f, "folder %d %d %d %d %d unseen=%d msgs=%d attr=%u name=%s\n", i, L->fx, y, L->fw, FROW_H, a->fo[i].unseen, a->fo[i].messages, a->fo[i].attr, a->fo[i].name);
     }
-    for (int i = a->mtop; i < a->nms; i++) {
-        int y = L->y0 + HEAD_H + (i - a->mtop) * ROW_H;
+    rows_build(a);
+    if (a->tbtn.w)
+        fprintf(f, "tbtn %d %d %d\n", a->tbtn.x + a->tbtn.w / 2, a->tbtn.y + a->tbtn.h / 2, a->threads);
+    for (int k = a->mtop; k < a->nrows; k++) {
+        int i = a->rows[k].m, y = L->y0 + HEAD_H + (k - a->mtop) * ROW_H;
         if (y + ROW_H > L->y1)
             break;
+        if (a->rows[k].count || a->rows[k].child)
+            fprintf(f, "thr %d %d %d %d\n", i, a->rows[k].count, a->rows[k].child, a->rows[k].open);
         fprintf(f, "msg %d %d %d %d %d uid=%u flags=%u from=%s subject=%s\n", i, L->lx, y, L->lw, ROW_H, a->ms[i].uid, a->ms[i].flags, a->ms[i].from, a->ms[i].subject);
     }
     if (a->editbox.w)
@@ -4364,6 +4553,8 @@ static void write_dump(struct app *a, const struct lay *L)
             fprintf(f, "hbtn %d %d %d %d\n", a->hbtn.x, a->hbtn.y, a->hbtn.w, a->hbtn.h);
         if (a->cbtn.w)
             fprintf(f, "kbtn %d %d %d %d\n", a->cbtn.x, a->cbtn.y, a->cbtn.w, a->cbtn.h);
+        if (a->tpbtn.w)
+            fprintf(f, "tpbtn %d %d %d %d\n", a->tpbtn.x, a->tpbtn.y, a->tpbtn.w, a->tpbtn.h);
         if (a->pbtn.w)
             fprintf(f, "ibtn %d %d %d %d\n", a->pbtn.x, a->pbtn.y, a->pbtn.w, a->pbtn.h);
         if (page_shown(a)) {
@@ -4823,14 +5014,15 @@ static int folder_at(const struct app *a, const struct lay *L, double x, double 
 }
 
 /* A row of the message list (index into ms; a->nms = the "Load older" row), -1 none. */
-static int msg_at(const struct app *a, const struct lay *L, double x, double y)
+static int msg_at(struct app *a, const struct lay *L, double x, double y)
 {
     if (x < L->lx || x >= L->lx + L->lw - 2 || y < L->y0 + HEAD_H || y >= L->y1)
         return -1;
+    rows_build(a);
     int i = a->mtop + ((int)y - L->y0 - HEAD_H) / ROW_H;
-    if (i == a->nms && a->lo_seq > 1)
-        return i;
-    return i >= 0 && i < a->nms ? i : -1;
+    if (i == a->nrows && a->lo_seq > 1)
+        return a->nms;
+    return i >= 0 && i < a->nrows ? a->rows[i].m : -1;
 }
 
 static void load_older(struct app *a)
@@ -5733,6 +5925,8 @@ pass_on:
             h = 30002;
         if (a->cbtn.w && in_box(a->cbtn, a->px, a->py))
             h = 30003;
+        if (a->tpbtn.w && in_box(a->tpbtn, a->px, a->py))
+            h = 30004;
         const char *url = link_under(a);
         snprintf(a->link_hover, sizeof(a->link_hover), "%s", url ? url : "");
         a->hover = h;
@@ -5793,12 +5987,29 @@ pass_on:
         wltext_click(a->s_text, (int)(a->px - find_box(&L).x - 8), false);
         return;
     }
+    if (a->tbtn.w && in_box(a->tbtn, a->px, a->py)) {
+        threads_toggle(a);
+        a->win.redraw = true;
+        return;
+    }
     int m = msg_at(a, &L, a->px, a->py);
     if (m == a->nms && a->lo_seq > 1) {
         load_older(a);
         return;
     }
     if (m >= 0) {
+        int row = a->mtop + ((int)a->py - L.y0 - HEAD_H) / ROW_H;
+        if (row < a->nrows && a->rows[row].count) {             /* a click opens the conversation, the number closes it too */
+            struct wlsbar sb;
+            sbar_list(a, &L, &sb);
+            int right = L.lx + L.lw - (wlsbar_on(&sb) ? wlsbar_w() : 0) - 4;
+            bool pill = a->px >= right - 60 && ((int)a->py - L.y0 - HEAD_H) % ROW_H > ROW_H / 2;
+            if (pill && a->rows[row].open) {
+                thread_show(a, m, false);
+                return;
+            }
+            thread_show(a, m, true);
+        }
         open_message(a, m);
         return;
     }
@@ -5813,6 +6024,8 @@ pass_on:
         toggle_page(a);
     else if (a->pbtn.w && in_box(a->pbtn, a->px, a->py))
         mh_load(&a->mh);
+    else if (a->tpbtn.w && in_box(a->tpbtn, a->px, a->py))
+        pictures_always(a);
     else if (link_under(a))
         open_link(a, link_under(a));
 }
@@ -6049,7 +6262,9 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         while (i >= 0 && i < a->nfo && (a->fo[i].attr & IMAP_F_NOSELECT))
             i += ks == LM_KS_Up ? -1 : 1;
         select_folder(a, i);
-    } else if (ks == LM_KS_Up || ks == LM_KS_Down)
+    } else if ((ks == LM_KS_Left || ks == LM_KS_Right) && a->threads && a->msel >= 0)
+        thread_show(a, a->msel, ks == LM_KS_Right);
+    else if (ks == LM_KS_Up || ks == LM_KS_Down)
         choose_next(a, ks == LM_KS_Up ? -1 : 1);
     else if (ks == LM_KS_Page_Down || ks == ' ')
         a->btop = LM_MAX(0, a->btop + page - 2 * (LM_FONT_H + 4));
@@ -6081,7 +6296,7 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
 
 static int selftest(void)
 {
-    int bad = mm_selftest() + imap_selftest() + smtp_selftest() + mailauto_selftest() + hv_selftest() + mh_selftest() + me_selftest() + mc_selftest() + mb_selftest() + feeds_selftest() + ev_selftest();
+    int bad = mm_selftest() + imap_selftest() + smtp_selftest() + mailauto_selftest() + hv_selftest() + mh_selftest() + me_selftest() + mc_selftest() + mb_selftest() + feeds_selftest() + ev_selftest() + mt_selftest();
     printf("mellagui-mail selftest %s\n", bad ? "FAILED" : "ok");
     return bad ? 1 : 0;
 }

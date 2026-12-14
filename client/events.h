@@ -40,6 +40,10 @@ int ev_day(const struct evlist *l, int year, int month0, int day, int *out, int 
 /* Is a reminder of this event due now? A timed one from `lead` seconds before it starts until a minute after, an all-day one from 9:00 of its day.
  * *occ = when that occurrence starts (what tells one from the next of a repeating event). */
 bool ev_due(const struct ev *e, time_t now, int lead, time_t *occ);
+/* An invitation (METHOD:REQUEST with an ORGANIZER that has a mail address): organizer and title are filled, and with partstat ("ACCEPTED", "TENTATIVE",
+ * "DECLINED") the METHOD:REPLY document that tells the organizer what `me` answers is returned (malloc'd); with partstat NULL an empty string.
+ * NULL = this is no invitation. */
+char *ev_reply(const char *ics, size_t len, const char *me, const char *partstat, char *organizer, size_t on, char *title, size_t tn);
 int ev_selftest(void);
 
 #endif

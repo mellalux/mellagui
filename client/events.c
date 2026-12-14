@@ -16,6 +16,8 @@
 
 #define EV_MAX 5000
 
+static void put_time(FILE *f, const char *key, time_t t, bool allday);
+
 void ev_free(struct evlist *l)
 {
     free(l->v);
@@ -227,6 +229,83 @@ int ev_import(struct evlist *l, const char *ics, size_t len, struct ev *first)
     }
     free(t);
     return count;
+}
+
+char *ev_reply(const char *ics, size_t len, const char *me, const char *partstat, char *organizer, size_t on, char *title, size_t tn)
+{
+    static const char *const KEEP[] = { "UID", "SEQUENCE", "RECURRENCE-ID", "DTSTART", "DTEND", "SUMMARY", "ORGANIZER" };
+    char *t = malloc(len + 1), *kept[7] = { 0 }, *out = NULL;
+    if (!t)
+        return NULL;
+    size_t n = 0;
+    for (size_t i = 0; i < len; i++) {                          /* lines unfolded */
+        if (ics[i] == '\r')
+            continue;
+        if (ics[i] == '\n' && i + 1 < len && (ics[i + 1] == ' ' || ics[i + 1] == '\t')) {
+            i++;
+            continue;
+        }
+        t[n++] = ics[i] ? ics[i] : ' ';
+    }
+    t[n] = 0;
+    bool request = false, in = false, done = false;
+    int nested = 0;
+    for (char *line = t, *next; line && *line && !done; line = next) {
+        next = strchr(line, '\n');
+        if (next)
+            *next++ = 0;
+        size_t kn = strcspn(line, ";:");
+        if (!strcasecmp(line, "METHOD:REQUEST")) {
+            request = true;
+        } else if (!strncasecmp(line, "BEGIN:", 6)) {
+            if (!in && !strcasecmp(line + 6, "VEVENT"))
+                in = true;
+            else if (in)
+                nested++;
+        } else if (!strncasecmp(line, "END:", 4)) {
+            if (in && nested)
+                nested--;
+            else if (in && !strcasecmp(line + 4, "VEVENT"))
+                done = true;
+        } else if (in && !nested) {
+            for (int k = 0; k < 7; k++)
+                if (strlen(KEEP[k]) == kn && !strncasecmp(line, KEEP[k], kn) && !kept[k])
+                    kept[k] = line;
+        }
+    }
+    const char *m = NULL;
+    for (const char *p = kept[6]; p && *p; p++)
+        if (!strncasecmp(p, ":mailto:", 8))
+            m = p + 8;
+    bool good = request && done && kept[0] && kept[3] && m && strchr(m, '@') && strlen(m) < on;
+    for (const char *p = m; good && *p; p++)                    /* one plain address: it becomes the receiver */
+        good = (unsigned char)*p > 0x20 && !strchr(",;<>\"\\()", *p);
+    if (good) {
+        snprintf(organizer, on, "%s", m);
+        const char *sum = kept[5] ? strchr(kept[5], ':') : NULL;
+        text_value(title, tn, sum ? sum + 1 : "");
+        if (!partstat) {
+            out = strdup("");
+        } else {
+            size_t size = 0;
+            FILE *f = open_memstream(&out, &size);
+            if (f) {
+                time_t now = time(NULL);
+                fputs("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//mellagui//EN\r\nMETHOD:REPLY\r\nBEGIN:VEVENT\r\n", f);
+                for (int k = 0; k < 7; k++)
+                    if (kept[k])
+                        fprintf(f, "%s\r\n", kept[k]);
+                put_time(f, "DTSTAMP", now, false);
+                fprintf(f, "ATTENDEE;PARTSTAT=%s:mailto:%s\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n", partstat, me);
+                if (fclose(f) != 0) {
+                    free(out);
+                    out = NULL;
+                }
+            }
+        }
+    }
+    free(t);
+    return out;
 }
 
 bool ev_add_typed(struct evlist *l, int year, int month0, int day, const char *typed)
@@ -479,6 +558,16 @@ int ev_selftest(void)
     now = mktime(&at);
     if (hol >= 0 && (!ev_due(&l.v[hol], now, 600, &occ) || ev_due(&l.v[hol], now - 120, 600, &occ) || ev_due(&l.v[hol], now + 86400, 600, &occ)))
         bad = 6;
+    static const char ASK[] = "BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VEVENT\nUID:q1\nSUMMARY:Lunch\nORGANIZER;CN=\"A: B\":mailto:anne@example.com\n"
+                              "DTSTART:20261214T100000Z\nEND:VEVENT\nEND:VCALENDAR\n";
+    char org[64], what[64];
+    char *r = ev_reply(ASK, sizeof(ASK) - 1, "me@x.ee", "ACCEPTED", org, sizeof(org), what, sizeof(what));
+    if (!r || strcmp(org, "anne@example.com") || strcmp(what, "Lunch") || !strstr(r, "METHOD:REPLY\r\n") || !strstr(r, "UID:q1\r\n") ||
+        !strstr(r, "ATTENDEE;PARTSTAT=ACCEPTED:mailto:me@x.ee\r\n"))
+        bad = 7;
+    free(r);
+    if (ev_reply(ICS, sizeof(ICS) - 1, "me@x.ee", NULL, org, sizeof(org), what, sizeof(what)))     /* (no organizer: nobody to answer) */
+        bad = 8;
     static const char CANCEL[] = "BEGIN:VCALENDAR\nMETHOD:CANCEL\nBEGIN:VEVENT\nUID:a1\nDTSTART:20261214T100000Z\nEND:VEVENT\nEND:VCALENDAR\n";
     if (ev_import(&l, CANCEL, sizeof(CANCEL) - 1, NULL) != 1 || l.n != 2)
         bad = 4;

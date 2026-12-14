@@ -547,8 +547,11 @@ bool lm_wm_pointer_button(struct lm_wm *wm, const struct lm_pick *pick, uint32_t
         return true;
     }
     if (pick->kind == LM_PICK_NOTIFY) {                    /* a click dismisses a notification and goes no further */
-        if (pressed)
+        if (pressed) {
+            if (button == BTN_LEFT)
+                note_open(wm, pick->index);
             note_dismiss(wm, pick->index);
+        }
         return true;
     }
     if (pick->kind == LM_PICK_SHOT_CARD) {                 /* nothing under the card gets the click */

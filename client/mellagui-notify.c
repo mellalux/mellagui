@@ -1,7 +1,9 @@
 /*
  * mellagui-notify - show a notification card (top right of the screen).
  *
- *   mellagui-notify [-t MILLISECONDS] TITLE [BODY...]    -t 0 = stays until it is clicked; default 6000
+ *   mellagui-notify [-t MILLISECONDS] [-a mail/ACCOUNT/UID] TITLE [BODY...]    -t 0 = stays until it is clicked; default 6000
+ *
+ * -a: a click on the card opens that letter in mellagui-mail (the compositor takes no other kind).
  *
  * It sets the write-only `notify` key of the compositor's private mellagui_settings_v1 interface, so (like the settings panel) it is
  * only served to MellaGUI's own programs, i.e. the executables next to the compositor.
@@ -41,8 +43,13 @@ int main(int argc, char **argv)
         ms = atoi(argv[i + 1]);
         i += 2;
     }
-    if (i >= argc || ms < 0) {
-        fprintf(stderr, "usage: mellagui-notify [-t MILLISECONDS] TITLE [BODY...]\n");
+    const char *action = NULL;
+    if (i + 1 < argc && !strcmp(argv[i], "-a")) {
+        action = argv[i + 1];
+        i += 2;
+    }
+    if (i >= argc || ms < 0 || (action && (strlen(action) > 40 || strchr(action, '\t')))) {
+        fprintf(stderr, "usage: mellagui-notify [-t MILLISECONDS] [-a mail/ACCOUNT/UID] TITLE [BODY...]\n");
         return 2;
     }
     char title[128], body[256] = "", msg[512];
@@ -57,7 +64,7 @@ int main(int argc, char **argv)
     for (char *p = body; *p; p++)
         if (*p == '\t' || *p == '\r')
             *p = ' ';
-    snprintf(msg, sizeof(msg), "%s\t%s\t%d", title, body, ms);
+    snprintf(msg, sizeof(msg), "%s\t%s\t%d%s%s", title, body, ms, action ? "\t" : "", action ? action : "");
 
     static const struct wlwin_ops ops = { .paint = paint_unused, .global = global_event };
     struct app a = { 0 };

@@ -349,7 +349,7 @@ static void paint(struct wlwin *w)
 
 #define REMIND_LEAD 600
 
-/* A card of mellagui-notify (the one beside this program). It lives as long as the card does, so it is left to init. */
+/* A card of mellagui-notify (the one beside this program), not waited for. */
 static void notify(const char *title, const char *body)
 {
     char prog[PATH_MAX + 32] = "mellagui-notify", self[PATH_MAX];

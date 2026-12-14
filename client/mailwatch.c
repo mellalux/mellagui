@@ -1,0 +1,456 @@
+/*
+ * mailwatch.c - new mail (mailwatch.h).
+ */
+#include "mailwatch.h"
+
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+#define BACKLOG 100                     /* after a long while away only the newest are looked at */
+#define RETRY_LOST 30000                /* a line that died */
+#define RETRY_LOGIN 600000              /* a login that failed: not tried again and again at a provider that locks accounts */
+
+struct box {
+    struct mw_acct a;
+    struct imap im;
+    bool open, was_ready, pending;      /* pending: a look is on its way */
+    uint32_t validity, next;            /* the first uid not seen yet (0: not known) */
+    int64_t at;                         /* when to look / to connect again */
+};
+
+static struct box g_box[MW_ACCOUNTS];
+static int g_n;
+static long g_every = 60000;
+static volatile sig_atomic_t g_stop;
+
+static void on_term(int s) { (void)s; g_stop = 1; }
+
+static int64_t now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+/* ---- what has been seen, kept between sessions: "validity next user@host:port" ---- */
+
+static bool state_path(char *out, size_t n)
+{
+    const char *x = getenv("XDG_STATE_HOME"), *h = getenv("HOME");
+    int k = x && x[0] == '/' ? snprintf(out, n, "%s/mellagui/mail-watch", x) : h && h[0] == '/' ? snprintf(out, n, "%s/.local/state/mellagui/mail-watch", h) : -1;
+    return k > 0 && (size_t)k < n;
+}
+
+static void key_of(const struct mw_acct *a, char *out, size_t n) { snprintf(out, n, "%s@%s:%d", a->user, a->host, a->port); }
+
+static void state_load(struct box *b)
+{
+    char path[PATH_MAX], key[500], line[600];
+    key_of(&b->a, key, sizeof(key));
+    FILE *f = state_path(path, sizeof(path)) ? fopen(path, "re") : NULL;
+    while (f && fgets(line, sizeof(line), f)) {
+        unsigned v, nx;
+        int at = 0;
+        line[strcspn(line, "\n")] = 0;
+        if (sscanf(line, "%u %u %n", &v, &nx, &at) == 2 && at && !strcmp(line + at, key)) {
+            b->validity = v;
+            b->next = nx;
+        }
+    }
+    if (f)
+        fclose(f);
+}
+
+static void state_save(void)
+{
+    char path[PATH_MAX], tmp[PATH_MAX + 16];
+    if (!state_path(path, sizeof(path)))
+        return;
+    for (char *p = path + 1; *p; p++)
+        if (*p == '/') {
+            *p = 0;
+            mkdir(path, 0700);
+            *p = '/';
+        }
+    snprintf(tmp, sizeof(tmp), "%s.%d~", path, (int)getpid());
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
+    if (!f) {
+        if (fd >= 0)
+            close(fd);
+        return;
+    }
+    for (int i = 0; i < g_n; i++)
+        if (g_box[i].next) {
+            char key[500];
+            key_of(&g_box[i].a, key, sizeof(key));
+            fprintf(f, "%u %u %s\n", g_box[i].validity, g_box[i].next, key);
+        }
+    if (fclose(f) != 0 || rename(tmp, path) != 0)
+        unlink(tmp);
+}
+
+/* ---- the card ---- */
+
+/* The program beside this one (MellaGUI's own, so the compositor takes its card), else the one on the PATH. */
+static void beside(const char *name, char *out, size_t n)
+{
+    char self[PATH_MAX];
+    ssize_t l = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    snprintf(out, n, "%s", name);
+    if (l <= 0)
+        return;
+    self[l] = 0;
+    char *sl = strrchr(self, '/');
+    if (!sl)
+        return;
+    *sl = 0;
+    snprintf(out, n, "%s/%s", self, name);
+    if (access(out, X_OK) != 0)
+        snprintf(out, n, "%s", name);
+}
+
+static void notify(const char *title, const char *body)
+{
+    char prog[PATH_MAX + 32];
+    const char *other = getenv("MELLAGUI_MAIL_NOTIFY");
+    if (other && *other)
+        snprintf(prog, sizeof(prog), "%s", other);
+    else
+        beside("mellagui-notify", prog, sizeof(prog));
+    pid_t pid = fork();
+    if (pid == 0) {
+        execlp(prog, prog, "-t", "12000", title, body, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+}
+
+/* ---- one account ---- */
+
+static void on_looked(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    struct box *b = ud;
+    b->pending = false;
+    if (!ok || !b->next)                                        /* (some servers refuse a range in an empty box: nothing is new there) */
+        return;
+    int n = 0;
+    uint32_t top = b->next;
+    char who[120] = "", what[200] = "", list[240] = "";
+    for (int i = 0; i < r->n; i++) {
+        struct imap_msg m;
+        memset(&m, 0, sizeof(m));
+        if (!imap_msg_from(r->line[i], &m))
+            continue;
+        if (m.uid >= b->next) {                                 /* ("n:*" answers with the last one even when it is older) */
+            if (m.uid >= top)
+                top = m.uid + 1;
+            if (!(m.flags & (IMAP_SEEN | IMAP_DELETED))) {
+                n++;
+                snprintf(who, sizeof(who), "%.119s", m.from && *m.from ? m.from : m.from_addr ? m.from_addr : "?");
+                snprintf(what, sizeof(what), "%.199s", m.subject && *m.subject ? m.subject : "(no subject)");
+                size_t l = strlen(list);
+                if (l + 8 < sizeof(list))
+                    snprintf(list + l, sizeof(list) - l, "%s%.40s: %.60s", l ? "; " : "", who, what);
+            }
+        }
+        imap_msg_free(&m);
+    }
+    if (top == b->next)
+        return;
+    b->next = top;
+    state_save();                                               /* (first: a crash must not tell it again) */
+    if (!n)
+        return;
+    char title[220];
+    const char *at = g_n > 1 ? b->a.name : "";
+    if (n == 1)
+        snprintf(title, sizeof(title), "%s%s%.100s", at, *at ? ": " : "New mail from ", who);
+    else
+        snprintf(title, sizeof(title), "%s%s%d new messages", at, *at ? ": " : "", n);
+    notify(title, n == 1 ? what : list);
+}
+
+static void look(struct box *b)
+{
+    b->pending = true;
+    imap_cmd(&b->im, NULL, NULL, "NOOP");
+    imap_cmd(&b->im, on_looked, b, "UID FETCH %u:* (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)])", b->next);
+}
+
+static void on_last(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    struct box *b = ud;
+    b->pending = false;
+    b->next = 1;
+    for (int i = 0; ok && i < r->n; i++) {                      /* "* n FETCH (UID u)" */
+        const struct imap_node *k = r->line[i]->kid;
+        while (k && k->t != IN_LIST)
+            k = k->next;
+        uint32_t u = k ? imap_u32(imap_key(k, "UID")) : 0;
+        if (u >= b->next)
+            b->next = u + 1;
+    }
+    state_save();
+}
+
+static void on_examined(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    struct box *b = ud;
+    if (!ok) {
+        b->pending = false;
+        return;
+    }
+    b->was_ready = true;
+    long v = imap_reply_code(r, "UIDVALIDITY"), next = imap_reply_code(r, "UIDNEXT");
+    if (v < 0)
+        v = 0;
+    if (b->next && b->validity == (uint32_t)v) {                /* what came while nobody looked is new too */
+        if (next > 0 && (uint32_t)next > b->next + BACKLOG)
+            b->next = (uint32_t)next - BACKLOG;
+        look(b);
+        return;
+    }
+    b->validity = (uint32_t)v;                                  /* the first time: what is there already is not news */
+    if (next > 0) {
+        b->next = (uint32_t)next;
+        b->pending = false;
+        state_save();
+    } else {
+        imap_cmd(&b->im, on_last, b, "UID FETCH * (UID)");
+    }
+}
+
+/* ---- the password ---- */
+
+/* The remembered file, only if it is the user's own and nobody else's to read; else the first line of pass-cmd. */
+static bool password(const struct mw_acct *a, char *out, size_t n)
+{
+    out[0] = 0;
+    int fd = open(a->pass_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0) {
+        struct stat st;
+        if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && !(st.st_mode & 077)) {
+            ssize_t r = read(fd, out, n - 1);
+            out[r > 0 ? r : 0] = 0;
+        }
+        close(fd);
+    } else if (a->pass_cmd[0]) {
+        int p[2];
+        if (pipe(p) < 0)
+            return false;
+        pid_t pid = fork();
+        if (pid == 0) {
+            dup2(p[1], 1);
+            close(p[0]);
+            close(p[1]);
+            alarm(60);                                          /* (a command that waits for an answer nobody gives) */
+            execl("/bin/sh", "sh", "-c", a->pass_cmd, (char *)NULL);
+            _exit(127);
+        }
+        close(p[1]);
+        size_t got = 0;
+        for (ssize_t r; pid > 0 && got < n - 1 && (r = read(p[0], out + got, n - 1 - got)) > 0;)
+            got += (size_t)r;
+        out[got] = 0;
+        close(p[0]);
+        if (pid > 0)
+            waitpid(pid, NULL, 0);
+    }
+    out[strcspn(out, "\r\n")] = 0;
+    return out[0] != 0;
+}
+
+static void drop(struct box *b)
+{
+    if (b->open)
+        imap_close(&b->im);
+    b->open = b->was_ready = b->pending = false;
+}
+
+static void connect_box(struct box *b)
+{
+    char pw[300];
+    b->at = now_ms() + RETRY_LOGIN;
+    if (!password(&b->a, pw, sizeof(pw)))
+        return;
+    b->open = imap_open(&b->im, b->a.host, b->a.port, b->a.sec, b->a.user, pw);
+    explicit_bzero(pw, sizeof(pw));
+    if (!b->open)
+        return;
+    b->pending = true;
+    b->at = now_ms() + g_every;
+    imap_cmd(&b->im, on_examined, b, "EXAMINE INBOX");
+}
+
+/* ---- the whole ---- */
+
+static bool session_alive(void)
+{
+    const char *dir = getenv("XDG_RUNTIME_DIR"), *name = getenv("WAYLAND_DISPLAY");
+    char path[PATH_MAX];
+    if (!name || !*name)
+        return false;
+    if (name[0] == '/')
+        snprintf(path, sizeof(path), "%s", name);
+    else
+        snprintf(path, sizeof(path), "%s/%s", dir ? dir : "", name);
+    return access(path, F_OK) == 0;
+}
+
+/* The one lock of the session: -1 = another watcher holds it. */
+static int lock_session(void)
+{
+    const char *dir = getenv("XDG_RUNTIME_DIR");
+    char path[PATH_MAX];
+    if (!dir || !*dir)
+        return -1;
+    snprintf(path, sizeof(path), "%s/mellagui-mail-watch.lock", dir);
+    int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if (fd >= 0)
+            close(fd);
+        return -1;
+    }
+    char pid[32];
+    int l = snprintf(pid, sizeof(pid), "%ld\n", (long)getpid());
+    if (ftruncate(fd, 0) != 0 || write(fd, pid, (size_t)l) != l) {}
+    return fd;
+}
+
+/* The accounts anew; false = there is nothing to watch. The connections are kept when no account and no password has changed: the window saves mail.conf for
+ * the width of a column too, and that is no reason to log in again. */
+static bool reload(mw_load_fn load)
+{
+    static struct mw_acct v[MW_ACCOUNTS], had[MW_ACCOUNTS];
+    static uint64_t had_pass;
+    static int had_n = -1;
+    bool on = false;
+    memset(v, 0, sizeof(v));
+    int n = load(v, MW_ACCOUNTS, &on);
+    uint64_t pass = 1;
+    struct stat st;
+    for (int i = 0; i < n; i++)
+        if (stat(v[i].pass_path, &st) == 0)
+            pass = pass * 31 + (uint64_t)st.st_mtim.tv_sec * 1000000000u + (uint64_t)st.st_mtim.tv_nsec;
+    if (on && n == had_n && pass == had_pass && !memcmp(v, had, sizeof(v)))
+        return g_n > 0;
+    memcpy(had, v, sizeof(had));
+    had_n = n;
+    had_pass = pass;
+    for (int i = 0; i < g_n; i++)
+        drop(&g_box[i]);
+    g_n = 0;
+    if (!on)
+        return false;
+    for (int i = 0; i < n; i++) {
+        if (!v[i].host[0] || !v[i].user[0] || (access(v[i].pass_path, F_OK) != 0 && !v[i].pass_cmd[0]))
+            continue;
+        struct box *b = &g_box[g_n++];
+        memset(b, 0, sizeof(*b));
+        b->a = v[i];
+        state_load(b);
+    }
+    return g_n > 0;
+}
+
+int mw_run(mw_load_fn load, const char *conf_path)
+{
+    int lock = lock_session();
+    if (lock < 0)
+        return 0;
+    signal(SIGTERM, on_term);
+    signal(SIGINT, on_term);
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_DFL);
+    const char *ms = getenv("MELLAGUI_MAIL_WATCH_MS");
+    if (ms && atol(ms) >= 100)
+        g_every = atol(ms);
+    bool any = reload(load);
+    struct stat cs;
+    int64_t changed = stat(conf_path, &cs) == 0 ? (int64_t)cs.st_mtim.tv_sec * 1000000000 + cs.st_mtim.tv_nsec : 0;
+    while (any && !g_stop && session_alive()) {
+        int64_t now_changed = stat(conf_path, &cs) == 0 ? (int64_t)cs.st_mtim.tv_sec * 1000000000 + cs.st_mtim.tv_nsec : 0;
+        if (now_changed != changed) {                           /* (a password file is made right before or after its account is saved) */
+            changed = now_changed;
+            any = reload(load);
+            continue;
+        }
+        struct pollfd p[MW_ACCOUNTS];
+        int np = 0, wait = 1000;
+        for (int i = 0; i < g_n; i++) {
+            struct box *b = &g_box[i];
+            if (b->open && b->im.state == IMAP_DEAD) {
+                bool was = b->was_ready;
+                drop(b);
+                b->at = now_ms() + (was ? RETRY_LOST : RETRY_LOGIN);
+            }
+            if (now_ms() >= b->at) {
+                if (!b->open)
+                    connect_box(b);
+                else if (!b->pending && b->was_ready && b->next) {
+                    look(b);
+                    b->at = now_ms() + g_every;
+                }
+            }
+            if (b->open) {
+                imap_pump(&b->im);
+                if (imap_busy(&b->im))
+                    wait = 100;
+                int fd = imap_fd(&b->im);
+                if (fd >= 0)
+                    p[np++] = (struct pollfd){ fd, POLLIN, 0 };
+            }
+        }
+        if (g_every < wait)
+            wait = (int)g_every;
+        poll(p, (nfds_t)np, wait);
+    }
+    for (int i = 0; i < g_n; i++)
+        drop(&g_box[i]);
+    close(lock);
+    return 0;
+}
+
+void mw_spawn(void)
+{
+    char self[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    if (n <= 0)
+        return;
+    self[n] = 0;
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        if (fork() != 0)                                        /* (the grandchild is nobody's child: no zombie for the window) */
+            _exit(0);
+        int nul = open("/dev/null", O_RDWR);
+        if (nul >= 0) {
+            dup2(nul, 0);
+            dup2(nul, 1);
+        }
+        for (int fd = 3; fd < 256; fd++)                        /* (the window's socket and pipes are not its) */
+            close(fd);
+        execl(self, self, "--watch", (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+}

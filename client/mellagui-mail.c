@@ -39,6 +39,7 @@
 #include "mailbook.h"
 #include "feeds.h"
 #include "events.h"
+#include "mailwatch.h"
 #include "mailedit.h"
 #include "wlpicker.h"
 #include "keymap.h"
@@ -70,7 +71,7 @@
 #define SIG_MAX 1000
 #define MAX_SHOW (32u << 20)            /* a message bigger than this is not fetched to be shown */
 
-enum { B_REFRESH, B_NEW, B_REPLY, B_FORWARD, B_DELETE, B_READ, B_STAR, B_BOOK, B_ACCOUNT, B_HELP, B_COUNT };
+enum { B_REFRESH, B_NEW, B_REPLY, B_FORWARD, B_DELETE, B_READ, B_STAR, B_BELL, B_BOOK, B_ACCOUNT, B_HELP, B_COUNT };
 enum prompt { P_NONE, P_ACCOUNT, P_HELP, P_CONFIRM, P_COMPOSE, P_ADD, P_BOOK, P_FEED };
 enum phase { PH_NEW, PH_PASSCMD, PH_CONNECTING, PH_ONLINE, PH_FAILED };
 
@@ -177,7 +178,8 @@ struct app {
     bool as_text;                       /* "Text" was chosen for this letter */
     struct box hbody, hbtn, pbtn, cbtn;
     struct box xbtn;                    /* "Empty", over the list of the trash */
-    bool ask_empty;                     /* the confirm card asks about that */       /* where the page is; "Text" / "HTML", "Load pictures" */
+    bool ask_empty;                     /* the confirm card asks about that */
+    bool no_notify;                     /* "notify=no" in mail.conf */       /* where the page is; "Text" / "HTML", "Load pictures" */
     char link_hover[600];
     /* the pointer and the bars */
     double px, py;
@@ -273,6 +275,7 @@ static void conf_read(struct app *a)
 {
     a->nacct = 0;
     a->acur = 0;
+    a->no_notify = false;
     conf_defaults(&a->cf);
     FILE *f = fopen(a->conf_path, "r");
     if (!f)
@@ -301,6 +304,10 @@ static void conf_read(struct app *a)
         }
         if (!strcmp(l, "list-width")) {
             a->lw = atoi(eq);
+            continue;
+        }
+        if (!strcmp(l, "notify")) {
+            a->no_notify = !strcmp(eq, "no");
             continue;
         }
         if (!strcmp(l, "last")) {
@@ -394,6 +401,8 @@ static bool conf_save(struct app *a)
         fprintf(f, "folders-width=%d\n", a->fw);
     if (a->lw)
         fprintf(f, "list-width=%d\n", a->lw);
+    if (a->no_notify)
+        fputs("notify=no\n", f);
     if (a->nacct)
         fprintf(f, "last=%s\n", a->accts[a->acur].acct);
     for (int i = 0; i < a->nacct; i++) {
@@ -795,6 +804,8 @@ static void ask_counts(struct app *a)
     }
 }
 
+static void watch_start(const struct app *a);
+
 static void on_list(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
     (void)im;
@@ -819,6 +830,7 @@ static void on_list(struct imap *im, bool ok, const char *text, const struct ima
     a->fo = fo;
     a->nfo = n;
     ask_counts(a);
+    watch_start(a);                                             /* (logged in: the password, if remembered, is in its file) */
     if (a->feed >= 0)
         return;
     int first = 0;
@@ -2531,14 +2543,24 @@ static void ic_person(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_round_fill(w, cx - 8, cy + 2, 17, 8, 4, c);
 }
 
+static void ic_bell(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_round_fill(w, cx - 1, cy - 9, 3, 4, 1, c);
+    wlwin_round_fill(w, cx - 6, cy - 7, 13, 13, 6, c);
+    wlwin_fill(w, cx - 6, cy, 13, 5, c);
+    wlwin_round_fill(w, cx - 9, cy + 4, 19, 3, 1, c);
+    wlwin_round_fill(w, cx - 2, cy + 8, 5, 3, 1, c);
+}
+
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "Look for new mail  F5", "New message  Ctrl+N", "Reply  R   (all: Shift+R)", "Forward  F", "Delete  Del", "Read / unread  U", "Star  S", "Contacts  Ctrl+B", "Account", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_refresh, ic_pencil, ic_reply, ic_forward, ic_trash, ic_envelope, ic_star, ic_book, ic_person, NULL };
+    static const char *const tips[B_COUNT] = { "Look for new mail  F5", "New message  Ctrl+N", "Reply  R   (all: Shift+R)", "Forward  F", "Delete  Del", "Read / unread  U", "Star  S", "New mail notifications", "Contacts  Ctrl+B", "Account", "Help  F1" };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_refresh, ic_pencil, ic_reply, ic_forward, ic_trash, ic_envelope, ic_star, ic_bell, ic_book, ic_person, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_green, lm_theme.btn_sky, lm_theme.btn_olive, lm_theme.btn_red, lm_theme.btn_teal, lm_theme.btn_amber,
-                                     lm_theme.btn_slate, lm_theme.btn_purple, lm_theme.btn_rose };
+                                     lm_theme.btn_grey, lm_theme.btn_slate, lm_theme.btn_purple, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_blue_lit, lm_theme.btn_green_lit, lm_theme.btn_sky_lit, lm_theme.btn_olive_lit, lm_theme.btn_red_lit, lm_theme.btn_teal_lit,
-                                     lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_purple_lit, lm_theme.btn_rose_lit };
+                                     lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_blue_lit, lm_theme.btn_purple_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh - STAT_H : 400;
     L->n = B_COUNT;
@@ -2546,8 +2568,8 @@ static void rails(const struct app *a, struct wlrail *L)
     for (int i = 0; i < B_COUNT; i++)
         L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
                                          .idle = ((i == B_REPLY || i == B_FORWARD || i == B_DELETE || i == B_READ || i == B_STAR) && !have) || (i == B_NEW && a->phase != PH_ONLINE) ||
-                                                 (a->feed >= 0 && (i == B_REPLY || i == B_DELETE || i == B_STAR)), .lit = i == B_STAR && have && (a->ms[a->msel].flags & IMAP_FLAGGED),
-                                         .gap = i == B_NEW || i == B_DELETE || i == B_BOOK, .bottom = i == B_BOOK || i == B_ACCOUNT || i == B_HELP };
+                                                 (a->feed >= 0 && (i == B_REPLY || i == B_DELETE || i == B_STAR)), .lit = (i == B_STAR && have && (a->ms[a->msel].flags & IMAP_FLAGGED)) || (i == B_BELL && !a->no_notify),
+                                         .gap = i == B_NEW || i == B_DELETE || i == B_BELL, .bottom = i == B_BELL || i == B_BOOK || i == B_ACCOUNT || i == B_HELP };
 }
 
 /* ---- the cards ---- */
@@ -2842,6 +2864,7 @@ static const char *const HP_MAIL[] = {
     "This reads the mail of one IMAP account: the folders at the left, the messages of the chosen folder in the middle, the message at the right.",
     "- Choose a message and it opens; the dot before it goes away.",
     "- The envelope button marks it unread again, the star keeps it in sight, the bin moves it to the trash (a message that is in the trash, or an account with no trash, asks before it is deleted for ever).",
+    "- The bell switches the new mail notifications. They come with this window closed too, for every account whose password is remembered (or has pass-cmd), once a minute.",
     "- A paperclip row of buttons above the text holds the attachments: a click saves one in the Downloads folder.",
     "- Writing: select words with the mouse or Shift and the arrows, then B, I, U (Ctrl+B, I, U), A- / A+ (size), Color, Title, List, Quote, Left / Centre / Right or Link (Ctrl+K). Files dragged onto the writing window are attached; a picture let go over the words goes into them. Picture puts a picture into the text (a copied screenshot can be pasted too; a large photo is made smaller); click it and Resize changes its width. Ctrl+Z takes back. A message with none of these is sent as plain text.",
     "- A letter in HTML is shown as a page. Text (H) shows it as plain text. Pictures on the net are fetched only when you press Load pictures (I): a letter that loads them by itself tells its sender that you read it.",
@@ -4357,6 +4380,7 @@ static void write_dump(struct app *a, const struct lay *L)
     int ry[B_COUNT];
     wlrail_layout(&R, ry);
     fprintf(f, "rail_account %d %d\n", WLRAIL_W / 2, ry[B_ACCOUNT] + 14);
+    fprintf(f, "rail_bell %d %d %d\n", WLRAIL_W / 2, ry[B_BELL] + 14, !a->no_notify);
     struct box fb = find_btn(L);
     fprintf(f, "find %d %d %d %d\n", fb.x, fb.y, fb.w, fb.h);
     fprintf(f, "feedv n=%d shown=%d busy=%d\n", a->feeds.n, a->feed, feeds_busy(&a->feeds));
@@ -4674,6 +4698,57 @@ static void toggle_page(struct app *a)
     }
 }
 
+/* The accounts for the watcher (mailwatch.h): read from mail.conf as the window reads them. */
+static int watch_accounts(struct mw_acct *v, int max, bool *on)
+{
+    struct app *a = calloc(1, sizeof(*a));
+    if (!a)
+        return 0;
+    conf_path(a);
+    conf_read(a);
+    *on = !a->no_notify;
+    int n = 0;
+    for (int i = 0; i < a->nacct && n < max; i++, n++) {
+        a->cf = a->accts[i];
+        struct mw_acct *m = &v[n];
+        memset(m, 0, sizeof(*m));
+        snprintf(m->name, sizeof(m->name), "%s", a->cf.acct);
+        snprintf(m->host, sizeof(m->host), "%s", a->cf.host);
+        snprintf(m->user, sizeof(m->user), "%s", a->cf.user);
+        snprintf(m->pass_cmd, sizeof(m->pass_cmd), "%s", a->cf.pass_cmd);
+        m->sec = a->cf.sec;
+        m->port = a->cf.port ? a->cf.port : a->cf.sec == IMAP_SSL ? 993 : 143;
+        pass_path(a, m->pass_path, sizeof(m->pass_path));
+    }
+    free(a);
+    return n;
+}
+
+/* The watcher is started unless it is not wanted (a test says MELLAGUI_MAIL_WATCH=0). */
+static void watch_start(const struct app *a)
+{
+    const char *e = getenv("MELLAGUI_MAIL_WATCH");
+    if (!a->no_notify && !(e && !strcmp(e, "0")))
+        mw_spawn();
+}
+
+static void notify_toggle(struct app *a)
+{
+    a->no_notify = !a->no_notify;
+    if (!conf_save(a)) {
+        say(a, "The setting could not be saved");
+        return;
+    }
+    watch_start(a);
+    bool can = false;
+    struct mw_acct v[MW_ACCOUNTS];
+    bool on;
+    int n = watch_accounts(v, MW_ACCOUNTS, &on);
+    for (int i = 0; i < n; i++)
+        can |= v[i].pass_cmd[0] || access(v[i].pass_path, F_OK) == 0;
+    say(a, a->no_notify ? "New mail notifications are off" : can ? "New mail notifications are on" : "Notifications need the password remembered (account card)");
+}
+
 static void press_button(struct app *a, int b)
 {
     switch (b) {
@@ -4714,6 +4789,9 @@ static void press_button(struct app *a, int b)
     case B_STAR:
         if (a->msel >= 0 && a->msel < a->nms)
             set_flag(a, a->msel, IMAP_FLAGGED, !(a->ms[a->msel].flags & IMAP_FLAGGED));
+        break;
+    case B_BELL:
+        notify_toggle(a);
         break;
     case B_BOOK:
         book_open(a);
@@ -6082,6 +6160,16 @@ int main(int argc, char **argv)
     wlwin_hidpi();
     lm_theme_load_env();
     signal(SIGPIPE, SIG_IGN);
+    if (argc == 2 && !strcmp(argv[1], "--watch")) {             /* new mail, without a window (mailwatch.h) */
+        struct app *tmp = calloc(1, sizeof(*tmp));
+        if (!tmp)
+            return 1;
+        conf_path(tmp);
+        char cp[PATH_MAX];
+        snprintf(cp, sizeof(cp), "%s", tmp->conf_path);
+        free(tmp);
+        return mw_run(watch_accounts, cp);
+    }
     int win_w = 1180, win_h = 720;
     for (int i = 1; i < argc; i++) {
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -6090,7 +6178,7 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--size") && v && sscanf(v, "%dx%d", &win_w, &win_h) == 2 && win_w >= 500 && win_h >= 300) {
             i++;
         } else {
-            fprintf(stderr, "usage: mellagui-mail [--size WxH] | --selftest\n");
+            fprintf(stderr, "usage: mellagui-mail [--size WxH] | --watch | --selftest\n");
             return 2;
         }
     }
@@ -6107,6 +6195,7 @@ int main(int argc, char **argv)
     a.c_grab = a.c_hover = a.c_down = a.split_grab = a.split_hover = -1;
     conf_path(&a);
     conf_read(&a);
+    watch_start(&a);
     wlrail_init(&a.ran);
     wlhelp_init(&a.help, HELP, WLHELP_N(HELP));
     wlpicker_init(&a.pk, NULL);

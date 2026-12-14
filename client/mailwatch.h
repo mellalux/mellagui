@@ -1,0 +1,30 @@
+/*
+ * mailwatch - tells of new mail while the desktop runs, with Mail's window open or not: `mellagui-mail --watch`, a process without a window. It looks into
+ * the INBOX of every account whose password it can have (the remembered file or pass-cmd) once a minute, read only (EXAMINE, BODY.PEEK: nothing is marked
+ * read), and shows a card by mellagui-notify. One in a session (a lock in XDG_RUNTIME_DIR); it ends with the session, when mail.conf goes, or when there is
+ * nothing to watch or the notifications are switched off. Owner: mailwatch.c.
+ */
+#ifndef MELLAGUI_MAILWATCH_H
+#define MELLAGUI_MAILWATCH_H
+
+#include <limits.h>
+#include <stdbool.h>
+
+#include "imap.h"
+
+#define MW_ACCOUNTS 8
+
+struct mw_acct {
+    char name[80], host[220], user[200], pass_cmd[300];
+    char pass_path[PATH_MAX];           /* the remembered password's file */
+    int port;
+    enum imap_security sec;
+};
+
+/* The accounts as mail.conf has them now; *on = the notifications are wanted. Returns how many. */
+typedef int (*mw_load_fn)(struct mw_acct *v, int max, bool *on);
+
+int mw_run(mw_load_fn load, const char *conf_path);     /* the watcher itself */
+void mw_spawn(void);                                    /* start one beside this program, if none runs (it sees to that itself) */
+
+#endif

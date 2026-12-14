@@ -267,7 +267,7 @@ $(BUILD)/mellagui-stocks: $(BUILD)/client/mellagui-stocks.o $(BUILD)/client/stoc
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-mail: $(BUILD)/client/mellagui-mail.o $(BUILD)/client/htmlview.o $(BUILD)/client/mailhtml.o $(BUILD)/client/mailcache.o $(BUILD)/client/mailbook.o $(BUILD)/client/feeds.o $(BUILD)/client/events.o $(BUILD)/client/mailwatch.o $(BUILD)/client/mailthread.o $(BUILD)/client/mailface.o $(BUILD)/client/mailedit.o $(BUILD)/src/jpegenc.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/imap.o $(BUILD)/client/mailnet.o $(BUILD)/client/smtp.o $(BUILD)/client/mailauto.o $(BUILD)/client/wlarea.o $(BUILD)/client/mailmsg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-mail: $(BUILD)/client/mellagui-mail.o $(BUILD)/client/htmlview.o $(BUILD)/client/mailhtml.o $(BUILD)/client/mailcache.o $(BUILD)/client/mailbook.o $(BUILD)/client/feeds.o $(BUILD)/client/events.o $(BUILD)/client/mailwatch.o $(BUILD)/client/mailthread.o $(BUILD)/client/deskcard.o $(BUILD)/client/mailface.o $(BUILD)/client/mailedit.o $(BUILD)/src/jpegenc.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/imap.o $(BUILD)/client/mailnet.o $(BUILD)/client/smtp.o $(BUILD)/client/mailauto.o $(BUILD)/client/wlarea.o $(BUILD)/client/mailmsg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -lresolv
 

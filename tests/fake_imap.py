@@ -242,6 +242,8 @@ class H(socketserver.StreamRequestHandler):
             return '%s NO [AUTHENTICATIONFAILED] wrong user or password\r\n' % tag
         if not self.user:
             return '%s BAD log in first\r\n' % tag
+        if verb == 'UID' and args.upper() == 'SEARCH UNSEEN' and self.sel:
+            return '* SEARCH%s\r\n%s OK search done\r\n' % (''.join(' %d' % x['uid'] for x in BOX[self.sel] if '\\Seen' not in x['flags']), tag)
         if verb == 'UID' and args.upper().startswith('SEARCH '):
             m = re.match(r'SEARCH CHARSET UTF-8 TEXT \{(\d+)\+?\}$', args, re.I)
             if not m or not self.sel:

@@ -25681,11 +25681,11 @@ class TestMail(Base):
                 f = head.split(' ')
                 name, _, aid = name.partition(' id=')
                 st.setdefault('acct', []).append(dict(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=name, id=aid))
-            elif k in ('nosec', 'rail_account', 'outtab', 'gmail', 'klink'):
+            elif k in ('nosec', 'stacct', 'outtab', 'gmail', 'klink'):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'abtn':
                 st.setdefault('abtn', []).append([int(x) for x in rest.split()][1:])
-            elif k == 'head':
+            elif k in ('head', 'accadd'):
                 st[k] = [int(x) for x in rest.split()]
             elif k in ('state', 'cur', 'compose', 'accounts', 'card'):
                 st[k] = dict(x.split('=', 1) for x in rest.split(' ') if '=' in x)
@@ -25738,8 +25738,18 @@ class TestMail(Base):
                 st.setdefault(k, {})[int(f_[0])] = dict(x=int(f_[1]), y=int(f_[2]), w=int(f_[3]), h=int(f_[4]), unread=int(f_[5].split('=')[1]), name=name_)
             elif k == 'xbtn':
                 st[k] = [int(x) for x in rest.split()]
-            elif k == 'rail_bell':
+            elif k == 'lfind':
+                st[k] = dict(x.split('=', 1) for x in rest.split(' '))
+            elif k == 'rail_set':
                 st[k] = [int(x) for x in rest.split()]
+            elif k == 'settings':
+                st[k] = dict(x.split('=', 1) for x in rest.split(' '))
+            elif k == 'stsw':
+                n_, *v = [int(x) for x in rest.split()]
+                st.setdefault(k, {})[n_] = v
+            elif k == 'stwho':
+                n_, x_, y_, who_ = rest.split(' ', 3)
+                st.setdefault(k, []).append(dict(x=int(x_), y=int(y_), who=who_))
             elif k == 'seltext':
                 st[k] = rest
             elif k == 'ivbtn':
@@ -25814,6 +25824,12 @@ class TestMail(Base):
         time.sleep(0.1)
         ctl.button(272, True)
         ctl.button(272, False)
+
+    def account_button(self):
+        """The account card is reached through Settings: "Account..."."""
+        self.click(*self.state()['rail_set'])
+        st = self.wait(lambda s: 'stacct' in s and 'settings' in s)
+        self.click(*st['stacct'])
 
     def click_msg(self, st, subject):
         m = [m for m in st['msgs'] if m['subject'] == subject][0]
@@ -26512,6 +26528,98 @@ class TestMail(Base):
             log = f.read()
         self.assertIn(' IDLE', log)
 
+    def test_the_desktop_card_lists_the_unread_and_a_click_opens_the_letter(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-gadget')):
+            self.skipTest('mellagui-gadget not built')
+        d = tempfile.mkdtemp(prefix='mcard-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        cfg, gadgets = os.path.join(d, 'cfg', 'mellagui'), os.path.join(d, 'gadgets')
+        for q in (cfg, gadgets):
+            os.makedirs(q, mode=0o700)
+        port = self.server()
+        with open(os.path.join(cfg, 'mail.conf'), 'w') as f:
+            f.write('[Home]\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\nnotify=no\n' % port)
+        with open(os.open(os.path.join(cfg, 'mail-password'), os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
+            f.write('secret\n')
+        with open(os.path.join(gadgets, 'mail.conf'), 'w') as f:
+            f.write('command = mellagui-gadget mail\nautostart = yes\nsize = 300x240\n')
+        dump, maildump = os.path.join(d, 'gadget'), os.path.join(d, 'mail.dump')
+        card_file = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-mail-card')
+        self.addCleanup(lambda: os.path.exists(card_file) and os.unlink(card_file))
+        env = dict(XDG_CONFIG_HOME=os.path.dirname(cfg), XDG_STATE_HOME=os.path.join(d, 'state'), XDG_CACHE_HOME=os.path.join(d, 'cache'), HOME=d,
+                   MELLAGUI_GADGET_DIR=gadgets, MELLAGUI_GADGET_DUMP=dump, MELLAGUI_MAIL_WATCH='0', MELLAGUI_MAIL_WATCH_MS='200', MELLAGUI_MAIL_DUMP=maildump)
+
+        def end_opened():                                               # (the window the click starts is not our child)
+            for n in os.listdir('/proc'):
+                try:
+                    with open('/proc/%s/environ' % n, 'rb') as f:
+                        if b'MELLAGUI_MAIL_DUMP=' + maildump.encode() + b'\0' in f.read():
+                            os.kill(int(n), 9)
+                except (OSError, ValueError):
+                    pass
+        _, c, _stop = self.private_compositor('mc1', env=env)
+        self.addCleanup(end_opened)                                     # (before the compositor is told to quit)
+
+        def read(path):
+            try:
+                with open(path, encoding='utf-8') as f:
+                    return f.read()
+            except OSError:
+                return ''
+
+        def wait_for(cond):
+            end = time.time() + 10
+            while not cond():
+                self.assertLess(time.time(), end, read(dump + '.mail'))
+                time.sleep(0.05)
+
+        def rect():
+            c.cmd('gadget-rect mail')
+            p = c.last.split()
+            return [int(v) for v in p[1:5]] if p[1].isdigit() else None
+        wait_for(rect)
+        w = subprocess.Popen([self.EXE, '--watch'], env=dict(os.environ, WAYLAND_DISPLAY='mc1', **env))     # (notify=no: it looks because the card is there)
+        self.addCleanup(lambda: (w.poll() is None) and (w.kill(), w.wait()))
+        wait_for(lambda: re.search(r'mail n=[1-9]\d* unread=[1-9]', read(dump + '.mail')))
+        row = re.search(r'mrow 0 (\d+) (\d+) (\d+) (.*)', read(dump + '.mail'))
+        x, y, uid = int(row.group(1)), int(row.group(2)), row.group(3)
+        r = rect()
+        c.click(r[0] + x, r[1] + y)
+        wait_for(lambda: 'cur uid=%s ' % uid in read(maildump))
+
+    def test_the_settings_card_switches_and_forgets_trusted_senders(self):
+        self.launch()
+        st = self.online()
+        kept = os.path.join(os.path.dirname(self.conf), 'mail-pictures')
+        with open(kept, 'w') as f:
+            f.write('news@example.com\nshop@example.com\n')
+        self.click(*st['rail_set'])
+        st = self.wait(lambda s: s.get('settings', {}).get('who') == '2')
+        self.assertNotIn('notify=no', open(self.conf).read())
+        self.assertEqual([st['stsw'][k][2] for k in range(4)], [1, 0, 0, 1])    # notifications and the kept copy are on to begin with
+
+        def conf():
+            with open(self.conf) as f:
+                return f.read()
+        for k, line, shown in ((0, 'notify=no', 0), (2, 'threads=yes', 1), (3, 'cache=no', 0)):
+            self.click(*st['stsw'][k][:2])
+            st = self.wait(lambda s: s['stsw'][k][2] == shown)
+            self.assertIn(line, conf())
+        self.click(*st['stsw'][0][:2])                                  # and notifications on again
+        st = self.wait(lambda s: s['stsw'][0][2] == 1)
+        self.assertNotIn('notify=no', conf())
+        self.assertEqual(st['stwho'][0]['who'], 'news@example.com')
+        self.click(st['stwho'][0]['x'], st['stwho'][0]['y'])
+        st = self.wait(lambda s: s['settings']['who'] == '1')
+        with open(kept) as f:
+            self.assertEqual(f.read(), 'shop@example.com\n')
+        ctl.tap(1)                                                      # Esc
+        self.wait(lambda s: 'settings' not in s)
+        ctl.key(29, True)                                               # Ctrl+,
+        ctl.tap(51)
+        ctl.key(29, False)
+        self.wait(lambda s: 'settings' in s)
+
     def watch_run(self, every='200', **server):
         d = tempfile.mkdtemp(prefix='watch-', dir=tmp)
         drop, run, told = os.path.join(d, 'drop'), os.path.join(d, 'run'), os.path.join(d, 'told')
@@ -26583,18 +26691,6 @@ class TestMail(Base):
             f.write('notify=no\n' + text)
         self.assertEqual(p.wait(8), 0)
 
-    def test_the_bell_switches_the_notifications(self):
-        self.launch()
-        st = self.wait(lambda s: s['state']['phase'] == 'online')
-        x, y, on = st['rail_bell']
-        self.assertEqual(on, 1)
-        conf = self.conf
-        for want, line in ((0, True), (1, False)):
-            self.click(x, y)
-            self.wait(lambda s: s['rail_bell'][2] == want)
-            with open(conf, encoding='utf-8') as f:
-                self.assertEqual('notify=no\n' in f.read(), line)
-
     def test_conversations_are_one_row(self):
         d = tempfile.mkdtemp(prefix='conv-', dir=tmp)
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
@@ -26640,6 +26736,61 @@ class TestMail(Base):
         ctl.abs(win['x'] + x + w - 2, win['y'] + y + 8)
         ctl.button(272, False)
         self.wait(lambda s: s.get('seltext') == line)
+
+    def test_an_opened_letter_is_marked_read_later_or_by_hand(self):
+        self.launch(extra='mark-read=3\n')
+        st = self.online()
+
+        def flags(s, subject):
+            return int([m for m in s['msgs'] if m['subject'] == subject][0]['flags']) & 1
+        self.click_msg(st, 'Generated 5')
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '105')
+        self.assertEqual(flags(st, 'Generated 5'), 0)                    # not yet
+        self.wait(lambda s: flags(s, 'Generated 5') == 1)
+        self.assertTrue(self.sent('UID STORE 105 +FLAGS.SILENT (\\Seen)'))
+        self.click_msg(st, 'Generated 4')                                # left before its time: it stays unread
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '104')
+        self.click_msg(self.state(), 'Report with attachment')
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '102' and flags(s, 'Report with attachment') == 1)
+        self.assertEqual(flags(self.state(), 'Generated 4'), 0)
+        self.click(*self.state()['rail_set'])
+        st = self.wait(lambda s: 'settings' in s)
+        self.assertEqual(st['stsw'][4][2], 3)
+        for want in (10, -1):
+            self.click(*st['stsw'][4][:2])
+            st = self.wait(lambda s: s['stsw'][4][2] == want)
+        with open(self.conf) as f:
+            self.assertIn('mark-read=never\n', f.read())
+
+    def test_words_are_found_in_the_open_letter(self):
+        self.launch(size='900x470')
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '6' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Tänava õåu ülesande')                        # plain text, with letters of its own
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '101' and 'tbox' in s and s['text'])
+        word = st['text'][0].split()[0]
+
+        def find(text):
+            self.chord(29, KEYCODES['g'])
+            self.wait(lambda s: 'lfind' in s)
+            self.typex(text)
+        find('zzz')
+        self.wait(lambda s: s['lfind']['n'] == '0' and 'seltext' not in s)
+        ctl.tap(1)
+        self.wait(lambda s: 'lfind' not in s)
+        find(word[:4].lower())
+        st = self.wait(lambda s: s['lfind']['n'] != '0' and 'seltext' in s)
+        self.assertEqual(st['seltext'].lower(), word[:4].lower())
+        self.click(int(st['lfind']['x']), int(st['lfind']['y']))        # the x of the field
+        self.wait(lambda s: 'lfind' not in s and 'seltext' not in s)
+        self.click_msg(self.state(), 'Only HTML')                       # a page: the words with the found ones are marked
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '103' and s.get('hword'))
+        word = st['hword'][0]['text']
+        find(word.lower())
+        st = self.wait(lambda s: s['lfind']['n'] != '0' and 'seltext' in s)
+        self.assertIn(word.lower(), st['seltext'].lower())
+        n = int(st['lfind']['n'])
+        ctl.tap(28)
+        self.wait(lambda s: s['lfind']['i'] == str(1 % n))
 
     def test_a_click_on_a_notification_opens_the_letter(self):
         self.launch()
@@ -26852,7 +27003,7 @@ class TestMail(Base):
     def test_the_signature_is_written_on_the_card_and_put_under_messages(self):
         self.launch(size='1000x430')                                    # (low: the card's buttons stay above the dock)
         self.online()
-        self.click(*self.state()['rail_account'])
+        self.account_button()
         st = self.wait(lambda s: s['state']['prompt'] == 'account')
         self.assertEqual(st['card']['kept'], '1')                       # (the empty password field says that there is one)
         self.click(*st['sigtab'])
@@ -27102,8 +27253,12 @@ class TestMail(Base):
         st = self.inbox(6, 0)
         self.assertEqual([x['name'] for x in st['acct']], ['Home', 'Work'])
         x, y, w, h = st['head']
-        self.click(x + w // 2, y + h // 2)                              # the header opens the list
-        st = self.wait(lambda s: s['accounts']['menu'] == '1')
+        folders = len(st['folders'])
+        self.click(x + w // 2, y + h // 2)                              # the header of the account in use folds its folders away
+        st = self.wait(lambda s: s['accounts']['open'] == '0' and not s['folders'])
+        self.assertEqual(st['acct'][1]['y'], y + h)                     # (the next account moves up under it)
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: s['accounts']['open'] == '1' and len(s['folders']) == folders)
         a = st['acct'][1]
         self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)
         self.inbox(9, 1)
@@ -27127,11 +27282,8 @@ class TestMail(Base):
         port2 = self.server(FAKE_IMAP_COUNT='9', FAKE_IMAP_USER='other')
         self.d, self.log = d, log
         st = self.online()
-        x, y, w, h = st['head']
-        self.click(x + w // 2, y + h // 2)
-        st = self.wait(lambda s: s['accounts']['menu'] == '1')
-        row = st['acct'][0]
-        self.click(row['x'] + 60, row['y'] + row['h'] + row['h'] // 2)      # the row under the accounts: "Add account..."
+        x, y, w, h = st['accadd']                                       # the last row: "Add account..."
+        self.click(x + 60, y + h // 2)
         st = self.wait(lambda s: s['state']['prompt'] == 'add' and s['accounts']['new'] == '1')
         bx, by, bw, bh = st['abtn'][0]                                  # "By hand": the whole card
         self.click(bx + bw // 2, by + bh // 2)
@@ -27157,7 +27309,7 @@ class TestMail(Base):
         self.assertNotIn('secret', text.replace('pass-cmd=echo secret', ''))
         # Remove asks once more, then the other account is the one in use
         ctl.tap(KEYCODES['r'])                                          # (no message chosen: nothing)
-        self.click(*self.state()['rail_account'])
+        self.account_button()
         st = self.wait(lambda s: s['state']['prompt'] == 'account' and len(s.get('abtn', [])) == 3)
         bx, by, bw, bh = st['abtn'][0]
         self.click(bx + bw // 2, by + bh // 2)
@@ -27172,7 +27324,7 @@ class TestMail(Base):
         sp = self.smtp()
         self.launch(size='1100x440')
         self.online()
-        self.click(*self.state()['rail_account'])
+        self.account_button()
         st = self.wait(lambda s: s['state']['prompt'] == 'account' and s['card']['tab'] == '0')
         self.click(*st['outtab'])
         self.wait(lambda s: s['card']['tab'] == '1')
@@ -27248,7 +27400,7 @@ class TestMail(Base):
         os.chmod(opened + '.sh', 0o755)
         os.environ['MELLAGUI_XDG_OPEN'] = opened + '.sh'
         self.addCleanup(os.environ.pop, 'MELLAGUI_XDG_OPEN', None)
-        self.launch(conf=False, port=1)
+        self.launch(conf=False, port=1, size='1000x430')                # (low: the Settings card's buttons stay above the dock)
         st = self.wait(lambda s: s['state']['prompt'] == 'add')
         self.assertEqual(st['card']['gmail'], '0')
         time.sleep(0.5)                                                  # (the first picture may be from before the window has its size)
@@ -27262,9 +27414,9 @@ class TestMail(Base):
             self.assertEqual(f.read(), 'https://myaccount.google.com/apppasswords\n')
         ctl.tap(28)                                                     # nothing typed
         self.wait(lambda s: s['state']['prompt'] == 'add' and s['card']['err'] == '1')
-        ctl.tap(1)                                                      # Escape, and the person button brings it back
+        ctl.tap(1)                                                      # Escape, and Settings > Account... brings it back
         st = self.wait(lambda s: s['state']['prompt'] == 'none')
-        self.click(*st['rail_account'])
+        self.account_button()
         self.wait(lambda s: s['state']['prompt'] == 'add' and s['card']['gmail'] == '0')
 
 

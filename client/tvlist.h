@@ -30,7 +30,10 @@ struct tv_channel {
     char *id;                       /* the M3U's tvg-id ("Nelonen.fi@SD"): what a programme guide knows it by; "" = none */
     int kind;                       /* enum tv_kind */
     int votes;                      /* radio-browser's votes (for the order), 0 otherwise */
+    char *folder;                   /* a favourite's group, "" = none (the user's own; `group` above is what the list said) */
 };
+
+#define TV_GROUP 48                 /* bytes of a favourites' group name */
 
 struct tv_list {
     struct tv_channel *v;
@@ -43,6 +46,14 @@ struct tv_channel *tvlist_add(struct tv_list *l, int kind, const char *name, con
 void tvlist_copy_one(struct tv_list *l, const struct tv_channel *c);
 int tvlist_find_url(const struct tv_list *l, const char *url);       /* index or -1 */
 void tvlist_remove(struct tv_list *l, int i);
+
+/* The favourites' groups. A grouped list is in the order it is shown: each group's channels together, the groups in the order they first come,
+ * the channels of no group last. */
+void tvlist_set_folder(struct tv_channel *c, const char *folder);    /* (cut to TV_GROUP, "" = none) */
+int tvlist_groups(const struct tv_list *l, char out[][TV_GROUP], int max);          /* the names, in order */
+void tvlist_group_sort(struct tv_list *l);                                          /* brings the list into that order */
+void tvlist_group_rename(struct tv_list *l, const char *from, const char *to);      /* to "" = the group is taken away; to another's = joined */
+void tvlist_group_move(struct tv_list *l, const char *name, int d);                 /* the group one place up (-1) or down (+1) */
 
 /* The built-in Estonian channels. */
 void tvlist_estonia(struct tv_list *l);
@@ -111,6 +122,10 @@ struct tv_conf {
     bool show_broken;               /* channels that did not play: shown dimmed in the world lists (else hidden there) */
     struct { char lang[8], url[1024]; } sound[64];       /* the sound chosen for a channel ("sound = LANG<TAB>URL"; "#N" = the stream's N-th, no language told) */
     int nsound;
+    int panel;                      /* the channel list's width, 0 = the usual */
+    bool panel_hidden;              /* ... and whether it is hidden */
+    char closed[32][TV_GROUP];      /* the favourites' groups shown closed ("" = the ones of no group) */
+    int nclosed;
 };
 
 void tvconf_path(char *out, size_t n, const char *file);           /* $XDG_CONFIG_HOME/mellagui/FILE */

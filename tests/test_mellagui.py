@@ -23647,6 +23647,12 @@ class TestTv(Base):
                 st['rows'][int(f[1])] = dict(rect=tuple(int(v) for v in f[2:6]), star=tuple(int(v) for v in f[6].split('=')[1].split(',')),
                                              fav=f[7] == 'fav=1', name=f[8].split('=', 1)[1], logo=f[9] == 'logo=1', now=f[10].split('=', 1)[1],
                                              broken=len(f) > 11 and f[11] == 'broken=1')
+            elif f[0] == 'head':
+                st.setdefault('heads', {})[int(f[1])] = dict(rect=tuple(int(v) for v in f[2:6]), open=f[6] == 'open=1', name=f[7].split('=', 1)[1])
+            elif f[0] == 'namecard':
+                st['namecard'] = dict(kv.split('=', 1) for kv in f[1:])
+            elif f[0] == 'side':
+                st['side'] = dict(kv.split('=', 1) for kv in f[1:])
             elif f[0] == 'broken':
                 st['broken'] = dict(kv.split('=', 1) for kv in f[1:])
             elif f[0] == 'sound':
@@ -24359,6 +24365,152 @@ class TestTv(Base):
         self.relaunch_with_config()
         time.sleep(1.5)
         self.assertEqual(self.state()['state']['stream'], 'none', 'stopped by hand: the window opens quiet')
+
+    def tv_window(self):
+        return [x_ for x_ in ctl.windows()['windows'] if x_['app_id'] == 'mellagui.tv'][0]
+
+    def test_the_list_is_dragged_wider_and_hidden(self):
+        self.launch(tab=0)
+        self.wait(lambda s: s['side']['w'] == '330')
+        self.settled()
+        win = self.tv_window()
+        def drag(x0, x1):
+            ctl.abs(win['x'] + x0, win['y'] + 300)
+            ctl.button(272, True)
+            for k in range(1, 6):
+                ctl.abs(win['x'] + x0 + (x1 - x0) * k // 5, win['y'] + 300)
+                time.sleep(0.03)
+            ctl.button(272, False)
+        rail = self.state()['view'][0] - 330                # the button rail's width
+        drag(rail + 331, rail + 431)                        # the edge, 100 to the right
+        st = self.wait(lambda s: s['side']['w'] == '430')
+        self.assertEqual(st['view'][0], rail + 430)
+        self.assertGreater(st['rows'][0]['rect'][2], 380)
+        def saved():                                        # written when the button is let go
+            with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+                return f.read()
+        end = time.time() + 5
+        while time.time() < end and 'panel = 430\n' not in saved():
+            time.sleep(0.05)
+        self.assertIn('panel = 430\n', saved())
+        drag(rail + 431, rail + 20)                         # far to the left: gone
+        st = self.wait(lambda s: s['side']['hidden'] == '1')
+        self.assertEqual((st['view'][0], st['rows']), (rail, {}))
+        drag(rail + 1, rail + 300)                          # and back out of the rail's edge
+        self.wait(lambda s: s['side']['hidden'] == '0' and s['side']['w'] == '300')
+        ctl.tap(38)                                         # L
+        self.wait(lambda s: s['side']['hidden'] == '1')
+        ctl.tap(38)
+        self.wait(lambda s: s['side']['hidden'] == '0')
+        rx, ry, rw, rh = self.settled()['rail'][0]          # the tab's own button again hides the list
+        self.click(rx + rw // 2, ry + rh // 2)
+        self.wait(lambda s: s['side']['hidden'] == '1')
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('list = hidden\n', f.read())
+        rx, ry, rw, rh = self.settled()['rail'][1]          # another tab brings it back
+        self.click(rx + rw // 2, ry + rh // 2)
+        self.wait(lambda s: s['side']['hidden'] == '0' and s['state']['tab'] == '1')
+
+    def test_favourites_in_groups(self):
+        d = self.media()
+        names = ['Alpha', 'Bravo', 'Charlie']
+        self.launch([('tv', n, os.path.join(d, 'one.ts') if n == 'Charlie' else '/nonexistent/%s.ts' % n) for n in names], tab=1)
+        self.wait(lambda s: s['state']['vis'] == '3')
+        self.settled()
+        def order(s):
+            r = {k: v['name'] for k, v in s['rows'].items()}
+            r.update({k: ('[%s]' if v['open'] else '(%s)') % v['name'] for k, v in s.get('heads', {}).items()})
+            return [r[k] for k in sorted(r)]
+        def menu_of(rect):
+            win = self.tv_window()
+            x, y, w, h = rect
+            ctl.abs(win['x'] + x + w // 3, win['y'] + y + h // 2)
+            ctl.button(273, True)
+            ctl.button(273, False)
+            end = time.time() + 5
+            while time.time() < end:
+                m = self.menu_state()
+                if m.get('open') and m['entries']:
+                    return [(e['label'], e['x'], e['y'], e['enabled']) for e in m['entries']]
+                time.sleep(0.05)
+            self.fail('no menu opened')
+        def card():                                         # the name card, once it is drawn
+            return self.wait(lambda s: s.get('namecard'))['namecard']
+        def press(which):
+            x, y = (int(v) for v in card()[which].split(','))
+            self.click(x, y)
+        def type_name(word):
+            card()
+            press('ok')                                     # no name yet: the card stays and says why
+            self.wait(lambda s: s.get('namecard', {}).get('error') == '1')
+            for ch in word:
+                ctl.tap(KEYCODES[ch])
+            self.wait(lambda s: s['namecard']['text'] == word)
+            self.assertEqual(self.state()['state']['query'], '')   # (not typed into the search box)
+            ctl.tap(self.ENTER)
+            self.wait(lambda s: not s.get('namecard'))
+
+        m = menu_of(self.state()['rows'][1]['rect'])        # Bravo's menu: its group
+        self.pick(m, 'Favourite group: none...')
+        end = time.time() + 5
+        while time.time() < end and not any(e['label'].strip() == 'New group...' for e in self.menu_state()['entries']):
+            time.sleep(0.05)
+        self.pick([(e['label'], e['x'], e['y']) for e in self.menu_state()['entries']], 'New group...')
+        type_name('news')
+        st = self.wait(lambda s: order(s) == ['[news]', 'Bravo', '[Other]', 'Alpha', 'Charlie'])
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertRegex(f.read(), 'fav = tv\tBravo\t.*\tnews\n')
+
+        ctl.tap(102)                                        # Home, Down, Down, Down: Alpha
+        for _ in range(3):
+            ctl.tap(self.DOWN)
+        self.wait(lambda s: s['state']['sel'] == '3')
+        ctl.key(self.CTRL, True)                            # Ctrl+Up over the header: into the group above
+        ctl.tap(self.UP)
+        ctl.key(self.CTRL, False)
+        st = self.wait(lambda s: order(s) == ['[news]', 'Bravo', 'Alpha', '[Other]', 'Charlie'])
+
+        x, y, w, h = st['heads'][0]['rect']                 # the header: a click closes the group
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: order(s) == ['(news)', '[Other]', 'Charlie'])
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            self.assertIn('closed = news\n', f.read())
+        ctl.tap(2)                                          # 1: the first channel on the screen, not the header
+        self.wait(lambda s: s['state']['stream'] == 'playing' and s['state']['name'] == 'Charlie', timeout=20)
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: order(s) == ['[news]', 'Bravo', 'Alpha', '[Other]', 'Charlie'])
+
+        m = menu_of(st['heads'][0]['rect'])                 # the header's menu
+        self.assertEqual([e[0].strip() for e in m], ['Group news', 'Rename...', 'Move up', 'Move down', 'Remove the group (the channels stay)'])
+        self.pick(m, 'Rename...')
+        card()
+        press('cancel')                                     # given up: nothing changes
+        self.wait(lambda s: not s.get('namecard'))
+        self.assertEqual(order(self.state()), ['[news]', 'Bravo', 'Alpha', '[Other]', 'Charlie'])
+        self.pick(menu_of(self.state()['heads'][0]['rect']), 'Rename...')
+        self.assertEqual(card()['text'], 'news')
+        ctl.tap(KEYCODES['x'])                              # (the old name is selected: typing replaces it)
+        ctl.tap(self.ENTER)
+        st = self.wait(lambda s: order(s) == ['[x]', 'Bravo', 'Alpha', '[Other]', 'Charlie'])
+
+        win = self.tv_window()                              # Charlie is dragged up into the group
+        cx, cy, cw, ch = st['rows'][4]['rect']
+        bx, by, bw, bh = st['rows'][2]['rect']
+        ctl.abs(win['x'] + cx + cw // 3, win['y'] + cy + ch // 2)
+        ctl.button(272, True)
+        for k in range(1, 9):
+            ctl.abs(win['x'] + cx + cw // 3, win['y'] + cy + ch // 2 + (by - cy) * k // 8)
+            time.sleep(0.04)
+        ctl.button(272, False)
+        st = self.wait(lambda s: s.get('heads') and len(s['heads']) == 1 and 'Charlie' in order(s)[1:3])
+
+        m = menu_of(st['heads'][0]['rect'])
+        self.pick(m, 'Remove the group (the channels stay)')
+        st = self.wait(lambda s: not s.get('heads') and len(s['rows']) == 3)
+        with open(os.path.join(self.cfg, 'mellagui', 'tv.conf')) as f:
+            text = f.read()
+        self.assertEqual(sorted(l.split('\t')[1] for l in text.splitlines() if l.startswith('fav = ')), names)
+        self.assertNotIn('\tx\n', text)
 
     def test_the_programme_guide_has_a_scroll_bar(self):
         curl = shutil.which('curl')

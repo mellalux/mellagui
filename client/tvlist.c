@@ -33,6 +33,7 @@ static void free_one(struct tv_channel *c)
     free(c->ref);
     free(c->note);
     free(c->id);
+    free(c->folder);
 }
 
 void tvlist_free(struct tv_list *l)
@@ -65,6 +66,7 @@ struct tv_channel *tvlist_add(struct tv_list *l, int kind, const char *name, con
     c->ref = dup0(NULL);
     c->note = dup0(note);
     c->id = dup0(NULL);
+    c->folder = dup0(NULL);
     if (!c->name || !c->url || !c->group || !c->logo || !c->ua || !c->ref || !c->note || !c->id) {
         free_one(c);
         return NULL;
@@ -90,7 +92,92 @@ void tvlist_copy_one(struct tv_list *l, const struct tv_channel *c)
     set_str(&d->ua, c->ua);
     set_str(&d->ref, c->ref);
     set_str(&d->id, c->id);
+    set_str(&d->folder, c->folder);
     d->votes = c->votes;
+}
+
+void tvlist_set_folder(struct tv_channel *c, const char *folder)
+{
+    char name[TV_GROUP];
+    snprintf(name, sizeof(name), "%s", folder ? folder : "");
+    size_t n = strlen(name);
+    if (folder && strlen(folder) >= sizeof(name))           /* (not cut inside a letter) */
+        while (n && ((unsigned char)folder[n] & 0xc0) == 0x80)
+            name[--n] = 0;
+    for (char *p = name; *p; p++)
+        if (*p == '\t' || *p == '\n' || *p == '\r')
+            *p = ' ';
+    set_str(&c->folder, name);
+}
+
+int tvlist_groups(const struct tv_list *l, char out[][TV_GROUP], int max)
+{
+    int n = 0;
+    for (int i = 0; i < l->n && n < max; i++) {
+        const char *f = l->v[i].folder;
+        bool seen = !f[0];
+        for (int k = 0; k < n && !seen; k++)
+            seen = !strcmp(out[k], f);
+        if (!seen)
+            snprintf(out[n++], TV_GROUP, "%s", f);
+    }
+    return n;
+}
+
+/* the list in the order of `names`, then what is in none of them as it was */
+static void regroup(struct tv_list *l, char names[][TV_GROUP], int n)
+{
+    if (!n || !l->n)
+        return;
+    struct tv_channel *v = malloc((size_t)l->cap * sizeof(*v));
+    char *done = calloc((size_t)l->n, 1);
+    if (!v || !done) {
+        free(v);
+        free(done);
+        return;
+    }
+    int m = 0;
+    for (int g = 0; g <= n; g++)
+        for (int i = 0; i < l->n; i++)
+            if (!done[i] && (g == n || !strcmp(l->v[i].folder, names[g]))) {
+                v[m++] = l->v[i];
+                done[i] = 1;
+            }
+    free(done);
+    free(l->v);
+    l->v = v;
+}
+
+#define MAX_GROUPS 64
+
+void tvlist_group_sort(struct tv_list *l)
+{
+    char names[MAX_GROUPS][TV_GROUP];
+    regroup(l, names, tvlist_groups(l, names, MAX_GROUPS));
+}
+
+void tvlist_group_rename(struct tv_list *l, const char *from, const char *to)
+{
+    char old[TV_GROUP];
+    snprintf(old, sizeof(old), "%s", from);                 /* (from may be a channel's own string) */
+    for (int i = 0; i < l->n && old[0]; i++)
+        if (!strcmp(l->v[i].folder, old))
+            tvlist_set_folder(&l->v[i], to);
+    tvlist_group_sort(l);
+}
+
+void tvlist_group_move(struct tv_list *l, const char *name, int d)
+{
+    char names[MAX_GROUPS][TV_GROUP], t[TV_GROUP];
+    int n = tvlist_groups(l, names, MAX_GROUPS);
+    for (int g = 0; g < n; g++)
+        if (!strcmp(names[g], name) && g + d >= 0 && g + d < n) {
+            memcpy(t, names[g], TV_GROUP);
+            memcpy(names[g], names[g + d], TV_GROUP);
+            memcpy(names[g + d], t, TV_GROUP);
+            regroup(l, names, n);
+            return;
+        }
 }
 
 int tvlist_find_url(const struct tv_list *l, const char *url)
@@ -459,7 +546,7 @@ bool tvlist_match(const struct tv_channel *c, const char *query)
 {
     char q[256], hay[1024], tmp[900];
     fold(query, q, sizeof(q));
-    snprintf(tmp, sizeof(tmp), "%s\n%s\n%s", c->name, c->group, c->note);
+    snprintf(tmp, sizeof(tmp), "%s\n%s\n%s\n%s", c->name, c->group, c->note, c->folder);
     fold(tmp, hay, sizeof(hay));
     for (char *w = strtok(q, " \t"); w; w = strtok(NULL, " \t"))
         if (!strstr(hay, w))
@@ -964,16 +1051,17 @@ static void put_channel(FILE *f, const char *key, const struct tv_channel *ch)
     put_field(f, ch->ua, false);
     put_field(f, ch->ref, false);
     put_field(f, ch->note, false);
-    put_field(f, ch->id, true);
+    put_field(f, ch->id, false);
+    put_field(f, ch->folder, true);
 }
 
 /* "kind<TAB>name<TAB>url..." of a "fav = " or "now = " line into l (not twice the same address) */
 static void get_channel(struct tv_list *l, char *v)
 {
-    char *f[9] = { 0 };
+    char *f[10] = { 0 };
     int k = 0;
     char *p = v;
-    while (k < 9) {
+    while (k < 10) {
         f[k++] = p;
         char *t = strchr(p, '\t');
         if (!t)
@@ -987,6 +1075,7 @@ static void get_channel(struct tv_list *l, char *v)
             set_str(&ch->ua, k > 5 ? f[5] : "");
             set_str(&ch->ref, k > 6 ? f[6] : "");
             set_str(&ch->id, k > 8 ? f[8] : "");
+            set_str(&ch->folder, k > 9 ? f[9] : "");
         }
     }
 }
@@ -1009,6 +1098,9 @@ bool tvconf_save(const struct tv_conf *c, const struct tv_list *fav, const struc
         fprintf(f, "sound = %s\t%s\n", c->sound[i].lang, c->sound[i].url);
     for (int i = 0; fav && i < fav->n; i++)
         put_channel(f, "fav", &fav->v[i]);
+    fprintf(f, "panel = %d\nlist = %s\n", c->panel, c->panel_hidden ? "hidden" : "shown");
+    for (int i = 0; i < c->nclosed; i++)
+        fprintf(f, "closed = %s\n", c->closed[i]);
     bool ok = fclose(f) == 0;
     return ok && rename(tmp, path) == 0;
 }
@@ -1050,6 +1142,9 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav, struct tv_list *now)
     c->show_broken = false;
     c->resume = false;
     c->nsound = 0;
+    c->panel = 0;
+    c->panel_hidden = false;
+    c->nclosed = 0;
     char path[PATH_MAX];
     tvconf_path(path, sizeof(path), "tv.conf");
     char *text = tvlist_read_file(path, 4 << 20, NULL);
@@ -1080,6 +1175,12 @@ bool tvconf_load(struct tv_conf *c, struct tv_list *fav, struct tv_list *now)
                 c->resume = !strcmp(v, "yes");
                 told = true;
             }
+            else if (!strcmp(s, "panel"))
+                c->panel = atoi(v) < 0 || atoi(v) > 10000 ? 0 : atoi(v);
+            else if (!strcmp(s, "list"))
+                c->panel_hidden = !strcmp(v, "hidden");
+            else if (!strcmp(s, "closed") && c->nclosed < 32)
+                snprintf(c->closed[c->nclosed++], TV_GROUP, "%s", v);
             else if (!strcmp(s, "sound")) {
                 const char *t = strchr(v, '\t');
                 if (t && t > v && t - v < 8 && t[1] && !strchr(t + 1, '\t'))

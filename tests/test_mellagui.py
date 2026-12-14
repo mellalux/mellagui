@@ -25606,7 +25606,16 @@ class TestMail(Base):
         with open(pf) as f:
             return int(f.read())
 
-    def launch(self, conf=True, password='secret', port=None, size='1100x700', pass_cmd=True, pwfile=None, pwmode=0o600, extra='', **server_env):
+    def fake_curl(self):
+        """No feed or picture is ever fetched from the net in these tests: the last part of the address names a file of the test's own."""
+        path = os.path.join(self.d, 'curl')
+        with open(path, 'w') as f:
+            f.write('#!/bin/sh\nfor u; do :; done\nexec cat "%s/web/${u##*/}"\n' % self.d)
+        os.chmod(path, 0o755)
+        os.makedirs(os.path.join(self.d, 'web'), exist_ok=True)
+        return path
+
+    def launch(self, conf=True, password='secret', port=None, size='1100x700', pass_cmd=True, pwfile=None, pwmode=0o600, extra='', feeds=False, **server_env):
         for w in ctl.windows()['windows']:
             self.assertNotEqual(w['app_id'], 'mellagui.mail', 'a window of an earlier test is still open')
         if port is None:
@@ -25628,7 +25637,9 @@ class TestMail(Base):
                 f.write(pwfile + '\n')
             os.chmod(self.pwpath, pwmode)
         self.dump = os.path.join(self.d, 'mail.dump')
-        env = dict(os.environ, XDG_CONFIG_HOME=cfg, HOME=self.home, MELLAGUI_MAIL_DUMP=self.dump)
+        env = dict(os.environ, XDG_CONFIG_HOME=cfg, HOME=self.home, XDG_CACHE_HOME=os.path.join(self.home, '.cache'), XDG_DATA_HOME=os.path.join(self.home, 'data'), MELLAGUI_MAIL_DUMP=self.dump)
+        if feeds:
+            env['MELLAGUI_MAIL_CURL'] = self.fake_curl()
         env.pop('XDG_DOWNLOAD_DIR', None)
         p = subprocess.Popen([self.EXE, '--size', size], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
@@ -25695,7 +25706,34 @@ class TestMail(Base):
                 st[k] = dict(x.split('=', 1) for x in rest.split(' '))
             elif k == 'hover':
                 st[k] = rest
-            elif k in ('edit', 'sigtab', 'hbtn', 'ibtn', 'hbody'):
+            elif k in ('tool', 'swatch'):
+                i_, *box = [int(x) for x in rest.split()]
+                st.setdefault(k, {})[i_] = box
+            elif k in ('ac', 'bbtn'):
+                n_, *box = [int(x) for x in rest.split()]
+                st.setdefault(k, {})[n_] = box
+            elif k == 'feedv':
+                st[k] = dict(x.split('=', 1) for x in rest.split(' '))
+            elif k == 'frow':
+                head_, _, name_ = rest.partition(' name=')
+                f_ = head_.split(' ')
+                st.setdefault(k, {})[int(f_[0])] = dict(x=int(f_[1]), y=int(f_[2]), w=int(f_[3]), h=int(f_[4]), unread=int(f_[5].split('=')[1]), name=name_)
+            elif k == 'fbtn':
+                n_, *box = [int(x) for x in rest.split()]
+                st.setdefault(k, {})[n_] = box
+            elif k == 'book':
+                st[k] = dict(x.split('=', 1) for x in rest.split(' '))
+            elif k == 'bentry':
+                st.setdefault(k, []).append(rest)
+            elif k == 'bfields':
+                st[k] = rest
+            elif k == 'search':
+                st[k] = dict(x.split('=', 1) for x in rest.split(' ', 4))
+            elif k == 'find':
+                st[k] = [int(x) for x in rest.split()]
+            elif k == 'rich':
+                st[k] = dict(x.split('=', 1) for x in rest.split(' '))
+            elif k in ('edit', 'sigtab', 'hbtn', 'ibtn', 'hbody', 'ebody', 'corig'):
                 st[k] = [int(x) for x in rest.split()]
             elif k in ('cpick', 'sig'):
                 st[k] = rest
@@ -26049,6 +26087,388 @@ class TestMail(Base):
         self.assertEqual(sorted(got), ['big.bin', 'notes.txt'])
         self.assertEqual(got['big.bin'], blob)
         self.assertEqual(got['notes.txt'], b'one\ntwo\n')
+
+    def tool(self, i):
+        x, y, w, h = self.wait(lambda s: i in s.get('tool', {}))['tool'][i]
+        self.click(x + w // 2, y + h // 2)
+
+    def test_a_missing_drafts_folder_is_made(self):
+        self.launch(extra=self.smtp_conf(self.smtp()), FAKE_IMAP_NO_DRAFTS='1')
+        self.online()
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        self.chord(29, KEYCODES['s'])
+        self.wait(lambda s: s['state']['prompt'] == 'none' and 'Saved in Drafts' in s.get('msg-line', ''))
+        self.assertTrue(self.sent('CREATE "Drafts"'), self.requests('CREATE'))
+        self.assertTrue(self.sent('APPEND "Drafts"'), self.requests('APPEND'))
+        self.wait(lambda s: 'Drafts' in [f['name'] for f in s['folders']])
+
+    def test_words_with_looks_and_a_picture(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        st = self.online()
+        BOLD, LIST, LINK, PICTURE, UNDO, SIZE = 0, 4, 7, 8, 9, 11
+        red = self.png(60, 40, (255, 0, 0))
+        with open(os.path.join(self.home, 'red.png'), 'wb') as f:
+            f.write(red)
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        ctl.tap(15)
+        ctl.tap(15)
+        self.typex('looks')
+        ctl.tap(15)
+        self.typex('plain ')
+        self.chord(29, KEYCODES['b'])                                   # Ctrl+B: what is typed now is bold
+        self.typex('heavy')
+        self.wait(lambda s: s['cbody'] == 'plain heavy' and s['rich']['formatted'] == '1')
+        self.chord(29, KEYCODES['b'])
+        ctl.tap(28)
+        self.wait(lambda s: s['cbody'] == 'plain heavy\\n')
+        self.tool(LIST)
+        self.typex('item')
+        ctl.tap(28)
+        ctl.tap(28)                                                     # Enter on an empty item leaves the list
+        self.typex('see ')
+        self.tool(LINK)
+        self.wait(lambda s: s['rich']['link'] == '1')
+        self.typex('example.org')
+        ctl.tap(28)
+        self.wait(lambda s: s['cbody'].endswith('see example.org') and s['rich']['link'] == '0')
+        ctl.tap(28)
+        self.tool(PICTURE)
+        self.wait(lambda s: s.get('cpick', '').endswith('/'))
+        self.typex('red.png')
+        ctl.tap(28)
+        st = self.wait(lambda s: s['rich']['images'] == '1' and s['cbody'].endswith('[img]'))
+        ctl.key(42, True)                                               # Shift+Left: the picture is selected
+        ctl.tap(105)
+        ctl.key(42, False)
+        self.wait(lambda s: s['rich']['sel'] == '1' and SIZE in s['tool'])
+        self.tool(SIZE)
+        self.tool(UNDO)                                                 # (the size is not a change of the text: this takes the picture back)
+        self.wait(lambda s: s['rich']['images'] == '0')
+        ctl.key(29, True)
+        ctl.tap(KEYCODES['y'])                                          # and Ctrl+Y puts it back
+        ctl.key(29, False)
+        self.wait(lambda s: s['rich']['images'] == '1')
+        self.chord(29, KEYCODES['s'])                                   # kept as a draft, and opened again it looks the same
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        st = self.wait(lambda s: [f for f in s['folders'] if f['name'] == 'Drafts'][0]['msgs'] == '1')
+        d = [f for f in st['folders'] if f['name'] == 'Drafts'][0]
+        self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+        st = self.wait(lambda s: s['state']['folder'] == str(d['i']) and s['state']['nmsgs'] == '1' and s['state']['loading'] == '0')
+        self.click_msg(st, 'looks')
+        st = self.wait(lambda s: 'edit' in s and 'cur' in s)
+        x, y, w, h = st['edit']
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.assertEqual(st['cbody'], 'plain heavy\\nitem\\nsee example.org\\n[img]')
+        self.assertEqual((st['rich']['images'], st.get('catt', []), st['cerr']), ('1', [], ''))
+        self.chord(29, 28)
+        msg, _ = self.delivered()
+        self.assertEqual([p.get_content_type() for p in msg.walk()],
+                         ['multipart/alternative', 'text/plain', 'multipart/related', 'text/html', 'image/png'])
+        parts = list(msg.walk())
+        self.assertEqual(parts[1].get_content().strip().replace('\r', ''), 'plain heavy\n- item\nsee example.org\n[red.png]')
+        html = parts[3].get_content()
+        for piece in ('<div>plain <b>heavy</b></div>', '<li>item</li>', '<a href="https://example.org">example.org</a>', 'alt="red.png"'):
+            self.assertIn(piece, html)
+        self.assertIn('cid:' + parts[4]['Content-ID'].strip('<>'), html)
+        self.assertEqual(parts[4].get_payload(decode=True), red)
+
+    def test_colour_size_and_setting_and_a_copy_in_a_new_sent_folder(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp), FAKE_IMAP_NO_SENT='1')
+        self.online()
+        LARGER, COLOR, ALIGN = 13, 14, 15
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        ctl.tap(15)
+        ctl.tap(15)
+        ctl.tap(15)
+        self.tool(COLOR)
+        st = self.wait(lambda s: len(s.get('swatch', {})) == 8)
+        x, y, w, h = st['swatch'][1]                                    # red
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: not s.get('swatch'))
+        self.tool(LARGER)
+        self.typex('hot')
+        self.tool(ALIGN)
+        self.wait(lambda s: s['cbody'] == 'hot' and s['rich']['formatted'] == '1')
+        self.chord(29, 28)
+        msg, _ = self.delivered()
+        self.assertIn('<div style="text-align: center"><span style="color: #c0392b; font-size: 18px;">hot</span></div>', msg.get_body(('html',)).get_content())
+        self.wait(lambda s: 'Sent' in [f['name'] for f in s['folders']])
+        self.assertTrue(self.sent('CREATE "Sent"'), self.requests('CREATE'))
+        self.assertTrue(self.sent('APPEND "Sent"'), self.requests('APPEND'))
+
+    def test_a_family_of_letters_and_a_table(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        self.online()
+        FONT, TABLE, ROWADD, COLDEL = 16, 17, 18, 21
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        ctl.tap(15)
+        ctl.tap(15)
+        ctl.tap(15)
+        self.tool(FONT)                                                 # serif
+        self.typex('old')
+        self.tool(TABLE)
+        self.typex('one')
+        ctl.tap(15)                                                     # Tab: the next cell
+        self.typex('two')
+        self.tool(ROWADD)
+        ctl.tap(1)                                                      # Esc leaves the table, the card stays
+        st = self.wait(lambda s: s['cbody'] == 'old\\n[table]\\n')
+        self.assertEqual(st['state']['prompt'], 'compose')
+        self.chord(29, 28)
+        msg, _ = self.delivered()
+        html = msg.get_body(('html',)).get_content()
+        self.assertIn('font-family: Georgia', html)
+        self.assertEqual((html.count('<tr>'), html.count('<td')), (4, 8))
+        self.assertIn('>one</td>', html)
+        self.assertIn('one | two', msg.get_body(('plain',)).get_content())
+
+    def test_an_html_letter_goes_along_with_its_looks(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        st = self.online()
+
+        def answer(key):
+            self.click_msg(self.state(), 'Only HTML')
+            self.wait(lambda s: s['state']['prompt'] == 'none' and s.get('cur', {}).get('html') == '1')
+            ctl.tap(KEYCODES[key])
+            return self.wait(lambda s: s['state']['prompt'] == 'compose' and 'corig' in s)
+
+        answer('r')
+        self.typex('yes')
+        self.chord(29, KEYCODES['s'])                                   # kept as a draft, opened again: the two come apart
+        self.wait(lambda s: s['state']['prompt'] == 'none' and [f for f in s['folders'] if f['name'] == 'Drafts'][0]['msgs'] == '1')
+        d = [f for f in self.state()['folders'] if f['name'] == 'Drafts'][0]
+        self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+        st = self.wait(lambda s: s['state']['folder'] == str(d['i']) and s['state']['nmsgs'] == '1' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Re: Only HTML')
+        st = self.wait(lambda s: 'edit' in s and 'cur' in s)
+        x, y, w, h = st['edit']
+        self.click(x + w // 2, y + h // 2)
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose' and 'corig' in s)
+        self.assertEqual(st['cbody'], 'yes')
+        self.chord(29, 28)
+        msg, _ = self.delivered()
+        html = msg.get_body(('html',)).get_content()
+        self.assertIn('<h1>Title</h1><p>Some <b>bold</b> text &amp; more.</p>', html)
+        self.assertEqual((html.count('<!--mg-quote-->'), html.count('wrote:'), html.count('<div>yes</div>')), (1, 1, 1))
+        plain = msg.get_body(('plain',)).get_content()
+        self.assertTrue(plain.startswith('yes'), plain)
+        self.assertIn('> Some bold text & more.', plain)
+
+    def test_the_quoted_letter_can_be_taken_into_the_words(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        st = self.online()
+        self.click_msg(st, 'Only HTML')
+        self.wait(lambda s: s.get('cur', {}).get('html') == '1')
+        ctl.tap(KEYCODES['f'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose' and 'corig' in s)
+        x, y, w, h = st['corig']
+        self.click(x + w - 40, y + h // 2)
+        st = self.wait(lambda s: 'corig' not in s and 'Forwarded message' in s['cbody'])
+        self.assertIn('Some bold text & more.', st['cbody'])
+
+    def test_searching_a_folder(self):
+        self.launch()
+        st = self.online()
+        x, y, w, h = st['find']
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s['search']['open'] == '1' and s['search']['focus'] == '1')
+        self.typex('bold')                                              # a word of the body of one letter
+        ctl.tap(28)
+        st = self.wait(lambda s: s['search']['found'] == '1' and [m['subject'] for m in s['msgs']] == ['Only HTML'])
+        self.assertTrue(self.sent('UID SEARCH CHARSET UTF-8 TEXT'), self.requests('SEARCH'))
+        self.click_msg(st, 'Only HTML')
+        self.wait(lambda s: s.get('cur', {}).get('html') == '1')
+        ctl.tap(1)                                                      # Escape: the whole folder again
+        self.wait(lambda s: s['search']['open'] == '0' and s['search']['found'] == '0' and len(s['msgs']) == 6)
+        self.chord(29, KEYCODES['f'])
+        self.typex('nowhere')
+        ctl.tap(28)
+        self.wait(lambda s: s['search']['found'] == '1' and s['state']['loading'] == '0' and not s['msgs'])
+
+    def test_what_was_read_is_kept_on_this_computer(self):
+        p = self.launch()
+        st = self.online()
+        self.click_msg(st, 'Only HTML')
+        self.wait(lambda s: s.get('cur', {}).get('html') == '1')
+        self.click_msg(self.state(), 'Report with attachment')
+        self.wait(lambda s: s.get('cur', {}).get('parts') == '1')
+        self.click_msg(self.state(), 'Only HTML')
+        self.wait(lambda s: s.get('cur', {}).get('html') == '1')
+        self.assertEqual(len(self.requests('BODY.PEEK[])')), 2, self.requests('FETCH'))
+        for name in ('Sent', 'INBOX'):                                  # away and back: the kept list, then the server's
+            d = [f for f in self.state()['folders'] if f['name'] == name][0]
+            self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+            self.wait(lambda s: s['state']['folder'] == str(d['i']) and s['state']['loading'] == '0' and s['search']['stale'] == '0')
+        st = self.wait(lambda s: len(s['msgs']) == 6)
+        self.click_msg(st, 'Only HTML')
+        self.wait(lambda s: s.get('cur', {}).get('html') == '1')
+        self.assertEqual(len(self.requests('BODY.PEEK[])')), 2, self.requests('FETCH'))
+        kept = []
+        for d, dirs, files in os.walk(os.path.join(self.home, '.cache', 'mellagui', 'mail')):
+            self.assertEqual(os.stat(d).st_mode & 0o77, 0, d)
+            kept += [os.stat(os.path.join(d, f)).st_mode & 0o77 for f in files]
+        self.assertGreaterEqual(len(kept), 3)                           # the list and two letters
+        self.assertEqual(set(kept), {0})
+
+    def test_contacts_are_remembered_offered_and_imported(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp), size='900x470')     # (the dock would cover the card's buttons)
+        self.online()
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        ctl.tap(15)
+        ctl.tap(15)
+        self.typex('hi')
+        self.chord(29, 28)
+        self.delivered()
+        path = os.path.join(self.home, 'data', 'mellagui', 'contacts.vcf')
+        self.wait(lambda s: os.path.exists(path))
+        self.assertEqual(os.stat(path).st_mode & 0o77, 0)
+        with open(path, encoding='utf-8') as f:
+            self.assertIn('EMAIL:bob@x.org', f.read())
+        with open(os.path.join(self.home, 'all.vcf'), 'w', encoding='utf-8') as f:
+            f.write('BEGIN:VCARD\nVERSION:3.0\nFN:Mari Tamm\nEMAIL:mari@x.org\nEND:VCARD\n')
+        self.chord(29, KEYCODES['b'])                                   # the contacts card: import a file
+        st = self.wait(lambda s: s.get('book', {}).get('n') == '1')
+        x, y, w, h = st['bbtn'][0]
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s.get('book', {}).get('pick') == '1')
+        self.typex('all')
+        ctl.tap(52)
+        self.typex('vcf')
+        ctl.tap(28)
+        st = self.wait(lambda s: s.get('book', {}).get('n') == '2' and s['book']['pick'] == '0')
+        self.assertEqual(st['bentry'], ['|bob@x.org', 'Mari Tamm|mari@x.org'])
+        ctl.tap(1)
+        self.wait(lambda s: 'book' not in s)
+        self.chord(29, KEYCODES['n'])                                   # offered as the name is typed
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('tam')
+        self.wait(lambda s: 0 in s.get('ac', {}))
+        ctl.tap(28)
+        st = self.wait(lambda s: s['cto'] == 'Mari Tamm <mari@x.org>, ' and 'ac' not in s)
+        self.typex('bo')
+        st = self.wait(lambda s: 0 in s.get('ac', {}))
+        x, y, w, h = st['ac'][0]
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s['cto'] == 'Mari Tamm <mari@x.org>, bob@x.org, ')
+
+    def test_news_feeds_are_added_read_and_removed(self):
+        self.launch(size='900x470', feeds=True)
+        self.online()
+        with open(os.path.join(self.d, 'web', 'rss.xml'), 'w', encoding='utf-8') as f:
+            f.write('<?xml version="1.0"?><rss version="2.0"><channel><title>Daily</title>'
+                    '<item><title>Snow</title><link>https://x.example/snow</link><pubDate>Mon, 14 Dec 2026 10:00:00 +0200</pubDate>'
+                    '<description><![CDATA[<p>It <b>snows</b> in Tartu</p>]]></description></item>'
+                    '<item><title>Ice</title><description>cold</description></item></channel></rss>')
+        row = self.state()['frow'][0]
+        self.click(row['x'] + row['w'] - 24, row['y'] + row['h'] // 2)    # "+" beside News
+        self.wait(lambda s: s['state']['prompt'] == 'feed')
+        self.typex('x.example')
+        ctl.tap(53)
+        self.typex('rss.xml')
+        ctl.tap(28)
+        st = self.wait(lambda s: s['feedv']['shown'] == '0' and [m['subject'] for m in s['msgs']] == ['Snow', 'Ice'] and s['frow'].get(1, {}).get('name') == 'Daily')
+        self.assertEqual(st['frow'][1]['unread'], 2)
+        self.click_msg(st, 'Snow')
+        st = self.wait(lambda s: s.get('html', {}).get('view') == '1' and s['frow'][1]['unread'] == 1)
+        kept = os.path.join(self.home, 'data', 'mellagui', 'feeds.read')
+        self.assertTrue(os.path.exists(kept))
+        d = [f for f in st['folders'] if f['name'] == 'INBOX'][0]        # back to the mail, then to the feed again
+        self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+        st = self.wait(lambda s: s['feedv']['shown'] == '-1' and len(s['msgs']) == 6)
+        row = st['frow'][1]
+        self.click(row['x'] + 40, row['y'] + row['h'] // 2)
+        st = self.wait(lambda s: s['feedv']['shown'] == '0' and len(s['msgs']) == 2)
+        row = st['frow'][1]
+        self.click(row['x'] + row['w'] - 24, row['y'] + row['h'] // 2)    # "x"
+        st = self.wait(lambda s: s['state']['prompt'] == 'feed')
+        x, y, w, h = st['fbtn'][1]
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s['feedv']['n'] == '0' and len(s['msgs']) == 6)
+
+    def test_an_invitation_goes_into_the_calendar(self):
+        invite = ('From: Boss <boss@x.org>\r\nTo: test@example.com\r\nSubject: Meet\r\nDate: Sun, 13 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n'
+                  'Content-Type: multipart/alternative; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nPlease come\r\n--b\r\n'
+                  'Content-Type: text/calendar; method=REQUEST\r\n\r\nBEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:m1\r\nSUMMARY:Planning\r\n'
+                  'DTSTART:20261221T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n--b--\r\n')
+        extra = os.path.join(tempfile.mkdtemp(prefix='ics-', dir=tmp), 'invite.eml')
+        with open(extra, 'w', newline='') as f:
+            f.write(invite)
+        self.launch(FAKE_IMAP_EXTRA=extra)
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Meet')
+        st = self.wait(lambda s: [a['name'] for a in s['att']] == ['invite.ics'])
+        a = st['att'][0]
+        self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)
+        path = os.path.join(self.home, 'data', 'mellagui', 'events.ics')
+        st = self.wait(lambda s: os.path.exists(path) and s.get('msg-line', '').startswith('In the calendar: Planning, 21.12.2026'))
+        self.assertEqual(os.stat(path).st_mode & 0o77, 0)
+        with open(path) as f:
+            text = f.read()
+        self.assertIn('SUMMARY:Planning', text)
+        self.assertIn('DTSTART:20261221T090000Z', text)
+        self.assertFalse(os.path.exists(os.path.join(self.home, 'Downloads', 'invite.ics')))
+
+    def test_files_dragged_onto_the_writing_card(self):
+        self.launch(extra=self.smtp_conf(self.smtp()), size='900x470')
+        self.online()
+        for name, data in (('drop.png', self.png(30, 20, (0, 200, 0))), ('drop.txt', b'text\n')):
+            with open(os.path.join(self.home, name), 'wb') as f:
+                f.write(data)
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        a = self.client()                                               # a program that drags two files
+        seat = a.wl.bind('wl_seat', 5)
+        a.ptr = a.wl.new_id('wl_pointer')
+        a.wl.request(seat, 'get_pointer', a.ptr)
+        mgr = a.wl.bind('wl_data_device_manager', 3)
+        dev = a.wl.new_id('wl_data_device')
+        a.wl.request(mgr, 'get_data_device', dev, seat)
+        wa = Window(a, 90, 60, title='drag')
+        a.wl.roundtrip()
+        ra = [w for w in ctl.windows()['windows'] if w['title'] == 'drag'][0]
+        ctl.abs(ra['x'] + 5, ra['y'] + 5)
+        ctl.sync()
+        ctl.button(BTN_LEFT, True)
+        press = a.wl.wait_for(lambda e: e.obj == a.ptr and e.name == 'button' and e.args[3] == 1, 2.0)
+        self.assertIsNotNone(press)
+        src = a.wl.new_id('wl_data_source')
+        a.wl.request(mgr, 'create_data_source', src)
+        a.wl.request(src, 'offer', 'text/uri-list')
+        a.wl.request(src, 'set_actions', 3)
+        a.wl.request(dev, 'start_drag', src, wa.surface, 0, press.args[0])
+        a.wl.roundtrip()
+        st = self.state()
+        mail = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.mail'][0]
+        ex, ey, ew, eh = st['ebody']                                    # a point of the words that the little window does not cover
+        spots = [(mail['x'] + ex + dx, mail['y'] + ey + dy) for dx in (20, ew // 2, ew - 20) for dy in (20, eh // 2)]
+        spot = [p for p in spots if not (ra['x'] - 8 <= p[0] < ra['x'] + 98 and ra['y'] - 40 <= p[1] < ra['y'] + 68)][0]
+        ctl.abs(*spot)
+        ctl.sync()
+        time.sleep(0.3)
+        ctl.button(BTN_LEFT, False)
+        send = a.wl.wait_for(lambda e: e.obj == src and e.name == 'send', 3.0)
+        self.assertIsNotNone(send, 'the card did not ask for the files')
+        os.write(send.fds[0], ''.join('file://%s/%s\r\n' % (self.home, n) for n in ('drop.png', 'drop.txt')).encode())
+        os.close(send.fds[0])
+        st = self.wait(lambda s: s['rich']['images'] == '1' and [c['name'] for c in s.get('catt', [])] == ['drop.txt'])
+        self.assertEqual(st['cbody'], '[img]')
 
     def test_a_forward_takes_the_attachments_along(self):
         sp = self.smtp()
@@ -32130,6 +32550,37 @@ class TestCalendar(Base):
         c.click(w['x'] + w['w'] - 12, w['y'] - 12)                   # the close button of the title bar
         time.sleep(0.5)
         self.assertIsNotNone(self.cal_window(c), 'the close button ended the calendar')
+
+    def test_an_event_is_typed_for_a_day_and_removed(self):
+        data = os.path.join(tmp, 'cal-events')
+        path = os.path.join(data, 'mellagui', 'events.ics')
+        c = self.start('mellagui-cal8', '--size', '1024x768', env={'XDG_DATA_HOME': data})
+        self.click_clock(c)
+        self.wait_cal(c, 2, 'the calendar shows')
+        time.sleep(0.3)
+        w = self.cal_window(c)
+        c.click(w['x'] + 60, w['y'] + w['h'] - 26)                   # the field under the day's list
+        for code in (2, 5, 52, 4, 11, 57, 32, 18, 49, 20, 23, 31, 20):  # "14.30 dentist"
+            c.tap(code)
+        c.tap(28)
+
+        def text():
+            try:
+                with open(path) as f:
+                    return f.read()
+            except OSError:
+                return ''
+
+        def wait_for(cond):
+            end = time.time() + 6
+            while not cond():
+                self.assertLess(time.time(), end, text())
+                time.sleep(0.05)
+        wait_for(lambda: 'SUMMARY:dentist' in text())
+        self.assertEqual(os.stat(path).st_mode & 0o77, 0)
+        time.sleep(0.2)
+        c.click(w['x'] + w['w'] - 22, w['y'] + 355)                  # its "x" (the first row, at LIST_Y 344)
+        wait_for(lambda: text() and 'VEVENT' not in text())
 
 
 class TestGL(unittest.TestCase):

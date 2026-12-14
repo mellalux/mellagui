@@ -49,7 +49,7 @@ struct wlclip {
     void (*own_event)(struct wlclip *c, int ev, double x, double y, bool main_surface, void *data);
     void (*own_done)(struct wlclip *c, int how, void *data);
     void *own_data;
-    bool own_source, own_dropped, own_target, own_on_main;
+    bool own_source, own_dropped, own_target, own_on_main;     /* own_on_main: (files too) the drag is over the window, not a card window of it */
 };
 
 enum { WLCLIP_OWN_OVER, WLCLIP_OWN_LEAVE, WLCLIP_OWN_DROP };          /* what happens to a window that a drag of our kind is over */

@@ -16,6 +16,8 @@ The mailbox lives in memory and is shared by the connections. Environment:
 """
 import base64
 import os
+import email
+import email.policy
 import re
 import socket
 import socketserver
@@ -80,6 +82,10 @@ def fresh():
             inbox.append(dict(raw=f.read(), flags=set()))
     box = {'INBOX': inbox, 'Sent': [dict(raw=msg('test@example.com', 'anne@example.com', 'Re: Hello there', 'Thanks.\r\n'), flags={'\\Seen'})],
            'Trash': [], 'Drafts': [], 'R\xe4mps': [dict(raw=msg('spam@example.com', 'test@example.com', 'Buy now', 'Cheap.\r\n'), flags=set())]}
+    if os.environ.get('FAKE_IMAP_NO_DRAFTS'):              # an account where nobody has made the folder yet
+        del box['Drafts']
+    if os.environ.get('FAKE_IMAP_NO_SENT'):
+        del box['Sent']
     for name, lst in box.items():
         for i, m in enumerate(lst):
             m['uid'] = 100 + i
@@ -109,6 +115,19 @@ def seqset(spec, top):
             lo, hi = hi, lo
         out.append((lo, hi))
     return out
+
+
+def searchable(raw):
+    """What a server looks through: the headers' words and the text parts, decoded, in lower case."""
+    m = email.message_from_bytes(raw, policy=email.policy.default)
+    out = [str(v) for v in m.values()]
+    for part in m.walk():
+        if part.get_content_maintype() == 'text':
+            try:
+                out.append(part.get_content())
+            except (LookupError, ValueError):
+                out.append(part.get_payload(decode=True).decode('latin-1'))
+    return ' '.join(out).lower()
 
 
 class H(socketserver.StreamRequestHandler):
@@ -187,6 +206,15 @@ class H(socketserver.StreamRequestHandler):
             return '%s NO [AUTHENTICATIONFAILED] wrong user or password\r\n' % tag
         if not self.user:
             return '%s BAD log in first\r\n' % tag
+        if verb == 'UID' and args.upper().startswith('SEARCH '):
+            m = re.match(r'SEARCH CHARSET UTF-8 TEXT \{(\d+)\+?\}$', args, re.I)
+            if not m or not self.sel:
+                return '%s BAD bad SEARCH\r\n' % tag
+            self.out('+ Ready for literal data\r\n')
+            want = self.rfile.read(int(m.group(1))).decode('utf-8').lower()
+            self.rfile.readline()
+            found = [x['uid'] for x in BOX[self.sel] if want in searchable(x['raw'])]
+            return '* SEARCH%s\r\n%s OK search done\r\n' % (''.join(' %d' % u for u in found), tag)
         if verb == 'APPEND':
             m = re.match(r'"?([^" ]+)"? (?:\(([^)]*)\) )?(?:"[^"]*" )?\{(\d+)\+?\}$', args)
             if not m:
@@ -202,6 +230,13 @@ class H(socketserver.StreamRequestHandler):
             NEXT[name] += 1
             BOX[name].append(dict(raw=data, flags=set((m.group(2) or '').split()), uid=uid, date='12-Dec-2026 12:00:00 +0000'))
             return '%s OK [APPENDUID %d %d] append done\r\n' % (tag, VALIDITY, uid)
+        if verb == 'CREATE':
+            name = args.strip().strip('"')
+            if name in BOX:
+                return '%s NO [ALREADYEXISTS] it is there\r\n' % tag
+            BOX[name] = []
+            NEXT[name] = 100
+            return '%s OK create done\r\n' % tag
         if verb == 'LIST':
             out = ''
             for name in BOX:

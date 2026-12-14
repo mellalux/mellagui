@@ -195,6 +195,7 @@ static void ddev_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_a
             if (a->drop && uris) {
                 a->drop_offer = a->offer_pending;
                 a->offer_pending = 0;
+                a->own_on_main = args[1].o == a->win->surface;
                 a->drop_x = lm_fixed_to_double(args[2].f);
                 a->drop_y = lm_fixed_to_double(args[3].f);
                 a->drop_action = 0;

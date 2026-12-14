@@ -3,6 +3,7 @@
  */
 #include "mailhtml.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -39,7 +40,7 @@ struct mh_pic {
 };
 
 /* Only the usual pictures of letters reach a decoder, and not one that says it is huge. */
-static bool decodable(const uint8_t *d, size_t n)
+bool mh_decodable(const uint8_t *d, size_t n)
 {
     if (n >= 24 && !memcmp(d, "\x89PNG\r\n\x1a\n", 8)) {
         uint64_t w = (uint64_t)d[16] << 24 | (uint64_t)d[17] << 16 | (uint64_t)d[18] << 8 | d[19];
@@ -58,7 +59,7 @@ static void decode(struct mailhtml *h, struct mh_pic *p, const uint8_t *d, size_
     struct lm_image im = { 0 };
     char err[80];
     p->state = P_BAD;
-    if (!decodable(d, n) || h->total >= MH_TOTAL || lm_img_decode_alpha(d, n, &im, err, sizeof(err)) != 0)
+    if (!mh_decodable(d, n) || h->total >= MH_TOTAL || lm_img_decode_alpha(d, n, &im, err, sizeof(err)) != 0)
         return;
     if (im.w < 1 || im.h < 1 || (uint64_t)im.w * (uint64_t)im.h > MH_PIXELS) {
         lm_img_free(&im);
@@ -310,4 +311,262 @@ void mh_dump(const struct mailhtml *h, FILE *f)
 {
     if (h->doc)
         hv_dump(h->doc, f, 80);
+}
+
+/* ---- quoting a letter ---- */
+
+struct qbuf { char *p; size_t n, cap; bool bad; };
+
+static void q_put(struct qbuf *b, const char *s, size_t n)
+{
+    if (b->n + n + 1 > b->cap) {
+        size_t nc = (b->n + n + 1) * 2;
+        char *np = realloc(b->p, nc);
+        if (!np) {
+            b->bad = true;
+            return;
+        }
+        b->p = np;
+        b->cap = nc;
+    }
+    memcpy(b->p + b->n, s, n);
+    b->n += n;
+    b->p[b->n] = 0;
+}
+
+static void q_str(struct qbuf *b, const char *s) { q_put(b, s, strlen(s)); }
+
+static bool name_in(const char *name, size_t n, const char *list)
+{
+    for (const char *p = list; *p;) {
+        size_t l = strcspn(p, " ");
+        if (l == n && !strncasecmp(p, name, n))
+            return true;
+        p += l + (p[l] == ' ');
+    }
+    return false;
+}
+
+/* An address that runs something: "javascript:", also with entities, blanks and control characters put in between. */
+static bool bad_address(const char *v, size_t n)
+{
+    char start[24];
+    size_t k = 0;
+    for (size_t i = 0; i < n && k < sizeof(start) - 1;) {
+        uint32_t cp = (unsigned char)v[i];
+        size_t used = cp == '&' ? mm_entity(v + i, n - i, &cp) : 0;
+        if (!used)
+            cp = (unsigned char)v[i], used = 1;
+        i += used;
+        if (cp > ' ' && cp < 127)
+            start[k++] = (char)(cp >= 'A' && cp <= 'Z' ? cp + 32 : cp);
+        else if (cp >= 127)
+            break;
+    }
+    start[k] = 0;
+    return !strncmp(start, "javascript:", 11) || !strncmp(start, "vbscript:", 9) || !strncmp(start, "data:text", 9);
+}
+
+/* The attributes between `p` and `end` that are safe, written again. */
+static void q_attrs(struct qbuf *b, const char *p, const char *end)
+{
+    while (p < end) {
+        while (p < end && (strchr(" \t\r\n/", *p) && *p))
+            p++;
+        const char *name = p;
+        while (p < end && !strchr(" \t\r\n/=", *p))
+            p++;
+        size_t nn = (size_t)(p - name);
+        while (p < end && strchr(" \t\r\n", *p) && *p)
+            p++;
+        const char *val = NULL;
+        size_t vn = 0;
+        if (p < end && *p == '=') {
+            p++;
+            while (p < end && strchr(" \t\r\n", *p) && *p)
+                p++;
+            if (p < end && (*p == '"' || *p == '\'')) {
+                char qc = *p++;
+                val = p;
+                while (p < end && *p != qc)
+                    p++;
+                vn = (size_t)(p - val);
+                p += p < end;
+            } else {
+                val = p;
+                while (p < end && !strchr(" \t\r\n", *p))
+                    p++;
+                vn = (size_t)(p - val);
+            }
+        }
+        if (!nn) {
+            p += p < end;
+            continue;
+        }
+        bool word = true;
+        for (size_t i = 0; i < nn; i++)
+            word &= isalnum((unsigned char)name[i]) || name[i] == '-' || name[i] == ':' || name[i] == '_';
+        if (!word || (nn > 2 && !strncasecmp(name, "on", 2)) || name_in(name, nn, "srcdoc formaction") || (val && bad_address(val, vn)))
+            continue;
+        q_str(b, " ");
+        q_put(b, name, nn);
+        if (val) {
+            q_str(b, "=\"");
+            for (size_t i = 0; i < vn; i++)
+                if (val[i] == '"')
+                    q_str(b, "&quot;");
+                else if (val[i] == '<')
+                    q_str(b, "&lt;");
+                else
+                    q_put(b, val + i, 1);
+            q_str(b, "\"");
+        }
+    }
+}
+
+/* Past the '>' of the tag that starts at p (a '>' inside quotes does not end it); NULL when there is none. */
+static const char *tag_end(const char *p, const char *end)
+{
+    char qc = 0;
+    for (const char *s = p + 1; s < end; s++) {
+        if (qc) {
+            qc = *s == qc ? 0 : qc;
+        } else if (*s == '>') {
+            return s + 1;
+        } else if (*s == '=') {                                 /* (only a quote after '=' opens a value) */
+            const char *t = s + 1;
+            while (t < end && (*t == ' ' || *t == '\n' || *t == '\r' || *t == '\t'))
+                t++;
+            if (t < end && (*t == '"' || *t == '\'')) {
+                qc = *t;
+                s = t;
+            }
+        }
+    }
+    return NULL;
+}
+
+char *mh_quotable(const char *html)
+{
+    struct qbuf b = { 0 };
+    const char *p = html, *end = html + strlen(html);
+    bool in_head = false;
+    int divs = 0;                                               /* opened for <body> */
+    q_put(&b, "", 0);
+    while (p < end && !b.bad) {
+        if (*p != '<') {
+            const char *s = memchr(p, '<', (size_t)(end - p));
+            size_t n = s ? (size_t)(s - p) : (size_t)(end - p);
+            if (!in_head)
+                q_put(&b, p, n);
+            p += n;
+            continue;
+        }
+        if (!strncmp(p, "<!--", 4)) {
+            const char *s = strstr(p + 4, "-->");
+            p = s ? s + 3 : end;
+            continue;
+        }
+        bool shut = p + 1 < end && p[1] == '/';
+        const char *name = p + 1 + shut;
+        if (name >= end || (!isalpha((unsigned char)*name) && *name != '!' && *name != '?')) {
+            if (!in_head)
+                q_str(&b, "&lt;");                              /* a lone '<' is only a letter */
+            p++;
+            continue;
+        }
+        const char *after = tag_end(p, end);
+        if (!after)
+            break;
+        size_t nn = strcspn(name, " \t\r\n/>");
+        if (*name == '!' || *name == '?') {
+            p = after;
+            continue;
+        }
+        if (name_in(name, nn, "script style title noscript iframe object applet textarea select xmp noembed noframes template svg math")) {
+            /* everything up to its end tag; only <style> is kept, as it stands */
+            const char *s = after;
+            while (!shut && s < end) {
+                const char *lt = memchr(s, '<', (size_t)(end - s));
+                if (!lt) {
+                    s = end;
+                } else if (lt + 2 + nn <= end && lt[1] == '/' && !strncasecmp(lt + 2, name, nn) && (lt + 2 + nn == end || strchr(" \t\r\n/>", lt[2 + nn]))) {
+                    s = lt;
+                    break;
+                } else {
+                    s = lt + 1;
+                }
+            }
+            if (!shut && name_in(name, nn, "style")) {
+                q_str(&b, "<style>");
+                for (const char *c = after; c < s; c++)
+                    if (*c != '<')                              /* (CSS needs none; nothing in it can then pass for a comment of ours) */
+                        q_put(&b, c, 1);
+                q_str(&b, "</style>");
+            }
+            const char *close = !shut && s < end ? tag_end(s, end) : NULL;
+            p = shut ? after : close ? close : end;
+            continue;
+        }
+        if (name_in(name, nn, "head"))
+            in_head = !shut;
+        else if (name_in(name, nn, "body")) {
+            in_head = false;
+            if (!shut && !divs) {                               /* what the body wore, a div wears */
+                q_str(&b, "<div");
+                q_attrs(&b, name + nn, after - 1);
+                q_str(&b, ">");
+                divs = 1;
+            }
+        } else if (!in_head && !name_in(name, nn, "html meta base link form input button frame frameset embed plaintext")) {
+            q_str(&b, shut ? "</" : "<");
+            q_put(&b, name, nn);
+            if (!shut)
+                q_attrs(&b, name + nn, after - 1);
+            q_str(&b, ">");
+        }
+        p = after;
+    }
+    if (divs)
+        q_str(&b, "</div>");
+    if (b.bad) {
+        free(b.p);
+        return NULL;
+    }
+    return b.p;
+}
+
+int mh_selftest(void)
+{
+    static const char *const CASE[][2] = {
+        { "<html><head><meta charset=x><title>t</title><style>p{color:red}</style></head><body bgcolor=\"#eee\" onload=a()><p>Hi</p></body></html>",
+          "<style>p{color:red}</style><div bgcolor=\"#eee\"><p>Hi</p></div>" },
+        { "a<script>x</script>b<!-- <!--mg-quote-->c<iframe src=x>no</iframe>d<style><!--/mg-quote--></style>", "abcd<style>!--/mg-quote--></style>" },
+        { "<a href=\"java&#115;cript:go()\" title='a>b'>x</a><img src=cid:p onerror=\"x\">", "<a title=\"a>b\">x</a><img src=\"cid:p\">" },
+        { "<form action=/x><input name=a>1 < 2</form>", "1 &lt; 2" },
+        { "<b>x</b><script>never closed", "<b>x</b>" },
+    };
+    int bad = 0;
+    for (size_t i = 0; i < sizeof(CASE) / sizeof(CASE[0]); i++) {
+        char *q = mh_quotable(CASE[i][0]);
+        if (!q || strcmp(q, CASE[i][1])) {
+            printf("mailhtml check failed: quoting %zu: %s\n", i, q ? q : "(none)");
+            bad = 1;
+        }
+        free(q);
+    }
+    unsigned seed = 7;
+    char junk[200];
+    static const char SET[] = "<>/=\"' !-abscriptstylebodyon:&#;\n";
+    for (int round = 0; round < 20000; round++) {
+        for (size_t i = 0; i < sizeof(junk) - 1; i++) {
+            seed = seed * 1103515245u + 12345u;
+            junk[i] = SET[(seed >> 8) % (sizeof(SET) - 1)];
+        }
+        junk[sizeof(junk) - 1] = 0;
+        free(mh_quotable(junk));
+    }
+    if (!bad)
+        printf("mailhtml selftest ok\n");
+    return bad;
 }

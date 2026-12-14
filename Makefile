@@ -307,7 +307,7 @@ $(BUILD)/mellagui-disco: $(BUILD)/client/mellagui-disco.o $(BUILD)/client/eqspec
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-equalizer: $(BUILD)/client/mellagui-equalizer.o $(BUILD)/client/eq.o $(BUILD)/client/eqspec.o $(BUILD)/client/audiocap.o $(BUILD)/src/mixer.o $(BUILD)/src/audio.o $(BUILD)/client/deskcard.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-equalizer: $(BUILD)/client/mellagui-equalizer.o $(BUILD)/client/eq.o $(BUILD)/client/eqfollow.o $(BUILD)/client/json.o $(BUILD)/client/eqspec.o $(BUILD)/client/audiocap.o $(BUILD)/src/mixer.o $(BUILD)/src/audio.o $(BUILD)/client/deskcard.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 

@@ -20,6 +20,7 @@
 
 #include "deskcard.h"
 #include "eq.h"
+#include "eqfollow.h"
 #include "eqspec.h"
 #include "font.h"
 #include "keymap.h"
@@ -1124,6 +1125,8 @@ int main(int argc, char **argv)
     signal(SIGCHLD, SIG_DFL);                                       /* (a parent that ignored it: the filter and pw-cli are waited for) */
     if (argc > 1 && !strcmp(argv[1], "--selftest"))
         return eq_selftest() | eqspec_selftest();
+    if (argc > 1 && !strcmp(argv[1], "--follow"))                   /* (started with the filter, ends with it) */
+        return eq_follow_run();
     if (argc > 1 && !strcmp(argv[1], "--background")) {             /* start-up: the filter runs when the saved state says On */
         struct eq e;
         eq_load(&e);

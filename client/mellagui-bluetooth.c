@@ -231,16 +231,19 @@ static void sess_stop(struct app *a)
 
 /* ---- what bluetoothctl says --------------------------------------------------------------------------------------------------------- */
 
-/* A line starts with the prompt "[bluetooth]# " when it arrived while the prompt was showing: skip it (but not "[NEW]" and its kind). */
+/* A line starts with the prompt when it arrived while the prompt was showing: "[bluetooth]# " in older versions, "[bluetoothctl]> " or the connected
+ * device's name, "[KALLSUP]> ", in newer ones (5.85). Skip it, and the blanks that erased it (but not "[NEW]" and its kind). */
 static const char *skip_prompt(const char *l)
 {
     for (;;) {
-        while (*l == ' ')
+        while (*l == ' ' || *l == '\b')
             l++;
         if (*l != '[')
             return l;
-        const char *e = strstr(l, "]# ");
-        if (!e || e - l > 48 || !strncmp(l, "[NEW]", 5) || !strncmp(l, "[CHG]", 5) || !strncmp(l, "[DEL]", 5) || !strncmp(l, "[agent]", 7))
+        const char *e = strstr(l, "]# "), *g = strstr(l, "]> ");
+        if (!e || (g && g < e))
+            e = g;
+        if (!e || e - l > 100 || !strncmp(l, "[NEW]", 5) || !strncmp(l, "[CHG]", 5) || !strncmp(l, "[DEL]", 5) || !strncmp(l, "[agent]", 7))
             return l;
         l = e + 3;
     }
@@ -345,6 +348,8 @@ static void handle_line(struct app *a, const char *raw)
         if (a->busy_mac[0])
             set_msg(a, false, "Connected to %s", dev_name(a, a->busy_mac));
         a->busy_mac[0] = 0;
+        if (a->discovering)
+            sess_send(a, "scan off");                               /* found what we looked for: a search makes Bluetooth sound stutter */
     } else if (strstr(l, "Failed to connect")) {
         const char *why = strstr(l, "org.bluez.Error."), *help = bt_explain(l);
         if (help)
@@ -840,11 +845,32 @@ static void refresh_batteries(struct app *a)
     }
 }
 
+/* Is a speaker or a headset connected? A search for devices takes radio time from it (the sound crackles and drops out). */
+static bool audio_connected(struct app *a)
+{
+    char text[2048];
+    for (int i = 0; i < a->n; i++)
+        if (a->dev[i].connected && btctl(text, sizeof(text), 1500, "info", a->dev[i].mac, NULL) == 0 && strstr(text, "Icon: audio-"))
+            return true;
+    return false;
+}
+
+static uint64_t mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+}
+
+/* A search does not run for ever: it is stopped after this long (S / the button starts a new one). */
+#define SCAN_MS 30000
+
 static int selftest(void)
 {
     int bad = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { fprintf(stderr, "mellagui-bluetooth selftest: " __VA_ARGS__); fputc('\n', stderr); bad++; } } while (0)
     static struct app a;
+    a.fd = -1;
     handle_line(&a, "[bluetooth]# [NEW] Device 11:22:33:44:55:66 My Headset");
     handle_line(&a, "[NEW] Device AA-BB-CC:DD:EE:FF AA-BB-CC-DD-EE-FF");
     handle_line(&a, "[bluetooth]# [NEW] Device AA:BB:CC:DD:EE:FF AA-BB-CC-DD-EE-FF");
@@ -876,6 +902,10 @@ static int selftest(void)
     CHECK(a.modal == M_SHOW && strstr(a.modal_text, "482913"), "show modal");
     CHECK(!strcmp(skip_prompt("[bluetooth]# Agent registered"), "Agent registered") && !strncmp(skip_prompt("[CHG] Device x"), "[CHG]", 5), "skip_prompt");
     CHECK(is_address_name("AA:BB:CC:DD:EE:FF", "AA-BB-CC-DD-EE-FF") && !is_address_name("AA:BB:CC:DD:EE:FF", "Speaker"), "address names");
+    handle_line(&a, "[KALLSUP]>                        [CHG] Device 11:22:33:44:55:66 Connected: no");
+    CHECK(!a.dev[0].connected, "the 5.85 prompt");
+    handle_line(&a, "[bluetoothctl]> [CHG] Device 11:22:33:44:55:66 Connected: yes");
+    CHECK(a.dev[0].connected, "the 5.85 prompt before a device connects");
 #undef CHECK
     if (!bad)
         printf("mellagui-bluetooth selftest ok\n");
@@ -907,11 +937,13 @@ int main(int argc, char **argv)
     if (wlwin_connect(&a.win, "mellagui-bluetooth", &ops, &a) < 0)
         return 1;
     if (a.have && sess_start(&a)) {
-        sess_send(&a, "scan on");
+        bool quiet = audio_connected(&a);
+        if (!quiet)
+            sess_send(&a, "scan on");
         if (bt_audio_plugin_missing())                          /* speakers and headphones would pair and then never connect: say so before it happens */
             set_msg(&a, true, "Speakers and headphones need: sudo apt install libspa-0.2-bluetooth (then restart PipeWire)");
         else
-            set_msg(&a, false, "Looking for devices...");
+            set_msg(&a, false, quiet ? "Not searching, so the sound is not disturbed (S searches)" : "Looking for devices...");
     } else if (!a.have) {
         set_msg(&a, true, "No Bluetooth controller answers (is bluez installed and the adapter on?)");
     }
@@ -922,15 +954,22 @@ int main(int argc, char **argv)
     }
     const char *rm = getenv("MELLAGUI_BT_REFRESH_MS");            /* (tests make it short) */
     uint64_t refresh_ms = rm && atoi(rm) > 0 ? (uint64_t)atoi(rm) : REFRESH_MS;
-    uint64_t last_refresh;
-    { struct timespec t0; clock_gettime(CLOCK_MONOTONIC, &t0); last_refresh = (uint64_t)t0.tv_sec * 1000 + (uint64_t)t0.tv_nsec / 1000000; }
+    const char *sm = getenv("MELLAGUI_BT_SCAN_MS");
+    uint64_t scan_ms = sm && atoi(sm) > 0 ? (uint64_t)atoi(sm) : SCAN_MS;
+    uint64_t last_refresh = mono_ms(), scan_since = 0;
     while (a.win.running) {
         struct pollfd p = { .fd = a.fd, .events = POLLIN };
         if (a.fd >= 0 && poll(&p, 1, 0) > 0)
             sess_read(&a);
-        struct timespec ts;
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        uint64_t now_ms = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
+        uint64_t now_ms = mono_ms();
+        if (!a.discovering)
+            scan_since = 0;
+        else if (!scan_since)
+            scan_since = now_ms;
+        else if (now_ms - scan_since >= scan_ms) {
+            sess_send(&a, "scan off");
+            scan_since = now_ms;                                    /* (asked once; again only if it still runs after as long) */
+        }
         if (now_ms - last_refresh >= refresh_ms && a.modal == M_NONE) {
             last_refresh = now_ms;
             refresh_batteries(&a);

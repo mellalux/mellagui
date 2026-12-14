@@ -33965,6 +33965,14 @@ class TestBluetoothWindow(Base):
         self.c.tap(self.KEY_U)
         self.wait(lambda: len(self.view()['devs']) == 6, 'and hides it again')
 
+    def test_a_search_stops_by_itself(self):
+        self.start('scan')
+        self.env['MELLAGUI_BT_SCAN_MS'] = '1500'
+        self.run_window()
+        self.wait(lambda: self.view().get('discovering') == '1', 'the scan runs')
+        self.wait(lambda: self.view().get('discovering') == '0', 'and stops')
+        self.assertIn('session: scan off', open(self.log_path).read())
+
     def test_enter_connects_a_paired_device_and_disconnects_a_connected_one(self):
         self.start('2')
         self.run_window()
@@ -45126,7 +45134,7 @@ class TestEqualizer(Base):
         fakes = os.path.join(ROOT, 'tests', 'fakes')
         self.env = dict(os.environ, HOME=self.d, XDG_CONFIG_HOME=self.cfg, MELLAGUI_EQ_DUMP=self.dump, FAKE_EQ_LOG=self.log,
                         MELLAGUI_PIPEWIRE=os.path.join(fakes, 'eq-pipewire'), MELLAGUI_PWCLI=os.path.join(fakes, 'eq-pw-cli'),
-                        MELLAGUI_PWDUMP=os.path.join(fakes, 'eq-pw-dump'), MELLAGUI_DISCO=os.path.join(ROOT, 'build', 'mellagui-disco'), MELLAGUI_EQ_SOURCE='none',       # (no picture of the sound: not the real one)
+                        MELLAGUI_PWDUMP=os.path.join(fakes, 'eq-pw-dump'), MELLAGUI_PWMETADATA=os.path.join(fakes, 'eq-pw-metadata'), MELLAGUI_DISCO=os.path.join(ROOT, 'build', 'mellagui-disco'), MELLAGUI_EQ_SOURCE='none',       # (no picture of the sound: not the real one)
                         PATH=fakes + ':' + os.environ['PATH'], MELLAGUI_FAKE_STATE=os.path.join(self.d, 'pactl.json'))       # (a fake sound server: not the real volume)
         self.pidf = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-eq.pid')
         self.addCleanup(self.end_filter)
@@ -45662,6 +45670,24 @@ class TestEqualizer(Base):
         self.launch()                                                           # the window finds it running
         self.wait(lambda s: s['state']['enabled'] == '1' and s['state']['running'] == '1' and abs(s['band'][0]['db'] - 3.0) < 0.01)
         self.write_conf('enabled = no\n')
+
+    def test_the_filter_goes_in_front_of_a_bluetooth_output(self):
+        import json
+        self.write_conf('enabled = yes\n')
+        meta = os.path.join(self.d, 'meta.json')
+        env = dict(self.env, FAKE_EQ_META=meta, FAKE_EQ_BT='1', FAKE_EQ_SINK='bluez_output.TEST')
+        self.assertEqual(subprocess.run([self.EXE, '--background'], env=env, timeout=20).returncode, 0)
+
+        def read():
+            try:
+                with open(meta) as f:
+                    return json.load(f)
+            except (OSError, ValueError):
+                return {}
+        end = time.time() + 6
+        while time.time() < end and len(read()) < 2:
+            time.sleep(0.1)
+        self.assertEqual(read(), {'61 filter.smart.after': '["mellagui-eq"]', '62 filter.smart.target': '{"device.id":85}'})
 
     def test_a_filter_that_cannot_start_is_said(self):
         self.launch(env={'FAKE_EQ_FAIL': '1'})

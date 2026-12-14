@@ -2175,6 +2175,52 @@ int hv_text_at(const struct hv_doc *d, int x, int y)
     return best;
 }
 
+char *hv_flat(const struct hv_doc *d, int **item)
+{
+    size_t cap = 1;
+    for (int i = 0; i < d->ni; i++)
+        if (d->it[i].type == IT_TEXT && d->it[i].off >= 0)
+            cap += strlen(d->pool + d->it[i].off) + 1;
+    char *out = malloc(cap);
+    int *of = malloc(cap * sizeof(*of));
+    size_t n = 0;
+    const struct item *was = NULL;
+    for (int i = 0; out && of && i < d->ni; i++) {
+        const struct item *it = &d->it[i];
+        if (it->type != IT_TEXT || it->off < 0)
+            continue;
+        if (was) {
+            bool same = it->y < was->y + was->h - 2 && it->y + it->h > was->y + 2 && it->x >= was->x;
+            if (!same || it->x - (was->x + was->w) > 1) {
+                of[n] = i;
+                out[n++] = ' ';
+            }
+        }
+        for (const char *p = d->pool + it->off; *p; p++) {
+            of[n] = i;
+            out[n++] = *p;
+        }
+        was = it;
+    }
+    if (!out || !of || !n) {
+        free(out);
+        free(of);
+        return NULL;
+    }
+    out[n] = 0;
+    *item = of;
+    return out;
+}
+
+bool hv_item_span(const struct hv_doc *d, int i, int *y, int *h)
+{
+    if (i < 0 || i >= d->ni)
+        return false;
+    *y = (int)d->it[i].y;
+    *h = (int)d->it[i].h;
+    return true;
+}
+
 void hv_select(struct hv_doc *d, int a, int b)
 {
     if (b < 0 || a < 0) {

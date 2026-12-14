@@ -42,6 +42,10 @@ const char *hv_link_at(const struct hv_doc *d, int x, int y);
 int hv_text_at(const struct hv_doc *d, int x, int y);
 void hv_select(struct hv_doc *d, int a, int b);
 char *hv_selection(const struct hv_doc *d);
+/* For searching: the page's words as one text (malloc'd; NULL = none), a space where the page has one; `*item` gets, for every byte, the word it is of (malloc'd,
+ * the units of hv_select). hv_item_span: where a word is on the page. */
+char *hv_flat(const struct hv_doc *d, int **item);
+bool hv_item_span(const struct hv_doc *d, int i, int *y, int *h);
 int hv_nremote(const struct hv_doc *d);
 const char *hv_remote(const struct hv_doc *d, int i);
 /* For the tests: "text x y w h |words|", "img x y w h url", "link x y w h url" lines. */

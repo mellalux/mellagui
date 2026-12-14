@@ -41,6 +41,7 @@
 #include "feeds.h"
 #include "events.h"
 #include "mailwatch.h"
+#include "deskcard.h"
 #include "mailthread.h"
 #include "mailedit.h"
 #include "wlpicker.h"
@@ -73,8 +74,8 @@
 #define SIG_MAX 1000
 #define MAX_SHOW (32u << 20)            /* a message bigger than this is not fetched to be shown */
 
-enum { B_REFRESH, B_NEW, B_REPLY, B_FORWARD, B_DELETE, B_READ, B_STAR, B_BELL, B_BOOK, B_ACCOUNT, B_HELP, B_COUNT };
-enum prompt { P_NONE, P_ACCOUNT, P_HELP, P_CONFIRM, P_COMPOSE, P_ADD, P_BOOK, P_FEED };
+enum { B_REFRESH, B_NEW, B_REPLY, B_FORWARD, B_DELETE, B_READ, B_STAR, B_BOOK, B_SET, B_HELP, B_COUNT };
+enum prompt { P_NONE, P_ACCOUNT, P_HELP, P_CONFIRM, P_COMPOSE, P_ADD, P_BOOK, P_FEED, P_SETTINGS };
 enum phase { PH_NEW, PH_PASSCMD, PH_CONNECTING, PH_ONLINE, PH_FAILED };
 
 struct box { int x, y, w, h; };
@@ -115,8 +116,8 @@ struct app {
     int nacct, acur;                    /* how many accounts; the one in use */
     int fw, lw;                         /* the widths of the folders and the messages (0 = by the window's size): dragged by the gaps between the three parts */
     char last[80];                      /* the account used last (opened at the start) */
-    bool amenu, f_new, f_rm_ask;        /* the list of accounts is open; the card makes a new account; "Remove" was asked once */
-    int amenu_hover;
+    bool acc_shut, f_new, f_rm_ask;     /* the folders of the account in use are folded away; the card makes a new account; "Remove" was asked once */
+    int acc_hover;                      /* the account's header under the pointer (nacct: "Add account..."), -1 */
     char f_name[80];
     char conf_path[PATH_MAX];
     enum phase phase;
@@ -149,6 +150,11 @@ struct app {
     int sel_a, sel_b;                   /* from where to where: the page's words, or bytes of the plain text */
     double sel_x, sel_y;                /* where the button went down */
     struct box tbox;                    /* where the plain text is painted */
+    bool find_open;                     /* Ctrl+G: looking for words in the letter */
+    char find_text[128];
+    int find_n, find_i;                 /* how many places; the one shown */
+    int find_y;                         /* where it is in the letter: the field gets out of its way */
+    struct box fbar;
     bool m_body;                        /* the right-click menu is the letter's */
     int want_acct;                      /* the letter a notification's click asked for: its account and uid (0: none) */
     uint32_t want_uid;
@@ -185,6 +191,10 @@ struct app {
     int b_top, b_sel, b_focus, b_hover, b_down, b_grab;
     bool b_pick;                        /* the card shows the folders, to import a .vcf */
     char b_path[PATH_MAX];
+    /* the settings card: the senders whose pictures are always loaded, read when it opens */
+    char st_who[64][200];
+    int st_nwho, st_top, st_grab, st_hover, st_bhover, st_bdown;
+    bool st_held;
     /* the message being read */
     struct mm_msg cur;
     bool have_cur, loading_body;
@@ -201,7 +211,12 @@ struct app {
     struct box hbody, hbtn, pbtn, cbtn;
     struct box xbtn;                    /* "Empty", over the list of the trash */
     bool ask_empty;                     /* the confirm card asks about that */
-    bool no_notify;                     /* "notify=no" in mail.conf */       /* where the page is; "Text" / "HTML", "Load pictures" */
+    bool no_notify;                     /* "notify=no" in mail.conf */
+    int mark_read;                      /* "mark-read=": an opened letter is read at once (0), after so many seconds, or only by hand (-1, "never") */
+    uint32_t read_uid;                  /* the letter whose seconds are running (0: none) */
+    int64_t read_at;
+    bool card_on;                       /* the mail's card is on the desktop */
+    int64_t card_checked;       /* where the page is; "Text" / "HTML", "Load pictures" */
     char link_hover[600];
     /* the pointer and the bars */
     double px, py;
@@ -300,6 +315,7 @@ static void conf_read(struct app *a)
     a->acur = 0;
     a->no_notify = false;
     a->threads = false;
+    a->mark_read = 0;
     conf_defaults(&a->cf);
     FILE *f = fopen(a->conf_path, "r");
     if (!f)
@@ -332,6 +348,10 @@ static void conf_read(struct app *a)
         }
         if (!strcmp(l, "threads")) {
             a->threads = !strcmp(eq, "yes");
+            continue;
+        }
+        if (!strcmp(l, "mark-read")) {
+            a->mark_read = !strcmp(eq, "never") ? -1 : LM_CLAMP(atoi(eq), 0, 600);
             continue;
         }
         if (!strcmp(l, "notify")) {
@@ -433,6 +453,10 @@ static bool conf_save(struct app *a)
         fputs("notify=no\n", f);
     if (a->threads)
         fputs("threads=yes\n", f);
+    if (a->mark_read < 0)
+        fputs("mark-read=never\n", f);
+    else if (a->mark_read > 0)
+        fprintf(f, "mark-read=%d\n", a->mark_read);
     if (a->nacct)
         fprintf(f, "last=%s\n", a->accts[a->acur].acct);
     for (int i = 0; i < a->nacct; i++) {
@@ -633,8 +657,9 @@ static void clear_messages(struct app *a)
 static void clear_current(struct app *a)
 {
     mh_close(&a->mh);
+    a->read_uid = 0;
     a->link_hover[0] = 0;
-    a->sel_down = a->sel_on = false;
+    a->sel_down = a->sel_on = a->find_open = false;
     if (a->have_cur)
         mm_free(&a->cur);
     a->have_cur = false;
@@ -692,6 +717,7 @@ static void add_messages(struct app *a, const struct imap_reply *r)
 static void on_headers(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud);
 
 static void set_flag(struct app *a, int i, unsigned flag, bool on);
+static void mark_opened(struct app *a, int i);
 
 static void fetch_range(struct app *a, long lo, long hi)
 {
@@ -724,7 +750,7 @@ static void on_headers(struct imap *im, bool ok, const char *text, const struct 
                 if (keep && a->msel < 0)
                     clear_current(a);                           /* (it is not there any more) */
                 else if (a->msel >= 0)
-                    set_flag(a, a->msel, IMAP_SEEN, true);
+                    mark_opened(a, a->msel);
             } else {
                 add_messages(a, r);
             }
@@ -1002,7 +1028,7 @@ static void show_letter(struct app *a, const char *d, size_t l)
 {
     mm_parse(d, l, &a->cur);
     a->have_cur = true;
-    a->sel_down = a->sel_on = false;
+    a->sel_down = a->sel_on = a->find_open = false;
     mh_open(&a->mh, &a->cur);
     if (mh_has_remote(&a->mh) && pictures_trusted(a, sender_of_current(a)))
         mh_load(&a->mh);
@@ -1096,6 +1122,28 @@ static void set_flag(struct app *a, int i, unsigned flag, bool on)
     a->win.redraw = true;
 }
 
+/* The letter `i` was opened: read now, when its seconds are over (mark_poll), or never by itself. */
+static void mark_opened(struct app *a, int i)
+{
+    a->read_uid = 0;
+    if (!a->mark_read)
+        set_flag(a, i, IMAP_SEEN, true);
+    else if (a->mark_read > 0 && i >= 0 && i < a->nms) {
+        a->read_uid = a->ms[i].uid;
+        a->read_at = now_ms() + a->mark_read * 1000;
+    }
+}
+
+/* ... still the one that is open? */
+static void mark_poll(struct app *a)
+{
+    if (!a->read_uid || now_ms() < a->read_at)
+        return;
+    if (a->feed < 0 && a->cur_uid == a->read_uid && a->msel >= 0 && a->msel < a->nms && a->ms[a->msel].uid == a->read_uid)
+        set_flag(a, a->msel, IMAP_SEEN, true);
+    a->read_uid = 0;
+}
+
 static void feed_open(struct app *a, int i);
 
 static void open_message(struct app *a, int i)
@@ -1127,7 +1175,7 @@ static void open_message(struct app *a, int i)
             imap_cmd(&a->im, on_body, mkctx(a, m->uid, 0), "UID FETCH %u (UID BODY.PEEK[])", m->uid);
         }
     }
-    set_flag(a, i, IMAP_SEEN, true);
+    mark_opened(a, i);
     a->win.redraw = true;
 }
 
@@ -1470,7 +1518,7 @@ static void feed_open(struct app *a, int i)
     if (!a->cur.text)
         a->cur.text = strdup("");
     a->have_cur = true;
-    a->sel_down = a->sel_on = false;
+    a->sel_down = a->sel_on = a->find_open = false;
     mh_open(&a->mh, &a->cur);
     a->as_text = false;
     feeds_set_read(&a->feeds, it->id, true);
@@ -1901,7 +1949,8 @@ static void account_connect(struct app *a)
             a->accts[a->acur] = a->cf;
         if (a->phase == PH_CONNECTING || a->phase == PH_ONLINE)
             imap_close(&a->im);
-        a->amenu = false;
+        a->acc_shut = false;
+        a->ftop = 0;
         reset_account_data(a);
         conf_defaults(&a->cf);
         a->acur = a->nacct++;
@@ -2028,6 +2077,8 @@ static void switch_account(struct app *a, int i)
     a->loading = a->loading_body = false;
     reset_account_data(a);
     a->acur = i;
+    a->acc_shut = false;
+    a->ftop = 0;
     a->cf = a->accts[i];
     a->gen++;
     snprintf(a->last, sizeof(a->last), "%s", a->cf.acct);
@@ -2076,7 +2127,6 @@ static void begin_account(struct app *a)
     a->pend_save = false;
     explicit_bzero(a->pend_pass, sizeof(a->pend_pass));
     a->prompt = P_NONE;
-    a->amenu = false;
     char path[PATH_MAX];
     pass_path(a, path, sizeof(path));
     a->pass_file = a->cf.host[0] && access(path, F_OK) == 0;
@@ -2166,11 +2216,36 @@ static int folders_end(const struct app *a, const struct lay *L) { return news_b
 static int news_vis(const struct app *a, const struct lay *L) { return (news_box(a, L).h - 8) / FROW_H - 1; }     /* feed rows under the heading */
 
 /* Where row i of the column is (folders, then nfo = the News heading, then the feeds); -1 = scrolled out. */
+/* The folder pane is an accordion: a header for every account, the folders under the one in use, then "Add account...". `p` counts these rows. */
+static int acc_folders(const struct app *a) { return a->acc_shut || !a->nacct ? 0 : a->nfo; }
+static int acc_rows(const struct app *a) { return a->nacct + 1 + acc_folders(a); }
+static int folders_end(const struct app *a, const struct lay *L);
+
+static int acc_pos_y(const struct app *a, const struct lay *L, int p)
+{
+    int y = L->y0 + 4 + (p - a->ftop) * FROW_H;
+    return p >= a->ftop && y + FROW_H <= folders_end(a, L) ? y : -1;
+}
+
+/* The header of account `k` (nacct: the row "Add account..."), -1 when it is scrolled away. */
+static int acc_y(const struct app *a, const struct lay *L, int k) { return acc_pos_y(a, L, k <= a->acur ? k : k + acc_folders(a)); }
+
+static int acc_at(const struct app *a, const struct lay *L, double x, double y)
+{
+    if (x < L->fx || x >= L->fx + L->fw - 2)
+        return -1;
+    for (int k = 0; k <= a->nacct; k++) {
+        int ry = acc_y(a, L, k);
+        if (ry >= 0 && y >= ry && y < ry + FROW_H)
+            return k;
+    }
+    return -1;
+}
+
 static int frow_y(const struct app *a, const struct lay *L, int i)
 {
     if (i < a->nfo) {
-        int y = L->y0 + HEAD_H + (i - a->ftop) * FROW_H;
-        return i >= a->ftop && y + FROW_H <= folders_end(a, L) ? y : -1;
+        return i < acc_folders(a) ? acc_pos_y(a, L, a->acur + 1 + i) : -1;
     }
     struct box b = news_box(a, L);
     int k = i - a->nfo - 1;
@@ -2181,8 +2256,8 @@ static int frow_y(const struct app *a, const struct lay *L, int i)
 
 static void sbar_fold(const struct app *a, const struct lay *L, struct wlsbar *s)
 {
-    int h = folders_end(a, L) - (L->y0 + HEAD_H), vis = LM_MAX(1, h / FROW_H);
-    *s = (struct wlsbar){ L->fx + L->fw - wlsbar_w(), L->y0 + HEAD_H, wlsbar_w(), h, a->nfo, vis, a->ftop };
+    int h = folders_end(a, L) - (L->y0 + 4), vis = LM_MAX(1, h / FROW_H);
+    *s = (struct wlsbar){ L->fx + L->fw - wlsbar_w(), L->y0 + 4, wlsbar_w(), h, acc_rows(a), vis, a->ftop };
 }
 
 static void sbar_news(const struct app *a, const struct lay *L, struct wlsbar *s)
@@ -2229,48 +2304,11 @@ static void paint_panel(struct wlwin *w, int x, int y, int bw, int bh)
     wlwin_round_fill(w, x, y, bw, bh, 10, lm_mix_rgb(lm_theme.background, lm_theme.card, 0.6));
 }
 
-/* The list of accounts under the folders' header: a row for each, then "Add account...". */
-static struct box amenu_box(const struct app *a, const struct lay *L)
-{
-    int w = LM_MAX(L->fw, 240);
-    w = LM_MIN(w, a->win.bw - L->fx - PAD);
-    return (struct box){ L->fx, L->y0 + HEAD_H - 4, w, 8 + (a->nacct + 1) * FROW_H };
-}
-
-static int amenu_at(const struct app *a, const struct lay *L, double x, double y)
-{
-    struct box b = amenu_box(a, L);
-    if (!in_box(b, x, y))
-        return -1;
-    int i = ((int)y - b.y - 4) / FROW_H;
-    return i >= 0 && i <= a->nacct ? i : -1;
-}
-
-static void paint_amenu(struct app *a, const struct lay *L)
-{
-    struct wlwin *w = &a->win;
-    struct box b = amenu_box(a, L);
-    wlwin_round_fill(w, b.x - 1, b.y - 1, b.w + 2, b.h + 2, 10, lm_mix_rgb(lm_theme.background, lm_theme.text_dim, 0.5));
-    wlwin_round_fill(w, b.x, b.y, b.w, b.h, 9, lm_theme.bar);
-    for (int i = 0; i <= a->nacct; i++) {
-        int y = b.y + 4 + i * FROW_H;
-        bool add = i == a->nacct;
-        if (a->amenu_hover == i)
-            wlwin_round_fill(w, b.x + 4, y + 1, b.w - 8, FROW_H - 2, 8, lm_theme.button_hover);
-        if (!add && i == a->acur)
-            wlwin_round_fill(w, b.x + 12, y + FROW_H / 2 - 3, 7, 7, 3, lm_theme.accent);
-        wlwin_text(w, b.x + 28, y + (FROW_H - LM_FONT_H) / 2, add ? "Add account..." : a->accts[i].acct, 1, add ? lm_theme.accent : lm_theme.bar_text_bright, b.w - 40);
-    }
-}
-
+/* The folder pane: the accordion of the accounts (folders under the one in use), the news feeds in their box below. */
 static void paint_folders(struct app *a, const struct lay *L)
 {
     struct wlwin *w = &a->win;
     paint_panel(w, L->fx, L->y0, L->fw, folders_end(a, L) - L->y0);
-    wlwin_text_bold(w, L->fx + 12, L->y0 + (HEAD_H - LM_FONT_H) / 2, a->cf.acct[0] ? a->cf.acct : "Mail", 1, lm_theme.text_bright, L->fw - 40);
-    int ax = L->fx + L->fw - 18, ay = L->y0 + HEAD_H / 2;                                   /* a small arrow: the name opens the list of accounts */
-    wlrail_line(w, ax - 4, ay - 2, ax, ay + 2, 2, a->amenu ? lm_theme.accent : lm_theme.text_dim);
-    wlrail_line(w, ax + 4, ay - 2, ax, ay + 2, 2, a->amenu ? lm_theme.accent : lm_theme.text_dim);
     struct wlsbar sb;
     sbar_fold(a, L, &sb);
     int rw = L->fw - (wlsbar_on(&sb) ? wlsbar_w() : 0) - 8;
@@ -2280,6 +2318,42 @@ static void paint_folders(struct app *a, const struct lay *L)
     sbar_news(a, L, &ns);
     int nw = L->fw - (wlsbar_on(&ns) ? wlsbar_w() : 0) - 8;
     a->ntop = LM_CLAMP(a->ntop, 0, LM_MAX(a->feeds.n - news_vis(a, L), 0));
+    a->ftop = LM_CLAMP(a->ftop, 0, LM_MAX(sb.n - sb.vis, 0));
+    for (int k = 0; k <= a->nacct; k++) {                       /* the accounts: the headers of the accordion */
+        int y = acc_y(a, L, k);
+        if (y < 0)
+            continue;
+        bool add = k == a->nacct, cur = !add && k == a->acur, open = cur && !a->acc_shut;
+        if (a->acc_hover == k)
+            wlwin_round_fill(w, L->fx + 4, y + 1, rw, FROW_H - 2, 8, lm_theme.button_hover);
+        else if (cur)
+            wlwin_round_fill(w, L->fx + 4, y + 1, rw, FROW_H - 2, 8, lm_mix_rgb(lm_theme.background, lm_theme.text_dim, 0.18));
+        int cx = L->fx + 15, cy = y + FROW_H / 2;
+        uint32_t mark = add ? lm_theme.accent : cur ? lm_theme.text_bright : lm_theme.text_dim;
+        if (add) {
+            wlwin_fill(w, cx - 4, cy - 1, 10, 2, mark);
+            wlwin_fill(w, cx, cy - 5, 2, 10, mark);
+        } else if (open) {                                      /* v: its folders are below */
+            wlrail_line(w, cx - 4, cy - 2, cx, cy + 2, 2, mark);
+            wlrail_line(w, cx + 4, cy - 2, cx, cy + 2, 2, mark);
+        } else {                                                /* > */
+            wlrail_line(w, cx - 2, cy - 4, cx + 2, cy, 2, mark);
+            wlrail_line(w, cx - 2, cy + 4, cx + 2, cy, 2, mark);
+        }
+        int cw = 0, unseen = 0;
+        for (int i = 0; cur && a->acc_shut && i < a->nfo; i++)
+            if (a->fo[i].attr & IMAP_F_INBOX || !strcasecmp(a->fo[i].path, "INBOX"))
+                unseen = a->fo[i].unseen;
+        if (unseen > 0) {                                       /* folded away: the unread mail stays in sight */
+            char t[16];
+            snprintf(t, sizeof(t), "%d", unseen);
+            cw = lm_font_text_width(t) + 14;
+            wlwin_round_fill(w, L->fx + 4 + rw - cw - 6, y + (FROW_H - LM_FONT_H - 6) / 2, cw, LM_FONT_H + 6, (LM_FONT_H + 6) / 2, lm_theme.accent);
+            wlwin_text(w, L->fx + 4 + rw - cw - 6 + 7, y + (FROW_H - LM_FONT_H) / 2, t, 1, lm_theme.on_colour, 0);
+        }
+        wlwin_text_bold(w, L->fx + 26, y + (FROW_H - LM_FONT_H) / 2, add ? "Add account..." : a->accts[k].acct, 1, add ? lm_theme.accent : cur ? lm_theme.text_bright : lm_theme.text,
+                        rw - 28 - (cw ? cw + 8 : 0));
+    }
     for (int i = 0, frw = rw; i < a->nfo + 1 + a->feeds.n; i++) {
         int y = frow_y(a, L, i);
         if (y < 0)
@@ -2323,7 +2397,7 @@ static void paint_folders(struct app *a, const struct lay *L)
             wlwin_round_fill(w, L->fx + 4, y + 1, rw, FROW_H - 2, 8, lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.3));
         else if (i == a->hover && !dim)
             wlwin_round_fill(w, L->fx + 4, y + 1, rw, FROW_H - 2, 8, lm_theme.button_hover);
-        int ind = LM_MIN(folder_depth(f), 4) * 12;
+        int ind = 12 + LM_MIN(folder_depth(f), 4) * 12;
         char cnt[16] = "";
         int cw = 0;
         if (f->unseen > 0) {
@@ -2531,6 +2605,31 @@ static void paint_attach_chip(struct wlwin *w, struct box b, const struct mm_par
 static int drafts_folder(const struct app *a);
 static void paint_pill(struct wlwin *w, struct box b, const char *label, bool on, bool hot);
 
+static void paint_find(struct app *a, struct box area)
+{
+    a->fbar = (struct box){ 0, 0, 0, 0 };
+    if (!a->find_open)
+        return;
+    struct wlwin *w = &a->win;
+    int bw = LM_MIN(300, area.w - 4);
+    bool low = a->find_y >= 0 && a->find_y - a->btop < 40;           /* (the place is at the very top: the field goes below) */
+    struct box b = { area.x + area.w - bw - 2, low ? area.y + area.h - 36 : area.y + 4, bw, 32 };
+    a->fbar = b;
+    wlwin_round_fill(w, b.x, b.y, b.w, b.h, 9, lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.7));
+    wlwin_round_fill(w, b.x + 1, b.y + 1, b.w - 2, b.h - 2, 8, lm_theme.bar);
+    int ty = b.y + (b.h - LM_FONT_H) / 2;
+    char n[32] = "";
+    if (a->find_text[0])
+        snprintf(n, sizeof(n), a->find_n ? "%d/%d" : "none", a->find_i + 1, a->find_n);
+    int nw = n[0] ? lm_font_text_width(n) + 8 : 0, fw = b.w - 44 - nw;
+    if (!a->find_text[0])
+        wlwin_text(w, b.x + 10, ty, "Find in this letter", 1, lm_theme.text_dim, fw);
+    wltext_paint(w, b.x + 10, ty, fw, a->find_text, true, lm_theme.text_bright, lm_theme.button_hover, lm_theme.accent);
+    if (n[0])
+        wlwin_text(w, b.x + b.w - 30 - nw, ty, n, 1, a->find_n ? lm_theme.text_dim : lm_theme.warn, 0);
+    wlwin_text(w, b.x + b.w - 16 - lm_font_text_width("x") / 2, ty, "x", 1, lm_theme.text_bright, 0);
+}
+
 static void paint_reading(struct app *a, const struct lay *L)
 {
     struct wlwin *w = &a->win;
@@ -2538,6 +2637,7 @@ static void paint_reading(struct app *a, const struct lay *L)
     a->natt = 0;
     a->editbox = a->hbtn = a->pbtn = a->tpbtn = a->cbtn = a->hbody = (struct box){ 0, 0, 0, 0 };
     memset(a->ivbtn, 0, sizeof(a->ivbtn));
+    a->fbar = (struct box){ 0, 0, 0, 0 };
     if (a->phase == PH_FAILED || (a->phase != PH_ONLINE && a->prompt == P_NONE)) {
         const char *t = a->phase == PH_FAILED ? (a->nfo ? "The connection was lost" : "Could not connect") : a->phase == PH_NEW ? "No mail account yet" : "Connecting...";
         wlwin_text_bold(w, L->rx + 24, L->y0 + 30, t, 1, lm_theme.text_bright, L->rw - 48);
@@ -2549,7 +2649,7 @@ static void paint_reading(struct app *a, const struct lay *L)
                 wlwin_text(w, L->rx + 24, L->y0 + 30 + 2 * (LM_FONT_H + 10), note, 1, lm_theme.warn, L->rw - 48);
         }
         else if (a->phase == PH_NEW)
-            wlwin_text(w, L->rx + 24, L->y0 + 30 + LM_FONT_H + 10, "Press the person button to add one.", 1, lm_theme.text_dim, L->rw - 48);
+            wlwin_text(w, L->rx + 24, L->y0 + 30 + LM_FONT_H + 10, "\"Add account...\" at the left adds one.", 1, lm_theme.text_dim, L->rw - 48);
         return;
     }
     if (a->cur_uid == 0 || a->msel < 0) {
@@ -2655,6 +2755,7 @@ static void paint_reading(struct app *a, const struct lay *L)
         struct wlsbar ps;
         sbar_body(a, L, &ps);
         wlsbar_paint(w, &ps, a->bsb_grab >= 0);
+        paint_find(a, a->hbody);
         return;
     }
     if (a->wl_w != cw)
@@ -2693,6 +2794,7 @@ static void paint_reading(struct app *a, const struct lay *L)
     sbar_body(a, L, &sb);
     sb.vis = vis_h;
     wlsbar_paint(w, &sb, a->bsb_grab >= 0);
+    paint_find(a, a->tbox);
 }
 
 static void stat_line(struct app *a)
@@ -2788,31 +2890,23 @@ static void ic_book(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_fill(w, cx - 2, cy + 2, 7, 3, bg);
 }
 
-static void ic_person(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+static void ic_gear(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
-    (void)bg;
-    wlwin_round_fill(w, cx - 4, cy - 8, 9, 9, 4, c);
-    wlwin_round_fill(w, cx - 8, cy + 2, 17, 8, 4, c);
-}
-
-static void ic_bell(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    wlwin_round_fill(w, cx - 1, cy - 9, 3, 4, 1, c);
-    wlwin_round_fill(w, cx - 6, cy - 7, 13, 13, 6, c);
-    wlwin_fill(w, cx - 6, cy, 13, 5, c);
-    wlwin_round_fill(w, cx - 9, cy + 4, 19, 3, 1, c);
-    wlwin_round_fill(w, cx - 2, cy + 8, 5, 3, 1, c);
+    static const int8_t TOOTH[8][2] = { { 0, -8 }, { 6, -6 }, { 8, 0 }, { 6, 6 }, { 0, 8 }, { -6, 6 }, { -8, 0 }, { -6, -6 } };
+    for (int k = 0; k < 8; k++)
+        wlwin_round_fill(w, cx + TOOTH[k][0] - 2, cy + TOOTH[k][1] - 2, 5, 5, 1, c);
+    wlwin_round_fill(w, cx - 7, cy - 7, 15, 15, 7, c);
+    wlwin_round_fill(w, cx - 3, cy - 3, 7, 7, 3, bg);
 }
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "Look for new mail  F5", "New message  Ctrl+N", "Reply  R   (all: Shift+R)", "Forward  F", "Delete  Del", "Read / unread  U", "Star  S", "New mail notifications", "Contacts  Ctrl+B", "Account", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_refresh, ic_pencil, ic_reply, ic_forward, ic_trash, ic_envelope, ic_star, ic_bell, ic_book, ic_person, NULL };
+    static const char *const tips[B_COUNT] = { "Look for new mail  F5", "New message  Ctrl+N", "Reply  R   (all: Shift+R)", "Forward  F", "Delete  Del", "Read / unread  U", "Star  S", "Contacts  Ctrl+B", "Settings  Ctrl+,", "Help  F1" };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_refresh, ic_pencil, ic_reply, ic_forward, ic_trash, ic_envelope, ic_star, ic_book, ic_gear, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_green, lm_theme.btn_sky, lm_theme.btn_olive, lm_theme.btn_red, lm_theme.btn_teal, lm_theme.btn_amber,
-                                     lm_theme.btn_grey, lm_theme.btn_slate, lm_theme.btn_purple, lm_theme.btn_rose };
+                                     lm_theme.btn_slate, lm_theme.btn_teal, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_blue_lit, lm_theme.btn_green_lit, lm_theme.btn_sky_lit, lm_theme.btn_olive_lit, lm_theme.btn_red_lit, lm_theme.btn_teal_lit,
-                                     lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_blue_lit, lm_theme.btn_purple_lit, lm_theme.btn_rose_lit };
+                                     lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_teal_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh - STAT_H : 400;
     L->n = B_COUNT;
@@ -2820,8 +2914,8 @@ static void rails(const struct app *a, struct wlrail *L)
     for (int i = 0; i < B_COUNT; i++)
         L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
                                          .idle = ((i == B_REPLY || i == B_FORWARD || i == B_DELETE || i == B_READ || i == B_STAR) && !have) || (i == B_NEW && a->phase != PH_ONLINE) ||
-                                                 (a->feed >= 0 && (i == B_REPLY || i == B_DELETE || i == B_STAR)), .lit = (i == B_STAR && have && (a->ms[a->msel].flags & IMAP_FLAGGED)) || (i == B_BELL && !a->no_notify),
-                                         .gap = i == B_NEW || i == B_DELETE || i == B_BELL, .bottom = i == B_BELL || i == B_BOOK || i == B_ACCOUNT || i == B_HELP };
+                                                 (a->feed >= 0 && (i == B_REPLY || i == B_DELETE || i == B_STAR)), .lit = (i == B_STAR && have && (a->ms[a->msel].flags & IMAP_FLAGGED)),
+                                         .gap = i == B_NEW || i == B_DELETE || i == B_BOOK, .bottom = i == B_BOOK || i == B_SET || i == B_HELP };
 }
 
 /* ---- the cards ---- */
@@ -3136,9 +3230,12 @@ static const char *const HP_MAIL[] = {
     "- Choose a message and it opens; the dot before it goes away.",
     "- The envelope button marks it unread again, the star keeps it in sight, the bin moves it to the trash (a message that is in the trash, or an account with no trash, asks before it is deleted for ever).",
     "- Under an invitation to a meeting: Accept, Maybe or Decline sends the answer to the organizer and puts the event into the calendar (Decline takes it out).",
+    "- Ctrl+G (or the right button's menu) finds words in the letter that is open: the place is marked, Enter goes to the next one, Shift+Enter back, Esc ends. Ctrl+F searches the folder.",
     "- Text of a letter is marked by dragging over it (Ctrl+A: all of it, Esc: none) and copied with Ctrl+C or the right button's menu. A link opens when the button comes up without having moved.",
     "- The button beside the magnifying glass shows conversations: a letter and its answers in one row, with their number. A click (or Right) shows the others, a click on the number (or Left) hides them. Delete takes the one letter that is chosen.",
-    "- The bell switches the new mail notifications. They come with this window closed too, for every account whose password is remembered (or has pass-cmd): at once where the server can IDLE, else once a minute.",
+    "- Settings (Ctrl+,) has the switches in one place: notifications, the card, conversations, keeping mail on this computer, when an opened letter becomes read, the senders whose pictures are always loaded, and the account.",
+    "- Settings, \"Card on the desktop\": the unread mail on the desktop, a click opens the letter.",
+    "- Settings, \"New mail notifications\". They come with this window closed too, for every account whose password is remembered (or has pass-cmd): at once where the server can IDLE, else once a minute.",
     "- A paperclip row of buttons above the text holds the attachments: a click saves one in the Downloads folder.",
     "- Writing: select words with the mouse or Shift and the arrows, then B, I, U (Ctrl+B, I, U), A- / A+ (size), Color, Title, List, Quote, Left / Centre / Right or Link (Ctrl+K). Files dragged onto the writing window are attached; a picture let go over the words goes into them. Picture puts a picture into the text (a copied screenshot can be pasted too; a large photo is made smaller); click it and Resize changes its width. Ctrl+Z takes back. A message with none of these is sent as plain text.",
     "- A letter in HTML is shown as a page. Text (H) shows it as plain text. Pictures on the net are fetched only when you press Load pictures (I): a letter that loads them by itself tells its sender that you read it. Always, beside it, fetches them for this sender without asking; Ask for pictures takes that back.",
@@ -3171,7 +3268,7 @@ static const char *const HP_KEYS[] = {
 };
 static const char *const HP_ACCOUNT[] = {
     "# Accounts",
-    "Up to 8 accounts. The name above the folders opens the list: choose another one (its folders are read then), or \"Add account...\". The person button edits the one in use; its Remove button (asked twice) takes it off this computer, the mail stays on the server.",
+    "Up to 8 accounts. Each has its name above its folders: a click on another one goes there, a click on the one in use folds its folders away; \"Add account...\" is under the last. Settings, \"Account...\" edits the one in use; its Remove button (asked twice) takes it off this computer, the mail stays on the server.",
     "\"Add account...\" asks only for Gmail or other, your address and password: the servers are looked for by themselves (only the domain is asked about). If they are not found, or with \"By hand\", the whole card opens.",
     "- Gmail: turn on 2-Step Verification in your Google account, make an app password at myaccount.google.com/apppasswords and use it here. iCloud and Yahoo want one too. Outlook / Hotmail do not work yet (OAuth2).",
     "An account has a name of your choice, the server, your user name and the password. Port 993 with SSL/TLS is what most providers want; STARTTLS is port 143.",
@@ -4646,6 +4743,101 @@ static void paint_compose(struct app *a)
 
 static const char *kept_password(const struct app *a);
 
+/* ---- the settings card ---- */
+
+enum { ST_NOTIFY, ST_CARD, ST_THREADS, ST_CACHE, ST_SEEN, ST_N };
+#define ST_W 540
+#define ST_H 480
+#define ST_PITCH 34
+#define ST_ROW 24
+
+struct sgeo {
+    struct wlcard c;
+    struct box sw[ST_N], list;
+    int vis;
+};
+
+static void settings_geo(const struct app *a, struct sgeo *g)
+{
+    card_rect(a, &g->c, ST_W, ST_H);
+    for (int k = 0; k < ST_N; k++)
+        g->sw[k] = (struct box){ g->c.x + g->c.w - WLCARD_PAD - 96, g->c.y + 50 + k * ST_PITCH, 96, 26 };
+    int y = g->c.y + 50 + ST_N * ST_PITCH + LM_FONT_H + 16, h = g->c.y + g->c.h - 62 - y;
+    g->list = (struct box){ g->c.x + WLCARD_PAD, y, g->c.w - 2 * WLCARD_PAD, LM_MAX(h, ST_ROW) };
+    g->vis = LM_MAX(1, g->list.h / ST_ROW);
+}
+
+static void settings_bar(const struct app *a, const struct sgeo *g, struct wlsbar *s)
+{
+    *s = (struct wlsbar){ g->list.x + g->list.w - wlsbar_w(), g->list.y, wlsbar_w(), g->list.h, a->st_nwho, g->vis, a->st_top };
+}
+
+static void settings_who(struct app *a)
+{
+    char path[PATH_MAX], line[300];
+    a->st_nwho = 0;
+    FILE *f = pictures_path(a, path, sizeof(path)) ? fopen(path, "re") : NULL;
+    while (f && a->st_nwho < (int)LM_ARRAY_LEN(a->st_who) && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0])
+            snprintf(a->st_who[a->st_nwho++], sizeof(a->st_who[0]), "%.199s", line);
+    }
+    if (f)
+        fclose(f);
+}
+
+static bool settings_on(const struct app *a, int k)
+{
+    return k == ST_NOTIFY ? !a->no_notify : k == ST_CARD ? a->card_on : k == ST_THREADS ? a->threads : a->nacct > 0 && !a->cf.no_cache;
+}
+
+static void settings_open(struct app *a)
+{
+    settings_who(a);
+    a->st_top = 0;
+    a->st_held = false;
+    a->st_hover = a->st_bhover = a->st_bdown = -1;
+    a->prompt = P_SETTINGS;
+    a->win.redraw = true;
+}
+
+static void paint_settings(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct sgeo g;
+    settings_geo(a, &g);
+    wlcard_frame(w, &g.c, g.c.w, g.c.h, "Mail settings", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    char cache[160];
+    snprintf(cache, sizeof(cache), "Keep mail on this computer (%.80s)", a->nacct ? a->cf.acct : "no account");
+    const char *names[ST_N] = { "New mail notifications", "Card on the desktop: the unread mail", "Conversations: a letter and its answers in one row", cache, "An opened letter is marked as read" };
+    for (int k = 0; k < ST_N; k++) {
+        wlwin_text(w, g.c.x + WLCARD_PAD, g.sw[k].y + (g.sw[k].h - LM_FONT_H) / 2, names[k], 1, lm_theme.text, g.c.w - 2 * WLCARD_PAD - g.sw[k].w - 12);
+        char when[24] = "At once";
+        if (k == ST_SEEN && a->mark_read < 0)
+            snprintf(when, sizeof(when), "By hand");
+        else if (k == ST_SEEN && a->mark_read > 0)
+            snprintf(when, sizeof(when), "After %d s", a->mark_read);
+        paint_pill(w, g.sw[k], k == ST_SEEN ? when : settings_on(a, k) ? "On" : "Off", k != ST_SEEN && settings_on(a, k), a->st_hover == k);
+    }
+    wlwin_text(w, g.list.x, g.list.y - LM_FONT_H - 6, "Pictures in letters are always loaded from:", 1, lm_theme.text_dim, g.list.w);
+    if (!a->st_nwho)
+        wlwin_text(w, g.list.x, g.list.y + 4, "Nobody yet: \"Always\" beside \"Load pictures\" adds a sender.", 1, lm_theme.text_dim, g.list.w);
+    struct wlsbar sb;
+    settings_bar(a, &g, &sb);
+    int wide = g.list.w - (wlsbar_on(&sb) ? wlsbar_w() + 4 : 0);
+    for (int k = 0; k < g.vis && a->st_top + k < a->st_nwho; k++) {
+        int y = g.list.y + k * ST_ROW;
+        wlwin_text(w, g.list.x + 4, y + (ST_ROW - LM_FONT_H) / 2, a->st_who[a->st_top + k], 1, lm_theme.text_bright, wide - 32);
+        if (a->st_hover == 10 + k)
+            wlwin_round_fill(w, g.list.x + wide - 22, y + 2, 20, 20, 10, lm_theme.btn_red);
+        wlwin_text(w, g.list.x + wide - 12 - lm_font_text_width("x") / 2, y + (ST_ROW - LM_FONT_H) / 2, "x", 1, lm_theme.text_bright, 0);
+    }
+    wlsbar_paint(w, &sb, a->st_held);
+    const char *bl[2] = { "Account...", "Close" };
+    uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_green };
+    wlcard_buttons(w, &g.c, bl, 2, cols, a->st_bhover, a->st_bdown, lm_theme.on_colour);
+}
+
 static void write_dump(struct app *a, const struct lay *L)
 {
     if (!g_dump)
@@ -4656,12 +4848,12 @@ static void write_dump(struct app *a, const struct lay *L)
     if (!f)
         return;
     static const char *const PH[] = { "new", "passcmd", "connecting", "online", "failed" };
-    static const char *const PN[] = { "none", "account", "help", "confirm", "compose", "add", "book", "feed" };
+    static const char *const PN[] = { "none", "account", "help", "confirm", "compose", "add", "book", "feed", "settings" };
     fprintf(f, "state pwfile=%d phase=%s prompt=%s folder=%d nfolders=%d nmsgs=%d sel=%d exists=%ld lo=%ld loading=%d body=%d note=%s\n", a->pass_file, PH[a->phase], PN[a->prompt], a->fsel, a->nfo,
             a->nms, a->msel, a->exists, a->lo_seq, a->loading, a->loading_body, a->cur_note[0] ? "yes" : "no");
     fprintf(f, "fail %s\n", a->fail);
     fprintf(f, "layout %d %d %d %d %d %d %d %d\n", L->fx, L->fw, L->lx, L->lw, L->rx, L->rw, L->y0, L->y1);
-    for (int i = a->ftop; i < a->nfo; i++) {
+    for (int i = 0; i < a->nfo; i++) {
         int y = frow_y(a, L, i);
         if (y < 0)
             continue;
@@ -4721,8 +4913,21 @@ static void write_dump(struct app *a, const struct lay *L)
     rails(a, &R);
     int ry[B_COUNT];
     wlrail_layout(&R, ry);
-    fprintf(f, "rail_account %d %d\n", WLRAIL_W / 2, ry[B_ACCOUNT] + 14);
-    fprintf(f, "rail_bell %d %d %d\n", WLRAIL_W / 2, ry[B_BELL] + 14, !a->no_notify);
+    if (a->find_open)
+        fprintf(f, "lfind n=%d i=%d x=%d y=%d btop=%d\n", a->find_n, a->find_i, a->fbar.x + a->fbar.w - 14, a->fbar.y + a->fbar.h / 2, a->btop);
+    fprintf(f, "rail_set %d %d\n", WLRAIL_W / 2, ry[B_SET] + 14);
+    if (a->prompt == P_SETTINGS) {
+        struct sgeo g;
+        settings_geo(a, &g);
+        fprintf(f, "settings who=%d top=%d\n", a->st_nwho, a->st_top);
+        int bx, by, bw, bh;
+        wlcard_button_rect(&g.c, 0, 2, &bx, &by, &bw, &bh);
+        fprintf(f, "stacct %d %d\n", bx + bw / 2, by + bh / 2);
+        for (int k = 0; k < ST_N; k++)
+            fprintf(f, "stsw %d %d %d %d\n", k, g.sw[k].x + g.sw[k].w / 2, g.sw[k].y + g.sw[k].h / 2, k == ST_SEEN ? a->mark_read : settings_on(a, k));
+        for (int k = 0; k < g.vis && a->st_top + k < a->st_nwho; k++)
+            fprintf(f, "stwho %d %d %d %s\n", k, g.list.x + g.list.w - (a->st_nwho > g.vis ? wlsbar_w() + 4 : 0) - 12, g.list.y + k * ST_ROW + ST_ROW / 2, a->st_who[a->st_top + k]);
+    }
     struct box fb = find_btn(L);
     fprintf(f, "find %d %d %d %d\n", fb.x, fb.y, fb.w, fb.h);
     fprintf(f, "feedv n=%d shown=%d busy=%d\n", a->feeds.n, a->feed, feeds_busy(&a->feeds));
@@ -4769,10 +4974,13 @@ static void write_dump(struct app *a, const struct lay *L)
     fprintf(f, "search open=%d focus=%d found=%d stale=%d text=%s\n", a->s_open, a->s_focus, a->found, a->stale, a->s_text);
     if (a->msg[0])
         fprintf(f, "msg-line %s\n", a->msg);
-    fprintf(f, "accounts cur=%d n=%d menu=%d new=%d\n", a->acur, a->nacct, a->amenu, a->f_new);
-    fprintf(f, "head %d %d %d %d\n", L->fx, L->y0, L->fw, HEAD_H);
+    fprintf(f, "accounts cur=%d n=%d open=%d new=%d\n", a->acur, a->nacct, !a->acc_shut, a->f_new);
+    if (acc_y(a, L, a->acur) >= 0)
+        fprintf(f, "head %d %d %d %d\n", L->fx, acc_y(a, L, a->acur), L->fw, FROW_H);
+    if (acc_y(a, L, a->nacct) >= 0)
+        fprintf(f, "accadd %d %d %d %d\n", L->fx, acc_y(a, L, a->nacct), L->fw, FROW_H);
     for (int i = 0; i < a->nacct; i++)
-        fprintf(f, "acct %d %d %d %d %d name=%s id=%s\n", i, amenu_box(a, L).x, amenu_box(a, L).y + 4 + i * FROW_H, amenu_box(a, L).w, FROW_H, a->accts[i].acct, a->accts[i].id);
+        fprintf(f, "acct %d %d %d %d %d name=%s id=%s\n", i, L->fx, acc_y(a, L, i), L->fw, FROW_H, a->accts[i].acct, a->accts[i].id);
     if (a->prompt == P_ACCOUNT) {
         struct wlcard c;
         card_rect(a, &c, 520, 500);
@@ -4863,8 +5071,6 @@ static void paint(struct wlwin *w)
         int gx = (k == 0 ? L.fx + L.fw : L.lx + L.lw) + PAD / 2 - 1;
         wlwin_fill(w, gx, L.y0 + 6, 2, L.y1 - L.y0 - 12, a->split_grab >= 0 ? lm_theme.accent : lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.5));
     }
-    if (a->amenu)
-        paint_amenu(a, &L);
     if (a->msg[0] && now_ms() - a->msg_ms < 4000) {
         int tw = lm_font_text_width(a->msg) + 28, x = WLRAIL_W + (w->bw - WLRAIL_W - tw) / 2, y = w->bh - STAT_H - LM_FONT_H - 26;
         wlwin_round_fill(w, x, y, tw, LM_FONT_H + 12, (LM_FONT_H + 12) / 2, lm_theme.bar_deep);
@@ -4888,6 +5094,8 @@ static void paint(struct wlwin *w)
         paint_book(a);
     else if (a->prompt == P_FEED)
         paint_feed_card(a);
+    else if (a->prompt == P_SETTINGS)
+        paint_settings(a);
     write_dump(a, &L);
 }
 
@@ -5130,6 +5338,118 @@ static void sel_drag(struct app *a, uint32_t op, const union lm_arg *args)
     }
 }
 
+/* ---- words in the letter (Ctrl+G) ---- */
+
+/* `s` in small letters (Latin-1's and Estonian's too), every run of blanks one space; `from[k]` = where byte k of the result was. */
+static char *find_fold(const char *s, int **from)
+{
+    size_t len = strlen(s), n = 0;
+    char *out = malloc(len + 1);
+    int *map = malloc((len + 1) * sizeof(*map));
+    if (!out || !map) {
+        free(out);
+        free(map);
+        return NULL;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)s[i], d = (unsigned char)s[i + 1];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            if (n && out[n - 1] == ' ')
+                continue;
+            c = ' ';
+        } else if (c < 0x80) {
+            c = c >= 'A' && c <= 'Z' ? (unsigned char)(c + 32) : c;
+        } else if ((c == 0xc3 && d >= 0x80 && d <= 0x9e && d != 0x97) || (c == 0xc5 && (d == 0xa0 || d == 0xbd))) {
+            map[n] = (int)i;
+            out[n++] = (char)c;
+            map[n] = (int)++i;
+            out[n++] = (char)(c == 0xc3 ? d + 0x20 : d + 1);
+            continue;
+        }
+        map[n] = (int)i;
+        out[n++] = (char)c;
+    }
+    out[n] = 0;
+    map[n] = (int)len;
+    *from = map;
+    return out;
+}
+
+/* Marks place number find_i of the letter that is shown and brings it into view; counts them all. */
+static void find_show(struct app *a)
+{
+    a->find_n = 0;
+    a->find_y = -1;
+    sel_clear(a);
+    if (!a->have_cur || a->loading_body || !a->find_text[0])
+        return;
+    bool page = page_shown(a);
+    int *item = NULL, *map = NULL, *nmap = NULL;
+    char *flat = page ? hv_flat(a->mh.doc, &item) : NULL;
+    const char *src = page ? flat : a->cur.text;
+    char *hay = src ? find_fold(src, &map) : NULL, *needle = find_fold(a->find_text, &nmap);
+    size_t ln = needle ? strlen(needle) : 0;
+    int count = 0;
+    for (const char *p = hay; p && ln && (p = strstr(p, needle)); p += ln)
+        count++;
+    a->find_n = count;
+    a->find_i = count ? ((a->find_i % count) + count) % count : 0;
+    const char *p = count ? strstr(hay, needle) : NULL;
+    for (int k = 0; p && k < a->find_i; k++)
+        p = strstr(p + ln, needle);
+    if (p) {
+        int at = map[p - hay], last = map[p - hay + (long)ln - 1], y = -1, h = LM_FONT_H + 4;
+        struct box b = page ? a->hbody : a->tbox;
+        a->sel_page = page;
+        a->sel_a = page ? item[at] : at;
+        a->sel_b = page ? item[last] : last + 1;
+        a->sel_on = true;
+        if (page) {
+            hv_select(a->mh.doc, a->sel_a, a->sel_b);
+            if (!hv_item_span(a->mh.doc, a->sel_a, &y, &h))
+                y = -1;
+        } else {
+            int i = 0;
+            while (i + 1 < a->nwl && a->wl[i + 1].off <= at)
+                i++;
+            y = i * h;
+        }
+        a->find_y = y;
+        if (y >= 0 && (y < a->btop + 40 || y + h > a->btop + b.h))      /* (the field lies over the top of the letter) */
+            a->btop = LM_MAX(0, y - b.h / 3);
+    }
+    free(flat);
+    free(item);
+    free(hay);
+    free(map);
+    free(needle);
+    free(nmap);
+    a->win.redraw = true;
+}
+
+static void find_begin(struct app *a)
+{
+    if (!a->have_cur || a->loading_body || a->cur_note[0])
+        return;
+    a->find_open = true;
+    a->find_i = 0;
+    a->find_text[0] = 0;
+    find_show(a);
+    a->win.redraw = true;
+}
+
+static void find_close(struct app *a)
+{
+    a->find_open = false;
+    sel_clear(a);
+}
+
+static void find_step(struct app *a, int d)
+{
+    a->find_i += d;
+    find_show(a);
+}
+
 /* The link under the pointer, NULL when there is none. */
 static const char *link_under(const struct app *a)
 {
@@ -5142,7 +5462,7 @@ static void toggle_page(struct app *a)
 {
     if (a->have_cur && a->mh.doc) {
         a->as_text = !a->as_text;
-        a->sel_down = a->sel_on = false;
+        a->sel_down = a->sel_on = a->find_open = false;
         if (a->mh.doc)
             hv_select(a->mh.doc, 0, -1);
         a->btop = 0;
@@ -5182,8 +5502,18 @@ static int watch_accounts(struct mw_acct *v, int max, bool *on)
 static void watch_start(const struct app *a)
 {
     const char *e = getenv("MELLAGUI_MAIL_WATCH");
-    if (!a->no_notify && !(e && !strcmp(e, "0")))
+    if ((!a->no_notify || a->card_on) && !(e && !strcmp(e, "0")))
         mw_spawn();
+}
+
+static void card_toggle(struct app *a)
+{
+    int r = deskcard_toggle("mail", "300x240", "The unread mail, on the desktop; written by mellagui-mail");
+    a->card_on = r != 0;
+    a->card_checked = now_ms();                                 /* (the card needs a moment to write its pid file) */
+    say(a, r == 0 ? "The card is off the desktop" : "The card is on the desktop: it lists the unread mail of the accounts whose password is remembered");
+    if (r)
+        watch_start(a);
 }
 
 static void notify_toggle(struct app *a)
@@ -5238,23 +5568,17 @@ static void press_button(struct app *a, int b)
         break;
     case B_READ:
         if (a->msel >= 0 && a->msel < a->nms)
-            set_flag(a, a->msel, IMAP_SEEN, !(a->ms[a->msel].flags & IMAP_SEEN));
+            a->read_uid = 0, set_flag(a, a->msel, IMAP_SEEN, !(a->ms[a->msel].flags & IMAP_SEEN));
         break;
     case B_STAR:
         if (a->msel >= 0 && a->msel < a->nms)
             set_flag(a, a->msel, IMAP_FLAGGED, !(a->ms[a->msel].flags & IMAP_FLAGGED));
         break;
-    case B_BELL:
-        notify_toggle(a);
-        break;
     case B_BOOK:
         book_open(a);
         break;
-    case B_ACCOUNT:
-        if (a->nacct)
-            open_account_card(a, true);
-        else
-            new_account_card(a);
+    case B_SET:
+        settings_open(a);
         break;
     case B_HELP:
         wlhelp_open(&a->help);
@@ -5266,7 +5590,7 @@ static void press_button(struct app *a, int b)
 
 static int folder_at(const struct app *a, const struct lay *L, double x, double y)
 {
-    if (x < L->fx || x >= L->fx + L->fw - 2 || y < L->y0 + HEAD_H || y >= L->y1)
+    if (x < L->fx || x >= L->fx + L->fw - 2 || y < L->y0 || y >= L->y1)
         return -1;
     for (int i = 0; i < a->nfo + 1 + a->feeds.n; i++) {
         int ry = frow_y(a, L, i);
@@ -5551,6 +5875,70 @@ static void add_key(struct app *a, uint32_t ks)
     } else {
         wltext_edit(&a->clip, a->f_pass, sizeof(a->f_pass), ks, a->win.mods);
     }
+}
+
+static void settings_switch(struct app *a, int k)
+{
+    if (k == ST_NOTIFY) {
+        notify_toggle(a);
+    } else if (k == ST_CARD) {
+        card_toggle(a);
+    } else if (k == ST_THREADS) {
+        threads_toggle(a);
+    } else if (k == ST_SEEN) {                                  /* at once, 3 s, 10 s, by hand, round */
+        a->mark_read = a->mark_read < 0 ? 0 : !a->mark_read ? 3 : a->mark_read < 10 ? 10 : -1;
+        a->read_uid = 0;
+        if (!conf_save(a))
+            say(a, "The setting could not be saved");
+    } else if (a->nacct) {
+        a->cf.no_cache = !a->cf.no_cache;
+        if (!conf_save(a)) {
+            say(a, "The setting could not be saved");
+            return;
+        }
+        if (a->cf.no_cache) {
+            char key[500];
+            cache_key(&a->cf, key, sizeof(key));
+            mc_forget(key);
+        } else {
+            cache_save(a);
+        }
+        say(a, a->cf.no_cache ? "Nothing of this account's mail is kept on this computer" : "The lists and letters read are kept on this computer");
+    }
+    a->win.redraw = true;
+}
+
+static void settings_act(struct app *a, int k)
+{
+    a->prompt = P_NONE;
+    if (k == 0) {
+        if (a->nacct)
+            open_account_card(a, true);
+        else
+            new_account_card(a);
+    }
+    a->win.redraw = true;
+}
+
+/* What the pointer is over: a switch (its number), a sender's x (10 + the line), -1. */
+static int settings_at(const struct app *a, const struct sgeo *g)
+{
+    for (int k = 0; k < ST_N; k++)
+        if (in_box(g->sw[k], a->px, a->py))
+            return k;
+    int wide = g->list.w - (a->st_nwho > g->vis ? wlsbar_w() + 4 : 0);
+    int line = a->py >= g->list.y ? (int)(a->py - g->list.y) / ST_ROW : -1;
+    if (line >= 0 && line < g->vis && a->st_top + line < a->st_nwho && a->px >= g->list.x + wide - 22 && a->px < g->list.x + wide - 2)
+        return 10 + line;
+    return -1;
+}
+
+static void settings_scroll(struct app *a, int top)
+{
+    struct sgeo g;
+    settings_geo(a, &g);
+    a->st_top = LM_CLAMP(top, 0, LM_MAX(a->st_nwho - g.vis, 0));
+    a->win.redraw = true;
 }
 
 static void simple_card_pointer(struct app *a, uint32_t op, const union lm_arg *args, int w, int h, int nbtn, int *hover, int *down, void (*act)(struct app *, int))
@@ -6020,7 +6408,7 @@ static bool field_menu(struct app *a)
         a->m_buf = NULL;
         a->m_area = NULL;
         a->m_body = true;
-        wlwin_menu(&a->win, a->sel_on ? "Copy\nSelect all" : "~Copy\nSelect all");
+        wlwin_menu(&a->win, a->sel_on ? "Copy\nSelect all\nFind in letter  Ctrl+G" : "~Copy\nSelect all\nFind in letter  Ctrl+G");
         a->win.redraw = true;
         return true;
     }
@@ -6038,6 +6426,8 @@ static void menu_event(struct wlwin *w, int index)
             sel_copy(a);
         else if (index == 1)
             sel_all(a);
+        else if (index == 2)
+            find_begin(a);
     } else if (a->m_area) {
         static const uint32_t KEY[] = { 'x', 'c', 'v' };
         if (index < 3)
@@ -6093,36 +6483,51 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         return book_pointer(a, op, args);
     if (a->prompt == P_FEED)
         return simple_card_pointer(a, op, args, 480, 190, 2, &a->feed_hover, &a->feed_down, feed_act);
+    if (a->prompt == P_SETTINGS) {
+        struct sgeo g;
+        settings_geo(a, &g);
+        struct wlsbar sb;
+        settings_bar(a, &g, &sb);
+        if (op == LM_WL_POINTER_EVT_AXIS) {
+            double v = lm_fixed_to_double(args[2].f);
+            settings_scroll(a, a->st_top + (v > 0 ? 3 : v < 0 ? -3 : 0));
+            return;
+        }
+        if (op == LM_WL_POINTER_EVT_MOTION) {
+            a->st_hover = settings_at(a, &g);
+            if (a->st_held)
+                settings_scroll(a, wlsbar_drag(&sb, a->py, a->st_grab));
+        }
+        if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272) {
+            if (args[3].u != 1) {
+                a->st_held = false;
+            } else {
+                int top = a->st_top, hit = wlsbar_press(&sb, a->px, a->py, &top, &a->st_grab);
+                if (hit) {
+                    a->st_held = hit == 1;
+                    settings_scroll(a, top);
+                    return;
+                }
+                int k = settings_at(a, &g);
+                if (k >= 10) {
+                    pictures_trust(a, a->st_who[a->st_top + k - 10], false);
+                    settings_who(a);
+                    a->st_hover = -1;
+                    settings_scroll(a, a->st_top);
+                    return;
+                }
+                if (k >= 0) {
+                    settings_switch(a, k);
+                    return;
+                }
+            }
+        }
+        return simple_card_pointer(a, op, args, ST_W, ST_H, 2, &a->st_bhover, &a->st_bdown, settings_act);
+    }
     if (a->prompt == P_CONFIRM)
         return simple_card_pointer(a, op, args, 440, 190, 2, &a->ask_hover, &a->ask_down, confirm_act);
     struct lay L;
     layout(a, &L);
-    if (a->amenu) {                                             /* the list of accounts: a choice, or any other click closes it */
-        if (op == LM_WL_POINTER_EVT_MOTION) {
-            int h = amenu_at(a, &L, a->px, a->py);
-            if (h != a->amenu_hover) {
-                a->amenu_hover = h;
-                w->redraw = true;
-            }
-            return;
-        }
-        if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u == 1 && args[2].u == 272) {
-            int i = amenu_at(a, &L, a->px, a->py);
-            bool on_head = a->px >= L.fx && a->px < L.fx + L.fw && a->py >= L.y0 && a->py < L.y0 + HEAD_H;
-            a->amenu = false;
-            w->redraw = true;
-            if (i >= 0 && i < a->nacct)
-                switch_account(a, i);
-            else if (i == a->nacct)
-                new_account_card(a);
-            else if (!on_head)
-                goto pass_on;                                   /* (a click elsewhere also does what it would have done) */
-            return;
-        }
-        if (op == LM_WL_POINTER_EVT_AXIS)
-            return;
-    }
-pass_on:
     if (a->split_grab >= 0) {                                   /* dragging a gap */
         if (op == LM_WL_POINTER_EVT_MOTION) {
             int nw = a->split_w0 + (int)(a->px - a->split_x0);
@@ -6185,7 +6590,7 @@ pass_on:
         else if (a->px >= L.fx) {
             struct wlsbar fs;
             sbar_fold(a, &L, &fs);
-            a->ftop = LM_CLAMP(a->ftop + d, 0, LM_MAX(a->nfo - fs.vis, 0));
+            a->ftop = LM_CLAMP(a->ftop + d, 0, LM_MAX(fs.n - fs.vis, 0));
         }
         w->redraw = true;
         return;
@@ -6223,6 +6628,7 @@ pass_on:
         const char *url = link_under(a);
         snprintf(a->link_hover, sizeof(a->link_hover), "%s", url ? url : "");
         a->hover = h;
+        a->acc_hover = acc_at(a, &L, a->px, a->py);
         w->redraw = true;
         return;
     }
@@ -6234,9 +6640,24 @@ pass_on:
         press_button(a, bi);
         return;
     }
-    if (a->px >= L.fx && a->px < L.fx + L.fw && a->py >= L.y0 && a->py < L.y0 + HEAD_H) {      /* the header: the list of accounts */
-        a->amenu = true;
-        a->amenu_hover = -1;
+    if (a->find_open && a->fbar.w && in_box(a->fbar, a->px, a->py)) {
+        if (a->px >= a->fbar.x + a->fbar.w - 28)
+            find_close(a);
+        w->redraw = true;
+        return;
+    }
+    int k = acc_at(a, &L, a->px, a->py);
+    if (k >= 0) {                                               /* the account in use folds, another one is gone to */
+        if (k == a->nacct)
+            new_account_card(a);
+        else if (k != a->acur)
+            switch_account(a, k);
+        else if (a->phase != PH_CONNECTING && a->phase != PH_ONLINE)
+            switch_account(a, k);                               /* (not connected: the header tries again) */
+        else {
+            a->acc_shut = !a->acc_shut;
+            a->ftop = 0;
+        }
         w->redraw = true;
         return;
     }
@@ -6493,6 +6914,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             w->running = false;
         return;
     }
+    if (ctrl && ks == ',' && a->prompt == P_NONE) {
+        settings_open(a);
+        return;
+    }
     if (a->prompt == P_HELP) {
         struct wlcard hc;
         help_rect(a, &hc);
@@ -6516,6 +6941,11 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         return book_key(a, ks);
     if (a->prompt == P_FEED)
         return feed_key(a, ks);
+    if (a->prompt == P_SETTINGS) {
+        if (ks == LM_KS_Escape || ks == LM_KS_Return || ks == LM_KS_KP_Enter)
+            settings_act(a, 1);
+        return;
+    }
     if (a->prompt == P_CONFIRM) {
         if (ks == LM_KS_Escape)
             a->prompt = P_NONE;
@@ -6526,16 +6956,36 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     struct lay L;
     layout(a, &L);
     int page = L.y1 - body_top(a, &L);
-    if (ks == LM_KS_Escape && a->amenu) {
-        a->amenu = false;
-        return;
-    }
     if (ctrl && c >= '1' && c <= '9') {
         switch_account(a, c - '1');
         return;
     }
     if (ctrl && c == 'b') {
         press_button(a, B_BOOK);
+        return;
+    }
+    if (ctrl && c == 'g') {
+        if (a->find_open)
+            find_step(a, a->win.mods & LM_MOD_SHIFT ? -1 : 1);
+        else
+            find_begin(a);
+        return;
+    }
+    if (a->find_open && ks != LM_KS_Up && ks != LM_KS_Down && ks != LM_KS_Page_Up && ks != LM_KS_Page_Down && (!ctrl || c == 'v' || c == 'x' || c == 'a')) {
+        if (ks == LM_KS_Escape)
+            find_close(a);
+        else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
+            find_step(a, a->win.mods & LM_MOD_SHIFT ? -1 : 1);
+        else {
+            char was[sizeof(a->find_text)];
+            snprintf(was, sizeof(was), "%s", a->find_text);
+            wltext_edit(&a->clip, a->find_text, sizeof(a->find_text), ks, a->win.mods);
+            if (strcmp(was, a->find_text)) {
+                a->find_i = 0;
+                find_show(a);
+            }
+        }
+        a->win.redraw = true;
         return;
     }
     if ((ctrl && c == 'f') || (!ctrl && c == '/' && !a->s_focus)) {
@@ -6822,7 +7272,7 @@ int main(int argc, char **argv)
     a.msel = a.fsel = a.feed = -1;
     a.f_hover = a.f_down = a.help_hover = a.help_down = a.ask_hover = a.ask_down = -1;
     a.pc_fd = -1;
-    a.amenu_hover = -1;
+    a.acc_hover = -1;
     a.c_grab = a.c_hover = a.c_down = a.split_grab = a.split_hover = -1;
     conf_path(&a);
     conf_read(&a);
@@ -6843,6 +7293,7 @@ int main(int argc, char **argv)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     wlclip_accept_drops(&a.clip, on_drop, &a);
+    a.card_on = deskcard_pid("mail") != 0;
     begin_account(&a);
     if (open_uid)
         want_set(&a, open_acct, open_uid);
@@ -6859,6 +7310,15 @@ int main(int argc, char **argv)
                 feed_list(&a);
             a.win.redraw = true;
         }
+        if (now_ms() - a.card_checked > 3000) {
+            a.card_checked = now_ms();
+            bool on = deskcard_pid("mail") != 0;
+            if (on != a.card_on) {
+                a.card_on = on;
+                a.win.redraw = true;
+            }
+        }
+        mark_poll(&a);
         want_poll(&a);
         passcmd_poll(&a);
         watch_connection(&a);
@@ -6874,6 +7334,8 @@ int main(int argc, char **argv)
         int want = a.phase == PH_PASSCMD || (a.phase == PH_CONNECTING || a.phase == PH_ONLINE) ? (imap_busy(&a.im) ? 50 : 1000) : 1000;
         if (a.msg[0] && now_ms() - a.msg_ms < 4300)
             want = LM_MIN(want, 300);
+        if (a.read_uid)
+            want = LM_MIN(want, (int)LM_CLAMP(a.read_at - now_ms(), 10, 1000));
         if (a.phase == PH_PASSCMD || a.sending || a.au.pid || mh_busy(&a.mh) || feeds_busy(&a.feeds))
             want = 50;
         if (timeout < 0 || timeout > want)

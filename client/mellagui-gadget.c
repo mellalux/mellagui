@@ -5,6 +5,8 @@
  *   mellagui-gadget mixer       the volume mixer (master, output, one slider per playing application)
  *   mellagui-gadget system      CPU, memory, temperature, fan speed and the device
  *   mellagui-gadget smart       the devices pinned in mellagui-smart (a switch, or open / stop / close for a blind)
+ *   mellagui-gadget mail        the unread mail: what mellagui-mail's watcher keeps (mellagui-mail puts it on the desktop through gadgets/mail.conf; a click
+ *                               on a letter opens it)
  *   mellagui-gadget stocks      the first stocks of mellagui-stocks' list: price, today's change and curve, and the holdings' day (stocks.c;
  *                               mellagui-stocks puts it on the desktop through gadgets/stocks.conf; a double click opens mellagui-stocks)
  *   mellagui-gadget weather     the weather now, the next hours and a warning (weather.c; mellagui-weather puts it on the desktop through
@@ -57,6 +59,7 @@
 #include "wlc.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "wlsbar.h"
 
 #define TITLE_H 26
 #define ENTRY_H 36
@@ -68,7 +71,7 @@
 #define CLIP_MAX 50
 #define CLIP_LEN 124
 
-enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER, G_MUSIC, G_PRICE, G_STOCKS, G_EQ };
+enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER, G_MUSIC, G_PRICE, G_STOCKS, G_EQ, G_MAIL };
 
 struct app {
     struct wlwin win;
@@ -136,6 +139,14 @@ struct app {
     struct stocks *st;
     int64_t st_ms;
     int st_rows;                        /* rows shown at the last paint */
+    /* mail: the unread ones, as the watcher of mellagui-mail writes them ($XDG_RUNTIME_DIR/mellagui-mail-card) */
+    struct {
+        struct { int acct; uint32_t uid; char from[80], subject[160]; } row[48];
+        int n, unread, top;
+        bool have, held;                 /* `held`: the scroll bar's thumb */
+        int grab;
+        int64_t ms, mtime_ns, spawned;
+    } ml;
     /* music: what mellagui-music plays ($XDG_RUNTIME_DIR/mellagui-music.now and .cover.ppm) */
     struct {
         bool have;                      /* a player runs and said what it does */
@@ -211,6 +222,8 @@ static const char *kind_name(enum kind k)
         return "stocks";
     if (k == G_EQ)
         return "equalizer";
+    if (k == G_MAIL)
+        return "mail";
     return k == G_CLIP ? "clipboard" : k == G_MIXER ? "mixer" : k == G_SYS ? "system" : "smart";
 }
 
@@ -253,6 +266,9 @@ static void dump_state(struct app *a)
     } else if (a->kind == G_EQ) {
         void eqc_dump(struct app *, FILE *);
         eqc_dump(a, f);
+    } else if (a->kind == G_MAIL) {
+        void mail_dump(struct app *, FILE *);
+        mail_dump(a, f);
     } else if (a->kind == G_STOCKS) {
         void stocks_dump(struct app *, FILE *);
         stocks_dump(a, f);
@@ -2073,6 +2089,177 @@ static void music_icon(struct wlwin *w, struct lm_rect r, int which, bool playin
         wlwin_fill(w, dir > 0 ? x0 + 7 : x0 - 8, cy - 6, 2, 13, c);
 }
 
+/* ---- mail ---- */
+
+#define MAIL_ROW (2 * LM_FONT_H + 12)
+
+static int mail_rows(const struct app *a) { return LM_MAX(1, (a->win.bh - TITLE_H - 10) / MAIL_ROW); }
+
+/* The watcher (one a session: a second one ends at once) is what asks the servers; the card only reads. */
+static void mail_watcher(void)
+{
+    const char *e = getenv("MELLAGUI_MAIL_WATCH");
+    if (e && !strcmp(e, "0"))
+        return;
+    pid_t child = fork();
+    if (child == 0) {
+        if (fork() == 0) {
+            setsid();
+            signal(SIGCHLD, SIG_DFL);
+            char self[4096], prog[4200];
+            ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+            self[n > 0 ? n : 0] = 0;
+            char *slash = strrchr(self, '/');
+            if (slash) {
+                *slash = 0;
+                snprintf(prog, sizeof(prog), "%s/mellagui-mail", self);
+                execl(prog, "mellagui-mail", "--watch", (char *)NULL);
+            }
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (child > 0)
+        waitpid(child, NULL, 0);
+}
+
+static void mail_tick(struct app *a)
+{
+    if (a->kind != G_MAIL || a->screen_off)
+        return;
+    int64_t ms = wlrail_now();
+    if (!a->ml.spawned || ms - a->ml.spawned > 60000) {         /* (it may have ended: no account then, or a new password since) */
+        a->ml.spawned = ms;
+        mail_watcher();
+    }
+    if (a->ml.ms && ms - a->ml.ms < 1000)
+        return;
+    a->ml.ms = ms;
+    char path[PATH_MAX], line[400];
+    runtime_file("mellagui-mail-card", path, sizeof(path));
+    struct stat st;
+    if (stat(path, &st) != 0)
+        return;
+    int64_t m = (int64_t)st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec;
+    if (a->ml.have && m == a->ml.mtime_ns)
+        return;
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return;
+    a->ml.have = true;
+    a->ml.mtime_ns = m;
+    a->ml.n = a->ml.unread = 0;
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\n")] = 0;
+        int acct, unseen;
+        unsigned uid;
+        if (sscanf(line, "a %d %d", &acct, &unseen) == 2) {
+            a->ml.unread += unseen;
+        } else if (sscanf(line, "m %d %u", &acct, &uid) == 2 && a->ml.n < (int)LM_ARRAY_LEN(a->ml.row)) {
+            char *from = strchr(line, '\t'), *subject = from ? strchr(from + 1, '\t') : NULL;
+            if (!subject)
+                continue;
+            *subject = 0;
+            a->ml.row[a->ml.n].acct = acct;
+            a->ml.row[a->ml.n].uid = uid;
+            snprintf(a->ml.row[a->ml.n].from, sizeof(a->ml.row[0].from), "%s", from + 1);
+            snprintf(a->ml.row[a->ml.n].subject, sizeof(a->ml.row[0].subject), "%s", subject + 1);
+            a->ml.n++;
+        }
+    }
+    fclose(f);
+    a->ml.top = LM_CLAMP(a->ml.top, 0, LM_MAX(a->ml.n - mail_rows(a), 0));
+    a->win.redraw = true;
+}
+
+static void mail_bar(const struct app *a, struct wlsbar *s)
+{
+    *s = (struct wlsbar){ a->win.bw - wlsbar_w() - 3, TITLE_H + 4, wlsbar_w(), a->win.bh - TITLE_H - 10, a->ml.n, mail_rows(a), a->ml.top };
+}
+
+static void paint_mail(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    card_base(w);
+    header(w, "Mail", 14);
+    if (a->ml.unread) {
+        char t[32];
+        snprintf(t, sizeof(t), "%d unread", a->ml.unread);
+        pill_badge(w, t, w->bw - 12, lm_theme.accent);
+    }
+    if (!a->ml.n) {
+        text_wrap(w, 14, TITLE_H + 10, a->ml.have ? "No unread mail." : "Looking... (an account needs its password remembered: mellagui-mail).", w->bw - 28, 4,
+                  lm_theme.text_dim);
+        return;
+    }
+    struct wlsbar sb;
+    mail_bar(a, &sb);
+    int rows = mail_rows(a), wide = w->bw - 28 - (wlsbar_on(&sb) ? wlsbar_w() : 0);
+    for (int k = 0; k < rows && a->ml.top + k < a->ml.n; k++) {
+        int y = TITLE_H + 4 + k * MAIL_ROW, i = a->ml.top + k;
+        text_fit(w, 14, y + 4, a->ml.row[i].from, wide, lm_theme.text_bright);
+        text_fit(w, 14, y + 6 + LM_FONT_H, a->ml.row[i].subject, wide, lm_theme.text_dim);
+    }
+    wlsbar_paint(w, &sb, false);
+}
+
+/* A press: a letter is opened (in Mail), the empty card opens Mail. */
+static bool mail_press(struct app *a)
+{
+    if (a->py < TITLE_H)
+        return false;
+    struct wlsbar sb;
+    mail_bar(a, &sb);
+    int hit = wlsbar_press(&sb, a->px, a->py, &a->ml.top, &a->ml.grab);
+    if (hit) {
+        a->ml.held = hit == 1;
+        a->win.redraw = true;
+        return true;
+    }
+    int i = a->ml.top + (int)(a->py - TITLE_H - 4) / MAIL_ROW;
+    pid_t child = fork();
+    if (child == 0) {
+        if (fork() == 0) {
+            setsid();
+            signal(SIGCHLD, SIG_DFL);
+            char self[4096], prog[4200], acct[16], uid[16];
+            ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+            self[n > 0 ? n : 0] = 0;
+            char *slash = strrchr(self, '/');
+            if (slash)
+                *slash = 0;
+            snprintf(prog, sizeof(prog), "%s/mellagui-mail", self);
+            if (i >= 0 && i < a->ml.n) {
+                snprintf(acct, sizeof(acct), "%d", a->ml.row[i].acct);
+                snprintf(uid, sizeof(uid), "%u", a->ml.row[i].uid);
+                execl(prog, "mellagui-mail", "--open", acct, uid, (char *)NULL);
+            }
+            execl(prog, "mellagui-mail", (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (child > 0)
+        waitpid(child, NULL, 0);
+    return true;
+}
+
+static void mail_drag(struct app *a)
+{
+    struct wlsbar sb;
+    mail_bar(a, &sb);
+    a->ml.top = wlsbar_drag(&sb, a->py, a->ml.grab);
+    a->win.redraw = true;
+}
+
+void mail_dump(struct app *a, FILE *f)
+{
+    fprintf(f, "mail n=%d unread=%d w=%d h=%d\n", a->ml.n, a->ml.unread, a->win.bw, a->win.bh);
+    for (int k = 0; k < mail_rows(a) && a->ml.top + k < a->ml.n; k++)
+        fprintf(f, "mrow %d %d %d %u %s\n", k, 40, TITLE_H + 4 + k * MAIL_ROW + MAIL_ROW / 2, a->ml.row[a->ml.top + k].uid, a->ml.row[a->ml.top + k].subject);
+    fprintf(f, "ok\n");
+}
+
 /* ---- stocks ---- */
 
 static void stocks_tick(struct app *a)
@@ -2677,6 +2864,7 @@ static void paint(struct wlwin *w)
     case G_MUSIC: paint_music(a); break;
     case G_PRICE: paint_price(a); break;
     case G_STOCKS: paint_stocks(a); break;
+    case G_MAIL: paint_mail(a); break;
     case G_EQ: paint_eqc(a); break;
     }
     paint_zoom_ui(a);
@@ -2962,6 +3150,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 a->mu.hover = h;
                 w->redraw = true;
             }
+        } else if (a->kind == G_MAIL && a->ml.held) {
+            mail_drag(a);
         } else if (a->kind == G_MIXER && a->drag_part != LM_MIXER_NOTHING) {
             mixer_slide(a, a->drag_part, a->drag_index, a->px);
         } else if (a->kind == G_SMART && a->smart_drag >= 0) {
@@ -2978,6 +3168,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         a->top += v > 0 ? 1 : v < 0 ? -1 : 0;
         clip_clamp(a);
         w->redraw = true;
+    } else if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && a->kind == G_MAIL) {
+        double v = lm_fixed_to_double(args[2].f);
+        a->ml.top = LM_CLAMP(a->ml.top + (v > 0 ? 1 : v < 0 ? -1 : 0), 0, LM_MAX(a->ml.n - mail_rows(a), 0));
+        w->redraw = true;
     } else if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && a->kind == G_MIXER) {
         mixer_wheel(a, lm_fixed_to_double(args[2].f));
     } else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 273) {
@@ -2989,6 +3183,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         if (args[3].u == 0) {                                       /* released */
             if (a->kind == G_MIXER && a->drag_part == LM_MIXER_MASTER_SLIDER)
                 mixer_beep_when_set(a);                             /* ... and the level where the drag ended */
+            a->ml.held = false;
             if (a->kind == G_MUSIC && a->mu.seeking) {
                 char v[32];
                 snprintf(v, sizeof(v), "%.2f", a->mu.seek_to);
@@ -3024,6 +3219,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         case G_MUSIC: handled = music_press(a, serial, args[1].u); break;
         case G_PRICE: handled = price_press(a, serial); break;
         case G_EQ: handled = eqc_press(a, serial, args[1].u); break;
+        case G_MAIL: handled = mail_press(a); break;
         case G_STOCKS:
         case G_WEATHER:
             if (a->py >= TITLE_H) {                                 /* the body: a double click opens the window, a drag carries the card */
@@ -3161,6 +3357,12 @@ int main(int argc, char **argv)
         snprintf(a->title, sizeof(a->title), "Stocks");
         tw = 300;
         th = 230;
+    } else if (argc >= 2 && !strcmp(argv[1], "mail")) {
+        kind = G_MAIL;
+        snprintf(a->name, sizeof(a->name), "mail");
+        snprintf(a->title, sizeof(a->title), "Mail");
+        tw = 300;
+        th = 240;
     } else if (argc >= 2 && !strcmp(argv[1], "equalizer")) {
         kind = G_EQ;
         snprintf(a->name, sizeof(a->name), "equalizer");
@@ -3180,7 +3382,7 @@ int main(int argc, char **argv)
                     kind = k;
     }
     if (kind < 0) {
-        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather|music|price|stocks|equalizer | text NAME [options] -- PROGRAM [ARGS...]\n");
+        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather|music|price|stocks|equalizer|mail | text NAME [options] -- PROGRAM [ARGS...]\n");
         return 2;
     }
     a->kind = (enum kind)kind;
@@ -3190,7 +3392,7 @@ int main(int argc, char **argv)
     int dw = def[kind < 4 ? kind : 0].w, dh = def[kind < 4 ? kind : 0].h;
     int min_w = kind < 4 ? def[kind].min_w : 120, min_h = kind < 4 ? def[kind].min_h : 60;
     const char *app_name = kind < 4 ? def[kind].name : a->name, *title = kind < 4 ? def[kind].title : a->title;
-    if (kind == G_TEXT || kind == G_WEATHER || kind == G_MUSIC || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ) {
+    if (kind == G_TEXT || kind == G_WEATHER || kind == G_MUSIC || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ || kind == G_MAIL) {
         dw = tw;
         dh = th;
         if (kind == G_WEATHER) {
@@ -3208,6 +3410,9 @@ int main(int argc, char **argv)
         } else if (kind == G_EQ) {
             min_w = 220;
             min_h = 120;
+        } else if (kind == G_MAIL) {
+            min_w = 220;
+            min_h = 110;
         }
     } else if (kind == G_CLIP) {
         dw = lm_metrics.gadget_width;
@@ -3219,7 +3424,7 @@ int main(int argc, char **argv)
         dw = lm_metrics.sys_width;
         dh = lm_metrics.sys_height;
     }
-    signal(SIGCHLD, kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ ? SIG_DFL : SIG_IGN);         /* fire-and-forget children (pactl, mellagui-smart --set); the weather waits for its curl */
+    signal(SIGCHLD, kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ || kind == G_MAIL ? SIG_DFL : SIG_IGN);         /* fire-and-forget children (pactl, mellagui-smart --set); the weather waits for its curl */
     signal(SIGPIPE, SIG_IGN);
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_ask, .menu = menu_event };
     if (wlwin_connect(&a->win, "mellagui-gadget", &ops, a) < 0)
@@ -3260,6 +3465,14 @@ int main(int argc, char **argv)
         a->st = &st;
         char path[PATH_MAX];                                            /* mellagui-stocks finds the card by this (its C button takes it away) */
         runtime_file("mellagui-stocks-card.pid", path, sizeof(path));
+        FILE *pf = fopen(path, "w");
+        if (pf) {
+            fprintf(pf, "%d\n", (int)getpid());
+            fclose(pf);
+        }
+    } else if (kind == G_MAIL) {
+        char path[PATH_MAX];                                            /* mellagui-mail and its watcher find the card by this */
+        runtime_file("mellagui-mail-card.pid", path, sizeof(path));
         FILE *pf = fopen(path, "w");
         if (pf) {
             fprintf(pf, "%d\n", (int)getpid());
@@ -3320,7 +3533,7 @@ int main(int argc, char **argv)
         return 1;
     zoom_limits(a);                                                     /* the compositor holds the card to these */
     signal(SIGUSR1, on_usr1);
-    if (kind == G_MUSIC || kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ)
+    if (kind == G_MUSIC || kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ || kind == G_MAIL)
         signal(SIGTERM, on_term);
     while (!g_term && wlwin_step(&a->win, a->screen_off ? 1000 : 50)) { /* asleep: settings still wake it at once */
         lm_loop_dispatch(a->loop, 0);
@@ -3328,6 +3541,7 @@ int main(int argc, char **argv)
         music_tick(a);
         price_tick(a);
         stocks_tick(a);
+        mail_tick(a);
         eqc_tick(a);
         if (a->want_reset && !a->win.redraw && ++a->want_reset > 3) {
             a->want_reset = 0;
@@ -3339,9 +3553,9 @@ int main(int argc, char **argv)
                 lm_smart_refresh(a->smart);
         }
     }
-    if (a->kind == G_MUSIC || a->kind == G_PRICE || a->kind == G_STOCKS || a->kind == G_EQ) {
+    if (a->kind == G_MUSIC || a->kind == G_PRICE || a->kind == G_STOCKS || a->kind == G_EQ || a->kind == G_MAIL) {
         char path[PATH_MAX];
-        runtime_file(a->kind == G_MUSIC ? "mellagui-music-card.pid" : a->kind == G_PRICE ? "mellagui-price-card.pid" : a->kind == G_EQ ? "mellagui-equalizer-card.pid" : "mellagui-stocks-card.pid", path, sizeof(path));
+        runtime_file(a->kind == G_MUSIC ? "mellagui-music-card.pid" : a->kind == G_PRICE ? "mellagui-price-card.pid" : a->kind == G_EQ ? "mellagui-equalizer-card.pid" : a->kind == G_MAIL ? "mellagui-mail-card.pid" : "mellagui-stocks-card.pid", path, sizeof(path));
         FILE *pf = fopen(path, "r");
         int pid = 0;
         if (pf) {

@@ -2,6 +2,7 @@
  * mailwatch.c - new mail (mailwatch.h).
  */
 #include "mailwatch.h"
+#include "deskcard.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -19,6 +20,7 @@
 #define BACKLOG 100                     /* after a long while away only the newest are looked at */
 #define RETRY_LOST 30000                /* a line that died */
 #define RETRY_LOGIN 600000              /* a login that failed: not tried again and again at a provider that locks accounts */
+#define CARD_ROWS 12
 
 struct box {
     struct mw_acct a;
@@ -26,6 +28,9 @@ struct box {
     bool open, was_ready, pending;      /* pending: a look is on its way */
     bool waiting;                       /* IDLE is out: the server rings */
     bool ring, noidle;                  /* it rang; the server will not IDLE after all */
+    int unseen;                         /* for the desktop card: how many are unread and the newest of them */
+    int nlist;
+    struct { uint32_t uid; char from[80], subject[160]; } list[CARD_ROWS];
     uint32_t validity, next;            /* the first uid not seen yet (0: not known) */
     int64_t at;                         /* when to look / to connect again */
 };
@@ -34,6 +39,7 @@ static struct box g_box[MW_ACCOUNTS];
 static int g_n;
 static long g_every = 60000;
 static volatile sig_atomic_t g_stop;
+static bool g_tell = true, g_card;      /* the notifications are wanted; the desktop card is there */
 
 static void on_term(int s) { (void)s; g_stop = 1; }
 
@@ -144,9 +150,58 @@ static void notify(const char *title, const char *body, int acct, uint32_t uid)
         waitpid(pid, NULL, 0);
 }
 
+/* Is the card of the mail on the desktop (or does a test say so)? */
+static bool card_there(void)
+{
+    const char *e = getenv("MELLAGUI_MAIL_CARD");
+    return (e && !strcmp(e, "1")) || deskcard_pid("mail") != 0;
+}
+
+/* What the card reads ($XDG_RUNTIME_DIR/mellagui-mail-card): "a INDEX UNSEEN NAME", then its "m INDEX UID<TAB>FROM<TAB>SUBJECT" lines, newest first. */
+static void card_write(void)
+{
+    const char *dir = getenv("XDG_RUNTIME_DIR");
+    char path[PATH_MAX], tmp[PATH_MAX + 8];
+    if (!dir || !*dir)
+        return;
+    snprintf(path, sizeof(path), "%s/mellagui-mail-card", dir);
+    snprintf(tmp, sizeof(tmp), "%s~", path);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
+    if (!f) {
+        if (fd >= 0)
+            close(fd);
+        return;
+    }
+    for (int i = 0; i < g_n; i++) {
+        const struct box *b = &g_box[i];
+        fprintf(f, "a %d %d %s\n", b->a.index, b->unseen, b->a.name);
+        for (int k = 0; k < b->nlist; k++)
+            fprintf(f, "m %d %u\t%s\t%s\n", b->a.index, b->list[k].uid, b->list[k].from, b->list[k].subject);
+    }
+    if (fclose(f) != 0 || rename(tmp, path) != 0)
+        unlink(tmp);
+}
+
+/* One line of text for the file: no tabs, no line breaks, cut between letters. */
+static void plain(char *out, size_t n, const char *s)
+{
+    size_t k = 0;
+    for (; s && *s && k + 1 < n; s++)
+        out[k++] = (unsigned char)*s < 0x20 ? ' ' : *s;
+    if (s && *s) {
+        while (k && ((unsigned char)out[k - 1] & 0xc0) == 0x80)
+            k--;
+        if (k && ((unsigned char)out[k - 1] & 0xc0) == 0xc0)
+            k--;
+    }
+    out[k] = 0;
+}
+
 /* ---- one account ---- */
 
 static void look(struct box *b);
+static void settle(struct box *b);
 
 static void on_rung(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
@@ -177,8 +232,69 @@ static void on_unsol(struct imap *im, const struct imap_node *line, void *ud)
 {
     (void)im;
     for (const struct imap_node *k = line->kid; k; k = k->next)
-        if (imap_is(k, "EXISTS"))
+        if (imap_is(k, "EXISTS") || (g_card && (imap_is(k, "EXPUNGE") || imap_is(k, "FETCH"))))     /* (read elsewhere: the card follows) */
             ((struct box *)ud)->ring = true;
+}
+
+static void on_unread_rows(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    struct box *b = ud;
+    b->pending = false;
+    b->nlist = 0;
+    for (int i = ok ? r->n - 1 : -1; i >= 0 && b->nlist < CARD_ROWS; i--) {      /* (the answer is oldest first) */
+        struct imap_msg m;
+        memset(&m, 0, sizeof(m));
+        if (!imap_msg_from(r->line[i], &m))
+            continue;
+        b->list[b->nlist].uid = m.uid;
+        plain(b->list[b->nlist].from, sizeof(b->list[0].from), m.from && *m.from ? m.from : m.from_addr);
+        plain(b->list[b->nlist].subject, sizeof(b->list[0].subject), m.subject && *m.subject ? m.subject : "(no subject)");
+        b->nlist++;
+        imap_msg_free(&m);
+    }
+    card_write();
+    rest(b);
+}
+
+static void on_unread(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    struct box *b = ud;
+    uint32_t last[CARD_ROWS];
+    int n = 0;
+    for (int i = 0; ok && i < r->n; i++)
+        for (const struct imap_node *k = r->line[i]->kid; k; k = k->next) {
+            uint32_t u = imap_u32(k);
+            if (u)
+                last[n++ % CARD_ROWS] = u;                      /* (ascending: the last ones are the newest) */
+        }
+    b->unseen = n;
+    b->nlist = 0;
+    if (!n) {
+        b->pending = false;
+        card_write();
+        rest(b);
+        return;
+    }
+    char set[CARD_ROWS * 11 + 1];
+    size_t at = 0;
+    for (int i = 0; i < n && i < CARD_ROWS; i++)
+        at += (size_t)snprintf(set + at, sizeof(set) - at, "%s%u", i ? "," : "", last[i]);
+    imap_cmd(&b->im, on_unread_rows, b, "UID FETCH %s (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])", set);
+}
+
+/* What a look ends with: the card's list when there is a card, then waiting. */
+static void settle(struct box *b)
+{
+    if (!g_card) {
+        rest(b);
+        return;
+    }
+    b->pending = true;
+    imap_cmd(&b->im, on_unread, b, "UID SEARCH UNSEEN");
 }
 
 static void on_looked(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
@@ -189,7 +305,7 @@ static void on_looked(struct imap *im, bool ok, const char *text, const struct i
     b->pending = false;
     if (!b->next)
         return;
-    rest(b);
+    settle(b);
     if (!ok)                                                    /* (some servers refuse a range in an empty box: nothing is new there) */
         return;
     int n = 0;
@@ -220,7 +336,7 @@ static void on_looked(struct imap *im, bool ok, const char *text, const struct i
         return;
     b->next = top;
     state_save();                                               /* (first: a crash must not tell it again) */
-    if (!n)
+    if (!n || !g_tell)
         return;
     char title[220];
     const char *at = g_n > 1 ? b->a.name : "";
@@ -254,7 +370,7 @@ static void on_last(struct imap *im, bool ok, const char *text, const struct ima
             b->next = u + 1;
     }
     state_save();
-    rest(b);
+    settle(b);
 }
 
 static void on_examined(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
@@ -281,7 +397,7 @@ static void on_examined(struct imap *im, bool ok, const char *text, const struct
         b->next = (uint32_t)next;
         b->pending = false;
         state_save();
-        rest(b);
+        settle(b);
     } else {
         imap_cmd(&b->im, on_last, b, "UID FETCH * (UID)");
     }
@@ -401,6 +517,8 @@ static bool reload(mw_load_fn load)
     for (int i = 0; i < n; i++)
         if (stat(v[i].pass_path, &st) == 0)
             pass = pass * 31 + (uint64_t)st.st_mtim.tv_sec * 1000000000u + (uint64_t)st.st_mtim.tv_nsec;
+    g_tell = on;
+    on |= g_card;                                               /* (the card wants the looking, told or not) */
     if (on && n == had_n && pass == had_pass && !memcmp(v, had, sizeof(v)))
         return g_n > 0;
     memcpy(had, v, sizeof(had));
@@ -434,6 +552,7 @@ int mw_run(mw_load_fn load, const char *conf_path)
     const char *ms = getenv("MELLAGUI_MAIL_WATCH_MS");
     if (ms && atol(ms) >= 100)
         g_every = atol(ms);
+    g_card = card_there();
     bool any = reload(load);
     struct stat cs;
     int64_t changed = stat(conf_path, &cs) == 0 ? (int64_t)cs.st_mtim.tv_sec * 1000000000 + cs.st_mtim.tv_nsec : 0;
@@ -442,6 +561,18 @@ int mw_run(mw_load_fn load, const char *conf_path)
         if (now_changed != changed) {                           /* (a password file is made right before or after its account is saved) */
             changed = now_changed;
             any = reload(load);
+            continue;
+        }
+        bool card = card_there();
+        if (card != g_card) {                                   /* put on the desktop: everybody looks now; taken off: is there still a reason to run? */
+            g_card = card;
+            if (!card && !g_tell)
+                any = reload(load);
+            for (int i = 0; card && i < g_n; i++) {
+                g_box[i].ring = true;
+                if (!g_box[i].waiting)
+                    g_box[i].at = 0;
+            }
             continue;
         }
         struct pollfd p[MW_ACCOUNTS];

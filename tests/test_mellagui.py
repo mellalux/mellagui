@@ -25740,6 +25740,11 @@ class TestMail(Base):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'rail_bell':
                 st[k] = [int(x) for x in rest.split()]
+            elif k == 'tbtn':
+                st[k] = [int(x) for x in rest.split()]
+            elif k == 'thr':
+                v = [int(x) for x in rest.split()]
+                st.setdefault('thr', {})[v[0]] = v[1:]
             elif k == 'kbtn':
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'bbox':
@@ -25762,7 +25767,7 @@ class TestMail(Base):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'rich':
                 st[k] = dict(x.split('=', 1) for x in rest.split(' '))
-            elif k in ('edit', 'sigtab', 'hbtn', 'ibtn', 'hbody', 'ebody', 'corig'):
+            elif k in ('edit', 'sigtab', 'hbtn', 'ibtn', 'tpbtn', 'hbody', 'ebody', 'corig'):
                 st[k] = [int(x) for x in rest.split()]
             elif k in ('cpick', 'sig'):
                 st[k] = rest
@@ -26574,6 +26579,34 @@ class TestMail(Base):
             with open(conf, encoding='utf-8') as f:
                 self.assertEqual('notify=no\n' in f.read(), line)
 
+    def test_conversations_are_one_row(self):
+        d = tempfile.mkdtemp(prefix='conv-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        extra = os.path.join(d, 'reply.eml')
+        with open(extra, 'w', newline='') as f:
+            f.write('From: Carl <carl@example.com>\r\nTo: test@example.com\r\nSubject: Re: Hello there\r\nDate: Sun, 6 Jul 2003 10:00:00 +0000\r\n\r\nMe too.\r\n')
+        self.launch(size='900x470', FAKE_IMAP_EXTRA=extra)
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        x, y, on = st['tbtn']
+        self.assertEqual(on, 0)
+        flat = len(st['msgs'])
+        self.click(x, y)
+        st = self.wait(lambda s: s['tbtn'][2] == 1)
+        with open(self.conf, encoding='utf-8') as f:
+            self.assertIn('threads=yes\n', f.read())
+        self.assertEqual(len(st['thr']), 1)                             # the reply and the letter it answers
+        (head, (count, child, opened)), = st['thr'].items()
+        self.assertEqual((count, child, opened), (2, 0, 0))
+        closed = len(st['msgs'])
+        self.click_msg(st, 'Re: Hello there')                           # a click opens the conversation and the letter
+        st = self.wait(lambda s: s.get('thr', {}).get(head) == [2, 0, 1] and len(s['thr']) == 2)
+        self.assertEqual(len(st['msgs']), min(flat, closed + 1))
+        self.assertEqual([m['subject'] for m in st['msgs']][:2], ['Re: Hello there', 'Hello there'])
+        ctl.tap(105)                                               # Left closes it
+        self.wait(lambda s: s.get('thr', {}).get(head) == [2, 0, 0] and len(s['thr']) == 1)
+        ctl.tap(106)
+        self.wait(lambda s: s.get('thr', {}).get(head) == [2, 0, 1])
+
     def test_news_feeds_are_added_read_and_removed(self):
         self.launch(size='900x470', feeds=True)
         self.online()
@@ -26853,6 +26886,32 @@ class TestMail(Base):
         ask = [l for l in st['hword'] if l['text'] == 'ask'][0]['box']
         self.click(x + ask[0] + 3, y + ask[1] + 5)                              # a mail address: the writing card
         self.wait(lambda s: s['state']['prompt'] == 'compose' and s['cto'] == 'ask@example.com')
+
+    def test_the_pictures_of_a_sender_can_be_loaded_always(self):
+        port, asked = self.web()
+        self.launch(FAKE_IMAP_EXTRA=self.newsletter(port))
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'News page')
+        st = self.wait(lambda s: s.get('html', {}).get('view') == '1' and 'tpbtn' in s)
+        self.assertEqual(asked, [])
+        x, y, w, h = st['tpbtn']
+        self.click(x + w // 2, y + h // 2)                                      # Always
+        st = self.wait(lambda s: len(s.get('himg', [])) == 2 and s['html']['busy'] == '0')
+        self.assertEqual(asked, ['/pic.png'])
+        kept = os.path.join(os.path.dirname(self.conf), 'mail-pictures')
+        with open(kept, encoding='utf-8') as f:
+            self.assertEqual(len(f.read().split()), 1)
+        self.click_msg(st, 'Hello there')                                       # away and back: at once, without a button
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '100')
+        self.click_msg(st, 'News page')
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') != '100' and len(s.get('himg', [])) == 2 and 'tpbtn' in s)
+        self.assertNotIn('ibtn', st)
+        x, y, w, h = st['tpbtn']
+        self.click(x + w // 2, y + h // 2)                                      # Ask for pictures
+        end = time.time() + 5
+        while time.time() < end and os.path.getsize(kept):
+            time.sleep(0.05)
+        self.assertEqual(os.path.getsize(kept), 0)
 
     def test_a_refused_receiver_keeps_the_window_and_says_why(self):
         sp = self.smtp(FAKE_SMTP_REJECT='bob@x.org')

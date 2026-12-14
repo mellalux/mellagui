@@ -14,7 +14,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define LIST_MAGIC "mellagui-mail-list 1\n"
+#define LIST_MAGIC "mellagui-mail-list 2\n"
 #define LIST_MAX 200
 
 static const char *g_root;              /* (the selftest's) */
@@ -163,6 +163,7 @@ void mc_list_put(const char *account, const char *folder, uint32_t validity, con
         put_str(f, m[i].from_addr);
         put_str(f, m[i].to);
         put_str(f, m[i].msgid);
+        put_str(f, m[i].ref ? m[i].ref : "");
         fputc('\n', f);
     }
     if (fclose(f) == 0)
@@ -196,7 +197,8 @@ int mc_list_get(const char *account, const char *folder, uint32_t *validity, str
             g->from_addr = g->from ? get_str(&s, end) : NULL;
             g->to = g->from_addr ? get_str(&s, end) : NULL;
             g->msgid = g->to ? get_str(&s, end) : NULL;
-            if (!g->msgid) {                                    /* a damaged end: what came whole stays */
+            g->ref = g->msgid ? get_str(&s, end) : NULL;
+            if (!g->ref) {                                      /* a damaged end: what came whole stays */
                 imap_msg_free(g);
                 memset(g, 0, sizeof(*g));
                 break;
@@ -309,12 +311,12 @@ int mc_selftest(void)
         return 0;
     g_root = dir;
     int bad = 0;
-    struct imap_msg in[2] = { { .uid = 7, .flags = IMAP_SEEN, .size = 9, .date = 1000, .subject = "a 3:b\nc", .from = "F", .from_addr = "f@x", .to = "", .msgid = "<1>" },
+    struct imap_msg in[2] = { { .uid = 7, .flags = IMAP_SEEN, .size = 9, .date = 1000, .subject = "a 3:b\nc", .from = "F", .from_addr = "f@x", .to = "", .msgid = "<1>", .ref = "<0>" },
                               { .uid = 3, .subject = "", .from = "", .from_addr = "", .to = "", .msgid = "" } }, *out = NULL;
     uint32_t v = 0;
     mc_list_put("me@host", "INBOX", 5, in, 2);
     int n = mc_list_get("me@host", "INBOX", &v, &out);
-    if (n != 2 || v != 5 || strcmp(out[0].subject, in[0].subject) || out[0].uid != 7 || out[0].date != 1000 || strcmp(out[0].msgid, "<1>") || out[1].uid != 3)
+    if (n != 2 || v != 5 || strcmp(out[0].subject, in[0].subject) || out[0].uid != 7 || out[0].date != 1000 || strcmp(out[0].msgid, "<1>") || strcmp(out[0].ref, "<0>") || out[1].uid != 3)
         bad = 1;
     for (int i = 0; i < n; i++)
         imap_msg_free(&out[i]);

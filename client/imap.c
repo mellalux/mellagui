@@ -1019,6 +1019,13 @@ bool imap_msg_from(const struct imap_node *line, struct imap_msg *m)
     char *d = sj ? mm_decode_words(sj) : NULL;
     m->subject = dup_or_empty(d);
     m->msgid = dup_or_empty(mid);
+    char *refs = mm_header_value(hs, hl, "References"), *irt = mm_header_value(hs, hl, "In-Reply-To");
+    size_t rl = (refs ? strlen(refs) : 0) + (irt ? strlen(irt) : 0) + 2;
+    m->ref = malloc(rl);
+    if (m->ref)
+        snprintf(m->ref, rl, "%s %s", refs ? refs : "", irt ? irt : "");
+    free(refs);
+    free(irt);
     m->date = mm_date(dt);
     if (!m->date)
         m->date = internal;
@@ -1038,6 +1045,7 @@ void imap_msg_free(struct imap_msg *m)
     free(m->from_addr);
     free(m->to);
     free(m->msgid);
+    free(m->ref);
     memset(m, 0, sizeof(*m));
 }
 

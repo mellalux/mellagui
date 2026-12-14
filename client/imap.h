@@ -123,6 +123,7 @@ struct imap_msg {
     uint32_t size;
     time_t date;                        /* the Date header, else the date the server got it */
     char *subject, *from, *from_addr, *to, *msgid;      /* UTF-8, malloc'd ("" never NULL after imap_msg_from) */
+    char *ref;                          /* References and In-Reply-To, as they are: which letters this one answers */
 };
 
 bool imap_folder_from(const struct imap_node *line, struct imap_folder *f);           /* a `* LIST (\HasNoChildren) "/" "INBOX"` line */

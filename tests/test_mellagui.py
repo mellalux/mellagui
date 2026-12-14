@@ -23651,6 +23651,8 @@ class TestTv(Base):
                 st.setdefault('heads', {})[int(f[1])] = dict(rect=tuple(int(v) for v in f[2:6]), open=f[6] == 'open=1', name=f[7].split('=', 1)[1])
             elif f[0] == 'namecard':
                 st['namecard'] = dict(kv.split('=', 1) for kv in f[1:])
+            elif f[0] == 'chip':
+                st.setdefault('chips', {})[f[7].split('=', 1)[1]] = dict(rect=tuple(int(v) for v in f[2:6]), on=f[6] == 'on=1')
             elif f[0] == 'side':
                 st['side'] = dict(kv.split('=', 1) for kv in f[1:])
             elif f[0] == 'broken':
@@ -24511,6 +24513,108 @@ class TestTv(Base):
             text = f.read()
         self.assertEqual(sorted(l.split('\t')[1] for l in text.splitlines() if l.startswith('fav = ')), names)
         self.assertNotIn('\tx\n', text)
+
+    def test_groups_are_dragged_into_order(self):
+        names = ['A', 'B', 'C', 'D', 'E']
+        folder = dict(A='one', B='two', C='two', D='three', E='')
+        self.proc = self.launch([('tv', n, '/nonexistent/%s.ts' % n) for n in names], tab=1)
+        self.wait(lambda s: s['state']['vis'] == '5')
+        conf = os.path.join(self.cfg, 'mellagui', 'tv.conf')
+        self.proc.kill()
+        self.proc.wait()
+        end = time.time() + 5
+        while time.time() < end and any(x['app_id'] == 'mellagui.tv' for x in ctl.windows()['windows']):
+            time.sleep(0.05)
+        with open(conf) as f:
+            lines = f.read().split('\n')
+        for i, line in enumerate(lines):
+            if line.startswith('fav = '):
+                v = line.split('\t')
+                v += [''] * (10 - len(v))
+                v[9] = folder[v[1]]
+                lines[i] = '\t'.join(v)
+        with open(conf, 'w') as f:
+            f.write('\n'.join(lines))
+        cfg = self.cfg
+        self.proc = self.launch(tab=0, env={'XDG_CONFIG_HOME': cfg})
+        self.cfg = cfg
+        def order(s):
+            r = {k: v['name'] for k, v in s.get('rows', {}).items()}
+            r.update({k: ('[%s]' if v['open'] else '(%s)') % v['name'] for k, v in s.get('heads', {}).items()})
+            return ' '.join(r[k] for k in sorted(r))
+        first = '[one] A [two] B C [three] D [Other] E'
+        self.wait(lambda s: order(s) == first)
+        self.settled()
+        win = [x for x in ctl.windows()['windows'] if x['app_id'] == 'mellagui.tv'][0]
+        def drag(row0, row1):
+            s = self.state()
+            rows = dict(s['rows'])
+            rows.update(s['heads'])
+            (x, y0, w, h0), (_, y1, _, h1) = rows[row0]['rect'], rows[row1]['rect']
+            y0, y1 = y0 + h0 // 2, y1 + h1 // 2
+            ctl.abs(win['x'] + x + w // 3, win['y'] + y0)
+            ctl.button(272, True)
+            for k in range(1, 11):
+                ctl.abs(win['x'] + x + w // 3, win['y'] + y0 + (y1 - y0) * k // 10)
+                time.sleep(0.04)
+            ctl.button(272, False)
+
+        drag(5, 0)                                          # "three" to the top
+        self.wait(lambda s: order(s) == '[three] D [one] A [two] B C [Other] E')
+        drag(0, 6)                                          # and down past both
+        self.wait(lambda s: order(s) == first)
+        drag(7, 0)                                          # the channels of no group stay last (and a drag is no click)
+        time.sleep(0.3)
+        self.assertEqual(order(self.state()), first)
+        drag(5, 2)                                          # "three" above "two", and that is what is kept
+        self.wait(lambda s: order(s) == '[one] A [three] D [two] B C [Other] E')
+        def kept():
+            with open(conf) as f:
+                return [l.split('\t')[1] for l in f.read().splitlines() if l.startswith('fav = ')]
+        end = time.time() + 5
+        while time.time() < end and kept() != ['A', 'D', 'B', 'C', 'E']:
+            time.sleep(0.05)
+        self.assertEqual(kept(), ['A', 'D', 'B', 'C', 'E'])
+
+        x, y, w, h = self.state()['heads'][2]['rect']       # a click still closes the group
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: order(s) == '[one] A (three) [two] B C [Other] E')
+        ctl.key(self.CTRL, True)                            # the chosen header moves by the keys too
+        ctl.tap(self.UP)
+        ctl.key(self.CTRL, False)
+        self.wait(lambda s: order(s) == '(three) [one] A [two] B C [Other] E')
+
+    def test_the_list_is_filtered(self):
+        d = self.media()
+        favs = [('tv', 'Alpha', '/nonexistent/a.ts'), ('radio', 'Bravo', os.path.join(d, 'radio.mp2')), ('tv', 'Charlie HD', '/nonexistent/c.ts')]
+        self.launch(favs, tab=1)
+        self.wait(lambda s: s['state']['vis'] == '3')
+        self.settled()
+        def names(s):
+            return [s['rows'][k]['name'] for k in sorted(s.get('rows', {}))]
+        def chip(word):
+            x, y, w, h = self.state()['chips'][word]['rect']
+            self.click(x + w // 2, y + h // 2)
+        self.assertEqual(sorted(self.state()['chips']), ['Did_not_play', 'Radio', 'TV'])
+        chip('Radio')
+        self.wait(lambda s: names(s) == ['Bravo'] and s['chips']['Radio']['on'])
+        chip('TV')                                          # one or the other
+        self.wait(lambda s: names(s) == ['Alpha', 'Charlie_HD'] and not s['chips']['Radio']['on'])
+        chip('TV')
+        self.wait(lambda s: len(names(s)) == 3)
+        chip('Did_not_play')
+        self.wait(lambda s: names(s) == [])
+        ctl.tap(self.ESC)                                   # Esc takes the filters off
+        self.wait(lambda s: len(names(s)) == 3 and not s['chips']['Did_not_play']['on'])
+        ctl.tap(2)                                          # 1: Alpha does not play, and is marked
+        self.wait(lambda s: s['rows'][0]['broken'], timeout=30)
+        chip('Did_not_play')
+        self.wait(lambda s: names(s) == ['Alpha'])
+        rx, ry, rw, rh = self.state()['rail'][0]            # another tab has its own filters: Estonia's offers Favourites
+        self.click(rx + rw // 2, ry + rh // 2)
+        self.wait(lambda s: s['state']['tab'] == '0' and not s['chips']['Favourites']['on'] and len(s['rows']) > 1)
+        chip('Favourites')
+        self.wait(lambda s: s['state']['vis'] == '0')
 
     def test_the_programme_guide_has_a_scroll_bar(self):
         curl = shutil.which('curl')

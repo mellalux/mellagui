@@ -55,7 +55,7 @@
 
 #define LIST_W 330                  /* the channel list's usual width; it is dragged by its right edge (conf.panel) */
 #define LIST_MIN 220
-#define HEAD_H 78
+#define HEAD_H 102                  /* the title, the search box, the filters and a line of news */
 #define ROW_H 44
 #define STAT_H 32
 #define ROW_TILE_X 38                               /* a row: its number, the logo's tile, the name */
@@ -76,6 +76,17 @@ enum { NAME_NONE, NAME_NEW, NAME_RENAME };              /* the card that asks fo
 enum { PS_IDLE, PS_RESOLVING, PS_PLAYING };
 enum { M_PLAY, M_FAV, M_GROUP, M_COPY, M_QUALITY, M_SOUND, M_SUBS, M_FULL, M_SET, M_N };
 
+/* The list's filters. A tab offers those that can tell its channels apart. */
+enum { FL_FAV, FL_TV, FL_RADIO, FL_HD, FL_BROKEN, FL_N };
+static const unsigned TAB_FILTERS[TAB_N] = {
+    [TAB_EE] = 1 << FL_FAV | 1 << FL_TV | 1 << FL_RADIO | 1 << FL_BROKEN,
+    [TAB_FAV] = 1 << FL_TV | 1 << FL_RADIO | 1 << FL_BROKEN,
+    [TAB_WTV] = 1 << FL_FAV | 1 << FL_HD | 1 << FL_BROKEN,
+    [TAB_WRADIO] = 1 << FL_FAV | 1 << FL_BROKEN,
+};
+static const char *const FILTER_NAME[FL_N] = { "Favourites", "TV", "Radio", "HD", "Did not play" };
+static const char *const FILTER_SHORT[FL_N] = { "Fav", "TV", "Radio", "HD", "Failed" };
+
 static const char *const TAB_NAME[TAB_N] = { "Estonia", "Favourites", "World TV", "World radio" };
 
 struct app {
@@ -87,6 +98,9 @@ struct app {
     bool has_pointer;
     /* the lists */
     struct tv_list list[TAB_N];
+    unsigned filter[TAB_N];                         /* FL_ bits switched on under the search box */
+    struct { int x, y, w, h, bit; } chip[FL_N];     /* the filters drawn */
+    int nchip, chip_hot;                            /* (chip_hot: under the pointer, -1) */
     int *vis, nvis, viscap;                         /* the rows of the list shown: indices into list[tab] that match the search */
     char query[TAB_N][128];
     char rdone[128];                                /* the search radio-browser answered last (the list holds its stations: no local filter) */
@@ -171,7 +185,8 @@ struct app {
     struct tv_list name_ch;                         /* NAME_NEW: the channel that goes into it */
     char menu_groups[16][TV_GROUP];                 /* the groups the MK_GROUP menu offered (after "None") */
     int menu_ngroups;
-    int fdrag;                                      /* the favourite (row) the pointer holds, -1 = none: a drag moves it, a click plays it */
+    int fdrag;                                      /* the favourite or group's header (row) the pointer holds, -1 = none: a drag moves it, a
+                                                     * click plays it / opens or closes the group */
     bool fdrag_moved;
     double fdrag_y0;
     int64_t fdrag_ms;                               /* the last scroll while it is held at an edge */
@@ -264,6 +279,28 @@ static void group_set_closed(struct app *a, const char *name, bool closed)
         memmove(&a->conf.closed[i], &a->conf.closed[i + 1], (size_t)(--a->conf.nclosed - i) * sizeof(a->conf.closed[0]));
 }
 
+static bool is_fav(const struct app *a, const char *url);
+
+/* 720 lines or more, as the list says it ("1080p, geo-blocked"), or "HD" in the name */
+static bool is_hd(const struct tv_channel *c)
+{
+    for (const char *p = c->note; *p; p++)
+        if (*p >= '0' && *p <= '9' && (p == c->note || p[-1] < '0' || p[-1] > '9')) {
+            char *end;
+            long n = strtol(p, &end, 10);
+            if (n >= 720 && (*end == 'p' || *end == 'i'))
+                return true;
+        }
+    const char *h = strstr(c->name, "HD");
+    return h && h > c->name && (h[-1] == ' ' || h[-1] == 'F') && !(h[2] >= 'A' && h[2] <= 'Z');
+}
+
+static bool filtered(const struct app *a, const struct tv_channel *c, unsigned f, int64_t now)
+{
+    return (!(f & 1 << FL_FAV) || is_fav(a, c->url)) && (!(f & 1 << FL_TV) || c->kind == TV_TV) && (!(f & 1 << FL_RADIO) || c->kind == TV_RADIO) &&
+           (!(f & 1 << FL_HD) || is_hd(c)) && (!(f & 1 << FL_BROKEN) || tvbroken_when(&a->broken, c->url, now));
+}
+
 static void refilter(struct app *a)
 {
     struct tv_list *l = &a->list[a->tab];
@@ -276,7 +313,8 @@ static void refilter(struct app *a)
     }
     const char *q = a->query[a->tab];
     bool all = !q[0] || (a->tab == TAB_WRADIO && !strcmp(q, a->rdone));
-    bool hide = !a->conf.show_broken && (a->tab == TAB_WTV || a->tab == TAB_WRADIO) && a->broken.n;   /* (a favourite or ERR's is never hidden) */
+    unsigned f = a->filter[a->tab];
+    bool hide = !a->conf.show_broken && !(f & 1 << FL_BROKEN) && (a->tab == TAB_WTV || a->tab == TAB_WRADIO) && a->broken.n;   /* (a favourite or ERR's is never hidden) */
     int64_t now = (int64_t)time(NULL);
     const char *cur = a->now.n ? a->now.v[0].url : "";
     a->nvis = a->nhidden = 0;
@@ -288,7 +326,7 @@ static void refilter(struct app *a)
     for (int i = 0; i < l->n; i++) {
         if (i == 0 || strcmp(l->v[i].folder, l->v[first].folder))
             first = i;
-        if (all || tvlist_match(&l->v[i], q)) {
+        if ((all || tvlist_match(&l->v[i], q)) && (!f || filtered(a, &l->v[i], f, now))) {
             if (hide && tvbroken_when(&a->broken, l->v[i].url, now) && strcmp(l->v[i].url, cur)) {   /* (the one just tried stays) */
                 a->nhidden++;
                 continue;
@@ -297,7 +335,7 @@ static void refilter(struct app *a)
                 head = l->v[i].folder;
                 a->vis[a->nvis++] = -first - 1;
             }
-            if (!grouped || q[0] || group_closed_at(a, l->v[i].folder) < 0)   /* (a search looks into the closed ones too) */
+            if (!grouped || q[0] || f || group_closed_at(a, l->v[i].folder) < 0)   /* (a search and a filter look into the closed ones too) */
                 a->vis[a->nvis++] = i;
         }
     }
@@ -415,6 +453,50 @@ static void toggle_group(struct app *a, int k)
     conf_save(a);
     a->sel = k;
     refilter(a);
+}
+
+/* The group of the header at row `at` goes one place up (-1) or down (+1); returns the header's row, which is the chosen one then. */
+static int group_step(struct app *a, int at, int d)
+{
+    const char *head = row_head(a, at);
+    if (!head || !head[0])                                  /* (the channels of no group stay last) */
+        return at;
+    char name[TV_GROUP];
+    snprintf(name, sizeof(name), "%s", head);
+    tvlist_group_move(&a->list[TAB_FAV], name, d);
+    a->fav_gen++;
+    refilter(a);
+    for (int k = 0; k < a->nvis; k++)
+        if (row_head(a, k) && !strcmp(row_head(a, k), name))
+            at = a->sel = k;
+    return at;
+}
+
+/* A held header dragged to row `to`: upwards it passes a group as soon as the pointer is above itself, downwards only when the pointer is far
+ * enough to stay on it after the change (otherwise the two would swap back and forth under a still pointer). */
+static int group_drag(struct app *a, int at, int to)
+{
+    for (int step = 0; step < 64; step++) {
+        int d = 0;
+        if (to < at)
+            d = -1;
+        else {
+            int next = at + 1;
+            while (next < a->nvis && !row_head(a, next))
+                next++;
+            if (next >= a->nvis || !row_head(a, next)[0])
+                break;
+            int end = next + 1;
+            while (end < a->nvis && !row_head(a, end))
+                end++;
+            if (to >= at + (end - next))
+                d = 1;
+        }
+        if (!d || !row_head(a, at) || !row_head(a, at)[0])
+            break;
+        at = group_step(a, at, d);
+    }
+    return at;
 }
 
 /* A group's name is asked for on a card of its own (name_paint). */
@@ -602,6 +684,19 @@ static void head_menu(struct app *a, int k)
              g + 1 < n ? "" : "~");
     if (wlwin_menu(&a->win, m))
         a->menu_kind = MK_HEAD;
+}
+
+/* a filter switched on / off (TV and radio are one or the other) */
+static void toggle_filter(struct app *a, int bit)
+{
+    unsigned *f = &a->filter[a->tab];
+    *f ^= 1u << bit;
+    if (*f & 1u << bit && (bit == FL_TV || bit == FL_RADIO))
+        *f &= ~(1u << (bit == FL_TV ? FL_RADIO : FL_TV));
+    a->top = a->sel = 0;
+    refilter(a);
+    while (a->sel + 1 < a->nvis && a->vis[a->sel] < 0)
+        a->sel++;
 }
 
 /* the list is hidden / shown */
@@ -1837,6 +1932,7 @@ static void paint_list(struct app *a)
     struct wlwin *w = &a->win;
     int lx = WLRAIL_W, lw = list_w(a);
     a->hidden_hit.w = 0;
+    a->nchip = 0;
     if (!lw)
         return;
     wlwin_fill(w, lx, 0, lw, w->bh, lm_theme.background);
@@ -1851,7 +1947,7 @@ static void paint_list(struct app *a)
         before += k < a->top && a->vis[k] >= 0;
     }
     bool headed = nch < a->nvis;
-    if (nch == a->list[a->tab].n || (headed && !a->query[a->tab][0]))      /* (a closed group hides nothing) */
+    if (nch == a->list[a->tab].n || (headed && !a->query[a->tab][0] && !a->filter[a->tab]))      /* (a closed group hides nothing) */
         snprintf(count, sizeof(count), "%d", a->list[a->tab].n);
     else
         snprintf(count, sizeof(count), "%d of %d", nch, a->list[a->tab].n);
@@ -1870,16 +1966,35 @@ static void paint_list(struct app *a)
         msg = "Star a channel (S, or the star of its row) to keep it here.";
     if (!msg[0] && a->tab == TAB_EE)
         msg = "ERR's own channels, free to watch.";
+    int cy = sy + sh + 5, ch = 18, wide = 0;                /* the filters: short words when the long ones do not fit */
+    for (int i = 0; i < FL_N; i++)
+        if (TAB_FILTERS[a->tab] & 1u << i)
+            wide += (int)(lm_font_text_width(FILTER_NAME[i]) * 0.8) + 18;
+    const char *const *word = wide <= lw - 20 ? FILTER_NAME : FILTER_SHORT;
+    for (int i = 0, cx = sx; i < FL_N; i++) {
+        if (!(TAB_FILTERS[a->tab] & 1u << i))
+            continue;
+        int cw = (int)(lm_font_text_width(word[i]) * 0.8) + 14;
+        bool on = a->filter[a->tab] & 1u << i, hot = a->chip_hot == a->nchip;
+        wlwin_round_fill(w, cx, cy, cw, ch, ch / 2, on ? lm_theme.accent : hot ? lm_theme.button_hover : lm_theme.control);
+        wlwin_text_small(w, cx + 7, cy + (ch - LM_FONT_H) / 2 + 1, word[i], 0.8, on ? lm_theme.on_colour : hot ? lm_theme.text_bright : lm_theme.text_soft, 0);
+        a->chip[a->nchip].x = cx;
+        a->chip[a->nchip].y = cy;
+        a->chip[a->nchip].w = cw;
+        a->chip[a->nchip].h = ch;
+        a->chip[a->nchip++].bit = i;
+        cx += cw + 4;
+    }
     char hid[200];
-    if (a->nhidden && !searching_online(a)) {               /* (instead of the line: what is hidden, and a click shows it) */
+    if (a->nhidden && !searching_online(a) && !(a->filter[a->tab] & 1 << FL_BROKEN)) {               /* (instead of the line: what is hidden, and a click shows it) */
         snprintf(hid, sizeof(hid), "%d hidden: did not play. Show", a->nhidden);
         msg = hid;
         a->hidden_hit.x = lx + 12;
-        a->hidden_hit.y = sy + sh + 2;
+        a->hidden_hit.y = sy + sh + 26;
         a->hidden_hit.w = LM_MIN(lw - 24, (int)(lm_font_text_width(hid) * 0.8) + 4);
         a->hidden_hit.h = 16;
     }
-    wlwin_text_small(w, lx + 12, sy + sh + 4, msg, 0.8, msg == hid ? lm_theme.accent : lm_theme.text_dim, lw - 24);
+    wlwin_text_small(w, lx + 12, sy + sh + 28, msg, 0.8, msg == hid ? lm_theme.accent : lm_theme.text_dim, lw - 24);
     const struct tv_channel *p = playing(a);
     int vis = rows_visible(a), number = before;
     for (int k = a->top; k < a->nvis && k < a->top + vis + 1; k++) {
@@ -1892,9 +2007,12 @@ static void paint_list(struct app *a)
             int n = 0;
             for (int i = 0; i < a->list[a->tab].n; i++)
                 n += !strcmp(a->list[a->tab].v[i].folder, g);
-            if (k == a->sel || k == a->row_hover)
+            if (k == a->fdrag && a->fdrag_moved) {          /* the group being moved: lifted, with an edge */
+                wlwin_round_fill(w, x + 3, y + 7, rw - 6, rh - 10, 9, lm_theme.accent);
+                wlwin_round_fill(w, x + 5, y + 9, rw - 10, rh - 14, 7, lm_theme.button_hover);
+            } else if (k == a->sel || k == a->row_hover)
                 wlwin_round_fill(w, x + 4, y + 8, rw - 8, rh - 12, 8, k == a->sel && !a->search_focus ? lm_theme.button_hover : lm_theme.control);
-            bool open = a->query[a->tab][0] || group_closed_at(a, g) < 0;
+            bool open = a->query[a->tab][0] || a->filter[a->tab] || group_closed_at(a, g) < 0;
             int ax = x + 16, ay = y + rh / 2 + 2;
             for (int i = 0; i < 5; i++) {                   /* the arrow: down when open, to the right when closed */
                 if (open)
@@ -1955,7 +2073,7 @@ static void paint_list(struct app *a)
             star(w, x + rw - 28, y + 13, 18, fav ? lm_theme.warn : k == a->star_hover ? lm_theme.text : lm_theme.text_dim, fav);
     }
     if (!a->nvis) {
-        const char *empty = a->list[a->tab].n ? "Nothing matches the search." : a->tab == TAB_FAV ? "No favourites yet." : searching_online(a) || a->wtv.pid ? "" : "The list is empty.";
+        const char *empty = a->list[a->tab].n ? (a->filter[a->tab] ? "Nothing matches the filters." : "Nothing matches the search.") : a->tab == TAB_FAV ? "No favourites yet." : searching_online(a) || a->wtv.pid ? "" : "The list is empty.";
         wlwin_text(w, lx + 16, HEAD_H + 12, empty, 1, lm_theme.text_dim, lw - 32);
     }
     struct wlsbar s = list_sbar(a);
@@ -2464,8 +2582,10 @@ static const char *const HP_KEYS[] = {
     "|L|Hide / show the channel list (also: its tab's button again, or drag its edge - its width too)",
     "|H|Channels that did not play: show them in the world's lists, or hide them again (the eye at the left)",
     "|Ctrl+Up / Down|Favourites: the chosen one moves, into the next group too (or drag it with the mouse)",
+    "|Drag a header|A group moves with its channels (Ctrl+Up / Down when its header is chosen)",
     "|Right click|A channel's menu: its favourite group (or a new one); a group's header: rename, move, remove",
     "|/, Ctrl+F|Search the list",
+    "|Filters|The words under the search box: favourites, TV / radio, HD, did not play (click; Esc takes them off)",
     "|Ctrl+1 .. 4|Estonia, Favourites, World TV, World radio",
     "|F1|This help",
     "|Ctrl+Q|Quit",
@@ -2981,7 +3101,7 @@ static void write_dump(struct app *a)
             break;
         row_rect(a, k, &x, &y, &rw, &rh);
         if (a->vis[k] < 0) {
-            fprintf(f, "head %d %d %d %d %d open=%d", k, x, y, rw, rh, a->query[a->tab][0] || group_closed_at(a, row_head(a, k)) < 0);
+            fprintf(f, "head %d %d %d %d %d open=%d", k, x, y, rw, rh, a->query[a->tab][0] || a->filter[a->tab] || group_closed_at(a, row_head(a, k)) < 0);
             dump_word(f, "name", row_head(a, k)[0] ? row_head(a, k) : "Other");
             fputc('\n', f);
             continue;
@@ -3016,6 +3136,11 @@ static void write_dump(struct app *a)
         struct wlcard hc;
         help_rect(a, &hc);
         wlhelp_dump(&a->help, f, &hc);
+    }
+    for (int i = 0; !a->conf.panel_hidden && i < a->nchip; i++) {
+        fprintf(f, "chip %d %d %d %d %d on=%d", i, a->chip[i].x, a->chip[i].y, a->chip[i].w, a->chip[i].h, (a->filter[a->tab] >> a->chip[i].bit) & 1);
+        dump_word(f, "name", FILTER_NAME[a->chip[i].bit]);
+        fputc('\n', f);
     }
     fprintf(f, "side w=%d hidden=%d naming=%d\n", list_w(a), a->conf.panel_hidden, a->naming);
     if (a->naming) {                                        /* the name card: its field, Cancel and the main button */
@@ -3066,7 +3191,8 @@ static uint64_t side_signature(const struct app *a)
                 (int)a->fav_gen, a->ps != PS_IDLE || a->retry_at, a->muted, a->sb_hot, a->sb_grab >= 0, a->hover, (int)a->look_gen, a->ran.down,
                 (int)wltext_cursor(a->query[a->tab]), searching_online(a), a->wtv.pid != 0, (int)lm_theme.background, (int)lm_theme.bar,
                 (int)tvlogo_gen(a->logos), (int)tvepg_gen(a->epg), (int)(time(NULL) / 60),
-                list_w(a), a->split_hot || a->split_grab };
+                list_w(a), a->split_hot || a->split_grab, a->fdrag, a->fdrag >= 0 && a->fdrag_moved,
+                (int)a->filter[a->tab], a->chip_hot };
     uint64_t h = fnv(1469598103934665603ull, v, sizeof(v));
     h = fnv(h, a->ran.d, sizeof(a->ran.d));
     h = fnv(h, a->query[a->tab], strlen(a->query[a->tab]) + 1);
@@ -3272,8 +3398,16 @@ static void fav_drag_to(struct app *a)
         to = LM_MIN(to, LM_MIN(a->nvis - 1, a->top + rows_visible(a) - 1));
     }
     if (to != a->fdrag && to >= 0)
-        a->fdrag = fav_move(a, a->fdrag, to);
+        a->fdrag = row_head(a, a->fdrag) ? group_drag(a, a->fdrag, to) : fav_move(a, a->fdrag, to);
     a->win.redraw = true;
+}
+
+static int chip_at(const struct app *a, double px, double py)
+{
+    for (int i = 0; !a->conf.panel_hidden && i < a->nchip; i++)
+        if (px >= a->chip[i].x && px < a->chip[i].x + a->chip[i].w && py >= a->chip[i].y && py < a->chip[i].y + a->chip[i].h)
+            return i;
+    return -1;
 }
 
 static int row_at(const struct app *a, double px, double py, bool *on_star)
@@ -3451,6 +3585,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         int hover = a->fullscreen ? -1 : wlrail_at(&L, a->px, a->py);
         bool star_on = false;
         int row = row_at(a, a->px, a->py, &star_on);
+        int chip = a->fullscreen ? -1 : chip_at(a, a->px, a->py);
+        if (chip != a->chip_hot) {
+            a->chip_hot = chip;
+            w->redraw = true;
+        }
         struct wlsbar s = list_sbar(a);
         bool sb = !a->fullscreen && wlsbar_has(&s, a->px, a->py);
         if (hover != a->hover || row != a->row_hover || (star_on ? row : -1) != a->star_hover || sb != a->sb_hot) {
@@ -3480,6 +3619,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 conf_save(a);                               /* (the new order) */
             else if (row_ch(a, r))
                 play(a, row_ch(a, r));                      /* not moved: a click, it plays */
+            else if (row_head(a, r))
+                toggle_group(a, r);
         }
         if (a->vol_drag) {
             a->vol_drag = false;
@@ -3532,6 +3673,12 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             wltext_click(a->query[a->tab], (int)a->px - sx - 12, (w->mods & LM_MOD_SHIFT) != 0);
             return;
         }
+        int chip = chip_at(a, a->px, a->py);
+        if (chip >= 0) {
+            a->search_focus = false;
+            toggle_filter(a, a->chip[chip].bit);
+            return;
+        }
         if (a->hidden_hit.w && a->px >= a->hidden_hit.x && a->px < a->hidden_hit.x + a->hidden_hit.w && a->py >= a->hidden_hit.y &&
             a->py < a->hidden_hit.y + a->hidden_hit.h) {
             set_show_broken(a, true);                       /* "N that did not play are hidden. Show them" */
@@ -3568,8 +3715,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 a->guide_pick = a->guide_pick == a->guide_hit[i].i ? -1 : a->guide_hit[i].i;
         return;
     }
-    if (row >= 0 && row_head(a, row)) {
-        toggle_group(a, row);
+    if (row >= 0 && row_head(a, row)) {                     /* a header: opens / closes when the button is let go, unless it was dragged */
+        a->sel = row;
+        a->fdrag = row;
+        a->fdrag_moved = false;
+        a->fdrag_y0 = a->py;
         return;
     }
     if (row >= 0) {
@@ -3712,8 +3862,12 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             set_tab(a, c - '1');
         }
         else if ((ks == LM_KS_Up || ks == LM_KS_Down) && a->tab == TAB_FAV && !a->fullscreen && a->sel >= 0) {
-            int to = a->sel + (ks == LM_KS_Down ? 1 : -1);  /* Ctrl+Up / Down: the favourite chosen moves */
-            if (to >= 0 && to < a->nvis) {
+            int to = a->sel + (ks == LM_KS_Down ? 1 : -1);  /* Ctrl+Up / Down: the favourite or group chosen moves */
+            if (row_head(a, a->sel)) {
+                group_step(a, a->sel, ks == LM_KS_Down ? 1 : -1);
+                show_sel(a);
+                conf_save(a);
+            } else if (to >= 0 && to < a->nvis) {
                 fav_move(a, a->sel, to);
                 show_sel(a);
                 conf_save(a);
@@ -3737,6 +3891,11 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             a->digits = 0;
         else if (a->query[a->tab][0])                       /* the search is emptied */
             search_key(a, ks, w->mods);
+        else if (a->filter[a->tab]) {                       /* ... then the filters go */
+            a->filter[a->tab] = 0;
+            a->top = a->sel = 0;
+            refilter(a);
+        }
     } else if (c == 'f' || ks == LM_KS_F1 + 10) {
         set_fullscreen(a, !a->fullscreen);
     } else if (ks == LM_KS_Up || ks == LM_KS_Down) {
@@ -4445,6 +4604,7 @@ int main(int argc, char **argv)
     static struct app a;
     a.hover = a.row_hover = a.star_hover = a.sb_grab = -1;
     a.fdrag = -1;
+    a.chip_hot = -1;
     a.guide_grab = -1;
     a.help_hover = a.help_down = -1;
     struct tv_list last = { 0 };                            /* the channel played last (whole: a world list's or a search's may not be here yet) */

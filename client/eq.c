@@ -655,15 +655,14 @@ int eq_disco_pid(void)
     return strstr(buf, "mellagui-disco") ? pid : 0;
 }
 
-bool eq_disco_start(void)
+/* A program of this suite on its own (nobody's child, it lives on): $env names another, else the one next to this program, else from PATH. */
+static bool spawn_sibling(const char *env, const char *name, const char *arg)
 {
-    if (eq_disco_pid())
-        return true;
     pid_t child = fork();
     if (child < 0)
         return false;
     if (child == 0) {
-        if (fork() == 0) {                                          /* (detached: it is nobody's child, it lives on) */
+        if (fork() == 0) {                                          /* (detached) */
             setsid();
             signal(SIGCHLD, SIG_DFL);
             int nul = open("/dev/null", O_RDWR);
@@ -674,25 +673,38 @@ bool eq_disco_start(void)
             }
             for (int fd = 3; fd < 256; fd++)
                 close(fd);
-            const char *named = getenv("MELLAGUI_DISCO");
+            const char *named = getenv(env);
             if (named && *named)
-                execl(named, "mellagui-disco", (char *)NULL);
+                execl(named, name, arg, (char *)NULL);
             char self[4096], prog[4200];
             ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
             self[n > 0 ? n : 0] = 0;
             char *slash = strrchr(self, '/');
             if (slash) {
                 *slash = 0;
-                snprintf(prog, sizeof(prog), "%s/mellagui-disco", self);
-                execl(prog, "mellagui-disco", (char *)NULL);
+                snprintf(prog, sizeof(prog), "%s/%s", self, name);
+                execl(prog, name, arg, (char *)NULL);
             }
-            execlp("mellagui-disco", "mellagui-disco", (char *)NULL);
+            execlp(name, name, arg, (char *)NULL);
             _exit(127);
         }
         _exit(0);
     }
     waitpid(child, NULL, 0);
     return true;
+}
+
+bool eq_disco_start(void)
+{
+    return eq_disco_pid() ? true : spawn_sibling("MELLAGUI_DISCO", "mellagui-disco", NULL);
+}
+
+/* The follower of the running filter (eqfollow.h): it puts the equalizer in front of a Bluetooth output. A second one for the same filter ends at once. */
+static void follow_start(void)
+{
+    const char *named = getenv("MELLAGUI_EQ_FOLLOW");
+    if (!named || strcmp(named, "none"))
+        spawn_sibling("MELLAGUI_EQ_FOLLOW", "mellagui-equalizer", "--follow");
 }
 
 void eq_disco_stop(void)
@@ -759,6 +771,7 @@ bool eq_engine_start(const struct eq *e, char *err, size_t errsz)
             return false;
         }
     }
+    follow_start();
     return true;
 }
 
@@ -959,6 +972,7 @@ bool eq_engine_sync(const struct eq *e, char *err, size_t errsz)
     runtime_file("mellagui-eq.conf", conf, sizeof(conf));
     eq_conf_write(e, conf);                                             /* (for the next start of the process) */
     eq_engine_apply(e);
+    follow_start();                                                     /* (when the running filter has none) */
     return true;
 }
 

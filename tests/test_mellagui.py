@@ -25733,6 +25733,9 @@ class TestMail(Base):
                 f = head.split(' ')
                 name, _, aid = name.partition(' id=')
                 st.setdefault('acct', []).append(dict(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=name, id=aid))
+            elif k == 'tagsw':
+                v = [int(x) for x in rest.split()]
+                st.setdefault('tagsw', {})[v[0]] = v[1:]
             elif k == 'acctag':
                 st.setdefault('acctag', {})[int(rest.split()[0])] = int(rest.split()[1])
             elif k in ('nosec', 'stacct', 'outtab', 'gmail', 'klink', 'outlook', 'stadd', 'googlep'):
@@ -28778,6 +28781,27 @@ esac
         self.assertEqual([a['name'] for a in st['acct']], ['test'])
         with open(self.conf) as f:
             self.assertNotIn('work', f.read())
+
+    def test_the_account_card_has_a_row_of_colours(self):
+        self.launch(size='1100x440')
+        self.online()
+        self.account_button()
+        st = self.wait(lambda s: s['state']['prompt'] == 'account' and s.get('tagsw'))
+        self.assertEqual(sorted(st['tagsw']), list(range(9)))            # none and eight
+        self.click(*st['tagsw'][4])                                      # Green
+        ctl.tap(28)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        self.online()
+        with open(self.conf) as f:
+            self.assertIn('color=4\n', f.read())
+        self.account_button()
+        st = self.wait(lambda s: s['state']['prompt'] == 'account' and s.get('tagsw'))
+        self.click(*st['tagsw'][0])                                      # none again
+        ctl.tap(28)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        self.online()
+        with open(self.conf) as f:
+            self.assertNotIn('color=', f.read())
 
     def test_the_outgoing_page_of_the_account_card(self):
         sp = self.smtp()

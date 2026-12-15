@@ -466,7 +466,7 @@ static void list_save(const struct feeds *F)
     if (!m)
         return;
     for (int i = 0; i < F->n; i++)
-        fprintf(m, "%s\t%s\n", F->f[i].url, F->f[i].title);
+        fprintf(m, "%s\t%s\t%s\n", F->f[i].url, F->f[i].title, F->f[i].group);
     if (fclose(m) == 0)
         write_whole(path, d, len);
     free(d);
@@ -495,14 +495,17 @@ void feeds_load(struct feeds *F)
         next = strchr(l, '\n');
         if (next)
             *next++ = 0;
-        char *tab = strchr(l, '\t');
+        char *tab = strchr(l, '\t'), *grp = NULL;
         if (tab)
             *tab++ = 0;
+        if (tab && (grp = strchr(tab, '\t')))
+            *grp++ = 0;
         struct fd_feed *f = web(l) && strlen(l) < sizeof(f->url) ? grow(F) : NULL;
         if (!f)
             continue;
         snprintf(f->url, sizeof(f->url), "%s", l);
         snprintf(f->title, sizeof(f->title), "%s", tab ? tab : "");
+        snprintf(f->group, sizeof(f->group), "%s", grp ? grp : "");
         F->n++;
         char cp[PATH_MAX];
         size_t cl = 0;
@@ -556,6 +559,154 @@ void feeds_free(struct feeds *F)
     free(F->f);
     free(F->read);
     memset(F, 0, sizeof(*F));
+}
+
+void feeds_set_group(struct feeds *F, int i, const char *group)
+{
+    if (i < 0 || i >= F->n)
+        return;
+    snprintf(F->f[i].group, sizeof(F->f[i].group), "%s", group);
+    for (char *c = F->f[i].group; *c; c++)
+        if (*c == '\t' || *c == '\n' || *c == '\r')
+            *c = ' ';
+    list_save(F);
+}
+
+/* ---- OPML ---- */
+
+static void opml_text(char *out, size_t n, const char *s, size_t len)
+{
+    size_t o = 0;
+    for (size_t i = 0; i < len && o + 5 < n; i++) {
+        if (s[i] != '&') {
+            out[o++] = s[i];
+            continue;
+        }
+        size_t e = i + 1;
+        while (e < len && e - i < 10 && s[e] != ';')
+            e++;
+        const char *r = NULL;
+        if (e < len && s[e] == ';') {
+            size_t l = e - i - 1;
+            r = l == 3 && !strncmp(s + i + 1, "amp", 3) ? "&" : l == 2 && !strncmp(s + i + 1, "lt", 2) ? "<" : l == 2 && !strncmp(s + i + 1, "gt", 2) ? ">"
+                : l == 4 && !strncmp(s + i + 1, "quot", 4) ? "\"" : l == 4 && !strncmp(s + i + 1, "apos", 4) ? "'" : NULL;
+            if (!r && l > 1 && s[i + 1] == '#') {                   /* &#NN; / &#xHH; as UTF-8 */
+                unsigned long c = s[i + 2] == 'x' ? strtoul(s + i + 3, NULL, 16) : strtoul(s + i + 2, NULL, 10);
+                char u[5] = "";
+                if (c >= 0x20 && c < 0x80) u[0] = (char)c;
+                else if (c < 0x800) { u[0] = (char)(0xc0 | c >> 6); u[1] = (char)(0x80 | (c & 63)); }
+                else if (c < 0x10000) { u[0] = (char)(0xe0 | c >> 12); u[1] = (char)(0x80 | ((c >> 6) & 63)); u[2] = (char)(0x80 | (c & 63)); }
+                else if (c < 0x110000) { u[0] = (char)(0xf0 | c >> 18); u[1] = (char)(0x80 | ((c >> 12) & 63)); u[2] = (char)(0x80 | ((c >> 6) & 63)); u[3] = (char)(0x80 | (c & 63)); }
+                size_t ul = strlen(u);
+                if (ul && o + ul < n) {
+                    memcpy(out + o, u, ul);
+                    o += ul;
+                    i = e;
+                    continue;
+                }
+            }
+        }
+        if (r) {
+            out[o++] = r[0];
+            i = e;
+        } else {
+            out[o++] = '&';
+        }
+    }
+    out[o] = 0;
+}
+
+/* The value of attribute `name` in the tag [t, t + len), decoded; false when it is not there. */
+static bool opml_attr(const char *t, size_t len, const char *name, char *out, size_t n)
+{
+    size_t nl = strlen(name);
+    for (size_t i = 0; i + nl + 2 < len; i++) {
+        if ((i && !isspace((unsigned char)t[i - 1])) || strncasecmp(t + i, name, nl) != 0)
+            continue;
+        size_t j = i + nl;
+        while (j < len && isspace((unsigned char)t[j]))
+            j++;
+        if (j >= len || t[j] != '=')
+            continue;
+        j++;
+        while (j < len && isspace((unsigned char)t[j]))
+            j++;
+        if (j >= len || (t[j] != '"' && t[j] != '\''))
+            continue;
+        char q = t[j++];
+        size_t e = j;
+        while (e < len && t[e] != q)
+            e++;
+        opml_text(out, n, t + j, e - j);
+        return true;
+    }
+    return false;
+}
+
+int feeds_import_opml(struct feeds *F, const char *path, int *added)
+{
+    char full[PATH_MAX];
+    const char *home = getenv("HOME");
+    if (path[0] == '~' && path[1] == '/' && home)
+        snprintf(full, sizeof(full), "%s%s", home, path + 1);
+    else
+        snprintf(full, sizeof(full), "%s", path);
+    size_t len = 0;
+    char *d = read_whole(full, &len);
+    if (!d || len > (4u << 20) || !strcasestr(d, "<opml")) {
+        free(d);
+        return -1;
+    }
+    char stack[8][80];
+    int depth = 0, found = 0;
+    if (added)
+        *added = 0;
+    for (const char *p = d; (p = strchr(p, '<')) != NULL;) {
+        const char *e = p + 1;
+        char q = 0;
+        while (*e && (q || *e != '>')) {                            /* (a ">" inside quotes does not end the tag) */
+            if (q && *e == q)
+                q = 0;
+            else if (!q && (*e == '"' || *e == '\''))
+                q = *e;
+            e++;
+        }
+        if (!*e)
+            break;
+        size_t tl = (size_t)(e - p);
+        if (!strncasecmp(p, "</outline", 8)) {
+            if (depth > 0)
+                depth--;
+        } else if (!strncasecmp(p, "<outline", 8) && (isspace((unsigned char)p[8]) || p[8] == '/' || p[8] == '>')) {
+            bool self = e[-1] == '/';
+            char url[1000] = "", title[200] = "", alt[200] = "";
+            opml_attr(p, tl, "xmlUrl", url, sizeof(url));
+            if (!opml_attr(p, tl, "title", title, sizeof(title)))
+                opml_attr(p, tl, "text", title, sizeof(title));
+            (void)alt;
+            if (url[0]) {
+                int before = F->n, i = feeds_add(F, url);
+                found++;
+                if (i >= 0) {
+                    if (F->n > before && added)
+                        (*added)++;
+                    if (!F->f[i].title[0])
+                        snprintf(F->f[i].title, sizeof(F->f[i].title), "%s", title);
+                    if (!F->f[i].group[0] && depth > 0)
+                        snprintf(F->f[i].group, sizeof(F->f[i].group), "%s", stack[depth - 1]);
+                }
+            }
+            if (!self) {
+                if (depth < 8)
+                    snprintf(stack[depth], sizeof(stack[depth]), "%.79s", url[0] ? (depth ? stack[depth - 1] : "") : title);
+                depth = depth + 1 > 8 ? 8 : depth + 1;
+            }
+        }
+        p = e + 1;
+    }
+    free(d);
+    list_save(F);
+    return found;
 }
 
 int feeds_add(struct feeds *F, const char *url)
@@ -681,7 +832,19 @@ bool feeds_poll(struct feeds *F)
             waitpid(f->pid, &st, 0);
             f->pid = 0;
             f->buf[f->len] = 0;
+            uint64_t *old = f->n ? malloc(sizeof(*old) * (size_t)f->n) : NULL;
+            int nold = 0;
+            for (int k = 0; old && k < f->n; k++)
+                old[nold++] = f->it[k].id;
             f->failed = !(r == 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0 && feeds_parse(f, f->buf, f->len));
+            for (int k = 0; !f->failed && nold && k < f->n; k++) {      /* what is new, unless this feed was empty before */
+                bool had = false;
+                for (int j = 0; j < nold && !had; j++)
+                    had = old[j] == f->it[k].id;
+                if (!had && !feeds_is_read(F, f->it[k].id))
+                    f->fresh++;
+            }
+            free(old);
             if (!f->failed) {
                 char cp[PATH_MAX];
                 if (cache_path(f->url, cp, sizeof(cp)))

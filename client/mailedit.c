@@ -160,8 +160,10 @@ void me_free(struct mailedit *e)
         free(e->img[i].data);
         free(e->img[i].px);
     }
-    for (int i = 0; i < e->ntab; i++)
+    for (int i = 0; i < e->ntab; i++) {
         free(e->tab[i].cell);
+        free(e->tab[i].fmt);
+    }
     free(e->tab);
     free(e->v);
     free(e->clip);
@@ -499,22 +501,28 @@ static int new_table(struct mailedit *e, const struct me_table *from, int rows, 
 {
     if (e->ntab >= 60000 || rows < 1 || cols < 1 || rows > ME_ROWS || cols > ME_COLS)
         return 0;
-    struct me_table t = { rows, cols, calloc((size_t)(rows * cols), ME_CELL) };
-    if (!t.cell)
+    struct me_table t = { rows, cols, calloc((size_t)(rows * cols), ME_CELL), calloc((size_t)(rows * cols), 1) };
+    if (!t.cell || !t.fmt) {
+        free(t.cell);
+        free(t.fmt);
         return 0;
+    }
     for (int r = 0; from && r < from->rows; r++)
         for (int c = 0; c < from->cols; c++) {
             if (r == skip_r || c == skip_c)
                 continue;
             int nr = r - (skip_r >= 0 && r > skip_r) + (gap_r >= 0 && r >= gap_r), nc = c - (skip_c >= 0 && c > skip_c) + (gap_c >= 0 && c >= gap_c);
-            if (nr < rows && nc < cols)
+            if (nr < rows && nc < cols) {
                 memcpy(t.cell[nr * cols + nc], from->cell[r * from->cols + c], ME_CELL);
+                t.fmt[nr * cols + nc] = from->fmt[r * from->cols + c];
+            }
         }
     if (e->ntab == e->tabcap) {                                 /* (after the copying: `from` may be in the array) */
         int nc = e->tabcap ? e->tabcap * 2 : 16;
         struct me_table *nt = realloc(e->tab, (size_t)nc * sizeof(*nt));
         if (!nt) {
             free(t.cell);
+            free(t.fmt);
             return 0;
         }
         e->tab = nt;
@@ -535,6 +543,42 @@ void me_leave_table(struct mailedit *e)
 }
 
 static struct me_table *open_table(const struct mailedit *e) { return &e->tab[e->v[e->tc_at].tab - 1]; }
+
+static const uint32_t SHADE[ME_SHADES] = { 0xfff2a8, 0xc8f0c8, 0xbfdcff, 0xffd0d0, 0xe4e4e4 };
+
+uint32_t me_shade_rgb(int shade) { return shade >= 1 && shade <= ME_SHADES ? SHADE[shade - 1] : 0xffffff; }
+
+unsigned me_cell_now(const struct mailedit *e)
+{
+    return me_in_table(e) ? open_table(e)->fmt[e->tc_r * open_table(e)->cols + e->tc_c] : 0;
+}
+
+/* The looks of the open cell change: a new state of the table, so that undo has the old one. */
+void me_cell_format(struct mailedit *e, int what)
+{
+    if (!me_in_table(e))
+        return;
+    int at = e->tc_at, r = e->tc_r, c = e->tc_c;
+    const struct me_table *t = open_table(e);
+    int k = new_table(e, t, t->rows, t->cols, -1, -1, -1, -1);
+    if (!k)
+        return;
+    will_change(e, false);
+    e->v[at].tab = (uint16_t)k;
+    struct me_table *now = open_table(e);
+    memcpy(now->cell[r * now->cols + c], e->tc_buf, ME_CELL);
+    uint8_t *f = &now->fmt[r * now->cols + c];
+    if (what == ME_CELL_BOLD)
+        *f ^= ME_CF_BOLD;
+    else if (what == ME_CELL_ITALIC)
+        *f ^= ME_CF_ITALIC;
+    else if (what == ME_CELL_ALIGN)
+        *f = (uint8_t)((*f & ~(3 << 2)) | (((ME_CF_ALIGN(*f) + 1) % 3) << 2));
+    else
+        *f = (uint8_t)((*f & ~(7 << 4)) | (((ME_CF_SHADE(*f) + 1) % (ME_SHADES + 1)) << 4));
+    e->typing = false;
+    e->lw = 0;
+}
 
 static void open_cell(struct mailedit *e, int at, int r, int c)
 {
@@ -1409,8 +1453,11 @@ static void table(struct mailedit *e, struct canvas *c, int x, int y, int i, int
             bool open = e->tc_at == i && e->tc_r == r && e->tc_c == k;
             const char *text = open ? e->tc_buf : t->cell[r * t->cols + k];
             int cx = x + k * colw;
+            unsigned cf = t->fmt[r * t->cols + k];
             if (open || selected)
                 fill(c, cx, ry, cx + colw, ry + rh, open ? 0xeaf2ff : 0xb5d3ff);
+            else if (ME_CF_SHADE(cf))
+                fill(c, cx, ry, cx + colw, ry + rh, me_shade_rgb(ME_CF_SHADE(cf)));
             fill(c, cx, ry, cx + colw + s, ry + s, 0xa8b0c0);
             fill(c, cx, ry + rh, cx + colw + s, ry + rh + s, 0xa8b0c0);
             fill(c, cx, ry, cx + s, ry + rh, 0xa8b0c0);
@@ -1420,6 +1467,18 @@ static void table(struct mailedit *e, struct canvas *c, int x, int y, int i, int
             for (int ln = 0; ln < n; ln++) {
                 int from = start[ln], to = ln + 1 < n ? start[ln + 1] : len;
                 int px = cx + 6 * s, ty = ry + 3 * s + ln * lh + (lh - gh) / 2;
+                uint8_t cst = (cf & ME_CF_BOLD) ? ME_BOLD : 0;
+                if (ME_CF_ALIGN(cf)) {                          /* centred or to the right: the line's width first */
+                    int lw = 0;
+                    for (int b = from; b < to;) {
+                        int used;
+                        uint32_t cp = lm_utf8_decode(text + b, len - b, &used);
+                        b += used > 0 ? used : 1;
+                        lw += advance(cp, ME_P_TEXT, cst, 0, 0, s);
+                    }
+                    int room = colw - 12 * s - lw;
+                    px += room > 0 ? (ME_CF_ALIGN(cf) == 1 ? room / 2 : room) : 0;
+                }
                 for (int b = from;;) {
                     if (caret == (size_t)b && (b < to || ln == n - 1))
                         fill(c, px, ty - s, px + 2 * s, ty + gh + s, 0x2f7df0);
@@ -1429,8 +1488,8 @@ static void table(struct mailedit *e, struct canvas *c, int x, int y, int i, int
                     uint32_t cp = lm_utf8_decode(text + b, len - b, &used);
                     b += used > 0 ? used : 1;
                     if (cp != ' ')
-                        glyph(c, px, ty, cp, sc, 0, false, false, 0x1a1a1a);
-                    px += advance(cp, ME_P_TEXT, 0, 0, 0, s);
+                        glyph(c, px, ty, cp, sc, 0, (cf & ME_CF_BOLD) != 0, (cf & ME_CF_ITALIC) != 0, 0x1a1a1a);
+                    px += advance(cp, ME_P_TEXT, cst, 0, 0, s);
                 }
             }
         }
@@ -1685,7 +1744,20 @@ static void inline_html(const struct mailedit *e, struct str *t, int a, int end)
                 for (int r = 0; r < tb->rows; r++) {
                     puts_(t, "<tr>");
                     for (int c = 0; c < tb->cols; c++) {
-                        puts_(t, "<td style=\"border: 1px solid #a8b0c0\" valign=\"top\">");
+                        unsigned cf = tb->fmt[r * tb->cols + c];
+                        puts_(t, "<td style=\"border: 1px solid #a8b0c0");
+                        if (ME_CF_SHADE(cf)) {
+                            char bg[40];
+                            snprintf(bg, sizeof(bg), "; background-color: #%06x", me_shade_rgb(ME_CF_SHADE(cf)));
+                            puts_(t, bg);
+                        }
+                        if (ME_CF_ALIGN(cf))
+                            puts_(t, ME_CF_ALIGN(cf) == 1 ? "; text-align: center" : "; text-align: right");
+                        if (cf & ME_CF_BOLD)
+                            puts_(t, "; font-weight: bold");
+                        if (cf & ME_CF_ITALIC)
+                            puts_(t, "; font-style: italic");
+                        puts_(t, "\" valign=\"top\">");
                         if (tb->cell[r * tb->cols + c][0])
                             escaped(t, tb->cell[r * tb->cols + c]);
                         else
@@ -1804,6 +1876,7 @@ bool me_set_html(struct mailedit *e, const char *html, const uint8_t *(*get)(voi
     uint16_t link = 0;
     uint8_t col = 0, size = 0, face = 0;
     char (*cells)[ME_CELL] = NULL;                              /* of the table being read */
+    uint8_t *cfmt = NULL;                                       /* ... and their looks */
     int tr = 0, tc = 0, ncols = 0;
     bool in_cell = false;
     size_t clen = 0;
@@ -1821,18 +1894,24 @@ bool me_set_html(struct mailedit *e, const char *html, const uint8_t *(*get)(voi
             if (IS("table")) {
                 if (!shut && !cells) {
                     cells = calloc(ME_ROWS * ME_COLS, ME_CELL);
+                    cfmt = calloc(ME_ROWS * ME_COLS, 1);
                     tr = tc = ncols = 0;
                 } else if (shut && cells) {
                     int k = tr && ncols ? new_table(e, NULL, tr, ncols, -1, -1, -1, -1) : 0;
                     for (int r = 0; k && r < tr; r++)
                         for (int c = 0; c < ncols; c++)
+                        {
                             memcpy(e->tab[k - 1].cell[r * ncols + c], cells[r * ME_COLS + c], ME_CELL);
+                            e->tab[k - 1].fmt[r * ncols + c] = cfmt ? cfmt[r * ME_COLS + c] : 0;
+                        }
                     if (k) {
                         struct me_elem el = { OBJ, 0, 0, 0, 0, 0, 0, 0, (uint16_t)k };
                         put_elems(e, &el, 1);
                     }
                     free(cells);
+                    free(cfmt);
                     cells = NULL;
+                    cfmt = NULL;
                 }
             } else if (cells) {
                 if (IS("tr")) {
@@ -1842,6 +1921,27 @@ bool me_set_html(struct mailedit *e, const char *html, const uint8_t *(*get)(voi
                 } else if (IS("td")) {
                     in_cell = !shut;
                     clen = 0;
+                    if (!shut && cfmt && tr < ME_ROWS && tc < ME_COLS) {     /* its looks, as this editor wrote them */
+                        char tag[400];
+                        snprintf(tag, sizeof(tag), "%.*s", (int)LM_MIN((size_t)(end - p), sizeof(tag) - 1), p);
+                        uint8_t f = 0;
+                        if (strstr(tag, "font-weight: bold"))
+                            f |= ME_CF_BOLD;
+                        if (strstr(tag, "font-style: italic"))
+                            f |= ME_CF_ITALIC;
+                        if (strstr(tag, "text-align: center"))
+                            f |= 1 << 2;
+                        else if (strstr(tag, "text-align: right"))
+                            f |= 2 << 2;
+                        const char *bg = strstr(tag, "background-color: #");
+                        for (int q = 1; bg && q <= ME_SHADES; q++) {
+                            char want[8];
+                            snprintf(want, sizeof(want), "%06x", me_shade_rgb(q));
+                            if (!strncasecmp(bg + 19, want, 6))
+                                f |= (uint8_t)(q << 4);
+                        }
+                        cfmt[tr * ME_COLS + tc] = f;
+                    }
                     if (shut && tc < ME_COLS) {
                         tc++;                                   /* (not inside LM_MAX, which names it twice) */
                         ncols = LM_MAX(ncols, tc);
@@ -1937,6 +2037,7 @@ bool me_set_html(struct mailedit *e, const char *html, const uint8_t *(*get)(voi
         }
     }
     free(cells);
+    free(cfmt);
     e->last_para = para;
     e->cur = e->anchor = 0;
     e->lw = 0;

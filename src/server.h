@@ -178,6 +178,7 @@ struct lm_config {
     const char *calendar_cmd;   /* the calendar program, started with the compositor and shown by a click on the clock ([commands] calendar, default "mellagui-calendar") */
     struct lm_clockfmt clock;   /* how the panel's clock and the date are written (settings: clock-hours, clock-seconds, clock-date, clock-weekday, date-format) */
     bool cal_enabled;           /* a click on the clock shows the calendar (settings: cal-enabled; default true) */
+    int cal_remind;             /* the calendar reminds this many minutes before an event (settings: cal-remind; default 10) */
     int cal_week_start;         /* the calendar's first weekday: 1 Monday (default), 0 Sunday (settings: cal-week-start mon|sun) */
     bool cal_weeknum;           /* ... with ISO week numbers (settings: cal-weeks; default false) */
     int mice_caught, mice_away; /* the score of Tom's mouse hunt (settings: mice-caught, mice-away; saved) */
@@ -274,6 +275,7 @@ static inline void lm_config_defaults(struct lm_config *c)
         .clock = { .show_date = true },
         .cal_enabled = true,
         .cal_week_start = 1,
+        .cal_remind = 10,
     };
     lm_keys_defaults(&c->keys);
 }

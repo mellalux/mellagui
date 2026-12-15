@@ -1255,6 +1255,14 @@ static void build_clock(struct app *a, int x, int y, int w)
     add_radio(a, x + w / 2, y, w / 2, "... on Sunday", "cal-week-start", "sun", !strcmp(kv_get(a, "cal-week-start"), "sun"));
     y += ROW_H;
     add_check(a, x, y, w, "Show week numbers", "cal-weeks", kv_int(a, "cal-weeks", 0) != 0);
+    y += ROW_H;
+    add_note(a, x, y, w, "An event is reminded of this many minutes before it begins:");
+    y += ROW_H;
+    {
+        static const char *const lead[4] = { "5 min", "10 min", "30 min", "1 hour" }, *const val[4] = { "5", "10", "30", "60" };
+        for (int k = 0; k < 4; k++)
+            add_radio(a, x + k * w / 4, y, w / 4, lead[k], "cal-remind", val[k], !strcmp(kv_get(a, "cal-remind"), val[k]));
+    }
     y += ROW_H + 6;
     add_note(a, x, y, w, "The calendar is mellagui-calendar, started with the desktop; another program: [commands] calendar = ... in mellagui.conf.");
 }

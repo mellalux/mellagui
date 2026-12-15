@@ -31,7 +31,7 @@ struct mm_part {
 };
 
 struct mm_msg {
-    char *from, *to, *cc, *subject, *date_text, *msgid, *reply_to;       /* decoded headers (NULL when there is none) */
+    char *from, *to, *cc, *bcc, *subject, *date_text, *msgid, *reply_to;       /* decoded headers (NULL when there is none) */
     char *irt, *refs;                   /* In-Reply-To: and References: (a draft that is edited keeps them) */
     time_t date;                        /* the Date header, 0 when it cannot be read */
     char *text;                         /* the body to show, never NULL after mm_parse */
@@ -91,6 +91,7 @@ struct mm_inline {
 
 struct mm_out {
     const char *from_name, *from_addr;  /* From: Name <addr> */
+    const char *bcc;                    /* only a draft has it (NULL: no such line) */
     const char *to, *cc;                /* as typed: a comma list of "a@b.c" or "Name <a@b.c>" (names may be UTF-8) */
     const char *subject;                /* UTF-8 */
     const char *body;                   /* UTF-8, lines end LF */

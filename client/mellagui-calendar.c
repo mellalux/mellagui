@@ -73,6 +73,7 @@ struct app {
     int etop;                           /* the day's list, scrolled */
     bool typing;                        /* the field has the keys */
     char field[200];
+    int remind_min;                     /* minutes before an event that it is reminded of (cal-remind) */
     time_t reminded_min;                /* the minute the reminders were last looked at */
     char told[64][180];                 /* "uid|start" of what has been told of */
     unsigned told_n;
@@ -347,7 +348,7 @@ static void paint(struct wlwin *w)
 
 /* ---- events ---------------------------------------------------------------------------------------------------------------- */
 
-#define REMIND_LEAD 600
+
 
 /* A card of mellagui-notify (the one beside this program), not waited for. */
 static void notify(const char *title, const char *body)
@@ -388,7 +389,7 @@ static void remind(struct app *a)
     ev_load(&l);
     for (int i = 0; i < l.n; i++) {
         const struct ev *e = &l.v[i];
-        if (!ev_due(e, now, REMIND_LEAD, &occ))
+        if (!ev_due(e, now, a->remind_min * 60, &occ))
             continue;
         char key[180];
         snprintf(key, sizeof(key), "%s|%lld", e->uid, (long long)occ);
@@ -563,6 +564,7 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
             a->fmt.date_fmt = f;
     } else if (!strcmp(k, "cal-week-start")) a->week_start = strcmp(v, "sun") ? 1 : 0;
     else if (!strcmp(k, "cal-weeks")) a->weeknum = on;
+    else if (!strcmp(k, "cal-remind")) a->remind_min = atoi(v) > 0 ? atoi(v) : 10;
     else
         return;
     a->win.redraw = true;
@@ -625,7 +627,7 @@ int main(int argc, char **argv)
 
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event,
                                           .close = win_close };
-    struct app a = { .week_start = 1, .fmt = { .show_date = true } };
+    struct app a = { .week_start = 1, .remind_min = 10, .fmt = { .show_date = true } };
     int rc = 1;
     if (wlwin_connect(&a.win, "mellagui-calendar", &ops, &a) < 0)
         return 1;

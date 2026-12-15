@@ -4408,6 +4408,8 @@ static void paint_reading(struct app *a, const struct lay *L)
     int x = L->rx + 20, cw = L->rw - 40 - wlsbar_w();
     int y = L->y0 + 12;
     int sw = cw;
+    if (a->feed < 0 && a->acur < a->nacct && a->cf.tag > 0)     /* the colour mark of the account the letter is in: a bar at the left edge of the letter's head */
+        wlwin_round_fill(w, L->rx + 9, y - 4, 4, head_height(a) - 10, 2, TAG_COL[a->cf.tag - 1]);
     memset(a->abtn, 0, sizeof(a->abtn));
     {                                                           /* what is done with the letter, over it */
         static const char *const lab[5] = { "Reply", "All", "Forward", "Delete", "Move" };

@@ -25711,6 +25711,11 @@ class TestMail(Base):
                 head, _, name = rest.partition(' name=')
                 f = head.split(' ')
                 st['att'].append(dict(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=name.split(' type=')[0]))
+            elif k == 'bsatt':
+                head, _, name = rest.partition(' name=')
+                f = head.split(' ')
+                nm, _, sect = name.partition(' sect=')
+                st.setdefault('bsatt', []).append(dict(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=nm, sect=sect))
             elif k == 'text':
                 st['text'].append(rest)
             elif k == 'layout':
@@ -26232,6 +26237,78 @@ class TestMail(Base):
         self.assertIn('hello', html)
         self.assertIn('<html', html)
 
+    def test_a_sent_message_can_ask_to_be_told_of_when_no_answer_comes(self):
+        sp = self.smtp()
+        self.mail_env = {'MELLAGUI_MAIL_REMIND_UNIT': '60', 'MELLAGUI_MAIL_WATCH': '0'}
+        self.launch(extra=self.smtp_conf(sp))
+        self.online()
+        fu = os.path.join(self.home, 'data', 'mellagui', 'mail-followups')
+        REMIND = 24
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        ctl.tap(15)
+        ctl.tap(15)
+        self.typex('answer me')
+        ctl.tap(15)
+        self.typex('hello')
+        for _ in range(2):                                              # off -> 1 day -> 3 days
+            self.tool(REMIND)
+            time.sleep(0.2)
+        self.chord(29, 28)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        end = time.time() + 5
+        while time.time() < end and not os.path.exists(fu):
+            time.sleep(0.05)
+        with open(fu, encoding='utf-8') as f:
+            line = f.read().splitlines()[0].split('\t')
+        self.assertAlmostEqual(int(line[0]), time.time() + 3 * 60, delta=20)
+        self.assertTrue(line[2].startswith('<') and line[2].endswith('>'), line)
+        self.assertEqual(line[3], 'answer me')
+        self.assertEqual(os.stat(fu).st_mode & 0o77, 0)
+
+    def test_a_text_is_kept_as_a_template_and_put_into_another_message(self):
+        self.launch()
+        self.online()
+        TEMPLATE = 25
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        ctl.tap(15)
+        ctl.tap(15)
+        ctl.tap(15)
+        self.typex('thanks, i will answer soon')
+        self.wait(lambda s: s['cbody'] == 'thanks, i will answer soon')
+        self.tool(TEMPLATE)
+        m = self.menu_wait()
+        self.assertEqual([(e['label'], e['enabled']) for e in m['entries']], [('Keep this text as a template', 1), ('Forget a template...', 0)])
+        ctl.click(m['entries'][0]['x'], m['entries'][0]['y'])
+        path = os.path.join(self.d, 'cfg', 'mellagui', 'mail-templates')
+        self.wait(lambda s: 'Kept as a template' in s.get('msg-line', ''))
+        with open(path, encoding='utf-8') as f:
+            self.assertEqual(f.read(), '@@ thanks, i will answer soon\nthanks, i will answer soon\n')
+        self.assertEqual(os.stat(path).st_mode & 0o77, 0)
+        ctl.tap(1)
+        ctl.tap(1)                                                      # this message is thrown away
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        ctl.tap(15)
+        ctl.tap(15)
+        ctl.tap(15)
+        self.tool(TEMPLATE)
+        m = self.menu_wait()
+        self.assertEqual(m['entries'][0]['label'], 'thanks, i will answer soon')
+        ctl.click(m['entries'][0]['x'], m['entries'][0]['y'])
+        self.wait(lambda s: s['cbody'] == 'thanks, i will answer soon')
+        self.tool(TEMPLATE)                                             # and forgotten
+        m = self.menu_wait()
+        ctl.click(m['entries'][2]['x'], m['entries'][2]['y'])
+        m = self.menu_wait()
+        ctl.click(m['entries'][0]['x'], m['entries'][0]['y'])
+        self.wait(lambda s: 'The template is forgotten' in s.get('msg-line', ''))
+        with open(path, encoding='utf-8') as f:
+            self.assertEqual(f.read(), '')
+
     def test_a_missing_drafts_folder_is_made(self):
         self.launch(extra=self.smtp_conf(self.smtp()), FAKE_IMAP_NO_DRAFTS='1')
         self.online()
@@ -26580,6 +26657,18 @@ class TestMail(Base):
         self.assertTrue(self.sent('UID MOVE 104 "R&AOQ-mps"'), self.requests('MOVE'))
         with open(path) as f:
             self.assertIn('gen4@example.com', f.read())
+
+    def test_a_letter_goes_to_the_junk_folder_from_its_menu(self):
+        self.launch(size='900x470')
+        st = self.online()
+        row = [m for m in self.wait(lambda s: s['state']['nmsgs'] == '6')['msgs'] if m['subject'] == 'Generated 4'][0]
+        self.right_click(self.win_x() + row['x'] + 40, self.win_y() + row['y'] + 20)
+        m = self.menu_state()
+        self.assertEqual(m['entries'][8]['label'], 'Junk')
+        self.assertEqual(m['entries'][8]['enabled'], 1)
+        ctl.click(m['entries'][8]['x'], m['entries'][8]['y'])
+        self.wait(lambda s: s['state']['nmsgs'] == '5')
+        self.assertTrue(self.sent('UID MOVE 104 "R&AOQ-mps"'), self.requests('MOVE'))
 
     def test_a_rule_can_have_two_conditions_and_work_in_another_folder(self):
         self.launch(size='900x470')
@@ -27135,6 +27224,44 @@ esac
             self.assertEqual(f.read().strip(), 'RT-2')                  # the new refresh token is kept in its place
         self.assertEqual(os.stat(rt).st_mode & 0o77, 0)
 
+    def test_a_message_with_no_answer_is_told_of_by_the_watcher_when_it_is_due(self):
+        d = tempfile.mkdtemp(prefix='watch-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        drop, run, told = os.path.join(d, 'drop'), os.path.join(d, 'run'), os.path.join(d, 'told')
+        cfg, data = os.path.join(d, 'cfg', 'mellagui'), os.path.join(d, 'data', 'mellagui')
+        for q in (drop, run, cfg, data):
+            os.makedirs(q, mode=0o700)
+        extra = os.path.join(d, 'answer.eml')
+        with open(extra, 'w', newline='') as f:                         # a letter that answers "<asked-1@x>"
+            f.write('From: Kati <x@y.org>\r\nTo: test@example.com\r\nSubject: Re: asked one\r\nIn-Reply-To: <asked-1@x>\r\nDate: Sun, 13 Dec 2026 10:00:00 +0000\r\n\r\nYes\r\n')
+        port = self.server(FAKE_IMAP_EXTRA=extra, FAKE_IMAP_NOIDLE='1')
+        with open(os.path.join(cfg, 'mail.conf'), 'w') as f:
+            f.write('[Home]\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\n' % port)
+        with open(os.open(os.path.join(cfg, 'mail-password'), os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
+            f.write('secret\n')
+        key = 'test@127.0.0.1:%d' % port
+        fu = os.path.join(data, 'mail-followups')
+        with open(fu, 'w') as f:
+            f.write('%d\t%s\t<asked-1@x>\tasked one\n%d\t%s\t<asked-2@x>\tasked two\n%d\t%s\t<later@x>\tnot due\n' % (
+                time.time() - 5, key, time.time() - 5, key, time.time() + 9999, key))
+        script = os.path.join(d, 'notify')
+        with open(script, 'w') as f:
+            f.write('#!/bin/sh\nprintf "%%s|%%s\\n" "$5" "$6" >> %s\n' % told)
+        os.chmod(script, 0o755)
+        open(os.path.join(run, 'wayland-t'), 'w').close()
+        env = dict(os.environ, XDG_CONFIG_HOME=os.path.dirname(cfg), XDG_DATA_HOME=os.path.dirname(data), XDG_STATE_HOME=os.path.join(d, 'state'), XDG_RUNTIME_DIR=run,
+                   WAYLAND_DISPLAY='wayland-t', MELLAGUI_MAIL_WATCH_MS='200', MELLAGUI_MAIL_NOTIFY=script)
+        p = subprocess.Popen([os.path.join(ROOT, 'build', 'mellagui-mail'), '--watch'], env=env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        end = time.time() + 10
+        while time.time() < end and not os.path.exists(told):
+            time.sleep(0.05)
+        time.sleep(0.5)
+        with open(told, encoding='utf-8') as f:
+            self.assertEqual(f.read().splitlines(), ['No answer yet|asked two'])      # the answered one is dropped without a word; the one not due stays
+        with open(fu) as f:
+            self.assertEqual([l.split('\t')[2] for l in f.read().splitlines()], ['<later@x>'])
+
     def test_new_mail_is_told_of_at_once_with_idle(self):
         self.watch_run(every='30000')                                   # (a look round is 30 s off: only IDLE can tell in time)
         with open(self.log) as f:
@@ -27365,7 +27492,7 @@ esac
             return [f for f in s['folders'] if f['name'] == name][0]
         self.right_click(*middle(row(st, 'Generated 5')))
         m = self.menu_state()
-        self.assertEqual([e['label'] for e in m['entries']], ['Open', 'Read / unread', 'Star', 'Move to...  M', 'Delete', 'Save as file', 'Block sender', 'Print...'])
+        self.assertEqual([e['label'] for e in m['entries']], ['Open', 'Read / unread', 'Star', 'Move to...  M', 'Delete', 'Save as file', 'Block sender', 'Print...', 'Junk'])
         ctl.click(m['entries'][3]['x'], m['entries'][3]['y'])
         st = self.wait(lambda s: s['state']['prompt'] == 'move' and 'mv' in s)
         self.assertNotIn('INBOX', st['mv'])
@@ -27800,16 +27927,52 @@ esac
         self.assertTrue(self.sent('BODY.PEEK[]<0.700>'), self.requests('FETCH'))
         ctl.tap(KEYCODES['f'])                                           # forwarding is not offered on half a letter
         self.wait(lambda s: s['state']['prompt'] == 'none')
-        a = st['att'][0]
+        st = self.wait(lambda s: len(s.get('bsatt', [])) == 1)
+        a = st['bsatt'][0]
         self.assertEqual(a['name'], 'data.bin')
-        self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)           # the file chip: the whole letter comes, then the file is saved
+        self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)           # the file chip: only that part comes, and it is saved
         path = os.path.join(self.home, 'Downloads', 'data.bin')
         end = time.time() + 6
         while time.time() < end and not os.path.exists(path):
             time.sleep(0.05)
         with open(path, 'rb') as f:
             self.assertEqual(f.read(), blob)
-        st = self.wait(lambda s: 'attrest' not in s and [a['name'] for a in s.get('att', [])] == ['data.bin'])
+        self.assertFalse(self.sent('UID FETCH 107 (UID BODY.PEEK[])'), self.requests('FETCH'))       # only the file came, not the whole letter
+        self.assertEqual([a['name'] for a in self.state()['bsatt']], ['data.bin'])
+
+    def test_one_file_of_a_big_letter_is_fetched_alone_by_its_section(self):
+        import base64
+        blob = bytes((i * 11) % 256 for i in range(30000))
+        other = bytes((i * 5) % 256 for i in range(20000))
+        enc = lambda b: base64.encodebytes(b).decode().replace('\n', '\r\n')
+        big = ('From: Big <big@x.org>\r\nTo: test@example.com\r\nSubject: Big two\r\nDate: Sun, 13 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n'
+               'Content-Type: multipart/mixed; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nThe words come first.\r\n--b\r\n'
+               'Content-Type: application/octet-stream; name="one.bin"\r\nContent-Disposition: attachment; filename="one.bin"\r\nContent-Transfer-Encoding: base64\r\n\r\n'
+               + enc(other) + '--b\r\n'
+               'Content-Type: application/octet-stream; name="two.bin"\r\nContent-Disposition: attachment; filename="two.bin"\r\nContent-Transfer-Encoding: base64\r\n\r\n'
+               + enc(blob) + '--b--\r\n')
+        extra = os.path.join(tempfile.mkdtemp(prefix='big-', dir=tmp), 'big.eml')
+        with open(extra, 'w', newline='') as f:
+            f.write(big)
+        self.mail_env = {'MELLAGUI_MAIL_LARGE': '4000', 'MELLAGUI_MAIL_FIRST': '700'}
+        self.launch(FAKE_IMAP_EXTRA=extra, size='900x470')
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Big two')
+        st = self.wait(lambda s: len(s.get('bsatt', [])) == 2)
+        self.assertEqual([a['name'] for a in st['bsatt']], ['one.bin', 'two.bin'])
+        self.assertEqual([a['sect'] for a in st['bsatt']], ['2', '3'])
+        a = st['bsatt'][1]
+        self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)
+        path = os.path.join(self.home, 'Downloads', 'two.bin')
+        end = time.time() + 6
+        while time.time() < end and not os.path.exists(path):
+            time.sleep(0.05)
+        time.sleep(0.2)
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), blob)
+        self.assertTrue(self.sent('BODY.PEEK[3]'), self.requests('FETCH'))
+        self.assertFalse(self.sent('UID FETCH 107 (UID BODY.PEEK[])'), self.requests('FETCH'))      # the whole letter never came
+        self.assertFalse(os.path.exists(os.path.join(self.home, 'Downloads', 'one.bin')))
 
     def test_an_invitation_goes_into_the_calendar(self):
         invite = ('From: Boss <boss@x.org>\r\nTo: test@example.com\r\nSubject: Meet\r\nDate: Sun, 13 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n'
@@ -27923,6 +28086,36 @@ esac
         self.assertEqual(env, ['test@example.com', 'bob@x.org', 'carl@z.net'])
         self.assertIsNone(msg['Bcc'])
         self.assertEqual(msg['To'], 'bob@x.org')
+
+    def test_a_message_that_was_not_sent_comes_back_after_the_window_was_closed(self):
+        self.mail_env = {'MELLAGUI_MAIL_AUTOSAVE_MS': '200'}
+        p = self.launch()
+        self.online()
+        keep = os.path.join(self.d, 'cfg', 'mellagui', 'mail-compose')
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        ctl.tap(15)
+        ctl.tap(15)
+        self.typex('later')
+        ctl.tap(15)
+        self.typex('half way')
+        end = time.time() + 6
+        while time.time() < end and not (os.path.exists(keep) and 'half way' in open(keep).read()):
+            time.sleep(0.05)
+        with open(keep) as f:
+            self.assertIn('subject=later', f.read())
+        self.assertEqual(os.stat(keep).st_mode & 0o77, 0)
+        p.terminate()                                                   # the window goes with the message not sent
+        p.wait()
+        self.window_gone()
+        self.launch(again=True, conf=False)
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose', timeout=15)
+        st = self.wait(lambda s: s.get('cto') == 'bob@x.org' and s.get('csubj') == 'later' and 'half way' in s.get('cbody', ''))
+        ctl.tap(1)                                                      # thrown away (twice: it asks first)
+        ctl.tap(1)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        self.assertFalse(os.path.exists(keep))
 
     def test_a_draft_is_saved_edited_and_sent(self):
         sp = self.smtp()
@@ -28049,7 +28242,7 @@ esac
         got = os.path.join(bind, 'got')
         lp = os.path.join(bind, 'lp')
         with open(lp, 'w') as f:
-            f.write('#!/bin/sh\necho "$@" > %s.args\ncp "$3" %s.text\necho "request id is Lab-9 (1 file(s))"\n' % (got, got))
+            f.write('#!/bin/sh\necho "$@" > %s.args\nfor last; do :; done\ncp "$last" %s.text\necho "request id is Lab-9 (1 file(s))"\n' % (got, got))
         os.chmod(lp, 0o755)
         self.mail_env = {'PATH': bind + ':' + os.environ['PATH']}
         self.launch(size='900x470')
@@ -28067,6 +28260,47 @@ esac
         self.assertIn('Subject: Hello there', text)
         self.assertIn('From: ', text)
         self.assertFalse([n for n in os.listdir(os.environ['XDG_RUNTIME_DIR']) if n.startswith('mellagui-print-')])    # (the file is gone)
+        ls = os.path.join(bind, 'lpstat')                               # two printers: Ctrl+P asks which
+        with open(ls, 'w') as f:
+            f.write('#!/bin/sh\nif [ "$1" = "-d" ]; then echo "system default destination: Office"; else\n'
+                    'echo "printer Office is idle.  enabled since Tue 15 Dec 2026"\necho "printer Lab is idle.  enabled since Tue 15 Dec 2026"; fi\n')
+        os.chmod(ls, 0o755)
+        os.unlink(got + '.args')
+        self.chord(29, 25)
+        m = self.menu_wait()
+        self.assertEqual([e['label'] for e in m['entries']], ['Office  (default)', 'Lab'])
+        ctl.click(m['entries'][1]['x'], m['entries'][1]['y'])
+        self.wait(lambda s: os.path.exists(got + '.args'))
+        time.sleep(0.2)
+        with open(got + '.args') as f:
+            self.assertIn('-d Lab', f.read())
+
+    def test_a_letter_that_is_a_page_is_printed_as_it_looks(self):
+        bind = tempfile.mkdtemp(prefix='bin-', dir=tmp)
+        got = os.path.join(bind, 'got')
+        lp = os.path.join(bind, 'lp')
+        with open(lp, 'w') as f:
+            f.write('#!/bin/sh\necho "$@" > %s.args\nn=0\nfor x; do case "$x" in *.png) n=$((n+1)); cp "$x" %s.$n.png;; esac; done\necho "request id is Lab-3 (1 file(s))"\n' % (got, got))
+        os.chmod(lp, 0o755)
+        port, asked = self.web()
+        self.mail_env = {'PATH': bind + ':' + os.environ['PATH']}
+        self.launch(FAKE_IMAP_EXTRA=self.newsletter(port), size='900x470')
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'News page')
+        self.wait(lambda s: s.get('html', {}).get('view') == '1' and s.get('himg'))
+        self.chord(29, 25)
+        self.wait(lambda s: 'as it looks' in s.get('msg-line', ''))
+        with open(got + '.args') as f:
+            args = f.read()
+        self.assertIn('fit-to-page', args)
+        self.assertIn('-t News page', args)
+        with open(got + '.1.png', 'rb') as f:
+            head = f.read(24)
+        self.assertEqual(head[:8], b'\x89PNG\r\n\x1a\n')
+        import struct
+        self.assertEqual(struct.unpack('>II', head[16:24]), (1520, 2150))
+        self.assertEqual(self.state()['state']['prompt'], 'none')
+        self.assertFalse([n for n in os.listdir(os.environ['XDG_RUNTIME_DIR']) if n.startswith('mellagui-print-')])
 
     def test_a_picture_of_a_page_is_saved_and_a_page_can_be_dark(self):
         port, asked = self.web()

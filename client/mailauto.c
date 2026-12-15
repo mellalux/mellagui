@@ -76,7 +76,7 @@ const char *mailauto_note(const char *s)
     if (in_list(" gmail.com googlemail.com imap.gmail.com ", s))
         return "Google needs an app password: myaccount.google.com/apppasswords";
     if (in_list(" outlook.com hotmail.com live.com msn.com outlook.office365.com ", s))
-        return "Microsoft asks for OAuth2, which Mail cannot do yet.";
+        return "Microsoft wants a sign-in with its page: use the Outlook button of the Add card.";
     if (in_list(" yahoo.com ymail.com imap.mail.yahoo.com ", s))
         return "Yahoo needs an app password (Account security).";
     if (in_list(" icloud.com me.com mac.com imap.mail.me.com ", s))

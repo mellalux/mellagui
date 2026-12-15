@@ -24,6 +24,7 @@
 #include <unistd.h>
 
 #include "imap.h"
+#include "mailoauth.h"
 #include "mailmsg.h"
 #include "mailnet.h"
 
@@ -638,6 +639,28 @@ static void login_cap_done(struct imap *c, bool ok, const char *text, const stru
         return;
     if (imap_has(c, "LOGINDISABLED")) {
         fail(c, "The server does not allow a login without encryption (use SSL/TLS or STARTTLS)");
+        return;
+    }
+    const char *tok = oauth_token_of(c->pass);
+    if (tok) {                                                  /* a Microsoft account: SASL XOAUTH2 with the access token */
+        if (!imap_has(c, "AUTH=XOAUTH2")) {
+            fail(c, "The server does not take a sign-in with a Microsoft account");
+            return;
+        }
+        size_t rl = 0;
+        char *raw = oauth_xoauth2(c->user, tok, &rl);
+        char *b = raw ? malloc(rl * 2 + 16) : NULL;
+        if (!b) {
+            free(raw);
+            fail(c, "Out of memory");
+            return;
+        }
+        mailnet_b64((const uint8_t *)raw, rl, b);
+        enqueue(c, login_done, NULL, b, "AUTHENTICATE XOAUTH2", true);
+        explicit_bzero(raw, rl);
+        explicit_bzero(b, strlen(b));
+        free(raw);
+        free(b);
         return;
     }
     if (imap_has(c, "AUTH=PLAIN")) {

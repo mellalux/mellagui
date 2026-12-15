@@ -11,6 +11,7 @@ The mailbox lives in memory and is shared by the connections. Environment:
     FAKE_IMAP_COUNT                   the number of messages in INBOX (default 6; the extra ones are small generated ones)
     FAKE_IMAP_NOMOVE=1                no MOVE capability (the client has to COPY, flag and expunge)
     FAKE_IMAP_LOGINONLY=1             no AUTH=PLAIN (LOGIN is the only way)
+    FAKE_IMAP_OAUTH=tok1,tok2         only AUTH=XOAUTH2, and only with one of these access tokens (the log shows which: XOAUTH2 ok TOKEN)
     FAKE_IMAP_CHUNK=N                 the answers go out N bytes at a time (a client that cuts reads anywhere)
     FAKE_IMAP_DROP_AFTER=N            the connection is closed after the Nth command (a line that dies)
     FAKE_IMAP_DELIVER=DIR             new mail: a file put into DIR goes into INBOX at the next NOOP, or at once during IDLE
@@ -166,7 +167,7 @@ class H(socketserver.StreamRequestHandler):
             self.wfile.flush()
 
     def caps(self):
-        c = 'IMAP4rev1 UIDPLUS LITERAL+ ' + ('' if os.environ.get('FAKE_IMAP_LOGINONLY') else 'AUTH=PLAIN ') + ('' if os.environ.get('FAKE_IMAP_NOMOVE') else 'MOVE ') + ('' if os.environ.get('FAKE_IMAP_NOIDLE') else 'IDLE ')
+        c = 'IMAP4rev1 UIDPLUS LITERAL+ ' + ('AUTH=XOAUTH2 ' if os.environ.get('FAKE_IMAP_OAUTH') else '' if os.environ.get('FAKE_IMAP_LOGINONLY') else 'AUTH=PLAIN ') + ('' if os.environ.get('FAKE_IMAP_NOMOVE') else 'MOVE ') + ('' if os.environ.get('FAKE_IMAP_NOIDLE') else 'IDLE ')
         return c.strip()
 
     def handle(self):
@@ -238,6 +239,20 @@ class H(socketserver.StreamRequestHandler):
                 self.user = USER
                 return '%s OK [CAPABILITY %s] logged in\r\n' % (tag, self.caps())
             return '%s NO [AUTHENTICATIONFAILED] wrong user or password\r\n' % tag
+        if verb == 'AUTHENTICATE' and args.upper() == 'XOAUTH2':
+            self.out('+ \r\n')
+            resp = self.rfile.readline().decode().strip()
+            try:
+                parts = base64.b64decode(resp).decode('utf-8').split('\x01')
+                u, tok = parts[0][len('user='):], parts[1][len('auth=Bearer '):]
+            except Exception:
+                return '%s BAD bad response\r\n' % tag
+            if u == USER and tok in os.environ.get('FAKE_IMAP_OAUTH', '').split(','):
+                log('XOAUTH2 ok ' + tok)
+                self.user = u
+                return '%s OK [CAPABILITY %s] logged in\r\n' % (tag, self.caps())
+            log('XOAUTH2 refused ' + tok)
+            return '%s NO [AUTHENTICATIONFAILED] token refused\r\n' % tag
         if verb == 'AUTHENTICATE':
             self.out('+ \r\n')
             resp = self.rfile.readline().decode().strip()

@@ -60,11 +60,25 @@ class H(socketserver.StreamRequestHandler):
             if verb == 'EHLO':
                 out = '250-fake.example\r\n250-8BITMIME\r\n'
                 if not os.environ.get('FAKE_SMTP_NOAUTH'):
-                    out += '250-AUTH %s\r\n' % ('LOGIN' if os.environ.get('FAKE_SMTP_LOGINONLY') else 'PLAIN LOGIN')
+                    out += '250-AUTH %s\r\n' % ('XOAUTH2' if os.environ.get('FAKE_SMTP_OAUTH') else 'LOGIN' if os.environ.get('FAKE_SMTP_LOGINONLY') else 'PLAIN LOGIN')
                 self.say(out + '250 SIZE 10240000\r\n')
             elif verb == 'AUTH':
                 parts = l.split(' ')
                 mech = parts[1].upper() if len(parts) > 1 else ''
+                if mech == 'XOAUTH2' and len(parts) > 2 and os.environ.get('FAKE_SMTP_OAUTH'):
+                    try:
+                        f = base64.b64decode(parts[2]).decode().split('\x01')
+                        u, p = f[0][len('user='):], f[1][len('auth=Bearer '):]
+                    except Exception:
+                        self.say('501 bad\r\n')
+                        continue
+                    if u == USER and p in os.environ['FAKE_SMTP_OAUTH'].split(','):
+                        authed = True
+                        log('XOAUTH2 ok ' + p)
+                        self.say('235 2.7.0 welcome\r\n')
+                    else:
+                        self.say('535 5.7.8 token refused\r\n')
+                    continue
                 if mech == 'PLAIN' and len(parts) > 2 and not os.environ.get('FAKE_SMTP_LOGINONLY'):
                     try:
                         _, u, p = base64.b64decode(parts[2]).decode().split('\0')

@@ -25738,6 +25738,8 @@ class TestMail(Base):
                 st.setdefault('tagsw', {})[v[0]] = v[1:]
             elif k == 'acctag':
                 st.setdefault('acctag', {})[int(rest.split()[0])] = int(rest.split()[1])
+            elif k == 'gbar':
+                st[k] = [int(x) for x in rest.split()]
             elif k == 'fromdot':
                 st[k] = [int(x) for x in rest.split()]
             elif k in ('nosec', 'stacct', 'outtab', 'gmail', 'klink', 'outlook', 'stadd', 'googlep'):
@@ -26633,6 +26635,30 @@ class TestMail(Base):
         self.assertTrue(self.sent('SINCE 4-Jul-2003 UNSEEN'), self.requests('SEARCH'))
         ask('subject:hello before:2003-07-02', ['Hello there'])
         ask('subject:hello since:2003-07-02', [])
+
+    def test_what_a_search_finds_wears_the_colour_of_the_account(self):
+        blue = (0x4a, 0x8b, 0xe0)
+        self.launch(extra='color=6\n')
+        st = self.online()
+        win = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        x, y, w, h = st['find']
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s['search']['open'] == '1' and s['search']['focus'] == '1')
+        self.typex('hello')
+        self.chord(29, 28)                                              # Ctrl+Enter: every folder
+        st = self.wait(lambda s: s['state']['prompt'] == 'global' and s['gsearch']['run'] == '0' and s['gsearch']['n'] == '2')
+        ppm = ctl.dump(os.path.join(tmp, 'search-colour2.ppm'))
+        self.assertEqual(ppm.px(win['x'] + st['gbar'][0] + 1, win['y'] + st['gbar'][1]), blue)
+        ctl.tap(1)                                                      # Esc: the card closes; the search of the folder is next
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s['search']['open'] == '1' and s['search']['focus'] == '1')
+        self.typex('hello')
+        ctl.tap(28)
+        st = self.wait(lambda s: s['search']['found'] == '1' and len(s['msgs']) >= 1)
+        m = st['msgs'][0]
+        ppm = ctl.dump(os.path.join(tmp, 'search-colour.ppm'))
+        self.assertEqual(ppm.px(win['x'] + m['x'] + 6, win['y'] + m['y'] + m['h'] // 2), blue)      # a row of the found ones
 
     def test_every_folder_is_searched_and_a_hit_is_opened_in_its_folder(self):
         self.launch()

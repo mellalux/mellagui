@@ -25970,8 +25970,8 @@ class TestMail(Base):
         st = self.wait(lambda s: s['state']['prompt'] == 'account')
         self.assertEqual(st['state']['pwfile'], '0')
         self.type('wrong')
-        for _ in range(3):
-            ctl.tap(15)                                                 # Tab: server, name, the check box
+        for _ in range(4):
+            ctl.tap(15)                                                 # Tab: server, port, name, the check box
         ctl.tap(57)                                                     # Space: remember it
         ctl.tap(28)                                                     # Enter
         self.wait(lambda s: s['state']['phase'] == 'failed')
@@ -25979,7 +25979,7 @@ class TestMail(Base):
         ctl.tap(self.F5)                                                # the card again (the host is there)
         self.wait(lambda s: s['state']['prompt'] == 'account')
         self.type('secret')
-        for _ in range(3):
+        for _ in range(4):
             ctl.tap(15)
         ctl.tap(57)
         ctl.tap(28)
@@ -28553,6 +28553,55 @@ esac
         self.run_conf(conf)
         self.inbox(9, 1)                                                # the one used last
 
+    def drag_mouse(self, x0, y0, x1, y1):
+        """The left button down at (x0, y0) of the mail window, the pointer taken to (x1, y1), the button up."""
+        w = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        ctl.abs(w['x'] + x0, w['y'] + y0)
+        time.sleep(0.1)
+        ctl.button(272, True)
+        for k in range(1, 6):
+            ctl.abs(w['x'] + x0 + (x1 - x0) * k // 5, w['y'] + y0 + (y1 - y0) * k // 5)
+            time.sleep(0.05)
+        ctl.button(272, False)
+
+    def test_accounts_are_put_in_another_order_with_the_mouse(self):
+        conf = self.two_accounts()
+        self.run_conf(conf)
+        st = self.inbox(6, 0)
+        home, work = st['acct']
+        self.click(work['x'] + 40, work['y'] + work['h'] // 2)                 # (a click is still a click: it goes there)
+        st = self.inbox(9, 1)
+        home, work = st['acct']
+        self.drag_mouse(work['x'] + 40, work['y'] + work['h'] // 2, home['x'] + 40, home['y'] + 3)      # Work onto the upper half of Home's header
+        st = self.wait(lambda s: [x['name'] for x in s['acct']] == ['Work', 'Home'])
+        self.assertEqual(st['accounts']['cur'], '0')                           # (the one in use is still the one in use)
+        with open(conf) as f:
+            text = f.read()
+        self.assertLess(text.index('[Work]'), text.index('[Home]'))
+        self.assertIn('last=Work', text)
+
+    def test_folders_with_folders_inside_fold_and_are_put_in_another_order(self):
+        self.launch(FAKE_IMAP_FOLDERS='Work,Work/Alpha,Work/Beta,Zed')
+        st = self.online()
+        names = lambda s: [f['name'] for f in s['folders']]
+        self.assertEqual([n for n in names(st) if n.startswith('Work')], ['Work', 'Work/Alpha', 'Work/Beta'])
+        f = [f for f in st['folders'] if f['name'] == 'Work'][0]
+        self.click(f['x'] + 15, f['y'] + f['h'] // 2)                          # the triangle: the folders inside are folded away
+        st = self.wait(lambda s: 'Work/Alpha' not in names(s))
+        self.assertIn('Work', names(st))
+        self.assertIn('Zed', names(st))
+        f = [f for f in st['folders'] if f['name'] == 'Work'][0]
+        self.click(f['x'] + 15, f['y'] + f['h'] // 2)
+        st = self.wait(lambda s: 'Work/Alpha' in names(s))
+        alpha = [f for f in st['folders'] if f['name'] == 'Work/Alpha'][0]
+        beta = [f for f in st['folders'] if f['name'] == 'Work/Beta'][0]
+        self.drag_mouse(beta['x'] + 70, beta['y'] + beta['h'] // 2, alpha['x'] + 70, alpha['y'] + 3)      # Beta above Alpha
+        st = self.wait(lambda s: [n for n in names(s) if n.startswith('Work/')] == ['Work/Beta', 'Work/Alpha'])
+        with open(os.path.join(self.d, 'cfg', 'mellagui', 'mail-folder-order')) as f:
+            text = f.read()
+        self.assertLess(text.index('Work/Beta'), text.index('Work/Alpha'))
+        self.assertEqual(names(st)[names(st).index('Work') + 1], 'Work/Beta')            # (they stay under their folder)
+
     def test_an_account_is_added_from_the_list_and_removed(self):
         self.launch(size='1100x440')                                    # (a low window: the card is tighter, and its buttons stay above the dock)
         d, log = self.d, self.log
@@ -28573,6 +28622,7 @@ esac
         self.typex('127.0.0.1')
         self.chord(42, 39)                                              # ":"
         self.typex(str(port2))
+        ctl.tap(15)                                                     # (the port field: the number typed after the colon goes there)
         ctl.tap(15)
         self.typex('work')
         st = self.state()
@@ -28613,7 +28663,8 @@ esac
         self.chord(42, 39)
         self.typex(str(sp))
         self.click(*self.state()['nosec'])                              # ... without TLS
-        ctl.tap(15)                                                     # Tab: the user name stays empty
+        ctl.tap(15)                                                     # Tab: the port (the number typed after the colon) ...
+        ctl.tap(15)                                                     # ... the user name stays as it is made (grey)
         ctl.tap(15)
         self.typex('joe')                                               # the name
         ctl.tap(15)

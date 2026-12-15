@@ -16,6 +16,7 @@ The mailbox lives in memory and is shared by the connections. Environment:
     FAKE_IMAP_DROP_AFTER=N            the connection is closed after the Nth command (a line that dies)
     FAKE_IMAP_DELIVER=DIR             new mail: a file put into DIR goes into INBOX at the next NOOP, or at once during IDLE
     FAKE_IMAP_NOIDLE=1                no IDLE capability
+    FAKE_IMAP_FOLDERS=A,A/b,C         more empty folders (the delimiter is /)
 """
 import base64
 import os
@@ -95,6 +96,8 @@ def fresh():
             inbox.append(dict(raw=f.read(), flags=set()))
     box = {'INBOX': inbox, 'Sent': [dict(raw=msg('test@example.com', 'anne@example.com', 'Re: Hello there', 'Thanks.\r\n'), flags={'\\Seen'})],
            'Trash': [], 'Drafts': [], 'R\xe4mps': [dict(raw=msg('spam@example.com', 'test@example.com', 'Buy now', 'Cheap.\r\n'), flags=set())]}
+    for extra_name in filter(None, os.environ.get('FAKE_IMAP_FOLDERS', '').split(',')):      # more (empty) folders: 'A,A/b' = a folder with one inside
+        box.setdefault(extra_name, [])
     if os.environ.get('FAKE_IMAP_NO_DRAFTS'):              # an account where nobody has made the folder yet
         del box['Drafts']
     if os.environ.get('FAKE_IMAP_NO_SENT'):

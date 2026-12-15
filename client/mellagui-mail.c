@@ -163,6 +163,8 @@ struct app {
     /* the folders and the messages */
     struct imap_folder *fo;
     int nfo, fsel, ftop;
+    char fshut[32][256];                /* the folders that are folded away (their path on the server): what is inside them is not listed; this account only */
+    int nfshut;
     char gshut[16][160];                /* the groups of feeds that are folded away (the whole name: "Outer/Inner") */
     int ngshut;
     int ntop, nsb_grab;                 /* the News box under the folders: its feeds scrolled */
@@ -229,6 +231,9 @@ struct app {
     bool dg_on;                         /* the pointer has gone far enough from where it was pressed */
     bool dg_keep;                       /* pressed on one of the chosen ones: they stay chosen for a drag, a mere click leaves only this one */
     int dg_x, dg_y;
+    int adr, fdr;                       /* an account header / a folder that the button went down on (-1: none): it is moved when the pointer has gone far */
+    bool rdr_on;
+    int rdr_x, rdr_y;
     int mv_top, mv_sel, mv_hover, mv_bhover, mv_bdown, mv_grab;
     bool mv_held;
     int want_acct;                      /* the letter a notification's click asked for: its account and uid (0: none) */
@@ -316,6 +321,9 @@ struct app {
     struct box klink;                   /* the address of the app passwords page on the "Add account" card (w 0: not shown) */
     int f_tab;                          /* the card's page: 0 incoming, 1 outgoing */
     char f_shost[220], f_suser[200], f_fname[120], f_addr[200], f_err[160];
+    char f_port[8], f_sport[8];         /* the ports of the two pages: their own fields, made from the security chosen until one is typed */
+    char f_auto[6][220];                /* what the card last put into each automatic field (AF_*) */
+    unsigned f_own;                     /* bit i: the field AF_i holds the user's own value; else it follows what it is made from */
     struct mailauto au;                 /* the servers being looked for (the card's server field was empty) */
     bool f_gmail;                       /* the simple card's choice: Gmail, or any other */
     int f_ssec, f_sent;                 /* outgoing security, "keep a copy in Sent": -1 = not chosen (the usual one is shown) */
@@ -725,12 +733,57 @@ static int folder_rank(const struct imap_folder *f)
     return 10;
 }
 
-static int folder_cmp(const void *x, const void *y)
+static int folder_cmp_default(const struct imap_folder *p, const struct imap_folder *q)
 {
-    const struct imap_folder *p = x, *q = y;
     int d = folder_rank(p) - folder_rank(q);
     return d ? d : strcasecmp(p->name, q->name);
 }
+
+/* The order the user gave (dragging folders): paths in the order they go; a folder is put among its brothers by it, those it does not name come after, in the usual order. */
+static char (*g_ord)[256];
+static int g_nord;
+
+static int ord_pos(const char *path, size_t n)
+{
+    for (int i = 0; i < g_nord; i++)
+        if (strlen(g_ord[i]) == n && !strncmp(g_ord[i], path, n))
+            return i;
+    return -1;
+}
+
+static int folder_cmp(const void *x, const void *y)
+{
+    const struct imap_folder *p = x, *q = y;
+    char dl = p->delim ? p->delim : q->delim;
+    if (!g_nord || !dl)
+        return folder_cmp_default(p, q);
+    size_t i = 0;
+    for (;;) {                                                  /* the first part of the two paths in which they differ */
+        const char *ep = strchr(p->path + i, dl), *eq = strchr(q->path + i, dl);
+        size_t lp = ep ? (size_t)(ep - p->path) : strlen(p->path), lq = eq ? (size_t)(eq - q->path) : strlen(q->path);
+        if (lp == lq && !strncmp(p->path, q->path, lp)) {
+            if (!ep || !eq)
+                return (ep != NULL) - (eq != NULL);             /* one is the other's parent: the parent first */
+            i = lp + 1;
+            continue;
+        }
+        int a = ord_pos(p->path, lp), b = ord_pos(q->path, lq);
+        if (a >= 0 && b >= 0)
+            return a - b;
+        if (a >= 0 || b >= 0)
+            return a >= 0 ? -1 : 1;
+        return folder_cmp_default(p, q);
+    }
+}
+
+struct lay;
+static bool folder_has_children(const struct app *a, int i);
+static int folder_at(const struct app *a, const struct lay *L, double x, double y);
+static int frow_y(const struct app *a, const struct lay *L, int i);
+static int folder_by_path(const struct app *a, const char *path);
+static bool folder_drop(const struct app *a, const struct lay *L, double x, double y, int *sib, bool *after);
+static int account_drop(const struct app *a, const struct lay *L, double x, double y);
+static void account_row_click(struct app *a, int k);
 
 static int folder_depth(const struct imap_folder *f)
 {
@@ -740,6 +793,45 @@ static int folder_depth(const struct imap_folder *f)
             if (*s == f->delim)
                 d++;
     return d;
+}
+
+/* Folders inside a folder that is folded away are not in the list. */
+static bool folder_shut(const struct app *a, int i)
+{
+    for (int k = 0; k < a->nfshut; k++)
+        if (!strcmp(a->fshut[k], a->fo[i].path))
+            return true;
+    return false;
+}
+
+static bool folder_hidden(const struct app *a, int i)
+{
+    const struct imap_folder *f = &a->fo[i];
+    for (int k = 0; k < a->nfshut && f->delim; k++) {
+        size_t n = strlen(a->fshut[k]);
+        if (!strncmp(f->path, a->fshut[k], n) && f->path[n] == f->delim)
+            return true;
+    }
+    return false;
+}
+
+/* The place of folder i among the folders that are listed; -1 when it is folded away. */
+static int folder_row(const struct app *a, int i)
+{
+    if (i < 0 || i >= a->nfo || folder_hidden(a, i))
+        return -1;
+    int r = 0;
+    for (int k = 0; k < i; k++)
+        r += !folder_hidden(a, k);
+    return r;
+}
+
+static int folder_rows(const struct app *a)
+{
+    int r = 0;
+    for (int k = 0; k < a->nfo; k++)
+        r += !folder_hidden(a, k);
+    return r;
 }
 
 static const char *folder_leaf(const struct imap_folder *f)
@@ -1160,6 +1252,63 @@ static void invite_answer(struct app *a, int k);
 static const char *link_under(const struct app *a);
 static char *sel_text(const struct app *a);
 
+static void conf_dir_file(const struct app *a, const char *name, char *out, size_t n)
+{
+    snprintf(out, n, "%s", a->conf_path);
+    char *sl = strrchr(out, '/');
+    snprintf(sl ? sl + 1 : out, sl ? n - (size_t)(sl + 1 - out) : n, "%s", name);
+}
+
+#define FORDER_MAX 400
+
+/* The order the user gave this account's folders (mail-folder-order: "account TAB path" lines) into g_ord. */
+static void folder_order_load(const struct app *a)
+{
+    static char store[FORDER_MAX][256];
+    g_ord = store;
+    g_nord = 0;
+    char path[PATH_MAX], l[700];
+    conf_dir_file(a, "mail-folder-order", path, sizeof(path));
+    FILE *f = fopen(path, "re");
+    size_t al = strlen(a->accts[a->acur].acct);
+    while (f && fgets(l, sizeof(l), f) && g_nord < FORDER_MAX) {
+        l[strcspn(l, "\r\n")] = 0;
+        char *t = strchr(l, '\t');
+        if (t && (size_t)(t - l) == al && !strncmp(l, a->accts[a->acur].acct, al))
+            snprintf(store[g_nord++], sizeof(store[0]), "%s", t + 1);
+    }
+    if (f)
+        fclose(f);
+}
+
+/* g_ord (n paths) is this account's order: the other accounts' lines stay. */
+static void folder_order_save(const struct app *a)
+{
+    char path[PATH_MAX], tmp[PATH_MAX + 8], l[700];
+    conf_dir_file(a, "mail-folder-order", path, sizeof(path));
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    FILE *o = fd < 0 ? NULL : fdopen(fd, "w"), *in = o ? fopen(path, "re") : NULL;
+    if (!o) {
+        if (fd >= 0)
+            close(fd);
+        return;
+    }
+    const char *an = a->accts[a->acur].acct;
+    size_t al = strlen(an);
+    while (in && fgets(l, sizeof(l), in)) {
+        char *t = strchr(l, '\t');
+        if (!(t && (size_t)(t - l) == al && !strncmp(l, an, al)))
+            fputs(l, o);
+    }
+    if (in)
+        fclose(in);
+    for (int i = 0; i < g_nord; i++)
+        fprintf(o, "%s\t%s\n", an, g_ord[i]);
+    if (fclose(o) != 0 || rename(tmp, path) != 0)
+        unlink(tmp);
+}
+
 static void on_list(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
     (void)im;
@@ -1180,8 +1329,10 @@ static void on_list(struct imap *im, bool ok, const char *text, const struct ima
         free(fo);
         return;
     }
-    if (n > 1)
+    if (n > 1) {
+        folder_order_load(a);
         qsort(fo, (size_t)n, sizeof(*fo), folder_cmp);
+    }
     free(a->fo);
     a->fo = fo;
     a->nfo = n;
@@ -2656,6 +2807,7 @@ static void reset_account_data(struct app *a)
     free(a->fo);
     a->fo = NULL;
     a->nfo = 0;
+    a->nfshut = 0;
     a->fsel = -1;
     a->feed = -1;
     a->uni = -1;
@@ -2690,6 +2842,14 @@ static void passcmd_start(struct app *a)
 
 static bool sent_default(const char *host) { return !strcasestr(host, "gmail") && !strcasestr(host, "googlemail"); }
 
+static void smtp_derive_host(const char *imap, char *out, size_t n)
+{
+    if (!strncasecmp(imap, "imap.", 5))
+        snprintf(out, n, "smtp.%s", imap + 5);
+    else
+        snprintf(out, n, "%s", imap);
+}
+
 /* SMTP: the server's name made from the IMAP one ("imap.example.com" -> "smtp.example.com") when nothing is said. */
 static void smtp_target(const struct conf *cf, char *host, size_t hn, int *port, enum imap_security *sec)
 {
@@ -2700,24 +2860,172 @@ static void smtp_target(const struct conf *cf, char *host, size_t hn, int *port,
         p = atoi(colon + 1);
         *colon = 0;
     }
-    if (!host[0]) {
-        if (!strncasecmp(cf->host, "imap.", 5))
-            snprintf(host, hn, "smtp.%s", cf->host + 5);
-        else if (!strncasecmp(cf->host, "imap-", 5) || !strncasecmp(cf->host, "mail.", 5))
-            snprintf(host, hn, "%s", cf->host);
-        else
-            snprintf(host, hn, "%s", cf->host);
-    }
+    if (!host[0])
+        smtp_derive_host(cf->host, host, hn);
     *sec = cf->smtp_sec >= 0 ? (enum imap_security)cf->smtp_sec : cf->sec == IMAP_PLAIN ? IMAP_PLAIN : IMAP_SSL;
     *port = p ? p : *sec == IMAP_SSL ? 465 : *sec == IMAP_STARTTLS ? 587 : 25;
+}
+
+/* ---- the automatic fields of the account card ----
+ * The fields of the Outgoing page (server, port, user name, your name, address) and the port of the Incoming page are never empty: each shows what it is
+ * made from (the incoming server, the security chosen, the user name) until something else is typed; it is grey then. Emptying a field makes it follow again. */
+enum { AF_PORT, AF_SHOST, AF_SPORT, AF_SUSER, AF_FNAME, AF_ADDR, AF_N };
+
+static char *af_buf(struct app *a, int i, size_t *max)
+{
+    switch (i) {
+    case AF_PORT: if (max) *max = sizeof(a->f_port); return a->f_port;
+    case AF_SHOST: if (max) *max = sizeof(a->f_shost); return a->f_shost;
+    case AF_SPORT: if (max) *max = sizeof(a->f_sport); return a->f_sport;
+    case AF_SUSER: if (max) *max = sizeof(a->f_suser); return a->f_suser;
+    case AF_FNAME: if (max) *max = sizeof(a->f_fname); return a->f_fname;
+    default: if (max) *max = sizeof(a->f_addr); return a->f_addr;
+    }
+}
+
+static int af_tab(int i) { return i == AF_PORT ? 0 : 1; }
+static int af_focus(int i) { static const int F[AF_N] = { 5, 0, 5, 1, 2, 3 }; return F[i]; }
+
+/* The automatic field that card field K of the shown page is, or -1. */
+static int af_of(const struct app *a, int k)
+{
+    for (int i = 0; i < AF_N; i++)
+        if (af_tab(i) == a->f_tab && af_focus(i) == k)
+            return i;
+    return -1;
+}
+
+static bool af_own(const struct app *a, int i) { return (a->f_own >> i) & 1; }
+
+/* A value that code (not the keyboard) puts into an automatic field: it is the user's own from then on. */
+static void af_set(struct app *a, int i, const char *v)
+{
+    size_t max;
+    char *b = af_buf(a, i, &max);
+    snprintf(b, max, "%s", v);
+    a->f_auto[i][0] = 0;
+    a->f_own |= 1u << i;
+}
+
+static int imap_default_port(int sec) { return sec == IMAP_SSL ? 993 : 143; }
+static int smtp_default_port(int sec) { return sec == IMAP_SSL ? 465 : sec == IMAP_STARTTLS ? 587 : 25; }
+static int card_smtp_sec(const struct app *a) { return a->f_ssec >= 0 ? a->f_ssec : a->f_sec == IMAP_PLAIN ? IMAP_PLAIN : IMAP_SSL; }
+
+/* "Words Like This" from the part of an address before the @ ("jaan.tamm@x" -> "Jaan Tamm"); empty when it is not made of letters. */
+static void guess_name(const char *user, char *out, size_t n)
+{
+    size_t o = 0;
+    bool word = true;
+    for (const char *p = user; *p && *p != '@' && o + 2 < n; p++) {
+        if (*p == '.' || *p == '_' || *p == '-') {
+            if (o && out[o - 1] != ' ')
+                out[o++] = ' ';
+            word = true;
+        } else if (isalpha((unsigned char)*p) || (unsigned char)*p >= 0x80) {
+            out[o++] = word ? (char)toupper((unsigned char)*p) : *p;
+            word = false;
+        } else {
+            o = 0;
+            break;
+        }
+    }
+    while (o && out[o - 1] == ' ')
+        o--;
+    out[o] = 0;
+}
+
+/* user@domain for a user name that is not an address: the domain of the incoming server without its imap. / mail. in front. */
+static void guess_address(const char *user, const char *host, char *out, size_t n)
+{
+    out[0] = 0;
+    if (strchr(user, '@')) {
+        snprintf(out, n, "%s", user);
+        return;
+    }
+    if (!user[0] || !strchr(host, '.') || strspn(host, "0123456789.") == strlen(host))
+        return;
+    if (!strncasecmp(host, "imap.", 5) || !strncasecmp(host, "mail.", 5) || !strncasecmp(host, "pop.", 4))
+        host += strcspn(host, ".") + 1;
+    snprintf(out, n, "%.100s@%.100s", user, host);
+}
+
+static bool trailing_port(const char *s, int *port)
+{
+    const char *c = strrchr(s, ':');
+    if (!c || !c[1] || strspn(c + 1, "0123456789") != strlen(c + 1))
+        return false;
+    *port = atoi(c + 1);
+    return true;
+}
+
+/* "host:port" typed in a server field goes to the host and the port field (not while the host is being typed: its digits would go astray). */
+static void card_split(struct app *a, bool force)
+{
+    int p;
+    if ((force || !(a->f_tab == 0 && a->f_focus == 2)) && trailing_port(a->f_host, &p)) {
+        *strrchr(a->f_host, ':') = 0;
+        snprintf(a->f_port, sizeof(a->f_port), "%d", p);
+    }
+    if ((force || !(a->f_tab == 1 && a->f_focus == 0)) && trailing_port(a->f_shost, &p)) {
+        *strrchr(a->f_shost, ':') = 0;
+        snprintf(a->f_sport, sizeof(a->f_sport), "%d", p);
+    }
+}
+
+static void card_auto(struct app *a)
+{
+    char host[220], want[AF_N][220];
+    snprintf(host, sizeof(host), "%s", a->f_host);
+    if (strrchr(host, ':') && strspn(strrchr(host, ':') + 1, "0123456789") == strlen(strrchr(host, ':') + 1))
+        *strrchr(host, ':') = 0;
+    snprintf(want[AF_PORT], sizeof(want[0]), "%d", imap_default_port(a->f_sec));
+    smtp_derive_host(host, want[AF_SHOST], sizeof(want[0]));
+    snprintf(want[AF_SPORT], sizeof(want[0]), "%d", smtp_default_port(card_smtp_sec(a)));
+    snprintf(want[AF_SUSER], sizeof(want[0]), "%s", a->f_user);
+    guess_name(a->f_user, want[AF_FNAME], sizeof(want[0]));
+    guess_address(a->f_user, host, want[AF_ADDR], sizeof(want[0]));
+    for (int i = 0; i < AF_N; i++) {
+        size_t max;
+        char *b = af_buf(a, i, &max);
+        if (strcmp(b, a->f_auto[i])) {                          /* changed by someone else than this function: typed, or put there by the code */
+            if (b[0])
+                a->f_own |= 1u << i;
+            else
+                a->f_own &= ~(1u << i);
+        }
+        if (af_own(a, i))
+            continue;
+        bool editing = af_tab(i) == a->f_tab && af_focus(i) == a->f_focus && a->prompt == P_ACCOUNT;
+        if (editing && !b[0])                                   /* emptied to type another: it is filled in when the caret leaves */
+            continue;
+        if (strcmp(b, want[i]))
+            snprintf(b, max, "%.*s", (int)max - 1, want[i]);
+        snprintf(a->f_auto[i], sizeof(a->f_auto[i]), "%.219s", want[i]);
+    }
+}
+
+/* The caret comes to field K of the shown page: an automatic value is selected, so that typing replaces it. */
+static void card_focus_enter(struct app *a)
+{
+    int i = a->f_tab < 2 ? af_of(a, a->f_focus) : -1;
+    if (i >= 0 && !af_own(a, i) && *af_buf(a, i, NULL))
+        wltext_select_all(af_buf(a, i, NULL));
+}
+
+static bool port_text_ok(const char *s)
+{
+    return s[0] && strspn(s, "0123456789") == strlen(s) && atoi(s) >= 1 && atoi(s) <= 65535;
 }
 
 static void open_account_card(struct app *a, bool for_edit)
 {
     snprintf(a->f_name, sizeof(a->f_name), "%s", a->cf.acct);
     snprintf(a->f_host, sizeof(a->f_host), "%s", a->cf.host);
+    a->f_port[0] = 0;                                           /* (the usual port is the automatic one) */
     if (a->cf.host[0] && a->cf.port && !((a->cf.sec == IMAP_SSL && a->cf.port == 993) || (a->cf.sec != IMAP_SSL && a->cf.port == 143)))
-        snprintf(a->f_host + strlen(a->f_host), sizeof(a->f_host) - strlen(a->f_host), ":%d", a->cf.port);
+        snprintf(a->f_port, sizeof(a->f_port), "%d", a->cf.port);
+    memset(a->f_auto, 0, sizeof(a->f_auto));
+    a->f_own = 0;
     snprintf(a->f_user, sizeof(a->f_user), "%s", a->cf.user);
     a->f_pass[0] = 0;
     a->f_sec = (int)a->cf.sec;
@@ -2728,8 +3036,9 @@ static void open_account_card(struct app *a, bool for_edit)
     a->f_tab = 0;
     a->f_err[0] = 0;
     snprintf(a->f_shost, sizeof(a->f_shost), "%s", a->cf.smtp_host);
-    if (a->cf.smtp_host[0] && a->cf.smtp_port && !strchr(a->cf.smtp_host, ':'))
-        snprintf(a->f_shost + strlen(a->f_shost), sizeof(a->f_shost) - strlen(a->f_shost), ":%d", a->cf.smtp_port);
+    a->f_sport[0] = 0;
+    if (a->cf.smtp_port)
+        snprintf(a->f_sport, sizeof(a->f_sport), "%d", a->cf.smtp_port);
     snprintf(a->f_suser, sizeof(a->f_suser), "%s", a->cf.smtp_user);
     snprintf(a->f_fname, sizeof(a->f_fname), "%s", a->cf.name);
     snprintf(a->f_addr, sizeof(a->f_addr), "%s", a->cf.address);
@@ -2740,6 +3049,8 @@ static void open_account_card(struct app *a, bool for_edit)
     a->prompt = P_ACCOUNT;
     wltext_end(a->f_user);
     wltext_end(a->f_host);
+    card_split(a, true);
+    card_auto(a);
     mailauto_cancel(&a->au);
     a->win.redraw = true;
 }
@@ -2753,7 +3064,9 @@ static void new_account_card(struct app *a)
     }
     open_account_card(a, true);
     a->f_name[0] = a->f_host[0] = a->f_user[0] = 0;
-    a->f_shost[0] = a->f_suser[0] = a->f_fname[0] = a->f_addr[0] = 0;
+    a->f_shost[0] = a->f_suser[0] = a->f_fname[0] = a->f_addr[0] = a->f_port[0] = a->f_sport[0] = 0;
+    memset(a->f_auto, 0, sizeof(a->f_auto));
+    a->f_own = 0;
     a->f_ssec = a->f_sent = -1;
     a->f_sec = 0;
     a->f_remember = false;
@@ -2809,14 +3122,11 @@ static void oauth_rt_forget(const struct app *a);
 
 static void account_connect(struct app *a)
 {
+    card_split(a, true);
+    card_auto(a);
     char host[220];
     snprintf(host, sizeof(host), "%s", a->f_host);
     int port = 0;
-    char *colon = strrchr(host, ':');
-    if (colon && colon[1] >= '0' && colon[1] <= '9') {
-        port = atoi(colon + 1);
-        *colon = 0;
-    }
     if (!a->f_user[0] || strpbrk(host, " \t/\"'") || strpbrk(a->f_name, "[]\r\n")) {
         a->f_tab = 0;
         snprintf(a->f_err, sizeof(a->f_err), "%s", strpbrk(a->f_name, "[]") ? "The account name cannot hold [ or ]" : !a->f_user[0] ? "Type your e-mail address" : "That is not a server name");
@@ -2838,10 +3148,17 @@ static void account_connect(struct app *a)
         return;
     }
     mailauto_cancel(&a->au);
-    if (strpbrk(a->f_shost, " \t/\"'") || (a->f_addr[0] && (!strchr(a->f_addr, '@') || strpbrk(a->f_addr, " \t<>,")))) {
+    if (!port_text_ok(a->f_port)) {
+        a->f_tab = 0;
+        a->f_focus = 5;
+        snprintf(a->f_err, sizeof(a->f_err), "A port is a number from 1 to 65535");
+        return;
+    }
+    port = atoi(a->f_port);
+    if (strpbrk(a->f_shost, " \t/\"'") || !port_text_ok(a->f_sport) || (a->f_addr[0] && (!strchr(a->f_addr, '@') || strpbrk(a->f_addr, " \t<>,")))) {
         a->f_tab = 1;
-        a->f_focus = strpbrk(a->f_shost, " \t/\"'") ? 0 : 3;
-        snprintf(a->f_err, sizeof(a->f_err), "%s", a->f_focus == 0 ? "That is not a server name" : "That is not an e-mail address");
+        a->f_focus = strpbrk(a->f_shost, " \t/\"'") ? 0 : !port_text_ok(a->f_sport) ? 5 : 3;
+        snprintf(a->f_err, sizeof(a->f_err), "%s", a->f_focus == 0 ? "That is not a server name" : a->f_focus == 5 ? "A port is a number from 1 to 65535" : "That is not an e-mail address");
         return;
     }
     bool changed = a->f_new || strcmp(host, a->cf.host) || strcmp(a->f_user, a->cf.user) || a->f_sec != (int)a->cf.sec;
@@ -2888,12 +3205,19 @@ static void account_connect(struct app *a)
     snprintf(a->cf.user, sizeof(a->cf.user), "%s", a->f_user);
     a->cf.sec = (enum imap_security)a->f_sec;
     a->cf.port = port ? port : a->cf.sec == IMAP_SSL ? 993 : 143;
-    if (a->f_shost[0] || a->cf.smtp_host[0])                    /* (the card holds "host:port"; a lone smtp-port= written by hand stays) */
-        a->cf.smtp_port = 0;
-    snprintf(a->cf.smtp_host, sizeof(a->cf.smtp_host), "%s", a->f_shost);
-    snprintf(a->cf.smtp_user, sizeof(a->cf.smtp_user), "%s", a->f_suser);
+    /* what follows by itself is not written (the account then follows too); a server and a port of the user's own are written as host:port */
+    a->cf.smtp_port = 0;
+    if (af_own(a, AF_SHOST) && af_own(a, AF_SPORT))
+        snprintf(a->cf.smtp_host, sizeof(a->cf.smtp_host), "%.200s:%s", a->f_shost, a->f_sport);
+    else if (af_own(a, AF_SHOST))
+        snprintf(a->cf.smtp_host, sizeof(a->cf.smtp_host), "%s", a->f_shost);
+    else {
+        a->cf.smtp_host[0] = 0;
+        a->cf.smtp_port = af_own(a, AF_SPORT) ? atoi(a->f_sport) : 0;
+    }
+    snprintf(a->cf.smtp_user, sizeof(a->cf.smtp_user), "%s", af_own(a, AF_SUSER) ? a->f_suser : "");
     snprintf(a->cf.name, sizeof(a->cf.name), "%s", a->f_fname);
-    snprintf(a->cf.address, sizeof(a->cf.address), "%s", a->f_addr);
+    snprintf(a->cf.address, sizeof(a->cf.address), "%s", af_own(a, AF_ADDR) || !strchr(a->f_user, '@') ? a->f_addr : "");
     a->cf.smtp_sec = a->f_ssec;
     a->cf.save_sent = a->f_sent;
     snprintf(a->cf.sig, sizeof(a->cf.sig), "%.*s", SIG_MAX, wlarea_text(&a->f_sig));
@@ -2967,16 +3291,33 @@ static void detect_poll(struct app *a)
         snprintf(a->f_err, sizeof(a->f_err), "The servers were not found: type the incoming server");
         return;
     }
-    snprintf(a->f_host, sizeof(a->f_host), "%.200s:%d", f.imap_host, f.imap_port);
+    card_auto(a);                                               /* (what is the user's own and what is not) */
+    snprintf(a->f_host, sizeof(a->f_host), "%.200s", f.imap_host);
     a->f_sec = (int)f.imap_sec;
-    if (f.smtp_host[0] && !a->f_shost[0]) {
-        snprintf(a->f_shost, sizeof(a->f_shost), "%.200s:%d", f.smtp_host, f.smtp_port);
+    if (f.imap_port != imap_default_port(a->f_sec)) {
+        char pn[8];
+        snprintf(pn, sizeof(pn), "%d", f.imap_port);
+        af_set(a, AF_PORT, pn);
+    } else {
+        a->f_port[0] = 0;
+        a->f_own &= ~(1u << AF_PORT);
+    }
+    if (f.smtp_host[0] && !af_own(a, AF_SHOST)) {
         a->f_ssec = (int)f.smtp_sec;
+        af_set(a, AF_SHOST, f.smtp_host);
+        if (f.smtp_port != smtp_default_port(a->f_ssec)) {
+            char pn[8];
+            snprintf(pn, sizeof(pn), "%d", f.smtp_port);
+            af_set(a, AF_SPORT, pn);
+        } else {
+            a->f_sport[0] = 0;
+            a->f_own &= ~(1u << AF_SPORT);
+        }
     }
     char *at = strrchr(a->f_user, '@');
     if (at) {
-        if (!a->f_addr[0])
-            snprintf(a->f_addr, sizeof(a->f_addr), "%.199s", a->f_user);
+        if (f.user_local || !af_own(a, AF_ADDR))
+            af_set(a, AF_ADDR, a->f_user);                      /* (the login is then the part before the @: the address has to be written down) */
         if (!a->f_name[0])
             snprintf(a->f_name, sizeof(a->f_name), "%.79s", a->f_user);
         if (f.user_local)
@@ -3163,7 +3504,7 @@ static int news_vis(const struct app *a, const struct lay *L) { return (news_box
 
 /* Where row i of the column is (folders, then nfo = the News heading, then the feeds); -1 = scrolled out. */
 /* The folder pane is an accordion: a header for every account, the folders under the one in use, then "Add account...". `p` counts these rows. */
-static int acc_folders(const struct app *a) { return a->acc_shut || !a->nacct ? 0 : a->nfo; }
+static int acc_folders(const struct app *a) { return a->acc_shut || !a->nacct ? 0 : folder_rows(a); }
 static int acc_all(const struct app *a) { return a->nacct >= 2 ? 1 + (a->uni_open ? UNI_N : 0) : 0; }      /* "All accounts": a header and, unfolded, its folders, over the accounts */
 static int acc_rows(const struct app *a) { return acc_all(a) + a->nacct + acc_folders(a); }
 static int folders_end(const struct app *a, const struct lay *L);
@@ -3277,7 +3618,8 @@ static int news_n(const struct app *a)
 static int frow_y(const struct app *a, const struct lay *L, int i)
 {
     if (i < a->nfo) {
-        return i < acc_folders(a) ? acc_pos_y(a, L, acc_all(a) + a->acur + 1 + i) : -1;
+        int r = folder_row(a, i);
+        return r >= 0 && r < acc_folders(a) ? acc_pos_y(a, L, acc_all(a) + a->acur + 1 + r) : -1;
     }
     struct box b = news_box(a, L);
     int k = i - a->nfo - 1;
@@ -3499,15 +3841,52 @@ static void paint_folders(struct app *a, const struct lay *L)
             wlwin_round_fill(w, L->fx + 4, y + 1, rw, FROW_H - 2, 8, lm_theme.button_hover);
         int ind = 12 + LM_MIN(folder_depth(f), 4) * 12;
         char cnt[16] = "";
-        int cw = 0;
-        if (f->unseen > 0) {
-            snprintf(cnt, sizeof(cnt), "%d", f->unseen);
+        int cw = 0, unseen = f->unseen > 0 ? f->unseen : 0;
+        if (folder_has_children(a, i)) {                        /* a triangle: the folders inside are listed (down) or folded away (right) */
+            bool shut = folder_shut(a, i);
+            int cx = L->fx + 4 + LM_MIN(folder_depth(f), 4) * 12 + 11, cy = y + FROW_H / 2;
+            if (shut) {
+                wlrail_line(w, cx - 2, cy - 4, cx + 2, cy, 2, lm_theme.text_dim);
+                wlrail_line(w, cx - 2, cy + 4, cx + 2, cy, 2, lm_theme.text_dim);
+                for (int k = i + 1; k < a->nfo && folder_hidden(a, k); k++)     /* (the unread mail inside stays in sight) */
+                    if (!strncmp(a->fo[k].path, f->path, strlen(f->path)) && a->fo[k].path[strlen(f->path)] == f->delim && a->fo[k].unseen > 0)
+                        unseen += a->fo[k].unseen;
+            } else {
+                wlrail_line(w, cx - 4, cy - 2, cx, cy + 2, 2, lm_theme.text_dim);
+                wlrail_line(w, cx + 4, cy - 2, cx, cy + 2, 2, lm_theme.text_dim);
+            }
+        }
+        if (unseen > 0) {
+            snprintf(cnt, sizeof(cnt), "%d", unseen);
             cw = lm_font_text_width(cnt) + 14;
             wlwin_round_fill(w, L->fx + 4 + rw - cw - 6, y + (FROW_H - LM_FONT_H - 6) / 2, cw, LM_FONT_H + 6, (LM_FONT_H + 6) / 2, lm_theme.accent);
             wlwin_text(w, L->fx + 4 + rw - cw - 6 + 7, y + (FROW_H - LM_FONT_H) / 2, cnt, 1, lm_theme.on_colour, 0);
         }
         wlwin_text(w, L->fx + 14 + ind, y + (FROW_H - LM_FONT_H) / 2, folder_leaf(f), 1,
-                   dim ? lm_theme.text_dim : f->unseen > 0 ? lm_theme.text_bright : lm_theme.text, rw - 20 - ind - (cw ? cw + 8 : 0));
+                   dim ? lm_theme.text_dim : unseen > 0 ? lm_theme.text_bright : lm_theme.text, rw - 20 - ind - (cw ? cw + 8 : 0));
+    }
+    if (a->rdr_on && (a->adr >= 0 || a->fdr >= 0)) {            /* something is carried: a line where it would go, its name at the pointer */
+        int ly = -1, sib;
+        bool after;
+        if (a->adr >= 0) {
+            int t = account_drop(a, L, a->px, a->py);
+            if (t >= 0 && t != a->adr && t != a->adr + 1)
+                ly = acc_y(a, L, t);
+        } else if (folder_drop(a, L, a->px, a->py, &sib, &after)) {
+            ly = frow_y(a, L, sib);
+            for (int k = sib + 1; ly >= 0 && after && k < a->nfo; k++)
+                if (!folder_hidden(a, k) && a->fo[k].delim && !strncmp(a->fo[k].path, a->fo[sib].path, strlen(a->fo[sib].path)) &&
+                    a->fo[k].path[strlen(a->fo[sib].path)] == a->fo[k].delim)
+                    ly += FROW_H;
+            if (ly >= 0 && after)
+                ly += FROW_H;
+        }
+        if (ly >= 0)
+            wlwin_fill(w, L->fx + 6, ly - 1, L->fw - 12, 3, lm_theme.accent);
+        const char *nm = a->adr >= 0 ? a->accts[a->adr].acct : a->fdr < a->nfo ? folder_leaf(&a->fo[a->fdr]) : "";
+        int tw = lm_font_text_width(nm) + 16;
+        wlwin_round_fill(w, (int)a->px + 12, (int)a->py - 2, tw, FROW_H - 4, 8, lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.5));
+        wlwin_text(w, (int)a->px + 20, (int)a->py - 2 + (FROW_H - 4 - LM_FONT_H) / 2, nm, 1, lm_theme.text_bright, 0);
     }
     wlsbar_paint(w, &sb, a->fsb_grab >= 0);
     wlsbar_paint(w, &ns, a->nsb_grab >= 0);
@@ -4090,14 +4469,19 @@ static void card_rect(const struct app *a, struct wlcard *c, int w, int h)
     wlcard_center(&a->win, c);
 }
 
-static void paint_field(struct wlwin *w, struct box b, const char *text, bool focus, bool secret)
+static void paint_field_c(struct wlwin *w, struct box b, const char *text, bool focus, bool secret, uint32_t colour)
 {
     wlwin_round_fill(w, b.x, b.y, b.w, b.h, 6, focus ? lm_theme.accent : lm_mix_rgb(lm_theme.background, lm_theme.text_dim, 0.4));
     wlwin_round_fill(w, b.x + 1, b.y + 1, b.w - 2, b.h - 2, 5, lm_theme.field);
     if (secret)
-        wltext_paint_secret(w, b.x + 8, b.y + (b.h - LM_FONT_H) / 2, b.w - 16, text, focus, lm_theme.text_bright, lm_theme.button_hover, lm_theme.accent);
+        wltext_paint_secret(w, b.x + 8, b.y + (b.h - LM_FONT_H) / 2, b.w - 16, text, focus, colour, lm_theme.button_hover, lm_theme.accent);
     else
-        wltext_paint(w, b.x + 8, b.y + (b.h - LM_FONT_H) / 2, b.w - 16, text, focus, lm_theme.text_bright, lm_theme.button_hover, lm_theme.accent);
+        wltext_paint(w, b.x + 8, b.y + (b.h - LM_FONT_H) / 2, b.w - 16, text, focus, colour, lm_theme.button_hover, lm_theme.accent);
+}
+
+static void paint_field(struct wlwin *w, struct box b, const char *text, bool focus, bool secret)
+{
+    paint_field_c(w, b, text, focus, secret, lm_theme.text_bright);
 }
 
 /* The distance of the four fields: tighter on a low window, so that the box and the buttons under them never meet. */
@@ -4125,12 +4509,43 @@ static struct box acct_sigbox(const struct wlcard *c)
 
 static char *acct_buf(struct app *a, int k, size_t *max)
 {
+    if (k == 5) {                                               /* the port beside the server */
+        if (max)
+            *max = a->f_tab == 0 ? sizeof(a->f_port) : sizeof(a->f_sport);
+        return a->f_tab == 0 ? a->f_port : a->f_sport;
+    }
     char *b[2][4] = { { a->f_user, a->f_pass, a->f_host, a->f_name }, { a->f_shost, a->f_suser, a->f_fname, a->f_addr } };
     const size_t n[2][4] = { { sizeof(a->f_user), sizeof(a->f_pass), sizeof(a->f_host), sizeof(a->f_name) },
                              { sizeof(a->f_shost), sizeof(a->f_suser), sizeof(a->f_fname), sizeof(a->f_addr) } };
     if (max)
         *max = n[a->f_tab][k];
     return b[a->f_tab][k];
+}
+
+/* The server's row holds the port as well: field 5 is that port, the server is narrower. */
+#define PORT_W 84
+static struct box acct_rect(const struct app *a, const struct wlcard *c, int k)
+{
+    int row = k == 5 ? (a->f_tab == 0 ? 2 : 0) : k;
+    struct box b = acct_field(c, row);
+    if (k == 5) {
+        b.x += b.w - PORT_W;
+        b.w = PORT_W;
+    } else if (row == (a->f_tab == 0 ? 2 : 0)) {
+        b.w -= PORT_W + 10;
+    }
+    return b;
+}
+
+/* The fields of the page in the order of the Tab key (and 4, the box under them). */
+static int card_step(const struct app *a, int dir)
+{
+    static const int T0[6] = { 0, 1, 2, 5, 3, 4 }, T1[6] = { 0, 5, 1, 2, 3, 4 };
+    const int *t = a->f_tab == 0 ? T0 : T1;
+    int i = 0;
+    while (i < 5 && t[i] != a->f_focus)
+        i++;
+    return t[(i + dir + 6) % 6];
 }
 
 /* What sending will use with what the card holds now. */
@@ -4238,22 +4653,23 @@ static void paint_account(struct app *a)
         wlcard_buttons(w, &c, sl + (3 - sn), sn, sc + (3 - sn), a->f_hover >= 0 && a->f_hover < 10 ? a->f_hover : -1, a->f_down, lm_theme.on_colour);
         return;
     }
-    char host[220], lab0[300];
+    char host[220];
     int port;
     enum imap_security eff;
+    card_split(a, false);
+    card_auto(a);
     card_target(a, host, sizeof(host), &port, &eff);
-    if (a->f_shost[0])
-        snprintf(lab0, sizeof(lab0), "Outgoing server (SMTP): name or name:port");
-    else
-        snprintf(lab0, sizeof(lab0), "Outgoing server (empty: %.200s:%d)", host[0] ? host : "smtp...", port);
     const char *labels[2][4] = { { "E-mail address (or user name)", "Password", "Server (empty: found from the address)", "Account name (empty: the address)" },
-                                 { lab0, "User name (empty: the same as incoming)", "Your name (the sender)", "E-mail address (empty: the user name)" } };
-    for (int k = 0; k < 4; k++) {
-        struct box b = acct_field(&c, k);
+                                 { "Outgoing server (SMTP)", "User name", "Your name (the sender)", "E-mail address" } };
+    static const int SHOWN[5] = { 0, 1, 2, 3, 5 };
+    for (int fi = 0; fi < 5; fi++) {
+        int k = SHOWN[fi];
+        struct box b = acct_rect(a, &c, k);
         bool secret = a->f_tab == 0 && k == 1;
         const char *kept = secret && !a->f_pass[0] ? kept_password(a) : NULL;
-        wlwin_text(w, b.x, b.y - LM_FONT_H - 2, kept ? kept : labels[a->f_tab][k], 1, lm_theme.text_dim, b.w);
-        paint_field(w, b, acct_buf(a, k, NULL), a->f_focus == k, secret);
+        int af = af_of(a, k);
+        wlwin_text(w, b.x, b.y - LM_FONT_H - 2, kept ? kept : k == 5 ? "Port" : labels[a->f_tab][k], 1, lm_theme.text_dim, b.w);
+        paint_field_c(w, b, acct_buf(a, k, NULL), a->f_focus == k, secret, af >= 0 && !af_own(a, af) ? lm_theme.text_dim : lm_theme.text_bright);
         for (int d = 0; kept && d < 8; d++)                    /* dots in grey: there is one, it is not shown */
             wlwin_round_fill(w, b.x + 16 + d * 11, b.y + b.h / 2 - 3, 6, 6, 3, lm_theme.text_dim);
     }
@@ -4270,7 +4686,7 @@ static void paint_account(struct app *a)
     else if (cur == 2)
         wlwin_text(w, c.x + WLCARD_PAD, ny, "Not encrypted: the password travels in the clear.", 1, lm_theme.warn, c.w - 32);
     else
-        wlwin_text(w, c.x + WLCARD_PAD, ny, a->f_tab == 0 ? "The server's certificate is checked." : "Certificate checked. The password is the incoming one.", 1,
+        wlwin_text(w, c.x + WLCARD_PAD, ny, a->f_tab == 0 ? "The server's certificate is checked." : "Grey = automatic; type to change it. The password is the incoming one.", 1,
                    lm_theme.text_dim, c.w - 32);
     bool on = a->f_tab == 0 ? a->f_remember : a->f_sent >= 0 ? a->f_sent : sent_default(a->f_host);
     struct box cb = acct_check(&c);
@@ -4410,6 +4826,7 @@ static const char *const HP_MAIL[] = {
     "- The button beside the magnifying glass shows conversations: a letter and its answers in one row, with their number. A click (or Right) shows the others, a click on the number (or Left) hides them. Delete takes the one letter that is chosen.",
     "- The round button over the list (or O) shows only the letters not read yet.",
     "- Ctrl + click chooses several letters, Shift + click everything from the last click: Delete, moving, Read / unread and Star then do all of them; Esc lets go.",
+    "- A folder that has folders inside it has a small triangle: a click on it folds them away or lists them again (the unread mail inside shows on the folded one).",
     "- The right button on a folder (or on the account's name) makes, renames and deletes folders; the special ones (INBOX, Sent, Trash...) stay.",
     "- A letter goes to another folder by dragging it there, with M, or with \"Move to...\" of the right button's menu on its row.",
     "- Settings (Ctrl+,) has the switches in one place: notifications, the card, conversations, keeping mail on this computer, when an opened letter becomes read, the senders whose pictures are always loaded, and the account.",
@@ -4433,7 +4850,7 @@ static const char *const HP_MAIL[] = {
 static const char *const HP_KEYS[] = {
     "# Keys",
     "|Up Down|The previous / next message",
-    "|Ctrl+Up Down|The previous / next folder",
+    "|Ctrl+Up Down|The previous / next folder (not those folded away)",
     "|PageUp PageDown Space|Scroll the text",
     "|U|Read / unread",
     "|S|Star",
@@ -6576,6 +6993,154 @@ static int folder_by_path(const struct app *a, const char *path)
         if (!strcmp(a->fo[i].path, path))
             return i;
     return -1;
+}
+
+/* A click on an account's header (k = nacct: "Add account..."): the one in use folds, another one is gone to. */
+static void account_row_click(struct app *a, int k)
+{
+    if (k == a->nacct)
+        new_account_card(a);
+    else if (k != a->acur)
+        switch_account(a, k);
+    else if (a->phase != PH_CONNECTING && a->phase != PH_ONLINE)
+        switch_account(a, k);                                   /* (not connected: the header tries again) */
+    else {
+        a->acc_shut = !a->acc_shut;
+        a->ftop = 0;
+    }
+    a->win.redraw = true;
+}
+
+static bool same_parent(const char *x, const char *y, char dl)
+{
+    const char *px = strrchr(x, dl), *py = strrchr(y, dl);
+    if (!px || !py)
+        return !px && !py;
+    return px - x == py - y && !strncmp(x, y, (size_t)(px - x));
+}
+
+/* The folder dragged (a->fdr) goes before or after one of its brothers: the one under the pointer, or the one whose folders it is over. */
+static bool folder_drop(const struct app *a, const struct lay *L, double x, double y, int *sib, bool *after)
+{
+    int d = a->fdr, h = folder_at(a, L, x, y);
+    if (d < 0 || d >= a->nfo || h < 0 || h >= a->nfo || !a->fo[d].delim)
+        return false;
+    char dl = a->fo[d].delim, path[300];
+    snprintf(path, sizeof(path), "%s", a->fo[h].path);
+    while (!same_parent(path, a->fo[d].path, dl)) {
+        char *sl = strrchr(path, dl);
+        if (!sl)
+            return false;
+        *sl = 0;
+    }
+    int si = folder_by_path(a, path);
+    int ry = si >= 0 ? frow_y(a, L, si) : -1;
+    if (si < 0 || si == d || ry < 0)
+        return false;
+    *sib = si;
+    *after = y >= ry + FROW_H / 2;
+    return true;
+}
+
+/* Dropped: the order of the brothers is changed, kept in the file, and the list sorted again. */
+static void folder_reorder(struct app *a, int d, int sib, bool after)
+{
+    char dp[256], sp[256];
+    char dl = a->fo[d].delim;
+    snprintf(dp, sizeof(dp), "%.255s", a->fo[d].path);
+    snprintf(sp, sizeof(sp), "%.255s", a->fo[sib].path);
+    static char cur[FORDER_MAX][256];
+    int n = LM_MIN(a->nfo, FORDER_MAX), slots[FORDER_MAX], ns = 0, sibs[FORDER_MAX];
+    for (int i = 0; i < n; i++) {
+        snprintf(cur[i], sizeof(cur[0]), "%.255s", a->fo[i].path);
+        if (same_parent(cur[i], dp, dl)) {
+            slots[ns] = i;
+            sibs[ns++] = i;
+        }
+    }
+    int order[FORDER_MAX], no = 0;                              /* the brothers (indexes into cur), the dragged one moved */
+    for (int k = 0; k < ns; k++)
+        if (strcmp(cur[sibs[k]], dp))
+            order[no++] = sibs[k];
+    int at = 0;
+    for (int k = 0; k < no; k++)
+        if (!strcmp(cur[order[k]], sp))
+            at = k + (after ? 1 : 0);
+    char moved[FORDER_MAX][256];
+    for (int k = 0; k < ns; k++) {                              /* the brothers' paths in their new order */
+        int src = k < at ? order[k] : k == at ? -1 : order[k - 1];
+        snprintf(moved[k], sizeof(moved[0]), "%.255s", src < 0 ? dp : cur[src]);
+    }
+    for (int k = 0; k < ns; k++)
+        snprintf(cur[slots[k]], sizeof(cur[0]), "%.255s", moved[k]);
+    folder_order_load(a);                                       /* (g_ord: the array) */
+    for (int i = 0; i < n; i++)
+        snprintf(g_ord[i], sizeof(g_ord[0]), "%.255s", cur[i]);
+    g_nord = n;
+    folder_order_save(a);
+    char keep[256] = "";
+    if (a->fsel >= 0 && a->fsel < a->nfo)
+        snprintf(keep, sizeof(keep), "%.255s", a->fo[a->fsel].path);
+    qsort(a->fo, (size_t)a->nfo, sizeof(*a->fo), folder_cmp);
+    a->fsel = keep[0] ? folder_by_path(a, keep) : a->fsel;
+    a->win.redraw = true;
+}
+
+/* Account `from` is put where `to` is; the others move over. */
+static void account_move(struct app *a, int from, int to)
+{
+    if (from < 0 || to < 0 || from >= a->nacct || to >= a->nacct || from == to)
+        return;
+    a->accts[a->acur] = a->cf;
+    struct conf c = a->accts[from];
+    static char pw[OAUTH_TOK + 64];
+    memcpy(pw, a->accts_pass[from], sizeof(pw));
+    int step = to > from ? 1 : -1;
+    for (int i = from; i != to; i += step) {
+        a->accts[i] = a->accts[i + step];
+        memcpy(a->accts_pass[i], a->accts_pass[i + step], sizeof(a->accts_pass[i]));
+    }
+    a->accts[to] = c;
+    memcpy(a->accts_pass[to], pw, sizeof(pw));
+    explicit_bzero(pw, sizeof(pw));
+    if (a->acur == from)
+        a->acur = to;
+    else if (to > from && a->acur > from && a->acur <= to)
+        a->acur--;
+    else if (to < from && a->acur >= to && a->acur < from)
+        a->acur++;
+    conf_save(a);
+    a->win.redraw = true;
+}
+
+/* Where an account dragged over (x, y) would go: before the account with this number (nacct: last). */
+static int account_drop(const struct app *a, const struct lay *L, double x, double y)
+{
+    if (x < L->fx || x >= L->fx + L->fw)
+        return -1;
+    for (int k = 0; k < a->nacct; k++) {
+        int ay = acc_y(a, L, k);
+        if (ay >= 0 && y < ay + FROW_H / 2)
+            return k;
+    }
+    return a->nacct;
+}
+
+/* Fold the folders inside folder i away, or list them again. A shown folder that goes under the fold is left for the one that holds it. */
+static void folder_toggle(struct app *a, int i)
+{
+    bool was = false;
+    for (int k = 0; k < a->nfshut; k++)
+        if (!strcmp(a->fshut[k], a->fo[i].path)) {
+            memmove(a->fshut[k], a->fshut[--a->nfshut], sizeof(a->fshut[0]));
+            was = true;
+            break;
+        }
+    if (!was && a->nfshut < (int)LM_ARRAY_LEN(a->fshut) && strlen(a->fo[i].path) < sizeof(a->fshut[0]))
+        snprintf(a->fshut[a->nfshut++], sizeof(a->fshut[0]), "%s", a->fo[i].path);
+    if (a->fsel >= 0 && a->fsel < a->nfo && folder_hidden(a, a->fsel) && !(a->fo[i].attr & IMAP_F_NOSELECT))
+        select_folder(a, i);
+    a->win.redraw = true;
 }
 
 static bool folder_has_children(const struct app *a, int i)
@@ -8935,8 +9500,11 @@ static void account_pointer(struct app *a, uint32_t op, const union lm_arg *args
             if (in_box(acct_tab(&c, t), a->px, a->py)) {
                 a->f_tab = t;
                 a->f_focus = 0;
-                if (t < 2)
+                if (t < 2) {
+                    card_auto(a);
                     wltext_end(acct_buf(a, a->f_focus, NULL));
+                    card_focus_enter(a);
+                }
                 return;
             }
         if (a->f_tab == 2) {
@@ -8946,13 +9514,19 @@ static void account_pointer(struct app *a, uint32_t op, const union lm_arg *args
                 return;
             }
         }
-        for (int f = 0; f < 4 && a->f_tab < 2; f++) {
-            struct box b = acct_field(&c, f);
+        for (int fi = 0; fi < 5 && a->f_tab < 2; fi++) {
+            static const int SHOWN[5] = { 0, 1, 2, 3, 5 };
+            int f = SHOWN[fi];
+            struct box b = acct_rect(a, &c, f);
             if (in_box(b, a->px, a->py)) {
+                bool was = a->f_focus == f;
                 a->f_focus = f;
                 a->f_rm_ask = false;
+                int af = af_of(a, f);
                 if (a->f_tab == 0 && f == 1)
                     wltext_click_secret(a->f_pass, (int)(a->px - b.x - 8), false);
+                else if (af >= 0 && !af_own(a, af) && !was && *acct_buf(a, f, NULL))
+                    wltext_select_all(acct_buf(a, f, NULL));        /* (an automatic value: the first click selects it, typing replaces it) */
                 else
                     wltext_click(acct_buf(a, f, NULL), (int)(a->px - b.x - 8), false);
                 return;
@@ -9999,8 +10573,8 @@ static bool field_menu(struct app *a)
             if (in_box(acct_sigbox(&c), x, y))
                 return area_menu_open(a, &a->f_sig);
         } else {
-            for (int f = 0; f < 4; f++)
-                if (in_box(acct_field(&c, f), x, y)) {
+            for (int f = 0; f < 6; f++)
+                if (f != 4 && in_box(acct_rect(a, &c, f), x, y)) {
                     a->f_focus = f;
                     size_t n;
                     char *t = acct_buf(a, f, &n);
@@ -10351,6 +10925,38 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         return simple_card_pointer(a, op, args, FN_W, FN_H, 2, &a->fn_hover, &a->fn_down, folder_act);
     struct lay L;
     layout(a, &L);
+    if (a->adr >= 0 || a->fdr >= 0) {                           /* an account header or a folder held: moved among its brothers */
+        if (op == LM_WL_POINTER_EVT_MOTION) {
+            if (!a->rdr_on && abs((int)a->px - a->rdr_x) + abs((int)a->py - a->rdr_y) > 8)
+                a->rdr_on = true;
+            if (a->rdr_on) {
+                a->hover = -1;
+                w->redraw = true;
+                return;
+            }
+        } else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && args[3].u != 1) {
+            int ad = a->adr, fd = a->fdr;
+            bool on = a->rdr_on;
+            a->adr = a->fdr = -1;
+            a->rdr_on = false;
+            w->redraw = true;
+            if (ad >= 0 && on) {
+                int t = account_drop(a, &L, a->px, a->py);
+                if (t >= 0)
+                    account_move(a, ad, t > ad ? t - 1 : t);
+            } else if (ad >= 0) {
+                account_row_click(a, ad);                       /* (not moved: it was a click) */
+            } else if (fd >= 0 && on) {
+                int sib;
+                bool after;
+                a->fdr = fd;
+                if (folder_drop(a, &L, a->px, a->py, &sib, &after))
+                    folder_reorder(a, fd, sib, after);
+                a->fdr = -1;
+            }
+            return;
+        }
+    }
     if (a->dg_uid) {                                            /* a letter held: dropped on a folder it goes there */
         if (op == LM_WL_POINTER_EVT_MOTION) {
             if (!a->dg_on && abs((int)a->px - a->dg_x) + abs((int)a->py - a->dg_y) > 8)
@@ -10512,17 +11118,16 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         w->redraw = true;
         return;
     }
-    if (k >= 0) {                                               /* the account in use folds, another one is gone to */
-        if (k == a->nacct)
-            new_account_card(a);
-        else if (k != a->acur)
-            switch_account(a, k);
-        else if (a->phase != PH_CONNECTING && a->phase != PH_ONLINE)
-            switch_account(a, k);                               /* (not connected: the header tries again) */
-        else {
-            a->acc_shut = !a->acc_shut;
-            a->ftop = 0;
-        }
+    if (k >= 0 && k < a->nacct && a->nacct > 1) {               /* an account header: a click when the button comes up where it went down, else it is moved */
+        a->adr = k;
+        a->fdr = -1;
+        a->rdr_on = false;
+        a->rdr_x = (int)a->px;
+        a->rdr_y = (int)a->py;
+        return;
+    }
+    if (k >= 0) {
+        account_row_click(a, k);
         w->redraw = true;
         return;
     }
@@ -10531,9 +11136,18 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         struct wlsbar fs;
         sbar_fold(a, &L, &fs);
         int rx = L.fx + 4 + L.fw - (wlsbar_on(&fs) ? wlsbar_w() : 0) - 8;       /* the rows' right end */
-        if (f < a->nfo)
-            select_folder(a, f);
-        else if (f == a->nfo) {
+        if (f < a->nfo) {
+            if (folder_has_children(a, f) && a->px < L.fx + 4 + LM_MIN(folder_depth(&a->fo[f]), 4) * 12 + 22) {
+                folder_toggle(a, f);                            /* the triangle */
+            } else {
+                select_folder(a, f);
+                a->fdr = f;                                     /* (and the row can be dragged among its brothers) */
+                a->adr = -1;
+                a->rdr_on = false;
+                a->rdr_x = (int)a->px;
+                a->rdr_y = (int)a->py;
+            }
+        } else if (f == a->nfo) {
             if (a->px >= rx - 34)
                 feed_card_open(a, false);
         } else {
@@ -10705,13 +11319,19 @@ static void account_key(struct app *a, uint32_t ks)
     else if (ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Tab || ks == 0xfe20) && (a->win.mods & LM_MOD_CTRL))) {
         a->f_tab = (a->f_tab + (ks == LM_KS_Page_Up || ks == 0xfe20 || (a->win.mods & LM_MOD_SHIFT) ? 2 : 1)) % 3;
         a->f_focus = 0;
-        if (a->f_tab < 2)
+        if (a->f_tab < 2) {
+            card_auto(a);
             wltext_end(acct_buf(a, a->f_focus, NULL));
-    } else if (ks == LM_KS_Tab || ks == LM_KS_Down)
-        a->f_focus = (a->f_focus + 1) % 5;
-    else if (ks == LM_KS_Up)
-        a->f_focus = (a->f_focus + 4) % 5;
-    else if (a->f_focus == 4) {
+            card_focus_enter(a);
+        }
+    } else if (ks == LM_KS_Tab || ks == LM_KS_Down || ks == 0xfe20 || ks == LM_KS_Up) {
+        bool back = ks == LM_KS_Up || ks == 0xfe20 || (ks == LM_KS_Tab && (a->win.mods & LM_MOD_SHIFT));
+        a->f_focus = card_step(a, back ? -1 : 1);
+        card_auto(a);
+        if (a->f_focus < 4 || a->f_focus == 5)
+            wltext_end(acct_buf(a, a->f_focus, NULL));
+        card_focus_enter(a);
+    } else if (a->f_focus == 4) {
         if (ks == ' ') {
             if (a->f_tab == 0)
                 a->f_remember = !a->f_remember;
@@ -11024,7 +11644,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         press_button(a, B_REFRESH);
     else if (ctrl && (ks == LM_KS_Up || ks == LM_KS_Down)) {
         int i = a->fsel + (ks == LM_KS_Up ? -1 : 1);
-        while (i >= 0 && i < a->nfo && (a->fo[i].attr & IMAP_F_NOSELECT))
+        while (i >= 0 && i < a->nfo && ((a->fo[i].attr & IMAP_F_NOSELECT) || folder_hidden(a, i)))
             i += ks == LM_KS_Up ? -1 : 1;
         select_folder(a, i);
     } else if ((ks == LM_KS_Left || ks == LM_KS_Right) && a->threads && a->msel >= 0)
@@ -11269,6 +11889,7 @@ int main(int argc, char **argv)
         }
     }
     static struct app a;
+    a.adr = a.fdr = -1;
     if (hand_over(&a, open_acct, open_uid))
         return 0;
     g_dump = getenv("MELLAGUI_MAIL_DUMP");

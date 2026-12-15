@@ -2821,12 +2821,12 @@ static int apply_cmd(int argc, char **argv)
 
 /* ---- the window ------------------------------------------------------------------------------------------------------------------ */
 
-enum tool { T_SELECT, T_ELLIPSE_SEL, T_LASSO, T_WAND, T_MOVE, T_PEN, T_SPRAY, T_ERASER, T_LINE, T_BOX, T_CIRCLE, T_POLY, T_FILL, T_GRADIENT, T_TEXT, T_PICK, T_FREEPOLY, T_CURVE, T_CLONE, T_SMUDGE, T_BLURBR, T_HAND, T_COUNT };
+enum tool { T_SELECT, T_ELLIPSE_SEL, T_LASSO, T_WAND, T_MOVE, T_PEN, T_SPRAY, T_ERASER, T_LINE, T_BOX, T_CIRCLE, T_POLY, T_FILL, T_GRADIENT, T_TEXT, T_PICK, T_FREEPOLY, T_CURVE, T_CLONE, T_SMUDGE, T_BLURBR, T_HAND, T_ARROW, T_COUNT };
 static const char *const TOOL_NAMES[T_COUNT] = { "Select", "EllipseSelect", "Lasso", "Wand", "Move", "Pen", "Airbrush", "Eraser", "Line", "Box", "Circle", "Shape", "Fill",
-                                                 "Gradient", "Text", "Picker", "FreePolygon", "Curve", "Clone", "Smudge", "BlurBrush", "Hand" };
+                                                 "Gradient", "Text", "Picker", "FreePolygon", "Curve", "Clone", "Smudge", "BlurBrush", "Hand", "Transform" };
 static const char *const TOOL_TITLES[T_COUNT] = { "Select a rectangle", "Select an ellipse", "Lasso", "Magic wand", "Move", "Pen", "Airbrush", "Eraser", "Line", "Box", "Circle",
-                                                  "Polygon / star", "Fill", "Gradient", "Text", "Picker", "Free polygon", "Curve", "Clone stamp", "Smudge", "Blur brush", "Hand" };
-static const char TOOL_KEYS[T_COUNT] = { 's', 'o', 'q', 'w', 'm', 'p', 'a', 'e', 'l', 'b', 'c', 'n', 'f', 'g', 't', 'i', 'j', 'v', 'k', 'r', 'h', 'y' };
+                                                  "Polygon / star", "Fill", "Gradient", "Text", "Picker", "Free polygon", "Curve", "Clone stamp", "Smudge", "Blur brush", "Hand", "Transform" };
+static const char TOOL_KEYS[T_COUNT] = { 's', 'o', 'q', 'w', 'm', 'p', 'a', 'e', 'l', 'b', 'c', 'n', 'f', 'g', 't', 'i', 'j', 'v', 'k', 'r', 'h', 'y', 'u' };
 static const char *const TOOL_HINTS[T_COUNT] = {
     "Drag a rectangle: Enter crops to it, Delete clears it, Backspace fills it, effects work on it",
     "Drag an ellipse (Shift: a circle) to select it",
@@ -2850,6 +2850,7 @@ static const char *const TOOL_HINTS[T_COUNT] = {
     "Drag to smudge the colours along (Opacity is the strength)",
     "Drag to blur what the brush touches (Opacity is the strength)",
     "Drag to move the picture about in the window (any tool does it while Space is held, or with the middle button); the layers stay where they are",
+    "Click a drawing to choose its layer; drag to move it, drag a square handle to scale it, the round one to turn it (Shift: keeps the shape / 15 degrees steps)",
 };
 
 enum slider { S_SIZE, S_OPACITY, S_HARD, S_TOL, S_CORNER, S_SIDES, S_DENSITY, S_LINE, S_LETTER, S_OUTLINE, S_SHADOW, S_ANGLE, S_SMOOTH, S_SYM, S_BEND, S_COUNT };
@@ -2887,6 +2888,7 @@ static const struct { int sl[3], tg[3]; } TOPT[T_COUNT] = {
     [T_SMUDGE] = { { S_SIZE, S_OPACITY, S_HARD }, { -1, -1, -1 } },
     [T_BLURBR] = { { S_SIZE, S_OPACITY, S_HARD }, { -1, -1, -1 } },
     [T_HAND] = { { -1, -1, -1 }, { -1, -1, -1 } },
+    [T_ARROW] = { { -1, -1, -1 }, { -1, -1, -1 } },
 };
 
 #define N_RECENT 16
@@ -2917,11 +2919,11 @@ static const enum tool GRP_TOOLS[G_COUNT][6] = {
     { T_PEN, T_SPRAY },
     { T_CLONE, T_SMUDGE, T_BLURBR },
     { T_LINE, T_BOX, T_CIRCLE, T_POLY, T_FREEPOLY, T_CURVE },
-    { T_MOVE, T_HAND },
+    { T_MOVE, T_HAND, T_ARROW },
 };
-static const int GRP_N[G_COUNT] = { 4, 2, 3, 6, 2 };
+static const int GRP_N[G_COUNT] = { 4, 2, 3, 6, 3 };
 static const char *const GRP_MENU[G_COUNT] = { "Rectangle  S\nEllipse  O\nLasso  Q\nMagic wand  W", "Pen  P\nAirbrush  A", "Clone stamp  K\nSmudge  R\nBlur brush  H",
-                                              "Line  L\nBox  B\nCircle  C\nPolygon / star  N\nFree polygon  J\nCurve  V", "Move the layer or the selection  M\nHand: move the picture in the window  Y" };
+                                              "Line  L\nBox  B\nCircle  C\nPolygon / star  N\nFree polygon  J\nCurve  V", "Move the layer or the selection  M\nHand: move the picture in the window  Y\nTransform: choose a drawing, then move, scale or turn it  U" };
 #define MENU_GROUP0 10
 #define MENU_GRAD_COLOURS 30
 #define MENU_GRAD_SHAPE 31
@@ -3114,6 +3116,18 @@ struct app {
     struct irect mv_sel0;
     bool mv_lifted;
     int nl_depth, nl_layer;                     /* New layer: the undo depth and the layer just after it was made (the stroke on it adds no undo step of its own); -1 = none */
+    struct {                                    /* the Transform tool: the frame round a drawing, and the gesture that drags it */
+        bool on;
+        int layer, nundo;                       /* the frame is for this layer, and holds while the undo list is as long as when it was made */
+        double cx, cy, hw, hh, ang;             /* the frame: its middle, half sides, turn (radians, clockwise) */
+        int mode, hid;                          /* 0 none, 1 move, 2 turn, 3 scale (hid = the handle: hx + 1 + (hy + 1) * 3) */
+        double px0, py0, a0;                    /* where the pointer was, and its angle about the middle */
+        double c0x, c0y, hw0, hh0, ang0;        /* the frame when the gesture began */
+        bool moved;
+        struct pix base;
+    } xf;
+    bool rot_txt, rot_layer;                    /* the turn handle belongs to the text being typed / to the whole layer (no selection, Move tool) */
+    double rot_t0;                              /* the text's angle when its handle was taken */
     bool rot_on;                                /* the selection's turn handle is dragged: what is lifted turns about the middle of the box */
     double rot_a0, rot_deg;                     /* the pointer's angle when it was taken, and the turn so far */
     int64_t spray_ms;
@@ -3991,7 +4005,8 @@ static int sel_mode_now(const struct app *a)
 }
 
 static bool sel_dup(struct sel *to, const struct sel *from);
-static bool rot_handle(const struct app *a, double *hx, double *hy);
+static bool rot_handle(const struct app *a, double *hx, double *hy, double *bx, double *by);
+static void xf_paint(struct app *a);
 
 /* The selection becomes what `region` covers inside `rbox`, put together with the old selection (a->sel_base) as the mode says. */
 static void sel_combine(struct app *a, const struct cov *region, struct irect rbox)
@@ -6537,7 +6552,8 @@ static const char *const HP_SELECTING[] = {
     "|Ctrl+I|Inverts the selection.",
     "- Effects > Feather selection softens its edge, Grow or shrink makes it bigger or smaller.",
     "# Moving and copying",
-    "|M|Move: drag to move what is selected, or the whole layer when nothing is.",
+    "|M|Move: drag to move what is selected, or the whole layer when nothing is. A round knob above the selection (or the picture) turns it.",
+    "|U|Transform (the arrow): click a drawing to choose its layer, then drag it to move it, a square handle to scale it, the round knob to turn it. Shift keeps the shape at a corner and turns in 15 degree steps. Parts that leave the picture are cut off.",
     "|Ctrl+C and Ctrl+X|Copy or cut the selection (the whole layer when nothing is selected).",
     "|Ctrl+V|Pastes as a layer of its own and chooses Move, so you can put it in place.",
     "- Effects > Scale and turn... scales and turns the selection or the layer.",
@@ -8621,6 +8637,14 @@ static void ic_blurbr(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_round_fill(w, cx - 2, cy - 2, 4, 4, 2, bg);
 }
 
+static void ic_arrow(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    for (int i = 0; i < 12; i++)                                        /* the pointer: a filled arrow */
+        wlwin_fill(w, cx - 5, cy - 9 + i, 1 + i * 7 / 12, 1, c);
+    wlrail_line(w, cx - 1, cy + 1, cx + 3, cy + 8, 2, c);
+}
+
 static void ic_hand(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     (void)bg;
@@ -8658,6 +8682,7 @@ static icon_fn tool_icon(enum tool t)
     case T_SMUDGE: return ic_smudge;
     case T_BLURBR: return ic_blurbr;
     case T_HAND: return ic_hand;
+    case T_ARROW: return ic_arrow;
     default: return ic_pick;
     }
 }
@@ -10260,7 +10285,7 @@ static int want_cursor(const struct app *a)
     case T_SELECT: case T_ELLIPSE_SEL: return CUR_CROSS;
     case T_LASSO: return CUR_LASSO;
     case T_WAND: return CUR_WAND;
-    case T_MOVE: case T_HAND: return CUR_MOVE;
+    case T_MOVE: case T_HAND: case T_ARROW: return CUR_MOVE;
     case T_PEN: return CUR_PEN;
     case T_SPRAY: return CUR_AIRBRUSH;
     case T_ERASER: return CUR_ERASER;
@@ -10599,17 +10624,17 @@ static void paint(struct wlwin *w)
         dashed_rect(a, x0, y0, x1, y1, 0xffffff, 0x000000);
     }
     {                                                                   /* the turn handle of the selection */
-        double hx, hy;
-        if (rot_handle(a, &hx, &hy)) {
-            double top = a->vy + a->sel.r.y0 * a->zoom;
-            if (top > hy + 7) {
-                canvas_line(a, hx, top, hx, hy + 6, 3, 0x000000);
-                canvas_line(a, hx, top, hx, hy + 6, 1, 0xffffff);
+        double hx, hy, bx, by;
+        if (rot_handle(a, &hx, &hy, &bx, &by)) {
+            if (hypot(bx - hx, by - hy) > 8) {
+                canvas_line(a, bx, by, hx, hy, 3, 0x000000);
+                canvas_line(a, bx, by, hx, hy, 1, 0xffffff);
             }
             wlwin_round_fill(w, (int)hx - 7, (int)hy - 7, 14, 14, 7, 0x000000);
             wlwin_round_fill(w, (int)hx - 5, (int)hy - 5, 10, 10, 5, a->rot_on ? 0xffcc33 : 0xffffff);
         }
     }
+    xf_paint(a);
     if (a->txt.on) {                                                    /* the text's frame (turned with it) and its caret */
         struct tmetrics m;
         text_build(a, NULL, &m);
@@ -11809,12 +11834,31 @@ static void move_end(struct app *a)
 
 /* The turn handle of the selection: a round knob above the middle of its top side, always the same distance from it on the screen. */
 #define ROT_GAP 26
-static bool rot_handle(const struct app *a, double *hx, double *hy)
+static bool rot_handle(const struct app *a, double *hx, double *hy, double *bx, double *by)
 {
-    if (!a->sel.on || a->txt.on || a->curve_on || a->poly_on || a->grad_on || (!tool_in_select(a->tool) && a->tool != T_MOVE))
+    if (a->txt.on && a->tool == T_TEXT) {                               /* the text's frame: the knob hangs above its top side, turned with it */
+        struct tmetrics m;
+        text_build((struct app *)a, NULL, &m);
+        double px, py;
+        tm_to_pic(&m, m.w / 2.0, -2, &px, &py);
+        *bx = cv_x(a) + a->vx + px * a->zoom;
+        *by = a->vy + py * a->zoom;
+        *hx = *bx + sin(m.ang) * ROT_GAP;
+        *hy = *by - cos(m.ang) * ROT_GAP;
+        return true;
+    }
+    if (a->txt.on || a->curve_on || a->poly_on || a->grad_on)
         return false;
-    *hx = cv_x(a) + a->vx + (a->sel.r.x0 + a->sel.r.x1) / 2.0 * a->zoom;
-    *hy = a->vy + a->sel.r.y0 * a->zoom - ROT_GAP;
+    if (a->sel.on && (tool_in_select(a->tool) || a->tool == T_MOVE)) {
+        *bx = cv_x(a) + a->vx + (a->sel.r.x0 + a->sel.r.x1) / 2.0 * a->zoom;
+        *by = a->vy + a->sel.r.y0 * a->zoom;
+    } else if (!a->sel.on && a->tool == T_MOVE && a->mask_edit < 0) {   /* no selection: the whole layer turns about the middle of the picture */
+        *bx = cv_x(a) + a->vx + CW(a) / 2.0 * a->zoom;
+        *by = a->vy;
+    } else
+        return false;
+    *hx = *bx;
+    *hy = *by - ROT_GAP;
     if (*hy < 10)
         *hy = 10;
     return true;
@@ -11822,8 +11866,8 @@ static bool rot_handle(const struct app *a, double *hx, double *hy)
 
 static bool rot_hit(const struct app *a)
 {
-    double hx, hy;
-    return rot_handle(a, &hx, &hy) && hypot(a->px - hx, a->py - hy) <= 9;
+    double hx, hy, bx, by;
+    return rot_handle(a, &hx, &hy, &bx, &by) && hypot(a->px - hx, a->py - hy) <= 9;
 }
 
 static double rot_pointer_angle(const struct app *a, double ix, double iy)
@@ -11833,9 +11877,25 @@ static double rot_pointer_angle(const struct app *a, double ix, double iy)
 
 static void rot_begin(struct app *a, double ix, double iy)
 {
+    if (a->txt.on && a->tool == T_TEXT) {
+        struct tmetrics m;
+        text_build(a, NULL, &m);
+        a->rot_txt = a->rot_on = true;
+        a->rot_a0 = atan2(iy - m.ccy, ix - m.ccx);
+        a->rot_t0 = a->val[S_ANGLE];
+        return;
+    }
+    if (!a->sel.on) {                                                   /* the whole layer: it is the selection while it turns */
+        a->sel.on = true;
+        a->sel.r = (struct irect){ 0, 0, CW(a), CH(a) };
+        a->rot_layer = true;
+    }
     move_begin(a);
     if (!a->mv_base.p || !a->mv_lifted || !a->mv_lift.p) {
         move_end(a);
+        if (a->rot_layer)
+            sel_clear(&a->sel);
+        a->rot_layer = false;
         a->drag = false;
         return;
     }
@@ -11848,6 +11908,22 @@ static void rot_begin(struct app *a, double ix, double iy)
 
 static void rot_to(struct app *a, double ix, double iy, bool snap)
 {
+    if (a->rot_txt) {
+        struct tmetrics m;
+        text_build(a, NULL, &m);
+        double t = a->rot_t0 + (atan2(iy - m.ccy, ix - m.ccx) - a->rot_a0) * 180.0 / M_PI;
+        t = fmod(t, 360.0);
+        if (t > 180)
+            t -= 360;
+        if (t < -180)
+            t += 360;
+        if (snap)
+            t = round(t / 15.0) * 15.0;
+        slider_set(a, S_ANGLE, (int)lround(t));
+        text_preview(a);
+        say(a, "Turned %d degrees (Shift: in steps of 15)", a->val[S_ANGLE]);
+        return;
+    }
     if (!a->rot_on || !a->mv_base.p)
         return;
     double deg = (rot_pointer_angle(a, ix, iy) - a->rot_a0) * 180.0 / M_PI;
@@ -11873,6 +11949,10 @@ static void rot_to(struct app *a, double ix, double iy, bool snap)
 /* Let go: the selection becomes the turned shape (the box of the turned rectangle, with a mask of its slanted sides). */
 static void rot_end(struct app *a)
 {
+    if (a->rot_txt) {
+        a->rot_txt = a->rot_on = false;
+        return;
+    }
     struct irect r = a->mv_sel0;
     irect_clip(&r, CW(a), CH(a));
     if (a->mv_lift.p && !irect_empty(&a->sel.r) && a->rot_deg != 0) {
@@ -11899,10 +11979,255 @@ static void rot_end(struct app *a)
         }
     }
     sel_clear(&a->sel_base);
+    if (a->rot_layer) {
+        sel_clear(&a->sel);
+        a->rot_layer = false;
+    }
     a->rot_on = false;
     a->modified = a->modified || a->rot_deg != 0;
     a->vdirty = true;
     move_end(a);
+}
+
+/* ---- the Transform tool: choose a drawing by clicking it, then move, scale or turn its layer with a frame ------------------------------ */
+
+static void xf_pt(double cx, double cy, double ang, double u, double v, double *x, double *y)
+{
+    double c = cos(ang), s = sin(ang);
+    *x = cx + u * c - v * s;
+    *y = cy + u * s + v * c;
+}
+
+static bool xf_valid(const struct app *a)
+{
+    return a->xf.on && a->xf.layer == a->doc.cur && a->xf.nundo == a->nundo;
+}
+
+/* The box round the layer's visible pixels. */
+static bool layer_bbox(const struct pix *im, struct irect *r)
+{
+    int x0 = im->w, y0 = im->h, x1 = 0, y1 = 0;
+    for (int y = 0; y < im->h; y++)
+        for (int x = 0; x < im->w; x++)
+            if (ch_a(im->p[(size_t)y * (size_t)im->w + (size_t)x])) {
+                x0 = LM_MIN(x0, x);
+                y0 = LM_MIN(y0, y);
+                x1 = LM_MAX(x1, x + 1);
+                y1 = LM_MAX(y1, y + 1);
+            }
+    *r = (struct irect){ x0, y0, x1, y1 };
+    return x1 > x0 && y1 > y0;
+}
+
+/* The handle (hx, hy in -1..1) of the frame as a place on the window; the turn knob is hx = 0, hy = -2. */
+static void xf_handle_pos(const struct app *a, int hx, int hy, double *sx, double *sy)
+{
+    double px, py;
+    if (hy == -2) {
+        double tx, ty;
+        xf_pt(a->xf.cx, a->xf.cy, a->xf.ang, 0, -a->xf.hh, &tx, &ty);
+        *sx = cv_x(a) + a->vx + tx * a->zoom + sin(a->xf.ang) * ROT_GAP;
+        *sy = a->vy + ty * a->zoom - cos(a->xf.ang) * ROT_GAP;
+        return;
+    }
+    xf_pt(a->xf.cx, a->xf.cy, a->xf.ang, hx * a->xf.hw, hy * a->xf.hh, &px, &py);
+    *sx = cv_x(a) + a->vx + px * a->zoom;
+    *sy = a->vy + py * a->zoom;
+}
+
+static int xf_hit_handle(const struct app *a)
+{
+    double sx, sy;
+    xf_handle_pos(a, 0, -2, &sx, &sy);
+    if (hypot(a->px - sx, a->py - sy) <= 9)
+        return 100;
+    for (int hy = -1; hy <= 1; hy++)
+        for (int hx = -1; hx <= 1; hx++) {
+            if (!hx && !hy)
+                continue;
+            xf_handle_pos(a, hx, hy, &sx, &sy);
+            if (fabs(a->px - sx) <= 7 && fabs(a->py - sy) <= 7)
+                return hx + 1 + (hy + 1) * 3;
+        }
+    return -1;
+}
+
+static bool xf_inside(const struct app *a, double ix, double iy)
+{
+    double dx = ix - a->xf.cx, dy = iy - a->xf.cy, c = cos(a->xf.ang), s = sin(a->xf.ang);
+    double u = dx * c + dy * s, v = -dx * s + dy * c;
+    return fabs(u) <= a->xf.hw && fabs(v) <= a->xf.hh;
+}
+
+/* The layer under the pointer, from the top: a visible one with a pixel there. */
+static int xf_layer_at(const struct app *a, int px, int py)
+{
+    for (int i = a->doc.n - 1; i >= 0; i--) {
+        const struct layer *l = &a->doc.L[i];
+        if (!l->visible || l->opacity <= 0 || px < 0 || py < 0 || px >= l->im.w || py >= l->im.h)
+            continue;
+        if (ch_a(l->im.p[(size_t)py * (size_t)l->im.w + (size_t)px]))
+            return i;
+    }
+    return -1;
+}
+
+static void xf_begin(struct app *a, double ix, double iy)
+{
+    a->xf.mode = 0;
+    if (a->mask_edit >= 0)
+        return;
+    int hid = xf_valid(a) ? xf_hit_handle(a) : -1;
+    if (hid < 0 && !(xf_valid(a) && xf_inside(a, ix, iy))) {            /* a click on another drawing: its layer is chosen */
+        int l = xf_layer_at(a, (int)floor(ix), (int)floor(iy));
+        if (l < 0)
+            l = a->doc.cur;
+        if (l != a->doc.cur) {
+            a->doc.cur = l;
+            lay_show(a);
+        }
+        struct irect r;
+        if (!layer_bbox(&IM(a), &r)) {
+            a->xf.on = false;
+            say(a, "This layer is empty");
+            a->win.redraw = true;
+            return;
+        }
+        a->xf.on = true;
+        a->xf.layer = a->doc.cur;
+        a->xf.cx = (r.x0 + r.x1) / 2.0;
+        a->xf.cy = (r.y0 + r.y1) / 2.0;
+        a->xf.hw = (r.x1 - r.x0) / 2.0;
+        a->xf.hh = (r.y1 - r.y0) / 2.0;
+        a->xf.ang = 0;
+        a->xf.nundo = a->nundo;
+        hid = -1;
+    }
+    if (!pix_copy(&IM(a), &a->xf.base))
+        return;
+    a->xf.c0x = a->xf.cx;
+    a->xf.c0y = a->xf.cy;
+    a->xf.hw0 = a->xf.hw;
+    a->xf.hh0 = a->xf.hh;
+    a->xf.ang0 = a->xf.ang;
+    a->xf.px0 = ix;
+    a->xf.py0 = iy;
+    a->xf.a0 = atan2(iy - a->xf.cy, ix - a->xf.cx);
+    a->xf.hid = hid;
+    a->xf.mode = hid == 100 ? 2 : hid >= 0 ? 3 : 1;
+    a->xf.moved = false;
+    a->win.redraw = true;
+}
+
+/* The layer drawn again from `base` into the frame as it is now. */
+static void xf_render(struct app *a)
+{
+    int w = CW(a), h = CH(a);
+    memset(IM(a).p, 0, (size_t)w * (size_t)h * 4);
+    double sx = a->xf.hw / a->xf.hw0, sy = a->xf.hh / a->xf.hh0;
+    double c1 = cos(a->xf.ang), s1 = sin(a->xf.ang), c0 = cos(a->xf.ang0), s0 = sin(a->xf.ang0);
+    double ex = fabs(a->xf.hw * c1) + fabs(a->xf.hh * s1) + 2, ey = fabs(a->xf.hw * s1) + fabs(a->xf.hh * c1) + 2;
+    struct irect box = { (int)floor(a->xf.cx - ex), (int)floor(a->xf.cy - ey), (int)ceil(a->xf.cx + ex), (int)ceil(a->xf.cy + ey) };
+    irect_clip(&box, w, h);
+    for (int y = box.y0; y < box.y1; y++)
+        for (int x = box.x0; x < box.x1; x++) {
+            double dx = x + 0.5 - a->xf.cx, dy = y + 0.5 - a->xf.cy;
+            double u = (dx * c1 + dy * s1) / sx, v = (-dx * s1 + dy * c1) / sy;      /* back into the first frame's own axes */
+            double qx = a->xf.c0x + u * c0 - v * s0, qy = a->xf.c0y + u * s0 + v * c0;
+            IM(a).p[(size_t)y * (size_t)w + (size_t)x] = pix_bilinear(&a->xf.base, qx - 0.5, qy - 0.5);
+        }
+    flat_mark_all(a);
+}
+
+static void xf_drag(struct app *a, double ix, double iy, bool shift)
+{
+    if (!a->xf.mode || !a->xf.base.p)
+        return;
+    if (!a->xf.moved) {
+        if (hypot(ix - a->xf.px0, iy - a->xf.py0) < 1.0)
+            return;
+        a->xf.moved = true;
+        checkpoint_with(a, &a->xf.base);
+    }
+    if (a->xf.mode == 1) {
+        a->xf.cx = a->xf.c0x + (ix - a->xf.px0);
+        a->xf.cy = a->xf.c0y + (iy - a->xf.py0);
+    } else if (a->xf.mode == 2) {
+        double d = (atan2(iy - a->xf.c0y, ix - a->xf.c0x) - a->xf.a0) * 180.0 / M_PI + a->xf.ang0 * 180.0 / M_PI;
+        if (shift)
+            d = round(d / 15.0) * 15.0;
+        a->xf.ang = d * M_PI / 180.0;
+        say(a, "Turned %d degrees (Shift: in steps of 15)", (int)lround(fmod(d + 180.0 + 3600.0, 360.0) - 180.0));
+    } else {
+        int hx = a->xf.hid % 3 - 1, hy = a->xf.hid / 3 - 1;
+        double dx = ix - a->xf.c0x, dy = iy - a->xf.c0y, c = cos(a->xf.ang0), s = sin(a->xf.ang0);
+        double u = dx * c + dy * s, v = -dx * s + dy * c;               /* the pointer in the first frame's axes */
+        double nw = a->xf.hw0 * 2, nh = a->xf.hh0 * 2, cu = 0, cv = 0;
+        if (hx) {
+            nw = LM_MAX(hx * u + a->xf.hw0, 2.0);
+            cu = -hx * a->xf.hw0 + hx * nw / 2.0;
+        }
+        if (hy) {
+            nh = LM_MAX(hy * v + a->xf.hh0, 2.0);
+            cv = -hy * a->xf.hh0 + hy * nh / 2.0;
+        }
+        if (shift && hx && hy) {                                        /* a corner keeps the shape */
+            double k = LM_MAX(nw / (a->xf.hw0 * 2), nh / (a->xf.hh0 * 2));
+            nw = a->xf.hw0 * 2 * k;
+            nh = a->xf.hh0 * 2 * k;
+            cu = -hx * a->xf.hw0 + hx * nw / 2.0;
+            cv = -hy * a->xf.hh0 + hy * nh / 2.0;
+        }
+        a->xf.hw = nw / 2.0;
+        a->xf.hh = nh / 2.0;
+        xf_pt(a->xf.c0x, a->xf.c0y, a->xf.ang0, cu, cv, &a->xf.cx, &a->xf.cy);
+        say(a, "Size %d x %d", (int)lround(nw), (int)lround(nh));
+    }
+    xf_render(a);
+    a->win.redraw = true;
+}
+
+static void xf_end(struct app *a)
+{
+    if (a->xf.moved) {
+        a->modified = true;
+        a->xf.nundo = a->nundo;                                         /* (the frame stays for what was just done) */
+        changed(a);
+    }
+    pix_free(&a->xf.base);
+    a->xf.mode = 0;
+    a->win.redraw = true;
+}
+
+static void xf_paint(struct app *a)
+{
+    if (a->tool != T_ARROW || !xf_valid(a))
+        return;
+    double x[4], y[4], sx[9], sy[9];
+    for (int k = 0; k < 4; k++) {
+        xf_pt(a->xf.cx, a->xf.cy, a->xf.ang, (k & 1 ? 1 : -1) * a->xf.hw, (k & 2 ? 1 : -1) * a->xf.hh, &x[k], &y[k]);
+        x[k] = cv_x(a) + a->vx + x[k] * a->zoom;
+        y[k] = a->vy + y[k] * a->zoom;
+    }
+    static const int ord[5] = { 0, 1, 3, 2, 0 };
+    for (int k = 0; k < 4; k++) {
+        canvas_line(a, x[ord[k]], y[ord[k]], x[ord[k + 1]], y[ord[k + 1]], 3, 0x000000);
+        canvas_line(a, x[ord[k]], y[ord[k]], x[ord[k + 1]], y[ord[k + 1]], 1, 0xffffff);
+    }
+    double kx, ky;
+    xf_handle_pos(a, 0, -2, &kx, &ky);
+    xf_handle_pos(a, 0, -1, &sx[0], &sy[0]);
+    canvas_line(a, sx[0], sy[0], kx, ky, 1, 0xffffff);
+    wlwin_round_fill(&a->win, (int)kx - 7, (int)ky - 7, 14, 14, 7, 0x000000);
+    wlwin_round_fill(&a->win, (int)kx - 5, (int)ky - 5, 10, 10, 5, a->xf.mode == 2 ? 0xffcc33 : 0xffffff);
+    for (int hy = -1; hy <= 1; hy++)
+        for (int hx = -1; hx <= 1; hx++) {
+            if (!hx && !hy)
+                continue;
+            xf_handle_pos(a, hx, hy, &sx[0], &sy[0]);
+            wlwin_fill(&a->win, (int)sx[0] - 5, (int)sy[0] - 5, 10, 10, 0x000000);
+            wlwin_fill(&a->win, (int)sx[0] - 4, (int)sy[0] - 4, 8, 8, a->xf.mode == 3 && a->xf.hid == hx + 1 + (hy + 1) * 3 ? 0xffcc33 : 0xffffff);
+        }
 }
 
 /* The picture a Fill, Wand or Picker looks at: the chosen layer, or (switch "Image") what all the layers make. */
@@ -12018,6 +12343,11 @@ static void begin_drag(struct app *a, int button)
     case T_MOVE:
         move_begin(a);
         if (!a->mv_base.p)
+            a->drag = false;
+        break;
+    case T_ARROW:
+        xf_begin(a, ix, iy);
+        if (!a->xf.mode)
             a->drag = false;
         break;
     case T_PEN:
@@ -12321,6 +12651,7 @@ static void drag_motion(struct app *a, double ix, double iy, bool shift)
         lasso_update(a);
         break;
     case T_MOVE: move_to(a, (int)lround(ix - a->sx), (int)lround(iy - a->sy)); break;
+    case T_ARROW: xf_drag(a, ix, iy, shift); break;
     default: break;
     }
 }
@@ -12331,9 +12662,15 @@ static void end_drag(struct app *a)
         return;
     a->drag = false;
     if (a->rot_on) {
+        bool tx = a->rot_txt, ly = a->rot_layer;
+        double dg = a->rot_deg;
         rot_end(a);
-        if (a->sel.on)
-            say(a, "Turned the selection %d degrees", (int)lround(a->rot_deg));
+        if (tx)
+            say(a, "Turned the text %d degrees", a->val[S_ANGLE]);
+        else if (ly)
+            say(a, "Turned the layer %d degrees", (int)lround(dg));
+        else if (a->sel.on)
+            say(a, "Turned the selection %d degrees", (int)lround(dg));
         a->win.redraw = true;
         return;
     }
@@ -12380,6 +12717,8 @@ static void end_drag(struct app *a)
         stroke_end(a);
     } else if (a->tool == T_MOVE)
         move_end(a);
+    else if (a->tool == T_ARROW)
+        xf_end(a);
     else if (a->tool == T_LASSO || a->tool == T_ELLIPSE_SEL) {
         sel_clear(&a->sel_base);
         a->sel_mode = 0;
@@ -14102,7 +14441,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             a->pan_vy = a->vy;
             break;
         }
-        if ((button == 272 || (button == 273 && !tool_in_select(a->tool) && a->tool != T_MOVE && a->tool != T_TEXT)) && in_canvas(a, a->px, a->py))
+        if ((button == 272 || (button == 273 && !tool_in_select(a->tool) && a->tool != T_MOVE && a->tool != T_ARROW && a->tool != T_TEXT)) && in_canvas(a, a->px, a->py))
             begin_drag(a, (int)button);
         break;
     }

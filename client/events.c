@@ -61,7 +61,10 @@ static bool put(struct evlist *l, const struct ev *e)
         }
         at = l->n++;
     }
-    l->v[at] = *e;
+    struct ev keep = *e;
+    if (!keep.tag && at < l->n && l->v[at].uid[0] && !strcmp(l->v[at].uid, e->uid))
+        keep.tag = l->v[at].tag;                                /* (a change of an event keeps its mark) */
+    l->v[at] = keep;
     qsort(l->v, (size_t)l->n, sizeof(*l->v), cmp_ev);
     return true;
 }
@@ -181,6 +184,7 @@ int ev_import(struct evlist *l, const char *ics, size_t len, struct ev *first)
             if (!in && !strcasecmp(v, "VEVENT")) {
                 memset(&e, 0, sizeof(e));
                 e.interval = 1;
+                e.tag = l->import_tag;
                 in = true;
                 gone = cancel;
                 nested = 0;
@@ -224,6 +228,8 @@ int ev_import(struct evlist *l, const char *ics, size_t len, struct ev *first)
                 rrule(&e, v);
             else if (KEY("STATUS"))
                 gone |= !strcasecmp(v, "CANCELLED");
+            else if (KEY("X-MELLAGUI-COLOR"))
+                e.tag = atoi(v) >= 1 && atoi(v) <= 8 ? atoi(v) : 0;
         }
 #undef KEY
     }
@@ -502,6 +508,8 @@ bool ev_save(const struct evlist *l)
         put_text(f, "UID", e->uid);
         put_text(f, "SUMMARY", e->title);
         put_text(f, "LOCATION", e->where);
+        if (e->tag > 0 && e->tag <= 8)
+            fprintf(f, "X-MELLAGUI-COLOR:%d\r\n", e->tag);
         put_time(f, "DTSTART", e->start, e->allday);
         if (e->end)
             put_time(f, "DTEND", e->end, e->allday);
@@ -539,6 +547,19 @@ int ev_selftest(void)
     if (ev_day(&l, 2026, 11, 14, idx, 8) != 1 || ev_day(&l, 2026, 11, 21, idx, 8) != 1 || ev_day(&l, 2026, 11, 28, idx, 8) != 1 || ev_day(&l, 2027, 0, 4, idx, 8) != 0 ||
         ev_day(&l, 2026, 11, 26, idx, 8) != 1 || ev_day(&l, 2026, 11, 27, idx, 8) != 0 || ev_day(&l, 2026, 11, 13, idx, 8) != 0)
         bad = 2;
+    {                                                           /* the mark of an account: given at the import, read from the file, kept when an event is changed */
+        struct evlist m = { 0 };
+        static const char E1[] = "BEGIN:VEVENT\r\nUID:t1\r\nSUMMARY:One\r\nDTSTART:20261221T090000Z\r\nEND:VEVENT\r\n";
+        static const char E2[] = "BEGIN:VEVENT\r\nUID:t2\r\nSUMMARY:Two\r\nX-MELLAGUI-COLOR:5\r\nDTSTART:20261222T090000Z\r\nEND:VEVENT\r\n";
+        m.import_tag = 3;
+        ev_import(&m, E1, sizeof(E1) - 1, NULL);
+        m.import_tag = 0;
+        ev_import(&m, E2, sizeof(E2) - 1, NULL);
+        ev_import(&m, E1, sizeof(E1) - 1, NULL);                /* (the same event again, from nowhere: still marked) */
+        if (m.n != 2 || m.v[0].tag != 3 || m.v[1].tag != 5)
+            bad = 8;
+        ev_free(&m);
+    }
     if (!ev_add_typed(&l, 2026, 11, 14, "09.30-10:00 Coffee") || ev_add_typed(&l, 2026, 11, 14, "12:00 ") || ev_day(&l, 2026, 11, 14, idx, 8) != 2 ||
         strcmp(l.v[idx[0]].title, "Coffee") || l.v[idx[0]].end - l.v[idx[0]].start != 1800)
         bad = 3;

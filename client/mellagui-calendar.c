@@ -237,6 +237,10 @@ static void paint_events(struct app *a)
             }
         }
         int tx = PAD + 4;
+        if (e->tag > 0 && e->tag <= 8) {                        /* the mark of the mail account it came from */
+            wlwin_round_fill(w, tx, yy + (EV_ROW - 10) / 2, 10, 10, 5, EV_TAG_RGB[e->tag - 1]);
+            tx += 16;
+        }
         if (when[0]) {
             wlwin_text(w, tx, yy + (EV_ROW - LM_FONT_H) / 2, when, 1, lm_theme.accent, 0);
             tx += lm_font_text_width(when) + 8;
@@ -329,8 +333,8 @@ static void paint(struct wlwin *w)
         snprintf(num, sizeof(num), "%d", c.d);
         text_center(w, x + CELL_W / 2, yy + (CELL_H - LM_FONT_H) / 2, num, 1, fg);
         int one;
-        if (ev_day(&a->ev, c.y, c.m, c.d, &one, 1))             /* a dot under a day that has something */
-            wlwin_round_fill(w, x + CELL_W / 2 - 2, yy + CELL_H - 7, 5, 5, 2, today ? lm_theme.background : lm_theme.warn);
+        if (ev_day(&a->ev, c.y, c.m, c.d, &one, 1))             /* a dot under a day that has something (the colour of the mark of the first one, if it has one) */
+            wlwin_round_fill(w, x + CELL_W / 2 - 2, yy + CELL_H - 7, 5, 5, 2, a->ev.v[one].tag > 0 && a->ev.v[one].tag <= 8 ? EV_TAG_RGB[a->ev.v[one].tag - 1] : today ? lm_theme.background : lm_theme.warn);
         if (a->weeknum && i % 7 == 0) {
             /* the week of the row's Thursday (ISO: the week belongs to the year that holds its Thursday) */
             struct cell th;

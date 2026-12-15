@@ -18,11 +18,16 @@ struct ev {
     bool allday;
     int freq, interval, count;          /* freq 0 = once, 1 daily, 2 weekly, 3 monthly, 4 yearly; count 0 = no end by number */
     time_t until;                       /* 0 = none */
+    int tag;                            /* the colour mark of the mail account it came from, 1 .. 8 (0 none); in the file as X-MELLAGUI-COLOR */
 };
+
+/* The colours of the marks (mail's accounts and the events that came from them): 0xRRGGBB of tag 1 .. 8. */
+static const unsigned EV_TAG_RGB[8] = { 0xe05252, 0xe8903a, 0xd8c030, 0x4caf64, 0x3aa9a9, 0x4a8be0, 0x9068d0, 0xd870a8 };
 
 struct evlist {
     struct ev *v;                       /* by the time of day, then the title (what a day's list is ordered by) */
     int n, cap;
+    int import_tag;                     /* the mark a new event gets from ev_import (0 none) */
 };
 
 void ev_free(struct evlist *l);

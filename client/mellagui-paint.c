@@ -2845,7 +2845,7 @@ static const char *const TOOL_HINTS[T_COUNT] = {
     "Click where the text begins and type; Enter a new line, Esc cancels, Ctrl+Enter or a click elsewhere puts it down",
     "Click a pixel to take its colour (right click: as the second colour)",
     "Click the corners; Enter, a double click or a click on the first corner closes it (Esc cancels); Filled makes it solid",
-    "Drag a line, then drag the two handles to bend it; Enter puts it down (Esc cancels)",
+    "Drag a line, then drag the two handles to bend it; drag any point again to change it; Enter puts it down (Esc cancels), and a click on a point opens it again",
     "Alt+click (or the right button) takes the spot to copy from, then paint: the picture there is painted here",
     "Drag to smudge the colours along (Opacity is the strength)",
     "Drag to blur what the brush touches (Opacity is the strength)",
@@ -3072,7 +3072,14 @@ struct app {
     int poly_n;
     double poly_x[256], poly_y[256];
     bool curve_on;                              /* a curve: the two ends and the two handles; phase 0 draws the ends, 1 and 2 pull the handles */
-    int curve_phase;
+    int curve_phase;                            /* 0 the ends, 1 and 2 the handles, 3 all set: the points can still be dragged until Enter or a click elsewhere */
+    int cv_grab;                                /* the point of the open curve that is dragged, + 1 (0 = none) */
+    struct {                                    /* the curve put down last: it can be opened again while nothing else was done */
+        bool on;
+        int layer, nundo, mask, size, opacity;
+        double pt[4][2];
+        uint32_t col;
+    } cv_last;
     double cv_pt[4][2];
     struct grad grad;                           /* the Gradient tool's colours, shape and repeating */
     bool grad_on;                               /* a gradient lies on the picture and can still be changed: its line, which button drew it and the layer it is on */
@@ -11144,6 +11151,7 @@ static void shape_cancel(struct app *a)
     a->gr_sel = -1;
     a->poly_n = 0;
     a->curve_phase = 0;
+    a->cv_grab = 0;
     a->win.redraw = true;
 }
 
@@ -11238,7 +11246,60 @@ static void curve_commit(struct app *a)
     stroke_end(a);
     a->curve_on = false;
     a->curve_phase = 0;
+    a->cv_grab = 0;
+    a->cv_last.on = a->nundo > 0 && a->undo[a->nundo - 1].kind != SK_DOC;   /* (a curve with a layer of its own would take the layer with it) */
+    a->cv_last.layer = a->doc.cur;
+    a->cv_last.nundo = a->nundo;
+    a->cv_last.mask = a->mask_edit;
+    a->cv_last.size = a->val[S_SIZE];
+    a->cv_last.opacity = a->val[S_OPACITY];
+    a->cv_last.col = a->fg;
+    memcpy(a->cv_last.pt, a->cv_pt, sizeof(a->cv_last.pt));
     a->win.redraw = true;
+}
+
+/* The point of a curve (the ends, the handles) under the pointer, or -1. */
+static int cv_point_at(const struct app *a, const double (*pt)[2])
+{
+    int best = -1;
+    double bd = 9.0;
+    for (int i = 3; i >= 0; i--) {
+        double d = hypot(a->px - (cv_x(a) + a->vx + pt[i][0] * a->zoom), a->py - (a->vy + pt[i][1] * a->zoom));
+        if (d <= bd) {
+            bd = d;
+            best = i;
+        }
+    }
+    return best;
+}
+
+/* Is the curve put down last still the last thing done (so a click on one of its points opens it again)? */
+static bool cv_last_ok(const struct app *a)
+{
+    return a->tool == T_CURVE && !a->curve_on && a->cv_last.on && a->cv_last.layer == a->doc.cur && a->cv_last.nundo == a->nundo && a->cv_last.mask == a->mask_edit;
+}
+
+/* The curve is opened again: the layer goes back to before it, and it is drawn from its points, with its size, opacity and colour. */
+static bool curve_reopen(struct app *a)
+{
+    struct cvlast_copy { int size, opacity; double pt[4][2]; uint32_t col; } L;
+    L.size = a->cv_last.size;
+    L.opacity = a->cv_last.opacity;
+    L.col = a->cv_last.col;
+    memcpy(L.pt, a->cv_last.pt, sizeof(L.pt));
+    a->cv_last.on = false;
+    do_undo(a, false);
+    if (!stroke_begin(a))
+        return false;
+    a->curve_on = true;
+    a->curve_phase = 3;
+    memcpy(a->cv_pt, L.pt, sizeof(a->cv_pt));
+    a->val[S_SIZE] = L.size;
+    a->val[S_OPACITY] = L.opacity;
+    a->fg = L.col;
+    curve_draw(a);
+    say(a, "The curve is open again: drag a point; Enter puts it down, Esc takes it away");
+    return true;
 }
 
 /* Something half made is put down (or given up) before anything else happens. */
@@ -12252,6 +12313,31 @@ static void clone_follow(struct app *a, double ix, double iy, bool painting)
         src->win.redraw = true;
 }
 
+/* With the "New layer" switch on, each new drawing lands on a layer of its own (one undo step with the drawing). */
+static void new_layer_for_stroke(struct app *a)
+{
+    if (a->mask_edit >= 0)
+        return;
+    bool has = TOPT[a->tool].tg[0] == TG_NEWLAYER || TOPT[a->tool].tg[1] == TG_NEWLAYER || TOPT[a->tool].tg[2] == TG_NEWLAYER;
+    if (!has)
+        return;
+    if (a->doc.n >= MAX_LAYERS) {
+        say(a, "No more than %d layers: drawing on this one", MAX_LAYERS);
+        return;
+    }
+    finish_pending(a);
+    checkpoint_doc(a);
+    char nm[40];
+    snprintf(nm, sizeof(nm), "Layer %d", a->doc.n + 1);
+    if (doc_add(&a->doc, nm, 0)) {
+        a->gsel = 0;
+        a->nl_depth = a->nundo;
+        a->nl_layer = a->doc.cur;
+        changed(a);
+    } else
+        snap_free(&a->undo[--a->nundo]);
+}
+
 static void begin_drag(struct app *a, int button)
 {
     double ix, iy;
@@ -12271,23 +12357,8 @@ static void begin_drag(struct app *a, int button)
         rot_begin(a, ix, iy);
         return;
     }
-    if (a->tg[TG_NEWLAYER] && a->mask_edit < 0 && !a->poly_on && !a->curve_on && !a->grad_on) {
-        bool has = TOPT[a->tool].tg[0] == TG_NEWLAYER || TOPT[a->tool].tg[1] == TG_NEWLAYER || TOPT[a->tool].tg[2] == TG_NEWLAYER;
-        if (has && a->doc.n < MAX_LAYERS) {                             /* each new drawing lands on a layer of its own */
-            finish_pending(a);
-            checkpoint_doc(a);
-            char nm[40];
-            snprintf(nm, sizeof(nm), "Layer %d", a->doc.n + 1);
-            if (doc_add(&a->doc, nm, 0)) {
-                a->gsel = 0;
-                a->nl_depth = a->nundo;
-                a->nl_layer = a->doc.cur;
-                changed(a);
-            } else
-                snap_free(&a->undo[--a->nundo]);
-        } else if (has)
-            say(a, "No more than %d layers: drawing on this one", MAX_LAYERS);
-    }
+    if (a->tg[TG_NEWLAYER] && !a->poly_on && !a->curve_on && !a->grad_on && !(a->tool == T_CURVE && cv_last_ok(a) && cv_point_at(a, a->cv_last.pt) >= 0))
+        new_layer_for_stroke(a);
     uint32_t col = draw_color(a);
     double r = a->val[S_SIZE] / 2.0;
     int px = (int)floor(ix), py = (int)floor(iy);
@@ -12447,6 +12518,25 @@ static void begin_drag(struct app *a, int button)
             a->drag = false;
             break;
         }
+        if (a->curve_on && a->curve_phase == 3) {                       /* an open curve: a point is dragged, or a click elsewhere puts it down and begins another */
+            int i = cv_point_at(a, a->cv_pt);
+            if (i >= 0) {
+                a->cv_grab = i + 1;
+                break;
+            }
+            curve_commit(a);
+            if (a->tg[TG_NEWLAYER])
+                new_layer_for_stroke(a);
+        } else if (!a->curve_on && cv_last_ok(a)) {                     /* the curve put down last: a click on one of its points opens it again */
+            int i = cv_point_at(a, a->cv_last.pt);
+            if (i >= 0) {
+                if (curve_reopen(a))
+                    a->cv_grab = i + 1;
+                else
+                    a->drag = false;
+                break;
+            }
+        }
         if (!a->curve_on) {
             if (!stroke_begin(a)) {
                 a->drag = false;
@@ -12602,7 +12692,10 @@ static void drag_motion(struct app *a, double ix, double iy, bool shift)
         break;
     case T_CURVE: {
         double (*p)[2] = a->cv_pt;
-        if (a->curve_phase == 0) {
+        if (a->cv_grab) {
+            p[a->cv_grab - 1][0] = ix;
+            p[a->cv_grab - 1][1] = iy;
+        } else if (a->curve_phase == 0) {
             p[1][0] = ix;
             p[1][1] = iy;
             for (int k = 0; k < 2; k++) {                                 /* until the handles are pulled they lie a third and two thirds of the way */
@@ -12680,12 +12773,16 @@ static void end_drag(struct app *a)
         return;
     }
     if (a->tool == T_CURVE) {                                           /* the ends, then the first handle, then the second one: each is let go */
-        if (a->curve_phase == 0 && hypot(a->cv_pt[1][0] - a->cv_pt[0][0], a->cv_pt[1][1] - a->cv_pt[0][1]) < 2.0)
+        if (a->cv_grab)
+            a->cv_grab = 0;
+        else if (a->curve_phase == 0 && hypot(a->cv_pt[1][0] - a->cv_pt[0][0], a->cv_pt[1][1] - a->cv_pt[0][1]) < 2.0)
             shape_cancel(a);
         else if (a->curve_phase < 2)
             a->curve_phase++;
-        else
-            curve_commit(a);
+        else {
+            a->curve_phase = 3;
+            say(a, "Drag any point to change the curve; Enter puts it down (a point of it can be dragged again afterwards)");
+        }
         a->win.redraw = true;
         return;
     }

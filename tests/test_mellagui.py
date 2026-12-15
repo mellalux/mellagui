@@ -26992,6 +26992,19 @@ esac
         self.assertIn('oauth-provider=google', conf)
         self.assertNotIn('at-1', conf)
 
+    def test_all_accounts_junk_asks_the_accounts_that_were_never_opened(self):
+        conf = self.two_accounts()
+        self.run_conf(conf)
+        st = self.inbox(6, 0)
+        self.click(st['allrow'][0] + 40, st['allrow'][1] + st['allrow'][3] // 2)          # All Accounts: it unfolds
+        st = self.wait(lambda s: s.get('unirow') and s['msgs'] and all(m['frm'].startswith('[') for m in s['msgs']))
+        u = st['unirow'][3]                                             # Junk: Work was never opened, so nothing of it is kept here
+        self.click(u[1] + 40, u[2] + u[4] // 2)
+        st = self.wait(lambda s: {m['frm'].split(']')[0] for m in s['msgs']} == {'[Home', '[Work'} and len(s['msgs']) == 2, timeout=15)
+        self.assertEqual({m['subject'] for m in st['msgs']}, {'Buy now'})
+        with open(self.log2) as f:                                      # (it was asked on a connection of its own: the folders, then the folder)
+            self.assertIn('SELECT', f.read())
+
     def test_all_accounts_has_the_folders_of_every_account_in_one_list(self):
         port2 = self.server()
         log2 = self.log
@@ -27001,10 +27014,7 @@ esac
         st = self.wait(lambda s: s.get('unirow') and s['msgs'] and all(m['frm'].startswith('[test]') for m in s['msgs']))
         self.assertEqual([r[0] for r in st['unirow']], [0, 1, 2, 3, 4])                  # Inbox, Sent, Drafts, Junk, Trash
         self.chord(29, KEYCODES['2'])                                   # the second account is opened (and kept), then the first again
-        end = time.time() + 10
-        while time.time() < end and not (os.path.exists(log2) and 'SELECT' in open(log2).read()):
-            time.sleep(0.1)
-        time.sleep(0.5)
+        self.wait(lambda s: s['accounts']['cur'] == '1' and s['state']['phase'] == 'online' and s['state']['loading'] == '0' and s['msgs'], timeout=10)
         time.sleep(0.5)
         self.chord(29, KEYCODES['1'])
         self.wait(lambda s: s['accounts']['cur'] == '0' and s['state']['phase'] == 'online' and s['state']['loading'] == '0' and s['msgs'])
@@ -28399,7 +28409,7 @@ esac
         self.assertEqual(light.px(wx + x + hb[2] - 90, wy + y + hb[3] // 2 - 60), (255, 255, 255))         # a white page
         self.chord(29, 51)                                              # Settings: the page in dark colours
         st = self.wait(lambda s: s['state']['prompt'] == 'settings' and 'stsw' in s)
-        self.click(*self.state()['stsw'][6][:2])
+        self.click(*self.state()['stsw'][7][:2])
         end = time.time() + 5
         conf = os.path.join(self.d, 'cfg', 'mellagui', 'mail.conf')
         while time.time() < end and 'dark-pages=yes' not in open(conf).read():

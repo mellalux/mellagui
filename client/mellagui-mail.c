@@ -122,6 +122,12 @@ struct app {
     struct wlwin win;
     struct wlclip clip;
     struct imap im;
+    struct imap bim;                    /* the other connection: it fetches what "All Accounts" lacks from the accounts that are not in use (bg_*) */
+    bool bon, bnext;                    /* it is there; it is done with this account and goes on (bg_poll) */
+    int bac, brole, bstep;              /* the account it asks, the kind of folder (UNI_*), how far it is */
+    unsigned bdone[MAXACC];             /* per account: the kinds (bits) it has asked in this session */
+    char bkey[500], bpath[300];
+    uint32_t bval;
     struct conf cf;                     /* the account in use (a copy of accts[cur]; conf_save() copies it back) */
     struct conf accts[MAXACC];
     char accts_pass[MAXACC][OAUTH_TOK + 64];       /* the passwords of this session (memory only, wiped at the end): going back to an account does not ask again */
@@ -2703,6 +2709,7 @@ static void search_close(struct app *a)
 /* ================================================================ connecting ================================================================ */
 
 static void offline_enter(struct app *a);
+static void bg_stop(struct app *a);
 
 static void start_connect(struct app *a)
 {
@@ -2789,7 +2796,7 @@ static int um_newer(const void *x, const void *y)
 }
 
 /* What every account keeps on this computer for that kind of folder (the account in use: what it has just shown), newest first. A click on a row goes to the letter in its own account. */
-static void uni_select(struct app *a, int role)
+static void uni_build(struct app *a, int role)
 {
     if (a->nacct < 2 || role < 0 || role >= UNI_N)
         return;
@@ -2854,6 +2861,152 @@ static void uni_select(struct app *a, int role)
     a->msel = -1;
     a->mtop = 0;
     a->win.redraw = true;
+}
+
+/* ---- what "All Accounts" lacks: the other accounts are asked in the background, one after the other, on a connection of their own ---- */
+
+static bool sender_ok(const struct app *a, int ac);
+static bool sender_pass(struct app *a, int ac);
+static void bg_advance(struct app *a);
+
+static void bg_stop(struct app *a)
+{
+    if (a->bon)
+        imap_close(&a->bim);
+    a->bon = false;
+}
+
+static void bg_end(struct app *a)                               /* this account is done (or could not be asked): the next one, once the connection is out of its own callback */
+{
+    a->bnext = true;
+}
+
+static void bg_done_list(struct app *a, const struct imap_msg *m, int n)
+{
+    mc_list_put(a->bkey, a->bpath, a->bval, m, n);
+    if (a->uni == a->brole)
+        uni_build(a, a->brole);                                 /* (what it shows now has one account more) */
+}
+
+static void on_bg_headers(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    struct app *a = ud;
+    struct imap_msg *m = ok ? calloc((size_t)r->n + 1, sizeof(*m)) : NULL;
+    int n = 0;
+    for (int i = 0; m && i < r->n; i++)
+        if (imap_msg_from(r->line[i], &m[n]))
+            n++;
+    if (m && n > 1)
+        qsort(m, (size_t)n, sizeof(*m), cmp_uid_desc);
+    if (m)
+        bg_done_list(a, m, n);
+    for (int i = 0; i < n; i++)
+        imap_msg_free(&m[i]);
+    free(m);
+    bg_end(a);
+}
+
+static void on_bg_select(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    struct app *a = ud;
+    long ex = ok ? imap_reply_exists(r) : -1;
+    long v = ok ? imap_reply_code(r, "UIDVALIDITY") : 0;
+    a->bval = v > 0 ? (uint32_t)v : 0;
+    if (ex < 0) {
+        bg_end(a);
+    } else if (ex == 0) {
+        bg_done_list(a, NULL, 0);
+        bg_end(a);
+    } else {
+        long lo = ex - 59 < 1 ? 1 : ex - 59;
+        imap_cmd(&a->bim, on_bg_headers, a, "FETCH %ld:%ld (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)])", lo, ex);
+    }
+}
+
+static void on_bg_list(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    struct app *a = ud;
+    struct imap_folder *fo = ok ? calloc((size_t)r->n + 1, sizeof(*fo)) : NULL;
+    int n = 0;
+    for (int i = 0; fo && i < r->n; i++)
+        if (imap_folder_from(r->line[i], &fo[n]))
+            n++;
+    int f = fo ? role_folder(fo, n, a->brole) : -1;
+    if (f >= 0) {
+        size_t cap = (size_t)n * 620 + 16, at = 0;              /* (what folders_keep writes: the kept folders of an account that is not open) */
+        char *buf = malloc(cap);
+        for (int i = 0; buf && i < n; i++)
+            at += (size_t)snprintf(buf + at, cap - at, "%s\t%s\t%d\t%u\n", fo[i].path, fo[i].name, fo[i].delim, fo[i].attr);
+        if (buf)
+            mc_body_put(a->bkey, ".folders", 1, 1, buf, at);
+        free(buf);
+        char q[400];
+        snprintf(a->bpath, sizeof(a->bpath), "%s", fo[f].path);
+        if (imap_quote(fo[f].path, q, sizeof(q))) {
+            a->bstep = 2;
+            imap_cmd(&a->bim, on_bg_select, a, "SELECT %s", q);
+            free(fo);
+            return;
+        }
+    }
+    free(fo);
+    bg_end(a);
+}
+
+/* The next account that was not asked for this kind of folder: the ones that keep mail here and have a password at hand (the one in use too: it shows only the folder it has open). */
+static void bg_advance(struct app *a)
+{
+    while (++a->bac < a->nacct) {
+        int ac = a->bac;
+        const struct conf *c = &a->accts[ac];
+        if (c->no_cache || c->oauth || (a->bdone[ac] >> a->brole & 1) || !sender_ok(a, ac) || !sender_pass(a, ac) || !a->accts_pass[ac][0])
+            continue;
+        a->bdone[ac] |= 1u << a->brole;
+            cache_key(c, a->bkey, sizeof(a->bkey));
+        if (imap_open(&a->bim, c->host, c->port, c->sec, c->user, a->accts_pass[ac])) {
+            a->bon = true;
+            a->bstep = 0;
+            return;
+        }
+        imap_close(&a->bim);
+    }
+}
+
+static void bg_start(struct app *a, int role)
+{
+    bg_stop(a);
+    a->bnext = false;
+    a->brole = role;
+    a->bac = -1;
+    bg_advance(a);
+}
+
+static void bg_poll(struct app *a)
+{
+    if (!a->bon)
+        return;
+    imap_pump(&a->bim);
+    if (a->bnext || a->bim.state == IMAP_DEAD) {
+        a->bnext = false;
+        bg_stop(a);
+        bg_advance(a);
+    } else if (a->bim.state == IMAP_READY && a->bstep == 0) {
+        a->bstep = 1;
+        imap_cmd(&a->bim, on_bg_list, a, "LIST \"\" \"*\"");
+    }
+}
+
+static void uni_select(struct app *a, int role)
+{
+    uni_build(a, role);
+    if (a->nacct >= 2 && role >= 0 && role < UNI_N)
+        bg_start(a, role);
 }
 
 static void want_set(struct app *a, int acct, uint32_t uid);
@@ -3454,6 +3607,8 @@ static void account_remove(struct app *a)
         imap_close(&a->im);
     a->loading = a->loading_body = false;
     reset_account_data(a);
+    bg_stop(a);                                                 /* (the numbers of the accounts change) */
+    memset(a->bdone, 0, sizeof(a->bdone));
     for (int i = a->acur; i + 1 < a->nacct; i++) {
         a->accts[i] = a->accts[i + 1];
         memcpy(a->accts_pass[i], a->accts_pass[i + 1], sizeof(a->accts_pass[i]));
@@ -7166,6 +7321,8 @@ static void folder_reorder(struct app *a, int d, int sib, bool after)
 /* Account `from` is put where `to` is; the others move over. */
 static void account_move(struct app *a, int from, int to)
 {
+    bg_stop(a);                                                 /* (the numbers of the accounts change) */
+    memset(a->bdone, 0, sizeof(a->bdone));
     if (from < 0 || to < 0 || from >= a->nacct || to >= a->nacct || from == to)
         return;
     a->accts[a->acur] = a->cf;
@@ -9430,7 +9587,9 @@ static void press_button(struct app *a, int b)
 {
     switch (b) {
     case B_REFRESH:
-        if (a->uni >= 0) {                                      /* (the kept lists are read again) */
+        if (a->uni >= 0) {                                      /* (the kept lists are read again, and the other accounts are asked again) */
+            for (int i = 0; i < MAXACC; i++)
+                a->bdone[i] &= ~(1u << a->uni);
             uni_select(a, a->uni);
             break;
         }
@@ -11815,6 +11974,7 @@ static void passcmd_poll(struct app *a)
 
 static void watch_connection(struct app *a)
 {
+    bg_poll(a);
     if (a->phase != PH_CONNECTING && a->phase != PH_ONLINE)
         return;
     if (imap_pump(&a->im))
@@ -12069,7 +12229,7 @@ int main(int argc, char **argv)
             want = LM_MIN(want, 300);
         if (a.read_uid)
             want = LM_MIN(want, (int)LM_CLAMP(a.read_at - now_ms(), 10, 1000));
-        if (a.phase == PH_PASSCMD || a.oa.state != OAUTH_IDLE || a.sending || a.au.pid || mh_busy(&a.mh) || feeds_busy(&a.feeds))
+        if (a.bon || a.phase == PH_PASSCMD || a.oa.state != OAUTH_IDLE || a.sending || a.au.pid || mh_busy(&a.mh) || feeds_busy(&a.feeds))
             want = 50;
         if (timeout < 0 || timeout > want)
             timeout = want;
@@ -12091,6 +12251,7 @@ int main(int argc, char **argv)
     wlarea_free(&a.b_note);
     wlpicker_free(&a.pk);
     free(a.out_msg);
+    bg_stop(&a);
     explicit_bzero(a.accts_pass, sizeof(a.accts_pass));
     if (a.phase == PH_CONNECTING || a.phase == PH_ONLINE)
         imap_close(&a.im);

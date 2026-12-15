@@ -149,6 +149,7 @@ struct app {
     bool f_outlook;                     /* the simple card's third choice: Outlook / Microsoft (the second field holds the Application ID) */
     int edit_pending;                   /* the account to edit, chosen in a menu: its card opens once the menu is gone (-1: none) */
     int c_acct;                         /* the account a message being written goes out through */
+    char start_with[80];                /* "start-with=": the account that is opened at the start (empty: the one used last) */
     char send_from[80];                 /* "send-from=": the name of the account new messages go out through (empty: the one in use) */
     int uni;                            /* "All accounts": the role of the folder shown (UNI_*), -1 = a folder of the account in use */
     bool uni_open;                      /* its folders are unfolded in the pane */
@@ -163,7 +164,7 @@ struct app {
     /* the folders and the messages */
     struct imap_folder *fo;
     int nfo, fsel, ftop;
-    char fshut[32][256];                /* the folders that are folded away (their path on the server): what is inside them is not listed; this account only */
+    char fshut[32][256];                /* the folders that are folded away (their path on the server): what is inside them is not listed; this account only; kept in mail-folder-fold */
     int nfshut;
     char gshut[16][160];                /* the groups of feeds that are folded away (the whole name: "Outer/Inner") */
     int ngshut;
@@ -467,6 +468,10 @@ static void conf_read(struct app *a)
             snprintf(a->send_from, sizeof(a->send_from), "%.79s", eq);
             continue;
         }
+        if (!strcmp(l, "start-with")) {
+            snprintf(a->start_with, sizeof(a->start_with), "%.79s", eq);
+            continue;
+        }
         if (!strcmp(l, "last")) {
             snprintf(a->last, sizeof(a->last), "%s", eq);
             continue;
@@ -537,9 +542,12 @@ static void conf_read(struct app *a)
                 snprintf(k->acct + (n > 70 ? 70 : n), sizeof(k->acct) - (n > 70 ? 70 : n), " %d", i + 1);
                 break;
             }
-        if (a->last[0] && !strcmp(a->last, k->acct))
+        if (!a->start_with[0] && a->last[0] && !strcmp(a->last, k->acct))
             a->acur = i;
     }
+    for (int i = 0; a->start_with[0] && i < a->nacct; i++)           /* the account chosen in the settings, whichever was used last */
+        if (!strcmp(a->start_with, a->accts[i].acct))
+            a->acur = i;
     if (a->nacct)
         a->cf = a->accts[a->acur];
 }
@@ -582,6 +590,8 @@ static bool conf_save(struct app *a)
         fprintf(f, "last=%s\n", a->accts[a->acur].acct);
     if (a->send_from[0])
         fprintf(f, "send-from=%s\n", a->send_from);
+    if (a->start_with[0])
+        fprintf(f, "start-with=%s\n", a->start_with);
     for (int i = 0; i < a->nacct; i++) {
         const struct conf *c = &a->accts[i];
         fprintf(f, "\n[%s]\n", c->acct);
@@ -916,6 +926,8 @@ static int folders_load(const char *key, struct imap_folder **out)
     return k;
 }
 
+static void fold_load(struct app *a);
+
 static bool folders_kept(struct app *a)
 {
     if (a->cf.no_cache)
@@ -929,6 +941,7 @@ static bool folders_kept(struct app *a)
     free(a->fo);
     a->fo = fo;
     a->nfo = k;
+    fold_load(a);
     return true;
 }
 
@@ -1309,6 +1322,51 @@ static void folder_order_save(const struct app *a)
         unlink(tmp);
 }
 
+/* The folders of this account that are folded (mail-folder-fold: "account TAB path" lines): kept from one start to the next. */
+static void fold_load(struct app *a)
+{
+    char path[PATH_MAX], l[700];
+    conf_dir_file(a, "mail-folder-fold", path, sizeof(path));
+    a->nfshut = 0;
+    FILE *f = fopen(path, "re");
+    size_t al = strlen(a->accts[a->acur].acct);
+    while (f && fgets(l, sizeof(l), f) && a->nfshut < (int)LM_ARRAY_LEN(a->fshut)) {
+        l[strcspn(l, "\r\n")] = 0;
+        char *t = strchr(l, '\t');
+        if (t && (size_t)(t - l) == al && !strncmp(l, a->accts[a->acur].acct, al) && strlen(t + 1) < sizeof(a->fshut[0]))
+            snprintf(a->fshut[a->nfshut++], sizeof(a->fshut[0]), "%s", t + 1);
+    }
+    if (f)
+        fclose(f);
+}
+
+static void fold_save(const struct app *a)
+{
+    char path[PATH_MAX], tmp[PATH_MAX + 8], l[700];
+    conf_dir_file(a, "mail-folder-fold", path, sizeof(path));
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    FILE *o = fd < 0 ? NULL : fdopen(fd, "w"), *in = o ? fopen(path, "re") : NULL;
+    if (!o) {
+        if (fd >= 0)
+            close(fd);
+        return;
+    }
+    const char *an = a->accts[a->acur].acct;
+    size_t al = strlen(an);
+    while (in && fgets(l, sizeof(l), in)) {
+        char *t = strchr(l, '\t');
+        if (!(t && (size_t)(t - l) == al && !strncmp(l, an, al)))
+            fputs(l, o);
+    }
+    if (in)
+        fclose(in);
+    for (int i = 0; i < a->nfshut; i++)
+        fprintf(o, "%s\t%s\n", an, a->fshut[i]);
+    if (fclose(o) != 0 || rename(tmp, path) != 0)
+        unlink(tmp);
+}
+
 static void on_list(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
     (void)im;
@@ -1336,6 +1394,7 @@ static void on_list(struct imap *im, bool ok, const char *text, const struct ima
     free(a->fo);
     a->fo = fo;
     a->nfo = n;
+    fold_load(a);
     folders_keep(a);
     ask_counts(a);
     watch_start(a);                                             /* (logged in: the password, if remembered, is in its file) */
@@ -2704,6 +2763,17 @@ static int role_folder(const struct imap_folder *fo, int n, int role)
     for (int i = 0; role == UNI_INBOX && i < n; i++)
         if (!strcasecmp(fo[i].path, "INBOX"))
             return i;
+    static const char *const NAMES[UNI_N][8] = {            /* a server that does not say which folder is which: by name, as the account's own view does */
+        { NULL },
+        { "Sent", "Sent Items", "Sent Mail", "Sent Messages", "Saadetud", "Saadetud kirjad", NULL },
+        { "Drafts", "Draft", "Mustandid", NULL },
+        { "Junk", "Spam", "Junk E-mail", "Junk Email", "R\xc3\xa4mps", "R\xc3\xa4mpspost", NULL },
+        { "Trash", "Deleted Items", "Deleted Messages", "Bin", "Pr\xc3\xbc" "gikast", NULL },
+    };
+    for (int k = 0; NAMES[role][k]; k++)
+        for (int i = 0; i < n; i++)
+            if (!(fo[i].attr & IMAP_F_NOSELECT) && !strcasecmp(folder_leaf(&fo[i]), NAMES[role][k]))
+                return i;
     return -1;
 }
 
@@ -6757,9 +6827,9 @@ static const char *kept_password(const struct app *a);
 
 /* ---- the settings card ---- */
 
-enum { ST_NOTIFY, ST_CARD, ST_THREADS, ST_CACHE, ST_SEEN, ST_SENDER, ST_DARK, ST_N };
+enum { ST_NOTIFY, ST_CARD, ST_THREADS, ST_CACHE, ST_SEEN, ST_SENDER, ST_START, ST_DARK, ST_N };
 #define ST_W 540
-#define ST_H 520
+#define ST_H 554
 #define ST_PITCH 34
 #define ST_ROW 24
 
@@ -6821,7 +6891,7 @@ static void paint_settings(struct app *a)
     wlcard_frame(w, &g.c, g.c.w, g.c.h, "Mail settings", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     char cache[160];
     snprintf(cache, sizeof(cache), "Keep mail on this computer (%.80s)", a->nacct ? a->cf.acct : "no account");
-    const char *names[ST_N] = { "New mail notifications", "Card on the desktop: the unread mail", "Conversations: a letter and its answers in one row", cache, "An opened letter is marked as read", "New messages go out through", "HTML letters in dark colours" };
+    const char *names[ST_N] = { "New mail notifications", "Card on the desktop: the unread mail", "Conversations: a letter and its answers in one row", cache, "An opened letter is marked as read", "New messages go out through", "Open at the start", "HTML letters in dark colours" };
     for (int k = 0; k < ST_N; k++) {
         wlwin_text(w, g.c.x + WLCARD_PAD, g.sw[k].y + (g.sw[k].h - LM_FONT_H) / 2, names[k], 1, lm_theme.text, g.c.w - 2 * WLCARD_PAD - g.sw[k].w - 12);
         char when[24] = "At once";
@@ -6835,6 +6905,13 @@ static void paint_settings(struct app *a)
         if (k == ST_SENDER) {                                   /* the account new messages are written from: a click goes round */
             int d = send_default(a);
             label = d >= 0 ? a->accts[d].acct : "The open one";
+            col = hot ? lm_theme.btn_purple_lit : lm_theme.btn_purple;
+        } else if (k == ST_START) {                             /* the account opened at the start: a click goes round */
+            int d = -1;
+            for (int i = 0; a->start_with[0] && i < a->nacct; i++)
+                if (!strcmp(a->accts[i].acct, a->start_with))
+                    d = i;
+            label = d >= 0 ? a->accts[d].acct : "The last one used";
             col = hot ? lm_theme.btn_purple_lit : lm_theme.btn_purple;
         } else if (k == ST_SEEN) {
             label = when;
@@ -7138,6 +7215,7 @@ static void folder_toggle(struct app *a, int i)
         }
     if (!was && a->nfshut < (int)LM_ARRAY_LEN(a->fshut) && strlen(a->fo[i].path) < sizeof(a->fshut[0]))
         snprintf(a->fshut[a->nfshut++], sizeof(a->fshut[0]), "%s", a->fo[i].path);
+    fold_save(a);
     if (a->fsel >= 0 && a->fsel < a->nfo && folder_hidden(a, a->fsel) && !(a->fo[i].attr & IMAP_F_NOSELECT))
         select_folder(a, i);
     a->win.redraw = true;
@@ -9785,6 +9863,17 @@ static void settings_switch(struct app *a, int k)
             a->send_from[0] = 0;
         else
             snprintf(a->send_from, sizeof(a->send_from), "%s", a->accts[d].acct);
+        if (!conf_save(a))
+            say(a, "The setting could not be saved");
+    } else if (k == ST_START) {                                 /* the last one used, then each account, round */
+        int d = -1;
+        for (int i = 0; a->start_with[0] && i < a->nacct; i++)
+            if (!strcmp(a->accts[i].acct, a->start_with))
+                d = i;
+        if (++d >= a->nacct)
+            a->start_with[0] = 0;
+        else
+            snprintf(a->start_with, sizeof(a->start_with), "%s", a->accts[d].acct);
         if (!conf_save(a))
             say(a, "The setting could not be saved");
     } else if (k == ST_SEEN) {                                  /* at once, 3 s, 10 s, by hand, round */

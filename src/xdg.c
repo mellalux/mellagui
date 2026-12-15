@@ -24,6 +24,9 @@
  * xdg_toplevel.wm_capabilities (v5) do not exist for our clients.
  */
 
+#include <signal.h>
+#include <sys/types.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -57,7 +60,13 @@ struct wm_base {
     struct lm_resource *res;
     struct lm_list link;                /* in xdg->bases */
     int n_surfaces;                     /* live xdg_surfaces created through this object */
+    bool ping_pending;                  /* a ping went out (with the close request) and no pong came back yet */
+    uint32_t ping_serial;
+    uint64_t ping_ms;                   /* when it went out */
+    struct lm_timer *ping_timer;        /* fires XDG_HUNG_MS after the ping: still no pong = the program does not answer */
 };
+
+#define XDG_HUNG_MS 3000                /* no pong this long after a close request: the program is hung, the next close kills it */
 
 struct positioner {
     int32_t w, h;                       /* 0 = not set */
@@ -537,11 +546,16 @@ static const lm_request_fn positioner_handlers[] = {
 
 /* ---- xdg_wm_base: pong ---------------------------------------------------------------------- */
 
-/* The compositor never sends xdg_wm_base.ping, so a pong carries no information. */
+/* The only ping there is goes out with a close request (window_op_close): a program that is hung does not answer it, and the next close request is a kill.
+ * A pong with another serial (the program may send any) is no answer to it. */
 static void wm_base_req_pong(struct lm_resource *res, const union lm_arg *args)
 {
-    (void)res;
-    (void)args;
+    struct wm_base *b = res->data;
+    if (!b || !b->ping_pending || args[0].u != b->ping_serial)
+        return;
+    b->ping_pending = false;
+    if (b->ping_timer)
+        lm_timer_arm_ms(b->ping_timer, 0, 0);
 }
 
 /* ---- xdg_surface -------------------------------------------------------------------------- */
@@ -923,6 +937,8 @@ static void wm_base_destroy_hook(struct lm_resource *res)
         return;
     res->data = NULL;
     b->res = NULL;
+    if (b->ping_timer)
+        lm_timer_destroy(b->ping_timer);
     lm_list_remove(&b->link);
     struct lm_xdg *xdg = b->xdg;
     free(b);
@@ -1396,11 +1412,44 @@ static void window_op_configure(struct lm_window *w, int32_t width, int32_t heig
     toplevel_send_configure(xt, width, height, states);
 }
 
+static void ping_hung_fire(void *data)
+{
+    struct wm_base *b = data;
+    if (b->ping_pending && b->xdg && xdg_wm(b->xdg))
+        lm_wm_notify(xdg_wm(b->xdg), "Not responding", "A program does not answer. Press the close button of its window again to force it to quit.", 6000);
+}
+
+/* A polite request to close (xdg_toplevel.close) with a ping after it. A program that has not answered a ping for XDG_HUNG_MS is hung and cannot
+ * close itself: a close request to it kills it (SIGKILL; the pid is what the socket told us). */
 static void window_op_close(struct lm_window *w)
 {
     struct xdg_toplevel *xt = w->shell_data;
-    if (xt)
-        lm_resource_post(xt->res, LM_XDG_TOPLEVEL_EVT_CLOSE);
+    if (!xt)
+        return;
+    struct wm_base *b = xt->xs ? xt->xs->base : NULL;
+    uint64_t now = lm_now_ms();
+    if (b && b->ping_pending && now - b->ping_ms >= XDG_HUNG_MS && b->res && b->res->client) {
+        pid_t pid = b->res->client->pid;
+        if (pid > 1 && pid != getpid()) {
+            kill(pid, SIGKILL);
+            b->ping_pending = false;
+            if (b->ping_timer)
+                lm_timer_arm_ms(b->ping_timer, 0, 0);
+            return;
+        }
+    }
+    lm_resource_post(xt->res, LM_XDG_TOPLEVEL_EVT_CLOSE);
+    if (b && b->res && !b->ping_pending) {
+        static uint32_t serial = 0x5000;
+        b->ping_serial = ++serial;
+        b->ping_ms = now;
+        b->ping_pending = true;
+        lm_resource_post(b->res, LM_XDG_WM_BASE_EVT_PING, b->ping_serial);
+        if (!b->ping_timer && b->xdg->srv)
+            b->ping_timer = lm_loop_add_timer(b->xdg->srv->loop, ping_hung_fire, b);
+        if (b->ping_timer)
+            lm_timer_arm_ms(b->ping_timer, XDG_HUNG_MS, 0);
+    }
 }
 
 static const struct lm_window_ops toplevel_window_ops = {

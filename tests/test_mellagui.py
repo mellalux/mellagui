@@ -28182,7 +28182,26 @@ esac
             text = f.read()
         self.assertIn('SUMMARY:Planning', text)
         self.assertIn('DTSTART:20261221T090000Z', text)
+        self.assertNotIn('X-MELLAGUI-COLOR', text)                      # (an account without a mark)
         self.assertFalse(os.path.exists(os.path.join(self.home, 'Downloads', 'invite.ics')))
+
+    def test_an_invitation_in_the_calendar_wears_the_mark_of_the_account(self):
+        invite = ('From: Boss <boss@x.org>\r\nTo: test@example.com\r\nSubject: Meet\r\nDate: Sun, 13 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n'
+                  'Content-Type: text/calendar; method=REQUEST; name=invite.ics\r\n\r\nBEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:m1\r\nSUMMARY:Planning\r\n'
+                  'DTSTART:20261221T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n')
+        extra = os.path.join(tempfile.mkdtemp(prefix='ics-', dir=tmp), 'invite.eml')
+        with open(extra, 'w', newline='') as f:
+            f.write(invite)
+        self.launch(FAKE_IMAP_EXTRA=extra, extra='color=6\n')
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Meet')
+        st = self.wait(lambda s: [a['name'] for a in s['att']] == ['invite.ics'])
+        a = st['att'][0]
+        self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)
+        path = os.path.join(self.home, 'data', 'mellagui', 'events.ics')
+        self.wait(lambda s: os.path.exists(path) and s.get('msg-line', '').startswith('In the calendar: Planning'))
+        with open(path) as f:
+            self.assertIn('X-MELLAGUI-COLOR:6\n', f.read())
 
     def test_files_dragged_onto_the_writing_card(self):
         self.launch(extra=self.smtp_conf(self.smtp()), size='900x470')
@@ -34573,6 +34592,35 @@ class TestCalendar(Base):
             lines = f.read().splitlines()
         self.assertEqual(len(lines), 1, lines)
         self.assertRegex(lines[0], r'^Dentist\|Begins at \d\d:\d\d, Room 2$')
+
+    def test_an_event_wears_the_colour_of_its_account_in_the_calendar(self):
+        if not os.path.exists(self.CAL):
+            self.skipTest('mellagui-calendar not built')
+        blue = (0x4a, 0x8b, 0xe0)
+        d = tempfile.mkdtemp(prefix='evcol-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        os.makedirs(os.path.join(d, 'mellagui'))
+        day = time.strftime('%Y%m%d', time.localtime())
+
+        def write(tagged):
+            with open(os.path.join(d, 'mellagui', 'events.ics'), 'w') as f:
+                f.write('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:c1\r\nSUMMARY:Coloured\r\n%sDTSTART;VALUE=DATE:%s\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n' % ('X-MELLAGUI-COLOR:6\r\n' if tagged else '', day))
+
+        def blues(c):
+            w = self.cal_window(c)
+            ppm = c.dump(os.path.join(tmp, 'evcol.ppm'))
+            return sum(1 for y in range(w['y'], w['y'] + w['h']) for x in range(w['x'], w['x'] + w['w']) if ppm.px(x, y) == blue)
+        for tagged in (False, True):
+            write(tagged)
+            c = self.start('mellagui-cal-col%d' % tagged, env=dict(os.environ, XDG_DATA_HOME=d))
+            self.click_clock(c)
+            self.wait_cal(c, 2, 'the calendar opens')
+            time.sleep(0.5)
+            n = blues(c)
+            if tagged:
+                self.assertGreater(n, 60)                               # the dot before the title (10 px) and the dot under the day
+            else:
+                self.assertEqual(n, 0)
 
     def test_the_lead_time_of_a_reminder_is_a_setting(self):
         if not os.path.exists(self.CAL):

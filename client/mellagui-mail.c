@@ -412,7 +412,7 @@ static void conf_path(struct app *a)
 }
 
 #define TAG_N 8
-static const uint32_t TAG_COL[TAG_N] = { 0xe05252, 0xe8903a, 0xd8c030, 0x4caf64, 0x3aa9a9, 0x4a8be0, 0x9068d0, 0xd870a8 };
+#define TAG_COL EV_TAG_RGB                                      /* (events.h: the events that come from an account wear its mark) */
 #define TAG_MENU "No colour\nRed\nOrange\nYellow\nGreen\nTeal\nBlue\nPurple\nPink"
 
 static void conf_defaults(struct conf *c)
@@ -6820,6 +6820,7 @@ static void invite_answer(struct app *a, int k)
         return;
     struct evlist l = { 0 }, one = { 0 };
     ev_load(&l);
+    l.import_tag = a->cf.tag;
     ev_import(&one, (const char *)part->data, part->len, NULL);
     if (k < 2) {
         ev_import(&l, (const char *)part->data, part->len, NULL);
@@ -9009,6 +9010,7 @@ static bool add_to_calendar(struct app *a, int i)
         return false;
     struct evlist l = { 0 };
     ev_load(&l);
+    l.import_tag = a->cf.tag;                                   /* (the event wears the mark of the account it came by) */
     struct ev first = { 0 };
     int n = ev_import(&l, (const char *)a->cur.part[i].data, a->cur.part[i].len, &first);
     if (!n) {

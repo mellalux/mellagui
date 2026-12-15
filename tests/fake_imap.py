@@ -272,7 +272,7 @@ class H(socketserver.StreamRequestHandler):
             if not self.sel:
                 return '%s BAD bad SEARCH\r\n' % tag
             import email, email.utils
-            toks = re.findall(r'"[^"]*"|\{\d+\+?\}|\S+', args[len('SEARCH CHARSET UTF-8'):])
+            toks = re.findall(r'"[^"]*"|\{\d+\+?\}|\S+', re.sub(r'^SEARCH (CHARSET UTF-8 )?', '', args, flags=re.I))
             crit = []                                                   # (key, value)
             k = 0
             while k < len(toks):
@@ -288,6 +288,12 @@ class H(socketserver.StreamRequestHandler):
                         v = v.strip('"')
                     crit.append((key, v.lower()))
                     k += 2
+                elif key == 'OR' and toks[k + 1].upper() == 'HEADER' and toks[k + 4].upper() == 'HEADER':      # OR HEADER a "x" HEADER b "y"
+                    crit.append(('ORHDR', [(toks[k + 2].lower(), toks[k + 3].strip('"').lower()), (toks[k + 5].lower(), toks[k + 6].strip('"').lower())]))
+                    k += 7
+                elif key == 'HEADER':
+                    crit.append(('ORHDR', [(toks[k + 1].lower(), toks[k + 2].strip('"').lower())]))
+                    k += 3
                 elif key in ('SINCE', 'BEFORE'):
                     import datetime
                     crit.append((key, datetime.datetime.strptime(toks[k + 1], '%d-%b-%Y').date()))
@@ -307,6 +313,8 @@ class H(socketserver.StreamRequestHandler):
                     elif key in ('SINCE', 'BEFORE'):
                         d = email.utils.parsedate_to_datetime(msg['Date']).date() if msg['Date'] else None
                         ok = ok and d is not None and (d >= v if key == 'SINCE' else d < v)
+                    elif key == 'ORHDR':
+                        ok = ok and any(val in str(msg.get(h, '')).lower() for h, val in v)
                     elif key == 'UNSEEN':
                         ok = ok and '\\Seen' not in x['flags']
                     elif key == 'SEEN':
@@ -475,6 +483,8 @@ class H(socketserver.StreamRequestHandler):
                     parts.append(('INTERNALDATE "%s"' % x['date']).encode())
                 elif w == 'RFC822.SIZE':
                     parts.append(b'RFC822.SIZE %d' % len(x['raw']))
+                elif w == 'BODYSTRUCTURE':
+                    parts.append(b'BODYSTRUCTURE ' + bodystructure(x['raw']))
                 elif w.startswith('BODY'):
                     sec = re.search(r'\[([^\]]*)\]', w).group(1)
                     data = x['raw']
@@ -493,6 +503,12 @@ class H(socketserver.StreamRequestHandler):
                             else:
                                 keep.append(l)
                         data = ('\r\n'.join(l for l in keep if l.split(':', 1)[0].lower() in names) + '\r\n\r\n').encode('latin-1')
+                    elif re.fullmatch(r'[0-9]+(\.[0-9]+)*', sec):
+                        import email, email.policy
+                        m = email.message_from_bytes(data, policy=email.policy.compat32)
+                        for n_ in sec.split('.'):
+                            m = m.get_payload()[int(n_) - 1] if m.is_multipart() else m
+                        data = m.get_payload(decode=False).encode('latin-1')
                     elif sec.upper() == 'HEADER':
                         data = data.split(b'\r\n\r\n', 1)[0] + b'\r\n\r\n'
                     elif sec.upper() == 'TEXT':
@@ -503,6 +519,30 @@ class H(socketserver.StreamRequestHandler):
                     parts.append(b'BODY[' + sec.encode() + b'] {%d}\r\n' % len(data) + data)
             out += b'* %d FETCH (' % seq + b' '.join(parts) + b')\r\n'
         return out + ('%s OK fetch done\r\n' % tag).encode()
+
+
+def bodystructure(raw):
+    import email, email.policy
+
+    def q(v):
+        return 'NIL' if v is None else '"%s"' % str(v).replace('\\', '\\\\').replace('"', '\\"')
+
+    def one(m):
+        if m.is_multipart():
+            return '(' + ''.join(one(c) for c in m.get_payload()) + ' ' + q(m.get_content_subtype().upper()) + ')'
+        params = ' '.join('%s %s' % (q(k.upper()), q(v)) for k, v in m.get_params()[1:]) if m.get_params() else ''
+        disp = 'NIL'
+        if m.get('Content-Disposition'):
+            fn = m.get_filename()
+            disp = '(%s %s)' % (q(m.get_content_disposition().upper()), '(%s %s)' % (q('FILENAME'), q(fn)) if fn else 'NIL')
+        body = m.get_payload(decode=False)
+        enc = (m.get('Content-Transfer-Encoding') or '7BIT').upper()
+        main = m.get_content_maintype().upper()
+        base = '(%s %s %s NIL NIL %s %d' % (q(main), q(m.get_content_subtype().upper()), '(%s)' % params if params else 'NIL', q(enc), len(body))
+        if main == 'TEXT':
+            base += ' %d' % (body.count('\n') + 1)
+        return base + ' NIL %s NIL)' % disp
+    return one(email.message_from_bytes(raw, policy=email.policy.compat32)).encode()
 
 
 class S(socketserver.ThreadingTCPServer):

@@ -29,6 +29,7 @@ struct box {
     bool open, was_ready, pending;      /* pending: a look is on its way */
     bool waiting;                       /* IDLE is out: the server rings */
     bool ring, noidle;                  /* it rang; the server will not IDLE after all */
+    char fu_id[200], fu_subj[160];      /* the message whose answer is being looked for */
     int unseen;                         /* for the desktop card: how many are unread and the newest of them */
     int nlist;
     struct { uint32_t uid; char from[80], subject[160]; } list[CARD_ROWS];
@@ -203,6 +204,7 @@ static void plain(char *out, size_t n, const char *s)
 
 static void look(struct box *b);
 static void settle(struct box *b);
+static void notify(const char *title, const char *body, int acct, uint32_t uid);
 
 static void on_rung(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
@@ -287,9 +289,118 @@ static void on_unread(struct imap *im, bool ok, const char *text, const struct i
     imap_cmd(&b->im, on_unread_rows, b, "UID FETCH %s (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])", set);
 }
 
+/* ---- "remind me if there is no answer": the file mail-followups (mellagui-mail writes a line when such a message is sent) ----
+ * "due-time<TAB>account<TAB>Message-ID<TAB>subject" per line. When one is due the INBOX is asked for a letter that answers it (In-Reply-To or References);
+ * if there is none, a notice tells of it. The line goes either way. */
+#define FU_MAX 64
+struct fu {
+    long due;
+    char key[300], id[200], subj[160];
+};
+
+static bool fu_path(char *out, size_t n)
+{
+    const char *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
+    int k = x && x[0] == '/' ? snprintf(out, n, "%s/mellagui/mail-followups", x) : h && h[0] == '/' ? snprintf(out, n, "%s/.local/share/mellagui/mail-followups", h) : -1;
+    return k > 0 && (size_t)k < n;
+}
+
+static int fu_read(struct fu *v)
+{
+    char path[PATH_MAX], line[800];
+    FILE *f = fu_path(path, sizeof(path)) ? fopen(path, "re") : NULL;
+    int n = 0;
+    while (f && n < FU_MAX && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\n")] = 0;
+        char *t1 = strchr(line, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : NULL, *t3 = t2 ? strchr(t2 + 1, '\t') : NULL;
+        if (!t3)
+            continue;
+        *t1 = *t2 = *t3 = 0;
+        v[n].due = atol(line);
+        snprintf(v[n].key, sizeof(v[n].key), "%s", t1 + 1);
+        snprintf(v[n].id, sizeof(v[n].id), "%s", t2 + 1);
+        snprintf(v[n].subj, sizeof(v[n].subj), "%s", t3 + 1);
+        n++;
+    }
+    if (f)
+        fclose(f);
+    return n;
+}
+
+static void fu_drop(const char *key, const char *id)
+{
+    struct fu v[FU_MAX];
+    int n = fu_read(v);
+    char path[PATH_MAX], tmp[PATH_MAX + 16];
+    if (!fu_path(path, sizeof(path)))
+        return;
+    snprintf(tmp, sizeof(tmp), "%s.%d~", path, (int)getpid());
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
+    if (!f) {
+        if (fd >= 0)
+            close(fd);
+        return;
+    }
+    for (int i = 0; i < n; i++)
+        if (strcmp(v[i].key, key) || strcmp(v[i].id, id))
+            fprintf(f, "%ld\t%s\t%s\t%s\n", v[i].due, v[i].key, v[i].id, v[i].subj);
+    if (fclose(f) != 0 || rename(tmp, path) != 0)
+        unlink(tmp);
+}
+
+static void on_followup(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    struct box *b = ud;
+    b->pending = false;
+    int n = 0;
+    for (int i = 0; ok && i < r->n; i++)
+        for (const struct imap_node *k = r->line[i]->kid; k; k = k->next)
+            n += imap_u32(k) != 0;
+    char key[500];
+    key_of(&b->a, key, sizeof(key));
+    if (ok && !n && g_tell) {
+        char title[260];
+        snprintf(title, sizeof(title), "%sNo answer yet", g_n > 1 ? b->a.name : "");
+        if (g_n > 1)
+            snprintf(title, sizeof(title), "%.80s: No answer yet", b->a.name);
+        notify(title, b->fu_subj[0] ? b->fu_subj : "(no subject)", b->a.index, 0);
+    }
+    if (ok)
+        fu_drop(key, b->fu_id);
+    settle(b);
+}
+
+/* A message that was to be answered by now is looked for; true = the question is out (settle goes on when it is answered). */
+static bool fu_start(struct box *b)
+{
+    struct fu v[FU_MAX];
+    int n = fu_read(v);
+    char key[500];
+    key_of(&b->a, key, sizeof(key));
+    for (int i = 0; i < n; i++) {
+        if (v[i].due > (long)time(NULL) || strcmp(v[i].key, key))
+            continue;
+        if (strpbrk(v[i].id, "\"\\\r\n") || !v[i].id[0]) {         /* (an id that cannot be put in a search is dropped) */
+            fu_drop(key, v[i].id);
+            continue;
+        }
+        snprintf(b->fu_id, sizeof(b->fu_id), "%s", v[i].id);
+        snprintf(b->fu_subj, sizeof(b->fu_subj), "%s", v[i].subj);
+        b->pending = true;
+        imap_cmd(&b->im, on_followup, b, "UID SEARCH OR HEADER IN-REPLY-TO \"%s\" HEADER REFERENCES \"%s\"", v[i].id, v[i].id);
+        return true;
+    }
+    return false;
+}
+
 /* What a look ends with: the card's list when there is a card, then waiting. */
 static void settle(struct box *b)
 {
+    if (fu_start(b))
+        return;
     if (!g_card) {
         rest(b);
         return;

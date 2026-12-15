@@ -25738,6 +25738,8 @@ class TestMail(Base):
                 st.setdefault('tagsw', {})[v[0]] = v[1:]
             elif k == 'acctag':
                 st.setdefault('acctag', {})[int(rest.split()[0])] = int(rest.split()[1])
+            elif k == 'fromdot':
+                st[k] = [int(x) for x in rest.split()]
             elif k in ('nosec', 'stacct', 'outtab', 'gmail', 'klink', 'outlook', 'stadd', 'googlep'):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'abtn':
@@ -27075,6 +27077,25 @@ esac
         self.wait(lambda s: s.get('cur', {}).get('uid') and all(not m['frm'].startswith('[') for m in s['msgs']), timeout=10)
         with open(log2) as f:
             self.assertIn('BODY.PEEK[]', f.read())
+
+    def test_the_compose_card_wears_the_colour_of_the_account_it_goes_out_through(self):
+        conf = self.two_accounts()
+        with open(conf) as f:
+            text = f.read()
+        with open(conf, 'w') as f:                                      # Work is Blue (6), Home has none
+            f.write(text.replace('user=other\n', 'user=other\ncolor=6\n'))
+        self.run_conf(conf)
+        self.inbox(6, 0)
+        self.chord(29, KEYCODES['n'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose' and s.get('fromdot'))
+        win = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        px = lambda s: ctl.dump(os.path.join(tmp, 'compose-colour.ppm')).px(win['x'] + s['fromdot'][0], win['y'] + s['fromdot'][1])
+        self.assertNotEqual(px(st), (0x4a, 0x8b, 0xe0))                 # Home: no mark
+        self.click(*st['cfromb'])                                       # the dropdown: Work
+        m = self.menu_wait()
+        ctl.click(m['entries'][1]['x'], m['entries'][1]['y'])
+        st = self.wait(lambda s: s['compose']['from'] == '1' and s.get('fromdot'))
+        self.assertEqual(px(st), (0x4a, 0x8b, 0xe0))
 
     def test_a_message_goes_out_through_the_account_that_is_chosen(self):
         sp1 = self.smtp()

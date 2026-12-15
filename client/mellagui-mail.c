@@ -75,7 +75,7 @@
 #define MAX_SHOW (32u << 20)            /* a message bigger than this is not fetched to be shown */
 
 enum { B_REFRESH, B_NEW, B_REPLY, B_FORWARD, B_DELETE, B_READ, B_STAR, B_BOOK, B_SET, B_HELP, B_COUNT };
-enum prompt { P_NONE, P_ACCOUNT, P_HELP, P_CONFIRM, P_COMPOSE, P_ADD, P_BOOK, P_FEED, P_SETTINGS };
+enum prompt { P_NONE, P_ACCOUNT, P_HELP, P_CONFIRM, P_COMPOSE, P_ADD, P_BOOK, P_FEED, P_SETTINGS, P_MOVE, P_FOLDER };
 enum phase { PH_NEW, PH_PASSCMD, PH_CONNECTING, PH_ONLINE, PH_FAILED };
 
 struct box { int x, y, w, h; };
@@ -143,6 +143,8 @@ struct app {
     uint32_t topen[64];                 /* uids of opened conversations */
     int ntopen;
     struct box tbtn;                    /* the list header's button for them */
+    struct box ubtn;                    /* ... and the one for "unread only" */
+    bool unread_only;                   /* only the letters not read yet are listed (the open one stays) */
     struct box ivbtn[3];                /* Accept / Maybe / Decline under an invitation */
     uint32_t iv_uid;                    /* the letter that was answered in this run, and how */
     int iv_said;
@@ -156,6 +158,27 @@ struct app {
     int find_y;                         /* where it is in the letter: the field gets out of its way */
     struct box fbar;
     bool m_body;                        /* the right-click menu is the letter's */
+    bool m_row;                         /* ... or a row of the list's: the letter `m_uid` */
+    uint32_t m_uid;
+    /* a folder is made, renamed or deleted (the right button on the folder pane) */
+    int m_dir;                          /* the pane's menu is open: 1 a folder's, 2 the account's */
+    char m_path[300], m_names[300];     /* ... that folder: its path (the server's words) and whole name; empty: none */
+    int fn_mode;                        /* the card: FN_NEW, FN_RENAME, FN_DELETE */
+    char fn_text[100], fn_path[300], fn_parent[300], fn_err[80];
+    int fn_hover, fn_down;
+    char fn_keep[300];                  /* the folder that stays shown when the list is read again */
+    char *raw;                          /* the open letter as the server sent it (for "Save as file") */
+    size_t nraw;
+    /* several letters chosen (Ctrl / Shift + click): what is done to one is done to all of them */
+    uint32_t mark[256], anchor_uid;
+    int nmark;
+    /* a letter taken to another folder: dragged from the list, or chosen on the "Move to" card */
+    uint32_t dg_uid, mv_uid;
+    bool dg_on;                         /* the pointer has gone far enough from where it was pressed */
+    bool dg_keep;                       /* pressed on one of the chosen ones: they stay chosen for a drag, a mere click leaves only this one */
+    int dg_x, dg_y;
+    int mv_top, mv_sel, mv_hover, mv_bhover, mv_bdown, mv_grab;
+    bool mv_held;
     int want_acct;                      /* the letter a notification's click asked for: its account and uid (0: none) */
     uint32_t want_uid;
     bool want_looked;                   /* the server was asked for new mail on its account */
@@ -652,11 +675,16 @@ static void clear_messages(struct app *a)
     a->nms = 0;
     a->msel = -1;
     a->mtop = 0;
+    a->nmark = 0;
+    a->anchor_uid = 0;
 }
 
 static void clear_current(struct app *a)
 {
     mh_close(&a->mh);
+    free(a->raw);
+    a->raw = NULL;
+    a->nraw = 0;
     a->read_uid = 0;
     a->link_hover[0] = 0;
     a->sel_down = a->sel_on = a->find_open = false;
@@ -871,6 +899,7 @@ static void on_list(struct imap *im, bool ok, const char *text, const struct ima
     (void)im;
     struct ctx *c = ud;
     struct app *a = c->a;
+    bool again = c->aux == 1;                                   /* (after a folder was made or changed) */
     free(c);
     if (!ok) {
         say(a, "Could not read the folders: %s", text);
@@ -891,6 +920,15 @@ static void on_list(struct imap *im, bool ok, const char *text, const struct ima
     a->nfo = n;
     ask_counts(a);
     watch_start(a);                                             /* (logged in: the password, if remembered, is in its file) */
+    if (again) {                                                /* the folder that was shown stays, where it is still there */
+        a->fsel = -1;
+        for (int i = 0; i < n; i++)
+            if (!strcmp(fo[i].path, a->fn_keep))
+                a->fsel = i;
+        a->win.redraw = true;
+        if (a->fsel >= 0 || a->feed >= 0)
+            return;
+    }
     if (a->feed >= 0)
         return;
     int first = 0;
@@ -1026,6 +1064,11 @@ static bool pictures_trust(const struct app *a, const char *addr, bool on)
 
 static void show_letter(struct app *a, const char *d, size_t l)
 {
+    free(a->raw);
+    a->raw = malloc(l + 1);
+    a->nraw = a->raw ? l : 0;
+    if (a->raw)
+        memcpy(a->raw, d, l);
     mm_parse(d, l, &a->cur);
     a->have_cur = true;
     a->sel_down = a->sel_on = a->find_open = false;
@@ -1180,6 +1223,8 @@ static void open_message(struct app *a, int i)
 }
 
 /* The rows of the list as they are now (made anew wherever they are used: it costs little and they are never out of date). */
+static int mark_of(const struct app *a, uint32_t uid);
+
 static void rows_build(struct app *a)
 {
     if (a->nms > a->rows_cap) {
@@ -1191,6 +1236,22 @@ static void rows_build(struct app *a)
             a->rows_cap = a->nms + 64;
     }
     a->nrows = a->nms <= a->rows_cap && a->nms ? mt_rows(a->ms, a->nms, a->threads && a->feed < 0, a->topen, a->ntopen, a->rows, a->th) : 0;
+    if (!a->unread_only || a->feed >= 0)
+        return;
+    int n = 0;
+    bool keep = false;
+    for (int k = 0; k < a->nrows; k++) {                        /* the unread ones, the open one, and what is chosen */
+        const struct mt_row *r = &a->rows[k];
+        if (!r->child) {
+            const struct imap_msg *m = &a->ms[r->m];
+            keep = (r->count && !r->open ? r->unread : !(m->flags & IMAP_SEEN)) || r->unread || m->uid == a->cur_uid || mark_of(a, m->uid) >= 0;
+            for (int j = 0; !keep && j < a->nms; j++)
+                keep = a->th[j] == r->m && a->ms[j].uid == a->cur_uid;
+        }
+        if (keep)
+            a->rows[n++] = *r;
+    }
+    a->nrows = n;
 }
 
 /* The row of message i; a message of a closed conversation is at its first row. */
@@ -1229,6 +1290,14 @@ static void thread_show(struct app *a, int i, bool on)
     a->win.redraw = true;
 }
 
+static void unread_toggle(struct app *a)
+{
+    a->unread_only = !a->unread_only;
+    a->mtop = 0;
+    rows_build(a);
+    say(a, a->unread_only ? "Only the letters not read yet" : "All the letters");
+}
+
 static void threads_toggle(struct app *a)
 {
     a->threads = !a->threads;
@@ -1242,6 +1311,7 @@ static void choose_next(struct app *a, int d)
 {
     if (!a->nms)
         return;
+    a->nmark = 0;
     rows_build(a);
     if (!a->nrows)
         return;
@@ -1267,6 +1337,8 @@ static int trash_folder(const struct app *a)
     return -1;
 }
 
+static void mark_drop(struct app *a, uint32_t uid);
+
 static void forget_message(struct app *a, int i)
 {
     uint32_t uid = a->ms[i].uid;
@@ -1275,6 +1347,7 @@ static void forget_message(struct app *a, int i)
     const char *kf = cache_folder(a, key, sizeof(key));
     if (kf)
         mc_body_drop(key, kf, a->validity, uid);
+    mark_drop(a, uid);
     imap_msg_free(&a->ms[i]);
     memmove(&a->ms[i], &a->ms[i + 1], sizeof(*a->ms) * (size_t)(a->nms - i - 1));
     a->nms--;
@@ -1287,8 +1360,11 @@ static void forget_message(struct app *a, int i)
         if (unseen && a->fo[a->fsel].unseen > 0)
             a->fo[a->fsel].unseen--;
     }
-    if (a->cur_uid == uid)
-        clear_current(a);
+    if (a->cur_uid != uid) {                                    /* (another one than the open one: that one stays, or still none) */
+        a->msel = a->cur_uid ? find_uid(a, a->cur_uid) : -1;
+        return;
+    }
+    clear_current(a);
     if (a->nms) {
         a->msel = -1;
         open_message(a, LM_MIN(i, a->nms - 1));
@@ -1315,7 +1391,7 @@ static void on_emptied(struct imap *im, bool ok, const char *text, const struct 
     struct ctx *c = ud;
     struct app *a = c->a;
     if (!ok) {
-        say(a, "The trash was not emptied: %s", text);
+        say(a, "The folder was not emptied: %s", text);
         if (c->gen == a->gen)
             select_folder(a, a->fsel);                          /* what is really there */
     }
@@ -1339,35 +1415,176 @@ static void empty_trash(struct app *a)
     clear_current(a);
     a->exists = 0;
     a->lo_seq = 0;
-    say(a, "The trash is empty");
+    say(a, "The folder is empty");
     a->win.redraw = true;
+}
+
+/* Every letter of the folder shown is read (also the older ones that are not in the list). */
+static void read_all(struct app *a)
+{
+    if (a->phase != PH_ONLINE || a->feed >= 0 || a->stale || a->fsel < 0 || a->fsel >= a->nfo)
+        return;
+    imap_cmd(&a->im, on_store, mkctx(a, 0, 0), "STORE 1:* +FLAGS.SILENT (\\Seen)");
+    for (int i = 0; i < a->nms; i++)
+        a->ms[i].flags |= IMAP_SEEN;
+    a->fo[a->fsel].unseen = 0;
+    a->read_uid = 0;
+    say(a, "All letters are marked read");
+    a->win.redraw = true;
+}
+
+static int mark_of(const struct app *a, uint32_t uid)
+{
+    for (int k = 0; k < a->nmark; k++)
+        if (a->mark[k] == uid)
+            return k;
+    return -1;
+}
+
+static void mark_add(struct app *a, uint32_t uid)
+{
+    if (mark_of(a, uid) < 0 && a->nmark < (int)LM_ARRAY_LEN(a->mark))
+        a->mark[a->nmark++] = uid;
+}
+
+static void mark_drop(struct app *a, uint32_t uid)
+{
+    int k = mark_of(a, uid);
+    if (k >= 0)
+        a->mark[k] = a->mark[--a->nmark];
+}
+
+/* A row of the list is chosen or let go: its letter, or the whole conversation that is folded into it. */
+static void mark_row(struct app *a, int row, bool on)
+{
+    if (row < 0 || row >= a->nrows)
+        return;
+    int m = a->rows[row].m;
+    bool folded = a->rows[row].count && !a->rows[row].open;
+    for (int i = 0; i < a->nms; i++)
+        if (i == m || (folded && a->th[i] == a->th[m])) {
+            if (on)
+                mark_add(a, a->ms[i].uid);
+            else
+                mark_drop(a, a->ms[i].uid);
+        }
+}
+
+/* Ctrl + click adds or takes away (the open letter is in from the start), Shift + click takes everything from the last click to here. */
+static void mark_click(struct app *a, int m, bool range)
+{
+    rows_build(a);
+    int row = row_of(a, m), from = -1;
+    if (!a->nmark && a->msel >= 0 && a->msel < a->nms)
+        mark_row(a, row_of(a, a->msel), true);
+    if (range) {
+        uint32_t at = a->anchor_uid ? a->anchor_uid : a->msel >= 0 && a->msel < a->nms ? a->ms[a->msel].uid : 0;
+        int i = at ? find_uid(a, at) : -1;
+        from = i >= 0 ? row_of(a, i) : row;
+        a->nmark = 0;
+        for (int k = LM_MIN(from, row); k >= 0 && k <= LM_MAX(from, row); k++)
+            mark_row(a, k, true);
+    } else {
+        mark_row(a, row, mark_of(a, a->ms[m].uid) < 0);
+        a->anchor_uid = a->ms[m].uid;
+    }
+    a->win.redraw = true;
+}
+
+/* May the letters of the folder shown go to folder `to`? */
+static bool move_to_ok(const struct app *a, int to)
+{
+    return a->feed < 0 && !a->stale && a->phase == PH_ONLINE && to >= 0 && to < a->nfo && to != a->fsel && !(a->fo[to].attr & IMAP_F_NOSELECT);
+}
+
+/* The letter `uid` of the folder shown goes to folder `to` (UID MOVE, or copied and taken away where the server cannot). */
+static bool move_message(struct app *a, uint32_t uid, int to)
+{
+    int i = find_uid(a, uid);
+    char q[400];
+    if (i < 0 || !move_to_ok(a, to) || !imap_quote(a->fo[to].path, q, sizeof(q)))
+        return false;
+    bool unseen = !(a->ms[i].flags & IMAP_SEEN);
+    if (imap_has(&a->im, "MOVE")) {
+        imap_cmd(&a->im, on_store, mkctx(a, uid, 0), "UID MOVE %u %s", uid, q);
+    } else {
+        imap_cmd(&a->im, on_store, mkctx(a, uid, 0), "UID COPY %u %s", uid, q);
+        expunge_one(a, uid);
+    }
+    if (a->fo[to].messages >= 0)
+        a->fo[to].messages++;
+    if (unseen && a->fo[to].unseen >= 0)
+        a->fo[to].unseen++;
+    say(a, "Moved to %s", a->fo[to].name);
+    forget_message(a, i);
+    a->win.redraw = true;
+    return true;
+}
+
+/* The chosen ones, the open letter last: what opens after it is then one that stays. */
+static int marked_in_order(struct app *a, uint32_t *out)
+{
+    int n = 0;
+    for (int k = 0; k < a->nmark; k++)
+        if (a->mark[k] != a->cur_uid)
+            out[n++] = a->mark[k];
+    if (mark_of(a, a->cur_uid) >= 0)
+        out[n++] = a->cur_uid;
+    return n;
+}
+
+/* The letter `uid` goes to folder `to`, and with it all the chosen ones when it is one of them. */
+static void move_letters(struct app *a, uint32_t uid, int to)
+{
+    if (mark_of(a, uid) < 0) {
+        move_message(a, uid, to);
+        return;
+    }
+    uint32_t v[LM_ARRAY_LEN(a->mark)];
+    int n = marked_in_order(a, v), done = 0;
+    for (int k = 0; k < n; k++)
+        done += move_message(a, v[k], to);
+    if (done > 1)
+        say(a, "%d letters moved to %s", done, a->fo[to].name);
 }
 
 static void delete_message(struct app *a, bool for_ever)
 {
     if (a->feed >= 0)
         return;
-    if (a->msel < 0 || a->msel >= a->nms)
+    if (!a->nmark && (a->msel < 0 || a->msel >= a->nms))
         return;
     if (a->stale) {
         say(a, "Still asking the server about this folder");
         return;
     }
-    uint32_t uid = a->ms[a->msel].uid;
     int tr = trash_folder(a);
-    if (!for_ever && tr >= 0 && tr != a->fsel) {
-        char q[400];
-        if (!imap_quote(a->fo[tr].path, q, sizeof(q)))
-            return;
-        if (imap_has(&a->im, "MOVE")) {
-            imap_cmd(&a->im, on_store, mkctx(a, uid, 0), "UID MOVE %u %s", uid, q);
+    if (a->nmark) {
+        if (!for_ever && tr >= 0 && tr != a->fsel) {
+            move_letters(a, a->mark[0], tr);
+        } else if (!for_ever) {
+            a->ask_empty = false;
+            a->prompt = P_CONFIRM;
         } else {
-            imap_cmd(&a->im, on_store, mkctx(a, uid, 0), "UID COPY %u %s", uid, q);
-            expunge_one(a, uid);
+            uint32_t v[LM_ARRAY_LEN(a->mark)];
+            int n = marked_in_order(a, v), done = 0;
+            for (int k = 0; k < n; k++) {
+                int i = find_uid(a, v[k]);
+                if (i < 0)
+                    continue;
+                expunge_one(a, v[k]);
+                forget_message(a, i);
+                done++;
+            }
+            say(a, "%d letters deleted", done);
         }
-        if (a->fo[tr].messages >= 0)
-            a->fo[tr].messages++;
-        say(a, "Moved to %s", a->fo[tr].name);
+        a->win.redraw = true;
+        return;
+    }
+    uint32_t uid = a->ms[a->msel].uid;
+    if (!for_ever && tr >= 0 && tr != a->fsel) {
+        move_message(a, uid, tr);
+        return;
     } else if (!for_ever) {
         a->ask_empty = false;
         a->prompt = P_CONFIRM;                                  /* nowhere to move it to, or it is in the trash: for ever, after asking */
@@ -2421,7 +2638,7 @@ static struct box find_box(const struct lay *L) { return (struct box){ L->lx + 8
 /* The trash is shown, the server has answered for it, and there is something in it. */
 static bool can_empty(const struct app *a)
 {
-    return a->phase == PH_ONLINE && a->feed < 0 && a->fsel >= 0 && a->fsel < a->nfo && (a->fo[a->fsel].attr & IMAP_F_TRASH) && a->exists > 0 && !a->stale && !a->loading && !a->found;
+    return a->phase == PH_ONLINE && a->feed < 0 && a->fsel >= 0 && a->fsel < a->nfo && (a->fo[a->fsel].attr & (IMAP_F_TRASH | IMAP_F_JUNK)) && a->exists > 0 && !a->stale && !a->loading && !a->found;
 }
 
 static void paint_list(struct app *a, const struct lay *L)
@@ -2430,8 +2647,14 @@ static void paint_list(struct app *a, const struct lay *L)
     paint_panel(w, L->lx, L->y0, L->lw, L->y1 - L->y0);
     struct box fb = find_btn(L);
     a->xbtn = (struct box){ 0, 0, 0, 0 };
-    a->tbtn = (struct box){ 0, 0, 0, 0 };
+    a->tbtn = a->ubtn = (struct box){ 0, 0, 0, 0 };
+    if (a->unread_only && a->feed < 0)
+        rows_build(a);                                          /* (what was read since is let go of) */
     if (!a->s_open && a->feed < 0) {
+        a->ubtn = (struct box){ fb.x - 2 * (fb.w + 6), fb.y, fb.w, fb.h };
+        bool uhot = a->has_pointer && in_box(a->ubtn, a->px, a->py);
+        wlwin_drop(w, a->ubtn.x, a->ubtn.y, a->ubtn.w, a->ubtn.h, lm_button_radius(a->ubtn.h / 2), a->unread_only ? uhot ? lm_theme.btn_green_lit : lm_theme.btn_green : uhot ? lm_theme.btn_blue_lit : lm_theme.btn_slate);
+        wlwin_round_fill(w, a->ubtn.x + (a->ubtn.w - 10) / 2, a->ubtn.y + (a->ubtn.h - 10) / 2, 10, 10, 5, lm_theme.on_colour);
         a->tbtn = (struct box){ fb.x - fb.w - 6, fb.y, fb.w, fb.h };
         bool hot = a->has_pointer && in_box(a->tbtn, a->px, a->py);
         wlwin_drop(w, a->tbtn.x, a->tbtn.y, a->tbtn.w, a->tbtn.h, lm_button_radius(a->tbtn.h / 2), a->threads ? hot ? lm_theme.btn_green_lit : lm_theme.btn_green : hot ? lm_theme.btn_blue_lit : lm_theme.btn_slate);
@@ -2462,7 +2685,9 @@ static void paint_list(struct app *a, const struct lay *L)
         if (a->exists > 0) {
             char c[40];
             snprintf(c, sizeof(c), "%ld", a->exists);
-            int cr = a->tbtn.w ? a->tbtn.x : fb.x;
+            if (a->nmark > 1)
+                snprintf(c, sizeof(c), "%d chosen", a->nmark);
+            int cr = a->ubtn.w ? a->ubtn.x : a->tbtn.w ? a->tbtn.x : fb.x;
             wlwin_text(w, cr - 8 - lm_font_text_width(c), L->y0 + (HEAD_H - LM_FONT_H) / 2, c, 1, lm_theme.text_dim, 0);
             if (can_empty(a)) {
                 a->xbtn = (struct box){ cr - 16 - lm_font_text_width(c) - 66, L->y0 + (HEAD_H - 24) / 2, 66, 24 };
@@ -2501,8 +2726,9 @@ static void paint_list(struct app *a, const struct lay *L)
         int in = r->child ? 16 : 0;                             /* (the further letters of a conversation stand in) */
         if (r->child)
             wlwin_fill(w, L->lx + 14, y, 2, ROW_H, lm_theme.button);
-        if (row_of(a, a->msel) == row)
-            wlwin_round_fill(w, L->lx + 4, y + 1, rw, ROW_H - 2, 9, lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.28));
+        bool chosen = a->nmark ? mark_of(a, m->uid) >= 0 : row_of(a, a->msel) == row;
+        if (chosen)
+            wlwin_round_fill(w, L->lx + 4, y + 1, rw, ROW_H - 2, 9, lm_mix_rgb(lm_theme.background, lm_theme.accent, a->nmark ? 0.42 : 0.28));
         else if (a->hover == 10000 + i)
             wlwin_round_fill(w, L->lx + 4, y + 1, rw, ROW_H - 2, 9, lm_theme.button_hover);
         if (unread)
@@ -3205,7 +3431,7 @@ static void paint_confirm(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     card_rect(a, &c, 440, 190);
-    wlcard_frame(w, &c, c.w, c.h, a->ask_empty ? "Empty the trash?" : "Delete for ever?", lm_theme.btn_red, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(w, &c, c.w, c.h, a->ask_empty ? (a->fsel >= 0 && a->fsel < a->nfo && (a->fo[a->fsel].attr & IMAP_F_JUNK) ? "Empty the junk folder?" : "Empty the trash?") : "Delete for ever?", lm_theme.btn_red, lm_theme.background, lm_theme.text_bright);
     if (a->ask_empty) {
         char t[120];
         snprintf(t, sizeof(t), "%ld message%s will be removed from the server.", a->exists, a->exists == 1 ? "" : "s");
@@ -3217,8 +3443,10 @@ static void paint_confirm(struct app *a)
         return;
     }
     const char *s = a->msel >= 0 && a->msel < a->nms ? a->ms[a->msel].subject : "";
-    wlwin_text(w, c.x + WLCARD_PAD, c.y + 56, "This message will be removed from the server:", 1, lm_theme.text, c.w - 32);
-    wlwin_text_bold(w, c.x + WLCARD_PAD, c.y + 56 + LM_FONT_H + 8, s[0] ? s : "(no subject)", 1, lm_theme.text_bright, c.w - 32);
+    char many[64];
+    snprintf(many, sizeof(many), "%d letters", a->nmark);
+    wlwin_text(w, c.x + WLCARD_PAD, c.y + 56, a->nmark ? "These will be removed from the server:" : "This message will be removed from the server:", 1, lm_theme.text, c.w - 32);
+    wlwin_text_bold(w, c.x + WLCARD_PAD, c.y + 56 + LM_FONT_H + 8, a->nmark ? many : s[0] ? s : "(no subject)", 1, lm_theme.text_bright, c.w - 32);
     const char *bl[2] = { "Cancel", "Delete" };
     uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_red };
     wlcard_buttons(w, &c, bl, 2, cols, a->ask_hover, a->ask_down, lm_theme.on_colour);
@@ -3233,6 +3461,10 @@ static const char *const HP_MAIL[] = {
     "- Ctrl+G (or the right button's menu) finds words in the letter that is open: the place is marked, Enter goes to the next one, Shift+Enter back, Esc ends. Ctrl+F searches the folder.",
     "- Text of a letter is marked by dragging over it (Ctrl+A: all of it, Esc: none) and copied with Ctrl+C or the right button's menu. A link opens when the button comes up without having moved.",
     "- The button beside the magnifying glass shows conversations: a letter and its answers in one row, with their number. A click (or Right) shows the others, a click on the number (or Left) hides them. Delete takes the one letter that is chosen.",
+    "- The round button over the list (or O) shows only the letters not read yet.",
+    "- Ctrl + click chooses several letters, Shift + click everything from the last click: Delete, moving, Read / unread and Star then do all of them; Esc lets go.",
+    "- The right button on a folder (or on the account's name) makes, renames and deletes folders; the special ones (INBOX, Sent, Trash...) stay.",
+    "- A letter goes to another folder by dragging it there, with M, or with \"Move to...\" of the right button's menu on its row.",
     "- Settings (Ctrl+,) has the switches in one place: notifications, the card, conversations, keeping mail on this computer, when an opened letter becomes read, the senders whose pictures are always loaded, and the account.",
     "- Settings, \"Card on the desktop\": the unread mail on the desktop, a click opens the letter.",
     "- Settings, \"New mail notifications\". They come with this window closed too, for every account whose password is remembered (or has pass-cmd): at once where the server can IDLE, else once a minute.",
@@ -4838,6 +5070,253 @@ static void paint_settings(struct app *a)
     wlcard_buttons(w, &g.c, bl, 2, cols, a->st_bhover, a->st_bdown, lm_theme.on_colour);
 }
 
+/* ---- the "Move to" card ---- */
+
+#define MV_W 360
+#define MV_H 420
+
+struct mgeo {
+    struct wlcard c;
+    struct box list;
+    int vis, n, fo[256];                /* the folders a letter may go to */
+};
+
+static void move_geo(const struct app *a, struct mgeo *g)
+{
+    card_rect(a, &g->c, MV_W, MV_H);
+    g->list = (struct box){ g->c.x + 12, g->c.y + 46, g->c.w - 24, LM_MAX(g->c.h - 46 - 62, FROW_H) };
+    g->vis = LM_MAX(1, g->list.h / FROW_H);
+    g->n = 0;
+    for (int i = 0; i < a->nfo && g->n < (int)LM_ARRAY_LEN(g->fo); i++)
+        if (move_to_ok(a, i))
+            g->fo[g->n++] = i;
+}
+
+static void move_bar(const struct app *a, const struct mgeo *g, struct wlsbar *s)
+{
+    *s = (struct wlsbar){ g->list.x + g->list.w - wlsbar_w(), g->list.y, wlsbar_w(), g->list.h, g->n, g->vis, a->mv_top };
+}
+
+static void move_open(struct app *a, uint32_t uid)
+{
+    struct mgeo g;
+    move_geo(a, &g);
+    if (find_uid(a, uid) < 0 || !g.n) {
+        say(a, a->feed >= 0 ? "News are not moved" : "There is no other folder to move it to");
+        return;
+    }
+    a->mv_uid = uid;
+    a->mv_top = a->mv_sel = 0;
+    a->mv_held = false;
+    a->mv_hover = a->mv_bhover = a->mv_bdown = -1;
+    a->prompt = P_MOVE;
+    a->win.redraw = true;
+}
+
+static void paint_move(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct mgeo g;
+    move_geo(a, &g);
+    char title[48] = "Move to";
+    if (a->nmark > 1 && mark_of(a, a->mv_uid) >= 0)
+        snprintf(title, sizeof(title), "Move %d letters to", a->nmark);
+    wlcard_frame(w, &g.c, g.c.w, g.c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    struct wlsbar sb;
+    move_bar(a, &g, &sb);
+    int rw = g.list.w - (wlsbar_on(&sb) ? wlsbar_w() + 4 : 0);
+    for (int k = 0; k < g.vis && a->mv_top + k < g.n; k++) {
+        int y = g.list.y + k * FROW_H, i = a->mv_top + k;
+        if (i == a->mv_sel)
+            wlwin_round_fill(w, g.list.x, y + 1, rw, FROW_H - 2, 8, lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.3));
+        else if (i == a->mv_hover)
+            wlwin_round_fill(w, g.list.x, y + 1, rw, FROW_H - 2, 8, lm_theme.button_hover);
+        const struct imap_folder *f = &a->fo[g.fo[i]];
+        int ind = LM_MIN(folder_depth(f), 4) * 12;
+        wlwin_text(w, g.list.x + 12 + ind, y + (FROW_H - LM_FONT_H) / 2, folder_leaf(f), 1, lm_theme.text_bright, rw - 20 - ind);
+    }
+    wlsbar_paint(w, &sb, a->mv_held);
+    const char *bl[1] = { "Cancel" };
+    uint32_t cols[1] = { lm_theme.btn_grey };
+    wlcard_buttons(w, &g.c, bl, 1, cols, a->mv_bhover, a->mv_bdown, lm_theme.on_colour);
+}
+
+static void move_choose(struct app *a, int k)
+{
+    struct mgeo g;
+    move_geo(a, &g);
+    a->prompt = P_NONE;
+    if (k >= 0 && k < g.n)
+        move_letters(a, a->mv_uid, g.fo[k]);
+    a->win.redraw = true;
+}
+
+/* "Read / unread" and "Star": the open letter's, or all the chosen ones alike (on, unless every one of them has it already). */
+static void flag_letters(struct app *a, unsigned flag)
+{
+    a->read_uid = 0;
+    if (!a->nmark) {
+        if (a->msel >= 0 && a->msel < a->nms)
+            set_flag(a, a->msel, flag, !(a->ms[a->msel].flags & flag));
+        return;
+    }
+    bool on = false;
+    for (int k = 0; k < a->nmark; k++) {
+        int i = find_uid(a, a->mark[k]);
+        on |= i >= 0 && !(a->ms[i].flags & flag);
+    }
+    for (int k = 0; k < a->nmark; k++)
+        set_flag(a, find_uid(a, a->mark[k]), flag, on);
+}
+
+/* ---- a folder: new, renamed, deleted ---- */
+
+enum { FN_NEW, FN_RENAME, FN_DELETE };
+#define FN_W 440
+#define FN_H 200
+
+static struct box fn_field(const struct wlcard *c) { return (struct box){ c->x + WLCARD_PAD, c->y + 56 + LM_FONT_H + 8, c->w - 2 * WLCARD_PAD, 30 }; }
+
+static int folder_by_path(const struct app *a, const char *path)
+{
+    for (int i = 0; path[0] && i < a->nfo; i++)
+        if (!strcmp(a->fo[i].path, path))
+            return i;
+    return -1;
+}
+
+static bool folder_has_children(const struct app *a, int i)
+{
+    size_t n = strlen(a->fo[i].path);
+    for (int k = 0; a->fo[i].delim && k < a->nfo; k++)
+        if (!strncmp(a->fo[k].path, a->fo[i].path, n) && a->fo[k].path[n] == a->fo[i].delim)
+            return true;
+    return false;
+}
+
+/* `path`: the folder the card is about (renamed, deleted, or the one the new one goes under; "" = under none). */
+static void folder_card(struct app *a, int mode, const char *path)
+{
+    int i = folder_by_path(a, path);
+    if (a->phase != PH_ONLINE || (mode != FN_NEW && i < 0))
+        return;
+    a->fn_mode = mode;
+    a->fn_text[0] = a->fn_err[0] = a->fn_path[0] = a->fn_parent[0] = 0;
+    if (i >= 0) {
+        snprintf(a->fn_path, sizeof(a->fn_path), "%s", a->fo[i].path);
+        const char *leaf = folder_leaf(&a->fo[i]);
+        if (mode == FN_NEW)
+            snprintf(a->fn_parent, sizeof(a->fn_parent), "%.*s%c", (int)sizeof(a->fn_parent) - 3, a->fo[i].name, a->fo[i].delim);
+        else
+            snprintf(a->fn_parent, sizeof(a->fn_parent), "%.*s", (int)(leaf - a->fo[i].name), a->fo[i].name);
+        if (mode != FN_NEW)
+            snprintf(a->fn_text, sizeof(a->fn_text), "%.99s", leaf);
+    }
+    a->fn_hover = a->fn_down = -1;
+    a->prompt = P_FOLDER;
+    a->win.redraw = true;
+}
+
+static void paint_folder_card(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    card_rect(a, &c, FN_W, FN_H);
+    static const char *const title[3] = { "New folder", "Rename folder", "Delete folder?" }, *const go[3] = { "Create", "Rename", "Delete" };
+    wlcard_frame(w, &c, c.w, c.h, title[a->fn_mode], a->fn_mode == FN_DELETE ? lm_theme.btn_red : lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    int x = c.x + WLCARD_PAD, wide = c.w - 2 * WLCARD_PAD;
+    if (a->fn_mode == FN_DELETE) {
+        int i = folder_by_path(a, a->fn_path);
+        char t[160];
+        int n = i >= 0 ? a->fo[i].messages : -1;
+        if (n >= 0)
+            snprintf(t, sizeof(t), "It and its %d letter%s are removed from the server.", n, n == 1 ? "" : "s");
+        else
+            snprintf(t, sizeof(t), "It and the letters in it are removed from the server.");
+        wlwin_text_bold(w, x, c.y + 56, a->fn_text, 1, lm_theme.text_bright, wide);
+        wlwin_text(w, x, c.y + 56 + LM_FONT_H + 8, t, 1, lm_theme.text, wide);
+        wlwin_text(w, x, c.y + 56 + 2 * (LM_FONT_H + 8), "This cannot be undone.", 1, lm_theme.text_bright, wide);
+    } else {
+        char t[400] = "Name";
+        if (a->fn_mode == FN_NEW && a->fn_parent[0])
+            snprintf(t, sizeof(t), "Name (inside %.*s)", (int)strlen(a->fn_parent) - 1, a->fn_parent);
+        wlwin_text(w, x, c.y + 56, t, 1, lm_theme.text_dim, wide);
+        paint_field(w, fn_field(&c), a->fn_text, true, false);
+        if (a->fn_err[0])
+            wlwin_text(w, x, fn_field(&c).y + 36, a->fn_err, 1, lm_theme.warn, wide);
+    }
+    const char *bl[2] = { "Cancel", go[a->fn_mode] };
+    uint32_t cols[2] = { lm_theme.btn_grey, a->fn_mode == FN_DELETE ? lm_theme.btn_red : lm_theme.btn_green };
+    wlcard_buttons(w, &c, bl, 2, cols, a->fn_hover, a->fn_down, lm_theme.on_colour);
+}
+
+static void on_folder_changed(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)r;
+    struct ctx *c = ud;
+    struct app *a = c->a;
+    free(c);
+    if (!ok)
+        say(a, "The server refused: %s", text);
+    imap_cmd(im, on_list, mkctx(a, 0, 1), "LIST \"\" \"*\"");
+}
+
+static void folder_act(struct app *a, int k)
+{
+    a->win.redraw = true;
+    if (k != 1) {
+        a->prompt = P_NONE;
+        return;
+    }
+    int i = folder_by_path(a, a->fn_path);
+    if (a->phase != PH_ONLINE || (a->fn_mode != FN_NEW && i < 0)) {
+        a->prompt = P_NONE;
+        return;
+    }
+    char from[400], to[900], whole[420];
+    int at = folder_by_path(a, a->fsel >= 0 && a->fsel < a->nfo ? a->fo[a->fsel].path : "");
+    snprintf(a->fn_keep, sizeof(a->fn_keep), "%s", at >= 0 ? a->fo[at].path : "");
+    if (a->fn_mode != FN_DELETE) {
+        char delim = i >= 0 ? a->fo[i].delim : a->nfo ? a->fo[0].delim : 0;
+        if (!a->fn_text[0]) {
+            snprintf(a->fn_err, sizeof(a->fn_err), "Write a name");
+            return;
+        }
+        if (delim && strchr(a->fn_text, delim)) {
+            snprintf(a->fn_err, sizeof(a->fn_err), "A name cannot have \"%c\" in it", delim);
+            return;
+        }
+        snprintf(whole, sizeof(whole), "%s%s", a->fn_parent, a->fn_text);
+        if (!imap_folder_arg(whole, to, sizeof(to))) {
+            snprintf(a->fn_err, sizeof(a->fn_err), "That name is too long");
+            return;
+        }
+    }
+    a->prompt = P_NONE;
+    if (a->fn_mode == FN_NEW) {
+        imap_cmd(&a->im, on_folder_changed, mkctx(a, 0, 0), "CREATE %s", to);
+        return;
+    }
+    if (!imap_quote(a->fn_path, from, sizeof(from)))
+        return;
+    if (a->fn_mode == FN_RENAME) {
+        if (at == i && at >= 0) {                               /* (the shown one goes on under its new name) */
+            char *u = mm_utf7_encode(whole);
+            snprintf(a->fn_keep, sizeof(a->fn_keep), "%s", u ? u : "");
+            free(u);
+        }
+        imap_cmd(&a->im, on_folder_changed, mkctx(a, 0, 0), "RENAME %s %s", from, to);
+    } else {
+        if (at == i)                                            /* a folder that is open is left first */
+            for (int n = 0; n < a->nfo; n++)
+                if (a->fo[n].attr & IMAP_F_INBOX) {
+                    select_folder(a, n);
+                    snprintf(a->fn_keep, sizeof(a->fn_keep), "%s", a->fo[n].path);
+                }
+        imap_cmd(&a->im, on_folder_changed, mkctx(a, 0, 0), "DELETE %s", from);
+    }
+}
+
 static void write_dump(struct app *a, const struct lay *L)
 {
     if (!g_dump)
@@ -4848,7 +5327,7 @@ static void write_dump(struct app *a, const struct lay *L)
     if (!f)
         return;
     static const char *const PH[] = { "new", "passcmd", "connecting", "online", "failed" };
-    static const char *const PN[] = { "none", "account", "help", "confirm", "compose", "add", "book", "feed", "settings" };
+    static const char *const PN[] = { "none", "account", "help", "confirm", "compose", "add", "book", "feed", "settings", "move", "folder" };
     fprintf(f, "state pwfile=%d phase=%s prompt=%s folder=%d nfolders=%d nmsgs=%d sel=%d exists=%ld lo=%ld loading=%d body=%d note=%s\n", a->pass_file, PH[a->phase], PN[a->prompt], a->fsel, a->nfo,
             a->nms, a->msel, a->exists, a->lo_seq, a->loading, a->loading_body, a->cur_note[0] ? "yes" : "no");
     fprintf(f, "fail %s\n", a->fail);
@@ -4860,6 +5339,8 @@ static void write_dump(struct app *a, const struct lay *L)
         fprintf(f, "folder %d %d %d %d %d unseen=%d msgs=%d attr=%u name=%s\n", i, L->fx, y, L->fw, FROW_H, a->fo[i].unseen, a->fo[i].messages, a->fo[i].attr, a->fo[i].name);
     }
     rows_build(a);
+    if (a->ubtn.w)
+        fprintf(f, "ubtn2 %d %d %d\n", a->ubtn.x + a->ubtn.w / 2, a->ubtn.y + a->ubtn.h / 2, a->unread_only);
     if (a->tbtn.w)
         fprintf(f, "tbtn %d %d %d\n", a->tbtn.x + a->tbtn.w / 2, a->tbtn.y + a->tbtn.h / 2, a->threads);
     for (int k = a->mtop; k < a->nrows; k++) {
@@ -4868,7 +5349,7 @@ static void write_dump(struct app *a, const struct lay *L)
             break;
         if (a->rows[k].count || a->rows[k].child)
             fprintf(f, "thr %d %d %d %d\n", i, a->rows[k].count, a->rows[k].child, a->rows[k].open);
-        fprintf(f, "msg %d %d %d %d %d uid=%u flags=%u from=%s subject=%s\n", i, L->lx, y, L->lw, ROW_H, a->ms[i].uid, a->ms[i].flags, a->ms[i].from, a->ms[i].subject);
+        fprintf(f, "msg %d %d %d %d %d uid=%u flags=%u mk=%d from=%s subject=%s\n", i, L->lx, y, L->lw, ROW_H, a->ms[i].uid, a->ms[i].flags, a->nmark && mark_of(a, a->ms[i].uid) >= 0, a->ms[i].from, a->ms[i].subject);
     }
     if (a->editbox.w)
         fprintf(f, "edit %d %d %d %d\n", a->editbox.x, a->editbox.y, a->editbox.w, a->editbox.h);
@@ -4915,6 +5396,19 @@ static void write_dump(struct app *a, const struct lay *L)
     wlrail_layout(&R, ry);
     if (a->find_open)
         fprintf(f, "lfind n=%d i=%d x=%d y=%d btop=%d\n", a->find_n, a->find_i, a->fbar.x + a->fbar.w - 14, a->fbar.y + a->fbar.h / 2, a->btop);
+    if (a->prompt == P_MOVE) {
+        struct mgeo g;
+        move_geo(a, &g);
+        for (int k = 0; k < g.vis && a->mv_top + k < g.n; k++)
+            fprintf(f, "mv %d %d %s\n", g.list.x + g.list.w / 2, g.list.y + k * FROW_H + FROW_H / 2, a->fo[g.fo[a->mv_top + k]].name);
+    }
+    if (a->prompt == P_FOLDER) {
+        struct wlcard c;
+        card_rect(a, &c, FN_W, FN_H);
+        int bx, by, bw, bh;
+        wlcard_button_rect(&c, 1, 2, &bx, &by, &bw, &bh);
+        fprintf(f, "fncard %d %d %d %s\n", a->fn_mode, bx + bw / 2, by + bh / 2, a->fn_text);
+    }
     fprintf(f, "rail_set %d %d\n", WLRAIL_W / 2, ry[B_SET] + 14);
     if (a->prompt == P_SETTINGS) {
         struct sgeo g;
@@ -5057,6 +5551,8 @@ static void write_dump(struct app *a, const struct lay *L)
     rename(tmp, g_dump);
 }
 
+static int folder_at(const struct app *a, const struct lay *L, double x, double y);
+
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
@@ -5075,6 +5571,26 @@ static void paint(struct wlwin *w)
         int tw = lm_font_text_width(a->msg) + 28, x = WLRAIL_W + (w->bw - WLRAIL_W - tw) / 2, y = w->bh - STAT_H - LM_FONT_H - 26;
         wlwin_round_fill(w, x, y, tw, LM_FONT_H + 12, (LM_FONT_H + 12) / 2, lm_theme.bar_deep);
         wlwin_text(w, x + 14, y + 6, a->msg, 1, lm_theme.bar_text_bright, 0);
+    }
+    if (a->dg_on && a->prompt == P_NONE) {
+        int i = find_uid(a, a->dg_uid), over = folder_at(a, &L, a->px, a->py);
+        if (over >= 0 && over < a->nfo && move_to_ok(a, over)) {
+            int ry = frow_y(a, &L, over);
+            for (int k = 0; k < 2; k++)
+                wlwin_fill(w, L.fx + 4, k ? ry + FROW_H - 3 : ry + 1, L.fw - 8, 2, lm_theme.accent);
+        }
+        if (i >= 0) {
+            const char *t = a->ms[i].subject[0] ? a->ms[i].subject : "(no subject)";
+            char many[32];
+            if (a->nmark > 1 && mark_of(a, a->dg_uid) >= 0) {
+                snprintf(many, sizeof(many), "%d letters", a->nmark);
+                t = many;
+            }
+            int tw = LM_MIN(lm_font_text_width(t) + 20, 260), x = (int)a->px + 12, y = (int)a->py + 8;
+            x = LM_MIN(x, w->bw - tw - 2);
+            wlwin_round_fill(w, x, y, tw, LM_FONT_H + 12, 8, lm_theme.bar);
+            wlwin_text(w, x + 10, y + 6, t, 1, lm_theme.bar_text_bright, tw - 20);
+        }
     }
     stat_line(a);
     struct wlrail R;
@@ -5096,6 +5612,10 @@ static void paint(struct wlwin *w)
         paint_feed_card(a);
     else if (a->prompt == P_SETTINGS)
         paint_settings(a);
+    else if (a->prompt == P_MOVE)
+        paint_move(a);
+    else if (a->prompt == P_FOLDER)
+        paint_folder_card(a);
     write_dump(a, &L);
 }
 
@@ -5142,11 +5662,9 @@ static bool add_to_contacts(struct app *a, int i)
     return true;
 }
 
-static void save_attachment(struct app *a, int i)
+/* A file into the Downloads folder, never over one that is there. */
+static void save_download(struct app *a, const char *want, const char *fallback, const char *data, size_t len)
 {
-    if (!a->have_cur || i < 0 || i >= a->cur.npart)
-        return;
-    const struct mm_part *p = &a->cur.part[i];
     const char *home = getenv("HOME");
     char dir[PATH_MAX], name[220];
     const char *dl = getenv("XDG_DOWNLOAD_DIR");
@@ -5155,7 +5673,7 @@ static void save_attachment(struct app *a, int i)
     else
         snprintf(dir, sizeof(dir), "%s/Downloads", home ? home : ".");
     mkdir(dir, 0755);
-    snprintf(name, sizeof(name), "%s", p->name[0] ? p->name : "attachment");
+    snprintf(name, sizeof(name), "%s", want[0] ? want : fallback);
     for (char *s = name; *s; s++)
         if (*s == '/' || *s == '\\' || (unsigned char)*s < 0x20)
             *s = '_';
@@ -5163,7 +5681,7 @@ static void save_attachment(struct app *a, int i)
     while (*base == '.')
         base++;
     if (!*base)
-        base = (char *)"attachment";
+        base = (char *)fallback;
     char path[PATH_MAX];
     int fd = -1;
     for (int k = 0; k < 100 && fd < 0; k++) {                   /* never over a file that is there */
@@ -5182,17 +5700,35 @@ static void save_attachment(struct app *a, int i)
         return;
     }
     size_t off = 0;
-    while (off < p->len) {
-        ssize_t n = write(fd, p->data + off, p->len - off);
+    while (off < len) {
+        ssize_t n = write(fd, data + off, len - off);
         if (n <= 0)
             break;
         off += (size_t)n;
     }
     close(fd);
-    if (off == p->len)
+    if (off == len)
         say(a, "Saved %s", path);
     else
         say(a, "Could not save the whole file");
+}
+
+static void save_attachment(struct app *a, int i)
+{
+    if (!a->have_cur || i < 0 || i >= a->cur.npart)
+        return;
+    const struct mm_part *p = &a->cur.part[i];
+    save_download(a, p->name, "attachment", (const char *)p->data, p->len);
+}
+
+/* The open letter as a .eml file (what the server sent, as it is). */
+static void save_letter(struct app *a)
+{
+    if (!a->have_cur || !a->raw)
+        return;
+    char name[240];
+    snprintf(name, sizeof(name), "%.200s.eml", a->cur.subject && a->cur.subject[0] ? a->cur.subject : "message");
+    save_download(a, name, "message.eml", a->raw, a->nraw);
 }
 
 static void passcmd_start(struct app *a);
@@ -5567,12 +6103,10 @@ static void press_button(struct app *a, int b)
         delete_message(a, false);
         break;
     case B_READ:
-        if (a->msel >= 0 && a->msel < a->nms)
-            a->read_uid = 0, set_flag(a, a->msel, IMAP_SEEN, !(a->ms[a->msel].flags & IMAP_SEEN));
+        flag_letters(a, IMAP_SEEN);
         break;
     case B_STAR:
-        if (a->msel >= 0 && a->msel < a->nms)
-            set_flag(a, a->msel, IMAP_FLAGGED, !(a->ms[a->msel].flags & IMAP_FLAGGED));
+        flag_letters(a, IMAP_FLAGGED);
         break;
     case B_BOOK:
         book_open(a);
@@ -5939,6 +6473,55 @@ static void settings_scroll(struct app *a, int top)
     settings_geo(a, &g);
     a->st_top = LM_CLAMP(top, 0, LM_MAX(a->st_nwho - g.vis, 0));
     a->win.redraw = true;
+}
+
+static void move_cancel(struct app *a, int k)
+{
+    (void)k;
+    a->prompt = P_NONE;
+    a->win.redraw = true;
+}
+
+static void simple_card_pointer(struct app *a, uint32_t op, const union lm_arg *args, int w, int h, int nbtn, int *hover, int *down, void (*act)(struct app *, int));
+
+static void move_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct mgeo g;
+    move_geo(a, &g);
+    struct wlsbar sb;
+    move_bar(a, &g, &sb);
+    a->win.redraw = true;
+    int rw = g.list.w - (wlsbar_on(&sb) ? wlsbar_w() + 4 : 0);
+    int row = in_box((struct box){ g.list.x, g.list.y, rw, g.vis * FROW_H }, a->px, a->py) ? a->mv_top + (int)(a->py - g.list.y) / FROW_H : -1;
+    if (row >= g.n)
+        row = -1;
+    if (op == LM_WL_POINTER_EVT_AXIS) {
+        double v = lm_fixed_to_double(args[2].f);
+        a->mv_top = LM_CLAMP(a->mv_top + (v > 0 ? 2 : v < 0 ? -2 : 0), 0, LM_MAX(g.n - g.vis, 0));
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        a->mv_hover = row;
+        if (a->mv_held)
+            a->mv_top = wlsbar_drag(&sb, a->py, a->mv_grab);
+    }
+    if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272) {
+        if (args[3].u != 1) {
+            a->mv_held = false;
+        } else {
+            int top = a->mv_top, hit = wlsbar_press(&sb, a->px, a->py, &top, &a->mv_grab);
+            if (hit) {
+                a->mv_held = hit == 1;
+                a->mv_top = top;
+                return;
+            }
+            if (row >= 0) {
+                move_choose(a, row);
+                return;
+            }
+        }
+    }
+    simple_card_pointer(a, op, args, MV_W, MV_H, 1, &a->mv_bhover, &a->mv_bdown, move_cancel);
 }
 
 static void simple_card_pointer(struct app *a, uint32_t op, const union lm_arg *args, int w, int h, int nbtn, int *hover, int *down, void (*act)(struct app *, int))
@@ -6404,10 +6987,60 @@ static bool field_menu(struct app *a)
             return field_menu_open(a, a->s_text, sizeof(a->s_text), false);
         }
     }
+    if (a->prompt == P_FOLDER && a->fn_mode != FN_DELETE) {
+        struct wlcard c;
+        card_rect(a, &c, FN_W, FN_H);
+        return in_box(fn_field(&c), x, y) && field_menu_open(a, a->fn_text, sizeof(a->fn_text), false);
+    }
+    if (a->prompt == P_NONE && a->phase == PH_ONLINE) {         /* the folder pane */
+        struct lay L;
+        layout(a, &L);
+        int i = folder_at(a, &L, x, y), k = acc_at(a, &L, x, y);
+        if ((i >= 0 && i < a->nfo) || k == a->acur) {
+            a->m_buf = NULL;
+            a->m_area = NULL;
+            a->m_body = a->m_row = false;
+            a->m_dir = k == a->acur ? 2 : 1;
+            a->m_path[0] = 0;
+            char menu[200] = "New folder...";
+            if (a->m_dir == 1) {
+                const struct imap_folder *f = &a->fo[i];
+                snprintf(a->m_path, sizeof(a->m_path), "%s", f->path);
+                bool own = !(f->attr & (IMAP_F_INBOX | IMAP_F_SENT | IMAP_F_TRASH | IMAP_F_DRAFTS | IMAP_F_JUNK | IMAP_F_ARCHIVE | IMAP_F_NOSELECT));
+                snprintf(menu, sizeof(menu), "%sNew folder inside...\n%sRename...\n%sDelete...\nNew folder...\n%sMark all as read", f->delim ? "" : "~", own ? "" : "~",
+                         own && !folder_has_children(a, i) ? "" : "~", i == a->fsel && a->feed < 0 && !a->stale && !(f->attr & IMAP_F_NOSELECT) ? "" : "~");
+            }
+            wlwin_menu(&a->win, menu);
+            a->win.redraw = true;
+            return true;
+        }
+    }
+    if (a->prompt == P_NONE && a->feed < 0 && !a->stale) {
+        struct lay L;
+        layout(a, &L);
+        int m = msg_at(a, &L, x, y);
+        if (m >= 0 && m < a->nms) {
+            a->m_buf = NULL;
+            a->m_area = NULL;
+            a->m_body = false;
+            a->m_dir = 0;
+            a->m_row = true;
+            a->m_uid = a->ms[m].uid;
+            if (mark_of(a, a->m_uid) < 0)
+                a->nmark = 0;
+            char rm[120];
+            snprintf(rm, sizeof(rm), "Open\nRead / unread\nStar\nMove to...  M\nDelete\n%sSave as file", a->cur_uid == a->m_uid && a->raw && !a->nmark ? "" : "~");
+            wlwin_menu(&a->win, rm);
+            a->win.redraw = true;
+            return true;
+        }
+    }
     if (a->prompt == P_NONE && sel_inside(a)) {
         a->m_buf = NULL;
         a->m_area = NULL;
         a->m_body = true;
+        a->m_row = false;
+        a->m_dir = 0;
         wlwin_menu(&a->win, a->sel_on ? "Copy\nSelect all\nFind in letter  Ctrl+G" : "~Copy\nSelect all\nFind in letter  Ctrl+G");
         a->win.redraw = true;
         return true;
@@ -6420,6 +7053,48 @@ static void menu_event(struct wlwin *w, int index)
     struct app *a = w->data;
     if (index < 0)
         return;
+    if (a->m_dir) {
+        int dir = a->m_dir;
+        a->m_dir = 0;
+        if (a->prompt != P_NONE)
+            return;
+        if (index == 4 && dir == 1)
+            read_all(a);
+        else if (dir == 2 || index == 3)
+            folder_card(a, FN_NEW, "");
+        else
+            folder_card(a, index == 0 ? FN_NEW : index == 1 ? FN_RENAME : FN_DELETE, a->m_path);
+        return;
+    }
+    if (a->m_row) {
+        a->m_row = false;
+        int i = find_uid(a, a->m_uid);
+        if (i < 0 || a->prompt != P_NONE)
+            return;
+        if (index == 0) {
+            a->nmark = 0;
+            open_message(a, i);
+        } else if ((index == 1 || index == 2) && a->nmark) {
+            flag_letters(a, index == 1 ? IMAP_SEEN : IMAP_FLAGGED);
+        } else if (index == 5) {
+            if (a->cur_uid == a->m_uid)
+                save_letter(a);
+        } else if (index == 4 && a->nmark) {
+            delete_message(a, false);
+        } else if (index == 1 || index == 2) {
+            unsigned flag = index == 1 ? IMAP_SEEN : IMAP_FLAGGED;
+            if (index == 1 && a->read_uid == a->m_uid)
+                a->read_uid = 0;
+            set_flag(a, i, flag, !(a->ms[i].flags & flag));
+        } else if (index == 3) {
+            move_open(a, a->m_uid);
+        } else {
+            open_message(a, i);
+            delete_message(a, false);
+        }
+        w->redraw = true;
+        return;
+    }
     if (a->m_body) {
         a->m_body = false;
         if (index == 0)
@@ -6526,8 +7201,39 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     }
     if (a->prompt == P_CONFIRM)
         return simple_card_pointer(a, op, args, 440, 190, 2, &a->ask_hover, &a->ask_down, confirm_act);
+    if (a->prompt == P_MOVE)
+        return move_pointer(a, op, args);
+    if (a->prompt == P_FOLDER)
+        return simple_card_pointer(a, op, args, FN_W, FN_H, 2, &a->fn_hover, &a->fn_down, folder_act);
     struct lay L;
     layout(a, &L);
+    if (a->dg_uid) {                                            /* a letter held: dropped on a folder it goes there */
+        if (op == LM_WL_POINTER_EVT_MOTION) {
+            if (!a->dg_on && abs((int)a->px - a->dg_x) + abs((int)a->py - a->dg_y) > 8)
+                a->dg_on = true;
+            if (a->dg_on) {
+                a->hover = -1;
+                w->redraw = true;
+                return;
+            }
+        } else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && args[3].u != 1) {
+            int to = a->dg_on ? folder_at(a, &L, a->px, a->py) : -1;
+            uint32_t uid = a->dg_uid;
+            if (!a->dg_on && a->dg_keep) {                      /* a click on a chosen one: only it */
+                int i = find_uid(a, uid);
+                a->nmark = 0;
+                a->anchor_uid = uid;
+                if (i >= 0)
+                    open_message(a, i);
+            }
+            a->dg_uid = 0;
+            a->dg_on = false;
+            w->redraw = true;
+            if (to >= 0 && to < a->nfo)
+                move_letters(a, uid, to);
+            return;
+        }
+    }
     if (a->split_grab >= 0) {                                   /* dragging a gap */
         if (op == LM_WL_POINTER_EVT_MOTION) {
             int nw = a->split_w0 + (int)(a->px - a->split_x0);
@@ -6701,6 +7407,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         wltext_click(a->s_text, (int)(a->px - find_box(&L).x - 8), false);
         return;
     }
+    if (a->ubtn.w && in_box(a->ubtn, a->px, a->py)) {
+        unread_toggle(a);
+        a->win.redraw = true;
+        return;
+    }
     if (a->tbtn.w && in_box(a->tbtn, a->px, a->py)) {
         threads_toggle(a);
         a->win.redraw = true;
@@ -6709,6 +7420,20 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     int m = msg_at(a, &L, a->px, a->py);
     if (m == a->nms && a->lo_seq > 1) {
         load_older(a);
+        return;
+    }
+    if (m >= 0 && m < a->nms && a->feed < 0 && (w->mods & (LM_MOD_CTRL | LM_MOD_SHIFT))) {
+        mark_click(a, m, (w->mods & LM_MOD_SHIFT) != 0);
+        if (a->msel < 0)
+            a->msel = m;                                        /* (the rail's buttons have something to work on) */
+        return;
+    }
+    if (m >= 0 && m < a->nms && a->nmark > 1 && mark_of(a, a->ms[m].uid) >= 0) {
+        a->dg_uid = a->ms[m].uid;
+        a->dg_keep = true;
+        a->dg_on = false;
+        a->dg_x = (int)a->px;
+        a->dg_y = (int)a->py;
         return;
     }
     if (m >= 0) {
@@ -6723,6 +7448,15 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 return;
             }
             thread_show(a, m, true);
+        }
+        if (a->feed < 0 && m < a->nms) {
+            a->nmark = 0;
+            a->anchor_uid = a->ms[m].uid;
+            a->dg_uid = a->ms[m].uid;
+            a->dg_keep = false;
+            a->dg_on = false;
+            a->dg_x = (int)a->px;
+            a->dg_y = (int)a->py;
         }
         open_message(a, m);
         return;
@@ -6946,6 +7680,30 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             settings_act(a, 1);
         return;
     }
+    if (a->prompt == P_MOVE) {
+        struct mgeo g;
+        move_geo(a, &g);
+        if (ks == LM_KS_Escape)
+            a->prompt = P_NONE;
+        else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
+            move_choose(a, a->mv_sel);
+        else if (ks == LM_KS_Up || ks == LM_KS_Down) {
+            a->mv_sel = LM_CLAMP(a->mv_sel + (ks == LM_KS_Up ? -1 : 1), 0, LM_MAX(g.n - 1, 0));
+            a->mv_top = LM_CLAMP(a->mv_top, a->mv_sel - g.vis + 1, a->mv_sel);
+        }
+        return;
+    }
+    if (a->prompt == P_FOLDER) {
+        if (ks == LM_KS_Escape)
+            a->prompt = P_NONE;
+        else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
+            folder_act(a, a->fn_mode == FN_DELETE ? 0 : 1);         /* (Enter does not delete) */
+        else if (a->fn_mode != FN_DELETE) {
+            a->fn_err[0] = 0;
+            wltext_edit(&a->clip, a->fn_text, sizeof(a->fn_text), ks, a->win.mods);
+        }
+        return;
+    }
     if (a->prompt == P_CONFIRM) {
         if (ks == LM_KS_Escape)
             a->prompt = P_NONE;
@@ -7008,6 +7766,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         sel_copy(a);
     else if (ctrl && c == 'a')
         sel_all(a);
+    else if (ks == LM_KS_Escape && a->nmark)
+        a->nmark = 0;
     else if (ks == LM_KS_Escape && a->sel_on)
         sel_clear(a);
     else if ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->editbox.w)
@@ -7043,6 +7803,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         press_button(a, B_STAR);
     else if (!ctrl && c == 'h')
         toggle_page(a);
+    else if (!ctrl && c == 'o' && a->feed < 0 && a->prompt == P_NONE)
+        unread_toggle(a);
+    else if (!ctrl && c == 'm' && (a->nmark || (a->msel >= 0 && a->msel < a->nms)))
+        move_open(a, a->nmark ? a->mark[0] : a->ms[a->msel].uid);
     else if (!ctrl && c == 'i' && page_shown(a))
         mh_load(&a->mh);
 }

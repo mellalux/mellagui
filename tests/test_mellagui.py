@@ -25740,6 +25740,11 @@ class TestMail(Base):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'lfind':
                 st[k] = dict(x.split('=', 1) for x in rest.split(' '))
+            elif k == 'mv':
+                x_, y_, name_ = rest.split(' ', 2)
+                st.setdefault(k, {})[name_] = (int(x_), int(y_))
+            elif k == 'fncard':
+                st[k] = rest.split(' ', 3)
             elif k == 'rail_set':
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'settings':
@@ -25756,6 +25761,8 @@ class TestMail(Base):
                 v = [int(x) for x in rest.split()]
                 st.setdefault(k, {})[v[0]] = v[1:]
             elif k == 'tbtn':
+                st[k] = [int(x) for x in rest.split()]
+            elif k == 'ubtn2':
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'thr':
                 v = [int(x) for x in rest.split()]
@@ -26511,13 +26518,16 @@ class TestMail(Base):
         self.click(x + w // 2, y + h // 2)
         self.wait(lambda s: s['state']['prompt'] == 'confirm')
         ctl.tap(28)
-        self.wait(lambda s: s['state']['nmsgs'] == '0' and 'xbtn' not in s and s.get('msg-line') == 'The trash is empty')
+        self.wait(lambda s: s['state']['nmsgs'] == '0' and 'xbtn' not in s and s.get('msg-line') == 'The folder is empty')
         inbox = [f for f in self.state()['folders'] if f['name'] == 'INBOX'][0]   # and it stays so
         self.click(inbox['x'] + inbox['w'] // 2, inbox['y'] + inbox['h'] // 2)
         self.wait(lambda s: s['state']['nmsgs'] == '4')
         self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
         time.sleep(0.5)
         self.wait(lambda s: s['state']['loading'] == '0' and s['state']['nmsgs'] == '0')
+        junk = [f for f in self.state()['folders'] if f['name'] == 'R\u00e4mps'][0]        # the junk folder has the button too
+        self.click(junk['x'] + junk['w'] // 2, junk['y'] + junk['h'] // 2)
+        self.wait(lambda s: s['state']['nmsgs'] == '1' and 'xbtn' in s)
 
     def test_new_mail_is_told_of_without_a_window(self):
         self.watch_run(FAKE_IMAP_NOIDLE='1')
@@ -26736,6 +26746,182 @@ class TestMail(Base):
         ctl.abs(win['x'] + x + w - 2, win['y'] + y + 8)
         ctl.button(272, False)
         self.wait(lambda s: s.get('seltext') == line)
+
+    def test_letters_are_moved_by_the_menu_the_key_and_by_dragging(self):
+        self.launch(size='900x470')
+        st = self.online()
+        win = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+
+        def middle(box):
+            return win['x'] + box['x'] + box['w'] // 2, win['y'] + box['y'] + box['h'] // 2
+
+        def row(s, subject):
+            return [m for m in s['msgs'] if m['subject'] == subject][0]
+
+        def folder(s, name):
+            return [f for f in s['folders'] if f['name'] == name][0]
+        self.right_click(*middle(row(st, 'Generated 5')))
+        m = self.menu_state()
+        self.assertEqual([e['label'] for e in m['entries']], ['Open', 'Read / unread', 'Star', 'Move to...  M', 'Delete', 'Save as file'])
+        ctl.click(m['entries'][3]['x'], m['entries'][3]['y'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'move' and 'mv' in s)
+        self.assertNotIn('INBOX', st['mv'])
+        self.click(*st['mv']['Sent'])
+        st = self.wait(lambda s: s['state']['nmsgs'] == '5' and s['state']['prompt'] == 'none')
+        self.assertTrue(self.sent('UID MOVE 105 "Sent"'))
+        self.assertEqual(st['state']['sel'], '-1')                       # (nothing was open: nothing opens)
+        ctl.abs(*middle(row(st, 'Hello there')))                        # dragged onto a folder
+        ctl.button(272, True)
+        ctl.abs(*middle(folder(st, 'Trash')))
+        time.sleep(0.2)
+        ctl.button(272, False)
+        st = self.wait(lambda s: s['state']['nmsgs'] == '4')
+        self.assertTrue(self.sent('UID MOVE 100 "Trash"'))
+        self.click_msg(st, 'Only HTML')
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '103')
+        ctl.tap(KEYCODES['m'])
+        self.wait(lambda s: s['state']['prompt'] == 'move')
+        ctl.tap(28)                                                      # the first folder of the card
+        self.wait(lambda s: s['state']['nmsgs'] == '3' and s['state']['prompt'] == 'none')
+        self.assertTrue(self.sent('UID MOVE 103 "Drafts"'))
+
+    def test_several_letters_are_chosen_moved_flagged_and_deleted(self):
+        self.launch(size='900x470')
+        st = self.online()
+
+        def chosen(s):
+            return sorted(m['subject'] for m in s['msgs'] if m['mk'] == '1')
+
+        def mod_click(key, subject):
+            ctl.key(key, True)
+            time.sleep(0.1)
+            self.click_msg(self.state(), subject)
+            time.sleep(0.1)
+            ctl.key(key, False)
+        self.click_msg(st, 'Generated 5')
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '105')
+        mod_click(29, 'Only HTML')                                        # Ctrl: the open one is in from the start
+        self.wait(lambda s: chosen(s) == ['Generated 5', 'Only HTML'])
+        mod_click(29, 'Only HTML')
+        self.wait(lambda s: chosen(s) == ['Generated 5'])
+        ctl.tap(1)
+        self.wait(lambda s: chosen(s) == [])
+        self.click_msg(self.state(), 'Generated 4')
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '104')
+        mod_click(42, 'Report with attachment')                           # Shift: everything in between
+        self.wait(lambda s: chosen(s) == ['Generated 4', 'Only HTML', 'Report with attachment'])
+        ctl.tap(KEYCODES['s'])
+        st = self.wait(lambda s: all(int(m['flags']) & 2 or int(m['flags']) & 4 for m in s['msgs'] if m['mk'] == '1'))
+        ctl.tap(KEYCODES['m'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'move' and 'mv' in s)
+        self.click(*st['mv']['Sent'])
+        st = self.wait(lambda s: s['state']['nmsgs'] == '3' and s['state']['prompt'] == 'none')
+        for uid in (102, 103, 104):
+            self.assertTrue(self.sent('UID MOVE %d "Sent"' % uid))
+        self.assertEqual(chosen(st), [])
+        self.click_msg(st, 'Generated 5')
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '105')
+        mod_click(29, 'Hello there')
+        self.wait(lambda s: len(chosen(s)) == 2)
+        ctl.tap(self.DELETE)
+        self.wait(lambda s: s['state']['nmsgs'] == '1')
+        for uid in (100, 105):
+            self.assertTrue(self.sent('UID MOVE %d "Trash"' % uid))
+
+    def test_folders_are_made_renamed_and_deleted(self):
+        self.launch(size='900x470')
+        st = self.online()
+
+        def names(s):
+            return [f['name'] for f in s['folders']]
+
+        def menu_on(x, y, want, choose):
+            win = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+            self.right_click(win['x'] + x, win['y'] + y)
+            m = self.menu_state()
+            self.assertEqual([e['label'] for e in m['entries']], want)
+            ctl.click(m['entries'][choose]['x'], m['entries'][choose]['y'])
+            return m
+
+        def on(name, want, choose):
+            f = [f for f in self.state()['folders'] if f['name'] == name][0]
+            return menu_on(f['x'] + 40, f['y'] + f['h'] // 2, want, choose)
+
+        def type_name(mode, text):
+            self.wait(lambda s: s['state']['prompt'] == 'folder' and s['fncard'][0] == mode)
+            self.typex(text)
+            ctl.tap(28)
+        x, y, w, h = st['head']
+        menu_on(x + 40, y + h // 2, ['New folder...'], 0)                # the account's name
+        type_name('0', 'work')
+        st = self.wait(lambda s: 'work' in names(s))
+        self.assertTrue(self.sent('CREATE "work"'))
+        self.assertEqual(st['state']['nmsgs'], '6')                      # the shown folder stayed
+        entries = ['New folder inside...', 'Rename...', 'Delete...', 'New folder...', 'Mark all as read']
+        m = on('INBOX', entries, 0)
+        self.assertEqual([e['enabled'] for e in m['entries']], [1, 0, 0, 1, 1])    # (the special ones stay as they are)
+        ctl.tap(1)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        on('INBOX', entries, 4)                                          # all of it is read, on the server too
+        st = self.wait(lambda s: all(int(m['flags']) & 1 for m in s['msgs']))
+        self.assertTrue(self.sent('STORE 1:* +FLAGS.SILENT (\\Seen)'))
+        on('work', entries, 1)
+        self.wait(lambda s: s['state']['prompt'] == 'folder' and s['fncard'][3] == 'work')
+        for _ in range(4):
+            ctl.tap(14)
+        self.typex('jobs')
+        ctl.tap(28)
+        st = self.wait(lambda s: 'jobs' in names(s) and 'work' not in names(s))
+        self.assertTrue(self.sent('RENAME "work" "jobs"'))
+        on('jobs', entries, 2)
+        st = self.wait(lambda s: s['state']['prompt'] == 'folder' and s['fncard'][0] == '2')
+        ctl.tap(28)                                                      # Enter does not delete
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        self.assertFalse(self.requests('DELETE "jobs"'))
+        on('jobs', entries, 2)
+        st = self.wait(lambda s: s['state']['prompt'] == 'folder')
+        self.click(int(st['fncard'][1]), int(st['fncard'][2]))
+        self.wait(lambda s: 'jobs' not in names(s))
+        self.assertTrue(self.sent('DELETE "jobs"'))
+
+    def test_only_the_unread_letters_can_be_listed(self):
+        self.launch(size='900x470')
+        st = self.online()
+        total = len(st['msgs'])
+        unread = sum(1 for m in st['msgs'] if not int(m['flags']) & 1)
+        self.assertTrue(0 < unread < total)
+        self.click(*st['ubtn2'][:2])
+        st = self.wait(lambda s: len(s['msgs']) == unread and s['ubtn2'][2] == 1)
+        self.assertTrue(all(not int(m['flags']) & 1 for m in st['msgs']))
+        subject = st['msgs'][0]['subject']
+        self.click_msg(st, subject)                                      # read: it stays while it is open
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') is not None and int(s['msgs'][0]['flags']) & 1)
+        self.assertEqual(len(st['msgs']), unread)
+        ctl.tap(KEYCODES['o'])                                           # O: all of them again
+        self.wait(lambda s: len(s['msgs']) == total and s['ubtn2'][2] == 0)
+        ctl.tap(KEYCODES['o'])
+        self.wait(lambda s: s['ubtn2'][2] == 1 and len(s['msgs']) == unread)    # (the open one is still in)
+
+    def test_a_letter_is_saved_as_an_eml_file(self):
+        self.launch(size='900x470')
+        st = self.online()
+        self.click_msg(st, 'Hello there')
+        st = self.wait(lambda s: s.get('cur', {}).get('uid') == '100' and s['state']['body'] == '0')
+        m = [x for x in st['msgs'] if x['subject'] == 'Hello there'][0]
+        win = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        self.right_click(win['x'] + int(m['x']) + 40, win['y'] + int(m['y']) + 20)
+        e = self.menu_state()['entries']
+        self.assertEqual(e[5]['label'], 'Save as file')
+        self.assertEqual(e[5]['enabled'], 1)
+        ctl.click(e[5]['x'], e[5]['y'])
+        path = os.path.join(self.home, 'Downloads', 'Hello there.eml')
+        end = time.time() + 5
+        while time.time() < end and not os.path.exists(path):
+            time.sleep(0.05)
+        with open(path, 'rb') as f:
+            raw = f.read()
+        self.assertIn(b'Subject: Hello there', raw)
+        self.assertIn(b'Second line.', raw)
 
     def test_an_opened_letter_is_marked_read_later_or_by_hand(self):
         self.launch(extra='mark-read=3\n')

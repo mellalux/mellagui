@@ -1560,17 +1560,23 @@ static float flow(struct hv_doc *d, struct toks *T, struct node *cont, float x, 
     return y;
 }
 
+/* A box of its own: laid out as a block (a hidden one with nothing in it is skipped: it is not one). */
+static bool own_box(const struct node *c)
+{
+    return c->name[0] && c->bx.display != D_NONE && blocky(c) && !(c->st.hidden && !c->first);
+}
+
 static float children(struct hv_doc *d, struct node *n, float x, float w, float y, int depth)
 {
     struct node *c = n->first;
     while (c && y < HV_HEIGHT_MAX) {
-        if (c->name[0] && c->bx.display != D_NONE && blocky(c) && !(c->st.hidden && !c->first)) {
+        if (own_box(c)) {
             y = block(d, c, x, w, y, n->st.align, depth + 1);
             c = c->next;
             continue;
         }
         struct toks T = { 0 };
-        for (; c && !(c->name[0] && c->bx.display != D_NONE && blocky(c)); c = c->next)
+        for (; c && !own_box(c); c = c->next)                   /* (the very test of the branch above: a hidden empty block is passed by, not waited on for ever) */
             collect(d, c, &T);
         if (T.n) {
             y += d->pend;

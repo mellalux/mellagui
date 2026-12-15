@@ -715,6 +715,53 @@ class TestWindows(Base):
         self.assertEqual(len(set(shapes[k] for k in ('e', 'w', 's', 'se'))), 4, shapes)    # four different arrows
         self.assertNotEqual(shapes['inside'], shapes['e'])
 
+    def hung_client(self, answers):
+        """A program in its own process: it shows a window and then either answers the compositor's ping or never reads anything again."""
+        code = ('import sys, time\nsys.path.insert(0, %r)\nfrom wlclient import *\nc = Client()\nw = Window(c, 300, 200, app_id="mellagui.hung")\n'
+                'c.wl.roundtrip()\nprint("up", flush=True)\nwhile True:\n    if %r:\n        for e in c.wl.events(0.05):\n'
+                '            if e.name == "ping":\n                c.wl.request(c.wm_base, "pong", e.args[0])\n    else:\n        time.sleep(0.05)\n') % (os.path.join(ROOT, 'tests'), answers)
+        p = subprocess.Popen([sys.executable, '-I', '-c', code], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()) or p.stdout.close())
+        self.assertEqual(p.stdout.readline().strip(), 'up')
+        for _ in range(50):
+            if [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.hung']:
+                break
+            time.sleep(0.05)
+        return p
+
+    def press_close(self):
+        r = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.hung'][0]
+        ctl.click(r['x'] + r['w'] + 4 - 4 - 10, r['y'] - 14)
+
+    def test_a_program_that_does_not_answer_is_killed_by_the_close_button(self):
+        p = self.hung_client(False)
+        self.press_close()                                              # the first press is a polite request: it is not answered
+        time.sleep(0.8)
+        self.assertIsNone(p.poll())
+        self.press_close()                                              # (too soon to say it is hung)
+        time.sleep(0.5)
+        self.assertIsNone(p.poll())
+        time.sleep(3.0)
+        self.press_close()                                              # no pong for more than 3 s: it is hung
+        for _ in range(40):
+            if p.poll() is not None:
+                break
+            time.sleep(0.1)
+        self.assertEqual(p.poll(), -9)
+        for _ in range(40):
+            if not [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.hung']:
+                break
+            time.sleep(0.1)
+        self.assertEqual([w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.hung'], [])
+
+    def test_a_program_that_answers_is_never_killed_by_the_close_button(self):
+        p = self.hung_client(True)
+        self.press_close()
+        time.sleep(3.6)
+        self.press_close()                                              # it answered the ping: it is only asked again
+        time.sleep(1.0)
+        self.assertIsNone(p.poll())
+
     def test_close_button(self):
         c, w = self.window(300, 200)
         r = ctl.windows()['windows'][0]
@@ -27149,6 +27196,24 @@ esac
         with open(os.path.join(self.home, 'data', 'mellagui', 'contacts.vcf'), encoding='utf-8') as f:
             self.assertIn('TEL:777', f.read())
 
+    def test_a_letter_with_an_empty_hidden_block_opens_and_the_program_is_not_busy_for_ever(self):
+        html = ('<html><body><div>Before</div><div style="visibility:hidden"></div><div style="display:block;visibility:hidden"></div>'
+                '<p>After the hidden ones</p></body></html>')
+        letter = ('From: Shop <shop@x.org>\r\nTo: test@example.com\r\nSubject: Hidden\r\nDate: Sun, 13 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n'
+                  'Content-Type: text/html; charset=utf-8\r\n\r\n' + html + '\r\n')
+        extra = os.path.join(tempfile.mkdtemp(prefix='hid-', dir=tmp), 'hidden.eml')
+        with open(extra, 'w', newline='') as f:
+            f.write(letter)
+        p = self.launch(FAKE_IMAP_EXTRA=extra)
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Hidden')
+        self.wait(lambda s: s['state']['sel'] != '-1' and s['state']['body'] == '0', timeout=10)
+        time.sleep(1.5)
+        t0 = sum(float(x) for x in open('/proc/%d/stat' % p.pid).read().split(')')[1].split()[11:13])
+        time.sleep(1)
+        t1 = sum(float(x) for x in open('/proc/%d/stat' % p.pid).read().split(')')[1].split()[11:13])
+        self.assertLess(t1 - t0, 30)                                    # (in clock ticks: a program in a loop uses 100 of them a second)
+
     def test_the_trash_is_emptied_after_asking(self):
         self.launch()
         st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '6' and s['state']['loading'] == '0')
@@ -28524,6 +28589,22 @@ esac
     def inbox(self, n, cur):
         return self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == str(n) and s['state']['loading'] == '0' and s['accounts']['cur'] == str(cur))
 
+    def test_the_account_of_the_settings_is_opened_at_the_start(self):
+        conf = self.two_accounts()
+        with open(conf) as f:
+            text = f.read()
+        with open(conf, 'w') as f:
+            f.write('start-with=Work\n' + text)                       # (the last one used is Home)
+        self.run_conf(conf)
+        self.inbox(9, 1)
+        st = self.state()
+        self.click(*st['rail_set'])                                     # the card has its row: a click goes round (Work, the last used, Home)
+        st = self.wait(lambda s: s['state']['prompt'] == 'settings' and 'stsw' in s)
+        self.click(*st['stsw'][6][:2])                                  # (after the last account: back to "the last one used")
+        self.wait(lambda s: 'start-with' not in open(conf).read())
+        self.click(*st['stsw'][6][:2])
+        self.wait(lambda s: 'start-with=Home' in open(conf).read())
+
     def test_two_accounts_are_switched_and_the_last_one_is_opened(self):
         conf = self.two_accounts()
         p = self.run_conf(conf)
@@ -28600,6 +28681,11 @@ esac
         with open(os.path.join(self.d, 'cfg', 'mellagui', 'mail-folder-order')) as f:
             text = f.read()
         self.assertLess(text.index('Work/Beta'), text.index('Work/Alpha'))
+        f = [f for f in st['folders'] if f['name'] == 'Work'][0]
+        self.click(f['x'] + 15, f['y'] + f['h'] // 2)                          # folded again, and a new start still has it folded
+        self.wait(lambda s: 'Work/Beta' not in names(s))
+        with open(os.path.join(self.d, 'cfg', 'mellagui', 'mail-folder-fold')) as fh:
+            self.assertIn('\tWork\n', fh.read())
         self.assertEqual(names(st)[names(st).index('Work') + 1], 'Work/Beta')            # (they stay under their folder)
 
     def test_an_account_is_added_from_the_list_and_removed(self):

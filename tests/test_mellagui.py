@@ -27365,7 +27365,7 @@ esac
             return [f for f in s['folders'] if f['name'] == name][0]
         self.right_click(*middle(row(st, 'Generated 5')))
         m = self.menu_state()
-        self.assertEqual([e['label'] for e in m['entries']], ['Open', 'Read / unread', 'Star', 'Move to...  M', 'Delete', 'Save as file', 'Block sender'])
+        self.assertEqual([e['label'] for e in m['entries']], ['Open', 'Read / unread', 'Star', 'Move to...  M', 'Delete', 'Save as file', 'Block sender', 'Print...'])
         ctl.click(m['entries'][3]['x'], m['entries'][3]['y'])
         st = self.wait(lambda s: s['state']['prompt'] == 'move' and 'mv' in s)
         self.assertNotIn('INBOX', st['mv'])

@@ -37,6 +37,8 @@
 #include "smtp.h"
 #include "wlarea.h"
 #include "htmlview.h"
+#include "../src/png.h"
+#include "printers.h"
 #include "mailhtml.h"
 #include "mailcache.h"
 #include "mailbook.h"
@@ -102,6 +104,8 @@ struct conf {
     char sig[SIG_MAX + 1];              /* "signature=" (\n and \\ escaped): goes under a new message, a reply and a forward */
     bool no_cache;                      /* "cache=no": nothing of the mail is kept on this computer */
     bool oauth;                         /* "auth=oauth2": a Microsoft account, no password: the access token comes from mailoauth.c */
+    bool oauth_google;                  /* "oauth-provider=google": the sign-in is Google's (a loopback page, the app's ID and secret) */
+    char oauth_secret[100];             /* "oauth-secret=": the client secret of that app (a desktop app's is no secret) */
     char oauth_client[96], oauth_tenant[48];   /* "oauth-client=" (the Application ID of the app the person registered), "oauth-tenant=" (empty: common) */
 };
 
@@ -136,8 +140,12 @@ struct app {
     bool did_ready;
     struct oauth oa;                    /* a Microsoft sign-in or refresh that is going on */
     bool oa_remember, oa_url_hover;
+    bool oa_silent;                     /* the running refresh is a renewal of a token that is in use: nothing is shown, nothing reconnects */
+    char oa_rt[4096];                   /* the refresh token of this session (OAUTH_TOK), to renew the access token before it runs out */
+    time_t oa_when;                     /* when the access token in use was got */
     int oa_bhover, oa_bdown;
     char oa_err[300];
+    bool f_google;                      /* the card's fourth choice: Gmail through Google's own sign-in (the second field holds "client-id secret") */
     bool f_outlook;                     /* the simple card's third choice: Outlook / Microsoft (the second field holds the Application ID) */
     int edit_pending;                   /* the account to edit, chosen in a menu: its card opens once the menu is gone (-1: none) */
     int c_acct;                         /* the account a message being written goes out through */
@@ -155,7 +163,7 @@ struct app {
     /* the folders and the messages */
     struct imap_folder *fo;
     int nfo, fsel, ftop;
-    char gshut[8][80];                  /* the groups of feeds that are folded away */
+    char gshut[16][160];                /* the groups of feeds that are folded away (the whole name: "Outer/Inner") */
     int ngshut;
     int ntop, nsb_grab;                 /* the News box under the folders: its feeds scrolled */
     struct imap_msg *ms;
@@ -187,19 +195,19 @@ struct app {
     int m_dir;                          /* the pane's menu is open: 1 a folder's, 2 the account's */
     char m_path[300], m_names[300];     /* ... that folder: its path (the server's words) and whole name; empty: none */
     int fn_mode;                        /* the card: FN_NEW, FN_RENAME, FN_DELETE */
-    char fn_text[100], fn_path[300], fn_parent[300], fn_err[80];
+    char fn_text[160], fn_path[300], fn_parent[300], fn_err[80];
     int fn_hover, fn_down;
     char fn_keep[300];                  /* the folder that stays shown when the list is read again */
     bool partial;                       /* a big letter: only its first part is here (the attachments come when one is asked for) */
     uint32_t partial_size;              /* ... and how big the whole is */
     int pend_att;                       /* the attachment to save when the whole letter is here (-1 none) */
     /* rules: what is done with the letters that come */
-    struct rule { char acct[80]; int field, act; char text[100], folder[200]; } rules[40];
+    struct rule { char acct[80]; int field, act; char text[100], folder[200]; int field2; char text2[100], where[200]; } rules[40];     /* field2 -1: no second condition; where "": the INBOX */
     int nrules;
     bool in_rules;
-    int rl_field, rl_act, rl_fo, rl_top, rl_hover, rl_bhover, rl_bdown, rl_grab;
+    int rl_field, rl_field2, rl_where, rl_focus, rl_act, rl_fo, rl_top, rl_hover, rl_bhover, rl_bdown, rl_grab;
     bool rl_held;
-    char rl_text[100], rl_err[80];
+    char rl_text[100], rl_text2[100], rl_err[80];
     /* a search in every folder (Ctrl+Enter in the search line): the hits, folder by folder, on a card */
     struct gres { int fo; uint32_t uid; unsigned flags; time_t date; char from[100], subject[140]; } *gr;
     int ngr, grcap, g_next, g_cur, g_top, g_hover, g_found, g_bhover, g_bdown;
@@ -278,6 +286,8 @@ struct app {
     struct box xbtn;                    /* "Empty", over the list of the trash */
     bool ask_empty;                     /* the confirm card asks about that */
     bool no_notify;                     /* "notify=no" in mail.conf */
+    bool dark_pages;                    /* "dark-pages=yes": HTML letters are shown with their lightness turned round */
+    const struct hv_image *m_pic;       /* the picture the body menu was opened on ("Save picture") */
     int mark_read;                      /* "mark-read=": an opened letter is read at once (0), after so many seconds, or only by hand (-1, "never") */
     uint32_t read_uid;                  /* the letter whose seconds are running (0: none) */
     int64_t read_at;
@@ -418,6 +428,10 @@ static void conf_read(struct app *a)
             a->lw = atoi(eq);
             continue;
         }
+        if (!strcmp(l, "dark-pages")) {
+            a->dark_pages = !strcmp(eq, "yes");
+            continue;
+        }
         if (!strcmp(l, "threads")) {
             a->threads = !strcmp(eq, "yes");
             continue;
@@ -480,6 +494,10 @@ static void conf_read(struct app *a)
             c->oauth = !strcmp(eq, "oauth2");
         else if (!strcmp(l, "oauth-client"))
             snprintf(c->oauth_client, sizeof(c->oauth_client), "%.95s", eq);
+        else if (!strcmp(l, "oauth-provider"))
+            c->oauth_google = !strcmp(eq, "google");
+        else if (!strcmp(l, "oauth-secret"))
+            snprintf(c->oauth_secret, sizeof(c->oauth_secret), "%.99s", eq);
         else if (!strcmp(l, "oauth-tenant"))
             snprintf(c->oauth_tenant, sizeof(c->oauth_tenant), "%.47s", eq);
         else if (!strcmp(l, "cache"))
@@ -535,6 +553,8 @@ static bool conf_save(struct app *a)
         fputs("notify=no\n", f);
     if (a->threads)
         fputs("threads=yes\n", f);
+    if (a->dark_pages)
+        fputs("dark-pages=yes\n", f);
     if (a->mark_read < 0)
         fputs("mark-read=never\n", f);
     else if (a->mark_read > 0)
@@ -571,6 +591,8 @@ static bool conf_save(struct app *a)
             fprintf(f, "auth=oauth2\noauth-client=%s\n", c->oauth_client);
         if (c->oauth && c->oauth_tenant[0])
             fprintf(f, "oauth-tenant=%s\n", c->oauth_tenant);
+        if (c->oauth && c->oauth_google)
+            fprintf(f, "oauth-provider=google\noauth-secret=%s\n", c->oauth_secret);
         if (c->sig[0]) {
             fputs("signature=", f);
             for (const char *p = c->sig; *p; p++) {
@@ -1923,8 +1945,10 @@ static void feed_list(struct app *a)
     a->ms = calloc((size_t)f->n + 1, sizeof(*a->ms));
     for (int i = 0; a->ms && i < f->n; i++) {
         const struct fd_item *it = &f->it[i];
+        if (a->found && a->s_for[0] && !strcasestr(it->title, a->s_for) && !strcasestr(it->author, a->s_for) && !strcasestr(it->html, a->s_for))
+            continue;                                           /* (a search in the feed: the items that have the words) */
         struct imap_msg *m = &a->ms[a->nms++];
-        m->uid = m->size = (uint32_t)i + 1;
+        m->uid = (uint32_t)i + 1;
         m->size = (uint32_t)i;
         m->date = it->date;
         m->flags = feeds_is_read(&a->feeds, it->id) ? IMAP_SEEN : 0;
@@ -2169,9 +2193,112 @@ static void on_search(struct imap *im, bool ok, const char *text, const struct i
     free(uid);
 }
 
+/* What is typed becomes an IMAP search: words are looked for anywhere in a letter; from:, to:, cc:, subject: (a value with spaces in quotes), since:YYYY-MM-DD, before:YYYY-MM-DD,
+ * is:unread / is:read / is:starred narrow it down. `cmd` is the command up to the one value that is not plain ASCII (a literal, kept in `lit`: it goes last); false = nothing to look for. */
+static bool search_build(const char *text, char *cmd, size_t cn, char *lit, size_t ln, bool *has_lit)
+{
+    static const char *const MON[12] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    static const struct { const char *key, *imap; } KEY[] = { { "from:", "FROM" }, { "to:", "TO" }, { "cc:", "CC" }, { "subject:", "SUBJECT" } };
+    char free_text[400] = "";
+    size_t n = (size_t)snprintf(cmd, cn, "UID SEARCH CHARSET UTF-8");
+    bool any = false;
+    *has_lit = false;
+    lit[0] = 0;
+    char last[40] = "";
+    for (const char *p = text; *p;) {
+        while (*p == ' ')
+            p++;
+        if (!*p)
+            break;
+        int ki = -1;
+        for (int k = 0; k < 4; k++)
+            if (!strncasecmp(p, KEY[k].key, strlen(KEY[k].key)))
+                ki = k;
+        bool date_since = !strncasecmp(p, "since:", 6), date_before = !strncasecmp(p, "before:", 7), is = !strncasecmp(p, "is:", 3);
+        if (ki >= 0 || date_since || date_before || is) {
+            p = strchr(p, ':') + 1;
+            char v[200];
+            size_t vl = 0;
+            if (*p == '"') {
+                p++;
+                while (*p && *p != '"' && vl < sizeof(v) - 1)
+                    v[vl++] = *p++;
+                if (*p == '"')
+                    p++;
+            } else {
+                while (*p && *p != ' ' && vl < sizeof(v) - 1)
+                    v[vl++] = *p++;
+            }
+            v[vl] = 0;
+            if (!vl)
+                continue;
+            if (date_since || date_before) {
+                int y, m, d;
+                if (sscanf(v, "%d-%d-%d", &y, &m, &d) == 3 && y > 1970 && y < 2200 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+                    n += (size_t)snprintf(cmd + n, cn - LM_MIN(n, cn), " %s %d-%s-%d", date_since ? "SINCE" : "BEFORE", d, MON[m - 1], y);
+                    any = true;
+                }
+            } else if (is) {
+                const char *c = !strcasecmp(v, "unread") ? "UNSEEN" : !strcasecmp(v, "read") ? "SEEN" : !strcasecmp(v, "starred") ? "FLAGGED" : NULL;
+                if (c) {
+                    n += (size_t)snprintf(cmd + n, cn - LM_MIN(n, cn), " %s", c);
+                    any = true;
+                }
+            } else {
+                bool plain = true;
+                for (const char *c = v; *c; c++)
+                    if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e || *c == '"' || *c == '\\')
+                        plain = false;
+                if (plain)
+                    n += (size_t)snprintf(cmd + n, cn - LM_MIN(n, cn), " %s \"%s\"", KEY[ki].imap, v);
+                else if (!*has_lit) {
+                    *has_lit = true;
+                    snprintf(lit, ln, "%s", v);
+                    snprintf(last, sizeof(last), "%s", KEY[ki].imap);
+                }
+                any = true;
+            }
+            continue;
+        }
+        const char *e = p;                                      /* a word of the free text */
+        while (*e && *e != ' ')
+            e++;
+        snprintf(free_text + strlen(free_text), sizeof(free_text) - strlen(free_text), "%s%.*s", free_text[0] ? " " : "", (int)(e - p), p);
+        p = e;
+    }
+    if (free_text[0]) {
+        bool plain = true;
+        for (const char *c = free_text; *c; c++)
+            if ((unsigned char)*c < 0x20 || (unsigned char)*c > 0x7e || *c == '"' || *c == '\\')
+                plain = false;
+        if (plain)
+            n += (size_t)snprintf(cmd + n, cn - LM_MIN(n, cn), " TEXT \"%s\"", free_text);
+        else if (!*has_lit) {
+            *has_lit = true;
+            snprintf(lit, ln, "%s", free_text);
+            snprintf(last, sizeof(last), "TEXT");
+        } else {
+            return any;
+        }
+        any = true;
+    }
+    if (*has_lit && n < cn)
+        snprintf(cmd + n, cn - n, " %s {%zu}", last, strlen(lit));
+    return any;
+}
+
 /* The folder that is shown is asked for what is typed (anywhere in a letter: the server looks). */
 static void search_run(struct app *a)
 {
+    if (a->feed >= 0 && a->s_text[0]) {                         /* a feed: its items that have the words, looked for here */
+        snprintf(a->s_for, sizeof(a->s_for), "%s", a->s_text);
+        a->found = true;
+        a->s_focus = false;
+        a->mtop = 0;
+        feed_list(a);
+        a->win.redraw = true;
+        return;
+    }
     if (a->phase != PH_ONLINE || a->fsel < 0 || !a->s_text[0])
         return;
     a->gen++;
@@ -2182,15 +2309,21 @@ static void search_run(struct app *a)
     a->found = true;
     a->s_focus = false;
     snprintf(a->s_for, sizeof(a->s_for), "%s", a->s_text);
-    a->loading = imap_cmd_cont(&a->im, on_search, mkctx(a, 0, 0), a->s_text, "UID SEARCH CHARSET UTF-8 TEXT {%zu}", strlen(a->s_text));
+    char cmd[900], lit[400];
+    bool has_lit;
+    if (!search_build(a->s_text, cmd, sizeof(cmd), lit, sizeof(lit), &has_lit)) {
+        a->loading = false;
+        a->found = false;
+        say(a, "Nothing to look for: words, from:, to:, subject:, since:2026-01-31, is:unread");
+        return;
+    }
+    a->loading = has_lit ? imap_cmd_cont(&a->im, on_search, mkctx(a, 0, 0), lit, "%s", cmd) : imap_cmd(&a->im, on_search, mkctx(a, 0, 0), "%s", cmd);
     a->win.redraw = true;
 }
 
 static void search_open(struct app *a)
 {
-    if (a->feed >= 0)
-        say(a, "Search works in the mail folders");
-    if (a->phase != PH_ONLINE || a->fsel < 0)
+    if (a->feed < 0 && (a->phase != PH_ONLINE || a->fsel < 0))
         return;
     if (!a->s_open) {
         a->s_open = true;
@@ -2205,7 +2338,10 @@ static void search_close(struct app *a)
 {
     bool was = a->found;
     a->s_open = a->s_focus = false;
-    if (was)
+    a->found = false;
+    if (was && a->feed >= 0)
+        feed_list(a);                                           /* all the items again */
+    else if (was)
         select_folder(a, a->fsel);                              /* the whole folder again */
     a->win.redraw = true;
 }
@@ -2368,6 +2504,8 @@ static void uni_go(struct app *a, int i)
 
 static void reset_account_data(struct app *a)
 {
+    explicit_bzero(a->oa_rt, sizeof(a->oa_rt));
+    a->oa_silent = false;
     clear_messages(a);
     clear_current(a);
     free(a->fo);
@@ -2477,7 +2615,7 @@ static void new_account_card(struct app *a)
     a->f_new = true;
     wlarea_set(&a->f_sig, "");
     a->f_focus = 0;                     /* (the address) */
-    a->f_gmail = a->f_outlook = false;
+    a->f_gmail = a->f_outlook = a->f_google = false;
     a->prompt = P_ADD;                  /* the simple card; "By hand" or a failed looking goes to the whole one */
 }
 
@@ -2562,7 +2700,7 @@ static void account_connect(struct app *a)
         return;
     }
     bool changed = a->f_new || strcmp(host, a->cf.host) || strcmp(a->f_user, a->cf.user) || a->f_sec != (int)a->cf.sec;
-    bool oa = a->f_outlook || (a->cf.oauth && !a->f_new);      /* a Microsoft account: there is no password */
+    bool oa = a->f_outlook || a->f_google || (a->cf.oauth && !a->f_new);      /* a Microsoft or Google sign-in account: there is no password */
     if (!a->f_pass[0] && !oa) {                                        /* nothing typed: the session's or the remembered one, when the account is the same */
         if (changed) {
             a->f_tab = 0;
@@ -2619,8 +2757,19 @@ static void account_connect(struct app *a)
     if (oa) {
         if (a->f_outlook) {
             a->cf.oauth = true;
+            a->cf.oauth_google = false;
+            a->cf.oauth_secret[0] = 0;
             snprintf(a->cf.oauth_client, sizeof(a->cf.oauth_client), "%.95s", a->f_pass);
             a->cf.oauth_tenant[0] = 0;
+        } else if (a->f_google) {
+            char id[96] = "", sec[100] = "";
+            sscanf(a->f_pass, "%95s %99s", id, sec);
+            a->cf.oauth = true;
+            a->cf.oauth_google = true;
+            snprintf(a->cf.oauth_client, sizeof(a->cf.oauth_client), "%s", id);
+            snprintf(a->cf.oauth_secret, sizeof(a->cf.oauth_secret), "%s", sec);
+            a->cf.oauth_tenant[0] = 0;
+            explicit_bzero(sec, sizeof(sec));
         }
         explicit_bzero(a->f_pass, sizeof(a->f_pass));
         a->oa_remember = a->f_remember;
@@ -2906,8 +3055,9 @@ static int acc_at(const struct app *a, const struct lay *L, double x, double y)
     return -1;
 }
 
-/* The rows of the News box under its heading: the feeds that are in no group, then a heading for every group and (unless it is folded) its feeds.
-   out[k] >= 0 is a feed; < 0 a heading, -(index of the group's first feed) - 1. */
+/* The rows of the News box under its heading: the feeds that are in no group, then a heading for every group and (unless it is folded) its feeds and the groups inside it
+   ("Outer/Inner" is a group in a group).
+   out[k] >= 0 is a feed; < 0 a heading: -(index of the group's first feed * 8 + how deep it is, 0 = in no group) - 1. */
 #define NEWS_MAX (2 * FD_MAX_FEEDS)
 
 static bool group_shut(const struct app *a, const char *g)
@@ -2918,25 +3068,59 @@ static bool group_shut(const struct app *a, const char *g)
     return false;
 }
 
-static int news_list(const struct app *a, int *out)
+static bool in_group(const char *g, const char *p)           /* the group p, or one inside it ("" = any group) */
 {
-    int n = 0;
-    for (int i = 0; i < a->feeds.n; i++)
-        if (!a->feeds.f[i].group[0])
-            out[n++] = i;
-    for (int i = 0; i < a->feeds.n; i++) {
+    size_t n = strlen(p);
+    return !n ? g[0] != 0 : !strncmp(g, p, n) && (g[n] == 0 || g[n] == '/');
+}
+
+static int head_feed(int e) { return (-e - 1) / 8; }
+static int head_depth(int e) { return (-e - 1) % 8; }
+
+/* The path of a heading ("Outer/Inner") and the name it shows ("Inner"). */
+static void head_path(const struct app *a, int e, char *path, size_t pn, const char **name)
+{
+    const char *g = a->feeds.f[head_feed(e)].group;
+    int d = head_depth(e), k = 0;
+    size_t len = 0;
+    for (; g[len] && k <= d; len++)
+        if (g[len] == '/' && k++ == d)
+            break;
+    if (g[len] == '/')
+        k = d + 1;
+    snprintf(path, pn, "%.*s", (int)len, g);
+    const char *sl = strrchr(path, '/');
+    *name = sl ? sl + 1 : path;
+}
+
+static int news_level(const struct app *a, const char *p, int depth, int *out, int n)
+{
+    size_t pl = strlen(p);
+    for (int j = 0; j < a->feeds.n && n < NEWS_MAX; j++)
+        if (!strcmp(a->feeds.f[j].group, p))
+            out[n++] = j;
+    for (int i = 0; i < a->feeds.n && depth < 7 && n < NEWS_MAX - 1; i++) {
         const char *g = a->feeds.f[i].group;
-        bool first = g[0];
-        for (int j = 0; first && j < i; j++)
-            first = strcmp(a->feeds.f[j].group, g) != 0;
-        if (!first)
+        if (!in_group(g, p) || !strcmp(g, p))
             continue;
-        out[n++] = -i - 1;
-        for (int j = i; !group_shut(a, g) && j < a->feeds.n; j++)
-            if (!strcmp(a->feeds.f[j].group, g))
-                out[n++] = j;
+        const char *rest = g + (pl ? pl + 1 : 0);
+        char child[160];
+        snprintf(child, sizeof(child), "%.*s%s%.*s", (int)pl, p, pl ? "/" : "", (int)strcspn(rest, "/"), rest);
+        bool seen = false;
+        for (int j = 0; j < i && !seen; j++)
+            seen = in_group(a->feeds.f[j].group, child);
+        if (seen)
+            continue;
+        out[n++] = -(i * 8 + depth) - 1;
+        if (!group_shut(a, child))
+            n = news_level(a, child, depth + 1, out, n);
     }
     return n;
+}
+
+static int news_list(const struct app *a, int *out)
+{
+    return news_level(a, "", 0, out, 0);                         /* (the feeds in no group come first) */
 }
 
 static int news_n(const struct app *a)
@@ -3105,13 +3289,16 @@ static void paint_folders(struct app *a, const struct lay *L)
                 continue;
             }
             if (nl[fi] < 0) {                                   /* a group: its name, folded or not */
-                const char *g = a->feeds.f[-nl[fi] - 1].group;
-                bool shut = group_shut(a, g);
-                int cx = L->fx + 16, cy = y + FROW_H / 2, un = 0;
+                char gp[160];
+                const char *g;
+                head_path(a, nl[fi], gp, sizeof(gp), &g);
+                bool shut = group_shut(a, gp);
+                int hin = 14 * head_depth(nl[fi]);
+                int cx = L->fx + 16 + hin, cy = y + FROW_H / 2, un = 0;
                 if (hot)
                     wlwin_round_fill(w, L->fx + 4, y + 1, rw, FROW_H - 2, 8, lm_theme.button_hover);
                 for (int j = 0; shut && j < a->feeds.n; j++)
-                    if (!strcmp(a->feeds.f[j].group, g))
+                    if (in_group(a->feeds.f[j].group, gp))
                         un += feeds_unread(&a->feeds, j);
                 if (shut) {
                     wlrail_line(w, cx - 2, cy - 4, cx + 2, cy, 2, lm_theme.text_dim);
@@ -3128,12 +3315,16 @@ static void paint_folders(struct app *a, const struct lay *L)
                     wlwin_round_fill(w, L->fx + 4 + rw - cw - 6, y + (FROW_H - LM_FONT_H - 6) / 2, cw, LM_FONT_H + 6, (LM_FONT_H + 6) / 2, lm_theme.accent);
                     wlwin_text(w, L->fx + 4 + rw - cw - 6 + 7, y + (FROW_H - LM_FONT_H) / 2, cnt, 1, lm_theme.on_colour, 0);
                 }
-                wlwin_text_bold(w, L->fx + 28, y + (FROW_H - LM_FONT_H) / 2, g, 1, lm_theme.text, rw - 34 - (cw ? cw + 8 : 0));
+                wlwin_text_bold(w, L->fx + 28 + hin, y + (FROW_H - LM_FONT_H) / 2, g, 1, lm_theme.text, rw - 34 - hin - (cw ? cw + 8 : 0));
                 continue;
             }
             fi = nl[fi];
             const struct fd_feed *fd = &a->feeds.f[fi];
-            int gin = fd->group[0] ? 14 : 0;
+            int gin = 0;
+            for (const char *c = fd->group; fd->group[0] && *c; c++)
+                if (*c == '/')
+                    gin += 14;
+            gin += fd->group[0] ? 14 : 0;
             bool sel = a->feed == fi;
             if (sel)
                 wlwin_round_fill(w, L->fx + 4, y + 1, rw, FROW_H - 2, 8, lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.3));
@@ -3216,7 +3407,7 @@ static void paint_list(struct app *a, const struct lay *L)
         wlwin_round_fill(w, b.x, b.y, b.w, b.h, 8, a->s_focus ? lm_theme.accent : lm_theme.button);
         wlwin_round_fill(w, b.x + 1, b.y + 1, b.w - 2, b.h - 2, 7, lm_theme.field);
         if (!a->s_text[0])
-            wlwin_text(w, b.x + 8, b.y + (b.h - LM_FONT_H) / 2, "Search this folder, Enter; all folders, Ctrl+Enter", 1, lm_theme.text_dim, b.w - 16);
+            wlwin_text(w, b.x + 8, b.y + (b.h - LM_FONT_H) / 2, "Search this folder, Enter; all folders, Ctrl+Enter (from: to: subject: since: is:unread)", 1, lm_theme.text_dim, b.w - 16);
         wltext_paint(w, b.x + 8, b.y + (b.h - LM_FONT_H) / 2, b.w - 16, a->s_text, a->s_focus, lm_theme.text_bright, lm_theme.accent, lm_theme.text_bright);
     } else {
         char head[300];
@@ -3563,6 +3754,7 @@ static void paint_reading(struct app *a, const struct lay *L)
         a->hbody = (struct box){ L->rx + 8, top, L->rw - 16 - wlsbar_w() - 4, L->y1 - top - 8 };
         mh_layout(&a->mh, a->hbody.w, wlwin_scale(w));
         a->btop = LM_MAX(0, LM_MIN(a->btop, mh_height(&a->mh) - a->hbody.h));
+        a->mh.dark = a->dark_pages;
         mh_paint(&a->mh, w, a->hbody.x, a->hbody.y, a->hbody.w, a->hbody.h, a->btop);
         struct wlsbar ps;
         sbar_body(a, L, &ps);
@@ -3943,7 +4135,7 @@ static void paint_account(struct app *a)
 
 static struct box add_prov(const struct wlcard *c, int k)
 {
-    int bw = (c->w - 2 * WLCARD_PAD - 24) / 3;
+    int bw = (c->w - 2 * WLCARD_PAD - 36) / 4;
     return (struct box){ c->x + WLCARD_PAD + k * (bw + 12), c->y + 44, bw, 32 };
 }
 
@@ -3983,14 +4175,15 @@ static void paint_add(struct app *a)
     card_rect(a, &c, ADD_W, ADD_H);
     wlcard_frame(w, &c, c.w, c.h, "Add account", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     paint_pill(w, add_prov(&c, 0), "Gmail", a->f_gmail, a->f_hover == 20);
-    paint_pill(w, add_prov(&c, 1), "Other", !a->f_gmail && !a->f_outlook, a->f_hover == 21);
+    paint_pill(w, add_prov(&c, 1), "Other", !a->f_gmail && !a->f_outlook && !a->f_google, a->f_hover == 21);
     paint_pill(w, add_prov(&c, 2), "Outlook", a->f_outlook, a->f_hover == 22);
-    const char *labels[2] = { a->f_gmail ? "Gmail address" : a->f_outlook ? "Outlook / Microsoft address" : "E-mail address",
-                              a->f_gmail ? "App password (16 letters)" : a->f_outlook ? "Application (client) ID of your app at Microsoft" : "Password" };
+    paint_pill(w, add_prov(&c, 3), "Gmail login", a->f_google, a->f_hover == 23);
+    const char *labels[2] = { a->f_gmail || a->f_google ? "Gmail address" : a->f_outlook ? "Outlook / Microsoft address" : "E-mail address",
+                              a->f_gmail ? "App password (16 letters)" : a->f_google ? "Client ID and client secret of your app at Google (with a space)" : a->f_outlook ? "Application (client) ID of your app at Microsoft" : "Password" };
     for (int k = 0; k < 2; k++) {
         struct box b = add_field(&c, k);
         wlwin_text(w, b.x, b.y - LM_FONT_H - 3, labels[k], 1, lm_theme.text_dim, b.w);
-        paint_field(w, b, k ? a->f_pass : a->f_user, a->f_focus == k, k == 1 && !a->f_outlook);
+        paint_field(w, b, k ? a->f_pass : a->f_user, a->f_focus == k, k == 1 && !a->f_outlook && !a->f_google);
     }
     int ny = c.y + 208, tw = c.w - 2 * WLCARD_PAD;
     const char *note = mailauto_note(a->f_gmail ? "gmail.com" : a->f_user);
@@ -3999,6 +4192,9 @@ static void paint_add(struct app *a)
         wlwin_text(w, c.x + WLCARD_PAD, ny, a->f_err, 1, a->au.pid ? lm_theme.text : lm_theme.warn, tw);
         if (a->f_gmail)
             paint_app_link(a, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, "Make an app password: ");
+    } else if (a->f_google) {
+        wlwin_text(w, c.x + WLCARD_PAD, ny, "No password here: Google asks for it on its own page. You need an app of", 1, lm_theme.text, tw);
+        wlwin_text(w, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, "your own (Google Cloud, a \"Desktop app\" client); its ID and secret go above.", 1, lm_theme.text, tw);
     } else if (a->f_outlook) {
         wlwin_text(w, c.x + WLCARD_PAD, ny, "No password here: Microsoft asks for it on its own page. You need an app", 1, lm_theme.text, tw);
         wlwin_text(w, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, "registered at Microsoft (Entra, public client); its ID goes above (see Help).", 1, lm_theme.text, tw);
@@ -4012,7 +4208,7 @@ static void paint_add(struct app *a)
         else if (note)
             wlwin_text(w, c.x + WLCARD_PAD, ny + LM_FONT_H + 3, note, 1, lm_theme.warn, tw);
     }
-    paint_check(w, add_check(&c), a->f_remember, a->f_focus == 2, a->f_outlook ? "Remember the sign-in" : "Remember the password", c.w - 80);
+    paint_check(w, add_check(&c), a->f_remember, a->f_focus == 2, a->f_outlook || a->f_google ? "Remember the sign-in" : "Remember the password", c.w - 80);
     const char *bl[3] = { "By hand", "Cancel", "Add" };
     uint32_t cols[3] = { lm_theme.btn_blue, lm_theme.btn_grey, lm_theme.btn_green };
     wlcard_buttons(w, &c, bl, 3, cols, a->f_hover >= 0 && a->f_hover < 10 ? a->f_hover : -1, a->f_down, lm_theme.on_colour);
@@ -5804,9 +6000,9 @@ static const char *kept_password(const struct app *a);
 
 /* ---- the settings card ---- */
 
-enum { ST_NOTIFY, ST_CARD, ST_THREADS, ST_CACHE, ST_SEEN, ST_SENDER, ST_N };
+enum { ST_NOTIFY, ST_CARD, ST_THREADS, ST_CACHE, ST_SEEN, ST_SENDER, ST_DARK, ST_N };
 #define ST_W 540
-#define ST_H 480
+#define ST_H 520
 #define ST_PITCH 34
 #define ST_ROW 24
 
@@ -5847,7 +6043,7 @@ static void settings_who(struct app *a)
 
 static bool settings_on(const struct app *a, int k)
 {
-    return k == ST_NOTIFY ? !a->no_notify : k == ST_CARD ? a->card_on : k == ST_THREADS ? a->threads : a->nacct > 0 && !a->cf.no_cache;
+    return k == ST_NOTIFY ? !a->no_notify : k == ST_CARD ? a->card_on : k == ST_THREADS ? a->threads : k == ST_DARK ? a->dark_pages : a->nacct > 0 && !a->cf.no_cache;
 }
 
 static void settings_open(struct app *a)
@@ -5868,7 +6064,7 @@ static void paint_settings(struct app *a)
     wlcard_frame(w, &g.c, g.c.w, g.c.h, "Mail settings", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     char cache[160];
     snprintf(cache, sizeof(cache), "Keep mail on this computer (%.80s)", a->nacct ? a->cf.acct : "no account");
-    const char *names[ST_N] = { "New mail notifications", "Card on the desktop: the unread mail", "Conversations: a letter and its answers in one row", cache, "An opened letter is marked as read", "New messages go out through" };
+    const char *names[ST_N] = { "New mail notifications", "Card on the desktop: the unread mail", "Conversations: a letter and its answers in one row", cache, "An opened letter is marked as read", "New messages go out through", "HTML letters in dark colours" };
     for (int k = 0; k < ST_N; k++) {
         wlwin_text(w, g.c.x + WLCARD_PAD, g.sw[k].y + (g.sw[k].h - LM_FONT_H) / 2, names[k], 1, lm_theme.text, g.c.w - 2 * WLCARD_PAD - g.sw[k].w - 12);
         char when[24] = "At once";
@@ -6138,7 +6334,7 @@ static void folder_act(struct app *a, int k)
         a->prompt = P_NONE;
         return;
     }
-    char from[400], to[900], whole[420];
+    char from[400], to[900], whole[520];
     int at = folder_by_path(a, a->fsel >= 0 && a->fsel < a->nfo ? a->fo[a->fsel].path : "");
     snprintf(a->fn_keep, sizeof(a->fn_keep), "%s", at >= 0 ? a->fo[at].path : "");
     if (a->fn_mode != FN_DELETE) {
@@ -6311,7 +6507,14 @@ static void on_g_select(struct imap *im, bool ok, const char *text, const struct
     struct ctx *cc = mkctx(a, 0, fo);
     if (cc)
         cc->gen = a->g_gen;
-    imap_cmd_cont(&a->im, on_g_search, cc, a->g_q, "UID SEARCH CHARSET UTF-8 TEXT {%zu}", strlen(a->g_q));
+    char cmd[900], lit[400];
+    bool has_lit;
+    if (!search_build(a->g_q, cmd, sizeof(cmd), lit, sizeof(lit), &has_lit))
+        snprintf(cmd, sizeof(cmd), "UID SEARCH CHARSET UTF-8 TEXT \"\""), has_lit = false;
+    if (has_lit)
+        imap_cmd_cont(&a->im, on_g_search, cc, lit, "%s", cmd);
+    else
+        imap_cmd(&a->im, on_g_search, cc, "%s", cmd);
 }
 
 /* The next folder is asked (read only: EXAMINE); after the last the folder that was shown is shown again. */
@@ -6538,13 +6741,18 @@ static void oauth_rt_forget(const struct app *a)
 }
 
 /* The access token is got: by the refresh token that was kept, else by the person (the card with a code). */
+static bool oauth_refresh_go(struct app *a, const char *rt)
+{
+    return a->cf.oauth_google ? oauth_google_refresh(&a->oa, a->cf.oauth_client, a->cf.oauth_secret, rt) : oauth_refresh_start(&a->oa, a->cf.oauth_client, a->cf.oauth_tenant, rt);
+}
+
 static void oauth_begin(struct app *a)
 {
     char rt[OAUTH_TOK];
     a->oa_err[0] = 0;
     if (oauth_rt_load(a, rt, sizeof(rt))) {
         a->oa_remember = true;
-        if (oauth_refresh_start(&a->oa, a->cf.oauth_client, a->cf.oauth_tenant, rt)) {
+        if (oauth_refresh_go(a, rt)) {
             a->phase = PH_PASSCMD;
             a->win.redraw = true;
             explicit_bzero(rt, sizeof(rt));
@@ -6555,7 +6763,7 @@ static void oauth_begin(struct app *a)
     a->phase = PH_NEW;
     a->oa_url_hover = false;
     a->oa_bhover = a->oa_bdown = -1;
-    if (oauth_device_start(&a->oa, a->cf.oauth_client, a->cf.oauth_tenant))
+    if (a->cf.oauth_google ? oauth_google_start(&a->oa, a->cf.oauth_client, a->cf.oauth_secret) : oauth_device_start(&a->oa, a->cf.oauth_client, a->cf.oauth_tenant))
         a->oa_err[0] = 0;
     else
         snprintf(a->oa_err, sizeof(a->oa_err), "%s", a->oa.err);
@@ -6575,8 +6783,22 @@ static void oauth_gone(struct app *a, const char *why)
     a->win.redraw = true;
 }
 
+/* How long an access token is used before a new one is asked for (Microsoft's last about an hour); $MELLAGUI_MAIL_OAUTH_AGE is for tests. */
+static int oauth_age(void)
+{
+    const char *e = getenv("MELLAGUI_MAIL_OAUTH_AGE");
+    int n = e ? atoi(e) : 0;
+    return n > 0 ? n : 3000;
+}
+
 static void oauth_tick(struct app *a)
 {
+    if (a->cf.oauth && a->oa.state == OAUTH_IDLE && a->phase == PH_ONLINE && a->oa_rt[0] && a->oa_when && time(NULL) - a->oa_when >= oauth_age() && a->prompt != P_OAUTH) {
+        if (oauth_refresh_go(a, a->oa_rt))
+            a->oa_silent = true;
+        else
+            a->oa_when = time(NULL) + 300 - oauth_age();
+    }
     if (a->oa.state == OAUTH_IDLE || !a->cf.oauth)
         return;
     int st = oauth_poll(&a->oa);
@@ -6586,12 +6808,26 @@ static void oauth_tick(struct app *a)
     }
     if (st == OAUTH_TOKEN) {
         snprintf(a->f_pass, sizeof(a->f_pass), OAUTH_PFX "%s", a->oa.access);
+        if (a->oa.refresh[0])
+            snprintf(a->oa_rt, sizeof(a->oa_rt), "%s", a->oa.refresh);
+        a->oa_when = time(NULL);
         if (a->oa_remember && a->oa.refresh[0])
             oauth_rt_save(a, a->oa.refresh);
         oauth_wipe(&a->oa);
+        if (a->oa_silent) {                                     /* a renewal: the connection goes on, the new token is for the next one (a send, a reconnect) */
+            a->oa_silent = false;
+            snprintf(a->accts_pass[a->acur], sizeof(a->accts_pass[a->acur]), "%s", a->f_pass);
+            return;
+        }
         if (a->prompt == P_OAUTH)
             a->prompt = P_NONE;
         start_connect(a);
+        return;
+    }
+    if (st == OAUTH_FAILED && a->oa_silent) {                   /* the renewal did not work: the old token is used until it fails, and tried again in a while */
+        a->oa_silent = false;
+        a->oa_when = time(NULL) + 300 - oauth_age();
+        oauth_wipe(&a->oa);
         return;
     }
     if (st == OAUTH_FAILED) {
@@ -6626,9 +6862,13 @@ static void paint_oauth(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     card_rect(a, &c, OA_W, OA_H);
-    wlcard_frame(w, &c, c.w, c.h, "Sign in with Microsoft", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(w, &c, c.w, c.h, a->cf.oauth_google ? "Sign in with Google" : "Sign in with Microsoft", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     int x = c.x + WLCARD_PAD, tw = c.w - 2 * WLCARD_PAD, y = c.y + 44;
-    if (a->oa.state == OAUTH_CODE && a->oa.user_code[0]) {
+    if (a->oa.state == OAUTH_CODE && a->oa.google) {
+        wlwin_text(w, x, y, "Press Open page: your browser asks Google for your sign-in.", 1, lm_theme.text, tw);
+        wlwin_text(w, x, y + LM_FONT_H + 6, "When you have said yes, this window goes on by itself.", 1, lm_theme.text, tw);
+        wlwin_text(w, x, y + 3 * (LM_FONT_H + 6), "The browser comes back to this computer only (127.0.0.1).", 1, lm_theme.text_dim, tw);
+    } else if (a->oa.state == OAUTH_CODE && a->oa.user_code[0]) {
         wlwin_text(w, x, y, "1. Open this page (on any device):", 1, lm_theme.text, tw);
         wlwin_text_bold(w, x, y + LM_FONT_H + 6, a->oa.url, 1, a->oa_url_hover ? lm_theme.text_bright : lm_theme.accent, tw);
         wlwin_text(w, x, y + 2 * (LM_FONT_H + 6) + 8, "2. Type this code:", 1, lm_theme.text, tw);
@@ -6636,12 +6876,12 @@ static void paint_oauth(struct app *a)
         wlwin_text(w, x, y + 3 * (LM_FONT_H + 6) + 52, "3. Say yes. This window goes on by itself.", 1, lm_theme.text, tw);
     } else if (a->oa_err[0]) {
         wlwin_text(w, x, y, a->oa_err, 1, lm_theme.warn, tw);
-        wlwin_text(w, x, y + LM_FONT_H + 10, "The Application (client) ID is the one of an app you registered at Microsoft (see Help).", 1, lm_theme.text_dim, tw);
+        wlwin_text(w, x, y + LM_FONT_H + 10, a->cf.oauth_google ? "The ID and secret are the ones of an app you made at Google (see Help)." : "The Application (client) ID is the one of an app you registered at Microsoft (see Help).", 1, lm_theme.text_dim, tw);
     } else {
-        wlwin_text(w, x, y, "Asking Microsoft...", 1, lm_theme.text_dim, tw);
+        wlwin_text(w, x, y, a->cf.oauth_google ? "Asking Google..." : "Asking Microsoft...", 1, lm_theme.text_dim, tw);
     }
     if (a->oa.state == OAUTH_CODE || a->oa.state == OAUTH_RUNNING)
-        wlwin_text(w, x, c.y + c.h - 84, "Only the app's ID and the codes go to Microsoft - not your password (you type that on their page).", 1, lm_theme.text_dim, tw);
+        wlwin_text(w, x, c.y + c.h - 84, a->cf.oauth_google ? "Only the app's ID, its secret and the codes go to Google - not your password." : "Only the app's ID and the codes go to Microsoft - not your password (you type that on their page).", 1, lm_theme.text_dim, tw);
     const char *bl[2] = { "Open page", "Cancel" };
     uint32_t cols[2] = { lm_theme.btn_blue, lm_theme.btn_grey };
     wlcard_buttons(w, &c, bl, 2, cols, a->oa_bhover, a->oa_bdown, lm_theme.on_colour);
@@ -6671,9 +6911,9 @@ static void oauth_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 /* ---- rules: what happens to the letters that come ---- */
 
 #define RL_W 580
-#define RL_H 470
+#define RL_H 500
 #define RL_ROW 26
-#define RL_VIS 6
+#define RL_VIS 4
 
 static const char *const RL_FIELD[3] = { "From", "To", "Subject" };
 static const char *const RL_ACT[5] = { "Move to", "Mark read", "Star", "Delete", "Junk" };
@@ -6698,9 +6938,9 @@ static void rules_load(struct app *a)
     char l[600];
     while (f && fgets(l, sizeof(l), f) && a->nrules < MAX_RULES) {
         l[strcspn(l, "\r\n")] = 0;
-        char *p[5];
+        char *p[8];
         int n = 0;
-        for (char *c = l; n < 5; ) {
+        for (char *c = l; n < 8; ) {
             p[n++] = c;
             char *t = strchr(c, '\t');
             if (!t)
@@ -6717,6 +6957,9 @@ static void rules_load(struct app *a)
         snprintf(r->text, sizeof(r->text), "%s", p[2]);
         r->act = LM_CLAMP(atoi(p[3]), 0, 4);
         snprintf(r->folder, sizeof(r->folder), "%s", n > 4 ? p[4] : "");
+        r->field2 = n > 6 && p[6][0] ? LM_CLAMP(atoi(p[5]), 0, 2) : -1;
+        snprintf(r->text2, sizeof(r->text2), "%s", n > 6 ? p[6] : "");
+        snprintf(r->where, sizeof(r->where), "%s", n > 7 ? p[7] : "");
         if (r->text[0])
             a->nrules++;
     }
@@ -6742,7 +6985,8 @@ static void rules_save(const struct app *a)
     if (!f)
         return;
     for (int i = 0; i < a->nrules; i++)
-        fprintf(f, "%s\t%d\t%s\t%d\t%s\n", a->rules[i].acct, a->rules[i].field, a->rules[i].text, a->rules[i].act, a->rules[i].folder);
+        fprintf(f, "%s\t%d\t%s\t%d\t%s\t%d\t%s\t%s\n", a->rules[i].acct, a->rules[i].field, a->rules[i].text, a->rules[i].act, a->rules[i].folder, LM_MAX(a->rules[i].field2, 0),
+                a->rules[i].field2 >= 0 ? a->rules[i].text2 : "", a->rules[i].where);
     if (fclose(f) != 0 || rename(tmp, path) != 0)
         unlink(tmp);
 }
@@ -6793,10 +7037,26 @@ static void rules_seen_set(const struct app *a, uint32_t hw)
         unlink(tmp);
 }
 
+static bool rule_cond(int field, const char *text, const struct imap_msg *m)
+{
+    const char *h1 = field == 0 ? m->from : field == 1 ? m->to : m->subject, *h2 = field == 0 ? m->from_addr : "";
+    return (h1 && strcasestr(h1, text)) || (h2 && h2[0] && strcasestr(h2, text));
+}
+
+/* Both conditions must hold (the second one is optional). */
 static bool rule_matches(const struct rule *r, const struct imap_msg *m)
 {
-    const char *h1 = r->field == 0 ? m->from : r->field == 1 ? m->to : m->subject, *h2 = r->field == 0 ? m->from_addr : "";
-    return (h1 && strcasestr(h1, r->text)) || (h2 && h2[0] && strcasestr(h2, r->text));
+    return rule_cond(r->field, r->text, m) && (r->field2 < 0 || !r->text2[0] || rule_cond(r->field2, r->text2, m));
+}
+
+/* Does the rule belong to the folder that shows: "" is the INBOX. */
+static bool rule_here(const struct app *a, const struct rule *r)
+{
+    if (a->fsel < 0 || a->fsel >= a->nfo)
+        return false;
+    if (!r->where[0])
+        return (a->fo[a->fsel].attr & IMAP_F_INBOX) != 0;
+    return !strcmp(a->fo[a->fsel].path, r->where);
 }
 
 static int junk_folder(const struct app *a)
@@ -6810,17 +7070,20 @@ static int junk_folder(const struct app *a)
 /* The rules of this account go through the letters of the INBOX that shows: the new ones (all = every one). A letter is dealt with by the first rule that fits. */
 static void rules_run(struct app *a, bool all)
 {
-    if (a->phase != PH_ONLINE || a->feed >= 0 || a->found || a->stale || a->fsel < 0 || a->fsel >= a->nfo || !(a->fo[a->fsel].attr & IMAP_F_INBOX) || a->in_rules)
+    if (a->phase != PH_ONLINE || a->feed >= 0 || a->found || a->stale || a->fsel < 0 || a->fsel >= a->nfo || a->in_rules)
         return;
+    bool inbox = (a->fo[a->fsel].attr & IMAP_F_INBOX) != 0;
+    if (!inbox && !all)
+        return;                                                 /* (the other folders are gone through only when asked: "Run here") */
     const char *acct = a->accts[a->acur].acct;
     int mine = 0;
     for (int i = 0; i < a->nrules; i++)
-        mine += !strcmp(a->rules[i].acct, acct);
+        mine += !strcmp(a->rules[i].acct, acct) && rule_here(a, &a->rules[i]);
     uint32_t hw = rules_seen(a), top = 0;
     for (int i = 0; i < a->nms; i++)
         top = LM_MAX(top, a->ms[i].uid);
-    if (!mine || (!hw && !all)) {                               /* (the letters that were there before the first rule are left alone) */
-        if (!hw && a->nms && !a->loading)
+    if (!mine || (inbox && !hw && !all)) {                      /* (the letters that were there before the first rule are left alone) */
+        if (inbox && !hw && a->nms && !a->loading)
             rules_seen_set(a, top);
         return;
     }
@@ -6830,7 +7093,7 @@ static void rules_run(struct app *a, bool all)
         if (!all && a->ms[i].uid <= hw)
             continue;
         for (int k = 0; k < a->nrules; k++)
-            if (!strcmp(a->rules[k].acct, acct) && rule_matches(&a->rules[k], &a->ms[i])) {
+            if (!strcmp(a->rules[k].acct, acct) && rule_here(a, &a->rules[k]) && rule_matches(&a->rules[k], &a->ms[i])) {
                 todo[n].uid = a->ms[i].uid;
                 todo[n++].rule = k;
                 break;
@@ -6858,7 +7121,7 @@ static void rules_run(struct app *a, bool all)
         }
     }
     a->in_rules = false;
-    if (top > hw)
+    if (inbox && top > hw)
         rules_seen_set(a, top);
     if (n)
         say(a, "Rules: %d letter%s dealt with", n, n == 1 ? "" : "s");
@@ -6866,7 +7129,7 @@ static void rules_run(struct app *a, bool all)
 
 struct rgeo {
     struct wlcard c;
-    struct box list, fbtn, text, abtn, obtn;
+    struct box list, fbtn, text, f2btn, text2, wbtn, abtn, obtn;
     int vis;
 };
 
@@ -6877,10 +7140,13 @@ static void rules_geo(const struct app *a, struct rgeo *g)
     g->list = (struct box){ x, g->c.y + 48, w, RL_VIS * RL_ROW };
     g->vis = RL_VIS;
     int y = g->list.y + g->list.h + 40;
-    g->fbtn = (struct box){ x + 28, y, 92, 30 };
-    g->text = (struct box){ x + 28 + 92 + 8 + 66, y, w - 28 - 92 - 8 - 66, 30 };
-    g->abtn = (struct box){ x + 40, y + 42, 120, 30 };
-    g->obtn = (struct box){ x + 40 + 120 + 8, y + 42, w - 40 - 120 - 8, 30 };
+    g->fbtn = (struct box){ x + 40, y, 92, 30 };
+    g->text = (struct box){ x + 40 + 92 + 8 + 40, y, w - 40 - 92 - 8 - 40, 30 };
+    g->f2btn = (struct box){ x + 40, y + 38, 92, 30 };
+    g->text2 = (struct box){ x + 40 + 92 + 8 + 40, y + 38, w - 40 - 92 - 8 - 40, 30 };
+    g->wbtn = (struct box){ x + 40, y + 76, w - 40, 30 };
+    g->abtn = (struct box){ x + 40, y + 114, 120, 30 };
+    g->obtn = (struct box){ x + 40 + 120 + 8, y + 114, w - 40 - 120 - 8, 30 };
 }
 
 /* The folders a rule may move to: all that can be selected. */
@@ -6901,10 +7167,23 @@ static int rule_targets(const struct app *a)
     return n;
 }
 
+/* The folder a rule works on: 0 = the INBOX, k = the k-th other folder that can be selected. */
+static int rule_where(const struct app *a, int k)
+{
+    if (k <= 0) {
+        for (int i = 0; i < a->nfo; i++)
+            if (a->fo[i].attr & IMAP_F_INBOX)
+                return i;
+        return -1;
+    }
+    return rule_target(a, k - 1);
+}
+
 static void rules_open(struct app *a)
 {
     rules_load(a);
-    a->rl_text[0] = a->rl_err[0] = 0;
+    a->rl_text[0] = a->rl_text2[0] = a->rl_err[0] = 0;
+    a->rl_field2 = a->rl_where = a->rl_focus = 0;
     a->rl_field = 0;
     a->rl_act = 0;
     a->rl_fo = 0;
@@ -6915,7 +7194,7 @@ static void rules_open(struct app *a)
     a->win.redraw = true;
 }
 
-static bool rules_add(struct app *a, int field, const char *text, int act, const char *folder)
+static bool rules_add(struct app *a, int field, const char *text, int act, const char *folder, int field2, const char *text2, const char *where)
 {
     if (a->nrules >= MAX_RULES || !text[0])
         return false;
@@ -6938,6 +7217,16 @@ static bool rules_add(struct app *a, int field, const char *text, int act, const
     size_t fl = strnlen(folder, sizeof(r->folder) - 1);
     memmove(r->folder, folder, fl);
     r->folder[fl] = 0;
+    r->field2 = text2[0] ? field2 : -1;
+    size_t t2 = strnlen(text2, sizeof(r->text2) - 1);
+    memmove(r->text2, text2, t2);
+    r->text2[t2] = 0;
+    for (char *c = r->text2; *c; c++)
+        if (*c == '\t' || *c == '\n' || *c == '\r')
+            *c = ' ';
+    size_t wl = strnlen(where, sizeof(r->where) - 1);
+    memmove(r->where, where, wl);
+    r->where[wl] = 0;
     rules_save(a);
     return true;
 }
@@ -6949,7 +7238,7 @@ static void rules_act(struct app *a, int k)
         a->prompt = P_NONE;
         return;
     }
-    if (k == 1) {                                               /* run them on the whole INBOX that shows */
+    if (k == 1) {                                               /* run them on the whole folder that shows */
         a->prompt = P_NONE;
         rules_run(a, true);
         return;
@@ -6963,11 +7252,14 @@ static void rules_act(struct app *a, int k)
         snprintf(a->rl_err, sizeof(a->rl_err), "There is no folder to move to");
         return;
     }
-    if (!rules_add(a, a->rl_field, a->rl_text, a->rl_act, to >= 0 ? a->fo[to].path : "")) {
+    int wf = rule_where(a, a->rl_where);
+    bool inbox = wf >= 0 && (a->fo[wf].attr & IMAP_F_INBOX);
+    if (!rules_add(a, a->rl_field, a->rl_text, a->rl_act, to >= 0 ? a->fo[to].path : "", a->rl_field2 > 0 ? a->rl_field2 - 1 : -1, a->rl_field2 > 0 ? a->rl_text2 : "", wf >= 0 && !inbox ? a->fo[wf].path : "")) {
         snprintf(a->rl_err, sizeof(a->rl_err), "No more rules fit");
         return;
     }
-    a->rl_text[0] = a->rl_err[0] = 0;
+    a->rl_text[0] = a->rl_text2[0] = a->rl_err[0] = 0;
+    a->rl_focus = 0;
 }
 
 static int rules_mine(const struct app *a, int k)                /* the k-th rule of this account (index into rules), -1 */
@@ -6993,7 +7285,7 @@ static void paint_rules(struct app *a)
     rules_geo(a, &g);
     wlcard_frame(w, &g.c, g.c.w, g.c.h, "Rules", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     int mine = rules_count(a);
-    wlwin_text(w, g.c.x + WLCARD_PAD, g.c.y + 30, "A new letter in the INBOX is dealt with by the first rule that fits (while this window is open).", 1, lm_theme.text_dim, g.c.w - 2 * WLCARD_PAD);
+    wlwin_text(w, g.c.x + WLCARD_PAD, g.c.y + 30, "A new letter in the INBOX is dealt with by the first rule that fits; a rule of another folder works when you press Run here.", 1, lm_theme.text_dim, g.c.w - 2 * WLCARD_PAD);
     struct wlsbar sb = { g.list.x + g.list.w - wlsbar_w(), g.list.y, wlsbar_w(), g.list.h, mine, g.vis, a->rl_top };
     int rw = g.list.w - (wlsbar_on(&sb) ? wlsbar_w() + 4 : 0);
     if (!mine)
@@ -7003,9 +7295,15 @@ static void paint_rules(struct app *a)
         const struct rule *r = &a->rules[i];
         if (a->rl_hover == k)
             wlwin_round_fill(w, g.list.x, y + 1, rw, RL_ROW - 2, 8, lm_theme.button_hover);
-        char t[420];
+        char t[520], two[160] = "", in[140] = "";
         int to = r->act == 0 ? folder_by_path(a, r->folder) : -1;
-        snprintf(t, sizeof(t), "%s has \"%.60s\"  ->  %s%s%.100s", RL_FIELD[r->field], r->text, RL_ACT[r->act], to >= 0 ? " " : "", to >= 0 ? a->fo[to].name : "");
+        if (r->field2 >= 0 && r->text2[0])
+            snprintf(two, sizeof(two), " and %s has \"%.40s\"", RL_FIELD[r->field2], r->text2);
+        if (r->where[0]) {
+            int wi = folder_by_path(a, r->where);
+            snprintf(in, sizeof(in), "In %.100s: ", wi >= 0 ? a->fo[wi].name : r->where);
+        }
+        snprintf(t, sizeof(t), "%s%s has \"%.50s\"%s  ->  %s%s%.100s", in, RL_FIELD[r->field], r->text, two, RL_ACT[r->act], to >= 0 ? " " : "", to >= 0 ? a->fo[to].name : "");
         wlwin_text(w, g.list.x + 8, y + (RL_ROW - LM_FONT_H) / 2, t, 1, lm_theme.text_bright, rw - 40);
         wlwin_round_fill(w, g.list.x + rw - 22, y + 3, 20, 20, 10, a->rl_hover == k ? lm_theme.btn_red : lm_theme.button);
         wlwin_text(w, g.list.x + rw - 12 - lm_font_text_width("x") / 2, y + (RL_ROW - LM_FONT_H) / 2, "x", 1, lm_theme.text_bright, 0);
@@ -7015,7 +7313,18 @@ static void paint_rules(struct app *a)
     wlwin_text(w, g.c.x + WLCARD_PAD, g.fbtn.y + (g.fbtn.h - LM_FONT_H) / 2, "If", 1, lm_theme.text_dim, 24);
     paint_drop(w, g.fbtn, RL_FIELD[a->rl_field], lm_theme.btn_slate, false);
     wlwin_text(w, g.fbtn.x + g.fbtn.w + 8, g.fbtn.y + (g.fbtn.h - LM_FONT_H) / 2, "has", 1, lm_theme.text_dim, 40);
-    paint_field(w, g.text, a->rl_text, true, false);
+    paint_field(w, g.text, a->rl_text, a->rl_focus == 0, false);
+    wlwin_text(w, g.c.x + WLCARD_PAD, g.f2btn.y + (g.f2btn.h - LM_FONT_H) / 2, "And", 1, lm_theme.text_dim, 36);
+    paint_drop(w, g.f2btn, a->rl_field2 > 0 ? RL_FIELD[a->rl_field2 - 1] : "(nothing)", a->rl_field2 > 0 ? lm_theme.btn_slate : lm_theme.btn_grey, false);
+    if (a->rl_field2 > 0) {
+        wlwin_text(w, g.f2btn.x + g.f2btn.w + 8, g.f2btn.y + (g.f2btn.h - LM_FONT_H) / 2, "has", 1, lm_theme.text_dim, 40);
+        paint_field(w, g.text2, a->rl_text2, a->rl_focus == 1, false);
+    }
+    wlwin_text(w, g.c.x + WLCARD_PAD, g.wbtn.y + (g.wbtn.h - LM_FONT_H) / 2, "In", 1, lm_theme.text_dim, 36);
+    {
+        int wf = rule_where(a, a->rl_where);
+        paint_drop(w, g.wbtn, wf >= 0 ? a->fo[wf].name : "INBOX", a->rl_where ? lm_theme.btn_blue : lm_theme.btn_slate, false);
+    }
     wlwin_text(w, g.c.x + WLCARD_PAD, g.abtn.y + (g.abtn.h - LM_FONT_H) / 2, "Then", 1, lm_theme.text_dim, 40);
     paint_drop(w, g.abtn, RL_ACT[a->rl_act], lm_theme.btn_slate, false);
     if (a->rl_act == 0) {
@@ -7024,7 +7333,7 @@ static void paint_rules(struct app *a)
     }
     if (a->rl_err[0])
         wlwin_text(w, g.c.x + WLCARD_PAD, g.abtn.y + 38, a->rl_err, 1, lm_theme.warn, g.c.w - 2 * WLCARD_PAD);
-    const char *bl[3] = { "Add rule", "Run on INBOX", "Close" };
+    const char *bl[3] = { "Add rule", "Run here", "Close" };
     uint32_t cols[3] = { lm_theme.btn_green, lm_theme.btn_blue, lm_theme.btn_grey };
     wlcard_buttons(w, &g.c, bl, 3, cols, a->rl_bhover, a->rl_bdown, lm_theme.on_colour);
 }
@@ -7074,6 +7383,21 @@ static void rules_pointer(struct app *a, uint32_t op, const union lm_arg *args)
                 a->rl_field = (a->rl_field + 1) % 3;
                 return;
             }
+            if (in_box(g.f2btn, a->px, a->py)) {                /* nothing, From, To, Subject */
+                a->rl_field2 = (a->rl_field2 + 1) % 4;
+                if (!a->rl_field2)
+                    a->rl_focus = 0;
+                return;
+            }
+            if (in_box(g.wbtn, a->px, a->py)) {
+                a->rl_where = (a->rl_where + 1) % (rule_targets(a) + 1);
+                return;
+            }
+            if (a->rl_field2 > 0 && in_box(g.text2, a->px, a->py)) {
+                a->rl_focus = 1;
+                wltext_click(a->rl_text2, (int)(a->px - g.text2.x - 8), false);
+                return;
+            }
             if (in_box(g.abtn, a->px, a->py)) {
                 a->rl_act = (a->rl_act + 1) % 5;
                 return;
@@ -7083,6 +7407,7 @@ static void rules_pointer(struct app *a, uint32_t op, const union lm_arg *args)
                 return;
             }
             if (in_box(g.text, a->px, a->py)) {
+                a->rl_focus = 0;
                 wltext_click(a->rl_text, (int)(a->px - g.text.x - 8), false);
                 return;
             }
@@ -7190,7 +7515,8 @@ static void write_dump(struct app *a, const struct lay *L)
     if (a->prompt == P_RULES) {
         struct rgeo g;
         rules_geo(a, &g);
-        fprintf(f, "rules n=%d mine=%d field=%d act=%d fo=%d text=%s\n", a->nrules, rules_count(a), a->rl_field, a->rl_act, a->rl_fo, a->rl_text);
+        fprintf(f, "rules n=%d mine=%d field=%d act=%d fo=%d field2=%d where=%d focus=%d text=%s\n", a->nrules, rules_count(a), a->rl_field, a->rl_act, a->rl_fo, a->rl_field2, a->rl_where, a->rl_focus, a->rl_text);
+        fprintf(f, "rlf2 %d %d\nrlw %d %d\nrlt2 %d %d\n", g.f2btn.x + g.f2btn.w / 2, g.f2btn.y + g.f2btn.h / 2, g.wbtn.x + g.wbtn.w / 2, g.wbtn.y + g.wbtn.h / 2, g.text2.x + g.text2.w / 2, g.text2.y + g.text2.h / 2);
         fprintf(f, "rlf %d %d\nrla %d %d\nrlo %d %d\n", g.fbtn.x + g.fbtn.w / 2, g.fbtn.y + g.fbtn.h / 2, g.abtn.x + g.abtn.w / 2, g.abtn.y + g.abtn.h / 2,
                 g.obtn.x + g.obtn.w / 2, g.obtn.y + g.obtn.h / 2);
         for (int k = 0; k < 3; k++) {
@@ -7242,9 +7568,13 @@ static void write_dump(struct app *a, const struct lay *L)
     int dl[NEWS_MAX], dn = news_list(a, dl);
     for (int i = 0; i < dn + 1; i++) {
         int y = frow_y(a, L, a->nfo + i), e = i ? dl[i - 1] : 0;
+        char hp[160];
+        const char *hn = "";
+        if (i && e < 0)
+            head_path(a, e, hp, sizeof(hp), &hn);
         if (y >= 0)
             fprintf(f, "frow %d %d %d %d %d unread=%d name=%s%s\n", i, L->fx, y, L->fw, FROW_H, i && e >= 0 ? feeds_unread(&a->feeds, e) : 0,
-                    i && e < 0 ? "> " : "", !i ? "News" : e < 0 ? a->feeds.f[-e - 1].group : a->feeds.f[e].title);
+                    i && e < 0 ? "> " : "", !i ? "News" : e < 0 ? hn : a->feeds.f[e].title);
     }
     if (a->prompt == P_FEED) {
         struct wlcard fc;
@@ -7314,8 +7644,9 @@ static void write_dump(struct app *a, const struct lay *L)
     if (a->prompt == P_ADD) {
         struct wlcard c;
         card_rect(a, &c, ADD_W, ADD_H);
-        fprintf(f, "card tab=0 err=%d looking=%d gmail=%d outlook=%d\n", a->f_err[0] != 0, a->au.pid != 0, a->f_gmail, a->f_outlook);
+        fprintf(f, "card tab=0 err=%d looking=%d gmail=%d outlook=%d google=%d\n", a->f_err[0] != 0, a->au.pid != 0, a->f_gmail, a->f_outlook, a->f_google);
         fprintf(f, "outlook %d %d\n", add_prov(&c, 2).x + add_prov(&c, 2).w / 2, add_prov(&c, 2).y + add_prov(&c, 2).h / 2);
+        fprintf(f, "googlep %d %d\n", add_prov(&c, 3).x + add_prov(&c, 3).w / 2, add_prov(&c, 3).y + add_prov(&c, 3).h / 2);
         fprintf(f, "gmail %d %d\n", add_prov(&c, 0).x + add_prov(&c, 0).w / 2, add_prov(&c, 0).y + add_prov(&c, 0).h / 2);
         for (int i = 0; i < 3; i++) {
             int x, y, bw, bh;
@@ -7565,6 +7896,53 @@ static void save_letter(struct app *a)
     char name[240];
     snprintf(name, sizeof(name), "%.200s.eml", a->cur.subject && a->cur.subject[0] ? a->cur.subject : "message");
     save_download(a, name, "message.eml", a->raw, a->nraw);
+}
+
+/* The open letter on paper: its headers and its text go to CUPS (`lp`, the default printer) as a plain text file; what CUPS says is told in the line under the list. */
+static bool print_ok(const struct app *a)
+{
+    return a->feed < 0 && a->have_cur && a->cur.text && !a->partial;
+}
+
+static void print_letter(struct app *a)
+{
+    if (!print_ok(a)) {
+        say(a, "Open a letter first");
+        return;
+    }
+    const char *dir = getenv("XDG_RUNTIME_DIR");
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/mellagui-print-XXXXXX", dir && dir[0] == '/' ? dir : "/tmp");
+    int fd = mkstemp(path);
+    if (fd < 0) {
+        say(a, "The letter could not be written for printing");
+        return;
+    }
+    FILE *f = fdopen(fd, "w");
+    if (!f) {
+        close(fd);
+        unlink(path);
+        return;
+    }
+    const struct mm_msg *m = &a->cur;
+    fprintf(f, "From: %s\nTo: %s\n", m->from ? m->from : "", m->to ? m->to : "");
+    if (m->cc && m->cc[0])
+        fprintf(f, "Cc: %s\n", m->cc);
+    fprintf(f, "Date: %s\nSubject: %s\n", m->date_text ? m->date_text : "", m->subject ? m->subject : "");
+    for (int i = 0; i < m->npart; i++)
+        if (m->part[i].name[0] && !m->part[i].embedded)
+            fprintf(f, "Attachment: %s\n", m->part[i].name);
+    fprintf(f, "\n%s\n", m->text);
+    bool good = fclose(f) == 0;
+    char out[300] = "";
+    const char *argv[] = { "lp", "-t", m->subject && m->subject[0] ? m->subject : "letter", path, NULL };
+    int rc = good ? pr_run(argv, out, sizeof(out), 15) : -1;
+    unlink(path);
+    out[strcspn(out, "\r\n")] = 0;
+    if (rc == 0)
+        say(a, "Sent to the printer%s%s", out[0] ? ": " : "", out);
+    else
+        say(a, "Not printed: %s", out[0] ? out : rc == 127 ? "there is no printing system (CUPS)" : "the printer did not take it");
 }
 
 static void passcmd_start(struct app *a);
@@ -7822,6 +8200,31 @@ static void find_step(struct app *a, int d)
     find_show(a);
 }
 
+/* A picture of the page as a PNG in the Downloads folder (what has an alpha is put on white). */
+static void save_picture(struct app *a, const struct hv_image *im)
+{
+    if (!im || !im->px || im->w < 1 || im->h < 1)
+        return;
+    size_t n = (size_t)im->w * (size_t)im->h;
+    uint32_t *x = malloc(n * sizeof(*x));
+    if (!x)
+        return;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t c = im->px[i], al = c >> 24;
+        uint32_t r = (((c >> 16) & 255) * al + 255 * (255 - al)) / 255, g = (((c >> 8) & 255) * al + 255 * (255 - al)) / 255, b = ((c & 255) * al + 255 * (255 - al)) / 255;
+        x[i] = r << 16 | g << 8 | b;
+    }
+    size_t len = 0;
+    uint8_t *png = lm_png_encode_xrgb(x, im->w, im->h, (size_t)im->w * 4, &len);
+    free(x);
+    if (!png) {
+        say(a, "The picture could not be saved");
+        return;
+    }
+    save_download(a, "picture.png", "picture.png", (const char *)png, len);
+    free(png);
+}
+
 /* The link under the pointer, NULL when there is none. */
 static const char *link_under(const struct app *a)
 {
@@ -7865,6 +8268,14 @@ static int watch_accounts(struct mw_acct *v, int max, bool *on)
         m->sec = a->cf.sec;
         m->port = a->cf.port ? a->cf.port : a->cf.sec == IMAP_SSL ? 993 : 143;
         pass_path(a, m->pass_path, sizeof(m->pass_path));
+        if (a->cf.oauth) {
+            m->oauth = true;
+            m->google = a->cf.oauth_google;
+            snprintf(m->client, sizeof(m->client), "%s", a->cf.oauth_client);
+            snprintf(m->tenant, sizeof(m->tenant), "%s", a->cf.oauth_tenant);
+            snprintf(m->secret, sizeof(m->secret), "%s", a->cf.oauth_secret);
+            oauth_path(a, m->oauth_path, sizeof(m->oauth_path));
+        }
     }
     free(a);
     return n;
@@ -8162,6 +8573,38 @@ static void add_go(struct app *a)
         account_connect(a);
         return;
     }
+    if (a->f_google) {
+        if (a->f_user[0] && !strchr(a->f_user, '@') && strlen(a->f_user) + 11 < sizeof(a->f_user))
+            strcat(a->f_user, "@gmail.com");
+        const char *at = strchr(a->f_user, '@');
+        if (!at || at == a->f_user || !strchr(at, '.')) {
+            a->f_focus = 0;
+            snprintf(a->f_err, sizeof(a->f_err), "Type your whole e-mail address");
+            return;
+        }
+        wltext_end(a->f_user);
+        wltext_end(a->f_pass);
+        char id[96] = "", sec[100] = "";
+        if (sscanf(a->f_pass, "%95s %99s", id, sec) != 2 || !oauth_valid_client(id)) {
+            a->f_focus = 1;
+            snprintf(a->f_err, sizeof(a->f_err), "Paste the client ID and the client secret of your app at Google, with a space between");
+            return;
+        }
+        snprintf(a->f_pass, sizeof(a->f_pass), "%s %s", id, sec);
+        const char *th = getenv("MELLAGUI_MAIL_OUTLOOK_TEST");
+        if (th && strchr(th, ',')) {
+            snprintf(a->f_host, sizeof(a->f_host), "%.*s", (int)strcspn(th, ","), th);
+            snprintf(a->f_shost, sizeof(a->f_shost), "%.200s", strchr(th, ',') + 1);
+            a->f_sec = a->f_ssec = IMAP_PLAIN;
+        } else {
+            snprintf(a->f_host, sizeof(a->f_host), "imap.gmail.com:993");
+            a->f_sec = IMAP_SSL;
+            snprintf(a->f_shost, sizeof(a->f_shost), "smtp.gmail.com:587");
+            a->f_ssec = IMAP_STARTTLS;
+        }
+        account_connect(a);
+        return;
+    }
     if (a->f_gmail && a->f_user[0] && !strchr(a->f_user, '@') && strlen(a->f_user) + 11 < sizeof(a->f_user))
         strcat(a->f_user, "@gmail.com");
     const char *at = strchr(a->f_user, '@');
@@ -8189,6 +8632,7 @@ static void add_provider(struct app *a, int which)
     mailauto_cancel(&a->au);
     a->f_gmail = which == 0;
     a->f_outlook = which == 2;
+    a->f_google = which == 3;
     a->f_err[0] = 0;
     a->f_focus = 0;
 }
@@ -8199,7 +8643,7 @@ static void add_pointer(struct app *a, uint32_t op, const union lm_arg *args)
     card_rect(a, &c, ADD_W, ADD_H);
     a->win.redraw = true;
     if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && args[3].u == 1) {
-        for (int k = 0; k < 3; k++)
+        for (int k = 0; k < 4; k++)
             if (in_box(add_prov(&c, k), a->px, a->py)) {
                 add_provider(a, k);
                 return;
@@ -8290,6 +8734,10 @@ static void settings_switch(struct app *a, int k)
         card_toggle(a);
     } else if (k == ST_THREADS) {
         threads_toggle(a);
+    } else if (k == ST_DARK) {
+        a->dark_pages = !a->dark_pages;
+        if (!conf_save(a))
+            say(a, "The setting could not be saved");
     } else if (k == ST_SENDER) {                                /* the open one, then each account, round */
         int d = send_default(a) + 1;
         if (d >= a->nacct)
@@ -8944,7 +9392,7 @@ static bool field_menu(struct app *a)
             a->m_body = a->m_row = false;
             a->m_dir = 3;
             a->m_feed = r >= 0 && r < nn && nl[r] >= 0 ? nl[r] : r < 0 ? -1 : -2;      /* -1: the heading, -2: a folder of feeds */
-            wlwin_menu(&a->win, a->m_feed >= 0 ? "Refresh\nFolder...\nRemove..." : a->m_feed == -1 ? "Add a feed...\nRefresh all" : "Refresh all");
+            wlwin_menu(&a->win, a->m_feed >= 0 ? "Refresh\nFolder...\nRemove..." : a->m_feed == -1 ? "Add a feed...\nRefresh all\nSave the list (OPML)" : "Refresh all");
             a->win.redraw = true;
             return true;
         }
@@ -8986,7 +9434,7 @@ static bool field_menu(struct app *a)
             if (mark_of(a, a->m_uid) < 0)
                 a->nmark = 0;
             char rm[120];
-            snprintf(rm, sizeof(rm), "Open\nRead / unread\nStar\nMove to...  M\nDelete\n%sSave as file\nBlock sender", a->cur_uid == a->m_uid && a->raw && !a->partial && !a->nmark ? "" : "~");
+            snprintf(rm, sizeof(rm), "Open\nRead / unread\nStar\nMove to...  M\nDelete\n%sSave as file\nBlock sender\n%sPrint...", a->cur_uid == a->m_uid && a->raw && !a->partial && !a->nmark ? "" : "~", a->cur_uid == a->m_uid && print_ok(a) && !a->nmark ? "" : "~");
             wlwin_menu(&a->win, rm);
             a->win.redraw = true;
             return true;
@@ -8998,7 +9446,10 @@ static bool field_menu(struct app *a)
         a->m_body = true;
         a->m_row = false;
         a->m_dir = 0;
-        wlwin_menu(&a->win, a->sel_on ? "Copy\nSelect all\nFind in letter  Ctrl+G" : "~Copy\nSelect all\nFind in letter  Ctrl+G");
+        a->m_pic = page_shown(a) && a->hbody.w && in_box(a->hbody, a->px, a->py) ? mh_image_at(&a->mh, (int)a->px - a->hbody.x, (int)a->py - a->hbody.y + a->btop) : NULL;
+        char bm[120];
+        snprintf(bm, sizeof(bm), "%s\nSelect all\nFind in letter  Ctrl+G\n%sSave picture\n%sPrint...  Ctrl+P", a->sel_on ? "Copy" : "~Copy", a->m_pic ? "" : "~", print_ok(a) ? "" : "~");
+        wlwin_menu(&a->win, bm);
         a->win.redraw = true;
         return true;
     }
@@ -9036,7 +9487,7 @@ static void menu_event(struct wlwin *w, int index)
         } else if (fd >= 0 && index == 1) {
             a->fn_mode = FN_GROUP;
             a->fn_feed = fd;
-            snprintf(a->fn_text, sizeof(a->fn_text), "%.79s", a->feeds.f[fd].group);
+            snprintf(a->fn_text, sizeof(a->fn_text), "%.159s", a->feeds.f[fd].group);
             a->fn_err[0] = a->fn_path[0] = a->fn_parent[0] = 0;
             a->fn_hover = a->fn_down = -1;
             a->prompt = P_FOLDER;
@@ -9045,6 +9496,13 @@ static void menu_event(struct wlwin *w, int index)
             feed_card_open(a, true);
         } else if (fd == -1 && index == 0) {
             feed_card_open(a, false);
+        } else if (fd == -1 && index == 2) {
+            size_t n = 0;
+            char *x = feeds_export_opml(&a->feeds, &n);
+            if (x) {
+                save_download(a, "feeds.opml", "feeds.opml", x, n);
+                free(x);
+            }
         } else {
             feeds_refresh_all(&a->feeds);
         }
@@ -9076,11 +9534,14 @@ static void menu_event(struct wlwin *w, int index)
             flag_letters(a, index == 1 ? IMAP_SEEN : IMAP_FLAGGED);
         } else if (index == 6) {                                /* Block sender: what comes from it goes to the junk folder */
             const char *who = a->ms[i].from_addr;
-            if (who[0] && rules_add(a, 0, who, 4, "")) {
+            if (who[0] && rules_add(a, 0, who, 4, "", -1, "", "")) {
                 say(a, "%s is blocked: its letters go to the junk folder", who);
                 if (a->fo[a->fsel].attr & IMAP_F_INBOX)
                     rules_run(a, true);
             }
+        } else if (index == 7) {
+            if (a->cur_uid == a->m_uid)
+                print_letter(a);
         } else if (index == 5) {
             if (a->cur_uid == a->m_uid)
                 save_letter(a);
@@ -9108,6 +9569,10 @@ static void menu_event(struct wlwin *w, int index)
             sel_all(a);
         else if (index == 2)
             find_begin(a);
+        else if (index == 3 && a->m_pic)
+            save_picture(a, a->m_pic);
+        else if (index == 4)
+            print_letter(a);
     } else if (a->m_area) {
         static const uint32_t KEY[] = { 'x', 'c', 'v' };
         if (index < 3)
@@ -9406,7 +9871,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         } else {
             int nl[NEWS_MAX], nn = news_list(a, nl), r = f - a->nfo - 1, fd = r < nn ? nl[r] : -1;
             if (fd < 0 && r < nn) {                             /* a group: folded away or opened again */
-                const char *g = a->feeds.f[-fd - 1].group;
+                char g[160];
+                const char *gn;
+                head_path(a, fd, g, sizeof(g), &gn);
                 if (group_shut(a, g)) {
                     for (int k = 0; k < a->ngshut; k++)
                         if (!strcmp(a->gshut[k], g))
@@ -9752,9 +10219,14 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             a->prompt = P_NONE;
         else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
             rules_act(a, 0);
+        else if (ks == LM_KS_Tab && a->rl_field2 > 0)
+            a->rl_focus ^= 1;
         else {
             a->rl_err[0] = 0;
-            wltext_edit(&a->clip, a->rl_text, sizeof(a->rl_text), ks, a->win.mods);
+            if (a->rl_focus == 1 && a->rl_field2 > 0)
+                wltext_edit(&a->clip, a->rl_text2, sizeof(a->rl_text2), ks, a->win.mods);
+            else
+                wltext_edit(&a->clip, a->rl_text, sizeof(a->rl_text), ks, a->win.mods);
         }
         return;
     }
@@ -9816,6 +10288,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (ctrl && c == 'i') {
         a->uni_open = true;
         uni_select(a, UNI_INBOX);
+        return;
+    }
+    if (ctrl && c == 'p' && a->prompt == P_NONE) {
+        print_letter(a);
         return;
     }
     if (ctrl && c == 'g') {

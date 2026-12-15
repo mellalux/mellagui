@@ -184,10 +184,22 @@ void mh_paint(struct mailhtml *h, struct wlwin *w, int x, int y, int bw, int bh,
         h->bufcap = need;
     }
     hv_paint(h->doc, h->buf, pw, ph, scroll);
+    if (h->dark) {                                              /* lightness turned round: c' = 255 - 2Y + c keeps the hue (white <-> black) */
+        for (size_t i = 0, n = (size_t)pw * (size_t)ph; i < n; i++) {
+            uint32_t c = h->buf[i];
+            int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, y2 = (2 * (299 * r + 587 * g + 114 * b)) / 1000;
+            r = 255 - y2 + r < 0 ? 0 : 255 - y2 + r > 255 ? 255 : 255 - y2 + r;
+            g = 255 - y2 + g < 0 ? 0 : 255 - y2 + g > 255 ? 255 : 255 - y2 + g;
+            b = 255 - y2 + b < 0 ? 0 : 255 - y2 + b > 255 ? 255 : 255 - y2 + b;
+            h->buf[i] = 0xff000000u | (uint32_t)r << 16 | (uint32_t)g << 8 | (uint32_t)b;
+        }
+    }
     wlwin_blit_px(w, x, y, h->buf, pw, ph, pw, x, y, bw, bh);
 }
 
 const char *mh_link(const struct mailhtml *h, int px, int py) { return h->doc ? hv_link_at(h->doc, px, py) : NULL; }
+
+const struct hv_image *mh_image_at(const struct mailhtml *h, int px, int py) { return h->doc ? hv_image_at(h->doc, px, py) : NULL; }
 
 bool mh_has_remote(const struct mailhtml *h) { return h->doc && !h->asked && hv_nremote(h->doc) > 0; }
 

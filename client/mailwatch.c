@@ -3,6 +3,7 @@
  */
 #include "mailwatch.h"
 #include "deskcard.h"
+#include "mailoauth.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -406,9 +407,49 @@ static void on_examined(struct imap *im, bool ok, const char *text, const struct
 /* ---- the password ---- */
 
 /* The remembered file, only if it is the user's own and nobody else's to read; else the first line of pass-cmd. */
+/* The kept refresh token (a file that is the user's own and nobody else's to read) makes a new access token, the password of that login; a refresh token that came
+ * back in the answer is kept in its place. */
+static bool oauth_password(const struct mw_acct *a, char *out, size_t n)
+{
+    out[0] = 0;
+    char rt[OAUTH_TOK] = "", acc[OAUTH_TOK] = "", nrt[OAUTH_TOK] = "";
+    int fd = open(a->oauth_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && !(st.st_mode & 077)) {
+        ssize_t r = read(fd, rt, sizeof(rt) - 1);
+        rt[r > 0 ? r : 0] = 0;
+    }
+    close(fd);
+    rt[strcspn(rt, "\r\n")] = 0;
+    bool refused = false, ok = rt[0] && oauth_sync_token(a->google, a->client, a->tenant, a->secret, rt, acc, sizeof(acc), nrt, sizeof(nrt), &refused);
+    if (ok) {
+        snprintf(out, n, OAUTH_PFX "%s", acc);
+        if (nrt[0] && strcmp(nrt, rt)) {
+            char tmp[PATH_MAX + 8];
+            snprintf(tmp, sizeof(tmp), "%.*s.new", PATH_MAX - 8, a->oauth_path);
+            unlink(tmp);
+            int w = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+            if (w >= 0) {
+                bool good = write(w, nrt, strlen(nrt)) == (ssize_t)strlen(nrt) && write(w, "\n", 1) == 1;
+                good = close(w) == 0 && good && rename(tmp, a->oauth_path) == 0;
+                if (!good)
+                    unlink(tmp);
+            }
+        }
+    }
+    explicit_bzero(rt, sizeof(rt));
+    explicit_bzero(acc, sizeof(acc));
+    explicit_bzero(nrt, sizeof(nrt));
+    return ok;
+}
+
 static bool password(const struct mw_acct *a, char *out, size_t n)
 {
     out[0] = 0;
+    if (a->oauth)
+        return oauth_password(a, out, n);
     int fd = open(a->pass_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (fd >= 0) {
         struct stat st;
@@ -452,7 +493,7 @@ static void drop(struct box *b)
 
 static void connect_box(struct box *b)
 {
-    char pw[300];
+    char pw[OAUTH_TOK + 64];
     b->at = now_ms() + RETRY_LOGIN;
     if (!password(&b->a, pw, sizeof(pw)))
         return;
@@ -530,7 +571,7 @@ static bool reload(mw_load_fn load)
     if (!on)
         return false;
     for (int i = 0; i < n; i++) {
-        if (!v[i].host[0] || !v[i].user[0] || (access(v[i].pass_path, F_OK) != 0 && !v[i].pass_cmd[0]))
+        if (!v[i].host[0] || !v[i].user[0] || (v[i].oauth ? access(v[i].oauth_path, F_OK) != 0 : access(v[i].pass_path, F_OK) != 0 && !v[i].pass_cmd[0]))
             continue;
         struct box *b = &g_box[g_n++];
         memset(b, 0, sizeof(*b));

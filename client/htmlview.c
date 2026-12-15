@@ -2156,6 +2156,16 @@ const char *hv_link_at(const struct hv_doc *d, int x, int y)
     return NULL;
 }
 
+const struct hv_image *hv_image_at(const struct hv_doc *d, int x, int y)
+{
+    for (int i = d->ni - 1; i >= 0; i--) {
+        const struct item *it = &d->it[i];
+        if (it->type == IT_IMG && it->img && x >= it->x && x < it->x + it->w && y >= it->y && y < it->y + it->h)
+            return it->img;
+    }
+    return NULL;
+}
+
 int hv_text_at(const struct hv_doc *d, int x, int y)
 {
     int best = -1;

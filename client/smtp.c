@@ -21,6 +21,7 @@
 
 #include "mailnet.h"
 #include "smtp.h"
+#include "mailoauth.h"
 
 #define SMTP_IDLE_MS 60000
 #define SMTP_OPEN_MS 40000
@@ -281,7 +282,24 @@ static void got_reply(struct smtp *s, int code, const char *text, const char *al
                 s->caps[o++] = (char)toupper((unsigned char)*p);
         }
         s->caps[o] = 0;
-        if (s->user[0] && (can_plain(s) || can_login(s))) {
+        if (s->user[0] && oauth_token_of(s->pass)) {              /* a Microsoft account */
+            if (!strstr(s->caps, "XOAUTH2"))
+                return fail(s, "The server does not take a sign-in with a Microsoft account");
+            size_t rl = 0;
+            char *raw = oauth_xoauth2(s->user, oauth_token_of(s->pass), &rl);
+            char *b = raw ? malloc(rl * 2 + 16) : NULL;
+            if (!b) {
+                free(raw);
+                return fail(s, "Out of memory");
+            }
+            mailnet_b64((const uint8_t *)raw, rl, b);
+            s->step = ST_AUTH;
+            line(s, "AUTH XOAUTH2 %s", b);
+            explicit_bzero(raw, rl);
+            explicit_bzero(b, strlen(b));
+            free(raw);
+            free(b);
+        } else if (s->user[0] && (can_plain(s) || can_login(s))) {
             if (can_plain(s)) {
                 size_t ul = strlen(s->user), pl = strlen(s->pass);
                 uint8_t *raw = malloc(ul + pl + 3);

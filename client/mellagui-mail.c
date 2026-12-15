@@ -335,6 +335,7 @@ struct app {
     unsigned f_own;                     /* bit i: the field AF_i holds the user's own value; else it follows what it is made from */
     struct mailauto au;                 /* the servers being looked for (the card's server field was empty) */
     bool f_gmail;                       /* the simple card's choice: Gmail, or any other */
+    int f_tag;                          /* the card's colour mark (0 none, 1 .. TAG_N) */
     int f_ssec, f_sent;                 /* outgoing security, "keep a copy in Sent": -1 = not chosen (the usual one is shown) */
     bool f_remember;                    /* the card's "Remember the password" */
     char pend_pass[256];                /* a password to keep once the login has worked */
@@ -3277,6 +3278,7 @@ static void open_account_card(struct app *a, bool for_edit)
     snprintf(a->f_addr, sizeof(a->f_addr), "%s", a->cf.address);
     a->f_ssec = a->cf.smtp_sec;
     a->f_sent = a->cf.save_sent;
+    a->f_tag = a->cf.tag;
     wlarea_set(&a->f_sig, a->cf.sig);
     a->f_sig.cur = 0;
     a->prompt = P_ACCOUNT;
@@ -3301,6 +3303,7 @@ static void new_account_card(struct app *a)
     memset(a->f_auto, 0, sizeof(a->f_auto));
     a->f_own = 0;
     a->f_ssec = a->f_sent = -1;
+    a->f_tag = 0;
     a->f_sec = 0;
     a->f_remember = false;
     a->f_new = true;
@@ -3453,6 +3456,7 @@ static void account_connect(struct app *a)
     snprintf(a->cf.address, sizeof(a->cf.address), "%s", af_own(a, AF_ADDR) || !strchr(a->f_user, '@') ? a->f_addr : "");
     a->cf.smtp_sec = a->f_ssec;
     a->cf.save_sent = a->f_sent;
+    a->cf.tag = a->f_tag;
     snprintf(a->cf.sig, sizeof(a->cf.sig), "%.*s", SIG_MAX, wlarea_text(&a->f_sig));
     if (changed)
         a->cf.pass_cmd[0] = 0;
@@ -4723,7 +4727,7 @@ static void paint_field(struct wlwin *w, struct box b, const char *text, bool fo
 }
 
 /* The distance of the four fields: tighter on a low window, so that the box and the buttons under them never meet. */
-static int acct_pitch(const struct wlcard *c) { return LM_MAX(48, LM_MIN((c->h - 210) / 4, 62)); }
+static int acct_pitch(const struct wlcard *c) { return LM_MAX(44, LM_MIN((c->h - 240) / 4, 62)); }
 
 static struct box acct_field(const struct wlcard *c, int k) { return (struct box){ c->x + WLCARD_PAD, c->y + 66 + k * acct_pitch(c), c->w - 2 * WLCARD_PAD, 30 }; }
 
@@ -4734,6 +4738,9 @@ static struct box acct_sec(const struct wlcard *c, int k)
 }
 
 static struct box acct_check(const struct wlcard *c) { return (struct box){ c->x + WLCARD_PAD, c->y + 66 + 4 * acct_pitch(c) + 70, c->w - 2 * WLCARD_PAD, 22 }; }
+
+/* The colour marks under the box: none, then the eight (TAG_COL); on the first two pages. */
+static struct box acct_tagbox(const struct wlcard *c, int k) { return (struct box){ c->x + WLCARD_PAD + 76 + k * 28, acct_check(c).y + 30, 22, 22 }; }
 
 /* The two pages of the card, "Incoming" and "Outgoing": pills at the right of the title strip. */
 static struct box acct_tab(const struct wlcard *c, int k) { return (struct box){ c->x + c->w - WLCARD_PAD - 282 + k * 96, c->y + 6, 90, 26 }; }
@@ -4936,6 +4943,21 @@ static void paint_account(struct app *a)
     }
     wlwin_text(w, cb.x + 30, cb.y + 2, a->f_tab == 0 ? "Remember the password (kept in a file only you can read)" : "Keep a copy of sent mail in the Sent folder", 1,
                lm_theme.text, c.w - 80);
+    if (a->f_tab < 2) {                                         /* the colour mark of the account */
+        wlwin_text(w, c.x + WLCARD_PAD, acct_tagbox(&c, 0).y + 3, "Colour", 1, lm_theme.text_dim, 70);
+        for (int k = 0; k <= TAG_N; k++) {
+            struct box b = acct_tagbox(&c, k);
+            bool sel = a->f_tag == k;
+            if (sel)
+                wlwin_round_fill(w, b.x - 3, b.y - 3, b.w + 6, b.h + 6, (b.h + 6) / 2, lm_theme.text_bright);
+            if (k == 0) {                                       /* none: an empty ring */
+                wlwin_round_fill(w, b.x, b.y, b.w, b.h, b.h / 2, lm_theme.text_dim);
+                wlwin_round_fill(w, b.x + 2, b.y + 2, b.w - 4, b.h - 4, (b.h - 4) / 2, lm_theme.field);
+            } else {
+                wlwin_round_fill(w, b.x, b.y, b.w, b.h, b.h / 2, TAG_COL[k - 1]);
+            }
+        }
+    }
     const char *bl[3] = { a->f_rm_ask ? "Sure?" : "Remove", "Cancel", a->f_new ? "Add" : "Save" };
     uint32_t cols[3] = { lm_theme.btn_red, lm_theme.btn_grey, lm_theme.btn_green };
     int nb = acct_nbtn(a);
@@ -8806,6 +8828,8 @@ static void write_dump(struct app *a, const struct lay *L)
             fputs(*t == '\n' ? "\\n" : (char[]){ *t, 0 }, f);
         fputc('\n', f);
         fprintf(f, "nosec %d %d\n", n.x + n.w / 2, n.y + n.h / 2);
+        for (int t = 0; t <= TAG_N; t++)
+            fprintf(f, "tagsw %d %d %d\n", t, acct_tagbox(&c, t).x + 11, acct_tagbox(&c, t).y + 11);
         fprintf(f, "outtab %d %d\n", acct_tab(&c, 1).x + acct_tab(&c, 1).w / 2, acct_tab(&c, 1).y + acct_tab(&c, 1).h / 2);
         fprintf(f, "card tab=%d err=%d looking=%d kept=%d\n", a->f_tab, a->f_err[0] != 0, a->au.pid != 0, !a->f_pass[0] && kept_password(a) != NULL);
         for (int i = 0; i < acct_nbtn(a); i++) {
@@ -9790,6 +9814,11 @@ static void account_pointer(struct app *a, uint32_t op, const union lm_arg *args
                     a->f_sec = s;
                 else
                     a->f_ssec = s;
+                return;
+            }
+        for (int t = 0; t <= TAG_N && a->f_tab < 2; t++)
+            if (in_box(acct_tagbox(&c, t), a->px, a->py)) {
+                a->f_tag = t;
                 return;
             }
         if (a->f_tab < 2 && in_box(acct_check(&c), a->px, a->py)) {

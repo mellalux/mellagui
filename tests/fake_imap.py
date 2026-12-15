@@ -37,6 +37,15 @@ DROP_AFTER = int(os.environ.get('FAKE_IMAP_DROP_AFTER', '0'))
 LOCK = threading.RLock()
 
 
+def unutf7(s):
+    def part(m):
+        if not m.group(1):
+            return '&'
+        b = m.group(1).replace(',', '/')
+        return base64.b64decode(b + '=' * (-len(b) % 4)).decode('utf-16-be')
+    return re.sub(r'&([^-]*)-', part, s)
+
+
 def utf7(s):
     out, run = '', ''
     def flush():
@@ -269,12 +278,28 @@ class H(socketserver.StreamRequestHandler):
             BOX[name].append(dict(raw=data, flags=set((m.group(2) or '').split()), uid=uid, date='12-Dec-2026 12:00:00 +0000'))
             return '%s OK [APPENDUID %d %d] append done\r\n' % (tag, VALIDITY, uid)
         if verb == 'CREATE':
-            name = args.strip().strip('"')
+            name = unutf7(args.strip().strip('"'))
             if name in BOX:
                 return '%s NO [ALREADYEXISTS] it is there\r\n' % tag
             BOX[name] = []
             NEXT[name] = 100
             return '%s OK create done\r\n' % tag
+        if verb == 'RENAME':
+            m = re.match(r'"([^"]*)" "([^"]*)"$', args)
+            old = self.folder(m.group(1)) if m else None
+            if old is None:
+                return '%s NO no such folder\r\n' % tag
+            new = unutf7(m.group(2))
+            for k in [k for k in BOX if k == old or k.startswith(old + '/')]:
+                to = new + k[len(old):]
+                BOX[to], NEXT[to] = BOX.pop(k), NEXT.pop(k)
+            return '%s OK rename done\r\n' % tag
+        if verb == 'DELETE':
+            old = self.folder(args.strip().strip('"'))
+            if old is None:
+                return '%s NO no such folder\r\n' % tag
+            del BOX[old], NEXT[old]
+            return '%s OK delete done\r\n' % tag
         if verb == 'LIST':
             out = ''
             for name in BOX:
@@ -283,8 +308,8 @@ class H(socketserver.StreamRequestHandler):
             out += '* LIST (\\Noselect \\HasChildren) "/" "[Gone]"\r\n'
             return out + '%s OK list done\r\n' % tag
         if verb == 'STATUS':
-            m = re.match(r'"?([^" ]+)"? \(([^)]*)\)', args)
-            name = self.folder(m.group(1)) if m else None
+            m = re.match(r'(?:"([^"]+)"|([^" ]+)) \(([^)]*)\)', args)
+            name = self.folder(m.group(1) or m.group(2)) if m else None
             if name is None:
                 return '%s NO no such folder\r\n' % tag
             unseen = sum(1 for x in BOX[name] if '\\Seen' not in x['flags'])

@@ -130,10 +130,12 @@ static void beside(const char *name, char *out, size_t n)
         snprintf(out, n, "%s", name);
 }
 
-static void notify(const char *title, const char *body, int acct, uint32_t uid)
+static void notify(const char *title, const char *body, int acct, uint32_t uid, uint32_t color)
 {
     char action[40];
     snprintf(action, sizeof(action), "mail/%d/%u", acct, uid);
+    if (color)                                                  /* (the account's colour mark goes with it: "mail/ACCOUNT/UID/RRGGBB") */
+        snprintf(action + strlen(action), sizeof(action) - strlen(action), "/%06x", color & 0xffffff);
     char prog[PATH_MAX + 32];
     const char *other = getenv("MELLAGUI_MAIL_NOTIFY");
     if (other && *other)
@@ -204,7 +206,7 @@ static void plain(char *out, size_t n, const char *s)
 
 static void look(struct box *b);
 static void settle(struct box *b);
-static void notify(const char *title, const char *body, int acct, uint32_t uid);
+static void notify(const char *title, const char *body, int acct, uint32_t uid, uint32_t color);
 
 static void on_rung(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
@@ -366,7 +368,7 @@ static void on_followup(struct imap *im, bool ok, const char *text, const struct
         snprintf(title, sizeof(title), "%sNo answer yet", g_n > 1 ? b->a.name : "");
         if (g_n > 1)
             snprintf(title, sizeof(title), "%.80s: No answer yet", b->a.name);
-        notify(title, b->fu_subj[0] ? b->fu_subj : "(no subject)", b->a.index, 0);
+        notify(title, b->fu_subj[0] ? b->fu_subj : "(no subject)", b->a.index, 0, b->a.color);
     }
     if (ok)
         fu_drop(key, b->fu_id);
@@ -456,7 +458,7 @@ static void on_looked(struct imap *im, bool ok, const char *text, const struct i
         snprintf(title, sizeof(title), "%s%s%.100s", at, *at ? ": " : "New mail from ", who);
     else
         snprintf(title, sizeof(title), "%s%s%d new messages", at, *at ? ": " : "", n);
-    notify(title, n == 1 ? what : list, b->a.index, newest);
+    notify(title, n == 1 ? what : list, b->a.index, newest, b->a.color);
 }
 
 static void look(struct box *b)

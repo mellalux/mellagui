@@ -2215,7 +2215,7 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         lm_secure_zero(buf, sizeof(buf));
         return ok;
     }
-    case K_NOTIFY: {                                    /* "title<TAB>body<TAB>milliseconds[<TAB>mail/ACCOUNT/UID]" */
+    case K_NOTIFY: {                                    /* "title<TAB>body<TAB>milliseconds[<TAB>mail/ACCOUNT/UID[/RRGGBB]]" */
         char tmp[400];
         snprintf(tmp, sizeof(tmp), "%s", val);
         char *tab1 = strchr(tmp, '\t'), *tab2 = tab1 ? strchr(tab1 + 1, '\t') : NULL;
@@ -2228,10 +2228,11 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         if (ms < 0 || ms > 600000)
             return false;
         const char *tab3 = tab2 ? strchr(tab2 + 1, '\t') : NULL;
-        int acct = 0, end = 0;
-        unsigned uid = 0;
-        if (tab3 && sscanf(tab3 + 1, "mail/%d/%u%n", &acct, &uid, &end) == 2 && end && !tab3[1 + end] && acct >= 0 && acct < 100 && uid)
-            lm_wm_notify_mail(srv->wm, tmp, tab1 + 1, ms, acct, uid);
+        int acct = 0, end = 0, end2 = 0;
+        unsigned uid = 0, rgb = 0;
+        if (tab3 && sscanf(tab3 + 1, "mail/%d/%u%n", &acct, &uid, &end) == 2 && end && acct >= 0 && acct < 100 && uid &&
+            (!tab3[1 + end] || (tab3[1 + end] == '/' && sscanf(tab3 + 2 + end, "%6x%n", &rgb, &end2) == 1 && end2 == 6 && !tab3[2 + end + end2])))
+            lm_wm_notify_mail(srv->wm, tmp, tab1 + 1, ms, acct, uid, rgb);
         else
             lm_wm_notify(srv->wm, tmp, tab1 + 1, ms);
         return true;

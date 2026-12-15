@@ -27523,7 +27523,7 @@ esac
         ctl.key(29, False)
         self.wait(lambda s: 'settings' in s)
 
-    def watch_run(self, every='200', **server):
+    def watch_run(self, every='200', mark='', **server):
         d = tempfile.mkdtemp(prefix='watch-', dir=tmp)
         drop, run, told = os.path.join(d, 'drop'), os.path.join(d, 'run'), os.path.join(d, 'told')
         cfg = os.path.join(d, 'cfg', 'mellagui')
@@ -27532,7 +27532,7 @@ esac
         port = self.server(FAKE_IMAP_DELIVER=drop, **server)
         conf = os.path.join(cfg, 'mail.conf')
         with open(conf, 'w') as f:
-            f.write('[Home]\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\n' % port)
+            f.write('[Home]\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\n' % port + mark)
         with open(os.open(os.path.join(cfg, 'mail-password'), os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
             f.write('secret\n')
         script = os.path.join(d, 'notify')
@@ -27574,7 +27574,7 @@ esac
         wait_for(lambda: said())
         self.assertEqual(said(), ['New mail from Kati|Lunch'])
         with open(told + '.act') as f:
-            self.assertRegex(f.read(), r'^mail/0/\d+\n$')
+            self.assertRegex(f.read(), r'^mail/0/\d+%s\n$' % ('/4a8be0' if mark else ''))
         time.sleep(0.6)
         self.assertEqual(len(said()), 1)                                # and it is told once
         p.terminate()
@@ -27593,6 +27593,9 @@ esac
             f.seek(0)
             f.write('notify=no\n' + text)
         self.assertEqual(p.wait(8), 0)
+
+    def test_the_watcher_tells_the_colour_of_the_account_with_a_notice(self):
+        self.watch_run(mark='color=6\n')
 
     def test_conversations_are_one_row(self):
         d = tempfile.mkdtemp(prefix='conv-', dir=tmp)
@@ -27879,6 +27882,27 @@ esac
         ctl.click(1024 - 100, 60)                                        # the card, top right
         st = self.wait(lambda s: s.get('cur', {}).get('uid') == '101')
         self.assertEqual(len([w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.mail']), 1)     # the open window got it: no second one
+
+    def test_a_notification_card_wears_the_colour_of_the_account(self):
+        self.launch()
+        self.online()
+        blue = (0x4a, 0x8b, 0xe0)
+
+        def stripe_colour_at_row(y):
+            ppm = ctl.dump(os.path.join(tmp, 'note-colour.ppm'))
+            return [x for x in range(600, 1024) if ppm.px(x, y) == blue]
+        subprocess.run([os.path.join(ROOT, 'build', 'mellagui-notify'), '-t', '0', '-a', 'mail/0/101', 'New mail', 'x'], check=True, timeout=10)
+        time.sleep(0.4)
+        self.assertEqual(stripe_colour_at_row(60), [])                  # an account without a colour: the theme's accent
+        ctl.click(1024 - 100, 60)                                       # (the card goes away with the click)
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '101')
+        subprocess.run([os.path.join(ROOT, 'build', 'mellagui-notify'), '-t', '0', '-a', 'mail/0/102/4a8be0', 'New mail', 'y'], check=True, timeout=10)
+        time.sleep(0.4)
+        xs = stripe_colour_at_row(60)
+        self.assertTrue(xs, 'the stripe of the card is the colour of the account')
+        self.assertLessEqual(max(xs) - min(xs), 3)                      # (a stripe of 3 px)
+        ctl.click(1024 - 100, 60)
+        self.wait(lambda s: s.get('cur', {}).get('uid') == '102')       # and it still opens its letter
 
     def test_a_start_for_a_notification_opens_that_letter(self):
         self.launch(args=('--open', '0', '102'))

@@ -388,9 +388,10 @@ void lm_wm_config_changed(struct lm_wm *wm);
 void lm_wm_key_capture(struct lm_wm *wm, bool on);
 bool lm_wm_key_capturing(const struct lm_wm *wm);
 const char *lm_wm_key_captured(const struct lm_wm *wm);
-/* As lm_wm_notify, and a left click on the card opens that letter: account `acct` (its place in mail.conf) and message `uid` of its INBOX. Numbers only: nothing
+/* As lm_wm_notify, and a left click on the card opens that letter: account `acct` (its place in mail.conf) and message `uid` of its INBOX; `rgb` (0 = none) is the
+ * account's colour mark, the stripe of the card. Numbers only: nothing
  * of a letter's words gets near a command. */
-void lm_wm_notify_mail(struct lm_wm *wm, const char *title, const char *body, int timeout_ms, int acct, uint32_t uid);
+void lm_wm_notify_mail(struct lm_wm *wm, const char *title, const char *body, int timeout_ms, int acct, uint32_t uid, uint32_t rgb);
 void lm_wm_notify(struct lm_wm *wm, const char *title, const char *body, int timeout_ms);
 /* A card now, even in "do not disturb", and not in the history (the answer to the user's own switch). */
 void lm_wm_notify_now(struct lm_wm *wm, const char *title, const char *body, int timeout_ms);
@@ -713,6 +714,7 @@ struct lm_notify_info {
     char title[LM_NOTIFY_COLS * 4 + 1];
     char line[LM_NOTIFY_LINES][LM_NOTIFY_COLS * 4 + 1];
     int nlines;
+    uint32_t rgb;                       /* the colour of the stripe at the left (0 = the theme's accent) */
 };
 
 /*

@@ -915,7 +915,8 @@ static void add_messages(struct app *a, const struct imap_reply *r)
         a->ms = nm;
         a->ms[a->nms++] = m;
     }
-    qsort(a->ms, (size_t)a->nms, sizeof(*a->ms), cmp_uid_desc);
+    if (a->nms > 1)
+        qsort(a->ms, (size_t)a->nms, sizeof(*a->ms), cmp_uid_desc);
     if (keep) {
         a->msel = find_uid(a, keep);
     }
@@ -1179,7 +1180,8 @@ static void on_list(struct imap *im, bool ok, const char *text, const struct ima
         free(fo);
         return;
     }
-    qsort(fo, (size_t)n, sizeof(*fo), folder_cmp);
+    if (n > 1)
+        qsort(fo, (size_t)n, sizeof(*fo), folder_cmp);
     free(a->fo);
     a->fo = fo;
     a->nfo = n;
@@ -2319,7 +2321,8 @@ static void on_search(struct imap *im, bool ok, const char *text, const struct i
         }
     }
     if (n) {
-        qsort(uid, (size_t)n, sizeof(*uid), cmp_u32_desc);
+        if (n > 1)
+            qsort(uid, (size_t)n, sizeof(*uid), cmp_u32_desc);
         int show = LM_MIN(n, FIND_MAX);
         char set[FIND_MAX * 11 + 1];
         size_t at = 0;
@@ -2600,7 +2603,8 @@ static void uni_select(struct app *a, int role)
         free(m);
         free(own);
     }
-    qsort(all, (size_t)n, sizeof(*all), um_newer);
+    if (n > 1)
+        qsort(all, (size_t)n, sizeof(*all), um_newer);              /* (never with a NULL list: nothing was kept) */
     int total = n;
     if (n > UNI_MAX)
         n = UNI_MAX;
@@ -6810,7 +6814,8 @@ static void on_g_search(struct imap *im, bool ok, const char *text, const struct
         g_step(a);
         return;
     }
-    qsort(all, (size_t)na, sizeof(*all), cmp_u32_desc);
+    if (na > 1)
+        qsort(all, (size_t)na, sizeof(*all), cmp_u32_desc);
     int n = LM_MIN(na, GS_EACH);
     char set[GS_EACH * 11 + 1];
     size_t at = 0;
@@ -8277,7 +8282,7 @@ static void print_page(struct app *a, const char *printer)
     int total = mh_height(&a->mh), np = LM_CLAMP((total + PRINT_H - 1) / PRINT_H, 1, PRINT_PAGES);
     int pw = PRINT_W * sc, ph = PRINT_H * sc;
     uint32_t *buf = malloc((size_t)pw * (size_t)ph * 4);
-    char names[PRINT_PAGES][PATH_MAX + 16];
+    char names[PRINT_PAGES][PATH_MAX + 32];
     int made = 0;
     for (int k = 0; buf && k < np; k++) {
         hv_paint(a->mh.doc, buf, pw, ph, k * PRINT_H);

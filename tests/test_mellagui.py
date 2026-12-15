@@ -26960,13 +26960,14 @@ esac
         time.sleep(0.5)
         time.sleep(0.5)
         self.chord(29, KEYCODES['1'])
+        self.wait(lambda s: s['accounts']['cur'] == '0' and s['state']['phase'] == 'online' and s['state']['loading'] == '0' and s['msgs'])
         time.sleep(0.7)
-        self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['loading'] == '0' and s['msgs'])
         st = self.state()
         self.click(st['allrow'][0] + 40, st['allrow'][1] + st['allrow'][3] // 2)          # (folds)
         self.click(st['allrow'][0] + 40, st['allrow'][1] + st['allrow'][3] // 2)
         st = self.wait(lambda s: s['state']['nmsgs'] == '12' and any(m['frm'].startswith('[Second]') for m in s['msgs']))
-        u = st['unirow'][1]                                             # Sent: one letter of each account
+        time.sleep(0.6)                                                 # (a double click is two clicks close in time: the second of the fold above must be over)
+        u = self.state()['unirow'][1]                                   # Sent: one letter of each account
         self.click(u[1] + 40, u[2] + u[4] // 2)
         st = self.wait(lambda s: s['state']['nmsgs'] == '0' and s['state']['prompt'] == 'none' and s['state']['folder'] == '-1')
         u = self.state()['unirow'][0]

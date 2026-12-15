@@ -35,6 +35,7 @@
 #include "keymap.h"
 #include "lock.h"
 #include "metrics.h"
+#include "printers.h"
 #include "settingshelp.h"
 #include "uikit.h"
 #include "util.h"
@@ -231,8 +232,61 @@ static int selftest_fail;
 
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "selftest: %s:%d: %s\n", __FILE__, __LINE__, #cond); selftest_fail++; } } while (0)
 
+static void printers_selftest(void)
+{
+    struct pr_printer p[PR_MAX];
+    const char *lp = "printer Office is idle.  enabled since Tue 01 Dec 2026\nprinter Lab now printing Lab-7.  enabled since Tue 01 Dec 2026\n"
+                     "printer Old disabled since Tue 01 Dec 2026 -\n\tPaused\n";
+    const char *lv = "device for Office: ipp://10.0.0.5/ipp/print\ndevice for Lab: usb://HP/LaserJet\ndevice for Old: socket://10.0.0.9\n";
+    const char *lo = "Lab-7  mella  1024  Tue 01 Dec 2026\nLab-8  mella  2048  Tue 01 Dec 2026\nOffice-1 x 1 d\n";
+    int n = pr_parse(lp, lv, "system default destination: Lab\n", lo, p, PR_MAX);
+    CHECK(n == 3 && !strcmp(p[0].name, "Office") && p[0].enabled && !strcmp(p[0].state, "idle"));
+    CHECK(!strcmp(p[1].state, "printing") && p[1].is_default && p[1].jobs == 2 && !p[0].is_default && p[0].jobs == 1);
+    CHECK(!p[2].enabled && !strcmp(p[2].state, "paused") && !strcmp(p[2].uri, "socket://10.0.0.9"));
+    CHECK(pr_parse("lpstat: No destinations added.\n", NULL, "no system default destination\n", NULL, p, PR_MAX) == 0);
+    struct pr_found f[8];
+    n = pr_parse_found("network socket\nnetwork dnssd://HP%20Laser%20400._ipp._tcp.local/?uuid=1\ndirect usb://Brother/HL?serial=1\n"
+                       "network dnssd://HP%20Laser%20400._ipp._tcp.local/?uuid=1\nserial serial:/dev/ttyS0\n", f, 8);
+    CHECK(n == 2 && !strcmp(f[0].label, "HP Laser 400") && !strncmp(f[1].uri, "usb://", 6));
+    char uri[100];
+    CHECK(pr_addr_uri(" 192.168.50.212 ", uri, sizeof(uri)) && !strcmp(uri, "ipp://192.168.50.212/ipp/print"));
+    CHECK(pr_addr_uri("ipps://p.local/ipp/print", uri, sizeof(uri)) && !strcmp(uri, "ipps://p.local/ipp/print"));
+    CHECK(!pr_addr_uri("", uri, sizeof(uri)) && !pr_addr_uri("a b", uri, sizeof(uri)) && !pr_addr_uri("file:///etc/passwd", uri, sizeof(uri)) &&
+          !pr_addr_uri("x;rm", uri, sizeof(uri)) && !pr_addr_uri("ipp://", uri, sizeof(uri)));
+    CHECK(!strcmp(p[0].msg, "") || p[0].msg[0]);
+    {
+        struct pr_printer q[2];
+        int qn = pr_parse("printer A now printing A-1.  enabled since x\n\tConnected to printer.\n\tother\nprinter B is idle.  enabled since y\n", NULL, NULL, NULL, q, 2);
+        pr_parse_alerts("printer A now printing A-1.  enabled since x\n\tAlerts: other-error,cups-pki-expired\nprinter B is idle.\n\tAlerts: none\n", q, qn);
+        char t[200];
+        pr_alerts_text(q[0].alerts, t, sizeof(t));
+        CHECK(qn == 2 && !strcmp(q[0].msg, "Connected to printer.") && !q[1].msg[0] && !q[1].alerts[0]);
+        CHECK(strstr(t, "reports an error") && strstr(t, "certificate has expired"));
+    }
+    struct pr_driver dr[3];
+    int tot = 0;
+    const char *dl = "everywhere IPP Everywhere\ndrv:///sample.drv/generic.ppd Generic PostScript Printer\nlsb/usr/cnijfilter2/canon-ts3100.ppd Canon TS3100 series\n";
+    CHECK(pr_parse_drivers(dl, "canon ts3100", dr, 3, &tot) == 1 && tot == 1 && !strncmp(dr[0].model, "lsb/", 4) && !strcmp(dr[0].text, "Canon TS3100 series"));
+    CHECK(pr_parse_drivers(dl, "", dr, 2, &tot) == 2 && tot == 3 && pr_parse_drivers(dl, "epson", dr, 3, &tot) == 0 && tot == 0);
+    struct pr_job j[4];
+    CHECK(pr_parse_jobs(lo, "Lab", j, 4) == 2 && !strcmp(j[0].id, "Lab-7") && !strcmp(j[1].user, "mella") && !strcmp(j[0].size, "1024"));
+    CHECK(pr_parse_jobs(lo, NULL, j, 4) == 3 && pr_parse_jobs(lo, "La", j, 4) == 0);
+    char nm[PR_NAME_MAX];
+    pr_name_from(f[0].label, nm, sizeof(nm));
+    CHECK(!strcmp(nm, "HP_Laser_400") && pr_name_ok(nm) && !pr_name_ok("a b") && !pr_name_ok("") && !pr_name_ok("x;y"));
+    char out[64];
+    const char *echo[] = { "echo", "hi", NULL };
+    CHECK(pr_run(echo, out, sizeof(out), 5) == 0 && !strcmp(out, "hi\n"));
+    const char *fl[] = { "false", NULL };
+    CHECK(pr_run(fl, out, sizeof(out), 5) == 1);
+    signal(SIGCHLD, SIG_IGN);                           /* as the panel runs: the status must still come */
+    CHECK(pr_run(fl, out, sizeof(out), 5) == 1 && pr_run(echo, out, sizeof(out), 5) == 0);
+    signal(SIGCHLD, SIG_DFL);
+}
+
 static int selftest(void)
 {
+    printers_selftest();
     struct idlist l;
     char buf[64];
     idlist_parse(&l, "us,ee");
@@ -330,8 +384,8 @@ static int selftest(void)
 #define MAX_KV 220
 #define VALUE_MAX 3300          /* longest value (the lists of resolutions / sound outputs) */
 
-enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, N_PAGES };
-static const char *const PAGE_NAMES[N_PAGES] = { "Input", "Accessibility", "Desktop", "Display", "Sound", "Security", "Screensaver", "Config", "Keys", "Themes", "Dock", "Clock", "Night", "Assistant" };
+enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, PAGE_PRINTERS, N_PAGES };
+static const char *const PAGE_NAMES[N_PAGES] = { "Input", "Accessibility", "Desktop", "Display", "Sound", "Security", "Screensaver", "Config", "Keys", "Themes", "Dock", "Clock", "Night", "Assistant", "Printers" };
 
 #define NOTE_SIZE 0.8                                     /* fine print is 80 % of the normal size ... */
 #define NOTE_LINE_H 14                                  /* ... on lines 14 px apart */
@@ -415,7 +469,7 @@ struct app {
     int menu_widget;                    /* the field whose right-click menu is showing, -1 none */
     int sel_widget;                     /* the field in which the left button is down (a selection is being dragged), -1 none */
     /* Menu page: the two fields below the entry list ([0] name, [1] command) and the entry they edit (-1 = a new one) */
-    char input[7][1024];                /* [2] = the action of the Keys page, [3] = the colour (#rrggbb) of the Colours page,
+    char input[8][1024];                /* [2] = the action of the Keys page, [3] = the colour (#rrggbb) of the Colours page,
                                          * [4] [5] [6] = name, icon and command of a Dock button */
     /* Keys page: the shortcut being edited (kcombo from "Record", input[2] its action), the row it came from, and the capture state */
     char kcombo[64];
@@ -437,6 +491,23 @@ struct app {
     int mpage, mpend, mpend_val;
     /* Security page: a form that is sent in one piece by "Apply" (the compositor needs the current secret for any change) */
     char pw[4][LM_LOCK_MAX_SECRET + 1]; /* current / new / repeat; [3] = the Assistant page's API key (a different form, sent by its own button) */
+    /* Printers page: what CUPS says (asked when the page opens and after every action), the row chosen, the devices found */
+    struct pr_printer pr[PR_MAX];
+    int npr, prsel;
+    bool pr_addr_view;                  /* typing the address of a printer */
+    bool pr_drv_view;                   /* choosing a driver (for a found device, or for a printer that is there) */
+    bool pr_drv_new;                    /* ... for a new printer (else a change of the chosen one's driver) */
+    char pr_drv_name[PR_NAME_MAX], pr_drv_uri[200];
+    char *pr_drv_text;                  /* the whole of `lpinfo -m`, asked once (malloc) */
+    struct pr_driver pd[6];
+    int npd, pd_total;
+    bool pr_jobs_view;                  /* the jobs of the chosen printer instead of the list */
+    struct pr_job pj[12];
+    int npj;
+    struct pr_found pf[8];
+    int npf;
+    bool pr_cups;                       /* lpstat is there */
+    char pr_msg[200];
     char ai_msg[96];                    /* the Assistant page: what the last Save key / Remove key did */
     int side_top;                       /* the list of tabs at the left: how many pixels it is scrolled (it has a scroll bar when it does not fit) */
     bool side_drag;                     /* ... the thumb of that bar is held */
@@ -2003,6 +2074,7 @@ static void build_theme(struct app *a, int x, int y, int w)
 
 /* Assistant: whether programs may ask Claude, and the key they ask with. Plain files of the user's own (aiconf.h): the programs read them
  * themselves, the compositor never sees the key. */
+static void build_printers(struct app *a, int x, int y, int w);
 static void build_assistant(struct app *a, int x, int y, int w)
 {
     add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Assistant (Claude)");
@@ -2087,6 +2159,7 @@ static void build(struct app *a)
     case PAGE_CLOCK: build_clock(a, x, y, w); break;
     case PAGE_NIGHT: build_night(a, x, y, w); break;
     case PAGE_AI: build_assistant(a, x, y, w); break;
+    case PAGE_PRINTERS: build_printers(a, x, y, w); break;
     default: build_desktop(a, x, y, w); break;
     }
     attach_help(a, x, w);
@@ -2689,6 +2762,283 @@ static void slider_drag_to(struct app *a, int idx, double x)
 }
 
 /* Starts another MellaGUI program next to this one (the monitor panel); it is not waited for. */
+static void launch_sibling(const char *name, const char *arg, const char *arg2);
+
+static void printers_refresh(struct app *a)
+{
+    char p[4096], v[4096], d[256], o[4096];
+    a->pr_cups = pr_available();
+    a->npr = 0;
+    if (!a->pr_cups)
+        return;
+    const char *cp[] = { "lpstat", "-p", NULL }, *cv[] = { "lpstat", "-v", NULL }, *cd[] = { "lpstat", "-d", NULL }, *co[] = { "lpstat", "-o", NULL };
+    pr_run(cp, p, sizeof(p), 5);
+    pr_run(cv, v, sizeof(v), 5);
+    pr_run(cd, d, sizeof(d), 5);
+    pr_run(co, o, sizeof(o), 5);
+    a->npr = pr_parse(p, v, d, o, a->pr, PR_MAX);
+    {
+        char l[16384];
+        const char *cl[] = { "lpstat", "-l", "-p", NULL };
+        pr_run(cl, l, sizeof(l), 5);
+        pr_parse_alerts(l, a->pr, a->npr);
+    }
+    if (a->prsel >= a->npr)
+        a->prsel = a->npr - 1;
+    a->npj = a->prsel >= 0 ? pr_parse_jobs(o, a->pr[a->prsel].name, a->pj, 12) : 0;
+    if (!a->npj)
+        a->pr_jobs_view = false;
+}
+
+/* run one CUPS command, say what came of it, and look again */
+static void printers_do(struct app *a, const char *const *argv, const char *ok)
+{
+    char out[190];
+    int jobs_before = a->npj;
+    int st = pr_run(argv, out, sizeof(out), 15);
+    out[strcspn(out, "\n")] = 0;
+    if (st == 0)
+        snprintf(a->pr_msg, sizeof(a->pr_msg), "%s", ok);
+    else if (strstr(out, "Forbidden"))
+        snprintf(a->pr_msg, sizeof(a->pr_msg), "Forbidden: you are not in the lpadmin group (sudo usermod -aG lpadmin $USER, then log in again).");
+    else
+        snprintf(a->pr_msg, sizeof(a->pr_msg), "%s", st < 0 ? "CUPS did not answer in time." : out[0] ? out : "CUPS refused it.");
+    printers_refresh(a);
+    if (st == 0 && !strcmp(argv[0], "cancel")) {            /* a job that is being printed goes only when the filter lets go of it: look again for a few seconds */
+        int left = !strcmp(argv[1], "-a") ? 0 : jobs_before - 1;
+        for (int i = 0; i < 10 && a->npj > left; i++) {
+            usleep(400000);
+            printers_refresh(a);
+        }
+        if (a->npj > left)
+            snprintf(a->pr_msg, sizeof(a->pr_msg), "CUPS was told to cancel it, but the printer still holds it. Try again in a moment.");
+    }
+    a->win.redraw = true;
+}
+
+static void printers_drv_search(struct app *a)
+{
+    if (!a->pr_drv_text) {
+        size_t cap = 4u << 20;
+        a->pr_drv_text = malloc(cap);
+        if (!a->pr_drv_text)
+            return;
+        const char *c[] = { "lpinfo", "-m", NULL };
+        if (pr_run(c, a->pr_drv_text, cap, 40) != 0) {
+            snprintf(a->pr_msg, sizeof(a->pr_msg), "Could not list the drivers (lpinfo needs the rights of a CUPS administrator).");
+            free(a->pr_drv_text);
+            a->pr_drv_text = NULL;
+            a->npd = a->pd_total = 0;
+            return;
+        }
+    }
+    a->npd = pr_parse_drivers(a->pr_drv_text, a->input[0], a->pd, 6, &a->pd_total);
+    a->pr_msg[0] = 0;
+}
+
+static void printers_drv_open(struct app *a, bool fresh, const char *name, const char *uri, const char *hint)
+{
+    a->pr_drv_view = true;
+    a->pr_drv_new = fresh;
+    snprintf(a->pr_drv_name, sizeof(a->pr_drv_name), "%s", name);
+    snprintf(a->pr_drv_uri, sizeof(a->pr_drv_uri), "%s", uri);
+    snprintf(a->input[0], sizeof(a->input[0]), "%.*s", (int)strcspn(hint, " _-"), hint);
+    a->npd = a->pd_total = 0;
+    a->pr_msg[0] = 0;
+    printers_drv_search(a);
+}
+
+/* use a driver ("everywhere" = none, the printer tells what it can) */
+static void printers_drv_use(struct app *a, const char *model)
+{
+    char *argv[12];
+    int n = 0;
+    argv[n++] = "lpadmin";
+    argv[n++] = "-p";
+    argv[n++] = a->pr_drv_name;
+    argv[n++] = "-E";
+    if (a->pr_drv_new) {
+        argv[n++] = "-v";
+        argv[n++] = a->pr_drv_uri;
+    }
+    argv[n++] = "-m";
+    argv[n++] = (char *)model;
+    argv[n] = NULL;
+    printers_do(a, (const char *const *)argv, a->pr_drv_new ? "The printer is added." : "The driver is changed.");
+    a->pr_drv_view = false;
+    a->npf = 0;
+}
+
+/* the address typed: ask the printer what it is (ipptool, when there is one) and go on to the driver */
+static void printers_addr_next(struct app *a)
+{
+    char uri[200], out[4096], name[PR_NAME_MAX] = "", host[64];
+    if (!pr_addr_uri(a->input[1], uri, sizeof(uri))) {
+        snprintf(a->pr_msg, sizeof(a->pr_msg), "That is not an address (an IP number, a name like printer.local, or ipp://...).");
+        return;
+    }
+    const char *tool[] = { "ipptool", "-tv", uri, "get-printer-attributes.test", NULL };
+    char hint[96] = "";
+    if (pr_run(tool, out, sizeof(out), 8) == 0) {
+        const char *m = strstr(out, "printer-make-and-model (textWithoutLanguage) = ");
+        if (m) {
+            m += strlen("printer-make-and-model (textWithoutLanguage) = ");
+            snprintf(hint, sizeof(hint), "%.*s", (int)strcspn(m, "\r\n"), m);
+            pr_name_from(hint, name, sizeof(name));
+        }
+    } else {
+        snprintf(a->pr_msg, sizeof(a->pr_msg), "Nothing answered at that address (or ipptool is not installed): going on anyway.");
+    }
+    if (!name[0]) {
+        const char *h = strstr(uri, "://") + 3;
+        snprintf(host, sizeof(host), "%.*s", (int)strcspn(h, "/:"), h);
+        pr_name_from(host, name, sizeof(name));
+        snprintf(hint, sizeof(hint), "%s", "");
+    }
+    a->pr_addr_view = false;
+    printers_drv_open(a, true, name, uri, hint[0] ? hint : "");
+}
+
+static void build_printers(struct app *a, int x, int y, int w)
+{
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Printers");
+    y += ROW_H;
+    if (!a->pr_cups) {
+        add_note(a, x, y, w, "CUPS is not installed (there is no lpstat). Install it (cups, and cups-filters for driverless printing), then press Refresh.");
+        y += 3 * ROW_H;
+        add_button(a, x, y, 110, "Refresh", "pr-refresh");
+        return;
+    }
+    if (a->pr_addr_view) {
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "The printer's address");
+        y += ROW_H;
+        struct widget *f = add(a, W_INPUT, (struct rect){ x, y, w - 88, 26 }, "192.168.1.50, printer.local or ipp://...");
+        snprintf(f->arg, sizeof(f->arg), "1");
+        add_button(a, x + w - 80, y, 80, "Next", "pr-addr-next")->r.h = 26;
+        y += ROW_H + 6;
+        add_button(a, x, y, 100, "Back", "pr-addr-back");
+        y += ROW_H + 6;
+        if (a->pr_msg[0]) {
+            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, a->pr_msg);
+            y += ROW_H;
+        }
+        add_note(a, x, y, w, "Use this when Find printers does not show it. Give the printer a fixed address in your router so it does not change.");
+        return;
+    }
+    if (a->pr_drv_view) {
+        char t[160];
+        snprintf(t, sizeof(t), "Driver for %s", a->pr_drv_name);
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, t);
+        y += ROW_H;
+        add_button(a, x, y, w, "No driver: the printer tells what it can (IPP Everywhere)", "pr-drv-none");
+        y += ROW_H + 6;
+        struct widget *f = add(a, W_INPUT, (struct rect){ x, y, w - 88, 26 }, "search the drivers: make and model");
+        snprintf(f->arg, sizeof(f->arg), "0");
+        add_button(a, x + w - 80, y, 80, "Search", "pr-drv-search")->r.h = 26;
+        y += ROW_H + 4;
+        for (int i = 0; i < a->npd; i++) {
+            struct widget *b = add_button(a, x, y, w, a->pd[i].text, "pr-drv-use");
+            snprintf(b->arg, sizeof(b->arg), "%d", i);
+            y += ROW_H;
+        }
+        if (a->pd_total > a->npd) {
+            snprintf(t, sizeof(t), "%d more match: add words to the search.", a->pd_total - a->npd);
+            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, t);
+            y += ROW_H;
+        } else if (!a->npd && a->pr_drv_text) {
+            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "No driver matches. Install one (printer-driver-gutenprint, the maker's) and search again.");
+            y += ROW_H;
+        }
+        y += 4;
+        add_button(a, x, y, 100, "Back", "pr-drv-back");
+        y += ROW_H + 4;
+        if (a->pr_msg[0])
+            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, a->pr_msg);
+        return;
+    }
+    if (a->pr_jobs_view && a->prsel >= 0 && a->prsel < a->npr) {
+        char t[160];
+        snprintf(t, sizeof(t), "Jobs of %s", a->pr[a->prsel].name);
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, t);
+        y += ROW_H;
+        for (int i = 0; i < a->npj; i++) {
+            snprintf(t, sizeof(t), "x  %s  %s  %s bytes  %s", a->pj[i].id, a->pj[i].user, a->pj[i].size, a->pj[i].when);
+            struct widget *b = add_button(a, x, y, w, t, "pr-jobcancel");
+            snprintf(b->arg, sizeof(b->arg), "%d", i);
+            y += ROW_H;
+        }
+        y += 6;
+        add_button(a, x, y, 100, "Back", "pr-back");
+        add_button(a, x + 110, y, 130, "Cancel all", "pr-cancel");
+        y += ROW_H + 6;
+        if (a->pr_msg[0]) {
+            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, a->pr_msg);
+            y += ROW_H;
+        }
+        add_note(a, x, y, w, "Press a job to cancel it.");
+        return;
+    }
+    if (!a->npr) {
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "No printers are set up yet.");
+        y += ROW_H;
+    }
+    for (int i = 0; i < a->npr && i < 6; i++) {                 /* an accordion: a printer's row opens its details under it */
+        const struct pr_printer *p = &a->pr[i];
+        bool open = i == a->prsel;
+        char t[200], jobs[24] = "";
+        if (p->jobs)
+            snprintf(jobs, sizeof(jobs), ", %d job%s", p->jobs, p->jobs == 1 ? "" : "s");
+        snprintf(t, sizeof(t), "%s%s  -  %s%s", p->name, p->is_default ? " (default)" : "", p->state, jobs);
+        struct widget *b = add_button(a, x, y, w - 36, t, "pr-sel");
+        snprintf(b->arg, sizeof(b->arg), "%d", i);
+        struct widget *c = add_button(a, x + w - 32, y, 32, open ? "^" : "v", "pr-sel");
+        snprintf(c->arg, sizeof(c->arg), "%d", i);
+        y += ROW_H;
+        if (!open)
+            continue;
+        int ix = x + 16, iw = w - 16;
+        snprintf(t, sizeof(t), "%s", p->uri[0] ? p->uri : "device unknown");
+        add(a, W_LABEL, (struct rect){ ix, y, iw, ROW_H }, t);
+        y += ROW_H;
+        char st[300], al[200];
+        pr_alerts_text(p->alerts, al, sizeof(al));
+        snprintf(st, sizeof(st), "Status: %s%s%s", p->msg[0] ? p->msg : p->state, al[0] ? " - " : "", al);
+        add(a, W_LABEL, (struct rect){ ix, y, iw, ROW_H }, st);
+        y += ROW_H;
+        add_button(a, ix, y, 130, "Make default", "pr-default");
+        add_button(a, ix + 140, y, 90, p->enabled ? "Pause" : "Resume", "pr-pause");
+        add_button(a, ix + 240, y, 110, "Test page", "pr-test");
+        y += ROW_H;
+        char jb[32];
+        snprintf(jb, sizeof(jb), "Jobs (%d)", p->jobs);
+        add_button(a, ix, y, 130, jb, "pr-jobs");
+        add_button(a, ix + 140, y, 90, "Remove", "pr-remove");
+        add_button(a, ix + 240, y, 110, "Driver...", "pr-drv-change");
+        y += ROW_H + 6;
+    }
+    y += 4;
+    add_button(a, x, y, 100, "Refresh", "pr-refresh");
+    add_button(a, x + 110, y, 150, "Find printers", "pr-find");
+    y += ROW_H;
+    add_button(a, x, y, 170, "Add by address", "pr-addr");
+    y += ROW_H + 4;
+    for (int i = 0; i < a->npf && i < 4; i++) {
+        char t[200];
+        snprintf(t, sizeof(t), "Add: %s", a->pf[i].label);
+        struct widget *b = add_button(a, x, y, w, t, "pr-add");
+        snprintf(b->arg, sizeof(b->arg), "%d", i);
+        y += ROW_H;
+    }
+    if (a->pr_msg[0]) {
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, a->pr_msg);
+        y += ROW_H;
+    }
+    y += 6;
+    add_note(a, x, y, w,
+             "Printers are found on the network (Bonjour / IPP) or on USB and added without a driver file (IPP Everywhere). Adding, pausing and removing "
+             "need the rights of a CUPS administrator (the lpadmin group); the default printer is your own choice (~/.cups/lpoptions).");
+}
+
 static void launch_sibling(const char *name, const char *arg, const char *arg2)
 {
     pid_t pid = fork();
@@ -2834,6 +3184,14 @@ static void page_save(enum page page)
 static void page_enter(struct app *a, enum page page)
 {
     a->page = page;
+    if (page == PAGE_PRINTERS) {
+        a->pr_msg[0] = 0;
+        a->npf = 0;
+        a->pr_jobs_view = a->pr_drv_view = a->pr_addr_view = false;
+        printers_refresh(a);
+        a->prsel = a->npr == 1 ? 0 : -1;
+        printers_refresh(a);
+    }
     a->win.redraw = true;
     if (page == PAGE_SOUND)
         send_set(a, "audio-rescan", "1");               /* ask `pactl` again: devices come and go */
@@ -2908,6 +3266,85 @@ static void activate(struct app *a, int idx)
         } else if (!strcmp(w->key, "ai-forget")) {
             aiconf_key_forget();
             snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", "The key is removed.");
+            a->win.redraw = true;
+        } else if (!strncmp(w->key, "pr-", 3)) {
+            const char *name = a->prsel >= 0 && a->prsel < a->npr ? a->pr[a->prsel].name : "";
+            if (!strcmp(w->key, "pr-refresh")) {
+                a->pr_msg[0] = 0;
+                printers_refresh(a);
+            } else if (!strcmp(w->key, "pr-sel")) {
+                a->prsel = a->prsel == atoi(w->arg) ? -1 : atoi(w->arg);          /* the open one closes */
+                printers_refresh(a);
+            } else if (!strcmp(w->key, "pr-jobs")) {
+                printers_refresh(a);
+                a->pr_jobs_view = a->npj > 0;
+                a->pr_msg[0] = 0;
+                if (!a->npj)
+                    snprintf(a->pr_msg, sizeof(a->pr_msg), "No jobs are waiting.");
+            } else if (!strcmp(w->key, "pr-back")) {
+                a->pr_jobs_view = false;
+            } else if (!strcmp(w->key, "pr-jobcancel")) {
+                int i = atoi(w->arg);
+                if (i >= 0 && i < a->npj) {
+                    char id[sizeof(a->pj[0].id)];
+                    snprintf(id, sizeof(id), "%s", a->pj[i].id);
+                    const char *c[] = { "cancel", id, NULL };
+                    printers_do(a, c, "The job is cancelled.");
+                }
+            } else if (!strcmp(w->key, "pr-find")) {
+                char out[8192];
+                const char *c[] = { "lpinfo", "-v", NULL };
+                int st = pr_run(c, out, sizeof(out), 20);
+                a->npf = st == 0 ? pr_parse_found(out, a->pf, 8) : 0;
+                snprintf(a->pr_msg, sizeof(a->pr_msg), "%s", st != 0 ? "Could not look for printers (lpinfo needs the rights of a CUPS administrator)." :
+                         a->npf ? "Choose one to add." : "No new printers were found.");
+            } else if (!strcmp(w->key, "pr-addr")) {
+                a->pr_addr_view = true;
+                a->pr_msg[0] = 0;
+            } else if (!strcmp(w->key, "pr-addr-back")) {
+                a->pr_addr_view = false;
+                a->pr_msg[0] = 0;
+            } else if (!strcmp(w->key, "pr-addr-next")) {
+                printers_addr_next(a);
+            } else if (!strcmp(w->key, "pr-add")) {
+                int i = atoi(w->arg);
+                if (i >= 0 && i < a->npf) {
+                    char nm[PR_NAME_MAX];
+                    pr_name_from(a->pf[i].label, nm, sizeof(nm));
+                    printers_drv_open(a, true, nm, a->pf[i].uri, a->pf[i].label);
+                }
+            } else if (name[0] && !strcmp(w->key, "pr-drv-change")) {
+                printers_drv_open(a, false, name, a->pr[a->prsel].uri, name);
+            } else if (!strcmp(w->key, "pr-drv-none")) {
+                printers_drv_use(a, "everywhere");
+            } else if (!strcmp(w->key, "pr-drv-search")) {
+                printers_drv_search(a);
+            } else if (!strcmp(w->key, "pr-drv-back")) {
+                a->pr_drv_view = false;
+                a->pr_msg[0] = 0;
+            } else if (!strcmp(w->key, "pr-drv-use")) {
+                int i = atoi(w->arg);
+                if (i >= 0 && i < a->npd) {
+                    char model[sizeof(a->pd[0].model)];
+                    snprintf(model, sizeof(model), "%s", a->pd[i].model);
+                    printers_drv_use(a, model);
+                }
+            } else if (name[0] && !strcmp(w->key, "pr-default")) {
+                const char *c[] = { "lpoptions", "-d", name, NULL };
+                printers_do(a, c, "It is your default printer now.");
+            } else if (name[0] && !strcmp(w->key, "pr-pause")) {
+                const char *c[] = { a->pr[a->prsel].enabled ? "cupsdisable" : "cupsenable", name, NULL };
+                printers_do(a, c, a->pr[a->prsel].enabled ? "Paused." : "Resumed.");
+            } else if (name[0] && !strcmp(w->key, "pr-test")) {
+                const char *c[] = { "lp", "-d", name, "/usr/share/cups/data/testprint", NULL };
+                printers_do(a, c, "The test page was sent.");
+            } else if (name[0] && !strcmp(w->key, "pr-cancel")) {
+                const char *c[] = { "cancel", "-a", name, NULL };
+                printers_do(a, c, "The jobs are cancelled.");
+            } else if (name[0] && !strcmp(w->key, "pr-remove")) {
+                const char *c[] = { "lpadmin", "-x", name, NULL };
+                printers_do(a, c, "The printer is removed.");
+            }
             a->win.redraw = true;
         } else if (!strcmp(w->key, "sec-lock")) {
             send_set(a, "lock-now", "1");
@@ -3598,7 +4035,7 @@ static char *field_buffer(struct app *a, const struct widget *f, size_t *max)
 {
     if (f->kind == W_INPUT) {
         int which = atoi(f->arg);
-        *max = which == 4 ? 64 : which == 2 || which == 5 ? 250 : which == 3 ? 12 : sizeof(a->input[1]);
+        *max = which == 0 ? 80 : which == 4 ? 64 : which == 2 || which == 5 ? 250 : which == 3 ? 12 : sizeof(a->input[1]);
         return a->input[which];
     }
     if (f->kind == W_FIELD) {
@@ -3687,7 +4124,11 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             a->win.redraw = true;
         } else if (f && f->kind == W_INPUT) {
             if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
-                if (atoi(f->arg) == 3)
+                if (atoi(f->arg) == 1) {
+                    printers_addr_next(a);
+                } else if (atoi(f->arg) == 0) {
+                    printers_drv_search(a);
+                } else if (atoi(f->arg) == 3)
                     colour_apply(a);
                 else if (atoi(f->arg) == 2)
                     keys_put(a);

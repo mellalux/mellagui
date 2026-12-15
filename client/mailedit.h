@@ -46,7 +46,14 @@ struct me_elem {
 struct me_table {
     int rows, cols;
     char (*cell)[ME_CELL];              /* rows * cols, row by row */
+    uint8_t *fmt;                       /* the looks of each cell (ME_CF_*) */
 };
+
+#define ME_CF_BOLD 1
+#define ME_CF_ITALIC 2
+#define ME_CF_ALIGN(f) (((f) >> 2) & 3)         /* 0 left, 1 centre, 2 right */
+#define ME_CF_SHADE(f) (((f) >> 4) & 7)         /* 0 none, 1 .. ME_SHADES a tint behind the cell */
+#define ME_SHADES 5
 
 struct me_img {
     char name[200], type[32], cid[64];
@@ -116,6 +123,10 @@ void me_append_text(struct mailedit *e, const char *utf8);    /* plain words aft
 bool me_in_table(const struct mailedit *e);                     /* a cell is open: Tab and Esc are for the table */
 void me_table_change(struct mailedit *e, int rows, int cols);   /* +1 / -1 at the open cell */
 void me_leave_table(struct mailedit *e);
+enum { ME_CELL_BOLD, ME_CELL_ITALIC, ME_CELL_ALIGN, ME_CELL_SHADE };
+void me_cell_format(struct mailedit *e, int what);              /* the open cell: bold / italic on and off, the next alignment, the next tint (undoes) */
+unsigned me_cell_now(const struct mailedit *e);                 /* its ME_CF_* (0 when no cell is open) */
+uint32_t me_shade_rgb(int shade);                               /* 1 .. ME_SHADES */
 int me_align_now(const struct mailedit *e);
 uint32_t me_color_rgb(int color);
 bool me_link(struct mailedit *e, const char *url);              /* on the selection, or the address itself; "" takes the link off */

@@ -25659,6 +25659,7 @@ class TestMail(Base):
         if feeds:
             env['MELLAGUI_MAIL_CURL'] = self.fake_curl()
         env.pop('XDG_DOWNLOAD_DIR', None)
+        env.update(getattr(self, 'mail_env', {}))
         p = subprocess.Popen([self.EXE, '--size', size, *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.mail'), 'the window did not appear')
@@ -25760,6 +25761,10 @@ class TestMail(Base):
             elif k == 'ivbtn':
                 v = [int(x) for x in rest.split()]
                 st.setdefault(k, {})[v[0]] = v[1:]
+            elif k == 'attrest':
+                st[k] = [int(x) for x in rest.split()]
+            elif k == 'bccchip':
+                st[k] = [int(x) for x in rest.split()]
             elif k == 'tbtn':
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'ubtn2':
@@ -25793,7 +25798,7 @@ class TestMail(Base):
                 st[k] = [int(x) for x in rest.split()]
             elif k in ('cpick', 'sig'):
                 st[k] = rest
-            elif k in ('fail', 'msg-line', 'cto', 'cc', 'csubj', 'cerr', 'cbody'):
+            elif k in ('fail', 'msg-line', 'cto', 'cc', 'csubj', 'cerr', 'cbody', 'cbcc'):
                 st[k] = rest
         return st
 
@@ -26047,6 +26052,10 @@ class TestMail(Base):
                 ctl.tap(52)
             elif ch == ',':
                 ctl.tap(51)
+            elif ch == '/':
+                ctl.tap(53)
+            elif ch == '~':
+                self.chord(42, 41)
             elif ch == '\n':
                 ctl.tap(28)
             else:
@@ -26295,6 +26304,48 @@ class TestMail(Base):
         self.assertEqual((html.count('<tr>'), html.count('<td')), (4, 8))
         self.assertIn('>one</td>', html)
         self.assertIn('one | two', msg.get_body(('plain',)).get_content())
+
+    def test_the_cells_of_a_table_have_looks_of_their_own(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        self.online()
+        BOLD, ITALIC, ALIGN, TABLE, SHADE = 0, 1, 15, 17, 22
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        ctl.tap(15)
+        ctl.tap(15)
+        self.typex('cells')
+        ctl.tap(15)
+        self.tool(TABLE)
+        self.typex('one')
+        self.tool(BOLD)
+        self.tool(ALIGN)                                                # centre
+        self.tool(SHADE)                                                # the first tint
+        ctl.tap(15)
+        self.typex('two')
+        self.tool(ITALIC)
+        self.tool(ALIGN)
+        self.tool(ALIGN)                                                # right
+        ctl.tap(1)
+        self.wait(lambda s: s['cbody'] == '[table]\\n' and s['state']['prompt'] == 'compose')
+        self.chord(29, KEYCODES['s'])                                   # as a draft it comes back with its looks
+        self.wait(lambda s: s['state']['prompt'] == 'none' and 'Saved in Drafts' in s.get('msg-line', ''))
+        d = [f for f in self.state()['folders'] if f['name'] == 'Drafts'][0]
+        self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+        st = self.wait(lambda s: s['state']['folder'] == str(d['i']) and s['state']['nmsgs'] == '1' and s['state']['loading'] == '0')
+        self.click_msg(st, 'cells')
+        self.wait(lambda s: 'edit' in s and 'cur' in s)
+        ctl.tap(28)
+        self.wait(lambda s: s['state']['prompt'] == 'compose' and s['cbody'] == '[table]\\n')
+        self.chord(29, 28)
+        msg, _ = self.delivered()
+        html = msg.get_body(('html',)).get_content()
+        self.assertEqual(html.count('font-weight: bold'), 1)
+        self.assertIn('text-align: center', html)
+        self.assertIn('background-color: #fff2a8', html)
+        self.assertEqual(html.count('font-style: italic'), 1)
+        self.assertIn('text-align: right', html)
 
     def test_an_html_letter_goes_along_with_its_looks(self):
         sp = self.smtp()
@@ -27055,6 +27106,103 @@ class TestMail(Base):
         self.click(x + w // 2, y + h // 2)
         self.wait(lambda s: s['feedv']['n'] == '0' and len(s['msgs']) == 6)
 
+    def test_an_opml_list_makes_folders_of_feeds_that_tell_of_new_items(self):
+        told = os.path.join(tempfile.mkdtemp(prefix='told-', dir=tmp), 'told')
+        script = told + '.sh'
+        with open(script, 'w') as f:
+            f.write('#!/bin/sh\nprintf "%%s|%%s\\n" "$3" "$4" >> %s\n' % told)
+        os.chmod(script, 0o755)
+        self.mail_env = {'MELLAGUI_MAIL_NOTIFY': script}
+        self.launch(size='900x470', feeds=True)
+        self.online()
+
+        def feed(name, items):
+            with open(os.path.join(self.d, 'web', name), 'w', encoding='utf-8') as f:
+                f.write('<?xml version="1.0"?><rss version="2.0"><channel><title>%s</title>' % name[0].upper()
+                        + ''.join('<item><title>%s</title><guid>%s</guid></item>' % (i, i) for i in items) + '</channel></rss>')
+        feed('a.xml', ['one'])
+        feed('b.xml', ['two'])
+        feed('c.xml', ['three'])
+        opml = os.path.join(self.home, 'list.opml')
+        with open(opml, 'w', encoding='utf-8') as f:
+            f.write('<?xml version="1.0"?><opml version="2.0"><body>'
+                    '<outline text="Plain" type="rss" xmlUrl="http://x.example/c.xml"/>'
+                    '<outline text="Tech &amp; Co"><outline text="Alpha" type="rss" xmlUrl="http://x.example/a.xml"/>'
+                    '<outline title="Beta" type="rss" xmlUrl="http://x.example/b.xml"/></outline></body></opml>')
+
+        def names(s):
+            return [v['name'] for k, v in sorted(s['frow'].items())]
+        row = self.state()['frow'][0]
+        self.click(row['x'] + row['w'] - 24, row['y'] + row['h'] // 2)
+        self.wait(lambda s: s['state']['prompt'] == 'feed')
+        self.typex('~/list.opml')
+        ctl.tap(28)
+        st = self.wait(lambda s: names(s) == ['News', 'C', '> Tech & Co', 'A', 'B'] and s['feedv']['busy'] == '0')
+        self.assertTrue(os.path.exists(os.path.join(self.d, 'cfg', 'mellagui', 'feeds')))
+        h = st['frow'][2]
+        self.click(h['x'] + 40, h['y'] + h['h'] // 2)                    # the folder is folded away
+        st = self.wait(lambda s: names(s) == ['News', 'C', '> Tech & Co'])
+        h = st['frow'][2]                                                # (the box got smaller: the row is elsewhere)
+        self.click(h['x'] + 40, h['y'] + h['h'] // 2)
+        st = self.wait(lambda s: names(s) == ['News', 'C', '> Tech & Co', 'A', 'B'])
+        feed('a.xml', ['one', 'fresh1', 'fresh2'])                      # two new ones
+        a = st['frow'][3]
+        self.right_click(self.win_x() + a['x'] + 40, self.win_y() + a['y'] + a['h'] // 2)
+        m = self.menu_state()
+        self.assertEqual([e['label'] for e in m['entries']], ['Refresh', 'Folder...', 'Remove...'])
+        ctl.click(m['entries'][0]['x'], m['entries'][0]['y'])
+        end = time.time() + 6
+        while time.time() < end and not os.path.exists(told):
+            time.sleep(0.05)
+        time.sleep(0.3)
+        with open(told) as f:
+            self.assertEqual(f.read().split('\n')[:-1], ['A|2 new items'])
+        c = st['frow'][1]                                                # "C" goes into a folder of its own
+        self.right_click(self.win_x() + c['x'] + 40, self.win_y() + c['y'] + c['h'] // 2)
+        m = self.menu_state()
+        ctl.click(m['entries'][1]['x'], m['entries'][1]['y'])
+        self.wait(lambda s: s['state']['prompt'] == 'folder' and s['fncard'][0] == '3')
+        self.typex('misc')
+        ctl.tap(28)
+        self.wait(lambda s: names(s) == ['News', '> misc', 'C', '> Tech & Co', 'A', 'B'])
+        with open(os.path.join(self.d, 'cfg', 'mellagui', 'feeds'), encoding='utf-8') as f:
+            self.assertIn('http://x.example/c.xml\tC\tmisc', f.read().split('\n'))
+
+    def win_x(self):
+        return [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]['x']
+
+    def win_y(self):
+        return [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]['y']
+
+    def test_a_big_letter_comes_in_part_and_its_attachment_when_asked_for(self):
+        import base64
+        blob = bytes((i * 7) % 256 for i in range(9000))
+        big = ('From: Big <big@x.org>\r\nTo: test@example.com\r\nSubject: Big one\r\nDate: Sun, 13 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n'
+               'Content-Type: multipart/mixed; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nThe words come first.\r\n--b\r\n'
+               'Content-Type: application/octet-stream; name="data.bin"\r\nContent-Disposition: attachment; filename="data.bin"\r\nContent-Transfer-Encoding: base64\r\n\r\n'
+               + base64.encodebytes(blob).decode().replace('\n', '\r\n') + '--b--\r\n')
+        extra = os.path.join(tempfile.mkdtemp(prefix='big-', dir=tmp), 'big.eml')
+        with open(extra, 'w', newline='') as f:
+            f.write(big)
+        self.mail_env = {'MELLAGUI_MAIL_LARGE': '4000', 'MELLAGUI_MAIL_FIRST': '700'}
+        self.launch(FAKE_IMAP_EXTRA=extra, size='900x470')
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Big one')
+        st = self.wait(lambda s: 'attrest' in s and 'cur' in s and s['state']['body'] == '0')
+        self.assertTrue(self.sent('BODY.PEEK[]<0.700>'), self.requests('FETCH'))
+        ctl.tap(KEYCODES['f'])                                           # forwarding is not offered on half a letter
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        a = st['att'][0]
+        self.assertEqual(a['name'], 'data.bin')
+        self.click(a['x'] + a['w'] // 2, a['y'] + a['h'] // 2)           # the file chip: the whole letter comes, then the file is saved
+        path = os.path.join(self.home, 'Downloads', 'data.bin')
+        end = time.time() + 6
+        while time.time() < end and not os.path.exists(path):
+            time.sleep(0.05)
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), blob)
+        st = self.wait(lambda s: 'attrest' not in s and [a['name'] for a in s.get('att', [])] == ['data.bin'])
+
     def test_an_invitation_goes_into_the_calendar(self):
         invite = ('From: Boss <boss@x.org>\r\nTo: test@example.com\r\nSubject: Meet\r\nDate: Sun, 13 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\n'
                   'Content-Type: multipart/alternative; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nPlease come\r\n--b\r\n'
@@ -27135,6 +27283,38 @@ class TestMail(Base):
         self.chord(29, 28)
         msg, _ = self.delivered()
         self.assertEqual([(p.get_filename(), p.get_payload(decode=True)) for p in msg.iter_attachments()], [('report.pdf', b'%PDF-1.4\n')])
+
+    def test_a_blind_copy_is_sent_but_not_written_in_the_message(self):
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        self.online()
+        self.chord(29, KEYCODES['n'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose' and 'bccchip' in s)
+        self.typex('bob@x.org')
+        self.click(*st['bccchip'])                                       # the row of its own
+        st = self.wait(lambda s: s['compose']['focus'] == '4' and 'bccchip' not in s)
+        self.typex('carl@z.net')
+        ctl.tap(15)                                                      # Tab: the subject
+        self.wait(lambda s: s['compose']['focus'] == '2')
+        self.typex('quiet')
+        ctl.tap(15)
+        self.typex('hello')
+        self.chord(29, KEYCODES['s'])                                    # a draft keeps it
+        self.wait(lambda s: s['state']['prompt'] == 'none' and 'Saved in Drafts' in s.get('msg-line', ''))
+        st = self.state()
+        d = [f for f in st['folders'] if f['name'] == 'Drafts'][0]
+        self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+        st = self.wait(lambda s: s['state']['folder'] == str(d['i']) and s['state']['nmsgs'] == '1' and s['state']['loading'] == '0')
+        self.click_msg(st, 'quiet')
+        self.wait(lambda s: 'edit' in s and 'cur' in s)
+        ctl.tap(28)
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.assertEqual(st['cbcc'], '1 carl@z.net')
+        self.chord(29, 28)                                               # Ctrl+Enter sends
+        msg, env = self.delivered()
+        self.assertEqual(env, ['test@example.com', 'bob@x.org', 'carl@z.net'])
+        self.assertIsNone(msg['Bcc'])
+        self.assertEqual(msg['To'], 'bob@x.org')
 
     def test_a_draft_is_saved_edited_and_sent(self):
         sp = self.smtp()
@@ -33170,6 +33350,33 @@ class TestCalendar(Base):
         self.assertEqual(len(lines), 1, lines)
         self.assertRegex(lines[0], r'^Dentist\|Begins at \d\d:\d\d, Room 2$')
 
+    def test_the_lead_time_of_a_reminder_is_a_setting(self):
+        if not os.path.exists(self.CAL):
+            self.skipTest('mellagui-calendar not built')
+        d = tempfile.mkdtemp(prefix='rem2-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        os.makedirs(os.path.join(d, 'mellagui'))
+        told = os.path.join(d, 'told')
+        script = os.path.join(d, 'notify')
+        with open(script, 'w') as f:
+            f.write('#!/bin/sh\nprintf "%%s\\n" "$3" >> %s\n' % told)
+        os.chmod(script, 0o755)
+        with open(os.path.join(d, 'mellagui', 'events.ics'), 'w') as f:
+            f.write('BEGIN:VCALENDAR\r\n')
+            for uid, t, name in (('a', time.time() + 1200, 'In twenty'), ('b', time.time() + 7200, 'In two hours')):
+                f.write('BEGIN:VEVENT\r\nUID:%s\r\nSUMMARY:%s\r\nDTSTART:%s\r\nEND:VEVENT\r\n' % (uid, name, time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(t))))
+            f.write('END:VCALENDAR\r\n')
+        conf = os.path.join(d, 'cal.conf')
+        with open(conf, 'w') as f:
+            f.write('cal-remind=30\n')
+        self.start('mellagui-cal-rem2', '--settings', conf, env=dict(os.environ, XDG_DATA_HOME=d, MELLAGUI_CALENDAR_PRELOAD='1', MELLAGUI_CALENDAR_NOTIFY=script))
+        end = time.time() + 8
+        while time.time() < end and not os.path.exists(told):
+            time.sleep(0.05)
+        time.sleep(0.5)
+        with open(told) as f:
+            self.assertEqual(f.read().split('\n')[:-1], ['In twenty'])         # (10 minutes would not have told of it yet)
+
     def test_the_clock_follows_its_settings(self):
         c = self.start('mellagui-cal1')
         k = self.clock(c)
@@ -33203,12 +33410,12 @@ class TestCalendar(Base):
         if os.path.exists(path):
             os.unlink(path)
         c = self.start('mellagui-cal2', '--settings', path)
-        for kv in ('clock-hours 12', 'clock-seconds 1', 'date-format long', 'cal-week-start sun', 'cal-weeks 1'):
+        for kv in ('clock-hours 12', 'clock-seconds 1', 'date-format long', 'cal-week-start sun', 'cal-weeks 1', 'cal-remind 30'):
             c.cmd('settings ' + kv)
         time.sleep(0.6)
         with open(path) as f:
             text = f.read()
-        for line in ('clock-hours=12', 'clock-seconds=1', 'date-format=long', 'cal-week-start=sun', 'cal-weeks=1', 'clock-date=1', 'cal-enabled=1'):
+        for line in ('clock-hours=12', 'clock-seconds=1', 'date-format=long', 'cal-week-start=sun', 'cal-weeks=1', 'cal-remind=30', 'clock-date=1', 'cal-enabled=1'):
             self.assertIn(line, text.split('\n'))
         c2 = self.start('mellagui-cal2b', '--settings', path)
         self.assertRegex(self.clock(c2)['text'], r'^\d{1,2} [A-Z][a-z]{2} \d{4} \d{1,2}:\d\d:\d\d [AP]M$')

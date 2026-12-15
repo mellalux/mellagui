@@ -250,6 +250,7 @@ static const struct entry table[] = {
     { "@Calendar", NULL, "Calendar", "The calendar that opens from the clock." },
     { "cal-enabled", NULL, "Calendar on click", "A click on the clock in the panel shows a month calendar under it; another click, Esc or a click elsewhere hides it." },
     { "cal-week-start", NULL, "First day of the week", "Whether the calendar's weeks start on Monday or on Sunday." },
+    { "cal-remind", NULL, "Reminder before an event", "How many minutes before a timed event the calendar shows a card about it." },
     { "cal-weeks", NULL, "Week numbers", "Shows the ISO week number at the left of every row of the calendar." },
 
     /* ---- Keys, Colours, Sizes (the controls are lists and forms: help for the whole page) */

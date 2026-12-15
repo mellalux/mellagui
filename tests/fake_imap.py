@@ -424,6 +424,11 @@ class H(socketserver.StreamRequestHandler):
                 elif w.startswith('BODY'):
                     sec = re.search(r'\[([^\]]*)\]', w).group(1)
                     data = x['raw']
+                    cut = re.search(r'<0\.(\d+)>', w)
+                    if sec == '' and cut:
+                        data = data[:int(cut.group(1))]
+                        parts.append(b'BODY[]<0> {%d}\r\n' % len(data) + data)
+                        continue
                     if sec.upper().startswith('HEADER.FIELDS'):
                         names = [n.lower() for n in re.search(r'\(([^)]*)\)', sec).group(1).split()]
                         head = data.split(b'\r\n\r\n', 1)[0].decode('latin-1')

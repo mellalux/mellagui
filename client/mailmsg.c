@@ -1329,6 +1329,7 @@ int mm_parse(const char *raw, size_t n, struct mm_msg *m)
     m->from = mm_header_value(raw, hl, "From");
     m->to = mm_header_value(raw, hl, "To");
     m->cc = mm_header_value(raw, hl, "Cc");
+    m->bcc = mm_header_value(raw, hl, "Bcc");
     m->reply_to = mm_header_value(raw, hl, "Reply-To");
     m->msgid = mm_header_value(raw, hl, "Message-ID");
     m->irt = mm_header_value(raw, hl, "In-Reply-To");
@@ -1360,6 +1361,7 @@ void mm_free(struct mm_msg *m)
     free(m->from);
     free(m->to);
     free(m->cc);
+    free(m->bcc);
     free(m->subject);
     free(m->date_text);
     free(m->msgid);
@@ -1741,6 +1743,11 @@ char *mm_build(const struct mm_out *o, size_t *len)
     char *to = mm_format_addresses(o->to), *cc = mm_format_addresses(o->cc);
     header_line(&b, "To", to);
     header_line(&b, "Cc", cc);
+    if (o->bcc && o->bcc[0]) {
+        char *bc = mm_format_addresses(o->bcc);
+        header_line(&b, "Bcc", bc);
+        free(bc);
+    }
     free(to);
     free(cc);
     char *sj = mm_encode_words(o->subject ? o->subject : "");

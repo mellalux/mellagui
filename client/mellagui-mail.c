@@ -6918,6 +6918,8 @@ static void paint_compose(struct app *a)
     compose_geo(a, &g);
     wlcard_frame(w, &g.c, g.c.w, g.c.h, a->c_title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     static const char *const lab[5] = { "To", "Cc", "Subject", "", "Bcc" };
+    if (!g.from.w && sender(a)->tag > 0)                        /* (one account: no From row, the mark is in the title strip) */
+        wlwin_round_fill(w, g.c.x + g.c.w - WLCARD_PAD - 10, g.c.y + (WLCARD_TITLE_H - 10) / 2, 10, 10, 5, TAG_COL[sender(a)->tag - 1]);
     if (g.from.w) {
         char who[600];
         const struct conf *sc = sender(a);
@@ -6926,7 +6928,10 @@ static void paint_compose(struct app *a)
         bool hot = a->has_pointer && in_box(g.from, a->px, a->py) && !a->sending;
         wlwin_round_fill(w, g.from.x, g.from.y, g.from.w, g.from.h, 8, lm_mix_rgb(lm_theme.background, hot ? lm_theme.accent : lm_theme.text_dim, 0.4));
         wlwin_round_fill(w, g.from.x + 1, g.from.y + 1, g.from.w - 2, g.from.h - 2, 7, lm_theme.field);
-        wlwin_text(w, g.from.x + 10, g.from.y + (g.from.h - LM_FONT_H) / 2, who, 1, lm_theme.text_bright, g.from.w - 40);
+        int dot = sc->tag > 0 ? 16 : 0;                         /* the colour mark of the account the letter goes out through */
+        if (dot)
+            wlwin_round_fill(w, g.from.x + 10, g.from.y + (g.from.h - 10) / 2, 10, 10, 5, TAG_COL[sc->tag - 1]);
+        wlwin_text(w, g.from.x + 10 + dot, g.from.y + (g.from.h - LM_FONT_H) / 2, who, 1, lm_theme.text_bright, g.from.w - 40 - dot);
         int cx = g.from.x + g.from.w - 18, cy = g.from.y + g.from.h / 2;
         wlrail_line(w, cx - 4, cy - 2, cx, cy + 2, 2, lm_theme.text_dim);
         wlrail_line(w, cx + 4, cy - 2, cx, cy + 2, 2, lm_theme.text_dim);
@@ -8868,7 +8873,7 @@ static void write_dump(struct app *a, const struct lay *L)
             struct cgeo cg;
             compose_geo(a, &cg);
             if (cg.from.w)
-                fprintf(f, "cfromb %d %d\n", cg.from.x + cg.from.w / 2, cg.from.y + cg.from.h / 2);
+                fprintf(f, "cfromb %d %d\nfromdot %d %d\n", cg.from.x + cg.from.w / 2, cg.from.y + cg.from.h / 2, cg.from.x + 15, cg.from.y + cg.from.h / 2);
         }
         fprintf(f, "cbcc %d %s\n", a->c_bcc_on || a->c_bcc[0], a->c_bcc);
         struct cgeo bg2;

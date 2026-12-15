@@ -26997,6 +26997,24 @@ esac
         self.assertIn('oauth-provider=google', conf)
         self.assertNotIn('at-1', conf)
 
+    def test_all_accounts_rows_carry_the_colour_of_their_account(self):
+        conf = self.two_accounts()
+        with open(conf) as f:
+            text = f.read()
+        with open(conf, 'w') as f:                                      # Work is Blue (6); Home has none
+            f.write(text.replace('user=other\n', 'user=other\ncolor=6\n'))
+        self.run_conf(conf)
+        st = self.inbox(6, 0)
+        self.click(st['allrow'][0] + 40, st['allrow'][1] + st['allrow'][3] // 2)
+        st = self.wait(lambda s: s.get('unirow') and any(m['frm'].startswith('[Work]') for m in s['msgs']) and any(m['frm'].startswith('[Home]') for m in s['msgs']))
+        win = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        ppm = ctl.dump(os.path.join(tmp, 'all-colour.ppm'))
+        seen = {}
+        for m in st['msgs']:
+            seen[m['frm'].split(']')[0]] = ppm.px(win['x'] + m['x'] + 6, win['y'] + m['y'] + m['h'] // 2)
+        self.assertEqual(seen['[Work'], (0x4a, 0x8b, 0xe0))
+        self.assertNotEqual(seen['[Home'], (0x4a, 0x8b, 0xe0))          # (no colour: nothing is drawn there)
+
     def test_all_accounts_junk_asks_the_accounts_that_were_never_opened(self):
         conf = self.two_accounts()
         self.run_conf(conf)

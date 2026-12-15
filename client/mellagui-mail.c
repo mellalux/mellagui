@@ -4236,6 +4236,11 @@ static void paint_list(struct app *a, const struct lay *L)
             wlwin_round_fill(w, L->lx + 4, y + 1, rw, ROW_H - 2, 9, lm_mix_rgb(lm_theme.background, lm_theme.accent, a->nmark ? 0.42 : 0.28));
         else if (a->hover == 10000 + i)
             wlwin_round_fill(w, L->lx + 4, y + 1, rw, ROW_H - 2, 9, lm_theme.button_hover);
+        if (a->uni >= 0 && a->ms_acct && i < a->nms) {          /* All Accounts: the colour mark of the letter's account, a bar at the left edge of the row */
+            int ac = a->ms_acct[i];
+            if (ac >= 0 && ac < a->nacct && a->accts[ac].tag > 0)
+                wlwin_round_fill(w, L->lx + 5, y + 6, 3, ROW_H - 12, 1, TAG_COL[a->accts[ac].tag - 1]);
+        }
         if (unread)
             wlwin_round_fill(w, L->lx + 11 + in, y + 11, 8, 8, 4, lm_theme.accent);
         char date[40];

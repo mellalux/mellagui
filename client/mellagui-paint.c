@@ -2860,8 +2860,8 @@ static const struct { const char *name; int mn, mx, def; const char *unit; } SLI
     { "Smooth", 0, 100, 0, "%" }, { "Symmetry", 1, 16, 1, "" }, { "Bend", -100, 100, 0, "%" },
 };
 
-enum toggle { TG_FILLED, TG_STAR, TG_ARROW, TG_GCOL, TG_GSHAPE, TG_GREPEAT, TG_GREV, TG_GAREA, TG_BOLD, TG_GLOBAL, TG_IMAGE, TG_ITALIC, TG_UNDER, TG_STRIKE, TG_BOX, TG_MIRROR, TG_PIXEL, TG_ADD, TG_SUB, TG_RATIO, TG_TLAYER, TG_COUNT };
-static const char *const TG_NAMES[TG_COUNT] = { "Filled", "Star", "Arrow", "Colours", "Shape", "Repeat", "Reverse", "InLines", "Bold", "All of it", "Image", "Italic", "Underline", "Strike", "Box", "Mirror", "Pixel", "Add", "Subtract", "Ratio", "Layer" };
+enum toggle { TG_FILLED, TG_STAR, TG_ARROW, TG_GCOL, TG_GSHAPE, TG_GREPEAT, TG_GREV, TG_GAREA, TG_BOLD, TG_GLOBAL, TG_IMAGE, TG_ITALIC, TG_UNDER, TG_STRIKE, TG_BOX, TG_MIRROR, TG_PIXEL, TG_ADD, TG_SUB, TG_RATIO, TG_TLAYER, TG_NEWLAYER, TG_COUNT };
+static const char *const TG_NAMES[TG_COUNT] = { "Filled", "Star", "Arrow", "Colours", "Shape", "Repeat", "Reverse", "InLines", "Bold", "All of it", "Image", "Italic", "Underline", "Strike", "Box", "Mirror", "Pixel", "Add", "Subtract", "Ratio", "Layer", "New layer" };
 
 /* What each tool shows in the strip: up to three sliders and two switches (-1 = none). */
 static const struct { int sl[3], tg[3]; } TOPT[T_COUNT] = {
@@ -2870,19 +2870,19 @@ static const struct { int sl[3], tg[3]; } TOPT[T_COUNT] = {
     [T_LASSO] = { { -1, -1, -1 }, { TG_ADD, TG_SUB, -1 } },
     [T_WAND] = { { S_TOL, -1, -1 }, { TG_GLOBAL, TG_IMAGE, TG_ADD } },
     [T_MOVE] = { { -1, -1, -1 }, { -1, -1, -1 } },
-    [T_PEN] = { { S_SIZE, S_OPACITY, S_HARD }, { -1, -1, -1 } },
-    [T_SPRAY] = { { S_SIZE, S_OPACITY, S_DENSITY }, { -1, -1, -1 } },
+    [T_PEN] = { { S_SIZE, S_OPACITY, S_HARD }, { TG_NEWLAYER, -1, -1 } },
+    [T_SPRAY] = { { S_SIZE, S_OPACITY, S_DENSITY }, { TG_NEWLAYER, -1, -1 } },
     [T_ERASER] = { { S_SIZE, S_OPACITY, S_HARD }, { -1, -1, -1 } },
-    [T_LINE] = { { S_SIZE, S_OPACITY, -1 }, { TG_ARROW, -1, -1 } },
-    [T_BOX] = { { S_SIZE, S_OPACITY, S_CORNER }, { TG_FILLED, -1, -1 } },
-    [T_CIRCLE] = { { S_SIZE, S_OPACITY, -1 }, { TG_FILLED, -1, -1 } },
-    [T_POLY] = { { S_SIZE, S_OPACITY, S_SIDES }, { TG_STAR, TG_FILLED, -1 } },
+    [T_LINE] = { { S_SIZE, S_OPACITY, -1 }, { TG_ARROW, TG_NEWLAYER, -1 } },
+    [T_BOX] = { { S_SIZE, S_OPACITY, S_CORNER }, { TG_FILLED, TG_NEWLAYER, -1 } },
+    [T_CIRCLE] = { { S_SIZE, S_OPACITY, -1 }, { TG_FILLED, TG_NEWLAYER, -1 } },
+    [T_POLY] = { { S_SIZE, S_OPACITY, S_SIDES }, { TG_STAR, TG_FILLED, TG_NEWLAYER } },
     [T_FILL] = { { S_OPACITY, S_TOL, -1 }, { TG_GLOBAL, TG_IMAGE, -1 } },
     [T_GRADIENT] = { { S_OPACITY, S_TOL, -1 }, { TG_GCOL, TG_GSHAPE, TG_GREPEAT } },   /* (and Reverse and In lines: strip_layout) */
     [T_TEXT] = { { S_SIZE, S_OPACITY, -1 }, { -1, -1, -1 } },                    /* (the rest of the text's settings are in the bar above the strip) */
     [T_PICK] = { { -1, -1, -1 }, { TG_IMAGE, -1, -1 } },
-    [T_FREEPOLY] = { { S_SIZE, S_OPACITY, -1 }, { TG_FILLED, -1, -1 } },
-    [T_CURVE] = { { S_SIZE, S_OPACITY, -1 }, { -1, -1, -1 } },
+    [T_FREEPOLY] = { { S_SIZE, S_OPACITY, -1 }, { TG_FILLED, TG_NEWLAYER, -1 } },
+    [T_CURVE] = { { S_SIZE, S_OPACITY, -1 }, { TG_NEWLAYER, -1, -1 } },
     [T_CLONE] = { { S_SIZE, S_OPACITY, S_HARD }, { TG_IMAGE, -1, -1 } },
     [T_SMUDGE] = { { S_SIZE, S_OPACITY, S_HARD }, { -1, -1, -1 } },
     [T_BLURBR] = { { S_SIZE, S_OPACITY, S_HARD }, { -1, -1, -1 } },
@@ -3113,6 +3113,9 @@ struct app {
     struct pix mv_base, mv_lift;                /* the move tool: the layer without what is lifted, and what is lifted */
     struct irect mv_sel0;
     bool mv_lifted;
+    int nl_depth, nl_layer;                     /* New layer: the undo depth and the layer just after it was made (the stroke on it adds no undo step of its own); -1 = none */
+    bool rot_on;                                /* the selection's turn handle is dragged: what is lifted turns about the middle of the box */
+    double rot_a0, rot_deg;                     /* the pointer's angle when it was taken, and the turn so far */
     int64_t spray_ms;
     uint32_t rnd;
 
@@ -3461,9 +3464,18 @@ static void snap_apply(struct app *a, struct snap *s)
     snap_free(s);
 }
 
+static bool nl_swallow(struct app *a)
+{
+    bool yes = a->nl_depth > 0 && a->nl_depth == a->nundo && a->nl_layer == a->doc.cur;
+    a->nl_depth = 0;
+    return yes;
+}
+
 static void checkpoint_kind(struct app *a, int kind)
 {
     struct snap sn;
+    if (kind != SK_DOC && kind != SK_PROPS && nl_swallow(a))        /* the layer's own undo step already holds this change */
+        return;
     if (snap_make(a, kind, a->doc.cur, &sn))
         snaps_push(a->undo, &a->nundo, &sn);
     drop_snaps(a->redo, &a->nredo);
@@ -3477,6 +3489,8 @@ static void checkpoint_props(struct app *a) { checkpoint_kind(a, SK_PROPS); }
 /* The same with a copy of `im` as it was (the layer is already changed: text, the Adjust card). */
 static void checkpoint_with(struct app *a, const struct pix *im)
 {
+    if (nl_swallow(a))
+        return;
     struct snap sn;
     memset(&sn, 0, sizeof(sn));
     sn.kind = a->mask_edit == a->doc.cur && a->doc.L[a->doc.cur].mask.p ? SK_MASK : SK_PIX;
@@ -3977,6 +3991,7 @@ static int sel_mode_now(const struct app *a)
 }
 
 static bool sel_dup(struct sel *to, const struct sel *from);
+static bool rot_handle(const struct app *a, double *hx, double *hy);
 
 /* The selection becomes what `region` covers inside `rbox`, put together with the old selection (a->sel_base) as the mode says. */
 static void sel_combine(struct app *a, const struct cov *region, struct irect rbox)
@@ -10583,6 +10598,18 @@ static void paint(struct wlwin *w)
         double x0 = a->vx + a->sel.r.x0 * a->zoom, y0 = a->vy + a->sel.r.y0 * a->zoom, x1 = a->vx + a->sel.r.x1 * a->zoom - 1, y1 = a->vy + a->sel.r.y1 * a->zoom - 1;
         dashed_rect(a, x0, y0, x1, y1, 0xffffff, 0x000000);
     }
+    {                                                                   /* the turn handle of the selection */
+        double hx, hy;
+        if (rot_handle(a, &hx, &hy)) {
+            double top = a->vy + a->sel.r.y0 * a->zoom;
+            if (top > hy + 7) {
+                canvas_line(a, hx, top, hx, hy + 6, 3, 0x000000);
+                canvas_line(a, hx, top, hx, hy + 6, 1, 0xffffff);
+            }
+            wlwin_round_fill(w, (int)hx - 7, (int)hy - 7, 14, 14, 7, 0x000000);
+            wlwin_round_fill(w, (int)hx - 5, (int)hy - 5, 10, 10, 5, a->rot_on ? 0xffcc33 : 0xffffff);
+        }
+    }
     if (a->txt.on) {                                                    /* the text's frame (turned with it) and its caret */
         struct tmetrics m;
         text_build(a, NULL, &m);
@@ -11780,6 +11807,104 @@ static void move_end(struct app *a)
     a->mv_lifted = false;
 }
 
+/* The turn handle of the selection: a round knob above the middle of its top side, always the same distance from it on the screen. */
+#define ROT_GAP 26
+static bool rot_handle(const struct app *a, double *hx, double *hy)
+{
+    if (!a->sel.on || a->txt.on || a->curve_on || a->poly_on || a->grad_on || (!tool_in_select(a->tool) && a->tool != T_MOVE))
+        return false;
+    *hx = cv_x(a) + a->vx + (a->sel.r.x0 + a->sel.r.x1) / 2.0 * a->zoom;
+    *hy = a->vy + a->sel.r.y0 * a->zoom - ROT_GAP;
+    if (*hy < 10)
+        *hy = 10;
+    return true;
+}
+
+static bool rot_hit(const struct app *a)
+{
+    double hx, hy;
+    return rot_handle(a, &hx, &hy) && hypot(a->px - hx, a->py - hy) <= 9;
+}
+
+static double rot_pointer_angle(const struct app *a, double ix, double iy)
+{
+    return atan2(iy - (a->mv_sel0.y0 + a->mv_sel0.y1) / 2.0, ix - (a->mv_sel0.x0 + a->mv_sel0.x1) / 2.0);
+}
+
+static void rot_begin(struct app *a, double ix, double iy)
+{
+    move_begin(a);
+    if (!a->mv_base.p || !a->mv_lifted || !a->mv_lift.p) {
+        move_end(a);
+        a->drag = false;
+        return;
+    }
+    sel_clear(&a->sel_base);
+    sel_dup(&a->sel_base, &a->sel);                                     /* (the shape that is turned: its mask is turned at the end) */
+    a->rot_on = true;
+    a->rot_deg = 0;
+    a->rot_a0 = rot_pointer_angle(a, ix, iy);
+}
+
+static void rot_to(struct app *a, double ix, double iy, bool snap)
+{
+    if (!a->rot_on || !a->mv_base.p)
+        return;
+    double deg = (rot_pointer_angle(a, ix, iy) - a->rot_a0) * 180.0 / M_PI;
+    deg = fmod(deg, 360.0);
+    if (deg > 180)
+        deg -= 360;
+    if (deg < -180)
+        deg += 360;
+    if (snap)
+        deg = round(deg / 15.0) * 15.0;
+    a->rot_deg = deg;
+    memcpy(IM(a).p, a->mv_base.p, (size_t)CW(a) * (size_t)CH(a) * 4);
+    struct irect r = a->mv_sel0;
+    irect_clip(&r, CW(a), CH(a));
+    struct irect box = xform_lay(&IM(a), &a->mv_lift, r.x0, r.y0, 1.0, deg);
+    free(a->sel.mask);
+    a->sel.mask = NULL;
+    a->sel.r = box;
+    changed(a);
+    say(a, "Turned %d degrees (Shift: in steps of 15)", (int)lround(deg));
+}
+
+/* Let go: the selection becomes the turned shape (the box of the turned rectangle, with a mask of its slanted sides). */
+static void rot_end(struct app *a)
+{
+    struct irect r = a->mv_sel0;
+    irect_clip(&r, CW(a), CH(a));
+    if (a->mv_lift.p && !irect_empty(&a->sel.r) && a->rot_deg != 0) {
+        struct pix m, t;
+        if (pix_alloc(&m, a->mv_lift.w, a->mv_lift.h, 0)) {
+            for (int y = 0; y < m.h; y++)
+                for (int x = 0; x < m.w; x++)
+                    m.p[(size_t)y * (size_t)m.w + (size_t)x] = argb(sel_at(&a->sel_base, r.x0 + x, r.y0 + y), 0, 0, 0);
+            if (pix_alloc(&t, CW(a), CH(a), 0)) {
+                struct irect box = xform_lay(&t, &m, r.x0, r.y0, 1.0, a->rot_deg);
+                size_t bw = (size_t)(box.x1 - box.x0), bh = (size_t)(box.y1 - box.y0);
+                uint8_t *mk = irect_empty(&box) ? NULL : malloc(bw * bh);
+                if (mk) {
+                    for (int y = box.y0; y < box.y1; y++)
+                        for (int x = box.x0; x < box.x1; x++)
+                            mk[(size_t)(y - box.y0) * bw + (size_t)(x - box.x0)] = (uint8_t)ch_a(t.p[(size_t)y * (size_t)t.w + (size_t)x]);
+                    free(a->sel.mask);
+                    a->sel.mask = mk;
+                    a->sel.r = box;
+                }
+                pix_free(&t);
+            }
+            pix_free(&m);
+        }
+    }
+    sel_clear(&a->sel_base);
+    a->rot_on = false;
+    a->modified = a->modified || a->rot_deg != 0;
+    a->vdirty = true;
+    move_end(a);
+}
+
 /* The picture a Fill, Wand or Picker looks at: the chosen layer, or (switch "Image") what all the layers make. */
 static const struct pix *sample_pix(struct app *a)
 {
@@ -11816,6 +11941,27 @@ static void begin_drag(struct app *a, int button)
     if (!a->poly_on && !a->curve_on && !a->grad_on) {                   /* (a shape of several clicks keeps its picture between them) */
         a->have_before = false;
         a->preview = (struct irect){ 0, 0, 0, 0 };
+    }
+    if (button == 272 && rot_hit(a)) {                                  /* the turn handle of the selection */
+        rot_begin(a, ix, iy);
+        return;
+    }
+    if (a->tg[TG_NEWLAYER] && a->mask_edit < 0 && !a->poly_on && !a->curve_on && !a->grad_on) {
+        bool has = TOPT[a->tool].tg[0] == TG_NEWLAYER || TOPT[a->tool].tg[1] == TG_NEWLAYER || TOPT[a->tool].tg[2] == TG_NEWLAYER;
+        if (has && a->doc.n < MAX_LAYERS) {                             /* each new drawing lands on a layer of its own */
+            finish_pending(a);
+            checkpoint_doc(a);
+            char nm[40];
+            snprintf(nm, sizeof(nm), "Layer %d", a->doc.n + 1);
+            if (doc_add(&a->doc, nm, 0)) {
+                a->gsel = 0;
+                a->nl_depth = a->nundo;
+                a->nl_layer = a->doc.cur;
+                changed(a);
+            } else
+                snap_free(&a->undo[--a->nundo]);
+        } else if (has)
+            say(a, "No more than %d layers: drawing on this one", MAX_LAYERS);
     }
     uint32_t col = draw_color(a);
     double r = a->val[S_SIZE] / 2.0;
@@ -12086,6 +12232,10 @@ static void begin_drag(struct app *a, int button)
 
 static void drag_motion(struct app *a, double ix, double iy, bool shift)
 {
+    if (a->rot_on) {
+        rot_to(a, ix, iy, shift);
+        return;
+    }
     switch (a->tool) {
     case T_PEN:
     case T_ERASER:
@@ -12180,6 +12330,13 @@ static void end_drag(struct app *a)
     if (!a->drag)
         return;
     a->drag = false;
+    if (a->rot_on) {
+        rot_end(a);
+        if (a->sel.on)
+            say(a, "Turned the selection %d degrees", (int)lround(a->rot_deg));
+        a->win.redraw = true;
+        return;
+    }
     if (a->tool == T_GRADIENT) {
         gradient_release(a);
         a->win.redraw = true;

@@ -16,12 +16,14 @@ struct hv_doc;
 struct mm_msg;
 struct wlwin;
 struct mh_pic;
+struct hv_image;
 
 struct mailhtml {
     struct hv_doc *doc;                 /* NULL = no page */
     const struct mm_msg *m;
     struct mh_pic **pic;
     int npic, cappic;
+    bool dark;                          /* the page is shown with its lightness turned round (white becomes black, the colours stay what they are) */
     bool asked;                         /* the pictures on the net were asked for */
     size_t total;                       /* bytes of decoded pictures */
     int width, scale;                   /* what the page is laid out for (0 = not yet) */
@@ -36,6 +38,7 @@ void mh_layout(struct mailhtml *h, int width, int scale);       /* does nothing 
 int mh_height(const struct mailhtml *h);
 void mh_paint(struct mailhtml *h, struct wlwin *w, int x, int y, int bw, int bh, int scroll);
 const char *mh_link(const struct mailhtml *h, int px, int py);  /* at a position of the page */
+const struct hv_image *mh_image_at(const struct mailhtml *h, int px, int py);    /* the picture at a position of the page (its pixels are ARGB) */
 bool mh_has_remote(const struct mailhtml *h);                   /* pictures on the net that were not asked for yet */
 void mh_load(struct mailhtml *h);
 bool mh_busy(const struct mailhtml *h);

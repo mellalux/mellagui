@@ -565,10 +565,26 @@ void feeds_set_group(struct feeds *F, int i, const char *group)
 {
     if (i < 0 || i >= F->n)
         return;
-    snprintf(F->f[i].group, sizeof(F->f[i].group), "%s", group);
-    for (char *c = F->f[i].group; *c; c++)
+    char *o = F->f[i].group;                                    /* "A / B", "/A//B/" -> "A/B": no empty names, no blanks round a name */
+    size_t k = 0;
+    bool seg = false;
+    for (const char *c = group; *c && k + 1 < sizeof(F->f[i].group); c++) {
         if (*c == '\t' || *c == '\n' || *c == '\r')
-            *c = ' ';
+            continue;
+        if (*c == '/') {
+            while (k && o[k - 1] == ' ')
+                k--;
+            if (seg)
+                o[k++] = '/';
+            seg = false;
+        } else if (seg || *c != ' ') {
+            o[k++] = *c;
+            seg = true;
+        }
+    }
+    while (k && (o[k - 1] == ' ' || o[k - 1] == '/'))
+        k--;
+    o[k] = 0;
     list_save(F);
 }
 
@@ -657,7 +673,7 @@ int feeds_import_opml(struct feeds *F, const char *path, int *added)
         free(d);
         return -1;
     }
-    char stack[8][80];
+    char stack[8][160];
     int depth = 0, found = 0;
     if (added)
         *added = 0;
@@ -693,12 +709,21 @@ int feeds_import_opml(struct feeds *F, const char *path, int *added)
                     if (!F->f[i].title[0])
                         snprintf(F->f[i].title, sizeof(F->f[i].title), "%s", title);
                     if (!F->f[i].group[0] && depth > 0)
-                        snprintf(F->f[i].group, sizeof(F->f[i].group), "%s", stack[depth - 1]);
+                        snprintf(F->f[i].group, sizeof(F->f[i].group), "%s", stack[depth - 1]);     /* (the whole way: "Outer/Inner") */
                 }
             }
             if (!self) {
-                if (depth < 8)
-                    snprintf(stack[depth], sizeof(stack[depth]), "%.79s", url[0] ? (depth ? stack[depth - 1] : "") : title);
+                if (depth < 8) {
+                    if (url[0] || !title[0])
+                        snprintf(stack[depth], sizeof(stack[depth]), "%s", depth ? stack[depth - 1] : "");
+                    else if (depth && stack[depth - 1][0])
+                        snprintf(stack[depth], sizeof(stack[depth]), "%.75s/%.80s", stack[depth - 1], title);
+                    else
+                        snprintf(stack[depth], sizeof(stack[depth]), "%.80s", title);
+                    for (char *c = stack[depth] + (depth && stack[depth - 1][0] ? strlen(stack[depth - 1]) + 1 : 0); *c; c++)
+                        if (*c == '/')
+                            *c = '-';                                   /* (a "/" inside a name is not a step down) */
+                }
                 depth = depth + 1 > 8 ? 8 : depth + 1;
             }
         }
@@ -950,4 +975,84 @@ int feeds_selftest(void)
     else
         puts("feeds selftest ok");
     return bad != 0;
+}
+
+/* The list as an OPML file (the groups are outlines with the feeds inside); malloc'd, NULL when out of memory. */
+static void opml_esc(FILE *m, const char *t)
+{
+    for (; *t; t++) {
+        switch (*t) {
+        case '&': fputs("&amp;", m); break;
+        case '<': fputs("&lt;", m); break;
+        case '>': fputs("&gt;", m); break;
+        case '"': fputs("&quot;", m); break;
+        case '\n': case '\r': case '\t': fputc(' ', m); break;
+        default: fputc(*t, m);
+        }
+    }
+}
+
+/* Is the folder `g` the folder `p` or one inside it? ("" = the top: every folder) */
+static bool opml_in(const char *g, const char *p)
+{
+    size_t n = strlen(p);
+    return !n ? g[0] != 0 : !strncmp(g, p, n) && (g[n] == 0 || g[n] == '/');
+}
+
+/* The feeds of the folder `p`, then every folder inside it (its first feed decides the order), each as an outline with its own inside. */
+static void opml_level(FILE *m, const struct feeds *F, const char *p, int depth)
+{
+    char ind[40];
+    snprintf(ind, sizeof(ind), "%*s", depth > 8 ? 16 : depth * 2, "");
+    for (int j = 0; j < F->n && j < FD_MAX_FEEDS; j++) {
+        if (strcmp(F->f[j].group, p))
+            continue;
+        fputs(ind, m);
+        fputs("<outline type=\"rss\" text=\"", m);
+        opml_esc(m, F->f[j].title[0] ? F->f[j].title : F->f[j].url);
+        fputs("\" title=\"", m);
+        opml_esc(m, F->f[j].title[0] ? F->f[j].title : F->f[j].url);
+        fputs("\" xmlUrl=\"", m);
+        opml_esc(m, F->f[j].url);
+        fputs("\"/>\n", m);
+    }
+    size_t pl = strlen(p);
+    for (int i = 0; i < F->n && i < FD_MAX_FEEDS; i++) {
+        const char *g = F->f[i].group;
+        if (!opml_in(g, p) || !strcmp(g, p))
+            continue;
+        const char *rest = g + (pl ? pl + 1 : 0);
+        size_t sl = strcspn(rest, "/");
+        char child[160], name[100];
+        snprintf(child, sizeof(child), "%.*s%s%.*s", (int)pl, p, pl ? "/" : "", (int)sl, rest);
+        snprintf(name, sizeof(name), "%.*s", (int)sl, rest);
+        bool seen = false;
+        for (int j = 0; j < i && !seen; j++)
+            seen = opml_in(F->f[j].group, child);
+        if (seen)
+            continue;
+        fputs(ind, m);
+        fputs("<outline text=\"", m);
+        opml_esc(m, name);
+        fputs("\">\n", m);
+        opml_level(m, F, child, depth + 1);
+        fputs(ind, m);
+        fputs("</outline>\n", m);
+    }
+}
+
+char *feeds_export_opml(const struct feeds *F, size_t *len)
+{
+    char *out = NULL;
+    size_t n = 0;
+    FILE *m = open_memstream(&out, &n);
+    if (!m)
+        return NULL;
+    fputs("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n<head><title>MellaGUI feeds</title></head>\n<body>\n", m);
+    opml_level(m, F, "", 0);
+    fputs("</body>\n</opml>\n", m);
+    fclose(m);
+    if (len)
+        *len = n;
+    return out;
 }

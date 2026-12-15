@@ -30,8 +30,12 @@ struct oauth {
     char buf[OAUTH_TOK + 1024];
     size_t len;
     char client[96], tenant[48];
+    bool google;                        /* the sign-in is Google's (a page of its own and a loopback address: no code to type) */
+    char secret[100];                   /* Google: the client secret of the person's own app (a "Desktop app" has one, and it is no secret) */
+    int lfd, port;                      /* Google: the loopback listener the browser comes back to */
+    char verifier[96], state_tok[48];   /* PKCE and the check that the answer is for this sign-in */
     char device[1200];
-    char user_code[48], url[200];
+    char user_code[48], url[900];
     int interval;
     time_t next, expires;
     char access[OAUTH_TOK], refresh[OAUTH_TOK];
@@ -40,7 +44,9 @@ struct oauth {
     int state;
 };
 
-bool oauth_valid_client(const char *id);                                        /* letters, digits and - only (a GUID) */
+bool oauth_google_start(struct oauth *o, const char *client, const char *secret);   /* the page to open is in o->url; the answer is waited for on 127.0.0.1 */
+bool oauth_google_refresh(struct oauth *o, const char *client, const char *secret, const char *refresh);
+bool oauth_valid_client(const char *id);                                        /* letters, digits and - only (a GUID, or Google's xxx.apps.googleusercontent.com) */
 bool oauth_device_start(struct oauth *o, const char *client, const char *tenant);
 bool oauth_refresh_start(struct oauth *o, const char *client, const char *tenant, const char *refresh);
 int oauth_poll(struct oauth *o);                                                /* OAUTH_*; call often while it is not IDLE */
@@ -49,6 +55,9 @@ void oauth_wipe(struct oauth *o);
 /* SASL XOAUTH2 initial response (not base64): "user=USER^Aauth=Bearer TOKEN^A^A"; malloc'd. */
 char *oauth_xoauth2(const char *user, const char *token, size_t *len);
 const char *oauth_token_of(const char *pass);                                   /* the token when `pass` is OAUTH_PFX + token, else NULL */
+/* An access token for a kept refresh token, waited for (up to 25 s): for the program without a window that watches for new mail. `newrefresh` gets the refresh token the
+ * answer carried ("" when it carried none). false = no token (`err` says why; *refused: the refresh token is no longer good). */
+bool oauth_sync_token(bool google, const char *client, const char *tenant, const char *secret, const char *refresh, char *access, size_t an, char *newrefresh, size_t rn, bool *refused);
 int oauth_selftest(void);
 
 #endif

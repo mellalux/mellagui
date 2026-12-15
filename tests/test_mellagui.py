@@ -25686,7 +25686,7 @@ class TestMail(Base):
                 f = head.split(' ')
                 name, _, aid = name.partition(' id=')
                 st.setdefault('acct', []).append(dict(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=name, id=aid))
-            elif k in ('nosec', 'stacct', 'outtab', 'gmail', 'klink', 'outlook', 'stadd'):
+            elif k in ('nosec', 'stacct', 'outtab', 'gmail', 'klink', 'outlook', 'stadd', 'googlep'):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'abtn':
                 st.setdefault('abtn', []).append([int(x) for x in rest.split()][1:])
@@ -25775,8 +25775,8 @@ class TestMail(Base):
                 v_ = [int(x) for x in rest.split()]
                 st.setdefault('oab', {})[v_[0]] = v_[1:]
             elif k == 'rules':
-                st[k] = dict(x.split('=', 1) for x in rest.split(' ', 5) if '=' in x)
-            elif k in ('rlf', 'rla', 'rlo', 'strules'):
+                st[k] = dict(x.split('=', 1) for x in rest.split(' ', 8) if '=' in x)
+            elif k in ('rlf', 'rla', 'rlo', 'strules', 'rlf2', 'rlw', 'rlt2'):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'rlb':
                 v_ = [int(x) for x in rest.split()]
@@ -26092,6 +26092,8 @@ class TestMail(Base):
                 self.chord(42, 41)
             elif ch == '-':
                 ctl.tap(12)
+            elif ch == ':':
+                self.chord(42, 39)
             elif ch == '\n':
                 ctl.tap(28)
             else:
@@ -26479,6 +26481,28 @@ class TestMail(Base):
         ctl.tap(28)
         self.wait(lambda s: s['search']['found'] == '1' and s['state']['loading'] == '0' and not s['msgs'])
 
+    def test_a_search_can_name_the_sender_the_day_and_the_state(self):
+        self.launch()
+        st = self.online()
+        x, y, w, h = st['find']
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s['search']['open'] == '1' and s['search']['focus'] == '1')
+
+        def ask(text, subjects):
+            self.chord(29, KEYCODES['f'])                               # (the line is emptied and typed again)
+            for _ in range(40):
+                ctl.tap(14)
+            self.typex(text)
+            ctl.tap(28)
+            self.wait(lambda s: s['search']['found'] == '1' and s['state']['loading'] == '0' and sorted(m['subject'] for m in s['msgs']) == sorted(subjects), timeout=8)
+        ask('from:anne', ['Hello there'])
+        self.assertTrue(self.sent('UID SEARCH CHARSET UTF-8 FROM "anne"'), self.requests('SEARCH'))
+        ask('is:starred', ['Only HTML'])
+        ask('since:2003-07-04 is:unread', ['Generated 4', 'Generated 5'])
+        self.assertTrue(self.sent('SINCE 4-Jul-2003 UNSEEN'), self.requests('SEARCH'))
+        ask('subject:hello before:2003-07-02', ['Hello there'])
+        ask('subject:hello since:2003-07-02', [])
+
     def test_every_folder_is_searched_and_a_hit_is_opened_in_its_folder(self):
         self.launch()
         st = self.online()
@@ -26557,6 +26581,57 @@ class TestMail(Base):
         with open(path) as f:
             self.assertIn('gen4@example.com', f.read())
 
+    def test_a_rule_can_have_two_conditions_and_work_in_another_folder(self):
+        self.launch(size='900x470')
+        st = self.online()
+        self.chord(29, 51)
+        st = self.wait(lambda s: s['state']['prompt'] == 'settings' and 'strules' in s)
+        self.click(*st['strules'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'rules' and 'rlb' in s)
+        self.typex('gen')                                               # From has "gen" and Subject has "5": one letter, not four
+        self.click(*self.state()['rlf2'])
+        self.click(*self.state()['rlf2'])
+        self.click(*self.state()['rlf2'])                               # (nothing, From, To, Subject)
+        self.wait(lambda s: s['rules']['field2'] == '3')
+        self.click(*self.state()['rlt2'])
+        self.wait(lambda s: s['rules']['focus'] == '1')
+        self.typex('5')
+        for _ in range(3):
+            self.click(*self.state()['rla'])                            # Move to, Mark read, Star, Delete
+        st = self.wait(lambda s: s['rules']['act'] == '3' and s['rules']['field2'] == '3')
+        self.click(*st['rlb'][0])
+        st = self.wait(lambda s: s['rules']['mine'] == '1')
+        path = os.path.join(self.d, 'cfg', 'mellagui', 'mail-rules')
+        with open(path) as f:
+            self.assertEqual(f.read().rstrip('\n').split('\t')[1:], ['0', 'gen', '3', '', '2', '5', ''])
+        self.click(*st['rlb'][1])                                       # Run here
+        self.wait(lambda s: s['state']['prompt'] == 'none' and s['state']['nmsgs'] == '5')
+        self.assertTrue(self.sent('UID MOVE 105'), self.requests('MOVE'))
+        self.assertFalse(self.sent('UID MOVE 104'), self.requests('MOVE'))
+        d = [f for f in self.state()['folders'] if f['name'] == 'Sent'][0]      # a rule of the Sent folder: In -> Sent
+        self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+        self.wait(lambda s: s['state']['folder'] == str(d['i']) and s['state']['loading'] == '0' and len(s['msgs']) == 1)
+        self.chord(29, 51)
+        st = self.wait(lambda s: s['state']['prompt'] == 'settings' and 'strules' in s)
+        self.click(*st['strules'])
+        self.wait(lambda s: s['state']['prompt'] == 'rules' and 'rlb' in s)
+        self.typex('test')
+        self.click(*self.state()['rlw'])
+        self.click(*self.state()['rlw'])                                # INBOX, Drafts, Sent
+        self.click(*self.state()['rla'])
+        self.click(*self.state()['rla'])                                # Star
+        st = self.wait(lambda s: s['rules']['where'] == '2' and s['rules']['act'] == '2')
+        self.click(*st['rlb'][0])
+        st = self.wait(lambda s: s['rules']['mine'] == '2')
+        self.click(*st['rlb'][1])
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        end = time.time() + 6
+        while time.time() < end and not self.sent('UID STORE 100 +FLAGS.SILENT (\\Flagged)'):
+            time.sleep(0.1)
+        self.assertTrue(self.sent('UID STORE 100 +FLAGS.SILENT (\\Flagged)'), self.requests('STORE'))
+        with open(path) as f:
+            self.assertIn('\tSent\n', f.read())
+
     def test_without_a_connection_what_is_kept_can_be_read(self):
         p = self.launch()
         st = self.online()
@@ -26613,7 +26688,9 @@ case "$u" in
 */devicecode) echo '{"device_code":"DEV123","user_code":"ABCD-EFGH","verification_uri":"https://microsoft.com/devicelogin","expires_in":900,"interval":1}';;
 */token)
   case "$body" in
-  *grant_type=refresh_token*) case "$body" in *refresh_token=RT-1*) echo '{"access_token":"at-2","refresh_token":"RT-2","expires_in":3600}';; *) echo '{"error":"invalid_grant","error_description":"The token expired"}';; esac;;
+  *grant_type=refresh_token*) case "$body" in *refresh_token=RT-1*) echo '{"access_token":"at-2","refresh_token":"RT-2","expires_in":3600}';; *refresh_token=RT-2*) echo '{"access_token":"at-2","refresh_token":"RT-2","expires_in":3600}';; *) echo '{"error":"invalid_grant","error_description":"The token expired"}';; esac;;
+  *grant_type=authorization_code*code=GC1*) echo '{"access_token":"at-1","refresh_token":"RT-1","expires_in":3600}';;
+  *grant_type=authorization_code*) echo '{"error":"invalid_grant","error_description":"Bad code"}';;
   *device_code=DEV123*) n=$(cat "$d/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$d/n"; if [ $n -lt 2 ] || [ -e "$d/hold" ]; then echo '{"error":"authorization_pending"}'; else echo '{"access_token":"at-1","refresh_token":"RT-1","expires_in":3600}'; fi;;
   esac;;
 esac
@@ -26679,12 +26756,24 @@ esac
         p.terminate()                                                   # the next start: the kept login makes a new token, no code
         p.wait()
         self.window_gone()
+        self.mail_env['MELLAGUI_MAIL_OAUTH_AGE'] = '2'                  # (a token is renewed after 2 s: what runs out in an hour, in the background)
         p = self.launch(again=True, conf=False)
         self.wait(lambda s: s['state']['phase'] == 'online' and len(s['folders']) >= 4, timeout=15)
         with open(self.log) as f:
             self.assertIn('XOAUTH2 ok at-2', f.read())
         with open(rt) as f:
             self.assertEqual(f.read().strip(), 'RT-2')
+        end = time.time() + 12
+        while time.time() < end:
+            with open(os.path.join(self.msdir, 'bodies')) as f:
+                if f.read().count('refresh_token=RT-2') >= 1:
+                    break
+            time.sleep(0.2)
+        with open(os.path.join(self.msdir, 'bodies')) as f:
+            self.assertGreaterEqual(f.read().count('refresh_token=RT-2'), 1)   # the renewal used the refresh token it was given, and asked for no code
+        self.assertEqual(self.state()['state']['prompt'], 'none')
+        self.assertEqual(self.state()['state']['phase'], 'online')
+        self.mail_env.pop('MELLAGUI_MAIL_OAUTH_AGE')
         p.terminate()
         p.wait()
         self.window_gone()
@@ -26714,6 +26803,58 @@ esac
                 break
         st = self.wait(lambda s: s['state']['prompt'] == 'none' and s['state']['phase'] == 'failed')
         self.assertFalse(os.path.exists(rt))
+
+    def test_a_google_account_signs_in_through_the_browser_and_the_loopback_address(self):
+        import urllib.parse, urllib.request
+        ms = self.fake_microsoft()
+        sp = self.smtp(FAKE_SMTP_OAUTH='at-1,at-2', FAKE_SMTP_USER='me@gmail.com')
+        iport = self.server(FAKE_IMAP_OAUTH='at-1,at-2', FAKE_IMAP_USER='me@gmail.com')
+        opened = os.path.join(tempfile.mkdtemp(prefix='open-', dir=tmp), 'opened')
+        opener = opened + '.sh'
+        with open(opener, 'w') as f:
+            f.write('#!/bin/sh\nprintf "%%s\\n" "$1" >> %s\n' % opened)
+        os.chmod(opener, 0o755)
+        self.mail_env = {'MELLAGUI_MAIL_CURL': ms, 'MELLAGUI_MAIL_OAUTH_URL': 'http://127.0.0.1/ms', 'MELLAGUI_MAIL_OUTLOOK_TEST': '127.0.0.1:%d,127.0.0.1:%d' % (iport, sp),
+                         'MELLAGUI_XDG_OPEN': opener}
+        self.launch(port=iport, conf=False)
+        self.wait(lambda s: s['state']['prompt'] == 'add' and 'googlep' in s)
+        for _ in range(5):
+            self.click(*self.state()['googlep'])
+            end = time.time() + 1.5
+            while time.time() < end and self.state().get('card', {}).get('google') != '1':
+                time.sleep(0.05)
+            if self.state().get('card', {}).get('google') == '1':
+                break
+        self.wait(lambda s: s.get('card', {}).get('google') == '1')
+        self.typex('me')                                                # "@gmail.com" is put on
+        ctl.tap(15)
+        self.typex('1234567890-abcdef.apps.googleusercontent.com secret-1')
+        ctl.tap(28)
+        st = self.wait(lambda s: s['state']['prompt'] == 'oauth' and s['oauth']['url'] != '-')
+        url = urllib.parse.urlparse(st['oauth']['url'])
+        q = urllib.parse.parse_qs(url.query)
+        self.assertEqual(q['client_id'], ['1234567890-abcdef.apps.googleusercontent.com'])
+        self.assertEqual(q['scope'], ['https://mail.google.com/'])
+        self.assertEqual(q['code_challenge_method'], ['S256'])
+        redir = urllib.parse.urlparse(q['redirect_uri'][0])
+        opener_ = urllib.request.build_opener(urllib.request.ProxyHandler({}))       # (the loopback address is never sent to a proxy)
+        self.assertEqual(redir.hostname, '127.0.0.1')
+        opener_.open('http://127.0.0.1:%d/?code=BAD&state=wrong' % redir.port, timeout=5).read()      # a stray answer: not taken
+        time.sleep(0.5)
+        self.assertEqual(self.state()['state']['prompt'], 'oauth')
+        page = opener_.open('http://127.0.0.1:%d/?code=GC1&state=%s' % (redir.port, q['state'][0]), timeout=5).read()
+        self.assertIn(b'Signed in', page)
+        self.wait(lambda s: s['state']['prompt'] == 'none' and s['state']['phase'] == 'online' and len(s['folders']) >= 4, timeout=15)
+        with open(self.log) as f:
+            self.assertIn('XOAUTH2 ok at-1', f.read())
+        with open(os.path.join(self.msdir, 'bodies')) as f:
+            sent = f.read()
+        self.assertIn('code_verifier=', sent)
+        self.assertIn('client_secret=secret-1', sent)
+        with open(os.path.join(self.d, 'cfg', 'mellagui', 'mail.conf')) as f:
+            conf = f.read()
+        self.assertIn('oauth-provider=google', conf)
+        self.assertNotIn('at-1', conf)
 
     def test_all_accounts_has_the_folders_of_every_account_in_one_list(self):
         port2 = self.server()
@@ -26952,6 +27093,47 @@ esac
 
     def test_new_mail_is_told_of_without_a_window(self):
         self.watch_run(FAKE_IMAP_NOIDLE='1')
+
+    def test_new_mail_of_a_microsoft_account_is_told_of_by_the_watcher_with_a_token_of_its_own(self):
+        ms = self.fake_microsoft()
+        d = tempfile.mkdtemp(prefix='watch-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        drop, run, told = os.path.join(d, 'drop'), os.path.join(d, 'run'), os.path.join(d, 'told')
+        cfg = os.path.join(d, 'cfg', 'mellagui')
+        for q in (drop, run, cfg):
+            os.makedirs(q, mode=0o700)
+        port = self.server(FAKE_IMAP_DELIVER=drop, FAKE_IMAP_OAUTH='at-2', FAKE_IMAP_USER='me@outlook.com', FAKE_IMAP_NOIDLE='1')
+        with open(os.path.join(cfg, 'mail.conf'), 'w') as f:
+            f.write('[Home]\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=me@outlook.com\nauth=oauth2\noauth-client=0123abcd-4567-89ef-0123-456789abcdef\n' % port)
+        rt = os.path.join(cfg, 'mail-oauth')
+        with open(os.open(rt, os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
+            f.write('RT-1\n')
+        script = os.path.join(d, 'notify')
+        with open(script, 'w') as f:
+            f.write('#!/bin/sh\nprintf "%%s|%%s\\n" "$5" "$6" >> %s\n' % told)
+        os.chmod(script, 0o755)
+        open(os.path.join(run, 'wayland-t'), 'w').close()
+        env = dict(os.environ, XDG_CONFIG_HOME=os.path.dirname(cfg), XDG_STATE_HOME=os.path.join(d, 'state'), XDG_RUNTIME_DIR=run, WAYLAND_DISPLAY='wayland-t',
+                   MELLAGUI_MAIL_WATCH_MS='200', MELLAGUI_MAIL_NOTIFY=script, MELLAGUI_MAIL_CURL=ms, MELLAGUI_MAIL_OAUTH_URL='http://127.0.0.1/ms')
+        p = subprocess.Popen([os.path.join(ROOT, 'build', 'mellagui-mail'), '--watch'], env=env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        state = os.path.join(d, 'state', 'mellagui', 'mail-watch')
+        end = time.time() + 10
+        while time.time() < end and not os.path.exists(state):
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(state))
+        with open(os.path.join(drop, 'a.eml'), 'w', newline='') as f:
+            f.write('From: Kati <x@y.org>\r\nTo: me@outlook.com\r\nSubject: Lunch\r\n\r\nHi\r\n')
+        end = time.time() + 10
+        while time.time() < end and not os.path.exists(told):
+            time.sleep(0.05)
+        with open(told, encoding='utf-8') as f:
+            self.assertEqual(f.read().splitlines(), ['New mail from Kati|Lunch'])
+        with open(self.log) as f:
+            self.assertIn('XOAUTH2 ok at-2', f.read())
+        with open(rt) as f:
+            self.assertEqual(f.read().strip(), 'RT-2')                  # the new refresh token is kept in its place
+        self.assertEqual(os.stat(rt).st_mode & 0o77, 0)
 
     def test_new_mail_is_told_of_at_once_with_idle(self):
         self.watch_run(every='30000')                                   # (a look round is 30 s off: only IDLE can tell in time)
@@ -27476,6 +27658,38 @@ esac
         self.click(x + w // 2, y + h // 2)
         self.wait(lambda s: s['feedv']['n'] == '0' and len(s['msgs']) == 6)
 
+    def test_folders_of_feeds_can_hold_folders(self):
+        self.launch(size='900x470', feeds=True)
+        self.online()
+        for n in 'abcd':
+            with open(os.path.join(self.d, 'web', n + '.xml'), 'w', encoding='utf-8') as f:
+                f.write('<?xml version="1.0"?><rss version="2.0"><channel><title>%s</title><item><title>i</title><guid>i</guid></item></channel></rss>' % n.upper())
+        with open(os.path.join(self.home, 'list.opml'), 'w', encoding='utf-8') as f:
+            f.write('<?xml version="1.0"?><opml version="2.0"><body>'
+                    '<outline text="World"><outline text="Alpha" type="rss" xmlUrl="http://x.example/a.xml"/>'
+                    '<outline text="Nordic"><outline text="Beta" type="rss" xmlUrl="http://x.example/b.xml"/>'
+                    '<outline text="Baltic"><outline text="Gamma" type="rss" xmlUrl="http://x.example/c.xml"/></outline></outline></outline>'
+                    '</body></opml>')
+
+        def names(s):
+            return [v['name'] for k, v in sorted(s['frow'].items())]
+        row = self.state()['frow'][0]
+        self.click(row['x'] + row['w'] - 24, row['y'] + row['h'] // 2)
+        self.wait(lambda s: s['state']['prompt'] == 'feed')
+        self.typex('~/list.opml')
+        ctl.tap(28)
+        full = ['News', '> World', 'A', '> Nordic', 'B', '> Baltic', 'C']
+        st = self.wait(lambda s: names(s) == full and s['feedv']['busy'] == '0')
+        with open(os.path.join(self.d, 'cfg', 'mellagui', 'feeds'), encoding='utf-8') as f:
+            self.assertIn('World/Nordic/Baltic', f.read())
+        h = st['frow'][3]
+        self.assertGreater(h['x'], 0)
+        self.click(h['x'] + 40, h['y'] + h['h'] // 2)                    # "Nordic" folds away, with what is in it
+        st = self.wait(lambda s: names(s) == ['News', '> World', 'A', '> Nordic'])
+        h = st['frow'][3]                                                # (the box got smaller: the row is elsewhere)
+        self.click(h['x'] + 40, h['y'] + h['h'] // 2)                    # "Nordic" opens again, with "Baltic" inside it
+        self.wait(lambda s: names(s) == full)
+
     def test_an_opml_list_makes_folders_of_feeds_that_tell_of_new_items(self):
         told = os.path.join(tempfile.mkdtemp(prefix='told-', dir=tmp), 'told')
         script = told + '.sh'
@@ -27537,6 +27751,30 @@ esac
         self.wait(lambda s: names(s) == ['News', '> misc', 'C', '> Tech & Co', 'A', 'B'])
         with open(os.path.join(self.d, 'cfg', 'mellagui', 'feeds'), encoding='utf-8') as f:
             self.assertIn('http://x.example/c.xml\tC\tmisc', f.read().split('\n'))
+        h = self.state()['frow'][0]                                     # the heading's menu saves the list as OPML (the groups are outlines)
+        self.right_click(self.win_x() + h['x'] + 40, self.win_y() + h['y'] + h['h'] // 2)
+        m = self.menu_state()
+        self.assertEqual([e['label'] for e in m['entries']], ['Add a feed...', 'Refresh all', 'Save the list (OPML)'])
+        ctl.click(m['entries'][2]['x'], m['entries'][2]['y'])
+        path = os.path.join(self.home, 'Downloads', 'feeds.opml')
+        end = time.time() + 6
+        while time.time() < end and not os.path.exists(path):
+            time.sleep(0.05)
+        with open(path, encoding='utf-8') as f:
+            x = f.read()
+        self.assertIn('<outline text="Tech &amp; Co">', x)
+        self.assertIn('xmlUrl="http://x.example/b.xml"', x)
+        self.assertIn('<outline text="misc">', x)
+        r = self.state()['frow'][4]                                     # a search in a feed: its items that have the words
+        self.click(r['x'] + 40, r['y'] + r['h'] // 2)
+        self.wait(lambda s: len(s['msgs']) == 3)
+        self.chord(29, KEYCODES['f'])
+        self.wait(lambda s: s['search']['open'] == '1' and s['search']['focus'] == '1')
+        self.typex('fresh')
+        ctl.tap(28)
+        self.wait(lambda s: s['search']['found'] == '1' and len(s['msgs']) == 2)
+        ctl.tap(1)
+        self.wait(lambda s: s['search']['open'] == '0' and len(s['msgs']) == 3)
 
     def win_x(self):
         return [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]['x']
@@ -27805,6 +28043,74 @@ esac
         with open(os.path.join(d, 'n.eml'), 'wb') as f:
             f.write(m.as_bytes().replace(b'\n', b'\r\n'))
         return os.path.join(d, 'n.eml')
+
+    def test_a_letter_goes_to_the_printer_with_ctrl_p_and_the_menu(self):
+        bind = tempfile.mkdtemp(prefix='bin-', dir=tmp)
+        got = os.path.join(bind, 'got')
+        lp = os.path.join(bind, 'lp')
+        with open(lp, 'w') as f:
+            f.write('#!/bin/sh\necho "$@" > %s.args\ncp "$3" %s.text\necho "request id is Lab-9 (1 file(s))"\n' % (got, got))
+        os.chmod(lp, 0o755)
+        self.mail_env = {'PATH': bind + ':' + os.environ['PATH']}
+        self.launch(size='900x470')
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '6' and s['state']['loading'] == '0')
+        self.chord(29, 25)                                              # nothing is open yet
+        self.wait(lambda s: 'Open a letter first' in s.get('msg-line', ''))
+        self.click_msg(st, 'Hello there')
+        time.sleep(0.8)
+        self.chord(29, 25)
+        self.wait(lambda s: 'Sent to the printer: request id is Lab-9' in s.get('msg-line', ''))
+        with open(got + '.args') as f:
+            self.assertIn('-t Hello there', f.read())
+        with open(got + '.text') as f:
+            text = f.read()
+        self.assertIn('Subject: Hello there', text)
+        self.assertIn('From: ', text)
+        self.assertFalse([n for n in os.listdir(os.environ['XDG_RUNTIME_DIR']) if n.startswith('mellagui-print-')])    # (the file is gone)
+
+    def test_a_picture_of_a_page_is_saved_and_a_page_can_be_dark(self):
+        port, asked = self.web()
+        self.launch(FAKE_IMAP_EXTRA=self.newsletter(port), size='900x470')
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '7' and s['state']['loading'] == '0')
+        self.click_msg(st, 'News page')
+        st = self.wait(lambda s: s.get('html', {}).get('view') == '1' and s.get('himg'))
+        x, y = st['hbody'][:2]
+        hb = st['hbody']
+        bx, by, bw, bh = st['himg'][0]['box']
+        self.right_click(self.win_x() + x + bx + bw // 2, self.win_y() + y + by + bh // 2)       # the red logo: "Save picture"
+        m = self.menu_state()
+        self.assertEqual([e['label'] for e in m['entries']], ['Copy', 'Select all', 'Find in letter  Ctrl+G', 'Save picture', 'Print...  Ctrl+P'])
+        self.assertEqual(m['entries'][3]['enabled'], 1)
+        ctl.click(m['entries'][3]['x'], m['entries'][3]['y'])
+        path = os.path.join(self.home, 'Downloads', 'picture.png')
+        end = time.time() + 6
+        while time.time() < end and not os.path.exists(path):
+            time.sleep(0.05)
+        with open(path, 'rb') as f:
+            head = f.read(8)
+        self.assertEqual(head, b'\x89PNG\r\n\x1a\n')
+        self.right_click(self.win_x() + x + hb[2] - 20, self.win_y() + y + hb[3] // 2)             # empty page: nothing to save
+        m = self.menu_state()
+        self.assertEqual(m['entries'][3]['enabled'], 0)
+        ctl.tap(1)
+        ctl.dump(os.path.join(tmp, 'light.ppm'))
+        light = Ppm(os.path.join(tmp, 'light.ppm'))
+        wx, wy = self.win_x(), self.win_y()
+        self.assertEqual(light.px(wx + x + hb[2] - 90, wy + y + hb[3] // 2 - 60), (255, 255, 255))         # a white page
+        self.chord(29, 51)                                              # Settings: the page in dark colours
+        st = self.wait(lambda s: s['state']['prompt'] == 'settings' and 'stsw' in s)
+        self.click(*self.state()['stsw'][6][:2])
+        end = time.time() + 5
+        conf = os.path.join(self.d, 'cfg', 'mellagui', 'mail.conf')
+        while time.time() < end and 'dark-pages=yes' not in open(conf).read():
+            time.sleep(0.1)
+        self.assertIn('dark-pages=yes', open(conf).read())
+        ctl.tap(1)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        time.sleep(0.4)
+        ctl.dump(os.path.join(tmp, 'dark.ppm'))
+        dark = Ppm(os.path.join(tmp, 'dark.ppm'))
+        self.assertEqual(dark.px(wx + x + hb[2] - 90, wy + y + hb[3] // 2 - 60), (0, 0, 0))
 
     def test_an_html_letter_is_a_page(self):
         port, asked = self.web()

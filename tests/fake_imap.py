@@ -269,13 +269,52 @@ class H(socketserver.StreamRequestHandler):
         if verb == 'UID' and args.upper() == 'SEARCH UNSEEN' and self.sel:
             return '* SEARCH%s\r\n%s OK search done\r\n' % (''.join(' %d' % x['uid'] for x in BOX[self.sel] if '\\Seen' not in x['flags']), tag)
         if verb == 'UID' and args.upper().startswith('SEARCH '):
-            m = re.match(r'SEARCH CHARSET UTF-8 TEXT \{(\d+)\+?\}$', args, re.I)
-            if not m or not self.sel:
+            if not self.sel:
                 return '%s BAD bad SEARCH\r\n' % tag
-            self.out('+ Ready for literal data\r\n')
-            want = self.rfile.read(int(m.group(1))).decode('utf-8').lower()
-            self.rfile.readline()
-            found = [x['uid'] for x in BOX[self.sel] if want in searchable(x['raw'])]
+            import email, email.utils
+            toks = re.findall(r'"[^"]*"|\{\d+\+?\}|\S+', args[len('SEARCH CHARSET UTF-8'):])
+            crit = []                                                   # (key, value)
+            k = 0
+            while k < len(toks):
+                key = toks[k].upper()
+                if key in ('FROM', 'TO', 'CC', 'SUBJECT', 'TEXT'):
+                    v = toks[k + 1]
+                    if v.startswith('{'):
+                        self.out('+ Ready for literal data\r\n')
+                        v = self.rfile.read(int(v[1:].rstrip('+}'))).decode('utf-8')
+                        rest = self.rfile.readline().decode('utf-8', 'replace').split()      # (the rest of the command after the literal)
+                        toks[k + 2:k + 2] = rest
+                    else:
+                        v = v.strip('"')
+                    crit.append((key, v.lower()))
+                    k += 2
+                elif key in ('SINCE', 'BEFORE'):
+                    import datetime
+                    crit.append((key, datetime.datetime.strptime(toks[k + 1], '%d-%b-%Y').date()))
+                    k += 2
+                else:
+                    crit.append((key, None))
+                    k += 1
+            found = []
+            for x in BOX[self.sel]:
+                msg = email.message_from_bytes(x['raw'] if isinstance(x['raw'], bytes) else x['raw'].encode('utf-8', 'replace'))
+                ok = True
+                for key, v in crit:
+                    if key == 'TEXT':
+                        ok = ok and v in searchable(x['raw'])
+                    elif key in ('FROM', 'TO', 'CC', 'SUBJECT'):
+                        ok = ok and v in str(msg.get(key.title(), '')).lower()
+                    elif key in ('SINCE', 'BEFORE'):
+                        d = email.utils.parsedate_to_datetime(msg['Date']).date() if msg['Date'] else None
+                        ok = ok and d is not None and (d >= v if key == 'SINCE' else d < v)
+                    elif key == 'UNSEEN':
+                        ok = ok and '\\Seen' not in x['flags']
+                    elif key == 'SEEN':
+                        ok = ok and '\\Seen' in x['flags']
+                    elif key == 'FLAGGED':
+                        ok = ok and '\\Flagged' in x['flags']
+                if ok:
+                    found.append(x['uid'])
             return '* SEARCH%s\r\n%s OK search done\r\n' % (''.join(' %d' % u for u in found), tag)
         if verb == 'APPEND':
             m = re.match(r'"?([^" ]+)"? (?:\(([^)]*)\) )?(?:"[^"]*" )?\{(\d+)\+?\}$', args)

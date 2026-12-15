@@ -26,7 +26,7 @@ struct fd_item {
 
 struct fd_feed {
     char url[1000], title[200];
-    char group[80];                             /* the folder it is in ("" = none) */
+    char group[160];                            /* the folder it is in ("" = none); a folder in a folder is "Outer/Inner" */
     int fresh;                                  /* items the last fetch brought that were not there and are not read (the window tells of them and sets it to 0) */
     struct fd_item *it;
     int n;
@@ -50,6 +50,7 @@ int feeds_add(struct feeds *F, const char *url);        /* its place (also when 
 void feeds_remove(struct feeds *F, int i);
 void feeds_set_group(struct feeds *F, int i, const char *group);        /* saved */
 int feeds_import_opml(struct feeds *F, const char *path, int *added);   /* the feeds of an OPML file (its folders are the groups): how many outlines had an address, -1 = not read; saved */
+char *feeds_export_opml(const struct feeds *F, size_t *len);        /* the list as OPML (groups are outlines); malloc'd */
 void feeds_refresh(struct feeds *F, int i);
 void feeds_refresh_all(struct feeds *F);
 bool feeds_busy(const struct feeds *F);

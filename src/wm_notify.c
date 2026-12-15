@@ -151,7 +151,7 @@ void lm_wm_notify(struct lm_wm *wm, const char *title, const char *body, int tim
     }
 }
 
-void lm_wm_notify_mail(struct lm_wm *wm, const char *title, const char *body, int timeout_ms, int acct, uint32_t uid)
+void lm_wm_notify_mail(struct lm_wm *wm, const char *title, const char *body, int timeout_ms, int acct, uint32_t uid, uint32_t rgb)
 {
     if (!wm)
         return;
@@ -160,6 +160,7 @@ void lm_wm_notify_mail(struct lm_wm *wm, const char *title, const char *body, in
     if (wm->next_note_id != was && wm->nnotes) {                /* (a card was made: not under "do not disturb") */
         wm->notes[0].mail_acct = acct;
         wm->notes[0].mail_uid = uid;
+        wm->notes[0].rgb = rgb;
     }
 }
 

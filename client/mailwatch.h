@@ -21,6 +21,7 @@ struct mw_acct {
     int port;
     enum imap_security sec;
     int index;                          /* its place in mail.conf */
+    uint32_t color;                     /* the account's colour mark as 0xRRGGBB (0 = none): the card of its notices wears it */
     bool oauth, google;                 /* a Microsoft / Google sign-in: the refresh token in `oauth_path` makes the access token that is the password */
     char client[96], tenant[48], secret[100], oauth_path[PATH_MAX];
 };

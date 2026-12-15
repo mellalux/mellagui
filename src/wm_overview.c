@@ -811,6 +811,7 @@ void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene
                 it.u.notify.id = wm->notes[i].id;
                 snprintf(it.u.notify.title, sizeof(it.u.notify.title), "%s", wm->notes[i].title);
                 it.u.notify.nlines = note_wrap(wm->notes[i].body, it.u.notify.line);
+                it.u.notify.rgb = wm->notes[i].rgb;
                 if (!fn(&it, data))
                     return;
             }

@@ -1,7 +1,7 @@
 /*
  * mellagui-notify - show a notification card (top right of the screen).
  *
- *   mellagui-notify [-t MILLISECONDS] [-a mail/ACCOUNT/UID] TITLE [BODY...]    -t 0 = stays until it is clicked; default 6000
+ *   mellagui-notify [-t MILLISECONDS] [-a mail/ACCOUNT/UID[/RRGGBB]] TITLE [BODY...]    -t 0 = stays until it is clicked; default 6000
  *
  * -a: a click on the card opens that letter in mellagui-mail (the compositor takes no other kind).
  *
@@ -49,7 +49,7 @@ int main(int argc, char **argv)
         i += 2;
     }
     if (i >= argc || ms < 0 || (action && (strlen(action) > 40 || strchr(action, '\t')))) {
-        fprintf(stderr, "usage: mellagui-notify [-t MILLISECONDS] [-a mail/ACCOUNT/UID] TITLE [BODY...]\n");
+        fprintf(stderr, "usage: mellagui-notify [-t MILLISECONDS] [-a mail/ACCOUNT/UID[/RRGGBB]] TITLE [BODY...]\n");
         return 2;
     }
     char title[128], body[256] = "", msg[512];

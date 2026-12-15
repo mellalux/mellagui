@@ -816,7 +816,7 @@ static void paint_notify(const struct paint_ctx *c, const struct lm_notify_info 
     struct lm_rect in = lm_rect_make(n->rect.x + 1, n->rect.y + 1, n->rect.w - 2, n->rect.h - 2);
     fill_rect(c, &in, COL_PANEL);
     struct lm_rect bar = lm_rect_make(n->rect.x + 1, n->rect.y + 1, 3, n->rect.h - 2);
-    fill_rect(c, &bar, COL_PANEL_ACCENT);                               /* the accent stripe on the left */
+    fill_rect(c, &bar, n->rgb ? ((COL_PANEL_ACCENT & 0xff000000u) | n->rgb) : COL_PANEL_ACCENT);       /* the accent stripe on the left: the colour mark of the account */
     int tx = n->rect.x + 12, ty = n->rect.y + 8;
     struct lm_rect tr = lm_rect_make(tx, ty, n->rect.w - 12 - 28, LM_FONT_H);
     draw_text_bold(c, &tr, tx, ty, n->title, COL_PANEL_ACCENT);

@@ -9585,6 +9585,7 @@ static int watch_accounts(struct mw_acct *v, int max, bool *on)
         memset(m, 0, sizeof(*m));
         snprintf(m->name, sizeof(m->name), "%s", a->cf.acct);
         m->index = i;
+        m->color = a->cf.tag > 0 ? TAG_COL[a->cf.tag - 1] : 0;
         snprintf(m->host, sizeof(m->host), "%s", a->cf.host);
         snprintf(m->user, sizeof(m->user), "%s", a->cf.user);
         snprintf(m->pass_cmd, sizeof(m->pass_cmd), "%s", a->cf.pass_cmd);

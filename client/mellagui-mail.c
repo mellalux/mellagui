@@ -98,6 +98,7 @@ struct conf {
     char smtp_host[220];                /* "smtp=host[:port]"; empty = made from the IMAP server's name */
     char smtp_user[200];                /* "smtp-user="; empty = the IMAP user name (the password is the same one) */
     int smtp_port;
+    int tag;                            /* the colour mark of the account in the pane ("color="): 0 none, 1 .. TAG_N */
     int smtp_sec;                       /* -1 = not said: SSL/TLS (STARTTLS for an IMAP server that has no SSL, none for "plain") */
     char name[120], address[200];       /* "name=" (the From: name) and "address=" (empty: the user name, when it is an address) */
     int save_sent;                      /* -1 = not said: yes, except where the server keeps sent mail itself (gmail) */
@@ -263,6 +264,7 @@ struct app {
     int64_t last_feeds;
     char feed_url[1000], feed_err[120];
     bool feed_rm;                       /* the card asks whether the shown one goes */
+    int m_acct;                         /* the account whose menu (colour) is open */
     int m_feed;                         /* the right-button menu of the News box: the feed (-1 none) */
     int fn_feed;                        /* the folder card of a feed: which */
     int feed_hover, feed_down;
@@ -408,6 +410,10 @@ static void conf_path(struct app *a)
         snprintf(a->conf_path, sizeof(a->conf_path), "%s/.config/mellagui/mail.conf", h ? h : "");
 }
 
+#define TAG_N 8
+static const uint32_t TAG_COL[TAG_N] = { 0xe05252, 0xe8903a, 0xd8c030, 0x4caf64, 0x3aa9a9, 0x4a8be0, 0x9068d0, 0xd870a8 };
+#define TAG_MENU "No colour\nRed\nOrange\nYellow\nGreen\nTeal\nBlue\nPurple\nPink"
+
 static void conf_defaults(struct conf *c)
 {
     memset(c, 0, sizeof(*c));
@@ -532,6 +538,8 @@ static void conf_read(struct app *a)
             snprintf(c->oauth_tenant, sizeof(c->oauth_tenant), "%.47s", eq);
         else if (!strcmp(l, "cache"))
             c->no_cache = !strcmp(eq, "no");
+        else if (!strcmp(l, "color"))
+            c->tag = LM_CLAMP(atoi(eq), 0, TAG_N);
         else if (!strcmp(l, "save-sent"))
             c->save_sent = atoi(eq) ? 1 : 0;
         else if (!strcmp(l, "security"))
@@ -622,6 +630,8 @@ static bool conf_save(struct app *a)
             fprintf(f, "save-sent=%d\n", c->save_sent);
         if (c->no_cache)
             fputs("cache=no\n", f);
+        if (c->tag > 0)
+            fprintf(f, "color=%d\n", c->tag);
         if (c->oauth)
             fprintf(f, "auth=oauth2\noauth-client=%s\n", c->oauth_client);
         if (c->oauth && c->oauth_tenant[0])
@@ -3981,8 +3991,11 @@ static void paint_folders(struct app *a, const struct lay *L)
             wlwin_round_fill(w, L->fx + 4 + rw - cw - 6, y + (FROW_H - LM_FONT_H - 6) / 2, cw, LM_FONT_H + 6, (LM_FONT_H + 6) / 2, lm_theme.accent);
             wlwin_text(w, L->fx + 4 + rw - cw - 6 + 7, y + (FROW_H - LM_FONT_H) / 2, t, 1, lm_theme.on_colour, 0);
         }
-        wlwin_text_bold(w, L->fx + 26, y + (FROW_H - LM_FONT_H) / 2, add ? "Add account..." : a->accts[k].acct, 1, add ? lm_theme.accent : cur ? lm_theme.text_bright : lm_theme.text,
-                        rw - 28 - (cw ? cw + 8 : 0));
+        int dot = !add && a->accts[k].tag > 0 ? 16 : 0;           /* the colour mark: a dot before the name */
+        if (dot)
+            wlwin_round_fill(w, L->fx + 26, y + (FROW_H - 10) / 2, 10, 10, 5, TAG_COL[a->accts[k].tag - 1]);
+        wlwin_text_bold(w, L->fx + 26 + dot, y + (FROW_H - LM_FONT_H) / 2, add ? "Add account..." : a->accts[k].acct, 1, add ? lm_theme.accent : cur ? lm_theme.text_bright : lm_theme.text,
+                        rw - 28 - dot - (cw ? cw + 8 : 0));
     }
     int nl[NEWS_MAX], nln = news_list(a, nl);
     for (int i = 0, frw = rw; i < a->nfo + 1 + nln; i++) {
@@ -8779,8 +8792,10 @@ static void write_dump(struct app *a, const struct lay *L)
     for (int r = 0; r < UNI_N && a->uni_open && a->nacct >= 2; r++)
         if (acc_pos_y(a, L, 1 + r) >= 0)
             fprintf(f, "unirow %d %d %d %d %d\n", r, L->fx, acc_pos_y(a, L, 1 + r), L->fw, FROW_H);
-    for (int i = 0; i < a->nacct; i++)
+    for (int i = 0; i < a->nacct; i++) {
         fprintf(f, "acct %d %d %d %d %d name=%s id=%s\n", i, L->fx, acc_y(a, L, i), L->fw, FROW_H, a->accts[i].acct, a->accts[i].id);
+        fprintf(f, "acctag %d %d\n", i, a->accts[i].tag);
+    }
     if (a->prompt == P_ACCOUNT) {
         struct wlcard c;
         card_rect(a, &c, 520, 500);
@@ -10875,13 +10890,16 @@ static bool field_menu(struct app *a)
         struct lay L;
         layout(a, &L);
         int i = folder_at(a, &L, x, y), k = acc_at(a, &L, x, y);
-        if ((i >= 0 && i < a->nfo) || k == a->acur) {
+        if ((i >= 0 && i < a->nfo) || (k >= 0 && k < a->nacct)) {
             a->m_buf = NULL;
             a->m_area = NULL;
             a->m_body = a->m_row = false;
-            a->m_dir = k == a->acur ? 2 : 1;
+            a->m_dir = k == a->acur ? 2 : k >= 0 ? 9 : 1;
+            a->m_acct = k;
             a->m_path[0] = 0;
-            char menu[200] = "New folder...";
+            char menu[300] = "New folder...\n" TAG_MENU;                /* (an account: the colour mark; the one in use can have a folder made, too) */
+            if (a->m_dir == 9)
+                snprintf(menu, sizeof(menu), "%s", TAG_MENU);
             if (a->m_dir == 1) {
                 const struct imap_folder *f = &a->fo[i];
                 snprintf(a->m_path, sizeof(a->m_path), "%s", f->path);
@@ -10991,6 +11009,19 @@ static void menu_event(struct wlwin *w, int index)
             }
         } else {
             feeds_refresh_all(&a->feeds);
+        }
+        a->win.redraw = true;
+        return;
+    }
+    if (a->m_dir == 9 || (a->m_dir == 2 && index >= 1)) {              /* the colour mark of an account */
+        int k = a->m_acct, t = a->m_dir == 9 ? index : index - 1;
+        a->m_dir = 0;
+        if (k >= 0 && k < a->nacct && t >= 0 && t <= TAG_N) {
+            a->accts[k].tag = t;
+            if (k == a->acur)
+                a->cf.tag = t;
+            if (!conf_save(a))
+                say(a, "The setting could not be saved");
         }
         a->win.redraw = true;
         return;

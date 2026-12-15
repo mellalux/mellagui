@@ -25733,6 +25733,8 @@ class TestMail(Base):
                 f = head.split(' ')
                 name, _, aid = name.partition(' id=')
                 st.setdefault('acct', []).append(dict(i=int(f[0]), x=int(f[1]), y=int(f[2]), w=int(f[3]), h=int(f[4]), name=name, id=aid))
+            elif k == 'acctag':
+                st.setdefault('acctag', {})[int(rest.split()[0])] = int(rest.split()[1])
             elif k in ('nosec', 'stacct', 'outtab', 'gmail', 'klink', 'outlook', 'stadd', 'googlep'):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'abtn':
@@ -27658,7 +27660,7 @@ esac
             self.typex(text)
             ctl.tap(28)
         x, y, w, h = st['head']
-        menu_on(x + 40, y + h // 2, ['New folder...'], 0)                # the account's name
+        menu_on(x + 40, y + h // 2, ['New folder...', 'No colour', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink'], 0)                # the account's name
         type_name('0', 'work')
         st = self.wait(lambda s: 'work' in names(s))
         self.assertTrue(self.sent('CREATE "work"'))
@@ -28654,6 +28656,36 @@ esac
             ctl.abs(w['x'] + x0 + (x1 - x0) * k // 5, w['y'] + y0 + (y1 - y0) * k // 5)
             time.sleep(0.05)
         ctl.button(272, False)
+
+    def test_an_account_gets_a_colour_mark_from_its_menu(self):
+        conf = self.two_accounts()
+        self.run_conf(conf)
+        st = self.inbox(6, 0)
+        work = st['acct'][1]
+        win = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        self.right_click(win['x'] + work['x'] + 60, win['y'] + work['y'] + work['h'] // 2)       # (not the one in use: the menu is the colours only)
+        m = self.menu_state()
+        self.assertEqual([e['label'] for e in m['entries']], ['No colour', 'Red', 'Orange', 'Yellow', 'Green', 'Teal', 'Blue', 'Purple', 'Pink'])
+        ctl.click(m['entries'][6]['x'], m['entries'][6]['y'])                                      # Blue
+        self.wait(lambda s: s.get('acctag', {}).get(1) == 6)
+        with open(conf) as f:
+            text = f.read()
+        self.assertEqual(text.count('color='), 1)
+        self.assertGreater(text.index('color=6'), text.index('[Work]'))
+        st = self.state()
+        ppm = ctl.dump(os.path.join(tmp, 'acct-colour.ppm'))
+        self.assertEqual(ppm.px(win['x'] + work['x'] + 31, win['y'] + work['y'] + work['h'] // 2), (0x4a, 0x8b, 0xe0))       # the dot before the name
+        home = st['acct'][0]
+        self.right_click(win['x'] + home['x'] + 60, win['y'] + home['y'] + home['h'] // 2)       # the one in use: "New folder..." first, then the colours
+        m = self.menu_state()
+        ctl.click(m['entries'][2]['x'], m['entries'][2]['y'])                                      # Red
+        self.wait(lambda s: s['acctag'].get(0) == 1)
+        self.right_click(win['x'] + work['x'] + 60, win['y'] + work['y'] + work['h'] // 2)
+        m = self.menu_state()
+        ctl.click(m['entries'][0]['x'], m['entries'][0]['y'])                                      # No colour
+        self.wait(lambda s: s['acctag'].get(1) == 0)
+        with open(conf) as f:
+            self.assertEqual(f.read().count('color='), 1)
 
     def test_accounts_are_put_in_another_order_with_the_mouse(self):
         conf = self.two_accounts()

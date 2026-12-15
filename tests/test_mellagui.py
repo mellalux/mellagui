@@ -27015,6 +27015,23 @@ esac
         self.assertEqual(seen['[Work'], (0x4a, 0x8b, 0xe0))
         self.assertNotEqual(seen['[Home'], (0x4a, 0x8b, 0xe0))          # (no colour: nothing is drawn there)
 
+    def test_the_open_letter_carries_the_colour_of_its_account(self):
+        conf = self.two_accounts()
+        with open(conf) as f:
+            text = f.read()
+        with open(conf, 'w') as f:                                      # Work (the one opened) is Blue (6)
+            f.write(text.replace('last=Home', 'last=Work').replace('user=other\n', 'user=other\ncolor=6\n'))
+        self.run_conf(conf)
+        st = self.inbox(9, 1)
+        win = [v for v in ctl.windows()['windows'] if v['app_id'] == 'mellagui.mail'][0]
+        rx, y0 = st['layout'][4], st['layout'][6]
+        px = lambda: ctl.dump(os.path.join(tmp, 'read-colour.ppm')).px(win['x'] + rx + 10, win['y'] + y0 + 50)
+        self.assertNotEqual(px(), (0x4a, 0x8b, 0xe0))                   # (nothing is open yet)
+        m = st['msgs'][0]
+        self.click(m['x'] + m['w'] // 2, m['y'] + m['h'] // 2)
+        self.wait(lambda s: s.get('cur', {}).get('uid'))
+        self.assertEqual(px(), (0x4a, 0x8b, 0xe0))
+
     def test_all_accounts_junk_asks_the_accounts_that_were_never_opened(self):
         conf = self.two_accounts()
         self.run_conf(conf)

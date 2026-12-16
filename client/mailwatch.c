@@ -161,7 +161,7 @@ static bool card_there(void)
     return (e && !strcmp(e, "1")) || deskcard_pid("mail") != 0;
 }
 
-/* What the card reads ($XDG_RUNTIME_DIR/mellagui-mail-card): "a INDEX UNSEEN NAME", then its "m INDEX UID<TAB>FROM<TAB>SUBJECT" lines, newest first. */
+/* What the card reads ($XDG_RUNTIME_DIR/mellagui-mail-card): "c INDEX RRGGBB" (the account's colour mark, when it has one), "a INDEX UNSEEN NAME", then its "m INDEX UID<TAB>FROM<TAB>SUBJECT" lines, newest first. */
 static void card_write(void)
 {
     const char *dir = getenv("XDG_RUNTIME_DIR");
@@ -179,6 +179,8 @@ static void card_write(void)
     }
     for (int i = 0; i < g_n; i++) {
         const struct box *b = &g_box[i];
+        if (b->a.color)                                         /* (a line of its own: a reader that does not know it passes it by) */
+            fprintf(f, "c %d %06x\n", b->a.index, b->a.color & 0xffffff);
         fprintf(f, "a %d %d %s\n", b->a.index, b->unseen, b->a.name);
         for (int k = 0; k < b->nlist; k++)
             fprintf(f, "m %d %u\t%s\t%s\n", b->a.index, b->list[k].uid, b->list[k].from, b->list[k].subject);

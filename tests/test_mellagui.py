@@ -27441,7 +27441,7 @@ esac
             os.makedirs(q, mode=0o700)
         port = self.server()
         with open(os.path.join(cfg, 'mail.conf'), 'w') as f:
-            f.write('[Home]\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\nnotify=no\n' % port)
+            f.write('[Home]\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\nnotify=no\ncolor=6\n' % port)
         with open(os.open(os.path.join(cfg, 'mail-password'), os.O_WRONLY | os.O_CREAT, 0o600), 'w') as f:
             f.write('secret\n')
         with open(os.path.join(gadgets, 'mail.conf'), 'w') as f:
@@ -27487,6 +27487,8 @@ esac
         row = re.search(r'mrow 0 (\d+) (\d+) (\d+) (.*)', read(dump + '.mail'))
         x, y, uid = int(row.group(1)), int(row.group(2)), row.group(3)
         r = rect()
+        self.assertIn('mcol 0 4a8be0', read(dump + '.mail'))            # the account's colour mark ...
+        self.assertEqual(c.dump(os.path.join(tmp, 'mcard.ppm')).px(r[0] + 6, r[1] + y), (0x4a, 0x8b, 0xe0))     # ... as a bar at the left of the row
         c.click(r[0] + x, r[1] + y)
         wait_for(lambda: 'cur uid=%s ' % uid in read(maildump))
 

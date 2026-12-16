@@ -30957,6 +30957,17 @@ class TestSolitaire(Base):
         self.wait(lambda s: s['state']['prompt'] == 0)
 
 
+class TestHop(Base):
+    """client/mellagui-hop.c: Nine Lives. The rules (and that the garden can be finished) through --selftest."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-hop')
+
+    def test_selftest(self):
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-hop not built')
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class TestTetris(Base):
     """client/mellagui-tetris.c: Tetris. The rules through --selftest, the window through its dump (--still = the pieces do not fall by themselves)."""
     EXE = os.path.join(ROOT, 'build', 'mellagui-tetris')

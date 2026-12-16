@@ -142,6 +142,7 @@ struct app {
     /* mail: the unread ones, as the watcher of mellagui-mail writes them ($XDG_RUNTIME_DIR/mellagui-mail-card) */
     struct {
         struct { int acct; uint32_t uid; char from[80], subject[160]; } row[48];
+        uint32_t col[100];              /* the colour marks of the accounts (0xRRGGBB, 0 = none), by their place in mail.conf */
         int n, unread, top;
         bool have, held;                 /* `held`: the scroll bar's thumb */
         int grab;
@@ -2093,6 +2094,12 @@ static void music_icon(struct wlwin *w, struct lm_rect r, int which, bool playin
 
 #define MAIL_ROW (2 * LM_FONT_H + 12)
 
+static uint32_t mail_col(const struct app *a, int i)
+{
+    int ac = a->ml.row[i].acct;
+    return ac >= 0 && ac < (int)LM_ARRAY_LEN(a->ml.col) ? a->ml.col[ac] : 0;
+}
+
 static int mail_rows(const struct app *a) { return LM_MAX(1, (a->win.bh - TITLE_H - 10) / MAIL_ROW); }
 
 /* The watcher (one a session: a second one ends at once) is what asks the servers; the card only reads. */
@@ -2149,11 +2156,15 @@ static void mail_tick(struct app *a)
     a->ml.have = true;
     a->ml.mtime_ns = m;
     a->ml.n = a->ml.unread = 0;
+    memset(a->ml.col, 0, sizeof(a->ml.col));
     while (fgets(line, sizeof(line), f)) {
         line[strcspn(line, "\n")] = 0;
         int acct, unseen;
-        unsigned uid;
-        if (sscanf(line, "a %d %d", &acct, &unseen) == 2) {
+        unsigned uid, rgb;
+        if (sscanf(line, "c %d %x", &acct, &rgb) == 2) {
+            if (acct >= 0 && acct < (int)LM_ARRAY_LEN(a->ml.col))
+                a->ml.col[acct] = rgb & 0xffffff;
+        } else if (sscanf(line, "a %d %d", &acct, &unseen) == 2) {
             a->ml.unread += unseen;
         } else if (sscanf(line, "m %d %u", &acct, &uid) == 2 && a->ml.n < (int)LM_ARRAY_LEN(a->ml.row)) {
             char *from = strchr(line, '\t'), *subject = from ? strchr(from + 1, '\t') : NULL;
@@ -2197,6 +2208,9 @@ static void paint_mail(struct app *a)
     int rows = mail_rows(a), wide = w->bw - 28 - (wlsbar_on(&sb) ? wlsbar_w() : 0);
     for (int k = 0; k < rows && a->ml.top + k < a->ml.n; k++) {
         int y = TITLE_H + 4 + k * MAIL_ROW, i = a->ml.top + k;
+        uint32_t col = mail_col(a, i);
+        if (col)                                                /* the colour mark of the letter's account: a bar at the left edge of the row */
+            wlwin_round_fill(w, 5, y + 4, 3, MAIL_ROW - 8, 1, col);
         text_fit(w, 14, y + 4, a->ml.row[i].from, wide, lm_theme.text_bright);
         text_fit(w, 14, y + 6 + LM_FONT_H, a->ml.row[i].subject, wide, lm_theme.text_dim);
     }
@@ -2256,7 +2270,10 @@ void mail_dump(struct app *a, FILE *f)
 {
     fprintf(f, "mail n=%d unread=%d w=%d h=%d\n", a->ml.n, a->ml.unread, a->win.bw, a->win.bh);
     for (int k = 0; k < mail_rows(a) && a->ml.top + k < a->ml.n; k++)
+    {
         fprintf(f, "mrow %d %d %d %u %s\n", k, 40, TITLE_H + 4 + k * MAIL_ROW + MAIL_ROW / 2, a->ml.row[a->ml.top + k].uid, a->ml.row[a->ml.top + k].subject);
+        fprintf(f, "mcol %d %06x\n", k, mail_col(a, a->ml.top + k));
+    }
     fprintf(f, "ok\n");
 }
 

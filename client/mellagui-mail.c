@@ -117,7 +117,7 @@ struct cinl { char cid[200], type[64]; uint8_t *data; size_t len; };       /* a 
 #define Q_MARK "<!--mg-quote-->"                /* around the quoted letter in what is sent, so that a draft comes apart again */
 #define Q_END "<!--/mg-quote-->"
 
-enum { T_BOLD, T_ITALIC, T_UNDER, T_TITLE, T_LIST, T_NUMBER, T_QUOTE, T_LINK, T_PICTURE, T_UNDO, T_REDO, T_SIZE, T_SMALLER, T_LARGER, T_COLOR, T_ALIGN, T_FONT, T_TABLE, T_ROWADD, T_ROWDEL, T_COLADD, T_COLDEL, T_SHADE, T_SOURCE, T_REMIND, T_TEMPLATE, T_COUNT };
+enum { T_BOLD, T_ITALIC, T_UNDER, T_TITLE, T_LIST, T_NUMBER, T_QUOTE, T_LINK, T_PICTURE, T_UNDO, T_REDO, T_SIZE, T_SMALLER, T_LARGER, T_COLOR, T_ALIGN, T_FONT, T_TABLE, T_ROWADD, T_ROWDEL, T_COLADD, T_COLDEL, T_SHADE, T_SOURCE, T_REMIND, T_TEMPLATE, T_PLAIN, T_COUNT };
 
 struct app {
     struct wlwin win;
@@ -144,6 +144,8 @@ struct app {
     char fail[300];
     unsigned gen;                       /* grows with every choice of a folder: an answer of an earlier one is thrown away */
     int64_t last_noop, last_counts;
+    int64_t retry_at;                   /* a connection that is not there is tried again then (0: not set) */
+    int retry_n;                        /* ... how many times it has been */
     bool did_ready;
     bool early;                         /* the kept folders and letters are shown while the login is still going */
     bool counts_due;                    /* the folders' unread counts are asked for once nothing else waits */
@@ -186,6 +188,7 @@ struct app {
     struct imap_msg *ms;
     int nms, msel, mtop;                /* (mtop is a row of the list) */
     bool threads;                       /* conversations ("threads=yes" in mail.conf) */
+    bool plain_text;                    /* letters are written as plain text ("plain-text=yes"): the "Plain text" button, as it was left */
     struct mt_row *rows;                /* what the list shows (rows_build) and the conversation of each message */
     int *th, nrows, rows_cap;
     uint32_t topen[64];                 /* uids of opened conversations */
@@ -367,6 +370,7 @@ struct app {
     struct box editbox;                 /* "Edit draft" in the reading part */
     struct box abtn[5];                 /* the row of buttons over the letter: Reply, Reply all, Forward, Delete, Move */
     bool c_src;                         /* the message is shown as its HTML code, to be edited as it is */
+    bool c_plain, c_plain_ask;          /* this message is plain text; "Plain text" was pressed once over formatting and asked first */
     struct wlarea c_srca;               /* ... that code */
     struct { char cid[64]; uint8_t *data; size_t len; } c_srcimg[ME_MAX_IMG];      /* the pictures the code shows ("cid:"), kept while it is edited */
     int c_nsrcimg;
@@ -437,6 +441,7 @@ static void conf_read(struct app *a)
     a->acur = 0;
     a->no_notify = false;
     a->threads = false;
+    a->plain_text = false;
     a->mark_read = 0;
     conf_defaults(&a->cf);
     FILE *f = fopen(a->conf_path, "r");
@@ -474,6 +479,10 @@ static void conf_read(struct app *a)
         }
         if (!strcmp(l, "threads")) {
             a->threads = !strcmp(eq, "yes");
+            continue;
+        }
+        if (!strcmp(l, "plain-text")) {
+            a->plain_text = !strcmp(eq, "yes");
             continue;
         }
         if (!strcmp(l, "mark-read")) {
@@ -602,6 +611,8 @@ static bool conf_save(struct app *a)
         fputs("notify=no\n", f);
     if (a->threads)
         fputs("threads=yes\n", f);
+    if (a->plain_text)
+        fputs("plain-text=yes\n", f);
     if (a->dark_pages)
         fputs("dark-pages=yes\n", f);
     if (a->mark_read < 0)
@@ -960,6 +971,7 @@ static int folders_load(const char *key, struct imap_folder **out)
 }
 
 static void fold_load(struct app *a);
+static void folder_order_load(const struct app *a);
 
 static bool folders_kept(struct app *a)
 {
@@ -971,6 +983,10 @@ static bool folders_kept(struct app *a)
     int k = folders_load(key, &fo);
     if (!k)
         return false;
+    if (k > 1) {                                                /* (kept as the server listed them, when another account's look wrote them) */
+        folder_order_load(a);
+        qsort(fo, (size_t)k, sizeof(*fo), folder_cmp);
+    }
     free(a->fo);
     a->fo = fo;
     a->nfo = k;
@@ -5026,7 +5042,7 @@ static void rails(const struct app *a, struct wlrail *L)
     bool have = a->msel >= 0 && a->msel < a->nms && (a->phase == PH_ONLINE || a->feed >= 0);
     for (int i = 0; i < B_COUNT; i++)
         L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
-                                         .idle = ((i == B_REPLY || i == B_FORWARD || i == B_DELETE || i == B_READ || i == B_STAR) && !have) || (i == B_NEW && a->phase != PH_ONLINE) ||
+                                         .idle = ((i == B_REPLY || i == B_FORWARD || i == B_DELETE || i == B_READ || i == B_STAR) && !have) || (i == B_NEW && a->phase != PH_ONLINE && (!a->cf.host[0] || a->phase == PH_NEW || a->phase == PH_PASSCMD)) ||
                                                  (a->feed >= 0 && (i == B_REPLY || i == B_DELETE || i == B_STAR)), .lit = (i == B_STAR && have && (a->ms[a->msel].flags & IMAP_FLAGGED)),
                                          .gap = i == B_NEW || i == B_DELETE || i == B_BOOK, .bottom = i == B_BOOK || i == B_SET || i == B_HELP };
 }
@@ -5216,9 +5232,8 @@ static uint32_t tool_colour(int t, bool hot)
     case T_TABLE: case T_ROWADD: case T_COLADD: case T_SHADE: c = lm_theme.btn_green, lit = lm_theme.btn_green_lit; break;
     case T_TITLE: case T_LIST: case T_NUMBER: c = lm_theme.btn_teal, lit = lm_theme.btn_teal_lit; break;
     case T_QUOTE: case T_ALIGN: c = lm_theme.btn_deep_teal, lit = lm_theme.btn_deep_teal_lit; break;
-    case T_LINK: c = lm_theme.btn_green, lit = lm_theme.btn_green_lit; break;
-    case T_SOURCE: case T_REMIND: case T_TEMPLATE: c = lm_theme.btn_slate, lit = lm_theme.btn_slate_lit; break;
-    case T_PICTURE: case T_SIZE: c = lm_theme.btn_orange, lit = lm_theme.btn_orange_lit; break;
+    case T_LINK: case T_PICTURE: case T_SIZE: c = lm_theme.btn_green, lit = lm_theme.btn_green_lit; break;
+    case T_SOURCE: case T_PLAIN: case T_REMIND: case T_TEMPLATE: c = lm_theme.btn_slate, lit = lm_theme.btn_slate_lit; break;
     default: c = lm_theme.btn_amber, lit = lm_theme.btn_amber_lit; break;
     }
     return hot ? lit : c;
@@ -5553,13 +5568,42 @@ struct cgeo {
     struct box swatch;                  /* the row of colours (w = 0: closed) */
 };
 
-static const char *const TOOL[T_COUNT] = { "B", "I", "U", "Title", "List", "1. 2.", "Quote", "Link", "Picture", "Undo", "Redo", "Resize", "A-", "A+", "Color", "Right", "Serif", "Table", "+Row", "-Row", "+Col", "-Col", "Shade", "HTML", "Remind", "Template" };
-/* the order they stand in */
-static const int TOOL_ORDER[T_COUNT] = { T_BOLD, T_ITALIC, T_UNDER, T_FONT, T_SMALLER, T_LARGER, T_COLOR, T_TITLE, T_LIST, T_NUMBER, T_QUOTE, T_ALIGN, T_LINK, T_PICTURE, T_TABLE, T_UNDO, T_REDO, T_SIZE,
-                                         T_ROWADD, T_ROWDEL, T_COLADD, T_COLDEL, T_SHADE, T_SOURCE, T_REMIND, T_TEMPLATE };
+static const char *const TOOL[T_COUNT] = { "B", "I", "U", "Title", "List", "1. 2.", "Quote", "Link", "Picture", "Undo", "Redo", "Resize", "A-", "A+", "Color", "Right", "Serif", "Table", "+Row", "-Row", "+Col", "-Col", "Shade", "HTML", "Remind", "Template", "Plain text" };
+/* How they stand: rows of groups. The looks of the words and of the paragraph; what goes into the letter and undo, with what is about the whole letter at
+ * the right edge; and a row of its own for what only a picture or a table has. -1 starts a group, -2 a row, -3 what stands at the right. */
+static const int TOOL_ORDER[] = { T_BOLD, T_ITALIC, T_UNDER, -1, T_FONT, T_SMALLER, T_LARGER, T_COLOR, -1, T_TITLE, T_LIST, T_NUMBER, T_QUOTE, T_ALIGN, -2,
+                                  T_LINK, T_PICTURE, T_TABLE, -1, T_UNDO, T_REDO, -3, T_TEMPLATE, T_REMIND, T_PLAIN, T_SOURCE, -2,
+                                  T_SIZE, -1, T_ROWADD, T_ROWDEL, T_COLADD, T_COLDEL, T_SHADE };
 
 static const char *const REMIND_LABEL[4] = { "Remind: off", "Remind: 1 day", "Remind: 3 days", "Remind: 7 days" };
 static const int REMIND_DAYS[4] = { 0, 1, 3, 7 };
+
+static bool tool_shown(const struct app *a, int i)
+{
+    if (a->c_src)
+        return i == T_SOURCE || i == T_REMIND || i == T_TEMPLATE;
+    if (a->c_plain)
+        return i == T_PLAIN || i == T_UNDO || i == T_REDO || i == T_REMIND || i == T_TEMPLATE;
+    if (i == T_SIZE)
+        return me_image_selected(&a->ed);
+    return !(i >= T_ROWADD && i <= T_SHADE) || me_in_table(&a->ed);
+}
+
+/* As wide as the longest it can say: the buttons do not move when "Left" becomes "Centre". */
+static int tool_w(int i)
+{
+    int w = wlcard_text_w(TOOL[i]);
+    if (i == T_ALIGN)
+        w = LM_MAX(wlcard_text_w("Centre"), LM_MAX(wlcard_text_w("Left"), wlcard_text_w("Right")));
+    else if (i == T_FONT)
+        w = LM_MAX(wlcard_text_w("Sans"), LM_MAX(wlcard_text_w("Serif"), wlcard_text_w("Mono")));
+    else if (i == T_SOURCE)
+        w = LM_MAX(w, wlcard_text_w("Editor"));
+    else if (i == T_REMIND)
+        for (int k = 0; k < 4; k++)
+            w = LM_MAX(w, wlcard_text_w(REMIND_LABEL[k]));
+    return LM_MAX(30, w + 16);
+}
 
 static void compose_geo(const struct app *a, struct cgeo *g)
 {
@@ -5581,20 +5625,45 @@ static void compose_geo(const struct app *a, struct cgeo *g)
     g->bcc_chip = bcc ? (struct box){ 0, 0, 0, 0 } : (struct box){ fx + fw - 50, y + 38 + 2, 50, 26 };
     int rows = (a->c_natt + 3) / 4;
     int ty = y + (bcc ? 4 : 3) * 38 + 2, tx = c->x + WLCARD_PAD;
-    for (int n = 0; n < T_COUNT; n++) {                         /* in a row, a second one on a narrow card */
+    memset(g->tool, 0, sizeof(g->tool));
+    int left = tx, right = c->x + c->w - WLCARD_PAD, gap = 0, order_n = (int)LM_ARRAY_LEN(TOOL_ORDER);
+    for (int n = 0; n < order_n; n++) {
         int i = TOOL_ORDER[n];
-        if ((i == T_SIZE && !me_image_selected(&a->ed)) || (i >= T_ROWADD && i <= T_SHADE && !me_in_table(&a->ed)) || (a->c_src && i != T_SOURCE && i != T_REMIND && i != T_TEMPLATE)) {
-            g->tool[i] = (struct box){ 0, 0, 0, 0 };
+        if (i == -1) {
+            gap = tx > left ? 12 : 0;
             continue;
         }
-        int w = LM_MAX(30, wlcard_text_w(TOOL[i]) + 16);
-        if (tx + w > c->x + c->w - WLCARD_PAD) {
-            tx = c->x + WLCARD_PAD;
+        if (i == -2) {
+            if (tx > left)
+                tx = left, ty += 30;
+            gap = 0;
+            continue;
+        }
+        if (i == -3) {                                          /* up to the end of the row: against the right edge, on the next row when there is no room */
+            int need = -4;
+            for (int k = n + 1; k < order_n && TOOL_ORDER[k] != -2; k++)
+                if (TOOL_ORDER[k] >= 0 && tool_shown(a, TOOL_ORDER[k]))
+                    need += tool_w(TOOL_ORDER[k]) + 4;
+            if (tx > left && tx + 12 + need > right)
+                ty += 30;
+            tx = LM_MAX(left, right - need);
+            gap = 0;
+            continue;
+        }
+        if (!tool_shown(a, i))
+            continue;
+        int w = tool_w(i);
+        tx += gap;
+        gap = 0;
+        if (tx + w > right) {
+            tx = left;
             ty += 30;
         }
         g->tool[i] = (struct box){ tx, ty, w, 26 };
         tx += w + 4;
     }
+    if (tx == left)
+        ty -= 30;                                               /* (the last row stayed empty) */
     g->swatch = (struct box){ 0, 0, 0, 0 };
     if (a->c_colors) {
         g->swatch = (struct box){ c->x + WLCARD_PAD, ty + 30, ME_NCOLORS * 34, 26 };
@@ -6142,7 +6211,7 @@ static void compose_free(struct app *a)
     autosave_remove(a);
     me_free(&a->ed);
     src_drop(a);
-    a->c_link = a->c_pic = a->e_drag = a->c_colors = false;
+    a->c_link = a->c_pic = a->e_drag = a->c_colors = a->c_plain = a->c_plain_ask = false;
     for (int i = 0; i < a->c_natt; i++)
         free(a->c_att[i].data);
     a->c_natt = 0;
@@ -6250,7 +6319,7 @@ static void on_drop(struct wlclip *c, char **paths, int n, double x, double y, v
     for (int i = 0; i < n; i++) {
         const char *type = mm_type_for(paths[i]);
         bool picture = !strcmp(type, "image/png") || !strcmp(type, "image/jpeg") || !strcmp(type, "image/gif") || !strcmp(type, "image/webp");
-        if (!(words && picture ? compose_picture_file(a, paths[i]) : compose_attach_file(a, paths[i])))
+        if (!(words && picture && !a->c_plain ? compose_picture_file(a, paths[i]) : compose_attach_file(a, paths[i])))
             break;
     }
     a->c_esc = false;
@@ -6569,10 +6638,12 @@ static void orig_to_words(struct app *a)
 }
 
 /* mode: 0 new, 1 reply, 2 reply to all, 3 forward, 4 the draft that is shown. */
+static void orig_to_words(struct app *a);
+
 static void compose_open(struct app *a, int mode)
 {
-    if (a->phase != PH_ONLINE || a->sending || a->saving)
-        return;
+    if (a->sending || a->saving || (a->phase != PH_ONLINE && (mode == 4 || !a->cf.host[0] || a->phase == PH_NEW || a->phase == PH_PASSCMD)))
+        return;                                                 /* (a letter goes out by SMTP: it can be written without the IMAP connection, a draft cannot be opened) */
     if (a->uni >= 0 && mode != 0)
         return;
     if (a->feed >= 0 && (mode == 1 || mode == 2)) {
@@ -6731,6 +6802,13 @@ static void compose_open(struct app *a, int mode)
         free(body);
         a->c_focus = mode == 3 ? 0 : 3;
     }
+    if (a->plain_text && (mode != 4 || !(me_formatted(&a->ed) || a->c_orig))) {
+        if (a->c_orig)
+            orig_to_words(a);
+        a->c_plain = !a->c_orig;
+        a->c_dirty = false;
+        a->c_focus = mode == 0 || mode == 3 ? 0 : mode == 4 ? a->c_focus : 3;
+    }
     wltext_end(a->c_to);
     wltext_end(a->c_cc);
     wltext_end(a->c_subj);
@@ -6830,7 +6908,7 @@ static char *compose_message(struct app *a, const char *me, size_t *len)
         att[i] = (struct mm_att){ a->c_att[i].name, a->c_att[i].type, a->c_att[i].data, a->c_att[i].len };
     const struct me_img *g[ME_MAX_IMG];
     struct mm_inline inl[2 * ME_MAX_IMG];
-    bool rich = me_formatted(&a->ed) || a->c_orig || a->c_src;  /* plain words stay a plain message */
+    bool rich = !a->c_plain && (me_formatted(&a->ed) || a->c_orig || a->c_src);  /* plain words stay a plain message */
     int ni = rich ? me_used_images(&a->ed, g, ME_MAX_IMG) : 0;
     for (int i = 0; i < ni; i++)
         inl[i] = (struct mm_inline){ g[i]->cid, g[i]->type, g[i]->data, g[i]->len };
@@ -6944,7 +7022,7 @@ static void compose_save_draft(struct app *a)
 
 static void compose_send(struct app *a)
 {
-    if (a->sending || a->saving || a->phase != PH_ONLINE)
+    if (a->sending || a->saving)
         return;
     const char *me = sender_address(a);
     if (!me[0]) {
@@ -7072,7 +7150,10 @@ static void compose_finish(struct app *a)
     book_load(a);                                               /* who was written to is remembered */
     if (mb_add_typed(&a->book, a->c_to) + mb_add_typed(&a->book, a->c_cc) + mb_add_typed(&a->book, a->c_bcc))
         book_save(a);
-    say(a, other ? "Message sent through %.60s (no copy is kept: that account is not the open one)" : "Message sent", sender(a)->acct);
+    if (keep && a->phase != PH_ONLINE)
+        say(a, "Message sent (no copy in Sent: there was no connection to the mail server)");
+    else
+        say(a, other ? "Message sent through %.60s (no copy is kept: that account is not the open one)" : "Message sent", sender(a)->acct);
     free(a->out_msg);
     a->out_msg = NULL;
     compose_free(a);
@@ -7338,7 +7419,7 @@ static void paint_compose(struct app *a)
             st = (int)((cell & ME_CF_BOLD ? 1 << T_BOLD : 0) | (cell & ME_CF_ITALIC ? 1 << T_ITALIC : 0));
         bool on = (i <= T_UNDER && (st & (1 << i))) || (i == T_SHADE && ME_CF_SHADE(cell)) || (i == T_TITLE && para == ME_P_HEADING) || (i == T_LIST && para == ME_P_BULLET) ||
                   (i == T_NUMBER && para == ME_P_NUMBER) || (i == T_QUOTE && para == ME_P_QUOTE) || (i == T_LINK && (a->c_link || me_link_now(&a->ed)[0])) ||
-                  (i == T_COLOR && a->c_colors) || (i == T_SOURCE && a->c_src) || (i == T_REMIND && a->c_remind);
+                  (i == T_COLOR && a->c_colors) || (i == T_SOURCE && a->c_src) || (i == T_PLAIN && a->c_plain) || (i == T_REMIND && a->c_remind);
         int al = in_cell ? (int)ME_CF_ALIGN(cell) : me_align_now(&a->ed);
         int face = me_font_now(&a->ed);
         const char *label = i == T_ALIGN ? al == 1 ? "Centre" : al == 2 ? "Right" : "Left" : i == T_FONT ? face == 1 ? "Serif" : face == 2 ? "Mono" : "Sans" : i == T_SOURCE && a->c_src ? "Editor" : i == T_REMIND ? REMIND_LABEL[a->c_remind] : TOOL[i];
@@ -9301,6 +9382,9 @@ static void write_dump(struct app *a, const struct lay *L)
             if (g.tool[i].w)
                 fprintf(f, "tool %d %d %d %d %d\n", i, g.tool[i].x, g.tool[i].y, g.tool[i].w, g.tool[i].h);
         fprintf(f, "ebody %d %d %d %d\n", g.text.x, g.text.y, g.text.w, g.text.h);
+        fprintf(f, "plain %d\n", a->c_plain);
+        if (g.tool[T_PLAIN].w)
+            fprintf(f, "ptool %d %d\n", g.tool[T_PLAIN].x + g.tool[T_PLAIN].w / 2, g.tool[T_PLAIN].y + g.tool[T_PLAIN].h / 2);
         if (g.orig.w)
             fprintf(f, "corig %d %d %d %d\n", g.orig.x, g.orig.y, g.orig.w, g.orig.h);
         for (int k = 0; g.swatch.w && k < ME_NCOLORS; k++)
@@ -10891,6 +10975,44 @@ static void template_event(struct app *a, int index)
     a->win.redraw = true;
 }
 
+/* "Plain text" on and off. On: the looks go (asked first), the pictures of the words become attached files, a quoted letter becomes words. */
+static void plain_toggle(struct app *a)
+{
+    bool looks = !a->c_plain && (me_formatted(&a->ed) || a->c_orig);
+    if (looks && !a->c_plain_ask) {
+        a->c_plain_ask = true;
+        snprintf(a->c_err, sizeof(a->c_err), "The formatting goes, and pictures become attachments. Press \"Plain text\" again.");
+        return;
+    }
+    a->c_plain_ask = false;
+    if (looks) {
+        const struct me_img *g[ME_MAX_IMG];
+        int ni = me_used_images(&a->ed, g, ME_MAX_IMG);
+        for (int i = 0; i < ni; i++) {
+            uint8_t *d = malloc(g[i]->len + 1);
+            if (d)
+                memcpy(d, g[i]->data, g[i]->len);
+            if (!d || !compose_add(a, g[i]->name, g[i]->type, d, g[i]->len))
+                return;                                         /* (no room for it: nothing is changed, the reason is on the card) */
+        }
+        char *t = me_text(&a->ed, true);
+        if (!t) {
+            snprintf(a->c_err, sizeof(a->c_err), "Not enough memory");
+            return;
+        }
+        me_set_text(&a->ed, t);
+        free(t);
+        if (a->c_orig)
+            orig_to_words(a);
+        a->c_dirty = true;
+    }
+    a->c_plain = !a->c_plain;
+    a->c_colors = false;
+    a->plain_text = a->c_plain;
+    if (a->nacct)
+        conf_save(a);
+}
+
 static void tool_press(struct app *a, int t)
 {
     a->c_focus = 3;
@@ -10898,9 +11020,12 @@ static void tool_press(struct app *a, int t)
     a->c_err[0] = 0;
     a->c_link = false;
     bool changed = a->ed.cur != a->ed.anchor;
-    if (a->c_src && t != T_SOURCE && t != T_REMIND && t != T_TEMPLATE)
+    if (!tool_shown(a, t) && !(t <= T_UNDER && !a->c_src && !a->c_plain))     /* (the shortcuts come here too) */
         return;
+    if (t != T_PLAIN)
+        a->c_plain_ask = false;
     switch (t) {
+    case T_PLAIN: plain_toggle(a); return;
     case T_SOURCE: src_toggle(a); break;
     case T_REMIND: a->c_remind = (a->c_remind + 1) % 4; break;
     case T_TEMPLATE: template_menu(a); break;
@@ -12428,15 +12553,56 @@ static void passcmd_poll(struct app *a)
     explicit_bzero(a->pc_buf, sizeof(a->pc_buf));
 }
 
+/* A connection that was lost, or could not be made, is tried again by itself: after 5 s, 15, 30, then every minute. What is on the screen stays as it is
+ * until the server answers. A login the server refused is not tried again. */
+static void retry_connection(struct app *a)
+{
+    if (a->phase == PH_ONLINE)
+        a->retry_at = 0, a->retry_n = 0;
+    if (a->phase != PH_FAILED || !a->cf.host[0] || a->cf.oauth || (a->prompt != P_NONE && a->prompt != P_COMPOSE) || a->uni >= 0 || a->feed >= 0 || a->found || a->s_open || strstr(a->fail, "refused the login"))
+        return;
+    int64_t now = now_ms();
+    if (!a->retry_at) {
+        static const int WAIT[] = { 5, 15, 30, 60 };
+        const char *t = getenv("MELLAGUI_MAIL_RETRY_MS");       /* (the tests) */
+        a->retry_at = now + (t ? atoi(t) : 1000 * WAIT[LM_MIN(a->retry_n, 3)]);
+        return;
+    }
+    if (now < a->retry_at)
+        return;
+    a->retry_at = 0;
+    a->retry_n++;
+    char pass[sizeof(a->f_pass)] = "";
+    if (a->accts_pass[a->acur][0])
+        snprintf(pass, sizeof(pass), "%.*s", (int)sizeof(pass) - 1, a->accts_pass[a->acur]);
+    else if (!a->pass_file || !pass_load(a, pass, sizeof(pass)))
+        return;
+    a->gen++;
+    a->did_ready = false;
+    if (imap_open(&a->im, a->cf.host, a->cf.port, a->cf.sec, a->cf.user, pass)) {
+        snprintf(a->accts_pass[a->acur], sizeof(a->accts_pass[a->acur]), "%s", pass);
+        a->phase = PH_CONNECTING;
+        a->early = a->offline && a->fsel >= 0 && a->fsel < a->nfo;     /* the kept view stays up; the folder in it is asked for when the list comes */
+        a->stale = a->early && a->nms > 0;
+        a->offline = false;
+    } else {
+        imap_close(&a->im);
+    }
+    explicit_bzero(pass, sizeof(pass));
+    a->win.redraw = true;
+}
+
 static void watch_connection(struct app *a)
 {
     bg_poll(a);
+    retry_connection(a);
     if (a->phase != PH_CONNECTING && a->phase != PH_ONLINE)
         return;
     if (imap_pump(&a->im))
         a->win.redraw = true;
     if (a->im.state == IMAP_DEAD) {
         snprintf(a->fail, sizeof(a->fail), "%s", a->im.err[0] ? a->im.err : "The connection was lost");
+        fprintf(stderr, "mellagui-mail: %s: %s: %s\n", a->cf.host, a->did_ready ? "connection lost" : "could not connect", a->fail);     /* (into the session's log) */
         if (!a->did_ready)
             explicit_bzero(a->accts_pass[a->acur], sizeof(a->accts_pass[a->acur]));       /* (a refused one is not tried again) */
         imap_close(&a->im);

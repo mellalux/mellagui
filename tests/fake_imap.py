@@ -561,7 +561,7 @@ class S(socketserver.ThreadingTCPServer):
 
 
 if __name__ == '__main__':
-    srv = S(('127.0.0.1', 0), H)
+    srv = S(('127.0.0.1', int(os.environ.get('FAKE_IMAP_PORT', '0'))), H)
     with open(sys.argv[1], 'w') as f:
         f.write(str(srv.server_address[1]))
     srv.serve_forever()

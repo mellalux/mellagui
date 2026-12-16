@@ -344,7 +344,7 @@ int bowl_main(void)
 		}
 		if (food > 0.0f && b.food <= 0.0f)
 			b.shown = false;                /* eaten up: the bowl goes away with the food */
-		int x = b.room >= 0 ? b.room : 8;
+		int x = b.room >= 0 ? LM_MAX(b.room - 40, 0) : 8;       /* (a step away from the dock: a cat eats from that side too, standing on the floor) */
 		if (b.span > 1.0f && x != placed) {
 			placed = x;
 			wlwin_place_self(&b.win, x, 0);

@@ -70,6 +70,7 @@ static const char *const gift_name[] = { "none", "closed", "open" };
 
 #define BAUBLES 10
 #define GROUND (TREE_H - 2.0f)
+#define PI_F_TREE 3.14159265f
 
 struct bauble {
 	float x, y;                     /* where it hangs */
@@ -90,6 +91,9 @@ struct tree {
 	double opened;                  /* when the present was opened, 0 not in this run */
 	double shown;                   /* when a click on the tree brought the parcels out, 0 they are away */
 	double unwrapped[3];            /* when each parcel was opened, 0 it is closed */
+	int inside[3];                  /* ... and what was in it */
+	int bag[12], left;              /* what the next parcels hold: all the gifts, shuffled, taken from the end */
+	uint32_t rng;
 	float px, py;                   /* where the pointer is in the window: said before every `grip` */
 	time_t bat_seen;
 	long bat_nsec;
@@ -120,6 +124,115 @@ static void gift_marker(char *out, size_t n)
 	snprintf(out, n, "%s/mellagui", dir);
 	mkdir(out, 0700);
 	snprintf(out, n, "%s/mellagui/tom-gift-%d", dir, y);
+}
+
+/* What a parcel may hold. */
+enum { G_FISH, G_HEART, G_STAR, G_MOUSE, G_YARN, G_CANE, G_BELL, G_COIN, G_MILK, G_FLAKE, G_CROWN, G_UMBRELLA, GIFTS };
+static const char *const gift_kind[GIFTS] = { "fish", "heart", "star", "mouse", "yarn", "cane", "bell", "coin", "milk", "snowflake", "crown", "umbrella" };
+
+/* The next gift out of the bag: every one of them comes before any comes again, and never the same twice in a row. */
+static int gift_next(struct tree *t)
+{
+	if (t->left == 0) {
+		int last = t->bag[0];
+		bool first = t->rng == 0;
+		if (first)
+			t->rng = ((uint32_t)time(NULL) ^ (uint32_t)getpid() * 2654435761u) | 1u;
+		for (int i = 0; i < GIFTS; i++)
+			t->bag[i] = i;
+		for (int i = GIFTS - 1; i > 0; i--) {
+			t->rng ^= t->rng << 13;
+			t->rng ^= t->rng >> 17;
+			t->rng ^= t->rng << 5;
+			int j = (int)(t->rng % (uint32_t)(i + 1)), v = t->bag[i];
+			t->bag[i] = t->bag[j];
+			t->bag[j] = v;
+		}
+		if (!first && t->bag[GIFTS - 1] == last) {
+			t->bag[GIFTS - 1] = t->bag[0];
+			t->bag[0] = last;
+		}
+		t->left = GIFTS;
+	}
+	return t->bag[--t->left];
+}
+
+/* The picture of a gift at (x, y) from its middle, about 16 to each side: is it there, and in which colour. */
+static bool gift_point(int kind, float x, float y, uint32_t *c)
+{
+#define IN_ELL(ox, oy, rx, ry) (((x - (ox)) / (rx)) * ((x - (ox)) / (rx)) + ((y - (oy)) / (ry)) * ((y - (oy)) / (ry)) < 1.0f)
+#define IN_BOX(x0, y0, x1, y1) (x >= (x0) && x < (x1) && y >= (y0) && y < (y1))
+	float d = sqrtf(x * x + y * y);
+	switch (kind) {
+	case G_FISH:
+		*c = IN_ELL(7, -2, 2, 2) ? 0x20160a : 0xffbe2e;
+		return IN_ELL(0, 0, 14, 7) || (x < -11.0f && x > -23.0f && fabsf(y) < (-9.0f - x) * 0.7f);
+	case G_HEART: {
+		float hx = x / 13.0f, hy = -y / 13.0f, q = hx * hx + hy * hy - 1.0f;
+		*c = 0xff4f6d;
+		return q * q * q - hx * hx * hy * hy * hy < 0.0f;
+	}
+	case G_STAR: {
+		float f = fabsf(fmodf(atan2f(x, -y) + 6.2831853f, 1.2566371f) / 1.2566371f - 0.5f) * 2.0f;
+		*c = 0xffe14d;
+		return d < 6.0f + 9.0f * f * f;
+	}
+	case G_MOUSE:
+		if (IN_ELL(10, -2, 1.6f, 1.6f)) { *c = 0x15151a; return true; }
+		if (IN_ELL(5, -8, 3, 3)) { *c = 0xf29db0; return true; }
+		if (IN_ELL(5, -8, 5.5f, 5.5f) || IN_ELL(0, 0, 14, 8)) { *c = 0xa7abb8; return true; }
+		if (IN_ELL(15, 1, 2.2f, 2.2f) || (x < -12.0f && x > -28.0f && fabsf(y - 4.0f - 4.0f * sinf(x * 0.3f)) < 1.6f)) { *c = 0xf29db0; return true; }
+		return false;
+	case G_YARN:
+		if (d < 13.0f) {
+			*c = fabsf(sinf((x * 0.8f + y * (x > 0.0f ? 0.6f : -0.3f)) * 0.75f)) < 0.35f ? 0xa8231f : 0xef5148;
+			return true;
+		}
+		*c = 0xef5148;
+		return x > 8.0f && x < 26.0f && fabsf(y - 10.0f - 3.0f * sinf(x * 0.45f)) < 1.6f;
+	case G_CANE: {
+		float r = sqrtf(x * x + (y + 8.0f) * (y + 8.0f));
+		bool in = (y < -8.0f && r > 5.0f && r < 12.0f) || IN_BOX(5, -8, 12, 17) || IN_BOX(-12, -8, -5, -1);
+		*c = fmodf(x + y + 100.0f, 10.0f) < 5.0f ? 0xe0322b : 0xfdf8f0;
+		return in;
+	}
+	case G_BELL:
+		if (IN_ELL(0, 13, 4, 4)) { *c = 0x9a6a10; return true; }
+		if (IN_ELL(0, -15, 3.5f, 3.5f)) { *c = 0xe03e35; return true; }
+		*c = x < -3.0f ? 0xffe27a : 0xf2b820;
+		return (y < 0.0f && IN_ELL(0, 0, 10, 14)) || (y >= 0.0f && y < 11.0f && fabsf(x) < 10.0f + y * y * 0.05f);
+	case G_COIN:
+		*c = d > 11.5f ? 0xc98f0c : IN_ELL(0, 3, 6, 5) || IN_ELL(-6, -4, 2.6f, 3) || IN_ELL(0, -7, 2.6f, 3) || IN_ELL(6, -4, 2.6f, 3) ? 0xc98f0c : 0xffd23a;
+		return d < 14.0f;
+	case G_MILK:
+		if (IN_BOX(-5, -17, 5, -11)) { *c = 0x2f6fd6; return true; }
+		if (IN_BOX(-10, -2, 10, 7)) { *c = 0x57b7f2; return true; }
+		*c = x < -5.0f ? 0xffffff : 0xe8eef6;
+		return IN_BOX(-6, -12, 6, -5) || IN_BOX(-10, -5, 10, 17);
+	case G_FLAKE: {
+		float a = atan2f(y, x), arm = fabsf(fmodf(a + 6.2831853f + 0.5235988f, 1.0471976f) - 0.5235988f), off = d * sinf(arm), along = d * cosf(arm);
+		*c = 0xbfe6ff;
+		return d < 3.5f || (d < 16.0f && off < 1.8f) || (fabsf(along - 10.0f + off * 0.9f) < 1.6f && off < 6.0f);
+	}
+	case G_CROWN: {
+		if (IN_ELL(0, 7, 2.8f, 2.8f)) { *c = 0xe03e35; return true; }
+		if (IN_ELL(-9, 7, 2.3f, 2.3f) || IN_ELL(9, 7, 2.3f, 2.3f)) { *c = 0x2f9ee0; return true; }
+		*c = 0xffc928;
+		float tooth = fabsf(fmodf(x + 16.0f, 16.0f) - 8.0f);
+		return IN_BOX(-16, 2, 16, 13) || (y < 2.0f && fabsf(x) < 16.0f && y > -12.0f + (8.0f - tooth) * 1.75f);
+	}
+	default: {                      /* an umbrella, the right way up for once */
+		float u = x / 17.0f, v = (y + 1.0f) / 14.0f;
+		if (v < 0.0f ? u * u + v * v < 1.0f : fabsf(u) < 1.0f && y + 1.0f < 2.5f * fabsf(sinf((u + 1.0f) * PI_F_TREE * 2.5f))) {
+			*c = (int)floorf((u + 1.0f) * 2.5f) & 1 ? 0xf2e9dc : 0xd63a2f;
+			return true;
+		}
+		*c = 0x8a6a48;
+		return (fabsf(x) < 1.4f && y > -18.0f && y < 15.0f) || (y >= 12.0f && fabsf(sqrtf((x + 4.0f) * (x + 4.0f) + (y - 14.0f) * (y - 14.0f)) - 4.0f) < 1.4f && (y > 14.0f || x < 0.0f));
+	}
+	}
+#undef IN_ELL
+#undef IN_BOX
 }
 
 /* The parcels a click on the crown brings out; a click on one opens it. */
@@ -158,8 +271,9 @@ static void say(struct tree *t)
 		snprintf(tmp, sizeof(tmp), "%s.new", dump);
 		FILE *f = fopen(tmp, "we");
 		if (f) {
-			fprintf(f, "gift=%s fallen=%d boxed=%d parcels=%d unwrapped=%d\n", gift_name[t->gift], fallen, t->boxed, t->shown != 0,
-				(t->unwrapped[0] != 0) + (t->unwrapped[1] != 0) + (t->unwrapped[2] != 0));
+			fprintf(f, "gift=%s fallen=%d boxed=%d parcels=%d unwrapped=%d inside=%s,%s,%s\n", gift_name[t->gift], fallen, t->boxed, t->shown != 0,
+				(t->unwrapped[0] != 0) + (t->unwrapped[1] != 0) + (t->unwrapped[2] != 0),
+				t->unwrapped[0] ? gift_kind[t->inside[0]] : "-", t->unwrapped[1] ? gift_kind[t->inside[1]] : "-", t->unwrapped[2] ? gift_kind[t->inside[2]] : "-");
 			fclose(f);
 			rename(tmp, dump);
 		}
@@ -319,23 +433,10 @@ static void paint_parcels(const struct tree *t, uint32_t *px, float x, float y)
 				put(px, col[j % 5], fade);
 			}
 		}
-		/* ... and what was in it, rising out: a fish, a heart, a star */
-		float up = 1.0f - expf(-2.2f * age), ix = u, iy = y - (top - 6.0f - 48.0f * up);
-		bool in;
+		/* ... and what was in it, rising out */
+		float up = 1.0f - expf(-2.2f * age);
 		uint32_t c;
-		if (i == 0) {
-			in = (ix / 14.0f) * (ix / 14.0f) + (iy / 7.0f) * (iy / 7.0f) < 1.0f || (ix < -11.0f && ix > -23.0f && fabsf(iy) < (-9.0f - ix) * 0.7f);
-			c = (ix - 7.0f) * (ix - 7.0f) + (iy + 2.0f) * (iy + 2.0f) < 4.0f ? 0x20160a : 0xffbe2e;
-		} else if (i == 1) {
-			float hx = ix / 13.0f, hy = -iy / 13.0f, q = hx * hx + hy * hy - 1.0f;
-			in = q * q * q - hx * hx * hy * hy * hy < 0.0f;
-			c = 0xff4f6d;
-		} else {
-			float ang = atan2f(ix, -iy), f = fabsf(fmodf(ang + 6.2831853f, 1.2566371f) / 1.2566371f - 0.5f) * 2.0f;
-			in = sqrtf(ix * ix + iy * iy) < 6.0f + 9.0f * f * f;
-			c = 0xffe14d;
-		}
-		if (in)
+		if (gift_point(t->inside[i], u, y - (top - 6.0f - 48.0f * up), &c))
 			put(px, c, fade);
 	}
 }
@@ -422,8 +523,10 @@ static void on_grip(struct wlwin *win, int how)
 	if (!present) {
 		t->t = now_s();
 		if (i >= 0) {
-			if (t->unwrapped[i] == 0)
+			if (t->unwrapped[i] == 0) {
+				t->inside[i] = gift_next(t);
 				t->unwrapped[i] = t->t;
+			}
 		} else {                        /* the crown: the parcels come out (wrapped), or go back */
 			t->shown = t->shown != 0 ? 0 : t->t;
 			memset(t->unwrapped, 0, sizeof(t->unwrapped));

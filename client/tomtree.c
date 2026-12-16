@@ -323,7 +323,9 @@ static void ball_at(uint32_t *px, float x, float y, float cx, float cy, float r,
 static void paint_point(const struct tree *t, uint32_t *px, float x, float y)
 {
 	const float cx = TREE_MID;
-	if (fabsf(x - cx) < 9.0f && y > 190.0f && y < GROUND)
+	float root = LM_CLAMP((y - (GROUND - 13.0f)) / 13.0f, 0.0f, 1.0f);      /* at the ground the trunk widens into its roots */
+	float foot = 9.0f + 13.0f * root * root * (0.82f + 0.18f * cosf((x - cx) * 0.55f));
+	if (fabsf(x - cx) < foot && y > 190.0f && y < GROUND)
 		put(px, shade(0x6b4a2b, 1.1f - 0.03f * (x - cx + 9.0f)), 1.0f);
 	static const float tier[3][3] = { { 98.0f, 202.0f, 66.0f }, { 58.0f, 150.0f, 53.0f }, { 22.0f, 98.0f, 39.0f } };      /* top, bottom, half width */
 	for (int i = 0; i < 3; i++) {
@@ -665,6 +667,8 @@ int tree_main(void)
 		}
 		float z = t.dock_top;
 		int x = tree_left(t.span, t.dock_x1, t.room, &z);
+		if (z <= 0.0f)
+			z = 6.0f;               /* on the floor (its foot is 2 px up in the window):: a little up from the screen's edge */
 		if (t.span > 1.0f && (x != placed || (int)z != placed_z)) {
 			placed = x;
 			placed_z = (int)z;

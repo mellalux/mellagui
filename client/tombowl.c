@@ -347,7 +347,7 @@ int bowl_main(void)
 		int x = b.room >= 0 ? LM_MAX(b.room - 40, 0) : 8;       /* (a step away from the dock: a cat eats from that side too, standing on the floor) */
 		if (b.span > 1.0f && x != placed) {
 			placed = x;
-			wlwin_place_self(&b.win, x, 0);
+			wlwin_place_self(&b.win, x, 6);         /* (a little up from the screen's edge) */
 			b.win.redraw = true;
 		}
 		at = x + BOWL_W / 2;

@@ -388,7 +388,10 @@ static void step(struct mouse *m, float dt)
 	} else if (m->state != M_FLEE) {
 		m->alert = LM_MAX(m->alert - 0.5f * dt, 0.0f);
 	}
-	m->up = toward(m->up, m->alert > 0.3f || m->state == M_SIT ? LM_MIN(m->alert * 1.5f, 1.0f) * 0.5f + (m->state == M_SIT ? 0.5f : 0.0f) : 0.0f, dt * 5.0f);
+	if (m->state == M_NIBBLE && m->eating)          /* at the bowl it stands up to the rim, the head over it */
+		m->up = toward(m->up, 0.9f, dt * 5.0f);
+	else
+		m->up = toward(m->up, m->alert > 0.3f || m->state == M_SIT ? LM_MIN(m->alert * 1.5f, 1.0f) * 0.5f + (m->state == M_SIT ? 0.5f : 0.0f) : 0.0f, dt * 5.0f);
 	switch (m->state) {
 	case M_DAZE:
 		m->run = m->nib = 0.0f;
@@ -407,7 +410,7 @@ static void step(struct mouse *m, float dt)
 		break;
 	case M_NIBBLE:
 		m->run = toward(m->run, 0.0f, dt * 6.0f);
-		m->nib = toward(m->nib, 1.0f, dt * 5.0f);
+		m->nib = toward(m->nib, m->eating ? 0.0f : 1.0f, dt * 5.0f);        /* (head down only for a crumb on the floor) */
 		m->phase += dt * 22.0f;
 		if (m->time >= m->wait || (m->eating && m->food <= 0.0f)) {
 			m->nib = 0.0f;
@@ -651,6 +654,8 @@ static void draw_mouse(const struct mouse *m, float t)
 	float bounce = run > 0.2f ? fabsf(sinf(ph)) * 2.0f * run : 0.0f;
 	float bx = 44.0f, by = gy - 12.0f - bounce + nib * 2.0f;
 	float hx = 69.0f + run * 4.0f - nib * 3.0f, hy = by - 3.0f + nib * 9.0f - run * 2.0f;
+	if (m->state == M_NIBBLE && m->eating)          /* munching */
+		hy += 1.6f + 1.4f * sinf(t * 16.0f);
 	float sw = held ? m->swing : 0.0f;
 	bool sniff = m->state == M_SIT || m->alert > 0.3f;
 	float twitch = sniff ? sinf(t * 31.0f) : (nib > 0.2f ? sinf(t * 22.0f) : 0.0f);   /* the nose and the whiskers never keep still */
@@ -1169,6 +1174,8 @@ static void pose_set(struct mouse *m, const char *name)
 		m->run = 0.55f, m->phase = 0.7f;
 	else if (!strcmp(name, "nibble"))
 		m->nib = 1.0f;
+	else if (!strcmp(name, "eat"))
+		m->state = M_NIBBLE, m->eating = true, m->up = 0.9f;
 	else if (!strcmp(name, "alert"))
 		m->up = 1.0f, m->alert = 0.9f;
 	else if (!strcmp(name, "held"))
@@ -1345,6 +1352,9 @@ static int selftest(void)
 			step(&m, 1.0f / 60.0f);
 		CHECK(m.state == M_NIBBLE && m.eating && fabsf(fabsf(mid_of(&m) - 500.0f) - FOOD_STAND) < 4.0f);
 		CHECK(m.dir == (mid_of(&m) < 500.0f ? 1.0f : -1.0f));
+		for (int i = 0; i < 90; i++)
+			step(&m, 1.0f / 60.0f);
+		CHECK(m.eating && m.up > 0.8f && m.nib < 0.1f);         /* its head is up at the rim, not down on the floor */
 		m.food = 0.0f;
 		step(&m, 1.0f / 60.0f);
 		CHECK(!m.eating);

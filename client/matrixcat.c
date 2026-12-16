@@ -804,6 +804,11 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
         if (d->mirror)
             add(c, 0, d->part, -v[0] + ox, v[1], v[2] + oz, v[3], v[4], v[5]);
     }
+    if (eat > 0.15f)                                                     /* eating, the head is far down and in front of the chest: the neck between them */
+        for (int k = 0; k < 3; k++) {
+            float f = (float)(k + 1) / 3.0f, r = mixf(0.098f, 0.080f, f) * mixf(0.55f, 1.0f, eat);
+            add(c, 0, P_BODY, 0.0f, mixf(0.300f + bob - 0.065f * eat, c->neck[1] + 0.035f, f), mixf(0.175f, c->neck[2] + 0.030f, f), r * 1.05f, r, r);
+        }
     if (hang > 0.5f)                                                     /* the pinch of loose skin he hangs by */
         add(c, 0, P_BODY, 0.0f, HANG_TOP - 0.018f, k_hang_neck[2] - 0.072f, 0.044f, 0.066f, 0.046f);
     /* the legs: each a tube hip - knee - ankle, with a paw and two toes; standing, the paws follow the gait (diagonal pairs together) and the knee is

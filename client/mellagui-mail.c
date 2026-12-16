@@ -4295,7 +4295,7 @@ static void paint_folders(struct app *a, const struct lay *L)
                 wlwin_round_fill(w, L->fx + 4, y + 1, rw, FROW_H - 2, 8, lm_mix_rgb(lm_theme.background, lm_theme.accent, 0.3));
             else if (a->acc_hover == ACC_ALL - 1 - r)
                 wlwin_round_fill(w, L->fx + 4, y + 1, rw, FROW_H - 2, 8, lm_theme.button_hover);
-            wlwin_text(w, L->fx + 26, y + (FROW_H - LM_FONT_H) / 2, UN[r], 1, lm_theme.text, rw - 32);
+            wlwin_text_bold(w, L->fx + 26, y + (FROW_H - LM_FONT_H) / 2, UN[r], 1, lm_theme.text, rw - 32);
         }
     }
     for (int k = 0; k < a->nacct; k++) {                        /* the accounts: the headers of the accordion */

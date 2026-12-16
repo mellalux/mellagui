@@ -46,6 +46,7 @@
 #include "tombeat.h"
 #include "tombowl.h"
 #include "tomtree.h"
+#include "tomsnow.h"
 #include "wlwin.h"
 #include "../src/font.h"
 #include "../src/protocol.h"
@@ -3372,23 +3373,18 @@ static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *ds
 				blend(&dst[(size_t)py * w + px], o, LM_MIN(edge * 5.0f, 1.0f));
 			}
 	}
-	int flakes = b->shake > 0.0f ? 26 : b->wx == WX_SNOW ? 14 : 0;
+	int flakes = b->shake > 0.0f ? 26 : 0;          /* (the snow that falls is not his: tomsnow.c, over the whole screen) */
 	for (int i = 0; i < flakes; i++) {
-		float x, y, a = 0.9f;
-		if (b->shake > 0.0f) {                  /* it flies off him */
-			float s = 1.0f - b->shake, ang = (float)i * 2.39996f, v = 55.0f + 8.0f * (float)(i % 6);
-			x = hx + cosf(ang) * v * s;
-			y = hy + 20.0f + sinf(ang) * v * s + 120.0f * s * s;
-			a = b->shake;
-		} else {
-			x = fmodf((float)i * 47.0f + 11.0f + 9.0f * sinf(t * 0.9f + (float)i), (float)TOM_W);
-			y = fmodf(t * (22.0f + 4.0f * (float)(i % 4)) + (float)i * 37.0f, (float)FLOOR_ROW);
-		}
-		int cx2 = (int)(x * sx), cy2 = (int)(y * sy), r = (int)LM_MAX(1.6f * sx, 1.0f);
-		for (int py = cy2 - r; py <= cy2 + r; py++)
-			for (int px = cx2 - r; px <= cx2 + r; px++)
-				if (px >= 0 && px < w && py >= 0 && py < h && (px - cx2) * (px - cx2) + (py - cy2) * (py - cy2) <= r * r)
-					blend(&dst[(size_t)py * w + px], 0xf4f8ff, LM_MIN(a, 0.75f));
+		float size = 1.8f + 1.2f * scatter(i, 16), a = b->shake;       /* it flies off him */
+		float s = 1.0f - b->shake, ang = (float)i * 2.39996f, v = 55.0f + 8.0f * (float)(i % 6);
+		float x = hx + cosf(ang) * v * s, y = hy + 20.0f + sinf(ang) * v * s + 120.0f * s * s;
+		float fx = x * sx, fy = y * sy, r = size * sx;
+		for (int py = (int)(fy - r); py <= (int)(fy + r); py++)
+			for (int px = (int)(fx - r); px <= (int)(fx + r); px++) {
+				float q = (((float)px + 0.5f - fx) * ((float)px + 0.5f - fx) + ((float)py + 0.5f - fy) * ((float)py + 0.5f - fy)) / (r * r);
+				if (px >= 0 && px < w && py >= 0 && py < h && q < 1.0f)         /* soft, with a bluish edge: seen on a light wallpaper too */
+					blend(&dst[(size_t)py * w + px], q > 0.6f ? 0xc9dcf2 : 0xf9fbff, LM_MIN(a, 0.92f) * LM_MIN((1.0f - q) * 3.0f, 1.0f));
+			}
 	}
 }
 
@@ -3870,6 +3866,8 @@ static int run(uint32_t seed)
 			a.brain.vacuum = vac;
 			if (!a.hidden && !a.screen_off)
 				tree_tend(&a.brain);
+			if (!a.hidden && !a.screen_off)
+				snow_tend(a.brain.wx == WX_SNOW);
 		}
 		if (now >= a.bowl_at) {
 			a.bowl_at = now + 1.0;
@@ -5047,6 +5045,8 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--selftest"))
 			return selftest();
+		if (!strcmp(argv[i], "--snow"))
+			return i + 2 < argc ? snow_shot(argv[i + 1], (float)atof(argv[i + 2])) : snow_main();
 		if (!strcmp(argv[i], "--bowl"))
 			return bowl_main();
 		if (!strcmp(argv[i], "--tree"))

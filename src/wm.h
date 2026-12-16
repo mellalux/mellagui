@@ -927,6 +927,7 @@ int lm_wm_tom_span(const struct lm_wm *wm);
 void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n);       /* the read-only setting `tom-dock` */
 bool lm_wm_tom_hidden(const struct lm_wm *wm);                         /* the read-only setting `tom-hidden` */
 int lm_wm_tom_tree(const struct lm_wm *wm);                            /* the read-only setting `tom-tree` */
+int lm_wm_tom_snow(const struct lm_wm *wm);                            /* the read-only setting `tom-snow`: how tall the window "mellagui.snow" may be */
 int lm_wm_tom_bowl(const struct lm_wm *wm);                            /* the read-only setting `tom-bowl` */
 int lm_wm_tom_hole(const struct lm_wm *wm);                            /* the read-only setting `tom-hole` */
 unsigned lm_wm_tom_notes(const struct lm_wm *wm);                      /* the read-only setting `tom-notes` */

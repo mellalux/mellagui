@@ -26,12 +26,17 @@
  */
 #include <ctype.h>
 #include <dirent.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -39,6 +44,7 @@
 #include "matrixcat.h"
 #include "meow.h"
 #include "tombeat.h"
+#include "tomtree.h"
 #include "wlwin.h"
 #include "../src/font.h"
 #include "../src/protocol.h"
@@ -85,9 +91,10 @@
 
 /* on his feet (or sitting) on something; startled by the ground coming up; about to drop; flying; landing */
 enum { G_STAND, G_STARTLE, G_SLIP, G_FLY, G_LAND, G_HELD, G_CLIMB, G_BALL };
+enum { WX_DRY = 0, WX_RAIN, WX_SNOW };
 
-enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_CHASE, T_CLIMB, T_DESCEND, T_FRIGHT, T_BEG, T_DANCE, T_STALK, T_SPOT, T_BALL, T_STATES };
-static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap", "chase", "climb", "descend", "fright", "beg", "dance", "stalk", "spot", "ball" };
+enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_CHASE, T_CLIMB, T_DESCEND, T_FRIGHT, T_BEG, T_DANCE, T_STALK, T_SPOT, T_BALL, T_BAT, T_STATES };
+static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap", "chase", "climb", "descend", "fright", "beg", "dance", "stalk", "spot", "ball", "bat" };
 
 /* a free stretch of a window's top (menu.h `ledges`): the window's id, its left edge, the stretch, the top's height above the screen's bottom, the
  * right edge, the bottom's height, and which sides are free to climb (1 left, 2 right) */
@@ -184,6 +191,13 @@ struct brain {
 	float hang_for;                 /* how long he hangs from it */
 	float spot_x, spot_for, spot_t, spot_from, spot_a;      /* the light he chases: where (his middle's coordinates), for how long, the phase of a pounce, from where, how much of it shows */
 	int spot_hue;
+	float tree_x, box_x;            /* the Christmas tree's trunk and the opened present, along the floor; 0 none */
+	bool tree_go, box_go, boxed;    /* on his way to swipe at it; on his way into the box; in the box */
+	int bats, swipe;                /* baubles he has knocked off; which swipe of this go he is at */
+	bool vacuum;                    /* the robot vacuum is out: he wants to be as high up as he can */
+	int wx;                         /* the weather outside: WX_* */
+	float wx_on, snow;              /* how far the umbrella is up; how much snow has settled on him */
+	float shake, shake_in;          /* he is shaking the snow off (0..1 left of it); until he does */
 	bool mail;                      /* he has a letter in his mouth: he walks it across the screen and back, and does little else */
 	bool flee;                      /* let go after the tail: he runs off once he is down */
 	bool snubbed;                   /* a stroke while he sulks: he hisses and walks off (brain_mind) */
@@ -762,7 +776,7 @@ static void brain_mind(struct brain *b, float dt)
 	float prey_d = 0.0f;
 	bool prey_in = b->nprey && prey_near(b, &prey_d);
 	bool close = prey_in && fabsf(prey_d) < 260.0f;         /* (a mouse right beside him is not waited out: only a short pause after a miss) */
-	bool sees = grounded && prey_in && !b->mail && !b->mood && !b->begging && b->petted <= 0.0f && b->stalk_gap <= (close ? 2.0f : 0.0f) && fabsf(prey_d) < 6000.0f
+	bool sees = grounded && prey_in && !b->mail && !b->mood && !b->vacuum && !b->begging && b->petted <= 0.0f && b->stalk_gap <= (close ? 2.0f : 0.0f) && fabsf(prey_d) < 6000.0f
 		    && (b->state == T_SIT || b->state == T_GO || b->state == T_SETTLE || b->state == T_ROUND || b->state == T_WASH || (b->state == T_LIE && !b->dozes));
 	b->stalk_see = sees ? b->stalk_see + dt : 0.0f;
 	if (b->stalk_see > (b->eager ? 0.2f : close ? 0.4f : 1.2f)) {
@@ -775,7 +789,7 @@ static void brain_mind(struct brain *b, float dt)
 		}
 	}
 	/* a pointer that darts about near him is something to catch */
-	bool teased = grounded && !b->mail && !b->mood && !b->begging && b->sulk <= 0.0f && b->seen && !b->over && b->bored <= 0.0f && b->petted <= 0.0f && b->speed > 160.0f && fabsf(dx) < 430.0f && dy > -160.0f && dy < 300.0f
+	bool teased = grounded && !b->mail && !b->mood && !b->vacuum && !b->begging && b->sulk <= 0.0f && b->seen && !b->over && b->bored <= 0.0f && b->petted <= 0.0f && b->speed > 160.0f && fabsf(dx) < 430.0f && dy > -160.0f && dy < 300.0f
 		      && (b->state == T_SIT || b->state == T_GO || b->state == T_SETTLE || (b->state == T_LIE && !b->dozes));
 	b->interest = teased ? b->interest + dt : LM_MAX(b->interest - 0.5f * dt, 0.0f);
 	if (b->interest > (b->eager ? 0.25f : 0.9f)) {
@@ -843,6 +857,63 @@ static void decide(struct brain *b)
 		}
 		if (l) {
 			leap_to(b, b->lap, (l->x0 + l->x1 - (float)TOM_W) * 0.5f);
+			return;
+		}
+	}
+	if (b->vacuum && !b->mood) {            /* that thing is on the floor: up, as high as there is a way, and there he sits it out */
+		int best = 0, best_way = 0;
+		float top = b->z + PAWS_UP + 30.0f;
+		for (int i = 0; i < b->nledge; i++) {
+			const struct ledge *l = &b->ledge[i];
+			if (l->id == b->on || (l->id & LM_PET_LAP) || l->x1 - l->x0 < 2.0f * LEDGE_IN || l->top <= top)
+				continue;
+			int way = can_climb(b, l, -1) ? -1 : can_climb(b, l, 1) ? 1 : 0;
+			if (!way && l->top - PAWS_UP > b->z + 60.0f)
+				continue;
+			best = l->id;
+			best_way = way;
+			top = l->top;
+		}
+		if (best && best_way) {
+			climb_to(b, best, best_way);
+			b->run = 1.0f;
+			return;
+		}
+		if (best) {
+			const struct ledge *l = window_of(b, best);
+			leap_to(b, best, (l->x0 + l->x1 - (float)TOM_W) * 0.5f);
+			return;
+		}
+		b->wait = 3.0f;
+		b->time = 0.0f;
+		if (b->on <= 0) {               /* nothing to get up on: into the far end, at least */
+			walk_range(b, &lo, &hi);
+			b->target = b->x - lo < hi - b->x ? lo : hi;
+			if (fabsf(b->target - b->x) > 40.0f) {
+				b->low_to = 0.0f;
+				b->climb_way = 0;
+				b->run = 1.0f;
+				b->goes = true;
+				enter(b, T_RISE);
+			}
+		}
+		return;
+	}
+	if (b->tree_x > 0.0f && b->on <= 0 && !first && !b->mood && b->sulk <= 0.0f) {      /* it is that time of the year */
+		const char *force = getenv("MELLAGUI_TOM_TREE");
+		float what = force ? 0.0f : rnd(b);
+		bool box = b->box_x > 0.0f && what < 0.30f, bat = b->box_x <= 0.0f ? what < 0.13f : what < 0.40f && !box;
+		if (box || bat) {
+			walk_range(b, &lo, &hi);
+			b->target = LM_CLAMP((box ? b->box_x : b->tree_x - 100.0f) - TOM_W * 0.5f, lo, hi);
+			b->box_go = box;
+			b->tree_go = bat;
+			b->goes = true;
+			b->run = fabsf(b->target - b->x) > 260.0f ? 1.0f : 0.0f;
+			b->low_to = 0.0f;
+			b->climb_way = 0;
+			b->aim_next = -1;
+			enter(b, T_RISE);
 			return;
 		}
 	}
@@ -1163,7 +1234,7 @@ static void brain_pick(struct brain *b, bool tail)
 	float facing = sinf(b->yaw) >= 0.0f ? 1.0f : -1.0f;     /* (he was going right / left) */
 	go_mode(b, G_HELD);
 	enter(b, T_SETTLE);
-	b->ball_go = b->ball_up = b->spotting = false;
+	b->ball_go = b->ball_up = b->spotting = b->tree_go = b->box_go = b->boxed = false;
 	b->petted = b->purr = b->gaze = b->interest = b->pounce = 0.0f;
 	b->climb = b->pull = b->reach = b->slide = b->twist = b->bristle = b->nod = b->sign = b->dance = 0.0f;
 	b->climb_way = 0;
@@ -1493,8 +1564,39 @@ static void brain_tick(struct brain *b, float dt)
 		b->gaze_pitch = -0.12f;
 		b->gaze = toward(b->gaze, 1.0f, dt * 9.0f);
 	}
+	if (b->boxed && (b->mode != G_STAND || (b->state != T_LIE_DOWN && b->state != T_LIE) || b->box_x <= 0.0f))
+		b->boxed = false;
+	if (b->vacuum && !b->mood) {
+		if (b->state == T_LIE)
+			b->wait = LM_MIN(b->wait, b->time);
+		else if (b->state == T_WASH)
+			enter(b, T_SETTLE);
+		if (b->mode == G_STAND && b->state == T_SIT) {
+			b->bristle = LM_MAX(b->bristle, toward(b->bristle, 0.85f, dt * 6.0f));
+			b->gaze_yaw = 0.35f * sinf(b->mode_time * 0.9f);        /* (where is it now) */
+			b->gaze_pitch = 0.45f;
+			b->gaze = toward(b->gaze, 1.0f, dt * 9.0f);
+			b->mode_time += dt;
+		}
+	}
+	bool umbrella = (b->wx == WX_RAIN) && !b->mail && !b->mood && (b->mode == G_STAND || b->mode == G_LAND) &&
+	                (b->state == T_SIT || b->state == T_GO || b->state == T_TURN || b->state == T_RISE || b->state == T_SETTLE || b->state == T_ROUND);
+	b->wx_on = toward(b->wx_on, umbrella ? 1.0f : 0.0f, dt * 3.0f);
+	if (b->shake > 0.0f) {
+		b->shake = LM_MAX(b->shake - dt / 1.1f, 0.0f);
+		b->snow *= expf(-dt * 4.0f);
+	} else if (b->wx == WX_SNOW) {
+		b->snow = LM_MIN(b->snow + dt / 35.0f, 1.0f);
+		b->shake_in -= dt;
+		if (b->shake_in <= 0.0f && b->snow > 0.5f && b->mode == G_STAND && (b->state == T_SIT || b->state == T_GO)) {
+			b->shake = 1.0f;
+			b->shake_in = 50.0f + 40.0f * rnd(b);
+		}
+	} else {
+		b->snow = toward(b->snow, 0.0f, dt * 0.2f);
+	}
 	b->dance_in = b->beat ? LM_MAX(b->dance_in - dt, 0.0f) : 1.0f;        /* (a new tune: he is up soon) */
-	if (b->beat && b->dance_in <= 0.0f && b->petted <= 0.0f && !b->mail && !b->mood && !b->begging && !(b->hungry && b->beg_in <= 0.0f)) {
+	if (b->beat && b->dance_in <= 0.0f && b->petted <= 0.0f && !b->mail && !b->mood && !b->vacuum && !b->begging && !(b->hungry && b->beg_in <= 0.0f)) {
 		if (b->state == T_LIE && !b->dozes) {
 			b->wait = LM_MIN(b->wait, b->time);             /* (up first) */
 		} else if (b->state == T_SIT) {
@@ -1568,7 +1670,20 @@ static void brain_tick(struct brain *b, float dt)
 		float step = pace * k * dt;
 		b->walk = LM_MIN(k * 1.3f, 1.0f);
 		b->dist += LM_MIN(step, left) / PPM;
-		if (left <= step && b->ball_go) {               /* under the ball */
+		if (left <= step && (b->tree_go || b->box_go)) {
+			b->x = b->target;
+			b->walk = b->run = 0.0f;
+			b->goes = false;
+			if (b->box_go) {
+				b->boxed = b->dozes = true;
+				b->wait = 50.0f;
+				enter(b, T_LIE_DOWN);
+			} else {
+				b->swipe = 0;
+				enter(b, T_BAT);
+			}
+			b->tree_go = b->box_go = false;
+		} else if (left <= step && b->ball_go) {               /* under the ball */
 			b->x = b->target;
 			b->walk = b->run = 0.0f;
 			b->goes = b->ball_go = false;
@@ -1613,6 +1728,38 @@ static void brain_tick(struct brain *b, float dt)
 			b->crouch = b->gaze = 0.0f;
 			b->ball_up = true;
 			go_mode(b, G_FLY);
+		}
+		break;
+	}
+	case T_BAT: {                   /* at the tree: three hops at the lowest branches, and with each a bauble comes off */
+		b->stand = 1.0f;
+		b->walk = 0.0f;
+		if (b->tree_x <= 0.0f || b->time >= 5.6f) {
+			b->air = b->tuck = b->stretch = b->crouch = 0.0f;
+			enter(b, T_SETTLE);
+			break;
+		}
+		if (b->swipe == 0 && !turn_to(b, PI_F * 0.5f + 0.12f, 2.0f * dt)) {
+			b->walk = 0.5f;
+			b->time = 0.0f;
+			break;
+		}
+		float u = fmodf(b->time, 1.8f);
+		int lap = (int)(b->time / 1.8f);
+		b->air = b->tuck = b->stretch = 0.0f;
+		if (u < 0.7f) {
+			b->crouch = 0.7f * sinf(PI_F * 0.5f * LM_MIN(u / 0.45f, 1.0f));
+		} else if (u < 1.3f) {
+			float k = (u - 0.7f) / 0.6f;
+			b->crouch = 0.0f;
+			b->air = 0.20f * 4.0f * k * (1.0f - k);
+			b->stretch = sinf(PI_F * k);
+			if (k >= 0.5f && b->swipe == lap && lap < 3) {
+				b->swipe++;
+				b->bats++;
+			}
+		} else {
+			b->crouch = 0.4f * (1.0f - (u - 1.3f) / 0.5f);
 		}
 		break;
 	}
@@ -1987,7 +2134,7 @@ static void brain_mood(struct brain *b, int kind, int id)
 	b->lap = kind == LM_PET_MOOD_LAP ? id : 0;
 	if (kind == LM_PET_MOOD_NONE)
 		return;
-	b->dozes = b->ball_go = b->spotting = b->begging = false;
+	b->dozes = b->ball_go = b->spotting = b->begging = b->tree_go = b->box_go = b->boxed = false;
 	if (b->state == T_SIT || b->state == T_WASH || (b->state == T_LIE && b->on != b->lap))
 		b->wait = LM_MIN(b->wait, b->time + 0.3f);
 }
@@ -1997,7 +2144,7 @@ static void brain_notice(struct brain *b)
 {
 	bool free_ = b->state == T_SIT || b->state == T_SETTLE || b->state == T_LIE || b->state == T_LIE_DOWN || b->state == T_GET_UP || b->state == T_WASH
 		     || b->state == T_GO || b->state == T_TURN || b->state == T_ROUND || b->state == T_BOW || b->state == T_BEG || b->state == T_DANCE;
-	if (b->mode != G_STAND || !free_ || b->mail || b->mood || b->fright_wait > 0.0f)      /* (his own letter's card does not frighten him) */
+	if (b->mode != G_STAND || !free_ || b->mail || b->mood || b->vacuum || b->fright_wait > 0.0f)      /* (his own letter's card does not frighten him) */
 		return;
 	b->fright_wait = FRIGHT_AGAIN;
 	b->hops = 0;
@@ -2051,7 +2198,7 @@ static int frame_ms(const struct brain *b)
 	case T_SIT: return 125;
 	case T_WASH: case T_BOW: case T_LEAP: case T_CLIMB: case T_DESCEND: return 50;
 	case T_BEG: return 70;
-	case T_SPOT: return 40;
+	case T_SPOT: case T_BAT: return 40;
 	case T_BALL: return 45;
 	case T_DANCE: return 50;
 	case T_LIE: return b->sleep >= 1.0f ? 220 : 170;
@@ -2463,7 +2610,8 @@ struct app {
 	struct ledge ledge[LEDGE_MAX];          /* mellagui_menu_v1 `ledges`, as it came */
 	int nledge;
 	bool ledges_new;
-	double t0, last;
+	double t0, last, world_at, box_at;
+	int bats;                               /* brain.bats answered */
 };
 
 static double now_s(void)
@@ -2474,6 +2622,24 @@ static double now_s(void)
 }
 
 /* ---- listening ----------------------------------------------------------------------------------------------------------------- */
+
+/* Is one of the sound server's outputs playing? A Bluetooth speaker is no card in /proc/asound: only the server knows of it. */
+static bool sink_playing(void)
+{
+	const char *prog = getenv("MELLAGUI_PACTL");
+	char cmd[PATH_MAX + 64], line[512];
+	if (setenv("MELLAGUI_TOM_PACTL_RUN", prog && *prog ? prog : "pactl", 1))
+		return false;
+	snprintf(cmd, sizeof(cmd), "timeout 1 \"$MELLAGUI_TOM_PACTL_RUN\" list short sinks 2>/dev/null");
+	FILE *f = popen(cmd, "re");
+	if (!f)
+		return false;
+	bool playing = false;
+	while (fgets(line, sizeof(line), f))
+		playing = playing || strstr(line, "\tRUNNING") != NULL;
+	pclose(f);
+	return playing;
+}
 
 static void listen_stop(struct app *a, double again_in, double now)
 {
@@ -2858,6 +3024,269 @@ static void light_spots(uint32_t *dst, int w, int h, const struct brain *b, floa
 	}
 }
 
+/* ---- the weather on him: an umbrella in the rain, snow on his head ------------------------------------------------------------- */
+
+static void blend(uint32_t *px, uint32_t rgb, float k)
+{
+	uint32_t was = *px, out = (uint32_t)LM_MIN(255.0f * k + (float)(was >> 24) * (1.0f - k) + 0.5f, 255.0f) << 24;
+	for (int j = 0; j < 3; j++) {
+		int shift = 16 - 8 * j;
+		out |= (uint32_t)LM_MIN((float)(rgb >> shift & 255u) * k + (float)(was >> shift & 255u) * (1.0f - k) + 0.5f, 255.0f) << shift;
+	}
+	*px = out;
+}
+
+static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *dst, int w, int h, float t)
+{
+	if (b->wx_on < 0.01f && b->snow < 0.03f && b->shake <= 0.0f)
+		return;
+	float at[3], fwd[3];
+	mcat_mouth(c, at, fwd);
+	float f = PPM * CAM_D / (at[2] + CAM_D), mx = (float)TOM_W * 0.5f + f * at[0], my = (float)FLOOR_ROW - PPM * CAM_H - f * (at[1] - CAM_H);
+	float side = LM_CLAMP(fwd[0] * 1.6f, -1.0f, 1.0f);
+	float hx = mx - 15.0f * side, hy = my - 30.0f;          /* the top of his head */
+	float sx = (float)w / TOM_W, sy = (float)h / TOM_H;
+	if (b->wx_on >= 0.01f) {
+		float up = b->wx_on * b->wx_on * (3.0f - 2.0f * b->wx_on);
+		float R = 20.0f + 42.0f * up, H = 12.0f + 19.0f * up;
+		float cx = LM_CLAMP(hx - 22.0f * side, R + 1.0f, TOM_W - R - 1.0f), rim = LM_MAX(hy - 12.0f, H + 4.0f) + 1.2f * sinf(t * 2.2f);
+		for (int py = 0; py < (int)((rim + 70.0f) * sy) && py < h; py++)
+			for (int px = 0; px < w; px++) {
+				float x = ((float)px + 0.5f) / sx - cx, y = ((float)py + 0.5f) / sy - rim;
+				uint32_t *p = &dst[(size_t)py * w + px];
+				float u = x / R, scallop = 3.5f * fabsf(sinf((u + 1.0f) * PI_F * 2.5f));
+				float e = u * u + (y / H) * (y / H);
+				if (e < 1.0f && y < scallop) {
+					float a = asinf(LM_CLAMP(u / sqrtf(LM_MAX(1.0f - LM_MIN(y, 0.0f) * LM_MIN(y, 0.0f) / (H * H), 0.02f)), -1.0f, 1.0f));
+					int seg = (int)floorf((a / PI_F + 0.5f) * 5.0f);
+					uint32_t col = seg & 1 ? 0xf2e9dc : 0xd63a2f;
+					float lit = 0.62f + 0.38f * LM_CLAMP(0.75f - 0.55f * u - 0.5f * y / H, 0.0f, 1.0f);
+					uint32_t o = (uint32_t)((float)(col >> 16 & 255) * lit) << 16 | (uint32_t)((float)(col >> 8 & 255) * lit) << 8 | (uint32_t)((float)(col & 255) * lit);
+					blend(p, o, b->wx_on);
+				} else if (fabsf(x) < 1.3f && ((y >= scallop && y < 58.0f) || (y < -H && y > -H - 5.0f))) {
+					if ((*p >> 24) < 120)           /* the stick goes down behind him */
+						blend(p, 0x6b5138, b->wx_on);
+				}
+			}
+		for (int i = 0; i < 16; i++) {                  /* rain: it falls beside the umbrella, not under it */
+			float x = fmodf((float)i * 53.0f + 7.0f, (float)TOM_W), y = fmodf(t * (210.0f + 9.0f * (float)(i % 5)) + (float)i * 71.0f, (float)FLOOR_ROW);
+			if (fabsf(x - cx) < R + 2.0f && y > rim - H)
+				continue;
+			for (int k = 0; k < 11; k++) {
+				int px = (int)((x - 0.18f * (float)k) * sx), py = (int)((y + (float)k) * sy);
+				if (px >= 0 && px < w && py >= 0 && py < h && (dst[(size_t)py * w + px] >> 24) < 40)
+					blend(&dst[(size_t)py * w + px], 0x9cc8ee, 0.55f * b->wx_on * (float)k / 11.0f);
+			}
+		}
+	}
+	if (b->snow >= 0.03f && b->mode != G_HELD) {
+		float rx = 9.0f + 10.0f * b->snow, ry = 3.0f + 7.0f * b->snow, cy = hy + 3.0f;
+		for (int py = (int)((cy - ry) * sy); py <= (int)((cy + ry) * sy) && py < h; py++)
+			for (int px = (int)((hx - rx) * sx); px <= (int)((hx + rx) * sx) && px < w; px++) {
+				if (px < 0 || py < 0)
+					continue;
+				float x = (((float)px + 0.5f) / sx - hx) / rx, y = (((float)py + 0.5f) / sy - cy) / ry;
+				float edge = 1.0f - x * x - y * y - 0.12f * sinf(x * 9.0f) * (y > 0.0f);
+				if (edge <= 0.0f || y > 0.55f)
+					continue;
+				float lit = 0.80f + 0.20f * LM_CLAMP(0.5f - 0.5f * x - 0.8f * y, 0.0f, 1.0f);
+				uint32_t o = (uint32_t)(246.0f * lit) << 16 | (uint32_t)(249.0f * lit) << 8 | (uint32_t)(255.0f * LM_MIN(lit + 0.04f, 1.0f));
+				blend(&dst[(size_t)py * w + px], o, LM_MIN(edge * 5.0f, 1.0f));
+			}
+	}
+	int flakes = b->shake > 0.0f ? 26 : b->wx == WX_SNOW ? 14 : 0;
+	for (int i = 0; i < flakes; i++) {
+		float x, y, a = 0.9f;
+		if (b->shake > 0.0f) {                  /* it flies off him */
+			float s = 1.0f - b->shake, ang = (float)i * 2.39996f, v = 55.0f + 8.0f * (float)(i % 6);
+			x = hx + cosf(ang) * v * s;
+			y = hy + 20.0f + sinf(ang) * v * s + 120.0f * s * s;
+			a = b->shake;
+		} else {
+			x = fmodf((float)i * 47.0f + 11.0f + 9.0f * sinf(t * 0.9f + (float)i), (float)TOM_W);
+			y = fmodf(t * (22.0f + 4.0f * (float)(i % 4)) + (float)i * 37.0f, (float)FLOOR_ROW);
+		}
+		int cx2 = (int)(x * sx), cy2 = (int)(y * sy), r = (int)LM_MAX(1.6f * sx, 1.0f);
+		for (int py = cy2 - r; py <= cy2 + r; py++)
+			for (int px = cx2 - r; px <= cx2 + r; px++)
+				if (px >= 0 && px < w && py >= 0 && py < h && (px - cx2) * (px - cx2) + (py - cy2) * (py - cy2) <= r * r)
+					blend(&dst[(size_t)py * w + px], 0xf4f8ff, LM_MIN(a, 0.75f));
+	}
+}
+
+/* The weather as mellagui-weather or its card last wrote it (weather/now.txt); older than three hours it is nobody's weather. */
+static int weather_read(void)
+{
+	const char *force = getenv("MELLAGUI_TOM_WEATHER");
+	char icon[32] = "";
+	if (force) {
+		snprintf(icon, sizeof(icon), "%s", force);
+	} else {
+		char path[PATH_MAX], line[160];
+		const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
+		if (cache && *cache)
+			snprintf(path, sizeof(path), "%s/mellagui/weather/now.txt", cache);
+		else
+			snprintf(path, sizeof(path), "%s/.cache/mellagui/weather/now.txt", home ? home : "");
+		FILE *fp = fopen(path, "re");
+		if (!fp)
+			return WX_DRY;
+		long long when = 0;
+		while (fgets(line, sizeof(line), fp)) {
+			sscanf(line, "time=%lld", &when);
+			sscanf(line, "icon=%31s", icon);
+		}
+		fclose(fp);
+		if ((long long)time(NULL) - when > 3 * 3600)
+			return WX_DRY;
+	}
+	if (strstr(icon, "snow") || strstr(icon, "blizzard"))
+		return WX_SNOW;
+	if (strstr(icon, "rain") || strstr(icon, "shower") || strstr(icon, "thunder") || strstr(icon, "sleet") || strstr(icon, "drizzle") || strstr(icon, "hail"))
+		return WX_RAIN;
+	return WX_DRY;
+}
+
+/* Is the robot vacuum out? mellagui-smart is asked in the background and answers into a file that all the cats read; whoever finds it old asks again. */
+static bool vacuum_read(void)
+{
+	char path[PATH_MAX], prog[PATH_MAX + 32], conf[PATH_MAX];
+	const char *run_dir = getenv("XDG_RUNTIME_DIR"), *disp = getenv("WAYLAND_DISPLAY"), *own = getenv("MELLAGUI_SMART_BIN");
+	if (!run_dir || !disp || strchr(disp, '/'))
+		return false;
+	if (own && *own) {
+		snprintf(prog, sizeof(prog), "%s", own);
+	} else {
+		const char *cfg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+		if (cfg && *cfg)
+			snprintf(conf, sizeof(conf), "%s/mellagui/smart.conf", cfg);
+		else
+			snprintf(conf, sizeof(conf), "%s/.config/mellagui/smart.conf", home ? home : "");
+		if (access(conf, R_OK))
+			return false;           /* (no smart home: nothing to ask) */
+		ssize_t n = readlink("/proc/self/exe", prog, PATH_MAX - 1);
+		char *slash = n > 0 ? (prog[n] = 0, strrchr(prog, '/')) : NULL;
+		strcpy(slash ? slash + 1 : prog, "mellagui-smart");
+	}
+	snprintf(path, sizeof(path), "%s/mellagui-tom-vacuum.%s", run_dir, disp);
+	const char *every = getenv("MELLAGUI_TOM_VACUUM_S");
+	int period = every && atoi(every) > 0 ? atoi(every) : 40;
+	struct stat st;
+	time_t now = time(NULL);
+	bool have = stat(path, &st) == 0;
+	if (!have || now - st.st_mtime >= period) {
+		int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+		if (fd >= 0) {
+			futimens(fd, NULL);     /* (the others see that it is being asked) */
+			close(fd);
+		}
+		pid_t pid = fork();
+		if (pid == 0) {
+			if (fork() == 0) {
+				signal(SIGCHLD, SIG_DFL);
+				execl("/bin/sh", "sh", "-c", "out=$(\"$1\" --vacuum 2>/dev/null) && printf '%s\n' \"$out\" > \"$2.new\" && mv -f \"$2.new\" \"$2\"", "sh", prog, path, (char *)NULL);
+				_exit(127);
+			}
+			_exit(0);
+		}
+		if (pid > 0)
+			waitpid(pid, NULL, 0);
+	}
+	char word[16] = "";
+	FILE *fp = fopen(path, "re");
+	if (fp) {
+		if (fscanf(fp, "%15s", word) != 1)
+			word[0] = 0;
+		fclose(fp);
+	}
+	static bool was;
+	if (word[0])                    /* (empty while the first answer is on its way) */
+		was = !strcmp(word, "running");
+	return was;
+}
+
+/* ---- the Christmas tree (tomtree.h) ---------------------------------------------------------------------------------------------- */
+
+/* Keeps the tree's program going while it is the time for it, and learns where it and the opened present are. */
+static void tree_tend(struct brain *b)
+{
+	b->tree_x = b->box_x = 0.0f;
+	char path[PATH_MAX];
+	if (!tree_season() || !tree_path(path, sizeof(path), "alive"))
+		return;
+	int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return;
+	futimens(fd, NULL);
+	close(fd);
+	float z = b->dock_top;
+	int left = tree_left(b->span, b->dock_x1, &z);
+	b->tree_x = (float)(left + TREE_MID);
+	if (tree_path(path, sizeof(path), "gift")) {
+		char word[16] = "";
+		FILE *f = fopen(path, "re");
+		if (f) {
+			if (fscanf(f, "%15s", word) != 1)
+				word[0] = 0;
+			fclose(f);
+		}
+		struct stat st;
+		bool taken = !b->boxed && !b->box_go && tree_path(path, sizeof(path), "box") && !stat(path, &st) && time(NULL) - st.st_mtime <= 3;    /* (another cat is in it) */
+		if (!strcmp(word, "open") && !taken)
+			b->box_x = (float)(left + TREE_BOX) + 30.0f;
+	}
+	if (!tree_path(path, sizeof(path), "lock"))
+		return;
+	fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return;
+	bool none = !flock(fd, LOCK_EX | LOCK_NB);
+	close(fd);
+	if (!none)
+		return;
+	pid_t pid = fork();
+	if (pid == 0) {
+		if (fork() == 0) {
+			execl("/proc/self/exe", "mellagui-tom", "--tree", (char *)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (pid > 0)
+		waitpid(pid, NULL, 0);
+}
+
+static void tree_touch(const char *kind)
+{
+	char path[PATH_MAX];
+	if (!tree_path(path, sizeof(path), kind))
+		return;
+	FILE *f = fopen(path, "we");
+	if (f) {
+		fputs("tom\n", f);
+		fclose(f);
+	}
+}
+
+/* He is in the box: its front, over the lower part of him. */
+static void box_front(uint32_t *dst, int w, int h)
+{
+	float sx = (float)w / TOM_W, sy = (float)h / TOM_H;
+	const float cx = TOM_W * 0.5f, top = FLOOR_ROW - 34.0f, bot = FLOOR_ROW + 5.0f;
+	for (int py = (int)(top * sy); py < (int)(bot * sy) && py < h; py++)
+		for (int px = (int)((cx - 76.0f) * sx); px < (int)((cx + 76.0f) * sx) && px < w; px++) {
+			if (px < 0 || py < 0)
+				continue;
+			float x = ((float)px + 0.5f) / sx - cx, y = ((float)py + 0.5f) / sy - top;
+			bool ribbon = fabsf(x) < 7.0f;
+			float k = y < 4.0f ? 1.22f : 1.04f - 0.0022f * (x + 76.0f);
+			uint32_t c = ribbon ? 0xf2c230 : 0xc8322b, out = 0xff000000u;
+			for (int s = 0; s <= 16; s += 8)
+				out |= (uint32_t)LM_MIN((float)(c >> s & 255u) * k, 255.0f) << s;
+			dst[(size_t)py * w + px] = out;
+		}
+}
+
 static void on_mood(struct wlwin *w, int kind, int id)
 {
 	struct app *a = w->data;
@@ -2903,6 +3332,9 @@ static void paint(struct wlwin *w)
 		envelope(&a->cat, &a->brain, w->pixels, w->pw, w->ph, a->seal, env);
 	else if (at_watch(&a->brain))
 		camera_sign(w->pixels, w->pw, w->ph, (float)(a->last - a->t0), env);
+	if (a->brain.boxed)
+		box_front(w->pixels, w->pw, w->ph);
+	weather_on(&a->cat, &a->brain, w->pixels, w->pw, w->ph, (float)(a->last - a->t0));
 	if (a->brain.spot_a > 0.02f)
 		light_spots(w->pixels, w->pw, w->ph, &a->brain, (float)(a->last - a->t0));
 	if (memcmp(env, a->env, sizeof(env))) {
@@ -2998,9 +3430,9 @@ static void dump(const struct app *a)
 	FILE *f = fopen(path, "w");
 	if (!f)
 		return;
-	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d purr=%d music=%d hungry=%d bpm=%d beat=%d mice=%d catches=%d lunges=%d by_tail=%d hisses=%d yowls=%d sulk=%d mail=%d env=%d,%d,%d,%d mood=%d lap=%d hang=%d tail=%s\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
+	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d purr=%d music=%d hungry=%d bpm=%d beat=%d mice=%d catches=%d lunges=%d by_tail=%d hisses=%d yowls=%d sulk=%d mail=%d env=%d,%d,%d,%d mood=%d lap=%d hang=%d vacuum=%d weather=%d bats=%d boxed=%d tail=%s\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
 		a->screen_off || a->hidden ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0, a->brain.purr > 0.5f ? 1 : 0, a->brain.music ? 1 : 0, a->brain.hungry ? 1 : 0, (int)lrintf(a->brain.tempo * 60.0f), a->brain.beat ? 1 : 0, a->brain.nprey, a->brain.catches, a->brain.growls,
-		a->brain.mode == G_HELD && a->brain.by_tail ? 1 : 0, a->brain.hisses, a->brain.yowls, a->brain.sulk > 0.0f ? 1 : 0, a->brain.mail ? 1 : 0, a->env[0], a->env[1], a->env[2], a->env[3], a->brain.mood, a->brain.lap, a->brain.mode == G_BALL ? 1 : 0, a->tail[0] ? a->tail : "-");
+		a->brain.mode == G_HELD && a->brain.by_tail ? 1 : 0, a->brain.hisses, a->brain.yowls, a->brain.sulk > 0.0f ? 1 : 0, a->brain.mail ? 1 : 0, a->env[0], a->env[1], a->env[2], a->env[3], a->brain.mood, a->brain.lap, a->brain.mode == G_BALL ? 1 : 0, a->brain.vacuum ? 1 : 0, a->brain.wx, a->brain.bats, a->brain.boxed ? 1 : 0, a->tail[0] ? a->tail : "-");
 	fclose(f);
 }
 
@@ -3079,10 +3511,28 @@ static int run(uint32_t seed)
 		a.brain.dock_top = a.dock_top;
 		a.brain.ball_x = (float)a.ball_x;
 		a.brain.ball_z = (float)a.ball_z;
+		if (now >= a.world_at) {                        /* outside, and in the house */
+			a.world_at = now + 3.0;
+			a.brain.wx = weather_read();
+			bool vac = !a.hidden && !a.screen_off && vacuum_read();
+			if (vac && !a.brain.vacuum)
+				a.brain.wait = LM_MIN(a.brain.wait, a.brain.time + 0.3f);
+			a.brain.vacuum = vac;
+			if (!a.hidden && !a.screen_off)
+				tree_tend(&a.brain);
+		}
+		if (a.brain.bats != a.bats) {
+			a.bats = a.brain.bats;
+			tree_touch("bat");
+		}
+		if (a.brain.boxed && now >= a.box_at) {
+			a.box_at = now + 1.0;
+			tree_touch("box");
+		}
 		if (now - a.sensed >= a.sense_every) {          /* the computer: is there music, is a battery giving out */
 			a.sensed = now;
 			const char *snd = getenv("MELLAGUI_ASOUND_DIR"), *pow_ = getenv("MELLAGUI_POWER_ROOT");
-			a.card_plays = a.brain.purr <= 0.0f && sound_playing(snd && *snd ? snd : "/proc/asound");
+			a.card_plays = a.brain.purr <= 0.0f && (sound_playing(snd && *snd ? snd : "/proc/asound") || sink_playing());
 			a.heard = a.card_plays ? LM_MIN(a.heard + 1, MUSIC_HEARD) : 0;
 			a.brain.hungry = battery_empty(pow_ && *pow_ ? pow_ : "/sys/class/power_supply");
 		}
@@ -3129,7 +3579,9 @@ static int run(uint32_t seed)
 			lm_purr_play(a.brain.rng);
 		}
 		int on = a.brain.on, x, z;
-		if (on > 0) {                   /* from the window's corner: he goes where it goes */
+		if (a.brain.mode == G_BALL || (a.brain.mode == G_FLY && a.brain.ball_up))
+			on = LM_PET_HANG;       /* (no footing; the compositor paints him over the ball) */
+		if (on > 0 && on != LM_PET_HANG) {                   /* from the window's corner: he goes where it goes */
 			x = (int)lrintf(a.brain.x - a.brain.on_wx);
 			z = (int)lrintf(a.brain.z - a.brain.on_top);
 		} else {
@@ -3145,7 +3597,7 @@ static int run(uint32_t seed)
 			a.placed_on = on;
 			wlwin_place_self(&a.win, x, z);
 		}
-		int now_state = a.brain.state * 16 + (int)lrintf(a.brain.tempo * 60.0f) * 1024 + (a.brain.beat ? 512 : 0) + (a.brain.music ? 8 : 0) + (a.brain.hungry ? 4 : 0) + (a.brain.purr > 0.5f ? 2 : 0) + (a.brain.mode == G_HELD ? 1 : 0) + a.brain.nprey * 65536 + a.brain.catches * 1048576 + (a.brain.sulk > 0.0f ? 1 << 26 : 0) + (a.brain.mail ? 1 << 25 : 0) + (a.env[2] ? 1 << 24 : 0) + (a.brain.mode == G_BALL ? 1 << 23 : 0) + a.brain.mood * (1 << 21) + (a.brain.hisses + a.brain.yowls) * (1 << 27);     /* what the dump says besides the place */
+		int now_state = a.brain.state * 16 + (int)lrintf(a.brain.tempo * 60.0f) * 1024 + (a.brain.beat ? 512 : 0) + (a.brain.music ? 8 : 0) + (a.brain.hungry ? 4 : 0) + (a.brain.purr > 0.5f ? 2 : 0) + (a.brain.mode == G_HELD ? 1 : 0) + a.brain.nprey * 65536 + a.brain.catches * 1048576 + (a.brain.sulk > 0.0f ? 1 << 26 : 0) + (a.brain.mail ? 1 << 25 : 0) + (a.env[2] ? 1 << 24 : 0) + (a.brain.mode == G_BALL ? 1 << 23 : 0) + (a.brain.vacuum ? 1 << 20 : 0) + (a.brain.boxed ? 1 << 17 : 0) + a.brain.wx * (1 << 18) + a.brain.mood * (1 << 21) + (a.brain.hisses + a.brain.yowls) * (1 << 27);     /* what the dump says besides the place */
 		if (moved || state != now_state)
 			dump(&a);
 		state = now_state;
@@ -3412,7 +3864,7 @@ static int selftest(void)
 			CHECK(b.stand >= 0.0f && b.stand <= 1.0f && b.lie >= 0.0f && b.lie <= 1.0f && !(b.stand > 0.0f && b.lie > 0.0f));
 			was = b.x;
 		}
-		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP | 1u << T_CHASE | 1u << T_CLIMB | 1u << T_DESCEND | 1u << T_FRIGHT | 1u << T_BEG | 1u << T_DANCE | 1u << T_STALK | 1u << T_SPOT | 1u << T_BALL)));   /* (no windows and no pointer here) */
+		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP | 1u << T_CHASE | 1u << T_CLIMB | 1u << T_DESCEND | 1u << T_FRIGHT | 1u << T_BEG | 1u << T_DANCE | 1u << T_STALK | 1u << T_SPOT | 1u << T_BALL | 1u << T_BAT)));   /* (no windows and no pointer here) */
 		CHECK(ran);
 		brain_span(&b, 300.0f);
 		CHECK(b.x <= 60.0f && b.target <= 60.0f);
@@ -4149,6 +4601,8 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--selftest"))
 			return selftest();
+		if (!strcmp(argv[i], "--tree"))
+			return tree_main();
 		if (!strcmp(argv[i], "--bench"))
 			return bench();
 		if (!strcmp(argv[i], "--shot") && i + 2 < argc)

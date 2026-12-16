@@ -689,6 +689,7 @@ enum {
 #define LM_PET_TAIL_Y 10
 #define LM_PET_TAIL_MAX 16
 enum { LM_PET_MOOD_NONE = 0, LM_PET_MOOD_WATCH = 1, LM_PET_MOOD_LAP = 2 };      /* mellagui_menu_v1 `mood` */
+#define LM_PET_HANG 0x4000000            /* `perch` alone: a cat on his way up to the disco ball or hanging from it (no footing: as the floor, but painted over the ball) */
 #define LM_PET_LAP 0x2000000             /* ... with this bit: the middle of window id & ~bits, where a cat lies down on the user's work */
 #define LM_PET_STATUS 0x1000000          /* a footing's id with this bit (ledges, perch): the window's status bar - the bottom of window id & ~bit, inside it */              /* rectangles of the tail a program may give */
 /* ... and the mouse (app id "mellagui.mouse", 96 x 56): the middle of its back, the way a mouse is picked up (the same whichever way it faces). */

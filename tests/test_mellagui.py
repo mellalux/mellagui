@@ -44008,7 +44008,8 @@ class TestTom(Base):
     def setUp(self):
         super().setUp()
         nothing = os.path.join(tmp, 'tom-nothing')                      # (not the machine's own sound cards and batteries)
-        for k, v in (('MELLAGUI_ASOUND_DIR', nothing), ('MELLAGUI_POWER_ROOT', nothing), ('MELLAGUI_TOM_SOUND', 'none')):      # (nor what it plays)
+        for k, v in (('MELLAGUI_ASOUND_DIR', nothing), ('MELLAGUI_POWER_ROOT', nothing), ('MELLAGUI_TOM_SOUND', 'none'), ('MELLAGUI_PACTL', '/bin/false'),
+                     ('MELLAGUI_TOM_WEATHER', 'none'), ('MELLAGUI_SMART_BIN', '/bin/false'), ('MELLAGUI_TOM_DATE', '07-01')):      # (nor the weather, the vacuum, the calendar)      # (nor what it plays)
             old = os.environ.get(k)
             os.environ[k] = v
             self.addCleanup(lambda k=k, old=old: os.environ.pop(k, None) if old is None else os.environ.__setitem__(k, old))
@@ -44233,6 +44234,95 @@ class TestTom(Base):
         disco.wait(5)
         self.assertTrue(self.wait(lambda: said().get('hang') == '0', 15.0), said())         # no ball: down he comes
 
+    def test_when_the_robot_vacuum_goes_he_climbs_onto_a_window(self):
+        dump = os.path.join(tmp, 'tom-vacuum.state')
+        word = os.path.join(tmp, 'tom-vacuum.word')
+        fake = os.path.join(tmp, 'tom-vacuum-smart')
+        open(word, 'w').write('idle\n')
+        with open(fake, 'w') as f:
+            f.write('#!/bin/sh\n[ "$1" = --vacuum ] && cat %s\n' % word)
+        os.chmod(fake, 0o755)
+        p, c, stop = self.private_compositor('tomvac', '--size', '1100x900', env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_SMART_BIN': fake, 'MELLAGUI_TOM_VACUUM_S': '1'})
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+
+        def said():
+            s = open(dump).read() if os.path.exists(dump) else ''
+            return dict(f.split('=', 1) for f in s.split())
+        self.assertTrue(self.wait(lambda: said().get('state') == 'sit', 15.0))
+        self.assertEqual(said()['vacuum'], '0')
+        term = subprocess.Popen([os.path.join(ROOT, 'build', 'mellagui-term')], env=dict(os.environ, WAYLAND_DISPLAY='tomvac'),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (term.kill(), term.wait()))
+        self.assertTrue(self.wait(lambda: any(w['app_id'] == 'mellagui.term' for w in c.windows()['windows'])))
+        time.sleep(1.0)
+        c.abs(300, 70)                                      # the window comes down to where a cat can get up it
+        c.button(272, 1)
+        time.sleep(0.2)
+        for y in range(70, 431, 30):
+            c.abs(300, y)
+            time.sleep(0.05)
+        c.button(272, 0)
+        open(word, 'w').write('running\n')
+        self.assertTrue(self.wait(lambda: said().get('vacuum') == '1', 15.0), said())
+        self.assertTrue(self.wait(lambda: said().get('on') != '0' and said().get('state') == 'sit', 90.0), said())
+        open(word, 'w').write('idle\n')
+        self.assertTrue(self.wait(lambda: said().get('vacuum') == '0', 15.0), said())
+
+    def test_he_knows_rain_and_snow_from_the_weather_programs_summary(self):
+        dump = os.path.join(tmp, 'tom-weather.state')
+        cache = os.path.join(tmp, 'tom-weather-cache')
+        os.makedirs(os.path.join(cache, 'mellagui', 'weather'), exist_ok=True)
+
+        def outside(icon, age=0):
+            path = os.path.join(cache, 'mellagui', 'weather', 'now.txt')
+            with open(path + '.new', 'w') as f:
+                f.write('place=Tallinn\ntime=%d\nicon=%s\nstrength=1\n' % (time.time() - age, icon))
+            os.rename(path + '.new', path)
+        outside('rain')
+        os.environ.pop('MELLAGUI_TOM_WEATHER')              # (the file, not the override; setUp's cleanup puts it right)
+        p, c, stop = self.private_compositor('tomwx', env={'MELLAGUI_TOM_DUMP': dump, 'XDG_CACHE_HOME': cache})
+        c.cmd('settings tom 1')
+
+        def weather():
+            s = open(dump).read() if os.path.exists(dump) else ''
+            return dict(f.split('=', 1) for f in s.split()).get('weather')
+        self.assertTrue(self.wait(lambda: weather() == '1', 20.0))
+        outside('snow')
+        self.assertTrue(self.wait(lambda: weather() == '2', 20.0))
+        outside('snow', age=4 * 3600)                       # nobody has looked out for hours
+        self.assertTrue(self.wait(lambda: weather() == '0', 20.0))
+
+    def test_at_christmas_he_knocks_baubles_off_the_tree_and_takes_the_box(self):
+        dump = os.path.join(tmp, 'tom-xmas.state')
+        tdump = os.path.join(tmp, 'tom-xmas-tree.state')
+        p, c, stop = self.private_compositor('tomxmas', '--size', '1100x900',
+                                             env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_TREE_DUMP': tdump, 'MELLAGUI_TOM_DATE': '12-24', 'MELLAGUI_TOM_TREE': '1',
+                                                  'XDG_STATE_HOME': os.path.join(tmp, 'tom-xmas-state')})
+        c.cmd('settings tom 1')
+
+        def said(path=dump):
+            s = open(path).read() if os.path.exists(path) else ''
+            return dict(f.split('=', 1) for f in s.split())
+
+        def tree():
+            return next((w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tree'), None)
+        self.assertTrue(self.wait(tree, 30.0))
+        self.assertTrue(self.wait(lambda: said(tdump).get('gift') == 'closed', 15.0))
+        self.assertTrue(self.wait(lambda: int(said(tdump).get('fallen', '0')) > 0, 90.0), (said(), said(tdump)))
+
+        def opened():
+            if said(tdump).get('gift') == 'open':
+                return True
+            t = tree()
+            c.click(t['x'] + 34, t['y'] + 200)
+            time.sleep(0.6)
+            return False
+        self.assertTrue(self.wait(opened, 20.0), said(tdump))
+        self.assertTrue(self.wait(lambda: said().get('boxed') == '1', 90.0), said())
+        c.cmd('settings tom 0')                             # the cats go, and the tree after them
+        self.assertTrue(self.wait(lambda: not tree(), 25.0))
+
     def test_he_dances_to_the_beat_of_what_plays_and_stops_with_it(self):
         dump = os.path.join(tmp, 'tomd.state')
         d = os.path.join(tmp, 'tomd.d')
@@ -44271,6 +44361,25 @@ class TestTom(Base):
         self.assertTrue(self.wait(lambda: 'music=1' in line(), 15.0), line())
         c.cmd('settings tom 0')                                                 # he goes: no listener stays behind
         self.assertTrue(self.wait(lambda: listeners() == 0, 6.0), listeners())
+
+    def test_he_hears_music_that_goes_to_a_bluetooth_speaker(self):
+        dump = os.path.join(tmp, 'tombt.state')
+        d = os.path.join(tmp, 'tombt.d')
+        os.makedirs(os.path.join(d, 'asound'))                                  # (no card plays: only the sound server knows)
+        pactl = os.path.join(d, 'pactl')
+        with open(pactl, 'w') as f:
+            f.write("#!/bin/sh\nprintf '7\\tbluez_output.AA_BB\\tPipeWire\\tfloat32le 2ch 48000Hz\\tRUNNING\\n'\n")
+        os.chmod(pactl, 0o755)
+        fake = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fakes', 'parec')
+        p, c, stop = self.private_compositor('tombt', env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_TOM_SENSE_MS': '100', 'MELLAGUI_PAREC': fake,
+                                                           'MELLAGUI_TOM_SOUND': 'pulse:beat128', 'MELLAGUI_PACTL': pactl,
+                                                           'MELLAGUI_ASOUND_DIR': os.path.join(d, 'asound')})
+        c.cmd('settings tom 1')
+
+        def line():
+            return open(dump).read() if os.path.exists(dump) else ''
+        self.assertTrue(self.wait(lambda: 'state=dance' in line(), 25.0), line())
+        c.cmd('settings tom 0')
 
     def test_he_rests_while_he_is_not_shown(self):
         dump = os.path.join(tmp, 'tom8.state')

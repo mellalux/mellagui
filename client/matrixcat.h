@@ -115,6 +115,8 @@ struct mcat_state {
 void mcat_state(float t, struct mcat_state *out);
 /* The length of Tom's whole day in seconds (he sits, stands up, walks to another place, sits, lies down, gets up, walks back ...): the pose repeats every cycle. */
 float mcat_cycle(void);
+/* Where his mouth is (world, metres: what he would hold there hangs from this point) and the way his head points (unit, world). */
+void mcat_mouth(const struct mcat *c, float at[3], float fwd[3]);
 
 /* Which day Tom lives: 0 = the same every time (the first cycle is a script: tests, --at), any other number = a day of its own (every cycle random). */
 void mcat_set_seed(uint32_t seed);

@@ -288,6 +288,7 @@ struct lm_wm {
     struct lm_timer *pet_timer;         /* looks for changed ledges while a cat is there */
     struct lm_window *pet_held;         /* the cat the user carries by the scruff (`pet_grab`), NULL none */
     struct lm_pointer_grab pet_grab;
+    bool pet_env_down;                  /* a press on the envelope a cat carries: its release is nobody's */
     int pet_span;                       /* the floor's width they were told last */
     int hunt_hole;                      /* where the mouse hole is (the middle, from the floor's left end), -1 none; set while the hunt is on */
     uint32_t hole_spawned;              /* when the hole's program was started last (ms) */
@@ -541,6 +542,9 @@ int pet_mice_away(const struct lm_wm *wm);                          /* how many 
 void pet_follow(struct lm_wm *wm);                                  /* a window moved: Tom goes with the one he is on */
 bool pet_press(struct lm_wm *wm, const struct lm_pick *pick);        /* a left press on him picks him up; true = the click is his */
 void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick);      /* the pointer moved: tell the program (and whether it strokes him) */
+void pet_mail(struct lm_wm *wm, int acct, uint32_t uid, uint32_t rgb);       /* a letter came: a cat brings it */
+void pet_mail_opened(struct lm_wm *wm, int acct, uint32_t uid);
+void note_open_mail(struct lm_wm *wm, int acct, uint32_t uid);               /* wm_notify.c: Mail shows that letter */
 void pet_release(struct lm_wm *wm);                                  /* puts him down if he is held */
 bool pet_scene(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data);     /* paints him; false = `fn` said stop */
 /* A card window (menu.h "place"): a dialog (app id "mellagui.*.card"), a floating panel (".panel") or a tool panel (".tool") of a program, above its

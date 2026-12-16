@@ -178,6 +178,7 @@ struct brain {
 	float hiss_wait;                /* until he may hiss or yowl again */
 	int hisses, yowls;              /* count up when he hisses / yowls; the program plays them */
 	float sulk;                     /* seconds he still bears a grudge: no purring, no games, the hand that comes to stroke him is hissed at */
+	bool mail;                      /* he has a letter in his mouth: he walks it across the screen and back, and does little else */
 	bool flee;                      /* let go after the tail: he runs off once he is down */
 	bool snubbed;                   /* a stroke while he sulks: he hisses and walks off (brain_mind) */
 };
@@ -754,7 +755,7 @@ static void brain_mind(struct brain *b, float dt)
 	float prey_d = 0.0f;
 	bool prey_in = b->nprey && prey_near(b, &prey_d);
 	bool close = prey_in && fabsf(prey_d) < 260.0f;         /* (a mouse right beside him is not waited out: only a short pause after a miss) */
-	bool sees = grounded && prey_in && !b->begging && b->petted <= 0.0f && b->stalk_gap <= (close ? 2.0f : 0.0f) && fabsf(prey_d) < 6000.0f
+	bool sees = grounded && prey_in && !b->mail && !b->begging && b->petted <= 0.0f && b->stalk_gap <= (close ? 2.0f : 0.0f) && fabsf(prey_d) < 6000.0f
 		    && (b->state == T_SIT || b->state == T_GO || b->state == T_SETTLE || b->state == T_ROUND || b->state == T_WASH || (b->state == T_LIE && !b->dozes));
 	b->stalk_see = sees ? b->stalk_see + dt : 0.0f;
 	if (b->stalk_see > (b->eager ? 0.2f : close ? 0.4f : 1.2f)) {
@@ -767,7 +768,7 @@ static void brain_mind(struct brain *b, float dt)
 		}
 	}
 	/* a pointer that darts about near him is something to catch */
-	bool teased = grounded && !b->begging && b->sulk <= 0.0f && b->seen && !b->over && b->bored <= 0.0f && b->petted <= 0.0f && b->speed > 160.0f && fabsf(dx) < 430.0f && dy > -160.0f && dy < 300.0f
+	bool teased = grounded && !b->mail && !b->begging && b->sulk <= 0.0f && b->seen && !b->over && b->bored <= 0.0f && b->petted <= 0.0f && b->speed > 160.0f && fabsf(dx) < 430.0f && dy > -160.0f && dy < 300.0f
 		      && (b->state == T_SIT || b->state == T_GO || b->state == T_SETTLE || (b->state == T_LIE && !b->dozes));
 	b->interest = teased ? b->interest + dt : LM_MAX(b->interest - 0.5f * dt, 0.0f);
 	if (b->interest > (b->eager ? 0.25f : 0.9f)) {
@@ -792,6 +793,20 @@ static void decide(struct brain *b)
 	b->hops = 0;
 	b->aim_next = -1;
 	b->goes = b->bow_first = b->dozes = b->down = false;
+	if (b->mail) {                  /* with a letter: to the far end of what he is on, and he sits there with it a while */
+		walk_range(b, &lo, &hi);
+		b->target = b->x - lo > hi - b->x ? lo : hi;
+		b->run = b->low_to = 0.0f;
+		b->climb_way = 0;
+		b->wait = 6.0f;
+		if (fabsf(b->target - b->x) > 40.0f) {
+			b->goes = true;
+			enter(b, T_RISE);
+		} else {
+			b->time = 0.0f;
+		}
+		return;
+	}
 	if (b->seen && b->still > 240.0f && !b->music) {             /* nobody has touched the mouse for a while: a long sleep */
 		b->dozes = true;
 		b->wait = 120.0f + 180.0f * rnd(b);
@@ -1369,7 +1384,7 @@ static void brain_tick(struct brain *b, float dt)
 		}
 	}
 	b->dance_in = b->beat ? LM_MAX(b->dance_in - dt, 0.0f) : 1.0f;        /* (a new tune: he is up soon) */
-	if (b->beat && b->dance_in <= 0.0f && b->petted <= 0.0f && !b->begging && !(b->hungry && b->beg_in <= 0.0f)) {
+	if (b->beat && b->dance_in <= 0.0f && b->petted <= 0.0f && !b->mail && !b->begging && !(b->hungry && b->beg_in <= 0.0f)) {
 		if (b->state == T_LIE && !b->dozes) {
 			b->wait = LM_MIN(b->wait, b->time);             /* (up first) */
 		} else if (b->state == T_SIT) {
@@ -1722,7 +1737,7 @@ static void brain_tick(struct brain *b, float dt)
 		b->walk = 0.0f;
 		b->stand = LM_MAX(1.0f - b->time / 0.9f, 0.0f);
 		if (b->time >= 0.9f) {
-			b->wait = 5.0f + 15.0f * rnd(b);
+			b->wait = b->mail ? 6.0f : 5.0f + 15.0f * rnd(b);
 			enter(b, b->begging ? T_BEG : T_SIT);
 		}
 		break;
@@ -1773,12 +1788,23 @@ static void brain_tick(struct brain *b, float dt)
 	}
 }
 
+/* A letter for him to bring (or, `on` false, it is out of his mouth). Whatever he idles at, he leaves it and goes. */
+static void brain_mail(struct brain *b, bool on)
+{
+	b->mail = on;
+	if (!on)
+		return;
+	b->dozes = false;
+	if (b->state == T_SIT || b->state == T_LIE || b->state == T_WASH)
+		b->wait = LM_MIN(b->wait, b->time + 0.3f);
+}
+
 /* A notification came up: he starts at it, unless he is in the middle of something that cannot be dropped, or has just done so. */
 static void brain_notice(struct brain *b)
 {
 	bool free_ = b->state == T_SIT || b->state == T_SETTLE || b->state == T_LIE || b->state == T_LIE_DOWN || b->state == T_GET_UP || b->state == T_WASH
 		     || b->state == T_GO || b->state == T_TURN || b->state == T_ROUND || b->state == T_BOW || b->state == T_BEG || b->state == T_DANCE;
-	if (b->mode != G_STAND || !free_ || b->fright_wait > 0.0f)
+	if (b->mode != G_STAND || !free_ || b->mail || b->fright_wait > 0.0f)      /* (his own letter's card does not frighten him) */
 		return;
 	b->fright_wait = FRIGHT_AGAIN;
 	b->hops = 0;
@@ -2236,6 +2262,8 @@ struct app {
 	int input[20][4], ninput;               /* where the pointer finds him: the input region sent last */
 	char tail[400];                         /* where his tail is (`tail`), as sent last */
 	bool grip_tail;                         /* `grip`: the hold that begins is by the tail */
+	int seal;                               /* the colour of the seal on the letter he carries */
+	int env[4];                             /* where its envelope is, as sent last */
 	struct ledge ledge[LEDGE_MAX];          /* mellagui_menu_v1 `ledges`, as it came */
 	int nledge;
 	bool ledges_new;
@@ -2453,6 +2481,123 @@ static void hearts(uint32_t *dst, int w, int h, float t, float k, float head_y)
 	}
 }
 
+/*
+ * The envelope in his mouth: a sheet in the world, bitten by its top edge, hanging from there a little askew (and swinging as he walks), turned with his
+ * head but never quite edge-on. Every sample asks the cat whether he is in front of the paper, so the muzzle and the whiskers lie over it.
+ * `r` = where it is in the TOM_W x TOM_H window (x, y, w, h). None when his head is turned away.
+ */
+#define ENV_W 0.215f                    /* metres */
+#define ENV_H 0.132f
+static void envelope(const struct mcat *c, const struct brain *b, uint32_t *dst, int w, int h, int seal, int r[4])
+{
+	static const float o[3] = { 0.0f, CAM_H, -CAM_D };
+	float at[3], fwd[3];
+	r[0] = r[1] = r[2] = r[3] = 0;
+	mcat_mouth(c, at, fwd);
+	if (fwd[2] > 0.55f)             /* (the camera is towards -z) */
+		return;
+	float fl = hypotf(fwd[0], fwd[2]), fx = fl > 1e-3f ? fwd[0] / fl : 0.0f, fz = fl > 1e-3f ? fwd[2] / fl : -1.0f;
+	float turn = LM_CLAMP(0.58f * atan2f(fx, -fz), -0.72f, 0.72f);
+	float U[3] = { cosf(turn), 0.0f, sinf(turn) }, D[3] = { 0.22f * fx, -1.0f, 0.22f * fz };        /* across the paper, and down it */
+	float dot = D[0] * U[0] + D[2] * U[2], len;
+	D[0] -= dot * U[0];
+	D[2] -= dot * U[2];
+	len = sqrtf(D[0] * D[0] + D[1] * D[1] + D[2] * D[2]);
+	float tilt = 0.17f + 0.10f * b->walk * sinf(b->dist * 16.0f), ct = cosf(tilt), stl = sinf(tilt);
+	for (int k = 0; k < 3; k++) {
+		float u0 = U[k], d0 = D[k] / len;
+		U[k] = ct * u0 + stl * d0;
+		D[k] = ct * d0 - stl * u0;
+	}
+	float N[3] = { U[1] * D[2] - U[2] * D[1], U[2] * D[0] - U[0] * D[2], U[0] * D[1] - U[1] * D[0] };
+	const float bite_u = 0.42f, bite_v = 0.13f;
+	float corner[3];                /* the paper's top left corner */
+	for (int k = 0; k < 3; k++)
+		corner[k] = at[k] - bite_u * ENV_W * U[k] - bite_v * ENV_H * D[k];
+	float x0 = TOM_W, y0 = TOM_H, x1 = 0, y1 = 0;
+	for (int i = 0; i < 4; i++) {
+		float q[3];
+		for (int k = 0; k < 3; k++)
+			q[k] = corner[k] + (i & 1) * ENV_W * U[k] + (i >> 1) * ENV_H * D[k];
+		float f = PPM * CAM_D / (q[2] + CAM_D), px = (float)TOM_W * 0.5f + f * q[0], py = (float)FLOOR_ROW - PPM * CAM_H - f * (q[1] - CAM_H);
+		x0 = LM_MIN(x0, px); x1 = LM_MAX(x1, px);
+		y0 = LM_MIN(y0, py); y1 = LM_MAX(y1, py);
+	}
+	x0 = LM_MAX(floorf(x0), 0.0f); y0 = LM_MAX(floorf(y0), 0.0f);
+	x1 = LM_MIN(ceilf(x1), (float)TOM_W); y1 = LM_MIN(ceilf(y1), (float)TOM_H);
+	if (x1 <= x0 || y1 <= y0)
+		return;
+	r[0] = (int)x0; r[1] = (int)y0; r[2] = (int)(x1 - x0); r[3] = (int)(y1 - y0);
+	struct mcat_cull head = { 0 };  /* only his head can be in front of it: it hangs before his chest, however far the ruff sticks out */
+	for (int i = 0; i < c->n; i++)
+		if (c->prim[i].frame)
+			head.prims |= (__typeof__(head.prims))1 << i;
+	float lit = 0.74f + 0.26f * fabsf(-0.40f * N[0] + 0.70f * N[1] - 0.59f * N[2]);
+	float nplane = (corner[0] - o[0]) * N[0] + (corner[1] - o[1]) * N[1] + (corner[2] - o[2]) * N[2];
+	float sx = (float)w / TOM_W, sy = (float)h / TOM_H;
+	for (int py = (int)(y0 * sy); py < (int)(y1 * sy) && py < h; py++)
+		for (int px = (int)(x0 * sx); px < (int)(x1 * sx) && px < w; px++) {
+			float sum[3] = { 0, 0, 0 }, cover = 0.0f;
+			for (int s = 0; s < 4; s++) {
+				float d[3];
+				ray_of(((float)px + ((s & 1) ? 0.75f : 0.25f)) / sx, ((float)py + ((s & 2) ? 0.75f : 0.25f)) / sy, d);
+				float dn = d[0] * N[0] + d[1] * N[1] + d[2] * N[2];
+				if (fabsf(dn) < 1e-6f)
+					continue;
+				float t = nplane / dn, p[3], u = 0.0f, v = 0.0f;
+				for (int k = 0; k < 3; k++) {
+					p[k] = o[k] + t * d[k] - corner[k];
+					u += p[k] * U[k] / ENV_W;
+					v += p[k] * D[k] / ENV_H;
+				}
+				if (u < 0.0f || u >= 1.0f || v < 0.0f || v >= 1.0f)
+					continue;
+				float fur[3] = { 0, 0, 0 }, through = 1.0f;
+				mcat_shade_part(c, &head, o, d, t, 1.0f / (PPM * CAM_D), fur, &through, NULL);
+				through = LM_CLAMP(through, 0.0f, 1.0f);
+				if (through <= 0.0f)
+					continue;       /* (he is in front of it here: what is painted already stays) */
+				float flap = 0.60f * (1.0f - fabsf(2.0f * u - 1.0f)), col[3] = { 246.0f, 240.0f, 224.0f };
+				float k = lit * (0.90f + 0.10f * sinf(PI_F * u));                        /* a slight curl across */
+				if (v < flap)
+					k *= 0.92f;
+				k *= 1.0f - 0.22f * expf(-fabsf(v - flap) * 38.0f) * (v >= flap);        /* the flap's shadow */
+				float low = v > 0.62f ? fabsf(fabsf(u - 0.5f) - 0.5f * (1.0f - (v - 0.62f) / 0.75f)) : 1.0f;
+				if (low < 0.008f)
+					k *= 0.90f;                                                      /* the folds from the lower corners */
+				float bu = (u - bite_u) * ENV_W, bv = (v - bite_v) * ENV_H, bd = sqrtf(bu * bu + bv * bv);
+				k *= 1.0f - 0.50f * expf(-bd / 0.038f);                                  /* the shade under his chin, and the crease of the bite */
+				float edge = LM_MIN(LM_MIN(u, 1.0f - u) * ENV_W, LM_MIN(v, 1.0f - v) * ENV_H);
+				if (edge < 0.004f)
+					k *= 0.78f;
+				float wu = (u - 0.5f) * ENV_W, wv = (v - 0.58f) * ENV_H, wd = sqrtf(wu * wu + wv * wv);
+				if (wd < 0.021f) {
+					col[0] = (float)(seal >> 16 & 255); col[1] = (float)(seal >> 8 & 255); col[2] = (float)(seal & 255);
+					k *= 1.08f - 0.30f * wd / 0.021f - 8.0f * (wu + wv);             /* wax: a dome, lit from the upper left */
+				}
+				for (int j = 0; j < 3; j++)
+					sum[j] += 0.25f * (fur[j] + through * LM_CLAMP(col[j] * k, 0.0f, 255.0f));
+				cover += 0.25f;
+			}
+			if (cover <= 0.0f)
+				continue;
+			uint32_t was = dst[(size_t)py * w + px], out = (uint32_t)(255.0f * cover + (float)(was >> 24) * (1.0f - cover) + 0.5f) << 24;
+			for (int j = 0; j < 3; j++) {
+				int shift = 16 - 8 * j;
+				out |= (uint32_t)LM_MIN(sum[j] + (float)(was >> shift & 255u) * (1.0f - cover) + 0.5f, 255.0f) << shift;
+			}
+			dst[(size_t)py * w + px] = out;
+		}
+}
+
+static void on_mail(struct wlwin *w, int rgb)
+{
+	struct app *a = w->data;
+	a->seal = rgb < 0 ? 0 : rgb;
+	brain_mail(&a->brain, rgb >= 0);
+	a->ledges_new = true;           /* (news: draw at once) */
+}
+
 static void on_pointer(struct wlwin *w, int x, int y, bool over)
 {
 	struct app *a = w->data;
@@ -2471,6 +2616,13 @@ static void paint(struct wlwin *w)
 		hearts(w->pixels, w->pw, w->ph, (float)(a->last - a->t0), a->brain.purr, a->brain.lie > 0.5f ? 95.0f : a->brain.stand > 0.5f ? 70.0f : 55.0f);
 	if (a->brain.sign > 0.02f)
 		battery_sign(w->pixels, w->pw, w->ph, (float)(a->last - a->t0), a->brain.sign);
+	int env[4] = { 0 };
+	if (a->brain.mail)
+		envelope(&a->cat, &a->brain, w->pixels, w->pw, w->ph, a->seal, env);
+	if (memcmp(env, a->env, sizeof(env))) {
+		memcpy(a->env, env, sizeof(env));
+		wlwin_envelope_self(w, env[0], env[1], env[2], env[3]);
+	}
 	int r[20][4], n = input_of(w->pixels, w->pw, w->ph, TOM_W, TOM_H, r);
 	if (n != a->ninput || memcmp(r, a->input, (size_t)n * sizeof(r[0]))) {
 		memcpy(a->input, r, (size_t)n * sizeof(r[0]));
@@ -2560,9 +2712,9 @@ static void dump(const struct app *a)
 	FILE *f = fopen(path, "w");
 	if (!f)
 		return;
-	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d purr=%d music=%d hungry=%d bpm=%d beat=%d mice=%d catches=%d lunges=%d by_tail=%d hisses=%d yowls=%d sulk=%d tail=%s\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
+	fprintf(f, "state=%s x=%d z=%d on=%d span=%d ledges=%d resting=%d held=%d purr=%d music=%d hungry=%d bpm=%d beat=%d mice=%d catches=%d lunges=%d by_tail=%d hisses=%d yowls=%d sulk=%d mail=%d env=%d,%d,%d,%d tail=%s\n", state_name[a->brain.state], a->placed, a->placed_z, a->placed_on, (int)a->span, a->nledge,
 		a->screen_off || a->hidden ? 1 : 0, a->brain.mode == G_HELD ? 1 : 0, a->brain.purr > 0.5f ? 1 : 0, a->brain.music ? 1 : 0, a->brain.hungry ? 1 : 0, (int)lrintf(a->brain.tempo * 60.0f), a->brain.beat ? 1 : 0, a->brain.nprey, a->brain.catches, a->brain.growls,
-		a->brain.mode == G_HELD && a->brain.by_tail ? 1 : 0, a->brain.hisses, a->brain.yowls, a->brain.sulk > 0.0f ? 1 : 0, a->tail[0] ? a->tail : "-");
+		a->brain.mode == G_HELD && a->brain.by_tail ? 1 : 0, a->brain.hisses, a->brain.yowls, a->brain.sulk > 0.0f ? 1 : 0, a->brain.mail ? 1 : 0, a->env[0], a->env[1], a->env[2], a->env[3], a->tail[0] ? a->tail : "-");
 	fclose(f);
 }
 
@@ -2577,7 +2729,7 @@ static void on_end(int sig)
 static int run(uint32_t seed)
 {
 	static struct app a;
-	static const struct wlwin_ops ops = { .global = on_global, .paint = paint, .ledges = on_ledges, .held = on_held, .grip = on_grip, .pet_pointer = on_pointer, .crowd = on_crowd, .caught = on_caught };
+	static const struct wlwin_ops ops = { .global = on_global, .paint = paint, .ledges = on_ledges, .held = on_held, .grip = on_grip, .pet_pointer = on_pointer, .crowd = on_crowd, .caught = on_caught, .mail = on_mail };
 	a.seed = seed;
 	a.placed = a.placed_z = a.placed_on = -2;
 	wlwin_argb();
@@ -2703,7 +2855,7 @@ static int run(uint32_t seed)
 			a.placed_on = on;
 			wlwin_place_self(&a.win, x, z);
 		}
-		int now_state = a.brain.state * 16 + (int)lrintf(a.brain.tempo * 60.0f) * 1024 + (a.brain.beat ? 512 : 0) + (a.brain.music ? 8 : 0) + (a.brain.hungry ? 4 : 0) + (a.brain.purr > 0.5f ? 2 : 0) + (a.brain.mode == G_HELD ? 1 : 0) + a.brain.nprey * 65536 + a.brain.catches * 1048576 + (a.brain.sulk > 0.0f ? 1 << 26 : 0) + (a.brain.hisses + a.brain.yowls) * (1 << 27);     /* what the dump says besides the place */
+		int now_state = a.brain.state * 16 + (int)lrintf(a.brain.tempo * 60.0f) * 1024 + (a.brain.beat ? 512 : 0) + (a.brain.music ? 8 : 0) + (a.brain.hungry ? 4 : 0) + (a.brain.purr > 0.5f ? 2 : 0) + (a.brain.mode == G_HELD ? 1 : 0) + a.brain.nprey * 65536 + a.brain.catches * 1048576 + (a.brain.sulk > 0.0f ? 1 << 26 : 0) + (a.brain.mail ? 1 << 25 : 0) + (a.env[2] ? 1 << 24 : 0) + (a.brain.hisses + a.brain.yowls) * (1 << 27);     /* what the dump says besides the place */
 		if (moved || state != now_state)
 			dump(&a);
 		state = now_state;
@@ -2881,6 +3033,10 @@ static int shot(const char *path, const char *name)
 		hearts(px, TOM_W, TOM_H, 3.0f, b.purr, 55.0f);
 	if (b.sign > 0.0f)
 		battery_sign(px, TOM_W, TOM_H, 3.0f, b.sign);
+	if (getenv("MELLAGUI_TOM_SHOT_MAIL")) {                     /* (with a letter in his mouth) */
+		int r[4];
+		envelope(&c, &b, px, TOM_W, TOM_H, 0xd0453a, r);
+	}
 	FILE *f = fopen(path, "wb");
 	if (!f) {
 		perror(path);

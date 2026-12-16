@@ -1691,3 +1691,15 @@ float mcat_floor_shade(const struct mcat *c, float x, float z)
     v = 1.0f - (1.0f - v) / (1.0f + 3.0f * c->air);                                                       /* (in the air the shadow is fainter) */
     return v < 0.0f ? 0.0f : v;
 }
+
+void mcat_mouth(const struct mcat *c, float at[3], float fwd[3])
+{
+    const float h[3] = { 0.0f, 0.028f, 0.136f };      /* between the teeth: just inside the front of the muzzle */
+    float b[3], f[3];
+    for (int k = 0; k < 3; k++) {
+        b[k] = c->neck[k] + c->rh[3 * k] * h[0] + c->rh[3 * k + 1] * h[1] + c->rh[3 * k + 2] * h[2];
+        f[k] = c->rh[3 * k + 2];
+    }
+    b2w(c, b, at);
+    b2w_dir(c, f, fwd);
+}

@@ -33,6 +33,10 @@
  *                    rectangles, "" none), sent when it changes. A left press in one of them takes him BY THE TAIL: the window is carried with
  *                    LM_PET_TAIL_X, _Y at the pointer instead of the scruff
  *   grip(how)        (since 7, to Tom's program) how he is held, sent just before the first `held` of a hold: 0 by the scruff, 1 by the tail
+ *   mail(rgb)        (since 8, to Tom's program) a new letter came and he is the one who brings it: an envelope in his mouth, its seal 0xRRGGBB (the
+ *                    account's colour); -1: he no longer has it (opened, or three minutes are over)
+ *   envelope(surface, x, y, w, h)  (since 8, from Tom's program) where that envelope is in his window, surface pixels (w = 0: not to be seen), sent
+ *                    when it changes. A left press there opens the letter in Mail instead of picking him up
  *   pointer(x, y, over)  (since 4, to Tom's program) where the pointer is: x from the floor's left end, y = how high above the floor; over = 1 when it
  *                    is on the cat himself (his input region) or a few pixels beside it, and nothing is over him. Sent as it moves (at most every 30 ms), not while he is not shown
  *   crowd(list)      (since 5, to Tom's and the mouse's program, with the ledges) the others of the hunt: "x,y,on,w;..." - for a cat the mice, for a mouse
@@ -70,6 +74,7 @@ void lm_menu_ledges(struct lm_server *srv, struct lm_client *client, const char 
 void lm_menu_pointer(struct lm_server *srv, struct lm_client *client, int32_t x, int32_t y, bool over);
 void lm_menu_held(struct lm_server *srv, struct lm_client *client, bool on, int32_t x, int32_t y);
 void lm_menu_grip(struct lm_server *srv, struct lm_client *client, int32_t how);
+void lm_menu_mail(struct lm_server *srv, struct lm_client *client, int32_t rgb);
 void lm_menu_crowd(struct lm_server *srv, struct lm_client *client, const char *list);
 void lm_menu_caught(struct lm_server *srv, struct lm_client *client, int32_t count);
 /* From main.c (reload_config): the `look` event to every one of MellaGUI's programs (version 6 and up). */

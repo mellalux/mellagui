@@ -161,6 +161,23 @@ void lm_wm_notify_mail(struct lm_wm *wm, const char *title, const char *body, in
         wm->notes[0].mail_acct = acct;
         wm->notes[0].mail_uid = uid;
         wm->notes[0].rgb = rgb;
+        pet_mail(wm, acct, uid, rgb);
+    }
+}
+
+void note_open_mail(struct lm_wm *wm, int acct, uint32_t uid)
+{
+    pet_mail_opened(wm, acct, uid);
+    struct lm_window *w;
+    lm_list_for_each(w, &wm->windows, link)
+        if (w->mapped && w->app_id && !strcmp(w->app_id, "mellagui.mail")) {
+            lm_wm_focus_window(wm, w);
+            break;
+        }
+    char mail[1024], cmd[1100];
+    if (lm_launch_exists("mellagui-mail", mail, sizeof(mail))) {
+        snprintf(cmd, sizeof(cmd), "%s --open %d %u", mail, acct, uid);
+        lm_server_spawn(wm->srv, cmd);
     }
 }
 
@@ -171,17 +188,7 @@ void note_open(struct lm_wm *wm, int id)
         const struct note *nt = &wm->notes[i];
         if (nt->id != id || !nt->mail_uid)
             continue;
-        struct lm_window *w;
-        lm_list_for_each(w, &wm->windows, link)
-            if (w->mapped && w->app_id && !strcmp(w->app_id, "mellagui.mail")) {
-                lm_wm_focus_window(wm, w);
-                break;
-            }
-        char mail[1024], cmd[1100];
-        if (lm_launch_exists("mellagui-mail", mail, sizeof(mail))) {
-            snprintf(cmd, sizeof(cmd), "%s --open %d %u", mail, nt->mail_acct, nt->mail_uid);
-            lm_server_spawn(wm->srv, cmd);
-        }
+        note_open_mail(wm, nt->mail_acct, nt->mail_uid);
         return;
     }
 }

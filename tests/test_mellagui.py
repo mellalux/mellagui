@@ -44073,6 +44073,35 @@ class TestTom(Base):
         put(os.path.join(mouse, 'status'), 'Charging')
         self.assertTrue(self.wait(lambda: says('hungry=0') and not says('state=beg'), 8.0), open(dump).read())
 
+    def test_he_brings_a_new_letter_and_a_click_on_the_envelope_takes_it(self):
+        dump = os.path.join(tmp, 'tom-mail.state')
+        p, c, stop = self.private_compositor('tommail', env={'MELLAGUI_TOM_DUMP': dump})
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+
+        def said():
+            s = open(dump).read() if os.path.exists(dump) else ''
+            return dict(f.split('=', 1) for f in s.split())
+        self.assertTrue(self.wait(lambda: said().get('state') == 'sit', 15.0))
+        self.assertEqual((said()['mail'], said()['env']), ('0', '0,0,0,0'))
+        subprocess.run([os.path.join(ROOT, 'build', 'mellagui-notify'), '-t', '1', '-a', 'mail/0/101', 'New mail', 'x'],
+                       check=True, timeout=10, env=dict(os.environ, WAYLAND_DISPLAY='tommail'))
+        self.assertTrue(self.wait(lambda: said().get('mail') == '1'), said())
+        self.assertTrue(self.wait(lambda: said().get('state') == 'go', 15.0), said())       # off he goes with it
+        time.sleep(2.5)                                                                     # (the card is gone, he is well on his way)
+
+        def clicked():                                      # he walks: aim again until the press is on the envelope
+            d, w = said(), self.tom(c)
+            if d.get('mail') == '0':
+                return True
+            x, y, ew, eh = (int(v) for v in d.get('env', '0,0,0,0').split(','))
+            if ew:
+                c.click(w['x'] + x + ew // 2, w['y'] + y + eh // 2)
+                time.sleep(0.3)
+            return False
+        self.assertTrue(self.wait(clicked, 30.0), said())
+        self.assertTrue(self.wait(lambda: said().get('env') == '0,0,0,0'), said())
+
     def test_he_dances_to_the_beat_of_what_plays_and_stops_with_it(self):
         dump = os.path.join(tmp, 'tomd.state')
         d = os.path.join(tmp, 'tomd.d')

@@ -196,7 +196,7 @@ $(BUILD)/mellagui-mouse: $(BUILD)/client/mellagui-mouse.o $(BUILD)/client/meow.o
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-tom: $(BUILD)/client/mellagui-tom.o $(BUILD)/client/tomtree.o $(BUILD)/client/matrixcat.o $(BUILD)/client/meow.o $(BUILD)/client/tombeat.o $(BUILD)/client/audiocap.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-tom: $(BUILD)/client/mellagui-tom.o $(BUILD)/client/tomtree.o $(BUILD)/client/tombowl.o $(BUILD)/client/matrixcat.o $(BUILD)/client/meow.o $(BUILD)/client/tombeat.o $(BUILD)/client/audiocap.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 

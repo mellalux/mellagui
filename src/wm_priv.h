@@ -292,6 +292,7 @@ struct lm_wm {
     uint64_t nap_not_before;            /* a cat that was taken off the work does not come back before this */
     bool pet_env_down;                  /* a press on the envelope a cat carries: its release is nobody's */
     int pet_span;                       /* the floor's width they were told last */
+    int bowl_x;                         /* `tom-bowl` as told last */
     int tree_x;                         /* `tom-tree` as told last */
     int hunt_hole;                      /* where the mouse hole is (the middle, from the floor's left end), -1 none; set while the hunt is on */
     uint32_t hole_spawned;              /* when the hole's program was started last (ms) */
@@ -535,7 +536,7 @@ bool pet_menu_press(struct lm_wm *wm, const struct lm_pick *pick);  /* a right p
 void pet_menu_open(struct lm_wm *wm, struct lm_window *w);          /* wm_menu.c */
 void pet_disco_menu_open(struct lm_wm *wm, struct lm_window *w);    /* wm_menu.c: the disco ball's menu (owner 5 too; pet_menu_chosen sees which window it is) */
 #define PET_DISCO_MENU_N 10                                             /* 0 the equalizer, 1 switch off, 2 / 3 / 4 spin slow / normal / fast, 5 .. 9 colours of the equalizer / theme / screen / silver / gold */
-#define PET_MENU_N 10                                                   /* the cat's menu: 0 another cat, 1 shut down wm->menu_window's, 2 all, 3 the mouse hunt on / off, */
+#define PET_MENU_N 11                                                   /* the cat's menu: 0 another cat, 1 shut down wm->menu_window's, 2 all, 3 the mouse hunt on / off, */
                                                                         /* 4..6 one, two or three mice at a time, 7 the score (dim), 8 the score reset */
 void pet_menu_chosen(struct lm_wm *wm, int which);
 int pet_hunt_mice(const struct lm_wm *wm);                          /* how many mice the hunt lets out at once (setting hunt-mice, 1..3) */
@@ -546,6 +547,7 @@ void pet_follow(struct lm_wm *wm);                                  /* a window 
 bool pet_press(struct lm_wm *wm, const struct lm_pick *pick);        /* a left press on him picks him up; true = the click is his */
 void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick);      /* the pointer moved: tell the program (and whether it strokes him) */
 void pet_mail(struct lm_wm *wm, int acct, uint32_t uid, uint32_t rgb);       /* a letter came: a cat brings it */
+bool pet_has_bowl(const struct lm_wm *wm);                                   /* is the food bowl's program there (the account has a feeder)? */
 bool pet_napping(const struct lm_window *w);                                 /* does this cat lie on the user's work (or is on the way)? */
 void pet_cctv(struct lm_wm *wm, const char *camera);                         /* a camera saw something: a cat goes to watch */
 void note_open_cctv(struct lm_wm *wm, const char *camera);                   /* wm_notify.c: Cameras shows it */

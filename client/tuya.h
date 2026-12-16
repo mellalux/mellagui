@@ -90,6 +90,8 @@ bool tuya_command(struct tuya_session *s, const char *dev_id, const char *code, 
 
 struct tuya_dp *tuya_find_dp(struct tuya_dev *d, const char *code);
 /* The value as text for people: "on" / "off", the number with its scale and unit, the text. */
+/* A portion was given from this computer: Tom's food bowl (tombowl.h) is told, by a file it watches. tuya_command does this by itself. */
+void tuya_note_feed(const char *code);
 void tuya_dp_text(const struct tuya_dp *dp, char *out, size_t n);
 
 /* The parts that need no network (the program's --selftest). */

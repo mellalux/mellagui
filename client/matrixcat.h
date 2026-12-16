@@ -90,6 +90,7 @@ struct mcat_state {
     float low;                  /* 0..1: the standing tail is carried low instead of up */
     float wash;                 /* -1..1: licking a front paw (the sign says which), sitting */
     float bow;                  /* 0..1: a long stretch - the front down, the rear up (standing) */
+    float eat;                  /* 0..1: eating off the floor - standing where he is, the front a little down, the head down in front of his paws, munching */
     float sleep;                /* 0..1: lying with the head down and the eyes shut */
     float hang;                 /* 0..1: held up by the scruff of the neck - the body upright, the legs and the tail dangling (with stand = 1) */
     float gaze, gaze_yaw, gaze_pitch;   /* 0..1: how much the head looks that way instead (radians from the body's heading, down positive) */

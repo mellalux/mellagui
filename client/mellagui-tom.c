@@ -44,6 +44,7 @@
 #include "matrixcat.h"
 #include "meow.h"
 #include "tombeat.h"
+#include "tombowl.h"
 #include "tomtree.h"
 #include "wlwin.h"
 #include "../src/font.h"
@@ -93,8 +94,8 @@
 enum { G_STAND, G_STARTLE, G_SLIP, G_FLY, G_LAND, G_HELD, G_CLIMB, G_BALL };
 enum { WX_DRY = 0, WX_RAIN, WX_SNOW };
 
-enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_CHASE, T_CLIMB, T_DESCEND, T_FRIGHT, T_BEG, T_DANCE, T_STALK, T_SPOT, T_BALL, T_BAT, T_STATES };
-static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap", "chase", "climb", "descend", "fright", "beg", "dance", "stalk", "spot", "ball", "bat" };
+enum { T_SIT, T_RISE, T_TURN, T_GO, T_ROUND, T_SETTLE, T_LIE_DOWN, T_LIE, T_GET_UP, T_HOP, T_WASH, T_BOW, T_LEAP, T_CHASE, T_CLIMB, T_DESCEND, T_FRIGHT, T_BEG, T_DANCE, T_STALK, T_SPOT, T_BALL, T_BAT, T_EAT, T_STATES };
+static const char *const state_name[T_STATES] = { "sit", "rise", "turn", "go", "round", "settle", "lie-down", "lie", "get-up", "hop", "wash", "stretch", "leap", "chase", "climb", "descend", "fright", "beg", "dance", "stalk", "spot", "ball", "bat", "eat" };
 
 /* a free stretch of a window's top (menu.h `ledges`): the window's id, its left edge, the stretch, the top's height above the screen's bottom, the
  * right edge, the bottom's height, and which sides are free to climb (1 left, 2 right) */
@@ -191,6 +192,9 @@ struct brain {
 	float hang_for;                 /* how long he hangs from it */
 	float spot_x, spot_for, spot_t, spot_from, spot_a;      /* the light he chases: where (his middle's coordinates), for how long, the phase of a pounce, from where, how much of it shows */
 	int spot_hue;
+	float eat;                      /* 0..1: his head is down in the bowl */
+	float food_x;                   /* the middle of the food bowl along the floor while there is food in it; 0 none */
+	bool food_go, food_left;        /* on his way to it; he eats from its right side */
 	int tree_room;                  /* the setting tom-tree */
 	float tree_x, box_x;            /* the Christmas tree's trunk and the opened present, along the floor; 0 none */
 	bool tree_go, box_go, boxed;    /* on his way to swipe at it; on his way into the box; in the box */
@@ -900,6 +904,25 @@ static void decide(struct brain *b)
 		}
 		return;
 	}
+	if (b->food_x > 0.0f && !b->mood && !b->vacuum && b->sulk <= 0.0f) {        /* there is food */
+		if (b->on > 0) {
+			go_down(b);
+			return;
+		}
+		walk_range(b, &lo, &hi);
+		float at = b->food_x - 88.0f - TOM_W * 0.5f;
+		b->food_left = at < -80.0f;             /* (from its left, also half past the screen's end: on its right is the dock) */
+		if (b->food_left)
+			at = b->food_x + 88.0f - TOM_W * 0.5f;
+		b->target = LM_CLAMP(at, -80.0f, hi);
+		b->food_go = b->goes = true;
+		b->run = fabsf(b->target - b->x) > 120.0f ? 1.0f : 0.0f;
+		b->low_to = 0.0f;
+		b->climb_way = 0;
+		b->aim_next = -1;
+		enter(b, T_RISE);
+		return;
+	}
 	if (b->tree_x > 0.0f && b->on <= 0 && !first && !b->mood && b->sulk <= 0.0f) {      /* it is that time of the year */
 		const char *force = getenv("MELLAGUI_TOM_TREE");
 		float what = force ? 0.0f : rnd(b);
@@ -1235,7 +1258,7 @@ static void brain_pick(struct brain *b, bool tail)
 	float facing = sinf(b->yaw) >= 0.0f ? 1.0f : -1.0f;     /* (he was going right / left) */
 	go_mode(b, G_HELD);
 	enter(b, T_SETTLE);
-	b->ball_go = b->ball_up = b->spotting = b->tree_go = b->box_go = b->boxed = false;
+	b->ball_go = b->ball_up = b->spotting = b->tree_go = b->box_go = b->boxed = b->food_go = false;
 	b->petted = b->purr = b->gaze = b->interest = b->pounce = 0.0f;
 	b->climb = b->pull = b->reach = b->slide = b->twist = b->bristle = b->nod = b->sign = b->dance = 0.0f;
 	b->climb_way = 0;
@@ -1565,6 +1588,15 @@ static void brain_tick(struct brain *b, float dt)
 		b->gaze_pitch = -0.12f;
 		b->gaze = toward(b->gaze, 1.0f, dt * 9.0f);
 	}
+	if (b->food_x > 0.0f && !b->food_go && !b->mood && !b->vacuum && b->sulk <= 0.0f && b->mode == G_STAND &&
+	    (b->state == T_SIT || b->state == T_LIE || b->state == T_WASH)) {         /* food: whatever he was at can wait */
+		if (b->state == T_WASH)
+			enter(b, T_SETTLE);
+		b->dozes = false;
+		b->wait = LM_MIN(b->wait, b->time + (b->state == T_LIE ? 0.0f : 0.3f));
+	}
+	if (b->state != T_EAT || b->mode != G_STAND)
+		b->eat = toward(b->eat, 0.0f, dt * 4.0f);
 	if (b->boxed && (b->mode != G_STAND || (b->state != T_LIE_DOWN && b->state != T_LIE) || b->box_x <= 0.0f))
 		b->boxed = false;
 	if (b->vacuum && !b->mood) {
@@ -1671,7 +1703,12 @@ static void brain_tick(struct brain *b, float dt)
 		float step = pace * k * dt;
 		b->walk = LM_MIN(k * 1.3f, 1.0f);
 		b->dist += LM_MIN(step, left) / PPM;
-		if (left <= step && (b->tree_go || b->box_go)) {
+		if (left <= step && b->food_go) {
+			b->x = b->target;
+			b->walk = b->run = 0.0f;
+			b->goes = b->food_go = false;
+			enter(b, b->food_x > 0.0f ? T_EAT : T_SETTLE);
+		} else if (left <= step && (b->tree_go || b->box_go)) {
 			b->x = b->target;
 			b->walk = b->run = 0.0f;
 			b->goes = false;
@@ -1730,6 +1767,21 @@ static void brain_tick(struct brain *b, float dt)
 			b->ball_up = true;
 			go_mode(b, G_FLY);
 		}
+		break;
+	}
+	case T_EAT: {                   /* head down in the bowl, munching, until it is empty */
+		b->stand = 1.0f;
+		b->walk = 0.0f;
+		if (b->food_x <= 0.0f || b->vacuum || b->mood) {
+			enter(b, T_SETTLE);
+			break;
+		}
+		if (!turn_to(b, b->food_left ? PI_F * 1.5f - 0.12f : PI_F * 0.5f + 0.12f, 2.0f * dt)) {
+			b->walk = 0.5f;
+			b->time = 0.0f;
+			break;
+		}
+		b->eat = toward(b->eat, fmodf(b->time, 5.0f) < 4.2f ? 1.0f : 0.45f, dt * 2.5f);      /* (now and then he comes up to chew) */
 		break;
 	}
 	case T_BAT: {                   /* at the tree: three hops at the lowest branches, and with each a bauble comes off */
@@ -2135,7 +2187,7 @@ static void brain_mood(struct brain *b, int kind, int id)
 	b->lap = kind == LM_PET_MOOD_LAP ? id : 0;
 	if (kind == LM_PET_MOOD_NONE)
 		return;
-	b->dozes = b->ball_go = b->spotting = b->begging = b->tree_go = b->box_go = b->boxed = false;
+	b->dozes = b->ball_go = b->spotting = b->begging = b->tree_go = b->box_go = b->boxed = b->food_go = false;
 	if (b->state == T_SIT || b->state == T_WASH || (b->state == T_LIE && b->on != b->lap))
 		b->wait = LM_MIN(b->wait, b->time + 0.3f);
 }
@@ -2199,7 +2251,7 @@ static int frame_ms(const struct brain *b)
 	case T_SIT: return 125;
 	case T_WASH: case T_BOW: case T_LEAP: case T_CLIMB: case T_DESCEND: return 50;
 	case T_BEG: return 70;
-	case T_SPOT: case T_BAT: return 40;
+	case T_SPOT: case T_BAT: case T_EAT: return 40;
 	case T_BALL: return 45;
 	case T_DANCE: return 50;
 	case T_LIE: return b->sleep >= 1.0f ? 220 : 170;
@@ -2241,7 +2293,7 @@ static void pose(struct mcat *c, const struct brain *b, float t)
 	static const float ldir[3] = { -0.40f, 0.70f, -0.59f };
 	struct mcat_state st = { .x = 0.0f, .z = 0.0f, .yaw = b->yaw, .stand = b->stand, .lie = b->lie, .walk = b->walk, .dist = b->dist,
 				 .run = b->run * b->walk, .air = b->air, .crouch = b->crouch, .tuck = b->tuck, .stretch = b->stretch,
-				 .swap = b->swap, .loose = b->loose, .low = b->low, .wash = b->wash, .bow = b->bow, .sleep = b->sleep, .hang = b->hang, .swing = b->swing, .climb = b->climb, .climb_step = b->climb_step, .reach = b->reach,
+				 .swap = b->swap, .loose = b->loose, .low = b->low, .wash = b->wash, .bow = b->bow, .eat = b->eat, .sleep = b->sleep, .hang = b->hang, .swing = b->swing, .climb = b->climb, .climb_step = b->climb_step, .reach = b->reach,
 				 .bristle = b->bristle, .nod = b->nod, .nod_beat = b->nod_beat, .dance = b->dance, .dance_move = b->move,
 				 .gaze = b->gaze, .gaze_yaw = b->gaze_yaw, .gaze_pitch = b->gaze_pitch, .purr = b->purr,
 				 .tail = b->tail, .tail_tilt = -b->swing * sinf(b->yaw), .fight = b->fight, .hiss = b->hiss };
@@ -2611,7 +2663,7 @@ struct app {
 	struct ledge ledge[LEDGE_MAX];          /* mellagui_menu_v1 `ledges`, as it came */
 	int nledge;
 	bool ledges_new;
-	double t0, last, world_at, box_at;
+	double t0, last, world_at, box_at, bowl_at;
 	int bats;                               /* brain.bats answered */
 	int tree_room;                          /* the setting tom-tree + 1 (0: not told) */
 };
@@ -3260,6 +3312,63 @@ static void tree_tend(struct brain *b)
 		waitpid(pid, NULL, 0);
 }
 
+static void touch_path(const char *path)
+{
+	int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	if (fd >= 0) {
+		futimens(fd, NULL);
+		close(fd);
+	}
+}
+
+/* Keeps the food bowl's program going (tombowl.h) where there is a smart home at all, and learns whether there is food in it. */
+static void bowl_tend(struct brain *b)
+{
+	b->food_x = 0.0f;
+	char path[PATH_MAX];
+	const char *own = getenv("MELLAGUI_SMART_BIN"), *cfg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	if (!own || !*own) {
+		if (cfg && *cfg)
+			snprintf(path, sizeof(path), "%s/mellagui/smart.conf", cfg);
+		else
+			snprintf(path, sizeof(path), "%s/.config/mellagui/smart.conf", home ? home : "");
+		if (access(path, R_OK))
+			return;
+	}
+	if (!bowl_path(path, sizeof(path), "alive"))
+		return;
+	touch_path(path);
+	if (bowl_path(path, sizeof(path), "food")) {
+		int at = 0;
+		FILE *f = fopen(path, "re");
+		if (f) {
+			if (fscanf(f, "%d", &at) != 1)
+				at = 0;
+			fclose(f);
+		}
+		b->food_x = (float)at;
+	}
+	if (!bowl_path(path, sizeof(path), "lock"))
+		return;
+	int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return;
+	bool none = !flock(fd, LOCK_EX | LOCK_NB);
+	close(fd);
+	if (!none)
+		return;
+	pid_t pid = fork();
+	if (pid == 0) {
+		if (fork() == 0) {
+			execl("/proc/self/exe", "mellagui-tom", "--bowl", (char *)NULL);
+			_exit(127);
+		}
+		_exit(0);
+	}
+	if (pid > 0)
+		waitpid(pid, NULL, 0);
+}
+
 static void tree_touch(const char *kind)
 {
 	char path[PATH_MAX];
@@ -3404,6 +3513,15 @@ static void on_caught(struct wlwin *w, int count)
 static void on_grip(struct wlwin *w, int how)
 {
 	struct app *a = w->data;
+	if (how == 3) {                         /* "Food bowl" of his menu */
+		char path[PATH_MAX];
+		FILE *f = bowl_path(path, sizeof(path), "show") ? fopen(path, "we") : NULL;
+		if (f) {
+			fputs("tom\n", f);
+			fclose(f);
+		}
+		return;
+	}
 	a->grip_tail = how == 1;
 }
 
@@ -3525,6 +3643,14 @@ static int run(uint32_t seed)
 			a.brain.vacuum = vac;
 			if (!a.hidden && !a.screen_off)
 				tree_tend(&a.brain);
+		}
+		if (now >= a.bowl_at) {
+			a.bowl_at = now + 1.0;
+			if (!a.hidden && !a.screen_off)
+				bowl_tend(&a.brain);
+			char eat[PATH_MAX];
+			if (a.brain.state == T_EAT && bowl_path(eat, sizeof(eat), "eat"))
+				touch_path(eat);
 		}
 		if (a.brain.bats != a.bats) {
 			a.bats = a.brain.bats;
@@ -3869,7 +3995,7 @@ static int selftest(void)
 			CHECK(b.stand >= 0.0f && b.stand <= 1.0f && b.lie >= 0.0f && b.lie <= 1.0f && !(b.stand > 0.0f && b.lie > 0.0f));
 			was = b.x;
 		}
-		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP | 1u << T_CHASE | 1u << T_CLIMB | 1u << T_DESCEND | 1u << T_FRIGHT | 1u << T_BEG | 1u << T_DANCE | 1u << T_STALK | 1u << T_SPOT | 1u << T_BALL | 1u << T_BAT)));   /* (no windows and no pointer here) */
+		CHECK(seen == (((1u << T_STATES) - 1u) & ~(1u << T_LEAP | 1u << T_CHASE | 1u << T_CLIMB | 1u << T_DESCEND | 1u << T_FRIGHT | 1u << T_BEG | 1u << T_DANCE | 1u << T_STALK | 1u << T_SPOT | 1u << T_BALL | 1u << T_BAT | 1u << T_EAT)));   /* (no windows and no pointer here) */
 		CHECK(ran);
 		brain_span(&b, 300.0f);
 		CHECK(b.x <= 60.0f && b.target <= 60.0f);
@@ -4606,6 +4732,8 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--selftest"))
 			return selftest();
+		if (!strcmp(argv[i], "--bowl"))
+			return bowl_main();
 		if (!strcmp(argv[i], "--tree"))
 			return tree_main();
 		if (!strcmp(argv[i], "--bench"))

@@ -279,7 +279,7 @@ static void save_alarms(const struct app *a)
 static void alarm_notice(struct app *a, const char *title, const char *body)
 {
     char msg[400];
-    snprintf(msg, sizeof(msg), "%s\t%s\t%d", title, body, 12000);
+    snprintf(msg, sizeof(msg), "Timer\x1f%s\t%s\t%d", title, body, 12000);
     send_set(a, "notify", msg);
     send_set(a, "timer-beep", "1");
 }
@@ -505,7 +505,7 @@ static void ring_start(struct app *a, int i, bool snoozed, int64_t now)
     char body[64];
     snprintf(body, sizeof(body), "%02d:%02d%s", a->alarms[i].hour, a->alarms[i].min, snoozed ? " (snoozed)" : "");
     char msg[200];
-    snprintf(msg, sizeof(msg), "Alarm\t%s\t%d", body, 15000);
+    snprintf(msg, sizeof(msg), "Timer\x1f" "Alarm\t%s\t%d", body, 15000);
     send_set(a, "notify", msg);                                  /* (the beeps come from the loop: the first one at once) */
     a->win.redraw = true;
 }
@@ -560,7 +560,7 @@ static void alarm_check(struct app *a, int64_t now)
     if (a->ring >= 0) {
         if (now - a->ring_start >= 5 * g_minute) {               /* nobody came: it stops, the card stays in the history */
             char msg[200];
-            snprintf(msg, sizeof(msg), "Alarm\tMissed alarm %02d:%02d\t%d", a->alarms[a->ring].hour, a->alarms[a->ring].min, 12000);
+            snprintf(msg, sizeof(msg), "Timer\x1f" "Alarm\tMissed alarm %02d:%02d\t%d", a->alarms[a->ring].hour, a->alarms[a->ring].min, 12000);
             send_set(a, "notify", msg);
             ring_stop(a);
         } else if (now >= a->next_beep) {

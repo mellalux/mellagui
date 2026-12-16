@@ -147,6 +147,7 @@ static void notify(const char *title, const char *body)
     }
     pid_t pid = fork();
     if (pid == 0) {
+        setenv("MELLAGUI_NOTIFY_FROM", "CCTV", 1);
         execlp(prog, prog, title, body, (char *)NULL);
         _exit(127);
     }

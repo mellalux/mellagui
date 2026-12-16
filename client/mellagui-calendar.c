@@ -373,6 +373,7 @@ static void notify(const char *title, const char *body)
     pid_t pid = fork();
     if (pid == 0) {
         if (fork() == 0) {
+            setenv("MELLAGUI_NOTIFY_FROM", "Calendar", 1);
             execlp(prog, prog, "-t", "30000", title, body, (char *)NULL);
             _exit(127);
         }

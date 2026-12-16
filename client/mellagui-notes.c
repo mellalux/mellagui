@@ -7,6 +7,7 @@
  * The list comes from the compositor's private mellagui_settings_v1 (the read-only values notes-0 .. notes-4, "id<US>HH:MM<US>title<US>body" lines).
  * Up / Down / PgUp / PgDn / Home / End / the wheel / a click choose, Delete or the x forgets one (notes-del), C clears all (notes-clear),
  * D switches "do not disturb" (dnd), Esc or Q closes. The list follows new notifications while the window is open.
+ * When they come from more than one sender, a row of buttons under the head shows one sender's only (Left / Right too), and Clear then clears only those.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,19 +28,26 @@
 #define HEAD 44
 #define DETAIL 76
 #define FOOT 40
+#define CHIP 30                         /* a row of the senders' buttons */
 
 struct row {
     int id;
     char time[8];
     char title[64];
     char body[168];
+    char from[16];
 };
 
 struct app {
     struct wlwin win;
     uint32_t settings;
-    struct row rows[MAX_ROWS];
+    struct row all[MAX_ROWS];           /* everything ... */
+    int nall;
+    struct row rows[MAX_ROWS];          /* ... and what is shown of it */
     int n;
+    char from[MAX_ROWS][16];            /* the senders there are, by name */
+    int nfrom;
+    char only[16];                      /* the sender that is shown ("": all of them) */
     int top;                            /* first row shown */
     int sel;                            /* chosen row */
     int unread;
@@ -48,9 +56,40 @@ struct app {
     double px, py;                      /* the pointer */
 };
 
+struct box { int x, y, w, h; };
+
+/* The senders' buttons: k = 0 is All, then one for each. Their label into `out`; the height of their rows is the return value. */
+static int chips(const struct app *a, struct box *b, char (*out)[32])
+{
+    if (a->nfrom < 2)
+        return 0;
+    int x = PAD, y = HEAD - 2, right = LM_MAX(a->win.bw, 380) - PAD;
+    for (int k = 0; k <= a->nfrom; k++) {
+        int n = 0;
+        for (int i = 0; i < a->nall; i++)
+            n += !k || !strcmp(a->all[i].from, a->from[k - 1]);
+        char t[32];
+        snprintf(t, sizeof(t), "%s %d", k ? a->from[k - 1] : "All", n);
+        int w = lm_font_text_width(t) + 22;
+        if (x + w > right && x > PAD)
+            x = PAD, y += CHIP;
+        if (b)
+            b[k] = (struct box){ x, y, w, 24 };
+        if (out)
+            memcpy(out[k], t, sizeof(t));
+        x += w + 6;
+    }
+    return y - (HEAD - 2) + CHIP;
+}
+
+static int list_y(const struct app *a)
+{
+    return HEAD + chips(a, NULL, NULL);
+}
+
 static int rows_visible(const struct app *a)
 {
-    return LM_MAX((a->win.bh - HEAD - DETAIL - FOOT) / ROW, 1);
+    return LM_MAX((a->win.bh - list_y(a) - DETAIL - FOOT) / ROW, 1);
 }
 
 static void clamp(struct app *a)
@@ -65,10 +104,10 @@ static void clamp(struct app *a)
     a->top = LM_CLAMP(a->top, 0, LM_MAX(a->n - vis, 0));
 }
 
-/* "id<US>HH:MM<US>title<US>body" lines -> rows (appended). */
+/* "id<US>HH:MM<US>title<US>body<US>from" lines -> all (appended). */
 static void add_rows(struct app *a, const char *text)
 {
-    for (const char *p = text; *p && a->n < MAX_ROWS;) {
+    for (const char *p = text; *p && a->nall < MAX_ROWS;) {
         char line[320];
         size_t l = strcspn(p, "\n");
         snprintf(line, sizeof(line), "%.*s", (int)LM_MIN(l, sizeof(line) - 1), p);
@@ -77,7 +116,11 @@ static void add_rows(struct app *a, const char *text)
         if (!f3)
             continue;
         *f1 = *f2 = *f3 = 0;
-        struct row *r = &a->rows[a->n++];
+        char *f4 = strchr(f3 + 1, 0x1f);
+        if (f4)
+            *f4 = 0;
+        struct row *r = &a->all[a->nall++];
+        snprintf(r->from, sizeof(r->from), "%s", f4 && f4[1] ? f4 + 1 : "System");
         r->id = atoi(line);
         snprintf(r->time, sizeof(r->time), "%s", f1 + 1);
         snprintf(r->title, sizeof(r->title), "%s", f2 + 1);
@@ -88,9 +131,27 @@ static void add_rows(struct app *a, const char *text)
 static void rebuild(struct app *a)
 {
     int keep = a->n > 0 && a->sel < a->n ? a->rows[a->sel].id : 0;
-    a->n = 0;
+    a->nall = a->nfrom = a->n = 0;
     for (int i = 0; i < 5; i++)
         add_rows(a, a->chunk[i]);
+    bool there = false;
+    for (int i = 0; i < a->nall; i++) {                     /* the senders, by name */
+        const char *f = a->all[i].from;
+        int k = 0;
+        while (k < a->nfrom && strcmp(a->from[k], f) < 0)
+            k++;
+        if (k == a->nfrom || strcmp(a->from[k], f)) {
+            memmove(a->from[k + 1], a->from[k], sizeof(a->from[0]) * (size_t)(a->nfrom - k));
+            memcpy(a->from[k], f, sizeof(a->from[0]));
+            a->nfrom++;
+        }
+        there = there || !strcmp(f, a->only);
+    }
+    if (!there || a->nfrom < 2)
+        a->only[0] = 0;
+    for (int i = 0; i < a->nall; i++)
+        if (!a->only[0] || !strcmp(a->all[i].from, a->only))
+            a->rows[a->n++] = a->all[i];
     for (int i = 0; keep && i < a->n; i++)                  /* the chosen one keeps its place in the list when others come and go */
         if (a->rows[i].id == keep) {
             a->sel = i;
@@ -102,6 +163,30 @@ static void rebuild(struct app *a)
 static void send_set(struct app *a, const char *key, const char *value)
 {
     WLC_SEND(a->win.c, a->settings, LM_MELLAGUI_SETTINGS_V1_REQ_SET, { .s = key }, { .s = value });
+}
+
+/* Sender k of the buttons (0: all). */
+static void show_only(struct app *a, int k)
+{
+    snprintf(a->only, sizeof(a->only), "%s", k > 0 && k <= a->nfrom ? a->from[k - 1] : "");
+    a->sel = a->top = 0;
+    a->n = 0;
+    rebuild(a);
+    a->win.redraw = true;
+}
+
+/* Clears what is shown: everything, or the one sender's. */
+static void clear_shown(struct app *a)
+{
+    if (!a->only[0]) {
+        send_set(a, "notes-clear", "1");
+        return;
+    }
+    for (int i = 0; i < a->n; i++) {
+        char id[16];
+        snprintf(id, sizeof(id), "%d", a->rows[i].id);
+        send_set(a, "notes-del", id);
+    }
 }
 
 static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
@@ -138,8 +223,6 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
 }
 
 /* Geometry of the footer buttons and the x of a row. */
-struct box { int x, y, w, h; };
-
 static struct box btn_dnd(const struct app *a)
 {
     return (struct box){ PAD, a->win.bh - FOOT + 6, 190, 26 };
@@ -190,6 +273,8 @@ static void wrap_text(struct wlwin *w, int x, int y, int max_w, const char *s, i
     }
 }
 
+static bool inside(double px, double py, int x, int y, int w, int h);
+
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
@@ -200,13 +285,21 @@ static void paint(struct wlwin *w)
     if (a->dnd)
         wlwin_text(w, w->bw - PAD - lm_font_text_width("Do not disturb: on") + LM_FONT_W, 14, "Do not disturb: on", 1, lm_theme.warn, 0);
     wlwin_fill(w, PAD, HEAD - 8, w->bw - 2 * PAD, 1, lm_theme.border);
+    struct box cb[MAX_ROWS + 1];
+    char cl[MAX_ROWS + 1][32];
+    int ly = HEAD + chips(a, cb, cl);
+    for (int k = 0; a->nfrom >= 2 && k <= a->nfrom; k++) {
+        bool on = k ? !strcmp(a->only, a->from[k - 1]) : !a->only[0];
+        wlwin_drop(w, cb[k].x, cb[k].y, cb[k].w, cb[k].h, lm_button_radius(12), on ? lm_theme.btn_blue : inside(a->px, a->py, cb[k].x, cb[k].y, cb[k].w, cb[k].h) ? lm_theme.button_hover : lm_theme.button);
+        wlwin_text(w, cb[k].x + 11, cb[k].y + (24 - LM_FONT_H) / 2, cl[k], 1, on ? lm_theme.on_colour : lm_theme.text, cb[k].w - 14);
+    }
     clamp(a);
     int vis = rows_visible(a);
     if (a->n == 0)
-        wlwin_text(w, PAD, HEAD + 12, "Nothing here yet.", 1, lm_theme.text_dim, 0);
+        wlwin_text(w, PAD, ly + 12, "Nothing here yet.", 1, lm_theme.text_dim, 0);
     for (int r = 0; r < vis && a->top + r < a->n; r++) {
         const struct row *row = &a->rows[a->top + r];
-        int y = HEAD + r * ROW;
+        int y = ly + r * ROW;
         bool sel = a->top + r == a->sel;
         if (sel)
             wlwin_fill(w, PAD - 6, y, w->bw - 2 * PAD + 12, ROW - 2, lm_theme.button);
@@ -224,7 +317,9 @@ static void paint(struct wlwin *w)
     wlwin_text(w, b.x + 8, b.y + 6, a->dnd ? "Do not disturb: turn off" : "Do not disturb: turn on", 1, lm_theme.text, b.w - 12);
     b = btn_clear(a);
     wlwin_drop(w, b.x, b.y, b.w, b.h, lm_button_radius(b.h / 2), lm_theme.button);
-    wlwin_text(w, b.x + 8, b.y + 6, "Clear all", 1, lm_theme.text, b.w - 12);
+    char clear[32];
+    snprintf(clear, sizeof(clear), "Clear %s", a->only[0] ? a->only : "all");
+    wlwin_text(w, b.x + 8, b.y + 6, clear, 1, lm_theme.text, b.w - 12);
 }
 
 static void remove_selected(struct app *a)
@@ -255,11 +350,18 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         }
         b = btn_clear(a);
         if (inside(a->px, a->py, b.x, b.y, b.w, b.h)) {
-            send_set(a, "notes-clear", "1");
+            clear_shown(a);
             return;
         }
-        int r = ((int)a->py - HEAD) / ROW;
-        if (a->py >= HEAD && r >= 0 && r < rows_visible(a) && a->top + r < a->n) {
+        struct box cb[MAX_ROWS + 1];
+        int ly = HEAD + chips(a, cb, NULL);
+        for (int k = 0; a->nfrom >= 2 && k <= a->nfrom; k++)
+            if (inside(a->px, a->py, cb[k].x, cb[k].y, cb[k].w, cb[k].h)) {
+                show_only(a, k);
+                return;
+            }
+        int r = ((int)a->py - ly) / ROW;
+        if (a->py >= ly && r >= 0 && r < rows_visible(a) && a->top + r < a->n) {
             a->sel = a->top + r;
             if (a->px >= w->bw - PAD - 18)
                 remove_selected(a);
@@ -291,8 +393,14 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         a->sel = MAX_ROWS;
     else if (ks == LM_KS_Delete || ks == LM_KS_BackSpace)
         remove_selected(a);
-    else if (ks == 'c' || ks == 'C')
-        send_set(a, "notes-clear", "1");
+    else if ((ks == LM_KS_Left || ks == LM_KS_Right) && a->nfrom >= 2) {
+        int k = 0;
+        for (int i = 0; i < a->nfrom; i++)
+            if (!strcmp(a->only, a->from[i]))
+                k = i + 1;
+        show_only(a, (k + (ks == LM_KS_Right ? 1 : a->nfrom)) % (a->nfrom + 1));
+    } else if (ks == 'c' || ks == 'C')
+        clear_shown(a);
     else if (ks == 'd' || ks == 'D')
         send_set(a, "dnd", a->dnd ? "0" : "1");
     clamp(a);

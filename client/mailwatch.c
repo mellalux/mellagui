@@ -145,6 +145,7 @@ static void notify(const char *title, const char *body, int acct, uint32_t uid, 
     pid_t pid = fork();
     if (pid == 0) {                                             /* (not waited for: a slow compositor must not stall the watching) */
         if (fork() == 0) {
+            setenv("MELLAGUI_NOTIFY_FROM", "Mail", 1);
             execlp(prog, prog, "-t", "12000", "-a", action, title, body, (char *)NULL);
             _exit(127);
         }

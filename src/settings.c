@@ -2217,8 +2217,13 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         lm_secure_zero(buf, sizeof(buf));
         return ok;
     }
-    case K_NOTIFY: {                                    /* "title<TAB>body<TAB>milliseconds[<TAB>mail/ACCOUNT/UID[/RRGGBB]]" */
-        char tmp[400];
+    case K_NOTIFY: {                                    /* "[sender<US>]title<TAB>body<TAB>milliseconds[<TAB>mail/ACCOUNT/UID[/RRGGBB]]" */
+        char tmp[400], from[LM_NOTELOG_FROM + 1] = "";
+        const char *us = strchr(val, 0x1f), *t1 = strchr(val, '\t');
+        if (us && t1 && us < t1) {
+            snprintf(from, sizeof(from), "%.*s", (int)(us - val), val);
+            val = us + 1;
+        }
         snprintf(tmp, sizeof(tmp), "%s", val);
         char *tab1 = strchr(tmp, '\t'), *tab2 = tab1 ? strchr(tab1 + 1, '\t') : NULL;
         if (!srv->wm || !tab1)
@@ -2230,6 +2235,9 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         if (ms < 0 || ms > 600000)
             return false;
         const char *tab3 = tab2 ? strchr(tab2 + 1, '\t') : NULL;
+        if (!from[0] && tab3)                           /* (what a click on it opens says whose it is) */
+            snprintf(from, sizeof(from), "%s", !strncmp(tab3 + 1, "mail/", 5) ? "Mail" : !strncmp(tab3 + 1, "cctv/", 5) ? "CCTV" : "");
+        lm_notelog_from(srv->notelog, from);
         int acct = 0, end = 0, end2 = 0;
         unsigned uid = 0, rgb = 0;
         if (tab3 && sscanf(tab3 + 1, "mail/%d/%u%n", &acct, &uid, &end) == 2 && end && acct >= 0 && acct < 100 && uid &&

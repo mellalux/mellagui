@@ -1342,6 +1342,7 @@ static void notify_card(const char *title, const char *body)
             dup2(nul, 1);
         }
         const char *ms = getenv("MELLAGUI_STOCKS_NOTIFY_MS");            /* (how long the card stays: the tests make it short) */
+        setenv("MELLAGUI_NOTIFY_FROM", "Stocks", 1);
         execlp(prog, prog, "-t", ms && atoi(ms) > 0 ? ms : "30000", title, body, (char *)NULL);
         _exit(127);
     }

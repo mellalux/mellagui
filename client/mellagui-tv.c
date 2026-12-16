@@ -1356,7 +1356,7 @@ static void remind_tick(struct app *a)
         a->rem.v[i].fired = true;
         changed = true;
         if (a->settings && a->win.c) {
-            snprintf(msg, sizeof(msg), "%s\t%s\t%d", title, body, 20000);
+            snprintf(msg, sizeof(msg), "TV\x1f%s\t%s\t%d", title, body, 20000);
             WLC_SEND(a->win.c, a->settings, LM_MELLAGUI_SETTINGS_V1_REQ_SET, { .s = "notify" }, { .s = msg });
             wlc_flush(a->win.c);
         }

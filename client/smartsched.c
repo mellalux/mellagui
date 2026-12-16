@@ -272,7 +272,7 @@ void sched_notify(const char *body)
     char prog[1100];
     exe_sibling("mellagui-notify", prog, sizeof(prog));
     if (prog[0] && access(prog, X_OK) == 0 && getenv("WAYLAND_DISPLAY"))
-        run_detached(prog, "Smart home", body);
+        setenv("MELLAGUI_NOTIFY_FROM", "Smart home", 1), run_detached(prog, "Smart home", body);
 }
 
 static bool session_gone(void)

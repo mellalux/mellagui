@@ -255,6 +255,7 @@ static void notify(const char *title, const char *body)
             dup2(nul, 0);
             dup2(nul, 1);
         }
+        setenv("MELLAGUI_NOTIFY_FROM", "TV", 1);
         execlp(prog, prog, "-t", "20000", title, body, (char *)NULL);
         _exit(127);
     }

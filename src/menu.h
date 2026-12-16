@@ -37,6 +37,10 @@
  *                    account's colour); -1: he no longer has it (opened, or three minutes are over)
  *   envelope(surface, x, y, w, h)  (since 8, from Tom's program) where that envelope is in his window, surface pixels (w = 0: not to be seen), sent
  *                    when it changes. A left press there opens the letter in Mail instead of picking him up
+ *   mood(kind, id)   (since 9, to Tom's program) LM_PET_MOOD_* (protocol.h): 0 nothing in particular; 1 a camera has seen something move - he goes to the
+ *                    nearest end of the screen and watches, a camera sign over him (its place is sent as `envelope`: a press there opens the camera);
+ *                    2 the user has worked for long - he goes and lies on the footing `id` (the focused window's id | LM_PET_LAP, listed in his `ledges`)
+ *   ball(x, z)       (since 9, to Tom's program) the disco ball: x its middle from the floor's left end, z how high its underside is; x = -1 there is none
  *   pointer(x, y, over)  (since 4, to Tom's program) where the pointer is: x from the floor's left end, y = how high above the floor; over = 1 when it
  *                    is on the cat himself (his input region) or a few pixels beside it, and nothing is over him. Sent as it moves (at most every 30 ms), not while he is not shown
  *   crowd(list)      (since 5, to Tom's and the mouse's program, with the ledges) the others of the hunt: "x,y,on,w;..." - for a cat the mice, for a mouse
@@ -75,6 +79,8 @@ void lm_menu_pointer(struct lm_server *srv, struct lm_client *client, int32_t x,
 void lm_menu_held(struct lm_server *srv, struct lm_client *client, bool on, int32_t x, int32_t y);
 void lm_menu_grip(struct lm_server *srv, struct lm_client *client, int32_t how);
 void lm_menu_mail(struct lm_server *srv, struct lm_client *client, int32_t rgb);
+void lm_menu_mood(struct lm_server *srv, struct lm_client *client, int32_t kind, int32_t id);
+void lm_menu_ball(struct lm_server *srv, struct lm_client *client, int32_t x, int32_t z);
 void lm_menu_crowd(struct lm_server *srv, struct lm_client *client, const char *list);
 void lm_menu_caught(struct lm_server *srv, struct lm_client *client, int32_t count);
 /* From main.c (reload_config): the `look` event to every one of MellaGUI's programs (version 6 and up). */

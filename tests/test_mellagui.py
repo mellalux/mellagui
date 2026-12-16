@@ -44157,6 +44157,82 @@ class TestTom(Base):
         self.assertTrue(self.wait(clicked, 30.0), said())
         self.assertTrue(self.wait(lambda: said().get('env') == '0,0,0,0'), said())
 
+    def test_a_camera_alarm_sends_him_to_watch_and_a_click_on_the_sign_opens_the_camera(self):
+        dump = os.path.join(tmp, 'tom-cctv.state')
+        conf = os.path.join(tmp, 'tom-cctv.conf')
+        open(conf, 'w').write('Garden 127.0.0.1:1 admin -\n')
+        p, c, stop = self.private_compositor('tomcctv', env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_CCTV_CONF': conf, 'MELLAGUI_CCTV_NO_WATCH': '1'})
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+
+        def said():
+            s = open(dump).read() if os.path.exists(dump) else ''
+            return dict(f.split('=', 1) for f in s.split())
+        self.assertTrue(self.wait(lambda: said().get('state') == 'sit', 15.0))
+        subprocess.run([os.path.join(ROOT, 'build', 'mellagui-notify'), '-t', '1', 'Camera Garden', 'Something is moving'],
+                       check=True, timeout=10, env=dict(os.environ, WAYLAND_DISPLAY='tomcctv', MELLAGUI_NOTIFY_ACTION='cctv/Garden'))
+        self.assertTrue(self.wait(lambda: said().get('mood') == '1'), said())
+        self.assertTrue(self.wait(lambda: said().get('state') == 'sit' and said().get('env', '0,0,0,0') != '0,0,0,0', 40.0), said())
+
+        def clicked():
+            d, w = said(), self.tom(c)
+            if d.get('mood') == '0':
+                return True
+            x, y, ew, eh = (int(v) for v in d.get('env', '0,0,0,0').split(','))
+            if ew:
+                c.click(w['x'] + x + ew // 2, w['y'] + y + eh // 2)
+                time.sleep(0.3)
+            return False
+        self.assertTrue(self.wait(clicked, 20.0), said())
+        self.assertTrue(self.wait(lambda: any(w['app_id'] == 'mellagui.cctv' for w in c.windows()['windows']), 15.0), c.windows())
+
+    def test_after_long_work_he_lies_on_the_window_until_there_is_a_break(self):
+        dump = os.path.join(tmp, 'tom-nap.state')
+        p, c, stop = self.private_compositor('tomnap', '--size', '1100x900', env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_TOM_WORK_MS': '4000', 'MELLAGUI_TOM_BREAK_MS': '6000'})
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+
+        def said():
+            s = open(dump).read() if os.path.exists(dump) else ''
+            return dict(f.split('=', 1) for f in s.split())
+        self.assertTrue(self.wait(lambda: said().get('state') == 'sit', 15.0))
+        term = subprocess.Popen([os.path.join(ROOT, 'build', 'mellagui-term')], env=dict(os.environ, WAYLAND_DISPLAY='tomnap'),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (term.kill(), term.wait()))
+        self.assertTrue(self.wait(lambda: any(w['app_id'] not in ('mellagui.tom',) for w in c.windows()['windows'])))
+        turn = [0]
+
+        c.abs(5, 300)
+
+        def working(f):                                     # the user keeps at it
+            def g():
+                turn[0] += 1
+                c.button(0x114, turn[0] % 2)                # (a side button: input, and nothing else)
+                time.sleep(0.2)
+                return f()
+            return g
+        self.assertTrue(self.wait(working(lambda: said().get('mood') == '2' and said().get('lap') != '0'), 20.0), (said(), term.poll(), c.windows()))
+        self.assertTrue(self.wait(working(lambda: said().get('on') == said().get('lap') and said().get('state') == 'lie'), 70.0), said())
+        self.assertTrue(self.wait(lambda: said().get('mood') == '0', 15.0), said())         # hands off for a while: he has done his part
+
+    def test_he_jumps_at_the_disco_ball_and_hangs_from_it(self):
+        dump = os.path.join(tmp, 'tom-ball.state')
+        p, c, stop = self.private_compositor('tomball', '--size', '1100x900', env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_TOM_BALL': 'hang'})
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+
+        def said():
+            s = open(dump).read() if os.path.exists(dump) else ''
+            return dict(f.split('=', 1) for f in s.split())
+        self.assertTrue(self.wait(lambda: said().get('state') == 'sit', 15.0))
+        disco = subprocess.Popen([os.path.join(ROOT, 'build', 'mellagui-disco')], env=dict(os.environ, WAYLAND_DISPLAY='tomball'),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (disco.kill(), disco.wait()))
+        self.assertTrue(self.wait(lambda: said().get('hang') == '1', 90.0), said())
+        disco.terminate()
+        disco.wait(5)
+        self.assertTrue(self.wait(lambda: said().get('hang') == '0', 15.0), said())         # no ball: down he comes
+
     def test_he_dances_to_the_beat_of_what_plays_and_stops_with_it(self):
         dump = os.path.join(tmp, 'tomd.state')
         d = os.path.join(tmp, 'tomd.d')

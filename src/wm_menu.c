@@ -285,8 +285,9 @@ void pet_menu_open(struct lm_wm *wm, struct lm_window *w)
     for (int i = 0; i < 3; i++)                                     /* how many at once: the one in use is marked */
         snprintf(count[i], sizeof(count[i]), "%d %s at a time%s", i + 1, i ? "mice" : "mouse", pet_hunt_mice(wm) == i + 1 ? "  \u2022" : "");
     const char *labels[PET_MENU_N] = { "Another cat", "Shut down", "Shut down all cats", pet_hunting(wm) ? "Stop the mouse hunt" : "Start the mouse hunt",
-                                       count[0], count[1], count[2], stats, "Reset the score" };
-    bool enabled[PET_MENU_N] = { pet_room(wm), true, true, true, true, true, true, false, lm_wm_mice_caught(wm) + pet_mice_away(wm) > 0 };
+                                       count[0], count[1], count[2], stats, "Reset the score",
+                                       pet_napping(w) ? "Get off my window" : "Lie on my window" };
+    bool enabled[PET_MENU_N] = { pet_room(wm), true, true, true, true, true, true, false, lm_wm_mice_caught(wm) + pet_mice_away(wm) > 0, true };
     double px = 0, py = 0;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
     struct lm_output *o = lm_output_nearest(wm->srv, px, py);

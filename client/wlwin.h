@@ -51,6 +51,9 @@ struct wlwin_ops {
     void (*grip)(struct wlwin *w, int how);
     /* Optional: mellagui_menu_v1 `mail` (only mellagui-tom): he carries a letter (0xRRGGBB, its seal) or no longer (-1). */
     void (*mail)(struct wlwin *w, int rgb);
+    /* Optional: mellagui_menu_v1 `mood` and `ball` (only mellagui-tom). */
+    void (*mood)(struct wlwin *w, int kind, int id);
+    void (*ball)(struct wlwin *w, int x, int z);
     /* Optional: mellagui_menu_v1 `pointer` (only mellagui-tom is sent it). */
     void (*pet_pointer)(struct wlwin *w, int x, int y, bool over);
     /* Optional: mellagui_menu_v1 `crowd` (the cats for a mouse, the mice for a cat) and `caught` (only mellagui-tom). */

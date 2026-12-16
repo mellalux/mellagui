@@ -155,7 +155,7 @@ extern const struct lm_interface lm_mellagui_tray_item_v1_interface;
 #define LM_MELLAGUI_SETTINGS_V1_VERSION        1
 #define LM_MELLAGUI_CAPTURE_V1_VERSION         1
 #define LM_MELLAGUI_TRAY_V1_VERSION            4
-#define LM_MELLAGUI_MENU_V1_VERSION            8
+#define LM_MELLAGUI_MENU_V1_VERSION            9
 
 /* ---- wl_display (version 1) ------------------------------------------------- */
 enum {
@@ -688,6 +688,8 @@ enum {
 #define LM_PET_TAIL_X 120
 #define LM_PET_TAIL_Y 10
 #define LM_PET_TAIL_MAX 16
+enum { LM_PET_MOOD_NONE = 0, LM_PET_MOOD_WATCH = 1, LM_PET_MOOD_LAP = 2 };      /* mellagui_menu_v1 `mood` */
+#define LM_PET_LAP 0x2000000             /* ... with this bit: the middle of window id & ~bits, where a cat lies down on the user's work */
 #define LM_PET_STATUS 0x1000000          /* a footing's id with this bit (ledges, perch): the window's status bar - the bottom of window id & ~bit, inside it */              /* rectangles of the tail a program may give */
 /* ... and the mouse (app id "mellagui.mouse", 96 x 56): the middle of its back, the way a mouse is picked up (the same whichever way it faces). */
 #define LM_MOUSE_W 96
@@ -716,6 +718,8 @@ enum {
     LM_MELLAGUI_MENU_V1_EVT_CAUGHT = 6,        /* "i" since 5: Tom caught a mouse; how many he has caught (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_LOOK = 7,          /* "u" since 6: the theme or the sizes changed: read [theme] / [windows] again (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_MAIL = 9,          /* "i" since 8: Tom carries a letter (0xRRGGBB, its seal) or no longer (-1) (see menu.h) */
+    LM_MELLAGUI_MENU_V1_EVT_MOOD = 10,         /* "ii" since 9: Tom watches a camera's alarm or lies on a window (see menu.h) */
+    LM_MELLAGUI_MENU_V1_EVT_BALL = 11,         /* "ii" since 9: where the disco ball hangs, for Tom (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_GRIP = 8,          /* "i" since 7: how Tom is held, sent before the first `held` of a hold: 0 the scruff, 1 the tail (see menu.h) */
 };
 

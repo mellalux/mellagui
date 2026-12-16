@@ -729,6 +729,10 @@ static void menu_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_a
         w->ops->grip(w, args[0].i);
     if (op == LM_MELLAGUI_MENU_V1_EVT_MAIL && w->ops->mail)
         w->ops->mail(w, args[0].i);
+    if (op == LM_MELLAGUI_MENU_V1_EVT_MOOD && w->ops->mood)
+        w->ops->mood(w, args[0].i, args[1].i);
+    if (op == LM_MELLAGUI_MENU_V1_EVT_BALL && w->ops->ball)
+        w->ops->ball(w, args[0].i, args[1].i);
     if (op == LM_MELLAGUI_MENU_V1_EVT_HELD && w->ops->held)
         w->ops->held(w, args[0].i != 0, args[1].i, args[2].i);
     if (op == LM_MELLAGUI_MENU_V1_EVT_LOOK) {
@@ -901,7 +905,7 @@ static void registry_event(struct wlc *c, uint32_t id, uint32_t op, const union 
         w->out_id[w->nout] = oid;
         w->out_scale[w->nout++] = 1;
     } else if (!strcmp(iface, "mellagui_menu_v1"))
-        w->menu = wlc_bind(c, w->registry, name, &lm_mellagui_menu_v1_interface, w->menu_ver = LM_MIN(ver, 8u), menu_event, w);
+        w->menu = wlc_bind(c, w->registry, name, &lm_mellagui_menu_v1_interface, w->menu_ver = LM_MIN(ver, 9u), menu_event, w);
     else if (!strcmp(iface, "zwp_pointer_constraints_v1"))
         w->pconstraints = wlc_bind(c, w->registry, name, &lm_zwp_pointer_constraints_v1_interface, 1, NULL, w);
     else if (!strcmp(iface, "zwp_relative_pointer_manager_v1"))

@@ -266,6 +266,27 @@ void lm_menu_mail(struct lm_server *srv, struct lm_client *client, int32_t rgb)
             lm_resource_post(b->res, LM_MELLAGUI_MENU_V1_EVT_MAIL, rgb);
 }
 
+static void post_two(struct lm_server *srv, struct lm_client *client, uint32_t event, int32_t a, int32_t b2)
+{
+    struct lm_menu *m = srv->menu;
+    if (!m)
+        return;
+    struct mbind *b;
+    lm_list_for_each(b, &m->binds, link)
+        if (b->allowed && b->res->client == client && b->res->version >= 9)
+            lm_resource_post(b->res, event, a, b2);
+}
+
+void lm_menu_mood(struct lm_server *srv, struct lm_client *client, int32_t kind, int32_t id)
+{
+    post_two(srv, client, LM_MELLAGUI_MENU_V1_EVT_MOOD, kind, id);
+}
+
+void lm_menu_ball(struct lm_server *srv, struct lm_client *client, int32_t x, int32_t z)
+{
+    post_two(srv, client, LM_MELLAGUI_MENU_V1_EVT_BALL, x, z);
+}
+
 void lm_menu_pointer(struct lm_server *srv, struct lm_client *client, int32_t x, int32_t y, bool over)
 {
     struct lm_menu *m = srv->menu;

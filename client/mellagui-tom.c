@@ -194,7 +194,7 @@ struct brain {
 	int spot_hue;
 	float eat;                      /* 0..1: his head is down in the bowl */
 	float food_x;                   /* the middle of the food bowl along the floor while there is food in it; 0 none */
-	bool food_go, food_left;        /* on his way to it; he eats from its right side */
+	bool food_go, food_left;        /* on his way to it; he eats from its right side, facing left */
 	int tree_room;                  /* the setting tom-tree */
 	float tree_x, box_x;            /* the Christmas tree's trunk and the opened present, along the floor; 0 none */
 	bool tree_go, box_go, boxed;    /* on his way to swipe at it; on his way into the box; in the box */
@@ -202,6 +202,8 @@ struct brain {
 	bool vacuum;                    /* the robot vacuum is out: he wants to be as high up as he can */
 	int wx;                         /* the weather outside: WX_* */
 	float wx_on, snow;              /* how far the umbrella is up; how much snow has settled on him */
+	float fill;                     /* how full of rain the umbrella is, held upside down; 1 = it runs over */
+	float spill, spill_t, land_t;   /* let go with water in it: how much came down with him; seconds since; seconds since he landed, < 0 still falling */
 	float two;                      /* how far he is up on his hind legs, walking with the umbrella */
 	bool two_go, was_go;            /* this walk is one on two legs; he was walking a moment ago */
 	float shake, shake_in;          /* he is shaking the snow off (0..1 left of it); until he does */
@@ -912,10 +914,11 @@ static void decide(struct brain *b)
 			return;
 		}
 		walk_range(b, &lo, &hi);
-		float at = b->food_x - 88.0f - TOM_W * 0.5f;
-		b->food_left = at < -80.0f;             /* (from its left, also half past the screen's end: on its right is the dock) */
+		float at = b->food_x - 88.0f - TOM_W * 0.5f, right = b->food_x + 88.0f - TOM_W * 0.5f;
+		/* from the side he comes from; from the other where that one has no room (its left may be half past the screen's end) */
+		b->food_left = at < -80.0f || (right <= hi && b->x > b->food_x - TOM_W * 0.5f);
 		if (b->food_left)
-			at = b->food_x + 88.0f - TOM_W * 0.5f;
+			at = right;
 		b->target = LM_CLAMP(at, -80.0f, hi);
 		b->food_go = b->goes = true;
 		b->run = fabsf(b->target - b->x) > 120.0f ? 1.0f : 0.0f;
@@ -1549,6 +1552,24 @@ static void brain_umbrella(struct brain *b, float dt)
 	                 ((b->mode == G_STAND || b->mode == G_LAND) &&
 	                  (b->state == T_SIT || b->state == T_GO || b->state == T_TURN || b->state == T_RISE || b->state == T_SETTLE || b->state == T_ROUND)));
 	b->wx_on = toward(b->wx_on, umbrella ? 1.0f : 0.0f, dt * 3.0f);
+	if (b->mode == G_HELD)
+		b->spill = 0.0f;
+	else if (b->spill <= 0.0f && b->fill > 0.15f) {
+		b->spill = b->fill;
+		b->fill = b->spill_t = 0.0f;
+		b->land_t = -1.0f;
+	}
+	if (b->spill > 0.0f) {
+		b->spill_t += dt;
+		if (b->land_t < 0.0f && b->mode != G_FLY)
+			b->land_t = 0.0f;
+		if (b->land_t >= 0.0f && (b->land_t += dt) > 3.5f)
+			b->spill = 0.0f;
+	}
+	if (umbrella && b->mode == G_HELD && b->wx_on > 0.9f)
+		b->fill = LM_MIN(b->fill + dt / 14.0f, 1.0f);
+	else
+		b->fill = toward(b->fill, 0.0f, dt * 3.0f);
 	bool going = b->mode == G_STAND && b->state == T_GO;
 	if (going && !b->was_go)        /* (in the rain now and then a walk is taken like a gentleman) */
 		b->two_go = b->wx == WX_RAIN && rnd(b) < 0.35f;
@@ -3118,8 +3139,71 @@ static void blend(uint32_t *px, uint32_t rgb, float k)
 	*px = out;
 }
 
+/* a drop of water, `len` long along (dx, dy) behind its head; logical pixels */
+static void water_drop(uint32_t *dst, int w, int h, float x, float y, float r, float dx, float dy, float len, float a)
+{
+	float sx = (float)w / TOM_W, sy = (float)h / TOM_H, ex = x + dx * len, ey = y + dy * len;
+	int x0 = (int)((LM_MIN(x, ex) - r) * sx), x1 = (int)((LM_MAX(x, ex) + r) * sx), y0 = (int)((LM_MIN(y, ey) - r) * sy), y1 = (int)((LM_MAX(y, ey) + r) * sy);
+	for (int py = LM_MAX(y0, 0); py <= y1 && py < h; py++)
+		for (int px = LM_MAX(x0, 0); px <= x1 && px < w; px++) {
+			float ax = ((float)px + 0.5f) / sx - x, ay = ((float)py + 0.5f) / sy - y;
+			float k = len > 0.0f ? LM_CLAMP((ax * dx + ay * dy) / len, 0.0f, 1.0f) : 0.0f;
+			float qx = ax - dx * len * k, qy = ay - dy * len * k, rr = r * (1.0f - 0.65f * k), q = (qx * qx + qy * qy) / (rr * rr);
+			if (q < 1.0f)
+				blend(&dst[(size_t)py * w + px], q < 0.2f ? 0xd6efff : 0x4f9be6, a * LM_MIN((1.0f - q) * 2.5f, 1.0f));
+		}
+}
+
+static float scatter(int i, int salt)
+{
+	float v = sinf((float)i * 12.9898f + (float)salt * 78.233f) * 43758.547f;
+	return v - floorf(v);
+}
+
+/* What was in the umbrella when he was let go: it comes down with him, bursts where he lands, and then he drips. */
+static void spill_on(const struct brain *b, uint32_t *dst, int w, int h)
+{
+	float much = b->spill, t = b->spill_t, mid = TOM_W * 0.5f, floor_y = FLOOR_ROW;
+	if (b->land_t < 0.0f) {
+		float in = LM_MIN(t / 0.12f, 1.0f);
+		for (int i = 0; i < 9; i++)             /* the bulk of it, above and around him */
+			water_drop(dst, w, h, 45.0f + 150.0f * scatter(i, 1) + 5.0f * sinf(t * 7.0f + (float)i), 25.0f + 75.0f * scatter(i, 2) + 6.0f * sinf(t * 9.0f + 2.0f * (float)i),
+				   (9.0f + 12.0f * scatter(i, 3)) * sqrtf(much) * in, 0.0f, -1.0f, 14.0f, 0.55f);
+		for (int i = 0; i < (int)(70.0f * much); i++) {         /* and drops torn off it, left behind as he falls */
+			float ph = fmodf(t * (1.4f + scatter(i, 4)) + scatter(i, 5), 1.0f);
+			water_drop(dst, w, h, 15.0f + 210.0f * scatter(i, 6), 165.0f - 170.0f * ph, 1.6f + 2.6f * scatter(i, 7), 0.0f, -1.0f, 6.0f + 14.0f * ph, 0.85f * in * (1.0f - ph));
+		}
+		return;
+	}
+	float s = b->land_t;
+	if (s < 1.4f) {
+		float rx = (30.0f + 85.0f * (1.0f - expf(-5.0f * s))) * sqrtf(much), ry = 5.0f + 7.0f * much, fade = 1.0f - s / 1.4f;
+		float sx = (float)w / TOM_W, sy = (float)h / TOM_H;
+		for (int py = (int)((floor_y - ry) * sy); py < h; py++)
+			for (int px = 0; px < w; px++) {
+				float x = (((float)px + 0.5f) / sx - mid) / rx, y = (((float)py + 0.5f) / sy - floor_y - 3.0f) / ry, q = x * x + y * y;
+				if (py >= 0 && q < 1.0f)
+					blend(&dst[(size_t)py * w + px], q > 0.72f ? 0xd6efff : 0x4f9be6, 0.68f * fade * LM_MIN((1.0f - q) * 6.0f, 1.0f));
+			}
+		for (int i = 0; i < (int)(55.0f * much); i++) {         /* the splash */
+			float vx = (scatter(i, 8) * 2.0f - 1.0f) * 210.0f, vy = -(110.0f + 260.0f * scatter(i, 9)), g = 800.0f;
+			float x = mid + vx * s, y = floor_y + vy * s + 0.5f * g * s * s, v = sqrtf(vx * vx + (vy + g * s) * (vy + g * s));
+			if (y > floor_y + 6.0f)
+				continue;
+			water_drop(dst, w, h, x, y, 1.8f + 3.2f * scatter(i, 10), -vx / v, -(vy + g * s) / v, 5.0f + v * 0.025f, 0.9f * fade);
+		}
+	}
+	float dry = LM_CLAMP(1.0f - s / 3.5f, 0.0f, 1.0f);
+	for (int i = 0; i < (int)(16.0f * much); i++) {                 /* he drips */
+		float ph = fmodf(s * (1.0f + 0.7f * scatter(i, 11)) + scatter(i, 12), 1.0f), from = 85.0f + 55.0f * scatter(i, 13);
+		water_drop(dst, w, h, 70.0f + 100.0f * scatter(i, 14), from + (floor_y - from) * ph * ph, 2.3f, 0.0f, -1.0f, 3.0f + 9.0f * ph, 0.85f * dry);
+	}
+}
+
 static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *dst, int w, int h, float t)
 {
+	if (b->spill > 0.0f)
+		spill_on(b, dst, w, h);
 	if (b->wx_on < 0.01f && b->snow < 0.03f && b->shake <= 0.0f)
 		return;
 	float at[3], fwd[3];
@@ -3191,6 +3275,47 @@ static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *ds
 					blend(p, 0x6b5138, b->wx_on);
 				}
 			}
+		if (b->fill > 0.01f) {          /* the rain in it: it rises, sloshes with him, and in the end runs over both sides */
+			float over = LM_CLAMP((b->fill - 0.93f) / 0.07f, 0.0f, 1.0f);
+			float top = rim + H * (1.0f - b->fill) - 3.5f * over, slosh = 0.10f + 0.5f * fabsf(b->swing) + 0.08f * b->fight;
+			for (int py = (int)((rim - 6.0f) * sy); py < h; py++)
+				for (int px = (int)((cx - R - 9.0f) * sx); px < (int)((cx + R + 9.0f) * sx); px++) {
+					if (px < 0 || px >= w || py < 0)
+						continue;
+					float ax = ((float)px + 0.5f) / sx, ay = ((float)py + 0.5f) / sy, u = (ax - cx) / R;
+					float wave = 1.5f * sinf(ax * 0.22f + t * 3.3f) + slosh * R * 0.35f * u * sinf(t * 4.1f);
+					float line = top + wave * LM_MIN(b->fill * 4.0f, 1.0f), v = (ay - rim) / H;
+					bool bowl = ay >= rim && u * u + v * v < 0.97f;
+					bool heap = ay < rim && over > 0.0f && fabsf(u) < 0.97f;        /* (brim full it stands a little above the edge) */
+					uint32_t *p = &dst[(size_t)py * w + px];
+					if ((bowl || heap) && ay > line) {
+						bool skin = ay - line < 2.0f;
+						blend(p, skin ? 0xd6efff : 0x3f8fe0, b->wx_on * (skin ? 0.85f : 0.58f));
+						continue;
+					}
+					if (over <= 0.0f || ay < rim - 3.0f)
+						continue;
+					float fall = ay - rim, out = fabsf(ax - cx) - R;                /* a stream from each end of the rim, and drops off it */
+					float mid = 1.5f + 0.9f * sqrtf(LM_MAX(fall, 0.0f)) * 0.7f + 1.0f * sinf(fall * 0.25f - t * 9.0f);
+					float half = (2.8f - 0.025f * fall) * over;
+					if (fabsf(out - mid) < half) {
+						float glint = 0.5f + 0.5f * sinf(fall * 0.55f - t * 16.0f);
+						blend(p, glint > 0.75f ? 0xd6efff : 0x5aa2e8, b->wx_on * 0.78f);
+					}
+				}
+			for (int i = 0; i < 7 && over > 0.0f; i++) {
+				float ph = fmodf(t * (1.5f + 0.13f * (float)i) + (float)i * 0.37f, 1.0f);
+				float dxp = cx + R * (-0.75f + 0.25f * (float)i), v = (dxp - cx) / R;
+				float dyp = rim + H * sqrtf(LM_MAX(1.0f - v * v, 0.0f)) + (TOM_H - rim) * ph * ph;
+				int qx = (int)(dxp * sx), qy = (int)(dyp * sy), r = (int)LM_MAX(1.8f * sx, 1.0f);
+				for (int py = qy - 2 * r; py <= qy + r; py++)
+					for (int px = qx - r; px <= qx + r; px++) {
+						int ex = px - qx, ey = py < qy ? (py - qy) / 2 : py - qy;
+						if (px >= 0 && px < w && py >= 0 && py < h && ex * ex + ey * ey <= r * r)
+							blend(&dst[(size_t)py * w + px], 0x7db8f0, 0.85f * over * b->wx_on);
+					}
+			}
+		}
 		for (int i = 0; i < 16; i++) {                  /* and the rain falls on him */
 			float x = fmodf((float)i * 53.0f + 7.0f, (float)TOM_W), y = fmodf(t * (210.0f + 9.0f * (float)(i % 5)) + (float)i * 71.0f, (float)FLOOR_ROW);
 			for (int k = 0; k < 11; k++) {
@@ -3913,6 +4038,21 @@ static bool pose_named(struct brain *b, const char *name)
 		b->spin = 0.6f;
 		return true;
 	}
+	if (!strncmp(name, "spill", 5)) {              /* spill-fall | spill-splash | spill-drip */
+		b->wx = WX_RAIN;
+		b->yaw = PI_F * 0.5f;
+		b->stand = 1.0f;
+		b->spill = 1.0f;
+		b->spill_t = 0.5f;
+		b->land_t = -1.0f;
+		if (strstr(name, "fall")) {
+			b->mode = G_FLY;
+			b->reach = 1.0f;
+		} else {
+			b->land_t = strstr(name, "drip") ? 1.9f : 0.22f;
+		}
+		return true;
+	}
 	if (!strncmp(name, "rain", 4)) {               /* rain-walk | rain-two | rain-tail | rain-tail-left */
 		b->wx = WX_RAIN;
 		b->wx_on = 1.0f;
@@ -3924,6 +4064,7 @@ static bool pose_named(struct brain *b, const char *name)
 			b->tail = 1.0f;
 			b->fight = 0.1f;
 			b->hiss = 0.0f;
+			b->fill = strstr(name, "half") ? 0.55f : strstr(name, "full") ? 1.0f : 0.0f;
 		} else {
 			b->yaw = PI_F * 0.5f;
 			b->stand = b->walk = 1.0f;
@@ -4449,6 +4590,21 @@ static int selftest(void)
 			brain_step(&b, 1.0f / 30.0f);
 		}
 		CHECK(b.wx_on == 1.0f && b.two == 0.0f);
+		CHECK(b.fill > 0.02f && b.fill < 0.2f);         /* it has begun to fill */
+		for (int i = 0; i < 30 * 16; i++) {
+			brain_carry(&b, 900.0f, 300.0f, true);
+			brain_step(&b, 1.0f / 30.0f);
+		}
+		CHECK(b.fill == 1.0f);
+		brain_drop(&b);
+		brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.fill == 0.0f && b.spill == 1.0f);       /* it comes down with him */
+		bool landed = false;
+		for (int i = 0; i < 30 * 15; i++) {
+			brain_step(&b, 1.0f / 30.0f);
+			landed = landed || (b.spill > 0.0f && b.land_t > 0.0f);
+		}
+		CHECK(landed && b.spill == 0.0f);
 		for (int wet = 0; wet < 2; wet++) {
 			int walks = 0, upright = 0;
 			brain_init(&b, 5, 2000.0f);
@@ -4463,6 +4619,19 @@ static int selftest(void)
 			}
 			CHECK(walks > 10 && (wet ? upright > 0 && upright < walks : upright == 0));
 		}
+	}
+	for (int side = 0; side < 2; side++) {  /* he eats from the side he comes from, facing the bowl */
+		struct brain b;
+		brain_init(&b, 9, 2000.0f);
+		b.x = side ? 1500.0f : 150.0f;
+		b.food_x = 900.0f;
+		for (int i = 0; i < 30 * 180 && b.state != T_EAT; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.state == T_EAT && b.food_left == (side == 1));
+		for (int i = 0; i < 30 * 4; i++)
+			brain_step(&b, 1.0f / 30.0f);
+		CHECK(b.state == T_EAT && (sinf(b.yaw) < 0.0f) == (side == 1) && b.eat > 0.3f);
+		CHECK(fabsf(b.x + TOM_W * 0.5f - (900.0f + (side ? 88.0f : -88.0f))) < 2.0f);
 	}
 	{       /* taken by the tail: head down, a yowl, he thrashes in bursts with hisses; let go he runs off and will not be stroked for a while */
 		struct brain b;

@@ -472,23 +472,6 @@ static void put(int x, int y, float r, float g, float b, float cov)
 	p->a = cov + p->a * (1.0f - cov);
 }
 
-/* `grow` > 0 = the dark rim pass (every shape a little bigger and in the rim colour). */
-static void ell(float cx, float cy, float rx, float ry, float rot, const float *col, float grow)
-{
-	float rr = grow > 0.0f ? 0.2f : 1.0f;
-	float c = cosf(rot), s = sinf(rot), ex = rx + grow, ey = ry + grow;
-	float ext = LM_MAX(ex, ey) + 1.0f;
-	for (int y = (int)(cy - ext); y <= (int)(cy + ext); y++)
-		for (int x = (int)(cx - ext); x <= (int)(cx + ext); x++) {
-			float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
-			float u = (dx * c + dy * s) / ex, v = (-dx * s + dy * c) / ey;
-			float d = sqrtf(u * u + v * v);
-			float cov = (1.0f - d) * LM_MIN(ex, ey) + 0.5f;
-			if (cov > 0.0f)
-				put(x, y, col[0] * (grow > 0.0f ? rr : 1.0f), col[1] * (grow > 0.0f ? rr : 1.0f), col[2] * (grow > 0.0f ? rr : 1.0f), cov);
-		}
-}
-
 static void cap(float x0, float y0, float x1, float y1, float r0, float r1, const float *col, float grow)
 {
 	float minx = LM_MIN(x0, x1) - LM_MAX(r0, r1) - grow - 1.0f, maxx = LM_MAX(x0, x1) + LM_MAX(r0, r1) + grow + 1.0f;
@@ -510,111 +493,222 @@ static void cap(float x0, float y0, float x1, float y1, float r0, float r1, cons
 static const float COATS[3][2][3] = { { { 0.58f, 0.52f, 0.46f }, { 0.80f, 0.74f, 0.68f } }, { { 0.50f, 0.53f, 0.58f }, { 0.78f, 0.80f, 0.84f } }, { { 0.90f, 0.87f, 0.82f }, { 0.98f, 0.95f, 0.92f } } };
 static const float PINK[3] = { 0.93f, 0.62f, 0.66f }, DARK[3] = { 0.10f, 0.08f, 0.08f }, WHITE[3] = { 0.95f, 0.95f, 0.95f };
 
-/* The front half sits up on the hind legs: its parts are turned about the hind feet by g_a (a negative angle lifts the head). */
-static float g_px, g_py, g_a, g_c, g_s;
-
-static void tr(float *x, float *y)
-{
-	float dx = *x - g_px, dy = *y - g_py;
-	*x = g_px + dx * g_c - dy * g_s;
-	*y = g_py + dx * g_s + dy * g_c;
-}
-
-static void ellr(float cx, float cy, float rx, float ry, float rot, const float *col, float grow)
-{
-	tr(&cx, &cy);
-	ell(cx, cy, rx, ry, rot + g_a, col, grow);
-}
-
-static void capr(float x0, float y0, float x1, float y1, float r0, float r1, const float *col, float grow)
-{
-	tr(&x0, &y0);
-	tr(&x1, &y1);
-	cap(x0, y0, x1, y1, r0, r1, col, grow);
-}
-
 #define SIT_TILT 0.42f                                  /* how far up it rears (radians) */
 
-/* One pass of the mouse facing right, the feet on row `gy`. */
-static void draw_pass(const struct mouse *m, float grow, float t)
+/*
+ * The mouse is a few ellipsoids in space (x along it, y up from its feet, z towards the viewer; pixels), looked at from a little in front and a little above:
+ * every part is met by the pixels' rays in closed form, the nearest hit wins (a depth buffer of SS x SS samples a pixel) and is lit.
+ */
+#define SS 3
+#define YAW3 0.48f
+#define PITCH3 0.17f
+
+enum { MAT_FUR, MAT_BODY, MAT_SKIN, MAT_EAR, MAT_EYE, MAT_DAZED };
+
+struct sample { float z, r, g, b; };
+static struct sample g_smp[H * SS][W * SS];
+static float g_cyaw, g_syaw, g_cpit, g_spit, g_base;
+
+static void to_view(const float p[3], float out[3])
+{
+	float x = p[0] - 48.0f, z1 = p[2] * g_cyaw + x * g_syaw;
+	out[0] = x * g_cyaw - p[2] * g_syaw;
+	out[1] = p[1] * g_cpit - z1 * g_spit;
+	out[2] = z1 * g_cpit + p[1] * g_spit;
+}
+
+static void from_view(const float v[3], float out[3])
+{
+	float y = v[1] * g_cpit + v[2] * g_spit, z1 = v[2] * g_cpit - v[1] * g_spit;
+	out[0] = v[0] * g_cyaw + z1 * g_syaw;
+	out[1] = y;
+	out[2] = z1 * g_cyaw - v[0] * g_syaw;
+}
+
+/* One ellipsoid: middle (cx, cy, cz), half axes, turned by `rot` in the x-y plane. */
+static void solid(float cx, float cy, float cz, float rx, float ry, float rz, float rot, int mat, const float *col, const float *col2)
+{
+	float mid[3] = { cx, cy, cz }, vm[3];
+	to_view(mid, vm);
+	float ext = LM_MAX(rx, LM_MAX(ry, rz)) + 1.0f, c = cosf(rot), s = sinf(rot);
+	float scx = 48.0f + vm[0], scy = g_base - vm[1];
+	int x0 = LM_MAX((int)((scx - ext) * SS), 0), x1 = LM_MIN((int)((scx + ext) * SS), W * SS - 1);
+	int y0 = LM_MAX((int)((scy - ext) * SS), 0), y1 = LM_MIN((int)((scy + ext) * SS), H * SS - 1);
+	float dv[3] = { 0.0f, 0.0f, -1.0f }, dm[3];
+	from_view(dv, dm);
+	float d[3] = { (dm[0] * c + dm[1] * s) / rx, (-dm[0] * s + dm[1] * c) / ry, dm[2] / rz };
+	float A = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+	for (int py = y0; py <= y1; py++)
+		for (int px = x0; px <= x1; px++) {
+			float ov[3] = { ((float)px + 0.5f) / SS - 48.0f, g_base - ((float)py + 0.5f) / SS, 200.0f }, om[3];
+			from_view(ov, om);
+			float qx = om[0] + 48.0f - cx, qy = om[1] - cy, qz = om[2] - cz;
+			float o[3] = { (qx * c + qy * s) / rx, (-qx * s + qy * c) / ry, qz / rz };
+			float B = o[0] * d[0] + o[1] * d[1] + o[2] * d[2], C = o[0] * o[0] + o[1] * o[1] + o[2] * o[2] - 1.0f, D = B * B - A * C;
+			if (D < 0.0f)
+				continue;
+			float t = (-B - sqrtf(D)) / A, depth = 200.0f - t;
+			struct sample *out = &g_smp[py][px];
+			if (depth <= out->z)
+				continue;
+			float l[3] = { o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t };
+			float ln[3] = { l[0] / rx, l[1] / ry, l[2] / rz };
+			float nm[3] = { ln[0] * c - ln[1] * s, ln[0] * s + ln[1] * c, ln[2] }, n[3];
+			float z1 = nm[2] * g_cyaw + nm[0] * g_syaw;
+			n[0] = nm[0] * g_cyaw - nm[2] * g_syaw;
+			n[1] = nm[1] * g_cpit - z1 * g_spit;
+			n[2] = z1 * g_cpit + nm[1] * g_spit;
+			float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+			n[0] /= len, n[1] /= len, n[2] /= len;
+			const float *base = col;
+			float mix = 0.0f, shine = 0.10f, gloss = 8.0f, grain = 1.0f;
+			switch (mat) {
+			case MAT_BODY:                                  /* the belly is lighter, with no line between */
+				mix = LM_CLAMP((-l[1] - 0.20f) * 2.2f, 0.0f, 1.0f);
+				grain = 0.94f + 0.06f * sinf(l[0] * 23.0f + sinf(l[1] * 17.0f) * 2.0f + l[2] * 9.0f);
+				break;
+			case MAT_FUR:
+				grain = 0.95f + 0.05f * sinf(l[0] * 19.0f + l[1] * 13.0f);
+				break;
+			case MAT_EAR:                                   /* pink inside, on the side that is seen */
+				mix = LM_CLAMP((0.62f - l[0] * l[0] - l[1] * l[1]) * 5.0f, 0.0f, 1.0f);
+				break;
+			case MAT_SKIN:
+				shine = 0.22f;
+				break;
+			case MAT_EYE:
+				shine = 0.95f, gloss = 40.0f;
+				break;
+			case MAT_DAZED:
+				mix = fabsf(fabsf(l[0]) - fabsf(l[1])) < 0.28f ? 0.0f : 1.0f;
+				break;
+			}
+			float diff = LM_MAX(-0.42f * n[0] + 0.72f * n[1] + 0.55f * n[2], 0.0f);
+			float hz = LM_MAX(-0.24f * n[0] + 0.41f * n[1] + 0.88f * n[2], 0.0f), spec = shine * powf(hz, gloss);
+			float lit = (0.40f + 0.72f * diff) * grain * (0.55f + 0.45f * LM_MIN(n[2] * 2.2f + 0.25f, 1.0f));       /* (darker where it turns away: the outline) */
+			out->z = depth;
+			out->r = (base[0] + (col2[0] - base[0]) * mix) * lit + spec;
+			out->g = (base[1] + (col2[1] - base[1]) * mix) * lit + spec;
+			out->b = (base[2] + (col2[2] - base[2]) * mix) * lit + spec;
+		}
+}
+
+/* The same by the picture's own measures (x right, y DOWN), the front half turned up about the hind feet by `a` when it rears. */
+static float g_gy, g_px, g_py, g_a;
+
+static void part(bool rears, float x, float y, float z, float rx, float ry, float rz, float rot, int mat, const float *col, const float *col2)
+{
+	if (rears) {
+		float dx = x - g_px, dy = y - g_py, c = cosf(g_a), s = sinf(g_a);
+		x = g_px + dx * c - dy * s;
+		y = g_py + dx * s + dy * c;
+		rot += g_a;
+	}
+	solid(x, g_gy - y, z, rx, ry, rz, -rot, mat, col, col2);
+}
+
+static void whisker(float x0, float y0, float z0, float x1, float y1, float z1)
+{
+	float c = cosf(g_a), s = sinf(g_a), e[2][3] = { { x0, y0, z0 }, { x1, y1, z1 } }, p[2][2];
+	for (int i = 0; i < 2; i++) {
+		float dx = e[i][0] - g_px, dy = e[i][1] - g_py, v[3];
+		float q[3] = { g_px + dx * c - dy * s, g_gy - (g_py + dx * s + dy * c), e[i][2] };
+		to_view(q, v);
+		p[i][0] = 48.0f + v[0];
+		p[i][1] = g_base - v[1];
+	}
+	cap(p[0][0], p[0][1], p[1][0], p[1][1], 0.35f, 0.3f, WHITE, 0.0f);
+}
+
+/* The mouse facing right, the feet on row GY, into g_img. */
+static void draw_mouse(const struct mouse *m, float t)
 {
 	const float *FUR = COATS[m->coat % 3][0], *BELLY = COATS[m->coat % 3][1];
-	const float FARPINK[3] = { PINK[0] * 0.8f, PINK[1] * 0.75f, PINK[2] * 0.75f };
-	const float FAR[3] = { FUR[0] * 0.82f, FUR[1] * 0.82f, FUR[2] * 0.82f };
 	float run = m->run, nib = m->nib, up = m->up, ph = m->phase;
 	bool held = m->state == M_HELD;
-	float lift = held ? 9.0f : 0.0f;                       /* a mouse that hangs: its feet are off the ground */
-	float gy = (float)GY - lift;
+	float gy = (float)GY - (held ? 9.0f : 0.0f);
 	float bounce = run > 0.2f ? fabsf(sinf(ph)) * 2.0f * run : 0.0f;
 	float bx = 44.0f, by = gy - 12.0f - bounce + nib * 2.0f;
-	float hx = 71.0f + run * 4.0f - nib * 3.0f, hy = by - 3.0f + nib * 9.0f - run * 2.0f;
+	float hx = 69.0f + run * 4.0f - nib * 3.0f, hy = by - 3.0f + nib * 9.0f - run * 2.0f;
 	float sw = held ? m->swing : 0.0f;
 	bool sniff = m->state == M_SIT || m->alert > 0.3f;
 	float twitch = sniff ? sinf(t * 31.0f) : (nib > 0.2f ? sinf(t * 22.0f) : 0.0f);   /* the nose and the whiskers never keep still */
+	g_cyaw = cosf(YAW3), g_syaw = sinf(YAW3), g_cpit = cosf(PITCH3), g_spit = sinf(PITCH3);
+	g_gy = gy;
+	g_base = gy - 2.5f;
 	g_px = 32.0f;
 	g_py = gy;
 	g_a = -up * SIT_TILT;
-	g_c = cosf(g_a);
-	g_s = sinf(g_a);
-	/* tail: long, thin and bare, trailing */
-	{
-		float px = bx - 24.0f, py = by + 4.0f;
-		float lastx = px, lasty = py;
-		for (int i = 1; i <= 14; i++) {
-			float k = (float)i / 14.0f;
-			float wave = sinf(ph * 0.5f + k * 5.0f + t * 2.0f * (1.0f + run)) * (1.5f + 3.0f * k) * (held ? 1.4f : 1.0f);
-			float x = px - (float)i * 1.3f * (1.0f - 0.2f * run) + sw * k * 10.0f;
-			float y = held ? py + (float)i * 1.5f + wave * 0.35f : LM_MIN(py + (float)i * 0.4f + wave * (run > 0.3f ? 0.5f : 1.0f) - run * 4.0f * k, gy);
-			cap(lastx, lasty, x, y, 1.7f - 0.9f * (k - 1.0f / 14.0f), 1.7f - 0.9f * k, PINK, grow);
-			lastx = x;
-			lasty = y;
-		}
+	for (int y = 0; y < H * SS; y++)
+		for (int x = 0; x < W * SS; x++)
+			g_smp[y][x].z = -1e9f;
+	/* tail: long, thin and bare, trailing in a curve */
+	float lx0 = bx - 23.0f, ly0 = by + 4.0f;
+	for (int i = 1; i <= 34; i++) {
+		float k = (float)i / 34.0f, n = k * 14.0f;
+		float wave = sinf(ph * 0.5f + k * 5.0f + t * 2.0f * (1.0f + run)) * (1.5f + 3.0f * k) * (held ? 1.4f : 1.0f);
+		float x = lx0 - n * 1.3f * (1.0f - 0.2f * run) + sw * k * 10.0f;
+		float y = held ? ly0 + n * 1.5f + wave * 0.35f : LM_MIN(ly0 + n * 0.4f + wave * (run > 0.3f ? 0.5f : 1.0f) - run * 4.0f * k, gy - 1.0f);
+		float r = 1.9f - 1.0f * k;
+		part(false, x, y, 7.0f * sinf(k * 2.6f), r, r, r, 0.0f, MAT_SKIN, PINK, PINK);
 	}
-	/* hind feet: long and flat; the front paws are tiny (at the chest when it rears or nibbles, else on the ground) */
+	/* feet: the hind ones long and flat; the front paws are tiny (at the chest when it rears, at the mouth when it nibbles, else on the ground) */
 	for (int i = 0; i < 4; i++) {
-		float side = i < 2 ? 1.0f : 0.0f;               /* front or back pair */
-		float far_ = (i & 1) ? 0.0f : 1.0f;
-		float off = sinf(ph + (side > 0.5f ? 0.0f : PI_F) + far_ * 1.2f) * run * 8.0f;
-		float lx = (side > 0.5f ? 62.0f : 29.0f) + off + (far_ > 0.5f ? 4.0f : 0.0f);
-		float ly = gy - 1.0f - (held ? -3.0f : (off > 0.0f ? off * 0.25f : 0.0f));
-		if (side < 0.5f) {
-			ell(lx + 1.5f, ly, 6.2f, 2.4f, 0.0f, far_ > 0.5f ? PINK : FUR, grow);
-		} else if (nib > 0.2f) {
-			ell(hx - 4.0f + (far_ > 0.5f ? 3.0f : 0.0f), by + 3.0f, 3.0f, 2.4f, 0.0f, far_ > 0.5f ? PINK : FUR, grow);      /* the fore paws are at the mouth */
-		} else if (up > 0.25f) {
-			ellr(bx + 17.0f + (far_ > 0.5f ? 3.0f : 0.0f), by + 3.0f, 3.0f, 2.4f, 0.0f, far_ > 0.5f ? PINK : FUR, grow);   /* held up at the chest */
-		} else {
-			ell(lx, ly, 3.4f, 2.2f, 0.0f, far_ > 0.5f ? PINK : FUR, grow);
-		}
+		bool front = i < 2, far_ = !(i & 1);
+		float z = far_ ? -8.0f : 8.5f;
+		float off = sinf(ph + (front ? 0.0f : PI_F) + (far_ ? 1.2f : 0.0f)) * run * 8.0f;
+		float lx = (front ? 60.0f : 30.0f) + off;
+		float ly = gy - 2.0f - (held ? -3.0f : (off > 0.0f ? off * 0.25f : 0.0f));
+		if (!front)
+			part(false, lx + 1.5f, ly, z, 6.5f, 2.3f, 2.8f, 0.0f, MAT_SKIN, PINK, PINK);
+		else if (nib > 0.2f)
+			part(false, hx + 1.0f, by + 5.0f, z * 0.6f, 3.0f, 2.5f, 2.5f, 0.0f, MAT_SKIN, PINK, PINK);
+		else if (up > 0.25f)
+			part(true, bx + 22.0f, by + 5.0f, z * 0.9f, 3.0f, 2.6f, 2.5f, 0.0f, MAT_SKIN, PINK, PINK);
+		else
+			part(false, lx, ly, z, 3.6f, 2.2f, 2.5f, 0.0f, MAT_SKIN, PINK, PINK);
 	}
-	/* body: a round rump and a narrower chest (a pear) */
-	ellr(bx - 6.0f, by + 0.5f, 19.5f + run * 2.0f, 13.0f - run * 1.5f, sw * 0.4f, FUR, grow);
-	ellr(bx + 12.0f, by + 1.5f, 14.5f + run * 2.0f, 10.5f - run * 1.2f, 0.0f, FUR, grow);
-	if (grow == 0.0f)
-		ellr(bx + 2.0f, by + 7.0f, 17.0f, 4.5f, 0.0f, BELLY, 0.0f);
-	/* head: a small skull and a pointed snout; big round ears, the far one darker */
-	ellr(hx - 1.0f, hy, 10.0f, 8.5f, 0.0f, FUR, grow);
-	capr(hx + 3.0f, hy + 1.5f, hx + 17.0f, hy + 3.5f + nib * 0.5f, 6.4f, 2.3f, FUR, grow);
-	float ear = sinf(t * 1.3f) > 0.97f ? 0.35f : 0.0f;                                   /* (now and then an ear flicks) */
-	ellr(hx + 4.0f, hy - 9.0f, 6.0f, 7.0f, 0.2f, FAR, grow);
-	ellr(hx - 7.0f, hy - 8.5f + ear * 3.0f, 8.0f, 9.0f, -0.15f - ear, FUR, grow);
-	if (grow == 0.0f) {
-		ellr(hx + 4.0f, hy - 9.0f, 2.6f, 3.6f, 0.2f, FARPINK, 0.0f);
-		ellr(hx - 7.0f, hy - 8.5f + ear * 3.0f, 5.2f, 6.2f, -0.15f - ear, PINK, 0.0f);
-		ellr(hx + 18.5f, hy + 3.5f + nib + twitch * 0.5f, 2.3f, 2.0f, 0.0f, PINK, 0.0f);           /* the nose */
-		float ey = hy - 1.5f;
-		if (m->daze > 0.5f) {                                                      /* a dazed mouse: crossed eyes */
-			capr(hx + 4.0f, ey - 2.5f, hx + 8.0f, ey + 1.5f, 0.7f, 0.7f, DARK, 0.0f);
-			capr(hx + 8.0f, ey - 2.5f, hx + 4.0f, ey + 1.5f, 0.7f, 0.7f, DARK, 0.0f);
-		} else if (fmodf(t, 4.3f) < 0.12f) {                                       /* a blink */
-			capr(hx + 3.5f, ey, hx + 8.5f, ey, 0.7f, 0.7f, DARK, 0.0f);
-		} else {
-			ellr(hx + 6.0f, ey, 2.4f + up * 0.3f, 2.7f + up * 0.4f, 0.0f, DARK, 0.0f);
-			ellr(hx + 6.8f, ey - 1.0f, 0.9f, 0.9f, 0.0f, WHITE, 0.0f);
-		}
-		for (int i = -1; i <= 1; i++)                                              /* whiskers */
-			capr(hx + 13.5f, hy + 3.5f, hx + 26.0f, hy + 3.5f + (float)i * 4.5f + twitch * 1.4f * (float)(i + 2), 0.35f, 0.35f, WHITE, 0.0f);
+	/* the haunches, a round rump and a narrower chest */
+	part(false, 33.0f, by + 5.0f, 7.0f, 10.0f, 9.0f, 6.0f, 0.0f, MAT_FUR, FUR, FUR);
+	part(false, 33.0f, by + 5.0f, -7.0f, 10.0f, 9.0f, 6.0f, 0.0f, MAT_FUR, FUR, FUR);
+	part(true, bx - 6.0f, by + 0.5f, 0.0f, 19.5f + run * 2.0f, 13.0f - run * 1.5f, 12.5f, sw * 0.4f, MAT_BODY, FUR, BELLY);
+	part(true, bx + 12.0f, by + 1.5f, 0.0f, 14.5f + run * 2.0f, 10.5f - run * 1.2f, 9.5f, 0.0f, MAT_BODY, FUR, BELLY);
+	/* head, a pointed snout, the nose */
+	part(true, hx - 1.0f, hy, 0.0f, 10.5f, 9.0f, 8.5f, 0.0f, MAT_BODY, FUR, BELLY);
+	for (int i = 0; i <= 8; i++) {
+		float k = (float)i / 8.0f, r = 6.2f - 4.0f * k;
+		part(true, hx + 4.0f + 13.0f * k, hy + 1.5f + (2.0f + nib * 0.5f) * k, 0.0f, r, r, r, 0.0f, MAT_FUR, FUR, FUR);
 	}
+	part(true, hx + 19.0f, hy + 3.5f + nib + twitch * 0.5f, 0.0f, 2.4f, 2.2f, 2.4f, 0.0f, MAT_SKIN, PINK, PINK);
+	/* big round ears, thin, out to the sides (now and then one flicks) */
+	float ear = sinf(t * 1.3f) > 0.97f ? 0.35f : 0.0f;
+	part(true, hx - 1.0f, hy - 11.0f, -7.5f, 7.5f, 8.5f, 2.0f, 0.2f, MAT_EAR, FUR, PINK);
+	part(true, hx - 6.0f, hy - 10.0f + ear * 3.0f, 8.5f, 8.0f, 9.0f, 2.0f, -0.15f - ear, MAT_EAR, FUR, PINK);
+	bool blink = fmodf(t, 4.3f) < 0.12f;
+	for (int e = 0; e < 2; e++) {
+		float z = e ? 7.0f : -7.0f;
+		if (m->daze > 0.5f)
+			part(true, hx + 6.0f, hy - 2.0f, z, 3.2f, 3.2f, 2.6f, 0.0f, MAT_DAZED, DARK, FUR);
+		else
+			part(true, hx + 6.0f, hy - 2.0f, z, 2.5f + up * 0.3f, blink ? 0.6f : 2.8f + up * 0.4f, 2.4f, 0.0f, MAT_EYE, DARK, DARK);
+	}
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++) {
+			float r = 0.0f, g = 0.0f, b = 0.0f;
+			int n = 0;
+			for (int j = 0; j < SS * SS; j++) {
+				const struct sample *s = &g_smp[y * SS + j / SS][x * SS + j % SS];
+				if (s->z < -1e8f)
+					continue;
+				r += LM_MIN(s->r, 1.0f), g += LM_MIN(s->g, 1.0f), b += LM_MIN(s->b, 1.0f);
+				n++;
+			}
+			float k = 1.0f / (SS * SS);
+			g_img[y][x] = (struct pix){ r * k, g * k, b * k, (float)n * k };
+		}
+	for (int e = -1; e <= 1; e += 2)
+		for (int i = -1; i <= 1; i++)
+			whisker(hx + 14.0f, hy + 3.5f, (float)e * 2.5f, hx + 23.0f, hy + 3.5f + (float)i * 4.5f + twitch * 1.4f * (float)(i + 2), (float)e * 12.0f);
 }
 
 /* Paints the mouse into `dst` (W x H, premultiplied ARGB); dir < 0 faces left. */
@@ -622,8 +716,7 @@ static void draw(const struct mouse *m, uint32_t *dst, int stride)
 {
 	memset(g_img, 0, sizeof(g_img));
 	float t = m->clock;
-	draw_pass(m, 1.2f, t);
-	draw_pass(m, 0.0f, t);
+	draw_mouse(m, t);
 	for (int y = 0; y < H; y++)
 		for (int x = 0; x < W; x++) {
 			const struct pix *p = &g_img[y][m->dir < 0.0f ? W - 1 - x : x];

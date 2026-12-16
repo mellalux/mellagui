@@ -17,11 +17,14 @@
  *
  * Usage: mellagui-mouse [--seed N] | --selftest | --shot FILE.ppm POSE   ($MELLAGUI_MOUSE_DUMP: a line for the tests; $MELLAGUI_MOUSE_CALM: it never notices a cat)
  */
+#include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -43,6 +46,7 @@
 #define LEDGE_MAX 24
 #define CAT_MAX 12
 #define NONE (-1000.0f)
+#define FOOD_STAND 58.0f                /* its middle from the bowl's while it eats */
 #define NOTICE_FAST 420.0f              /* how far a running cat is seen ... */
 #define NOTICE_SLOW 300.0f              /* ... and a stalking one */
 
@@ -68,6 +72,8 @@ struct mouse {
 	float clock;                    /* seconds since it was born */
 	float span;
 	float hole;                     /* where the mouse hole is (the middle along the floor), 0 none */
+	float food;                     /* the middle of the cats' food bowl while there is food in it, 0 none */
+	bool food_go, eating;           /* on its way to the bowl; nibbling at it */
 	float now;                      /* the clock `crowd` is stamped with */
 	struct ledge ledge[LEDGE_MAX];
 	int nledge;
@@ -241,7 +247,14 @@ static void pick_next(struct mouse *m)
 {
 	float r = rnd(m);
 	m->wait = 0.6f + 1.8f * rnd(m);
-	if (r < 0.55f) {                                            /* a dart: a short quick run, then it freezes and sniffs */
+	m->food_go = m->eating = false;
+	if (m->food > 0.0f && m->on == 0 && rnd(m) < 0.6f) {        /* there is food in the cats' bowl: to the near side of it */
+		m->target = m->food + (mid_of(m) < m->food ? -FOOD_STAND : FOOD_STAND);
+		if (m->target < 30.0f)
+			m->target = m->food + FOOD_STAND;
+		m->food_go = true;
+		enter(m, M_RUN);
+	} else if (r < 0.55f) {                                            /* a dart: a short quick run, then it freezes and sniffs */
 		float lo, hi, mid = mid_of(m);
 		range_of(m, &lo, &hi);
 		float way = rnd(m) < 0.7f ? m->dir : -m->dir;           /* (it goes on the way it faces more often than not) */
@@ -304,6 +317,7 @@ static void flee_start(struct mouse *m, float away)
 {
 	m->dir = flee_way(m, away);
 	m->alert = 1.0f;
+	m->food_go = m->eating = false;
 	m->squeaks++;
 	enter(m, M_FLEE);
 }
@@ -395,7 +409,7 @@ static void step(struct mouse *m, float dt)
 		m->run = toward(m->run, 0.0f, dt * 6.0f);
 		m->nib = toward(m->nib, 1.0f, dt * 5.0f);
 		m->phase += dt * 22.0f;
-		if (m->time >= m->wait) {
+		if (m->time >= m->wait || (m->eating && m->food <= 0.0f)) {
 			m->nib = 0.0f;
 			pick_next(m);
 		}
@@ -407,7 +421,14 @@ static void step(struct mouse *m, float dt)
 		m->x += m->dir * stepx;
 		m->run = toward(m->run, 0.55f, dt * 6.0f);
 		m->phase += stepx * 0.42f;                              /* (little legs: a quick patter) */
-		if (left < 2.0f) {
+		if (left < 2.0f && m->food_go && m->food > 0.0f) {
+			m->dir = m->food >= mid_of(m) ? 1.0f : -1.0f;
+			m->food_go = false;
+			m->eating = true;
+			m->wait = 3.0f + 4.0f * rnd(m);
+			enter(m, M_NIBBLE);
+		} else if (left < 2.0f) {
+			m->food_go = false;
 			m->wait = 0.8f + 1.8f * rnd(m);
 			enter(m, M_SIT);
 		}
@@ -904,6 +925,32 @@ static void on_crowd(struct wlwin *w, const char *list)
 	a->m.now = (float)(now_s() - a->t0);
 }
 
+/* The cats' food bowl (client/tombowl.h): where there is food in it, and while the mouse eats the file that makes it less. */
+static void bowl_look(struct mouse *m)
+{
+	const char *dir = getenv("XDG_RUNTIME_DIR"), *disp = getenv("WAYLAND_DISPLAY");
+	char path[PATH_MAX];
+	m->food = 0.0f;
+	if (!dir || !disp || strchr(disp, '/'))
+		return;
+	snprintf(path, sizeof(path), "%s/mellagui-bowl.%s.food", dir, disp);
+	FILE *f = fopen(path, "re");
+	if (!f)
+		return;
+	int at = 0;
+	if (fscanf(f, "%d", &at) == 1 && at > 0)
+		m->food = (float)at;
+	fclose(f);
+	if (m->food <= 0.0f || m->state != M_NIBBLE || !m->eating)
+		return;
+	snprintf(path, sizeof(path), "%s/mellagui-bowl.%s.eat", dir, disp);
+	int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+	if (fd < 0)
+		return;
+	futimens(fd, NULL);
+	close(fd);
+}
+
 static void on_held(struct wlwin *w, bool on, int x, int y)
 {
 	struct app *a = w->data;
@@ -915,6 +962,7 @@ static void on_held(struct wlwin *w, bool on, int x, int y)
 			if (a->sound)
 				lm_squeak_play(m->rng);                     /* "eek!" */
 			m->state = M_HELD;
+			m->food_go = m->eating = false;
 			m->on = 0;
 			m->swing = 0.0f;
 			m->alert = 0.0f;
@@ -1047,6 +1095,7 @@ static int run(uint32_t seed)
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
 	int state = -1;
+	double bowl_at = 0.0;
 	while (!g_end && wlwin_step(&a.win, a.screen_off || a.hidden ? 1000 : a.born && a.m.state != M_SIT ? 25 : 60)) {
 		double now = now_s();
 		float dt = (float)(now - a.last);
@@ -1063,6 +1112,10 @@ static int run(uint32_t seed)
 		if (a.screen_off || a.hidden)
 			continue;
 		dt = LM_MIN(dt, 0.1f);
+		if (now - bowl_at >= 0.7) {
+			bowl_at = now;
+			bowl_look(&a.m);
+		}
 		for (float left = dt; left > 0.0f; left -= 1.0f / 60.0f)
 			step(&a.m, LM_MIN(left, 1.0f / 60.0f));
 		if (a.m.squeaks != a.squeaked) {
@@ -1279,6 +1332,22 @@ static int selftest(void)
 			step(&m, 1.0f / 60.0f);
 		}
 		CHECK(m.gone);
+	}
+	/* food in the cats' bowl: it comes and eats, facing the bowl, and leaves off when the bowl is empty */
+	{
+		struct mouse m;
+		memset(&m, 0, sizeof(m));
+		m.span = 1920.0f;
+		m.rng = 11;
+		m.x = 1200.0f;
+		m.food = 500.0f;
+		for (int i = 0; i < 60 * 120 && !(m.state == M_NIBBLE && m.eating); i++)
+			step(&m, 1.0f / 60.0f);
+		CHECK(m.state == M_NIBBLE && m.eating && fabsf(fabsf(mid_of(&m) - 500.0f) - FOOD_STAND) < 4.0f);
+		CHECK(m.dir == (mid_of(&m) < 500.0f ? 1.0f : -1.0f));
+		m.food = 0.0f;
+		step(&m, 1.0f / 60.0f);
+		CHECK(!m.eating);
 	}
 	/* a mouse taken by its back does not move by itself; put down it is dazed, and then goes on */
 	{

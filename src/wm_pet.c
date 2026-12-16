@@ -36,7 +36,14 @@
 bool win_is_pet(const struct lm_window *w)
 {
     return w->app_id && (!strcmp(w->app_id, "mellagui.tom") || !strcmp(w->app_id, "mellagui.mouse") || !strcmp(w->app_id, "mellagui.mousehole") ||
-                         !strcmp(w->app_id, "mellagui.disco") || !strcmp(w->app_id, "mellagui.tree") || !strcmp(w->app_id, "mellagui.bowl"));
+                         !strcmp(w->app_id, "mellagui.disco") || !strcmp(w->app_id, "mellagui.tree") || !strcmp(w->app_id, "mellagui.bowl") ||
+                         !strcmp(w->app_id, "mellagui.snow"));
+}
+
+/* The snow that lies on the floor (app id "mellagui.snow", client/tomsnow.h): a picture as wide as the floor, under the cats. */
+static bool win_is_snow(const struct lm_window *w)
+{
+    return w->app_id && !strcmp(w->app_id, "mellagui.snow");
 }
 
 /* The disco ball (app id "mellagui.disco", the equalizer's): painted over everything like a cat, hanging from the top of the first screen, under the panel,
@@ -88,6 +95,14 @@ int lm_wm_tom_span(const struct lm_wm *wm)
     return wm && floor_of(wm, &x, &width, &y) ? width : 0;
 }
 
+/* How tall the window of the falling snow (client/tomsnow.h) is: the floor's screen, under the panel. */
+int lm_wm_tom_snow(const struct lm_wm *wm)
+{
+    int32_t x, width, y;
+    struct lm_output *o = wm && floor_of(wm, &x, &width, &y) ? lm_output_primary(wm->srv) : NULL;
+    return o ? LM_MAX(o->height - LM_PANEL_HEIGHT, 100) : 0;
+}
+
 /* "X0,X1,TOP": the ends of the row of icons of the dock that is out (along the floor) and how high their tops are above it; "0,0,0" without one. */
 void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n)
 {
@@ -110,7 +125,7 @@ void lm_wm_tom_dock(const struct lm_wm *wm, char *out, size_t n)
 
 #define PET_MAX 10                      /* cats at once: one more is asked to close as it comes */
 #define MOUSE_MAX 3                     /* mice at once (the same) */
-#define PET_ALL (PET_MAX + MOUSE_MAX + 4)          /* (+ the mouse hole, the disco ball, the Christmas tree and the food bowl) */
+#define PET_ALL (PET_MAX + MOUSE_MAX + 5)          /* (+ the mouse hole, the disco ball, the Christmas tree, the food bowl and the snow) */
 #define CATCH_REACH 130                 /* a pounce gets a mouse whose middle is this near his middle along the floor ... */
 #define CATCH_UP 80                     /* ... and no higher or lower than this */
 #define HUNT_GAP_MS 9000                /* the hunt lets the next mouse out this long after one is caught or gone */
@@ -131,6 +146,7 @@ struct wm_pet {
     bool hang;                          /* he is at the disco ball (LM_PET_HANG): painted over it */
     bool tree;                          /* the Christmas tree or the food bowl (`hole` is set too: only painted, under the cats; a press where they take input is told to them) */
     bool bowl;                          /* ... the bowl */
+    bool snow;                          /* ... or the snow on the floor (`tree` and `hole` are set too) */
     bool disco;                         /* the disco ball (neither): it is only painted, at the top of the screen */
     uint32_t born_ms;                   /* when it was mapped (a mouse that is gone within 2 s was not hunted: not counted as one that got away) */
     bool placed;                        /* the program has said where it is (`place`): until then it is not painted (it would flash in the corner it is mapped at) */
@@ -171,6 +187,13 @@ static int pets(const struct lm_wm *wm, struct lm_window **out)
             struct lm_window *ball = out[i];
             memmove(out + i, out + i + 1, sizeof(out[0]) * (size_t)(n - i - 1));
             out[n - 1] = ball;
+            break;
+        }
+    for (int i = 1; i < n; i++)                         /* the snow is under all of them, whichever came first: the food bowl stands in front of it */
+        if (WIN(out[i])->pet->snow) {
+            struct lm_window *snow = out[i];
+            memmove(out + 1, out, sizeof(out[0]) * (size_t)i);
+            out[0] = snow;
             break;
         }
     for (int i = n - 1, end = n; i >= 0; i--)           /* ... except a cat that hangs from it */
@@ -283,11 +306,11 @@ static int free_sides(const struct lm_wm *wm, const struct lm_output *o, const s
 
 /* "id,wx,x0,x1,top,wr,bottom,sides;..." (menu.h `ledges`, for the cat that stands on window `stands`): for every ordinary window with room above it the stretches of its top that no window above covers. */
 /* Window `w`'s stretches of the line `status` (its status bar) or not (its top) into `out`; false when `out` is full. */
-static bool ledges_of(const struct lm_wm *wm, const struct lm_output *o, struct lm_window *w, bool status, char *out, size_t n, size_t *len, int *count)
+static bool ledges_of(const struct lm_wm *wm, const struct lm_output *o, struct lm_window *w, bool status, bool snow, char *out, size_t n, size_t *len, int *count)
 {
     struct lm_rect r = frame_outer(w);
     int id = WIN(w)->id | (status ? LM_PET_STATUS : 0), top = line_top(w, id);
-    if (top < o->y + LM_PANEL_HEIGHT + (status ? 0 : PET_HEADROOM) || top > o->y + o->height - 40 || (status ? w->height < STATUS_TALL : (w->states & LM_WINDOW_MAXIMIZED)))
+    if (top < o->y + LM_PANEL_HEIGHT + (status ? 0 : snow ? 6 : PET_HEADROOM) || top > o->y + o->height - 40 || (status ? w->height < STATUS_TALL : (w->states & LM_WINDOW_MAXIMIZED)))
         return true;                                            /* (a top with no room above it, or a maximized one: no footing) */
     struct { int a, b; } seg[8] = { { LM_MAX(r.x, o->x), LM_MIN(r.x + r.w, o->x + o->width) } };
     if (status) {                                               /* (the status bar: inside the window, not on its frame) */
@@ -305,7 +328,7 @@ static bool ledges_of(const struct lm_wm *wm, const struct lm_output *o, struct 
         if (!above || !shown_here(wm, c) || win_is_pet(c) || win_is_gadget(c) || win_is_desktop(c))
             continue;
         struct lm_rect q = frame_outer(c);
-        if (q.y >= top + 6 || q.y + q.h <= top - PET_STAND)
+        if (q.y >= top + 6 || q.y + q.h <= top - (snow ? 14 : PET_STAND))
             continue;
         for (int i = 0, was = ns; i < was; i++) {               /* cut [q.x, q.x + q.w) out of every stretch */
             int a = seg[i].a, b = seg[i].b;
@@ -321,7 +344,7 @@ static bool ledges_of(const struct lm_wm *wm, const struct lm_output *o, struct 
     }
     int sides = status ? 32 : free_sides(wm, o, w, &r);          /* (32: a status bar, no side of it is climbed to) */
     for (int i = 0; i < ns && *count < PET_LEDGES; i++) {
-        if (seg[i].b - seg[i].a < PET_NARROW)
+        if (seg[i].b - seg[i].a < (snow ? 24 : PET_NARROW))
             continue;
         int k = snprintf(out + *len, n - *len, "%d,%d,%d,%d,%d,%d,%d,%d;", id, r.x - o->x, seg[i].a - o->x, seg[i].b - o->x, o->y + o->height - top,
                          r.x + r.w - o->x, o->y + o->height - (r.y + r.h), sides);
@@ -336,7 +359,7 @@ static bool ledges_of(const struct lm_wm *wm, const struct lm_output *o, struct 
 }
 
 /* menu.h `ledges`: the tops of the windows first, then their status bars (when there is room for them in the list). */
-static void ledges_text(const struct lm_wm *wm, int stands, int lap, char *out, size_t n)
+static void ledges_text(const struct lm_wm *wm, int stands, int lap, bool snow, char *out, size_t n)
 {
     out[0] = 0;
     struct lm_output *o = wm->srv->backend ? lm_output_primary(wm->srv) : NULL;
@@ -354,11 +377,11 @@ static void ledges_text(const struct lm_wm *wm, int stands, int lap, char *out, 
             count++;
         }
     }
-    for (int status = 0; status < 2; status++)
+    for (int status = 0; status < (snow ? 1 : 2); status++)     /* (snow: every top that is seen, however little is over it) */
         lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link) {
             if (!shown_here(wm, w) || win_is_aux(w) || (w->states & LM_WINDOW_FULLSCREEN))
                 continue;
-            if (!ledges_of(wm, o, w, status, out, n, &len, &count))
+            if (!ledges_of(wm, o, w, status, snow, out, n, &len, &count))
                 return;
         }
     struct lm_window *on = perch_window(wm, stands);                /* no footing left on his window (too high, covered, maximized): still say */
@@ -725,12 +748,21 @@ void lm_wm_envelope_surface(struct lm_wm *wm, struct lm_surface *surface, int32_
     }
 }
 
+static int count_snows(const struct lm_wm *wm)
+{
+    struct lm_window *all[PET_ALL];
+    int k = 0;
+    for (int i = 0, n = pets(wm, all); i < n; i++)
+        k += WIN(all[i])->pet->snow;
+    return k;
+}
+
 static int count_props(const struct lm_wm *wm, bool bowl)
 {
     struct lm_window *all[PET_ALL];
     int k = 0;
     for (int i = 0, n = pets(wm, all); i < n; i++)
-        k += WIN(all[i])->pet->tree && WIN(all[i])->pet->bowl == bowl;
+        k += WIN(all[i])->pet->tree && !WIN(all[i])->pet->snow && WIN(all[i])->pet->bowl == bowl;
     return k;
 }
 
@@ -1351,7 +1383,7 @@ static void pet_tick(void *data)
             continue;
         }
         char now[sizeof(pet->ledges)];
-        ledges_text(wm, pet->on, pet->lap, now, sizeof(now));
+        ledges_text(wm, pet->on, pet->lap, pet->snow, now, sizeof(now));
         if (strcmp(now, pet->ledges)) {
             memcpy(pet->ledges, now, sizeof(pet->ledges));
             lm_menu_ledges(wm->srv, w->surface->resource->client, now);
@@ -1476,12 +1508,13 @@ void pet_map(struct lm_wm *wm, struct lm_window *w)
         pet->mouse = win_is_mouse(w);
         pet->born_ms = lm_now_msec32();
         pet->bowl = win_is_bowl(w);
-        pet->tree = win_is_tree(w) || pet->bowl;
+        pet->snow = win_is_snow(w);
+        pet->tree = win_is_tree(w) || pet->bowl || pet->snow;
         pet->hole = win_is_hole(w) || pet->tree;
         pet->disco = win_is_disco(w);
         if (pet->disco)
             pet->placed = true;                                 /* (it is placed by the compositor alone) */
-        pet->refused = pet->disco ? count_discos(wm) >= 1 : pet->tree ? count_props(wm, pet->bowl) >= 1 : pet->hole ? count_holes(wm) >= 1 : pet->mouse ? count_kind(wm, true) >= MOUSE_MAX : !pet_room(wm);
+        pet->refused = pet->disco ? count_discos(wm) >= 1 : pet->snow ? count_snows(wm) >= 1 : pet->tree ? count_props(wm, pet->bowl) >= 1 : pet->hole ? count_holes(wm) >= 1 : pet->mouse ? count_kind(wm, true) >= MOUSE_MAX : !pet_room(wm);
         w->mapped = true;
         if (pet->refused)
             lm_wm_window_close(w);

@@ -25746,6 +25746,13 @@ class TestMail(Base):
                 st[k] = [int(x) for x in rest.split()]
             elif k == 'abtn':
                 st.setdefault('abtn', []).append([int(x) for x in rest.split()][1:])
+            elif k == 'secbtn':
+                v_ = [int(x) for x in rest.split()]
+                st.setdefault(k, {})[v_[0]] = v_[1:]
+            elif k == 'ports':
+                st[k] = rest.split()
+            elif k in ('portfield', 'acctpick'):
+                st[k] = [int(x) for x in rest.split()]
             elif k in ('head', 'accadd', 'allrow'):
                 st[k] = [int(x) for x in rest.split()]
             elif k in ('state', 'cur', 'compose', 'accounts', 'card'):
@@ -25930,13 +25937,10 @@ class TestMail(Base):
         """The account card is reached through Settings: "Account..."."""
         self.click(*self.state()['rail_set'])
         st = self.wait(lambda s: 'stacct' in s and 'settings' in s)
-        self.click(*st['stacct'])
-        if int(self.state()['accounts']['n']) >= 2:                     # with several accounts "Edit..." asks which: the one in use
-            m = self.menu_wait()
-            ctl.click(m['entries'][int(self.state()['accounts']['cur'])]['x'], m['entries'][int(self.state()['accounts']['cur'])]['y'])
-            self.wait(lambda s: s['state']['prompt'] == 'account')
-            ctl.abs(500, 300)
-            time.sleep(0.3)
+        self.click(*st['stacct'])                                       # the card of the account in use, however many there are
+        self.wait(lambda s: s['state']['prompt'] in ('account', 'add'))         # (no account yet: the card for a new one)
+        ctl.abs(500, 300)
+        time.sleep(0.3)
 
     def click_msg(self, st, subject):
         m = [m for m in st['msgs'] if m['subject'] == subject][0]
@@ -29023,6 +29027,106 @@ esac
         msg, env = self.delivered()
         self.assertEqual(env, ['nobody@x.org', 'bob@x.org'])
         self.assertEqual(msg['From'].addresses[0].display_name, 'joe')
+
+    def test_the_usual_port_follows_the_security_buttons(self):
+        """Also a usual port that was saved with the account (a Gmail login writes host:587); a port of one's own stays."""
+        self.launch(size='1100x440', extra='smtp=smtp.example.org:587\nsmtp-security=starttls\n')
+        self.online()
+        self.account_button()
+        st = self.wait(lambda s: s['state']['prompt'] == 'account' and s['card']['tab'] == '0')
+        self.click(*st['outtab'])
+        st = self.wait(lambda s: s['card']['tab'] == '1' and s['ports'][1] == '587')
+        for button, port in ((0, '465'), (2, '25'), (1, '587'), (0, '465')):
+            self.click(*st['secbtn'][button])
+            st = self.wait(lambda s: s['ports'][1] == port, 3.0)
+            time.sleep(0.6)                                             # (not a double click)
+        self.click(*st['portfield'])
+        time.sleep(0.6)
+        self.chord(29, KEYCODES['a'])
+        self.typex('2525')
+        st = self.wait(lambda s: s['ports'][1] == '2525')
+        self.click(*st['secbtn'][1])
+        time.sleep(1.0)
+        self.assertEqual(self.state()['ports'][1], '2525')
+
+    def test_another_account_is_chosen_on_the_account_card(self):
+        port2 = self.server()
+        self.launch(size='1100x440', extra='\n[Second]\nid=two\nhost=127.0.0.1\nport=%d\nsecurity=plain\nuser=test\npass-cmd=echo secret\n' % port2)
+        self.online()
+
+        def choose(i):
+            time.sleep(0.6)
+            self.click(*self.state()['acctpick'])
+            m = self.menu_wait()
+            ctl.click(m['entries'][i]['x'], m['entries'][i]['y'])
+            time.sleep(0.3)
+            ctl.abs(500, 300)
+
+        self.account_button()
+        st = self.wait(lambda s: s['state']['prompt'] == 'account' and 'acctpick' in s)
+        self.click(*st['outtab'])
+        self.wait(lambda s: s['card']['tab'] == '1')
+        choose(1)                                                       # nothing changed: there at once, on the same page
+        st = self.wait(lambda s: s['state']['prompt'] == 'account' and s['accounts']['cur'] == '1' and s['card']['tab'] == '1')
+        time.sleep(0.6)
+        self.click(*st['portfield'])
+        time.sleep(0.6)
+        self.chord(29, KEYCODES['a'])
+        self.typex('2525')
+        self.wait(lambda s: s['ports'][1] == '2525')
+        choose(0)                                                       # an outgoing setting saves by itself: there at once
+        self.wait(lambda s: s['state']['prompt'] == 'account' and s['accounts']['cur'] == '0' and s['card']['tab'] == '1' and s['ports'][1] != '2525')
+        with open(self.conf) as f:
+            self.assertIn('smtp-port=2525\n', f.read().split('[Second]')[1])
+        time.sleep(0.6)
+        ctl.tap(104)                                                    # Page Up: the incoming page, the caret in the user name
+        self.wait(lambda s: s['card']['tab'] == '0')
+        self.typex('x')                                                 # an incoming setting does not: asked first
+        choose(1)
+        st = self.wait(lambda s: s['card']['err'] == '1')
+        self.assertEqual(st['accounts']['cur'], '0')
+        choose(1)                                                       # chosen again: the change is left
+        self.wait(lambda s: s['state']['prompt'] == 'account' and s['accounts']['cur'] == '1')
+        with open(self.conf) as f:
+            self.assertNotIn('testx', f.read())
+
+    def test_the_account_card_saves_without_the_save_button(self):
+        self.launch(size='1100x440')
+        self.online()
+
+        def conf():
+            with open(self.conf) as f:
+                return f.read()
+
+        def saved(line):
+            end = time.time() + 5
+            while time.time() < end and line not in conf():
+                time.sleep(0.05)
+            self.assertIn(line, conf())
+        self.account_button()
+        st = self.wait(lambda s: s['state']['prompt'] == 'account' and s['card']['tab'] == '0')
+        self.click(*st['tagsw'][4])                                     # a colour: saved at the click
+        saved('color=4\n')
+        time.sleep(0.6)
+        self.click(*st['outtab'])
+        st = self.wait(lambda s: s['card']['tab'] == '1')
+        time.sleep(0.6)
+        self.click(*st['portfield'])
+        time.sleep(0.6)
+        self.chord(29, KEYCODES['a'])
+        self.typex('2525')
+        self.wait(lambda s: s['ports'][1] == '2525')
+        time.sleep(0.5)
+        self.assertNotIn('2525', conf())                                # not while it is being typed ...
+        ctl.tap(15)                                                     # ... but when the caret leaves
+        saved('smtp-port=2525\n')
+        self.assertEqual(self.state()['state']['prompt'], 'account')
+        ctl.tap(15)                                                     # (the user name, then the sender's)
+        self.typex('jaan')                                              # the sender's name, and Escape right away: closing saves too
+        self.wait(lambda s: s['state']['prompt'] == 'account')
+        ctl.tap(1)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        saved('name=jaan\n')
 
     def test_the_servers_are_found_from_the_address(self):
         sp = self.smtp()

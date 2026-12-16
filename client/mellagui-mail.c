@@ -157,6 +157,11 @@ struct app {
     bool f_google;                      /* the card's fourth choice: Gmail through Google's own sign-in (the second field holds "client-id secret") */
     bool f_outlook;                     /* the simple card's third choice: Outlook / Microsoft (the second field holds the Application ID) */
     int edit_pending;                   /* the account to edit, chosen in a menu: its card opens once the menu is gone (-1: none) */
+    int edit_tab;                       /* ... and the page it opens at */
+    uint64_t f_snap;                    /* the incoming settings as the account card was opened: they are saved only with Save */
+    uint64_t f_soft, f_clicked;         /* what saves by itself as it was saved last, and its buttons as they were at the last look */
+    int f_blur;                         /* the page and the field the caret was in at the last look */
+    int f_leave;                        /* unsaved incoming settings were asked about once: 1 + the account chosen instead, -1 closing (0: not asked) */
     int c_acct;                         /* the account a message being written goes out through */
     char start_with[80];                /* "start-with=": the account that is opened at the start (empty: the one used last) */
     char send_from[80];                 /* "send-from=": the name of the account new messages go out through (empty: the one in use) */
@@ -3378,6 +3383,23 @@ static void card_auto(struct app *a)
     }
 }
 
+/* One of the security buttons of the shown page. A usual port goes with it, also one that was saved with the account; a port of one's own stays. */
+static void card_set_sec(struct app *a, int s)
+{
+    if (a->f_tab == 0)
+        a->f_sec = s;
+    else
+        a->f_ssec = s;
+    int i = a->f_tab == 0 ? AF_PORT : AF_SPORT;
+    char *b = af_buf(a, i, NULL);
+    bool usual = a->f_tab == 0 ? !strcmp(b, "993") || !strcmp(b, "143") : !strcmp(b, "465") || !strcmp(b, "587") || !strcmp(b, "25");
+    if (usual) {
+        a->f_own &= ~(1u << i);
+        snprintf(a->f_auto[i], sizeof(a->f_auto[i]), "%s", b);
+    }
+    card_auto(a);
+}
+
 /* The caret comes to field K of the shown page: an automatic value is selected, so that typing replaces it. */
 static void card_focus_enter(struct app *a)
 {
@@ -3389,6 +3411,45 @@ static void card_focus_enter(struct app *a)
 static bool port_text_ok(const char *s)
 {
     return s[0] && strspn(s, "0123456789") == strlen(s) && atoi(s) >= 1 && atoi(s) <= 65535;
+}
+
+static uint64_t hash_of(const char *const *t, size_t nt, const int *n, size_t nn)
+{
+    uint64_t h = 1469598103934665603u;
+    for (size_t i = 0; i < nt; i++)
+        for (const char *q = t[i];; q++) {
+            h = (h ^ (unsigned char)*q) * 1099511628211u;
+            if (!*q)
+                break;
+        }
+    for (size_t i = 0; i < nn; i++)
+        h = (h ^ (uint64_t)(n[i] + 2)) * 1099511628211u;
+    return h;
+}
+
+/* What a new connection is made with: saved only with Save (a half typed server must never be sent the kept password). */
+static uint64_t card_hard(struct app *a)
+{
+    const char *t[] = { a->f_host, af_own(a, AF_PORT) ? a->f_port : "", a->f_user, a->f_pass };
+    const int n[] = { a->f_sec, a->f_remember };
+    return hash_of(t, LM_ARRAY_LEN(t), n, LM_ARRAY_LEN(n));
+}
+
+/* What saves by itself: of the automatic fields only a value of the user's own counts. */
+#define OWN(i, buf) (af_own(a, i) ? (buf) : "")
+static uint64_t card_soft(struct app *a)
+{
+    const char *t[] = { a->f_name, OWN(AF_SHOST, a->f_shost), OWN(AF_SPORT, a->f_sport), OWN(AF_SUSER, a->f_suser), OWN(AF_FNAME, a->f_fname),
+                        OWN(AF_ADDR, a->f_addr), wlarea_text(&a->f_sig) };
+    const int n[] = { a->f_ssec, a->f_sent, a->f_tag };
+    return hash_of(t, LM_ARRAY_LEN(t), n, LM_ARRAY_LEN(n));
+}
+#undef OWN
+
+static uint64_t card_buttons(const struct app *a)
+{
+    const int n[] = { a->f_ssec, a->f_sent, a->f_tag };
+    return hash_of(NULL, 0, n, LM_ARRAY_LEN(n));
 }
 
 static void open_account_card(struct app *a, bool for_edit)
@@ -3426,6 +3487,11 @@ static void open_account_card(struct app *a, bool for_edit)
     wltext_end(a->f_host);
     card_split(a, true);
     card_auto(a);
+    a->f_snap = card_hard(a);
+    a->f_soft = card_soft(a);
+    a->f_clicked = card_buttons(a);
+    a->f_blur = a->f_tab * 16 + a->f_focus;
+    a->f_leave = 0;
     mailauto_cancel(&a->au);
     a->win.redraw = true;
 }
@@ -3495,6 +3561,100 @@ static void make_id(const struct app *a, struct conf *c)
 static void begin_account(struct app *a);
 static void oauth_begin(struct app *a);
 static void oauth_rt_forget(const struct app *a);
+
+/* The sending side, the name of the sender, the colour and the signature of the card into the account. What follows by itself is not written (the account
+ * then follows too); a server and a port of the user's own are written as host:port. */
+static void card_put(struct app *a)
+{
+    a->cf.smtp_port = 0;
+    if (af_own(a, AF_SHOST) && af_own(a, AF_SPORT))
+        snprintf(a->cf.smtp_host, sizeof(a->cf.smtp_host), "%.200s:%s", a->f_shost, a->f_sport);
+    else if (af_own(a, AF_SHOST))
+        snprintf(a->cf.smtp_host, sizeof(a->cf.smtp_host), "%s", a->f_shost);
+    else {
+        a->cf.smtp_host[0] = 0;
+        a->cf.smtp_port = af_own(a, AF_SPORT) ? atoi(a->f_sport) : 0;
+    }
+    snprintf(a->cf.smtp_user, sizeof(a->cf.smtp_user), "%s", af_own(a, AF_SUSER) ? a->f_suser : "");
+    snprintf(a->cf.name, sizeof(a->cf.name), "%s", a->f_fname);
+    snprintf(a->cf.address, sizeof(a->cf.address), "%s", af_own(a, AF_ADDR) || !strchr(a->cf.user, '@') ? a->f_addr : "");
+    a->cf.smtp_sec = a->f_ssec;
+    a->cf.save_sent = a->f_sent;
+    a->cf.tag = a->f_tag;
+    snprintf(a->cf.sig, sizeof(a->cf.sig), "%.*s", SIG_MAX, wlarea_text(&a->f_sig));
+}
+
+/* Saves what needs no new connection, if it was changed. False: something of it cannot be saved as it is (it is said on the card when `say_why`). */
+static bool card_autosave(struct app *a, bool say_why)
+{
+    if (a->prompt != P_ACCOUNT || a->f_new || !a->nacct || !a->cf.host[0])
+        return true;
+    card_split(a, say_why);
+    card_auto(a);
+    uint64_t h = card_soft(a);
+    if (h == a->f_soft)
+        return true;
+    const char *bad = strpbrk(a->f_name, "[]\r\n") ? "The account name cannot hold [ or ]"
+                    : strpbrk(a->f_shost, " \t/\"'") ? "That is not a server name"
+                    : af_own(a, AF_SPORT) && !port_text_ok(a->f_sport) ? "A port is a number from 1 to 65535"
+                    : a->f_addr[0] && af_own(a, AF_ADDR) && (!strchr(a->f_addr, '@') || strpbrk(a->f_addr, " \t<>,")) ? "That is not an e-mail address" : NULL;
+    if (bad) {
+        if (say_why)
+            snprintf(a->f_err, sizeof(a->f_err), "%s", bad);
+        return false;
+    }
+    card_put(a);
+    char nm[80];
+    snprintf(nm, sizeof(nm), "%.79s", a->f_name[0] ? a->f_name : a->cf.user);
+    if (strcmp(nm, a->cf.acct)) {
+        unique_name(a, nm, sizeof(nm), a->acur);
+        snprintf(a->cf.acct, sizeof(a->cf.acct), "%s", nm);
+        snprintf(a->last, sizeof(a->last), "%s", nm);
+    }
+    if (!conf_save(a)) {
+        snprintf(a->f_err, sizeof(a->f_err), "The account could not be saved");
+        return false;
+    }
+    a->f_soft = h;
+    say(a, "Saved");
+    a->win.redraw = true;
+    return true;
+}
+
+/* Called at every turn of the loop: the caret has left a field or a button of the card was pressed. */
+static void card_tick(struct app *a)
+{
+    if (a->prompt != P_ACCOUNT)
+        return;
+    int at = a->f_tab * 16 + a->f_focus;
+    uint64_t b = card_buttons(a);
+    if (at == a->f_blur && b == a->f_clicked)
+        return;
+    a->f_blur = at;
+    a->f_clicked = b;
+    card_autosave(a, false);
+}
+
+/* Close (the button, Escape): what saves by itself is saved; changed incoming settings are asked about once. */
+static void card_close(struct app *a)
+{
+    bool exists = !a->f_new && a->nacct && a->cf.host[0];
+    if (exists && a->f_leave != -1) {
+        if (!card_autosave(a, true)) {
+            a->f_leave = -1;
+            a->win.redraw = true;
+            return;
+        }
+        if (card_hard(a) != a->f_snap) {
+            a->f_leave = -1;
+            snprintf(a->f_err, sizeof(a->f_err), "The server settings are not saved. Press Save, or close again to leave them.");
+            a->win.redraw = true;
+            return;
+        }
+    }
+    mailauto_cancel(&a->au);
+    a->prompt = P_NONE;
+}
 
 static void account_connect(struct app *a)
 {
@@ -3581,23 +3741,7 @@ static void account_connect(struct app *a)
     snprintf(a->cf.user, sizeof(a->cf.user), "%s", a->f_user);
     a->cf.sec = (enum imap_security)a->f_sec;
     a->cf.port = port ? port : a->cf.sec == IMAP_SSL ? 993 : 143;
-    /* what follows by itself is not written (the account then follows too); a server and a port of the user's own are written as host:port */
-    a->cf.smtp_port = 0;
-    if (af_own(a, AF_SHOST) && af_own(a, AF_SPORT))
-        snprintf(a->cf.smtp_host, sizeof(a->cf.smtp_host), "%.200s:%s", a->f_shost, a->f_sport);
-    else if (af_own(a, AF_SHOST))
-        snprintf(a->cf.smtp_host, sizeof(a->cf.smtp_host), "%s", a->f_shost);
-    else {
-        a->cf.smtp_host[0] = 0;
-        a->cf.smtp_port = af_own(a, AF_SPORT) ? atoi(a->f_sport) : 0;
-    }
-    snprintf(a->cf.smtp_user, sizeof(a->cf.smtp_user), "%s", af_own(a, AF_SUSER) ? a->f_suser : "");
-    snprintf(a->cf.name, sizeof(a->cf.name), "%s", a->f_fname);
-    snprintf(a->cf.address, sizeof(a->cf.address), "%s", af_own(a, AF_ADDR) || !strchr(a->f_user, '@') ? a->f_addr : "");
-    a->cf.smtp_sec = a->f_ssec;
-    a->cf.save_sent = a->f_sent;
-    a->cf.tag = a->f_tag;
-    snprintf(a->cf.sig, sizeof(a->cf.sig), "%.*s", SIG_MAX, wlarea_text(&a->f_sig));
+    card_put(a);
     if (changed)
         a->cf.pass_cmd[0] = 0;
     if (oa) {
@@ -4894,6 +5038,61 @@ static struct box acct_tagbox(const struct wlcard *c, int k) { return (struct bo
 /* The two pages of the card, "Incoming" and "Outgoing": pills at the right of the title strip. */
 static struct box acct_tab(const struct wlcard *c, int k) { return (struct box){ c->x + c->w - WLCARD_PAD - 282 + k * 96, c->y + 6, 90, 26 }; }
 
+/* With several accounts the title is the account itself: a button that lists them, to edit another one. */
+static bool acct_has_pick(const struct app *a) { return !a->f_new && a->nacct >= 2; }
+static struct box acct_pick(const struct wlcard *c)
+{
+    int x = c->x + WLCARD_PAD - 6;
+    return (struct box){ x, c->y + 6, acct_tab(c, 0).x - 8 - x, 26 };
+}
+
+static void paint_acct_pick(struct app *a, const struct wlcard *c)
+{
+    struct wlwin *w = &a->win;
+    struct box b = acct_pick(c);
+    wlwin_round_fill(w, b.x, b.y, b.w, b.h, 7, lm_mix_rgb(lm_theme.background, lm_theme.text_dim, a->f_hover == 23 ? 0.6 : 0.4));
+    wlwin_round_fill(w, b.x + 1, b.y + 1, b.w - 2, b.h - 2, 6, lm_theme.field);
+    int x = b.x + 10;
+    if (a->f_tag > 0) {
+        wlwin_round_fill(w, x, b.y + b.h / 2 - 5, 10, 10, 5, TAG_COL[a->f_tag - 1]);
+        x += 17;
+    }
+    wlwin_text(w, x, b.y + (b.h - LM_FONT_H) / 2, a->cf.acct, 1, lm_theme.text_bright, b.x + b.w - 26 - x);
+    int cx = b.x + b.w - 16, cy = b.y + b.h / 2;
+    wlrail_line(w, cx - 5, cy - 2, cx, cy + 3, 2, lm_theme.text);
+    wlrail_line(w, cx, cy + 3, cx + 5, cy - 2, 2, lm_theme.text);
+}
+
+static void acct_pick_open(struct app *a)
+{
+    char menu[1400] = "";
+    for (int i = 0; i < a->nacct; i++)
+        snprintf(menu + strlen(menu), sizeof(menu) - strlen(menu), "%s%.60s%s", i ? "\n" : "", a->accts[i].acct, i == a->acur ? "  \xe2\x80\xa2" : "");
+    a->m_dir = 10;
+    a->m_buf = NULL;
+    a->m_area = NULL;
+    a->m_body = a->m_row = false;
+    wlwin_menu(&a->win, menu);
+}
+
+/* Account INDEX was chosen in that list. */
+static void acct_pick_event(struct app *a, int index)
+{
+    if (a->prompt != P_ACCOUNT || index >= a->nacct || index == a->acur || a->sending)
+        return;
+    if (a->f_leave != index + 1) {
+        bool saved = card_autosave(a, true);
+        if (!saved || card_hard(a) != a->f_snap) {
+            a->f_leave = index + 1;
+            if (saved)
+                snprintf(a->f_err, sizeof(a->f_err), "The server settings are not saved. Press Save, or choose the account again to leave them.");
+            return;
+        }
+    }
+    a->edit_pending = index;
+    a->edit_tab = a->f_tab;
+}
+
 /* The third page: the box of the signature. */
 static struct box acct_sigbox(const struct wlcard *c)
 {
@@ -5030,7 +5229,9 @@ static void paint_account(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     card_rect(a, &c, 520, 500);
-    wlcard_frame(w, &c, c.w, c.h, a->f_new ? "New mail account" : "Mail account", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(w, &c, c.w, c.h, a->f_new ? "New mail account" : acct_has_pick(a) ? "" : "Mail account", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    if (acct_has_pick(a))
+        paint_acct_pick(a, &c);
     paint_pill(w, acct_tab(&c, 0), "Incoming", a->f_tab == 0, a->f_hover == 20);
     paint_pill(w, acct_tab(&c, 1), "Outgoing", a->f_tab == 1, a->f_hover == 21);
     paint_pill(w, acct_tab(&c, 2), "Signature", a->f_tab == 2, a->f_hover == 22);
@@ -5041,7 +5242,7 @@ static void paint_account(struct app *a)
         wlwin_round_fill(w, b.x + 1, b.y + 1, b.w - 2, b.h - 2, 5, lm_theme.field);
         wlarea_paint(&a->f_sig, w, b.x + 8, b.y + 6, b.w - 16, b.h - 12, true, lm_theme.text_bright, lm_theme.accent);
         wlwin_text(w, b.x, b.y + b.h + 6, a->f_err[0] ? a->f_err : "Put under new messages, replies and forwards.", 1, a->f_err[0] ? lm_theme.warn : lm_theme.text_dim, b.w);
-        const char *sl[3] = { a->f_rm_ask ? "Sure?" : "Remove", "Cancel", a->f_new ? "Add" : "Save" };
+        const char *sl[3] = { a->f_rm_ask ? "Sure?" : "Remove", a->f_new ? "Cancel" : "Close", a->f_new ? "Add" : "Save" };
         uint32_t sc[3] = { lm_theme.btn_red, lm_theme.btn_grey, lm_theme.btn_green };
         int sn = acct_nbtn(a);
         wlcard_buttons(w, &c, sl + (3 - sn), sn, sc + (3 - sn), a->f_hover >= 0 && a->f_hover < 10 ? a->f_hover : -1, a->f_down, lm_theme.on_colour);
@@ -5107,7 +5308,7 @@ static void paint_account(struct app *a)
             }
         }
     }
-    const char *bl[3] = { a->f_rm_ask ? "Sure?" : "Remove", "Cancel", a->f_new ? "Add" : "Save" };
+    const char *bl[3] = { a->f_rm_ask ? "Sure?" : "Remove", a->f_new ? "Cancel" : "Close", a->f_new ? "Add" : "Save" };
     uint32_t cols[3] = { lm_theme.btn_red, lm_theme.btn_grey, lm_theme.btn_green };
     int nb = acct_nbtn(a);
     wlcard_buttons(w, &c, bl + (3 - nb), nb, cols + (3 - nb), a->f_hover >= 0 && a->f_hover < 10 ? a->f_hover : -1, a->f_down, lm_theme.on_colour);
@@ -8989,6 +9190,12 @@ static void write_dump(struct app *a, const struct lay *L)
         for (int t = 0; t <= TAG_N; t++)
             fprintf(f, "tagsw %d %d %d\n", t, acct_tagbox(&c, t).x + 11, acct_tagbox(&c, t).y + 11);
         fprintf(f, "outtab %d %d\n", acct_tab(&c, 1).x + acct_tab(&c, 1).w / 2, acct_tab(&c, 1).y + acct_tab(&c, 1).h / 2);
+        if (acct_has_pick(a))
+            fprintf(f, "acctpick %d %d\n", acct_pick(&c).x + acct_pick(&c).w / 2, acct_pick(&c).y + acct_pick(&c).h / 2);
+        fprintf(f, "ports %s %s\n", a->f_port[0] ? a->f_port : "-", a->f_sport[0] ? a->f_sport : "-");
+        for (int k = 0; k < 3; k++)
+            fprintf(f, "secbtn %d %d %d\n", k, acct_sec(&c, k).x + acct_sec(&c, k).w / 2, acct_sec(&c, k).y + acct_sec(&c, k).h / 2);
+        fprintf(f, "portfield %d %d\n", acct_rect(a, &c, 5).x + acct_rect(a, &c, 5).w / 2, acct_rect(a, &c, 5).y + acct_rect(a, &c, 5).h / 2);
         fprintf(f, "card tab=%d err=%d looking=%d kept=%d\n", a->f_tab, a->f_err[0] != 0, a->au.pid != 0, !a->f_pass[0] && kept_password(a) != NULL);
         for (int i = 0; i < acct_nbtn(a); i++) {
             int x, y, bw, bh;
@@ -9933,7 +10140,10 @@ static void account_pointer(struct app *a, uint32_t op, const union lm_arg *args
     if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && args[3].u == 1) {
         a->f_err[0] = 0;
         for (int t = 0; t < 3; t++)
-            if (in_box(acct_tab(&c, t), a->px, a->py)) {
+            if (acct_has_pick(a) && in_box(acct_pick(&c), a->px, a->py)) {
+                acct_pick_open(a);
+                return;
+            } else if (in_box(acct_tab(&c, t), a->px, a->py)) {
                 a->f_tab = t;
                 a->f_focus = 0;
                 if (t < 2) {
@@ -9970,10 +10180,7 @@ static void account_pointer(struct app *a, uint32_t op, const union lm_arg *args
         }
         for (int s = 0; s < 3 && a->f_tab < 2; s++)
             if (in_box(acct_sec(&c, s), a->px, a->py)) {
-                if (a->f_tab == 0)
-                    a->f_sec = s;
-                else
-                    a->f_ssec = s;
+                card_set_sec(a, s);
                 return;
             }
         for (int t = 0; t <= TAG_N && a->f_tab < 2; t++)
@@ -10004,6 +10211,8 @@ static void account_pointer(struct app *a, uint32_t op, const union lm_arg *args
         for (int t = 0; t < 3; t++)
             if (in_box(acct_tab(&c, t), a->px, a->py))
                 a->f_hover = 20 + t;
+        if (acct_has_pick(a) && in_box(acct_pick(&c), a->px, a->py))
+            a->f_hover = 23;
     }
     if (clicked) {
         int act = acct_action(a, k);
@@ -10015,7 +10224,7 @@ static void account_pointer(struct app *a, uint32_t op, const union lm_arg *args
             else
                 a->f_rm_ask = true;
         } else {
-            a->prompt = P_NONE;
+            card_close(a);
         }
     }
     if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u != 1)
@@ -10273,16 +10482,7 @@ static void settings_act(struct app *a, int k)
     } else if (k == 0) {
         new_account_card(a);
     } else if (k == 1) {
-        if (a->nacct >= 2) {                                    /* which account: a menu of them, the one in use first marked */
-            char menu[1400] = "";
-            for (int i = 0; i < a->nacct; i++)
-                snprintf(menu + strlen(menu), sizeof(menu) - strlen(menu), "%s%.60s%s", i ? "\n" : "", a->accts[i].acct, i == a->acur ? "  (open)" : "");
-            a->m_dir = 5;
-            a->m_buf = NULL;
-            a->m_area = NULL;
-            a->m_body = a->m_row = false;
-            wlwin_menu(&a->win, menu);
-        } else if (a->nacct)
+        if (a->nacct)                                           /* the one in use; another is chosen on the card */
             open_account_card(a, true);
         else
             new_account_card(a);
@@ -11154,10 +11354,9 @@ static void menu_event(struct wlwin *w, int index)
         a->win.redraw = true;
         return;
     }
-    if (a->m_dir == 5) {                                        /* the account to edit: it is opened first, the card edits the one in use */
+    if (a->m_dir == 10) {                                       /* another account, chosen on the account card */
         a->m_dir = 0;
-        if (index < a->nacct && !a->sending)
-            a->edit_pending = index;
+        acct_pick_event(a, index);
         a->win.redraw = true;
         return;
     }
@@ -11781,7 +11980,7 @@ static void account_key(struct app *a, uint32_t ks)
         return;
     }
     if (ks == LM_KS_Escape)
-        a->prompt = P_NONE;
+        card_close(a);
     else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
         account_connect(a);
     else if (ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Tab || ks == 0xfe20) && (a->win.mods & LM_MOD_CTRL))) {
@@ -11909,6 +12108,7 @@ static void account_key(struct app *a, uint32_t ks)
 static bool may_close(struct wlwin *w)
 {
     struct app *a = w->data;
+    card_autosave(a, false);
     if (a->prompt != P_COMPOSE || (!a->c_dirty && !a->sending) || a->c_esc)
         return true;
     a->c_pick = false;
@@ -12435,8 +12635,11 @@ int main(int argc, char **argv)
             if (i != a.acur)
                 switch_account(&a, i);
             open_account_card(&a, true);
+            a.f_tab = a.edit_tab;
+            card_focus_enter(&a);
             a.win.redraw = true;
         }
+        card_tick(&a);
         watch_connection(&a);
         compose_poll(&a);
         autosave_tick(&a);

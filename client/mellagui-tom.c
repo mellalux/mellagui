@@ -2210,8 +2210,8 @@ static void brain_notice(struct brain *b)
 
 static void brain_step(struct brain *b, float dt)
 {
-	if (dt > 0.25f)
-		dt = 0.25f;
+	if (dt > 0.4f)                  /* (more than the longest picture: asleep, 330 ms) */
+		dt = 0.4f;
 	while (dt > 1e-5f) {
 		float d = LM_MIN(dt, 1.0f / 60.0f);
 		brain_tick(b, d);
@@ -2248,15 +2248,25 @@ static int frame_ms(const struct brain *b)
 		return 80;
 	switch (b->state) {
 	case T_GO: case T_HOP: return 45;
-	case T_SIT: return 125;
+	case T_SIT: return 200;
 	case T_WASH: case T_BOW: case T_LEAP: case T_CLIMB: case T_DESCEND: return 50;
 	case T_BEG: return 70;
 	case T_SPOT: case T_BAT: case T_EAT: return 40;
 	case T_BALL: return 45;
 	case T_DANCE: return 50;
-	case T_LIE: return b->sleep >= 1.0f ? 220 : 170;
+	case T_LIE: return b->sleep >= 1.0f ? 330 : 170;
 	default: return 65;
 	}
+}
+
+/* ... and sitting, his pictures come closer together for a blink: it is over in 180 ms (matrixcat.c) and would fall between two of them. `t` is pose()'s. */
+static int pace_ms(const struct brain *b, float t)
+{
+	int ms = frame_ms(b);
+	if (b->state != T_SIT || ms <= 125)
+		return ms;
+	float tb = fmodf(t + 1.3f, 4.6f);
+	return tb < 0.18f ? 60 : LM_MIN(ms, (int)((4.6f - tb) * 1000.0f) + 45);
 }
 
 /* ---- the picture -------------------------------------------------------------------------------------------------------------- */
@@ -2536,11 +2546,11 @@ static void render(const struct mcat *c, uint32_t *dst, int w, int h, int stride
 			if (!in || !out)
 				continue;
 			float sum[4] = { 0, 0, 0, 0 };
-			for (int s = 0; s < 4; s++) {
+			for (int s = 0; s < 4; s += 3) {        /* two samples, corner to corner: four looked the same and cost a fifth of the picture more */
 				float one[4];
 				sample(c, &cull[y / TILE][x / TILE], (float)x + ((s & 1) ? 0.75f : 0.25f), (float)y + ((s & 2) ? 0.75f : 0.25f), one);
 				for (int j = 0; j < 4; j++)
-					sum[j] += one[j] * 0.25f;
+					sum[j] += one[j] * 0.5f;
 			}
 			row[x] = pack(sum);
 		}
@@ -3558,6 +3568,11 @@ static void dump(const struct app *a)
 	fclose(f);
 }
 
+static int app_pace(const struct app *a)
+{
+	return pace_ms(&a->brain, (float)(now_s() - a->t0) + (float)(a->seed % 97));
+}
+
 static volatile sig_atomic_t g_end;      /* told to go: out of the loop, so that the listener (a program of its own) is ended too */
 
 static void on_end(int sig)
@@ -3591,7 +3606,7 @@ static int run(uint32_t seed)
 	struct sigaction sa = { .sa_handler = on_end };
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
-	while (!g_end && wlwin_step(&a.win, a.screen_off || a.hidden ? 1000 : a.born ? frame_ms(&a.brain) : 50)) {
+	while (!g_end && wlwin_step(&a.win, a.screen_off || a.hidden ? 1000 : a.born ? app_pace(&a) : 50)) {
 		double now = now_s();
 		float dt = (float)(now - a.last);
 		if (!a.born) {
@@ -3616,7 +3631,7 @@ static int run(uint32_t seed)
 			a.ledges_new = false;
 		}
 		bool rests = a.screen_off || a.hidden;
-		if (dt < (float)frame_ms(&a.brain) * 0.0009f && !rests && !news)
+		if (dt < (float)app_pace(&a) * 0.0009f && !rests && !news)
 			continue;               /* (events woke us early) */
 		a.last = now;
 		if (rests) {

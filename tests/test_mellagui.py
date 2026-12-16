@@ -25888,6 +25888,10 @@ class TestMail(Base):
                 st[k] = dict(x.split('=', 1) for x in rest.split(' ', 4))
             elif k == 'find':
                 st[k] = [int(x) for x in rest.split()]
+            elif k == 'plain':
+                st[k] = rest.strip()
+            elif k == 'ptool':
+                st[k] = [int(x) for x in rest.split()]
             elif k == 'rich':
                 st[k] = dict(x.split('=', 1) for x in rest.split(' '))
             elif k in ('edit', 'sigtab', 'hbtn', 'ibtn', 'tpbtn', 'hbody', 'ebody', 'corig', 'tbox'):
@@ -29160,6 +29164,106 @@ esac
         self.drag_mouse(zed['x'] + 70, zed['y'] + zed['h'] // 2, inbox['x'] + 70, inbox['y'] + 3)
         time.sleep(1)
         self.assertEqual(names(self.state())[:5], first)                              # ... and nothing goes above the system ones
+
+    def test_a_letter_can_be_written_as_plain_text(self):
+        self.launch()
+        self.online()
+        tools = lambda s: s.get('tool', {})
+        self.chord(29, KEYCODES['n'])
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose' and 'rich' in s)
+        time.sleep(0.6)
+        with open(self.dump) as f:
+            before = f.read()
+        ctl.tap(15)
+        ctl.tap(15)
+        ctl.tap(15)
+        self.typex('hello')
+        self.wait(lambda s: s['cbody'] == 'hello')
+        self.chord(29, KEYCODES['a'])
+        self.chord(29, KEYCODES['b'])
+        st = self.wait(lambda s: s['rich']['formatted'] == '1')
+        self.click(*st['ptool'])                                        # over formatting: asked first
+        time.sleep(0.6)
+        st = self.state()
+        self.assertEqual((st['rich']['formatted'], st['plain']), ('1', '0'))
+        self.click(*st['ptool'])
+        st = self.wait(lambda s: s['plain'] == '1' and s['rich']['formatted'] == '0')
+        self.assertEqual(st['cbody'], 'hello')
+        self.chord(29, KEYCODES['b'])                                   # no looks by the shortcuts either
+        time.sleep(0.5)
+        self.assertEqual(self.state()['rich']['formatted'], '0')
+        with open(self.conf) as f:
+            self.assertIn('plain-text=yes\n', f.read())
+        ctl.tap(1)
+        ctl.tap(1)
+        self.wait(lambda s: s['state']['prompt'] == 'none')
+        time.sleep(0.6)
+        self.chord(29, KEYCODES['n'])                                   # the next letter opens the same way
+        st = self.wait(lambda s: s['state']['prompt'] == 'compose' and s.get('plain') == '1')
+        time.sleep(0.6)
+        self.click(*st['ptool'])                                        # and back
+        self.wait(lambda s: s['plain'] == '0')
+        with open(self.conf) as f:
+            self.assertNotIn('plain-text', f.read())
+
+    def test_kept_folders_are_shown_in_order_however_they_were_kept(self):
+        p = self.launch()
+        self.online()
+        self.srv.kill()
+        self.srv.wait()
+        p.terminate()
+        p.wait()
+        self.window_gone()
+        kept = []
+        for d, _, fs in os.walk(os.path.join(self.home, '.cache', 'mellagui', 'mail')):
+            kept += [os.path.join(d, f) for f in fs if f == '56f84f61fa9783e6.1.1']
+        self.assertEqual(len(kept), 1)
+        with open(kept[0], encoding='utf-8') as f:
+            lines = f.read().splitlines()
+        with open(kept[0], 'w', encoding='utf-8') as f:                 # as another account's look leaves them: the server's order
+            f.write(''.join(l + '\n' for l in reversed(lines)))
+        self.launch(again=True)
+        st = self.wait(lambda s: s['state']['phase'] == 'failed' and len(s['folders']) >= 5)
+        self.assertEqual([f['name'] for f in st['folders']][:5], ['INBOX', 'Drafts', 'Sent', 'R\u00e4mps', 'Trash'])
+
+    def test_a_lost_connection_comes_back_by_itself(self):
+        self.mail_env = {'MELLAGUI_MAIL_RETRY_MS': '400'}
+        self.launch()
+        self.online()
+        port, d, log = self.port, self.d, self.log
+        self.srv.kill()
+        self.srv.wait()
+        self.chord(29, KEYCODES['r'])                                   # (the next look for mail finds it gone)
+        self.wait(lambda s: s['state']['phase'] != 'online', timeout=15)
+        self.server(FAKE_IMAP_PORT=str(port))
+        self.d, self.log = d, log
+        st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['loading'] == '0' and s['state']['nmsgs'] == '6', timeout=20)
+        t = [f for f in st['folders'] if f['name'] == 'Trash'][0]
+        self.click(t['x'] + t['w'] // 2, t['y'] + t['h'] // 2)
+        self.wait(lambda s: s['state']['folder'] == str(t['i']) and s['state']['loading'] == '0')
+
+    def test_a_message_is_written_and_sent_without_the_imap_connection(self):
+        self.mail_env = {'MELLAGUI_MAIL_RETRY_MS': '600000'}
+        sp = self.smtp()
+        self.launch(extra=self.smtp_conf(sp))
+        self.online()
+        self.srv.kill()
+        self.srv.wait()
+        self.chord(29, KEYCODES['r'])
+        self.wait(lambda s: s['state']['phase'] == 'failed', timeout=15)
+        self.chord(29, KEYCODES['n'])
+        self.wait(lambda s: s['state']['prompt'] == 'compose')
+        self.typex('bob@x.org')
+        ctl.tap(15)
+        ctl.tap(15)
+        self.typex('still goes')
+        ctl.tap(15)
+        self.typex('hi')
+        self.wait(lambda s: s['csubj'] == 'still goes' and s['cbody'] == 'hi')
+        self.chord(29, 28)
+        self.wait(lambda s: s['state']['prompt'] == 'none' and 'no copy in Sent' in s.get('msg-line', ''))
+        msg, env = self.delivered()
+        self.assertEqual(str(msg['Subject']), 'still goes')
 
     def test_the_servers_are_found_from_the_address(self):
         sp = self.smtp()

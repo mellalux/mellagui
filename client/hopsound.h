@@ -13,7 +13,7 @@
 
 #define HS_RATE 22050
 
-enum hs_tune { HS_QUIET, HS_MAP, HS_DAY, HS_EVENING, HS_NIGHT, HS_BOSS, HS_TUNES };
+enum hs_tune { HS_QUIET, HS_MAP, HS_DAY, HS_EVENING, HS_NIGHT, HS_BOSS, HS_ROOFS, HS_WATER_TUNE, HS_CELLAR, HS_TUNES };
 enum hs_sfx { HS_JUMP, HS_FISH, HS_BOX, HS_STOMP, HS_HURT, HS_FELL, HS_POWER, HS_SHRINK, HS_POST, HS_KICK, HS_THROW, HS_KING, HS_LIFE, HS_WON, HS_OVER, HS_SFX };
 
 /* the mixer alone, without a thread or a player (the selftest) */

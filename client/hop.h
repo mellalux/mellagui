@@ -42,9 +42,6 @@ enum { HOP_SMALL, HOP_BIG, HOP_YARN };         /* what he is; HOP_YARN is big an
 #define HOP_MAX_ITEMS 4
 #define HOP_MAX_BALLS 2
 #define HOP_BALL 6
-#define HOP_BOSS_W 28
-#define HOP_BOSS_H 16
-#define HOP_BOSS_HP 8
 #define HOP_PTS_POWER 500
 #define HOP_PTS_BOSS 2000
 
@@ -62,6 +59,8 @@ enum {
     HOP_BOX_YARN = 'Y',         /* with a ball of yarn (he throws them), */
     HOP_BOX_LIFE = '9',         /* with a life */
     HOP_POST = 'P',             /* a checkpoint: once touched, a lost life starts from here */
+    HOP_SPIKE = '^',            /* bites what touches it: a sea urchin, a mousetrap */
+    HOP_WATER = '~',            /* one anywhere and the whole level is under water */
 };
 
 struct hop_level {
@@ -70,17 +69,23 @@ struct hop_level {
     int finish;                 /* the column of the F, -1 = none */
     uint8_t cell[HOP_ROWS][HOP_MAX_COLS];
     int nmice;                  /* the m's of the text */
-    struct { int16_t tx, ty; } mouse[HOP_MAX_MICE];
+    struct { int16_t tx, ty; uint8_t kind; } mouse[HOP_MAX_MICE];
     int nfilips;                /* the T's */
     struct { int16_t tx, ty; } filip[HOP_MAX_FILIPS];
-    int boss_tx, boss_ty;       /* the K, boss_tx -1 = none; the flag cannot be taken while he stands */
+    int boss_tx, boss_ty, boss_kind;    /* K, G, N or V; boss_tx -1 = none; the flag cannot be taken while he stands */
+    bool water;
 };
+
+/* the small enemies, all in one list (the list is called the mice after the first of them): m, g, p, d */
+enum { HOP_E_MOUSE, HOP_E_GULL, HOP_E_FISH, HOP_E_DUST };
 
 enum { HOP_M_ASLEEP, HOP_M_WALK, HOP_M_FLAT, HOP_M_KNOCKED, HOP_M_GONE };
 
 struct hop_mouse {
     float x, y, vy;
-    int8_t dir, state;
+    float hx, hy;               /* where it began: a gull and a fish go to and fro round it */
+    int32_t age;                /* steps it has been awake */
+    int8_t dir, state, kind;
     int16_t t;                  /* steps in this state (flat, knocked) */
 };
 
@@ -105,9 +110,15 @@ struct hop_ball {
 
 enum { HOP_B_NONE, HOP_B_ASLEEP, HOP_B_AWAKE, HOP_B_DOWN };
 
+enum { HOP_K_RAT, HOP_K_GULL, HOP_K_PIKE, HOP_K_VACUUM, HOP_KINGS };
+
+struct hop_king { int w, h, hp; };
+extern const struct hop_king hop_kings[HOP_KINGS];
+
 struct hop_boss {
     float x, y, vy;
-    int8_t dir, state, hp;
+    float hy;                   /* the height he began at */
+    int8_t dir, state, hp, kind;
     int16_t inv, t;
 };
 

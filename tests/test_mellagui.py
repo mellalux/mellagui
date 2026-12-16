@@ -30958,13 +30958,13 @@ class TestSolitaire(Base):
 
 
 class TestHop(Base):
-    """client/mellagui-hop.c: Nine Lives. The rules (and that the garden can be finished) through --selftest."""
+    """client/mellagui-hop.c: Nine Lives. The rules (and that all twelve levels can be finished) through --selftest, about a minute."""
     EXE = os.path.join(ROOT, 'build', 'mellagui-hop')
 
     def test_selftest(self):
         if not os.path.exists(self.EXE):
             self.skipTest('mellagui-hop not built')
-        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=120)
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 

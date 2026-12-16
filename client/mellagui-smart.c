@@ -597,8 +597,10 @@ static bool worker_send(void *ud, const char *id, const char *code, const char *
         a->lan_cmds++;
     a->read_kick = true;                                        /* what the device says now is asked for right away */
     pthread_mutex_unlock(&a->lan_lock);
-    if (r == 1)
+    if (r == 1) {
+        tuya_note_feed(code);
         return true;
+    }
     return r >= 0 && tuya_command(&a->sess, id, code, json, err, errsz);     /* (sent but not confirmed: not sent a second time through the cloud) */
 }
 
@@ -3782,6 +3784,49 @@ static int cmd_vacuum(void)
     return 0;
 }
 
+/* The account's pet feeder, for Tom's food bowl: its id into `id`, and "STATE PORTIONS" (feed_state, feed_report) into `line`. False when there is none. */
+static bool find_feeder(char *id, size_t idn, char *line, size_t ln, bool *failed)
+{
+    static struct tuya_session s;
+    static struct tuya_dev dev[TUYA_MAX_DEV];
+    char err[200] = "";
+    int n = 0;
+    *failed = true;
+    if (need_login(&s))
+        return false;
+    if (!tuya_load_devices(&s, dev, &n, err, sizeof(err))) {
+        fprintf(stderr, "mellagui-smart: %s\n", err);
+        return false;
+    }
+    *failed = false;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(dev[i].category, "cwwsq") || !dev[i].online)
+            continue;
+        tuya_load_specs(&s, &dev[i], err, sizeof(err));
+        struct tuya_dp *state = tuya_find_dp(&dev[i], "feed_state"), *report = tuya_find_dp(&dev[i], "feed_report");
+        copy(id, idn, dev[i].id);
+        snprintf(line, ln, "%s %d", state && state->has && state->str[0] ? state->str : "standby", report && report->has ? (int)(report->num + 0.5) : 0);
+        return true;
+    }
+    return false;
+}
+
+static int cmd_feeder(void)
+{
+    char id[40], line[96];
+    bool failed;
+    if (find_feeder(id, sizeof(id), line, sizeof(line), &failed))
+        printf("%s\n", line);
+    else if (failed)
+        return 1;
+    else
+        printf("none\n");
+    return 0;
+}
+
+static int cmd_set(const char *id, const char *code, const char *value);
+
+
 static int cmd_set(const char *id, const char *code, const char *value)
 {
     static struct tuya_session s;
@@ -4116,6 +4161,8 @@ int main(int argc, char **argv)
         return cmd_list();
     if (argc == 2 && !strcmp(argv[1], "--favourites"))
         return cmd_favourites();
+    if (argc == 2 && !strcmp(argv[1], "--feeder"))
+        return cmd_feeder();
     if (argc == 2 && !strcmp(argv[1], "--vacuum"))
         return cmd_vacuum();
     if (argc == 4 && !strcmp(argv[1], "--fav") && (!strcmp(argv[3], "on") || !strcmp(argv[3], "off")))
@@ -4178,7 +4225,7 @@ int main(int argc, char **argv)
         argc = 1;
     }
     if (argc > 1) {
-        fprintf(stderr, "usage: mellagui-smart [--device ID] | --list | --favourites | --vacuum | --fav ID on|off | --set ID CODE VALUE | --set-local ID CODE VALUE | --get-local ID | --scan [SECONDS] | --scenes | --scene NAME [--notify] | --background | --sun | --place LAT LON|auto | --login USERCODE | --logout | --qr TEXT | --selftest\n");
+        fprintf(stderr, "usage: mellagui-smart [--device ID] | --list | --favourites | --vacuum | --feeder | --fav ID on|off | --set ID CODE VALUE | --set-local ID CODE VALUE | --get-local ID | --scan [SECONDS] | --scenes | --scene NAME [--notify] | --background | --sun | --place LAT LON|auto | --login USERCODE | --logout | --qr TEXT | --selftest\n");
         return 2;
     }
     const char *rt = getenv("XDG_RUNTIME_DIR"), *disp = getenv("WAYLAND_DISPLAY");

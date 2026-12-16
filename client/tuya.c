@@ -971,6 +971,20 @@ void tuya_local_question(const struct tuya_dev *d, char *out, size_t n)
         snprintf(out + len, n - len, "}");
 }
 
+void tuya_note_feed(const char *code)
+{
+    const char *dir = getenv("XDG_RUNTIME_DIR"), *disp = getenv("WAYLAND_DISPLAY");
+    char path[512];
+    if (strcmp(code, "manual_feed") || !dir || !disp || strchr(disp, '/') ||
+        snprintf(path, sizeof(path), "%s/mellagui-bowl.%s.fed", dir, disp) >= (int)sizeof(path))
+        return;
+    FILE *f = fopen(path, "we");
+    if (f) {
+        fputs("fed\n", f);
+        fclose(f);
+    }
+}
+
 bool tuya_command(struct tuya_session *s, const char *dev_id, const char *code, const char *value_json, char *err, size_t errsz)
 {
     char path[160], body[400], quoted[100];
@@ -984,6 +998,7 @@ bool tuya_command(struct tuya_session *s, const char *dev_id, const char *code, 
     if (!r)
         return false;
     json_free(r);
+    tuya_note_feed(code);
     return true;
 }
 

@@ -44341,6 +44341,78 @@ class TestTom(Base):
         x0, x1, top = (int(v) for v in told('tom-dock')[3:].split(','))
         self.assertEqual(hidden, 'ok %d' % (x1 + 2))                                                    # beside it either way
 
+    def test_the_food_bowl_fills_on_the_screen_only_and_he_comes_to_eat(self):
+        dump = os.path.join(tmp, 'tom-bowl.state')
+        d = os.path.join(tmp, 'tom-bowl.d')
+        os.makedirs(d)
+        state, fed, fake = os.path.join(d, 'state'), os.path.join(d, 'fed'), os.path.join(d, 'smart')
+
+        def feeder(line):
+            with open(state + '.new', 'w') as f:
+                f.write(line + '\n')
+            os.rename(state + '.new', state)
+        feeder('standby 0')
+        with open(fake, 'w') as f:
+            f.write('#!/bin/sh\ncase "$1" in\n  --feeder) cat %s;;\n  *) echo "$@" >> %s; echo idle;;\nesac\n' % (state, fed))
+        os.chmod(fake, 0o755)
+        p, c, stop = self.private_compositor('tombowl', '--size', '1100x900', env={'MELLAGUI_TOM_DUMP': dump, 'MELLAGUI_SMART_BIN': fake, 'MELLAGUI_TOM_FEEDER_S': '1'})
+        c.cmd('settings tom 1')
+
+        def bowl():
+            return next((w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.bowl'), None)
+
+        def feeds():
+            return open(fed).read().count('feed') if os.path.exists(fed) else 0    # anything but --feeder that names feeding
+
+        def doing():
+            s = open(dump).read() if os.path.exists(dump) else ''
+            return dict(f.split('=', 1) for f in s.split()).get('state')
+
+        def click():
+            w = bowl()
+            c.click(w['x'] + 56, w['y'] + 60)
+
+        def from_the_menu():                                # a right click on him, then "Food bowl"
+            c.abs(5, 100)
+            for _ in range(40):
+                for w in [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tom']:
+                    for dy in (135, 120, 150, 105):
+                        c.click(w['x'] + 120, w['y'] + dy, 273)
+                        menu = c.cmd('dockmenu')
+                        if any('owner=5' in line for line in menu):
+                            entry = next(line for line in menu if line.startswith('entry 10 '))
+                            self.assertIn('"Food bowl"', entry)
+                            v = dict(part.split('=') for part in entry.split('"')[2].split())
+                            c.click(int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2)
+                            time.sleep(1.0)
+                            return
+                time.sleep(0.5)
+            self.fail('no menu on him')
+        self.assertTrue(self.wait(bowl, 40.0))
+        time.sleep(2.0)
+        click()                                             # there is no bowl to be seen: nothing is asked
+        time.sleep(1.0)
+        click()
+        time.sleep(1.5)
+        self.assertEqual(feeds(), 0)
+        self.assertNotEqual(doing(), 'eat')
+        from_the_menu()
+        click()                                             # food, on the screen only
+        self.assertTrue(self.wait(lambda: doing() == 'eat', 60.0), doing())
+        self.assertTrue(self.wait(lambda: doing() != 'eat', 45.0), doing())     # until it is empty
+        time.sleep(17.0)
+        feeder('feeding 2')                                 # the schedule, or the phone
+        self.assertTrue(self.wait(lambda: doing() == 'eat', 60.0), doing())
+        self.assertEqual(feeds(), 0)
+        self.assertTrue(self.wait(lambda: doing() != 'eat', 45.0), doing())
+        time.sleep(17.0)
+        with open(os.path.join(os.environ['XDG_RUNTIME_DIR'], 'mellagui-bowl.tombowl.fed'), 'w') as f:     # the Smart home program fed
+            f.write('fed\n')
+        self.assertTrue(self.wait(lambda: doing() == 'eat', 60.0), doing())
+        self.assertEqual(feeds(), 0)
+        c.cmd('settings tom 0')
+        self.assertTrue(self.wait(lambda: not bowl(), 25.0))
+
     def test_he_dances_to_the_beat_of_what_plays_and_stops_with_it(self):
         dump = os.path.join(tmp, 'tomd.state')
         d = os.path.join(tmp, 'tomd.d')

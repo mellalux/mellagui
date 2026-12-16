@@ -748,8 +748,7 @@ void hop_step(struct hop_game *g, const struct hop_level *lv, struct hop_keys k)
             g->vx = toward(g->vx, dir * max, (g->ground ? FRICTION : 0) * DT);
         else
             g->vx = toward(g->vx, dir * max, a * DT);
-        if (g->ground)
-            g->face = dir;
+        g->face = dir;                                  /* in the air too: his nose leads the way */
     } else {
         g->vx = toward(g->vx, 0, (g->ground ? FRICTION : FRICTION_AIR) * DT);
     }

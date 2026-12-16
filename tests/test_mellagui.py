@@ -45052,6 +45052,36 @@ class TestTom(Base):
         self.assertTrue(self.wait(lambda: said('on') == w['id'], 6.0), open(dump).read())
         self.assertTrue(self.wait(lambda: abs(self.tom(c)['y'] + self.tom(c)['h'] - 14 - shelf) <= 4, 3.0), (self.tom(c), shelf))
 
+    def test_let_go_close_over_the_floor_he_does_not_jump(self):
+        """The height he is told while carried is the one that pet_put draws where his window already is: near the floor that includes the `sink`."""
+        dump = os.path.join(tmp, 'tom-letgo.state')
+        conf = os.path.join(tmp, 'tom-letgo.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tomletgo', '--config', conf, env={'MELLAGUI_TOM_DUMP': dump})
+
+        def said(key):
+            try:
+                return int(open(dump).read().split(' %s=' % key)[1].split()[0])
+            except (OSError, IndexError, ValueError):
+                return -999
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: self.tom(c)))
+        time.sleep(0.5)
+        for dy in (135, 120, 150, 105):
+            t = self.tom(c)
+            c.abs(t['x'] + 120, t['y'] + dy)
+            c.button(272, True)
+            if self.wait(lambda: said('held') == 1, 1.0):
+                break
+            c.button(272, False)
+        self.assertEqual(said('held'), 1)
+        for bottom, z in ((400, 100), (480, 24), (500, 8), (510, 0)):          # where the window's bottom edge is -> his height over the floor
+            c.abs(400, bottom - 184 + 50)
+            self.assertEqual(self.tom(c)['y'] + self.tom(c)['h'], bottom)
+            self.assertTrue(self.wait(lambda: said('z') == z, 3.0), (bottom, z, open(dump).read()))
+        c.button(272, False)
+
     def test_he_is_taken_by_the_tail_hangs_head_down_and_holds_a_grudge(self):
         """A press on his tail (the rectangles mellagui-tom gives with `tail`) takes him by it: the window hangs from LM_PET_TAIL_X/Y, he
         yowls and hisses; let go he runs off and sulks. A press on his body is still the scruff."""

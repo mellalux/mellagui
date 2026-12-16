@@ -86,6 +86,7 @@ struct tree {
 	struct bauble b[BAUBLES];
 	int gift;
 	bool boxed;                     /* a cat sits in the box: it draws it */
+	bool screen_off, hidden;        /* the settings screen-off and tom-hidden: nobody sees it */
 	double opened;                  /* when the present was opened, 0 not in this run */
 	double shown;                   /* when a click on the tree brought the parcels out, 0 they are away */
 	double unwrapped[3];            /* when each parcel was opened, 0 it is closed */
@@ -372,6 +373,10 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 		return;
 	if (!strcmp(args[0].s, "tom-tree")) {
 		t->room = atoi(args[1].s);
+	} else if (!strcmp(args[0].s, "screen-off")) {
+		t->screen_off = !strcmp(args[1].s, "1");
+	} else if (!strcmp(args[0].s, "tom-hidden")) {
+		t->hidden = !strcmp(args[1].s, "1");
 	} else if (!strcmp(args[0].s, "tom-span")) {
 		t->span = (float)atoi(args[1].s);
 	} else if (!strcmp(args[0].s, "tom-dock")) {
@@ -381,6 +386,22 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 			t->dock_top = (float)top;
 		}
 	}
+}
+
+/* Does anything move besides the lights? */
+static bool moving(const struct tree *t)
+{
+	if (t->opened != 0 && t->t - t->opened < 5.2)
+		return true;
+	if (t->shown != 0 && t->t - t->shown < 1.0)
+		return true;
+	for (int i = 0; i < 3; i++)
+		if (t->unwrapped[i] != 0 && t->t - t->unwrapped[i] < 4.2)
+			return true;
+	for (int i = 0; i < BAUBLES; i++)
+		if (t->b[i].fell != 0 && t->t - t->b[i].fell < 7.2)
+			return true;
+	return false;
 }
 
 static void on_global(struct wlwin *win, uint32_t name, const char *iface, uint32_t ver)
@@ -491,8 +512,8 @@ int tree_main(void)
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
 	int gift = -1, placed = -1, placed_z = -1;
-	double looked = 0.0, last = now_s();
-	while (!g_end && wlwin_step(&t.win, 80)) {
+	double looked = 0.0, last = now_s(), drawn = 0.0;
+	while (!g_end && wlwin_step(&t.win, t.screen_off || t.hidden ? 400 : moving(&t) ? 80 : 200)) {
 		double now = now_s();
 		float dt = (float)LM_MIN(now - last, 0.1);
 		last = t.t = now;
@@ -545,7 +566,11 @@ int tree_main(void)
 			placed_z = (int)z;
 			wlwin_place_self(&t.win, x, (int)z);
 		}
-		t.win.redraw = true;
+		/* wlwin_step comes back for every event, the last picture's frame callback too: the pace is kept here */
+		if (!t.screen_off && !t.hidden && now - drawn >= (moving(&t) ? 0.075 : 0.19)) {
+			drawn = now;
+			t.win.redraw = true;
+		}
 	}
 	wlwin_destroy(&t.win);
 	return 0;

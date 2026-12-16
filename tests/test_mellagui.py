@@ -27487,6 +27487,7 @@ esac
         row = re.search(r'mrow 0 (\d+) (\d+) (\d+) (.*)', read(dump + '.mail'))
         x, y, uid = int(row.group(1)), int(row.group(2)), row.group(3)
         r = rect()
+        self.assertIn('badge=4a8be0', read(dump + '.mail'))             # the "unread" badge in it (all the unread mail is in the one account)
         self.assertIn('mcol 0 4a8be0', read(dump + '.mail'))            # the account's colour mark ...
         self.assertEqual(c.dump(os.path.join(tmp, 'mcard.ppm')).px(r[0] + 6, r[1] + y), (0x4a, 0x8b, 0xe0))     # ... as a bar at the left of the row
         c.click(r[0] + x, r[1] + y)

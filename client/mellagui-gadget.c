@@ -142,6 +142,7 @@ struct app {
     /* mail: the unread ones, as the watcher of mellagui-mail writes them ($XDG_RUNTIME_DIR/mellagui-mail-card) */
     struct {
         struct { int acct; uint32_t uid; char from[80], subject[160]; } row[48];
+        int unseen[100];                /* the unread of each account */
         uint32_t col[100];              /* the colour marks of the accounts (0xRRGGBB, 0 = none), by their place in mail.conf */
         int n, unread, top;
         bool have, held;                 /* `held`: the scroll bar's thumb */
@@ -2100,6 +2101,18 @@ static uint32_t mail_col(const struct app *a, int i)
     return ac >= 0 && ac < (int)LM_ARRAY_LEN(a->ml.col) ? a->ml.col[ac] : 0;
 }
 
+/* The colour of the "N unread" badge: the mark of the account when all the unread mail is in one account that has a mark, else the theme's accent. */
+static uint32_t mail_badge_col(const struct app *a)
+{
+    int with = -1, n = 0;
+    for (int i = 0; i < (int)LM_ARRAY_LEN(a->ml.unseen); i++)
+        if (a->ml.unseen[i] > 0) {
+            with = i;
+            n++;
+        }
+    return n == 1 && a->ml.col[with] ? (0xff000000u | a->ml.col[with]) : lm_theme.accent;
+}
+
 static int mail_rows(const struct app *a) { return LM_MAX(1, (a->win.bh - TITLE_H - 10) / MAIL_ROW); }
 
 /* The watcher (one a session: a second one ends at once) is what asks the servers; the card only reads. */
@@ -2157,6 +2170,7 @@ static void mail_tick(struct app *a)
     a->ml.mtime_ns = m;
     a->ml.n = a->ml.unread = 0;
     memset(a->ml.col, 0, sizeof(a->ml.col));
+    memset(a->ml.unseen, 0, sizeof(a->ml.unseen));
     while (fgets(line, sizeof(line), f)) {
         line[strcspn(line, "\n")] = 0;
         int acct, unseen;
@@ -2166,6 +2180,8 @@ static void mail_tick(struct app *a)
                 a->ml.col[acct] = rgb & 0xffffff;
         } else if (sscanf(line, "a %d %d", &acct, &unseen) == 2) {
             a->ml.unread += unseen;
+            if (acct >= 0 && acct < (int)LM_ARRAY_LEN(a->ml.unseen))
+                a->ml.unseen[acct] = unseen;
         } else if (sscanf(line, "m %d %u", &acct, &uid) == 2 && a->ml.n < (int)LM_ARRAY_LEN(a->ml.row)) {
             char *from = strchr(line, '\t'), *subject = from ? strchr(from + 1, '\t') : NULL;
             if (!subject)
@@ -2196,7 +2212,7 @@ static void paint_mail(struct app *a)
     if (a->ml.unread) {
         char t[32];
         snprintf(t, sizeof(t), "%d unread", a->ml.unread);
-        pill_badge(w, t, w->bw - 12, lm_theme.accent);
+        pill_badge(w, t, w->bw - 12, mail_badge_col(a));
     }
     if (!a->ml.n) {
         text_wrap(w, 14, TITLE_H + 10, a->ml.have ? "No unread mail." : "Looking... (an account needs its password remembered: mellagui-mail).", w->bw - 28, 4,
@@ -2268,7 +2284,7 @@ static void mail_drag(struct app *a)
 
 void mail_dump(struct app *a, FILE *f)
 {
-    fprintf(f, "mail n=%d unread=%d w=%d h=%d\n", a->ml.n, a->ml.unread, a->win.bw, a->win.bh);
+    fprintf(f, "mail n=%d unread=%d w=%d h=%d badge=%06x\n", a->ml.n, a->ml.unread, a->win.bw, a->win.bh, mail_badge_col(a) & 0xffffff);
     for (int k = 0; k < mail_rows(a) && a->ml.top + k < a->ml.n; k++)
     {
         fprintf(f, "mrow %d %d %d %u %s\n", k, 40, TITLE_H + 4 + k * MAIL_ROW + MAIL_ROW / 2, a->ml.row[a->ml.top + k].uid, a->ml.row[a->ml.top + k].subject);

@@ -4429,6 +4429,11 @@ static void open_path(struct app *a, const char *path)
         return;
     }
     char err[PATH_MAX + 80];
+    if (ext_is(path, "pdf") && S_ISREG(st.st_mode)) {
+        if (!launch("mellagui-pdf", path, workdir(a), err, sizeof(err)))
+            msg(a, "%s", err);
+        return;
+    }
     switch (classify(path)) {
     case K_IMAGE:
     case K_VIDEO:

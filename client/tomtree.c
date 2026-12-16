@@ -87,6 +87,9 @@ struct tree {
 	int gift;
 	bool boxed;                     /* a cat sits in the box: it draws it */
 	double opened;                  /* when the present was opened, 0 not in this run */
+	double shown;                   /* when a click on the tree brought the parcels out, 0 they are away */
+	double unwrapped[3];            /* when each parcel was opened, 0 it is closed */
+	float px, py;                   /* where the pointer is in the window: said before every `grip` */
 	time_t bat_seen;
 	long bat_nsec;
 	double t;
@@ -118,6 +121,22 @@ static void gift_marker(char *out, size_t n)
 	snprintf(out, n, "%s/mellagui/tom-gift-%d", dir, y);
 }
 
+/* The parcels a click on the crown brings out; a click on one opens it. */
+static const struct parcel {
+	float x, w, h;
+	uint32_t box, band;
+} parcels[3] = {
+	{ 66, 34, 30, 0x2f6fd6, 0xffe14d }, { 101, 39, 41, 0x2e9e57, 0xff5a4f }, { 141, 32, 25, 0x8b4fd1, 0x7fe9ff },
+};
+
+static int parcel_at(const struct tree *t)
+{
+	for (int i = 0; t->shown != 0 && i < 3; i++)
+		if (t->px >= parcels[i].x - 2 && t->px < parcels[i].x + parcels[i].w + 2 && t->py >= GROUND - parcels[i].h - 10)
+			return i;
+	return -1;
+}
+
 static void say(struct tree *t)
 {
 	char path[PATH_MAX], tmp[PATH_MAX + 8];
@@ -138,7 +157,8 @@ static void say(struct tree *t)
 		snprintf(tmp, sizeof(tmp), "%s.new", dump);
 		FILE *f = fopen(tmp, "we");
 		if (f) {
-			fprintf(f, "gift=%s fallen=%d boxed=%d\n", gift_name[t->gift], fallen, t->boxed);
+			fprintf(f, "gift=%s fallen=%d boxed=%d parcels=%d unwrapped=%d\n", gift_name[t->gift], fallen, t->boxed, t->shown != 0,
+				(t->unwrapped[0] != 0) + (t->unwrapped[1] != 0) + (t->unwrapped[2] != 0));
 			fclose(f);
 			rename(tmp, dump);
 		}
@@ -148,12 +168,13 @@ static void say(struct tree *t)
 /* The present takes a press; the rest of the window lets everything through. */
 static void set_input(struct tree *t)
 {
-	if (t->gift == GIFT_CLOSED) {
-		const int r[1][4] = { { TREE_BOX - 29, TREE_H - 54, 58, 54 } };
-		wlwin_input_rects(&t->win, r, 1);
-	} else {
-		wlwin_input_through(&t->win);
-	}
+	/* the crown takes a click (not the ground beside it: a cat there is to be picked up), the present while it is closed, and the parcels that are out */
+	int r[7][4] = { { TREE_MID - 20, 10, 40, 56 }, { TREE_MID - 36, 66, 72, 48 }, { TREE_MID - 50, 114, 100, 48 } }, n = 3;
+	if (t->gift == GIFT_CLOSED)
+		memcpy(r[n++], (int[4]){ TREE_BOX - 29, TREE_H - 54, 58, 54 }, sizeof(r[0]));
+	for (int i = 0; t->shown != 0 && i < 3; i++)
+		memcpy(r[n++], (int[4]){ (int)parcels[i].x - 2, TREE_H - (int)parcels[i].h - 12, (int)parcels[i].w + 4, (int)parcels[i].h + 12 }, sizeof(r[0]));
+	wlwin_input_rects(&t->win, (const int (*)[4])r, n);
 }
 
 static void put(uint32_t *px, uint32_t rgb, float k)
@@ -266,6 +287,67 @@ static void paint_point(const struct tree *t, uint32_t *px, float x, float y)
 	}
 }
 
+static void paint_parcels(const struct tree *t, uint32_t *px, float x, float y)
+{
+	for (int i = 0; i < 3; i++) {
+		float s = LM_CLAMP((float)(t->t - t->shown - 0.09 * i) / 0.45f, 0.0f, 1.0f);
+		if (s <= 0.0f)
+			continue;
+		float k = 1.0f + 2.7f * (s - 1.0f) * (s - 1.0f) * (s - 1.0f) + 1.7f * (s - 1.0f) * (s - 1.0f);      /* a little too big, then right */
+		float w = parcels[i].w * k, h = parcels[i].h * k, mid = parcels[i].x + parcels[i].w * 0.5f, top = GROUND - h;
+		float u = x - mid;
+		bool open = t->unwrapped[i] != 0;
+		if (fabsf(u) < w * 0.5f && y >= top && y < GROUND)
+			put(px, open && y < top + 6.0f ? shade(parcels[i].box, 0.35f) : shade(fabsf(u) < 3.5f ? parcels[i].band : parcels[i].box, 1.08f - 0.30f * (u / w + 0.5f)), 1.0f);
+		if (!open) {
+			for (int e = -1; e <= 1; e += 2) {
+				float ex = (u - 6.5f * (float)e) / 7.0f, ey = (y - top + 4.0f) / 4.6f, q = ex * ex + ey * ey;
+				if (q < 1.0f && q > 0.2f)
+					put(px, parcels[i].band, 1.0f);
+			}
+			continue;
+		}
+		float age = (float)(t->t - t->unwrapped[i]), fade = LM_CLAMP(4.0f - age, 0.0f, 1.0f);
+		if (fade <= 0.0f)
+			continue;
+		for (int j = 0; j < 24; j++) {          /* confetti ... */
+			float a = -1.5708f + 0.9f * sinf((float)j * 12.9898f), v = 90.0f + 70.0f * fabsf(sinf((float)j * 78.233f));
+			float cx = mid + cosf(a) * v * age * 0.6f, cy = top + sinf(a) * v * (1.0f - expf(-1.6f * age)) + 30.0f * age * age * 0.5f;
+			if (fabsf(x - cx) < 2.4f && fabsf(y - cy) < 1.5f + 1.3f * fabsf(sinf(age * 6.0f + (float)j))) {
+				static const uint32_t col[5] = { 0xff5fd2, 0x55e6ff, 0xffe14d, 0x8dff6a, 0xff6a3a };
+				put(px, col[j % 5], fade);
+			}
+		}
+		/* ... and what was in it, rising out: a fish, a heart, a star */
+		float up = 1.0f - expf(-2.2f * age), ix = u, iy = y - (top - 6.0f - 48.0f * up);
+		bool in;
+		uint32_t c;
+		if (i == 0) {
+			in = (ix / 14.0f) * (ix / 14.0f) + (iy / 7.0f) * (iy / 7.0f) < 1.0f || (ix < -11.0f && ix > -23.0f && fabsf(iy) < (-9.0f - ix) * 0.7f);
+			c = (ix - 7.0f) * (ix - 7.0f) + (iy + 2.0f) * (iy + 2.0f) < 4.0f ? 0x20160a : 0xffbe2e;
+		} else if (i == 1) {
+			float hx = ix / 13.0f, hy = -iy / 13.0f, q = hx * hx + hy * hy - 1.0f;
+			in = q * q * q - hx * hx * hy * hy * hy < 0.0f;
+			c = 0xff4f6d;
+		} else {
+			float ang = atan2f(ix, -iy), f = fabsf(fmodf(ang + 6.2831853f, 1.2566371f) / 1.2566371f - 0.5f) * 2.0f;
+			in = sqrtf(ix * ix + iy * iy) < 6.0f + 9.0f * f * f;
+			c = 0xffe14d;
+		}
+		if (in)
+			put(px, c, fade);
+	}
+}
+
+/* Said by the compositor just before a `grip`: where in the window the press is. */
+static void on_pointer(struct wlwin *win, int x, int y, bool over)
+{
+	(void)over;
+	struct tree *t = win->data;
+	t->px = (float)x;
+	t->py = (float)y;
+}
+
 static void paint(struct wlwin *win)
 {
 	struct tree *t = win->data;
@@ -273,7 +355,13 @@ static void paint(struct wlwin *win)
 	float sx = (float)win->pw / TREE_W, sy = (float)win->ph / TREE_H;
 	for (int py = 0; py < win->ph; py++)
 		for (int px = 0; px < win->pw; px++)
-			paint_point(t, &win->pixels[(size_t)py * (size_t)win->pw + (size_t)px], ((float)px + 0.5f) / sx, ((float)py + 0.5f) / sy);
+		{
+			uint32_t *at = &win->pixels[(size_t)py * (size_t)win->pw + (size_t)px];
+			float x = ((float)px + 0.5f) / sx, y = ((float)py + 0.5f) / sy;
+			paint_point(t, at, x, y);
+			if (t->shown != 0)
+				paint_parcels(t, at, x, y);
+		}
 }
 
 static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
@@ -306,8 +394,24 @@ static void on_global(struct wlwin *win, uint32_t name, const char *iface, uint3
 static void on_grip(struct wlwin *win, int how)
 {
 	struct tree *t = win->data;
-	if (how != 2 || t->gift != GIFT_CLOSED)
+	if (how != 2)
 		return;
+	int i = parcel_at(t);
+	bool present = t->gift == GIFT_CLOSED && t->px < TREE_BOX + 30 && t->py >= TREE_H - 56;
+	if (!present) {
+		t->t = now_s();
+		if (i >= 0) {
+			if (t->unwrapped[i] == 0)
+				t->unwrapped[i] = t->t;
+		} else {                        /* the crown: the parcels come out (wrapped), or go back */
+			t->shown = t->shown != 0 ? 0 : t->t;
+			memset(t->unwrapped, 0, sizeof(t->unwrapped));
+			set_input(t);
+		}
+		win->redraw = true;
+		say(t);
+		return;
+	}
 	char path[PATH_MAX];
 	gift_marker(path, sizeof(path));
 	int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
@@ -354,7 +458,7 @@ static void bauble_drop(struct tree *t)
 int tree_main(void)
 {
 	static struct tree t;
-	static const struct wlwin_ops ops = { .global = on_global, .paint = paint, .grip = on_grip };
+	static const struct wlwin_ops ops = { .global = on_global, .paint = paint, .pet_pointer = on_pointer, .grip = on_grip };
 	static const struct { float x, y; uint32_t rgb; } hang[BAUBLES] = {
 		{ 74, 186, 0xd63a2f }, { 148, 188, 0x2f6fd6 }, { 110, 178, 0xf2c230 }, { 88, 138, 0x2f6fd6 }, { 136, 140, 0xd63a2f },
 		{ 112, 120, 0xb04fd6 }, { 97, 88, 0xf2c230 }, { 128, 92, 0x2fb45a }, { 111, 64, 0xd63a2f }, { 116, 160, 0x2fb45a },

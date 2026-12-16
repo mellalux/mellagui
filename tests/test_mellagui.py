@@ -34200,6 +34200,213 @@ def gomoku_no_five(n):
     return [black[i // 2] if i % 2 == 0 else white[i // 2] for i in range(n)]
 
 
+class TestPdf(Base):
+    """client/mellagui-pdf.c: the PDF viewer, through its dump (MELLAGUI_PDF_DUMP) and the compositor's keys."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-pdf')
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-pdf not built')
+        for tool in ('pdfinfo', 'pdftoppm', 'pdftotext', 'gs'):
+            if not shutil.which(tool):
+                self.skipTest(tool + ' not installed')
+        self.d = tempfile.mkdtemp(prefix='pdf-', dir=tmp)
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
+        self.dump = os.path.join(self.d, 'dump')
+
+    def start(self, path, **env):
+        p = subprocess.Popen([self.EXE, path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, MELLAGUI_PDF_DUMP=self.dump, MELLAGUI_PDF_LP='/bin/false', MELLAGUI_PDF_LPSTAT='/bin/false',
+                                      MELLAGUI_PDF_XDG_OPEN='/bin/false', **env) if not env else dict(os.environ, MELLAGUI_PDF_DUMP=self.dump, **{'MELLAGUI_PDF_LP': '/bin/false', 'MELLAGUI_PDF_LPSTAT': '/bin/false', 'MELLAGUI_PDF_XDG_OPEN': '/bin/false', **env}))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.pdf'), 'the window did not appear')
+        time.sleep(0.5)
+
+    def wait(self, **want):
+        end = time.time() + 20
+        st = {}
+        while time.time() < end:
+            if os.path.exists(self.dump):
+                with open(self.dump) as f:
+                    st = dict(x.split('=') for x in f.read().split())
+                if all(st.get(k) == str(v) for k, v in want.items()):
+                    return st
+            time.sleep(0.05)
+        self.fail('wanted %r, the state is %r' % (want, st))
+
+    def key(self, *codes):
+        for k in codes:
+            ctl.cmd('key %d 1' % k)
+            time.sleep(0.03)
+        for k in reversed(codes):
+            ctl.cmd('key %d 0' % k)
+            time.sleep(0.03)
+        time.sleep(0.15)
+
+    def test_pages_zoom_and_search(self):
+        path = os.path.join(self.d, 'six pages.pdf')
+        ps = os.path.join(self.d, 'six.ps')
+        with open(ps, 'w') as f:
+            f.write('%!\n1 1 6 { /n exch def /Helvetica findfont 28 scalefont setfont 72 700 moveto (A page of the test ) show\n'
+                    'n 4 eq { 72 120 moveto (The hidden PINEAPPLE) show } if showpage } for\n')
+        subprocess.run(['gs', '-q', '-dBATCH', '-dNOPAUSE', '-sDEVICE=pdfwrite', '-sPAPERSIZE=a4', '-o', path, ps], check=True, timeout=30)
+        self.start(path)
+        st = self.wait(pages=6, page=1, fit=1, ready=1, thumbs=1, error=0)
+        self.key(107)                                   # End
+        self.wait(page=6)
+        self.key(102)                                   # Home
+        self.wait(page=1)
+        self.key(13)                                    # + : no longer fitted
+        self.assertGreater(int(self.wait(fit=0)['zoom']), int(st['zoom']))
+        self.key(11)                                    # 0 : to the width again
+        self.wait(fit=1, zoom=st['zoom'])
+        self.key(10)                                    # 9 : the whole page
+        self.assertLess(int(self.wait(fit=2)['zoom']), int(st['zoom']))
+        self.key(29, 33)                                # Ctrl+F
+        for k in (25, 23, 49, 18, 30, 25, 25, 38, 18):  # pineapple, in the other case
+            self.key(k)
+        self.key(28)
+        self.wait(hits=1, hit=1, page=4)
+        self.key(1)                                     # Escape: the marks go
+        self.wait(hits=0)
+        self.key(29, 24)                                # Ctrl+O
+        self.wait(card=1)
+        self.key(1)
+        self.wait(card=0)
+
+    def make(self, name='links.pdf', *gs_args):
+        ps = os.path.join(self.d, 'links.ps')
+        with open(ps, 'w') as f:
+            f.write('%!\n/Helvetica findfont 20 scalefont setfont\n'
+                    '72 700 moveto (Read the manual today) show\n72 600 moveto (Jump to page three) show\n72 500 moveto (pineapple) show\n'
+                    '[ /Rect [72 690 300 722] /Action << /Subtype /URI /URI (https://example.com/manual) >> /Subtype /Link /ANN pdfmark\n'
+                    '[ /Rect [72 590 260 622] /Page 3 /Subtype /Link /ANN pdfmark\n'
+                    'showpage\n72 700 moveto (two) show showpage\n72 700 moveto (three) show showpage\n')
+        path = os.path.join(self.d, name)
+        subprocess.run(['gs', '-q', '-dBATCH', '-dNOPAUSE', '-sDEVICE=pdfwrite', '-sPAPERSIZE=a4', *gs_args, '-o', path, ps], check=True, timeout=30)
+        return path
+
+    def on_page(self, x, y):
+        """Where the point (x, y) of page 1 (points, from its top left) is on the screen."""
+        st = self.wait()
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.pdf')
+        z = int(st['z']) / 10000
+        return int(w['x'] + int(st['left']) + x * z), int(w['y'] + int(st['top']) + y * z)
+
+    def type_word(self):
+        for k in (25, 23, 49, 18, 30, 25, 25, 38, 18):  # pineapple
+            self.key(k)
+
+    def test_marking_and_copying_text(self):
+        self.start(self.make())
+        self.wait(pages=3, ready=1, sel=0, words=11)
+        time.sleep(0.5)
+        x, y = self.on_page(100, 337)
+        ctl.click(x, y)
+        time.sleep(0.08)
+        ctl.click(x, y)                                 # a double click: the word
+        self.wait(sel=1)
+        self.key(29, 46)                                # Ctrl+C
+        self.key(29, 33)                                # Ctrl+F, and what was copied is pasted there
+        self.key(29, 47)
+        self.key(28)
+        self.wait(hits=1)
+        self.key(1)
+        self.wait(hits=0)
+        time.sleep(0.8)
+        x0, y0 = self.on_page(76, 337)
+        x1, _ = self.on_page(140, 337)
+        ctl.cmd('abs %d %d' % (x0, y0))
+        ctl.button(272, 1)
+        for i in range(1, 6):
+            time.sleep(0.08)
+            ctl.cmd('abs %d %d' % (x0 + (x1 - x0) * i // 5, y0))
+        ctl.button(272, 0)
+        self.wait(sel=1)                                # dragged over a part of it
+        self.key(1)
+        self.wait(sel=0)
+
+    def test_links(self):
+        opened = os.path.join(self.d, 'opened')
+        fake = self.script('browser', 'echo "$@" >> "%s"' % opened)
+        self.start(self.make(), MELLAGUI_PDF_XDG_OPEN=fake)
+        self.wait(pages=3, ready=1, links=2)
+        time.sleep(0.5)
+        ctl.click(*self.on_page(100, 136))
+
+        def got():
+            return open(opened).read() if os.path.exists(opened) else ''
+        end = time.time() + 8
+        while not got() and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(got(), 'https://example.com/manual\n')
+        self.wait(page=1)
+        ctl.click(*self.on_page(100, 236))
+        self.wait(page=3)
+
+    def script(self, name, body):
+        path = os.path.join(self.d, name)
+        with open(path, 'w') as f:
+            f.write('#!/bin/sh\n' + body + '\n')
+        os.chmod(path, 0o755)
+        return path
+
+    def test_printing(self):
+        log = os.path.join(self.d, 'lp.log')
+        lp = self.script('lp', 'printf "%%s\\n" "$@" >> "%s"' % log)
+        lpstat = self.script('lpstat', '[ "$1" = -d ] && echo "system default destination: Second" || printf "First\\nSecond\\n"')
+        path = self.make()
+        self.start(path, MELLAGUI_PDF_LP=lp, MELLAGUI_PDF_LPSTAT=lpstat)
+        self.wait(pages=3, ready=1)
+        self.key(29, 25)                                # Ctrl+P
+        self.wait(card=3, printers=2)
+        self.key(1)
+        self.wait(card=0)
+        self.assertFalse(os.path.exists(log))           # nothing without the answer
+        self.key(29, 25)
+        self.wait(card=3, printers=2)
+        time.sleep(0.5)
+        self.key(28)
+        end = time.time() + 8
+        while not os.path.exists(log) and time.time() < end:
+            time.sleep(0.05)
+        self.wait(card=0, sending=0)
+        with open(log) as f:
+            self.assertEqual(f.read().splitlines(), ['-d', 'Second', '-n', '1', '--', os.path.realpath(path)])
+
+    def test_a_locked_file(self):
+        path = self.make('locked.pdf', '-sUserPassword=pineapple', '-sOwnerPassword=somebody')
+        log = os.path.join(self.d, 'lp.log')
+        lp = self.script('lp', 'for f; do :; done; pdfinfo "$f" > "%s" 2>&1; echo "$f" >> "%s"' % (log, log))
+        lpstat = self.script('lpstat', '[ "$1" = -d ] || echo Only')
+        self.start(path, MELLAGUI_PDF_LP=lp, MELLAGUI_PDF_LPSTAT=lpstat)
+        self.wait(card=2, pages=0)
+        self.key(45)                                    # x
+        self.key(28)
+        time.sleep(1.0)
+        self.wait(card=2, pages=0)                      # not the password: asked again
+        self.type_word()
+        self.key(28)
+        self.wait(card=0, pages=3, ready=1, words=11, links=2, error=0)
+        self.key(29, 25)                                # printed: lp is given a copy it can read, and the copy goes
+        self.wait(card=3, printers=1)
+        time.sleep(0.5)
+        self.key(28)
+        self.wait(card=0, sending=0)
+        with open(log) as f:
+            said = f.read()
+        self.assertRegex(said, r'Pages:\s+3')
+        self.assertFalse(os.path.exists(said.splitlines()[-1]))
+
+    def test_a_file_that_is_no_pdf(self):
+        path = os.path.join(self.d, 'broken.pdf')
+        with open(path, 'w') as f:
+            f.write('not a pdf at all\n')
+        self.start(path)
+        self.wait(pages=0, error=1)
+
+
 class TestGomoku(Base):
     """client/mellagui-gomoku.c: the five in a row window (rules and search gomoku.c). Through its dump (MELLAGUI_GOMOKU_DUMP: the state,
     the board's rows, the moves, the move list's bar, the buttons) and the compositor's pointer and keys."""
@@ -44321,6 +44528,44 @@ class TestTom(Base):
         self.assertTrue(self.wait(opened, 20.0), said(tdump))
         self.assertTrue(self.wait(lambda: said().get('boxed') == '1', 90.0), said())
         c.cmd('settings tom 0')                             # the cats go, and the tree after them
+        self.assertTrue(self.wait(lambda: not tree(), 25.0))
+
+    def test_a_click_on_the_christmas_tree_brings_out_parcels(self):
+        tdump = os.path.join(tmp, 'tom-parcels.state')
+        p, c, stop = self.private_compositor('tomparcels', '--size', '1100x900',
+                                             env={'MELLAGUI_TREE_DUMP': tdump, 'MELLAGUI_TOM_DATE': '12-16', 'XDG_STATE_HOME': os.path.join(tmp, 'tom-parcels-state')})
+        c.cmd('settings tom 1')
+
+        def tree():
+            return next((w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.tree'), None)
+
+        def parcels():
+            s = open(tdump).read() if os.path.exists(tdump) else ''
+            return dict(f.split('=', 1) for f in s.split()).get('parcels')
+
+        def click_until(want):
+            def f():
+                if parcels() == want:
+                    return True
+                t = tree()
+                c.click(t['x'] + 112, t['y'] + 45)
+                time.sleep(0.8)
+                return parcels() == want
+            self.assertTrue(self.wait(f, 30.0), parcels())
+        self.assertTrue(self.wait(tree, 30.0))
+        time.sleep(2.0)
+        click_until('1')
+
+        def unwrapped():
+            return dict(f.split('=', 1) for f in open(tdump).read().split()).get('unwrapped')
+        time.sleep(1.5)
+        t = tree()
+        for n, x in ((1, 120), (2, 83)):                    # the green one, then the blue one
+            c.click(t['x'] + x, t['y'] + 205)
+            self.assertTrue(self.wait(lambda: unwrapped() == str(n), 8.0), unwrapped())
+            self.assertEqual(parcels(), '1')
+        click_until('0')
+        c.cmd('settings tom 0')
         self.assertTrue(self.wait(lambda: not tree(), 25.0))
 
     def test_the_christmas_tree_stays_put_when_an_autohiding_dock_goes_and_comes(self):

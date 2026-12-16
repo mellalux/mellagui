@@ -932,7 +932,8 @@ static void open_item(struct app *a, int i)
         break;
     }
     case K_TEXT: case K_CODE: spawn((char *[]){ "mellagui-edit", path, NULL }, a->dir); break;
-    case K_PDF: case K_OTHER:
+    case K_PDF: spawn((char *[]){ "mellagui-pdf", path, NULL }, a->dir); break;
+    case K_OTHER:
         if (in_path("xdg-open"))
             spawn((char *[]){ "xdg-open", path, NULL }, a->dir);
         else

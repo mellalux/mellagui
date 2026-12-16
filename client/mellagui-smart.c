@@ -3755,6 +3755,33 @@ static int cmd_favourites(void)
     return 0;
 }
 
+/* Is a robot vacuum of the account out and about (cleaning, or on its way back to the dock)? "running" or "idle". Tom asks. */
+static int cmd_vacuum(void)
+{
+    static struct tuya_session s;
+    static struct tuya_dev dev[TUYA_MAX_DEV];
+    char err[200] = "";
+    int n = 0;
+    if (need_login(&s))
+        return 1;
+    if (!tuya_load_devices(&s, dev, &n, err, sizeof(err))) {
+        fprintf(stderr, "mellagui-smart: %s\n", err);
+        return 1;
+    }
+    bool running = false;
+    for (int i = 0; i < n; i++) {
+        if (strcmp(dev[i].category, "sd") || !dev[i].online)
+            continue;
+        tuya_load_specs(&s, &dev[i], err, sizeof(err));
+        struct tuya_dp *go = tuya_find_dp(&dev[i], "power_go"), *mode = tuya_find_dp(&dev[i], "mode");
+        if (!go)
+            go = tuya_find_dp(&dev[i], "switch_go");
+        running = running || (go && go->has && go->b) || (mode && mode->has && !strcmp(mode->str, "chargego"));
+    }
+    printf("%s\n", running ? "running" : "idle");
+    return 0;
+}
+
 static int cmd_set(const char *id, const char *code, const char *value)
 {
     static struct tuya_session s;
@@ -4089,6 +4116,8 @@ int main(int argc, char **argv)
         return cmd_list();
     if (argc == 2 && !strcmp(argv[1], "--favourites"))
         return cmd_favourites();
+    if (argc == 2 && !strcmp(argv[1], "--vacuum"))
+        return cmd_vacuum();
     if (argc == 4 && !strcmp(argv[1], "--fav") && (!strcmp(argv[3], "on") || !strcmp(argv[3], "off")))
         return fav_set(argv[2], !strcmp(argv[3], "on")) ? 0 : 1;
     if (argc == 5 && !strcmp(argv[1], "--set"))
@@ -4149,7 +4178,7 @@ int main(int argc, char **argv)
         argc = 1;
     }
     if (argc > 1) {
-        fprintf(stderr, "usage: mellagui-smart [--device ID] | --list | --favourites | --fav ID on|off | --set ID CODE VALUE | --set-local ID CODE VALUE | --get-local ID | --scan [SECONDS] | --scenes | --scene NAME [--notify] | --background | --sun | --place LAT LON|auto | --login USERCODE | --logout | --qr TEXT | --selftest\n");
+        fprintf(stderr, "usage: mellagui-smart [--device ID] | --list | --favourites | --vacuum | --fav ID on|off | --set ID CODE VALUE | --set-local ID CODE VALUE | --get-local ID | --scan [SECONDS] | --scenes | --scene NAME [--notify] | --background | --sun | --place LAT LON|auto | --login USERCODE | --logout | --qr TEXT | --selftest\n");
         return 2;
     }
     const char *rt = getenv("XDG_RUNTIME_DIR"), *disp = getenv("WAYLAND_DISPLAY");

@@ -2309,8 +2309,11 @@ static void paint_panel(const struct paint_ctx *c, const struct lm_panel_info *p
         uint32_t bg = p->task[i].active ? COL_PANEL_ACCENT : (p->task[i].hover ? COL_PANEL_HOVER : COL_PANEL_BTN);
         uint32_t fg = p->task[i].active ? COL_PANEL : (p->task[i].minimized ? COL_PANEL_DIM : COL_PANEL_TEXT);
         paint_drop(c, r, btn_radius(LM_MIN(r->w, r->h) / 2), bg);
-        struct lm_rect label = lm_rect_make(r->x + 4, r->y, r->w - 8, r->h);
-        draw_text_centered(c, &label, p->task[i].title[0] ? p->task[i].title : "-", fg);
+        int pad = LM_MIN(10, r->w / 8);                     /* clear of the drop's round ends; a title that is too long ends in ".." */
+        struct lm_rect label = lm_rect_make(r->x + pad, r->y, r->w - 2 * pad, r->h);
+        char fit[128];
+        fit_text(fit, sizeof(fit), p->task[i].title[0] ? p->task[i].title : "-", label.w, false);
+        draw_text_centered(c, &label, fit, fg);
     }
     if (!p->ntasks && p->active_title && p->active_title[0])
         draw_text_centered(c, &p->title_area, p->active_title, COL_PANEL_TEXT);

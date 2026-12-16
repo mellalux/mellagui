@@ -202,6 +202,8 @@ struct brain {
 	bool vacuum;                    /* the robot vacuum is out: he wants to be as high up as he can */
 	int wx;                         /* the weather outside: WX_* */
 	float wx_on, snow;              /* how far the umbrella is up; how much snow has settled on him */
+	float two;                      /* how far he is up on his hind legs, walking with the umbrella */
+	bool two_go, was_go;            /* this walk is one on two legs; he was walking a moment ago */
 	float shake, shake_in;          /* he is shaking the snow off (0..1 left of it); until he does */
 	bool mail;                      /* he has a letter in his mouth: he walks it across the screen and back, and does little else */
 	bool flee;                      /* let go after the tail: he runs off once he is down */
@@ -1540,11 +1542,28 @@ static bool brain_ground(struct brain *b, float dt)
 	}
 }
 
+static void brain_umbrella(struct brain *b, float dt)
+{
+	bool umbrella = (b->wx == WX_RAIN) && !b->mail && !b->mood &&
+	                ((b->mode == G_HELD && b->by_tail) ||
+	                 ((b->mode == G_STAND || b->mode == G_LAND) &&
+	                  (b->state == T_SIT || b->state == T_GO || b->state == T_TURN || b->state == T_RISE || b->state == T_SETTLE || b->state == T_ROUND)));
+	b->wx_on = toward(b->wx_on, umbrella ? 1.0f : 0.0f, dt * 3.0f);
+	bool going = b->mode == G_STAND && b->state == T_GO;
+	if (going && !b->was_go)        /* (in the rain now and then a walk is taken like a gentleman) */
+		b->two_go = b->wx == WX_RAIN && rnd(b) < 0.35f;
+	b->was_go = going;
+	b->two = toward(b->two, going && b->two_go && umbrella && b->run < 0.1f ? 1.0f : 0.0f, dt * 3.0f);
+	if (b->mode != G_STAND)
+		b->two = 0.0f;
+}
+
 static void brain_tick(struct brain *b, float dt)
 {
 	b->air = b->crouch = b->tuck = b->stretch = 0.0f;
 	brain_poses(b, dt);
 	brain_mind(b, dt);
+	brain_umbrella(b, dt);
 	if (brain_ground(b, dt))
 		return;
 	b->time += dt;
@@ -1612,9 +1631,6 @@ static void brain_tick(struct brain *b, float dt)
 			b->mode_time += dt;
 		}
 	}
-	bool umbrella = (b->wx == WX_RAIN) && !b->mail && !b->mood && (b->mode == G_STAND || b->mode == G_LAND) &&
-	                (b->state == T_SIT || b->state == T_GO || b->state == T_TURN || b->state == T_RISE || b->state == T_SETTLE || b->state == T_ROUND);
-	b->wx_on = toward(b->wx_on, umbrella ? 1.0f : 0.0f, dt * 3.0f);
 	if (b->shake > 0.0f) {
 		b->shake = LM_MAX(b->shake - dt / 1.1f, 0.0f);
 		b->snow *= expf(-dt * 4.0f);
@@ -2304,7 +2320,7 @@ static void pose(struct mcat *c, const struct brain *b, float t)
 	struct mcat_state st = { .x = 0.0f, .z = 0.0f, .yaw = b->yaw, .stand = b->stand, .lie = b->lie, .walk = b->walk, .dist = b->dist,
 				 .run = b->run * b->walk, .air = b->air, .crouch = b->crouch, .tuck = b->tuck, .stretch = b->stretch,
 				 .swap = b->swap, .loose = b->loose, .low = b->low, .wash = b->wash, .bow = b->bow, .eat = b->eat, .sleep = b->sleep, .hang = b->hang, .swing = b->swing, .climb = b->climb, .climb_step = b->climb_step, .reach = b->reach,
-				 .bristle = b->bristle, .nod = b->nod, .nod_beat = b->nod_beat, .dance = b->dance, .dance_move = b->move,
+				 .stroll = b->two * b->two * (3.0f - 2.0f * b->two), .bristle = b->bristle, .nod = b->nod, .nod_beat = b->nod_beat, .dance = b->dance, .dance_move = b->move,
 				 .gaze = b->gaze, .gaze_yaw = b->gaze_yaw, .gaze_pitch = b->gaze_pitch, .purr = b->purr,
 				 .tail = b->tail, .tail_tilt = -b->swing * sinf(b->yaw), .fight = b->fight, .hiss = b->hiss };
 	if (b->brk > 0.0f && b->tail <= 0.0f) {         /* break dancing: down on his head or his back, spinning round */
@@ -3112,7 +3128,78 @@ static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *ds
 	float side = LM_CLAMP(fwd[0] * 1.6f, -1.0f, 1.0f);
 	float hx = mx - 15.0f * side, hy = my - 30.0f;          /* the top of his head */
 	float sx = (float)w / TOM_W, sy = (float)h / TOM_H;
-	if (b->wx_on >= 0.01f) {
+	if (b->wx_on >= 0.01f && b->tail > 0.5f) {
+		/* by the tail: he holds it over his head as ever - and his head is down, so the umbrella is under it. There is no room for that below him: he is
+		 * drawn smaller, towards the hand. */
+		float up = b->wx_on * b->wx_on * (3.0f - 2.0f * b->wx_on), s = 1.0f - 0.24f * up;
+		float hand_x = (float)LM_PET_TAIL_X * sx, hand_y = (float)LM_PET_TAIL_Y * sy;
+		static uint32_t *was;
+		static size_t room;
+		if ((size_t)w * h > room) {
+			free(was);
+			room = (size_t)w * h;
+			was = malloc(room * 4);
+			if (!was) {
+				room = 0;
+				return;
+			}
+		}
+		memcpy(was, dst, (size_t)w * h * 4);
+		for (int py = 0; py < h; py++)
+			for (int px = 0; px < w; px++) {
+				float fx = hand_x + ((float)px + 0.5f - hand_x) / s - 0.5f, fy = hand_y + ((float)py + 0.5f - hand_y) / s - 0.5f;
+				int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
+				float u = fx - (float)x0, v = fy - (float)y0, sum[4] = { 0 };
+				for (int k = 0; k < 4; k++) {
+					int x = x0 + (k & 1), y = y0 + (k >> 1);
+					if (x < 0 || x >= w || y < 0 || y >= h)
+						continue;
+					float wt = (k & 1 ? u : 1.0f - u) * (k >> 1 ? v : 1.0f - v);
+					uint32_t q = was[(size_t)y * w + x];
+					for (int c4 = 0; c4 < 4; c4++)
+						sum[c4] += wt * (float)(q >> (8 * c4) & 255u);
+				}
+				uint32_t o = 0;
+				for (int c4 = 0; c4 < 4; c4++)
+					o |= (uint32_t)LM_MIN(sum[c4] + 0.5f, 255.0f) << (8 * c4);
+				dst[(size_t)py * w + px] = o;
+			}
+		float tx = (float)LM_PET_TAIL_X, ty = (float)LM_PET_TAIL_Y;
+		float hdx = tx + (mx - tx) * s, sway = 22.0f * b->swing + 2.0f * b->fight * sinf(t * 9.0f);
+		float R = 20.0f + 36.0f * up, H = 12.0f + 22.0f * up;
+		float cx = LM_CLAMP(hdx + sway, R + 1.0f, TOM_W - R - 1.0f), rim = TOM_H - H - 8.0f + 1.2f * sinf(t * 2.2f);
+		float way = sinf(b->yaw) < 0.0f ? 1.0f : -1.0f;
+		float gx = tx + way * 43.0f * s, gy = ty + 87.0f * s;                  /* where the paw has it */
+		float vx = cx - gx, vy = rim + H + 5.0f - gy, len2 = vx * vx + vy * vy;
+		for (int py = (int)((gy - 6.0f) * sy); py < h; py++)
+			for (int px = 0; px < w; px++) {
+				float ax = ((float)px + 0.5f) / sx, ay = ((float)py + 0.5f) / sy;
+				float u = (ax - cx) / R, y = rim - ay, scallop = 3.5f * fabsf(sinf((u + 1.0f) * PI_F * 2.5f));
+				uint32_t *p = &dst[(size_t)py * w + px];
+				float k = LM_CLAMP(((ax - gx) * vx + (ay - gy) * vy) / len2, 0.0f, 1.0f);
+				float dx = ax - gx - k * vx, dy = ay - gy - k * vy;
+				if (u * u + (y / H) * (y / H) < 1.0f && y < scallop) {
+					if (y > 0.0f && (*p >> 24) >= 120)      /* (his head is in it: in front of the far edge, behind the near side) */
+						continue;
+					float a = asinf(LM_CLAMP(u / sqrtf(LM_MAX(1.0f - LM_MIN(y, 0.0f) * LM_MIN(y, 0.0f) / (H * H), 0.02f)), -1.0f, 1.0f));
+					int seg = (int)floorf((a / PI_F + 0.5f) * 5.0f);
+					uint32_t col = seg & 1 ? 0xf2e9dc : 0xd63a2f;
+					float lit = y > 0.0f ? 0.50f : 0.62f + 0.38f * LM_CLAMP(0.75f - 0.55f * u + 0.5f * y / H, 0.0f, 1.0f);
+					uint32_t o = (uint32_t)((float)(col >> 16 & 255) * lit) << 16 | (uint32_t)((float)(col >> 8 & 255) * lit) << 8 | (uint32_t)((float)(col & 255) * lit);
+					blend(p, o, b->wx_on);
+				} else if (dx * dx + dy * dy < 1.9f && (*p >> 24) < 120) {
+					blend(p, 0x6b5138, b->wx_on);
+				}
+			}
+		for (int i = 0; i < 16; i++) {                  /* and the rain falls on him */
+			float x = fmodf((float)i * 53.0f + 7.0f, (float)TOM_W), y = fmodf(t * (210.0f + 9.0f * (float)(i % 5)) + (float)i * 71.0f, (float)FLOOR_ROW);
+			for (int k = 0; k < 11; k++) {
+				int px = (int)((x - 0.18f * (float)k) * sx), py = (int)((y + (float)k) * sy);
+				if (px >= 0 && px < w && py >= 0 && py < h && (dst[(size_t)py * w + px] >> 24) < 40)
+					blend(&dst[(size_t)py * w + px], 0x9cc8ee, 0.55f * b->wx_on * (float)k / 11.0f);
+			}
+		}
+	} else if (b->wx_on >= 0.01f) {
 		float up = b->wx_on * b->wx_on * (3.0f - 2.0f * b->wx_on);
 		float R = 20.0f + 42.0f * up, H = 12.0f + 19.0f * up;
 		float cx = LM_CLAMP(hx - 22.0f * side, R + 1.0f, TOM_W - R - 1.0f), rim = LM_MAX(hy - 12.0f, H + 4.0f) + 1.2f * sinf(t * 2.2f);
@@ -3826,6 +3913,25 @@ static bool pose_named(struct brain *b, const char *name)
 		b->spin = 0.6f;
 		return true;
 	}
+	if (!strncmp(name, "rain", 4)) {               /* rain-walk | rain-two | rain-tail | rain-tail-left */
+		b->wx = WX_RAIN;
+		b->wx_on = 1.0f;
+		if (strstr(name, "tail")) {
+			b->yaw = strstr(name, "left") ? PI_F * 1.5f : PI_F * 0.5f;
+			b->x = 500.0f;
+			brain_pick(b, true);
+			b->mode = G_HELD;
+			b->tail = 1.0f;
+			b->fight = 0.1f;
+			b->hiss = 0.0f;
+		} else {
+			b->yaw = PI_F * 0.5f;
+			b->stand = b->walk = 1.0f;
+			b->dist = 0.07f;
+			b->two = strstr(name, "two") ? 1.0f : 0.0f;
+		}
+		return true;
+	}
 	if (!strncmp(name, "tail", 4)) {               /* tail | tail-fight | tail-hiss | tail-swing | tail-left */
 		b->yaw = PI_F * 0.5f;
 		if (strstr(name, "left"))
@@ -3941,6 +4047,7 @@ static int shot(const char *path, const char *name)
 	const char *at = getenv("MELLAGUI_TOM_SHOT_T");             /* (another moment of the same pose: the legs of a struggle, the swish of the tail) */
 	pose(&c, &b, at && *at ? (float)atof(at) : 3.0f);
 	render(&c, px, TOM_W, TOM_H, TOM_W);
+	weather_on(&c, &b, px, TOM_W, TOM_H, 3.0f);
 	if (b.purr > 0.0f)
 		hearts(px, TOM_W, TOM_H, 3.0f, b.purr, 55.0f);
 	if (b.sign > 0.0f)
@@ -4331,6 +4438,30 @@ static int selftest(void)
 					low = fminf(low, sp[i][1] - sp[i][3]);
 			CHECK(low > 0.02f);
 			CHECK(cc.eye[0][1] > 0.25f && cc.eye[1][1] > 0.25f);
+		}
+	}
+	{       /* in the rain: by the tail he keeps hold of the umbrella; some walks are on two legs, and none when it is dry */
+		struct brain b;
+		brain_init(&b, 5, 2000.0f);
+		b.wx = WX_RAIN;
+		for (int i = 0; i < 60; i++) {
+			brain_carry(&b, 900.0f, 300.0f, true);
+			brain_step(&b, 1.0f / 30.0f);
+		}
+		CHECK(b.wx_on == 1.0f && b.two == 0.0f);
+		for (int wet = 0; wet < 2; wet++) {
+			int walks = 0, upright = 0;
+			brain_init(&b, 5, 2000.0f);
+			for (int i = 0; i < 30 * 60 * 60 * 2; i++) {
+				bool was = b.was_go;
+				b.wx = wet ? WX_RAIN : 0;
+				brain_step(&b, 1.0f / 30.0f);
+				if (b.was_go && !was) {
+					walks++;
+					upright += b.two_go;
+				}
+			}
+			CHECK(walks > 10 && (wet ? upright > 0 && upright < walks : upright == 0));
 		}
 	}
 	{       /* taken by the tail: head down, a yowl, he thrashes in bursts with hisses; let go he runs off and will not be stroked for a while */

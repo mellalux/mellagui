@@ -750,6 +750,8 @@ static struct ctx *mkctx(struct app *a, uint32_t uid, int aux)
     return c;
 }
 
+static void folder_roles(struct imap_folder *fo, int n);
+
 static int folder_rank(const struct imap_folder *f)
 {
     if (f->attr & IMAP_F_INBOX)
@@ -788,6 +790,12 @@ static int ord_pos(const char *path, size_t n)
 static int folder_cmp(const void *x, const void *y)
 {
     const struct imap_folder *p = x, *q = y;
+    const unsigned SYS = IMAP_F_INBOX | IMAP_F_SENT | IMAP_F_TRASH | IMAP_F_DRAFTS | IMAP_F_JUNK;
+    bool sp = p->attr & SYS, sq = q->attr & SYS;
+    if (sp != sq)                                               /* the system folders are first, whatever order the user gave the others */
+        return sp ? -1 : 1;
+    if (sp)
+        return folder_cmp_default(p, q);
     char dl = p->delim ? p->delim : q->delim;
     if (!g_nord || !dl)
         return folder_cmp_default(p, q);
@@ -946,6 +954,7 @@ static int folders_load(const char *key, struct imap_folder **out)
         free(fo);
         return 0;
     }
+    folder_roles(fo, k);
     *out = fo;
     return k;
 }
@@ -1515,6 +1524,7 @@ static void on_list(struct imap *im, bool ok, const char *text, const struct ima
         free(fo);
         return;
     }
+    folder_roles(fo, n);
     if (n > 1) {
         folder_order_load(a);
         qsort(fo, (size_t)n, sizeof(*fo), folder_cmp);
@@ -2917,6 +2927,36 @@ static void offline_enter(struct app *a)
 
 static const unsigned UNI_ATTR[UNI_N] = { IMAP_F_INBOX, IMAP_F_SENT, IMAP_F_DRAFTS, IMAP_F_JUNK, IMAP_F_TRASH };
 
+static const char *const UNI_NAMES[UNI_N][8] = {           /* a server that does not say which folder is which: by name */
+    { NULL },
+    { "Sent", "Sent Items", "Sent Mail", "Sent Messages", "Saadetud", "Saadetud kirjad", NULL },
+    { "Drafts", "Draft", "Mustandid", NULL },
+    { "Junk", "Spam", "Junk E-mail", "Junk Email", "R\xc3\xa4mps", "R\xc3\xa4mpspost", NULL },
+    { "Trash", "Deleted Items", "Deleted Messages", "Bin", "Pr\xc3\xbc" "gikast", NULL },
+};
+
+/* A part that the server marked no folder for goes to the folder that is called so, at the top or right under INBOX (a "Work/Trash" stays a folder like
+ * any other). Done when a list of folders comes in, so that "Empty", the bold names and what cannot be deleted all see the same. */
+static void folder_roles(struct imap_folder *fo, int n)
+{
+    for (int role = UNI_INBOX + 1; role < UNI_N; role++) {
+        int at = -1;
+        for (int i = 0; i < n && at < 0; i++)
+            if (fo[i].attr & UNI_ATTR[role])
+                at = i;
+        for (int k = 0; at < 0 && UNI_NAMES[role][k]; k++)
+            for (int i = 0; i < n && at < 0; i++) {
+                const char *s = fo[i].name;
+                if (!strncasecmp(s, "INBOX", 5) && s[5] && (s[5] == fo[i].delim || s[5] == '/'))
+                    s += 6;
+                if (!(fo[i].attr & (IMAP_F_NOSELECT | IMAP_F_INBOX | IMAP_F_SENT | IMAP_F_TRASH | IMAP_F_DRAFTS | IMAP_F_JUNK | IMAP_F_ARCHIVE)) && !strcasecmp(s, UNI_NAMES[role][k]))
+                    at = i;
+            }
+        if (at >= 0)
+            fo[at].attr |= UNI_ATTR[role];
+    }
+}
+
 /* The folder of an account that plays the part `role` (-1 = there is none). */
 static int role_folder(const struct imap_folder *fo, int n, int role)
 {
@@ -2926,16 +2966,9 @@ static int role_folder(const struct imap_folder *fo, int n, int role)
     for (int i = 0; role == UNI_INBOX && i < n; i++)
         if (!strcasecmp(fo[i].path, "INBOX"))
             return i;
-    static const char *const NAMES[UNI_N][8] = {            /* a server that does not say which folder is which: by name, as the account's own view does */
-        { NULL },
-        { "Sent", "Sent Items", "Sent Mail", "Sent Messages", "Saadetud", "Saadetud kirjad", NULL },
-        { "Drafts", "Draft", "Mustandid", NULL },
-        { "Junk", "Spam", "Junk E-mail", "Junk Email", "R\xc3\xa4mps", "R\xc3\xa4mpspost", NULL },
-        { "Trash", "Deleted Items", "Deleted Messages", "Bin", "Pr\xc3\xbc" "gikast", NULL },
-    };
-    for (int k = 0; NAMES[role][k]; k++)
+    for (int k = 0; UNI_NAMES[role][k]; k++)
         for (int i = 0; i < n; i++)
-            if (!(fo[i].attr & IMAP_F_NOSELECT) && !strcasecmp(folder_leaf(&fo[i]), NAMES[role][k]))
+            if (!(fo[i].attr & IMAP_F_NOSELECT) && !strcasecmp(folder_leaf(&fo[i]), UNI_NAMES[role][k]))
                 return i;
     return -1;
 }
@@ -3093,6 +3126,8 @@ static void on_bg_list(struct imap *im, bool ok, const char *text, const struct 
     for (int i = 0; fo && i < r->n; i++)
         if (imap_folder_from(r->line[i], &fo[n]))
             n++;
+    if (fo)
+        folder_roles(fo, n);
     int f = fo ? role_folder(fo, n, a->brole) : -1;
     if (f >= 0) {
         size_t cap = (size_t)n * 620 + 16, at = 0;              /* (what folders_keep writes: the kept folders of an account that is not open) */
@@ -4388,7 +4423,8 @@ static void paint_folders(struct app *a, const struct lay *L)
             wlwin_round_fill(w, L->fx + 4 + rw - cw - 6, y + (FROW_H - LM_FONT_H - 6) / 2, cw, LM_FONT_H + 6, (LM_FONT_H + 6) / 2, lm_theme.accent);
             wlwin_text(w, L->fx + 4 + rw - cw - 6 + 7, y + (FROW_H - LM_FONT_H) / 2, cnt, 1, lm_theme.on_colour, 0);
         }
-        wlwin_text(w, L->fx + 14 + ind, y + (FROW_H - LM_FONT_H) / 2, folder_leaf(f), 1,
+        bool sys = f->attr & (IMAP_F_INBOX | IMAP_F_SENT | IMAP_F_TRASH | IMAP_F_DRAFTS | IMAP_F_JUNK);
+        (sys ? wlwin_text_bold : wlwin_text)(w, L->fx + 14 + ind, y + (FROW_H - LM_FONT_H) / 2, folder_leaf(f), 1,
                    dim ? lm_theme.text_dim : unseen > 0 ? lm_theme.text_bright : lm_theme.text, rw - 20 - ind - (cw ? cw + 8 : 0));
     }
     if (a->rdr_on && (a->adr >= 0 || a->fdr >= 0)) {            /* something is carried: a line where it would go, its name at the pointer */

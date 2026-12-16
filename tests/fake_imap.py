@@ -17,6 +17,7 @@ The mailbox lives in memory and is shared by the connections. Environment:
     FAKE_IMAP_DELIVER=DIR             new mail: a file put into DIR goes into INBOX at the next NOOP, or at once during IDLE
     FAKE_IMAP_NOIDLE=1                no IDLE capability
     FAKE_IMAP_FOLDERS=A,A/b,C         more empty folders (the delimiter is /)
+    FAKE_IMAP_NO_SPECIAL=1            LIST says of no folder that it is Sent, Trash, Drafts or Junk
     FAKE_IMAP_DELAY_MS=N              every command waits N ms before it is answered (a server that is far away)
 """
 import base64
@@ -114,6 +115,8 @@ def fresh():
 BOX = fresh()
 NEXT = {k: 100 + len(v) for k, v in BOX.items()}
 SPECIAL = {'Sent': '\\Sent', 'Trash': '\\Trash', 'Drafts': '\\Drafts', 'R\xe4mps': '\\Junk'}
+if os.environ.get('FAKE_IMAP_NO_SPECIAL'):
+    SPECIAL = {}
 VALIDITY = 3857529045
 
 

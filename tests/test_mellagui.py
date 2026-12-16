@@ -29128,6 +29128,39 @@ esac
         self.wait(lambda s: s['state']['prompt'] == 'none')
         saved('name=jaan\n')
 
+    def test_system_folders_are_known_by_their_names(self):
+        self.launch(FAKE_IMAP_NO_SPECIAL='1', FAKE_IMAP_FOLDERS='Junk,Work,Work/Trash')
+        st = self.online()
+        attr = {f['name']: int(f['attr']) for f in st['folders']}
+        self.assertEqual((attr['Sent'], attr['Trash'], attr['Drafts'], attr['Junk']), (4, 8, 16, 32))
+        self.assertEqual((attr['Work'], attr['Work/Trash']), (0, 0))
+        st = self.wait(lambda s: s['state']['nmsgs'] == '6' and s['state']['loading'] == '0')
+        self.click_msg(st, 'Hello there')
+        self.wait(lambda s: s['state']['sel'] != '-1' and s['state']['body'] == '0')
+        time.sleep(0.6)
+        ctl.tap(111)                                                    # Delete: into the trash that only its name tells
+        st = self.wait(lambda s: 'Hello there' not in [m['subject'] for m in s['msgs']])
+        d = [f for f in st['folders'] if f['name'] == 'Trash'][0]
+        self.click(d['x'] + d['w'] // 2, d['y'] + d['h'] // 2)
+        self.wait(lambda s: s['state']['nmsgs'] == '1' and 'xbtn' in s)
+
+    def test_system_folders_stay_first_in_an_order_of_the_users(self):
+        self.launch(FAKE_IMAP_FOLDERS='Alpha,Zed')
+        st = self.online()
+        names = lambda s: [f['name'] for f in s['folders']]
+        first = ['INBOX', 'Drafts', 'Sent', 'R\u00e4mps', 'Trash']
+        self.assertEqual(names(st)[:5], first)
+        zed = [f for f in st['folders'] if f['name'] == 'Zed'][0]
+        alpha = [f for f in st['folders'] if f['name'] == 'Alpha'][0]
+        self.drag_mouse(zed['x'] + 70, zed['y'] + zed['h'] // 2, alpha['x'] + 70, alpha['y'] + 3)
+        st = self.wait(lambda s: names(s).index('Zed') < names(s).index('Alpha'))     # the user's order holds for the others ...
+        self.assertEqual(names(st)[:5], first)
+        inbox = st['folders'][0]
+        zed = [f for f in st['folders'] if f['name'] == 'Zed'][0]
+        self.drag_mouse(zed['x'] + 70, zed['y'] + zed['h'] // 2, inbox['x'] + 70, inbox['y'] + 3)
+        time.sleep(1)
+        self.assertEqual(names(self.state())[:5], first)                              # ... and nothing goes above the system ones
+
     def test_the_servers_are_found_from_the_address(self):
         sp = self.smtp()
         port = self.server()

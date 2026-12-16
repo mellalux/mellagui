@@ -748,18 +748,77 @@ static void blob(float cx, float cy, float rx, float ry, const float *col, float
 		}
 }
 
-/* The hole in the skirting board, seen from the front, on the floor line of the mice (the same row as their feet). */
+/*
+ * The hole: an opening gnawed INTO the desktop. There is nothing standing in front: outside the ragged arch the window is see-through (but for a few cracks and
+ * crumbs), inside it a tunnel goes back into the screen. A sample's ray goes down and to the left as it goes in (the mice are seen from above and the right), so
+ * the floor and the left wall of the tunnel show, darker the deeper.
+ */
+#define IN_RX 27.0f
+#define IN_RY 33.0f
+#define HOLE_BACK 46.0f
+#define RAY_X (-0.42f)
+#define RAY_Y (-0.34f)
+
+/* 1 = the edge of the opening; the edge is uneven, with the small round bites of teeth */
+static float gnawed(float x, float y)
+{
+	float a = atan2f(y / IN_RY, x / IN_RX);
+	float edge = 1.0f + 0.035f * sinf(a * 5.0f + 0.8f) + 0.025f * sinf(a * 11.0f + 2.0f) + 0.045f * fabsf(sinf(a * 8.5f + 0.4f));
+	return sqrtf(x * x / (IN_RX * IN_RX) + y * y / (IN_RY * IN_RY)) / edge;
+}
+
+static bool hole_sample(float x, float y, float out[3])
+{
+	static const float WALL[3] = { 0.62f, 0.52f, 0.41f }, FLOOR[3] = { 0.55f, 0.43f, 0.30f };
+	if (y < 0.0f || gnawed(x, y) >= 1.0f)
+		return false;
+	for (float d = 0.0f; d < HOLE_BACK; d += 0.25f) {
+		float px = x + RAY_X * d, py = y + RAY_Y * d;
+		bool floor_ = py < 0.0f;
+		if (!floor_ && gnawed(px, py) < 1.0f)
+			continue;
+		float grain = 0.88f + 0.12f * sinf(px * 0.9f + sinf(d * 0.7f) * 2.0f) * sinf(py * 0.8f + d * 0.45f);
+		float side = floor_ ? 1.0f : 0.55f + 0.45f * LM_CLAMP(-px / IN_RX, 0.0f, 1.0f);      /* (the roof gets less light than the wall) */
+		float lit = expf(-d / 13.0f) * grain * side;
+		const float *col = floor_ ? FLOOR : WALL;
+		for (int i = 0; i < 3; i++)
+			out[i] = 0.015f + col[i] * lit;
+		return true;
+	}
+	out[0] = out[1] = out[2] = 0.012f;
+	return true;
+}
+
+/* On the floor line of the mice (the same row as their feet). */
 static void draw_hole(uint32_t *dst, int stride)
 {
-	static const float WOOD[3] = { 0.47f, 0.31f, 0.19f }, WOOD_LIGHT[3] = { 0.66f, 0.48f, 0.30f }, BLACK[3] = { 0.03f, 0.02f, 0.02f }, DEEP[3] = { 0.16f, 0.09f, 0.07f };
+	static const float CRACK[3] = { 0.05f, 0.04f, 0.04f }, CRUMB[3] = { 0.66f, 0.56f, 0.44f }, CRUMB_DARK[3] = { 0.38f, 0.30f, 0.22f };
 	float by = (float)(HOLE_H - 1 - FEET_UP), cx = HOLE_W * 0.5f;
 	memset(g_img, 0, sizeof(g_img));
-	blob(cx, by + 4.0f, 36.0f, 4.5f, BLACK, 0.25f, -1.0f);                      /* the shadow on the floor */
-	blob(cx, by, 31.0f, 36.0f, WOOD_LIGHT, 1.0f, by + 1.0f);                     /* the frame of the arch (its edge lit) */
-	blob(cx, by, 28.0f, 33.0f, WOOD, 1.0f, by + 1.0f);
-	blob(cx, by, 24.0f, 29.0f, BLACK, 1.0f, by + 1.0f);                          /* the dark inside */
-	blob(cx, by - 1.0f, 17.0f, 15.0f, DEEP, 0.55f, by + 1.0f);                   /* the floor inside shows a little */
-	blob(cx, by + 1.0f, 29.0f, 3.2f, WOOD_LIGHT, 1.0f, -1.0f);                   /* the doorstep */
+	for (int y = 0; y < HOLE_H; y++)
+		for (int x = 0; x < HOLE_W; x++) {
+			float r = 0.0f, g = 0.0f, b = 0.0f;
+			int n = 0;
+			for (int j = 0; j < SS * SS; j++) {
+				float c[3];
+				if (!hole_sample((float)x + ((float)(j % SS) + 0.5f) / SS - cx, by - (float)y - ((float)(j / SS) + 0.5f) / SS, c))
+					continue;
+				r += c[0], g += c[1], b += c[2];
+				n++;
+			}
+			float k = 1.0f / (SS * SS);
+			g_img[y][x] = (struct pix){ r * k, g * k, b * k, (float)n * k };
+		}
+	/* cracks running out from the edge */
+	static const float crack[][4] = { { -25, 17, -34, 22 }, { -34, 22, -38, 30 }, { -34, 22, -39, 19 }, { -13, 31, -18, 38 }, { 19, 27, 27, 35 }, { 27, 35, 34, 37 }, { 27, 8, 35, 11 }, { 35, 11, 39, 7 } };
+	for (size_t i = 0; i < sizeof(crack) / sizeof(crack[0]); i++)
+		cap(cx + crack[i][0], by - crack[i][1], cx + crack[i][2], by - crack[i][3], 0.75f, 0.35f, CRACK, 0.0f);
+	/* what was gnawed out lies in front */
+	static const float crumb[][3] = { { -33, -1.5f, 2.4f }, { -28, -3, 1.6f }, { -37, -3.5f, 1.3f }, { 29, -2, 2.1f }, { 34, -3.5f, 1.5f }, { 23, -4, 1.2f }, { -12, -4, 1.1f } };
+	for (size_t i = 0; i < sizeof(crumb) / sizeof(crumb[0]); i++) {
+		blob(cx + crumb[i][0], by - crumb[i][1], crumb[i][2] * 1.25f, crumb[i][2], CRUMB_DARK, 1.0f, -1.0f);
+		blob(cx + crumb[i][0] - 0.4f, by - crumb[i][1] - 0.5f, crumb[i][2] * 0.95f, crumb[i][2] * 0.7f, CRUMB, 1.0f, -1.0f);
+	}
 	for (int y = 0; y < HOLE_H; y++)
 		for (int x = 0; x < HOLE_W; x++) {
 			const struct pix *p = &g_img[y][x];

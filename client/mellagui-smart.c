@@ -3692,6 +3692,15 @@ static int cmd_favourites(void)
         fprintf(stderr, "mellagui-smart: %s\n", err);
         return 1;
     }
+    /* what can be set (and the modes, the blind's position) comes with the specifications: one more call, only for vacuums and blinds, and before anything
+     * is printed - without them the answer would be a blind without its slider, so the card is told nothing and keeps what it has */
+    for (int f = 0; f < nf; f++)
+        for (int i = 0; i < n; i++)
+            if (!strcmp(dev[i].id, ids[f]) && (!strcmp(dev[i].category, "sd") || !strcmp(dev[i].category, "cl")) &&
+                !tuya_load_specs(&s, &dev[i], err, sizeof(err))) {
+                fprintf(stderr, "mellagui-smart: %s: %s\n", dev[i].name, err);
+                return 1;
+            }
     printf("favs\t%d\n", nf);
     print_desk_scenes(scene, ns, dev, n);
     for (int f = 0; f < nf; f++)
@@ -3704,8 +3713,6 @@ static int cmd_favourites(void)
             struct tuya_dp *ctl = tuya_find_dp(d, "control"), *pos = tuya_find_dp(d, "percent_control"), *state = tuya_find_dp(d, "percent_state");
             char extra[96] = "";
             int go = -1;
-            if (!strcmp(d->category, "sd") || !strcmp(d->category, "cl"))   /* what can be set (and the modes, the blind's position) comes with the specifications: one more call, only for vacuums and blinds */
-                tuya_load_specs(&s, d, err, sizeof(err));
             for (const char *const *g = (const char *const[]){ "power_go", "switch_go", NULL }; *g && go < 0; g++) {
                 int k = dp_index(d, *g);
                 if (k >= 0 && controllable(&d->dp[k]) && d->dp[k].type == TUYA_BOOL)

@@ -23,6 +23,11 @@ def scenes():
 
 a = sys.argv[1:]
 if a[:1] == ['--favourites']:
+    if not os.path.exists(state_path):                          # no state file: the cloud does not answer
+        if log_path:
+            with open(log_path, 'a') as f:
+                f.write('failed\n')
+        sys.exit(1)
     print('favs\t%d' % len(load()))
     for sid, name, targets in scenes():
         extra = []

@@ -45910,6 +45910,29 @@ class TestSmartGadget(Base):
             time.sleep(0.1)
         self.assertIn('plug1 switch_1 true', self.logged())
 
+    def test_a_question_that_fails_leaves_the_devices_on_the_card(self):
+        os.environ['MELLAGUI_SMART_POLL_MS'] = '300'
+        self.addCleanup(os.environ.pop, 'MELLAGUI_SMART_POLL_MS', None)
+        c = self.start('mellagui-sg-fail')
+        c.cmd('settings smart 1')
+        head, _, _ = self.items(c)
+        self.assertIn('n=4', head)
+        os.rename(self.state, self.state + '.away')
+        end = time.time() + 40                                          # (a poll every 15 s where the variable is not known)
+        while time.time() < end and self.logged().count('failed') < 2:
+            time.sleep(0.1)
+        self.assertGreaterEqual(self.logged().count('failed'), 2)
+        self.assertIn('n=4', c.cmd('smart')[0], 'one failed question emptied the card')
+        end = time.time() + 40                                          # an outage that goes on is said
+        while time.time() < end and 'does not answer' not in c.cmd('smart')[0]:
+            time.sleep(0.2)
+        self.assertIn('does not answer', c.cmd('smart')[0])
+        os.rename(self.state + '.away', self.state)
+        end = time.time() + 20
+        while time.time() < end and 'n=4' not in c.cmd('smart')[0]:
+            time.sleep(0.2)
+        self.assertIn('n=4', c.cmd('smart')[0])
+
     def test_it_is_hidden_until_it_is_asked_for_and_follows_the_setting_and_the_key(self):
         c = self.start('mellagui-sg1')
         self.assertIsNone(self.card(c))

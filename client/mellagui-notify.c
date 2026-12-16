@@ -3,6 +3,8 @@
  *
  *   mellagui-notify [-t MILLISECONDS] [-a mail/ACCOUNT/UID[/RRGGBB]] TITLE [BODY...]    -t 0 = stays until it is clicked; default 6000
  *
+ * $MELLAGUI_NOTIFY_FROM: who it is from ("Mail", "CCTV"), for the history window's filter.
+ *
  * -a: a click on the card opens that letter in mellagui-mail; -a cctv/NAME (or $MELLAGUI_NOTIFY_ACTION without -a): that camera, and Tom goes to watch.
  *
  * It sets the write-only `notify` key of the compositor's private mellagui_settings_v1 interface, so (like the settings panel) it is
@@ -56,7 +58,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "usage: mellagui-notify [-t MILLISECONDS] [-a mail/ACCOUNT/UID[/RRGGBB]] TITLE [BODY...]\n");
         return 2;
     }
-    char title[128], body[256] = "", msg[512];
+    char title[128], body[256] = "", msg[512], from[24] = "";
+    const char *who = getenv("MELLAGUI_NOTIFY_FROM");
+    if (who && *who && !strpbrk(who, "\t\n\x1f"))
+        snprintf(from, sizeof(from), "%.15s\x1f", who);
     snprintf(title, sizeof(title), "%s", argv[i++]);
     for (; i < argc; i++) {
         size_t l = strlen(body);
@@ -68,7 +73,7 @@ int main(int argc, char **argv)
     for (char *p = body; *p; p++)
         if (*p == '\t' || *p == '\r')
             *p = ' ';
-    snprintf(msg, sizeof(msg), "%s\t%s\t%d%s%s", title, body, ms, action ? "\t" : "", action ? action : "");
+    snprintf(msg, sizeof(msg), "%s%s\t%s\t%d%s%s", from, title, body, ms, action ? "\t" : "", action ? action : "");
 
     static const struct wlwin_ops ops = { .paint = paint_unused, .global = global_event };
     struct app a = { 0 };

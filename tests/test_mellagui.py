@@ -37235,6 +37235,32 @@ class TestNotifyHistory(Base):
         c.tap(KEY_ESC)
         self.wait(lambda: pr.poll() is not None, 'Esc closes it')
 
+    def test_the_history_window_shows_one_senders_notifications(self):
+        exe = os.path.join(ROOT, 'build', 'mellagui-notes')
+        if not os.path.exists(exe):
+            self.skipTest('mellagui-notes not built')
+        c = self.start('mellagui-nh7')
+        sock = dict(os.environ, WAYLAND_DISPLAY='mellagui-nh7')
+        tool = os.path.join(ROOT, 'build', 'mellagui-notify')
+        for i, (who, t) in enumerate((('Mail', 'Alpha'), ('CCTV', 'Beta'), ('Mail', 'Gamma'), ('', 'Delta'))):
+            env = dict(sock, MELLAGUI_NOTIFY_FROM=who) if who else sock
+            subprocess.run([tool, '-t', '1', t, 'x'], env=env, check=True, timeout=10)
+            self.wait(lambda n=i + 1: self.val(c, 'notes-count') == str(n), 'logged')
+        c.cmd('setting notes-0')
+        pr = subprocess.Popen([exe], env=sock, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: (pr.poll() is None) and (pr.kill(), pr.wait()))
+        self.wait(lambda: [w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.notes'], 'its window')
+        self.wait(lambda: self.val(c, 'notes-unread') == '0', 'it is up')
+        time.sleep(0.5)
+        for _ in range(2):                                                       # Right: CCTV, then Mail (by name)
+            c.tap(106)
+            time.sleep(0.3)
+        c.tap(46)                                                                # C clears what is shown: the mail only
+        self.wait(lambda: [t for _, _, t, _ in self.notes(c)] == ['Delta', 'Beta'], "only Mail's are gone")
+        time.sleep(0.5)
+        c.tap(46)                                                                # that sender is gone: all are shown again
+        self.wait(lambda: self.val(c, 'notes-count') == '0', 'and the rest')
+
     def test_the_bell_shows_unread_and_dnd_and_its_menu_works(self):
         st = os.path.join(ROOT, 'build', 'mellagui-status')
         if not os.path.exists(st):

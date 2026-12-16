@@ -225,7 +225,7 @@ static void notify(struct app *a, const char *title, const char *body)
     if (!a->settings || !a->win.c)
         return;
     char msg[800];
-    snprintf(msg, sizeof(msg), "%s\t%s\t8000", title, body);
+    snprintf(msg, sizeof(msg), "Recorder\x1f%s\t%s\t8000", title, body);
     WLC_SEND(a->win.c, a->settings, LM_MELLAGUI_SETTINGS_V1_REQ_SET, { .s = "notify" }, { .s = msg });
 }
 

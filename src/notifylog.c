@@ -8,6 +8,7 @@ struct lm_notelog {
     struct lm_notelog_entry e[LM_NOTELOG_MAX];      /* newest first */
     int n;
     int next_id;
+    char from[LM_NOTELOG_FROM + 1];                 /* of the next entry */
 };
 
 struct lm_notelog *lm_notelog_create(void)
@@ -41,6 +42,12 @@ static void copy_clean(char *dst, size_t cap, const char *src)
             *c = ' ';
 }
 
+void lm_notelog_from(struct lm_notelog *l, const char *name)
+{
+    if (l)
+        copy_clean(l->from, LM_NOTELOG_FROM, name);
+}
+
 int lm_notelog_add(struct lm_notelog *l, const char *title, const char *body, time_t now)
 {
     if (!l)
@@ -55,6 +62,8 @@ int lm_notelog_add(struct lm_notelog *l, const char *title, const char *body, ti
     e->unread = true;
     copy_clean(e->title, LM_NOTELOG_TITLE, title);
     copy_clean(e->body, LM_NOTELOG_BODY, body);
+    copy_clean(e->from, LM_NOTELOG_FROM, l->from[0] ? l->from : "System");
+    l->from[0] = 0;
     l->n++;
     return e->id;
 }
@@ -110,7 +119,7 @@ void lm_notelog_text(const struct lm_notelog *l, int chunk, char *out, size_t n)
         const struct lm_notelog_entry *e = &l->e[i];
         struct tm tm;
         localtime_r(&e->time, &tm);
-        int w = snprintf(out + o, n - o, "%s%d\x1f%02d:%02d\x1f%s\x1f%s", o ? "\n" : "", e->id, tm.tm_hour, tm.tm_min, e->title, e->body);
+        int w = snprintf(out + o, n - o, "%s%d\x1f%02d:%02d\x1f%s\x1f%s\x1f%s", o ? "\n" : "", e->id, tm.tm_hour, tm.tm_min, e->title, e->body, e->from);
         if (w < 0 || (size_t)w >= n - o)
             break;
         o += (size_t)w;

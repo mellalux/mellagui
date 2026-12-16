@@ -450,6 +450,7 @@ static void on_grip(struct wlwin *win, int how)
 			ssize_t n = readlink("/proc/self/exe", prog, PATH_MAX - 1);
 			char *slash = n > 0 ? (prog[n] = 0, strrchr(prog, '/')) : NULL;
 			strcpy(slash ? slash + 1 : prog, "mellagui-notify");
+			setenv("MELLAGUI_NOTIFY_FROM", "Tom", 1);
 			execl(prog, prog, "Merry Christmas!", "A golden fish, from Tom. He would like the box back.", (char *)NULL);
 			_exit(127);
 		}

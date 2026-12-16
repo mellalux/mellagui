@@ -490,7 +490,7 @@ static bool save_png(const char *dir, const uint8_t *png, size_t len, char *path
 static void notify(struct app *a, const char *title, const char *body)
 {
     char msg[400];
-    snprintf(msg, sizeof(msg), "%s\t%s\t6000", title, body);
+    snprintf(msg, sizeof(msg), "Screenshot\x1f%s\t%s\t6000", title, body);
     send_set(a, "notify", msg);
 }
 

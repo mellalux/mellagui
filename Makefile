@@ -364,7 +364,7 @@ $(BUILD)/mellagui-notify: $(BUILD)/client/mellagui-notify.o $(BUILD)/src/wlc.o $
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-pdf: $(BUILD)/client/mellagui-pdf.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-pdf: $(BUILD)/client/mellagui-pdf.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/exif.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $^ -lm
 
 $(BUILD)/mellagui-view: $(BUILD)/client/mellagui-view.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/exif.o $(BUILD)/src/h264dec.o $(BUILD)/src/h264.o $(BUILD)/client/ffdec.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/mp4read.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(BUILD)/src/png.o $(CLIENT_COMMON_OBJS)

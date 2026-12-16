@@ -34399,6 +34399,110 @@ class TestPdf(Base):
         self.assertRegex(said, r'Pages:\s+3')
         self.assertFalse(os.path.exists(said.splitlines()[-1]))
 
+    def at(self, x, y):
+        """Click at (x, y) of the window."""
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.pdf')
+        ctl.click(w['x'] + x, w['y'] + y)
+        time.sleep(0.8)
+        return w
+
+    def test_filling_in_and_signing(self):
+        path = self.make()
+        with open(path, 'rb') as f:
+            before = f.read()
+        conf = os.path.join(self.d, 'conf')
+        os.makedirs(conf)
+        self.start(path, XDG_CONFIG_HOME=conf)
+        self.wait(pages=3, ready=1, fill=0)
+        self.at(597, 19)                                # Fill
+        self.wait(fill=1, items=0)
+        self.at(35, 54)                                 # Text
+        ctl.click(*self.on_page(330, 60))
+        self.wait(items=1)
+        self.type_word()
+        self.key(28)
+        time.sleep(0.6)
+        self.at(93, 54)                                 # Date
+        ctl.click(*self.on_page(330, 175))
+        self.wait(items=2)
+        time.sleep(0.6)
+        self.at(168, 54)                                # Signature: there is none yet, so it is asked for
+        st = self.wait(card=4)
+        cx, cy = (int(st['bw']) - 512) // 2, (int(st['bh']) - 362) // 2
+        w = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.pdf')
+        x0, y0 = w['x'] + cx + 16, w['y'] + cy + 66
+        ctl.cmd('abs %d %d' % (x0 + 80, y0 + 90))
+        ctl.button(272, 1)
+        for i in range(1, 9):
+            time.sleep(0.08)
+            ctl.cmd('abs %d %d' % (x0 + 80 + i * 35, y0 + 90 + (i % 2) * 70))
+        ctl.button(272, 0)
+        time.sleep(0.5)
+        self.at(cx + 512 - 16 - 44, cy + 362 - 16 - 14)  # Use
+        self.wait(card=0)
+        kept = os.path.join(conf, 'mellagui', 'pdf-signature')
+        self.assertEqual(os.stat(kept).st_mode & 0o777, 0o600)
+        ctl.click(*self.on_page(330, 285))
+        self.wait(items=3)
+        time.sleep(0.6)
+        self.key(29, 31)                                # Ctrl+S
+        self.wait(pages=3, items=0, fill=0, saving=0)
+        out = os.path.join(self.d, 'links-filled.pdf')
+        text = subprocess.run(['pdftotext', '-f', '1', '-l', '1', out, '-'], capture_output=True, text=True, check=True).stdout
+        self.assertIn('pineapple', text)
+        self.assertIn(time.strftime('%d.%m.%Y'), text)
+        ppm = subprocess.run(['pdftoppm', '-f', '1', '-l', '1', '-r', '72', out], capture_output=True, check=True).stdout
+        px = ppm.split(b'\n', 3)[3]
+        inky = sum(1 for i in range(0, len(px), 3) if px[i + 2] > px[i] + 50)
+        self.assertGreater(inky, 40)                    # the signature is on the page, in its blue
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), before)          # and the file that was opened is as it was
+        self.assertEqual(sorted(n for n in os.listdir(self.d) if 'filled' in n or n.startswith('.mellagui')), ['links-filled.pdf'])
+
+    def test_a_signature_from_a_picture(self):
+        path = self.make()
+        os.unlink(os.path.join(self.d, 'links.ps'))
+        ps = tempfile.mkdtemp(prefix='pdf-sig-', dir=tmp)
+        self.addCleanup(shutil.rmtree, ps, ignore_errors=True)
+        with open(os.path.join(ps, 'sig.ps'), 'w') as f:        # dark ink on grey paper
+            f.write('%!\n0.85 setgray 0 0 400 200 rectfill 0.1 setgray 9 setlinewidth 60 60 moveto 340 140 lineto stroke showpage\n')
+        subprocess.run(['gs', '-q', '-dBATCH', '-dNOPAUSE', '-sDEVICE=png16m', '-g400x200', '-r72', '-o', os.path.join(self.d, 'sig.png'), os.path.join(ps, 'sig.ps')], check=True, timeout=30)
+        self.start(path, XDG_CONFIG_HOME=ps)
+        self.wait(pages=3, ready=1)
+        self.at(597, 19)
+        self.wait(fill=1)
+        self.at(168, 54)
+        st = self.wait(card=4)
+        cx, cy = (int(st['bw']) - 512) // 2, (int(st['bh']) - 362) // 2
+        self.at(cx + 16 + 155, cy + 362 - 16 - 14)      # From a picture...
+        self.wait(card=1)
+        self.key(108)                                   # Down: "..", then the one picture
+        self.key(108)
+        self.key(28)
+        self.wait(card=0)
+        with open(os.path.join(ps, 'mellagui', 'pdf-signature'), 'rb') as f:
+            kind, size = f.readline(), f.readline().split()
+        self.assertEqual(kind, b'P4\n')
+        self.assertTrue(250 < int(size[0]) < 320 and 60 < int(size[1]) < 130, size)     # cut to the stroke, the paper left out
+
+    def test_unsaved_writing_is_not_lost_with_one_key(self):
+        self.start(self.make())
+        self.wait(pages=3, ready=1)
+        self.at(597, 19)
+        self.wait(fill=1)
+        self.at(93, 54)
+        ctl.click(*self.on_page(330, 175))
+        self.wait(items=1)
+        time.sleep(0.6)
+        self.key(29, 17)                                # Ctrl+W
+        time.sleep(1.0)
+        self.assertTrue(any(w['app_id'] == 'mellagui.pdf' for w in ctl.windows()['windows']))
+        self.key(29, 17)
+        end = time.time() + 8
+        while any(w['app_id'] == 'mellagui.pdf' for w in ctl.windows()['windows']) and time.time() < end:
+            time.sleep(0.05)
+        self.assertFalse(any(w['app_id'] == 'mellagui.pdf' for w in ctl.windows()['windows']))
+
     def test_a_file_that_is_no_pdf(self):
         path = os.path.join(self.d, 'broken.pdf')
         with open(path, 'w') as f:

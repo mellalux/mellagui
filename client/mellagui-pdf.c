@@ -1,6 +1,8 @@
 /*
  * mellagui-pdf [FILE.pdf]: the PDF viewer. The pages one under another, a strip of small pages at the left, zoom (to the width, the whole page, any),
- * search, text that is marked with the pointer and copied, links, printing through CUPS (`lp`), and files locked with a password. Nothing of PDF is read here: poppler's tools do it, each as a child that is never waited for while the window lives - `pdfinfo` for the number
+ * search, text that is marked with the pointer and copied, links, printing through CUPS (`lp`), and files locked with a password. "Fill" writes on a PDF:
+ * text, today's date and a signature (drawn, or taken from a picture; kept as ~/.config/mellagui/pdf-signature), put on the pages by Ghostscript into a new
+ * file beside the old one - the file that was opened is never written to. Nothing of PDF is read here: poppler's tools do it, each as a child that is never waited for while the window lives - `pdfinfo` for the number
  * and the sizes of the pages (once, at opening; it takes milliseconds), `pdftoppm` for a page as a PPM on its stdout at exactly the buffer's pixels, and
  * `pdftotext -bbox` for the words and their places (search, marking) and `pdftohtml -xml` for the links (both once, after opening). Two pages are drawn at a time, what is seen first; a page at
  * the old zoom is shown stretched until the new one is there; pages far from the view give their pixels back.
@@ -38,8 +40,11 @@
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "img.h"
 
-#define TOP_H 38
+#define BAR_H 38
+static bool g_fill;                     /* the second row of the toolbar is out */
+#define TOP_H (g_fill ? 2 * BAR_H : BAR_H)
 #define SIDE_W 152
 #define TH_W 112
 #define GAP 12
@@ -49,8 +54,24 @@
 #define NJOBS 2
 
 enum { FIT_NONE, FIT_WIDTH, FIT_PAGE };
-enum { B_OPEN, B_SIDE, B_PREV, B_NEXT, B_OUT, B_IN, B_WIDTH, B_PAGE, B_PRINT, NBTN };
-enum { CARD_NONE, CARD_OPEN, CARD_PASSWORD, CARD_PRINT };
+enum { B_OPEN, B_SIDE, B_PREV, B_NEXT, B_OUT, B_IN, B_WIDTH, B_PAGE, B_PRINT, B_FILL, NBTN };
+enum { CARD_NONE, CARD_OPEN, CARD_PASSWORD, CARD_PRINT, CARD_SIGN };
+enum { F_TEXT, F_DATE, F_SIGN, F_NEWSIGN, F_SMALLER, F_BIGGER, F_DELETE, F_SAVE, NFILL };
+#define MAX_ITEMS 256
+#define SIG_W 720                       /* a signature is a mask of ink, at most this big */
+#define SIG_H 360
+
+struct item {                           /* something written on a page */
+	int page;
+	float x, y, size;               /* its top left corner in points; size: of the letters, or the width of the signature */
+	bool sig;
+	char text[256];
+};
+
+struct signature {
+	int w, h;                       /* 0: there is none */
+	uint8_t bits[SIG_W / 8 * SIG_H];        /* rows of (w + 7) / 8 bytes, the left pixel in the top bit */
+};
 #define MAX_PRINTERS 32
 
 struct pic {
@@ -132,6 +153,18 @@ struct app {
 	char *folded;
 	struct hit *hit;
 	int nhits, at_hit;
+	/* filling in */
+	struct item item[MAX_ITEMS];
+	int nitems, cur, tool;          /* cur: the one that is chosen, -1; tool: what a click on the page puts there, F_TEXT / F_DATE / F_SIGN, -1 */
+	bool editing, sure, pick_sig;   /* sure: it was said once that unsaved work would go */
+	int fdown;
+	float grab_x, grab_y;
+	struct signature sign;
+	uint8_t pad[SIG_W * SIG_H];     /* the drawing card: 1 = ink */
+	bool inking;
+	double ink_x, ink_y;
+	struct job save;
+	char save_tmp[PATH_MAX], save_ps[PATH_MAX];
 	/* the cards */
 	int card;
 	int c_down;
@@ -246,6 +279,10 @@ static void doc_close(struct app *a)
 	job_kill(&a->lnk);
 	free(a->link);
 	free(a->raw);
+	a->nitems = 0;
+	a->cur = a->tool = a->fdown = -1;
+	a->editing = a->sure = false;
+	g_fill = false;
 	a->link = NULL;
 	a->raw = NULL;
 	a->nlinks = 0;
@@ -492,7 +529,7 @@ static void render_page(struct app *a, struct job *j, int i, bool thumb)
 	snprintf(ws, sizeof(ws), "%d", w);
 	snprintf(hs, sizeof(hs), "%d", h);
 	char *argv[16];
-	tool_argv(a, argv, (char *[]){ "pdftoppm", "-f", num, "-l", num, "-scale-to-x", ws, "-scale-to-y", hs, NULL }, (char *[]){ a->path, NULL });
+	tool_argv(a, argv, (char *[]){ "pdftoppm", "-cropbox", "-f", num, "-l", num, "-scale-to-x", ws, "-scale-to-y", hs, NULL }, (char *[]){ a->path, NULL });
 	if (job_start(j, argv)) {
 		j->page = i;
 		j->thumb = thumb;
@@ -1070,16 +1107,461 @@ static void print_send(struct app *a)
 		toast(a, "Printing could not be started%s", "");
 }
 
+/* ---- filling in --------------------------------------------------------------------------------------------------- */
+
+static void sig_path(char *out, size_t n, bool dir_only)
+{
+	const char *c = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+	char dir[PATH_MAX - 64];
+	if (c && *c)
+		snprintf(dir, sizeof(dir), "%s", c);
+	else
+		snprintf(dir, sizeof(dir), "%s/.config", h && *h ? h : ".");
+	if (dir_only) {
+		mkdir(dir, 0700);
+		snprintf(out, n, "%s/mellagui", dir);
+	} else {
+		snprintf(out, n, "%s/mellagui/pdf-signature", dir);
+	}
+}
+
+static void sig_load(struct signature *g)
+{
+	char path[PATH_MAX];
+	sig_path(path, sizeof(path), false);
+	FILE *f = fopen(path, "re");
+	if (!f)
+		return;
+	int w, h;
+	if (fscanf(f, "P4 %d %d", &w, &h) == 2 && fgetc(f) != EOF && w > 0 && h > 0 && w <= SIG_W && h <= SIG_H &&
+	    fread(g->bits, (size_t)((w + 7) / 8), (size_t)h, f) == (size_t)h) {
+		g->w = w;
+		g->h = h;
+	}
+	fclose(f);
+}
+
+static void sig_save(const struct signature *g)
+{
+	char path[PATH_MAX];
+	sig_path(path, sizeof(path), true);
+	mkdir(path, 0700);
+	sig_path(path, sizeof(path), false);
+	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+	FILE *f = fd >= 0 ? fdopen(fd, "w") : NULL;
+	if (!f)
+		return;
+	fprintf(f, "P4\n%d %d\n", g->w, g->h);
+	fwrite(g->bits, (size_t)((g->w + 7) / 8), (size_t)g->h, f);
+	fclose(f);
+}
+
+/* The ink of `m` (w x h, 1 = ink), cut to what there is of it, becomes the signature; false when there is next to none. */
+static bool sig_take(struct app *a, const uint8_t *m, int w, int h)
+{
+	int x0 = w, y0 = h, x1 = -1, y1 = -1, count = 0;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++)
+			if (m[y * w + x]) {
+				count++;
+				x0 = LM_MIN(x0, x);
+				x1 = LM_MAX(x1, x);
+				y0 = LM_MIN(y0, y);
+				y1 = LM_MAX(y1, y);
+			}
+	if (count < 30)
+		return false;
+	struct signature *g = &a->sign;
+	g->w = x1 - x0 + 1;
+	g->h = y1 - y0 + 1;
+	int stride = (g->w + 7) / 8;
+	memset(g->bits, 0, (size_t)stride * (size_t)g->h);
+	for (int y = 0; y < g->h; y++)
+		for (int x = 0; x < g->w; x++)
+			if (m[(y + y0) * w + x + x0])
+				g->bits[y * stride + x / 8] |= (uint8_t)(0x80 >> (x & 7));
+	sig_save(g);
+	return true;
+}
+
+/* A signature from a picture: what is clearly darker than the paper round the edges is ink (a picture with transparency: what is not transparent). */
+static bool sig_from_picture(struct app *a, const char *path)
+{
+	struct lm_image img;
+	char err[128];
+	if (lm_img_load_alpha(path, &img, err, sizeof(err)) < 0)
+		return false;
+	double k = LM_MIN(1.0, LM_MIN((double)SIG_W / img.w, (double)SIG_H / img.h));
+	int w = LM_MAX((int)(img.w * k), 1), h = LM_MAX((int)(img.h * k), 1);
+	uint8_t *m = calloc((size_t)w, (size_t)h);
+	if (!m) {
+		lm_img_free(&img);
+		return false;
+	}
+	double paper = 0;
+	int edge = 0, clear = 0;
+	for (int y = 0; y < img.h; y++)
+		for (int x = 0; x < img.w; x++)
+			if (x == 0 || y == 0 || x == img.w - 1 || y == img.h - 1) {
+				uint32_t c = img.px[(size_t)y * (size_t)img.w + (size_t)x];
+				edge++;
+				if ((c >> 24) < 100)
+					clear++;
+				else
+					paper += 0.299 * (c >> 16 & 255) + 0.587 * (c >> 8 & 255) + 0.114 * (c & 255);
+			}
+	bool by_alpha = clear * 2 > edge;
+	paper = edge > clear ? paper / (edge - clear) : 255;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			int dark = 0, all = 0;
+			for (int sy = (int)(y / k); sy < LM_MIN((int)((y + 1) / k) + (k >= 1), img.h); sy++)
+				for (int sx = (int)(x / k); sx < LM_MIN((int)((x + 1) / k) + (k >= 1), img.w); sx++) {
+					uint32_t c = img.px[(size_t)sy * (size_t)img.w + (size_t)sx];
+					double lum = 0.299 * (c >> 16 & 255) + 0.587 * (c >> 8 & 255) + 0.114 * (c & 255);
+					dark += (c >> 24) >= 100 && (by_alpha || lum < paper * 0.68);
+					all++;
+				}
+			m[y * w + x] = all && dark * 4 >= all;
+		}
+	bool ok = sig_take(a, m, w, h);
+	free(m);
+	lm_img_free(&img);
+	return ok;
+}
+
+static double text_scale(const struct app *a, const struct item *t) { return LM_CLAMP(t->size * 1.15 * a->zoom / LM_FONT_H, 0.5, 8.0); }
+
+static void item_size(const struct app *a, const struct item *t, float *w, float *h)
+{
+	if (t->sig) {
+		*w = t->size;
+		*h = a->sign.w ? t->size * (float)a->sign.h / (float)a->sign.w : t->size / 3;
+	} else {
+		*w = LM_MAX((float)(wlwin_text_sized_w(&a->win, t->text, text_scale(a, t), false) / a->zoom), t->size);
+		*h = t->size * 1.15f;
+	}
+}
+
+static int item_at(const struct app *a, double x, double y)
+{
+	double px, py;
+	int page = page_at(a, x, y, &px, &py);
+	for (int i = a->nitems - 1; i >= 0; i--) {
+		float w, h;
+		item_size(a, &a->item[i], &w, &h);
+		const struct item *t = &a->item[i];
+		if (t->page == page && px >= t->x - 4 && px <= t->x + w + 4 && py >= t->y - 4 && py <= t->y + h + 4)
+			return i;
+	}
+	return -1;
+}
+
+static void item_drop(struct app *a, int i)
+{
+	memmove(a->item + i, a->item + i + 1, (size_t)(--a->nitems - i) * sizeof(a->item[0]));
+	a->cur = -1;
+	a->editing = false;
+}
+
+/* What was being typed is done; a text with nothing in it was nothing. */
+static void edit_end(struct app *a)
+{
+	if (a->editing && a->cur >= 0 && !a->item[a->cur].sig && !a->item[a->cur].text[strspn(a->item[a->cur].text, " ")])
+		item_drop(a, a->cur);
+	a->editing = false;
+}
+
+static void item_new(struct app *a, double x, double y)
+{
+	if (a->nitems == MAX_ITEMS) {
+		toast(a, "That is as much as fits on one go: save first%s", "");
+		return;
+	}
+	double px, py;
+	struct item t = { .size = 12 };
+	t.page = page_at(a, x, y, &px, &py);
+	t.sig = a->tool == F_SIGN;
+	if (t.sig)
+		t.size = 150;
+	if (a->tool == F_DATE) {
+		time_t now = time(NULL);
+		struct tm tm;
+		localtime_r(&now, &tm);
+		strftime(t.text, sizeof(t.text), "%d.%m.%Y", &tm);
+	}
+	t.x = (float)px;
+	t.y = (float)py;
+	float w, h;
+	item_size(a, &t, &w, &h);
+	t.y -= h * (t.sig ? 0.5f : 0.6f);      /* (the click is where the line to write on is) */
+	a->item[a->nitems] = t;
+	a->cur = a->nitems++;
+	a->editing = a->tool == F_TEXT;
+	if (a->editing)
+		wltext_end(a->item[a->cur].text);
+	a->tool = -1;
+	a->sure = false;
+}
+
+/* May what has been written and not saved go? The first time it is only said. */
+static bool may_leave(struct app *a, const char *what)
+{
+	if (!a->nitems || a->sure)
+		return true;
+	a->sure = true;
+	toast(a, "Not saved. %s again to throw away what you wrote", what);
+	return false;
+}
+
+/* UTF-8 as the bytes of Windows-1252, in hex; false at a letter it does not have. */
+static bool put_hex(FILE *f, const char *s)
+{
+	static const struct { uint32_t u; uint8_t b; } extra[] = { { 0x20ac, 0x80 }, { 0x160, 0x8a }, { 0x17d, 0x8e }, { 0x161, 0x9a }, { 0x17e, 0x9e } };
+	fputc('<', f);
+	for (const uint8_t *p = (const uint8_t *)s; *p;) {
+		uint32_t u = *p++;
+		int more = u >= 0xf0 ? 3 : u >= 0xe0 ? 2 : u >= 0xc0 ? 1 : 0;
+		if (more)
+			u &= 0x3fu >> more;
+		for (; more && (*p & 0xc0) == 0x80; more--)
+			u = u << 6 | (*p++ & 0x3f);
+		int b = (u >= 0x20 && u < 0x7f) || (u >= 0xa0 && u <= 0xff) ? (int)u : -1;
+		for (size_t i = 0; b < 0 && i < sizeof(extra) / sizeof(extra[0]); i++)
+			if (extra[i].u == u)
+				b = extra[i].b;
+		if (b < 0)
+			return false;
+		fprintf(f, "%02x", b);
+	}
+	fputc('>', f);
+	return true;
+}
+
+static void save_start(struct app *a)
+{
+	edit_end(a);
+	if (!a->n || a->save.pid)
+		return;
+	if (!a->nitems) {
+		toast(a, "There is nothing to save yet%s", "");
+		return;
+	}
+	const char *run = getenv("XDG_RUNTIME_DIR"), *slash = strrchr(a->path, '/');
+	snprintf(a->save_ps, sizeof(a->save_ps), "%s/mellagui-pdf-fill.XXXXXX", run && *run ? run : "/tmp");
+	int fd = mkstemp(a->save_ps);
+	FILE *f = fd >= 0 ? fdopen(fd, "w") : NULL;
+	if (!f) {
+		toast(a, "Could not save%s", "");
+		return;
+	}
+	fputs("/MEnc ISOLatin1Encoding 256 array copy def\n"
+	      "MEnc 16#80 /Euro put MEnc 16#8a /Scaron put MEnc 16#8e /Zcaron put MEnc 16#9a /scaron put MEnc 16#9e /zcaron put MEnc 16#2d /hyphen put\n"
+	      "/Helvetica findfont dup length dict begin { 1 index /FID ne { def } { pop pop } ifelse } forall /Encoding MEnc def currentdict end /MFont exch definefont pop\n", f);
+	if (a->sign.w) {
+		fputs("/MSig <", f);
+		for (int i = 0; i < (a->sign.w + 7) / 8 * a->sign.h; i++)
+			fprintf(f, "%02x", a->sign.bits[i]);
+		fputs("> def\n", f);
+	}
+	fputs("<< /EndPage { 2 ne {\n", f);
+	bool ok = true;
+	for (int i = 0; i < a->nitems && ok; i++) {
+		const struct item *t = &a->item[i];
+		float w, h, ph = a->pg[t->page].hpt;
+		item_size(a, t, &w, &h);
+		fprintf(f, "dup %d eq { gsave initgraphics ", t->page);
+		if (t->sig) {
+			fprintf(f, "%.2f %.2f translate %.2f %.2f scale 0.05 0.1 0.45 setrgbcolor %d %d true [%d 0 0 %d 0 %d] {MSig} imagemask", t->x, ph - t->y - h, w, h,
+				a->sign.w, a->sign.h, a->sign.w, -a->sign.h, a->sign.h);
+		} else {
+			fprintf(f, "0 setgray /MFont findfont %.2f scalefont setfont %.2f %.2f moveto ", t->size, t->x, ph - t->y - t->size * 0.92f);
+			ok = put_hex(f, t->text);
+			fputs(" show", f);
+		}
+		fputs(" grestore } if\n", f);
+	}
+	fputs("pop true } { pop false } ifelse } >> setpagedevice\n", f);
+	if (fclose(f) || !ok) {
+		unlink(a->save_ps);
+		toast(a, "%s", ok ? "Could not save" : "Only Latin letters can be written into a PDF for now");
+		return;
+	}
+	snprintf(a->save_tmp, sizeof(a->save_tmp), "%.*s/.mellagui-pdf.XXXXXX", (int)(slash - a->path), a->path);
+	fd = mkstemp(a->save_tmp);
+	if (fd < 0) {
+		unlink(a->save_ps);
+		toast(a, "Could not save in this folder: %s", strerror(errno));
+		return;
+	}
+	close(fd);
+	char out[2 * PATH_MAX], pw[160];
+	size_t o = 0;
+	for (const char *c = a->save_tmp; *c && o + 2 < sizeof(out); c++) {      /* (a % means something to gs's -o) */
+		if (*c == '%')
+			out[o++] = '%';
+		out[o++] = *c;
+	}
+	out[o] = 0;
+	snprintf(pw, sizeof(pw), "-sPDFPassword=%s", a->pw);
+	char *argv[16];
+	int n = 0;
+	char *head[] = { "gs", "-q", "-dBATCH", "-dNOPAUSE", "-dUseCropBox", "-dAutoRotatePages=/None", "-sDEVICE=pdfwrite" };
+	for (size_t i = 0; i < sizeof(head) / sizeof(head[0]); i++)
+		argv[n++] = head[i];
+	if (a->pw[0])
+		argv[n++] = pw;
+	argv[n++] = "-o";
+	argv[n++] = out;
+	argv[n++] = a->save_ps;
+	argv[n++] = a->path;
+	argv[n] = NULL;
+	if (job_start(&a->save, argv)) {
+		toast(a, "Saving...%s", "");
+	} else {
+		unlink(a->save_ps);
+		unlink(a->save_tmp);
+		toast(a, "gs could not be started%s", "");
+	}
+}
+
+static void doc_open(struct app *a, const char *path, const char *secret);
+
+static void save_done(struct app *a, bool ok)
+{
+	unlink(a->save_ps);
+	char name[PATH_MAX + 32];
+	size_t stem = strlen(a->path);
+	if (stem > 4 && !strcasecmp(a->path + stem - 4, ".pdf"))
+		stem -= 4;
+	bool placed = false;
+	for (int i = 1; ok && !placed && i < 1000; i++) {
+		if (i == 1)
+			snprintf(name, sizeof(name), "%.*s-filled.pdf", (int)stem, a->path);
+		else
+			snprintf(name, sizeof(name), "%.*s-filled-%d.pdf", (int)stem, a->path, i);
+		if (access(name, F_OK) == 0)
+			continue;               /* (nothing that is there is written over) */
+		placed = !rename(a->save_tmp, name);
+		break;
+	}
+	if (!placed) {
+		unlink(a->save_tmp);
+		toast(a, "Could not save the PDF%s", "");
+		return;
+	}
+	doc_open(a, name, NULL);
+	toast(a, "Saved as %s", strrchr(name, '/') + 1);
+}
+
+static const char *const k_fill[NFILL] = { "Text", "Date", "Signature", "New signature", "A-", "A+", "Delete", "Save" };
+static const int k_fx[NFILL] = { 8, 66, 124, 216, 338, 376, 414, 478 };
+static const int k_fw[NFILL] = { 54, 54, 88, 118, 34, 34, 60, 54 };
+
+static int fill_at(double x, double y)
+{
+	if (!g_fill || y < BAR_H + 4 || y >= 2 * BAR_H - 6)
+		return -1;
+	for (int i = 0; i < NFILL; i++)
+		if (x >= k_fx[i] && x < k_fx[i] + k_fw[i])
+			return i;
+	return -1;
+}
+
+static void sign_open(struct app *a)
+{
+	a->card = CARD_SIGN;
+	a->c_down = -1;
+	a->inking = false;
+	a->perr[0] = 0;
+	memset(a->pad, 0, sizeof(a->pad));
+}
+
+static void press_fill(struct app *a, int b)
+{
+	edit_end(a);
+	struct item *t = a->cur >= 0 ? &a->item[a->cur] : NULL;
+	switch (b) {
+	case F_TEXT: case F_DATE: a->tool = a->tool == b ? -1 : b; a->cur = -1; break;
+	case F_SIGN:
+		a->cur = -1;
+		if (a->sign.w)
+			a->tool = a->tool == b ? -1 : b;
+		else
+			sign_open(a);
+		break;
+	case F_NEWSIGN: sign_open(a); break;
+	case F_SMALLER: if (t) t->size = LM_MAX(t->size / 1.15f, t->sig ? 30.0f : 5.0f); break;
+	case F_BIGGER: if (t) t->size = LM_MIN(t->size * 1.15f, t->sig ? 600.0f : 96.0f); break;
+	case F_DELETE: if (t) item_drop(a, a->cur); break;
+	case F_SAVE: save_start(a); break;
+	}
+	a->win.redraw = true;
+}
+
+static void paint_fill_bar(struct app *a)
+{
+	struct wlwin *w = &a->win;
+	wlwin_fill(w, 0, BAR_H, w->bw, BAR_H, lm_theme.bar_deep);
+	for (int i = 0; i < NFILL; i++) {
+		bool on = i == a->tool || (i == F_SAVE && a->nitems);
+		wlwin_drop(w, k_fx[i], BAR_H + 4, k_fw[i], BAR_H - 14, lm_button_radius((BAR_H - 14) / 2), on ? lm_theme.btn_blue : lm_theme.btn_grey);
+		int tw = lm_font_text_width(k_fill[i]);
+		wlwin_text(w, k_fx[i] + (k_fw[i] - tw) / 2, BAR_H + 4 + (BAR_H - 14 - LM_FONT_H) / 2, k_fill[i], 1, lm_theme.text_bright, k_fw[i]);
+	}
+	const char *hint = a->tool == F_TEXT ? "Click where to write" : a->tool == F_DATE ? "Click where the date goes" : a->tool == F_SIGN ? "Click where to sign" : "";
+	if (hint[0] && w->bw > 600)
+		wlwin_text(w, 546, BAR_H + 4 + (BAR_H - 14 - LM_FONT_H) / 2, hint, 1, lm_theme.text_dim, w->bw - 554);
+}
+
+static void paint_items(struct app *a)
+{
+	struct wlwin *w = &a->win;
+	int sc = wlwin_scale(w);
+	for (int i = 0; i < a->nitems; i++) {
+		const struct item *t = &a->item[i];
+		int x = page_x(a, t->page) + (int)lround(t->x * a->zoom), y = TOP_H + page_top(a, t->page) - (int)a->sy + (int)lround(t->y * a->zoom);
+		float pw, ph;
+		item_size(a, t, &pw, &ph);
+		int iw = LM_MAX((int)lround(pw * a->zoom), 4), ih = LM_MAX((int)lround(ph * a->zoom), 4);
+		if (y + ih < TOP_H || y > w->bh)
+			continue;
+		if (i == a->cur) {
+			wlwin_shade(w, x - 4, y - 4, iw + 8, ih + 8, 0x2f7df6, 40);
+			wlwin_fill(w, x - 4, y + ih + 3, iw + 8, 1, 0x2f7df6);
+		}
+		if (t->sig && a->sign.w) {
+			int dw = iw * sc, dh = ih * sc, stride = (a->sign.w + 7) / 8;
+			uint32_t *px = dw > 0 && dh > 0 && dw < 8000 && dh < 8000 ? malloc((size_t)dw * (size_t)dh * 4) : NULL;
+			if (!px)
+				continue;
+			for (int yy = 0; yy < dh; yy++)
+				for (int xx = 0; xx < dw; xx++) {
+					int sx = xx * a->sign.w / dw, sy = yy * a->sign.h / dh;
+					px[yy * dw + xx] = a->sign.bits[sy * stride + sx / 8] & (0x80 >> (sx & 7)) ? 0xff0d1a73 : 0;
+				}
+			wlwin_blit_px_over(w, x, y, px, dw, dh, dw);
+			free(px);
+		} else if (!t->sig) {
+			if (a->editing && i == a->cur) {
+				int tw = t->text[0] ? wlwin_text_sized_w(w, t->text, text_scale(a, t), false) : 0;
+				wlwin_fill(w, x + tw + 1, y, 2, ih, 0x2f7df6);
+			}
+			wlwin_text_sized(w, x, y, t->text, text_scale(a, t), false, 0x000000, 0);
+		}
+	}
+}
+
 /* ---- the toolbar -------------------------------------------------------------------------------------------------- */
 
-static const char *const k_label[NBTN] = { "Open", "Pages", "<", ">", "-", "+", "Width", "Page", "Print" };
-static const int k_bx[NBTN] = { 8, 66, 134, 246, 286, 372, 406, 468, 522 };
-static const int k_bw[NBTN] = { 54, 58, 28, 28, 28, 28, 58, 50, 50 };
-#define FIND_X 580
+static const char *const k_label[NBTN] = { "Open", "Pages", "<", ">", "-", "+", "Width", "Page", "Print", "Fill" };
+static const int k_bx[NBTN] = { 8, 66, 134, 246, 286, 372, 406, 468, 522, 576 };
+static const int k_bw[NBTN] = { 54, 58, 28, 28, 28, 28, 58, 50, 50, 42 };
+#define FIND_X 626
 
 static int btn_at(double x, double y)
 {
-	if (y < 6 || y >= TOP_H - 6)
+	if (y < 6 || y >= BAR_H - 6)
 		return -1;
 	for (int i = 0; i < NBTN; i++)
 		if (x >= k_bx[i] && x < k_bx[i] + k_bw[i])
@@ -1092,7 +1574,18 @@ static void card_open(struct app *a);
 static void press_btn(struct app *a, int b)
 {
 	switch (b) {
-	case B_OPEN: card_open(a); break;
+	case B_OPEN:
+		if (may_leave(a, "Press Open"))
+			card_open(a);
+		break;
+	case B_FILL:
+		if (a->n) {
+			edit_end(a);
+			g_fill = !g_fill;
+			a->tool = a->cur = -1;
+			a->sel = false;
+		}
+		break;
 	case B_PRINT: print_open(a); break;
 	case B_SIDE: a->side = !a->side; clamp_view(a); break;
 	case B_PREV: go_page(a, current_page(a) - 1); break;
@@ -1112,26 +1605,28 @@ static void press_btn(struct app *a, int b)
 static void paint_top(struct app *a)
 {
 	struct wlwin *w = &a->win;
-	wlwin_fill(w, 0, 0, w->bw, TOP_H, lm_theme.bar_deep);
+	wlwin_fill(w, 0, 0, w->bw, BAR_H, lm_theme.bar_deep);
 	for (int i = 0; i < NBTN; i++) {
-		bool on = (i == B_SIDE && a->side) || (i == B_WIDTH && a->fit == FIT_WIDTH) || (i == B_PAGE && a->fit == FIT_PAGE);
-		wlwin_drop(w, k_bx[i], 7, k_bw[i], TOP_H - 14, lm_button_radius((TOP_H - 14) / 2), i == B_OPEN || on ? lm_theme.btn_blue : lm_theme.btn_grey);
+		bool on = (i == B_SIDE && a->side) || (i == B_WIDTH && a->fit == FIT_WIDTH) || (i == B_PAGE && a->fit == FIT_PAGE) || (i == B_FILL && g_fill);
+		wlwin_drop(w, k_bx[i], 7, k_bw[i], BAR_H - 14, lm_button_radius((BAR_H - 14) / 2), i == B_OPEN || on ? lm_theme.btn_blue : lm_theme.btn_grey);
 		int tw = lm_font_text_width(k_label[i]);
-		wlwin_text(w, k_bx[i] + (k_bw[i] - tw) / 2, (TOP_H - LM_FONT_H) / 2, k_label[i], 1, lm_theme.text_bright, k_bw[i]);
+		wlwin_text(w, k_bx[i] + (k_bw[i] - tw) / 2, (BAR_H - LM_FONT_H) / 2, k_label[i], 1, lm_theme.text_bright, k_bw[i]);
 	}
 	char s[64];
 	if (a->n) {
 		snprintf(s, sizeof(s), "%d / %d", current_page(a) + 1, a->n);
 		int tw = lm_font_text_width(s);
-		wlwin_text(w, 204 - tw / 2, (TOP_H - LM_FONT_H) / 2, s, 1, lm_theme.bar_text, 82);
+		wlwin_text(w, 204 - tw / 2, (BAR_H - LM_FONT_H) / 2, s, 1, lm_theme.bar_text, 82);
 		snprintf(s, sizeof(s), "%d%%", (int)lround(a->zoom * 100));
 		tw = lm_font_text_width(s);
-		wlwin_text(w, 343 - tw / 2, (TOP_H - LM_FONT_H) / 2, s, 1, lm_theme.bar_text, 56);
+		wlwin_text(w, 343 - tw / 2, (BAR_H - LM_FONT_H) / 2, s, 1, lm_theme.bar_text, 56);
 	}
+	if (g_fill)
+		paint_fill_bar(a);
 	int fw = LM_MIN(260, w->bw - FIND_X - 8);
 	if (fw < 60)
 		return;
-	wlwin_round_fill(w, FIND_X, 6, fw, TOP_H - 12, 8, lm_theme.field);
+	wlwin_round_fill(w, FIND_X, 6, fw, BAR_H - 12, 8, lm_theme.field);
 	char note[48] = "";
 	if (a->query[0] && !strcmp(a->query, a->asked)) {
 		if (a->words_state == 1)
@@ -1143,11 +1638,11 @@ static void paint_top(struct app *a)
 	}
 	int nw = note[0] ? lm_font_text_width(note) + 8 : 0;
 	if (a->typing || a->query[0])
-		wltext_paint(w, FIND_X + 9, (TOP_H - LM_FONT_H) / 2, fw - 18 - nw, a->query, a->typing, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
+		wltext_paint(w, FIND_X + 9, (BAR_H - LM_FONT_H) / 2, fw - 18 - nw, a->query, a->typing, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
 	else
-		wlwin_text(w, FIND_X + 9, (TOP_H - LM_FONT_H) / 2, "Search  Ctrl+F", 1, lm_theme.text_dim, fw - 18);
+		wlwin_text(w, FIND_X + 9, (BAR_H - LM_FONT_H) / 2, "Search  Ctrl+F", 1, lm_theme.text_dim, fw - 18);
 	if (nw)
-		wlwin_text(w, FIND_X + fw - nw, (TOP_H - LM_FONT_H) / 2, note, 1, lm_theme.text_dim, nw);
+		wlwin_text(w, FIND_X + fw - nw, (BAR_H - LM_FONT_H) / 2, note, 1, lm_theme.text_dim, nw);
 }
 
 /* ---- the Open card ------------------------------------------------------------------------------------------------ */
@@ -1174,8 +1669,12 @@ static void card_base(const struct app *a, char *base, size_t n)
 		snprintf(base, n, "%s/", home && *home ? home : "");
 }
 
+static bool g_want_picture;
+
 static bool card_want(const char *name)
 {
+	if (g_want_picture)
+		return wlpicker_picture(name);
 	size_t n = strlen(name);
 	return n > 4 && !strcasecmp(name + n - 4, ".pdf");
 }
@@ -1183,6 +1682,7 @@ static bool card_want(const char *name)
 static void card_open(struct app *a)
 {
 	a->card = CARD_OPEN;
+	a->pick_sig = g_want_picture = false;
 	a->typing = false;
 	card_base(a, a->pbuf, sizeof(a->pbuf));
 	a->perr[0] = 0;
@@ -1200,7 +1700,16 @@ static void card_accept(struct app *a)
 	struct stat st;
 	a->win.redraw = true;
 	if (!a->pbuf[0] || stat(path, &st) < 0 || !S_ISREG(st.st_mode)) {
-		snprintf(a->perr, sizeof(a->perr), "Pick a PDF file");
+		snprintf(a->perr, sizeof(a->perr), "Pick a file");
+		return;
+	}
+	if (a->pick_sig) {
+		if (!sig_from_picture(a, path)) {
+			snprintf(a->perr, sizeof(a->perr), "No signature was found in that picture");
+			return;
+		}
+		a->card = CARD_NONE;
+		a->tool = F_SIGN;
 		return;
 	}
 	a->card = CARD_NONE;
@@ -1288,7 +1797,7 @@ static void paint_card(struct app *a)
 	struct wlwin *w = &a->win;
 	struct wlcard c;
 	card_rect(a, &c);
-	wlcard_frame(w, &c, c.w, c.h, "Open a PDF", lm_theme.accent, lm_theme.card, lm_theme.text_bright);
+	wlcard_frame(w, &c, c.w, c.h, a->pick_sig ? "A picture of your signature" : "Open a PDF", lm_theme.accent, lm_theme.card, lm_theme.text_bright);
 	wlwin_text(w, c.x + WLCARD_PAD, c.y + 42, "Pick a file below, or type a path (Tab completes)", 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
 	int fy = card_field_y(&c), rows = card_rows(a);
 	wlwin_round_fill(w, c.x + WLCARD_PAD, fy, c.w - 2 * WLCARD_PAD, 26, 8, lm_theme.field);
@@ -1312,6 +1821,126 @@ static void paint_card(struct app *a)
 
 #define PR_ROWS 5
 #define PR_ROW_H 26
+#define PAD_W 480
+#define PAD_H 240
+
+static void sign_rect(const struct app *a, struct wlcard *c)
+{
+	c->w = PAD_W + 2 * WLCARD_PAD;
+	c->h = PAD_H + 122;
+	wlcard_center(&a->win, c);
+}
+
+static void ink(struct app *a, double x0, double y0, double x1, double y1)
+{
+	const double k = (double)SIG_W / PAD_W;
+	int steps = (int)(fabs(x1 - x0) + fabs(y1 - y0)) * 2 + 1;
+	for (int i = 0; i <= steps; i++) {
+		int cx = (int)((x0 + (x1 - x0) * i / steps) * k), cy = (int)((y0 + (y1 - y0) * i / steps) * k);
+		for (int dy = -3; dy <= 3; dy++)
+			for (int dx = -3; dx <= 3; dx++)
+				if (dx * dx + dy * dy <= 10 && cx + dx >= 0 && cx + dx < SIG_W && cy + dy >= 0 && cy + dy < SIG_H)
+					a->pad[(cy + dy) * SIG_W + cx + dx] = 1;
+	}
+}
+
+static void sign_accept(struct app *a)
+{
+	if (!sig_take(a, a->pad, SIG_W, SIG_H)) {
+		snprintf(a->perr, sizeof(a->perr), "Sign in the white box first");
+		return;
+	}
+	a->card = CARD_NONE;
+	a->tool = F_SIGN;
+}
+
+static void sign_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+	struct wlcard c;
+	sign_rect(a, &c);
+	int x0 = c.x + WLCARD_PAD, y0 = c.y + 66, by = c.y + c.h - WLCARD_PAD - WLCARD_BTN_H;
+	a->win.redraw = true;
+	if (op == LM_WL_POINTER_EVT_MOTION) {
+		if (a->inking) {
+			ink(a, a->ink_x, a->ink_y, a->px - x0, a->py - y0);
+			a->ink_x = a->px - x0;
+			a->ink_y = a->py - y0;
+		} else {
+			wlcard_drag_motion(&a->win, &c, a->px, a->py);
+		}
+		return;
+	}
+	if (op != LM_WL_POINTER_EVT_BUTTON)
+		return;
+	int k = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
+	if (args[3].u != 1) {
+		wlcard_drag_release(&a->win);
+		a->inking = false;
+		int was = a->c_down;
+		a->c_down = -1;
+		if (was >= 0 && was == k) {
+			if (k == 0)
+				a->card = CARD_NONE;
+			else
+				sign_accept(a);
+		}
+		return;
+	}
+	if (args[2].u != 272)
+		return;
+	if (k >= 0) {
+		a->c_down = k;
+	} else if (a->px >= x0 && a->px < x0 + PAD_W && a->py >= y0 && a->py < y0 + PAD_H) {
+		a->inking = true;
+		a->perr[0] = 0;
+		a->ink_x = a->px - x0;
+		a->ink_y = a->py - y0;
+		ink(a, a->ink_x, a->ink_y, a->ink_x, a->ink_y);
+	} else if (a->py >= by && a->py < by + WLCARD_BTN_H && a->px >= x0 && a->px < x0 + 70) {
+		memset(a->pad, 0, sizeof(a->pad));
+		a->perr[0] = 0;
+	} else if (a->py >= by && a->py < by + WLCARD_BTN_H && a->px >= x0 + 80 && a->px < x0 + 230) {
+		card_open(a);
+		a->pick_sig = g_want_picture = true;
+		wlpicker_reset(&a->pk);
+	} else {
+		wlcard_drag_press(&a->win, &c, a->px, a->py);
+	}
+}
+
+static void paint_sign(struct app *a)
+{
+	struct wlwin *w = &a->win;
+	struct wlcard c;
+	sign_rect(a, &c);
+	int x0 = c.x + WLCARD_PAD, y0 = c.y + 66, by = c.y + c.h - WLCARD_PAD - WLCARD_BTN_H;
+	wlcard_frame(w, &c, c.w, c.h, "Your signature", lm_theme.accent, lm_theme.card, lm_theme.text_bright);
+	wlwin_text(w, x0, c.y + 42, a->perr[0] ? a->perr : "Sign here with the mouse. It is kept for the next time.", 1, a->perr[0] ? lm_theme.error : lm_theme.text_dim, PAD_W);
+	wlwin_round_fill(w, x0, y0, PAD_W, PAD_H, 8, 0xffffff);
+	wlwin_fill(w, x0 + 30, y0 + PAD_H * 3 / 4, PAD_W - 60, 1, 0xc9ced8);
+	int sc = wlwin_scale(w), dw = PAD_W * sc, dh = PAD_H * sc;
+	uint32_t *px = malloc((size_t)dw * (size_t)dh * 4);
+	if (px) {
+		for (int y = 0; y < dh; y++)
+			for (int x = 0; x < dw; x++)
+				px[y * dw + x] = a->pad[y * SIG_H / dh * SIG_W + x * SIG_W / dw] ? 0xff0d1a73 : 0;
+		wlwin_blit_px_over(w, x0, y0, px, dw, dh, dw);
+		free(px);
+	}
+	const char *left[2] = { "Clear", "From a picture..." };
+	int lx[2] = { x0, x0 + 80 }, lw[2] = { 70, 150 };
+	for (int i = 0; i < 2; i++) {
+		wlwin_drop(w, lx[i], by, lw[i], WLCARD_BTN_H, lm_button_radius(WLCARD_BTN_H / 2), lm_theme.btn_grey);
+		wlwin_text(w, lx[i] + (lw[i] - lm_font_text_width(left[i])) / 2, by + (WLCARD_BTN_H - LM_FONT_H) / 2, left[i], 1, lm_theme.text_bright, lw[i]);
+	}
+	const char *labels[2] = { "Cancel", "Use" };
+	const uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
+	for (int i = 0; i < 2; i++) {
+		int bx = c.x + c.w - WLCARD_PAD - (2 - i) * WLCARD_BTN_W - (1 - i) * 10;
+		wlwin_drop(w, bx, by, WLCARD_BTN_W, WLCARD_BTN_H, lm_button_radius(WLCARD_BTN_H / 2), cols[i]);
+		wlwin_text(w, bx + (WLCARD_BTN_W - lm_font_text_width(labels[i])) / 2, by + (WLCARD_BTN_H - LM_FONT_H) / 2, labels[i], 1, lm_theme.text_bright, WLCARD_BTN_W);
+	}
+}
 
 static void card_password(struct app *a)
 {
@@ -1588,10 +2217,13 @@ static void paint(struct wlwin *w)
 	struct wlsbar pb = page_bar(a), lb = lying_bar(a);
 	wlsbar_paint(w, &pb, a->drag == 1);
 	wlsbar_h_paint(w, &lb, a->drag == 2);
+	paint_items(a);
 	paint_note(a);
 	paint_top(a);
 	if (a->card == CARD_OPEN)
 		paint_card(a);
+	else if (a->card == CARD_SIGN)
+		paint_sign(a);
 	else if (a->card)
 		paint_small(a);
 }
@@ -1620,6 +2252,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 	if (a->card == CARD_OPEN) {
 		card_pointer(a, op, args);
 		return;
+	} else if (a->card == CARD_SIGN) {
+		sign_pointer(a, op, args);
+		return;
 	} else if (a->card) {
 		small_pointer(a, op, args);
 		return;
@@ -1640,6 +2275,12 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 			a->sx = wlsbar_h_drag(&lb, a->px, a->grab);
 		} else if (a->drag == 3) {
 			a->th_top = wlsbar_drag(&sb, a->py, a->grab);
+		} else if (a->drag == 6 && a->cur >= 0) {
+			struct item *t = &a->item[a->cur];
+			t->x = (float)((a->px - page_x(a, t->page)) / a->zoom) - a->grab_x;
+			t->y = (float)((a->py - (TOP_H + page_top(a, t->page) - (int)a->sy)) / a->zoom) - a->grab_y;
+			t->x = LM_CLAMP(t->x, 0.0f, a->pg[t->page].wpt - 10);
+			t->y = LM_CLAMP(t->y, 0.0f, a->pg[t->page].hpt - 10);
 		} else if (a->drag == 5) {
 			if (a->py < TOP_H)
 				a->sy -= 40;
@@ -1687,6 +2328,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 					a->sel = false;
 					follow(a, &a->link[l]);
 				}
+				int fb = fill_at(a->px, a->py);
+				if (a->fdown >= 0 && a->fdown == fb)
+					press_fill(a, fb);
+				a->fdown = -1;
 				int b = btn_at(a->px, a->py);
 				if (a->down >= 0 && a->down == b)
 					press_btn(a, b);
@@ -1708,8 +2353,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 		w->redraw = true;
 		int top = 0, r;
 		if (a->py < TOP_H) {
+			a->fdown = fill_at(a->px, a->py);
 			a->down = btn_at(a->px, a->py);
-			if (a->down < 0 && a->px >= FIND_X && a->n) {
+			if (a->down < 0 && a->py < BAR_H && a->px >= FIND_X && a->n) {
 				a->typing = true;
 				wltext_click(a->query, (int)a->px - (FIND_X + 9), false);
 			}
@@ -1733,6 +2379,34 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 				int i = ((int)a->py - TOP_H - 4 + a->th_top) / thumb_step(a);
 				if (i >= 0 && i < a->n)
 					go_page(a, i);
+			}
+		} else if (a->n && g_fill) {
+			int i = item_at(a, a->px, a->py);
+			bool twice = i >= 0 && i == a->cur && args[1].u - a->click_ms < (uint32_t)lm_metrics.double_click_ms;
+			a->click_ms = args[1].u;
+			a->drag_x = a->px;
+			a->drag_y = a->py;
+			if (a->editing && i != a->cur) {
+				edit_end(a);
+				i = item_at(a, a->px, a->py);
+			}
+			if (i >= 0) {
+				a->cur = i;
+				a->tool = -1;
+				if (twice && !a->item[i].sig) {
+					a->editing = true;
+					wltext_end(a->item[i].text);
+				} else if (!a->editing) {
+					struct item *t = &a->item[i];
+					a->grab_x = (float)((a->px - page_x(a, t->page)) / a->zoom) - t->x;
+					a->grab_y = (float)((a->py - (TOP_H + page_top(a, t->page) - (int)a->sy)) / a->zoom) - t->y;
+					a->drag = 6;
+				}
+			} else if (a->tool >= 0) {
+				item_new(a, a->px, a->py);
+			} else {
+				a->cur = -1;
+				a->drag = 4;
 			}
 		} else if (a->n) {
 			struct spot s;
@@ -1769,12 +2443,45 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 	if (a->card == CARD_OPEN) {
 		card_key(a, ks);
 		return;
+	} else if (a->card == CARD_SIGN) {
+		if (ks == LM_KS_Escape)
+			a->card = CARD_NONE;
+		else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
+			sign_accept(a);
+		w->redraw = true;
+		return;
 	} else if (a->card) {
 		small_key(a, ks);
 		return;
 	}
 	bool ctrl = (w->mods & LM_MOD_CTRL) != 0, shift = (w->mods & LM_MOD_SHIFT) != 0;
 	w->redraw = true;
+	if (ctrl && g_fill && (ks == 's' || ks == 'S')) {
+		save_start(a);
+		return;
+	}
+	if (g_fill && !a->typing && !ctrl && a->cur >= 0) {
+		struct item *t = &a->item[a->cur];
+		if (a->editing) {
+			if (ks == LM_KS_Escape || ks == LM_KS_Return || ks == LM_KS_KP_Enter)
+				edit_end(a);
+			else
+				wltext_edit(&a->clip, t->text, sizeof(t->text), ks, w->mods);
+			return;
+		}
+		switch (ks) {
+		case LM_KS_Escape: a->cur = -1; return;
+		case LM_KS_Delete: case LM_KS_BackSpace: item_drop(a, a->cur); return;
+		case LM_KS_Left: t->x -= 1; return;
+		case LM_KS_Right: t->x += 1; return;
+		case LM_KS_Up: t->y -= 1; return;
+		case LM_KS_Down: t->y += 1; return;
+		}
+	}
+	if (a->editing && a->cur >= 0 && ctrl && (ks == 'v' || ks == 'V' || ks == 'a' || ks == 'A' || ks == 'c' || ks == 'C' || ks == 'x' || ks == 'X')) {
+		wltext_edit(&a->clip, a->item[a->cur].text, sizeof(a->item[0].text), ks, w->mods);
+		return;
+	}
 	if (ctrl && (ks == 'f' || ks == 'F')) {
 		a->typing = a->n > 0;
 		wltext_end(a->query);
@@ -1797,11 +2504,13 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 		return;
 	}
 	if (ctrl && (ks == 'o' || ks == 'O')) {
-		card_open(a);
+		if (may_leave(a, "Press Ctrl+O"))
+			card_open(a);
 		return;
 	}
 	if (ctrl && (ks == 'w' || ks == 'W' || ks == 'q' || ks == 'Q')) {
-		w->running = false;
+		if (may_leave(a, "Close"))
+			w->running = false;
 		return;
 	}
 	if (a->typing) {
@@ -1867,9 +2576,9 @@ static void dump(struct app *a, const char *file)
 		thumbs += a->pg[i].thumb.px != NULL;
 	}
 	snprintf(now, sizeof(now), "pages=%d page=%d zoom=%d fit=%d side=%d ready=%d thumbs=%d hits=%d hit=%d card=%d error=%d words=%d links=%d sel=%d printers=%d sending=%d "
-		 "bw=%d bh=%d left=%d top=%d z=%d\n", a->n, a->n ? current_page(a) + 1 : 0, (int)lround(a->zoom * 100), a->fit, a->side, ready > 0, thumbs > 0, a->nhits,
-		 a->nhits ? a->at_hit + 1 : 0, a->card, a->error[0] != 0, a->nwords, a->nlinks, a->sel, a->nprinters, a->lp.pid != 0,
-		 a->win.bw, a->win.bh, a->n ? page_x(a, 0) : 0, a->n ? TOP_H + GAP - (int)a->sy : 0, (int)lround(a->zoom * 10000));
+		 "fill=%d items=%d saving=%d bw=%d bh=%d left=%d top=%d z=%d\n", a->n, a->n ? current_page(a) + 1 : 0, (int)lround(a->zoom * 100), a->fit, a->side, ready > 0, thumbs > 0, a->nhits,
+		 a->nhits ? a->at_hit + 1 : 0, a->card, a->error[0] != 0, a->nwords, a->nlinks, a->sel, a->nprinters, a->lp.pid != 0, g_fill, a->nitems,
+		 a->save.pid != 0, a->win.bw, a->win.bh, a->n ? page_x(a, 0) : 0, a->n ? TOP_H + GAP - (int)a->sy : 0, (int)lround(a->zoom * 10000));
 	if (!strcmp(now, was))
 		return;
 	snprintf(tmp, sizeof(tmp), "%s.new", file);
@@ -1880,6 +2589,11 @@ static void dump(struct app *a, const char *file)
 	fclose(f);
 	if (!rename(tmp, file))
 		strcpy(was, now);
+}
+
+static bool close_event(struct wlwin *w)
+{
+	return may_leave(w->data, "Close");
 }
 
 static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t version)
@@ -1895,9 +2609,10 @@ int main(int argc, char **argv)
 	signal(SIGCHLD, SIG_DFL);               /* (Files starts us with it ignored) */
 	signal(SIGPIPE, SIG_IGN);
 	a.side = true;
-	a.down = a.c_down = a.link_down = -1;
+	a.down = a.c_down = a.link_down = a.cur = a.tool = a.fdown = -1;
+	sig_load(&a.sign);
 	wlpicker_init(&a.pk, card_want);
-	static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event };
+	static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .close = close_event, .pointer = pointer_event, .keyboard = keyboard_event };
 	if (wlwin_connect(&a.win, "mellagui-pdf", &ops, &a) < 0)
 		return 1;
 	char title[300] = "PDF";
@@ -1905,7 +2620,7 @@ int main(int argc, char **argv)
 		const char *slash = strrchr(argv[1], '/');
 		snprintf(title, sizeof(title), "%s", slash ? slash + 1 : argv[1]);
 	}
-	if (wlwin_open(&a.win, title, "mellagui.pdf", 900, 760, 700, 440) < 0)
+	if (wlwin_open(&a.win, title, "mellagui.pdf", 900, 760, 760, 440) < 0)
 		return 1;
 	wlclip_attach(&a.clip, &a.win);
 	if (argc > 1)
@@ -1920,16 +2635,23 @@ int main(int argc, char **argv)
 			schedule(&a);
 		if (dumpf && *dumpf)
 			dump(&a, dumpf);
-		struct job *side[4] = { &a.txt, &a.lnk, &a.lpstat, &a.lp };
-		struct pollfd pf[5 + NJOBS] = { { .fd = wlc_fd(a.win.c), .events = POLLIN } };
-		for (int k = 0; k < 4; k++)
+		struct job *side[5] = { &a.txt, &a.lnk, &a.lpstat, &a.lp, &a.save };
+		struct pollfd pf[6 + NJOBS] = { { .fd = wlc_fd(a.win.c), .events = POLLIN } };
+		for (int k = 0; k < 5; k++)
 			pf[1 + k] = (struct pollfd){ .fd = side[k]->pid ? side[k]->fd : -1, .events = POLLIN };
 		for (int k = 0; k < NJOBS; k++)
-			pf[5 + k] = (struct pollfd){ .fd = a.job[k].pid ? a.job[k].fd : -1, .events = POLLIN };
+			pf[6 + k] = (struct pollfd){ .fd = a.job[k].pid ? a.job[k].fd : -1, .events = POLLIN };
 		int timeout = a.win.redraw && a.win.configured && !a.win.buffer_busy ? 0 : -1;
 		if (a.toast[0] && timeout < 0)
 			timeout = 500;
-		poll(pf, 5 + NJOBS, timeout);
+		poll(pf, 6 + NJOBS, timeout);
+		if (a.save.pid && pf[5].revents) {
+			int r = job_read(&a.save);
+			if (r) {
+				job_kill(&a.save);
+				save_done(&a, r == 1);
+			}
+		}
 		if (a.toast[0] && now_s() > a.toast_until) {
 			a.toast[0] = 0;
 			a.win.redraw = true;
@@ -1976,7 +2698,7 @@ int main(int argc, char **argv)
 		}
 		for (int k = 0; k < NJOBS; k++) {
 			struct job *j = &a.job[k];
-			if (!j->pid || !pf[5 + k].revents)
+			if (!j->pid || !pf[6 + k].revents)
 				continue;
 			int r = job_read(j);
 			if (!r)

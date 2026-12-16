@@ -74,6 +74,7 @@ struct hop_level {
     struct { int16_t tx, ty; } filip[HOP_MAX_FILIPS];
     int boss_tx, boss_ty, boss_kind;    /* K, G, N or V; boss_tx -1 = none; the flag cannot be taken while he stands */
     bool water;
+    int world;                  /* how it looks, from an "@world" line: 0..3 garden, roofs, aquarium, cellar; -1 = not said */
 };
 
 /* the small enemies, all in one list (the list is called the mice after the first of them): m, g, p, d */

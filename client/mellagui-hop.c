@@ -35,6 +35,11 @@
 #include "hop.h"
 #include "hoplevel.h"
 #include "hopsound.h"
+#include "hopedit.h"
+#include "wlclip.h"
+#include "wlpicker.h"
+#include "wlsbar.h"
+#include "wltext.h"
 #include "keymap.h"
 #include "metrics.h"
 #include "protocol.h"
@@ -925,7 +930,7 @@ static void draw_finish(struct canvas *c, const struct hop_game *g, const struct
 /* `level` is the number of a built-in one (which says the world and the time of day), -1 for a file */
 static void draw_game(struct canvas *c, const struct hop_game *g, const struct hop_level *lv, int level, int cam, int64_t t)
 {
-    int world = level < 0 ? (lv->water ? W_AQUARIUM : W_GARDEN) : level / 3 % WORLDS;
+    int world = level < 0 ? (lv->world >= 0 ? lv->world : lv->water ? W_AQUARIUM : W_GARDEN) : level / 3 % WORLDS;
     draw_scene(c, world, level < 0 ? 0 : level % 3, cam, t);
     for (int tx = LM_MAX(0, cam / HOP_TILE - 1); tx <= (cam + c->w) / HOP_TILE && tx < lv->cols; tx++)
         for (int ty = 0; ty < HOP_ROWS; ty++)
@@ -1006,8 +1011,9 @@ static int cam_clamp(double cam, const struct hop_level *lv, int vw)
 
 /* ================================================================ the window ================================================================ */
 
-enum prompt { P_NONE, P_WON, P_OVER, P_HELP, P_LEAVE };
-enum { B_MAP, B_RESTART, B_PAUSE, B_MUSIC, B_SOUND, B_HELP, B_COUNT };
+enum prompt { P_NONE, P_WON, P_OVER, P_HELP, P_LEAVE, P_OPEN, P_SAVEAS, P_DISCARD };
+enum { B_MAP, B_RESTART, B_PAUSE, B_EDIT, B_MUSIC, B_SOUND, B_HELP, B_COUNT };
+enum { E_BACK, E_NEW, E_OPEN, E_SAVE, E_SAVEAS, E_UNDO, E_PLAY, E_CHECK, E_HELP, E_COUNT };
 enum { K_LEFT, K_A, K_RIGHT, K_D, K_SPACE, K_UP, K_W, K_LSHIFT, K_RSHIFT, K_X, K_F, K_COUNT };
 static const uint32_t k_code[K_COUNT] = { 105, 30, 106, 32, 57, 103, 17, 42, 54, 45, 33 };       /* evdev: where the key is */
 
@@ -1118,12 +1124,29 @@ struct app {
     char msg[200];
     uint32_t *low, *big;            /* the picture in game pixels, and enlarged */
     size_t low_n, big_n;
+    bool edit, test;                /* the drawing board is up; the level on it is being tried */
+    bool ed_loaded, ed_dirty, stroke_hit;
+    struct hopedit ed;
+    char ed_path[PATH_MAX];         /* the file it was opened from or saved to, "" = none */
+    int ed_cam, tool, stroke;       /* stroke: 1 drawing, 2 erasing */
+    int hx, hy;                     /* the cell under the pointer, hx -1 = none */
+    int bar_grab, after;
+    pid_t check;                    /* the child that tries the level */
+    int check_fd;
+    struct wlpicker pk;
+    struct wlclip clip;
+    char field[PATH_MAX], cmsg[200];
 };
+
+static bool custom(const struct app *a) { return a->file || a->test; }
+static void to_editor(struct app *a);
+static void draft_save(struct app *a);
+static void check_poll(struct app *a);
 
 static const char *g_dump;
 
 static int64_t now_ms(void) { return wlrail_now(); }
-static bool running(const struct app *a) { return !a->paused && a->prompt == P_NONE && !a->map; }
+static bool running(const struct app *a) { return !a->paused && a->prompt == P_NONE && !a->map && !a->edit; }
 
 struct lay {
     int k, vw;                      /* physical pixels to a game pixel; the view's width in game pixels */
@@ -1172,7 +1195,9 @@ enum start { START_NEW, START_AGAIN, START_NEXT };
 static void begin(struct app *a, enum start how)
 {
     a->msg[0] = 0;
-    if (a->file) {                                          /* a level that is being made: what was saved is what is played */
+    if (a->test) {
+        hop_reset(&a->g, &a->lv);
+    } else if (a->file) {                                   /* a level that is being made: what was saved is what is played */
         static struct hop_level fresh;
         char err[160];
         if (read_level(&fresh, a->file, 0, err, sizeof(err)) == 0)
@@ -1205,7 +1230,7 @@ static void begin(struct app *a, enum start how)
 static void to_map(struct app *a)
 {
     a->map = true;
-    a->paused = false;
+    a->paused = a->edit = a->test = false;
     a->prompt = P_NONE;
     a->pick = LM_MIN(a->level, a->rec.unlocked - 1);
     a->map_at = a->pick;
@@ -1236,7 +1261,7 @@ static void events(struct app *a, int ev, int stomps_before)
             hs_play(k[i].sfx);
     if (a->g.stomps > stomps_before && !(ev & (HOP_EV_STOMP | HOP_EV_BOX)))         /* a mouse taken by Filip or by the yarn */
         hs_play(HS_STOMP);
-    if ((ev & HOP_EV_WON) && !a->file) {
+    if ((ev & HOP_EV_WON) && !custom(a)) {
         a->record = records_won(&a->rec, a->level, (int)a->g.steps, a->g.score - a->entry.score);
         records_save(&a->rec);
     }
@@ -1246,13 +1271,17 @@ static int tune_now(const struct app *a)
 {
     if (a->map)
         return HS_MAP;
+    if (a->edit)
+        return HS_QUIET;
     if (a->g.won || a->g.over)
         return HS_QUIET;
     if (a->g.boss.state == HOP_B_AWAKE)
         return HS_BOSS;
     static const int later[] = { HS_ROOFS, HS_WATER_TUNE, HS_CELLAR };
-    if (a->file)
-        return a->lv.water ? HS_WATER_TUNE : HS_DAY;
+    if (custom(a)) {
+        int w = a->lv.world >= 0 ? a->lv.world : a->lv.water ? W_AQUARIUM : W_GARDEN;
+        return w ? later[w - 1] : HS_DAY;
+    }
     return a->level < 3 ? HS_DAY + a->level : later[a->level / 3 - 1];
 }
 
@@ -1262,6 +1291,7 @@ static void advance(struct app *a, int64_t now)
     a->last_ms = now;
     hs_tune(tune_now(a));
     hs_set(a->rec.music, a->rec.sounds, a->focused && !a->paused);
+    check_poll(a);
     if (a->map) {
         if ((int)(a->map_at + 0.5) / 3 != a->pick / 3)      /* another page: he is there */
             a->map_at = a->pick;
@@ -1348,26 +1378,77 @@ static void ic_sound(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_fill(w, cx + 7, cy - 6, 2, 12, c);
 }
 
+static void ic_edit(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    for (int i = 0; i < 10; i++)
+        wlwin_fill(w, cx - 4 + i, cy + 2 - i, 4, 3, c);
+    wlwin_fill(w, cx - 7, cy + 4, 3, 3, c);
+}
+
+static void ic_play(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    for (int i = 0; i < 12; i++)
+        wlwin_fill(w, cx - 5 + i, cy - 7 + (i + 1) / 2, 1, 14 - (i + 1) / 2 * 2, c);
+}
+
+static void ic_check(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    for (int i = 0; i < 5; i++)
+        wlwin_fill(w, cx - 7 + i, cy - 1 + i, 3, 4, c);
+    for (int i = 0; i < 10; i++)
+        wlwin_fill(w, cx - 2 + i, cy + 3 - i, 3, 4, c);
+}
+
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "Map  Backspace", "This level again  R", "Pause  P", "Music  M", "Sounds  N", "Keys  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_map, ic_restart, ic_pause, ic_music, ic_sound, NULL };
-    const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_purple, lm_theme.btn_slate, lm_theme.btn_rose };
-    const uint32_t lite[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_green_lit, lm_theme.btn_amber_lit, lm_theme.btn_purple_lit, lm_theme.btn_slate_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh - STAT_H : 400;
+    if (a->edit) {
+        static const char *const tips[E_COUNT] = { "Map  Esc", "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Save as  Ctrl+Shift+S", "Undo  Ctrl+Z", "Try the level  Enter", "Can it be finished?", "Help  F1" };
+        static void (*const icons[E_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_map, wlrail_ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_saveas, wlrail_ic_undo, ic_play, ic_check, NULL };
+        const uint32_t base[E_COUNT] = { lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_teal, lm_theme.btn_olive, lm_theme.btn_slate, lm_theme.btn_green, lm_theme.btn_purple, lm_theme.btn_rose };
+        const uint32_t lite[E_COUNT] = { lm_theme.btn_blue, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_teal_lit, lm_theme.btn_olive_lit, lm_theme.btn_slate_lit, lm_theme.btn_green_lit, lm_theme.btn_purple_lit, lm_theme.btn_rose_lit };
+        L->n = E_COUNT;
+        for (int i = 0; i < E_COUNT; i++)
+            L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == E_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
+                                             .idle = i == E_UNDO && !a->ed.n, .lit = i == E_CHECK && a->check > 0,
+                                             .gap = i == E_NEW || i == E_UNDO || i == E_PLAY, .bottom = i == E_HELP };
+        return;
+    }
+    static const char *const tips[B_COUNT] = { "Map  Backspace", "This level again  R", "Pause  P", "Make a level  E", "Music  M", "Sounds  N", "Keys  F1" };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_map, ic_restart, ic_pause, ic_edit, ic_music, ic_sound, NULL };
+    const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_teal, lm_theme.btn_purple, lm_theme.btn_slate, lm_theme.btn_rose };
+    const uint32_t lite[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_green_lit, lm_theme.btn_amber_lit, lm_theme.btn_teal_lit, lm_theme.btn_purple_lit, lm_theme.btn_slate_lit, lm_theme.btn_rose_lit };
     L->n = B_COUNT;
     for (int i = 0; i < B_COUNT; i++)
-        L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i],
-                                         .show = i != B_MAP || !a->file, .idle = a->map && (i == B_MAP || i == B_RESTART || i == B_PAUSE),
+        L->it[i] = (struct wlrail_item){ .tip = i == B_MAP && a->test ? "Back to the editor  Esc" : tips[i], .icon = i == B_MAP && a->test ? ic_edit : icons[i],
+                                         .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i],
+                                         .show = i == B_EDIT ? a->map : i != B_MAP || !a->file, .idle = a->map && (i == B_MAP || i == B_RESTART || i == B_PAUSE),
                                          .lit = (i == B_PAUSE && a->paused) || (i == B_MUSIC && a->rec.music) || (i == B_SOUND && a->rec.sounds),
                                          .gap = i == B_MUSIC, .bottom = i == B_HELP };
 }
 
+static void press_editor(struct app *a, int i);
+
 static void press_button(struct app *a, int i)
 {
+    if (a->edit) {
+        press_editor(a, i);
+        return;
+    }
     switch (i) {
+    case B_EDIT:
+        if (a->map)
+            to_editor(a);
+        break;
     case B_MAP:
+        if (a->test) {
+            to_editor(a);
+            break;
+        }
         if (a->file || a->map)
             break;
         if (a->ended || a->g.steps == 0)
@@ -1381,7 +1462,7 @@ static void press_button(struct app *a, int i)
     case B_RESTART:
         if (a->map)
             break;
-        if (a->g.over)
+        if (a->g.over && !custom(a))
             a->level = 0;
         begin(a, a->g.over ? START_NEW : START_AGAIN);
         break;
@@ -1415,7 +1496,7 @@ static void card_rect(const struct app *a, struct wlcard *c, int *nb)
 {
     *nb = a->prompt == P_HELP ? 1 : 2;
     c->w = LM_MIN(a->prompt == P_HELP ? 600 : 400, a->win.bw - 16);
-    c->h = LM_MIN(a->prompt == P_HELP ? 410 : a->prompt == P_LEAVE ? 130 : 200, a->win.bh - 16);
+    c->h = LM_MIN(a->prompt == P_HELP ? 410 : a->prompt == P_LEAVE || a->prompt == P_DISCARD ? 130 : 200, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
 
@@ -1434,21 +1515,37 @@ static const char *const HELP_LINES[] = {
     "M switches the music, N the sounds.",
 };
 
+static const char *const ED_HELP_LINES[] = {
+    "Choose a thing above the picture and draw with the left mouse button.",
+    "The right mouse button erases, Ctrl+Z takes a stroke back.",
+    "The wheel, the bar below or Left and Right move along the level.",
+    "A level needs Tom (where he starts) and a flag. With a boss on it",
+    "the flag is free only when the boss is down.",
+    "Enter tries the level at once, Esc comes back to the drawing.",
+    "The tick asks whether the flag, the fish and the boxes can be reached.",
+    "World is how the level looks and sounds; Water makes it one to swim in.",
+    "- and + change the width by 16 tiles (with Shift by 64).",
+    "What you draw is kept when you leave. Ctrl+S saves it as a file,",
+    "which can be played with  mellagui-hop --file NAME.txt",
+};
+
+static void ed_replace(struct app *a, int what);
+
 static void paint_card(struct app *a)
 {
     struct wlwin *w = &a->win;
     struct wlcard c;
     int nb;
     card_rect(a, &c, &nb);
-    wlcard_frame(w, &c, c.w, c.h, a->prompt == P_WON ? "Level done" : a->prompt == P_OVER ? "Game over" : a->prompt == P_LEAVE ? "Map" : "Keys", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    bool more = a->prompt == P_WON && !a->file && a->level + 1 < HOP_NLEVELS;
-    const char *labels[2] = { a->prompt == P_LEAVE ? "Stay" : a->prompt == P_HELP || a->file ? "Close" : "Map",
-                              a->prompt == P_LEAVE ? "Leave" : more ? "Next level" : "Play again" };
+    wlcard_frame(w, &c, c.w, c.h, a->prompt == P_WON ? "Level done" : a->prompt == P_OVER ? "Game over" : a->prompt == P_LEAVE ? "Map" : a->prompt == P_DISCARD ? "Not saved" : a->edit ? "Making a level" : "Keys", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    bool more = a->prompt == P_WON && !custom(a) && a->level + 1 < HOP_NLEVELS;
+    const char *labels[2] = { a->prompt == P_LEAVE ? "Stay" : a->prompt == P_DISCARD ? "Cancel" : a->prompt == P_HELP || a->file ? "Close" : a->test ? "Editor" : "Map",
+                              a->prompt == P_LEAVE ? "Leave" : a->prompt == P_DISCARD ? "Discard" : more ? "Next level" : "Play again" };
     uint32_t cols[2] = { a->prompt == P_HELP ? lm_theme.btn_blue : lm_theme.btn_grey, lm_theme.btn_green };
     if (a->prompt == P_WON || a->prompt == P_OVER) {
         char line[120];
         int s = (int)(a->g.steps / HOP_HZ);
-        if (a->prompt == P_WON && !more && !a->file)
+        if (a->prompt == P_WON && !more && !custom(a))
             snprintf(line, sizeof(line), "The whole house is safe! Tom has %d %s left.", a->g.lives, a->g.lives == 1 ? "life" : "lives");
         else if (a->prompt == P_WON)
             snprintf(line, sizeof(line), "Tom made it in %d:%02d with %d %s left.", s / 60, s % 60, a->g.lives, a->g.lives == 1 ? "life" : "lives");
@@ -1463,23 +1560,39 @@ static void paint_card(struct app *a)
             wlwin_text_bold(w, c.x + WLCARD_PAD, c.y + 46 + 3 * (LM_FONT_H + 6), "A new record!", 1, 0xffc928u, c.w - 2 * WLCARD_PAD);
     } else if (a->prompt == P_LEAVE) {
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, "Give this game up and go to the map?", 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
+    } else if (a->prompt == P_DISCARD) {
+        wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, "The level on the board has changes that are not saved.", 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     } else {
-        for (size_t i = 0; i < sizeof(HELP_LINES) / sizeof(HELP_LINES[0]); i++)
-            wlwin_text(w, c.x + WLCARD_PAD, c.y + 42 + (int)i * (LM_FONT_H + 6), HELP_LINES[i], 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
+        const char *const *lines = a->edit ? ED_HELP_LINES : HELP_LINES;
+        size_t n = a->edit ? sizeof(ED_HELP_LINES) / sizeof(ED_HELP_LINES[0]) : sizeof(HELP_LINES) / sizeof(HELP_LINES[0]);
+        for (size_t i = 0; i < n; i++)
+            wlwin_text(w, c.x + WLCARD_PAD, c.y + 42 + (int)i * (LM_FONT_H + 6), lines[i], 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     }
     wlcard_buttons(w, &c, labels, nb, cols, a->pc_hover, a->pc_down, lm_theme.on_colour);
 }
 
 static void card_accept(struct app *a, int which)
 {
+    if (a->prompt == P_DISCARD) {
+        if (which == 1)
+            ed_replace(a, a->after);
+        else
+            a->prompt = P_NONE;
+        a->win.redraw = true;
+        return;
+    }
+    if ((a->prompt == P_WON || a->prompt == P_OVER) && which == 0 && a->test) {
+        to_editor(a);
+        return;
+    }
     if ((a->prompt == P_LEAVE && which == 1) || ((a->prompt == P_WON || a->prompt == P_OVER) && which == 0 && !a->file)) {
         to_map(a);
         return;
     }
     if ((a->prompt == P_WON || a->prompt == P_OVER) && which == 1) {
-        bool more = a->prompt == P_WON && !a->file && a->level + 1 < HOP_NLEVELS;
+        bool more = a->prompt == P_WON && !custom(a) && a->level + 1 < HOP_NLEVELS;
         begin(a, more ? START_NEXT : START_NEW);
-        if (!more && !a->file) {                            /* a new game is from the first level */
+        if (!more && !custom(a)) {                            /* a new game is from the first level */
             a->level = 0;
             begin(a, START_NEW);
         }
@@ -1502,6 +1615,789 @@ static void *room(void *p, size_t *have, size_t want)
     return q;
 }
 
+static bool solvable(const struct hop_level *lv, bool big, char *missed, int missedn);
+
+/* ================================================================ the level editor ================================================================ */
+
+static const struct { char c; const char *name; } TOOLS[] = {
+    { '.', "Eraser (or the right mouse button)" }, { '#', "Ground" }, { 'B', "Bricks" }, { 'X', "Stone" }, { '=', "Plank: jumped through from below" },
+    { '^', "Spike: bites" }, { 'o', "Fish" }, { '?', "Box with a fish" }, { 'C', "Box with the cat coin" }, { 'Y', "Box with yarn" }, { '9', "Box with a life" },
+    { 'T', "Filip the turtle" }, { 'm', "Mouse" }, { 'g', "Gull" }, { 'p', "Angry fish" }, { 'd', "Dust bunny" },
+    { 'K', "Boss: the Rat King" }, { 'G', "Boss: the Gull Baron" }, { 'N', "Boss: the Pike" }, { 'V', "Boss: the Big Vacuum" },
+    { 'S', "Where Tom starts" }, { 'P', "Checkpoint" }, { 'F', "The flag: the end of the level" },
+};
+#define NTOOLS ((int)(sizeof(TOOLS) / sizeof(TOOLS[0])))
+
+/* what is above the picture: the tools, then the worlds, the water and the width */
+enum { U_TOOL = 0, U_WORLD = 100, U_WATER = 200, U_NARROWER, U_COLS, U_WIDER };
+struct uitem { int id, x, y, w, h; };
+struct uilay { struct uitem it[NTOOLS + WORLDS + 4]; int n, bottom; };
+
+static void ed_flow(const struct app *a, struct uilay *U)
+{
+    int x0 = WLRAIL_W + 6, x = x0, y = 6, right = a->win.bw - 6;
+    U->n = 0;
+#define ADD(ID, W, H) do { if (x + (W) > right && x > x0) { x = x0; y += (H) + 3; } U->it[U->n++] = (struct uitem){ ID, x, y, W, H }; x += (W) + 3; } while (0)
+    for (int i = 0; i < NTOOLS; i++)
+        ADD(U_TOOL + i, 32, 32);
+    x = x0;
+    y += 38;
+    for (int i = 0; i < WORLDS; i++)
+        ADD(U_WORLD + i, 82, 24);
+    x += 10;
+    ADD(U_WATER, 62, 24);
+    x += 10;
+    ADD(U_NARROWER, 26, 24);
+    ADD(U_COLS, 78, 24);
+    ADD(U_WIDER, 26, 24);
+#undef ADD
+    U->bottom = y + 24 + 6;
+}
+
+struct edlay { int k, vw, x, y; struct wlsbar bar; };
+
+static void ed_layout(const struct app *a, struct edlay *L)
+{
+    struct uilay U;
+    ed_flow(a, &U);
+    int s = wlwin_scale(&a->win), bar = wlsbar_w();
+    int aw = a->win.bw - WLRAIL_W, ah = a->win.bh - STAT_H - U.bottom - bar - 2;
+    L->k = LM_MAX(1, LM_MIN(ah * s / VIEW_H, aw * s / 256));
+    L->vw = LM_MAX(64, LM_MIN(LM_MIN(aw * s / L->k, VIEW_MAX_W), a->ed.p.cols * HOP_TILE));
+    L->x = WLRAIL_W + (aw - L->vw * L->k / s) / 2;
+    L->y = U.bottom;
+    L->bar = (struct wlsbar){ L->x, L->y + VIEW_H * L->k / s + 2, L->vw * L->k / s, bar, a->ed.p.cols * HOP_TILE, L->vw, a->ed_cam };
+}
+
+static void ed_scroll(struct app *a, int to)
+{
+    struct edlay L;
+    ed_layout(a, &L);
+    a->ed_cam = LM_CLAMP(to, 0, LM_MAX(0, a->ed.p.cols * HOP_TILE - L.vw));
+    a->win.redraw = true;
+}
+
+static void levels_dir(char *out, size_t n)
+{
+    const char *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
+    if (x && *x)
+        snprintf(out, n, "%s/mellagui/hop-levels", x);
+    else
+        snprintf(out, n, "%s/.local/share/mellagui/hop-levels", h && *h ? h : ".");
+    for (char *p = out + 1; ; p++)
+        if (*p == '/' || !*p) {
+            char was = *p;
+            *p = 0;
+            mkdir(out, 0700);
+            *p = was;
+            if (!was)
+                break;
+        }
+}
+
+static bool write_whole(const char *path, const char *a, const char *b)
+{
+    char tmp[PATH_MAX + 8];
+    snprintf(tmp, sizeof(tmp), "%s.new", path);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return false;
+    bool ok = fputs(a, f) >= 0 && fputs(b, f) >= 0;
+    ok = !fclose(f) && ok;
+    if (ok && rename(tmp, path) == 0)
+        return true;
+    unlink(tmp);
+    return false;
+}
+
+static int read_text(const char *path, char out[HOPEDIT_TEXT_MAX + PATH_MAX])
+{
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return -1;
+    size_t n = fread(out, 1, HOPEDIT_TEXT_MAX + PATH_MAX - 1, f);
+    fclose(f);
+    out[n] = 0;
+    return n == HOPEDIT_TEXT_MAX + PATH_MAX - 1 ? -1 : 0;
+}
+
+/* What is on the drawing board is kept beside the levels, with the name of its file and whether it was saved there: nothing is lost by leaving. */
+static void draft_save(struct app *a)
+{
+    if (!a->ed_loaded)
+        return;
+    char dir[PATH_MAX], path[PATH_MAX + 16], head[PATH_MAX + 32];
+    static char text[HOPEDIT_TEXT_MAX];
+    levels_dir(dir, sizeof(dir));
+    snprintf(path, sizeof(path), "%s/.draft", dir);
+    snprintf(head, sizeof(head), "@file %s\n%s", a->ed_path, a->ed_dirty ? "@unsaved\n" : "");
+    hopedit_text(&a->ed, text);
+    write_whole(path, head, text);
+}
+
+static void draft_load(struct app *a)
+{
+    if (a->ed_loaded)
+        return;
+    a->ed_loaded = true;
+    char dir[PATH_MAX], path[PATH_MAX + 16], err[160];
+    static char text[HOPEDIT_TEXT_MAX + PATH_MAX];
+    levels_dir(dir, sizeof(dir));
+    snprintf(path, sizeof(path), "%s/.draft", dir);
+    a->ed_path[0] = 0;
+    a->ed_dirty = false;
+    if (read_text(path, text) < 0 || hopedit_load(&a->ed, text, err, sizeof(err)) < 0) {
+        hopedit_new(&a->ed);
+        return;
+    }
+    if (!strncmp(text, "@file ", 6))
+        snprintf(a->ed_path, sizeof(a->ed_path), "%.*s", (int)strcspn(text + 6, "\n"), text + 6);
+    a->ed_dirty = strstr(text, "\n@unsaved\n") != NULL;
+}
+
+static void check_stop(struct app *a)
+{
+    if (a->check <= 0)
+        return;
+    kill(a->check, SIGKILL);
+    waitpid(a->check, NULL, 0);
+    close(a->check_fd);
+    a->check = 0;
+}
+
+static void ed_say(struct app *a, const char *text)
+{
+    snprintf(a->msg, sizeof(a->msg), "%s", text);
+    a->win.redraw = true;
+}
+
+static void to_editor(struct app *a)
+{
+    draft_load(a);
+    a->edit = true;
+    a->map = a->test = a->paused = false;
+    a->prompt = P_NONE;
+    a->msg[0] = 0;
+    a->stroke = 0;
+    a->bar_grab = -1;
+    keys_release(a);
+    a->win.redraw = true;
+}
+
+static void ed_leave(struct app *a)
+{
+    check_stop(a);
+    draft_save(a);
+    a->edit = false;
+    to_map(a);
+}
+
+static void ed_play(struct app *a)
+{
+    static char text[HOPEDIT_TEXT_MAX];
+    char err[160];
+    hopedit_text(&a->ed, text);
+    static struct hop_level lv;
+    if (hop_level_parse(&lv, text, err, sizeof(err)) < 0) {
+        ed_say(a, err);
+        return;
+    }
+    check_stop(a);
+    draft_save(a);
+    a->lv = lv;
+    a->edit = false;
+    a->test = true;
+    begin(a, START_NEW);
+}
+
+static void ed_check(struct app *a)
+{
+    static char text[HOPEDIT_TEXT_MAX];
+    char err[160];
+    static struct hop_level lv;
+    hopedit_text(&a->ed, text);
+    if (hop_level_parse(&lv, text, err, sizeof(err)) < 0) {
+        ed_say(a, err);
+        return;
+    }
+    if (lv.finish < 0) {
+        ed_say(a, "There is no flag yet");
+        return;
+    }
+    check_stop(a);
+    int fd[2];
+    if (pipe(fd) < 0)
+        return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(fd[0]);
+        char missed[100], line[180];
+        if (!solvable(&lv, false, missed, sizeof(missed)))
+            snprintf(line, sizeof(line), "I found no way to the flag");
+        else if (missed[0])
+            snprintf(line, sizeof(line), "The flag can be reached, but not the %s", missed);
+        else
+            snprintf(line, sizeof(line), "All good: the flag, every fish and every box can be reached");
+        ssize_t w = write(fd[1], line, strlen(line));
+        _exit(w < 0);
+    }
+    close(fd[1]);
+    if (pid < 0) {
+        close(fd[0]);
+        return;
+    }
+    a->check = pid;
+    a->check_fd = fd[0];
+    ed_say(a, "Tom is trying the level...");
+}
+
+static void check_poll(struct app *a)
+{
+    int st;
+    if (a->check <= 0 || waitpid(a->check, &st, WNOHANG) != a->check)
+        return;
+    char line[180];
+    ssize_t n = read(a->check_fd, line, sizeof(line) - 1);
+    line[LM_MAX(n, 0)] = 0;
+    close(a->check_fd);
+    a->check = 0;
+    ed_say(a, n > 0 ? line : "The check did not finish");
+}
+
+static bool txt_file(const char *name)
+{
+    size_t n = strlen(name);
+    return n > 4 && !strcasecmp(name + n - 4, ".txt");
+}
+
+static void file_prompt(struct app *a, enum prompt p)
+{
+    char dir[PATH_MAX];
+    levels_dir(dir, sizeof(dir));
+    a->prompt = p;
+    if (p == P_SAVEAS)
+        snprintf(a->field, sizeof(a->field), "%s", a->ed_path[0] ? a->ed_path : "my-level.txt");
+    else
+        a->field[0] = 0;
+    wltext_end(a->field);
+    wlpicker_reset(&a->pk);
+    a->cmsg[0] = 0;
+    a->pc_hover = a->pc_down = -1;
+    a->win.redraw = true;
+}
+
+static bool ed_write(struct app *a, const char *path)
+{
+    static char text[HOPEDIT_TEXT_MAX];
+    hopedit_text(&a->ed, text);
+    if (!write_whole(path, "", text)) {
+        snprintf(a->cmsg, sizeof(a->cmsg), "Could not save: %s", strerror(errno));
+        ed_say(a, a->cmsg);
+        return false;
+    }
+    if (path != a->ed_path)
+        snprintf(a->ed_path, sizeof(a->ed_path), "%s", path);
+    a->ed_dirty = false;
+    draft_save(a);
+    snprintf(a->msg, sizeof(a->msg), "Saved %.180s", path);
+    a->win.redraw = true;
+    return true;
+}
+
+static void ed_save(struct app *a)
+{
+    if (a->ed_path[0])
+        ed_write(a, a->ed_path);
+    else
+        file_prompt(a, P_SAVEAS);
+}
+
+/* New or Open: at once when nothing would be lost, after a question otherwise. */
+static void ed_replace(struct app *a, int what)
+{
+    if (a->ed_dirty && a->prompt != P_DISCARD) {
+        a->after = what;
+        a->prompt = P_DISCARD;
+        a->pc_hover = a->pc_down = -1;
+        a->win.redraw = true;
+        return;
+    }
+    a->prompt = P_NONE;
+    if (what == 'o') {
+        file_prompt(a, P_OPEN);
+        return;
+    }
+    check_stop(a);
+    hopedit_new(&a->ed);
+    a->ed_path[0] = 0;
+    a->ed_dirty = false;
+    a->msg[0] = 0;
+    ed_scroll(a, 0);
+}
+
+static void file_accept(struct app *a)
+{
+    char dir[PATH_MAX], path[PATH_MAX], err[160];
+    levels_dir(dir, sizeof(dir));
+    if (!a->field[0]) {
+        snprintf(a->cmsg, sizeof(a->cmsg), a->prompt == P_OPEN ? "Choose a level" : "Give the level a name");
+        return;
+    }
+    lm_resolve_path(dir, a->field, path, sizeof(path));
+    struct stat st;
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        if (a->field[strlen(a->field) - 1] != '/' && strlen(a->field) + 2 < sizeof(a->field))
+            strcat(a->field, "/");
+        wltext_end(a->field);
+        wlpicker_typed(&a->pk);
+        return;
+    }
+    if (a->prompt == P_SAVEAS) {
+        if (!txt_file(path) && strlen(path) + 5 < sizeof(path))
+            strcat(path, ".txt");
+        if (ed_write(a, path))
+            a->prompt = P_NONE;
+        return;
+    }
+    static char text[HOPEDIT_TEXT_MAX + PATH_MAX];
+    if (read_text(path, text) < 0) {
+        snprintf(a->cmsg, sizeof(a->cmsg), "That file cannot be read as a level");
+        return;
+    }
+    if (hopedit_load(&a->ed, text, err, sizeof(err)) < 0) {
+        snprintf(a->cmsg, sizeof(a->cmsg), "%s", err);
+        return;
+    }
+    check_stop(a);
+    snprintf(a->ed_path, sizeof(a->ed_path), "%s", path);
+    a->ed_dirty = false;
+    a->prompt = P_NONE;
+    a->msg[0] = 0;
+    ed_scroll(a, 0);
+    draft_save(a);
+}
+
+static void file_layout(const struct app *a, struct wlcard *c, int *fx, int *fy, int *fw, int *ly, int *rows)
+{
+    *rows = wlpicker_fit(a->win.bh, 200);
+    c->w = LM_MIN(LM_CLAMP(a->win.bw - 16, 260, 560), a->win.bw - 16);
+    c->h = LM_MIN(WLCARD_PAD + 24 + 34 + (*rows ? *rows * WLPICKER_ROW_H + 12 : 0) + 20 + WLCARD_BTN_H + WLCARD_PAD, a->win.bh - 16);
+    wlcard_center(&a->win, c);
+    *fx = c->x + WLCARD_PAD;
+    *fy = c->y + WLCARD_PAD + 24;
+    *fw = c->w - 2 * WLCARD_PAD;
+    *ly = *fy + 34;
+}
+
+static void paint_file_card(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    int fx, fy, fw, ly, rows;
+    char dir[PATH_MAX];
+    levels_dir(dir, sizeof(dir));
+    file_layout(a, &c, &fx, &fy, &fw, &ly, &rows);
+    wlcard_frame(w, &c, c.w, c.h, a->prompt == P_OPEN ? "Open a level" : "Save the level as", lm_theme.accent, lm_theme.bar, lm_theme.accent);
+    wlwin_round_fill(w, fx, fy, fw, 28, 14, lm_theme.background);
+    wltext_paint(w, fx + 12, fy + 6, fw - 24, a->field, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.text_soft);
+    if (rows)
+        wlpicker_paint(w, &a->pk, dir, a->field, fx, ly, fw, rows, a->px, a->py, true);
+    if (a->cmsg[0])
+        wlwin_text(w, fx, c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 24, a->cmsg, 1, lm_theme.caution, fw);
+    const char *labels[2] = { "Cancel", a->prompt == P_OPEN ? "Open" : "Save" };
+    uint32_t cols[2] = { lm_theme.btn_slate, lm_theme.btn_blue };
+    wlcard_buttons(w, &c, labels, 2, cols, a->pc_hover, -1, lm_theme.on_colour);
+}
+
+static void file_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    int fx, fy, fw, ly, rows;
+    char dir[PATH_MAX];
+    levels_dir(dir, sizeof(dir));
+    file_layout(a, &c, &fx, &fy, &fw, &ly, &rows);
+    w->redraw = true;
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        if (wlcard_drag_motion(w, &c, a->px, a->py))
+            return;
+        wlpicker_motion(&a->pk, dir, a->field, ly, rows, a->py);
+        a->pc_hover = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
+    } else if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0) {
+        wlpicker_wheel(&a->pk, args[2].f > 0 ? 1 : -1);
+    } else if (op == LM_WL_POINTER_EVT_BUTTON) {
+        a->clip.serial = args[0].u;
+        if (args[3].u == 0) {
+            wlcard_drag_release(w);
+            wlpicker_release(&a->pk);
+            return;
+        }
+        uint32_t button = args[2].u;
+        bool in_field = a->px >= fx && a->px < fx + fw && a->py >= fy && a->py < fy + 28;
+        int k = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
+        if (button == 273 && in_field)
+            wlwin_menu(w, wltext_menu(a->field));
+        if (button != 272)
+            return;
+        if (k == 0)
+            a->prompt = P_NONE;
+        else if (k == 1)
+            file_accept(a);
+        else if (wlcard_drag_press(w, &c, a->px, a->py))
+            return;
+        else if (in_field)
+            wltext_click(a->field, (int)a->px - (fx + 12), (w->mods & LM_MOD_SHIFT) != 0);
+        else if (rows && wlpicker_inside(fx, ly, fw, rows, a->px, a->py)) {
+            if (wlpicker_press(&a->pk, dir, a->field, sizeof(a->field), fx, ly, fw, rows, a->px, a->py, args[1].u, (uint32_t)lm_metrics.double_click_ms) == WLPICKER_OPEN)
+                file_accept(a);
+        } else if (!wlcard_has(&c, (int)a->px, (int)a->py))
+            a->prompt = P_NONE;
+    }
+}
+
+static void file_key(struct app *a, uint32_t ks)
+{
+    struct wlwin *w = &a->win;
+    char dir[PATH_MAX], lst[160];
+    levels_dir(dir, sizeof(dir));
+    int rows = wlpicker_fit(w->bh, 200);
+    if (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0)) {
+        if (wlpicker_key(&a->pk, dir, a->field, sizeof(a->field), rows, ks) == WLPICKER_OPEN)
+            file_accept(a);
+    } else if (ks == LM_KS_Escape)
+        a->prompt = P_NONE;
+    else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
+        file_accept(a);
+    else if (ks == LM_KS_Tab) {
+        lm_complete_path(dir, a->field, sizeof(a->field), true, lst, sizeof(lst));
+        wltext_end(a->field);
+        wlpicker_typed(&a->pk);
+    } else if (wltext_edit(&a->clip, a->field, sizeof(a->field), ks, w->mods)) {
+        wlpicker_typed(&a->pk);
+        a->cmsg[0] = 0;
+    }
+}
+
+/* the boxes look alike in the game, which is the point of them; on the drawing board each has a mark of what is in it */
+static void box_mark(struct canvas *c, char ch, int x, int y)
+{
+    uint32_t col = ch == '?' ? 0x4aa3e0 : ch == 'C' ? 0xffc928 : ch == 'Y' ? 0xe2483d : ch == '9' ? 0x35c04a : 0;
+    if (!col)
+        return;
+    box(c, x + 9, y + 9, 7, 7, 0x1b1b20);
+    box(c, x + 10, y + 10, 5, 5, col);
+}
+
+/* the picture of a tool, 32 game pixels square */
+static void tool_picture(uint32_t *px, char ch, int world, uint32_t back)
+{
+    static struct hop_level lv;
+    static struct hop_game g;
+    uint32_t raw[64 * 64];
+    for (int i = 0; i < 64 * 64; i++)
+        raw[i] = back;
+    struct canvas c = { raw, 64, 64 };
+    int size = 20, ox = 0, oy = 0;
+    memset(&g, 0, sizeof(g));
+    memset(lv.cell, HOP_AIR, sizeof(lv.cell));
+    lv.cols = 4;
+    if (ch == '.') {
+        box(&c, 3, 7, 14, 7, 0xf08aa0);
+        box(&c, 3, 7, 5, 7, 0x5b8bd0);
+    } else if (strchr("mgpd", ch)) {
+        const char *const *rows = ch == 'g' ? GULL[0] : ch == 'p' ? ANGRY[0] : ch == 'd' ? DUST[0] : MOUSE[0];
+        sprite(&c, 2, 6, rows, 16, 9, false, false, ch == 'm' ? mouse_colour : enemy_colour);
+    } else if (strchr("KGNV", ch)) {
+        struct hop_boss b = { .x = 8, .y = 20, .dir = -1, .state = HOP_B_ASLEEP,
+                              .kind = (int8_t)(ch == 'G' ? HOP_K_GULL : ch == 'N' ? HOP_K_PIKE : ch == 'V' ? HOP_K_VACUUM : HOP_K_RAT) };
+        draw_boss(&c, &b, 0, 0);
+        size = ch == 'N' ? 56 : 48;
+        ox = ch == 'V' ? 0 : 2;
+        oy = ch == 'N' ? 0 : 6;
+    } else if (ch == 'S') {
+        g.ground = true;
+        g.face = 1;
+        g.x = 5;
+        g.y = 19 - HOP_H;
+        draw_tom(&c, &g, 0, 0);
+    } else if (ch == 'T') {
+        g.nfilips = 1;
+        g.filip[0] = (struct hop_filip){ .x = 2, .y = 6 };
+        draw_things(&c, &g, 0, 0);
+    } else if (ch == 'F') {
+        box(&c, 5, 2, 2, 16, 0xdde3ea);
+        box(&c, 7, 2, 10, 7, 0xe2483d);
+    } else {
+        lv.cell[0][0] = (uint8_t)ch;
+        draw_tile(&c, &g, &lv, world, 0, 0, 2, 0);
+        box_mark(&c, ch, 2, 0);
+    }
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++)
+            px[y * 32 + x] = raw[(oy + y * size / 32) * 64 + ox + x * size / 32];
+}
+
+static void paint_editor(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    int s = wlwin_scale(w);
+    wlwin_fill(w, 0, 0, w->bw, w->bh, 0x0f131cu);
+    struct edlay L;
+    ed_layout(a, &L);
+    a->ed_cam = LM_CLAMP(a->ed_cam, 0, LM_MAX(0, a->ed.p.cols * HOP_TILE - L.vw));
+    int cam = a->ed_cam, pw = L.vw * L.k, ph = VIEW_H * L.k;
+    a->low = room(a->low, &a->low_n, (size_t)L.vw * VIEW_H);
+    a->big = room(a->big, &a->big_n, (size_t)pw * ph);
+    struct canvas c = { a->low, L.vw, VIEW_H };
+    static struct hop_level lv;
+    static struct hop_game g;
+    bool start;
+    hopedit_view(&a->ed, &lv, &start);
+    hop_reset(&g, &lv);
+    draw_scene(&c, lv.world, 0, cam, 0);
+    for (int tx = cam / HOP_TILE; tx <= (cam + c.w) / HOP_TILE && tx < lv.cols; tx++)
+        for (int ty = 0; ty < HOP_ROWS; ty++)
+        {
+            draw_tile(&c, &g, &lv, lv.world, tx, ty, tx * HOP_TILE - cam, 0);
+            box_mark(&c, (char)lv.cell[ty][tx], tx * HOP_TILE - cam, ty * HOP_TILE);
+        }
+    draw_finish(&c, &g, &lv, cam, 0);
+    draw_mice(&c, &g, cam);
+    draw_things(&c, &g, cam, 0);
+    if (start) {
+        g.ground = true;
+        g.face = 1;
+        draw_tom(&c, &g, cam, 0);
+    }
+    for (int y = 0; y < VIEW_H; y++)                        /* the grid, faintly */
+        for (int x = 0; x < L.vw; x++)
+            if (((x + cam) % HOP_TILE == 0 || y % HOP_TILE == 0) && ((x + y) & 1))
+                a->low[y * L.vw + x] = (a->low[y * L.vw + x] >> 1 & 0x7f7f7f) + 0x303030;
+    if (a->hx >= 0) {
+        int x = a->hx * HOP_TILE - cam, y = a->hy * HOP_TILE;
+        box(&c, x, y, 16, 1, 0xfff3b0);
+        box(&c, x, y + 15, 16, 1, 0xfff3b0);
+        box(&c, x, y, 1, 16, 0xfff3b0);
+        box(&c, x + 15, y, 1, 16, 0xfff3b0);
+    }
+    for (int y = 0; y < VIEW_H; y++) {
+        uint32_t *row = a->big + (size_t)y * L.k * pw;
+        for (int x = 0; x < L.vw; x++)
+            for (int i = 0; i < L.k; i++)
+                row[x * L.k + i] = a->low[y * L.vw + x];
+        for (int i = 1; i < L.k; i++)
+            memcpy(row + (size_t)i * pw, row, (size_t)pw * 4);
+    }
+    wlwin_blit_px(w, L.x, L.y, a->big, pw, ph, pw, WLRAIL_W, 0, w->bw - WLRAIL_W, w->bh - STAT_H);
+    wlsbar_h_paint(w, &L.bar, a->bar_grab >= 0);
+
+    struct uilay U;
+    ed_flow(a, &U);
+    int hot = -1;
+    for (int n = 0; n < U.n; n++) {
+        const struct uitem *u = &U.it[n];
+        bool over = a->px >= u->x && a->px < u->x + u->w && a->py >= u->y && a->py < u->y + u->h && a->prompt == P_NONE;
+        if (u->id < U_WORLD) {
+            int i = u->id - U_TOOL;
+            if (over)
+                hot = i;
+            uint32_t back = i == a->tool ? 0x4a6fa5u : over ? 0x2e3a50u : 0x1d2533u;
+            wlwin_round_fill(w, u->x, u->y, u->w, u->h, 8, back);
+            uint32_t pic[32 * 32], big[28 * 28 * 16];
+            tool_picture(pic, TOOLS[i].c, a->ed.p.world, back);
+            int side = 28 * s;
+            if (s <= 4) {
+                for (int y = 0; y < side; y++)
+                    for (int x = 0; x < side; x++)
+                        big[y * side + x] = pic[y * 32 / side * 32 + x * 32 / side];
+                wlwin_blit_px(w, u->x + 2, u->y + 2, big, side, side, side, 0, 0, w->bw, w->bh);
+            }
+            continue;
+        }
+        char label[32];
+        bool on = false;
+        if (u->id < U_WATER) {
+            snprintf(label, sizeof(label), "%s", WORLD_NAMES[u->id - U_WORLD]);
+            on = u->id - U_WORLD == a->ed.p.world;
+        } else if (u->id == U_WATER) {
+            snprintf(label, sizeof(label), "Water");
+            on = a->ed.p.water;
+        } else if (u->id == U_COLS) {
+            snprintf(label, sizeof(label), "%d wide", a->ed.p.cols);
+        } else {
+            snprintf(label, sizeof(label), "%s", u->id == U_WIDER ? "+" : "-");
+        }
+        if (u->id != U_COLS)
+            wlwin_drop(w, u->x, u->y, u->w, u->h, lm_button_radius(12), on ? lm_theme.btn_blue : over ? lm_theme.btn_slate_lit : lm_theme.btn_slate);
+        wlwin_text(w, u->x + (u->w - lm_font_text_width(label)) / 2, u->y + (u->h - LM_FONT_H) / 2, label, 1, u->id == U_COLS ? lm_theme.text_soft : lm_theme.on_colour, 0);
+    }
+    int sy = w->bh - STAT_H;
+    wlwin_fill(w, 0, sy, w->bw, STAT_H, lm_theme.bar);
+    char line[260];
+    const char *name = strrchr(a->ed_path, '/') ? strrchr(a->ed_path, '/') + 1 : "new level";
+    if (hot >= 0)
+        snprintf(line, sizeof(line), "%s", TOOLS[hot].name);
+    else if (a->msg[0])
+        snprintf(line, sizeof(line), "%s", a->msg);
+    else
+        snprintf(line, sizeof(line), "%s%s   %s   Enter tries the level", name, a->ed_dirty ? " *" : "", TOOLS[a->tool].name);
+    wlwin_text(w, WLRAIL_W + 12, sy + (STAT_H - LM_FONT_H) / 2, line, 1, a->msg[0] && hot < 0 ? 0xfff3bfu : lm_theme.text_soft, w->bw - WLRAIL_W - 24);
+}
+
+static void ed_paint_at(struct app *a, int tx, int ty)
+{
+    char c = a->stroke == 2 ? '.' : TOOLS[a->tool].c;
+    if (hopedit_put(&a->ed, tx, ty, c)) {
+        a->stroke_hit = true;
+        a->ed_dirty = true;
+        check_stop(a);
+        a->msg[0] = 0;
+    }
+}
+
+static bool ed_cell(const struct app *a, int *tx, int *ty)
+{
+    struct edlay L;
+    ed_layout(a, &L);
+    int s = wlwin_scale(&a->win);
+    double gx = (a->px - L.x) * s / L.k, gy = (a->py - L.y) * s / L.k;
+    if (gx < 0 || gx >= L.vw || gy < 0 || gy >= VIEW_H)
+        return false;
+    *tx = ((int)gx + a->ed_cam) / HOP_TILE;
+    *ty = (int)gy / HOP_TILE;
+    return *tx < a->ed.p.cols;
+}
+
+static void ed_stroke_end(struct app *a)
+{
+    if (a->stroke && !a->stroke_hit)
+        hopedit_undo(&a->ed);                               /* nothing was drawn: nothing to take back */
+    if (a->stroke && a->stroke_hit)
+        draft_save(a);
+    a->stroke = 0;
+}
+
+static void ed_undo(struct app *a)
+{
+    ed_stroke_end(a);
+    if (hopedit_undo(&a->ed)) {
+        a->ed_dirty = true;
+        check_stop(a);
+        a->msg[0] = 0;
+        draft_save(a);
+    }
+    a->win.redraw = true;
+}
+
+static void ed_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlwin *w = &a->win;
+    struct edlay L;
+    ed_layout(a, &L);
+    w->redraw = true;
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        if (a->bar_grab >= 0) {
+            ed_scroll(a, wlsbar_h_drag(&L.bar, a->px, a->bar_grab));
+            return;
+        }
+        int tx, ty;
+        if (!ed_cell(a, &tx, &ty)) {
+            a->hx = -1;
+            return;
+        }
+        if (a->stroke && a->hx >= 0) {                      /* a quick hand leaves no holes: every cell on the way */
+            int n = LM_MAX(abs(tx - a->hx), abs(ty - a->hy));
+            for (int i = 1; i <= n; i++)
+                ed_paint_at(a, a->hx + (tx - a->hx) * i / n, a->hy + (ty - a->hy) * i / n);
+        } else if (a->stroke) {
+            ed_paint_at(a, tx, ty);
+        }
+        a->hx = tx;
+        a->hy = ty;
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_AXIS) {
+        double v = lm_fixed_to_double(args[2].f);
+        if (v != 0)
+            ed_scroll(a, a->ed_cam + (v > 0 ? 48 : -48));
+        a->hx = -1;
+        return;
+    }
+    if (op != LM_WL_POINTER_EVT_BUTTON)
+        return;
+    uint32_t button = args[2].u;
+    if (args[3].u == 0) {
+        a->bar_grab = -1;
+        ed_stroke_end(a);
+        return;
+    }
+    if (button != 272 && button != 273)
+        return;
+    if (button == 272) {
+        int top = a->ed_cam, grab = 0, hit = wlsbar_h_press(&L.bar, a->px, a->py, &top, &grab);
+        if (hit == 1)
+            a->bar_grab = grab;
+        else if (hit == 2)
+            ed_scroll(a, top);
+        if (hit)
+            return;
+        struct uilay U;
+        ed_flow(a, &U);
+        for (int n = 0; n < U.n; n++) {
+            const struct uitem *u = &U.it[n];
+            if (a->px < u->x || a->px >= u->x + u->w || a->py < u->y || a->py >= u->y + u->h)
+                continue;
+            if (u->id < U_WORLD) {
+                a->tool = u->id - U_TOOL;
+            } else if (u->id != U_COLS) {
+                int step = (w->mods & LM_MOD_SHIFT) ? 64 : 16, cols = a->ed.p.cols + (u->id == U_WIDER ? step : -step);
+                hopedit_mark(&a->ed);
+                if (u->id < U_WATER)
+                    a->ed.p.world = u->id - U_WORLD;
+                else if (u->id == U_WATER)
+                    a->ed.p.water = !a->ed.p.water;
+                else
+                    hopedit_width(&a->ed, cols);
+                a->ed_dirty = true;
+                check_stop(a);
+                a->msg[0] = 0;
+                draft_save(a);
+            }
+            return;
+        }
+    }
+    int tx, ty;
+    if (!a->stroke && ed_cell(a, &tx, &ty)) {
+        hopedit_mark(&a->ed);
+        a->stroke = button == 273 ? 2 : 1;
+        a->stroke_hit = false;
+        a->hx = tx;
+        a->hy = ty;
+        ed_paint_at(a, tx, ty);
+    }
+}
+
+static void press_editor(struct app *a, int i)
+{
+    ed_stroke_end(a);
+    switch (i) {
+    case E_BACK: ed_leave(a); break;
+    case E_NEW: ed_replace(a, 'n'); break;
+    case E_OPEN: ed_replace(a, 'o'); break;
+    case E_SAVE: ed_save(a); break;
+    case E_SAVEAS: file_prompt(a, P_SAVEAS); break;
+    case E_UNDO: ed_undo(a); break;
+    case E_PLAY: ed_play(a); break;
+    case E_CHECK: ed_check(a); break;
+    case E_HELP:
+        a->prompt = P_HELP;
+        a->pc_hover = a->pc_down = -1;
+        break;
+    default: break;
+    }
+    a->win.redraw = true;
+}
+
 static void write_dump(struct app *a)
 {
     if (!g_dump)
@@ -1509,6 +2405,13 @@ static void write_dump(struct app *a)
     FILE *f = fopen(g_dump, "w");
     if (!f)
         return;
+    if (a->edit) {
+        struct edlay L;
+        ed_layout(a, &L);
+        fprintf(f, "edit x=%d y=%d k=%d vw=%d cam=%d cols=%d tool=%d world=%d water=%d dirty=%d undo=%d prompt=%d msg=%s\n", L.x, L.y, L.k, L.vw, a->ed_cam, a->ed.p.cols, a->tool, a->ed.p.world, a->ed.p.water, a->ed_dirty, a->ed.n, (int)a->prompt, a->msg);
+        fclose(f);
+        return;
+    }
     fprintf(f, "state map=%d pick=%d unlocked=%d music=%d sounds=%d level=%d power=%d x=%d y=%d ground=%d dead=%d won=%d falls=%d paused=%d prompt=%d cols=%d lives=%d fish=%d score=%d over=%d\n", a->map, a->pick, a->rec.unlocked, a->rec.music, a->rec.sounds, a->level, a->g.power,
             (int)a->g.x, (int)a->g.y, a->g.ground, a->g.dead > 0, a->g.won, a->g.falls, a->paused, (int)a->prompt, a->lv.cols,
             a->g.lives, a->g.fish, a->g.score, a->g.over);
@@ -1518,6 +2421,18 @@ static void write_dump(struct app *a)
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
+    if (a->edit) {
+        paint_editor(a);
+        struct wlrail R;
+        rails(a, &R);
+        wlrail_paint(w, &R, &a->ran, a->hover, now_ms(), lm_theme.bar, lm_theme.bar, lm_theme.accent, lm_theme.text);
+        if (a->prompt == P_OPEN || a->prompt == P_SAVEAS)
+            paint_file_card(a);
+        else if (a->prompt != P_NONE)
+            paint_card(a);
+        write_dump(a);
+        return;
+    }
     wlwin_fill(w, 0, 0, w->bw, w->bh, 0x0f131cu);
     struct lay L;
     layout(a, &L);
@@ -1528,7 +2443,7 @@ static void paint(struct wlwin *w)
     if (a->map)
         draw_map(&c, a->map_at, a->pick, a->pick < a->map_at ? -1 : 1, a->rec.unlocked, a->rec.steps, now_ms());
     else
-        draw_game(&c, &a->g, &a->lv, a->file ? -1 : a->level, cam_clamp(a->cam, &a->lv, L.vw), now_ms());
+        draw_game(&c, &a->g, &a->lv, custom(a) ? -1 : a->level, cam_clamp(a->cam, &a->lv, L.vw), now_ms());
     for (int y = 0; y < VIEW_H; y++) {
         uint32_t *row = a->big + (size_t)y * L.k * pw;
         for (int x = 0; x < L.vw; x++)
@@ -1571,9 +2486,11 @@ static void paint(struct wlwin *w)
     char line[200];
     int sec = (int)(a->g.steps / HOP_HZ);
     if (a->map)
-        snprintf(line, sizeof(line), "Left and Right choose a level, Enter plays it");
+        snprintf(line, sizeof(line), "Left and Right choose a level, Enter plays it, E makes a level of your own");
     else if (a->msg[0])
         snprintf(line, sizeof(line), "%s", a->msg);
+    else if (custom(a))
+        snprintf(line, sizeof(line), "%s   Time %d:%02d   Lives %d   Fish %d   Score %d", a->test ? "Trying the level (Esc: back to the drawing)" : "Level", sec / 60, sec % 60, a->g.lives, a->g.fish, a->g.score);
     else
         snprintf(line, sizeof(line), "%s %d-%d   Time %d:%02d   Lives %d   Fish %d   Score %d", WORLD_NAMES[a->level / 3], a->level / 3 + 1, a->level % 3 + 1, sec / 60, sec % 60, a->g.lives, a->g.fish, a->g.score);
     wlwin_text(w, WLRAIL_W + 12, sy + (STAT_H - LM_FONT_H) / 2, line, 1, a->msg[0] ? 0xfff3bfu : lm_theme.text_soft, w->bw - WLRAIL_W - 24);
@@ -1636,6 +2553,12 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         break;
     default: break;
     }
+    if (op == LM_WL_POINTER_EVT_BUTTON)
+        a->clip.serial = args[0].u;
+    if (a->prompt == P_OPEN || a->prompt == P_SAVEAS) {
+        file_pointer(a, op, args);
+        return;
+    }
     if (a->prompt != P_NONE) {
         card_pointer(a, op, args);
         return;
@@ -1645,6 +2568,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (op == LM_WL_POINTER_EVT_MOTION) {
         a->hover = wlrail_at(&L, a->px, a->py);
         w->redraw = true;
+        if (a->edit)
+            ed_pointer(a, op, args);
+        return;
+    }
+    if (a->edit && (op != LM_WL_POINTER_EVT_BUTTON || args[3].u != 1 || wlrail_at(&L, a->px, a->py) < 0)) {
+        if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u == 0)
+            wlrail_release(&a->ran);
+        ed_pointer(a, op, args);
         return;
     }
     if (op != LM_WL_POINTER_EVT_BUTTON)
@@ -1683,6 +2614,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (op == LM_WL_KEYBOARD_EVT_LEAVE) {
         a->focused = false;
         keys_release(a);
+        if (a->edit)
+            ed_stroke_end(a);
         if (running(a))
             a->paused = true;
         w->redraw = true;
@@ -1690,6 +2623,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     }
     if (op != LM_WL_KEYBOARD_EVT_KEY)
         return;
+    if (args[3].u)
+        a->clip.serial = args[0].u;
     uint32_t code = args[2].u;
     bool down = args[3].u != 0;
     int k = 0;
@@ -1702,6 +2637,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     }
     w->redraw = true;
     uint32_t ks = lm_keymap_keysym(code, w->mods);
+    if (a->prompt == P_OPEN || a->prompt == P_SAVEAS) {
+        file_key(a, ks);
+        return;
+    }
     if (a->prompt != P_NONE) {
         if (ks == LM_KS_Escape)
             card_accept(a, 0);
@@ -1712,6 +2651,29 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (w->mods & LM_MOD_CTRL) {
         if (code == 16)
             w->running = false;
+        else if (a->edit && code == 44)
+            press_button(a, E_UNDO);
+        else if (a->edit && code == 31)
+            press_button(a, w->mods & LM_MOD_SHIFT ? E_SAVEAS : E_SAVE);
+        else if (a->edit && code == 24)
+            press_button(a, E_OPEN);
+        else if (a->edit && code == 49)
+            press_button(a, E_NEW);
+        return;
+    }
+    if (a->edit) {
+        if (ks == LM_KS_F1)
+            press_button(a, E_HELP);
+        else if (ks == LM_KS_Escape)
+            press_button(a, E_BACK);
+        else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
+            press_button(a, E_PLAY);
+        else if (code == 105 || code == 106)
+            ed_scroll(a, a->ed_cam + (code == 106 ? 64 : -64));
+        return;
+    }
+    if (a->test && (ks == LM_KS_Escape || code == 14)) {
+        to_editor(a);
         return;
     }
     if (ks == LM_KS_F1)
@@ -1721,7 +2683,9 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     else if (code == 49)
         press_button(a, B_SOUND);
     else if (a->map) {
-        if (k == K_LEFT || k == K_A)
+        if (code == 18 && !a->file)
+            to_editor(a);
+        else if (k == K_LEFT || k == K_A)
             a->pick = LM_MAX(a->pick - 1, 0);
         else if (k == K_RIGHT || k == K_D)
             a->pick = LM_MIN(a->pick + 1, a->rec.unlocked - 1);
@@ -1748,6 +2712,20 @@ static bool close_event(struct wlwin *w)
 {
     (void)w;
     return true;
+}
+
+static void menu_event(struct wlwin *w, int index)
+{
+    struct app *a = w->data;
+    if (a->prompt == P_OPEN || a->prompt == P_SAVEAS)
+        wltext_menu_do(&a->clip, a->field, sizeof(a->field), index);
+    w->redraw = true;
+}
+
+static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
+{
+    struct app *a = w->data;
+    wlclip_global(&a->clip, w, name, iface, ver);
 }
 
 /* ================================================================ without a display ================================================================ */
@@ -2176,6 +3154,36 @@ static int selftest(void)
     hop_next(&g, &lv);
     steps(&g, &lv, none, 5);
     CHECK(g.lives == 4 && g.fish == 17 && g.score == score && g.power == HOP_YARN && g.big && !g.won && g.post_tx < 0, "what came along to the next level");
+    /* the editor's board: what is saved is the same level, one start, undo */
+    {
+        static struct hopedit e;
+        static char text[HOPEDIT_TEXT_MAX];
+        static struct hop_level a, b;
+        for (int i = 0; i < HOP_NLEVELS; i++) {
+            CHECK(hopedit_load(&e, HOP_LEVELS[i], err, sizeof(err)) == 0, "editor, level %d: %s", i, err);
+            hopedit_text(&e, text);
+            CHECK(hop_level_parse(&a, HOP_LEVELS[i], err, sizeof(err)) == 0 && hop_level_parse(&b, text, err, sizeof(err)) == 0, "editor, level %d saved: %s", i, err);
+            b.world = a.world;
+            CHECK(!memcmp(&a, &b, sizeof(a)), "level %d is another one after the editor", i);
+        }
+        hopedit_new(&e);
+        hopedit_text(&e, text);
+        CHECK(hop_level_parse(&a, text, err, sizeof(err)) == 0 && solvable(&a, false, missed, sizeof(missed)), "a new level cannot be finished: %s", err);
+        hopedit_mark(&e);
+        CHECK(hopedit_put(&e, 10, 5, 'S') && e.p.cell[12][3] == '.' && e.p.cell[5][10] == 'S', "there are two starts");
+        CHECK(hopedit_put(&e, 20, 5, 'K') && hopedit_put(&e, 30, 5, 'V') && e.p.cell[5][20] == '.', "there are two bosses");
+        CHECK(!hopedit_put(&e, -1, 5, '#') && !hopedit_put(&e, e.p.cols, 5, '#'), "drawn outside the level");
+        CHECK(hopedit_undo(&e) && e.p.cell[12][3] == 'S' && e.p.cell[5][30] == '.' && !hopedit_undo(&e), "undo");
+        e.p.world = 3;
+        e.p.water = true;
+        hopedit_text(&e, text);
+        CHECK(hop_level_parse(&a, text, err, sizeof(err)) == 0 && a.world == 3 && a.water, "the world and the water did not come back: %s", err);
+        hopedit_width(&e, 40);
+        CHECK(e.p.cols == 40 && e.p.cell[12][88] == '.', "what was cut off stayed");
+        CHECK(hopedit_load(&e, "hello\n", err, sizeof(err)) < 0 && e.p.cols == 40, "a text that is no level was opened");
+        free(e.undo);
+        e.undo = NULL;
+    }
     /* every tune can be read and is heard, every effect is heard and ends */
     CHECK(!hs_check(), "the music: %s", hs_check());
     for (int i = HS_QUIET + 1; i < HS_TUNES; i++) {
@@ -2280,7 +3288,7 @@ int main(int argc, char **argv)
     int win_w = WLRAIL_W + 960, win_h = 720 + STAT_H;
     const char *file = NULL;
     int level = 0;
-    bool direct = false;
+    bool direct = false, edit = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--selftest"))
             return selftest();
@@ -2296,6 +3304,8 @@ int main(int argc, char **argv)
             level = sscanf(argv[i], "%d-%d", &wd, &n) == 2 ? (wd - 1) * 3 + n - 1 : atoi(argv[i]) - 1;
             level = LM_CLAMP(level, 0, HOP_NLEVELS - 1);
             direct = true;
+        } else if (!strcmp(argv[i], "--edit")) {
+            edit = true;
         } else if (!strcmp(argv[i], "--file") && i + 1 < argc) {
             file = argv[++i];
         } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
@@ -2305,7 +3315,7 @@ int main(int argc, char **argv)
                 return 2;
             }
         } else {
-            fprintf(stderr, "usage: mellagui-hop [--level 1-1 .. 4-3] [--file LEVEL.txt] [--size WxH] | --print-level [1..12] | --selftest\n");
+            fprintf(stderr, "usage: mellagui-hop [--level 1-1 .. 4-3] [--file LEVEL.txt] [--edit] [--size WxH] | --print-level [1..12] | --selftest\n");
             return 2;
         }
     }
@@ -2321,16 +3331,22 @@ int main(int argc, char **argv)
     a.hover = -1;
     a.pc_hover = a.pc_down = -1;
     wlrail_init(&a.ran);
-    static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .close = close_event };
     if (wlwin_connect(&a.win, "mellagui-hop", &ops, &a) < 0)
         return 1;
     if (wlwin_open(&a.win, "Nine Lives", "mellagui.hop", win_w, win_h, WLRAIL_W + 320, 240 + STAT_H) < 0)
         return 1;
+    wlclip_attach(&a.clip, &a.win);
+    wlpicker_init(&a.pk, txt_file);
+    a.hx = a.bar_grab = -1;
+    a.tool = 1;
     records_load(&a.rec);
     a.focused = true;
     begin(&a, START_NEW);
     if (!file && !direct)
         to_map(&a);
+    if (edit && !file)
+        to_editor(&a);
     hs_open();
     a.last_ms = now_ms();
     while (a.win.running) {
@@ -2339,10 +3355,14 @@ int main(int argc, char **argv)
         int timeout = wlrail_loop(&a.win, &a.ran, &L, a.hover, -1);
         if ((running(&a) || a.map) && (timeout < 0 || timeout > 15))
             timeout = 15;
+        if (a.check > 0 && (timeout < 0 || timeout > 150))
+            timeout = 150;
         if (!wlwin_step(&a.win, timeout))
             break;
         advance(&a, now_ms());
     }
+    check_stop(&a);
+    draft_save(&a);
     hs_close();
     wlwin_destroy(&a.win);
     free(a.low);

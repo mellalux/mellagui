@@ -54,6 +54,7 @@ enum lm_dockicon {
     LM_DOCKICON_GOMOKU,         /* the gomoku game: five stones in a row along a diagonal, two rings (the other side) beside them */
     LM_DOCKICON_STOCKS,         /* the stocks: a line that falls and rises to an arrow's head, over three bars */
     LM_DOCKICON_MAIL,           /* the mail client: an envelope, its flap a V cut into it */
+    LM_DOCKICON_PAW,            /* Nine Lives, the platform game: a cat's paw print */
     LM_DOCKICON_COUNT
 };
 

@@ -139,6 +139,7 @@
     X("icon-equalizer",       icon_equalizer,    0x7a5ab5) /* the equalizer */ \
     X("icon-stocks",          icon_stocks,       0x2f9a6a) /* the stocks */ \
     X("icon-mail",            icon_mail,         0xd2573f) /* the mail client */ \
+    X("icon-paw",             icon_paw,          0xe0793a) /* Nine Lives, the platform game */ \
     X("icon-blocks",          icon_blocks,       0x1c8fd6) /* the tetris game */ \
     X("icon-chess",           icon_chess,        0x6d4c9f) /* the chess game */ \
     X("icon-cube",            icon_cube,         0x4c9a2a) /* the blocks game */ \

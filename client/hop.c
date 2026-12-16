@@ -7,6 +7,19 @@
 
 #define DT (1.0 / HOP_HZ)
 
+const struct hop_king hop_kings[HOP_KINGS] = {
+    [HOP_K_RAT] = { 28, 16, 8 },
+    [HOP_K_GULL] = { 32, 16, 10 },
+    [HOP_K_PIKE] = { 44, 14, 10 },
+    [HOP_K_VACUUM] = { 34, 26, 14 },
+};
+
+/* under water */
+#define SWIM_SLOW 0.68                  /* of the speeds on land */
+#define STROKE_V 158.0                  /* a press of the jump key: a stroke upward */
+#define G_WATER 300.0
+#define SINK_MAX 82.0
+
 /* How Tom moves. Pixels, seconds. */
 #define WALK_MAX 92.0
 #define RUN_MAX 158.0
@@ -71,6 +84,7 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
     lv->sx = -1;
     lv->finish = -1;
     lv->nmice = lv->nfilips = 0;
+    lv->water = false;
     lv->boss_tx = -1;
     int y = HOP_ROWS - lines;
     const char *p = text;
@@ -88,14 +102,16 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
             case ' ': case HOP_AIR: break;
             case 'S': lv->sx = x; lv->sy = y; break;
             case HOP_FINISH: lv->finish = x; lv->cell[y][x] = HOP_FINISH; break;
-            case 'm':
+            case 'm': case 'g': case 'p': case 'd':
                 if (lv->nmice == HOP_MAX_MICE) {
-                    snprintf(err, (size_t)errn, "more than %d mice", HOP_MAX_MICE);
+                    snprintf(err, (size_t)errn, "more than %d enemies", HOP_MAX_MICE);
                     return -1;
                 }
                 lv->mouse[lv->nmice].tx = (int16_t)x;
-                lv->mouse[lv->nmice++].ty = (int16_t)y;
+                lv->mouse[lv->nmice].ty = (int16_t)y;
+                lv->mouse[lv->nmice++].kind = c == 'g' ? HOP_E_GULL : c == 'p' ? HOP_E_FISH : c == 'd' ? HOP_E_DUST : HOP_E_MOUSE;
                 break;
+            case HOP_WATER: lv->water = true; break;
             case 'T':
                 if (lv->nfilips == HOP_MAX_FILIPS) {
                     snprintf(err, (size_t)errn, "more than %d Filips", HOP_MAX_FILIPS);
@@ -104,18 +120,19 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
                 lv->filip[lv->nfilips].tx = (int16_t)x;
                 lv->filip[lv->nfilips++].ty = (int16_t)y;
                 break;
-            case 'K':
+            case 'K': case 'G': case 'N': case 'V':
                 if (lv->boss_tx >= 0) {
-                    snprintf(err, (size_t)errn, "there can be one K (the Rat King)");
+                    snprintf(err, (size_t)errn, "there can be one boss (K, G, N or V)");
                     return -1;
                 }
+                lv->boss_kind = c == 'G' ? HOP_K_GULL : c == 'N' ? HOP_K_PIKE : c == 'V' ? HOP_K_VACUUM : HOP_K_RAT;
                 lv->boss_tx = x;
                 lv->boss_ty = y;
                 break;
-            case HOP_BOX_COIN: case HOP_BOX_YARN: case HOP_BOX_LIFE: case HOP_POST:
+            case HOP_BOX_COIN: case HOP_BOX_YARN: case HOP_BOX_LIFE: case HOP_POST: case HOP_SPIKE:
             case HOP_GROUND: case HOP_BRICK: case HOP_STONE: case HOP_PLANK: case HOP_FISH: case HOP_BOX: lv->cell[y][x] = (uint8_t)c; break;
             default:
-                snprintf(err, (size_t)errn, "line %d, column %d: '%c' is not a tile (. # B X = ? C Y 9 o m T K P S F)", line, x + 1, c);
+                snprintf(err, (size_t)errn, "line %d, column %d: '%c' is not a tile (. # B X = ? C Y 9 o ^ ~ m g p d T K G N V P S F)", line, x + 1, c);
                 return -1;
             }
             x++;
@@ -137,13 +154,21 @@ static void place(struct hop_game *g, const struct hop_level *lv)
     g->nmice = lv->nmice;                               /* the mice, Filip and the King are back where they began */
     for (int i = 0; i < lv->nmice; i++)
         g->mouse[i] = (struct hop_mouse){ .x = (float)(lv->mouse[i].tx * HOP_TILE + (HOP_TILE - HOP_MOUSE_W) / 2),
-                                          .y = (float)((lv->mouse[i].ty + 1) * HOP_TILE - HOP_MOUSE_H), .dir = -1 };
+                                          .y = (float)((lv->mouse[i].ty + 1) * HOP_TILE - HOP_MOUSE_H), .dir = -1, .kind = (int8_t)lv->mouse[i].kind };
+    for (int i = 0; i < lv->nmice; i++) {
+        g->mouse[i].hx = g->mouse[i].x;
+        g->mouse[i].hy = g->mouse[i].y;
+    }
     g->nfilips = lv->nfilips;
     for (int i = 0; i < lv->nfilips; i++)
         g->filip[i] = (struct hop_filip){ .x = (float)(lv->filip[i].tx * HOP_TILE), .y = (float)((lv->filip[i].ty + 1) * HOP_TILE - HOP_FILIP_H) };
     g->boss = (struct hop_boss){ 0 };
-    if (lv->boss_tx >= 0)
-        g->boss = (struct hop_boss){ .x = (float)(lv->boss_tx * HOP_TILE), .y = (float)((lv->boss_ty + 1) * HOP_TILE - HOP_BOSS_H), .dir = -1, .state = HOP_B_ASLEEP, .hp = HOP_BOSS_HP };
+    if (lv->boss_tx >= 0) {
+        const struct hop_king *kg = &hop_kings[lv->boss_kind];
+        float by = (float)((lv->boss_ty + 1) * HOP_TILE - kg->h);
+        g->boss = (struct hop_boss){ .x = (float)(lv->boss_tx * HOP_TILE), .y = by, .hy = by, .dir = -1, .state = HOP_B_ASLEEP,
+                                     .hp = (int8_t)kg->hp, .kind = (int8_t)lv->boss_kind };
+    }
     memset(g->item, 0, sizeof(g->item));
     memset(g->ball, 0, sizeof(g->ball));
     g->carry = -1;
@@ -332,6 +357,47 @@ static void mouse_step(struct hop_mouse *m, const struct hop_game *g, const stru
     default:
         break;
     }
+    m->age++;
+    if (m->kind == HOP_E_GULL || m->kind == HOP_E_FISH) {      /* to and fro, and up and down a little */
+        bool gull = m->kind == HOP_E_GULL;
+        double range = gull ? 48 : 64, v = gull ? 46 : 36, nx = m->x + m->dir * v * DT;
+        if (fabs(nx - m->hx) > range || rect_hits(lv, nx, m->y, HOP_MOUSE_W, HOP_MOUSE_H))
+            m->dir = (int8_t)-m->dir;
+        else
+            m->x = (float)nx;
+        double ny = m->hy + (gull ? 12 : 9) * sin(m->age * DT * (gull ? 3.1 : 2.2));
+        if (!rect_hits(lv, m->x, ny, HOP_MOUSE_W, HOP_MOUSE_H))
+            m->y = (float)ny;
+        return;
+    }
+    if (m->kind == HOP_E_DUST) {                        /* it hops, a couple of tiles each way */
+        double nx = m->x + m->dir * 34 * DT;
+        if (m->vy != 0) {
+            if (fabs(nx - m->hx) > 40 || rect_hits(lv, nx, m->y, HOP_MOUSE_W, HOP_MOUSE_H))
+                m->dir = (int8_t)-m->dir;
+            else
+                m->x = (float)nx;
+        } else if (m->age % HOP_HZ == 0) {
+            m->vy = -205;
+        }
+        if (m->vy == 0)
+            return;
+        double ny = m->y + m->vy * DT;
+        if (!rect_hits(lv, m->x, ny, HOP_MOUSE_W, HOP_MOUSE_H)) {
+            m->y = (float)ny;
+            m->vy = (float)fmin(m->vy + 900 * DT, FALL_MAX);
+        } else {
+            if (m->vy > 0) {
+                m->y = (float)(tile_of(ny + HOP_MOUSE_H - 0.001) * HOP_TILE - HOP_MOUSE_H);
+                m->vy = 0;
+            } else {
+                m->vy = 1;
+            }
+        }
+        if (m->y > HOP_ROWS * HOP_TILE + 32)
+            m->state = HOP_M_GONE;
+        return;
+    }
     int below = tile_of(m->y + HOP_MOUSE_H + 0.5);
     bool stands = m->vy >= 0 && fabs(m->y + HOP_MOUSE_H - below * HOP_TILE) < 1 && (floor_at(lv, m->x, below) || floor_at(lv, m->x + HOP_MOUSE_W - 0.001, below));
     if (stands) {
@@ -403,6 +469,8 @@ static void grow(struct hop_game *g, const struct hop_level *lv)
         }
 }
 
+#define LM_HOP_CLAMP(x, a, b) ((x) < (a) ? (a) : (x) > (b) ? (b) : (x))
+
 static bool overlap(double ax, double ay, int aw, int ah, double bx, double by, int bw, int bh)
 {
     return ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah;
@@ -429,10 +497,13 @@ static void boss_damage(struct hop_game *g, int n)
 static void boss_step(struct hop_game *g, const struct hop_level *lv)
 {
     struct hop_boss *b = &g->boss;
+    const struct hop_king *kg = &hop_kings[b->kind];
     switch (b->state) {
     case HOP_B_ASLEEP:
-        if (fabs(b->x - g->x) < 210)
+        if (fabs(b->x - g->x) < 210) {
             b->state = HOP_B_AWAKE;
+            b->t = 0;
+        }
         return;
     case HOP_B_DOWN:
         if (b->t < HOP_HZ * 3) {
@@ -448,27 +519,65 @@ static void boss_step(struct hop_game *g, const struct hop_level *lv)
     }
     if (b->inv)
         b->inv--;
-    double mid = b->x + HOP_BOSS_W / 2.0, tom = g->x + hop_w(g) / 2.0;
-    if (fabs(tom - mid) > 40)                           /* he turns only when Tom is well past him */
+    b->t++;
+    double mid = b->x + kg->w / 2.0, tom = g->x + hop_w(g) / 2.0;
+    int hurt = kg->hp - b->hp;
+    double v = 0;
+    switch (b->kind) {
+    case HOP_K_RAT:
+        v = 36 + 6 * hurt;
+        break;
+    case HOP_K_GULL:
+        v = 52 + 4 * hurt;
+        break;
+    case HOP_K_PIKE:
+        v = b->t % 300 >= 230 ? 150 : 38 + 3 * hurt;       /* every couple of seconds he darts */
+        break;
+    default:
+        v = b->t % 480 >= 300 ? 0 : 30 + 2 * hurt;         /* the vacuum stands still while it sucks */
+        break;
+    }
+    if (fabs(tom - mid) > 40 && !(b->kind == HOP_K_PIKE && b->t % 300 >= 230))     /* he turns only when Tom is well past him */
         b->dir = tom < mid ? -1 : 1;
-    double nx = b->x + b->dir * (36 + 6 * (HOP_BOSS_HP - b->hp)) * DT;
-    if (!rect_hits(lv, nx, b->y, HOP_BOSS_W, HOP_BOSS_H))
+    double nx = b->x + b->dir * v * DT;
+    if (!rect_hits(lv, nx, b->y, kg->w, kg->h))
         b->x = (float)nx;
     else
         b->dir = (int8_t)-b->dir;
+
+    if (b->kind == HOP_K_GULL || b->kind == HOP_K_PIKE) {
+        double want;
+        if (b->kind == HOP_K_GULL) {                    /* high up, and every few seconds down to the roof and up again */
+            int c = b->t % 420;
+            double dive = c < 250 ? 0 : sin((c - 250) / 170.0 * M_PI);
+            want = b->hy - 84 * (1 - dive);
+        } else {                                        /* he follows Tom's depth, slowly */
+            want = b->y + LM_HOP_CLAMP(g->y - b->y, -34 * DT, 34 * DT);
+        }
+        if (want < 0)
+            want = 0;
+        if (!rect_hits(lv, b->x, want, kg->w, kg->h))
+            b->y = (float)want;
+        return;
+    }
+    if (b->kind == HOP_K_VACUUM && b->t % 480 >= 300 && !g->dead && !g->won) {
+        double pull = (mid < tom ? -52 : 52) * DT, px = g->x + pull;
+        if (fabs(tom - mid) < 190 && !rect_hits(lv, px, g->y, hop_w(g), hop_h(g)))
+            g->x = px;
+    }
     b->vy = (float)fmin(b->vy + G_FALL * DT, FALL_MAX);
     double ny = b->y + b->vy * DT;
     bool stands = false;
-    if (!rect_hits(lv, b->x, ny, HOP_BOSS_W, HOP_BOSS_H)) {
+    if (!rect_hits(lv, b->x, ny, kg->w, kg->h)) {
         b->y = (float)ny;
     } else {
         if (b->vy > 0) {
-            b->y = (float)(tile_of(ny + HOP_BOSS_H - 0.001) * HOP_TILE - HOP_BOSS_H);
+            b->y = (float)(tile_of(ny + kg->h - 0.001) * HOP_TILE - kg->h);
             stands = true;
         }
         b->vy = 0;
     }
-    if (stands && ++b->t >= HOP_HZ * 2) {               /* every couple of seconds he leaps */
+    if (b->kind == HOP_K_RAT && stands && b->t >= HOP_HZ * 2) {     /* every couple of seconds he leaps */
         b->t = 0;
         b->vy = -300;
     }
@@ -521,7 +630,7 @@ static void filip_step(struct hop_game *g, const struct hop_level *lv, int i)
             if (m->state == HOP_M_WALK && overlap(f->x, f->y, HOP_FILIP_W, HOP_FILIP_H, m->x, m->y, HOP_MOUSE_W, HOP_MOUSE_H))
                 knock(g, m);
         }
-        if (g->boss.state == HOP_B_AWAKE && overlap(f->x, f->y, HOP_FILIP_W, HOP_FILIP_H, g->boss.x, g->boss.y, HOP_BOSS_W, HOP_BOSS_H)) {
+        if (g->boss.state == HOP_B_AWAKE && overlap(f->x, f->y, HOP_FILIP_W, HOP_FILIP_H, g->boss.x, g->boss.y, hop_kings[g->boss.kind].w, hop_kings[g->boss.kind].h)) {
             boss_damage(g, 2);
             f->vx = (float)(f->x < g->boss.x ? -fabsf(f->vx) : fabsf(f->vx));
         }
@@ -556,7 +665,7 @@ static void balls_step(struct hop_game *g, const struct hop_level *lv)
                 b->t = 0;
             }
         }
-        if (b->t && g->boss.state == HOP_B_AWAKE && overlap(b->x, b->y, HOP_BALL, HOP_BALL, g->boss.x, g->boss.y, HOP_BOSS_W, HOP_BOSS_H)) {
+        if (b->t && g->boss.state == HOP_B_AWAKE && overlap(b->x, b->y, HOP_BALL, HOP_BALL, g->boss.x, g->boss.y, hop_kings[g->boss.kind].w, hop_kings[g->boss.kind].h)) {
             boss_damage(g, 1);
             b->t = 0;
         }
@@ -617,7 +726,11 @@ static void touch(struct hop_game *g, const struct hop_level *lv, struct hop_key
                 g->ev |= HOP_EV_POST;
             }
 
-    bool falling = g->vy > 0, stomped = false, bitten = false;
+    bool falling = g->vy > 0, stomped = false, bitten = false, pricked = false;
+    for (int ty = tile_of(g->y); ty <= tile_of(g->y + h - 0.001); ty++)             /* a spike is the lower half of its tile, a little in from the sides */
+        for (int tx = tile_of(g->x); tx <= tile_of(g->x + w - 0.001); tx++)
+            if (tile_at(lv, tx, ty) == HOP_SPIKE && overlap(g->x, g->y, w, h, tx * HOP_TILE + 3, ty * HOP_TILE + 8, HOP_TILE - 6, 8))
+                pricked = true;
     for (int i = 0; i < g->nfilips; i++) {
         struct hop_filip *f = &g->filip[i];
         if ((f->state != HOP_F_REST && f->state != HOP_F_SLIDE) || f->t || !overlap(g->x, g->y, w, h, f->x, f->y, HOP_FILIP_W, HOP_FILIP_H))
@@ -661,7 +774,7 @@ static void touch(struct hop_game *g, const struct hop_level *lv, struct hop_key
         }
     }
     struct hop_boss *b = &g->boss;
-    if (b->state == HOP_B_AWAKE && overlap(g->x, g->y, w, h, b->x, b->y, HOP_BOSS_W, HOP_BOSS_H)) {
+    if (b->state == HOP_B_AWAKE && overlap(g->x, g->y, w, h, b->x, b->y, hop_kings[b->kind].w, hop_kings[b->kind].h)) {
         if (falling && g->y + h - b->y < 9) {
             boss_damage(g, 2);
             stomped = true;
@@ -678,6 +791,8 @@ static void touch(struct hop_game *g, const struct hop_level *lv, struct hop_key
     } else if (bitten && g->vy >= 0) {
         hit(g);
     }
+    if (pricked)
+        hit(g);
 }
 
 
@@ -740,7 +855,7 @@ void hop_step(struct hop_game *g, const struct hop_level *lv, struct hop_keys k)
     items_step(g);
 
     int dir = (int)k.right - (int)k.left;
-    double max = k.run ? RUN_MAX : WALK_MAX;
+    double max = (k.run ? RUN_MAX : WALK_MAX) * (lv->water ? SWIM_SLOW : 1);
     g->skid = g->ground && dir && g->vx * dir < -20;
     if (dir) {
         double a = g->skid ? SKID : g->ground ? ACCEL : ACCEL_AIR;
@@ -761,6 +876,15 @@ void hop_step(struct hop_game *g, const struct hop_level *lv, struct hop_keys k)
         g->coyote = COYOTE;
     else if (g->coyote)
         g->coyote--;
+    if (lv->water) {
+        if (pressed) {
+            g->vy = -STROKE_V;
+            g->ground = false;
+            g->ev |= HOP_EV_JUMP;
+        }
+        g->buffer = g->coyote = 0;
+        g->rising = false;
+    }
     if (g->buffer && g->coyote) {
         g->vy = -(JUMP_V + JUMP_RUN_BONUS * fabs(g->vx));
         g->rising = k.jump;
@@ -773,16 +897,22 @@ void hop_step(struct hop_game *g, const struct hop_level *lv, struct hop_keys k)
     if (!k.jump || g->vy >= 0)
         g->rising = false;
 
-    double grav = g->vy >= 0 ? G_FALL : g->rising ? G_RISE : G_CUT;
+    double grav = lv->water ? G_WATER : g->vy >= 0 ? G_FALL : g->rising ? G_RISE : G_CUT;
+    double fastest = lv->water ? SINK_MAX : FALL_MAX;
     g->vy += grav * DT;
-    if (g->vy > FALL_MAX)
-        g->vy = FALL_MAX;
+    if (g->vy > fastest)
+        g->vy = fastest;
 
     bool was = g->ground;
     double x0 = g->x;
     move_x(g, lv, g->vx * DT);
     g->ground = false;
     move_y(g, lv, g->vy * DT);
+    if (lv->water && g->y < 0) {                        /* the top of the tank */
+        g->y = 0;
+        if (g->vy < 0)
+            g->vy = 0;
+    }
     if (g->ground) {
         g->walked += fabs(g->x - x0);
         if (!was)

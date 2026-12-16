@@ -1,15 +1,15 @@
 /*
  * mellagui-hop - Nine Lives, a side-on platform game with Tom the cat.
  *
- *   mellagui-hop [--level 1..3] [--size WxH]            play the garden (from 1-1, or from the level named)
+ *   mellagui-hop [--level 1-1 .. 4-3] [--size WxH]            play (from the map, or straight into the level named)
  *   mellagui-hop --file LEVEL.txt                       play a level of your own; R reads the file again
- *   mellagui-hop --print-level [1..3]                   a built-in level as text, to start one's own from
+ *   mellagui-hop --print-level [1..12]                   a built-in level as text, to start one's own from
  *   mellagui-hop --selftest                             the rules without a display, and a solver that walks the built-in level to its end
  *   mellagui-hop --shot FILE.ppm [X [LEVEL [POWER]]]                    one picture of the game with Tom at X game pixels, without a display
  *
  * Fish are points (fifty give a lost life back), a cardboard box hit from below has one, a mouse is jumped on and bites from the side. Tom has nine lives.
  *
- * It opens on a map of the garden: a level is open once the one before it has been finished, and the best time and score of each are kept in
+ * Four worlds of three levels (the garden, the roofs of Tallinn, an aquarium, the cellar), a boss in every third. It opens on a map: a level is open once the one before it has been finished, and the best time and score of each are kept in
  * $XDG_CONFIG_HOME/mellagui/hop.conf together with the two sound switches. Music and sounds are hopsound.c (M and N switch them).
  *
  * Keys: Left / Right (or A / D) walk, Shift runs, Space (or Up / W) jumps - higher the longer it is held, P / Esc pauses, R starts over, F1 the keys,
@@ -25,6 +25,7 @@
 #include <math.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -178,6 +179,85 @@ static void sprite(struct canvas *c, int ox, int oy, const char *const *rows, in
         for (int i = 0; i < w && rows[r][i]; i++)
             if (rows[r][i] != '.')
                 box(c, ox + (flip_x ? w - 1 - i : i), oy + (flip_y ? h - 1 - r : r), 1, 1, colour(rows[r][i]));
+}
+
+/* the other small enemies, facing left, two pictures each */
+static const char *const GULL[2][9] = {
+    { "......oo........",
+      ".....owwo.......",
+      "..ooowwwwo......",
+      ".owwwwggggo.....",
+      "yyewwwggggggo...",
+      "..owwwwggggggoo.",
+      "...owwwwwwwwwwwo",
+      "....ooooooooooo.",
+      "......y..y......" },
+    { "................",
+      "..ooo...........",
+      ".owwwooooo......",
+      "owewwwwwwwwo....",
+      "yywwwggggggwoo..",
+      "..owggggggggwwwo",
+      "...oggggggggooo.",
+      "....oggggooo....",
+      ".....oooo......." },
+};
+static const char *const ANGRY[2][9] = {
+    { "................",
+      ".....ooooo......",
+      "...oorrrrroo...o",
+      "..orkrrrrrrro.or",
+      ".orerrrrrrrrrorr",
+      "owwrrrrrrrrrrrrr",
+      ".owwllllllllorro",
+      "..oolllllloo..oo",
+      "....oooooo......" },
+    { "................",
+      ".....ooooo......",
+      "...oorrrrroo....",
+      "..orkrrrrrrro..o",
+      ".orerrrrrrrrroor",
+      "orrrrrrrrrrrrrrr",
+      ".orrllllllllorro",
+      "..oolllllloo...o",
+      "....oooooo......" },
+};
+static const char *const DUST[2][9] = {
+    { "...o..oo..o.....",
+      "..oaooaaooao....",
+      ".oaaaaaaaaaaao..",
+      "oaaeaaaeaaaaaao.",
+      ".aaeaaaeaaaaaa..",
+      "oaaaaaaaaaaaaao.",
+      ".oaaammmaaaaao..",
+      "..oaaaaaaaaao...",
+      "...oo.oo.ooo...." },
+    { "....o.oo.o......",
+      "...oaoaaoao.....",
+      "..oaaaaaaaaao...",
+      ".oaeaaaeaaaaao..",
+      "oaaeaaaeaaaaaao.",
+      ".aaaaaaaaaaaaa..",
+      "oaaammmaaaaaaao.",
+      ".oaaaaaaaaaaao..",
+      "..ooo.oo.ooo...." },
+};
+
+static uint32_t enemy_colour(char ch)
+{
+    switch (ch) {
+    case 'o': return 0x2b2b33;
+    case 'w': return 0xfbfbf6;
+    case 'g': return 0xaab4c2;
+    case 'y': return 0xf2a51e;
+    case 'e': return 0x101010;
+    case 'r': return 0xe0533a;
+    case 'k': return 0x5a1710;
+    case 'l': return 0xf7b39c;
+    case 'a': return 0xb9aea4;
+    case 'm': return 0x6b4a44;
+    default: return 0;
+    }
 }
 
 static void draw_tom(struct canvas *c, const struct hop_game *g, int cam, int64_t t)
@@ -419,7 +499,7 @@ static void draw_hud(struct canvas *c, const struct hop_game *g)
     if (g->boss.state == HOP_B_AWAKE) {                     /* how much the King still takes */
         int x = c->w / 2 - 50;
         box(c, x - 1, 31, 102, 8, 0x1d1420);
-        box(c, x, 32, 100 * g->boss.hp / HOP_BOSS_HP, 6, 0xe2483d);
+        box(c, x, 32, 100 * g->boss.hp / hop_kings[g->boss.kind].hp, 6, 0xe2483d);
     }
 }
 
@@ -433,10 +513,84 @@ static void draw_mice(struct canvas *c, const struct hop_game *g, int cam)
         if (m->state == HOP_M_FLAT) {
             box(c, x, y + 6, 16, 3, 0x34343c);
             box(c, x + 1, y + 6, 14, 2, 0x9a9aa6);
-        } else {
-            int frame = m->state == HOP_M_WALK ? (int)fabsf(m->x / 5) & 1 : 0;
-            sprite(c, x, y, MOUSE[frame], 16, 9, m->dir > 0, m->state == HOP_M_KNOCKED, mouse_colour);
+            continue;
         }
+        bool down = m->state == HOP_M_KNOCKED;
+        int frame = m->state != HOP_M_WALK ? 0 : m->kind == HOP_E_MOUSE ? (int)fabsf(m->x / 5) & 1 : (int)(m->age / (m->kind == HOP_E_GULL ? 22 : 34)) & 1;
+        const char *const *rows = m->kind == HOP_E_GULL ? GULL[frame] : m->kind == HOP_E_FISH ? ANGRY[frame] : m->kind == HOP_E_DUST ? DUST[frame] : MOUSE[frame];
+        sprite(c, x, y, rows, 16, 9, m->dir > 0, down, m->kind == HOP_E_MOUSE ? mouse_colour : enemy_colour);
+    }
+}
+
+static void draw_boss(struct canvas *c, const struct hop_boss *b, int cam, int64_t t)
+{
+    if (!(b->state == HOP_B_ASLEEP || b->state == HOP_B_AWAKE || (b->state == HOP_B_DOWN && b->y < HOP_ROWS * HOP_TILE)) || (b->inv / 7 & 1))
+        return;
+    int ox = (int)lroundf(b->x) - cam, oy = (int)lroundf(b->y);
+    bool down = b->state == HOP_B_DOWN, right = b->dir > 0;
+    int frame = b->state == HOP_B_AWAKE ? b->t / 24 & 1 : 0;
+    switch (b->kind) {
+    case HOP_K_RAT:
+    case HOP_K_GULL: {
+        bool rat = b->kind == HOP_K_RAT;
+        const char *const *rows = rat ? MOUSE[frame] : GULL[frame];
+        ox -= rat ? 2 : 0;
+        oy -= 2;
+        for (int r = 0; r < 9; r++)
+            for (int i = 0; i < 16; i++)
+                if (rows[r][i] != '.')
+                    box(c, ox + (right ? 15 - i : i) * 2, oy + (down ? 8 - r : r) * 2, 2, 2, rat ? rat_colour(rows[r][i]) : enemy_colour(rows[r][i]));
+        if (!down) {                                        /* the crown */
+            int cx = ox + (right ? 17 : 4), cy = oy - (rat ? 7 : frame ? 4 : 8);
+            box(c, cx - 1, cy, 13, 8, 0x4a3526);
+            box(c, cx, cy + 5, 11, 2, 0xffc928);
+            for (int k = 0; k < 3; k++)
+                box(c, cx + k * 4, cy + 1, 3, 4, 0xffc928);
+            box(c, cx + 5, cy + 5, 1, 1, 0xe2483d);
+        }
+        break;
+    }
+    case HOP_K_PIKE:
+        for (int x = 0; x < 44; x++) {                      /* a long green body that thins to a forked tail */
+            int fx = right ? 43 - x : x;                    /* fx 0 is the snout */
+            double half = fx < 12 ? 2.5 + fx * 0.4 : fx < 34 ? 7.3 - (fx - 12) * 0.2 : 3.0 + (fx - 34) * 0.55;
+            int hh = (int)lround(half), mid = oy + 7 + (fx > 30 ? (int)lround(1.5 * sin(t / 130.0 + fx / 6.0)) : 0);
+            box(c, ox + x, mid - hh - 1, 1, 2 * hh + 3, 0x1c2b12);
+            box(c, ox + x, mid - hh, 1, hh, down ? 0xd9d7a2 : 0x55792b);
+            box(c, ox + x, mid, 1, hh + 1, down ? 0x55792b : 0xd9d7a2);
+            if (fx > 12 && fx < 32 && fx % 6 < 2)
+                box(c, ox + x, mid - hh + 1, 1, hh, 0x9fbf4f);
+            if (fx < 13 && fx % 3 == 1)
+                box(c, ox + x, mid + 1, 1, 2, 0xffffff);
+        }
+        box(c, ox + (right ? 31 : 10), oy + 3, 3, 3, 0xffd21e);
+        box(c, ox + (right ? 32 : 11), oy + 4, 1, 1, 0x000000);
+        break;
+    default: {                                              /* the Big Vacuum */
+        bool sucking = b->state == HOP_B_AWAKE && b->t % 480 >= 300;
+        box(c, ox, oy, 34, 24, 0x23232b);
+        box(c, ox + 1, oy + 1, 32, 22, 0xc23a32);
+        box(c, ox + 1, oy + 1, 32, 4, 0xe8746b);
+        box(c, ox + 1, oy + 17, 32, 6, 0x8c241f);
+        disc(c, ox + 8, oy + 22, 5, 0x23232b);
+        disc(c, ox + 26, oy + 22, 5, 0x23232b);
+        disc(c, ox + 8, oy + 22, 2, 0x9aa0a8);
+        disc(c, ox + 26, oy + 22, 2, 0x9aa0a8);
+        int face = right ? 17 : 3;
+        box(c, ox + face, oy + 6, 5, 5, down ? 0x555560 : sucking ? 0xffe84a : 0xfbfbf6);
+        box(c, ox + face + 9, oy + 6, 5, 5, down ? 0x555560 : sucking ? 0xffe84a : 0xfbfbf6);
+        box(c, ox + face + 2, oy + 8, 2, 2, 0x000000);
+        box(c, ox + face + 11, oy + 8, 2, 2, 0x000000);
+        int nx = right ? ox + 33 : ox - 9;                  /* the nozzle */
+        box(c, nx, oy + 12, 10, 10, 0x23232b);
+        box(c, nx + 1, oy + 13, 8, 8, 0x5d6673);
+        if (sucking)
+            for (int k = 0; k < 9; k++) {
+                int d = 140 - (int)((t / 3 + k * 37) % 140);
+                box(c, nx + (right ? d : -d), oy + 2 + (k * 29) % 24, 5, 1, 0xe9e2d4);
+            }
+        break;
+    }
     }
 }
 
@@ -457,24 +611,7 @@ static void draw_things(struct canvas *c, const struct hop_game *g, int cam, int
             disc(c, x, y, 3, 0xe2483d);
             box(c, x - 1 + (int)(t / 70 & 1) * 2, y - 2, 1, 4, 0xff9a8f);
         }
-    const struct hop_boss *b = &g->boss;
-    if ((b->state == HOP_B_ASLEEP || b->state == HOP_B_AWAKE || (b->state == HOP_B_DOWN && b->y < HOP_ROWS * HOP_TILE)) && !(b->inv / 7 & 1)) {
-        int ox = (int)lroundf(b->x) - cam - 2, oy = (int)lroundf(b->y) - 2;
-        bool down = b->state == HOP_B_DOWN, right = b->dir > 0;
-        int frame = b->state == HOP_B_AWAKE ? (int)fabsf(b->x / 7) & 1 : 0;
-        for (int r = 0; r < 9; r++)
-            for (int i = 0; i < 16; i++)
-                if (MOUSE[frame][r][i] != '.')
-                    box(c, ox + (right ? 15 - i : i) * 2, oy + (down ? 8 - r : r) * 2, 2, 2, rat_colour(MOUSE[frame][r][i]));
-        if (!down) {                                        /* the crown */
-            int cx = ox + (right ? 17 : 4);
-            box(c, cx - 1, oy - 7, 13, 8, 0x4a3526);
-            box(c, cx, oy - 2, 11, 2, 0xffc928);
-            for (int k = 0; k < 3; k++)
-                box(c, cx + k * 4, oy - 6, 3, 4, 0xffc928);
-            box(c, cx + 5, oy - 2, 1, 1, 0xe2483d);
-        }
-    }
+    draw_boss(c, &g->boss, cam, t);
     for (int i = 0; i < g->nfilips; i++) {
         const struct hop_filip *f = &g->filip[i];
         if (f->state != HOP_F_GONE)
@@ -506,7 +643,7 @@ static void draw_tower(struct canvas *c, const struct light *li, int x, int base
         box(c, x - 2 + i * (w + 4) / (w * 3 / 2), base - h - i - 1, w + 4 - 2 * (i * (w + 4) / (w * 3 / 2)), 1, li->roof);
 }
 
-static void draw_back(struct canvas *c, const struct light *li, int cam, int64_t t)
+static void draw_back(struct canvas *c, const struct light *li, bool garden, int cam, int64_t t)
 {
     for (int y = 0; y < c->h; y++) {
         uint32_t rgb = 0;
@@ -540,6 +677,20 @@ static void draw_back(struct canvas *c, const struct light *li, int cam, int64_t
         draw_tower(c, li, x, 190, 14, 62 + (int)(h >> 8) % 40);
         draw_tower(c, li, x + 34, 190, 20, 40 + (int)(h >> 16) % 24);
     }
+    if (!garden) {                                          /* from a roof: other roofs, a long way down */
+        int near = cam / 2;
+        for (int i = near / 46 - 1; i <= (near + c->w) / 46 + 1; i++) {
+            uint32_t h = hash2(i, 21);
+            int x = i * 46 - near, top = 186 + (int)(h % 26);
+            box(c, x, top, 44, c->h - top, li->hill);
+            for (int r = 0; r < 16; r++)
+                box(c, x + 22 - r * 3 / 2, top - 16 + r, r * 3 + 1, 1, li->roof);
+            box(c, x + 30, top - 20, 6, 14, li->fence);
+            if (h & 0x100)
+                box(c, x + 10, top + 10, 6, 8, li == &LIGHTS[0] ? li->tower : 0xffd66b);
+        }
+        return;
+    }
     int hills = cam / 3;
     for (int x = 0; x < c->w; x++) {
         double u = x + hills;
@@ -559,10 +710,84 @@ static void draw_back(struct canvas *c, const struct light *li, int cam, int64_t
         box(c, 0, y, c->w, 1, y < 13 * HOP_TILE + 8 ? 0x4a3326 : 0x241812);
 }
 
-static void draw_tile(struct canvas *c, const struct hop_game *g, const struct hop_level *lv, int tx, int ty, int x, int64_t t)
+enum { W_GARDEN, W_ROOFS, W_AQUARIUM, W_CELLAR, WORLDS };
+static const char *const WORLD_NAMES[WORLDS] = { "Garden", "Roofs", "Aquarium", "Cellar" };
+
+static void draw_scene(struct canvas *c, int world, int variant, int cam, int64_t t)
+{
+    if (world == W_GARDEN || world == W_ROOFS) {
+        draw_back(c, &LIGHTS[variant % 3], world == W_GARDEN, cam, t);
+    } else if (world == W_AQUARIUM) {
+        static const uint32_t top[3] = { 0x3aa7c9, 0x2a7fb5, 0x1d4f8c };
+        for (int y = 0; y < c->h; y++) {
+            uint32_t rgb = 0;
+            for (int sh = 0; sh < 24; sh += 8) {
+                int a = (int)(top[variant % 3] >> sh & 255);
+                rgb |= (uint32_t)(a - a * y / (c->h * 3 / 2)) << sh;
+            }
+            box(c, 0, y, c->w, 1, rgb);
+        }
+        int far = cam / 3;                                  /* water plants that sway */
+        for (int i = far / 38 - 1; i <= (far + c->w) / 38 + 1; i++) {
+            uint32_t h = hash2(i, 31);
+            int x = i * 38 + (int)(h % 20) - far, tall = 50 + (int)(h >> 8) % 90;
+            for (int k = 0; k < tall; k++)
+                box(c, x + (int)lround(k / 14.0 * sin(t / 700.0 + i + k / 22.0)), 212 - k, 4, 1, h & 1 ? 0x2f8f5b : 0x3fae6a);
+        }
+        for (int i = 0; i < 28; i++) {                      /* bubbles on their way up */
+            uint32_t h = hash2(i, 57);
+            int y = c->h - (int)((t / (28 + h % 30) + (h >> 8)) % (uint32_t)(c->h + 12));
+            int x = (int)((h >> 4) % (uint32_t)(c->w + 40)) - 20 + (int)lround(3 * sin(t / 400.0 + i));
+            disc(c, x, y, 1 + (int)(h >> 20) % 2, 0xd8f3fb);
+        }
+    } else {
+        box(c, 0, 0, c->w, c->h, 0x2a2228);                 /* old bricks in the dark */
+        int far = cam / 3;
+        for (int r = 0; r < 30; r++)
+            for (int i = far / 24 - 1; i <= (far + c->w) / 24 + 1; i++)
+                box(c, i * 24 + (r & 1) * 12 - far, r * 8, 22, 6, hash2(i, r) % 7 ? 0x43323a : 0x513a3d);
+        int near = cam / 2;
+        box(c, 0, 26, c->w, 7, 0x5d6b6e);                   /* a pipe along the ceiling, and lamps on it */
+        box(c, 0, 26, c->w, 2, 0x8fa0a3);
+        for (int i = near / 130 - 1; i <= (near + c->w) / 130 + 1; i++) {
+            int x = i * 130 + 40 - near;
+            box(c, x - 2, 22, 5, 15, 0x46504f);
+            box(c, x, 37, 1, 22, 0x111111);
+            disc(c, x, 64, 16, 0x5b4a35);
+            disc(c, x, 64, 10, 0x8a6c38);
+            disc(c, x, 64, 5, (t / 120 + i) % 23 ? 0xffe38a : 0xb99b52);
+        }
+        for (int y = 13 * HOP_TILE; y < c->h; y++)
+            box(c, 0, y, c->w, 1, y < 13 * HOP_TILE + 8 ? 0x1b1418 : 0x0b0809);
+    }
+}
+
+static void draw_tile(struct canvas *c, const struct hop_game *g, const struct hop_level *lv, int world, int tx, int ty, int x, int64_t t)
 {
     int y0 = ty * HOP_TILE;
     switch (lv->cell[ty][tx]) {
+    case HOP_SPIKE:
+        if (world == W_AQUARIUM) {
+            for (int k = 0; k < 9; k++) {
+                double a = M_PI * k / 8;
+                for (int r = 4; r < 9; r++)
+                    box(c, x + 8 + (int)lround(cos(a) * r), y0 + 15 - (int)lround(sin(a) * r), 1, 1, 0x1a0f24);
+            }
+            disc(c, x + 8, y0 + 13, 5, 0x4b2a68);
+            box(c, x + 6, y0 + 10, 2, 2, 0xb590d8);
+        } else if (world == W_CELLAR) {                     /* a mousetrap, set */
+            box(c, x + 1, y0 + 12, 14, 4, 0xc9a06a);
+            box(c, x + 1, y0 + 15, 14, 1, 0x7a5a32);
+            box(c, x + 2, y0 + 7, 12, 2, 0xaab4c2);
+            box(c, x + 2, y0 + 7, 2, 6, 0xaab4c2);
+            box(c, x + 12, y0 + 7, 2, 6, 0xaab4c2);
+            box(c, x + 6, y0 + 9, 5, 3, 0xffd23a);
+        } else {
+            for (int k = 0; k < 3; k++)
+                for (int r = 0; r < 9; r++)
+                    box(c, x + k * 5 + 2 - r / 4, y0 + 7 + r, 1 + r / 2, 1, 0xc3cbd6);
+        }
+        break;
     case HOP_FISH:
         if (!hop_used(g, tx, ty))
             sprite(c, x + 2, y0 + 4 + (int)lround(2 * sin(t / 280.0 + tx * 0.9)), FISH, 12, 7, false, false, fish_colour);
@@ -598,12 +823,37 @@ static void draw_tile(struct canvas *c, const struct hop_game *g, const struct h
         break;
     }
     case HOP_GROUND: {
+        bool surface = ty == 0 || lv->cell[ty - 1][tx] != HOP_GROUND;
+        if (world == W_ROOFS) {
+            box(c, x, y0, 16, 16, 0xd8c7a3);
+            if (surface) {
+                box(c, x, y0, 16, 16, 0x8e3425);
+                for (int r = 0; r < 4; r++)
+                    for (int i = 0; i < 4; i++)
+                        box(c, x + i * 4, y0 + r * 4, 3, 3, r ? 0xc4553a : 0xe27d5e);
+            } else if (tx % 3 == 1) {
+                box(c, x + 4, y0 + 3, 8, 10, 0x6b5a48);
+                box(c, x + 5, y0 + 4, 6, 8, hash2(tx, ty) & 1 ? 0xffd66b : 0x9fc4d8);
+            }
+            break;
+        }
+        if (world == W_AQUARIUM || world == W_CELLAR) {
+            bool sand = world == W_AQUARIUM;
+            box(c, x, y0, 16, 16, sand ? 0xe0c583 : 0x6d6a6e);
+            for (int i = 0; i < 6; i++) {
+                uint32_t h = hash2(tx * 7 + i, ty);
+                box(c, x + (int)(h % 14), y0 + (int)(h >> 8) % 14, 2, 2, sand ? (i & 1 ? 0xc3a35d : 0xf3e2ad) : (i & 1 ? 0x545156 : 0x8b888d));
+            }
+            if (surface)
+                box(c, x, y0, 16, 2, sand ? 0xf7eabb : 0xa3a0a5);
+            break;
+        }
         box(c, x, y0, 16, 16, 0xa86b3c);
         for (int i = 0; i < 6; i++) {
             uint32_t h = hash2(tx * 7 + i, ty);
             box(c, x + (int)(h % 14), y0 + (int)(h >> 8) % 14, 2, 2, i & 1 ? 0x8a5330 : 0xc2895a);
         }
-        if (ty == 0 || lv->cell[ty - 1][tx] != HOP_GROUND) {
+        if (surface) {
             box(c, x, y0, 16, 4, 0x4fae3f);
             box(c, x, y0, 16, 1, 0x7fd45f);
             for (int i = 0; i < 16; i += 4)
@@ -672,12 +922,14 @@ static void draw_finish(struct canvas *c, const struct hop_game *g, const struct
     }
 }
 
-static void draw_game(struct canvas *c, const struct hop_game *g, const struct hop_level *lv, int light, int cam, int64_t t)
+/* `level` is the number of a built-in one (which says the world and the time of day), -1 for a file */
+static void draw_game(struct canvas *c, const struct hop_game *g, const struct hop_level *lv, int level, int cam, int64_t t)
 {
-    draw_back(c, &LIGHTS[light % 3], cam, t);
+    int world = level < 0 ? (lv->water ? W_AQUARIUM : W_GARDEN) : level / 3 % WORLDS;
+    draw_scene(c, world, level < 0 ? 0 : level % 3, cam, t);
     for (int tx = LM_MAX(0, cam / HOP_TILE - 1); tx <= (cam + c->w) / HOP_TILE && tx < lv->cols; tx++)
         for (int ty = 0; ty < HOP_ROWS; ty++)
-            draw_tile(c, g, lv, tx, ty, tx * HOP_TILE - cam, t);
+            draw_tile(c, g, lv, world, tx, ty, tx * HOP_TILE - cam, t);
     draw_finish(c, g, lv, cam, t);
     draw_mice(c, g, cam);
     draw_things(c, g, cam, t);
@@ -688,29 +940,32 @@ static void draw_game(struct canvas *c, const struct hop_game *g, const struct h
 
 /* ---- the map ---- */
 
+/* a world is a page of the map, its three levels the places on it */
 static void map_node(int i, int vw, int *x, int *y)
 {
-    static const int ys[HOP_NLEVELS] = { 176, 126, 162 };
-    *x = vw * (2 * i + 1) / (2 * HOP_NLEVELS);
-    *y = ys[i];
+    static const int ys[3] = { 176, 126, 162 };
+    *x = vw * (2 * (i % 3) + 1) / 6;
+    *y = ys[i % 3];
 }
 
-/* `at` is where Tom is along the path: 0 = the first place, 1.5 = half way from the second to the third */
-static void draw_map(struct canvas *c, double at, int face, int unlocked, const int *best, int64_t t)
+/* `at` is where Tom is along the path: 0 = the first level, 1.5 = half way from the second to the third; the page is that of `pick` */
+static void draw_map(struct canvas *c, double at, int pick, int face, int unlocked, const int *best, int64_t t)
 {
-    draw_back(c, &LIGHTS[0], 0, t);
-    box(c, 0, 206, c->w, c->h - 206, 0x4fae3f);
-    for (int i = 0; i + 1 < HOP_NLEVELS; i++) {
+    int first = pick / 3 * 3;
+    draw_scene(c, pick / 3, 0, 0, t);
+    if (pick / 3 == W_GARDEN)
+        box(c, 0, 206, c->w, c->h - 206, 0x4fae3f);
+    for (int i = first; i < first + 2; i++) {
         int x0, y0, x1, y1;
         map_node(i, c->w, &x0, &y0);
         map_node(i + 1, c->w, &x1, &y1);
         for (int k = 1; k < 12; k++)
             disc(c, x0 + (x1 - x0) * k / 12, y0 + (y1 - y0) * k / 12, 2, i + 1 < unlocked ? 0xfff3b0 : 0x6d8a6e);
     }
-    for (int i = 0; i < HOP_NLEVELS; i++) {
+    for (int i = first; i < first + 3; i++) {
         int x, y;
         map_node(i, c->w, &x, &y);
-        disc(c, x, y + 3, 17, 0x2f6e2a);
+        disc(c, x, y + 3, 17, 0x1d2b33);
         disc(c, x, y, 17, 0x3d2c1c);
         disc(c, x, y, 15, i >= unlocked ? 0x9aa0a8 : best[i] ? 0x3fae4a : 0xffc928);
         if (i >= unlocked) {                                /* a padlock */
@@ -718,17 +973,18 @@ static void draw_map(struct canvas *c, double at, int face, int unlocked, const 
             box(c, x - 2, y - 6, 5, 7, 0x9aa0a8);
             box(c, x - 6, y - 1, 13, 10, 0x4a4f58);
         } else {
-            number(c, x - 3, y - 5, i + 1);
+            number(c, x - 3, y - 5, i % 3 + 1);
         }
-        if (i == HOP_NLEVELS - 1) {                         /* the King lives here */
+        if (i % 3 == 2) {                                   /* a boss lives here */
             box(c, x - 7, y - 30, 15, 10, 0x4a3526);
             box(c, x - 6, y - 23, 13, 2, 0xffc928);
             for (int k = 0; k < 3; k++)
                 box(c, x - 6 + k * 5, y - 29, 3, 6, 0xffc928);
         }
     }
-    int a = LM_CLAMP((int)at, 0, HOP_NLEVELS - 1), b = LM_MIN(a + 1, HOP_NLEVELS - 1), x0, y0, x1, y1;
-    double u = at - a;
+    double on = LM_CLAMP(at - first, 0, 2);
+    int a = (int)on, b = LM_MIN(a + 1, 2), x0, y0, x1, y1;
+    double u = on - a;
     map_node(a, c->w, &x0, &y0);
     map_node(b, c->w, &x1, &y1);
     static struct hop_game tom;
@@ -796,6 +1052,9 @@ static void records_load(struct records *r)
             r->score[i - 1] = v;
     }
     fclose(f);
+    for (int i = 0; i < HOP_NLEVELS; i++)               /* a level finished before there was a next one opens it now */
+        if (r->steps[i])
+            r->unlocked = LM_MAX(r->unlocked, LM_MIN(i + 2, HOP_NLEVELS));
 }
 
 static void records_save(const struct records *r)
@@ -991,7 +1250,10 @@ static int tune_now(const struct app *a)
         return HS_QUIET;
     if (a->g.boss.state == HOP_B_AWAKE)
         return HS_BOSS;
-    return HS_DAY + (a->file ? 0 : a->level);
+    static const int later[] = { HS_ROOFS, HS_WATER_TUNE, HS_CELLAR };
+    if (a->file)
+        return a->lv.water ? HS_WATER_TUNE : HS_DAY;
+    return a->level < 3 ? HS_DAY + a->level : later[a->level / 3 - 1];
 }
 
 static void advance(struct app *a, int64_t now)
@@ -1001,6 +1263,8 @@ static void advance(struct app *a, int64_t now)
     hs_tune(tune_now(a));
     hs_set(a->rec.music, a->rec.sounds, a->focused && !a->paused);
     if (a->map) {
+        if ((int)(a->map_at + 0.5) / 3 != a->pick / 3)      /* another page: he is there */
+            a->map_at = a->pick;
         double way = a->pick - a->map_at, by = dt * 1.6;
         a->map_at = fabs(way) <= by ? a->pick : a->map_at + (way < 0 ? -by : by);
         a->win.redraw = true;
@@ -1151,7 +1415,7 @@ static void card_rect(const struct app *a, struct wlcard *c, int *nb)
 {
     *nb = a->prompt == P_HELP ? 1 : 2;
     c->w = LM_MIN(a->prompt == P_HELP ? 600 : 400, a->win.bw - 16);
-    c->h = LM_MIN(a->prompt == P_HELP ? 390 : a->prompt == P_LEAVE ? 130 : 200, a->win.bh - 16);
+    c->h = LM_MIN(a->prompt == P_HELP ? 410 : a->prompt == P_LEAVE ? 130 : 200, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
 
@@ -1160,6 +1424,7 @@ static const char *const HELP_LINES[] = {
     "Space, Up or W jumps: hold it for a high jump, tap it for a hop.",
     "Jump on a mouse. From the side it bites, and Tom has nine lives.",
     "Cardboard boxes are opened with the head: fish, a cat coin, yarn, a life.",
+    "Under water every press of Space is a stroke upward.",
     "The coin makes Tom big: a bite then takes his size and not a life.",
     "With the yarn (and its red scarf) X or F throws a ball.",
     "Walk into Filip to send him sliding. With Shift held Tom picks him up,",
@@ -1184,7 +1449,7 @@ static void paint_card(struct app *a)
         char line[120];
         int s = (int)(a->g.steps / HOP_HZ);
         if (a->prompt == P_WON && !more && !a->file)
-            snprintf(line, sizeof(line), "The garden is safe! Tom has %d %s left.", a->g.lives, a->g.lives == 1 ? "life" : "lives");
+            snprintf(line, sizeof(line), "The whole house is safe! Tom has %d %s left.", a->g.lives, a->g.lives == 1 ? "life" : "lives");
         else if (a->prompt == P_WON)
             snprintf(line, sizeof(line), "Tom made it in %d:%02d with %d %s left.", s / 60, s % 60, a->g.lives, a->g.lives == 1 ? "life" : "lives");
         else
@@ -1261,9 +1526,9 @@ static void paint(struct wlwin *w)
     a->big = room(a->big, &a->big_n, (size_t)pw * ph);
     struct canvas c = { a->low, L.vw, VIEW_H };
     if (a->map)
-        draw_map(&c, a->map_at, a->pick < a->map_at ? -1 : 1, a->rec.unlocked, a->rec.steps, now_ms());
+        draw_map(&c, a->map_at, a->pick, a->pick < a->map_at ? -1 : 1, a->rec.unlocked, a->rec.steps, now_ms());
     else
-        draw_game(&c, &a->g, &a->lv, a->file ? 0 : a->level, cam_clamp(a->cam, &a->lv, L.vw), now_ms());
+        draw_game(&c, &a->g, &a->lv, a->file ? -1 : a->level, cam_clamp(a->cam, &a->lv, L.vw), now_ms());
     for (int y = 0; y < VIEW_H; y++) {
         uint32_t *row = a->big + (size_t)y * L.k * pw;
         for (int x = 0; x < L.vw; x++)
@@ -1275,15 +1540,18 @@ static void paint(struct wlwin *w)
     int s = wlwin_scale(w);
     wlwin_blit_px(w, L.x, L.y, a->big, pw, ph, pw, WLRAIL_W, 0, w->bw - WLRAIL_W, w->bh - STAT_H);
     if (a->map) {
+        int world = a->pick / 3, vw = pw / s;
+        uint32_t ink = world == W_GARDEN || world == W_ROOFS ? 0x1d3550u : 0xffffffu;
         const char *t = "Nine Lives";
-        int vw = pw / s;
-        wlwin_text_bold(w, L.x + (vw - lm_font_text_width_bold(t) * 3) / 2, L.y + 16 * L.k / s, t, 3, 0x1d3550u, 0);
-        for (int i = 0; i < HOP_NLEVELS; i++) {
-            char name[64];
+        wlwin_text_bold(w, L.x + (vw - lm_font_text_width_bold(t) * 3) / 2, L.y + 10 * L.k / s, t, 3, ink, 0);
+        char name[64];
+        snprintf(name, sizeof(name), "%s   %d / %d", WORLD_NAMES[world], world + 1, WORLDS);
+        wlwin_text_bold(w, L.x + (vw - lm_font_text_width_bold(name)) / 2, L.y + 10 * L.k / s + 3 * LM_FONT_H + 6, name, 1, ink, 0);
+        for (int i = world * 3; i < world * 3 + 3; i++) {
             int gx, gy;
             map_node(i, L.vw, &gx, &gy);
             int cx = L.x + gx * L.k / s, ty = L.y + (gy + 25) * L.k / s;
-            snprintf(name, sizeof(name), "Garden 1-%d", i + 1);
+            snprintf(name, sizeof(name), "%s %d-%d", WORLD_NAMES[world], world + 1, i % 3 + 1);
             wlwin_text_bold(w, cx - lm_font_text_width_bold(name) / 2, ty, name, 1, i == a->pick ? 0xfff3b0u : 0xffffffu, 0);
             if (i >= a->rec.unlocked)
                 snprintf(name, sizeof(name), "locked");
@@ -1307,7 +1575,7 @@ static void paint(struct wlwin *w)
     else if (a->msg[0])
         snprintf(line, sizeof(line), "%s", a->msg);
     else
-        snprintf(line, sizeof(line), "Garden 1-%d   Time %d:%02d   Lives %d   Fish %d   Score %d", a->level + 1, sec / 60, sec % 60, a->g.lives, a->g.fish, a->g.score);
+        snprintf(line, sizeof(line), "%s %d-%d   Time %d:%02d   Lives %d   Fish %d   Score %d", WORLD_NAMES[a->level / 3], a->level / 3 + 1, a->level % 3 + 1, sec / 60, sec % 60, a->g.lives, a->g.fish, a->g.score);
     wlwin_text(w, WLRAIL_W + 12, sy + (STAT_H - LM_FONT_H) / 2, line, 1, a->msg[0] ? 0xfff3bfu : lm_theme.text_soft, w->bw - WLRAIL_W - 24);
     struct wlrail R;
     rails(a, &R);
@@ -1396,7 +1664,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         layout(a, &M);
         int s = wlwin_scale(w);
         double gx = (a->px - M.x) * s / M.k, gy = (a->py - M.y) * s / M.k;
-        for (int i = 0; i < HOP_NLEVELS; i++) {
+        for (int i = a->pick / 3 * 3; i < a->pick / 3 * 3 + 3; i++) {
             int nx, ny;
             map_node(i, M.vw, &nx, &ny);
             if (hypot(gx - nx, gy - ny) < 24)
@@ -1523,7 +1791,7 @@ static bool solvable(const struct hop_level *lv, bool big, char *missed, int mis
         for (size_t m = 0; m < sizeof(moves) / sizeof(moves[0]); m++) {
             struct hop_game g = at;
             g.ev = 0;
-            steps(&g, &quiet, moves[m], 10);
+            steps(&g, &quiet, moves[m], lv->water ? 18 : 10);      /* (everything is slower under water: a shorter move stays in the same cell of the search) */
             if (g.ev & (HOP_EV_FISH | HOP_EV_BOX)) {
                 got = 0;
                 for (int ty = 0; ty < HOP_ROWS; ty++)
@@ -1657,13 +1925,25 @@ static int selftest(void)
     CHECK(hop_level_parse(&lv, "S...X...F.\n....X.....\n....X.....\n....X.....\n....X.....\n....X.....\n....X.....\n....X.....\n....X.....\n....X.....\n....X.....\n....X.....\n....X.....\n....X.....\n##########\n", err, sizeof(err)) == 0, "the closed level: %s", err);
     char missed[100];
     CHECK(!solvable(&lv, false, missed, sizeof(missed)), "the solver climbed a wall as high as the level");
+    pid_t child[HOP_NLEVELS];                               /* every level is searched in a process of its own, all at once */
     for (int i = 0; i < HOP_NLEVELS; i++) {
-        CHECK(hop_level_parse(&lv, HOP_LEVELS[i], err, sizeof(err)) == 0, "level 1-%d: %s", i + 1, err);
-        CHECK(solvable(&lv, false, missed, sizeof(missed)), "1-%d: no way to the flag", i + 1);
-        CHECK(!missed[0], "1-%d: nobody can reach the %s", i + 1, missed);
-        CHECK(solvable(&lv, true, missed, sizeof(missed)), "1-%d: a big Tom cannot get to the flag", i + 1);
-        CHECK(lv.nmice > 5 && lv.nfilips > 0, "1-%d: %d mice, %d Filips", i + 1, lv.nmice, lv.nfilips);
-        CHECK((lv.boss_tx >= 0) == (i == 2), "1-%d: the King is in the wrong level", i + 1);
+        child[i] = fork();
+        if (child[i] != 0)
+            continue;
+        bad = 0;
+        int wd = i / 3 + 1, n = i % 3 + 1;
+        CHECK(hop_level_parse(&lv, HOP_LEVELS[i], err, sizeof(err)) == 0, "level %d-%d: %s", wd, n, err);
+        CHECK(solvable(&lv, false, missed, sizeof(missed)), "%d-%d: no way to the flag", wd, n);
+        CHECK(!missed[0], "%d-%d: nobody can reach the %s", wd, n, missed);
+        CHECK(solvable(&lv, true, missed, sizeof(missed)), "%d-%d: a big Tom cannot get to the flag", wd, n);
+        CHECK(lv.nmice > 5 && lv.nfilips > 0, "%d-%d: %d enemies, %d Filips", wd, n, lv.nmice, lv.nfilips);
+        CHECK((lv.boss_tx >= 0) == (i % 3 == 2) && (lv.boss_tx < 0 || lv.boss_kind == i / 3), "%d-%d: the boss is wrong", wd, n);
+        CHECK(lv.water == (i / 3 == 2), "%d-%d: the water is wrong", wd, n);
+        _exit(bad ? 1 : 0);
+    }
+    for (int i = 0; i < HOP_NLEVELS; i++) {
+        int st = 0;
+        CHECK(child[i] > 0 && waitpid(child[i], &st, 0) == child[i] && WIFEXITED(st) && WEXITSTATUS(st) == 0, "level %d-%d is not right", i / 3 + 1, i % 3 + 1);
     }
     /* a fish is taken once */
     CHECK(hop_level_parse(&lv, "S..o......\n##########\n", err, sizeof(err)) == 0, "a fish: %s", err);
@@ -1819,30 +2099,74 @@ static int selftest(void)
     CHECK(g.dead && g.post_tx == 5, "the checkpoint was not noted");
     steps(&g, &lv, none, HOP_HZ * 6 / 5);
     CHECK(!g.dead && g.x > 4 * HOP_TILE && g.x < 7 * HOP_TILE, "he did not come back at the checkpoint (x %.1f)", g.x);
-    /* the King holds the flag, takes several hits and then it is free */
-    CHECK(hop_level_parse(&lv, "S.........K......F..\n####################\n", err, sizeof(err)) == 0, "the King: %s", err);
-    hop_reset(&g, &lv);
-    steps(&g, &lv, none, 5);
-    CHECK(g.boss.state == HOP_B_AWAKE && g.boss.hp == HOP_BOSS_HP, "the King did not wake");
-    g.x = 18 * HOP_TILE;
-    hop_step(&g, &lv, none);
-    CHECK(!g.won, "the flag was taken past a standing King");
-    for (int n = 0; n < HOP_BOSS_HP / 2; n++) {
-        CHECK(g.boss.state == HOP_B_AWAKE, "the King fell after %d stomps", n);
-        g.boss.inv = 0;
-        g.boss.vy = 0;
-        g.x = g.boss.x + 8;
-        g.y = g.boss.y - hop_h(&g) + 3;
-        g.vx = 0;
-        g.vy = 150;
+    /* every boss holds the flag, takes several hits and then it is free */
+    for (int kind = 0; kind < HOP_KINGS; kind++) {
+        char arena[] = "S.........K......F..\n####################\n";
+        arena[10] = "KGNV"[kind];
+        CHECK(hop_level_parse(&lv, arena, err, sizeof(err)) == 0, "boss %d: %s", kind, err);
+        hop_reset(&g, &lv);
+        steps(&g, &lv, none, 5);
+        CHECK(g.boss.state == HOP_B_AWAKE && g.boss.kind == kind && g.boss.hp == hop_kings[kind].hp, "boss %d did not wake", kind);
+        g.x = 18 * HOP_TILE;
         hop_step(&g, &lv, none);
-        CHECK(g.vy < 0 && !g.dead, "stomp %d on the King", n + 1);
+        CHECK(!g.won, "the flag was taken past boss %d", kind);
+        for (int n = 0; n < hop_kings[kind].hp / 2; n++) {
+            CHECK(g.boss.state == HOP_B_AWAKE, "boss %d fell after %d stomps", kind, n);
+            g.boss.inv = 0;
+            g.boss.vy = 0;
+            g.x = g.boss.x + 8;
+            g.y = g.boss.y - hop_h(&g) + 3;
+            g.vx = 0;
+            g.vy = 150;
+            hop_step(&g, &lv, none);
+            CHECK(g.vy < 0 && !g.dead, "stomp %d on boss %d", n + 1, kind);
+        }
+        CHECK(g.boss.state == HOP_B_DOWN, "boss %d did not fall (hp %d)", kind, g.boss.hp);
+        g.x = 18 * HOP_TILE;
+        g.y = 10 * HOP_TILE;
+        g.vy = 0;
+        for (int i = 0; i < 120 && !g.won; i++)
+            hop_step(&g, &lv, none);
+        CHECK(g.won, "the flag was not free after boss %d", kind);
     }
-    CHECK(g.boss.state == HOP_B_DOWN, "four stomps did not finish the King (hp %d)", g.boss.hp);
-    g.x = 18 * HOP_TILE;
-    g.y = 10 * HOP_TILE;
-    hop_step(&g, &lv, none);
-    CHECK(g.won, "the flag was not free after the King");
+    /* under water he sinks slowly and a press is a stroke upward, on land or off it */
+    CHECK(hop_level_parse(&lv, "~.........\n..........\n..........\n..........\n..........\n..........\n..........\n..S.......\n##########\n", err, sizeof(err)) == 0 && lv.water, "water: %s", err);
+    hop_reset(&g, &lv);
+    steps(&g, &lv, none, HOP_HZ);
+    hop_step(&g, &lv, jump);
+    CHECK(g.vy < -140, "no stroke from the floor");
+    steps(&g, &lv, none, 30);
+    CHECK(!g.ground, "he is on the floor right after a stroke");
+    hop_step(&g, &lv, jump);
+    CHECK(g.vy < -140, "no second stroke in mid water");
+    double fastest = 0;
+    for (int i = 0; i < HOP_HZ * 2; i++) {
+        hop_step(&g, &lv, none);
+        fastest = LM_MAX(fastest, g.vy);
+    }
+    CHECK(fastest > 30 && fastest < 83, "he sinks at %.0f", fastest);
+    /* a spike bites */
+    CHECK(hop_level_parse(&lv, "S....^....\n##########\n", err, sizeof(err)) == 0, "a spike: %s", err);
+    hop_reset(&g, &lv);
+    for (int i = 0; i < 300 && !g.dead; i++)
+        hop_step(&g, &lv, right);
+    CHECK(g.dead && g.hurt && g.lives == 8, "the spike did not bite");
+    /* a gull stays in the air and by its place, a dust bunny hops */
+    CHECK(hop_level_parse(&lv, "............g.......\n....................\n....................\n....................\nS.................d.\n####################\n", err, sizeof(err)) == 0, "a gull: %s", err);
+    hop_reset(&g, &lv);
+    g.safe = 1 << 30;
+    float home = g.mouse[0].hx, ground_y = g.mouse[1].hy, top = ground_y;
+    for (int i = 0; i < HOP_HZ * 8; i++) {
+        g.safe = 1000;
+        g.mouse[0].state = g.mouse[1].state = HOP_M_WALK;
+        hop_step(&g, &lv, none);
+        top = LM_MIN(top, g.mouse[1].y);
+        if (fabsf(g.mouse[0].x - home) > 50 || g.mouse[0].y > 11 * HOP_TILE) {
+            CHECK(false, "the gull left its place (%.0f, %.0f)", g.mouse[0].x, g.mouse[0].y);
+            break;
+        }
+    }
+    CHECK(ground_y - top > 15, "the dust bunny did not hop (%.0f px)", ground_y - top);
     /* the next level: what he has comes along */
     g.lives = 4;
     g.fish = 17;
@@ -1889,7 +2213,7 @@ static int selftest(void)
         CHECK(!records_won(&r, 0, 5000, 3000) && r.unlocked == 2, "the first finish");
         CHECK(!records_won(&r, 0, 6000, 2000) && r.steps[0] == 5000 && r.score[0] == 3000, "a worse finish replaced the best");
         CHECK(records_won(&r, 0, 4000, 1000) && r.steps[0] == 4000 && r.score[0] == 3000, "a faster finish");
-        records_won(&r, 2, 9000, 9000);
+        records_won(&r, HOP_NLEVELS - 1, 9000, 9000);
         CHECK(r.unlocked == HOP_NLEVELS, "the last level opened one that is not there");
         r.music = 0;
         records_save(&r);
@@ -1967,7 +2291,10 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--shot") && i + 1 < argc)
             return shot(argv[i + 1], i + 2 < argc ? atoi(argv[i + 2]) : 48, i + 3 < argc ? atoi(argv[i + 3]) - 1 : 0, i + 4 < argc ? atoi(argv[i + 4]) : 0);
         if (!strcmp(argv[i], "--level") && i + 1 < argc) {
-            level = LM_CLAMP(atoi(argv[++i]), 1, HOP_NLEVELS) - 1;
+            int wd, n;                                      /* "3-2", or the level's number 1..12 */
+            i++;
+            level = sscanf(argv[i], "%d-%d", &wd, &n) == 2 ? (wd - 1) * 3 + n - 1 : atoi(argv[i]) - 1;
+            level = LM_CLAMP(level, 0, HOP_NLEVELS - 1);
             direct = true;
         } else if (!strcmp(argv[i], "--file") && i + 1 < argc) {
             file = argv[++i];
@@ -1978,7 +2305,7 @@ int main(int argc, char **argv)
                 return 2;
             }
         } else {
-            fprintf(stderr, "usage: mellagui-hop [--level 1..3] [--file LEVEL.txt] [--size WxH] | --print-level [1..3] | --selftest\n");
+            fprintf(stderr, "usage: mellagui-hop [--level 1-1 .. 4-3] [--file LEVEL.txt] [--size WxH] | --print-level [1..12] | --selftest\n");
             return 2;
         }
     }

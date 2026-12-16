@@ -47,6 +47,21 @@ static const struct tune TUNES[HS_TUNES] = {
         "E5 E5 . E5 F5 . E5 .  E5 E5 . G5 A#5 . A5 .  C6 B5 A#5 A5 G#5 G5 F#5 F5  E5 - . B4 E5 - . . ",
         "E2 E2 E3 E2 E2 E2 E3 E2  E2 E2 E3 E2 E2 E2 E3 E2  A2 A2 A3 A2 A2 A2 A3 A2  B2 B2 B3 B2 B2 B2 B3 B2 "
         "E2 E2 E3 E2 E2 E2 E3 E2  E2 E2 E3 E2 E2 E2 E3 E2  C3 C3 C4 C3 B2 B2 B3 B2  E2 E2 E3 E2 E2 E2 . . ", true },
+    [HS_ROOFS] = { 136,
+        "G5 . B5 D6 . B5 A5 G5  A5 . C6 E6 . C6 B5 A5  B5 . D6 G6 . F#6 E6 D6  E6 D6 C6 B5 A5 - - . "
+        "G5 . B5 D6 . B5 A5 G5  C6 . E6 G6 . E6 D6 C6  B5 A5 G5 F#5 E5 F#5 A5 F#5  G5 - D5 . G5 - - . ",
+        "G2 . D3 . G2 . D3 .  A2 . E3 . A2 . E3 .  G2 . D3 . E3 . B3 .  C3 . G3 . D3 . A3 . "
+        "G2 . D3 . G2 . D3 .  C3 . G3 . C3 . G3 .  G2 . D3 . D3 . A3 .  G2 . D3 . G2 - - . ", true },
+    [HS_WATER_TUNE] = { 84,
+        "F5 - - A5 C6 - - -  A#5 - - D6 F6 - - -  E6 - - C6 A5 - - -  G5 - - A#5 D6 - C6 - "
+        "F5 - - A5 C6 - F6 -  D6 - - A#5 G5 - - -  A5 - C6 - E5 - G5 -  F5 - - - - - . . ",
+        "F2 - C3 - F3 - C3 -  A#2 - F3 - A#3 - F3 -  A2 - E3 - A3 - E3 -  G2 - D3 - C3 - G3 - "
+        "F2 - C3 - F3 - C3 -  G2 - D3 - G3 - D3 -  C3 - G3 - C3 - E3 -  F2 - C3 - F2 - - . ", false },
+    [HS_CELLAR] = { 112,
+        "C5 . D#5 . G5 . F#5 G5  G#5 . G5 . D#5 . C5 .  F5 . G#5 . C6 . B5 C6  D6 . B5 . G5 . F5 . "
+        "C5 . D#5 . G5 . F#5 G5  G#5 . C6 . D#6 . D6 C6  B5 . G5 . F5 . D5 .  C5 - G4 . C5 - . . ",
+        "C3 . . C3 G2 . . .  G#2 . . G#2 D#3 . . .  F2 . . F2 C3 . . .  G2 . . G2 D3 . . . "
+        "C3 . . C3 G2 . . .  G#2 . . G#2 D#3 . . .  G2 . . G2 B2 . . .  C3 . G2 . C3 - . . ", true },
 };
 
 #define MAX_WORDS 128

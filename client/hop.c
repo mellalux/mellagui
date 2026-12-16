@@ -73,6 +73,7 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
     int lines = 0;
     for (const char *p = text; *p; lines++) {
         const char *e = strchr(p, '\n');
+        lines -= *p == '@';
         p = e ? e + 1 : p + strlen(p);
     }
     if (lines == 0 || lines > HOP_ROWS) {
@@ -85,10 +86,25 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
     lv->finish = -1;
     lv->nmice = lv->nfilips = 0;
     lv->water = false;
+    lv->world = -1;
     lv->boss_tx = -1;
     int y = HOP_ROWS - lines;
     const char *p = text;
     for (int line = 1; *p; line++, y++) {
+        if (*p == '@') {                                    /* a line about the level and not of it */
+            static const char *const worlds[] = { "garden", "roofs", "aquarium", "cellar" };
+            char word[32];
+            if (sscanf(p, "@world %31s", word) == 1)
+                for (int i = 0; i < 4; i++)
+                    if (!strcmp(word, worlds[i]))
+                        lv->world = i;
+            if (!strncmp(p, "@water", 6))
+                lv->water = true;
+            const char *e = strchr(p, '\n');
+            p = e ? e + 1 : p + strlen(p);
+            y--;
+            continue;
+        }
         int x = 0;
         for (; *p && *p != '\n'; p++) {
             char c = *p;

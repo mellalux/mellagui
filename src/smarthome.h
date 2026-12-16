@@ -25,7 +25,8 @@ struct lm_loop;
 struct lm_smart;
 
 #define LM_SMART_MAX 24                 /* rows of the card: a device with several switches (a power strip) is one row for each */
-#define LM_SMART_POLL_MS 15000
+#define LM_SMART_POLL_MS 15000          /* ($MELLAGUI_SMART_POLL_MS replaces it for tests) */
+#define LM_SMART_KEEP_FAILS 20          /* questions in a row without an answer before the card says so: until then it keeps what it last knew */
 #define LM_SMART_SCENES 8               /* scene buttons on the card */
 #define LM_SMART_SCENE_H 30             /* a row of them */
 #define LM_SMART_SCENE_MS 1500          /* a pressed one stays lit */

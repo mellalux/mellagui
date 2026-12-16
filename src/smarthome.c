@@ -22,6 +22,7 @@ struct lm_smart {
     struct lm_proc *job;                /* the poll in flight */
     unsigned gen;                       /* bumped by every click: a poll that began earlier is stale about that device */
     unsigned poll_gen;
+    int fails;                          /* polls in a row that got no answer */
     struct lm_timer *soon;              /* a poll a moment after a command */
     struct lm_timer *unlit;             /* a pressed scene button goes dark again */
 };
@@ -131,6 +132,11 @@ static void parse(struct lm_smart *s, const char *text)
         }
     }
     free(copy);
+    /* no answer (the network, the cloud, a timeout), or an answer without any of the pinned devices: the card does not empty for a passing failure */
+    bool failed = !header || (!ns.n && atoi(text + 4) > 0);
+    s->fails = failed ? s->fails + 1 : 0;
+    if (failed && (s->st.n || s->st.nscene) && s->fails < LM_SMART_KEEP_FAILS)
+        return;
     for (int i = 0; i < ns.n; i++)                                  /* the switches of one device (same id, each with a label, one after the other) are a group */
         if (ns.item[i].label[0] && (i == 0 || !ns.item[i - 1].label[0] || strcmp(ns.item[i - 1].id, ns.item[i].id))) {
             ns.item[i].group_first = true;
@@ -229,7 +235,9 @@ void lm_smart_set_active(struct lm_smart *s, bool active)
         return;
     s->active = active;
     if (active) {
-        lm_timer_arm_ms(s->poll, LM_SMART_POLL_MS, LM_SMART_POLL_MS);
+        const char *e = getenv("MELLAGUI_SMART_POLL_MS");
+        int ms = e && atoi(e) > 0 ? atoi(e) : LM_SMART_POLL_MS;
+        lm_timer_arm_ms(s->poll, ms, ms);
         lm_smart_refresh(s);
     } else {
         lm_timer_arm_ms(s->poll, 0, 0);

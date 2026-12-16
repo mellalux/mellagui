@@ -391,6 +391,8 @@ const char *lm_wm_key_captured(const struct lm_wm *wm);
 /* As lm_wm_notify, and a left click on the card opens that letter: account `acct` (its place in mail.conf) and message `uid` of its INBOX; `rgb` (0 = none) is the
  * account's colour mark, the stripe of the card. Numbers only: nothing
  * of a letter's words gets near a command. */
+void lm_wm_notify_cctv(struct lm_wm *wm, const char *title, const char *body, int timeout_ms, const char *camera);   /* a camera saw something move */
+void lm_wm_activity(struct lm_wm *wm);                                  /* any input event (how long the user has worked: Tom) */
 void lm_wm_envelope_surface(struct lm_wm *wm, struct lm_surface *surface, int32_t x, int32_t y, int32_t width, int32_t height);
 void lm_wm_notify_mail(struct lm_wm *wm, const char *title, const char *body, int timeout_ms, int acct, uint32_t uid, uint32_t rgb);
 void lm_wm_notify(struct lm_wm *wm, const char *title, const char *body, int timeout_ms);

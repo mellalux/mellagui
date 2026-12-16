@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "launchers.h"
@@ -128,7 +129,11 @@ struct wm_pet {
     uint32_t mail_uid;                  /* a letter he carries in his mouth: its UID (0 = none), its account, */
     int mail_acct;
     int32_t mail_left;                  /* ... how long he still carries it, ms of being seen */
-    int32_t env[4];                     /* ... and where its envelope is in the window (`envelope`: x, y, w, h; w = 0 not to be seen) */
+    int32_t env[4];                     /* ... and where its envelope (or the camera's sign) is in the window (`envelope`: x, y, w, h; w = 0 not to be seen) */
+    int mood, lap;                      /* LM_PET_MOOD_*; with MOOD_LAP the footing he is to lie on (a window's id | LM_PET_LAP, 0 none now) */
+    int32_t watch_left;                 /* with MOOD_WATCH: how long he still watches, ms of being seen */
+    char camera[40];                    /* ... and which camera it was */
+    int32_t ball_x, ball_z;             /* the `ball` his program was told last (ball_x 0 and ball_z 0: nothing yet) */
 };
 
 static struct wm_pet *pet_of(struct lm_window *w)
@@ -212,7 +217,7 @@ static struct lm_window *perch_window(const struct lm_wm *wm, int id)
 {
     struct lm_window *w;
     lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link)
-        if (id > 0 && WIN(w)->id == (id & ~LM_PET_STATUS) && shown_here(wm, w) && !win_is_aux(w))
+        if (id > 0 && WIN(w)->id == (id & ~(LM_PET_STATUS | LM_PET_LAP)) && shown_here(wm, w) && !win_is_aux(w))
             return w;
     return NULL;
 }
@@ -224,6 +229,8 @@ static struct lm_window *perch_window(const struct lm_wm *wm, int id)
 /* The line footing `id` is on window `w`: its frame's top or, with LM_PET_STATUS, its status bar. */
 static int line_top(const struct lm_window *w, int id)
 {
+    if (id & LM_PET_LAP)
+        return w->y + w->height * 3 / 5;
     if (id & LM_PET_STATUS)
         return w->y + w->height - STATUS_SINK;
     return frame_outer(w).y;
@@ -306,7 +313,7 @@ static bool ledges_of(const struct lm_wm *wm, const struct lm_output *o, struct 
 }
 
 /* menu.h `ledges`: the tops of the windows first, then their status bars (when there is room for them in the list). */
-static void ledges_text(const struct lm_wm *wm, int stands, char *out, size_t n)
+static void ledges_text(const struct lm_wm *wm, int stands, int lap, char *out, size_t n)
 {
     out[0] = 0;
     struct lm_output *o = wm->srv->backend ? lm_output_primary(wm->srv) : NULL;
@@ -314,7 +321,16 @@ static void ledges_text(const struct lm_wm *wm, int stands, char *out, size_t n)
         return;
     int count = 0;
     size_t len = 0;
-    struct lm_window *w;
+    struct lm_window *w = perch_window(wm, lap);
+    if (w) {                                                    /* his place on the user's work comes first: nothing crowds it out */
+        struct lm_rect r = frame_outer(w);
+        int k = snprintf(out, n, "%d,%d,%d,%d,%d,%d,%d,32;", lap, r.x - o->x, w->x - o->x, w->x + w->width - o->x, o->y + o->height - line_top(w, lap),
+                         r.x + r.w - o->x, o->y + o->height - (r.y + r.h));
+        if (k > 0 && (size_t)k < n) {
+            len = (size_t)k;
+            count++;
+        }
+    }
     for (int status = 0; status < 2; status++)
         lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link) {
             if (!shown_here(wm, w) || win_is_aux(w) || (w->states & LM_WINDOW_FULLSCREEN))
@@ -387,7 +403,7 @@ static void pet_put(struct lm_wm *wm, struct lm_window *w)
         x = r.x + pet->x;
         y = line_top(on, pet->on) - w->height - pet->y;      /* (the line he stands on: the frame's top or the status bar) */
         int32_t dx = 0, dy = 0;
-        if (!(pet->on & LM_PET_STATUS))                             /* (the mesh's top edge: a status bar is not on it) */
+        if (!(pet->on & (LM_PET_STATUS | LM_PET_LAP)))                             /* (the mesh's top edge: a status bar is not on it) */
             wobble_offset(wm, on, x + w->width / 2, &dx, &dy);
         x += dx;
         y += dy;
@@ -663,6 +679,152 @@ void lm_wm_envelope_surface(struct lm_wm *wm, struct lm_surface *surface, int32_
     }
 }
 
+/* ---- a camera saw something; the user has worked for long ------------------------------------------------------------------- */
+
+#define PET_WATCH_MS 40000              /* he watches this long (of being seen) after the last alarm */
+#define WORK_MS (2 * 3600 * 1000)       /* so long without a break, and a cat comes to lie on the work */
+#define BREAK_MS (10 * 60 * 1000)       /* ... a break is this long without any input */
+#define NAP_SNOOZE_MS (30 * 60 * 1000)  /* ... and a cat that was lifted off stays away this long */
+
+static uint64_t boot_ms(void)           /* (counts while the computer sleeps: a night is a break) */
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000 + 1;
+}
+
+static uint64_t env_ms(const char *name, uint64_t def)      /* (the tests) */
+{
+    const char *e = getenv(name);
+    return e && atoll(e) > 0 ? (uint64_t)atoll(e) : def;
+}
+
+void lm_wm_activity(struct lm_wm *wm)
+{
+    static uint64_t pause;
+    if (!pause)
+        pause = env_ms("MELLAGUI_TOM_BREAK_MS", BREAK_MS);
+    uint64_t now = boot_ms();
+    if (!wm->work_since || now - wm->work_last > pause)
+        wm->work_since = now;
+    wm->work_last = now;
+}
+
+static void pet_mood(struct lm_wm *wm, struct lm_window *w, int mood, int lap)
+{
+    struct wm_pet *pet = WIN(w)->pet;
+    if (pet->mood == mood && pet->lap == lap)
+        return;
+    if (pet->mood == LM_PET_MOOD_WATCH && mood != LM_PET_MOOD_WATCH)
+        pet->env[2] = 0;
+    pet->mood = mood;
+    pet->lap = lap;
+    pet->ledges[0] = 0;
+    lm_menu_mood(wm->srv, w->surface->resource->client, mood, lap);
+}
+
+static bool is_cat(const struct wm_pet *pet)
+{
+    return pet->own && !pet->mouse && !pet->hole && !pet->disco;
+}
+
+void pet_cctv(struct lm_wm *wm, const char *camera)
+{
+    struct lm_window *all[PET_ALL], *cat = NULL;
+    for (int i = 0, n = pets(wm, all); i < n; i++) {
+        struct wm_pet *pet = WIN(all[i])->pet;
+        if (!is_cat(pet) || pet->mail_uid || pet->mood == LM_PET_MOOD_LAP || wm->pet_held == all[i])
+            continue;
+        if (pet->mood == LM_PET_MOOD_WATCH) {
+            cat = all[i];
+            break;
+        }
+        if (!cat)
+            cat = all[i];
+    }
+    if (!cat)
+        return;
+    struct wm_pet *pet = WIN(cat)->pet;
+    snprintf(pet->camera, sizeof(pet->camera), "%s", camera);
+    pet->watch_left = PET_WATCH_MS;
+    pet_mood(wm, cat, LM_PET_MOOD_WATCH, 0);
+}
+
+/* The window a cat would lie on: the one the user works in, when it is big enough to lie on. 0 none. */
+static int lap_target(const struct lm_wm *wm)
+{
+    struct lm_window *w = wm->focused;
+    if (!w || !shown_here(wm, w) || win_is_aux(w) || (w->states & LM_WINDOW_FULLSCREEN) || w->width < 300 || w->height < 260)
+        return 0;
+    return WIN(w)->id | LM_PET_LAP;
+}
+
+static void nap_step(struct lm_wm *wm, struct lm_window **all, int n)
+{
+    static uint64_t work, pause;
+    if (!work) {
+        work = env_ms("MELLAGUI_TOM_WORK_MS", WORK_MS);
+        pause = env_ms("MELLAGUI_TOM_BREAK_MS", BREAK_MS);
+    }
+    uint64_t now = boot_ms();
+    struct lm_window *napper = NULL, *free_cat = NULL;
+    for (int i = 0; i < n; i++) {
+        struct wm_pet *pet = WIN(all[i])->pet;
+        if (!is_cat(pet))
+            continue;
+        if (pet->mood == LM_PET_MOOD_LAP && !napper)
+            napper = all[i];
+        else if (pet->mood == LM_PET_MOOD_NONE && !pet->mail_uid && !free_cat)
+            free_cat = all[i];
+    }
+    bool rested = !wm->work_since || now - wm->work_last > pause;
+    if (napper) {
+        if (rested)
+            pet_mood(wm, napper, LM_PET_MOOD_NONE, 0);          /* the user took the break: he has done his part */
+        else
+            pet_mood(wm, napper, LM_PET_MOOD_LAP, lap_target(wm));      /* (another window is worked in now: that one, then) */
+    } else if (free_cat && !rested && now - wm->work_since >= work && now >= wm->nap_not_before && lap_target(wm) && wm->pet_held != free_cat) {
+        pet_mood(wm, free_cat, LM_PET_MOOD_LAP, lap_target(wm));
+    }
+}
+
+/* "Lie on my window" / "Get off my window" of the cat's menu. */
+static void nap_toggle(struct lm_wm *wm, struct lm_window *w)
+{
+    struct wm_pet *pet = WIN(w)->pet;
+    if (pet->mood == LM_PET_MOOD_LAP) {
+        wm->nap_not_before = boot_ms() + NAP_SNOOZE_MS;
+        pet_mood(wm, w, LM_PET_MOOD_NONE, 0);
+    } else {
+        lm_wm_activity(wm);
+        pet_mood(wm, w, LM_PET_MOOD_LAP, lap_target(wm));
+    }
+}
+
+bool pet_napping(const struct lm_window *w)
+{
+    return w && WIN((struct lm_window *)w)->pet && WIN((struct lm_window *)w)->pet->mood == LM_PET_MOOD_LAP;
+}
+
+/* Where the disco ball hangs, told to the cats when it changes. */
+static void ball_send(struct lm_wm *wm, struct lm_window *w, struct lm_window **all, int n)
+{
+    struct wm_pet *pet = WIN(w)->pet;
+    int32_t fx, fw, fy, x = -1, z = 0;
+    if (!is_cat(pet) || !floor_of(wm, &fx, &fw, &fy))
+        return;
+    for (int i = 0; i < n; i++)
+        if (WIN(all[i])->pet->disco && all[i]->width > 0) {
+            x = all[i]->x + all[i]->width / 2 - fx;
+            z = fy - (all[i]->y + all[i]->height - 8);              /* (its underside: the last rows are glow) */
+        }
+    if (pet->ball_x == x && pet->ball_z == z)
+        return;
+    pet->ball_x = x;
+    pet->ball_z = z;
+    lm_menu_ball(wm->srv, w->surface->resource->client, x, z);
+}
+
 /* A left press on the envelope opens the letter instead of picking the cat up. */
 static bool pet_mail_press(struct lm_wm *wm, struct lm_window *w)
 {
@@ -672,10 +834,15 @@ static bool pet_mail_press(struct lm_wm *wm, struct lm_window *w)
     int32_t ox, oy;
     win_origin(w, &ox, &oy);
     double lx = px - ox - pet->env[0], ly = py - oy - pet->env[1];
-    if (!pet->mail_uid || pet->env[2] <= 0 || lx < -4 || ly < -4 || lx >= pet->env[2] + 4 || ly >= pet->env[3] + 4)
+    if ((!pet->mail_uid && pet->mood != LM_PET_MOOD_WATCH) || pet->env[2] <= 0 || lx < -4 || ly < -4 || lx >= pet->env[2] + 4 || ly >= pet->env[3] + 4)
         return false;
     wm->pet_env_down = true;
-    note_open_mail(wm, pet->mail_acct, pet->mail_uid);
+    if (pet->mood == LM_PET_MOOD_WATCH) {
+        note_open_cctv(wm, pet->camera);
+        pet_mood(wm, w, LM_PET_MOOD_NONE, 0);
+    } else {
+        note_open_mail(wm, pet->mail_acct, pet->mail_uid);
+    }
     return true;
 }
 
@@ -693,6 +860,11 @@ bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
     if (lm_seat_pointer_grab(wm->srv->seat, &wm->pet_grab) < 0)
         return false;
     struct wm_pet *pet = WIN(w)->pet;
+    if (pet->mood != LM_PET_MOOD_NONE) {                            /* lifted off what he was at: that is over */
+        if (pet->mood == LM_PET_MOOD_LAP)
+            wm->nap_not_before = boot_ms() + NAP_SNOOZE_MS;
+        pet_mood(wm, w, LM_PET_MOOD_NONE, 0);
+    }
     int32_t ox, oy;
     win_origin(w, &ox, &oy);
     double lx = px - ox, ly = py - oy;
@@ -865,6 +1037,11 @@ void pet_menu_chosen(struct lm_wm *wm, int which)
     }
     if (which == 7)
         return;
+    if (which == 9) {
+        if (WIN(w)->pet)
+            nap_toggle(wm, w);
+        return;
+    }
     if (which == 8) {                                               /* the score back to nothing */
         if (wm->srv->settings) {
             lm_settings_set(wm->srv->settings, "mice-caught", "0");
@@ -1043,7 +1220,7 @@ static void pet_tick(void *data)
             continue;
         }
         char now[sizeof(pet->ledges)];
-        ledges_text(wm, pet->on, now, sizeof(now));
+        ledges_text(wm, pet->on, pet->lap, now, sizeof(now));
         if (strcmp(now, pet->ledges)) {
             memcpy(pet->ledges, now, sizeof(pet->ledges));
             lm_menu_ledges(wm->srv, w->surface->resource->client, now);
@@ -1052,11 +1229,15 @@ static void pet_tick(void *data)
         pet_put(wm, w);
         if (pet->mail_uid && !hidden && (pet->mail_left -= (int32_t)next) <= 0)
             pet_mail_drop(wm, w);
+        if (pet->mood == LM_PET_MOOD_WATCH && !hidden && (pet->watch_left -= (int32_t)next) <= 0)
+            pet_mood(wm, w, LM_PET_MOOD_NONE, 0);
+        ball_send(wm, w, all, n);
         if (pet->ptr_dirty && wm->pet_held != w)
             pet_pointer_send(wm, w, lm_now_msec32());
         crowd_send(wm, w, all, n);
     }
     hunt_step(wm);
+    nap_step(wm, all, n);
     if (n && wm->pet_timer)                                     /* (pet_map starts it again) */
         lm_timer_arm_ms(wm->pet_timer, next, 0);
 }

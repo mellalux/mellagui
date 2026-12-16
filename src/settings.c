@@ -2233,6 +2233,8 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         if (tab3 && sscanf(tab3 + 1, "mail/%d/%u%n", &acct, &uid, &end) == 2 && end && acct >= 0 && acct < 100 && uid &&
             (!tab3[1 + end] || (tab3[1 + end] == '/' && sscanf(tab3 + 2 + end, "%6x%n", &rgb, &end2) == 1 && end2 == 6 && !tab3[2 + end + end2])))
             lm_wm_notify_mail(srv->wm, tmp, tab1 + 1, ms, acct, uid, rgb);
+        else if (tab3 && !strncmp(tab3 + 1, "cctv/", 5))
+            lm_wm_notify_cctv(srv->wm, tmp, tab1 + 1, ms, tab3 + 6);
         else
             lm_wm_notify(srv->wm, tmp, tab1 + 1, ms);
         return true;

@@ -191,7 +191,7 @@ static int64_t now_ms(void)
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-static void notify(const char *title, const char *body)
+static void notify(const char *title, const char *body, const char *action)
 {
     const char *own = getenv("MELLAGUI_CCTV_NOTIFY");
     char prog[PATH_MAX + 32] = "mellagui-notify";
@@ -207,6 +207,10 @@ static void notify(const char *title, const char *body)
     pid_t pid = fork();
     if (pid == 0) {
         if (fork() == 0) {
+            if (action)
+                setenv("MELLAGUI_NOTIFY_ACTION", action, 1);
+            else
+                unsetenv("MELLAGUI_NOTIFY_ACTION");
             execlp(prog, prog, title, body, (char *)NULL);
             _exit(127);
         }
@@ -300,16 +304,17 @@ static void play_sound(const struct heard *h, const char *name)
 }
 
 /* What an alert's card says, with the name of the sound that goes with it, if any. */
-static void tell(const char *camera, const char *text, const char *sound)
+static void tell(const char *camera, const char *text, const char *sound, bool moving)
 {
-    char title[96], body[256], name[40];
+    char title[96], body[256], name[40], action[64];
+    snprintf(action, sizeof(action), "cctv/%s", camera);
     snprintf(title, sizeof(title), "Camera %s", camera);
     snprintf(name, sizeof(name), "%s", sound);
     for (char *p = name; *p; p++)
         if (*p == '_')
             *p = ' ';
     snprintf(body, sizeof(body), "%s%s%s", text, name[0] ? " - sound: " : "", name);
-    notify(title, body);
+    notify(title, body, moving && strlen(action) <= 40 ? action : NULL);
 }
 
 static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
@@ -353,7 +358,7 @@ static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
         snprintf(text, sizeof(text), "%s%s", human ? "A person is moving" : "Something is moving", h->want->record ? " - recording" : "");
     else
         snprintf(text, sizeof(text), "Alarm: %s", event);
-    tell(w->t.name, text, sound);
+    tell(w->t.name, text, sound, motion);
 }
 
 /* A sound now, or after the one that is being played. */
@@ -488,7 +493,7 @@ static void greet(const struct heard *h)
         const char *text = stranger ? "A stranger is arriving" : unknown ? "Someone is arriving (not recognised)" : "Someone is arriving (no face seen)";
         fprintf(stderr, "mellagui-cctv: %s: %s, sound: %s\n", w->t.name, text, s->sound[0] ? s->sound : "none");
         if (s->notify)
-            tell(w->t.name, text, s->sound);
+            tell(w->t.name, text, s->sound, true);
         if (s->sound[0])
             sound_in_turn(h, s->sound);
     }
@@ -510,7 +515,7 @@ static void walked(const struct heard *h, int way)
         run_scene(s->scene);
     if (!naming) {
         if (s->notify)
-            tell(w->t.name, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving", s->sound);
+            tell(w->t.name, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving", s->sound, true);
         if (s->sound[0])
             sound_in_turn(h, s->sound);
         return;
@@ -704,7 +709,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                 w[i].refused = true;
                 char title[96];
                 snprintf(title, sizeof(title), "Camera %s is not watched", w[i].t.name);
-                notify(title, err);
+                notify(title, err, NULL);
                 continue;
             }
             if (r != 0 || dv_alarm_subscribe(&w[i].s, -1) != 0) {

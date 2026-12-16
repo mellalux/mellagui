@@ -3,7 +3,7 @@
  *
  *   mellagui-notify [-t MILLISECONDS] [-a mail/ACCOUNT/UID[/RRGGBB]] TITLE [BODY...]    -t 0 = stays until it is clicked; default 6000
  *
- * -a: a click on the card opens that letter in mellagui-mail (the compositor takes no other kind).
+ * -a: a click on the card opens that letter in mellagui-mail; -a cctv/NAME (or $MELLAGUI_NOTIFY_ACTION without -a): that camera, and Tom goes to watch.
  *
  * It sets the write-only `notify` key of the compositor's private mellagui_settings_v1 interface, so (like the settings panel) it is
  * only served to MellaGUI's own programs, i.e. the executables next to the compositor.
@@ -48,6 +48,10 @@ int main(int argc, char **argv)
         action = argv[i + 1];
         i += 2;
     }
+    if (!action)                                    /* (a program that only says title and body: cctvalarm.c) */
+        action = getenv("MELLAGUI_NOTIFY_ACTION");
+    if (action && !*action)
+        action = NULL;
     if (i >= argc || ms < 0 || (action && (strlen(action) > 40 || strchr(action, '\t')))) {
         fprintf(stderr, "usage: mellagui-notify [-t MILLISECONDS] [-a mail/ACCOUNT/UID[/RRGGBB]] TITLE [BODY...]\n");
         return 2;

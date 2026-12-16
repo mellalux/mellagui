@@ -165,6 +165,46 @@ void lm_wm_notify_mail(struct lm_wm *wm, const char *title, const char *body, in
     }
 }
 
+void lm_wm_notify_cctv(struct lm_wm *wm, const char *title, const char *body, int timeout_ms, const char *camera)
+{
+    if (!wm)
+        return;
+    int was = wm->next_note_id;
+    lm_wm_notify(wm, title, body, timeout_ms);
+    if (wm->next_note_id == was || !wm->nnotes || !*camera || strlen(camera) >= sizeof(wm->notes[0].cctv))
+        return;
+    for (const char *p = camera; *p; p++)
+        if ((unsigned char)*p < 0x20 || *p == '/')
+            return;
+    snprintf(wm->notes[0].cctv, sizeof(wm->notes[0].cctv), "%s", camera);
+    pet_cctv(wm, camera);
+}
+
+/* The Cameras window comes forward, or starts with that camera. (The name goes through a shell: in single quotes, its own quotes escaped.) */
+void note_open_cctv(struct lm_wm *wm, const char *camera)
+{
+    struct lm_window *w;
+    lm_list_for_each(w, &wm->windows, link)
+        if (w->mapped && w->app_id && !strcmp(w->app_id, "mellagui.cctv")) {
+            lm_wm_focus_window(wm, w);
+            return;
+        }
+    char prog[1024], cmd[1400], q[200];
+    size_t n = 0;
+    for (const char *p = camera; *p && n + 5 < sizeof(q); p++)
+        if (*p == '\'') {
+            memcpy(q + n, "'\\''", 4);
+            n += 4;
+        } else {
+            q[n++] = *p;
+        }
+    q[n] = 0;
+    if (lm_launch_exists("mellagui-cctv", prog, sizeof(prog))) {
+        snprintf(cmd, sizeof(cmd), "%s --show '%s'", prog, q);
+        lm_server_spawn(wm->srv, cmd);
+    }
+}
+
 void note_open_mail(struct lm_wm *wm, int acct, uint32_t uid)
 {
     pet_mail_opened(wm, acct, uid);
@@ -186,9 +226,12 @@ void note_open(struct lm_wm *wm, int id)
 {
     for (int i = 0; i < wm->nnotes; i++) {
         const struct note *nt = &wm->notes[i];
-        if (nt->id != id || !nt->mail_uid)
+        if (nt->id != id || (!nt->mail_uid && !nt->cctv[0]))
             continue;
-        note_open_mail(wm, nt->mail_acct, nt->mail_uid);
+        if (nt->cctv[0])
+            note_open_cctv(wm, nt->cctv);
+        else
+            note_open_mail(wm, nt->mail_acct, nt->mail_uid);
         return;
     }
 }

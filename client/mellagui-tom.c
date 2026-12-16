@@ -203,6 +203,7 @@ struct brain {
 	bool vacuum;                    /* the robot vacuum is out: he wants to be as high up as he can */
 	int wx;                         /* the weather outside: WX_* */
 	float wx_on, snow;              /* how far the umbrella is up; how much snow has settled on him */
+	float crumble, crumbled;        /* the snow on his head is coming down (1..0 left of it); how much of it there was */
 	float fill;                     /* how full of rain the umbrella is, held upside down; 1 = it runs over */
 	float spill, spill_t, land_t;   /* let go with water in it: how much came down with him; seconds since; seconds since he landed, < 0 still falling */
 	float two;                      /* how far he is up on his hind legs, walking with the umbrella */
@@ -1548,6 +1549,17 @@ static bool brain_ground(struct brain *b, float dt)
 
 static void brain_umbrella(struct brain *b, float dt)
 {
+	bool lively = (b->mode != G_STAND && b->mode != G_LAND) || b->eat > 0.1f ||          /* no cap of snow stays on a head that does this */
+	              b->state == T_EAT || b->state == T_CLIMB || b->state == T_DESCEND || b->state == T_LEAP || b->state == T_CHASE || b->state == T_HOP ||
+	              b->state == T_BAT || b->state == T_DANCE || b->state == T_FRIGHT || b->state == T_WASH;
+	b->crumble = LM_MAX(b->crumble - dt / 1.4f, 0.0f);
+	if (lively) {
+		if (b->snow > 0.12f && b->crumble <= 0.0f) {
+			b->crumble = 1.0f;
+			b->crumbled = b->snow;
+		}
+		b->snow = 0.0f;
+	}
 	bool umbrella = (b->wx == WX_RAIN) && !b->mail && !b->mood &&
 	                ((b->mode == G_HELD && b->by_tail) ||
 	                 ((b->mode == G_STAND || b->mode == G_LAND) &&
@@ -3205,6 +3217,25 @@ static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *ds
 {
 	if (b->spill > 0.0f)
 		spill_on(b, dst, w, h);
+	static float cap_x, cap_y;              /* where the cap was last: it comes down from there */
+	if (b->crumble > 0.0f) {
+		float s = (1.0f - b->crumble) * 1.4f, sx = (float)w / TOM_W, sy = (float)h / TOM_H;
+		for (int i = 0; i < 11; i++) {
+			float x = cap_x + (scatter(i, 21) * 2.0f - 1.0f) * (14.0f + 55.0f * s), y = cap_y - 25.0f * scatter(i, 22) * s + 420.0f * s * s;
+			float r = (2.2f + 4.0f * scatter(i, 23)) * sqrtf(b->crumbled), ry = r * 0.8f;
+			if (y > FLOOR_ROW) {                    /* on the ground it lies flat and goes */
+				y = FLOOR_ROW;
+				ry = r * 0.45f;
+			}
+			float a = LM_MIN(b->crumble * 2.5f, 1.0f);
+			for (int py = LM_MAX((int)((y - ry) * sy), 0); py <= (int)((y + ry) * sy) && py < h; py++)
+				for (int px = LM_MAX((int)((x - r) * sx), 0); px <= (int)((x + r) * sx) && px < w; px++) {
+					float u = (((float)px + 0.5f) / sx - x) / r, v = (((float)py + 0.5f) / sy - y) / ry, q = u * u + v * v;
+					if (q < 1.0f)
+						blend(&dst[(size_t)py * w + px], v > 0.25f ? 0xd5e2f4 : 0xf8fbff, a * LM_MIN((1.0f - q) * 3.5f, 1.0f));
+				}
+		}
+	}
 	if (b->wx_on < 0.01f && b->snow < 0.03f && b->shake <= 0.0f)
 		return;
 	float at[3], fwd[3];
@@ -3360,6 +3391,8 @@ static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *ds
 	}
 	if (b->snow >= 0.03f && b->mode != G_HELD) {
 		float rx = 9.0f + 10.0f * b->snow, ry = 3.0f + 7.0f * b->snow, cy = hy + 3.0f;
+		cap_x = hx;
+		cap_y = cy;
 		for (int py = (int)((cy - ry) * sy); py <= (int)((cy + ry) * sy) && py < h; py++)
 			for (int px = (int)((hx - rx) * sx); px <= (int)((hx + rx) * sx) && px < w; px++) {
 				if (px < 0 || py < 0)
@@ -4016,6 +4049,12 @@ static bool pose_named(struct brain *b, const char *name)
 		b->dist = 0.2f;
 		return true;
 	}
+	if (!strncmp(name, "eat", 3)) {                /* eat | eat-half | eat-left */
+		b->yaw = strstr(name, "left") ? PI_F * 1.5f : PI_F * 0.5f;
+		b->stand = 1.0f;
+		b->eat = strstr(name, "half") ? 0.45f : 1.0f;
+		return true;
+	}
 	if (!strcmp(name, "wash")) {
 		b->yaw = PI_F - 0.7f;
 		b->wash = 1.0f;
@@ -4616,6 +4655,24 @@ static int selftest(void)
 				}
 			}
 			CHECK(walks > 10 && (wet ? upright > 0 && upright < walks : upright == 0));
+		}
+	}
+	{       /* the cap of snow stays while he sits, and comes down when he eats, climbs or goes for a mouse */
+		static const int does[] = { T_EAT, T_CLIMB, T_LEAP, T_CHASE };
+		for (size_t i = 0; i < sizeof(does) / sizeof(does[0]); i++) {
+			struct brain b;
+			brain_init(&b, 5, 2000.0f);
+			b.wx = WX_SNOW;
+			b.snow = 0.8f;
+			b.state = T_SIT;
+			brain_umbrella(&b, 1.0f / 30.0f);
+			CHECK(b.snow == 0.8f && b.crumble == 0.0f);
+			b.state = does[i];
+			brain_umbrella(&b, 1.0f / 30.0f);
+			CHECK(b.snow == 0.0f && b.crumble == 1.0f && b.crumbled == 0.8f);
+			for (int k = 0; k < 60; k++)
+				brain_umbrella(&b, 1.0f / 30.0f);
+			CHECK(b.crumble == 0.0f);
 		}
 	}
 	for (int side = 0; side < 2; side++) {  /* he eats from the side he comes from, facing the bowl */

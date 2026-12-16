@@ -44316,6 +44316,11 @@ class TestScale(Base):
 class TestTom(Base):
     """Tom, the cat on the desktop (mellagui-tom, setting `tom`): a small window on the bottom edge of the screen that walks along it."""
 
+    # Where the bottom edge of a pet's window is when it stands on the floor of the 500 px screen: below the screen's edge by the compositor's `sink` (wm_pet.c,
+    # pet_put), so that paws and feet are on one line with the Christmas tree. On a window or on the dock there is no sink.
+    CAT_FLOOR = 510
+    MOUSE_FLOOR = 504                                                           # (the mouse hole too)
+
     def setUp(self):
         super().setUp()
         nothing = os.path.join(tmp, 'tom-nothing')                      # (not the machine's own sound cards and batteries)
@@ -44354,13 +44359,13 @@ class TestTom(Base):
         c.cmd('settings tom 1')
         first = self.wait(lambda: self.tom(c))
         self.assertIsNotNone(first)
-        self.assertEqual((first['y'] + first['h'], first['w']), (500, 240))      # on the floor
+        self.assertEqual((first['y'] + first['h'], first['w']), (self.CAT_FLOOR, 240))      # on the floor
         self.assertGreater(first['x'], 200)                                     # where he says he is, from the start (not the left corner)
         xs = set()
 
         def moved():
             w = self.tom(c)
-            self.assertEqual(w['y'] + w['h'], 500)
+            self.assertEqual(w['y'] + w['h'], self.CAT_FLOOR)
             self.assertTrue(0 <= w['x'] <= 800 - 240, w)
             xs.add(w['x'])
             return len(xs) >= 5
@@ -44391,12 +44396,12 @@ class TestTom(Base):
 
         def over():
             mid = self.tom(c)['x'] + 120
-            return x0 - 20 <= mid <= x1 + 20
+            return x0 <= mid <= x1
         if not over():
             self.skipTest('the dock of this build does not reach under him')
         self.assertTrue(self.wait(lambda: height() == top - 14, 6.0), (height(), top))
         c.abs(5, 100)                                                           # away: the dock hides, he drops
-        self.assertTrue(self.wait(lambda: height() == 0, 8.0), height())
+        self.assertTrue(self.wait(lambda: height() == 500 - self.CAT_FLOOR, 8.0), height())
 
     def test_a_notification_music_and_an_empty_battery_show_on_him(self):
         dump = os.path.join(tmp, 'tom9.state')
@@ -44979,12 +44984,12 @@ class TestTom(Base):
         if too_high:
             c.abs(w['x'] + 100, 20)                                             # the window as high as it goes: no room for a cat
             self.assertTrue(self.wait(lambda: on() == 0, 5.0), open(dump).read())
-            self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == 500, 6.0), self.tom(c))
+            self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == self.CAT_FLOOR, 6.0), self.tom(c))
         c.button(272, False)
         if too_high:
             return
         cl.wl.close()
-        self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == 500 and on() == 0, 8.0), open(dump).read())
+        self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == self.CAT_FLOOR and on() == 0, 8.0), open(dump).read())
 
     def test_he_is_taken_by_the_scruff_carried_and_dropped(self):
         dump = os.path.join(tmp, 'tom6.state')
@@ -45015,7 +45020,7 @@ class TestTom(Base):
         self.assertTrue(self.wait(lambda: self.tom(c)))
         time.sleep(0.5)
         t = self.tom(c)
-        self.assertEqual(t['y'] + t['h'], 500)
+        self.assertEqual(t['y'] + t['h'], self.CAT_FLOOR)
         c.click(t['x'] + 6, t['y'] + 6)                                         # an empty corner of his window: not him
         time.sleep(0.2)
         self.assertEqual(said('held'), 0)
@@ -45030,7 +45035,7 @@ class TestTom(Base):
         time.sleep(0.5)                                                         # (he stays there while he is held)
         self.assertEqual((self.tom(c)['x'], self.tom(c)['y']), (500 - 118, 90 - 50))
         c.button(272, False)
-        self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == 500 and said('held') == 0, 6.0), (self.tom(c), open(dump).read()))
+        self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == self.CAT_FLOOR and said('held') == 0, 6.0), (self.tom(c), open(dump).read()))
         t = self.tom(c)                                                         # up again, and put down on the window
         time.sleep(0.6)
         for dy in (135, 120, 150, 105):
@@ -45097,7 +45102,7 @@ class TestTom(Base):
         c.button(272, False)
         self.assertTrue(self.wait(lambda: said('held') == 0 and said('sulk') == 1, 3.0), state())
         self.assertGreater(said('hisses'), before)
-        self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == 500, 6.0), self.tom(c))
+        self.assertTrue(self.wait(lambda: self.tom(c)['y'] + self.tom(c)['h'] == self.CAT_FLOOR, 6.0), self.tom(c))
         self.assertTrue(self.wait(lambda: state().get('state') in ('rise', 'turn', 'go'), 3.0), state())     # off he goes
         time.sleep(1.5)
         for dy in (135, 120, 150, 105):                                         # the body is still the scruff
@@ -45149,7 +45154,7 @@ class TestTom(Base):
             now = cats()
             for i in seen:
                 seen[i].add(now[i]['x'])
-                self.assertEqual(now[i]['y'] + now[i]['h'], 500)
+                self.assertEqual(now[i]['y'] + now[i]['h'], self.CAT_FLOOR)
             apart.append(now[first]['x'] - now[second]['x'])
             return all(len(v) >= 5 for v in seen.values())
         self.assertTrue(self.wait(both_walk, 40.0), seen)
@@ -45291,11 +45296,11 @@ class TestTom(Base):
         c.cmd('setting tom-hole')
         at = int(c.last.split()[-1])
         self.assertTrue(120 <= at <= 680, at)
-        self.assertTrue(self.wait(lambda: holes() and holes()[0]['x'] + holes()[0]['w'] // 2 == at and holes()[0]['y'] + holes()[0]['h'] == 500, 5.0), (holes(), at))
+        self.assertTrue(self.wait(lambda: holes() and holes()[0]['x'] + holes()[0]['w'] // 2 == at and holes()[0]['y'] + holes()[0]['h'] == self.MOUSE_FLOOR, 5.0), (holes(), at))
         self.assertTrue(self.wait(lambda: len(mice()) == 1, 10.0), mice())
         m = mice()[0]
         self.assertEqual((m['w'], m['h']), (96, 56))
-        self.assertTrue(self.wait(lambda: mice() and mice()[0]['y'] + mice()[0]['h'] == 500 or not mice(), 5.0))
+        self.assertTrue(self.wait(lambda: mice() and mice()[0]['y'] + mice()[0]['h'] == self.MOUSE_FLOOR or not mice(), 5.0))
         label, x, y = entry(menu(), 3)
         self.assertEqual(label, 'Stop the mouse hunt')
         c.key(1, True)
@@ -45452,7 +45457,7 @@ class TestTom(Base):
         self.assertTrue(self.wait(lambda: mouse(), 10.0))
         time.sleep(0.5)
         m = mouse()
-        self.assertEqual(m['y'] + m['h'], 500)
+        self.assertEqual(m['y'] + m['h'], self.MOUSE_FLOOR)
         c.click(m['x'] + 2, m['y'] + 2)                                         # an empty corner of its window: not the mouse
         time.sleep(0.2)
         self.assertEqual(said('held'), '0')

@@ -191,6 +191,7 @@ struct brain {
 	float hang_for;                 /* how long he hangs from it */
 	float spot_x, spot_for, spot_t, spot_from, spot_a;      /* the light he chases: where (his middle's coordinates), for how long, the phase of a pounce, from where, how much of it shows */
 	int spot_hue;
+	int tree_room;                  /* the setting tom-tree */
 	float tree_x, box_x;            /* the Christmas tree's trunk and the opened present, along the floor; 0 none */
 	bool tree_go, box_go, boxed;    /* on his way to swipe at it; on his way into the box; in the box */
 	int bats, swipe;                /* baubles he has knocked off; which swipe of this go he is at */
@@ -2612,6 +2613,7 @@ struct app {
 	bool ledges_new;
 	double t0, last, world_at, box_at;
 	int bats;                               /* brain.bats answered */
+	int tree_room;                          /* the setting tom-tree + 1 (0: not told) */
 };
 
 static double now_s(void)
@@ -2731,6 +2733,8 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 		a->screen_off = !strcmp(args[1].s, "1");
 	else if (!strcmp(args[0].s, "tom-hidden"))
 		a->hidden = !strcmp(args[1].s, "1");
+	else if (!strcmp(args[0].s, "tom-tree"))
+		a->tree_room = atoi(args[1].s) + 1;
 	else if (!strcmp(args[0].s, "tom-span"))
 		a->span = (float)atoi(args[1].s);
 	else if (!strcmp(args[0].s, "tom-dock") && sscanf(args[1].s, "%f,%f,%f", &a->dock_x0, &a->dock_x1, &a->dock_top) != 3)
@@ -3220,7 +3224,7 @@ static void tree_tend(struct brain *b)
 	futimens(fd, NULL);
 	close(fd);
 	float z = b->dock_top;
-	int left = tree_left(b->span, b->dock_x1, &z);
+	int left = tree_left(b->span, b->dock_x1, b->tree_room, &z);
 	b->tree_x = (float)(left + TREE_MID);
 	if (tree_path(path, sizeof(path), "gift")) {
 		char word[16] = "";
@@ -3511,6 +3515,7 @@ static int run(uint32_t seed)
 		a.brain.dock_top = a.dock_top;
 		a.brain.ball_x = (float)a.ball_x;
 		a.brain.ball_z = (float)a.ball_z;
+		a.brain.tree_room = a.tree_room - 1;
 		if (now >= a.world_at) {                        /* outside, and in the house */
 			a.world_at = now + 3.0;
 			a.brain.wx = weather_read();

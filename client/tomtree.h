@@ -1,5 +1,5 @@
 /*
- * The Christmas tree of Tom the desktop cat: `mellagui-tom --tree`, a small pet-kind window (app id "mellagui.tree") on the right end of the dock from the
+ * The Christmas tree of Tom the desktop cat: `mellagui-tom --tree`, a small pet-kind window (app id "mellagui.tree") on the floor right of the dock from the
  * 1st of December to the 6th of January. The cats start it and keep it alive; between it and them there are only files beside each other in
  * $XDG_RUNTIME_DIR, all named mellagui-tree.$WAYLAND_DISPLAY.KIND:
  *   alive   touched by the cats every few seconds; the tree goes when nobody has for TREE_ALIVE_S
@@ -23,7 +23,8 @@
 
 bool tree_season(void);                                         /* is it the time of the year ($MELLAGUI_TOM_DATE = "MM-DD" instead of today) */
 bool tree_path(char *out, size_t n, const char *kind);
-int tree_left(float span, float dock_x1, float *z);             /* where the window's left edge is along the floor, and how high it stands */
+/* Where the window's left edge is along the floor, and how high it stands. `room` = the setting tom-tree: a free place on the floor, < 0 there is none. */
+int tree_left(float span, float dock_x1, int room, float *z);
 int tree_main(void);
 
 #endif

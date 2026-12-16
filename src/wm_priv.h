@@ -292,6 +292,7 @@ struct lm_wm {
     uint64_t nap_not_before;            /* a cat that was taken off the work does not come back before this */
     bool pet_env_down;                  /* a press on the envelope a cat carries: its release is nobody's */
     int pet_span;                       /* the floor's width they were told last */
+    int tree_x;                         /* `tom-tree` as told last */
     int hunt_hole;                      /* where the mouse hole is (the middle, from the floor's left end), -1 none; set while the hunt is on */
     uint32_t hole_spawned;              /* when the hole's program was started last (ms) */
     bool pet_hunt;                      /* the mouse hunt is on (the cat's menu): mice are let out one at a time */

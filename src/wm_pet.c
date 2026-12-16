@@ -394,6 +394,25 @@ static void wobble_offset(const struct lm_wm *wm, const struct lm_window *on, in
     *dy = (int32_t)lroundf(y0 + (y1 - y0) * f);
 }
 
+/* How far over the floor the window's bottom edge is when the program says `z`. Every program draws its feet a little above its window's bottom edge (the
+ * cat's paws 14 px, the mice and their hole 8, the tree 2): on the floor the cats and the mice stand that much lower, so all of them are on one line; on the
+ * way up (to the dock, in a jump) the difference goes. */
+static int32_t pet_bottom(const struct wm_pet *pet, int32_t z)
+{
+    int sink = pet->tree || pet->disco ? 0 : pet->mouse || pet->hole ? 4 : 10;
+    z = LM_MAX(z, 0);
+    return z - LM_MAX(sink - z / 4, 0);
+}
+
+/* And back: the `z` that puts a window where this one is (one that was carried there), or he would jump by the sink when he is let go. */
+static int32_t pet_height(const struct wm_pet *pet, int32_t bottom)
+{
+    int32_t z = 0;
+    while (pet_bottom(pet, z) < bottom && z < 64)
+        z++;
+    return z < 64 ? z : bottom;
+}
+
 /* Puts the window where it belongs: from the floor's left end and above the floor, or from the corner of the window he stands on. */
 static void pet_put(struct lm_wm *wm, struct lm_window *w)
 {
@@ -434,10 +453,7 @@ static void pet_put(struct lm_wm *wm, struct lm_window *w)
         return;                                                     /* (his window has gone: he stays where he was until the program says) */
     } else {
         x = fx + LM_CLAMP(pet->x, -w->width / 2, LM_MAX(fw - w->width / 2, 0));         /* (his middle stays on the screen) */
-        /* every program draws its feet a little above its window's bottom edge (the cat's paws 14 px, the mice and their hole 8, the tree 2): on the floor the
-         * cats and the mice stand that much lower, so all of them are on one line; on the way up (to the dock, in a jump) the difference goes */
-        int sink = pet->tree || pet->disco ? 0 : pet->mouse || pet->hole ? 4 : 10;
-        y = fy - w->height - LM_MAX(pet->y, 0) + LM_MAX(sink - LM_MAX(pet->y, 0) / 4, 0);
+        y = fy - w->height - pet_bottom(pet, pet->y);
     }
     if (x == w->x && y == w->y)
         return;
@@ -483,7 +499,7 @@ static void pet_tell(struct lm_wm *wm, struct lm_window *w, bool held)
 {
     int32_t fx, fw, fy;
     if (floor_of(wm, &fx, &fw, &fy))
-        lm_menu_held(wm->srv, w->surface->resource->client, held, w->x - fx, fy - (w->y + w->height));
+        lm_menu_held(wm->srv, w->surface->resource->client, held, w->x - fx, pet_height(WIN(w)->pet, fy - (w->y + w->height)));
 }
 
 static void pet_carry(struct lm_wm *wm, struct lm_window *w, double px, double py)
@@ -515,7 +531,7 @@ static void pet_let_go(struct lm_wm *wm)
         return;
     pet->on = pet->on_next = 0;
     pet->x = w->x - fx;
-    pet->y = fy - (w->y + w->height);
+    pet->y = pet_height(pet, fy - (w->y + w->height));
     pet_tell(wm, w, false);
 }
 

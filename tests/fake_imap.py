@@ -17,6 +17,7 @@ The mailbox lives in memory and is shared by the connections. Environment:
     FAKE_IMAP_DELIVER=DIR             new mail: a file put into DIR goes into INBOX at the next NOOP, or at once during IDLE
     FAKE_IMAP_NOIDLE=1                no IDLE capability
     FAKE_IMAP_FOLDERS=A,A/b,C         more empty folders (the delimiter is /)
+    FAKE_IMAP_DELAY_MS=N              every command waits N ms before it is answered (a server that is far away)
 """
 import base64
 import os
@@ -36,6 +37,7 @@ LOG = os.environ.get('FAKE_IMAP_LOG')
 COUNT = int(os.environ.get('FAKE_IMAP_COUNT', '6'))
 CHUNK = int(os.environ.get('FAKE_IMAP_CHUNK', '0'))
 DROP_AFTER = int(os.environ.get('FAKE_IMAP_DROP_AFTER', '0'))
+DELAY = int(os.environ.get('FAKE_IMAP_DELAY_MS', '0')) / 1000
 LOCK = threading.RLock()
 
 
@@ -200,6 +202,8 @@ class H(socketserver.StreamRequestHandler):
                     self.out(done)
                     continue
                 return
+            if DELAY:
+                time.sleep(DELAY)
             with LOCK:
                 try:
                     done = self.dispatch(tag, verb, args)

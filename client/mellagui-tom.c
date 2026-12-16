@@ -253,7 +253,7 @@ static void brain_init(struct brain *b, uint32_t seed, float span)
 static float floor_under(const struct brain *b)
 {
 	float mid = b->x + TOM_W * 0.5f;
-	if (b->dock_top <= PAWS_UP || mid < b->dock_x0 - 20.0f || mid > b->dock_x1 + 20.0f)
+	if (b->dock_top <= PAWS_UP || mid < b->dock_x0 || mid > b->dock_x1)
 		return 0.0f;
 	return b->dock_top - PAWS_UP;
 }

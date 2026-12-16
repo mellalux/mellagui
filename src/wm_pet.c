@@ -434,7 +434,10 @@ static void pet_put(struct lm_wm *wm, struct lm_window *w)
         return;                                                     /* (his window has gone: he stays where he was until the program says) */
     } else {
         x = fx + LM_CLAMP(pet->x, -w->width / 2, LM_MAX(fw - w->width / 2, 0));         /* (his middle stays on the screen) */
-        y = fy - w->height - LM_MAX(pet->y, 0);
+        /* every program draws its feet a little above its window's bottom edge (the cat's paws 14 px, the mice and their hole 8, the tree 2): on the floor the
+         * cats and the mice stand that much lower, so all of them are on one line; on the way up (to the dock, in a jump) the difference goes */
+        int sink = pet->tree || pet->disco ? 0 : pet->mouse || pet->hole ? 4 : 10;
+        y = fy - w->height - LM_MAX(pet->y, 0) + LM_MAX(sink - LM_MAX(pet->y, 0) / 4, 0);
     }
     if (x == w->x && y == w->y)
         return;
@@ -894,6 +897,9 @@ bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
         return false;
     if (WIN(w)->pet->tree) {                        /* the present under the tree: nothing to pick up */
         wm->pet_env_down = true;
+        double tx, ty;                              /* (where on it: the tree has parcels side by side) */
+        lm_seat_pointer_position(wm->srv->seat, &tx, &ty);
+        lm_menu_pointer(wm->srv, w->surface->resource->client, (int32_t)tx - w->x, (int32_t)ty - w->y, true);
         lm_menu_grip(wm->srv, w->surface->resource->client, 2);
         return true;
     }

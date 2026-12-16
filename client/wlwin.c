@@ -727,6 +727,8 @@ static void menu_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_a
         w->ops->caught(w, args[0].i);
     if (op == LM_MELLAGUI_MENU_V1_EVT_GRIP && w->ops->grip)
         w->ops->grip(w, args[0].i);
+    if (op == LM_MELLAGUI_MENU_V1_EVT_MAIL && w->ops->mail)
+        w->ops->mail(w, args[0].i);
     if (op == LM_MELLAGUI_MENU_V1_EVT_HELD && w->ops->held)
         w->ops->held(w, args[0].i != 0, args[1].i, args[2].i);
     if (op == LM_MELLAGUI_MENU_V1_EVT_LOOK) {
@@ -817,6 +819,13 @@ void wlwin_tail_self(struct wlwin *w, const char *list)
     WLC_SEND(w->c, w->menu, LM_MELLAGUI_MENU_V1_REQ_TAIL, { .o = w->surface }, { .s = list });
 }
 
+void wlwin_envelope_self(struct wlwin *w, int x, int y, int width, int height)
+{
+    if (!w->menu || w->menu_ver < 8 || !w->surface)
+        return;
+    WLC_SEND(w->c, w->menu, LM_MELLAGUI_MENU_V1_REQ_ENVELOPE, { .o = w->surface }, { .i = x }, { .i = y }, { .i = width }, { .i = height });
+}
+
 void wlwin_perch_self(struct wlwin *w, int on)
 {
     if (!w->menu || w->menu_ver < 3 || !w->surface)
@@ -892,7 +901,7 @@ static void registry_event(struct wlc *c, uint32_t id, uint32_t op, const union 
         w->out_id[w->nout] = oid;
         w->out_scale[w->nout++] = 1;
     } else if (!strcmp(iface, "mellagui_menu_v1"))
-        w->menu = wlc_bind(c, w->registry, name, &lm_mellagui_menu_v1_interface, w->menu_ver = LM_MIN(ver, 7u), menu_event, w);
+        w->menu = wlc_bind(c, w->registry, name, &lm_mellagui_menu_v1_interface, w->menu_ver = LM_MIN(ver, 8u), menu_event, w);
     else if (!strcmp(iface, "zwp_pointer_constraints_v1"))
         w->pconstraints = wlc_bind(c, w->registry, name, &lm_zwp_pointer_constraints_v1_interface, 1, NULL, w);
     else if (!strcmp(iface, "zwp_relative_pointer_manager_v1"))

@@ -49,6 +49,8 @@ struct wlwin_ops {
     void (*held)(struct wlwin *w, bool on, int x, int y);
     /* Optional: mellagui_menu_v1 `grip` (only mellagui-tom): how the hold that begins takes him, 0 the scruff, 1 the tail. */
     void (*grip)(struct wlwin *w, int how);
+    /* Optional: mellagui_menu_v1 `mail` (only mellagui-tom): he carries a letter (0xRRGGBB, its seal) or no longer (-1). */
+    void (*mail)(struct wlwin *w, int rgb);
     /* Optional: mellagui_menu_v1 `pointer` (only mellagui-tom is sent it). */
     void (*pet_pointer)(struct wlwin *w, int x, int y, bool over);
     /* Optional: mellagui_menu_v1 `crowd` (the cats for a mouse, the mice for a cat) and `caught` (only mellagui-tom). */
@@ -190,6 +192,7 @@ void wlwin_input_rects(struct wlwin *w, const int (*r)[4], int n);
 void wlwin_catch_self(struct wlwin *w);                  /* mellagui_menu_v1 `catch` (menu.h): he pounced, did he get a mouse? */
 void wlwin_perch_self(struct wlwin *w, int on);
 void wlwin_tail_self(struct wlwin *w, const char *list); /* mellagui_menu_v1 `tail` (menu.h): where the tail is, "x,y,w,h;..." surface pixels */          /* mellagui_menu_v1 `perch` (menu.h): applied with the next wlwin_place_self */
+void wlwin_envelope_self(struct wlwin *w, int x, int y, int width, int height);   /* mellagui_menu_v1 `envelope` (menu.h); width 0: none */
 void wlwin_move(struct wlwin *w, uint32_t serial);
 void wlwin_resize(struct wlwin *w, uint32_t serial, uint32_t edges);
 

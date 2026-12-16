@@ -125,6 +125,10 @@ struct wm_pet {
     int32_t tail[LM_PET_TAIL_MAX][4];   /* where his tail is in the window (`tail`: x, y, w, h, surface pixels) */
     int ntail;
     bool by_tail;                       /* held: by the tail (LM_PET_TAIL_X/Y at the pointer), not by the scruff */
+    uint32_t mail_uid;                  /* a letter he carries in his mouth: its UID (0 = none), its account, */
+    int mail_acct;
+    int32_t mail_left;                  /* ... how long he still carries it, ms of being seen */
+    int32_t env[4];                     /* ... and where its envelope is in the window (`envelope`: x, y, w, h; w = 0 not to be seen) */
 };
 
 static struct wm_pet *pet_of(struct lm_window *w)
@@ -134,7 +138,7 @@ static struct wm_pet *pet_of(struct lm_window *w)
     return WIN(w)->pet;
 }
 
-/* The cats on the screen, the lowest first (as they are painted). */
+/* The cats on the screen, the lowest first (as they are painted); the disco ball last: it is over every cat and mouse. */
 static int pets(const struct lm_wm *wm, struct lm_window **out)
 {
     int n = 0;
@@ -142,6 +146,13 @@ static int pets(const struct lm_wm *wm, struct lm_window **out)
     lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link)
         if (n < PET_ALL && w->mapped && win_is_pet(w) && WIN(w)->pet && !WIN(w)->pet->refused)
             out[n++] = w;
+    for (int i = 0; i + 1 < n; i++)
+        if (WIN(out[i])->pet->disco) {
+            struct lm_window *ball = out[i];
+            memmove(out + i, out + i + 1, sizeof(out[0]) * (size_t)(n - i - 1));
+            out[n - 1] = ball;
+            break;
+        }
     return n;
 }
 
@@ -554,7 +565,7 @@ void pet_pointer(struct lm_wm *wm, const struct lm_pick *pick)
     for (int i = n - 1; i >= 0; i--) {                              /* the top one first: only one is stroked */
         struct lm_window *w = all[i];
         struct wm_pet *pet = WIN(w)->pet;
-        if (wm->pet_held == w || !pet->own || !pet_shown(wm, w))
+        if (wm->pet_held == w || !pet->own || pet->disco || !pet_shown(wm, w))     /* (a cat behind the ball is still stroked) */
             continue;
         bool over = !wm->pet_held && !taken && pet_under(wm, w, pick, PET_STROKE_REACH), changed = over != pet->ptr_over;
         taken = taken || over;
@@ -590,11 +601,91 @@ static void pet_to_top(struct lm_wm *wm, struct lm_window *w)
     damage_frame(wm, w);
 }
 
+/* ---- the mail he brings ------------------------------------------------------------------------------------------------- */
+
+#define PET_MAIL_MS 180000              /* he carries a letter this long (of being seen), then lets it be */
+
+static void pet_mail_drop(struct lm_wm *wm, struct lm_window *w)
+{
+    struct wm_pet *pet = WIN(w)->pet;
+    if (!pet->mail_uid)
+        return;
+    pet->mail_uid = 0;
+    pet->env[2] = 0;
+    lm_menu_mail(wm->srv, w->surface->resource->client, -1);
+}
+
+/* A card for a new letter came up: one cat takes it in his mouth (the one who has a letter already, else the first). */
+void pet_mail(struct lm_wm *wm, int acct, uint32_t uid, uint32_t rgb)
+{
+    struct lm_window *all[PET_ALL], *cat = NULL;
+    for (int i = 0, n = pets(wm, all); i < n; i++) {
+        struct wm_pet *pet = WIN(all[i])->pet;
+        if (!pet->own || pet->mouse || pet->hole || pet->disco)
+            continue;
+        if (pet->mail_uid) {
+            cat = all[i];
+            break;
+        }
+        if (!cat)
+            cat = all[i];
+    }
+    if (!cat || !uid)
+        return;
+    struct wm_pet *pet = WIN(cat)->pet;
+    pet->mail_uid = uid;
+    pet->mail_acct = acct;
+    pet->mail_left = PET_MAIL_MS;
+    lm_menu_mail(wm->srv, cat->surface->resource->client, (int32_t)(rgb ? rgb & 0xffffff : 0xd0453a));
+}
+
+/* The letter is being opened some other way (its card was clicked): the cat lets go of it. */
+void pet_mail_opened(struct lm_wm *wm, int acct, uint32_t uid)
+{
+    struct lm_window *all[PET_ALL];
+    for (int i = 0, n = pets(wm, all); i < n; i++)
+        if (WIN(all[i])->pet->mail_uid == uid && WIN(all[i])->pet->mail_acct == acct)
+            pet_mail_drop(wm, all[i]);
+}
+
+void lm_wm_envelope_surface(struct lm_wm *wm, struct lm_surface *surface, int32_t x, int32_t y, int32_t width, int32_t height)
+{
+    struct lm_window *w;
+    lm_list_for_each(w, &wm->windows, link) {
+        if (w->surface != surface || !win_is_pet(w) || !pet_of(w))
+            continue;
+        int32_t *e = WIN(w)->pet->env;
+        bool ok = width > 0 && height > 0 && width <= 4096 && height <= 4096 && x >= -4096 && x <= 4096 && y >= -4096 && y <= 4096;
+        e[0] = ok ? x : 0;
+        e[1] = ok ? y : 0;
+        e[2] = ok ? width : 0;
+        e[3] = ok ? height : 0;
+    }
+}
+
+/* A left press on the envelope opens the letter instead of picking the cat up. */
+static bool pet_mail_press(struct lm_wm *wm, struct lm_window *w)
+{
+    struct wm_pet *pet = WIN(w)->pet;
+    double px, py;
+    lm_seat_pointer_position(wm->srv->seat, &px, &py);
+    int32_t ox, oy;
+    win_origin(w, &ox, &oy);
+    double lx = px - ox - pet->env[0], ly = py - oy - pet->env[1];
+    if (!pet->mail_uid || pet->env[2] <= 0 || lx < -4 || ly < -4 || lx >= pet->env[2] + 4 || ly >= pet->env[3] + 4)
+        return false;
+    wm->pet_env_down = true;
+    note_open_mail(wm, pet->mail_acct, pet->mail_uid);
+    return true;
+}
+
 bool pet_press(struct lm_wm *wm, const struct lm_pick *pick)
 {
     struct lm_window *w = wm->pet_held || wm->grab_kind != GRAB_NONE ? NULL : pet_hit(wm, pick, false);       /* (to be picked up he must be hit) */
     if (!w)
         return false;
+    if (pet_mail_press(wm, w))
+        return true;
     double px, py;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);
     wm->pet_grab.ops = &pet_grab_ops;
@@ -959,6 +1050,8 @@ static void pet_tick(void *data)
             next = 33;
         }
         pet_put(wm, w);
+        if (pet->mail_uid && !hidden && (pet->mail_left -= (int32_t)next) <= 0)
+            pet_mail_drop(wm, w);
         if (pet->ptr_dirty && wm->pet_held != w)
             pet_pointer_send(wm, w, lm_now_msec32());
         crowd_send(wm, w, all, n);

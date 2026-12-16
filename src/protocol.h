@@ -155,7 +155,7 @@ extern const struct lm_interface lm_mellagui_tray_item_v1_interface;
 #define LM_MELLAGUI_SETTINGS_V1_VERSION        1
 #define LM_MELLAGUI_CAPTURE_V1_VERSION         1
 #define LM_MELLAGUI_TRAY_V1_VERSION            4
-#define LM_MELLAGUI_MENU_V1_VERSION            7
+#define LM_MELLAGUI_MENU_V1_VERSION            8
 
 /* ---- wl_display (version 1) ------------------------------------------------- */
 enum {
@@ -706,6 +706,7 @@ enum {
     LM_MELLAGUI_MENU_V1_REQ_PERCH = 5,         /* "oi" since 3: what Tom's window stands on (see menu.h) */
     LM_MELLAGUI_MENU_V1_REQ_CATCH = 6,         /* "o" since 5: Tom's window says he has pounced: did he get a mouse? (see menu.h) */
     LM_MELLAGUI_MENU_V1_REQ_TAIL = 7,          /* "os" since 7: where Tom's tail is in his window, to be taken by (see menu.h) */
+    LM_MELLAGUI_MENU_V1_REQ_ENVELOPE = 8,      /* "oiiii" since 8: where the envelope Tom carries is in his window (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_CHOSEN = 0,        /* "i" the entry */
     LM_MELLAGUI_MENU_V1_EVT_CLOSED = 1,        /* "" the menu went away without a choice */
     LM_MELLAGUI_MENU_V1_EVT_LEDGES = 2,        /* "s" since 3: the window tops Tom can stand on (see menu.h) */
@@ -714,6 +715,7 @@ enum {
     LM_MELLAGUI_MENU_V1_EVT_CROWD = 5,         /* "s" since 5: the cats (to a mouse) or the mice (to a cat) on the screen (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_CAUGHT = 6,        /* "i" since 5: Tom caught a mouse; how many he has caught (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_LOOK = 7,          /* "u" since 6: the theme or the sizes changed: read [theme] / [windows] again (see menu.h) */
+    LM_MELLAGUI_MENU_V1_EVT_MAIL = 9,          /* "i" since 8: Tom carries a letter (0xRRGGBB, its seal) or no longer (-1) (see menu.h) */
     LM_MELLAGUI_MENU_V1_EVT_GRIP = 8,          /* "i" since 7: how Tom is held, sent before the first `held` of a hold: 0 the scruff, 1 the tail (see menu.h) */
 };
 

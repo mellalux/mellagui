@@ -540,6 +540,7 @@ static const struct lm_message mellagui_menu_requests[] = {
     MSG("perch", "oi", 3, TY(&lm_wl_surface_interface, NULL)),
     MSG("catch", "o", 5, TY(&lm_wl_surface_interface)),
     MSG("tail", "os", 7, TY(&lm_wl_surface_interface, NULL)),
+    MSG("envelope", "oiiii", 8, TY(&lm_wl_surface_interface, NULL, NULL, NULL, NULL)),
 };
 static const struct lm_message mellagui_menu_events[] = {
     MSG("chosen", "i", 1, NULL),
@@ -551,8 +552,9 @@ static const struct lm_message mellagui_menu_events[] = {
     MSG("caught", "i", 5, NULL),
     MSG("look", "u", 6, NULL),
     MSG("grip", "i", 7, NULL),
+    MSG("mail", "i", 8, NULL),
 };
-DEFINE_IFACE(lm_mellagui_menu_v1_interface, "mellagui_menu_v1", 7, mellagui_menu_requests, mellagui_menu_events);
+DEFINE_IFACE(lm_mellagui_menu_v1_interface, "mellagui_menu_v1", 8, mellagui_menu_requests, mellagui_menu_events);
 
 /* ---- mellagui_tray_v1 ---------------------------------------------------------------- */
 static const struct lm_message mellagui_tray_requests[] = {

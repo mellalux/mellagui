@@ -50,11 +50,16 @@ bool tree_path(char *out, size_t n, const char *kind)
 	return k > 0 && (size_t)k < n;
 }
 
-int tree_left(float span, float dock_x1, float *z)
+int tree_left(float span, float dock_x1, int room, float *z)
 {
-	float x = dock_x1 > 0.0f ? dock_x1 - TREE_W + 30.0f : span - TREE_W - 30.0f;
-	if (dock_x1 <= 0.0f)
+	float x = span - TREE_W - 30.0f;
+	if (room >= 0 || dock_x1 <= 0.0f) {
+		if (room >= 0)
+			x = (float)room;
 		*z = 0.0f;
+	} else {
+		x = dock_x1 - TREE_W + 30.0f;   /* no room beside it: up on its right end */
+	}
 	return (int)LM_CLAMP(x, 0.0f, LM_MAX(span - TREE_W, 0.0f));
 }
 
@@ -77,6 +82,7 @@ struct tree {
 	struct wlwin win;
 	uint32_t settings;
 	float span, dock_x1, dock_top;
+	int room;                       /* the setting tom-tree */
 	struct bauble b[BAUBLES];
 	int gift;
 	bool boxed;                     /* a cat sits in the box: it draws it */
@@ -276,7 +282,9 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 	struct tree *t = data;
 	if (op != LM_MELLAGUI_SETTINGS_V1_EVT_VALUE || !args[0].s || !args[1].s)
 		return;
-	if (!strcmp(args[0].s, "tom-span")) {
+	if (!strcmp(args[0].s, "tom-tree")) {
+		t->room = atoi(args[1].s);
+	} else if (!strcmp(args[0].s, "tom-span")) {
 		t->span = (float)atoi(args[1].s);
 	} else if (!strcmp(args[0].s, "tom-dock")) {
 		int x0 = 0, x1 = 0, top = 0;
@@ -365,6 +373,7 @@ int tree_main(void)
 		t.bat_nsec = st.st_mtim.tv_nsec;
 	}
 	t.win.data = &t;
+	t.room = -1;
 	wlwin_argb();
 	if (wlwin_connect(&t.win, "mellagui-tree", &ops, &t) < 0)
 		return 1;
@@ -426,7 +435,7 @@ int tree_main(void)
 			b->px = LM_CLAMP(b->px, 8.0f, TREE_W - 8.0f);
 		}
 		float z = t.dock_top;
-		int x = tree_left(t.span, t.dock_x1, &z);
+		int x = tree_left(t.span, t.dock_x1, t.room, &z);
 		if (t.span > 1.0f && (x != placed || (int)z != placed_z)) {
 			placed = x;
 			placed_z = (int)z;

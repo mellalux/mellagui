@@ -1014,6 +1014,51 @@ static void pet_open_hole(struct lm_wm *wm)
     wm->hole_spawned = lm_now_msec32();
 }
 
+#define TREE_WIDE 180                   /* the Christmas tree's window (client/tomtree.h: TREE_W, TREE_H) */
+#define TREE_HIGH 224
+
+/* Where the Christmas tree has room on the floor (its window's left edge, from the floor's left end): clear of the dock and of the desktop gadgets, as near
+ * the dock's right end as there is (without a dock: the right corner). -1 nowhere. */
+int lm_wm_tom_tree(const struct lm_wm *wm)
+{
+    int32_t fx, fw, fy;
+    if (!wm || !floor_of(wm, &fx, &fw, &fy))
+        return -1;
+    struct { int a, b; } taken[24];
+    int n = 0, x0 = 0, x1 = 0;
+    struct lm_output *o = dock_output(wm);
+    if (o) {                                            /* where the dock is, out or hidden: the tree does not jump as it comes and goes */
+        struct dock_geo g;
+        dock_geometry(o, &g);
+        x0 = g.strip.x - o->x;
+        x1 = x0 + g.strip.w;
+    }
+    if (x1 > x0) {
+        taken[n].a = x0;
+        taken[n++].b = x1;
+    }
+    int want = n ? x1 + 2 : fw - TREE_WIDE - 30;
+    struct lm_window *w;
+    lm_list_for_each(w, &((struct lm_wm *)wm)->windows, link)
+        if (n < 24 && win_is_gadget(w) && shown_here(wm, w)) {
+            struct lm_rect r = frame_outer(w);
+            if (r.y + r.h > fy - TREE_HIGH && r.y < fy) {
+                taken[n].a = r.x - fx;
+                taken[n++].b = r.x + r.w - fx;
+            }
+        }
+    int best = -1;
+    for (int i = -1; i < 2 * n; i++) {
+        int x = i < 0 ? want : i & 1 ? taken[i / 2].a - TREE_WIDE - 2 : taken[i / 2].b + 2;
+        bool ok = x >= 0 && x + TREE_WIDE <= fw;
+        for (int k = 0; k < n && ok; k++)
+            ok = x + TREE_WIDE <= taken[k].a || x >= taken[k].b;
+        if (ok && (best < 0 || abs(x - want) < abs(best - want)))
+            best = x;
+    }
+    return best;
+}
+
 int lm_wm_tom_hole(const struct lm_wm *wm)
 {
     return wm ? wm->hunt_hole : -1;
@@ -1268,6 +1313,13 @@ static void pet_tick(void *data)
         if (pet->ptr_dirty && wm->pet_held != w)
             pet_pointer_send(wm, w, lm_now_msec32());
         crowd_send(wm, w, all, n);
+    }
+    if (count_trees(wm) && wm->grab_kind == GRAB_NONE) {                /* a gadget came, went or was put elsewhere: the tree may have to move */
+        int at = lm_wm_tom_tree(wm);
+        if (at != wm->tree_x) {
+            wm->tree_x = at;
+            lm_settings_changed(wm->srv->settings);
+        }
     }
     hunt_step(wm);
     nap_step(wm, all, n);

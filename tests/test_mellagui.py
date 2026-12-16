@@ -44323,6 +44323,24 @@ class TestTom(Base):
         c.cmd('settings tom 0')                             # the cats go, and the tree after them
         self.assertTrue(self.wait(lambda: not tree(), 25.0))
 
+    def test_the_christmas_tree_stays_put_when_an_autohiding_dock_goes_and_comes(self):
+        conf = os.path.join(tmp, 'tomtreedock.conf')
+        with open(conf, 'w') as f:
+            f.write('[dock]\nautohide = yes\n')
+        p, c, stop = self.private_compositor('tomtreedock', '--size', '1100x900', '--config', conf)
+
+        def told(key):
+            c.cmd('setting ' + key)
+            return c.last
+        c.abs(500, 300)
+        self.assertTrue(self.wait(lambda: told('tom-dock') == 'ok 0,0,0'), told('tom-dock'))            # hidden
+        hidden = told('tom-tree')
+        c.abs(550, 899)
+        self.assertTrue(self.wait(lambda: told('tom-dock') != 'ok 0,0,0'), told('tom-dock'))            # out
+        self.assertEqual(told('tom-tree'), hidden)
+        x0, x1, top = (int(v) for v in told('tom-dock')[3:].split(','))
+        self.assertEqual(hidden, 'ok %d' % (x1 + 2))                                                    # beside it either way
+
     def test_he_dances_to_the_beat_of_what_plays_and_stops_with_it(self):
         dump = os.path.join(tmp, 'tomd.state')
         d = os.path.join(tmp, 'tomd.d')

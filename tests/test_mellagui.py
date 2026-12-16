@@ -27182,6 +27182,61 @@ esac
         self.assertGreaterEqual(len(kept), 3)                           # the list and two letters
         self.assertEqual(set(kept), {0})
 
+    def close_mail(self, p):
+        p.kill()
+        p.wait()
+        end = time.time() + 5
+        while time.time() < end and any(w['app_id'] == 'mellagui.mail' for w in ctl.windows()['windows']):
+            time.sleep(0.05)
+        os.unlink(self.dump)
+
+    def test_the_inbox_comes_first_and_only_what_is_new_is_fetched(self):
+        import imaplib
+        p = self.launch()
+        self.online()
+        self.wait(lambda s: s['search']['stale'] == '0' and len(s['msgs']) == 6)
+        log = open(self.log).read()
+        self.assertLess(log.index('SELECT'), log.index('STATUS') if 'STATUS' in log else len(log), log)     # the letters before the folders' counts
+        self.close_mail(p)
+        other = imaplib.IMAP4('127.0.0.1', self.port)                  # another program, while Mail is closed: one letter goes, one is read, one comes
+        other.login('"test"', 'secret')
+        other.select('INBOX')
+        other.uid('STORE', '100', '+FLAGS.SILENT', '(\\Deleted)')
+        other.expunge()
+        other.uid('STORE', '101', '+FLAGS.SILENT', '(\\Seen)')
+        other.append('INBOX', None, None, b'From: late@example.com\r\nSubject: Came later\r\nDate: Sun, 6 Jul 2003 10:00:00 +0000\r\n\r\nHi\r\n')
+        other.logout()
+        open(self.log, 'w').close()
+        self.launch(again=True)
+        st = self.wait(lambda s: s['search']['stale'] == '0' and s['state']['loading'] == '0' and any(m['subject'] == 'Came later' for m in s['msgs']))
+        subjects = [m['subject'] for m in st['msgs']]
+        self.assertEqual(len(subjects), 6, subjects)
+        self.assertNotIn('Hello there', subjects)
+        headers = self.requests('HEADER.FIELDS')
+        self.assertEqual(len(headers), 1, headers)
+        self.assertIn('UID FETCH 106 (', headers[0])
+
+    def test_the_kept_letters_are_up_before_the_login_is_over(self):
+        p = self.launch(FAKE_IMAP_DELAY_MS='900')
+        self.wait_for(lambda s: s.get('search', {}).get('stale') == '0' and len(s.get('msgs', [])) == 6)
+        self.close_mail(p)
+        open(self.log, 'w').close()
+        self.launch(again=True)
+        self.wait_for(lambda s: s.get('search', {}).get('stale') == '1' and len(s.get('msgs', [])) == 6)
+        self.assertNotIn('LIST', open(self.log).read())                 # (the server has not even been asked for the folders)
+        self.wait_for(lambda s: s.get('search', {}).get('stale') == '0' and s.get('state', {}).get('loading') == '0' and len(s.get('msgs', [])) == 6)
+        self.assertFalse(self.requests('HEADER.FIELDS'))                # nothing was new
+
+    def wait_for(self, f, secs=30.0):
+        end = time.time() + secs
+        st = {}
+        while time.time() < end:
+            st = self.state()
+            if f(st):
+                return st
+            time.sleep(0.05)
+        self.fail('never: %r' % (st,))
+
     def test_contacts_are_remembered_offered_and_imported(self):
         sp = self.smtp()
         self.launch(extra=self.smtp_conf(sp), size='900x470')     # (the dock would cover the card's buttons)

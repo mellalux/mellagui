@@ -145,6 +145,8 @@ struct app {
     unsigned gen;                       /* grows with every choice of a folder: an answer of an earlier one is thrown away */
     int64_t last_noop, last_counts;
     bool did_ready;
+    bool early;                         /* the kept folders and letters are shown while the login is still going */
+    bool counts_due;                    /* the folders' unread counts are asked for once nothing else waits */
     struct oauth oa;                    /* a Microsoft sign-in or refresh that is going on */
     bool oa_remember, oa_url_hover;
     bool oa_silent;                     /* the running refresh is a renewal of a token that is in use: nothing is shown, nothing reconnects */
@@ -1130,6 +1132,106 @@ static void on_headers(struct imap *im, bool ok, const char *text, const struct 
     free(c);
 }
 
+/* The kept list has been made the same as the server's newest letters from number `lo` up. */
+static void sync_done(struct app *a, long lo)
+{
+    a->loading = false;
+    a->stale = false;
+    a->lo_seq = lo;
+    a->msel = a->cur_uid ? find_uid(a, a->cur_uid) : -1;
+    if (a->cur_uid && a->msel < 0)
+        clear_current(a);                                       /* (it is not there any more) */
+    else if (a->msel >= 0)
+        mark_opened(a, a->msel);
+    int pend = a->pend_uid && a->feed < 0 ? find_uid(a, a->pend_uid) : -1;
+    cache_save(a);
+    if (a->pend_uid && a->feed < 0) {
+        if (pend >= 0) {
+            a->pend_uid = 0;
+            open_message(a, pend);
+        } else if (!a->found && a->g_q[0]) {
+            snprintf(a->s_text, sizeof(a->s_text), "%s", a->g_q);
+            a->s_open = true;
+            search_run(a);
+        } else {
+            a->pend_uid = 0;
+        }
+    }
+    rules_run(a, false);
+}
+
+static void on_missing(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    struct ctx *c = ud;
+    struct app *a = c->a;
+    if (c->gen == a->gen) {
+        if (ok) {
+            add_messages(a, r);
+            sync_done(a, c->aux);
+        } else {
+            a->loading = false;
+            say(a, "Could not read the list: %s", text);
+        }
+        a->win.redraw = true;
+    }
+    free(c);
+}
+
+/* The UIDs and flags of the newest letters, to hold against the kept list: what is gone leaves it, the flags are taken, and only the letters it does not
+ * have are asked for with their headers. */
+static void on_sync(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
+{
+    (void)im;
+    (void)text;
+    struct ctx *c = ud;
+    struct app *a = c->a;
+    if (c->gen != a->gen) {
+        free(c);
+        return;
+    }
+    bool *there = calloc((size_t)a->nms + 1, sizeof(bool));
+    char set[PAGE_MSGS * 11 + 16];
+    size_t at = 0;
+    int missing = 0, got = 0;
+    for (int i = 0; ok && there && i < r->n; i++) {
+        struct imap_msg m;
+        if (!imap_msg_from(r->line[i], &m))
+            continue;
+        if (m.uid) {
+            got++;
+            int k = find_uid(a, m.uid);
+            if (k >= 0) {
+                there[k] = true;
+                a->ms[k].flags = m.flags;
+            } else if (++missing <= PAGE_MSGS) {
+                at += (size_t)snprintf(set + at, sizeof(set) - at, "%s%u", at ? "," : "", m.uid);
+            }
+        }
+        imap_msg_free(&m);
+    }
+    if (!ok || !there || !got || missing > PAGE_MSGS) {         /* no answer to go by, or nearly all of it is new: the whole page */
+        fetch_range(a, a->exists - PAGE_MSGS + 1, a->exists);
+    } else {
+        int n = 0;
+        for (int i = 0; i < a->nms; i++) {
+            if (there[i])
+                a->ms[n++] = a->ms[i];
+            else
+                imap_msg_free(&a->ms[i]);
+        }
+        a->nms = n;
+        a->msel = -1;
+        if (missing)
+            imap_cmd(&a->im, on_missing, mkctx(a, 0, c->aux), "UID FETCH %s (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO)])", set);
+        else
+            sync_done(a, c->aux);
+    }
+    free(there);
+    a->win.redraw = true;
+    free(c);
+}
+
 static void on_select(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
     (void)im;
@@ -1137,6 +1239,7 @@ static void on_select(struct imap *im, bool ok, const char *text, const struct i
     struct app *a = c->a;
     if (c->gen == a->gen) {
         if (!ok) {
+            a->loading = false;
             say(a, "Could not open the folder: %s", text);
         } else {
             a->exists = imap_reply_exists(r);
@@ -1151,7 +1254,10 @@ static void on_select(struct imap *im, bool ok, const char *text, const struct i
                 a->stale = false;
             }
             a->validity = now;
-            if (a->exists > 0) {
+            if (a->exists > 0 && a->stale && a->nms > 0 && now) {
+                long want = LM_MIN(a->exists, (long)LM_CLAMP(a->nms, PAGE_MSGS, 200)), lo = a->exists - want + 1;
+                imap_cmd(&a->im, on_sync, mkctx(a, 0, (int)LM_MIN(lo, (long)INT_MAX)), "FETCH %ld:%ld (UID FLAGS)", lo, a->exists);
+            } else if (a->exists > 0) {
                 fetch_range(a, a->exists - PAGE_MSGS + 1, a->exists);
             } else {
                 clear_messages(a);
@@ -1168,7 +1274,7 @@ static void on_select(struct imap *im, bool ok, const char *text, const struct i
 
 static void select_folder(struct app *a, int i)
 {
-    if (i < 0 || i >= a->nfo || (a->fo[i].attr & IMAP_F_NOSELECT) || (a->phase != PH_ONLINE && !(a->offline && a->phase == PH_FAILED)))
+    if (i < 0 || i >= a->nfo || (a->fo[i].attr & IMAP_F_NOSELECT) || (a->phase != PH_ONLINE && !(a->offline && a->phase == PH_FAILED) && !(a->early && a->phase == PH_CONNECTING)))
         return;
     a->gen++;
     a->uni = -1;
@@ -1190,9 +1296,9 @@ static void select_folder(struct app *a, int i)
         a->stale = a->nms > 0;
         a->exists = a->nms;
     }
-    if (a->phase != PH_ONLINE) {                                /* no connection: the kept list is all there is */
-        a->loading = false;
-        a->stale = false;
+    if (a->phase != PH_ONLINE) {                                /* no connection (yet): the kept list is all there is */
+        a->loading = a->early;
+        a->stale = a->early;                                    /* (before the login nothing may be changed by it) */
         a->win.redraw = true;
         return;
     }
@@ -1408,12 +1514,17 @@ static void on_list(struct imap *im, bool ok, const char *text, const struct ima
         folder_order_load(a);
         qsort(fo, (size_t)n, sizeof(*fo), folder_cmp);
     }
+    char shown[300] = "";
+    if (a->early && a->fsel >= 0 && a->fsel < a->nfo)
+        snprintf(shown, sizeof(shown), "%s", a->fo[a->fsel].path);
+    a->early = false;
     free(a->fo);
     a->fo = fo;
     a->nfo = n;
     fold_load(a);
     folders_keep(a);
-    ask_counts(a);
+    a->counts_due = true;                                       /* (not before the letters: a STATUS for every folder takes a while) */
+    a->last_counts = now_ms();
     watch_start(a);                                             /* (logged in: the password, if remembered, is in its file) */
     if (again) {                                                /* the folder that was shown stays, where it is still there */
         a->fsel = -1;
@@ -1424,15 +1535,29 @@ static void on_list(struct imap *im, bool ok, const char *text, const struct ima
         if (a->fsel >= 0 || a->feed >= 0)
             return;
     }
-    if (a->feed >= 0)
+    if (a->feed >= 0 || (shown[0] && a->uni >= 0))
         return;
-    int first = 0;
-    for (int i = 0; i < n; i++)
-        if (!(fo[i].attr & IMAP_F_NOSELECT)) {
+    if (shown[0])                                               /* the folder that was up from the kept mail: it stays, with the letter that is open */
+        for (int i = 0; i < n; i++)
+            if (!strcmp(fo[i].path, shown) && !(fo[i].attr & IMAP_F_NOSELECT)) {
+                char q[400];
+                a->fsel = i;
+                a->gen++;
+                a->loading = true;
+                a->loading_body = false;
+                if (imap_quote(fo[i].path, q, sizeof(q)))
+                    imap_cmd(&a->im, on_select, mkctx(a, 0, 0), "SELECT %s", q);
+                a->win.redraw = true;
+                return;
+            }
+    int first = -1;
+    for (int i = 0; i < n && first < 0; i++)
+        if ((fo[i].attr & IMAP_F_INBOX) && !(fo[i].attr & IMAP_F_NOSELECT))
             first = i;
-            break;
-        }
-    select_folder(a, first);
+    for (int i = 0; i < n && first < 0; i++)
+        if (!(fo[i].attr & IMAP_F_NOSELECT))
+            first = i;
+    select_folder(a, LM_MAX(first, 0));
 }
 
 static void compose_open(struct app *a, int mode);
@@ -1868,7 +1993,7 @@ static void open_message(struct app *a, int i)
             show_letter(a, kept, len);
             free(kept);
         } else if (a->phase != PH_ONLINE) {
-            say(a, "This letter is not kept on this computer: it cannot be read without a connection");
+            say(a, a->early ? "Still connecting: this letter can be read in a moment" : "This letter is not kept on this computer: it cannot be read without a connection");
             a->cur_uid = 0;
         } else if (m->size > big_letter()) {                    /* only the beginning: what the words are comes first, the files later */
             a->loading_body = true;
@@ -2742,6 +2867,17 @@ static void start_connect(struct app *a)
         a->phase = PH_CONNECTING;
         a->offline = false;
         a->fail[0] = 0;
+        a->early = false;
+        if (a->feed < 0 && a->uni < 0 && (a->nfo || folders_kept(a))) {      /* what is kept shows at once, the login goes on behind it */
+            int first = -1;
+            for (int i = 0; i < a->nfo && first < 0; i++)
+                if (a->fo[i].attr & IMAP_F_INBOX)
+                    first = i;
+            if (first >= 0) {
+                a->early = true;
+                select_folder(a, first);
+            }
+        }
     }
     snprintf(a->accts_pass[a->acur], sizeof(a->accts_pass[a->acur]), "%s", a->f_pass);
     explicit_bzero(a->f_pass, sizeof(a->f_pass));
@@ -2752,6 +2888,10 @@ static void start_connect(struct app *a)
 static void offline_enter(struct app *a)
 {
     a->offline = false;
+    if (a->early) {                                             /* the kept list was up already: now it is all there is */
+        a->early = false;
+        a->loading = a->stale = false;
+    }
     if (!a->nfo && !folders_kept(a))
         return;
     a->offline = true;
@@ -4380,7 +4520,7 @@ static void paint_reading(struct app *a, const struct lay *L)
     a->editbox = a->hbtn = a->pbtn = a->tpbtn = a->cbtn = a->hbody = (struct box){ 0, 0, 0, 0 };
     memset(a->ivbtn, 0, sizeof(a->ivbtn));
     a->fbar = (struct box){ 0, 0, 0, 0 };
-    bool kept_view = a->offline && a->phase == PH_FAILED;
+    bool kept_view = (a->offline && a->phase == PH_FAILED) || (a->early && a->phase == PH_CONNECTING);
     if (kept_view && (a->cur_uid == 0 || a->msel < 0)) {
         wlwin_text_bold(w, L->rx + 24, L->y0 + 30, "No connection", 1, lm_theme.text_bright, L->rw - 48);
         wlwin_text(w, L->rx + 24, L->y0 + 30 + LM_FONT_H + 10, "What is kept on this computer can be read: choose a folder and a letter.", 1, lm_theme.text_dim, L->rw - 48);
@@ -12084,6 +12224,10 @@ static void watch_connection(struct app *a)
         a->last_noop = now_ms();
         imap_cmd(&a->im, on_list, mkctx(a, 0, 0), "LIST \"\" \"*\"");
         a->win.redraw = true;
+    }
+    if (a->phase == PH_ONLINE && a->counts_due && !imap_busy(&a->im)) {
+        a->counts_due = false;
+        ask_counts(a);
     }
     if (a->phase == PH_ONLINE && !imap_busy(&a->im) && now_ms() - a->last_noop > NOOP_MS)
         look_for_mail(a, false);

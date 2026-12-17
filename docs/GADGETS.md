@@ -32,10 +32,13 @@ built-in cards use a 12 px radius and the palette of `[theme]`).
 
 `~/.config/mellagui/gadgets/NAME.conf` (`$XDG_CONFIG_HOME/mellagui/gadgets`, `$MELLAGUI_GADGET_DIR` replaces the folder). The file name is the
 gadget's name: 1..24 characters `a-z 0-9 - _`. **A file named like one of the four (`clipboard.conf`, `mixer.conf`, `system.conf`, `smart.conf`) replaces that
-gadget's program and size** (`command`, `size`; whether it is on stays the setting's and the shortcut's business), so any of them can be swapped for your own. At most 8 files; the folder is read when the compositor starts.
+gadget's program and size** (`command`, `size`; whether it is on stays the setting's and the shortcut's business), so any of them can be swapped for your own. At most 32 cards besides those four; the folder is read when the compositor starts.
 
     command   = mellagui-gadget text uptime --title Uptime --every 30 -- uptime
     autostart = yes          # default yes; no = started only when it is switched on
+
+`clipboard`, `mixer`, `system` and `smart` are known without a file, but follow the same pattern: their file's `autostart` is their on / off (written when
+the setting or the shortcut changes it; `command` and `size` are optional there).
     size      = 240x120      # the size the card starts with (when it was not moved) and a double click on its title goes back to
 
 * `command` is expanded like a dock button's (`@terminal`, `~/`, `a || b`, bare `mellagui-*` found next to the compositor).

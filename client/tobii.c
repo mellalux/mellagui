@@ -93,6 +93,8 @@ bool tobii_parse_gaze(const uint8_t *p, size_t n, struct tobii_state *s)
         o->dist_mm = col[e][0].v[2];
         if (o->gaze && col[e][5].n == 3) {
             double dx = col[e][5].v[0] - o->x_mm, dy = col[e][5].v[1] - o->y_mm, dz = col[e][5].v[2] - o->dist_mm;
+            o->hit_x_mm = col[e][5].v[0];
+            o->hit_y_mm = col[e][5].v[1];
             o->az = atan2(dx, -dz) * 180 / M_PI;
             o->el = atan2(dy, hypot(dx, dz)) * 180 / M_PI;
         }

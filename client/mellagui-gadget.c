@@ -40,6 +40,7 @@
 #include <unistd.h>
 
 #include "deskcard.h"
+#include "gazering.h"
 #include "tobii.h"
 #include "audio.h"
 #include "eq.h"
@@ -90,6 +91,9 @@ struct app {
     int want_reset;                     /* a double click on the title: `gadget-reset` goes out a few turns after the new (smaller) minimum size was committed */
     uint32_t settings;
     bool screen_off;                    /* the monitors are in standby (the setting `screen-off`) */
+    struct gaze gaze;                   /* the drop of water where the eyes look (gazering.h) */
+    int64_t gaze_ms;
+    struct lm_rect ring_btn, cal_btn;
     bool locked;                        /* the screen is locked (the setting `locked`) */
     double px, py;
     bool in;                            /* the pointer is on the card */
@@ -492,7 +496,7 @@ static int clip_slots_of(const struct app *a)
 
 static struct lm_rect clip_btn(const struct wlwin *w, int k)
 {
-    return lm_rect_make(w->bw - 10 - (3 - k) * (BTN + BTN_GAP) + BTN_GAP, (TITLE_H - BTN) / 2, BTN, BTN);
+    return lm_rect_make(w->bw - 34 - (3 - k) * (BTN + BTN_GAP) + BTN_GAP, (TITLE_H - BTN) / 2, BTN, BTN);
 }
 
 static struct lm_rect clip_slot(const struct wlwin *w, int i)
@@ -851,7 +855,7 @@ static void paint_mixer(struct app *a)
         snprintf(badge, sizeof(badge), "muted");
     else
         snprintf(badge, sizeof(badge), "%d%%", st->volume);
-    pill_badge(w, badge, w->bw - 14, st->mute ? lm_theme.alert : lm_theme.accent);
+    pill_badge(w, badge, w->bw - 36, st->mute ? lm_theme.alert : lm_theme.accent);
     if (st->backend == LM_MIXER_NONE) {
         text_centered(w, lm_rect_make(12, TITLE_H, w->bw - 24, w->bh - TITLE_H - 12),
                       st->ready ? "No mixer found (pactl or amixer)" : "Looking for a mixer...", lm_theme.text_dim);
@@ -920,7 +924,7 @@ static void paint_system(struct app *a)
     header(w, "System", 38);
     char badge[16];
     snprintf(badge, sizeof(badge), "%d%%", st->cpu);
-    pill_badge(w, badge, w->bw - 14, level_color(st->cpu, 70, 90));
+    pill_badge(w, badge, w->bw - 36, level_color(st->cpu, 70, 90));
     if (!st->ready) {
         text_centered(w, lm_rect_make(12, TITLE_H, w->bw - 24, w->bh - TITLE_H - 12), "Reading...", lm_theme.text_dim);
         return;
@@ -1272,7 +1276,7 @@ static void paint_weather(struct app *a)
     card_base(w);
     header(w, "Weather", 14);
     int pw = lm_font_text_width(a->wx->place.name);
-    text_fit(w, LM_MAX(80, w->bw - 14 - pw), (TITLE_H - LM_FONT_H) / 2, a->wx->place.name, w->bw - 94, lm_theme.text_dim);
+    text_fit(w, LM_MAX(80, w->bw - 36 - pw), (TITLE_H - LM_FONT_H) / 2, a->wx->place.name, w->bw - 116, lm_theme.text_dim);
     time_t now = time(NULL);
     if (!d->has_obs && !d->nhour) {
         text(w, 14, TITLE_H + 10, wx_busy(a->wx) ? "Fetching the weather..." : "No weather yet", lm_theme.text_dim);
@@ -1556,7 +1560,7 @@ static void paint_price_settings(struct app *a)
     const struct spot *sp = a->sp;
     header(w, "Electricity price", 14);
     int dw = lm_font_text_width("Done") + 20;
-    struct lm_rect done = price_add_btn(a, "done", w->bw - 12 - dw, (TITLE_H - 20) / 2, dw, 20);
+    struct lm_rect done = price_add_btn(a, "done", w->bw - 36 - dw, (TITLE_H - 20) / 2, dw, 20);
     card_button(w, done, price_btn_hot(a, "done") ? lm_theme.btn_green_lit : lm_theme.btn_green);
     text_centered(w, done, "Done", 0xffffff);
     char val[4][48];
@@ -1602,7 +1606,7 @@ static void paint_price(struct app *a)
         return;
     }
     header(w, "Electricity", 14);
-    struct lm_rect cog = price_add_btn(a, "settings", w->bw - 12 - 22, (TITLE_H - 22) / 2, 22, 22);
+    struct lm_rect cog = price_add_btn(a, "settings", w->bw - 36 - 22, (TITLE_H - 22) / 2, 22, 22);
     if (price_btn_hot(a, "settings"))
         rr(w, cog, 11, lm_theme.button_hover);
     ic_cog(w, cog.x + 11, cog.y + 11, price_btn_hot(a, "settings") ? lm_theme.text : lm_theme.text_dim, price_btn_hot(a, "settings") ? lm_theme.button_hover : lm_theme.card);
@@ -2225,7 +2229,7 @@ static void paint_mail(struct app *a)
     if (a->ml.unread) {
         char t[32];
         snprintf(t, sizeof(t), "%d unread", a->ml.unread);
-        pill_badge(w, t, w->bw - 12, mail_badge_col(a));
+        pill_badge(w, t, w->bw - 36, mail_badge_col(a));
     }
     if (!a->ml.n) {
         text_wrap(w, 14, TITLE_H + 10, a->ml.have ? "No unread mail." : "Looking... (an account needs its password remembered: mellagui-mail).", w->bw - 28, 4,
@@ -2368,7 +2372,7 @@ static void paint_stocks(struct app *a)
     if (held && isfinite(day)) {                                        /* the holdings' day in the title bar */
         char t[48];
         snprintf(t, sizeof(t), "%+.2f %s", day, st_total_sign(s));
-        pill_badge(w, t, w->bw - 12, stocks_colour(day));
+        pill_badge(w, t, w->bw - 36, stocks_colour(day));
     }
     a->st_rows = 0;
     if (!s->n) {
@@ -2520,9 +2524,35 @@ static bool eyes_off_path(char *out, size_t cap)
     return snprintf(out, cap, "%s/eyes-card.off", dir) < (int)cap;
 }
 
+static double mono_s(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static void gaze_send(void *data, const char *key, const char *value)
+{
+    struct app *a = data;
+    send_set(a, key, value);
+    wlc_flush(a->win.c);
+}
+
+static bool inside_btn(const struct app *a, struct lm_rect r) { return a->px >= r.x && a->px < r.x + r.w && a->py >= r.y && a->py < r.y + r.h; }
+
 static bool eyes_press(struct app *a)
 {
     struct lm_rect r = a->eyes_btn;
+    if (!a->eyes_off && (inside_btn(a, a->ring_btn) || inside_btn(a, a->cal_btn))) {
+        a->gaze.send = gaze_send;
+        a->gaze.data = a;
+        if (inside_btn(a, a->ring_btn) && a->gaze.stage != GAZE_OFF)
+            gaze_stop(&a->gaze);
+        else
+            gaze_start(&a->gaze, inside_btn(a, a->cal_btn), mono_s());
+        a->win.redraw = true;
+        return true;
+    }
     if (a->px < r.x || a->px >= r.x + r.w || a->py < r.y || a->py >= r.y + r.h)
         return false;
     a->eyes_off = !a->eyes_off;
@@ -2534,10 +2564,14 @@ static bool eyes_press(struct app *a)
         else if (!a->eyes_off)
             unlink(path);
     }
-    if (a->eyes_off)
+    if (a->eyes_off) {
+        gaze_stop(&a->gaze);
         tobii_stop();                                                   /* now: the infrared lights go out */
+    }
     return true;
 }
+
+static void zoom_rects(const struct app *a, struct lm_rect *minus, struct lm_rect *label, struct lm_rect *plus);
 
 static void paint_eyes(struct app *a)
 {
@@ -2548,13 +2582,28 @@ static void paint_eyes(struct app *a)
     header(w, "Eyes", 14);
     const char *label = a->eyes_off ? "Turn on" : "Turn off";
     int lw = lm_font_text_width(label) + 16;
-    a->eyes_btn = lm_rect_make(w->bw - 12 - lw, (TITLE_H - 18) / 2, lw, 18);
+    a->eyes_btn = lm_rect_make(w->bw - 36 - lw, (TITLE_H - 18) / 2, lw, 18);
     rr(w, a->eyes_btn, 9, a->eyes_off ? lm_theme.accent : lm_theme.button);
     text_centered(w, a->eyes_btn, label, a->eyes_off ? lm_theme.on_colour : lm_theme.text);
     if (a->eyes_off) {
         text_wrap(w, 14, TITLE_H + 10, "The eye tracker is switched off.", w->bw - 28, 3, lm_theme.text_dim);
         return;
     }
+    bool bubble = a->gaze.stage != GAZE_OFF;
+    const char *ring = bubble ? "Bubble off" : "Gaze bubble", *cal = "Calibrate";
+    int rw = lm_font_text_width(ring) + 24, cw = lm_font_text_width(cal) + 24;
+    /* at the right: the bottom left corner is the size control's (it shows while the pointer is on the card); a narrow card lifts them above it */
+    struct lm_rect mi, la, pl;
+    zoom_rects(a, &mi, &la, &pl);
+    int bx = w->bw - 22 - cw - 8 - rw, by = w->bh - 28;
+    if (bx < pl.x + pl.w + 6)
+        by = mi.y - 24, bx = LM_MAX(12, bx);
+    a->ring_btn = lm_rect_make(bx, by, rw, 20);
+    a->cal_btn = lm_rect_make(bx + rw + 8, by, cw, 20);
+    rr(w, a->ring_btn, 10, bubble ? lm_theme.accent : lm_theme.button);
+    text_centered(w, a->ring_btn, ring, bubble ? lm_theme.on_colour : lm_theme.text);
+    rr(w, a->cal_btn, 10, lm_theme.button);
+    text_centered(w, a->cal_btn, cal, lm_theme.text);
     if (s.status == TOBII_STREAMING) {
         char t[24];
         snprintf(t, sizeof(t), "%d Hz", s.hz);
@@ -2567,7 +2616,7 @@ static void paint_eyes(struct app *a)
         text_wrap(w, 14, TITLE_H + 10, msg, w->bw - 28, 4, lm_theme.text_dim);
         return;
     }
-    int row_h = LM_FONT_H + 6, foot = 3 * row_h + 8;
+    int row_h = LM_FONT_H + 6, foot = 3 * row_h + 8 + (w->bh - a->ring_btn.y) + 2;      /* (the rows end above the buttons, wherever those are) */
     struct lm_rect view = lm_rect_make(12, TITLE_H + 6, w->bw - 24, LM_MAX(30, w->bh - TITLE_H - 6 - foot));
     rr(w, view, 8, veil_mix(0x20));
     /* half the eye's height. Across, the picture is twice the tracker's view (kept inside the frame): the eyes are only some 15 % of the view apart */
@@ -2611,9 +2660,10 @@ static void paint_eyes(struct app *a)
 void eyes_dump(struct app *a, FILE *f)
 {
     struct tobii_state s = tobii_get();
-    fprintf(f, "eyes on=%d status=%s left=%s right=%s dist=%.0f pupil=%.1f,%.1f advice=%s w=%d h=%d zoom=%d\nok\n", !a->eyes_off, eyes_status[s.status], eye_word(&s.eye[0]),
+    fprintf(f, "eyes on=%d status=%s left=%s right=%s dist=%.0f pupil=%.1f,%.1f advice=%s w=%d h=%d zoom=%d bubble=%s ringbtn=%d,%d\nok\n", !a->eyes_off, eyes_status[s.status], eye_word(&s.eye[0]),
             eye_word(&s.eye[1]), s.eye[0].seen ? s.eye[0].dist_mm : s.eye[1].dist_mm, s.eye[0].pupil_mm, s.eye[1].pupil_mm, eyes_advice(&s), a->win.bw, a->win.bh,
-            a->zoom);
+            a->zoom, a->gaze.stage == GAZE_OFF ? "off" : a->gaze.stage == GAZE_ON ? "on" : a->gaze.stage == GAZE_CAL ? "cal" : "wait",
+            a->ring_btn.x + a->ring_btn.w / 2, a->ring_btn.y + a->ring_btn.h / 2);
 }
 
 /* Ten times a second is enough for the eye to follow. The tracker rests while the monitors sleep. */
@@ -2622,6 +2672,8 @@ static void eyes_tick(struct app *a)
     if (a->kind != G_EYES)
         return;
     if (a->screen_off || a->eyes_off || a->locked) {      /* (locked: mellagui-face needs the tracker) */
+        if (a->gaze.stage == GAZE_CAL)
+            gaze_stop(&a->gaze);
         tobii_stop();
         return;
     }
@@ -2629,6 +2681,13 @@ static void eyes_tick(struct app *a)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     int64_t now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+    if (a->gaze.stage != GAZE_OFF && now - a->gaze_ms >= 30) {          /* the one reading serves the bubble and the picture */
+        struct tobii_state g = tobii_get();
+        a->gaze_ms = now;
+        gaze_tick(&a->gaze, &g, now / 1000.0);
+        if (a->gaze.stage == GAZE_OFF)
+            a->win.redraw = true;
+    }
     if (now - a->eyes_ms < 100)
         return;
     a->eyes_ms = now;
@@ -3080,6 +3139,44 @@ static bool eqc_press(struct app *a, uint32_t serial, uint32_t time_ms)
     return true;
 }
 
+/* The small "x" at every card's top right corner. */
+static struct lm_rect close_rect(const struct wlwin *w) { return lm_rect_make(w->bw - 30, (TITLE_H - 18) / 2, 18, 18); }
+
+static void paint_close(struct app *a)
+{
+    struct lm_rect r = close_rect(&a->win);
+    rr(&a->win, r, 9, lm_theme.button);
+    text_centered(&a->win, r, "x", lm_theme.text);
+}
+
+static bool close_press(struct app *a)
+{
+    if (!in_rect(close_rect(&a->win), a->px, a->py))
+        return false;
+    static const char *const setting[] = { [G_CLIP] = "gadget", [G_MIXER] = "mixer", [G_SYS] = "sysinfo", [G_SMART] = "smart" };
+    static const struct { enum kind kind; const char *name, *size; } desk[] = {
+        { G_WEATHER, "weather", "270x190" }, { G_MUSIC, "music", "300x128" }, { G_PRICE, "price", "300x170" }, { G_STOCKS, "stocks", "300x230" },
+        { G_EQ, "equalizer", "300x150" }, { G_MAIL, "mail", "300x240" }, { G_EYES, "eyes", "340x270" } };
+    for (size_t i = 0; i < sizeof(desk) / sizeof(desk[0]); i++)
+        if (desk[i].kind == a->kind) {                  /* gadgets/NAME.conf goes and this process ends (deskcard.h) */
+            char path[PATH_MAX];
+            deskcard_pidfile(desk[i].name, path, sizeof(path));
+            FILE *f = fopen(path, "w");
+            if (f) {
+                fprintf(f, "%d\n", (int)getpid());
+                fclose(f);
+                signal(SIGCHLD, SIG_DFL);
+                deskcard_toggle(desk[i].name, desk[i].size, "A desktop card");
+            }
+            return true;
+        }
+    if (a->kind == G_CLIP || a->kind == G_MIXER || a->kind == G_SYS || a->kind == G_SMART)
+        send_set(a, setting[a->kind], "0");
+    else
+        send_set(a, "gadget-close", a->name);
+    return true;
+}
+
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
@@ -3097,6 +3194,7 @@ static void paint(struct wlwin *w)
     case G_EQ: paint_eqc(a); break;
     case G_EYES: paint_eyes(a); break;
     }
+    paint_close(a);
     paint_zoom_ui(a);
     dump_state(a);
 }
@@ -3438,6 +3536,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         uint32_t serial = args[0].u;
         if (a->in && zoom_press(a))
             return;
+        if (close_press(a))
+            return;
         uint32_t e = edges_at(w, a->px, a->py);
         if (e) {
             wlwin_resize(w, serial, e);
@@ -3524,7 +3624,7 @@ int main(int argc, char **argv)
     wlwin_argb();
     lm_theme_load_env();
     static const struct { const char *name, *title; int w, h, min_w, min_h; } def[] = {
-        [G_CLIP] = { "clipboard", "Clipboard", 0, 0, 180, TITLE_H + ENTRY_H + PAD },
+        [G_CLIP] = { "clipboard", "Clipboard", 0, 0, 224, TITLE_H + ENTRY_H + PAD },
         [G_MIXER] = { "mixer", "Volume", 0, 0, 210, 120 },
         [G_SYS] = { "system", "System", 0, 0, 210, 130 },
         [G_SMART] = { "smart", "Smart home", 290, 180, 220, 80 },
@@ -3767,6 +3867,12 @@ int main(int argc, char **argv)
             fprintf(pf, "%d\n", (int)getpid());
             fclose(pf);
         }
+        deskcard_pidfile("weather", path, sizeof(path));             /* mellagui-gadgets finds it by this */
+        FILE *df = fopen(path, "w");
+        if (df) {
+            fprintf(df, "%d\n", (int)getpid());
+            fclose(df);
+        }
     }
     screen_apply(a);
     if (kind == G_CLIP && wlc_roundtrip(a->win.c) < 0) {            /* the value burst */
@@ -3792,7 +3898,7 @@ int main(int argc, char **argv)
     signal(SIGUSR1, on_usr1);
     if (kind == G_MUSIC || kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ || kind == G_MAIL || kind == G_EYES)
         signal(SIGTERM, on_term);
-    while (!g_term && wlwin_step(&a->win, a->screen_off ? 1000 : 50)) { /* asleep: settings still wake it at once */
+    while (!g_term && wlwin_step(&a->win, a->screen_off ? 1000 : a->gaze.stage != GAZE_OFF ? 30 : 50)) { /* asleep: settings still wake it at once */
         lm_loop_dispatch(a->loop, 0);
         weather_tick(a);
         music_tick(a);
@@ -3830,6 +3936,8 @@ int main(int argc, char **argv)
             st_free(a->st);
     }
     if (a->kind == G_EYES) {
+        gaze_stop(&a->gaze);
+        wlc_flush(a->win.c);
         tobii_stop();
         char path[PATH_MAX];
         if (deskcard_pid("eyes") == (int)getpid()) {

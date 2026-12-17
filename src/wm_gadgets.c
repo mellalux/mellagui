@@ -1,8 +1,8 @@
 /* Part of the window manager (see wm_priv.h): the desktop gadgets and the places kept between runs.
  *
- * A gadget (the clipboard history, the volume mixer, the system monitor, the smart home card) is a program of its own: `mellagui-gadget NAME`,
- * one process each, started when the gadget is switched on (setting `gadget` / `mixer` / `sysinfo` / `smart`, Super+G / V / S / H) and ended when it is
- * switched off. Its window (app id "mellagui.gadget.NAME") has a role in the wm: no frame, always under every ordinary window, on every workspace, not
+ * A gadget is a program of its own (`mellagui-gadget NAME`, or any program), one process each, and a file NAME.conf in the gadgets folder says how it is
+ * run and whether it starts (`autostart`). Four names are known without a file (clipboard, mixer, system, smart): they also have a setting each (`gadget` /
+ * `mixer` / `sysinfo` / `smart`, Super+G / V / S / H) that starts and ends them at once, and that writes the file's `autostart`. Its window (app id "mellagui.gadget.NAME") has a role in the wm: no frame, always under every ordinary window, on every workspace, not
  * focused by a click (a click only raises it above the other cards: gadget_raise), listed nowhere (win_is_gadget). The card is docked at the top
  * right under the panel, one below the other in the order of the ids, until the user moves it (the program asks for a move with xdg_toplevel.move;
  * the place is remembered by wm_places.c like every program's).
@@ -37,8 +37,9 @@ static struct gad_ext {
     bool autostart;
 } ext[LM_GADGET_EXT_MAX];
 static int n_ext;
-/* A file named like a built-in gadget replaces that gadget's program (`command`) and size (`size`); whether it is on stays the setting's / shortcut's business. */
-static struct { char cmd[EXT_CMD]; int w, h; } over[LM_GADGET_COUNT];
+/* The file of one of the four known names: its program (`command`) and size (`size`) replace the usual ones, `autostart` is its on / off (-1 = not said). */
+static struct { char cmd[EXT_CMD]; int w, h, autostart; } over[LM_GADGET_COUNT];
+static char gadget_dir[600];                                    /* the gadgets folder; "" = none (the headless backend without $MELLAGUI_GADGET_DIR) */
 
 const char *gadget_name(int id)
 {
@@ -74,9 +75,10 @@ static bool ext_name_ok(const char *n)
 static void ext_read_file(const char *dir, const char *file)
 {
     size_t fl = strlen(file);
-    if (fl < 6 || strcmp(file + fl - 5, ".conf") || n_ext >= LM_GADGET_EXT_MAX)
+    if (fl < 6 || strcmp(file + fl - 5, ".conf"))
         return;
-    struct gad_ext g = { .w = 240, .h = 120, .autostart = true };
+    struct gad_ext g = { .autostart = true };                  /* (w = 0: no size given) */
+    bool said = false;                                          /* the file has an `autostart` line */
     snprintf(g.name, sizeof(g.name), "%.*s", (int)(fl - 5) < EXT_NAME ? (int)(fl - 5) : EXT_NAME - 1, file);
     if (!ext_name_ok(g.name)) {
         lm_warn("gadgets: %s: the name must be 1..24 letters a-z, digits, - or _, and not a built-in one", file);
@@ -104,6 +106,7 @@ static void ext_read_file(const char *dir, const char *file)
         if (!strcmp(k, "command"))
             snprintf(g.cmd, sizeof(g.cmd), "%s", v);
         else if (!strcmp(k, "autostart"))
+            said = true,
             g.autostart = strcmp(v, "no") && strcmp(v, "0") && strcmp(v, "false") && strcmp(v, "off");
         else if (!strcmp(k, "size")) {
             int w, h;
@@ -114,19 +117,81 @@ static void ext_read_file(const char *dir, const char *file)
         }
     }
     fclose(f);
-    if (!g.cmd[0]) {
-        lm_warn("gadgets: %s has no command", path);
-        return;
-    }
-
     for (int i = 0; i < LM_GADGET_COUNT; i++)
         if (!strcmp(g.name, gadget_names[i])) {
             snprintf(over[i].cmd, sizeof(over[i].cmd), "%s", g.cmd);
             over[i].w = g.w;
             over[i].h = g.h;
+            over[i].autostart = said ? g.autostart : -1;
             return;
         }
+    if (!g.cmd[0]) {
+        lm_warn("gadgets: %s has no command", path);
+        return;
+    }
+    if (n_ext >= LM_GADGET_EXT_MAX) {
+        lm_warn("gadgets: %s: no room, at most %d cards from the folder", path, LM_GADGET_EXT_MAX);
+        return;
+    }
+    if (!g.w) {
+        g.w = 240;
+        g.h = 120;
+    }
     ext[n_ext++] = g;
+}
+
+/* Writes `autostart` into the file of a known name, keeping its other lines (a new file names the program, so it is like any other gadget's). */
+static void conf_remember(int id, bool on)
+{
+    if (id < 0 || id >= LM_GADGET_COUNT + n_ext || !gadget_dir[0])
+        return;
+    for (char *p = gadget_dir + 1; ; p++)                       /* the folders on the way */
+        if (*p == '/' || !*p) {
+            char keep = *p;
+            *p = 0;
+            mkdir(gadget_dir, 0700);
+            *p = keep;
+            if (!keep)
+                break;
+        }
+    char path[700], tmp[720], text[4096], line[EXT_CMD + 40];
+    snprintf(path, sizeof(path), "%s/%s.conf", gadget_dir, gadget_name(id));
+    snprintf(tmp, sizeof(tmp), "%s.%d.tmp", path, (int)getpid());
+    size_t n = 0;
+    FILE *f = fopen(path, "r");
+    while (f && fgets(line, sizeof(line), f)) {
+        const char *k = line;
+        while (*k == ' ' || *k == '\t')
+            k++;
+        size_t len = strlen(line);
+        if (strncmp(k, "autostart", 9) && n + len + 2 < sizeof(text)) {
+            memcpy(text + n, line, len);
+            n += len;
+            if (line[len - 1] != '\n')
+                text[n++] = '\n';
+        }
+    }
+    if (f)
+        fclose(f);
+    else
+        n = (size_t)snprintf(text, sizeof(text), "# A desktop gadget; autostart says whether it is on.\ncommand = mellagui-gadget %s\n", gadget_name(id));
+    FILE *out = fopen(tmp, "w");
+    if (!out)
+        return;
+    bool ok = fwrite(text, 1, n, out) == n && fprintf(out, "autostart = %s\n", on ? "yes" : "no") > 0;
+    ok = fclose(out) == 0 && ok;
+    if (!ok || rename(tmp, path) < 0) {
+        lm_warn("gadgets: cannot write %s", path);
+        unlink(tmp);
+        return;
+    }
+    if (id < LM_GADGET_COUNT)
+        over[id].autostart = on;
+}
+
+bool lm_wm_gadgets_have_folder(void)
+{
+    return gadget_dir[0] != 0;
 }
 
 static int ext_cmp(const void *a, const void *b)
@@ -150,13 +215,23 @@ static void ext_load(struct lm_wm *wm, bool headless)
             return;
         dir = buf;
     }
+    snprintf(gadget_dir, sizeof(gadget_dir), "%s", dir);
+    for (int i = 0; i < LM_GADGET_COUNT; i++)
+        over[i].autostart = -1;
     DIR *d = opendir(dir);
-    if (!d)
-        return;
-    struct dirent *de;
-    while ((de = readdir(d)))
-        ext_read_file(dir, de->d_name);
-    closedir(d);
+    if (d) {
+        struct dirent *de;
+        while ((de = readdir(d)))
+            ext_read_file(dir, de->d_name);
+        closedir(d);
+    }
+    /* the four known names: their file says on or off; one that does not yet (settings kept from before the files) gets the present state written */
+    for (int i = 0; i < LM_GADGET_COUNT; i++) {
+        if (over[i].autostart >= 0)
+            wm->gad[i].visible = over[i].autostart;
+        else
+            conf_remember(i, wm->gad[i].visible);
+    }
     qsort(ext, (size_t)n_ext, sizeof(ext[0]), ext_cmp);         /* (docked in the order of the names) */
     for (int i = 0; i < n_ext; i++)
         wm->gad[LM_GADGET_COUNT + i].visible = ext[i].autostart;
@@ -320,6 +395,8 @@ static void proc_exit(void *data, int status, const char *err)
     struct lm_wm *wm = p->wm;
     if (wm && wm->gad[p->id].visible) {                         /* it ended on its own (a crash, or its window was closed): the gadget is off */
         wm->gad[p->id].visible = false;
+        if (status == 0)                                        /* (closed, not crashed: it stays off) */
+            conf_remember(p->id, false);
         lm_settings_changed(wm->srv->settings);
     }
 }
@@ -776,7 +853,18 @@ void lm_wm_set_gadget_id(struct lm_wm *wm, int id, bool visible)
         proc_start(wm, id);
     else
         proc_stop(id);
+    conf_remember(id, visible);
     lm_settings_changed(wm->srv->settings);                     /* the panel's checkbox follows Super+G / V / S / H */
+}
+
+/* A card's "x": off now and at the next start. */
+void lm_wm_gadget_close(struct lm_wm *wm, int id)
+{
+    if (id < 0 || id >= LM_GADGET_COUNT + n_ext)
+        return;
+    lm_wm_set_gadget_id(wm, id, false);
+    if (id >= LM_GADGET_COUNT)
+        conf_remember(id, false);
 }
 
 void lm_wm_set_gadget(struct lm_wm *wm, bool visible)

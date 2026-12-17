@@ -260,6 +260,13 @@ struct lm_wm {
     struct lm_server *srv;
     struct wm_anim anim[ANIM_MAX];
     struct wm_overview ov;
+    int gaze;                           /* 0 = off, 1 = on, 2 = ring, 3 = target ... */
+    struct lm_rect gaze_rect;           /* ... where it is painted (2, 3) */
+    struct lm_timer *gaze_timer;
+    struct lm_timer *gaze_anim;         /* the elastic bubble: it follows the eyes on a spring and wobbles */
+    double gaze_tx, gaze_ty, gaze_x, gaze_y, gaze_vx, gaze_vy, gaze_e1, gaze_e2, gaze_w1, gaze_w2;
+    uint64_t gaze_step_ms;
+    int gaze_q1, gaze_q2;               /* the stretch as painted, thousandths */
     bool anim_suppress;                 /* no fly-in / fly-out animations just now (the overview brings a window back itself) */
     struct wm_wobble wb;
     struct wm_bubble bubble;
@@ -554,7 +561,7 @@ void note_open_cctv(struct lm_wm *wm, const char *camera);                   /* 
 void pet_mail_opened(struct lm_wm *wm, int acct, uint32_t uid);
 void note_open_mail(struct lm_wm *wm, int acct, uint32_t uid);               /* wm_notify.c: Mail shows that letter */
 void pet_release(struct lm_wm *wm);                                  /* puts him down if he is held */
-bool pet_scene(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data);     /* paints him; false = `fn` said stop */
+bool pet_scene(struct lm_wm *wm, const struct lm_rect *clip, bool floor, lm_scene_fn fn, void *data);   /* paints what lies on the floor (under the dock) or him and the others (over it); false = `fn` said stop */
 /* A card window (menu.h "place"): a dialog (app id "mellagui.*.card"), a floating panel (".panel") or a tool panel (".tool") of a program, above its
  * parent, frameless, never focused. The two panels open where the user left them. */
 bool win_is_card(const struct lm_window *w);

@@ -71,6 +71,7 @@ struct lm_dock_settings lm_dock = { .enabled = true, .icon_size = 48, .zoom = 16
     "Equalizer     = [equalizer] mellagui-equalizer\n" \
     "Photos        = [photos] mellagui-photos\n" \
     "Tom           = [cat] mellagui-tom\n" \
+    "Gadgets       = [launcher] mellagui-gadgets\n" \
     "Nine Lives    = [paw] mellagui-hop\n"
 
 #define DEFAULT_SETTINGS \

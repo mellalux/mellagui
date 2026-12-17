@@ -10,7 +10,7 @@
  * his tail is in (`tail`; the program is told which with `grip`) - everything else goes to what is behind. Where it is is the program's to say (mellagui_menu_v1 `place`: x from the floor's left end, y = how high above the
  * floor); the floor's width is the read-only setting `tom-span`, the dock that is out the read-only setting `tom-dock`.
  *
- * He is painted over the windows, the panel and the dock (pet_scene); menus, notifications, dialogs and the lock screen go over him, and he is
+ * He is painted over the windows, the panel and the dock (pet_scene; what lies on the floor - snow, tree, bowl, mouse hole - under the dock); menus, notifications, dialogs and the lock screen go over him, and he is
  * not shown over a full screen window or the overview. He can also stand on the windows: the program is told the stretches of window tops that
  * nothing covers (`ledges`) and says what he is on (`perch`); on a window he is placed from its frame's corner, so he rides along when it moves.
  */
@@ -1224,12 +1224,12 @@ void pet_menu_chosen(struct lm_wm *wm, int which)
     lm_wm_window_close(w);
 }
 
-bool pet_scene(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data)
+bool pet_scene(struct lm_wm *wm, const struct lm_rect *clip, bool floor, lm_scene_fn fn, void *data)
 {
     struct lm_window *all[PET_ALL];
     for (int i = 0, n = pets(wm, all); i < n; i++) {
         struct lm_window *w = all[i];
-        if (!pet_shown(wm, w))
+        if (!pet_shown(wm, w) || floor != (win_is_snow(w) || win_is_tree(w) || win_is_bowl(w) || win_is_hole(w)))
             continue;
         int32_t ox, oy;
         win_origin(w, &ox, &oy);

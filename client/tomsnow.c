@@ -73,7 +73,7 @@ void snow_tend(bool snowing, bool raining)
 	}
 }
 
-/* `depth` 0..1 of snow into dst (w x SNOW_H, premultiplied ARGB). */
+/* `depth` 0..1 of lying snow into dst (w x h, premultiplied ARGB, cleared). */
 static float top_at(float x, float depth)
 {
 	float shape = 0.82f + 0.20f * sinf(x * 0.0061f + 1.3f) + 0.14f * sinf(x * 0.017f + 4.0f) + 0.07f * sinf(x * 0.047f + 2.1f) + 0.03f * sinf(x * 0.13f);
@@ -83,17 +83,16 @@ static float top_at(float x, float depth)
 static void draw(uint32_t *dst, int w, int h, float scale, float depth)
 {
 	int first = LM_MAX(h - (int)ceilf(SNOW_H * scale), 0);
-	memset(dst, 0, (size_t)first * (size_t)w * 4);
-	for (int px = 0; px < w; px++) {
+	for (int px = 0; px < w && depth > 0.0f; px++) {
 		float x = ((float)px + 0.5f) / scale;
 		float top = top_at(x, depth);
-		for (int py = first; py < h; py++) {
+		if (top < 0.3f)
+			continue;
+		for (int py = LM_MAX(first, h - (int)ceilf((top + 1.0f) * scale)); py < h; py++) {
 			float y = ((float)(h - py) - 0.5f) / scale;          /* above the floor */
 			float cov = LM_CLAMP((top - y) * scale + 0.5f, 0.0f, 1.0f);
-			if (cov <= 0.0f || top < 0.3f) {
-				dst[(size_t)py * w + px] = 0;
+			if (cov <= 0.0f)
 				continue;
-			}
 			float down = LM_CLAMP((top - y) / (SNOW_DEEP * 0.9f), 0.0f, 1.0f);
 			float r = 252.0f - 34.0f * down, g = 253.0f - 25.0f * down, b = 255.0f - 8.0f * down;
 			if (top - y < 1.3f)             /* a bluish line along the top: it shows on a light wallpaper too */
@@ -129,16 +128,28 @@ static float from_line(float x, float y, float dx, float dy, float len)
 	return hypotf(x - dx * k, y - dy * k);
 }
 
-/* A crystal: six arms with a pair of twigs on each (the large ones two pairs), turned by `rot`; white, with a faint bluish edge for a light wallpaper. */
-static void flake_draw(uint32_t *dst, int w, int h, float scale, float x, float y, float size, float rot)
+/* A crystal: six arms with a pair of twigs on each (the large ones two pairs); white, with a faint bluish edge for a light wallpaper. Working one out takes
+ * trigonometry for every pixel, so each size and turn is worked out once (`g_sprite`) and then only laid over the picture. */
+#define SIZES 8
+#define TURNS 12                /* all six arms are one: a turn of 60 degrees is all there is */
+#define SPRITE 40
+
+struct sprite { float scale; int n; uint32_t px[SPRITE * SPRITE]; };
+static struct sprite g_sprite[SIZES][TURNS];
+
+static void sprite_make(struct sprite *s, float size, float rot, float scale)
 {
-	float fx = x * scale, fy = y * scale, r = size * scale, thin = 0.34f * scale + 0.03f * r, out_ = r + thin + 1.5f;
-	for (int py = LM_MAX((int)(fy - out_), 0); py <= (int)(fy + out_) && py < h; py++)
-		for (int px = LM_MAX((int)(fx - out_), 0); px <= (int)(fx + out_) && px < w; px++) {
-			float ax = (float)px + 0.5f - fx, ay = (float)py + 0.5f - fy, far_ = hypotf(ax, ay);
+	float r = size * scale, thin = 0.34f * scale + 0.03f * r, out_ = r + thin + 1.5f;
+	int half = LM_MIN((int)out_ + 1, SPRITE / 2);
+	s->scale = scale;
+	s->n = 2 * half;
+	for (int py = 0; py < s->n; py++)
+		for (int px = 0; px < s->n; px++) {
+			float ax = (float)(px - half) + 0.5f, ay = (float)(py - half) + 0.5f, far_ = hypotf(ax, ay);
+			s->px[py * s->n + px] = 0;
 			if (far_ > out_)
 				continue;
-			float a = fmodf(atan2f(ay, ax) - rot + 62.831853f, 1.04719755f);      /* all six arms are one: folded into a sixth, and that in half */
+			float a = fmodf(atan2f(ay, ax) - rot + 62.831853f, 1.04719755f);      /* folded into a sixth, and that in half */
 			a = fabsf(a - 0.52359878f);
 			a = 0.52359878f - a;
 			float qx = far_ * cosf(a), qy = far_ * sinf(a);
@@ -150,11 +161,29 @@ static void flake_draw(uint32_t *dst, int w, int h, float scale, float x, float 
 			float k = 0.55f * LM_MAX(core, edge);             /* (see-through) */
 			if (k <= 0.0f)
 				continue;
-			uint32_t col = core > edge ? 0xf9fbff : 0xb9d0ee, was = dst[(size_t)py * w + px];
-			uint32_t o = (uint32_t)(255.0f * k + (float)(was >> 24) * (1.0f - k)) << 24;
+			uint32_t col = core > edge ? 0xf9fbff : 0xb9d0ee, o = (uint32_t)(255.0f * k) << 24;
 			for (int j = 0; j < 24; j += 8)
-				o |= (uint32_t)((float)(col >> j & 255) * k + (float)(was >> j & 255) * (1.0f - k)) << j;
-			dst[(size_t)py * w + px] = o;
+				o |= (uint32_t)((float)(col >> j & 255) * k) << j;
+			s->px[py * s->n + px] = o;
+		}
+}
+
+static void flake_draw(uint32_t *dst, int w, int h, float scale, float x, float y, float size, float rot)
+{
+	int i = LM_CLAMP((int)((size - 1.7f) / 1.8f * SIZES), 0, SIZES - 1);
+	float part = rot / 1.04719755f;
+	int t = (int)((part - floorf(part)) * TURNS) % TURNS;
+	struct sprite *s = &g_sprite[i][t];
+	if (s->scale != scale)
+		sprite_make(s, 1.7f + 1.8f * ((float)i + 0.5f) / SIZES, 1.04719755f * (float)t / TURNS, scale);
+	int x0 = (int)lroundf(x * scale) - s->n / 2, y0 = (int)lroundf(y * scale) - s->n / 2;
+	for (int py = LM_MAX(-y0, 0); py < s->n && y0 + py < h; py++)
+		for (int px = LM_MAX(-x0, 0); px < s->n && x0 + px < w; px++) {
+			uint32_t o = s->px[py * s->n + px];
+			if (!o)
+				continue;
+			uint32_t *p = &dst[(size_t)(y0 + py) * w + x0 + px], was = *p, keep = 256u - (o >> 24);
+			*p = o + (((was & 0x00ff00ffu) * keep >> 8 & 0x00ff00ffu) | ((was >> 8 & 0x00ff00ffu) * keep & 0xff00ff00u));
 		}
 }
 
@@ -332,7 +361,7 @@ int snow_main(void)
 	double last = now_s(), looked = 0.0;
 	bool snowing = false, raining = false, wet = false;
 	double drawn = 0.0;
-	while (!g_end && wlwin_step(&s.win, s.screen_off || s.hidden ? 500 : wet ? 25 : 50)) {
+	while (!g_end && wlwin_step(&s.win, s.screen_off || s.hidden ? 500 : 50)) {
 		double now = now_s();
 		float dt = (float)LM_MIN(now - last, 2.0);
 		last = now;
@@ -397,7 +426,7 @@ int snow_main(void)
 			wlwin_place_self(&s.win, 0, 0);
 			s.win.redraw = true;
 		}
-		if (!s.screen_off && !s.hidden && now - drawn >= (wet ? 0.048 : 0.066)) {
+		if (!s.screen_off && !s.hidden && now - drawn >= 0.066) {
 			drawn = now;
 			s.win.redraw = true;
 		}

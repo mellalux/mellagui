@@ -312,16 +312,16 @@ static uint32_t *g_dst;
 static int g_w, g_h;
 static float g_scale;
 
-static void blend(int px, int py, uint32_t rgb, float k)
+/* rgb at strength k over a premultiplied pixel. In integers, two channels at once: a rainy screen is a hundred thousand of these a frame. */
+static inline void blend(int px, int py, uint32_t rgb, float k)
 {
 	if (px < 0 || py < 0 || px >= g_w || py >= g_h || k <= 0.004f)
 		return;
-	uint32_t *p = &g_dst[(size_t)py * g_w + px], was = *p;
-	k = LM_MIN(k, 1.0f);
-	uint32_t o = (uint32_t)(255.0f * k + (float)(was >> 24) * (1.0f - k) + 0.5f) << 24;
-	for (int j = 0; j < 24; j += 8)
-		o |= (uint32_t)((float)(rgb >> j & 255) * k + (float)(was >> j & 255) * (1.0f - k) + 0.5f) << j;
-	*p = o;
+	uint32_t *p = &g_dst[(size_t)py * g_w + px], was = *p, src = 0xff000000u | rgb;
+	uint32_t a = k >= 1.0f ? 256u : (uint32_t)(256.0f * k), b = 256u - a;
+	uint32_t rb = ((src & 0x00ff00ffu) * a + (was & 0x00ff00ffu) * b + 0x00800080u) >> 8 & 0x00ff00ffu;
+	uint32_t ag = ((src >> 8 & 0x00ff00ffu) * a + (was >> 8 & 0x00ff00ffu) * b + 0x00800080u) & 0xff00ff00u;
+	*p = rb | ag;
 }
 
 /* a horizontal run of water from x0 to x1 (logical) in device row py */
@@ -418,8 +418,15 @@ static void paint_puddle(const struct puddle *p)
 	for (int py = LM_MAX((int)(cy - ay * 1.3f), 0); py < g_h; py++)
 		for (int px = LM_MAX((int)(cx - ax * 1.15f), 0); px <= (int)(cx + ax * 1.15f) && px < g_w; px++) {
 			float u = ((float)px + 0.5f - cx) / ax, v = ((float)py + 0.5f - cy) / ay;
-			float a = atan2f(v, u), lumpy = 1.0f + 0.07f * sinf(a * 3.0f + p->x) + 0.05f * sinf(a * 5.0f + 2.0f * p->x);
-			float q = sqrtf(u * u + v * v) / lumpy, cov = LM_CLAMP((1.0f - q) * ay + 0.5f, 0.0f, 1.0f);
+			float q = sqrtf(u * u + v * v), lumpy = 1.0f;
+			if (q > 1.15f)
+				continue;
+			if (q > 0.5f) {                        /* (the uneven edge: well inside it makes no difference) */
+				float a = atan2f(v, u);
+				lumpy = 1.0f + 0.07f * sinf(a * 3.0f + p->x) + 0.05f * sinf(a * 5.0f + 2.0f * p->x);
+			}
+			q /= lumpy;
+			float cov = LM_CLAMP((1.0f - q) * ay + 0.5f, 0.0f, 1.0f);
 			if (cov <= 0.0f)
 				continue;
 			float rim = LM_CLAMP(1.0f - (1.0f - q) * ay / (1.6f * g_scale), 0.0f, 1.0f);

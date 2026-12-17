@@ -17,7 +17,7 @@ SHIFTED = {'*': '8', '+': '=', '(': '9', ')': '0', '^': '6'}
 KEY_LSHIFT, KEY_LCTRL, KEY_LALT, KEY_LMETA = 42, 29, 56, 125
 
 class Session:
-    def __init__(self, w=1280, h=720, name='dm0', extra=(), sound=False):
+    def __init__(self, w=1280, h=720, name='dm0', extra=(), sound=False, sink='mgdemo'):
         self.w, self.h = w, h
         self.tmp = tempfile.mkdtemp(prefix='mgdemo')
         t = self.tmp
@@ -32,7 +32,7 @@ class Session:
                         MELLAGUI_TUYA_LAN_FAKE='', MELLAGUI_CCTV_DIR=t + '/cctv-out')
         for k in ('MELLAGUI_FONT_UI', 'MELLAGUI_CONFIG', 'MELLAGUI_FONT'): self.env.pop(k, None)
         if sound:
-            self.env.update(PULSE_SINK='mgdemo', MELLAGUI_SOUND_FORCE='1', PULSE_SERVER='unix:' + RUNTIME + '/pulse/native', MELLAGUI_RECORD_SYSTEM_SRC='pulse:mgdemo.monitor')
+            self.env.update(PULSE_SINK=sink, MELLAGUI_SOUND_FORCE='1', PULSE_SERVER='unix:' + RUNTIME + '/pulse/native', MELLAGUI_RECORD_SYSTEM_SRC='pulse:%s.monitor' % sink)
             self.env.pop('MELLAGUI_MEOW_PLAYER', None)
         self.procs = []
         self.sock = t + '/ctl'

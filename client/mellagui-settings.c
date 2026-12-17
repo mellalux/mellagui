@@ -2101,7 +2101,7 @@ static void build_assistant(struct app *a, int x, int y, int w)
              "The key is made at platform.claude.com/settings/keys (it is not a Claude subscription). It is kept in a file only you can read, "
              "~/.config/mellagui/anthropic-key. The switch is in ~/.config/mellagui/ai.conf. Nothing is sent while the switch is off. When it is on, a "
              "program asks only for what you choose in it. The Server program (its Assistant page, the Explain button of the Logs) shows exactly what would "
-             "be sent and waits for Send, addresses and names blotted out. Chess, while you play against Claude, sends the position and the moves by itself.");
+             "be sent and waits for Send, addresses and names blotted out. A game you play against Claude sends the position and the moves by itself.");
 }
 
 #define TAB_TOP 12

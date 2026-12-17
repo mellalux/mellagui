@@ -22,4 +22,15 @@ struct askclaude *askclaude_start(const char *body, const char *model, int max_s
 bool askclaude_poll(struct askclaude *c, const char **out);
 void askclaude_free(struct askclaude *c);                    /* ends a curl that still runs; NULL is fine */
 
+/* ---- a move of a board game (draughts, gomoku) ---- */
+
+#define ASKCLAUDE_COMMENT 200                                /* bytes of the sentence Claude says with its move */
+
+/* The request's JSON: structured output whose `move` is one of the `n` legal moves, and a `comment`. false without a move or room. */
+bool askclaude_move_body(const char *model, const char *system, const char *user, const char *const *moves, int n, char *out, size_t size);
+/* Reads what curl printed: the index of the move in `moves` and the comment as one line, else -1 and a short reason. */
+int askclaude_move_read(const char *out, const char *const *moves, int n, char *comment, size_t cn, char *err, size_t en);
+/* `text` in lines no wider than `width` by `measure`; at most `max` lines, the last cut off. Returns how many. */
+int askclaude_wrap(const char *text, int width, int (*measure)(const char *), char lines[][ASKCLAUDE_COMMENT + 1], int max);
+
 #endif

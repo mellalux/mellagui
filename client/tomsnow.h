@@ -5,7 +5,7 @@
  * Between it and the cats there are files in $XDG_RUNTIME_DIR, named mellagui-snow.$WAYLAND_DISPLAY.KIND:
  *   alive   touched by the cats every few seconds; the program goes when nobody has for SNOW_ALIVE_S
  *   lock    held by the program while it runs
- *   falls   touched by the cats while the weather is snow; not touched for SNOW_ALIVE_S = it melts
+ *   falls   written by the cats while the weather is snow (one digit: how hard, 1 .. 3); not touched for SNOW_ALIVE_S = it melts
  *   rains   the same for rain; not touched = it stops, the water dries
  */
 #ifndef LM_TOMSNOW_H
@@ -15,9 +15,9 @@
 
 #define SNOW_ALIVE_S 10
 
-void snow_tend(bool snowing, bool raining);     /* called by a cat every few seconds */
+void snow_tend(int snow, int rain);             /* called by a cat every few seconds; how hard it does: 0 not at all, 1 .. 3 */
 int snow_main(void);
 int snow_shot(const char *file, float depth);   /* a picture of it at depth 0..1, to look at */
-int rain_shot(const char *file, float secs);    /* ... and of the rain, `secs` after it began */
+int rain_shot(const char *file, float secs, int strength);    /* ... and of the rain, `secs` after it began */
 
 #endif

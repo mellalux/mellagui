@@ -202,6 +202,7 @@ struct brain {
 	int bats, swipe;                /* baubles he has knocked off; which swipe of this go he is at */
 	bool vacuum;                    /* the robot vacuum is out: he wants to be as high up as he can */
 	int wx;                         /* the weather outside: WX_* */
+	int wx_strength;                /* how hard it rains or snows, 1 .. 3 */
 	float wx_on, snow;              /* how far the umbrella is up; how much snow has settled on him */
 	float crumble, crumbled;        /* the snow on his head is coming down (1..0 left of it); how much of it there was */
 	float fill;                     /* how full of rain the umbrella is, held upside down; 1 = it runs over */
@@ -3422,12 +3423,16 @@ static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *ds
 }
 
 /* The weather as mellagui-weather or its card last wrote it (weather/now.txt); older than three hours it is nobody's weather. */
-static int weather_read(void)
+static int weather_read(int *strength)
 {
-	const char *force = getenv("MELLAGUI_TOM_WEATHER");
+	const char *force = getenv("MELLAGUI_TOM_WEATHER");     /* "rain", "snow", "none"; "rain,3" says how hard too */
 	char icon[32] = "";
+	*strength = 2;
 	if (force) {
 		snprintf(icon, sizeof(icon), "%s", force);
+		const char *comma = strchr(force, ',');
+		if (comma)
+			*strength = LM_CLAMP(atoi(comma + 1), 1, 3);
 	} else {
 		char path[PATH_MAX], line[160];
 		const char *cache = getenv("XDG_CACHE_HOME"), *home = getenv("HOME");
@@ -3442,6 +3447,8 @@ static int weather_read(void)
 		while (fgets(line, sizeof(line), fp)) {
 			sscanf(line, "time=%lld", &when);
 			sscanf(line, "icon=%31s", icon);
+			if (sscanf(line, "strength=%d", strength) == 1)
+				*strength = LM_CLAMP(*strength, 1, 3);
 		}
 		fclose(fp);
 		if ((long long)time(NULL) - when > 3 * 3600)
@@ -3892,7 +3899,7 @@ static int run(uint32_t seed)
 		a.brain.tree_room = a.tree_room - 1;
 		if (now >= a.world_at) {                        /* outside, and in the house */
 			a.world_at = now + 3.0;
-			a.brain.wx = weather_read();
+			a.brain.wx = weather_read(&a.brain.wx_strength);
 			bool vac = !a.hidden && !a.screen_off && vacuum_read();
 			if (vac && !a.brain.vacuum)
 				a.brain.wait = LM_MIN(a.brain.wait, a.brain.time + 0.3f);
@@ -3900,7 +3907,7 @@ static int run(uint32_t seed)
 			if (!a.hidden && !a.screen_off)
 				tree_tend(&a.brain);
 			if (!a.hidden && !a.screen_off)
-				snow_tend(a.brain.wx == WX_SNOW, a.brain.wx == WX_RAIN);
+				snow_tend(a.brain.wx == WX_SNOW ? a.brain.wx_strength : 0, a.brain.wx == WX_RAIN ? a.brain.wx_strength : 0);
 		}
 		if (now >= a.bowl_at) {
 			a.bowl_at = now + 1.0;
@@ -5103,7 +5110,7 @@ int main(int argc, char **argv)
 		if (!strcmp(argv[i], "--selftest"))
 			return selftest();
 		if (!strcmp(argv[i], "--rain") && i + 2 < argc)
-			return rain_shot(argv[i + 1], (float)atof(argv[i + 2]));
+			return rain_shot(argv[i + 1], (float)atof(argv[i + 2]), i + 3 < argc ? atoi(argv[i + 3]) : 2);
 		if (!strcmp(argv[i], "--snow"))
 			return i + 2 < argc ? snow_shot(argv[i + 1], (float)atof(argv[i + 2])) : snow_main();
 		if (!strcmp(argv[i], "--bowl"))

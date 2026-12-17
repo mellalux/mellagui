@@ -34,7 +34,8 @@ static bool snow_path(char *out, size_t n, const char *kind)
 	return k > 0 && (size_t)k < n;
 }
 
-static void touch(const char *kind)
+/* `strength` 1 .. 3 into the file (0: only touched). */
+static void touch(const char *kind, int strength)
 {
 	char path[PATH_MAX];
 	if (!snow_path(path, sizeof(path), kind))
@@ -42,19 +43,38 @@ static void touch(const char *kind)
 	int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
 	if (fd < 0)
 		return;
+	char digit = (char)('0' + strength);
+	if (strength && pwrite(fd, &digit, 1, 0) < 0)
+		strength = 0;
 	futimens(fd, NULL);
 	close(fd);
 }
 
-void snow_tend(bool snowing, bool raining)
+/* how hard it falls by the file `path`: 0 when it has not been written lately */
+static int strength_of(const char *path)
+{
+	struct stat st;
+	char digit = '2';
+	if (stat(path, &st) || time(NULL) - st.st_mtime > SNOW_ALIVE_S)
+		return 0;
+	int fd = open(path, O_RDONLY | O_CLOEXEC);
+	if (fd >= 0) {
+		if (read(fd, &digit, 1) != 1)
+			digit = '2';
+		close(fd);
+	}
+	return digit >= '1' && digit <= '3' ? digit - '0' : 2;
+}
+
+void snow_tend(int snow, int rain)
 {
 	char path[PATH_MAX];
-	if (snowing)
-		touch("falls");
-	if (raining)
-		touch("rains");
-	touch("alive");         /* (also when it has stopped: what lies has to melt or dry) */
-	if ((!snowing && !raining) || !snow_path(path, sizeof(path), "lock"))
+	if (snow)
+		touch("falls", snow);
+	if (rain)
+		touch("rains", rain);
+	touch("alive", 0);      /* (also when it has stopped: what lies has to melt or dry) */
+	if ((!snow && !rain) || !snow_path(path, sizeof(path), "lock"))
 		return;
 	int lock = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
 	if (lock < 0)
@@ -303,7 +323,7 @@ static void paint(struct wlwin *w)
 	float scale = (float)w->ph / (float)s->high;
 	draw(w->pixels, w->pw, w->ph, scale, s->depth);
 	draw_caps(s, w->pixels, w->pw, w->ph, scale);
-	for (int i = 0; i < s->nflakes; i++)
+	for (int i = 0; i < FLAKES_MAX; i++)
 		if (s->flake[i].on)
 			flake_draw(w->pixels, w->pw, w->ph, scale, s->flake[i].x + 14.0f * sinf(s->flake[i].ph), s->flake[i].y, s->flake[i].r, s->flake[i].ph * (i & 1 ? 0.45f : -0.35f));
 	rain_paint(w->pixels, w->pw, w->ph, scale);
@@ -346,11 +366,7 @@ int snow_main(void)
 		return 0;
 	}
 	int span = s.span, high = s.high;
-	s.nflakes = LM_MIN(span * high / 11000, FLAKES_MAX);
-	struct stat first;
-	if (!stat(falls, &first) && time(NULL) - first.st_mtime <= SNOW_ALIVE_S)
-		for (int i = 0; i < s.nflakes; i++)
-			flake_new(&s.flake[i], span, -rnd() * (float)high);     /* (it begins from the top) */
+	s.nflakes = 0;
 	if (wlwin_open(&s.win, "Snow", "mellagui.snow", span, high, span, high) < 0)
 		return 1;
 	wlwin_input_through(&s.win);
@@ -359,7 +375,8 @@ int snow_main(void)
 	sigaction(SIGINT, &sa, NULL);
 	bool placed = false;
 	double last = now_s(), looked = 0.0;
-	bool snowing = false, raining = false, wet = false;
+	bool wet = false;
+	int snow = 0, rain = 0;         /* how hard: 0 not, 1 .. 3 */
 	double drawn = 0.0;
 	while (!g_end && wlwin_step(&s.win, s.screen_off || s.hidden ? 500 : 50)) {
 		double now = now_s();
@@ -371,11 +388,18 @@ int snow_main(void)
 			time_t wall = time(NULL);
 			if (stat(alive, &st) || wall - st.st_mtime > SNOW_ALIVE_S || s.span != span || s.high != high)
 				break;          /* (another screen: the cats start a new one as wide as that) */
-			snowing = !stat(falls, &st) && wall - st.st_mtime <= SNOW_ALIVE_S;
-			raining = !stat(rains, &st) && wall - st.st_mtime <= SNOW_ALIVE_S;
+			snow = strength_of(falls);
+			rain = strength_of(rains);
+			static const float k_flakes[3] = { 0.45f, 1.0f, 1.8f };
+			int want = snow ? LM_MIN((int)((float)(span * high / 11000) * k_flakes[snow - 1]), FLAKES_MAX) : s.nflakes;
+			for (int i = s.nflakes; i < want; i++)
+				if (!s.flake[i].on)
+					flake_new(&s.flake[i], span, -rnd() * (float)high);     /* (new ones begin spread from above the top) */
+			s.nflakes = want;
 		}
-		wet = rain_step((float)dt, raining, span, high);
-		float change = snowing ? dt / GROW_S : -dt / MELT_S * (raining ? 3.0f : 1.0f);    /* (rain takes the snow away) */
+		wet = rain_step((float)dt, rain, span, high);
+		static const float k_grow[3] = { 0.5f, 1.0f, 1.8f };
+		float change = snow ? dt * k_grow[snow - 1] / GROW_S : -dt / MELT_S * (rain ? 3.0f : 1.0f);    /* (rain takes the snow away) */
 		s.depth = LM_CLAMP(s.depth + change, 0.0f, 1.0f);
 		bool caps = false;
 		for (int i = 0; i < LEDGE_MAX; i++)
@@ -399,7 +423,7 @@ int snow_main(void)
 			caps = caps || y->depth > 0.0f;
 		}
 		int falling = 0;
-		for (int i = 0; i < s.nflakes; i++) {
+		for (int i = 0; i < FLAKES_MAX; i++) {
 			struct flake *f = &s.flake[i];
 			if (f->on) {
 				float was = f->y;
@@ -415,11 +439,11 @@ int snow_main(void)
 				if (f->y > (float)high - top_at(f->x, s.depth))
 					f->on = false;          /* it has landed */
 			}
-			if (!f->on && snowing)
+			if (!f->on && snow && i < s.nflakes)
 				flake_new(f, span, -10.0f - 40.0f * rnd());
 			falling += f->on;
 		}
-		if (!snowing && s.depth <= 0.0f && !falling && !caps && !wet)
+		if (!snow && s.depth <= 0.0f && !falling && !caps && !wet)
 			break;
 		if (!placed) {
 			placed = true;
@@ -454,7 +478,7 @@ int snow_shot(const char *file, float depth)
 }
 
 /* The rain `secs` after it began, over two made-up windows on a dull wallpaper. */
-int rain_shot(const char *file, float secs)
+int rain_shot(const char *file, float secs, int strength)
 {
 	enum { SW = 960, SH = 560 };
 	static uint32_t px[SW * SH];
@@ -464,7 +488,7 @@ int rain_shot(const char *file, float secs)
 		 box[1][0], box[1][0], box[1][2], SH - box[1][1], box[1][2], SH - box[1][3]);
 	rain_ledges(list, SH);
 	for (float t = 0.0f; t < secs; t += 1.0f / 30.0f)
-		rain_step(1.0f / 30.0f, true, SW, SH);
+		rain_step(1.0f / 30.0f, strength, SW, SH);
 	rain_paint(px, SW, SH, 1.0f);
 	FILE *f = fopen(file, "wb");
 	if (!f)

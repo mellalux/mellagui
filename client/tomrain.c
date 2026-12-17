@@ -8,8 +8,8 @@
 #include "../src/util.h"
 
 #define WIN_MAX 24
-#define DROPS_MAX 640
-#define SPLASH_MAX 160
+#define DROPS_MAX 1100
+#define SPLASH_MAX 260
 #define DRIPS_MAX 200
 #define PUDDLE_MAX 24
 #define RIPPLE_MAX 60
@@ -48,7 +48,16 @@ static struct {
 	int ndrops, high, span, next_splash, next_ripple;
 	float t;
 	bool was;
+	int strength;           /* of the rain that falls or fell last, 1 .. 3 */
 } r;
+
+/* What the strength changes: how many drops, how long they are drawn, how fast water gathers, how large a puddle gets. */
+static const float k_much[3] = { 0.4f, 1.0f, 1.7f }, k_long[3] = { 0.8f, 1.0f, 1.2f }, k_fast[3] = { 0.5f, 1.0f, 1.8f }, k_puddle[3] = { 0.4f, 0.75f, 1.0f };
+
+static float much(void)
+{
+	return k_much[r.strength - 1];
+}
 
 static float rnd(void)
 {
@@ -132,7 +141,9 @@ static void puddle_add(float x, float amount)
 		p = least;
 		*p = (struct puddle){ x, 0.0f };
 	}
-	p->amount = LM_MIN(p->amount + amount, 1.0f);
+	float most = k_puddle[r.strength - 1];
+	if (p->amount < most)
+		p->amount = LM_MIN(p->amount + amount, most);
 }
 
 /* something lands on the floor: a ripple in a puddle, a splash beside one */
@@ -165,7 +176,8 @@ static bool hits_top(float x, float was, float y, int skip)
 static void drop_new(struct drop *d, float y)
 {
 	float near_ = rnd();
-	*d = (struct drop){ rnd() * ((float)r.span + SLANT * (float)r.high) - SLANT * (float)r.high, y, 620.0f + 520.0f * near_, 9.0f + 17.0f * near_, 0.30f + 0.40f * near_, rnd() * 7.0f, true };
+	*d = (struct drop){ rnd() * ((float)r.span + SLANT * (float)r.high) - SLANT * (float)r.high, y, 620.0f + 520.0f * near_, (9.0f + 17.0f * near_) * k_long[r.strength - 1],
+			    0.30f + 0.40f * near_, rnd() * 7.0f, true };
 }
 
 static void drip_new(float x, float y, float radius, int from)
@@ -191,21 +203,24 @@ static struct wet *wet_of(int id)
 	return free_;
 }
 
-bool rain_step(float dt, bool raining, int span, int high)
+bool rain_step(float dt, int strength, int span, int high)
 {
+	bool raining = strength > 0;
 	r.t += dt;
-	if (span != r.span || high != r.high) {
-		r.span = span;
-		r.high = high;
-		r.ndrops = LM_CLAMP(span * high / 3500, 90, DROPS_MAX);
-	}
-	if (raining && !r.was)
-		for (int i = 0; i < r.ndrops; i++)
-			drop_new(&r.drop[i], -rnd() * (float)high);     /* (it begins from the top) */
+	if (raining || !r.strength)
+		r.strength = LM_CLAMP(strength ? strength : 2, 1, 3);
+	r.span = span;
+	r.high = high;
+	int had = r.was ? r.ndrops : 0;
+	if (raining)
+		r.ndrops = LM_CLAMP((int)((float)(span * high / 3500) * much()), 40, DROPS_MAX);
+	for (int i = had; raining && i < r.ndrops; i++)
+		if (!r.drop[i].on)
+			drop_new(&r.drop[i], -rnd() * (float)high);     /* (new ones begin spread from above the top) */
 	r.was = raining;
 	bool left = raining;
 
-	for (int i = 0; i < r.ndrops; i++) {
+	for (int i = 0; i < DROPS_MAX; i++) {
 		struct drop *d = &r.drop[i];
 		if (d->on) {
 			float was = d->y;
@@ -218,7 +233,7 @@ bool rain_step(float dt, bool raining, int span, int high)
 				d->on = false;
 			}
 		}
-		if (!d->on && raining)
+		if (!d->on && raining && i < r.ndrops)
 			drop_new(d, -30.0f - 80.0f * rnd());
 		left = left || d->on;
 	}
@@ -244,7 +259,7 @@ bool rain_step(float dt, bool raining, int span, int high)
 		if (!m)
 			continue;
 		m->unseen = 0.0f;
-		m->level = LM_CLAMP(m->level + (raining ? dt / WET_S : -dt / DRY_S), 0.0f, 1.0f);
+		m->level = LM_CLAMP(m->level + (raining ? dt * k_fast[r.strength - 1] / WET_S : -dt / DRY_S), 0.0f, 1.0f);
 		for (int side = 0; side < 2; side++) {
 			if (m->level <= 0.12f) {
 				m->run[side] = 0.0f;
@@ -256,7 +271,7 @@ bool rain_step(float dt, bool raining, int span, int high)
 			m->drip_in[side] -= dt;
 			if (m->drip_in[side] <= 0.0f) {                   /* off the bottom corner */
 				float x = side ? w->x1 + 1.0f : w->x0 - 1.0f;
-				m->drip_in[side] = (0.07f + 0.11f * rnd()) / LM_MAX(m->level, 0.2f);
+				m->drip_in[side] = (0.07f + 0.11f * rnd()) / LM_MAX(m->level, 0.2f) / much();
 				if (!covered(k, x, w->bot))
 					drip_new(x, w->bot, 2.0f + 1.2f * rnd(), w->id);
 			}
@@ -296,7 +311,7 @@ bool rain_step(float dt, bool raining, int span, int high)
 			if (r.puddle[p].amount > 0.0f && fabsf(r.puddle[p].x - x) < 0.6f * puddle_rx(r.puddle[p].amount) + 12.0f)
 				has = r.puddle[p].amount;
 		if (has < most)
-			puddle_add(x, dt / 110.0f);
+			puddle_add(x, dt * k_fast[r.strength - 1] / 110.0f);
 	}
 	for (int i = 0; i < PUDDLE_MAX; i++) {
 		if (!raining)
@@ -368,7 +383,7 @@ static float smooth(float v)
 /* the water that stands on a window's top */
 static void paint_top(const struct rwin *w, const struct stretch *s, float level)
 {
-	float deep = 6.5f * smooth(level / 0.6f);
+	float deep = 6.5f * k_long[r.strength - 1] * smooth(level / 0.6f);
 	if (deep < 0.4f)
 		return;
 	for (int px = LM_MAX((int)(s->x0 * g_scale), 0); px < (int)(s->x1 * g_scale) && px < g_w; px++) {
@@ -390,7 +405,7 @@ static void paint_top(const struct rwin *w, const struct stretch *s, float level
 static void paint_side(int k, int side, const struct wet *m)
 {
 	const struct rwin *w = &r.win[k];
-	float run = m->run[side], wide = 2.0f + 3.6f * smooth(m->level);
+	float run = m->run[side], wide = (2.0f + 3.6f * smooth(m->level)) * k_long[r.strength - 1];
 	if (run < 1.0f)
 		return;
 	float fade = LM_MIN((m->level - 0.12f) * 5.0f, 1.0f), edge = side ? w->x1 : w->x0, out_ = side ? 1.0f : -1.0f;
@@ -479,7 +494,7 @@ void rain_paint(uint32_t *dst, int w, int h, float scale)
 			float long_ = r.drip[i].r * (1.1f + LM_MIN(r.drip[i].v / 500.0f, 1.3f));
 			bead(r.drip[i].x, r.drip[i].y, r.drip[i].r * 0.85f, long_, 0.95f);
 		}
-	for (int i = 0; i < r.ndrops; i++)
+	for (int i = 0; i < DROPS_MAX; i++)
 		if (r.drop[i].on)
 			streak(r.drop[i].x, r.drop[i].y, r.drop[i].len, r.drop[i].a > 0.55f ? 1.5f : 1.0f, r.drop[i].a + 0.2f);
 	for (int i = 0; i < SPLASH_MAX; i++) {

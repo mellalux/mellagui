@@ -44958,6 +44958,11 @@ class TestTom(Base):
         outside('snow', age=4 * 3600)                       # nobody has looked out for hours
         self.assertTrue(self.wait(lambda: weather() == '0', 20.0))
 
+    def test_in_the_rain_the_desktop_gets_a_window_of_rain(self):
+        p, c, stop = self.private_compositor('tomrain', env={'MELLAGUI_TOM_WEATHER': 'rain'})
+        c.cmd('settings tom 1')
+        self.assertTrue(self.wait(lambda: any(w['app_id'] == 'mellagui.snow' for w in c.windows()['windows']), 30.0))
+
     def test_at_christmas_he_knocks_baubles_off_the_tree_and_takes_the_box(self):
         dump = os.path.join(tmp, 'tom-xmas.state')
         tdump = os.path.join(tmp, 'tom-xmas-tree.state')

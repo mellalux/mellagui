@@ -2,6 +2,7 @@
  * Screen lock. See lock.h for the contract.
  */
 #include "lock.h"
+#include "audio.h"
 #include "idleinhibit.h"
 
 #include <errno.h>
@@ -44,8 +45,20 @@
 
 enum kind { KIND_NONE, KIND_PASSWORD, KIND_PIN };
 
+#define LM_FACE_DOTS 4
+#define LM_FACE_DOT_MS 900           /* (mellagui-face has the same numbers) */
+
 struct lm_lock {
     struct lm_server *srv;
+    /* opening by face (lock.conf face= and faceprints=): mellagui-face looks into the camera when somebody touches the computer */
+    bool face;
+    uint8_t face_hash[LM_SHA256_LEN];   /* of the file of prints as it was when the user turned it on: another file does not open the screen */
+    struct lm_proc *face_job;
+    int face_tries;                     /* looks that failed since the screen was locked */
+    uint64_t locked_at, face_next;
+    struct lm_timer *face_anim;         /* repaints while the dot shows */
+    double dot[LM_FACE_DOTS][2];        /* this look's places of the dot (fractions of the screen) ... */
+    uint64_t dot_t0;                    /* ... and when the first one comes (CLOCK_MONOTONIC ms) */
     /* what lock.conf holds */
     enum kind kind;
     uint32_t iter;
@@ -204,7 +217,8 @@ static bool load(struct lm_lock *l)
     uint8_t salt[SALT_LEN], hash[HASH_LEN];
     bool have_salt = false, have_hash = false;
     int timeout = 0, blank = DEFAULT_BLANK_MIN, slen = 0;
-    bool start = false, vt = true;
+    bool start = false, vt = true, face = false, have_prints = false;
+    uint8_t prints[LM_SHA256_LEN] = {0};
     char line[256];
     while (fgets(line, sizeof(line), f)) {
         char *eq = strchr(line, '=');
@@ -231,6 +245,10 @@ static bool load(struct lm_lock *l)
             vt = atoi(val) != 0;
         else if (!strcmp(line, "len"))
             slen = atoi(val);
+        else if (!strcmp(line, "face"))
+            face = atoi(val) != 0;
+        else if (!strcmp(line, "faceprints"))
+            have_prints = lm_hex_decode(val, prints, LM_SHA256_LEN);
     }
     fclose(f);
     if (kind == KIND_NONE || !have_salt || !have_hash || iter < MIN_ITER || iter > MAX_ITER) {
@@ -246,6 +264,8 @@ static bool load(struct lm_lock *l)
     l->blank_min = blank < 0 ? 0 : blank > MAX_BLANK_MIN ? MAX_BLANK_MIN : blank;
     l->vt_switch = vt;
     l->secret_len = slen >= 1 && slen <= LM_LOCK_MAX_SECRET ? slen : 0;
+    l->face = face && have_prints;
+    memcpy(l->face_hash, prints, LM_SHA256_LEN);
     return true;
 }
 
@@ -272,7 +292,7 @@ static bool save(const struct lm_lock *l)
         lm_warn("lock: cannot write %s: %s", tmp, strerror(errno));
         return false;
     }
-    char salt[2 * SALT_LEN + 1], hash[2 * HASH_LEN + 1], text[512];
+    char salt[2 * SALT_LEN + 1], hash[2 * HASH_LEN + 1], text[1024];
     lm_hex_encode(l->salt, SALT_LEN, salt);
     lm_hex_encode(l->hash, HASH_LEN, hash);
     int n = snprintf(text, sizeof(text),
@@ -282,6 +302,11 @@ static bool save(const struct lm_lock *l)
                      "kind=%s\niter=%u\nsalt=%s\nhash=%s\ntimeout=%d\nstart=%d\nblank=%d\nvt=%d\nlen=%d\n",
                      l->kind == KIND_PIN ? "pin" : "password", (unsigned)l->iter, salt, hash, l->timeout_min,
                      l->lock_on_start ? 1 : 0, l->blank_min, l->vt_switch ? 1 : 0, l->secret_len);
+    if (l->face && n > 0 && n < (int)sizeof(text)) {
+        char prints[2 * LM_SHA256_LEN + 1];
+        lm_hex_encode(l->face_hash, LM_SHA256_LEN, prints);
+        n += snprintf(text + n, sizeof(text) - (size_t)n, "face=1\nfaceprints=%s\n", prints);
+    }
     bool ok = n > 0 && n < (int)sizeof(text) && write(fd, text, (size_t)n) == n;
     if (ok && fsync(fd) < 0)
         ok = false;
@@ -317,6 +342,9 @@ static void lock_enter(struct lm_lock *l)
     if (l->locked)
         return;
     l->locked = true;
+    l->face_tries = 0;
+    l->face_next = 0;
+    l->locked_at = lm_now_ms();
     l->last_activity = lm_now_ms();               /* the standby timeout counts from now */
     wipe_input(l);
     l->message[0] = 0;
@@ -336,6 +364,8 @@ static void lock_leave(struct lm_lock *l)
     if (!l->locked)
         return;
     l->locked = false;
+    lm_proc_cancel(l->face_job);
+    l->face_job = NULL;
     l->pending_act = 0;
     l->pending_temp = false;
     set_blank(l, false);
@@ -412,6 +442,8 @@ bool lm_lock_eat_key(struct lm_lock *l, uint32_t code, bool pressed)
     return false;
 }
 
+static void face_look(struct lm_lock *l);
+
 bool lm_lock_activity(struct lm_lock *l)
 {
     if (!l)
@@ -419,9 +451,168 @@ bool lm_lock_activity(struct lm_lock *l)
     l->last_activity = lm_now_ms();
     if (l->locked && l->blanked) {                  /* the first input only wakes the monitors */
         set_blank(l, false);
+        face_look(l);
         return true;
     }
+    face_look(l);
     return false;
+}
+
+/* ---- opening by face ------------------------------------------------------------------------------------------- */
+
+/* face.prints beside lock.conf, and the hash of what is in it. */
+static bool face_prints(const struct lm_lock *l, char *path, size_t cap, uint8_t hash[LM_SHA256_LEN])
+{
+    const char *lock = l->srv->config.lock_path, *slash = lock ? strrchr(lock, '/') : NULL;
+    if (!slash || snprintf(path, cap, "%.*s/face.prints", (int)(slash - lock), lock) >= (int)cap)
+        return false;
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return false;
+    uint8_t buf[16384];
+    size_t n = fread(buf, 1, sizeof(buf), f);
+    bool whole = n > 0 && feof(f);
+    fclose(f);
+    if (whole)
+        lm_sha256(buf, n, hash);
+    return whole;
+}
+
+/* Which dot is due now: 0 .. LM_FACE_DOTS - 1, -1 = none. */
+static int face_dot(const struct lm_lock *l)
+{
+    uint64_t now = lm_now_ms();
+    if (!l->face_job || now < l->dot_t0)
+        return -1;
+    uint64_t i = (now - l->dot_t0) / LM_FACE_DOT_MS;
+    return i < LM_FACE_DOTS ? (int)i : -1;
+}
+
+static void face_anim_cb(void *data)
+{
+    struct lm_lock *l = data;
+    if (!l->face_job || !l->locked)
+        return;
+    repaint(l);
+    lm_timer_arm_ms(l->face_anim, 100, 0);
+}
+
+/* Four of six places, in an order nobody can know beforehand (not at the top: the tracker sits under the screen). */
+static bool pick_dots(struct lm_lock *l)
+{
+    static const double at[6][2] = { { 0.2, 0.4 }, { 0.5, 0.4 }, { 0.8, 0.4 }, { 0.2, 0.8 }, { 0.5, 0.8 }, { 0.8, 0.8 } };
+    uint32_t r[LM_FACE_DOTS];
+    int left[6] = { 0, 1, 2, 3, 4, 5 };
+    if (getrandom(r, sizeof(r), 0) != (ssize_t)sizeof(r))
+        return false;
+    for (int i = 0; i < LM_FACE_DOTS; i++) {
+        int k = (int)(r[i] % (uint32_t)(6 - i)), j = left[k];
+        left[k] = left[5 - i];
+        l->dot[i][0] = at[j][0];
+        l->dot[i][1] = at[j][1];
+    }
+    return true;
+}
+
+static void face_done(void *data, const char *output)
+{
+    struct lm_lock *l = data;
+    l->face_job = NULL;
+    if (!l->locked || !l->face || l->pending_act || wait_seconds(l) > 0)
+        return;
+    repaint(l);                                             /* (the dot goes) */
+    if (!strncmp(output, "match", 5)) {
+        lm_info("lock: the face is the user's");
+        lock_leave(l);
+        return;
+    }
+    l->face_tries++;
+    l->face_next = lm_now_ms() + unit_ms() / 6;             /* ten seconds */
+    snprintf(l->message, sizeof(l->message), "%s", !strncmp(output, "no follow", 9) ? "The eyes did not follow the dot." : "Face not recognised.");
+    repaint(l);
+}
+
+/* Somebody touched a locked computer: look who. Not right after locking (the user is still there), not for quitting or switching off (those ask for the
+ * secret), three looks at most for one locking. */
+static void face_look(struct lm_lock *l)
+{
+    uint64_t now = lm_now_ms();
+    if (!l->locked || !l->face || l->face_job || l->pending_act || l->face_tries >= 3 || now < l->face_next || now - l->locked_at < unit_ms() / 20 ||
+        wait_seconds(l) > 0)
+        return;
+    char prints[600], prog[600];
+    uint8_t hash[LM_SHA256_LEN];
+    if (!face_prints(l, prints, sizeof(prints), hash) || !lm_ct_equal(hash, l->face_hash, LM_SHA256_LEN))
+        return;
+    const char *bin = getenv("MELLAGUI_FACE_BIN");
+    if (bin && *bin) {
+        snprintf(prog, sizeof(prog), "%s", bin);
+    } else {
+        ssize_t n = readlink("/proc/self/exe", prog, sizeof(prog) - 20);
+        prog[n > 0 ? n : 0] = 0;
+        char *slash = strrchr(prog, '/');
+        snprintf(slash ? slash + 1 : prog, 20, "mellagui-face");
+    }
+    if (!pick_dots(l))
+        return;
+    l->dot_t0 = now + 500;
+    char dots[96], start[32];
+    int len = 0;
+    for (int i = 0; i < LM_FACE_DOTS; i++)
+        len += snprintf(dots + len, sizeof(dots) - (size_t)len, "%.2f,%.2f;", l->dot[i][0], l->dot[i][1]);
+    snprintf(start, sizeof(start), "%llu", (unsigned long long)l->dot_t0);
+    char *argv[] = { prog, "--check", prints, dots, start, NULL };
+    l->face_job = lm_proc_run(l->srv->loop, argv, 9000, face_done, l);
+    if (l->face_job) {
+        snprintf(l->message, sizeof(l->message), "Look at the dot and follow it.");
+        if (!l->face_anim)
+            l->face_anim = lm_loop_add_timer(l->srv->loop, face_anim_cb, l);
+        if (l->face_anim)
+            lm_timer_arm_ms(l->face_anim, 100, 0);
+        repaint(l);
+    }
+}
+
+bool lm_lock_face(const struct lm_lock *l) { return l && l->face; }
+
+bool lm_lock_face_apply(struct lm_lock *l, const char *secret, bool on)
+{
+    if (!l)
+        return false;
+    if (l->locked || l->kind == KIND_NONE) {
+        set_status(l, l->locked ? "locked" : "invalid");
+        return false;
+    }
+    int wait = set_wait_seconds(l);
+    if (wait > 0 || !verify(l, secret, strlen(secret))) {
+        if (wait <= 0)
+            note_set_failure(l);
+        wait = set_wait_seconds(l);
+        char st[24] = "wrong";
+        if (wait > 0)
+            snprintf(st, sizeof(st), "wait:%d", wait);
+        set_status(l, st);
+        return false;
+    }
+    bool was = l->face;
+    uint8_t old[LM_SHA256_LEN], hash[LM_SHA256_LEN] = {0};
+    memcpy(old, l->face_hash, LM_SHA256_LEN);
+    char path[600];
+    if (on && !face_prints(l, path, sizeof(path), hash)) {
+        set_status(l, "noface");
+        return false;
+    }
+    l->face = on;
+    memcpy(l->face_hash, hash, LM_SHA256_LEN);
+    if (!save(l)) {
+        l->face = was;
+        memcpy(l->face_hash, old, LM_SHA256_LEN);
+        set_status(l, "error");
+        return false;
+    }
+    set_status(l, "ok");
+    announce(l);
+    return true;
 }
 
 /* ---- the lock screen's keyboard ------------------------------------------------------------------------------- */
@@ -811,6 +1002,12 @@ void lm_lock_info(const struct lm_lock *l, struct lm_output *out, struct lm_lock
         snprintf(info->message, sizeof(info->message), "Enter the secret to %s. Esc on an empty field cancels.", what[l->pending_act]);
     }
     info->quit = l->pending_act == LM_LOCK_ACT_QUIT;
+    int dot = face_dot(l);
+    if (dot >= 0 && out->x == 0 && out->y == 0) {           /* one screen: the one the tracker sits under */
+        info->dot = true;
+        info->dot_x = l->dot[dot][0];
+        info->dot_y = l->dot[dot][1];
+    }
     format_clock(l, info->clock, sizeof(info->clock), info->date, sizeof(info->date));
     if (l->srv->input)
         snprintf(info->layout, sizeof(info->layout), "%s", lm_input_layout_id(l->srv->input, lm_input_layout(l->srv->input)));
@@ -859,6 +1056,9 @@ void lm_lock_destroy(struct lm_lock *l)
 {
     if (!l)
         return;
+    lm_proc_cancel(l->face_job);
+    if (l->face_anim)
+        lm_timer_destroy(l->face_anim);
     if (l->tick)
         lm_timer_destroy(l->tick);
     lm_secure_zero(l, sizeof(*l));

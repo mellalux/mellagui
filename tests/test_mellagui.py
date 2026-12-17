@@ -10096,12 +10096,12 @@ esac
         time.sleep(0.15)
         self.assertEqual(settings()['sound'], '0')
         # keyboard only: the focus sits on the sound box (last clicked); Tab runs on through the mixer and system monitor boxes,
-        # the wallpaper field, its four radio buttons and its three buttons (and the "?" circles on the way), wraps over the thirteen page tabs (the headings are skipped)
-        # and reaches the gadget checkbox with the 38th press (the small "?" circles are stops of their own, right after what they explain); Space toggles it
+        # the wallpaper field, its four radio buttons and its three buttons (and the "?" circles on the way), wraps over the page tabs (the headings are skipped)
+        # and reaches the gadget checkbox with the 40th press (the small "?" circles are stops of their own, right after what they explain); Space toggles it
         ctl.cmd('settings gadget 1')                            # (a fresh compositor starts with the card off, a later test finds it on: start from on)
         time.sleep(0.2)
         ctl.abs(x0 + 400, y0 + 300)
-        for _ in range(38):                                     # (the Smart home, desktop icons and Tom boxes, each with its "?", are stops too)
+        for _ in range(40):                                     # (15 page tabs, "User" among them)                                   
             ctl.tap(KEY_TAB)
         ctl.tap(KEY_SPACE)
         time.sleep(0.15)
@@ -46245,6 +46245,120 @@ class TestEyesGadget(Base):
                                  ('eyes3', None, 'left=none right=none dist=0 pupil=0.0,0.0 advice=No eyes in view')):
             _, c, _ = self.start(name, eyes, eyes)
             self.card(c, want)
+
+
+class TestFaceUnlock(Base):
+    """Opening the lock screen by face: lock.c runs mellagui-face --check (a stand-in here, $MELLAGUI_FACE_BIN) when the locked computer is touched."""
+
+    def start(self, name, answer):
+        d = os.path.join(tmp, name + '-face')
+        os.makedirs(d, exist_ok=True)
+        fake, log = os.path.join(d, 'face.sh'), os.path.join(d, 'log')
+        with open(fake, 'w') as f:
+            f.write('#!/bin/sh\necho "$@" >> %s\necho "%s"\n' % (log, answer))
+        os.chmod(fake, 0o755)
+        with open(os.path.join(d, 'face.prints'), 'wb') as f:
+            f.write(b'MFP1' + bytes(512))
+        _, c, _ = self.private_compositor(name, '--lock-file', os.path.join(d, 'lock.conf'),
+                                          env={'MELLAGUI_FACE_BIN': fake, 'MELLAGUI_LOCK_UNIT_MS': '1200'})
+        c.cmd('lock set - password topsecret 0 0 0')
+        return c, d, log
+
+    def state(self, c):
+        c.cmd('lock')
+        return c.last
+
+    def touch_until(self, c, want, seconds=4):
+        end = time.time() + seconds
+        while time.time() < end:
+            c.cmd('motion 1 0')
+            time.sleep(0.1)
+            if want in self.state(c):
+                return
+        self.fail('no %s in %s' % (want, self.state(c)))
+
+    def test_a_known_face_opens_the_screen_only_after_it_was_turned_on_with_the_secret(self):
+        c, d, log = self.start('face1', 'match')
+        with self.assertRaisesRegex(RuntimeError, 'status=wrong'):
+            c.cmd('lock face wrongsecret 1')
+        c.cmd('lock now')
+        time.sleep(0.2)
+        c.cmd('motion 3 0')
+        time.sleep(0.3)
+        self.assertIn('locked=1', self.state(c))
+        self.assertFalse(os.path.exists(log), 'the camera was used although face unlock is off')
+        for ch in 'topsecret':                                       # typed in full: tried at once
+            c.tap(KEYCODES[ch])
+            time.sleep(0.01)
+        self.touch_until(c, 'locked=0')
+        c.cmd('lock face topsecret 1')
+        c.cmd('lock now')
+        self.touch_until(c, 'locked=0')
+        self.assertIn('--check %s/face.prints' % d, open(log).read())
+
+    def test_another_face_or_other_prints_leave_it_locked(self):
+        c, d, log = self.start('face2', 'no match')
+        c.cmd('lock face topsecret 1')
+        c.cmd('lock now')
+        self.touch_until(c, 'Face not recognised')
+        self.assertIn('locked=1', self.state(c))
+        with open(os.path.join(d, 'face.prints'), 'wb') as f:          # somebody else taught their face: not without the secret
+            f.write(b'MFP1' + bytes([1]) * 512)
+        before = open(log).read()
+        time.sleep(0.5)
+        for i in range(5):
+            c.cmd('motion 1 0')
+            time.sleep(0.1)
+        self.assertEqual(open(log).read(), before)
+
+
+class TestFaceFollow(Base):
+    """mellagui-face --follow: do the eyes the tracker sees go where the dot goes? (a made-up stream of the tracker, $MELLAGUI_TOBII_REPLAY)"""
+
+    DOTS = [(0.2, 0.4), (0.8, 0.8), (0.5, 0.4), (0.8, 0.4)]
+
+    @staticmethod
+    def frame(dot):
+        """Both eyes 62 mm apart, 570 mm away, looking at `dot` on a screen 929 x 392 mm that stands on the tracker."""
+        def field(kind, body):
+            return struct.pack('>BI', kind, len(body)) + body
+
+        def point(x, y, z):
+            return field(5, struct.pack('>I', 0x031f41)) + b''.join(field(4, struct.pack('>q', int(v * 2 ** 42))) for v in (x, y, z))
+
+        def column(number, value):
+            return field(5, struct.pack('>I', 0x020bb9)) + field(2, struct.pack('>I', number)) + value
+
+        pay = b'\0\0'
+        hit = point((dot[0] - 0.5) * 929, (1 - dot[1]) * 392, 0)
+        for x, (origin, box, valid, found, ray) in ((-31, (0x02, 0x03, 0x07, 0x16, 0x04)), (31, (0x08, 0x09, 0x0d, 0x15, 0x0a))):
+            pay += column(valid, field(2, struct.pack('>I', 0))) + column(found, field(2, struct.pack('>I', 1)))
+            pay += column(origin, point(x, 0, 570)) + column(box, point(0.5, 0.5, 0.4)) + column(ray, hit)
+        body = struct.pack('>6I', 0x53, 0, 0, 0x500, 0, len(pay)) + pay
+        t = struct.pack('<II', 1, 8 + len(body)) + body
+        return struct.pack('<I', len(t)) + t
+
+    def follow(self, looks, asked=None):
+        exe = os.path.join(ROOT, 'build', 'mellagui-face')
+        if not os.path.exists(exe):
+            self.skipTest('mellagui-face not built')
+        stream = os.path.join(tmp, 'follow.tobii')
+        with open(stream, 'wb') as f:                     # half a second of lead, then 0.9 s a dot, a record every 11 ms
+            f.write(self.frame(looks[0]) * 44)
+            for d in looks:
+                f.write(self.frame(d) * 80)
+        start = int(time.clock_gettime(time.CLOCK_MONOTONIC) * 1000) + 500
+        dots = ''.join('%.2f,%.2f;' % d for d in (asked or self.DOTS))
+        r = subprocess.run([exe, '--follow', dots, str(start)], env=dict(os.environ, MELLAGUI_TOBII_REPLAY=stream), capture_output=True,
+                           text=True, timeout=20)
+        return r.stdout.strip()
+
+    def test_eyes_that_go_where_the_dot_goes_pass(self):
+        self.assertEqual(self.follow(self.DOTS), 'follow')
+
+    def test_a_still_gaze_and_a_gaze_that_goes_elsewhere_do_not(self):
+        self.assertEqual(self.follow([(0.5, 0.5)] * 4), 'no follow')
+        self.assertEqual(self.follow([(0.8, 0.4), (0.2, 0.4), (0.8, 0.8), (0.2, 0.8)]), 'no follow')
 
 
 class TestSmartGadget(Base):

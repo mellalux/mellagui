@@ -20,6 +20,7 @@
  *
  *     kind=password|pin   iter=<PBKDF2 iterations>   salt=<32 hex>   hash=<64 hex>   timeout=<minutes, 0 = never>   start=0|1
  *     blank=<minutes, 0 = never, default 1>   vt=0|1 (console switching on the lock screen, default 1)
+ *     face=1  faceprints=<64 hex>   (only when opening by face is on: see lm_lock_face_apply)
  *
  * Standby: while locked and with no input for `blank` minutes the monitors fade out and are switched off (screenoff.h) - only while the
  * screensaver is off; with it on its `saver-blank` rules (saver.h lm_saver_governs), and the idle `timeout` below is not used either.
@@ -63,6 +64,8 @@ struct lm_lock_info {
     bool kbd_on;                /* the on-screen keyboard is showing */
     bool kbd_hover;             /* the pointer is on the button */
     int kbd_top;                /* the y of the keyboard's top edge while it shows (the clock and the input move up out of its way), 0 = not showing */
+    bool dot;                   /* opening by face: the dot the eyes have to follow is on this output, */
+    double dot_x, dot_y;        /* here (fractions of the output) */
 };
 
 /* Where the lock screen's keyboard button is on an output of rectangle `out`: the top right corner (the keyboard itself lies along the bottom). */
@@ -128,6 +131,16 @@ void lm_lock_key(struct lm_lock *l, uint32_t code, uint32_t mods, uint32_t group
  */
 bool lm_lock_apply(struct lm_lock *l, const char *old, const char *kind, const char *secret, const char *minutes,
                    const char *start, const char *blank, const char *vt);
+
+/*
+ * Opening by face (settings key `lock-face`, control socket `lock face`): when somebody touches the locked computer, `mellagui-face --check` looks into
+ * the camera while a dot jumps about the screen; "match" (the face is the user's AND the eye tracker saw the eyes follow the dot) opens the screen, the
+ * secret works as before. Without the tracker the face does not open anything. Off unless turned on, which takes the current secret and a face.prints beside
+ * lock.conf (mellagui-face --learn); the hash of that file is kept, so a face taught later does nothing until it is turned on again. A photograph of
+ * the user passes too.
+ */
+bool lm_lock_face(const struct lm_lock *l);
+bool lm_lock_face_apply(struct lm_lock *l, const char *secret, bool on);
 
 /* Fill what to paint on `out`. */
 void lm_lock_info(const struct lm_lock *l, struct lm_output *out, struct lm_lock_info *info);

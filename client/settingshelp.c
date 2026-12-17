@@ -155,6 +155,14 @@ static const struct entry table[] = {
       "Once the screen has been locked and left alone this long the monitors fade out and go to standby. Any key or mouse movement wakes them. 0 = never.\n"
       "The lock screen in front always follows this time, with the screensaver on or off (while the screensaver runs over the lock, its own \"Monitor sleeps after\" decides)." },
     { "sec-start", NULL, "Lock at start", "Lock the screen as soon as MellaGUI starts - for a computer that logs in by itself." },
+    { "user-name", NULL, "Full name", "Opens a terminal with chfn: it asks for your password and then for the name. The login screen shows this name." },
+    { "user-pass", NULL, "Password", "Opens a terminal with passwd: the password of your account on this computer, the one the login screen asks for. "
+      "The screen lock has a password or PIN of its own (the Security page)." },
+    { "face-learn", NULL, "Teach my face", "Looks through the camera for some seconds. Only numbers that describe the face are kept, no pictures. "
+      "Teaching again turns face unlock off until you turn it on with your password." },
+    { "face-forget", NULL, "Forget my face", "Removes what was learned; the locked screen then opens with the password or PIN only." },
+    { "face-toggle", NULL, "Face unlock", "Needs the current password or PIN of the screen lock. Touch a locked computer and the camera looks for you, "
+      "at most three times; the first seconds after locking it does not." },
     { "lock-wallpaper", NULL, "Wallpaper on the lock screen",
       "The locked screen shows your wallpaper, blurred and dimmed, behind the clock and the field for the PIN or password. "
       "Switched off - or with no wallpaper chosen - it is plain dark." },

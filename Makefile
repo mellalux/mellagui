@@ -243,7 +243,7 @@ $(BUILD)/mellagui-gadget: $(BUILD)/client/mellagui-gadget.o $(BUILD)/client/gaze
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-gadgets: $(BUILD)/client/mellagui-gadgets.o $(BUILD)/client/deskcard.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-gadgets: $(BUILD)/client/mellagui-gadgets.o $(BUILD)/src/dockicon.o $(BUILD)/client/deskcard.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 

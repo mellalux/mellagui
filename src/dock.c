@@ -71,7 +71,7 @@ struct lm_dock_settings lm_dock = { .enabled = true, .icon_size = 48, .zoom = 16
     "Equalizer     = [equalizer] mellagui-equalizer\n" \
     "Photos        = [photos] mellagui-photos\n" \
     "Tom           = [cat] mellagui-tom\n" \
-    "Gadgets       = [launcher] mellagui-gadgets\n" \
+    "Gadgets       = [gadgets] mellagui-gadgets\n" \
     "Nine Lives    = [paw] mellagui-hop\n"
 
 #define DEFAULT_SETTINGS \
@@ -495,6 +495,8 @@ void lm_dock_icon_load(struct lm_dock_item *pub, struct lm_image *img, const cha
     int k = lm_dockicon_by_name(spec);
     if (k == LM_DOCKICON_MONITOR && strcasestr(name, "display"))         /* a file from before the Display icon existed: "Display = [monitor] mellagui-monitor" */
         k = LM_DOCKICON_DISPLAY;
+    if (k == LM_DOCKICON_LAUNCHER && !strcasecmp(name, "Gadgets"))     /* (the same for the Gadgets window's first entry) */
+        k = LM_DOCKICON_GADGETS;
     if (k >= 0) {
         pub->kind = k;
         return;

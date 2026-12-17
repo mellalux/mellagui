@@ -55,6 +55,10 @@ enum lm_dockicon {
     LM_DOCKICON_STOCKS,         /* the stocks: a line that falls and rises to an arrow's head, over three bars */
     LM_DOCKICON_MAIL,           /* the mail client: an envelope, its flap a V cut into it */
     LM_DOCKICON_PAW,            /* Nine Lives, the platform game: a cat's paw print */
+    LM_DOCKICON_GADGETS,        /* the Gadgets window: cards of different shapes - a tall one, a round one, a wide one */
+    LM_DOCKICON_EYE,            /* the Eyes card: an eye with its iris and a glint */
+    LM_DOCKICON_SPEAKER,        /* the mixer card: a loudspeaker with two waves */
+    LM_DOCKICON_BOLT,           /* the electricity price card: a flash of lightning */
     LM_DOCKICON_COUNT
 };
 

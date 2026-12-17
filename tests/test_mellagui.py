@@ -46447,15 +46447,16 @@ class TestGadgetsWindow(Base):
             win = win[0]
             time.sleep(0.3)
 
-            def switch(row):
-                ctl.click(win['x'] + win['w'] - 12 - 28, win['y'] + row * 44 + 22)
+            def switch(n):                                          # the grid: tiles of 116 x 104, the columns centred
+                cols = (win['w'] - 20) // 116
+                ctl.click(win['x'] + (win['w'] - cols * 116) // 2 + n % cols * 116 + 58, win['y'] + 10 + n // cols * 104 + 52)
                 time.sleep(0.4)
 
             switch(1)                                              # Mixer: a setting of the compositor
             self.assertNotEqual(settings()['mixer'], before)
             switch(1)
             self.assertEqual(settings()['mixer'], before)
-            conf = os.path.join(d, 'equalizer.conf')               # a card of its own program (row 8)
+            conf = os.path.join(d, 'equalizer.conf')               # a card of its own program (the ninth tile)
             switch(8)
             self.assertIn('command = mellagui-gadget equalizer', open(conf).read())
             switch(8)

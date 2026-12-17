@@ -59,6 +59,10 @@ static const struct { const char *name; uint32_t color; } icons[LM_DOCKICON_COUN
     [LM_DOCKICON_CAT] = { "cat", 0 },
     [LM_DOCKICON_CCTV] = { "cctv", 0 },
     [LM_DOCKICON_SERVER] = { "server", 0 },
+    [LM_DOCKICON_GADGETS] = { "gadgets", 0 },
+    [LM_DOCKICON_EYE] = { "eye", 0 },
+    [LM_DOCKICON_SPEAKER] = { "speaker", 0 },
+    [LM_DOCKICON_BOLT] = { "bolt", 0 },
 };
 
 /* The disc colour of a built-in icon: the palette's icon-* colours. */
@@ -110,6 +114,10 @@ static uint32_t icon_color(int kind)
     case LM_DOCKICON_CAT: return lm_theme.icon_cat;
     case LM_DOCKICON_CCTV: return lm_theme.icon_cctv;
     case LM_DOCKICON_SERVER: return lm_theme.icon_server;
+    case LM_DOCKICON_GADGETS: return lm_theme.icon_overview;
+    case LM_DOCKICON_EYE: return lm_theme.icon_bluetooth;
+    case LM_DOCKICON_SPEAKER: return lm_theme.icon_music;
+    case LM_DOCKICON_BOLT: return lm_theme.icon_note;
     default: return lm_theme.icon_generic;
     }
 }
@@ -130,7 +138,7 @@ int lm_dockicon_by_name(const char *name)
 int lm_dockicon_guess(const char *entry_name)
 {
     static const struct { const char *part; int kind; } hints[] = {
-        { "server", LM_DOCKICON_SERVER }, { "mellagui-tom", LM_DOCKICON_CAT }, { "mellagui-hop", LM_DOCKICON_PAW }, { "nine lives", LM_DOCKICON_PAW }, { "cctv", LM_DOCKICON_CCTV }, { "surveillance", LM_DOCKICON_CCTV }, { "chess", LM_DOCKICON_CHESS }, { "voxel", LM_DOCKICON_CUBE }, { "cube", LM_DOCKICON_CUBE }, { "sandbox", LM_DOCKICON_CUBE }, { "tetris", LM_DOCKICON_BLOCKS }, { "blocks", LM_DOCKICON_BLOCKS }, { "mahjong", LM_DOCKICON_MAHJONG }, { "sokoban", LM_DOCKICON_CRATE }, { "reversi", LM_DOCKICON_REVERSI }, { "weather", LM_DOCKICON_WEATHER }, { "forecast", LM_DOCKICON_WEATHER }, { "mellagui-equalizer", LM_DOCKICON_EQUALIZER }, { "equalizer", LM_DOCKICON_EQUALIZER }, { "equaliser", LM_DOCKICON_EQUALIZER }, { "mellagui-music", LM_DOCKICON_MUSIC }, { "music", LM_DOCKICON_MUSIC }, { "audio player", LM_DOCKICON_MUSIC }, { "rhythmbox", LM_DOCKICON_MUSIC }, { "audacious", LM_DOCKICON_MUSIC }, { "clementine", LM_DOCKICON_MUSIC }, { "strawberry", LM_DOCKICON_MUSIC }, { "mellagui-photos", LM_DOCKICON_PHOTOS }, { "photos", LM_DOCKICON_PHOTOS }, { "shotwell", LM_DOCKICON_PHOTOS }, { "digikam", LM_DOCKICON_PHOTOS }, { "draughts", LM_DOCKICON_DRAUGHTS }, { "checkers", LM_DOCKICON_DRAUGHTS }, { "kabe", LM_DOCKICON_DRAUGHTS }, { "mellagui-stocks", LM_DOCKICON_STOCKS }, { "stocks", LM_DOCKICON_STOCKS }, { "mellagui-mail", LM_DOCKICON_MAIL }, { "mail", LM_DOCKICON_MAIL }, { "email", LM_DOCKICON_MAIL }, { "e-mail", LM_DOCKICON_MAIL }, { "imap", LM_DOCKICON_MAIL }, { "thunderbird", LM_DOCKICON_MAIL }, { "evolution", LM_DOCKICON_MAIL }, { "stock market", LM_DOCKICON_STOCKS }, { "portfolio", LM_DOCKICON_STOCKS }, { "gomoku", LM_DOCKICON_GOMOKU }, { "gobang", LM_DOCKICON_GOMOKU }, { "five in a row", LM_DOCKICON_GOMOKU }, { "renju", LM_DOCKICON_GOMOKU }, { "television", LM_DOCKICON_TV }, { "mellagui-tv", LM_DOCKICON_TV }, { "radio", LM_DOCKICON_TV }, { "iptv", LM_DOCKICON_TV }, { "solitaire", LM_DOCKICON_CARDS }, { "cards", LM_DOCKICON_CARDS }, { "game", LM_DOCKICON_CARDS }, { "paint", LM_DOCKICON_PAINT }, { "picture editor", LM_DOCKICON_PAINT }, { "draw", LM_DOCKICON_PAINT }, { "archive", LM_DOCKICON_ARCHIVE }, { "zip", LM_DOCKICON_ARCHIVE }, { "compress", LM_DOCKICON_ARCHIVE }, { "overview", LM_DOCKICON_OVERVIEW }, { "bluetooth", LM_DOCKICON_BLUETOOTH }, { "shortcut", LM_DOCKICON_KEYBOARD }, { "keyboard", LM_DOCKICON_KEYBOARD },
+        { "gadget", LM_DOCKICON_GADGETS }, { "server", LM_DOCKICON_SERVER }, { "mellagui-tom", LM_DOCKICON_CAT }, { "mellagui-hop", LM_DOCKICON_PAW }, { "nine lives", LM_DOCKICON_PAW }, { "cctv", LM_DOCKICON_CCTV }, { "surveillance", LM_DOCKICON_CCTV }, { "chess", LM_DOCKICON_CHESS }, { "voxel", LM_DOCKICON_CUBE }, { "cube", LM_DOCKICON_CUBE }, { "sandbox", LM_DOCKICON_CUBE }, { "tetris", LM_DOCKICON_BLOCKS }, { "blocks", LM_DOCKICON_BLOCKS }, { "mahjong", LM_DOCKICON_MAHJONG }, { "sokoban", LM_DOCKICON_CRATE }, { "reversi", LM_DOCKICON_REVERSI }, { "weather", LM_DOCKICON_WEATHER }, { "forecast", LM_DOCKICON_WEATHER }, { "mellagui-equalizer", LM_DOCKICON_EQUALIZER }, { "equalizer", LM_DOCKICON_EQUALIZER }, { "equaliser", LM_DOCKICON_EQUALIZER }, { "mellagui-music", LM_DOCKICON_MUSIC }, { "music", LM_DOCKICON_MUSIC }, { "audio player", LM_DOCKICON_MUSIC }, { "rhythmbox", LM_DOCKICON_MUSIC }, { "audacious", LM_DOCKICON_MUSIC }, { "clementine", LM_DOCKICON_MUSIC }, { "strawberry", LM_DOCKICON_MUSIC }, { "mellagui-photos", LM_DOCKICON_PHOTOS }, { "photos", LM_DOCKICON_PHOTOS }, { "shotwell", LM_DOCKICON_PHOTOS }, { "digikam", LM_DOCKICON_PHOTOS }, { "draughts", LM_DOCKICON_DRAUGHTS }, { "checkers", LM_DOCKICON_DRAUGHTS }, { "kabe", LM_DOCKICON_DRAUGHTS }, { "mellagui-stocks", LM_DOCKICON_STOCKS }, { "stocks", LM_DOCKICON_STOCKS }, { "mellagui-mail", LM_DOCKICON_MAIL }, { "mail", LM_DOCKICON_MAIL }, { "email", LM_DOCKICON_MAIL }, { "e-mail", LM_DOCKICON_MAIL }, { "imap", LM_DOCKICON_MAIL }, { "thunderbird", LM_DOCKICON_MAIL }, { "evolution", LM_DOCKICON_MAIL }, { "stock market", LM_DOCKICON_STOCKS }, { "portfolio", LM_DOCKICON_STOCKS }, { "gomoku", LM_DOCKICON_GOMOKU }, { "gobang", LM_DOCKICON_GOMOKU }, { "five in a row", LM_DOCKICON_GOMOKU }, { "renju", LM_DOCKICON_GOMOKU }, { "television", LM_DOCKICON_TV }, { "mellagui-tv", LM_DOCKICON_TV }, { "radio", LM_DOCKICON_TV }, { "iptv", LM_DOCKICON_TV }, { "solitaire", LM_DOCKICON_CARDS }, { "cards", LM_DOCKICON_CARDS }, { "game", LM_DOCKICON_CARDS }, { "paint", LM_DOCKICON_PAINT }, { "picture editor", LM_DOCKICON_PAINT }, { "draw", LM_DOCKICON_PAINT }, { "archive", LM_DOCKICON_ARCHIVE }, { "zip", LM_DOCKICON_ARCHIVE }, { "compress", LM_DOCKICON_ARCHIVE }, { "overview", LM_DOCKICON_OVERVIEW }, { "bluetooth", LM_DOCKICON_BLUETOOTH }, { "shortcut", LM_DOCKICON_KEYBOARD }, { "keyboard", LM_DOCKICON_KEYBOARD },
         { "notification", LM_DOCKICON_BELL }, { "bell", LM_DOCKICON_BELL }, { "screenshot", LM_DOCKICON_SHOT }, { "disk", LM_DOCKICON_DISK }, { "timer", LM_DOCKICON_TIMER }, { "pomodoro", LM_DOCKICON_TIMER }, { "stopwatch", LM_DOCKICON_TIMER }, { "sticky", LM_DOCKICON_NOTE }, { "memo", LM_DOCKICON_NOTE },
         { "display", LM_DOCKICON_DISPLAY }, { "record", LM_DOCKICON_RECORD }, { "process", LM_DOCKICON_MONITOR }, { "monitor", LM_DOCKICON_MONITOR }, { "task", LM_DOCKICON_MONITOR },
         { "cam", LM_DOCKICON_CAMERA },   /* before "web": a Webcam is a camera */
@@ -545,6 +553,28 @@ static float glyph(int kind, float u, float v)
         }
         return d;
     }
+    case LM_DOCKICON_GADGETS: {                         /* cards on a desktop: a tall one at the left, a disc and a wide one at the right */
+        float d = sd_box(u, v, -0.21f, 0.0f, 0.15f, 0.34f, 0.06f);
+        d = fminf2(d, sd_circle(u, v, 0.20f, -0.17f, 0.17f));
+        return fminf2(d, sd_box(u, v, 0.20f, 0.20f, 0.18f, 0.14f, 0.06f));
+    }
+    case LM_DOCKICON_EYE: {                             /* the lens of two circles, its iris cut round, a pupil with a glint */
+        float lens = fmaxf2(sd_circle(u, v, 0.0f, 0.30f, 0.55f), sd_circle(u, v, 0.0f, -0.30f, 0.55f));
+        float d = sd_sub(lens, sd_circle(u, v, 0, 0, 0.19f));
+        return fminf2(d, sd_sub(sd_circle(u, v, 0, 0, 0.12f), sd_circle(u, v, 0.05f, -0.05f, 0.04f)));
+    }
+    case LM_DOCKICON_SPEAKER: {
+        float d = sd_box(u, v, -0.28f, 0.0f, 0.10f, 0.13f, 0.03f);
+        d = fminf2(d, sd_tri(u, v, -0.22f, 0.0f, 0.04f, -0.32f, 0.04f, 0.32f) - 0.02f);
+        for (int k = 0; k < 2; k++) {                   /* the waves: arcs of rings, to the right only */
+            float r = 0.17f + 0.15f * (float)k;
+            float ring = sd_sub(sd_circle(u, v, 0.07f, 0.0f, r + 0.035f), sd_circle(u, v, 0.07f, 0.0f, r - 0.035f));
+            d = fminf2(d, fmaxf2(ring, fmaxf2(0.14f - u, fabsf(v) - (u - 0.02f) * 1.3f)));
+        }
+        return d;
+    }
+    case LM_DOCKICON_BOLT:
+        return fminf2(sd_tri(u, v, 0.10f, -0.42f, -0.26f, 0.07f, 0.06f, 0.07f), sd_tri(u, v, -0.10f, 0.42f, 0.26f, -0.07f, -0.06f, -0.07f)) - 0.015f;
     case LM_DOCKICON_RUN:
         return sd_tri(u, v, -0.15f, -0.27f, -0.15f, 0.27f, 0.29f, 0.0f) - 0.05f;
     default: {                                          /* GENERIC: four rounded squares */

@@ -62,7 +62,7 @@ enum key_id {
     K_METRICS, K_METRICS_SET, K_METRICS_RESET,
     K_DOCK_0, K_DOCK_LAST = K_DOCK_0 + LM_DOCK_MAX - 1, K_DOCK_PUT, K_DOCK_DEL, K_DOCK_MOVE, K_DOCK_RESET, K_DOCK_OPTS, K_DOCK_SET,
     K_CLIP_0, K_CLIP_LAST = K_CLIP_0 + 4, K_CLIP_COUNT, K_CLIP_USE, K_CLIP_DEL, K_CLIP_CLEAR, K_FOCUS_BACK, K_GADGET_RESET,
-    K_NOTES_0, K_NOTES_LAST = K_NOTES_0 + 4, K_NOTES_COUNT, K_NOTES_UNREAD, K_NOTES_DEL, K_NOTES_CLEAR, K_NOTES_READ, K_POINTER_OUTPUT, K_CLIP_PNG, K_STARTUP_SOUND_PLAY, K_LAUNCHER_DEFAULTS, K_GADGET_ZOOM, K_SCREEN_OFF, K_TOM_SPAN, K_TOM_DOCK, K_TOM_HIDDEN, K_TOM_NOTES, K_TOM_HOLE, K_TOM_TREE, K_TOM_BOWL, K_TOM_SNOW, K_COUNT
+    K_NOTES_0, K_NOTES_LAST = K_NOTES_0 + 4, K_NOTES_COUNT, K_NOTES_UNREAD, K_NOTES_DEL, K_NOTES_CLEAR, K_NOTES_READ, K_POINTER_OUTPUT, K_CLIP_PNG, K_STARTUP_SOUND_PLAY, K_LAUNCHER_DEFAULTS, K_GADGET_ZOOM, K_SCREEN_OFF, K_TOM_SPAN, K_TOM_DOCK, K_TOM_HIDDEN, K_TOM_NOTES, K_TOM_HOLE, K_TOM_TREE, K_TOM_BOWL, K_TOM_SNOW, K_GAZE, K_GADGET_CLOSE, K_COUNT
 };
 #define VALUE_MAX 3300          /* longest value text (the lists); the wire carries it as one string */
 
@@ -99,7 +99,7 @@ static const char *const key_names[K_COUNT] = {
     [K_CLIP_COUNT] = "clip-count", [K_CLIP_USE] = "clip-use", [K_CLIP_DEL] = "clip-del", [K_CLIP_CLEAR] = "clip-clear", [K_FOCUS_BACK] = "focus-back", [K_GADGET_RESET] = "gadget-reset",
     [K_NOTES_0] = "notes-0", [K_NOTES_0 + 1] = "notes-1", [K_NOTES_0 + 2] = "notes-2", [K_NOTES_0 + 3] = "notes-3", [K_NOTES_0 + 4] = "notes-4",
     [K_NOTES_COUNT] = "notes-count", [K_NOTES_UNREAD] = "notes-unread", [K_NOTES_DEL] = "notes-del", [K_NOTES_CLEAR] = "notes-clear",
-    [K_NOTES_READ] = "notes-read", [K_POINTER_OUTPUT] = "pointer-output", [K_CLIP_PNG] = "clip-png", [K_STARTUP_SOUND_PLAY] = "startup-sound-play", [K_LAUNCHER_DEFAULTS] = "launcher-defaults", [K_GADGET_ZOOM] = "gadget-zoom", [K_SCREEN_OFF] = "screen-off", [K_TOM_SPAN] = "tom-span", [K_TOM_DOCK] = "tom-dock", [K_TOM_HIDDEN] = "tom-hidden", [K_TOM_NOTES] = "tom-notes", [K_TOM_HOLE] = "tom-hole", [K_TOM_TREE] = "tom-tree", [K_TOM_BOWL] = "tom-bowl", [K_TOM_SNOW] = "tom-snow",
+    [K_NOTES_READ] = "notes-read", [K_POINTER_OUTPUT] = "pointer-output", [K_CLIP_PNG] = "clip-png", [K_STARTUP_SOUND_PLAY] = "startup-sound-play", [K_LAUNCHER_DEFAULTS] = "launcher-defaults", [K_GADGET_ZOOM] = "gadget-zoom", [K_SCREEN_OFF] = "screen-off", [K_TOM_SPAN] = "tom-span", [K_TOM_DOCK] = "tom-dock", [K_TOM_HIDDEN] = "tom-hidden", [K_TOM_NOTES] = "tom-notes", [K_TOM_HOLE] = "tom-hole", [K_TOM_TREE] = "tom-tree", [K_TOM_BOWL] = "tom-bowl", [K_TOM_SNOW] = "tom-snow", [K_GAZE] = "gaze", [K_GADGET_CLOSE] = "gadget-close",
 };
 _Static_assert(LM_NOTELOG_MAX == 5 * LM_NOTELOG_CHUNK, "notes-0 .. notes-4 hold the whole history");
 _Static_assert(KEYS_PAGE_ROWS == 10, "key_names lists keys-row-0 .. keys-row-9");
@@ -664,7 +664,7 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
         break;
     }
     case K_CLIP_COUNT: snprintf(out, n, "%d", srv->seat ? lm_seat_clip_count(srv->seat) : 0); break;
-    case K_CLIP_USE: case K_CLIP_DEL: case K_CLIP_CLEAR: case K_FOCUS_BACK: case K_GADGET_RESET: break;                  /* write only */
+    case K_CLIP_USE: case K_CLIP_DEL: case K_CLIP_CLEAR: case K_FOCUS_BACK: case K_GADGET_RESET: case K_GADGET_CLOSE: break;                  /* write only */
     case K_NOTES_0 ... K_NOTES_LAST: lm_notelog_text(srv->notelog, k - K_NOTES_0, out, n); break;
     case K_NOTES_COUNT: snprintf(out, n, "%d", lm_notelog_count(srv->notelog)); break;
     case K_NOTES_UNREAD: snprintf(out, n, "%d", lm_notelog_unread(srv->notelog)); break;
@@ -789,6 +789,7 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
     case K_LOCKED: snprintf(out, n, "%d", lm_lock_active(srv->lock) ? 1 : 0); break;
     case K_LOCK_FACE: snprintf(out, n, "%d", lm_lock_face(srv->lock) ? 1 : 0); break;
     case K_SCREEN_OFF: snprintf(out, n, "%d", lm_screenoff_off(srv->screenoff) ? 1 : 0); break;
+    case K_GAZE: snprintf(out, n, "%d", lm_wm_gaze_active(srv->wm) ? 1 : 0); break;
     case K_CONFIG_FILE: snprintf(out, n, "%s", c->conf_path && strcmp(c->conf_path, "none") ? c->conf_path : ""); break;
     case K_CONFIG_STATUS:
         if (!c->conf_path || !strcmp(c->conf_path, "none"))
@@ -975,6 +976,8 @@ static void save_now(struct lm_settings *s)
     fputs("# MellaGUI settings (written by the settings panel; edit while mellagui is not running)\n", f);
     for (int k = 0; k < K_FILE; k++) {
         char v[VALUE_MAX];
+        if (k >= K_GADGET && k <= K_SMART && lm_wm_gadgets_have_folder())
+            continue;                                       /* kept in gadgets/NAME.conf */
         if (k == K_RESOLUTION && s->res_pending)
             resolution_text(s->prev_w, s->prev_h, s->prev_hz, v, sizeof(v));   /* never save what was not kept */
         else
@@ -2292,6 +2295,11 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         if (srv->seat)
             lm_seat_clip_clear(srv->seat);
         return true;
+    case K_GADGET_CLOSE:
+        if (!srv->wm || lm_wm_gadget_by_name(srv->wm, val) < 0)
+            return false;
+        lm_wm_gadget_close(srv->wm, lm_wm_gadget_by_name(srv->wm, val));
+        return true;
     case K_GADGET_RESET:                                /* a gadget card: back to its default size and place (double click on its title bar) */
         if (srv->wm) {
             int g = lm_wm_gadget_by_name(srv->wm, val);
@@ -2410,6 +2418,12 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
 
 bool lm_settings_set(struct lm_settings *s, const char *key, const char *value)
 {
+    if (!strcmp(key, "gaze")) {                  /* thirty a second: no burst to everybody unless it starts or ends */
+        bool was = lm_wm_gaze_active(s->srv->wm), ok = lm_wm_gaze_set(s->srv->wm, value);
+        if (was != lm_wm_gaze_active(s->srv->wm))
+            broadcast(s);
+        return ok;
+    }
     s->applying = true;
     s->no_save = false;
     bool ok = apply(s, key, value);

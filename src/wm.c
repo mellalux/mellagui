@@ -252,6 +252,112 @@ void damage_rect(struct lm_wm *wm, const struct lm_rect *r)
         lm_render_damage(wm->srv->render, r);
 }
 
+static void gaze_put(struct lm_wm *wm, int kind, struct lm_rect r, int q1, int q2)
+{
+    if (kind != wm->gaze || r.x != wm->gaze_rect.x || r.y != wm->gaze_rect.y || q1 != wm->gaze_q1 || q2 != wm->gaze_q2) {
+        damage_rect(wm, &wm->gaze_rect);
+        damage_rect(wm, &r);
+    }
+    wm->gaze = kind;
+    wm->gaze_rect = r;
+    wm->gaze_q1 = q1;
+    wm->gaze_q2 = q2;
+}
+
+static struct lm_rect gaze_box(double x, double y)
+{
+    return lm_rect_make((int)lround(x) - LM_GAZE_BOX, (int)lround(y) - LM_GAZE_BOX, 2 * LM_GAZE_BOX, 2 * LM_GAZE_BOX);
+}
+
+/* One step of the bubble: its middle on a spring towards the eyes (it overshoots a little), its shape on a looser one towards the stretch its speed
+ * asks for, so that it wobbles when it stops. */
+static void gaze_step(void *data)
+{
+    struct lm_wm *wm = data;
+    if (wm->gaze != 2)
+        return;
+    uint64_t now = lm_now_ms();
+    double left = fmin((double)(now - wm->gaze_step_ms), 60) / 1000;
+    wm->gaze_step_ms = now;
+    while (left > 0) {
+        double dt = fmin(left, 0.008);
+        left -= dt;
+        wm->gaze_vx += (170 * (wm->gaze_tx - wm->gaze_x) - 19 * wm->gaze_vx) * dt;
+        wm->gaze_vy += (170 * (wm->gaze_ty - wm->gaze_y) - 19 * wm->gaze_vy) * dt;
+        wm->gaze_x += wm->gaze_vx * dt;
+        wm->gaze_y += wm->gaze_vy * dt;
+        double speed = hypot(wm->gaze_vx, wm->gaze_vy), e = fmin(speed / 2200, 0.34), t1 = 0, t2 = 0;
+        if (speed > 1) {
+            double cx = wm->gaze_vx / speed, cy = wm->gaze_vy / speed;
+            t1 = e * (cx * cx - cy * cy);
+            t2 = e * 2 * cx * cy;
+        }
+        wm->gaze_w1 += (420 * (t1 - wm->gaze_e1) - 8 * wm->gaze_w1) * dt;
+        wm->gaze_w2 += (420 * (t2 - wm->gaze_e2) - 8 * wm->gaze_w2) * dt;
+        wm->gaze_e1 += wm->gaze_w1 * dt;
+        wm->gaze_e2 += wm->gaze_w2 * dt;
+    }
+    bool still = fabs(wm->gaze_tx - wm->gaze_x) < 0.5 && fabs(wm->gaze_ty - wm->gaze_y) < 0.5 && hypot(wm->gaze_vx, wm->gaze_vy) < 8 &&
+                 hypot(wm->gaze_e1, wm->gaze_e2) < 0.008 && hypot(wm->gaze_w1, wm->gaze_w2) < 0.1;
+    if (still) {
+        wm->gaze_x = wm->gaze_tx, wm->gaze_y = wm->gaze_ty;
+        wm->gaze_vx = wm->gaze_vy = wm->gaze_e1 = wm->gaze_e2 = wm->gaze_w1 = wm->gaze_w2 = 0;
+    }
+    gaze_put(wm, 2, gaze_box(wm->gaze_x, wm->gaze_y), (int)lround(wm->gaze_e1 * 1000), (int)lround(wm->gaze_e2 * 1000));
+    if (!still)
+        lm_timer_arm_ms(wm->gaze_anim, 16, 0);
+}
+
+static void gaze_silent(void *data)
+{
+    struct lm_wm *wm = data;
+    if (!wm->gaze)
+        return;
+    gaze_put(wm, 0, lm_rect_make(0, 0, 0, 0), 0, 0);
+    lm_settings_changed(wm->srv->settings);
+}
+
+bool lm_wm_gaze_active(const struct lm_wm *wm) { return wm && wm->gaze; }
+
+bool lm_wm_gaze_set(struct lm_wm *wm, const char *value)
+{
+    int kind = !strcmp(value, "0") ? 0 : !strcmp(value, "on") ? 1 : !strncmp(value, "ring,", 5) ? 2 : !strncmp(value, "target,", 7) ? 3 : -1;
+    double px = 0, py = 0;
+    if (!wm || kind < 0)
+        return false;
+    if (kind >= 2) {
+        double x, y;
+        struct lm_output *o = lm_output_primary(wm->srv);
+        if (!o || sscanf(strchr(value, ','), ",%lf,%lf", &x, &y) != 2 || !(x >= 0 && x <= 1 && y >= 0 && y <= 1))
+            return false;
+        struct lm_rect or = lm_output_rect(o);
+        px = or.x + x * or.w;
+        py = or.y + y * or.h;
+    }
+    if (kind == 2) {
+        if (!wm->gaze_anim)
+            wm->gaze_anim = lm_loop_add_timer(wm->srv->loop, gaze_step, wm);
+        wm->gaze_tx = px, wm->gaze_ty = py;
+        if (wm->gaze != 2 || !wm->gaze_anim) {                     /* it appears where the eyes are */
+            wm->gaze_x = px, wm->gaze_y = py;
+            wm->gaze_vx = wm->gaze_vy = wm->gaze_e1 = wm->gaze_e2 = wm->gaze_w1 = wm->gaze_w2 = 0;
+            wm->gaze_step_ms = lm_now_ms();
+            gaze_put(wm, 2, gaze_box(px, py), 0, 0);
+        } else {
+            if (hypot(wm->gaze_vx, wm->gaze_vy) == 0)
+                wm->gaze_step_ms = lm_now_ms() - 16;               /* it was resting */
+            lm_timer_arm_ms(wm->gaze_anim, 1, 0);
+        }
+    } else {
+        gaze_put(wm, kind, kind == 3 ? gaze_box(px, py) : lm_rect_make(0, 0, 0, 0), 0, 0);
+    }
+    if (!wm->gaze_timer)
+        wm->gaze_timer = lm_loop_add_timer(wm->srv->loop, gaze_silent, wm);
+    if (wm->gaze_timer)
+        lm_timer_arm_ms(wm->gaze_timer, 3000, 0);
+    return true;
+}
+
 void damage_frame(struct lm_wm *wm, const struct lm_window *w)
 {
     struct lm_rect r = frame_outer(w);

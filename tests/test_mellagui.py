@@ -2172,7 +2172,7 @@ class TestGadget(Base):
         """Centres of the title bar buttons (up, down, clear all) and a function giving the x of entry k and the centre of the card."""
         ctl.gadget_settle()                                           # (the card has heard of the entries just added)
         x, y, w, h = self.rect()
-        clear = x + w - 14 - 20 + 10
+        clear = x + w - 14 - 20 + 10 - 24                          # (the card's "x" is at the corner)
         return (clear - 48, y + 13), (clear - 24, y + 13), (clear, y + 13)
 
     def entry_pos(self, k, delete=False):
@@ -2544,7 +2544,7 @@ class TestGadget(Base):
     def test_resize_has_limits(self):
         x, y, w, h = self.rect()
         self.drag(x + w - 2, y + h - 2, -3000, -3000)
-        self.assertEqual(self.rect(), (x, y, 180, 70))           # minimum: title + one entry
+        self.assertEqual(self.rect(), (x, y, 224, 70))           # minimum: title + one entry
         x, y, w, h = self.rect()
         self.drag(x + 2, y + h - 2, -3000, 3000)                 # grows left/down, bounded by the output and 640 wide
         nx, ny, nw, nh = self.rect()
@@ -46235,7 +46235,7 @@ class TestEyesGadget(Base):
         marker = os.path.join(cfg, 'mellagui', 'eyes-card.off')
         for on in (0, 1):
             x, y, w, _ = c.gadget_rect('eyes')
-            c.click(x + w - 30, y + 13)
+            c.click(x + w - 50, y + 13)
             self.card(c, 'on=%d' % on)
             self.assertEqual(os.path.exists(marker), not on)
 
@@ -46359,6 +46359,152 @@ class TestFaceFollow(Base):
     def test_a_still_gaze_and_a_gaze_that_goes_elsewhere_do_not(self):
         self.assertEqual(self.follow([(0.5, 0.5)] * 4), 'no follow')
         self.assertEqual(self.follow([(0.8, 0.4), (0.2, 0.4), (0.8, 0.8), (0.2, 0.8)]), 'no follow')
+
+
+class TestGazeRing(Base):
+    """The ring where the eyes look: the settings key `gaze` and mellagui-gaze with a made-up tracker stream."""
+
+    def test_the_ring_is_painted_see_through_and_taken_away(self):
+        ctl.cmd('settings gaze ring,0.25,0.5')
+        x, y = 1024 // 4, 600 // 2
+        self.assertEqual(settings()['gaze'], '1')
+        ringed = ctl.dump(os.path.join(tmp, 'gaze.ppm')).px(x + 28, y)
+        ctl.cmd('settings gaze on')                    # still in use, nothing painted
+        bare = ctl.dump(os.path.join(tmp, 'gaze.ppm')).px(x + 28, y)
+        self.assertNotEqual(ringed, bare)
+        self.assertEqual(settings()['gaze'], '1')
+        ctl.cmd('settings gaze 0')
+        self.assertEqual(settings()['gaze'], '0')
+
+    def test_the_eyes_card_puts_the_bubble_where_the_eyes_look_and_takes_it_away(self):
+        cfg = os.path.join(tmp, 'gazecfg')
+        cards = os.path.join(cfg, 'cards')
+        os.makedirs(os.path.join(cfg, 'mellagui'), exist_ok=True)
+        os.makedirs(cards, exist_ok=True)
+        with open(os.path.join(cfg, 'mellagui', 'gaze.conf'), 'w') as f:        # across: 0.5 + hit_x / 1000, down: 0.5 - (hit_y - 300) / 1000
+            f.write('0.5 0.5 0 0 0 0 0.5 0 -0.3 0 0 0\n')
+        with open(os.path.join(cards, 'eyes.conf'), 'w') as f:
+            f.write('command = mellagui-gadget eyes\nautostart = yes\nsize = 340x270\n')
+        stream = os.path.join(tmp, 'ring.tobii')
+        with open(stream, 'wb') as f:                                            # looking at (0.8, 0.4) of the screen TestFaceFollow draws
+            f.write(TestFaceFollow.frame((0.8, 0.4)) * 3000)
+        with unittest.mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': cfg}):
+            _, c, _ = self.private_compositor('gz', env={'MELLAGUI_GADGET_DIR': cards, 'MELLAGUI_TOBII_REPLAY': stream})
+
+        def card(want):
+            end, text = time.time() + 6, ''
+            while time.time() < end:
+                if os.path.exists(c.gadget_file('eyes')):
+                    with open(c.gadget_file('eyes')) as f:
+                        text = f.read()
+                    if want in text:
+                        return text
+                time.sleep(0.05)
+            self.fail('no %r in %r' % (want, text))
+
+        def gaze():
+            c.cmd('settings')
+            return dict(kv.split('=', 1) for kv in c.last.split()[1:])['gaze']
+
+        def press():
+            bx, by = map(int, re.search(r'ringbtn=(\d+),(\d+)', card('status=streaming')).groups())
+            x, y = c.gadget_rect('eyes')[:2]
+            c.click(x + bx, y + by)
+
+        press()
+        card('bubble=on')
+        card('left=tracking')                      # (the picture of the eyes goes on beside the bubble)
+        self.assertEqual(gaze(), '1')
+        press()
+        card('bubble=off')
+        self.assertEqual(gaze(), '0')
+        press()
+        card('bubble=on')
+        x, y, w, _ = c.gadget_rect('eyes')
+        c.click(x + w - 50, y + 13)                # "Turn off": the eyes and the bubble both go
+        card('on=0')
+        card('bubble=off')
+        self.assertEqual(gaze(), '0')
+
+
+class TestGadgetsWindow(Base):
+    """mellagui-gadgets: every desktop card with its switch."""
+
+    def test_the_switches_turn_cards_on_and_off(self):
+        exe = os.path.join(ROOT, 'build', 'mellagui-gadgets')
+        if not os.path.exists(exe):
+            self.skipTest('mellagui-gadgets not built')
+        d = os.path.join(tmp, 'gadgets-dir')
+        env = dict(os.environ, MELLAGUI_GADGET_DIR=d)
+        before = settings()['mixer']
+        p = subprocess.Popen([exe], env=env)
+        try:
+            for _ in range(100):
+                win = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.gadgets']
+                if win:
+                    break
+                time.sleep(0.05)
+            win = win[0]
+            time.sleep(0.3)
+
+            def switch(row):
+                ctl.click(win['x'] + win['w'] - 12 - 28, win['y'] + row * 44 + 22)
+                time.sleep(0.4)
+
+            switch(1)                                              # Mixer: a setting of the compositor
+            self.assertNotEqual(settings()['mixer'], before)
+            switch(1)
+            self.assertEqual(settings()['mixer'], before)
+            conf = os.path.join(d, 'equalizer.conf')               # a card of its own program (row 8)
+            switch(8)
+            self.assertIn('command = mellagui-gadget equalizer', open(conf).read())
+            switch(8)
+            self.assertFalse(os.path.exists(conf))
+        finally:
+            p.terminate()
+            p.wait()
+
+
+class TestGadgetFiles(Base):
+    """The four first gadgets keep on / off in gadgets/NAME.conf like every other card."""
+
+    def test_on_and_off_live_in_the_file_and_old_settings_are_carried_over(self):
+        d = os.path.join(tmp, 'gadfiles')
+        sf = os.path.join(tmp, 'gadfiles.settings')
+        conf = os.path.join(d, 'mixer.conf')
+        with open(sf, 'w') as f:
+            f.write('mixer=1\n')
+
+        def run(name):
+            p, c, stop = self.private_compositor(name, '--settings', sf, env={'MELLAGUI_GADGET_DIR': d, 'MELLAGUI_NO_GADGET_PROCS': '1'})
+            c.sync()
+            return c, stop
+
+        def state(c, key):
+            c.cmd('settings')
+            return dict(kv.split('=', 1) for kv in c.last.split()[1:])[key]
+
+        c, stop = run('gf1')
+        self.assertIn('autostart = yes', open(conf).read())
+        self.assertIn('command = mellagui-gadget mixer', open(conf).read())
+        c.cmd('settings mixer 0')
+        self.assertIn('autostart = no', open(conf).read())
+        c.cmd('settings sysinfo 1')
+        stop()
+        self.assertNotIn('mixer=', open(sf).read())
+        c, stop = run('gf2')
+        self.assertEqual(state(c, 'mixer'), '0')
+        self.assertEqual(state(c, 'sysinfo'), '1')
+
+    def test_more_than_eight_cards_of_the_folder_are_all_known(self):
+        d = os.path.join(tmp, 'manycards')
+        os.makedirs(d, exist_ok=True)
+        for i in range(12):
+            with open(os.path.join(d, 'card%02d.conf' % i), 'w') as f:
+                f.write('command = true\nautostart = no\n')
+        p, c, _ = self.private_compositor('gfm', env={'MELLAGUI_GADGET_DIR': d})
+        for i in range(12):
+            c.cmd('gadget-rect card%02d' % i)                  # (an unknown name is an error)
 
 
 class TestSmartGadget(Base):

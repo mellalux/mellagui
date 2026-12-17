@@ -535,7 +535,7 @@ static bool scene_dock(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn
     return !((!clip || lm_rect_overlaps(&it.u.dock.rect, clip)) && !fn(&it, data));
 }
 
-void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data)
+static void scene_below_gaze(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data)
 {
     struct lm_scene_item it;
     struct lm_output *o;
@@ -770,6 +770,8 @@ void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene
         }
     }
 
+    if (!pet_scene(wm, clip, true, fn, data))                    /* the snow and Tom's things on the floor: the dock is over them */
+        return;
     bool launcher_shown_now = wm->launcher_open && !(wm->bubble.active && !wm->bubble.closing);        /* (the dock goes over the launcher dialog, below) */
     if (!launcher_shown_now && !scene_dock(wm, clip, fn, data))
         return;
@@ -782,7 +784,7 @@ void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene
                 return;
         }
     }
-    if (!pet_scene(wm, clip, fn, data))                          /* Tom: over the windows, the panel and the dock; menus and dialogs go over him */
+    if (!pet_scene(wm, clip, false, fn, data))                   /* Tom: over the windows, the panel and the dock; menus and dialogs go over him */
         return;
     struct lm_popup *p;
     lm_list_for_each(p, &wm->popups, link) {
@@ -1035,4 +1037,29 @@ size_t lm_wm_describe(struct lm_wm *wm, char *buf, size_t size)
         n = size - 1;
     buf[n] = 0;
     return n;
+}
+
+struct gaze_pass { lm_scene_fn fn; void *data; bool stopped; };
+
+static bool gaze_pass_fn(const struct lm_scene_item *item, void *data)
+{
+    struct gaze_pass *p = data;
+    p->stopped = !p->fn(item, p->data);
+    return !p->stopped;
+}
+
+void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data)
+{
+    struct gaze_pass p = { fn, data, false };
+    scene_below_gaze(wm, clip, gaze_pass_fn, &p);
+    if (p.stopped || wm->gaze < 2 || lm_lock_active(wm->srv->lock) || (clip && !lm_rect_overlaps(&wm->gaze_rect, clip)))
+        return;
+    struct lm_scene_item it;
+    memset(&it, 0, sizeof(it));
+    it.kind = LM_SCENE_GAZE;
+    it.u.gaze.rect = wm->gaze_rect;
+    it.u.gaze.target = wm->gaze == 3;
+    it.u.gaze.e1 = wm->gaze_q1;
+    it.u.gaze.e2 = wm->gaze_q2;
+    fn(&it, data);
 }

@@ -346,16 +346,18 @@ void lm_wm_keyboard_state_changed(struct lm_wm *wm);
 /* Desktop gadgets: the clipboard viewer and the volume mixer. */
 enum lm_gadget_id { LM_GADGET_CLIPBOARD, LM_GADGET_MIXER, LM_GADGET_SYSTEM, LM_GADGET_SMART, LM_GADGET_COUNT };
 /* Gadgets of other programs (docs/GADGETS.md): one file NAME.conf in the gadgets folder each, ids LM_GADGET_COUNT .. LM_GADGET_TOTAL - 1. */
-#define LM_GADGET_EXT_MAX 8
+#define LM_GADGET_EXT_MAX 32
 #define LM_GADGET_TOTAL (LM_GADGET_COUNT + LM_GADGET_EXT_MAX)
 /* The id of the gadget with that name (a built-in one or one of the folder), -1 when there is none. */
 int lm_wm_gadget_by_name(const struct lm_wm *wm, const char *name);
 /* Visibility of gadget `id` (Super+G = clipboard, Super+V = mixer, Super+S = system monitor, Super+H = smart home; control socket `gadget`, `mixer`, `sysinfo`, `smart`). */
 bool lm_wm_gadget_visible_id(const struct lm_wm *wm, int id);
 void lm_wm_gadgets_start(struct lm_wm *wm, bool headless);
+bool lm_wm_gadgets_have_folder(void);            /* then the gadgets' on / off lives in their files, not in the settings file */
 void lm_wm_gadget_zoom(struct lm_wm *wm, int id, int pct);        /* a card was zoomed: every card glued to it (above or below) gets the same zoom
                                                                       * and the stack keeps together; the order is the setting `gadget-zoom` */
 void lm_wm_gadget_zoom_text(const struct lm_wm *wm, char *out, size_t n);
+void lm_wm_gadget_close(struct lm_wm *wm, int id);                /* off, and its file says so */
 void lm_wm_gadget_reset(struct lm_wm *wm, int id);                 /* default size, docked again */
 void lm_wm_gadget_refresh(struct lm_wm *wm, int id);             /* the program of the gadget looks at the world again (SIGUSR1) */
 void lm_wm_focus_back(struct lm_wm *wm);                         /* the keyboard goes to the top window again (a gadget lets go of it) */                       /* the gadgets that are switched on are started (main.c, not on the headless backend) */
@@ -749,6 +751,7 @@ enum lm_scene_kind {
     LM_SCENE_GHOST,                 /* a picture of a window that opens, closes or is minimized (above the windows, below the panel) */
     LM_SCENE_OVERVIEW,              /* the desktop overview: dimmed output, workspace strip, frames and labels (its window pictures are LM_SCENE_GHOST items right after it) */
     LM_SCENE_SWITCHER,              /* the Alt+Tab window list (above everything but the lock screen) */
+    LM_SCENE_GAZE,                  /* the ring where the eyes look (or a calibration dot), over everything */
     LM_SCENE_LOCK,                  /* the lock screen: while locked it is the ONLY item (one per output) */
 };
 
@@ -810,11 +813,18 @@ struct lm_scene_item {
         struct lm_menu_info menu; /* LM_SCENE_MENU */
         struct lm_tooltip_info tooltip; /* LM_SCENE_TOOLTIP */
         struct lm_lock_info lock;   /* LM_SCENE_LOCK */
+        struct { struct lm_rect rect; int target, e1, e2; } gaze;   /* e1, e2: the bubble's stretch, thousandths (cos / sin of twice its angle) */   /* LM_SCENE_GAZE */
         struct lm_switcher_info switcher; /* LM_SCENE_SWITCHER */
         struct lm_notify_info notify;   /* LM_SCENE_NOTIFY */
     } u;
 };
 
+#define LM_GAZE_R 44
+#define LM_GAZE_BOX 80               /* half the side of the square the stretched bubble is painted in */
+/* The gaze marker (settings key `gaze`, mellagui-gaze): "0" = no program uses the eye tracker, "on" = one does and nothing is painted, "ring,X,Y" / "target,X,Y"
+ * (fractions of the primary output) = painted. Silence for 3 s is "0". Returns false for anything else. */
+bool lm_wm_gaze_set(struct lm_wm *wm, const char *value);
+bool lm_wm_gaze_active(const struct lm_wm *wm);
 /* Animation state for the control socket (`anim`): "anim n=N" and one "item kind=open|close|minimize|restore x= y= w= h= alpha=" per
  * running animation; returns the length. */
 size_t lm_wm_anim_describe(struct lm_wm *wm, char *buf, size_t size);

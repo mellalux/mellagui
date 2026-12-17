@@ -911,6 +911,93 @@ static bool paint_lock_backdrop(const struct paint_ctx *c)
     return true;
 }
 
+static inline float ramp(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+/* A drop of water where the eyes look, lit from the top left: clear in the middle, a thin dark edge above, the light it gathers as a bright crescent
+ * along the bottom, a sharp glint and a small one, and its shadow under it. Stretched along the way it moves (the same area). */
+static void paint_bubble(const struct paint_ctx *c, const struct lm_scene_item *item)
+{
+    struct paint_ctx pc;
+    pview(c, &pc);
+    struct lm_rect box = prect(c, &item->u.gaze.rect), r;
+    if (!lm_rect_intersect(&box, &pc.clip, &r))
+        return;
+    float e1 = (float)item->u.gaze.e1 / 1000, e2 = (float)item->u.gaze.e2 / 1000, e = sqrtf(e1 * e1 + e2 * e2);
+    e = e > 0.4f ? 0.4f : e;
+    float th = 0.5f * atan2f(e2, e1), co = cosf(th), si = sinf(th);
+    float R = (float)plen(c, LM_GAZE_R), ra = R * (1 + e), rb = R / (1 + e);
+    float cx = (float)box.x + (float)box.w / 2, cy = (float)box.y + (float)box.h / 2;
+    uint32_t acc = lm_theme.accent;
+    float ar = (float)((acc >> 16) & 255), ag = (float)((acc >> 8) & 255), ab = (float)(acc & 255);
+    for (int y = r.y; y < r.y + r.h; y++) {
+        uint32_t *row = fb_row(&pc, y);
+        for (int x = r.x; x < r.x + r.w; x++) {
+            float dx = (float)x + 0.5f - cx, dy = (float)y + 0.5f - cy;
+            float u = (dx * co + dy * si) / ra, v = (dy * co - dx * si) / rb, d = sqrtf(u * u + v * v);
+            float edge = (1 - d) * R + 0.5f;                   /* how much of the pixel is inside */
+            if (edge < 1) {                                    /* the shadow, cast down and to the right */
+                float sx = dx - 0.10f * R, sy = dy - 0.20f * R;
+                float su = (sx * co + sy * si) / ra, sv = (sy * co - sx * si) / rb;
+                float sh = 0.34f * ramp((1.16f - sqrtf(su * su + sv * sv)) / 0.30f) * (1 - ramp(edge));
+                uint32_t pa = (uint32_t)(sh * 255);
+                if (pa)
+                    row[x] = blend_px(pa << 24, row[x]);
+                if (edge <= 0)
+                    continue;
+            }
+            /* where on the drop, as seen by the light: nx, ny of the outline, `down` = how much it faces away from the light */
+            float nx = d > 0.001f ? dx / (R * d) : 0, ny = d > 0.001f ? dy / (R * d) : 0, down = 0.45f * nx + 0.89f * ny;
+            float d2 = d * d, d6 = d2 * d2 * d2;
+            float rim = ramp(d6), a = 0.04f, cr = ar, cg = ag, cb = ab;
+            /* the dark edge: mostly on the lit side */
+            float dark = rim * (0.20f + 0.40f * ramp(-down));
+            /* the gathered light: a crescent inside the lower edge */
+            float ring = ramp(1 - fabsf(d - 0.76f) / 0.24f), lit = ring * ring * ramp((down - 0.25f) / 0.75f);
+            a += dark;
+            cr *= 1 - 0.8f * ramp(dark * 2), cg *= 1 - 0.8f * ramp(dark * 2), cb *= 1 - 0.7f * ramp(dark * 2);
+            if (lit > 0) {
+                float k = 0.85f * lit;
+                cr += (225 - cr) * k, cg += (242 - cg) * k, cb += (255 - cb) * k;
+                a += (1 - a) * 0.70f * lit;
+            }
+            /* the glints stay where the light is, whatever the drop's shape */
+            float g1x = (dx / R + 0.40f) / 0.25f, g1y = (dy / R + 0.44f) / 0.17f;
+            float g2x = (dx / R + 0.08f) / 0.09f, g2y = (dy / R + 0.62f) / 0.07f;
+            float t1x = 0.82f * g1x - 0.57f * g1y, t1y = 0.57f * g1x + 0.82f * g1y;       /* (the big one leans with the edge) */
+            float g = ramp((1 - (t1x * t1x + t1y * t1y)) * 1.8f) + 0.8f * ramp((1 - (g2x * g2x + g2y * g2y)) * 1.8f);
+            g = ramp(g);
+            if (g > 0) {
+                cr += (255 - cr) * g, cg += (255 - cg) * g, cb += (255 - cb) * g;
+                a += (0.95f - a) * g;
+            }
+            a = ramp(a) * ramp(edge);
+            uint32_t pa = (uint32_t)(a * 255);
+            if (!pa)
+                continue;
+            uint32_t pr = div255((uint32_t)(ramp(cr / 255) * 255) * pa), pg = div255((uint32_t)(ramp(cg / 255) * 255) * pa),
+                     pb = div255((uint32_t)(ramp(cb / 255) * 255) * pa);
+            row[x] = blend_px((pa << 24) | (pr << 16) | (pg << 8) | pb, row[x]);
+        }
+    }
+}
+
+/* The bubble, or the calibration's solid dot. */
+static void paint_gaze(const struct paint_ctx *c, const struct lm_scene_item *item)
+{
+    if (!item->u.gaze.target) {
+        paint_bubble(c, item);
+        return;
+    }
+    struct lm_rect r = item->u.gaze.rect;
+    int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    static const int rad[3] = { 24, 17, 5 };
+    const uint32_t col[3] = { 0xff000000u | (lm_theme.accent & 0xffffffu), 0xffffffffu, 0xff000000u };
+    for (int i = 0; i < 3; i++) {
+        struct lm_rect d = lm_rect_make(cx - rad[i], cy - rad[i], 2 * rad[i], 2 * rad[i]);
+        fill_round(c, &d, rad[i], col[i]);
+    }
+}
+
 static void paint_lock(const struct paint_ctx *c, const struct lm_lock_info *li)
 {
     struct lm_rect o = lm_output_rect(c->out);
@@ -2795,6 +2882,9 @@ static bool scene_cb(const struct lm_scene_item *item, void *data)
     case LM_SCENE_LAUNCHER:
         if (item->output == c->out || c->snapshot)
             paint_launcher(c, &item->u.launcher);
+        break;
+    case LM_SCENE_GAZE:
+        paint_gaze(c, item);
         break;
     case LM_SCENE_NOTIFY:
         paint_notify(c, &item->u.notify);

@@ -5760,7 +5760,9 @@ static void card_paint(struct wlwin *w)
         snprintf(rec, sizeof(rec), k->rec_secs >= 0 ? "REC %d:%02d" : "REC", k->rec_secs / 60, k->rec_secs % 60);
     bool noting = k->note[0] && now_ms() < k->note_until;
     const char *word = noting ? k->note : k->rec ? rec : k->snap ? "Taking a picture..." : k->paused ? "Paused" : "";
-    int right = w->bw - 12;
+    wlwin_round_fill(w, w->bw - 30, (CARD_TOP - 18) / 2, 18, 18, 9, lm_theme.button);       /* the "x" every desktop card has */
+    wlwin_text(w, w->bw - 21 - wlcard_text_w("x") / 2, (CARD_TOP - LM_FONT_H) / 2, "x", 1, lm_theme.text, 0);
+    int right = w->bw - 36;
     if (k->sound && k->streaming) {                         /* a small loudspeaker while the sound plays */
         speaker_icon(w, right - 7, CARD_TOP / 2, lm_theme.accent, lm_theme.card);
         right -= 22;
@@ -5900,6 +5902,11 @@ static void card_pointer(struct wlwin *w, uint32_t op, const union lm_arg *args)
     if (args[2].u != 272)
         return;
     double px = k->px, py = k->py;
+    if (px >= w->bw - 30 && px < w->bw - 12 && py >= (CARD_TOP - 18) / 2 && py < (CARD_TOP - 18) / 2 + 18) {
+        card_remove(k->cam->name);          /* off the desktop, like the menu's last line */
+        w->running = false;
+        return;
+    }
     uint32_t edges = (px < 8 ? 4u : 0) | (px >= w->bw - 8 ? 8u : 0) | (py >= w->bh - 8 ? 2u : 0) | (py < 4 ? 1u : 0);
     int arrow = edges ? -1 : card_pad_at(k, px, py);
     if (arrow >= 0) {

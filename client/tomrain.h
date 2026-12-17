@@ -9,7 +9,8 @@
 #include <stdint.h>
 
 void rain_ledges(const char *list, int high);                  /* mellagui_menu_v1 `ledges` (menu.h), as it came */
-bool rain_step(float dt, bool raining, int span, int high);    /* false: nothing of it is left to be seen */
+/* `strength` 0 = it is not raining, 1 light, 2 moderate, 3 heavy (now.txt's). False: nothing of it is left to be seen. */
+bool rain_step(float dt, int strength, int span, int high);
 void rain_paint(uint32_t *dst, int w, int h, float scale);      /* over what is in dst (premultiplied ARGB) */
 
 #endif

@@ -3900,7 +3900,7 @@ static int run(uint32_t seed)
 			if (!a.hidden && !a.screen_off)
 				tree_tend(&a.brain);
 			if (!a.hidden && !a.screen_off)
-				snow_tend(a.brain.wx == WX_SNOW);
+				snow_tend(a.brain.wx == WX_SNOW, a.brain.wx == WX_RAIN);
 		}
 		if (now >= a.bowl_at) {
 			a.bowl_at = now + 1.0;
@@ -5102,6 +5102,8 @@ int main(int argc, char **argv)
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--selftest"))
 			return selftest();
+		if (!strcmp(argv[i], "--rain") && i + 2 < argc)
+			return rain_shot(argv[i + 1], (float)atof(argv[i + 2]));
 		if (!strcmp(argv[i], "--snow"))
 			return i + 2 < argc ? snow_shot(argv[i + 1], (float)atof(argv[i + 2])) : snow_main();
 		if (!strcmp(argv[i], "--bowl"))

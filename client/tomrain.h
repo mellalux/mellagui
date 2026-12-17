@@ -1,0 +1,15 @@
+/*
+ * The rain on the desktop, drawn into the same window as the snow (tomsnow.h): rain over the whole screen, water that gathers on the tops of the open windows, runs down
+ * their sides and drips from their bottom corners, and puddles along the bottom of the screen. All coordinates are the window's logical pixels, y down; the floor is its bottom edge.
+ */
+#ifndef LM_TOMRAIN_H
+#define LM_TOMRAIN_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+void rain_ledges(const char *list, int high);                  /* mellagui_menu_v1 `ledges` (menu.h), as it came */
+bool rain_step(float dt, bool raining, int span, int high);    /* false: nothing of it is left to be seen */
+void rain_paint(uint32_t *dst, int w, int h, float scale);      /* over what is in dst (premultiplied ARGB) */
+
+#endif

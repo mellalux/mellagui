@@ -1,7 +1,7 @@
 /*
  * The weather on the desktop: `mellagui-tom --snow`, a pet-kind window (app id "mellagui.snow") over the whole screen under the panel, only painted (no input), under
  * the cats. While it snows: the falling flakes and the snow on the floor and on the windows that grows and melts away afterwards. While it rains: tomrain.h, in the same
- * window. Opened only for a compositor that knows such a window (the read-only setting `tom-snow`).
+ * window; both at once is sleet: half of each and no snow gathers. Opened only for a compositor that knows such a window (the read-only setting `tom-snow`).
  * Between it and the cats there are files in $XDG_RUNTIME_DIR, named mellagui-snow.$WAYLAND_DISPLAY.KIND:
  *   alive   touched by the cats every few seconds; the program goes when nobody has for SNOW_ALIVE_S
  *   lock    held by the program while it runs

@@ -47,6 +47,7 @@
 #include "tombowl.h"
 #include "tomtree.h"
 #include "tomsnow.h"
+#include "tomumbrella.h"
 #include "wlwin.h"
 #include "../src/font.h"
 #include "../src/protocol.h"
@@ -125,8 +126,11 @@ struct brain {
 	float swap, swap_to, loose, loose_to, low, low_to;      /* the tail: which side, wrapped or loose, up or low */
 	float wash, bow, sleep;         /* struct mcat_state's, moving towards what the state wants */
 	float hang, swing, swing_v;     /* held by the scruff: struct mcat_state's, the swing a damped spring */
+	float swing_z, swing_zv;        /* ... by the tail he swings towards the viewer and away too */
+	float carried_z;                /* how high he was carried a moment ago */
 	float climb, climb_step, pull;  /* climbing a window's side: struct mcat_state's, and how far over the top he has pulled himself (0..1) */
 	float reach, spring_z, grab, slide;     /* the jump at the side: struct mcat_state's, from where to where it goes; the slip after catching hold */
+	float skid, skid_in;            /* going up a wet side: seconds he still slides back down; until he loses his grip again (0 = not picked yet) */
 	int climb_way;                  /* the side meant or being climbed: 1 the window's left one, -1 its right one; 0 none */
 	float on_top;                   /* the height of his window's top as last seen */
 	float pull_x, pull_z;           /* where the pull over the top began */
@@ -203,6 +207,7 @@ struct brain {
 	bool vacuum;                    /* the robot vacuum is out: he wants to be as high up as he can */
 	int wx;                         /* the weather outside: WX_* */
 	int wx_strength;                /* how hard it rains or snows, 1 .. 3 */
+	bool wx_sleet;                  /* WX_RAIN with snow in it */
 	float wx_on, snow;              /* how far the umbrella is up; how much snow has settled on him */
 	float crumble, crumbled;        /* the snow on his head is coming down (1..0 left of it); how much of it there was */
 	float fill;                     /* how full of rain the umbrella is, held upside down; 1 = it runs over */
@@ -1030,6 +1035,7 @@ static void brain_poses(struct brain *b, float dt)
 	if (b->mode != G_HELD) {        /* let go: he rights himself in the air */
 		b->hang = toward(b->hang, 0.0f, dt * 5.0f);
 		b->swing = toward(b->swing, 0.0f, dt * 2.5f);
+		b->swing_z = toward(b->swing_z, 0.0f, dt * 2.5f);
 		b->tail = toward(b->tail, 0.0f, dt * 5.0f);
 		b->fight = toward(b->fight, 0.0f, dt * 4.0f);
 		b->twist_a = toward(b->twist_a, 0.0f, dt * 3.0f);
@@ -1160,6 +1166,7 @@ static void climb_hold(struct brain *b, int id)
 	b->vz = b->pull = b->reach = 0.0f;
 	b->climb = 1.0f;
 	b->slide = 0.3f;
+	b->skid = b->skid_in = 0.0f;
 	b->aim = b->aim_next = -1;
 	go_mode(b, G_CLIMB);
 }
@@ -1236,6 +1243,28 @@ static void brain_climbing(struct brain *b, float dt)
 		b->crouch = LM_MAX(b->slide / 0.3f, 0.0f);
 		return;
 	}
+	if (b->pull <= 0.0f && b->wx == WX_RAIN) {     /* wet: now and then his claws do not hold, and down he goes a bit, scrabbling */
+		if (b->skid > 0.0f) {
+			b->skid -= dt;
+			b->x = grip_x(l, b->climb_way);
+			b->z = LM_MAX(b->z - 150.0f * dt, LM_MIN(b->z, floor_under(b) + 62.0f));
+			b->climb_step += 2.6f * dt;             /* (the paws go, to no use) */
+			b->crouch = 0.6f;
+			if (b->skid <= 0.0f) {
+				b->skid = b->crouch = 0.0f;
+				b->slide = 0.3f;                /* caught again */
+			}
+			return;
+		}
+		if (b->skid_in <= 0.0f)
+			b->skid_in = 0.8f + 2.2f * rnd(b);
+		b->skid_in -= dt;
+		if (b->skid_in <= 0.0f) {
+			b->skid_in = 0.0f;
+			b->skid = 0.18f + 0.3f * rnd(b);
+			return;
+		}
+	}
 	if (b->pull <= 0.0f) {
 		float beat = sinf(2.0f * PI_F * b->climb_step * 2.0f), up = CLIMB_SPEED * (0.35f + 1.3f * LM_MAX(beat, 0.0f)) * dt;  /* a heave, a hold */
 		b->climb = toward(b->climb, 1.0f, dt * 6.0f);
@@ -1281,7 +1310,8 @@ static void brain_pick(struct brain *b, bool tail)
 	b->brk = b->brk_to = b->spin = b->spin_v = b->frz = 0.0f;
 	b->yaw = HELD_YAW;
 	b->carried_x = b->x;
-	b->carried_v = b->swing = b->swing_v = 0.0f;
+	b->carried_v = b->swing = b->swing_v = b->swing_z = b->swing_zv = 0.0f;
+	b->carried_z = b->z;
 	b->by_tail = tail;
 	b->flee = false;
 	if (tail) {                     /* by the tail: head down, and he will not have it */
@@ -1348,6 +1378,13 @@ static bool brain_ground(struct brain *b, float dt)
 		b->swing_v += (70.0f * (to - b->swing) - 4.0f * b->swing_v) * dt;
 		if (b->by_tail) {       /* he thrashes: the struggle swings him, comes in bursts, with a hiss or a yowl at the start of one */
 			b->tail = toward(b->tail, 1.0f, dt * 7.0f);
+			/* and round: in and out of the screen too, a quarter of a beat off; up and down movements of the hand set that going */
+			float vz = LM_CLAMP((b->z - b->carried_z) / LM_MAX(dt, 0.001f), -900.0f, 900.0f);
+			b->carried_z = b->z;
+			b->swing_v += 4.0f * sinf(b->mode_time * 3.1f) * dt;
+			b->swing_zv += (-70.0f * b->swing_z - 3.0f * b->swing_zv + 0.012f * vz + 7.0f * cosf(b->mode_time * 3.1f)
+					+ 80.0f * b->fight * cosf(b->mode_time * 4.6f) * sinf(b->mode_time * 1.3f)) * dt;
+			b->swing_z = LM_CLAMP(b->swing_z + b->swing_zv * dt, -0.45f, 0.45f);
 			b->swing_v += 9.0f * b->fight * sinf(b->mode_time * 5.3f) * sinf(b->mode_time * 1.7f + 0.4f) * dt * 10.0f;
 			if ((b->fight_left -= dt) <= 0.0f) {
 				bool burst = b->fight_to < 0.5f;
@@ -2357,7 +2394,7 @@ static void pose(struct mcat *c, const struct brain *b, float t)
 				 .swap = b->swap, .loose = b->loose, .low = b->low, .wash = b->wash, .bow = b->bow, .eat = b->eat, .sleep = b->sleep, .hang = b->hang, .swing = b->swing, .climb = b->climb, .climb_step = b->climb_step, .reach = b->reach,
 				 .stroll = b->two * b->two * (3.0f - 2.0f * b->two), .bristle = b->bristle, .nod = b->nod, .nod_beat = b->nod_beat, .dance = b->dance, .dance_move = b->move,
 				 .gaze = b->gaze, .gaze_yaw = b->gaze_yaw, .gaze_pitch = b->gaze_pitch, .purr = b->purr,
-				 .tail = b->tail, .tail_tilt = -b->swing * sinf(b->yaw), .fight = b->fight, .hiss = b->hiss };
+				 .tail = b->tail, .tail_tilt = -b->swing * sinf(b->yaw), .tail_roll = b->swing_z * sinf(b->yaw), .fight = b->fight, .hiss = b->hiss };
 	if (b->brk > 0.0f && b->tail <= 0.0f) {         /* break dancing: down on his head or his back, spinning round */
 		st.dance = b->dance * (1.0f - b->brk);
 		st.yaw = b->yaw + b->spin;
@@ -3214,6 +3251,20 @@ static void spill_on(const struct brain *b, uint32_t *dst, int w, int h)
 	}
 }
 
+/* the umbrella's stick, where he is not */
+static void stick(uint32_t *dst, int w, int h, float x0, float y0, float x1, float y1, float alpha)
+{
+	float sx = (float)w / TOM_W, sy = (float)h / TOM_H, vx = x1 - x0, vy = y1 - y0, len2 = LM_MAX(vx * vx + vy * vy, 1.0f);
+	for (int py = LM_MAX((int)((LM_MIN(y0, y1) - 2.0f) * sy), 0); py <= (int)((LM_MAX(y0, y1) + 2.0f) * sy) && py < h; py++)
+		for (int px = LM_MAX((int)((LM_MIN(x0, x1) - 2.0f) * sx), 0); px <= (int)((LM_MAX(x0, x1) + 2.0f) * sx) && px < w; px++) {
+			float ax = ((float)px + 0.5f) / sx - x0, ay = ((float)py + 0.5f) / sy - y0, k = LM_CLAMP((ax * vx + ay * vy) / len2, 0.0f, 1.0f);
+			float cov = LM_CLAMP((1.5f - hypotf(ax - k * vx, ay - k * vy)) * sx + 0.5f, 0.0f, 1.0f);
+			uint32_t *p = &dst[(size_t)py * w + px];
+			if (cov > 0.0f && (*p >> 24) < 120)
+				blend(p, 0x6b5138, alpha * cov);
+		}
+}
+
 static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *dst, int w, int h, float t)
 {
 	if (b->spill > 0.0f)
@@ -3284,71 +3335,18 @@ static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *ds
 		float tx = (float)LM_PET_TAIL_X, ty = (float)LM_PET_TAIL_Y;
 		float hdx = tx + (mx - tx) * s, sway = 22.0f * b->swing + 2.0f * b->fight * sinf(t * 9.0f);
 		float R = 20.0f + 36.0f * up, H = 12.0f + 22.0f * up;
-		float cx = LM_CLAMP(hdx + sway, R + 1.0f, TOM_W - R - 1.0f), rim = TOM_H - H - 8.0f + 1.2f * sinf(t * 2.2f);
+		float cx = LM_CLAMP(hdx + sway, R + 1.0f, TOM_W - R - 1.0f), rim = TOM_H - H - 14.0f + 1.2f * sinf(t * 2.2f);
 		float way = sinf(b->yaw) < 0.0f ? 1.0f : -1.0f;
 		float gx = tx + way * 43.0f * s, gy = ty + 87.0f * s;                  /* where the paw has it */
-		float vx = cx - gx, vy = rim + H + 5.0f - gy, len2 = vx * vx + vy * vy;
-		for (int py = (int)((gy - 6.0f) * sy); py < h; py++)
-			for (int px = 0; px < w; px++) {
-				float ax = ((float)px + 0.5f) / sx, ay = ((float)py + 0.5f) / sy;
-				float u = (ax - cx) / R, y = rim - ay, scallop = 3.5f * fabsf(sinf((u + 1.0f) * PI_F * 2.5f));
-				uint32_t *p = &dst[(size_t)py * w + px];
-				float k = LM_CLAMP(((ax - gx) * vx + (ay - gy) * vy) / len2, 0.0f, 1.0f);
-				float dx = ax - gx - k * vx, dy = ay - gy - k * vy;
-				if (u * u + (y / H) * (y / H) < 1.0f && y < scallop) {
-					if (y > 0.0f && (*p >> 24) >= 120)      /* (his head is in it: in front of the far edge, behind the near side) */
-						continue;
-					float a = asinf(LM_CLAMP(u / sqrtf(LM_MAX(1.0f - LM_MIN(y, 0.0f) * LM_MIN(y, 0.0f) / (H * H), 0.02f)), -1.0f, 1.0f));
-					int seg = (int)floorf((a / PI_F + 0.5f) * 5.0f);
-					uint32_t col = seg & 1 ? 0xf2e9dc : 0xd63a2f;
-					float lit = y > 0.0f ? 0.50f : 0.62f + 0.38f * LM_CLAMP(0.75f - 0.55f * u + 0.5f * y / H, 0.0f, 1.0f);
-					uint32_t o = (uint32_t)((float)(col >> 16 & 255) * lit) << 16 | (uint32_t)((float)(col >> 8 & 255) * lit) << 8 | (uint32_t)((float)(col & 255) * lit);
-					blend(p, o, b->wx_on);
-				} else if (dx * dx + dy * dy < 1.9f && (*p >> 24) < 120) {
-					blend(p, 0x6b5138, b->wx_on);
-				}
-			}
-		if (b->fill > 0.01f) {          /* the rain in it: it rises, sloshes with him, and in the end runs over both sides */
-			float over = LM_CLAMP((b->fill - 0.93f) / 0.07f, 0.0f, 1.0f);
-			float top = rim + H * (1.0f - b->fill) - 3.5f * over, slosh = 0.10f + 0.5f * fabsf(b->swing) + 0.08f * b->fight;
-			for (int py = (int)((rim - 6.0f) * sy); py < h; py++)
-				for (int px = (int)((cx - R - 9.0f) * sx); px < (int)((cx + R + 9.0f) * sx); px++) {
-					if (px < 0 || px >= w || py < 0)
-						continue;
-					float ax = ((float)px + 0.5f) / sx, ay = ((float)py + 0.5f) / sy, u = (ax - cx) / R;
-					float wave = 1.5f * sinf(ax * 0.22f + t * 3.3f) + slosh * R * 0.35f * u * sinf(t * 4.1f);
-					float line = top + wave * LM_MIN(b->fill * 4.0f, 1.0f), v = (ay - rim) / H;
-					bool bowl = ay >= rim && u * u + v * v < 0.97f;
-					bool heap = ay < rim && over > 0.0f && fabsf(u) < 0.97f;        /* (brim full it stands a little above the edge) */
-					uint32_t *p = &dst[(size_t)py * w + px];
-					if ((bowl || heap) && ay > line) {
-						bool skin = ay - line < 2.0f;
-						blend(p, skin ? 0xd6efff : 0x3f8fe0, b->wx_on * (skin ? 0.85f : 0.58f));
-						continue;
-					}
-					if (over <= 0.0f || ay < rim - 3.0f)
-						continue;
-					float fall = ay - rim, out = fabsf(ax - cx) - R;                /* a stream from each end of the rim, and drops off it */
-					float mid = 1.5f + 0.9f * sqrtf(LM_MAX(fall, 0.0f)) * 0.7f + 1.0f * sinf(fall * 0.25f - t * 9.0f);
-					float half = (2.8f - 0.025f * fall) * over;
-					if (fabsf(out - mid) < half) {
-						float glint = 0.5f + 0.5f * sinf(fall * 0.55f - t * 16.0f);
-						blend(p, glint > 0.75f ? 0xd6efff : 0x5aa2e8, b->wx_on * 0.78f);
-					}
-				}
-			for (int i = 0; i < 7 && over > 0.0f; i++) {
-				float ph = fmodf(t * (1.5f + 0.13f * (float)i) + (float)i * 0.37f, 1.0f);
-				float dxp = cx + R * (-0.75f + 0.25f * (float)i), v = (dxp - cx) / R;
-				float dyp = rim + H * sqrtf(LM_MAX(1.0f - v * v, 0.0f)) + (TOM_H - rim) * ph * ph;
-				int qx = (int)(dxp * sx), qy = (int)(dyp * sy), r = (int)LM_MAX(1.8f * sx, 1.0f);
-				for (int py = qy - 2 * r; py <= qy + r; py++)
-					for (int px = qx - r; px <= qx + r; px++) {
-						int ex = px - qx, ey = py < qy ? (py - qy) / 2 : py - qy;
-						if (px >= 0 && px < w && py >= 0 && py < h && ex * ex + ey * ey <= r * r)
-							blend(&dst[(size_t)py * w + px], 0x7db8f0, 0.85f * over * b->wx_on);
-					}
-			}
-		}
+		/* it rocks every way, and the water in it after it, a little late */
+		struct umbrella um = { .cx = cx, .cy = rim, .r = R, .h = H, .alpha = b->wx_on, .bowl = true, .fill = b->fill, .t = t,
+				       .tilt_x = 0.55f * b->swing + 0.07f * sinf(t * 2.3f), .tilt_z = 0.60f * b->swing_z + 0.09f * cosf(t * 2.3f),
+				       .slosh_x = -0.20f * b->swing + 0.02f * b->swing_v + (0.04f + 0.05f * b->fight) * sinf(t * 4.1f),
+				       .slosh_z = -0.20f * b->swing_z + 0.02f * b->swing_zv + (0.04f + 0.05f * b->fight) * cosf(t * 3.4f) };
+		float ax, ay, ux, uy;
+		umbrella_apex(&um, &ax, &ay, &ux, &uy);
+		stick(dst, w, h, gx, gy, ax + 5.0f * ux, ay + 5.0f * uy, b->wx_on);
+		umbrella_draw(dst, w, h, TOM_W, &um);
 		for (int i = 0; i < 16; i++) {                  /* and the rain falls on him */
 			float x = fmodf((float)i * 53.0f + 7.0f, (float)TOM_W), y = fmodf(t * (210.0f + 9.0f * (float)(i % 5)) + (float)i * 71.0f, (float)FLOOR_ROW);
 			for (int k = 0; k < 11; k++) {
@@ -3361,24 +3359,14 @@ static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *ds
 		float up = b->wx_on * b->wx_on * (3.0f - 2.0f * b->wx_on);
 		float R = 20.0f + 42.0f * up, H = 12.0f + 19.0f * up;
 		float cx = LM_CLAMP(hx - 22.0f * side, R + 1.0f, TOM_W - R - 1.0f), rim = LM_MAX(hy - 12.0f, H + 4.0f) + 1.2f * sinf(t * 2.2f);
-		for (int py = 0; py < (int)((rim + 70.0f) * sy) && py < h; py++)
-			for (int px = 0; px < w; px++) {
-				float x = ((float)px + 0.5f) / sx - cx, y = ((float)py + 0.5f) / sy - rim;
-				uint32_t *p = &dst[(size_t)py * w + px];
-				float u = x / R, scallop = 3.5f * fabsf(sinf((u + 1.0f) * PI_F * 2.5f));
-				float e = u * u + (y / H) * (y / H);
-				if (e < 1.0f && y < scallop) {
-					float a = asinf(LM_CLAMP(u / sqrtf(LM_MAX(1.0f - LM_MIN(y, 0.0f) * LM_MIN(y, 0.0f) / (H * H), 0.02f)), -1.0f, 1.0f));
-					int seg = (int)floorf((a / PI_F + 0.5f) * 5.0f);
-					uint32_t col = seg & 1 ? 0xf2e9dc : 0xd63a2f;
-					float lit = 0.62f + 0.38f * LM_CLAMP(0.75f - 0.55f * u - 0.5f * y / H, 0.0f, 1.0f);
-					uint32_t o = (uint32_t)((float)(col >> 16 & 255) * lit) << 16 | (uint32_t)((float)(col >> 8 & 255) * lit) << 8 | (uint32_t)((float)(col & 255) * lit);
-					blend(p, o, b->wx_on);
-				} else if (fabsf(x) < 1.3f && ((y >= scallop && y < 58.0f) || (y < -H && y > -H - 5.0f))) {
-					if ((*p >> 24) < 120)           /* the stick goes down behind him */
-						blend(p, 0x6b5138, b->wx_on);
-				}
-			}
+		/* it sways as he steps, round and round a little */
+		float pace = b->walk > 0.1f ? b->dist * 2.0f * PI_F / 0.26f : t * 1.3f;
+		struct umbrella um = { .cx = cx, .cy = rim, .r = R, .h = H, .alpha = b->wx_on, .t = t,
+				       .tilt_x = -0.10f * side + 0.09f * sinf(pace), .tilt_z = 0.10f * cosf(pace * 0.5f + t * 0.4f) };
+		float ax, ay, ux, uy;
+		umbrella_apex(&um, &ax, &ay, &ux, &uy);
+		stick(dst, w, h, ax - ux * (H + 58.0f), ay - uy * (H + 58.0f), ax + ux * 5.0f, ay + uy * 5.0f, b->wx_on);      /* (behind him) */
+		umbrella_draw(dst, w, h, TOM_W, &um);
 		for (int i = 0; i < 16; i++) {                  /* rain: it falls beside the umbrella, not under it */
 			float x = fmodf((float)i * 53.0f + 7.0f, (float)TOM_W), y = fmodf(t * (210.0f + 9.0f * (float)(i % 5)) + (float)i * 71.0f, (float)FLOOR_ROW);
 			if (fabsf(x - cx) < R + 2.0f && y > rim - H)
@@ -3423,11 +3411,12 @@ static void weather_on(const struct mcat *c, const struct brain *b, uint32_t *ds
 }
 
 /* The weather as mellagui-weather or its card last wrote it (weather/now.txt); older than three hours it is nobody's weather. */
-static int weather_read(int *strength)
+static int weather_read(int *strength, bool *sleet)
 {
 	const char *force = getenv("MELLAGUI_TOM_WEATHER");     /* "rain", "snow", "none"; "rain,3" says how hard too */
 	char icon[32] = "";
 	*strength = 2;
+	*sleet = false;
 	if (force) {
 		snprintf(icon, sizeof(icon), "%s", force);
 		const char *comma = strchr(force, ',');
@@ -3456,6 +3445,7 @@ static int weather_read(int *strength)
 	}
 	if (strstr(icon, "snow") || strstr(icon, "blizzard"))
 		return WX_SNOW;
+	*sleet = strstr(icon, "sleet") != NULL;
 	if (strstr(icon, "rain") || strstr(icon, "shower") || strstr(icon, "thunder") || strstr(icon, "sleet") || strstr(icon, "drizzle") || strstr(icon, "hail"))
 		return WX_RAIN;
 	return WX_DRY;
@@ -3899,7 +3889,7 @@ static int run(uint32_t seed)
 		a.brain.tree_room = a.tree_room - 1;
 		if (now >= a.world_at) {                        /* outside, and in the house */
 			a.world_at = now + 3.0;
-			a.brain.wx = weather_read(&a.brain.wx_strength);
+			a.brain.wx = weather_read(&a.brain.wx_strength, &a.brain.wx_sleet);
 			bool vac = !a.hidden && !a.screen_off && vacuum_read();
 			if (vac && !a.brain.vacuum)
 				a.brain.wait = LM_MIN(a.brain.wait, a.brain.time + 0.3f);
@@ -3907,7 +3897,7 @@ static int run(uint32_t seed)
 			if (!a.hidden && !a.screen_off)
 				tree_tend(&a.brain);
 			if (!a.hidden && !a.screen_off)
-				snow_tend(a.brain.wx == WX_SNOW ? a.brain.wx_strength : 0, a.brain.wx == WX_RAIN ? a.brain.wx_strength : 0);
+				snow_tend(a.brain.wx == WX_SNOW || a.brain.wx_sleet ? a.brain.wx_strength : 0, a.brain.wx == WX_RAIN ? a.brain.wx_strength : 0);
 		}
 		if (now >= a.bowl_at) {
 			a.bowl_at = now + 1.0;
@@ -4109,6 +4099,8 @@ static bool pose_named(struct brain *b, const char *name)
 			b->fight = 0.1f;
 			b->hiss = 0.0f;
 			b->fill = strstr(name, "half") ? 0.55f : strstr(name, "full") ? 1.0f : 0.0f;
+			if (strstr(name, "swing"))                      /* (rain-tail-full-swing) */
+				b->swing = b->swing_z = 0.32f;
 		} else {
 			b->yaw = PI_F * 0.5f;
 			b->stand = b->walk = 1.0f;
@@ -4362,6 +4354,27 @@ static int selftest(void)
 			off = off || (on && b.mode == G_STAND && b.z == 0.0f);
 		}
 		CHECK(on && off);
+	}
+	{       /* a wet window: up its side he slides back now and then, and gets to the top all the same */
+		struct brain b;
+		struct ledge l = { 5, 600.0f, 600.0f, 1100.0f, 500.0f, 1100.0f, 80.0f, 3 };
+		brain_init(&b, 9, 2000.0f);
+		b.x = 100.0f;
+		b.wait = 1000.0f;
+		b.wx = WX_RAIN;
+		brain_ledges(&b, &l, 1);
+		climb_to(&b, 5, 1);
+		int slid = 0;
+		float was_z = 0.0f;
+		for (int i = 0; i < 90 * 30 && !(b.on == 5 && b.mode == G_STAND); i++) {
+			brain_step(&b, 1.0f / 30.0f);
+			if (b.mode == G_CLIMB && b.pull <= 0.0f) {
+				slid += b.z < was_z - 3.0f;
+				was_z = b.z;
+			}
+			b.wait = 1000.0f;
+		}
+		CHECK(slid > 3 && b.on == 5 && b.mode == G_STAND && b.z == 500.0f - PAWS_UP);
 	}
 	{       /* a window: a leap up onto it, a ride, and a fall when it goes */
 		struct brain b;

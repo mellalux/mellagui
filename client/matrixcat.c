@@ -46,18 +46,22 @@ static void mat_mul(const float a[9], const float b[9], float out[9])
     memcpy(out, r, sizeof(r));
 }
 
-/* The body's turn (mcat.tc, ts, tp): a point / a direction of the body's frame as it is after the turn, and back. */
+/* The body's turn (mcat.tc, ts, tp, then rc, rs): a point / a direction of the body's frame as it is after the turn, and back. */
 static void tilt_pt(const struct mcat *c, const float b[3], float o[3])
 {
     float y = b[1] - c->tp[1], z = b[2] - c->tp[2];
-    o[0] = b[0];
-    o[1] = c->tp[1] + c->tc * y - c->ts * z;
+    float x = b[0] - c->tp[0], up = c->tc * y - c->ts * z;
+    o[0] = c->tp[0] + c->rc * x - c->rs * up;
+    o[1] = c->tp[1] + c->rs * x + c->rc * up;
     o[2] = c->tp[2] + c->ts * y + c->tc * z;
 }
 
 static void untilt(const struct mcat *c, float p[3], float d[3])
 {
-    float y = p[1] - c->tp[1], z = p[2] - c->tp[2], dy = d[1], dz = d[2];
+    float x = p[0] - c->tp[0], up = p[1] - c->tp[1], dx = d[0], du = d[1];
+    p[0] = c->tp[0] + c->rc * x + c->rs * up;
+    float y = -c->rs * x + c->rc * up, z = p[2] - c->tp[2], dy = -c->rs * dx + c->rc * du, dz = d[2];
+    d[0] = c->rc * dx + c->rs * du;
     p[1] = c->tp[1] + c->tc * y + c->ts * z;
     p[2] = c->tp[2] - c->ts * y + c->tc * z;
     d[1] = c->tc * dy + c->ts * dz;
@@ -77,10 +81,11 @@ static void b2w(const struct mcat *c, const float b[3], float w[3])
 /* ... and a direction. */
 static void b2w_dir(const struct mcat *c, const float b[3], float w[3])
 {
-    float y = c->tc * b[1] - c->ts * b[2], z = c->ts * b[1] + c->tc * b[2];
-    w[0] = b[0] * c->cy + z * c->sy;
+    float up = c->tc * b[1] - c->ts * b[2], z = c->ts * b[1] + c->tc * b[2];
+    float x = c->rc * b[0] - c->rs * up, y = c->rs * b[0] + c->rc * up;
+    w[0] = x * c->cy + z * c->sy;
     w[1] = y;
-    w[2] = -b[0] * c->sy + z * c->cy;
+    w[2] = -x * c->sy + z * c->cy;
 }
 
 /* The knee of a leg from hip to paw: two bones of 0.13, in the y-z plane, bending to +y (`up`) or -y. */
@@ -166,8 +171,8 @@ static const float k_reach_front[3][3] = { { 0.075f, 0.470f, 0.190f }, { 0.078f,
 static const float k_reach_hind[3][3] = { { 0.090f, 0.220f, 0.060f }, { 0.105f, 0.115f, -0.020f }, { 0.095f, 0.060f, -0.135f } };
 /* ... dancing: the neck over the hips, and the tail behind. */
 static const float k_dance_neck[3] = { 0.0f, 0.548f, 0.100f };
-static const float k_dance_tail[8][3] = {
-    { 0.00f, 0.170f, -0.060f }, { 0.07f, 0.120f, -0.130f }, { 0.16f, 0.100f, -0.170f }, { 0.25f, 0.120f, -0.175f },
+static const float k_dance_tail[8][3] = {                        /* (the root is inside the haunch: upright, its back is at z 0.045) */
+    { 0.00f, 0.230f, 0.090f }, { 0.05f, 0.145f, -0.015f }, { 0.14f, 0.105f, -0.125f }, { 0.25f, 0.120f, -0.170f },
     { 0.31f, 0.180f, -0.165f }, { 0.34f, 0.260f, -0.150f }, { 0.33f, 0.340f, -0.140f }, { 0.29f, 0.390f, -0.135f } };
 /* ... in a fright (`bristle`). */
 static const float k_bristle_tail[8][3] = {
@@ -623,8 +628,8 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
     c->stand = st.stand;
     c->walk = st.walk;
     float lie = c->lie, stand = c->stand, phase = st.dist / (stride * c->scale);         /* the gait goes by the distance walked, so the paws do not slide */
-    c->tc = 1.0f;
-    c->ts = 0.0f;
+    c->tc = c->rc = 1.0f;
+    c->ts = c->rs = 0.0f;
     c->tp[0] = c->tp[1] = c->tp[2] = 0.0f;
     /* held by the tail: how much, how hard he fights, and how far he curls up towards the hand (in bursts) */
     float tailh = sat(st.tail), fight = sat(st.fight) * tailh, curl = fight * (0.55f + 0.45f * sinf(t * 3.7f));
@@ -1173,6 +1178,8 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
         float a = tailh * (1.5707963f + st.tail_tilt);
         c->tc = cosf(a);
         c->ts = sinf(a);
+        c->rc = cosf(tailh * st.tail_roll);
+        c->rs = sinf(tailh * st.tail_roll);
         memcpy(c->tp, c->tube[0].p[TAIL_GRIP], sizeof(c->tp));
         if (crown)                                                       /* (turned about the crown of his head) */
             for (int k = 0; k < 3; k++)
@@ -1485,7 +1492,7 @@ bool mcat_shade_part(const struct mcat *c, const struct mcat_cull *cull, const f
         float px = o[0] - c->pos[0], py = o[1] - c->pos[1], pz = o[2] - c->pos[2];
         float ob[3] = { (px * c->cy - pz * c->sy) * inv, py * inv, (px * c->sy + pz * c->cy) * inv };
         float db[3] = { (dn[0] * c->cy - dn[2] * c->sy) * inv, dn[1] * inv, (dn[0] * c->sy + dn[2] * c->cy) * inv };
-        if (c->ts != 0.0f)                                                  /* (the body is turned: so is the ray, the other way) */
+        if (c->ts != 0.0f || c->rs != 0.0f)                                 /* (the body is turned: so is the ray, the other way) */
             untilt(c, ob, db);
         const float *lo = c->blo, *hi = c->bhi;                             /* a box round the whole cat, in the body's frame */
         float t0 = 0.0f, t1 = tmax;

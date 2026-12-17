@@ -967,6 +967,7 @@ static void cast_start(struct app *a)
     }
     a->ps = PS_CAST;
     a->started_ms = now_ms();
+    tvcast_set_image(a->cast, c->kind == TV_RADIO ? c->logo : NULL);
     tvcast_load(a->cast, a->play_url, tvcast_content_type(a->play_url, c->kind == TV_RADIO, c->note), c->name,
                 strstr(a->play_url, "://live.err.ee/") != NULL, now_ms());
 }

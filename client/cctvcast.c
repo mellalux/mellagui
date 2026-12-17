@@ -9,6 +9,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,7 +23,7 @@
 #include "util.h"
 
 #define SILENT_MS 15000                 /* no picture from the camera for this long: it is gone */
-#define AHEAD 4                         /* the TV is told the address when segment s4.ts is there, five seconds: with less it runs dry at the start */
+#define AHEAD 2                         /* the TV is told the address when segment s2.ts is there, six seconds: with less it runs dry at the start */
 #define WAIT_SOUND_MS 1000              /* a stream that has had no sound in this time is shown without */
 #define KNOCK_MS 15000                  /* the TV was told the address and has not come for it in this time: something is in between */
 
@@ -87,11 +88,11 @@ static bool enc_start(struct job *j)
         "-analyzeduration", "0", "-f", j->codec == DV_CODEC_H265 ? "hevc" : "h264", "-i", "pipe:0");
     if (j->sound)
         ARG("-use_wallclock_as_timestamps", "1", "-probesize", "32", "-analyzeduration", "0", "-f", "alaw", "-ar", "8000", "-ac", "1", "-i", "pipe:3",
-            "-af", "aresample=48000:async=1000", "-c:a", "aac", "-ac", "2", "-b:a", "64k");
+            "-af", "aresample=48000:async=1000,volume=20dB,alimiter=limit=0.9:level=false", "-c:a", "aac", "-ac", "2", "-b:a", "64k");
     else
         ARG("-an");
-    ARG("-vf", scale, "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "12", "-keyint_min", "12", "-sc_threshold", "0",
-        "-f", "hls", "-hls_time", "1", "-hls_list_size", "6", "-hls_flags", "delete_segments", "-hls_segment_filename", seg, list);
+    ARG("-vf", scale, "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", "24", "-keyint_min", "24", "-sc_threshold", "0",
+        "-f", "hls", "-hls_time", "2", "-hls_list_size", "6", "-hls_flags", "delete_segments", "-hls_segment_filename", seg, list);
 #undef ARG
     argv[n] = NULL;
     pid_t pid = fork();
@@ -185,6 +186,32 @@ static void on_packet(void *ud, int msg, const uint8_t *body, size_t len)
         snprintf(fd->j->why, sizeof(fd->j->why), "out of memory");
 }
 
+/* What the TV asked for and what it says it does: $XDG_RUNTIME_DIR/mellagui-cctv-cast.log, the last showing only. */
+static FILE *g_log;
+static int64_t g_log_from;
+
+static void log_open(void)
+{
+    const char *run = getenv("XDG_RUNTIME_DIR");
+    char file[PATH_MAX];
+    snprintf(file, sizeof(file), "%s/mellagui-cctv-cast.log", run && *run ? run : "/tmp");
+    g_log = fopen(file, "we");
+    g_log_from = now_ms();
+}
+
+__attribute__((format(printf, 1, 2))) static void say(const char *fmt, ...)
+{
+    if (!g_log || ftell(g_log) > (4 << 20))
+        return;
+    fprintf(g_log, "%9.3f ", (double)(now_ms() - g_log_from) / 1000);
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(g_log, fmt, ap);
+    va_end(ap);
+    fputc('\n', g_log);
+    fflush(g_log);
+}
+
 /* One request of the TV: GET /TOKEN/live.m3u8 or /TOKEN/sN.ts. True when it was for us. */
 static bool serve(struct job *j, int fd)
 {
@@ -242,8 +269,10 @@ static bool serve(struct job *j, int fd)
                       "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
                       !strcmp(method, "OPTIONS") ? "204 No Content" : f ? "200 OK" : "404 Not Found",
                       list ? "application/x-mpegURL" : "video/mp2t", !strcmp(method, "OPTIONS") ? 0 : len);
-    if (write_all(fd, head, (size_t)hn) && f && !strcmp(method, "GET"))
-        write_all(fd, body, len);
+    bool sent = write_all(fd, head, (size_t)hn);
+    if (sent && f && !strcmp(method, "GET"))
+        sent = write_all(fd, body, len);
+    say("%s %s %s %zu bytes%s", method, name, f ? "200" : "404", len, sent ? "" : " NOT SENT");
     free(body);
     return true;
 }
@@ -346,11 +375,13 @@ int cctv_cast_run(const struct cctv_target *camera, const struct tvcast_dev *tv,
         if (r || dv_start(&s, true, -1, err, sizeof(err)) < 0)
             snprintf(j.why, sizeof(j.why), "The camera: %s", err);
     }
+    log_open();
     struct feed feed = { .j = &j };
     struct dv_packets packets = { 0 };
     struct tvcast *cast = NULL;
     bool loaded = false, knocked = false, said = false;
     int64_t alive_at = 0, load_at = 0;
+    int told = -1;
     j.last_picture = now_ms();
     while (!j.why[0] && !g_end) {
         int64_t now = now_ms();
@@ -416,6 +447,8 @@ int cctv_cast_run(const struct cctv_target *camera, const struct tvcast_dev *tv,
         if (cast) {
             tvcast_pump(cast, now);
             enum tvcast_state st = tvcast_state(cast);
+            if ((int)st != told)
+                say("TV state %d %s", told = (int)st, st == TVC_FAILED ? tvcast_error(cast) : "");
             if (!knocked && (st == TVC_FAILED || now - load_at > KNOCK_MS)) {
                 snprintf(j.why, sizeof(j.why), "The TV could not reach this computer. The firewall must let it in: sudo ufw allow from %s to any port %s proto tcp",
                          tv->ip, strrchr(base, ':') + 1);

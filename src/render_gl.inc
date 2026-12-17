@@ -29,7 +29,8 @@ struct gl_chrome {
 struct gl_out {
     struct lm_gl_target tgt;
     int w, h;
-    uint32_t *bg;                       /* wallpaper + gadgets, output sized */
+    uint32_t *bg;                       /* the wallpaper, output sized */
+    uint32_t wall_gen;                  /* ... the wall.gen it was painted from */
     unsigned bg_tex;
     bool bg_ok;
     struct gl_chrome frame[GL_MAX_FRAMES];
@@ -138,60 +139,19 @@ static struct gl_out *gl_out_get(struct lm_renderer *r, struct out_state *st)
 
 /* ---- the background ----------------------------------------------------------------------------------------------- */
 
-static bool gl_bg_cb(const struct lm_scene_item *item, void *data)
+/* The background is the wallpaper and nothing else, so it is painted and uploaded whole when that changes (the image or the mode: wall.gen; the colours, the font
+ * and the scale: bg_ok is cleared) and never for damage: what moves over it does not change it. Repainting it under the damage cost a full-screen paint and
+ * upload for every frame of a see-through window over the whole screen (the rain). */
+static void gl_bg_update(struct lm_renderer *r, struct out_state *st, struct gl_out *go)
 {
-    struct paint_ctx *c = data;
-    if (item->kind == LM_SCENE_WALLPAPER) {
-        if (item->output == c->out)
-            paint_wallpaper(c);
-    }
-    return true;
-}
-
-/* True when one opaque surface covers `rect` entirely: the background cannot show there, so it is not repainted or uploaded
- * (the area is damaged again when the window moves away, and the background is painted from the then current state). */
-struct gl_cover {
-    struct lm_rect rect;
-    bool covered;
-};
-
-static bool gl_cover_cb(const struct lm_scene_item *item, void *data)
-{
-    struct gl_cover *g = data;
-    if (item->kind != LM_SCENE_SURFACE)
-        return true;
-    struct lm_rect r;
-    if (surface_opaque_rect(item->u.surface.root, item->u.surface.x, item->u.surface.y, &g->rect, &r) > 0 &&
-        r.w == g->rect.w && r.h == g->rect.h) {
-        g->covered = true;
-        return false;
-    }
-    return true;
-}
-
-static void gl_bg_update(struct lm_renderer *r, struct out_state *st, struct gl_out *go, const struct lm_region *redraw)
-{
+    if (go->bg_ok && go->wall_gen == r->wall.gen)
+        return;
     struct lm_framebuffer fb = { .pixels = go->bg, .width = go->w, .height = go->h, .stride = go->w * 4 };
-    struct lm_rect orect = lm_output_rect(st->out);
-    for (int i = 0; i < redraw->n; i++) {
-        struct lm_rect rc;
-        if (!lm_rect_intersect(&redraw->rects[i], &orect, &rc))
-            continue;
-        if (r->srv->wm) {
-            struct gl_cover g = { .rect = rc };
-            lm_wm_scene_for_each(r->srv->wm, &rc, gl_cover_cb, &g);
-            if (g.covered)
-                continue;
-        }
-        struct paint_ctx c = { .r = r, .out = st->out, .fb = &fb, .clip = rc, .cov_idx = -1 };
-        ctx_init(&c);
-        if (r->srv->wm)
-            lm_wm_scene_for_each(r->srv->wm, &rc, gl_bg_cb, &c);
-        else
-            paint_wallpaper(&c);
-        struct lm_rect pr = out_prect(st->out, &rc);                    /* the physical pixels that were painted */
-        lm_gl_tex_update(r->gl, go->bg_tex, pr.x, pr.y, pr.w, pr.h, go->bg + (size_t)pr.y * (size_t)go->w + (size_t)pr.x, go->w);
-    }
+    struct paint_ctx c = { .r = r, .out = st->out, .fb = &fb, .clip = lm_output_rect(st->out), .cov_idx = -1 };
+    ctx_init(&c);
+    paint_wallpaper(&c);
+    lm_gl_tex_update(r->gl, go->bg_tex, 0, 0, go->w, go->h, go->bg, go->w);
+    go->wall_gen = r->wall.gen;
 }
 
 /* ---- chrome painted by the software painters ------------------------------------------------------------------------- */
@@ -996,7 +956,7 @@ static uint32_t *gl_capture(struct lm_renderer *r, struct out_state *st, const s
     struct lm_region all;
     lm_region_init(&all);
     lm_region_add_rect(&all, &orect);
-    gl_bg_update(r, st, go, &all);
+    gl_bg_update(r, st, go);
     go->bg_ok = true;
     lm_gl_bind_target(r->gl, &tgt, go->w, go->h);
     gl_draw_scene(r, st, go, &all, true, false);
@@ -1055,7 +1015,7 @@ static bool draw_output_gl(struct lm_renderer *r, struct out_state *st, bool for
         lm_region_add_region(&redraw, &st->pending);
     lm_region_intersect_rect(&redraw, &orect);
 
-    gl_bg_update(r, st, go, &redraw);
+    gl_bg_update(r, st, go);
     go->bg_ok = true;
     if (mag && !go->mag.fbo && !lm_gl_target_create(r->gl, go->w, go->h, &go->mag))
         mag = false;

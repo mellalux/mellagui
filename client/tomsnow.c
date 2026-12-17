@@ -391,15 +391,16 @@ int snow_main(void)
 			snow = strength_of(falls);
 			rain = strength_of(rains);
 			static const float k_flakes[3] = { 0.45f, 1.0f, 1.8f };
-			int want = snow ? LM_MIN((int)((float)(span * high / 11000) * k_flakes[snow - 1]), FLAKES_MAX) : s.nflakes;
+			int want = snow ? LM_MIN((int)((float)(span * high / 11000) * k_flakes[snow - 1] * (rain ? 0.5f : 1.0f)), FLAKES_MAX) : s.nflakes;
 			for (int i = s.nflakes; i < want; i++)
 				if (!s.flake[i].on)
 					flake_new(&s.flake[i], span, -rnd() * (float)high);     /* (new ones begin spread from above the top) */
 			s.nflakes = want;
 		}
-		wet = rain_step((float)dt, rain, span, high);
+		bool sleet = snow && rain;      /* both at once: half of each, and the snow does not stay */
+		wet = rain_step((float)dt, rain, sleet, span, high);
 		static const float k_grow[3] = { 0.5f, 1.0f, 1.8f };
-		float change = snow ? dt * k_grow[snow - 1] / GROW_S : -dt / MELT_S * (rain ? 3.0f : 1.0f);    /* (rain takes the snow away) */
+		float change = snow && !sleet ? dt * k_grow[snow - 1] / GROW_S : -dt / MELT_S * (rain ? 3.0f : 1.0f);    /* (rain takes the snow away) */
 		s.depth = LM_CLAMP(s.depth + change, 0.0f, 1.0f);
 		bool caps = false;
 		for (int i = 0; i < LEDGE_MAX; i++)
@@ -488,7 +489,7 @@ int rain_shot(const char *file, float secs, int strength)
 		 box[1][0], box[1][0], box[1][2], SH - box[1][1], box[1][2], SH - box[1][3]);
 	rain_ledges(list, SH);
 	for (float t = 0.0f; t < secs; t += 1.0f / 30.0f)
-		rain_step(1.0f / 30.0f, strength, SW, SH);
+		rain_step(1.0f / 30.0f, strength, false, SW, SH);
 	rain_paint(px, SW, SH, 1.0f);
 	FILE *f = fopen(file, "wb");
 	if (!f)

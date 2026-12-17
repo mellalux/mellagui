@@ -52,7 +52,7 @@ static struct {
 } r;
 
 /* What the strength changes: how many drops, how long they are drawn, how fast water gathers, how large a puddle gets. */
-static const float k_much[3] = { 0.4f, 1.0f, 1.7f }, k_long[3] = { 0.8f, 1.0f, 1.2f }, k_fast[3] = { 0.5f, 1.0f, 1.8f }, k_puddle[3] = { 0.4f, 0.75f, 1.0f };
+static const float k_much[3] = { 0.18f, 1.0f, 1.7f }, k_long[3] = { 0.8f, 1.0f, 1.2f }, k_fast[3] = { 0.5f, 1.0f, 1.8f }, k_puddle[3] = { 0.4f, 0.75f, 1.0f };
 
 static float much(void)
 {
@@ -203,7 +203,7 @@ static struct wet *wet_of(int id)
 	return free_;
 }
 
-bool rain_step(float dt, int strength, int span, int high)
+bool rain_step(float dt, int strength, bool sleet, int span, int high)
 {
 	bool raining = strength > 0;
 	r.t += dt;
@@ -213,7 +213,7 @@ bool rain_step(float dt, int strength, int span, int high)
 	r.high = high;
 	int had = r.was ? r.ndrops : 0;
 	if (raining)
-		r.ndrops = LM_CLAMP((int)((float)(span * high / 3500) * much()), 40, DROPS_MAX);
+		r.ndrops = LM_CLAMP((int)((float)(span * high / 3500) * much() * (sleet ? 0.5f : 1.0f)), 30, DROPS_MAX);
 	for (int i = had; raining && i < r.ndrops; i++)
 		if (!r.drop[i].on)
 			drop_new(&r.drop[i], -rnd() * (float)high);     /* (new ones begin spread from above the top) */

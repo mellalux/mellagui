@@ -76,6 +76,7 @@ struct mcat {
     /* the body turned about its own x axis (held by the tail: head down) through the point `tp` (body frame); tc = 1, ts = 0 upright. Everything of
      * the body's frame - the parts, the tubes, the head - is turned with it, after the pose and before the yaw */
     float tc, ts, tp[3];
+    float rc, rs;               /* ... and a roll about the body's length through tp (`tail_roll`) */
     float grip[3];                      /* held by the tail: the point the hand holds (world); break dancing: the crown of his head / the middle of his back */
     float mouth;                        /* 0..1: the mouth open (a hiss) */
     float blo[3], bhi[3], bsph[4];      /* a box round everything and a sphere round the body's parts (centre, radius squared), body frame before the turn */
@@ -106,6 +107,7 @@ struct mcat_state {
     float swing;                /* ... swinging: how far a point sticks out to the viewer's right, per metre below the scruff */
     float tail;                 /* 0..1: held up BY THE TAIL - turned head down about the hand (mcat.grip), the tail straight up to it (with stand = 1) */
     float tail_tilt;            /* ... radians he is turned beyond hanging straight down (a swing; + = the head goes the way his back is) */
+    float tail_roll;            /* ... radians he swings towards the viewer or away (across `tail_tilt`) */
     float fight;                /* ... 0..1: how hard he struggles - the paws claw and kick, he curls up towards the hand, the tail bushes out */
     float hiss;                 /* 0..1: the mouth wide open, the fangs showing (a hiss or a yowl) */
     /* break dancing (the desktop's Tom): */

@@ -327,8 +327,12 @@ static bool fix_pixels(uint32_t *px, size_t n, bool opaque)
             if (_mm_movemask_ps(_mm_castsi128_ps(_mm_cmpeq_epi32(_mm_and_si128(v, amask), amask))) == 0xf)
                 continue;
             translucent = true;
-            for (size_t k = i; k < i + 4; k++)
-                px[k] = fix_one(px[k]);
+            /* fix_one() of four pixels at once, without branches: each byte at most its pixel's alpha (which leaves the alpha, an opaque pixel
+             * and nothing at all as they were). A window that is mostly see-through - the rain over the whole screen - is all here. */
+            __m128i a = _mm_srli_epi32(v, 24);
+            a = _mm_or_si128(a, _mm_slli_epi32(a, 8));
+            a = _mm_or_si128(a, _mm_slli_epi32(a, 16));
+            _mm_storeu_si128((__m128i *)(void *)(px + i), _mm_min_epu8(v, a));
         }
     }
 #endif

@@ -284,6 +284,7 @@ struct tvcast {
     char url[1100], ctype[48], title[200];
     bool fmp4, load_wanted;
     int load_req;                       /* the LOAD that is out */
+    char image[1024];                   /* tvcast_set_image */
     bool load_seen;                     /* its own status has come (before that an IDLE is the previous stream's) */
     /* the volume */
     int vol, vol_want;                  /* 0 .. 100, -1 = none */
@@ -427,16 +428,20 @@ static bool line_open(struct tvcast *c, int64_t now)
 
 static void send_load(struct tvcast *c)
 {
-    char url[2300], title[500], j[3400];
+    char url[2300], title[500], image[1200] = "", images[1240] = "", j[4800];
     json_quote(c->url, url, sizeof(url));
     json_quote(c->title, title, sizeof(title));
+    if (c->image[0]) {
+        json_quote(c->image, image, sizeof(image));
+        snprintf(images, sizeof(images), ",\"images\":[{\"url\":%s}]", image);
+    }
     c->load_req = ++c->req;
     c->load_seen = false;
     c->load_wanted = false;
     snprintf(j, sizeof(j),
              "{\"type\":\"LOAD\",\"requestId\":%d,\"autoplay\":true,\"media\":{\"contentId\":%s,\"contentType\":\"%s\",\"streamType\":\"LIVE\",%s"
-             "\"metadata\":{\"metadataType\":0,\"title\":%s}}}",
-             c->load_req, url, c->ctype, c->fmp4 ? "\"hlsSegmentFormat\":\"fmp4\",\"hlsVideoSegmentFormat\":\"fmp4\"," : "", title);
+             "\"metadata\":{\"metadataType\":0,\"title\":%s%s}}}",
+             c->load_req, url, c->ctype, c->fmp4 ? "\"hlsSegmentFormat\":\"fmp4\",\"hlsVideoSegmentFormat\":\"fmp4\"," : "", title, images);
     msg(c, c->transport, NS_MEDIA, j);
 }
 
@@ -663,6 +668,12 @@ void tvcast_load(struct tvcast *c, const char *url, const char *content_type, co
         ask_status(c);
     }
     flush_out(c);
+}
+
+void tvcast_set_image(struct tvcast *c, const char *url)
+{
+    bool http = url && (!strncmp(url, "http://", 7) || !strncmp(url, "https://", 8));
+    snprintf(c->image, sizeof(c->image), "%s", http && strlen(url) < sizeof(c->image) ? url : "");
 }
 
 void tvcast_stop(struct tvcast *c, int64_t now)

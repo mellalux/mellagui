@@ -58,6 +58,8 @@ const struct tvcast_dev *tvcast_device(const struct tvcast *c);
 /* Plays `url` there (instead of what we played before: the receiver stays). `fmp4`: the HLS segments are fMP4, not MPEG-TS. */
 void tvcast_load(struct tvcast *c, const char *url, const char *content_type, const char *title, bool fmp4, int64_t now);
 void tvcast_stop(struct tvcast *c, int64_t now);
+/* a picture the TV shows with what the next tvcast_load plays (a station's logo): an http(s) address it fetches itself; NULL, "" or anything else = none */
+void tvcast_set_image(struct tvcast *c, const char *url);
 /* the Content-Type a stream is announced with; `note` is the list's word about it ("AAC 128k") */
 const char *tvcast_content_type(const char *url, bool radio, const char *note);
 

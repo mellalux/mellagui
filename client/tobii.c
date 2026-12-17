@@ -4,6 +4,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/usbdevice_fs.h>
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -42,8 +43,8 @@ static void put_be32(uint8_t *p, uint32_t v)
 
 bool tobii_parse_gaze(const uint8_t *p, size_t n, struct tobii_state *s)
 {
-    struct { double v[3]; int n; } col[2][5] = {0};      /* per eye: origin, box, pupil, validity, origin validity */
-    static const int ids[2][5] = { { 0x02, 0x03, 0x06, 0x07, 0x16 }, { 0x08, 0x09, 0x0c, 0x0d, 0x15 } };
+    struct { double v[3]; int n; } col[2][6] = {0};      /* per eye: origin, box, pupil, validity, origin validity, ray hit */
+    static const int ids[2][6] = { { 0x02, 0x03, 0x06, 0x07, 0x16, 0x04 }, { 0x08, 0x09, 0x0c, 0x0d, 0x15, 0x0a } };
     bool want_id = false, any = false;
     int eye = -1, what = -1;
     for (size_t i = 2; i + 5 <= n;) {
@@ -64,7 +65,7 @@ bool tobii_parse_gaze(const uint8_t *p, size_t n, struct tobii_state *s)
             want_id = false;
             eye = what = -1;
             for (int e = 0; e < 2; e++)
-                for (int w = 0; w < 5; w++)
+                for (int w = 0; w < 6; w++)
                     if (raw == (uint64_t)ids[e][w])
                         eye = e, what = w, any = true;
             continue;
@@ -87,7 +88,14 @@ bool tobii_parse_gaze(const uint8_t *p, size_t n, struct tobii_state *s)
         }
         for (int k = 0; k < 3; k++)
             o->box[k] = col[e][1].v[k];
+        o->x_mm = col[e][0].v[0];
+        o->y_mm = col[e][0].v[1];
         o->dist_mm = col[e][0].v[2];
+        if (o->gaze && col[e][5].n == 3) {
+            double dx = col[e][5].v[0] - o->x_mm, dy = col[e][5].v[1] - o->y_mm, dz = col[e][5].v[2] - o->dist_mm;
+            o->az = atan2(dx, -dz) * 180 / M_PI;
+            o->el = atan2(dy, hypot(dx, dz)) * 180 / M_PI;
+        }
         o->pupil_mm = col[e][2].n == 1 && col[e][2].v[0] > 0 ? col[e][2].v[0] : 0;
     }
     return true;
@@ -315,6 +323,8 @@ static void *run(void *arg)
             } else if (ioctl(fd, USBDEVFS_CLAIMINTERFACE, &iface) < 0) {
                 set_status(TOBII_BUSY);
                 close(fd);
+                nap(200);                       /* the other program may be letting go just now (the lock screen wants it) */
+                continue;
             } else {
                 stream(fd);
                 ioctl(fd, USBDEVFS_RELEASEINTERFACE, &iface);

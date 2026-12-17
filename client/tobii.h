@@ -27,6 +27,8 @@ struct tobii_eye {
     bool gaze;                  /* ... and can tell where it looks */
     double box[3];              /* its place in the volume the tracker can see, each 0..1: x (1 = the user's left), y (0 = top), z (0 = near) */
     double dist_mm;             /* along the tracker's axis */
+    double x_mm, y_mm;          /* ... and across it: x to the right, y up */
+    double az, el;              /* with `gaze`: which way it looks, degrees to the right and up in the tracker's frame (not calibrated) */
     double pupil_mm;            /* 0 = not measured */
 };
 

@@ -53,7 +53,7 @@ enum key_id {
     K_GADGET, K_MIXER, K_SYSINFO, K_SMART, K_RESOLUTION, K_AUDIO_OUT, K_WALLPAPER, K_WALLPAPER_MODE, K_OUTPUT_ORDER, K_SAVER, K_SAVER_MINUTES, K_SAVER_LOCK, K_SAVER_BLANK, K_SAVER_STYLE, K_SAVER_CAT, K_SAVER_MEOW, K_SAVER_TURTLE, K_SAVER_WEATHER, K_MAGNIFIER, K_MAGNIFIER_ZOOM, K_OSK_AVOID, K_LAYOUT_BADGES, K_LAYOUT_LABEL, K_LAYOUT_STYLE, K_PANEL_ORDER, K_LOCK_WALLPAPER, K_SCALE, K_DESKTOP_ICONS,
     K_CLOCK_HOURS, K_CLOCK_SECONDS, K_CLOCK_DATE, K_CLOCK_WEEKDAY, K_DATE_FORMAT, K_CAL_ENABLED, K_CAL_WEEK_START, K_CAL_WEEKS, K_CAL_REMIND, K_AUDIO_PROFILE_KEEP, K_NIGHT_LIGHT, K_NIGHT_TEMP, K_NIGHT_FROM, K_NIGHT_TO, K_NIGHT_SUN, K_DND, K_STARTUP_SOUND, K_TOM, K_MICE_CAUGHT, K_MICE_AWAY, K_HUNT_MICE, K_FILE,
     K_RESOLUTIONS, K_RESOLUTION_NOW, K_MONITOR, K_RESOLUTION_CONFIRM, K_AUDIO_OUTS, K_SINKS, K_SINK, K_SINKS_STATUS, K_SOURCES, K_SOURCE, K_SOURCE_VOLUME, K_SOURCE_MUTE, K_SINK_VOLUME, K_SINK_MUTE, K_SINK_BEEP, K_TIMER_BEEP, K_CARD_SOUND, K_GAME_SOUND, K_AUDIO_PROFILES, K_AUDIO_PROFILE, K_AUDIO_RESCAN, K_WALLPAPER_STATUS, K_OUTPUTS,
-    K_LOCK_KIND, K_LOCK_TIMEOUT, K_LOCK_START, K_LOCK_BLANK, K_LOCK_VT, K_LOCK_STATUS, K_LOCK_SET, K_LOCK_NOW, K_LOCKED, K_NOTIFY, K_CONFIG_FILE, K_CONFIG_STATUS, K_CONFIG_RELOAD, K_CONFIG_CREATE, K_SAVER_NOW, K_NIGHT_SUN_INFO,
+    K_LOCK_KIND, K_LOCK_TIMEOUT, K_LOCK_START, K_LOCK_BLANK, K_LOCK_VT, K_LOCK_STATUS, K_LOCK_SET, K_LOCK_NOW, K_LOCK_FACE, K_LOCKED, K_NOTIFY, K_CONFIG_FILE, K_CONFIG_STATUS, K_CONFIG_RELOAD, K_CONFIG_CREATE, K_SAVER_NOW, K_NIGHT_SUN_INFO,
     K_KEYS_HELP_0, K_KEYS_HELP_LAST = K_KEYS_HELP_0 + KEYS_HELP_CHUNKS - 1,
     K_KEYS_COUNT, K_KEYS_PAGE, K_KEYS_ROW_0, K_KEYS_ROW_LAST = K_KEYS_ROW_0 + KEYS_PAGE_ROWS - 1, K_KEYS_ACTIONS, K_KEYS_CAPTURE,
     K_KEYS_CAPTURED, K_KEYS_SET, K_KEYS_DEL, K_KEYS_RESET,
@@ -76,7 +76,7 @@ static const char *const key_names[K_COUNT] = {
     [K_AUDIO_OUTS] = "audio-outs", [K_SINKS] = "sinks", [K_SINK] = "sink", [K_SINKS_STATUS] = "sinks-status", [K_SOURCES] = "sources", [K_SOURCE] = "source", [K_SOURCE_VOLUME] = "source-volume", [K_SOURCE_MUTE] = "source-mute", [K_SINK_VOLUME] = "sink-volume", [K_SINK_MUTE] = "sink-mute", [K_SINK_BEEP] = "sink-beep", [K_TIMER_BEEP] = "timer-beep", [K_CARD_SOUND] = "card-sound", [K_GAME_SOUND] = "game-sound", [K_AUDIO_PROFILES] = "audio-profiles",
     [K_AUDIO_PROFILE] = "audio-profile", [K_AUDIO_RESCAN] = "audio-rescan", [K_WALLPAPER_STATUS] = "wallpaper-status", [K_OUTPUTS] = "outputs",
     [K_LOCK_KIND] = "lock-kind", [K_LOCK_TIMEOUT] = "lock-timeout", [K_LOCK_START] = "lock-start", [K_LOCK_BLANK] = "lock-blank", [K_LOCK_VT] = "lock-vt", [K_LOCK_STATUS] = "lock-status",
-    [K_LOCK_SET] = "lock-set", [K_LOCK_NOW] = "lock-now", [K_LOCKED] = "locked", [K_NOTIFY] = "notify",
+    [K_LOCK_SET] = "lock-set", [K_LOCK_NOW] = "lock-now", [K_LOCK_FACE] = "lock-face", [K_LOCKED] = "locked", [K_NOTIFY] = "notify",
     [K_CONFIG_FILE] = "config-file", [K_CONFIG_STATUS] = "config-status", [K_CONFIG_RELOAD] = "config-reload", [K_CONFIG_CREATE] = "config-create", [K_SAVER_NOW] = "saver-now", [K_NIGHT_SUN_INFO] = "night-sun-info",
 #define KH(i) [K_KEYS_HELP_0 + (i)] = "keys-help-" #i
     KH(0), KH(1), KH(2), KH(3), KH(4), KH(5), KH(6), KH(7), KH(8), KH(9), KH(10),
@@ -787,6 +787,7 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
     case K_LOCK_STATUS: snprintf(out, n, "%s", lm_lock_status(srv->lock)); break;
     case K_LOCK_SET: case K_LOCK_NOW: case K_NOTIFY: break;            /* write only: the secrets never come back */
     case K_LOCKED: snprintf(out, n, "%d", lm_lock_active(srv->lock) ? 1 : 0); break;
+    case K_LOCK_FACE: snprintf(out, n, "%d", lm_lock_face(srv->lock) ? 1 : 0); break;
     case K_SCREEN_OFF: snprintf(out, n, "%d", lm_screenoff_off(srv->screenoff) ? 1 : 0); break;
     case K_CONFIG_FILE: snprintf(out, n, "%s", c->conf_path && strcmp(c->conf_path, "none") ? c->conf_path : ""); break;
     case K_CONFIG_STATUS:
@@ -2218,6 +2219,20 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         lm_secure_zero(buf, sizeof(buf));
         return ok;
     }
+    case K_LOCK_FACE: {                                 /* "current<TAB>0|1" */
+        char buf[LM_LOCK_MAX_SECRET + 8];
+        if (strlen(val) >= sizeof(buf))
+            return false;
+        strcpy(buf, val);
+        char *tab = strrchr(buf, '\t');
+        bool ok = false;
+        if (tab) {
+            *tab = 0;
+            ok = lm_lock_face_apply(srv->lock, buf, !strcmp(tab + 1, "1"));
+        }
+        lm_secure_zero(buf, sizeof(buf));
+        return ok;
+    }
     case K_NOTIFY: {                                    /* "[sender<US>]title<TAB>body<TAB>milliseconds[<TAB>mail/ACCOUNT/UID[/RRGGBB]]" */
         char tmp[400], from[LM_NOTELOG_FROM + 1] = "";
         const char *us = strchr(val, 0x1f), *t1 = strchr(val, '\t');
@@ -2403,7 +2418,7 @@ bool lm_settings_set(struct lm_settings *s, const char *key, const char *value)
     bool persistent = kid >= 0 && (kid < K_FILE || kid == K_RESOLUTION_CONFIRM);     /* the others are live state only */
     if (ok && persistent && !s->no_save)
         save_later(s);
-    else if (kid != K_LOCK_SET)                                 /* never log a password */
+    else if (kid != K_LOCK_SET && kid != K_LOCK_FACE)           /* never log a password */
         lm_debug("settings: rejected %s=%s", key, value);
     broadcast(s);
     return ok;

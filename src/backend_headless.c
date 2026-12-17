@@ -678,6 +678,8 @@ static void ctl_command(struct ctl_client *c, char *line)
             ok = lm_lock_request_quit(srv->lock);
         } else if (a1 && (!strcmp(a1, "suspend") || !strcmp(a1, "reboot") || !strcmp(a1, "poweroff"))) {      /* the session dialog's buttons when a secret is set */
             ok = lm_lock_request_action(srv->lock, !strcmp(a1, "suspend") ? LM_LOCK_ACT_SUSPEND : !strcmp(a1, "reboot") ? LM_LOCK_ACT_REBOOT : LM_LOCK_ACT_POWEROFF);
+        } else if (a1 && !strcmp(a1, "face")) {            /* lock face SECRET 0|1: opening by face */
+            ok = a2 && a3 && lm_lock_face_apply(srv->lock, a2, !strcmp(a3, "1"));
         } else if (a1 && !strcmp(a1, "set")) {
             char *t[7] = { a2, a3, strtok_r(NULL, " \t", &save), NULL, NULL, NULL, NULL };
             for (int i = 3; i < 7; i++)

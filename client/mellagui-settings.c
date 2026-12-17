@@ -17,6 +17,8 @@
  *   mellagui-settings --set K=V ...    change settings; prints the resulting values, exit status 1 if one was refused
  *   mellagui-settings --selftest       checks the list / slider helpers without a display
  */
+#include <fcntl.h>
+#include <pwd.h>
 #include <ctype.h>
 #include <errno.h>
 #include <math.h>
@@ -187,6 +189,8 @@ static const char *lock_status_text(const char *st, char *buf, size_t n)
         snprintf(buf, n, "Too many wrong tries. Wait %s s.", st + 5);
         return buf;
     }
+    if (!strcmp(st, "noface"))
+        return "Teach your face first.";
     if (!strcmp(st, "weak"))
         return "Password: 8 or more characters. PIN: 4 to 12 digits.";
     if (!strcmp(st, "invalid"))
@@ -378,14 +382,14 @@ static int selftest(void)
 #define COL_TEXT    (lm_theme.text)
 #define COL_DIM     (lm_theme.text_dim)
 #define DEFAULT_W 620
-#define DEFAULT_H 470                                   /* (14 tabs of 32 px under each other) */
+#define DEFAULT_H 470                                   /* (the tab list scrolls when it does not fit) */
 #define SIDE_W 140
 #define MAX_WIDGETS 180
 #define MAX_KV 220
 #define VALUE_MAX 3300          /* longest value (the lists of resolutions / sound outputs) */
 
-enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, PAGE_PRINTERS, N_PAGES };
-static const char *const PAGE_NAMES[N_PAGES] = { "Input", "Accessibility", "Desktop", "Display", "Sound", "Security", "Screensaver", "Config", "Keys", "Themes", "Dock", "Clock", "Night", "Assistant", "Printers" };
+enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, PAGE_PRINTERS, PAGE_USER, N_PAGES };
+static const char *const PAGE_NAMES[N_PAGES] = { "Input", "Accessibility", "Desktop", "Display", "Sound", "Security", "Screensaver", "Config", "Keys", "Themes", "Dock", "Clock", "Night", "Assistant", "Printers", "User" };
 
 #define NOTE_SIZE 0.8                                     /* fine print is 80 % of the normal size ... */
 #define NOTE_LINE_H 14                                  /* ... on lines 14 px apart */
@@ -524,6 +528,8 @@ struct app {
     bool sec_start;                     /* lock when MellaGUI starts */
     bool sec_vt;                        /* Ctrl+Alt+F1..F12 switches the console on the lock screen */
     char sec_err[64];                   /* a mistake found before sending */
+    int face_fd, face_len;              /* the User page: the pipe of a running `mellagui-face --learn` (-1 = none) */
+    char face_out[120], face_msg[120];
     /* the help modal: open while help_title is set (the text may be built for a setting that has no table entry) */
     char help_title[96];
     char help_text[1200];
@@ -2075,6 +2081,7 @@ static void build_theme(struct app *a, int x, int y, int w)
 /* Assistant: whether programs may ask Claude, and the key they ask with. Plain files of the user's own (aiconf.h): the programs read them
  * themselves, the compositor never sees the key. */
 static void build_printers(struct app *a, int x, int y, int w);
+static void build_user(struct app *a, int x, int y, int w);
 static void build_assistant(struct app *a, int x, int y, int w)
 {
     add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Assistant (Claude)");
@@ -2160,6 +2167,7 @@ static void build(struct app *a)
     case PAGE_NIGHT: build_night(a, x, y, w); break;
     case PAGE_AI: build_assistant(a, x, y, w); break;
     case PAGE_PRINTERS: build_printers(a, x, y, w); break;
+    case PAGE_USER: build_user(a, x, y, w); break;
     default: build_desktop(a, x, y, w); break;
     }
     attach_help(a, x, w);
@@ -3061,6 +3069,127 @@ static void launch_sibling(const char *name, const char *arg, const char *arg2)
     _exit(127);
 }
 
+/* ---- the User page: who you are and opening the lock screen by face ------------------------------------------------------------------------------------- */
+
+static bool face_prints_path(char *out, size_t n)
+{
+    const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+    if (x && *x == '/')
+        return snprintf(out, n, "%s/mellagui/face.prints", x) < (int)n;
+    return h && *h && snprintf(out, n, "%s/.config/mellagui/face.prints", h) < (int)n;
+}
+
+/* `mellagui-face --learn` in the background: its one line comes back through a pipe (the panel stays alive meanwhile). */
+static void face_learn_start(struct app *a)
+{
+    char prints[900], self[512] = "", prog[600];
+    int fd[2];
+    if (a->face_fd >= 0 || !face_prints_path(prints, sizeof(prints)) || pipe(fd) < 0)
+        return;
+    char dir[900];
+    snprintf(dir, sizeof(dir), "%s", prints);
+    *strrchr(dir, '/') = 0;
+    mkdir(dir, 0700);
+    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    self[n > 0 ? n : 0] = 0;
+    char *slash = strrchr(self, '/');
+    if (slash)
+        *slash = 0;
+    snprintf(prog, sizeof(prog), "%s/mellagui-face", self);
+    const char *env = getenv("MELLAGUI_FACE_BIN");
+    pid_t pid = fork();
+    if (pid == 0) {
+        signal(SIGCHLD, SIG_DFL);
+        dup2(fd[1], 1);
+        close(fd[0]);
+        close(fd[1]);
+        if (env && *env)
+            execl(env, "mellagui-face", "--learn", prints, (char *)NULL);
+        else
+            execl(prog, "mellagui-face", "--learn", prints, (char *)NULL);
+        execlp("mellagui-face", "mellagui-face", "--learn", prints, (char *)NULL);
+        _exit(127);
+    }
+    close(fd[1]);
+    if (pid < 0) {
+        close(fd[0]);
+        return;
+    }
+    fcntl(fd[0], F_SETFL, O_NONBLOCK);
+    a->face_fd = fd[0];
+    a->face_len = 0;
+    snprintf(a->face_msg, sizeof(a->face_msg), "Look at the camera and move your head a little...");
+}
+
+static void face_learn_poll(struct app *a)
+{
+    if (a->face_fd < 0)
+        return;
+    char buf[120];
+    ssize_t n = read(a->face_fd, buf, sizeof(buf));
+    if (n < 0 && errno == EAGAIN)
+        return;
+    if (n > 0) {
+        int room = (int)sizeof(a->face_out) - 1 - a->face_len, take = (int)n < room ? (int)n : room;
+        memcpy(a->face_out + a->face_len, buf, (size_t)take);
+        a->face_len += take;
+        return;
+    }
+    close(a->face_fd);
+    a->face_fd = -1;
+    a->face_out[a->face_len] = 0;
+    a->face_out[strcspn(a->face_out, "\n")] = 0;
+    if (!strncmp(a->face_out, "ok ", 3))
+        snprintf(a->face_msg, sizeof(a->face_msg), "Your face is learned. Now turn face unlock on below.");
+    else
+        snprintf(a->face_msg, sizeof(a->face_msg), "%.100s", !strncmp(a->face_out, "error: ", 7) ? a->face_out + 7 : "Learning failed.");
+    a->win.redraw = true;
+}
+
+static void build_user(struct app *a, int x, int y, int w)
+{
+    struct passwd *pw = getpwuid(getuid());
+    char line[200], name[80] = "";
+    if (pw && pw->pw_gecos)
+        snprintf(name, sizeof(name), "%.*s", (int)strcspn(pw->pw_gecos, ","), pw->pw_gecos);
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Account");
+    y += ROW_H;
+    snprintf(line, sizeof(line), "%s  (login name: %s)", name[0] ? name : "No full name", pw ? pw->pw_name : "?");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, line);
+    y += ROW_H;
+    add_button(a, x, y, 150, "Change name...", "user-name");
+    add_button(a, x + 160, y, 180, "Change password...", "user-pass");
+    y += ROW_H + 8;
+
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Face unlock");
+    y += ROW_H;
+    y += add_note(a, x, y, w, "The locked screen looks at the camera when you touch the computer. Your password or PIN works as before. "
+                              "A photograph of you opens it too.");
+    char prints[900];
+    bool taught = face_prints_path(prints, sizeof(prints)) && access(prints, R_OK) == 0;
+    bool on = kv_int(a, "lock-face", 0) != 0;
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, on ? "Face unlock is on." : taught ? "Your face is learned; face unlock is off." : "No face learned yet.");
+    y += ROW_H;
+    add_button(a, x, y, 150, "Teach my face", "face-learn");
+    if (taught)
+        add_button(a, x + 160, y, 150, "Forget my face", "face-forget");
+    y += ROW_H + 4;
+    const char *kind = kv_get(a, "lock-kind");
+    if (!*kind || !strcmp(kind, "none")) {
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "First set a password or PIN on the Security page.");
+        y += ROW_H;
+    } else if (taught || on) {
+        add_pass(a, x, y, w, !strcmp(kind, "pin") ? "Current PIN" : "Current password", 0);
+        y += ROW_H + 2;
+        add_button(a, x, y, 210, on ? "Turn face unlock off" : "Turn face unlock on", "face-toggle");
+        y += ROW_H;
+    }
+    char buf[80];
+    const char *msg = a->face_msg[0] ? a->face_msg : lock_status_text(kv_get(a, "lock-status"), buf, sizeof(buf));
+    if (*msg)
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, msg);
+}
+
 static void sec_wipe(struct app *a)
 {
     memset(a->pw, 0, sizeof(a->pw));
@@ -3195,6 +3324,10 @@ static void page_enter(struct app *a, enum page page)
     a->win.redraw = true;
     if (page == PAGE_SOUND)
         send_set(a, "audio-rescan", "1");               /* ask `pactl` again: devices come and go */
+    if (page == PAGE_USER) {
+        sec_wipe(a);
+        a->face_msg[0] = 0;
+    }
     if (page == PAGE_SECURITY) {
         sec_wipe(a);
         a->sec_minutes = kv_int(a, "lock-timeout", 0);
@@ -3348,6 +3481,24 @@ static void activate(struct app *a, int idx)
             a->win.redraw = true;
         } else if (!strcmp(w->key, "sec-lock")) {
             send_set(a, "lock-now", "1");
+        } else if (!strcmp(w->key, "user-name")) {
+            launch_sibling("mellagui-term", "-e", "chfn");
+        } else if (!strcmp(w->key, "user-pass")) {
+            launch_sibling("mellagui-term", "-e", "passwd");
+        } else if (!strcmp(w->key, "face-learn")) {
+            face_learn_start(a);
+        } else if (!strcmp(w->key, "face-forget")) {
+            char prints[900];
+            if (face_prints_path(prints, sizeof(prints)))
+                unlink(prints);                         /* without the file the compositor opens to no face */
+            snprintf(a->face_msg, sizeof(a->face_msg), "Forgotten.");
+        } else if (!strcmp(w->key, "face-toggle")) {
+            char v[LM_LOCK_MAX_SECRET + 8];
+            snprintf(v, sizeof(v), "%s\t%d", a->pw[0], kv_int(a, "lock-face", 0) ? 0 : 1);
+            send_set(a, "lock-face", v);
+            memset(v, 0, sizeof(v));
+            memset(a->pw, 0, sizeof(a->pw));
+            a->face_msg[0] = 0;
         } else if (!strcmp(w->key, "launch")) {
             launch_sibling(w->arg, NULL, NULL);
         } else if (!strcmp(w->key, "met-prev") || !strcmp(w->key, "met-next")) {
@@ -4313,7 +4464,7 @@ int main(int argc, char **argv)
     signal(SIGCHLD, SIG_IGN);                           /* the panels started from here are nobody's business afterwards */
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event,
                                           .keyboard = keyboard_event, .menu = menu_event };
-    struct app a = { .press = -1, .drag = -1, .hover = -1, .focus = -1, .csel = -1, .mpend = -1, .dock_sel = -1, .menu_widget = -1, .sel_widget = -1 };
+    struct app a = { .press = -1, .drag = -1, .hover = -1, .focus = -1, .csel = -1, .mpend = -1, .dock_sel = -1, .menu_widget = -1, .sel_widget = -1, .face_fd = -1 };
     wlpicker_init(&a.pick, wlpicker_picture);
     if (wlwin_connect(&a.win, "mellagui-settings", &ops, &a) < 0)
         return 1;
@@ -4328,8 +4479,8 @@ int main(int argc, char **argv)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     page_enter(&a, page_load());                        /* where it was left */
-    while (wlwin_step(&a.win, -1))
-        ;
+    while (wlwin_step(&a.win, a.face_fd >= 0 ? 200 : -1))
+        face_learn_poll(&a);
     wlwin_destroy(&a.win);
     return 0;
 }

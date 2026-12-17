@@ -90,6 +90,7 @@ struct app {
     int want_reset;                     /* a double click on the title: `gadget-reset` goes out a few turns after the new (smaller) minimum size was committed */
     uint32_t settings;
     bool screen_off;                    /* the monitors are in standby (the setting `screen-off`) */
+    bool locked;                        /* the screen is locked (the setting `locked`) */
     double px, py;
     bool in;                            /* the pointer is on the card */
     uint32_t title_ms;                  /* time of the last press on the title bar (a double click puts the card back) */
@@ -2620,7 +2621,7 @@ static void eyes_tick(struct app *a)
 {
     if (a->kind != G_EYES)
         return;
-    if (a->screen_off || a->eyes_off) {
+    if (a->screen_off || a->eyes_off || a->locked) {      /* (locked: mellagui-face needs the tracker) */
         tobii_stop();
         return;
     }
@@ -3159,6 +3160,8 @@ static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union 
     if (op != LM_MELLAGUI_SETTINGS_V1_EVT_VALUE)
         return;
     const char *k = args[0].s;
+    if (!strcmp(k, "locked"))
+        a->locked = !strcmp(args[1].s, "1");
     if (!strcmp(k, "screen-off")) {
         a->screen_off = !strcmp(args[1].s, "1");
         return;

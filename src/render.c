@@ -985,6 +985,15 @@ static void paint_lock(const struct paint_ctx *c, const struct lm_lock_info *li)
         struct lm_rect bar = lm_rect_make(bx + 6, by + 8, 10, 2);
         fill_rect(c, &bar, obg);
     }
+    if (li->dot) {                                      /* opening by face: the eyes follow this (over everything else) */
+        int x = o.x + (int)(li->dot_x * o.w), y = o.y + (int)(li->dot_y * o.h);
+        static const int r[4] = { 30, 24, 17, 5 };
+        const uint32_t col[4] = { 0xff000000u, 0xff000000u | (COL_PANEL_ACCENT & 0xffffffu), 0xffffffffu, 0xff000000u };
+        for (int i = 0; i < 4; i++) {
+            struct lm_rect d = lm_rect_make(x - r[i], y - r[i], 2 * r[i], 2 * r[i]);
+            fill_round(c, &d, r[i], col[i]);
+        }
+    }
 }
 
 

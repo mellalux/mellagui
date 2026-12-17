@@ -45,3 +45,10 @@ speakers). `MELLAGUI_SOUND_FORCE=1` makes the headless compositor play its inter
 
 The cameras, the smart home devices and the server are the tests' stand-ins (the title card says so). The login
 screen's host name (bottom left) is covered by a box; the terminal's prompt shows the real user and host name.
+
+## The video of Tom da Cat ("GUI for kids")
+
+`python3 tools/demo/tom.py` (build with `make` first) records every scene in a headless session of its own and joins them into
+`build/demo/gui-for-kids-en.mp4` and `-et.mp4` (about 8 min). `tom.py SCENE...` records only those scenes again, `tom.py join [en|et]`
+only joins. Weather, date, feeder, vacuum, mail and camera are stand-ins. Some scenes wait for what the cat decides to do, so their length
+varies; look at the clip after recording.

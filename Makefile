@@ -31,8 +31,8 @@
 #   make mellagui-chess    build/mellagui-chess (client/mellagui-chess.c, Chess against the computer; rules chess.c, search chessai.c, pieces chessart.h)
 #   make build/chessai-test the chess search and evaluation (client/chessai.c): tests, --match A B N (self play), --bench
 #   make mellagui-equalizer build/mellagui-equalizer (client/mellagui-equalizer.c, the equalizer of the whole computer: ten bands, presets; engine eq.c, a PipeWire filter chain)
-#   make mellagui-gomoku   build/mellagui-gomoku (client/mellagui-gomoku.c, Gomoku = five in a row against the computer; rules and search gomoku.c)
-#   make mellagui-draughts build/mellagui-draughts (client/mellagui-draughts.c, Draughts = Estonian kabe against the computer; rules draughts.c, search draughtsai.c)
+#   make mellagui-gomoku   build/mellagui-gomoku (client/mellagui-gomoku.c, Gomoku = five in a row against the computer or Claude; rules and search gomoku.c)
+#   make mellagui-draughts build/mellagui-draughts (client/mellagui-draughts.c, Draughts = Estonian kabe against the computer or Claude; rules draughts.c, search draughtsai.c)
 #   make build/gomoku-test   five in a row (client/gomoku.c: the rules and the computer): tests, --match, --bench
 #   make build/draughts-test the draughts game's rules (client/draughts.c) and search (client/draughtsai.c): tests, --perft, --moves, --match, --bench
 #   make build/chess-test  the rules engine of the chess game (client/chess.c) and its tests: perft, FEN / SAN, draws
@@ -301,11 +301,11 @@ $(BUILD)/mellagui-chess: $(BUILD)/client/mellagui-chess.o $(BUILD)/client/chess.
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-draughts: $(BUILD)/client/mellagui-draughts.o $(BUILD)/client/draughts.o $(BUILD)/client/draughtsai.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-draughts: $(BUILD)/client/mellagui-draughts.o $(BUILD)/client/draughts.o $(BUILD)/client/draughtsai.o $(BUILD)/client/askclaude.o $(BUILD)/client/srvai.o $(BUILD)/client/aiconf.o $(BUILD)/client/json.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-gomoku: $(BUILD)/client/mellagui-gomoku.o $(BUILD)/client/gomoku.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-gomoku: $(BUILD)/client/mellagui-gomoku.o $(BUILD)/client/gomoku.o $(BUILD)/client/askclaude.o $(BUILD)/client/srvai.o $(BUILD)/client/aiconf.o $(BUILD)/client/json.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 

@@ -34262,6 +34262,22 @@ class TestDraughts(Base):
         if not os.path.exists(self.EXE):
             self.skipTest('mellagui-draughts not built')
 
+    def test_claude_answers_with_a_legal_move_and_a_sentence(self):
+        cfg = TestChess.claude_setup(self)
+        open(os.path.join(cfg, 'fail'), 'w').close()
+        self.start('--level', 'ai', '--white', cfg=cfg, size='900x640')
+        ctl.click(*self.at('c3'))
+        ctl.click(*self.at('d4'))
+        self.wait(lambda s: s['state']['failed'] == '1' and s['state']['asking'] == '0')
+        time.sleep(0.5)
+        requests = lambda: [json.loads(line) for line in open(os.path.join(cfg, 'requests'))]
+        self.assertEqual(len(requests()), 1)                        # a failure is not asked again by itself
+        os.remove(os.path.join(cfg, 'fail'))
+        ctl.tap(19)                                                 # R
+        self.wait(lambda s: s['state']['plies'] == '2' and s['state']['asking'] == '0')
+        self.assertIn('comment I answer with ', open(self.dump).read())
+        self.assertIn('x-api-key: sk-test', requests()[-1]['config'])
+
     def test_selftest(self):
         r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -34846,16 +34862,31 @@ class TestGomoku(Base):
         if not os.path.exists(self.EXE):
             self.skipTest('mellagui-gomoku not built')
 
+    def test_claude_answers_with_a_legal_move_and_a_sentence(self):
+        cfg = TestChess.claude_setup(self)
+        open(os.path.join(cfg, 'fail'), 'w').close()
+        self.start('--level', 'ai', '--black', cfg=cfg, size='900x640')
+        ctl.click(*self.xy('h8'))
+        self.wait(lambda s: s['state']['failed'] == '1' and s['state']['asking'] == '0')
+        time.sleep(0.5)
+        requests = lambda: [json.loads(line) for line in open(os.path.join(cfg, 'requests'))]
+        self.assertEqual(len(requests()), 1)                        # a failure is not asked again by itself
+        os.remove(os.path.join(cfg, 'fail'))
+        ctl.tap(19)                                                 # R
+        self.wait(lambda s: s['state']['stones'] == '2' and s['state']['asking'] == '0')
+        self.assertIn('comment I answer with ', open(self.dump).read())
+        self.assertIn('x-api-key: sk-test', requests()[-1]['config'])
+
     def test_selftest(self):
         r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn('mellagui-gomoku selftest ok', r.stdout)
 
-    def start(self, *args, size='860x480'):
+    def start(self, *args, cfg=None, size='860x480'):
         for w in ctl.windows()['windows']:
             self.assertNotEqual(w['app_id'], 'mellagui.gomoku', 'a window of an earlier test is still open')
         self.dump = os.path.join(tmp, 'gomoku-%d.dump' % int(time.time() * 1000))
-        self.cfg = tempfile.mkdtemp(prefix='gomoku-cfg-', dir=tmp)
+        self.cfg = cfg or tempfile.mkdtemp(prefix='gomoku-cfg-', dir=tmp)
         self.addCleanup(shutil.rmtree, self.cfg, ignore_errors=True)
         p = subprocess.Popen([self.EXE, '--size', size, '--delay', '0'] + list(args), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, MELLAGUI_GOMOKU_DUMP=self.dump, XDG_CONFIG_HOME=self.cfg))

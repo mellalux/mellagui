@@ -39,6 +39,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "deskcard.h"
+#include "tobii.h"
 #include "audio.h"
 #include "eq.h"
 #include "eqspec.h"
@@ -71,7 +73,7 @@
 #define CLIP_MAX 50
 #define CLIP_LEN 124
 
-enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER, G_MUSIC, G_PRICE, G_STOCKS, G_EQ, G_MAIL };
+enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER, G_MUSIC, G_PRICE, G_STOCKS, G_EQ, G_MAIL, G_EYES };
 
 struct app {
     struct wlwin win;
@@ -179,6 +181,11 @@ struct app {
         struct { float x, y, vx, vy, life; int band; } sparks[48];
         int nsparks;
     } eqc;
+    /* eyes: what the eye tracker sees (tobii.h) */
+    bool eyes_off;                      /* switched off with the card's button: the tracker is closed (kept in the file eyes-card.off) */
+    struct lm_rect eyes_btn;
+    char eyes_shown[96];                /* what the last paint showed (a card that looks the same is not painted again) */
+    int64_t eyes_ms;
     /* text: the output of a program, shown in a card (mellagui-gadget text NAME ... -- PROGRAM ARGS) */
     char name[25];
     char title[48];
@@ -226,6 +233,8 @@ static const char *kind_name(enum kind k)
         return "equalizer";
     if (k == G_MAIL)
         return "mail";
+    if (k == G_EYES)
+        return "eyes";
     return k == G_CLIP ? "clipboard" : k == G_MIXER ? "mixer" : k == G_SYS ? "system" : "smart";
 }
 
@@ -271,6 +280,9 @@ static void dump_state(struct app *a)
     } else if (a->kind == G_MAIL) {
         void mail_dump(struct app *, FILE *);
         mail_dump(a, f);
+    } else if (a->kind == G_EYES) {
+        void eyes_dump(struct app *, FILE *);
+        eyes_dump(a, f);
     } else if (a->kind == G_STOCKS) {
         void stocks_dump(struct app *, FILE *);
         stocks_dump(a, f);
@@ -2443,6 +2455,189 @@ void stocks_dump(struct app *a, FILE *f)
     fprintf(f, "ok\n");
 }
 
+/* ---- eyes: what the eye tracker sees ------------------------------------------------------------------------------------------------------------------- */
+
+static const char *const eyes_status[] = { "starting", "absent", "noaccess", "busy", "silent", "streaming" };
+
+static const char *eye_word(const struct tobii_eye *e)
+{
+    return e->gaze ? "tracking" : e->seen ? "seen" : "none";
+}
+
+/* The advice line: where the head should go so that the tracker sees it better. */
+static const char *eyes_advice(const struct tobii_state *s)
+{
+    double x = 0, y = 0, z = 0;
+    int n = 0;
+    for (int i = 0; i < 2; i++)
+        if (s->eye[i].seen) {
+            x += s->eye[i].box[0];
+            y += s->eye[i].box[1];
+            z += s->eye[i].box[2];
+            n++;
+        }
+    if (!n)
+        return "No eyes in view";
+    x /= n, y /= n, z /= n;
+    if (y > 0.85)
+        return "Low in view: sit higher or tilt the screen";
+    if (y < 0.15)
+        return "High in view: sit lower or tilt the screen";
+    if (x > 0.85)
+        return "Move to the right";
+    if (x < 0.15)
+        return "Move to the left";
+    if (z < 0.12)
+        return "Too close";
+    if (z > 0.88)
+        return "Too far";
+    return "Good position";
+}
+
+/* The words of the card (the picture's places are rounded to 1 %, so that noise alone does not repaint it). */
+static void eyes_key(const struct tobii_state *s, char *out, size_t cap)
+{
+    int len = snprintf(out, cap, "%d %d", s->status, s->hz / 5);
+    for (int i = 0; i < 2 && len > 0 && len < (int)cap; i++) {
+        const struct tobii_eye *e = &s->eye[i];
+        len += snprintf(out + len, cap - (size_t)len, " %d%d %.0f %.0f %.0f %.1f", e->seen, e->gaze, e->box[0] * 100, e->box[1] * 100, e->dist_mm / 10, e->pupil_mm);
+    }
+}
+
+/* The button's state outlives the card: the file is there while the tracker is switched off. */
+static bool eyes_off_path(char *out, size_t cap)
+{
+    const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+    char dir[PATH_MAX];
+    if (x && *x)
+        snprintf(dir, sizeof(dir), "%s/mellagui", x);
+    else if (h && *h)
+        snprintf(dir, sizeof(dir), "%s/.config/mellagui", h);
+    else
+        return false;
+    mkdir(dir, 0700);
+    return snprintf(out, cap, "%s/eyes-card.off", dir) < (int)cap;
+}
+
+static bool eyes_press(struct app *a)
+{
+    struct lm_rect r = a->eyes_btn;
+    if (a->px < r.x || a->px >= r.x + r.w || a->py < r.y || a->py >= r.y + r.h)
+        return false;
+    a->eyes_off = !a->eyes_off;
+    char path[PATH_MAX];
+    if (eyes_off_path(path, sizeof(path))) {
+        FILE *f = a->eyes_off ? fopen(path, "w") : NULL;
+        if (f)
+            fclose(f);
+        else if (!a->eyes_off)
+            unlink(path);
+    }
+    if (a->eyes_off)
+        tobii_stop();                                                   /* now: the infrared lights go out */
+    return true;
+}
+
+static void paint_eyes(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct tobii_state s = tobii_get();
+    eyes_key(&s, a->eyes_shown, sizeof(a->eyes_shown));
+    card_base(w);
+    header(w, "Eyes", 14);
+    const char *label = a->eyes_off ? "Turn on" : "Turn off";
+    int lw = lm_font_text_width(label) + 16;
+    a->eyes_btn = lm_rect_make(w->bw - 12 - lw, (TITLE_H - 18) / 2, lw, 18);
+    rr(w, a->eyes_btn, 9, a->eyes_off ? lm_theme.accent : lm_theme.button);
+    text_centered(w, a->eyes_btn, label, a->eyes_off ? lm_theme.on_colour : lm_theme.text);
+    if (a->eyes_off) {
+        text_wrap(w, 14, TITLE_H + 10, "The eye tracker is switched off.", w->bw - 28, 3, lm_theme.text_dim);
+        return;
+    }
+    if (s.status == TOBII_STREAMING) {
+        char t[24];
+        snprintf(t, sizeof(t), "%d Hz", s.hz);
+        pill_badge(w, t, a->eyes_btn.x - 6, lm_theme.text);
+    }
+    if (s.status != TOBII_STREAMING) {
+        const char *msg = s.status == TOBII_ABSENT ? "No Tobii Eye Tracker 4C found." : s.status == TOBII_NO_ACCESS
+                              ? "No access to the tracker: a udev rule is needed (see client/tobii.h)."
+                          : s.status == TOBII_BUSY ? "Another program is using the tracker." : s.status == TOBII_SILENT ? "The tracker is silent." : "Starting...";
+        text_wrap(w, 14, TITLE_H + 10, msg, w->bw - 28, 4, lm_theme.text_dim);
+        return;
+    }
+    int row_h = LM_FONT_H + 6, foot = 3 * row_h + 8;
+    struct lm_rect view = lm_rect_make(12, TITLE_H + 6, w->bw - 24, LM_MAX(30, w->bh - TITLE_H - 6 - foot));
+    rr(w, view, 8, veil_mix(0x20));
+    /* half the eye's height. Across, the picture is twice the tracker's view (kept inside the frame): the eyes are only some 15 % of the view apart */
+    int er = LM_CLAMP(LM_MIN(view.w / 12, view.h / 5), 6, 36);
+    for (int i = 0; i < 2; i++) {
+        const struct tobii_eye *e = &s.eye[i];
+        if (!e->seen)
+            continue;
+        int ew = er * 12 / 5;
+        int cx = view.x + ew / 2 + 2 + (int)(LM_CLAMP(0.5 + 2.0 * (0.5 - e->box[0]), 0.0, 1.0) * (view.w - ew - 4));
+        int cy = view.y + er + 2 + (int)(LM_CLAMP(e->box[1], 0.0, 1.0) * (view.h - 2 * er - 4));
+        rr(w, lm_rect_make(cx - ew / 2, cy - er, ew, 2 * er), er, e->gaze ? lm_theme.text_bright : lm_theme.text_dim);
+        int ir = LM_MAX(3, er * 3 / 4);
+        rr(w, lm_rect_make(cx - ir, cy - ir, 2 * ir, 2 * ir), ir, e->gaze ? 0x7d8490 : 0x545963);        /* a blue-grey iris, not the theme's colour */
+        int pr = e->pupil_mm > 0 ? LM_CLAMP((int)(ir * e->pupil_mm / 8.0 + 0.5), 1, ir - 1) : LM_MAX(1, ir / 3);
+        rr(w, lm_rect_make(cx - pr, cy - pr, 2 * pr, 2 * pr), pr, 0x101010);
+    }
+    int y = view.y + view.h + 4;
+    double dist = 0;
+    int n = 0;
+    for (int i = 0; i < 2; i++, y += row_h) {
+        const struct tobii_eye *e = &s.eye[i];
+        char t[64];
+        text(w, 14, y, i ? "Right eye" : "Left eye", lm_theme.text);
+        if (e->pupil_mm > 0)
+            snprintf(t, sizeof(t), "Tracking, pupil %.1f mm", e->pupil_mm);
+        else
+            snprintf(t, sizeof(t), "%s", e->gaze ? "Tracking" : e->seen ? "Seen, no gaze" : "Not seen");
+        text(w, w->bw - 14 - lm_font_text_width(t), y, t, e->gaze ? lm_theme.text_bright : lm_theme.text_dim);
+        if (e->seen)
+            dist += e->dist_mm, n++;
+    }
+    char t[96];
+    if (n)
+        snprintf(t, sizeof(t), "%.0f cm  %s", dist / n / 10, eyes_advice(&s));
+    else
+        snprintf(t, sizeof(t), "%s", eyes_advice(&s));
+    text_fit(w, 14, y, t, w->bw - 28, lm_theme.text_dim);
+}
+
+void eyes_dump(struct app *a, FILE *f)
+{
+    struct tobii_state s = tobii_get();
+    fprintf(f, "eyes on=%d status=%s left=%s right=%s dist=%.0f pupil=%.1f,%.1f advice=%s w=%d h=%d zoom=%d\nok\n", !a->eyes_off, eyes_status[s.status], eye_word(&s.eye[0]),
+            eye_word(&s.eye[1]), s.eye[0].seen ? s.eye[0].dist_mm : s.eye[1].dist_mm, s.eye[0].pupil_mm, s.eye[1].pupil_mm, eyes_advice(&s), a->win.bw, a->win.bh,
+            a->zoom);
+}
+
+/* Ten times a second is enough for the eye to follow. The tracker rests while the monitors sleep. */
+static void eyes_tick(struct app *a)
+{
+    if (a->kind != G_EYES)
+        return;
+    if (a->screen_off || a->eyes_off) {
+        tobii_stop();
+        return;
+    }
+    tobii_start();
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    int64_t now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+    if (now - a->eyes_ms < 100)
+        return;
+    a->eyes_ms = now;
+    struct tobii_state s = tobii_get();
+    char key[sizeof(a->eyes_shown)];
+    eyes_key(&s, key, sizeof(key));
+    if (strcmp(key, a->eyes_shown))
+        a->win.redraw = true;
+}
+
 static void paint_music(struct app *a)
 {
     struct wlwin *w = &a->win;
@@ -2899,6 +3094,7 @@ static void paint(struct wlwin *w)
     case G_STOCKS: paint_stocks(a); break;
     case G_MAIL: paint_mail(a); break;
     case G_EQ: paint_eqc(a); break;
+    case G_EYES: paint_eyes(a); break;
     }
     paint_zoom_ui(a);
     dump_state(a);
@@ -3252,6 +3448,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         case G_MUSIC: handled = music_press(a, serial, args[1].u); break;
         case G_PRICE: handled = price_press(a, serial); break;
         case G_EQ: handled = eqc_press(a, serial, args[1].u); break;
+        case G_EYES: handled = eyes_press(a); break;
         case G_MAIL: handled = mail_press(a); break;
         case G_STOCKS:
         case G_WEATHER:
@@ -3402,6 +3599,18 @@ int main(int argc, char **argv)
         snprintf(a->title, sizeof(a->title), "Equalizer");
         tw = 300;
         th = 150;
+    } else if (argc >= 2 && !strcmp(argv[1], "eyes")) {
+        if (argc >= 3 && !strcmp(argv[2], "--toggle")) {                  /* put the card on the desktop for good, or take it away */
+            signal(SIGCHLD, SIG_DFL);
+            int r = deskcard_toggle("eyes", "340x270", "What the eye tracker sees");
+            printf("%s\n", r == 0 ? "The Eyes card is off." : r == 1 ? "The Eyes card is on." : "The Eyes card is on, but it could not be remembered.");
+            return 0;
+        }
+        kind = G_EYES;
+        snprintf(a->name, sizeof(a->name), "eyes");
+        snprintf(a->title, sizeof(a->title), "Eyes");
+        tw = 340;
+        th = 270;
     } else if (argc >= 2 && !strcmp(argv[1], "music")) {
         kind = G_MUSIC;
         snprintf(a->name, sizeof(a->name), "music");
@@ -3415,7 +3624,7 @@ int main(int argc, char **argv)
                     kind = k;
     }
     if (kind < 0) {
-        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather|music|price|stocks|equalizer|mail | text NAME [options] -- PROGRAM [ARGS...]\n");
+        fprintf(stderr, "usage: mellagui-gadget clipboard|mixer|system|smart|weather|music|price|stocks|equalizer|mail|eyes [--toggle] | text NAME [options] -- PROGRAM [ARGS...]\n");
         return 2;
     }
     a->kind = (enum kind)kind;
@@ -3425,7 +3634,7 @@ int main(int argc, char **argv)
     int dw = def[kind < 4 ? kind : 0].w, dh = def[kind < 4 ? kind : 0].h;
     int min_w = kind < 4 ? def[kind].min_w : 120, min_h = kind < 4 ? def[kind].min_h : 60;
     const char *app_name = kind < 4 ? def[kind].name : a->name, *title = kind < 4 ? def[kind].title : a->title;
-    if (kind == G_TEXT || kind == G_WEATHER || kind == G_MUSIC || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ || kind == G_MAIL) {
+    if (kind == G_TEXT || kind == G_WEATHER || kind == G_MUSIC || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ || kind == G_MAIL || kind == G_EYES) {
         dw = tw;
         dh = th;
         if (kind == G_WEATHER) {
@@ -3446,6 +3655,9 @@ int main(int argc, char **argv)
         } else if (kind == G_MAIL) {
             min_w = 220;
             min_h = 110;
+        } else if (kind == G_EYES) {
+            min_w = 240;
+            min_h = 170;
         }
     } else if (kind == G_CLIP) {
         dw = lm_metrics.gadget_width;
@@ -3522,6 +3734,15 @@ int main(int argc, char **argv)
             fprintf(pf, "%d\n", (int)getpid());
             fclose(pf);
         }
+    } else if (kind == G_EYES) {
+        char path[PATH_MAX];
+        a->eyes_off = eyes_off_path(path, sizeof(path)) && access(path, F_OK) == 0;                                            /* --toggle finds the card by this */
+        deskcard_pidfile("eyes", path, sizeof(path));
+        FILE *pf = fopen(path, "w");
+        if (pf) {
+            fprintf(pf, "%d\n", (int)getpid());
+            fclose(pf);
+        }
     } else if (kind == G_MUSIC) {
         a->mu.hover = -1;
         char path[PATH_MAX];                                            /* mellagui-music finds the card by this (its C button takes it away) */
@@ -3566,7 +3787,7 @@ int main(int argc, char **argv)
         return 1;
     zoom_limits(a);                                                     /* the compositor holds the card to these */
     signal(SIGUSR1, on_usr1);
-    if (kind == G_MUSIC || kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ || kind == G_MAIL)
+    if (kind == G_MUSIC || kind == G_WEATHER || kind == G_PRICE || kind == G_STOCKS || kind == G_EQ || kind == G_MAIL || kind == G_EYES)
         signal(SIGTERM, on_term);
     while (!g_term && wlwin_step(&a->win, a->screen_off ? 1000 : 50)) { /* asleep: settings still wake it at once */
         lm_loop_dispatch(a->loop, 0);
@@ -3576,6 +3797,7 @@ int main(int argc, char **argv)
         stocks_tick(a);
         mail_tick(a);
         eqc_tick(a);
+        eyes_tick(a);
         if (a->want_reset && !a->win.redraw && ++a->want_reset > 3) {
             a->want_reset = 0;
             send_set(a, "gadget-reset", kind_name(a->kind));
@@ -3603,6 +3825,14 @@ int main(int argc, char **argv)
             sp_free(a->sp);
         if (a->st)
             st_free(a->st);
+    }
+    if (a->kind == G_EYES) {
+        tobii_stop();
+        char path[PATH_MAX];
+        if (deskcard_pid("eyes") == (int)getpid()) {
+            deskcard_pidfile("eyes", path, sizeof(path));
+            unlink(path);
+        }
     }
     if (a->wx) {
         char path[4096];

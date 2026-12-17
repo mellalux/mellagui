@@ -12,6 +12,7 @@ import random
 import re
 import json
 import os
+import unittest.mock
 import signal
 import socket
 import shutil
@@ -46164,6 +46165,86 @@ class TestExtraGadgets(Base):
         c.click(moved[0] + moved[2] // 2, moved[1] + 10)
         c.gadget_settle('card')
         self.assertEqual(self.rect(c, 'card'), r)
+
+
+class TestEyesGadget(Base):
+    """The Eyes card (mellagui-gadget eyes, client/tobii.c) fed with a made-up stream of the tracker ($MELLAGUI_TOBII_REPLAY)."""
+
+    @staticmethod
+    def transfer(left, right):
+        """One bulk IN transfer: a gaze notification. An eye is None (not found) or (gaze?, box x, y, z, distance mm, pupil mm)."""
+        def field(kind, body):
+            return struct.pack('>BI', kind, len(body)) + body
+
+        def column(number, *values):
+            return field(5, struct.pack('>I', 0x020bb9)) + field(2, struct.pack('>I', number)) + b''.join(values)
+
+        def q42(v):
+            return field(4, struct.pack('>q', int(v * 2 ** 42)))
+
+        def u32(v):
+            return field(2, struct.pack('>I', v))
+
+        def point(*v):
+            return field(5, struct.pack('>I', 0x031f41)) + b''.join(q42(x) for x in v)
+
+        pay = b'\0\0'
+        for eye, (origin, box, pupil, valid, found) in ((left, (0x02, 0x03, 0x06, 0x07, 0x16)), (right, (0x08, 0x09, 0x0c, 0x0d, 0x15))):
+            gaze, x, y, z, dist, mm = eye or (False, 0, 0, 0, 0, -1)
+            pay += column(valid, u32(0 if gaze else 4)) + column(found, u32(1 if eye else 0))
+            pay += column(origin, point(0, 0, dist)) + column(box, point(x, y, z))
+            pay += column(pupil, field(3, struct.pack('>i', int(mm * 65536))))
+        frame = struct.pack('>6I', 0x53, 0, 0, 0x500, 0, len(pay)) + pay
+        return struct.pack('<II', 1, 8 + len(frame)) + frame
+
+    def start(self, name, left, right):
+        cards = os.path.join(tmp, name + '-cards')
+        os.makedirs(cards, exist_ok=True)
+        with open(os.path.join(cards, 'eyes.conf'), 'w') as f:
+            f.write('command = mellagui-gadget eyes\nautostart = yes\nsize = 290x230\n')
+        stream = os.path.join(tmp, name + '.tobii')
+        t = self.transfer(left, right)
+        with open(stream, 'wb') as f:
+            f.write(struct.pack('<I', len(t)) + t)
+        return self.private_compositor(name, env={'MELLAGUI_GADGET_DIR': cards, 'MELLAGUI_TOBII_REPLAY': stream})
+
+    def card(self, c, want):
+        end = time.time() + 5
+        text = ''
+        while time.time() < end:
+            if os.path.exists(c.gadget_file('eyes')):
+                with open(c.gadget_file('eyes')) as f:
+                    text = f.read()
+                if want in text:
+                    return text
+            time.sleep(0.05)
+        self.fail('no %r in %r' % (want, text))
+
+    def test_the_card_says_what_the_tracker_sees_of_each_eye(self):
+        _, c, _ = self.start('eyes1', (True, 0.6, 0.5, 0.4, 560, 3.0), (False, 0.45, 0.5, 0.4, 570, -1))
+        text = self.card(c, 'status=streaming')
+        self.assertIn('left=tracking right=seen dist=560 pupil=3.0,0.0 advice=Good position', text)
+
+    def test_the_button_switches_the_tracker_off_and_on_and_it_stays_off(self):
+        cfg = os.path.join(tmp, 'eyes4-cfg')
+        os.makedirs(cfg, exist_ok=True)
+        eye = (True, 0.6, 0.5, 0.4, 560, 3.0)
+        with unittest.mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': cfg}):
+            _, c, _ = self.start('eyes4', eye, eye)
+        self.card(c, 'on=1 status=streaming')
+        marker = os.path.join(cfg, 'mellagui', 'eyes-card.off')
+        for on in (0, 1):
+            x, y, w, _ = c.gadget_rect('eyes')
+            c.click(x + w - 30, y + 13)
+            self.card(c, 'on=%d' % on)
+            self.assertEqual(os.path.exists(marker), not on)
+
+
+    def test_the_card_says_where_to_move_when_the_eyes_are_low_or_gone(self):
+        for name, eyes, want in (('eyes2', (True, 0.6, 0.93, 0.4, 560, 3.0), 'advice=Low in view'),
+                                 ('eyes3', None, 'left=none right=none dist=0 pupil=0.0,0.0 advice=No eyes in view')):
+            _, c, _ = self.start(name, eyes, eyes)
+            self.card(c, want)
 
 
 class TestSmartGadget(Base):

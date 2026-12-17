@@ -52,6 +52,7 @@
 
 #include "cctvalarm.h"
 #include "cctvarch.h"
+#include "cctvcast.h"
 #include "cctvconf.h"
 #include "cctvctl.h"
 #include "cctvtalk.h"
@@ -235,6 +236,16 @@ struct app {
     char share_out[PATH_MAX];               /* the copy it is making */
     char conf_note[300];                    /* why there are no cameras */
     bool started;                           /* the window is there: cameras have threads */
+    /* a camera on a TV of the home network (cctvcast.h: a child does it) */
+    pid_t tv_pid;                           /* the child, 0 = none */
+    int tv_in, tv_out;                      /* its stdin (closing it ends the showing) and stdout */
+    char tv_cam[48], tv_line[400];
+    int tv_len;
+    struct tvcast_dev tv_on;
+    struct tvcast_find tv_find;
+    struct tvcast_dev tv_dev[TVCAST_DEVS], tv_menu[TVCAST_DEVS];
+    int ntv_dev, ntv_menu;
+    bool tv_menu_wanted, tv_menu_open;
     struct cctv_form form;                  /* the card that changes the list */
     struct wlclip clip;
 };
@@ -3469,9 +3480,15 @@ static void play_key(struct app *a, uint32_t ks)
 
 static void form_open(struct app *a, int cam, bool removing);
 
+static void tv_menu_pick(struct app *a, int index);
+
 static void menu_event(struct wlwin *w, int index)
 {
     struct app *a = w->data;
+    if (a->tv_menu_open) {
+        tv_menu_pick(a, index);
+        return;
+    }
     int menu = a->menu;
     a->menu = MENU_NONE;
     w->redraw = true;
@@ -3616,7 +3633,7 @@ static void gear_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 /* ---- the window ---- */
 
 /* the left rail chooses what is shown, the right one does things with it */
-enum { B_ALL, B_CAM0, B_ADD = B_CAM0 + MAX_CAMS, B_FOLDER, B_SHARE, B_AGAIN, B_HELP, B_COUNT };
+enum { B_ALL, B_CAM0, B_ADD = B_CAM0 + MAX_CAMS, B_FOLDER, B_SHARE, B_AGAIN, B_HELP, B_TV, B_COUNT };   /* (B_TV is painted under B_ADD: the bottom ones are laid out apart) */
 /* (the last four have no button any more: their keys remain) */
 enum { S_SHOT, S_REC, S_SOUND, S_TALK, S_POS, S_ARCH, S_MORE, S_FOLDER, S_SHARE, S_NIGHT, S_ALARM, S_COUNT };
 _Static_assert(B_COUNT <= WLRAIL_MAX && S_COUNT <= WLRAIL_MAX, "the rails hold the buttons");
@@ -3646,6 +3663,20 @@ static void plus_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_round_fill(w, cx - 1, cy - 7, 3, 15, 1, c);
 }
 
+/* a screen with waves coming into its corner: show on a TV */
+static void tv_icon(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_round_fill(w, cx - 10, cy - 8, 20, 16, 3, c);
+    wlwin_round_fill(w, cx - 8, cy - 6, 16, 12, 2, bg);
+    wlwin_fill(w, cx - 11, cy - 1, 13, 10, bg);
+    wlwin_round_fill(w, cx - 10, cy + 5, 4, 4, 2, c);
+    for (int k = 0; k <= 7; k++) {                              /* two quarter circles, of radius 7 and 11 */
+        static const int s7[8] = { 0, 2, 3, 5, 6, 6, 7, 7 }, s11[8] = { 0, 2, 5, 7, 8, 10, 11, 11 };
+        wlwin_fill(w, cx - 10 + s7[k], cy + 7 - s7[7 - k], 2, 2, c);
+        wlwin_fill(w, cx - 10 + s11[k], cy + 7 - s11[7 - k], 2, 2, c);
+    }
+}
+
 static void rail(struct app *a, struct wlrail *L)
 {
     static char num[MAX_CAMS][4];
@@ -3668,6 +3699,13 @@ static void rail(struct app *a, struct wlrail *L)
                                            .lit = a->share_pid > 0 };
     L->it[B_HELP] = (struct wlrail_item){ .tip = "Help (F1)", .text = "?", .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit, .show = true,
                                           .bottom = true, .lit = a->help_open };
+    static char tvtip[200];
+    if (a->tv_pid)
+        snprintf(tvtip, sizeof(tvtip), "%s is on %s", a->tv_cam, a->tv_on.name);
+    else
+        snprintf(tvtip, sizeof(tvtip), a->single >= 0 && a->arch < 0 ? "Show on a TV" : "Show on a TV: one camera alone");
+    L->it[B_TV] = (struct wlrail_item){ .tip = a->tv_menu_open ? NULL : tvtip, .icon = tv_icon, .base = lm_theme.btn_purple, .lite = lm_theme.btn_purple_lit,
+                                        .show = a->n > 0, .lit = a->tv_pid != 0, .idle = !a->tv_pid && (a->single < 0 || a->arch >= 0) };
     bool lost = false;                      /* "Connect again" shows only while there is something to connect again */
     for (int k = 0; k < a->n; k++) {
         pthread_mutex_lock(&a->cam[k]->lock);
@@ -4820,8 +4858,168 @@ static void help_pointer(struct app *a, uint32_t op, const union lm_arg *args)
     a->help_down = -1;
 }
 
+/* ---- a camera on a TV ---- */
+
+static void tv_stop(struct app *a)
+{
+    if (!a->tv_pid)
+        return;
+    close(a->tv_in);                        /* (the child stops the TV and ends) */
+    int64_t end = now_ms() + 2500;
+    while (waitpid(a->tv_pid, NULL, WNOHANG) == 0) {
+        if (now_ms() > end) {
+            kill(a->tv_pid, SIGKILL);
+            waitpid(a->tv_pid, NULL, 0);
+            break;
+        }
+        usleep(20000);
+    }
+    close(a->tv_out);
+    a->tv_pid = 0;
+    a->win.redraw = true;
+}
+
+static void tv_show(struct app *a, const struct tvcast_dev *dev)
+{
+    if (a->single < 0 || a->arch >= 0) {
+        note(a, "Show one camera alone to put it on a TV");
+        return;
+    }
+    tv_stop(a);
+    int in[2], out[2];
+    if (pipe2(in, O_CLOEXEC) < 0)
+        return;
+    if (pipe2(out, O_CLOEXEC) < 0) {
+        close(in[0]);
+        close(in[1]);
+        return;
+    }
+    char port[12];
+    snprintf(port, sizeof(port), "%d", dev->port);
+    const char *name = a->cam[a->single]->name;
+    pid_t pid = fork();
+    if (pid == 0) {
+        dup2(in[0], 0);
+        dup2(out[1], 1);
+        execl("/proc/self/exe", "mellagui-cctv", "--config", a->conf, "--cast", name, dev->ip, port, dev->name, (char *)NULL);
+        _exit(127);
+    }
+    close(in[0]);
+    close(out[1]);
+    if (pid < 0) {
+        close(in[1]);
+        close(out[0]);
+        return;
+    }
+    fcntl(out[0], F_SETFL, O_NONBLOCK);
+    a->tv_pid = pid;
+    a->tv_in = in[1];
+    a->tv_out = out[0];
+    a->tv_len = 0;
+    a->tv_on = *dev;
+    snprintf(a->tv_cam, sizeof(a->tv_cam), "%s", name);
+    char say[240];
+    snprintf(say, sizeof(say), "Putting %s on %s... (some seconds)", name, dev->name);
+    note(a, say);
+}
+
+static void tv_menu(struct app *a)
+{
+    a->tv_menu_wanted = false;
+    a->ntv_menu = a->ntv_dev;
+    memcpy(a->tv_menu, a->tv_dev, sizeof(a->tv_menu));
+    char m[1200];
+    size_t o = (size_t)snprintf(m, sizeof(m), "~Show on a TV\n%s", a->tv_pid ? "   Stop showing" : "~Not on a TV");
+    for (int i = 0; i < a->ntv_menu && o < sizeof(m); i++)
+        o += (size_t)snprintf(m + o, sizeof(m) - o, "\n%s%s", a->tv_pid && !strcmp(a->tv_on.ip, a->tv_menu[i].ip) ? "* " : "   ", a->tv_menu[i].name);
+    if (o < sizeof(m))
+        snprintf(m + o, sizeof(m) - o, "\n   Search again");
+    a->menu = MENU_NONE;
+    a->tv_menu_open = wlwin_menu(&a->win, m);
+}
+
+static void tv_search(struct app *a)
+{
+    a->tv_menu_wanted = true;
+    if (tvcast_find_start(&a->tv_find))
+        note(a, "Looking for TVs...");
+    else
+        tv_menu(a);
+}
+
+static void tv_menu_pick(struct app *a, int index)
+{
+    a->tv_menu_open = false;
+    a->win.redraw = true;
+    if (index == 1 && a->tv_pid) {
+        tv_stop(a);
+        note(a, "No longer on the TV");
+    } else if (index >= 2 && index - 2 < a->ntv_menu) {
+        tv_show(a, &a->tv_menu[index - 2]);
+    } else if (index == a->ntv_menu + 2) {
+        tv_search(a);
+    }
+}
+
+/* every turn of the loop: the search for TVs, and what the child says */
+static void tv_poll(struct app *a)
+{
+    if (a->tv_find.pid && tvcast_find_poll(&a->tv_find, a->tv_dev, TVCAST_DEVS, &a->ntv_dev)) {
+        if (a->tv_menu_wanted) {
+            if (!a->ntv_dev)
+                note(a, "No TV with Google Cast was found (is it switched on?)");
+            tv_menu(a);
+        }
+        a->win.redraw = true;
+    }
+    if (!a->tv_pid)
+        return;
+    for (;;) {
+        char ch;                            /* (a line or two in all: byte by byte is enough) */
+        ssize_t r = read(a->tv_out, &ch, 1);
+        if (r < 0 && (errno == EAGAIN || errno == EINTR))
+            return;
+        if (r > 0 && a->tv_len < (int)sizeof(a->tv_line) - 1)
+            a->tv_line[a->tv_len++] = ch;
+        a->tv_line[a->tv_len] = 0;
+        char *nl;
+        while ((nl = strchr(a->tv_line, '\n'))) {
+            *nl = 0;
+            if (!strcmp(a->tv_line, "playing"))
+            {
+                char say[240];
+                snprintf(say, sizeof(say), "%s is on %s", a->tv_cam, a->tv_on.name);
+                note(a, say);
+            }
+            else if (!strncmp(a->tv_line, "error ", 6)) {
+                note(a, a->tv_line + 6);
+                a->note_until = now_ms() + 30000;           /* (it may hold a command to read) */
+            }
+            a->tv_len -= (int)(nl + 1 - a->tv_line);
+            memmove(a->tv_line, nl + 1, (size_t)a->tv_len + 1);
+        }
+        if (a->tv_len == (int)sizeof(a->tv_line) - 1)
+            a->tv_line[a->tv_len - 1] = '\n';  /* (too long: cut here) */
+        if (r <= 0) {                       /* it has ended */
+            waitpid(a->tv_pid, NULL, 0);
+            close(a->tv_in);
+            close(a->tv_out);
+            a->tv_pid = 0;
+            a->win.redraw = true;
+            return;
+        }
+    }
+}
+
 static void press_button(struct app *a, int b)
 {
+    if (b == B_TV) {
+        if (a->ntv_dev || a->tv_pid)
+            tv_menu(a);
+        else
+            tv_search(a);
+        return;
+    }
     if (b == B_HELP)
         help_show(a);
     else if (b == B_SHARE)
@@ -5878,6 +6076,21 @@ int main(int argc, char **argv)
                 }
             fprintf(stderr, "mellagui-cctv: no camera %s\n", argv[i + 1]);
             return 1;
+        } else if (!strcmp(argv[i], "--cast") && i + 4 < argc) {       /* CAMERA IP PORT TVNAME: the window's helper (cctvcast.h) */
+            char list_of[PATH_MAX], said[200];
+            conf_path(list_of, sizeof(list_of), cli_conf);
+            static struct cctv_entry e[CCTV_MAX];
+            int n = cctvconf_load(list_of, e, said, sizeof(said));
+            struct tvcast_dev tv = { .port = atoi(argv[i + 3]) };
+            snprintf(tv.ip, sizeof(tv.ip), "%s", argv[i + 2]);
+            snprintf(tv.name, sizeof(tv.name), "%s", argv[i + 4]);
+            for (int k = 0; k < n; k++)
+                if (!strcmp(e[k].name, argv[i + 1])) {
+                    struct cctv_target t = { .name = e[k].name, .host = e[k].host, .port = e[k].port, .user = e[k].user, .password = e[k].pass };
+                    return cctv_cast_run(&t, &tv, ffpipe_ffmpeg_path());
+                }
+            printf("error no camera %s\n", argv[i + 1]);
+            return 1;
         } else if (!strcmp(argv[i], "--card") && i + 1 < argc) {
             card = argv[++i];
         } else if (!strcmp(argv[i], "--show") && i + 1 < argc) {      /* NAME: the window starts with this camera shown alone (the card's Open Cameras) */
@@ -5996,6 +6209,8 @@ int main(int argc, char **argv)
             patrols |= a.cam[i]->patrol_s != 0;
         if ((patrols || a.setup_open) && (timeout < 0 || timeout > 200))
             timeout = 200;
+        if ((a.tv_pid || a.tv_find.pid) && (timeout < 0 || timeout > 200))
+            timeout = 200;
         if (a.talk && (timeout < 0 || timeout > 60))
             timeout = 60;                   /* (the meter, and the thread that ends by itself) */
         if (!wlwin_step(&a.win, timeout))
@@ -6007,6 +6222,7 @@ int main(int argc, char **argv)
             a.win.redraw = true;
         }
         collect_jobs(&a);
+        tv_poll(&a);
         watch_steering(&a);
         collect_arch(&a);
         talk_poll(&a);
@@ -6037,6 +6253,8 @@ int main(int argc, char **argv)
         poke(c);
     }
     talk_close(&a);
+    tv_stop(&a);
+    tvcast_find_cancel(&a.tv_find);
     cctvform_close(&a.form);
     cctvperson_close(&a.person);
     wlpicker_free(&a.person.pick);

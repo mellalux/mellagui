@@ -23641,6 +23641,45 @@ class TestSokoban(DumpedGame, Base):
         self.wait(lambda s: s['state']['man'] == 3 * 16 + 4 and s['state']['moves'] == 2 and s['state']['walking'] == 0)
 
 
+class FakeCast:
+    """tests/fake_cast.py: a stand-in for a TV with Google Cast. `env` makes a program find it and reach it (a relay in openssl's place)."""
+
+    def __init__(self, test, folder, name='Test TV'):
+        self.log = os.path.join(folder, 'cast.log')
+        out = open(self.log, 'w')
+        p = subprocess.Popen([sys.executable, os.path.join(ROOT, 'tests', 'fake_cast.py')], stdout=out, stderr=subprocess.STDOUT)
+        out.close()
+        test.addCleanup(lambda: (p.kill(), p.wait()))
+        for _ in range(200):
+            m = re.search(r'port (\d+)', self.text())
+            if m:
+                break
+            time.sleep(0.05)
+        else:
+            test.fail('the stand-in TV did not start')
+        self.port = int(m[1])
+        devices = os.path.join(folder, 'cast-devices')
+        with open(devices, 'w') as f:
+            f.write('127.0.0.1\t%d\t%s\n' % (self.port, name))
+        relay = os.path.join(folder, 'cast-openssl')
+        with open(relay, 'w') as f:
+            f.write('#!/bin/sh\nexec %s %s --relay "$@"\n' % (sys.executable, os.path.join(ROOT, 'tests', 'fake_cast.py')))
+        os.chmod(relay, 0o755)
+        self.env = {'MELLAGUI_TV_CAST_DEVICES': devices, 'MELLAGUI_TV_CAST_OPENSSL': relay}
+
+    def text(self):
+        with open(self.log) as f:
+            return f.read()
+
+    def wait(self, test, line, timeout=15.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if line in self.text().splitlines():
+                return
+            time.sleep(0.05)
+        test.fail('the TV was never told %r:\n%s' % (line, self.text()))
+
+
 class TestTv(Base):
     """client/mellagui-tv.c (TV and radio from the internet). The lists, the search, the playlists and a short stream through --selftest; the window
     through its dump, with local files as the channels (the tests never go to the network: the world lists come from $MELLAGUI_TV_WORLD)."""
@@ -23709,7 +23748,7 @@ class TestTv(Base):
             f = l.split()
             if not f:
                 continue
-            if f[0] in ('state', 'info', 'error', 'guide', 'reminders', 'settings', 'subs'):
+            if f[0] in ('state', 'info', 'error', 'guide', 'reminders', 'settings', 'subs', 'cast'):
                 st[f[0]] = dict(x.split('=', 1) for x in f[1:])
             elif f[0] == 'gprog':
                 st.setdefault('gprog', []).append(tuple(int(v) for v in f[1:5]))
@@ -23759,6 +23798,38 @@ class TestTv(Base):
         r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('selftest ok', r.stdout)
+
+    def test_a_channel_plays_on_a_tv_of_the_home_network(self):
+        d = tempfile.mkdtemp(prefix='tvcast-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        tv = FakeCast(self, d)
+        url = 'http://192.0.2.1/radio.mp3'
+        p = self.launch([('radio', 'Far Radio', url)], tab=1, env=tv.env)
+        st = self.wait(lambda s: s['state']['vis'] == '1' and 13 in s['rail'])
+
+        self.pick(self.rail_menu(13), 'Test TV')            # the first press looks for TVs, the menu comes with what was found
+        self.wait(lambda s: 'cast' in s and s['cast']['volume'] == '40')
+        r = st['rows'][0]['rect']
+        self.click(r[0] + 80, r[1] + 20)
+        tv.wait(self, 'load audio/mpeg ' + url)
+        self.wait(lambda s: s['state']['ps'] == '3' and s['cast']['state'] == '3')
+        ctl.tap(13)                                         # = : louder, on the TV
+        tv.wait(self, 'volume 0.45')
+        ctl.tap(self.M)
+        tv.wait(self, 'muted True')
+        ctl.tap(57)                                         # Space stops the TV
+        tv.wait(self, 'stop')
+        self.wait(lambda s: s['state']['ps'] == '0')
+        ctl.tap(57)
+        self.wait(lambda s: s['state']['ps'] == '3' and s['cast']['state'] == '3')
+        self.pick(self.rail_menu(13), 'This computer')      # back to this computer: the TV is stopped
+        self.wait(lambda s: 'cast' not in s)
+        end = time.time() + 5
+        while tv.text().splitlines().count('stop') < 2 and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(tv.text().splitlines().count('stop'), 2)
+        p.kill()
+        p.wait()
 
     def test_a_channel_plays_its_picture_and_its_sound_in_step(self):
         d = self.media()
@@ -47751,6 +47822,31 @@ class TestCctv(Base):
         ctl.abs(0, 0)
         ctl.sync()
         return ctl.dump(os.path.join(self.dir, 'screen.ppm')).px(*xy)
+
+    def test_a_camera_is_shown_on_a_tv(self):
+        """The window's helper against the stand-in camera and a stand-in TV that fetches what it is told to play."""
+        import select
+        import socket
+        port, log = self.camera('sala')
+        tv = FakeCast(self, self.dir)
+        conf = os.path.join(self.dir, 'cast.conf')
+        with open(conf, 'w') as f:
+            f.write('Yard 127.0.0.1:%d admin sala\n' % port)
+        with socket.socket() as s:
+            s.bind(('127.0.0.1', 0))
+            http = s.getsockname()[1]
+        env = dict(os.environ, MELLAGUI_CCTV_CAST_PORT=str(http), **tv.env)
+        p = subprocess.Popen([self.EXE, '--config', conf, '--cast', 'Yard', '127.0.0.1', str(tv.port), 'Test TV'], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        ready, _, _ = select.select([p.stdout], [], [], 40)
+        self.assertTrue(ready, 'the helper said nothing:\n' + tv.text())
+        self.assertEqual(p.stdout.readline().strip(), 'playing')
+        self.assertIn('fetched 200 audio video', tv.text())
+        p.stdin.close()                                     # the window goes: the TV is stopped, the helper ends
+        self.assertEqual(p.wait(timeout=10), 0)
+        tv.wait(self, 'stop')
+        p.stdout.close()
 
     def test_live_pictures_one_alone_and_back(self):
         port, log = self.camera('sala')

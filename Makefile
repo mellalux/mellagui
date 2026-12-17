@@ -229,7 +229,7 @@ $(BUILD)/mellagui-bluetooth: $(BUILD)/client/mellagui-bluetooth.o $(BUILD)/clien
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-cctv: $(BUILD)/client/mellagui-cctv.o $(BUILD)/client/cctvrec.o $(BUILD)/client/cctvctl.o $(BUILD)/client/cctvtalk.o $(BUILD)/client/cctvsounds.o $(BUILD)/client/cctvlapse.o $(BUILD)/client/meow.o $(BUILD)/client/audiocap.o $(BUILD)/client/cctvarch.o $(BUILD)/client/cctvalarm.o $(BUILD)/client/cctvpath.o $(BUILD)/client/cctvpeople.o $(BUILD)/client/cctvwho.o $(BUILD)/client/cctvperson.o $(BUILD)/client/faceid.o $(BUILD)/client/nn.o $(BUILD)/client/cctvconf.o $(BUILD)/client/cctvfind.o $(BUILD)/client/cctvform.o $(BUILD)/client/wltext.o $(BUILD)/client/wlclip.o $(BUILD)/client/dvrip.o $(BUILD)/client/json.o $(BUILD)/client/ffpipe.o $(BUILD)/src/md5.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-cctv: $(BUILD)/client/mellagui-cctv.o $(BUILD)/client/cctvrec.o $(BUILD)/client/cctvctl.o $(BUILD)/client/cctvtalk.o $(BUILD)/client/cctvsounds.o $(BUILD)/client/cctvlapse.o $(BUILD)/client/meow.o $(BUILD)/client/audiocap.o $(BUILD)/client/cctvarch.o $(BUILD)/client/cctvalarm.o $(BUILD)/client/cctvpath.o $(BUILD)/client/cctvpeople.o $(BUILD)/client/cctvwho.o $(BUILD)/client/cctvperson.o $(BUILD)/client/faceid.o $(BUILD)/client/nn.o $(BUILD)/client/cctvconf.o $(BUILD)/client/cctvcast.o $(BUILD)/client/tvcast.o $(BUILD)/client/cctvfind.o $(BUILD)/client/cctvform.o $(BUILD)/client/wltext.o $(BUILD)/client/wlclip.o $(BUILD)/client/dvrip.o $(BUILD)/client/json.o $(BUILD)/client/ffpipe.o $(BUILD)/src/md5.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
@@ -257,7 +257,7 @@ $(BUILD)/mellagui-sokoban: $(BUILD)/client/mellagui-sokoban.o $(BUILD)/src/wlc.o
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-tv: $(BUILD)/client/mellagui-tv.o $(BUILD)/client/tvplay.o $(BUILD)/client/tvlist.o $(BUILD)/client/tvlogo.o $(BUILD)/client/tvepg.o $(BUILD)/client/tvremind.o $(BUILD)/client/tvsubs.o $(BUILD)/client/json.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-tv: $(BUILD)/client/mellagui-tv.o $(BUILD)/client/tvplay.o $(BUILD)/client/tvlist.o $(BUILD)/client/tvlogo.o $(BUILD)/client/tvepg.o $(BUILD)/client/tvremind.o $(BUILD)/client/tvsubs.o $(BUILD)/client/tvcast.o $(BUILD)/client/json.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 

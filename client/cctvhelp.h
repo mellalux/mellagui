@@ -38,6 +38,7 @@ static const char *const CH_WATCHING[] = {
     "|Click, 1 to 8|One camera alone, with its full size picture.",
     "|Esc, 0|Back to all of them.",
     "|M|The camera's sound on or off.",
+    "|TV button|One camera alone: its picture on an Android TV box or a Chromecast at home, with its sound, a few seconds behind. Press it again for Stop showing; closing the window stops it too. A firewall must let the TV reach port 8390 of this computer.",
     "|R|Connect again.",
     "# Moving the camera",
     "Hold an arrow key, or press on the round pad in the corner of the picture. The camera moves while it is held.",

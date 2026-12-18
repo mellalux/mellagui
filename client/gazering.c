@@ -167,7 +167,13 @@ static void calibrated(struct gaze *g)
         run(g);
         return;
     }
-    g->send(g->data, "notify", "Gaze bubble\tCalibration did not work out, try again.");
+    char why[160];                                          /* say which half failed: the tracker not finding the gaze, or a fit that is too far off */
+    if (g->n < 7)
+        snprintf(why, sizeof(why), "Gaze bubble\tCalibration: the gaze was found on only %d of %d dots.", g->n, GAZE_DOTS);
+    else
+        snprintf(why, sizeof(why), "Gaze bubble\tCalibration was off by %.0f %% of the screen, try again.", err * 100);
+    fprintf(stderr, "gaze: calibration failed, %d of %d dots, error %.3f\n", g->n, GAZE_DOTS, ok ? err : -1.0);
+    g->send(g->data, "notify", why);
     if (conf_load(g->kx, g->ky))
         run(g);                                             /* (the earlier one stays) */
     else
@@ -230,6 +236,8 @@ void gaze_tick(struct gaze *g, const struct tobii_state *s, double now)
         double x, y;
         cal_dot(g, &x, &y);
         if (now - g->since >= (g->dot < 0 ? 2.5 : 1.8)) {   /* the first dot is not measured: time to read and find it */
+            if (g->dot >= 0)
+                fprintf(stderr, "gaze: dot %d: %d looks, eyes seen in %d, gaze in %d\n", g->dot + 1, g->looks, g->eyes, g->m);
             if (g->dot >= 0 && g->m >= 10) {
                 qsort(g->sx, (size_t)g->m, sizeof(double), cmp_double);
                 qsort(g->sy, (size_t)g->m, sizeof(double), cmp_double);
@@ -237,7 +245,7 @@ void gaze_tick(struct gaze *g, const struct tobii_state *s, double now)
                 g->wx[g->n] = x, g->wy[g->n] = y, g->n++;
             }
             g->dot++;
-            g->m = 0;
+            g->m = g->looks = g->eyes = 0;
             g->on_at = 0;
             g->since = now;
             if (g->dot >= GAZE_DOTS) {
@@ -245,6 +253,10 @@ void gaze_tick(struct gaze *g, const struct tobii_state *s, double now)
                 return;
             }
             cal_dot(g, &x, &y);
+        }
+        if (g->dot >= 0 && now - g->since > 0.8) {
+            g->looks++;
+            g->eyes += s->status == TOBII_STREAMING && (s->eye[0].seen || s->eye[1].seen);
         }
         if (g->dot >= 0 && now - g->since > 0.8 && g->m < GAZE_SAMPLES && look(s, &hx, &hy))
             g->sx[g->m] = hx, g->sy[g->m] = hy, g->m++;

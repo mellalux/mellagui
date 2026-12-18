@@ -26,6 +26,9 @@
 #define EP_OUT 0x05
 #define OP_HELLO 0x3e8
 #define OP_SUBSCRIBE 0x4c4
+#define OP_GET_AREA 0x596
+#define OP_SET_AREA 0x5a0
+#define REQUEST_MAX 192
 #define OP_GAZE 0x500
 #define ACC_CAP 65536
 
@@ -224,15 +227,16 @@ static int session(int fd, int request)         /* 0x41 open, 0x42 close */
 
 static int request(int fd, uint32_t op, const uint8_t *pay, size_t n)
 {
-    uint8_t buf[8 + 24 + 64] = {0};
-    if (n > 64)
+    uint8_t buf[8 + 24 + REQUEST_MAX] = {0};
+    if (n > REQUEST_MAX)
         return -1;
     buf[4] = (uint8_t)(24 + n);                 /* little-endian, under 256 */
     put_be32(buf + 8, 0x51);
     put_be32(buf + 12, ++T.seq);
     put_be32(buf + 20, op);
     put_be32(buf + 28, (uint32_t)n);
-    memcpy(buf + 32, pay, n);
+    if (n)
+        memcpy(buf + 32, pay, n);
     return bulk(fd, EP_OUT, buf, (unsigned)(32 + n), 2000) == (int)(32 + n) ? 0 : -1;
 }
 
@@ -240,6 +244,106 @@ static void nap(int ms)
 {
     for (; ms > 0 && !atomic_load(&T.quit); ms -= 100)
         usleep(100000);
+}
+
+/* ---- the display area ---------------------------------------------------------------------------------------------------------------------------------- */
+
+/* The tracker says where one looks only while a "display area" is stored in it (the corners of a screen: top left, top right, bottom left; mm), and it
+ * forgets it when it loses power, leaving a few mm. Ours is a made-up large flat one in the tracker's own plane: the programs fit what comes out of it
+ * to the screen themselves (gazering.c) or only compare directions (mellagui-face). */
+static const double area_want[9] = { -1000, 1200, 0, 1000, 1200, 0, -1000, -300, 0 };
+
+/* Is the area in a reply to OP_GET_AREA the leftover of a lost one? (A real screen of any size, stored by anybody, is left as it is.) */
+static bool area_lost(const uint8_t *p, size_t n)
+{
+    double v[9];
+    int k = 0;
+    for (size_t i = 2; i + 5 <= n;) {
+        uint32_t size = be32(p + i + 1);
+        if (size > n - i - 5)
+            break;
+        if (p[i] == 4 && size == 8 && k < 9)
+            v[k++] = (double)(int64_t)((uint64_t)be32(p + i + 5) << 32 | be32(p + i + 9)) / 4398046511104.0;     /* 2^42 */
+        i += 5 + size;
+    }
+    return k == 9 && fabs(v[3] - v[0]) < 10;
+}
+
+static size_t put_field(uint8_t *p, uint8_t type, uint64_t v, uint32_t size)
+{
+    p[0] = type;
+    put_be32(p + 1, size);
+    for (uint32_t i = 0; i < size; i++)
+        p[5 + i] = (uint8_t)(v >> 8 * (size - 1 - i));
+    return 5 + size;
+}
+
+/* The request that stores area_want; returns its length (164). */
+static size_t area_payload(uint8_t out[REQUEST_MAX])
+{
+    size_t n = 2;
+    out[0] = out[1] = 0;
+    for (int c = 0; c < 3; c++) {
+        n += put_field(out + n, 5, 0x31f41, 4);
+        for (int i = 0; i < 3; i++)
+            n += put_field(out + n, 4, (uint64_t)(int64_t)llround(area_want[3 * c + i] * 4398046511104.0), 8);
+    }
+    n += put_field(out + n, 5, 0x10100, 4);
+    n += put_field(out + n, 2, 0x3039, 4);
+    return n;
+}
+
+/* Sends a request and waits (2 s at most) for its reply; returns the reply's payload in T.acc (*len), or NULL. */
+static const uint8_t *ask(int fd, uint32_t op, const uint8_t *pay, size_t n, size_t *len)
+{
+    static uint8_t buf[16384];
+    if (request(fd, op, pay, n) < 0)
+        return NULL;
+    uint32_t seq = T.seq;
+    T.len = 0;
+    for (int64_t end = lm_mono_ms() + 2000; lm_mono_ms() < end && !atomic_load(&T.quit);) {
+        int got = bulk(fd, EP_IN, buf, sizeof(buf), 200);
+        if (got < 0 && errno != ETIMEDOUT)
+            return NULL;
+        if (got <= 0)
+            continue;
+        const uint8_t *p = buf;
+        size_t k = (size_t)got;
+        if (T.len >= 32 && T.len < 32 + (size_t)be32(T.acc + 28) && k >= 8 && p[0] == 1 && !p[1] && !p[2] && !p[3])
+            p += 8, k -= 8;
+        if (k > ACC_CAP - T.len)
+            return NULL;
+        memcpy(T.acc + T.len, p, k);
+        T.len += k;
+        while (T.len >= 32) {
+            size_t plen = be32(T.acc + 28);
+            if (T.acc[0] != 1 || plen > ACC_CAP - 32) {
+                T.len = 0;
+                break;
+            }
+            if (T.len < 32 + plen)
+                break;
+            if (be32(T.acc + 8) == 0x52 && be32(T.acc + 12) == seq) {
+                *len = plen;
+                return T.acc + 32;
+            }
+            T.len -= 32 + plen;
+            memmove(T.acc, T.acc + 32 + plen, T.len);
+        }
+    }
+    return NULL;
+}
+
+/* The only thing ever written into the tracker: the display area, when it has been lost. */
+static void restore_area(int fd)
+{
+    size_t len = 0;
+    const uint8_t *r = ask(fd, OP_GET_AREA, NULL, 0, &len);
+    if (!r || !area_lost(r, len))
+        return;
+    uint8_t pay[REQUEST_MAX];
+    bool ok = ask(fd, OP_SET_AREA, pay, area_payload(pay), &len) != NULL;
+    fprintf(stderr, "tobii: the display area was lost, %s\n", ok ? "stored again" : "and could not be stored");
 }
 
 /* One connection, until the tracker goes, falls silent for long or we are told to stop. */
@@ -251,7 +355,11 @@ static void stream(int fd)
         hello[11 + 4 * i + 1] = 1;
         hello[11 + 4 * i + 3] = (uint8_t)i;
     }
-    if (session(fd, 0x41) < 0 || request(fd, OP_HELLO, hello, sizeof(hello)) < 0 || request(fd, OP_SUBSCRIBE, subscribe, sizeof(subscribe)) < 0)
+    size_t len = 0;
+    if (session(fd, 0x41) < 0 || !ask(fd, OP_HELLO, hello, sizeof(hello), &len))
+        return;
+    restore_area(fd);
+    if (request(fd, OP_SUBSCRIBE, subscribe, sizeof(subscribe)) < 0)
         return;
     T.len = 0;
     T.frames = 0;

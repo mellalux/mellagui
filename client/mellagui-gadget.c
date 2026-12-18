@@ -96,6 +96,7 @@ struct app {
     struct gaze gaze;                   /* the drop of water where the eyes look (gazering.h) */
     int64_t gaze_ms;
     struct lm_rect ring_btn, cal_btn;
+    bool bubble_wanted;                 /* the bubble was on when the card last ran: it starts once the tracker streams */
     bool locked;                        /* the screen is locked (the setting `locked`) */
     double px, py;
     bool in;                            /* the pointer is on the card */
@@ -2635,6 +2636,26 @@ static bool eyes_off_path(char *out, size_t cap)
     return snprintf(out, cap, "%s/eyes-card.off", dir) < (int)cap;
 }
 
+/* The gaze bubble's wish, kept the same way: the file eyes-card.bubble is there while it is on. */
+static void bubble_save(bool on)
+{
+    char path[PATH_MAX], file[PATH_MAX];
+    if (!eyes_off_path(path, sizeof(path)) || snprintf(file, sizeof(file), "%.*sbubble", (int)strlen(path) - 3, path) >= (int)sizeof(file))
+        return;
+    FILE *f = on ? fopen(file, "w") : NULL;
+    if (f)
+        fclose(f);
+    else if (!on)
+        unlink(file);
+}
+
+static bool bubble_saved(void)
+{
+    char path[PATH_MAX], file[PATH_MAX];
+    return eyes_off_path(path, sizeof(path)) && snprintf(file, sizeof(file), "%.*sbubble", (int)strlen(path) - 3, path) < (int)sizeof(file) &&
+           access(file, F_OK) == 0;
+}
+
 static double mono_s(void)
 {
     struct timespec t;
@@ -2661,6 +2682,8 @@ static bool eyes_press(struct app *a)
             gaze_stop(&a->gaze);
         else
             gaze_start(&a->gaze, inside_btn(a, a->cal_btn), mono_s());
+        a->bubble_wanted = false;
+        bubble_save(a->gaze.stage != GAZE_OFF);
         a->win.redraw = true;
         return true;
     }
@@ -2677,6 +2700,8 @@ static bool eyes_press(struct app *a)
     }
     if (a->eyes_off) {
         gaze_stop(&a->gaze);
+        a->bubble_wanted = false;
+        bubble_save(false);
         tobii_stop();                                                   /* now: the infrared lights go out */
     }
     return true;
@@ -2792,6 +2817,13 @@ static void eyes_tick(struct app *a)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     int64_t now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+    if (a->bubble_wanted && tobii_get().status == TOBII_STREAMING) {    /* (waited for: the tracker may be slow at start-up) */
+        a->bubble_wanted = false;
+        a->gaze.send = gaze_send;
+        a->gaze.data = a;
+        gaze_start(&a->gaze, false, now / 1000.0);
+        a->win.redraw = true;
+    }
     if (a->gaze.stage != GAZE_OFF && now - a->gaze_ms >= 30) {          /* the one reading serves the bubble and the picture */
         struct tobii_state g = tobii_get();
         a->gaze_ms = now;
@@ -3950,7 +3982,8 @@ int main(int argc, char **argv)
         }
     } else if (kind == G_EYES) {
         char path[PATH_MAX];
-        a->eyes_off = eyes_off_path(path, sizeof(path)) && access(path, F_OK) == 0;                                            /* --toggle finds the card by this */
+        a->eyes_off = eyes_off_path(path, sizeof(path)) && access(path, F_OK) == 0;
+        a->bubble_wanted = !a->eyes_off && bubble_saved() && gaze_calibrated();    /* (no black screen unasked) */                                      /* --toggle finds the card by this */
         deskcard_pidfile("eyes", path, sizeof(path));
         FILE *pf = fopen(path, "w");
         if (pf) {

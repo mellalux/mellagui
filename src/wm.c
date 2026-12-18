@@ -253,6 +253,8 @@ void damage_rect(struct lm_wm *wm, const struct lm_rect *r)
 
 static void gaze_put(struct lm_wm *wm, int kind, struct lm_rect r, int q1, int q2)
 {
+    if (wm->lens_px && kind == 2)                       /* (the magnifying bubble stays where it opened) */
+        r = lm_rect_make(wm->lens_cx - LM_LENS_R, wm->lens_cy - LM_LENS_R, 2 * LM_LENS_R, 2 * LM_LENS_R);
     if (kind != wm->gaze || r.x != wm->gaze_rect.x || r.y != wm->gaze_rect.y || q1 != wm->gaze_q1 || q2 != wm->gaze_q2) {
         damage_rect(wm, &wm->gaze_rect);
         damage_rect(wm, &r);

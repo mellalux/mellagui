@@ -32,6 +32,7 @@ struct gaze {
 
 void gaze_start(struct gaze *g, bool calibrate, double now);            /* now: seconds, monotonic */
 void gaze_stop(struct gaze *g);
+bool gaze_calibrated(void);                                            /* there is a saved calibration */
 void gaze_tick(struct gaze *g, const struct tobii_state *s, double now);
 
 #endif

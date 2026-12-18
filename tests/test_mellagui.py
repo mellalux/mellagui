@@ -10673,6 +10673,7 @@ class TestGazeClick(Base):
             cl.wl.roundtrip()
             return sum(1 for e in cl.wl.queue if e.obj == ptr and e.name == 'button' and e.args[3] == 1)
 
+        c.cmd('settings gaze-zoom 0')                               # (straight clicks; the bubble has its own test)
         cl.wl.queue.clear()
         self.look(c, wx + 100, wy + 80, 0.4)
         self.assertEqual(clicks(), 0, 'clicked by a glance')
@@ -10683,6 +10684,43 @@ class TestGazeClick(Base):
         c.cmd('settings gaze-click 0')
         self.look(c, wx + 250, wy + 150, 1.5)
         self.assertEqual(clicks(), 1)
+
+
+    def test_the_bubble_magnifies_and_the_click_lands_on_what_is_picked_in_it(self):
+        p, c = self.start('mellagui-gz3')
+        cl = Client(os.path.join(tmp, 'mellagui-gz3'))
+        self.clients.append(cl)
+        ptr = cl.wl.new_id('wl_pointer')
+        cl.wl.request(cl.wl.bind('wl_seat', 5), 'get_pointer', ptr)
+        w = Window(cl, 300, 200)
+        cl.wl.roundtrip()
+        wx, wy = [int(v) for v in re.search(r' x=(-?\d+) y=(-?\d+)', [l for l in c.cmd('windows') if l.startswith('window')][0]).groups()]
+
+        def presses():
+            cl.wl.roundtrip()
+            at, out = None, []
+            for e in cl.wl.queue:
+                if e.obj == ptr and e.name in ('enter', 'motion'):
+                    at = e.args[2:4] if e.name == 'enter' else e.args[1:3]
+                if e.obj == ptr and e.name == 'button' and e.args[3] == 1:
+                    out.append(at)
+            return out
+
+        clamp = lambda v, lo, hi: min(max(v, lo), hi)
+        x, y = wx + 100, wy + 80
+        cx, cy = clamp(x, 150, 650), clamp(y, 150, 350)             # where the bubble opens (radius 150) ...
+        sx, sy = clamp(x, 50, 750), clamp(y, 50, 450)               # ... and the middle of what it shows, 3 times as big
+        cl.wl.queue.clear()
+        plain = c.dump(os.path.join(tmp, 'gz3-a.ppm'))
+        self.look(c, x, y, 0.8)
+        big = c.dump(os.path.join(tmp, 'gz3-b.ppm'))
+        self.assertEqual(presses(), [], 'clicked before anything was picked in the bubble')
+        self.assertNotEqual(plain.px(cx, cy - 148), big.px(cx, cy - 148), 'no bubble')          # (its rim)
+        self.look(c, cx + 60, cy + 30, 1.5)
+        got = presses()
+        self.assertEqual(len(got), 1, got)
+        self.assertAlmostEqual(got[0][0], sx + 20 - wx, delta=2)
+        self.assertAlmostEqual(got[0][1], sy + 10 - wy, delta=2)
 
 
 class TestOskSaved(Base):
@@ -46569,6 +46607,29 @@ class TestEyesGadget(Base):
             self.card(c, 'on=%d' % on)
             self.assertEqual(os.path.exists(marker), not on)
 
+
+    def test_the_gaze_bubble_is_on_again_in_the_next_run(self):
+        cfg = os.path.join(tmp, 'eyes5-cfg')
+        os.makedirs(cfg, exist_ok=True)
+        eye = (True, 0.6, 0.5, 0.4, 560, 3.0)
+        marker = os.path.join(cfg, 'mellagui', 'eyes-card.bubble')
+        os.makedirs(os.path.join(cfg, 'mellagui'), exist_ok=True)
+        with open(os.path.join(cfg, 'mellagui', 'gaze.conf'), 'w') as f:
+            f.write('0.5 0.5 0 0 0 0 0.5 0 -0.3 0 0 0\n')
+        with unittest.mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': cfg}):
+            _, c, stop = self.start('eyes5', eye, eye)
+            bx, by = map(int, re.search(r'ringbtn=(\d+),(\d+)', self.card(c, 'status=streaming')).groups())
+            x, y = c.gadget_rect('eyes')[:2]
+            c.click(x + bx, y + by)
+            self.card(c, 'bubble=on')
+            self.assertTrue(os.path.exists(marker))
+            stop()
+            _, c2, _ = self.start('eyes6', eye, eye)
+            self.card(c2, 'bubble=on')
+            x, y = c2.gadget_rect('eyes')[:2]
+            c2.click(x + bx, y + by)
+            self.card(c2, 'bubble=off')
+            self.assertFalse(os.path.exists(marker))
 
     def test_the_card_says_where_to_move_when_the_eyes_are_low_or_gone(self):
         for name, eyes, want in (('eyes2', (True, 0.6, 0.93, 0.4, 560, 3.0), 'advice=Low in view'),

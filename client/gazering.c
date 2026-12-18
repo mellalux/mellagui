@@ -113,6 +113,12 @@ static bool conf_load(double kx[TERMS], double ky[TERMS])
     return n == 2 * TERMS;
 }
 
+bool gaze_calibrated(void)
+{
+    double kx[TERMS], ky[TERMS];
+    return conf_load(kx, ky);
+}
+
 static void conf_save(const double kx[TERMS], const double ky[TERMS])
 {
     char path[PATH_MAX];

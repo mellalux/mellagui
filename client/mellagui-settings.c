@@ -742,6 +742,8 @@ static void build_access(struct app *a, int x, int y, int w)
     add_slider(a, x, y, w, "Look to click", "osk-gaze-ms", 300, 3000, 100, " ms");
     y += ROW_H;
     add_check(a, x, y, w, "Also click in program windows", "gaze-click", kv_int(a, "gaze-click", 1) != 0);
+    y += ROW_H - 4;
+    add_check(a, x, y, w, "Magnify before clicking", "gaze-zoom", kv_int(a, "gaze-zoom", 1) != 0);
     y += ROW_H + 8;
     add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Screen magnifier");
     y += ROW_H;

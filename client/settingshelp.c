@@ -52,6 +52,8 @@ static const struct entry table[] = {
       "With the eye tracker's gaze bubble on (Eyes card), what you look at fills a green bar in the bubble and is clicked when the bar is full: the panel, window buttons, menus, the dock, the launcher and the keys of the on-screen keyboard. This is how long that takes, from 0.3 to 3 seconds. A hidden dock comes out when you look at the bottom middle of the screen." },
     { "gaze-click", NULL, "Clicking in program windows",
       "When this is on, resting your eyes anywhere in a program's window clicks there after the same time, so its buttons and links work too. MellaGUI cannot tell which parts of a window are buttons, so reading something for long can click it. Turn this off to click only the panel, window buttons, menus, dock, launcher and keyboard." },
+    { "gaze-zoom", NULL, "Magnify before clicking",
+      "The tracker is some centimetres off, so when you rest your eyes in a window, on a title bar or on the panel, the bubble first grows and shows what is under it three times as big. Then look at the thing in the bubble until the green bar is full. Looking away closes the bubble." },
     { "osk-avoid", NULL, "Windows and the on-screen keyboard",
       "While the on-screen keyboard (Super+K, or the Kbd button in the panel) is open, windows are kept out from under it: maximized windows get "
       "shorter and floating windows it would cover are moved up.\n"

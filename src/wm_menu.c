@@ -165,7 +165,7 @@ void launcher_field_menu(struct lm_wm *wm, int field)
     const char *text = launcher_field_text(wm, &max);
     if (!text || !wm->srv->seat)
         return;
-    bool has = text[0] != 0, clip = lm_seat_clip_count(wm->srv->seat) > 0;
+    bool has = text[0] != 0, clip = lm_seat_clip_text(wm->srv->seat) != NULL;
     bool enabled[4] = { has, has, clip, has };
     double px = 0, py = 0;
     lm_seat_pointer_position(wm->srv->seat, &px, &py);

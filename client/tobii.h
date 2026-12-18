@@ -5,7 +5,8 @@
  * tobii - what a Tobii Eye Tracker 4C (USB 2104:0127) sees of the eyes, read straight through usbfs: no vendor service, no libusb.
  *
  * A thread of its own owns the device: it claims interface 0, opens the session, says hello, subscribes to the gaze stream and parses it; it looks for the
- * tracker again every two seconds when it is not there. Nothing is written into the tracker (no display area, no calibration, no firmware). The protocol was
+ * tracker again every two seconds when it is not there. The one thing written into the tracker is a display area, when it has lost its own (without one it
+ * gives no gaze; restore_area() in tobii.c); no calibration, no firmware. The protocol was
  * worked out by others (github.com/Aetherall/tobiifree); this is code of our own.
  *
  * Access: /dev/bus/usb/BBB/DDD must be writable. `make install` does not do it: put this line into /etc/udev/rules.d/60-tobii.rules, then

@@ -46570,7 +46570,7 @@ class TestFaceFollow(Base):
         dots = ''.join('%.2f,%.2f;' % d for d in (asked or self.DOTS))
         r = subprocess.run([exe, '--follow', dots, str(start)], env=dict(os.environ, MELLAGUI_TOBII_REPLAY=stream), capture_output=True,
                            text=True, timeout=20)
-        return r.stdout.strip()
+        return r.stdout.strip().split('\n')[-1]                  # (before the answer: "on I" as the gaze comes to a dot)
 
     def test_eyes_that_go_where_the_dot_goes_pass(self):
         self.assertEqual(self.follow(self.DOTS), 'follow')

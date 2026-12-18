@@ -79,6 +79,7 @@ static const char *usage_text =
     "                           screen logs to ~/.local/state/mellagui/mellagui.log (the last run: .log.1)\n"
     "  --settings FILE          where the settings panel saves (and the start reads) the user settings; \"none\" = nowhere\n"
     "                           (default drm: $XDG_CONFIG_HOME/mellagui/settings.conf, headless: none); options below win\n"
+    "  --sudo PROG              Suspend / Restart / Shutdown ask for the account's password, checked by PROG (default sudo; \"none\" = off)\n"
     "  --clipboard-file FILE    where the clipboard history is kept between runs (private file, newest entry first); \"none\" = nowhere\n"
     "                           (default drm: $XDG_CONFIG_HOME/mellagui/clipboard-history, headless: none)\n"
     "  --gadgets-file FILE      where the places and sizes of the desktop gadgets are kept between runs; \"none\" = nowhere\n"
@@ -387,7 +388,7 @@ int main(int argc, char **argv)
         if (l >= 0) cfg.log_level = l;
     }
 
-    enum { OPT_NO_GRAB = 256, OPT_SETTINGS, OPT_TIMEOUT, OPT_RUN, OPT_LAYOUTS, OPT_STICKY, OPT_NO_SOUND, OPT_NO_GADGET, OPT_MODE, OPT_MIXER, OPT_SYSINFO, OPT_NO_DMABUF, OPT_CLIPBOARD_FILE, OPT_GADGETS_FILE, OPT_WINDOWS_FILE, OPT_LOCK_FILE, OPT_SETTINGS_ACCESS, OPT_SCREENCOPY, OPT_SCREENSHOT_DIR, OPT_LOGIND, OPT_RENDERER, OPT_OUTPUT, OPT_CONFIG, OPT_PRINT_CONFIG, OPT_SCALE, OPT_KIOSK, OPT_FULLSCREEN };
+    enum { OPT_NO_GRAB = 256, OPT_SETTINGS, OPT_TIMEOUT, OPT_RUN, OPT_LAYOUTS, OPT_STICKY, OPT_NO_SOUND, OPT_NO_GADGET, OPT_MODE, OPT_MIXER, OPT_SYSINFO, OPT_NO_DMABUF, OPT_CLIPBOARD_FILE, OPT_SUDO, OPT_GADGETS_FILE, OPT_WINDOWS_FILE, OPT_LOCK_FILE, OPT_SETTINGS_ACCESS, OPT_SCREENCOPY, OPT_SCREENSHOT_DIR, OPT_LOGIND, OPT_RENDERER, OPT_OUTPUT, OPT_CONFIG, OPT_PRINT_CONFIG, OPT_SCALE, OPT_KIOSK, OPT_FULLSCREEN };
     const char *layouts_arg = "us,ee,de,fi";
     int timeout_s = 0, cli_scale_pct = 0;
     static const struct option opts[] = {
@@ -409,6 +410,7 @@ int main(int argc, char **argv)
         { "config", required_argument, 0, OPT_CONFIG },
         { "print-config", no_argument, 0, OPT_PRINT_CONFIG },
         { "clipboard-file", required_argument, 0, OPT_CLIPBOARD_FILE },
+        { "sudo", required_argument, 0, OPT_SUDO },
         { "gadgets-file", required_argument, 0, OPT_GADGETS_FILE },
         { "windows-file", required_argument, 0, OPT_WINDOWS_FILE },
         { "lock-file", required_argument, 0, OPT_LOCK_FILE },
@@ -459,6 +461,8 @@ int main(int argc, char **argv)
         if (settings_buf[0])
             settings_arg = settings_buf;
     }
+    if (!headless_arg)                                    /* a real session: the power buttons want the password (--sudo none: as before) */
+        cfg.sudo_prog = "sudo";
     if (!headless_arg) {                                  /* the history lives beside the settings (--clipboard-file wins) */
         const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
         if (xdg && *xdg)
@@ -585,6 +589,7 @@ int main(int argc, char **argv)
         }
         case 'f': cfg.log_file = optarg; break;
         case OPT_SETTINGS: break;           /* handled above */
+        case OPT_SUDO: cfg.sudo_prog = strcmp(optarg, "none") ? optarg : NULL; break;
         case OPT_CLIPBOARD_FILE: cfg.clip_path = strcmp(optarg, "none") ? optarg : NULL; break;
         case OPT_GADGETS_FILE: cfg.gadgets_path = strcmp(optarg, "none") ? optarg : NULL; break;
         case OPT_WINDOWS_FILE: cfg.windows_path = strcmp(optarg, "none") ? optarg : NULL; break;

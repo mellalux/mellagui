@@ -91,6 +91,8 @@ int lm_audio_pick_profiles(const struct lm_audio_profile *in, int n, int current
 struct lm_proc;
 typedef void (*lm_proc_fn)(void *data, const char *output);
 struct lm_proc *lm_proc_run(struct lm_loop *loop, char *const argv[], int timeout_ms, lm_proc_fn fn, void *data);
+/* The same with `len` bytes (at most 4096) as the program's standard input. */
+struct lm_proc *lm_proc_run_input(struct lm_loop *loop, char *const argv[], const void *input, size_t len, int timeout_ms, lm_proc_fn fn, void *data);
 /* Forget a running process without calling its callback (the child is killed). */
 void lm_proc_cancel(struct lm_proc *p);
 

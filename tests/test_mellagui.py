@@ -12933,6 +12933,22 @@ class TestStatus(Base):
             time.sleep(0.1)
         return False
 
+    def test_a_monitor_that_tells_of_changes_stops_the_polling(self):
+        import json
+        d, env = self.setup_files('mon')
+        p, c, stop = self.private_compositor('mellagui-st-mon', '--size', '1280x600', env=dict(env, FAKE_NM_MONITOR='1'))
+        self.items(c, 2)
+        time.sleep(1.5)
+        calls = self.nm_log().count('\n')
+        time.sleep(7)                                                               # (without the monitor it asks every 5 s)
+        self.assertEqual(self.nm_log().count('\n'), calls)
+        with open(self.state_path, 'w') as f:
+            json.dump(dict(self.STATE, active='Cafe'), f)
+        end = time.time() + 6
+        while time.time() < end and not any(i['text'] == 'Cafe' for i in self.items(c)):
+            time.sleep(0.1)
+        self.assertTrue(any(i['text'] == 'Cafe' for i in self.items(c)))
+
     def test_the_battery_and_the_network_show_in_the_bar(self):
         c = self.start('a')
         its = self.items(c, 2)
@@ -50388,6 +50404,36 @@ class TestEqualizer(Base):
         while time.time() < end and len(read()) < 2:
             time.sleep(0.1)
         self.assertEqual(read(), {'61 filter.smart.after': '["mellagui-eq"]', '62 filter.smart.target': '{"device.id":85}'})
+
+    def test_the_follower_hears_of_a_new_output_from_the_monitor(self):
+        self.write_conf('enabled = yes\n')
+        meta = os.path.join(self.d, 'meta.json')
+        named = os.path.join(self.d, 'sink')
+        with open(named, 'w') as f:
+            f.write('alsa_output.TEST')
+        env = dict(self.env, FAKE_EQ_META=meta, FAKE_EQ_BT='1', FAKE_EQ_SINK_FILE=named)
+        self.assertEqual(subprocess.run([self.EXE, '--background'], env=env, timeout=20).returncode, 0)
+
+        def asked():
+            try:
+                with open(named + '.asked') as f:
+                    return f.read().count('\n')
+            except OSError:
+                return 0
+        time.sleep(3)
+        before = asked()
+        time.sleep(5)                                                               # (without the monitor it asks every 2 s)
+        self.assertLessEqual(asked() - before, 0)
+        with open(named, 'w') as f:
+            f.write('bluez_output.TEST')
+        end = time.time() + 6
+        text = ''
+        while time.time() < end and 'filter.smart.target' not in text:
+            time.sleep(0.1)
+            if os.path.exists(meta):
+                with open(meta) as f:
+                    text = f.read()
+        self.assertIn('filter.smart.target', text)
 
     def test_a_filter_that_cannot_start_is_said(self):
         self.launch(env={'FAKE_EQ_FAIL': '1'})

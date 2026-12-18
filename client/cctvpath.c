@@ -1,4 +1,5 @@
 #include "cctvpath.h"
+#include "util.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -458,13 +459,6 @@ struct cctv_follow {
     unsigned decoded;
 };
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void look_stop(struct cctv_follow *f)
 {
     if (!f->pid)
@@ -517,7 +511,7 @@ static void on_video(void *ud, const struct dv_frame *v)
     struct cctv_follow *f = ud;
     if ((v->kind != DV_VIDEO_KEY && v->kind != DV_VIDEO) || !v->len)
         return;
-    f->picture_at = now_ms();
+    f->picture_at = lm_mono_ms();
     if (v->kind == DV_VIDEO_KEY) {
         if (f->pid && v->codec != f->codec)
             look_stop(f);
@@ -572,7 +566,7 @@ static void *follow_thread(void *ud)
         pthread_mutex_unlock(&f->lock);
         if (quit)
             break;
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         if (f->s.ctl < 0 && !refused && now >= next_try) {
             char err[160] = "";
             int r = dv_login(&f->s, f->host, f->port, f->user, f->pass, -1, err, sizeof(err));
@@ -582,14 +576,14 @@ static void *follow_thread(void *ud)
             } else if (r == 0 && dv_start(&f->s, true, -1, err, sizeof(err)) == 0) {
                 fcntl(f->s.ctl, F_SETFL, O_NONBLOCK);
                 fcntl(f->s.data, F_SETFL, O_NONBLOCK);
-                next_alive = now_ms() + f->s.alive_s * 500;
-                f->picture_at = now_ms();
+                next_alive = lm_mono_ms() + f->s.alive_s * 500;
+                f->picture_at = lm_mono_ms();
             } else {
                 hang_up(f);
             }
             if (f->s.ctl < 0) {
                 backoff = backoff ? (backoff * 2 > 60000 ? 60000 : backoff * 2) : 2000;
-                next_try = now_ms() + backoff;
+                next_try = lm_mono_ms() + backoff;
             }
             continue;
         }
@@ -635,7 +629,7 @@ static void *follow_thread(void *ud)
             if (k == 0 || (k < 0 && errno != EAGAIN && errno != EINTR))
                 f->broken = true;
         }
-        now = now_ms();
+        now = lm_mono_ms();
         if (now >= next_alive) {
             next_alive = now + f->s.alive_s * 500;
             if (dv_keepalive(&f->s) < 0)

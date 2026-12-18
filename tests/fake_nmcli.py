@@ -4,11 +4,12 @@
   {"radio": true, "dev": "wifi0", "ethernet": null | "Wired", "active": "Home" | null, "ip": "192.168.1.5",
    "networks": [{"ssid": "Home", "signal": 80, "security": "WPA2"}, ...], "known": ["Home"], "password": "secret"}
 
+  FAKE_NM_MONITOR  set: `monitor` goes on and says a line whenever the state file changes (else it is refused, like any unknown call)
   FAKE_NM_LOG   every call is appended here as one line (the password is never an argument: it is read from the terminal)
 It understands what mellagui-status uses: -t -f ... dev | dev wifi list | connection show | dev show DEV, radio wifi [on|off], dev wifi rescan,
 connection up id X, dev disconnect DEV, dev wifi connect SSID and `--ask ... dev wifi connect SSID` (asks "Password: " on the terminal).
 """
-import json, os, sys
+import json, os, sys, time
 
 path = os.environ['FAKE_NM_STATE']
 log = os.environ.get('FAKE_NM_LOG')
@@ -26,6 +27,15 @@ def save():
 def esc(s):
     return s.replace('\\', '\\\\').replace(':', '\\:')
 
+
+if args == ['monitor'] and os.environ.get('FAKE_NM_MONITOR'):
+    seen = os.stat(path).st_mtime_ns
+    while True:
+        time.sleep(0.1)
+        now = os.stat(path).st_mtime_ns
+        if now != seen:
+            seen = now
+            print('the state changed', flush=True)
 
 ask = '--ask' in args
 args = [a for a in args if a not in ('--ask', '-t')]

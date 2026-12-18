@@ -792,19 +792,6 @@ int ch_insufficient_material(const struct ch_pos *p)
 	return knights == 0 && (light == 0 || dark == 0);   /* only bishops, all on one colour of squares */
 }
 
-const char *ch_status_name(enum ch_status s)
-{
-	switch (s) {
-	case CH_ONGOING:          return "ongoing";
-	case CH_CHECKMATE:        return "checkmate";
-	case CH_STALEMATE:        return "stalemate";
-	case CH_DRAW_MATERIAL:    return "draw by insufficient material";
-	case CH_DRAW_REPETITION:  return "draw by repetition";
-	case CH_DRAW_FIFTY:       return "draw by the fifty move rule";
-	}
-	return "?";
-}
-
 /* ---- a game ------------------------------------------------------------------------------------------------------------ */
 
 int ch_game_init(struct ch_game *g, const char *fen, const char **err)

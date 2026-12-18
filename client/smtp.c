@@ -22,18 +22,12 @@
 #include "mailnet.h"
 #include "smtp.h"
 #include "mailoauth.h"
+#include "util.h"
 
 #define SMTP_IDLE_MS 60000
 #define SMTP_OPEN_MS 40000
 
 enum { ST_GREET, ST_EHLO, ST_AUTH, ST_AUTH_USER, ST_AUTH_PASS, ST_FROM, ST_RCPT, ST_DATA, ST_BODY, ST_QUIT };
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static bool grow(char **b, size_t *cap, size_t need)
 {
@@ -82,7 +76,7 @@ static void flush(struct smtp *s)
             return;
         }
         s->woff += (size_t)w;
-        s->last_io_ms = now_ms();                 /* (a long upload is not a silent line) */
+        s->last_io_ms = lm_mono_ms();                 /* (a long upload is not a silent line) */
     }
     s->woff = s->wlen = 0;
 }
@@ -190,7 +184,7 @@ bool smtp_start(struct smtp *s, const char *host, int port, enum imap_security s
     s->user = strdup(user ? user : "");
     s->pass = strdup(pass ? pass : "");
     s->msg = smtp_stuff(msg, msglen, &s->msglen);
-    s->open_ms = s->last_io_ms = now_ms();
+    s->open_ms = s->last_io_ms = lm_mono_ms();
     if (!s->from || !s->user || !s->pass || !s->msg) {
         snprintf(s->err, sizeof(s->err), "Out of memory");
         return false;
@@ -482,7 +476,7 @@ bool smtp_pump(struct smtp *s)
         ssize_t r = read(s->rfd, tmp, sizeof(tmp));
         if (r > 0) {
             changed = true;
-            s->last_io_ms = now_ms();
+            s->last_io_ms = lm_mono_ms();
             if (s->rlen + (size_t)r > (1u << 20) || !grow(&s->rbuf, &s->rcap, s->rlen + (size_t)r + 1)) {
                 fail(s, "The server sent too much");
                 return true;
@@ -509,7 +503,7 @@ bool smtp_pump(struct smtp *s)
         fail(s, why);
         return true;
     }
-    int64_t t = now_ms();
+    int64_t t = lm_mono_ms();
     if (s->step == ST_GREET || s->step == ST_EHLO ? t - s->open_ms > SMTP_OPEN_MS : t - s->last_io_ms > SMTP_IDLE_MS) {
         char why[400];
         if (s->efd >= 0) {

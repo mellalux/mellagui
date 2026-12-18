@@ -928,23 +928,15 @@ void tvplay_level(const struct tvplay *p, float *l, float *r)
     *r = p ? p->lvl_r : 0;
 }
 
-int tvplay_delay_ms(const struct tvplay *p) { return p ? (int)p->delay : 0; }
 unsigned tvplay_frames(const struct tvplay *p) { return p ? p->frames : 0; }
 double tvplay_audio_seconds(const struct tvplay *p) { return p ? p->audio_bytes / (BYTES_PER_MS * 1000.0) : 0; }
-
-static int64_t mono_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 double tvplay_heard(const struct tvplay *p)
 {
     if (!p)
         return 0;
     if (p->drain_ms && p->pfd < 0)                              /* the player has its last bit: the clock goes on by itself */
-        return p->drain_heard + LM_MAX(0.0, (double)(mono_ms() - p->drain_ms) / 1000.0);
+        return p->drain_heard + LM_MAX(0.0, (double)(lm_mono_ms() - p->drain_ms) / 1000.0);
     double v = (double)p->audio_bytes / (BYTES_PER_MS * 1000.0) - audio_delay_now(p) / 1000.0;
     return v > 0 ? v : 0;
 }
@@ -995,8 +987,6 @@ int tvplay_segment(const struct tvplay *p, double *start)
         *start = p ? p->seg_start : 0;
     return p ? p->seg : 0;
 }
-
-bool tvplay_next_pending(const struct tvplay *p) { return p && (p->nff > 0 || p->bound); }
 
 double tvplay_position(const struct tvplay *p)
 {

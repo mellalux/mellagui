@@ -15,13 +15,7 @@
 #include <unistd.h>
 
 #include "util.h"
-
-static uint64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
-}
+#include "loop.h"
 
 static void copy(char *dst, size_t n, const char *src)
 {
@@ -61,11 +55,11 @@ static int run_cmd(char *const argv[], char *out, size_t n, int timeout_ms)
     }
     close(pfd[1]);
     size_t len = 0;
-    uint64_t end = now_ms() + (uint64_t)timeout_ms;
+    uint64_t end = lm_now_ms() + (uint64_t)timeout_ms;
     bool timed_out = false;
     for (;;) {
-        int left = (int)(end - now_ms());
-        if (now_ms() >= end) {
+        int left = (int)(end - lm_now_ms());
+        if (lm_now_ms() >= end) {
             timed_out = true;
             break;
         }
@@ -168,7 +162,6 @@ void bt_strip(char *out)
     }
     *w = 0;
 }
-
 
 const char *bluetoothctl_program(void)
 {

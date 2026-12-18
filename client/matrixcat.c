@@ -234,7 +234,6 @@ static void bez_point(const struct pt *a, const struct pt *b, float u, float *x,
  * slower), and eased at both ends. A table by samples along the curve: the arc length, the time, the speed and the curve's parameter. */
 #define PT_N 96
 #define TURN_RATE 0.42f                 /* radians a second, at most (walking) */
-#define V_MIN 0.10f                     /* metres a second, at least (while he moves) */
 struct pathtab { float arc, dur, s[PT_N + 1], t[PT_N + 1], v[PT_N + 1], u[PT_N + 1]; bool ok; };      /* ok: it stays (nearly) in the area and has no cusp */
 
 static struct seg g_seg[MAX_SEG];

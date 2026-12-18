@@ -599,20 +599,6 @@ void lm_surface_send_frame_done(struct lm_surface *root, uint32_t time_ms)
         fire_frames(root, time_ms);
 }
 
-bool lm_surface_tree_wants_frame(struct lm_surface *root)
-{
-    if (!root)
-        return false;
-    struct surf *p = SURF(root);
-    if (!lm_list_empty(&p->frames))
-        return true;
-    struct lm_subsurface *sub;
-    lm_list_for_each(sub, &p->sub_list, link)
-        if (!sub->is_self && sub->child && lm_surface_tree_wants_frame(sub->child))
-            return true;
-    return false;
-}
-
 /* ---- applying state --------------------------------------------------------------------- */
 
 /* Leaves the zero-copy state: the held wl_buffer goes back to the client, the image and texture are dropped. */

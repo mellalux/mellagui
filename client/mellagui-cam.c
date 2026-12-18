@@ -78,6 +78,7 @@
 #include "util.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "loop.h"
 
 #define NBUF 4
 #define MAX_SIZES 24
@@ -86,7 +87,6 @@
  * at the left a rail of round drops (wlrail.h) for the things that are about the camera: mirror, pause, size, which camera. */
 #define STATUS_H 24
 #define CTRL_H 70
-#define BAR_H STATUS_H                  /* (the old name: the height of the status line) */
 #define WARMUP_FRAMES 8
 
 struct size { int w, h; };
@@ -201,13 +201,6 @@ struct app {
     bool focus_drag;                    /* the button is down on the picture: the point follows the pointer */
     bool pin;                           /* the pointer is in the window */
 };
-
-static uint64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
-}
 
 static int xioctl(int fd, unsigned long req, void *arg)
 {
@@ -680,7 +673,7 @@ static bool room_spawn(struct app *a)
     snprintf(a->room_out, sizeof(a->room_out), "%s/mellagui-cam-room-%d.ppm", rt && *rt ? rt : "/tmp", (int)getpid());
     char size[32], at[32], clock[16];
     snprintf(size, sizeof(size), "%dx%d", bw, bh);
-    snprintf(at, sizeof(at), "%d", 4 + (int)((now_ms() - a->room_start) / 1000));
+    snprintf(at, sizeof(at), "%d", 4 + (int)((lm_now_ms() - a->room_start) / 1000));
     time_t tt = time(NULL);
     struct tm tm;
     localtime_r(&tt, &tm);
@@ -700,7 +693,7 @@ static bool room_spawn(struct app *a)
         _exit(127);
     }
     a->room_pid = pid;
-    a->room_t0 = now_ms();
+    a->room_t0 = lm_now_ms();
     return true;
 }
 
@@ -715,7 +708,7 @@ static void room_done(struct app *a, bool ok)
     }
     unlink(a->room_out);
     a->room_pid = 0;
-    a->room_last = now_ms();
+    a->room_last = lm_now_ms();
 }
 
 /* Called every turn of the loop: collects a finished picture of the room and, while Tom's Room is the effect, asks for the next one (about every
@@ -731,7 +724,7 @@ static bool room_step(struct app *a)
                 a->win.redraw = true;
                 fx_step_again(a);
             }
-        } else if (r < 0 || now_ms() - a->room_t0 > 15000) {
+        } else if (r < 0 || lm_now_ms() - a->room_t0 > 15000) {
             if (r == 0) {
                 kill(a->room_pid, SIGKILL);
                 waitpid(a->room_pid, &st, 0);
@@ -740,8 +733,8 @@ static bool room_step(struct app *a)
         }
         return a->room_pid != 0;
     }
-    if (a->fx == CAMFX_ROOM && a->have && now_ms() - a->room_last >= 1800 && !room_spawn(a))
-        a->room_last = now_ms() + 60000;                                /* no mellagui-matrix: do not try again for a minute */
+    if (a->fx == CAMFX_ROOM && a->have && lm_now_ms() - a->room_last >= 1800 && !room_spawn(a))
+        a->room_last = lm_now_ms() + 60000;                                /* no mellagui-matrix: do not try again for a minute */
     return a->room_pid != 0;
 }
 
@@ -1128,7 +1121,7 @@ static struct clip *clip_start(const struct lm_image *img, const char *dir, cons
             }
         }
     }
-    c->t0 = now_ms();
+    c->t0 = lm_now_ms();
     return c;
 }
 
@@ -1156,7 +1149,7 @@ static bool clip_frame(struct clip *c, const struct lm_image *img)
     if (c->mp4) {
         size_t len = 0;
         uint8_t *jpeg = lm_jpeg_encode_xrgb(img->px, c->w, c->h, (size_t)c->w * 4, 80, &len);
-        int rc = jpeg ? lm_mp4_add(c->mp4, jpeg, len, now_ms() - c->t0) : -1;
+        int rc = jpeg ? lm_mp4_add(c->mp4, jpeg, len, lm_now_ms() - c->t0) : -1;
         free(jpeg);
         clip_pump(c);
         if (rc == 0)
@@ -1181,7 +1174,7 @@ static bool clip_stop(struct clip *c, const struct lm_image *last, uint32_t *fra
         clip_pump(c);
         audiocap_stop(c->acap);
         c->acap = NULL;
-        ok = lm_mp4_close(c->mp4, now_ms() - c->t0) == 0;
+        ok = lm_mp4_close(c->mp4, lm_now_ms() - c->t0) == 0;
         c->mp4 = NULL;
         return ok && c->frames > 0;
     }
@@ -1396,7 +1389,6 @@ static void paint_picture(struct app *a, int vw, int vh)
 #define CTL_D 54                        /* the shutter */
 #define CTL_BH 28
 #define CTL_GAP 8
-#define CTL_PAD 8
 #define GRID_M 14
 #define GRID_G 10
 #define GRID_NAV_H 36
@@ -1553,7 +1545,7 @@ static void paint_bgwait(struct app *a)
     struct wlwin *w = &a->win;
     if (!a->bg_until)
         return;
-    uint64_t t = now_ms();
+    uint64_t t = lm_now_ms();
     paint_digits(a, t >= a->bg_until ? 1 : (int)((a->bg_until - t + 999) / 1000));
     const char *msg = "Step out of the picture";
     int tw = (int)strlen(msg) * LM_FONT_W;
@@ -1568,7 +1560,7 @@ static void paint_countdown(struct app *a)
     if (a->phase != PH_WAIT)
         return;
     int vw = pic_w(a);
-    uint64_t t = now_ms();
+    uint64_t t = lm_now_ms();
     if (a->digits)
         paint_digits(a, t >= a->t_shot ? 1 : (int)((a->t_shot - t + 999) / 1000));
     if (a->fourup) {
@@ -1584,7 +1576,7 @@ static void paint_countdown(struct app *a)
 static void paint_flash(struct app *a)
 {
     struct wlwin *w = &a->win;
-    uint64_t t = now_ms();
+    uint64_t t = lm_now_ms();
     if (!a->flash_t0 || t - a->flash_t0 >= FLASH_MS)
         return;
     double f = 1.0 - (double)(t - a->flash_t0) / FLASH_MS;
@@ -1899,7 +1891,7 @@ static void poster_start(struct app *a, struct thumb *t)
         _exit(127);
     }
     g_poster.pid = pid;
-    g_poster.t0 = now_ms();
+    g_poster.t0 = lm_now_ms();
     (void)a;
 }
 
@@ -1913,7 +1905,7 @@ static bool poster_step(struct app *a)
             poster_finish(a, WIFEXITED(st) && WEXITSTATUS(st) == 0);
         } else if (r < 0) {
             poster_finish(a, false);
-        } else if (now_ms() - g_poster.t0 > 12000) {
+        } else if (lm_now_ms() - g_poster.t0 > 12000) {
             kill(g_poster.pid, SIGKILL);
             waitpid(g_poster.pid, &st, 0);
             poster_finish(a, false);
@@ -2125,7 +2117,7 @@ static void paint(struct wlwin *w)
     paint_controls(a);
     char st[240];
     if (a->clip) {
-        uint64_t ms = now_ms() - a->clip->t0, s = ms / 1000;
+        uint64_t ms = lm_now_ms() - a->clip->t0, s = ms / 1000;
         char tag[24];                                           /* in the corner of the picture, where it is seen however narrow the window is */
         snprintf(tag, sizeof(tag), "REC %02u:%02u", (unsigned)(s / 60), (unsigned)(s % 60));
         int tw = (int)strlen(tag) * LM_FONT_W;
@@ -2134,7 +2126,7 @@ static void paint(struct wlwin *w)
             wlwin_round_fill(w, 16, 14, 12, 12, 6, lm_theme.alert);
         wlwin_text(w, 34, 14, tag, 1, 0xffffff, 0);
         snprintf(st, sizeof(st), "REC %02u:%02u  %u pictures%s", (unsigned)(s / 60), (unsigned)(s % 60), a->clip->frames, a->clip->sound ? "  with microphone" : "");
-    } else if (a->note[0] && now_ms() < a->note_until)
+    } else if (a->note[0] && lm_now_ms() < a->note_until)
         snprintf(st, sizeof(st), "%s", a->note);
     else if (a->src.on)
         snprintf(st, sizeof(st), "%s  %dx%d %s  %d fps%s", a->src.card, a->src.w, a->src.h, a->src.fake ? "test" : fourcc_name(a->src.fourcc),
@@ -2149,7 +2141,7 @@ static void paint(struct wlwin *w)
         if (a->clip) {
             snprintf(left, sizeof(left), "%s", st);
             lcol = lm_theme.alert;
-        } else if (a->note[0] && now_ms() < a->note_until) {
+        } else if (a->note[0] && lm_now_ms() < a->note_until) {
             snprintf(left, sizeof(left), "%s", a->note);
             lcol = lm_theme.caution;
         } else if (a->src.on) {
@@ -2186,7 +2178,7 @@ static void paint(struct wlwin *w)
 static void set_note(struct app *a, const char *fmt, const char *arg)
 {
     snprintf(a->note, sizeof(a->note), fmt, arg);
-    a->note_until = now_ms() + 4000;
+    a->note_until = lm_now_ms() + 4000;
     a->win.redraw = true;
 }
 
@@ -2268,7 +2260,7 @@ static void bg_start(struct app *a)
         return;
     }
     const char *e = getenv("MELLAGUI_CAM_BG_MS");
-    a->bg_until = now_ms() + (e && *e ? (uint64_t)atoll(e) : (uint64_t)(a->timer_s > 0 ? a->timer_s : 3) * 1000);
+    a->bg_until = lm_now_ms() + (e && *e ? (uint64_t)atoll(e) : (uint64_t)(a->timer_s > 0 ? a->timer_s : 3) * 1000);
     a->last_tick = 0;
     a->phase = PH_IDLE;
     a->shot_n = 0;
@@ -2285,7 +2277,7 @@ static void set_fx(struct app *a, int fx)
     a->face_tick = 0;
     a->bg_gen++;
     if (a->fx == CAMFX_ROOM) {
-        a->room_start = now_ms();
+        a->room_start = lm_now_ms();
         a->room_last = 0;
     }
     fx_update(a);
@@ -2342,7 +2334,7 @@ static void save_fourup(struct app *a)
 static void take_shot(struct app *a)
 {
     snd(a, CAMSOUND_SHUTTER);
-    a->flash_t0 = now_ms();
+    a->flash_t0 = lm_now_ms();
     a->win.redraw = true;
     if (!a->fourup) {
         a->phase = PH_IDLE;
@@ -2369,7 +2361,7 @@ static void take_shot(struct app *a)
     if (++a->shot_n < 4) {
         a->phase = PH_WAIT;
         a->digits = false;
-        a->t_shot = now_ms() + FOURUP_GAP_MS;
+        a->t_shot = lm_now_ms() + FOURUP_GAP_MS;
         return;
     }
     a->phase = PH_IDLE;
@@ -2404,7 +2396,7 @@ static void shutter(struct app *a)
     }
     a->phase = PH_WAIT;
     a->digits = true;
-    a->t_shot = now_ms() + (uint64_t)a->timer_s * 1000;
+    a->t_shot = lm_now_ms() + (uint64_t)a->timer_s * 1000;
     a->win.redraw = true;
 }
 
@@ -2512,7 +2504,7 @@ static void do_record(struct app *a)
             const char *base = strrchr(path, '/');
             if (a->have)
                 strip_push(a, path, shown(a));                  /* the clip goes into the strip with the newest picture as its poster */
-            set_note(a, "Saved %s", base ? base + 1 : path);
+            set_note(a, "Saved %.180s", base ? base + 1 : path);
             fprintf(stderr, "mellagui-cam: saved %s (%u pictures)\n", path, frames);
         } else {
             set_note(a, "The clip could not be saved (%s)", frames ? "ffmpeg failed" : "no pictures");
@@ -2536,7 +2528,7 @@ static void start_stream(struct app *a)
     char err[200] = "";
     if (src_start(&a->src, a->want, err, sizeof(err)) < 0) {
         snprintf(a->msg, sizeof(a->msg), "%s", err);
-        a->next_scan = now_ms() + 2000;
+        a->next_scan = lm_now_ms() + 2000;
         src_close(&a->src);
     } else {
         a->msg[0] = 0;
@@ -2544,7 +2536,7 @@ static void start_stream(struct app *a)
         a->have_ref = false;                                    /* (the empty scene was taken with another camera / size) */
         a->bg_until = 0;
         a->frames = 0;
-        a->fps_t = now_ms();
+        a->fps_t = lm_now_ms();
         a->next_fake = 0;
     }
     a->win.redraw = true;
@@ -2556,7 +2548,7 @@ static void open_camera(struct app *a, const char *dev)
     src_close(&a->src);
     if (src_open(&a->src, dev, err, sizeof(err)) < 0) {
         snprintf(a->msg, sizeof(a->msg), "%s", err);
-        a->next_scan = now_ms() + 2000;
+        a->next_scan = lm_now_ms() + 2000;
         a->src.fd = -1;
         a->win.redraw = true;
         return;
@@ -2833,7 +2825,7 @@ static void find_camera(struct app *a)
     }
     if (a->ndev == 0) {
         snprintf(a->msg, sizeof(a->msg), "No camera found (looked at /dev/video*). Plug one in; this window looks again by itself.");
-        a->next_scan = now_ms() + 1000;
+        a->next_scan = lm_now_ms() + 1000;
         a->win.redraw = true;
         return;
     }
@@ -2849,7 +2841,7 @@ static void pull_frames(struct app *a)
         src_close(&a->src);
         a->have = false;
         snprintf(a->msg, sizeof(a->msg), "The camera went away. Looking for it again...");
-        a->next_scan = now_ms() + 1000;
+        a->next_scan = lm_now_ms() + 1000;
         a->win.redraw = true;
     } else if (r > 0) {
         a->have = true;
@@ -2920,7 +2912,7 @@ static int run_window(struct app *a)
     while (a->win.running) {
         if (!wlwin_step(&a->win, 0))
             break;
-        uint64_t t = now_ms();
+        uint64_t t = lm_now_ms();
         if (t - a->fps_t >= 1000) {
             a->fps = (int)((uint64_t)a->frames * 1000 / (t - a->fps_t));
             a->frames = 0;
@@ -3056,8 +3048,8 @@ static int cmd_snapshot(const char *file, const char *dev, struct size want, int
             return 1;
         }
         int got = 0;
-        uint64_t t0 = now_ms();
-        while (got < (a.src.fake ? 1 : WARMUP_FRAMES) && now_ms() - t0 < 15000) {        /* the first frames are dark: exposure settles */
+        uint64_t t0 = lm_now_ms();
+        while (got < (a.src.fake ? 1 : WARMUP_FRAMES) && lm_now_ms() - t0 < 15000) {        /* the first frames are dark: exposure settles */
             struct pollfd pf = { .fd = a.src.fd, .events = POLLIN };
             if (!a.src.fake && poll(&pf, 1, 500) <= 0)
                 continue;
@@ -3129,8 +3121,8 @@ static int cmd_clip(const char *file, const char *dev, struct size want, double 
         return 1;
     }
     int got = 0;
-    uint64_t t0 = now_ms();
-    while (got < (a.src.fake ? 1 : WARMUP_FRAMES) && now_ms() - t0 < 15000) {
+    uint64_t t0 = lm_now_ms();
+    while (got < (a.src.fake ? 1 : WARMUP_FRAMES) && lm_now_ms() - t0 < 15000) {
         struct pollfd pf = { .fd = a.src.fd, .events = POLLIN };
         if (!a.src.fake && poll(&pf, 1, 500) <= 0)
             continue;
@@ -3151,9 +3143,9 @@ static int cmd_clip(const char *file, const char *dev, struct size want, double 
         src_close(&a.src);
         return 1;
     }
-    uint64_t end = now_ms() + (uint64_t)(seconds * 1000.0);
+    uint64_t end = lm_now_ms() + (uint64_t)(seconds * 1000.0);
     bool alive = true;
-    while (alive && now_ms() < end) {
+    while (alive && lm_now_ms() < end) {
         struct pollfd pf = { .fd = a.src.fd, .events = POLLIN };
         if (a.src.fake) {
             usleep(66000);

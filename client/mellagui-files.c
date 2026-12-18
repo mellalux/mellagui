@@ -440,13 +440,6 @@ static bool is_net(const char *path);
 static int net_list(struct pane *p, const char *dir, bool hidden, char *err, size_t errsz);
 static void net_join(const char *dir, const char *name, char *out, size_t n);
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static struct pane *cur(struct app *a)
 {
     return &a->pane[a->act];
@@ -819,8 +812,6 @@ static bool launch(const char *prog, const char *arg, const char *cwd, char *err
     }
     return true;
 }
-
-
 
 /* ---- copy, move, delete ------------------------------------------------------------------------------------------------ */
 
@@ -1277,7 +1268,6 @@ static int restore_item(const char *src, const char *dst, char *err, size_t errs
     }
     return 0;
 }
-
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wformat-truncation"            /* names are cut on purpose where a message does not fit */
@@ -2123,7 +2113,7 @@ static int net_copy_node(const char *src, const char *dst, bool move, char *err,
 /* Opening a file: a copy goes to the cache folder and is opened from there (edits are not sent back). */
 static bool net_poll_slow(void *data)
 {
-    return now_ms() - *(int64_t *)data < 60000;
+    return lm_mono_ms() - *(int64_t *)data < 60000;
 }
 
 static bool net_fetch(const char *path, char *local, size_t lsz, char *err, size_t errsz)
@@ -2164,7 +2154,7 @@ static bool net_fetch(const char *path, char *local, size_t lsz, char *err, size
     snprintf(local, lsz, "%s/%s", dir, strrchr(np.dir, '/') ? strrchr(np.dir, '/') + 1 : np.dir);
     unlink(local);
     char why[SMB_ERR];
-    int64_t t0 = now_ms();
+    int64_t t0 = lm_mono_ms();
     if (rf_get(c, &np, np.dir, local, false, why, sizeof(why), net_poll_slow, &t0) < 0) {
         snprintf(err, errsz, "%s", why);
         return false;
@@ -3701,7 +3691,7 @@ static void msg(struct app *a, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(a->msg, sizeof(a->msg), fmt, ap);
     va_end(ap);
-    a->msg_until = now_ms() + 6000;
+    a->msg_until = lm_mono_ms() + 6000;
     a->win.redraw = true;
 }
 
@@ -4051,8 +4041,8 @@ static bool search_take(struct pane *p)
         fsearch_stop(f->run);
         f->run = NULL;
     }
-    if (got || over || now_ms() - f->painted > 300) {
-        f->painted = now_ms();
+    if (got || over || lm_mono_ms() - f->painted > 300) {
+        f->painted = lm_mono_ms();
         return true;
     }
     return false;
@@ -4065,7 +4055,7 @@ static void search_tick(struct app *a)
         struct pane *p = &a->pane[i];
         if (!p->found)
             continue;
-        if (p->found->due && now_ms() >= p->found->due)
+        if (p->found->due && lm_mono_ms() >= p->found->due)
             search_run(a, p);
         if (search_take(p))
             a->win.redraw = true;
@@ -4166,7 +4156,7 @@ static bool find_key(struct app *a, uint32_t ks)
     snprintf(was, sizeof(was), "%s", f->query);
     wltext_edit(&a->clip, f->query, sizeof(f->query), ks, mods);
     if (strcmp(was, f->query))
-        f->due = now_ms() + FIND_WAIT;
+        f->due = lm_mono_ms() + FIND_WAIT;
     return true;
 }
 
@@ -4178,7 +4168,6 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
 
 /* Where a started program runs: the folder of the pane, or the home folder when that is a network place. */
 static const char *workdir(const struct app *a);
-static void tabs_sync(struct app *a);
 static bool pane_is_preview(const struct app *a, int i);
 static bool two_columns(const struct app *a);
 static void pane_rect(const struct app *a, int i, int *x, int *w);
@@ -5076,8 +5065,6 @@ static int count_dir(const char *path)
         closedir(d);
     return n;
 }
-
-static void prompt_start(struct app *a, enum prompt kind, const char *initial);
 
 static void cmd_empty_trash(struct app *a)
 {
@@ -6026,7 +6013,6 @@ static int term_h(const struct app *a);
 static int fkeys_below(const struct app *a);
 static int fkeys_y(const struct app *a);
 static int side_bottom(const struct app *a);
-static int body_x(const struct app *a);
 static int bottom_h(const struct app *a);
 static bool md_copy_selection(struct app *a);
 enum place_change { PC_ADD, PC_REMOVE, PC_RESTORE };
@@ -6528,8 +6514,6 @@ static void state_load(struct fstate *st)
 }
 
 /* The file's text for the program's state now. */
-static int tab_count(const struct app *a, int i);
-static const char *tab_dir(const struct app *a, int i, int k);
 
 static void state_text(const struct app *a, char *out, size_t n)
 {
@@ -7296,9 +7280,9 @@ static void *vjob_main(void *arg)
             char *dst[2] = { j->info, j->err };
             size_t cap[2] = { sizeof(j->info), sizeof(j->err) }, len[2] = { 0, 0 };
             int fds[2] = { pf[0], ef[0] };
-            int64_t end = now_ms() + patience;
+            int64_t end = lm_mono_ms() + patience;
             bool open_[2] = { true, true };
-            while ((open_[0] || open_[1]) && now_ms() < end) {
+            while ((open_[0] || open_[1]) && lm_mono_ms() < end) {
                 struct pollfd p[2] = { { .fd = fds[0], .events = POLLIN }, { .fd = fds[1], .events = POLLIN } };
                 if (!open_[0]) p[0].fd = -1;
                 if (!open_[1]) p[1].fd = -1;
@@ -7423,9 +7407,9 @@ static void preview_update(struct app *a)
         pv->loaded = false;
         bool pic = want[0] && (is_picture_name(want) || ffaudio_name_is_audio(want));
         /* (a video of a server asks for a connection of its own: the cursor is to rest longer first) */
-        pv->due = now_ms() + (want[0] && is_net(want) ? 400 : pic ? 150 : 0);
+        pv->due = lm_mono_ms() + (want[0] && is_net(want) ? 400 : pic ? 150 : 0);
     }
-    if (!pv->loaded && now_ms() >= pv->due) {
+    if (!pv->loaded && lm_mono_ms() >= pv->due) {
         const struct entry *e = row_entry(cur(a), cur(a)->sel);
         pv->net_size = e && !e->dir ? (long long)e->size : -1;
         if (want[0] && !(is_net(want) && e && e->dir))
@@ -7462,7 +7446,7 @@ static void snd_stop(struct app *a)
 
 static uint64_t snd_pos(const struct app *a)
 {
-    uint64_t p = a->snd_playing ? a->snd_pos + (uint64_t)(now_ms() - (int64_t)a->snd_t0) : a->snd_pos;
+    uint64_t p = a->snd_playing ? a->snd_pos + (uint64_t)(lm_mono_ms() - (int64_t)a->snd_t0) : a->snd_pos;
     return a->snd_len && p > a->snd_len ? a->snd_len : p;
 }
 
@@ -7483,7 +7467,7 @@ static void snd_start_at(struct app *a, const char *path, uint64_t len, uint64_t
     path = a->snd_path;
     a->snd_len = len;
     a->snd_pos = ms;
-    a->snd_t0 = (uint64_t)now_ms();
+    a->snd_t0 = (uint64_t)lm_mono_ms();
     char err[120];
     a->snd = ffaudio_players() > 0 && !a->snd_dead ? ffaudio_start(pv_source(a, path), ms, a->snd_player, err, sizeof(err)) : NULL;
     a->snd_playing = true;                                               /* (the clock runs even when nothing can be heard: the bar says "no sound player") */
@@ -7569,8 +7553,8 @@ static void snd_tick(struct app *a)
         vp_free(a);
         a->win.redraw = true;
     }
-    if (a->pv.kind != PV_VIDEO || now_ms() - a->vp.last_clock >= 250) {  /* (a video repaints when a picture comes; the clock needs only a few a second) */
-        a->vp.last_clock = now_ms();
+    if (a->pv.kind != PV_VIDEO || lm_mono_ms() - a->vp.last_clock >= 250) {  /* (a video repaints when a picture comes; the clock needs only a few a second) */
+        a->vp.last_clock = lm_mono_ms();
         a->win.redraw = true;
     }
 }
@@ -7614,7 +7598,7 @@ static bool vp_start(struct app *a, uint64_t ms)
     }
     v->err[0] = 0;
     v->fd = ffdec_open(pv_source(a, a->pv.want), w, h, 0, 0, VP_FPS, ms, v->err, sizeof(v->err));
-    v->started = now_ms();
+    v->started = lm_mono_ms();
     v->fbase = ms;
     v->fidx = 0;
     v->fhave = 0;
@@ -7646,7 +7630,7 @@ static void vp_restart(struct app *a, uint64_t ms)
         a->snd = NULL;
     }
     a->snd_pos = ms;
-    a->snd_t0 = (uint64_t)now_ms();
+    a->snd_t0 = (uint64_t)lm_mono_ms();
     if (!vp_start(a, ms))
         a->snd_playing = false;
 }
@@ -7674,8 +7658,8 @@ static void vp_tick(struct app *a)
     if (!a->snd_playing && !v->wait_first)
         return;
     if (v->wait_first && a->snd_playing)
-        a->snd_t0 = (uint64_t)now_ms();                                  /* the clock stands still until there is a picture */
-    if ((abs(v->tw - v->fw) > 8 || abs(v->th - v->fh) > 8) && now_ms() - v->started > 400) {      /* the pane changed size: pictures of the new size */
+        a->snd_t0 = (uint64_t)lm_mono_ms();                                  /* the clock stands still until there is a picture */
+    if ((abs(v->tw - v->fw) > 8 || abs(v->th - v->fh) > 8) && lm_mono_ms() - v->started > 400) {      /* the pane changed size: pictures of the new size */
         bool pl = a->snd_playing;
         vp_restart(a, v->wait_first ? v->fbase : snd_pos(a));
         a->snd_playing = pl && v->fd;
@@ -7736,7 +7720,7 @@ static void vp_tick(struct app *a)
             v->wait_first = false;
             if (a->snd_playing) {
                 a->snd_pos = due;
-                a->snd_t0 = (uint64_t)now_ms();
+                a->snd_t0 = (uint64_t)lm_mono_ms();
                 vp_audio(a, due);
             }
             return;
@@ -8147,7 +8131,7 @@ static bool places_refresh(struct app *a)
         place_listed(FP_SERVER, g_net[i].c.name, path);
     }
     place_heading_done(head);
-    a->places_ms = now_ms();
+    a->places_ms = lm_mono_ms();
     uint64_t sum = 1469598103934665603ull;
     for (int i = 0; i < g_nplaces; i++) {
         const struct fplace *p = &g_places[i];
@@ -8292,8 +8276,6 @@ static void places_menu(struct app *a, int x, int y)
     a->win.redraw = true;
 }
 
-static void tab_behind(struct app *a, const char *dir);
-
 static void places_menu_do(struct app *a, int kind, int index)
 {
     if (kind == 5)
@@ -8320,7 +8302,7 @@ static void paint_places(struct wlwin *w, struct app *a)
     int pw = places_w(a);
     if (!pw)
         return;
-    if (!g_nplaces || now_ms() - a->places_ms > 3000)
+    if (!g_nplaces || lm_mono_ms() - a->places_ms > 3000)
         places_refresh(a);
     a->places_top = LM_CLAMP(a->places_top, 0, places_max_top(a));
     wlwin_fill(w, RAILS_W, TOOL_H, pw, side_bottom(a) - TOOL_H, COL_BAR);
@@ -9004,7 +8986,7 @@ static void status_summary(const struct app *a, char *out, size_t n)
     static char of[PATH_MAX];
     static char free_text[56];
     static int64_t at;
-    if (strcmp(of, p->cwd) || now_ms() - at > 2000) {
+    if (strcmp(of, p->cwd) || lm_mono_ms() - at > 2000) {
         struct statvfs sv;
         free_text[0] = 0;
         if (!is_net(p->cwd) && statvfs(p->cwd, &sv) == 0 && sv.f_blocks) {
@@ -9013,7 +8995,7 @@ static void status_summary(const struct app *a, char *out, size_t n)
             snprintf(free_text, sizeof(free_text), "   |   %s free", sz);
         }
         snprintf(of, sizeof(of), "%s", p->cwd);
-        at = now_ms();
+        at = lm_mono_ms();
     }
     if (k > 0 && (size_t)k < n)
         snprintf(out + k, n - (size_t)k, "%s", free_text);
@@ -9035,8 +9017,6 @@ static void tabs_dump(FILE *f, const struct app *a)
             fprintf(f, "tabplus %d %d %d %d %d\n", i, wltabs_plus_x(x0, wltabs_tw(pw, n), n), TOOL_H, WLTABS_PLUS_W, WLTABS_H);
     }
 }
-
-static bool pane_listed(const struct app *a, int i);
 
 /* For the tests: the view of the active pane, the size slider and the cells of the panes that show icons. */
 static void icons_dump(FILE *f, const struct app *a)
@@ -9569,7 +9549,7 @@ static void paint_card(struct wlwin *w, struct app *a)
             wltext_paint(w, tx + 12, fy + 6, fw - 24, a->pbuf, true, COL_FG, lm_theme.button_hover, COL_FG);
         }
     }
-    if (a->msg[0] && now_ms() < a->msg_until)
+    if (a->msg[0] && lm_mono_ms() < a->msg_until)
         wlwin_text(w, tx, c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 22, a->msg, 1, COL_WARN, fw);
     const char *labels[2];
     uint32_t cols[2];
@@ -9658,7 +9638,7 @@ static void paint(struct wlwin *w)
     int sy = w->bh - STATUS_H - fkeys_below(a);
     wlwin_fill(w, 0, sy, w->bw, STATUS_H, COL_BAR);
     struct pane *p = cur(a);
-    bool showing = a->msg[0] && now_ms() < a->msg_until;
+    bool showing = a->msg[0] && lm_mono_ms() < a->msg_until;
     char status[PATH_MAX + 128];
     const struct entry *e = row_entry(p, p->sel);
     char origin[PATH_MAX], odate[40];
@@ -9699,7 +9679,7 @@ static void paint(struct wlwin *w)
         }
         const char *verb = j->kind == J_COPY ? "Copying" : j->kind == J_MOVE ? "Moving" : j->kind == J_TRASH ? "Moving to the trash" : j->kind == J_RESTORE ? "Restoring" : "Deleting";
         snprintf(line, sizeof(line), "%s %s  %d%%%s   -   Esc cancels", verb, cur_name, pct, amount);
-        wlwin_text(w, 6, sy + 2, a->msg[0] && now_ms() < a->msg_until ? a->msg : line, 1, lm_theme.on_colour, w->bw - 12);
+        wlwin_text(w, 6, sy + 2, a->msg[0] && lm_mono_ms() < a->msg_until ? a->msg : line, 1, lm_theme.on_colour, w->bw - 12);
     } else {
         struct lm_rect zr;
         int right = zoom_rect(a, &zr) ? w->bw - zr.x + 6 : 0;
@@ -9770,7 +9750,7 @@ static void paint(struct wlwin *w)
     if (a->dual && g_rails) {
         struct wlrail L;
         files_rail(a, &L);
-        wlrail_paint(w, &L, &a->ran[0], a->hover >= 0 && a->hover < 100 ? a->hover : -1, now_ms(), COL_BAR, COL_BAR, COL_DIR, COL_FG);
+        wlrail_paint(w, &L, &a->ran[0], a->hover >= 0 && a->hover < 100 ? a->hover : -1, lm_mono_ms(), COL_BAR, COL_BAR, COL_DIR, COL_FG);
     }
     paint_tab_hint(w, a);
     if (a->help)
@@ -9883,7 +9863,7 @@ static void click(struct app *a, uint32_t time_ms)
     }
     if (h >= 0) {
         if (g_rails)
-            wlrail_press(&a->ran[0], h, now_ms());
+            wlrail_press(&a->ran[0], h, lm_mono_ms());
         press_tool(a, h);
         return;
     }
@@ -10523,7 +10503,7 @@ static void menu_event(struct wlwin *w, int index)
         snprintf(was, sizeof(was), "%s", f->query);
         wltext_menu_do(&a->clip, f->query, sizeof(f->query), index);
         if (strcmp(was, f->query))
-            f->due = now_ms() + FIND_WAIT;
+            f->due = lm_mono_ms() + FIND_WAIT;
     } else if (kind == 9 && cur(a)->found) {
         if (index == 0)
             search_run(a, cur(a));
@@ -10599,7 +10579,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             term_key_press(a, code);
             if (a->rep_rate > 0 && !modifier_key(code)) {
                 a->rep_code = code;
-                a->rep_next = now_ms() + a->rep_delay;
+                a->rep_next = lm_mono_ms() + a->rep_delay;
             } else {
                 a->rep_code = 0;
             }
@@ -10626,7 +10606,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         bool movement = ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down;
         if (movement && a->rep_rate > 0) {
             a->rep_code = code;
-            a->rep_next = now_ms() + a->rep_delay;
+            a->rep_next = lm_mono_ms() + a->rep_delay;
         } else {
             a->rep_code = 0;
         }
@@ -11812,7 +11792,6 @@ static int selftest(void)
     return bad ? 1 : 0;
 }
 
-
 /* ---- main ----------------------------------------------------------------------------------------------------------------- */
 
 /* "file:///a%20b/c" -> "/a b/c" (a plain path is copied as it is). */
@@ -11999,8 +11978,8 @@ static void watch_poll(struct app *a)
             any = true;
         }
     if (any && !a->ino_due)
-        a->ino_due = now_ms() + 200;
-    if (a->ino_due && now_ms() >= a->ino_due && !a->job) {
+        a->ino_due = lm_mono_ms() + 200;
+    if (a->ino_due && lm_mono_ms() >= a->ino_due && !a->job) {
         a->ino_due = 0;
         bool held = a->pane[0].sb_drag || a->pane[1].sb_drag;
         if (!held)
@@ -12044,7 +12023,7 @@ static void term_tick(struct app *a)
         const char *dir = term_dir(a);
         if (dir)
             tp_follow(a->tp, dir);
-        a->term_wait = tp_tick(a->tp, now_ms());
+        a->term_wait = tp_tick(a->tp, lm_mono_ms());
     }
 }
 
@@ -12302,7 +12281,7 @@ int main(int argc, char **argv)
     while (a.win.running) {
         int timeout = 250;
         if (a.rep_code) {
-            int64_t wait = a.rep_next - now_ms();
+            int64_t wait = a.rep_next - lm_mono_ms();
             timeout = (int)LM_CLAMP(wait, 1, 250);
         }
         if (a.job)                                                      /* a copy / move / delete: the progress bar moves */
@@ -12316,18 +12295,18 @@ int main(int argc, char **argv)
         if (fthumb_busy())                                              /* pictures of the icon view are being made */
             timeout = LM_MIN(timeout, 40);
         if (a.reread_at)
-            timeout = (int)LM_CLAMP(a.reread_at - now_ms(), 1, timeout);
+            timeout = (int)LM_CLAMP(a.reread_at - lm_mono_ms(), 1, timeout);
         if (a.ino_due)
-            timeout = (int)LM_CLAMP(a.ino_due - now_ms(), 1, timeout);
+            timeout = (int)LM_CLAMP(a.ino_due - lm_mono_ms(), 1, timeout);
         if (a.preview && !a.pv.loaded && a.pv.want[0]) {                /* a picture waits for the cursor to rest */
-            int64_t wait = a.pv.due - now_ms();
+            int64_t wait = a.pv.due - lm_mono_ms();
             timeout = (int)LM_CLAMP(wait, 1, timeout);
             a.win.redraw = a.win.redraw || wait <= 0;
         }
         if (g_rails && a.dual) {                                        /* the drops of the rail are moving: a frame every 16 ms */
             struct wlrail L;
             files_rail(&a, &L);
-            if (wlrail_step(&a.ran[0], &L, a.hover >= 0 && a.hover < 100 ? a.hover : -1, now_ms())) {
+            if (wlrail_step(&a.ran[0], &L, a.hover >= 0 && a.hover < 100 ? a.hover : -1, lm_mono_ms())) {
                 a.win.redraw = true;
                 timeout = LM_MIN(timeout, 16);
             }
@@ -12339,13 +12318,13 @@ int main(int argc, char **argv)
             if (f && f->run)
                 timeout = LM_MIN(timeout, 60);
             if (f && f->due)
-                timeout = (int)LM_CLAMP(f->due - now_ms(), 1, timeout);
+                timeout = (int)LM_CLAMP(f->due - lm_mono_ms(), 1, timeout);
         }
         if (!(tp_running(a.tp) ? wlwin_step_fd(&a.win, timeout, tp_fd(a.tp)) : wlwin_step(&a.win, timeout)))
             break;
         term_tick(&a);
         search_tick(&a);
-        if (a.preview && !a.pv.loaded && a.pv.want[0] && now_ms() >= a.pv.due)
+        if (a.preview && !a.pv.loaded && a.pv.want[0] && lm_mono_ms() >= a.pv.due)
             a.win.redraw = true;
         if (a.preview && a.pv.kind == PV_VIDEO_WAIT)                    /* (preview_update collects the picture when it is painted) */
             a.win.redraw = true;
@@ -12354,19 +12333,19 @@ int main(int argc, char **argv)
         watch_poll(&a);
         if (fthumb_fresh())
             a.win.redraw = true;
-        if (places_w(&a) && now_ms() - a.places_ms > 3000 && places_refresh(&a))          /* a disk was plugged in, or filled up */
+        if (places_w(&a) && lm_mono_ms() - a.places_ms > 3000 && places_refresh(&a))          /* a disk was plugged in, or filled up */
             a.win.redraw = true;
         {
             bool live = wlclip_dragging(&a.clip);
             if (a.drag_live && !live) {                                 /* the drag is over: the program that took the files may move them in a moment */
-                a.reread_at = now_ms() + 400;
+                a.reread_at = lm_mono_ms() + 400;
                 a.reread_n = 0;
             }
             a.drag_live = live;
-            if (a.reread_at && now_ms() >= a.reread_at && !a.job) {
+            if (a.reread_at && lm_mono_ms() >= a.reread_at && !a.job) {
                 reread(&a);
                 a.win.redraw = true;
-                a.reread_at = ++a.reread_n < 3 ? now_ms() + 1200 : 0;
+                a.reread_at = ++a.reread_n < 3 ? lm_mono_ms() + 1200 : 0;
             }
         }
         if (a.job) {
@@ -12374,15 +12353,15 @@ int main(int argc, char **argv)
             if (atomic_load(&a.job->finished))
                 job_finish(&a);
         }
-        if (a.rep_code && now_ms() >= a.rep_next) {
+        if (a.rep_code && lm_mono_ms() >= a.rep_next) {
             if (term_keys(&a))
                 term_key_press(&a, a.rep_code);
             else
                 handle_key(&a, lm_keymap_keysym(a.rep_code, a.win.mods));
-            a.rep_next = now_ms() + (a.rep_rate > 0 ? 1000 / a.rep_rate : 40);
+            a.rep_next = lm_mono_ms() + (a.rep_rate > 0 ? 1000 / a.rep_rate : 40);
             a.win.redraw = true;
         }
-        if (a.msg[0] && now_ms() >= a.msg_until) {
+        if (a.msg[0] && lm_mono_ms() >= a.msg_until) {
             a.msg[0] = 0;
             a.win.redraw = true;
         }

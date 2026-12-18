@@ -67,13 +67,6 @@ static bool cidr_parts(const char *s, uint32_t *ip, int *bits)
     return (*ip >> 24) != 0 && (*ip >> 24) != 127 && (*ip >> 24) < 224;
 }
 
-bool srv_net_cidr(const char *s)
-{
-    uint32_t ip;
-    int b;
-    return cidr_parts(s, &ip, &b);
-}
-
 /* The DNS list: 1 to 3 addresses, separated by commas and / or blanks; each copied (NUL ended) into out[3]. Returns how many, -1 when it is wrong. */
 static int dns_list(const char *s, char out[3][20])
 {

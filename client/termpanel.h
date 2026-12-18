@@ -52,7 +52,6 @@ void tp_press(struct termpanel *p, int x, int y);
 void tp_motion(struct termpanel *p, int x, int y);
 char *tp_release(struct termpanel *p);
 bool tp_dragging(const struct termpanel *p);
-void tp_wheel(struct termpanel *p, double travel, int x, int y, uint32_t mods);
 
 void tp_follow(struct termpanel *p, const char *dir);       /* the program shows `dir` now */
 /* Call often. True while a `cd` is waiting for its moment (look again soon). */

@@ -16,6 +16,7 @@
 #include "json.h"
 #include "md5.h"
 #include "sha256.h"
+#include "util.h"
 
 static uint32_t be32(const uint8_t *p)
 {
@@ -96,13 +97,6 @@ static int open_port(int port)
     return fd;
 }
 
-static int64_t mono_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 int tuyalan_scan(int ms, struct tuyalan_found *out, int max, int stats[2], char *err, size_t errsz)
 {
     int none[2];
@@ -115,9 +109,9 @@ int tuyalan_scan(int ms, struct tuyalan_found *out, int max, int stats[2], char 
         snprintf(err, errsz, "The UDP ports 6666 / 6667 cannot be opened: %s", strerror(errno));
         return -1;
     }
-    int64_t end = mono_ms() + ms;
+    int64_t end = lm_mono_ms() + ms;
     for (;;) {
-        int64_t left = end - mono_ms();
+        int64_t left = end - lm_mono_ms();
         if (left <= 0 || poll(pf, 2, (int)left) < 0)
             break;
         for (int i = 0; i < 2; i++) {
@@ -276,7 +270,7 @@ static int read_frame(struct conn *c, int64_t deadline, uint32_t *cmd, uint8_t *
                 return 1;
             }
         }
-        int64_t left = deadline - mono_ms();
+        int64_t left = deadline - lm_mono_ms();
         struct pollfd pf = { .fd = c->fd, .events = POLLIN };
         if (left <= 0 || poll(&pf, 1, (int)left) <= 0)
             return 0;
@@ -333,9 +327,9 @@ static bool start_session(struct conn *c, const uint8_t key[16], uint8_t session
     uint32_t cmd;
     if (getentropy(mine, 16) != 0)
         for (int i = 0; i < 16; i++)
-            mine[i] = (uint8_t)(rand() ^ (mono_ms() >> i));
+            mine[i] = (uint8_t)(rand() ^ (lm_mono_ms() >> i));
     size_t n = build_frame(out, (*seq)++, 3, enc, ecb_encrypt(key, mine, 16, enc), key);
-    if (!send_all(c->fd, out, n) || read_frame(c, mono_ms() + 2500, &cmd, &body, &blen, true) != 1 || cmd != 4) {
+    if (!send_all(c->fd, out, n) || read_frame(c, lm_mono_ms() + 2500, &cmd, &body, &blen, true) != 1 || cmd != 4) {
         snprintf(err, errsz, "The device does not start a session (is another program connected to it?)");
         return false;
     }
@@ -404,7 +398,7 @@ int tuyalan_set(const char *ip, const char *version, const char *dev_id, const c
     }
     ret = -1;
     snprintf(err, errsz, "The device did not confirm the command");
-    int64_t deadline = mono_ms() + 2500;
+    int64_t deadline = lm_mono_ms() + 2500;
     while (read_frame(&c, deadline, &cmd, &body, &blen, v34) == 1) {
         uint32_t rc = 0;
         if (v34 ? blen % 16 == 4 : blen >= 4) {
@@ -498,7 +492,7 @@ bool tuyalan_get(const char *ip, const char *version, const char *dev_id, const 
         goto done;
     }
     snprintf(err, errsz, "The device did not say its values");
-    int64_t deadline = mono_ms() + 2500;
+    int64_t deadline = lm_mono_ms() + 2500;
     while (read_frame(&c, deadline, &cmd, &body, &blen, v34) == 1) {
         uint32_t rc;
         static _Thread_local char text[FRAME_MAX];
@@ -521,7 +515,7 @@ bool tuyalan_get(const char *ip, const char *version, const char *dev_id, const 
             n = build_frame(out, seq++, sent_cmd, enc, 15 + ecb_encrypt(key, plain, (size_t)jl, enc + 15), NULL);
             if (!send_all(c.fd, out, n))
                 break;
-            deadline = mono_ms() + 2500;
+            deadline = lm_mono_ms() + 2500;
             continue;
         }
         if (cmd == sent_cmd && rc != 0) {

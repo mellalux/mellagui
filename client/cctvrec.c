@@ -1,4 +1,5 @@
 #include "cctvrec.h"
+#include "util.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -49,18 +50,11 @@ struct cctv_job {
     bool broken, fatal;
 };
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void tell(struct cctv_job *j, int state, const char *msg)
 {
     pthread_mutex_lock(&j->lock);
     if (state == CCTV_RECORDING && j->st.state != CCTV_RECORDING)
-        j->st.since_ms = now_ms();
+        j->st.since_ms = lm_mono_ms();
     j->st.state = state;
     snprintf(j->st.msg, sizeof(j->st.msg), "%s", msg);
     j->st.serial++;
@@ -145,7 +139,7 @@ static void on_frame(void *ud, const struct dv_frame *f)
     bool key = f->kind == DV_VIDEO_KEY && (f->codec == DV_CODEC_H264 || f->codec == DV_CODEC_H265);
     if (key && !j->codec) {
         j->codec = f->codec;
-        j->key_ms = now_ms();
+        j->key_ms = lm_mono_ms();
     }
     if (!j->codec || j->broken)
         return;                             /* a file begins with a key frame */
@@ -155,7 +149,7 @@ static void on_frame(void *ud, const struct dv_frame *f)
     if (f->kind == DV_VIDEO || f->kind == DV_VIDEO_KEY) {
         if (j->kind == CCTV_SNAPSHOT && j->video.len)
             return;                         /* one is enough */
-        j->last_ms = now_ms();
+        j->last_ms = lm_mono_ms();
         /* the delimiter behind the picture tells ffmpeg that it is complete (it takes the delimiters out again) */
         static const uint8_t aud264[] = { 0, 0, 0, 1, 0x09, 0xf0 }, aud265[] = { 0, 0, 0, 1, 0x46, 0x01, 0x50 };
         bool hevc = j->codec == DV_CODEC_H265;
@@ -282,7 +276,7 @@ static bool encoder_finish(struct cctv_job *j)
 {
     if (!j->pid)
         return false;
-    int64_t deadline = now_ms() + FINISH_MS;
+    int64_t deadline = lm_mono_ms() + FINISH_MS;
     size_t written = 0;
     bool wrote_ok = true;
     for (;;) {
@@ -297,7 +291,7 @@ static bool encoder_finish(struct cctv_job *j)
         if (j->vin < 0 && j->ain < 0 && j->out < 0)
             break;
         struct pollfd p[3] = { { .fd = j->vin, .events = POLLOUT }, { .fd = j->ain, .events = POLLOUT }, { .fd = j->out, .events = POLLIN } };
-        int64_t left = deadline - now_ms();
+        int64_t left = deadline - lm_mono_ms();
         if (left <= 0 || (poll(p, 3, (int)left) < 0 && errno != EINTR))
             break;
         if (p[0].revents)
@@ -322,7 +316,7 @@ static bool encoder_finish(struct cctv_job *j)
     if (j->out >= 0) close(j->out);
     int status = 0;
     pid_t got = 0;
-    while ((got = waitpid(j->pid, &status, WNOHANG)) == 0 && now_ms() < deadline)
+    while ((got = waitpid(j->pid, &status, WNOHANG)) == 0 && lm_mono_ms() < deadline)
         poll(NULL, 0, 20);
     if (got == 0) {
         kill(j->pid, SIGKILL);
@@ -358,7 +352,7 @@ static bool encoder_finish(struct cctv_job *j)
 /* One connection: from the login to a lost connection, the wish to stop, or (a snapshot) the picture. */
 static void take(struct cctv_job *j)
 {
-    int64_t now = now_ms(), next_alive = now + j->s.alive_s * 500;
+    int64_t now = lm_mono_ms(), next_alive = now + j->s.alive_s * 500;
     j->last_ms = now;
     fcntl(j->s.data, F_SETFL, O_NONBLOCK);
     fcntl(j->s.ctl, F_SETFL, O_NONBLOCK);
@@ -393,7 +387,7 @@ static void take(struct cctv_job *j)
                 break;
             }
         }
-        now = now_ms();
+        now = lm_mono_ms();
         if (j->kind == CCTV_SNAPSHOT && j->video.len)
             break;
         if (j->kind == CCTV_RECORD && !j->pid && j->codec && (j->has_sound || now - j->key_ms >= SOUND_WAIT_MS)) {

@@ -79,8 +79,6 @@ void tvplay_size(const struct tvplay *p, int *w, int *h);
 void tvplay_set_volume(struct tvplay *p, int volume);
 /* The sound's level of the last ~50 ms, 0 .. 1, left and right (the peak). */
 void tvplay_level(const struct tvplay *p, float *l, float *r);
-/* How long the sound takes from ffmpeg to the loudspeaker now (the pictures wait that long), ms. */
-int tvplay_delay_ms(const struct tvplay *p);
 /* The stream's own time (its timestamps, seconds) of what is heard and seen now: info.start + the sound that left the loudspeaker (or, without
  * sound, the pictures shown at the stream's rate). 0 = not known yet. Subtitles are matched to it (tvsubs.h). */
 double tvplay_position(const struct tvplay *p);
@@ -94,7 +92,6 @@ double tvplay_heard(const struct tvplay *p);
 bool tvplay_append(struct tvplay *p, const char *url);
 /* How many appended files have begun to be heard (0 = still the first); start = tvplay_heard() where the one heard now began. */
 int tvplay_segment(const struct tvplay *p, double *start);
-bool tvplay_next_pending(const struct tvplay *p);               /* an appended file waits or has begun but is not heard yet */
 /* Pictures shown and sound played so far (seconds of it), for the tests and the status line. */
 unsigned tvplay_frames(const struct tvplay *p);
 double tvplay_audio_seconds(const struct tvplay *p);

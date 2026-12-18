@@ -30,13 +30,6 @@
 static volatile sig_atomic_t g_end;
 static void on_end(int sig) { (void)sig; g_end = 1; }
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 struct job {
     const char *ffmpeg;
     char dir[PATH_MAX];                 /* the segments */
@@ -145,7 +138,7 @@ static void on_frame(void *ud, const struct dv_frame *f)
     }
     if (f->kind != DV_VIDEO_KEY && f->kind != DV_VIDEO)
         return;
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     j->last_picture = now;
     if (!j->enc) {
         if (!j->held) {
@@ -196,14 +189,14 @@ static void log_open(void)
     char file[PATH_MAX];
     snprintf(file, sizeof(file), "%s/mellagui-cctv-cast.log", run && *run ? run : "/tmp");
     g_log = fopen(file, "we");
-    g_log_from = now_ms();
+    g_log_from = lm_mono_ms();
 }
 
 __attribute__((format(printf, 1, 2))) static void say(const char *fmt, ...)
 {
     if (!g_log || ftell(g_log) > (4 << 20))
         return;
-    fprintf(g_log, "%9.3f ", (double)(now_ms() - g_log_from) / 1000);
+    fprintf(g_log, "%9.3f ", (double)(lm_mono_ms() - g_log_from) / 1000);
     va_list ap;
     va_start(ap, fmt);
     vfprintf(g_log, fmt, ap);
@@ -220,9 +213,9 @@ static bool serve(struct job *j, int fd)
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     char req[4096];
     size_t got = 0;
-    int64_t end = now_ms() + 2000;
+    int64_t end = lm_mono_ms() + 2000;
     req[0] = 0;
-    while (got < sizeof(req) - 1 && !strstr(req, "\r\n\r\n") && now_ms() < end) {
+    while (got < sizeof(req) - 1 && !strstr(req, "\r\n\r\n") && lm_mono_ms() < end) {
         ssize_t r = read(fd, req + got, sizeof(req) - 1 - got);
         if (r <= 0)
             return false;
@@ -382,9 +375,9 @@ int cctv_cast_run(const struct cctv_target *camera, const struct tvcast_dev *tv,
     bool loaded = false, knocked = false, said = false;
     int64_t alive_at = 0, load_at = 0;
     int told = -1;
-    j.last_picture = now_ms();
+    j.last_picture = lm_mono_ms();
     while (!j.why[0] && !g_end) {
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         int timeout = 300;
         struct pollfd p[5] = { { .fd = 0, .events = POLLIN }, { .fd = ls, .events = POLLIN }, { .fd = s.data, .events = POLLIN },
                                { .fd = s.ctl, .events = POLLIN }, { .fd = -1 } };
@@ -392,7 +385,7 @@ int cctv_cast_run(const struct cctv_target *camera, const struct tvcast_dev *tv,
             tvcast_poll(cast, &p[4], now, &timeout);
         if (poll(p, 5, timeout) < 0 && errno != EINTR)
             break;
-        now = now_ms();
+        now = lm_mono_ms();
         char buf[16384];
         if (p[0].revents && read(0, buf, sizeof(buf)) <= 0)
             break;                                          /* the window is gone, or wants it over */

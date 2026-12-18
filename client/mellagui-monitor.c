@@ -443,13 +443,6 @@ struct app {
     long last_send_ms;
 };
 
-static long now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
-}
-
 static struct widget *add(struct app *a, enum wkind kind, struct rect r, const char *text)
 {
     if (a->nw >= MAX_WIDGETS)
@@ -731,7 +724,7 @@ static void flush_slider(struct app *a, int ctl)
         return;
     a->dirty = false;
     set_control(&mons[a->sel], ctl, mons[a->sel].c[ctl].cur);
-    a->last_send_ms = now_ms();
+    a->last_send_ms = lm_mono_ms();
     a->win.redraw = true;
 }
 
@@ -907,7 +900,7 @@ int main(int argc, char **argv)
     while (wlwin_step(&a.win, probing ? 0 : (a.dirty ? SEND_GAP_MS : -1))) {
         if (probing)
             probing = probe_step(&a);
-        if (a.dirty && a.drag >= 0 && now_ms() - a.last_send_ms >= SEND_GAP_MS)
+        if (a.dirty && a.drag >= 0 && lm_mono_ms() - a.last_send_ms >= SEND_GAP_MS)
             flush_slider(&a, a.wd[a.drag].ctl);
         if (!probing && !a.dirty) {
             for (int k = 0; k < nmon; k++)

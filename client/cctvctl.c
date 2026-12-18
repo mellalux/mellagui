@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "json.h"
+#include "util.h"
 
 #define QUEUE 32
 #define IDLE_MS 60000                   /* a session with nothing to do is closed after this */
@@ -43,13 +44,6 @@ struct cctv_ctl {
     int64_t move_ms, used_ms, alive_ms;
 };
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void say(struct cctv_ctl *c, const char *msg)
 {
     pthread_mutex_lock(&c->lock);
@@ -75,7 +69,7 @@ static bool connected(struct cctv_ctl *c)
         say(c, err);
         return false;
     }
-    c->alive_ms = now_ms() + c->s.alive_s * 500;
+    c->alive_ms = lm_mono_ms() + c->s.alive_s * 500;
     return true;
 }
 
@@ -380,7 +374,7 @@ static void do_op(struct cctv_ctl *c, const struct op *o)
     case OP_MOVE:
         stop_now(c);
         snprintf(c->moving, sizeof(c->moving), "%s", o->text);
-        c->move_ms = now_ms();
+        c->move_ms = lm_mono_ms();
         r = command(c, o->text, PRESET_START);
         if (r > 0) {
             say(c, "The camera does not move that way");
@@ -435,7 +429,7 @@ static void do_op(struct cctv_ctl *c, const struct op *o)
     default:
         query(c);
     }
-    c->used_ms = now_ms();
+    c->used_ms = lm_mono_ms();
 }
 
 static void *ctl_thread(void *ud)
@@ -459,7 +453,7 @@ static void *ctl_thread(void *ud)
             do_op(c, &o);
             continue;
         }
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         if (c->moving[0] && now - c->move_ms >= CCTV_MOVE_MAX_MS)
             stop_now(c);
         if (c->s.ctl >= 0 && !c->moving[0] && now - c->used_ms >= IDLE_MS)

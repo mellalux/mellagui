@@ -35,6 +35,7 @@
 #include "srvmail.h"
 #include "srvrules.h"
 #include "srvufw.h"
+#include "util.h"
 
 #define BACKUPS "/var/backups/mellagui-server"
 #define IDLE_MS (15 * 60 * 1000)
@@ -56,13 +57,6 @@ static struct {                         /* a change that waits to be confirmed *
 } g_wait;
 
 static const char *const UFW_PATHS[3] = { "/etc/ufw/user.rules", "/etc/ufw/user6.rules", "/etc/ufw/ufw.conf" };
-
-static long long now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static bool write_all(int fd, const char *p, size_t n)
 {
@@ -152,7 +146,7 @@ static int run_in(const char *const *argv, char *out, size_t n, const char *inpu
         close(pi[1]);
     }
     size_t len = 0;
-    long long t0 = now_ms();
+    long long t0 = lm_mono_ms();
     bool late = false;
     for (;;) {
         struct pollfd p = { po[0], POLLIN, 0 };
@@ -167,7 +161,7 @@ static int run_in(const char *const *argv, char *out, size_t n, const char *inpu
             len += take;
             out[len] = 0;
         }
-        if (now_ms() - t0 > 60000) {
+        if (lm_mono_ms() - t0 > 60000) {
             late = true;
             kill(-pid, SIGKILL);
             break;
@@ -471,7 +465,7 @@ static void change(const char *path, const char *basehash, const char *data, siz
         g_wait.old = old;
         g_wait.oldlen = oldlen;
         memcpy(g_wait.kept, kept, sizeof(g_wait.kept));
-        g_wait.until = now_ms() + g_guard_s * 1000LL;
+        g_wait.until = lm_mono_ms() + g_guard_s * 1000LL;
         reply("guard", "%d", g_guard_s);
         return;
     }
@@ -605,7 +599,6 @@ static void sshd_cmd(void)
     else
         reply_data("err", out, strlen(out));
 }
-
 
 /* ---- people and groups ---------------------------------------------------------------------------------------------------- */
 
@@ -1797,7 +1790,7 @@ static void ufw_change(const char *const *argv, bool guard, const char *ok_text)
     }
     g_wait.on = g_wait.ufw = true;
     snprintf(g_wait.path, sizeof(g_wait.path), "the firewall");
-    g_wait.until = now_ms() + g_guard_s * 1000LL;
+    g_wait.until = lm_mono_ms() + g_guard_s * 1000LL;
     reply("guard", "%d", g_guard_s);
 }
 
@@ -1921,7 +1914,7 @@ static void ufw_cmd(const char *line)
         }
         g_wait.on = g_wait.ufw = true;
         snprintf(g_wait.path, sizeof(g_wait.path), "the firewall");
-        g_wait.until = now_ms() + g_guard_s * 1000LL;
+        g_wait.until = lm_mono_ms() + g_guard_s * 1000LL;
         reply("guard", "%d", g_guard_s);
     } else {
         reply("err", "Not something this program does");
@@ -2103,10 +2096,10 @@ int main(void)
 
     static char in[SRV_MAX_FILE + 1024];
     size_t len = 0;
-    long long last = now_ms();
+    long long last = lm_mono_ms();
     bool greeted = false, eof = false;
     while (!g_stop) {
-        long long now = now_ms();
+        long long now = lm_mono_ms();
         if (g_wait.on && now >= g_wait.until) {
             wait_end(true, "reverted", "not confirmed in time, %s back");
             last = now;
@@ -2134,7 +2127,7 @@ int main(void)
             break;
         }
         len += (size_t)k;
-        last = now_ms();
+        last = lm_mono_ms();
         for (;;) {                                                      /* every whole request in the buffer */
             char *nl = memchr(in, '\n', len);
             if (!nl)

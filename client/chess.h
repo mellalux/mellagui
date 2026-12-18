@@ -107,7 +107,6 @@ enum ch_status {
 	CH_DRAW_FIFTY        /* draw: 50 moves without a pawn move or a capture (automatic, not claimed) */
 };
 int         ch_insufficient_material(const struct ch_pos *p);
-const char *ch_status_name(enum ch_status s);
 
 /* A game: a position and everything that was played, so moves can be taken back and repetitions counted. */
 struct ch_ply {

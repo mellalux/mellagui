@@ -75,7 +75,6 @@ static bool g_rail;
 #define CELL_W cell_w()
 #define CELL_H cell_h()
 
-#define DEFAULT_FG (term_rgb(TERM_FG))
 #define DEFAULT_BG (term_rgb(TERM_BG))
 #define MAX_TABS 16
 struct tab {
@@ -152,8 +151,6 @@ struct app {
 static struct app A;
 #define CUR (A.tabs[A.cur])
 
-
-
 static int want_k(void)
 {
     int k = 1;
@@ -192,34 +189,6 @@ static int tabbar_w(void) { return A.bw - RAILX - RAILR; }
  *  Terminal model
  * ======================================================================== */
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /* ======================================================================== *
  *  pty
  * ======================================================================== */
@@ -252,7 +221,6 @@ static int spawn_shell(struct tab *tb, char *const *argv, const char *cwd)
     return m;
 }
 
-
 /* ======================================================================== *
  *  Rendering
  * ======================================================================== */
@@ -275,10 +243,6 @@ static void tab_set_title(struct term_io *io, const char *s)    /* a program set
     if (tb == CUR)
         send_window_title();
 }
-
-
-
-
 
 /* ---- button bar: Paste, A-, zoom drop-down, A+, Reset ------------------------------------------------------------- */
 
@@ -546,7 +510,6 @@ static char *selection_text(void)
 {
     return term_selection_text(&CUR->t);
 }
-
 
 static const char *u8_next(const char *s, uint32_t *cp)         /* one UTF-8 character: its code point, and the rest of the string */
 {
@@ -920,7 +883,6 @@ static void maybe_render(void)
  *  Selection / clipboard
  * ======================================================================== */
 
-
 static void dsrc_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
 {
     (void)data;
@@ -969,15 +931,12 @@ static void copy_selection(void)
     WLC_SEND(A.c, A.ddev, LM_WL_DATA_DEVICE_REQ_SET_SELECTION, { .o = A.dsrc }, { .u = A.last_serial });
 }
 
-
 static void paste(void);
 
 static void paste_text(const char *buf, size_t len)             /* to the program in front */
 {
     term_paste(&CUR->t, CUR->io.pty, buf, len);
 }
-
-static void paste(void);
 
 static void term_look(void);
 static void conf_save(void);
@@ -1088,13 +1047,6 @@ static void paste(void)
  * $XDG_CONFIG_HOME/mellagui/terminal.conf (else ~/.config/...): `key=value` lines: `zoom=<percent>`, `statusbar=0|1`. Read at
  * start, written ~0.4 s after the zoom last changed (and on exit), so the next terminal starts at the same size. */
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static bool conf_path(char *out, size_t n)
 {
     const char *xdg = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
@@ -1183,7 +1135,7 @@ static void set_zoom_pct(int pct)
     A.zoom = pct;
     build_zoom_tables();
     A.conf_dirty = true;
-    A.conf_time = now_ms();
+    A.conf_time = lm_mono_ms();
     if (!A.pixels && A.win_w <= 0)                              /* no window yet (startup): the first render sizes it */
         return;
     if (A.fixed_size) {
@@ -1292,7 +1244,7 @@ static void key_to_pty(uint32_t code, bool repeat)
             A.status = !A.status;
             A.status_conf = A.status ? 1 : 0;
             A.conf_dirty = true;
-            A.conf_time = now_ms();
+            A.conf_time = lm_mono_ms();
             layout_changed();
         }
         return;
@@ -1388,8 +1340,6 @@ static void keyboard_event(struct wlc *c, uint32_t id, uint32_t op, const union 
 
 /* ---- tabs ------------------------------------------------------------------------------------------------------------------ */
 
-static void apply_size(int w, int h);
-static void new_terminal(void);
 static void spawn_handover(char *const argv[], int pty, int state);
 
 static struct tab *tab_alloc(int cols, int rows)
@@ -1401,7 +1351,6 @@ static struct tab *tab_alloc(int cols, int rows)
     snprintf(tb->title, sizeof(tb->title), "mellagui-term");
     return tb;
 }
-
 
 static bool tab_read_cwd(struct tab *tb)                         /* true when the folder changed */
 {
@@ -1424,7 +1373,7 @@ static void cwd_refresh(void)
     for (int i = 0; i < A.ntabs; i++)
         if (tab_read_cwd(A.tabs[i]) && (i == A.cur || tabbar_on()))
             A.dirty = true;
-    A.cwd_ms = now_ms();
+    A.cwd_ms = lm_mono_ms();
 }
 
 /* A tab came or went so that the bar shows or hides: the grid keeps its size (a floating window grows / shrinks by the bar), a
@@ -1805,7 +1754,6 @@ static void cell_from_pointer(int *col, int *row)
     *row = LM_CLAMP((int)(A.py - top_h() - PAD) / CELL_H, 0, CUR->t.rows - 1);
 }
 
-
 static void wheel_report(double travel)         /* the wheel, for a program that watches the mouse (it scrolls its own view) */
 {
     int col, row;
@@ -1979,7 +1927,7 @@ static void pointer_event(struct wlc *c, uint32_t id, uint32_t op, const union l
                 if (bi == RB_BIGGER || bi == RB_SMALLER || bi == RB_RESET) {         /* the window grows or shrinks: the pointer goes along with the button */
                     A.follow = rb_hover_of(bi);
                     A.follow_w = A.bw;
-                    A.follow_ms = now_ms();
+                    A.follow_ms = lm_mono_ms();
                 }
             } else if (args[3].u == 1) {
                 int bi = btn_at(A.px, A.py);
@@ -2219,7 +2167,7 @@ int main(int argc, char **argv)
             return 1;
     }
     tab_read_cwd(first);
-    A.cwd_ms = now_ms();
+    A.cwd_ms = lm_mono_ms();
     signal(SIGCHLD, sigchld);
     A.repeat_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
 
@@ -2254,7 +2202,7 @@ int main(int argc, char **argv)
                 if (A.menu && ys[A.follow] >= 0)
                     WLC_SEND(A.c, A.menu, LM_MELLAGUI_MENU_V1_REQ_WARP, { .i = R.x + WLRAIL_W / 2 }, { .i = ys[A.follow] + WLRAIL_D / 2 });
                 A.follow = -1;
-            } else if (now_ms() - A.follow_ms > 800) {
+            } else if (lm_mono_ms() - A.follow_ms > 800) {
                 A.follow = -1;
             }
         }
@@ -2318,7 +2266,7 @@ int main(int argc, char **argv)
             if (read(A.repeat_fd, &exp, sizeof(exp)) > 0 && A.repeat_code)
                 key_to_pty(A.repeat_code, true);
         }
-        if (A.conf_dirty && now_ms() - A.conf_time >= 400) {
+        if (A.conf_dirty && lm_mono_ms() - A.conf_time >= 400) {
             conf_save();
             A.conf_dirty = false;
         }
@@ -2332,7 +2280,7 @@ int main(int argc, char **argv)
             }
         }
         zombies_reap();
-        if (now_ms() - A.cwd_ms >= 1000 && A.ntabs > 0)
+        if (lm_mono_ms() - A.cwd_ms >= 1000 && A.ntabs > 0)
             cwd_refresh();
     }
     if (A.conf_dirty)

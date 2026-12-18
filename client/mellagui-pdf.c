@@ -1425,7 +1425,6 @@ static void save_start(struct app *a)
 	}
 }
 
-static void doc_open(struct app *a, const char *path, const char *secret);
 
 static void save_done(struct app *a, bool ok)
 {

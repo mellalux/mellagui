@@ -104,7 +104,6 @@ bool lm_sysinfo_parse_nvidia_smi(const char *text, struct lm_gpu *gpu);
 struct lm_loop;
 struct lm_sysinfo;
 struct lm_sysinfo *lm_sysinfo_create(struct lm_loop *loop, void (*changed)(void *), void *data);
-void lm_sysinfo_destroy(struct lm_sysinfo *s);
 /* Sample every second while `active` (the first sample is taken at once, the load needs a second one). */
 void lm_sysinfo_set_active(struct lm_sysinfo *s, bool active);
 const struct lm_sysinfo_state *lm_sysinfo_state(const struct lm_sysinfo *s);

@@ -12,6 +12,7 @@
 
 #include "audio.h"
 #include "loop.h"
+#include "util.h"
 
 /* ---- reading files ---------------------------------------------------------------------------------------------- */
 
@@ -199,7 +200,6 @@ bool lm_sysinfo_read_temp(const char *root, int *celsius, char *label, size_t la
     return false;
 }
 
-
 /* ---- fans ---------------------------------------------------------------------------------------------------------- */
 
 /* The fanN_input files of one folder into `fan`; returns how many it had. */
@@ -243,7 +243,6 @@ bool lm_sysinfo_read_fan(const char *root, struct lm_fan *fan)
     }
     return fan->count > 0;
 }
-
 
 /* ---- the device ---------------------------------------------------------------------------------------------------- */
 
@@ -424,7 +423,6 @@ void lm_sysinfo_read_device(const char *root, struct lm_sysinfo_state *st)
         memmove(name, name + strlen(vendor) + 1, strlen(name + strlen(vendor) + 1) + 1);   /* "Dell Latitude" by "Dell" */
     copy_str(st->model, sizeof(st->model), name);
 }
-
 
 /* ---- the graphics chip ---------------------------------------------------------------------------------------------- */
 
@@ -654,13 +652,6 @@ static void gpu_find(const char *root, struct gpu_src *src, struct lm_gpu *g)
 
 #define LM_CLAMP_INT(v, lo, hi) ((v) < (lo) ? (lo) : (v) > (hi) ? (hi) : (v))
 
-static int64_t mono_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* The sensor of the card's own hwmon (amdgpu, nouveau, i915 on a discrete card): millidegrees / 1000, -1 when there is none. */
 static int gpu_hwmon_temp(const char *root, const char *dir)
 {
@@ -735,7 +726,7 @@ static void gpu_sample(struct lm_sysinfo *s)
         int f = first_int(root, dir, act), m = first_int(root, dir, mx), r = first_int(root, dir, rc6), lo = first_int(root, dir, mn);
         g->freq_mhz = f > 0 ? f : 0;
         g->freq_max_mhz = m > 0 ? m : 0;
-        int64_t now = mono_ms();
+        int64_t now = lm_mono_ms();
         if (r >= 0 && s->rc6_at && now > s->rc6_at && r != s->rc6_prev)
             s->rc6_moved = true;
         g->busy = -1;
@@ -852,17 +843,6 @@ struct lm_sysinfo *lm_sysinfo_create(struct lm_loop *loop, void (*changed)(void 
     s->st.uptime_s = -1;
     s->timer = lm_loop_add_timer(loop, timer_cb, s);
     return s;
-}
-
-void lm_sysinfo_destroy(struct lm_sysinfo *s)
-{
-    if (!s)
-        return;
-    if (s->smi)
-        lm_proc_cancel(s->smi);
-    if (s->timer)
-        lm_timer_destroy(s->timer);
-    free(s);
 }
 
 void lm_sysinfo_set_active(struct lm_sysinfo *s, bool active)

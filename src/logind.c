@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "log.h"
+#include "util.h"
 
 #if !defined(__BYTE_ORDER__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "logind.c speaks little-endian D-Bus only"
@@ -219,17 +220,10 @@ static const char *rd_sigstr(struct rd *r)                      /* g */
 
 /* ---- connection --------------------------------------------------------------------------------------------------- */
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static int send_all(int fd, const void *buf, size_t n)
 {
     const uint8_t *p = buf;
-    int64_t end = now_ms() + CALL_TIMEOUT_MS;
+    int64_t end = lm_mono_ms() + CALL_TIMEOUT_MS;
     while (n > 0) {
         ssize_t k = send(fd, p, n, MSG_NOSIGNAL);
         if (k < 0) {
@@ -237,7 +231,7 @@ static int send_all(int fd, const void *buf, size_t n)
                 continue;
             if (errno == EAGAIN) {
                 struct pollfd pf = { .fd = fd, .events = POLLOUT };
-                int64_t left = end - now_ms();
+                int64_t left = end - lm_mono_ms();
                 if (left <= 0 || poll(&pf, 1, (int)left) <= 0)
                     return -ETIMEDOUT;
                 continue;
@@ -421,7 +415,7 @@ static int bus_call(struct lm_logind *l, const char *dest, const char *path, con
     if (flags & FLAG_NO_REPLY)
         return 0;
 
-    int64_t end = now_ms() + CALL_TIMEOUT_MS;
+    int64_t end = lm_mono_ms() + CALL_TIMEOUT_MS;
     for (;;) {
         struct msg m;
         int e;
@@ -441,7 +435,7 @@ static int bus_call(struct lm_logind *l, const char *dest, const char *path, con
         }
         if (e < 0)
             return e;
-        int64_t left = end - now_ms();
+        int64_t left = end - lm_mono_ms();
         struct pollfd pf = { .fd = l->fd, .events = POLLIN };
         if (left <= 0 || poll(&pf, 1, (int)left) == 0)
             return -ETIMEDOUT;
@@ -648,10 +642,10 @@ static int connect_bus(void)
 static int read_line(int fd, char *buf, size_t n)       /* up to and including '\n', byte by byte: nothing past it */
 {
     size_t i = 0;
-    int64_t end = now_ms() + CALL_TIMEOUT_MS;
+    int64_t end = lm_mono_ms() + CALL_TIMEOUT_MS;
     while (i + 1 < n) {
         struct pollfd pf = { .fd = fd, .events = POLLIN };
-        int64_t left = end - now_ms();
+        int64_t left = end - lm_mono_ms();
         if (left <= 0 || poll(&pf, 1, (int)left) <= 0)
             return -ETIMEDOUT;
         char c;

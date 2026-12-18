@@ -39,11 +39,13 @@
 #include "btctl.h"
 #include "font.h"
 #include "keymap.h"
+#include "monitor.h"
 #include "protocol.h"
 #include "theme.h"
 #include "util.h"
 #include "wlc.h"
 #include "wlwin.h"
+#include "loop.h"
 
 #define BT_POLL_MS 10000
 #define MAX_BAT 8
@@ -51,15 +53,9 @@
 #define MENU_ENTRIES 12                 /* LM_MENU_MAX */
 #define BAT_POLL_MS 20000
 #define NET_POLL_MS 5000
+#define NET_WATCHED_MS 30000         /* with `nmcli monitor` telling of changes: only for the signal's strength, which it does not tell */
 
 /* ---- small helpers ------------------------------------------------------------------------------------------------------ */
-
-static uint64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
-}
 
 static void copy(char *dst, size_t n, const char *src)
 {
@@ -130,11 +126,11 @@ static int run_cmd(char *const argv[], char *out, size_t n, int timeout_ms)
     }
     close(pfd[1]);
     size_t len = 0;
-    uint64_t end = now_ms() + (uint64_t)timeout_ms;
+    uint64_t end = lm_now_ms() + (uint64_t)timeout_ms;
     bool timed_out = false;
     for (;;) {
-        int left = (int)(end - now_ms());
-        if (now_ms() >= end) {
+        int left = (int)(end - lm_now_ms());
+        if (lm_now_ms() >= end) {
             timed_out = true;
             break;
         }
@@ -490,10 +486,10 @@ static bool connect_with_password(const char *ssid, const char *password, char *
     char buf[2048];
     size_t len = 0;
     bool sent = false;
-    uint64_t end = now_ms() + 40000;
+    uint64_t end = lm_now_ms() + 40000;
     int status = 0;
     bool exited = false;
-    while (!exited && now_ms() < end) {
+    while (!exited && lm_now_ms() < end) {
         struct pollfd p = { .fd = master, .events = POLLIN };
         int r = poll(&p, 1, 200);
         if (r > 0 && (p.revents & POLLIN)) {
@@ -1052,7 +1048,7 @@ static void items_update(struct app *a)
 static void refresh_battery(struct app *a)
 {
     a->nbats = read_batteries(power_root(), a->bats, MAX_BAT);
-    a->bat_at = now_ms();
+    a->bat_at = lm_now_ms();
     if (a->nbats > 0 && a->bats[0].system && a->bats[0].percent >= 0) {         /* a warning when it runs low */
         const struct battery *b = &a->bats[0];
         bool dis = !strcasecmp(b->status, "Discharging");
@@ -1105,14 +1101,14 @@ static void bt_battery_warnings(struct app *a)
 static void refresh_bt(struct app *a)
 {
     read_bt(&a->bt);
-    a->bt_at = now_ms();
+    a->bt_at = lm_now_ms();
     bt_battery_warnings(a);
 }
 
 static void refresh_net(struct app *a)
 {
     read_net(&a->net);
-    a->net_at = now_ms();
+    a->net_at = lm_now_ms();
 }
 
 /* ---- menus ------------------------------------------------------------------------------------------------------------------------ */
@@ -1480,8 +1476,17 @@ static int run_background(bool battery, bool network, bool bluetooth)
         rc = 0;                                                  /* nothing to show: no battery and no NetworkManager */
         goto out;
     }
+    int mon = -1;
+    pid_t mon_pid = -1;
+    bool net_stale = false;
+    if (network) {
+        const char *watch[] = { nmcli_program(), "monitor", NULL };
+        mon_pid = monitor_start(watch, &mon);
+    }
     for (;;) {
-        uint64_t now = now_ms();
+        uint64_t now = lm_now_ms();
+        if (monitor_heard(mon_pid, &mon))
+            net_stale = true;
         if (now - a.bat_at >= BAT_POLL_MS) {
             refresh_battery(&a);
             items_update(&a);
@@ -1490,7 +1495,8 @@ static int run_background(bool battery, bool network, bool bluetooth)
             refresh_bt(&a);
             items_update(&a);
         }
-        if (now - a.net_at >= NET_POLL_MS) {
+        if (now - a.net_at >= (mon >= 0 ? NET_WATCHED_MS : NET_POLL_MS) || (net_stale && now - a.net_at >= 1000)) {
+            net_stale = false;
             refresh_net(&a);
             items_update(&a);
         }

@@ -167,13 +167,6 @@ struct app {
     int menu_pid;
 };
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void msg(struct app *a, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void msg(struct app *a, const char *fmt, ...)
 {
@@ -181,7 +174,7 @@ static void msg(struct app *a, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(a->msg, sizeof(a->msg), fmt, ap);
     va_end(ap);
-    a->msg_until = now_ms() + 6000;
+    a->msg_until = lm_mono_ms() + 6000;
     a->win.redraw = true;
 }
 
@@ -579,7 +572,7 @@ static int run_cmd(char *const argv[], int timeout_ms, char **out)
     close(po[1]);
     size_t cap = 16384, len = 0;
     char *buf = malloc(cap);
-    int64_t t0 = now_ms();
+    int64_t t0 = lm_mono_ms();
     bool timed_out = false;
     for (;;) {
         struct pollfd pf = { po[0], POLLIN, 0 };
@@ -601,7 +594,7 @@ static int run_cmd(char *const argv[], int timeout_ms, char **out)
         } else if (r < 0 && errno != EINTR) {
             break;
         }
-        if (now_ms() - t0 > timeout_ms) {
+        if (lm_mono_ms() - t0 > timeout_ms) {
             timed_out = true;
             break;
         }
@@ -900,7 +893,7 @@ static void refresh(struct app *a)
     read_machine(a);
     read_procs(a);
     rebuild_procs(a, false);
-    a->next_refresh = now_ms() + REFRESH_MS;
+    a->next_refresh = lm_mono_ms() + REFRESH_MS;
     if (a->tab == T_LOGS)
         poll_desk_log(a);
     a->win.redraw = true;
@@ -932,7 +925,7 @@ static void send_signal(struct app *a, int sig, const char *what)
         msg(a, "%s %s (%d): %s", what, p->name, p->pid, errno == EPERM ? "not permitted (it belongs to another user)" : strerror(errno));
     else
         msg(a, "%s %s (%d)", what, p->name, p->pid);
-    a->next_refresh = now_ms() + 300;                                   /* show the result soon */
+    a->next_refresh = lm_mono_ms() + 300;                                   /* show the result soon */
 }
 
 static void renice(struct app *a, int delta)
@@ -947,7 +940,7 @@ static void renice(struct app *a, int delta)
         msg(a, "nice %s (%d): %s", p->name, p->pid, errno == EACCES || errno == EPERM ? "only root may raise the priority or change another user's process" : strerror(errno));
     else
         msg(a, "%s (%d) now has nice %d", p->name, p->pid, nv);
-    a->next_refresh = now_ms() + 300;
+    a->next_refresh = lm_mono_ms() + 300;
 }
 
 static void ask(struct app *a, enum confirm c)
@@ -1473,7 +1466,7 @@ static void paint(struct wlwin *w)
     if (a->ffocus || a->filter[0]) {
         wlwin_text(w, PAD, sy + 4, "Filter: ", 1, COL_DIM, 0);
         wltext_paint(w, PAD + 8 * LM_FONT_W, sy + 4, w->bw - 2 * PAD - 8 * LM_FONT_W, a->filter, a->ffocus, COL_TEXT, lm_theme.button_hover, COL_TEXT);
-    } else if (a->msg[0] && now_ms() < a->msg_until) {
+    } else if (a->msg[0] && lm_mono_ms() < a->msg_until) {
         wlwin_text(w, PAD, sy + 4, a->msg, 1, lm_theme.caution, w->bw - 2 * PAD);
     } else if (a->tab == T_PROCS) {
         snprintf(line, sizeof(line), "%d of %d processes%s%s   / filters   T end   K kill   S pause   R go on   U mine   C M P N sort   Tab services",
@@ -2055,10 +2048,10 @@ int main(int argc, char **argv)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     refresh(&a);
-    int64_t t0 = now_ms();
+    int64_t t0 = lm_mono_ms();
     (void)t0;
     while (a.win.running) {
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         int timeout = a.paused ? -1 : (int)LM_CLAMP(a.next_refresh - now, 0, 250);
         if (g_rail) {
             struct wlrail L;
@@ -2067,10 +2060,10 @@ int main(int argc, char **argv)
         }
         if (!wlwin_step(&a.win, timeout))
             break;
-        if (!a.paused && !a.logview && now_ms() >= a.next_refresh && a.confirm == C_NONE)
+        if (!a.paused && !a.logview && lm_mono_ms() >= a.next_refresh && a.confirm == C_NONE)
             refresh(&a);
-        else if (!a.paused && a.next_refresh <= now_ms())
-            a.next_refresh = now_ms() + REFRESH_MS;
+        else if (!a.paused && a.next_refresh <= lm_mono_ms())
+            a.next_refresh = lm_mono_ms() + REFRESH_MS;
     }
     wlwin_destroy(&a.win);
     return 0;

@@ -13,6 +13,7 @@
 
 #include "json.h"
 #include "md5.h"
+#include "util.h"
 
 #define HDR 20
 #define WAIT_MS 6000
@@ -164,19 +165,12 @@ void dv_packets_free(struct dv_packets *p)
 
 /* ---- the connection --------------------------------------------------------------------------------------------------- */
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* Waits for `events` on fd until the deadline; false when it passes or the caller wakes us. */
 static bool wait_fd(int fd, short events, int64_t deadline, int wake_fd)
 {
     for (;;) {
         struct pollfd p[2] = { { .fd = fd, .events = events }, { .fd = wake_fd, .events = POLLIN } };
-        int64_t left = deadline - now_ms();
+        int64_t left = deadline - lm_mono_ms();
         if (left <= 0)
             return false;
         int n = poll(p, wake_fd >= 0 ? 2 : 1, (int)left);
@@ -207,7 +201,7 @@ static int dial(const char *host, int port, int wake_fd, char *err, size_t errsz
         }
         if (connect(fd, a->ai_addr, a->ai_addrlen) == 0)
             break;
-        if (errno == EINPROGRESS && wait_fd(fd, POLLOUT, now_ms() + WAIT_MS, wake_fd)) {
+        if (errno == EINPROGRESS && wait_fd(fd, POLLOUT, lm_mono_ms() + WAIT_MS, wake_fd)) {
             socklen_t l = sizeof(e);
             if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &l) == 0 && e == 0)
                 break;
@@ -237,7 +231,7 @@ static bool send_bin(int fd, uint32_t session, uint32_t seq, int msg, const void
     m[15] = (uint8_t)(msg >> 8);
     put32(m + 16, (uint32_t)n);
     memcpy(m + HDR, body, n);
-    int64_t deadline = now_ms() + WAIT_MS;
+    int64_t deadline = lm_mono_ms() + WAIT_MS;
     while (done < total) {
         ssize_t k = send(fd, m + done, total - done, MSG_NOSIGNAL);
         if (k > 0)
@@ -281,7 +275,7 @@ static bool read_all(int fd, uint8_t *buf, size_t n, int64_t deadline, int wake_
 /* The next message: its id and its text (zeros and the line end taken off), to be freed. NULL when there is none. */
 static char *read_text(int fd, int *msg, int wake_fd)
 {
-    int64_t deadline = now_ms() + WAIT_MS;
+    int64_t deadline = lm_mono_ms() + WAIT_MS;
     uint8_t h[HDR];
     if (!read_all(fd, h, HDR, deadline, wake_fd))
         return NULL;

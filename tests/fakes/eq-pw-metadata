@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # A fake `pw-metadata` for the equalizer's follower: the default sink is $FAKE_EQ_SINK, the "filters" metadata is kept in the file $FAKE_EQ_META.
-import json, os, sys
+import json, os, sys, time
 
 args = sys.argv[1:]
 path = os.environ.get('FAKE_EQ_META', '')
@@ -12,9 +12,29 @@ except (OSError, ValueError):
 def line(i, k, v):
     print("update: id:%s key:'%s' value:'%s' type:'Spa:String:JSON'" % (i, k, v))
 
-if args[:2] == ['-n', 'default']:
-    if os.environ.get('FAKE_EQ_SINK'):
-        line(0, 'default.audio.sink', json.dumps({'name': os.environ['FAKE_EQ_SINK']}))
+# $FAKE_EQ_SINK_FILE: the default sink's name is in that file, and `-m` goes on and says a line whenever it changes
+named = os.environ.get('FAKE_EQ_SINK_FILE')
+
+def sink():
+    if named:
+        with open(named) as f:
+            return f.read().strip()
+    return os.environ.get('FAKE_EQ_SINK')
+
+if args == ['-m', '-n', 'default'] and named:
+    seen = None
+    while True:
+        if sink() != seen:
+            seen = sink()
+            line(0, 'default.audio.sink', json.dumps({'name': seen}))
+            sys.stdout.flush()
+        time.sleep(0.1)
+elif args[:2] == ['-n', 'default']:
+    if named:
+        with open(named + '.asked', 'a') as f:
+            f.write('asked\n')
+    if sink():
+        line(0, 'default.audio.sink', json.dumps({'name': sink()}))
 elif args[:2] == ['-n', 'filters'] and path:
     rest = args[2:]
     if not rest:

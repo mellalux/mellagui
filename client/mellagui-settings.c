@@ -703,7 +703,6 @@ static void build_keyboard(struct app *a, int x, int y, int w)
     add(a, W_TEXT, (struct rect){ x, y, w, 48 }, "Try it:");
 }
 
-static struct widget *add_radio(struct app *a, int x, int y, int w, const char *text, const char *key, const char *arg, bool on);
 
 /* A password field: label on the left, the masked field on the right; `field` indexes a->pw. */
 static void add_pass(struct app *a, int x, int y, int w, const char *label, int field)
@@ -1904,7 +1903,6 @@ static void build_font(struct app *a, int x, int y, int w)
     }
 }
 
-static void dock_flush(struct app *a);
 
 static void metric_flush(struct app *a)
 {

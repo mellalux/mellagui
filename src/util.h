@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define LM_MIN(a, b) ((a) < (b) ? (a) : (b))
 #define LM_MAX(a, b) ((a) > (b) ? (a) : (b))
@@ -287,5 +288,13 @@ static inline void lm_region_intersect_rect(struct lm_region *r, const struct lm
     r->n = k;
 }
 
+/* CLOCK_MONOTONIC in milliseconds, signed for arithmetic with differences; lm_now_ms() (loop.h) is the unsigned one. Header only, for the
+ * programs that do not link the loop. */
+static inline int64_t lm_mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 #endif

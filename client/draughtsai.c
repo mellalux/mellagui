@@ -1,5 +1,6 @@
 /* draughtsai.c - the search and the evaluation of the draughts game: see draughtsai.h. */
 #include "draughtsai.h"
+#include "util.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -32,13 +33,6 @@ struct drai {
     const uint64_t *game;
     int ngame;
 };
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static uint64_t mv_id(const struct dr_move *m)
 {
@@ -173,7 +167,7 @@ static bool time_up(struct drai *a)
     if (a->stopped)
         return true;
     if ((a->nodes & 1023) == 0) {
-        if (__atomic_load_n(&a->stop, __ATOMIC_RELAXED) || (a->lim.time_ms > 0 && now_ms() >= a->deadline) ||
+        if (__atomic_load_n(&a->stop, __ATOMIC_RELAXED) || (a->lim.time_ms > 0 && lm_mono_ms() >= a->deadline) ||
             (a->lim.nodes > 0 && a->nodes >= a->lim.nodes))
             a->stopped = true;
     }
@@ -348,7 +342,7 @@ int drai_search(struct drai *a, const struct dr_pos *pos, const uint64_t *hist, 
     a->stop = 0;
     a->stopped = false;
     a->nodes = 0;
-    a->t0 = now_ms();
+    a->t0 = lm_mono_ms();
     a->deadline = a->t0 + lim->time_ms;
     a->game = hist;
     a->ngame = hist ? nhist : 0;
@@ -364,7 +358,7 @@ int drai_search(struct drai *a, const struct dr_pos *pos, const uint64_t *hist, 
     if (n == 1 && !(lim->flags & DRAI_PLAIN) && lim->depth == 0) {
         res->depth = 1;                                     /* the only move: no need to think */
         res->score = drai_eval(pos);
-        res->time_ms = (int)(now_ms() - a->t0);
+        res->time_ms = (int)(lm_mono_ms() - a->t0);
         return 0;
     }
     int maxd = lim->depth > 0 ? lim->depth : DRAI_MAXPLY - 8;
@@ -383,7 +377,7 @@ int drai_search(struct drai *a, const struct dr_pos *pos, const uint64_t *hist, 
         res->score = v;
         res->depth = d;
         res->nodes = a->nodes;
-        res->time_ms = (int)(now_ms() - a->t0);
+        res->time_ms = (int)(lm_mono_ms() - a->t0);
         if (info)
             info(res, ud);
         if (a->stopped)
@@ -392,11 +386,11 @@ int drai_search(struct drai *a, const struct dr_pos *pos, const uint64_t *hist, 
             if (lim->depth == 0 && d >= DRAI_WIN - (v > 0 ? v : -v) + 2)
                 break;                                      /* the end is seen: deeper finds nothing new */
         }
-        if (lim->time_ms > 0 && now_ms() - a->t0 > lim->time_ms * 45 / 100)
+        if (lim->time_ms > 0 && lm_mono_ms() - a->t0 > lim->time_ms * 45 / 100)
             break;                                          /* a new depth would not finish */
     }
     res->nodes = a->nodes;
-    res->time_ms = (int)(now_ms() - a->t0);
+    res->time_ms = (int)(lm_mono_ms() - a->t0);
     return 0;
 }
 

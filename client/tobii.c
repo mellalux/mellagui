@@ -1,4 +1,5 @@
 #include "tobii.h"
+#include "util.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -118,13 +119,6 @@ static struct {
     uint32_t seq;
 } T = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
-static int64_t now_ms(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
-}
-
 static void set_status(enum tobii_status st)
 {
     pthread_mutex_lock(&T.lock);
@@ -168,7 +162,7 @@ static void feed(const uint8_t *p, size_t n)
 /* Once a second: the rate. A second without a single frame = the tracker is silent. */
 static void count_rate(void)
 {
-    int64_t t = now_ms();
+    int64_t t = lm_mono_ms();
     if (t - T.frames_since < 1000)
         return;
     pthread_mutex_lock(&T.lock);
@@ -261,17 +255,17 @@ static void stream(int fd)
         return;
     T.len = 0;
     T.frames = 0;
-    T.frames_since = now_ms();
+    T.frames_since = lm_mono_ms();
     int64_t last = T.frames_since;
     static uint8_t buf[16384];
     while (!atomic_load(&T.quit)) {
         int n = bulk(fd, EP_IN, buf, sizeof(buf), 200);
         if (n > 0) {
             feed(buf, (size_t)n);
-            last = now_ms();
+            last = lm_mono_ms();
         } else if (n < 0 && errno != ETIMEDOUT) {
             break;
-        } else if (now_ms() - last > 5000) {
+        } else if (lm_mono_ms() - last > 5000) {
             break;                              /* start over */
         }
         count_rate();

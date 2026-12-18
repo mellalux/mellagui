@@ -265,13 +265,6 @@ static void launch_sibling(const char *name)
 
 /* ---- settings -------------------------------------------------------------------------------------------------------------- */
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void send_set(struct app *a, const char *key, const char *value)
 {
     if (a->settings)
@@ -386,7 +379,7 @@ static void drag_to(struct app *a, double x, bool force)
     else
         a->mic = v;
     a->win.redraw = true;
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     if (force || now - a->last_send_ms >= 90) {                 /* (every change runs pactl in the compositor: not a hundred a second) */
         send_int(a, item == I_VOL ? "sink-volume" : "source-volume", v);
         a->last_send_ms = now;

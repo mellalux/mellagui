@@ -611,13 +611,6 @@ struct app {
     long long msg_until, next_refresh, next_sample, next_errs, next_page, next_ai;
 };
 
-static long long now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void msg(struct app *a, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void msg(struct app *a, const char *fmt, ...)
 {
@@ -625,7 +618,7 @@ static void msg(struct app *a, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(a->msg, sizeof(a->msg), fmt, ap);
     va_end(ap);
-    a->msg_until = now_ms() + 9000;
+    a->msg_until = lm_mono_ms() + 9000;
     a->win.redraw = true;
 }
 
@@ -1168,7 +1161,7 @@ static void job_start(struct app *a)
         l->pid = pid;
         l->fd = po[0];
         l->len = 0;
-        l->t0 = now_ms();
+        l->t0 = lm_mono_ms();
         struct epoll_event ev = { .events = EPOLLIN, .data.u32 = (uint32_t)n };
         epoll_ctl(a->epfd, EPOLL_CTL_ADD, po[0], &ev);
     }
@@ -1208,7 +1201,7 @@ static void lane_poll(struct app *a, struct lane *l)
             eof = true;
         break;
     }
-    bool late = now_ms() - l->t0 > l->run.timeout_ms;
+    bool late = lm_mono_ms() - l->t0 > l->run.timeout_ms;
     if (!eof && !late)
         return;
     close(l->fd);
@@ -1887,19 +1880,19 @@ static void build_alerts(struct app *a)
 static void queue_refresh(struct app *a)
 {
     const char *sc = prog("MELLAGUI_SYSTEMCTL", "systemctl");
-    if (now_ms() >= a->next_files) {
+    if (lm_mono_ms() >= a->next_files) {
         JOB(a, J_FILES, "", 15000, sc, "list-unit-files", "--type=service,socket", "--no-legend", "--no-pager");
-        a->next_files = now_ms() + FILES_MS;
+        a->next_files = lm_mono_ms() + FILES_MS;
     }
     JOB(a, J_UNITS, "", 15000, sc, "list-units", "--type=service,socket", "--all", "--no-legend", "--plain", "--no-pager", "--full");
-    a->next_refresh = now_ms() + REFRESH_MS;
+    a->next_refresh = lm_mono_ms() + REFRESH_MS;
 }
 
 static void queue_errs(struct app *a)
 {
     JOB(a, J_ERRS, "", 20000, prog("MELLAGUI_JOURNALCTL", "journalctl"), "-b", "-p", "err", "-q", "--no-pager", "-o", "json", "--output-fields=PRIORITY",
         "-n", "1000");
-    a->next_errs = now_ms() + 60000;
+    a->next_errs = lm_mono_ms() + 60000;
 }
 
 static void queue_log(struct app *a)
@@ -1995,7 +1988,7 @@ static int service_ports(const struct app *a, const struct entry *e, int *out)
 
 static void queue_page(struct app *a)
 {
-    a->next_page = now_ms() + REFRESH_MS;
+    a->next_page = lm_mono_ms() + REFRESH_MS;
     if (a->page == P_SERVICE) {
         config_list(a);
         const struct entry *e = cur_entry(a);
@@ -2358,7 +2351,6 @@ static void still_busy(struct app *a)
 {
     msg(a, "%s", "The helper is still busy with the last request: try again in a moment");
 }
-
 
 /* ---- software updates (apt) -------------------------------------------------------------------------------------------------- */
 
@@ -3448,7 +3440,6 @@ static int fm_options(const struct srv_field *f, char labels[4][24])
 }
 
 /* The form of the open page: its drop-in file is read (it is ours, readable by everybody) and what the system's own files say is kept for the hints. */
-static char *file_text(const char *path, size_t *n);
 
 static void fm_load(struct app *a)
 {
@@ -3590,8 +3581,6 @@ static void steps_clear(struct app *a, int side)
     while (a->nhist[side])
         step_free(a->hist[side][--a->nhist[side]]);
 }
-
-static char *file_text(const char *path, size_t *n);
 
 /* A new step was taken: it can be undone, and what had been undone cannot be done again any more. */
 static void step_done_new(struct app *a, struct step *s)
@@ -4348,7 +4337,7 @@ static void open_guard(struct app *a, const char *path, const char *seconds)
 {
     a->confirm = C_GUARD;
     a->card_hover = a->card_down = -1;
-    a->guard_until = now_ms() + LM_CLAMP(atoi(seconds), 1, 3600) * 1000LL;
+    a->guard_until = lm_mono_ms() + LM_CLAMP(atoi(seconds), 1, 3600) * 1000LL;
     snprintf(a->guard_path, sizeof(a->guard_path), "%.255s", path);
     a->msg[0] = 0;
 }
@@ -8096,7 +8085,7 @@ static void paint_card(struct app *a)
             snprintf(l2, sizeof(l2), "%s", a->login_why), c2 = lm_theme.error;
         labels[1] = "Log in";
     } else if (a->confirm == C_GUARD) {
-        long long left = (a->guard_until - now_ms() + 999) / 1000;
+        long long left = (a->guard_until - lm_mono_ms() + 999) / 1000;
         snprintf(title, sizeof(title), "Keep this change?");
         snprintf(l1, sizeof(l1), "%s is in use.", a->guard_path);
         snprintf(l2, sizeof(l2), "If you do nothing, the old file comes back in %lld s.", LM_MAX(left, 0));
@@ -8455,7 +8444,7 @@ static void paint(struct wlwin *w)
     case P_SVCS: hint = "Click a service to open its page   Ctrl+F filter"; break;
     default: hint = "Up / Down: the sidebar   Ctrl+R read again   Ctrl+Q close"; break;
     }
-    if (a->msg[0] && now_ms() < a->msg_until)
+    if (a->msg[0] && lm_mono_ms() < a->msg_until)
         wlwin_text(w, 10, bottom + 4, a->msg, 1, lm_theme.caution, w->bw - 20);
     else
         wlwin_text(w, 10, bottom + 4, !a->units_ready || a->action_busy || (a->page == P_LOGS && a->log_loading) ? "Working ..." : hint, 1, COL_DIM,
@@ -8702,7 +8691,7 @@ static void dump(struct app *a)
         fprintf(f, "side top=%d total=%d rows=%d\n", side.top, side.n, side.vis);
         fprintf(f, "ways hx=%d cols=%d vis=%d\n", ways.top, ways.n, ways.vis);
     }
-    fprintf(f, "msg=%s\n", a->msg[0] && now_ms() < a->msg_until ? a->msg : "");
+    fprintf(f, "msg=%s\n", a->msg[0] && lm_mono_ms() < a->msg_until ? a->msg : "");
     fprintf(f, "ok\n");
     fclose(f);
     rename(tmp, path);
@@ -10335,10 +10324,10 @@ int main(int argc, char **argv)
     wlclip_attach(&a.clip, &a.win);
     queue_refresh(&a);
     queue_errs(&a);
-    a.next_sample = now_ms() + 1000;
+    a.next_sample = lm_mono_ms() + 1000;
     while (a.win.running) {
         job_start(&a);
-        long long now = now_ms();
+        long long now = lm_mono_ms();
         long long next = LM_MIN(a.next_sample, a.next_refresh);
         if (a.page == P_SERVICE || a.page == P_HOST)
             next = LM_MIN(next, a.next_page);
@@ -10364,7 +10353,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < N_LANES; i++)
             lane_poll(&a, &a.lane[i]);
         srvsess_poll(&a.sess, sess_event, &a);
-        now = now_ms();
+        now = lm_mono_ms();
         if (now >= a.next_drafts && !a.action_busy && a.confirm != C_GUARD) {
             a.next_drafts = now + 400;
             if (srv_drafts_poll(&a.drafts)) {

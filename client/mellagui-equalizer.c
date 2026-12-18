@@ -93,13 +93,6 @@ static uint32_t meter_colour(double t)
 
 static double band_hue(int item) { return eqspec_band_hue(item == I_PRE ? -1 : item); }
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 static void say(struct app *a, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -109,7 +102,7 @@ static void say(struct app *a, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(a->msg, sizeof(a->msg), fmt, ap);
     va_end(ap);
-    a->msg_ms = now_ms();
+    a->msg_ms = lm_mono_ms();
     a->win.redraw = true;
 }
 
@@ -300,7 +293,7 @@ static void users_read(struct app *a) { a->nuser = eq_user_list(a->user, EQ_USER
 /* something about the sound changed: the filter gets it, the file follows in a moment */
 static void changed(struct app *a)
 {
-    a->save_at = now_ms() + 400;
+    a->save_at = lm_mono_ms() + 400;
     if (a->e.enabled)
         eq_engine_apply(&a->e);
     a->win.redraw = true;
@@ -410,7 +403,7 @@ static void disco_toggle(struct app *a)
         a->disco_on = a->e.disco;
         say(a, a->e.disco ? "The disco ball hangs on the screen" : "The disco ball could not be started");
     }
-    a->save_at = now_ms();
+    a->save_at = lm_mono_ms();
     a->win.redraw = true;
 }
 
@@ -733,7 +726,7 @@ static void paint(struct wlwin *w)
             status = "On, but the filter is not running yet";
         else
             status = "On: all the sound of this computer goes through the equalizer";
-        bool msg = a->msg[0] && now_ms() - a->msg_ms < 5000;
+        bool msg = a->msg[0] && lm_mono_ms() - a->msg_ms < 5000;
         wlwin_text(w, PAD, fy + 2, msg ? a->msg : status, 1, msg ? lm_theme.text_bright : lm_theme.text_dim, w->bw - 2 * PAD);
         if (!msg) {
             const char *keys = "Arrows: change a band   0: level it   Page Up / Down: presets   Space: on / off   + / -: volume   M: mute   [ ]: balance   , .: width   O: mono   D: disco";
@@ -890,7 +883,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 press(a, h, args[1].u);
         } else if (a->drag >= 0) {
             if (a->drag != I_VOL && a->drag != I_BAL && a->drag != I_WIDTH)
-                a->save_at = now_ms();
+                a->save_at = lm_mono_ms();
             a->drag = -1;
             w->redraw = true;
         }
@@ -1072,7 +1065,7 @@ static void spectrum_tick(struct app *a, int64_t now)
 
 static void tick(struct app *a)
 {
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     eq_engine_tick();
     spectrum_tick(a, now);
     if (a->save_at && now >= a->save_at) {

@@ -252,7 +252,6 @@ static int render(uint32_t *px, int w, int h, double angle, double t, const doub
     return flashing;
 }
 
-
 /* ================================================================ the colours of the theme and of the screen ================================================================ */
 
 static void theme_palette(struct app *a)
@@ -542,13 +541,6 @@ static int selftest(void)
     return bad ? 1 : 0;
 }
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 int main(int argc, char **argv)
 {
     if (argc > 1 && !strcmp(argv[1], "--selftest"))
@@ -594,10 +586,10 @@ int main(int argc, char **argv)
     a.speed = 1.0;
     theme_palette(&a);
     a.spec = eqspec_start();
-    a.last_ms = now_ms();
+    a.last_ms = lm_mono_ms();
     a.win.redraw = true;
     while (!g_end && wlwin_step(&a.win, 40)) {
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         double dt = (now - a.last_ms) / 1000.0;
         if (dt < 0.033)
             continue;

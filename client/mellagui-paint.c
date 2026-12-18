@@ -4373,10 +4373,6 @@ static void mask_delete(struct app *a)
 
 static void layer_toggle(struct app *a, int i);
 static void prompt_open(struct app *a, enum prompt p, const char *initial);
-static void mask_add(struct app *a);
-static void mask_edit_toggle(struct app *a);
-static void mask_apply(struct app *a);
-static void mask_delete(struct app *a);
 
 /* ---- groups: what the panel does with them ------------------------------------------------------------------------------------------- */
 
@@ -7282,7 +7278,6 @@ static void ask_canvas(struct app *a)
     a->canvas_fill_bg = false;
 }
 
-static void new_from_clipboard(struct app *a);
 
 /* ---- the open pictures: tabs ------------------------------------------------------------------------------------------------------- */
 

@@ -16,6 +16,7 @@
 
 #include "draughts.h"
 #include "draughtsai.h"
+#include "util.h"
 
 static int passed, failed;
 
@@ -341,13 +342,6 @@ static void *stop_later(void *arg)
     return NULL;
 }
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void test_search(void)
 {
     struct drai *ai = drai_new(16);
@@ -426,16 +420,16 @@ static void test_search(void)
     struct stopper st = { ai, 200 };
     pthread_t th;
     pthread_create(&th, NULL, stop_later, &st);
-    int64_t t0 = now_ms();
+    int64_t t0 = lm_mono_ms();
     drai_search(ai, &p, NULL, 0, &lim, &r, NULL, NULL);
-    int64_t took = now_ms() - t0;
+    int64_t took = lm_mono_ms() - t0;
     pthread_join(th, NULL);
     CHECK(r.has && took < 600, "a stop ends the search (%lld ms)", (long long)took);
     /* the time limit */
     lim = (struct drai_limits){ .time_ms = 150 };
-    t0 = now_ms();
+    t0 = lm_mono_ms();
     drai_search(ai, &p, NULL, 0, &lim, &r, NULL, NULL);
-    took = now_ms() - t0;
+    took = lm_mono_ms() - t0;
     CHECK(r.has && took < 450 && r.depth >= 4, "150 ms is kept (%lld ms, depth %d)", (long long)took, r.depth);
     /* a search repeats */
     lim = (struct drai_limits){ .depth = 7, .noise = 30, .seed = 7 };

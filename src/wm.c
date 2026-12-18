@@ -101,7 +101,6 @@ void frame_info(const struct lm_wm *wm, const struct lm_window *w, struct lm_fra
         f->pressed = wm->press_bits;
 }
 
-void move_to_workspace(struct lm_wm *wm, struct lm_window *w, int ws);
 struct lm_rect output_panel_rect(const struct lm_output *o)
 {
     return lm_rect_make(o->x, o->y, o->width, LM_PANEL_HEIGHT);

@@ -340,27 +340,6 @@ char *tp_release(struct termpanel *p)
     return t->sel_active ? term_selection_text(t) : NULL;
 }
 
-void tp_wheel(struct termpanel *p, double travel, int x, int y, uint32_t mods)
-{
-    if (!tp_running(p) || travel == 0)
-        return;
-    struct term *t = &p->t;
-    term_modes_check(&p->io);
-    if ((p->io.m.mouse & MOUSE_ON) && !(mods & LM_MOD_SHIFT)) {         /* a program that watches the mouse scrolls its own view */
-        int col, row;
-        cell_at(p, x, y, &col, &row);
-        term_wheel(&p->io, &p->wheel_acc, travel, col, row, mods);
-    } else if (!t->alt_active) {
-        int lines = (int)(travel / 15.0 * 3.0);
-        if (!lines)
-            lines = travel > 0 ? 1 : -1;
-        t->view_off = LM_CLAMP(t->view_off - lines, 0, t->sb_count);
-    } else {
-        const char *s = travel > 0 ? "\033[B\033[B\033[B" : "\033[A\033[A\033[A";
-        term_write(p->io.pty, s, strlen(s));
-    }
-}
-
 /* ---- following the folder ------------------------------------------------------------------------------------------------- */
 
 /* UTF-8 without control characters: nothing a shell's line editor could take for a key. */

@@ -45,9 +45,6 @@
 #define COL_CONTENT_BG (lm_theme.content)
 #define COL_TEXT_ACTIVE (lm_theme.title_text)
 #define COL_TEXT_IDLE (lm_theme.title_text_idle)
-#define COL_BTN_HOVER (lm_theme.title_button_hover)
-#define COL_BTN_PRESSED (lm_theme.title_button_pressed)
-#define COL_BTN_CLOSE (lm_theme.title_button_close)
 #define COL_PANEL (lm_theme.background)
 #define COL_PANEL_BTN (lm_theme.button)
 #define COL_PANEL_HOVER (lm_theme.button_hover)
@@ -3086,7 +3083,6 @@ bool lm_render_snapshot(struct lm_renderer *r, const struct lm_scene_item *items
     return true;
 }
 
-static struct out_state *state_of(struct lm_output *out);
 
 /* ---- screenshot feedback ------------------------------------------------------------------------ */
 
@@ -3439,7 +3435,6 @@ static bool draw_output(struct lm_renderer *r, struct out_state *st, bool force)
     return true;
 }
 
-static uint32_t *gl_capture(struct lm_renderer *r, struct out_state *st, const struct lm_rect *clip, int *w, int *h);
 
 uint32_t *lm_render_capture(struct lm_renderer *r, const struct lm_rect *rect, int *w, int *h)
 {

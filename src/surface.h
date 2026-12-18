@@ -178,8 +178,6 @@ bool lm_surface_accepts_input(const struct lm_surface *s, double sx, double sy);
  * (and seat, for the cursor surface) after a frame was presented.
  */
 void lm_surface_send_frame_done(struct lm_surface *root, uint32_t time_ms);
-/* Any latched frame callback pending in the tree? */
-bool lm_surface_tree_wants_frame(struct lm_surface *root);
 
 /*
  * Tell the surface tree which outputs it is currently visible on; surface.c

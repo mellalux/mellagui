@@ -13,6 +13,7 @@
 
 #include "ffpipe.h"
 #include "img.h"
+#include "util.h"
 #include <poll.h>
 
 struct ffaudio {
@@ -32,13 +33,6 @@ static const struct {
     { "aplay", { "aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", "48000", "-c", "2", NULL } },
 };
 #define N_PLAYERS ((int)(sizeof(g_players) / sizeof(g_players[0])))
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static bool in_path(const char *prog)
 {
@@ -179,7 +173,7 @@ struct ffaudio *ffaudio_start(const char *path, uint64_t start_ms, int player, c
     }
     a->ff = fpid;
     a->player = ppid;
-    a->t0 = now_ms();
+    a->t0 = lm_mono_ms();
     return a;
 }
 
@@ -195,7 +189,7 @@ int ffaudio_alive(struct ffaudio *a, bool *quick)
         return 1;
     a->reaped_player = true;
     if (quick)
-        *quick = now_ms() - a->t0 < 2000 && !(r > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0);      /* gave up at once: no sound server */
+        *quick = lm_mono_ms() - a->t0 < 2000 && !(r > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0);      /* gave up at once: no sound server */
     return 0;
 }
 
@@ -252,9 +246,9 @@ static char *capture(char *const argv[], bool from_stdout, size_t cap, size_t *l
     }
     char *buf = malloc(cap + 1);
     size_t n = 0;
-    int64_t end = now_ms() + 10000;
+    int64_t end = lm_mono_ms() + 10000;
     while (buf) {
-        int left = (int)(end - now_ms());
+        int left = (int)(end - lm_mono_ms());
         if (left <= 0)
             break;
         struct pollfd p = { .fd = pp[0], .events = POLLIN };

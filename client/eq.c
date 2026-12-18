@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "eq.h"
+#include "util.h"
 
 const int eq_freq[EQ_BANDS] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
 
@@ -493,13 +494,6 @@ static struct eq g_last;
 static int g_node, g_sent, g_fails;
 static int64_t g_lookup_ms;
 
-static int64_t mono_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 int eq_engine_pid(void)
 {
     char path[PATH_MAX];
@@ -824,10 +818,10 @@ static bool run_capture(const char *const argv[], char *out, size_t n, int ms)
     }
     close(fds[1]);
     size_t len = 0;
-    int64_t end = mono_ms() + ms;
+    int64_t end = lm_mono_ms() + ms;
     bool eof = false;
     while (!eof) {
-        int left = (int)(end - mono_ms());
+        int left = (int)(end - lm_mono_ms());
         if (left <= 0)
             break;
         struct pollfd p = { .fd = fds[0], .events = POLLIN };
@@ -906,7 +900,7 @@ static void apply_now(void)
     if (g_apply > 0)
         return;
     if (!g_node) {
-        int64_t now = mono_ms();
+        int64_t now = lm_mono_ms();
         if (now - g_lookup_ms < 300)
             return;
         g_lookup_ms = now;

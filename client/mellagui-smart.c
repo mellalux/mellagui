@@ -72,6 +72,7 @@
 #include "wlrail.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "loop.h"
 
 #define HEAD_H 50
 #define FOOT_H 30
@@ -283,16 +284,9 @@ static void copy(char *dst, size_t n, const char *src)
     snprintf(dst, n, "%.*s", (int)n - 1, src);
 }
 
-static uint64_t mono_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
-}
-
 static bool now_stale(uint64_t at)
 {
-    return mono_ms() - at >= LAN_STALE_MS;
+    return lm_now_ms() - at >= LAN_STALE_MS;
 }
 
 static bool in(double px, double py, struct box b)
@@ -321,7 +315,7 @@ static void set_msg(struct app *a, bool err, const char *fmt, ...)
 static bool lan_lookup(struct app *a, const char *id, struct lanent *out)
 {
     bool found = false;
-    uint64_t now = mono_ms();
+    uint64_t now = lm_now_ms();
     pthread_mutex_lock(&a->lan_lock);
     for (int i = 0; i < a->nlan && !found; i++)
         if (!strcmp(a->lan[i].id, id) && (a->lan[i].at == UINT64_MAX || now - a->lan[i].at < LAN_STALE_MS)) {
@@ -369,7 +363,7 @@ static void *scanner(void *arg)
             continue;
         }
         for (int i = 0; i < n; i++)
-            lan_note(a, found[i].id, found[i].ip, found[i].version, mono_ms());
+            lan_note(a, found[i].id, found[i].ip, found[i].version, lm_now_ms());
     }
     return NULL;
 }
@@ -394,9 +388,9 @@ static void *lan_reader(void *arg)
     struct app *a = arg;
     static char json[2048];
     for (;;) {
-        uint64_t until = mono_ms() + (uint64_t)a->read_ms;
+        uint64_t until = lm_now_ms() + (uint64_t)a->read_ms;
         bool kick = false;
-        while (!kick && mono_ms() < until) {
+        while (!kick && lm_now_ms() < until) {
             struct timespec ts = { .tv_nsec = 100 * 1000000 };
             nanosleep(&ts, NULL);
             pthread_mutex_lock(&a->lan_lock);
@@ -435,10 +429,10 @@ static void *lan_reader(void *arg)
             if (i < a->nread && !strcmp(a->read[i].id, id)) {
                 struct lanread *r = &a->read[i];
                 if (ok) {
-                    if (strcmp(r->json, json) || r->at == 0 || mono_ms() - r->at >= LAN_VALUE_MS)
+                    if (strcmp(r->json, json) || r->at == 0 || lm_now_ms() - r->at >= LAN_VALUE_MS)
                         a->read_changed = true;
                     copy(r->json, sizeof(r->json), json);
-                    r->at = mono_ms();
+                    r->at = lm_now_ms();
                     r->fails = r->skip = 0;
                     a->lan_reads++;
                 } else {
@@ -695,7 +689,7 @@ static struct tuya_dev *find_dev(struct app *a, const char *id)
 
 static void apply_holds(struct app *a)
 {
-    uint64_t now = mono_ms();
+    uint64_t now = lm_now_ms();
     for (int i = 0; i < MAX_HOLD; i++) {
         struct hold *h = &a->hold[i];
         if (!h->dev[0] || h->until <= now) {
@@ -726,7 +720,7 @@ static double slider_shown(const struct app *a, struct tuya_dev *d, const struct
         return dp->num;
     if (a->dragging && !strcmp(a->drag_dev, d->id) && !strcmp(a->drag_code, dp->code))
         return dp->num;
-    uint64_t now = mono_ms();
+    uint64_t now = lm_now_ms();
     for (int i = 0; i < MAX_HOLD; i++)
         if (a->hold[i].until > now && !strcmp(a->hold[i].dev, d->id) && !strcmp(a->hold[i].code, dp->code))
             return dp->num;
@@ -736,7 +730,7 @@ static double slider_shown(const struct app *a, struct tuya_dev *d, const struct
 /* What the devices said themselves in this network goes over the cloud's values (the window's list). */
 static void lan_values_apply(struct app *a)
 {
-    uint64_t now = mono_ms();
+    uint64_t now = lm_now_ms();
     pthread_mutex_lock(&a->lan_lock);
     a->read_changed = false;
     for (int i = 0; i < a->nread; i++) {
@@ -749,7 +743,6 @@ static void lan_values_apply(struct app *a)
 }
 
 static void hold_value(struct app *a, struct tuya_dev *d, const struct tuya_dp *dp);
-static struct tuya_dev *find_dev(struct app *a, const char *id);
 
 /* Tells the device the data point's value as it is now in the window's list. */
 static void send_value(struct app *a, struct tuya_dev *d, struct tuya_dp *dp)
@@ -786,8 +779,8 @@ static void hold_value(struct app *a, struct tuya_dev *d, const struct tuya_dp *
     h->b = dp->b;
     h->num = dp->num;
     copy(h->str, sizeof(h->str), dp->str);
-    h->until = mono_ms() + HOLD_MS;
-    a->poll_at = mono_ms() + 1500;
+    h->until = lm_now_ms() + HOLD_MS;
+    a->poll_at = lm_now_ms() + 1500;
     a->win.redraw = true;
 }
 
@@ -830,10 +823,10 @@ static void run_scene(struct app *a, const char *id)
         hold_value(a, d, dp);
     }
     copy(a->ran_id, sizeof(a->ran_id), s->id);
-    a->ran_until = mono_ms() + 1500;
+    a->ran_until = lm_now_ms() + 1500;
     set_msg(a, false, "Running %s...", s->name);
-    a->msg_until = mono_ms() + 20000;
-    a->poll_at = mono_ms() + 2500;
+    a->msg_until = lm_now_ms() + 20000;
+    a->poll_at = lm_now_ms() + 2500;
 }
 
 /* ---- what a device shows ------------------------------------------------------------------------------------------------------------------ */
@@ -1714,7 +1707,7 @@ static double ease_out(double t)
  * [windows] animation-ms. `a->card[i]` and the controls of the card were laid out at their final places; this moves them by what is left of the slide. */
 static void card_slide(struct app *a, int first_ctl)
 {
-    uint64_t now = mono_ms();
+    uint64_t now = lm_now_ms();
     static int env_ms = -2;                                     /* $MELLAGUI_SMART_ANIM_MS: the slide's time for the tests */
     if (env_ms == -2) {
         const char *e = getenv("MELLAGUI_SMART_ANIM_MS");
@@ -2505,7 +2498,7 @@ static void refresh(struct app *a)
 {
     if (!a->poll_busy && push_job(a, J_POLL, NULL, NULL, NULL)) {
         a->poll_busy = true;
-        a->poll_at = mono_ms() + (uint64_t)a->poll_ms;
+        a->poll_at = lm_now_ms() + (uint64_t)a->poll_ms;
     }
     a->win.redraw = true;
 }
@@ -2687,8 +2680,6 @@ static void editor_slide(struct app *a, const struct ctl *c)
     snprintf(v, sizeof(v), "%.0f", slider_value(a, c));
     scene_act_set(&a->sed.s, a->dev[c->dev].id, a->dev[c->dev].dp[c->dp].code, v);
 }
-
-static void rules_changed(struct app *a);
 
 /* The buttons of a scene's view. */
 static void scene_view_press(struct app *a, const char *v)
@@ -3387,7 +3378,7 @@ static void apply_results(struct app *a)
     r = a->res;
     memset(&a->res, 0, sizeof(a->res));
     pthread_mutex_unlock(&a->lock);
-    uint64_t now = mono_ms();
+    uint64_t now = lm_now_ms();
     if (r.have_msg && (r.msg[0] || (now >= a->msg_until && (!a->msg_err || r.have_devs))))
         set_msg(a, r.msg_err, "%s", r.msg);
     if (r.have_scene) {
@@ -3530,7 +3521,7 @@ static void price_card_toggle(struct app *a)
 
 static void tick(struct app *a)
 {
-    uint64_t now = mono_ms();
+    uint64_t now = lm_now_ms();
     if (!a->price_ms || now - a->price_ms >= 2000) {             /* the prices (only while a price rule or the form wants them) and the card */
         a->price_ms = now;
         bool want = a->ed.open && a->ed.kind == 3;
@@ -3832,7 +3823,6 @@ static int cmd_feeder(void)
 }
 
 static int cmd_set(const char *id, const char *code, const char *value);
-
 
 static int cmd_set(const char *id, const char *code, const char *value)
 {
@@ -4324,7 +4314,7 @@ int main(int argc, char **argv)
     if (logged_in) {
         a.view = V_DEVICES;
         a.poll_busy = push_job(&a, J_LOAD, NULL, NULL, NULL);
-        a.poll_at = mono_ms() + (uint64_t)a.poll_ms;
+        a.poll_at = lm_now_ms() + (uint64_t)a.poll_ms;
     }
     while (a.win.running) {
         tick(&a);

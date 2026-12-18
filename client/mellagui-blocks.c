@@ -103,7 +103,6 @@ enum {
 #define FAST_MS 15.0
 
 #define RIVAL_HP 200.0f                                     /* what the Red Banner's keep can take: a blow of the sword takes 3, of a soldier 4 */
-#define RIVAL_SWORD 3.0f
 #define RIVAL_GUARDS 6                                      /* the guards of their camp besides the archers; one more comes every RIVAL_REINFORCE seconds while there are fewer ... */
 #define RIVAL_REINFORCE 45.0f
 #define RIVAL_GUARDS_MORE 8                                 /* ... and this many once their longhouse stands */
@@ -367,20 +366,13 @@ struct app {
 
 static const char *g_dump;
 
-static int64_t now_ms(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void say(struct app *a, const char *fmt, ...)
 {
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(a->msg, sizeof a->msg, fmt, ap);
 	va_end(ap);
-	a->msg_ms = now_ms();
+	a->msg_ms = lm_mono_ms();
 	char line[sizeof a->log[0].text];
 	snprintf(line, sizeof line, "%s", a->msg);
 	if (a->nlog > 0 && !strcmp(a->log[0].text, line)) {
@@ -429,7 +421,7 @@ static void choose_slot(struct app *a, int slot)
 	if (slot >= SLOTS)
 		slot = 0;
 	a->slot = slot;
-	a->name_until = now_ms() + 1800;
+	a->name_until = lm_mono_ms() + 1800;
 	a->win.redraw = true;
 }
 
@@ -928,7 +920,7 @@ static bool save_all(struct app *a, bool say_it)
 	a->saved_rev = a->world->rev;
 	a->force_save = false;
 	conf_save(a);
-	a->last_save_ms = now_ms();
+	a->last_save_ms = lm_mono_ms();
 	if (say_it) {
 		char name[300];
 		world_name(a->path, name, sizeof name);
@@ -975,7 +967,7 @@ static bool sfx_due(struct app *a, const char *name, int64_t now)
 /* The compositor plays them (write-only setting game-sound), so they follow Settings > Sound > Sound feedback and the chosen output. */
 static void sound(struct app *a, const char *name)
 {
-	if (!a->sound_on || !a->settings || !a->win.c || !sfx_due(a, name, now_ms()))
+	if (!a->sound_on || !a->settings || !a->win.c || !sfx_due(a, name, lm_mono_ms()))
 		return;
 	a->nsounds++;
 	a->last_sfx = sfx_index(name);
@@ -3300,7 +3292,7 @@ static bool arms_has(const struct app *a, int wp)
 static void arms_hold(struct app *a, int wp)
 {
 	a->weapon = wp;
-	a->weapon_until = now_ms() + 2500;
+	a->weapon_until = lm_mono_ms() + 2500;
 	say(a, "In your hand: the %s", bl_weapon(wp)->name);
 }
 
@@ -4024,7 +4016,7 @@ static void paint_hotbar(struct app *a, const struct lay *L)
 			shadow_text(w, x + L->slot - lm_font_text_width(cnt) - 3, y + L->slot - LM_FONT_H - 1, cnt, have > 0 ? 0xffffffu : 0xff6a5au);
 		}
 	}
-	if (now_ms() < a->name_until) {
+	if (lm_mono_ms() < a->name_until) {
 		const char *nm = bl_block_name(hand_block(a));
 		shadow_text(w, (w->bw - lm_font_text_width(nm)) / 2, L->y0 - 30, nm, 0xffffffu);
 	}
@@ -5175,7 +5167,7 @@ static void hero_pose(struct app *a, const struct bl_camera *cam)
 	h->hurt = a->hurt_t / 0.45f;
 	h->sneak = a->pl.sneaking && !a->pl.flying;
 	h->weapon = a->weapon;
-	h->sword = now_ms() < a->weapon_until;
+	h->sword = lm_mono_ms() < a->weapon_until;
 	const float shown = fmaxf(SWORD_SHOWN, bl_weapon(a->weapon)->reach);
 	for (int i = 0; i < BL_MOBS_MAX; i++) {
 		const struct bl_mob *m = &a->mobs.mob[i];
@@ -5473,7 +5465,7 @@ static void paint_panel(struct app *a)
 	const int msg_bottom = a->cmd ? bottom - (nkeys * (LM_FONT_H + 2) + LM_FONT_H + 13) : bottom;
 	if (a->nlog && y + 2 * LM_FONT_H + 16 <= msg_bottom) {
 		y = panel_head(w, y, "Messages");
-		const int64_t now = now_ms();
+		const int64_t now = lm_mono_ms();
 		for (int i = 0; i < a->nlog && y + LM_FONT_H <= msg_bottom; i++) {
 			const struct logline *g = &a->log[i];
 			const int64_t age = (now - g->ms) / 1000;
@@ -5506,7 +5498,7 @@ static void paint_panel(struct app *a)
 static void paint(struct wlwin *w)
 {
 	struct app *a = w->data;
-	int64_t t0 = now_ms();
+	int64_t t0 = lm_mono_ms();
 	/* the picture: as many pixels as the last frames allowed, the window's shape */
 	if (a->fix_w > 0) {
 		a->rw = a->fix_w;
@@ -5596,7 +5588,7 @@ static void paint(struct wlwin *w)
 	bl_render(a->world, &cam, &v, a->frame, a->rw, a->rh, a->rw, a->threads);
 	if (a->hurt_t > 0.0f || a->hp <= 0.0f)
 		red_flash(a);
-	int64_t t1 = now_ms();
+	int64_t t1 = lm_mono_ms();
 	a->ms_render = (double)(t1 - t0);
 	if (a->fix_w <= 0 && a->prompt == P_NONE)
 		a->budget = budget_next(a->budget, a->ms_render, (double)w->bw * (double)w->bh * wlwin_scale(w) * wlwin_scale(w));
@@ -6113,7 +6105,7 @@ static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 		}
 		if (pc >= 0) {                                       /* a block of the palette goes into the slot in the hand */
 			a->hotbar[a->slot] = k_palette[pc];
-			a->name_until = now_ms() + 1800;
+			a->name_until = lm_mono_ms() + 1800;
 			a->win.redraw = true;
 			return;
 		}
@@ -6244,7 +6236,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 	}
 	if (op == LM_WL_POINTER_EVT_BUTTON) {
 		uint32_t button = args[2].u, state = args[3].u;
-		int64_t now = now_ms();
+		int64_t now = lm_mono_ms();
 		if (state == 0 && a->ignore_release && button == 272) {
 			a->ignore_release = false;
 			return;
@@ -8053,10 +8045,10 @@ int main(int argc, char **argv)
 		a.gname[0] = 0;
 		wltext_end(a.gname);
 	}
-	a.last_save_ms = now_ms();
-	a.fps_t0 = now_ms();
+	a.last_save_ms = lm_mono_ms();
+	a.fps_t0 = lm_mono_ms();
 
-	int64_t last = now_ms();
+	int64_t last = lm_mono_ms();
 	while (a.win.running) {
 		int timeout = a.playing ? 1 : (a.msg[0] || (!a.nosave && a.path[0] && a.world->rev != a.saved_rev)) ? 500 : -1;
 		struct wlrail rail;
@@ -8064,7 +8056,7 @@ int main(int argc, char **argv)
 		timeout = wlrail_loop(&a.win, &a.ran, &rail, a.rail_hover, timeout);
 		if (!wlwin_step(&a.win, timeout))
 			break;
-		int64_t now = now_ms();
+		int64_t now = lm_mono_ms();
 		float dt = (float)(now - last) / 1000.0f;
 		last = now;
 		if (dt > 0.1f)

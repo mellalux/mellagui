@@ -4082,7 +4082,6 @@ static int news_vis(const struct app *a, const struct lay *L) { return (news_box
 static int acc_folders(const struct app *a) { return a->acc_shut || !a->nacct ? 0 : folder_rows(a); }
 static int acc_all(const struct app *a) { return a->nacct >= 2 ? 1 + (a->uni_open ? UNI_N : 0) : 0; }      /* "All accounts": a header and, unfolded, its folders, over the accounts */
 static int acc_rows(const struct app *a) { return acc_all(a) + a->nacct + acc_folders(a); }
-static int folders_end(const struct app *a, const struct lay *L);
 
 static int acc_pos_y(const struct app *a, const struct lay *L, int p)
 {
@@ -4254,7 +4253,6 @@ static void paint_panel(struct wlwin *w, int x, int y, int bw, int bh)
 }
 
 /* The folder pane: the accordion of the accounts (folders under the one in use), the news feeds in their box below. */
-static void uni_select(struct app *a, int role);
 
 static void paint_folders(struct app *a, const struct lay *L)
 {
@@ -5686,7 +5684,6 @@ static void compose_geo(const struct app *a, struct cgeo *g)
 static struct box catt_box(const struct cgeo *g, int i) { return (struct box){ g->body.x + (i % 4) * (g->att_w + 8), g->att_y + (i / 4) * 30, g->att_w, 26 }; }
 
 static const char *pick_base(void);
-static char *c_buf(struct app *a, int k);
 
 /* ---- the address book ---- */
 
@@ -5958,7 +5955,6 @@ static void paint_book(struct app *a)
     wlcard_buttons(w, &g.c, BOOK_BTN, 5, col, a->b_hover, a->b_down, lm_theme.on_colour);
 }
 
-static const char *pick_base(void);
 
 /* The file that the path names: a folder is entered, a file imported. */
 static void book_take(struct app *a)
@@ -6050,7 +6046,6 @@ static void book_act(struct app *a, int k)
     }
 }
 
-static void compose_open(struct app *a, int mode);
 
 /* The completion under To / Cc: what is typed after the last comma. */
 static char *ac_token(struct app *a)
@@ -6639,7 +6634,6 @@ static void orig_to_words(struct app *a)
 }
 
 /* mode: 0 new, 1 reply, 2 reply to all, 3 forward, 4 the draft that is shown. */
-static void orig_to_words(struct app *a);
 
 static void compose_open(struct app *a, int mode)
 {
@@ -7487,7 +7481,6 @@ static void paint_compose(struct app *a)
     paint_ac(a, &g);
 }
 
-static const char *kept_password(const struct app *a);
 
 /* ---- the settings card ---- */
 
@@ -8335,7 +8328,6 @@ static void g_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 }
 
 static void open_link(struct app *a, const char *url);
-static void oauth_begin(struct app *a);
 static void oauth_tick(struct app *a);
 
 /* ---- a Microsoft account: OAuth2 ---- */
@@ -9395,7 +9387,6 @@ static void write_dump(struct app *a, const struct lay *L)
     rename(tmp, g_dump);
 }
 
-static int folder_at(const struct app *a, const struct lay *L, double x, double y);
 
 static void paint(struct wlwin *w)
 {
@@ -9738,9 +9729,7 @@ static void print_letter(struct app *a)
     a->win.redraw = true;
 }
 
-static void passcmd_start(struct app *a);
 
-static void compose_open(struct app *a, int mode);
 
 /* A link of the page: a web address opens in the browser, an e-mail address in the writing card. */
 static void open_link(struct app *a, const char *url)
@@ -10592,7 +10581,6 @@ static void settings_switch(struct app *a, int k)
     a->win.redraw = true;
 }
 
-static void rules_open(struct app *a);
 
 static void settings_act(struct app *a, int k)
 {
@@ -10639,7 +10627,6 @@ static void move_cancel(struct app *a, int k)
     a->win.redraw = true;
 }
 
-static void simple_card_pointer(struct app *a, uint32_t op, const union lm_arg *args, int w, int h, int nbtn, int *hover, int *down, void (*act)(struct app *, int));
 
 static void move_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 {

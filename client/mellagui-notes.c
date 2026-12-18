@@ -273,7 +273,6 @@ static void wrap_text(struct wlwin *w, int x, int y, int max_w, const char *s, i
     }
 }
 
-static bool inside(double px, double py, int x, int y, int w, int h);
 
 static void paint(struct wlwin *w)
 {

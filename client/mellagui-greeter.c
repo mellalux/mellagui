@@ -85,13 +85,6 @@ struct app {
     bool demo_over;                         /* the demo has nothing more to show: the card offers the way back */
 };
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* ---- the daemon ------------------------------------------------------------------------------------------------------------------ */
 
 static void send_line(struct app *a, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -134,12 +127,10 @@ static void set_msg(struct app *a, bool err, const char *fmt, ...)
     a->win.redraw = true;
 }
 
-static int64_t now_ms(void);
-
 static void splash_begin(struct app *a)
 {
     if (!a->splash_t0)
-        a->splash_t0 = now_ms();
+        a->splash_t0 = lm_mono_ms();
     a->demo_over = false;
 }
 
@@ -546,7 +537,7 @@ static void paint_splash(struct app *a)
     snprintf(line, sizeof(line), "Starting %s ...", a->nsess ? a->sess[a->ssel].name : "the session");
     fit_text(line, card.w - 32, fit, sizeof(fit));
     text_c(w, lm_rect_make(card.x + 16, ay + d + 40, card.w - 32, LM_FONT_H), fit, 1, lm_theme.text_dim, false);
-    int cx = card.x + card.w / 2, cy = card.y + card.h - 40, ph = (int)((now_ms() - a->splash_t0) / 90) % 12;      /* a ring of dots, one bright and a tail */
+    int cx = card.x + card.w / 2, cy = card.y + card.h - 40, ph = (int)((lm_mono_ms() - a->splash_t0) / 90) % 12;      /* a ring of dots, one bright and a tail */
     for (int i = 0; i < 12; i++) {
         int age = (ph - i + 12) % 12;
         double ang = i * 3.14159265 / 6.0 - 3.14159265 / 2;
@@ -718,9 +709,9 @@ static void cycle_focus(struct app *a, int dir)
 
 static void power_click(struct app *a, int which)               /* which: 1 sleep, 2 restart, 3 shut down */
 {
-    if (a->armed != which || now_ms() - a->armed_ms > 4000) {
+    if (a->armed != which || lm_mono_ms() - a->armed_ms > 4000) {
         a->armed = which;
-        a->armed_ms = now_ms();
+        a->armed_ms = lm_mono_ms();
         a->win.redraw = true;
         return;
     }
@@ -842,7 +833,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     w->redraw = true;
     if (ks == 0xff08) {                                                     /* only BackSpace repeats */
         a->rep_code = code;
-        a->rep_next = now_ms() + 400;
+        a->rep_next = lm_mono_ms() + 400;
     } else {
         a->rep_code = 0;
     }
@@ -1018,12 +1009,12 @@ int main(int argc, char **argv)
         if (!wlwin_step(&a.win, 50))
             break;
         net_poll(&a);
-        if (a.rep_code && now_ms() >= a.rep_next) {
+        if (a.rep_code && lm_mono_ms() >= a.rep_next) {
             handle_key(&a, 0xff08);
-            a.rep_next = now_ms() + 40;
+            a.rep_next = lm_mono_ms() + 40;
             a.win.redraw = true;
         }
-        if (a.armed && now_ms() - a.armed_ms > 4000) {
+        if (a.armed && lm_mono_ms() - a.armed_ms > 4000) {
             a.armed = 0;
             a.win.redraw = true;
         }
@@ -1031,7 +1022,7 @@ int main(int argc, char **argv)
             a.win.redraw = true;
         if (a.splash_t0) {                                              /* the card's ring turns; the demo has nothing more to do after a moment */
             a.win.redraw = true;
-            if (a.demo && !a.demo_over && now_ms() - a.splash_t0 >= 2500)
+            if (a.demo && !a.demo_over && lm_mono_ms() - a.splash_t0 >= 2500)
                 a.demo_over = true;
         }
         if (a.sock < 0 && !a.demo && a.phase != PH_DONE && a.phase != PH_STARTING && a.phase != PH_IDLE)

@@ -14,6 +14,7 @@
 #include "audiocap.h"
 #include "dvrip.h"
 #include "ffpipe.h"
+#include "util.h"
 
 #define CHUNK 320                       /* samples of one message: 40 ms */
 #define CAMERA_RATE 8000
@@ -29,13 +30,6 @@ struct cctv_talk {
     char ffmpeg[256];
     struct cctv_talk_state st;          /* under the lock */
 };
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 /* G.711 A-law of one 16 bit sample. */
 static uint8_t alaw(int pcm)
@@ -107,12 +101,12 @@ static void *play_thread(void *ud)
         free(pcm);
         return NULL;
     }
-    int64_t begin = now_ms(), alive = begin + s.alive_s * 500;
+    int64_t begin = lm_mono_ms(), alive = begin + s.alive_s * 500;
     bool failed = false;
     const char *why = NULL;
     size_t pieces = (n + CHUNK - 1) / CHUNK;
     for (size_t i = 0; i < pieces; i++) {
-        int64_t due = begin + ((int64_t)i - 4) * 1000 * CHUNK / CAMERA_RATE, now = now_ms();
+        int64_t due = begin + ((int64_t)i - 4) * 1000 * CHUNK / CAMERA_RATE, now = lm_mono_ms();
         struct pollfd p = { .fd = t->wake[0], .events = POLLIN };
         if (poll(&p, 1, due > now ? (int)(due - now) : 0) > 0)
             break;
@@ -134,8 +128,8 @@ static void *play_thread(void *ud)
         pthread_mutex_lock(&t->lock);
         t->st.level = peak * 100 / 20000 > 100 ? 100 : peak * 100 / 20000;
         pthread_mutex_unlock(&t->lock);
-        if (now_ms() >= alive) {
-            alive = now_ms() + s.alive_s * 500;
+        if (lm_mono_ms() >= alive) {
+            alive = lm_mono_ms() + s.alive_s * 500;
             dv_keepalive(&s);
         }
     }
@@ -165,7 +159,7 @@ static void *talk_thread(void *ud)
         return NULL;
     }
 
-    int64_t begin = now_ms(), alive = begin + s.alive_s * 500;
+    int64_t begin = lm_mono_ms(), alive = begin + s.alive_s * 500;
     uint8_t out[CHUNK];
     size_t have = 0;
     long sum = 0, cnt = 0, phase = 0;
@@ -218,7 +212,7 @@ static void *talk_thread(void *ud)
             pthread_mutex_unlock(&t->lock);
             peak = 0;
         }
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         if (now >= alive) {
             alive = now + s.alive_s * 500;
             if (dv_keepalive(&s) < 0) {

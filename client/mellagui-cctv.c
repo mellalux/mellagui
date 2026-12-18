@@ -2012,7 +2012,6 @@ static void paint_zoom(struct app *a)
 #define SND_COLS 4
 #define SND_BTN 24
 #define SND_GAP 6
-#define SND_FOLDER (-2)                         /* (the button behind the sounds) */
 
 struct talk_layout {
     struct lm_rect all, shut, btn, level, track, hit;
@@ -2960,8 +2959,6 @@ static void load_day(struct app *a)
     snprintf(a->arch_msg, sizeof(a->arch_msg), "Asking the camera...");
 }
 
-static void set_wants(struct app *a);
-static void positions_close(struct app *a);
 
 static void arch_close(struct app *a)
 {
@@ -5038,10 +5035,6 @@ static void press_button(struct app *a, int b)
                 reconnect(a, i);
 }
 
-static void people_look(struct app *a);
-static void settings_open(struct app *a, int page);
-static void settings_pointer(struct app *a, uint32_t op, const union lm_arg *args);
-static void settings_key(struct app *a, uint32_t ks);
 
 static void press_side(struct app *a, int b)
 {

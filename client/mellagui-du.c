@@ -467,13 +467,6 @@ struct app {
     int menu_for;
 };
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void msg(struct app *a, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void msg(struct app *a, const char *fmt, ...)
 {
@@ -481,7 +474,7 @@ static void msg(struct app *a, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(a->msg, sizeof(a->msg), fmt, ap);
     va_end(ap);
-    a->msg_until = now_ms() + 6000;
+    a->msg_until = lm_mono_ms() + 6000;
     a->win.redraw = true;
 }
 
@@ -1002,7 +995,7 @@ static void paint(struct wlwin *w)
         human(nsize(k), sz, sizeof(sz));
         snprintf(line, sizeof(line), "Delete %s%s (%s) for good? This cannot be undone: Enter deletes, Esc cancels", k->name, k->dir ? "/" : "", sz);
         wlwin_text(w, PAD, sy + 4, line, 1, lm_theme.error, w->bw - 2 * PAD);
-    } else if (a->msg[0] && now_ms() < a->msg_until) {
+    } else if (a->msg[0] && lm_mono_ms() < a->msg_until) {
         wlwin_text(w, PAD, sy + 4, a->msg, 1, lm_theme.caution, w->bw - 2 * PAD);
     } else {
         const struct node *hv = nth(a, a->hover >= 0 ? a->hover : a->sel);

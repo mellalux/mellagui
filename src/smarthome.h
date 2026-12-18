@@ -68,7 +68,6 @@ struct lm_smart_state {
 };
 
 struct lm_smart *lm_smart_create(struct lm_loop *loop, void (*changed)(void *), void *data);
-void lm_smart_destroy(struct lm_smart *s);
 void lm_smart_set_active(struct lm_smart *s, bool active);
 const struct lm_smart_state *lm_smart_state(const struct lm_smart *s);
 /* Poll now (the pins changed or the card was opened). */

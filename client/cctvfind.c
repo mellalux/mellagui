@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "dvrip.h"
+#include "util.h"
 
 /* ---- one try of a login ------------------------------------------------------------------------------------------------- */
 
@@ -105,13 +106,6 @@ struct cctv_scan {
     int wake[2];
     struct cctv_scan_status st;
 };
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static bool private_address(uint32_t a)
 {
@@ -216,10 +210,10 @@ static bool batch(struct cctv_scan *s, uint32_t first, int n, int port)
         }
     }
     p[n] = (struct pollfd){ .fd = s->wake[0], .events = POLLIN };
-    int64_t until = now_ms() + ANSWER_MS;
+    int64_t until = lm_mono_ms() + ANSWER_MS;
     bool on = true;
     while (left > 0 && on) {
-        int64_t wait = until - now_ms();
+        int64_t wait = until - lm_mono_ms();
         if (wait <= 0)
             break;
         int k = poll(p, (nfds_t)n + 1, (int)wait);

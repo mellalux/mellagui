@@ -21,6 +21,7 @@
 #include "cctvsounds.h"
 #include "cctvtalk.h"
 #include "dvrip.h"
+#include "util.h"
 
 #define MAX_WATCHED CCTV_MAX
 
@@ -184,13 +185,6 @@ struct watched {
 static volatile sig_atomic_t g_quit;
 static void on_quit(int sig) { (void)sig; g_quit = 1; }
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void notify(const char *title, const char *body, const char *action)
 {
     const char *own = getenv("MELLAGUI_CCTV_NOTIFY");
@@ -327,7 +321,7 @@ static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
     if (msg != DV_MSG_ALARM || !dv_alarm_parse((const char *)body, len, event, sizeof(event), &begins))
         return;
     bool human = strstr(event, "Human") || strstr(event, "human"), motion = human || strstr(event, "Motion") || strstr(event, "motion");
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     if (motion && h->want->record) {
         if (begins && !w->rec) {
             w->rec = cctv_job_start(&w->t, CCTV_RECORD, h->dir, h->ffmpeg);
@@ -430,7 +424,7 @@ static void who_start(const struct heard *h)
     w->who_fd = p[0];
     w->who_len = 0;
     w->who[0] = 0;
-    w->who_kill = now_ms() + (env && atoi(env) > 0 ? atoi(env) : CCTV_WHO_MS) + 15000;
+    w->who_kill = lm_mono_ms() + (env && atoi(env) > 0 ? atoi(env) : CCTV_WHO_MS) + 15000;
 }
 
 /* The faces' own files are read once ahead of time (cctvpeople keeps what it works out), so that the first arrival does not wait for it. */
@@ -507,7 +501,7 @@ static void walked(const struct heard *h, int way)
 {
     struct watched *w = h->w;
     const struct cctv_side *s = &h->want->side[way];
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     bool naming = way == CCTV_ARRIVING && naming_wanted(h);
     if ((!naming && !cctv_side_wanted(s)) || (w->told_way[way] && now - w->told_way[way] < CCTV_WAY_EVERY_MS))
         return;
@@ -639,7 +633,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
         if (socket_path[0] && stat(socket_path, &st) != 0)
             break;
         bool anything = false;
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         for (int i = 0; i < n; i++) {
             bool path = ffmpeg && cctv_path_wanted(&want[i]);
             bool wanted = want[i].notify || (want[i].record && ffmpeg) || want[i].sound[0] || want[i].scene[0] || want[i].after[0] || path;
@@ -714,11 +708,11 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                 continue;
             }
             if (r != 0 || dv_alarm_subscribe(&w[i].s, -1) != 0) {
-                drop(&w[i], now_ms());
+                drop(&w[i], lm_mono_ms());
                 continue;
             }
             w[i].packets.len = 0;
-            w[i].next_alive = now_ms() + w[i].s.alive_s * 500;
+            w[i].next_alive = lm_mono_ms() + w[i].s.alive_s * 500;
             fcntl(w[i].s.ctl, F_SETFL, O_NONBLOCK);
         }
         bool recording = false, following = false;
@@ -735,7 +729,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
             p[i] = (struct pollfd){ .fd = w[i].s.ctl, .events = POLLIN };
         if (poll(p, (nfds_t)n, following ? 100 : 500) < 0 && errno != EINTR)    /* (what is seen is told at once) */
             break;
-        now = now_ms();
+        now = lm_mono_ms();
         for (int i = 0; i < n; i++) {
             if (w[i].s.ctl < 0)
                 continue;

@@ -48,7 +48,6 @@
 #include "wltext.h"
 #include "wlwin.h"
 
-#define PAD 10
 #define HEAD_H 22
 #define ROW_H 18
 #define FOOT_H 46
@@ -66,7 +65,6 @@ enum { B_OPEN = 1, B_NEW, B_EXTRACT, B_EXTRACT_ALL, B_TEST, B_ADD, B_REMOVE, B_F
 enum { P_NONE, P_OPEN, P_EXTRACT, P_ADD, P_CREATE };
 enum { J_NONE, J_EXTRACT, J_TEST, J_CREATE };
 enum { SORT_NAME, SORT_SIZE, SORT_TIME };
-
 
 struct app {
     struct wlwin win;
@@ -457,13 +455,6 @@ static int rail_hover_index(const struct app *a)
         if (a->rail_ids[i] == a->hover_btn)
             return i;
     return -1;
-}
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static bool inside(double px, double py, int x, int y, int w, int h)
@@ -1023,7 +1014,7 @@ static void paint(struct wlwin *w)
     wlwin_pane_end(w);
     struct wlrail L;
     files_rail_like(a, &L);
-    wlrail_paint(w, &L, &a->ran, rail_hover_index(a), now_ms(), lm_theme.bar, lm_theme.bar, lm_theme.accent, lm_theme.text_soft);
+    wlrail_paint(w, &L, &a->ran, rail_hover_index(a), lm_mono_ms(), lm_theme.bar, lm_theme.bar, lm_theme.accent, lm_theme.text_soft);
     write_dump(a);
 }
 /* ---- input ---- */
@@ -1446,7 +1437,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         int rk = wlrail_at(&L, w->rpx, w->rpy);
         if (rk >= 0) {
             if (!a->rail_idle[rk]) {
-                wlrail_press(&a->ran, rk, now_ms());
+                wlrail_press(&a->ran, rk, lm_mono_ms());
                 do_button(a, a->rail_ids[rk]);
             }
             return;
@@ -1713,7 +1704,7 @@ int main(int argc, char **argv)
         int timeout = a->job != J_NONE ? 80 : -1;
         struct wlrail L;
         files_rail_like(a, &L);
-        if (wlrail_step(&a->ran, &L, rail_hover_index(a), now_ms())) {         /* the drops of the rail are moving: a frame every 16 ms */
+        if (wlrail_step(&a->ran, &L, rail_hover_index(a), lm_mono_ms())) {         /* the drops of the rail are moving: a frame every 16 ms */
             a->win.redraw = true;
             timeout = timeout < 0 ? 16 : LM_MIN(timeout, 16);
         }

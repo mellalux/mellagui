@@ -27,6 +27,7 @@
 #include "mailoauth.h"
 #include "mailmsg.h"
 #include "mailnet.h"
+#include "util.h"
 
 #define IMAP_RMAX (96u << 20)           /* the most one response may be */
 #define IMAP_IDLE_MS 90000              /* a command that gets no word for this long: the line is dead */
@@ -42,13 +43,6 @@ struct imap_cmd {
     struct imap_reply reply;
     struct imap_cmd *next;
 };
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 /* ================================================================ the tree ================================================================ */
 
@@ -265,7 +259,7 @@ static void flush(struct imap *c)
             return;
         }
         c->woff += (size_t)w;
-        c->last_io_ms = now_ms();                 /* (a long upload is not a silent line) */
+        c->last_io_ms = lm_mono_ms();                 /* (a long upload is not a silent line) */
     }
     c->woff = c->wlen = 0;
 }
@@ -394,7 +388,7 @@ void imap_idle_done(struct imap *c)
     if (!c->idling)
         return;
     c->idling = false;
-    c->last_io_ms = now_ms();                                   /* (the answer is waited for from now on) */
+    c->last_io_ms = lm_mono_ms();                                   /* (the answer is waited for from now on) */
     send_bytes(c, "DONE\r\n", 6);
 }
 
@@ -483,10 +477,9 @@ static void fail(struct imap *c, const char *why)
     fail_all(c, why);
 }
 
-
 static void got_line(struct imap *c, const char *p, size_t n)
 {
-    c->last_io_ms = now_ms();
+    c->last_io_ms = lm_mono_ms();
     if (n == 0)
         return;
     if (p[0] == '+') {
@@ -624,7 +617,6 @@ static void login_done(struct imap *c, bool ok, const char *text, const struct i
     enqueue(c, NULL, NULL, NULL, "CAPABILITY", true);           /* (what is allowed now may be more) */
 }
 
-
 static void login_cap_done(struct imap *c, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
     (void)r;
@@ -704,8 +696,6 @@ static void start_login(struct imap *c)
 
 /* ================================================================ the connection ================================================================ */
 
-
-
 bool imap_open(struct imap *c, const char *host, int port, enum imap_security sec, const char *user, const char *pass)
 {
     memset(c, 0, sizeof(*c));
@@ -713,7 +703,7 @@ bool imap_open(struct imap *c, const char *host, int port, enum imap_security se
     c->sec = sec;
     c->user = strdup(user ? user : "");
     c->pass = strdup(pass ? pass : "");
-    c->open_ms = c->last_io_ms = now_ms();
+    c->open_ms = c->last_io_ms = lm_mono_ms();
     if (!c->user || !c->pass)
         return false;
     if (port <= 0)
@@ -880,7 +870,7 @@ bool imap_pump(struct imap *c)
             ssize_t r = read(c->rfd, tmp, sizeof(tmp));
             if (r > 0) {
                 changed = true;
-                c->last_io_ms = now_ms();
+                c->last_io_ms = lm_mono_ms();
                 if (!put_in(c, tmp, (size_t)r))
                     return true;
                 feed(c);
@@ -906,7 +896,7 @@ bool imap_pump(struct imap *c)
         }
     }
     drain_err(c);
-    int64_t t = now_ms();
+    int64_t t = lm_mono_ms();
     if (c->state == IMAP_LOGIN && t - c->open_ms > IMAP_LOGIN_MS) {
         drain_err(c);
         char why[400];

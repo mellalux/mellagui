@@ -1342,7 +1342,6 @@ static const char *net_why(const struct app *a, const char *folder)
     return NULL;
 }
 
-static void ask_login(struct app *a, const char *folder);
 
 /* true while network folders are still being read (the job is taken in when it ends) */
 static bool net_busy(struct app *a)

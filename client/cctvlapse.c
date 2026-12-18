@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "dvrip.h"
+#include "util.h"
 
 static volatile sig_atomic_t g_quit;
 static void on_quit(int sig) { (void)sig; g_quit = 1; }
@@ -29,13 +30,6 @@ struct lapse {
     struct dv_demux demux;
     struct dv_packets packets;
 };
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 /* The camera's name as a part of a file name. */
 static void safe_name(const char *name, char *out, size_t cap)
@@ -112,7 +106,7 @@ static void on_frame(void *ud, const struct dv_frame *f)
     struct lapse *l = ud;
     if (f->kind != DV_VIDEO_KEY || (f->codec != DV_CODEC_H264 && f->codec != DV_CODEC_H265) || (l->codec && f->codec != l->codec))
         return;
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     if (now < l->next || l->full)
         return;
     l->codec = f->codec;
@@ -213,14 +207,14 @@ int cctv_lapse_run(const struct cctv_target *t, int every_s, const char *dir, co
 
     struct dv_session s;
     dv_init(&s);
-    int64_t begin = now_ms(), next_try = 0, alive = 0, heard = 0;
+    int64_t begin = lm_mono_ms(), next_try = 0, alive = 0, heard = 0;
     static uint8_t buf[1 << 16];
     bool refused = false;
-    while (!g_quit && !l.full && !refused && now_ms() - begin < (int64_t)CCTV_LAPSE_LONGEST_S * 1000) {
+    while (!g_quit && !l.full && !refused && lm_mono_ms() - begin < (int64_t)CCTV_LAPSE_LONGEST_S * 1000) {
         struct stat st;
         if (socket_path[0] && stat(socket_path, &st) != 0)
             break;
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         if (s.ctl < 0) {
             if (now < next_try) {
                 poll(NULL, 0, 200);
@@ -235,13 +229,13 @@ int cctv_lapse_run(const struct cctv_target *t, int every_s, const char *dir, co
             }
             if (r != 0 || dv_start(&s, false, -1, err, sizeof(err)) != 0) {
                 dv_close(&s);
-                next_try = now_ms() + 5000;
+                next_try = lm_mono_ms() + 5000;
                 continue;
             }
             l.packets.len = l.demux.len = 0;
             fcntl(s.data, F_SETFL, O_NONBLOCK);
             fcntl(s.ctl, F_SETFL, O_NONBLOCK);
-            heard = now_ms();
+            heard = lm_mono_ms();
             alive = heard + s.alive_s * 500;
         }
         struct pollfd p[2] = { { .fd = s.data, .events = POLLIN }, { .fd = s.ctl, .events = POLLIN } };
@@ -250,7 +244,7 @@ int cctv_lapse_run(const struct cctv_target *t, int every_s, const char *dir, co
         if (p[0].revents) {
             ssize_t k = recv(s.data, buf, sizeof(buf), 0);
             if (k > 0) {
-                heard = now_ms();
+                heard = lm_mono_ms();
                 lost = !dv_packets_feed(&l.packets, buf, (size_t)k, on_packet, &l);
             } else if (!(k < 0 && (errno == EAGAIN || errno == EINTR))) {
                 lost = true;
@@ -258,7 +252,7 @@ int cctv_lapse_run(const struct cctv_target *t, int every_s, const char *dir, co
         }
         if (p[1].revents && recv(s.ctl, buf, sizeof(buf), 0) == 0)
             lost = true;
-        now = now_ms();
+        now = lm_mono_ms();
         if (!lost && now >= alive) {
             alive = now + s.alive_s * 500;
             lost = dv_keepalive(&s) < 0;

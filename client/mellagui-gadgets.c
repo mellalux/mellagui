@@ -271,13 +271,6 @@ static void on_global(struct wlwin *w, uint32_t name, const char *iface, uint32_
         a->settings = wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, on_setting, a);
 }
 
-static int64_t now_ms(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
-}
-
 static void pointer(struct wlwin *w, uint32_t op, const union lm_arg *args)
 {
     struct app *a = w->data;
@@ -311,7 +304,7 @@ static void pointer(struct wlwin *w, uint32_t op, const union lm_arg *args)
         scroll_to(a, a->top + (lm_fixed_to_double(args[2].f) > 0 ? TILE_H / 2 : -TILE_H / 2));
     }
     if (hit(a) != before) {
-        a->since = now_ms();
+        a->since = lm_mono_ms();
         a->tip = a->quiet = false;
         w->redraw = true;
     }
@@ -331,7 +324,7 @@ int main(void)
         return 1;
     while (wlwin_step(&a.win, a.hover >= 0 && !a.tip && !a.quiet ? 50 : 700)) {
         look(&a);
-        if (!a.tip && !a.quiet && a.px >= 0 && hit(&a) >= 0 && now_ms() - a.since >= TIP_MS)
+        if (!a.tip && !a.quiet && a.px >= 0 && hit(&a) >= 0 && lm_mono_ms() - a.since >= TIP_MS)
             a.tip = true, a.win.redraw = true;
     }
     wlwin_destroy(&a.win);

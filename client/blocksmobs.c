@@ -266,7 +266,6 @@ struct goal {
 	bool any_height;                /* ... at its height give or take 3, or at any */
 };
 
-static float clampf(float v, float lo, float hi);
 
 /* the goal of one who walks to a keep: the point of its side that is nearest to him */
 static struct goal keep_goal(const float keep[3], const struct bl_mob *b, float radius)

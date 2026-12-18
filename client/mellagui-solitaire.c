@@ -392,12 +392,6 @@ static int64_t now_ms(void) { return wlrail_now(); }
 #define FELT 0x1d6b43u
 #define FELT_DARK 0x155735u
 #define FELT_LIGHT 0x2a8a58u
-#define CARD_FACE 0xfbfaf4u
-#define CARD_EDGE 0x8c8c84u
-#define CARD_RED 0xc62828u
-#define CARD_BLACK 0x1c1c20u
-#define CARD_BACK 0x244f9eu
-#define CARD_BACK_LIGHT 0x3f72cfu
 
 static void say(struct app *a, const char *fmt, ...)
 {

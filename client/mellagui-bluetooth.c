@@ -43,6 +43,7 @@
 #include "wlc.h"
 #include "wlcard.h"
 #include "wlwin.h"
+#include "loop.h"
 
 #define MAX_DEV 96
 #define ROW_H 46
@@ -855,13 +856,6 @@ static bool audio_connected(struct app *a)
     return false;
 }
 
-static uint64_t mono_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
-}
-
 /* A search does not run for ever: it is stopped after this long (S / the button starts a new one). */
 #define SCAN_MS 30000
 
@@ -956,12 +950,12 @@ int main(int argc, char **argv)
     uint64_t refresh_ms = rm && atoi(rm) > 0 ? (uint64_t)atoi(rm) : REFRESH_MS;
     const char *sm = getenv("MELLAGUI_BT_SCAN_MS");
     uint64_t scan_ms = sm && atoi(sm) > 0 ? (uint64_t)atoi(sm) : SCAN_MS;
-    uint64_t last_refresh = mono_ms(), scan_since = 0;
+    uint64_t last_refresh = lm_now_ms(), scan_since = 0;
     while (a.win.running) {
         struct pollfd p = { .fd = a.fd, .events = POLLIN };
         if (a.fd >= 0 && poll(&p, 1, 0) > 0)
             sess_read(&a);
-        uint64_t now_ms = mono_ms();
+        uint64_t now_ms = lm_now_ms();
         if (!a.discovering)
             scan_since = 0;
         else if (!scan_since)

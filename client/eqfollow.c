@@ -2,6 +2,7 @@
 
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -14,9 +15,10 @@
 
 #include "eq.h"
 #include "json.h"
+#include "monitor.h"
 
-#define TICK_MS 2000            /* how often the default output is asked for */
-#define FULL_TICKS 10           /* ... and everything is looked at anyway (a restarted WirePlumber forgets the metadata) */
+#define TICK_MS 2000            /* how often the engine is looked at; the default output too when nothing tells of its changes */
+#define FULL_MS 20000           /* ... and everything is looked at anyway (a restarted WirePlumber forgets the metadata) */
 #define DUMP_MAX (8 << 20)
 
 static const char *tool(const char *env, const char *dflt)
@@ -167,17 +169,28 @@ int eq_follow_run(void)
     if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) != 0)
         return 0;                                                   /* this filter has its follower */
     char last[256] = "";
-    bool done = false;
-    for (int tick = 0; eq_engine_pid() == engine; tick++) {
-        char sink[256];
-        default_sink(sink, sizeof(sink));
-        if (!done || strcmp(sink, last) || tick % FULL_TICKS == 0) {
-            snprintf(last, sizeof(last), "%s", sink);
-            done = follow_once(sink);
+    bool done = false, heard = false;
+    int mon = -1;
+    const char *watch[] = { tool("MELLAGUI_PWMETADATA", "pw-metadata"), "-m", "-n", "default", NULL };
+    pid_t mon_pid = monitor_start(watch, &mon);
+    long long full_at = 0;
+    for (int tries = 0; eq_engine_pid() == engine; tries++) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        long long now = (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+        bool full = now >= full_at;
+        if (!done || full || heard || mon < 0) {
+            char sink[256];
+            default_sink(sink, sizeof(sink));
+            if (!done || full || strcmp(sink, last)) {
+                snprintf(last, sizeof(last), "%s", sink);
+                done = follow_once(sink);
+                full_at = now + FULL_MS;
+            }
         }
-        int ms = !done && tick < 10 ? 300 : TICK_MS;                /* (the filter's node appears a moment after its process) */
-        struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
-        nanosleep(&ts, NULL);
+        struct pollfd p = { .fd = mon, .events = POLLIN };          /* (a -1 is only waited out) */
+        poll(&p, 1, !done && tries < 10 ? 300 : TICK_MS);           /* (the filter's node appears a moment after its process) */
+        heard = monitor_heard(mon_pid, &mon);
     }
     unlink(lock);
     return 0;

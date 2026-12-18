@@ -95,13 +95,6 @@ static int64_t g_minute = 60000;          /* a minute in ms ($MELLAGUI_TIMER_UNI
 
 /* ---- time ------------------------------------------------------------------------------------------------------------------ */
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* What is left (countdowns) or counted (stopwatch) right now. */
 static int64_t cw_value(const struct clockwork *c, bool countdown, int64_t now)
 {
@@ -315,7 +308,7 @@ static void set_phase(struct app *a, enum phase p, bool start, int64_t now)
 
 static void toggle(struct app *a)
 {
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     struct clockwork *c = &a->cw[a->mode];
     if (c->running) {
         cw_stop(c, countdown_mode(a->mode), now);
@@ -346,7 +339,7 @@ static void skip(struct app *a)
 {
     if (a->mode != M_POMODORO)
         return;
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     bool was_running = a->cw[M_POMODORO].running;
     int done = a->done + (a->phase == P_WORK ? 1 : 0);
     if (a->phase == P_WORK)
@@ -368,7 +361,7 @@ static void lap(struct app *a)
 {
     if (a->mode != M_STOPWATCH || !a->cw[M_STOPWATCH].running)
         return;
-    int64_t v = cw_value(&a->cw[M_STOPWATCH], false, now_ms());
+    int64_t v = cw_value(&a->cw[M_STOPWATCH], false, lm_mono_ms());
     if (a->nlaps < 8)
         a->laps[a->nlaps++] = v;
     else {
@@ -527,7 +520,7 @@ static void alarm_snooze(struct app *a)
     if (a->ring < 0)
         return;
     a->snooze = a->ring;
-    a->snooze_until = now_ms() + 5 * g_minute;
+    a->snooze_until = lm_mono_ms() + 5 * g_minute;
     ring_stop(a);
 }
 
@@ -734,7 +727,7 @@ static void button(struct app *a, int h, const char *text, bool on, uint32_t on_
 static void paint_ring(struct app *a)
 {
     struct wlwin *w = &a->win;
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     char t[24];
     snprintf(t, sizeof(t), "%02d:%02d", a->alarms[a->ring].hour, a->alarms[a->ring].min);
     const char *title = "ALARM";
@@ -798,7 +791,7 @@ static void paint_alarms(struct app *a)
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
     if (a->ring >= 0) {
         paint_ring(a);
@@ -1322,7 +1315,7 @@ int main(int argc, char **argv)
         int timeout = a.ring >= 0 ? 200 : run ? 200 : alarms_armed(&a) ? 500 : 1000;
         if (!wlwin_step(&a.win, timeout) || g_term)
             break;
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         check_done(&a, now);
         alarm_check(&a, now);
         if (a.had_tray_click) {

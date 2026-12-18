@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "gomoku.h"
+#include "util.h"
 
 static int passed, failed;
 #define CHECK(cond, ...)                                                                                                                     \
@@ -44,13 +45,6 @@ static int play_list(struct gm_game *g, const char *list)
         if (gm_play(g, gm_parse(t)) < 0)
             return -1;
     return 0;
-}
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 /* the lines of four of colour c with nothing of the other, counted from the board alone */
@@ -235,17 +229,17 @@ static void test_ai(void)
     gmai_search(ai, &g, &lim, &r2, NULL, NULL);
     CHECK(r1.move == r2.move && r1.score == r2.score && r1.nodes == r2.nodes, "a search repeats itself");
     lim = (struct gmai_limits){ .time_ms = 150 };
-    int64_t t0 = now_ms();
+    int64_t t0 = lm_mono_ms();
     gmai_search(ai, &g, &lim, &r, NULL, NULL);
-    int64_t took = now_ms() - t0;
+    int64_t took = lm_mono_ms() - t0;
     CHECK(r.has && r.move >= 0 && !g.b[r.move] && took < 600, "150 ms took %lld ms", (long long)took);
     lim = (struct gmai_limits){ 0 };
     struct stopper st = { ai, 120 };
     pthread_t th;
     pthread_create(&th, NULL, stop_later, &st);
-    t0 = now_ms();
+    t0 = lm_mono_ms();
     gmai_search(ai, &g, &lim, &r, NULL, NULL);
-    took = now_ms() - t0;
+    took = lm_mono_ms() - t0;
     pthread_join(th, NULL);
     CHECK(r.has && r.move >= 0 && took < 1000, "stopped from a thread after %lld ms", (long long)took);
 

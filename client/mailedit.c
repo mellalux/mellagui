@@ -402,7 +402,6 @@ static void put_text(struct mailedit *e, const char *s, size_t n, int look, uint
     }
 }
 
-static void will_change(struct mailedit *e, bool typing);
 
 void me_append_text(struct mailedit *e, const char *utf8)
 {

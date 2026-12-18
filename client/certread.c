@@ -192,7 +192,6 @@ static const struct oidname k_ext[] = {
     { "1.3.6.1.4.1.11129.2.4.2", "signedCertificateTimestamps" }, { "2.5.29.20", "cRLNumber" }, { "2.5.29.21", "reasonCode" },
 };
 
-#define LOOKUP(tab, oid) lookup(tab, sizeof(tab) / sizeof(tab[0]), oid)
 static const char *lookup(const struct oidname *tab, size_t n, const char *oid)
 {
     for (size_t i = 0; i < n; i++)

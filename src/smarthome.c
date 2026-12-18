@@ -214,21 +214,6 @@ struct lm_smart *lm_smart_create(struct lm_loop *loop, void (*changed)(void *), 
     return s;
 }
 
-void lm_smart_destroy(struct lm_smart *s)
-{
-    if (!s)
-        return;
-    if (s->job)
-        lm_proc_cancel(s->job);
-    if (s->poll)
-        lm_timer_destroy(s->poll);
-    if (s->soon)
-        lm_timer_destroy(s->soon);
-    if (s->unlit)
-        lm_timer_destroy(s->unlit);
-    free(s);
-}
-
 void lm_smart_set_active(struct lm_smart *s, bool active)
 {
     if (!s || s->active == active)

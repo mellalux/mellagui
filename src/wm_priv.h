@@ -571,7 +571,6 @@ void cards_follow(struct lm_wm *wm, const struct lm_window *w);
 bool places_tool_find(struct lm_wm *wm, const struct lm_window *w, int32_t *x, int32_t *y);
 void places_tool_remember(struct lm_wm *wm, struct lm_window *w, int32_t x, int32_t y);
 struct lm_window *desktop_window(struct lm_wm *wm);     /* the window of the first output (the primary one) */
-void lm_wm_desktops_sync(struct lm_wm *wm);               /* one desktop program per extra output, from the left (`mellagui-desktop --output N`) */
 void desktop_fit(struct lm_wm *wm);
 void desktop_lower(struct lm_wm *wm);
 void desktop_map(struct lm_wm *wm, struct lm_window *w);

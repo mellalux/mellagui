@@ -17,6 +17,7 @@
 
 #include "cctvpeople.h"
 #include "dvrip.h"
+#include "util.h"
 
 #define FEED_MAX (8u << 20)
 #define PIC_MAX (1296u * 1296 * 3 + 64)
@@ -34,13 +35,6 @@ struct who {
     int w, h;                           /* of `last`, 0 = none */
     bool broken;
 };
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static bool decoder(struct who *q)
 {
@@ -156,7 +150,7 @@ int cctv_who(const struct cctv_target *t, const char *people_dir, const char *ff
     if (!p || !p->n || !q.pic || !q.last)
         goto out;
     const char *env = getenv("MELLAGUI_CCTV_WHO_MS");
-    int64_t end = now_ms() + (env && atoi(env) > 0 ? atoi(env) : CCTV_WHO_MS);
+    int64_t end = lm_mono_ms() + (env && atoi(env) > 0 ? atoi(env) : CCTV_WHO_MS);
     int r = dv_login(&s, t->host, t->port, t->user, t->password, -1, err, sizeof(err));
     if (r > 0)
         ret = CCTV_WHO_REFUSED;
@@ -164,11 +158,11 @@ int cctv_who(const struct cctv_target *t, const char *people_dir, const char *ff
         goto out;
     fcntl(s.ctl, F_SETFL, O_NONBLOCK);
     fcntl(s.data, F_SETFL, O_NONBLOCK);
-    int64_t alive = now_ms() + s.alive_s * 500;
+    int64_t alive = lm_mono_ms() + s.alive_s * 500;
     struct cctv_tally tally = { 0 };
     int named = -1, looked = 0, wide = 0, high = 0;
-    int64_t began = now_ms(), first = 0;
-    while (named < 0 && tally.faces < CCTV_WHO_FACES && !q.broken && now_ms() < end) {
+    int64_t began = lm_mono_ms(), first = 0;
+    while (named < 0 && tally.faces < CCTV_WHO_FACES && !q.broken && lm_mono_ms() < end) {
         struct pollfd w[4] = { { .fd = s.data, .events = POLLIN }, { .fd = s.ctl, .events = POLLIN },
                                { .fd = q.pid && q.feed_len ? q.in : -1, .events = POLLOUT }, { .fd = q.pid ? q.out : -1, .events = POLLIN } };
         int k = poll(w, 4, q.w ? 20 : 200);
@@ -209,7 +203,7 @@ int cctv_who(const struct cctv_target *t, const char *people_dir, const char *ff
         }
         if (q.w) {
             if (!looked++)
-                first = now_ms() - began;
+                first = lm_mono_ms() - began;
             wide = q.w;
             high = q.h;
             struct faceid_face face[4];
@@ -222,14 +216,14 @@ int cctv_who(const struct cctv_target *t, const char *people_dir, const char *ff
             q.w = 0;
             named = cctv_tally_who(&tally, p);
         }
-        if (now_ms() >= alive) {
-            alive = now_ms() + s.alive_s * 500;
+        if (lm_mono_ms() >= alive) {
+            alive = lm_mono_ms() + s.alive_s * 500;
             if (dv_keepalive(&s) < 0)
                 break;
         }
     }
     fprintf(stderr, "mellagui-cctv: %s: %d pictures of %dx%d (%s, the first after %.1f s) in %.1f s, %d faces", t->name, looked, wide, high,
-            !q.pid ? "no key frame" : q.codec == DV_CODEC_H265 ? "H.265" : "H.264", first / 1000.0, (now_ms() - began) / 1000.0, tally.faces);
+            !q.pid ? "no key frame" : q.codec == DV_CODEC_H265 ? "H.265" : "H.264", first / 1000.0, (lm_mono_ms() - began) / 1000.0, tally.faces);
     for (int i = 0; i < p->n; i++)
         fprintf(stderr, ", %d %s", tally.votes[i], p->who[i].name);
     fprintf(stderr, "\n");

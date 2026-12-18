@@ -23,18 +23,12 @@
 #include <unistd.h>
 
 #include "sftp.h"
+#include "util.h"
 
 #define CHUNK (256 * 1024)
 #define IDLE_MS 60000
 #define MAX_CONNS 16
 #define START_MS 30000
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 /* ---- the one who asks --------------------------------------------------------------------------------------------------------- */
 
@@ -108,10 +102,10 @@ bool netstream_start(const struct smb_conn *c, const char *share, const char *pa
     memset(in, 0, sizeof(in));
     char line[PATH_MAX + 128];
     size_t len = 0;
-    int64_t deadline = now_ms() + START_MS;
+    int64_t deadline = lm_mono_ms() + START_MS;
     while (sent && len < sizeof(line) - 1) {
         struct pollfd p = { .fd = from[0], .events = POLLIN };
-        int64_t left = deadline - now_ms();
+        int64_t left = deadline - lm_mono_ms();
         if (left <= 0 || poll(&p, 1, (int)left) == 0)
             break;
         ssize_t k = read(from[0], line + len, sizeof(line) - 1 - len);
@@ -583,10 +577,10 @@ static void serve(int fd)
 {
     char req[8192];
     size_t len = 0;
-    int64_t deadline = now_ms() + 10000;
+    int64_t deadline = lm_mono_ms() + 10000;
     while (len < sizeof(req) - 1) {
         struct pollfd p = { .fd = fd, .events = POLLIN };
-        int64_t left = deadline - now_ms();
+        int64_t left = deadline - lm_mono_ms();
         if (left <= 0 || poll(&p, 1, (int)left) == 0)
             return;
         ssize_t k = recv(fd, req + len, sizeof(req) - 1 - len, 0);
@@ -664,7 +658,7 @@ static void *conn_thread(void *ud)
     close(fd);
     pthread_mutex_lock(&count_lock);
     if (--g_conns == 0)
-        g_quiet_since = now_ms();
+        g_quiet_since = lm_mono_ms();
     pthread_mutex_unlock(&count_lock);
     return NULL;
 }
@@ -736,13 +730,13 @@ int netstream_serve_main(void)
     if (chdir("/") < 0) {}
     const char *e = getenv("MELLAGUI_STREAM_IDLE_MS");
     int64_t idle = e && atoi(e) > 0 ? atoi(e) : IDLE_MS;
-    g_quiet_since = now_ms();
+    g_quiet_since = lm_mono_ms();
     for (;;) {
         struct pollfd p = { .fd = ls, .events = POLLIN };
         int r = poll(&p, 1, 200);
         pthread_mutex_lock(&count_lock);
         int conns = g_conns;
-        bool done = !conns && now_ms() - g_quiet_since >= idle;
+        bool done = !conns && lm_mono_ms() - g_quiet_since >= idle;
         pthread_mutex_unlock(&count_lock);
         if (done)
             break;

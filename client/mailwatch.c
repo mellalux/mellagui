@@ -4,6 +4,7 @@
 #include "mailwatch.h"
 #include "deskcard.h"
 #include "mailoauth.h"
+#include "util.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -44,13 +45,6 @@ static volatile sig_atomic_t g_stop;
 static bool g_tell = true, g_card;      /* the notifications are wanted; the desktop card is there */
 
 static void on_term(int s) { (void)s; g_stop = 1; }
-
-static int64_t now_ms(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
 
 /* ---- what has been seen, kept between sessions: "validity next user@host:port" ---- */
 
@@ -209,7 +203,6 @@ static void plain(char *out, size_t n, const char *s)
 
 static void look(struct box *b);
 static void settle(struct box *b);
-static void notify(const char *title, const char *body, int acct, uint32_t uid, uint32_t color);
 
 static void on_rung(struct imap *im, bool ok, const char *text, const struct imap_reply *r, void *ud)
 {
@@ -222,7 +215,7 @@ static void on_rung(struct imap *im, bool ok, const char *text, const struct ima
     if (ok && b->next) {
         b->ring = false;
         look(b);
-        b->at = now_ms() + g_every;
+        b->at = lm_mono_ms() + g_every;
     }
 }
 
@@ -232,7 +225,7 @@ static void rest(struct box *b)
     if (b->noidle || !imap_has(&b->im, "IDLE") || !imap_idle(&b->im, on_rung, b))
         return;
     b->waiting = true;
-    b->at = now_ms() + g_every * 5;
+    b->at = lm_mono_ms() + g_every * 5;
 }
 
 /* "* 7 EXISTS" while nothing else is asked. */
@@ -610,7 +603,7 @@ static void drop(struct box *b)
 static void connect_box(struct box *b)
 {
     char pw[OAUTH_TOK + 64];
-    b->at = now_ms() + RETRY_LOGIN;
+    b->at = lm_mono_ms() + RETRY_LOGIN;
     if (!password(&b->a, pw, sizeof(pw)))
         return;
     b->open = imap_open(&b->im, b->a.host, b->a.port, b->a.sec, b->a.user, pw);
@@ -618,7 +611,7 @@ static void connect_box(struct box *b)
     if (!b->open)
         return;
     b->pending = true;
-    b->at = now_ms() + g_every;
+    b->at = lm_mono_ms() + g_every;
     b->im.unsol = on_unsol;
     b->im.unsol_ud = b;
     imap_cmd(&b->im, on_examined, b, "EXAMINE INBOX");
@@ -739,17 +732,17 @@ int mw_run(mw_load_fn load, const char *conf_path)
             if (b->open && b->im.state == IMAP_DEAD) {
                 bool was = b->was_ready;
                 drop(b);
-                b->at = now_ms() + (was ? RETRY_LOST : RETRY_LOGIN);
+                b->at = lm_mono_ms() + (was ? RETRY_LOST : RETRY_LOGIN);
             }
             if (b->waiting) {                                   /* IDLE: ended when it rings, or for the look round */
-                if (b->im.idling && (b->ring || now_ms() >= b->at))
+                if (b->im.idling && (b->ring || lm_mono_ms() >= b->at))
                     imap_idle_done(&b->im);
-            } else if (now_ms() >= b->at) {
+            } else if (lm_mono_ms() >= b->at) {
                 if (!b->open)
                     connect_box(b);
                 else if (!b->pending && b->was_ready && b->next) {
                     look(b);
-                    b->at = now_ms() + g_every;
+                    b->at = lm_mono_ms() + g_every;
                 }
             }
             if (b->open) {

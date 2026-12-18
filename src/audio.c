@@ -130,13 +130,6 @@ void lm_audio_list_alsa(char *out, size_t n)
 
 /* ---- pactl ------------------------------------------------------------------------------------------------------ */
 
-static long now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
-}
-
 /* Runs argv[0] (searched in PATH) with LC_ALL=C, stdout captured into out (NUL-terminated), at most timeout_ms. Returns true
  * when the program started and ended by itself in time. */
 static bool run_capture(char *const argv[], char *out, size_t n, int timeout_ms)
@@ -170,9 +163,9 @@ static bool run_capture(char *const argv[], char *out, size_t n, int timeout_ms)
     close(fds[1]);
     size_t len = 0;
     bool done = false;
-    long deadline = now_ms() + timeout_ms;
+    long deadline = lm_mono_ms() + timeout_ms;
     while (!done) {
-        long left = deadline - now_ms();
+        long left = deadline - lm_mono_ms();
         if (left <= 0)
             break;
         struct pollfd p = { .fd = fds[0], .events = POLLIN };

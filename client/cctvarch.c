@@ -1,4 +1,5 @@
 #include "cctvarch.h"
+#include "util.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -36,13 +37,6 @@ struct cctv_arch {
     uint64_t frames, samples, bytes;
     bool ended, broken;
 };
-
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 static bool stopping(struct cctv_arch *j)
 {
@@ -170,7 +164,7 @@ static const char *do_fetch(struct cctv_arch *j, char *why, size_t cap)
         goto out;
     }
     fcntl(j->s.data, F_SETFL, O_NONBLOCK);
-    int64_t last = now_ms(), next_alive = last + j->s.alive_s * 500, told = 0;
+    int64_t last = lm_mono_ms(), next_alive = last + j->s.alive_s * 500, told = 0;
     static __thread uint8_t buf[65536];
     while (!j->ended && !bad) {
         struct pollfd p[3] = { { .fd = j->wake[0], .events = POLLIN }, { .fd = j->s.data, .events = POLLIN }, { .fd = j->s.ctl, .events = POLLIN } };
@@ -181,7 +175,7 @@ static const char *do_fetch(struct cctv_arch *j, char *why, size_t cap)
         if (p[1].revents) {
             ssize_t k = recv(j->s.data, buf, sizeof(buf), 0);
             if (k > 0) {
-                last = now_ms();
+                last = lm_mono_ms();
                 if (!dv_packets_feed(&j->packets, buf, (size_t)k, on_packet, j))
                     bad = "the camera sent something that is not understood";
             } else if (!(k < 0 && (errno == EAGAIN || errno == EINTR))) {
@@ -192,7 +186,7 @@ static const char *do_fetch(struct cctv_arch *j, char *why, size_t cap)
             bad = "the connection was lost";
         if (j->broken)
             bad = "the file cannot be written (is the disk full?)";
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         if (now - last > SILENT_MS && !j->ended)
             bad = "the camera stopped sending";
         if (now >= next_alive) {

@@ -237,7 +237,6 @@ static uint32_t cell_color(int b)
 #define BAR_HALF_W 0.05f
 #define BAR_HALF_H 0.06f
 
-
 struct cam {
     float ox, oy, oz;                   /* position */
     float fx, fy, fz, rx, ry, rz, ux, uy, uz;       /* forward, right, up */
@@ -1540,13 +1539,6 @@ struct app {
     int frames;
 };
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* Mirrored glyph, `scale` times bigger, written straight into the buffer. */
 static void draw_cell(struct wlwin *w, int x0, int y0, uint32_t cp, int scale, uint32_t rgb)
 {
@@ -2113,7 +2105,7 @@ int main(int argc, char **argv)
     lm_theme_load_env();
     struct app a = { 0 };
     a.rain.speed_pct = 100;
-    a.rain.rng = (uint64_t)now_ms() * 2654435761u + (uint64_t)getpid() + 1;
+    a.rain.rng = (uint64_t)lm_mono_ms() * 2654435761u + (uint64_t)getpid() + 1;
     bool selftest_only = false;
     const char *bench = NULL;
     bool at_given = false, seed_given = false;
@@ -2223,13 +2215,13 @@ int main(int argc, char **argv)
         uint32_t *buf = malloc((size_t)bw * (size_t)bh * 4);
         if (!buf || a.flat)
             return 1;
-        int64_t t0 = now_ms();
+        int64_t t0 = lm_mono_ms();
         int n = 20;
         for (int i = 0; i < n; i++) {
             room_step(&a.room);
             room_render(&a.room, buf, bw, bh, bw, a.threads);
         }
-        printf("%dx%d: %.1f ms a frame on %d threads\n", bw, bh, (double)(now_ms() - t0) / n, a.threads);
+        printf("%dx%d: %.1f ms a frame on %d threads\n", bw, bh, (double)(lm_mono_ms() - t0) / n, a.threads);
         if (getenv("MELLAGUI_MATRIX_PPM")) {
             FILE *f = fopen(getenv("MELLAGUI_MATRIX_PPM"), "wb");
             if (f) {
@@ -2250,10 +2242,10 @@ int main(int argc, char **argv)
     a.win.want_fullscreen = !a.windowed;
     if (wlwin_open(&a.win, "Matrix", "mellagui.matrix", 960, 540, 160, 100) < 0)
         return 1;
-    a.last_ms = now_ms();
+    a.last_ms = lm_mono_ms();
     a.win.redraw = true;
     while (wlwin_step(&a.win, TICK_MS)) {
-        int64_t now = now_ms();
+        int64_t now = lm_mono_ms();
         int ticks = 0;
         while (now - a.last_ms >= TICK_MS && ticks < 4) {            /* keep the speed when a frame took long, but never run far behind */
             if (a.flat)

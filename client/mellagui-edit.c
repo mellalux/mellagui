@@ -192,13 +192,6 @@ static bool tab_find_path(struct app *a, const char *path);
 static void tab_discard(struct app *a);
 static bool doc_pristine(const struct app *a);
 
-static int64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 static void line_reserve(struct line *l, size_t need)
 {
     if (need + 1 <= l->cap)
@@ -394,7 +387,7 @@ static void before_edit(struct app *a, bool typing)
         snap_free(&a->redo[i]);
     a->nredo = 0;
     a->modified = true;
-    a->edit_ms = now_ms();
+    a->edit_ms = lm_mono_ms();
     a->quit_armed = false;
 }
 
@@ -412,7 +405,7 @@ static bool undo(struct app *a, bool redo)
     snap_free(&s);
     a->typing_run = false;
     a->modified = true;
-    a->edit_ms = now_ms();
+    a->edit_ms = lm_mono_ms();
     return true;
 }
 
@@ -511,7 +504,7 @@ static void msg(struct app *a, const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(a->msg, sizeof(a->msg), fmt, ap);
     va_end(ap);
-    a->msg_until = now_ms() + 6000;
+    a->msg_until = lm_mono_ms() + 6000;
     a->win.redraw = true;
 }
 
@@ -698,7 +691,6 @@ static void do_open(struct app *a, const char *path)
     a->quit_armed = false;
     preview_auto(a);
 }
-
 
 /* ---- file names in the prompts ------------------------------------------------------------------------------------------- */
 
@@ -1003,7 +995,7 @@ static void set_zoom_pct(struct app *a, int pct)
     a->zoom = pct;
     lm_zoom_build(&a->zt, pct);
     a->conf_dirty = true;
-    a->conf_time = now_ms();
+    a->conf_time = lm_mono_ms();
     if (a->rows_visible > 0 && a->cols_visible > 0) {
         int bars = STATUS_H + PBAR(a);
         wlwin_request_size(&a->win, gutter_w(a) + a->cols_visible * a->zt.cw + RIGHT_W + lm_metrics.scrollbar_width, TOP_H + a->rows_visible * a->zt.ch + bars);
@@ -1314,7 +1306,6 @@ static bool adopt_read(struct app *a, int fd)
     free(text);
     return ok;
 }
-
 
 /* ---- Markdown preview ---------------------------------------------------------------------------------------------------------- */
 
@@ -1737,7 +1728,7 @@ static void paint_rail(struct app *a)
 {
     struct wlrail L, R;
     edit_rails(a, &L, &R);
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     wlrail_paint(&a->win, &L, &a->ran[0], rail_hover(a, false), now, COL_BAR, COL_BAR, COL_ACCENT, COL_FG);
     wlrail_paint(&a->win, &R, &a->ran[1], rail_hover(a, true), now, COL_BAR, COL_BAR, COL_ACCENT, COL_FG);
 }
@@ -1747,7 +1738,7 @@ static bool rails_step(struct app *a)
 {
     struct wlrail L, R;
     edit_rails(a, &L, &R);
-    int64_t now = now_ms();
+    int64_t now = lm_mono_ms();
     bool m0 = wlrail_step(&a->ran[0], &L, rail_hover(a, false), now);
     bool m1 = wlrail_step(&a->ran[1], &R, rail_hover(a, true), now);
     return m0 || m1;
@@ -1979,7 +1970,7 @@ static void paint_card(struct app *a)
         base_dir(a, base, sizeof(base));
         wlpicker_paint(w, &a->pk, base, a->pbuf, fx, ly, fw, rows, a->px, a->py, true);
     }
-    bool showing = a->msg[0] && now_ms() < a->msg_until;                /* what the program has to say (a name exists, the folder is empty) */
+    bool showing = a->msg[0] && lm_mono_ms() < a->msg_until;                /* what the program has to say (a name exists, the folder is empty) */
     int my = c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 24;
     if (showing)
         wlwin_text(w, fx, my, a->msg, 1, COL_WARN, fw);
@@ -2202,7 +2193,7 @@ static bool note_key(struct app *a, char letter)
     }
     case 'k': note_paper_next(a); return true;
     case 'd':
-        if (a->delete_armed && now_ms() - a->delete_ms < 3000) {
+        if (a->delete_armed && lm_mono_ms() - a->delete_ms < 3000) {
             char side[PATH_MAX + 8];
             snprintf(side, sizeof(side), "%s.col", a->path);
             unlink(a->path);
@@ -2211,7 +2202,7 @@ static bool note_key(struct app *a, char letter)
             a->win.running = false;
         } else {
             a->delete_armed = true;
-            a->delete_ms = now_ms();
+            a->delete_ms = lm_mono_ms();
             msg(a, "Ctrl+D again deletes this note");
         }
         return true;
@@ -2769,7 +2760,7 @@ status:;
     paint_tabs(w, a);
     int sy = w->bh - STATUS_H;
     if (g_note) {
-        if (a->msg[0] && now_ms() < a->msg_until) {                     /* a note has no status line: what it has to say comes as a strip over the bottom */
+        if (a->msg[0] && lm_mono_ms() < a->msg_until) {                     /* a note has no status line: what it has to say comes as a strip over the bottom */
             wlwin_fill(w, 0, w->bh - 20, w->bw, 20, COL_BAR);
             wlwin_text(w, 6, w->bh - 18, a->msg, 1, COL_FG, w->bw - 12);
         }
@@ -2788,7 +2779,7 @@ status:;
         if (a->md_hover)
             snprintf(left, sizeof(left), "%s", a->md_hover);
     }
-    bool showing = a->msg[0] && now_ms() < a->msg_until;
+    bool showing = a->msg[0] && lm_mono_ms() < a->msg_until;
     wlwin_text(w, 6, sy + 2, showing ? a->msg : left, 1, showing ? COL_WARN : COL_FG, w->bw - 12 - (int)strlen(right) * LM_FONT_W);
     wlwin_text(w, w->bw - 6 - (int)strlen(right) * LM_FONT_W, sy + 2, right, 1, COL_DIM, 0);
     if (a->prompt != P_NONE && !card_on(a)) {
@@ -3031,13 +3022,13 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             int b = btn_at(a, a->px, a->py);
             if (b >= 0 && g_rail) {
                 if (b <= B_FIND) {
-                    wlrail_press(&a->ran[0], b, now_ms());
+                    wlrail_press(&a->ran[0], b, lm_mono_ms());
                 } else {
-                    wlrail_press(&a->ran[1], rail_hover(a, true), now_ms());
+                    wlrail_press(&a->ran[1], rail_hover(a, true), lm_mono_ms());
                     if (b == B_BIGGER || b == B_RESET || b == B_SMALLER) {      /* the window grows or shrinks: the pointer goes along with the button */
                         a->follow = rail_hover(a, true);
                         a->follow_w = a->win.w;
-                        a->follow_ms = now_ms();
+                        a->follow_ms = lm_mono_ms();
                     }
                 }
             }
@@ -3169,7 +3160,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         w->redraw = true;
         if (ks && !(w->mods & (LM_MOD_CTRL | LM_MOD_ALT)) && a->rep_rate > 0) {
             a->rep_code = code;
-            a->rep_next = now_ms() + a->rep_delay;
+            a->rep_next = lm_mono_ms() + a->rep_delay;
         } else {
             a->rep_code = 0;
         }
@@ -3521,7 +3512,7 @@ int main(int argc, char **argv)
     while (a.win.running) {
         int timeout = 250;
         if (a.rep_code) {
-            int64_t wait = a.rep_next - now_ms();
+            int64_t wait = a.rep_next - lm_mono_ms();
             timeout = (int)LM_CLAMP(wait, 1, 250);
         }
         if (g_rail && !g_note && rails_step(&a)) {                         /* the drops are moving: a frame every 16 ms */
@@ -3539,27 +3530,27 @@ int main(int argc, char **argv)
                 if (ys[a.follow] >= 0)
                     wlwin_warp_pointer(&a.win, R.x + WLRAIL_W / 2, ys[a.follow] + WLRAIL_D / 2);
                 a.follow = -1;
-            } else if (now_ms() - a.follow_ms > 800) {
+            } else if (lm_mono_ms() - a.follow_ms > 800) {
                 a.follow = -1;
             }
         }
-        if (a.rep_code && now_ms() >= a.rep_next) {                      /* key repeat */
+        if (a.rep_code && lm_mono_ms() >= a.rep_next) {                      /* key repeat */
             handle_key(&a, a.rep_code, lm_keymap_keysym(a.rep_code, a.win.mods));
-            a.rep_next = now_ms() + (a.rep_rate > 0 ? 1000 / a.rep_rate : 40);
+            a.rep_next = lm_mono_ms() + (a.rep_rate > 0 ? 1000 / a.rep_rate : 40);
             a.win.redraw = true;
         }
-        if (g_note && a.modified && a.path[0] && now_ms() - a.edit_ms >= 700) {      /* a note saves itself a moment after the last key */
+        if (g_note && a.modified && a.path[0] && lm_mono_ms() - a.edit_ms >= 700) {      /* a note saves itself a moment after the last key */
             do_save(&a, a.path);
             a.msg[0] = 0;
             set_title(&a);
         }
-        if (g_note && now_ms() - a.delete_ms >= 3000)
+        if (g_note && lm_mono_ms() - a.delete_ms >= 3000)
             a.delete_armed = false;
-        if (a.conf_dirty && now_ms() - a.conf_time >= 400) {              /* a burst of zoom steps writes the file once */
+        if (a.conf_dirty && lm_mono_ms() - a.conf_time >= 400) {              /* a burst of zoom steps writes the file once */
             lm_zoom_conf_save("editor", a.zoom);
             a.conf_dirty = false;
         }
-        if (a.msg[0] && now_ms() >= a.msg_until) {
+        if (a.msg[0] && lm_mono_ms() >= a.msg_until) {
             a.msg[0] = 0;
             a.quit_armed = false;                                        /* the question has timed out, too */
             a.close_armed = 0;

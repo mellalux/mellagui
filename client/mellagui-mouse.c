@@ -40,7 +40,6 @@
 #define FEET_UP 8                       /* the feet are this far above the window's bottom edge (as the cat's paws: z = top - FEET_UP on a window) */
 #define PI_F 3.14159265f
 #define GRAVITY 1500.0f
-#define WALK_PXS 70.0f                  /* pixels a second */
 #define DART_PXS 150.0f                 /* a dart: quick, in short runs */
 #define FLEE_PXS 310.0f                 /* faster than Tom runs (1.15 m/s of 140 px = 161) */
 #define LEDGE_MAX 24

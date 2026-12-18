@@ -13,6 +13,7 @@
 #include "server.h"
 #include "surface.h"
 #include "wm.h"
+#include "loop.h"
 
 #define TOKEN_LIFE_MS 30000
 #define TOKEN_MAX 64                    /* a program that asks for more of them than this loses its oldest ones */
@@ -42,13 +43,6 @@ struct maker {
     struct lm_listener gone;            /* the surface's destroy_signal */
 };
 
-static uint64_t now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
-}
-
 static void token_drop(struct lm_activation *a, struct token *t)
 {
     lm_list_remove(&t->link);
@@ -58,7 +52,7 @@ static void token_drop(struct lm_activation *a, struct token *t)
 
 static void tokens_expire(struct lm_activation *a)
 {
-    uint64_t now = now_ms();
+    uint64_t now = lm_now_ms();
     struct token *t, *tmp;
     lm_list_for_each_safe(t, tmp, &a->tokens, link)
         if (now - t->born_ms > TOKEN_LIFE_MS)
@@ -147,7 +141,7 @@ static void tok_commit(struct lm_resource *res, const union lm_arg *args)
     size_t o = (size_t)snprintf(t->text, sizeof(t->text), "mellagui-");
     for (size_t i = 0; i < sizeof(rnd); i++)
         o += (size_t)snprintf(t->text + o, sizeof(t->text) - o, "%02x", rnd[i]);
-    t->born_ms = now_ms();
+    t->born_ms = lm_now_ms();
     t->trusted = (m->has_serial && lm_seat_serial_valid(a->srv->seat, res->client, m->serial)) ||
                  (m->surface && a->srv->wm && lm_wm_surface_focused(a->srv->wm, m->surface));
     tokens_expire(a);

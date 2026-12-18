@@ -15,15 +15,9 @@
 
 #include "srvrules.h"
 #include "srvsess.h"
+#include "util.h"
 
 #define LOGIN_MS 30000
-
-static long long now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
 
 void srvsess_init(struct srvsess *s, int epfd)
 {
@@ -127,7 +121,7 @@ bool srvsess_login(struct srvsess *s, const char *password, char *why, size_t n)
     epoll_ctl(s->epfd, EPOLL_CTL_ADD, s->out, &ev);
     epoll_ctl(s->epfd, EPOLL_CTL_ADD, s->err, &ev);
     s->state = SS_AUTH;
-    s->t0 = now_ms();
+    s->t0 = lm_mono_ms();
     if (write(s->in, password, strlen(password)) < 0 || write(s->in, "\n", 1) < 0) {}       /* (nothing more until the helper says it is there) */
     return true;
 fail:
@@ -246,7 +240,7 @@ void srvsess_poll(struct srvsess *s, srv_event_fn event, void *user)
             snprintf(why, sizeof(why), "%.*s", (int)strcspn(t, "\n"), t);
             login_failed(s, why[0] ? why : err_open ? "sudo gave no answer" : "sudo refused", event, user);
             return;
-        } else if (now_ms() - s->t0 > LOGIN_MS) {
+        } else if (lm_mono_ms() - s->t0 > LOGIN_MS) {
             login_failed(s, "sudo gave no answer", event, user);
             return;
         } else {

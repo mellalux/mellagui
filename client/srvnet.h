@@ -25,7 +25,6 @@ struct srv_net {
 
 bool srv_net_eligible(const char *ifname);
 bool srv_net_ip(const char *s);
-bool srv_net_cidr(const char *s);
 bool srv_net_check(const struct srv_net *n, char *why, size_t wn);
 char *srv_net_render(const struct srv_net *n, size_t *len);
 bool srv_net_parse(const char *text, size_t n, struct srv_net *out);

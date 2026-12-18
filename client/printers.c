@@ -1,4 +1,5 @@
 #include "printers.h"
+#include "util.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -173,13 +174,6 @@ bool pr_available(void)
     return false;
 }
 
-static long now_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
-}
-
 int pr_run(const char *const *argv, char *out, size_t n, int secs)
 {
     int fd[2];
@@ -210,10 +204,10 @@ int pr_run(const char *const *argv, char *out, size_t n, int secs)
     }
     close(fd[1]);
     size_t len = 0;
-    long end = now_ms() + secs * 1000L;
+    long end = lm_mono_ms() + secs * 1000L;
     bool timeout = false;
     for (;;) {
-        long left = end - now_ms();
+        long left = end - lm_mono_ms();
         if (left <= 0) {
             timeout = true;
             break;

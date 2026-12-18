@@ -657,6 +657,12 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
             size_t len = 0;
             if (i > (k - K_CLIP_0) * 10)
                 out[o++] = '\n';
+            const char *img = lm_seat_clip_image(srv->seat, i);
+            if (img) {                          /* a picture: \x1f, its label, a tab and its file */
+                if (o + strlen(t) + strlen(img) + 8 < n)
+                    o += (size_t)snprintf(out + o, n - o, "\x1f%s\t%s", t, img);
+                continue;
+            }
             for (; t && *t && len < 120; t++, len++)
                 out[o++] = (*t == '\n' || *t == '\r' || *t == '\x1f') ? ' ' : *t;
             out[o] = 0;

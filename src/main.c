@@ -259,6 +259,7 @@ static bool conf_line(void *ud, const char *section, const char *key, const char
             struct lm_config *cfg = ud;
             if ((!strcmp(value, "off") || !strcmp(value, "no")) && cfg->clip_path) {
                 unlink(cfg->clip_path);             /* what an earlier run left behind goes too */
+                lm_clip_images_wipe(cfg->clip_path);
                 cfg->clip_path = NULL;
             }
             return true;

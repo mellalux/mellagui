@@ -140,12 +140,19 @@ struct lm_surface *lm_seat_keyboard_focus(const struct lm_seat *seat);
  * clipboard change. A change is announced with lm_wm_clipboard_changed().
  */
 #define LM_CLIP_HISTORY 50
+#define LM_CLIP_IMAGES 10               /* of them, at most this many pictures (each is a file of up to LM_CLIP_IMAGE_MAX bytes) */
+#define LM_CLIP_IMAGE_MAX (16u << 20)
 /* Settings panel: new set of keyboard layouts (XKB groups) / new key repeat values (from server->config). */
 void lm_seat_set_layouts(struct lm_seat *seat, const int *layouts, int n);
 void lm_seat_send_repeat_info(struct lm_seat *seat);
 
 int lm_seat_clip_count(const struct lm_seat *seat);
 const char *lm_seat_clip_get(const struct lm_seat *seat, int i);
+/* A copied picture (image/png) is an entry too: its text is "[image WxH]" and this is its file (NULL for a text entry). The files are in
+ * "<history file>.d", or in the runtime directory when the history is not saved (then they go with the compositor). */
+const char *lm_seat_clip_image(const struct lm_seat *seat, int i);
+const char *lm_seat_clip_text(const struct lm_seat *seat);      /* the newest TEXT entry, or NULL (what Paste in the compositor's own fields takes) */
+void lm_clip_images_wipe(const char *clip_path);    /* removes the saved pictures beside the history file (`history = off`) */
 /* Make history entry `i` the current selection (the compositor serves its text itself) and move it to the top. */
 void lm_seat_clip_use(struct lm_seat *seat, int i);
 /* The compositor becomes the selection owner and serves `data` (malloc'd, taken over even on failure) as `mime`

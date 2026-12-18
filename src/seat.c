@@ -9,6 +9,7 @@
  */
 
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -206,11 +207,14 @@ struct lm_seat {
     /* clipboard history for the gadget: the compositor itself reads the text of every new selection */
     char *clip_hist[LM_CLIP_HISTORY];   /* newest first */
     int clip_n;
+    char *clip_img[LM_CLIP_HISTORY];    /* beside clip_hist: the picture's file, NULL = a text */
     struct {
         int fd;                         /* read end of the pipe handed to the source, -1 = idle */
         struct lm_source *src;
         struct lm_timer *timer;         /* gives up on a source that never answers */
         char *buf;
+        size_t cap;                     /* (a picture: the buffer grows) */
+        bool image;
         size_t len;
     } cap;
 };
@@ -1865,7 +1869,49 @@ static void dnd_button(struct lm_seat *seat, uint32_t time_ms, uint32_t button, 
 
 static const char *const clip_mimes[] = { "text/plain;charset=utf-8", "text/plain", "UTF8_STRING", "STRING", "TEXT" };
 
-/* ---- the history file: one entry per line, newest first; \\ \n \r escaped. Private (0600) because clipboards hold secrets. ---- */
+/* ---- pictures: one file each, named by what is in it ---- */
+
+static const uint8_t png_sig[8] = { 0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a };
+
+static bool png_size(const uint8_t *d, size_t n, unsigned *w, unsigned *h)
+{
+    if (n < 24 || memcmp(d, png_sig, 8) != 0 || memcmp(d + 12, "IHDR", 4) != 0)
+        return false;
+    *w = (unsigned)d[16] << 24 | (unsigned)d[17] << 16 | (unsigned)d[18] << 8 | d[19];
+    *h = (unsigned)d[20] << 24 | (unsigned)d[21] << 16 | (unsigned)d[22] << 8 | d[23];
+    return *w && *h && *w <= 100000 && *h <= 100000;
+}
+
+/* "<history>.d", or a runtime directory when the history is not saved; false = nowhere to put a picture. */
+static bool clip_dir(const struct lm_seat *seat, char *out, size_t n)
+{
+    const char *path = seat->srv->config.clip_path, *rt = getenv("XDG_RUNTIME_DIR");
+    if (path && *path)
+        return snprintf(out, n, "%s.d", path) < (int)n;
+    return rt && *rt && snprintf(out, n, "%s/mellagui-clip-%d", rt, (int)getpid()) < (int)n;
+}
+
+static bool clip_img_name(const char *s)
+{
+    return strlen(s) == 20 && strspn(s, "0123456789abcdef") == 16 && !strcmp(s + 16, ".png");
+}
+
+void lm_clip_images_wipe(const char *clip_path)
+{
+    char dir[600], file[900];
+    if (!clip_path || snprintf(dir, sizeof(dir), "%s.d", clip_path) >= (int)sizeof(dir))
+        return;
+    DIR *d = opendir(dir);
+    if (!d)
+        return;
+    for (struct dirent *e; (e = readdir(d)) != NULL;)
+        if (clip_img_name(e->d_name) && snprintf(file, sizeof(file), "%s/%s", dir, e->d_name) < (int)sizeof(file))
+            unlink(file);
+    closedir(d);
+    rmdir(dir);
+}
+
+/* ---- the history file: one entry per line, newest first; \\ \n \r escaped, a picture is "\i name". Private (0600) because clipboards hold secrets. ---- */
 
 static void clip_save(struct lm_seat *seat)
 {
@@ -1894,6 +1940,10 @@ static void clip_save(struct lm_seat *seat)
         return;
     }
     for (int i = 0; i < seat->clip_n; i++) {
+        if (seat->clip_img[i]) {
+            fprintf(f, "\\i %s\n", strrchr(seat->clip_img[i], '/') + 1);
+            continue;
+        }
         for (const char *p = seat->clip_hist[i]; *p; p++) {
             if (*p == '\\') fputs("\\\\", f);
             else if (*p == '\n') fputs("\\n", f);
@@ -1924,6 +1974,27 @@ static void clip_load(struct lm_seat *seat)
             while (fgets(line, sizeof(line), f) && !strchr(line, '\n'))
                 ;
         line[n] = 0;
+        if (!strncmp(line, "\\i ", 3)) {
+            char dir[600], file[640];
+            uint8_t head[24];
+            unsigned iw, ih;
+            if (!clip_img_name(line + 3) || !clip_dir(seat, dir, sizeof(dir)))
+                continue;
+            snprintf(file, sizeof(file), "%.599s/%.20s", dir, line + 3);
+            int fd = open(file, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            ssize_t got = fd >= 0 ? read(fd, head, sizeof(head)) : -1;
+            if (fd >= 0)
+                close(fd);
+            char label[64];
+            if (got != (ssize_t)sizeof(head) || !png_size(head, sizeof(head), &iw, &ih))
+                continue;
+            snprintf(label, sizeof(label), "[image %ux%u]", iw, ih);
+            seat->clip_hist[seat->clip_n] = strdup(label);
+            seat->clip_img[seat->clip_n] = strdup(file);
+            if (seat->clip_hist[seat->clip_n] && seat->clip_img[seat->clip_n])
+                seat->clip_n++;
+            continue;
+        }
         char *text = malloc(n + 1), *w = text;
         if (!text)
             break;
@@ -1945,26 +2016,98 @@ static void clip_load(struct lm_seat *seat)
     fclose(f);
 }
 
-static void clip_push(struct lm_seat *seat, char *text)   /* takes ownership */
+/* Takes entry i out of the list; a picture's file goes too unless `keep_file`. */
+static void clip_drop(struct lm_seat *seat, int i, bool keep_file)
 {
-    for (int i = 0; i < seat->clip_n; i++) {
-        if (strcmp(seat->clip_hist[i], text) == 0) {      /* copied again: move to the top */
-            free(text);
-            text = seat->clip_hist[i];
-            memmove(&seat->clip_hist[1], &seat->clip_hist[0], (size_t)i * sizeof(char *));
-            seat->clip_hist[0] = text;
-            goto changed;
-        }
-    }
-    if (seat->clip_n == LM_CLIP_HISTORY)
-        free(seat->clip_hist[--seat->clip_n]);
-    memmove(&seat->clip_hist[1], &seat->clip_hist[0], (size_t)seat->clip_n * sizeof(char *));
-    seat->clip_hist[0] = text;
-    seat->clip_n++;
-changed:
+    if (seat->clip_img[i] && !keep_file)
+        unlink(seat->clip_img[i]);
+    free(seat->clip_img[i]);
+    free(seat->clip_hist[i]);
+    size_t after = (size_t)(seat->clip_n - i - 1) * sizeof(char *);
+    memmove(&seat->clip_hist[i], &seat->clip_hist[i + 1], after);
+    memmove(&seat->clip_img[i], &seat->clip_img[i + 1], after);
+    seat->clip_n--;
+}
+
+static void clip_changed(struct lm_seat *seat)
+{
     clip_save(seat);
     if (!seat->dying && seat->srv->wm)
         lm_settings_changed(seat->srv->settings);
+}
+
+/* Puts an entry on top; takes ownership of both (img NULL = a text). The same one copied again only moves to the top. */
+static void clip_push(struct lm_seat *seat, char *text, char *img)
+{
+    for (int i = 0; i < seat->clip_n; i++)
+        if (img ? seat->clip_img[i] && !strcmp(seat->clip_img[i], img) : !seat->clip_img[i] && !strcmp(seat->clip_hist[i], text)) {
+            clip_drop(seat, i, true);
+            break;
+        }
+    if (img) {
+        int pictures = 0;
+        for (int i = 0; i < seat->clip_n; i++)
+            if (seat->clip_img[i] && ++pictures == LM_CLIP_IMAGES)
+                clip_drop(seat, i--, false);
+    }
+    if (seat->clip_n == LM_CLIP_HISTORY)
+        clip_drop(seat, seat->clip_n - 1, false);
+    memmove(&seat->clip_hist[1], &seat->clip_hist[0], (size_t)seat->clip_n * sizeof(char *));
+    memmove(&seat->clip_img[1], &seat->clip_img[0], (size_t)seat->clip_n * sizeof(char *));
+    seat->clip_hist[0] = text;
+    seat->clip_img[0] = img;
+    seat->clip_n++;
+    clip_changed(seat);
+}
+
+/* Writes a copied picture to its file and puts it on top of the history. */
+static void clip_push_image(struct lm_seat *seat, const uint8_t *data, size_t len)
+{
+    unsigned w, h;
+    char dir[600], file[640], label[64];                /* (dir is at most 599 bytes, the name 21) */
+    if (seat->dying || len > LM_CLIP_IMAGE_MAX || !png_size(data, len, &w, &h) || !clip_dir(seat, dir, sizeof(dir)))
+        return;
+    for (char *p = dir + 1;; p++) {                     /* the directory and its parents, private */
+        char c = *p;
+        if (c && c != '/')
+            continue;
+        *p = 0;
+        if (mkdir(dir, 0700) < 0 && errno != EEXIST)
+            return;
+        *p = c;
+        if (!c)
+            break;
+    }
+    uint64_t sum = 1469598103934665603ull;              /* FNV-1a */
+    for (size_t i = 0; i < len; i++)
+        sum = (sum ^ data[i]) * 1099511628211ull;
+    snprintf(file, sizeof(file), "%.599s/%016llx.png", dir, (unsigned long long)sum);
+    struct stat st;
+    if (lstat(file, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size != (off_t)len) {
+        unlink(file);
+        int fd = open(file, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        size_t done = 0;
+        while (fd >= 0 && done < len) {
+            ssize_t k = write(fd, data + done, len - done);
+            if (k <= 0 && !(k < 0 && errno == EINTR))
+                break;
+            done += k > 0 ? (size_t)k : 0;
+        }
+        if (fd >= 0)
+            close(fd);
+        if (done != len) {
+            unlink(file);
+            return;
+        }
+    }
+    snprintf(label, sizeof(label), "[image %ux%u]", w, h);
+    char *t = strdup(label), *f = strdup(file);
+    if (t && f) {
+        clip_push(seat, t, f);
+    } else {
+        free(t);
+        free(f);
+    }
 }
 
 void lm_seat_clip_add(struct lm_seat *seat, const char *text)
@@ -1973,19 +2116,15 @@ void lm_seat_clip_add(struct lm_seat *seat, const char *text)
         return;
     char *copy = strndup(text, CLIP_MAX);
     if (copy)
-        clip_push(seat, copy);
+        clip_push(seat, copy, NULL);
 }
 
 void lm_seat_clip_remove(struct lm_seat *seat, int i)
 {
     if (!seat || i < 0 || i >= seat->clip_n)
         return;
-    free(seat->clip_hist[i]);
-    memmove(&seat->clip_hist[i], &seat->clip_hist[i + 1], (size_t)(seat->clip_n - i - 1) * sizeof(char *));
-    seat->clip_n--;
-    clip_save(seat);
-    if (!seat->dying && seat->srv->wm)
-        lm_settings_changed(seat->srv->settings);
+    clip_drop(seat, i, false);
+    clip_changed(seat);
 }
 
 static void clip_capture_stop(struct lm_seat *seat)
@@ -2007,6 +2146,12 @@ static void clip_capture_finish(struct lm_seat *seat)
     seat->cap.buf = NULL;
     seat->cap.len = 0;
     clip_capture_stop(seat);
+    if (seat->cap.image) {
+        if (text && len > 12 && !memcmp(text + len - 8, "IEND", 4))       /* (a picture cut short is no picture) */
+            clip_push_image(seat, (const uint8_t *)text, len);
+        free(text);
+        return;
+    }
     bool blank = true;
     for (size_t i = 0; i < len && blank; i++)
         blank = text[i] == ' ' || text[i] == '\n' || text[i] == '\t' || text[i] == '\r' || !text[i];
@@ -2015,15 +2160,27 @@ static void clip_capture_finish(struct lm_seat *seat)
         return;
     }
     text[len] = 0;
-    clip_push(seat, text);
+    clip_push(seat, text, NULL);
 }
+
+static void clip_capture_abort(struct lm_seat *seat);
 
 static void clip_fd_cb(int fd, uint32_t events, void *data)
 {
     struct lm_seat *seat = data;
     (void)events;
     for (;;) {
-        size_t room = CLIP_MAX - seat->cap.len;
+        size_t room = seat->cap.cap - seat->cap.len;
+        if (!room && seat->cap.image) {
+            char *more = seat->cap.cap < LM_CLIP_IMAGE_MAX ? realloc(seat->cap.buf, seat->cap.cap * 2 + 1) : NULL;
+            if (!more) {                /* too big to keep */
+                clip_capture_abort(seat);
+                return;
+            }
+            seat->cap.buf = more;
+            seat->cap.cap *= 2;
+            continue;
+        }
         if (!room) {                    /* enough: the rest is cut off */
             clip_capture_finish(seat);
             return;
@@ -2070,12 +2227,21 @@ static void clip_capture_start(struct lm_seat *seat, struct data_source *src)
                 mime = src->mimes[i];
                 break;
             }
+    bool image = false;
+    for (int i = 0; i < src->n_mimes && !mime; i++)
+        if (!strcmp(src->mimes[i], "image/png")) {
+            mime = src->mimes[i];
+            image = true;
+        }
     if (!mime)
-        return;                         /* images, files ...: nothing to show */
+        return;                         /* files ...: nothing to show */
     int p[2];
-    if (pipe2(p, O_CLOEXEC | O_NONBLOCK) < 0)
+    if (pipe2(p, O_CLOEXEC) < 0)
         return;
-    seat->cap.buf = malloc(CLIP_MAX + 1);
+    fcntl(p[0], F_SETFL, O_NONBLOCK);   /* (only our end: the owner writes a picture of megabytes and must be able to wait) */
+    seat->cap.image = image;
+    seat->cap.cap = image ? 1u << 16 : CLIP_MAX;
+    seat->cap.buf = malloc(seat->cap.cap + 1);
     if (!seat->cap.buf) {
         close(p[0]);
         close(p[1]);
@@ -2090,7 +2256,7 @@ static void clip_capture_start(struct lm_seat *seat, struct data_source *src)
         close(p[1]);
         return;
     }
-    lm_timer_arm_ms(seat->cap.timer, CLIP_TIMEOUT_MS, 0);
+    lm_timer_arm_ms(seat->cap.timer, image ? 5 * CLIP_TIMEOUT_MS : CLIP_TIMEOUT_MS, 0);
     lm_resource_post(src->res, LM_WL_DATA_SOURCE_EVT_SEND, mime, p[1]);   /* the wire layer dup()s the fd */
     close(p[1]);
 }
@@ -2102,17 +2268,27 @@ const char *lm_seat_clip_get(const struct lm_seat *seat, int i)
     return seat && i >= 0 && i < seat->clip_n ? seat->clip_hist[i] : NULL;
 }
 
+const char *lm_seat_clip_image(const struct lm_seat *seat, int i)
+{
+    return seat && i >= 0 && i < seat->clip_n ? seat->clip_img[i] : NULL;
+}
+
+const char *lm_seat_clip_text(const struct lm_seat *seat)
+{
+    for (int i = 0; seat && i < seat->clip_n; i++)
+        if (!seat->clip_img[i])
+            return seat->clip_hist[i];
+    return NULL;
+}
+
 void lm_seat_clip_clear(struct lm_seat *seat)
 {
     if (!seat)
         return;
     clip_capture_abort(seat);
-    for (int i = 0; i < seat->clip_n; i++)
-        free(seat->clip_hist[i]);
-    seat->clip_n = 0;
-    clip_save(seat);
-    if (!seat->dying && seat->srv->wm)
-        lm_settings_changed(seat->srv->settings);
+    while (seat->clip_n)
+        clip_drop(seat, seat->clip_n - 1, false);
+    clip_changed(seat);
 }
 
 static void own_source_free(struct lm_seat *seat)
@@ -2153,6 +2329,27 @@ void lm_seat_clip_use(struct lm_seat *seat, int i)
 {
     if (!seat || seat->dying || i < 0 || i >= seat->clip_n)
         return;
+    if (seat->clip_img[i]) {                            /* a picture: read it back and serve it (which moves it to the top) */
+        int fd = open(seat->clip_img[i], O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        struct stat st;
+        uint8_t *buf = fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= (off_t)LM_CLIP_IMAGE_MAX ? malloc((size_t)st.st_size) : NULL;
+        size_t got = 0;
+        while (buf && got < (size_t)st.st_size) {
+            ssize_t k = read(fd, buf + got, (size_t)st.st_size - got);
+            if (k <= 0)
+                break;
+            got += (size_t)k;
+        }
+        if (fd >= 0)
+            close(fd);
+        if (buf && got == (size_t)st.st_size) {
+            lm_seat_set_selection_data(seat, "image/png", buf, got);
+        } else {                                        /* the file is gone: so is the entry */
+            free(buf);
+            lm_seat_clip_remove(seat, i);
+        }
+        return;
+    }
     struct data_source *src = calloc(1, sizeof(*src));
     char *copy = strdup(seat->clip_hist[i]);
     if (!src || !copy) {
@@ -2175,7 +2372,7 @@ void lm_seat_clip_use(struct lm_seat *seat, int i)
     if (old && old == seat->own)
         own_source_free(seat);
     seat->own = src;
-    clip_push(seat, strdup(copy));                      /* moves the entry to the top (same text) */
+    clip_push(seat, strdup(copy), NULL);                /* moves the entry to the top (same text) */
     selection_update_focus(seat);
 }
 
@@ -2204,6 +2401,8 @@ bool lm_seat_set_selection_data(struct lm_seat *seat, const char *mime, uint8_t 
         own_source_free(seat);
     seat->own = src;
     selection_update_focus(seat);
+    if (!strcmp(mime, "image/png"))
+        clip_push_image(seat, data, len);               /* (a screenshot belongs to the history like any copy) */
     return true;
 }
 
@@ -2687,9 +2886,12 @@ void lm_seat_destroy(struct lm_seat *seat)
     if (seat->cap.timer)
         lm_timer_destroy(seat->cap.timer);
     seat->cap.timer = NULL;
-    for (int i = 0; i < seat->clip_n; i++)
-        free(seat->clip_hist[i]);
-    seat->clip_n = 0;
+    bool saved = seat->srv->config.clip_path != NULL;
+    while (seat->clip_n)                                /* (the saved pictures stay with the saved history) */
+        clip_drop(seat, seat->clip_n - 1, saved);
+    char dir[600];
+    if (!saved && clip_dir(seat, dir, sizeof(dir)))
+        rmdir(dir);
 
     /* Clients may outlive the seat: release every resource that points into it. */
     seat->selection = NULL;

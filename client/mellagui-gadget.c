@@ -39,6 +39,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "img.h"
 #include "deskcard.h"
 #include "gazering.h"
 #include "tobii.h"
@@ -72,7 +73,8 @@
 #define BTN_GAP 4
 #define EDGE 6
 #define CLIP_MAX 50
-#define CLIP_LEN 124
+#define CLIP_LEN 320            /* a text is cut to 120 bytes; a picture is "\x1f[image WxH]\t/its/file" */
+#define THUMBS 12
 
 enum kind { G_CLIP, G_MIXER, G_SYS, G_SMART, G_TEXT, G_WEATHER, G_MUSIC, G_PRICE, G_STOCKS, G_EQ, G_MAIL, G_EYES };
 
@@ -101,6 +103,11 @@ struct app {
     /* clipboard */
     char chunk[5][3400];
     char text[CLIP_MAX][CLIP_LEN];
+    struct clip_thumb {                     /* the pictures of the history, made small once */
+        char path[CLIP_LEN];
+        struct lm_image small, big;         /* at most 192x52 and 480x360; px NULL = it could not be read */
+    } thumb[THUMBS];
+    int thumb_next;
     int count;                          /* entries in the history */
     int top;                            /* first entry shown */
     int cursor;                         /* keyboard cursor (an index into the history), -1 = none */
@@ -573,6 +580,82 @@ static void send_index(struct app *a, const char *key, int idx)
     send_set(a, key, v);
 }
 
+/* A copy of src that fits in mw x mh (never larger than it is), each pixel the average of what it stands for. */
+static void img_fit(const struct lm_image *src, int mw, int mh, struct lm_image *out)
+{
+    int w = src->w, h = src->h;
+    if (w > mw) {
+        h = (int)((long long)h * mw / w);
+        w = mw;
+    }
+    if (h > mh) {
+        w = (int)((long long)w * mh / h);
+        h = mh;
+    }
+    out->w = w > 0 ? w : 1;
+    out->h = h > 0 ? h : 1;
+    out->px = malloc((size_t)out->w * (size_t)out->h * sizeof(uint32_t));
+    for (int y = 0; out->px && y < out->h; y++) {
+        int y0 = (int)((long long)y * src->h / out->h), y1 = (int)((long long)(y + 1) * src->h / out->h);
+        for (int x = 0; x < out->w; x++) {
+            int x0 = (int)((long long)x * src->w / out->w), x1 = (int)((long long)(x + 1) * src->w / out->w);
+            unsigned long long r = 0, g = 0, b = 0, n = 0;
+            for (int sy = y0; sy < (y1 > y0 ? y1 : y0 + 1); sy++)
+                for (int sx = x0; sx < (x1 > x0 ? x1 : x0 + 1); sx++, n++) {
+                    uint32_t p = src->px[(size_t)sy * (size_t)src->w + (size_t)sx];
+                    r += p >> 16 & 255, g += p >> 8 & 255, b += p & 255;
+                }
+            out->px[(size_t)y * (size_t)out->w + (size_t)x] = (uint32_t)(r / n) << 16 | (uint32_t)(g / n) << 8 | (uint32_t)(b / n);
+        }
+    }
+}
+
+static struct clip_thumb *clip_thumb(struct app *a, const char *path)
+{
+    for (int i = 0; i < THUMBS; i++)
+        if (!strcmp(a->thumb[i].path, path))
+            return &a->thumb[i];
+    struct clip_thumb *t = &a->thumb[a->thumb_next++ % THUMBS];
+    lm_img_free(&t->small);
+    lm_img_free(&t->big);
+    snprintf(t->path, sizeof(t->path), "%s", path);
+    struct lm_image full = { 0 };
+    char err[80];
+    if (lm_img_load(path, &full, err, sizeof(err)) == 0) {
+        img_fit(&full, 192, 52, &t->small);
+        img_fit(&full, 480, 360, &t->big);
+        lm_img_free(&full);
+    }
+    return t;
+}
+
+/* The picture as large as fits in r, in its middle (smaller ones are not blown up). */
+static struct lm_rect fit_in(struct lm_rect r, const struct lm_image *img)
+{
+    int w = img->w, h = img->h;
+    if (w > r.w) {
+        h = h * r.w / w;
+        w = r.w;
+    }
+    if (h > r.h) {
+        w = w * r.h / h;
+        h = r.h;
+    }
+    return lm_rect_make(r.x + (r.w - w) / 2, r.y + (r.h - h) / 2, w > 0 ? w : 1, h > 0 ? h : 1);
+}
+
+static struct lm_rect clip_pic(const struct wlwin *w, int i)
+{
+    struct lm_rect s = clip_slot(w, i);
+    return lm_rect_make(s.x + 10, s.y + 3, 72, s.h - 6);
+}
+
+/* A picture entry: \x1f, "[image WxH]", a tab, the file. */
+static bool clip_is_picture(const struct app *a, int e)
+{
+    return a->text[e][0] == '\x1f' && strchr(a->text[e], '\t');
+}
+
 static void paint_clip(struct app *a)
 {
     struct wlwin *w = &a->win;
@@ -627,7 +710,32 @@ static void paint_clip(struct app *a)
         if (del_hot)
             rr(w, del, 6, veil_mix(0x34));
         cross(w, del.x + del.w / 2, del.y + del.h / 2, 4, del_hot ? lm_theme.danger : over(veil_mix(0x12), lm_theme.text_dim, 0xa0));
-        text_fit(w, slot.x + 14, slot.y + (slot.h - LM_FONT_H) / 2, a->text[e], slot.w - 14 - DEL_W - 6, newest ? lm_theme.text : lm_theme.text_dim);
+        uint32_t ink = newest ? lm_theme.text : lm_theme.text_dim;
+        if (clip_is_picture(a, e)) {
+            struct clip_thumb *t = clip_thumb(a, strchr(a->text[e], '\t') + 1);
+            struct lm_rect pic = clip_pic(w, i);
+            if (t->small.px) {
+                struct lm_rect at = fit_in(pic, &t->small);
+                wlwin_blit(w, at.x, at.y, at.w, at.h, t->small.px, t->small.w, t->small.h, t->small.w);
+            }
+            char label[64];                                 /* "WxH" out of "[image WxH]" */
+            snprintf(label, sizeof(label), "%.*s", (int)strcspn(a->text[e] + 1, "]\t"), a->text[e] + 1);
+            text_fit(w, pic.x + pic.w + 10, slot.y + (slot.h - LM_FONT_H) / 2, !strncmp(label, "[image ", 7) ? label + 7 : label,
+                     slot.w - pic.w - 20 - DEL_W - 6, ink);
+        } else {
+            text_fit(w, slot.x + 14, slot.y + (slot.h - LM_FONT_H) / 2, a->text[e], slot.w - 14 - DEL_W - 6, ink);
+        }
+    }
+    int i = a->hover - 100, e = a->top + i;                 /* the pointer on a small picture: it is shown large beside it */
+    if (i >= 0 && i < slots && e < a->count && clip_is_picture(a, e)) {
+        struct clip_thumb *t = clip_thumb(a, strchr(a->text[e], '\t') + 1);
+        struct lm_rect pic = clip_pic(w, i);
+        struct lm_rect room = lm_rect_make(pic.x + pic.w + 8, TITLE_H + 6, w->bw - (pic.x + pic.w + 8) - 12, w->bh - TITLE_H - 12);
+        if (t->big.px && room.w > 20 && room.h > 20) {
+            struct lm_rect at = fit_in(room, &t->big);
+            rr(w, lm_rect_make(at.x - 4, at.y - 4, at.w + 8, at.h + 8), 6, lm_theme.card);
+            wlwin_blit(w, at.x, at.y, at.w, at.h, t->big.px, t->big.w, t->big.h, t->big.w);
+        }
     }
 }
 
@@ -641,6 +749,9 @@ static int clip_hover(struct app *a, double x, double y)
     for (int i = 0; i < slots && a->top + i < a->count; i++)
         if (in_rect(clip_del(w, i), x, y))
             return 10 + i;
+    for (int i = 0; i < slots && a->top + i < a->count; i++)
+        if (clip_is_picture(a, a->top + i) && in_rect(clip_pic(w, i), x, y))
+            return 100 + i;
     return 0;
 }
 
@@ -655,7 +766,7 @@ static bool clip_press(struct app *a)
         a->top += slots;
     } else if (h == 3) {
         send_set(a, "clip-clear", "1");
-    } else if (h >= 10) {
+    } else if (h >= 10 && h < 100) {
         send_index(a, "clip-del", a->top + h - 10);
     } else {
         for (int i = 0; i < slots && a->top + i < a->count; i++)

@@ -1967,6 +1967,20 @@ class TestGadget(Base):
         os.close(ev.fds[0])
         return src
 
+    def picture(self, w, h, stored=False):
+        import struct, zlib
+        def chunk(k, d):
+            return struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d))
+        rows = (b'\x00' + b'\xd0\x30\x30' * w) * h
+        return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows, 0 if stored else 6)) + chunk(b'IEND', b'')
+
+    def copy_picture(self, png):
+        src = self.copy(None, 'image/png', answer=False)
+        ev = self.c.wl.wait_for(lambda e: e.obj == src and e.name == 'send', 2.0)
+        self.assertIsNotNone(ev, 'the compositor did not ask for the picture')
+        with os.fdopen(ev.fds[0], 'wb') as f:                     # (all of it, on a blocking end)
+            f.write(png)
+
     def clips(self):
         return [l.split(' ', 2)[2] for l in ctl.cmd('clip')]
 
@@ -2014,6 +2028,37 @@ class TestGadget(Base):
                 break
             time.sleep(0.02)
         self.assertEqual(self.clips(), ['first', 'second'])
+
+    def test_a_copied_picture_is_kept_shown_and_offered_again(self):
+        png = self.picture(400, 300, stored=True)                 # (more than a pipe holds: the owner's end must block)
+        self.copy_picture(png)
+        self.assertEqual(self.wait_clips(1), ['[image 400x300]'])
+        self.copy('words')
+        self.assertEqual(self.wait_clips(2), ['words', '[image 400x300]'])
+        self.c.wl.roundtrip()
+        self.c.wl.queue.clear()
+        x, y, w, h = self.rect()
+        ctl.click(x + w // 2, y + 26 + 36 + 18)                   # the second slot: the picture
+        sel = self.c.wl.wait_for(lambda e: e.obj == self.dev and e.name == 'selection' and e.args[0], 2.0)
+        self.assertIsNotNone(sel, 'the focused client was not told about the new selection')
+        r, wfd = os.pipe()
+        self.c.wl.request(sel.args[0], 'receive', 'image/png', fds=(wfd,))
+        os.close(wfd)
+        self.c.wl.roundtrip()
+        got = b''
+        import select
+        while select.select([r], [], [], 2.0)[0]:
+            k = os.read(r, 65536)
+            if not k:
+                break
+            got += k
+        os.close(r)
+        self.assertEqual(got, png)
+        for _ in range(100):                                      # picked: on top again, once
+            if self.clips()[:1] == ['[image 400x300]']:
+                break
+            time.sleep(0.02)
+        self.assertEqual(self.clips(), ['[image 400x300]', 'words'])
 
     def pick_with_keys(self, *keys):
         """Super+C, then `keys`: the focused client's clipboard text afterwards."""

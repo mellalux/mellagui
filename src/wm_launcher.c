@@ -1237,7 +1237,7 @@ void launcher_field_clip(struct lm_wm *wm, int what)
             wm->launcher_caret[wm->launcher_focus] = 0;
         }
     } else if (what == 2) {                                                  /* paste: at the caret, as one line */
-        const char *c = lm_seat_clip_count(wm->srv->seat) > 0 ? lm_seat_clip_get(wm->srv->seat, 0) : NULL;
+        const char *c = lm_seat_clip_text(wm->srv->seat);
         int caret = lf_caret(wm, wm->launcher_focus, text);
         for (; c && *c; c++) {
             unsigned char ch = (unsigned char)*c;

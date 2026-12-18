@@ -72,6 +72,7 @@ struct lm_lock {
     bool vt_switch;                  /* Ctrl+Alt+F1..F12 works while locked (default yes) */
     int pending_act;                 /* locked on purpose to ask for the secret before an action: LM_LOCK_ACT_* (quit, suspend, restart, shutdown), 0 none */
     bool pending_temp;               /* ... and the screen was not locked before: cancelling unlocks it again */
+    struct lm_proc *sudo_job;        /* the account's password is being checked (suspend / restart / shutdown with config.sudo_prog) */
     /* run time */
     bool locked;
     bool blanked;                    /* we put the monitors in standby */
@@ -120,6 +121,14 @@ static uint32_t iterations_for_new(void)
     if (v >= (long)MIN_ITER && v <= (long)MAX_ITER)
         return (uint32_t)v;
     return DEFAULT_ITER;
+}
+
+static void update_timer(struct lm_lock *l);
+
+/* Suspend, restart and shutdown ask for the account's own password, checked by sudo (so it must be a sudo user's). */
+static bool asks_sudo(const struct lm_lock *l)
+{
+    return l->pending_act >= LM_LOCK_ACT_SUSPEND && l->srv->config.sudo_prog;
 }
 
 static int wait_seconds(const struct lm_lock *l)
@@ -366,6 +375,8 @@ static void lock_leave(struct lm_lock *l)
     l->locked = false;
     lm_proc_cancel(l->face_job);
     l->face_job = NULL;
+    lm_proc_cancel(l->sudo_job);
+    l->sudo_job = NULL;
     l->pending_act = 0;
     l->pending_temp = false;
     set_blank(l, false);
@@ -404,13 +415,16 @@ bool lm_lock_vt(const struct lm_lock *l) { return !l || l->vt_switch; }
 
 bool lm_lock_request_action(struct lm_lock *l, int action)
 {
-    if (!l || l->kind == KIND_NONE)
+    bool sudo = l && action >= LM_LOCK_ACT_SUSPEND && l->srv->config.sudo_prog;
+    if (!l || (l->kind == KIND_NONE && !sudo))
         return false;
     bool was_locked = l->locked;
     if (!l->locked)
         lock_enter(l);
     l->pending_act = action;
     l->pending_temp = !was_locked;
+    update_timer(l);                                /* (with no lock set nothing else would count a delay down) */
+    repaint(l);
     announce(l);
     return true;
 }
@@ -630,6 +644,73 @@ static void utf8_pop(struct lm_lock *l)
         l->nchars--;
 }
 
+/* The secret was right: do what the screen was locked for, or just unlock. */
+static void accept(struct lm_lock *l)
+{
+    int act = l->pending_act;
+    if (act == LM_LOCK_ACT_SUSPEND) {
+        l->pending_act = 0;
+        l->pending_temp = false;
+        lm_info("lock: secret accepted, suspending as asked");
+        if (l->kind == KIND_NONE) {                     /* (no lock of its own: nothing to stay locked with) */
+            lock_leave(l);
+        } else {                                        /* it stays locked: after the wake-up the secret is asked again */
+            snprintf(l->message, sizeof(l->message), "Suspending...");
+            repaint(l);
+        }
+        if (l->srv->wm)
+            lm_wm_power_run(l->srv->wm, act);
+        return;
+    }
+    lock_leave(l);
+    if (act == LM_LOCK_ACT_QUIT) {
+        lm_info("lock: secret accepted, quitting as asked");
+        lm_server_quit(l->srv);
+    } else if (act == LM_LOCK_ACT_REBOOT || act == LM_LOCK_ACT_POWEROFF) {
+        lm_info("lock: secret accepted, %s as asked", act == LM_LOCK_ACT_REBOOT ? "restarting" : "shutting down");
+        if (l->srv->wm)
+            lm_wm_power_run(l->srv->wm, act);
+    }
+}
+
+static void wrong(struct lm_lock *l, const char *what)
+{
+    note_failure(l);
+    snprintf(l->message, sizeof(l->message), "Wrong %s.", what);
+    lm_warn("lock: wrong secret (%d in a row)", l->fails);
+    repaint(l);
+    announce(l);
+}
+
+static void sudo_done(void *data, const char *output)
+{
+    struct lm_lock *l = data;
+    l->sudo_job = NULL;
+    l->message[0] = 0;
+    if (!strncmp(output, "ok", 2)) {
+        l->fails = 0;
+        accept(l);
+    } else {
+        wrong(l, "password");
+    }
+}
+
+/* sudo -k (nothing remembered is used, nothing is remembered) runs `echo ok`: only the right password gets the word out. */
+static void try_sudo(struct lm_lock *l)
+{
+    char line[LM_LOCK_MAX_SECRET + 2];
+    size_t n = l->len;
+    memcpy(line, l->input, n);
+    line[n++] = '\n';
+    wipe_input(l);
+    char *argv[] = { (char *)l->srv->config.sudo_prog, "-k", "-S", "-p", "", "--", "/bin/echo", "ok", NULL };
+    l->sudo_job = lm_proc_run_input(l->srv->loop, argv, line, n, 30000, sudo_done, l);
+    lm_secure_zero(line, sizeof(line));
+    snprintf(l->message, sizeof(l->message), "%s", l->sudo_job ? "Checking..." : "Cannot run sudo.");
+    repaint(l);
+    announce(l);
+}
+
 static void try_unlock(struct lm_lock *l)
 {
     int wait = wait_seconds(l);
@@ -639,41 +720,22 @@ static void try_unlock(struct lm_lock *l)
     }
     if (l->len == 0)
         return;
+    if (asks_sudo(l)) {
+        try_sudo(l);
+        return;
+    }
     int typed = l->nchars;
     bool ok = verify(l, l->input, l->len);
     wipe_input(l);
-    if (ok) {
-        if (l->secret_len != typed && typed >= 1 && typed <= LM_LOCK_MAX_SECRET) {           /* an old lock file: now the length is known, and the next time it needs no Enter */
-            l->secret_len = typed;
-            save(l);
-        }
-        int act = l->pending_act;
-        if (act == LM_LOCK_ACT_SUSPEND) {                       /* it stays locked: after the wake-up the secret is asked again */
-            l->pending_act = 0;
-            l->pending_temp = false;
-            snprintf(l->message, sizeof(l->message), "Suspending...");
-            repaint(l);
-            lm_info("lock: secret accepted, suspending as asked");
-            if (l->srv->wm)
-                lm_wm_power_run(l->srv->wm, act);
-            return;
-        }
-        lock_leave(l);
-        if (act == LM_LOCK_ACT_QUIT) {
-            lm_info("lock: secret accepted, quitting as asked");
-            lm_server_quit(l->srv);
-        } else if (act == LM_LOCK_ACT_REBOOT || act == LM_LOCK_ACT_POWEROFF) {
-            lm_info("lock: secret accepted, %s as asked", act == LM_LOCK_ACT_REBOOT ? "restarting" : "shutting down");
-            if (l->srv->wm)
-                lm_wm_power_run(l->srv->wm, act);
-        }
+    if (!ok) {
+        wrong(l, l->kind == KIND_PIN ? "PIN" : "password");
         return;
     }
-    note_failure(l);
-    snprintf(l->message, sizeof(l->message), "Wrong %s.", l->kind == KIND_PIN ? "PIN" : "password");
-    lm_warn("lock: wrong secret (%d in a row)", l->fails);
-    repaint(l);
-    announce(l);
+    if (l->secret_len != typed && typed >= 1 && typed <= LM_LOCK_MAX_SECRET) {           /* an old lock file: now the length is known, and the next time it needs no Enter */
+        l->secret_len = typed;
+        save(l);
+    }
+    accept(l);
 }
 
 void lm_lock_key(struct lm_lock *l, uint32_t code, uint32_t mods, uint32_t group)
@@ -703,7 +765,14 @@ void lm_lock_key(struct lm_lock *l, uint32_t code, uint32_t mods, uint32_t group
     if (ctrl || alt || super)
         return;
 
-    if (wait_seconds(l) > 0) {                                    /* in the delay: typing does nothing */
+    if (l->sudo_job) {                                            /* being checked: only Esc, which gives it up */
+        if (code != KEY_ESC)
+            return;
+        lm_proc_cancel(l->sudo_job);
+        l->sudo_job = NULL;
+        l->message[0] = 0;
+    }
+    if (wait_seconds(l) > 0 && code != KEY_ESC) {                 /* in the delay: typing does nothing */
         wipe_input(l);
         return;
     }
@@ -743,7 +812,7 @@ void lm_lock_key(struct lm_lock *l, uint32_t code, uint32_t mods, uint32_t group
         int k = ks ? lm_keysym_to_utf8(ks, txt) : 0;
         if (k <= 0)
             return;
-        if (l->kind == KIND_PIN && (k != 1 || txt[0] < '0' || txt[0] > '9'))
+        if (l->kind == KIND_PIN && !asks_sudo(l) && (k != 1 || txt[0] < '0' || txt[0] > '9'))
             return;
         if (l->len + (size_t)k > LM_LOCK_MAX_SECRET)
             return;
@@ -752,7 +821,7 @@ void lm_lock_key(struct lm_lock *l, uint32_t code, uint32_t mods, uint32_t group
         l->input[l->len] = 0;
         l->nchars++;
         repaint(l);
-        if (l->secret_len > 0 && l->nchars >= l->secret_len) {   /* as long as the secret: try it, no Enter needed */
+        if (!asks_sudo(l) && l->secret_len > 0 && l->nchars >= l->secret_len) {   /* as long as the secret: try it, no Enter needed */
             try_unlock(l);
             if (!l->locked)
                 l->eat_enter_until = lm_now_ms() + 1500;
@@ -766,7 +835,7 @@ void lm_lock_key(struct lm_lock *l, uint32_t code, uint32_t mods, uint32_t group
 static void update_timer(struct lm_lock *l)
 {
     if (l->tick)
-        lm_timer_arm_ms(l->tick, l->kind != KIND_NONE ? 1000 : 0, l->kind != KIND_NONE ? 1000 : 0);
+        lm_timer_arm_ms(l->tick, l->kind != KIND_NONE || l->locked ? 1000 : 0, l->kind != KIND_NONE || l->locked ? 1000 : 0);
 }
 
 /* ---- changing the lock -------------------------------------------------------------------------------------------- */
@@ -953,7 +1022,7 @@ static void format_clock(const struct lm_lock *l, char *clock, size_t cn, char *
 static void tick_cb(void *data)
 {
     struct lm_lock *l = data;
-    if (l->kind == KIND_NONE)
+    if (l->kind == KIND_NONE && !l->locked)
         return;
     if (!l->locked) {
         if (lm_idle_inhibited(l->srv->idle_inhibit)) {
@@ -989,7 +1058,7 @@ void lm_lock_info(const struct lm_lock *l, struct lm_output *out, struct lm_lock
     if (!l)
         return;
     info->wallpaper = l->srv->config.lock_wallpaper;
-    info->pin = l->kind == KIND_PIN;
+    info->pin = l->kind == KIND_PIN && !asks_sudo(l);
     info->nchars = l->nchars;
     int wait = wait_seconds(l);
     info->blocked = wait > 0;
@@ -999,7 +1068,8 @@ void lm_lock_info(const struct lm_lock *l, struct lm_output *out, struct lm_lock
         snprintf(info->message, sizeof(info->message), "%s", l->message);
     else if (l->pending_act) {
         static const char *const what[5] = { "", "quit MellaGUI", "suspend", "restart", "shut down" };
-        snprintf(info->message, sizeof(info->message), "Enter the secret to %s. Esc on an empty field cancels.", what[l->pending_act]);
+        snprintf(info->message, sizeof(info->message), "Enter %s to %s. Esc on an empty field cancels.", asks_sudo(l) ? "your password" : "the secret",
+                 what[l->pending_act]);
     }
     info->quit = l->pending_act == LM_LOCK_ACT_QUIT;
     int dot = face_dot(l);

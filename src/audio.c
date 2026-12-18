@@ -969,11 +969,31 @@ static void proc_timer_cb(void *data)
 
 struct lm_proc *lm_proc_run(struct lm_loop *loop, char *const argv[], int timeout_ms, lm_proc_fn fn, void *data)
 {
-    int fds[2];
-    if (pipe2(fds, O_CLOEXEC | O_NONBLOCK) < 0)
+    return lm_proc_run_input(loop, argv, NULL, 0, timeout_ms, fn, data);
+}
+
+struct lm_proc *lm_proc_run_input(struct lm_loop *loop, char *const argv[], const void *input, size_t len, int timeout_ms, lm_proc_fn fn, void *data)
+{
+    int fds[2], in[2] = { -1, -1 };
+    if (input) {                        /* all of it is put in the pipe before the program starts (it fits: nothing waits) */
+        if (len > 4096 || pipe2(in, O_CLOEXEC) < 0)
+            return NULL;
+        if (write(in[1], input, len) != (ssize_t)len) {
+            close(in[0]);
+            close(in[1]);
+            return NULL;
+        }
+        close(in[1]);
+    }
+    if (pipe2(fds, O_CLOEXEC | O_NONBLOCK) < 0) {
+        if (input)
+            close(in[0]);
         return NULL;
+    }
     pid_t pid = fork();
     if (pid < 0) {
+        if (input)
+            close(in[0]);
         close(fds[0]);
         close(fds[1]);
         return NULL;
@@ -989,12 +1009,16 @@ struct lm_proc *lm_proc_run(struct lm_loop *loop, char *const argv[], int timeou
             dup2(null, 0);
             dup2(null, 2);
         }
+        if (input)
+            dup2(in[0], 0);
         dup2(fds[1], 1);                                /* (clears O_CLOEXEC / O_NONBLOCK on the copy) */
         setenv("LC_ALL", "C", 1);
         execvp(argv[0], argv);
         _exit(127);
     }
     close(fds[1]);
+    if (input)
+        close(in[0]);
     struct lm_proc *p = calloc(1, sizeof(*p));
     char *buf = malloc(PROC_OUT_MAX);
     if (!p || !buf) {

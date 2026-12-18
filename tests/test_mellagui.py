@@ -896,7 +896,7 @@ class TestWindows(Base):
             time.sleep(0.05)
         return p2, Ctl(os.path.join(d, 'ctl'))
 
-    def power_instance(self, tag, suspend='touch'):
+    def power_instance(self, tag, suspend='touch', more=()):
         marks = {k: os.path.join(tmp, 'pwr-%s-%s.mark' % (tag, k)) for k in ('suspend', 'reboot', 'poweroff')}
         for m in marks.values():
             if os.path.exists(m):
@@ -905,7 +905,7 @@ class TestWindows(Base):
         with open(conf, 'w') as f:
             f.write('[commands]\nsuspend = %s\nreboot = touch %s\npoweroff = touch %s\n' %
                     (('touch ' + marks['suspend']) if suspend == 'touch' else suspend, marks['reboot'], marks['poweroff']))
-        extra = ['--config', conf, '--lock-file', os.path.join(tmp, 'pwr-%s.lock' % tag)]
+        extra = ['--config', conf, '--lock-file', os.path.join(tmp, 'pwr-%s.lock' % tag)] + list(more)
         env = {'MELLAGUI_LOCK_ITER': '1000'}
         old = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
@@ -1009,6 +1009,51 @@ class TestWindows(Base):
         self.assertTrue(self.appeared(marks['suspend']), 'the right secret did not suspend')
         st = self.lock_state(c)
         self.assertEqual(st['locked'], '1', 'a suspend must leave the screen locked')
+
+    def test_the_power_buttons_want_the_accounts_password_checked_by_sudo(self):
+        fake = os.path.join(tmp, 'fake-sudo')                       # like sudo -k -S -p '' -- CMD: the password is its first input line
+        with open(fake, 'w') as f:
+            f.write('#!/bin/sh\nread -r p\n[ "$p" = s3cret ] || exit 1\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n')
+        os.chmod(fake, 0o755)
+        codes = {'s': 31, '3': 4, 'c': 46, 'r': 19, 'e': 18, 't': 20, 'x': 45}
+
+        def typed(word):
+            for ch in word:
+                c.tap(codes[ch])
+            c.tap(KEY_ENTER)
+
+        def until(locked):
+            for _ in range(100):
+                st = self.lock_state(c)
+                if st['locked'] == locked and st['message'] != 'Checking...':
+                    return st
+                time.sleep(0.05)
+            return st
+
+        p2, c, marks = self.power_instance('sudo', more=['--sudo', fake])         # no lock secret is set at all
+        c.click(*self.POWER_BTN)
+        c.tap(25)                                                                        # P
+        c.sync()
+        st = self.lock_state(c)
+        self.assertEqual((st['locked'], st['action']), ('1', '4'))
+        self.assertIn('your password', st['message'])
+        typed('xxx')
+        for _ in range(100):
+            st = self.lock_state(c)
+            if st['fails'] == '1':
+                break
+            time.sleep(0.05)
+        self.assertEqual((st['locked'], st['fails']), ('1', '1'))
+        self.assertFalse(os.path.exists(marks['poweroff']))
+        c.tap(KEY_ESC)                                                                   # cancelled: unlocked, nothing done
+        self.assertEqual(until('0')['action'], '0')
+        for key, name in ((19, 'reboot'), (31, 'suspend')):
+            c.click(*self.POWER_BTN)
+            c.tap(key)
+            typed('s3cret')
+            self.assertTrue(self.appeared(marks[name]), '%s: the right password did not run it' % name)
+            self.assertEqual(until('0')['locked'], '0')                                  # (no lock of its own: a suspend does not stay locked)
+        self.assertFalse(os.path.exists(marks['poweroff']))
 
     def test_a_command_that_fails_is_reported_and_suspend_can_be_turned_off(self):
         p2, c, marks = self.power_instance('off', suspend='none')

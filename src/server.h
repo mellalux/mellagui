@@ -189,6 +189,8 @@ struct lm_config {
     int osk_gaze_ms;            /* typing by gaze: a key looked at this long is typed, 300..3000 (settings: osk-gaze-ms; default 900) */
     bool gaze_click;            /* a look that rests in a program's window clicks there (settings: gaze-click; default true) */
     bool gaze_zoom;             /* small things are magnified before the click (settings: gaze-zoom; default true) */
+    bool gaze_helper;           /* the Right click / Double click / Drag buttons at the right edge (settings: gaze-helper; default true) */
+    bool gaze_keep;             /* ... and they stay while the gaze bubble is on (settings: gaze-keep; default false) */
     bool osk_avoid;             /* windows keep out of the on-screen keyboard's way (settings: osk-avoid; default true) */
     bool lock_wallpaper;        /* the lock screen shows the wallpaper, blurred and dimmed, behind the clock (settings: lock-wallpaper; default true; plain dark without a wallpaper) */
     int layout_label;           /* next to each flag in the panel: 0 nothing, 1 the short code (US), 2 the language (settings: layout-label none|code|name) */
@@ -276,6 +278,7 @@ static inline void lm_config_defaults(struct lm_config *c)
         .osk_gaze_ms = 900,
         .gaze_click = true,
         .gaze_zoom = true,
+        .gaze_helper = true,
         .osk_avoid = true,
         .desktop_icons = true,
         .lock_wallpaper = true,

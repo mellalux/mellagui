@@ -1053,6 +1053,25 @@ void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene
 {
     struct gaze_pass p = { fn, data, false };
     scene_below_gaze(wm, clip, gaze_pass_fn, &p);
+    if (!p.stopped && (gaze_bar_visible(wm) || wm->gaze_drag)) {
+        struct lm_scene_item b;
+        memset(&b, 0, sizeof(b));
+        b.kind = LM_SCENE_GAZEBAR;
+        b.u.gazebar.mode = wm->bar_mode;
+        b.u.gazebar.locked = wm->bar_locked;
+        b.u.gazebar.gen = gaze_bar_gen();
+        if (gaze_bar_visible(wm)) {
+            b.u.gazebar.rect = gaze_bar_rect(wm);
+            if (!clip || lm_rect_overlaps(&b.u.gazebar.rect, clip))
+                p.stopped = !fn(&b, data);
+        }
+        if (wm->gaze_drag && !p.stopped) {
+            b.u.gazebar.mark = 1;
+            b.u.gazebar.rect = lm_rect_make(wm->drag_fx - 16, wm->drag_fy - 16, 32, 32);
+            if (!clip || lm_rect_overlaps(&b.u.gazebar.rect, clip))
+                p.stopped = !fn(&b, data);
+        }
+    }
     if (p.stopped || wm->gaze < 2 || lm_lock_active(wm->srv->lock) || (clip && !lm_rect_overlaps(&wm->gaze_rect, clip)))
         return;
     struct lm_scene_item it;

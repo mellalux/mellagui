@@ -34,7 +34,7 @@ struct gl_out {
     unsigned bg_tex;
     bool bg_ok;
     struct gl_chrome frame[GL_MAX_FRAMES];
-    struct gl_chrome panel, shadow, lock, card, switcher, power, about, launcher, dock, menu, osk, overview, modkeys, tooltip, gaze;
+    struct gl_chrome panel, shadow, lock, card, switcher, power, about, launcher, dock, menu, osk, overview, modkeys, tooltip, gaze, gazebar, gazemark;
     struct gl_chrome notify[LM_NOTIFY_MAX];
     struct gl_chrome lpage[4];          /* the launcher's pages: the icons of a page without the card, so a page can slide over the card (slot = page % 4) */
     struct gl_chrome lov[5];            /* the launcher's small pieces: the lit cell, the drop pill, the cell outline, the origin's dimming, the icon in the hand */
@@ -94,7 +94,7 @@ static void gl_chromes_free(struct lm_renderer *r, struct gl_out *go)
     for (int i = 0; i < GL_MAX_FRAMES; i++)
         gl_chrome_free(r, &go->frame[i]);
     struct gl_chrome *all[] = { &go->panel, &go->shadow, &go->about, &go->launcher, &go->lock, &go->card, &go->switcher, &go->power,
-                                &go->dock, &go->menu, &go->osk, &go->overview, &go->modkeys, &go->tooltip, &go->gaze };
+                                &go->dock, &go->menu, &go->osk, &go->overview, &go->modkeys, &go->tooltip, &go->gaze, &go->gazebar, &go->gazemark };
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++)
         gl_chrome_free(r, all[i]);
     for (int i = 0; i < 5; i++)
@@ -180,6 +180,7 @@ static void gl_do_lov_sel(const struct paint_ctx *c, const void *it) { lov_sel(c
 static void gl_do_lov_drop(const struct paint_ctx *c, const void *it) { lov_drop(c, it); }
 static void gl_do_lov_slot(const struct paint_ctx *c, const void *it) { lov_slot(c, it); }
 static void gl_do_lov_hand(const struct paint_ctx *c, const void *it) { lov_hand(c, it); }
+static void gl_do_gazebar(const struct paint_ctx *c, const void *it) { paint_gazebar(c, it); }
 static void gl_do_gaze(const struct paint_ctx *c, const void *it) { paint_gaze(c, it); }
 static void gl_do_lock(const struct paint_ctx *c, const void *it) { paint_lock(c, it); }
 static void gl_do_switcher(const struct paint_ctx *c, const void *it) { paint_switcher(c, it); }
@@ -829,6 +830,19 @@ static bool gl_scene_cb(const struct lm_scene_item *item, void *data)
                 gl_tex_at(p, ch->tex, &mi->rect, false);
         }
         break;
+    case LM_SCENE_GAZEBAR: {
+        struct gl_chrome *ch = item->u.gazebar.mark ? &p->go->gazemark : &p->go->gazebar;
+        const struct lm_rect *r = &item->u.gazebar.rect;
+        const int more[4] = { item->u.gazebar.mode, item->u.gazebar.locked, item->u.gazebar.gen, (int)lm_theme.accent };
+        uint64_t h = fnv(1469598103934665603ull, more, sizeof(more));
+        if (!ch->tex || ch->hash != h || ch->w != r->w || ch->h != r->h) {
+            gl_scratch_alpha(p->r, p->st, ch, r, gl_do_gazebar, item);
+            ch->hash = h;
+        }
+        if (ch->tex)
+            gl_tex_at(p, ch->tex, r, false);
+        break;
+    }
     case LM_SCENE_GAZE: {                               /* see-through: the picture is made once for ring and dot, then only moved */
         struct gl_chrome *ch = &p->go->gaze;
         const struct lm_rect *r = &item->u.gaze.rect;

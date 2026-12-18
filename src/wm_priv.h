@@ -283,6 +283,15 @@ struct lm_wm {
     int lens_cx, lens_cy, lens_sx, lens_sy;     /* ... where the bubble is and the middle of what it shows, */
     int lens_gx, lens_gy;       /* ... and where the eyes are in it */
     uint64_t lens_since;
+    bool bar_shown;             /* the helper buttons (wm_gaze.c) are on the screen */
+    bool bar_preview;           /* ... or the settings are arranging them (ends by the timer) */
+    struct lm_timer *bar_preview_timer;
+    uint64_t bar_low_since, bar_seen;           /* ... since when the eyes are at the right edge, when last on them */
+    int bar_mode;               /* what the next click is: 0 left, 1 right, 2 double, 3 drag */
+    bool bar_locked;            /* ... and every one after it */
+    bool gaze_drag, gaze_drag_moved;            /* a button held down by looking: the pointer follows the eyes, */
+    int drag_fx, drag_fy, drag_ex, drag_ey;     /* ... where it took hold and where the eyes were then, */
+    double drag_px, drag_py;    /* ... and where the pointer goes back to */
     int gaze_q1, gaze_q2;               /* the stretch as painted, thousandths (3: how far the looked-at target is green, percent; unused) */
     int gaze_at_x, gaze_at_y;           /* 3: the target's middle; gaze_rect is then the whole screen (it goes black) */
     bool anim_suppress;                 /* no fly-in / fly-out animations just now (the overview brings a window back itself) */
@@ -674,6 +683,13 @@ void dock_geometry(const struct lm_output *o, struct dock_geo *g);
 void dock_hide_tick(void *data);
 void dock_gaze(struct lm_wm *wm, bool looking, double x, double y);  /* the eyes bring the dock and hold it */
 void gaze_look(struct lm_wm *wm, bool looking, double x, double y); /* wm_gaze.c: clicking by looking */
+struct lm_rect gaze_bar_rect(const struct lm_wm *wm);
+int gaze_bar_gen(void);                     /* changes when the buttons do */
+bool gaze_bar_pick(const struct lm_wm *wm, int ix, int iy, struct lm_pick *out);
+void gaze_bar_press(struct lm_wm *wm, int i);
+void gaze_bar_sync(struct lm_wm *wm);       /* the bubble went on or off */
+bool gaze_bar_visible(const struct lm_wm *wm);
+void gaze_drag_follow(struct lm_wm *wm);    /* the bubble moved: what is held follows it */
 void dock_info(const struct lm_wm *wm, struct lm_output *o, struct lm_dock_info *d);
 void dock_launch(struct lm_wm *wm, const struct lm_dock_item *it, int i, bool reuse);
 void dock_motion(struct lm_wm *wm, bool in, int item);

@@ -304,6 +304,7 @@ static void gaze_step(void *data)
         wm->gaze_x = wm->gaze_tx, wm->gaze_y = wm->gaze_ty;
         wm->gaze_vx = wm->gaze_vy = wm->gaze_e1 = wm->gaze_e2 = wm->gaze_w1 = wm->gaze_w2 = 0;
     }
+    gaze_drag_follow(wm);
     gaze_put(wm, 2, gaze_box(wm->gaze_x, wm->gaze_y), (int)lround(wm->gaze_e1 * 1000), (int)lround(wm->gaze_e2 * 1000));
     if (!still)
         lm_timer_arm_ms(wm->gaze_anim, 16, 0);
@@ -317,6 +318,7 @@ static void gaze_silent(void *data)
     gaze_put(wm, 0, lm_rect_make(0, 0, 0, 0), 0, 0);
     osk_gaze(wm, false, 0, 0);
     gaze_look(wm, false, 0, 0);
+    gaze_bar_sync(wm);
     lm_settings_changed(wm->srv->settings);
 }
 
@@ -367,6 +369,7 @@ bool lm_wm_gaze_set(struct lm_wm *wm, const char *value)
         }
         gaze_put(wm, kind, kind == 3 ? screen : lm_rect_make(0, 0, 0, 0), on, 0);
     }
+    gaze_bar_sync(wm);
     if (!wm->gaze_timer)
         wm->gaze_timer = lm_loop_add_timer(wm->srv->loop, gaze_silent, wm);
     if (wm->gaze_timer)
@@ -1563,6 +1566,8 @@ void lm_wm_pick(struct lm_wm *wm, double x, double y, struct lm_pick *out)
     out->kind = LM_PICK_NONE;
     int32_t ix = (int32_t)x, iy = (int32_t)y;
 
+    if (gaze_bar_pick(wm, ix, iy, out))                          /* the helper buttons of clicking by looking */
+        return;
     if (osk_pick(wm, ix, iy, out))                               /* the on-screen keyboard is above everything, dialogs included */
         return;
     if (wm->menu_open && !lm_lock_active(wm->srv->lock)) {   /* a menu (above every dialog) takes every pick while it is open */

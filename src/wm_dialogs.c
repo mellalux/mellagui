@@ -373,6 +373,11 @@ void dialog_drag_motion(struct lm_wm *wm)
 bool lm_wm_pointer_button(struct lm_wm *wm, const struct lm_pick *pick, uint32_t time_ms,
                           uint32_t button, bool pressed)
 {
+    if (pick->kind == LM_PICK_GAZEBAR) {
+        if (pressed && button == BTN_LEFT)
+            gaze_bar_press(wm, pick->index);
+        return true;
+    }
     if (pressed)
         tooltip_dismiss(wm);
     if (pressed && button == BTN_LEFT && pet_press(wm, pick))   /* Tom is taken by the scruff */

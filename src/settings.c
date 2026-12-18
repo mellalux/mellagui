@@ -50,7 +50,7 @@
 
 enum key_id {
     K_LAYOUTS, K_LAYOUT, K_STICKY, K_REPEAT_DELAY, K_REPEAT_RATE, K_POINTER_SPEED, K_NATURAL_SCROLL, K_SOUND,
-    K_GADGET, K_MIXER, K_SYSINFO, K_SMART, K_RESOLUTION, K_AUDIO_OUT, K_WALLPAPER, K_WALLPAPER_MODE, K_OUTPUT_ORDER, K_SAVER, K_SAVER_MINUTES, K_SAVER_LOCK, K_SAVER_BLANK, K_SAVER_STYLE, K_SAVER_CAT, K_SAVER_MEOW, K_SAVER_TURTLE, K_SAVER_WEATHER, K_MAGNIFIER, K_MAGNIFIER_ZOOM, K_OSK_AVOID, K_OSK_GAZE_MS, K_GAZE_CLICK, K_GAZE_ZOOM, K_LAYOUT_BADGES, K_LAYOUT_LABEL, K_LAYOUT_STYLE, K_PANEL_ORDER, K_LOCK_WALLPAPER, K_SCALE, K_DESKTOP_ICONS,
+    K_GADGET, K_MIXER, K_SYSINFO, K_SMART, K_RESOLUTION, K_AUDIO_OUT, K_WALLPAPER, K_WALLPAPER_MODE, K_OUTPUT_ORDER, K_SAVER, K_SAVER_MINUTES, K_SAVER_LOCK, K_SAVER_BLANK, K_SAVER_STYLE, K_SAVER_CAT, K_SAVER_MEOW, K_SAVER_TURTLE, K_SAVER_WEATHER, K_MAGNIFIER, K_MAGNIFIER_ZOOM, K_OSK_AVOID, K_OSK_GAZE_MS, K_GAZE_CLICK, K_GAZE_ZOOM, K_GAZE_HELPER, K_GAZE_KEEP, K_LAYOUT_BADGES, K_LAYOUT_LABEL, K_LAYOUT_STYLE, K_PANEL_ORDER, K_LOCK_WALLPAPER, K_SCALE, K_DESKTOP_ICONS,
     K_CLOCK_HOURS, K_CLOCK_SECONDS, K_CLOCK_DATE, K_CLOCK_WEEKDAY, K_DATE_FORMAT, K_CAL_ENABLED, K_CAL_WEEK_START, K_CAL_WEEKS, K_CAL_REMIND, K_AUDIO_PROFILE_KEEP, K_NIGHT_LIGHT, K_NIGHT_TEMP, K_NIGHT_FROM, K_NIGHT_TO, K_NIGHT_SUN, K_DND, K_STARTUP_SOUND, K_TOM, K_MICE_CAUGHT, K_MICE_AWAY, K_HUNT_MICE, K_FILE,
     K_RESOLUTIONS, K_RESOLUTION_NOW, K_MONITOR, K_RESOLUTION_CONFIRM, K_AUDIO_OUTS, K_SINKS, K_SINK, K_SINKS_STATUS, K_SOURCES, K_SOURCE, K_SOURCE_VOLUME, K_SOURCE_MUTE, K_SINK_VOLUME, K_SINK_MUTE, K_SINK_BEEP, K_TIMER_BEEP, K_CARD_SOUND, K_GAME_SOUND, K_AUDIO_PROFILES, K_AUDIO_PROFILE, K_AUDIO_RESCAN, K_WALLPAPER_STATUS, K_OUTPUTS,
     K_LOCK_KIND, K_LOCK_TIMEOUT, K_LOCK_START, K_LOCK_BLANK, K_LOCK_VT, K_LOCK_STATUS, K_LOCK_SET, K_LOCK_NOW, K_LOCK_FACE, K_LOCKED, K_NOTIFY, K_CONFIG_FILE, K_CONFIG_STATUS, K_CONFIG_RELOAD, K_CONFIG_CREATE, K_SAVER_NOW, K_NIGHT_SUN_INFO,
@@ -60,7 +60,7 @@ enum key_id {
     K_THEME_COLORS, K_THEME_SET, K_THEME_DEL, K_THEME_RESET, K_THEME_NAME, K_THEME_LIST, K_THEME_USE, K_THEME_BUTTONS,
     K_FONT_NAME, K_FONT_FILE, K_FONT_LOCKED, K_FONT_USE, K_FONT_UI, K_FONT_UI_NAME,
     K_METRICS, K_METRICS_SET, K_METRICS_RESET,
-    K_DOCK_0, K_DOCK_LAST = K_DOCK_0 + LM_DOCK_MAX - 1, K_DOCK_PUT, K_DOCK_DEL, K_DOCK_MOVE, K_DOCK_RESET, K_DOCK_OPTS, K_DOCK_SET,
+    K_DOCK_0, K_DOCK_LAST = K_DOCK_0 + LM_DOCK_MAX - 1, K_DOCK_PUT, K_DOCK_DEL, K_DOCK_MOVE, K_DOCK_RESET, K_DOCK_OPTS, K_DOCK_SET, K_GAZE_BAR, K_GAZE_PREVIEW,
     K_CLIP_0, K_CLIP_LAST = K_CLIP_0 + 4, K_CLIP_COUNT, K_CLIP_USE, K_CLIP_DEL, K_CLIP_CLEAR, K_FOCUS_BACK, K_GADGET_RESET,
     K_NOTES_0, K_NOTES_LAST = K_NOTES_0 + 4, K_NOTES_COUNT, K_NOTES_UNREAD, K_NOTES_DEL, K_NOTES_CLEAR, K_NOTES_READ, K_POINTER_OUTPUT, K_CLIP_PNG, K_STARTUP_SOUND_PLAY, K_LAUNCHER_DEFAULTS, K_GADGET_ZOOM, K_SCREEN_OFF, K_TOM_SPAN, K_TOM_DOCK, K_TOM_HIDDEN, K_TOM_NOTES, K_TOM_HOLE, K_TOM_TREE, K_TOM_BOWL, K_TOM_SNOW, K_GAZE, K_GADGET_CLOSE, K_COUNT
 };
@@ -69,7 +69,7 @@ enum key_id {
 static const char *const key_names[K_COUNT] = {
     [K_LAYOUTS] = "layouts", [K_LAYOUT] = "layout", [K_STICKY] = "sticky", [K_REPEAT_DELAY] = "repeat-delay",
     [K_REPEAT_RATE] = "repeat-rate", [K_POINTER_SPEED] = "pointer-speed", [K_NATURAL_SCROLL] = "natural-scroll",
-    [K_SOUND] = "sound", [K_GADGET] = "gadget", [K_MIXER] = "mixer", [K_SYSINFO] = "sysinfo", [K_SMART] = "smart", [K_RESOLUTION] = "resolution", [K_AUDIO_OUT] = "audio-out", [K_WALLPAPER] = "wallpaper", [K_WALLPAPER_MODE] = "wallpaper-mode", [K_OUTPUT_ORDER] = "output-order", [K_SAVER] = "saver", [K_SAVER_MINUTES] = "saver-minutes", [K_SAVER_LOCK] = "saver-lock", [K_SAVER_BLANK] = "saver-blank", [K_SAVER_STYLE] = "saver-style", [K_SAVER_CAT] = "saver-cat", [K_SAVER_MEOW] = "saver-meow", [K_SAVER_TURTLE] = "saver-turtle", [K_SAVER_WEATHER] = "saver-weather", [K_MAGNIFIER] = "magnifier", [K_MAGNIFIER_ZOOM] = "magnifier-zoom", [K_OSK_AVOID] = "osk-avoid", [K_OSK_GAZE_MS] = "osk-gaze-ms", [K_GAZE_CLICK] = "gaze-click", [K_GAZE_ZOOM] = "gaze-zoom", [K_LAYOUT_BADGES] = "layout-badges", [K_LAYOUT_LABEL] = "layout-label", [K_LAYOUT_STYLE] = "layout-style", [K_PANEL_ORDER] = "panel-order", [K_LOCK_WALLPAPER] = "lock-wallpaper", [K_SCALE] = "scale", [K_DESKTOP_ICONS] = "desktop-icons",
+    [K_SOUND] = "sound", [K_GADGET] = "gadget", [K_MIXER] = "mixer", [K_SYSINFO] = "sysinfo", [K_SMART] = "smart", [K_RESOLUTION] = "resolution", [K_AUDIO_OUT] = "audio-out", [K_WALLPAPER] = "wallpaper", [K_WALLPAPER_MODE] = "wallpaper-mode", [K_OUTPUT_ORDER] = "output-order", [K_SAVER] = "saver", [K_SAVER_MINUTES] = "saver-minutes", [K_SAVER_LOCK] = "saver-lock", [K_SAVER_BLANK] = "saver-blank", [K_SAVER_STYLE] = "saver-style", [K_SAVER_CAT] = "saver-cat", [K_SAVER_MEOW] = "saver-meow", [K_SAVER_TURTLE] = "saver-turtle", [K_SAVER_WEATHER] = "saver-weather", [K_MAGNIFIER] = "magnifier", [K_MAGNIFIER_ZOOM] = "magnifier-zoom", [K_OSK_AVOID] = "osk-avoid", [K_OSK_GAZE_MS] = "osk-gaze-ms", [K_GAZE_CLICK] = "gaze-click", [K_GAZE_ZOOM] = "gaze-zoom", [K_GAZE_HELPER] = "gaze-helper", [K_GAZE_KEEP] = "gaze-keep", [K_LAYOUT_BADGES] = "layout-badges", [K_LAYOUT_LABEL] = "layout-label", [K_LAYOUT_STYLE] = "layout-style", [K_PANEL_ORDER] = "panel-order", [K_LOCK_WALLPAPER] = "lock-wallpaper", [K_SCALE] = "scale", [K_DESKTOP_ICONS] = "desktop-icons",
     [K_CLOCK_HOURS] = "clock-hours", [K_CLOCK_SECONDS] = "clock-seconds", [K_CLOCK_DATE] = "clock-date", [K_CLOCK_WEEKDAY] = "clock-weekday",
     [K_DATE_FORMAT] = "date-format", [K_CAL_ENABLED] = "cal-enabled", [K_CAL_WEEK_START] = "cal-week-start", [K_CAL_WEEKS] = "cal-weeks", [K_CAL_REMIND] = "cal-remind", [K_AUDIO_PROFILE_KEEP] = "audio-profile-keep", [K_NIGHT_LIGHT] = "night-light", [K_NIGHT_TEMP] = "night-temp", [K_NIGHT_FROM] = "night-from", [K_NIGHT_TO] = "night-to", [K_NIGHT_SUN] = "night-sun", [K_DND] = "dnd", [K_STARTUP_SOUND] = "startup-sound", [K_TOM] = "tom", [K_MICE_CAUGHT] = "mice-caught", [K_MICE_AWAY] = "mice-away", [K_HUNT_MICE] = "hunt-mice", [K_FILE] = "file",
     [K_RESOLUTIONS] = "resolutions", [K_RESOLUTION_NOW] = "resolution-now", [K_MONITOR] = "monitor", [K_RESOLUTION_CONFIRM] = "resolution-confirm",
@@ -88,7 +88,7 @@ static const char *const key_names[K_COUNT] = {
     [K_FONT_NAME] = "font-name", [K_FONT_FILE] = "font-file", [K_FONT_LOCKED] = "font-locked", [K_FONT_USE] = "font-use", [K_FONT_UI] = "font-ui", [K_FONT_UI_NAME] = "font-ui-name",
     [K_METRICS] = "metrics", [K_METRICS_SET] = "metrics-set", [K_METRICS_RESET] = "metrics-reset",
     [K_DOCK_PUT] = "dock-put", [K_DOCK_DEL] = "dock-del", [K_DOCK_MOVE] = "dock-move", [K_DOCK_RESET] = "dock-reset",
-    [K_DOCK_OPTS] = "dock-opts", [K_DOCK_SET] = "dock-set",
+    [K_DOCK_OPTS] = "dock-opts", [K_DOCK_SET] = "dock-set", [K_GAZE_BAR] = "gaze-bar", [K_GAZE_PREVIEW] = "gaze-preview",
 #define DK(i) [K_DOCK_0 + (i)] = "dock-" #i
     DK(0), DK(1), DK(2), DK(3), DK(4), DK(5), DK(6), DK(7), DK(8), DK(9), DK(10), DK(11), DK(12), DK(13), DK(14), DK(15),
 #undef DK
@@ -401,6 +401,14 @@ static int cfg_set(struct lm_config *cfg, const char *key, const char *val, char
         if (!parse_bool(val, &b)) return -1;
         cfg->gaze_zoom = b;
         break;
+    case K_GAZE_HELPER:
+        if (!parse_bool(val, &b)) return -1;
+        cfg->gaze_helper = b;
+        break;
+    case K_GAZE_KEEP:
+        if (!parse_bool(val, &b)) return -1;
+        cfg->gaze_keep = b;
+        break;
     case K_OSK_AVOID:
         if (!parse_bool(val, &b)) return -1;
         cfg->osk_avoid = b;
@@ -635,6 +643,8 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
     case K_OSK_GAZE_MS: snprintf(out, n, "%d", c->osk_gaze_ms); break;
     case K_GAZE_CLICK: snprintf(out, n, "%d", c->gaze_click ? 1 : 0); break;
     case K_GAZE_ZOOM: snprintf(out, n, "%d", c->gaze_zoom ? 1 : 0); break;
+    case K_GAZE_HELPER: snprintf(out, n, "%d", c->gaze_helper ? 1 : 0); break;
+    case K_GAZE_KEEP: snprintf(out, n, "%d", c->gaze_keep ? 1 : 0); break;
     case K_OSK_AVOID: snprintf(out, n, "%d", c->osk_avoid ? 1 : 0); break;
     case K_DESKTOP_ICONS: snprintf(out, n, "%d", c->desktop_icons ? 1 : 0); break;
     case K_TOM: snprintf(out, n, "%d", c->tom ? 1 : 0); break;
@@ -899,6 +909,12 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
             snprintf(out, n, "%s\x1f%s\x1f%s", nm, ic, cm);
         break;
     }
+    case K_GAZE_BAR: {                          /* "side<US>label<US>action<US>label<US>action..." */
+        size_t o = (size_t)snprintf(out, n, "%s", lm_gazebar_left() ? "left" : "right");
+        for (int i = 0; i < lm_gazebar_count() && o < n; i++)
+            o += (size_t)snprintf(out + o, n - o, "\x1f%s\x1f%s", lm_gazebar_label(i), lm_gazebar_value(i));
+        break;
+    }
     case K_DOCK_OPTS:                           /* "enabled=1 autohide=0 icon-size=48 zoom=160 gap=10 margin=8" */
         {
             char bg[16];
@@ -923,7 +939,7 @@ void lm_settings_dump(struct lm_settings *s, char *out, size_t n)
 {
     out[0] = 0;
     for (int k = 0; k < K_COUNT; k++) {
-        if (k == K_RESOLUTIONS || k == K_AUDIO_OUTS || k == K_SINKS || k == K_SOURCES || (k >= K_DOCK_0 && k <= K_DOCK_LAST) || k == K_DOCK_OPTS || k == K_KEYS_ACTIONS || k == K_THEME_COLORS || k == K_THEME_LIST || k == K_FONT_NAME || k == K_FONT_FILE || k == K_FONT_UI || k == K_FONT_UI_NAME || k == K_METRICS || (k >= K_KEYS_ROW_0 && k <= K_KEYS_ROW_LAST) || (k >= K_KEYS_HELP_0 && k <= K_KEYS_HELP_LAST) || (k >= K_NOTES_0 && k <= K_NOTES_LAST) || (k >= K_CLIP_0 && k <= K_CLIP_LAST))
+        if (k == K_RESOLUTIONS || k == K_AUDIO_OUTS || k == K_SINKS || k == K_SOURCES || (k >= K_DOCK_0 && k <= K_DOCK_LAST) || k == K_DOCK_OPTS || k == K_GAZE_BAR || k == K_KEYS_ACTIONS || k == K_THEME_COLORS || k == K_THEME_LIST || k == K_FONT_NAME || k == K_FONT_FILE || k == K_FONT_UI || k == K_FONT_UI_NAME || k == K_METRICS || (k >= K_KEYS_ROW_0 && k <= K_KEYS_ROW_LAST) || (k >= K_KEYS_HELP_0 && k <= K_KEYS_HELP_LAST) || (k >= K_NOTES_0 && k <= K_NOTES_LAST) || (k >= K_CLIP_0 && k <= K_CLIP_LAST))
             continue;                                   /* lists contain spaces and are long: ask for them one by one */
         char v[VALUE_MAX];
         get_value(s, k, v, sizeof(v));
@@ -1441,6 +1457,46 @@ static bool dock_commit(struct lm_server *srv, const struct dock_list *l, const 
     body[o] = 0;
     bool ok = lm_confedit_set_section(path, section, body);
     free(body);
+    if (ok)
+        srv->reload_config(srv, true);
+    return ok;
+}
+
+/* "gaze-bar": the [gaze-helper] section written again, "side<US>label<US>action..."; "" or only the side: the built-in buttons. */
+static bool gaze_bar_put(struct lm_server *srv, const char *val)
+{
+    const char *path = srv->config.conf_path;
+    if (!path || !*path || !strcmp(path, "none") || !srv->reload_config || strlen(val) >= VALUE_MAX)
+        return false;
+    char buf[VALUE_MAX], body[VALUE_MAX + 64], *f[2 * LM_GAZEBAR_MAX + 1];
+    strcpy(buf, val);
+    int nf = 0;
+    for (char *p = buf; p && *buf; ) {
+        if (nf == 2 * LM_GAZEBAR_MAX + 1)
+            return false;
+        f[nf++] = p;
+        p = strchr(p, '\x1f');
+        if (p)
+            *p++ = 0;
+    }
+    if (nf && (!(nf & 1) || (strcmp(f[0], "left") && strcmp(f[0], "right"))))
+        return false;
+    size_t o = 0;
+    body[0] = 0;
+    if (nf && !strcmp(f[0], "left"))
+        o += (size_t)snprintf(body, sizeof(body), "side = left\n");
+    for (int i = 1; i + 1 < nf; i += 2) {
+        const char *label = f[i], *act = f[i + 1];
+        uint32_t mods, code;
+        if (!dock_text_ok(label, 24, false) || !dock_text_ok(act, 200, false) || strpbrk(label, "=\n") || strchr(act, '\n') || *label == '#' || *label == '[' ||
+            !strcmp(label, "side"))
+            return false;
+        if (*act == '@' && strcmp(act, "@right") && strcmp(act, "@double") && strcmp(act, "@drag") &&
+            (strncmp(act, "@key ", 5) || !lm_keys_parse_combo(act + 5, &mods, &code)))
+            return false;
+        o += (size_t)snprintf(body + o, sizeof(body) - o, "%s = %s\n", label, act);
+    }
+    bool ok = lm_confedit_set_section(path, "gaze-helper", *body ? body : NULL);
     if (ok)
         srv->reload_config(srv, true);
     return ok;
@@ -2053,6 +2109,8 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
     case K_OSK_GAZE_MS:                                 /* (read at the next look) */
     case K_GAZE_CLICK:
     case K_GAZE_ZOOM:
+    case K_GAZE_HELPER:
+    case K_GAZE_KEEP:
         return cfg_set(cfg, key, val, NULL, 0) >= 0;
     case K_LOCK_WALLPAPER:                              /* a locked screen repaints with / without the picture */
         if (cfg_set(cfg, key, val, NULL, 0) < 0)
@@ -2392,6 +2450,13 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         return true;
     case K_LOCK_NOW:
         return parse_bool(val, &b) && (!b || lm_lock_now(srv->lock));
+    case K_GAZE_BAR:
+        return gaze_bar_put(srv, val);
+    case K_GAZE_PREVIEW:                                /* "1" while the settings show the buttons' part: they are on the screen too */
+        if (!srv->wm || (strcmp(val, "0") && strcmp(val, "1")))
+            return false;
+        lm_wm_gaze_preview(srv->wm, *val == '1');
+        return true;
     case K_DOCK_PUT: case K_DOCK_DEL: case K_DOCK_MOVE: case K_DOCK_RESET: case K_DOCK_SET:
         return dock_op(srv, k, val);
     case K_KEYS_SET: case K_KEYS_DEL: case K_KEYS_RESET:

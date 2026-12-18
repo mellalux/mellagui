@@ -473,7 +473,7 @@ struct app {
     int menu_widget;                    /* the field whose right-click menu is showing, -1 none */
     int sel_widget;                     /* the field in which the left button is down (a selection is being dragged), -1 none */
     /* Menu page: the two fields below the entry list ([0] name, [1] command) and the entry they edit (-1 = a new one) */
-    char input[8][1024];                /* [2] = the action of the Keys page, [3] = the colour (#rrggbb) of the Colours page,
+    char input[10][1024];                /* [2] = the action of the Keys page, [3] = the colour (#rrggbb) of the Colours page,
                                          * [4] [5] [6] = name, icon and command of a Dock button */
     /* Keys page: the shortcut being edited (kcombo from "Record", input[2] its action), the row it came from, and the capture state */
     char kcombo[64];
@@ -519,6 +519,7 @@ struct app {
     bool sec_pin;                       /* the new secret is a PIN (else a password) */
     int sound_tab;                      /* the Sound page's part: 0 the outputs and beeps, 1 the microphone */
     int input_tab;                      /* the Input page's part: 0 the keyboard, 1 the mouse and touchpad */
+    int access_tab;                     /* the Accessibility page's part: 0 general, 1 the eye tracker, 2 its helper buttons */
     int theme_tab;                      /* the Themes page's part: 0 the theme and its colours, 1 the buttons, 2 the sizes, 3 the font */
     int fpage;                          /* the Font part: which page of the list of fonts */
     int rpage;                          /* the Display page: which page of the list of resolutions */
@@ -722,7 +723,10 @@ static struct widget *add_button(struct app *a, int x, int y, int w, const char 
 static void build_security_lock(struct app *a, int x, int y, int w);
 
 /* Accessibility: what makes the computer easier to use without the usual hands, keys or sight. */
-static void build_access(struct app *a, int x, int y, int w)
+#define MENU_ROW_H 22
+static struct widget *menu_button(struct app *a, int x, int y, int w, const char *text, const char *key, int idx);
+
+static void build_access_general(struct app *a, int x, int y, int w)
 {
     add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Accessibility");
     y += ROW_H;
@@ -737,14 +741,6 @@ static void build_access(struct app *a, int x, int y, int w)
     add(a, W_LABEL, (struct rect){ x + BOX + 10, y, w - BOX - 10, ROW_H - 4 }, "Super+K or the Kbd button in the panel shows it.");
     y += ROW_H - 4;
     y += ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Eye tracker");
-    y += ROW_H;
-    add_slider(a, x, y, w, "Look to click", "osk-gaze-ms", 300, 3000, 100, " ms");
-    y += ROW_H;
-    add_check(a, x, y, w, "Also click in program windows", "gaze-click", kv_int(a, "gaze-click", 1) != 0);
-    y += ROW_H - 4;
-    add_check(a, x, y, w, "Magnify before clicking", "gaze-zoom", kv_int(a, "gaze-zoom", 1) != 0);
-    y += ROW_H + 8;
     add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Screen magnifier");
     y += ROW_H;
     add_check(a, x, y, w, "Magnify the screen round the pointer", "magnifier", kv_int(a, "magnifier", 0) != 0);
@@ -752,6 +748,191 @@ static void build_access(struct app *a, int x, int y, int w)
     add_slider(a, x, y, w, "Zoom", "magnifier-zoom", 125, 800, 25, " %");
     y += ROW_H;
     add(a, W_LABEL, (struct rect){ x + BOX + 10, y, w - BOX - 10, ROW_H - 4 }, "Super + and Super - zoom in and out.");
+}
+
+static void build_access_eyes(struct app *a, int x, int y, int w)
+{
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Eye tracker");
+    y += ROW_H;
+    add_slider(a, x, y, w, "Look to click", "osk-gaze-ms", 300, 3000, 100, " ms");
+    y += ROW_H;
+    add_check(a, x, y, w, "Also click in program windows", "gaze-click", kv_int(a, "gaze-click", 1) != 0);
+    y += ROW_H - 4;
+    add_check(a, x, y, w, "Magnify before clicking", "gaze-zoom", kv_int(a, "gaze-zoom", 1) != 0);
+    y += ROW_H - 4;
+    add_check(a, x, y, w, "Helper buttons at the right edge", "gaze-helper", kv_int(a, "gaze-helper", 1) != 0);
+    y += ROW_H + 8;
+    add(a, W_LABEL, (struct rect){ x + BOX + 10, y + ROW_H, w - BOX - 10, ROW_H - 4 }, "The gaze bubble is switched on on the Eyes card.");
+}
+
+/* The helper buttons as the compositor gives them ("gaze-bar": side, then label and action of each). */
+#define GAZE_MAX 6
+struct gaze_list { char side[8], label[GAZE_MAX][24], act[GAZE_MAX][200]; int n; };
+
+static void gaze_list_load(const struct app *a, struct gaze_list *l)
+{
+    const char *p = kv_get(a, "gaze-bar");
+    memset(l, 0, sizeof(*l));
+    snprintf(l->side, sizeof(l->side), "%.*s", (int)strcspn(p, "\x1f"), *p ? p : "right");
+    p += strcspn(p, "\x1f");
+    while (*p && l->n < GAZE_MAX) {
+        p++;
+        snprintf(l->label[l->n], sizeof(l->label[0]), "%.*s", (int)strcspn(p, "\x1f"), p);
+        p += strcspn(p, "\x1f");
+        if (*p)
+            p++;
+        snprintf(l->act[l->n], sizeof(l->act[0]), "%.*s", (int)strcspn(p, "\x1f"), p);
+        p += strcspn(p, "\x1f");
+        l->n++;
+    }
+}
+
+static void gaze_list_send(struct app *a, const struct gaze_list *l)
+{
+    char v[GAZE_MAX * 232 + 16];
+    size_t o = (size_t)snprintf(v, sizeof(v), "%s", l->side);
+    for (int i = 0; i < l->n; i++)
+        o += (size_t)snprintf(v + o, sizeof(v) - o, "\x1f%s\x1f%s", l->label[i], l->act[i]);
+    send_set(a, "gaze-bar", v);
+}
+
+static const struct { const char *label, *act; } gaze_presets[] = {
+    { "Right click", "@right" }, { "Double click", "@double" }, { "Drag", "@drag" }, { "Copy", "@key Ctrl+C" },
+    { "Paste", "@key Ctrl+V" }, { "Undo", "@key Ctrl+Z" }, { "Enter", "@key Enter" }, { "Esc", "@key Esc" },
+};
+
+static void build_access_buttons(struct app *a, int x, int y, int w)
+{
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Gaze buttons");
+    y += ROW_H;
+    if (!*kv_get(a, "config-file")) {
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "MellaGUI was started without a configuration file.");
+        return;
+    }
+    struct gaze_list l;
+    gaze_list_load(a, &l);
+    add(a, W_LABEL, (struct rect){ x, y, 120, ROW_H }, "Screen edge");
+    add_radio(a, x + 130, y, 100, "Left", "gaze-side", "left", !strcmp(l.side, "left"));
+    add_radio(a, x + 240, y, 100, "Right", "gaze-side", "right", strcmp(l.side, "left") != 0);
+    y += ROW_H - 4;
+    add_check(a, x, y, w, "Keep the buttons on the screen", "gaze-keep", kv_int(a, "gaze-keep", 0) != 0);
+    y += ROW_H + 2;
+    for (int i = 0; i < l.n; i++) {
+        int bx = x + w - 3 * 26;
+        char what[240];
+        const char *act = l.act[i];
+        if (!strncmp(act, "@key ", 5))
+            snprintf(what, sizeof(what), "Key %s", act + 5);
+        else
+            snprintf(what, sizeof(what), "%s%s", *act == '@' ? "Next click: " : "Runs ",
+                     !strcmp(act, "@right") ? "right" : !strcmp(act, "@double") ? "double" : !strcmp(act, "@drag") ? "drag" : act);
+        add(a, W_LABEL, (struct rect){ x, y, 120, 24 }, l.label[i]);
+        add(a, W_LABEL, (struct rect){ x + 128, y, bx - x - 134, 24 }, what);
+        menu_button(a, bx, y, 24, "^", "gaze-up", i);
+        menu_button(a, bx + 26, y, 24, "v", "gaze-down", i);
+        menu_button(a, bx + 52, y, 24, "x", "gaze-del", i);
+        y += MENU_ROW_H;
+    }
+    y += 6;
+    if (l.n >= GAZE_MAX) {
+        add(a, W_LABEL, (struct rect){ x, y, w, 24 }, "Six buttons is the most. Remove one to add another.");
+        y += 30;
+    } else {
+        add(a, W_LABEL, (struct rect){ x, y, w, 22 }, "Add:");
+        y += 22;
+        int at = x;
+        for (size_t i = 0; i < sizeof(gaze_presets) / sizeof(gaze_presets[0]); i++) {
+            int bw = lm_font_text_width(gaze_presets[i].label) + 20;
+            bool there = false;
+            for (int k = 0; k < l.n; k++)
+                there = there || !strcmp(l.act[k], gaze_presets[i].act);
+            if (there)
+                continue;
+            if (at + bw > x + w) {
+                at = x;
+                y += MENU_ROW_H;
+            }
+            menu_button(a, at, y, bw, gaze_presets[i].label, "gaze-add", (int)i);
+            at += bw + 6;
+        }
+        y += MENU_ROW_H + 6;
+        struct widget *fn = add(a, W_INPUT, (struct rect){ x, y, 120, 26 }, "name");
+        snprintf(fn->arg, sizeof(fn->arg), "8");
+        struct widget *fv = add(a, W_INPUT, (struct rect){ x + 128, y, w - 128, 26 }, "keys (Ctrl+S) or a program");
+        snprintf(fv->arg, sizeof(fv->arg), "9");
+        y += 32;
+        add_button(a, x, y, 110, "Add key", "gaze-key")->r.h = 26;
+        add_button(a, x + 118, y, 130, "Add program", "gaze-prog")->r.h = 26;
+        y += 32;
+    }
+    add_button(a, x, y, 220, "Restore the three buttons", "gaze-reset")->r.h = 26;
+}
+
+/* A button of one's own from the two fields: a key combination or a program. */
+static void gaze_add_own(struct app *a, bool key)
+{
+    struct gaze_list l;
+    gaze_list_load(a, &l);
+    if (l.n >= GAZE_MAX || !a->input[8][0] || !a->input[9][0])
+        return;
+    snprintf(l.label[l.n], sizeof(l.label[0]), "%.23s", a->input[8]);
+    snprintf(l.act[l.n], sizeof(l.act[0]), "%s%.190s", key ? "@key " : "", a->input[9]);
+    l.n++;
+    gaze_list_send(a, &l);                       /* (a key the compositor does not know is refused: the fields keep the text) */
+}
+
+static void gaze_press(struct app *a, const char *key, const char *arg)
+{
+    struct gaze_list l;
+    gaze_list_load(a, &l);
+    int i = atoi(arg);
+    if (!strcmp(key, "gaze-reset")) {
+        send_set(a, "gaze-bar", "");
+        return;
+    }
+    if (!strcmp(key, "gaze-key") || !strcmp(key, "gaze-prog")) {
+        gaze_add_own(a, !strcmp(key, "gaze-key"));
+        return;
+    }
+    if (!strcmp(key, "gaze-side")) {
+        snprintf(l.side, sizeof(l.side), "%s", !strcmp(arg, "left") ? "left" : "right");
+    } else if (!strcmp(key, "gaze-add")) {
+        if (l.n >= GAZE_MAX || i < 0 || i >= (int)(sizeof(gaze_presets) / sizeof(gaze_presets[0])))
+            return;
+        snprintf(l.label[l.n], sizeof(l.label[0]), "%s", gaze_presets[i].label);
+        snprintf(l.act[l.n], sizeof(l.act[0]), "%s", gaze_presets[i].act);
+        l.n++;
+    } else if (i >= 0 && i < l.n && !strcmp(key, "gaze-del")) {
+        memmove(l.label[i], l.label[i + 1 < GAZE_MAX ? i + 1 : i], (size_t)(GAZE_MAX - 1 - i) * sizeof(l.label[0]));
+        memmove(l.act[i], l.act[i + 1 < GAZE_MAX ? i + 1 : i], (size_t)(GAZE_MAX - 1 - i) * sizeof(l.act[0]));
+        l.n--;
+    } else {
+        int j = !strcmp(key, "gaze-up") ? i - 1 : i + 1;
+        if (i < 0 || i >= l.n || j < 0 || j >= l.n)
+            return;
+        char t[200];
+        memcpy(t, l.label[i], sizeof(l.label[0]));
+        memcpy(l.label[i], l.label[j], sizeof(l.label[0]));
+        memcpy(l.label[j], t, sizeof(l.label[0]));
+        memcpy(t, l.act[i], sizeof(l.act[0]));
+        memcpy(l.act[i], l.act[j], sizeof(l.act[0]));
+        memcpy(l.act[j], t, sizeof(l.act[0]));
+    }
+    gaze_list_send(a, &l);
+}
+
+static void build_part_tabs(struct app *a, int x, int y, int w, const char *key, const char *const *names, int n, int cur);
+
+static void build_access(struct app *a, int x, int y, int w)
+{
+    static const char *const names[3] = { "General", "Eye tracker", "Buttons" };
+    if (a->access_tab == 2)
+        build_access_buttons(a, x, y, w);
+    else if (a->access_tab == 1)
+        build_access_eyes(a, x, y, w);
+    else
+        build_access_general(a, x, y, w);
+    build_part_tabs(a, x, y, w, "access-tab", names, 3, a->access_tab);
 }
 
 /* A page with parts (Input, Sound, Display, Themes): small buttons in the heading row. */
@@ -1113,7 +1294,6 @@ static void build_config(struct app *a, int x, int y, int w)
 /* ---- shared helpers of the list pages (Dock, Keys, Colours, Sizes) ---------------------------------------------------------------- */
 
 #define MENU_US "\x1f"
-#define MENU_ROW_H 22
 
 static struct widget *menu_button(struct app *a, int x, int y, int w, const char *text, const char *key, int idx)
 {
@@ -3388,6 +3568,10 @@ static void activate(struct app *a, int idx)
         }
         break;
     case W_RADIO:
+        if (!strcmp(w->key, "gaze-side")) {                                 /* (part of the list of buttons) */
+            gaze_press(a, w->key, w->arg);
+            break;
+        }
         if (!strcmp(w->key, "sec-kind")) {
             a->sec_pin = !strcmp(w->arg, "pin");
         } else if (!strcmp(w->key, "font-pick")) {                      /* a font of the list goes by its number: a path does not fit the widget */
@@ -3614,6 +3798,13 @@ static void activate(struct app *a, int idx)
                 send_set(a, "audio-rescan", "1");                         /* ask again: microphones come and go */
             a->focus = -1;
             a->win.redraw = true;
+        } else if (!strcmp(w->key, "access-tab")) {
+            a->access_tab = LM_CLAMP(atoi(w->arg), 0, 2);
+            a->focus = -1;
+            a->win.redraw = true;
+        } else if (!strcmp(w->key, "gaze-up") || !strcmp(w->key, "gaze-down") || !strcmp(w->key, "gaze-del") ||
+                   !strcmp(w->key, "gaze-add") || !strcmp(w->key, "gaze-key") || !strcmp(w->key, "gaze-prog") || !strcmp(w->key, "gaze-reset")) {
+            gaze_press(a, w->key, w->arg);
         } else if (!strcmp(w->key, "input-tab")) {
             a->input_tab = atoi(w->arg) == 1 ? 1 : 0;
             a->focus = -1;
@@ -4198,7 +4389,7 @@ static char *field_buffer(struct app *a, const struct widget *f, size_t *max)
 {
     if (f->kind == W_INPUT) {
         int which = atoi(f->arg);
-        *max = which == 0 ? 80 : which == 4 ? 64 : which == 2 || which == 5 ? 250 : which == 3 ? 12 : sizeof(a->input[1]);
+        *max = which == 8 ? 24 : which == 9 ? 180 : which == 0 ? 80 : which == 4 ? 64 : which == 2 || which == 5 ? 250 : which == 3 ? 12 : sizeof(a->input[1]);
         return a->input[which];
     }
     if (f->kind == W_FIELD) {
@@ -4287,7 +4478,9 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             a->win.redraw = true;
         } else if (f && f->kind == W_INPUT) {
             if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
-                if (atoi(f->arg) == 1) {
+                if (atoi(f->arg) >= 8) {
+                    gaze_add_own(a, strchr(a->input[9], '+') != NULL);
+                } else if (atoi(f->arg) == 1) {
                     printers_addr_next(a);
                 } else if (atoi(f->arg) == 0) {
                     printers_drv_search(a);
@@ -4351,6 +4544,7 @@ static int selftest_help(void)
         { "config-file", "/x/mellagui.conf" }, { "config-status", "exists" },
         { "metrics", "windows.titlebar-height=28:20:64:28 panel.height=32:20:64:32 windows.double-click-ms=400:100:1000:400" },
         { "dock-opts", "enabled=1 autohide=0 icon-size=48 zoom=160 gap=10 margin=8 icon-background=light" },
+        { "gaze-bar", "right\x1f" "Right click\x1f" "@right\x1f" "Copy\x1f" "@key Ctrl+C" }, { "config-file", "/tmp/x.conf" },
         { "outputs", "A|1024x600|0,0;B|800x600|1024,0" }, { "resolutions", "1024x600|;800x600|" }, { "resolution", "auto" },
         { "audio-profiles", "p1|Analog|;p2|HDMI|" }, { "sources", "mic1|Built-in microphone;mic2|USB headset" }, { "source", "mic1" }, { "source-volume", "60" }, { "audio-profile", "p1" }, { "sink", "s1" }, { "audio-outs", "default|System default;hw:0|Card 0" },
         { "audio-out", "default" }, { "layouts", "us,ee" }, { "layout", "us" }, { "wallpaper-mode", "fill" }, { "lock-state", "set" },
@@ -4358,9 +4552,9 @@ static int selftest_help(void)
         { "metrics", "windows.button-roundness=100:0:100:100 windows.double-click-ms=400:100:1000:400" }, { "theme-list", "colorful* graphite light contrast" }, { "font-name", "bitmap" }, { "font-file", "auto" }, { "font-ui", "auto" }, { "scale", "100" }, { "smart", "0" }, { "resolution-now", "1024x600@60" },
     };
     int bad = 0, shown = 0;
-    static const struct { enum page pg; int input, sound, theme, display; } extra[] = {      /* the second and further parts of the pages with parts */
-        { PAGE_COLOURS, 0, 0, 1, 0 }, { PAGE_COLOURS, 0, 0, 2, 0 }, { PAGE_INPUT, 1, 0, 0, 0 }, { PAGE_SOUND, 0, 1, 0, 0 },
-        { PAGE_COLOURS, 0, 0, 3, 0 }, { PAGE_DISPLAY, 0, 0, 0, 1 },
+    static const struct { enum page pg; int input, sound, theme, display, access; } extra[] = {      /* the second and further parts of the pages with parts */
+        { PAGE_COLOURS, 0, 0, 1, 0, 0 }, { PAGE_COLOURS, 0, 0, 2, 0, 0 }, { PAGE_INPUT, 1, 0, 0, 0, 0 }, { PAGE_SOUND, 0, 1, 0, 0, 0 },
+        { PAGE_COLOURS, 0, 0, 3, 0, 0 }, { PAGE_DISPLAY, 0, 0, 0, 1, 0 }, { PAGE_ACCESS, 0, 0, 0, 0, 1 }, { PAGE_ACCESS, 0, 0, 0, 0, 2 },
     };
     for (int pgi = 0; pgi < N_PAGES + (int)(sizeof(extra) / sizeof(extra[0])); pgi++) {
         int pg = pgi < N_PAGES ? pgi : (int)extra[pgi - N_PAGES].pg;
@@ -4370,6 +4564,7 @@ static int selftest_help(void)
         fa.page = (enum page)pg;
         if (pgi >= N_PAGES) {
             fa.input_tab = extra[pgi - N_PAGES].input;
+            fa.access_tab = extra[pgi - N_PAGES].access;
             fa.sound_tab = extra[pgi - N_PAGES].sound;
             fa.theme_tab = extra[pgi - N_PAGES].theme;
             fa.display_tab = extra[pgi - N_PAGES].display;
@@ -4491,8 +4686,21 @@ int main(int argc, char **argv)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     page_enter(&a, page_load());                        /* where it was left */
-    while (wlwin_step(&a.win, a.face_fd >= 0 ? 200 : -1))
+    bool previewing = false;                            /* the gaze buttons' part is open: they are shown at the screen edge */
+    while (wlwin_step(&a.win, a.face_fd >= 0 ? 200 : previewing ? 500 : -1)) {
         face_learn_poll(&a);
+        bool want = a.page == PAGE_ACCESS && a.access_tab == 2;
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        static int64_t said;
+        int64_t now = ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
+        if (want ? !previewing || now - said >= 1000 : previewing) {
+            send_set(&a, "gaze-preview", want ? "1" : "0");
+            wlc_flush(a.win.c);
+            said = now;
+            previewing = want;
+        }
+    }
     wlwin_destroy(&a.win);
     return 0;
 }

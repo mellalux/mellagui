@@ -308,6 +308,7 @@ enum lm_pick_kind {
     LM_PICK_PANEL_TRAY,     /* an icon / button a program put into the bar (tray.h): `index` = the item's id */
     LM_PICK_DOCK_ITEM,      /* a button of the dock (`index` = lm_dock_item index) */
     LM_PICK_DOCK,           /* the dock between its buttons, or (autohide) the bottom edge of the screen that shows it: swallows the click */
+    LM_PICK_GAZEBAR,        /* a helper button of clicking by looking (`index` 0 = right click, 1 = double click, 2 = drag) */
     LM_PICK_SHOT_CARD,      /* the screenshot card (above everything): click = open the file in the viewer */
     LM_PICK_NOTIFY,         /* a notification card: click = dismiss it (`index` = its id) */
     LM_PICK_OVERVIEW_ITEM,  /* a window's picture in the desktop overview (`index` = item): click = go to it, middle = close it, right = its menu */
@@ -752,6 +753,7 @@ enum lm_scene_kind {
     LM_SCENE_GHOST,                 /* a picture of a window that opens, closes or is minimized (above the windows, below the panel) */
     LM_SCENE_OVERVIEW,              /* the desktop overview: dimmed output, workspace strip, frames and labels (its window pictures are LM_SCENE_GHOST items right after it) */
     LM_SCENE_SWITCHER,              /* the Alt+Tab window list (above everything but the lock screen) */
+    LM_SCENE_GAZEBAR,               /* clicking by looking: the helper buttons at the right edge, and the mark where a drag began */
     LM_SCENE_GAZE,                  /* the ring where the eyes look (or a calibration dot), over everything */
     LM_SCENE_LOCK,                  /* the lock screen: while locked it is the ONLY item (one per output) */
 };
@@ -816,12 +818,27 @@ struct lm_scene_item {
         struct lm_lock_info lock;   /* LM_SCENE_LOCK */
         struct { struct lm_rect rect; int target, e1, e2, x, y, dwell;
                  const uint32_t *lens; int lens_w, lens_h, lens_gen, gx, gy; } gaze;   /* e1, e2: the bubble's stretch, thousandths (cos / sin of twice its angle) */   /* LM_SCENE_GAZE */
+        struct { struct lm_rect rect; int mark, mode, locked, gen; } gazebar; /* LM_SCENE_GAZEBAR: mode 0 none, 1 right, 2 double, 3 drag; the labels: lm_gazebar_* */
         struct lm_switcher_info switcher; /* LM_SCENE_SWITCHER */
         struct lm_notify_info notify;   /* LM_SCENE_NOTIFY */
     } u;
 };
 
 #define LM_GAZE_R 44
+#define LM_GAZEBAR_W 140            /* the helper buttons at the right edge: width, */
+#define LM_GAZEBAR_H 64             /* ... a button's height */
+#define LM_GAZEBAR_GAP 10
+#define LM_GAZEBAR_MAX 6
+
+/* The helper buttons as [gaze-helper] of mellagui.conf says (wm_gaze.c): `side = left|right` and `Label = @right | @double | @drag |
+ * @key Ctrl+C | a command`, in order; without buttons of its own: Right click, Double click, Drag. */
+bool lm_gazebar_conf(const char *key, const char *value);
+void lm_gazebar_reset(void);
+int lm_gazebar_count(void);
+const char *lm_gazebar_label(int i);
+int lm_gazebar_mode(int i);                 /* 1 right, 2 double, 3 drag, 0 it does something at once */
+const char *lm_gazebar_value(int i);        /* as written after the "=" */
+bool lm_gazebar_left(void);
 #define LM_LENS_R 150               /* the magnifying bubble: its radius ... */
 #define LM_LENS_ZOOM 3              /* ... and how much it magnifies */
 #define LM_GAZE_BOX 80               /* half the side of the square the stretched bubble is painted in */
@@ -829,6 +846,8 @@ struct lm_scene_item {
  * (fractions of the primary output) = painted. Silence for 3 s is "0". Returns false for anything else. */
 bool lm_wm_gaze_set(struct lm_wm *wm, const char *value);
 bool lm_wm_gaze_active(const struct lm_wm *wm);
+/* Shows the helper buttons although no eyes are on them (the settings, while they are arranged); ends by itself unless said again. */
+void lm_wm_gaze_preview(struct lm_wm *wm, bool on);
 /* Animation state for the control socket (`anim`): "anim n=N" and one "item kind=open|close|minimize|restore x= y= w= h= alpha=" per
  * running animation; returns the length. */
 size_t lm_wm_anim_describe(struct lm_wm *wm, char *buf, size_t size);

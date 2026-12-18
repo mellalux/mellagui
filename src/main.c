@@ -247,6 +247,8 @@ static bool conf_line(void *ud, const char *section, const char *key, const char
         return lm_launch_conf(ud, section, key, value);
     if (!strcmp(section, "menu"))
         return true;                            /* the MellaGUI menu is gone (the dock replaced it): old files keep working, the section is ignored */
+    if (!strcmp(section, "gaze-helper"))
+        return lm_gazebar_conf(key, value);
     if (lm_dock_section(section))
         return lm_dock_conf(ud, section, key, value);
     if (!strcmp(section, "theme"))
@@ -295,6 +297,7 @@ static int reload_config(struct lm_server *srv, bool quiet)
     lm_keys_defaults(&srv->config.keys);
     lm_launch_reset();
     lm_dock_reset();
+    lm_gazebar_reset();
     lm_font_reset();
     int bad = lm_conf_load(g_conf_path, conf_line, &srv->config);
     lm_font_apply();

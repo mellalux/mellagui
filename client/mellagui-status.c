@@ -96,74 +96,6 @@ static long read_long(const char *dir, const char *name, long def)
     return end == buf ? def : v;
 }
 
-/* Runs a program (argv[0] looked up in PATH), its output (stdout and stderr) into out; time limit in ms; returns the exit status, -1 when it
- * could not run, -2 on a timeout. LC_ALL=C so that the messages are the English ones. */
-static int run_cmd(char *const argv[], char *out, size_t n, int timeout_ms)
-{
-    int pfd[2];
-    if (out && n)
-        out[0] = 0;
-    if (pipe(pfd) < 0)
-        return -1;
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(pfd[0]);
-        close(pfd[1]);
-        return -1;
-    }
-    if (pid == 0) {
-        setsid();
-        int nul = open("/dev/null", O_RDONLY);
-        if (nul >= 0)
-            dup2(nul, 0);
-        dup2(pfd[1], 1);
-        dup2(pfd[1], 2);
-        close(pfd[0]);
-        close(pfd[1]);
-        setenv("LC_ALL", "C", 1);
-        execvp(argv[0], argv);
-        _exit(127);
-    }
-    close(pfd[1]);
-    size_t len = 0;
-    uint64_t end = lm_now_ms() + (uint64_t)timeout_ms;
-    bool timed_out = false;
-    for (;;) {
-        int left = (int)(end - lm_now_ms());
-        if (lm_now_ms() >= end) {
-            timed_out = true;
-            break;
-        }
-        struct pollfd p = { .fd = pfd[0], .events = POLLIN };
-        int r = poll(&p, 1, left);
-        if (r < 0 && errno == EINTR)
-            continue;
-        if (r <= 0)
-            continue;
-        char buf[1024];
-        ssize_t k = read(pfd[0], buf, sizeof(buf));
-        if (k <= 0)
-            break;
-        if (out && len + (size_t)k < n) {
-            memcpy(out + len, buf, (size_t)k);
-            len += (size_t)k;
-        }
-    }
-    close(pfd[0]);
-    if (out && n)
-        out[len < n ? len : n - 1] = 0;
-    if (timed_out) {
-        kill(-pid, SIGKILL);
-        waitpid(pid, NULL, 0);
-        return -2;
-    }
-    int st = 0;
-    waitpid(pid, &st, 0);
-    if (WIFEXITED(st))
-        return WEXITSTATUS(st) == 127 && len == 0 ? -1 : WEXITSTATUS(st);
-    return -1;
-}
-
 /* Splits one line of nmcli's terse output at the unescaped colons ("\:" is a colon, "\\" a backslash); returns the number of fields. */
 static int terse_split(const char *line, char fields[][96], int max)
 {
@@ -326,7 +258,7 @@ static int nmcli(char *out, size_t n, int timeout_ms, ...)
         argv[k++] = (char *)a;
     va_end(ap);
     argv[k] = NULL;
-    return run_cmd(argv, out, n, timeout_ms);
+    return bt_run_cmd(argv, out, n, timeout_ms);
 }
 
 /* The Wi-Fi networks around (strongest per name), the active one first, then by strength. `dev` NULL = any adapter. */

@@ -70,6 +70,7 @@
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "cliutil.h"
 
 #define BAR_H 92                        /* the player at the bottom */
 #define HEAD_H 52                       /* the search field and the view's title */
@@ -273,19 +274,6 @@ static void cache_dir(char *out, size_t n)
         snprintf(out, n, "%s/.cache/mellagui/music", home ? home : "/tmp");
 }
 
-static void make_dirs(const char *path)
-{
-    char p[PATH_MAX];
-    snprintf(p, sizeof(p), "%s", path);
-    for (char *s = p + 1; *s; s++)
-        if (*s == '/') {
-            *s = 0;
-            mkdir(p, 0700);
-            *s = '/';
-        }
-    mkdir(p, 0700);
-}
-
 static void lists_dir(char *out, size_t n)
 {
     char d[PATH_MAX];
@@ -374,7 +362,7 @@ static void conf_save(struct app *a)
 {
     char d[PATH_MAX - 16], path[PATH_MAX], tmp[PATH_MAX + 8];
     conf_dir(d, sizeof(d));
-    make_dirs(d);
+    cli_make_dirs(d);
     snprintf(path, sizeof(path), "%s/music.conf", d);
     snprintf(tmp, sizeof(tmp), "%s.new", path);
     FILE *f = fopen(tmp, "w");
@@ -624,7 +612,7 @@ static void cache_save(const struct library *l)
 {
     char d[PATH_MAX - 32], path[PATH_MAX], tmp[PATH_MAX + 8];
     cache_dir(d, sizeof(d));
-    make_dirs(d);
+    cli_make_dirs(d);
     snprintf(path, sizeof(path), "%s/library.tsv", d);
     snprintf(tmp, sizeof(tmp), "%s.new", path);
     FILE *f = fopen(tmp, "w");
@@ -1289,7 +1277,7 @@ static void net_start(struct app *a)
     j->cache = a->cache;
     j->ncache = a->ncache;
     covers_dir(j->covers, sizeof(j->covers));
-    make_dirs(j->covers);
+    cli_make_dirs(j->covers);
     pthread_mutex_init(&j->mu, NULL);
     if (pthread_create(&j->th, NULL, net_thread, j) != 0) {
         pthread_mutex_destroy(&j->mu);
@@ -1341,7 +1329,6 @@ static const char *net_why(const struct app *a, const char *folder)
             return a->notes[k].why;
     return NULL;
 }
-
 
 /* true while network folders are still being read (the job is taken in when it ends) */
 static bool net_busy(struct app *a)
@@ -2040,7 +2027,7 @@ static bool list_save(struct app *a, const char *name)
 {
     char d[PATH_MAX], path[PATH_MAX];
     lists_dir(d, sizeof(d));
-    make_dirs(d);
+    cli_make_dirs(d);
     list_path(name, path, sizeof(path));
     FILE *f = fopen(path, "w");
     if (!f)
@@ -2832,16 +2819,6 @@ static void ic_folder(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_round_fill(w, cx - 9, cy - 4, 18, 12, 2, c);
 }
 
-static void ic_rescan(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    static const int8_t at[7][2] = { { 3, -5 }, { 6, 0 }, { 3, 5 }, { -3, 5 }, { -6, 0 }, { -4, -4 }, { 0, -6 } };
-    for (int i = 0; i + 1 < 7; i++)
-        wlrail_line(w, cx + at[i][0], cy + at[i][1], cx + at[i + 1][0], cy + at[i + 1][1], 2, c);
-    wlrail_line(w, cx + 1, cy - 6, cx - 3, cy - 9, 2, c);
-    wlrail_line(w, cx + 1, cy - 6, cx - 3, cy - 2, 2, c);
-}
-
 static void ic_card(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     wlwin_round_fill(w, cx - 9, cy - 7, 18, 14, 3, c);
@@ -2855,7 +2832,7 @@ static void rails(const struct app *a, struct wlrail *L)
 {
     static const char *const tips[B_COUNT] = { "Albums  1", "Artists  2", "Songs  3", "Queue  4", "Playlists  5", "Folders  L", "Read the folders again  F5",
                                                "Card on the desktop  C", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_albums, ic_artists, ic_songs, ic_queue, ic_lists, ic_folder, ic_rescan,
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_albums, ic_artists, ic_songs, ic_queue, ic_lists, ic_folder, wlrail_ic_again,
                                                                                           ic_card, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_rose, lm_theme.btn_purple, lm_theme.btn_blue, lm_theme.btn_teal, lm_theme.btn_amber, lm_theme.btn_green, lm_theme.btn_slate,
                                      lm_theme.btn_teal, lm_theme.btn_rose };
@@ -4533,7 +4510,6 @@ static void remote_files(struct app *a, const char *const *files, int n, bool pl
     }
 }
 
-
 /* ================================================================ the session: what was playing, and no window ================================================================ */
 
 /* $XDG_CONFIG_HOME/mellagui/music-session: the queue, the song and the place, written when the player ends (or goes on without a window). The next
@@ -4573,7 +4549,7 @@ static void session_save(struct app *a)
     }
     char d[PATH_MAX];
     conf_dir(d, sizeof(d));
-    make_dirs(d);
+    cli_make_dirs(d);
     snprintf(tmp, sizeof(tmp), "%s.new", path);
     FILE *f = fopen(tmp, "w");
     if (!f)
@@ -4680,7 +4656,6 @@ static void window_drop(struct app *a)
     memset(&a->clip, 0, sizeof(a->clip));
     if (a->win.pixels)
         munmap(a->win.pixels, a->win.map_size);
-    free(a->win.last);
     wlwin_destroy(&a->win);
     memset(&a->win, 0, sizeof(a->win));
 }

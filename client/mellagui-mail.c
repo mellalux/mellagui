@@ -4950,15 +4950,6 @@ static void stat_line(struct app *a)
 
 /* ---- the rail's pictures ---- */
 
-static void ic_refresh(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    wlwin_round_fill(w, cx - 7, cy - 7, 14, 14, 7, c);
-    wlwin_round_fill(w, cx - 5, cy - 5, 10, 10, 5, bg);
-    wlwin_fill(w, cx + 1, cy - 8, 8, 7, bg);
-    for (int i = 0; i < 4; i++)
-        wlwin_fill(w, cx + 1 + i, cy - 9 + i, 1, 9 - 2 * i, c);
-}
-
 static void ic_trash(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     wlwin_fill(w, cx - 8, cy - 6, 16, 2, c);
@@ -5030,7 +5021,7 @@ static void ic_gear(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 static void rails(const struct app *a, struct wlrail *L)
 {
     static const char *const tips[B_COUNT] = { "Look for new mail  F5", "New message  Ctrl+N", "Reply  R   (all: Shift+R)", "Forward  F", "Delete  Del", "Read / unread  U", "Star  S", "Contacts  Ctrl+B", "Settings  Ctrl+,", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_refresh, ic_pencil, ic_reply, ic_forward, ic_trash, ic_envelope, ic_star, ic_book, ic_gear, NULL };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_reload, ic_pencil, ic_reply, ic_forward, ic_trash, ic_envelope, ic_star, ic_book, ic_gear, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_green, lm_theme.btn_sky, lm_theme.btn_olive, lm_theme.btn_red, lm_theme.btn_teal, lm_theme.btn_amber,
                                      lm_theme.btn_slate, lm_theme.btn_teal, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_blue_lit, lm_theme.btn_green_lit, lm_theme.btn_sky_lit, lm_theme.btn_olive_lit, lm_theme.btn_red_lit, lm_theme.btn_teal_lit,
@@ -5955,7 +5946,6 @@ static void paint_book(struct app *a)
     wlcard_buttons(w, &g.c, BOOK_BTN, 5, col, a->b_hover, a->b_down, lm_theme.on_colour);
 }
 
-
 /* The file that the path names: a folder is entered, a file imported. */
 static void book_take(struct app *a)
 {
@@ -6045,7 +6035,6 @@ static void book_act(struct app *a, int k)
         book_keep(a);
     }
 }
-
 
 /* The completion under To / Cc: what is typed after the last comma. */
 static char *ac_token(struct app *a)
@@ -6941,8 +6930,6 @@ static char *compose_message(struct app *a, const char *me, size_t *len)
     return out;
 }
 
-
-
 /* The draft that was edited has been sent or saved anew: the old one goes. (The card is modal, so the folder shown is still Drafts.) */
 static void drop_old_draft(struct app *a)
 {
@@ -7480,7 +7467,6 @@ static void paint_compose(struct app *a)
     ac_update(a);
     paint_ac(a, &g);
 }
-
 
 /* ---- the settings card ---- */
 
@@ -9387,7 +9373,6 @@ static void write_dump(struct app *a, const struct lay *L)
     rename(tmp, g_dump);
 }
 
-
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
@@ -9728,8 +9713,6 @@ static void print_letter(struct app *a)
     wlwin_menu(&a->win, menu);
     a->win.redraw = true;
 }
-
-
 
 /* A link of the page: a web address opens in the browser, an e-mail address in the writing card. */
 static void open_link(struct app *a, const char *url)
@@ -10581,7 +10564,6 @@ static void settings_switch(struct app *a, int k)
     a->win.redraw = true;
 }
 
-
 static void settings_act(struct app *a, int k)
 {
     a->prompt = P_NONE;
@@ -10626,7 +10608,6 @@ static void move_cancel(struct app *a, int k)
     a->prompt = P_NONE;
     a->win.redraw = true;
 }
-
 
 static void move_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 {

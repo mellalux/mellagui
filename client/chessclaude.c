@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "json.h"
+#include "cliutil.h"
 #include "srvai.h"                      /* the curl settings and the reading of an answer: the same as the server program's */
 
 #define OUT_MAX (1u << 20)
@@ -147,27 +148,6 @@ char *chclaude_body(const char *model, const struct ch_game *g)
 
 /* ---- the answer ---- */
 
-/* one line of text to show: no control characters, cut between two characters */
-static void one_line(const char *in, char *out, size_t n)
-{
-    size_t k = 0;
-    for (; *in && k + 1 < n; in++) {
-        unsigned char c = (unsigned char)*in;
-        if (c < 32 || c == 127)
-            c = ' ';
-        if (c == ' ' && (k == 0 || out[k - 1] == ' '))
-            continue;
-        out[k++] = (char)c;
-    }
-    if (*in) {
-        while (k > 0 && ((unsigned char)out[k - 1] & 0xC0) == 0x80)
-            k--;
-        if (k > 0 && ((unsigned char)out[k - 1] & 0x80))
-            k--;
-    }
-    out[k] = 0;
-}
-
 bool chclaude_read(const char *out, const struct ch_pos *pos, ch_move *move, char *comment, size_t cn, char *err, size_t en)
 {
     *move = 0;
@@ -195,7 +175,7 @@ bool chclaude_read(const char *out, const struct ch_pos *pos, ch_move *move, cha
             *move = mv[i];
     }
     if (*move && cn)
-        one_line(json_str(a, "comment", ""), comment, cn);
+        cli_one_line(json_str(a, "comment", ""), comment, cn);
     json_free(a);
     if (!*move)
         snprintf(err, en, "%s", "The answer held no legal move.");

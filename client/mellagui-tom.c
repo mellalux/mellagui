@@ -53,6 +53,7 @@
 #include "../src/protocol.h"
 #include "../src/util.h"
 #include "../src/wlc.h"
+#include "cliutil.h"
 
 #define TOM_W 240                       /* the window, logical pixels */
 #define TOM_H 184
@@ -331,7 +332,6 @@ static void brain_ledges(struct brain *b, const struct ledge *list, int n)
 		b->z = l->top - PAWS_UP;        /* (up and down with it, also when he is about to lose his footing) */
 	}
 }
-
 
 /* the heading that goes to the right is pi / 2, to the left 3 pi / 2; pi faces the viewer, so every turn goes past the face */
 static float heading_of(const struct brain *b, float to) { return to > b->x ? PI_F * 0.5f + 0.12f : PI_F * 1.5f - 0.12f; }
@@ -2766,13 +2766,6 @@ struct app {
 	int tree_room;                          /* the setting tom-tree + 1 (0: not told) */
 };
 
-static double now_s(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-}
-
 /* ---- listening ----------------------------------------------------------------------------------------------------------------- */
 
 /* Is one of the sound server's outputs playing? A Bluetooth speaker is no card in /proc/asound: only the server knows of it. */
@@ -3746,7 +3739,7 @@ static void prey_set(struct brain *b, const char *list, float now)
 static void on_crowd(struct wlwin *w, const char *list)
 {
 	struct app *a = w->data;
-	prey_set(&a->brain, list, (float)(now_s() - a->t0));
+	prey_set(&a->brain, list, (float)(cli_now_s() - a->t0));
 }
 
 static void on_caught(struct wlwin *w, int count)
@@ -3808,7 +3801,7 @@ static void dump(const struct app *a)
 
 static int app_pace(const struct app *a)
 {
-	return pace_ms(&a->brain, (float)(now_s() - a->t0) + (float)(a->seed % 97));
+	return pace_ms(&a->brain, (float)(cli_now_s() - a->t0) + (float)(a->seed % 97));
 }
 
 static volatile sig_atomic_t g_end;      /* told to go: out of the loop, so that the listener (a program of its own) is ended too */
@@ -3837,7 +3830,7 @@ static int run(uint32_t seed)
 	if (wlwin_open(&a.win, "Tom da Cat", "mellagui.tom", TOM_W, TOM_H, TOM_W, TOM_H) < 0)
 		return 1;
 	wlwin_input_through(&a.win);            /* a click on him goes to what is under him */
-	a.t0 = a.last = now_s();
+	a.t0 = a.last = cli_now_s();
 	const char *every = getenv("MELLAGUI_TOM_SENSE_MS");     /* (the tests: look more often) */
 	a.sense_every = every && atoi(every) > 0 ? atoi(every) * 0.001 : 2.0;
 	int state = -1;
@@ -3845,7 +3838,7 @@ static int run(uint32_t seed)
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
 	while (!g_end && wlwin_step(&a.win, a.screen_off || a.hidden ? 1000 : a.born ? app_pace(&a) : 50)) {
-		double now = now_s();
+		double now = cli_now_s();
 		float dt = (float)(now - a.last);
 		if (!a.born) {
 			if (a.span < 1.0f)
@@ -3960,8 +3953,8 @@ static int run(uint32_t seed)
 			if (a.sound)
 				lm_hiss_play(a.brain.rng);
 		}
-		if (a.brain.purr > 0.5f && a.sound && now_s() - a.purred > 1.45) {
-			a.purred = now_s();
+		if (a.brain.purr > 0.5f && a.sound && cli_now_s() - a.purred > 1.45) {
+			a.purred = cli_now_s();
 			lm_purr_play(a.brain.rng);
 		}
 		int on = a.brain.on, x, z;
@@ -4259,12 +4252,12 @@ static int bench(void)
 	static const char *const names[] = { "sit", "walk", "lie", "dance" };
 	for (int i = 0; i < 4; i++) {
 		pose_named(&b, names[i]);
-		double t = now_s();
+		double t = cli_now_s();
 		for (int k = 0; k < 40; k++) {
 			pose(&c, &b, (float)k * 0.1f);
 			render(&c, px, TOM_W, TOM_H, TOM_W);
 		}
-		printf("%-5s %.2f ms a frame\n", names[i], (now_s() - t) * 1000.0 / 40.0);
+		printf("%-5s %.2f ms a frame\n", names[i], (cli_now_s() - t) * 1000.0 / 40.0);
 	}
 	return 0;
 }

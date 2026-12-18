@@ -17,6 +17,7 @@
 #include "md5.h"
 #include "sha256.h"
 #include "util.h"
+#include "cliutil.h"
 
 static uint32_t be32(const uint8_t *p)
 {
@@ -155,14 +156,6 @@ int tuyalan_scan(int ms, struct tuyalan_found *out, int max, int stats[2], char 
 
 /* ---- commands ----------------------------------------------------------------------------------------------------------------------------- */
 
-static void put32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
-}
-
 static uint32_t crc32_of(const uint8_t *p, size_t n)
 {
     uint32_t c = 0xffffffffu;
@@ -208,20 +201,20 @@ static long ecb_decrypt(const uint8_t key[16], uint8_t *buf, size_t n)
 /* 000055AA seq cmd length payload (crc32 | hmac-sha256) 0000AA55; the HMAC when hmac_key is given (3.4). */
 static size_t build_frame(uint8_t *out, uint32_t seq, uint32_t cmd, const uint8_t *payload, size_t plen, const uint8_t *hmac_key)
 {
-    put32(out, 0x000055aa);
-    put32(out + 4, seq);
-    put32(out + 8, cmd);
-    put32(out + 12, (uint32_t)(plen + (hmac_key ? 36 : 8)));
+    cli_put32be(out, 0x000055aa);
+    cli_put32be(out + 4, seq);
+    cli_put32be(out + 8, cmd);
+    cli_put32be(out + 12, (uint32_t)(plen + (hmac_key ? 36 : 8)));
     memcpy(out + 16, payload, plen);
     size_t n = 16 + plen;
     if (hmac_key) {
         lm_hmac_sha256(hmac_key, 16, out, n, out + n);
         n += 32;
     } else {
-        put32(out + n, crc32_of(out, n));
+        cli_put32be(out + n, crc32_of(out, n));
         n += 4;
     }
-    put32(out + n, 0x0000aa55);
+    cli_put32be(out + n, 0x0000aa55);
     return n + 4;
 }
 

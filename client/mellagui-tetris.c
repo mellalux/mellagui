@@ -41,6 +41,7 @@
 #include "wlcard.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "cliutil.h"
 
 /* ================================================================ the rules (no display needed) ================================================================ */
 
@@ -619,13 +620,6 @@ static void new_game(struct app *a, uint32_t seed, int level, int first)
     a->win.redraw = true;
 }
 
-static uint32_t fresh_seed(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    return (uint32_t)(ts.tv_nsec ^ (uint32_t)ts.tv_sec * 2654435761u ^ (uint32_t)getpid() << 7) % 1000000u + 1u;
-}
-
 /* What the rules did since the window last looked: the sounds, the message, the pause for the full rows, the end of the game. */
 static void events(struct app *a)
 {
@@ -984,7 +978,7 @@ static void card_accept(struct app *a, int which)
         a->prompt = P_NONE;
         return;
     }
-    new_game(a, fresh_seed(), a->st.level, -1);
+    new_game(a, cli_fresh_seed(), a->st.level, -1);
 }
 
 /* ---- paint and the dump ---- */
@@ -1064,7 +1058,7 @@ static void press_button(struct app *a, int i)
             a->prompt = P_NEW;
             a->pc_hover = a->pc_down = -1;
         } else
-            new_game(a, fresh_seed(), a->st.level, -1);
+            new_game(a, cli_fresh_seed(), a->st.level, -1);
         break;
     case B_PAUSE:
         if (!a->g.over && a->prompt == P_NONE) {
@@ -1081,7 +1075,7 @@ static void press_button(struct app *a, int i)
         a->st.level = lv;
         stats_save(&a->st);
         if (a->g.pieces == 0 || a->g.over)
-            new_game(a, fresh_seed(), lv, -1);
+            new_game(a, cli_fresh_seed(), lv, -1);
         else {
             a->prompt = P_NEW;
             a->pc_hover = a->pc_down = -1;
@@ -1606,7 +1600,7 @@ int main(int argc, char **argv)
         return 1;
     if (wlwin_open(&a.win, "Tetris", "mellagui.tetris", win_w, win_h, 600, 540) < 0)
         return 1;
-    new_game(&a, seed ? seed : fresh_seed(), a.st.level, first);
+    new_game(&a, seed ? seed : cli_fresh_seed(), a.st.level, first);
     if (setup) {
         setup_board(&a.g, setup);
         if (!strcmp(setup, "almost")) {

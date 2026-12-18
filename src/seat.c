@@ -2129,6 +2129,7 @@ static void own_source_free(struct lm_seat *seat)
     for (int i = 0; i < src->n_mimes; i++)
         free(src->mimes[i]);
     free(src->text);
+    free(src->data);
     free(src);
 }
 

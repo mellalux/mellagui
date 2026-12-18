@@ -106,7 +106,7 @@ static size_t match_ipv6(const char *p)
 static size_t match_email(const char *p)
 {
     size_t i = 0;
-    while (isalnum((unsigned char)p[i]) || strchr("._%+-", p[i]))
+    while (isalnum((unsigned char)p[i]) || (p[i] && strchr("._%+-", p[i])))
         i++;
     if (i == 0 || p[i] != '@')
         return 0;

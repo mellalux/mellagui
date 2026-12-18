@@ -419,6 +419,33 @@ static inline void wlrail_ic_swap(struct wlwin *w, int cx, int cy, uint32_t c, u
 }
 
 /* A bent arrow to the left (undo) and to the right (redo). */
+static inline void wlrail_ic_hint(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_round_fill(w, cx - 5, cy - 8, 10, 10, 5, c);                  /* a bulb */
+    wlwin_fill(w, cx - 3, cy + 2, 6, 2, c);
+    wlwin_fill(w, cx - 2, cy + 5, 4, 2, c);
+}
+
+static inline void wlrail_ic_again(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    static const int8_t at[7][2] = { { 3, -5 }, { 6, 0 }, { 3, 5 }, { -3, 5 }, { -6, 0 }, { -4, -4 }, { 0, -6 } };
+    for (int i = 0; i + 1 < 7; i++)
+        wlrail_line(w, cx + at[i][0], cy + at[i][1], cx + at[i + 1][0], cy + at[i + 1][1], 2, c);
+    wlrail_line(w, cx + 1, cy - 6, cx - 3, cy - 9, 2, c);
+    wlrail_line(w, cx + 1, cy - 6, cx - 3, cy - 2, 2, c);
+}
+
+static inline void wlrail_ic_reload(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_round_fill(w, cx - 7, cy - 7, 14, 14, 7, c);
+    wlwin_round_fill(w, cx - 5, cy - 5, 10, 10, 5, bg);
+    wlwin_fill(w, cx + 1, cy - 8, 8, 7, bg);
+    for (int i = 0; i < 4; i++)
+        wlwin_fill(w, cx + 1 + i, cy - 9 + i, 1, 9 - 2 * i, c);
+}
+
 static inline void wlrail_ic_undo(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     (void)bg;

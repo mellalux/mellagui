@@ -53,4 +53,8 @@ int bt_battery(const char *text);
 /* Removes the terminal colour codes and carriage returns from `s` in place. */
 void bt_strip(char *s);
 
+/* Runs a program (argv[0] looked up in PATH), its output (stdout and stderr) into out; time limit in ms; returns the exit status, -1 when it
+ * could not run, -2 on a timeout. LC_ALL=C so that the messages are the English ones. */
+int bt_run_cmd(char *const argv[], char *out, size_t n, int timeout_ms);
+
 #endif

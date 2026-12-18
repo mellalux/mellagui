@@ -24,6 +24,7 @@
 
 #include "sftp.h"
 #include "util.h"
+#include "cliutil.h"
 
 #define CHUNK (256 * 1024)
 #define IDLE_MS 60000
@@ -31,21 +32,6 @@
 #define START_MS 30000
 
 /* ---- the one who asks --------------------------------------------------------------------------------------------------------- */
-
-static bool write_all(int fd, const void *p, size_t n)
-{
-    const char *c = p;
-    while (n) {
-        ssize_t k = write(fd, c, n);
-        if (k < 0 && errno == EINTR)
-            continue;
-        if (k <= 0)
-            return false;
-        c += k;
-        n -= (size_t)k;
-    }
-    return true;
-}
 
 bool netstream_start(const struct smb_conn *c, const char *share, const char *path, char *url, size_t urlsz, char *err, size_t errsz)
 {
@@ -97,7 +83,7 @@ bool netstream_start(const struct smb_conn *c, const char *share, const char *pa
     close(from[1]);
     if (pid > 0)
         waitpid(pid, NULL, 0);              /* (fails with ECHILD when SIGCHLD is ignored: no matter) */
-    bool sent = pid > 0 && write_all(to[1], in, n);
+    bool sent = pid > 0 && cli_write_all(to[1], in, n);
     close(to[1]);
     memset(in, 0, sizeof(in));
     char line[PATH_MAX + 128];
@@ -163,19 +149,6 @@ static void auth(const char *srv, const char *shr, char *wg, int wglen, char *un
     snprintf(pw, (size_t)pwlen, "%s", F.user[0] ? F.pass : "");
 }
 
-static void encode(const char *s, char *out, size_t cap, bool slashes)
-{
-    size_t n = 0;
-    for (; *s && n + 4 < cap; s++) {
-        unsigned char c = (unsigned char)*s;
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' || c == '~' || (slashes && c == '/'))
-            out[n++] = (char)c;
-        else
-            n += (size_t)snprintf(out + n, cap - n, "%%%02X", c);
-    }
-    out[n] = 0;
-}
-
 static bool smb_load(char *err, size_t errsz)
 {
     if (S.lib)
@@ -216,9 +189,9 @@ static bool smb_begin(char *err, size_t errsz)
     if (!smb_load(err, errsz))
         return false;
     char host[400], share[800], path[3 * PATH_MAX], url[3 * PATH_MAX + 1300];
-    encode(F.host, host, sizeof(host), false);
-    encode(F.share, share, sizeof(share), false);
-    encode(F.path, path, sizeof(path), true);
+    cli_url_encode(F.host, host, sizeof(host), false);
+    cli_url_encode(F.share, share, sizeof(share), false);
+    cli_url_encode(F.path, path, sizeof(path), true);
     if (F.port > 0)
         snprintf(url, sizeof(url), "smb://%s:%d/%s/%s", host, F.port, share, path);
     else
@@ -280,7 +253,7 @@ static bool sftp_send(uint8_t type, const uint8_t *body, size_t n)
     uint8_t h[5];
     put32(h, (uint32_t)n + 1);
     h[4] = type;
-    return write_all(P.in, h, 5) && write_all(P.in, body, n);
+    return cli_write_all(P.in, h, 5) && cli_write_all(P.in, body, n);
 }
 
 static bool read_exact(int fd, uint8_t *p, size_t n)
@@ -667,7 +640,7 @@ static int say_error(const char *why)
 {
     char line[400];
     int n = snprintf(line, sizeof(line), "error %.300s\n", why);
-    write_all(1, line, (size_t)n);
+    cli_write_all(1, line, (size_t)n);
     return 1;
 }
 
@@ -718,9 +691,9 @@ int netstream_serve_main(void)
     const char *base = strrchr(F.path, '/');
     base = base ? base + 1 : F.path;
     char name[3 * 256 + 1], line[sizeof(name) + 128];
-    encode(base, name, sizeof(name), false);
+    cli_url_encode(base, name, sizeof(name), false);
     int n = snprintf(line, sizeof(line), "ok http://127.0.0.1:%d/%s/f/%s\n", g_port, g_token, name);
-    if (!write_all(1, line, (size_t)n)) {
+    if (!cli_write_all(1, line, (size_t)n)) {
         src_end();
         return 1;
     }

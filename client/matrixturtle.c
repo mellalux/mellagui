@@ -2,6 +2,7 @@
 #pragma GCC optimize("O3", "fast-math")
 #include "matrixturtle.h"
 #include "matrixcat.h"
+#include "cliutil.h"
 
 #include <math.h>
 #include <string.h>
@@ -17,17 +18,7 @@
 
 enum { P_DOME, P_PLASTRON, P_KNOB, P_RIM, P_SKIN, P_SKULL, P_PADDLE, P_TAIL };
 
-static uint32_t h32(uint32_t a)
-{
-    a ^= a >> 16;
-    a *= 0x7feb352du;
-    a ^= a >> 15;
-    a *= 0x846ca68bu;
-    a ^= a >> 16;
-    return a;
-}
-
-static float frand(uint32_t a) { return (float)(h32(a) & 0xffffu) / 65535.0f; }
+static float frand(uint32_t a) { return (float)(cli_hash32(a) & 0xffffu) / 65535.0f; }
 static float sat(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 static float sstep(float a, float b, float v) { float t = sat((v - a) / (b - a)); return t * t * (3.0f - 2.0f * t); }
 static float mixf(float a, float b, float t) { return a + (b - a) * t; }
@@ -94,7 +85,7 @@ static void phases(void)
     }
     for (int i = 0; i < 8; i++)
         g_ph[i] = frand(g_seed * 2654435761u + (uint32_t)i * 40503u + 17u) * 6.2831853f;
-    g_dir = (h32(g_seed + 77u) & 1u) ? 1.0f : -1.0f;
+    g_dir = (cli_hash32(g_seed + 77u) & 1u) ? 1.0f : -1.0f;
 }
 
 void mturtle_set_seed(uint32_t seed)
@@ -140,7 +131,7 @@ static void slot_make(int k, struct slot *s)
     s->have = true;
     if (k < 0)
         return;
-    uint32_t hk = h32((uint32_t)k * 2246822519u + g_seed * 374761393u + 11u);
+    uint32_t hk = cli_hash32((uint32_t)k * 2246822519u + g_seed * 374761393u + 11u);
     s->hk = hk;
     if (frand(hk) > 0.7f)
         return;
@@ -212,7 +203,7 @@ static void rest_params(const struct rest *r, float *head, float *fore, float *h
     int prev = 0, cur = 0;
     float start = 0.0f, tau = r->tau;
     for (int i = 0; i < 8; i++) {
-        uint32_t h = h32(r->hk + 77u * (uint32_t)(i + 1));
+        uint32_t h = cli_hash32(r->hk + 77u * (uint32_t)(i + 1));
         float dur = i == 0 ? 3.0f + 2.0f * frand(h) : 5.0f + 4.0f * frand(h);
         int next = i == 0 ? 0 : i == 1 ? 1 + (int)(h % 3u) : (int)((h >> 4) % 5u);
         if (i > 0 && next == cur)
@@ -526,7 +517,7 @@ static void bubbles_at(struct mturtle *m, float t)
         if (k < 0)
             continue;
         float tk = (float)k * BUBBLE_PERIOD + 2.0f * frand((uint32_t)k * 7919u + g_seed + 3u);
-        int nb = 2 + (int)(h32((uint32_t)k * 31u + g_seed) % 3u);
+        int nb = 2 + (int)(cli_hash32((uint32_t)k * 31u + g_seed) % 3u);
         for (int i = 0; i < nb && m->nbub < MTURTLE_BUBBLES; i++) {
             float tb = tk + 0.35f * (float)i, age = t - tb;
             if (age < 0.0f || age > BUBBLE_LIFE)
@@ -541,7 +532,7 @@ static void bubbles_at(struct mturtle *m, float t)
             float fd[3] = { a1[0] - a0[0], 0.0f, a1[2] - a0[2] };
             vnorm(fd);
             struct mturtle_bubble *b = &m->bub[m->nbub];
-            uint32_t hs2 = h32((uint32_t)k * 131u + (uint32_t)i * 17u + g_seed);
+            uint32_t hs2 = cli_hash32((uint32_t)k * 131u + (uint32_t)i * 17u + g_seed);
             float wob = 0.03f * sinf(2.6f * age + (float)(hs2 & 255) * 0.05f);
             b->c[0] = a0[0] + fd[0] * 0.52f + wob + 0.05f * ((float)((hs2 >> 8) & 255) / 255.0f - 0.5f);
             b->c[1] = a0[1] - 0.01f + 0.32f * age + 0.04f * age * age * 0.1f;
@@ -593,7 +584,7 @@ static int shell_map(float x, float z)
  * each seam (the midline, and the transverse ones between gulars / humerals / pectorals / abdominals / femorals / anals, which wander a little), with fingers and
  * smudges that thin out away from the line - and a dark spot at every seam of the small marginal shields at the rim. (x, z) is the point in the turtle's
  * frame. Returns 0 = cream, 1 = dark. */
-static float hash01(uint32_t a, uint32_t b) { return (float)(h32(a * 2246822519u + b * 3266489917u + 0x9e3779b9u) & 1023u) / 1023.0f; }
+static float hash01(uint32_t a, uint32_t b) { return (float)(cli_hash32(a * 2246822519u + b * 3266489917u + 0x9e3779b9u) & 1023u) / 1023.0f; }
 
 static int plastron_dark(float x, float z)
 {
@@ -642,9 +633,9 @@ static void shade_hit(const struct mturtle *m, int part, int pi, const float qu[
     (void)pi;
     float ndv = sat(-(nw[0] * dn[0] + nw[1] * dn[1] + nw[2] * dn[2]));
     int ci[3] = { (int)floorf(pt[0] / CELL), (int)floorf(pt[1] / CELL), (int)floorf(pt[2] / CELL) };
-    uint32_t hc = h32((uint32_t)ci[0] * 73856093u ^ (uint32_t)ci[1] * 19349663u ^ (uint32_t)ci[2] * 83492791u ^ 0x7a31u);
+    uint32_t hc = cli_hash32((uint32_t)ci[0] * 73856093u ^ (uint32_t)ci[1] * 19349663u ^ (uint32_t)ci[2] * 83492791u ^ 0x7a31u);
     int epoch = (int)floorf(m->t * 1.2f + (float)((hc >> 12) & 255) / 256.0f * 4.0f);
-    uint32_t hg = h32(hc + (uint32_t)epoch * 2246822519u);
+    uint32_t hg = cli_hash32(hc + (uint32_t)epoch * 2246822519u);
     int ax = fabsf(nt[0]) >= fabsf(nt[1]) && fabsf(nt[0]) >= fabsf(nt[2]) ? 0 : fabsf(nt[1]) >= fabsf(nt[2]) ? 1 : 2;
     int au = ax == 0 ? 1 : 0, av = ax == 2 ? 1 : 2;
     float fu = pt[au] / CELL - floorf(pt[au] / CELL), fv = pt[av] / CELL - floorf(pt[av] / CELL);

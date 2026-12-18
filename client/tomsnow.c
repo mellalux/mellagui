@@ -16,6 +16,7 @@
 #include "../src/protocol.h"
 #include "../src/util.h"
 #include "../src/wlc.h"
+#include "cliutil.h"
 
 #define SNOW_H 48               /* the lying snow is within this much above the floor */
 #define FLAKES_MAX 400
@@ -337,13 +338,6 @@ static void on_end(int sig)
 	g_end = 1;
 }
 
-static double now_s(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-}
-
 int snow_main(void)
 {
 	static struct snow s;
@@ -374,12 +368,12 @@ int snow_main(void)
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
 	bool placed = false;
-	double last = now_s(), looked = 0.0;
+	double last = cli_now_s(), looked = 0.0;
 	bool wet = false;
 	int snow = 0, rain = 0;         /* how hard: 0 not, 1 .. 3 */
 	double drawn = 0.0;
 	while (!g_end && wlwin_step(&s.win, s.screen_off || s.hidden ? 500 : 50)) {
-		double now = now_s();
+		double now = cli_now_s();
 		float dt = (float)LM_MIN(now - last, 2.0);
 		last = now;
 		if (now - looked >= 1.0) {

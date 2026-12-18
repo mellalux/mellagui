@@ -1,5 +1,6 @@
 /* gomoku.c - five in a row: the rules and the computer player (see gomoku.h). */
 #include "gomoku.h"
+#include "util.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -193,13 +194,6 @@ struct gmai {
     int16_t killer[MAXPLY + 2];
 };
 
-static int64_t clock_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 struct gmai *gmai_new(void)
 {
     struct gmai *a = calloc(1, sizeof(*a));
@@ -314,7 +308,7 @@ static bool out_of_time(struct gmai *a)
     if (a->out)
         return true;
     if (__atomic_load_n(&a->stop, __ATOMIC_RELAXED) || (a->node_limit && a->nodes >= a->node_limit) ||
-        ((a->nodes & 1023) == 0 && a->time_ms && clock_ms() - a->t0 >= a->time_ms))
+        ((a->nodes & 1023) == 0 && a->time_ms && lm_mono_ms() - a->t0 >= a->time_ms))
         a->out = true;
     return a->out;
 }
@@ -484,7 +478,7 @@ int gmai_search(struct gmai *a, const struct gm_game *g, const struct gmai_limit
     memset(res, 0, sizeof(*res));
     res->move = -1;
     __atomic_store_n(&a->stop, 0, __ATOMIC_RELAXED);
-    a->t0 = clock_ms();
+    a->t0 = lm_mono_ms();
     a->nodes = 0;
     a->node_limit = lim->nodes;
     a->time_ms = lim->time_ms;
@@ -574,19 +568,19 @@ int gmai_search(struct gmai *a, const struct gm_game *g, const struct gmai_limit
         res->move = bestmove;
         res->score = bestscore;
         res->nodes = a->nodes;
-        res->time_ms = (int)(clock_ms() - a->t0);
+        res->time_ms = (int)(lm_mono_ms() - a->t0);
         if (info)
             info(res, ud);
         if (a->out || bestscore > GMAI_WIN_MAX || bestscore < -GMAI_WIN_MAX)
             break;
-        if (lim->time_ms && clock_ms() - a->t0 > lim->time_ms * 45 / 100)
+        if (lim->time_ms && lm_mono_ms() - a->t0 > lim->time_ms * 45 / 100)
             break;
     }
     res->move = bestmove;
     res->score = bestscore;
 done:
     res->nodes = a->nodes;
-    res->time_ms = (int)(clock_ms() - a->t0);
+    res->time_ms = (int)(lm_mono_ms() - a->t0);
     return 0;
 }
 

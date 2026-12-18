@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include "cptables.h"
+#include "cliutil.h"
 #include <fcntl.h>
 #include <math.h>
 #include <stdbool.h>
@@ -193,20 +194,6 @@ struct zip {
     int n;
 };
 
-static bool pread_all(int fd, void *buf, size_t n, uint64_t off)
-{
-    uint8_t *p = buf;
-    while (n) {
-        ssize_t r = pread(fd, p, n, (off_t)off);
-        if (r <= 0)
-            return false;
-        p += r;
-        n -= (size_t)r;
-        off += (uint64_t)r;
-    }
-    return true;
-}
-
 static uint32_t u16(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8; }
 static uint32_t u32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -231,14 +218,14 @@ static int zip_open(struct zip *z, const char *path, char *err, size_t errn)
         return -1;
     struct stat st;
     uint8_t sig[4];
-    if (fstat(z->fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 22 || !pread_all(z->fd, sig, 4, 0) || memcmp(sig, "PK\3\4", 4)) {
+    if (fstat(z->fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 22 || !cli_pread_all(z->fd, sig, 4, 0) || memcmp(sig, "PK\3\4", 4)) {
         zip_close(z);
         return -1;
     }
     z->size = (uint64_t)st.st_size;
     size_t tail = z->size < 22 + 65535 ? (size_t)z->size : 22 + 65535;
     uint8_t *t = malloc(tail);
-    if (!t || !pread_all(z->fd, t, tail, z->size - tail)) {
+    if (!t || !cli_pread_all(z->fd, t, tail, z->size - tail)) {
         free(t);
         zip_close(z);
         return -1;
@@ -266,7 +253,7 @@ static int zip_open(struct zip *z, const char *path, char *err, size_t errn)
         return -1;
     }
     uint8_t *cd = malloc(cdsize ? cdsize : 1);
-    if (!cd || !pread_all(z->fd, cd, cdsize, cdoff)) {
+    if (!cd || !cli_pread_all(z->fd, cd, cdsize, cdoff)) {
         free(cd);
         zip_close(z);
         return -1;
@@ -323,7 +310,7 @@ static char *zip_read(const struct zip *z, const char *name, size_t cap, size_t 
         return NULL;
     }
     uint8_t lh[30];
-    if (!pread_all(z->fd, lh, 30, e->off) || memcmp(lh, "PK\3\4", 4)) {
+    if (!cli_pread_all(z->fd, lh, 30, e->off) || memcmp(lh, "PK\3\4", 4)) {
         *why = "A damaged workbook (a part's header).";
         return NULL;
     }
@@ -344,11 +331,11 @@ static char *zip_read(const struct zip *z, const char *name, size_t cap, size_t 
     long got = 0;
     if (e->method == 0) {
         size_t n = want < e->csize ? want : e->csize;
-        if (pread_all(z->fd, out, n, data))
+        if (cli_pread_all(z->fd, out, n, data))
             got = (long)n;
         else
             got = -1;
-    } else if (pread_all(z->fd, comp, cread, data)) {
+    } else if (cli_pread_all(z->fd, comp, cread, data)) {
         got = want ? lm_inflate_prefix(comp, cread, (uint8_t *)out, want) : 0;
     } else {
         got = -1;
@@ -693,19 +680,6 @@ static void parse_styles(const char *buf, size_t len, struct styles *st)
 }
 
 /* ---- a number as the cell would show it ---- */
-static void civil_from_days(long z, int *y, int *m, int *d)
-{
-    z += 719468;
-    long era = (z >= 0 ? z : z - 146096) / 146097;
-    unsigned doe = (unsigned)(z - era * 146097);
-    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    long yy = (long)yoe + era * 400;
-    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    unsigned mp = (5 * doy + 2) / 153;
-    *d = (int)(doy - (153 * mp + 2) / 5 + 1);
-    *m = (int)(mp < 10 ? mp + 3 : mp - 9);
-    *y = (int)(yy + (*m <= 2));
-}
 
 static void fmt_plain(double v, char *o, size_t n)
 {
@@ -745,7 +719,7 @@ static void fmt_double(double v, int kind, bool d1904, char *o, size_t n)
         }
         long d1970 = d1904 ? (long)days - 24107 : (long)days - (days < 61 ? 25568 : 25569);
         int y, m, d;
-        civil_from_days(d1970, &y, &m, &d);
+        cli_civil_from_days(d1970, &y, &m, &d);
         int hh = (int)(secs / 3600), mm = (int)(secs / 60 % 60), ss = (int)(secs % 60);
         if (days < 1 && !d1904)
             snprintf(o, n, "%02d:%02d:%02d", hh, mm, ss);
@@ -1201,7 +1175,7 @@ static void cfs_close(struct cfs *f)
 
 static bool sector_read(const struct cfs *f, uint32_t id, void *buf)
 {
-    return id < f->nsect && pread_all(f->fd, buf, f->ssz, ((uint64_t)id + 1) * f->ssz);
+    return id < f->nsect && cli_pread_all(f->fd, buf, f->ssz, ((uint64_t)id + 1) * f->ssz);
 }
 
 /* The sectors of a chain: at most `maxn`, so a loop in a damaged file ends. */
@@ -1233,7 +1207,7 @@ static int cfs_open(struct cfs *f, int fd, char *err, size_t errn)
     f->fd = fd;
     struct stat st;
     uint8_t h[512];
-    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 1024 || !pread_all(fd, h, 512, 0) || memcmp(h, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", 8))
+    if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || st.st_size < 1024 || !cli_pread_all(fd, h, 512, 0) || memcmp(h, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", 8))
         return -1;
     f->fsize = (uint64_t)st.st_size;
     unsigned shift = u16(h + 30), mshift = u16(h + 32);
@@ -1411,7 +1385,7 @@ static size_t cstream_read(const struct cstream *s, uint64_t off, uint8_t *buf, 
         size_t chunk = (size_t)run * ssz - within;
         if (chunk > n - done)
             chunk = n - done;
-        if (!pread_all(s->f->fd, buf + done, chunk, ((uint64_t)s->sec[i] + 1) * ssz + within))
+        if (!cli_pread_all(s->f->fd, buf + done, chunk, ((uint64_t)s->sec[i] + 1) * ssz + within))
             break;
         done += chunk;
     }
@@ -2913,7 +2887,7 @@ static void nb_date_text(double secs, char *o, size_t n)
         days += 1;
     }
     int y, m, d;
-    civil_from_days((long)days + 11323, &y, &m, &d);                    /* Apple counts seconds from 2001-01-01 */
+    cli_civil_from_days((long)days + 11323, &y, &m, &d);                    /* Apple counts seconds from 2001-01-01 */
     if (sod == 0)
         snprintf(o, n, "%04d-%02d-%02d", y, m, d);
     else
@@ -4913,7 +4887,7 @@ int xl_document(const char *path, char **md, size_t *mdlen, char *info, size_t i
     {                                                                       /* the old formats first: OLE2 (.doc, .ppt) and RTF */
         int ofd = open(path, O_RDONLY | O_CLOEXEC);
         uint8_t mg[8] = { 0 };
-        bool got = ofd >= 0 && pread_all(ofd, mg, 8, 0);
+        bool got = ofd >= 0 && cli_pread_all(ofd, mg, 8, 0);
         bool ole = got && !memcmp(mg, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", 8), rtf = got && !memcmp(mg, "{\\rtf", 5);
         if (ofd >= 0)
             close(ofd);
@@ -4928,7 +4902,7 @@ int xl_document(const char *path, char **md, size_t *mdlen, char *info, size_t i
                 struct stat st2;
                 if (fd2 >= 0 && fstat(fd2, &st2) == 0 && st2.st_size > 0 && st2.st_size <= (64 << 20)) {
                     char *rb = malloc((size_t)st2.st_size + 1);
-                    if (rb && pread_all(fd2, rb, (size_t)st2.st_size, 0)) {
+                    if (rb && cli_pread_all(fd2, rb, (size_t)st2.st_size, 0)) {
                         rb[st2.st_size] = 0;
                         rtf_convert(&ob, rb, (size_t)st2.st_size);
                         snprintf(what2, sizeof(what2), "Rich Text document");
@@ -5071,7 +5045,7 @@ int xl_read(const char *path, int sheet, int max_rows, int max_cols, struct xl_b
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return -1;
-    bool ole = pread_all(fd, magic, 8, 0) && !memcmp(magic, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", 8);
+    bool ole = cli_pread_all(fd, magic, 8, 0) && !memcmp(magic, "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", 8);
     close(fd);
     int r;
     if (ole) {

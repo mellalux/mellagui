@@ -15,6 +15,7 @@
 
 #include "tvlist.h"
 #include "tvremind.h"
+#include "cliutil.h"
 
 #define LEAD_DEFAULT 5
 
@@ -208,21 +209,6 @@ static void pid_path(char *out, size_t n)
     snprintf(out, n, "%s/mellagui-tv-reminders.pid", rt && *rt ? rt : "/tmp");
 }
 
-/* the session is there while the compositor's socket is */
-static bool session_alive(void)
-{
-    const char *rt = getenv("XDG_RUNTIME_DIR"), *wd = getenv("WAYLAND_DISPLAY");
-    if (!wd || !*wd)
-        return false;
-    char p[PATH_MAX];
-    if (wd[0] == '/')
-        snprintf(p, sizeof(p), "%s", wd);
-    else
-        snprintf(p, sizeof(p), "%s/%s", rt && *rt ? rt : "/tmp", wd);
-    struct stat st;
-    return stat(p, &st) == 0;
-}
-
 static pid_t read_pid(void)
 {
     char p[PATH_MAX];
@@ -279,7 +265,7 @@ int tvremind_daemon(void)
         fclose(f);
     }
     struct tv_reminders r = { 0 };
-    while (!g_stop && session_alive() && read_pid() == getpid()) {
+    while (!g_stop && cli_session_alive() && read_pid() == getpid()) {
         int64_t now = (int64_t)time(NULL);
         tvremind_load(&r);
         bool changed = tvremind_prune(&r, now);

@@ -1073,20 +1073,10 @@ static void ic_card(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_fill(w, cx + 1, cy + 1, 4, 1, c);
 }
 
-static void ic_refresh(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    static const int8_t at[7][2] = { { 3, -5 }, { 6, 0 }, { 3, 5 }, { -3, 5 }, { -6, 0 }, { -4, -4 }, { 0, -6 } };
-    for (int i = 0; i + 1 < 7; i++)
-        wlrail_line(w, cx + at[i][0], cy + at[i][1], cx + at[i + 1][0], cy + at[i + 1][1], 2, c);
-    wlrail_line(w, cx + 1, cy - 6, cx - 3, cy - 9, 2, c);
-    wlrail_line(w, cx + 1, cy - 6, cx - 3, cy - 2, 2, c);
-}
-
 static void rails(const struct app *a, struct wlrail *L)
 {
     static const char *const tips[B_COUNT] = { "Now  N", "Four days  D", "Rain radar  R", "Warnings  W", "Place  P", "Card on the desktop  C", "Fetch again  F5", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_now, ic_days, ic_radar, ic_warn, ic_place, ic_card, ic_refresh, NULL };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_now, ic_days, ic_radar, ic_warn, ic_place, ic_card, wlrail_ic_again, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_teal, lm_theme.btn_red, lm_theme.btn_purple, lm_theme.btn_green, lm_theme.btn_slate, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_teal_lit, lm_theme.btn_red_lit, lm_theme.btn_purple_lit, lm_theme.btn_green_lit,
                                      lm_theme.btn_slate_lit, lm_theme.btn_rose_lit };

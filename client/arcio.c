@@ -4,6 +4,7 @@
 #include "decomp.h"
 #include "deflate.h"
 #include "../src/img.h"
+#include "cliutil.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -29,20 +30,6 @@ static void seterr(char *err, size_t n, const char *msg)
 {
     if (err && n)
         snprintf(err, n, "%s", msg);
-}
-
-static bool pread_all(int fd, void *buf, size_t n, uint64_t off)
-{
-    uint8_t *p = buf;
-    while (n) {
-        ssize_t r = pread(fd, p, n, (off_t)off);
-        if (r <= 0)
-            return false;
-        p += r;
-        n -= (size_t)r;
-        off += (uint64_t)r;
-    }
-    return true;
 }
 
 /* ---- progress ---- */
@@ -155,28 +142,13 @@ void aio_close(struct aio *a)
     free(a);
 }
 
-static bool valid_utf8(const uint8_t *p, size_t n)
-{
-    for (size_t i = 0; i < n;) {
-        uint8_t c = p[i];
-        size_t k = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
-        if (!k || i + k > n)
-            return false;
-        for (size_t j = 1; j < k; j++)
-            if ((p[i + j] & 0xc0) != 0x80)
-                return false;
-        i += k;
-    }
-    return true;
-}
-
 /* ---- ZIP ---- */
 static int zip_open_aio(struct aio *a, char *err, size_t errn)
 {
     uint64_t fsize = a->fsize;
     size_t tail = fsize < 65557 ? (size_t)fsize : 65557;
     uint8_t *t = malloc(tail);
-    if (!t || !pread_all(a->fd, t, tail, fsize - tail)) {
+    if (!t || !cli_pread_all(a->fd, t, tail, fsize - tail)) {
         free(t);
         seterr(err, errn, "A ZIP file that cannot be read.");
         return -2;
@@ -197,7 +169,7 @@ static int zip_open_aio(struct aio *a, char *err, size_t errn)
         if (eo >= 20 && !memcmp(t + eo - 20, "PK\6\7", 4)) {
             uint64_t z64 = u64(t + eo - 20 + 8);
             uint8_t z[56];
-            if (pread_all(a->fd, z, 56, z64) && !memcmp(z, "PK\6\6", 4)) {
+            if (cli_pread_all(a->fd, z, 56, z64) && !memcmp(z, "PK\6\6", 4)) {
                 total = u64(z + 32);
                 cdsize = u64(z + 40);
                 cdoff = u64(z + 48);
@@ -210,7 +182,7 @@ static int zip_open_aio(struct aio *a, char *err, size_t errn)
         return -2;
     }
     uint8_t *cd = malloc((size_t)cdsize + 1);
-    if (!cd || !pread_all(a->fd, cd, (size_t)cdsize, cdoff)) {
+    if (!cd || !cli_pread_all(a->fd, cd, (size_t)cdsize, cdoff)) {
         free(cd);
         seterr(err, errn, "A ZIP directory that cannot be read.");
         return -2;
@@ -243,7 +215,7 @@ static int zip_open_aio(struct aio *a, char *err, size_t errn)
                 if (lo == 0xffffffffu && o + 8 <= sz) { lo = u64(d + o); o += 8; }
             } else if (id == 0x5455 && sz >= 5 && (d[0] & 1)) {
                 mt = (int64_t)(int32_t)u32(d + 1);
-            } else if (id == 0x7075 && sz >= 5 && d[0] == 1 && valid_utf8(d + 5, sz - 5)) {
+            } else if (id == 0x7075 && sz >= 5 && d[0] == 1 && cli_valid_utf8(d + 5, sz - 5)) {
                 if (lm_crc32(0, name, nl) == u32(d + 1)) {
                     uname = d + 5;
                     unl = sz - 5;
@@ -257,8 +229,8 @@ static int zip_open_aio(struct aio *a, char *err, size_t errn)
         if (uname)
             set_name(e, uname, unl, false);
         else
-            set_name(e, name, nl, !(flags & 0x800) && !valid_utf8(name, nl));
-        if (e->raw_path && !uname && !(flags & 0x800) && !valid_utf8(name, nl)) {   /* extract with the UTF-8 form of a DOS name */
+            set_name(e, name, nl, !(flags & 0x800) && !cli_valid_utf8(name, nl));
+        if (e->raw_path && !uname && !(flags & 0x800) && !cli_valid_utf8(name, nl)) {   /* extract with the UTF-8 form of a DOS name */
             free(e->raw_path);
             e->raw_path = (uint8_t *)strdup(e->path ? e->path : "");
             e->raw_len = strlen((char *)e->raw_path);
@@ -302,7 +274,7 @@ static bool mem_or_file_read(const struct aio *a, uint64_t off, void *buf, size_
         memcpy(buf, a->mem + off, n);
         return true;
     }
-    return pread_all(a->fd, buf, n, off);
+    return cli_pread_all(a->fd, buf, n, off);
 }
 
 static bool tar_header_ok(const uint8_t *h)
@@ -681,7 +653,6 @@ static bool comp_magic(const uint8_t *h, size_t n)
     return (n >= 2 && h[0] == 0x1f && h[1] == 0x8b) || (n >= 6 && !memcmp(h, "\xfd" "7zXZ\0", 6)) || (n >= 4 && !memcmp(h, "\x28\xb5\x2f\xfd", 4)) ||
            (n >= 10 && !memcmp(h, "BZh", 3) && h[3] >= '1' && h[3] <= '9');
 }
-
 
 /* ======================================================================== 7z ================================================================================ */
 struct sx_rd {
@@ -1184,7 +1155,7 @@ static uint8_t *sx_coder_out(const struct aio *a, const struct sz7 *z, const str
         }
         in = malloc((size_t)sz + 1);
         inn = (size_t)sz;
-        if (in && !pread_all(a->fd, in, inn, off)) {
+        if (in && !cli_pread_all(a->fd, in, inn, off)) {
             free(in);
             *why = "the packed data cannot be read";
             return NULL;
@@ -1344,7 +1315,7 @@ static const char *sz7_slice(struct aio *a, const struct aio_entry *e, struct sr
 static int sz_open_aio(struct aio *a, char *err, size_t errn)
 {
     uint8_t sh[32];
-    if (!pread_all(a->fd, sh, 32, 0)) {
+    if (!cli_pread_all(a->fd, sh, 32, 0)) {
         seterr(err, errn, "A damaged 7z file.");
         return -2;
     }
@@ -1359,7 +1330,7 @@ static int sz_open_aio(struct aio *a, char *err, size_t errn)
         return -2;
     }
     uint8_t *hdr = malloc((size_t)nsz + 1);
-    if (!hdr || !pread_all(a->fd, hdr, (size_t)nsz, 32 + noff)) {
+    if (!hdr || !cli_pread_all(a->fd, hdr, (size_t)nsz, 32 + noff)) {
         free(hdr);
         seterr(err, errn, "A 7z header that cannot be read.");
         return -2;
@@ -1645,7 +1616,7 @@ int aio_open(const char *path, struct aio **out, char *err, size_t errn)
         return -1;
     }
     size_t hn = st.st_size < 512 ? (size_t)st.st_size : 512;
-    if (!pread_all(fd, h, hn, 0)) {
+    if (!cli_pread_all(fd, h, hn, 0)) {
         close(fd);
         seterr(err, errn, "The file cannot be read.");
         return -2;
@@ -1676,7 +1647,7 @@ int aio_open(const char *path, struct aio **out, char *err, size_t errn)
             rc = -2;
         } else {
             whole = malloc((size_t)a->fsize + 1);
-            if (!whole || !pread_all(fd, whole, (size_t)a->fsize, 0)) {
+            if (!whole || !cli_pread_all(fd, whole, (size_t)a->fsize, 0)) {
                 seterr(err, errn, "The file cannot be read.");
                 rc = -2;
             } else if (!memcmp(h, "!<arch>\n", 8)) {
@@ -1927,7 +1898,7 @@ static const char *src_open(const struct aio *a, const struct aio_entry *e, stru
     if (e->method < 0)
         return "the entry is encrypted";
     uint8_t lh[30];
-    if (!pread_all(a->fd, lh, 30, e->off) || memcmp(lh, "PK\3\4", 4))
+    if (!cli_pread_all(a->fd, lh, 30, e->off) || memcmp(lh, "PK\3\4", 4))
         return "the local header is damaged";
     uint64_t data = e->off + 30 + u16(lh + 26) + u16(lh + 28);
     if (data + e->csize > a->fsize)
@@ -1943,7 +1914,7 @@ static const char *src_open(const struct aio *a, const struct aio_entry *e, stru
     if ((uint64_t)e->size > AIO_MAX_ENTRY)
         return "the file is too big to unpack here (over 1 GB)";
     uint8_t *in = malloc((size_t)e->csize + 1), *out = malloc((size_t)e->size + 1);
-    if (!in || !out || !pread_all(a->fd, in, (size_t)e->csize, data)) {
+    if (!in || !out || !cli_pread_all(a->fd, in, (size_t)e->csize, data)) {
         free(in);
         free(out);
         return "out of memory or the data cannot be read";
@@ -1973,7 +1944,7 @@ static int src_copy(struct xctx *x, struct src *s, int outfd, uint32_t *crc, con
         if (s->mem)
             buf = s->mem + done;
         else {
-            if (!pread_all(s->fd, x->chunk, n, s->foff + done)) {
+            if (!cli_pread_all(s->fd, x->chunk, n, s->foff + done)) {
                 *why = "the data cannot be read";
                 return -1;
             }
@@ -2100,7 +2071,7 @@ static int extract_one(struct aio *a, const struct aio_entry *e, struct xctx *x)
                 if (zt) {
                     if (s.mem)
                         memcpy(zt, s.mem, (size_t)s.len);
-                    else if (!pread_all(s.fd, zt, (size_t)s.len, s.foff)) {
+                    else if (!cli_pread_all(s.fd, zt, (size_t)s.len, s.foff)) {
                         free(zt);
                         zt = NULL;
                     }

@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "json.h"
+#include "cliutil.h"
 
 #define SP_UA "MellaGUI-price/1.0"
 
@@ -35,20 +36,6 @@ static void make_dirs_for(const char *file)
             mkdir(p, 0700);
             *c = '/';
         }
-}
-
-static char *read_all(const char *path, size_t max)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return NULL;
-    char *buf = malloc(max + 1);
-    size_t n = buf ? fread(buf, 1, max, f) : 0;
-    fclose(f);
-    if (!buf)
-        return NULL;
-    buf[n] = 0;
-    return buf;
 }
 
 /* ---------------------------------------------------------------- reading ---------------------------------------------------------------- */
@@ -378,7 +365,7 @@ static bool load_cache(struct spot *s)
         return false;
     s->cache_mtime = st.st_mtime;
     s->cache_size = st.st_size;
-    char *text = read_all(s->cache, 2u << 20);
+    char *text = cli_read_all(s->cache, 2u << 20);
     if (!text)
         return false;
     static struct sp_data d;
@@ -491,7 +478,7 @@ static bool fetch_poll(struct spot *s)
     char tmp[1100];
     snprintf(tmp, sizeof(tmp), "%s.%d.part", s->cache, (int)getpid());
     bool exited_ok = (r > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) || (r < 0 && errno == ECHILD);
-    char *text = exited_ok ? read_all(tmp, 2u << 20) : NULL;
+    char *text = exited_ok ? cli_read_all(tmp, 2u << 20) : NULL;
     static struct sp_data d;
     bool ok = text && sp_parse(text, s->area, &d) > 0 && rename(tmp, s->cache) == 0;
     free(text);

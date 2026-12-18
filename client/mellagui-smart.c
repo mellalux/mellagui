@@ -1997,15 +1997,6 @@ static void slider_track(struct box b, int *x0, int *x1)
 
 enum { R_REFRESH, R_SCENE, R_PRICE, R_ACCOUNT, R_N };
 
-static void ic_refresh(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    wlwin_round_fill(w, cx - 7, cy - 7, 14, 14, 7, c);
-    wlwin_round_fill(w, cx - 5, cy - 5, 10, 10, 5, bg);
-    wlwin_fill(w, cx + 1, cy - 8, 8, 7, bg);                    /* the ring is open at the top right ... */
-    for (int i = 0; i < 4; i++)                                 /* ... and ends in an arrow head */
-        wlwin_fill(w, cx + 1 + i, cy - 9 + i, 1, 9 - 2 * i, c);
-}
-
 static void ic_logout(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     (void)bg;
@@ -2032,7 +2023,7 @@ static void smart_rail(const struct app *a, struct wlrail *L)
     L->y0 = 0;
     L->y1 = a->win.bh > 0 ? a->win.bh - FOOT_H : 400;
     L->n = R_N;
-    L->it[R_REFRESH] = (struct wlrail_item){ .tip = "Ask the devices again  F5", .icon = ic_refresh, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit,
+    L->it[R_REFRESH] = (struct wlrail_item){ .tip = "Ask the devices again  F5", .icon = wlrail_ic_reload, .base = lm_theme.btn_blue, .lite = lm_theme.btn_blue_lit,
                                              .show = true, .idle = idle };
     L->it[R_SCENE] = (struct wlrail_item){ .tip = "New scene  N", .icon = wlrail_ic_new, .base = lm_theme.btn_green, .lite = lm_theme.btn_green_lit,
                                            .show = true, .idle = idle || !a->loaded };

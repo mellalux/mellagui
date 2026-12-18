@@ -1057,6 +1057,8 @@ void wlwin_destroy(struct wlwin *w)
         free(w->pane[i].last);
         w->pane[i].img = w->pane[i].last = NULL;
     }
+    free(w->last);                      /* (what was last sent: the damage is found against it) */
+    w->last = NULL;
     free(w->cur_px);
     w->cur_px = NULL;
     wlc_destroy(w->c);

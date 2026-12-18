@@ -28,6 +28,7 @@
 #include "mailmsg.h"
 #include "mailnet.h"
 #include "util.h"
+#include "cliutil.h"
 
 #define IMAP_RMAX (96u << 20)           /* the most one response may be */
 #define IMAP_IDLE_MS 90000              /* a command that gets no word for this long: the line is dead */
@@ -230,21 +231,6 @@ uint32_t imap_u32(const struct imap_node *n)
 
 static void fail(struct imap *c, const char *why);
 
-static bool buf_grow(char **b, size_t *cap, size_t need)
-{
-    if (need <= *cap)
-        return true;
-    size_t nc = *cap ? *cap : 4096;
-    while (nc < need)
-        nc *= 2;
-    char *nb = realloc(*b, nc);
-    if (!nb)
-        return false;
-    *b = nb;
-    *cap = nc;
-    return true;
-}
-
 static void flush(struct imap *c)
 {
     if (c->wfd < 0 || c->connecting)
@@ -268,7 +254,7 @@ static void send_bytes(struct imap *c, const char *s, size_t n)
 {
     if (c->wfd < 0 && c->state != IMAP_OFF && c->rfd < 0)
         return;                                                 /* (the checks of imap_selftest have no line) */
-    if (buf_grow(&c->wbuf, &c->wcap, c->wlen + n)) {
+    if (cli_buf_grow(&c->wbuf, &c->wcap, c->wlen + n)) {
         memcpy(c->wbuf + c->wlen, s, n);
         c->wlen += n;
     }
@@ -833,7 +819,7 @@ static bool put_in(struct imap *c, const char *d, size_t n)
         fail(c, "The server sent a message that is too big");
         return false;
     }
-    if (!buf_grow(&c->rbuf, &c->rcap, c->rlen + n + 1)) {
+    if (!cli_buf_grow(&c->rbuf, &c->rcap, c->rlen + n + 1)) {
         fail(c, "Out of memory");
         return false;
     }

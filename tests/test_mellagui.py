@@ -9572,11 +9572,14 @@ esac
         x0, y0 = win['x'], win['y']
         time.sleep(0.3)
         panel_tab_click(c, win, 'Sound')                           # Sound tab: asks the sound server again
-        time.sleep(0.8)
+        time.sleep(2.5)                                                        # (the list is asked anew: not clicked before it has come)
         # "Output device" heading at y=14, then Analog (42), HDMI (70), IEC958 (98)
         c.click(x0 + 200, y0 + 70 + 14)
         time.sleep(0.4)
         self.settle(c)
+        end = time.time() + 5                                                  # (the card is asked and then listed anew by the worker)
+        while time.time() < end and self.get_setting(c, 'audio-profile') != '43:6':
+            time.sleep(0.05)
         self.assertEqual(self.get_setting(c, 'audio-profile'), '43:6')
         with open(pj) as f:
             self.assertEqual(json.load(f)['cur']['43'], 6)
@@ -44201,6 +44204,14 @@ class TestSmart(Base):
         self.assertEqual(self.cli('--login', 'abc123')[0], 0)
         c = self.window('bar')
         self.wait(lambda: self.devices_shown() and 'list' in self.view().get('bar', {}), 'a scroll bar beside nine cards')
+        seen = [None, time.time()]
+
+        def settled():                                                          # (the cards slide in: the list grows meanwhile)
+            now = self.view().get('bar', {}).get('list')
+            if now != seen[0]:
+                seen[:] = now, time.time()
+            return now is not None and time.time() - seen[1] > 0.6
+        self.wait(settled, 'the list has stopped growing')
         x, y, w, h, ty, th, scroll = self.view()['bar']['list']
         self.assertEqual((scroll, ty), (0, y))
         first = self.view()['ctl'][('plug1', 'switch_1', 'toggle')][0][1]
@@ -44208,7 +44219,7 @@ class TestSmart(Base):
         c.button(272, True)
         c.abs(self.x0 + x + w // 2, self.y0 + y + h + 50)
         c.button(272, False)
-        self.wait(lambda: self.view()['bar']['list'][6] > 0, 'dragging the thumb scrolls')
+        self.wait(lambda: sum(self.view()['bar']['list'][4:6]) == y + h, 'dragging the thumb scrolls to the end')
         x, y, w, h, ty, th, scroll = self.view()['bar']['list']
         self.assertEqual(ty + th, y + h)                                        # the thumb is at the bottom: the end of the list
         self.assertEqual(self.view()['ctl'][('plug1', 'switch_1', 'toggle')][0][1], first - scroll)

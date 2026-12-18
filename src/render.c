@@ -1030,6 +1030,38 @@ static void paint_lens(const struct paint_ctx *c, const struct lm_scene_item *it
     paint_dwell(c, gx, gy + 14, item->u.gaze.dwell);
 }
 
+/* The helper buttons of clicking by looking, or the ring where a drag took hold. */
+static void paint_gazebar(const struct paint_ctx *c, const struct lm_scene_item *item)
+{
+    const struct lm_rect *r = &item->u.gazebar.rect;
+    if (item->u.gazebar.mark) {
+        paint_drop(c, r, r->w / 2, lm_theme.accent & 0xffffffu);
+        struct lm_rect d = lm_rect_make(r->x + 12, r->y + 12, r->w - 24, r->h - 24);
+        fill_round(c, &d, d.w / 2, 0xff000000u | (lm_theme.on_colour & 0xffffffu));
+        return;
+    }
+    const uint32_t hue[6] = { lm_theme.hue_4, lm_theme.hue_5, lm_theme.hue_3, lm_theme.hue_1, lm_theme.hue_6, lm_theme.hue_2 };
+    for (int i = 0; i < lm_gazebar_count(); i++) {              /* drops like the panel's buttons: coloured, white while chosen */
+        const char *name = lm_gazebar_label(i);
+        bool on = lm_gazebar_mode(i) && item->u.gazebar.mode == lm_gazebar_mode(i), locked = on && item->u.gazebar.locked;
+        struct lm_rect b = lm_rect_make(r->x, r->y + i * (LM_GAZEBAR_H + LM_GAZEBAR_GAP), r->w, LM_GAZEBAR_H);
+        uint32_t bg = (on ? lm_theme.on_colour : hue[i]) & 0xffffffu, ink = on ? hue[i] : lm_theme.on_colour;
+        paint_drop(c, &b, btn_radius(b.h / 2), bg);
+        double k = (double)(b.w - 18) / LM_MAX(lm_font_text_width(name), 1);       /* big, and never wider than the button */
+        k = k > (locked ? 1.3 : 1.45) ? (locked ? 1.3 : 1.45) : k;
+        int tx = b.x + (b.w - (int)(lm_font_text_width(name) * k + 0.5)) / 2;
+        int ty = b.y + (b.h - (int)(LM_FONT_H * k + 0.5)) / 2 - (locked ? 8 : 0);
+        for (int dy = 1; !on && dy <= 2; dy++)                  /* a dark edge: the drop's shine is light */
+            draw_text_sized(c, &b, tx + 1, ty + dy, name, k, 0xa0000000u);
+        for (int bold = 0; bold < 2; bold++)
+            draw_text_sized(c, &b, tx + bold, ty, name, k, 0xff000000u | ink);
+        if (locked) {
+            struct lm_rect low = lm_rect_make(b.x, b.y + b.h - 28, b.w, 22);
+            draw_text_centered(c, &low, "locked", 0xff000000u | ink);
+        }
+    }
+}
+
 /* The bubble, or a calibration target on a black screen. */
 static void paint_gaze(const struct paint_ctx *c, const struct lm_scene_item *item)
 {
@@ -2971,6 +3003,9 @@ static bool scene_cb(const struct lm_scene_item *item, void *data)
     case LM_SCENE_LAUNCHER:
         if (item->output == c->out || c->snapshot)
             paint_launcher(c, &item->u.launcher);
+        break;
+    case LM_SCENE_GAZEBAR:
+        paint_gazebar(c, item);
         break;
     case LM_SCENE_GAZE:
         paint_gaze(c, item);

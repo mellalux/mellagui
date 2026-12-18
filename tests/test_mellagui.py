@@ -10723,6 +10723,125 @@ class TestGazeClick(Base):
         self.assertAlmostEqual(got[0][1], sy + 10 - wy, delta=2)
 
 
+    def helper(self, name):
+        p, c = self.start(name)
+        c.cmd('settings gaze-zoom 0')
+        cl = Client(os.path.join(tmp, name))
+        self.clients.append(cl)
+        ptr = cl.wl.new_id('wl_pointer')
+        cl.wl.request(cl.wl.bind('wl_seat', 5), 'get_pointer', ptr)
+        Window(cl, 300, 200)
+        cl.wl.roundtrip()
+
+        def window():
+            return [int(v) for v in re.search(r' x=(-?\d+) y=(-?\d+)', [l for l in c.cmd('windows') if l.startswith('window')][0]).groups()]
+
+        def buttons():
+            cl.wl.roundtrip()
+            return [(e.args[2], e.args[3]) for e in cl.wl.queue if e.obj == ptr and e.name == 'button']
+
+        return c, cl, window, buttons
+
+    BAR = (800 - 8 - 70, tuple((500 - 212) // 2 + i * 74 + 32 for i in range(3)))  # the helper buttons of an 800x500 screen
+
+    def test_right_click_once_and_locked(self):
+        c, cl, window, buttons = self.helper('mellagui-gz4')
+        wx, wy = window()
+        bx, rows = self.BAR
+        self.look(c, 790, 250, 0.6)                                  # the right edge: the buttons come
+        cl.wl.queue.clear()
+        self.look(c, bx, rows[0], 1.2)
+        self.look(c, wx + 100, wy + 80, 1.3)
+        self.assertEqual(buttons(), [(273, 1), (273, 0)])
+        cl.wl.queue.clear()
+        self.look(c, wx + 250, wy + 150, 1.3)                        # once: the next one is a left click again
+        self.assertEqual(buttons(), [(BTN_LEFT, 1), (BTN_LEFT, 0)])
+        self.look(c, 790, 250, 0.6)
+        self.look(c, bx, rows[0], 1.2)
+        self.look(c, 400, 450, 0.3)
+        self.look(c, bx, rows[0], 1.2)                               # looked at again: locked
+        cl.wl.queue.clear()
+        self.look(c, wx + 100, wy + 80, 1.3)
+        self.look(c, wx + 250, wy + 150, 1.3)
+        self.assertEqual(buttons(), [(273, 1), (273, 0)] * 2)
+
+    def test_the_buttons_of_the_configuration_on_the_left(self):
+        marker = os.path.join(tmp, 'gaze-bar-marker')
+        p, c = self.start('mellagui-gz6', '[gaze-helper]\nside = left\nEscape = @key Esc\nCopy = @key Ctrl+C\nMark = touch %s\n' % marker)
+        cl = Client(os.path.join(tmp, 'mellagui-gz6'))
+        self.clients.append(cl)
+        kb = cl.wl.new_id('wl_keyboard')
+        cl.wl.request(cl.wl.bind('wl_seat', 5), 'get_keyboard', kb)
+        Window(cl, 300, 200)
+        cl.wl.roundtrip()
+
+        def keys():
+            cl.wl.roundtrip()
+            return [e.args[2] for e in cl.wl.queue if e.obj == kb and e.name == 'key' and e.args[3] == 1]
+
+        top = (500 - 212) // 2
+        self.look(c, 10, 250, 0.6)                                   # the left edge
+        cl.wl.queue.clear()
+        self.look(c, 78, top + 32, 1.2)
+        self.assertEqual(keys(), [1])                                # KEY_ESC
+        self.look(c, 78, top + 74 + 32 + 20, 1.3)
+        self.assertEqual(keys(), [1, 29, 46])                        # Ctrl, C
+        self.look(c, 400, 450, 0.3)
+        self.look(c, 78, top + 148 + 40, 1.3)
+        self.assertTrue(os.path.exists(marker))
+
+    def test_the_settings_write_the_buttons_into_the_configuration(self):
+        p, c = self.start('mellagui-gz7', '[dock]\nicon-size = 48\n')
+        path = os.path.join(tmp, 'mellagui-gz7.conf')
+        with self.assertRaises(RuntimeError):                        # (a key without keys)
+            c.cmd('settings gaze-bar left\x1fCopy\x1f@key\x1fDrag\x1f@drag')
+        self.assertNotIn('gaze-helper', open(path).read())
+        out = c.cmd('settings gaze-bar right\x1fDrag\x1f@drag\x1fDouble\x1f@double')
+        text = open(path).read()
+        self.assertIn('[gaze-helper]\nDrag = @drag\nDouble = @double\n', text, out)
+        self.assertIn('icon-size = 48', text)
+        c.cmd('settings gaze-bar right')
+        self.assertNotIn('[gaze-helper]', open(path).read())
+
+    def test_the_buttons_can_be_kept_on_the_screen(self):
+        p, c = self.start('mellagui-gz8')
+        x, y = self.BAR[0], self.BAR[1][0] - 20
+        def shot(name):
+            return c.dump(os.path.join(tmp, name)).px(x - 50, y)
+        plain = shot('gz8-a.ppm')
+        c.cmd('settings gaze-keep 1')
+        c.cmd('settings gaze on')                                     # the bubble is on, no eyes just now
+        self.assertNotEqual(shot('gz8-b.ppm'), plain, 'no buttons')
+        self.look(c, 100, 100, 0.3)
+        self.look(c, 400, 100, 1.2)
+        self.assertNotEqual(shot('gz8-c.ppm'), plain, 'they went away')
+        c.cmd('settings gaze 0')
+        self.assertEqual(shot('gz8-d.ppm'), plain)
+
+    def test_the_settings_show_the_buttons_while_they_are_arranged(self):
+        p, c = self.start('mellagui-gz9')
+        x, y = self.BAR[0] - 50, self.BAR[1][0] - 20
+        def shot():
+            return c.dump(os.path.join(tmp, 'gz9.ppm')).px(x, y)
+        plain = shot()
+        c.cmd('settings gaze-preview 1')                             # no eye tracker, no bubble
+        self.assertNotEqual(shot(), plain, 'no buttons')
+        time.sleep(3.0)                                              # not said again: it ends
+        self.assertEqual(shot(), plain)
+
+    def test_a_window_is_carried_by_the_eyes(self):
+        c, cl, window, buttons = self.helper('mellagui-gz5')
+        wx, wy = window()
+        bx, rows = self.BAR
+        self.look(c, 790, 250, 0.6)
+        self.look(c, bx, rows[2], 1.2)
+        self.look(c, wx + 60, wy - 12, 1.2)                          # the title bar: taken hold of
+        self.look(c, wx + 180, wy + 90, 2.0)                         # carried and put down
+        self.assertEqual(window(), [wx + 120, wy + 102])
+        self.look(c, wx + 560, wy + 90, 1.5)                         # let go: looking elsewhere does not move it
+        self.assertEqual(window(), [wx + 120, wy + 102])
+
+
 class TestOskSaved(Base):
     """The on-screen keyboard's place and size are kept in the gadgets file and used by the next run."""
 

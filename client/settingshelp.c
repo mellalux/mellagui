@@ -54,6 +54,18 @@ static const struct entry table[] = {
       "When this is on, resting your eyes anywhere in a program's window clicks there after the same time, so its buttons and links work too. MellaGUI cannot tell which parts of a window are buttons, so reading something for long can click it. Turn this off to click only the panel, window buttons, menus, dock, launcher and keyboard." },
     { "gaze-zoom", NULL, "Magnify before clicking",
       "The tracker is some centimetres off, so when you rest your eyes in a window, on a title bar or on the panel, the bubble first grows and shows what is under it three times as big. Then look at the thing in the bubble until the green bar is full. Looking away closes the bubble." },
+    { "gaze-helper", NULL, "Right click, double click and drag by looking",
+      "Look at the middle of the right edge of the screen and three buttons come out. Looked at, one makes the next click a right click, a double click or a drag; looked at again it stays for every click, a third time switches it off. A drag takes hold where you click, the thing follows your eyes, and resting them puts it down." },
+    { "access-tab", NULL, "Parts of this page", "General holds sticky keys, the on-screen keyboard and the magnifier; Eye tracker how looking clicks; Buttons the ones at the screen edge." },
+    { "gaze-side", NULL, "Screen edge", "Look at the middle of this edge and the buttons come out." },
+    { "gaze-keep", NULL, "Always there", "While the gaze bubble is on, the buttons stay at the screen edge. When this is off, they come when you look at the middle of the edge and go when you look away." },
+    { "gaze-up", NULL, "Move up", "Puts this button higher on the screen edge." },
+    { "gaze-down", NULL, "Move down", "Puts this button lower on the screen edge." },
+    { "gaze-del", NULL, "Remove", "Takes this button away. With none left, the three built-in ones come back." },
+    { "gaze-add", NULL, "Add a button", "Right click, Double click and Drag change the next click (looked at twice, every click). The others press their keys in the window you are using." },
+    { "gaze-key", NULL, "A button for a key", "Write a name and a key combination, such as Ctrl+S or Super+A, and add it." },
+    { "gaze-prog", NULL, "A button for a program", "Write a name and the command of a program, such as mellagui-files, and add it." },
+    { "gaze-reset", NULL, "The three buttons", "Back to Right click, Double click and Drag at the right edge." },
     { "osk-avoid", NULL, "Windows and the on-screen keyboard",
       "While the on-screen keyboard (Super+K, or the Kbd button in the panel) is open, windows are kept out from under it: maximized windows get "
       "shorter and floating windows it would cover are moved up.\n"

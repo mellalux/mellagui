@@ -6,13 +6,261 @@
  *
  * The eyes are some centimetres off, so small things are first magnified (setting `gaze-zoom`): when they rest in a window, on a title
  * bar or on the panel for half the time, the bubble grows and shows what is under it LM_LENS_ZOOM times as big; looking at a place in
- * that picture for the whole time clicks the place it shows. Looking away closes it. */
+ * that picture for the whole time clicks the place it shows. Looking away closes it.
+ *
+ * Looking at the middle of the right edge brings the helper buttons (setting `gaze-helper`): Right click, Double click and Drag make the
+ * next click that; looked at again, every click until looked at a third time. A drag takes hold where the click would go, the pointer
+ * then follows the bubble, and resting the eyes lets go; resting where it was taken, or losing the eyes, puts it back. Which buttons
+ * there are, on which edge, and buttons for a key or a program: the [gaze-helper] section of mellagui.conf. */
 #include "wm_priv.h"
 
 #define GAZE_REST 40                /* in a window: the eyes "stay" while they are this near (px) */
 #define GAZE_AWAY 80                /* after a click: this far before anything fills again */
 #define GAZE_FLICKER_MS 150
 #define LENS_LIMIT_MS 10000         /* a magnifying bubble nothing is picked from goes away */
+#define BAR_REVEAL_MS 250
+#define BAR_HIDE_MS 800             /* the helper buttons go this long after the eyes left them */
+
+/* ---- the helper buttons' configuration ---------------------------------------------------------------------------------------- */
+
+struct bar_button {
+    char label[24];
+    int mode;                       /* 1 right, 2 double, 3 drag; 0: a key or a command */
+    uint32_t mods, code;            /* the key, */
+    char cmd[200];                  /* or the command */
+    char value[200];                /* as it is written */
+};
+static const struct bar_button bar_defaults[3] = { { "Right click", 1, 0, 0, "", "@right" }, { "Double click", 2, 0, 0, "", "@double" },
+                                                 { "Drag", 3, 0, 0, "", "@drag" } };
+static struct bar_button bar_own[LM_GAZEBAR_MAX];
+static int bar_own_n;
+static bool bar_left;
+static int bar_gen;
+
+static const struct bar_button *bar_at(int i) { return bar_own_n ? &bar_own[i] : &bar_defaults[i]; }
+int lm_gazebar_count(void) { return bar_own_n ? bar_own_n : 3; }
+const char *lm_gazebar_label(int i) { return i >= 0 && i < lm_gazebar_count() ? bar_at(i)->label : ""; }
+int lm_gazebar_mode(int i) { return i >= 0 && i < lm_gazebar_count() ? bar_at(i)->mode : 0; }
+
+const char *lm_gazebar_value(int i) { return i >= 0 && i < lm_gazebar_count() ? bar_at(i)->value : ""; }
+bool lm_gazebar_left(void) { return bar_left; }
+
+void lm_gazebar_reset(void)
+{
+    bar_own_n = 0;
+    bar_left = false;
+    bar_gen++;
+}
+
+bool lm_gazebar_conf(const char *key, const char *value)
+{
+    if (!strcmp(key, "side")) {
+        if (strcmp(value, "left") && strcmp(value, "right"))
+            return false;
+        bar_left = !strcmp(value, "left");
+        return true;
+    }
+    struct bar_button b = { 0 };
+    if (bar_own_n >= LM_GAZEBAR_MAX || !*key || strlen(key) >= sizeof(b.label) || !*value || strlen(value) >= sizeof(b.cmd))
+        return false;
+    strcpy(b.label, key);
+    strcpy(b.value, value);
+    if (!strcmp(value, "@right"))
+        b.mode = 1;
+    else if (!strcmp(value, "@double"))
+        b.mode = 2;
+    else if (!strcmp(value, "@drag"))
+        b.mode = 3;
+    else if (!strncmp(value, "@key ", 5)) {
+        if (!lm_keys_parse_combo(value + 5, &b.mods, &b.code))
+            return false;
+    } else if (*value == '@') {
+        return false;
+    } else {
+        strcpy(b.cmd, value);
+    }
+    bar_own[bar_own_n++] = b;
+    bar_gen++;
+    return true;
+}
+
+int gaze_bar_gen(void) { return bar_gen; }
+
+/* A button that does something at once: its key with the modifiers held, or its program. */
+static void bar_do(struct lm_wm *wm, const struct bar_button *b)
+{
+    if (*b->cmd) {
+        lm_server_spawn(wm->srv, b->cmd);
+        return;
+    }
+    static const struct { uint32_t mod, code; } held[] = { { LM_MOD_CTRL, KEY_LEFTCTRL }, { LM_MOD_ALT, KEY_LEFTALT },
+                                                           { LM_MOD_SHIFT, KEY_LEFTSHIFT }, { LM_MOD_SUPER, KEY_LEFTMETA } };
+    if (!wm->srv->input)
+        return;
+    struct lm_input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = LM_INPUT_KEY;
+    for (int down = 1; down >= 0; down--) {
+        for (int i = 0; down && i < 4; i++)
+            if (b->mods & held[i].mod) {
+                ev.u.key.code = held[i].code;
+                ev.u.key.pressed = true;
+                lm_input_inject(wm->srv->input, &ev);
+            }
+        ev.u.key.code = b->code;
+        ev.u.key.pressed = down != 0;
+        lm_input_inject(wm->srv->input, &ev);
+    }
+    for (int i = 3; i >= 0; i--)
+        if (b->mods & held[i].mod) {
+            ev.u.key.code = held[i].code;
+            ev.u.key.pressed = false;
+            lm_input_inject(wm->srv->input, &ev);
+        }
+}
+
+struct lm_rect gaze_bar_rect(const struct lm_wm *wm)
+{
+    struct lm_output *o = lm_output_primary(wm->srv);
+    if (!o)
+        return lm_rect_make(0, 0, 0, 0);
+    struct lm_rect or = lm_output_rect(o);
+    int h = lm_gazebar_count() * (LM_GAZEBAR_H + LM_GAZEBAR_GAP) - LM_GAZEBAR_GAP;
+    return lm_rect_make(bar_left ? or.x + 8 : or.x + or.w - LM_GAZEBAR_W - 8, or.y + (or.h - h) / 2, LM_GAZEBAR_W, h);
+}
+
+static void bar_damage(struct lm_wm *wm)
+{
+    struct lm_rect r = gaze_bar_rect(wm);
+    damage_rect(wm, &r);
+}
+
+bool gaze_bar_pick(const struct lm_wm *wm, int ix, int iy, struct lm_pick *out)
+{
+    if (!wm->bar_shown || (wm->gaze != 1 && wm->gaze != 2) || lm_lock_active(wm->srv->lock))
+        return false;
+    struct lm_rect r = gaze_bar_rect(wm);
+    if (!lm_rect_contains(&r, ix, iy) || (iy - r.y) % (LM_GAZEBAR_H + LM_GAZEBAR_GAP) >= LM_GAZEBAR_H)
+        return false;
+    out->kind = LM_PICK_GAZEBAR;
+    out->index = (iy - r.y) / (LM_GAZEBAR_H + LM_GAZEBAR_GAP);
+    out->rect = r;
+    return true;
+}
+
+void gaze_bar_press(struct lm_wm *wm, int i)
+{
+    if (i < 0 || i >= lm_gazebar_count())
+        return;
+    int mode = lm_gazebar_mode(i);
+    if (!mode) {
+        bar_do(wm, bar_at(i));
+        return;
+    }
+    if (wm->bar_mode != mode) {
+        wm->bar_mode = mode;
+        wm->bar_locked = false;
+    } else if (!wm->bar_locked) {
+        wm->bar_locked = true;
+    } else {
+        wm->bar_mode = 0;
+        wm->bar_locked = false;
+    }
+    bar_damage(wm);
+}
+
+/* The helper buttons come and go with the eyes; a chosen mode keeps them there. */
+static void bar_look(struct lm_wm *wm, bool looking, int ix, int iy)
+{
+    uint64_t now = lm_now_ms();
+    bool usable = looking && wm->srv->config.gaze_helper && !lm_lock_active(wm->srv->lock), show = false;
+    struct lm_output *o = lm_output_primary(wm->srv);
+    if (usable && o) {
+        struct lm_rect or = lm_output_rect(o), r = gaze_bar_rect(wm);
+        struct lm_rect near = lm_rect_make(r.x - (bar_left ? 8 : 60), r.y - 80, r.w + 68, r.h + 160);
+        bool edge = (bar_left ? ix < or.x + or.w / 16 : ix >= or.x + or.w - or.w / 16) && lm_rect_contains(&near, ix, iy);
+        if (!edge)
+            wm->bar_low_since = 0;
+        else if (!wm->bar_low_since)
+            wm->bar_low_since = now;
+        if (wm->bar_shown && lm_rect_contains(&near, ix, iy))
+            wm->bar_seen = now;
+        show = wm->srv->config.gaze_keep || wm->bar_mode || (wm->bar_shown ? now - wm->bar_seen < BAR_HIDE_MS : edge && now - wm->bar_low_since >= BAR_REVEAL_MS);
+        if (show && !wm->bar_shown)
+            wm->bar_seen = now;
+    } else {
+        wm->bar_low_since = 0;
+        show = wm->bar_shown && wm->srv->config.gaze_keep && wm->srv->config.gaze_helper && !lm_lock_active(wm->srv->lock);  /* (a blink) */
+    }
+    if (show != wm->bar_shown) {
+        wm->bar_shown = show;
+        bar_damage(wm);
+    }
+}
+
+bool gaze_bar_visible(const struct lm_wm *wm)
+{
+    return !lm_lock_active(wm->srv->lock) && (wm->bar_preview || (wm->bar_shown && (wm->gaze == 1 || wm->gaze == 2)));
+}
+
+static void preview_end(void *data) { lm_wm_gaze_preview(data, false); }
+
+void lm_wm_gaze_preview(struct lm_wm *wm, bool on)
+{
+    if (!wm->bar_preview_timer)
+        wm->bar_preview_timer = lm_loop_add_timer(wm->srv->loop, preview_end, wm);
+    if (wm->bar_preview_timer)
+        lm_timer_arm_ms(wm->bar_preview_timer, on ? 2500 : 0, 0);
+    if (on != wm->bar_preview) {
+        wm->bar_preview = on;
+        bar_damage(wm);
+    }
+}
+
+/* The bubble was switched on or off, or its setting changed. */
+void gaze_bar_sync(struct lm_wm *wm)
+{
+    const struct lm_config *cfg = &wm->srv->config;
+    bool on = (wm->gaze == 1 || wm->gaze == 2) && cfg->gaze_helper && !lm_lock_active(wm->srv->lock), show = wm->bar_shown;
+    if (!on) {
+        show = false;
+        wm->bar_mode = 0, wm->bar_locked = false;
+    } else if (cfg->gaze_keep) {
+        show = true;
+    }
+    if (show != wm->bar_shown) {
+        wm->bar_shown = show;
+        bar_damage(wm);
+    }
+}
+
+static void gaze_button(struct lm_wm *wm, uint32_t code, bool pressed)
+{
+    struct lm_input_event ev = { .type = LM_INPUT_POINTER_BUTTON, .time_ms = lm_now_msec32() };
+    ev.u.button.code = code;
+    ev.u.button.pressed = pressed;
+    lm_seat_handle_input(wm->srv->seat, &ev);
+}
+
+/* Let go of what is held, at (x, y). */
+static void drag_end(struct lm_wm *wm, double x, double y)
+{
+    struct lm_seat *seat = wm->srv->seat;
+    wm->gaze_drag = false;
+    struct lm_rect mark = lm_rect_make(wm->drag_fx - 16, wm->drag_fy - 16, 32, 32);
+    damage_rect(wm, &mark);
+    if (!seat)
+        return;
+    lm_seat_pointer_warp(seat, x, y);
+    gaze_button(wm, BTN_LEFT, false);
+    lm_seat_pointer_warp(seat, wm->drag_px, wm->drag_py);
+}
+
+void gaze_drag_follow(struct lm_wm *wm)
+{
+    if (wm->gaze_drag && wm->gaze_drag_moved && wm->srv->seat)
+        lm_seat_pointer_warp(wm->srv->seat, wm->gaze_x, wm->gaze_y);
+}
 
 /* The small things: clicked through the magnifying bubble (when it is on). The dock, the launcher, menus and cards are big enough. */
 static bool gaze_small(const struct lm_wm *wm, const struct lm_pick *p)
@@ -121,6 +369,8 @@ static bool gaze_clickable(const struct lm_wm *wm, const struct lm_pick *p)
         return p->kind == LM_PICK_LAUNCHER_BUTTON && p->index == 1;
     switch (p->kind) {
     case LM_PICK_SURFACE: return wm->srv->config.gaze_click;
+    case LM_PICK_TITLEBAR: return wm->bar_mode != 0;                      /* (to be carried, or double clicked) */
+    case LM_PICK_GAZEBAR:
     case LM_PICK_CLOSE: case LM_PICK_MAXIMIZE: case LM_PICK_MINIMIZE:
     case LM_PICK_PANEL_LAUNCHER: case LM_PICK_ABOUT_BUTTON: case LM_PICK_LAUNCHER_ITEM: case LM_PICK_LAUNCHER_PAGE:
     case LM_PICK_LAUNCHER_BUTTON: case LM_PICK_PANEL_CLOCK: case LM_PICK_PANEL_POWER: case LM_PICK_POWER_BUTTON: case LM_PICK_MENU_ITEM:
@@ -137,16 +387,35 @@ static void gaze_click(struct lm_wm *wm, double x, double y)
     struct lm_seat *seat = wm->srv->seat;
     if (!seat)
         return;
+    struct lm_pick pick = { 0 };
+    lm_wm_pick(wm, x, y, &pick);
+    int mode = pick.kind == LM_PICK_GAZEBAR ? 0 : wm->bar_mode;             /* (the helper buttons themselves: a plain click) */
     double px = 0, py = 0;
     lm_seat_pointer_position(seat, &px, &py);
     lm_seat_pointer_warp(seat, x, y);
-    struct lm_input_event ev = { .type = LM_INPUT_POINTER_BUTTON, .time_ms = lm_now_msec32() };
-    ev.u.button.code = BTN_LEFT;
-    ev.u.button.pressed = true;
-    lm_seat_handle_input(seat, &ev);
-    ev.u.button.pressed = false;
-    lm_seat_handle_input(seat, &ev);
-    lm_seat_pointer_warp(seat, px, py);
+    if (mode == 3) {                                                        /* take hold */
+        wm->gaze_drag = true;
+        wm->gaze_drag_moved = false;
+        wm->drag_fx = (int)lround(x), wm->drag_fy = (int)lround(y);
+        wm->drag_ex = (int)lround(wm->gaze_tx), wm->drag_ey = (int)lround(wm->gaze_ty);
+        wm->drag_px = px, wm->drag_py = py;
+        wm->gaze_ax = wm->drag_ex, wm->gaze_ay = wm->drag_ey;
+        wm->gaze_since = lm_now_ms();
+        gaze_button(wm, BTN_LEFT, true);
+        struct lm_rect mark = lm_rect_make(wm->drag_fx - 16, wm->drag_fy - 16, 32, 32);
+        damage_rect(wm, &mark);
+    } else {
+        for (int i = 0; i < (mode == 2 ? 2 : 1); i++) {
+            gaze_button(wm, mode == 1 ? BTN_RIGHT : BTN_LEFT, true);
+            gaze_button(wm, mode == 1 ? BTN_RIGHT : BTN_LEFT, false);
+        }
+        lm_seat_pointer_warp(seat, px, py);
+    }
+    if (mode && !wm->bar_locked) {
+        wm->bar_mode = 0;
+        wm->bar_seen = 0;                                                   /* (and the buttons go) */
+        bar_damage(wm);
+    }
 }
 
 static void gaze_bar(struct lm_wm *wm, int pct)
@@ -157,6 +426,37 @@ static void gaze_bar(struct lm_wm *wm, int pct)
     }
 }
 
+/* Something is held: the eyes carry it, and resting them puts it down. */
+static void drag_look(struct lm_wm *wm, bool looking, int ix, int iy)
+{
+    uint64_t now = lm_now_ms();
+    if (!looking || lm_lock_active(wm->srv->lock)) {
+        wm->bar_mode = 0, wm->bar_locked = false;
+        drag_end(wm, wm->drag_fx, wm->drag_fy);
+        gaze_bar(wm, 0);
+        return;
+    }
+    if (!wm->gaze_drag_moved && (abs(ix - wm->drag_ex) > GAZE_AWAY || abs(iy - wm->drag_ey) > GAZE_AWAY))
+        wm->gaze_drag_moved = true;
+    if (abs(ix - wm->gaze_ax) > GAZE_REST || abs(iy - wm->gaze_ay) > GAZE_REST) {
+        wm->gaze_ax = ix, wm->gaze_ay = iy;
+        wm->gaze_since = now;
+    }
+    int ms = LM_MAX(wm->srv->config.osk_gaze_ms, 1) * (wm->gaze_drag_moved ? 1 : 4);     /* (not moved yet: time to look where to) */
+    int pct = (int)LM_MIN((now - wm->gaze_since) * 100 / (uint64_t)ms, 100);
+    gaze_bar(wm, pct);
+    if (pct < 100)
+        return;
+    wm->gaze_spent = true;
+    wm->gaze_spent_x = ix, wm->gaze_spent_y = iy;
+    wm->gaze_kind = 0;
+    gaze_bar(wm, 0);
+    if (wm->gaze_drag_moved)
+        drag_end(wm, ix, iy);
+    else
+        drag_end(wm, wm->drag_fx, wm->drag_fy);
+}
+
 /* Where the eyes look (the bubble is on), or nowhere. */
 void gaze_look(struct lm_wm *wm, bool looking, double x, double y)
 {
@@ -165,6 +465,11 @@ void gaze_look(struct lm_wm *wm, bool looking, double x, double y)
     uint64_t now = lm_now_ms();
     bool usable = looking && !lm_lock_active(wm->srv->lock);
     struct lm_pick pick = { 0 };
+    if (wm->gaze_drag) {
+        drag_look(wm, looking, ix, iy);
+        return;
+    }
+    bar_look(wm, looking, ix, iy);
     if (wm->lens_px) {
         lens_look(wm, looking, ix, iy);
         return;

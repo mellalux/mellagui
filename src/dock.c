@@ -84,7 +84,18 @@ struct lm_dock_settings lm_dock = { .enabled = true, .icon_size = 48, .zoom = 16
     "gap       = 10\n" \
     "margin    = 8\n" \
     "# The plate under the logos of installed programs: light, dark, none or a colour like #ffffff.\n" \
-    "icon-background = light\n"
+    "icon-background = light\n" \
+    "\n" \
+    "[gaze-helper]\n" \
+    "# The buttons at a screen edge for clicking by looking (eye tracker). Without lines of your own: Right click, Double click, Drag.\n" \
+    "# Label = @right | @double | @drag | @key Ctrl+C | a command; at most 6, in this order.\n" \
+    "#side         = left\n" \
+    "#Right click  = @right\n" \
+    "#Double click = @double\n" \
+    "#Drag         = @drag\n" \
+    "#Copy         = @key Ctrl+C\n" \
+    "#Paste        = @key Ctrl+V\n" \
+    "#Files        = mellagui-files\n"
 
 /* The file a new user gets (--print-config, the settings panel's "Create it with the defaults"): the dock AND the launcher, so every MellaGUI program is
  * written down, in [dock-apps] or in [launcher-apps] (the Launchpad lists both and a name the dock has is not shown twice). */

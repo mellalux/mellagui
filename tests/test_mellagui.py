@@ -139,15 +139,18 @@ def _lib_present(name):
 
 
 
-def panel_tab_click(c, win, k):
-    """Clicks the k-th tab of the settings panel's list (c = the control socket of the compositor the panel is on, win = its entry of `windows`).
-    The list is alphabetical (Accessibility, Assistant, Clock, Config, Desktop, Display, Dock, Input, Keys, Night, Screensaver, Security, Sound,
-    Themes); the tabs are always 32 px apart and the list has a scroll bar when they do not fit (the panel is 470 high; in the 800x500 private
-    compositors it is clamped to 436, the last tab lies below the edge until the wheel has scrolled the list). The tab is clicked at its left edge:
-    the dock covers the middle of the lowest ones in a small screen."""
+PANEL_TABS = ('Accessibility', 'Assistant', 'Clock', 'Config', 'Desktop', 'Display', 'Dock', 'Input', 'Keys', 'Night', 'Printers',
+              'Screensaver', 'Security', 'Sound', 'Themes', 'User')       # the settings panel's list: alphabetical
+
+
+def panel_tab_click(c, win, name):
+    """Clicks a tab of the settings panel's list by its name (c = the control socket of the compositor the panel is on, win = its entry of
+    `windows`). The tabs are always 32 px apart and the list has a scroll bar when they do not fit (the panel is 470 high; in the 800x500 private
+    compositors it is clamped to 436: the lower ones lie below the edge until the wheel has scrolled the list). The tab is clicked at its left
+    edge: the dock covers the middle of the lowest ones in a small screen."""
     x0, y0, h = win['x'], win['y'], win['h']
-    y = 12 + k * 32 + 13
-    over = 12 + 14 * 32 + 8 - h
+    y = 12 + PANEL_TABS.index(name) * 32 + 13
+    over = 12 + len(PANEL_TABS) * 32 + 8 - h
     if over > 0:                                                              # the list scrolls: to the top first (where an earlier call left it is not known)
         c.abs(x0 + 60, y0 + 100)
         for _ in range(over // 32 + 2):
@@ -9503,7 +9506,7 @@ esac
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 12)                           # the Sound tab
+        panel_tab_click(c, win, 'Sound')                           # the Sound tab
         time.sleep(0.3)
         c.click(x0 + win['w'] - 20 - 52, y0 + 14 + 13)                    # its Microphone part
         time.sleep(0.6)
@@ -9568,7 +9571,7 @@ esac
         win = self.wait_window(c, 'mellagui.settings')
         x0, y0 = win['x'], win['y']
         time.sleep(0.3)
-        panel_tab_click(c, win, 12)                           # Sound tab: asks the sound server again
+        panel_tab_click(c, win, 'Sound')                           # Sound tab: asks the sound server again
         time.sleep(0.8)
         # "Output device" heading at y=14, then Analog (42), HDMI (70), IEC958 (98)
         c.click(x0 + 200, y0 + 70 + 14)
@@ -9601,7 +9604,7 @@ esac
         win = self.wait_window(c, 'mellagui.settings')
         x0, y0 = win['x'], win['y']
         time.sleep(0.3)
-        panel_tab_click(c, win, 5)                               # Display page
+        panel_tab_click(c, win, 'Display')                               # Display page
         time.sleep(0.4)
         modes = min(7, len(self.get_setting(c, 'resolutions').split(';')))
         # rows: monitor heading + line (14, 42), resolution heading (76), Automatic (104), Preferred, then the modes; the button follows by 10 px
@@ -9625,7 +9628,7 @@ esac
         win = self.wait_window(c, 'mellagui.settings')
         x0, y0 = win['x'], win['y']
         time.sleep(0.3)
-        panel_tab_click(c, win, 5)                               # Display page
+        panel_tab_click(c, win, 'Display')                               # Display page
         time.sleep(0.4)
         # six modes a page (one row goes to the pager); the first mode row is at 104 + 2 * 28, the pager below the sixth
         c.click(x0 + 160 + 48 + 20, y0 + 104 + 8 * 28 + 2 + 12)                # >
@@ -9653,7 +9656,7 @@ esac
         g = lambda k: self.get_setting(c, k)
         # Sound page (no card profiles here): "Applications" heading at y=14, its two rows at 42 and 70, then the beeps heading at 104
         # and its rows from 132: default, HDMI 0, HDMI 1, HDMI 2 (the HDMI outputs are shown before the analog ones)
-        panel_tab_click(c, win, 12)
+        panel_tab_click(c, win, 'Sound')
         time.sleep(0.5)
         c.click(x0 + 200, y0 + 70 + 14)                                       # second system output: "Digital Stereo (HDMI)"
         time.sleep(0.2)
@@ -9662,7 +9665,7 @@ esac
         time.sleep(0.2)
         self.assertEqual(g('audio-out'), 'plughw:CARD=PCH,DEV=3')
         # Display page: rows are Automatic, Preferred, then the modes (800x500 preferred, 1920x1080, 1280x720, ...)
-        panel_tab_click(c, win, 5)
+        panel_tab_click(c, win, 'Display')
         time.sleep(0.3)
         c.click(x0 + 200, y0 + 42 + 2 * 28 + 6 + 4 * 28 + 14)                 # third mode = 1280x720 (below the two monitor lines)
         time.sleep(0.4)
@@ -9854,7 +9857,7 @@ esac
         ctl.click(x0 + 310, y0 + 288)
         time.sleep(0.15)
         self.assertEqual(settings()['repeat-delay'], '150')
-        panel_tab_click(ctl, win, 0)               # the Accessibility tab
+        panel_tab_click(ctl, win, 'Accessibility')               # the Accessibility tab
         time.sleep(0.15)
         ctl.click(x0 + 168, y0 + 42 + 14)                       # sticky keys box
         time.sleep(0.15)
@@ -9877,7 +9880,7 @@ esac
     def test_the_night_page_chooses_the_sun_and_shows_its_times(self):
         p, win = self.open_panel()
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 9)                              # the "Night" tab
+        panel_tab_click(ctl, win, 'Night')                              # the "Night" tab
         time.sleep(0.2)
         ctl.click(x0 + 154 + 300, y0 + 168 + 14)                                # "Sunset to sunrise"
         time.sleep(0.3)
@@ -9902,7 +9905,7 @@ esac
             self.addCleanup(os.environ.pop, name, None)
         p, win = self.open_panel()
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 1)                         # the Assistant tab (2nd: the list is alphabetical)
+        panel_tab_click(ctl, win, 'Assistant')                         # the Assistant tab (2nd: the list is alphabetical)
         time.sleep(0.3)
 
         def wait(cond):
@@ -9931,13 +9934,23 @@ esac
         self.assertTrue(wait(lambda: 'enabled = no' in open(conf).read()))
 
     def test_panel_tab_list_has_a_scroll_bar_only_when_the_tabs_do_not_fit(self):
-        sidebar = lambda ppm, x0, y0: ppm.px(x0 + 133, y0 + 20)                   # the top of the bar's track, a thumb lies there while it is scrolled to the top
-        p, win = self.open_panel()                                                # 470 high: all 14 tabs fit
-        x0, y0 = win['x'], win['y']
-        ctl.cmd('dump ' + os.path.join(tmp, 'tabs-big.ppm'))
-        big = Ppm(os.path.join(tmp, 'tabs-big.ppm'))
-        bg = big.px(x0 + 100, y0 + 450)                                           # (the list's own colour, below the last tab)
-        self.assertEqual(sidebar(big, x0, y0), bg, 'no scroll bar while the tabs fit')
+        def sidebar(name, x, y, h):
+            ppm = ctl.dump(os.path.join(tmp, name))
+            return ppm.px(x + 133, y + 20), ppm.px(x + 100, y + h - 3)            # the top of the bar's track (a thumb lies there), the list's own colour
+        p, win = self.open_panel()                                                # 470 high: the tabs do not fit
+        top, bg = sidebar('tabs-low.ppm', win['x'], win['y'], win['h'])
+        self.assertNotEqual(top, bg, 'a scroll bar while the tabs do not fit')
+        ctl.key(125, True)                                                        # Super+Up: maximized, high enough for all of them
+        ctl.tap(103)
+        ctl.key(125, False)
+        end = time.time() + 5
+        while time.time() < end and win['h'] < 12 + len(PANEL_TABS) * 32 + 8:
+            time.sleep(0.1)
+            win = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.settings')
+        self.assertGreaterEqual(win['h'], 12 + len(PANEL_TABS) * 32 + 8)
+        time.sleep(0.5)
+        top, bg = sidebar('tabs-high.ppm', win['x'], win['y'], win['h'])
+        self.assertEqual(top, bg, 'no scroll bar while the tabs fit')
 
     def test_panel_opens_on_the_page_it_was_left_on(self):
         exe = os.path.join(ROOT, 'build', 'mellagui-settings')
@@ -9974,7 +9987,7 @@ esac
                         break
                     time.sleep(0.05)
         self.assertEqual(run(None), 'Input')
-        picked = run(4)
+        picked = run('Desktop')
         self.assertNotEqual(picked, 'Input')
         self.assertEqual(open(kept).read(), 'page=%s\n' % picked)
         self.assertEqual(run(None), picked)
@@ -10003,18 +10016,21 @@ esac
             self.assertIsNotNone(win)
             time.sleep(0.4)
             seen = {}
-            for k in range(14):
+            for k in PANEL_TABS:
                 panel_tab_click(c, win, k)
                 time.sleep(0.3)
+                end = time.time() + 3                                                  # (Printers asks CUPS before it paints)
+                while time.time() < end and 'footer page=%s ' % k not in open(dump).read():
+                    time.sleep(0.05)
                 m = re.search(r'footer page=(\S+) lines=(\d) top=(\d+) bottom=(\d+) cut=(\d+)', open(dump).read())
-                self.assertIsNotNone(m, 'no footer line for tab %d' % k)
+                self.assertIsNotNone(m, 'no footer line for tab %s' % k)
                 page, lines, top, bottom = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
                 seen[page] = lines
                 self.assertEqual(int(m.group(5)), 0, '%s (%s): a label is wider than its room, the right end is cut off:\n%s' % (page, name, open(dump).read()))
                 if lines:
                     self.assertLessEqual(bottom, top, '%s (%s): the small print lies over the page' % (page, name))
             # (in the lower window the dock lies over the lowest tabs: those are not reached, the rest is)
-            self.assertGreaterEqual(len(seen), 14 if size is None else 10, (name, win['h'], seen))
+            self.assertGreaterEqual(len(seen), len(PANEL_TABS) if size is None else 10, (name, win['h'], seen))
             if size is None:
                 self.assertTrue(any(seen.values()), 'the short pages keep their small print: %s' % seen)
 
@@ -10035,7 +10051,7 @@ esac
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        self.assertLess(win['h'], 12 + 14 * 32 + 8)
+        self.assertLess(win['h'], 12 + len(PANEL_TABS) * 32 + 8)
         c.cmd('dump ' + os.path.join(tmp, 'tabs-small.ppm'))
         small = Ppm(os.path.join(tmp, 'tabs-small.ppm'))
         bg = small.px(x0 + 100, y0 + win['h'] - 3)
@@ -10047,7 +10063,7 @@ esac
         end = Ppm(os.path.join(tmp, 'tabs-small2.ppm'))
         self.assertEqual(end.px(x0 + 133, y0 + 8), bg, 'the thumb left the top')
         self.assertNotEqual(end.px(x0 + 133, y0 + win['h'] - 12), bg, 'the thumb lies at the bottom')
-        panel_tab_click(c, win, 13)                                               # Themes, the last tab: reachable now
+        panel_tab_click(c, win, 'User')                                                 # the last tab: reachable now
         time.sleep(0.3)
         c.cmd('dump ' + os.path.join(tmp, 'tabs-small3.ppm'))
         themes = Ppm(os.path.join(tmp, 'tabs-small3.ppm'))
@@ -10064,7 +10080,7 @@ esac
         self.own_clipboard(' %s \n' % key)                                         # what a web page's Copy gives: blanks and a line end around it
         p, win = self.open_panel()
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 1)                                              # Assistant
+        panel_tab_click(ctl, win, 'Assistant')                                              # Assistant
         time.sleep(0.3)
         ctl.click(x0 + 160 + 180 + 60, y0 + 14 + 28 * 4 + 8 + 14)                 # the key's field
         ctl.key(KEY_LEFTCTRL, True)
@@ -10083,14 +10099,14 @@ esac
     def test_panel_pages_and_keyboard_navigation(self):
         p, win = self.open_panel()
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 7)                   # "Input" tab
+        panel_tab_click(ctl, win, 'Input')                   # "Input" tab
         time.sleep(0.15)
         ctl.click(x0 + win['w'] - 60, y0 + 14 + 13)                 # its Pointer part
         time.sleep(0.15)
         ctl.click(x0 + 168, y0 + 42 + 28 + 14)                  # natural scrolling box (second row, below the speed slider)
         time.sleep(0.15)
         self.assertEqual(settings()['natural-scroll'], '1')
-        panel_tab_click(ctl, win, 4)                   # "Desktop" tab
+        panel_tab_click(ctl, win, 'Desktop')                   # "Desktop" tab
         time.sleep(0.15)
         ctl.click(x0 + 168, y0 + 42 + 28 + 14)                  # sound box (second row, below the gadget box)
         time.sleep(0.15)
@@ -10120,7 +10136,7 @@ esac
         self.assertEqual(lock_kind(), 'kind=none')
         p, win = self.open_panel()
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 11)               # "Security" tab
+        panel_tab_click(ctl, win, 'Security')               # "Security" tab
         time.sleep(0.2)
         self.assertEqual(settings()['lock-kind'], 'none')
         ctl.click(x0 + 300, y0 + 111)                           # New
@@ -10148,7 +10164,7 @@ esac
     def test_panel_desktop_page_has_the_mixer_checkbox(self):
         p, win = self.open_panel()
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 4)                   # "Desktop" tab
+        panel_tab_click(ctl, win, 'Desktop')                   # "Desktop" tab
         time.sleep(0.2)
         ctl.click(x0 + 168, y0 + 42 + 2 * 28 + 14)              # third row: Volume mixer gadget
         time.sleep(0.3)
@@ -10185,7 +10201,7 @@ esac
         self.assertIsNotNone(win)
         time.sleep(0.3)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 4)                   # "Desktop" tab
+        panel_tab_click(ctl, win, 'Desktop')                   # "Desktop" tab
         time.sleep(0.2)
         ctl.click(x0 + 460, y0 + 319)                               # "Browse..."
 
@@ -10282,7 +10298,7 @@ esac
         self.assertIsNotNone(win)
         time.sleep(0.3)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 4)                   # "Desktop" tab
+        panel_tab_click(ctl, win, 'Desktop')                   # "Desktop" tab
         time.sleep(0.2)
 
         def card(timeout=3.0):
@@ -10317,7 +10333,7 @@ esac
         ctl.cmd('settings desktop-icons 1')
         p, win = self.open_panel()
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 4)                   # "Desktop" tab
+        panel_tab_click(ctl, win, 'Desktop')                   # "Desktop" tab
         time.sleep(0.2)
         ctl.dump(os.path.join(tmp, 'desktop-page.ppm'))
         self.assertEqual(settings()['desktop-icons'], '1')
@@ -10332,7 +10348,7 @@ esac
         self.addCleanup(lambda: (ctl.cmd('settings wallpaper ""'), ctl.cmd('settings wallpaper-mode fill')))
         p, win = self.open_panel()
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 4)                   # "Desktop" tab
+        panel_tab_click(ctl, win, 'Desktop')                   # "Desktop" tab
         time.sleep(0.2)
         ctl.click(x0 + 410, y0 + 293)                           # Stretch
         time.sleep(0.2)
@@ -10364,7 +10380,7 @@ esac
         self.own_clipboard('pasted.png\n')
         p, win = self.open_panel()
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 4)                   # "Desktop" tab
+        panel_tab_click(ctl, win, 'Desktop')                   # "Desktop" tab
         time.sleep(0.2)
         ctl.click(x0 + 300, y0 + 259)                           # the file field
         ctl.key(KEY_LEFTCTRL, True)
@@ -10401,7 +10417,7 @@ esac
         self.addCleanup(lambda: ctl.cmd('settings wallpaper ""'))
         p, win = self.open_panel()
         x0, y0 = win['x'], win['y']
-        panel_tab_click(ctl, win, 4)                   # "Desktop" tab
+        panel_tab_click(ctl, win, 'Desktop')                   # "Desktop" tab
         time.sleep(0.2)
         ctl.click(x0 + 300, y0 + 259)                           # the file field
         for ch in 'abxcd':                                      # (type_text() would press Enter at the end)
@@ -10638,7 +10654,7 @@ class TestMixer(Base):
         # the output row opens a menu of every output (the one in use marked); a choice makes it the default one
         c.click(*g['output'])
         ents = self.menu_entries(c, again=g['output'])
-        self.assertEqual(len(ents), len(self.state(pj)['sinks']))
+        self.assertEqual(len(ents), len([s for s in self.state(pj)['sinks'] if s['name'] != 'mellagui_eq']))     # (the equalizer's own: never listed)
         self.assertTrue(ents[0][0].startswith('* '), ents[0][0])
         self.assertTrue(ents[1][0].startswith('  '), ents[1][0])
         c.tap(1)                                                                   # Esc: closed, nothing changed
@@ -20806,8 +20822,8 @@ class TestPaint(Base):
         time.sleep(0.2)
         ents = self.menu_state()['entries']
         labels = [e['label'] for e in ents]
-        self.assertEqual(len(labels), 2)
-        self.assertTrue(labels[0].startswith('Move') and labels[1].startswith('Hand'))
+        self.assertEqual(len(labels), 3)
+        self.assertTrue(labels[0].startswith('Move') and labels[1].startswith('Hand') and labels[2].startswith('Transform'), labels)
         ctl.click(ents[0]['x'], ents[0]['y'])                                                 # the first one: the Move tool again
         self.wait(lambda s: s['state']['tool'] == 'Move')
 
@@ -28597,6 +28613,13 @@ esac
             f.write(m.as_bytes().replace(b'\n', b'\r\n'))
         return os.path.join(d, 'n.eml')
 
+    @staticmethod
+    def no_printers(bind):
+        """A `lpstat` that lists none, so that the printers of the machine the tests run on do not turn Ctrl+P into a menu."""
+        with open(os.path.join(bind, 'lpstat'), 'w') as f:
+            f.write('#!/bin/sh\nexit 1\n')
+        os.chmod(os.path.join(bind, 'lpstat'), 0o755)
+
     def test_a_letter_goes_to_the_printer_with_ctrl_p_and_the_menu(self):
         bind = tempfile.mkdtemp(prefix='bin-', dir=tmp)
         got = os.path.join(bind, 'got')
@@ -28604,6 +28627,7 @@ esac
         with open(lp, 'w') as f:
             f.write('#!/bin/sh\necho "$@" > %s.args\nfor last; do :; done\ncp "$last" %s.text\necho "request id is Lab-9 (1 file(s))"\n' % (got, got))
         os.chmod(lp, 0o755)
+        self.no_printers(bind)
         self.mail_env = {'PATH': bind + ':' + os.environ['PATH']}
         self.launch(size='900x470')
         st = self.wait(lambda s: s['state']['phase'] == 'online' and s['state']['nmsgs'] == '6' and s['state']['loading'] == '0')
@@ -28642,6 +28666,7 @@ esac
         with open(lp, 'w') as f:
             f.write('#!/bin/sh\necho "$@" > %s.args\nn=0\nfor x; do case "$x" in *.png) n=$((n+1)); cp "$x" %s.$n.png;; esac; done\necho "request id is Lab-3 (1 file(s))"\n' % (got, got))
         os.chmod(lp, 0o755)
+        self.no_printers(bind)
         port, asked = self.web()
         self.mail_env = {'PATH': bind + ':' + os.environ['PATH']}
         self.launch(FAKE_IMAP_EXTRA=self.newsletter(port), size='900x470')
@@ -36300,7 +36325,7 @@ class TestDoubleClickTime(Base):
         self.assertIsNotNone(win)
         time.sleep(0.5)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 7)                                    # the Input tab
+        panel_tab_click(c, win, 'Input')                                    # the Input tab
         time.sleep(0.3)
         c.click(x0 + win['w'] - 60, y0 + 14 + 13)                                  # its Pointer part
         time.sleep(0.3)
@@ -36466,7 +36491,7 @@ class TestOutputLayout(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 5)                         # the Display tab
+        panel_tab_click(c, win, 'Display')                         # the Display tab
         time.sleep(0.3)
         # "Monitors, left to right": headless-0 then headless-1, each row with < and > at the right edge
         row0 = y0 + 14 + 28 + 14                                        # first monitor row
@@ -37033,7 +37058,7 @@ class TestConfigSettings(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 3)                         # the Config tab (the window is 436 high here: the tabs are 30 px apart)
+        panel_tab_click(c, win, 'Config')                         # the Config tab (the window is 436 high here: the tabs are 30 px apart)
         time.sleep(0.3)
         button = (x0 + 160 + 100, y0 + 14 + 3 * 28 + 6 + 12)            # first button below the three lines
         self.assertFalse(os.path.exists(path))
@@ -38449,7 +38474,7 @@ class TestLauncherDefaults(Base):
         self.assertEqual(before.count('mellagui-run'), 1)                              # (Run was there under that command already)
 
     def test_a_long_list_of_your_own_still_gets_them_and_a_full_one_says_so(self):
-        own = ''.join('Own %d = true\n' % i for i in range(32))                      # 32 lines: the old limit, all of them taken (12.2026)
+        own = ''.join('Own %d = true\n' % i for i in range(29))                      # with MellaGUI's 35 the list goes far past the old limit of 32
         c = self.start('mellagui-ld5', '[dock-apps]\nLauncher = [launcher] @launcher\n[launcher-apps]\n' + own)
         c.cmd('settings launcher-defaults 1')
         names = self.names(c)
@@ -39270,7 +39295,7 @@ class TestSaver(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 10)                          # the Screensaver tab
+        panel_tab_click(c, win, 'Screensaver')                          # the Screensaver tab
         time.sleep(0.3)
         c.click(x0 + 168, y0 + 14 + 28 + 14)                             # the check box
         self.wait(lambda: self.saver(c)['enabled'] == '0', 'the box switches it off')
@@ -39946,7 +39971,7 @@ class TestDockEdit(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 6)                          # the Dock tab
+        panel_tab_click(c, win, 'Dock')                          # the Dock tab
         time.sleep(0.3)
         c.click(x0 + 160 + 440 - 78 + 52 + 12, y0 + 14 + 28 + 22 + 8 + 11)   # "x" of the first row
         for _ in range(60):
@@ -39983,7 +40008,7 @@ class TestDockEdit(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 6)                          # the Dock tab
+        panel_tab_click(c, win, 'Dock')                          # the Dock tab
         time.sleep(0.3)
         c.click(x0 + 214, y0 + 81)                                       # the name button of the first row (A): its values go into the form
         time.sleep(0.3)
@@ -40140,7 +40165,7 @@ class TestKeysEdit(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 8)                          # the Keys tab (9th)
+        panel_tab_click(c, win, 'Keys')                          # the Keys tab (9th)
         time.sleep(0.3)
         # the first row is Super+Enter = terminal: its "x" switches the built-in shortcut off
         c.click(x0 + 160 + 440 - 12, y0 + 14 + 28 + 11)
@@ -40261,7 +40286,7 @@ class TestThemeEdit(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 13)                          # the Themes tab
+        panel_tab_click(c, win, 'Themes')                          # the Themes tab
         time.sleep(0.3)
         # row 11 of the palette is "background": page 2 (8 per page), third row
         c.click(x0 + 160 + 24, y0 + 14 + 28 + 28 + 11)                    # (the Theme row is above the list) first row: wallpaper-top, to be sure a click selects
@@ -40300,7 +40325,7 @@ class TestThemeEdit(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 13)                          # the Themes tab
+        panel_tab_click(c, win, 'Themes')                          # the Themes tab
         time.sleep(0.3)
         c.click(x0 + win['w'] - 132, y0 + 14 + 13)                        # its Buttons part
         time.sleep(0.3)
@@ -40398,7 +40423,7 @@ class TestMetricsEdit(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 13)                          # the Themes tab
+        panel_tab_click(c, win, 'Themes')                          # the Themes tab
         time.sleep(0.3)
         c.click(x0 + win['w'] - 52, y0 + 14 + 13)                         # its Sizes part
         time.sleep(0.3)
@@ -44458,7 +44483,7 @@ class TestFont(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 13)                          # the Themes tab
+        panel_tab_click(c, win, 'Themes')                          # the Themes tab
         time.sleep(0.3)
         c.click(x0 + win['w'] - 296, y0 + 14 + 13)                        # its Font part, left of Colours
         time.sleep(0.3)
@@ -44502,7 +44527,7 @@ class TestFont(Base):
         self.assertIsNotNone(win)
         time.sleep(0.4)
         x0, y0 = win['x'], win['y']
-        panel_tab_click(c, win, 13)                          # the Themes tab
+        panel_tab_click(c, win, 'Themes')                          # the Themes tab
         time.sleep(0.3)
         c.click(x0 + win['w'] - 296, y0 + 14 + 13)                        # its Font part
         time.sleep(0.3)

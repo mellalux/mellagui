@@ -833,6 +833,9 @@ static bool gl_scene_cb(const struct lm_scene_item *item, void *data)
         struct gl_chrome *ch = &p->go->gaze;
         const struct lm_rect *r = &item->u.gaze.rect;
         uint64_t h = fnv(1469598103934665603ull, &item->u.gaze.target, sizeof(item->u.gaze.target) * 3);      /* (target, e1, e2) */
+        const int more[4] = { item->u.gaze.dwell, item->u.gaze.lens ? item->u.gaze.lens_gen : 0,
+                              item->u.gaze.lens ? item->u.gaze.gx - r->x : 0, item->u.gaze.lens ? item->u.gaze.gy - r->y : 0 };
+        h = fnv(h, more, sizeof(more));
         if (!ch->tex || ch->hash != h || ch->w != r->w || ch->h != r->h) {
             gl_scratch_alpha(p->r, p->st, ch, r, gl_do_gaze, item);
             ch->hash = h;

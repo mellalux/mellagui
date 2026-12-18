@@ -991,17 +991,54 @@ static void paint_look_rings(const struct paint_ctx *c, int x, int y, double on)
     }
 }
 
+/* How long until what is looked at is clicked: a small green bar under (x, y). */
+static void paint_dwell(const struct paint_ctx *c, int x, int y, int pct)
+{
+    if (pct <= 0)
+        return;
+    struct lm_rect bar = lm_rect_make(x - 20, y - 3, 40, 6);
+    fill_round(c, &bar, 3, 0xc0000000u);
+    bar.w = LM_MAX(40 * pct / 100, 6);
+    fill_round(c, &bar, 3, 0xff3ddc84u);
+}
+
+/* The magnifying bubble: the picture of the screen taken when it opened, blown up, and a dot where the eyes are. */
+static void paint_lens(const struct paint_ctx *c, const struct lm_scene_item *item)
+{
+    struct paint_ctx pc;
+    pview(c, &pc);
+    struct lm_rect box = prect(c, &item->u.gaze.rect), r;
+    if (lm_rect_intersect(&box, &pc.clip, &r)) {
+        float R = (float)box.w / 2, cx = (float)box.x + R, cy = (float)box.y + R;
+        uint32_t ring = 0xff000000u | (lm_theme.accent & 0xffffffu);
+        for (int y = r.y; y < r.y + r.h; y++) {
+            uint32_t *row = fb_row(&pc, y);
+            for (int x = r.x; x < r.x + r.w; x++) {
+                float dx = (float)x + 0.5f - cx, dy = (float)y + 0.5f - cy, d = sqrtf(dx * dx + dy * dy);
+                if (d > R)
+                    continue;
+                int sx = LM_MIN((int)((dx / R + 1) * 0.5f * (float)item->u.gaze.lens_w), item->u.gaze.lens_w - 1);
+                int sy = LM_MIN((int)((dy / R + 1) * 0.5f * (float)item->u.gaze.lens_h), item->u.gaze.lens_h - 1);
+                row[x] = d > R - 4 ? ring : 0xff000000u | item->u.gaze.lens[(size_t)LM_MAX(sy, 0) * (size_t)item->u.gaze.lens_w + (size_t)LM_MAX(sx, 0)];
+            }
+        }
+    }
+    int gx = item->u.gaze.gx, gy = item->u.gaze.gy;
+    struct lm_rect out = lm_rect_make(gx - 7, gy - 7, 14, 14), in = lm_rect_make(gx - 4, gy - 4, 8, 8);
+    fill_round(c, &out, 7, 0xffffffffu);
+    fill_round(c, &in, 4, 0xff000000u | (lm_theme.accent & 0xffffffu));
+    paint_dwell(c, gx, gy + 14, item->u.gaze.dwell);
+}
+
 /* The bubble, or a calibration target on a black screen. */
 static void paint_gaze(const struct paint_ctx *c, const struct lm_scene_item *item)
 {
     if (!item->u.gaze.target) {
-        paint_bubble(c, item);
-        if (item->u.gaze.dwell > 0) {                       /* the button looked at: how long until it is pressed */
-            const struct lm_rect *b = &item->u.gaze.rect;
-            struct lm_rect bar = lm_rect_make(b->x + b->w / 2 - 20, b->y + b->h / 2 - 3, 40, 6);
-            fill_round(c, &bar, 3, 0xc0000000u);
-            bar.w = LM_MAX(40 * item->u.gaze.dwell / 100, 6);
-            fill_round(c, &bar, 3, 0xff3ddc84u);
+        if (item->u.gaze.lens) {
+            paint_lens(c, item);
+        } else {
+            paint_bubble(c, item);
+            paint_dwell(c, item->u.gaze.rect.x + item->u.gaze.rect.w / 2, item->u.gaze.rect.y + item->u.gaze.rect.h / 2, item->u.gaze.dwell);
         }
         return;
     }

@@ -278,6 +278,11 @@ struct lm_wm {
     uint64_t gaze_since, gaze_seen;             /* ... since when, and when the gaze was last on it */
     bool gaze_spent;            /* a button was pressed: nothing else fills until the eyes have moved away from there */
     int gaze_spent_x, gaze_spent_y;
+    uint32_t *lens_px;          /* the magnifying bubble (wm_gaze.c), NULL = closed: a picture of the screen taken when it opened, */
+    int lens_w, lens_h, lens_gen;               /* ... its size, and a number that changes with each picture, */
+    int lens_cx, lens_cy, lens_sx, lens_sy;     /* ... where the bubble is and the middle of what it shows, */
+    int lens_gx, lens_gy;       /* ... and where the eyes are in it */
+    uint64_t lens_since;
     int gaze_q1, gaze_q2;               /* the stretch as painted, thousandths (3: how far the looked-at target is green, percent; unused) */
     int gaze_at_x, gaze_at_y;           /* 3: the target's middle; gaze_rect is then the whole screen (it goes black) */
     bool anim_suppress;                 /* no fly-in / fly-out animations just now (the overview brings a window back itself) */

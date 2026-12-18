@@ -266,6 +266,18 @@ struct lm_wm {
     struct lm_timer *gaze_anim;         /* the elastic bubble: it follows the eyes on a spring and wobbles */
     double gaze_tx, gaze_ty, gaze_x, gaze_y, gaze_vx, gaze_vy, gaze_e1, gaze_e2, gaze_w1, gaze_w2;
     uint64_t gaze_step_ms;
+    int osk_eye_key;            /* typing by gaze (osk_gaze): the key looked at, -1 none, */
+    int osk_eye_pct;            /* how full its bar is, 0..100 (100 = pressed: it must be looked away from first), */
+    uint64_t osk_eye_since, osk_eye_seen;       /* since when, and when the gaze was last on it */
+    bool gaze_on_dock;          /* dock_gaze: the eyes hold the dock (a hidden one came up and stays) */
+    uint64_t gaze_low_since;    /* ... since when they rest at the bottom middle of the screen, 0 = they do not */
+    int gaze_kind, gaze_index;  /* ... what is looked at to be clicked (wm_gaze.c): LM_PICK_* (0 none), which, */
+    const struct lm_window *gaze_win;           /* ... of which window (compared only), */
+    int gaze_ax, gaze_ay;       /* ... and where the looking began */
+    int gaze_pct;               /* ... how full its bar is, 0..100 (painted in the bubble), */
+    uint64_t gaze_since, gaze_seen;             /* ... since when, and when the gaze was last on it */
+    bool gaze_spent;            /* a button was pressed: nothing else fills until the eyes have moved away from there */
+    int gaze_spent_x, gaze_spent_y;
     int gaze_q1, gaze_q2;               /* the stretch as painted, thousandths (3: how far the looked-at target is green, percent; unused) */
     int gaze_at_x, gaze_at_y;           /* 3: the target's middle; gaze_rect is then the whole screen (it goes black) */
     bool anim_suppress;                 /* no fly-in / fly-out animations just now (the overview brings a window back itself) */
@@ -348,6 +360,7 @@ struct lm_wm {
     bool lock_kbd_hover;        /* the pointer is on the lock screen's keyboard button */
     bool lock_retry_hover;              /* the pointer is on "Try the eyes again" */
     bool osk_open;              /* the on-screen keyboard is showing on the primary output */
+    bool osk_keep;              /* ... the session's wish: saved, and it comes back after the lock screen and at the next start */
     uint32_t osk_latched;       /* LM_MOD_* its own Shift / Ctrl / Alt / AltGr keys hold for the next key */
     int osk_hover, osk_down;    /* the key under the pointer / held by it (index into the geometry), -1 = none */
     struct lm_osk_place osk_pl;  /* where the user put it and how big (w == 0: the default) */
@@ -654,6 +667,8 @@ void dock_drag_finish(struct lm_wm *wm);
 void dock_drag_motion(struct lm_wm *wm);
 void dock_geometry(const struct lm_output *o, struct dock_geo *g);
 void dock_hide_tick(void *data);
+void dock_gaze(struct lm_wm *wm, bool looking, double x, double y);  /* the eyes bring the dock and hold it */
+void gaze_look(struct lm_wm *wm, bool looking, double x, double y); /* wm_gaze.c: clicking by looking */
 void dock_info(const struct lm_wm *wm, struct lm_output *o, struct lm_dock_info *d);
 void dock_launch(struct lm_wm *wm, const struct lm_dock_item *it, int i, bool reuse);
 void dock_motion(struct lm_wm *wm, bool in, int item);
@@ -738,6 +753,7 @@ bool osk_geo(const struct lm_wm *wm, struct lm_osk_geo *g);
 void osk_info(const struct lm_wm *wm, const struct lm_osk_geo *g, struct lm_osk_info *oi);
 bool osk_pick(const struct lm_wm *wm, int ix, int iy, struct lm_pick *out);
 void osk_press(struct lm_wm *wm, int i);
+void osk_gaze(struct lm_wm *wm, bool looking, double x, double y);   /* where the eyes look (the gaze bubble is on), or nowhere */
 void osk_release(struct lm_wm *wm);
 void osk_set(struct lm_wm *wm, bool open);
 void anim_fly(struct lm_wm *wm, enum anim_kind kind, struct lm_window *w);

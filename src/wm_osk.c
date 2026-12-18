@@ -165,6 +165,7 @@ void osk_info(const struct lm_wm *wm, const struct lm_osk_geo *g, struct lm_osk_
         if ((lm_osk_kind_mod(k->kind) & wm->osk_latched) || (k->kind == LM_OSK_CAPS && (locks & LM_MOD_CAPS)))
             st |= LM_OSK_KEY_ON;
         oi->key[i].state = st;
+        oi->key[i].eye = i == wm->osk_eye_key ? wm->osk_eye_pct : 0;
     }
 }
 
@@ -204,6 +205,8 @@ void osk_set(struct lm_wm *wm, bool open)
         wm->osk_open = true;
         wm->osk_latched = 0;
         wm->osk_hover = wm->osk_down = -1;
+        wm->osk_eye_key = -1;
+        wm->osk_eye_pct = 0;
     } else {
         osk_release(wm);
         osk_damage(wm);                                         /* (while the geometry is still known) */
@@ -218,6 +221,49 @@ void osk_set(struct lm_wm *wm, bool open)
         damage_all(wm);                                         /* (the lock screen: no windows to move, the button changes) */
     else
         lm_wm_osk_layout_changed(wm);                           /* the windows make room for it / come back */
+    if (!lm_lock_active(wm->srv->lock) && wm->osk_keep != open) {      /* (the lock screen's keyboard is not the session's) */
+        wm->osk_keep = open;
+        gadgets_save(wm);
+    }
+}
+
+/* Typing by looking: while the gaze bubble is on, a key that is looked at fills a bar and is typed when it is full (config.osk_gaze_ms). Once typed it is
+ * not typed again before the eyes have left it. The gaze trembles: a key is held on to within a third of its size around it, and for a moment outside
+ * that. Not on the lock screen. */
+void osk_gaze(struct lm_wm *wm, bool looking, double x, double y)
+{
+    struct lm_osk_geo g;
+    int ix = (int)lround(x), iy = (int)lround(y), now_on = -1, was = wm->osk_eye_key;
+    bool usable = looking && !lm_lock_active(wm->srv->lock) && osk_geo(wm, &g);
+    uint64_t now = lm_now_ms();
+    if (usable && was >= 0 && was < g.n) {
+        struct lm_rect r = g.key[was].rect;
+        struct lm_rect held = lm_rect_make(r.x - r.w / 3, r.y - r.h / 3, r.w + 2 * (r.w / 3), r.h + 2 * (r.h / 3));
+        if (lm_rect_contains(&held, ix, iy))
+            now_on = was;
+    }
+    for (int i = 0; usable && now_on < 0 && i < g.n; i++)
+        if (lm_rect_contains(&g.key[i].rect, ix, iy))
+            now_on = i;
+    if (usable && was >= 0 && now_on != was && now - wm->osk_eye_seen < 150)
+        return;                                                 /* (a flicker of the gaze) */
+    int pct = 0;
+    if (now_on >= 0) {
+        wm->osk_eye_seen = now;
+        if (now_on != was)
+            wm->osk_eye_since = now;
+        pct = now_on == was && wm->osk_eye_pct == 100 ? 100 : (int)LM_MIN((now - wm->osk_eye_since) * 100 / (uint64_t)LM_MAX(wm->srv->config.osk_gaze_ms, 1), 100);
+    }
+    bool type = pct == 100 && (now_on != was || wm->osk_eye_pct < 100);
+    if (now_on == was && pct == wm->osk_eye_pct)
+        return;
+    wm->osk_eye_key = now_on;
+    wm->osk_eye_pct = pct;
+    osk_damage(wm);
+    if (type) {
+        osk_press(wm, now_on);
+        osk_release(wm);                                        /* (a tap: nothing repeats) */
+    }
 }
 
 /* A press on key `i`: modifiers latch for the next key, Hide closes, anything else is typed (pressed now, released with the pointer). */

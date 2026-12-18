@@ -735,6 +735,13 @@ static void build_access(struct app *a, int x, int y, int w)
     add_check(a, x, y, w, "Windows keep out of its way", "osk-avoid", kv_int(a, "osk-avoid", 1) != 0);
     y += ROW_H - 4;
     add(a, W_LABEL, (struct rect){ x + BOX + 10, y, w - BOX - 10, ROW_H - 4 }, "Super+K or the Kbd button in the panel shows it.");
+    y += ROW_H - 4;
+    y += ROW_H + 8;
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Eye tracker");
+    y += ROW_H;
+    add_slider(a, x, y, w, "Look to click", "osk-gaze-ms", 300, 3000, 100, " ms");
+    y += ROW_H;
+    add_check(a, x, y, w, "Also click in program windows", "gaze-click", kv_int(a, "gaze-click", 1) != 0);
     y += ROW_H + 8;
     add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Screen magnifier");
     y += ROW_H;

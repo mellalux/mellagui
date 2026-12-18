@@ -1060,6 +1060,7 @@ void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene
     it.kind = LM_SCENE_GAZE;
     it.u.gaze.rect = wm->gaze_rect;
     it.u.gaze.target = wm->gaze == 3;
+    it.u.gaze.dwell = wm->gaze == 2 ? wm->gaze_pct : 0;
     it.u.gaze.e1 = wm->gaze_q1;
     it.u.gaze.e2 = wm->gaze_q2;
     it.u.gaze.x = wm->gaze_at_x;

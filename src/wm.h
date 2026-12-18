@@ -560,6 +560,7 @@ struct lm_osk_info {
         struct lm_rect rect;
         char label[LM_OSK_LABEL * 4];
         uint32_t state;             /* LM_OSK_KEY_* */
+        int eye;                    /* looked at: how full the bar is, 0..100 */
         int kind;                   /* enum lm_osk_kind */
         int row;                    /* 0 = the Esc / F row ... 5 = bottom row (the colour) */
         uint32_t code;              /* evdev KEY_* (the arrows are drawn as shapes) */
@@ -813,7 +814,7 @@ struct lm_scene_item {
         struct lm_menu_info menu; /* LM_SCENE_MENU */
         struct lm_tooltip_info tooltip; /* LM_SCENE_TOOLTIP */
         struct lm_lock_info lock;   /* LM_SCENE_LOCK */
-        struct { struct lm_rect rect; int target, e1, e2, x, y; } gaze;   /* e1, e2: the bubble's stretch, thousandths (cos / sin of twice its angle) */   /* LM_SCENE_GAZE */
+        struct { struct lm_rect rect; int target, e1, e2, x, y, dwell; } gaze;   /* e1, e2: the bubble's stretch, thousandths (cos / sin of twice its angle) */   /* LM_SCENE_GAZE */
         struct lm_switcher_info switcher; /* LM_SCENE_SWITCHER */
         struct lm_notify_info notify;   /* LM_SCENE_NOTIFY */
     } u;

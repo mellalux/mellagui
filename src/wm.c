@@ -313,6 +313,8 @@ static void gaze_silent(void *data)
     if (!wm->gaze)
         return;
     gaze_put(wm, 0, lm_rect_make(0, 0, 0, 0), 0, 0);
+    osk_gaze(wm, false, 0, 0);
+    gaze_look(wm, false, 0, 0);
     lm_settings_changed(wm->srv->settings);
 }
 
@@ -338,6 +340,8 @@ bool lm_wm_gaze_set(struct lm_wm *wm, const char *value)
         if (kind == 3 && sscanf(strchr(value, ','), ",%*f,%*f,%d", &on) == 1)
             on = on < 0 ? 0 : on > 100 ? 100 : on;
     }
+    osk_gaze(wm, kind == 2, px, py);
+    gaze_look(wm, kind == 2, px, py);
     if (kind == 2) {
         if (!wm->gaze_anim)
             wm->gaze_anim = lm_loop_add_timer(wm->srv->loop, gaze_step, wm);
@@ -765,6 +769,7 @@ struct lm_wm *lm_wm_create(struct lm_server *srv)
     wm->hover_panel_ws = -1;
     wm->hunt_hole = -1;
     wm->osk_hover = wm->osk_down = -1;
+    wm->osk_eye_key = -1;
     wm->hover_dock = -1;
     wm->gad[LM_GADGET_CLIPBOARD].visible = srv->config.gadget;
     wm->gad[LM_GADGET_MIXER].visible = srv->config.mixer;
@@ -774,6 +779,8 @@ struct lm_wm *lm_wm_create(struct lm_server *srv)
             }
     gadgets_load(wm);
     places_load(wm);
+    if (wm->osk_keep)                                   /* it was on the screen when MellaGUI last ran */
+        osk_set(wm, true);
     update_clock(wm, true);
     wm->note_timer = lm_loop_add_timer(srv->loop, note_tick, wm);
     wm->dock_timer = lm_loop_add_timer(srv->loop, dock_hide_tick, wm);
@@ -2225,6 +2232,8 @@ void lm_wm_lock_changed(struct lm_wm *wm, bool locked)
             lm_seat_set_keyboard_focus(wm->srv->seat, w->surface);
     }
     damage_all(wm);
+    if (!locked && wm->osk_keep)                                /* the session's keyboard comes back */
+        osk_set(wm, true);
 }
 
 /* Print: the output under the pointer, Alt+Print: the focused window with its frame (the whole output when there is

@@ -996,6 +996,13 @@ static void paint_gaze(const struct paint_ctx *c, const struct lm_scene_item *it
 {
     if (!item->u.gaze.target) {
         paint_bubble(c, item);
+        if (item->u.gaze.dwell > 0) {                       /* the button looked at: how long until it is pressed */
+            const struct lm_rect *b = &item->u.gaze.rect;
+            struct lm_rect bar = lm_rect_make(b->x + b->w / 2 - 20, b->y + b->h / 2 - 3, 40, 6);
+            fill_round(c, &bar, 3, 0xc0000000u);
+            bar.w = LM_MAX(40 * item->u.gaze.dwell / 100, 6);
+            fill_round(c, &bar, 3, 0xff3ddc84u);
+        }
         return;
     }
     struct lm_rect screen = item->u.gaze.rect;
@@ -2509,6 +2516,13 @@ static void paint_osk(const struct paint_ctx *c, const struct lm_osk_info *oi)
             fill_round(c, &rim, rad + 2, ALPHA(0xf4u, lm_theme.glass));
         }
         paint_drop(c, r, rad, bg);                                          /* every key is a drop of water */
+        if (oi->key[i].eye) {                                               /* looked at: a bar fills along its foot */
+            int pad = r->w / 8, full = r->w - 2 * pad;
+            struct lm_rect track = lm_rect_make(r->x + pad, r->y + r->h - 10, full, 5);
+            fill_round(c, &track, 2, ALPHA(0x80u, lm_theme.ink));
+            track.w = LM_MAX(full * oi->key[i].eye / 100, 4);
+            fill_round(c, &track, 2, 0xff3ddc84u);
+        }
         uint32_t fg = (st & LM_OSK_KEY_DOWN) ? lm_theme.ink : lm_theme.on_colour;
         const char *t = oi->key[i].label;
         enum shape arrow = oi->key[i].code == KEY_LEFT ? SHAPE_LEFT : oi->key[i].code == KEY_RIGHT ? SHAPE_RIGHT :

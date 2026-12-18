@@ -66,7 +66,35 @@ struct lm_lock_info {
     int kbd_top;                /* the y of the keyboard's top edge while it shows (the clock and the input move up out of its way), 0 = not showing */
     bool dot;                   /* opening by face: the dot the eyes have to follow is on this output, */
     double dot_x, dot_y;        /* here (fractions of the output) */
+    double dot_on;              /* 0 = the gaze has not come to it; up to 1 as the rings turn green and close in */
+    bool eyes;                  /* the face is being looked at and nothing is typed: two eyes are drawn instead of the input, */
+    double look_x, look_y;      /* looking here (fractions of the output), */
+    double lids;                /* this open (1 = wide, 0 = shut: they blink) */
+    bool retry;                 /* the face was not accepted: the input stays, with a button that looks once more (lm_lock_retry_button) */
+    bool retry_hover;
 };
+
+/* The lock screen's input field on an output `out` while the keyboard's top edge is at `kbd_top` (0 = it does not show). */
+static inline struct lm_rect lm_lock_input_box(const struct lm_rect *out, int kbd_top)
+{
+    int cy = out->y + out->h / 2;
+    if (kbd_top > 0 && cy + 64 > kbd_top)               /* (the clock and the field go up until the message under it is clear of the keyboard) */
+        cy -= cy + 64 - kbd_top;
+    int clock_h = 16 * (out->w >= 1600 ? 8 : out->w >= 900 ? 6 : 3), top = cy - clock_h - 70;
+    if (kbd_top > 0 && top < 8)                         /* (a low screen: the clock stays on it) */
+        top = 8;
+    int bw = out->w - 40 < 380 ? out->w - 40 : 380;
+    struct lm_rect r = { out->x + out->w / 2 - bw / 2, top + clock_h + 44, bw, 48 };
+    return r;
+}
+
+/* "Try the eyes again", under the message under the field. */
+static inline struct lm_rect lm_lock_retry_button(const struct lm_rect *out, int kbd_top)
+{
+    struct lm_rect b = lm_lock_input_box(out, kbd_top);
+    struct lm_rect r = { out->x + out->w / 2 - 110, b.y + b.h + 46, 220, 34 };
+    return r;
+}
 
 /* Where the lock screen's keyboard button is on an output of rectangle `out`: the top right corner (the keyboard itself lies along the bottom). */
 static inline struct lm_rect lm_lock_kbd_button(const struct lm_rect *out)
@@ -110,6 +138,9 @@ bool lm_lock_request_quit(struct lm_lock *l);
 #define LM_LOCK_ACT_REBOOT 3
 #define LM_LOCK_ACT_POWEROFF 4
 bool lm_lock_request_action(struct lm_lock *l, int action);
+/* After a look at the face that did not open the screen nothing looks again by itself (until the monitors have slept): this asks for one more
+ * (the button on the lock screen, Tab). */
+void lm_lock_face_retry(struct lm_lock *l);
 /*
  * Any input event happened (idle timers). Returns true when the event only woke the monitors from standby: the seat then
  * drops it (the first key press or click after a standby is not typing).

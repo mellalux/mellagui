@@ -143,11 +143,42 @@ static int parse_dots(struct follow *f, const char *s, const char *start)
     return f->n >= 3 && f->start_ms > 0;
 }
 
-/* Watches the eyes until the last dot has gone. */
+static int cmp_double(const void *a, const void *b);
+
+/* Has the gaze come to dot i? Only for the lock screen to show it (the verdict is followed()'s, over all the dots): the eyes turned from the dot before the
+ * way the dot went; for the first dot there is nothing to compare with, the gaze only has to rest. */
+static int on_dot(const struct follow *f, int i)
+{
+    int n = f->have[i];
+    if (n < 8)
+        return 0;
+    for (int axis = 0; axis < 2; axis++) {
+        const double *now = axis ? f->el[i] : f->az[i];
+        double last[8];
+        memcpy(last, now + n - 8, sizeof(last));                    /* (the latest ones: the eyes may have arrived late) */
+        qsort(last, 8, sizeof(double), cmp_double);
+        if (last[6] - last[1] > 4)                                  /* not resting */
+            return 0;
+        if (!i || !f->have[i - 1])
+            continue;
+        double before[100];
+        memcpy(before, axis ? f->el[i - 1] : f->az[i - 1], (size_t)f->have[i - 1] * sizeof(double));
+        qsort(before, (size_t)f->have[i - 1], sizeof(double), cmp_double);
+        double turned = last[4] - before[f->have[i - 1] / 2], went = f->dot[i][axis] - f->dot[i - 1][axis];
+        if (axis)
+            turned = -turned;                                       /* down the screen = the gaze goes down */
+        if (fabs(went) < 0.2 ? fabs(turned) > 10 : turned * (went > 0 ? 1 : -1) < fabs(went) * (axis ? 8 : 25))
+            return 0;
+    }
+    return 1;
+}
+
+/* Watches the eyes until the last dot has gone; says "on I" (a line of its own) when the gaze has come to dot I. */
 static void *follow_watch(void *arg)
 {
     struct follow *f = arg;
     double end = f->start_ms + f->n * DOT_MS;
+    int told = -1;
     for (double t; (t = now_s() * 1000) < end && t > f->start_ms - 5000; usleep(11000)) {
         struct tobii_state s = tobii_get();
         double slot = (t - f->start_ms) / DOT_MS;
@@ -165,6 +196,11 @@ static void *follow_watch(void *arg)
         f->az[i][f->have[i]] = ((l->gaze ? l->az : 0) + (r->gaze ? r->az : 0)) / ng;
         f->el[i][f->have[i]] = ((l->gaze ? l->el : 0) + (r->gaze ? r->el : 0)) / ng;
         f->have[i]++;
+        if (told != i && on_dot(f, i)) {
+            told = i;
+            printf("on %d\n", i);
+            fflush(stdout);
+        }
     }
     return NULL;
 }

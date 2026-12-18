@@ -23,6 +23,7 @@ struct gaze {
     bool recal;
     double kx[GAZE_TERMS], ky[GAZE_TERMS];
     double since, x, y, seen, said;
+    double on_at;                                                       /* since when the eyes rest on the dot (0 = not yet) */
     int dot, n, m;                                                      /* calibration: the dot shown (-1 = the first, not measured), dots done, samples */
     double f[GAZE_DOTS][GAZE_TERMS], wx[GAZE_DOTS], wy[GAZE_DOTS], sx[GAZE_SAMPLES], sy[GAZE_SAMPLES];
 };

@@ -11982,6 +11982,83 @@ class TestLock(Base):
         cl.wl.queue.clear()
         return cl, kb, win
 
+    def test_eyes_stand_for_the_field_while_the_face_is_looked_at_and_a_button_looks_again(self):
+        fake = os.path.join(tmp, 'fake-face')                       # stands for mellagui-face --check: counts its runs, never matches
+        runs = os.path.join(tmp, 'fake-face.runs')
+        with open(fake, 'w') as f:
+            f.write('#!/bin/sh\necho x >>%s\nsleep 1\necho no\n' % runs)
+        os.chmod(fake, 0o755)
+        d = os.path.join(tmp, 'face-eyes')
+        os.makedirs(d)
+        with open(os.path.join(d, 'face.prints'), 'w') as f:
+            f.write('x')
+
+        def count():
+            return len(open(runs).read().split()) if os.path.exists(runs) else 0
+
+        def until(message):
+            for _ in range(100):
+                st = self.state(c)
+                if st['message'] == message:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(st['message'], message)
+
+        _, c, _ = self.start('lock-eyes', file=os.path.join(d, 'lock.conf'), env={'MELLAGUI_FACE_BIN': fake})
+        c.cmd('lock set - pin 1357 0 0 0')                           # (no standby: it would allow an automatic look again)
+        c.cmd('lock face 1357 1')
+        c.cmd('lock now')
+        time.sleep(0.2)
+        c.cmd('motion 3 2')                                          # somebody is there
+        until('Look at the dot and follow it.')
+        time.sleep(0.1)
+        shot = c.dump(os.path.join(tmp, 'eyes.ppm'))
+        white = sum(1 for y in range(500) for x in range(280, 520) if shot.px(x, y) == (0xf2, 0xf4, 0xf8))
+        self.assertGreater(white, 2000, 'no eyes where the field was')
+        until('Face not recognised.')
+        c.cmd('motion 3 2')                                          # moving about does not start another look ...
+        time.sleep(0.5)
+        self.assertEqual((count(), self.state(c)['message']), (1, 'Face not recognised.'))
+        c.tap(15)                                                    # ... Tab (or the button) does
+        until('Look at the dot and follow it.')
+        until('Face not recognised.')
+        self.assertEqual(count(), 2)
+        c.click(400, 335)                                            # "Try the eyes again"
+        until('Look at the dot and follow it.')
+        until('Face not recognised.')
+        self.assertEqual(count(), 3)
+        self.type(c, '1357', enter=False)                            # the secret still opens it
+        self.assertEqual(self.state(c)['locked'], '0')
+
+    def test_the_dots_rings_turn_green_when_the_helper_says_the_gaze_is_on_it(self):
+        fake = os.path.join(tmp, 'fake-face-on')                    # says the gaze is on every dot, then "match"
+        with open(fake, 'w') as f:
+            f.write('#!/bin/sh\nprintf "on 0\\non 1\\non 2\\non 3\\n"\nsleep 3\necho match 0.9\n')
+        os.chmod(fake, 0o755)
+        d = os.path.join(tmp, 'face-on')
+        os.makedirs(d)
+        with open(os.path.join(d, 'face.prints'), 'w') as f:
+            f.write('x')
+        _, c, _ = self.start('lock-on', file=os.path.join(d, 'lock.conf'), env={'MELLAGUI_FACE_BIN': fake})
+        c.cmd('lock set - pin 1357 0 0 0')
+        c.cmd('lock face 1357 1')
+        c.cmd('lock now')
+        time.sleep(0.2)
+        c.cmd('motion 3 2')
+        green = 0
+        for _ in range(40):
+            time.sleep(0.1)
+            shot = c.dump(os.path.join(tmp, 'on.ppm'))
+            green = sum(1 for y in range(150, 460) for x in range(120, 690) if shot.px(x, y) == (0x3d, 0xdc, 0x84))
+            if green > 100:
+                break
+        self.assertGreater(green, 100, 'the ring did not turn green')
+        for _ in range(100):
+            if self.state(c)['locked'] == '0':
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.state(c)['locked'], '0', 'the last line is the verdict')
+
     def test_nothing_set_nothing_locks(self):
         p, c, stop = self.start()
         self.assertEqual(self.state(c)['kind'], 'none')
@@ -46517,6 +46594,18 @@ class TestGazeRing(Base):
         self.assertEqual(settings()['gaze'], '1')
         ctl.cmd('settings gaze 0')
         self.assertEqual(settings()['gaze'], '0')
+
+    def test_a_calibration_target_stands_on_a_black_screen_and_turns_green_when_looked_at(self):
+        x, y = 1024 // 4, 600 // 2
+        ctl.cmd('settings gaze target,0.25,0.5')
+        shot = ctl.dump(os.path.join(tmp, 'cal.ppm'))
+        self.assertEqual((shot.px(900, 100), shot.px(10, 10)), ((0, 0, 0), (0, 0, 0)))     # the panel and the desktop are under it
+        self.assertNotEqual(shot.px(x + 20, y), (0, 0, 0))                                 # the ring
+        ctl.cmd('settings gaze target,0.25,0.5,100')
+        shot = ctl.dump(os.path.join(tmp, 'cal.ppm'))
+        self.assertEqual(shot.px(x + 13, y), (0x3d, 0xdc, 0x84))                          # (drawn together, and green)
+        ctl.cmd('settings gaze 0')
+        self.assertNotEqual(ctl.dump(os.path.join(tmp, 'cal.ppm')).px(900, 100), (0, 0, 0))
 
     def test_the_eyes_card_puts_the_bubble_where_the_eyes_look_and_takes_it_away(self):
         cfg = os.path.join(tmp, 'gazecfg')

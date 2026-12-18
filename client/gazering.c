@@ -174,6 +174,26 @@ static void calibrated(struct gaze *g)
         gaze_stop(g);
 }
 
+/* Have the eyes come to the dot shown and stayed? Only so that it can show it: the latest samples lie close together, and away from where they rested
+ * at the dot before (mm in the tracker's plane; its noise is a couple of cm). */
+static bool rests_on_dot(const struct gaze *g)
+{
+    if (g->dot < 0 || g->m < 8)
+        return false;
+    double x[8], y[8];
+    memcpy(x, g->sx + g->m - 8, sizeof(x));
+    memcpy(y, g->sy + g->m - 8, sizeof(y));
+    qsort(x, 8, sizeof(double), cmp_double);
+    qsort(y, 8, sizeof(double), cmp_double);
+    if (x[6] - x[1] > 60 || y[6] - y[1] > 60)
+        return false;
+    if (!g->n)
+        return true;
+    double t[TERMS];                                        /* the dot before: its x and y terms are its mm, scaled (terms()) */
+    memcpy(t, g->f[g->n - 1], sizeof(t));
+    return hypot(x[4] - t[1] * 500, y[4] - (t[2] * 300 + 300)) > 80;
+}
+
 static void cal_dot(const struct gaze *g, double *x, double *y)
 {
     int d = g->dot < 0 ? 0 : g->dot;
@@ -190,6 +210,7 @@ void gaze_tick(struct gaze *g, const struct tobii_state *s, double now)
             if (g->recal || !conf_load(g->kx, g->ky)) {
                 g->stage = GAZE_CAL;
                 g->dot = -1;
+                g->on_at = 0;
                 g->n = g->m = 0;
                 g->since = now;
                 g->send(g->data, "notify", "Gaze bubble\tLook at each dot until it moves.");
@@ -217,6 +238,7 @@ void gaze_tick(struct gaze *g, const struct tobii_state *s, double now)
             }
             g->dot++;
             g->m = 0;
+            g->on_at = 0;
             g->since = now;
             if (g->dot >= GAZE_DOTS) {
                 calibrated(g);
@@ -224,10 +246,12 @@ void gaze_tick(struct gaze *g, const struct tobii_state *s, double now)
             }
             cal_dot(g, &x, &y);
         }
-        snprintf(v, sizeof(v), "target,%.3f,%.3f", x, y);
-        set(g, v);
         if (g->dot >= 0 && now - g->since > 0.8 && g->m < GAZE_SAMPLES && look(s, &hx, &hy))
             g->sx[g->m] = hx, g->sy[g->m] = hy, g->m++;
+        if (!g->on_at && rests_on_dot(g))
+            g->on_at = now;
+        snprintf(v, sizeof(v), "target,%.3f,%.3f,%d", x, y, g->on_at ? (int)fmin((now - g->on_at) * 500, 100) : 0);
+        set(g, v);
         return;
     }
     if (g->stage != GAZE_ON)

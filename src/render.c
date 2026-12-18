@@ -978,20 +978,64 @@ static void paint_bubble(const struct paint_ctx *c, const struct lm_scene_item *
     }
 }
 
-/* The bubble, or the calibration's solid dot. */
+/* The rings the eyes are asked to look at (the lock screen's dot, a calibration target), around (x, y). `on` 0..1: looked at, the ring turns green and
+ * the whole thing draws together. */
+static void paint_look_rings(const struct paint_ctx *c, int x, int y, double on)
+{
+    const int r[4] = { 30 - (int)(8 * on), 24 - (int)(7 * on), 17 - (int)(7 * on), 5 };
+    const uint32_t ring = mix_rgb(lm_theme.accent & 0xffffffu, 0x3ddc84u, (int)(255 * on)) & 0xffffffu;
+    const uint32_t col[4] = { 0xff000000u, 0xff000000u | ring, 0xffffffffu, 0xff000000u };
+    for (int i = 0; i < 4; i++) {
+        struct lm_rect d = lm_rect_make(x - r[i], y - r[i], 2 * r[i], 2 * r[i]);
+        fill_round(c, &d, r[i], col[i]);
+    }
+}
+
+/* The bubble, or a calibration target on a black screen. */
 static void paint_gaze(const struct paint_ctx *c, const struct lm_scene_item *item)
 {
     if (!item->u.gaze.target) {
         paint_bubble(c, item);
         return;
     }
-    struct lm_rect r = item->u.gaze.rect;
-    int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
-    static const int rad[3] = { 24, 17, 5 };
-    const uint32_t col[3] = { 0xff000000u | (lm_theme.accent & 0xffffffu), 0xffffffffu, 0xff000000u };
-    for (int i = 0; i < 3; i++) {
-        struct lm_rect d = lm_rect_make(cx - rad[i], cy - rad[i], 2 * rad[i], 2 * rad[i]);
-        fill_round(c, &d, rad[i], col[i]);
+    struct lm_rect screen = item->u.gaze.rect;
+    fill_rect(c, &screen, 0xff000000u);
+    struct lm_rect line = lm_rect_make(screen.x, screen.y + screen.h - 60, screen.w, 20);
+    draw_text_centered(c, &line, "Look at each dot until it moves.", 0x808890u);
+    paint_look_rings(c, item->u.gaze.x, item->u.gaze.y, item->u.gaze.e1 / 100.0);
+}
+
+static void paint_disc_at(const struct paint_ctx *c, int x, int y, int r, uint32_t rgb)
+{
+    struct lm_rect d = lm_rect_make(x - r, y - r, 2 * r, 2 * r);
+    fill_round(c, &d, r, 0xff000000u | rgb);
+}
+
+/* The lock screen's two eyes (li->eyes), their middle at (cx, y): the irises turn towards li->look_*, the lids close over li->lids. */
+static void paint_lock_eyes(const struct paint_ctx *c, const struct lm_lock_info *li, const struct lm_rect *o, int cx, int y)
+{
+    const int rx = 40, ry = 30, iris = 17;
+    int h = (int)(2 * ry * li->lids + 0.5);
+    h = h < 4 ? 4 : h;
+    for (int side = -1; side <= 1; side += 2) {
+        int ex = cx + side * 56;
+        double dx = o->x + li->look_x * o->w - ex, dy = o->y + li->look_y * o->h - y;
+        double len = sqrt(dx * dx + dy * dy), far = len / (len + 120.0);     /* (near the eye they turn less) */
+        int px = ex + (len > 0 ? (int)lround(dx / len * far * (rx - iris - 4)) : 0);
+        int py = y + (len > 0 ? (int)lround(dy / len * far * (ry - iris + 3)) : 0);
+        struct lm_rect glow = lm_rect_make(ex - rx - 5, y - h / 2 - 5, 2 * rx + 10, h + 10);
+        fill_round(c, &glow, glow.h / 2, 0x38000000u | (COL_PANEL_ACCENT & 0xffffffu));
+        struct lm_rect ball = lm_rect_make(ex - rx, y - h / 2, 2 * rx, h);
+        fill_round(c, &ball, h / 2, 0xfff2f4f8u);
+        int r = LM_MIN(iris, h / 2 - 2);
+        if (r < 3)
+            continue;                                   /* (shut) */
+        py = LM_CLAMP(py, y - h / 2 + r, y + h / 2 - r);
+        paint_disc_at(c, px, py, r, 0x5f7488u);
+        paint_disc_at(c, px, py, r * 4 / 5, 0x8aa0b4u);
+        paint_disc_at(c, px, py, r / 2, 0x10141au);
+        if (r >= 8)
+            paint_disc_at(c, px - r / 3, py - r / 3, r / 5, 0xffffffu);
     }
 }
 
@@ -1000,51 +1044,46 @@ static void paint_lock(const struct paint_ctx *c, const struct lm_lock_info *li)
     struct lm_rect o = lm_output_rect(c->out);
     if (!li->wallpaper || !paint_lock_backdrop(c))
         fill_rect(c, &o, lm_theme.ink);
-    int cx = o.x + o.w / 2, cy = o.y + o.h / 2;
-    if (li->kbd_top > 0) {                              /* the keyboard shows: the clock and the input go up until the message under the input is clear of it */
-        int need = cy + 64 - li->kbd_top;
-        if (need > 0)
-            cy -= need;
-    }
+    int cx = o.x + o.w / 2;
 
     int scale = o.w >= 1600 ? 8 : o.w >= 900 ? 6 : 3;
-    int clock_h = LM_FONT_H * scale, top = cy - clock_h - 70;
-    if (li->kbd_top > 0 && top < 8) {                  /* (a low screen: the clock stays on it) */
-        cy += 8 - top;
-        top = 8;
-    }
+    struct lm_rect box = lm_lock_input_box(&o, li->kbd_top);
+    int clock_h = LM_FONT_H * scale, top = box.y - 44 - clock_h;
     int tw = lm_font_text_width(li->clock) * scale;
     draw_text_scaled(c, cx - tw / 2, top, li->clock, scale, COL_PANEL_TEXT);
     struct lm_rect line = lm_rect_make(o.x, top + clock_h + 8, o.w, 20);
     draw_text_centered(c, &line, li->date, COL_PANEL_DIM);
 
     /* The input: a pill with a soft glow and a two pixel ring in the accent colour (red while blocked), a little padlock at the left and round dots. */
-    int bw = LM_MIN(o.w - 40, 380), bh = 48;
-    struct lm_rect box = lm_rect_make(cx - bw / 2, top + clock_h + 44, bw, bh);
-    uint32_t ring = li->blocked ? COL_PANEL_DANGER : COL_PANEL_ACCENT;
-    struct lm_rect glow = lm_rect_make(box.x - 6, box.y - 6, box.w + 12, box.h + 12);
-    fill_round(c, &glow, glow.h / 2, 0x28000000u | (ring & 0xffffffu));
-    struct lm_rect glow2 = lm_rect_make(box.x - 3, box.y - 3, box.w + 6, box.h + 6);
-    fill_round(c, &glow2, glow2.h / 2, 0x40000000u | (ring & 0xffffffu));
-    fill_round(c, &box, bh / 2, 0xff000000u | ring);
-    struct lm_rect inner = lm_rect_make(box.x + 2, box.y + 2, box.w - 4, box.h - 4);
-    uint32_t fieldc = li->blocked ? lm_theme.lock_box_blocked : lm_theme.lock_box;
-    fill_round(c, &inner, inner.h / 2, 0xff000000u | fieldc);
-    paint_shape(c, (float)box.x + 32.0f, (float)box.y + (float)bh / 2.0f, 10.0f, SHAPE_LOCK,
-                li->nchars || li->blocked ? ring : COL_PANEL_DIM, 255);       /* the padlock lights up while something is typed */
-    struct lm_rect text_area = lm_rect_make(box.x + 48, box.y, box.w - 96, box.h);      /* (the same room on both sides: what is typed is in the middle of the pill, the padlock only has its corner) */
-    if (li->nchars == 0 && !li->blocked) {
-        draw_text_centered(c, &text_area, li->pin ? "Enter PIN" : "Enter password", COL_PANEL_DIM);
+    int bh = box.h;
+    if (li->eyes) {                                     /* the face is being looked at: eyes instead of the field */
+        paint_lock_eyes(c, li, &o, cx, box.y + bh / 2);
     } else {
-        int pitch = 22;
-        int shown = LM_MIN(li->nchars, text_area.w / pitch);
-        float x0 = (float)text_area.x + ((float)text_area.w - (float)shown * (float)pitch) / 2.0f + (float)pitch / 2.0f;
-        for (int i = 0; i < shown; i++)
-            paint_shape(c, x0 + (float)(i * pitch), (float)box.y + (float)box.h / 2.0f, 6.0f, SHAPE_DISC, lm_theme.text, 255);
+        uint32_t ring = li->blocked ? COL_PANEL_DANGER : COL_PANEL_ACCENT;
+        struct lm_rect glow = lm_rect_make(box.x - 6, box.y - 6, box.w + 12, box.h + 12);
+        fill_round(c, &glow, glow.h / 2, 0x28000000u | (ring & 0xffffffu));
+        struct lm_rect glow2 = lm_rect_make(box.x - 3, box.y - 3, box.w + 6, box.h + 6);
+        fill_round(c, &glow2, glow2.h / 2, 0x40000000u | (ring & 0xffffffu));
+        fill_round(c, &box, bh / 2, 0xff000000u | ring);
+        struct lm_rect inner = lm_rect_make(box.x + 2, box.y + 2, box.w - 4, box.h - 4);
+        uint32_t fieldc = li->blocked ? lm_theme.lock_box_blocked : lm_theme.lock_box;
+        fill_round(c, &inner, inner.h / 2, 0xff000000u | fieldc);
+        paint_shape(c, (float)box.x + 32.0f, (float)box.y + (float)bh / 2.0f, 10.0f, SHAPE_LOCK,
+                    li->nchars || li->blocked ? ring : COL_PANEL_DIM, 255);       /* the padlock lights up while something is typed */
+        struct lm_rect text_area = lm_rect_make(box.x + 48, box.y, box.w - 96, box.h);      /* (the same room on both sides: what is typed is in the middle of the pill, the padlock only has its corner) */
+        if (li->nchars == 0 && !li->blocked) {
+            draw_text_centered(c, &text_area, li->pin ? "Enter PIN" : "Enter password", COL_PANEL_DIM);
+        } else {
+            int pitch = 22;
+            int shown = LM_MIN(li->nchars, text_area.w / pitch);
+            float x0 = (float)text_area.x + ((float)text_area.w - (float)shown * (float)pitch) / 2.0f + (float)pitch / 2.0f;
+            for (int i = 0; i < shown; i++)
+                paint_shape(c, x0 + (float)(i * pitch), (float)box.y + (float)box.h / 2.0f, 6.0f, SHAPE_DISC, lm_theme.text, 255);
+        }
     }
     struct lm_rect msg = lm_rect_make(o.x, box.y + box.h + 14, o.w, 20);
     if (li->message[0])
-        draw_text_centered(c, &msg, li->message, COL_PANEL_DANGER);
+        draw_text_centered(c, &msg, li->message, li->eyes ? COL_PANEL_DIM : COL_PANEL_DANGER);
     else
         draw_text_centered(c, &msg, "Enter unlocks, Esc clears", COL_PANEL_DIM);
     struct lm_rect foot = lm_rect_make(o.x, o.y + o.h - 40, o.w, 20);
@@ -1069,14 +1108,16 @@ static void paint_lock(const struct paint_ctx *c, const struct lm_lock_info *li)
         struct lm_rect bar = lm_rect_make(bx + 6, by + 8, 10, 2);
         fill_rect(c, &bar, obg);
     }
+    if (li->retry && li->kbd.w > 0) {                   /* (on the output that takes the clicks) */
+        struct lm_rect b = lm_lock_retry_button(&o, li->kbd_top);
+        fill_round(c, &b, b.h / 2, 0xff000000u | (COL_PANEL_ACCENT & 0xffffffu));
+        struct lm_rect in = lm_rect_make(b.x + 2, b.y + 2, b.w - 4, b.h - 4);
+        fill_round(c, &in, in.h / 2, 0xff000000u | (li->retry_hover ? mix_rgb(lm_theme.lock_box, 0xffffffu, 30) : lm_theme.lock_box));
+        draw_text_centered(c, &b, "Try the eyes again", lm_theme.text);
+    }
     if (li->dot) {                                      /* opening by face: the eyes follow this (over everything else) */
         int x = o.x + (int)(li->dot_x * o.w), y = o.y + (int)(li->dot_y * o.h);
-        static const int r[4] = { 30, 24, 17, 5 };
-        const uint32_t col[4] = { 0xff000000u, 0xff000000u | (COL_PANEL_ACCENT & 0xffffffu), 0xffffffffu, 0xff000000u };
-        for (int i = 0; i < 4; i++) {
-            struct lm_rect d = lm_rect_make(x - r[i], y - r[i], 2 * r[i], 2 * r[i]);
-            fill_round(c, &d, r[i], col[i]);
-        }
+        paint_look_rings(c, x, y, li->dot_on);
     }
 }
 

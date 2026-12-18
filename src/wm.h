@@ -813,7 +813,7 @@ struct lm_scene_item {
         struct lm_menu_info menu; /* LM_SCENE_MENU */
         struct lm_tooltip_info tooltip; /* LM_SCENE_TOOLTIP */
         struct lm_lock_info lock;   /* LM_SCENE_LOCK */
-        struct { struct lm_rect rect; int target, e1, e2; } gaze;   /* e1, e2: the bubble's stretch, thousandths (cos / sin of twice its angle) */   /* LM_SCENE_GAZE */
+        struct { struct lm_rect rect; int target, e1, e2, x, y; } gaze;   /* e1, e2: the bubble's stretch, thousandths (cos / sin of twice its angle) */   /* LM_SCENE_GAZE */
         struct lm_switcher_info switcher; /* LM_SCENE_SWITCHER */
         struct lm_notify_info notify;   /* LM_SCENE_NOTIFY */
     } u;

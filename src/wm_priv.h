@@ -266,7 +266,8 @@ struct lm_wm {
     struct lm_timer *gaze_anim;         /* the elastic bubble: it follows the eyes on a spring and wobbles */
     double gaze_tx, gaze_ty, gaze_x, gaze_y, gaze_vx, gaze_vy, gaze_e1, gaze_e2, gaze_w1, gaze_w2;
     uint64_t gaze_step_ms;
-    int gaze_q1, gaze_q2;               /* the stretch as painted, thousandths */
+    int gaze_q1, gaze_q2;               /* the stretch as painted, thousandths (3: how far the looked-at target is green, percent; unused) */
+    int gaze_at_x, gaze_at_y;           /* 3: the target's middle; gaze_rect is then the whole screen (it goes black) */
     bool anim_suppress;                 /* no fly-in / fly-out animations just now (the overview brings a window back itself) */
     struct wm_wobble wb;
     struct wm_bubble bubble;
@@ -345,6 +346,7 @@ struct lm_wm {
     } pdrag;
     bool osk_pin;               /* the keyboard is the number pad of the lock screen (a PIN) */
     bool lock_kbd_hover;        /* the pointer is on the lock screen's keyboard button */
+    bool lock_retry_hover;              /* the pointer is on "Try the eyes again" */
     bool osk_open;              /* the on-screen keyboard is showing on the primary output */
     uint32_t osk_latched;       /* LM_MOD_* its own Shift / Ctrl / Alt / AltGr keys hold for the next key */
     int osk_hover, osk_down;    /* the key under the pointer / held by it (index into the geometry), -1 = none */

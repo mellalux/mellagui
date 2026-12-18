@@ -322,6 +322,8 @@ bool lm_wm_gaze_set(struct lm_wm *wm, const char *value)
 {
     int kind = !strcmp(value, "0") ? 0 : !strcmp(value, "on") ? 1 : !strncmp(value, "ring,", 5) ? 2 : !strncmp(value, "target,", 7) ? 3 : -1;
     double px = 0, py = 0;
+    struct lm_rect screen = { 0, 0, 0, 0 };
+    int on = 0;                                         /* "target,X,Y[,ON]": 0..100 */
     if (!wm || kind < 0)
         return false;
     if (kind >= 2) {
@@ -332,6 +334,9 @@ bool lm_wm_gaze_set(struct lm_wm *wm, const char *value)
         struct lm_rect or = lm_output_rect(o);
         px = or.x + x * or.w;
         py = or.y + y * or.h;
+        screen = or;
+        if (kind == 3 && sscanf(strchr(value, ','), ",%*f,%*f,%d", &on) == 1)
+            on = on < 0 ? 0 : on > 100 ? 100 : on;
     }
     if (kind == 2) {
         if (!wm->gaze_anim)
@@ -348,7 +353,13 @@ bool lm_wm_gaze_set(struct lm_wm *wm, const char *value)
             lm_timer_arm_ms(wm->gaze_anim, 1, 0);
         }
     } else {
-        gaze_put(wm, kind, kind == 3 ? gaze_box(px, py) : lm_rect_make(0, 0, 0, 0), 0, 0);
+        if (kind == 3) {
+            int ix = (int)lround(px), iy = (int)lround(py);
+            if (ix != wm->gaze_at_x || iy != wm->gaze_at_y)
+                damage_rect(wm, &screen);
+            wm->gaze_at_x = ix, wm->gaze_at_y = iy;
+        }
+        gaze_put(wm, kind, kind == 3 ? screen : lm_rect_make(0, 0, 0, 0), on, 0);
     }
     if (!wm->gaze_timer)
         wm->gaze_timer = lm_loop_add_timer(wm->srv->loop, gaze_silent, wm);

@@ -10579,6 +10579,112 @@ esac
 FAKES = os.path.join(ROOT, 'tests', 'fakes')
 
 
+class TestOskGaze(Base):
+    """Typing by looking: the gaze bubble's place over a key of the on-screen keyboard."""
+
+    def test_a_key_looked_at_long_enough_is_typed_once(self):
+        cl = self.client()
+        seat = cl.wl.bind('wl_seat', 5)
+        kb = cl.wl.new_id('wl_keyboard')
+        cl.wl.request(seat, 'get_keyboard', kb)
+        Window(cl, 300, 200)
+        cl.wl.roundtrip()
+        ctl.cmd('osk open')
+        self.addCleanup(ctl.cmd, 'osk close')
+        self.addCleanup(ctl.cmd, 'settings gaze 0')
+        keys = [l for l in ctl.cmd('osk') if l.startswith('key ')]
+        q = [l for l in keys if re.search(r'code=16\b', l)][0]                      # KEY_Q
+        x, y, w, h = (int(re.search(r'\b%s=(\d+)' % n, q).group(1)) for n in 'xywh')
+        on = 'settings gaze ring,%.4f,%.4f' % ((x + w / 2) / 1024, (y + h / 2) / 600)
+
+        def look(seconds, what=on):
+            end = time.time() + seconds
+            while time.time() < end:
+                ctl.cmd(what)
+                time.sleep(0.05)
+
+        def pressed():
+            cl.wl.roundtrip()
+            n = sum(1 for e in cl.wl.queue if e.obj == kb and e.name == 'key' and e.args[2] == 16 and e.args[3] == 1)
+            return n
+
+        cl.wl.queue.clear()
+        look(0.4)
+        self.assertEqual(pressed(), 0, 'typed by a glance')
+        look(1.0)
+        self.assertEqual(pressed(), 1)
+        look(1.3)
+        self.assertEqual(pressed(), 1, 'typed again without looking away')
+        look(0.5, 'settings gaze ring,0.5,0.1')
+        look(1.4)
+        self.assertEqual(pressed(), 2)
+        ctl.cmd('settings osk-gaze-ms 2500')                        # a longer look is asked for
+        self.addCleanup(ctl.cmd, 'settings osk-gaze-ms 900')
+        look(0.5, 'settings gaze ring,0.5,0.1')
+        look(1.5)
+        self.assertEqual(pressed(), 2)
+        look(1.5)
+        self.assertEqual(pressed(), 3)
+
+
+class TestGazeClick(Base):
+    """Clicking by looking: windows, the hidden dock and its buttons."""
+
+    def start(self, name, text=''):
+        path = os.path.join(tmp, name + '.conf')
+        with open(path, 'w') as f:
+            f.write(text)
+        p, c, stop = self.private_compositor(name, '--config', path)
+        return p, c
+
+    @staticmethod
+    def look(c, x, y, seconds):
+        end = time.time() + seconds
+        while time.time() < end:
+            c.cmd('settings gaze ring,%.4f,%.4f' % (x / 800, y / 500))
+            time.sleep(0.05)
+
+    def test_a_hidden_dock_comes_to_the_eyes_and_its_button_is_pressed(self):
+        marker = os.path.join(tmp, 'gaze-dock-marker')
+        p, c = self.start('mellagui-gz1', '[dock]\nautohide = yes\nicon-size = 48\n[dock-apps]\nMark = touch %s\n' % marker)
+        self.assertEqual(TestDock.dock(c)[0]['shown'], 0)
+        self.look(c, 400, 100, 0.3)
+        self.assertEqual(TestDock.dock(c)[0]['shown'], 0)
+        self.look(c, 400, 490, 0.6)
+        info, icons = TestDock.dock(c)
+        self.assertEqual(info['shown'], 1)
+        i = icons[0]
+        self.look(c, i['x'] + i['w'] // 2, i['y'] + i['h'] // 2, 1.5)
+        self.assertTrue(os.path.exists(marker), 'the button was not pressed')
+        self.look(c, 400, 100, 1.2)
+        self.assertEqual(TestDock.dock(c)[0]['shown'], 0, 'the dock stayed')
+
+    def test_a_window_is_clicked_once_unless_switched_off(self):
+        p, c = self.start('mellagui-gz2')
+        cl = Client(os.path.join(tmp, 'mellagui-gz2'))
+        self.clients.append(cl)
+        ptr = cl.wl.new_id('wl_pointer')
+        cl.wl.request(cl.wl.bind('wl_seat', 5), 'get_pointer', ptr)
+        w = Window(cl, 300, 200)
+        cl.wl.roundtrip()
+        wx, wy = [int(v) for v in re.search(r' x=(-?\d+) y=(-?\d+)', [l for l in c.cmd('windows') if l.startswith('window')][0]).groups()]
+
+        def clicks():
+            cl.wl.roundtrip()
+            return sum(1 for e in cl.wl.queue if e.obj == ptr and e.name == 'button' and e.args[3] == 1)
+
+        cl.wl.queue.clear()
+        self.look(c, wx + 100, wy + 80, 0.4)
+        self.assertEqual(clicks(), 0, 'clicked by a glance')
+        self.look(c, wx + 112, wy + 84, 1.0)                        # the eyes wander a little
+        self.assertEqual(clicks(), 1)
+        self.look(c, wx + 100, wy + 80, 1.3)
+        self.assertEqual(clicks(), 1, 'clicked again without looking away')
+        c.cmd('settings gaze-click 0')
+        self.look(c, wx + 250, wy + 150, 1.5)
+        self.assertEqual(clicks(), 1)
+
+
 class TestOskSaved(Base):
     """The on-screen keyboard's place and size are kept in the gadgets file and used by the next run."""
 
@@ -10602,16 +10708,21 @@ class TestOskSaved(Base):
         placed = tuple(map(int, m.groups()))
         self.assertEqual(placed[:3], (x, y - 100, w - 100))
         lines = open(path).read().split('\n')[:-1]
-        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[1:], ['keyboard-open'])
         self.assertTrue(lines[0].startswith('keyboard %d %d %d ' % placed[:3]), lines)
         p2, c2, stop2 = self.private_compositor('mellagui-osk2', '--gadgets-file', path)
         c2.cmd('osk open')
+        self.assertIn('open=1', c2.cmd('osk')[0])                                 # it was on the screen: it is again
         m = re.search(r'card x=(\d+) y=(\d+) w=(\d+) h=(\d+)', '\n'.join(c2.cmd('osk')))
         self.assertEqual(tuple(map(int, m.groups())), placed)                    # the next run starts where it was left
         c2.cmd('osk reset')
-        self.assertEqual(open(path).read(), '')                                  # the file forgets it
+        self.assertEqual(open(path).read(), 'keyboard-open\n')                   # the file forgets the place
         m = re.search(r'card x=(\d+) y=(\d+) w=(\d+) h=(\d+)', '\n'.join(c2.cmd('osk')))
         self.assertEqual(int(m.group(3)), w)                                     # the default width again
+        c2.cmd('osk close')
+        self.assertEqual(open(path).read(), '')
+        p3, c3, stop3 = self.private_compositor('mellagui-osk3', '--gadgets-file', path)
+        self.assertIn('open=0', c3.cmd('osk')[0])
 
 
 class TestMixer(Base):

@@ -263,6 +263,8 @@ void gadgets_save(struct lm_wm *wm)
     }
     if (wm->osk_pl.w > 0)                                           /* the on-screen keyboard: top left corner, width and key height */
         fprintf(f, "keyboard %d %d %d %d\n", wm->osk_pl.x, wm->osk_pl.y, wm->osk_pl.w, wm->osk_pl.kh);
+    if (wm->osk_keep)
+        fputs("keyboard-open\n", f);
     bool ok = !ferror(f);
     if (fclose(f) != 0)
         ok = false;
@@ -281,6 +283,10 @@ void gadgets_load(struct lm_wm *wm)
     char line[160], name[24];
     while (fgets(line, sizeof(line), f)) {
         int x, y, w, h;
+        if (!strcmp(line, "keyboard-open\n")) {
+            wm->osk_keep = true;
+            continue;
+        }
         if (sscanf(line, "%23s %d %d %d %d", name, &x, &y, &w, &h) != 5 || strcmp(name, "keyboard"))
             continue;
         if (abs(x) <= 20000 && abs(y) <= 20000 && w > 0 && w <= 20000 && h > 0 && h <= 1000) {   /* (clamped to the output when it is laid out) */

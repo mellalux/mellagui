@@ -186,6 +186,8 @@ struct lm_config {
     int hunt_mice;              /* how many mice the hunt lets out at once, 1..3 (setting hunt-mice; 0 = not set = 1) */
     bool desktop_icons;         /* the icons of ~/Desktop are shown (settings: desktop-icons; default true); off ends the desktop programs */
     bool tom;                   /* Tom, the cat, walks at the bottom of the desktop (settings: tom; default false): mellagui-tom, wm_pet.c */
+    int osk_gaze_ms;            /* typing by gaze: a key looked at this long is typed, 300..3000 (settings: osk-gaze-ms; default 900) */
+    bool gaze_click;            /* a look that rests in a program's window clicks there (settings: gaze-click; default true) */
     bool osk_avoid;             /* windows keep out of the on-screen keyboard's way (settings: osk-avoid; default true) */
     bool lock_wallpaper;        /* the lock screen shows the wallpaper, blurred and dimmed, behind the clock (settings: lock-wallpaper; default true; plain dark without a wallpaper) */
     int layout_label;           /* next to each flag in the panel: 0 nothing, 1 the short code (US), 2 the language (settings: layout-label none|code|name) */
@@ -270,6 +272,8 @@ static inline void lm_config_defaults(struct lm_config *c)
         .night_kelvin = 3400,
         .night_from = "21:00",
         .night_to = "06:30",
+        .osk_gaze_ms = 900,
+        .gaze_click = true,
         .osk_avoid = true,
         .desktop_icons = true,
         .lock_wallpaper = true,

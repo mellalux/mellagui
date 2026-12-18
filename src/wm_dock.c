@@ -264,7 +264,7 @@ static void dock_set_shown(struct lm_wm *wm, bool shown);
 void dock_hide_tick(void *data)
 {
     struct lm_wm *wm = data;
-    if (wm->dock_shown && !wm->dock_active && !wm->launcher_drag) {      /* (an icon carried to it keeps it there) */
+    if (wm->dock_shown && !wm->dock_active && !wm->launcher_drag && !wm->gaze_on_dock) {      /* (an icon carried to it keeps it there) */
         dock_damage(wm);
         dock_set_shown(wm, false);
     }
@@ -276,6 +276,8 @@ void dock_motion(struct lm_wm *wm, bool in, int item)
     double px = 0, py = 0;
     if (wm->srv->seat)
         lm_seat_pointer_position(wm->srv->seat, &px, &py);
+    if (!in && wm->gaze_on_dock)
+        return;                                                 /* (the pointer is elsewhere, the eyes are on it) */
     bool changed = in != wm->dock_active || item != wm->hover_dock;
     if (in && (int)px != wm->dock_px)
         changed = true;
@@ -783,3 +785,61 @@ void dock_anim_tick(void *data)
         lm_timer_arm_ms(wm->dock_anim, 0, 0);
 }
 
+
+/* ---- the dock by gaze (wm_gaze.c) ------------------------------------------------------------------------------------------- */
+
+#define GAZE_REVEAL_MS 250          /* a glance at the bottom of the screen does not bring the dock */
+
+/* The dock is up (and held) while the eyes are on it; a hidden one comes after a moment at the bottom middle of the screen. `item` = the
+ * button looked at. */
+static void gaze_dock_hold(struct lm_wm *wm, bool on, int item, int x)
+{
+    if (!on) {
+        if (wm->gaze_on_dock) {
+            wm->gaze_on_dock = false;
+            dock_motion(wm, false, -1);                         /* (arms the autohide) */
+        }
+        return;
+    }
+    wm->gaze_on_dock = true;
+    if (lm_dock.autohide) {
+        if (wm->dock_timer)
+            lm_timer_arm_ms(wm->dock_timer, 0, 0);
+        if (!wm->dock_shown)
+            dock_set_shown(wm, true);
+    }
+    if (!wm->dock_active || wm->hover_dock != item || wm->dock_px != x) {
+        wm->dock_active = true;
+        wm->hover_dock = item;
+        wm->dock_px = x;
+        dock_damage(wm);
+    }
+}
+
+void dock_gaze(struct lm_wm *wm, bool looking, double x, double y)
+{
+    int ix = (int)lround(x), iy = (int)lround(y), item = -1;
+    uint64_t now = lm_now_ms();
+    struct lm_output *o = dock_output(wm);
+    bool on = false;
+    if (looking && !lm_lock_active(wm->srv->lock) && o && lm_dock_count() > 0 && !wm->launcher_open && !wm->ov.open) {
+        struct dock_geo g;
+        dock_geometry(o, &g);
+        bool low = iy >= o->y + o->height - o->height / 10 && ix >= o->x + o->width * 3 / 10 && ix < o->x + o->width * 7 / 10;
+        if (!low)
+            wm->gaze_low_since = 0;
+        else if (!wm->gaze_low_since)
+            wm->gaze_low_since = now;
+        struct lm_rect near = lm_rect_make(g.tall.x - g.size, g.tall.y - g.size / 2, g.tall.w + 2 * g.size, g.tall.h + g.size / 2);
+        if (dock_shown(wm))
+            on = lm_rect_contains(&near, ix, iy) || (wm->gaze_on_dock && low);
+        else
+            on = low && now - wm->gaze_low_since >= GAZE_REVEAL_MS;
+        int rel = ix - g.x0 + g.gap / 2, pitch = g.size + g.gap;
+        if (on && lm_rect_contains(&g.tall, ix, iy) && rel >= 0 && rel < g.n * pitch)
+            item = rel / pitch;
+    } else {
+        wm->gaze_low_since = 0;
+    }
+    gaze_dock_hold(wm, on, item, ix);
+}

@@ -365,6 +365,14 @@ void lm_wm_lock_pointer(struct lm_wm *wm, double x, double y, int what)
     bool over_btn = !shielded && lm_rect_contains(&kb, ix, iy);
     int hk = -1;
     struct lm_osk_geo g;
+    struct lm_lock_info li;
+    lm_lock_info(wm->srv->lock, o, &li);
+    struct lm_rect again = lm_lock_retry_button(&orect, wm->osk_open && osk_geo(wm, &g) ? g.card.y : 0);
+    bool over_again = !shielded && li.retry && lm_rect_contains(&again, ix, iy);
+    if (over_again != wm->lock_retry_hover) {
+        wm->lock_retry_hover = over_again;
+        damage_all(wm);
+    }
     if (!shielded && osk_geo(wm, &g))
         for (int i = 0; i < g.n; i++)
             if (lm_rect_contains(&g.key[i].rect, ix, iy))
@@ -378,7 +386,9 @@ void lm_wm_lock_pointer(struct lm_wm *wm, double x, double y, int what)
         osk_damage(wm);
     }
     if (what == 1) {
-        if (over_btn)
+        if (over_again)
+            lm_lock_face_retry(wm->srv->lock);
+        else if (over_btn)
             lm_wm_lock_osk_toggle(wm);
         else if (hk >= 0)
             osk_press(wm, hk);

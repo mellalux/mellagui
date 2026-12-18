@@ -55,10 +55,13 @@ struct lm_lock {
     uint8_t face_hash[LM_SHA256_LEN];   /* of the file of prints as it was when the user turned it on: another file does not open the screen */
     struct lm_proc *face_job;
     int face_tries;                     /* looks that failed since the screen was locked */
-    uint64_t locked_at, face_next;
+    bool face_failed;                   /* the last one did: the input stays until another is asked for */
+    uint64_t locked_at;
     struct lm_timer *face_anim;         /* repaints while the dot shows */
     double dot[LM_FACE_DOTS][2];        /* this look's places of the dot (fractions of the screen) ... */
     uint64_t dot_t0;                    /* ... and when the first one comes (CLOCK_MONOTONIC ms) */
+    int on_dot;                         /* the last dot the helper said the gaze has come to, -1 none, */
+    uint64_t on_at;                     /* and since when */
     /* what lock.conf holds */
     enum kind kind;
     uint32_t iter;
@@ -338,6 +341,8 @@ static void set_blank(struct lm_lock *l, bool blank)
         return;
     l->blanked = blank;
     if (blank)
+        l->face_failed = false;                                 /* (whoever touches it next has just arrived) */
+    if (blank)
         lm_screenoff_start(l->srv->screenoff);                  /* the picture fades out, then the monitors sleep */
     else
         lm_screenoff_wake(l->srv->screenoff);
@@ -352,7 +357,7 @@ static void lock_enter(struct lm_lock *l)
         return;
     l->locked = true;
     l->face_tries = 0;
-    l->face_next = 0;
+    l->face_failed = false;
     l->locked_at = lm_now_ms();
     l->last_activity = lm_now_ms();               /* the standby timeout counts from now */
     wipe_input(l);
@@ -507,8 +512,36 @@ static void face_anim_cb(void *data)
     struct lm_lock *l = data;
     if (!l->face_job || !l->locked)
         return;
+    int i = face_dot(l);
+    char line[16];
+    snprintf(line, sizeof(line), "on %d\n", i);
+    if (i >= 0 && l->on_dot != i && strstr(lm_proc_output(l->face_job), line)) {
+        l->on_dot = i;
+        l->on_at = lm_now_ms();
+    }
     repaint(l);
-    lm_timer_arm_ms(l->face_anim, 100, 0);
+    lm_timer_arm_ms(l->face_anim, 50, 0);
+}
+
+/* The animated eyes that stand in for the input while the face is looked at: before the dots they look about, then from dot to dot (the pupils glide
+ * over in a fifth of a second), and they blink now and then. */
+static void eyes_now(const struct lm_lock *l, struct lm_lock_info *info)
+{
+    uint64_t now = lm_now_ms();
+    int i = face_dot(l);
+    if (i < 0) {
+        uint64_t t = now % 1600;                        /* side to side and back */
+        info->look_x = 0.3 + 0.4 * (double)(t < 800 ? t : 1600 - t) / 800.0;
+        info->look_y = 0.45;
+    } else {
+        double k = (double)((now - l->dot_t0) % LM_FACE_DOT_MS) / 200.0;
+        k = k > 1.0 ? 1.0 : k * k * (3.0 - 2.0 * k);
+        double fx = i ? l->dot[i - 1][0] : 0.5, fy = i ? l->dot[i - 1][1] : 0.45;
+        info->look_x = fx + (l->dot[i][0] - fx) * k;
+        info->look_y = fy + (l->dot[i][1] - fy) * k;
+    }
+    uint64_t b = now % 2600;                            /* a blink of 200 ms */
+    info->lids = b < 200 ? (b < 100 ? 1.0 - (double)b / 100.0 : (double)(b - 100) / 100.0) : 1.0;
 }
 
 /* Four of six places, in an order nobody can know beforehand (not at the top: the tracker sits under the screen). */
@@ -535,13 +568,19 @@ static void face_done(void *data, const char *output)
     if (!l->locked || !l->face || l->pending_act || wait_seconds(l) > 0)
         return;
     repaint(l);                                             /* (the dot goes) */
+    size_t n = strlen(output);                              /* the answer is the last line (before it: "on I") */
+    while (n && output[n - 1] == '\n')
+        n--;
+    while (n && output[n - 1] != '\n')
+        n--;
+    output += n;
     if (!strncmp(output, "match", 5)) {
         lm_info("lock: the face is the user's");
         lock_leave(l);
         return;
     }
     l->face_tries++;
-    l->face_next = lm_now_ms() + unit_ms() / 6;             /* ten seconds */
+    l->face_failed = true;
     snprintf(l->message, sizeof(l->message), "%s", !strncmp(output, "no follow", 9) ? "The eyes did not follow the dot." : "Face not recognised.");
     repaint(l);
 }
@@ -551,7 +590,7 @@ static void face_done(void *data, const char *output)
 static void face_look(struct lm_lock *l)
 {
     uint64_t now = lm_now_ms();
-    if (!l->locked || !l->face || l->face_job || l->pending_act || l->face_tries >= 3 || now < l->face_next || now - l->locked_at < unit_ms() / 20 ||
+    if (!l->locked || !l->face || l->face_job || l->pending_act || l->face_tries >= 3 || l->face_failed || now - l->locked_at < unit_ms() / 20 ||
         wait_seconds(l) > 0)
         return;
     char prints[600], prog[600];
@@ -570,6 +609,7 @@ static void face_look(struct lm_lock *l)
     if (!pick_dots(l))
         return;
     l->dot_t0 = now + 500;
+    l->on_dot = -1;
     char dots[96], start[32];
     int len = 0;
     for (int i = 0; i < LM_FACE_DOTS; i++)
@@ -582,9 +622,25 @@ static void face_look(struct lm_lock *l)
         if (!l->face_anim)
             l->face_anim = lm_loop_add_timer(l->srv->loop, face_anim_cb, l);
         if (l->face_anim)
-            lm_timer_arm_ms(l->face_anim, 100, 0);
+            lm_timer_arm_ms(l->face_anim, 50, 0);
         repaint(l);
     }
+}
+
+static bool can_retry(const struct lm_lock *l)
+{
+    return l->locked && l->face && l->face_failed && !l->face_job && !l->pending_act && l->face_tries < 3 && !wait_seconds(l);
+}
+
+void lm_lock_face_retry(struct lm_lock *l)
+{
+    if (!l || !can_retry(l))
+        return;
+    l->face_failed = false;
+    wipe_input(l);
+    l->message[0] = 0;
+    face_look(l);
+    repaint(l);
 }
 
 bool lm_lock_face(const struct lm_lock *l) { return l && l->face; }
@@ -779,6 +835,10 @@ void lm_lock_key(struct lm_lock *l, uint32_t code, uint32_t mods, uint32_t group
     if (l->message[0]) {
         l->message[0] = 0;
         announce(l);
+    }
+    if (code == KEY_TAB && can_retry(l)) {
+        lm_lock_face_retry(l);
+        return;
     }
     if (code == KEY_ENTER || code == KEY_KPENTER) {
         try_unlock(l);
@@ -1073,11 +1133,20 @@ void lm_lock_info(const struct lm_lock *l, struct lm_output *out, struct lm_lock
     }
     info->quit = l->pending_act == LM_LOCK_ACT_QUIT;
     int dot = face_dot(l);
-    if (dot >= 0 && out->x == 0 && out->y == 0) {           /* one screen: the one the tracker sits under */
+    if (dot >= 0 && out && out->x == 0 && out->y == 0) {           /* one screen: the one the tracker sits under */
         info->dot = true;
         info->dot_x = l->dot[dot][0];
         info->dot_y = l->dot[dot][1];
+        if (l->on_dot == dot) {
+            uint64_t ms = lm_now_ms() - l->on_at;
+            info->dot_on = ms >= 200 ? 1.0 : (double)(ms + 1) / 201.0;
+        }
     }
+    if (l->face_job && !l->nchars && wait <= 0) {
+        info->eyes = true;
+        eyes_now(l, info);
+    }
+    info->retry = can_retry(l);
     format_clock(l, info->clock, sizeof(info->clock), info->date, sizeof(info->date));
     if (l->srv->input)
         snprintf(info->layout, sizeof(info->layout), "%s", lm_input_layout_id(l->srv->input, lm_input_layout(l->srv->input)));

@@ -1045,6 +1045,8 @@ struct lm_proc *lm_proc_run_input(struct lm_loop *loop, char *const argv[], cons
     return p;
 }
 
+const char *lm_proc_output(const struct lm_proc *p) { return p && p->buf ? p->buf : ""; }
+
 void lm_proc_cancel(struct lm_proc *p)
 {
     if (!p)

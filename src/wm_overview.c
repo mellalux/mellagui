@@ -566,6 +566,7 @@ static void scene_below_gaze(struct lm_wm *wm, const struct lm_rect *clip, lm_sc
                     it.u.lock.kbd = lm_lock_kbd_button(&orect);
                     it.u.lock.kbd_on = wm->osk_open;
                     it.u.lock.kbd_hover = wm->lock_kbd_hover;
+                    it.u.lock.retry_hover = wm->lock_retry_hover;
                     struct lm_osk_geo kg;
                     if (wm->osk_open && osk_geo(wm, &kg))
                         it.u.lock.kbd_top = kg.card.y;
@@ -1061,5 +1062,7 @@ void lm_wm_scene_for_each(struct lm_wm *wm, const struct lm_rect *clip, lm_scene
     it.u.gaze.target = wm->gaze == 3;
     it.u.gaze.e1 = wm->gaze_q1;
     it.u.gaze.e2 = wm->gaze_q2;
+    it.u.gaze.x = wm->gaze_at_x;
+    it.u.gaze.y = wm->gaze_at_y;
     fn(&it, data);
 }

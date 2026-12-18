@@ -2770,11 +2770,15 @@ static void slider_drag_to(struct app *a, int idx, double x)
 /* Starts another MellaGUI program next to this one (the monitor panel); it is not waited for. */
 static void launch_sibling(const char *name, const char *arg, const char *arg2);
 
+#define PR_SEL_ONLY (-2)                                /* (prsel: the page was just entered - the printer is chosen if there is just one) */
+
 static void printers_refresh(struct app *a)
 {
     char p[4096], v[4096], d[256], o[4096];
     a->pr_cups = pr_available();
     a->npr = 0;
+    if (!a->pr_cups && a->prsel == PR_SEL_ONLY)
+        a->prsel = -1;
     if (!a->pr_cups)
         return;
     const char *cp[] = { "lpstat", "-p", NULL }, *cv[] = { "lpstat", "-v", NULL }, *cd[] = { "lpstat", "-d", NULL }, *co[] = { "lpstat", "-o", NULL };
@@ -2789,6 +2793,8 @@ static void printers_refresh(struct app *a)
         pr_run(cl, l, sizeof(l), 5);
         pr_parse_alerts(l, a->pr, a->npr);
     }
+    if (a->prsel == PR_SEL_ONLY)
+        a->prsel = a->npr == 1 ? 0 : -1;
     if (a->prsel >= a->npr)
         a->prsel = a->npr - 1;
     a->npj = a->prsel >= 0 ? pr_parse_jobs(o, a->pr[a->prsel].name, a->pj, 12) : 0;
@@ -3315,8 +3321,7 @@ static void page_enter(struct app *a, enum page page)
         a->pr_msg[0] = 0;
         a->npf = 0;
         a->pr_jobs_view = a->pr_drv_view = a->pr_addr_view = false;
-        printers_refresh(a);
-        a->prsel = a->npr == 1 ? 0 : -1;
+        a->prsel = PR_SEL_ONLY;
         printers_refresh(a);
     }
     a->win.redraw = true;

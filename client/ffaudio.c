@@ -14,6 +14,7 @@
 #include "ffpipe.h"
 #include "img.h"
 #include "util.h"
+#include "cliutil.h"
 #include <poll.h>
 
 struct ffaudio {
@@ -34,22 +35,6 @@ static const struct {
 };
 #define N_PLAYERS ((int)(sizeof(g_players) / sizeof(g_players[0])))
 
-static bool in_path(const char *prog)
-{
-    if (strchr(prog, '/'))
-        return access(prog, X_OK) == 0;
-    const char *path = getenv("PATH");
-    for (const char *s = path ? path : ""; *s;) {
-        size_t l = strcspn(s, ":");
-        char full[1024];
-        snprintf(full, sizeof(full), "%.*s/%s", (int)(l < 800 ? l : 800), s, prog);
-        if (access(full, X_OK) == 0)
-            return true;
-        s += l + (s[l] ? 1 : 0);
-    }
-    return false;
-}
-
 /* The players that exist, in order; $MELLAGUI_AUDIO_PLAYER puts one first (or "none": no sound). */
 static int g_order[N_PLAYERS + 1], g_n = -1;
 static char g_forced[256];
@@ -64,10 +49,10 @@ static void find_players(void)
         return;
     if (f && *f)
         snprintf(g_forced, sizeof(g_forced), "%s", f);
-    if (g_forced[0] && in_path(g_forced))
+    if (g_forced[0] && cli_in_path(g_forced))
         g_order[g_n++] = -1;
     for (int i = 0; i < N_PLAYERS; i++)
-        if (in_path(g_players[i].name))
+        if (cli_in_path(g_players[i].name))
             g_order[g_n++] = i;
 }
 

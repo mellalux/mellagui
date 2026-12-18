@@ -1,5 +1,6 @@
 #include "cctvarch.h"
 #include "util.h"
+#include "cliutil.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -56,32 +57,17 @@ static void finish(struct cctv_arch *j, bool ok, const char *msg)
     pthread_mutex_unlock(&j->lock);
 }
 
-static bool put(int fd, const void *p, size_t n)
-{
-    const char *c = p;
-    while (n) {
-        ssize_t k = write(fd, c, n);
-        if (k < 0 && errno == EINTR)
-            continue;
-        if (k <= 0)
-            return false;
-        c += k;
-        n -= (size_t)k;
-    }
-    return true;
-}
-
 static void on_frame(void *ud, const struct dv_frame *f)
 {
     struct cctv_arch *j = ud;
     if (f->kind == DV_VIDEO_KEY && !j->codec && (f->codec == DV_CODEC_H264 || f->codec == DV_CODEC_H265))
         j->codec = f->codec;
     if ((f->kind == DV_VIDEO || f->kind == DV_VIDEO_KEY) && j->codec) {
-        if (!put(j->video, f->data, f->len))
+        if (!cli_write_all(j->video, f->data, f->len))
             j->broken = true;
         j->frames++;
     } else if (f->kind == DV_AUDIO && f->codec == DV_SOUND_ALAW && j->codec) {
-        if (!put(j->sound, f->data, f->len))
+        if (!cli_write_all(j->sound, f->data, f->len))
             j->broken = true;
         j->samples += f->len;
     }

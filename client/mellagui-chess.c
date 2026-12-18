@@ -46,6 +46,7 @@
 #include "wlcard.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "cliutil.h"
 
 #define STAT_H 24
 #define LABEL 18                                            /* the room for the file letters and rank numbers */
@@ -499,13 +500,6 @@ static void update_opening(struct app *a, bool announce)
     }
 }
 
-static uint32_t fresh_seed(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    return (uint32_t)(ts.tv_nsec ^ (uint32_t)ts.tv_sec * 2654435761u ^ (uint32_t)getpid() << 7) % 1000000u + 1u;
-}
-
 /* ---- moves ---- */
 
 static void deselect(struct app *a)
@@ -732,7 +726,7 @@ static void new_game(struct app *a, int human)
     a->kb = -1;
     clock_reset(a);
     a->games++;
-    a->seed = a->cli_seed ? a->cli_seed + (uint32_t)a->games - 1 : fresh_seed();
+    a->seed = a->cli_seed ? a->cli_seed + (uint32_t)a->games - 1 : cli_fresh_seed();
     a->last_book = false;
     a->opening[0] = 0;
     a->comment[0] = 0;

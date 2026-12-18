@@ -1,5 +1,6 @@
 /* meow: a cat's meow made in code. See meow.h. */
 #include "meow.h"
+#include "cliutil.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -10,17 +11,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-static uint32_t hash(uint32_t a)
-{
-    a ^= a >> 16;
-    a *= 0x7feb352du;
-    a ^= a >> 15;
-    a *= 0x846ca68bu;
-    a ^= a >> 16;
-    return a;
-}
-
-static float rnd(uint32_t a) { return (float)(hash(a) & 0xffffu) / 65535.0f; }
+static float rnd(uint32_t a) { return (float)(cli_hash32(a) & 0xffffu) / 65535.0f; }
 static float lerp(float a, float b, float t) { return a + (b - a) * t; }
 #define mixf_ lerp
 static float sstep(float a, float b, float v) { float t = (v - a) / (b - a); t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t; return t * t * (3.0f - 2.0f * t); }

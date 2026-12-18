@@ -74,6 +74,7 @@
 #include "wlrail.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "cliutil.h"
 
 #define MAX_UNDO 32
 #define UNDO_BYTES (768u * 1024u * 1024u)
@@ -1203,31 +1204,6 @@ static uint64_t pix_hash(const struct pix *im)
 
 /* ---- files ------------------------------------------------------------------------------------------------------------------------ */
 
-static uint32_t adler32(const uint8_t *p, size_t n)
-{
-    uint32_t a = 1, b = 0;
-    while (n) {
-        size_t chunk = n < 5552 ? n : 5552;
-        for (size_t i = 0; i < chunk; i++) {
-            a += p[i];
-            b += a;
-        }
-        a %= 65521;
-        b %= 65521;
-        p += chunk;
-        n -= chunk;
-    }
-    return (b << 16) | a;
-}
-
-static void put32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
-}
-
 static bool write_all(FILE *f, const void *p, size_t n)
 {
     return fwrite(p, 1, n, f) == n;
@@ -1278,7 +1254,7 @@ static uint8_t *png_encode(const struct pix *im, size_t *out_len, bool *has_alph
     }
     size_t zn = 0;
     uint8_t *z = lm_deflate_buf(raw, raw_n, 6, &zn);
-    uint32_t ad = adler32(raw, raw_n);
+    uint32_t ad = cli_adler32(raw, raw_n);
     free(raw);
     free(row);
     if (!z)
@@ -1294,17 +1270,17 @@ static uint8_t *png_encode(const struct pix *im, size_t *out_len, bool *has_alph
     memcpy(out, sig, 8);
     o = 8;
     uint8_t ihdr[13];
-    put32(ihdr, (uint32_t)im->w);
-    put32(ihdr + 4, (uint32_t)im->h);
+    cli_put32be(ihdr, (uint32_t)im->w);
+    cli_put32be(ihdr + 4, (uint32_t)im->h);
     ihdr[8] = 8;
     ihdr[9] = alpha ? 6 : 2;
     ihdr[10] = ihdr[11] = ihdr[12] = 0;
     uint8_t chunk[16];
     #define EMIT(type, data, n) do { \
-        put32(out + o, (uint32_t)(n)); memcpy(out + o + 4, type, 4); \
+        cli_put32be(out + o, (uint32_t)(n)); memcpy(out + o + 4, type, 4); \
         if ((n)) memcpy(out + o + 8, data, (n)); \
         uint32_t crc_ = lm_crc32(0, (const uint8_t *)type, 4); crc_ = lm_crc32(crc_, out + o + 8, (n)); \
-        put32(out + o + 8 + (n), crc_); o += 12 + (n); } while (0)
+        cli_put32be(out + o + 8 + (n), crc_); o += 12 + (n); } while (0)
     EMIT("IHDR", ihdr, 13);
     {                                                                   /* IDAT: zlib header, the deflate stream, the adler */
         uint8_t *idat = malloc(zn + 6);
@@ -1316,7 +1292,7 @@ static uint8_t *png_encode(const struct pix *im, size_t *out_len, bool *has_alph
         idat[0] = 0x78;
         idat[1] = 0x9c;
         memcpy(idat + 2, z, zn);
-        put32(idat + 2 + zn, ad);
+        cli_put32be(idat + 2 + zn, ad);
         size_t in = zn + 6;
         uint8_t *grown = realloc(out, o + 12 + in + 12 + 16);
         if (!grown) {
@@ -6947,7 +6923,6 @@ static int help_max_top(const struct hgeo *g)
     return LM_MAX(g_hl_h - g->ch, 0);
 }
 
-
 static void prompt_accept(struct app *a);
 
 static bool paint_name_ok(const char *name)
@@ -7277,7 +7252,6 @@ static void ask_canvas(struct app *a)
     a->anchor_x = a->anchor_y = 1;
     a->canvas_fill_bg = false;
 }
-
 
 /* ---- the open pictures: tabs ------------------------------------------------------------------------------------------------------- */
 
@@ -8485,7 +8459,6 @@ static void ic_new(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlrail_ic_new(w, cx, cy, c, bg);
 }
 
-
 static void ic_ellipse_sel(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     (void)bg;
@@ -8658,7 +8631,6 @@ static void ic_hand(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static const int LEFT_IDS[N_LEFT] = { B_SELECT, B_MOVE, B_PEN, B_RETOUCH, B_ERASER, B_SHAPES, B_FILL, B_GRADIENT, B_TEXT, B_PICK };
 static const int RIGHT_IDS[N_RIGHT] = { B_NEW, B_OPEN, B_SAVE, B_SAVEAS, B_UNDO, B_REDO, B_TRANSFORM, B_FX, B_CROP, B_FIT, B_HELP };
-
 
 static icon_fn tool_icon(enum tool t)
 {

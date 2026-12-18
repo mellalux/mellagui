@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "json.h"
+#include "cliutil.h"
 #include "srvai.h"                      /* the curl settings: the same as the server program's (and aiconf.h) */
 
 #define OUT_MAX (1u << 20)
@@ -181,17 +182,6 @@ void askclaude_free(struct askclaude *c)
 
 /* ---- a move of a board game ---- */
 
-static void add(char *out, size_t n, size_t *k, const char *fmt, ...)
-{
-    if (*k >= n)
-        return;
-    va_list ap;
-    va_start(ap, fmt);
-    int r = vsnprintf(out + *k, n - *k, fmt, ap);
-    va_end(ap);
-    *k += r > 0 ? (size_t)r : 0;
-}
-
 bool askclaude_move_body(const char *model, const char *system, const char *user, const char *const *moves, int n, char *out, size_t size)
 {
     if (n <= 0)
@@ -203,40 +193,19 @@ bool askclaude_move_body(const char *model, const char *system, const char *user
         json_quote(user, quser, ulen);
         json_quote(system, qsys, slen);
         json_quote(model, qmodel, sizeof(qmodel));
-        add(out, size, &k, "{\"model\":%s,\"max_tokens\":16000,%s", qmodel, askclaude_takes_fallbacks(model) ? "\"fallbacks\":\"default\"," : "");
-        add(out, size, &k, "\"output_config\":{\"effort\":\"medium\",\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\",\"properties\":{"
+        cli_addf(out, size, &k, "{\"model\":%s,\"max_tokens\":16000,%s", qmodel, askclaude_takes_fallbacks(model) ? "\"fallbacks\":\"default\"," : "");
+        cli_addf(out, size, &k, "\"output_config\":{\"effort\":\"medium\",\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\",\"properties\":{"
                            "\"move\":{\"type\":\"string\",\"enum\":[");
         for (int i = 0; i < n; i++) {
             json_quote(moves[i], qmove, sizeof(qmove));
-            add(out, size, &k, "%s%s", i ? "," : "", qmove);
+            cli_addf(out, size, &k, "%s%s", i ? "," : "", qmove);
         }
-        add(out, size, &k, "]},\"comment\":{\"type\":\"string\"}},\"required\":[\"move\",\"comment\"],\"additionalProperties\":false}}},"
+        cli_addf(out, size, &k, "]},\"comment\":{\"type\":\"string\"}},\"required\":[\"move\",\"comment\"],\"additionalProperties\":false}}},"
                            "\"system\":%s,\"messages\":[{\"role\":\"user\",\"content\":%s}]}", qsys, quser);
     }
     free(quser);
     free(qsys);
     return ok && k < size;
-}
-
-/* one line of text to show: no control characters, cut between two characters */
-static void one_line(const char *in, char *out, size_t n)
-{
-    size_t k = 0;
-    for (; *in && k + 1 < n; in++) {
-        unsigned char c = (unsigned char)*in;
-        if (c < 32 || c == 127)
-            c = ' ';
-        if (c == ' ' && (k == 0 || out[k - 1] == ' '))
-            continue;
-        out[k++] = (char)c;
-    }
-    if (*in) {
-        while (k > 0 && ((unsigned char)out[k - 1] & 0xC0) == 0x80)
-            k--;
-        if (k > 0 && ((unsigned char)out[k - 1] & 0x80))
-            k--;
-    }
-    out[k] = 0;
 }
 
 int askclaude_move_read(const char *out, const char *const *moves, int n, char *comment, size_t cn, char *err, size_t en)
@@ -260,7 +229,7 @@ int askclaude_move_read(const char *out, const char *const *moves, int n, char *
         if (!strcmp(move, moves[i]))
             found = i;
     if (found >= 0)
-        one_line(json_str(a, "comment", ""), comment, cn);
+        cli_one_line(json_str(a, "comment", ""), comment, cn);
     else
         snprintf(err, en, "%s", "The answer held no legal move.");
     json_free(a);

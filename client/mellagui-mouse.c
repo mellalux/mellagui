@@ -33,6 +33,7 @@
 #include "../src/protocol.h"
 #include "../src/util.h"
 #include "../src/wlc.h"
+#include "cliutil.h"
 
 #define W LM_MOUSE_W
 #define H LM_MOUSE_H
@@ -871,13 +872,6 @@ struct app {
 	double t0, last;
 };
 
-static double now_s(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-}
-
 static void settings_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
 {
 	(void)c;
@@ -925,8 +919,8 @@ static void on_ledges(struct wlwin *w, const char *list)
 static void on_crowd(struct wlwin *w, const char *list)
 {
 	struct app *a = w->data;
-	crowd_set(&a->m, list, (float)(now_s() - a->t0));
-	a->m.now = (float)(now_s() - a->t0);
+	crowd_set(&a->m, list, (float)(cli_now_s() - a->t0));
+	a->m.now = (float)(cli_now_s() - a->t0);
 }
 
 /* The cats' food bowl (client/tombowl.h): where there is food in it, and while the mouse eats the file that makes it less. */
@@ -1094,14 +1088,14 @@ static int run(uint32_t seed)
 	wlc_roundtrip(a.win.c);
 	if (wlwin_open(&a.win, "Mouse", "mellagui.mouse", W, H, W, H) < 0)
 		return 1;
-	a.t0 = a.last = now_s();
+	a.t0 = a.last = cli_now_s();
 	struct sigaction sa = { .sa_handler = on_end };
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
 	int state = -1;
 	double bowl_at = 0.0;
 	while (!g_end && wlwin_step(&a.win, a.screen_off || a.hidden ? 1000 : a.born && a.m.state != M_SIT ? 25 : 60)) {
-		double now = now_s();
+		double now = cli_now_s();
 		float dt = (float)(now - a.last);
 		if (!a.born) {
 			if (a.span < 1.0f)

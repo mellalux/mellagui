@@ -18,6 +18,7 @@
 
 #include "eq.h"
 #include "util.h"
+#include "cliutil.h"
 
 const int eq_freq[EQ_BANDS] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
 
@@ -62,19 +63,6 @@ static void runtime_file(const char *name, char *out, size_t n)
 {
     const char *rt = getenv("XDG_RUNTIME_DIR");
     snprintf(out, n, "%.3000s/%s", rt && *rt ? rt : "/tmp", name);
-}
-
-static void make_dirs(const char *path)
-{
-    char p[PATH_MAX];
-    snprintf(p, sizeof(p), "%s", path);
-    for (char *s = p + 1; *s; s++)
-        if (*s == '/') {
-            *s = 0;
-            mkdir(p, 0700);
-            *s = '/';
-        }
-    mkdir(p, 0700);
 }
 
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -152,7 +140,7 @@ bool eq_save(const struct eq *e)
 {
     char d[PATH_MAX - 64], path[PATH_MAX], tmp[PATH_MAX + 8];
     conf_dir(d, sizeof(d));
-    make_dirs(d);
+    cli_make_dirs(d);
     snprintf(path, sizeof(path), "%s/equalizer.conf", d);
     snprintf(tmp, sizeof(tmp), "%s.new", path);
     FILE *f = fopen(tmp, "w");
@@ -313,7 +301,7 @@ bool eq_user_save(const char *name, const double gain[EQ_BANDS], double preamp, 
     }
     char d[PATH_MAX - 128], path[PATH_MAX], tmp[PATH_MAX + 8];
     user_dir(d, sizeof(d));
-    make_dirs(d);
+    cli_make_dirs(d);
     snprintf(path, sizeof(path), "%s/%s.eq", d, nm);
     snprintf(tmp, sizeof(tmp), "%s.new", path);
     FILE *f = fopen(tmp, "w");

@@ -898,19 +898,10 @@ static void ic_card(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlrail_line(w, cx + 1, cy, cx + 5, cy - 3, 1, c);
 }
 
-static void ic_refresh(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    wlwin_round_fill(w, cx - 7, cy - 7, 14, 14, 7, c);
-    wlwin_round_fill(w, cx - 5, cy - 5, 10, 10, 5, bg);
-    wlwin_fill(w, cx + 1, cy - 8, 8, 7, bg);
-    for (int i = 0; i < 4; i++)
-        wlwin_fill(w, cx + 1 + i, cy - 9 + i, 1, 9 - 2 * i, c);
-}
-
 static void rails(const struct app *a, struct wlrail *L)
 {
     static const char *const tips[B_COUNT] = { "Watchlist  1", "Holdings  2", "Add a stock  A", "Card on the desktop  C", "Fetch again  F5", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_list, ic_pie, ic_add, ic_card, ic_refresh, NULL };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_list, ic_pie, ic_add, ic_card, wlrail_ic_reload, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_purple, lm_theme.btn_green, lm_theme.btn_teal, lm_theme.btn_slate, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_blue_lit, lm_theme.btn_purple_lit, lm_theme.btn_green_lit, lm_theme.btn_teal_lit, lm_theme.btn_slate_lit,
                                      lm_theme.btn_rose_lit };

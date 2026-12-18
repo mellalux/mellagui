@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "json.h"
+#include "cliutil.h"
 
 #define ST_UA "Mozilla/5.0 (X11; Linux x86_64) MellaGUI-stocks/1.0"
 
@@ -53,20 +54,6 @@ static void make_dirs(const char *path)                         /* every folder 
             mkdir(p, 0700);
             *c = '/';
         }
-}
-
-static char *read_all(const char *path, size_t max)
-{
-    FILE *f = fopen(path, "rb");
-    if (!f)
-        return NULL;
-    char *buf = malloc(max + 1);
-    size_t n = buf ? fread(buf, 1, max, f) : 0;
-    fclose(f);
-    if (!buf)
-        return NULL;
-    buf[n] = 0;
-    return buf;
 }
 
 /* A symbol as Yahoo writes them: letters, digits and . - = ^ (no spaces, no slashes: it goes into a URL and a file name). */
@@ -583,7 +570,7 @@ static int fetch_poll(struct st_fetch *f, bool (*check)(const char *))
         return 0;
     f->pid = 0;
     bool ended = (r > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) || (r < 0 && errno == ECHILD);
-    char *text = ended ? read_all(f->tmp, 8u << 20) : NULL;
+    char *text = ended ? cli_read_all(f->tmp, 8u << 20) : NULL;
     bool ok = text && text[0] && (!check || check(text)) && rename(f->tmp, f->out) == 0;
     free(text);
     if (!ok)
@@ -683,7 +670,7 @@ static bool read_sparks(struct stocks *s)
     for (int b = 0; b < batches && b < 4; b++) {
         char path[600];
         spark_path(s, b, path, sizeof(path));
-        char *text = read_all(path, 4u << 20);
+        char *text = cli_read_all(path, 4u << 20);
         if (!text)
             continue;
         static struct st_quote q[ST_BATCH * 2];
@@ -836,7 +823,7 @@ static bool read_chart(struct stocks *s)
     s->chart.n = 0;
     snprintf(s->chart.sym, sizeof(s->chart.sym), "%s", s->want_sym);
     s->chart.range = s->want_range;
-    char *text = mt ? read_all(path, 8u << 20) : NULL;
+    char *text = mt ? cli_read_all(path, 8u << 20) : NULL;
     struct st_meta m;
     if (text && st_parse_chart(text, &s->chart, &m) && m.sym[0]) {
         const struct st_meta *old = st_meta_of(s, m.sym);
@@ -962,7 +949,7 @@ bool st_tick(struct stocks *s, time_t now)
     if (s->f_meta.pid > 0) {
         int r = fetch_poll(&s->f_meta, is_chart);
         if (r > 0) {
-            char *text = read_all(s->f_meta.out, 8u << 20);
+            char *text = cli_read_all(s->f_meta.out, 8u << 20);
             struct st_meta m;
             if (text && st_parse_chart(text, NULL, &m) && m.sym[0]) {
                 m.fetched = now;
@@ -989,7 +976,7 @@ bool st_tick(struct stocks *s, time_t now)
     if (s->f_search.pid > 0) {
         int r = fetch_poll(&s->f_search, is_search);
         if (r != 0) {
-            char *text = r > 0 ? read_all(s->f_search.out, 1u << 20) : NULL;
+            char *text = r > 0 ? cli_read_all(s->f_search.out, 1u << 20) : NULL;
             s->nfound = text ? st_parse_search(text, s->found, ST_FOUND) : 0;
             s->search_failed = !text;
             snprintf(s->query, sizeof(s->query), "%s", s->search_sym);
@@ -1251,7 +1238,7 @@ static pid_t alerts_pid_read(void)
 {
     char p[PATH_MAX];
     alerts_pid_path(p, sizeof(p));
-    char *t = read_all(p, 32);
+    char *t = cli_read_all(p, 32);
     pid_t pid = t ? (pid_t)atol(t) : 0;
     free(t);
     return pid;
@@ -1277,7 +1264,7 @@ int st_alerts_pid(void)
     if (!strstr(cmd, "mellagui-stocks") || !strstr(cmd, "--alerts"))       /* (the pid may be somebody else's by now) */
         return 0;
     snprintf(p, sizeof(p), "/proc/%ld/stat", (long)pid);
-    char *st = read_all(p, 400);
+    char *st = cli_read_all(p, 400);
     const char *rp = st ? strrchr(st, ')') : NULL;
     bool alive = rp && rp[1] == ' ' && rp[2] != 'Z' && rp[2] != 'X';
     free(st);
@@ -1350,20 +1337,6 @@ static void notify_card(const char *title, const char *body)
         waitpid(pid, NULL, 0);
 }
 
-static bool session_alive(void)
-{
-    const char *rt = getenv("XDG_RUNTIME_DIR"), *wd = getenv("WAYLAND_DISPLAY");
-    if (!wd || !*wd)
-        return false;
-    char p[PATH_MAX];
-    if (wd[0] == '/')
-        snprintf(p, sizeof(p), "%s", wd);
-    else
-        snprintf(p, sizeof(p), "%s/%s", rt && *rt ? rt : "/tmp", wd);
-    struct stat st;
-    return stat(p, &st) == 0;
-}
-
 static volatile sig_atomic_t g_alert_stop;
 
 static void alert_term(int sig)
@@ -1390,7 +1363,7 @@ int st_alerts_daemon(void)
     }
     static struct stocks s;
     st_init(&s, 60);
-    while (!g_alert_stop && session_alive() && alerts_pid_read() == getpid()) {
+    while (!g_alert_stop && cli_session_alive() && alerts_pid_read() == getpid()) {
         time_t now = time(NULL);
         st_tick(&s, now);
         fired_read(&s);
@@ -1496,7 +1469,7 @@ int st_selftest(void)
             CHECK(t.n == 5 && t.item[0].qty == 10 && t.item[0].cost == 150 && t.item[0].above == 210 && t.item[0].below == 180 && t.item[1].qty == 0 &&
                   t.item[1].move == 2 && t.item[2].qty == 2 && t.item[2].above == 0 && t.item[4].qty == 3 && t.item[4].above == 0);
             CHECK(st_save(&t));
-            char *saved = read_all(t.conf, 4096);
+            char *saved = cli_read_all(t.conf, 4096);
             CHECK(saved && strstr(saved, "\nAAPL 10 150 above=210 below=180\n") && strstr(saved, "\nLHV1T.TL move=2\n") && strstr(saved, "\nSAP.DE 2 0\n"));
             free(saved);
             time_t now = time(NULL);

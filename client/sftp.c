@@ -1,4 +1,5 @@
 #include "sftp.h"
+#include "cliutil.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -17,25 +18,9 @@ static const char *program(void)
     return e && *e ? e : "sftp";
 }
 
-static bool in_path(const char *prog)
-{
-    if (strchr(prog, '/'))
-        return access(prog, X_OK) == 0;
-    const char *path = getenv("PATH");
-    for (const char *s = path ? path : ""; *s;) {
-        size_t l = strcspn(s, ":");
-        char full[1024];
-        snprintf(full, sizeof(full), "%.*s/%s", (int)(l < 800 ? l : 800), s, prog);
-        if (access(full, X_OK) == 0)
-            return true;
-        s += l + (s[l] ? 1 : 0);
-    }
-    return false;
-}
-
 bool sftp_available(void)
 {
-    return in_path(program()) && (getenv("MELLAGUI_SFTP") || in_path("ssh"));
+    return cli_in_path(program()) && (getenv("MELLAGUI_SFTP") || cli_in_path("ssh"));
 }
 
 bool sftp_name_ok(const char *path)

@@ -41,6 +41,7 @@
 #include "wltext.h"
 #include "wlwin.h"
 #include "img.h"
+#include "cliutil.h"
 
 #define BAR_H 38
 static bool g_fill;                     /* the second row of the toolbar is out */
@@ -980,17 +981,10 @@ static void follow(struct app *a, const struct link *l)
 
 /* ---- a few words at the bottom of the window ----------------------------------------------------------------------- */
 
-static double now_s(void)
-{
-	struct timespec ts;
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-}
-
 static void toast(struct app *a, const char *fmt, const char *what)
 {
 	snprintf(a->toast, sizeof(a->toast), fmt, what);
-	a->toast_until = now_s() + 3.5;
+	a->toast_until = cli_now_s() + 3.5;
 	a->win.redraw = true;
 }
 
@@ -1424,7 +1418,6 @@ static void save_start(struct app *a)
 		toast(a, "gs could not be started%s", "");
 	}
 }
-
 
 static void save_done(struct app *a, bool ok)
 {
@@ -2651,7 +2644,7 @@ int main(int argc, char **argv)
 				save_done(&a, r == 1);
 			}
 		}
-		if (a.toast[0] && now_s() > a.toast_until) {
+		if (a.toast[0] && cli_now_s() > a.toast_until) {
 			a.toast[0] = 0;
 			a.win.redraw = true;
 		}

@@ -27,7 +27,7 @@ static void copy(char *dst, size_t n, const char *src)
 
 /* Runs a program (argv[0] looked up in PATH), its output (stdout and stderr) into out; time limit in ms; returns the exit status, -1 when it
  * could not run, -2 on a timeout. LC_ALL=C so that the messages are the English ones. */
-static int run_cmd(char *const argv[], char *out, size_t n, int timeout_ms)
+int bt_run_cmd(char *const argv[], char *out, size_t n, int timeout_ms)
 {
     int pfd[2];
     if (out && n)
@@ -181,7 +181,7 @@ int btctl(char *out, size_t n, int timeout_ms, ...)
         argv[k++] = (char *)a;
     va_end(ap);
     argv[k] = NULL;
-    int rc = run_cmd(argv, out, n, timeout_ms);
+    int rc = bt_run_cmd(argv, out, n, timeout_ms);
     if (out && n)
         bt_strip(out);
     return rc;

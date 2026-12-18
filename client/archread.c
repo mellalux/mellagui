@@ -3,6 +3,7 @@
 #include "../src/img.h"
 #include "decomp.h"
 #include "zstddec.h"
+#include "cliutil.h"
 
 #include <fcntl.h>
 #include <stdbool.h>
@@ -80,21 +81,6 @@ static const uint16_t cp437_high[128] = {
     0x2261, 0x00b1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00f7, 0x2248, 0x00b0, 0x2219, 0x00b7, 0x221a, 0x207f, 0x00b2, 0x25a0, 0x00a0,
 };
 
-static bool valid_utf8(const uint8_t *p, size_t n)
-{
-    for (size_t i = 0; i < n;) {
-        uint8_t c = p[i];
-        size_t k = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
-        if (!k || i + k > n)
-            return false;
-        for (size_t j = 1; j < k; j++)
-            if ((p[i + j] & 0xc0) != 0x80)
-                return false;
-        i += k;
-    }
-    return true;
-}
-
 /* A name for display: UTF-8 as it is (or the DOS code page 437 when `dos` and it is not UTF-8), control characters as ?. */
 static char *clean_name(const uint8_t *p, size_t n, bool dos)
 {
@@ -102,7 +88,7 @@ static char *clean_name(const uint8_t *p, size_t n, bool dos)
     char *s = malloc(cap);
     if (!s)
         return NULL;
-    bool as_dos = dos && !valid_utf8(p, n);
+    bool as_dos = dos && !cli_valid_utf8(p, n);
     for (size_t i = 0; i < n && o + 4 < cap; i++) {
         unsigned char c = p[i];
         if (as_dos && c >= 0x80)
@@ -122,27 +108,13 @@ char *arc_clean_name(const unsigned char *p, size_t n, int dos)
     return clean_name(p, n, dos);
 }
 
-static void civil_from_days(long z, int *y, int *m, int *d)
-{
-    z += 719468;
-    long era = (z >= 0 ? z : z - 146096) / 146097;
-    unsigned doe = (unsigned)(z - era * 146097);
-    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    long yy = (long)yoe + era * 400;
-    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    unsigned mp = (5 * doy + 2) / 153;
-    *d = (int)(doy - (153 * mp + 2) / 5 + 1);
-    *m = (int)(mp < 10 ? mp + 3 : mp - 9);
-    *y = (int)(yy + (*m <= 2));
-}
-
 static char *unix_time_text(int64_t t)
 {
     char o[48];
     if (t <= 0 || t > 253402300799LL)
         return strdup("");
     int y, m, d;
-    civil_from_days((long)(t / 86400), &y, &m, &d);
+    cli_civil_from_days((long)(t / 86400), &y, &m, &d);
     long sod = (long)(t % 86400);
     snprintf(o, sizeof(o), "%04d-%02d-%02d %02d:%02d", y, m, d, (int)(sod / 3600), (int)(sod / 60 % 60));
     return strdup(o);
@@ -537,7 +509,6 @@ static int gz_list(int fd, uint64_t fsize, const char *path, int max, struct arc
     free(out);
     return 0;
 }
-
 
 /* ---- xz, bzip2, zstd (a single file, or a TAR inside), and the formats that carry such streams: ar / .deb, .rpm (cpio), 7z ---- */
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }

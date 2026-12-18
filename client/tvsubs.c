@@ -178,7 +178,7 @@ int tvsubs_parse_vtt(const char *text, double pdt, struct tv_cue *out, int max)
 {
     double local = 0, mpegts = -1;
     int n = 0;
-    struct tv_cue cur;
+    struct tv_cue cur = { 0 };             /* (a blank line may come before any cue, as after the header) */
     bool in_cue = false, skip_block = false;
     for (const char *s = text; s;) {
         const char *e = strchr(s, '\n');

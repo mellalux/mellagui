@@ -39,6 +39,7 @@
 #include "wlrail.h"
 #include "wlsbar.h"
 #include "wlwin.h"
+#include "cliutil.h"
 
 #define STAT_H 24
 #define LABEL 18                                            /* the room for the file letters and rank numbers */
@@ -334,17 +335,6 @@ static const char SYSTEM_PROMPT[] =
     "With the move, write a comment to your opponent: one short, friendly sentence in English (at most 120 characters) about the position or your "
     "idea. Plain text, no emoji.";
 
-static void add(char *out, size_t n, size_t *k, const char *fmt, ...)
-{
-    if (*k >= n)
-        return;
-    va_list ap;
-    va_start(ap, fmt);
-    int r = vsnprintf(out + *k, n - *k, fmt, ap);
-    va_end(ap);
-    *k += r > 0 ? (size_t)r : 0;
-}
-
 /* the legal moves as text; `names` gets them, returns how many */
 static int claude_moves(const struct dr_pos *p, struct dr_move *legal, char names[DR_MAX_MOVES][64])
 {
@@ -359,20 +349,20 @@ static void claude_text(const struct dr_game *g, char *user, size_t size)
     size_t u = 0;
     char fen[256];
     dr_fen(&g->pos, fen, sizeof(fen));
-    add(user, size, &u, "You play %s. It is your move.\nPosition: %s\nBoard (w = white man, W = white king, b = black man, B = black king; White moves up):\n"
+    cli_addf(user, size, &u, "You play %s. It is your move.\nPosition: %s\nBoard (w = white man, W = white king, b = black man, B = black king; White moves up):\n"
         "  a b c d e f g h\n", g->pos.side == DR_WHITE ? "White" : "Black", fen);
     for (int r = 7; r >= 0; r--) {
-        add(user, size, &u, "%d", r + 1);
+        cli_addf(user, size, &u, "%d", r + 1);
         for (int f = 0; f < 8; f++) {
             int s = dr_square(f, r);
-            add(user, size, &u, " %c", s < 0 ? ' ' : ".wWbB"[dr_at(&g->pos, s)]);
+            cli_addf(user, size, &u, " %c", s < 0 ? ' ' : ".wWbB"[dr_at(&g->pos, s)]);
         }
-        add(user, size, &u, "\n");
+        cli_addf(user, size, &u, "\n");
     }
-    add(user, size, &u, "Moves of the game so far:");
+    cli_addf(user, size, &u, "Moves of the game so far:");
     for (int i = g->n > 80 ? g->n - 80 : 0; i < g->n; i++)
-        add(user, size, &u, " %s", g->ply[i].text);
-    add(user, size, &u, "%s\nThe legal moves you may choose from are in the answer's schema%s.\n", g->n ? "" : " none yet",
+        cli_addf(user, size, &u, " %s", g->ply[i].text);
+    cli_addf(user, size, &u, "%s\nThe legal moves you may choose from are in the answer's schema%s.\n", g->n ? "" : " none yet",
         dr_can_capture(&g->pos, g->pos.side) ? " (all of them are captures)" : "");
 }
 

@@ -23,26 +23,12 @@
 #include "smtp.h"
 #include "mailoauth.h"
 #include "util.h"
+#include "cliutil.h"
 
 #define SMTP_IDLE_MS 60000
 #define SMTP_OPEN_MS 40000
 
 enum { ST_GREET, ST_EHLO, ST_AUTH, ST_AUTH_USER, ST_AUTH_PASS, ST_FROM, ST_RCPT, ST_DATA, ST_BODY, ST_QUIT };
-
-static bool grow(char **b, size_t *cap, size_t need)
-{
-    if (need <= *cap)
-        return true;
-    size_t nc = *cap ? *cap : 4096;
-    while (nc < need)
-        nc *= 2;
-    char *nb = realloc(*b, nc);
-    if (!nb)
-        return false;
-    *b = nb;
-    *cap = nc;
-    return true;
-}
 
 static void wipe(char **p)
 {
@@ -85,7 +71,7 @@ static void put(struct smtp *s, const char *d, size_t n)
 {
     if (s->wfd < 0 && s->rfd < 0)
         return;
-    if (grow(&s->wbuf, &s->wcap, s->wlen + n)) {
+    if (cli_buf_grow(&s->wbuf, &s->wcap, s->wlen + n)) {
         memcpy(s->wbuf + s->wlen, d, n);
         s->wlen += n;
     }
@@ -477,7 +463,7 @@ bool smtp_pump(struct smtp *s)
         if (r > 0) {
             changed = true;
             s->last_io_ms = lm_mono_ms();
-            if (s->rlen + (size_t)r > (1u << 20) || !grow(&s->rbuf, &s->rcap, s->rlen + (size_t)r + 1)) {
+            if (s->rlen + (size_t)r > (1u << 20) || !cli_buf_grow(&s->rbuf, &s->rcap, s->rlen + (size_t)r + 1)) {
                 fail(s, "The server sent too much");
                 return true;
             }

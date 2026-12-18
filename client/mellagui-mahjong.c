@@ -38,6 +38,7 @@
 #include "wlcard.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "cliutil.h"
 
 /* ================================================================ the rules (no display needed) ================================================================ */
 
@@ -762,8 +763,6 @@ static void new_game(struct app *a, uint32_t seed, int shape)
     a->win.redraw = true;
 }
 
-static uint32_t fresh_seed(void);
-
 /* the player chose it: the next window opens with this layout too */
 static void new_game_of(struct app *a, int shape)
 {
@@ -771,14 +770,7 @@ static void new_game_of(struct app *a, int shape)
         a->st.shape = shape;
         stats_save(&a->st);
     }
-    new_game(a, fresh_seed(), shape);
-}
-
-static uint32_t fresh_seed(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    return (uint32_t)(ts.tv_nsec ^ (uint32_t)ts.tv_sec * 2654435761u ^ (uint32_t)getpid() << 7) % 1000000u + 1u;
+    new_game(a, cli_fresh_seed(), shape);
 }
 
 /* ---- the geometry ---- */
@@ -975,24 +967,6 @@ static void ic_new(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlrail_ic_new(w, cx, cy, c, bg);
 }
 
-static void ic_undo(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    wlwin_fill(w, cx - 4, cy - 5, 9, 2, c);
-    wlrail_line(w, cx + 5, cy - 4, cx + 7, cy + 1, 2, c);
-    wlrail_line(w, cx + 7, cy + 1, cx + 3, cy + 5, 2, c);
-    wlrail_line(w, cx - 4, cy - 4, cx - 1, cy - 8, 2, c);
-    wlrail_line(w, cx - 4, cy - 4, cx - 1, cy, 2, c);
-}
-
-static void ic_hint(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    wlwin_round_fill(w, cx - 5, cy - 8, 10, 10, 5, c);                  /* a bulb */
-    wlwin_fill(w, cx - 3, cy + 2, 6, 2, c);
-    wlwin_fill(w, cx - 2, cy + 5, 4, 2, c);
-}
-
 static void ic_shuffle(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     (void)bg;
@@ -1023,7 +997,7 @@ static void ic_layout(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 static void rails(const struct app *a, struct wlrail *L)
 {
     static const char *const tips[B_COUNT] = { "New game  N", "Layout  L", "Take a pair back  U", "Show a pair  H", "Mix the tiles  S", "Dim blocked tiles  D", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_new, ic_layout, ic_undo, ic_hint, ic_shuffle, ic_dim, NULL };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_new, ic_layout, wlrail_ic_undo, wlrail_ic_hint, ic_shuffle, ic_dim, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_green, lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_purple, lm_theme.btn_blue, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_green_lit, lm_theme.btn_blue_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_purple_lit, lm_theme.btn_blue_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));
@@ -1226,7 +1200,7 @@ static void press_button(struct app *a, int i)
         if (a->g.moves > 0 && !a->won)
             open_prompt(a, P_NEW);
         else
-            new_game(a, fresh_seed(), a->g.shape);
+            new_game(a, cli_fresh_seed(), a->g.shape);
         break;
     case B_LAYOUT: layout_menu(a); break;
     case B_UNDO: do_undo(a); break;
@@ -1563,7 +1537,7 @@ int main(int argc, char **argv)
         if (!game_pairs(&a.g, NULL, NULL))
             open_prompt(&a, P_STUCK);
     } else {
-        new_game(&a, seed ? seed : fresh_seed(), shape >= 0 ? shape : a.st.shape);
+        new_game(&a, seed ? seed : cli_fresh_seed(), shape >= 0 ? shape : a.st.shape);
     }
     if (setup) {                                            /* for the tests: a few tiles of the first row only */
         memset(a.g.on, 0, sizeof(a.g.on));

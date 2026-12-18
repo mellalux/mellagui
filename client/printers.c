@@ -249,9 +249,10 @@ int pr_parse_jobs(const char *o, const char *only, struct pr_job *out, int max)
         size_t l = strcspn(s, "\n");
         snprintf(line, sizeof(line), "%.*s", (int)(l < sizeof(line) - 1 ? l : sizeof(line) - 1), s);
         s += l + (s[l] ? 1 : 0);
+        _Static_assert(sizeof(out[0].id) == 76, "the width in the format below");
         char id[sizeof(out[0].id)], user[32], size[16], when[48] = "";
         int pos = 0;
-        if (sscanf(line, "%79s %31s %15s %n", id, user, size, &pos) < 3)
+        if (sscanf(line, "%75s %31s %15s %n", id, user, size, &pos) < 3)
             continue;
         char *dash = strrchr(id, '-');
         if (!dash || dash == id || !isdigit((unsigned char)dash[1]))

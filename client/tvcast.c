@@ -34,13 +34,6 @@
 #define VOLUME_MS 120                   /* a dragged slider sends the volume this often at most */
 #define MSG_MAX (1 << 20)
 
-static int64_t clock_ms(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-}
-
 /* ================================================================ looking for the devices ================================================================ */
 
 /* a name from the network goes into menus: no control characters, no leading mark of a menu entry */
@@ -78,9 +71,9 @@ static void ask_name(uint32_t host, const char *ip, char *out, size_t n)
     int rn = snprintf(req, sizeof(req), "GET /setup/eureka_info HTTP/1.1\r\nHost: %s:8008\r\nConnection: close\r\n\r\n", ip);
     if (poll(&p, 1, 1500) == 1 && send(fd, req, (size_t)rn, MSG_NOSIGNAL) == rn) {
         size_t got = 0;
-        int64_t end = clock_ms() + 2500;
+        int64_t end = lm_mono_ms() + 2500;
         p.events = POLLIN;
-        while (got < sizeof(buf) - 1 && clock_ms() < end && poll(&p, 1, (int)LM_MAX(1, end - clock_ms())) == 1) {
+        while (got < sizeof(buf) - 1 && lm_mono_ms() < end && poll(&p, 1, (int)LM_MAX(1, end - lm_mono_ms())) == 1) {
             ssize_t r = read(fd, buf + got, sizeof(buf) - 1 - got);
             if (r <= 0)
                 break;
@@ -139,9 +132,9 @@ static void scan(int out)
             p[h] = (struct pollfd){ .fd = host == self[k] ? -1 : tcp_start(host, 8009), .events = POLLOUT };
             left += p[h].fd >= 0;
         }
-        int64_t end = clock_ms() + 1500;
-        while (left > 0 && clock_ms() < end) {
-            if (poll(p, 254, (int)LM_MAX(1, end - clock_ms())) <= 0)
+        int64_t end = lm_mono_ms() + 1500;
+        while (left > 0 && lm_mono_ms() < end) {
+            if (poll(p, 254, (int)LM_MAX(1, end - lm_mono_ms())) <= 0)
                 continue;
             for (int h = 0; h < 254; h++) {
                 if (p[h].fd < 0 || !p[h].revents)
@@ -623,10 +616,10 @@ void tvcast_close(struct tvcast *c)
         return;
     if (c->pid && c->ours && c->session[0]) {
         send_stop(c);
-        int64_t end = clock_ms() + 1000;                    /* until the device has answered, or a second has passed */
-        while (flush_out(c) && clock_ms() < end) {
+        int64_t end = lm_mono_ms() + 1000;                    /* until the device has answered, or a second has passed */
+        while (flush_out(c) && lm_mono_ms() < end) {
             struct pollfd p = { .fd = c->fd, .events = (short)(POLLIN | (c->out_len ? POLLOUT : 0)) };
-            if (poll(&p, 1, (int)LM_MAX(1, end - clock_ms())) <= 0)
+            if (poll(&p, 1, (int)LM_MAX(1, end - lm_mono_ms())) <= 0)
                 break;
             if (p.revents & (POLLIN | POLLHUP | POLLERR)) {
                 char b[2048];
@@ -722,7 +715,7 @@ void tvcast_set_volume(struct tvcast *c, int percent)
 {
     c->vol_want = LM_CLAMP(percent, 0, 100);
     if (!c->pid)
-        line_open(c, clock_ms());
+        line_open(c, lm_mono_ms());
     if (c->muted)
         tvcast_set_muted(c, false);
     c->changed = true;
@@ -730,7 +723,7 @@ void tvcast_set_volume(struct tvcast *c, int percent)
 
 void tvcast_set_muted(struct tvcast *c, bool muted)
 {
-    if (!c->pid && !line_open(c, clock_ms()))
+    if (!c->pid && !line_open(c, lm_mono_ms()))
         return;
     char j[128];
     snprintf(j, sizeof(j), "{\"type\":\"SET_VOLUME\",\"volume\":{\"muted\":%s},\"requestId\":%d}", muted ? "true" : "false", ++c->req);

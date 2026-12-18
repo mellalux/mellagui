@@ -38,6 +38,7 @@
 #include "wlcard.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "cliutil.h"
 
 #define LEVEL_CLAUDE (RV_LEVELS + 1)
 #define COMMENT_MAX 200
@@ -54,17 +55,6 @@ static const char SYSTEM_PROMPT[] =
     "turned back. With the move, write a comment to your opponent: one short, friendly sentence in English (at most 120 characters) about the "
     "position or your idea. Plain text, no emoji.";
 
-static void app_text(char *out, size_t n, size_t *k, const char *fmt, ...)
-{
-    if (*k >= n)
-        return;
-    va_list ap;
-    va_start(ap, fmt);
-    int r = vsnprintf(out + *k, n - *k, fmt, ap);
-    va_end(ap);
-    *k += r > 0 ? (size_t)r : 0;
-}
-
 /* the request's JSON for the side to move; false without a legal move or room */
 static bool claude_body(const char *model, const struct rv_pos *p, const uint8_t *moves, int nmoves, char *out, size_t n)
 {
@@ -73,63 +63,42 @@ static bool claude_body(const char *model, const struct rv_pos *p, const uint8_t
         return false;
     char user[2048], quser[4096], qsys[1024], qmodel[128], name[3];
     size_t u = 0;
-    app_text(user, sizeof(user), &u, "You play %s (%c). It is your move.\nBoard (X = Black, O = White; row 1 is at the top):\n  a b c d e f g h\n",
+    cli_addf(user, sizeof(user), &u, "You play %s (%c). It is your move.\nBoard (X = Black, O = White; row 1 is at the top):\n  a b c d e f g h\n",
              p->side == RV_BLACK ? "Black" : "White", p->side == RV_BLACK ? 'X' : 'O');
     for (int r = 0; r < 8; r++) {
-        app_text(user, sizeof(user), &u, "%d", r + 1);
+        cli_addf(user, sizeof(user), &u, "%d", r + 1);
         for (int f = 0; f < 8; f++) {
             uint64_t b = 1ull << (r * 8 + f);
-            app_text(user, sizeof(user), &u, " %c", p->disc[RV_BLACK] & b ? 'X' : p->disc[RV_WHITE] & b ? 'O' : '.');
+            cli_addf(user, sizeof(user), &u, " %c", p->disc[RV_BLACK] & b ? 'X' : p->disc[RV_WHITE] & b ? 'O' : '.');
         }
-        app_text(user, sizeof(user), &u, "\n");
+        cli_addf(user, sizeof(user), &u, "\n");
     }
-    app_text(user, sizeof(user), &u, "Discs: Black %d, White %d.\nMoves of the game so far (Black began):", rv_count(p, RV_BLACK), rv_count(p, RV_WHITE));
+    cli_addf(user, sizeof(user), &u, "Discs: Black %d, White %d.\nMoves of the game so far (Black began):", rv_count(p, RV_BLACK), rv_count(p, RV_WHITE));
     for (int i = 0; i < nmoves; i++) {
         rv_name(moves[i], name);
-        app_text(user, sizeof(user), &u, " %s", name);
+        cli_addf(user, sizeof(user), &u, " %s", name);
     }
-    app_text(user, sizeof(user), &u, "%s\nYour legal moves (with the number of discs each turns over):", nmoves ? "" : " none yet");
+    cli_addf(user, sizeof(user), &u, "%s\nYour legal moves (with the number of discs each turns over):", nmoves ? "" : " none yet");
     for (uint64_t m = legal; m; m &= m - 1) {
         int sq = __builtin_ctzll(m);
         rv_name(sq, name);
-        app_text(user, sizeof(user), &u, " %s (%d)", name, __builtin_popcountll(rv_flips(p, sq)));
+        cli_addf(user, sizeof(user), &u, " %s (%d)", name, __builtin_popcountll(rv_flips(p, sq)));
     }
-    app_text(user, sizeof(user), &u, "\n");
+    cli_addf(user, sizeof(user), &u, "\n");
     json_quote(user, quser, sizeof(quser));
     json_quote(SYSTEM_PROMPT, qsys, sizeof(qsys));
     json_quote(model, qmodel, sizeof(qmodel));
     size_t k = 0;
-    app_text(out, n, &k, "{\"model\":%s,\"max_tokens\":16000,%s", qmodel, askclaude_takes_fallbacks(model) ? "\"fallbacks\":\"default\"," : "");
-    app_text(out, n, &k, "\"output_config\":{\"effort\":\"medium\",\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\",\"properties\":{"
+    cli_addf(out, n, &k, "{\"model\":%s,\"max_tokens\":16000,%s", qmodel, askclaude_takes_fallbacks(model) ? "\"fallbacks\":\"default\"," : "");
+    cli_addf(out, n, &k, "\"output_config\":{\"effort\":\"medium\",\"format\":{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\",\"properties\":{"
                          "\"move\":{\"type\":\"string\",\"enum\":[");
     for (uint64_t m = legal; m; m &= m - 1) {
         rv_name(__builtin_ctzll(m), name);
-        app_text(out, n, &k, "%s\"%s\"", m == legal ? "" : ",", name);
+        cli_addf(out, n, &k, "%s\"%s\"", m == legal ? "" : ",", name);
     }
-    app_text(out, n, &k, "]},\"comment\":{\"type\":\"string\"}},\"required\":[\"move\",\"comment\"],\"additionalProperties\":false}}},"
+    cli_addf(out, n, &k, "]},\"comment\":{\"type\":\"string\"}},\"required\":[\"move\",\"comment\"],\"additionalProperties\":false}}},"
                          "\"system\":%s,\"messages\":[{\"role\":\"user\",\"content\":%s}]}", qsys, quser);
     return k < n;
-}
-
-/* one line of text to show: no control characters, cut between two characters */
-static void one_line(const char *in, char *out, size_t n)
-{
-    size_t k = 0;
-    for (; *in && k + 1 < n; in++) {
-        unsigned char c = (unsigned char)*in;
-        if (c < 32 || c == 127)
-            c = ' ';
-        if (c == ' ' && (k == 0 || out[k - 1] == ' '))
-            continue;
-        out[k++] = (char)c;
-    }
-    if (*in) {
-        while (k > 0 && ((unsigned char)out[k - 1] & 0xC0) == 0x80)
-            k--;
-        if (k > 0 && ((unsigned char)out[k - 1] & 0x80))
-            k--;
-    }
-    out[k] = 0;
 }
 
 /* reads what curl printed: the square of a legal move of `p` and the comment, else -1 and a short reason */
@@ -152,7 +121,7 @@ static int claude_read(const char *out, const struct rv_pos *p, char *comment, s
     if (!rv_flips(p, sq))
         sq = -1;
     if (sq >= 0)
-        one_line(json_str(a, "comment", ""), comment, cn);
+        cli_one_line(json_str(a, "comment", ""), comment, cn);
     json_free(a);
     if (sq < 0)
         snprintf(err, en, "%s", "The answer held no legal move.");
@@ -754,24 +723,6 @@ static void ic_level(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
         wlwin_fill(w, cx - 8 + k * 6, cy + 3 - k * 5, 4, 4 + k * 5, c);
 }
 
-static void ic_undo(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    wlwin_fill(w, cx - 4, cy - 5, 9, 2, c);
-    wlrail_line(w, cx + 5, cy - 4, cx + 7, cy + 1, 2, c);
-    wlrail_line(w, cx + 7, cy + 1, cx + 3, cy + 5, 2, c);
-    wlrail_line(w, cx - 4, cy - 4, cx - 1, cy - 8, 2, c);
-    wlrail_line(w, cx - 4, cy - 4, cx - 1, cy, 2, c);
-}
-
-static void ic_hint(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    wlwin_round_fill(w, cx - 5, cy - 8, 10, 10, 5, c);
-    wlwin_fill(w, cx - 3, cy + 2, 6, 2, c);
-    wlwin_fill(w, cx - 2, cy + 5, 4, 2, c);
-}
-
 static void ic_moves(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     (void)bg;
@@ -783,7 +734,7 @@ static void ic_moves(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 static void rails(const struct app *a, struct wlrail *L)
 {
     static const char *const tips[B_COUNT] = { "New game  N", "Opponent  L", "Take your move back  U", "Show a good move  H", "Mark where you may play  M", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_new, ic_level, ic_undo, ic_hint, ic_moves, NULL };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_new, ic_level, wlrail_ic_undo, wlrail_ic_hint, ic_moves, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_green, lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_purple, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_green_lit, lm_theme.btn_blue_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_purple_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));
@@ -919,11 +870,11 @@ static void level_menu(struct app *a)
     for (int l = 0; l <= LEVEL_CLAUDE; l++) {
         const char *mark = l == a->level ? "  \xe2\x80\xa2" : "";
         if (l == 0)
-            app_text(t, sizeof(t), &k, "Two players%s", mark);
+            cli_addf(t, sizeof(t), &k, "Two players%s", mark);
         else if (l == LEVEL_CLAUDE)
-            app_text(t, sizeof(t), &k, "\n%s%s", aiconf_ready() ? "Claude (AI)" : "~Claude (AI) - see Settings > Assistant", mark);
+            cli_addf(t, sizeof(t), &k, "\n%s%s", aiconf_ready() ? "Claude (AI)" : "~Claude (AI) - see Settings > Assistant", mark);
         else
-            app_text(t, sizeof(t), &k, "\n%d   %s%s", l, rv_level_name(l), mark);
+            cli_addf(t, sizeof(t), &k, "\n%d   %s%s", l, rv_level_name(l), mark);
     }
     if (!wlwin_menu(&a->win, t))
         set_level(a, (a->level + 1) % (aiconf_ready() ? LEVEL_CLAUDE + 1 : LEVEL_CLAUDE));

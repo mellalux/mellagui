@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "sftp.h"
+#include "cliutil.h"
 
 /* libsmbclient's own: the simple calls (libsmbclient.h) */
 struct smbc_dirent {
@@ -234,19 +235,6 @@ void smbfs_join(const struct smbfs_where *w, char *out, size_t n)
         snprintf(out, n, "smb://%s%s%s%s/%s%s%s", w->user, w->user[0] ? "@" : "", w->host, port, w->share, w->path[0] ? "/" : "", w->path);
 }
 
-static void encode(const char *s, char *out, size_t cap, bool slashes)
-{
-    size_t n = 0;
-    for (; *s && n + 4 < cap; s++) {
-        unsigned char c = (unsigned char)*s;
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_' || c == '~' || (slashes && c == '/'))
-            out[n++] = (char)c;
-        else
-            n += (size_t)snprintf(out + n, cap - n, "%%%02X", c);
-    }
-    out[n] = 0;
-}
-
 /* the library's address of ours (no user in it: that goes through auth()); g_user is set for the call */
 static bool lib_url(const char *url, char *out, size_t n)
 {
@@ -254,9 +242,9 @@ static bool lib_url(const char *url, char *out, size_t n)
     if (!smbfs_split(url, &w))
         return false;
     char host[400], share[800], path[3 * PATH_MAX];
-    encode(w.host, host, sizeof(host), false);
-    encode(w.share, share, sizeof(share), false);
-    encode(w.path, path, sizeof(path), true);
+    cli_url_encode(w.host, host, sizeof(host), false);
+    cli_url_encode(w.share, share, sizeof(share), false);
+    cli_url_encode(w.path, path, sizeof(path), true);
     char port[16] = "";
     if (w.port)
         snprintf(port, sizeof(port), ":%d", w.port);
@@ -344,7 +332,7 @@ int smbfs_list(const char *url, struct smbfs_ent **out, int *n, char *err, size_
         if (e->dir)
             continue;
         char name[800];
-        encode(e->name, name, sizeof(name), false);
+        cli_url_encode(e->name, name, sizeof(name), false);
         u[ul] = 0;
         if (ul + 1 + strlen(name) >= sizeof(u))
             continue;
@@ -359,7 +347,6 @@ int smbfs_list(const char *url, struct smbfs_ent **out, int *n, char *err, size_
     }
     return SMBFS_OK;
 }
-
 
 /* ---- SSH servers: one `ssh -s HOST sftp`, the SFTP protocol version 3 ---- */
 

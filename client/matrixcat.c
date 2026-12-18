@@ -1,6 +1,7 @@
 /* matrixcat: Tom, the cat on the floor of the Matrix room. See matrixcat.h. */
 #pragma GCC optimize("O3", "fast-math")
 #include "matrixcat.h"
+#include "cliutil.h"
 
 #include <math.h>
 #include <string.h>
@@ -17,17 +18,7 @@
 
 enum { P_BODY, P_BELLY, P_PAW, P_TAIL, P_SKULL, P_MUZZLE, P_EAR, P_NOSE };
 
-static uint32_t h32(uint32_t a)
-{
-    a ^= a >> 16;
-    a *= 0x7feb352du;
-    a ^= a >> 15;
-    a *= 0x846ca68bu;
-    a ^= a >> 16;
-    return a;
-}
-
-static float frand(uint32_t a) { return (float)(h32(a) & 0xffffu) / 65535.0f; }
+static float frand(uint32_t a) { return (float)(cli_hash32(a) & 0xffffu) / 65535.0f; }
 static float sat(float v) { return v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
 static float sstep(float a, float b, float v) { float t = sat((v - a) / (b - a)); return t * t * (3.0f - 2.0f * t); }
 static float mixf(float a, float b, float t) { return a + (b - a) * t; }
@@ -384,7 +375,7 @@ static void episode(uint32_t h, float remaining, struct pt *cur)
         put(K_SIT, P, P, 4.0f + 8.0f * frand(h + 3u), -1);
     } else if (kind == 2) {                                             /* stands up and hops on the spot, once to three times */
         put(K_STAND, P, P, 2.5f, -1);
-        for (int i = 0, n = 1 + (int)(h32(h + 11u) % 3u); i < n; i++)
+        for (int i = 0, n = 1 + (int)(cli_hash32(h + 11u) % 3u); i < n; i++)
             put(K_JUMP, P, P, 1.6f, -1);
         put(K_SITDOWN, P, P, 3.0f, -1);
         put(K_SIT, P, P, sit, -1);
@@ -406,7 +397,7 @@ static void build_cycle(int c)
     g_acc = 0.0f;
     struct pt cur = g_end;
     if (c == 0 && g_seed != 0) {                                        /* a day of its own: he starts somewhere in the area, sitting, and gets up after a while */
-        uint32_t h = h32(g_seed * 2246822519u + 5u);
+        uint32_t h = cli_hash32(g_seed * 2246822519u + 5u);
         cur = k_home;
         for (uint32_t k = 0; k < 40; k++) {                             /* (facing into the area, with room to walk: not a wall) */
             float z = -4.3f + 9.0f * frand(h + k * 11u + 1u), lim = 3.5f, x = (frand(h + k * 11u + 2u) * 2.0f - 1.0f) * lim;
@@ -442,7 +433,7 @@ static void build_cycle(int c)
         int n0 = g_nseg, p0 = g_npath;
         float a0 = g_acc;
         struct pt c0 = cur;
-        episode(h32((uint32_t)c * 2654435761u + (uint32_t)ep * 40503u + 99u + g_seed * 0x9e3779b9u), remaining, &cur);
+        episode(cli_hash32((uint32_t)c * 2654435761u + (uint32_t)ep * 40503u + 99u + g_seed * 0x9e3779b9u), remaining, &cur);
         if (g_acc > CYCLE_LEN) {                                        /* does not fit: undo it, and a short one at the end instead */
             g_nseg = n0; g_npath = p0; g_acc = a0; cur = c0;
             break;
@@ -559,7 +550,7 @@ struct hang { float yaw, pitch, roll; };
 /* Where the head points in segment k: 0 and 1 ahead (a little off), 2 left, 3 right, 4..6 at the camera (`cam_yaw` / `cam_pitch` = the way to it, from the neck), 7 down. */
 static struct hang target(uint32_t k, float cam_yaw, float cam_pitch)
 {
-    uint32_t h = h32(k * 2654435761u + 11u);
+    uint32_t h = cli_hash32(k * 2654435761u + 11u);
     float mag = 0.55f + 0.5f * (float)((h >> 8) % 100) / 100.0f, side = (h & 0x10000u) ? 1.0f : -1.0f;
     struct hang a = { 0, 0, 0 };
     switch (h % 8) {
@@ -1069,7 +1060,7 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             for (int i = 0; i < 8; i++)
                 lieP[i][0] = lieP[i][1] = lieP[i][2] = lieP[i][3] = 0.0f;
             for (int e = 0; e < 2; e++) {
-                uint32_t h = h32((k0 + (uint32_t)e) * 2654435761u + 4242u);
+                uint32_t h = cli_hash32((k0 + (uint32_t)e) * 2654435761u + 4242u);
                 float side = (h & 1u) ? 1.0f : -1.0f, curl = 0.5f + 2.8f * frand(h + 1u), outw = 0.25f + 0.7f * frand(h + 2u), lift = 0.05f * frand(h + 3u);
                 float wgt = e ? blend : 1.0f - blend, psi = 3.14159265f - side * outw, px = side * 0.09f, pz = -0.24f;
                 static const float rad[8] = { 0.060f, 0.062f, 0.062f, 0.059f, 0.054f, 0.048f, 0.042f, 0.034f };
@@ -1275,9 +1266,9 @@ static void shade_hit(const struct mcat *c, const float o[3], const float dn[3],
 
     /* the letters of the fur: the cell of the 3D grid, the face of it that the surface turns to, a glyph that changes now and then */
     int ci[3] = { (int)floorf(q[0] / CELL), (int)floorf(q[1] / CELL), (int)floorf(q[2] / CELL) };
-    uint32_t hc = h32((uint32_t)ci[0] * 73856093u ^ (uint32_t)ci[1] * 19349663u ^ (uint32_t)ci[2] * 83492791u ^ (uint32_t)frame * 0x9e3779b9u);
+    uint32_t hc = cli_hash32((uint32_t)ci[0] * 73856093u ^ (uint32_t)ci[1] * 19349663u ^ (uint32_t)ci[2] * 83492791u ^ (uint32_t)frame * 0x9e3779b9u);
     int epoch = (int)floorf(c->t * 1.3f + (float)((hc >> 12) & 255) / 256.0f * 4.0f);
-    uint32_t hg = h32(hc + (uint32_t)epoch * 2246822519u);
+    uint32_t hg = cli_hash32(hc + (uint32_t)epoch * 2246822519u);
     int ax = fabsf(n[0]) >= fabsf(n[1]) && fabsf(n[0]) >= fabsf(n[2]) ? 0 : fabsf(n[1]) >= fabsf(n[2]) ? 1 : 2;
     int au = ax == 0 ? 1 : 0, av = ax == 2 ? 1 : 2;
     float fu = q[au] / CELL - floorf(q[au] / CELL), fv = q[av] / CELL - floorf(q[av] / CELL);
@@ -1353,11 +1344,11 @@ static void shade_hit(const struct mcat *c, const float o[3], const float dn[3],
 static bool fuzz_letter(const struct mcat *c, float bt, float inv_f, int frame, const float q[3], const float dn[3], float rgb[3])
 {
     int ci[3] = { (int)floorf(q[0] / CELL), (int)floorf(q[1] / CELL), (int)floorf(q[2] / CELL) };
-    uint32_t hc = h32((uint32_t)ci[0] * 73856093u ^ (uint32_t)ci[1] * 19349663u ^ (uint32_t)ci[2] * 83492791u ^ (uint32_t)frame * 0x9e3779b9u ^ 0x5bd1e995u);
+    uint32_t hc = cli_hash32((uint32_t)ci[0] * 73856093u ^ (uint32_t)ci[1] * 19349663u ^ (uint32_t)ci[2] * 83492791u ^ (uint32_t)frame * 0x9e3779b9u ^ 0x5bd1e995u);
     if ((hc >> 5) % 8 >= 4)                                          /* about half of the cells carry a letter */
         return false;
     int epoch = (int)floorf(c->t * 1.1f + (float)((hc >> 12) & 255) / 256.0f * 4.0f);
-    uint32_t hg = h32(hc + (uint32_t)epoch * 2246822519u);
+    uint32_t hg = cli_hash32(hc + (uint32_t)epoch * 2246822519u);
     const uint8_t *g = c->nglyph > 0 && c->glyph ? c->glyph[hg % (uint32_t)c->nglyph] : NULL;
     int ax = fabsf(dn[0]) >= fabsf(dn[1]) && fabsf(dn[0]) >= fabsf(dn[2]) ? 0 : fabsf(dn[1]) >= fabsf(dn[2]) ? 1 : 2;   /* (the letter faces the way we look) */
     int au = ax == 0 ? 1 : 0, av = ax == 2 ? 1 : 2;

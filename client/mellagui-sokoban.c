@@ -722,38 +722,10 @@ static void ic_list(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
             wlwin_fill(w, cx - 7 + i * 6, cy - 7 + j * 6, 4, 4, c);
 }
 
-static void ic_restart(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;                                               /* an arrow round in a circle */
-    static const int8_t at[7][2] = { { 3, -5 }, { 6, 0 }, { 3, 5 }, { -3, 5 }, { -6, 0 }, { -4, -4 }, { 0, -6 } };
-    for (int i = 0; i + 1 < 7; i++)
-        wlrail_line(w, cx + at[i][0], cy + at[i][1], cx + at[i + 1][0], cy + at[i + 1][1], 2, c);
-    wlrail_line(w, cx + 1, cy - 6, cx - 3, cy - 9, 2, c);
-    wlrail_line(w, cx + 1, cy - 6, cx - 3, cy - 2, 2, c);
-}
-
-static void ic_undo(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    wlwin_fill(w, cx - 4, cy - 5, 9, 2, c);
-    wlrail_line(w, cx + 5, cy - 4, cx + 7, cy + 1, 2, c);
-    wlrail_line(w, cx + 7, cy + 1, cx + 3, cy + 5, 2, c);
-    wlrail_line(w, cx - 4, cy - 4, cx - 1, cy - 8, 2, c);
-    wlrail_line(w, cx - 4, cy - 4, cx - 1, cy, 2, c);
-}
-
-static void ic_hint(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
-{
-    (void)bg;
-    wlwin_round_fill(w, cx - 5, cy - 8, 10, 10, 5, c);
-    wlwin_fill(w, cx - 3, cy + 2, 6, 2, c);
-    wlwin_fill(w, cx - 2, cy + 5, 4, 2, c);
-}
-
 static void rails(const struct app *a, struct wlrail *L)
 {
     static const char *const tips[B_COUNT] = { "Previous level  P", "Next level  N", "Levels  L", "Start again  R", "Take a step back  U", "Show the next push  H", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_prev, ic_next, ic_list, ic_restart, ic_undo, ic_hint, NULL };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_prev, ic_next, ic_list, wlrail_ic_again, wlrail_ic_undo, wlrail_ic_hint, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_blue, lm_theme.btn_purple, lm_theme.btn_green, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_blue_lit, lm_theme.btn_blue_lit, lm_theme.btn_purple_lit, lm_theme.btn_green_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));

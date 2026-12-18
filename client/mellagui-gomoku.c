@@ -38,6 +38,7 @@
 #include "wlrail.h"
 #include "wlsbar.h"
 #include "wlwin.h"
+#include "cliutil.h"
 
 #define STAT_H 24
 #define PANEL_W 230
@@ -258,17 +259,6 @@ static const char SYSTEM_PROMPT[] =
     "With the move, write a comment to your opponent: one short, friendly sentence in English (at most 120 characters) about the position or your "
     "idea. Plain text, no emoji.";
 
-static void add(char *out, size_t n, size_t *k, const char *fmt, ...)
-{
-    if (*k >= n)
-        return;
-    va_list ap;
-    va_start(ap, fmt);
-    int r = vsnprintf(out + *k, n - *k, fmt, ap);
-    va_end(ap);
-    *k += r > 0 ? (size_t)r : 0;
-}
-
 /* would a stone of `colour` on the empty point p make five? */
 static bool makes_five(const struct gm_game *g, int p, int colour)
 {
@@ -290,34 +280,34 @@ static int claude_moves(const struct gm_game *g, char names[GM_CELLS][4])
 static void claude_text(const struct gm_game *g, char *user, size_t size)
 {
     size_t u = 0;
-    add(user, size, &u, "You play %s (%c). It is your move. Rule: %s wins.\nBoard (X = Black, O = White; columns a-o from the left, row 1 at the bottom):\n"
+    cli_addf(user, size, &u, "You play %s (%c). It is your move. Rule: %s wins.\nBoard (X = Black, O = White; columns a-o from the left, row 1 at the bottom):\n"
         "    a b c d e f g h i j k l m n o\n", g->side == GM_BLACK ? "Black" : "White", g->side == GM_BLACK ? 'X' : 'O', rule_name(g->rule));
     for (int y = GM_N - 1; y >= 0; y--) {
-        add(user, size, &u, "%2d ", y + 1);
+        cli_addf(user, size, &u, "%2d ", y + 1);
         for (int x = 0; x < GM_N; x++)
-            add(user, size, &u, " %c", ".XO"[g->b[gm_at(x, y)]]);
-        add(user, size, &u, "\n");
+            cli_addf(user, size, &u, " %c", ".XO"[g->b[gm_at(x, y)]]);
+        cli_addf(user, size, &u, "\n");
     }
-    add(user, size, &u, "Moves of the game so far (Black began):");
+    cli_addf(user, size, &u, "Moves of the game so far (Black began):");
     char name[4];
     for (int i = 0; i < g->n; i++) {
         gm_name(g->moves[i], name);
-        add(user, size, &u, " %s", name);
+        cli_addf(user, size, &u, " %s", name);
     }
-    add(user, size, &u, "%s\n", g->n ? "" : " none yet");
+    cli_addf(user, size, &u, "%s\n", g->n ? "" : " none yet");
     for (int k = 0; k < 2; k++) {                           /* what the program can see at once: a five to make, a five to stop */
         int colour = k ? 3 - g->side : g->side;
-        add(user, size, &u, "%s:", k ? "Points where your opponent would make five next" : "Points where you make five now");
+        cli_addf(user, size, &u, "%s:", k ? "Points where your opponent would make five next" : "Points where you make five now");
         int found = 0;
         for (int p = 0; p < GM_CELLS; p++)
             if (!g->b[p] && g->near[p] && makes_five(g, p, colour)) {
                 gm_name(p, name);
-                add(user, size, &u, " %s", name);
+                cli_addf(user, size, &u, " %s", name);
                 found++;
             }
-        add(user, size, &u, "%s\n", found ? "" : " none");
+        cli_addf(user, size, &u, "%s\n", found ? "" : " none");
     }
-    add(user, size, &u, "The legal moves you may choose from are in the answer's schema.\n");
+    cli_addf(user, size, &u, "The legal moves you may choose from are in the answer's schema.\n");
 }
 
 static void claude_failed(struct app *a, const char *why)

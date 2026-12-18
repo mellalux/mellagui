@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "deflate.h"
+#include "cliutil.h"
 
 /* ---- a growing buffer ---------------------------------------------------------------------------------------------------------- */
 
@@ -180,23 +181,6 @@ uint8_t *lm_enc_ppm(const uint32_t *px, int w, int h, size_t *out_n)
 
 /* ---- TIFF ---------------------------------------------------------------------------------------------------------------------- */
 
-static uint32_t adler32(const uint8_t *p, size_t n)
-{
-    uint32_t a = 1, b = 0;
-    while (n) {
-        size_t chunk = n < 5552 ? n : 5552;
-        for (size_t i = 0; i < chunk; i++) {
-            a += p[i];
-            b += a;
-        }
-        a %= 65521;
-        b %= 65521;
-        p += chunk;
-        n -= chunk;
-    }
-    return (b << 16) | a;
-}
-
 uint8_t *lm_enc_tiff(const uint32_t *px, int w, int h, size_t *out_n)
 {
     bool alpha = has_alpha(px, (size_t)w * (size_t)h);
@@ -214,7 +198,7 @@ uint8_t *lm_enc_tiff(const uint32_t *px, int w, int h, size_t *out_n)
     }
     size_t zn = 0;
     uint8_t *z = lm_deflate_buf(raw, rawn, 6, &zn);
-    uint32_t ad = adler32(raw, rawn);
+    uint32_t ad = cli_adler32(raw, rawn);
     free(raw);
     if (!z)
         return NULL;

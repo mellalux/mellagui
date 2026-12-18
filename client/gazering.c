@@ -170,6 +170,8 @@ static void calibrated(struct gaze *g)
     char why[160];                                          /* say which half failed: the tracker not finding the gaze, or a fit that is too far off */
     if (g->n < 7)
         snprintf(why, sizeof(why), "Gaze bubble\tCalibration: the gaze was found on only %d of %d dots.", g->n, GAZE_DOTS);
+    else if (!ok)                                           /* (no curve at all: the same gaze for every dot) */
+        snprintf(why, sizeof(why), "Gaze bubble\tCalibration: the eyes did not move from dot to dot, try again.");
     else
         snprintf(why, sizeof(why), "Gaze bubble\tCalibration was off by %.0f %% of the screen, try again.", err * 100);
     fprintf(stderr, "gaze: calibration failed, %d of %d dots, error %.3f\n", g->n, GAZE_DOTS, ok ? err : -1.0);
@@ -199,6 +201,10 @@ static bool rests_on_dot(const struct gaze *g)
     memcpy(t, g->f[g->n - 1], sizeof(t));
     return hypot(x[4] - t[1] * 500, y[4] - (t[2] * 300 + 300)) > 80;
 }
+
+/* A dot stays until the eyes have rested on it this long; without that it goes on after DOT_LIMIT (the screen must not stay black). Seconds. */
+#define DOT_HOLD 1.2
+#define DOT_LIMIT 6.0
 
 static void cal_dot(const struct gaze *g, double *x, double *y)
 {
@@ -235,13 +241,15 @@ void gaze_tick(struct gaze *g, const struct tobii_state *s, double now)
     if (g->stage == GAZE_CAL) {
         double x, y;
         cal_dot(g, &x, &y);
-        if (now - g->since >= (g->dot < 0 ? 2.5 : 1.8)) {   /* the first dot is not measured: time to read and find it */
+        bool held = g->on_at && now - g->on_at >= DOT_HOLD;
+        if (now - g->since >= (g->dot < 0 ? 2.5 : DOT_LIMIT) || (g->dot >= 0 && held)) {    /* the first dot is not measured: time to read and find it */
+            int from = g->on_at ? g->from : 0, count = g->m - from;        /* (what was looked at since the eyes arrived) */
             if (g->dot >= 0)
                 fprintf(stderr, "gaze: dot %d: %d looks, eyes seen in %d, gaze in %d\n", g->dot + 1, g->looks, g->eyes, g->m);
-            if (g->dot >= 0 && g->m >= 10) {
-                qsort(g->sx, (size_t)g->m, sizeof(double), cmp_double);
-                qsort(g->sy, (size_t)g->m, sizeof(double), cmp_double);
-                terms(g->sx[g->m / 2], g->sy[g->m / 2], g->f[g->n]);
+            if (g->dot >= 0 && count >= 10) {
+                qsort(g->sx + from, (size_t)count, sizeof(double), cmp_double);
+                qsort(g->sy + from, (size_t)count, sizeof(double), cmp_double);
+                terms(g->sx[from + count / 2], g->sy[from + count / 2], g->f[g->n]);
                 g->wx[g->n] = x, g->wy[g->n] = y, g->n++;
             }
             g->dot++;
@@ -254,15 +262,28 @@ void gaze_tick(struct gaze *g, const struct tobii_state *s, double now)
             }
             cal_dot(g, &x, &y);
         }
-        if (g->dot >= 0 && now - g->since > 0.8) {
+        if (g->dot >= 0 && now - g->since > 0.5) {
             g->looks++;
             g->eyes += s->status == TOBII_STREAMING && (s->eye[0].seen || s->eye[1].seen);
+            if (look(s, &hx, &hy)) {
+                if (g->m == GAZE_SAMPLES) {                 /* (a long wait: the older half goes) */
+                    int drop = GAZE_SAMPLES / 2;
+                    memmove(g->sx, g->sx + drop, (size_t)(g->m - drop) * sizeof(double));
+                    memmove(g->sy, g->sy + drop, (size_t)(g->m - drop) * sizeof(double));
+                    g->m -= drop;
+                    g->from = g->from > drop ? g->from - drop : 0;
+                }
+                g->sx[g->m] = hx, g->sy[g->m] = hy, g->m++;
+                g->seen = now;
+            }
+            if (now - g->seen > 0.4 || !rests_on_dot(g))    /* the eyes are gone or on the move: the hold starts over */
+                g->on_at = 0;
+            else if (!g->on_at) {
+                g->on_at = now;
+                g->from = g->m - 8;
+            }
         }
-        if (g->dot >= 0 && now - g->since > 0.8 && g->m < GAZE_SAMPLES && look(s, &hx, &hy))
-            g->sx[g->m] = hx, g->sy[g->m] = hy, g->m++;
-        if (!g->on_at && rests_on_dot(g))
-            g->on_at = now;
-        snprintf(v, sizeof(v), "target,%.3f,%.3f,%d", x, y, g->on_at ? (int)fmin((now - g->on_at) * 500, 100) : 0);
+        snprintf(v, sizeof(v), "target,%.3f,%.3f,%d", x, y, g->on_at ? (int)fmin((now - g->on_at) / DOT_HOLD * 100, 100) : 0);
         set(g, v);
         return;
     }

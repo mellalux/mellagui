@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A fake `pw-cli` for the tests: two ALSA cards (a webcam and an Intel HDA card) with PipeWire card profiles, state in
 $MELLAGUI_FAKE_PW (json). Prints what the real pw-cli prints for `ls Device`, `enum-params <id> EnumProfile|Profile` and accepts
-`set-param <id> Profile '{ index: N }'`."""
+`set-param <id> Profile '{ index: N, save: true }'`."""
 import json, os, re, sys
 
 path = os.environ.get('MELLAGUI_FAKE_PW', '/tmp/mellagui-fake-pw.json')
@@ -51,7 +51,7 @@ elif a[:1] == ['enum-params'] and len(a) == 3 and a[1] in ('42', '43'):
                 '    Prop: key Spa:Pod:Object:Param:Profile:index (1), flags 00000000\n      Int %d\n'
                 '    Prop: key Spa:Pod:Object:Param:Profile:name (2), flags 00000000\n      String "%s"\n' % (idx, name))
 elif a[:1] == ['set-param'] and len(a) == 4 and a[2] == 'Profile' and a[1] in ('42', '43'):
-    m = re.match(r'\{\s*index:\s*(\d+)\s*\}$', a[3])
+    m = re.match(r'\{\s*index:\s*(\d+),\s*save:\s*true\s*\}$', a[3])
     profiles = WEBCAM if a[1] == '42' else PROFILES
     if m and int(m.group(1)) in [i for i, n, d, av in profiles]:
         st['cur'][a[1]] = int(m.group(1))

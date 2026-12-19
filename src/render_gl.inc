@@ -711,12 +711,11 @@ static bool gl_scene_cb(const struct lm_scene_item *item, void *data)
                 gl_lov(p, &p->go->lov[0], &r, gl_do_lov_sel, li, hs);
             }
             if (lov_dragging(li)) {
-                if (li->drop.w > 0) {                            /* the pill over the dock (and the marker, which is inside it or on the dock) */
-                    struct lm_rect d = li->drop_pos >= 0 ? lm_rect_union(&li->drop, &li->marker) : li->drop;
+                if (li->drop.w > 0) {                            /* the pill over the dock */
+                    struct lm_rect d = li->drop;
                     d = (struct lm_rect){ d.x - 3, d.y - 3, d.w + 6, d.h + 6 };
                     uint64_t hd = fnv(1469598103934665603ull, &d, sizeof(d));
                     hd = fnv(hd, &li->drop_pos, sizeof(li->drop_pos));
-                    hd = fnv(hd, &li->marker, sizeof(li->marker));
                     gl_lov(p, &p->go->lov[1], &d, gl_do_lov_drop, li, hd);
                 }
                 struct lm_rect sl;

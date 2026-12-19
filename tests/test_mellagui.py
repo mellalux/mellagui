@@ -43142,6 +43142,10 @@ class TestLauncher(Base):
         self.assertEqual(mid['icons'][3]['name'], 'Delta')
         self.assertTrue(any(l.startswith('drop ') for l in c.cmd('launcher')))
         self.assertEqual(mid['open'], 1)
+        held = TestDock.dock(c)[1]                                                        # the dock opens a gap for it before Beta
+        self.assertEqual([i['name'] for i in held], ['Launcher', 'Alpha', 'Beta', 'Gamma'])
+        step = held[1]['x'] - held[0]['x']
+        self.assertEqual([b['x'] - a['x'] for a, b in zip(held, held[1:])], [step, 2 * step, step])
         c.button(272, False)
         c.sync()
         self.assertEqual(self.section('dock-apps'), ['Launcher', 'Alpha', 'Delta', 'Beta', 'Gamma'])

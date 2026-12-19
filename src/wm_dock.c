@@ -41,7 +41,8 @@ void dock_geometry(const struct lm_output *o, struct dock_geo *g)
     int top = g->icon_bottom - g->size - 8, ttop = g->icon_bottom - g->zsize - 8;
     g->strip = lm_rect_make(g->x0 - DOCK_PAD, top, total + 2 * DOCK_PAD, out_bottom - top);
     g->tall = lm_rect_make(g->x0 - DOCK_PAD, ttop, total + 2 * DOCK_PAD, out_bottom - ttop);
-    int pad = (g->zsize - g->size) * 3 + DOCK_PAD + 4;          /* the neighbours of the magnified icon move out of the way */
+    int pad = (g->zsize - g->size) * 3 + DOCK_PAD + 4           /* the neighbours of the magnified icon move out of the way */
+              + (g->size + g->gap + 1) / 2;                     /* (and the row is a place wider while an icon of the launcher is over it) */
     int btop = ttop - DOCK_LABEL_H - 10 - g->size / 2;          /* (and an icon that swells grows up to a third of its size higher) */
     struct lm_rect b = lm_rect_make(g->x0 - pad, btop, total + 2 * pad, out_bottom - btop), orect = lm_output_rect(o);
     if (!lm_rect_intersect(&b, &orect, &g->bounds))
@@ -134,13 +135,23 @@ void dock_info(const struct lm_wm *wm, struct lm_output *o, struct lm_dock_info 
     memset(d, 0, sizeof(*d));
     d->output = o;
     d->rect = g.bounds;
-    d->n = g.n;
+    int slots = g.n, gap_at = -1;                                 /* an icon of the launcher held over the dock: the row opens a place for it */
+    if (wm->launcher_drag && g.n < LM_DOCK_MAX) {
+        const struct lm_dock_item *held = launcher_item(wm->launcher_drag_g, NULL);
+        struct lm_rect zone;
+        int pos;
+        if (held && held->launcher_only && launcher_drop_zone(wm, o, &zone, &pos) && pos >= 0) {
+            gap_at = pos;
+            slots = g.n + 1;
+            g.x0 -= (g.size + g.gap) / 2;                         /* (the row stays centred) */
+        }
+    }
     bool drag = wm->dock_drag && wm->dock_drag_idx >= 0 && wm->dock_drag_idx < g.n;
     d->hover = wm->dock_active && !drag ? wm->hover_dock : -1;
     d->dot_y = g.icon_bottom + DOCK_DOT / 2 + 1;
     int order[LM_DOCK_MAX];                                       /* what each place of the row holds; -1 = the gap of the icon in the hand */
-    for (int i = 0; i < g.n; i++)
-        order[i] = i;
+    for (int i = 0; i < slots; i++)
+        order[i] = gap_at < 0 || i < gap_at ? i : i == gap_at ? -1 : i - 1;
     if (drag) {
         int idx = wm->dock_drag_idx, to = wm->dock_drag_to, k = 0;
         if (to < 0) {
@@ -159,12 +170,12 @@ void dock_info(const struct lm_wm *wm, struct lm_output *o, struct lm_dock_info 
     /* The icons near the pointer grow with a bell curve; the ones beyond them are pushed aside so that nothing overlaps. Hit testing uses
      * the unmagnified places (dock_pick), so what the pointer measures against does not move under it. */
     double px = 0, py = 0;
-    bool zoom = wm->dock_active && !drag && lm_dock.zoom > 100 && wm->srv->seat;
+    bool zoom = wm->dock_active && !drag && !wm->launcher_drag && lm_dock.zoom > 100 && wm->srv->seat;
     if (zoom)
         lm_seat_pointer_position(wm->srv->seat, &px, &py);
     float scale[LM_DOCK_MAX], extra[LM_DOCK_MAX], total_extra = 0.0f;
     float sigma = 2.3f * (float)(g.size + g.gap);
-    for (int i = 0; i < g.n; i++) {
+    for (int i = 0; i < slots; i++) {
         float cx = (float)(g.x0 + i * (g.size + g.gap)) + (float)g.size / 2.0f, f = 0.0f;
         if (zoom) {
             float dd = fabsf((float)px - cx);
@@ -176,7 +187,7 @@ void dock_info(const struct lm_wm *wm, struct lm_output *o, struct lm_dock_info 
     }
     float left = 0.0f;
     int vis = 0;
-    for (int i = 0; i < g.n; i++) {
+    for (int i = 0; i < slots; i++) {
         float cx = (float)(g.x0 + i * (g.size + g.gap)) + (float)g.size / 2.0f;
         float cxp = cx + left + extra[i] / 2.0f - total_extra / 2.0f, w = (float)g.size * scale[i];
         left += extra[i];
@@ -195,7 +206,7 @@ void dock_info(const struct lm_wm *wm, struct lm_output *o, struct lm_dock_info 
             d->icon[vis].launching = true;
         }
         if (lm_dock.autohide && wm->dock_vis < 0.999f)
-            dock_pose(d, vis, 1.0f - wm->dock_vis, wm->dock_shown, i, g.n, o->y + o->height);
+            dock_pose(d, vis, 1.0f - wm->dock_vis, wm->dock_shown, i, slots, o->y + o->height);
         vis++;
     }
     d->n = vis;
@@ -534,7 +545,7 @@ void dock_drag_motion(struct lm_wm *wm)
 
 /* Where a launcher icon can be dropped: the dock's place (the row and a margin around it). *pos = the place it would take, -1 when the
  * pointer is not on it. False when the dock is off. */
-bool launcher_drop_zone(const struct lm_wm *wm, struct lm_output *o, struct lm_rect *zone, struct lm_rect *marker, int *pos)
+bool launcher_drop_zone(const struct lm_wm *wm, struct lm_output *o, struct lm_rect *zone, int *pos)
 {
     *pos = -1;
     if (!lm_dock.enabled || lm_dock_count() == 0)
@@ -547,7 +558,6 @@ bool launcher_drop_zone(const struct lm_wm *wm, struct lm_output *o, struct lm_r
     if (lm_rect_contains(zone, (int)wm->drag_x, (int)wm->drag_y)) {
         int pitch = g.size + g.gap;
         *pos = LM_CLAMP((int)floor((wm->drag_x - g.x0 + pitch / 2.0) / (double)pitch), 0, g.n);
-        *marker = lm_rect_make(g.x0 + *pos * pitch - g.gap / 2 - 1, g.icon_bottom - g.size, 3, g.size);
     }
     return true;
 }
@@ -609,6 +619,7 @@ void launcher_drag_motion(struct lm_wm *wm)
     }
     wm->drag_x = x;
     wm->drag_y = y;
+    dock_damage(wm);                                                /* (the row opens or closes its gap) */
     /* An icon held near the left / right edge of the card turns the page - once it has stayed there for FLIP_DWELL_MS, and then only once per visit: the pointer has
      * to leave the zone and come back (or stay FLIP_AGAIN_MS) before the next page turns, or a hand that rests at the edge runs over every page, including the empty
      * one at the end. */
@@ -713,6 +724,7 @@ void launcher_drag_finish(struct lm_wm *wm)
         launcher_info(wm, o, li);                                   /* (where the icon is: over the dock, over a cell, over the empty page) */
     int g = wm->launcher_drag_g;
     wm->launcher_drag = false;
+    dock_damage(wm);
     if (lm_dock.autohide && wm->dock_shown && wm->dock_timer && !wm->dock_active)    /* let go: it goes away again after its usual wait */
         lm_timer_arm_ms(wm->dock_timer, DOCK_HIDE_MS, 0);
     launcher_damage(wm);

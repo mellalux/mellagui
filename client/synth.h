@@ -1,0 +1,40 @@
+/*
+ * synth.h - the sound of mellagui-synth: a polyphonic synthesizer of three instruments, no files and no libraries. Pure: no threads, no clock, no
+ * output of its own; the caller sends notes and asks for frames (48 kHz stereo, signed 16 bit).
+ */
+#ifndef LM_SYNTH_H
+#define LM_SYNTH_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define SYNTH_RATE 48000
+#define SYNTH_VOICES 96             /* a recorded stereo piano takes two a key */
+
+enum synth_inst { SYNTH_EPIANO, SYNTH_PIANO, SYNTH_ORGAN, SYNTH_INSTRUMENTS,   /* made by the program */
+                  SYNTH_SAMPLED = SYNTH_INSTRUMENTS,                             /* a program of the SoundFont */
+                  SYNTH_DRUMS };                                                /* a drum kit made by the program (General MIDI keys) */
+
+struct sf2;
+struct synth;
+
+struct synth *synth_new(void);
+void synth_free(struct synth *s);
+const char *synth_inst_name(int inst);
+void synth_set_font(struct synth *s, const struct sf2 *font);   /* the caller keeps it and closes it after the synth */
+void synth_set_program(struct synth *s, int program);          /* which of the font's sounds SYNTH_SAMPLED plays */
+void synth_set_instrument(struct synth *s, int inst);       /* sounding notes keep their own */
+void synth_note_on(struct synth *s, int note, int velocity);    /* MIDI numbers; velocity 0 = off */
+void synth_note_off(struct synth *s, int note);
+void synth_drum(struct synth *s, int note, int velocity);      /* a drum hit, whatever the instrument is */
+void synth_sustain(struct synth *s, bool down);             /* the pedal: released keys go on sounding while it is down */
+void synth_bend(struct synth *s, int value);                /* MIDI pitch bend, -8192 .. 8191 = two semitones each way */
+void synth_mod(struct synth *s, int value);                 /* modulation wheel 0 .. 127: vibrato */
+void synth_volume(struct synth *s, int percent);            /* 0 .. 100 */
+void synth_reverb(struct synth *s, bool on);
+void synth_all_off(struct synth *s);
+int synth_sounding(const struct synth *s);                  /* voices that still make a sound */
+void synth_render(struct synth *s, int16_t *out, size_t frames);    /* interleaved left, right */
+
+#endif

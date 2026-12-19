@@ -135,6 +135,7 @@
     X("icon-music",           icon_music,        0xd2456b) /* the music player */ \
     X("icon-photos",          icon_photos,       0xe0892e) /* the photo album */ \
     X("icon-draughts",        icon_draughts,     0xb5543a) /* the draughts game */ \
+    X("icon-synth",           icon_synth,        0x7a5fb0) /* the synthesizer */                       \
     X("icon-gomoku",          icon_gomoku,       0x2e6f8e) /* the gomoku game */ \
     X("icon-equalizer",       icon_equalizer,    0x7a5ab5) /* the equalizer */ \
     X("icon-stocks",          icon_stocks,       0x2f9a6a) /* the stocks */ \

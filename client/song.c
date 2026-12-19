@@ -1,0 +1,346 @@
+/* song.c - see song.h. */
+#include "song.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "song_data.h"
+#define COUNT(x) ((int)(sizeof(x) / sizeof((x)[0])))
+
+/* The built-in songs: "C4:1" = the note and its length in beats, "R:1" a rest, "C3+E3:2" a chord. */
+static const struct { const char *name; int bpm; const char *right, *left; const struct song_note *data; int count; } g_builtin[] = {
+    { "Ode to Joy (Beethoven)", 100,
+      "E4:1 E4:1 F4:1 G4:1 G4:1 F4:1 E4:1 D4:1 C4:1 C4:1 D4:1 E4:1 E4:1.5 D4:.5 D4:2 "
+      "E4:1 E4:1 F4:1 G4:1 G4:1 F4:1 E4:1 D4:1 C4:1 C4:1 D4:1 E4:1 D4:1.5 C4:.5 C4:2 "
+      "D4:1 D4:1 E4:1 C4:1 D4:1 E4:.5 F4:.5 E4:1 C4:1 D4:1 E4:.5 F4:.5 E4:1 D4:1 C4:1 D4:1 G3:2 "
+      "E4:1 E4:1 F4:1 G4:1 G4:1 F4:1 E4:1 D4:1 C4:1 C4:1 D4:1 E4:1 D4:1.5 C4:.5 C4:2",
+      "C3:4 G3:4 C3:4 G3:4 C3:4 G3:4 C3:4 G3:2 C3:2 G3:4 G3:4 G3:4 C3:2 G2:2 C3:4 G3:4 C3:4 G3:2 C3:2", NULL, 0 },
+    { "Twinkle, Twinkle, Little Star", 96,
+      "C4:1 C4:1 G4:1 G4:1 A4:1 A4:1 G4:2 F4:1 F4:1 E4:1 E4:1 D4:1 D4:1 C4:2 "
+      "G4:1 G4:1 F4:1 F4:1 E4:1 E4:1 D4:2 G4:1 G4:1 F4:1 F4:1 E4:1 E4:1 D4:2 "
+      "C4:1 C4:1 G4:1 G4:1 A4:1 A4:1 G4:2 F4:1 F4:1 E4:1 E4:1 D4:1 D4:1 C4:2",
+      "C3:2 C3:2 F3:2 C3:2 F3:2 C3:2 G3:2 C3:2 C3:2 F3:2 C3:2 G3:2 C3:2 F3:2 C3:2 G3:2 C3:2 C3:2 F3:2 C3:2 F3:2 C3:2 G3:2 C3:2", NULL, 0 },
+    { "Frere Jacques", 100,
+      "C4:1 D4:1 E4:1 C4:1 C4:1 D4:1 E4:1 C4:1 E4:1 F4:1 G4:2 E4:1 F4:1 G4:2 "
+      "G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 C4:1 G3:1 C4:2 C4:1 G3:1 C4:2 "
+      "C4:1 D4:1 E4:1 C4:1 C4:1 D4:1 E4:1 C4:1 E4:1 F4:1 G4:2 E4:1 F4:1 G4:2 "
+      "G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 C4:1 G3:1 C4:2 C4:1 G3:1 C4:2",
+      "C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4", NULL, 0 },
+    { "Jingle Bells (Pierpont)", 130,
+      "G3:1 E4:1 D4:1 C4:1 G3:3 G3:.5 G3:.5 G3:1 E4:1 D4:1 C4:1 A3:4 A3:1 F4:1 E4:1 D4:1 B3:4 G4:1 G4:1 F4:1 D4:1 E4:4 "
+      "G3:1 E4:1 D4:1 C4:1 G3:4 G3:1 E4:1 D4:1 C4:1 A3:3 A3:1 A3:1 F4:1 E4:1 D4:1 G4:1 G4:1 G4:1 G4:1 A4:1 G4:1 F4:1 D4:1 C4:2 G4:2 "
+      "E4:1 E4:1 E4:2 E4:1 E4:1 E4:2 E4:1 G4:1 C4:1.5 D4:.5 E4:4 F4:1 F4:1 F4:1.5 F4:.5 F4:1 E4:1 E4:1 E4:.5 E4:.5 E4:1 D4:1 D4:1 E4:1 D4:2 G4:2 "
+      "E4:1 E4:1 E4:2 E4:1 E4:1 E4:2 E4:1 G4:1 C4:1.5 D4:.5 E4:4 F4:1 F4:1 F4:1.5 F4:.5 F4:1 E4:1 E4:1 E4:.5 E4:.5 G4:1 G4:1 F4:1 D4:1 C4:4",
+      "C3:4 C3:4 C3:4 F3:4 F3:4 G3:4 G3:4 C3:4 C3:4 C3:4 C3:4 F3:4 F3:4 C3:4 G3:4 C3:4 "
+      "C3:4 C3:4 C3:4 C3:4 F3:4 C3:4 D3:4 G3:4 C3:4 C3:4 C3:4 C3:4 F3:4 C3:4 G3:4 C3:4", NULL, 0 },
+    { "Fur Elise (Beethoven)", 0, NULL, NULL, g_elise, COUNT(g_elise) },
+    { "Minuet in G (Petzold, Anna Magdalena)", 0, NULL, NULL, g_minuet, COUNT(g_minuet) },
+    { "Greensleeves", 0, NULL, NULL, g_greensleeves, COUNT(g_greensleeves) },
+    { "Old French Song (Tchaikovsky)", 0, NULL, NULL, g_french, COUNT(g_french) },
+    { "Gymnopedie No. 1 (Satie)", 0, NULL, NULL, g_gymnopedie, COUNT(g_gymnopedie) },
+    { "Prelude in C (Bach)", 0, NULL, NULL, g_prelude, COUNT(g_prelude) },
+    { "Traumerei (Schumann)", 0, NULL, NULL, g_traumerei, COUNT(g_traumerei) },
+    { "Rondo alla Turca (Mozart)", 0, NULL, NULL, g_turca, COUNT(g_turca) },
+    { "The Entertainer (Joplin)", 0, NULL, NULL, g_entertainer, COUNT(g_entertainer) },
+};
+#define N_BUILTIN ((int)(sizeof(g_builtin) / sizeof(g_builtin[0])))
+
+int song_builtins(void) { return N_BUILTIN; }
+const char *song_builtin_name(int i) { return i >= 0 && i < N_BUILTIN ? g_builtin[i].name : ""; }
+
+const char *song_note_name(int note)
+{
+    static const char *const names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    static __thread char s[16];
+    snprintf(s, sizeof(s), "%s%d", names[(note % 12 + 12) % 12], note / 12 - 1);
+    return s;
+}
+
+static bool add(struct song *s, int32_t start, int32_t dur, int note, int vel, int hand)
+{
+    if (s->n >= SONG_MAX_NOTES)
+        return false;
+    if (!(s->n & (s->n + 1)) || !s->notes) {        /* at 0, 1, 3, 7 ... the room doubles */
+        struct song_note *m = realloc(s->notes, (size_t)(2 * s->n + 2) * sizeof(*m));
+        if (!m)
+            return false;
+        s->notes = m;
+    }
+    s->notes[s->n++] = (struct song_note){ start, dur, (uint8_t)note, (uint8_t)vel, (uint8_t)hand };
+    if (start + dur > s->length)
+        s->length = start + dur;
+    return true;
+}
+
+static int by_start(const void *x, const void *y)
+{
+    const struct song_note *a = x, *b = y;
+    return a->start != b->start ? (a->start < b->start ? -1 : 1) : (int)a->note - (int)b->note;
+}
+
+static bool track(struct song *s, const char *t, int bpm, int hand)
+{
+    static const int semis[7] = { 9, 11, 0, 2, 4, 5, 7 };       /* A .. G */
+    double beat = 0;
+    while (*t) {
+        int notes[6], n = 0;
+        while (*t == ' ')
+            t++;
+        if (!*t)
+            break;
+        for (;;) {
+            if (*t == 'R') {
+                t++;
+            } else {
+                if (*t < 'A' || *t > 'G' || n >= 6)
+                    return false;
+                int v = semis[*t++ - 'A'];
+                if (*t == '#') {
+                    v++;
+                    t++;
+                }
+                if (*t < '0' || *t > '8')
+                    return false;
+                notes[n++] = (*t++ - '0' + 1) * 12 + v;
+            }
+            if (*t != '+')
+                break;
+            t++;
+        }
+        if (*t++ != ':')
+            return false;
+        char *end;
+        double len = strtod(t, &end);
+        if (end == t || len <= 0)
+            return false;
+        t = end;
+        for (int i = 0; i < n; i++)
+            if (!add(s, (int32_t)(beat * 60000 / bpm), (int32_t)(len * 60000 / bpm * 0.92), notes[i], hand ? 70 : 95, hand))
+                return false;
+        beat += len;
+    }
+    return true;
+}
+
+bool song_builtin(int i, struct song *s)
+{
+    memset(s, 0, sizeof(*s));
+    if (i < 0 || i >= N_BUILTIN)
+        return false;
+    snprintf(s->title, sizeof(s->title), "%s", g_builtin[i].name);
+    if (!g_builtin[i].right) {
+        const struct song_note *d = g_builtin[i].data;
+        for (int k = 0; k < g_builtin[i].count; k++)
+            if (!add(s, d[k].start, d[k].dur, d[k].note, d[k].vel, d[k].hand)) {
+                song_free(s);
+                return false;
+            }
+        return true;
+    }
+    if (!track(s, g_builtin[i].right, g_builtin[i].bpm, HAND_RIGHT) || !track(s, g_builtin[i].left, g_builtin[i].bpm, HAND_LEFT)) {
+        song_free(s);
+        return false;
+    }
+    qsort(s->notes, (size_t)s->n, sizeof(s->notes[0]), by_start);
+    return true;
+}
+
+void song_free(struct song *s)
+{
+    free(s->notes);
+    memset(s, 0, sizeof(*s));
+}
+
+/* ---- Standard MIDI Files ---- */
+
+struct raw { uint32_t on, off; uint8_t note, vel, track; };     /* ticks */
+struct tempo { uint32_t tick, us; };
+
+static uint32_t be(const uint8_t *p, int n)
+{
+    uint32_t v = 0;
+    while (n--)
+        v = v << 8 | *p++;
+    return v;
+}
+
+static bool varlen(const uint8_t *p, size_t len, size_t *at, uint32_t *v)
+{
+    *v = 0;
+    for (int i = 0; i < 4 && *at < len; i++) {
+        uint8_t c = p[(*at)++];
+        *v = *v << 7 | (c & 0x7f);
+        if (!(c & 0x80))
+            return true;
+    }
+    return false;
+}
+
+static int by_tick(const void *x, const void *y)
+{
+    const struct tempo *a = x, *b = y;
+    return a->tick < b->tick ? -1 : a->tick > b->tick;
+}
+
+static double ms_at(const struct tempo *t, int nt, uint32_t tick, int division)
+{
+    double ms = 0;
+    uint32_t from = 0, us = 500000;
+    for (int i = 0; i < nt && t[i].tick < tick; i++) {
+        ms += (double)(t[i].tick - from) * us / division / 1000.0;
+        from = t[i].tick;
+        us = t[i].us;
+    }
+    return ms + (double)(tick - from) * us / division / 1000.0;
+}
+
+bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, size_t en)
+{
+    memset(s, 0, sizeof(*s));
+    if (len < 14 || memcmp(p, "MThd", 4) || be(p + 4, 4) < 6) {
+        snprintf(err, en, "Not a MIDI file");
+        return false;
+    }
+    int division = (int)be(p + 12, 2);
+    if (division <= 0 || (division & 0x8000)) {
+        snprintf(err, en, "This MIDI file's timing is not supported");
+        return false;
+    }
+    struct raw *raw = malloc(SONG_MAX_NOTES * sizeof(*raw));
+    static const int max_tempo = 4096;
+    struct tempo *tempo = malloc((size_t)max_tempo * sizeof(*tempo));
+    int nraw = 0, nt = 0, track_no = 0;
+    size_t at = 8 + (size_t)be(p + 4, 4);
+    while (raw && tempo && at + 8 <= len && track_no < 128) {
+        uint32_t size = be(p + at + 4, 4);
+        bool is_track = !memcmp(p + at, "MTrk", 4);
+        at += 8;
+        size_t end = size > len - at ? len : at + size;
+        if (!is_track) {
+            at = end;
+            continue;
+        }
+        static int open[16][128];           /* the raw note still sounding, +1 */
+        memset(open, 0, sizeof(open));
+        uint32_t tick = 0, delta, n;
+        uint8_t status = 0;
+        while (at < end && varlen(p, end, &at, &delta) && at < end) {
+            tick += delta > 0x1000000u ? 0x1000000u : delta;
+            uint8_t c = p[at];
+            if (c & 0x80)
+                at++;
+            else
+                c = status;
+            if (c == 0xff) {                /* meta */
+                if (at >= end)
+                    break;
+                uint8_t type = p[at++];
+                if (!varlen(p, end, &at, &n) || n > end - at)
+                    break;
+                if (type == 0x51 && n == 3 && nt < max_tempo && be(p + at, 3))
+                    tempo[nt++] = (struct tempo){ tick, be(p + at, 3) };
+                at += n;
+                continue;
+            }
+            if (c == 0xf0 || c == 0xf7) {
+                if (!varlen(p, end, &at, &n) || n > end - at)
+                    break;
+                at += n;
+                continue;
+            }
+            if (c < 0x80 || c >= 0xf0)
+                break;
+            status = c;
+            int kind = c & 0xf0, ch = c & 0x0f, need = kind == 0xc0 || kind == 0xd0 ? 1 : 2;
+            if ((size_t)need > end - at)
+                break;
+            int a = p[at] & 0x7f, b = need == 2 ? p[at + 1] & 0x7f : 0;
+            at += (size_t)need;
+            if (ch == 9 || (kind != 0x80 && kind != 0x90))
+                continue;
+            if (open[ch][a]) {              /* an off, or the same key struck again */
+                raw[open[ch][a] - 1].off = tick;
+                open[ch][a] = 0;
+            }
+            if (kind == 0x90 && b && nraw < SONG_MAX_NOTES) {
+                raw[nraw] = (struct raw){ tick, tick + (uint32_t)division, (uint8_t)a, (uint8_t)b, (uint8_t)track_no };
+                open[ch][a] = ++nraw;
+            }
+        }
+        at = end;
+        track_no++;
+    }
+    if (!raw || !tempo || !nraw) {
+        snprintf(err, en, "No notes in this file");
+        free(raw);
+        free(tempo);
+        return false;
+    }
+    qsort(tempo, (size_t)nt, sizeof(*tempo), by_tick);
+
+    long sum[128] = { 0 }, count[128] = { 0 };
+    for (int i = 0; i < nraw; i++) {
+        sum[raw[i].track] += raw[i].note;
+        count[raw[i].track]++;
+    }
+    int with[2] = { -1, -1 }, nwith = 0;
+    for (int t = 0; t < 128; t++)
+        if (count[t]) {
+            if (nwith < 2)
+                with[nwith] = t;
+            nwith++;
+        }
+    int left_track = -1;
+    if (nwith == 2)
+        left_track = sum[with[0]] * count[with[1]] < sum[with[1]] * count[with[0]] ? with[0] : with[1];
+    uint32_t first = raw[0].on;
+    for (int i = 1; i < nraw; i++)
+        if (raw[i].on < first)
+            first = raw[i].on;
+    double lead = ms_at(tempo, nt, first, division);       /* silence before the first note is left out */
+    for (int i = 0; i < nraw; i++) {
+        double on = ms_at(tempo, nt, raw[i].on, division) - lead, off = ms_at(tempo, nt, raw[i].off, division) - lead;
+        if (on > 3600000)
+            continue;
+        double dur = off - on < 40 ? 40 : off - on > 60000 ? 60000 : off - on;
+        int hand = nwith == 2 ? raw[i].track == left_track : raw[i].note < 60;
+        add(s, (int32_t)on, (int32_t)dur, raw[i].note, raw[i].vel, hand);
+    }
+    free(raw);
+    free(tempo);
+    if (!s->n) {
+        snprintf(err, en, "No notes in this file");
+        return false;
+    }
+    qsort(s->notes, (size_t)s->n, sizeof(s->notes[0]), by_start);
+    return true;
+}
+
+bool song_midi_load(const char *path, struct song *s, char *err, size_t en)
+{
+    memset(s, 0, sizeof(*s));
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        snprintf(err, en, "Cannot open: %s", strerror(errno));
+        return false;
+    }
+    enum { MAX = 4 << 20 };
+    uint8_t *buf = malloc(MAX);
+    size_t n = buf ? fread(buf, 1, MAX, f) : 0;
+    bool bad = !buf || ferror(f);
+    fclose(f);
+    bool ok = !bad && song_midi_parse(buf, n, s, err, en);
+    if (bad)
+        snprintf(err, en, "Cannot read the file");
+    free(buf);
+    if (ok) {
+        const char *base = strrchr(path, '/');
+        snprintf(s->title, sizeof(s->title), "%s", base ? base + 1 : path);
+        char *dot = strrchr(s->title, '.');
+        if (dot && dot != s->title)
+            *dot = 0;
+    }
+    return ok;
+}

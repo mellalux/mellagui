@@ -59,6 +59,7 @@ enum lm_dockicon {
     LM_DOCKICON_EYE,            /* the Eyes card: an eye with its iris and a glint */
     LM_DOCKICON_SPEAKER,        /* the mixer card: a loudspeaker with two waves */
     LM_DOCKICON_BOLT,           /* the electricity price card: a flash of lightning */
+    LM_DOCKICON_LADDER,         /* Rooftop Tom: a ladder */
     LM_DOCKICON_COUNT
 };
 

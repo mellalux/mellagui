@@ -1,7 +1,7 @@
 #include "tobii.h"
+#include "../src/tobiidev.h"
 #include "util.h"
 
-#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/usbdevice_fs.h>
@@ -180,38 +180,6 @@ static void count_rate(void)
 }
 
 /* ---- the device ----------------------------------------------------------------------------------------------------------------------------------------- */
-
-static int read_attr(const char *dev, const char *name, char *out, size_t cap)
-{
-    char path[512];
-    snprintf(path, sizeof(path), "/sys/bus/usb/devices/%s/%s", dev, name);
-    FILE *f = fopen(path, "r");
-    if (!f)
-        return 0;
-    int ok = fgets(out, (int)cap, f) != NULL;
-    fclose(f);
-    if (ok)
-        out[strcspn(out, "\n")] = 0;
-    return ok;
-}
-
-static int find_device(char *out, size_t cap)
-{
-    DIR *d = opendir("/sys/bus/usb/devices");
-    if (!d)
-        return 0;
-    struct dirent *e;
-    int found = 0;
-    while (!found && (e = readdir(d))) {
-        char v[16], p[16], bus[16], num[16];
-        if (e->d_name[0] != '.' && read_attr(e->d_name, "idVendor", v, sizeof(v)) && !strcmp(v, "2104") &&
-            read_attr(e->d_name, "idProduct", p, sizeof(p)) && !strcmp(p, "0127") && read_attr(e->d_name, "busnum", bus, sizeof(bus)) &&
-            read_attr(e->d_name, "devnum", num, sizeof(num)))
-            found = snprintf(out, cap, "/dev/bus/usb/%03d/%03d", atoi(bus), atoi(num)) < (int)cap;
-    }
-    closedir(d);
-    return found;
-}
 
 static int bulk(int fd, unsigned ep, void *data, unsigned len, unsigned timeout_ms)
 {
@@ -417,7 +385,7 @@ static void *run(void *arg)
     }
     while (!atomic_load(&T.quit)) {
         char path[64];
-        if (!find_device(path, sizeof(path))) {
+        if (!lm_tobii_find(path, sizeof(path))) {
             set_status(TOBII_ABSENT);
         } else {
             int fd = open(path, O_RDWR | O_CLOEXEC);

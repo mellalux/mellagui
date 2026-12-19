@@ -171,6 +171,10 @@ bool lm_lock_apply(struct lm_lock *l, const char *old, const char *kind, const c
  * the user passes too.
  */
 bool lm_lock_face(const struct lm_lock *l);
+/* Seconds (0..15, default 4; settings key `lock-face-wait`) the look waits after the monitors woke from standby; such a look that fails is
+ * not counted and one more follows by itself. */
+int lm_lock_face_wait(const struct lm_lock *l);
+bool lm_lock_set_face_wait(struct lm_lock *l, int seconds);
 bool lm_lock_face_apply(struct lm_lock *l, const char *secret, bool on);
 
 /* Fill what to paint on `out`. */

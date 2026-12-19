@@ -503,7 +503,7 @@ void launcher_info(const struct lm_wm *wm, struct lm_output *o, struct lm_launch
         li->drag = wm->launcher_drag_g;
         li->drag_item = li->icon[li->drag].item;
         li->drag_box = lm_rect_make((int)wm->drag_x - 28, (int)wm->drag_y - 28, 56, 56);
-        launcher_drop_zone(wm, o, &li->drop, &li->marker, &li->drop_pos);
+        launcher_drop_zone(wm, o, &li->drop, &li->drop_pos);
         if (li->drop_pos < 0 && li->cols > 0) {                         /* not over the dock: over a cell of the grid - an icon's, an empty one, one of the empty page: the cell it is over is where it goes */
             int px = (int)wm->drag_x - li->gx0, py = (int)wm->drag_y - li->gy0;
             if (px >= 0 && py >= 0 && px < li->cols * LC_CELL_W && li->gcell_h > 0) {

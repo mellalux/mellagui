@@ -707,7 +707,7 @@ void launcher_swipe_end(struct lm_wm *wm);
 void launcher_slide_tick(void *data);
 #define LAUNCHER_SLIDE_MS 260                                       /* the pages slide over this long (animation-ms scales it: it is the 300 ms default * 0.87) */
 void launcher_edge_tick(void *data);
-bool launcher_drop_zone(const struct lm_wm *wm, struct lm_output *o, struct lm_rect *zone, struct lm_rect *marker, int *pos);
+bool launcher_drop_zone(const struct lm_wm *wm, struct lm_output *o, struct lm_rect *zone, int *pos);
 bool settings_present(struct lm_wm *wm);
 void damage_panels(struct lm_wm *wm);
 /* wm_tooltip.c */

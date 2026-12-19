@@ -2002,8 +2002,6 @@ static void lov_drop(const struct paint_ctx *c, const struct lm_launcher_info *l
     stroke_round(c, &li->drop, 22, hot ? (0xff000000u | COL_PANEL_ACCENT) : ALPHA(0x80u, lm_theme.launcher_text));
     struct lm_rect tl = lm_rect_make(li->drop.x, li->drop.y + 8, li->drop.w, LM_FONT_H);
     lc_text_centered(c, &tl, "Drop it on the dock", lm_theme.launcher_text);
-    if (hot)
-        fill_round(c, &li->marker, 1, 0xf0000000u | COL_PANEL_ACCENT);
 }
 
 /* The empty place the icon in the hand will take (the cell it is over, or its own): a faint plate with an outline. */

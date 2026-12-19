@@ -641,7 +641,6 @@ struct lm_launcher_info {
     struct lm_rect drag_box;        /* the icon under the pointer */
     struct lm_rect drop;            /* while dragging: where it can be dropped (the dock's place), empty when the dock is off */
     int drop_pos;                   /* ... the pointer is on it: the place the icon would take in the dock, -1 not on it */
-    struct lm_rect marker;          /* ... a bar between the dock icons that shows that place */
     struct lm_rect button[2];
     const char *button_text[2];
     int hover_button;               /* -1 none */

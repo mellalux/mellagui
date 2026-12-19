@@ -13,11 +13,15 @@ enum { HAND_RIGHT, HAND_LEFT };
 
 struct song_note { int32_t start, dur; uint8_t note, vel, hand; };      /* milliseconds at the song's own tempo */
 
+struct song_beat { int32_t ms; uint8_t first, per; };     /* a beat: is it the first of its bar, how many the bar has */
+
 struct song {
     char title[64];
     struct song_note *notes;        /* by start */
     int n;
     int32_t length;                 /* where the last note ends */
+    struct song_beat *beats;        /* by ms, from about 0 past the end */
+    int nbeats;
 };
 
 int song_builtins(void);

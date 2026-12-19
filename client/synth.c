@@ -238,6 +238,7 @@ void synth_drum(struct synth *s, int note, int velocity)
     case 46: na = 0.45f; nd = 0.18f; v->bright = 2; break;
     case 49: case 52: case 55: case 57: na = 0.4f; nd = 0.65f; ta = 0.25f; td = 0.5f; tone = 420; v->bright = 2; v->metal = true; break;   /* crash */
     case 51: case 53: case 59: na = 0.07f; nd = 0.25f; ta = 0.3f; td = 0.45f; tone = note == 53 ? 760 : 540; v->bright = 2; v->metal = true; break;  /* ride */
+    case 76: case 77: tone = note == 76 ? 1750 : 1150; to = tone; ta = note == 76 ? 1.3f : 0.9f; td = 0.012f; break;   /* wood blocks: the metronome */
     case 56: tone = 560; to = 560; ta = 0.5f; td = 0.08f; v->metal = true; break;                                    /* cowbell */
     case 54: case 69: case 70: na = 0.4f; nd = 0.07f; v->bright = 2; break;                                          /* tambourine, shakers */
     default:                                        /* toms and whatever else: higher up the keys, higher the drum */

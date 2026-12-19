@@ -30,6 +30,56 @@ static void hush(struct lesson *l)
         }
 }
 
+/* beat k of the song, also before its first and after its last (at the spacing there); false without beats */
+static bool beat_at(const struct lesson *l, int k, double *ms, bool *first)
+{
+    const struct song_beat *b = l->song->beats;
+    int n = l->song->nbeats;
+    if (n < 2)
+        return false;
+    if (k >= 0 && k < n) {
+        *ms = b[k].ms;
+        *first = b[k].first;
+        return true;
+    }
+    int end = k < 0 ? 0 : n - 1, per = b[end].per ? b[end].per : 4, anchor = end;
+    double step = k < 0 ? b[1].ms - b[0].ms : b[n - 1].ms - b[n - 2].ms;
+    for (int i = 0; i < n && i < per; i++) {                    /* a first beat near that end */
+        int j = k < 0 ? i : n - 1 - i;
+        if (b[j].first) {
+            anchor = j;
+            break;
+        }
+    }
+    *ms = b[end].ms + (k - end) * (step > 20 ? step : 500);
+    *first = ((k - anchor) % per + per) % per == 0;
+    return true;
+}
+
+/* the first beat that has not gone by at `pos` */
+static void find_beat(struct lesson *l)
+{
+    double ms;
+    bool first;
+    int k = 0;
+    if (!l->song || !beat_at(l, 0, &ms, &first))
+        return;
+    while (k > -64 && beat_at(l, k - 1, &ms, &first) && ms >= l->pos - 1)
+        k--;
+    while (k < l->song->nbeats && beat_at(l, k, &ms, &first) && ms < l->pos - 1)
+        k++;
+    l->next_beat = k;
+}
+
+/* how long before `from` a start lies: with the metronome a bar is counted in */
+static double lead_for(const struct lesson *l, double lead)
+{
+    if (!l->tick || !l->song || l->song->nbeats < 2)
+        return lead;
+    double bar = (double)(l->song->beats[1].ms - l->song->beats[0].ms) * (l->song->beats[0].per ? l->song->beats[0].per : 4);
+    return bar < 1500 ? 2 * bar : bar;
+}
+
 /* everything from `from` on waits again; what is before it is over */
 static void rewind_to(struct lesson *l, double from, double lead)
 {
@@ -37,13 +87,24 @@ static void rewind_to(struct lesson *l, double from, double lead)
     for (int i = 0; l->song && i < l->song->n; i++)
         l->state[i] = l->song->notes[i].start >= from ? NOTE_PENDING : NOTE_DONE;
     l->pos = from - lead;
+    find_beat(l);
 }
 
 void lesson_restart(struct lesson *l)
 {
     l->running = l->done = false;
     l->hits = l->misses = l->wrong = 0;
-    rewind_to(l, l->loop_a >= 0 ? l->loop_a : 0, LESSON_LEAD_MS);
+    rewind_to(l, l->loop_a >= 0 ? l->loop_a : 0, lead_for(l, LESSON_LEAD_MS));
+}
+
+void lesson_metronome(struct lesson *l, lesson_tick tick)
+{
+    bool waiting = l->song && !l->running && l->pos <= (l->loop_a >= 0 ? l->loop_a : 0);
+    l->tick = tick;
+    if (waiting)
+        lesson_restart(l);              /* at the start: the lead changes with it */
+    else
+        find_beat(l);
 }
 
 bool lesson_load(struct lesson *l, const struct song *s)
@@ -112,6 +173,13 @@ void lesson_advance(struct lesson *l, double real_ms)
             to = due > l->pos ? due : l->pos;
     }
     l->pos = to;
+    double at;
+    bool first;
+    while (l->song->nbeats > 1 && beat_at(l, l->next_beat, &at, &first) && at <= l->pos) {
+        l->next_beat++;
+        if (l->tick && at > l->pos - 200)
+            l->tick(l->data, first);
+    }
     double late = LESSON_WINDOW_MS * l->tempo / 100.0;
     for (int i = 0; i < l->song->n; i++) {
         const struct song_note *n = &l->song->notes[i];

@@ -10,40 +10,40 @@
 #define COUNT(x) ((int)(sizeof(x) / sizeof((x)[0])))
 
 /* The built-in songs: "C4:1" = the note and its length in beats, "R:1" a rest, "C3+E3:2" a chord. */
-static const struct { const char *name; int bpm; const char *right, *left; const struct song_note *data; int count; } g_builtin[] = {
+static const struct { const char *name; int bpm; const char *right, *left; const struct song_note *data; int count; const struct song_beat *beats; int nbeats; } g_builtin[] = {
     { "Ode to Joy (Beethoven)", 100,
       "E4:1 E4:1 F4:1 G4:1 G4:1 F4:1 E4:1 D4:1 C4:1 C4:1 D4:1 E4:1 E4:1.5 D4:.5 D4:2 "
       "E4:1 E4:1 F4:1 G4:1 G4:1 F4:1 E4:1 D4:1 C4:1 C4:1 D4:1 E4:1 D4:1.5 C4:.5 C4:2 "
       "D4:1 D4:1 E4:1 C4:1 D4:1 E4:.5 F4:.5 E4:1 C4:1 D4:1 E4:.5 F4:.5 E4:1 D4:1 C4:1 D4:1 G3:2 "
       "E4:1 E4:1 F4:1 G4:1 G4:1 F4:1 E4:1 D4:1 C4:1 C4:1 D4:1 E4:1 D4:1.5 C4:.5 C4:2",
-      "C3:4 G3:4 C3:4 G3:4 C3:4 G3:4 C3:4 G3:2 C3:2 G3:4 G3:4 G3:4 C3:2 G2:2 C3:4 G3:4 C3:4 G3:2 C3:2", NULL, 0 },
+      "C3:4 G3:4 C3:4 G3:4 C3:4 G3:4 C3:4 G3:2 C3:2 G3:4 G3:4 G3:4 C3:2 G2:2 C3:4 G3:4 C3:4 G3:2 C3:2", NULL, 0, NULL, 0 },
     { "Twinkle, Twinkle, Little Star", 96,
       "C4:1 C4:1 G4:1 G4:1 A4:1 A4:1 G4:2 F4:1 F4:1 E4:1 E4:1 D4:1 D4:1 C4:2 "
       "G4:1 G4:1 F4:1 F4:1 E4:1 E4:1 D4:2 G4:1 G4:1 F4:1 F4:1 E4:1 E4:1 D4:2 "
       "C4:1 C4:1 G4:1 G4:1 A4:1 A4:1 G4:2 F4:1 F4:1 E4:1 E4:1 D4:1 D4:1 C4:2",
-      "C3:2 C3:2 F3:2 C3:2 F3:2 C3:2 G3:2 C3:2 C3:2 F3:2 C3:2 G3:2 C3:2 F3:2 C3:2 G3:2 C3:2 C3:2 F3:2 C3:2 F3:2 C3:2 G3:2 C3:2", NULL, 0 },
+      "C3:2 C3:2 F3:2 C3:2 F3:2 C3:2 G3:2 C3:2 C3:2 F3:2 C3:2 G3:2 C3:2 F3:2 C3:2 G3:2 C3:2 C3:2 F3:2 C3:2 F3:2 C3:2 G3:2 C3:2", NULL, 0, NULL, 0 },
     { "Frere Jacques", 100,
       "C4:1 D4:1 E4:1 C4:1 C4:1 D4:1 E4:1 C4:1 E4:1 F4:1 G4:2 E4:1 F4:1 G4:2 "
       "G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 C4:1 G3:1 C4:2 C4:1 G3:1 C4:2 "
       "C4:1 D4:1 E4:1 C4:1 C4:1 D4:1 E4:1 C4:1 E4:1 F4:1 G4:2 E4:1 F4:1 G4:2 "
       "G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 G4:.5 A4:.5 G4:.5 F4:.5 E4:1 C4:1 C4:1 G3:1 C4:2 C4:1 G3:1 C4:2",
-      "C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4", NULL, 0 },
+      "C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4 C3:4", NULL, 0, NULL, 0 },
     { "Jingle Bells (Pierpont)", 130,
       "G3:1 E4:1 D4:1 C4:1 G3:3 G3:.5 G3:.5 G3:1 E4:1 D4:1 C4:1 A3:4 A3:1 F4:1 E4:1 D4:1 B3:4 G4:1 G4:1 F4:1 D4:1 E4:4 "
       "G3:1 E4:1 D4:1 C4:1 G3:4 G3:1 E4:1 D4:1 C4:1 A3:3 A3:1 A3:1 F4:1 E4:1 D4:1 G4:1 G4:1 G4:1 G4:1 A4:1 G4:1 F4:1 D4:1 C4:2 G4:2 "
       "E4:1 E4:1 E4:2 E4:1 E4:1 E4:2 E4:1 G4:1 C4:1.5 D4:.5 E4:4 F4:1 F4:1 F4:1.5 F4:.5 F4:1 E4:1 E4:1 E4:.5 E4:.5 E4:1 D4:1 D4:1 E4:1 D4:2 G4:2 "
       "E4:1 E4:1 E4:2 E4:1 E4:1 E4:2 E4:1 G4:1 C4:1.5 D4:.5 E4:4 F4:1 F4:1 F4:1.5 F4:.5 F4:1 E4:1 E4:1 E4:.5 E4:.5 G4:1 G4:1 F4:1 D4:1 C4:4",
       "C3:4 C3:4 C3:4 F3:4 F3:4 G3:4 G3:4 C3:4 C3:4 C3:4 C3:4 F3:4 F3:4 C3:4 G3:4 C3:4 "
-      "C3:4 C3:4 C3:4 C3:4 F3:4 C3:4 D3:4 G3:4 C3:4 C3:4 C3:4 C3:4 F3:4 C3:4 G3:4 C3:4", NULL, 0 },
-    { "Fur Elise (Beethoven)", 0, NULL, NULL, g_elise, COUNT(g_elise) },
-    { "Minuet in G (Petzold, Anna Magdalena)", 0, NULL, NULL, g_minuet, COUNT(g_minuet) },
-    { "Greensleeves", 0, NULL, NULL, g_greensleeves, COUNT(g_greensleeves) },
-    { "Old French Song (Tchaikovsky)", 0, NULL, NULL, g_french, COUNT(g_french) },
-    { "Gymnopedie No. 1 (Satie)", 0, NULL, NULL, g_gymnopedie, COUNT(g_gymnopedie) },
-    { "Prelude in C (Bach)", 0, NULL, NULL, g_prelude, COUNT(g_prelude) },
-    { "Traumerei (Schumann)", 0, NULL, NULL, g_traumerei, COUNT(g_traumerei) },
-    { "Rondo alla Turca (Mozart)", 0, NULL, NULL, g_turca, COUNT(g_turca) },
-    { "The Entertainer (Joplin)", 0, NULL, NULL, g_entertainer, COUNT(g_entertainer) },
+      "C3:4 C3:4 C3:4 C3:4 F3:4 C3:4 D3:4 G3:4 C3:4 C3:4 C3:4 C3:4 F3:4 C3:4 G3:4 C3:4", NULL, 0, NULL, 0 },
+    { "Fur Elise (Beethoven)", 0, NULL, NULL, g_elise, COUNT(g_elise), g_elise_beats, COUNT(g_elise_beats) },
+    { "Minuet in G (Petzold, Anna Magdalena)", 0, NULL, NULL, g_minuet, COUNT(g_minuet), g_minuet_beats, COUNT(g_minuet_beats) },
+    { "Greensleeves", 0, NULL, NULL, g_greensleeves, COUNT(g_greensleeves), g_greensleeves_beats, COUNT(g_greensleeves_beats) },
+    { "Old French Song (Tchaikovsky)", 0, NULL, NULL, g_french, COUNT(g_french), g_french_beats, COUNT(g_french_beats) },
+    { "Gymnopedie No. 1 (Satie)", 0, NULL, NULL, g_gymnopedie, COUNT(g_gymnopedie), g_gymnopedie_beats, COUNT(g_gymnopedie_beats) },
+    { "Prelude in C (Bach)", 0, NULL, NULL, g_prelude, COUNT(g_prelude), g_prelude_beats, COUNT(g_prelude_beats) },
+    { "Traumerei (Schumann)", 0, NULL, NULL, g_traumerei, COUNT(g_traumerei), g_traumerei_beats, COUNT(g_traumerei_beats) },
+    { "Rondo alla Turca (Mozart)", 0, NULL, NULL, g_turca, COUNT(g_turca), g_turca_beats, COUNT(g_turca_beats) },
+    { "The Entertainer (Joplin)", 0, NULL, NULL, g_entertainer, COUNT(g_entertainer), g_entertainer_beats, COUNT(g_entertainer_beats) },
 };
 #define N_BUILTIN ((int)(sizeof(g_builtin) / sizeof(g_builtin[0])))
 
@@ -71,6 +71,18 @@ static bool add(struct song *s, int32_t start, int32_t dur, int note, int vel, i
     s->notes[s->n++] = (struct song_note){ start, dur, (uint8_t)note, (uint8_t)vel, (uint8_t)hand };
     if (start + dur > s->length)
         s->length = start + dur;
+    return true;
+}
+
+#define SONG_MAX_BEATS 20000
+
+static bool add_beat(struct song *s, int32_t ms, bool first, int per)
+{
+    if (s->nbeats >= SONG_MAX_BEATS)
+        return false;
+    if (!s->beats && !(s->beats = malloc(SONG_MAX_BEATS * sizeof(*s->beats))))
+        return false;
+    s->beats[s->nbeats++] = (struct song_beat){ ms, first, (uint8_t)per };
     return true;
 }
 
@@ -137,6 +149,8 @@ bool song_builtin(int i, struct song *s)
                 song_free(s);
                 return false;
             }
+        for (int k = 0; k < g_builtin[i].nbeats; k++)
+            add_beat(s, g_builtin[i].beats[k].ms, g_builtin[i].beats[k].first, g_builtin[i].beats[k].per);
         return true;
     }
     if (!track(s, g_builtin[i].right, g_builtin[i].bpm, HAND_RIGHT) || !track(s, g_builtin[i].left, g_builtin[i].bpm, HAND_LEFT)) {
@@ -144,12 +158,16 @@ bool song_builtin(int i, struct song *s)
         return false;
     }
     qsort(s->notes, (size_t)s->n, sizeof(s->notes[0]), by_start);
+    for (int b = 0; b * 60000.0 / g_builtin[i].bpm < s->length + 4000; b++)
+        if (!add_beat(s, (int32_t)(b * 60000.0 / g_builtin[i].bpm), b % 4 == 0, 4))
+            break;
     return true;
 }
 
 void song_free(struct song *s)
 {
     free(s->notes);
+    free(s->beats);
     memset(s, 0, sizeof(*s));
 }
 
@@ -157,6 +175,7 @@ void song_free(struct song *s)
 
 struct raw { uint32_t on, off; uint8_t note, vel, track; };     /* ticks */
 struct tempo { uint32_t tick, us; };
+struct meter { uint32_t tick; int num, den; };     /* a time signature */
 
 static uint32_t be(const uint8_t *p, int n)
 {
@@ -181,6 +200,12 @@ static bool varlen(const uint8_t *p, size_t len, size_t *at, uint32_t *v)
 static int by_tick(const void *x, const void *y)
 {
     const struct tempo *a = x, *b = y;
+    return a->tick < b->tick ? -1 : a->tick > b->tick;
+}
+
+static int by_meter(const void *x, const void *y)
+{
+    const struct meter *a = x, *b = y;
     return a->tick < b->tick ? -1 : a->tick > b->tick;
 }
 
@@ -211,7 +236,9 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     struct raw *raw = malloc(SONG_MAX_NOTES * sizeof(*raw));
     static const int max_tempo = 4096;
     struct tempo *tempo = malloc((size_t)max_tempo * sizeof(*tempo));
-    int nraw = 0, nt = 0, track_no = 0;
+    int nraw = 0, nt = 0, track_no = 0, nm = 0;
+    struct meter meter[64];
+    uint32_t last_tick = 0;
     size_t at = 8 + (size_t)be(p + 4, 4);
     while (raw && tempo && at + 8 <= len && track_no < 128) {
         uint32_t size = be(p + at + 4, 4);
@@ -241,6 +268,8 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                     break;
                 if (type == 0x51 && n == 3 && nt < max_tempo && be(p + at, 3))
                     tempo[nt++] = (struct tempo){ tick, be(p + at, 3) };
+                if (type == 0x58 && n >= 2 && nm < 64 && p[at] >= 1 && p[at] <= 32 && p[at + 1] <= 5)
+                    meter[nm++] = (struct meter){ tick, p[at], 1 << p[at + 1] };
                 at += n;
                 continue;
             }
@@ -307,6 +336,24 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
         double dur = off - on < 40 ? 40 : off - on > 60000 ? 60000 : off - on;
         int hand = nwith == 2 ? raw[i].track == left_track : raw[i].note < 60;
         add(s, (int32_t)on, (int32_t)dur, raw[i].note, raw[i].vel, hand);
+        if (raw[i].off > last_tick)
+            last_tick = raw[i].off;
+    }
+    /* the beats: of the signature's lower number (4/4 counts quarters, 3/8 eighths), bars from the start and from every new signature */
+    qsort(meter, (size_t)nm, sizeof(meter[0]), by_meter);
+    int num = 4, den = 4, next = 0, in_bar = 0;
+    for (uint32_t tick = 0; tick <= last_tick;) {
+        while (next < nm && meter[next].tick <= tick) {
+            num = meter[next].num;
+            den = meter[next].den;
+            next++;
+            in_bar = 0;
+        }
+        if (!add_beat(s, (int32_t)(ms_at(tempo, nt, tick, division) - lead), in_bar == 0, num))
+            break;
+        in_bar = (in_bar + 1) % num;
+        uint32_t step = (uint32_t)division * 4 / (uint32_t)den;
+        tick += step ? step : 1;
     }
     free(raw);
     free(tempo);

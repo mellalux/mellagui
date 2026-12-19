@@ -824,7 +824,8 @@ bool lm_audio_set_profile(const char *entry)
         return false;
     char id[16], param[48];
     snprintf(id, sizeof(id), "%d", card);
-    snprintf(param, sizeof(param), "{ index: %d }", index);
+    /* save: WirePlumber remembers only a saved choice, and goes back to it when the output returns (a monitor switched on again) */
+    snprintf(param, sizeof(param), "{ index: %d, save: true }", index);
     char *const set_cmd[] = { "pw-cli", "set-param", id, "Profile", param, NULL };
     run_capture(set_cmd, g_profile_buf, sizeof(g_profile_buf), 2000);
     char *const cur_cmd[] = { "pw-cli", "enum-params", id, "Profile", NULL };

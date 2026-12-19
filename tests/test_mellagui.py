@@ -24112,6 +24112,43 @@ class TestSokoban(DumpedGame, Base):
         self.wait(lambda s: s['state']['man'] == 3 * 16 + 4 and s['state']['moves'] == 2 and s['state']['walking'] == 0)
 
 
+class TestRooftop(DumpedGame, Base):
+    """client/mellagui-rooftop.c, Rooftop Tom. The rules and the levels through --selftest, the window through its dump."""
+    RIGHT, T, ENTER, MINUS = 106, 20, 28, 12
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-rooftop')):
+            self.skipTest('mellagui-rooftop not built')
+        os.environ['MELLAGUI_HOP_PLAYER'] = 'none'                                            # the sound player of Nine Lives, which the game uses
+        self.addCleanup(os.environ.pop, 'MELLAGUI_HOP_PLAYER', None)
+        os.environ['MELLAGUI_MEOW_PLAYER'] = 'none'
+        self.addCleanup(os.environ.pop, 'MELLAGUI_MEOW_PLAYER', None)
+
+    def test_selftest(self):
+        r = subprocess.run([os.path.join(ROOT, 'build', 'mellagui-rooftop'), '--selftest'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('selftest ok', r.stdout)
+
+    def test_walk_to_the_vane(self):
+        level = os.path.join(tmp, 'roof-level.txt')
+        with open(level, 'w') as f:
+            f.write('@barrels 0\nS.$..&\n======\n')
+        self.launch('rooftop', ['--file', level])
+        ctl.tap(self.RIGHT)                                                                  # once: he walks on by himself
+        st = self.wait(lambda s: s['state']['won'] == 1)
+        self.assertEqual((st['state']['x'], st['state']['prompt']), (5, 2))
+        self.assertGreater(st['state']['score'], 100)
+        ctl.tap(self.ENTER)
+        self.wait(lambda s: s['state']['won'] == 0 and s['state']['x'] == 0)
+        ctl.tap(self.T)
+        self.wait(lambda s: s['state']['text'] == 1)
+        ctl.tap(self.MINUS)
+        self.wait(lambda s: s['state']['speed'] == 2)
+        with open(os.path.join(self.cfg, 'mellagui', 'rooftop.conf')) as f:
+            self.assertIn('speed = 2', f.read())
+
+
 class FakeCast:
     """tests/fake_cast.py: a stand-in for a TV with Google Cast. `env` makes a program find it and reach it (a relay in openssl's place)."""
 
@@ -38912,7 +38949,7 @@ class TestLauncherDefaults(Base):
         self.assertEqual(before.count('mellagui-run'), 1)                              # (Run was there under that command already)
 
     def test_a_long_list_of_your_own_still_gets_them_and_a_full_one_says_so(self):
-        own = ''.join('Own %d = true\n' % i for i in range(29))                      # with MellaGUI's 35 the list goes far past the old limit of 32
+        own = ''.join('Own %d = true\n' % i for i in range(28))                      # with MellaGUI's 36 the list goes far past the old limit of 32
         c = self.start('mellagui-ld5', '[dock-apps]\nLauncher = [launcher] @launcher\n[launcher-apps]\n' + own)
         c.cmd('settings launcher-defaults 1')
         names = self.names(c)

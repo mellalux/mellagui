@@ -62,6 +62,11 @@ static const struct tune TUNES[HS_TUNES] = {
         "C5 . D#5 . G5 . F#5 G5  G#5 . C6 . D#6 . D6 C6  B5 . G5 . F5 . D5 .  C5 - G4 . C5 - . . ",
         "C3 . . C3 G2 . . .  G#2 . . G#2 D#3 . . .  F2 . . F2 C3 . . .  G2 . . G2 D3 . . . "
         "C3 . . C3 G2 . . .  G#2 . . G#2 D#3 . . .  G2 . . G2 B2 . . .  C3 . G2 . C3 - . . ", true },
+    [HS_TOM] = { 92,     /* Rooftop Tom: a slow night prowl, a walking bass under a tune with room in it */
+        "D5 . . F5 . . A5 .  G#5 A5 - . F5 . D5 .  E5 . . G5 . . A#5 .  A5 - - . . . . . "
+        "D5 . . F5 . . A5 .  C6 . A#5 . A5 . F5 .  G5 . E5 . C#5 . E5 .  D5 - - . . . A4 . ",
+        "D3 - F3 - G3 - G#3 -  A3 - F3 - E3 - D3 -  C3 - E3 - G3 - A#3 -  A3 - E3 - C#3 - A2 - "
+        "D3 - F3 - A3 - F3 -  A#2 - D3 - F3 - A3 -  G2 - A#2 - A2 - C#3 -  D3 - A2 - D3 - - . ", true },
 };
 
 #define MAX_WORDS 128

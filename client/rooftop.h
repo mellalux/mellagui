@@ -14,7 +14,7 @@
 #define ROOF_ROWS 20
 #define ROOF_MAX_BARRELS 12
 #define ROOF_MAX_HATCHES 4
-#define ROOF_LIVES 5
+#define ROOF_LIVES 7                        /* a cat: the user's wish */
 #define ROOF_BONUS 3000            /* what a level starts with; 10 go every ROOF_BONUS_TICKS, at 0 a life is lost */
 #define ROOF_BONUS_TICKS 5
 #define ROOF_STEP 3                /* ticks to a step of Tom; the bonus, the waits and death are counted in steps */
@@ -39,11 +39,14 @@ enum {
     ROOF_START = 'S',
 };
 
+#define ROOF_NAME_MAX 40                        /* bytes, UTF-8 */
+
 struct roof_level {
     char cell[ROOF_ROWS][ROOF_COLS];          /* without the S (air there) */
     int sx, sy;
     int nhatches;
     struct { int8_t x, y; } hatch[ROOF_MAX_HATCHES];
+    char name[ROOF_NAME_MAX];                   /* "@name ...", may be empty */
     int every;                                  /* ticks between barrels, "@every N" */
     int max;                                    /* at most so many at once, "@barrels N" */
 };
@@ -70,6 +73,7 @@ struct roof_game {
     int jump, jdir, jkind;          /* the step of the jump being made (0 = none), its direction, 0 a jump or 1 a washing line's throw */
     int lives, score, bonus, ticks;
     bool caught;                    /* the last step was a jump that took hold of a ladder */
+    int arc;                        /* which step of a jump the last step was (1..), 0 none: the landing step has jump 0 and this */
     int clock;                      /* roof_tick() calls since Tom was put at the start */
     int dead;                       /* ticks left until Tom is back at the start */
     bool won, over;

@@ -22,7 +22,9 @@ int roof_level_parse(struct roof_level *lv, const char *text, char *err, int err
         int l = (int)strcspn(s, "\n");
         if (*s == '@') {
             int v;
-            if (sscanf(s, "@every %d", &v) == 1 && v >= 4 && v <= 1000)
+            if (l >= 6 && !strncmp(s, "@name ", 6) && l - 6 < ROOF_NAME_MAX)
+                snprintf(lv->name, sizeof(lv->name), "%.*s", l - 6 - (s[l - 1] == '\r'), s + 6);
+            else if (sscanf(s, "@every %d", &v) == 1 && v >= 4 && v <= 1000)
                 lv->every = v;
             else if (sscanf(s, "@barrels %d", &v) == 1 && v >= 0 && v <= ROOF_MAX_BARRELS)
                 lv->max = v;
@@ -130,6 +132,7 @@ void roof_next(struct roof_game *g, const struct roof_level *lv)
 /* one step of the jump; it ends itself when it lands or cannot go on */
 static void jump_step(struct roof_game *g)
 {
+    g->arc = g->jump;
     const int8_t(*arc)[2] = g->jkind ? ARC_LINE : ARC_JUMP;
     int dx = arc[g->jump - 1][0] * g->jdir, dy = arc[g->jump - 1][1];
     int nx = g->x + dx, ny = g->y + dy;
@@ -166,9 +169,13 @@ void roof_move(struct roof_game *g, struct roof_keys k)
     g->px = ox;
     g->py = oy;
     g->caught = false;
+    g->arc = 0;
     if (dir && !g->jump)
         g->face = dir;
     if (g->jump) {
+        if (dir && !g->jkind)                               /* steered in the air too: a jump straight up can be turned either way (a washing
+                                                             * line's throw cannot) */
+            g->jdir = g->face = dir;
         jump_step(g);
     } else if (!supported(g, g->x, g->y)) {
         g->y++;                                             /* falling, straight down */

@@ -160,6 +160,11 @@ static const float k_climb_hind[3][3] = { { 0.095f, 0.190f, 0.150f }, { 0.135f, 
 /* ... and flying at it paws first (`reach`). */
 static const float k_reach_front[3][3] = { { 0.075f, 0.470f, 0.190f }, { 0.078f, 0.510f, 0.325f }, { 0.062f, 0.555f, 0.455f } };
 static const float k_reach_hind[3][3] = { { 0.090f, 0.220f, 0.060f }, { 0.105f, 0.115f, -0.020f }, { 0.095f, 0.060f, -0.135f } };
+/* ... in a leap (`leap`): where the paws are while pushing off, at the top, coming down and landing (the knees follow). The fore paws start folded under
+ * the chest, reach forwards, then down, and meet the floor first. */
+static const float k_leap_front[4][3] = { { 0.065f, 0.150f, 0.270f }, { 0.062f, 0.172f, 0.410f }, { 0.062f, 0.085f, 0.368f }, { 0.066f, 0.026f, 0.300f } };
+static const float k_leap_hind[4][3] = { { 0.090f, 0.040f, -0.220f }, { 0.095f, 0.150f, -0.315f }, { 0.095f, 0.150f, -0.220f }, { 0.095f, 0.095f, -0.165f } };
+static const float k_leap_at[4] = { 0.0f, 0.40f, 0.75f, 1.0f };
 /* ... dancing: the neck over the hips, and the tail behind. */
 static const float k_dance_neck[3] = { 0.0f, 0.548f, 0.100f };
 static const float k_dance_tail[8][3] = {                        /* (the root is inside the haunch: upright, its back is at z 0.045) */
@@ -953,6 +958,22 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             }
             toe_y = mixf(toe_y, paw[1] + 0.006f, reach);
             toe_z = mixf(toe_z, paw[2] + 0.88f * pr[2], reach);
+        }
+        float leap = sat(st.leap);
+        if (leap > 0.0f) {
+            const float (*lp)[3] = d->rear ? k_leap_hind : k_leap_front;
+            float at = sat(st.leap_at), p3[3], k3[3];
+            int i = at < k_leap_at[1] ? 0 : at < k_leap_at[2] ? 1 : 2;
+            float f = (at - k_leap_at[i]) / (k_leap_at[i + 1] - k_leap_at[i]);
+            for (int k = 0; k < 3; k++)
+                p3[k] = mixf(lp[i][k], lp[i + 1][k], f);
+            knee_of(hip, p3, !d->rear, k3);
+            for (int k = 0; k < 3; k++) {
+                knee[k] = mixf(knee[k], k3[k], leap);
+                paw[k] = mixf(paw[k], p3[k], leap);
+            }
+            toe_y = mixf(toe_y, paw[1] - 0.004f, leap);
+            toe_z = mixf(toe_z, paw[2] + 0.88f * pr[2], leap);
         }
         if (tailh > 0.0f) {                                              /* by the tail: the legs hang down past the head - or claw and kick at the air */
             float ph = t * 13.0f + (float)leg * 1.9f, h3[3], p3[3], k3[3], act[3], limp[3];

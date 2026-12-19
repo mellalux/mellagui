@@ -24148,6 +24148,69 @@ class TestRooftop(DumpedGame, Base):
         with open(os.path.join(self.cfg, 'mellagui', 'rooftop.conf')) as f:
             self.assertIn('speed = 2', f.read())
 
+    def test_a_level_is_drawn_tried_and_kept(self):
+        E, ENTER, Z, CTRL = 18, 28, 44, 29
+        self.launch('rooftop', [])
+        ctl.tap(E)
+        st = self.wait(lambda s: s['state']['edit'] == 1)
+        slot = os.path.join(self.cfg, 'mellagui', 'rooftop-levels', 'level-1.txt')
+        ox, oy, c = (int(v) for v in st['grid'].split())
+        self.click_rect(st['lev'][2])                                                        # the fish
+        self.wait(lambda s: s['state']['tool'] == 2)
+        self.click_rect((ox + 10 * c, oy + 2 * c, c, c))
+        end = time.time() + 5
+        while not (os.path.exists(slot) and open(slot).read().split('\n')[4][10] == '$') and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(open(slot).read().split('\n')[4][10], '$')
+        ctl.key(CTRL, 1)
+        ctl.tap(Z)
+        ctl.key(CTRL, 0)
+        while open(slot).read().split('\n')[4][10] == '$' and time.time() < end:
+            time.sleep(0.05)
+        self.assertEqual(open(slot).read().split('\n')[4][10], '.')
+        ox, oy, c = (int(v) for v in st['grid'].split())
+        self.click_rect(st['lev'][16])                                                       # the name field
+        for code in (20, 24, 50, 28):                                                        # t o m, Enter
+            ctl.tap(code)
+        while '@name tom' not in open(slot).read() and time.time() < end + 5:
+            time.sleep(0.05)
+        self.assertIn('@name tom', open(slot).read())
+        ctl.tap(ENTER)
+        self.wait(lambda s: s['state']['edit'] == 0 and s['state']['level'] == 0)
+        ctl.tap(E)
+        self.wait(lambda s: s['state']['edit'] == 1)
+        ctl.tap(E)
+        self.wait(lambda s: s['state']['edit'] == 0 and s['state']['level'] == 1)
+
+    def test_a_finished_level_of_ones_own_follows_the_games_six(self):
+        cfg = tempfile.mkdtemp(prefix='rooftop-own-', dir=tmp)
+        folder = os.path.join(cfg, 'mellagui', 'rooftop-levels')
+        os.makedirs(folder)
+        with open(os.path.join(folder, 'level-1.txt'), 'w') as f:
+            f.write('@name half done\n....S....\n=========\n')                             # no vane: left out
+        with open(os.path.join(folder, 'level-2.txt'), 'w') as f:
+            f.write('@name Mine\n....S...&.\n==========\n')
+        self.launch('rooftop', ['--level', '7'], cfg=cfg)
+        self.wait(lambda s: s['state']['level'] == 7 and s['state']['won'] == 0)
+
+    def test_game_over_takes_a_name_into_the_score_table(self):
+        cfg = tempfile.mkdtemp(prefix='rooftop-score-', dir=tmp)
+        conf = os.path.join(cfg, 'mellagui', 'rooftop.conf')
+        os.makedirs(os.path.dirname(conf))
+        with open(conf, 'w') as f:
+            f.write('score = 900 Filip\nscore = 100\n')
+        os.environ['MELLAGUI_ROOFTOP_OVER'] = '500'
+        self.addCleanup(os.environ.pop, 'MELLAGUI_ROOFTOP_OVER', None)
+        self.launch('rooftop', [], cfg=cfg)
+        self.wait(lambda s: s['state']['entry'] == 2 and s['state']['over'] == 1)
+        for code in (20, 24, 50, 28):                                                        # t o m, Enter
+            ctl.tap(code)
+        self.wait(lambda s: s['state']['entry'] == 0)
+        with open(conf) as f:
+            text = f.read()
+        self.assertIn('score = 900 Filip\nscore = 500 tom\nscore = 100 \n', text)
+        self.assertIn('player = tom', text)
+
 
 class FakeCast:
     """tests/fake_cast.py: a stand-in for a TV with Google Cast. `env` makes a program find it and reach it (a relay in openssl's place)."""

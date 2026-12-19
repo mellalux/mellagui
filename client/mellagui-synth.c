@@ -1,0 +1,1919 @@
+/* mellagui-synth - a keyboard instrument: three sounds (synth.c), played with the computer's keys, the pointer and MIDI keyboards (midi.c).
+ *
+ *   mellagui-synth [--size WxH] [--song N] [--mode listen|wait|play] [FILE.mid] | --selftest
+ *
+ * Songs (song.c: built-in ones and MIDI files) are learnt with lesson.c: their notes fall onto the keys.
+ *
+ * The sound is made in a thread of its own and written to pw-cat (else paplay, else aplay; $MELLAGUI_SYNTH_PLAYER names another program that reads raw
+ * S16_LE stereo 48000 Hz on its input, "none" = silence) through a pipe kept as small as the system allows, so that a key is heard at once. The same
+ * thread reads the MIDI keyboards: every /dev/snd/midiC*D*, looked for once a second, so one can be plugged in while the program runs
+ * ($MELLAGUI_SYNTH_MIDI names one file or FIFO instead: the tests). $MELLAGUI_SYNTH_DUMP: the window's state as text.
+ */
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "cliutil.h"
+#include "font.h"
+#include "keymap.h"
+#include "lesson.h"
+#include "metrics.h"
+#include "midi.h"
+#include "pathcomp.h"
+#include "protocol.h"
+#include "sf2.h"
+#include "song.h"
+#include "synth.h"
+#include "theme.h"
+#include "util.h"
+#include "wlc.h"
+#include "wlcard.h"
+#include "wlpicker.h"
+#include "wlsbar.h"
+#include "wltext.h"
+#include "wlwin.h"
+
+#define NOTE_LO 36                  /* the keys shown: C2 .. C7, a keyboard of 61 */
+#define NOTE_HI 96
+#define BASE_MIN 36                 /* the lowest note of the computer's bottom row */
+#define BASE_MAX 72
+#define BLOCK 256
+#define MIDI_MAX 4
+#define VELOCITY_KEYS 90
+#define BAR_MIN 198                 /* the instrument's panel is at least as tall as the display */
+#define CATS 18                    /* the sound groups: sixteen of General MIDI, the drum kits, the program's own */
+#define CAT_DRUMS 16
+#define CAT_OWN 17
+#define ROWS 8                     /* lines of the display's list, in two columns */
+#define NO_VOICE (-100)
+#define LOOK_MS 4000               /* how much of the song is in the falling notes' picture */
+#define STAT_H 26
+
+enum { SRC_KEYS = 1, SRC_MOUSE = 2, SRC_MIDI = 4, SRC_SONG = 8 };
+enum { B_REVERB, B_DOWN, B_UP, B_KNOB, B_PREV, B_NEXT,
+       B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP,
+       B_CAT, B_ROW = B_CAT + CATS, B_COUNT = B_ROW + ROWS };
+enum { VIEW_VOICES, VIEW_SONGS };
+enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_COUNT };
+struct place { bool set; int anchor, dx, y; };     /* a dragged frame: x from the left edge (anchor 0), the middle (1) or the right edge (2) */
+
+/* the computer's keys (evdev codes: places, not letters) as semitones above the base */
+static const struct { uint16_t code; int8_t semi; char cap; } g_keys[] = {
+    { 44, 0, 'Z' }, { 31, 1, 'S' }, { 45, 2, 'X' }, { 32, 3, 'D' }, { 46, 4, 'C' }, { 47, 5, 'V' }, { 34, 6, 'G' }, { 48, 7, 'B' }, { 35, 8, 'H' },
+    { 49, 9, 'N' }, { 36, 10, 'J' }, { 50, 11, 'M' },
+    { 16, 12, 'Q' }, { 3, 13, '2' }, { 17, 14, 'W' }, { 4, 15, '3' }, { 18, 16, 'E' }, { 19, 17, 'R' }, { 6, 18, '5' }, { 20, 19, 'T' }, { 7, 20, '6' },
+    { 21, 21, 'Y' }, { 8, 22, '7' }, { 22, 23, 'U' }, { 23, 24, 'I' }, { 10, 25, '9' }, { 24, 26, 'O' }, { 11, 27, '0' }, { 25, 28, 'P' },
+};
+#define N_KEYS ((int)(sizeof(g_keys) / sizeof(g_keys[0])))
+
+struct rect { int x, y, w, h; };
+
+struct midi_dev { int fd; char path[256], name[48]; struct midi_parser parser; };
+
+struct app {
+    struct wlwin win;
+    pthread_t audio;
+    pthread_mutex_t lock;           /* synth, down[], sustain flags, midi_name, sound_err */
+    struct synth *synth;
+    struct sf2 *font;               /* NULL: none found */
+    int program;
+    struct place place[G_COUNT];
+    int want_h;                     /* the panel's height as pulled by its lower edge; 0 = as the frames need */
+    bool edge_down;
+    int edge_dy;
+    int drag;                       /* the frame being carried, -1 none */
+    int drag_dx, drag_dy;           /* where it was taken hold of */
+    bool tempo_focus;               /* - and + change the tempo; else what the display lists (voices or songs) */
+    int song_top, song_grab;        /* the song list: its first line, where the scroll bar's thumb is held (-1 = it is not) */
+    int view, cat;                  /* what the display lists: the voices of group `cat`, or the songs */
+    int last[CATS];                 /* the voice last chosen in each group */
+    bool knob_down;
+    double knob_y;
+    int knob_from;
+    uint8_t down[128];              /* SRC_* bits: who holds the note */
+    bool space, pedal;              /* the space bar, a MIDI pedal */
+    char midi_name[48], sound_err[64];
+    int wake[2];                    /* the audio thread tells the window to repaint */
+    bool quit;
+    int inst, volume, base;
+    bool reverb;
+    int key_note[N_KEYS];           /* the note a computer key started, -1 = it is up (the base may move under it) */
+    int mouse_note;
+    bool mouse_down;
+    double px, py;
+    int hover;
+    struct song song;               /* the lesson's (under the lock, as `lesson` is) */
+    struct lesson lesson;
+    int song_no;                    /* the built-in one, -1 a file or none */
+    char note_msg[96];              /* why a file did not open */
+    bool card;                      /* the Open card */
+    int c_down;
+    struct wlpicker pk;
+    char pbuf[PATH_MAX], perr[96];
+    bool inside_win;
+};
+
+static const char *g_dump;
+
+/* ---- notes (call with the lock) ---- */
+
+static bool drumming(const struct app *a)
+{
+    return a->inst == SYNTH_DRUMS || (a->inst == SYNTH_SAMPLED && a->program >= 128);
+}
+
+static void press(struct app *a, int note, int velocity, int src)
+{
+    if (note < 0 || note > 127)
+        return;
+    a->down[note] |= (uint8_t)src;
+    bool stand_in = src == SRC_SONG && drumming(a);          /* a tune is not played on drums */
+    if (stand_in)
+        synth_set_instrument(a->synth, SYNTH_EPIANO);
+    synth_note_on(a->synth, note, velocity);
+    if (stand_in)
+        synth_set_instrument(a->synth, a->inst);
+    if (src != SRC_SONG)
+        lesson_press(&a->lesson, note);
+}
+
+static void release(struct app *a, int note, int src)
+{
+    if (note < 0 || note > 127 || !(a->down[note] & src))
+        return;
+    a->down[note] &= (uint8_t)~src;
+    if (!a->down[note])
+        synth_note_off(a->synth, note);
+}
+
+static void release_source(struct app *a, int src)
+{
+    for (int n = 0; n < 128; n++)
+        release(a, n, src);
+}
+
+static void pedals(struct app *a) { synth_sustain(a->synth, a->space || a->pedal); }
+
+static void midi_apply(struct app *a, const struct midi_event *e)
+{
+    switch (e->kind) {
+    case MIDI_NOTE_ON:
+        if (e->channel == 9)                        /* a drum pad: drums, whatever is chosen */
+            synth_drum(a->synth, e->a, e->b);
+        else
+            press(a, e->a, e->b, SRC_MIDI);
+        break;
+    case MIDI_NOTE_OFF: release(a, e->a, SRC_MIDI); break;
+    case MIDI_SUSTAIN: a->pedal = e->a != 0; pedals(a); break;
+    case MIDI_MOD: synth_mod(a->synth, e->a); break;
+    case MIDI_BEND: synth_bend(a->synth, e->a); break;
+    case MIDI_ALL_OFF: release_source(a, SRC_MIDI); break;
+    default: break;
+    }
+}
+
+/* the song's own notes (lesson.c calls this with the lock held) */
+static void song_out(void *data, int note, int velocity)
+{
+    if (velocity)
+        press(data, note, velocity, SRC_SONG);
+    else
+        release(data, note, SRC_SONG);
+}
+
+/* ---- the audio thread ---- */
+
+static void midi_drop(struct app *a, struct midi_dev *d)
+{
+    close(d->fd);
+    d->fd = -1;
+    pthread_mutex_lock(&a->lock);
+    release_source(a, SRC_MIDI);            /* its keys would sound for ever */
+    a->pedal = false;
+    pedals(a);
+    synth_bend(a->synth, 0);
+    synth_mod(a->synth, 0);
+    pthread_mutex_unlock(&a->lock);
+}
+
+static void midi_open(struct midi_dev *dev, const char *path, const char *name)
+{
+    int slot = -1;
+    for (int i = 0; i < MIDI_MAX; i++) {
+        if (dev[i].fd >= 0 && !strcmp(dev[i].path, path))
+            return;
+        if (dev[i].fd < 0 && slot < 0)
+            slot = i;
+    }
+    if (slot < 0)
+        return;
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    memset(&dev[slot], 0, sizeof(dev[slot]));
+    dev[slot].fd = fd;
+    snprintf(dev[slot].path, sizeof(dev[slot].path), "%s", path);
+    snprintf(dev[slot].name, sizeof(dev[slot].name), "%s", name);
+}
+
+static void midi_scan(struct app *a, struct midi_dev *dev)
+{
+    const char *one = getenv("MELLAGUI_SYNTH_MIDI");
+    for (int i = 0; i < MIDI_MAX; i++)
+        if (dev[i].fd >= 0 && access(dev[i].path, F_OK) != 0)
+            midi_drop(a, &dev[i]);
+    if (one && *one) {
+        midi_open(dev, one, "test input");
+        return;
+    }
+    DIR *d = opendir("/dev/snd");
+    if (!d)
+        return;
+    struct dirent *de;
+    while ((de = readdir(d))) {
+        int card, num;
+        if (sscanf(de->d_name, "midiC%dD%d", &card, &num) != 2)
+            continue;
+        char path[256], idf[64], name[48] = "MIDI keyboard";
+        snprintf(path, sizeof(path), "/dev/snd/midiC%dD%d", card, num);
+        snprintf(idf, sizeof(idf), "/proc/asound/card%d/id", card);
+        FILE *f = fopen(idf, "r");
+        if (f) {
+            if (fgets(name, sizeof(name), f))
+                name[strcspn(name, "\n")] = 0;
+            fclose(f);
+        }
+        midi_open(dev, path, name);
+    }
+    closedir(d);
+}
+
+/* true when something the window shows has changed */
+static bool midi_read(struct app *a, struct midi_dev *dev)
+{
+    bool changed = false;
+    for (int i = 0; i < MIDI_MAX; i++) {
+        if (dev[i].fd < 0)
+            continue;
+        uint8_t buf[256];
+        ssize_t n;
+        while ((n = read(dev[i].fd, buf, sizeof(buf))) > 0) {
+            pthread_mutex_lock(&a->lock);
+            for (ssize_t k = 0; k < n; k++) {
+                struct midi_event e;
+                if (midi_feed(&dev[i].parser, buf[k], &e)) {
+                    midi_apply(a, &e);
+                    changed = true;
+                }
+            }
+            pthread_mutex_unlock(&a->lock);
+        }
+        if (n < 0 && errno != EAGAIN && errno != EINTR) {      /* unplugged (0 is a FIFO without a writer) */
+            midi_drop(a, &dev[i]);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+static const char *const g_players[][10] = {
+    { "pw-cat", "--playback", "--raw", "--format=s16", "--rate=48000", "--channels=2", "--latency=20ms", "-", NULL },
+    { "paplay", "--raw", "--format=s16le", "--rate=48000", "--channels=2", "--latency-msec=30", NULL },
+    { "aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", "48000", "-c", "2" },
+};
+#define N_PLAYERS 3
+
+/* Starts player `i` (-1 = the one of the environment) and returns the pipe into it, -1 when it is not there. */
+static int player_start(int i, pid_t *pid)
+{
+    const char *forced = getenv("MELLAGUI_SYNTH_PLAYER");
+    const char *prog = i < 0 ? forced : g_players[i][0];
+    if (!prog || !*prog || !cli_in_path(prog))
+        return -1;
+    int p[2];
+    if (pipe2(p, O_CLOEXEC) < 0)
+        return -1;
+    fcntl(p[1], F_SETPIPE_SZ, 4096);                /* about 20 ms: what waits in the pipe is delay */
+    pid_t parent = getpid();
+    *pid = fork();
+    if (*pid == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() != parent)
+            _exit(1);
+        int nul = open("/dev/null", O_RDWR);
+        dup2(p[0], 0);
+        dup2(nul, 1);
+        dup2(nul, 2);
+        if (i < 0) {
+            execlp(prog, prog, (char *)NULL);
+        } else {
+            char *av[11] = { 0 };
+            for (int k = 0; k < 10 && g_players[i][k]; k++)
+                av[k] = (char *)g_players[i][k];
+            execvp(av[0], av);
+        }
+        _exit(127);
+    }
+    close(p[0]);
+    if (*pid < 0) {
+        close(p[1]);
+        return -1;
+    }
+    return p[1];
+}
+
+static void *audio_main(void *arg)
+{
+    struct app *a = arg;
+    struct midi_dev dev[MIDI_MAX];
+    for (int i = 0; i < MIDI_MAX; i++)
+        dev[i].fd = -1;
+    const char *forced = getenv("MELLAGUI_SYNTH_PLAYER");
+    bool silent = forced && !strcmp(forced, "none");
+    int next = forced && *forced ? -1 : 0, out = -1;
+    pid_t pid = -1;
+    int64_t scanned = 0, t0 = lm_mono_ms(), sent = 0;
+    char shown[48] = "";
+    while (!__atomic_load_n(&a->quit, __ATOMIC_RELAXED)) {
+        int64_t now = lm_mono_ms();
+        bool changed = false;
+        if (!scanned || now - scanned >= 1000) {
+            scanned = now;
+            midi_scan(a, dev);
+        }
+        changed |= midi_read(a, dev);
+        const char *name = "";
+        for (int i = MIDI_MAX - 1; i >= 0; i--)
+            if (dev[i].fd >= 0)
+                name = dev[i].name;
+        if (strcmp(name, shown)) {
+            snprintf(shown, sizeof(shown), "%s", name);
+            pthread_mutex_lock(&a->lock);
+            snprintf(a->midi_name, sizeof(a->midi_name), "%s", shown);
+            pthread_mutex_unlock(&a->lock);
+            changed = true;
+        }
+        while (out < 0 && !silent && next < N_PLAYERS)
+            out = player_start(next++, &pid);
+        if (out < 0 && !silent) {
+            pthread_mutex_lock(&a->lock);
+            if (!a->sound_err[0]) {
+                snprintf(a->sound_err, sizeof(a->sound_err), "No sound: pw-cat, paplay or aplay is needed");
+                changed = true;
+            }
+            pthread_mutex_unlock(&a->lock);
+        }
+        if (changed && write(a->wake[1], "", 1) < 0) {
+        }
+        int16_t pcm[BLOCK * 2];
+        pthread_mutex_lock(&a->lock);
+        bool was = a->lesson.running;
+        a->lesson.lo = a->midi_name[0] ? NOTE_LO : a->base;            /* what can be pressed: the keyboard shown, or the computer's keys */
+        a->lesson.hi = a->midi_name[0] ? NOTE_HI : a->base + 28;
+        lesson_advance(&a->lesson, BLOCK * 1000.0 / SYNTH_RATE);        /* the sound is the song's clock */
+        if (was && !a->lesson.running && write(a->wake[1], "", 1) < 0) {
+        }
+        synth_render(a->synth, pcm, BLOCK);
+        pthread_mutex_unlock(&a->lock);
+        if (out >= 0 && write(out, pcm, sizeof(pcm)) != (ssize_t)sizeof(pcm)) {     /* it ended: the next one */
+            close(out);
+            out = -1;
+            kill(pid, SIGKILL);
+            waitpid(pid, NULL, 0);
+        }
+        sent += BLOCK;
+        /* never far ahead of the clock (a player that swallows everything at once, or none at all); behind it, start counting anew */
+        int64_t ahead = sent * 1000 / SYNTH_RATE - (lm_mono_ms() - t0);
+        if (ahead > (out >= 0 ? 60 : 5))
+            usleep((useconds_t)(ahead - (out >= 0 ? 60 : 5)) * 1000);
+        else if (ahead < -200) {
+            t0 = lm_mono_ms();
+            sent = 0;
+        }
+    }
+    if (out >= 0) {
+        close(out);
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+    }
+    for (int i = 0; i < MIDI_MAX; i++)
+        if (dev[i].fd >= 0)
+            close(dev[i].fd);
+    return NULL;
+}
+
+/* ---- settings ---- */
+
+static bool conf_path(char *out, size_t n, bool make)
+{
+    const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+    char dir[512];
+    if (x && *x)
+        snprintf(dir, sizeof(dir), "%s/mellagui", x);
+    else if (h && *h)
+        snprintf(dir, sizeof(dir), "%s/.config/mellagui", h);
+    else
+        return false;
+    if (make)
+        mkdir(dir, 0700);
+    snprintf(out, n, "%s/synth.conf", dir);
+    return true;
+}
+
+static void conf_load(struct app *a)
+{
+    char path[600], line[64];
+    FILE *f = conf_path(path, sizeof(path), false) ? fopen(path, "r") : NULL;
+    if (!f)
+        return;
+    while (fgets(line, sizeof(line), f)) {
+        int v;
+        int g, an, dx, y;
+        if (sscanf(line, "group %d = %d %d %d", &g, &an, &dx, &y) == 4) {
+            if (g >= 0 && g < G_COUNT && an >= 0 && an <= 2 && abs(dx) < 10000 && y >= 0 && y < 10000)
+                a->place[g] = (struct place){ true, an, dx, y };
+        } else if (sscanf(line, "panel = %d", &v) == 1)
+            a->want_h = LM_CLAMP(v, 0, 10000);
+        else if (sscanf(line, "instrument = %d", &v) == 1)
+            a->inst = LM_CLAMP(v, 0, SYNTH_DRUMS);
+        else if (sscanf(line, "program = %d", &v) == 1)
+            a->program = LM_CLAMP(v, 0, 128);
+        else if (sscanf(line, "volume = %d", &v) == 1)
+            a->volume = LM_CLAMP(v, 0, 100);
+        else if (sscanf(line, "reverb = %d", &v) == 1)
+            a->reverb = v != 0;
+        else if (sscanf(line, "base = %d", &v) == 1)
+            a->base = LM_CLAMP(v / 12 * 12, BASE_MIN, BASE_MAX);
+    }
+    fclose(f);
+}
+
+static void conf_save(const struct app *a)
+{
+    char path[600];
+    FILE *f = conf_path(path, sizeof(path), true) ? fopen(path, "w") : NULL;
+    if (!f)
+        return;
+    fprintf(f, "instrument = %d\nprogram = %d\nvolume = %d\nreverb = %d\nbase = %d\n", a->inst, a->program, a->volume, a->reverb, a->base);
+    if (a->want_h)
+        fprintf(f, "panel = %d\n", a->want_h);
+    for (int g = 0; g < G_COUNT; g++)
+        if (a->place[g].set)
+            fprintf(f, "group %d = %d %d %d\n", g, a->place[g].anchor, a->place[g].dx, a->place[g].y);
+    fclose(f);
+}
+
+/* $MELLAGUI_SYNTH_SF2 ("none" = no font), else the first .sf2 of ~/.local/share/soundfonts, else the system's usual ones */
+static struct sf2 *find_font(void)
+{
+    const char *e = getenv("MELLAGUI_SYNTH_SF2"), *h = getenv("HOME");
+    if (e && *e)
+        return strcmp(e, "none") ? sf2_open(e) : NULL;
+    char dir[512], path[1024];
+    snprintf(dir, sizeof(dir), "%s/.local/share/soundfonts", h ? h : "");
+    DIR *d = opendir(dir);
+    struct sf2 *f = NULL;
+    struct dirent *de;
+    while (d && !f && (de = readdir(d))) {
+        const char *dot = strrchr(de->d_name, '.');
+        if (!dot || strcasecmp(dot, ".sf2"))
+            continue;
+        snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
+        f = sf2_open(path);
+    }
+    if (d)
+        closedir(d);
+    static const char *const usual[] = { "/usr/share/sounds/sf2/FluidR3_GM.sf2", "/usr/share/soundfonts/FluidR3_GM.sf2",
+                                         "/usr/share/sounds/sf2/default-GM.sf2", "/usr/share/soundfonts/default.sf2", "/usr/share/sounds/sf2/TimGM6mb.sf2" };
+    for (size_t i = 0; !f && i < sizeof(usual) / sizeof(usual[0]); i++)
+        f = sf2_open(usual[i]);
+    return f;
+}
+
+/* A voice: 0 .. 127 a program of the font, 128 .. 255 its drum kits, -1 .. -3 the program's own sounds, -4 its own kit. */
+static int cat_voices(const struct app *a, int cat, int *id)
+{
+    int n = 0;
+    if (cat == CAT_OWN) {
+        for (int i = 0; i < SYNTH_INSTRUMENTS; i++)
+            id[n++] = -1 - i;
+    } else if (cat == CAT_DRUMS) {
+        id[n++] = -4;
+        for (int p = 128; p < 256 && n < ROWS && a->font; p++)
+            if (sf2_preset_name(a->font, p))
+                id[n++] = p;
+    } else {
+        for (int p = cat * 8; p < cat * 8 + 8 && a->font; p++)
+            if (sf2_preset_name(a->font, p))
+                id[n++] = p;
+    }
+    return n;
+}
+
+static int cur_voice(const struct app *a)
+{
+    return a->inst == SYNTH_SAMPLED ? a->program : a->inst == SYNTH_DRUMS ? -4 : -1 - a->inst;
+}
+
+static int voice_cat(int id) { return id == -4 || id >= 128 ? CAT_DRUMS : id < 0 ? CAT_OWN : id / 8; }
+
+static const char *voice_name(const struct app *a, int id)
+{
+    if (id == -4)
+        return "Synth Drum Kit";
+    if (id < 0)
+        return synth_inst_name(-1 - id);
+    const char *n = sf2_preset_name(a->font, id);
+    return n ? n : "?";
+}
+
+/* ---- the picture ---- */
+
+static bool is_black(int note)
+{
+    int s = note % 12;
+    return s == 1 || s == 3 || s == 6 || s == 8 || s == 10;
+}
+
+static int whites_below(int note)       /* white keys from NOTE_LO up to (not with) note */
+{
+    int n = 0;
+    for (int k = NOTE_LO; k < note; k++)
+        n += !is_black(k);
+    return n;
+}
+
+static int panel_h(const struct app *a);
+
+static struct rect key_rect(const struct app *a, int note)
+{
+    const int whites = whites_below(NOTE_HI + 1);
+    int avail = a->win.bw - 24;
+    int ww = avail / whites > 8 ? avail / whites : 8;
+    int left = (a->win.bw - ww * whites) / 2;
+    int h = (a->win.bh - panel_h(a) - STAT_H) * 2 / 5;              /* the rest above is the falling notes' */
+    h = h > ww * 6 ? ww * 6 : h < 90 ? 90 : h;
+    int top = a->win.bh - STAT_H - h;
+    if (!is_black(note))
+        return (struct rect){ left + whites_below(note) * ww, top, ww, h };
+    int bw = ww * 2 / 3;
+    return (struct rect){ left + whites_below(note) * ww - bw / 2, top, bw, h * 5 / 8 };
+}
+
+/* the panel: the knob and its neighbours at the left, the display in the middle, the sound groups at the right, the lesson's buttons below */
+static struct rect lcd_rect(const struct app *a)
+{
+    int w = a->win.bw - 160 - 356 - 16;
+    w = w > 520 ? 520 : w;
+    int x = 160 + (a->win.bw - 160 - 356 - w) / 2;
+    return (struct rect){ x, 12, w, 168 };
+}
+
+static bool inside(struct rect r, double x, double y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
+
+/* the frames of the panel: what belongs together. group_default() is where they are at first; a dragged one has a place of its own (struct place). */
+#define LOW_Y 208                   /* the lower row of frames: under the display only - and + */
+#define GRID 8
+
+/* room stays for the keys and a piece of the falling notes */
+static int panel_max(const struct app *a)
+{
+    int h = a->win.bh - STAT_H - 90 - 40;
+    return h > BAR_MIN ? h : BAR_MIN;
+}
+
+static struct rect group_default(const struct app *a, int g)
+{
+    struct rect l = lcd_rect(a);
+    int bw = a->win.bw;
+    switch (g) {
+    case G_MASTER: return (struct rect){ 8, 8, 144, 138 };
+    case G_OCTAVE: return (struct rect){ 8, 152, 144, 42 };
+    case G_SOUNDS: return (struct rect){ bw - 352, 8, 344, 188 };
+    case G_MODE: return (struct rect){ 8, LOW_Y + 8, 186, 68 };
+    case G_HAND: return (struct rect){ 200, LOW_Y + 8, 80, 68 };
+    case G_VOICE: return (struct rect){ l.x + l.w / 2 - 70, LOW_Y + 8, 140, 68 };
+    case G_SONG: return (struct rect){ bw - 432, LOW_Y + 8, 302, 68 };
+    default: return (struct rect){ bw - 128, LOW_Y + 8, 120, 68 };
+    }
+}
+
+static bool overlap(struct rect p, struct rect q) { return p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h; }
+
+/* the display with its bezel: nothing lies on it */
+static struct rect lcd_keep(const struct app *a)
+{
+    struct rect l = lcd_rect(a);
+    return (struct rect){ l.x - 8, l.y - 6, l.w + 16, l.h + 12 };
+}
+
+/* where the places `pl` put every frame; false when one is outside the panel or two lie on each other (a narrower window can do that) */
+static bool layout_of(const struct app *a, const struct place *pl, struct rect *r)
+{
+    int bw = a->win.bw;
+    bool ok = true;
+    for (int g = 0; g < G_COUNT; g++) {
+        r[g] = group_default(a, g);
+        if (pl[g].set) {
+            r[g].x = bw * pl[g].anchor / 2 + pl[g].dx;
+            r[g].y = pl[g].y;
+        }
+        ok = ok && r[g].x >= 0 && r[g].x + r[g].w <= bw && r[g].y >= 8 && r[g].y + r[g].h <= panel_max(a) - 6 && !overlap(r[g], lcd_keep(a));
+        for (int o = 0; o < g; o++)
+            ok = ok && !overlap(r[g], r[o]);
+    }
+    return ok;
+}
+
+static struct rect group_rect(const struct app *a, int g)
+{
+    struct rect r[G_COUNT];
+    return layout_of(a, a->place, r) ? r[g] : group_default(a, g);
+}
+
+/* the place that puts a frame `width` wide at (x, y), on the grid; it stays by the edge (or the middle) it is nearest to */
+static struct place place_at(const struct app *a, int x, int y, int width)
+{
+    int bw = a->win.bw, mid = x + width / 2, anchor = mid < bw / 3 ? 0 : mid > bw * 2 / 3 ? 2 : 1;
+    int dx = x - bw * anchor / 2;
+    dx = (dx >= 0 ? dx + GRID / 2 : dx - GRID / 2) / GRID * GRID;
+    return (struct place){ true, anchor, dx, (y + GRID / 2) / GRID * GRID };
+}
+
+/* Frame `g` let go at (x, y): the places afterwards in np and true when they are good. On one other frame the two change places. */
+static bool drop(const struct app *a, int g, int x, int y, struct place *np)
+{
+    struct rect now[G_COUNT];
+    for (int k = 0; k < G_COUNT; k++)
+        now[k] = group_rect(a, k);
+    memcpy(np, a->place, sizeof(a->place));
+    np[g] = place_at(a, x, y, now[g].w);
+    struct rect r[G_COUNT];
+    if (layout_of(a, np, r))
+        return true;
+    int hit = -1, hits = 0;
+    for (int k = 0; k < G_COUNT; k++)
+        if (k != g && overlap(r[g], now[k]))
+            hit = k, hits++;
+    if (hits != 1)
+        return false;
+    memcpy(np, a->place, sizeof(a->place));
+    np[g] = place_at(a, now[hit].x, now[hit].y, now[g].w);
+    np[hit] = place_at(a, now[g].x, now[g].y, now[hit].w);
+    return layout_of(a, np, r);
+}
+
+/* As tall as was asked for, and never shorter than the lowest frame needs (the one being carried counts where it would land). */
+static int panel_h(const struct app *a)
+{
+    struct rect r[G_COUNT];
+    struct place np[G_COUNT];
+    const struct place *pl = a->place;
+    if (a->drag >= 0 && drop(a, a->drag, (int)a->px - a->drag_dx, (int)a->py - a->drag_dy, np))
+        pl = np;
+    if (!layout_of(a, pl, r))
+        for (int g = 0; g < G_COUNT; g++)
+            r[g] = group_default(a, g);
+    int h = a->want_h > BAR_MIN ? a->want_h : BAR_MIN;
+    for (int g = 0; g < G_COUNT; g++)
+        h = r[g].y + r[g].h + 10 > h ? r[g].y + r[g].h + 10 : h;
+    return LM_CLAMP(h, BAR_MIN, panel_max(a));
+}
+
+/* the frame under the pointer (its name stands a little above it), -1 none */
+static int group_at(const struct app *a, double x, double y)
+{
+    for (int g = 0; g < G_COUNT; g++) {
+        struct rect r = group_rect(a, g);
+        r.y -= 6, r.h += 6;
+        if (inside((struct rect){ r.x, r.y, r.w, r.h }, x, y))
+            return g;
+    }
+    return -1;
+}
+
+static struct rect button_rect(const struct app *a, int i)
+{
+    struct rect l = lcd_rect(a);
+    if (i >= B_ROW) {
+        int k = i - B_ROW, cw = (l.w - 28 - (a->view == VIEW_SONGS ? wlsbar_w() : 0)) / 2;
+        return (struct rect){ l.x + 14 + (k / 4) * cw, l.y + 58 + (k % 4) * 22, cw, 21 };
+    }
+    int g = i >= B_CAT ? G_SOUNDS : i == B_KNOB || i == B_REVERB ? G_MASTER : i == B_DOWN || i == B_UP ? G_OCTAVE : i == B_PREV || i == B_NEXT ? G_VOICE :
+            i >= B_LISTEN && i <= B_PLAY ? G_MODE : i == B_HANDS ? G_HAND : i == B_TEMPO ? G_TEMPO : G_SONG;
+    struct rect f = group_rect(a, g);
+    switch (i) {                                    /* inside its frame */
+    case B_KNOB: return (struct rect){ f.x + 38, f.y + 12, 68, 68 };
+    case B_REVERB: return (struct rect){ f.x + 32, f.y + 102, 80, 32 };
+    case B_DOWN: return (struct rect){ f.x + 8, f.y + 7, 62, 30 };
+    case B_UP: return (struct rect){ f.x + 74, f.y + 7, 62, 30 };
+    case B_PREV: return (struct rect){ f.x + 8, f.y + 16, 60, 40 };
+    case B_NEXT: return (struct rect){ f.x + 72, f.y + 16, 60, 40 };
+    case B_LISTEN: case B_WAIT: case B_PLAY: return (struct rect){ f.x + 8 + (i - B_LISTEN) * 58, f.y + 16, 54, 40 };
+    case B_HANDS: return (struct rect){ f.x + 8, f.y + 16, 64, 40 };
+    case B_SONG: return (struct rect){ f.x + 8, f.y + 16, 60, 40 };
+    case B_START: return (struct rect){ f.x + 72, f.y + 16, 64, 40 };
+    case B_RESTART: return (struct rect){ f.x + 140, f.y + 16, 72, 40 };
+    case B_LOOP: return (struct rect){ f.x + 216, f.y + 16, 78, 40 };
+    case B_TEMPO: return (struct rect){ f.x + 8, f.y + 16, 104, 40 };
+    default: break;
+    }
+    int k = i - B_CAT;
+    return (struct rect){ f.x + 8 + (k % 6) * 55, f.y + 18 + (k / 6) * 55, 51, 42 };
+}
+
+
+static int key_at(const struct app *a, double x, double y)
+{
+    for (int black = 1; black >= 0; black--)        /* the black keys lie on the white ones */
+        for (int n = NOTE_LO; n <= NOTE_HI; n++)
+            if (is_black(n) == (black != 0) && inside(key_rect(a, n), x, y))
+                return n;
+    return -1;
+}
+
+static void label(struct wlwin *w, struct rect r, const char *s, uint32_t ink)
+{
+    wlwin_text(w, r.x + (r.w - lm_font_text_width(s)) / 2, r.y + (r.h - LM_FONT_H) / 2, s, 1, ink, r.w);
+}
+
+/* ---- the Open card (a MIDI file) ---- */
+
+static bool want_midi(const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    return dot && (!strcasecmp(dot, ".mid") || !strcasecmp(dot, ".midi"));
+}
+
+static void card_base(char *out, size_t n)
+{
+    const char *h = getenv("HOME");
+    struct stat st;
+    snprintf(out, n, "%s/Music", h ? h : "");
+    if (stat(out, &st) < 0 || !S_ISDIR(st.st_mode))
+        snprintf(out, n, "%s", h && *h ? h : "/");
+}
+
+static void card_rect(struct app *a, struct wlcard *c)
+{
+    c->w = 460;
+    c->h = 130 + wlpicker_fit(a->win.bh, 170) * WLPICKER_ROW_H + 8;
+    wlcard_center(&a->win, c);
+}
+
+static void paint_card(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    card_rect(a, &c);
+    char base[PATH_MAX];
+    card_base(base, sizeof(base));
+    int rows = wlpicker_fit(w->bh, 170);
+    wlcard_frame(w, &c, c.w, c.h, "Open a MIDI file", lm_theme.accent, lm_theme.card, lm_theme.text_bright);
+    wlwin_round_fill(w, c.x + WLCARD_PAD, c.y + 42, c.w - 2 * WLCARD_PAD, 26, 8, lm_theme.field);
+    wltext_paint(w, c.x + WLCARD_PAD + 8, c.y + 47, c.w - 2 * WLCARD_PAD - 16, a->pbuf, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
+    if (rows)
+        wlpicker_paint(w, &a->pk, base, a->pbuf, c.x + WLCARD_PAD, c.y + 76, c.w - 2 * WLCARD_PAD, rows, a->px, a->py, a->inside_win);
+    if (a->perr[0])
+        wlwin_text(w, c.x + WLCARD_PAD, c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 4, a->perr, 1, lm_theme.error, c.w - 2 * WLCARD_PAD - 220);
+    static const char *const labels[2] = { "Cancel", "Open" };
+    const uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
+    wlcard_buttons(w, &c, labels, 2, cols, wlcard_button_at(&c, 2, (int)a->px, (int)a->py), a->c_down, lm_theme.text_bright);
+}
+
+/* ---- songs ---- */
+
+/* `s` becomes the lesson's song (it is taken over); the computer's keys move to where the right hand is */
+static void use_song(struct app *a, struct song *s, int no)
+{
+    pthread_mutex_lock(&a->lock);
+    lesson_load(&a->lesson, NULL);
+    release_source(a, SRC_SONG);
+    song_free(&a->song);
+    a->song_no = no;
+    a->note_msg[0] = 0;
+    if (s) {
+        a->song = *s;
+        memset(s, 0, sizeof(*s));
+        /* the computer's keys: from the lowest C of the song, or, when the right hand then does not reach, from the right hand's */
+        int lo = 127, rlo = 127, rhi = 0;
+        for (int i = 0; i < a->song.n; i++) {
+            int n = a->song.notes[i].note;
+            lo = n < lo ? n : lo;
+            if (a->song.notes[i].hand == HAND_RIGHT) {
+                rlo = n < rlo ? n : rlo;
+                rhi = n > rhi ? n : rhi;
+            }
+        }
+        a->base = LM_CLAMP(lo / 12 * 12, BASE_MIN, BASE_MAX);
+        if (rlo < 127 && (rhi > a->base + 28 || rlo < a->base))
+            a->base = LM_CLAMP(rlo / 12 * 12, BASE_MIN, BASE_MAX);
+        a->lesson.hands = a->midi_name[0] ? HANDS_BOTH : HANDS_RIGHT;     /* two hands want a real keyboard */
+        if (rlo < 127 && (rhi > a->base + 28 || rlo < a->base) && !a->midi_name[0])
+            snprintf(a->note_msg, sizeof(a->note_msg), "The program plays the notes that are outside the computer keys");
+        lesson_load(&a->lesson, &a->song);
+    }
+    pthread_mutex_unlock(&a->lock);
+    a->win.redraw = true;
+}
+
+static void load_builtin(struct app *a, int i)
+{
+    struct song s;
+    if (song_builtin(i, &s))
+        use_song(a, &s, i);
+}
+
+static bool load_file(struct app *a, const char *path)
+{
+    struct song s;
+    char err[96];
+    if (!song_midi_load(path, &s, err, sizeof(err))) {
+        snprintf(a->perr, sizeof(a->perr), "%s", err);
+        snprintf(a->note_msg, sizeof(a->note_msg), "%s", err);
+        return false;
+    }
+    use_song(a, &s, -1);
+    return true;
+}
+
+static void card_accept(struct app *a)
+{
+    char base[PATH_MAX], path[PATH_MAX];
+    card_base(base, sizeof(base));
+    lm_resolve_path(base, a->pbuf, path, sizeof(path));
+    struct stat st;
+    a->win.redraw = true;
+    if (!a->pbuf[0] || stat(path, &st) < 0 || !S_ISREG(st.st_mode))
+        snprintf(a->perr, sizeof(a->perr), "Pick a file");
+    else if (load_file(a, path))
+        a->card = false;
+}
+
+static void card_open(struct app *a)
+{
+    a->card = true;
+    a->pbuf[0] = a->perr[0] = 0;
+    a->c_down = -1;
+    wlpicker_reset(&a->pk);
+    wltext_end(a->pbuf);
+    a->win.redraw = true;
+}
+
+static void card_key(struct app *a, uint32_t ks)
+{
+    char base[PATH_MAX];
+    card_base(base, sizeof(base));
+    int rows = wlpicker_fit(a->win.bh, 170);
+    bool enter = ks == LM_KS_Return || ks == LM_KS_KP_Enter;
+    if (ks == LM_KS_Escape) {
+        a->card = false;
+    } else if (rows && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || (enter && a->pk.sel >= 0))) {
+        if (wlpicker_key(&a->pk, base, a->pbuf, sizeof(a->pbuf), rows, ks) == WLPICKER_OPEN)
+            card_accept(a);
+    } else if (enter) {
+        card_accept(a);
+    } else if (wltext_edit(NULL, a->pbuf, sizeof(a->pbuf), ks, a->win.mods)) {
+        a->perr[0] = 0;
+        wlpicker_typed(&a->pk);
+    }
+    a->win.redraw = true;
+}
+
+static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlcard c;
+    card_rect(a, &c);
+    char base[PATH_MAX];
+    card_base(base, sizeof(base));
+    int rows = wlpicker_fit(a->win.bh, 170), fx = c.x + WLCARD_PAD, fw = c.w - 2 * WLCARD_PAD, ly = c.y + 76;
+    a->win.redraw = true;
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        if (!wlcard_drag_motion(&a->win, &c, a->px, a->py) && rows)
+            wlpicker_motion(&a->pk, base, a->pbuf, ly, rows, a->py);
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_AXIS) {
+        if (rows && args[1].u == 0)
+            wlpicker_wheel(&a->pk, args[2].f > 0 ? 1 : -1);
+        return;
+    }
+    if (op != LM_WL_POINTER_EVT_BUTTON)
+        return;
+    int k = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
+    if (args[3].u != 1) {
+        wlcard_drag_release(&a->win);
+        wlpicker_release(&a->pk);
+        int was = a->c_down;
+        a->c_down = -1;
+        if (was >= 0 && was == k) {
+            if (k == 0)
+                a->card = false;
+            else
+                card_accept(a);
+        }
+        return;
+    }
+    if (args[2].u != 0x110)
+        return;
+    if (k >= 0)
+        a->c_down = k;
+    else if (wlcard_drag_press(&a->win, &c, a->px, a->py))
+        return;
+    else if (!wlcard_has(&c, (int)a->px, (int)a->py))
+        a->card = false;
+    else if (rows && wlpicker_press(&a->pk, base, a->pbuf, sizeof(a->pbuf), fx, ly, fw, rows, a->px, a->py, args[1].u,
+                                    (uint32_t)lm_metrics.double_click_ms) == WLPICKER_OPEN)
+        card_accept(a);
+}
+
+/* ---- the falling notes (with the lock) ---- */
+
+static void paint_fall(struct app *a, uint8_t *due)
+{
+    struct wlwin *w = &a->win;
+    int top = panel_h(a), bottom = key_rect(a, NOTE_LO).y;
+    wlwin_fill(w, 0, top, w->bw, bottom - top, 0x10131au);
+    for (int n = NOTE_LO; n <= NOTE_HI; n += 12)                    /* a faint line at every C */
+        wlwin_fill(w, key_rect(a, n).x, top, 1, bottom - top, 0x252a36u);
+    const struct lesson *l = &a->lesson;
+    if (!l->song) {
+        const char *s = "Choose a song to learn, or just play";
+        wlwin_text(w, (w->bw - lm_font_text_width(s)) / 2, (top + bottom) / 2 - 8, s, 1, lm_theme.text_dim, w->bw);
+        return;
+    }
+    double per_ms = (double)(bottom - top) / LOOK_MS;
+    for (int black = 0; black < 2; black++)
+        for (int i = 0; i < l->song->n; i++) {
+            const struct song_note *n = &l->song->notes[i];
+            if (n->note < NOTE_LO || n->note > NOTE_HI || is_black(n->note) != (black != 0))
+                continue;
+            if (n->start > l->pos + LOOK_MS)
+                break;
+            if (n->start + n->dur < l->pos)
+                continue;
+            struct rect k = key_rect(a, n->note);
+            int y1 = bottom - (int)((n->start - l->pos) * per_ms), y0 = bottom - (int)((n->start + n->dur - l->pos) * per_ms);
+            y1 = y1 > bottom ? bottom : y1;
+            y0 = y0 < top ? top : y0;
+            if (y1 - y0 < 4)
+                continue;
+            uint32_t c = l->state[i] == NOTE_HIT ? lm_theme.btn_amber_lit : l->state[i] == NOTE_MISSED ? lm_theme.btn_red_lit :
+                         n->hand == HAND_LEFT ? lm_theme.btn_green_lit : lm_theme.btn_blue_lit;
+            wlwin_round_fill(w, k.x + 1, y0, k.w - 2, y1 - y0 - 1, 4, c);
+            if (k.w >= 18 && y1 - y0 >= 18) {
+                const char *name = song_note_name(n->note);
+                char short_name[4];
+                snprintf(short_name, sizeof(short_name), "%.*s", name[1] == '#' ? 2 : 1, name);
+                wlwin_text(w, k.x + (k.w - lm_font_text_width(short_name)) / 2, y1 - 18, short_name, 1, 0x101318u, k.w);
+            }
+        }
+    for (int i = 0; i < l->song->n; i++)                            /* what has to be pressed now */
+        if (l->state[i] == NOTE_PENDING && lesson_yours(l, i) && l->song->notes[i].start <= l->pos + 30)
+            due[l->song->notes[i].note] = (uint8_t)(1 + l->song->notes[i].hand);
+    if (l->loop_b >= 0) {
+        int y = bottom - (int)((l->loop_b - l->pos) * per_ms);
+        if (y >= top && y < bottom)
+            wlwin_fill(w, 0, y, w->bw, 2, lm_theme.btn_amber);
+    }
+}
+
+static void text_in(struct wlwin *w, int x, int y, const char *s, double size, uint32_t ink, int max)
+{
+    wlwin_text_sized(w, x, y, s, size, false, ink, max);
+}
+
+static void small_mid(struct wlwin *w, int cx, int y, const char *s, uint32_t ink)
+{
+    text_in(w, cx - wlwin_text_sized_w(w, s, 0.75, false) / 2, y, s, 0.75, ink, 200);
+}
+
+/* the panel's signs, drawn: a bar, a cross, a pointing triangle */
+static void icon(struct wlwin *w, int cx, int cy, char what)
+{
+    const uint32_t ink = 0xf4f5f7u;
+    if (what == '-' || what == '+')
+        wlwin_round_fill(w, cx - 10, cy - 2, 20, 4, 2, ink);
+    if (what == '+')
+        wlwin_round_fill(w, cx - 2, cy - 10, 4, 20, 2, ink);
+    if (what == '<' || what == '>')
+        for (int x = 0; x < 14; x++) {          /* from the point to the base */
+            int half = x * 10 / 13;
+            wlwin_fill(w, what == '<' ? cx - 7 + x : cx + 6 - x, cy - half, 1, 2 * half + 1, ink);
+        }
+}
+
+/* a key cap of the panel, with a lamp when `led` is 0 or 1 */
+static void cap(struct wlwin *w, struct rect r, const char *s, bool hot, int led)
+{
+    wlwin_round_fill(w, r.x, r.y + 2, r.w, r.h, 5, 0x0a0b0du);
+    wlwin_round_fill(w, r.x, r.y, r.w, r.h - 1, 5, hot ? 0x5b616cu : 0x474c56u);
+    wlwin_fill(w, r.x + 4, r.y + 1, r.w - 8, 1, 0x7b828eu);
+    if (led >= 0)
+        wlwin_round_fill(w, r.x + r.w / 2 - 7, r.y + 4, 14, 4, 2, led ? 0xff6a3du : 0x2a1a17u);
+    if (s[0] && !s[1] && strchr("-+<>", s[0])) {
+        icon(w, r.x + r.w / 2, r.y + r.h / 2 - 1, s[0]);
+    } else {
+        small_mid(w, r.x + r.w / 2, r.y + (led >= 0 ? r.h - 21 : (r.h - 14) / 2), s, 0xe8eaeeu);
+    }
+}
+
+/* the case's colour at the height y */
+static uint32_t case_colour(int y)
+{
+    int c = 58 - (y < 0 ? 0 : y > 290 ? 290 : y) * 30 / 290;
+    return (uint32_t)((c << 16) | ((c + 2) << 8) | (c + 8));
+}
+
+/* a thin outline with round corners and its name in the upper edge */
+static void frame(struct wlwin *w, struct rect r, const char *name)
+{
+    const uint32_t line = 0x737a86u;
+    wlwin_fill(w, r.x + 6, r.y, r.w - 12, 1, line);
+    wlwin_fill(w, r.x + 6, r.y + r.h - 1, r.w - 12, 1, line);
+    wlwin_fill(w, r.x, r.y + 6, 1, r.h - 12, line);
+    wlwin_fill(w, r.x + r.w - 1, r.y + 6, 1, r.h - 12, line);
+    static const int8_t arc[][2] = { { 0, 5 }, { 0, 4 }, { 1, 3 }, { 1, 2 }, { 2, 1 }, { 3, 1 }, { 4, 0 }, { 5, 0 } };
+    for (size_t i = 0; i < sizeof(arc) / sizeof(arc[0]); i++) {
+        int dx = arc[i][0], dy = arc[i][1];
+        wlwin_fill(w, r.x + dx, r.y + dy, 1, 1, line);
+        wlwin_fill(w, r.x + r.w - 1 - dx, r.y + dy, 1, 1, line);
+        wlwin_fill(w, r.x + dx, r.y + r.h - 1 - dy, 1, 1, line);
+        wlwin_fill(w, r.x + r.w - 1 - dx, r.y + r.h - 1 - dy, 1, 1, line);
+    }
+    int tw = name ? wlwin_text_sized_w(w, name, 0.7, false) : 0;
+    if (tw) {
+        int x = r.x + (r.w - tw) / 2;
+        for (int y = r.y - 6; y < r.y + 7; y++)
+            wlwin_fill(w, x - 5, y, tw + 10, 1, case_colour(y));
+        text_in(w, x, r.y - 6, name, 0.7, 0xc9ced7u, tw + 4);
+    }
+}
+
+static void paint_knob(struct wlwin *w, const struct app *a, bool hot)
+{
+    struct rect r = button_rect(a, B_KNOB);
+    int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    for (int i = 0; i <= 10; i++) {                             /* the scale: 270 degrees */
+        double t = (135 + 27.0 * i) * 3.14159265 / 180;
+        wlwin_round_fill(w, cx + (int)lround(cos(t) * 40) - 2, cy + (int)lround(sin(t) * 40) - 2, 4, 4, 2, i * 10 <= a->volume ? 0xff9a3du : 0x565b64u);
+    }
+    wlwin_round_fill(w, r.x + 4, r.y + 7, 60, 60, 30, 0x08090bu);
+    wlwin_round_fill(w, r.x + 4, r.y + 4, 60, 60, 30, hot ? 0x70767fu : 0x5c626bu);
+    wlwin_round_fill(w, r.x + 10, r.y + 10, 48, 48, 24, 0x2b2f36u);
+    double t = (135 + 2.7 * a->volume) * 3.14159265 / 180;
+    for (int d = 8; d <= 22; d += 2)
+        wlwin_round_fill(w, cx + (int)lround(cos(t) * d) - 2, cy + (int)lround(sin(t) * d) - 2, 4, 4, 2, 0xf4f5f7u);
+    char s[24];
+    snprintf(s, sizeof(s), "VOLUME %d", a->volume);
+    small_mid(w, cx, r.y + r.h + 6, s, 0xb9bec7u);
+}
+
+#define LCD_BG 0x9fc6a4u
+#define LCD_INK 0x14281au
+#define LCD_DIM 0x4c6a52u
+
+#define SONG_LINES 4
+static int songs_listed(void) { return song_builtins() + 2; }          /* the songs, "Open", "No song" */
+
+static struct wlsbar song_bar(const struct app *a)
+{
+    struct rect l = lcd_rect(a);
+    return (struct wlsbar){ l.x + l.w - wlsbar_w() - 6, l.y + 58, wlsbar_w(), SONG_LINES * 22 - 1, (songs_listed() + 1) / 2, SONG_LINES, a->song_top };
+}
+
+/* what the display's place k (two columns of four) shows in the song list, -1 nothing */
+static int song_at(const struct app *a, int k)
+{
+    int item = (a->song_top + k % 4) * 2 + k / 4;
+    return item < songs_listed() ? item : -1;
+}
+
+static void song_scroll(struct app *a, int top)
+{
+    int max = (songs_listed() + 1) / 2 - SONG_LINES;
+    a->song_top = LM_CLAMP(top, 0, max > 0 ? max : 0);
+    a->win.redraw = true;
+}
+
+static void paint_lcd(struct wlwin *w, const struct app *a, const struct lesson *l)
+{
+    struct rect r = lcd_rect(a);
+    wlwin_round_fill(w, r.x - 8, r.y - 6, r.w + 16, r.h + 12, 10, 0x08090bu);
+    wlwin_round_fill(w, r.x, r.y, r.w, r.h, 5, LCD_BG);
+    wlwin_fill(w, r.x + 4, r.y + 2, r.w - 8, 2, 0xb6d8b9u);
+    char s[160];
+    int voice = cur_voice(a);
+    if (voice >= 0)
+        snprintf(s, sizeof(s), "%03d  %s", (voice & 127) + 1, voice_name(a, voice));
+    else
+        snprintf(s, sizeof(s), "%s", voice_name(a, voice));
+    if (a->tempo_focus)
+        snprintf(s, sizeof(s), "TEMPO  %d %%", l->tempo);
+    text_in(w, r.x + 14, r.y + 8, s, 1.45, LCD_INK, r.w - 120);
+    snprintf(s, sizeof(s), "C%d%s", a->base / 12 - 1, a->reverb ? "  REV" : "");
+    text_in(w, r.x + r.w - 14 - wlwin_text_sized_w(w, s, 0.8, false), r.y + 12, s, 0.8, LCD_INK, 100);
+    static const char *const group[CATS] = { "PIANO", "CHROMATIC PERCUSSION", "ORGAN", "GUITAR", "BASS", "STRINGS", "ENSEMBLE", "BRASS", "REED", "PIPE",
+                                             "SYNTH LEAD", "SYNTH PAD", "SYNTH EFFECTS", "ETHNIC", "PERCUSSIVE", "SOUND EFFECTS", "DRUM KITS", "OWN SYNTH" };
+    bool songs = a->view == VIEW_SONGS;
+    text_in(w, r.x + 14, r.y + 40, songs ? "SELECT A SONG" : group[a->cat], 0.75, LCD_DIM, r.w - 28);
+    wlwin_fill(w, r.x + 10, r.y + 55, r.w - 20, 1, LCD_DIM);
+    int id[ROWS], n = songs ? ROWS : cat_voices(a, a->cat, id);
+    for (int k = 0; k < n && k < ROWS; k++) {
+        struct rect row = button_rect(a, B_ROW + k);
+        int item = songs ? song_at(a, k) : 0;
+        if (item < 0)
+            continue;
+        const char *name = !songs ? voice_name(a, id[k]) : item < song_builtins() ? song_builtin_name(item) : item == song_builtins() ? "Open a MIDI file..." : "No song (free play)";
+        bool on = songs ? item == a->song_no : id[k] == voice;
+        if (on || a->hover == B_ROW + k)
+            wlwin_fill(w, row.x, row.y, row.w - 6, row.h, on ? LCD_INK : 0x86b08cu);
+        text_in(w, row.x + 6, row.y + 2, name, 0.85, on ? LCD_BG : LCD_INK, row.w - 16);
+    }
+    if (songs) {
+        struct wlsbar bar = song_bar(a);
+        wlwin_round_fill(w, bar.x, bar.y, bar.w, bar.h, bar.w / 2, 0x86b08cu);
+        wlsbar_paint(w, &bar, a->song_grab >= 0);
+    }
+    if (!n)
+        text_in(w, r.x + 14, r.y + 66, "No SoundFont. Install fluid-soundfont-gm.", 0.85, LCD_INK, r.w - 28);
+    wlwin_fill(w, r.x + 10, r.y + r.h - 22, r.w - 20, 1, LCD_DIM);
+    static const char *const modes[3] = { "LISTEN", "WAIT", "PLAY" };
+    if (!l->song)
+        snprintf(s, sizeof(s), "FREE PLAY");
+    else if (l->mode != LESSON_LISTEN && (l->done || l->hits || l->misses || l->wrong))
+        snprintf(s, sizeof(s), "%sRIGHT %d  MISSED %d  WRONG %d", l->done ? "DONE!  " : "", l->hits, l->misses, l->wrong);
+    else
+        snprintf(s, sizeof(s), "%s   %s   %d%%", a->song.title, modes[l->mode], l->tempo);
+    text_in(w, r.x + 14, r.y + r.h - 18, s, 0.75, LCD_INK, r.w - 28);
+}
+
+static void paint(struct wlwin *w)
+{
+    struct app *a = w->data;
+    uint8_t down[128];
+    char midi[48], err[64];
+    bool sustain;
+    uint8_t due[128] = { 0 };
+    pthread_mutex_lock(&a->lock);
+    memcpy(down, a->down, sizeof(down));
+    memcpy(midi, a->midi_name, sizeof(midi));
+    memcpy(err, a->sound_err, sizeof(err));
+    sustain = a->space || a->pedal;
+    wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
+    paint_fall(a, due);
+    struct lesson l = a->lesson;                /* a copy of the numbers; only they are used below */
+    pthread_mutex_unlock(&a->lock);
+
+    const int bar = panel_h(a);
+    for (int y = 0; y < bar; y += 2) {        /* the case: graphite, lighter at the top */
+        wlwin_fill(w, 0, y, w->bw, 2, case_colour(y));
+    }
+    wlwin_fill(w, 0, 0, w->bw, 2, 0x8b919cu);
+    wlwin_fill(w, 0, bar - 4, w->bw, 4, 0x8e1f2bu);             /* the felt, with a grip to pull it by */
+    wlwin_round_fill(w, w->bw / 2 - 24, bar - 4, 48, 4, 2, a->edge_down ? 0xffc0a0u : 0xd9707au);
+
+    const char *group_names[G_COUNT] = { "MASTER", "OCTAVE", "SOUND GROUPS", "MODE", "HAND", a->tempo_focus ? "TEMPO" : a->view == VIEW_SONGS ? "SONG" : "VOICE",
+                                         "LESSON", "TEMPO" };
+    for (int g = 0; g < G_COUNT; g++)
+        frame(w, group_rect(a, g), group_names[g]);
+    if (a->drag >= 0) {                                 /* the grid, and where the carried one would land */
+        for (int y = GRID; y < bar - 4; y += 2 * GRID)
+            for (int x = GRID; x < w->bw; x += 2 * GRID)
+                wlwin_fill(w, x, y, 1, 1, 0x6d7480u);
+        struct rect r = group_rect(a, a->drag);
+        int x = (int)a->px - a->drag_dx, y = (int)a->py - a->drag_dy;
+        struct place np[G_COUNT];
+        bool ok = drop(a, a->drag, x, y, np);
+        struct rect to[G_COUNT];
+        if (ok)
+            layout_of(a, np, to);
+        struct rect g = ok ? to[a->drag] : (struct rect){ x, y, r.w, r.h };
+        uint32_t c = ok ? 0x5fd27au : 0xe0605au;
+        wlwin_fill(w, g.x, g.y, g.w, 2, c);
+        wlwin_fill(w, g.x, g.y + g.h - 2, g.w, 2, c);
+        wlwin_fill(w, g.x, g.y, 2, g.h, c);
+        wlwin_fill(w, g.x + g.w - 2, g.y, 2, g.h, c);
+    }
+    paint_knob(w, a, a->hover == B_KNOB || a->knob_down);
+    cap(w, button_rect(a, B_REVERB), "REVERB", a->hover == B_REVERB, a->reverb);
+    cap(w, button_rect(a, B_DOWN), "<", a->hover == B_DOWN, -1);
+    cap(w, button_rect(a, B_UP), ">", a->hover == B_UP, -1);
+    paint_lcd(w, a, &l);
+
+    static const char *const cats[CATS] = { "PIANO", "CHROM", "ORGAN", "GUITAR", "BASS", "STRING", "ENSEM", "BRASS", "REED", "PIPE", "LEAD", "PAD",
+                                            "FX", "ETHNIC", "PERC", "SFX", "DRUMS", "SYNTH" };
+    int sounding_cat = voice_cat(cur_voice(a));
+    for (int i = 0; i < CATS; i++)
+        cap(w, button_rect(a, B_CAT + i), cats[i], a->hover == B_CAT + i, i == sounding_cat);
+
+    static const char *const hand_names[3] = { "BOTH", "RIGHT", "LEFT" };
+    char tempo_label[16];
+    snprintf(tempo_label, sizeof(tempo_label), "%d%%", l.tempo);
+    const char *names[B_CAT - B_PREV] = { "-", "+", "SONG", "LISTEN", "WAIT", "PLAY", l.running ? "PAUSE" : "START", "RESTART", hand_names[l.hands], tempo_label,
+                                          l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B" };
+    for (int i = B_PREV; i < B_CAT; i++) {
+        int led = i >= B_LISTEN && i <= B_PLAY ? i == B_LISTEN + l.mode : -1;
+        bool on = (i == B_TEMPO && a->tempo_focus) || (i == B_START && l.running) || (i == B_LOOP && l.loop_a >= 0) || (i == B_SONG && a->view == VIEW_SONGS);
+        struct rect r = button_rect(a, i);
+        cap(w, r, names[i - B_PREV], a->hover == i || on, led);
+    }
+    char s[128];
+    for (int black = 0; black < 2; black++)
+        for (int n = NOTE_LO; n <= NOTE_HI; n++) {
+            if (is_black(n) != (black != 0))
+                continue;
+            struct rect r = key_rect(a, n);
+            uint32_t c = down[n] ? lm_theme.accent : black ? 0x1c1f24u : 0xf2f0eau;
+            wlwin_fill(w, r.x, r.y, r.w, r.h, 0x0c0d10u);
+            wlwin_fill(w, r.x + 1, r.y, r.w - 2, r.h - 1, c);
+            if (due[n] && !down[n])                 /* press me */
+                wlwin_round_fill(w, r.x + 2, r.y + 2, r.w - 4, 10, 4, due[n] == 1 + HAND_LEFT ? lm_theme.btn_green_lit : lm_theme.btn_blue_lit);
+            for (int k = 0; k < N_KEYS; k++)
+                if (a->base + g_keys[k].semi == n) {
+                    char cp[2] = { g_keys[k].cap, 0 };
+                    label(w, (struct rect){ r.x, r.y + r.h - (black ? 22 : 40), r.w, 18 }, cp, black || down[n] ? 0xffffffu : 0x505660u);
+                }
+            if (!black && n % 12 == 0) {
+                snprintf(s, sizeof(s), "C%d", n / 12 - 1);
+                label(w, (struct rect){ r.x, r.y + r.h - 20, r.w, 18 }, s, down[n] ? 0xffffffu : 0x8a909au);
+            }
+        }
+
+    int y = w->bh - STAT_H + 4;
+    if (err[0])
+        snprintf(s, sizeof(s), "%s", err);
+    else if (a->note_msg[0])
+        snprintf(s, sizeof(s), "%s", a->note_msg);
+    else if (midi[0])
+        snprintf(s, sizeof(s), "MIDI: %s", midi);
+    else
+        snprintf(s, sizeof(s), "No MIDI keyboard");
+    wlwin_text(w, 12, y, s, 1, lm_theme.text, w->bw / 2 - 16);
+    const char *hint = drumming(a) ? "Z kick   X snare   D clap   G hi-hat   J open hat   2 crash   3 ride" : sustain ? "Sustain" :
+                       l.song ? "Enter: start / pause   Backspace: restart   Space: sustain" : "Space: sustain   Left / Right: octave   Up / Down: sound";
+    wlwin_text(w, w->bw - 12 - lm_font_text_width(hint), y, hint, 1, sustain ? lm_theme.accent : lm_theme.text, w->bw / 2);
+
+    FILE *f = g_dump ? fopen(g_dump, "w") : NULL;
+    if (f) {
+        fprintf(f, "state instrument=%d volume=%d reverb=%d base=%d sustain=%d midi=%d\n", a->inst, a->volume, a->reverb, a->base, sustain, midi[0] != 0);
+        fprintf(f, "panel %d\n", bar);
+        fprintf(f, "lcd view=%d cat=%d voice=%d tempo_focus=%d\n", a->view, a->cat, cur_voice(a), a->tempo_focus);
+        fprintf(f, "down");
+        for (int n = 0; n < 128; n++)
+            if (down[n])
+                fprintf(f, " %d", n);
+        fprintf(f, "\n");
+        fprintf(f, "lesson song=%d mode=%d hands=%d tempo=%d running=%d done=%d hits=%d misses=%d wrong=%d\n", a->song_no, l.mode, l.hands, l.tempo,
+                l.running, l.done, l.hits, l.misses, l.wrong);
+        fprintf(f, "due");
+        for (int n = 0; n < 128; n++)
+            if (due[n])
+                fprintf(f, " %d", n);
+        fprintf(f, "\n");
+        for (int i = 0; i < B_COUNT; i++) {
+            struct rect r = button_rect(a, i);
+            fprintf(f, "button %d %d %d\n", i, r.x + r.w / 2, r.y + r.h / 2);
+        }
+        if (a->view == VIEW_SONGS) {
+            struct wlsbar bar = song_bar(a);
+            fprintf(f, "sbar %d %d %d %d top=%d\n", bar.x, bar.y, bar.w, bar.h, a->song_top);
+        }
+        for (int g = 0; g < G_COUNT; g++) {
+            struct rect r = group_rect(a, g);
+            fprintf(f, "group %d %d %d %d %d\n", g, r.x, r.y, r.w, r.h);
+        }
+        for (int n = NOTE_LO; n <= NOTE_HI; n++) {
+            struct rect r = key_rect(a, n);
+            fprintf(f, "key %d %d %d\n", n, r.x + r.w / 2, r.y + r.h - 6);
+        }
+        fclose(f);
+    }
+    if (a->card)
+        paint_card(a);
+}
+
+/* ---- input ---- */
+
+static void set_volume(struct app *a, int v)
+{
+    pthread_mutex_lock(&a->lock);
+    a->volume = LM_CLAMP(v, 0, 100);
+    synth_volume(a->synth, a->volume);
+    pthread_mutex_unlock(&a->lock);
+    a->win.redraw = true;
+}
+
+static void select_voice(struct app *a, int id)
+{
+    bool was_drums = drumming(a);
+    pthread_mutex_lock(&a->lock);
+    if (id >= 0) {
+        a->program = id;
+        a->inst = SYNTH_SAMPLED;
+        synth_set_program(a->synth, id);
+    } else {
+        a->inst = id == -4 ? SYNTH_DRUMS : -1 - id;
+    }
+    synth_set_instrument(a->synth, a->inst);
+    if (drumming(a) && !was_drums)
+        a->base = BASE_MIN;                         /* the kit is at C2 */
+    pthread_mutex_unlock(&a->lock);
+    a->cat = voice_cat(id);
+    a->last[a->cat] = id;
+    a->view = VIEW_VOICES;
+    conf_save(a);
+    a->win.redraw = true;
+}
+
+/* - and +: through every voice there is, group after group */
+static void step_voice(struct app *a, int by)
+{
+    int all[CATS * ROWS], n = 0, cur = 0;
+    for (int c = 0; c < CATS; c++)
+        n += cat_voices(a, c, all + n);
+    for (int i = 0; i < n; i++)
+        if (all[i] == cur_voice(a))
+            cur = i;
+    select_voice(a, all[(cur + by + n) % n]);
+}
+
+static void song_shown(struct app *a)
+{
+    if (a->song_no >= 0)
+        song_scroll(a, a->song_no / 2 - 1);             /* the chosen one is in sight */
+}
+
+/* - and + : what is being chosen */
+static void step(struct app *a, int by)
+{
+    if (a->tempo_focus) {
+        pthread_mutex_lock(&a->lock);
+        a->lesson.tempo = LM_CLAMP(a->lesson.tempo + by * 10, 30, 150);
+        pthread_mutex_unlock(&a->lock);
+    } else if (a->view == VIEW_SONGS) {
+        int n = song_builtins(), at = a->song_no < 0 ? (by > 0 ? -1 : 0) : a->song_no;
+        load_builtin(a, (at + by + n) % n);
+        song_shown(a);
+    } else {
+        step_voice(a, by);
+    }
+}
+
+static void command(struct app *a, int b)
+{
+    a->note_msg[0] = 0;
+    a->win.redraw = true;
+    if (b >= B_ROW) {
+        int k = b - B_ROW, id[ROWS];
+        a->tempo_focus = false;
+        if (a->view == VIEW_SONGS) {
+            k = song_at(a, k);
+            if (k < 0)
+                return;
+            if (k < song_builtins())
+                load_builtin(a, k);
+            else if (k == song_builtins())
+                card_open(a);
+            else
+                use_song(a, NULL, -1);
+            a->view = VIEW_VOICES;
+        } else if (k < cat_voices(a, a->cat, id)) {
+            select_voice(a, id[k]);
+        }
+        return;
+    }
+    if (b >= B_CAT) {                               /* a group: its voice of last time, and pressed again the next one */
+        int c = b - B_CAT, id[ROWS], n = cat_voices(a, c, id), at = -1;
+        a->view = VIEW_VOICES;
+        a->tempo_focus = false;
+        a->cat = c;
+        for (int i = 0; i < n; i++)
+            if (id[i] == cur_voice(a))
+                at = i;
+        if (!n)
+            return;
+        int pick = at >= 0 ? id[(at + 1) % n] : id[0];
+        for (int i = 0; i < n && at < 0; i++)
+            if (id[i] == a->last[c])
+                pick = id[i];
+        select_voice(a, pick);
+        return;
+    }
+    if (b == B_PREV || b == B_NEXT) {
+        step(a, b == B_NEXT ? 1 : -1);
+        return;
+    }
+    if (b == B_SONG) {
+        a->view = a->view == VIEW_SONGS && !a->tempo_focus ? VIEW_VOICES : VIEW_SONGS;
+        a->tempo_focus = false;
+        if (a->view == VIEW_SONGS)
+            song_shown(a);
+        return;
+    }
+    if (b == B_TEMPO) {
+        a->tempo_focus = !a->tempo_focus;
+        return;
+    }
+    pthread_mutex_lock(&a->lock);
+    struct lesson *l = &a->lesson;
+    switch (b) {
+    case B_LISTEN: case B_WAIT: case B_PLAY: l->mode = b - B_LISTEN; lesson_restart(l); release_source(a, SRC_SONG); break;
+    case B_START: lesson_toggle(l); break;
+    case B_RESTART: lesson_restart(l); break;
+    case B_HANDS: l->hands = (l->hands + 1) % 3; lesson_restart(l); break;
+    case B_LOOP: lesson_loop(l); break;
+    case B_REVERB: a->reverb = !a->reverb; synth_reverb(a->synth, a->reverb); break;
+    case B_DOWN: case B_UP: a->base = LM_CLAMP(a->base + (b == B_UP ? 12 : -12), BASE_MIN, BASE_MAX); break;
+    default: break;
+    }
+    pthread_mutex_unlock(&a->lock);
+    conf_save(a);
+}
+
+/* the pointer holds `note` (-1 none); how low on the key it was struck is how hard */
+static void mouse_to(struct app *a, int note)
+{
+    if (note == a->mouse_note)
+        return;
+    pthread_mutex_lock(&a->lock);
+    release(a, a->mouse_note, SRC_MOUSE);
+    a->mouse_note = note;
+    if (note >= 0) {
+        struct rect r = key_rect(a, note);
+        press(a, note, 45 + (int)(75 * (a->py - r.y) / (r.h > 0 ? r.h : 1)), SRC_MOUSE);
+    }
+    pthread_mutex_unlock(&a->lock);
+    a->win.redraw = true;
+}
+
+static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args)
+{
+    struct app *a = w->data;
+    a->inside_win = op != LM_WL_POINTER_EVT_LEAVE;
+    if (op == LM_WL_POINTER_EVT_ENTER || op == LM_WL_POINTER_EVT_MOTION) {
+        int i = op == LM_WL_POINTER_EVT_ENTER ? 2 : 1;
+        a->px = lm_fixed_to_double(args[i].f);
+        a->py = lm_fixed_to_double(args[i + 1].f);
+        if (a->edge_down) {
+            a->want_h = LM_CLAMP((int)a->py + a->edge_dy, BAR_MIN, panel_max(a));
+            w->redraw = true;
+            return;
+        }
+        if (a->drag >= 0) {
+            w->redraw = true;
+            return;
+        }
+        if (a->song_grab >= 0) {
+            struct wlsbar bar = song_bar(a);
+            song_scroll(a, wlsbar_drag(&bar, a->py, a->song_grab));
+            return;
+        }
+        if (a->knob_down) {                         /* up is louder */
+            set_volume(a, a->knob_from + (int)((a->knob_y - a->py) * 0.8));
+            return;
+        }
+        if (a->mouse_down) {
+            mouse_to(a, key_at(a, a->px, a->py));       /* a glissando */
+            return;
+        }
+    }
+    if (a->card) {
+        card_pointer(a, op, args);
+        return;
+    }
+    int hover = -1;
+    for (int i = 0; i < B_COUNT && op != LM_WL_POINTER_EVT_LEAVE; i++)
+        if (inside(button_rect(a, i), a->px, a->py))
+            hover = i;
+    if (hover != a->hover) {
+        a->hover = hover;
+        w->redraw = true;
+    }
+    if (a->view == VIEW_SONGS) {
+        struct wlsbar bar = song_bar(a);
+        if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && args[2].f != 0 && inside(lcd_rect(a), a->px, a->py)) {
+            song_scroll(a, a->song_top + (args[2].f > 0 ? 1 : -1));
+            return;
+        }
+        if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 0x110 && args[3].u && wlsbar_has(&bar, a->px, a->py)) {
+            int top = a->song_top, grab = 0, hit = wlsbar_press(&bar, a->px, a->py, &top, &grab);
+            a->song_grab = hit == 1 ? grab : -1;
+            song_scroll(a, top);
+            return;
+        }
+    }
+    if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && args[2].f != 0 && hover == B_KNOB) {
+        set_volume(a, a->volume + (args[2].f > 0 ? -5 : 5));
+        conf_save(a);
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 0x111 && args[3].u && a->py < panel_h(a) && hover < 0) {    /* right button: as at first */
+        memset(a->place, 0, sizeof(a->place));
+        a->want_h = 0;
+        conf_save(a);
+        w->redraw = true;
+        return;
+    }
+    if (op != LM_WL_POINTER_EVT_BUTTON || args[2].u != 0x110)       /* the left button */
+        return;
+    a->mouse_down = args[3].u != 0;
+    if (!a->mouse_down) {
+        if (a->edge_down) {
+            a->edge_down = false;
+            conf_save(a);
+            w->redraw = true;
+        }
+        if (a->drag >= 0) {
+            struct place np[G_COUNT];
+            struct rect r = group_rect(a, a->drag);
+            int x = (int)a->px - a->drag_dx, y = (int)a->py - a->drag_dy;
+            if ((x != r.x || y != r.y) && drop(a, a->drag, x, y, np)) {
+                memcpy(a->place, np, sizeof(a->place));
+                conf_save(a);
+            }
+            a->drag = -1;
+            w->redraw = true;
+        }
+        if (a->knob_down)
+            conf_save(a);
+        a->knob_down = false;
+        a->song_grab = -1;
+        mouse_to(a, -1);
+    } else if (hover == B_KNOB) {
+        a->knob_down = true;
+        a->knob_y = a->py;
+        a->knob_from = a->volume;
+    } else if (hover < 0 && a->py >= panel_h(a) - 6 && a->py < panel_h(a) + 4) {      /* the lower edge: pull it */
+        a->edge_down = true;
+        a->edge_dy = panel_h(a) - (int)a->py;
+        w->redraw = true;
+    } else if (hover < 0 && a->py < panel_h(a) && group_at(a, a->px, a->py) >= 0) {       /* a frame, beside its buttons: carry it */
+        a->drag = group_at(a, a->px, a->py);
+        struct rect r = group_rect(a, a->drag);
+        a->drag_dx = (int)a->px - r.x;
+        a->drag_dy = (int)a->py - r.y;
+        w->redraw = true;
+    } else if (hover >= 0)
+        command(a, hover);
+    else
+        mouse_to(a, key_at(a, a->px, a->py));
+}
+
+static void keys_up(struct app *a)
+{
+    pthread_mutex_lock(&a->lock);
+    release_source(a, SRC_KEYS);
+    a->space = false;
+    pedals(a);
+    pthread_mutex_unlock(&a->lock);
+    for (int k = 0; k < N_KEYS; k++)
+        a->key_note[k] = -1;
+    a->win.redraw = true;
+}
+
+static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *args)
+{
+    struct app *a = w->data;
+    if (op == LM_WL_KEYBOARD_EVT_LEAVE) {           /* the releases would never come */
+        keys_up(a);
+        return;
+    }
+    if (op != LM_WL_KEYBOARD_EVT_KEY)
+        return;
+    uint32_t code = args[2].u;
+    bool down = args[3].u != 0;
+    if (w->mods & LM_MOD_CTRL) {
+        if (down && code == 16)                     /* Ctrl+Q */
+            w->running = false;
+        if (down)
+            return;
+    }
+    if (a->card && down) {
+        uint32_t ks = lm_keymap_keysym(code, w->mods);
+        card_key(a, ks);
+        return;
+    }
+    for (int k = 0; k < N_KEYS; k++)
+        if (g_keys[k].code == code) {
+            pthread_mutex_lock(&a->lock);
+            if (down) {
+                a->key_note[k] = a->base + g_keys[k].semi;
+                press(a, a->key_note[k], VELOCITY_KEYS, SRC_KEYS);
+            } else {
+                release(a, a->key_note[k], SRC_KEYS);
+                a->key_note[k] = -1;
+            }
+            pthread_mutex_unlock(&a->lock);
+            w->redraw = true;
+            return;
+        }
+    if (code == 57) {                               /* Space */
+        pthread_mutex_lock(&a->lock);
+        a->space = down;
+        pedals(a);
+        pthread_mutex_unlock(&a->lock);
+        w->redraw = true;
+        return;
+    }
+    if (!down)
+        return;
+    if (code == 28 || code == 14) {                 /* Enter, Backspace */
+        command(a, code == 28 ? B_START : B_RESTART);
+        return;
+    }
+    if (code == 105 || code == 106)                 /* Left, Right */
+        command(a, code == 105 ? B_DOWN : B_UP);
+    else if (code == 103 || code == 108)            /* Up, Down */
+        command(a, code == 108 ? B_NEXT : B_PREV);
+}
+
+/* ---- the selftest: the engine and the MIDI reader, no window and no sound ---- */
+
+static int peak(struct synth *s, int ms)
+{
+    int16_t buf[480 * 2];
+    int p = 0;
+    for (int t = 0; t < ms; t += 10) {
+        synth_render(s, buf, 480);
+        for (int i = 0; i < 960; i++)
+            if (abs(buf[i]) > p)
+                p = abs(buf[i]);
+    }
+    return p;
+}
+
+static int g_sounding;
+
+static uint8_t *put_chunk(uint8_t *p, const char *id, const void *data, uint32_t n)
+{
+    memcpy(p, id, 4);
+    memcpy(p + 4, &n, 4);                           /* (the tests run on little endian, as SoundFonts are) */
+    memcpy(p + 8, data, n);
+    return p + 8 + n + (n & 1);
+}
+
+/* preset 0 -> instrument 0 -> a looped sine of 100 frames at 44100 Hz, root key 69 */
+static size_t tiny_font(uint8_t *out)
+{
+    int16_t smpl[146] = { 0 };
+    for (int i = 0; i < 100; i++)
+        smpl[i] = (int16_t)(12000 * sin(6.283185307 * i / 100));
+    uint8_t phdr[76] = { 'T', 'i', 'n', 'y' }, inst[44] = { 0 }, shdr[92] = { 0 };
+    phdr[38 + 24] = 1;                              /* the closing record: one zone before it */
+    inst[22 + 20] = 1;
+    static const uint16_t pbag[4] = { 0, 0, 1, 0 }, pgen[4] = { 41, 0, 0, 0 }, ibag[4] = { 0, 0, 2, 0 }, igen[6] = { 54, 1, 53, 0, 0, 0 };
+    uint32_t num[4] = { 0, 100, 0, 100 }, rate = 44100;
+    memcpy(shdr + 20, num, sizeof(num));
+    memcpy(shdr + 36, &rate, 4);
+    shdr[40] = 69;
+    uint8_t *p = out + 12;
+    p = put_chunk(p, "smpl", smpl, sizeof(smpl));
+    p = put_chunk(p, "phdr", phdr, sizeof(phdr));
+    p = put_chunk(p, "pbag", pbag, sizeof(pbag));
+    p = put_chunk(p, "pgen", pgen, sizeof(pgen));
+    p = put_chunk(p, "inst", inst, sizeof(inst));
+    p = put_chunk(p, "ibag", ibag, sizeof(ibag));
+    p = put_chunk(p, "igen", igen, sizeof(igen));
+    p = put_chunk(p, "shdr", shdr, sizeof(shdr));
+    uint32_t size = (uint32_t)(p - out - 8);
+    memcpy(out, "RIFF", 4);
+    memcpy(out + 4, &size, 4);
+    memcpy(out + 8, "sfbk", 4);
+    return (size_t)(p - out);
+}
+static void selftest_out(void *data, int note, int velocity)
+{
+    (void)data;
+    (void)note;
+    g_sounding += velocity ? 1 : -1;
+}
+
+static int selftest(void)
+{
+    int bad = 0;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "selftest: line %d: %s\n", __LINE__, #c); bad++; } } while (0)
+    for (int note = 35; note <= 81; note++) {      /* every drum sounds and ends by itself */
+        struct synth *s = synth_new();
+        synth_reverb(s, false);
+        synth_set_instrument(s, SYNTH_DRUMS);
+        synth_note_on(s, note, 110);
+        CHECK(peak(s, 100) > 500);
+        peak(s, 6000);
+        CHECK(synth_sounding(s) == 0);
+        synth_free(s);
+    }
+    for (int i = 0; i < SYNTH_INSTRUMENTS; i++) {
+        struct synth *s = synth_new();
+        synth_reverb(s, false);
+        synth_set_instrument(s, i);
+        CHECK(peak(s, 50) == 0);
+        synth_note_on(s, 69, 100);
+        CHECK(peak(s, 100) > 1000);
+        synth_note_off(s, 69);
+        peak(s, 1000);
+        CHECK(synth_sounding(s) == 0 && peak(s, 20) == 0);
+        synth_sustain(s, true);
+        synth_note_on(s, 60, 100);
+        synth_note_off(s, 60);
+        peak(s, 200);
+        CHECK(synth_sounding(s) == 1);
+        synth_sustain(s, false);
+        peak(s, 1000);
+        CHECK(synth_sounding(s) == 0);
+        for (int n = 0; n < 128; n++)               /* more keys than voices */
+            synth_note_on(s, n, 127);
+        CHECK(synth_sounding(s) == SYNTH_VOICES && peak(s, 100) <= 32000);
+        synth_free(s);
+    }
+    static const uint8_t bytes[] = { 0x90, 60, 100, 62, 0xf8, 90, 60, 0, 0xf0, 1, 2, 0xf7, 5, 5, 0xb0, 64, 127, 0xe0, 0, 64, 0x80, 62, 0 };
+    static const struct midi_event want[] = { { MIDI_NOTE_ON, 60, 100, 0 }, { MIDI_NOTE_ON, 62, 90, 0 }, { MIDI_NOTE_OFF, 60, 0, 0 },
+                                              { MIDI_SUSTAIN, 1, 0, 0 }, { MIDI_BEND, 0, 0, 0 }, { MIDI_NOTE_OFF, 62, 0, 0 } };
+    struct midi_parser p = { 0 };
+    int got = 0;
+    for (size_t i = 0; i < sizeof(bytes); i++) {
+        struct midi_event e;
+        if (midi_feed(&p, bytes[i], &e)) {
+            CHECK(got < 6 && e.kind == want[got].kind && e.a == want[got].a && e.b == want[got].b);
+            got++;
+        }
+    }
+    CHECK(got == 6);
+    static uint8_t font[2048];
+    size_t fn = tiny_font(font);
+    struct sf2 *f = sf2_parse(font, fn);
+    CHECK(f != NULL);
+    if (f) {
+        struct sf2_region r[SF2_LAYERS];
+        CHECK(sf2_regions(f, 0, 69, 100, r, SF2_LAYERS) == 1 && r[0].length == 100 && r[0].loop == 1 && r[0].step == 44100);
+        CHECK(sf2_regions(f, 1, 69, 100, r, SF2_LAYERS) == 0);
+        struct synth *s = synth_new();
+        synth_reverb(s, false);
+        synth_set_font(s, f);
+        synth_set_instrument(s, SYNTH_SAMPLED);
+        synth_note_on(s, 69, 100);
+        CHECK(peak(s, 100) > 1000);
+        CHECK(peak(s, 500) > 1000);                 /* the loop goes on */
+        synth_note_off(s, 69);
+        peak(s, 500);
+        CHECK(synth_sounding(s) == 0);
+        synth_free(s);
+        sf2_close(f);
+    }
+    for (size_t cut = 0; cut < fn; cut += 2) {      /* cut short anywhere: no harm */
+        struct sf2 *g = sf2_parse(font, cut);
+        struct sf2_region r[SF2_LAYERS];
+        if (g)
+            (void)sf2_regions(g, 0, 60, 100, r, SF2_LAYERS);
+        sf2_close(g);
+    }
+    for (int i = 0; i < song_builtins(); i++) {
+        struct song s;
+        CHECK(song_builtin(i, &s));
+        CHECK(s.n > 20);
+        for (int k = 0; k < s.n; k++) {
+            CHECK(i >= 4 || s.notes[k].hand == HAND_LEFT || (s.notes[k].note >= 55 && s.notes[k].note <= 76));      /* (the written ones; the whole pieces go further) */
+            CHECK(!k || s.notes[k].start >= s.notes[k - 1].start);
+        }
+        struct lesson l;                            /* every key pressed when asked: the whole song, nothing wrong */
+        lesson_init(&l, selftest_out, NULL);
+        CHECK(lesson_load(&l, &s));
+        l.hands = HANDS_RIGHT;
+        lesson_toggle(&l);
+        for (int step = 0; step < 100000 && l.running; step++) {
+            lesson_advance(&l, 10);
+            for (int k = 0; k < s.n; k++)
+                if (l.state[k] == NOTE_PENDING && lesson_yours(&l, k) && s.notes[k].start <= l.pos)
+                    lesson_press(&l, s.notes[k].note);
+        }
+        CHECK(l.done && l.hits > 0 && l.wrong == 0 && l.misses == 0 && g_sounding == 0);
+        l.mode = LESSON_PLAY;                       /* nothing pressed: everything missed */
+        lesson_restart(&l);
+        lesson_toggle(&l);
+        for (int step = 0; step < 100000 && l.running; step++)
+            lesson_advance(&l, 10);
+        CHECK(l.done && l.hits == 0 && l.misses > 0 && g_sounding == 0);
+        lesson_free(&l);
+        song_free(&s);
+    }
+    /* format 1: a tempo track, a high track and a low one */
+    static const uint8_t smf[] = { 'M','T','h','d', 0,0,0,6, 0,1, 0,3, 0,96,
+        'M','T','r','k', 0,0,0,11, 0,0xff,0x51,3,0x0f,0x42,0x40, 0,0xff,0x2f,0,
+        'M','T','r','k', 0,0,0,11, 96,0x90,72,100, 96,72,0, 0,0xff,0x2f,0,
+        'M','T','r','k', 0,0,0,12, 96,0x91,48,90, 96,0x81,48,0, 0,0xff,0x2f,0 };
+    struct song m;
+    char err[96];
+    CHECK(song_midi_parse(smf, sizeof(smf), &m, err, sizeof(err)));
+    CHECK(m.n == 2 && m.notes[0].note == 48 && m.notes[0].hand == HAND_LEFT && m.notes[1].hand == HAND_RIGHT);
+    CHECK(m.n == 2 && m.notes[0].start == 0 && m.notes[0].dur == 1000);
+    song_free(&m);
+    for (size_t cut = 0; cut < sizeof(smf); cut++)          /* cut short anywhere: no harm */
+        if (song_midi_parse(smf, cut, &m, err, sizeof(err)))
+            song_free(&m);
+    if (!bad)
+        printf("mellagui-synth selftest ok\n");
+    return bad != 0;
+}
+
+int main(int argc, char **argv)
+{
+    wlwin_hidpi();
+    lm_theme_load_env();
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGCHLD, SIG_DFL);
+    int win_w = 1180, win_h = 800, song = -1, mode = -1;
+    const char *file = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--selftest"))
+            return selftest();
+        if (!strcmp(argv[i], "--size") && i + 1 < argc && sscanf(argv[i + 1], "%dx%d", &win_w, &win_h) == 2) {
+            i++;
+        } else if (!strcmp(argv[i], "--song") && i + 1 < argc) {
+            song = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--mode") && i + 1 < argc) {
+            const char *v = argv[++i];
+            mode = !strcmp(v, "listen") ? LESSON_LISTEN : !strcmp(v, "play") ? LESSON_PLAY : LESSON_WAIT;
+        } else if (argv[i][0] != '-' && !file) {
+            file = argv[i];
+        } else {
+            fprintf(stderr, "usage: mellagui-synth [--size WxH] [--song N] [--mode listen|wait|play] [FILE.mid] | --selftest\n");
+            return 2;
+        }
+    }
+    g_dump = getenv("MELLAGUI_SYNTH_DUMP");
+    static struct app a;
+    a.volume = 80;
+    a.reverb = true;
+    a.base = 48;
+    a.hover = a.mouse_note = -1;
+    for (int k = 0; k < N_KEYS; k++)
+        a.key_note[k] = -1;
+    conf_load(&a);
+    a.synth = synth_new();
+    if (!a.synth || pipe2(a.wake, O_CLOEXEC | O_NONBLOCK) < 0)
+        return 1;
+    a.font = find_font();
+    if (a.inst == SYNTH_SAMPLED && !(a.font && sf2_preset_name(a.font, a.program)))
+        a.inst = SYNTH_EPIANO;
+    synth_set_font(a.synth, a.font);
+    synth_set_program(a.synth, a.program);
+    synth_set_instrument(a.synth, a.inst);
+    for (int c = 0; c < CATS; c++)
+        a.last[c] = NO_VOICE;
+    a.cat = voice_cat(cur_voice(&a));
+    synth_volume(a.synth, a.volume);
+    synth_reverb(a.synth, a.reverb);
+    pthread_mutex_init(&a.lock, NULL);
+    lesson_init(&a.lesson, song_out, &a);
+    wlpicker_init(&a.pk, want_midi);
+    a.song_no = -1;
+    a.song_grab = -1;
+    a.drag = -1;
+    a.c_down = -1;
+    static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event };
+    if (wlwin_connect(&a.win, "mellagui-synth", &ops, &a) < 0)
+        return 1;
+    if (wlwin_open(&a.win, "Synth", "mellagui.synth", win_w, win_h, 920, 590) < 0)
+        return 1;
+    if (mode >= 0)
+        a.lesson.mode = mode;
+    if (file)
+        load_file(&a, file);
+    else if (song >= 0)
+        load_builtin(&a, song);
+    if (pthread_create(&a.audio, NULL, audio_main, &a) != 0)
+        return 1;
+    while (a.win.running) {
+        pthread_mutex_lock(&a.lock);
+        bool moving = a.lesson.running;
+        pthread_mutex_unlock(&a.lock);
+        if (!wlwin_step_fd(&a.win, moving ? 16 : -1, a.wake[0]))
+            break;
+        if (moving)
+            a.win.redraw = true;
+        char drain[64];
+        while (read(a.wake[0], drain, sizeof(drain)) > 0)
+            a.win.redraw = true;
+    }
+    __atomic_store_n(&a.quit, true, __ATOMIC_RELAXED);
+    pthread_join(a.audio, NULL);
+    conf_save(&a);
+    lesson_free(&a.lesson);
+    song_free(&a.song);
+    wlpicker_free(&a.pk);
+    synth_free(a.synth);
+    sf2_close(a.font);
+    wlwin_destroy(&a.win);
+    return 0;
+}

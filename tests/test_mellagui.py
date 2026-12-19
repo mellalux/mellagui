@@ -23848,7 +23848,7 @@ class TestDefaultConfigHasEveryProgram(Base):
         both = '\n'.join(sections['dock-apps'] + sections['launcher-apps'])
         for prog in ('mellagui-files', 'mellagui-edit', 'mellagui-calc', 'mellagui-cam', 'mellagui-record', 'mellagui-top', 'mellagui-du', 'mellagui-monitor',
                      'mellagui-keys', 'mellagui-notes', 'mellagui-bluetooth', 'mellagui-shot', 'mellagui-timer', 'mellagui-smart', 'mellagui-archive',
-                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-draughts', 'mellagui-gomoku', 'mellagui-equalizer', 'mellagui-stocks', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
+                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-draughts', 'mellagui-gomoku', 'mellagui-synth', 'mellagui-equalizer', 'mellagui-stocks', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
             self.assertIn(prog, both, prog + ' is in neither list')
 
 
@@ -35117,6 +35117,184 @@ def gomoku_no_five(n):
     black = [p for p in pts if (ord(p[0]) - 97 + 2 * (int(p[1:]) - 1)) % 4 < 2]
     white = [p for p in pts if p not in black]
     return [black[i // 2] if i % 2 == 0 else white[i // 2] for i in range(n)]
+
+
+class TestSynth(Base):
+    """client/mellagui-synth.c: the keyboard instrument. The engine and the MIDI reader through --selftest; the window through its dump, with the
+    compositor's keys and a FIFO as the MIDI keyboard."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-synth')
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-synth not built')
+
+    def test_selftest(self):
+        r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('mellagui-synth selftest ok', r.stdout)
+
+    def down(self, want):
+        end = time.time() + 5
+        while True:
+            try:
+                got = [l for l in open(self.dump).read().split('\n') if l.startswith('down')][0]
+            except (OSError, IndexError):
+                got = None
+            if got == ' '.join(['down'] + [str(n) for n in want]):
+                return
+            self.assertLess(time.time(), end, got)
+            time.sleep(0.02)
+
+    def test_computer_keys_and_a_midi_keyboard(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        fifo = os.path.join(d, 'midi')
+        os.mkfifo(fifo)
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_MIDI=fifo, MELLAGUI_SYNTH_SF2='none'))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+        self.down([])
+        ctl.key(44, True)                                           # Z = C3
+        self.down([48])
+        ctl.key(16, True)                                           # Q = C4
+        self.down([48, 60])
+        ctl.key(44, False)
+        ctl.key(16, False)
+        self.down([])
+        w = os.open(fifo, os.O_WRONLY)
+        self.addCleanup(os.close, w)
+        os.write(w, bytes([0x90, 64, 100, 67, 80]))                 # running status
+        self.down([64, 67])
+        os.write(w, bytes([0x80, 64, 0, 0x90, 67, 0]))
+        self.down([])
+
+    def line(self, name, want):
+        end = time.time() + 8
+        while True:
+            try:
+                got = [l for l in open(self.dump).read().split('\n') if (l + ' ').startswith(name + ' ')][0]
+            except (OSError, IndexError):
+                got = ''
+            if want in got:
+                return got
+            self.assertLess(time.time(), end, got)
+            time.sleep(0.02)
+
+    def test_the_panel_chooses_a_sound_and_a_song(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_SF2='none'))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+        self.line('lcd', 'view=0 cat=17 voice=-1')                 # no font: the program's own E-Piano
+
+        def click(button):
+            w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+            b = self.line('button %d' % button, 'button').split()
+            ctl.click(w['x'] + int(b[2]), w['y'] + int(b[3]))
+
+        click(33 + 2)                                               # the display's third row: Organ
+        self.line('lcd', 'voice=-3')
+        click(6)                                                    # SONG
+        self.line('lcd', 'view=1')
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+        x, y, bw, bh = (int(v) for v in self.line('sbar', 'sbar').split()[1:5])
+        ctl.click(w['x'] + x + bw // 2, w['y'] + y + bh - 2)        # the scroll bar's track: a page down
+        self.line('sbar', 'top=4')
+        click(33)                                                   # the first of the lines shown now: the ninth song
+        self.line('lesson', 'song=8 ')
+        self.line('lcd', 'view=0')
+        click(6)
+        click(5)                                                    # +: the next song, the list stays
+        self.line('lesson', 'song=9 ')
+        self.line('lcd', 'view=1')
+        click(13)                                                   # TEMPO: now - and + are its
+        self.line('lcd', 'tempo_focus=1')
+        click(4)
+        self.line('lesson', 'tempo=90 ')
+
+    def test_frames_are_dragged_on_a_grid_and_remembered(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_SF2='none'))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+
+        def hand():
+            return [int(v) for v in self.line('group 4', 'group').split()[2:]]
+
+        x, y, gw, gh = hand()
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+        ctl.abs(w['x'] + x + 3, w['y'] + y + 8)                     # the frame, beside its button
+        ctl.button(272, True)
+        ctl.abs(w['x'] + x + 3 + 41, w['y'] + y + 8)
+        ctl.button(272, False)
+        end = time.time() + 5
+        while hand()[0] == x:
+            self.assertLess(time.time(), end, 'the frame did not move')
+            time.sleep(0.02)
+        self.assertEqual((hand()[0] - x) % 8, 0)                    # on the grid
+        self.assertIn('group 4 = 0 ', open(os.path.join(d, 'mellagui', 'synth.conf')).read())
+        ctl.click(w['x'] + hand()[0] + 3, w['y'] + y + 8, 273)      # the right button: as at first
+        while hand()[0] != x:
+            self.assertLess(time.time(), end, 'the frame did not go back')
+            time.sleep(0.02)
+
+        def panel():
+            return int(self.line('panel', 'panel').split()[1])
+
+        def pull(x0, y0, x1, y1):
+            ctl.abs(w['x'] + x0, w['y'] + y0)
+            ctl.button(272, True)
+            ctl.abs(w['x'] + x1, w['y'] + y1)
+            ctl.button(272, False)
+
+        def settles(value):
+            end = time.time() + 5
+            while value() is False:
+                self.assertLess(time.time(), end, open(self.dump).read()[:300])
+                time.sleep(0.02)
+
+        first = panel()
+        pull(20, first - 2, 20, first + 58)                         # the lower edge
+        settles(lambda: panel() == first + 60)
+        ctl.click(w['x'] + x + 3, w['y'] + y + 8, 273)
+        settles(lambda: panel() == first)
+        pull(x + 3, y + 8, x + 3, y + 88)                           # a frame carried down: the panel grows with it
+        settles(lambda: hand()[1] > y and panel() > first)
+        pull(x + 3, hand()[1] + 8, x + 3, y + 8)                    # and back: it is as before
+        settles(lambda: hand()[1] == y and panel() == first)
+
+    def test_a_song_waits_for_its_keys(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        fifo = os.path.join(d, 'midi')                              # nothing writes: no MIDI keyboard's keys
+        os.mkfifo(fifo)
+        p = subprocess.Popen([self.EXE, '--song', '0', '--mode', 'wait'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_MIDI=fifo, MELLAGUI_SYNTH_SF2='none'))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+        self.line('lesson', 'running=0')
+        ctl.tap(28)                                                 # Enter
+        self.line('due', 'due 64')                                  # the first E of Ode to Joy, and it stays
+        time.sleep(0.4)
+        self.line('lesson', 'hits=0 misses=0 wrong=0')
+        ctl.tap(44)                                                 # a wrong key
+        self.line('lesson', 'wrong=1')
+        ctl.tap(18)                                                 # E = E4
+        self.line('lesson', 'hits=1 misses=0 wrong=1')
 
 
 class TestPdf(Base):

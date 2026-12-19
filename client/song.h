@@ -1,0 +1,33 @@
+/*
+ * song.h - a song of mellagui-synth as a list of notes with their times: the built-in ones (public domain only) and Standard MIDI Files.
+ */
+#ifndef LM_SONG_H
+#define LM_SONG_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define SONG_MAX_NOTES 20000
+enum { HAND_RIGHT, HAND_LEFT };
+
+struct song_note { int32_t start, dur; uint8_t note, vel, hand; };      /* milliseconds at the song's own tempo */
+
+struct song {
+    char title[64];
+    struct song_note *notes;        /* by start */
+    int n;
+    int32_t length;                 /* where the last note ends */
+};
+
+int song_builtins(void);
+const char *song_builtin_name(int i);
+bool song_builtin(int i, struct song *s);
+/* A Standard MIDI File (format 0 or 1) in memory. Drums (channel 10) are left out. Two tracks with notes are the two hands (the higher one the
+ * right), otherwise the hands part at middle C. */
+bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, size_t en);
+bool song_midi_load(const char *path, struct song *s, char *err, size_t en);
+void song_free(struct song *s);
+const char *song_note_name(int note);       /* "C#4" (a static buffer of the caller's thread) */
+
+#endif

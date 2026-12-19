@@ -22,6 +22,7 @@ enum { HANDS_BOTH, HANDS_RIGHT, HANDS_LEFT };
 enum { NOTE_PENDING, NOTE_HIT, NOTE_MISSED, NOTE_SOUNDING /* by the program */, NOTE_DONE };
 
 typedef void (*lesson_out)(void *data, int note, int velocity);     /* velocity 0 = the key is let go */
+typedef void (*lesson_tick)(void *data, bool first);                /* a beat of the song went by; `first` of its bar */
 
 struct lesson {
     const struct song *song;
@@ -33,6 +34,8 @@ struct lesson {
     int32_t loop_a, loop_b;         /* -1 = not set */
     int hits, misses, wrong;
     lesson_out out;
+    lesson_tick tick;               /* NULL: no metronome */
+    int next_beat;                  /* (counted from the song's first; negative: the count-in) */
     void *data;
 };
 
@@ -44,6 +47,8 @@ void lesson_toggle(struct lesson *l);                           /* start / pause
 void lesson_loop(struct lesson *l);                             /* sets A here, then B here, then removes both */
 void lesson_advance(struct lesson *l, double real_ms);
 void lesson_press(struct lesson *l, int note);
+/* The metronome on (NULL: off). On, a lesson starts with a bar counted in (two when one is shorter than a second and a half). */
+void lesson_metronome(struct lesson *l, lesson_tick tick);
 bool lesson_yours(const struct lesson *l, int i);               /* is note i for the person to play */
 
 #endif

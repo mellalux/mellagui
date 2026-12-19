@@ -99,6 +99,7 @@ struct mcat_state {
     float climb;                /* 0..1: climbing something upright in front of him - the body against it, the paws reaching and gripping (with stand = 1) */
     float climb_step;           /* ... how many strides of that he has climbed (the paws go by it) */
     float reach;                /* 0..1: flying at something paws first - the fore legs out ahead and up, the hind legs trailing */
+    float leap, leap_at;        /* 0..1: in the middle of a long leap (with stand = 1); leap_at 0 = pushing off .. 1 = landing on the fore paws */
     float bristle;              /* 0..1: a fright - the back arched, the tail straight up and thick, the ears back (with stand = 1) */
     float nod, nod_beat;        /* 0..1: the head moving to music, and how many beats have gone by */
     float dance;                /* 0..1: up on his hind legs, dancing (with stand = 1); the beats are nod_beat's: down on every half (0.5, 1.5, ...) */

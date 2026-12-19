@@ -11,10 +11,11 @@
 
 /* ================================================================ Tom and Filip as pictures ================================================================ */
 
-enum { P_SIT, P_STAND, P_WALK, P_JUMP, P_CLIMB, P_ROLL, P_PEEK, P_BRISTLE, P_SWIPE, P_BACK };
+enum { P_SIT, P_STAND, P_WALK, P_JUMP, P_CLIMB, P_ROLL, P_PEEK, P_BRISTLE, P_SWIPE, P_BACK, P_LEAP };
+#define LEAP_FRAMES 16
 #define WALK_FRAMES 8
 #define CLIMB_FRAMES 4
-#define NSPRITES 128
+#define NSPRITES 320
 #define SS 2                            /* samples along each side of a pixel */
 
 struct sprite { int key, size; uint32_t *px; };
@@ -160,6 +161,11 @@ static uint32_t *tom_render(int pose, int frame, int face, int size)
         st.stand = st.hiss = st.back = st.kick = 1;
         t = 0.6f + 0.13f * (float)frame;
         break;
+    case P_LEAP:                                        /* the paws go by leap_at; onto the fore paws the front comes down */
+        st.stand = st.leap = 1;
+        st.leap_at = (float)frame / (LEAP_FRAMES - 1);
+        st.bow = LM_MAX(0, st.leap_at - 0.75f) * 2.0f;
+        break;
     default:                                            /* climbing, seen from behind */
         st.yaw = 0;
         st.stand = st.climb = 1;
@@ -246,7 +252,7 @@ int roofart_sheet(const char *path)
         { 0, P_SIT, 0, 1 },  { 0, P_SIT, 0, -1 },  { 0, P_STAND, 0, 1 }, { 0, P_WALK, 0, 1 },
         { 0, P_WALK, 2, 1 }, { 0, P_WALK, 5, -1 }, { 0, P_JUMP, 0, 1 },  { 0, P_CLIMB, 1, 1 },
         { 1, P_ROLL, 0, 1 }, { 1, P_ROLL, 3, 1 },  { 1, P_ROLL, 6, 1 },  { 1, P_ROLL, 9, 1 },
-        { 1, P_PEEK, 0, 1 }, { 0, P_BRISTLE, 0, 1 }, { 0, P_SWIPE, 0, 1 }, { 0, P_BACK, 0, 1 },
+        { 0, P_LEAP, 0, 1 }, { 0, P_LEAP, 6, 1 },    { 0, P_LEAP, 11, 1 },  { 0, P_LEAP, 15, 1 },
     };
     enum { N = 240 };
     static uint8_t out[4 * N][4 * N][3];
@@ -267,11 +273,11 @@ int roofart_sheet(const char *path)
     return fclose(f) == 0 && ok ? 0 : -1;
 }
 
-/* a picture of the two turned by `turn` twelfths of a circle about the middle of the body, which comes to the middle of the new picture */
+/* a picture of the two turned by `turn` forty-eighths of a circle (clockwise) about the middle of the body, which comes to the middle of the new picture */
 static const uint32_t *sprite_turned(int who, int pose, int frame, int face, int size, int turn)
 {
-    turn = (turn % 12 + 12) % 12;
-    int key = 1 << 20 | turn << 14 | who << 12 | pose << 8 | frame << 1 | (face > 0);
+    turn = (turn % 48 + 48) % 48;
+    int key = 1 << 28 | turn << 16 | who << 12 | pose << 8 | frame << 1 | (face > 0);
     for (int i = 0; i < NSPRITES; i++)
         if (g_sprite[i].px && g_sprite[i].key == key && g_sprite[i].size == size)
             return g_sprite[i].px;
@@ -279,14 +285,24 @@ static const uint32_t *sprite_turned(int who, int pose, int frame, int face, int
     uint32_t *px = src ? calloc((size_t)size * (size_t)size, 4) : NULL;
     if (!px)
         return NULL;
-    float angle = 6.2831853f * (float)turn / 12, cs = cosf(angle), sn = sinf(angle);
+    float angle = 6.2831853f * (float)turn / 48, cs = cosf(angle), sn = sinf(angle);
     float h = (float)size / 2, py = who ? h : (float)size * 0.68f;
     for (int j = 0; j < size; j++) {
         for (int i = 0; i < size; i++) {
-            float x = (float)i + 0.5f - h, y = (float)j + 0.5f - h;
-            int u = (int)floorf(h + x * cs + y * sn), v = (int)floorf(py - x * sn + y * cs);
-            if (u >= 0 && u < size && v >= 0 && v < size)
-                px[j * size + i] = src[v * size + u];
+            uint32_t al = 0, r = 0, g = 0, b = 0;           /* the mean of four dots: no steps along the edges */
+            for (int q = 0; q < 4; q++) {
+                float x = (float)i + 0.25f + 0.5f * (float)(q & 1) - h, y = (float)j + 0.25f + 0.5f * (float)(q >> 1) - h;
+                int u = (int)floorf(h + x * cs + y * sn), v = (int)floorf(py - x * sn + y * cs);
+                if (u < 0 || u >= size || v < 0 || v >= size)
+                    continue;
+                uint32_t c = src[v * size + u], w = c >> 24;
+                al += w;
+                r += (c >> 16 & 255) * w;
+                g += (c >> 8 & 255) * w;
+                b += (c & 255) * w;
+            }
+            if (al)
+                px[j * size + i] = (al / 4) << 24 | (r / al) << 16 | (g / al) << 8 | (b / al);
         }
     }
     struct sprite *s = &g_sprite[g_next++ % NSPRITES];
@@ -591,7 +607,7 @@ static void cloud(const struct pen *p, int cx, int cy, double time)
 static void scuffle(const struct pen *p, const struct roof_game *g, const struct roofart_view *v, int cx, int feet)
 {
     static const struct { int pose, turn; } TOM[] = {
-        { P_BRISTLE, 0 }, { P_SWIPE, -1 }, { P_JUMP, 3 }, { P_BACK, 0 }, { P_SWIPE, 2 }, { P_BRISTLE, -2 }, { P_JUMP, 6 }, { P_BACK, 1 },
+        { P_BRISTLE, 0 }, { P_SWIPE, -4 }, { P_JUMP, 12 }, { P_BACK, 0 }, { P_SWIPE, 8 }, { P_BRISTLE, -8 }, { P_JUMP, 24 }, { P_BACK, 4 },
     };
     int c = p->c, sc = wlwin_scale(p->w), lift = p->d / 2, mx = cx + lift, my = feet - c - lift;
     bool filip = false;
@@ -609,9 +625,9 @@ static void scuffle(const struct pen *p, const struct roof_game *g, const struct
             put(p, sprite_turned(0, TOM[k].pose, TOM[k].pose == P_BACK ? beat / 2 % 2 : 0, face, tom * sc, TOM[k].turn), tx, ty, tom);
         } else if (filip) {
             if (beat / 3 % 2)                               /* drawn into his shell and spinning ... */
-                put(p, sprite_turned(1, P_ROLL, 0, 1, turtle * sc * 3 / 4, (int)(v->time * 20)), fx, fy, turtle * 3 / 4);
+                put(p, sprite_turned(1, P_ROLL, 0, 1, turtle * sc * 3 / 4, (int)(v->time * 80)), fx, fy, turtle * 3 / 4);
             else                                            /* ... then out again, snapping */
-                put(p, sprite_turned(1, P_PEEK, 0, -face, turtle * sc, beat % 2 ? 1 : -1), fx, fy, turtle);
+                put(p, sprite_turned(1, P_PEEK, 0, -face, turtle * sc, beat % 2 ? 4 : -4), fx, fy, turtle);
         }
     }
     cloud(p, mx, my, v->time);
@@ -668,11 +684,30 @@ void roofart_paint(struct wlwin *w, const struct roof_game *g, const struct roof
     }
     shadow(&p, g, cx, feet, c, g->x, g->y, v->oy);
     bool on_ladder = cell_at(g, g->x, g->y) == ROOF_LADDER;
+    /* A leap goes by steps in the rules (up, up, along, down, down); it is drawn as a parabola through the same beginning and end */
+    double leap = -1;
+    if (g->arc >= 1 && g->arc <= 5 && !g->jkind && !g->caught && !v->still) {
+        static const int HIGH[] = { 0, 1, 2, 2, 1, 0 };
+        if (g->py - g->y == HIGH[g->arc] - HIGH[g->arc - 1]) {      /* nothing has got in its way */
+            leap = (g->arc - 1 + v->st) / 5.0;
+            double by_steps = HIGH[g->arc - 1] + (HIGH[g->arc] - HIGH[g->arc - 1]) * v->st;
+            feet -= (int)lround((2.3 * 4 * leap * (1 - leap) - by_steps) * c);
+        }
+    }
     char under = cell_at(g, g->x, g->y + 1);
     bool floor = solid_ch(under) || under == ROOF_LINE;
-    int pose = P_SIT, frame = 0;                            /* wherever he comes to a stop, he sits down */
-    if (g->jump || (g->caught && g->x != g->px && v->st < 0.95 && !v->still)) {
-        pose = P_JUMP;                                      /* (also while he is still on his way sideways into the ladder) */
+    int pose = P_SIT, frame = 0, tilt = 0;                  /* wherever he comes to a stop, he sits down */
+    if (g->caught && g->x != g->px && v->st < 0.95 && !v->still) {
+        pose = P_JUMP;                                      /* (while he is still on his way sideways into the ladder) */
+    } else if (leap >= 0) {
+        /* one smooth leap: the nose follows the curve, up as he pushes off and down to the fore paws */
+        pose = P_LEAP;
+        frame = (int)lround(leap * (LEAP_FRAMES - 1));
+        tilt = (int)lround((leap - 0.5) * (g->x != g->px ? 8.0 : 4.0)) * g->face;       /* 48ths: up to 30 degrees either way, half that straight up */
+        if (leap > 0.85)                                    /* levelling out as the paws take the weight */
+            tilt = (int)lround(tilt - (tilt - 2 * g->face) * (leap - 0.85) / 0.15);
+    } else if (g->jump) {
+        pose = P_JUMP;                                      /* (about to take off) */
     } else if ((g->y != g->py && g->x == g->px && (on_ladder || under == ROOF_LADDER)) || (on_ladder && !floor)) {
         pose = P_CLIMB;                                     /* climbing, or holding on half way up */
         frame = ((int)(ty * 2)) % CLIMB_FRAMES;
@@ -683,11 +718,39 @@ void roofart_paint(struct wlwin *w, const struct roof_game *g, const struct roof
         pose = P_JUMP;                                      /* falling */
     }
     int side = c * 5 / 2;
-    const uint32_t *s = sprite_get(0, pose, frame, pose == P_CLIMB ? 1 : g->face, side * sc);
+    int face = pose == P_CLIMB ? 1 : g->face;
+    if (tilt) {                                             /* turned about the middle of his body, which is 0.17 of the picture above his feet */
+        put(&p, sprite_turned(0, pose, frame, face, side * sc, tilt), cx + lift, feet - side * 17 / 100 - lift, side);
+        return;
+    }
+    const uint32_t *s = sprite_get(0, pose, frame, face, side * sc);
     if (s) {
         /* the cat's floor is 0.85 of the way down the picture (tom_render) */
         int px = cx - side / 2, py = feet - side * 85 / 100;
         if (px >= p.x0 - c * 2 && px + side <= p.x1 + c * 2)
             wlwin_blit_px_over(w, px + lift, py - lift, s, side * sc, side * sc, side * sc);
+    }
+}
+
+void roofart_icon(struct wlwin *w, char c, int x, int y, int cell)
+{
+    static struct roof_game g;
+    struct pen p = { .w = w, .x0 = x - cell / 4, .y0 = y - cell / 2, .x1 = x + cell * 3 / 2, .y1 = y + cell, .c = cell, .d = LM_MAX(2, cell * 5 / 16) };
+    memset(g.cell, ROOF_AIR, sizeof(g.cell));
+    g.cell[1][1] = c;
+    g.cell[0][1] = g.cell[1][2] = ROOF_AIR;
+    if (c == ROOF_START) {
+        const uint32_t *s = sprite_get(0, P_SIT, 0, 1, cell * 2 * wlwin_scale(w));
+        if (s)
+            wlwin_blit_px_over(w, x - cell / 2, y - cell * 7 / 10, s, cell * 2 * wlwin_scale(w), cell * 2 * wlwin_scale(w), cell * 2 * wlwin_scale(w));
+    } else if (c == 'o') {                                  /* Filip in his shell */
+        int side = cell * 3 / 2 * wlwin_scale(w);
+        const uint32_t *s = sprite_get(1, P_ROLL, 0, 1, side);
+        if (s)
+            wlwin_blit_px_over(w, x - cell / 4, y - cell / 4, s, side, side, side);
+    } else if (solid_ch(c)) {
+        block(&p, &g, 1, 1, x, y);
+    } else {
+        thing(&p, c, 1, 1, x, y, 0);
     }
 }

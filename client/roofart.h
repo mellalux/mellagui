@@ -18,6 +18,8 @@ struct roofart_view {
 
 void roofart_paint(struct wlwin *w, const struct roof_game *g, const struct roofart_view *v);
 void roofart_free(void);
+/* what a level's character looks like, one cell of `cell` pixels at (x, y): the editor's tools */
+void roofart_icon(struct wlwin *w, char c, int x, int y, int cell);
 /* every pose of the two as one picture (PPM), to look at: --sheet. 0, or -1 when it cannot be written */
 int roofart_sheet(const char *path);
 

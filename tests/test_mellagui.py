@@ -46760,9 +46760,13 @@ class TestEyesGadget(Base):
 class TestFaceUnlock(Base):
     """Opening the lock screen by face: lock.c runs mellagui-face --check (a stand-in here, $MELLAGUI_FACE_BIN) when the locked computer is touched."""
 
-    def start(self, name, answer):
+    def start(self, name, answer, tracker=True):
         d = os.path.join(tmp, name + '-face')
-        os.makedirs(d, exist_ok=True)
+        os.makedirs(os.path.join(d, 'usb', '1-1'), exist_ok=True)     # a made-up sysfs: with the tracker in it or empty
+        if tracker:
+            for attr, value in (('idVendor', '2104'), ('idProduct', '0127'), ('busnum', '1'), ('devnum', '2')):
+                with open(os.path.join(d, 'usb', '1-1', attr), 'w') as f:
+                    f.write(value + '\n')
         fake, log = os.path.join(d, 'face.sh'), os.path.join(d, 'log')
         with open(fake, 'w') as f:
             f.write('#!/bin/sh\necho "$@" >> %s\necho "%s"\n' % (log, answer))
@@ -46770,7 +46774,8 @@ class TestFaceUnlock(Base):
         with open(os.path.join(d, 'face.prints'), 'wb') as f:
             f.write(b'MFP1' + bytes(512))
         _, c, _ = self.private_compositor(name, '--lock-file', os.path.join(d, 'lock.conf'),
-                                          env={'MELLAGUI_FACE_BIN': fake, 'MELLAGUI_LOCK_UNIT_MS': '1200'})
+                                          env={'MELLAGUI_FACE_BIN': fake, 'MELLAGUI_LOCK_UNIT_MS': '1200',
+                                               'MELLAGUI_TOBII_SYSFS': os.path.join(d, 'usb')})
         c.cmd('lock set - password topsecret 0 0 0')
         return c, d, log
 
@@ -46786,6 +46791,21 @@ class TestFaceUnlock(Base):
             if want in self.state(c):
                 return
         self.fail('no %s in %s' % (want, self.state(c)))
+
+    def test_without_the_eye_tracker_there_is_no_face_unlock(self):
+        c, d, log = self.start('face5', 'match', tracker=False)
+        with self.assertRaisesRegex(RuntimeError, 'status=notracker'):
+            c.cmd('lock face topsecret 1')
+        self.assertFalse(os.path.exists(log))
+
+    def test_a_known_face_answers_exit(self):
+        c, d, log = self.start('face4', 'match')
+        c.cmd('lock face topsecret 1')
+        c.cmd('lock quit')                                             # no input: the look starts by itself
+        end = time.time() + 4
+        while time.time() < end and not os.path.exists(log):
+            time.sleep(0.05)
+        self.assertIn('--check', open(log).read())
 
     def test_a_known_face_opens_the_screen_only_after_it_was_turned_on_with_the_secret(self):
         c, d, log = self.start('face1', 'match')
@@ -46820,6 +46840,25 @@ class TestFaceUnlock(Base):
             c.cmd('motion 1 0')
             time.sleep(0.1)
         self.assertEqual(open(log).read(), before)
+
+
+    def test_after_a_standby_the_look_waits_and_a_failed_one_is_repeated_once(self):
+        c, d, log = self.start('face3', 'no match')
+        c.cmd('settings saver 0')
+        c.cmd('lock set topsecret password topsecret 0 0 1')
+        c.cmd('lock face topsecret 1')
+        c.cmd('settings lock-face-wait 15')                            # 300 ms in the test's units
+        c.cmd('lock now')
+        end = time.time() + 8
+        while time.time() < end and 'blanked=1' not in self.state(c):
+            time.sleep(0.1)
+        self.assertIn('blanked=1', self.state(c))
+        time.sleep(2.5)                                                # (the fade: the monitors are off)
+        c.cmd('motion 1 0')
+        self.assertFalse(os.path.exists(log), 'the look did not wait')
+        time.sleep(1.0)
+        self.assertEqual(len(open(log).read().splitlines()), 2)
+        self.assertIn('fails=0', self.state(c))
 
 
 class TestFaceFollow(Base):

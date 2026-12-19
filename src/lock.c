@@ -2,6 +2,7 @@
  * Screen lock. See lock.h for the contract.
  */
 #include "lock.h"
+#include "tobiidev.h"
 #include "audio.h"
 #include "idleinhibit.h"
 
@@ -46,6 +47,8 @@
 enum kind { KIND_NONE, KIND_PASSWORD, KIND_PIN };
 
 #define LM_FACE_DOTS 4
+#define DEFAULT_FACE_WAIT_S 4   /* a monitor that was in standby takes some seconds to show a picture */
+#define MAX_FACE_WAIT_S 15
 #define LM_FACE_DOT_MS 900           /* (mellagui-face has the same numbers) */
 
 struct lm_lock {
@@ -57,6 +60,10 @@ struct lm_lock {
     int face_tries;                     /* looks that failed since the screen was locked */
     bool face_failed;                   /* the last one did: the input stays until another is asked for */
     uint64_t locked_at;
+    int face_wait_s;                    /* after the monitors woke, the look starts this much later (lock.conf facewait=) */
+    struct lm_timer *face_delay;
+    bool face_waiting;                  /* ... and that time is running */
+    bool face_free;                     /* the look after a wake-up: if it fails it is not counted and one more follows by itself */
     struct lm_timer *face_anim;         /* repaints while the dot shows */
     double dot[LM_FACE_DOTS][2];        /* this look's places of the dot (fractions of the screen) ... */
     uint64_t dot_t0;                    /* ... and when the first one comes (CLOCK_MONOTONIC ms) */
@@ -259,6 +266,8 @@ static bool load(struct lm_lock *l)
             slen = atoi(val);
         else if (!strcmp(line, "face"))
             face = atoi(val) != 0;
+        else if (!strcmp(line, "facewait"))
+            l->face_wait_s = LM_CLAMP(atoi(val), 0, MAX_FACE_WAIT_S);
         else if (!strcmp(line, "faceprints"))
             have_prints = lm_hex_decode(val, prints, LM_SHA256_LEN);
     }
@@ -314,6 +323,8 @@ static bool save(const struct lm_lock *l)
                      "kind=%s\niter=%u\nsalt=%s\nhash=%s\ntimeout=%d\nstart=%d\nblank=%d\nvt=%d\nlen=%d\n",
                      l->kind == KIND_PIN ? "pin" : "password", (unsigned)l->iter, salt, hash, l->timeout_min,
                      l->lock_on_start ? 1 : 0, l->blank_min, l->vt_switch ? 1 : 0, l->secret_len);
+    if (n > 0 && n < (int)sizeof(text))
+        n += snprintf(text + n, sizeof(text) - (size_t)n, "facewait=%d\n", l->face_wait_s);
     if (l->face && n > 0 && n < (int)sizeof(text)) {
         char prints[2 * LM_SHA256_LEN + 1];
         lm_hex_encode(l->face_hash, LM_SHA256_LEN, prints);
@@ -341,6 +352,8 @@ static void set_blank(struct lm_lock *l, bool blank)
         return;
     l->blanked = blank;
     if (blank)
+        l->face_waiting = false;
+    if (blank)
         l->face_failed = false;                                 /* (whoever touches it next has just arrived) */
     if (blank)
         lm_screenoff_start(l->srv->screenoff);                  /* the picture fades out, then the monitors sleep */
@@ -358,6 +371,7 @@ static void lock_enter(struct lm_lock *l)
     l->locked = true;
     l->face_tries = 0;
     l->face_failed = false;
+    l->face_waiting = l->face_free = false;
     l->locked_at = lm_now_ms();
     l->last_activity = lm_now_ms();               /* the standby timeout counts from now */
     wipe_input(l);
@@ -378,6 +392,7 @@ static void lock_leave(struct lm_lock *l)
     if (!l->locked)
         return;
     l->locked = false;
+    l->face_waiting = l->face_free = false;
     lm_proc_cancel(l->face_job);
     l->face_job = NULL;
     lm_proc_cancel(l->sudo_job);
@@ -434,12 +449,15 @@ bool lm_lock_request_action(struct lm_lock *l, int action)
     return true;
 }
 
+static void face_look(struct lm_lock *l);
+
 bool lm_lock_request_quit(struct lm_lock *l)
 {
     if (!l || l->kind == KIND_NONE)
         return false;
     if (!l->locked) {                                           /* (an already locked screen just asks the next secret, as before) */
         lm_lock_request_action(l, LM_LOCK_ACT_QUIT);
+        face_look(l);                                       /* the eyes are enough for Exit too */
         return true;
     }
     return true;
@@ -462,19 +480,22 @@ bool lm_lock_eat_key(struct lm_lock *l, uint32_t code, bool pressed)
 }
 
 static void face_look(struct lm_lock *l);
+static void face_look_woken(struct lm_lock *l);
 
 bool lm_lock_activity(struct lm_lock *l)
 {
     if (!l)
         return false;
     l->last_activity = lm_now_ms();
-    if (l->locked && l->blanked) {                  /* the first input only wakes the monitors */
+    bool ours = l->locked && l->blanked;            /* the first input only wakes the monitors */
+    bool dark = ours || (l->locked && lm_screenoff_off(l->srv->screenoff));   /* (the screensaver's standby too) */
+    if (ours)
         set_blank(l, false);
+    if (dark)
+        face_look_woken(l);
+    else
         face_look(l);
-        return true;
-    }
-    face_look(l);
-    return false;
+    return ours;
 }
 
 /* ---- opening by face ------------------------------------------------------------------------------------------- */
@@ -510,7 +531,7 @@ static int face_dot(const struct lm_lock *l)
 static void face_anim_cb(void *data)
 {
     struct lm_lock *l = data;
-    if (!l->face_job || !l->locked)
+    if ((!l->face_job && !l->face_waiting) || !l->locked)
         return;
     int i = face_dot(l);
     char line[16];
@@ -561,11 +582,69 @@ static bool pick_dots(struct lm_lock *l)
     return true;
 }
 
+static void face_delay_start(struct lm_lock *l, uint64_t ms);
+
+static bool face_may_look(const struct lm_lock *l)
+{
+    bool quit = l->pending_act == LM_LOCK_ACT_QUIT;           /* Exit: asked for on purpose, so no pause after locking */
+    return l->locked && l->face && !l->face_job && !l->face_waiting && (!l->pending_act || quit) && l->face_tries < 3 && !l->face_failed &&
+           (quit || lm_now_ms() - l->locked_at >= unit_ms() / 20) && !wait_seconds(l) && lm_tobii_present();   /* (no tracker, no look) */
+}
+
+static void face_anim_start(struct lm_lock *l)
+{
+    if (!l->face_anim)
+        l->face_anim = lm_loop_add_timer(l->srv->loop, face_anim_cb, l);
+    if (l->face_anim)
+        lm_timer_arm_ms(l->face_anim, 50, 0);
+    repaint(l);
+}
+
+static void face_delay_cb(void *data)
+{
+    struct lm_lock *l = data;
+    if (!l->face_waiting)
+        return;
+    l->face_waiting = false;
+    l->message[0] = 0;
+    if (!lm_screenoff_off(l->srv->screenoff))
+        face_look(l);
+    repaint(l);
+}
+
+/* A look in `ms` (the eyes show meanwhile). */
+static void face_delay_start(struct lm_lock *l, uint64_t ms)
+{
+    if (!l->face_delay)
+        l->face_delay = lm_loop_add_timer(l->srv->loop, face_delay_cb, l);
+    if (!l->face_delay || !ms) {
+        face_look(l);
+        return;
+    }
+    l->face_waiting = true;
+    lm_timer_arm_ms(l->face_delay, (int)ms, 0);
+    face_anim_start(l);
+}
+
+/* The monitors were in standby: the dots would be gone before the picture shows, so the look waits, and one that fails gets another. */
+static void face_look_woken(struct lm_lock *l)
+{
+    l->face_failed = false;                                 /* (whoever touches it now has just arrived) */
+    if (!face_may_look(l))
+        return;
+    l->face_free = true;
+    face_delay_start(l, (uint64_t)l->face_wait_s * unit_ms() / 60);
+}
+
+static void accept(struct lm_lock *l);
+
 static void face_done(void *data, const char *output)
 {
     struct lm_lock *l = data;
     l->face_job = NULL;
-    if (!l->locked || !l->face || l->pending_act || wait_seconds(l) > 0)
+    bool again = l->face_free;
+    l->face_free = false;
+    if (!l->locked || !l->face || (l->pending_act && l->pending_act != LM_LOCK_ACT_QUIT) || wait_seconds(l) > 0)
         return;
     repaint(l);                                             /* (the dot goes) */
     size_t n = strlen(output);                              /* the answer is the last line (before it: "on I") */
@@ -576,12 +655,18 @@ static void face_done(void *data, const char *output)
     output += n;
     if (!strncmp(output, "match", 5)) {
         lm_info("lock: the face is the user's");
-        lock_leave(l);
+        accept(l);                                          /* (unlocks; after Exit it also quits) */
+        return;
+    }
+    const char *why = !strncmp(output, "no follow", 9) ? "The eyes did not follow the dot." : "Face not recognised.";
+    if (again && !lm_screenoff_off(l->srv->screenoff)) {    /* the monitor may still have been dark: once more */
+        snprintf(l->message, sizeof(l->message), "%s Once more...", why);
+        face_delay_start(l, unit_ms() / 40);
         return;
     }
     l->face_tries++;
     l->face_failed = true;
-    snprintf(l->message, sizeof(l->message), "%s", !strncmp(output, "no follow", 9) ? "The eyes did not follow the dot." : "Face not recognised.");
+    snprintf(l->message, sizeof(l->message), "%s", why);
     repaint(l);
 }
 
@@ -590,8 +675,7 @@ static void face_done(void *data, const char *output)
 static void face_look(struct lm_lock *l)
 {
     uint64_t now = lm_now_ms();
-    if (!l->locked || !l->face || l->face_job || l->pending_act || l->face_tries >= 3 || l->face_failed || now - l->locked_at < unit_ms() / 20 ||
-        wait_seconds(l) > 0)
+    if (!face_may_look(l))
         return;
     char prints[600], prog[600];
     uint8_t hash[LM_SHA256_LEN];
@@ -619,17 +703,14 @@ static void face_look(struct lm_lock *l)
     l->face_job = lm_proc_run(l->srv->loop, argv, 9000, face_done, l);
     if (l->face_job) {
         snprintf(l->message, sizeof(l->message), "Look at the dot and follow it.");
-        if (!l->face_anim)
-            l->face_anim = lm_loop_add_timer(l->srv->loop, face_anim_cb, l);
-        if (l->face_anim)
-            lm_timer_arm_ms(l->face_anim, 50, 0);
-        repaint(l);
+        face_anim_start(l);
     }
 }
 
 static bool can_retry(const struct lm_lock *l)
 {
-    return l->locked && l->face && l->face_failed && !l->face_job && !l->pending_act && l->face_tries < 3 && !wait_seconds(l);
+    return l->locked && l->face && l->face_failed && !l->face_job && (!l->pending_act || l->pending_act == LM_LOCK_ACT_QUIT) &&
+           l->face_tries < 3 && !wait_seconds(l) && lm_tobii_present();
 }
 
 void lm_lock_face_retry(struct lm_lock *l)
@@ -644,6 +725,22 @@ void lm_lock_face_retry(struct lm_lock *l)
 }
 
 bool lm_lock_face(const struct lm_lock *l) { return l && l->face; }
+
+int lm_lock_face_wait(const struct lm_lock *l) { return l ? l->face_wait_s : DEFAULT_FACE_WAIT_S; }
+
+bool lm_lock_set_face_wait(struct lm_lock *l, int seconds)
+{
+    if (!l || l->locked || seconds < 0 || seconds > MAX_FACE_WAIT_S)
+        return false;
+    int was = l->face_wait_s;
+    l->face_wait_s = seconds;
+    if (!save(l)) {
+        l->face_wait_s = was;
+        return false;
+    }
+    announce(l);
+    return true;
+}
 
 bool lm_lock_face_apply(struct lm_lock *l, const char *secret, bool on)
 {
@@ -668,6 +765,10 @@ bool lm_lock_face_apply(struct lm_lock *l, const char *secret, bool on)
     uint8_t old[LM_SHA256_LEN], hash[LM_SHA256_LEN] = {0};
     memcpy(old, l->face_hash, LM_SHA256_LEN);
     char path[600];
+    if (on && !lm_tobii_present()) {
+        set_status(l, "notracker");
+        return false;
+    }
     if (on && !face_prints(l, path, sizeof(path), hash)) {
         set_status(l, "noface");
         return false;
@@ -1142,7 +1243,7 @@ void lm_lock_info(const struct lm_lock *l, struct lm_output *out, struct lm_lock
             info->dot_on = ms >= 200 ? 1.0 : (double)(ms + 1) / 201.0;
         }
     }
-    if (l->face_job && !l->nchars && wait <= 0) {
+    if ((l->face_job || l->face_waiting) && !l->nchars && wait <= 0) {
         info->eyes = true;
         eyes_now(l, info);
     }
@@ -1183,6 +1284,7 @@ struct lm_lock *lm_lock_create(struct lm_server *srv)
     l->blank_min = DEFAULT_BLANK_MIN;                             /* what a new lock starts with (the panel shows it) */
     l->vt_switch = true;
     l->lock_on_start = true;
+    l->face_wait_s = DEFAULT_FACE_WAIT_S;
     load(l);
     l->tick = lm_loop_add_timer(srv->loop, tick_cb, l);
     update_timer(l);
@@ -1198,6 +1300,8 @@ void lm_lock_destroy(struct lm_lock *l)
     lm_proc_cancel(l->face_job);
     if (l->face_anim)
         lm_timer_destroy(l->face_anim);
+    if (l->face_delay)
+        lm_timer_destroy(l->face_delay);
     if (l->tick)
         lm_timer_destroy(l->tick);
     lm_secure_zero(l, sizeof(*l));

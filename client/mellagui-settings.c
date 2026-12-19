@@ -191,6 +191,8 @@ static const char *lock_status_text(const char *st, char *buf, size_t n)
     }
     if (!strcmp(st, "noface"))
         return "Teach your face first.";
+    if (!strcmp(st, "notracker"))
+        return "The eye tracker is not connected.";
     if (!strcmp(st, "weak"))
         return "Password: 8 or more characters. PIN: 4 to 12 digits.";
     if (!strcmp(st, "invalid"))
@@ -3358,12 +3360,16 @@ static void build_user(struct app *a, int x, int y, int w)
     y += ROW_H;
     y += add_note(a, x, y, w, "The locked screen looks at the camera when you touch the computer. Your password or PIN works as before. "
                               "A photograph of you opens it too.");
+    bool tracker = kv_int(a, "lock-face-tracker", 0) != 0;
+    if (!tracker)
+        y += add_note(a, x, y, w, "Face unlock needs the eye tracker (Tobii 4C). It is not connected, so face unlock cannot be used.");
     char prints[900];
     bool taught = face_prints_path(prints, sizeof(prints)) && access(prints, R_OK) == 0;
     bool on = kv_int(a, "lock-face", 0) != 0;
     add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, on ? "Face unlock is on." : taught ? "Your face is learned; face unlock is off." : "No face learned yet.");
     y += ROW_H;
-    add_button(a, x, y, 150, "Teach my face", "face-learn");
+    if (tracker)
+        add_button(a, x, y, 150, "Teach my face", "face-learn");
     if (taught)
         add_button(a, x + 160, y, 150, "Forget my face", "face-forget");
     y += ROW_H + 4;
@@ -3371,11 +3377,15 @@ static void build_user(struct app *a, int x, int y, int w)
     if (!*kind || !strcmp(kind, "none")) {
         add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "First set a password or PIN on the Security page.");
         y += ROW_H;
-    } else if (taught || on) {
+    } else if (on || (taught && tracker)) {
         add_pass(a, x, y, w, !strcmp(kind, "pin") ? "Current PIN" : "Current password", 0);
         y += ROW_H + 2;
         add_button(a, x, y, 210, on ? "Turn face unlock off" : "Turn face unlock on", "face-toggle");
         y += ROW_H;
+        if (tracker) {
+            add_slider(a, x, y, w, "Wait after wake-up", "lock-face-wait", 0, 15, 1, " s");
+            y += ROW_H;
+        }
     }
     char buf[80];
     const char *msg = a->face_msg[0] ? a->face_msg : lock_status_text(kv_get(a, "lock-status"), buf, sizeof(buf));

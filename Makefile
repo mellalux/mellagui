@@ -239,7 +239,7 @@ $(BUILD)/mellagui-smart: $(BUILD)/client/mellagui-smart.o $(BUILD)/client/deskca
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-gadget: $(BUILD)/client/mellagui-gadget.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/gazering.o $(BUILD)/client/tobii.o $(BUILD)/client/deskcard.o $(BUILD)/client/eq.o $(BUILD)/client/eqspec.o $(BUILD)/client/audiocap.o $(BUILD)/client/weather.o $(BUILD)/client/spotprice.o $(BUILD)/client/stocks.o $(BUILD)/client/json.o $(BUILD)/client/xmltree.o $(BUILD)/src/smartsun.o $(BUILD)/src/mixer.o $(BUILD)/src/sysinfo.o $(BUILD)/src/smarthome.o $(BUILD)/src/audio.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-gadget: $(BUILD)/client/mellagui-gadget.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/gazering.o $(BUILD)/client/tobii.o $(BUILD)/src/tobiidev.o $(BUILD)/client/deskcard.o $(BUILD)/client/eq.o $(BUILD)/client/eqspec.o $(BUILD)/client/audiocap.o $(BUILD)/client/weather.o $(BUILD)/client/spotprice.o $(BUILD)/client/stocks.o $(BUILD)/client/json.o $(BUILD)/client/xmltree.o $(BUILD)/src/smartsun.o $(BUILD)/src/mixer.o $(BUILD)/src/sysinfo.o $(BUILD)/src/smarthome.o $(BUILD)/src/audio.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
@@ -247,7 +247,7 @@ $(BUILD)/mellagui-gadgets: $(BUILD)/client/mellagui-gadgets.o $(BUILD)/src/docki
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-face: $(BUILD)/client/mellagui-face.o $(BUILD)/client/tobii.o $(BUILD)/client/faceid.o $(BUILD)/client/nn.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-face: $(BUILD)/client/mellagui-face.o $(BUILD)/client/tobii.o $(BUILD)/src/tobiidev.o $(BUILD)/client/faceid.o $(BUILD)/client/nn.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 

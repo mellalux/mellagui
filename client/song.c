@@ -265,6 +265,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     int nraw = 0, nt = 0, track_no = 0, nm = 0;
     struct meter meter[64];
     uint32_t last_tick = 0;
+    uint8_t named[128] = { 0 };     /* 1 + the hand a track's name says */
     size_t at = 8 + (size_t)be(p + 4, 4);
     while (raw && tempo && at + 8 <= len && track_no < 128) {
         uint32_t size = be(p + at + 4, 4);
@@ -292,6 +293,10 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                 uint8_t type = p[at++];
                 if (!varlen(p, end, &at, &n) || n > end - at)
                     break;
+                if (type == 0x03 && n == 10 && !memcmp(p + at, "Right hand", 10))
+                    named[track_no] = 1 + HAND_RIGHT;
+                if (type == 0x03 && n == 9 && !memcmp(p + at, "Left hand", 9))
+                    named[track_no] = 1 + HAND_LEFT;
                 if (type == 0x51 && n == 3 && nt < max_tempo && be(p + at, 3))
                     tempo[nt++] = (struct tempo){ tick, be(p + at, 3) };
                 if (type == 0x58 && n >= 2 && nm < 64 && p[at] >= 1 && p[at] <= 32 && p[at + 1] <= 5)
@@ -360,7 +365,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
         if (on > 3600000)
             continue;
         double dur = off - on < 40 ? 40 : off - on > 60000 ? 60000 : off - on;
-        int hand = nwith == 2 ? raw[i].track == left_track : raw[i].note < 60;
+        int hand = named[raw[i].track] ? named[raw[i].track] - 1 : nwith == 2 ? raw[i].track == left_track : raw[i].note < 60;
         add(s, (int32_t)on, (int32_t)dur, raw[i].note, raw[i].vel, hand);
         if (raw[i].off > last_tick)
             last_tick = raw[i].off;

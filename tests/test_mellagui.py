@@ -35399,7 +35399,7 @@ class TestSynth(Base):
             b = self.line('button %d' % button, 'button').split()
             ctl.click(w['x'] + int(b[2]), w['y'] + int(b[3]))
 
-        click(36 + 2)                                               # the display's third row: Organ
+        click(37 + 2)                                               # the display's third row: Organ
         self.line('lcd', 'voice=-3')
         click(6)                                                    # SONG
         self.line('lcd', 'view=1')
@@ -35407,7 +35407,7 @@ class TestSynth(Base):
         x, y, bw, bh = (int(v) for v in self.line('sbar', 'sbar').split()[1:5])
         ctl.click(w['x'] + x + bw // 2, w['y'] + y + bh - 2)        # the scroll bar's track: a page down
         self.line('sbar', 'top=4')
-        click(36)                                                   # the first of the lines shown now: the ninth song
+        click(37)                                                   # the first of the lines shown now: the ninth song
         self.line('lesson', 'song=8 ')
         self.line('lcd', 'view=0')
         click(6)
@@ -35450,6 +35450,42 @@ class TestSynth(Base):
         on_card('close')
         self.line('lab', 'open=0')
         self.assertIn('sound 0 = 0 ', open(os.path.join(d, 'mellagui', 'synth.conf')).read())
+        click(18)                                                   # WRITE: notes on the staff
+        self.line('write', 'on=1 notes=0 ')
+        for code in (16, 18):                                       # two keys, two quarters
+            ctl.key(code, True)
+            time.sleep(0.05)
+            ctl.key(code, False)
+        self.line('write', 'notes=2 cursor=96 ')
+        on_card('wrest')
+        self.line('write', 'cursor=144 ')
+        on_card('wundo')
+        self.line('write', 'cursor=96 ')
+        on_card('wredo')
+        self.line('write', 'cursor=144 ')
+        lx, ly = [int(v) for v in self.line('wline', 'wline').split()[1:]]
+        ctl.abs(w['x'] + lx, w['y'] + ly)                           # the blue line dragged back
+        ctl.button(272, True)
+        ctl.abs(w['x'] + lx - 300, w['y'] + ly)
+        ctl.button(272, False)
+        self.line('write', 'cursor=0 ')
+        on_card('wall')                                             # all of it copied and put after itself
+        on_card('wcopy')
+        on_card('wpaste')
+        self.line('write', 'notes=4 cursor=192 ')
+        on_card('wname')
+        for code in (50, 21):                                       # m y
+            ctl.key(code, True)
+            ctl.key(code, False)
+        ctl.key(28, True)
+        ctl.key(28, False)
+        on_card('wsave')
+        end = time.time() + 5
+        while not os.path.exists(os.path.join(d, 'songs', 'my.mid')):
+            self.assertLess(time.time(), end, 'not saved')
+            time.sleep(0.05)
+        on_card('wclose')
+        self.line('write', 'on=0')
 
     def test_frames_are_dragged_on_a_grid_and_remembered(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)

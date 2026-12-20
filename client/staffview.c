@@ -73,9 +73,13 @@ static int step_y(const struct page *p, int step, int bass)
 }
 
 /* One note: its head at x, ledger lines, a sharp, stem, flags and dot after its length in quarters (0 = a head only). */
-static void draw_note(const struct page *p, int x, int note, int bass, double quarters, uint32_t c)
+static void draw_note(const struct page *p, int x, int note, int bass, double quarters, uint32_t c, bool flat)
 {
     int sharp, step = staff_step(note, &sharp), low = bass ? BASS_LOW : TREBLE_LOW;
+    if (flat && sharp)
+        step++;
+    else
+        flat = false;
     if (step > low + 18)                                    /* too far for ledger lines: the other staff */
         bass = 0, low = TREBLE_LOW;
     else if (step < low - 10)
@@ -91,7 +95,10 @@ static void draw_note(const struct page *p, int x, int note, int bass, double qu
     ellipse(p, x, y, rx, ry, c);
     if (open)
         ellipse(p, x, y, rx * 0.6, ry * 0.55, PAPER);
-    if (sharp) {
+    if (flat) {
+        static const double b[][2] = { { -0.25, 1.4 }, { -0.25, -0.5 }, { 0.3, 0.0 }, { 0.3, 0.45 }, { -0.25, 0.3 } };
+        stroke(p, x - 1.45 * s, y, b, 5, 0.14, c);
+    } else if (sharp) {
         static const double v1[2][2] = { { -0.22, -0.9 }, { -0.22, 0.8 } }, v2[2][2] = { { 0.22, -0.8 }, { 0.22, 0.9 } };
         static const double h1[2][2] = { { -0.45, 0.2 }, { 0.45, 0.45 } }, h2[2][2] = { { -0.45, -0.45 }, { 0.45, -0.2 } };
         double sx = x - 1.45 * s;
@@ -128,7 +135,8 @@ static void draw_clefs(const struct page *p, int x)
         ellipse(p, x + (int)(2.6 * p->s), p->bass - (int)((3 + 0.5 * d) * p->s), 0.2 * p->s, 0.2 * p->s, INK);
 }
 
-int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, const uint8_t down[128])
+/* the paper with both staves and their clefs */
+static struct page blank_page(struct wlwin *w, int top, int bottom)
 {
     struct page p = { w, top, bottom, 0, 0, 0 };
     p.s = (bottom - top) / 17.0;
@@ -143,6 +151,12 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
     }
     fill(&p, 12, p.treble - (int)(4 * p.s), 2, p.bass - p.treble + (int)(4 * p.s) + 1, INK);
     draw_clefs(&p, 24);
+    return p;
+}
+
+int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, const uint8_t down[128])
+{
+    struct page p = blank_page(w, top, bottom);
     int now = 24 + (int)(9 * p.s);                          /* the line the notes are played at */
     const struct song *song = l->song;
     int count = 0;
@@ -188,7 +202,7 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
             }
             bool due = l->state[i] == NOTE_PENDING && lesson_yours(l, i) && n->start <= l->pos + 30;
             uint32_t c = l->state[i] == NOTE_HIT ? 0xc07c14u : l->state[i] == NOTE_MISSED ? 0xc23b3bu : n->hand == HAND_LEFT ? 0x1f8a4cu : 0x2a5fc0u;
-            draw_note(&p, x, n->note, n->hand == HAND_LEFT, quarters, c);
+            draw_note(&p, x, n->note, n->hand == HAND_LEFT, quarters, c, false);
             count++;
             if (due) {                                      /* its name, to learn the places by */
                 char name[16];
@@ -206,6 +220,128 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
     }
     for (int n = 0; n < 128; n++)                           /* free play: the keys held, to the left of the line (in a lesson */
         if (!song && down[n] && n >= 24 && n < 108)         /* the program's own notes are held keys too) */
-            draw_note(&p, now - (int)(1.2 * p.s), n, n < 60, 0, 0x7a3fb0u);
+            draw_note(&p, now - (int)(1.2 * p.s), n, n < 60, 0, 0x7a3fb0u, false);
     return count;
+}
+
+/* ---- writing ---- */
+
+#define LEFT_EDGE 9                     /* in line spaces from 24: where tick 0 is, after the clefs and the time signature */
+
+static struct page write_page(struct wlwin *w, int top, int bottom)
+{
+    struct page p = { w, top, bottom, 0, 0, 0 };
+    p.s = (bottom - top) / 17.0;
+    p.s = p.s > 17 ? 17 : p.s < 6 ? 6 : p.s;
+    int mid = (top + bottom) / 2;
+    p.treble = mid - (int)(2 * p.s);
+    p.bass = mid + (int)(6 * p.s);
+    return p;
+}
+
+static double px_per_tick(const struct page *p) { return p->s * 7 / SCORE_PPQ; }
+
+int staff_write_x(struct wlwin *w, int top, int bottom, int scroll, int32_t tick)
+{
+    struct page p = write_page(w, top, bottom);
+    return 24 + (int)(LEFT_EDGE * p.s) + (int)(tick * px_per_tick(&p)) - scroll;
+}
+
+int staff_write_line(struct wlwin *w, int top, int bottom, int scroll, int32_t tick)
+{
+    struct page p = write_page(w, top, bottom);
+    return staff_write_x(w, top, bottom, scroll, tick) - (int)(0.8 * p.s);
+}
+
+double staff_write_at_line(struct wlwin *w, int top, int bottom, int scroll, int x)
+{
+    struct page p = write_page(w, top, bottom);
+    return (x + (int)(0.8 * p.s) - 24 - (int)(LEFT_EDGE * p.s) + scroll) / px_per_tick(&p);
+}
+
+void staff_write_extent(struct wlwin *w, int top, int bottom, const struct score *s, int *total, int *view)
+{
+    struct page p = write_page(w, top, bottom);
+    *view = w->bw - 24 - (int)(LEFT_EDGE * p.s);
+    int32_t end = score_end(s) > s->cursor ? score_end(s) : s->cursor;
+    *total = (int)((end + 2 * score_bar(s)) * px_per_tick(&p));
+}
+
+bool staff_write_hit(struct wlwin *w, int top, int bottom, int scroll, int x, int y, double *tick, int *note, int *hand)
+{
+    struct page p = write_page(w, top, bottom);
+    int now = 24 + (int)(LEFT_EDGE * p.s);
+    if (y < top || y >= bottom || x < now - (int)p.s)
+        return false;
+    *tick = (x - now + scroll) / px_per_tick(&p) ;
+    *hand = y > (p.treble + p.bass - (int)(4 * p.s)) / 2 ? HAND_LEFT : HAND_RIGHT;
+    int bass = *hand == HAND_LEFT;
+    double d = ((bass ? p.bass : p.treble) - y) / (p.s / 2);
+    int step = (bass ? BASS_LOW : TREBLE_LOW) + (int)(d + (d < 0 ? -0.5 : 0.5));
+    static const int semis[7] = { 0, 2, 4, 5, 7, 9, 11 };
+    if (step < 7)
+        return false;
+    *note = (step / 7 + 1) * 12 + semis[step % 7];
+    return true;
+}
+
+void staff_write_paint(struct wlwin *w, int top, int bottom, const struct score *s, int scroll, int32_t playing,
+                       int32_t sel_from, int32_t sel_to)
+{
+    struct page p = blank_page(w, top, bottom);
+    int now = 24 + (int)(LEFT_EDGE * p.s), left = now - (int)p.s;
+    double ppt = px_per_tick(&p);
+    char num[8], den[8];
+    snprintf(num, sizeof(num), "%d", score_meters[s->meter].num);
+    snprintf(den, sizeof(den), "%d", score_meters[s->meter].den);
+    for (int k = 0; k < 2; k++) {
+        int base = k ? p.bass : p.treble;
+        wlwin_text_sized(w, 24 + (int)(3.8 * p.s), base - (int)(4.1 * p.s), num, p.s / 8.0, true, INK, 60);
+        wlwin_text_sized(w, 24 + (int)(3.8 * p.s), base - (int)(2.1 * p.s), den, p.s / 8.0, true, INK, 60);
+    }
+    int bar = score_bar(s);
+    for (int32_t t = 0, nr = 1;; t += bar, nr++) {
+        int x = now + (int)(t * ppt) - scroll - (int)(1.2 * p.s);
+        if (x >= w->bw - 12)
+            break;
+        if (x < left)
+            continue;
+        fill(&p, x, p.treble - (int)(4 * p.s), 1, (int)(4 * p.s), RULE);
+        fill(&p, x, p.bass - (int)(4 * p.s), 1, (int)(4 * p.s), RULE);
+        char at[12];
+        snprintf(at, sizeof(at), "%d", (int)nr);
+        wlwin_text_sized(w, x + 2, p.treble - (int)(6 * p.s), at, 0.75, false, RULE, 40);
+    }
+    int cx = now + (int)(s->cursor * ppt) - scroll;
+    if (playing >= 0)
+        cx = now + (int)(playing * ppt) - scroll;
+    if (cx >= left && cx < w->bw - 12)
+    {
+        int x = cx - (int)(0.8 * p.s), y = p.treble - (int)(6 * p.s);
+        fill(&p, x, y, 2, p.bass - p.treble + (int)(8 * p.s), playing >= 0 ? 0xd0661eu : 0x3d7fe0u);
+        if (playing < 0 && y >= top)
+            wlwin_round_fill(w, x - 5, y, 12, 12, 6, 0x3d7fe0u);           /* a knob to take it by, at both ends: the card may hide one */
+        if (playing < 0) {
+            int end = y + p.bass - p.treble + (int)(8 * p.s);
+            wlwin_round_fill(w, x - 5, (end > bottom ? bottom : end) - 12, 12, 12, 6, 0x3d7fe0u);
+        }
+    }
+    for (int i = 0; i < s->count; i++) {
+        const struct score_note *n = &s->n[i];
+        int x = now + (int)(n->tick * ppt) - scroll;
+        if (x >= w->bw - 12)
+            break;
+        if (x < left)
+            continue;
+        draw_note(&p, x, n->note, n->hand == HAND_LEFT, n->len / (double)SCORE_PPQ, n->hand == HAND_LEFT ? 0x1f8a4cu : 0x2a5fc0u, n->flat);
+    }
+    if (sel_to > sel_from) {
+        int x0 = now + (int)(sel_from * ppt) - scroll - (int)(0.8 * p.s), x1 = now + (int)(sel_to * ppt) - scroll - (int)(0.8 * p.s);
+        x0 = x0 < left ? left : x0;
+        x1 = x1 > w->bw - 12 ? w->bw - 12 : x1;
+        int y = p.treble - (int)(6 * p.s), h = p.bass - p.treble + (int)(8 * p.s);
+        y = y < top ? top : y;
+        if (x1 > x0)
+            wlwin_shade(w, x0, y, x1 - x0, y + h > bottom ? bottom - y : h, 0x3d7fe0u, 60);
+    }
 }

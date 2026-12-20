@@ -26,7 +26,7 @@
  * By default the rain is on the walls, the floor and the ceiling of a room (software ray casting, the camera drifts slowly, there is a dark window in
  * the far wall). Every column has a bright head that falls at its own speed and leaves a trail that fades out. The letters are the digits, the Latin letters
  * and some signs of the built-in font, mirrored like the ones in the film, and they change here and there while they fade.
- * Drawn in software into one shm buffer like the other small programs (wlwin.c); about 25 frames a second.
+ * Drawn in software into one shm buffer like the other small programs (wlwin.c); the flat rain about 25 frames a second, the room 12.5.
  */
 #pragma GCC optimize("O3", "fast-math")
 #include <math.h>
@@ -48,6 +48,8 @@
 #include "wlwin.h"
 
 #define TICK_MS 40                      /* one step of the rain (25 a second) */
+#define ROOM_TICKS 2                    /* the room is drawn every 2nd step (12.5 pictures a second): a ray for every pixel is dear */
+#define ROOM_PIXELS 1300000u            /* ... and with at most this many pixels: a bigger screen gets a half (third) size picture, enlarged */
 #define MOVE_END_PX 14                  /* the pointer has to travel this far to end the show (a bump of the desk should not) */
 #define GLYPHS_MAX 128
 
@@ -1563,12 +1565,14 @@ static void draw_cell(struct wlwin *w, int x0, int y0, uint32_t cp, int scale, u
     }
 }
 
-/* The room, drawn at the buffer's size (the screen's own pixels) or (a very big one) at half of it and doubled: the picture is a ray cast,
- * so a scaled screen costs only the pixels that are really drawn. */
+/* The room, drawn at the buffer's size (the screen's own pixels) or (above ROOM_PIXELS: 1080p and up) at a half or a third of it and
+ * enlarged: the picture is a ray cast, so it costs as much as the pixels that are really drawn. */
 static void paint_room(struct wlwin *w)
 {
     struct app *a = w->data;
-    int rs = (size_t)w->pw * (size_t)w->ph > 2600000u ? 2 : 1;
+    int rs = 1;
+    while ((size_t)(w->pw / rs) * (size_t)(w->ph / rs) > ROOM_PIXELS)
+        rs++;
     int rw = w->pw / rs, rh = w->ph / rs;
     if (rs == 1) {
         room_render(&a->room, w->pixels, w->pw, w->ph, w->pw, a->threads);
@@ -2244,6 +2248,7 @@ int main(int argc, char **argv)
         return 1;
     a.last_ms = lm_mono_ms();
     a.win.redraw = true;
+    int undrawn = 0;                                                  /* steps since the last picture was asked for */
     while (wlwin_step(&a.win, TICK_MS)) {
         int64_t now = lm_mono_ms();
         int ticks = 0;
@@ -2257,8 +2262,11 @@ int main(int argc, char **argv)
         }
         if (now - a.last_ms >= TICK_MS * 4)
             a.last_ms = now;
-        if (ticks)
+        undrawn += ticks;
+        if (undrawn >= (a.flat ? 1 : ROOM_TICKS)) {
             a.win.redraw = true;
+            undrawn = 0;
+        }
     }
     wlwin_destroy(&a.win);
     if (a.room.ready)

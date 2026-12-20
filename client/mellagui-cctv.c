@@ -1531,6 +1531,7 @@ enum { PG_PICTURE, PG_DETECTION, PG_ALARMS, PG_ARRIVALS, PG_PEOPLE, PG_CAMERA, P
 #define DO_ASOUND 402                       /* "Sound on the camera: ..." opens the list of sounds, and so on */
 #define DO_ASCENE 403
 #define DO_AAFTER 404
+#define DO_NIGHTLAMP 405
 #define DO_PICK 600                         /* in such a list: DO_PICK = none, DO_PICK + 1 + i = entry i */
 #define DO_PICK_PAGE 700                    /* DO_PICK_PAGE + p = page p of a list that does not fit one menu (the sounds) */
 #define PICK_MAX 10
@@ -2639,6 +2640,8 @@ static void change_want(struct app *a, int i, int what)
     struct cctv_want old = a->want[i];
     if (what == DO_NOTIFY)
         a->want[i].notify = !old.notify;
+    else if (what == DO_NIGHTLAMP)
+        a->want[i].lamp = !old.lamp;
     else
         a->want[i].record = !old.record;
     save_want(a, i, old);
@@ -3818,7 +3821,7 @@ static void centred(struct wlwin *w, struct lm_rect r, const char *text, uint32_
 
 /* One card with a page for each matter. What is on a page is made anew whenever it is wanted (painting, the pointer, the dump): rows with a name at the
  * left and buttons beside it, lines of text under them. A button's number tells what it does; the camera's own settings keep their SU_ numbers. */
-enum { SE_NIGHT = 20, SE_LAMP = 30, SE_NOTIFY = 40, SE_RECORD, SE_SOUND, SE_SCENE, SE_AFTER, SE_PATH = 50, SE_PATH_OFF, SE_WAY, SE_EDIT = 60, SE_REMOVE,
+enum { SE_NIGHT = 20, SE_LAMP = 30, SE_NOTIFY = 40, SE_RECORD, SE_SOUND, SE_SCENE, SE_AFTER, SE_NIGHTLAMP, SE_PATH = 50, SE_PATH_OFF, SE_WAY, SE_EDIT = 60, SE_REMOVE,
        SE_PFOLDER = 70, SE_PSOUND = 90, SE_PMORE = 110, SE_PADD = 130, SE_VOLUME = 140, SE_TAB = 200 };
 
 #define SET_ITEMS 48
@@ -4004,7 +4007,13 @@ static bool settings_view(const struct app *a, struct set_view *v)
         set_scene_button(a, v, SE_SCENE, "Scene", wt->scene, watch);
         set_row(v, "When quiet");
         set_scene_button(a, v, SE_AFTER, "Scene", wt->after, watch);
+        if ((cv.known && cv.lamp[0]) || wt->lamp) {
+            set_row(v, "At night");
+            set_button(v, SE_NIGHTLAMP, "Lamp on for a person", wt->lamp, watch || wt->lamp);
+        }
         set_note(v, "These happen when the camera itself notices movement or a person, also when this window is closed.");
+        if (wt->lamp)
+            set_note(v, "Lamp: sunset to sunrise, until 2 minutes after the last person. Needs Movement and Person on (page Detection).");
         break;
     case PG_ARRIVALS: {
         set_row(v, "Path");
@@ -4148,6 +4157,8 @@ static void settings_do(struct app *a, int id)
             cctv_ctl_night(c->ctl, -1, LAMP[id - SE_LAMP].mode);
     } else if (id == SE_NOTIFY || id == SE_RECORD) {
         change_want(a, a->single, id == SE_NOTIFY ? DO_NOTIFY : DO_RECORD);
+    } else if (id == SE_NIGHTLAMP) {
+        change_want(a, a->single, DO_NIGHTLAMP);
     } else if (id >= SE_SOUND && id <= SE_AFTER) {
         pick_menu(a, id == SE_SOUND ? DO_ASOUND : id == SE_SCENE ? DO_ASCENE : DO_AAFTER, 0);
     } else if (id == SE_PATH) {
@@ -4439,6 +4450,8 @@ static void write_dump(struct app *a)
         if (a->want[i].sound[0] || a->want[i].scene[0] || a->want[i].after[0])
             fprintf(f, "act %d sound=%d scene=%s after=%s\n", i, a->want[i].sound[0] != 0, a->want[i].scene[0] ? a->want[i].scene : "-",
                     a->want[i].after[0] ? a->want[i].after : "-");
+        if (a->want[i].lamp)
+            fprintf(f, "nightlamp %d\n", i);
     }
     if (a->arch >= 0) {
         char day[16];
@@ -4518,7 +4531,7 @@ static void paint(struct wlwin *w)
         if (cctv_wanted(&a->want[i])) {
             const struct cctv_want *wt = &a->want[i];
             char what[96];
-            snprintf(what, sizeof(what), "Alarms:%s%s%s%s%s", wt->notify ? " notify" : "", wt->record ? " record" : "", wt->sound[0] ? " sound" : "",
+            snprintf(what, sizeof(what), "Alarms:%s%s%s%s%s%s", wt->notify ? " notify" : "", wt->record ? " record" : "", wt->lamp ? " lamp" : "", wt->sound[0] ? " sound" : "",
                      wt->scene[0] || wt->after[0] ? " smart home" : "", cctv_path_wanted(wt) ? " path" : "");
             chip(w, c->tile.x + 8, cy, what, c->tile.w - 16, lm_theme.warn);
             cy += 30;

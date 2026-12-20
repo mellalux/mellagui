@@ -132,6 +132,8 @@ class Camera:
         try:
             while True:
                 time.sleep(0.05)
+                if sock.fileno() < 0:       # (closed: an alarm is for whoever listens now)
+                    return
                 if os.path.exists(path):
                     event, status = open(path).read().split()
                     os.unlink(path)

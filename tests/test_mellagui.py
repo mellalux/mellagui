@@ -48988,7 +48988,7 @@ class TestCctv(Base):
         return p
 
     def state(self):
-        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {}, 'tsnd': {}, 'zbtn': {}, 'ubtn': {}, 'act': {}, 'lbtn': {}, 'way': {}, 'utab': {}, 'svol': {},
+        st = {'cam': {}, 'msg': {}, 'tile': {}, 'pic': {}, 'rec': {}, 'ctl': {}, 'pad': {}, 'want': {}, 'row': {}, 'abtn': {}, 'ptile': {}, 'pset': {}, 'tbtn': {}, 'tvol': {}, 'tsnd': {}, 'zbtn': {}, 'ubtn': {}, 'act': {}, 'nightlamp': {}, 'lbtn': {}, 'way': {}, 'utab': {}, 'svol': {},
               'fbtn': {}, 'ffield': {}, 'fvalue': {}, 'fside': {}, 'frow': {}, 'fhost': {}}
         try:
             with open(self.dump) as f:
@@ -49900,6 +49900,86 @@ class TestCctv(Base):
         self.assertTrue(int(self.lines(log, 'talk sound')[0].split()[2]) > 50)
         w.terminate()
         self.assertEqual(w.wait(10), 0)
+
+    def test_a_person_at_night_switches_the_lamp_on_for_a_while(self):
+        port, log = self.camera('')
+        with open(os.path.join(self.dir, 'cctv.conf'), 'w') as f:
+            f.write('Yard 127.0.0.1:%d admin -\n' % port)
+        with open(os.path.join(self.dir, 'cctv-alarms.conf'), 'w') as f:
+            f.write('Yard lamp\n')
+        kept = os.path.join(self.dir, 'cctv-lamp-Yard')
+        self.saved = os.path.join(self.dir, 'saved')
+
+        def watcher(sun):
+            env = dict(os.environ, MELLAGUI_CCTV_CONF=os.path.join(self.dir, 'cctv.conf'), MELLAGUI_CCTV_NOTIFY='none',
+                       MELLAGUI_CCTV_QUIET_MS='1500', MELLAGUI_SMART_SUN=sun, MELLAGUI_CCTV_DIR=self.saved)
+            env.pop('WAYLAND_DISPLAY', None)
+            n = len(self.lines(log, 'subscribe'))
+            w = subprocess.Popen([self.EXE, '--watch'], env=env)
+            self.addCleanup(lambda: (w.poll() is None) and (w.kill(), w.wait()))
+            wait(lambda: len(self.lines(log, 'subscribe')) > n)
+            return w
+
+        def wait(cond):
+            end = time.time() + 8
+            while time.time() < end and not cond():
+                time.sleep(0.05)
+            self.assertTrue(cond())
+
+        def alarm(event):
+            with open(os.path.join(self.dir, 'alarm'), 'w') as f:
+                f.write(event + ' Start')
+            wait(lambda: not os.path.exists(os.path.join(self.dir, 'alarm')))
+
+        def modes():
+            return [json.loads(l.split(None, 2)[2])['WorkMode'] for l in self.lines(log, 'set Camera.WhiteLight')]
+
+        w = watcher('00:00,23:59')                                          # day
+        alarm('appEventHumanDetectAlarm')
+        time.sleep(0.5)
+        self.assertEqual(modes(), [])
+        w.terminate()
+        self.assertEqual(w.wait(10), 0)
+
+        w = watcher('00:00,00:00')                                          # night
+        alarm('VideoMotion')                                                # not a person
+        time.sleep(0.5)
+        self.assertEqual(modes(), [])
+        alarm('appEventHumanDetectAlarm')
+        wait(lambda: modes() == ['KeepOpen'])
+        self.assertTrue(os.path.exists(kept))
+        wait(lambda: modes() == ['KeepOpen', 'Close'])                      # quiet again
+        wait(lambda: not os.path.exists(kept))
+        alarm('appEventHumanDetectAlarm')
+        wait(lambda: modes()[2:] == ['KeepOpen'])
+        w.terminate()                                                       # a watcher that ends puts it back at once
+        self.assertEqual(w.wait(10), 0)
+        self.assertEqual(modes()[2:], ['KeepOpen', 'Close'])
+
+        w = watcher('00:00,00:00')
+        alarm('appEventHumanDetectAlarm')
+        wait(lambda: modes()[4:] == ['KeepOpen'])
+        w.kill()                                                            # killed: the next one finds it left on
+        w.wait(10)
+        self.assertTrue(os.path.exists(kept))
+        w = watcher('00:00,00:00')
+        wait(lambda: modes()[4:] == ['KeepOpen', 'Close'])
+        wait(lambda: not os.path.exists(kept))
+        w.terminate()
+        self.assertEqual(w.wait(10), 0)
+
+    def test_the_lamp_for_a_person_is_chosen_on_the_alarms_page(self):
+        port, log = self.camera('')
+        self.start('Yard 127.0.0.1:%d admin -\n' % port)
+        self.live(1)
+        ctl.tap(2)
+        self.wait(lambda s: s['view'] == '0' and s['cam'][0]['state'] == 'live', 'alone')
+        self.settings(38, self.ALARMS)                                      # L
+        self.wait(lambda s: s['ubtn'].get(45, (0,) * 6)[5] == 1, 'the button, once the camera has told of its lamp')
+        self.setup_press(45)
+        self.wait(lambda s: 0 in s['nightlamp'] and s['ubtn'][45][4] == 1, 'chosen')
+        with open(os.path.join(self.dir, 'cctv-alarms.conf')) as f:
+            self.assertIn('Yard lamp\n', f.read())
 
     def walker(self, path, size, going):
         """A grey scene in which a dark block goes up the picture (going = 'up'), or up and later down ('both'); 6 s ('both': 10 s)."""

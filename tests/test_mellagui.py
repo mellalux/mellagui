@@ -24392,6 +24392,14 @@ class TestRooftop(DumpedGame, Base):
         self.launch('rooftop', ['--level', '7'], cfg=cfg)
         self.wait(lambda s: s['state']['level'] == 7 and s['state']['won'] == 0)
 
+    def test_the_best_players_can_be_looked_at(self):
+        B, ESC, P_SCORES = 48, 1, 5
+        self.launch('rooftop', [])
+        ctl.tap(B)
+        self.wait(lambda s: s['state']['prompt'] == P_SCORES)
+        ctl.tap(ESC)
+        self.wait(lambda s: s['state']['prompt'] == 0)
+
     def test_game_over_takes_a_name_into_the_score_table(self):
         cfg = tempfile.mkdtemp(prefix='rooftop-score-', dir=tmp)
         conf = os.path.join(cfg, 'mellagui', 'rooftop.conf')

@@ -24452,6 +24452,31 @@ class TestRooftop(DumpedGame, Base):
         ctl.tap(ESC)
         self.wait(lambda s: s['state']['prompt'] == 0)
 
+    def test_ones_own_levels_are_put_in_order_and_renamed(self):
+        E, L, F2, X, ENTER, ESC, DOWN, CTRL = 18, 38, 60, 45, 28, 1, 108, 29
+        cfg = tempfile.mkdtemp(prefix='rooftop-list-', dir=tmp)
+        folder = os.path.join(cfg, 'mellagui', 'rooftop-levels')
+        os.makedirs(folder)
+        for n in (1, 2):
+            with open(os.path.join(folder, f'level-{n}.txt'), 'w') as f:
+                f.write(f'@name n{n}\n....S...&.\n==========\n')
+        self.launch('rooftop', [], cfg=cfg)
+        ctl.tap(E)
+        self.wait(lambda s: s['state']['edit'] == 1)
+        ctl.tap(L)
+        self.wait(lambda s: s['state']['prompt'] == 6)
+        ctl.key(CTRL, 1)
+        ctl.tap(DOWN)                                                                        # the first goes down
+        ctl.key(CTRL, 0)
+        order = os.path.join(folder, 'order')
+        self.wait(lambda s: os.path.exists(order) and open(order).read() == '2\n1\n')
+        ctl.tap(F2)
+        ctl.tap(X)
+        ctl.tap(ENTER)
+        self.wait(lambda s: '@name n1x' in open(os.path.join(folder, 'level-1.txt')).read())
+        ctl.tap(ESC)
+        self.wait(lambda s: s['state']['prompt'] == 0 and s['state']['edit'] == 1)
+
     def test_game_over_takes_a_name_into_the_score_table(self):
         cfg = tempfile.mkdtemp(prefix='rooftop-score-', dir=tmp)
         conf = os.path.join(cfg, 'mellagui', 'rooftop.conf')

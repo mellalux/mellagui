@@ -309,7 +309,7 @@ $(BUILD)/mellagui-hop: $(BUILD)/client/mellagui-hop.o $(BUILD)/client/hop.o $(BU
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-rooftop: $(BUILD)/client/mellagui-rooftop.o $(BUILD)/client/rooftop.o $(BUILD)/client/roofedit.o $(BUILD)/client/roofart.o $(BUILD)/client/matrixcat.o $(BUILD)/client/matrixturtle.o $(BUILD)/client/hopsound.o $(BUILD)/client/meow.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-rooftop: $(BUILD)/client/mellagui-rooftop.o $(BUILD)/client/rooftop.o $(BUILD)/client/roofedit.o $(BUILD)/client/rooflist.o $(BUILD)/client/roofart.o $(BUILD)/client/matrixcat.o $(BUILD)/client/matrixturtle.o $(BUILD)/client/hopsound.o $(BUILD)/client/meow.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 

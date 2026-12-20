@@ -97,6 +97,7 @@ struct mcat_state {
     float gaze, gaze_yaw, gaze_pitch;   /* 0..1: how much the head looks that way instead (radians from the body's heading, down positive) */
     float purr;                 /* 0..1: being stroked - the eyes shut, the head leaning into the hand, a tremble */
     float climb;                /* 0..1: climbing something upright in front of him - the body against it, the paws reaching and gripping (with stand = 1) */
+    float splay;                /* 0..1: falling spread-eagled - all four legs down and apart (with stand = 1) */
     float climb_step;           /* ... how many strides of that he has climbed (the paws go by it) */
     float reach;                /* 0..1: flying at something paws first - the fore legs out ahead and up, the hind legs trailing */
     float leap, leap_at;        /* 0..1: in the middle of a long leap (with stand = 1); leap_at 0 = pushing off .. 1 = landing on the fore paws */

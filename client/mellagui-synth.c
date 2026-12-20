@@ -122,7 +122,10 @@ struct app {
     int hover;
     struct song song;               /* the lesson's (under the lock, as `lesson` is) */
     struct lesson lesson;
-    int song_no;                    /* the built-in one, -1 a file or none */
+    int song_no;                    /* the built-in one, after them the folder's files; -1 another file or none */
+    char **files;                   /* the MIDI files of the songs folder, by name */
+    int nfiles;
+    char song_file[NAME_MAX + 1];   /* the folder's file being learned, "" none */
     char note_msg[96];              /* why a file did not open */
     bool card;                      /* the Open card */
     int c_down;
@@ -856,6 +859,7 @@ static void paint_card(struct app *a)
 /* `s` becomes the lesson's song (it is taken over); the computer's keys move to where the right hand is */
 static void use_song(struct app *a, struct song *s, int no)
 {
+    a->song_file[0] = 0;
     pthread_mutex_lock(&a->lock);
     lesson_load(&a->lesson, NULL);
     release_source(a, SRC_SONG);
@@ -905,6 +909,61 @@ static bool load_file(struct app *a, const char *path)
     }
     use_song(a, &s, -1);
     return true;
+}
+
+/* $MELLAGUI_SYNTH_SONGS, else ~/Music/Synth: one's own MIDI files, listed after the built-in songs */
+static bool songs_dir(char *path, size_t n)
+{
+    const char *env = getenv("MELLAGUI_SYNTH_SONGS"), *home = getenv("HOME");
+    if (env && *env)
+        return (size_t)snprintf(path, n, "%s", env) < n;
+    return home && *home && (size_t)snprintf(path, n, "%s/Music/Synth", home) < n;
+}
+
+static int by_name(const void *x, const void *y) { return strcasecmp(*(char *const *)x, *(char *const *)y); }
+
+#define SONG_FILES 500
+
+static void scan_songs(struct app *a)
+{
+    for (int i = 0; i < a->nfiles; i++)
+        free(a->files[i]);
+    a->nfiles = 0;
+    char dir[PATH_MAX];
+    DIR *d = songs_dir(dir, sizeof(dir)) ? opendir(dir) : NULL;
+    if (d && !a->files)
+        a->files = calloc(SONG_FILES, sizeof(*a->files));
+    for (struct dirent *e; d && a->files && a->nfiles < SONG_FILES && (e = readdir(d));)
+        if (e->d_name[0] != '.' && want_midi(e->d_name) && (a->files[a->nfiles] = strdup(e->d_name)))
+            a->nfiles++;
+    if (d)
+        closedir(d);
+    if (a->nfiles)
+        qsort(a->files, (size_t)a->nfiles, sizeof(*a->files), by_name);
+    if (a->song_file[0]) {                          /* the one being learned may have another number now */
+        a->song_no = -1;
+        for (int i = 0; i < a->nfiles; i++)
+            if (!strcmp(a->files[i], a->song_file))
+                a->song_no = song_builtins() + i;
+    }
+}
+
+/* song k of the list: the built-in ones, then the folder's */
+static void load_listed(struct app *a, int k)
+{
+    if (k < song_builtins()) {
+        load_builtin(a, k);
+        return;
+    }
+    int i = k - song_builtins();
+    char dir[PATH_MAX], path[PATH_MAX + NAME_MAX + 2];
+    if (i >= a->nfiles || !songs_dir(dir, sizeof(dir)))
+        return;
+    snprintf(path, sizeof(path), "%s/%s", dir, a->files[i]);
+    if (load_file(a, path)) {
+        a->song_no = k;
+        snprintf(a->song_file, sizeof(a->song_file), "%s", a->files[i]);
+    }
 }
 
 static void card_accept(struct app *a)
@@ -1152,24 +1211,24 @@ static void paint_knob(struct wlwin *w, const struct app *a, bool hot)
 #define LCD_DIM 0x4c6a52u
 
 #define SONG_LINES 4
-static int songs_listed(void) { return song_builtins() + 2; }          /* the songs, "Open", "No song" */
+static int songs_listed(const struct app *a) { return song_builtins() + a->nfiles + 2; }      /* the songs, "Open", "No song" */
 
 static struct wlsbar song_bar(const struct app *a)
 {
     struct rect l = lcd_rect(a);
-    return (struct wlsbar){ l.x + l.w - wlsbar_w() - 6, l.y + 58, wlsbar_w(), SONG_LINES * 22 - 1, (songs_listed() + 1) / 2, SONG_LINES, a->song_top };
+    return (struct wlsbar){ l.x + l.w - wlsbar_w() - 6, l.y + 58, wlsbar_w(), SONG_LINES * 22 - 1, (songs_listed(a) + 1) / 2, SONG_LINES, a->song_top };
 }
 
 /* what the display's place k (two columns of four) shows in the song list, -1 nothing */
 static int song_at(const struct app *a, int k)
 {
     int item = (a->song_top + k % 4) * 2 + k / 4;
-    return item < songs_listed() ? item : -1;
+    return item < songs_listed(a) ? item : -1;
 }
 
 static void song_scroll(struct app *a, int top)
 {
-    int max = (songs_listed() + 1) / 2 - SONG_LINES;
+    int max = (songs_listed(a) + 1) / 2 - SONG_LINES;
     a->song_top = LM_CLAMP(top, 0, max > 0 ? max : 0);
     a->win.redraw = true;
 }
@@ -1207,7 +1266,16 @@ static void paint_lcd(struct wlwin *w, const struct app *a, const struct lesson 
         int item = songs ? song_at(a, k) : 0;
         if (item < 0)
             continue;
-        const char *name = !songs ? voice_name(a, id[k]) : item < song_builtins() ? song_builtin_name(item) : item == song_builtins() ? "Open a MIDI file..." : "No song (free play)";
+        char stem[NAME_MAX + 1] = "";
+        int own = songs ? item - song_builtins() : -1;          /* the folder's files, without .mid */
+        if (own >= 0 && own < a->nfiles) {
+            snprintf(stem, sizeof(stem), "%s", a->files[own]);
+            char *dot = strrchr(stem, '.');
+            if (dot)
+                *dot = 0;
+        }
+        const char *name = !songs ? voice_name(a, id[k]) : item < song_builtins() ? song_builtin_name(item) : stem[0] ? stem :
+                           item == songs_listed(a) - 2 ? "Open a MIDI file..." : "No song (free play)";
         bool on = songs ? item == a->song_no : id[k] == voice;
         if (on || a->hover == B_ROW + k)
             wlwin_fill(w, row.x, row.y, row.w - 6, row.h, on ? LCD_INK : 0x86b08cu);
@@ -1445,8 +1513,8 @@ static void step(struct app *a, int by)
         pthread_mutex_unlock(&a->lock);
         conf_save(a);
     } else if (a->view == VIEW_SONGS) {
-        int n = song_builtins(), at = a->song_no < 0 ? (by > 0 ? -1 : 0) : a->song_no;
-        load_builtin(a, (at + by + n) % n);
+        int n = song_builtins() + a->nfiles, at = a->song_no < 0 ? (by > 0 ? -1 : 0) : a->song_no;
+        load_listed(a, (at + by + n) % n);
         song_shown(a);
     } else {
         step_voice(a, by);
@@ -1464,9 +1532,9 @@ static void command(struct app *a, int b)
             k = song_at(a, k);
             if (k < 0)
                 return;
-            if (k < song_builtins())
-                load_builtin(a, k);
-            else if (k == song_builtins())
+            if (k < songs_listed(a) - 2)
+                load_listed(a, k);
+            else if (k == songs_listed(a) - 2)
                 card_open(a);
             else
                 use_song(a, NULL, -1);
@@ -1500,8 +1568,10 @@ static void command(struct app *a, int b)
     if (b == B_SONG) {
         a->view = a->view == VIEW_SONGS && !a->tempo_focus ? VIEW_VOICES : VIEW_SONGS;
         a->tempo_focus = false;
-        if (a->view == VIEW_SONGS)
+        if (a->view == VIEW_SONGS) {
+            scan_songs(a);
             song_shown(a);
+        }
         return;
     }
     if (b == B_TEMPO) {
@@ -2004,6 +2074,7 @@ int main(int argc, char **argv)
     a.song_grab = -1;
     a.drag = -1;
     a.c_down = -1;
+    scan_songs(&a);
     static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event };
     if (wlwin_connect(&a.win, "mellagui-synth", &ops, &a) < 0)
         return 1;

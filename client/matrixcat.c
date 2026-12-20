@@ -157,6 +157,9 @@ static const float k_hang_tail[8][3] = {
 /* Climbing (`climb`): the legs (hip, knee, paw) against a wall in front of him, and the tail. */
 static const float k_climb_front[3][3] = { { 0.085f, 0.500f, 0.170f }, { 0.100f, 0.515f, 0.285f }, { 0.075f, 0.645f, 0.335f } };
 static const float k_climb_hind[3][3] = { { 0.095f, 0.190f, 0.150f }, { 0.135f, 0.215f, 0.300f }, { 0.100f, 0.085f, 0.330f } };
+/* ... falling (`splay`): all four legs down and apart, the hind ones the wider so that they show from the front. */
+static const float k_splay_front[3][3] = { { 0.085f, 0.260f, 0.160f }, { 0.140f, 0.150f, 0.185f }, { 0.185f, 0.030f, 0.210f } };
+static const float k_splay_hind[3][3] = { { 0.110f, 0.270f, -0.130f }, { 0.255f, 0.180f, -0.110f }, { 0.345f, 0.040f, -0.095f } };
 /* ... and flying at it paws first (`reach`). */
 static const float k_reach_front[3][3] = { { 0.075f, 0.470f, 0.190f }, { 0.078f, 0.510f, 0.325f }, { 0.062f, 0.555f, 0.455f } };
 static const float k_reach_hind[3][3] = { { 0.090f, 0.220f, 0.060f }, { 0.105f, 0.115f, -0.020f }, { 0.095f, 0.060f, -0.135f } };
@@ -888,6 +891,16 @@ void mcat_pose_state(struct mcat *c, float t, const struct mcat_state *stp, cons
             pr[2] = mixf(len, 1.0f * thick, climb);
             toe_y = mixf(toe_y, paw[1] + 0.8f * pr[1], climb);
             toe_z = mixf(toe_z, paw[2] + 0.006f, climb);
+        }
+        if (st.splay > 0.0f) {                                           /* falling: spread-eagled */
+            const float (*sl)[3] = d->rear ? k_splay_hind : k_splay_front;
+            for (int k = 0; k < 3; k++) {
+                hip[k] = mixf(hip[k], sl[0][k], st.splay);
+                knee[k] = mixf(knee[k], sl[1][k], st.splay);
+                paw[k] = mixf(paw[k], sl[2][k], st.splay);
+            }
+            toe_y = mixf(toe_y, paw[1] - 0.004f, st.splay);
+            toe_z = mixf(toe_z, paw[2] + 0.88f * pr[2], st.splay);
         }
         if (dance > 0.0f) {                                              /* on the hind legs, the fore ones are arms */
             float h3[3], k3[3], p3[3];

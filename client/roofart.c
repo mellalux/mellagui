@@ -11,7 +11,7 @@
 
 /* ================================================================ Tom and Filip as pictures ================================================================ */
 
-enum { P_SIT, P_STAND, P_WALK, P_JUMP, P_CLIMB, P_ROLL, P_PEEK, P_BRISTLE, P_SWIPE, P_BACK, P_LEAP };
+enum { P_SIT, P_STAND, P_WALK, P_JUMP, P_CLIMB, P_ROLL, P_PEEK, P_BRISTLE, P_SWIPE, P_BACK, P_LEAP, P_FALL };
 #define LEAP_FRAMES 16
 #define WALK_FRAMES 8
 #define CLIMB_FRAMES 4
@@ -166,6 +166,10 @@ static uint32_t *tom_render(int pose, int frame, int face, int size)
         st.leap_at = (float)frame / (LEAP_FRAMES - 1);
         st.bow = LM_MAX(0, st.leap_at - 0.75f) * 2.0f;
         break;
+    case P_FALL:                                        /* nearly head on, a little the way he was going; all four legs down and apart */
+        st.yaw = face > 0 ? 2.70f : -2.70f;
+        st.stand = st.splay = st.low = 1;              /* (the tail low: seen head on, one held up is a horn) */
+        break;
     default:                                            /* climbing, seen from behind */
         st.yaw = 0;
         st.stand = st.climb = 1;
@@ -250,7 +254,7 @@ int roofart_sheet(const char *path)
 {
     static const struct { int who, pose, frame, face; } SHOT[16] = {
         { 0, P_SIT, 0, 1 },  { 0, P_SIT, 0, -1 },  { 0, P_STAND, 0, 1 }, { 0, P_WALK, 0, 1 },
-        { 0, P_WALK, 2, 1 }, { 0, P_WALK, 5, -1 }, { 0, P_JUMP, 0, 1 },  { 0, P_CLIMB, 1, 1 },
+        { 0, P_FALL, 0, -1 }, { 0, P_FALL, 0, 1 },  { 0, P_JUMP, 0, 1 },  { 0, P_CLIMB, 1, 1 },
         { 1, P_ROLL, 0, 1 }, { 1, P_ROLL, 3, 1 },  { 1, P_ROLL, 6, 1 },  { 1, P_ROLL, 9, 1 },
         { 0, P_LEAP, 0, 1 }, { 0, P_LEAP, 6, 1 },    { 0, P_LEAP, 11, 1 },  { 0, P_LEAP, 15, 1 },
     };
@@ -696,6 +700,8 @@ void roofart_paint(struct wlwin *w, const struct roof_game *g, const struct roof
     }
     char under = cell_at(g, g->x, g->y + 1);
     bool floor = solid_ch(under) || under == ROOF_LINE;
+    /* straight down, the last step onto the floor too */
+    bool dropping = g->y > g->py && g->x == g->px && !g->jump && !g->arc && !on_ladder && under != ROOF_LADDER && v->st < 0.9 && !v->still;
     int pose = P_SIT, frame = 0, tilt = 0;                  /* wherever he comes to a stop, he sits down */
     if (g->caught && g->x != g->px && v->st < 0.95 && !v->still) {
         pose = P_JUMP;                                      /* (while he is still on his way sideways into the ladder) */
@@ -714,8 +720,8 @@ void roofart_paint(struct wlwin *w, const struct roof_game *g, const struct roof
     } else if (g->x != g->px && !v->still) {
         pose = P_WALK;
         frame = ((int)(tx * WALK_FRAMES / 2)) % WALK_FRAMES;
-    } else if (!floor && under != ROOF_LADDER) {            /* (the top of a ladder holds him too) */
-        pose = P_JUMP;                                      /* falling */
+    } else if (dropping || (!floor && under != ROOF_LADDER)) {       /* (the top of a ladder holds him too) */
+        pose = P_FALL;
     }
     int side = c * 5 / 2;
     int face = pose == P_CLIMB ? 1 : g->face;

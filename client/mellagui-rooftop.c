@@ -30,6 +30,7 @@
 #include "protocol.h"
 #include "roofart.h"
 #include "roofedit.h"
+#include "rooflist.h"
 #include "hopsound.h"
 #include "rooftop.h"
 #include "rooflevels.h"
@@ -39,6 +40,7 @@
 #include "wlc.h"
 #include "wlcard.h"
 #include "wlrail.h"
+#include "wlsbar.h"
 #include "wlwin.h"
 
 #define NLEVELS ((int)(sizeof(ROOF_LEVELS) / sizeof(ROOF_LEVELS[0])))
@@ -48,10 +50,10 @@ static const int STEP_MS[NSPEEDS] = { 320, 260, 200, 170, 140, 120, 100 };     /
 #define FRAME_MS 16
 #define HUD_H 32                            /* the game's figures, on the picture above the roofs */
 #define ED_HUD_H 66                         /* the editor's tools and settings in their place */
-#define MAX_SLOTS 999                        /* levels of one's own: as many as anybody draws */
+#define MAX_SLOTS ROOFLIST_MAX               /* levels of one's own: as many as anybody draws */
 
-enum prompt { P_NONE, P_PAUSE, P_DONE, P_OVER, P_HELP, P_SCORES };
-enum { B_RESTART, B_PAUSE, B_PREV, B_NEXT, B_TEXT, B_EDIT, B_SCORES, B_UNDO, B_CLEAR, B_MUSIC, B_SOUND, B_HELP, B_COUNT };
+enum prompt { P_NONE, P_PAUSE, P_DONE, P_OVER, P_HELP, P_SCORES, P_LEVELS };
+enum { B_RESTART, B_PAUSE, B_PREV, B_NEXT, B_TEXT, B_EDIT, B_SCORES, B_LIST, B_UNDO, B_CLEAR, B_MUSIC, B_SOUND, B_HELP, B_COUNT };
 enum { K_LEFT, K_RIGHT, K_UP, K_DOWN, K_JUMP };
 
 #define PLAYER_MAX 24                       /* bytes of a player's name, UTF-8 */
@@ -91,6 +93,14 @@ struct app {
     bool dirty;
     char own_drawn[ROOFEDIT_TEXT_MAX];      /* the level being tried */
     char note[160];
+    /* the card with the list of one's own levels (L in the editor) */
+    struct rooflist_item list[ROOFLIST_MAX];
+    int nlist, sel, ltop;
+    int ldrag, lgrab;                       /* the row being carried (-1 none); where in the thumb the scroll bar is held (-1 not) */
+    bool lmoved, lrename, lsure;            /* the carried row has moved; a name is being typed; Delete was asked once */
+    char lname[ROOF_NAME_MAX];
+    int lclick;                             /* the row clicked last and when: twice opens */
+    int64_t lclick_ms;
 };
 
 static const struct { char c; const char *name; } ED_TOOLS[] = {
@@ -258,14 +268,18 @@ static void open_prompt(struct app *a, enum prompt p)
 }
 
 static void slot_path(const struct app *a, int slot, char *out, size_t n);
-static int slot_count(const struct app *a);
+static void levels_dir(char *out, size_t n);
 static char *read_file(const char *path);
 
 /* The game is its own levels and after them the finished ones of one's own (a level whose weathervane or fish cannot be got to is left out) */
 static void refresh_own(struct app *a)
 {
     a->nown = 0;
-    for (int slot = 0, n = slot_count(a); slot < n; slot++) {
+    static int slots[ROOFLIST_MAX];
+    char dir[PATH_MAX];
+    levels_dir(dir, sizeof(dir));
+    for (int i = 0, n = rooflist_slots(dir, slots, ROOFLIST_MAX); i < n; i++) {
+        int slot = slots[i];
         char path[PATH_MAX], err[120];
         static struct roof_level lv;
         slot_path(a, slot, path, sizeof(path));
@@ -417,26 +431,25 @@ static void slot_path(const struct app *a, int slot, char *out, size_t n)
     snprintf(out, n, "%.*s/rooftop-levels/level-%d.txt", (int)n - 40, conf, slot + 1);
 }
 
-/* the number of the last level of one's own that there is */
-static int slot_count(const struct app *a)
+static void levels_dir(char *out, size_t n)
 {
-    char path[PATH_MAX];
-    slot_path(a, 0, path, sizeof(path));
-    char *slash = strrchr(path, '/');
-    if (!slash)
-        return 0;
-    *slash = 0;
-    DIR *dir = opendir(path);
-    if (!dir)
-        return 0;
-    int last = 0;
-    for (struct dirent *e; (e = readdir(dir));) {
-        int n, end = 0;
-        if (sscanf(e->d_name, "level-%d.txt%n", &n, &end) == 1 && end && !e->d_name[end] && n > last && n <= MAX_SLOTS)
-            last = n;
-    }
-    closedir(dir);
-    return last;
+    static const struct app none;
+    slot_path(&none, 0, out, n);
+    char *slash = strrchr(out, '/');
+    if (slash)
+        *slash = 0;
+}
+
+/* where the editor's level is among one's own, in their order; a new one, not saved yet, is after the last */
+static int slot_place(const struct app *a, int *slots, int *count)
+{
+    char dir[PATH_MAX];
+    levels_dir(dir, sizeof(dir));
+    *count = rooflist_slots(dir, slots, ROOFLIST_MAX);
+    for (int i = 0; i < *count; i++)
+        if (slots[i] == a->slot)
+            return i;
+    return *count;
 }
 
 static void slot_save(struct app *a)
@@ -650,7 +663,9 @@ static void paint_editor(struct app *a)
     wlwin_text(w, a->ox + 96 - lm_font_text_width(num) / 2, ty, num, 1, 0xffffffu, 0);
     snprintf(num, sizeof(num), "%d", a->ed.p.every);
     wlwin_text(w, a->ox + 238 - lm_font_text_width(num) / 2, ty, num, 1, 0xffffffu, 0);
-    snprintf(name, sizeof(name), "%d/%d", a->slot + 1, LM_MAX(a->slot + 1, slot_count(a)));
+    static int slots[ROOFLIST_MAX];
+    int count, at = slot_place(a, slots, &count);
+    snprintf(name, sizeof(name), "%d/%d", at + 1, LM_MAX(at + 1, count));
     wlwin_text(w, a->ox + 286, ty, name, 1, 0x8f9ac8u, 0);
     int fx, fy, fw, fh;
     ed_rect(a, ED_NAME, &fx, &fy, &fw, &fh);
@@ -764,20 +779,29 @@ static void ic_cup(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_fill(w, cx - 5, cy + 6, 10, 3, c);
 }
 
+static void ic_list(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    for (int i = -1; i <= 1; i++) {
+        wlwin_fill(w, cx - 8, cy + i * 6 - 1, 3, 3, c);
+        wlwin_fill(w, cx - 3, cy + i * 6 - 1, 12, 3, c);
+    }
+}
+
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const play_tips[B_COUNT] = { "New game  R", "Pause  P", "Previous level", "Next level", "Characters  T", "Level editor  E", "Best players  B", "", "", "Music  M", "Sounds  N", "Help  F1" };
-    static const char *const ed_tips[B_COUNT] = { "", "Try the level  Enter", "Previous level of yours", "Next level of yours", "", "Back to the game  E", "", "Undo  Ctrl+Z", "Start afresh", "Music  M", "Sounds  N", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_again, ic_pause, ic_prev, ic_next, NULL, NULL, ic_cup, wlrail_ic_undo, wlrail_ic_again, ic_music, ic_sound, NULL };
+    static const char *const play_tips[B_COUNT] = { "New game  R", "Pause  P", "Previous level", "Next level", "Characters  T", "Level editor  E", "Best players  B", "", "", "", "Music  M", "Sounds  N", "Help  F1" };
+    static const char *const ed_tips[B_COUNT] = { "", "Try the level  Enter", "Previous level of yours", "Next level of yours", "", "Back to the game  E", "", "Your levels  L", "Undo  Ctrl+Z", "Start afresh", "Music  M", "Sounds  N", "Help  F1" };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_again, ic_pause, ic_prev, ic_next, NULL, NULL, ic_cup, ic_list, wlrail_ic_undo, wlrail_ic_again, ic_music, ic_sound, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_green, a->editing ? lm_theme.btn_green : lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_purple,
-                                     lm_theme.btn_amber, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_blue, lm_theme.btn_rose };
+                                     lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_blue, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_green_lit, a->editing ? lm_theme.btn_green_lit : lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_blue_lit, lm_theme.btn_slate_lit,
-                                     lm_theme.btn_purple_lit, lm_theme.btn_amber_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_blue_lit, lm_theme.btn_rose_lit };
+                                     lm_theme.btn_purple_lit, lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_blue_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh : 400;
     L->n = B_COUNT;
     for (int i = 0; i < B_COUNT; i++) {
-        bool show = a->editing ? i != B_RESTART && i != B_TEXT && i != B_SCORES : i != B_UNDO && i != B_CLEAR;
+        bool show = a->editing ? i != B_RESTART && i != B_TEXT && i != B_SCORES : i != B_UNDO && i != B_CLEAR && i != B_LIST;
         bool off = (i == B_MUSIC && !a->music) || (i == B_SOUND && !a->sounds);
         L->it[i] = (struct wlrail_item){ .tip = a->editing ? ed_tips[i] : play_tips[i], .icon = a->editing && i == B_PAUSE ? ic_play : icons[i],
                                          .text = i == B_HELP ? "?" : i == B_TEXT ? "T" : i == B_EDIT ? "E" : NULL, .base = base[i],
@@ -803,7 +827,7 @@ static const struct help_thing THINGS[] = {
 };
 static const struct help_key ED_KEYS[] = {
     { { "Click", NULL }, "draw (drag too)" }, { { "Right", "button" }, "erase" }, { { "1", "0" }, "the first ten tools" }, { { "Ctrl+Z", NULL }, "take back" },
-    { { "Enter", NULL }, "try the level" }, { { "E", NULL }, "back to the drawing, or the game" }, { { "M", "N" }, "music, sounds" },
+    { { "Enter", NULL }, "try the level" }, { { "E", NULL }, "back to the drawing, or the game" }, { { "L", NULL }, "your levels: name, order, delete" }, { { "M", "N" }, "music, sounds" },
 };
 static const char *const ED_STEPS[] = {
     "1.  Draw the roofs and walls.",
@@ -996,6 +1020,391 @@ static void paint_card(struct app *a)
     wlcard_buttons(w, &c, labels, nb, cols, a->pc_hover, a->pc_down, lm_theme.on_colour);
 }
 
+/* ---- the list of one's own levels ---- */
+
+#define THUMB 8                             /* pixels to a cell in the small picture */
+#define LIST_ROW (ROOF_ROWS * THUMB + 14)
+enum { L_NEW, L_RENAME, L_COPY, L_DELETE, L_UP, L_DOWN, L_NAME, L_DATE, L_CLOSE, L_OPEN, L_COUNT };
+
+struct list_at {
+    struct wlcard c;
+    struct wlsbar bar;
+    int x, y, w, rows;                      /* the rows: where, how wide, how many show */
+};
+
+static void list_layout(struct app *a, struct list_at *g)
+{
+    g->c.w = LM_MIN(660, a->win.bw - 16);
+    g->c.h = LM_MIN(720, a->win.bh - 16);
+    wlcard_center(&a->win, &g->c);
+    g->x = g->c.x + WLCARD_PAD;
+    g->y = g->c.y + 42;
+    g->rows = LM_MAX(1, (g->c.h - 42 - 2 * (WLCARD_BTN_H + 8) - WLCARD_PAD) / LIST_ROW);
+    g->w = g->c.w - 2 * WLCARD_PAD;
+    g->c.h = 42 + g->rows * LIST_ROW + 2 * (WLCARD_BTN_H + 8) + WLCARD_PAD;     /* no empty strip under the rows */
+    wlcard_center(&a->win, &g->c);
+    g->x = g->c.x + WLCARD_PAD;
+    g->y = g->c.y + 42;
+    a->ltop = LM_CLAMP(a->ltop, 0, LM_MAX(0, a->nlist - g->rows));
+    g->bar = (struct wlsbar){ g->x + g->w - wlsbar_w(), g->y, wlsbar_w(), g->rows * LIST_ROW, a->nlist, g->rows, a->ltop };
+    if (wlsbar_on(&g->bar))
+        g->w -= wlsbar_w() + 4;
+}
+
+static void list_btn_rect(const struct list_at *g, int i, int *x, int *y, int *w, int *h)
+{
+    *h = WLCARD_BTN_H;
+    *w = i <= L_DOWN ? (g->c.w - 2 * WLCARD_PAD - 5 * 8) / 6 : WLCARD_BTN_W;
+    *y = g->c.y + g->c.h - WLCARD_PAD - WLCARD_BTN_H - (i <= L_DOWN ? WLCARD_BTN_H + 8 : 0);
+    if (i <= L_DOWN)
+        *x = g->c.x + WLCARD_PAD + i * (*w + 8);
+    else if (i <= L_DATE)
+        *x = g->c.x + WLCARD_PAD + (i - L_NAME) * (*w + 40 + 8), *w += 40;
+    else
+        *x = g->c.x + g->c.w - WLCARD_PAD - (L_COUNT - i) * WLCARD_BTN_W - (L_OPEN - i) * 8;
+}
+
+static bool list_btn_live(const struct app *a, int i)
+{
+    if (i == L_NEW || i == L_CLOSE)
+        return true;
+    if (!a->nlist)
+        return false;
+    return (i != L_UP || a->sel > 0) && (i != L_DOWN || a->sel < a->nlist - 1);
+}
+
+static void list_show_sel(struct app *a)
+{
+    struct list_at g;
+    list_layout(a, &g);
+    if (a->sel < a->ltop)
+        a->ltop = a->sel;
+    else if (a->sel >= a->ltop + g.rows)
+        a->ltop = a->sel - g.rows + 1;
+}
+
+/* read the list again and choose the level in `slot` */
+static void list_read(struct app *a, int slot)
+{
+    char dir[PATH_MAX];
+    levels_dir(dir, sizeof(dir));
+    a->nlist = rooflist_load(dir, a->list, ROOFLIST_MAX);
+    a->sel = LM_CLAMP(a->sel, 0, LM_MAX(0, a->nlist - 1));
+    for (int i = 0; i < a->nlist; i++)
+        if (a->list[i].slot == slot)
+            a->sel = i;
+    list_show_sel(a);
+    a->win.redraw = true;
+}
+
+static void list_open_card(struct app *a)
+{
+    slot_save(a);
+    a->naming = false;
+    a->lrename = a->lsure = false;
+    a->ldrag = a->lgrab = a->lclick = -1;
+    a->sel = a->ltop = 0;
+    open_prompt(a, P_LEVELS);
+    list_read(a, a->slot);
+}
+
+/* back to the drawing, of the level in `slot` (-1: the one that was there, or the first when it is gone) */
+static void list_close(struct app *a, int slot)
+{
+    a->prompt = P_NONE;
+    a->lrename = false;
+    bool there = false;
+    for (int i = 0; i < a->nlist; i++)
+        there |= a->list[i].slot == a->slot;
+    if (slot >= 0)
+        a->slot = slot;
+    else if (!there && a->nlist)
+        a->slot = a->list[0].slot;
+    slot_load(a, NULL);
+}
+
+static void list_order_saved(struct app *a)
+{
+    char dir[PATH_MAX];
+    levels_dir(dir, sizeof(dir));
+    rooflist_save_order(dir, a->list, a->nlist);
+}
+
+static void list_move(struct app *a, int to)
+{
+    if (to < 0 || to >= a->nlist || to == a->sel)
+        return;
+    rooflist_move(a->list, a->nlist, a->sel, to);
+    a->sel = to;
+    list_order_saved(a);
+    list_show_sel(a);
+}
+
+static void list_do(struct app *a, int what)
+{
+    if (!list_btn_live(a, what))
+        return;
+    char dir[PATH_MAX];
+    levels_dir(dir, sizeof(dir));
+    struct rooflist_item *it = a->nlist ? &a->list[a->sel] : NULL;
+    bool sure = a->lsure;
+    a->lsure = a->lrename = false;
+    a->win.redraw = true;
+    switch (what) {
+    case L_NEW: {
+        int slot = rooflist_free_slot(dir);
+        if (slot < 0)
+            break;
+        a->slot = slot;
+        roofedit_new(&a->ed);
+        a->dirty = true;
+        slot_save(a);
+        list_read(a, -1);
+        list_close(a, slot);
+        break;
+    }
+    case L_RENAME:
+        a->lrename = true;
+        snprintf(a->lname, sizeof(a->lname), "%s", it->name);
+        break;
+    case L_COPY: {
+        int slot = rooflist_free_slot(dir), after = a->sel + 1;
+        if (rooflist_copy(dir, it->slot, slot))
+            break;
+        char name[ROOF_NAME_MAX];
+        if (it->name[0] && strlen(it->name) + 6 < sizeof(name)) {
+            snprintf(name, sizeof(name), "%.*s copy", ROOF_NAME_MAX - 6, it->name);
+            rooflist_rename(dir, slot, name);
+        }
+        list_read(a, slot);
+        rooflist_move(a->list, a->nlist, a->sel, LM_MIN(after, a->nlist - 1));
+        a->sel = LM_MIN(after, a->nlist - 1);
+        list_order_saved(a);
+        list_show_sel(a);
+        break;
+    }
+    case L_DELETE:
+        if (!sure) {
+            a->lsure = true;
+            break;
+        }
+        if (!rooflist_delete(dir, it->slot)) {
+            list_read(a, -1);
+            list_order_saved(a);
+        }
+        break;
+    case L_UP: list_move(a, a->sel - 1); break;
+    case L_DOWN: list_move(a, a->sel + 1); break;
+    case L_NAME:
+    case L_DATE: {
+        int slot = it->slot;
+        rooflist_sort(a->list, a->nlist, what == L_DATE);
+        list_order_saved(a);
+        list_read(a, slot);
+        break;
+    }
+    case L_CLOSE: list_close(a, -1); break;
+    case L_OPEN: list_close(a, it->slot); break;
+    }
+}
+
+static void list_renamed(struct app *a, bool keep)
+{
+    a->lrename = false;
+    a->win.redraw = true;
+    if (!keep || !a->nlist)
+        return;
+    char dir[PATH_MAX];
+    levels_dir(dir, sizeof(dir));
+    int slot = a->list[a->sel].slot;
+    rooflist_rename(dir, slot, a->lname);
+    list_read(a, slot);
+}
+
+/* the level seen from far, in the game's own shapes so that a fish is a fish and a ladder a ladder */
+static void list_thumb(struct wlwin *w, const struct rooflist_item *it, int x, int y)
+{
+    wlwin_fill(w, x - 1, y - 1, ROOF_COLS * THUMB + 2, ROOF_ROWS * THUMB + 2, 0x4a5688u);        /* a rim */
+    wlwin_fill(w, x, y, ROOF_COLS * THUMB, ROOF_ROWS * THUMB, 0x0a1028u);
+    for (int solid = 1; solid >= 0; solid--)                /* the roofs first, what is on them over them */
+        for (int j = ROOF_ROWS - 1; j >= 0; j--)
+            for (int i = 0; i < ROOF_COLS; i++) {
+                char c = it->cell[j][i];
+                if (c != ROOF_AIR && (c == ROOF_TILE || c == ROOF_WALL || c == ROOF_LOOSE) == solid)
+                    roofart_icon(w, c, x + i * THUMB, y + j * THUMB, THUMB);
+            }
+}
+
+static void paint_levels(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct list_at g;
+    list_layout(a, &g);
+    wlcard_frame(w, &g.c, g.c.w, g.c.h, "Your levels", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    if (!a->nlist)
+        wlwin_text(w, g.x, g.y + 12, "No levels yet: New makes one.", 1, lm_theme.text_dim, g.w);
+    for (int k = 0; k < g.rows && a->ltop + k < a->nlist; k++) {
+        int i = a->ltop + k, y = g.y + k * LIST_ROW;
+        const struct rooflist_item *it = &a->list[i];
+        bool sel = i == a->sel;
+        if (sel)
+            wlwin_round_fill(w, g.x, y + 1, g.w, LIST_ROW - 2, 10, 0x2c3a75u);
+        list_thumb(w, it, g.x + 8, y + 7);
+        int tx = g.x + 8 + ROOF_COLS * THUMB + 16, ty = y + LIST_ROW / 2 - LM_FONT_H - 4, tw = g.w - (tx - g.x) - 8;
+        uint32_t ink = sel ? 0xffffffu : lm_theme.text;
+        char line[ROOF_NAME_MAX + 24];
+        if (sel && a->lrename) {
+            wlwin_round_fill(w, tx - 4, ty - 3, tw, LM_FONT_H + 6, 6, 0x0a1028u);
+            wlwin_text(w, tx, ty, a->lname, 1, 0xffd43bu, tw - 12);
+            wlwin_fill(w, tx + LM_MIN(wlwin_text_sized_w(w, a->lname, 1.0, false), tw - 14) + 1, ty, 2, LM_FONT_H, 0xffffffu);
+        } else {
+            if (it->name[0])
+                snprintf(line, sizeof(line), "%d.  %s", i + 1, it->name);
+            else
+                snprintf(line, sizeof(line), "%d.  (no name, level-%d)", i + 1, it->slot + 1);
+            wlwin_text(w, tx, ty, line, 1, ink, tw);
+        }
+        wlwin_text(w, tx, ty + LM_FONT_H + 8, it->ready ? "ready" : it->why, 1, it->ready ? 0x51cf66u : 0xffa94du, tw);
+    }
+    wlsbar_paint(w, &g.bar, a->lgrab >= 0);
+    static const char *const LABEL[L_COUNT] = { "New", "Rename", "Copy", "Delete", "Up", "Down", "Sort by name", "Sort by date", "Close", "Open" };
+    for (int i = 0; i < L_COUNT; i++) {
+        int x, y, bw, bh;
+        list_btn_rect(&g, i, &x, &y, &bw, &bh);
+        uint32_t col = !list_btn_live(a, i) ? 0x3a4260u : i == L_OPEN || i == L_NEW ? lm_theme.btn_green : i == L_DELETE ? lm_theme.btn_rose :
+                       i == L_CLOSE ? lm_theme.btn_grey : lm_theme.btn_blue;
+        wlcard_drop(w, x, y, bw, bh, col, a->pc_hover == i, a->pc_down == i, i == L_DELETE && a->lsure ? "Sure?" : LABEL[i], lm_theme.on_colour);
+    }
+}
+
+static void list_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct list_at g;
+    list_layout(a, &g);
+    struct wlwin *w = &a->win;
+    w->redraw = true;
+    if (op == LM_WL_POINTER_EVT_AXIS) {
+        if (args[1].u == 0)
+            a->ltop = LM_CLAMP(a->ltop + (args[2].f > 0 ? 1 : -1), 0, LM_MAX(0, a->nlist - g.rows));
+        return;
+    }
+    int b = -1;
+    for (int i = 0; i < L_COUNT; i++) {
+        int x, y, bw, bh;
+        list_btn_rect(&g, i, &x, &y, &bw, &bh);
+        if (a->px >= x && a->px < x + bw && a->py >= y && a->py < y + bh)
+            b = i;
+    }
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        if (a->lgrab >= 0) {
+            a->ltop = wlsbar_drag(&g.bar, a->py, a->lgrab);
+        } else if (a->ldrag >= 0 && a->nlist) {                 /* the row goes with the pointer */
+            int k = (int)floor((a->py - g.y) / LIST_ROW), to = LM_CLAMP(a->ltop + k, 0, a->nlist - 1);
+            if (to != a->sel) {
+                rooflist_move(a->list, a->nlist, a->sel, to);
+                a->sel = to;
+                a->lmoved = true;
+                list_show_sel(a);
+            }
+        } else if (!wlcard_drag_motion(w, &g.c, a->px, a->py)) {
+            a->pc_hover = b;
+        }
+        return;
+    }
+    if (op != LM_WL_POINTER_EVT_BUTTON || args[2].u != 272)
+        return;
+    if (args[3].u != 1) {
+        wlcard_drag_release(w);
+        a->lgrab = -1;
+        if (a->ldrag >= 0 && a->lmoved)
+            list_order_saved(a);
+        a->ldrag = -1;
+        int down = a->pc_down;
+        a->pc_down = -1;
+        if (down >= 0 && down == b)
+            list_do(a, b);
+        return;
+    }
+    if (b >= 0) {
+        a->pc_down = b;
+        return;
+    }
+    int top = a->ltop, hit = wlsbar_press(&g.bar, a->px, a->py, &top, &a->lgrab);
+    if (hit) {
+        a->ltop = top;
+        if (hit == 2)
+            a->lgrab = -1;
+        return;
+    }
+    if (wlcard_drag_press(w, &g.c, a->px, a->py))
+        return;
+    int k = a->py >= g.y ? (int)((a->py - g.y) / LIST_ROW) : -1;
+    if (a->px >= g.x && a->px < g.x + g.w && k >= 0 && k < g.rows && a->ltop + k < a->nlist) {
+        int i = a->ltop + k;
+        if (a->lrename && i != a->sel)
+            list_renamed(a, true);
+        bool twice = a->lclick == i && now_ms() - a->lclick_ms <= lm_metrics.double_click_ms;
+        a->sel = a->ldrag = i;
+        a->lmoved = a->lsure = false;
+        a->lclick = i;
+        a->lclick_ms = now_ms();
+        if (twice && !a->lrename) {
+            a->ldrag = -1;
+            list_do(a, L_OPEN);
+        }
+        return;
+    }
+    if (!wlcard_has(&g.c, (int)a->px, (int)a->py))
+        list_do(a, L_CLOSE);
+}
+
+static void list_key(struct app *a, uint32_t ks, char c, const char *txt, int tl)
+{
+    bool ctrl = a->win.mods & LM_MOD_CTRL;
+    a->win.redraw = true;
+    if (a->lrename) {
+        size_t n = strlen(a->lname);
+        if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+            list_renamed(a, true);
+        } else if (ks == LM_KS_Escape) {
+            list_renamed(a, false);
+        } else if (ks == LM_KS_BackSpace) {
+            while (n && ((unsigned char)a->lname[--n] & 0xc0) == 0x80)
+                ;
+            a->lname[n] = 0;
+        } else if (tl > 0 && (unsigned char)txt[0] >= 0x20 && txt[0] != 0x7f && !ctrl && n + (size_t)tl < ROOF_NAME_MAX) {
+            memcpy(a->lname + n, txt, (size_t)tl);
+            a->lname[n + (size_t)tl] = 0;
+        }
+        return;
+    }
+    if (ks != LM_KS_Delete)
+        a->lsure = false;
+    if (ks == LM_KS_Escape || c == 'l') {
+        list_do(a, L_CLOSE);
+    } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+        list_do(a, L_OPEN);
+    } else if (ks == LM_KS_Up || ks == LM_KS_Down) {
+        int to = LM_CLAMP(a->sel + (ks == LM_KS_Up ? -1 : 1), 0, LM_MAX(0, a->nlist - 1));
+        if (ctrl) {
+            list_move(a, to);
+        } else {
+            a->sel = to;
+            list_show_sel(a);
+        }
+    } else if (ks == LM_KS_F1 + 1) {                        /* F2 */
+        list_do(a, L_RENAME);
+    } else if (ks == LM_KS_Delete) {
+        list_do(a, L_DELETE);
+    } else if (c == 'n') {
+        list_do(a, L_NEW);
+    } else if (c == 'd') {
+        list_do(a, L_COPY);
+    } else if (c == 'q' && ctrl) {
+        a->win.running = false;
+    }
+}
+
 static void write_dump(struct app *a)
 {
     if (!g_dump)
@@ -1017,7 +1426,18 @@ static void write_dump(struct app *a)
         }
     fprintf(f, "state edit=%d tool=%d slot=%d level=%d x=%d y=%d lives=%d score=%d won=%d over=%d prompt=%d text=%d barrels=%d speed=%d entry=%d\n", a->editing, a->tool, a->slot + 1, a->index + 1, a->g.x, a->g.y, a->g.lives, a->g.score,
             a->g.won, a->g.over, (int)a->prompt, a->text, barrels, a->speed, a->entry);
-    if (a->prompt != P_NONE && !on_picture(a)) {
+    if (a->prompt == P_LEVELS) {
+        struct list_at g;
+        list_layout(a, &g);
+        for (int i = 0; i < a->nlist; i++)
+            fprintf(f, "own%d %d %d %d %d\n", i, a->list[i].slot + 1, a->list[i].ready, a->sel == i, a->ltop);
+        fprintf(f, "rows %d %d %d %d\n", g.x, g.y, g.w, LIST_ROW);
+        for (int i = 0; i < L_COUNT; i++) {
+            int x, y, bw, bh;
+            list_btn_rect(&g, i, &x, &y, &bw, &bh);
+            fprintf(f, "lbtn %d %d %d %d %d\n", i, x, y, bw, bh);
+        }
+    } else if (a->prompt != P_NONE && !on_picture(a)) {
         struct wlcard c;
         const char *labels[2];
         uint32_t cols[2];
@@ -1050,7 +1470,9 @@ static void paint(struct wlwin *w)
     rails(a, &L);
     wlrail_paint(w, &L, &a->ran, a->hover, now_ms(), lm_theme.bar, lm_theme.bar, lm_theme.accent, lm_theme.text);
     paint_banner(a);
-    if (a->prompt != P_NONE && !on_picture(a))
+    if (a->prompt == P_LEVELS)
+        paint_levels(a);
+    else if (a->prompt != P_NONE && !on_picture(a))
         paint_card(a);
     write_dump(a);
 }
@@ -1101,13 +1523,19 @@ static void press_button(struct app *a, int i)
         case B_PREV:
         case B_NEXT: {
             slot_save(a);
-            int n = slot_count(a) + 1;                      /* one new, empty one after the last */
-            n = LM_MIN(n, MAX_SLOTS);
-            a->slot = (a->slot + (i == B_NEXT ? 1 : n - 1)) % n;
+            static int slots[ROOFLIST_MAX];
+            int count, at = slot_place(a, slots, &count), n = LM_MIN(count + 1, MAX_SLOTS);     /* one new, empty one after the last */
+            char dir[PATH_MAX];
+            levels_dir(dir, sizeof(dir));
+            at = (at + (i == B_NEXT ? 1 : n - 1)) % n;
+            int fresh = at < count ? slots[at] : rooflist_free_slot(dir);
+            if (fresh >= 0)
+                a->slot = fresh;
             slot_load(a, NULL);
             break;
         }
         case B_EDIT: editor_close(a); break;
+        case B_LIST: list_open_card(a); break;
         case B_UNDO:
             if (roofedit_undo(&a->ed)) {
                 a->dirty = true;
@@ -1169,6 +1597,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (op == LM_WL_POINTER_EVT_MOTION) {
         a->px = lm_fixed_to_double(args[1].f);
         a->py = lm_fixed_to_double(args[2].f);
+    }
+    if (a->prompt == P_LEVELS) {
+        list_pointer(a, op, args);
+        return;
     }
     if (on_picture(a) && op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && args[3].u == 1 && a->px >= a->ox && a->py >= a->oy) {
         if (a->entry)                                       /* a click on the picture; the buttons at the side work as ever */
@@ -1279,6 +1711,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (args[3].u == 0)
         return;
     w->redraw = true;
+    if (a->prompt == P_LEVELS) {
+        list_key(a, ks, c, txt, tl);
+        return;
+    }
     if (a->naming && a->editing && a->prompt == P_NONE) {
         char *name = a->ed.p.name;
         size_t n = strlen(name);
@@ -1344,6 +1780,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             a->tool = c == '0' ? 9 : c - '1';
         } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
             editor_try(a);
+        } else if (c == 'l') {
+            list_open_card(a);
         } else if (c == 'e' || ks == LM_KS_Escape) {
             editor_close(a);
         } else if (ks == LM_KS_F1) {
@@ -1488,6 +1926,34 @@ static int selftest(void)
             roof_move(&g, (struct roof_keys){ .right = true, .jump = !i });
             CHECK(g.y >= 0, "a jump left the picture");
         }
+    }
+    {   /* the list of one's own levels: order, names, copies, deleting */
+        char dir[] = "/tmp/mellagui-rooflist-XXXXXX", path[PATH_MAX];
+        static struct rooflist_item it[8];
+        CHECK(mkdtemp(dir), "a folder for the list");
+        for (int i = 0; i < 3; i++) {
+            snprintf(path, sizeof(path), "%s/level-%d.txt", dir, i + 1);
+            FILE *f = fopen(path, "w");
+            fprintf(f, "@name %s\n%s", i == 0 ? "beta" : i == 1 ? "no vane" : "Alpha", i == 1 ? "..S..\n=====\n" : "..S.&\n=====\n");
+            fclose(f);
+        }
+        int n = rooflist_load(dir, it, 8);
+        CHECK(n == 3 && it[0].slot == 0 && it[0].ready && !it[1].ready, "three levels, the second not finished (%d)", n);
+        rooflist_sort(it, n, false);
+        CHECK(it[0].slot == 2 && it[1].slot == 0 && it[2].slot == 1, "by name, the unfinished last");
+        rooflist_move(it, n, 2, 0);
+        rooflist_save_order(dir, it, n);
+        CHECK(rooflist_load(dir, it, 8) == 3 && it[0].slot == 1 && it[1].slot == 2 && it[2].slot == 0, "the order is kept");
+        CHECK(rooflist_free_slot(dir) == 3 && !rooflist_copy(dir, 0, 3) && !rooflist_rename(dir, 3, "gamma"), "a copy and its name");
+        n = rooflist_load(dir, it, 8);
+        CHECK(n == 4 && it[3].slot == 3 && !strcmp(it[3].name, "gamma") && it[3].ready, "the copy follows");
+        CHECK(!rooflist_delete(dir, 3) && rooflist_load(dir, it, 8) == 3, "deleted");
+        static const char *const made[] = { "level-1.txt", "level-2.txt", "level-3.txt", "level-4.txt.deleted", "order" };
+        for (int i = 0; i < 5; i++) {
+            snprintf(path, sizeof(path), "%s/%s", dir, made[i]);
+            unlink(path);
+        }
+        rmdir(dir);
     }
     CHECK(!hs_check(), "the tunes: %s", hs_check());
     printf("mellagui-rooftop selftest %s (%d levels)\n", bad ? "FAILED" : "ok", NLEVELS);

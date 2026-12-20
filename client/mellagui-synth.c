@@ -40,6 +40,7 @@
 #include "wlc.h"
 #include "wlcard.h"
 #include "wlpicker.h"
+#include "staffview.h"
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
@@ -62,10 +63,10 @@
 
 enum { SRC_KEYS = 1, SRC_MOUSE = 2, SRC_MIDI = 4, SRC_SONG = 8 };
 enum { B_REVERB, B_DOWN, B_UP, B_KNOB, B_PREV, B_NEXT,
-       B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK,
+       B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF,
        B_CAT, B_ROW = B_CAT + CATS, B_COUNT = B_ROW + ROWS };
 enum { VIEW_VOICES, VIEW_SONGS };
-enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_COUNT };
+enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_COUNT };
 struct place { bool set; int anchor, dx, y; };     /* a dragged frame: x from the left edge (anchor 0), the middle (1) or the right edge (2) */
 
 /* the computer's keys (evdev codes: places, not letters) as semitones above the base */
@@ -95,6 +96,8 @@ struct app {
     int drag;                       /* the frame being carried, -1 none */
     int drag_dx, drag_dy;           /* where it was taken hold of */
     bool click_on;                  /* the metronome */
+    bool staff;                     /* the notes on a staff, not falling */
+    int heads;                      /* (the last picture's, for the dump) */
     int bpm;                        /* its speed without a running song */
     double free_ms;                 /* (the audio thread's: since its last free beat) */
     int free_beat;
@@ -474,7 +477,9 @@ static void conf_load(struct app *a)
         if (sscanf(line, "group %d = %d %d %d", &g, &an, &dx, &y) == 4) {
             if (g >= 0 && g < G_COUNT && an >= 0 && an <= 2 && abs(dx) < 10000 && y >= 0 && y < 10000)
                 a->place[g] = (struct place){ true, an, dx, y };
-        } else if (sscanf(line, "bpm = %d", &v) == 1)
+        } else if (sscanf(line, "staff = %d", &v) == 1)
+            a->staff = v != 0;
+        else if (sscanf(line, "bpm = %d", &v) == 1)
             a->bpm = LM_CLAMP(v, 40, 240);
         else if (sscanf(line, "panel = %d", &v) == 1)
             a->want_h = LM_CLAMP(v, 0, 10000);
@@ -499,7 +504,7 @@ static void conf_save(const struct app *a)
     if (!f)
         return;
     fprintf(f, "instrument = %d\nprogram = %d\nvolume = %d\nreverb = %d\nbase = %d\n", a->inst, a->program, a->volume, a->reverb, a->base);
-    fprintf(f, "bpm = %d\n", a->bpm);
+    fprintf(f, "bpm = %d\nstaff = %d\n", a->bpm, a->staff);
     if (a->want_h)
         fprintf(f, "panel = %d\n", a->want_h);
     for (int g = 0; g < G_COUNT; g++)
@@ -645,6 +650,7 @@ static struct rect group_default(const struct app *a, int g)
     case G_HAND: return (struct rect){ 200, LOW_Y + 8, 80, 68 };
     case G_VOICE: return (struct rect){ l.x + l.w / 2 - 70, LOW_Y + 8, 140, 68 };
     case G_SONG: return (struct rect){ bw - 488, LOW_Y + 8, 302, 68 };
+    case G_VIEW: return (struct rect){ 288, LOW_Y + 8, 80, 68 };
     default: return (struct rect){ bw - 184, LOW_Y + 8, 176, 68 };
     }
 }
@@ -772,7 +778,7 @@ static struct rect button_rect(const struct app *a, int i)
         return (struct rect){ l.x + 14 + (k / 4) * cw, l.y + 58 + (k % 4) * 22, cw, 21 };
     }
     int g = i >= B_CAT ? G_SOUNDS : i == B_KNOB || i == B_REVERB ? G_MASTER : i == B_DOWN || i == B_UP ? G_OCTAVE : i == B_PREV || i == B_NEXT ? G_VOICE :
-            i >= B_LISTEN && i <= B_PLAY ? G_MODE : i == B_HANDS ? G_HAND : i == B_TEMPO || i == B_CLICK ? G_TEMPO : G_SONG;
+            i >= B_LISTEN && i <= B_PLAY ? G_MODE : i == B_HANDS ? G_HAND : i == B_TEMPO || i == B_CLICK ? G_TEMPO : i == B_STAFF ? G_VIEW : G_SONG;
     struct rect f = group_rect(a, g);
     switch (i) {                                    /* inside its frame */
     case B_KNOB: return (struct rect){ f.x + 38, f.y + 12, 68, 68 };
@@ -789,6 +795,7 @@ static struct rect button_rect(const struct app *a, int i)
     case B_LOOP: return (struct rect){ f.x + 216, f.y + 16, 78, 40 };
     case B_TEMPO: return (struct rect){ f.x + 8, f.y + 16, 72, 40 };
     case B_CLICK: return (struct rect){ f.x + 84, f.y + 16, 84, 40 };
+    case B_STAFF: return (struct rect){ f.x + 8, f.y + 16, 64, 40 };
     default: break;
     }
     int k = i - B_CAT;
@@ -1066,6 +1073,14 @@ static void paint_fall(struct app *a, uint8_t *due)
     for (int n = NOTE_LO; n <= NOTE_HI; n += 12)                    /* a faint line at every C */
         wlwin_fill(w, key_rect(a, n).x, top, 1, bottom - top, 0x252a36u);
     const struct lesson *l = &a->lesson;
+    if (l->song)
+        for (int i = 0; i < l->song->n; i++)                        /* what has to be pressed now */
+            if (l->state[i] == NOTE_PENDING && lesson_yours(l, i) && l->song->notes[i].start <= l->pos + 30)
+                due[l->song->notes[i].note] = (uint8_t)(1 + l->song->notes[i].hand);
+    if (a->staff) {
+        a->heads = staff_paint(w, top, bottom, l, a->down);
+        return;
+    }
     if (!l->song) {
         const char *s = "Choose a song to learn, or just play";
         wlwin_text(w, (w->bw - lm_font_text_width(s)) / 2, (top + bottom) / 2 - 8, s, 1, lm_theme.text_dim, w->bw);
@@ -1105,9 +1120,6 @@ static void paint_fall(struct app *a, uint8_t *due)
                 wlwin_text(w, k.x + (k.w - lm_font_text_width(short_name)) / 2, y1 - 18, short_name, 1, 0x101318u, k.w);
             }
         }
-    for (int i = 0; i < l->song->n; i++)                            /* what has to be pressed now */
-        if (l->state[i] == NOTE_PENDING && lesson_yours(l, i) && l->song->notes[i].start <= l->pos + 30)
-            due[l->song->notes[i].note] = (uint8_t)(1 + l->song->notes[i].hand);
     if (l->loop_b >= 0) {
         int y = bottom - (int)((l->loop_b - l->pos) * per_ms);
         if (y >= top && y < bottom)
@@ -1325,7 +1337,7 @@ static void paint(struct wlwin *w)
     wlwin_round_fill(w, w->bw / 2 - 24, bar - 4, 48, 4, 2, a->edge_down ? 0xffc0a0u : 0xd9707au);
 
     const char *group_names[G_COUNT] = { "MASTER", "OCTAVE", "SOUND GROUPS", "MODE", "HAND", a->tempo_focus ? "TEMPO" : a->view == VIEW_SONGS ? "SONG" : "VOICE",
-                                         "LESSON", "TEMPO" };
+                                         "LESSON", "TEMPO", "NOTES" };
     for (int g = 0; g < G_COUNT; g++)
         frame(w, group_rect(a, g), group_names[g]);
     if (a->drag >= 0) {                                 /* the grid, and where the carried one would land */
@@ -1365,9 +1377,11 @@ static void paint(struct wlwin *w)
     else
         snprintf(tempo_label, sizeof(tempo_label), "%d BPM", a->bpm);
     const char *names[B_CAT - B_PREV] = { "-", "+", "SONG", "LISTEN", "WAIT", "PLAY", l.running ? "PAUSE" : "START", "RESTART", hand_names[l.hands], tempo_label,
-                                          l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B", "METRONOME" };
+                                          l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B", "METRONOME", "STAFF" };
     for (int i = B_PREV; i < B_CAT; i++) {
         int led = i >= B_LISTEN && i <= B_PLAY ? i == B_LISTEN + l.mode : -1;
+        if (i == B_STAFF)
+            led = a->staff;
         if (i == B_CLICK)                           /* the lamp blinks with the beat */
             led = a->click_on && lm_mono_ms() - a->click_ms < (a->click_first ? 160 : 90);
         bool on = (i == B_TEMPO && a->tempo_focus) || (i == B_START && l.running) || (i == B_LOOP && l.loop_a >= 0) || (i == B_CLICK && a->click_on) || (i == B_SONG && a->view == VIEW_SONGS);
@@ -1415,6 +1429,7 @@ static void paint(struct wlwin *w)
         fprintf(f, "state instrument=%d volume=%d reverb=%d base=%d sustain=%d midi=%d\n", a->inst, a->volume, a->reverb, a->base, sustain, midi[0] != 0);
         fprintf(f, "panel %d\n", bar);
         fprintf(f, "lcd view=%d cat=%d voice=%d tempo_focus=%d\n", a->view, a->cat, cur_voice(a), a->tempo_focus);
+        fprintf(f, "staff on=%d heads=%d\n", a->staff, a->staff ? a->heads : 0);
         fprintf(f, "metro on=%d bpm=%d clicks=%d\n", a->click_on, a->bpm, a->clicks);
         fprintf(f, "down");
         for (int n = 0; n < 128; n++)
@@ -1559,6 +1574,11 @@ static void command(struct app *a, int b)
             if (id[i] == a->last[c])
                 pick = id[i];
         select_voice(a, pick);
+        return;
+    }
+    if (b == B_STAFF) {
+        a->staff = !a->staff;
+        conf_save(a);
         return;
     }
     if (b == B_PREV || b == B_NEXT) {
@@ -1791,6 +1811,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         command(a, B_CLICK);
         return;
     }
+    if (code == 60) {                               /* F2 */
+        command(a, B_STAFF);
+        return;
+    }
     if (code == 28 || code == 14) {                 /* Enter, Backspace */
         command(a, code == 28 ? B_START : B_RESTART);
         return;
@@ -1872,6 +1896,13 @@ static void selftest_tick(void *data, bool first)
 
 static int selftest(void)
 {
+    {
+        int sharp;
+        if (staff_step(60, &sharp) != 28 || sharp || staff_step(64, NULL) != 30 || staff_step(43, NULL) != 18 || staff_step(61, &sharp) != 28 || !sharp) {
+            printf("staff places wrong\n");
+            return 1;
+        }
+    }
     int bad = 0;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "selftest: line %d: %s\n", __LINE__, #c); bad++; } } while (0)
     for (int note = 35; note <= 81; note++) {      /* every drum sounds and ends by itself */

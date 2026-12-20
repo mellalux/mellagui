@@ -107,6 +107,13 @@ struct wlwin {
     struct wlwatch watch[2];        /* [0]: the program's folder (wlwin_watch_dir -> ops->watch), [1]: the Open / Save as list's (wlwin_watch_frame, wlpicker.h) */
     unsigned watch_hit;             /* bit 1: the folder of watch[1] changed and the list has not read it again yet */
     bool watch_seen;                /* wlwin_watch_frame was called while the picture was being painted */
+    bool pointer_in;                /* the pointer is over the window */
+    struct {                        /* set by a part of the program while it paints (the file list of a card), forgotten at the next picture: */
+        void (*paint)(struct wlwin *w, void *arg);      /* drawn after ops->paint, on top of what it painted (in the card's window if one is open) */
+        int (*tick)(void *arg);                         /* -1: nothing is awaited, 0: paint again now, else: ask again in this many ms */
+        void *arg;
+        int inx, iny;                                   /* the inset `paint` draws with */
+    } over;
     uint32_t *last;                 /* the picture the compositor has (a copy of what was committed last), NULL: none yet; damage.h */
     size_t last_size;               /* its size in bytes (= map_size when it is valid) */
     size_t map_size;
@@ -166,7 +173,7 @@ void wlwin_watch_dir(struct wlwin *w, const char *dir);
 void wlwin_watch_frame(struct wlwin *w, const char *dir);
 bool wlwin_watch_hit(struct wlwin *w);
 int wlwin_watch_fd(const struct wlwin *w, int slot);               /* the descriptor of watch `slot` (0: wlwin_watch_dir, 1: the list), -1 when it is off */
-int wlwin_watch_timeout(const struct wlwin *w, int timeout_ms);    /* timeout_ms, or less when the end of a burst is due sooner (-1 = for ever) */
+int wlwin_watch_timeout(struct wlwin *w, int timeout_ms);    /* timeout_ms, or less when the end of a burst or `over.tick` is due sooner (-1 = for ever) */
 
 void wlwin_destroy(struct wlwin *w);
 

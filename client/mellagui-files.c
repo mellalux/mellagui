@@ -196,6 +196,7 @@ struct pane {
     int sb_grab;                        /* ... held this many pixels below its top */
     uint32_t last_click_ms;
     int last_click_row;
+    int range_from, range_end;          /* Shift: the row a run of marks starts at, and where the cursor was left by it */
 };
 
 enum pv_kind { PV_NONE, PV_TEXT, PV_HEX, PV_IMAGE, PV_DIR, PV_ERROR, PV_VIDEO_WAIT, PV_VIDEO, PV_MARKDOWN, PV_AUDIO, PV_TABLE, PV_JSON, PV_FONT };     /* PV_VIDEO: a picture out of a video (img), PV_VIDEO_WAIT: it is on its way */
@@ -410,6 +411,8 @@ struct app {
     char net_user[64];                  /* ... the user name typed so far ... */
     int net_pane;                       /* ... and the pane that asked */
     struct wlclip clip;                 /* the clipboard of the text prompts (Ctrl+V / C / X, the right-click menu), and the drag of files out */
+    int drag_pane_clicked;              /* (the pane of that click) */
+    bool click_unmarks;                 /* a plain click on a marked row: the marks go when the button is let go, unless it became a drag */
     bool drag_armed;                    /* a button went down on a file row: moving 6 pixels with it held starts a drag of the files ... */
     int drag_pane, drag_row, drag_x, drag_y;    /* ... of this pane's row, pressed at this place */
     int ino_fd;                         /* inotify: the folders of the two panes are watched, so what other programs do to them shows (-1 none) ... */
@@ -4630,6 +4633,54 @@ static void toggle_places(struct app *a)
 }
 
 /* Insert / Space: mark or unmark the file under the cursor and move down. */
+static void marks_clear(struct pane *p)
+{
+    for (int i = 0; i < p->n; i++)
+        p->e[i].marked = false;
+}
+
+/* The rows from the range's start to `to` are the marked ones (`keep`: added to those marked already); the cursor goes to `to`. */
+static void mark_range(struct app *a, int to, bool keep)
+{
+    struct pane *p = cur(a);
+    to = LM_CLAMP(to, 0, LM_MAX(rows(p) - 1, 0));
+    if (p->sel != p->range_end || p->range_from >= rows(p))              /* (the cursor was moved since: a new range starts at it) */
+        p->range_from = p->sel;
+    if (!keep)
+        marks_clear(p);
+    for (int r = LM_MIN(p->range_from, to); r <= LM_MAX(p->range_from, to); r++) {
+        struct entry *e = row_entry_rw(p, r);
+        if (e)
+            e->marked = true;
+    }
+    select_row(a, to);
+    p->range_end = p->sel;
+}
+
+/* Ctrl+click: the file is marked or unmarked; the one the cursor was on comes along with the first. */
+static void mark_click(struct app *a, int row)
+{
+    struct pane *p = cur(a);
+    struct entry *e = row_entry_rw(p, row), *was = row_entry_rw(p, p->sel);
+    if (!count_marked(p) && was && row != p->sel)
+        was->marked = true;
+    if (e)
+        e->marked = !e->marked;
+    select_row(a, row);
+    p->range_from = p->range_end = p->sel;
+}
+
+static void mark_all(struct app *a)
+{
+    struct pane *p = cur(a);
+    for (int r = 0; r < rows(p); r++) {
+        struct entry *e = row_entry_rw(p, r);
+        if (e)
+            e->marked = true;
+    }
+    a->win.redraw = true;
+}
+
 static void toggle_mark(struct app *a)
 {
     struct pane *p = cur(a);
@@ -6196,6 +6247,7 @@ static void handle_key(struct app *a, uint32_t ks)
     }
     if (tl == 1 && ctrl && !alt && !super) {
         switch (txt[0] | 0x20) {
+        case 'a': if (a->dual) mark_all(a); return;
         case 'h': toggle_hidden(a); return;
         case '1': sort_by(a, cur(a), SORT_NAME); return;                 /* Ctrl+1 / 2 / 3: sort the pane by name / size / date */
         case '2': sort_by(a, cur(a), SORT_SIZE); return;
@@ -6254,6 +6306,31 @@ static void handle_key(struct app *a, uint32_t ks)
         }
     }
     struct pane *p = cur(a);
+    if (shift && !ctrl && !alt && !super && a->dual) {                  /* Shift+a key that moves the cursor: the files it passes are marked */
+        struct grid g = grid_of(a, a->act);
+        bool icons = p->view == VIEW_ICONS, up_down = !a->preview;      /* (with the preview shown Shift+Up / Down scroll it) */
+        int page = LM_MAX(g.lines - 1, 1) * g.cols, to = -1;
+        if (up_down && ks == LM_KS_Up)
+            to = LM_MAX(p->sel - g.cols, 0);
+        else if (up_down && ks == LM_KS_Down)
+            to = p->sel + g.cols;
+        else if (up_down && ks == LM_KS_Page_Up)
+            to = LM_MAX(p->sel - page, 0);
+        else if (up_down && ks == LM_KS_Page_Down)
+            to = p->sel + page;
+        else if (ks == LM_KS_Home)
+            to = 0;
+        else if (ks == LM_KS_End)
+            to = rows(p) - 1;
+        else if (icons && !a->preview && ks == LM_KS_Left)
+            to = LM_MAX(p->sel - 1, 0);
+        else if (icons && !a->preview && ks == LM_KS_Right)
+            to = p->sel + 1;
+        if (to >= 0) {
+            mark_range(a, to, false);
+            return;
+        }
+    }
     switch (ks) {
     case LM_KS_Up:
         if (alt)
@@ -6338,7 +6415,9 @@ static void handle_key(struct app *a, uint32_t ks)
     case LM_KS_F1 + 8: if (a->dual) start_terminal(a); return;
     case LM_KS_F1 + 9: if (a->dual) a->win.running = false; return;
     case LM_KS_Escape:
-        if (p->found)
+        if (count_marked(p))                                            /* first the marks go, then a search */
+            marks_clear(p);
+        else if (p->found)
             search_close(a, a->act);
         a->msg[0] = 0;
         a->win.redraw = true;
@@ -9381,6 +9460,9 @@ static void paint_help(struct wlwin *w)
         "Tab               the other pane",
         "Enter / Right     open (a folder: go in); Backspace / Left: up",
         "Insert / Space    mark a file, then move down",
+        "Ctrl+click        mark or unmark a file",
+        "Shift+click       mark a run of files (Shift+arrows too)",
+        "Ctrl+A, Esc       mark all, forget the marks",
         "F2                rename the file under the cursor",
         "F3 / Ctrl+Q       preview of the file under the cursor in the other pane",
         "F4                edit a text file",
@@ -9933,7 +10015,22 @@ static void click(struct app *a, uint32_t time_ms)
     bool dbl = row == p->last_click_row && time_ms - p->last_click_ms < (uint32_t)lm_metrics.double_click_ms;
     p->last_click_ms = time_ms;
     p->last_click_row = row;
+    a->click_unmarks = false;
+    if (a->dual && (a->win.mods & (LM_MOD_CTRL | LM_MOD_SHIFT))) {      /* Ctrl: one file in or out; Shift: a run of them */
+        if (a->win.mods & LM_MOD_SHIFT)
+            mark_range(a, row, (a->win.mods & LM_MOD_CTRL) != 0);
+        else
+            mark_click(a, row);
+        p->last_click_row = -1;                                         /* (never half of a double click) */
+        return;
+    }
+    const struct entry *hit = row_entry(p, row);
+    if (hit && hit->marked)
+        a->click_unmarks = !dbl, a->drag_pane_clicked = idx;            /* (kept while it may be a drag; forgotten when let go) */
+    else
+        marks_clear(p);                                                 /* a plain click starts over */
     select_row(a, row);
+    p->range_from = p->range_end = p->sel;
     if (!is_net(p->cwd) && row_entry(p, row)) {                          /* a file or folder of this computer can be dragged out to another program */
         a->drag_armed = true;
         a->drag_pane = idx;
@@ -10036,6 +10133,7 @@ static bool uri_append(char **buf, size_t *len, size_t *cap, const char *path)
 static void start_file_drag(struct app *a)
 {
     a->drag_armed = false;
+    a->click_unmarks = false;
     if (a->prompt != P_NONE || a->job || a->help || a->drag_pane < 0 || a->drag_pane > 1)
         return;
     struct pane *p = &a->pane[a->drag_pane];
@@ -10231,8 +10329,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             w->redraw = true;
             break;
         }
-        if (args[2].u == 272 && args[3].u == 0)
+        if (args[2].u == 272 && args[3].u == 0) {
             a->drag_armed = false;
+            if (a->click_unmarks) {
+                a->click_unmarks = false;
+                marks_clear(&a->pane[a->drag_pane_clicked]);
+                w->redraw = true;
+            }
+        }
         if (a->tdrag.active && args[2].u == 272 && args[3].u == 0) {    /* a tab is let go */
             tab_drag_release(a);
             w->redraw = true;
@@ -10274,6 +10378,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 if (in_list)
                     a->find_focus = false;
                 if (e && cur(a)->found) {
+                    if (!e->marked)
+                        marks_clear(cur(a));
                     select_row(a, row);
                     a->menu_kind = 7;
                     wlwin_menu(w, e->dir ? "Open\n~Edit\nShow in its folder\nRename...\nCopy...\nMove...\nDelete...\nCompress...\nOpen in new tab" :
@@ -10282,6 +10388,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                     a->menu_kind = 9;
                     wlwin_menu(w, "Search again\nIcons or list\nClose the search");
                 } else if (e) {
+                    if (!e->marked)
+                        marks_clear(cur(a));                            /* (the menu is this file's, not the marked ones') */
                     select_row(a, row);
                     a->menu_kind = 1;
                     wlwin_menu(w, e->dir && g_nav ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nAdd to Places\nOpen in new tab" :

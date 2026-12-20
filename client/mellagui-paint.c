@@ -14567,6 +14567,13 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 
 /* ---- the keyboard --------------------------------------------------------------------------------------------------------------- */
 
+static bool card_multi_key(struct app *a, uint32_t ks)
+{
+    char base[PATH_MAX];
+    default_dir(a, base, sizeof(base));
+    return wlpicker_multi_key(&a->pk, base, a->pbuf, card_list_rows(a), ks, a->win.mods) != WLPICKER_NOTHING;
+}
+
 static void prompt_key(struct app *a, uint32_t ks)
 {
     if (a->prompt == P_HELP) {
@@ -14647,11 +14654,9 @@ static void prompt_key(struct app *a, uint32_t ks)
             if (cp_parse_hex(a->pbuf, &c))
                 cp_set(a, c, false);
         }
-    } else if (a->prompt == P_OPEN && card_list_rows(a) && (a->win.mods & LM_MOD_SHIFT) && (ks == LM_KS_Up || ks == LM_KS_Down)) {
-        char base[PATH_MAX];
-        default_dir(a, base, sizeof(base));
-        wlpicker_extend(&a->pk, base, a->pbuf, card_list_rows(a), ks);        /* Shift marks the files it passes */
-    } else if (card_list_rows(a) && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
+    } else if (a->prompt == P_OPEN && card_multi_key(a, ks)) {
+        a->perr[0] = 0;                                                         /* (Shift+Up / Down, Ctrl+A: files are marked) */
+    } else if (card_list_rows(a) && (wlpicker_arrow(&a->pk, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
                                      ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0 && !wlpicker_marked(&a->pk)))) {
         char base[PATH_MAX];
         default_dir(a, base, sizeof(base));

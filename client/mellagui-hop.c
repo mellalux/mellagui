@@ -2061,7 +2061,7 @@ static void file_key(struct app *a, uint32_t ks)
     char dir[PATH_MAX], lst[160];
     levels_dir(dir, sizeof(dir));
     int rows = wlpicker_fit(w->bh, 200);
-    if (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0)) {
+    if (wlpicker_arrow(&a->pk, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0)) {
         if (wlpicker_key(&a->pk, dir, a->field, sizeof(a->field), rows, ks) == WLPICKER_OPEN)
             file_accept(a);
     } else if (ks == LM_KS_Escape)

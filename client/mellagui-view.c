@@ -106,6 +106,8 @@ struct app {
     char dir[PATH_MAX];
     char **names;
     int n, cur;
+    char **only;                        /* several files picked in the Open card: only these names of the folder are shown (NULL = all) */
+    int nonly;
     long long stamp;                    /* modification time and size of the current file when it was loaded (a change of it loads it again: watch_event) */
     struct lm_image img;
     char err[160];
@@ -235,6 +237,23 @@ static void free_names(struct app *a)
     a->n = 0;
 }
 
+static void only_clear(struct app *a)
+{
+    for (int i = 0; i < a->nonly; i++)
+        free(a->only[i]);
+    free(a->only);
+    a->only = NULL;
+    a->nonly = 0;
+}
+
+static bool in_only(const struct app *a, const char *name)
+{
+    for (int i = 0; i < a->nonly; i++)
+        if (!strcmp(a->only[i], name))
+            return true;
+    return !a->nonly;
+}
+
 static void th_reset(struct app *a)                             /* the names changed: the small pictures are made again, as they come into view */
 {
     for (int i = 0; i < a->thn; i++)
@@ -254,6 +273,8 @@ static void scan_dir(struct app *a, const char *keep)           /* keep: name to
         struct dirent *e;
         while ((e = readdir(d))) {
             if ((!is_image_name(e->d_name) || not_a_video(a->dir, e->d_name)) && !(keep && !strcmp(e->d_name, keep)))
+                continue;
+            if (!in_only(a, e->d_name))
                 continue;
             if (a->n == cap) {
                 cap = cap ? cap * 2 : 32;
@@ -1335,6 +1356,7 @@ static void set_target(struct app *a, const char *arg, bool load)
         close(a->hold);
     a->hold = -1;
     a->url[0] = 0;
+    only_clear(a);
     if (netstream_is_url(arg) && strlen(arg) < sizeof(a->url)) {         /* a network file: there is no folder to read */
         netstream_name(arg, base, sizeof(base));
         free_names(a);
@@ -1412,11 +1434,36 @@ static void card_close(struct app *a)
     a->win.redraw = true;
 }
 
+/* Several files are marked: the folder they are in, with only them in the strip, the first one shown. */
+static void card_accept_marked(struct app *a)
+{
+    int n = wlpicker_marked(&a->pk);
+    char path[PATH_MAX], first[PATH_MAX];
+    char **only = calloc((size_t)n, sizeof(*only));
+    if (!only || !wlpicker_marked_path(&a->pk, 0, first, sizeof(first))) {
+        free(only);
+        return;
+    }
+    int got = 0;
+    for (int k = 0; k < n && wlpicker_marked_path(&a->pk, k, path, sizeof(path)); k++)
+        only[got++] = strdup(strrchr(path, '/') + 1);
+    set_target(a, first, false);
+    a->only = only;
+    a->nonly = got;
+    scan_dir(a, strrchr(first, '/') + 1);
+    load_current(a);
+    card_close(a);
+}
+
 /* Open: the path in the field is a folder (it becomes the viewer's folder) or a file (it is shown, with its folder). */
 static void card_accept(struct app *a)
 {
     char base[PATH_MAX], path[PATH_MAX];
     card_base(a, base, sizeof(base));
+    if (wlpicker_marked(&a->pk)) {
+        card_accept_marked(a);
+        return;
+    }
     if (!a->pbuf[0]) {
         snprintf(a->perr, sizeof(a->perr), "Type a folder or a picture");
         return;
@@ -1438,7 +1485,9 @@ static void card_key(struct app *a, uint32_t ks)
     int rows = card_rows(a);
     if (ks == LM_KS_Escape) {
         card_close(a);
-    } else if (rows && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
+    } else if (wlpicker_multi_key(&a->pk, base, a->pbuf, rows, ks, a->win.mods) != WLPICKER_NOTHING) {
+        a->perr[0] = 0;                                         /* (Shift+Up / Down, Ctrl+A: files are marked) */
+    } else if (rows && (wlpicker_arrow(&a->pk, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
                         ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0))) {
         if (wlpicker_key(&a->pk, base, a->pbuf, sizeof(a->pbuf), rows, ks) == WLPICKER_OPEN)
             card_accept(a);                                     /* a folder was entered, a picture is taken */
@@ -1514,7 +1563,9 @@ static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
     } else if (a->py >= card_field_y(&c) && a->py < card_field_y(&c) + 26) {
         wltext_click(a->pbuf, (int)a->px - (c.x + WLCARD_PAD + 8), (a->win.mods & LM_MOD_SHIFT) != 0);
     } else if (rows) {
-        if (wlpicker_press(&a->pk, base, a->pbuf, sizeof(a->pbuf), fx, ly, fw, rows, a->px, a->py, args[1].u, (uint32_t)lm_metrics.double_click_ms) == WLPICKER_OPEN)
+        if ((a->win.mods & (LM_MOD_CTRL | LM_MOD_SHIFT)) && wlpicker_inside(fx, ly, fw, rows, a->px, a->py))
+            wlpicker_mark_click(&a->pk, base, a->pbuf, fx, ly, fw, rows, a->px, a->py, (a->win.mods & LM_MOD_SHIFT) != 0);
+        else if (wlpicker_press(&a->pk, base, a->pbuf, sizeof(a->pbuf), fx, ly, fw, rows, a->px, a->py, args[1].u, (uint32_t)lm_metrics.double_click_ms) == WLPICKER_OPEN)
             card_accept(a);
         a->perr[0] = 0;
     }
@@ -1895,6 +1946,7 @@ static void refresh_folder(struct app *a)
         load_current(a);
         return;
     }
+    only_clear(a);
     scan_dir(a, NULL);                                          /* and on to the newest one */
     load_current(a);
 }
@@ -2478,6 +2530,7 @@ int main(int argc, char **argv)
     if (dumpf && *dumpf)
         snprintf(a.dump, sizeof(a.dump), "%s", dumpf);
     wlpicker_init(&a.pk, card_want);
+    a.pk.multi = true;
     set_target(&a, arg, false);
 
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .watch = watch_event };
@@ -2529,6 +2582,7 @@ int main(int argc, char **argv)
     th_reset(&a);
     free(a.thm);
     free_names(&a);
+    only_clear(&a);
     wlpicker_free(&a.pk);
     return 0;
 }

@@ -2878,7 +2878,7 @@ static void pick_key(struct app *a, uint32_t ks)
         pick_close(a);
         return;
     }
-    if (g.rows && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pick.sel >= 0))) {
+    if (g.rows && (wlpicker_arrow(&a->pick, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pick.sel >= 0))) {
         if (wlpicker_key(&a->pick, base, a->pick_buf, sizeof(a->pick_buf), g.rows, ks) == WLPICKER_OPEN)
             pick_accept(a);
         a->pick_err[0] = 0;

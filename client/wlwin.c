@@ -447,7 +447,16 @@ static void draw(struct wlwin *w)
     for (int i = 0; i < WLPANE_N; i++)
         w->pane[i].used = false;
     w->watch_seen = false;
+    memset(&w->over, 0, sizeof(w->over));
     w->ops->paint(w);
+    if (w->over.paint) {                /* (before the card's window is closed off: a card's list draws into the card) */
+        int inx = w->inx, iny = w->iny;
+        w->inx = w->over.inx;
+        w->iny = w->over.iny;
+        w->over.paint(w, w->over.arg);
+        w->inx = inx;
+        w->iny = iny;
+    }
     wlwin_pane_end(w);
     if (!w->watch_seen)                                                 /* no list showed a folder in this picture: nothing to watch for it */
         wlwatch_stop(&w->watch[1]);
@@ -580,6 +589,11 @@ static void pointer_event(struct wlc *c, uint32_t id, uint32_t op, const union l
     (void)c; (void)id;
     struct wlwin *w = data;
     double z = zoom_of(w);
+    if (op == LM_WL_POINTER_EVT_ENTER || op == LM_WL_POINTER_EVT_LEAVE) {
+        w->pointer_in = op == LM_WL_POINTER_EVT_ENTER;
+        if (w->over.paint && op == LM_WL_POINTER_EVT_LEAVE)
+            w->redraw = true;
+    }
     if (op == LM_WL_POINTER_EVT_ENTER) {
         w->cur_serial = args[0].u;
         send_cursor(w);
@@ -960,6 +974,15 @@ int wlwin_open(struct wlwin *w, const char *title, const char *app_id, int def_w
     return 0;
 }
 
+/* What `over.tick` awaits: the wait is made no longer than it asks, and the window is painted again when it says so. */
+static int over_timeout(struct wlwin *w, int timeout_ms)
+{
+    int t = w->over.tick ? w->over.tick(w->over.arg) : -1;
+    if (t == 0)
+        w->redraw = true;
+    return t > 0 && (timeout_ms < 0 || t < timeout_ms) ? t : timeout_ms;
+}
+
 /* The watched folders: read what came, and for each that settled say so (the program's through ops->watch, the list's through watch_hit). */
 static void watch_service(struct wlwin *w)
 {
@@ -999,8 +1022,9 @@ int wlwin_watch_fd(const struct wlwin *w, int slot)
     return slot >= 0 && slot < 2 ? wlwatch_fd(&w->watch[slot]) : -1;
 }
 
-int wlwin_watch_timeout(const struct wlwin *w, int timeout_ms)
+int wlwin_watch_timeout(struct wlwin *w, int timeout_ms)
 {
+    timeout_ms = over_timeout(w, timeout_ms);
     return wlwatch_timeout(&w->watch[1], wlwatch_timeout(&w->watch[0], timeout_ms));
 }
 
@@ -1010,7 +1034,7 @@ static bool wait_and_dispatch(struct wlwin *w, int timeout_ms, int fd)
     wlc_flush(w->c);
     struct pollfd p[4] = { { .fd = wlc_fd(w->c), .events = POLLIN }, { .fd = fd, .events = POLLIN },
                            { .fd = wlwin_watch_fd(w, 0), .events = POLLIN }, { .fd = wlwin_watch_fd(w, 1), .events = POLLIN } };
-    if (poll(p, 4, wlwin_watch_timeout(w, timeout_ms)) < 0 && errno != EINTR)      /* (a negative descriptor is skipped by poll) */
+    if (poll(p, 4, wlwatch_timeout(&w->watch[1], wlwatch_timeout(&w->watch[0], timeout_ms))) < 0 && errno != EINTR)      /* (a negative descriptor is skipped by poll) */
         return false;
     watch_service(w);
     return wlc_dispatch(w->c, 0) >= 0;
@@ -1022,7 +1046,7 @@ bool wlwin_step_fd(struct wlwin *w, int timeout_ms, int fd)
         return false;
     if (w->redraw && w->configured && !w->buffer_busy)
         draw(w);
-    return wait_and_dispatch(w, timeout_ms, fd);
+    return wait_and_dispatch(w, wlwin_watch_timeout(w, timeout_ms), fd);
 }
 
 bool wlwin_step(struct wlwin *w, int timeout_ms)
@@ -1031,6 +1055,7 @@ bool wlwin_step(struct wlwin *w, int timeout_ms)
         return false;
     if (w->redraw && w->configured && !w->buffer_busy)
         draw(w);
+    timeout_ms = over_timeout(w, timeout_ms);
     if (w->watch[0].on || w->watch[1].on)
         return wait_and_dispatch(w, timeout_ms, -1);
     return wlc_dispatch(w->c, timeout_ms) >= 0;

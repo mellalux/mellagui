@@ -1715,7 +1715,7 @@ static void card_key(struct app *a, uint32_t ks)
 	int rows = card_rows(a);
 	if (ks == LM_KS_Escape) {
 		a->card = CARD_NONE;
-	} else if (rows && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
+	} else if (rows && (wlpicker_arrow(&a->pk, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
 			    ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0))) {
 		if (wlpicker_key(&a->pk, base, a->pbuf, sizeof(a->pbuf), rows, ks) == WLPICKER_OPEN)
 			card_accept(a);
@@ -2636,6 +2636,7 @@ int main(int argc, char **argv)
 		int timeout = a.win.redraw && a.win.configured && !a.win.buffer_busy ? 0 : -1;
 		if (a.toast[0] && timeout < 0)
 			timeout = 500;
+		timeout = wlwin_watch_timeout(&a.win, timeout);		/* (the Open list's small pictures) */
 		poll(pf, 6 + NJOBS, timeout);
 		if (a.save.pid && pf[5].revents) {
 			int r = job_read(&a.save);

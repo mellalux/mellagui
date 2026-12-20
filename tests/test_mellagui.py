@@ -5147,6 +5147,84 @@ class TestClients(Base):
             head, extra = self.files_dump(dump, want=lambda o, name=name: o[0].get('want', '').endswith('/' + name) and o[0].get('loaded') == '1')
             self.assertEqual(head['kind'], 'table', (name, head))
 
+    def test_files_marks_several_files_with_ctrl_and_shift(self):
+        """Ctrl+click, Shift+click, Shift+arrows and Ctrl+A mark files; a plain click forgets the marks. Seen by what Shift+Delete removes."""
+        def eventually(pred, timeout=4.0):
+            end = time.time() + timeout
+            while time.time() < end:
+                try:
+                    if pred():
+                        return
+                except (OSError, IndexError, KeyError):
+                    pass
+                time.sleep(0.05)
+            self.assertTrue(pred())
+        d = tempfile.mkdtemp(prefix='files-mark-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        names = ['%s.txt' % c for c in 'abcdefgh']
+        for n in names:
+            open(os.path.join(d, n), 'w').write(n)
+        dump = os.path.join(d, '.files.dump')
+        p, win = self.files_start_preview(d, {'MELLAGUI_FILES_DUMP': dump, 'HOME': d})
+        ctl.tap(61)                                                        # F3 again: no preview, both panes list files
+        self.chord(self.CTRL, KEYCODES['i'])                               # icons: the dump says where each file is
+        items = {}
+        def read_items():
+            items.clear()
+            for l in open(dump).read().splitlines():
+                w = l.split()
+                if len(w) == 8 and w[0] == 'item' and w[1] == '0':
+                    items[w[7]] = tuple(int(v) for v in w[3:7])
+            return all(n in items for n in names)
+        eventually(read_items)
+        def click(name, *mods):
+            time.sleep(0.5)                                                # (not a double click)
+            for m in mods:
+                ctl.key(m, True)
+            x, y, w, h = items[name]
+            ctl.click(win['x'] + x + w // 2, win['y'] + y + h // 2)
+            for m in mods:
+                ctl.key(m, False)
+        def delete_and_expect(left):
+            self.chord(self.SHIFT, 111)                                    # Shift+Delete, Enter: the marked files for good
+            ctl.tap(KEY_ENTER)
+            eventually(lambda: sorted(n for n in os.listdir(d) if not n.startswith('.')) == left, 5)
+            time.sleep(0.4)
+            eventually(lambda: (read_items(), sorted(items) == sorted(left + [n for n in items if n == '..']))[1])
+            names[:] = left
+        click('a.txt')
+        click('c.txt', KEY_LEFTCTRL)                                       # a and c
+        delete_and_expect(['b.txt', 'd.txt', 'e.txt', 'f.txt', 'g.txt', 'h.txt'])
+        click('b.txt')
+        click('e.txt', self.SHIFT)                                         # b, d, e
+        delete_and_expect(['f.txt', 'g.txt', 'h.txt'])
+        click('f.txt', KEY_LEFTCTRL)
+        click('g.txt')                                                     # a plain click: only the cursor, on g
+        self.chord(self.SHIFT, 106)                                        # Shift+Right: g and h
+        delete_and_expect(['f.txt'])
+        self.chord(self.CTRL, KEYCODES['a'])
+        delete_and_expect([])
+
+    def test_edit_opens_several_marked_files_in_tabs(self):
+        def eventually(pred, timeout=4.0):
+            end = time.time() + timeout
+            while time.time() < end and not pred():
+                time.sleep(0.05)
+            self.assertTrue(pred())
+        p, path = self.edit_start(b'x\n', 'start.txt', env={'MELLAGUI_EDIT_RAIL': '1'})      # (the card with the list comes with the rail)
+        d = os.path.dirname(path)
+        for n in ('m1.txt', 'm2.txt'):
+            open(os.path.join(d, n), 'w').write(n)
+        title = lambda: [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.edit'][0]['title']
+        self.chord(self.CTRL, KEYCODES['o'])
+        time.sleep(0.3)
+        ctl.tap(108)                                                       # Down: into the list ...
+        self.chord(self.CTRL, KEYCODES['a'])                               # ... every file of the folder is marked: m1, m2, start
+        ctl.tap(KEY_ENTER)
+        eventually(lambda: 'm1.txt' in title(), 4)
+        self.chord(self.CTRL, 109)                                         # Ctrl+PageDown: the next tab
+        eventually(lambda: 'm2.txt' in title(), 4)
+
     def test_files_opens_an_archive_in_the_archiver_and_compresses_marked_files(self):
         import zipfile
         d = tempfile.mkdtemp(prefix='files-arc-', dir=tmp)
@@ -22182,6 +22260,82 @@ class TestViewer(Base):
             ctl = old
             os.environ['WAYLAND_DISPLAY'] = old_display
         self.addCleanup(restore)
+
+    def test_the_open_card_shows_only_the_marked_pictures(self):
+        d = tempfile.mkdtemp(prefix='view-mark-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        for name, rgb in (('a.png', (200, 0, 0)), ('b.png', (0, 200, 0)), ('c.png', (0, 0, 200))):
+            with open(os.path.join(d, name), 'wb') as f:
+                f.write(self.solid(rgb))
+        dump = os.path.join(d, '.view.dump')
+        self.start(d, os.path.join(d, 'a.png'), env={'MELLAGUI_VIEW_DUMP': dump})
+        state = lambda: open(dump).read().split('\n', 1)[0] if os.path.exists(dump) else ''
+        ctl.tap(KEYCODES['o'])
+        for _ in range(100):
+            if ' card=1 ' in state():
+                break
+            time.sleep(0.03)
+        ctl.tap(108)                                                      # Down: into the list
+        ctl.key(KEY_LEFTCTRL, True)
+        ctl.tap(KEYCODES['a'])                                            # all three, then Enter
+        ctl.key(KEY_LEFTCTRL, False)
+        ctl.tap(KEY_ENTER)
+        for _ in range(100):
+            if ' n=3 cur=0 name=a.png ' in state() and ' card=0 ' in state():
+                break
+            time.sleep(0.03)
+        self.assertIn(' n=3 cur=0 name=a.png ', state())
+        self.assertIn(' card=0 ', state())
+
+    def test_the_open_card_has_icons_small_pictures_and_a_big_one_under_the_pointer(self):
+        """wlpicker.h: the button changes rows into a grid (and it is remembered), Left / Right move in it, a resting pointer shows a picture big."""
+        d = tempfile.mkdtemp(prefix='view-icons-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        os.makedirs(os.path.join(d, 'pics', 'sub'))
+        for name, rgb in (('a.png', (200, 0, 0)), ('b.png', (0, 200, 0)), ('c.png', (0, 0, 200))):
+            with open(os.path.join(d, 'pics', name), 'wb') as f:
+                f.write(self.solid(rgb))
+        dump = os.path.join(d, 'view.dump')
+        p, win = self.start(d, os.path.join(d, 'pics', 'a.png'), env={'MELLAGUI_VIEW_DUMP': dump, 'XDG_CONFIG_HOME': d})
+        def lines(word):
+            try:
+                return [l for l in open(dump).read().splitlines() if l.startswith(word + ' ')]
+            except OSError:
+                return []
+        def until(pred):
+            for _ in range(150):
+                if pred():
+                    return
+                time.sleep(0.03)
+            self.assertTrue(pred(), open(dump).read())
+        fields = lambda l: dict(w.split('=', 1) for w in l.split() if '=' in w)
+        ctl.tap(KEYCODES['o'])
+        until(lambda: lines('cview'))
+        self.assertEqual(fields(lines('cview')[0])['icons'], '0')
+        button = fields(lines('cview')[0])
+        ctl.abs(win['x'] + int(button['x']) + 10, win['y'] + int(button['y']) + 8)
+        ctl.click(win['x'] + int(button['x']) + 10, win['y'] + int(button['y']) + 8)
+        until(lambda: lines('cview') and fields(lines('cview')[0])['icons'] == '1')
+        self.assertGreater(int(fields(lines('cview')[0])['cols']), 2)
+        with open(os.path.join(d, 'mellagui', 'picker.conf')) as f:
+            self.assertEqual(f.read(), 'view=icons\n')
+        row = {l.split('name=', 1)[1]: fields(l) for l in lines('crow')}
+        cell = row['b.png']
+        def has(rgb, name):                                                  # how many pixels of the colour are on the screen
+            ppm = ctl.dump(os.path.join(tmp, name))
+            return sum(ppm.px(x, y) == rgb for y in range(0, ppm.h, 3) for x in range(0, ppm.w, 3))
+        ctl.abs(5, 5)
+        time.sleep(0.6)
+        small = has((0, 200, 0), 'view-icons.ppm')
+        self.assertGreater(small, 50, 'the small picture of b.png is in its cell')
+        ctl.abs(win['x'] + int(cell['x']) + 50, win['y'] + int(cell['y']) + 40)
+        time.sleep(1.2)
+        self.assertGreater(has((0, 200, 0), 'view-icons-big.ppm'), small * 4, 'the pointer rests on b.png: it shows big')
+        for _ in range(3):                                                   # Down into the grid, then Right moves along it
+            ctl.tap(108)
+        ctl.tap(106)
+        ctl.tap(106)
+        until(lambda: lines('clist') and int(re.search(r'csel=(-?\d+)', lines('clist')[0]).group(1)) >= 2)
 
     def centre(self, name):
         win = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.view'][0]

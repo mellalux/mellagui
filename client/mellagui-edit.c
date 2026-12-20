@@ -660,8 +660,8 @@ static void do_open(struct app *a, const char *path)
             msg(a, "%s is open in this tab", path);
             return;
         }
-        if (!doc_pristine(a))
-            fresh = tab_new(a);
+        if (!doc_pristine(a) && !(fresh = tab_new(a)))
+            return;                                                     /* (no tab is free: what is open stays) */
     }
     if (load_file(a, path, err, sizeof(err)) < 0) {
         if (errno == ENOENT && access(path, F_OK) != 0) {              /* a name that does not exist yet: a new file */
@@ -917,6 +917,7 @@ static void prompt_open(struct app *a, int kind, const char *initial, int fresh)
     a->pfresh = fresh;
     a->ow_armed = false;
     wlpicker_reset(&a->pk);                                             /* (the folder list is read again) */
+    a->pk.multi = kind == P_OPEN && !g_note;                            /* several files can be opened at once, each in a tab */
     if (g_rail && !g_note)
         a->msg[0] = 0;                                                  /* (the card shows only what is said while it is open) */
     a->win.redraw = true;
@@ -1798,6 +1799,16 @@ static void prompt_accept(struct app *a)
     base_dir(a, base, sizeof(base));
     lm_resolve_path(base, text, full, sizeof(full));
     struct stat st;
+    if (kind == P_OPEN && a->pk.multi && wlpicker_marked(&a->pk)) {     /* several files: each in a tab, the first of them in front */
+        a->prompt = P_NONE;
+        for (int k = 0; wlpicker_marked_path(&a->pk, k, full, sizeof(full)); k++)
+            do_open(a, full);
+        if (wlpicker_marked_path(&a->pk, 0, full, sizeof(full)))
+            tab_find_path(a, full);                                     /* (it comes to the front) */
+        set_title(a);
+        a->win.redraw = true;
+        return;
+    }
     bool is_dir = (kind == P_OPEN || kind == P_SAVEAS) && text[0] && stat(full, &st) == 0 && S_ISDIR(st.st_mode);
     if (is_dir) {                                                       /* Enter on a folder looks inside it */
         prompt_enter_dir(a, base);
@@ -1857,8 +1868,16 @@ static void edit_prompt(struct app *a, uint32_t ks, bool plain)
 {
     char txt[8];
     bool files = a->prompt == P_OPEN || a->prompt == P_SAVEAS;
+    if (card_on(a) && card_files(a) && a->pk.multi) {                   /* (Shift+Up / Down, Ctrl+A: files are marked) */
+        char base[PATH_MAX];
+        base_dir(a, base, sizeof(base));
+        if (wlpicker_multi_key(&a->pk, base, a->pbuf, card_rows_fit(a), ks, a->win.mods) != WLPICKER_NOTHING) {
+            a->win.redraw = true;
+            return;
+        }
+    }
     if (card_on(a) && card_files(a)) {                                  /* the card's list: Up / Down / PageUp / PageDown choose a row, Enter takes it */
-        if (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0)) {
+        if (wlpicker_arrow(&a->pk, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0)) {
             char base[PATH_MAX];
             base_dir(a, base, sizeof(base));
             if (wlpicker_key(&a->pk, base, a->pbuf, sizeof(a->pbuf), card_rows_fit(a), ks) == WLPICKER_OPEN)
@@ -1890,9 +1909,12 @@ static void edit_prompt(struct app *a, uint32_t ks, bool plain)
     } else {
         if (a->pfresh == 1 && plain && lm_keysym_to_utf8(ks, txt) > 0 && (txt[0] == '/' || txt[0] == '~'))
             a->pbuf[0] = 0;                                             /* typing a path over a suggested folder replaces it */
+        char was[sizeof(a->pbuf)];
+        memcpy(was, a->pbuf, sizeof(was));
         wltext_edit(&a->clip, a->pbuf, sizeof(a->pbuf), ks, a->win.mods);       /* a caret, a selection, the clipboard (wltext.h) */
         a->pfresh = 0;
-        wlpicker_typed(&a->pk);                                         /* (the list follows what is typed) */
+        if (strcmp(was, a->pbuf))                                       /* (not for Ctrl or Shift alone: the chosen row stays) */
+            wlpicker_typed(&a->pk);                                     /* (the list follows what is typed) */
     }
     a->win.redraw = true;
 }
@@ -2018,7 +2040,9 @@ static void card_press(struct app *a, uint32_t time_ms)
     if (rows) {
         char base[PATH_MAX];
         base_dir(a, base, sizeof(base));
-        if (wlpicker_press(&a->pk, base, a->pbuf, sizeof(a->pbuf), fx, ly, fw, rows, a->px, a->py, time_ms, (uint32_t)lm_metrics.double_click_ms) == WLPICKER_OPEN)
+        if (a->pk.multi && (a->win.mods & (LM_MOD_CTRL | LM_MOD_SHIFT)) && wlpicker_inside(fx, ly, fw, rows, a->px, a->py))
+            wlpicker_mark_click(&a->pk, base, a->pbuf, fx, ly, fw, rows, a->px, a->py, (a->win.mods & LM_MOD_SHIFT) != 0);
+        else if (wlpicker_press(&a->pk, base, a->pbuf, sizeof(a->pbuf), fx, ly, fw, rows, a->px, a->py, time_ms, (uint32_t)lm_metrics.double_click_ms) == WLPICKER_OPEN)
             prompt_accept(a);
     }
 }

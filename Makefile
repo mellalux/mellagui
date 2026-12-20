@@ -100,6 +100,8 @@ ASAN_OBJS := $(patsubst src/%.c,$(BUILD)/asan/%.o,$(COMP_SRCS))
 
 # Modules shared with the clients (no dependency on server code).
 CLIENT_COMMON_SRCS := src/wire.c src/protocol.c src/log.c src/loop.c src/font.c src/ttf.c src/keymap.c src/conf.c src/theme.c src/metrics.c src/clockfmt.c
+# what a program with an Open / Save as list (client/wlpicker.h) needs: the icons, the small pictures and the picture readers ($^ drops repeats)
+PICKER_OBJS = $(BUILD)/client/ficons.o $(BUILD)/client/fthumbs.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o
 CLIENT_COMMON_OBJS := $(patsubst src/%.c,$(BUILD)/src/%.o,$(CLIENT_COMMON_SRCS))
 
 TARGETS := $(BUILD)/mellagui $(BUILD)/mellagui-term $(BUILD)/mellagui-calc $(BUILD)/keymap-test $(BUILD)/logind-test $(BUILD)/gl-test $(BUILD)/screenoff-test \
@@ -235,7 +237,7 @@ $(BUILD)/mellagui-bluetooth: $(BUILD)/client/mellagui-bluetooth.o $(BUILD)/clien
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-cctv: $(BUILD)/client/mellagui-cctv.o $(BUILD)/client/cctvrec.o $(BUILD)/client/cctvctl.o $(BUILD)/client/cctvtalk.o $(BUILD)/client/cctvsounds.o $(BUILD)/client/cctvlapse.o $(BUILD)/client/meow.o $(BUILD)/client/audiocap.o $(BUILD)/client/cctvarch.o $(BUILD)/client/cctvalarm.o $(BUILD)/client/cctvlamp.o $(BUILD)/src/smartsun.o $(BUILD)/client/cctvpath.o $(BUILD)/client/cctvpeople.o $(BUILD)/client/cctvwho.o $(BUILD)/client/cctvperson.o $(BUILD)/client/faceid.o $(BUILD)/client/nn.o $(BUILD)/client/cctvconf.o $(BUILD)/client/cctvcast.o $(BUILD)/client/tvcast.o $(BUILD)/client/cctvfind.o $(BUILD)/client/cctvform.o $(BUILD)/client/wltext.o $(BUILD)/client/wlclip.o $(BUILD)/client/dvrip.o $(BUILD)/client/json.o $(BUILD)/client/ffpipe.o $(BUILD)/src/md5.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-cctv: $(BUILD)/client/mellagui-cctv.o $(BUILD)/client/cctvrec.o $(BUILD)/client/cctvctl.o $(BUILD)/client/cctvtalk.o $(BUILD)/client/cctvsounds.o $(BUILD)/client/cctvlapse.o $(BUILD)/client/meow.o $(BUILD)/client/audiocap.o $(BUILD)/client/cctvarch.o $(BUILD)/client/cctvalarm.o $(BUILD)/client/cctvlamp.o $(BUILD)/src/smartsun.o $(BUILD)/client/cctvpath.o $(BUILD)/client/cctvpeople.o $(BUILD)/client/cctvwho.o $(BUILD)/client/cctvperson.o $(BUILD)/client/faceid.o $(BUILD)/client/nn.o $(BUILD)/client/cctvconf.o $(BUILD)/client/cctvcast.o $(BUILD)/client/tvcast.o $(BUILD)/client/cctvfind.o $(BUILD)/client/cctvform.o $(BUILD)/client/wltext.o $(BUILD)/client/wlclip.o $(BUILD)/client/dvrip.o $(BUILD)/client/json.o $(BUILD)/client/ffpipe.o $(BUILD)/src/md5.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
@@ -283,15 +285,15 @@ $(BUILD)/mellagui-stocks: $(BUILD)/client/mellagui-stocks.o $(BUILD)/client/stoc
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-mail: $(BUILD)/client/mellagui-mail.o $(BUILD)/client/printers.o $(BUILD)/src/png.o $(BUILD)/src/sha256.o $(BUILD)/client/htmlview.o $(BUILD)/client/mailhtml.o $(BUILD)/client/mailcache.o $(BUILD)/client/mailbook.o $(BUILD)/client/feeds.o $(BUILD)/client/events.o $(BUILD)/client/mailwatch.o $(BUILD)/client/mailthread.o $(BUILD)/client/deskcard.o $(BUILD)/client/mailface.o $(BUILD)/client/mailedit.o $(BUILD)/src/jpegenc.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/imap.o $(BUILD)/client/mailnet.o $(BUILD)/client/smtp.o $(BUILD)/client/mailauto.o $(BUILD)/client/mailoauth.o $(BUILD)/client/wlarea.o $(BUILD)/client/mailmsg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-mail: $(BUILD)/client/mellagui-mail.o $(BUILD)/client/printers.o $(BUILD)/src/png.o $(BUILD)/src/sha256.o $(BUILD)/client/htmlview.o $(BUILD)/client/mailhtml.o $(BUILD)/client/mailcache.o $(BUILD)/client/mailbook.o $(BUILD)/client/feeds.o $(BUILD)/client/events.o $(BUILD)/client/mailwatch.o $(BUILD)/client/mailthread.o $(BUILD)/client/deskcard.o $(BUILD)/client/mailface.o $(BUILD)/client/mailedit.o $(BUILD)/src/jpegenc.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/imap.o $(BUILD)/client/mailnet.o $(BUILD)/client/smtp.o $(BUILD)/client/mailauto.o $(BUILD)/client/mailoauth.o $(BUILD)/client/wlarea.o $(BUILD)/client/mailmsg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -lresolv
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -lresolv -pthread -lm
 
-$(BUILD)/mellagui-music: $(BUILD)/client/mellagui-music.o $(BUILD)/client/deskcard.o $(BUILD)/client/musictags.o $(BUILD)/client/smbfs.o $(BUILD)/client/netstream.o $(BUILD)/client/sftp.o $(BUILD)/client/smb.o $(BUILD)/src/jpegenc.o $(BUILD)/client/tvplay.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-music: $(BUILD)/client/mellagui-music.o $(BUILD)/client/deskcard.o $(BUILD)/client/musictags.o $(BUILD)/client/smbfs.o $(BUILD)/client/netstream.o $(BUILD)/client/sftp.o $(BUILD)/client/smb.o $(BUILD)/src/jpegenc.o $(BUILD)/client/tvplay.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-photos: $(BUILD)/client/mellagui-photos.o $(BUILD)/client/photothumb.o $(BUILD)/client/photofaces.o $(BUILD)/client/osmtiles.o $(BUILD)/client/faceid.o $(BUILD)/client/nn.o $(BUILD)/client/cctvpeople.o $(BUILD)/src/exif.o $(BUILD)/src/jpegenc.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-photos: $(BUILD)/client/mellagui-photos.o $(BUILD)/client/photothumb.o $(BUILD)/client/photofaces.o $(BUILD)/client/osmtiles.o $(BUILD)/client/faceid.o $(BUILD)/client/nn.o $(BUILD)/client/cctvpeople.o $(BUILD)/src/exif.o $(BUILD)/src/jpegenc.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
@@ -303,7 +305,7 @@ $(BUILD)/mellagui-tetris: $(BUILD)/client/mellagui-tetris.o $(BUILD)/src/wlc.o $
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-hop: $(BUILD)/client/mellagui-hop.o $(BUILD)/client/hop.o $(BUILD)/client/hopsound.o $(BUILD)/client/hopedit.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-hop: $(BUILD)/client/mellagui-hop.o $(BUILD)/client/hop.o $(BUILD)/client/hopsound.o $(BUILD)/client/hopedit.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
@@ -311,7 +313,7 @@ $(BUILD)/mellagui-rooftop: $(BUILD)/client/mellagui-rooftop.o $(BUILD)/client/ro
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-blocks: $(BUILD)/client/mellagui-blocks.o $(BUILD)/client/blocks.o $(BUILD)/client/blocksview.o $(BUILD)/client/blockspets.o $(BUILD)/client/blocksmobs.o $(BUILD)/client/blockspath.o $(BUILD)/client/blocksbuild.o $(BUILD)/client/blockshero.o $(BUILD)/client/matrixcat.o $(BUILD)/client/matrixturtle.o $(BUILD)/src/smartsun.o $(BUILD)/src/gamesound.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-blocks: $(BUILD)/client/mellagui-blocks.o $(BUILD)/client/blocks.o $(BUILD)/client/blocksview.o $(BUILD)/client/blockspets.o $(BUILD)/client/blocksmobs.o $(BUILD)/client/blockspath.o $(BUILD)/client/blocksbuild.o $(BUILD)/client/blockshero.o $(BUILD)/client/matrixcat.o $(BUILD)/client/matrixturtle.o $(BUILD)/src/smartsun.o $(BUILD)/src/gamesound.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
@@ -323,7 +325,7 @@ $(BUILD)/mellagui-draughts: $(BUILD)/client/mellagui-draughts.o $(BUILD)/client/
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-synth: $(BUILD)/client/mellagui-synth.o $(BUILD)/client/synth.o $(BUILD)/client/sf2.o $(BUILD)/client/midi.o $(BUILD)/client/song.o $(BUILD)/client/lesson.o $(BUILD)/client/wltext.o $(BUILD)/client/wlclip.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-synth: $(BUILD)/client/mellagui-synth.o $(BUILD)/client/synth.o $(BUILD)/client/sf2.o $(BUILD)/client/midi.o $(BUILD)/client/song.o $(BUILD)/client/lesson.o $(BUILD)/client/wltext.o $(BUILD)/client/wlclip.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread -lpthread -lm
 
@@ -339,11 +341,11 @@ $(BUILD)/mellagui-equalizer: $(BUILD)/client/mellagui-equalizer.o $(BUILD)/clien
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-paint: $(BUILD)/client/mellagui-paint.o $(BUILD)/client/imgwrite.o $(BUILD)/client/gifframes.o $(BUILD)/client/fontread.o $(BUILD)/client/arcio.o $(BUILD)/client/archread.o $(BUILD)/client/decomp.o $(BUILD)/client/zstddec.o $(BUILD)/client/deflate.o $(BUILD)/src/jpegenc.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-paint: $(BUILD)/client/mellagui-paint.o $(BUILD)/client/imgwrite.o $(BUILD)/client/gifframes.o $(BUILD)/client/fontread.o $(BUILD)/client/arcio.o $(BUILD)/client/archread.o $(BUILD)/client/decomp.o $(BUILD)/client/zstddec.o $(BUILD)/client/deflate.o $(BUILD)/src/jpegenc.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread -lm
 
-$(BUILD)/mellagui-archive: $(BUILD)/client/mellagui-archive.o $(BUILD)/client/arcio.o $(BUILD)/client/archread.o $(BUILD)/client/decomp.o $(BUILD)/client/zstddec.o $(BUILD)/client/deflate.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-archive: $(BUILD)/client/mellagui-archive.o $(BUILD)/client/arcio.o $(BUILD)/client/archread.o $(BUILD)/client/decomp.o $(BUILD)/client/zstddec.o $(BUILD)/client/deflate.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
@@ -375,28 +377,28 @@ $(BUILD)/mellagui-run: $(BUILD)/client/mellagui-run.o $(BUILD)/client/wlclip.o $
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-settings: $(BUILD)/client/mellagui-settings.o $(BUILD)/client/printers.o $(BUILD)/client/aiconf.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/client/settingshelp.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-settings: $(BUILD)/client/mellagui-settings.o $(BUILD)/client/printers.o $(BUILD)/client/aiconf.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/client/settingshelp.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread -lm
 
 $(BUILD)/mellagui-files: $(BUILD)/client/mellagui-files.o $(BUILD)/client/fplaces.o $(BUILD)/client/fsearch.o $(BUILD)/client/termpanel.o $(BUILD)/client/termcore.o $(BUILD)/client/ficons.o $(BUILD)/client/fthumbs.o $(BUILD)/client/json.o $(BUILD)/client/yamltree.o $(BUILD)/client/xmltree.o $(BUILD)/client/tomltree.o $(BUILD)/client/initree.o $(BUILD)/client/sqliteread.o $(BUILD)/client/parquet.o $(BUILD)/client/zstddec.o $(BUILD)/client/xlsxread.o $(BUILD)/client/archread.o $(BUILD)/client/decomp.o $(BUILD)/client/certread.o $(BUILD)/client/fontread.o $(BUILD)/client/elfread.o $(BUILD)/client/dataread.o $(BUILD)/client/pdfread.o $(BUILD)/src/sha256.o $(BUILD)/client/syntax.o $(BUILD)/client/mdview.o $(BUILD)/client/ffdec.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/exif.o $(BUILD)/src/jpeg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/client/smb.o $(BUILD)/client/sftp.o $(BUILD)/client/netstream.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-edit: $(BUILD)/client/mellagui-edit.o $(BUILD)/client/syntax.o $(BUILD)/client/mdview.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-edit: $(BUILD)/client/mellagui-edit.o $(BUILD)/client/syntax.o $(BUILD)/client/mdview.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread -lm
 
 $(BUILD)/mellagui-notify: $(BUILD)/client/mellagui-notify.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-pdf: $(BUILD)/client/mellagui-pdf.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/exif.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
-	$(CC) $(LDFLAGS) -o $@ $^ -lm
+$(BUILD)/mellagui-pdf: $(BUILD)/client/mellagui-pdf.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/exif.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $^ -lm -pthread -lm
 
-$(BUILD)/mellagui-view: $(BUILD)/client/mellagui-view.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/exif.o $(BUILD)/src/h264dec.o $(BUILD)/src/h264.o $(BUILD)/client/ffdec.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/mp4read.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(BUILD)/src/png.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-view: $(BUILD)/client/mellagui-view.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/exif.o $(BUILD)/src/h264dec.o $(BUILD)/src/h264.o $(BUILD)/client/ffdec.o $(BUILD)/client/ffaudio.o $(BUILD)/client/ffpipe.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/mp4read.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(BUILD)/src/png.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread -lm
 
 $(BUILD)/mellagui-cam: $(BUILD)/client/mellagui-cam.o $(BUILD)/client/camfx.o $(BUILD)/client/facedet.o $(BUILD)/client/camsound.o $(BUILD)/client/audiocap.o $(BUILD)/src/jpegenc.o $(BUILD)/src/mp4.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/src/png.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(BUILD)/client/ffpipe.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)

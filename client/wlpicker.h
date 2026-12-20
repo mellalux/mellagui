@@ -47,6 +47,7 @@
 #include "theme.h"
 #include "uikit.h"
 #include "util.h"
+#include "wlpop.h"
 #include "wltext.h"
 #include "wlwin.h"
 
@@ -57,8 +58,6 @@
 #define WLPICKER_CELL_H 96
 #define WLPICKER_ICON 68
 #define WLPICKER_SMALL 20
-#define WLPICKER_POP 360                /* the big picture under a resting pointer: its largest side ... */
-#define WLPICKER_POP_MS 300             /* ... and how long the pointer has to rest */
 #define WLPICKER_MAX_ENTRIES 4000
 
 struct wlpicker_ent {
@@ -80,12 +79,7 @@ struct wlpicker {
     bool multi;                         /* several files may be marked: wlpicker_mark_click / wlpicker_extend; a plain click forgets the marks */
     bool grid;                          /* big icons instead of rows */
     int cols, vis;                      /* as painted: items in a line, lines that show (`top` is the first item of a line) */
-    double px, py;                      /* the pointer, as painted */
-    char pop[PATH_MAX];                 /* the picture under the pointer ("" none), since when, and whether it shows big */
-    int64_t pop_since;
-    time_t pop_mtime;
-    off_t pop_size;
-    bool popped;
+    struct wlpop pop;                   /* the pointer resting on a picture */
 };
 
 enum { WLPICKER_NOTHING = 0, WLPICKER_MOVED = 1, WLPICKER_OPEN = 2 };     /* what a click or a key did: nothing / changed the field / a file was taken */
@@ -93,12 +87,7 @@ enum { WLPICKER_NOTHING = 0, WLPICKER_MOVED = 1, WLPICKER_OPEN = 2 };     /* wha
 /* A file name of a picture the programs can open (png jpg gif bmp webp svg ppm ... ico): a `want` for the programs that pick pictures. */
 static inline bool wlpicker_picture(const char *name)
 {
-    static const char *const ext[] = { ".png", ".jpg", ".jpeg", ".jpe", ".gif", ".bmp", ".webp", ".svg", ".ppm", ".pgm", ".pbm", ".pnm", ".tif", ".tiff", ".tga", ".ico" };
-    const char *dot = strrchr(name, '.');
-    for (size_t k = 0; dot && k < sizeof(ext) / sizeof(ext[0]); k++)
-        if (!strcasecmp(dot, ext[k]))
-            return true;
-    return false;
+    return wlpop_picture(name);
 }
 
 /* The view is one setting for every program: "view=icons" in picker.conf. */
@@ -154,7 +143,7 @@ static inline void wlpicker_reset(struct wlpicker *p)
     p->top = 0;
     p->sb_drag = -1;
     p->dir[0] = 0;
-    p->pop[0] = 0;
+    p->pop.path[0] = 0;
     wlpicker_view_load(p);                                                      /* (another program may have changed it) */
 }
 
@@ -598,61 +587,6 @@ static inline const uint32_t *wlpicker_face(struct wlpicker *p, int e, int P)
     return wlpicker_icon(c ? c->name : "..", !c || c->dir, P);
 }
 
-static inline int64_t wlpicker_now(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-
-/* What the window has to wait for: small pictures on their way, and the pointer resting on a picture. */
-static inline int wlpicker_tick(void *arg)
-{
-    struct wlpicker *p = arg;
-    if (fthumb_fresh())
-        return 0;
-    if (p->pop[0] && !p->popped) {
-        int64_t left = p->pop_since + WLPICKER_POP_MS - wlpicker_now();
-        if (left <= 0)
-            return 0;
-        return fthumb_busy() && left > 40 ? 40 : (int)left;
-    }
-    return fthumb_busy() ? 40 : -1;
-}
-
-/* The big picture beside the pointer, over whatever the card and the program have painted. */
-static inline void wlpicker_pop(struct wlwin *w, void *arg)
-{
-    struct wlpicker *p = arg;
-    if (!p->pop[0] || wlpicker_now() - p->pop_since < WLPICKER_POP_MS)
-        return;
-    p->popped = true;
-    int x0 = 0, y0 = 0, wd = w->bw, ht = w->bh;                                 /* where there is room: the card's own window, else ours */
-    if (w->cur_pane >= 0) {
-        x0 = w->pane[w->cur_pane].x;
-        y0 = w->pane[w->cur_pane].y;
-        wd = w->pane[w->cur_pane].w;
-        ht = w->pane[w->cur_pane].h;
-    }
-    int P = WLPICKER_POP;
-    P = P > wd - 16 ? wd - 16 : P;
-    P = P > ht - 16 ? ht - 16 : P;
-    if (P < 80)
-        return;
-    const uint32_t *big = fthumb_get(p->pop, p->pop_mtime, p->pop_size, P);
-    if (!big)
-        return;                                                                 /* (not made yet: the next tick brings it) */
-    int x = (int)p->px + 24, y = (int)p->py - P / 2;
-    if (x + P > x0 + wd - 6)
-        x = (int)p->px - 24 - P;
-    x = x < x0 + 6 ? x0 + 6 : x;
-    y = y > y0 + ht - P - 6 ? y0 + ht - P - 6 : y;
-    y = y < y0 + 6 ? y0 + 6 : y;
-    wlwin_round_fill(w, x - 1, y - 1, P + 2, P + 2, 12, lm_theme.accent);
-    wlwin_round_fill(w, x, y, P, P, 11, lm_theme.background);
-    wlwin_blit_px_over(w, x, y, big, P, P, P);
-}
-
 static inline void wlpicker_paint(struct wlwin *w, struct wlpicker *p, const char *base, const char *field, int x, int y, int wd, int rows,
                                   double px, double py, bool has_pointer)
 {
@@ -717,22 +651,7 @@ static inline void wlpicker_paint(struct wlwin *w, struct wlpicker *p, const cha
     int e = over_at >= 0 && !on_button ? idx[over_at] : -1;
     if (e >= 0 && !p->ent[e].dir && p->sb_drag < 0 && wlpicker_picture(p->ent[e].name))
         snprintf(path, sizeof(path), "%.*s/%.255s", PATH_MAX - 258, p->dir, p->ent[e].name);
-    if (strcmp(path, p->pop)) {
-        snprintf(p->pop, sizeof(p->pop), "%s", path);
-        p->pop_since = wlpicker_now();
-        p->popped = false;
-    }
-    if (path[0]) {
-        p->pop_mtime = p->ent[e].mtime;
-        p->pop_size = p->ent[e].size;
-    }
-    p->px = px;
-    p->py = py;
-    w->over.paint = wlpicker_pop;
-    w->over.tick = wlpicker_tick;
-    w->over.arg = p;
-    w->over.inx = w->inx;
-    w->over.iny = w->iny;
+    wlpop_aim(w, &p->pop, path, path[0] ? p->ent[e].mtime : 0, path[0] ? p->ent[e].size : 0, (int)px, (int)py);
 }
 
 /* ---- the pointer ---- */
@@ -787,7 +706,7 @@ static inline int wlpicker_press(struct wlpicker *p, const char *base, char *fie
 static inline bool wlpicker_motion(struct wlpicker *p, const char *base, const char *field, int y, int rows, double py)
 {
     if (p->sb_drag < 0 || rows <= 0)
-        return p->pop[0] != 0;
+        return p->pop.path[0] != 0;
     int idx[WLPICKER_MAX_ENTRIES + 1];
     int n = wlpicker_list(p, base, field, idx, WLPICKER_MAX_ENTRIES), ty, th;
     if (wlpicker_thumb(p, y, rows, n, &ty, &th)) {

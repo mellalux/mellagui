@@ -50237,8 +50237,17 @@ class TestCctv(Base):
         kept = os.path.join(self.dir, 'cctv-lamp-Yard')
         self.saved = os.path.join(self.dir, 'saved')
 
+        cards = os.path.join(self.dir, 'cards')                             # a stand-in for mellagui-notify
+        notifier = os.path.join(self.dir, 'notifier')
+        with open(notifier, 'w') as f:
+            f.write('#!/bin/sh\necho "$1: $2" >> %s\n' % cards)
+        os.chmod(notifier, 0o700)
+
+        def told():
+            return open(cards).read().splitlines() if os.path.exists(cards) else []
+
         def watcher(sun):
-            env = dict(os.environ, MELLAGUI_CCTV_CONF=os.path.join(self.dir, 'cctv.conf'), MELLAGUI_CCTV_NOTIFY='none',
+            env = dict(os.environ, MELLAGUI_CCTV_CONF=os.path.join(self.dir, 'cctv.conf'), MELLAGUI_CCTV_NOTIFY=notifier,
                        MELLAGUI_CCTV_QUIET_MS='1500', MELLAGUI_SMART_SUN=sun, MELLAGUI_CCTV_DIR=self.saved)
             env.pop('WAYLAND_DISPLAY', None)
             n = len(self.lines(log, 'subscribe'))
@@ -50275,6 +50284,7 @@ class TestCctv(Base):
         alarm('appEventHumanDetectAlarm')
         wait(lambda: modes() == ['KeepOpen'])
         self.assertTrue(os.path.exists(kept))
+        wait(lambda: told() == ['Camera Yard: Lamp switched on for a person'])
         wait(lambda: modes() == ['KeepOpen', 'Close'])                      # quiet again
         wait(lambda: not os.path.exists(kept))
         alarm('appEventHumanDetectAlarm')

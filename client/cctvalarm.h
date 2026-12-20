@@ -14,7 +14,8 @@
  * quiet, `after` when there has been none for CCTV_QUIET_MS ($MELLAGUI_CCTV_QUIET_MS) - also when the watcher ends in between.
  *
  * With `lamp` the camera's own lamp is on (cctvlamp.h) when the camera reports a PERSON at night (sunset to sunrise) and until CCTV_QUIET_MS after the
- * last such report; then it is as it was before.
+ * last such report; then it is as it was before. A card says that it was switched on, or that it could
+ * not be.
  *
  * A camera can have a PATH (cctvpath.h), kept as `path=X1,Y1,...,X4,Y4`, with actions of its own for each way along it: `leave` / `arrive` (a card),
  * `leave-sound=S` / `arrive-sound=S` and `leave-scene=ID` / `arrive-scene=ID`. While one of them is wanted the watcher watches the camera's small stream

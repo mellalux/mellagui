@@ -35154,7 +35154,7 @@ class TestSynth(Base):
         os.mkfifo(fifo)
         p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
-                                      MELLAGUI_SYNTH_MIDI=fifo, MELLAGUI_SYNTH_SF2='none'))
+                                      MELLAGUI_SYNTH_MIDI=fifo, MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
         self.down([])
@@ -35190,7 +35190,7 @@ class TestSynth(Base):
         self.dump = os.path.join(d, 'dump')
         p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
-                                      MELLAGUI_SYNTH_SF2='none'))
+                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
         self.line('lcd', 'view=0 cat=17 voice=-1')                 # no font: the program's own E-Piano
@@ -35234,7 +35234,7 @@ class TestSynth(Base):
         self.dump = os.path.join(d, 'dump')
         p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
-                                      MELLAGUI_SYNTH_SF2='none'))
+                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
 
@@ -35283,6 +35283,32 @@ class TestSynth(Base):
         pull(x + 3, hand()[1] + 8, x + 3, y + 8)                    # and back: it is as before
         settles(lambda: hand()[1] == y and panel() == first)
 
+    def test_own_midi_files_are_listed_after_the_songs(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        os.mkdir(os.path.join(d, 'songs'))
+        track = bytes([0, 0x90, 60, 90, 0x60, 0x80, 60, 0, 0, 0xff, 0x2f, 0])
+        with open(os.path.join(d, 'songs', 'My tune.mid'), 'wb') as f:
+            f.write(b'MThd' + struct.pack('>IHHH', 6, 0, 1, 96) + b'MTrk' + struct.pack('>I', len(track)) + track)
+        self.dump = os.path.join(d, 'dump')
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+
+        def click(i):
+            at = self.line('button %d' % i, 'button').split()
+            ctl.click(w['x'] + int(at[2]), w['y'] + int(at[3]))
+
+        click(6)                                                    # SONG
+        self.line('lcd', 'view=1')
+        click(5)                                                    # + with no song: the first
+        self.line('lesson', 'song=0 ')
+        click(4)                                                    # - from the first: round to the folder's file
+        self.line('lesson', 'song=17 ')
+
     def test_a_song_waits_for_its_keys(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
@@ -35291,7 +35317,7 @@ class TestSynth(Base):
         os.mkfifo(fifo)
         p = subprocess.Popen([self.EXE, '--song', '0', '--mode', 'wait'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
-                                      MELLAGUI_SYNTH_MIDI=fifo, MELLAGUI_SYNTH_SF2='none'))
+                                      MELLAGUI_SYNTH_MIDI=fifo, MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
         self.line('lesson', 'running=0')

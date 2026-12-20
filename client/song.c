@@ -44,6 +44,31 @@ static const struct { const char *name; int bpm; const char *right, *left; const
     { "Traumerei (Schumann)", 0, NULL, NULL, g_traumerei, COUNT(g_traumerei), g_traumerei_beats, COUNT(g_traumerei_beats) },
     { "Rondo alla Turca (Mozart)", 0, NULL, NULL, g_turca, COUNT(g_turca), g_turca_beats, COUNT(g_turca_beats) },
     { "The Entertainer (Joplin)", 0, NULL, NULL, g_entertainer, COUNT(g_entertainer), g_entertainer_beats, COUNT(g_entertainer_beats) },
+    /* pop-style practice pieces written for this program (common chord progressions, tunes of their own) */
+    { "Summer Road (practice pop)", 96,
+      "E4:1 G4:1 G4:1.5 E4:.5 D4:1 G4:1 G4:2 C4:1 E4:1 A4:1.5 G4:.5 F4:2 R:2 "
+      "E4:1 G4:1 C5:1.5 B4:.5 A4:1 G4:1 D4:2 C4:1 E4:1 A4:1 C5:1 A4:1 G4:1 F4:2 "
+      "A4:.5 A4:.5 A4:1 G4:1 F4:1 G4:1.5 D4:.5 D4:2 E4:.5 E4:.5 E4:1 G4:1 C5:1 C5:1.5 A4:.5 A4:2 "
+      "A4:.5 A4:.5 A4:1 C5:1 A4:1 B4:1 G4:1 D4:1 G4:1 E4:2 D4:1 C4:1 C4:4",
+      "C3+E3+G3:4 D3+G3+B3:4 C3+E3+A3:4 C3+F3+A3:4 C3+E3+G3:4 D3+G3+B3:4 C3+E3+A3:4 C3+F3+A3:4 C3+F3+A3:4 D3+G3+B3:4 C3+E3+G3:4 C3+E3+A3:4 C3+F3+A3:4 D3+G3+B3:4 C3+E3+G3:4 C3+E3+G3:4", NULL, 0, NULL, 0 },
+    { "Night Lights (practice pop)", 84,
+      "A4:1.5 B4:.5 C5:1 A4:1 A4:1.5 G4:.5 F4:2 E4:1 G4:1 C5:1 B4:1 B4:3 R:1 "
+      "A4:1.5 B4:.5 C5:1 E5:1 C5:1.5 A4:.5 A4:2 G4:1 E4:1 G4:1 C5:1 D5:2 B4:2 "
+      "R:.5 E4:.5 A4:.5 B4:.5 C5:1 B4:1 A4:.5 A4:.5 G4:.5 F4:.5 F4:2 R:.5 E4:.5 G4:.5 A4:.5 G4:1 E4:1 D4:1 G4:1 B4:2 "
+      "C5:1 B4:1 A4:1 E4:1 F4:1 G4:1 A4:2 G4:1 E4:1 C4:1 E4:1 D4:1 B4:1 A4:2",
+      "C3+E3+A3:2 C3+E3+A3:2 C3+F3+A3:2 C3+F3+A3:2 C3+E3+G3:2 C3+E3+G3:2 D3+G3+B3:2 D3+G3+B3:2 C3+E3+A3:2 C3+E3+A3:2 C3+F3+A3:2 C3+F3+A3:2 C3+E3+G3:2 C3+E3+G3:2 D3+G3+B3:2 D3+G3+B3:2 C3+E3+A3:2 C3+E3+A3:2 C3+F3+A3:2 C3+F3+A3:2 C3+E3+G3:2 C3+E3+G3:2 D3+G3+B3:2 D3+G3+B3:2 C3+E3+A3:2 C3+E3+A3:2 C3+F3+A3:2 C3+F3+A3:2 C3+E3+G3:2 C3+E3+G3:2 D3+G3+B3:2 D3+G3+B3:2", NULL, 0, NULL, 0 },
+    { "Old Radio (practice pop)", 112,
+      "G4:.5 G4:.5 E4:1 G4:1 C5:1 A4:1.5 G4:.5 E4:2 F4:.5 F4:.5 A4:1 C5:1 A4:1 B4:1 A4:1 G4:2 "
+      "G4:.5 G4:.5 E4:1 G4:1 C5:1 E5:1.5 D5:.5 C5:2 A4:1 C5:1 A4:1 F4:1 G4:3 R:1 "
+      "E4:1.5 F4:.5 G4:1 E4:1 A4:1.5 B4:.5 C5:2 F4:1.5 G4:.5 A4:1 F4:1 G4:1.5 A4:.5 B4:2 "
+      "C5:1 B4:.5 A4:.5 G4:1 E4:1 A4:1 G4:.5 F4:.5 E4:1 C4:1 F4:1 A4:1 G4:1 B4:1 C5:4",
+      "C3:1 C3+E3+G3:1 C3:1 C3+E3+G3:1 A3:1 C3+E3+A3:1 A3:1 C3+E3+A3:1 F3:1 C3+F3+A3:1 F3:1 C3+F3+A3:1 G3:1 D3+G3+B3:1 G3:1 D3+G3+B3:1 C3:1 C3+E3+G3:1 C3:1 C3+E3+G3:1 A3:1 C3+E3+A3:1 A3:1 C3+E3+A3:1 F3:1 C3+F3+A3:1 F3:1 C3+F3+A3:1 G3:1 D3+G3+B3:1 G3:1 D3+G3+B3:1 C3:1 C3+E3+G3:1 C3:1 C3+E3+G3:1 A3:1 C3+E3+A3:1 A3:1 C3+E3+A3:1 F3:1 C3+F3+A3:1 F3:1 C3+F3+A3:1 G3:1 D3+G3+B3:1 G3:1 D3+G3+B3:1 C3:1 C3+E3+G3:1 C3:1 C3+E3+G3:1 A3:1 C3+E3+A3:1 A3:1 C3+E3+A3:1 F3:1 C3+F3+A3:1 F3:1 C3+F3+A3:1 G3:1 D3+G3+B3:1 G3:1 D3+G3+B3:1", NULL, 0, NULL, 0 },
+    { "Snow Day (practice pop)", 118,
+      "R:1 E4:.5 G4:.5 C5:1 G4:1 R:1 E4:.5 A4:.5 C5:1.5 A4:.5 R:1 F4:.5 A4:.5 D5:1 A4:1 B4:1.5 A4:1.5 G4:1 "
+      "E5:1 D5:.5 C5:.5 R:.5 G4:1.5 C5:1 B4:.5 A4:.5 R:.5 E4:1.5 D4:.5 F4:.5 A4:.5 D5:.5 C5:1 A4:1 B4:2 R:2 "
+      "G4:1.5 G4:1.5 E4:1 A4:1.5 A4:1.5 E4:1 F4:1.5 F4:1.5 A4:1 G4:1.5 B4:1.5 D5:1 "
+      "E5:1.5 D5:1.5 C5:1 C5:1.5 B4:1.5 A4:1 A4:.5 A4:.5 D5:1 C5:1 A4:1 B4:1 D5:1 C5:2",
+      "C3+E3+G3:1.5 C3+E3+G3:1.5 C3+E3+G3:1 C3+E3+A3:1.5 C3+E3+A3:1.5 C3+E3+A3:1 D3+F3+A3:1.5 D3+F3+A3:1.5 D3+F3+A3:1 D3+G3+B3:1.5 D3+G3+B3:1.5 D3+G3+B3:1 C3+E3+G3:1.5 C3+E3+G3:1.5 C3+E3+G3:1 C3+E3+A3:1.5 C3+E3+A3:1.5 C3+E3+A3:1 D3+F3+A3:1.5 D3+F3+A3:1.5 D3+F3+A3:1 D3+G3+B3:1.5 D3+G3+B3:1.5 D3+G3+B3:1 C3+E3+G3:1.5 C3+E3+G3:1.5 C3+E3+G3:1 C3+E3+A3:1.5 C3+E3+A3:1.5 C3+E3+A3:1 D3+F3+A3:1.5 D3+F3+A3:1.5 D3+F3+A3:1 D3+G3+B3:1.5 D3+G3+B3:1.5 D3+G3+B3:1 C3+E3+G3:1.5 C3+E3+G3:1.5 C3+E3+G3:1 C3+E3+A3:1.5 C3+E3+A3:1.5 C3+E3+A3:1 D3+F3+A3:1.5 D3+F3+A3:1.5 D3+F3+A3:1 D3+G3+B3:1.5 D3+G3+B3:1.5 D3+G3+B3:1", NULL, 0, NULL, 0 },
 };
 #define N_BUILTIN ((int)(sizeof(g_builtin) / sizeof(g_builtin[0])))
 

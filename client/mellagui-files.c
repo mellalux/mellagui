@@ -405,6 +405,12 @@ struct app {
     int rep_npaths, rep_pane;
     char rep_target[PATH_MAX];
     bool help;
+    struct {                            /* the selection frame: a press beside the names, then a drag (band_*) */
+        bool armed, on;                 /* the button is down there / the pointer has moved: the frame is up */
+        bool *base;                     /* the marks the frame is added to (Ctrl or Shift held at the press; NULL: none) */
+        int pane, n;                    /* ... its pane and how many entries that had */
+        int x, y;                       /* where it started; y counts from the top of the whole list, so it stays when the list scrolls */
+    } band;
     struct wlpop pop;                   /* the pointer resting on a picture shows it big */
     enum prompt prompt;
     int menu_kind;                      /* the right-click menu that is showing: 0 none / the prompt's field, 1 a file's, 2 an empty place's, 3 a Markdown page's */
@@ -6735,6 +6741,114 @@ static bool item_rect(const struct app *a, int idx, int row, struct lm_rect *r)
     return true;
 }
 
+/* ---- the selection frame ---- */
+
+/* How far pane idx is scrolled, in pixels. */
+static int band_scroll(const struct app *a, int idx, const struct grid *g)
+{
+    return a->pane[idx].top / LM_MAX(g->cols, 1) * g->ch;
+}
+
+/* Is (x, y) on the row's picture or name (what is carried by a drag), rather than on the empty room of the row or the cell? */
+static bool band_on_name(const struct app *a, int idx, int row, int x)
+{
+    struct grid g = grid_of(a, idx);
+    struct lm_rect r;
+    if (!item_rect(a, idx, row, &r))
+        return false;
+    if (a->pane[idx].view == VIEW_ICONS)
+        return x >= r.x + 10 && x < r.x + r.w - 10;
+    const struct entry *e = row_entry(&a->pane[idx], row);
+    int text = e ? lm_font_text_width(a->pane[idx].found ? base_of(e->name) : e->name) + 34 : 0;
+    return x < g.x + LM_MAX(text, 120);                                 /* (a short name still has room to be taken hold of) */
+}
+
+static void band_arm(struct app *a, int idx, int x, int y)
+{
+    struct pane *p = &a->pane[idx];
+    struct grid g = grid_of(a, idx);
+    free(a->band.base);
+    a->band.base = NULL;
+    a->band.armed = true;
+    a->band.on = false;
+    a->band.pane = idx;
+    a->band.n = p->n;
+    a->band.x = x;
+    a->band.y = y + band_scroll(a, idx, &g);
+    if ((a->win.mods & (LM_MOD_CTRL | LM_MOD_SHIFT)) && (a->band.base = calloc((size_t)LM_MAX(p->n, 1), sizeof(bool))))
+        for (int i = 0; i < p->n; i++)
+            a->band.base[i] = p->e[i].marked;
+}
+
+static void band_end(struct app *a)
+{
+    free(a->band.base);
+    a->band.base = NULL;
+    a->band.armed = a->band.on = false;
+}
+
+/* The files the frame touches are the marked ones (and those marked before it, with Ctrl or Shift). */
+static void band_update(struct app *a)
+{
+    if (!a->band.on)
+        return;
+    int idx = a->band.pane;
+    struct pane *p = &a->pane[idx];
+    if (p->n != a->band.n || a->prompt != P_NONE) {                     /* (the folder was read again under it) */
+        band_end(a);
+        return;
+    }
+    struct grid g = grid_of(a, idx);
+    int sc = band_scroll(a, idx, &g), top = list_top();
+    int x0 = LM_MIN(a->band.x, (int)a->px), x1 = LM_MAX(a->band.x, (int)a->px);
+    int y0 = LM_MIN(a->band.y, (int)a->py + sc), y1 = LM_MAX(a->band.y, (int)a->py + sc);
+    int inset = p->view == VIEW_ICONS ? 6 : 0;                          /* (a cell's edge is not yet the file) */
+    for (int i = 0; i < p->n; i++)
+        p->e[i].marked = a->band.base && a->band.base[i];
+    for (int r = 0; r < rows(p); r++) {
+        struct entry *e = row_entry_rw(p, r);
+        int cx = g.x + r % g.cols * g.cw, cy = top + r / g.cols * g.ch;
+        if (e && x1 >= cx + inset && x0 < cx + g.cw - inset && y1 >= cy + inset && y0 < cy + g.ch - inset)
+            e->marked = true;
+    }
+}
+
+/* The pointer moved with the button down. */
+static void band_motion(struct app *a)
+{
+    int idx = a->band.pane;
+    struct pane *p = &a->pane[idx];
+    struct grid g = grid_of(a, idx);
+    int dx = (int)a->px - a->band.x, dy = (int)a->py + band_scroll(a, idx, &g) - a->band.y;
+    if (!a->band.on && dx * dx + dy * dy < 36)
+        return;
+    a->band.on = true;
+    if (a->py < list_top() && p->top > 0)                               /* past the list's edge: it scrolls a line */
+        grid_scroll_to(p, &g, p->top / g.cols - 1);
+    else if (a->py >= a->win.bh - bottom_h(a))
+        grid_scroll_to(p, &g, p->top / g.cols + 1);
+    band_update(a);
+}
+
+static void band_paint(struct wlwin *w, struct app *a)
+{
+    if (!a->band.on)
+        return;
+    band_update(a);                                                     /* (the wheel may have scrolled the list) */
+    if (!a->band.on)
+        return;
+    int idx = a->band.pane, px0, pw;
+    struct grid g = grid_of(a, idx);
+    pane_rect(a, idx, &px0, &pw);
+    int top = list_top(), bottom = w->bh - bottom_h(a), sy = a->band.y - band_scroll(a, idx, &g);
+    int x0 = LM_CLAMP(LM_MIN(a->band.x, (int)a->px), px0, px0 + pw - 1), x1 = LM_CLAMP(LM_MAX(a->band.x, (int)a->px), px0, px0 + pw - 1);
+    int y0 = LM_CLAMP(LM_MIN(sy, (int)a->py), top, bottom - 1), y1 = LM_CLAMP(LM_MAX(sy, (int)a->py), top, bottom - 1);
+    wlwin_fill(w, x0, y0, x1 - x0 + 1, 1, lm_theme.accent);
+    wlwin_fill(w, x0, y1, x1 - x0 + 1, 1, lm_theme.accent);
+    wlwin_fill(w, x0, y0, 1, y1 - y0 + 1, lm_theme.accent);
+    wlwin_fill(w, x1, y0, 1, y1 - y0 + 1, lm_theme.accent);
+}
+
 /* The row of pane `idx` at (x, y), -1 for none. */
 static int row_at(const struct app *a, int idx, int x, int y)
 {
@@ -9465,6 +9579,7 @@ static void paint_help(struct wlwin *w)
         "Ctrl+click        mark or unmark a file",
         "Shift+click       mark a run of files (Shift+arrows too)",
         "Ctrl+A, Esc       mark all, forget the marks",
+        "Drag              a frame around files (start beside the names; Ctrl adds)",
         "F2                rename the file under the cursor",
         "F3 / Ctrl+Q       preview of the file under the cursor in the other pane",
         "F4                edit a text file",
@@ -9679,7 +9794,7 @@ static void pop_aim(struct wlwin *w, struct app *a)
     time_t mtime = 0;
     off_t size = 0;
     int x = (int)a->px, y = (int)a->py;
-    if (w->pointer_in && a->prompt == P_NONE && !a->help && !a->drag_armed && !(term_h(a) && y >= term_y(a))) {
+    if (w->pointer_in && a->prompt == P_NONE && !a->help && !a->drag_armed && !a->band.on && !(term_h(a) && y >= term_y(a))) {
         int i = pane_at(a, x);
         struct pane *p = &a->pane[i];
         int row = (a->dual && !two_columns(a) && i != a->act) || pane_is_preview(a, i) || p->sb_drag || is_net(p->cwd) ? -1 : row_at(a, i, x, y);
@@ -9728,6 +9843,7 @@ static void paint(struct wlwin *w)
     for (int i = 0; i < 2 && g_find_h; i++)
         if (two_columns(a) || i == a->act)
             paint_find(w, a, i);
+    band_paint(w, a);
     paint_places(w, a);
     paint_nav(w, a);
     pop_aim(w, a);
@@ -10034,8 +10150,16 @@ static void click(struct app *a, uint32_t time_ms)
         return;
     }
     int row = row_at(a, idx, x, y);
-    if (row < 0)
+    if (row < 0) {
+        if (a->dual && y < a->win.bh - bottom_h(a)) {                   /* the empty part of the list: the frame starts, the marks go */
+            band_arm(a, idx, x, y);
+            if (!(a->win.mods & (LM_MOD_CTRL | LM_MOD_SHIFT))) {
+                marks_clear(p);
+                a->win.redraw = true;
+            }
+        }
         return;
+    }
     bool dbl = row == p->last_click_row && time_ms - p->last_click_ms < (uint32_t)lm_metrics.double_click_ms;
     p->last_click_ms = time_ms;
     p->last_click_row = row;
@@ -10049,13 +10173,16 @@ static void click(struct app *a, uint32_t time_ms)
         return;
     }
     const struct entry *hit = row_entry(p, row);
+    bool beside = a->dual && !dbl && !band_on_name(a, idx, row, x);
+    if (beside)
+        band_arm(a, idx, x, y);
     if (hit && hit->marked)
         a->click_unmarks = !dbl, a->drag_pane_clicked = idx;            /* (kept while it may be a drag; forgotten when let go) */
     else
         marks_clear(p);                                                 /* a plain click starts over */
     select_row(a, row);
     p->range_from = p->range_end = p->sel;
-    if (!is_net(p->cwd) && row_entry(p, row)) {                          /* a file or folder of this computer can be dragged out to another program */
+    if (!beside && !is_net(p->cwd) && row_entry(p, row)) {               /* a file or folder of this computer can be dragged out to another program */
         a->drag_armed = true;
         a->drag_pane = idx;
         a->drag_row = row;
@@ -10315,6 +10442,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         }
         a->hover = hover_at(a, a->px, a->py);
         term_pointer_moved(a);
+        if (a->band.armed) {
+            band_motion(a);
+            w->redraw = true;
+            break;
+        }
         if (a->drag_armed) {
             double dx = a->px - a->drag_x, dy = a->py - a->drag_y;
             if (dx * dx + dy * dy >= 36.0) {
@@ -10355,6 +10487,12 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         }
         if (args[2].u == 272 && args[3].u == 0) {
             a->drag_armed = false;
+            if (a->band.armed) {
+                if (a->band.on)
+                    a->click_unmarks = false;                           /* (what the frame marked stays) */
+                band_end(a);
+                w->redraw = true;
+            }
             if (a->click_unmarks) {
                 a->click_unmarks = false;
                 marks_clear(&a->pane[a->drag_pane_clicked]);

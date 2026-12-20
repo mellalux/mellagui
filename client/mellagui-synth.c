@@ -41,6 +41,7 @@
 #include "wlcard.h"
 #include "wlpicker.h"
 #include "staffview.h"
+#include "soundlab.h"
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
@@ -58,15 +59,17 @@
 #define CAT_OWN 17
 #define ROWS 8                     /* lines of the display's list, in two columns */
 #define NO_VOICE (-100)
+#define VOICE_LAB (-5)              /* the sound being made */
+#define VOICE_USER (-6)             /* -6 .. -9: the saved ones */
 #define LOOK_MS 4000               /* how much of the song is in the falling notes' picture */
 #define STAT_H 26
 
 enum { SRC_KEYS = 1, SRC_MOUSE = 2, SRC_MIDI = 4, SRC_SONG = 8 };
 enum { B_REVERB, B_DOWN, B_UP, B_KNOB, B_PREV, B_NEXT,
-       B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF,
+       B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF, B_LAB,
        B_CAT, B_ROW = B_CAT + CATS, B_COUNT = B_ROW + ROWS };
 enum { VIEW_VOICES, VIEW_SONGS };
-enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_COUNT };
+enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_LABF, G_COUNT };
 struct place { bool set; int anchor, dx, y; };     /* a dragged frame: x from the left edge (anchor 0), the middle (1) or the right edge (2) */
 
 /* the computer's keys (evdev codes: places, not letters) as semitones above the base */
@@ -97,6 +100,13 @@ struct app {
     int drag_dx, drag_dy;           /* where it was taken hold of */
     bool click_on;                  /* the metronome */
     bool staff;                     /* the notes on a staff, not falling */
+    bool lab;                       /* the Sound Lab card is open */
+    struct synth_patch patch, user[SOUNDLAB_SLOTS];
+    bool used[SOUNDLAB_SLOTS];
+    int lab_slot;                   /* the own sound in use, -1 none */
+    int lab_drag;
+    int16_t scope[SOUNDLAB_SCOPE];  /* (the audio thread writes it, with the lock held) */
+    char lab_msg[64];
     int heads;                      /* (the last picture's, for the dump) */
     int bpm;                        /* its speed without a running song */
     double free_ms;                 /* (the audio thread's: since its last free beat) */
@@ -419,6 +429,12 @@ static void *audio_main(void *arg)
         if (was && !a->lesson.running && write(a->wake[1], "", 1) < 0) {
         }
         synth_render(a->synth, pcm, BLOCK);
+        if (a->lab) {                                   /* the latest of the left side, for the card's picture */
+            int keep = SOUNDLAB_SCOPE > BLOCK ? SOUNDLAB_SCOPE - BLOCK : 0, take = SOUNDLAB_SCOPE - keep;
+            memmove(a->scope, a->scope + take, (size_t)keep * sizeof(a->scope[0]));
+            for (int i = 0; i < take; i++)
+                a->scope[keep + i] = pcm[2 * (BLOCK - take + i)];
+        }
         pthread_mutex_unlock(&a->lock);
         if (out >= 0 && write(out, pcm, sizeof(pcm)) != (ssize_t)sizeof(pcm)) {     /* it ended: the next one */
             close(out);
@@ -465,6 +481,28 @@ static bool conf_path(char *out, size_t n, bool make)
     return true;
 }
 
+/* "sound N = v v ...": the working sound (-1) or a saved one */
+static bool conf_patch(struct app *a, const char *line)
+{
+    int which, used = 0, v;
+    if (sscanf(line, "sound %d =%n", &which, &used) != 1 || !used || which < -1 || which >= SOUNDLAB_SLOTS)
+        return false;
+    struct synth_patch p;
+    const char *at = line + used;
+    for (int k = 0; k < LAB_PARAMS; k++) {
+        int n = 0;
+        if (sscanf(at, "%d%n", &v, &n) != 1 || v < 0 || v > 100)
+            return false;
+        p.p[k] = (uint8_t)v;
+        at += n;
+    }
+    if (which < 0)
+        a->patch = p;
+    else
+        a->user[which] = p, a->used[which] = true;
+    return true;
+}
+
 static void conf_load(struct app *a)
 {
     char path[600], line[64];
@@ -477,6 +515,9 @@ static void conf_load(struct app *a)
         if (sscanf(line, "group %d = %d %d %d", &g, &an, &dx, &y) == 4) {
             if (g >= 0 && g < G_COUNT && an >= 0 && an <= 2 && abs(dx) < 10000 && y >= 0 && y < 10000)
                 a->place[g] = (struct place){ true, an, dx, y };
+        } else if (conf_patch(a, line)) {
+        } else if (sscanf(line, "slot = %d", &v) == 1) {
+            a->lab_slot = v >= 0 && v < SOUNDLAB_SLOTS ? v : -1;
         } else if (sscanf(line, "staff = %d", &v) == 1)
             a->staff = v != 0;
         else if (sscanf(line, "bpm = %d", &v) == 1)
@@ -484,7 +525,7 @@ static void conf_load(struct app *a)
         else if (sscanf(line, "panel = %d", &v) == 1)
             a->want_h = LM_CLAMP(v, 0, 10000);
         else if (sscanf(line, "instrument = %d", &v) == 1)
-            a->inst = LM_CLAMP(v, 0, SYNTH_DRUMS);
+            a->inst = LM_CLAMP(v, 0, SYNTH_LAB);
         else if (sscanf(line, "program = %d", &v) == 1)
             a->program = LM_CLAMP(v, 0, 128);
         else if (sscanf(line, "volume = %d", &v) == 1)
@@ -504,7 +545,16 @@ static void conf_save(const struct app *a)
     if (!f)
         return;
     fprintf(f, "instrument = %d\nprogram = %d\nvolume = %d\nreverb = %d\nbase = %d\n", a->inst, a->program, a->volume, a->reverb, a->base);
-    fprintf(f, "bpm = %d\nstaff = %d\n", a->bpm, a->staff);
+    fprintf(f, "bpm = %d\nstaff = %d\nslot = %d\n", a->bpm, a->staff, a->lab_slot);
+    for (int i = -1; i < SOUNDLAB_SLOTS; i++) {             /* the working sound and the saved ones */
+        if (i >= 0 && !a->used[i])
+            continue;
+        const struct synth_patch *p = i < 0 ? &a->patch : &a->user[i];
+        fprintf(f, "sound %d =", i);
+        for (int k = 0; k < LAB_PARAMS; k++)
+            fprintf(f, " %d", p->p[k]);
+        fprintf(f, "\n");
+    }
     if (a->want_h)
         fprintf(f, "panel = %d\n", a->want_h);
     for (int g = 0; g < G_COUNT; g++)
@@ -547,6 +597,10 @@ static int cat_voices(const struct app *a, int cat, int *id)
     if (cat == CAT_OWN) {
         for (int i = 0; i < SYNTH_INSTRUMENTS; i++)
             id[n++] = -1 - i;
+        id[n++] = VOICE_LAB;
+        for (int i = 0; i < SOUNDLAB_SLOTS; i++)
+            if (a->used[i])
+                id[n++] = VOICE_USER - i;
     } else if (cat == CAT_DRUMS) {
         id[n++] = -4;
         for (int p = 128; p < 256 && n < ROWS && a->font; p++)
@@ -562,7 +616,7 @@ static int cat_voices(const struct app *a, int cat, int *id)
 
 static int cur_voice(const struct app *a)
 {
-    return a->inst == SYNTH_SAMPLED ? a->program : a->inst == SYNTH_DRUMS ? -4 : -1 - a->inst;
+    return a->inst == SYNTH_SAMPLED ? a->program : a->inst == SYNTH_DRUMS ? -4 : a->inst == SYNTH_LAB ? (a->lab_slot >= 0 ? VOICE_USER - a->lab_slot : VOICE_LAB) : -1 - a->inst;
 }
 
 static int voice_cat(int id) { return id == -4 || id >= 128 ? CAT_DRUMS : id < 0 ? CAT_OWN : id / 8; }
@@ -571,6 +625,11 @@ static const char *voice_name(const struct app *a, int id)
 {
     if (id == -4)
         return "Synth Drum Kit";
+    static const char *const own[SOUNDLAB_SLOTS] = { "My sound 1", "My sound 2", "My sound 3", "My sound 4" };
+    if (id == VOICE_LAB)
+        return "Sound Lab";
+    if (id <= VOICE_USER)
+        return own[VOICE_USER - id];
     if (id < 0)
         return synth_inst_name(-1 - id);
     const char *n = sf2_preset_name(a->font, id);
@@ -594,6 +653,8 @@ static int whites_below(int note)       /* white keys from NOTE_LO up to (not wi
 }
 
 static int panel_h(const struct app *a);
+static void lab_rect(struct app *a, struct wlcard *c);
+static void paint_lab(struct app *a);
 
 static struct rect key_rect(const struct app *a, int note)
 {
@@ -651,6 +712,7 @@ static struct rect group_default(const struct app *a, int g)
     case G_VOICE: return (struct rect){ l.x + l.w / 2 - 70, LOW_Y + 8, 140, 68 };
     case G_SONG: return (struct rect){ bw - 488, LOW_Y + 8, 302, 68 };
     case G_VIEW: return (struct rect){ 288, LOW_Y + 8, 80, 68 };
+    case G_LABF: return (struct rect){ 376, LOW_Y + 8, 80, 68 };
     default: return (struct rect){ bw - 184, LOW_Y + 8, 176, 68 };
     }
 }
@@ -778,7 +840,7 @@ static struct rect button_rect(const struct app *a, int i)
         return (struct rect){ l.x + 14 + (k / 4) * cw, l.y + 58 + (k % 4) * 22, cw, 21 };
     }
     int g = i >= B_CAT ? G_SOUNDS : i == B_KNOB || i == B_REVERB ? G_MASTER : i == B_DOWN || i == B_UP ? G_OCTAVE : i == B_PREV || i == B_NEXT ? G_VOICE :
-            i >= B_LISTEN && i <= B_PLAY ? G_MODE : i == B_HANDS ? G_HAND : i == B_TEMPO || i == B_CLICK ? G_TEMPO : i == B_STAFF ? G_VIEW : G_SONG;
+            i >= B_LISTEN && i <= B_PLAY ? G_MODE : i == B_HANDS ? G_HAND : i == B_TEMPO || i == B_CLICK ? G_TEMPO : i == B_STAFF ? G_VIEW : i == B_LAB ? G_LABF : G_SONG;
     struct rect f = group_rect(a, g);
     switch (i) {                                    /* inside its frame */
     case B_KNOB: return (struct rect){ f.x + 38, f.y + 12, 68, 68 };
@@ -795,7 +857,7 @@ static struct rect button_rect(const struct app *a, int i)
     case B_LOOP: return (struct rect){ f.x + 216, f.y + 16, 78, 40 };
     case B_TEMPO: return (struct rect){ f.x + 8, f.y + 16, 72, 40 };
     case B_CLICK: return (struct rect){ f.x + 84, f.y + 16, 84, 40 };
-    case B_STAFF: return (struct rect){ f.x + 8, f.y + 16, 64, 40 };
+    case B_STAFF: case B_LAB: return (struct rect){ f.x + 8, f.y + 16, 64, 40 };
     default: break;
     }
     int k = i - B_CAT;
@@ -1337,7 +1399,7 @@ static void paint(struct wlwin *w)
     wlwin_round_fill(w, w->bw / 2 - 24, bar - 4, 48, 4, 2, a->edge_down ? 0xffc0a0u : 0xd9707au);
 
     const char *group_names[G_COUNT] = { "MASTER", "OCTAVE", "SOUND GROUPS", "MODE", "HAND", a->tempo_focus ? "TEMPO" : a->view == VIEW_SONGS ? "SONG" : "VOICE",
-                                         "LESSON", "TEMPO", "NOTES" };
+                                         "LESSON", "TEMPO", "NOTES", "SOUND" };
     for (int g = 0; g < G_COUNT; g++)
         frame(w, group_rect(a, g), group_names[g]);
     if (a->drag >= 0) {                                 /* the grid, and where the carried one would land */
@@ -1377,11 +1439,13 @@ static void paint(struct wlwin *w)
     else
         snprintf(tempo_label, sizeof(tempo_label), "%d BPM", a->bpm);
     const char *names[B_CAT - B_PREV] = { "-", "+", "SONG", "LISTEN", "WAIT", "PLAY", l.running ? "PAUSE" : "START", "RESTART", hand_names[l.hands], tempo_label,
-                                          l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B", "METRONOME", "STAFF" };
+                                          l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B", "METRONOME", "STAFF", "LAB" };
     for (int i = B_PREV; i < B_CAT; i++) {
         int led = i >= B_LISTEN && i <= B_PLAY ? i == B_LISTEN + l.mode : -1;
         if (i == B_STAFF)
             led = a->staff;
+        if (i == B_LAB)
+            led = a->lab;
         if (i == B_CLICK)                           /* the lamp blinks with the beat */
             led = a->click_on && lm_mono_ms() - a->click_ms < (a->click_first ? 160 : 90);
         bool on = (i == B_TEMPO && a->tempo_focus) || (i == B_START && l.running) || (i == B_LOOP && l.loop_a >= 0) || (i == B_CLICK && a->click_on) || (i == B_SONG && a->view == VIEW_SONGS);
@@ -1430,6 +1494,19 @@ static void paint(struct wlwin *w)
         fprintf(f, "panel %d\n", bar);
         fprintf(f, "lcd view=%d cat=%d voice=%d tempo_focus=%d\n", a->view, a->cat, cur_voice(a), a->tempo_focus);
         fprintf(f, "staff on=%d heads=%d\n", a->staff, a->staff ? a->heads : 0);
+        fprintf(f, "lab open=%d slot=%d used=%d%d%d%d cutoff=%d wave=%d\n", a->lab, a->lab_slot, a->used[0], a->used[1], a->used[2], a->used[3],
+                a->patch.p[LAB_CUTOFF], a->patch.p[LAB_WAVE1]);
+        if (a->lab) {
+            struct wlcard c;
+            lab_rect(a, &c);
+            static const struct { const char *name; int what, k; } at[] = { { "bass", 0, 0 }, { "save", 2, 0 }, { "close", 3, 0 }, { "sine", 4, 0 },
+                                                                            { "user1", 1, 0 }, { "cutoff", 5, LAB_CUTOFF } };
+            for (int i = 0; i < (int)(sizeof(at) / sizeof(at[0])); i++) {
+                int x, y;
+                soundlab_at(&c, at[i].what, at[i].k, &x, &y);
+                fprintf(f, "%s %d %d\n", at[i].name, x, y);
+            }
+        }
         fprintf(f, "metro on=%d bpm=%d clicks=%d\n", a->click_on, a->bpm, a->clicks);
         fprintf(f, "down");
         for (int n = 0; n < 128; n++)
@@ -1463,6 +1540,8 @@ static void paint(struct wlwin *w)
     }
     if (a->card)
         paint_card(a);
+    else if (a->lab)
+        paint_lab(a);
 }
 
 /* ---- input ---- */
@@ -1484,6 +1563,12 @@ static void select_voice(struct app *a, int id)
         a->program = id;
         a->inst = SYNTH_SAMPLED;
         synth_set_program(a->synth, id);
+    } else if (id <= VOICE_LAB) {
+        a->inst = SYNTH_LAB;
+        a->lab_slot = id == VOICE_LAB ? -1 : VOICE_USER - id;
+        if (a->lab_slot >= 0)
+            a->patch = a->user[a->lab_slot];
+        synth_set_patch(a->synth, &a->patch);
     } else {
         a->inst = id == -4 ? SYNTH_DRUMS : -1 - id;
     }
@@ -1536,6 +1621,117 @@ static void step(struct app *a, int by)
     }
 }
 
+static void lab_open(struct app *a)
+{
+    a->lab = true;
+    a->lab_drag = -1;
+    a->lab_msg[0] = 0;
+    a->win.redraw = true;
+}
+
+static void lab_rect(struct app *a, struct wlcard *c)
+{
+    c->w = SOUNDLAB_W > a->win.bw - 16 ? a->win.bw - 16 : SOUNDLAB_W;
+    c->h = SOUNDLAB_H > a->win.bh - 16 ? a->win.bh - 16 : SOUNDLAB_H;
+    wlcard_center(&a->win, c);
+}
+
+/* the working patch to the sound */
+static void lab_apply(struct app *a)
+{
+    pthread_mutex_lock(&a->lock);
+    synth_set_patch(a->synth, &a->patch);
+    pthread_mutex_unlock(&a->lock);
+}
+
+static void lab_save(struct app *a)
+{
+    int k = a->lab_slot;
+    for (int i = 0; k < 0 && i < SOUNDLAB_SLOTS; i++)
+        if (!a->used[i])
+            k = i;
+    if (k < 0) {
+        snprintf(a->lab_msg, sizeof(a->lab_msg), "All four are taken: choose one first");
+        return;
+    }
+    a->user[k] = a->patch;
+    a->used[k] = true;
+    a->lab_slot = k;
+    a->last[a->cat] = VOICE_USER - k;
+    conf_save(a);
+}
+
+/* true: the event was the card's */
+static bool lab_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlcard c;
+    lab_rect(a, &c);
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        if (a->lab_drag >= 0) {
+            if (soundlab_drag(&c, (int)a->px, (int)a->py, &a->patch, a->lab_drag))
+                lab_apply(a);
+            a->win.redraw = true;
+            return true;
+        }
+        return wlcard_drag_motion(&a->win, &c, a->px, a->py) || wlcard_over(&a->win, &c, (int)a->px, (int)a->py);
+    }
+    bool over = wlcard_over(&a->win, &c, (int)a->px, (int)a->py);
+    if (op != LM_WL_POINTER_EVT_BUTTON)
+        return over;
+    if (args[3].u != 1) {
+        if (a->lab_drag >= 0)
+            conf_save(a);
+        a->lab_drag = -1;
+        wlcard_drag_release(&a->win);
+        return over;
+    }
+    if (!over)
+        return false;                                   /* the window behind stays in use */
+    if (args[2].u != 0x110)
+        return true;
+    a->win.redraw = true;
+    a->lab_msg[0] = 0;
+    int arg, act = soundlab_press(&c, (int)a->px, (int)a->py, &a->patch, &a->lab_drag, &arg);
+    switch (act) {
+    case LABACT_CHANGED:
+        lab_apply(a);
+        conf_save(a);
+        break;
+    case LABACT_PRESET:
+        a->patch = soundlab_presets[arg];
+        select_voice(a, VOICE_LAB);
+        break;
+    case LABACT_SLOT:
+        if (a->used[arg])
+            select_voice(a, VOICE_USER - arg);
+        else
+            snprintf(a->lab_msg, sizeof(a->lab_msg), "An empty place: SAVE fills it");
+        break;
+    case LABACT_SAVE: lab_save(a); break;
+    case LABACT_CLOSE: a->lab = false; break;
+    default:
+        if (a->lab_drag < 0)
+            wlcard_drag_press(&a->win, &c, a->px, a->py);
+        break;
+    }
+    return true;
+}
+
+static void paint_lab(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    lab_rect(a, &c);
+    int16_t scope[SOUNDLAB_SCOPE];
+    pthread_mutex_lock(&a->lock);
+    memcpy(scope, a->scope, sizeof(scope));
+    pthread_mutex_unlock(&a->lock);
+    w->card_float = true;
+    wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, "Sound Lab", lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
+    w->card_float = false;
+    soundlab_paint(w, &c, &a->patch, a->used, a->lab_slot, scope, a->lab_msg);
+}
+
 static void command(struct app *a, int b)
 {
     a->note_msg[0] = 0;
@@ -1556,6 +1752,8 @@ static void command(struct app *a, int b)
             a->view = VIEW_VOICES;
         } else if (k < cat_voices(a, a->cat, id)) {
             select_voice(a, id[k]);
+            if (id[k] == VOICE_LAB)
+                lab_open(a);
         }
         return;
     }
@@ -1574,6 +1772,16 @@ static void command(struct app *a, int b)
             if (id[i] == a->last[c])
                 pick = id[i];
         select_voice(a, pick);
+        return;
+    }
+    if (b == B_LAB) {
+        if (a->lab) {
+            a->lab = false;
+        } else {
+            if (a->inst != SYNTH_LAB)
+                select_voice(a, VOICE_LAB);
+            lab_open(a);
+        }
         return;
     }
     if (b == B_STAFF) {
@@ -1671,6 +1879,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         card_pointer(a, op, args);
         return;
     }
+    if (a->lab && op != LM_WL_POINTER_EVT_LEAVE && lab_pointer(a, op, args))
+        return;
     int hover = -1;
     for (int i = 0; i < B_COUNT && op != LM_WL_POINTER_EVT_LEAVE; i++)
         if (inside(button_rect(a, i), a->px, a->py))
@@ -1781,6 +1991,11 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (a->card && down) {
         uint32_t ks = lm_keymap_keysym(code, w->mods);
         card_key(a, ks);
+        return;
+    }
+    if (a->lab && down && code == 1) {              /* Esc */
+        a->lab = false;
+        w->redraw = true;
         return;
     }
     for (int k = 0; k < N_KEYS; k++)
@@ -1905,6 +2120,26 @@ static int selftest(void)
     }
     int bad = 0;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "selftest: line %d: %s\n", __LINE__, #c); bad++; } } while (0)
+    for (int i = 0; i < SOUNDLAB_PRESETS; i++) {   /* every ready sound of the lab sounds and, let go, ends */
+        struct synth *s = synth_new();
+        int16_t buf[960];
+        synth_reverb(s, false);
+        synth_set_patch(s, &soundlab_presets[i]);
+        synth_set_instrument(s, SYNTH_LAB);
+        synth_note_on(s, 60, 100);
+        long loud = 0;
+        for (int k = 0; k < 100; k++) {
+            synth_render(s, buf, 480);
+            for (int j = 0; j < 960; j++)
+                loud += buf[j] > 500 || buf[j] < -500;
+        }
+        CHECK(loud > 100);
+        synth_note_off(s, 60);
+        for (int k = 0; k < 800; k++)
+            synth_render(s, buf, 480);
+        CHECK(synth_sounding(s) == 0);
+        synth_free(s);
+    }
     for (int note = 35; note <= 81; note++) {      /* every drum sounds and ends by itself */
         struct synth *s = synth_new();
         synth_reverb(s, false);
@@ -2078,6 +2313,9 @@ int main(int argc, char **argv)
     static struct app a;
     a.volume = 80;
     a.bpm = 100;
+    a.lab_slot = -1;
+    a.lab_drag = -1;
+    a.patch = soundlab_presets[1];
     a.reverb = true;
     a.base = 48;
     a.hover = a.mouse_note = -1;
@@ -2092,6 +2330,7 @@ int main(int argc, char **argv)
         a.inst = SYNTH_EPIANO;
     synth_set_font(a.synth, a.font);
     synth_set_program(a.synth, a.program);
+    synth_set_patch(a.synth, &a.patch);
     synth_set_instrument(a.synth, a.inst);
     for (int c = 0; c < CATS; c++)
         a.last[c] = NO_VOICE;
@@ -2123,9 +2362,9 @@ int main(int argc, char **argv)
         pthread_mutex_lock(&a.lock);
         bool moving = a.lesson.running;
         pthread_mutex_unlock(&a.lock);
-        if (!wlwin_step_fd(&a.win, moving ? 16 : -1, a.wake[0]))
+        if (!wlwin_step_fd(&a.win, moving ? 16 : a.lab ? 40 : -1, a.wake[0]))
             break;
-        if (moving)
+        if (moving || a.lab)                        /* the wave of the Sound Lab lives */
             a.win.redraw = true;
         char drain[64];
         while (read(a.wake[0], drain, sizeof(drain)) > 0)

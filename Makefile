@@ -325,7 +325,7 @@ $(BUILD)/mellagui-draughts: $(BUILD)/client/mellagui-draughts.o $(BUILD)/client/
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-synth: $(BUILD)/client/mellagui-synth.o $(BUILD)/client/synth.o $(BUILD)/client/sf2.o $(BUILD)/client/midi.o $(BUILD)/client/song.o $(BUILD)/client/lesson.o $(BUILD)/client/staffview.o $(BUILD)/client/wltext.o $(BUILD)/client/wlclip.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-synth: $(BUILD)/client/mellagui-synth.o $(BUILD)/client/synth.o $(BUILD)/client/sf2.o $(BUILD)/client/midi.o $(BUILD)/client/song.o $(BUILD)/client/lesson.o $(BUILD)/client/staffview.o $(BUILD)/client/soundlab.o $(BUILD)/client/soundlab.o $(BUILD)/client/wltext.o $(BUILD)/client/wlclip.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread -lpthread -lm
 

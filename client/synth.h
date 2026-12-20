@@ -14,7 +14,14 @@
 
 enum synth_inst { SYNTH_EPIANO, SYNTH_PIANO, SYNTH_ORGAN, SYNTH_INSTRUMENTS,   /* made by the program */
                   SYNTH_SAMPLED = SYNTH_INSTRUMENTS,                             /* a program of the SoundFont */
-                  SYNTH_DRUMS };                                                /* a drum kit made by the program (General MIDI keys) */
+                  SYNTH_DRUMS,                                                   /* a drum kit made by the program (General MIDI keys) */
+                  SYNTH_LAB };                                                   /* the sound one makes oneself (synth_set_patch) */
+
+/* The sound of SYNTH_LAB: every value 0 .. 100, but the waves (LAB_SINE ..) and where the LFO goes (0 pitch, 1 filter). */
+enum { LAB_WAVE1, LAB_WAVE2, LAB_MIX, LAB_DETUNE, LAB_CUTOFF, LAB_RESO, LAB_ATTACK, LAB_DECAY, LAB_SUSTAIN, LAB_RELEASE,
+       LAB_LFO_RATE, LAB_LFO_DEPTH, LAB_LFO_TO, LAB_ECHO_TIME, LAB_ECHO_FB, LAB_PARAMS };
+enum { LAB_SINE, LAB_SAW, LAB_SQUARE, LAB_TRIANGLE, LAB_NOISE, LAB_WAVES };
+struct synth_patch { uint8_t p[LAB_PARAMS]; };
 
 struct sf2;
 struct synth;
@@ -25,6 +32,8 @@ const char *synth_inst_name(int inst);
 void synth_set_font(struct synth *s, const struct sf2 *font);   /* the caller keeps it and closes it after the synth */
 void synth_set_program(struct synth *s, int program);          /* which of the font's sounds SYNTH_SAMPLED plays */
 void synth_set_instrument(struct synth *s, int inst);       /* sounding notes keep their own */
+void synth_set_patch(struct synth *s, const struct synth_patch *patch);   /* also what sounds now changes; values out of range are pulled in */
+double synth_lab_seconds(int what, int value);              /* the time (LAB_ATTACK, DECAY, RELEASE, ECHO_TIME) a value stands for */
 void synth_note_on(struct synth *s, int note, int velocity);    /* MIDI numbers; velocity 0 = off */
 void synth_note_off(struct synth *s, int note);
 void synth_drum(struct synth *s, int note, int velocity);      /* a drum hit, whatever the instrument is */

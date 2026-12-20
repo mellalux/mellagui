@@ -34,6 +34,7 @@ struct voice {
     float tone_amp, tone_mul, noise_amp, noise_mul, prev, prev2;     /* ... and noise with the low part taken off */
     int bright, bursts;                 /* how much of it is taken off (0 .. 2); a clap's extra starts */
     bool metal;                         /* cymbals: six square waves that are not in tune */
+    float ic1, ic2;                     /* SYNTH_LAB: its filter (ph[0], ph[1] the two oscillators, level and stage the envelope) */
 };
 
 struct comb { float buf[1900]; int len, pos; float low; };
@@ -51,6 +52,10 @@ struct synth {
     const struct sf2 *font;
     int program;
     uint32_t noise;
+    struct synth_patch patch;
+    float lab_lfo, lab_detune, lab_g, lab_k, lab_att, lab_dec, lab_rel;
+    float echo[SYNTH_RATE];
+    int echo_pos, echo_len;
 };
 
 static inline float sine(float ph)      /* ph in turns, >= 0 */
@@ -65,6 +70,94 @@ static float decay_per_frame(double seconds)    /* to 1/e in `seconds` */
     return (float)exp(-1.0 / (seconds * SYNTH_RATE));
 }
 
+double synth_lab_seconds(int what, int value)
+{
+    double x = value / 100.0;
+    if (what == LAB_ECHO_TIME)
+        return 0.03 + 0.9 * x;
+    return (what == LAB_ATTACK ? 0.002 : 0.01) + (what == LAB_ATTACK ? 2.0 : 3.0) * x * x;
+}
+
+void synth_set_patch(struct synth *s, const struct synth_patch *patch)
+{
+    s->patch = *patch;
+    uint8_t *p = s->patch.p;
+    for (int i = 0; i < LAB_PARAMS; i++) {
+        int max = i == LAB_WAVE1 || i == LAB_WAVE2 ? LAB_WAVES - 1 : i == LAB_LFO_TO ? 1 : 100;
+        if (p[i] > max)
+            p[i] = (uint8_t)max;
+    }
+    double d = (p[LAB_DETUNE] - 50) / 50.0;                     /* fine near the middle, an octave at the ends */
+    s->lab_detune = (float)pow(2.0, d * fabs(d));
+    s->lab_k = 2.0f - 1.9f * (float)p[LAB_RESO] / 100.0f;
+    s->lab_att = (float)(1.0 / (synth_lab_seconds(LAB_ATTACK, p[LAB_ATTACK]) * SYNTH_RATE));
+    s->lab_dec = decay_per_frame(synth_lab_seconds(LAB_DECAY, p[LAB_DECAY]) / 4);
+    s->lab_rel = decay_per_frame(synth_lab_seconds(LAB_RELEASE, p[LAB_RELEASE]) / 5);
+    s->echo_len = (int)(synth_lab_seconds(LAB_ECHO_TIME, p[LAB_ECHO_TIME]) * SYNTH_RATE);
+}
+
+/* the step at a jump of a saw or square is rounded off, or high notes whistle with tones that are not theirs */
+static float blep(float t, float dt)
+{
+    if (t < dt) {
+        t /= dt;
+        return t + t - t * t - 1.0f;
+    }
+    if (t > 1.0f - dt) {
+        t = (t - 1.0f) / dt;
+        return t * t + t + t + 1.0f;
+    }
+    return 0;
+}
+
+static float wave(struct synth *s, int kind, float ph, float dt)
+{
+    switch (kind) {
+    case LAB_SAW: return 2.0f * ph - 1.0f - blep(ph, dt);
+    case LAB_SQUARE: {
+        float half = ph + 0.5f >= 1.0f ? ph - 0.5f : ph + 0.5f;
+        return (ph < 0.5f ? 1.0f : -1.0f) + blep(ph, dt) - blep(half, dt);
+    }
+    case LAB_TRIANGLE: return ph < 0.5f ? 4.0f * ph - 1.0f : 3.0f - 4.0f * ph;
+    case LAB_NOISE:
+        s->noise ^= s->noise << 13;
+        s->noise ^= s->noise >> 17;
+        s->noise ^= s->noise << 5;
+        return (float)(int32_t)s->noise * (1.0f / 2147483648.0f);
+    default: return sine(ph);
+    }
+}
+
+static float lab_frame(struct synth *s, struct voice *v, float pitch)
+{
+    const uint8_t *p = s->patch.p;
+    if (!v->held && !v->pedal) {
+        v->level *= s->lab_rel;
+        if (v->level < 0.001f)
+            v->on = false;
+    } else if (v->stage == 0) {
+        v->level += s->lab_att;
+        if (v->level >= 1.0f)
+            v->level = 1.0f, v->stage = 1;
+    } else {
+        float to = p[LAB_SUSTAIN] / 100.0f;
+        v->level = to + (v->level - to) * s->lab_dec;
+    }
+    float mix = p[LAB_MIX] / 100.0f, out = 0;
+    for (int k = 0; k < 2; k++) {
+        float dt = v->inc[0] * pitch * (k ? s->lab_detune : 1.0f);
+        dt = dt > 0.45f ? 0.45f : dt;
+        out += wave(s, p[k ? LAB_WAVE2 : LAB_WAVE1], v->ph[k], dt) * (k ? mix : 1.0f - mix);
+        v->ph[k] += dt;
+        v->ph[k] -= (float)(int)v->ph[k];
+    }
+    float a1 = 1.0f / (1.0f + s->lab_g * (s->lab_g + s->lab_k)), a2 = s->lab_g * a1, a3 = s->lab_g * a2;
+    float v3 = out - v->ic2, v1 = a1 * v->ic1 + a2 * v3, v2 = v->ic2 + a2 * v->ic1 + a3 * v3;
+    v->ic1 = 2.0f * v1 - v->ic1 + 1e-18f;
+    v->ic2 = 2.0f * v2 - v->ic2 + 1e-18f;
+    return v2 * v->level;
+}
+
 struct synth *synth_new(void)
 {
     for (int i = 0; i <= TAB; i++)
@@ -75,6 +168,7 @@ struct synth *synth_new(void)
     s->volume = 0.8f;
     s->noise = 0x9e3779b9u;
     s->reverb = true;
+    synth_set_patch(s, &(struct synth_patch){ { LAB_SAW, LAB_SQUARE, 30, 53, 65, 25, 2, 40, 70, 30, 40, 0, 0, 30, 0 } });
     static const int combs[4] = { 1557, 1617, 1491, 1422 }, alls[2] = { 556, 441 };
     for (int c = 0; c < 2; c++) {
         for (int i = 0; i < 4; i++)
@@ -98,7 +192,7 @@ void synth_set_program(struct synth *s, int program) { s->program = program; }
 
 void synth_set_instrument(struct synth *s, int inst)
 {
-    if (inst >= 0 && inst <= SYNTH_DRUMS)
+    if (inst >= 0 && inst <= SYNTH_LAB)
         s->inst = inst;
 }
 
@@ -352,6 +446,9 @@ void synth_note_on(struct synth *s, int note, int velocity)
         v->vel = 0.75f;                             /* an organ does not care how hard */
         break;
     }
+    case SYNTH_LAB:
+        v->inc[0] = (float)(hz / SYNTH_RATE);
+        break;
     default: break;
     }
 }
@@ -454,7 +551,21 @@ void synth_render(struct synth *s, int16_t *out, size_t frames)
             s->lfo -= 1.0f;
         float wob = sine(s->lfo);
         float pitch = bend * (1.0f + wob * s->mod * 0.012f);
-        float left = 0, right = 0;
+        float left = 0, right = 0, lab = 0, lab_pitch = bend * (1.0f + wob * s->mod * 0.012f);
+        {
+            const uint8_t *p = s->patch.p;
+            s->lab_lfo += (0.2f + 14.0f * p[LAB_LFO_RATE] * p[LAB_LFO_RATE] / 10000.0f) / SYNTH_RATE;
+            if (s->lab_lfo >= 1.0f)
+                s->lab_lfo -= 1.0f;
+            float swing = sine(s->lab_lfo) * p[LAB_LFO_DEPTH] / 100.0f;
+            if (!p[LAB_LFO_TO])
+                lab_pitch *= 1.0f + swing * 0.06f;
+            if (!(f & 15)) {                            /* the filter's corner: 60 Hz .. 16 kHz */
+                double cut = p[LAB_CUTOFF] / 100.0 + (p[LAB_LFO_TO] ? swing * 0.3 : 0);
+                double hz = 60.0 * pow(2.0, 8.06 * (cut < 0 ? 0 : cut > 1 ? 1 : cut));
+                s->lab_g = (float)tan(TWO_PI / 2 * hz / SYNTH_RATE);
+            }
+        }
         for (int i = 0; i < SYNTH_VOICES; i++) {
             struct voice *v = &s->v[i];
             if (!v->on)
@@ -467,6 +578,10 @@ void synth_render(struct synth *s, int16_t *out, size_t frames)
             }
             if (v->inst == SYNTH_SAMPLED) {
                 sampled_frame(v, pitch, &left, &right);
+                continue;
+            }
+            if (v->inst == SYNTH_LAB) {
+                lab += lab_frame(s, v, lab_pitch) * (0.25f + 0.75f * v->vel * v->vel);
                 continue;
             }
             if (v->env < 1.0f)
@@ -485,6 +600,16 @@ void synth_render(struct synth *s, int16_t *out, size_t frames)
                 loud += v->amp[k];
             if (v->rel < 0.001f || (v->t > 0.1f && loud < 0.002f))
                 v->on = false;
+        }
+        {                                               /* the lab's own echo */
+            int from = s->echo_pos - s->echo_len;
+            float back = s->echo[from < 0 ? from + SYNTH_RATE : from];
+            float fb = s->patch.p[LAB_ECHO_FB] / 100.0f * 0.85f;
+            s->echo[s->echo_pos] = lab + back * fb + 1e-18f;
+            s->echo_pos = (s->echo_pos + 1) % SYNTH_RATE;
+            lab = (lab + (s->patch.p[LAB_ECHO_FB] ? back * 0.6f : 0)) * 0.8f;
+            left += lab;
+            right += lab;
         }
         left *= 0.28f;
         right *= 0.28f;

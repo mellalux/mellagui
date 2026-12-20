@@ -35399,7 +35399,7 @@ class TestSynth(Base):
             b = self.line('button %d' % button, 'button').split()
             ctl.click(w['x'] + int(b[2]), w['y'] + int(b[3]))
 
-        click(35 + 2)                                               # the display's third row: Organ
+        click(36 + 2)                                               # the display's third row: Organ
         self.line('lcd', 'voice=-3')
         click(6)                                                    # SONG
         self.line('lcd', 'view=1')
@@ -35407,7 +35407,7 @@ class TestSynth(Base):
         x, y, bw, bh = (int(v) for v in self.line('sbar', 'sbar').split()[1:5])
         ctl.click(w['x'] + x + bw // 2, w['y'] + y + bh - 2)        # the scroll bar's track: a page down
         self.line('sbar', 'top=4')
-        click(35)                                                   # the first of the lines shown now: the ninth song
+        click(36)                                                   # the first of the lines shown now: the ninth song
         self.line('lesson', 'song=8 ')
         self.line('lcd', 'view=0')
         click(6)
@@ -35434,6 +35434,22 @@ class TestSynth(Base):
             time.sleep(0.05)
         click(16)
         self.line('staff', 'on=0')
+        click(17)                                                   # LAB: the Sound Lab card
+        self.line('lab', 'open=1')
+
+        def on_card(name):
+            at = self.line(name, name).split()
+            ctl.click(w['x'] + int(at[1]), w['y'] + int(at[2]))
+
+        on_card('bass')
+        self.line('lab', 'wave=1')
+        on_card('sine')
+        self.line('lab', 'wave=0')
+        on_card('save')
+        self.line('lab', 'slot=0 used=1000')
+        on_card('close')
+        self.line('lab', 'open=0')
+        self.assertIn('sound 0 = 0 ', open(os.path.join(d, 'mellagui', 'synth.conf')).read())
 
     def test_frames_are_dragged_on_a_grid_and_remembered(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)

@@ -103,6 +103,7 @@
 #include "fplaces.h"
 #include "ficons.h"
 #include "fthumbs.h"
+#include "wlpop.h"
 #include "fsearch.h"
 #include "termpanel.h"
 #include "wlcard.h"
@@ -404,6 +405,7 @@ struct app {
     int rep_npaths, rep_pane;
     char rep_target[PATH_MAX];
     bool help;
+    struct wlpop pop;                   /* the pointer resting on a picture shows it big */
     enum prompt prompt;
     int menu_kind;                      /* the right-click menu that is showing: 0 none / the prompt's field, 1 a file's, 2 an empty place's, 3 a Markdown page's */
     char pbuf[PATH_MAX];
@@ -9670,6 +9672,27 @@ static void card_press(struct app *a)
     }
 }
 
+/* The picture file of the list or the grid under the pointer is shown big once the pointer rests there (wlpop.h). */
+static void pop_aim(struct wlwin *w, struct app *a)
+{
+    char path[PATH_MAX] = "";
+    time_t mtime = 0;
+    off_t size = 0;
+    int x = (int)a->px, y = (int)a->py;
+    if (w->pointer_in && a->prompt == P_NONE && !a->help && !a->drag_armed && !(term_h(a) && y >= term_y(a))) {
+        int i = pane_at(a, x);
+        struct pane *p = &a->pane[i];
+        int row = (a->dual && !two_columns(a) && i != a->act) || pane_is_preview(a, i) || p->sb_drag || is_net(p->cwd) ? -1 : row_at(a, i, x, y);
+        const struct entry *e = row >= 0 ? row_entry(p, row) : NULL;
+        if (e && !e->dir && wlpop_picture(e->name)) {
+            join_path(p->cwd, e->name, path, sizeof(path));
+            mtime = e->mtime;
+            size = e->size;
+        }
+    }
+    wlpop_aim(w, &a->pop, path, mtime, size, x, y);
+}
+
 static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
@@ -9707,6 +9730,7 @@ static void paint(struct wlwin *w)
             paint_find(w, a, i);
     paint_places(w, a);
     paint_nav(w, a);
+    pop_aim(w, a);
     if (term_h(a)) {
         tp_place(a->tp, body_x(a), term_y(a), w->bw - body_x(a), term_h(a));
         tp_paint(a->tp, w, a->term_focus && !a->kbd_out && a->prompt == P_NONE && !a->help);

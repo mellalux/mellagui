@@ -5205,6 +5205,38 @@ class TestClients(Base):
         self.chord(self.CTRL, KEYCODES['a'])
         delete_and_expect([])
 
+    def test_files_shows_a_picture_big_under_a_resting_pointer(self):
+        d = tempfile.mkdtemp(prefix='files-pop-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        with open(os.path.join(d, 'a.png'), 'wb') as f:
+            f.write(make_png(60, 40, 2, 8, [[(0, 200, 0)] * 60 for _ in range(40)]))
+        dump = os.path.join(d, '.files.dump')
+        p, win = self.files_start_preview(d, {'MELLAGUI_FILES_DUMP': dump, 'HOME': d})
+        ctl.tap(61)                                                        # F3 again: no preview
+        self.chord(self.CTRL, KEYCODES['i'])                               # icons: the dump says where the file is
+        def item():
+            for l in open(dump).read().splitlines():
+                w = l.split()
+                if len(w) == 8 and w[0] == 'item' and w[1] == '0' and w[7] == 'a.png':
+                    return tuple(int(v) for v in w[3:7])
+        def green():
+            ppm = ctl.dump(os.path.join(tmp, 'files-pop.ppm'))
+            return sum(ppm.px(x, y) == (0, 200, 0) for y in range(0, ppm.h, 3) for x in range(0, ppm.w, 3))
+        for _ in range(100):
+            if item():
+                break
+            time.sleep(0.05)
+        x, y, w, h = item()
+        ctl.abs(5, 5)
+        time.sleep(0.8)
+        small = green()
+        ctl.abs(win['x'] + x + w // 2, win['y'] + y + h // 2)             # resting, no click
+        time.sleep(1.2)
+        self.assertGreater(green(), small * 4 + 200, 'the picture shows big')
+        ctl.abs(5, 5)                                                      # away again: it goes
+        time.sleep(0.5)
+        self.assertLess(green(), small * 2 + 50)
+
     def test_edit_opens_several_marked_files_in_tabs(self):
         def eventually(pred, timeout=4.0):
             end = time.time() + timeout

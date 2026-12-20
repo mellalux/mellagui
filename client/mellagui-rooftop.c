@@ -50,8 +50,8 @@ static const int STEP_MS[NSPEEDS] = { 320, 260, 200, 170, 140, 120, 100 };     /
 #define ED_HUD_H 66                         /* the editor's tools and settings in their place */
 #define MAX_SLOTS 999                        /* levels of one's own: as many as anybody draws */
 
-enum prompt { P_NONE, P_PAUSE, P_DONE, P_OVER, P_HELP };
-enum { B_RESTART, B_PAUSE, B_PREV, B_NEXT, B_TEXT, B_EDIT, B_UNDO, B_CLEAR, B_MUSIC, B_SOUND, B_HELP, B_COUNT };
+enum prompt { P_NONE, P_PAUSE, P_DONE, P_OVER, P_HELP, P_SCORES };
+enum { B_RESTART, B_PAUSE, B_PREV, B_NEXT, B_TEXT, B_EDIT, B_SCORES, B_UNDO, B_CLEAR, B_MUSIC, B_SOUND, B_HELP, B_COUNT };
 enum { K_LEFT, K_RIGHT, K_UP, K_DOWN, K_JUMP };
 
 #define PLAYER_MAX 24                       /* bytes of a player's name, UTF-8 */
@@ -247,7 +247,7 @@ static void sound_state(struct app *a)
 {
     hs_tune(HS_TOM);
     /* no music while Tom is in a scuffle (he has been caught): only the effects, and none once the game is over */
-    hs_set(a->music && !a->g.dead && !a->g.over, a->sounds, a->focused && a->prompt != P_PAUSE && a->prompt != P_HELP);
+    hs_set(a->music && !a->g.dead && !a->g.over, a->sounds, a->focused && a->prompt != P_PAUSE && a->prompt != P_HELP && a->prompt != P_SCORES);
 }
 
 static void open_prompt(struct app *a, enum prompt p)
@@ -754,20 +754,30 @@ static void ic_sound(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlrail_line(w, cx + 7, cy, cx + 5, cy + 4, 2, c);
 }
 
+static void ic_cup(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_round_fill(w, cx - 9, cy - 7, 18, 8, 4, c);      /* the handles */
+    wlwin_fill(w, cx - 7, cy - 5, 14, 4, bg);
+    wlwin_round_fill(w, cx - 6, cy - 8, 12, 12, 5, c);     /* the bowl */
+    wlwin_fill(w, cx - 6, cy - 8, 12, 5, c);
+    wlwin_fill(w, cx - 1, cy + 3, 2, 4, c);
+    wlwin_fill(w, cx - 5, cy + 6, 10, 3, c);
+}
+
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const play_tips[B_COUNT] = { "New game  R", "Pause  P", "Previous level", "Next level", "Characters  T", "Level editor  E", "", "", "Music  M", "Sounds  N", "Help  F1" };
-    static const char *const ed_tips[B_COUNT] = { "", "Try the level  Enter", "Previous level of yours", "Next level of yours", "", "Back to the game  E", "Undo  Ctrl+Z", "Start afresh", "Music  M", "Sounds  N", "Help  F1" };
-    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_again, ic_pause, ic_prev, ic_next, NULL, NULL, wlrail_ic_undo, wlrail_ic_again, ic_music, ic_sound, NULL };
+    static const char *const play_tips[B_COUNT] = { "New game  R", "Pause  P", "Previous level", "Next level", "Characters  T", "Level editor  E", "Best players  B", "", "", "Music  M", "Sounds  N", "Help  F1" };
+    static const char *const ed_tips[B_COUNT] = { "", "Try the level  Enter", "Previous level of yours", "Next level of yours", "", "Back to the game  E", "", "Undo  Ctrl+Z", "Start afresh", "Music  M", "Sounds  N", "Help  F1" };
+    static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_again, ic_pause, ic_prev, ic_next, NULL, NULL, ic_cup, wlrail_ic_undo, wlrail_ic_again, ic_music, ic_sound, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_green, a->editing ? lm_theme.btn_green : lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_purple,
-                                     lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_blue, lm_theme.btn_rose };
+                                     lm_theme.btn_amber, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_blue, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_green_lit, a->editing ? lm_theme.btn_green_lit : lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_blue_lit, lm_theme.btn_slate_lit,
-                                     lm_theme.btn_purple_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_blue_lit, lm_theme.btn_rose_lit };
+                                     lm_theme.btn_purple_lit, lm_theme.btn_amber_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_blue_lit, lm_theme.btn_blue_lit, lm_theme.btn_rose_lit };
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh : 400;
     L->n = B_COUNT;
     for (int i = 0; i < B_COUNT; i++) {
-        bool show = a->editing ? i != B_RESTART && i != B_TEXT : i != B_UNDO && i != B_CLEAR;
+        bool show = a->editing ? i != B_RESTART && i != B_TEXT && i != B_SCORES : i != B_UNDO && i != B_CLEAR;
         bool off = (i == B_MUSIC && !a->music) || (i == B_SOUND && !a->sounds);
         L->it[i] = (struct wlrail_item){ .tip = a->editing ? ed_tips[i] : play_tips[i], .icon = a->editing && i == B_PAUSE ? ic_play : icons[i],
                                          .text = i == B_HELP ? "?" : i == B_TEXT ? "T" : i == B_EDIT ? "E" : NULL, .base = base[i],
@@ -784,6 +794,7 @@ static const struct help_key KEYS[] = {
     { { "Left", "Right" }, "walk: once is enough" }, { { "Up", NULL }, "climb up" }, { { "Down", NULL }, "climb down, or stop" },
     { { "Space", NULL }, "jump; arrows steer in the air" }, { { "P", NULL }, "pause" }, { { "R", NULL }, "new game" }, { { "-", "+" }, "slower, faster" },
     { { "M", "N" }, "music, sounds" }, { { "T", NULL }, "plain characters" }, { { "E", NULL }, "make levels of your own" },
+    { { "B", NULL }, "the best players" },
 };
 static const struct help_thing THINGS[] = {
     { ROOF_VANE, "get here before the bonus is gone" }, { 'o', "Filip: jump over him" }, { ROOF_HATCH, "where Filip comes from" },
@@ -808,7 +819,8 @@ static const char *const ED_STEPS[] = {
 };
 #define N_OF(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define HELP_W 620
-#define HELP_H 370
+#define HELP_H 390
+#define SCORES_H (5 * (LM_FONT_H + 10) + 106)
 
 static void key_cap(struct wlwin *w, int *x, int y, const char *cap)
 {
@@ -854,6 +866,24 @@ static void paint_help(struct app *a, const struct wlcard *c)
     }
 }
 
+/* the score table on a card: what Game over shows, to be looked at any time */
+static void paint_scores(struct app *a, const struct wlcard *c)
+{
+    struct wlwin *w = &a->win;
+    int row = LM_FONT_H + 10, x = c->x + WLCARD_PAD, right = c->x + c->w - WLCARD_PAD, y = c->y + 46;
+    for (int i = 0; i < 5; i++, y += row) {
+        uint32_t rgb = a->top[i] ? lm_theme.text : lm_theme.text_dim;
+        char line[32];
+        snprintf(line, sizeof(line), "%d.", i + 1);
+        wlwin_text(w, x, y, line, 1, rgb, 0);
+        wlwin_text(w, x + 32, y, !a->top[i] ? "- - -" : a->top_name[i][0] ? a->top_name[i] : "Tom", 1, rgb, c->w - 2 * WLCARD_PAD - 130);
+        if (a->top[i]) {
+            snprintf(line, sizeof(line), "%d", a->top[i]);
+            wlwin_text(w, right - wlwin_text_sized_w(w, line, 1.0, false), y, line, 1, rgb, 0);
+        }
+    }
+}
+
 static int card_buttons(const struct app *a, const char **labels, uint32_t *cols)
 {
     labels[0] = "Close";
@@ -872,7 +902,7 @@ static int card_buttons(const struct app *a, const char **labels, uint32_t *cols
 static void card_rect(const struct app *a, struct wlcard *c)
 {
     c->w = LM_MIN(a->prompt == P_HELP ? HELP_W : 360, a->win.bw - 16);
-    c->h = LM_MIN(a->prompt == P_HELP ? HELP_H : 130, a->win.bh - 16);
+    c->h = LM_MIN(a->prompt == P_HELP ? HELP_H : a->prompt == P_SCORES ? SCORES_H : 130, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
 
@@ -949,10 +979,12 @@ static void paint_card(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     card_rect(a, &c);
-    const char *title = a->editing ? "Making a level" : a->prompt == P_DONE ? "Level done!" : "How to play";
+    const char *title = a->editing ? "Making a level" : a->prompt == P_DONE ? "Level done!" : a->prompt == P_SCORES ? "Best players" : "How to play";
     wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     if (a->prompt == P_HELP) {
         paint_help(a, &c);
+    } else if (a->prompt == P_SCORES) {
+        paint_scores(a, &c);
     } else {
         char line[80];
         snprintf(line, sizeof(line), "Score %d   Best %d", a->g.score, a->best);
@@ -1111,6 +1143,10 @@ static void press_button(struct app *a, int i)
     case B_NEXT: if (a->index >= 0) go_level(a, a->index + 1, true); break;
     case B_TEXT: a->text = !a->text; break;
     case B_HELP: open_prompt(a, P_HELP); break;
+    case B_SCORES:
+        entry_done(a);                                      /* a name being typed is taken as it stands */
+        open_prompt(a, P_SCORES);
+        break;
     default: break;
     }
     a->win.redraw = true;
@@ -1282,7 +1318,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         return;
     }
     if (a->prompt != P_NONE) {
-        if (ks == LM_KS_Escape || (c == 'p' && a->prompt == P_PAUSE))
+        if (ks == LM_KS_Escape || (c == 'p' && a->prompt == P_PAUSE) || (c == 'b' && a->prompt == P_SCORES))
             card_accept(a, 0);
         else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
             card_accept(a, a->prompt == P_DONE || a->prompt == P_OVER ? 1 : 0);
@@ -1331,6 +1367,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         press_button(a, B_PAUSE);
     } else if (c == 'r') {
         press_button(a, B_RESTART);
+    } else if (c == 'b') {
+        press_button(a, B_SCORES);
     } else if (c == 't') {
         press_button(a, B_TEXT);
     } else if (ks == LM_KS_F1) {
@@ -1438,6 +1476,19 @@ static int selftest(void)
         CHECK(jg.x == x0 && jg.face == 1, "and right turns him back");
     }
     CHECK(roofedit_load(&ed, "nonsense\n", err, sizeof(err)) < 0, "nonsense is refused");
+    /* a floor just under the top of the picture: a jump from it must not leave the picture (the search once wrote outside its table) */
+    {
+        static char top[ROOF_ROWS * (ROOF_COLS + 1) + 1];
+        int n = 0;
+        for (int y = 0; y < ROOF_ROWS; y++)
+            n += snprintf(top + n, sizeof(top) - (size_t)n, "%s\n", y == 1 ? "S.............................&" : y == 2 ? "================================" : "");
+        CHECK(!roof_level_parse(&lv, top, err, sizeof(err)) && roof_reachable(&lv, err, sizeof(err)), "a floor at the top: %s", err);
+        roof_start(&g, &lv, 1);
+        for (int i = 0; i < 6; i++) {
+            roof_move(&g, (struct roof_keys){ .right = true, .jump = !i });
+            CHECK(g.y >= 0, "a jump left the picture");
+        }
+    }
     CHECK(!hs_check(), "the tunes: %s", hs_check());
     printf("mellagui-rooftop selftest %s (%d levels)\n", bad ? "FAILED" : "ok", NLEVELS);
     return bad ? 1 : 0;

@@ -76,7 +76,9 @@ static char at(const struct roof_game *g, int x, int y)
 {
     if (x < 0 || x >= ROOF_COLS)
         return ROOF_WALL;                                  /* the edges of the screen */
-    if (y < 0 || y >= ROOF_ROWS)
+    if (y < 0)
+        return ROOF_WALL;                                  /* and so is the top: a jump does not leave it */
+    if (y >= ROOF_ROWS)
         return ROOF_AIR;                                   /* below the picture is the street */
     return g->cell[y][x];
 }

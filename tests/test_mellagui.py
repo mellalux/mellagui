@@ -5204,6 +5204,19 @@ class TestClients(Base):
         delete_and_expect(['f.txt'])
         self.chord(self.CTRL, KEYCODES['a'])
         delete_and_expect([])
+        for n in ('p.txt', 'q.txt', 'r.txt'):                               # a frame dragged from the empty room over the files
+            open(os.path.join(d, n), 'w').write(n)
+        names[:] = ['p.txt', 'q.txt', 'r.txt']
+        eventually(read_items)
+        time.sleep(0.5)
+        px, py, pw, ph = items['p.txt']
+        qx, qy, qw, qh = items['q.txt']
+        ctl.abs(win['x'] + qx + qw // 2, win['y'] + qy + qh + 60)
+        ctl.button(BTN_LEFT, True)
+        ctl.abs(win['x'] + px + pw // 2, win['y'] + py + ph // 2)
+        ctl.button(BTN_LEFT, False)
+        time.sleep(0.2)
+        delete_and_expect(['r.txt'])
 
     def test_files_shows_a_picture_big_under_a_resting_pointer(self):
         d = tempfile.mkdtemp(prefix='files-pop-', dir=tmp)

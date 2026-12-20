@@ -464,6 +464,14 @@ struct lm_wm {
         struct lm_dock_item item;       /* a copy: the launcher's list may change while it swells */
     } splash;
     bool from_launcher;                 /* dock_launch was called by a click in the launcher */
+    /* Programs a click has started and that have no window yet: a second click does not start them again (while the process lives, or for
+     * the time the icon swells at most). A window of the program that shows up ends the entry. */
+    struct {
+        pid_t pid;                      /* 0 = free */
+        int64_t ms;
+        char match[192];
+        char cmd[LM_DOCK_CMD_MAX];
+    } starting[8];
     struct lm_timer *launcher_edge_timer;   /* while an icon is carried at the edge: looks again every 100 ms, so a hand that does not move still turns the page */
     struct lm_idle *refit;      /* after an output went away: fit the maximized / fullscreen windows to what is left, once the output is out of the list */
     /* Alt+Tab: the list is open while Alt is held; windows most recently used first */
@@ -676,6 +684,7 @@ void dock_anim_tick(void *data);
 bool splash_info(struct lm_wm *wm, struct lm_dock_info *d);
 void splash_cancel(struct lm_wm *wm);
 bool dock_app_matches(const char *match, const char *app_id);
+void dock_window_came(struct lm_wm *wm, const struct lm_window *w);
 void dock_damage(struct lm_wm *wm);
 void dock_drag_finish(struct lm_wm *wm);
 void dock_drag_motion(struct lm_wm *wm);

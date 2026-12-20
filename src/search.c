@@ -617,6 +617,7 @@ struct result {
     struct lm_dock_item pub;
     char name[LM_DOCK_NAME_MAX];
     char cmd[LM_DOCK_CMD_MAX];
+    char match[192];                    /* a program's: its running window comes forward instead of a second start */
     char detail[PATH_MAX + 40];
 };
 
@@ -648,7 +649,7 @@ static struct result *add_result(const char *name, const char *cmd, int kind)
     snprintf(r->cmd, sizeof(r->cmd), "%s", cmd);
     r->pub.name = r->name;
     r->pub.cmd = r->cmd;
-    r->pub.match = "";
+    r->pub.match = r->match;                                         /* (empty: a file or an answer, started every time) */
     r->pub.kind = kind;
     r->pub.raw = -1000 - g_nres;
     g_nres++;
@@ -815,6 +816,8 @@ int lm_search_query(const char *query, bool (*known)(const char *name))
         r->pub.img = a->pub.img;
         r->pub.plate = a->pub.plate;
         r->pub.round = a->pub.round;
+        if (!a->terminal)
+            lm_dock_program_key(cmd, r->match, sizeof(r->match));
         snprintf(r->detail, sizeof(r->detail), "%s", a->exec);
     }
     struct scored files[8];                                             /* the files: the name matches, a shorter path first */

@@ -401,7 +401,7 @@ static bool app_mode_key(const char *cmd, char *out, size_t n)
 
 /* The program of a command line, lower case without its directory and a trailing ".sh"/".exe": what a window's app id is compared with.
  * `env` and VAR=value words in front are skipped. A browser in app mode is matched by its page instead (app_mode_key). */
-static void program_key(const char *cmd, char *out, size_t n)
+void lm_dock_program_key(const char *cmd, char *out, size_t n)
 {
     out[0] = 0;
     if (app_mode_key(cmd, out, n))
@@ -431,6 +431,8 @@ static void program_key(const char *cmd, char *out, size_t n)
         for (; *base && o + 1 < n; base++)
             out[o++] = (char)tolower((unsigned char)*base == '.' ? '-' : (unsigned char)*base);
         out[o] = 0;
+        if (!strcmp(out, "mellagui-edit") && strstr(e, "--notes"))       /* the notes' windows have an app id of their own */
+            snprintf(out, n, "mellagui-note");
         return;
     }
 }
@@ -587,7 +589,7 @@ static void resolve_list(struct applist *L, bool launcher_only)
             memmove(it->name, L->raw[i].name, nl);
             it->name[nl] = 0;
         }
-        program_key(it->cmd, it->match, sizeof(it->match));
+        lm_dock_program_key(it->cmd, it->match, sizeof(it->match));
         it->pub.name = it->name;
         it->pub.cmd = it->cmd;
         it->pub.match = it->match;

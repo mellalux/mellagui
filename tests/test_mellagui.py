@@ -39706,6 +39706,20 @@ class TestSaver(Base):
         self.wait(lambda: self.screenoff(c)['active'] == '0', 'woken')
         self.assertEqual(self.lock_line(c)['locked'], '1')
 
+    def test_a_monitor_switched_on_while_the_screens_are_dark_lights_up_without_input(self):
+        p, c = self.start('mellagui-sv-plug', '--config', 'none', env={'MELLAGUI_BLANK_FADE_MS': '100'})
+        c.cmd('lock set - pin 1357 0 0 2')
+        c.cmd('settings saver-minutes 100')
+        c.cmd('settings saver-blank 100')
+        c.cmd('lock now')
+        self.wait(lambda: self.screenoff(c)['off'] == '1', 'the locked screen goes off')
+        c.cmd('unplug')
+        c.cmd('replug')
+        self.wait(lambda: self.screenoff(c)['level'] == '1.00', 'the picture is back')
+        self.assertEqual(self.power(c), 'ok on')
+        self.assertEqual(self.lock_line(c)['locked'], '1')
+        self.wait(lambda: self.screenoff(c)['off'] == '1', 'and nobody touches it: dark again')
+
     def test_the_monitor_fades_out_before_it_sleeps_and_comes_back_at_a_touch(self):
         p, c = self.start('mellagui-sv-fade', '--config', 'none', env={'MELLAGUI_BLANK_FADE_MS': '1600'})
         c.cmd('settings saver-minutes 1')

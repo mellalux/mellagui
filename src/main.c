@@ -149,6 +149,15 @@ static void on_output_added(void *data, struct lm_output *out)
         lm_wm_output_added(srv->wm, out);
     lm_info("output %s: %dx%d@%.2f at %d,%d", out->name, out->width, out->height,
             out->refresh_mhz / 1000.0, out->x, out->y);
+    /* A monitor switched on while we hold the screens dark: light it up at once. Its USB hub (keyboard, mouse) is back only
+     * seconds later. The same steps as for an input event (lm_seat_handle_input); at start-up nothing is off yet. */
+    if (srv->screenoff && lm_screenoff_off(srv->screenoff)) {
+        if (srv->lock)
+            lm_lock_activity(srv->lock);
+        if (srv->saver)
+            lm_saver_activity(srv->saver, NULL);
+        lm_screenoff_wake(srv->screenoff);
+    }
 }
 
 static void on_output_changed(void *data, struct lm_output *out)

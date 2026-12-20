@@ -1,0 +1,28 @@
+/* writer.h - the tools of writing notes, a floating card: it draws them and says which was pressed. */
+#ifndef MELLAGUI_WRITER_H
+#define MELLAGUI_WRITER_H
+
+#include <stdbool.h>
+
+#include "wlcard.h"
+
+#define WRITER_W 560
+#define WRITER_H 302
+
+enum { WR_NONE = -1,
+       WR_LEN1, WR_LEN2, WR_LEN4, WR_LEN8, WR_LEN16, WR_DOT, WR_NATURAL, WR_SHARP, WR_FLAT, WR_REST, WR_HAND, WR_DELETE, WR_UNDO, WR_REDO, WR_BACK, WR_ON,
+       WR_COPY, WR_CUT, WR_PASTE, WR_ALL,
+       WR_METER, WR_SLOWER, WR_FASTER, WR_PLAY, WR_HERE, WR_STOP, WR_NEW, WR_FROM, WR_SAVE, WR_NAME, WR_CLOSE, WR_COUNT };
+
+struct writer_view {                    /* what the card shows */
+    int len, dot, accidental, hand, meter_num, meter_den, bpm, notes, bar;
+    bool playing, naming;
+    const char *name, *msg;
+};
+
+void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover);
+int writer_at(const struct wlcard *c, int x, int y);                /* WR_* or WR_NONE */
+void writer_place(const struct wlcard *c, int id, int *x, int *y);  /* a control's middle, for tests */
+void writer_name_box(const struct wlcard *c, int *x, int *y, int *w);
+
+#endif

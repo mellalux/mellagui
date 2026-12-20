@@ -42,6 +42,7 @@
 #include "wlpicker.h"
 #include "staffview.h"
 #include "soundlab.h"
+#include "writer.h"
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
@@ -66,7 +67,7 @@
 
 enum { SRC_KEYS = 1, SRC_MOUSE = 2, SRC_MIDI = 4, SRC_SONG = 8 };
 enum { B_REVERB, B_DOWN, B_UP, B_KNOB, B_PREV, B_NEXT,
-       B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF, B_LAB,
+       B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF, B_LAB, B_WRITE,
        B_CAT, B_ROW = B_CAT + CATS, B_COUNT = B_ROW + ROWS };
 enum { VIEW_VOICES, VIEW_SONGS };
 enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_LABF, G_COUNT };
@@ -107,6 +108,17 @@ struct app {
     int lab_drag;
     int16_t scope[SOUNDLAB_SCOPE];  /* (the audio thread writes it, with the lock held) */
     char lab_msg[64];
+    bool writing;                   /* notes are being written: the staff takes them, the tools float */
+    struct score score;             /* (with the lock held: keys of a MIDI keyboard come on the audio thread) */
+    int w_len, w_dot, w_acc, w_hand;            /* the tools */
+    int w_scroll, w_grab, w_hover, w_mode;      /* w_mode: the lesson's mode before */
+    int32_t w_seen;                             /* the cursor last scrolled to */
+    bool w_chord, w_naming, w_playing, w_place, w_line;    /* w_line: the cursor's line is being dragged */
+    bool w_selecting;                           /* a selection is being dragged */
+    int32_t w_anchor;                           /* where the selection began, -1 none; it runs to the cursor */
+    struct score_clip w_clip;
+    int w_confirm;                              /* the button that wants a second press */
+    char w_name[64], w_saved[64], w_msg[80];
     int heads;                      /* (the last picture's, for the dump) */
     int bpm;                        /* its speed without a running song */
     double free_ms;                 /* (the audio thread's: since its last free beat) */
@@ -156,6 +168,24 @@ static bool drumming(const struct app *a)
     return a->inst == SYNTH_DRUMS || (a->inst == SYNTH_SAMPLED && a->program >= 128);
 }
 
+/* the chosen length in ticks */
+static int write_len(const struct app *a)
+{
+    int len = (4 * SCORE_PPQ) >> a->w_len;
+    return a->w_dot ? len + len / 2 : len;
+}
+
+/* a key played while writing (the lock is held) */
+static void write_key(struct app *a, int note)
+{
+    if (!a->w_chord)
+        score_snapshot(&a->score);
+    a->w_anchor = -1;
+    int hand = a->w_hand ? a->w_hand - 1 == 0 ? HAND_RIGHT : HAND_LEFT : note < 60 ? HAND_LEFT : HAND_RIGHT;
+    if (score_add(&a->score, a->score.cursor, write_len(a), note, hand, a->w_acc < 0))
+        a->w_chord = true;
+}
+
 static void press(struct app *a, int note, int velocity, int src)
 {
     if (note < 0 || note > 127)
@@ -167,7 +197,9 @@ static void press(struct app *a, int note, int velocity, int src)
     synth_note_on(a->synth, note, velocity);
     if (stand_in)
         synth_set_instrument(a->synth, a->inst);
-    if (src != SRC_SONG)
+    if (src != SRC_SONG && a->writing)
+        write_key(a, note);
+    else if (src != SRC_SONG)
         lesson_press(&a->lesson, note);
 }
 
@@ -178,6 +210,13 @@ static void release(struct app *a, int note, int src)
     a->down[note] &= (uint8_t)~src;
     if (!a->down[note])
         synth_note_off(a->synth, note);
+    if (a->w_chord && src != SRC_SONG) {            /* the last key up: the chord is written, on */
+        for (int n = 0; n < 128; n++)
+            if (a->down[n] & ~SRC_SONG)
+                return;
+        a->w_chord = false;
+        a->score.cursor += write_len(a);
+    }
 }
 
 static void release_source(struct app *a, int src)
@@ -653,6 +692,9 @@ static int whites_below(int note)       /* white keys from NOTE_LO up to (not wi
 }
 
 static int panel_h(const struct app *a);
+static void paint_write(struct app *a, int top, int bottom);
+static void paint_writer(struct app *a);
+static void writer_rect(struct app *a, struct wlcard *c);
 static void lab_rect(struct app *a, struct wlcard *c);
 static void paint_lab(struct app *a);
 
@@ -712,7 +754,7 @@ static struct rect group_default(const struct app *a, int g)
     case G_VOICE: return (struct rect){ l.x + l.w / 2 - 70, LOW_Y + 8, 140, 68 };
     case G_SONG: return (struct rect){ bw - 488, LOW_Y + 8, 302, 68 };
     case G_VIEW: return (struct rect){ 288, LOW_Y + 8, 80, 68 };
-    case G_LABF: return (struct rect){ 376, LOW_Y + 8, 80, 68 };
+    case G_LABF: return (struct rect){ 376, LOW_Y + 8, 140, 68 };
     default: return (struct rect){ bw - 184, LOW_Y + 8, 176, 68 };
     }
 }
@@ -840,7 +882,7 @@ static struct rect button_rect(const struct app *a, int i)
         return (struct rect){ l.x + 14 + (k / 4) * cw, l.y + 58 + (k % 4) * 22, cw, 21 };
     }
     int g = i >= B_CAT ? G_SOUNDS : i == B_KNOB || i == B_REVERB ? G_MASTER : i == B_DOWN || i == B_UP ? G_OCTAVE : i == B_PREV || i == B_NEXT ? G_VOICE :
-            i >= B_LISTEN && i <= B_PLAY ? G_MODE : i == B_HANDS ? G_HAND : i == B_TEMPO || i == B_CLICK ? G_TEMPO : i == B_STAFF ? G_VIEW : i == B_LAB ? G_LABF : G_SONG;
+            i >= B_LISTEN && i <= B_PLAY ? G_MODE : i == B_HANDS ? G_HAND : i == B_TEMPO || i == B_CLICK ? G_TEMPO : i == B_STAFF ? G_VIEW : i == B_LAB || i == B_WRITE ? G_LABF : G_SONG;
     struct rect f = group_rect(a, g);
     switch (i) {                                    /* inside its frame */
     case B_KNOB: return (struct rect){ f.x + 38, f.y + 12, 68, 68 };
@@ -857,7 +899,9 @@ static struct rect button_rect(const struct app *a, int i)
     case B_LOOP: return (struct rect){ f.x + 216, f.y + 16, 78, 40 };
     case B_TEMPO: return (struct rect){ f.x + 8, f.y + 16, 72, 40 };
     case B_CLICK: return (struct rect){ f.x + 84, f.y + 16, 84, 40 };
-    case B_STAFF: case B_LAB: return (struct rect){ f.x + 8, f.y + 16, 64, 40 };
+    case B_STAFF: return (struct rect){ f.x + 8, f.y + 16, 64, 40 };
+    case B_LAB: return (struct rect){ f.x + 8, f.y + 16, 60, 40 };
+    case B_WRITE: return (struct rect){ f.x + 72, f.y + 16, 60, 40 };
     default: break;
     }
     int k = i - B_CAT;
@@ -1127,6 +1171,47 @@ static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 
 /* ---- the falling notes (with the lock) ---- */
 
+/* the selected stretch of ticks; false (from = to = 0) when there is none */
+static bool selection(const struct app *a, int32_t *from, int32_t *to)
+{
+    int32_t x = a->w_anchor, y = a->score.cursor;
+    *from = x < 0 ? 0 : x < y ? x : y;
+    *to = x < 0 ? 0 : x < y ? y : x;
+    return *to > *from;
+}
+
+static struct wlsbar write_bar(struct app *a, int top, int bottom)
+{
+    int total, view;
+    staff_write_extent(&a->win, top, bottom - wlsbar_w(), &a->score, &total, &view);
+    int max = total - view > 0 ? total - view : 0;
+    a->w_scroll = LM_CLAMP(a->w_scroll, 0, max);
+    return (struct wlsbar){ 0, bottom - wlsbar_w(), a->win.bw, wlsbar_w(), total, view, a->w_scroll };
+}
+
+static void paint_write(struct app *a, int top, int bottom)
+{
+    struct wlwin *w = &a->win;
+    const struct lesson *l = &a->lesson;
+    int32_t playing = a->w_playing && l->running ? (int32_t)(l->pos * a->score.bpm * SCORE_PPQ / 60000.0) : -1;
+    if (a->w_playing && !l->running)
+        a->w_playing = false;
+    int32_t look = playing >= 0 ? playing : a->score.cursor;
+    if (look != a->w_seen) {                        /* bring the cursor, or what is heard, into sight */
+        a->w_seen = look;
+        int total, view, x = staff_write_x(w, top, bottom - wlsbar_w(), a->w_scroll, look), edge = staff_write_x(w, top, bottom - wlsbar_w(), 0, 0);
+        staff_write_extent(w, top, bottom - wlsbar_w(), &a->score, &total, &view);
+        if (x < edge || x > edge + view * 4 / 5)
+            a->w_scroll += x - edge - view / 3;
+    }
+    struct wlsbar bar = write_bar(a, top, bottom);
+    int32_t from, to;
+    selection(a, &from, &to);
+    staff_write_paint(w, top, bottom - wlsbar_w(), &a->score, a->w_scroll, playing, from, to);
+    wlwin_fill(w, 0, bar.y, w->bw, bar.h, lm_theme.background);
+    wlsbar_h_paint(w, &bar, a->w_grab >= 0);
+}
+
 static void paint_fall(struct app *a, uint8_t *due)
 {
     struct wlwin *w = &a->win;
@@ -1139,6 +1224,10 @@ static void paint_fall(struct app *a, uint8_t *due)
         for (int i = 0; i < l->song->n; i++)                        /* what has to be pressed now */
             if (l->state[i] == NOTE_PENDING && lesson_yours(l, i) && l->song->notes[i].start <= l->pos + 30)
                 due[l->song->notes[i].note] = (uint8_t)(1 + l->song->notes[i].hand);
+    if (a->writing) {
+        paint_write(a, top, bottom);
+        return;
+    }
     if (a->staff) {
         a->heads = staff_paint(w, top, bottom, l, a->down);
         return;
@@ -1399,7 +1488,7 @@ static void paint(struct wlwin *w)
     wlwin_round_fill(w, w->bw / 2 - 24, bar - 4, 48, 4, 2, a->edge_down ? 0xffc0a0u : 0xd9707au);
 
     const char *group_names[G_COUNT] = { "MASTER", "OCTAVE", "SOUND GROUPS", "MODE", "HAND", a->tempo_focus ? "TEMPO" : a->view == VIEW_SONGS ? "SONG" : "VOICE",
-                                         "LESSON", "TEMPO", "NOTES", "SOUND" };
+                                         "LESSON", "TEMPO", "NOTES", "STUDIO" };
     for (int g = 0; g < G_COUNT; g++)
         frame(w, group_rect(a, g), group_names[g]);
     if (a->drag >= 0) {                                 /* the grid, and where the carried one would land */
@@ -1439,13 +1528,15 @@ static void paint(struct wlwin *w)
     else
         snprintf(tempo_label, sizeof(tempo_label), "%d BPM", a->bpm);
     const char *names[B_CAT - B_PREV] = { "-", "+", "SONG", "LISTEN", "WAIT", "PLAY", l.running ? "PAUSE" : "START", "RESTART", hand_names[l.hands], tempo_label,
-                                          l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B", "METRONOME", "STAFF", "LAB" };
+                                          l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B", "METRONOME", "STAFF", "LAB", "WRITE" };
     for (int i = B_PREV; i < B_CAT; i++) {
         int led = i >= B_LISTEN && i <= B_PLAY ? i == B_LISTEN + l.mode : -1;
         if (i == B_STAFF)
             led = a->staff;
         if (i == B_LAB)
             led = a->lab;
+        if (i == B_WRITE)
+            led = a->writing;
         if (i == B_CLICK)                           /* the lamp blinks with the beat */
             led = a->click_on && lm_mono_ms() - a->click_ms < (a->click_first ? 160 : 90);
         bool on = (i == B_TEMPO && a->tempo_focus) || (i == B_START && l.running) || (i == B_LOOP && l.loop_a >= 0) || (i == B_CLICK && a->click_on) || (i == B_SONG && a->view == VIEW_SONGS);
@@ -1507,6 +1598,24 @@ static void paint(struct wlwin *w)
                 fprintf(f, "%s %d %d\n", at[i].name, x, y);
             }
         }
+        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, a->score.meter, a->w_name);
+        if (a->writing) {
+            struct wlcard c;
+            writer_rect(a, &c);
+            static const struct { const char *name; int id; } at[] = { { "wname", WR_NAME }, { "wsave", WR_SAVE }, { "wrest", WR_REST }, { "wundo", WR_UNDO },
+                                                                       { "wlen8", WR_LEN8 }, { "wclose", WR_CLOSE },
+                                                                       { "wredo", WR_REDO },
+                                                                       { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
+            for (int i = 0; i < (int)(sizeof(at) / sizeof(at[0])); i++) {
+                int x, y;
+                writer_place(&c, at[i].id, &x, &y);
+                fprintf(f, "%s %d %d\n", at[i].name, x, y);
+            }
+            int total, view, top = panel_h(a), bottom = key_rect(a, NOTE_LO).y - wlsbar_w();
+            staff_write_extent(&a->win, top, bottom, &a->score, &total, &view);
+            fprintf(f, "wline %d %d\n", staff_write_line(&a->win, top, bottom, a->w_scroll, a->score.cursor), (top + bottom) / 2);
+            fprintf(f, "wstaff %d %d\n", staff_write_x(&a->win, top, bottom, a->w_scroll, 0), (top + bottom) / 2);
+        }
         fprintf(f, "metro on=%d bpm=%d clicks=%d\n", a->click_on, a->bpm, a->clicks);
         fprintf(f, "down");
         for (int n = 0; n < 128; n++)
@@ -1542,6 +1651,8 @@ static void paint(struct wlwin *w)
         paint_card(a);
     else if (a->lab)
         paint_lab(a);
+    else if (a->writing)
+        paint_writer(a);
 }
 
 /* ---- input ---- */
@@ -1732,6 +1843,460 @@ static void paint_lab(struct app *a)
     soundlab_paint(w, &c, &a->patch, a->used, a->lab_slot, scope, a->lab_msg);
 }
 
+/* ---- writing notes ---- */
+
+static void writer_rect(struct app *a, struct wlcard *c)
+{
+    c->w = WRITER_W > a->win.bw - 16 ? a->win.bw - 16 : WRITER_W;
+    c->h = WRITER_H > a->win.bh - 16 ? a->win.bh - 16 : WRITER_H;
+    wlcard_center(&a->win, c);
+}
+
+static void paint_writer(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    if (a->w_place) {                               /* at first at the top, so the staff below stays clear (set while painting: */
+        a->w_place = false;                         /* wlwin forgets an offset before a card's first picture) */
+        w->card_dx = 0;
+        w->card_dy = -(w->bh - WRITER_H) / 2 + 8;
+    }
+    writer_rect(a, &c);
+    pthread_mutex_lock(&a->lock);
+    const struct score_meter m = score_meters[a->score.meter];
+    struct writer_view v = { a->w_len, a->w_dot, a->w_acc, a->w_hand, m.num, m.den, a->score.bpm, a->score.count,
+                             a->score.cursor / score_bar(&a->score) + 1, a->w_playing, a->w_naming, a->w_name, a->w_msg };
+    pthread_mutex_unlock(&a->lock);
+    w->card_float = true;
+    wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, "Write notes", lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
+    w->card_float = false;
+    writer_paint(w, &c, &v, a->w_hover);
+}
+
+static bool draft_path(char *path, size_t n)
+{
+    if (!conf_path(path, n, true))
+        return false;
+    char *slash = strrchr(path, '/');
+    if (!slash || (size_t)(slash - path) + 18 > n)
+        return false;
+    strcpy(slash, "/synth-draft.mid");
+    return true;
+}
+
+static void write_open(struct app *a)
+{
+    a->writing = true;
+    a->lab = false;
+    a->w_grab = -1;
+    a->w_line = a->w_selecting = false;
+    a->w_anchor = -1;
+    a->w_hover = WR_NONE;
+    a->w_msg[0] = 0;
+    a->w_naming = a->w_playing = a->w_chord = false;
+    a->w_confirm = 0;
+    a->w_seen = -1;
+    pthread_mutex_lock(&a->lock);
+    a->w_mode = a->lesson.mode;
+    a->lesson.running = false;
+    release_source(a, SRC_SONG);
+    char path[600], err[96];
+    struct song s;
+    if (!a->score.count && draft_path(path, sizeof(path)) && song_midi_load(path, &s, err, sizeof(err))) {     /* where one was */
+        score_from_song(&a->score, &s);
+        a->score.cursor = score_end(&a->score);
+        song_free(&s);
+    }
+    pthread_mutex_unlock(&a->lock);
+    a->w_place = true;
+    a->win.redraw = true;
+}
+
+static void write_stop(struct app *a)
+{
+    pthread_mutex_lock(&a->lock);
+    a->lesson.running = false;
+    release_source(a, SRC_SONG);
+    pthread_mutex_unlock(&a->lock);
+    a->w_playing = false;
+}
+
+static void write_close(struct app *a)
+{
+    write_stop(a);
+    char path[600];
+    pthread_mutex_lock(&a->lock);
+    if (draft_path(path, sizeof(path))) {
+        if (a->score.count)
+            score_save(&a->score, path);
+        else
+            unlink(path);
+    }
+    a->writing = a->w_chord = false;
+    a->lesson.mode = a->w_mode;
+    lesson_restart(&a->lesson);
+    pthread_mutex_unlock(&a->lock);
+    a->win.redraw = true;
+}
+
+/* hear it: the piece becomes the lesson's song, listened to from tick `from` */
+static void write_play(struct app *a, int32_t from)
+{
+    struct song s;
+    write_stop(a);
+    pthread_mutex_lock(&a->lock);
+    bool ok = score_to_song(&a->score, a->w_name[0] ? a->w_name : "My piece", &s);
+    double at = score_ms(&a->score, from);
+    pthread_mutex_unlock(&a->lock);
+    if (!ok) {
+        snprintf(a->w_msg, sizeof(a->w_msg), "Nothing to play yet");
+        return;
+    }
+    int base = a->base;
+    use_song(a, &s, -1);
+    a->base = base;                                 /* the keys stay where one writes */
+    pthread_mutex_lock(&a->lock);
+    struct lesson *l = &a->lesson;
+    l->mode = LESSON_LISTEN;
+    l->hands = HANDS_BOTH;
+    l->loop_a = at > 0 ? (int32_t)at : -1;
+    lesson_restart(l);
+    l->loop_a = -1;
+    l->pos = at - 100;
+    lesson_toggle(l);
+    a->w_playing = true;
+    pthread_mutex_unlock(&a->lock);
+}
+
+static void write_save(struct app *a)
+{
+    char name[64], dir[PATH_MAX], path[PATH_MAX + 80];
+    snprintf(name, sizeof(name), "%s", a->w_name);
+    for (char *p = name; *p; p++)
+        if (*p == '/')
+            *p = '-';
+    if (!name[0] || name[0] == '.') {
+        a->w_naming = true;
+        snprintf(a->w_msg, sizeof(a->w_msg), "Give the piece a name");
+        return;
+    }
+    if (!songs_dir(dir, sizeof(dir)))
+        return;
+    for (char *p = dir + 1; *p; p++)                /* ~/Music/Synth may not be there yet */
+        if (*p == '/') {
+            *p = 0;
+            mkdir(dir, 0755);
+            *p = '/';
+        }
+    mkdir(dir, 0755);
+    snprintf(path, sizeof(path), "%s/%s.mid", dir, name);
+    if (strcmp(name, a->w_saved) && !access(path, F_OK) && a->w_confirm != WR_SAVE) {
+        a->w_confirm = WR_SAVE;
+        snprintf(a->w_msg, sizeof(a->w_msg), "A file of that name is there: SAVE again replaces it");
+        return;
+    }
+    pthread_mutex_lock(&a->lock);
+    bool ok = score_save(&a->score, path);
+    pthread_mutex_unlock(&a->lock);
+    if (ok) {
+        snprintf(a->w_saved, sizeof(a->w_saved), "%s", name);
+        scan_songs(a);
+    }
+    snprintf(a->w_msg, sizeof(a->w_msg), ok ? "Saved: it is in the SONG list" : "Could not save");
+}
+
+static void write_tool(struct app *a, int id)
+{
+    a->win.redraw = true;
+    if (id != a->w_confirm)
+        a->w_confirm = 0;
+    a->w_msg[0] = 0;
+    a->w_naming = id == WR_NAME;
+    switch (id) {
+    case WR_PLAY: write_play(a, 0); return;
+    case WR_HERE: write_play(a, a->score.cursor); return;
+    case WR_STOP: write_stop(a); return;
+    case WR_SAVE: write_save(a); return;
+    case WR_CLOSE: write_close(a); return;
+    case WR_NAME: wltext_end(a->w_name); return;
+    default: break;
+    }
+    write_stop(a);
+    pthread_mutex_lock(&a->lock);
+    struct score *s = &a->score;
+    int32_t from, to;
+    bool sel = selection(a, &from, &to);
+    if (id == WR_DELETE || id == WR_UNDO || id == WR_REDO || id == WR_REST || id == WR_NEW || id == WR_FROM || id == WR_BACK || id == WR_ON ||
+        id == WR_METER)
+        a->w_anchor = -1;
+    switch (id) {
+    case WR_COPY: case WR_CUT:
+        if (!sel || !score_copy(s, from, to, &a->w_clip)) {
+            snprintf(a->w_msg, sizeof(a->w_msg), "Select notes first: Shift+drag on the staff");
+        } else if (id == WR_CUT) {
+            score_snapshot(s);
+            score_erase(s, from, to);
+            s->cursor = from;
+            a->w_anchor = -1;
+        } else {
+            snprintf(a->w_msg, sizeof(a->w_msg), "Copied %d notes: PASTE puts them at the blue line", a->w_clip.count);
+            s->cursor = to;                                 /* ready to repeat them after themselves */
+            a->w_anchor = -1;
+        }
+        break;
+    case WR_PASTE:
+        if (!a->w_clip.count) {
+            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing copied yet");
+        } else {
+            score_snapshot(s);
+            score_paste(s, s->cursor, &a->w_clip);
+            s->cursor += a->w_clip.span;
+            a->w_anchor = -1;
+        }
+        break;
+    case WR_ALL:
+        a->w_anchor = 0;
+        s->cursor = score_end(s);
+        break;
+    case WR_LEN1: case WR_LEN2: case WR_LEN4: case WR_LEN8: case WR_LEN16: a->w_len = id - WR_LEN1; break;
+    case WR_DOT: a->w_dot = !a->w_dot; break;
+    case WR_NATURAL: a->w_acc = 0; break;
+    case WR_SHARP: a->w_acc = 1; break;
+    case WR_FLAT: a->w_acc = -1; break;
+    case WR_HAND: a->w_hand = (a->w_hand + 1) % 3; break;
+    case WR_REST: score_snapshot(s); s->cursor += write_len(a); break;
+    case WR_DELETE:
+        score_snapshot(s);
+        if (sel) {
+            score_erase(s, from, to);
+            s->cursor = from;
+        } else {
+            score_delete_back(s);
+        }
+        break;
+    case WR_UNDO:
+        if (!score_undo(s))
+            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing to undo");
+        break;
+    case WR_REDO:
+        if (!score_redo(s))
+            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing to redo");
+        break;
+    case WR_BACK: s->cursor = s->cursor > write_len(a) ? s->cursor - write_len(a) : 0; break;
+    case WR_ON: s->cursor += write_len(a); break;
+    case WR_METER: score_snapshot(s); s->meter = (s->meter + 1) % SCORE_METERS; break;
+    case WR_SLOWER: s->bpm = s->bpm > 34 ? s->bpm - 4 : 30; break;
+    case WR_FASTER: s->bpm = s->bpm < 256 ? s->bpm + 4 : 260; break;
+    case WR_NEW:
+        if (s->count && a->w_confirm != WR_NEW) {
+            a->w_confirm = WR_NEW;
+            snprintf(a->w_msg, sizeof(a->w_msg), "NEW again empties the staff (UNDO brings it back)");
+        } else {
+            score_snapshot(s);
+            score_clear(s);
+            a->w_name[0] = a->w_saved[0] = 0;
+            a->w_confirm = 0;
+        }
+        break;
+    case WR_FROM: {
+        const struct song *song = a->lesson.song;
+        if (!song) {
+            snprintf(a->w_msg, sizeof(a->w_msg), "Choose a song first (SONG)");
+        } else if (s->count && a->w_confirm != WR_FROM) {
+            a->w_confirm = WR_FROM;
+            snprintf(a->w_msg, sizeof(a->w_msg), "Press again to replace what is on the staff");
+        } else {
+            score_snapshot(s);
+            score_from_song(s, song);
+            s->cursor = 0;
+            a->w_confirm = 0;
+            if (!a->w_name[0])
+                snprintf(a->w_name, sizeof(a->w_name), "%.50s (mine)", song->title);
+        }
+        break;
+    }
+    default: break;
+    }
+    pthread_mutex_unlock(&a->lock);
+}
+
+/* a press on the staff: writes a note there, or takes away the one that is (the right button only takes away) */
+static void write_click(struct app *a, int top, int bottom, bool remove_only)
+{
+    double at;
+    int note, hand;
+    if (!staff_write_hit(&a->win, top, bottom, a->w_scroll, (int)a->px, (int)a->py, &at, &note, &hand))
+        return;
+    write_stop(a);
+    a->w_naming = false;
+    a->w_msg[0] = 0;
+    pthread_mutex_lock(&a->lock);
+    struct score *s = &a->score;
+    a->w_anchor = -1;
+    int gone = -1;
+    for (int i = 0; i < s->count && gone < 0; i++)          /* a head under the pointer: this line, this place */
+        if (s->n[i].hand == hand && s->n[i].tick >= at - 7 && s->n[i].tick <= at + 7 &&
+            staff_step(s->n[i].note, NULL) + (s->n[i].flat ? 1 : 0) == staff_step(note, NULL))
+            gone = i;
+    if (gone >= 0) {
+        score_snapshot(s);
+        s->cursor = s->n[gone].tick;
+        score_remove(s, gone);
+    } else if (!remove_only) {
+        int len = write_len(a), grid = len < SCORE_PPQ ? (len / 12) * 12 : SCORE_PPQ;
+        grid = grid < 12 ? 12 : grid;
+        int32_t tick = (int32_t)((at < 0 ? 0 : at) + 5) / grid * grid;
+        int pitch = note + a->w_acc;
+        score_snapshot(s);
+        if (score_add(s, tick, len, pitch, a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand, a->w_acc < 0))
+            s->cursor = tick + len;
+        synth_note_on(a->synth, pitch, 80);                 /* to hear what was put down */
+        synth_note_off(a->synth, pitch);
+        a->w_seen = s->cursor;                              /* (no jumping under the pointer) */
+    }
+    pthread_mutex_unlock(&a->lock);
+}
+
+/* the cursor's line to where the pointer is, on a grid of the chosen length (a quarter at most) */
+static void write_drag_line(struct app *a, int top, int bottom)
+{
+    int len = write_len(a), grid = len < SCORE_PPQ ? (len / 12) * 12 : SCORE_PPQ;
+    grid = grid < 12 ? 12 : grid;
+    if (a->px > a->win.bw - 40)                             /* at an edge the staff moves along */
+        a->w_scroll += 24;
+    else if (a->px < staff_write_x(&a->win, top, bottom, a->w_scroll, 0) + a->w_scroll + 24)
+        a->w_scroll -= 24;
+    write_bar(a, top, bottom + wlsbar_w());                 /* (keeps the scroll in its range) */
+    double at = staff_write_at_line(&a->win, top, bottom, a->w_scroll, (int)a->px);
+    pthread_mutex_lock(&a->lock);
+    a->score.cursor = (int32_t)((at < 0 ? 0 : at) + grid / 2) / grid * grid;
+    a->w_seen = a->score.cursor;                            /* (no jumping under the pointer) */
+    pthread_mutex_unlock(&a->lock);
+    a->win.redraw = true;
+}
+
+/* true: the event was the writer's (its card or the staff) */
+static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlcard c;
+    writer_rect(a, &c);
+    int top = panel_h(a), bottom = key_rect(a, NOTE_LO).y;
+    bool over = wlcard_over(&a->win, &c, (int)a->px, (int)a->py);
+    bool staff = !over && a->py >= top && a->py < bottom;
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        if (a->w_line || a->w_selecting) {
+            write_drag_line(a, top, bottom - wlsbar_w());
+            return true;
+        }
+        if (a->w_grab >= 0) {
+            struct wlsbar bar = write_bar(a, top, bottom);
+            a->w_scroll = wlsbar_h_drag(&bar, a->px, a->w_grab);
+            a->win.redraw = true;
+            return true;
+        }
+        int hover = over ? writer_at(&c, (int)a->px, (int)a->py) : WR_NONE;
+        if (hover != a->w_hover)
+            a->w_hover = hover, a->win.redraw = true;
+        return wlcard_drag_motion(&a->win, &c, a->px, a->py) || over;
+    }
+    if (op == LM_WL_POINTER_EVT_AXIS) {
+        if (staff && args[2].f != 0) {
+            a->w_scroll += args[2].f > 0 ? 80 : -80;
+            a->win.redraw = true;
+        }
+        return staff || over;
+    }
+    if (op != LM_WL_POINTER_EVT_BUTTON)
+        return false;
+    if (args[3].u != 1) {
+        bool held = a->w_line || a->w_selecting || a->w_grab >= 0;
+        a->w_grab = -1;
+        a->w_line = a->w_selecting = false;
+        wlcard_drag_release(&a->win);
+        return over || staff || held;
+    }
+    if (over) {
+        if (args[2].u != 0x110)
+            return true;
+        int id = writer_at(&c, (int)a->px, (int)a->py);
+        if (id != WR_NONE)
+            write_tool(a, id);
+        else
+            wlcard_drag_press(&a->win, &c, a->px, a->py);
+        return true;
+    }
+    if (!staff)
+        return false;                                       /* the panel and the keys stay in use */
+    a->win.redraw = true;
+    struct wlsbar bar = write_bar(a, top, bottom);
+    if (args[2].u == 0x110 && wlsbar_h_has(&bar, a->px, a->py)) {
+        int t = a->w_scroll, grab = 0, hit = wlsbar_h_press(&bar, a->px, a->py, &t, &grab);
+        a->w_grab = hit == 1 ? grab : -1;
+        a->w_scroll = t;
+    } else if (args[2].u == 0x110 && (a->win.mods & LM_MOD_SHIFT)) {
+        write_stop(a);                                              /* a selection begins here */
+        a->w_naming = false;
+        write_drag_line(a, top, bottom - wlsbar_w());
+        a->w_anchor = a->score.cursor;
+        a->w_selecting = true;
+    } else if (args[2].u == 0x110 && (a->py < top + (bottom - top) / 9 ||      /* the strip above the staff, or the line itself */
+               abs((int)a->px - staff_write_line(&a->win, top, bottom - wlsbar_w(), a->w_scroll, a->score.cursor)) <= 8)) {
+        write_stop(a);
+        a->w_anchor = -1;
+        a->w_line = true;
+        a->w_naming = false;
+        write_drag_line(a, top, bottom - wlsbar_w());
+    } else if (args[2].u == 0x110 || args[2].u == 0x111) {
+        write_click(a, top, bottom - wlsbar_w(), args[2].u == 0x111);
+    }
+    return true;
+}
+
+/* true: the key was the writer's */
+static bool write_keyboard(struct app *a, uint32_t code, bool down)
+{
+    if (a->w_naming) {
+        if (down && (code == 1 || code == 28))
+            a->w_naming = false;
+        else if (down)
+            wltext_edit(NULL, a->w_name, sizeof(a->w_name), lm_keymap_keysym(code, a->win.mods), a->win.mods);
+        a->win.redraw = true;
+        return down;                                        /* a key let go still lets its note go */
+    }
+    if ((code == 105 || code == 106) && (a->win.mods & LM_MOD_SHIFT)) {       /* Shift + arrows select */
+        if (down) {
+            pthread_mutex_lock(&a->lock);
+            int len = write_len(a);
+            if (a->w_anchor < 0)
+                a->w_anchor = a->score.cursor;
+            a->score.cursor = code == 106 ? a->score.cursor + len : a->score.cursor > len ? a->score.cursor - len : 0;
+            pthread_mutex_unlock(&a->lock);
+            a->win.redraw = true;
+        }
+        return true;
+    }
+    if (code == 1 && a->w_anchor >= 0) {                    /* Esc: first the selection goes */
+        if (down)
+            a->w_anchor = -1, a->win.redraw = true;
+        return down;
+    }
+    if (a->win.mods & LM_MOD_CTRL) {
+        int id = code == 46 ? WR_COPY : code == 45 ? WR_CUT : code == 47 ? WR_PASTE : code == 30 ? WR_ALL : WR_NONE;
+        if (id != WR_NONE) {
+            if (down)
+                write_tool(a, id);
+            return true;
+        }
+    }
+    int id = code == 105 ? WR_BACK : code == 106 ? WR_ON : code == 14 || code == 111 ? WR_DELETE : code == 28 ? (a->w_playing ? WR_STOP : WR_HERE) :
+             code == 1 ? WR_CLOSE : (a->win.mods & LM_MOD_CTRL) && code == 44 ? (a->win.mods & LM_MOD_SHIFT ? WR_REDO : WR_UNDO) : (a->win.mods & LM_MOD_CTRL) && code == 21 ? WR_REDO : (a->win.mods & LM_MOD_CTRL) && code == 31 ? WR_SAVE : WR_NONE;
+    if (id == WR_NONE)
+        return false;
+    if (down)
+        write_tool(a, id);
+    return true;
+}
+
 static void command(struct app *a, int b)
 {
     a->note_msg[0] = 0;
@@ -1774,7 +2339,16 @@ static void command(struct app *a, int b)
         select_voice(a, pick);
         return;
     }
+    if (b == B_WRITE) {
+        if (a->writing)
+            write_close(a);
+        else
+            write_open(a);
+        return;
+    }
     if (b == B_LAB) {
+        if (a->writing)
+            write_close(a);
         if (a->lab) {
             a->lab = false;
         } else {
@@ -1881,6 +2455,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     }
     if (a->lab && op != LM_WL_POINTER_EVT_LEAVE && lab_pointer(a, op, args))
         return;
+    if (a->writing && op != LM_WL_POINTER_EVT_LEAVE && write_pointer(a, op, args))
+        return;
     int hover = -1;
     for (int i = 0; i < B_COUNT && op != LM_WL_POINTER_EVT_LEAVE; i++)
         if (inside(button_rect(a, i), a->px, a->py))
@@ -1985,6 +2561,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (w->mods & LM_MOD_CTRL) {
         if (down && code == 16)                     /* Ctrl+Q */
             w->running = false;
+        if (a->writing && !a->card && write_keyboard(a, code, down))
+            return;
         if (down)
             return;
     }
@@ -1993,6 +2571,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         card_key(a, ks);
         return;
     }
+    if (a->writing && write_keyboard(a, code, down))
+        return;
     if (a->lab && down && code == 1) {              /* Esc */
         a->lab = false;
         w->redraw = true;
@@ -2111,6 +2691,24 @@ static void selftest_tick(void *data, bool first)
 
 static int selftest(void)
 {
+    {                                               /* copy, paste, redo */
+        struct score s;
+        struct score_clip c = { 0 };
+        if (!score_init(&s))
+            return 1;
+        score_add(&s, 0, 48, 60, 0, false);
+        score_add(&s, 48, 48, 62, 0, false);
+        int n = score_copy(&s, 0, 96, &c);
+        score_snapshot(&s);
+        score_paste(&s, 96, &c);
+        bool ok = n == 2 && s.count == 4 && s.n[3].tick == 144 && s.n[3].note == 62 && score_undo(&s) && s.count == 2 && score_redo(&s) && s.count == 4;
+        score_free(&s);
+        free(c.n);
+        if (!ok) {
+            printf("copy and paste wrong\n");
+            return 1;
+        }
+    }
     {
         int sharp;
         if (staff_step(60, &sharp) != 28 || sharp || staff_step(64, NULL) != 30 || staff_step(43, NULL) != 18 || staff_step(61, &sharp) != 28 || !sharp) {
@@ -2314,6 +2912,7 @@ int main(int argc, char **argv)
     a.volume = 80;
     a.bpm = 100;
     a.lab_slot = -1;
+    a.w_len = 2;                                    /* quarters */
     a.lab_drag = -1;
     a.patch = soundlab_presets[1];
     a.reverb = true;
@@ -2339,6 +2938,8 @@ int main(int argc, char **argv)
     synth_reverb(a.synth, a.reverb);
     pthread_mutex_init(&a.lock, NULL);
     lesson_init(&a.lesson, song_out, &a);
+    if (!score_init(&a.score))
+        return 1;
     wlpicker_init(&a.pk, want_midi);
     a.song_no = -1;
     a.song_grab = -1;
@@ -2372,6 +2973,8 @@ int main(int argc, char **argv)
     }
     __atomic_store_n(&a.quit, true, __ATOMIC_RELAXED);
     pthread_join(a.audio, NULL);
+    if (a.writing)
+        write_close(&a);                            /* the draft is kept */
     conf_save(&a);
     lesson_free(&a.lesson);
     song_free(&a.song);

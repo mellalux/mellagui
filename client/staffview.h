@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "lesson.h"
+#include "score.h"
 #include "wlwin.h"
 
 /* Paints between `top` and `bottom` over the window's whole width. `down` = the keys held now (shown at the line when there is no song).
@@ -14,5 +15,15 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
 
 /* the place of a note on the staff: diatonic steps, C0 = 0 (middle C = 28); *sharp is set for a black key */
 int staff_step(int note, int *sharp);
+
+/* The piece being written, scrolled by `scroll` pixels, the cursor (or, `playing` >= 0, the place being heard) as a line. */
+void staff_write_paint(struct wlwin *w, int top, int bottom, const struct score *s, int scroll, int32_t playing,
+                       int32_t sel_from, int32_t sel_to);          /* the selected stretch, from >= to: none */
+/* what a point of that picture means: the tick under it, the natural note of its line or space and the staff's hand */
+bool staff_write_hit(struct wlwin *w, int top, int bottom, int scroll, int x, int y, double *tick, int *note, int *hand);
+int staff_write_x(struct wlwin *w, int top, int bottom, int scroll, int32_t tick);            /* where a tick is drawn */
+int staff_write_line(struct wlwin *w, int top, int bottom, int scroll, int32_t tick);         /* where the cursor's line stands */
+double staff_write_at_line(struct wlwin *w, int top, int bottom, int scroll, int x);          /* the tick of a line at x (to drag it) */
+void staff_write_extent(struct wlwin *w, int top, int bottom, const struct score *s, int *total, int *view);   /* for a scroll bar */
 
 #endif

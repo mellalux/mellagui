@@ -1,0 +1,55 @@
+/* score.h - the piece being written in the synth: notes in ticks on a grand staff, undo, and its ways to a song (to be played), from a song
+ * (to be edited) and to a MIDI file. Pure but for score_save. */
+#ifndef MELLAGUI_SCORE_H
+#define MELLAGUI_SCORE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "song.h"
+
+#define SCORE_PPQ 48                    /* ticks of a quarter note */
+#define SCORE_MAX 6000
+#define SCORE_UNDO 40
+#define SCORE_METERS 5
+
+struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat; };     /* hand: HAND_RIGHT / HAND_LEFT; flat: written as one */
+
+struct score_step { struct score_note *n; int count, meter; int32_t cursor; };
+
+struct score {
+    struct score_note *n;               /* by tick */
+    int count, meter, bpm;              /* meter: an index of score_meters; bpm: quarters a minute */
+    int32_t cursor;
+    struct score_step undo[SCORE_UNDO];
+    int undos;
+    struct score_step redo[SCORE_UNDO];
+    int redos;
+};
+
+extern const struct score_meter { int num, den; } score_meters[SCORE_METERS];
+
+struct score_clip { struct score_note *n; int count; int32_t span; };       /* what was copied, ticks from 0 */
+
+int score_copy(const struct score *s, int32_t from, int32_t to, struct score_clip *clip);   /* the notes that start in [from, to); their number */
+void score_erase(struct score *s, int32_t from, int32_t to);                                /* the notes that start in [from, to) go */
+void score_paste(struct score *s, int32_t at, const struct score_clip *clip);               /* in place of what starts in the same stretch */
+bool score_init(struct score *s);
+void score_free(struct score *s);
+void score_clear(struct score *s);
+void score_snapshot(struct score *s);                   /* before a change, so it can be undone */
+bool score_undo(struct score *s);
+bool score_redo(struct score *s);                        /* what was undone, until the next change */
+bool score_add(struct score *s, int32_t tick, int len, int note, int hand, bool flat);   /* the same pitch at the same tick is replaced */
+int score_find(const struct score *s, int32_t from, int32_t to, int note);              /* -1 none */
+void score_remove(struct score *s, int i);
+bool score_delete_back(struct score *s);                /* what starts last before the cursor goes, the cursor to there */
+int score_bar(const struct score *s);                   /* ticks */
+int32_t score_end(const struct score *s);
+double score_ms(const struct score *s, int32_t tick);   /* at its tempo */
+bool score_to_song(const struct score *s, const char *title, struct song *out);
+bool score_from_song(struct score *s, const struct song *in);                            /* rounded to sixteenths */
+bool score_save(const struct score *s, const char *path);                                /* a MIDI file, a track a hand */
+
+#endif

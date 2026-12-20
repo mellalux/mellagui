@@ -176,6 +176,7 @@ bool song_builtin(int i, struct song *s)
             }
         for (int k = 0; k < g_builtin[i].nbeats; k++)
             add_beat(s, g_builtin[i].beats[k].ms, g_builtin[i].beats[k].first, g_builtin[i].beats[k].per);
+        s->unit = g_builtin[i].data == g_elise || g_builtin[i].data == g_greensleeves ? 8 : 4;     /* 3/8 and 6/8 */
         return true;
     }
     if (!track(s, g_builtin[i].right, g_builtin[i].bpm, HAND_RIGHT) || !track(s, g_builtin[i].left, g_builtin[i].bpm, HAND_LEFT)) {
@@ -364,6 +365,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
         if (raw[i].off > last_tick)
             last_tick = raw[i].off;
     }
+    s->unit = 4;
     /* the beats: of the signature's lower number (4/4 counts quarters, 3/8 eighths), bars from the start and from every new signature */
     qsort(meter, (size_t)nm, sizeof(meter[0]), by_meter);
     int num = 4, den = 4, next = 0, in_bar = 0;
@@ -377,6 +379,8 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
         if (!add_beat(s, (int32_t)(ms_at(tempo, nt, tick, division) - lead), in_bar == 0, num))
             break;
         in_bar = (in_bar + 1) % num;
+        if (!tick)
+            s->unit = den;
         uint32_t step = (uint32_t)division * 4 / (uint32_t)den;
         tick += step ? step : 1;
     }

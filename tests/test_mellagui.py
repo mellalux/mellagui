@@ -35399,7 +35399,7 @@ class TestSynth(Base):
             b = self.line('button %d' % button, 'button').split()
             ctl.click(w['x'] + int(b[2]), w['y'] + int(b[3]))
 
-        click(34 + 2)                                               # the display's third row: Organ
+        click(35 + 2)                                               # the display's third row: Organ
         self.line('lcd', 'voice=-3')
         click(6)                                                    # SONG
         self.line('lcd', 'view=1')
@@ -35407,7 +35407,7 @@ class TestSynth(Base):
         x, y, bw, bh = (int(v) for v in self.line('sbar', 'sbar').split()[1:5])
         ctl.click(w['x'] + x + bw // 2, w['y'] + y + bh - 2)        # the scroll bar's track: a page down
         self.line('sbar', 'top=4')
-        click(34)                                                   # the first of the lines shown now: the ninth song
+        click(35)                                                   # the first of the lines shown now: the ninth song
         self.line('lesson', 'song=8 ')
         self.line('lcd', 'view=0')
         click(6)
@@ -35426,6 +35426,14 @@ class TestSynth(Base):
             time.sleep(0.05)
         click(15)
         self.line('metro', 'on=0')
+        click(16)                                                   # STAFF: the notes on a staff
+        self.line('staff', 'on=1')
+        end = time.time() + 5
+        while self.line('staff', 'on=1').endswith('heads=0'):
+            self.assertLess(time.time(), end, 'no notes on the staff')
+            time.sleep(0.05)
+        click(16)
+        self.line('staff', 'on=0')
 
     def test_frames_are_dragged_on_a_grid_and_remembered(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)

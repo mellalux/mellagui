@@ -21,6 +21,9 @@ bool cctv_lamp_keep(struct cctv_lamp *l, int ms);
 /* Put back now. */
 void cctv_lamp_off(struct cctv_lamp *l);
 bool cctv_lamp_done(struct cctv_lamp *l);
+/* What became of switching it on, told once: 1 = the camera took the order, -1 = it could not be switched on, 0 = nothing to tell (also when the
+ * lamp was on already). Ask before cctv_lamp_free. */
+int cctv_lamp_news(struct cctv_lamp *l);
 /* Puts back, waits and frees. */
 void cctv_lamp_free(struct cctv_lamp *l);
 

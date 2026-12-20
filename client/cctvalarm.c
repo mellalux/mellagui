@@ -187,6 +187,7 @@ struct watched {
     bool no_who;                            /* the login was refused to it: not tried again */
     struct cctv_lamp *lamp;                 /* the camera's lamp is being held on, or put back */
     int64_t lamp_next;                      /* when a lamp left on is next tried */
+    int64_t told_lamp;                      /* the last card about a lamp that would not light */
 };
 
 static volatile sig_atomic_t g_quit;
@@ -721,6 +722,13 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
             }
             if (w[i].lamp && !want[i].lamp)
                 cctv_lamp_off(w[i].lamp);
+            int news = w[i].lamp ? cctv_lamp_news(w[i].lamp) : 0;
+            if (news > 0)
+                tell(w[i].t.name, "Lamp switched on for a person", "", true);
+            else if (news < 0 && (!w[i].told_lamp || now - w[i].told_lamp >= CCTV_NOTIFY_EVERY_MS)) {
+                w[i].told_lamp = now;
+                tell(w[i].t.name, "The lamp could not be switched on", "", true);
+            }
             if (w[i].lamp && cctv_lamp_done(w[i].lamp)) {
                 cctv_lamp_free(w[i].lamp);
                 w[i].lamp = NULL;

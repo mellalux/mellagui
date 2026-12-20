@@ -106,7 +106,7 @@ static const char *const CH_ALARMS[] = {
     "|Sound|A sound on the camera's loudspeaker, at most once a minute.",
     "|Smart home|A scene when the movement begins.",
     "|When quiet again|A scene after two quiet minutes.",
-    "|Lamp at night|The camera's own lamp, for a person between sunset and sunrise, until two minutes after the last one; then it is as before. Needs Movement and Person on (page Detection).",
+    "|Lamp at night|The camera's own lamp, for a person between sunset and sunrise, until two minutes after the last one; then it is as before. A message says when it is switched on. Needs Movement and Person on (page Detection).",
     "A message about an alarm that also plays a sound names the sound.",
     "# Good to know",
     "- Alarms are watched by a process of its own, so the window may be closed. The computer must be on and you logged in.",

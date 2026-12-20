@@ -27,6 +27,7 @@ struct cctv_lamp {
     /* under the lock */
     int64_t until;
     bool done;
+    int news;
 };
 
 bool cctv_lamp_night(void)
@@ -105,6 +106,13 @@ static int visit(struct cctv_lamp *l, const char *only, const char *to, char *wa
     return r < 0 ? -1 : r ? 1 : 0;
 }
 
+static void tell_news(struct cctv_lamp *l, int news)
+{
+    pthread_mutex_lock(&l->lock);
+    l->news = news;
+    pthread_mutex_unlock(&l->lock);
+}
+
 static bool expired(struct cctv_lamp *l, bool finish)
 {
     pthread_mutex_lock(&l->lock);
@@ -136,8 +144,11 @@ static void *lamp_thread(void *ud)
     for (;;) {
         char saved[24] = "", mode[24] = "", before[24] = "";
         bool have = file_read(l->file, saved, sizeof(saved));
-        if (visit(l, NULL, NULL, mode, sizeof(mode)) != 0)
+        if (visit(l, NULL, NULL, mode, sizeof(mode)) != 0) {
+            if (!expired(l, false))
+                tell_news(l, -1);
             break;
+        }
         bool on = !strcmp(mode, LAMP_ON);
         if (have && on)
             snprintf(before, sizeof(before), "%s", saved);      /* (left on by us) */
@@ -148,9 +159,13 @@ static void *lamp_thread(void *ud)
         if (before[0]) {
             if (!file_write(l->file, before))
                 break;                          /* (what cannot be remembered is not changed) */
-            if (!on && !expired(l, false) && visit(l, NULL, LAMP_ON, mode, sizeof(mode)) != 0) {
-                put_back(l, before);
-                break;
+            if (!on && !expired(l, false)) {
+                if (visit(l, NULL, LAMP_ON, mode, sizeof(mode)) != 0) {
+                    tell_news(l, -1);
+                    put_back(l, before);
+                    break;
+                }
+                tell_news(l, 1);
             }
             while (!expired(l, false))
                 poll(NULL, 0, 100);
@@ -202,6 +217,15 @@ bool cctv_lamp_done(struct cctv_lamp *l)
     bool done = l->done;
     pthread_mutex_unlock(&l->lock);
     return done;
+}
+
+int cctv_lamp_news(struct cctv_lamp *l)
+{
+    pthread_mutex_lock(&l->lock);
+    int news = l->news;
+    l->news = 0;
+    pthread_mutex_unlock(&l->lock);
+    return news;
 }
 
 void cctv_lamp_free(struct cctv_lamp *l)

@@ -1232,7 +1232,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         bool list = a->prompt == P_OPEN;
         char pbase[PATH_MAX_LEN];
         card_base(a, pbase, sizeof(pbase));
-        if (list && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
+        if (list && (wlpicker_arrow(&a->pk, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
                      ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0))) {
             if (wlpicker_key(&a->pk, pbase, a->field, sizeof(a->field), wlpicker_fit(a->win.bh, 200), ks) == WLPICKER_OPEN)
                 prompt_accept(a);

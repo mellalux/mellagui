@@ -10731,14 +10731,16 @@ static void picker_key(struct app *a, uint32_t ks)
         a->c_pick = false;
         return;
     }
-    if ((a->win.mods & LM_MOD_SHIFT) && wlpicker_extend(&a->pk, pick_base(), a->pick_path, g.rows, ks) != WLPICKER_NOTHING)
-        return;
+    if (wlpicker_multi_key(&a->pk, pick_base(), a->pick_path, g.rows, ks, a->win.mods) != WLPICKER_NOTHING)
+        return;                                                         /* (Shift+Up / Down, Ctrl+A: files are marked) */
     int r = wlpicker_key(&a->pk, pick_base(), a->pick_path, sizeof(a->pick_path), g.rows, ks);
     if (r == WLPICKER_OPEN || (r == WLPICKER_NOTHING && (ks == LM_KS_Return || ks == LM_KS_KP_Enter))) {
         pick_take(a);
     } else if (r == WLPICKER_NOTHING) {
+        char was[sizeof(a->pick_path)];
+        memcpy(was, a->pick_path, sizeof(was));
         wltext_edit(&a->clip, a->pick_path, sizeof(a->pick_path), ks, a->win.mods);
-        if (ks != LM_KS_Left && ks != LM_KS_Right && ks != LM_KS_Home && ks != LM_KS_End)
+        if (strcmp(was, a->pick_path))                                  /* (not for Ctrl or Shift alone: the chosen row stays) */
             wlpicker_typed(&a->pk);
     }
 }

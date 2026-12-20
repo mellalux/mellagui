@@ -4111,7 +4111,7 @@ static void card_key(struct app *a, uint32_t ks, char c)
         pick_base(base, sizeof(base));
         if (ks == LM_KS_Escape) {
             a->prompt = P_FOLDERS;
-        } else if (g.rows && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
+        } else if (g.rows && (wlpicker_arrow(&a->pick, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
                               ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pick.sel >= 0))) {
             if (wlpicker_key(&a->pick, base, a->field, sizeof(a->field), g.rows, ks) == WLPICKER_OPEN)
                 pick_accept(a);
@@ -4890,6 +4890,7 @@ int main(int argc, char **argv)
                 timeout = want;
             if (a.win.redraw && a.win.configured && !a.win.buffer_busy)
                 timeout = 0;
+            timeout = wlwin_watch_timeout(&a.win, timeout);
             if (poll(pf, (nfds_t)n, timeout) > 0 && a.rfd >= 0 && (pf[1].revents & POLLIN))
                 remote_read(&a);
         }

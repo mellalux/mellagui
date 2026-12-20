@@ -359,7 +359,7 @@ void cctvperson_key(struct cctv_person_card *c, struct wlwin *w, struct wlclip *
             c->msg[0] = 0;
         return;
     }
-    if (g.rows && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || (enter && c->pick.sel >= 0))) {
+    if (g.rows && (wlpicker_arrow(&c->pick, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || (enter && c->pick.sel >= 0))) {
         if (wlpicker_key(&c->pick, c->home, c->file, sizeof(c->file), g.rows, ks) == WLPICKER_OPEN)
             accept(c);
         else

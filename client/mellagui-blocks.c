@@ -6042,7 +6042,7 @@ static void file_key(struct app *a, uint32_t code)
 	int rows = wlpicker_fit(a->win.bh, 180);
 	if (ks == LM_KS_Delete && (a->win.mods & LM_MOD_SHIFT) && a->prompt == P_OPEN) {
 		card_action(a, 2);
-	} else if (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0)) {
+	} else if (wlpicker_arrow(&a->pk, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pk.sel >= 0)) {
 		if (wlpicker_key(&a->pk, base, a->field, sizeof a->field, rows, ks) == WLPICKER_OPEN)
 			card_action(a, 1);
 	} else if (ks == LM_KS_Escape) {

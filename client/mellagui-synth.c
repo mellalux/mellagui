@@ -997,7 +997,7 @@ static void card_key(struct app *a, uint32_t ks)
     bool enter = ks == LM_KS_Return || ks == LM_KS_KP_Enter;
     if (ks == LM_KS_Escape) {
         a->card = false;
-    } else if (rows && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || (enter && a->pk.sel >= 0))) {
+    } else if (rows && (wlpicker_arrow(&a->pk, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down || (enter && a->pk.sel >= 0))) {
         if (wlpicker_key(&a->pk, base, a->pbuf, sizeof(a->pbuf), rows, ks) == WLPICKER_OPEN)
             card_accept(a);
     } else if (enter) {

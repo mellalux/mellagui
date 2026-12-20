@@ -3776,7 +3776,7 @@ static void card_key(struct app *a, uint32_t ks, char c)
         pick_base(base, sizeof(base));
         if (ks == LM_KS_Escape) {
             a->prompt = P_FOLDERS;
-        } else if (g.rows && (ks == LM_KS_Up || ks == LM_KS_Down || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
+        } else if (g.rows && (wlpicker_arrow(&a->pick, ks) || ks == LM_KS_Page_Up || ks == LM_KS_Page_Down ||
                               ((ks == LM_KS_Return || ks == LM_KS_KP_Enter) && a->pick.sel >= 0))) {
             if (wlpicker_key(&a->pick, base, a->field, sizeof(a->field), g.rows, ks) == WLPICKER_OPEN)
                 pick_accept(a);
@@ -4104,6 +4104,7 @@ int main(int argc, char **argv)
         if (timeout < 0 || timeout > want)
             timeout = want;
         struct pollfd pf = { .fd = wlc_fd(a.win.c), .events = POLLIN };
+        timeout = wlwin_watch_timeout(&a.win, timeout);
         if (!a.win.redraw && poll(&pf, 1, timeout) < 0 && errno != EINTR)
             break;
     }

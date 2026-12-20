@@ -18,7 +18,8 @@
  * toggles fit / 100 %.
  *
  * Under the picture is a STRIP of small pictures of every file of the directory the viewer can show (pictures, videos, sound files; the ones that are not
- * pictures have a tile with a mark): a click shows one, the wheel over the strip scrolls it, the current one is kept in view; T hides / shows it (kept in
+ * pictures have a tile with a mark): a click shows one, a right click opens a menu on it (show, edit in Paint, copy the path, wallpaper, information,
+ * show in Files, rename, move to the trash), the wheel over the strip scrolls it, the current one is kept in view; T hides / shows it (kept in
  * viewer.conf). The "Open..." button at its left end (or O / Ctrl+O) opens a card with the folder list of the shared Open dialog (client/wlpicker.h): a
  * folder chosen there becomes the viewer's directory, a file is shown.
  *
@@ -69,6 +70,9 @@
 #include "wlcard.h"
 #include "wlclip.h"
 #include "wlpicker.h"
+#include "wlsbar.h"
+#include "wltext.h"
+#include "wltrash.h"
 #include "wlwin.h"
 #include "mediakeys.h"
 
@@ -158,6 +162,15 @@ struct app {
     int thn;
     bool thumbs_on;                     /* T: the strip shows */
     double strip_x;                     /* how far the strip is scrolled (pixels) */
+    int bar_grab;                       /* where the strip's scroll bar thumb is held, -1 not held */
+    bool bar_hover;                     /* the pointer is on that bar */
+    char menu_name[NAME_MAX + 1];       /* the file of the strip whose menu is open ("" none) */
+    bool ren;                           /* the Rename card shows */
+    char ren_old[NAME_MAX + 1];         /* the file it renames */
+    char rbuf[NAME_MAX + 1];            /* its field */
+    char ren_err[160];
+    int r_hover, r_down;                /* its buttons (-1 none) */
+    char note[400];                     /* what went wrong with a menu action: shown in the status bar until the next click or key */
     int th_hover;                       /* the picture under the pointer (-1 none) */
     bool open_hover;                    /* the pointer is on the Open button */
     int ipc;                            /* the socket the other starts hand their paths to (-1 none) */
@@ -326,7 +339,15 @@ static void rescan_keep(struct app *a, const char *keep)
 /* ---- image, zoom ---------------------------------------------------------------------------------------------------- */
 
 /* The window, top to bottom: the picture, the strip of small pictures (when it is on and the window has room), the status bar. */
-static int strip_h(const struct app *a) { return a->thumbs_on && !a->url[0] && a->win.bw >= 260 && a->win.bh >= 300 ? STRIP_H : 0; }
+static int strip_vis_w(const struct app *a) { return a->win.bw - TS_X0 - 8; }
+static bool strip_scrolls(const struct app *a) { return a->n * TS_PITCH > strip_vis_w(a); }
+/* (the strip is higher by the room of its scroll bar while the pictures do not all fit) */
+static int strip_h(const struct app *a)
+{
+    if (!a->thumbs_on || a->url[0] || a->win.bw < 260 || a->win.bh < 300)
+        return 0;
+    return STRIP_H + (strip_scrolls(a) ? LM_MAX(wlsbar_w() - 6, 0) : 0);
+}
 static int bar_y(const struct app *a) { return a->win.bh > BAR_H ? a->win.bh - BAR_H : 0; }
 static int view_w(const struct app *a) { return a->win.bw; }
 static int view_h(const struct app *a) { int h = a->win.bh - BAR_H - strip_h(a); return h > 0 ? h : 1; }
@@ -334,7 +355,13 @@ static int view_h(const struct app *a) { int h = a->win.bh - BAR_H - strip_h(a);
 /* ---- the strip of small pictures -------------------------------------------------------------------------------------------------- */
 
 static int strip_y(const struct app *a) { return view_h(a); }
-static int strip_vis_w(const struct app *a) { return a->win.bw - TS_X0 - 8; }
+
+/* The strip's scroll bar, lying along its bottom edge (units are pixels). */
+static struct wlsbar strip_bar(const struct app *a)
+{
+    return (struct wlsbar){ TS_X0 - 4, strip_y(a) + strip_h(a) - wlsbar_w(), strip_vis_w(a) + 4, wlsbar_w(),
+                            strip_h(a) ? a->n * TS_PITCH : 0, strip_vis_w(a), (int)a->strip_x };
+}
 
 static double strip_max(const struct app *a)
 {
@@ -380,7 +407,8 @@ static int item_x(const struct app *a, int i) { return TS_X0 + i * TS_PITCH - (i
 /* The picture of the strip under a point of the window, -1 none. */
 static int strip_item_at(const struct app *a, double px, double py)
 {
-    if (!strip_h(a) || py < strip_y(a) || py >= strip_y(a) + STRIP_H || px < TS_X0 - 4)
+    struct wlsbar bar = strip_bar(a);
+    if (!strip_h(a) || py < strip_y(a) || py >= strip_y(a) + strip_h(a) || (strip_scrolls(a) && py >= bar.y) || px < TS_X0 - 4)
         return -1;
     int i = (int)((px - TS_X0 + a->strip_x) / TS_PITCH);
     return i >= 0 && i < a->n && px - item_x(a, i) < TS_W + 4 ? i : -1;
@@ -1611,7 +1639,7 @@ static void paint_strip(struct app *a, struct wlwin *w)
     }
     int clip_x = TS_X0 - 4, clip_w = w->bw - clip_x;
     for (int i = LM_MAX((int)(a->strip_x / TS_PITCH), 0); i < a->n; i++) {
-        int x = item_x(a, i), y = sy + (sh - TS_H) / 2;
+        int x = item_x(a, i), y = sy + (STRIP_H - TS_H) / 2;
         if (x >= w->bw)
             break;
         if (x + TS_W < clip_x)
@@ -1649,6 +1677,32 @@ static void paint_strip(struct app *a, struct wlwin *w)
                     wlwin_fill(w, cx - 12 + b * 5, cy + 7 - (4 + (b * 7 + 3) % 5 * 3), 3, 4 + (b * 7 + 3) % 5 * 3, lm_theme.text_dim);
         }
     }
+    struct wlsbar bar = strip_bar(a);
+    wlsbar_h_paint(w, &bar, a->bar_hover || a->bar_grab >= 0);
+}
+
+/* ---- the Rename card -------------------------------------------------------------------------------------------------------------- */
+
+static void ren_rect(const struct app *a, struct wlcard *c)
+{
+    c->w = LM_MIN(420, a->win.bw - 16);
+    c->h = 150;
+    wlcard_center(&a->win, c);
+}
+
+static void paint_rename(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    ren_rect(a, &c);
+    wlcard_frame(w, &c, c.w, c.h, "Rename", lm_theme.accent, BG, lm_theme.text_bright);
+    wlwin_round_fill(w, c.x + WLCARD_PAD, c.y + 44, c.w - 2 * WLCARD_PAD, 26, 8, lm_theme.field);
+    wltext_paint(w, c.x + WLCARD_PAD + 8, c.y + 49, c.w - 2 * WLCARD_PAD - 16, a->rbuf, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
+    if (a->ren_err[0])
+        wlwin_text(w, c.x + WLCARD_PAD, c.y + 76, a->ren_err, 1, lm_theme.error, c.w - 2 * WLCARD_PAD);
+    const char *labels[2] = { "Cancel", "Rename" };
+    const uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
+    wlcard_buttons(w, &c, labels, 2, cols, a->r_hover, a->r_down, lm_theme.on_colour);
 }
 
 /* $MELLAGUI_VIEW_DUMP: the state, the places in the strip and the card (window pixels), for the tests. */
@@ -1668,12 +1722,20 @@ static void write_dump(struct app *a)
             (int)a->strip_x, loaded, a->vmode, a->card, a->ipc >= 0, a->th_hover);
     fprintf(f, "view %d %d %d %d\n", 0, 0, view_w(a), view_h(a));
     int bx, by, bw, bh;
+    struct wlsbar bar = strip_bar(a), flip = wlsbar_flip(&bar);
+    if (wlsbar_on(&flip))
+        fprintf(f, "sbar %d %d %d %d %d %d %d\n", bar.x, bar.y, bar.w, bar.h, bar.n, bar.vis, bar.top);
     if (open_btn_rect(a, &bx, &by, &bw, &bh))
         fprintf(f, "open %d %d %d %d\n", bx, by, bw, bh);
     for (int i = 0; strip_h(a) && i < a->n; i++) {
         int x = item_x(a, i), y = strip_y(a) + (STRIP_H - TS_H) / 2;
         if (x + TS_W > TS_X0 && x < a->win.bw)
             fprintf(f, "item %d %s %d %d %d %d %d\n", i, a->names[i], x, y, TS_W, TS_H, i < a->thn && a->thm[i].px != NULL);
+    }
+    if (a->ren) {
+        struct wlcard c;
+        ren_rect(a, &c);
+        fprintf(f, "rcard %d %d %d %d field=%s err=%s\n", c.x, c.y, c.w, c.h, a->rbuf, a->ren_err);
     }
     if (a->card) {
         struct wlcard c;
@@ -1777,6 +1839,8 @@ static void paint(struct wlwin *w)
         snprintf(status, sizeof(status), "no images in %.300s", a->dir);
         wlwin_text(w, 16, 16, "No images or videos here. Press Print to take a screenshot, R to look again.", 1, BAR_FG, vw - 32);
     }
+    if (a->note[0])
+        snprintf(status, sizeof(status), "%s", a->note);
     paint_strip(a, w);
     int by = bar_y(a);
     wlwin_fill(w, 0, by, w->bw, w->bh - by, BAR_BG);
@@ -1792,14 +1856,234 @@ static void paint(struct wlwin *w)
     wlwin_text(w, tx, by + (BAR_H - LM_FONT_H) / 2 + 2, status, 1, BAR_FG, w->bw - tx - 8);
     if (a->card)
         paint_card(a);
+    if (a->ren)
+        paint_rename(a);
     write_dump(a);
 }
 
 /* ---- input ---------------------------------------------------------------------------------------------------------- */
 
+/* ---- the menu of a small picture ---------------------------------------------------------------------------------------------------- */
+
+static void item_menu(struct app *a, int i)
+{
+    char path[PATH_MAX + 300];
+    item_path(a, i, path, sizeof(path));
+    bool pic = !is_video_name(a->names[i]) && !is_audio_name(a->names[i]);
+    struct lm_exif ex;
+    bool info = pic && lm_exif_read_file(path, &ex);
+    char entries[256];
+    snprintf(entries, sizeof(entries), "Show\n%sEdit in Paint\nCopy path\n%sSet as wallpaper\n%sInformation\nShow in Files\nRename...\nMove to Trash", pic ? "" : "~",
+             pic ? "" : "~", info ? "" : "~");
+    snprintf(a->menu_name, sizeof(a->menu_name), "%s", a->names[i]);
+    wlwin_menu(&a->win, entries);
+}
+
+/* Another of our programs, on its own (not a child that would have to be waited for). */
+static void spawn(const char *prog, const char *arg1, const char *arg2)
+{
+    char exe[PATH_MAX], path[PATH_MAX];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    snprintf(path, sizeof(path), "%s", prog);
+    if (n > 0) {
+        exe[n] = 0;
+        char *slash = strrchr(exe, '/');
+        if (slash) {
+            *slash = 0;
+            if (snprintf(path, sizeof(path), "%s/%s", exe, prog) >= (int)sizeof(path) || access(path, X_OK) != 0)
+                snprintf(path, sizeof(path), "%s", prog);
+        }
+    }
+    pid_t pid = fork();
+    if (pid < 0)
+        return;
+    if (pid == 0) {
+        setsid();
+        if (fork() != 0)
+            _exit(0);
+        execlp(path, prog, arg1, arg2, (char *)NULL);
+        _exit(127);
+    }
+    waitpid(pid, NULL, 0);
+}
+
+/* The full path of picture i (the folder may have been given as a relative one). */
+static void item_full_path(const struct app *a, int i, char *out, size_t n)
+{
+    char path[PATH_MAX + 300], cwd[PATH_MAX];
+    item_path(a, i, path, sizeof(path));
+    if (path[0] != '/' && getcwd(cwd, sizeof(cwd)))
+        lm_resolve_path(cwd, path, out, n);
+    else
+        snprintf(out, n, "%s", path);
+}
+
+static int name_index(const struct app *a, const char *name)
+{
+    for (int i = 0; i < a->n; i++)
+        if (!strcmp(a->names[i], name))
+            return i;
+    return -1;
+}
+
+static void menu_event(struct wlwin *w, int index)
+{
+    struct app *a = w->data;
+    int i = a->menu_name[0] ? name_index(a, a->menu_name) : -1;      /* (by name: the folder may have changed meanwhile) */
+    a->menu_name[0] = 0;
+    if (i < 0 || index < 0)
+        return;
+    char path[PATH_MAX];
+    item_full_path(a, i, path, sizeof(path));
+    switch (index) {
+    case 0: go(a, i); break;
+    case 1: spawn("mellagui-paint", path, NULL); break;
+    case 2: wlclip_copy(&a->clip, path); break;
+    case 3: {
+        char set[PATH_MAX + 16];
+        snprintf(set, sizeof(set), "wallpaper=%s", path);
+        spawn("mellagui-settings", "--set", set);
+        break;
+    }
+    case 4:
+        go(a, i);
+        a->show_info = true;
+        break;
+    case 5: spawn("mellagui-files", path, NULL); break;
+    case 6:
+        a->ren = true;
+        a->r_hover = a->r_down = -1;
+        a->ren_err[0] = 0;
+        snprintf(a->ren_old, sizeof(a->ren_old), "%s", a->names[i]);
+        snprintf(a->rbuf, sizeof(a->rbuf), "%s", a->names[i]);
+        wltext_end(a->rbuf);
+        break;
+    case 7: {
+        char err[300];
+        if (wltrash_put(path, err, sizeof(err)) != 0) {
+            snprintf(a->note, sizeof(a->note), "%s", err);
+            break;
+        }
+        bool current = i == a->cur;                     /* (the picture on the screen goes: the next one comes, else the one before) */
+        char keep[NAME_MAX + 1];
+        snprintf(keep, sizeof(keep), "%s", a->names[!current ? a->cur : i + 1 < a->n ? i + 1 : i > 0 ? i - 1 : 0]);
+        rescan_keep(a, keep);
+        if (current)
+            load_current(a);
+        strip_show(a);
+        break;
+    }
+    }
+    w->redraw = true;
+}
+
+static void ren_close(struct app *a)
+{
+    a->ren = false;
+    a->win.redraw = true;
+}
+
+/* The file gets the name in the field; a file that is there already is never replaced. */
+static void ren_accept(struct app *a)
+{
+    int i = name_index(a, a->ren_old);
+    if (i < 0 || !strcmp(a->rbuf, a->ren_old)) {
+        ren_close(a);
+        return;
+    }
+    a->win.redraw = true;
+    if (!a->rbuf[0] || strchr(a->rbuf, '/') || !strcmp(a->rbuf, ".") || !strcmp(a->rbuf, "..")) {
+        snprintf(a->ren_err, sizeof(a->ren_err), "That is not a file name");
+        return;
+    }
+    char from[PATH_MAX], to[PATH_MAX + NAME_MAX + 2];
+    item_full_path(a, i, from, sizeof(from));
+    snprintf(to, sizeof(to), "%.*s/%s", (int)(strrchr(from, '/') - from), from, a->rbuf);
+    struct stat st;
+    if (lstat(to, &st) == 0) {
+        snprintf(a->ren_err, sizeof(a->ren_err), "There is a file with that name already");
+        return;
+    }
+    if (rename(from, to) < 0) {
+        snprintf(a->ren_err, sizeof(a->ren_err), "Cannot rename: %s", strerror(errno));
+        return;
+    }
+    for (int k = 0; k < a->nonly; k++)                      /* (a viewer of marked files only: the new name is one of them) */
+        if (!strcmp(a->only[k], a->ren_old)) {
+            free(a->only[k]);
+            a->only[k] = strdup(a->rbuf);
+        }
+    char keep[NAME_MAX + 1];
+    bool current = i == a->cur;
+    snprintf(keep, sizeof(keep), "%s", current ? a->rbuf : a->names[a->cur]);
+    rescan_keep(a, keep);
+    if (current)
+        load_current(a);
+    strip_show(a);
+    ren_close(a);
+}
+
+static void ren_key(struct app *a, uint32_t ks)
+{
+    if (ks == LM_KS_Escape)
+        ren_close(a);
+    else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter)
+        ren_accept(a);
+    else if (wltext_edit(&a->clip, a->rbuf, sizeof(a->rbuf), ks, a->win.mods))
+        a->ren_err[0] = 0;
+    a->win.redraw = true;
+}
+
+static void ren_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlcard c;
+    ren_rect(a, &c);
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        if (!wlcard_drag_motion(&a->win, &c, a->px, a->py))
+            a->r_hover = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
+        a->win.redraw = true;
+        return;
+    }
+    if (op != LM_WL_POINTER_EVT_BUTTON)
+        return;
+    a->clip.serial = args[0].u;
+    int k = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
+    a->win.redraw = true;
+    if (args[3].u != 1) {
+        wlcard_drag_release(&a->win);
+        int down = a->r_down;
+        a->r_down = -1;
+        if (down >= 0 && down == k) {
+            if (k == 0)
+                ren_close(a);
+            else
+                ren_accept(a);
+        }
+        return;
+    }
+    if (args[2].u != 272)
+        return;
+    if (k >= 0)
+        a->r_down = k;
+    else if (wlcard_drag_press(&a->win, &c, a->px, a->py))
+        return;
+    else if (!wlcard_has(&c, (int)a->px, (int)a->py))
+        ren_close(a);
+    else if (a->py >= c.y + 44 && a->py < c.y + 70)
+        wltext_click(a->rbuf, (int)a->px - (c.x + WLCARD_PAD + 8), (a->win.mods & LM_MOD_SHIFT) != 0);
+}
+
 static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args)
 {
     struct app *a = w->data;
+    if (a->ren && op != LM_WL_POINTER_EVT_ENTER && op != LM_WL_POINTER_EVT_LEAVE) {        /* so is the Rename card */
+        if (op == LM_WL_POINTER_EVT_MOTION) {
+            a->px = lm_fixed_to_double(args[1].f);
+            a->py = lm_fixed_to_double(args[2].f);
+        }
+        ren_pointer(a, op, args);
+        return;
+    }
     if (a->card && op != LM_WL_POINTER_EVT_ENTER && op != LM_WL_POINTER_EVT_LEAVE) {       /* the Open card is modal */
         if (op == LM_WL_POINTER_EVT_MOTION) {
             a->px = lm_fixed_to_double(args[1].f);
@@ -1816,6 +2100,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         break;
     case LM_WL_POINTER_EVT_LEAVE:
         a->has_pointer = false;
+        a->bar_hover = false;
+        a->bar_grab = -1;
         a->seeking = false;
         a->vhover = a->vpress = 0;
         w->redraw = true;
@@ -1823,6 +2109,16 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         break;
     case LM_WL_POINTER_EVT_MOTION: {
         double x = lm_fixed_to_double(args[1].f), y = lm_fixed_to_double(args[2].f);
+        struct wlsbar bar = strip_bar(a);
+        if (a->bar_grab >= 0) {
+            a->strip_x = wlsbar_h_drag(&bar, x, a->bar_grab);
+            w->redraw = true;
+        }
+        bool bh = wlsbar_h_has(&bar, x, y);
+        if (bh != a->bar_hover) {
+            a->bar_hover = bh;
+            w->redraw = true;
+        }
         int th = strip_item_at(a, x, y);
         bool oh = open_btn_at(a, x, y);
         if (th != a->th_hover || oh != a->open_hover) {
@@ -1861,9 +2157,34 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     }
     case LM_WL_POINTER_EVT_BUTTON:
         a->clip.serial = args[0].u;
+        if (args[3].u == 1 && a->note[0]) {
+            a->note[0] = 0;
+            w->redraw = true;
+        }
+        if (args[2].u == 273 && args[3].u == 1) {       /* BTN_RIGHT on a small picture: its menu */
+            int i = strip_item_at(a, a->px, a->py);
+            if (i >= 0)
+                item_menu(a, i);
+            break;
+        }
         if (args[2].u != 272)                           /* BTN_LEFT */
             break;
-        if (args[3].u == 1 && strip_h(a) && a->py >= strip_y(a) && a->py < strip_y(a) + STRIP_H) {     /* the strip: a picture is shown, Open asks for a folder */
+        if (args[3].u != 1 && a->bar_grab >= 0) {
+            a->bar_grab = -1;
+            w->redraw = true;
+            break;
+        }
+        if (args[3].u == 1 && strip_h(a) && a->py >= strip_y(a) && a->py < strip_y(a) + strip_h(a)) {   /* the strip: a picture is shown, Open asks for a folder */
+            struct wlsbar bar = strip_bar(a);
+            int top = (int)a->strip_x, grab = 0, hit = wlsbar_h_press(&bar, a->px, a->py, &top, &grab);
+            if (hit) {
+                if (hit == 1)
+                    a->bar_grab = grab;
+                else
+                    a->strip_x = top;
+                w->redraw = true;
+                break;
+            }
             int i = strip_item_at(a, a->px, a->py);
             if (open_btn_at(a, a->px, a->py))
                 card_open(a);
@@ -1914,7 +2235,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         }
         break;
     case LM_WL_POINTER_EVT_AXIS:
-        if (strip_h(a) && a->py >= strip_y(a) && a->py < strip_y(a) + STRIP_H) {      /* over the strip the wheel scrolls it */
+        if (strip_h(a) && a->py >= strip_y(a) && a->py < strip_y(a) + strip_h(a)) {   /* over the strip the wheel scrolls it */
             double v = lm_fixed_to_double(args[2].f);
             if (v != 0) {
                 a->strip_x += (v > 0 ? 1 : -1) * TS_PITCH * 3;
@@ -1983,6 +2304,14 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         return;
     a->clip.serial = args[0].u;
     uint32_t ks = lm_keymap_keysym(args[2].u, a->win.mods);
+    if (a->note[0]) {
+        a->note[0] = 0;
+        w->redraw = true;
+    }
+    if (a->ren) {
+        ren_key(a, ks);
+        return;
+    }
     if (a->card) {                                               /* the Open card is modal: it takes every key */
         card_key(a, ks);
         return;
@@ -2514,6 +2843,7 @@ int main(int argc, char **argv)
     a.ipc = -1;
     a.hold = -1;
     a.th_hover = -1;
+    a.bar_grab = -1;
     a.c_hover = a.c_down = -1;
     const char *arg = argc > 1 ? argv[1] : NULL;
     char tmp[PATH_MAX];
@@ -2533,7 +2863,7 @@ int main(int argc, char **argv)
     a.pk.multi = true;
     set_target(&a, arg, false);
 
-    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .watch = watch_event };
+    static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .watch = watch_event, .menu = menu_event };
     if (wlwin_connect(&a.win, "mellagui-view", &ops, &a) < 0)
         return 1;
     if (wlwin_open(&a.win, "Images", "mellagui.view", 860, 520, 240, 160) < 0)

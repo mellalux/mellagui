@@ -22399,6 +22399,53 @@ class TestViewer(Base):
             time.sleep(0.03)
         return False
 
+    def test_strip_has_a_scroll_bar_when_the_pictures_do_not_fit(self):
+        d = tempfile.mkdtemp(prefix='mellagui-vbar-')
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        for i in range(30):
+            with open(os.path.join(d, 'p%02d.png' % i), 'wb') as f:
+                f.write(self.solid((10 * i % 256, 0, 0)))
+        p, win, state = self.vstart(d, os.path.join(d, 'p00.png'))
+        st, boxes, _, _ = state()
+        x, y, w, h, n, vis, top = boxes['sbar']
+        self.assertEqual((top, st['sx']), (0, '0'))
+        self.assertGreater(n, vis)
+        ctl.click(win['x'] + x + w - 5, win['y'] + y + h // 2)                        # the track beside the thumb: a page
+        time.sleep(0.3)
+        st, boxes, _, _ = state()
+        self.assertEqual(int(st['sx']), min(vis, n - vis))
+        self.assertEqual(st['cur'], '0', 'the bar shows no other picture')
+
+    def test_strip_right_click_menu_renames_and_trashes(self):
+        d = tempfile.mkdtemp(prefix='mellagui-vmenu-')
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        pics, data = os.path.join(d, 'pics'), os.path.join(d, 'data')
+        os.mkdir(pics)
+        for n in ('a.png', 'b.png', 'c.png'):
+            with open(os.path.join(pics, n), 'wb') as f:
+                f.write(self.solid((200, 0, 0)))
+        p, win, state = self.vstart(d, os.path.join(pics, 'a.png'), env={'XDG_DATA_HOME': data})
+
+        def choose(i, label):
+            _, x, y, w, h, _ = state()[2][i]
+            ctl.click(win['x'] + x + w // 2, win['y'] + y + 6, 273)              # (near the top: the dock covers the lower part)
+            time.sleep(0.4)
+            e = [e for e in self.menu_state()['entries'] if e['label'] == label][0]
+            ctl.click(e['x'], e['y'])
+            time.sleep(0.4)
+
+        choose(1, 'Rename...')
+        self.assertEqual(state()[0]['rename'], 'b.png')
+        ctl.tap(102)                                                             # Home
+        ctl.tap(KEYCODES['x'])
+        ctl.tap(28)                                                              # Enter
+        time.sleep(0.4)
+        self.assertEqual(sorted(os.listdir(pics)), ['a.png', 'c.png', 'xb.png'])
+        choose(0, 'Move to Trash')
+        self.assertNotIn('a.png', os.listdir(pics))
+        self.assertEqual(os.listdir(os.path.join(data, 'Trash', 'files')), ['a.png'])
+        self.assertEqual(state()[0]['name'], 'c.png', 'the next picture is shown')
+
     def test_browse_zoom_and_quit(self):
         d = tempfile.mkdtemp(prefix='mellagui-viewer-')
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
@@ -22487,6 +22534,11 @@ class TestViewer(Base):
                 f = l.split()
                 if f[0] in ('open', 'view'):
                     boxes[f[0]] = tuple(int(v) for v in f[1:5])
+                elif f[0] == 'rcard':
+                    st['rename'] = l.split('field=', 1)[1].rsplit(' err=', 1)[0]
+                    st['rerr'] = l.rsplit(' err=', 1)[1]
+                elif f[0] == 'sbar':
+                    boxes['sbar'] = tuple(int(v) for v in f[1:8])                     # x y w h n vis top
                 elif f[0] == 'item':
                     items[int(f[1])] = (f[2],) + tuple(int(v) for v in f[3:8])
                 elif f[0] == 'card':

@@ -49,6 +49,7 @@
 #include "wlcard.h"
 #include "wlclip.h"
 #include "wltext.h"
+#include "wltrash.h"
 #include "wlwin.h"
 
 #define MAX_ITEMS 400
@@ -949,14 +950,6 @@ static void open_in_files(struct app *a, const char *path)
 
 /* ---- the trash and the file operations ------------------------------------------------------------------------------------------------ */
 
-static void trash_dir(char *out, size_t n)
-{
-    const char *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
-    if (x && *x)
-        snprintf(out, n, "%s/Trash", x);
-    else
-        snprintf(out, n, "%s/.local/share/Trash", h && *h ? h : "");
-}
 
 static void mkdirs(const char *path)
 {
@@ -984,54 +977,6 @@ static void url_encode(const char *in, char *out, size_t n)
     out[k] = 0;
 }
 
-/* Into the trash with a .trashinfo so the file manager can put it back. 0, or -1 with the reason in err. */
-static int trash_path(const char *src, char *err, size_t errsz)
-{
-    char trash[PATH_MAX], files[PATH_MAX + 8], info[PATH_MAX + 8];
-    trash_dir(trash, sizeof(trash));
-    snprintf(files, sizeof(files), "%s/files", trash);
-    snprintf(info, sizeof(info), "%s/info", trash);
-    mkdirs(files);
-    mkdirs(info);
-    const char *base = strrchr(src, '/');
-    base = base ? base + 1 : src;
-    for (int k = 1; k < 1000; k++) {
-        char name[NAME_MAX + 16], dst[PATH_MAX * 2], ipath[PATH_MAX * 2];
-        if (k == 1)
-            snprintf(name, sizeof(name), "%.*s", NAME_MAX, base);
-        else
-            snprintf(name, sizeof(name), "%.*s.%d", NAME_MAX - 5, base, k);
-        snprintf(dst, sizeof(dst), "%s/%s", files, name);
-        snprintf(ipath, sizeof(ipath), "%s/%s.trashinfo", info, name);
-        struct stat st;
-        if (lstat(dst, &st) == 0)
-            continue;
-        int fd = open(ipath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-        if (fd < 0) {
-            if (errno == EEXIST)
-                continue;
-            snprintf(err, errsz, "cannot write the trash info: %s", strerror(errno));
-            return -1;
-        }
-        char enc[PATH_MAX * 3], date[32], body[PATH_MAX * 3 + 96];
-        url_encode(src, enc, sizeof(enc));
-        time_t now = time(NULL);
-        struct tm lt;
-        localtime_r(&now, &lt);
-        strftime(date, sizeof(date), "%Y-%m-%dT%H:%M:%S", &lt);
-        int bl = snprintf(body, sizeof(body), "[Trash Info]\nPath=%s\nDeletionDate=%s\n", enc, date);
-        bool ok = write(fd, body, (size_t)bl) == bl;
-        ok = close(fd) == 0 && ok;
-        if (!ok || rename(src, dst) < 0) {
-            snprintf(err, errsz, "cannot move %s to the trash: %s", base, !ok ? "the info file failed" : strerror(errno));
-            unlink(ipath);
-            return -1;
-        }
-        return 0;
-    }
-    snprintf(err, errsz, "no free name in the trash for %s", base);
-    return -1;
-}
 
 static int count_sel(const struct app *a)
 {
@@ -1050,7 +995,7 @@ static void trash_selected(struct app *a)
             continue;
         char path[PATH_MAX];
         snprintf(path, sizeof(path), "%s/%s", a->dir, a->it[i].name);
-        if (trash_path(path, err, sizeof(err)) == 0) {
+        if (wltrash_put(path, err, sizeof(err)) == 0) {
             places_forget(a->it[i].name);
             done++;
         } else {

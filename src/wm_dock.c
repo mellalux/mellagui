@@ -96,7 +96,11 @@ bool dock_app_matches(const char *match, const char *app_id)
         if (c != match[i])
             return false;
     }
-    return !match[i] && !app_id[i];
+    if (match[i])
+        return false;
+    if (!app_id[i])
+        return true;
+    return app_id[i] == '_' && !strcasecmp(app_id + i + 1, match);       /* a snap names its windows "firefox_firefox" */
 }
 
 /* How many mapped windows belong to the button. */
@@ -440,6 +444,47 @@ static bool splash_tick(struct lm_wm *wm, int64_t now, int64_t limit)
     return true;
 }
 
+static int64_t dock_bounce_limit(void)
+{
+    const char *e = getenv("MELLAGUI_DOCK_BOUNCE_MS");               /* how long to swell at most; tests make it short */
+    return e && atol(e) > 0 ? atol(e) : 12000;
+}
+
+/* A window of a program that was starting is there. */
+void dock_window_came(struct lm_wm *wm, const struct lm_window *w)
+{
+    for (size_t k = 0; k < sizeof(wm->starting) / sizeof(wm->starting[0]); k++)
+        if (wm->starting[k].pid && w->app_id && dock_app_matches(wm->starting[k].match, w->app_id))
+            wm->starting[k].pid = 0;
+}
+
+static bool dock_is_starting(struct lm_wm *wm, const struct lm_dock_item *it)
+{
+    int64_t now = (int64_t)lm_now_ms(), limit = dock_bounce_limit();
+    for (size_t k = 0; k < sizeof(wm->starting) / sizeof(wm->starting[0]); k++)
+        if (wm->starting[k].pid && !strcmp(wm->starting[k].cmd, it->cmd) && now - wm->starting[k].ms < limit &&
+            kill(wm->starting[k].pid, 0) == 0)                       /* (a command that opens no window has ended: again, then) */
+            return true;
+    return false;
+}
+
+static void dock_note_start(struct lm_wm *wm, const struct lm_dock_item *it, pid_t pid)
+{
+    size_t slot = 0;                                                 /* a free one, else the oldest */
+    for (size_t k = 0; k < sizeof(wm->starting) / sizeof(wm->starting[0]); k++) {
+        if (!wm->starting[k].pid) {
+            slot = k;
+            break;
+        }
+        if (wm->starting[k].ms < wm->starting[slot].ms)
+            slot = k;
+    }
+    wm->starting[slot].pid = pid;
+    wm->starting[slot].ms = (int64_t)lm_now_ms();
+    snprintf(wm->starting[slot].match, sizeof(wm->starting[slot].match), "%s", it->match);
+    snprintf(wm->starting[slot].cmd, sizeof(wm->starting[slot].cmd), "%s", it->cmd);
+}
+
 void dock_launch(struct lm_wm *wm, const struct lm_dock_item *it, int i, bool reuse)
 {
     bool is_settings = !dock_special(it) && dock_app_matches(it->match, "mellagui.settings");
@@ -455,17 +500,24 @@ void dock_launch(struct lm_wm *wm, const struct lm_dock_item *it, int i, bool re
         overview_set(wm, !wm->ov.open || wm->ov.closing);
         return;
     }
+    /* A cat never comes forward (every click is another one); a terminal button with a command of its own (`-e`) is not "the terminal". */
+    bool single = reuse && !dock_app_matches(it->match, "mellagui.tom") &&
+                  !(dock_app_matches(it->match, "mellagui.term") && strstr(it->cmd, " -e "));
     struct lm_window *w, *best = NULL;
-    if (reuse)
+    if (single)
         lm_list_for_each(w, &wm->windows, link)
-            if (w->mapped && !win_is_card(w) && !win_is_pet(w) && dock_app_matches(it->match, w->app_id) && (!best ||   /* (a cat never comes forward: another one comes) */
+            if (w->mapped && !win_is_card(w) && !win_is_pet(w) && dock_app_matches(it->match, w->app_id) && (!best ||
                  WIN(w)->focus_seq > WIN(best)->focus_seq))
                 best = w;
-    /* A window that is not in front yet comes forward; when the most recent one already has the focus the click is for another
-     * instance (two terminals): the program is started again. */
-    if (best && !(best == wm->focused && !best->minimized && best->workspace == wm->workspace)) {
+    /* A program that runs is not started again: its most recent window comes forward (another one: the middle button or "New window").
+     * One that is still starting is left to come. */
+    if (best) {
         lm_wm_focus_window(wm, best);
-    } else if (lm_server_spawn(wm->srv, it->cmd) > 0) {
+    } else if (!single || !dock_is_starting(wm, it)) {
+        pid_t pid = lm_server_spawn(wm->srv, it->cmd);
+        if (pid <= 0)
+            return;
+        dock_note_start(wm, it, pid);
         if (wm->from_launcher)
             splash_begin(wm, it);                                     /* the launcher is gone at once: its icon swells in the middle of the screen */
         if (i >= 0 && i < LM_DOCK_MAX) {
@@ -767,8 +819,7 @@ static void dock_set_shown(struct lm_wm *wm, bool shown)
 void dock_anim_tick(void *data)
 {
     struct lm_wm *wm = data;
-    const char *e = getenv("MELLAGUI_DOCK_BOUNCE_MS");               /* how long to swell at most; tests make it short */
-    int64_t limit = e && atol(e) > 0 ? atol(e) : 12000;
+    int64_t limit = dock_bounce_limit();
     int64_t now = (int64_t)lm_now_ms();
     bool any = false;
     for (int i = 0; i < LM_DOCK_MAX; i++) {

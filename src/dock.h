@@ -82,6 +82,9 @@ void lm_dock_resolve(void);
 int lm_dock_count(void);
 const struct lm_dock_item *lm_dock_item(int i);          /* NULL out of range */
 
+/* What a window's app id is compared with (`match` of an item) for the command line `cmd`; empty when there is nothing to compare. */
+void lm_dock_program_key(const char *cmd, char *out, size_t n);
+
 /* The entries as the file (or the built-in default) defines them, before anything is expanded or dropped; for the settings panel. */
 bool lm_dock_raw_entry(int i, const char **name, const char **icon, const char **cmd);
 /* Is this command the Launcher button's (`@launcher`)? That button is always in the dock: lm_dock_resolve() puts it at the front when the file has none, and

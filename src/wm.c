@@ -1222,6 +1222,7 @@ void lm_wm_window_map(struct lm_window *w)
     w->mapped = true;
     w->workspace = wm->workspace;
     w->minimized = false;
+    dock_window_came(wm, w);
     raise_window(wm, w);
     update_outputs(wm, w);
     damage_frame(wm, w);

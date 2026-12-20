@@ -1126,8 +1126,13 @@ void launcher_activate(struct lm_wm *wm, int kind, int index)
                     lm_seat_clip_use(wm->srv->seat, 0);
                 }
                 lm_wm_notify(wm, "Calculator", cmd + 6, 2500);
-            } else {
+            } else if (!it->match[0]) {                                   /* a file: opened every time */
                 lm_server_spawn(wm->srv, cmd);
+            } else {                                                      /* a program: its window comes forward when it runs */
+                char match[192];
+                snprintf(match, sizeof(match), "%s", it->match);
+                struct lm_dock_item app = { .name = "", .cmd = cmd, .match = match };
+                dock_launch(wm, &app, -1, true);
             }
             break;
         }

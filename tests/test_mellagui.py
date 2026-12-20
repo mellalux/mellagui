@@ -40433,7 +40433,7 @@ class TestDock(Base):
             time.sleep(0.05)
         self.assertTrue(os.path.exists(mark))
 
-    def test_a_running_program_gets_a_dot_and_a_click_focuses_its_window_or_starts_another(self):
+    def test_a_running_program_gets_a_dot_and_a_click_only_focuses_its_window(self):
         mark = os.path.join(tmp, 'dock-started2')
         if os.path.exists(mark):
             os.unlink(mark)
@@ -40452,13 +40452,10 @@ class TestDock(Base):
         time.sleep(0.4)
         self.assertFalse(os.path.exists(mark))                                       # ... nothing is started
         self.assertEqual(focused(), ['mine'])
-        c.click(400, 464)                                                            # it is in front already: another instance
-        for _ in range(100):
-            if os.path.exists(mark):
-                break
-            time.sleep(0.05)
-        self.assertTrue(os.path.exists(mark))
-        os.unlink(mark)
+        c.click(400, 464)                                                            # it is in front already: nothing happens
+        time.sleep(0.4)
+        self.assertFalse(os.path.exists(mark))
+        self.assertEqual(focused(), ['mine'])
         c.click(400, 464, self.BTN_MIDDLE)                                           # the middle button always starts another one
         for _ in range(100):
             if os.path.exists(mark):
@@ -40472,6 +40469,29 @@ class TestDock(Base):
                 break
             time.sleep(0.05)
         self.assertEqual(self.dock(c)[1][0]['running'], 0)
+
+    def test_a_program_that_is_still_starting_is_not_started_twice(self):
+        mark = os.path.join(tmp, 'dk-twice.mark')
+        if os.path.exists(mark):
+            os.unlink(mark)
+        c = self.start('mellagui-dk31', '[dock]\nicon-size = 40\n[dock-apps]\nSlow = echo x >> %s; sleep 5\n' % mark)
+        c.click(400, 464)
+        self.wait_for(lambda: os.path.exists(mark), 'the program was started')
+        c.click(400, 464)
+        time.sleep(0.5)
+        with open(mark) as f:
+            self.assertEqual(f.read(), 'x\n')
+
+    def test_a_snaps_window_belongs_to_its_button(self):
+        c = self.start('mellagui-dk32', '[dock]\nicon-size = 40\n[dock-apps]\nWeb = env A=1 touch\n')
+        cl = Client('mellagui-dk32')
+        self.clients.append(cl)
+        Window(cl, 200, 100, app_id='touch_touch', title='snap')
+        cl.wl.roundtrip()
+        c.sync()
+        self.assertEqual({i['name']: i['running'] for i in self.dock(c)[1]}['Web'], 1)
+        cl.wl.close()
+        self.clients.remove(cl)
 
     def test_a_browser_in_app_mode_is_matched_by_its_page_not_by_the_browsers_name(self):
         # Chromium names the window of `--app=URL` "<chrome|chromium>-<host>_<path>-<profile>" (slashes -> underscores) and
@@ -40558,7 +40578,7 @@ class TestDock(Base):
         win = Window(cl, 200, 100, app_id='sleep')                     # one window of the program exists already
         cl.wl.roundtrip()
         c.sync()
-        c.click(400, 464)                                              # its window is in front: this click starts another one
+        c.click(400, 464, self.BTN_MIDDLE)                             # (the left button would only bring the window forward)
         time.sleep(0.3)
         self.assertEqual(self.dock(c)[1][0]['launching'], 1)
         win2 = Window(cl, 200, 100, app_id='sleep')

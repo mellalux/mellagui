@@ -24420,7 +24420,7 @@ class TestRooftop(DumpedGame, Base):
             time.sleep(0.05)
         self.assertEqual(open(slot).read().split('\n')[4][10], '.')
         ox, oy, c = (int(v) for v in st['grid'].split())
-        self.click_rect(st['lev'][16])                                                       # the name field
+        self.click_rect(st['lev'][20])                                                       # the name field
         for code in (20, 24, 50, 28):                                                        # t o m, Enter
             ctl.tap(code)
         while '@name tom' not in open(slot).read() and time.time() < end + 5:
@@ -35859,6 +35859,21 @@ class TestSynth(Base):
         self.line('write', 'notes=1 ')
         self.assertGreater(first()[1], tick)
         self.assertEqual(first()[0], note)
+        press(X + 36, Y, code=273)
+        self.line('write', 'notes=0 ')
+        drop = [[int(v) for v in self.line('wdrop%d' % k, 'wdrop%d' % k).split()[1:3]] for k in (1, 2)]
+        press(X, Y)                                                 # a note let go on a part square at the right edge goes to that part, nothing else changes
+        self.line('write', 'notes=1 ')
+        note, tick = first()
+        press(X, Y, (w['x'] + drop[0][0], w['y'] + drop[0][1]))
+        self.line('write', 'p0=1 ')
+        self.assertEqual(first(), (note, tick))
+        press(X, Y)                                                 # a click selects it; pulled to a square it takes the whole selection
+        self.line('write', 'sel=1 ')
+        press(X, Y, (w['x'] + drop[1][0], w['y'] + drop[1][1]))
+        self.line('write', 'p0=2 ')
+        self.assertEqual(first(), (note, tick))
+        press(X, Y, (X + 36, Y))                                    # (carried away from the blue line, then taken away)
         press(X + 36, Y, code=273)
         self.line('write', 'notes=0 ')
         press(X, Y)                                                 # the PART button gives a selected note to a part (this place is in the top strip of the staff,

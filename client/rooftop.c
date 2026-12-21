@@ -49,7 +49,7 @@ int roof_level_parse(struct roof_level *lv, const char *text, char *err, int err
         int y = ROOF_ROWS - n + i;
         for (int x = 0; x < len[i]; x++) {
             char c = line[i][x] == ' ' ? ROOF_AIR : line[i][x];
-            if (!c || !strchr(".=#-TH$^GV&S", c))
+            if (!c || !strchr(".=#-TH$^GV&SBURF", c))
                 return snprintf(err, (size_t)errn, "row %d has the unknown character '%c'", i + 1, c), -1;
             if (c == ROOF_START) {
                 lv->sx = x;
@@ -84,7 +84,11 @@ static char at(const struct roof_game *g, int x, int y)
 }
 
 static bool solid_char(char c) { return c == ROOF_TILE || c == ROOF_WALL || c == ROOF_LOOSE || c == ROOF_LINE; }
-static bool solid(const struct roof_game *g, int x, int y) { return solid_char(at(g, x, y)); }
+static bool solid(const struct roof_game *g, int x, int y)
+{
+    char c = at(g, x, y);
+    return solid_char(c) || (c == ROOF_BLOCK && !g->off);
+}
 
 static bool supported(const struct roof_game *g, int x, int y)
 {
@@ -107,6 +111,8 @@ static void place(struct roof_game *g, const struct roof_level *lv)
     g->face = 1;
     g->jump = g->jdir = g->jkind = 0;
     g->dead = 0;
+    g->off = false;
+    g->boost = 0;
     g->won = false;
     memset(g->barrel, 0, sizeof(g->barrel));
     g->wait = 8;
@@ -203,6 +209,11 @@ void roof_move(struct roof_game *g, struct roof_keys k)
     } else if (dir && !solid(g, g->x + dir, g->y)) {
         g->x += dir;
     }
+    char here = at(g, g->x, g->y);                          /* a switch is a plate in the cell: any way into it presses it */
+    if ((here == ROOF_BLUE && !g->off) || (here == ROOF_RED && g->off)) {
+        g->off = here == ROOF_BLUE;
+        g->ev |= ROOF_EV_SWITCH;
+    }
     /* a loose tile goes when it is stepped off sideways or jumped from */
     if ((g->x != ox || g->y < oy) && at(g, ox, oy + 1) == ROOF_LOOSE) {
         g->cell[oy + 1][ox] = ROOF_AIR;
@@ -250,6 +261,7 @@ struct roof_keys roof_steer(const struct roof_game *g, struct roof_pilot *p)
 static void die(struct roof_game *g)
 {
     g->dead = ROOF_DEAD_TICKS;
+    g->boost = 0;
     g->jump = 0;
     g->lives--;
     g->ev |= ROOF_EV_DIED;
@@ -368,7 +380,8 @@ static void step(struct roof_game *g, const struct roof_level *lv, struct roof_k
         die(g);
         return;
     }
-    spawn(g, lv);
+    if (g->clock % ROOF_STEP == 0)                          /* (the barrels' coming does not hurry with a boost) */
+        spawn(g, lv);
     if (hit(g)) {
         die(g);
         return;
@@ -379,18 +392,26 @@ static void step(struct roof_game *g, const struct roof_level *lv, struct roof_k
         g->score += ROOF_PTS_COIN;
         g->ev |= ROOF_EV_COIN;
     }
+    if (at(g, g->x, g->y) == ROOF_BOOST) {
+        g->cell[g->y][g->x] = ROOF_AIR;
+        g->boost = ROOF_BOOST_TICKS;
+        g->ev |= ROOF_EV_BOOST;
+    }
     if (at(g, g->x, g->y) == ROOF_VANE) {
         g->won = true;
         g->score += g->bonus;
         g->ev |= ROOF_EV_WON;
         return;
     }
-    if (g->ticks % ROOF_BONUS_TICKS == 0) {
-        g->bonus -= 10;
-        if (g->bonus <= 0) {
-            g->bonus = 0;
-            die(g);
-        }
+}
+
+/* the bonus runs by the clock, so that a boost does not eat it */
+static void bonus_tick(struct roof_game *g)
+{
+    g->bonus -= 10;
+    if (g->bonus <= 0) {
+        g->bonus = 0;
+        die(g);
     }
 }
 
@@ -399,8 +420,12 @@ void roof_tick(struct roof_game *g, const struct roof_level *lv, struct roof_key
     if (g->over || g->won)
         return;
     g->clock++;
-    if (g->clock % ROOF_STEP == 0)
+    if (g->boost)
+        g->boost--;
+    if (g->clock % roof_step_len(g) == 0)
         step(g, lv, k);
+    if (!g->dead && !g->won && g->clock % (ROOF_STEP * ROOF_BONUS_TICKS) == 0)
+        bonus_tick(g);
     if (g->dead || g->won || g->over || g->clock == 0 || g->clock % ROOF_ROLL)
         return;                                             /* (clock 0: he has just been put back) */
     for (int i = 0; i < ROOF_MAX_BARRELS; i++)
@@ -415,12 +440,12 @@ void roof_tick(struct roof_game *g, const struct roof_level *lv, struct roof_key
 
 /* ---- the search: every place and state of a jump Tom can get into ---- */
 
-#define NSTATE (ROOF_COLS * ROOF_ROWS * (ARC_N + 1) * 3 * 2)
+#define NSTATE (ROOF_COLS * ROOF_ROWS * (ARC_N + 1) * 3 * 2 * 2)
 
 static int state_of(const struct roof_game *g)
 {
     int j = g->jump, d = j ? g->jdir + 1 : 0, k = j ? g->jkind : 0;
-    return (((g->y * ROOF_COLS + g->x) * (ARC_N + 1) + j) * 3 + d) * 2 + k;
+    return ((((g->y * ROOF_COLS + g->x) * (ARC_N + 1) + j) * 3 + d) * 2 + k) * 2 + g->off;
 }
 
 bool roof_reachable(const struct roof_level *lv, char *err, int errn)
@@ -438,6 +463,8 @@ bool roof_reachable(const struct roof_level *lv, char *err, int errn)
         seen[queue[0]] = 1;
         while (head < tail) {
             int s = queue[head++];
+            int off = s % 2;
+            s /= 2;
             int kind = s % 2, d = s / 2 % 3, j = s / 6 % (ARC_N + 1), cell = s / (6 * (ARC_N + 1));
             int x = cell % ROOF_COLS, y = cell / ROOF_COLS;
             got[y][x] = true;
@@ -448,6 +475,7 @@ bool roof_reachable(const struct roof_level *lv, char *err, int errn)
                 g.jump = j;
                 g.jdir = j ? d - 1 : 0;
                 g.jkind = j ? kind : 0;
+                g.off = off;
                 g.rng = (uint32_t)(in * 2654435761u + 1);
                 struct roof_keys k = { .left = in % 3 == 0, .right = in % 3 == 2, .up = in / 3 % 3 == 0, .down = in / 3 % 3 == 2, .jump = in >= 9 };
                 /* standing on a washing line: take each of its three throws */

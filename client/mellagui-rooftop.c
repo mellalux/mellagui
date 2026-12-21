@@ -106,7 +106,8 @@ struct app {
 static const struct { char c; const char *name; } ED_TOOLS[] = {
     { ROOF_TILE, "Roof" }, { ROOF_LADDER, "Ladder" }, { ROOF_COIN, "Fish" }, { ROOF_START, "Tom starts here" }, { ROOF_VANE, "Weathervane, the way out" },
     { ROOF_HATCH, "Attic window: Filips come out" }, { ROOF_DRAIN, "Drain: swallows Filips" }, { ROOF_FIRE, "Hot chimney pot" }, { ROOF_LOOSE, "Loose plank" },
-    { ROOF_LINE, "Washing line: throws" }, { ROOF_WALL, "Wall" }, { ROOF_AIR, "Erase (also the right button)" },
+    { ROOF_LINE, "Washing line: throws" }, { ROOF_WALL, "Wall" },
+    { ROOF_BOOST, "Speed boost: Tom is faster for a while" }, { ROOF_BLOCK, "Red block" }, { ROOF_BLUE, "Blue switch: the red blocks go" }, { ROOF_RED, "Red switch: the red blocks come back" }, { ROOF_AIR, "Erase (also the right button)" },
 };
 #define NTOOLS ((int)(sizeof(ED_TOOLS) / sizeof(ED_TOOLS[0])))
 #define ED_NAME (NTOOLS + 4)                /* the field with the level's name */
@@ -243,7 +244,7 @@ static void noise(struct app *a)
 {
     static const struct { int ev, sfx; } SFX[] = {
         { ROOF_EV_JUMP, HS_JUMP }, { ROOF_EV_COIN, HS_FISH }, { ROOF_EV_OVER_BARREL, HS_KICK }, { ROOF_EV_WON, HS_WON },
-        { ROOF_EV_BOUNCE, HS_POWER }, { ROOF_EV_CRUMBLE, HS_BOX }, { ROOF_EV_OVER, HS_OVER }, { ROOF_EV_CAUGHT, HS_POST },
+        { ROOF_EV_BOUNCE, HS_POWER }, { ROOF_EV_SWITCH, HS_POST }, { ROOF_EV_BOOST, HS_POWER }, { ROOF_EV_CRUMBLE, HS_BOX }, { ROOF_EV_OVER, HS_OVER }, { ROOF_EV_CAUGHT, HS_POST },
     };
     for (size_t i = 0; i < sizeof(SFX) / sizeof(SFX[0]); i++)
         if (a->g.ev & SFX[i].ev)
@@ -338,7 +339,7 @@ static bool go_level(struct app *a, int index, bool fresh)
 static void tick(struct app *a)
 {
     struct roof_keys k = { 0 };
-    if ((a->g.clock + 1) % ROOF_STEP == 0) {               /* Tom steps on this tick */
+    if ((a->g.clock + 1) % roof_step_len(&a->g) == 0) {               /* Tom steps on this tick */
         if (a->g.dead)
             halt(a);
         else
@@ -409,6 +410,12 @@ static void paint_hud(struct app *a)
     x += 14;
     x = hud_item(w, x, y, "Best", a->best);
     x = hud_item(w, x, y, "Speed", a->speed);
+    if (a->g.boost) {                                       /* what is left of the boost */
+        int bw = 60 * a->g.boost / ROOF_BOOST_TICKS;
+        wlwin_round_fill(w, x, top + HUD_H / 2 - 4, 62, 8, 4, 0x232c55u);
+        wlwin_round_fill(w, x + 1, top + HUD_H / 2 - 3, LM_MAX(4, bw), 6, 3, 0x5bd6ffu);
+        x += 72;
+    }
     /* the level's name at the right, when there is room for it */
     char mine[32];
     snprintf(mine, sizeof(mine), a->index >= NLEVELS ? "My level %d" : "Your level", a->index >= NLEVELS ? a->own[a->index - NLEVELS] + 1 : 0);
@@ -636,7 +643,7 @@ static void paint_editor(struct app *a)
     if (hx >= 0 && hx < ROOF_COLS && hy >= 0 && hy < ROOF_ROWS) {     /* where the pointer is, counted as the warning counts */
         char where[32];
         snprintf(where, sizeof(where), "col %d   row %d", hx + 1, hy + 1);
-        wlwin_text(w, a->ox + 428, top + 3 + (32 - LM_FONT_H) / 2, where, 1, 0xffffffu, LM_MAX(1, W - 432));
+        wlwin_text(w, a->ox + 558, top + 3 + (32 - LM_FONT_H) / 2, where, 1, 0xffffffu, LM_MAX(1, W - 562));
     }
     for (int i = 0; i < NTOOLS; i++) {
         int x, y, bw, bh;
@@ -716,7 +723,7 @@ static void paint_world(struct app *a, double t)
         return;
     }
     /* how far the last step and the last roll have got: t is the part of the tick that has passed, below 0 with nothing moving */
-    struct roofart_view v = { .ox = a->ox, .oy = a->oy, .cell = c, .st = t < 0 ? 1 : (g->clock % ROOF_STEP + t) / ROOF_STEP,
+    struct roofart_view v = { .ox = a->ox, .oy = a->oy, .cell = c, .st = t < 0 ? 1 : (g->clock % roof_step_len(g) + t) / roof_step_len(g),
                               .rt = t < 0 ? 1 : (g->clock % ROOF_ROLL + t) / ROOF_ROLL, .time = (double)(now_ms() % 600000) / 1000.0, .still = t < 0 };
     roofart_paint(w, g, &v);
 }
@@ -823,7 +830,7 @@ static const struct help_key KEYS[] = {
 static const struct help_thing THINGS[] = {
     { ROOF_VANE, "get here before the bonus is gone" }, { 'o', "Filip: jump over him" }, { ROOF_HATCH, "where Filip comes from" },
     { ROOF_DRAIN, "where he goes" }, { ROOF_COIN, "fish: points" }, { ROOF_LADDER, "a jump into one holds on" }, { ROOF_FIRE, "hot: keep off" },
-    { ROOF_LOOSE, "goes once you leave it" }, { ROOF_LINE, "a washing line: throws you" },
+    { ROOF_LOOSE, "goes once you leave it" }, { ROOF_LINE, "a washing line: throws you" }, { ROOF_BOOST, "speed boost: faster for a while" }, { ROOF_BLOCK, "red block: solid" }, { ROOF_BLUE, "blue switch: red blocks go" }, { ROOF_RED, "red switch: they come back" },
 };
 static const struct help_key ED_KEYS[] = {
     { { "Click", NULL }, "draw (drag too)" }, { { "Right", "button" }, "erase" }, { { "1", "0" }, "the first ten tools" }, { { "Ctrl+Z", NULL }, "take back" },
@@ -843,7 +850,7 @@ static const char *const ED_STEPS[] = {
 };
 #define N_OF(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define HELP_W 620
-#define HELP_H 390
+#define HELP_H 450
 #define SCORES_H (5 * (LM_FONT_H + 10) + 106)
 
 static void key_cap(struct wlwin *w, int *x, int y, const char *cap)
@@ -1954,6 +1961,45 @@ static int selftest(void)
             unlink(path);
         }
         rmdir(dir);
+    }
+    {   /* the switches: blue takes the red blocks away, red brings them back, however Tom gets into the cell */
+        CHECK(!roof_level_parse(&lv, "..S.U.R.B.&\n==========\n", err, sizeof(err)), "a level with switches: %s", err);
+        roof_start(&g, &lv, 1);
+        CHECK(!g.off && g.cell[18][8] == ROOF_BLOCK, "the red block is there to begin with");
+        g.x = 7;
+        g.y = 18;
+        roof_move(&g, (struct roof_keys){ .right = true });
+        CHECK(g.x == 7, "and it stops him");
+        g.x = 3;
+        g.y = 18;
+        roof_move(&g, (struct roof_keys){ .right = true });
+        CHECK(g.x == 4 && g.off && (g.ev & ROOF_EV_SWITCH), "walking onto the blue switch takes the blocks away");
+        g.ev = 0;
+        roof_move(&g, (struct roof_keys){ .right = true });
+        roof_move(&g, (struct roof_keys){ .right = true });
+        CHECK(g.x == 6 && !g.off, "the red switch brings them back");
+        g.x = 4;
+        g.y = 15;                                           /* a fall into the blue plate */
+        g.off = false;
+        for (int i = 0; i < 4 && !g.off; i++)
+            roof_move(&g, (struct roof_keys){ 0 });
+        CHECK(g.off, "falling into the blue plate presses it");
+        CHECK(roof_reachable(&lv, err, sizeof(err)), "a level with switches can be searched: %s", err);
+    }
+    {   /* a speed boost: more steps in the same ticks, none of the bonus eaten faster, gone when he is caught */
+        CHECK(!roof_level_parse(&lv, "S.F.........&\n=============\n", err, sizeof(err)), "a level with a boost: %s", err);
+        static struct roof_game fast;
+        roof_start(&fast, &lv, 1);
+        fast.x = 1;
+        for (int i = 0; i < 3; i++)
+            roof_tick(&fast, &lv, (struct roof_keys){ .right = true });
+        CHECK(fast.boost > 0 && (fast.ev & ROOF_EV_BOOST) && fast.cell[18][2] == ROOF_AIR, "the boost is picked up");
+        int x0 = fast.x, b0 = fast.bonus;
+        for (int i = 0; i < 30; i++)
+            roof_tick(&fast, &lv, (struct roof_keys){ .right = true });
+        int slow_steps = 30 / ROOF_STEP;
+        CHECK(fast.x - x0 > slow_steps || fast.won, "he steps faster with a boost (%d, a normal one %d)", fast.x - x0, slow_steps);
+        CHECK(b0 - fast.bonus <= 10 * (30 / (ROOF_STEP * ROOF_BONUS_TICKS) + 1), "the bonus goes by the clock");
     }
     CHECK(!hs_check(), "the tunes: %s", hs_check());
     printf("mellagui-rooftop selftest %s (%d levels)\n", bad ? "FAILED" : "ok", NLEVELS);

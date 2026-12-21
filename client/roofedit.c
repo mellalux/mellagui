@@ -55,7 +55,7 @@ int roofedit_load(struct roofedit *e, const char *text, char *err, int errn)
     for (int i = 0; i < n; i++)
         for (int x = 0; x < len[i]; x++) {
             char c = line[i][x] == ' ' ? ROOF_AIR : line[i][x];
-            if (!c || !strchr(".=#-TH$^GV&S", c))
+            if (!c || !strchr(".=#-TH$^GV&SBURF", c))
                 goto bad;
             p.cell[ROOF_ROWS - n + i][x] = c;
         }

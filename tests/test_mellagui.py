@@ -35861,12 +35861,25 @@ class TestSynth(Base):
         self.assertEqual(first()[0], note)
         press(X + 36, Y, code=273)
         self.line('write', 'notes=0 ')
+        press(X, Y)                                                 # the PART button gives a selected note to a part (this place is in the top strip of the staff,
+        self.line('write', 'notes=1 ')                              # where a press used to be the blue line: the sideways pull above took a note there too)
+        press(X, Y)                                                 # a click selects it
+        self.line('write', 'sel=1 ')
+        self.line('write', 'p0=0 ')
+        w2 = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+        b = self.line('wpart', 'wpart').split()
+        ctl.click(w2['x'] + int(b[1]), w2['y'] + int(b[2]))         # PART: the next part, the note goes to it
+        self.line('write', 'p0=1 ')
+        press(X, Y, (X + 36, Y))                                    # (carried along, so that the blue line is not where the next note is written)
+        press(X + 36, Y, code=273)
+        self.line('write', 'notes=0 ')
         press(X, Y)                                                 # and another: pulled down into the bass staff, the left hand has it
         self.line('write', 'h0=0 ')
         press(X, Y, (X, Y + 110))
         self.line('write', 'notes=1 ')
         self.line('write', 'h0=1 ')
         self.assertLess(first()[0], note)
+
 
     def test_frames_are_dragged_on_a_grid_and_remembered(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)

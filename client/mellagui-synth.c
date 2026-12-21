@@ -39,6 +39,7 @@
 #include "util.h"
 #include "wlc.h"
 #include "wlcard.h"
+#include "wlhelp.h"
 #include "wlpicker.h"
 #include "staffview.h"
 #include "soundlab.h"
@@ -113,6 +114,8 @@ struct app {
     int w_len, w_dot, w_acc, w_hand;            /* the tools */
     int w_scroll, w_grab, w_hover, w_mode;      /* w_mode: the lesson's mode before */
     int32_t w_seen;                             /* the cursor last scrolled to */
+    bool helping;                               /* the help card is open */
+    struct wlhelp hlp;
     bool w_chord, w_naming, w_playing, w_place, w_line;    /* w_line: the cursor's line is being dragged */
     bool w_pitch;                               /* a note is held down with the pointer: it sounds, and up or down changes it */
     struct score_note w_ghost;                  /* (tick, note and hand of it; flat as written) */
@@ -184,7 +187,7 @@ static void write_key(struct app *a, int note)
         score_snapshot(&a->score);
     a->w_anchor = -1;
     int hand = a->w_hand ? a->w_hand - 1 == 0 ? HAND_RIGHT : HAND_LEFT : note < 60 ? HAND_LEFT : HAND_RIGHT;
-    if (score_add(&a->score, a->score.cursor, write_len(a), note, hand, a->w_acc < 0))
+    if (score_add(&a->score, a->score.cursor, write_len(a), note, hand, a->w_acc < 0 || (a->w_acc == 0 && a->score.key < 0)))
         a->w_chord = true;
 }
 
@@ -1194,6 +1197,389 @@ static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         card_accept(a);
 }
 
+static void keys_up(struct app *a);
+static void mouse_to(struct app *a, int note);
+
+/* ---- the help: pages of text (wlhelp.h); a new feature of the synth needs its line here ---- */
+
+static const char *const HP_WELCOME[] = {
+    "# Synth",
+    "A keyboard instrument that teaches songs. Play it with the computer's keys, the pointer or a MIDI keyboard; choose a sound; learn a song "
+    "while its notes fall onto the keys; look at the notes on a staff; make a sound of your own in the Sound Lab; or write a piece of music "
+    "yourself and save it as a MIDI file.",
+    "",
+    "# What the window holds",
+    "- At the top the panel: the volume knob, the green display with the sounds or the songs, the buttons that choose what you play and how you learn.",
+    "- In the middle the falling notes of a song, or the staff when STAFF is on, or the staff you write on when WRITE is on.",
+    "- At the bottom the keyboard, C2 to C7, with the letters of the computer's keys on it, and a line of hints.",
+    "",
+    "# Where to begin",
+    "- Press keys on the keyboard (Z, X, C ... and Q, W, E ...) or click the piano keys: you hear the sound at once.",
+    "- Press SONG, choose a song with - and + (or click it in the list), press START: the notes fall and you play them.",
+    "- Press WRITE and put your own notes on the staff.",
+    "",
+    "Use the list at the left to read the other pages, or Left / Right. F1 opens this help and closes it again.",
+};
+
+static const char *const HP_PLAY[] = {
+    "# Playing",
+    "# The computer's keys",
+    "Two rows of keys work like a piano keyboard. The letters are printed on the piano keys of the window, so you can see which key plays which note.",
+    "|Z X C V B N M|The white keys of the lower octave (C D E F G A B).",
+    "|S D G H J|The black keys between them.",
+    "|Q W E R T Y U I O P|The white keys of the upper octave, going on up to the next E.",
+    "|2 3 5 6 7 9 0|The black keys between those.",
+    "|Left / Right|The whole computer keyboard one octave down or up (the OCTAVE buttons do the same).",
+    "|Space|The sustain pedal: held notes go on sounding until you let go of it.",
+    "",
+    "# The pointer",
+    "Click a piano key to play it. The lower on the key you press, the harder the note is struck. Keep the button down and move sideways to glide over the keys.",
+    "",
+    "# A MIDI keyboard",
+    "Plug it in at any time: the program looks for MIDI keyboards once a second and the bottom line says MIDI: and its name. Keys, how hard you play, the sustain "
+    "pedal, the modulation wheel and the pitch bend wheel all work. The drum channel (10) always plays drums.",
+    "",
+    "# Hearing nothing?",
+    "The sound goes out through pw-cat (or paplay, or aplay), whichever the computer has. Look at the volume knob first, then at the computer's own volume.",
+};
+
+static const char *const HP_PANEL[] = {
+    "# The panel",
+    "The panel is made of frames with buttons, like the panel of an instrument.",
+    "",
+    "# MASTER",
+    "- The knob is the volume: drag it up to make the sound louder, down to make it softer, or turn the mouse wheel over it.",
+    "- REVERB puts a little room around the sound. It is on when its lamp is lit.",
+    "- OCTAVE < > moves the computer's keys one octave down or up.",
+    "",
+    "# The display",
+    "The green display shows the sound you are playing, the other sounds of its group, or the list of songs. The - and + buttons under it choose "
+    "what is being chosen now: the sound, a song after SONG, or the tempo after TEMPO. Up and Down on the computer do the same.",
+    "",
+    "# MODE, HAND, the song buttons, TEMPO",
+    "They are for learning songs and have a page of their own (Learning a song). STAFF shows the notes on a staff, STUDIO holds the Sound Lab and the "
+    "note writer.",
+    "",
+    "# Moving the frames",
+    "- Take a frame by its edge, beside the buttons, and drag it. It moves by 8 pixels at a time. Let it go on another frame and the two change places.",
+    "- Pull the lower edge of the panel to make it taller or shorter; it also grows by itself when a frame is carried down.",
+    "- The right button on the panel puts everything back as it was at first.",
+    "- A window too narrow for the layout shows the first layout. Your layout is kept.",
+};
+
+static const char *const HP_SOUNDS[] = {
+    "# Sounds",
+    "The buttons at the right of the panel are the sound groups: the sixteen families of General MIDI (piano, chromatic percussion, organ, guitar, bass, "
+    "strings and so on), DRUMS and SYNTH. Press a group and its sounds are shown on the display; click one. Press the group again for the next sound.",
+    "",
+    "# The program's own sounds (SYNTH)",
+    "- E-Piano, Piano and Organ are made by the program itself. They need nothing else.",
+    "- Sound Lab and My sound 1 to 4 are the sounds you make yourself (see the Sound Lab page).",
+    "",
+    "# SoundFont: all the other sounds",
+    "With a SoundFont file (.sf2) every sound and every drum kit of the font is there, with the names the font gives them. The program looks for one in "
+    "this order: the file named in the variable MELLAGUI_SYNTH_SF2 (none turns it off), ~/.local/share/soundfonts/*.sf2, and then FluidR3_GM, default or "
+    "TimGM6mb under /usr/share. No font comes with the program. Without one only the program's own sounds are there.",
+    "",
+    "# Drums",
+    "Choose DRUMS and the computer's keys move to C2, where the drum kit sits. The bottom line then tells you the keys:",
+    "|Z|Kick drum.",
+    "|X|Snare drum.",
+    "|D|Clap.",
+    "|G|Closed hi-hat (it stops an open one).",
+    "|J|Open hi-hat.",
+    "|2|Crash cymbal.",
+    "|3|Ride cymbal.",
+    "While drums are chosen a song's own notes are played by the E-Piano, and a MIDI keyboard's drum pads (channel 10) always play the drum kit.",
+};
+
+static const char *const HP_LEARN[] = {
+    "# Learning a song",
+    "Press SONG, choose a song and press START. The notes fall onto the keys: when a note reaches its key, that is the moment to play it.",
+    "",
+    "# MODE",
+    "|LISTEN|The program plays the song for you while you watch the notes and the keys.",
+    "|WAIT|The song stands still until you press the right keys. Nothing is missed, you learn at your own pace. The metronome stops while it waits.",
+    "|PLAY|The song goes on at its own speed. A key pressed within a quarter of a second of its note counts as right; the display counts RIGHT, MISSED and WRONG notes and says DONE! at the end.",
+    "",
+    "# HAND",
+    "BOTH, RIGHT or LEFT chooses the hand you want to play. The other hand is played for you. Without a MIDI keyboard RIGHT is chosen, because the "
+    "computer's keys reach only a few octaves.",
+    "",
+    "# The buttons",
+    "|START / PAUSE|Starts the song, and stops it where it is (Enter).",
+    "|RESTART|Back to the beginning (Backspace).",
+    "|TEMPO|Then - and + change the speed, from 30 to 150 percent of the song's own. Slow a hard place down and bring it up again.",
+    "|LOOP|The first click marks A where the song is, the second marks B and plays A to B over and over, the third switches it off.",
+    "",
+    "# Notes outside your keys",
+    "A song may have notes higher or lower than your keys reach. The program plays those for you, so the song always sounds whole.",
+};
+
+static const char *const HP_SONGS[] = {
+    "# Songs and MIDI files",
+    "# The list",
+    "SONG shows the songs on the display. Click one, or choose it with - and + (the list has a scroll bar). First come the songs that are built in: pieces "
+    "that are in the public domain, and four practice pieces the program has of its own. After them come your own MIDI files, and last two lines: "
+    "Open a MIDI file... and No song (free play).",
+    "",
+    "# Your own MIDI files",
+    "- Put .mid files in the folder ~/Music/Synth. They are listed after the built-in songs. The folder is read when the program starts and when the list opens.",
+    "- Open a MIDI file... opens a card where you can find a file anywhere. The same works from the command line: mellagui-synth FILE.mid.",
+    "- Standard MIDI files of type 0 and 1 are read. A file with two tracks that have notes is taken as two hands (one for each hand), otherwise "
+    "the notes are divided at middle C. The drum channel is left out.",
+    "- A piece you write here and save also ends up in this folder (see Writing notes).",
+    "",
+    "# Good to know",
+    "- The program carries no copyrighted songs. Take any song you want to learn as a MIDI file and put it in the folder.",
+    "- The beats and bars of a file are taken from its own tempo and time signature; the bar lines in the falling notes show them.",
+};
+
+static const char *const HP_STAFF[] = {
+    "# The staff",
+    "STAFF (or F2) swaps the falling notes for notes on a staff, like printed music. The staff has both clefs and the time signature, and the notes "
+    "move left past a blue line: when a note reaches the line, that is the moment to play it.",
+    "",
+    "# What you see",
+    "- The right hand is blue, the left hand green.",
+    "- A note's look (whole, half, quarter, eighth...) comes from the beats of the song.",
+    "- Bar lines are drawn where the bars of the song begin.",
+    "- When no song is chosen, the keys you hold are shown left of the line, so you can see where the notes you play sit on the staff.",
+    "",
+    "# Good to know",
+    "This view is for reading along; the staff you can change and write on is the one WRITE opens. STAFF stays on or off as you left it.",
+};
+
+static const char *const HP_CLICK[] = {
+    "# Metronome and tempo",
+    "METRONOME (or Tab) makes a click on every beat; its lamp blinks along.",
+    "",
+    "# Without a song",
+    "Four clicks to the bar at the speed of the BPM number on the TEMPO button. Press TEMPO and then change the number with - and +, from 40 to 240.",
+    "",
+    "# With a song",
+    "The click follows the song's own beats and bars and a bar is counted in before the music starts. In WAIT mode the clicks stop while the song waits "
+    "for you and go on when you play the right keys.",
+    "",
+    "# Good to know",
+    "The metronome is never on when the program starts, even if you left it on.",
+};
+
+static const char *const HP_LAB[] = {
+    "# Sound Lab",
+    "Make a sound of your own. Open it with LAB (in the STUDIO frame) or with the Sound Lab line of the SYNTH group. The card floats over the window: "
+    "the piano keys and the window stay in use, so you can play while you turn the knobs. Esc closes it.",
+    "",
+    "# The parts of the sound",
+    "|OSCILLATORS|Two tone makers. Each is a SINE, SAW, SQR (square), TRI (triangle) or NOISE. MIX sets how much of each, DETUNE how far apart they sound.",
+    "|FILTER|A low-pass filter: CUTOFF is the point above which the sound is cut away (low = dark, high = bright), RESO makes that point ring.",
+    "|Envelope|ADSR: Attack (how fast the sound comes), Decay, Sustain (the level it stays at while the key is held) and Release (how long it fades after "
+    "you let go). It is drawn on the card, and you can pull its points.",
+    "|LFO|A slow wobble. RATE is the speed, DEPTH how much, and LFO TO chooses what it moves: PITCH (vibrato) or FILTER (wah).",
+    "|ECHO|ECHO TIME is the gap between the repeats, REPEATS how many of them come.",
+    "|Scope|A little picture of the sound's wave, so that you can see what you did.",
+    "",
+    "# Presets and your own places",
+    "BASS, LEAD, PAD and ORGAN are good places to start. SAVE puts your sound in one of four places of your own. They appear in the SYNTH group as My "
+    "sound 1 to 4 and are kept when you close the program.",
+};
+
+static const char *const HP_WRITE[] = {
+    "# Writing notes",
+    "WRITE (in the STUDIO frame) turns the staff into a sheet you write on. A card with the tools floats over the window; the piano keys stay in use.",
+    "",
+    "# Putting notes in",
+    "- Press computer keys or the keys of a MIDI keyboard. Keys pressed together make a chord. Each note is put where the blue line stands, and the line moves on by the length of the note.",
+    "- Or click on the staff: the note sounds. Keep the button down and move up or down to find another note; each one you pass is heard. The note is written when you let go.",
+    "- The right button on a note takes it away.",
+    "",
+    "# The tools",
+    "|LENGTH|1, 1/2, 1/4, 1/8, 1/16 and DOT (a dot makes the note half as long again). Long notes that cross a bar line are shown as tied notes.",
+    "|REST|Leaves a gap as long as the chosen length. Gaps are drawn as rests.",
+    "|PITCH|NATURAL, SHARP or FLAT for the next note you click on the staff.",
+    "|HAND|AUTO puts notes below middle C in the left hand and the others in the right; or choose RIGHT or LEFT.",
+    "|EDIT|DELETE takes away the last notes before the blue line (or the selection), UNDO and REDO go back and forth, < and > move the line.",
+    "|METER|4/4, 3/4, 2/4, 6/8 or 3/8. The tempo has - and + beside it.",
+    "",
+    "# What the staff shows",
+    "Bars are numbered, eighths and sixteenths of a beat are joined by a beam, a note across a bar line is tied, and empty places are rests.",
+};
+
+static const char *const HP_EDIT[] = {
+    "# Editing, key and dynamics",
+    "# The blue line",
+    "Drag the blue line (by its round knobs, or in the strip above the staff) to put it where the next note goes. Left and Right move it too.",
+    "",
+    "# Selecting",
+    "Hold Shift and drag over the staff, or press Shift with Left / Right. ALL selects everything. Esc takes the selection away.",
+    "|COPY / CUT / PASTE|Paste puts the notes at the blue line and replaces what was there (Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A).",
+    "|MOVE|SEMI UP and SEMI DOWN move the selection by a half step, OCT UP and OCT DOWN by an octave (Up / Down, and Ctrl with them for the octave). With nothing selected "
+    "they move the notes you wrote last. A move that would leave the keyboard is not made.",
+    "",
+    "# KEY",
+    "The key signature: - adds a flat, + adds a sharp (up to seven), the name in the middle (for example D major / B minor) sets C major again. The signs "
+    "are drawn at the start of the staff and the notes you write follow the key: in D major the F line gives F sharp. While a key is set NATURAL says IN KEY; "
+    "press it again for a real natural sign. A sign is not remembered inside a bar.",
+    "",
+    "# DYNAMICS",
+    "pp, p, mp, mf, f and ff say how hard notes are struck. Press one and the notes you write next get it; with notes selected they change at once. A mark "
+    "is drawn between the staves wherever the level changes, and the piece is played and saved with it.",
+};
+
+static const char *const HP_SAVE[] = {
+    "# Listening and saving",
+    "|PLAY|Plays the whole piece from the beginning.",
+    "|FROM CURSOR|Plays from the blue line (Enter starts and stops).",
+    "|STOP|Stops it.",
+    "|NEW|Empties the staff. Press it twice: the first press only asks. UNDO brings the piece back.",
+    "|EDIT CURRENT SONG|Takes the song chosen on the panel to the staff, to be changed. Its notes are rounded to sixteenths.",
+    "|NAME and SAVE|Type a name and press SAVE (Ctrl+S): the piece is kept as a MIDI file in ~/Music/Synth, with a track for each hand, and it is in the song list at once.",
+    "",
+    "# The draft",
+    "What is on the staff is kept for you when you close the card or the program and is there again the next time. You do not need to save to keep it.",
+    "",
+    "# Not there yet",
+    "- Triplets, and several voices in one hand.",
+    "- A flat comes back as a sharp from a MIDI file; the key signature and the dynamics are not read from MIDI files yet (the piece itself is saved with them).",
+    "- Signs inside a bar are not remembered, so a repeated sharp is shown each time.",
+};
+
+static const char *const HP_KEYS[] = {
+    "# All the keys",
+    "|F1|This help.",
+    "|F2|STAFF on and off.",
+    "|Tab|Metronome on and off.",
+    "|Enter|Start / pause the song (while writing: play from the blue line, or stop).",
+    "|Backspace|Restart the song (while writing: delete).",
+    "|Left / Right|The octave of the computer's keys (while writing: the blue line).",
+    "|Up / Down|The next sound, song or tempo, whichever the - and + choose.",
+    "|Space|Sustain pedal.",
+    "|Esc|Closes a card; while writing it closes the writer.",
+    "|Ctrl+Q|Quit.",
+    "",
+    "# While writing",
+    "|Ctrl+Z|Undo.",
+    "|Ctrl+Shift+Z / Ctrl+Y|Redo.",
+    "|Ctrl+C / X / V / A|Copy, cut, paste, select all.",
+    "|Ctrl+S|Save.",
+    "|Shift+Left / Right|Select.",
+    "|Up / Down|A half step up or down (with Ctrl: an octave).",
+    "|Delete|Takes away the last notes.",
+    "",
+    "# Files and settings",
+    "|~/.config/mellagui/synth.conf|Volume, sound, layout of the panel, your own sounds.",
+    "|~/Music/Synth|Your MIDI files.",
+    "|MELLAGUI_SYNTH_PLAYER|The program that plays the sound (none = silence).",
+};
+
+static const struct wlhelp_page HELP[] = {
+    { "Synth", HP_WELCOME, WLHELP_N(HP_WELCOME) },
+    { "Playing", HP_PLAY, WLHELP_N(HP_PLAY) },
+    { "The panel", HP_PANEL, WLHELP_N(HP_PANEL) },
+    { "Sounds", HP_SOUNDS, WLHELP_N(HP_SOUNDS) },
+    { "Learning a song", HP_LEARN, WLHELP_N(HP_LEARN) },
+    { "Songs and files", HP_SONGS, WLHELP_N(HP_SONGS) },
+    { "The staff", HP_STAFF, WLHELP_N(HP_STAFF) },
+    { "Metronome", HP_CLICK, WLHELP_N(HP_CLICK) },
+    { "Sound Lab", HP_LAB, WLHELP_N(HP_LAB) },
+    { "Writing notes", HP_WRITE, WLHELP_N(HP_WRITE) },
+    { "Editing", HP_EDIT, WLHELP_N(HP_EDIT) },
+    { "Saving", HP_SAVE, WLHELP_N(HP_SAVE) },
+    { "All the keys", HP_KEYS, WLHELP_N(HP_KEYS) },
+};
+
+static void help_rect(const struct app *a, struct wlcard *c)
+{
+    c->w = LM_MIN(900, a->win.bw - 16);
+    c->h = LM_MIN(580, a->win.bh - 16);
+    wlcard_center(&a->win, c);
+}
+
+static struct rect help_pill(const struct app *a)
+{
+    int w = lm_font_text_width("? Help (F1)") + 16;
+    return (struct rect){ a->win.bw - 12 - w, a->win.bh - STAT_H + 2, w, LM_FONT_H + 6 };
+}
+
+static void help_open(struct app *a)
+{
+    a->helping = true;
+    a->c_down = -1;
+    wlhelp_open(&a->hlp);
+    keys_up(a);                                     /* keys held now would never be let go: the help takes the keyboard */
+    mouse_to(a, -1);
+    a->win.redraw = true;
+}
+
+static void paint_help(struct app *a)
+{
+    struct wlcard c;
+    help_rect(a, &c);
+    wlcard_frame(&a->win, &c, c.w, c.h, "Synth - help", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlhelp_paint(&a->hlp, &a->win, &c, a->px, a->py, a->inside_win);
+    const char *label[1] = { "Close" };
+    uint32_t colour[1] = { lm_theme.btn_blue };
+    wlcard_buttons(&a->win, &c, label, 1, colour, wlcard_button_at(&c, 1, (int)a->px, (int)a->py), a->c_down, lm_theme.text_bright);
+}
+
+static void help_key(struct app *a, uint32_t code)
+{
+    struct wlcard c;
+    help_rect(a, &c);
+    a->win.redraw = true;
+    if (code == 1 || code == 59 || code == 28)                          /* Esc, F1, Enter */
+        a->helping = false;
+    else if (code == 105 || code == 106)
+        wlhelp_nav(&a->hlp, &c, code == 105 ? WLHELP_LEFT : WLHELP_RIGHT, 0);
+    else if (code == 103 || code == 108)
+        wlhelp_nav(&a->hlp, &c, code == 103 ? WLHELP_UP : WLHELP_DOWN, 0);
+    else if (code == 104 || code == 109)
+        wlhelp_nav(&a->hlp, &c, code == 104 ? WLHELP_PGUP : WLHELP_PGDN, 0);
+    else if (code == 102 || code == 107)
+        wlhelp_nav(&a->hlp, &c, code == 102 ? WLHELP_HOME : WLHELP_END, 0);
+    else if (code >= 2 && code <= 11)                                   /* 1 .. 9, 0 */
+        wlhelp_nav(&a->hlp, &c, WLHELP_PAGE, code - 2);
+}
+
+static void help_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlcard c;
+    help_rect(a, &c);
+    a->win.redraw = true;
+    int k = wlcard_button_at(&c, 1, (int)a->px, (int)a->py);
+    if (op == LM_WL_POINTER_EVT_MOTION) {
+        if (!wlcard_drag_motion(&a->win, &c, a->px, a->py))
+            wlhelp_motion(&a->hlp, &c, a->px, a->py);
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_AXIS) {
+        if (args[1].u == 0 && args[2].f != 0)
+            wlhelp_scroll(&a->hlp, &c, args[2].f > 0 ? WLHELP_LH * 3 : -WLHELP_LH * 3);
+        return;
+    }
+    if (op != LM_WL_POINTER_EVT_BUTTON || args[2].u != 0x110)
+        return;
+    if (args[3].u != 1) {
+        wlcard_drag_release(&a->win);
+        if (a->c_down < 0)
+            wlhelp_release(&a->hlp, &c, a->px, a->py);
+        a->hlp.grab = -1;
+        int was = a->c_down;
+        a->c_down = -1;
+        if (was >= 0 && was == k)
+            a->helping = false;
+        return;
+    }
+    if (k >= 0)
+        a->c_down = k;
+    else if (wlcard_drag_press(&a->win, &c, a->px, a->py))
+        return;
+    else if (wlhelp_press(&a->hlp, &c, a->px, a->py))
+        return;
+    else if (!wlcard_has(&c, (int)a->px, (int)a->py))
+        a->helping = false;
+}
+
 /* ---- the falling notes (with the lock) ---- */
 
 /* the selected stretch of ticks; false (from = to = 0) when there is none */
@@ -1600,9 +1986,13 @@ static void paint(struct wlwin *w)
     else
         snprintf(s, sizeof(s), "No MIDI keyboard");
     wlwin_text(w, 12, y, s, 1, lm_theme.text, w->bw / 2 - 16);
+    struct rect hp = help_pill(a);
+    bool hot = a->inside_win && inside(hp, a->px, a->py);
+    wlwin_round_fill(w, hp.x, hp.y, hp.w, hp.h, 6, hot || a->helping ? lm_theme.button_hover : lm_theme.field);
+    wlwin_text(w, hp.x + 8, y, "? Help (F1)", 1, lm_theme.text_soft, hp.w);
     const char *hint = drumming(a) ? "Z kick   X snare   D clap   G hi-hat   J open hat   2 crash   3 ride" : sustain ? "Sustain" :
                        l.song ? "Enter: start / pause   Backspace: restart   Space: sustain" : "Space: sustain   Left / Right: octave   Up / Down: sound";
-    wlwin_text(w, w->bw - 12 - lm_font_text_width(hint), y, hint, 1, sustain ? lm_theme.accent : lm_theme.text, w->bw / 2);
+    wlwin_text(w, hp.x - 12 - lm_font_text_width(hint), y, hint, 1, sustain ? lm_theme.accent : lm_theme.text, w->bw / 2);
 
     FILE *f = g_dump ? fopen(g_dump, "w") : NULL;
     if (f) {
@@ -1610,6 +2000,12 @@ static void paint(struct wlwin *w)
         fprintf(f, "panel %d\n", bar);
         fprintf(f, "lcd view=%d cat=%d voice=%d tempo_focus=%d\n", a->view, a->cat, cur_voice(a), a->tempo_focus);
         fprintf(f, "staff on=%d heads=%d\n", a->staff, a->staff ? a->heads : 0);
+        fprintf(f, "helpcard open=%d pill %d %d\n", a->helping, help_pill(a).x + help_pill(a).w / 2, help_pill(a).y + help_pill(a).h / 2);
+        if (a->helping) {
+            struct wlcard hc;
+            help_rect(a, &hc);
+            wlhelp_dump(&a->hlp, f, &hc);
+        }
         fprintf(f, "lab open=%d slot=%d used=%d%d%d%d cutoff=%d wave=%d\n", a->lab, a->lab_slot, a->used[0], a->used[1], a->used[2], a->used[3],
                 a->patch.p[LAB_CUTOFF], a->patch.p[LAB_WAVE1]);
         if (a->lab) {
@@ -1623,14 +2019,14 @@ static void paint(struct wlwin *w)
                 fprintf(f, "%s %d %d\n", at[i].name, x, y);
             }
         }
-        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, a->score.meter, a->w_name);
+        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, a->score.meter, a->score.key, a->score.vel, a->w_name);
         if (a->writing) {
             struct wlcard c;
             writer_rect(a, &c);
             static const struct { const char *name; int id; } at[] = { { "wname", WR_NAME }, { "wsave", WR_SAVE }, { "wrest", WR_REST }, { "wundo", WR_UNDO },
                                                                        { "wlen8", WR_LEN8 }, { "wclose", WR_CLOSE },
                                                                        { "wredo", WR_REDO },
-                                                                       { "wup", WR_UP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
+                                                                       { "wup", WR_UP }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
             for (int i = 0; i < (int)(sizeof(at) / sizeof(at[0])); i++) {
                 int x, y;
                 writer_place(&c, at[i].id, &x, &y);
@@ -1638,7 +2034,7 @@ static void paint(struct wlwin *w)
             }
             int total, view, top = panel_h(a), bottom = key_rect(a, NOTE_LO).y - wlsbar_w();
             staff_write_extent(&a->win, top, bottom, &a->score, &total, &view);
-            fprintf(f, "wline %d %d\n", staff_write_line(&a->win, top, bottom, a->w_scroll, a->score.cursor), (top + bottom) / 2);
+            fprintf(f, "wline %d %d\n", staff_write_line(&a->win, top, bottom - wlsbar_w(), a->w_scroll, a->score.cursor), (top + bottom) / 2);
             fprintf(f, "wstaff %d %d\n", staff_write_x(&a->win, top, bottom, a->w_scroll, 0), (top + bottom) / 2);
         }
         fprintf(f, "metro on=%d bpm=%d clicks=%d\n", a->click_on, a->bpm, a->clicks);
@@ -1672,7 +2068,9 @@ static void paint(struct wlwin *w)
         }
         fclose(f);
     }
-    if (a->card)
+    if (a->helping)
+        paint_help(a);
+    else if (a->card)
         paint_card(a);
     else if (a->lab)
         paint_lab(a);
@@ -1890,7 +2288,7 @@ static void paint_writer(struct app *a)
     pthread_mutex_lock(&a->lock);
     const struct score_meter m = score_meters[a->score.meter];
     struct writer_view v = { a->w_len, a->w_dot, a->w_acc, a->w_hand, m.num, m.den, a->score.bpm, a->score.count,
-                             a->score.cursor / score_bar(&a->score) + 1, a->w_playing, a->w_naming, a->w_name, a->w_msg };
+                             a->score.cursor / score_bar(&a->score) + 1, a->score.key, a->score.vel, a->w_playing, a->w_naming, a->w_name, a->w_msg };
     pthread_mutex_unlock(&a->lock);
     w->card_float = true;
     wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, "Write notes", lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
@@ -2111,7 +2509,21 @@ static void write_tool(struct app *a, int id)
         break;
     case WR_LEN1: case WR_LEN2: case WR_LEN4: case WR_LEN8: case WR_LEN16: a->w_len = id - WR_LEN1; break;
     case WR_DOT: a->w_dot = !a->w_dot; break;
-    case WR_NATURAL: a->w_acc = 0; break;
+    case WR_NATURAL: a->w_acc = a->score.key && a->w_acc == 0 ? 2 : 0; break;    /* with a key: the key's own signs, or a natural sign */
+    case WR_KEYFLAT: case WR_KEYSHARP: case WR_KEYNAME:
+        score_snapshot(s);
+        s->key = id == WR_KEYNAME ? 0 : s->key + (id == WR_KEYSHARP ? 1 : -1);
+        s->key = s->key < -7 ? -7 : s->key > 7 ? 7 : s->key;
+        break;
+    case WR_PP: case WR_P: case WR_MP: case WR_MF: case WR_F: case WR_FF: {
+        static const int level[6] = { SCORE_PP, SCORE_P, SCORE_MP, SCORE_MF, SCORE_F, SCORE_FF };
+        s->vel = level[id - WR_PP];                         /* the notes written from now on, and the selected ones */
+        if (sel) {
+            score_snapshot(s);
+            score_set_vel(s, from, to, s->vel);
+        }
+        break;
+    }
     case WR_SHARP: a->w_acc = 1; break;
     case WR_FLAT: a->w_acc = -1; break;
     case WR_HAND: a->w_hand = (a->w_hand + 1) % 3; break;
@@ -2182,8 +2594,16 @@ static void pitch_to(struct app *a, int pitch)
     }
     a->w_ghost.note = (uint8_t)pitch;
     a->down[pitch] |= SRC_MOUSE;
-    synth_note_on(a->synth, pitch, 80);
+    synth_note_on(a->synth, pitch, a->score.vel);
     a->win.redraw = true;
+}
+
+/* a line of the staff, with what the key signature and the chosen sign make of it; the note is heard */
+static void write_pitch(struct app *a, int natural)
+{
+    int alt = a->w_acc == 2 ? 0 : a->w_acc ? a->w_acc : staff_key_alt(a->score.key, staff_step(natural, NULL) % 7);
+    a->w_ghost.flat = alt < 0;
+    pitch_to(a, natural + alt);
 }
 
 /* the button is let go: the note is written where it is */
@@ -2231,9 +2651,8 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
         grid = grid < 12 ? 12 : grid;
         int32_t tick = (int32_t)((at < 0 ? 0 : at) + 5) / grid * grid;
         a->w_pitch = true;                                  /* it is written when the button is let go */
-        a->w_ghost = (struct score_note){ tick, (int16_t)len, 0, (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand), a->w_acc < 0 };
-        a->w_ghost.note = 0;
-        pitch_to(a, note + a->w_acc);
+        a->w_ghost = (struct score_note){ tick, (int16_t)len, 0, (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand), 0, 0 };
+        write_pitch(a, note);
     }
     pthread_mutex_unlock(&a->lock);
 }
@@ -2271,7 +2690,7 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             if (staff_write_hit(&a->win, top, bottom - wlsbar_w(), a->w_scroll, (int)a->px, (int)a->py, &at, &note, &hand)) {
                 pthread_mutex_lock(&a->lock);
                 a->w_ghost.hand = (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand);
-                pitch_to(a, note + a->w_acc);
+                write_pitch(a, note);
                 pthread_mutex_unlock(&a->lock);
             }
             a->win.redraw = true;
@@ -2550,6 +2969,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             return;
         }
     }
+    if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 0x110 && !args[3].u && a->mouse_down && (a->writing || a->lab || a->helping)) {
+        a->mouse_down = false;                      /* a press that opened a card: its release lands on the card, and must still end the press */
+        mouse_to(a, -1);
+    }
+    if (a->helping) {
+        help_pointer(a, op, args);
+        return;
+    }
     if (a->card) {
         card_pointer(a, op, args);
         return;
@@ -2593,6 +3020,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     }
     if (op != LM_WL_POINTER_EVT_BUTTON || args[2].u != 0x110)       /* the left button */
         return;
+    if (args[3].u && inside(help_pill(a), a->px, a->py)) {
+        help_open(a);
+        return;
+    }
     a->mouse_down = args[3].u != 0;
     if (!a->mouse_down) {
         if (a->edge_down) {
@@ -2659,6 +3090,17 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         return;
     uint32_t code = args[2].u;
     bool down = args[3].u != 0;
+    if (a->helping) {                               /* the help takes the keyboard */
+        if (down && (w->mods & LM_MOD_CTRL) && code == 16)
+            w->running = false;
+        else if (down)
+            help_key(a, code);
+        return;
+    }
+    if (down && code == 59) {                       /* F1 */
+        help_open(a);
+        return;
+    }
     if (w->mods & LM_MOD_CTRL) {
         if (down && code == 16)                     /* Ctrl+Q */
             w->running = false;
@@ -2792,6 +3234,54 @@ static void selftest_tick(void *data, bool first)
 
 static int selftest(void)
 {
+    {                                               /* every page of the help lays out inside its room, at three widths */
+        static struct wlhelp h;
+        wlhelp_init(&h, HELP, WLHELP_N(HELP));
+        const int widths[3] = { 300, 520, 700 };
+        for (int pg = 0; pg < h.npages; pg++)
+            for (int k = 0; k < 3; k++) {
+                h.page = pg;
+                h.lpage = h.lw = -1;
+                wlhelp_layout(&h, widths[k]);
+                bool ok = h.nl > 0 && h.h > 0 && h.nl < WLHELP_MAX;
+                for (int i = 0; ok && i < h.nl; i++) {
+                    if (h.L[i].kind == WLHELP_DOT)
+                        continue;
+                    char buf[512];
+                    snprintf(buf, sizeof(buf), "%.*s", h.L[i].len, h.L[i].p);
+                    for (const char *c = buf; *c; c++)
+                        ok = ok && (unsigned char)*c >= ' ';
+                    ok = ok && h.L[i].x + wlhelp_text_w(buf, h.L[i].kind) <= widths[k];
+                }
+                if (!ok) {
+                    printf("help page %d (%s) does not lay out at %d\n", pg, HELP[pg].title, widths[k]);
+                    return 1;
+                }
+            }
+    }
+    {                                               /* the key signature and how hard notes are struck */
+        char name[48];
+        struct score s;
+        if (!score_init(&s))
+            return 1;
+        s.vel = SCORE_F;
+        score_add(&s, 0, 48, 60, 0, false);
+        s.vel = SCORE_PP;
+        score_add(&s, 48, 48, 62, 0, false);
+        struct song song;
+        bool ok = score_set_vel(&s, 48, 96, SCORE_FF) == 1 && s.n[0].vel == SCORE_F && s.n[1].vel == SCORE_FF && score_dynamic(100) == 4 &&
+                  score_dynamic(30) == 0 && score_to_song(&s, "t", &song) && song.notes[0].vel == SCORE_F && song.notes[1].vel == SCORE_FF;
+        if (ok)
+            song_free(&song);
+        score_free(&s);
+        ok = ok && staff_key_alt(2, 3) == 1 && staff_key_alt(2, 0) == 1 && staff_key_alt(2, 4) == 0 && staff_key_alt(-2, 6) == -1 &&
+             staff_key_alt(-2, 2) == -1 && staff_key_alt(-2, 5) == 0 && staff_key_alt(0, 3) == 0 && staff_key_alt(7, 6) == 1 &&
+             !strcmp(score_key_name(2, name, sizeof(name)), "D major / B minor") && !strcmp(score_key_name(-3, name, sizeof(name)), "Eb major / C minor");
+        if (!ok) {
+            printf("key or dynamics wrong\n");
+            return 1;
+        }
+    }
     {                                               /* moving notes */
         struct score s;
         if (!score_init(&s))
@@ -3058,6 +3548,7 @@ int main(int argc, char **argv)
     a.song_no = -1;
     a.song_grab = -1;
     a.drag = -1;
+    wlhelp_init(&a.hlp, HELP, WLHELP_N(HELP));
     a.c_down = -1;
     scan_songs(&a);
     static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event };

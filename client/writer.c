@@ -1,5 +1,7 @@
 /* writer.c - see writer.h. */
+#include <string.h>
 #include "writer.h"
+#include "score.h"
 
 #include <stdio.h>
 
@@ -9,18 +11,21 @@
 static const struct { int x, y, w; const char *label; } box[WR_COUNT] = {
     [WR_LEN1] = { 84, 38, 52, "1" }, [WR_LEN2] = { 140, 38, 52, "1/2" }, [WR_LEN4] = { 196, 38, 52, "1/4" }, [WR_LEN8] = { 252, 38, 52, "1/8" },
     [WR_LEN16] = { 308, 38, 52, "1/16" }, [WR_DOT] = { 368, 38, 64, "DOT" }, [WR_REST] = { 440, 38, 104, "REST" },
-    [WR_NATURAL] = { 84, 66, 80, "NATURAL" }, [WR_SHARP] = { 168, 66, 80, "SHARP" }, [WR_FLAT] = { 252, 66, 80, "FLAT" }, [WR_HAND] = { 368, 66, 176, "" },
-    [WR_DELETE] = { 84, 94, 80, "DELETE" }, [WR_UNDO] = { 168, 94, 80, "UNDO" }, [WR_REDO] = { 252, 94, 80, "REDO" }, [WR_BACK] = { 336, 94, 80, "<" },
-    [WR_ON] = { 420, 94, 80, ">" },
-    [WR_COPY] = { 84, 122, 80, "COPY" }, [WR_CUT] = { 168, 122, 80, "CUT" }, [WR_PASTE] = { 252, 122, 80, "PASTE" }, [WR_ALL] = { 336, 122, 80, "ALL" },
-    [WR_UP] = { 84, 150, 80, "SEMI UP" }, [WR_DOWN] = { 168, 150, 80, "SEMI DOWN" }, [WR_OCTUP] = { 252, 150, 80, "OCT UP" }, [WR_OCTDOWN] = { 336, 150, 80, "OCT DOWN" },
-    [WR_METER] = { 84, 178, 80, "" }, [WR_SLOWER] = { 252, 178, 44, "-" }, [WR_FASTER] = { 388, 178, 44, "+" },
-    [WR_PLAY] = { 84, 206, 112, "PLAY" }, [WR_HERE] = { 200, 206, 112, "FROM CURSOR" }, [WR_STOP] = { 316, 206, 80, "STOP" },
-    [WR_NEW] = { 84, 234, 112, "NEW" }, [WR_FROM] = { 200, 234, 196, "EDIT CURRENT SONG" },
-    [WR_NAME] = { 84, 262, 312, "" }, [WR_SAVE] = { 400, 262, 144, "SAVE" },
-    [WR_CLOSE] = { 456, 300, 88, "Close" },
+    [WR_NATURAL] = { 84, 63, 80, "NATURAL" }, [WR_SHARP] = { 168, 63, 80, "SHARP" }, [WR_FLAT] = { 252, 63, 80, "FLAT" }, [WR_HAND] = { 368, 63, 176, "" },
+    [WR_DELETE] = { 84, 88, 80, "DELETE" }, [WR_UNDO] = { 168, 88, 80, "UNDO" }, [WR_REDO] = { 252, 88, 80, "REDO" }, [WR_BACK] = { 336, 88, 80, "<" },
+    [WR_ON] = { 420, 88, 80, ">" },
+    [WR_COPY] = { 84, 113, 80, "COPY" }, [WR_CUT] = { 168, 113, 80, "CUT" }, [WR_PASTE] = { 252, 113, 80, "PASTE" }, [WR_ALL] = { 336, 113, 80, "ALL" },
+    [WR_UP] = { 84, 138, 80, "SEMI UP" }, [WR_DOWN] = { 168, 138, 80, "SEMI DOWN" }, [WR_OCTUP] = { 252, 138, 80, "OCT UP" }, [WR_OCTDOWN] = { 336, 138, 80, "OCT DOWN" },
+    [WR_KEYFLAT] = { 84, 163, 44, "-" }, [WR_KEYNAME] = { 132, 163, 232, "" }, [WR_KEYSHARP] = { 368, 163, 44, "+" },
+    [WR_PP] = { 84, 188, 56, "pp" }, [WR_P] = { 144, 188, 56, "p" }, [WR_MP] = { 204, 188, 56, "mp" }, [WR_MF] = { 264, 188, 56, "mf" },
+    [WR_F] = { 324, 188, 56, "f" }, [WR_FF] = { 384, 188, 56, "ff" },
+    [WR_METER] = { 84, 213, 80, "" }, [WR_SLOWER] = { 252, 213, 44, "-" }, [WR_FASTER] = { 388, 213, 44, "+" },
+    [WR_PLAY] = { 84, 238, 112, "PLAY" }, [WR_HERE] = { 200, 238, 112, "FROM CURSOR" }, [WR_STOP] = { 316, 238, 80, "STOP" },
+    [WR_NEW] = { 84, 263, 112, "NEW" }, [WR_FROM] = { 200, 263, 196, "EDIT CURRENT SONG" },
+    [WR_NAME] = { 84, 288, 312, "" }, [WR_SAVE] = { 400, 288, 144, "SAVE" },
+    [WR_CLOSE] = { 456, 322, 88, "Close" },
 };
-#define ROW_H 24
+#define ROW_H 22
 
 int writer_at(const struct wlcard *c, int x, int y)
 {
@@ -68,28 +73,37 @@ static void pill(struct wlwin *w, const struct wlcard *c, int i, const char *s, 
 
 void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover)
 {
-    static const char *const rows[] = { "LENGTH", "PITCH", "EDIT", "SELECT", "MOVE", "METER", "LISTEN", "PIECE", "NAME" };
-    for (int i = 0; i < 9; i++)
-        wlwin_text_sized(w, c->x + 16, c->y + 43 + i * 28, rows[i], 0.8, false, lm_theme.text_dim, 70);
+    static const char *const rows[] = { "LENGTH", "PITCH", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "METER", "LISTEN", "PIECE", "NAME" };
+    for (int i = 0; i < 11; i++)
+        wlwin_text_sized(w, c->x + 16, c->y + 43 + i * 25, rows[i], 0.8, false, lm_theme.text_dim, 70);
     static const char *const hands[3] = { "HAND: AUTO", "HAND: RIGHT", "HAND: LEFT" };
     char meter[12], s[64];
     snprintf(meter, sizeof(meter), "%d/%d", v->meter_num, v->meter_den);
     for (int i = 0; i < WR_COUNT; i++) {
         if (i == WR_NAME)
             continue;
-        const char *label = i == WR_HAND ? hands[v->hand] : i == WR_METER ? meter : box[i].label;
-        bool on = (i >= WR_LEN1 && i <= WR_LEN16 && i - WR_LEN1 == v->len) || (i == WR_DOT && v->dot) || (i == WR_NATURAL && v->accidental == 0) ||
-                  (i == WR_SHARP && v->accidental > 0) || (i == WR_FLAT && v->accidental < 0) || (i == WR_PLAY && v->playing);
+        char key[96], keyname[48], sig[24];
+        if (i == WR_KEYNAME) {
+            int n = v->key < 0 ? -v->key : v->key;
+            if (n)
+                snprintf(sig, sizeof(sig), "%d %s", n, v->key > 0 ? (n == 1 ? "sharp" : "sharps") : (n == 1 ? "flat" : "flats"));
+            snprintf(key, sizeof(key), "%s  %s", score_key_name(v->key, keyname, sizeof(keyname)), n ? sig : "no signs");
+        }
+        const char *label = i == WR_HAND ? hands[v->hand] : i == WR_METER ? meter : i == WR_KEYNAME ? key :
+                            i == WR_NATURAL && v->accidental == 0 && v->key ? "IN KEY" : box[i].label;
+        bool on = (i >= WR_LEN1 && i <= WR_LEN16 && i - WR_LEN1 == v->len) || (i == WR_DOT && v->dot) || (i == WR_NATURAL && (v->accidental == 0 || v->accidental == 2)) ||
+                  (i >= WR_PP && i <= WR_FF && score_dynamic(v->vel) == i - WR_PP) ||
+                  (i == WR_SHARP && v->accidental == 1) || (i == WR_FLAT && v->accidental < 0) || (i == WR_PLAY && v->playing);
         pill(w, c, i, label, on, hover == i);
     }
     snprintf(s, sizeof(s), "%d BPM", v->bpm);
-    wlwin_text(w, c->x + 312, c->y + 182, s, 1, lm_theme.text_soft, 74);
+    wlwin_text(w, c->x + 312, c->y + 217, s, 1, lm_theme.text_soft, 74);
     snprintf(s, sizeof(s), "bar %d, %d notes", v->bar, v->notes);
-    wlwin_text_sized(w, c->x + 440, c->y + 183, s, 0.8, false, lm_theme.text_dim, 110);
+    wlwin_text_sized(w, c->x + 440, c->y + 218, s, 0.8, false, lm_theme.text_dim, 110);
     int x, y, bw;
     writer_name_box(c, &x, &y, &bw);
     wlwin_round_fill(w, x - 8, y - 5, bw + 16, ROW_H, 6, v->naming ? lm_theme.button_hover : lm_theme.field);
     wltext_paint(w, x, y, bw, v->name, v->naming, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
-    wlwin_text_sized(w, c->x + 16, c->y + 304, v->msg[0] ? v->msg : "Drag above the staff: the blue line. Shift+drag: select. Right click: remove.", 0.8, false,
+    wlwin_text_sized(w, c->x + 16, c->y + 326, v->msg[0] ? v->msg : "Drag above the staff: the blue line. Shift+drag: select. Right click: remove.", 0.8, false,
                      v->msg[0] ? lm_theme.error : lm_theme.text_dim, 430);
 }

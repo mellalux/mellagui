@@ -11,6 +11,7 @@ bool score_init(struct score *s)
 {
     memset(s, 0, sizeof(*s));
     s->bpm = 100;
+    s->vel = SCORE_MF;
     s->n = malloc(SCORE_MAX * sizeof(*s->n));
     return s->n != NULL;
 }
@@ -29,12 +30,13 @@ void score_clear(struct score *s)
 {
     s->count = 0;
     s->cursor = 0;
+    s->key = 0;
 }
 
 /* the piece as it is onto a stack; the oldest goes when it is full */
 static void keep(const struct score *s, struct score_step *stack, int *depth)
 {
-    struct score_step st = { malloc((size_t)(s->count ? s->count : 1) * sizeof(*s->n)), s->count, s->meter, s->cursor };
+    struct score_step st = { malloc((size_t)(s->count ? s->count : 1) * sizeof(*s->n)), s->count, s->meter, s->cursor, s->key };
     if (!st.n)
         return;
     memcpy(st.n, s->n, (size_t)s->count * sizeof(*s->n));
@@ -52,6 +54,7 @@ static void bring_back(struct score *s, struct score_step st)
     s->count = st.count;
     s->meter = st.meter;
     s->cursor = st.cursor;
+    s->key = st.key;
     free(st.n);
 }
 
@@ -80,14 +83,16 @@ bool score_redo(struct score *s)
     return true;
 }
 
-bool score_add(struct score *s, int32_t tick, int len, int note, int hand, bool flat)
+static bool put_note(struct score *s, struct score_note in)
 {
+    int32_t tick = in.tick;
+    int len = in.len, note = in.note;
     if (tick < 0 || len <= 0 || note < 21 || note > 108)
         return false;
     int at = 0;
     while (at < s->count && s->n[at].tick <= tick) {
         if (s->n[at].tick == tick && s->n[at].note == note) {
-            s->n[at] = (struct score_note){ tick, (int16_t)len, (uint8_t)note, (uint8_t)hand, flat };
+            s->n[at] = in;
             return true;
         }
         at++;
@@ -95,9 +100,48 @@ bool score_add(struct score *s, int32_t tick, int len, int note, int hand, bool 
     if (s->count >= SCORE_MAX)
         return false;
     memmove(s->n + at + 1, s->n + at, (size_t)(s->count - at) * sizeof(*s->n));
-    s->n[at] = (struct score_note){ tick, (int16_t)len, (uint8_t)note, (uint8_t)hand, flat };
+    s->n[at] = in;
     s->count++;
     return true;
+}
+
+bool score_add(struct score *s, int32_t tick, int len, int note, int hand, bool flat)
+{
+    if (len > 30000)
+        return false;
+    return put_note(s, (struct score_note){ tick, (int16_t)len, (uint8_t)note, (uint8_t)hand, flat, (uint8_t)(s->vel > 0 ? s->vel : SCORE_MF) });
+}
+
+const char *const score_dynamic_name[6] = { "pp", "p", "mp", "mf", "f", "ff" };
+
+int score_dynamic(int vel)
+{
+    static const int level[6] = { SCORE_PP, SCORE_P, SCORE_MP, SCORE_MF, SCORE_F, SCORE_FF };
+    int best = 0;
+    for (int i = 1; i < 6; i++)
+        if (abs(vel - level[i]) < abs(vel - level[best]))
+            best = i;
+    return best;
+}
+
+int score_set_vel(struct score *s, int32_t from, int32_t to, int vel)
+{
+    int count = 0;
+    for (int i = 0; i < s->count; i++)
+        if (s->n[i].tick >= from && s->n[i].tick < to) {
+            s->n[i].vel = (uint8_t)(vel < 1 ? 1 : vel > 127 ? 127 : vel);
+            count++;
+        }
+    return count;
+}
+
+const char *score_key_name(int key, char *out, size_t size)
+{
+    static const char *const major[15] = { "Cb", "Gb", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#" };
+    static const char *const minor[15] = { "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E", "B", "F#", "C#", "G#", "D#", "A#" };
+    key = key < -7 ? -7 : key > 7 ? 7 : key;
+    snprintf(out, size, "%s major / %s minor", major[key + 7], minor[key + 7]);
+    return out;
 }
 
 int score_find(const struct score *s, int32_t from, int32_t to, int note)
@@ -181,7 +225,7 @@ void score_paste(struct score *s, int32_t at, const struct score_clip *clip)
     score_erase(s, at, at + clip->span);
     for (int i = 0; i < clip->count; i++) {
         const struct score_note *n = &clip->n[i];
-        score_add(s, at + n->tick, n->len, n->note, n->hand, n->flat);
+        put_note(s, (struct score_note){ at + n->tick, n->len, n->note, n->hand, n->flat, n->vel });
     }
 }
 
@@ -214,7 +258,7 @@ bool score_to_song(const struct score *s, const char *title, struct song *out)
     for (int i = 0; i < s->count; i++) {
         const struct score_note *n = &s->n[i];
         int32_t start = (int32_t)score_ms(s, n->tick), dur = (int32_t)score_ms(s, n->len);
-        out->notes[i] = (struct song_note){ start, dur, n->note, 80, n->hand };
+        out->notes[i] = (struct song_note){ start, dur, n->note, n->vel ? n->vel : 80, n->hand };
         out->length = start + dur > out->length ? start + dur : out->length;
     }
     out->n = s->count;
@@ -258,7 +302,10 @@ bool score_from_song(struct score *s, const struct song *in)
         double a = tick_of(in, n->start, beat), b = tick_of(in, n->start + n->dur, beat);
         int32_t tick = (int32_t)((a + 6) / 12) * 12;
         int len = (int)((b - a + 6) / 12) * 12;
+        int keep_vel = s->vel;
+        s->vel = n->vel ? n->vel : SCORE_MF;
         score_add(s, tick < 0 ? 0 : tick, len < 12 ? 12 : len > 30000 ? 30000 : len, n->note, n->hand, false);
+        s->vel = keep_vel;
     }
     return s->count > 0;
 }
@@ -282,7 +329,7 @@ static void varnum(struct mid *m, uint32_t v)
     byte(m, v & 0x7f);
 }
 
-struct event { int32_t tick; uint8_t on, note; };
+struct event { int32_t tick; uint8_t on, note, vel; };
 
 static int by_time(const void *x, const void *y)
 {
@@ -302,21 +349,22 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
         uint32_t us = 60000000u / (uint32_t)s->bpm;
         int den = score_meters[s->meter].den;
         uint8_t head[] = { 0, 0xff, 0x51, 3, (uint8_t)(us >> 16), (uint8_t)(us >> 8), (uint8_t)us,
-                           0, 0xff, 0x58, 4, (uint8_t)score_meters[s->meter].num, (uint8_t)(den == 8 ? 3 : 2), 24, 8 };
+                           0, 0xff, 0x58, 4, (uint8_t)score_meters[s->meter].num, (uint8_t)(den == 8 ? 3 : 2), 24, 8,
+                           0, 0xff, 0x59, 2, (uint8_t)(int8_t)s->key, 0 };
         put(m, head, sizeof(head));
     }
     int k = 0;
     for (int i = 0; i < s->count; i++)
         if (s->n[i].hand == hand) {
-            ev[k++] = (struct event){ s->n[i].tick, 1, s->n[i].note };
-            ev[k++] = (struct event){ s->n[i].tick + s->n[i].len, 0, s->n[i].note };
+            ev[k++] = (struct event){ s->n[i].tick, 1, s->n[i].note, s->n[i].vel ? s->n[i].vel : 80 };
+            ev[k++] = (struct event){ s->n[i].tick + s->n[i].len, 0, s->n[i].note, 0 };
         }
     qsort(ev, (size_t)k, sizeof(*ev), by_time);
     int32_t at = 0;
     for (int i = 0; i < k; i++) {
         varnum(m, (uint32_t)(ev[i].tick - at));
         at = ev[i].tick;
-        byte(m, ev[i].on ? 0x90 : 0x80), byte(m, ev[i].note), byte(m, ev[i].on ? 80 : 0);
+        byte(m, ev[i].on ? 0x90 : 0x80), byte(m, ev[i].note), byte(m, ev[i].on ? ev[i].vel : 0);
     }
     put(m, "\0\xff\x2f\0", 4);
     uint32_t size = (uint32_t)(m->len - from);

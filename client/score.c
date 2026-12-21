@@ -1192,7 +1192,10 @@ bool score_from_song(struct score *s, const struct song *in)
         if (SONG_IS_DRUM(in->notes[i].prog)) {
             drum_part = in->multi ? nparts : 1;
             if (drum_part < SCORE_PARTS)
+            {
                 s->prog[drum_part] = in->notes[i].prog == SONG_DRUMS ? SCORE_DRUMS : (uint16_t)(in->notes[i].prog - 1);
+                cur[drum_part] = 0xffff;                        /* (the first kit is the part's own sound, not a change) */
+            }
             else
                 drum_part = -2;
         }
@@ -1218,6 +1221,11 @@ bool score_from_song(struct score *s, const struct song *in)
             if (n->vol)
                 s->vol[part] = n->vol > 100 ? 100 : n->vol;
             s->pan[part] = n->pan;
+        }
+        if (SONG_IS_DRUM(n->prog) && part >= 0 && part < SCORE_PARTS && n->prog != cur[part]) {
+            if (cur[part] != 0xffff)                            /* the drum channel changes its kit here */
+                score_prog_set_at(s, part, tick < 1 ? 1 : tick, n->prog == SONG_DRUMS ? SCORE_DRUMS : n->prog - 1);
+            cur[part] = n->prog;
         }
         if (in->multi && !SONG_IS_DRUM(n->prog) && n->prog != SONG_OWN && part >= 0 && part < SCORE_PARTS && part_of[n->ch & 15] == part && cur[part] != n->prog) {
             cur[part] = n->prog;                                /* the channel changes its sound here */
@@ -1346,7 +1354,9 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
             else if (p0 >= SCORE_KIT && p0 < SCORE_DRUMS)                  /* a kit of the font: the program of the drum channel */
                 ev[k++] = (struct event){ off, 1, (uint8_t)(p0 - SCORE_KIT), 0, 9 };
             for (int i = 0; i < s->npch; i++)
-                if (s->pch[i].part == part && s->pch[i].tick > runs[r].from && s->pch[i].tick < runs[r].to && (s->pch[i].prog < 128 || SCORE_IS_VARIATION(s->pch[i].prog)) && k + 1 <= 2 * SCORE_MAX)
+                if (s->pch[i].part == part && s->pch[i].tick > runs[r].from && s->pch[i].tick < runs[r].to && s->pch[i].prog > SCORE_KIT && s->pch[i].prog < SCORE_DRUMS && k + 1 <= 2 * SCORE_MAX)
+                    ev[k++] = (struct event){ off + s->pch[i].tick - runs[r].from, 1, (uint8_t)(s->pch[i].prog - SCORE_KIT), 0, 9 };     /* a kit changes on the drum channel */
+                else if (s->pch[i].part == part && s->pch[i].tick > runs[r].from && s->pch[i].tick < runs[r].to && (s->pch[i].prog < 128 || SCORE_IS_VARIATION(s->pch[i].prog)) && k + 1 <= 2 * SCORE_MAX)
                     ev[k++] = (struct event){ off + s->pch[i].tick - runs[r].from, 1, (uint8_t)(s->pch[i].prog & 127), s->pch[i].prog < 128 ? 0 : (uint8_t)((s->pch[i].prog >> 7) - 1), (uint8_t)part };
         }
         if (meta) {

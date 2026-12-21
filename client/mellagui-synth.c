@@ -4797,15 +4797,17 @@ static int selftest(void)
             score_add(&s, 0, 96, 72, HAND_RIGHT, false);
             s.part = 1;
             score_add(&s, 0, 48, 38, HAND_RIGHT, false);
-            ok = score_to_song(&s, "k", &song) && song.multi && SONG_IS_DRUM(song.notes[0].prog) + SONG_IS_DRUM(song.notes[1].prog) == 1;
+            score_add(&s, 384, 48, 38, HAND_RIGHT, false);
+            ok = score_prog_set_at(&s, 1, 384, SCORE_KIT + 25);     /* the kit changes in the middle: TR-808 */
+            ok = ok && score_to_song(&s, "k", &song) && song.multi && song.n == 3;
             for (int i = 0; ok && i < song.n; i++)
-                ok = song.notes[i].note != 38 || song.notes[i].prog == SONG_DRUMS + 1 + 136 - 128;
+                ok = song.notes[i].note != 38 || song.notes[i].prog == (song.notes[i].start < 1000 ? SONG_DRUMS + 1 + 8 : SONG_DRUMS + 1 + 25);
             song_free(&song);
             ok = ok && score_save(&s, mid) && song_midi_load(mid, &back, err, sizeof(err)) && score_from_song(&s2, &back);
             int drum = -1;
             for (int i = 0; ok && i < s2.count; i++)
                 drum = s2.n[i].note == 38 ? s2.n[i].part : drum;
-            ok = ok && drum >= 0 && s2.prog[drum] == SCORE_KIT + 8;
+            ok = ok && drum >= 0 && s2.prog[drum] == SCORE_KIT + 8 && s2.npch == 1 && s2.pch[0].part == drum && s2.pch[0].prog == SCORE_KIT + 25 && s2.pch[0].tick == 384;
             song_free(&back);
         }
         if (md >= 0) {

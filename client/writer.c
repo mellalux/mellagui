@@ -358,7 +358,7 @@ void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_v
     struct wlsbar bar = writer_bar(c);
     if (wlsbar_on(&bar))
         wlsbar_paint(w, &bar, false);
-    wlwin_text_sized(w, c->x + 16, c->y + c->h - 26, v->msg[0] ? v->msg : "Drag above the staff: the blue line. Shift+drag: select. Right click: remove.", 0.8, false,
+    wlwin_text_sized(w, c->x + 16, c->y + c->h - 26, v->msg[0] ? v->msg : "Click a note and pull: pitch. Ctrl+pull: length. Right click: remove. Shift+drag: select.", 0.8, false,
                      v->msg[0] ? lm_theme.error : lm_theme.text_dim, 430);
     const char *t = tip && hover >= 0 ? writer_tip(hover) : NULL;
     if (t && *t) {                                              /* the tooltip, under the button (over it near the bottom) */

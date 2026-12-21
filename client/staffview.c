@@ -548,6 +548,9 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
     int32_t t_from = (int32_t)((scroll - 2 * p->s) / ppt), t_to = (int32_t)((scroll + w->bw) / ppt);
     static struct seg sg[MAX_SEGS];
     int n = segments(s, t_from - 400, t_to, sg, MAX_SEGS);
+    bool lyrics = false;                                            /* (the dynamics step down to make room for the words) */
+    for (int i = 0; i < s->ntext; i++)
+        lyrics = lyrics || s->t[i].kind == SCORE_LYRIC;
     int prev = -1;                                                  /* the dynamics between the staves, where they change */
     for (int i = 0, at = -1; i < s->count; i++) {
         if (s->n[i].tick == at)
@@ -555,7 +558,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
         at = s->n[i].tick;
         int level = score_dynamic(s->n[i].vel), x = now + (int)(at * ppt) - scroll - (int)(0.4 * p->s);
         if (level != prev && x >= left && x < w->bw - 40)
-            wlwin_text_sized(w, x, p->treble + (int)(0.3 * p->s), score_dynamic_name[level], p->s / 14.0, true, 0x9a3030u, 40);
+            wlwin_text_sized(w, x, p->treble + (int)(0.3 * p->s) + (lyrics ? 22 : 0), score_dynamic_name[level], p->s / 14.0, true, 0x9a3030u, 40);
         prev = level;
     }
     for (int i = 0; i < s->ntext; i++) {                            /* chord names over the staff, the words of a song under it */
@@ -565,7 +568,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
             x += (int)(1.2 * p->s);
         if (x < left || x >= w->bw - 30)
             continue;
-        int y = t->kind == SCORE_CHORD ? p->treble - (int)(5.6 * p->s) : p->bass + (int)(1.5 * p->s);
+        int y = t->kind == SCORE_CHORD ? p->treble - (int)(5.6 * p->s) : p->treble + (int)(0.7 * p->s);          /* the words are under the right hand */
         y = y < p->top + 1 ? p->top + 1 : y > p->bottom - 16 ? p->bottom - 16 : y;
         wlwin_text_sized(w, x, y, t->s, 0.95, t->kind == SCORE_CHORD, t->kind == SCORE_CHORD ? 0x5a3a9au : 0x2b323eu, 120);
     }

@@ -114,6 +114,9 @@ struct app {
     bool writing;                   /* notes are being written: the staff takes them, the tools float */
     struct score score;             /* (with the lock held: keys of a MIDI keyboard come on the audio thread) */
     int w_len, w_dot, w_acc, w_hand;            /* the tools */
+    bool w_editing;                             /* the pitch being pulled is that of a note that was there: it is put back with what it had */
+    struct score_note w_edit;
+    int32_t w_edit_cursor;
     int w_pick, w_pick_group;                   /* the sound chooser of the writer card: 0 off, 1 groups, 2 the sounds of a group */
     int64_t w_hover_ms;                         /* when the pointer came onto the card's button: the tooltip waits */
     bool w_moved;                               /* the writer card was dragged: it keeps where it was put */
@@ -1601,7 +1604,7 @@ static const char *const HP_WRITE[] = {
     "# Putting notes in",
     "- Press computer keys or the keys of a MIDI keyboard. Keys pressed together make a chord. Each note is put where the blue line stands, and the line moves on by the length of the note.",
     "- Or click on the staff: the note sounds. Keep the button down and move up or down to find another note; each one you pass is heard. The note is written when you let go.",
-    "- The right button on a note takes it away.",
+    "- The left button on a note takes it up: pull it up or down for another pitch (each one is heard) and let go; with Ctrl pull its end for another length; with notes selected a pull on one of them carries them all. The right button on a note takes it away.",
     "",
     "# The tools",
     "|PART and its sound|A piece can have up to eight parts, each with a sound of its own and a colour (the first keeps the colours of the hands). PART n picks the part the next notes are written in; with notes selected they move to it. The arrows beside the sound's name choose its sound: the keyboard's own, or one of the 128 of General MIDI. A part with a sound is heard with it when BAND is on and a SoundFont is there, and the MIDI file keeps it (one channel for each part, with its program), so the sounds and colours come back when the file is opened.",
@@ -3256,11 +3259,23 @@ static void pitch_end(struct app *a)
         a->down[a->w_ghost.note] &= (uint8_t)~SRC_MOUSE;
         if (!a->down[a->w_ghost.note])
             synth_note_off(a->synth, a->w_ghost.note);
-        score_snapshot(&a->score);
-        if (score_add(&a->score, a->w_ghost.tick, a->w_ghost.len, a->w_ghost.note, a->w_ghost.hand, a->w_ghost.flat))
+        if (!a->w_editing)
+            score_snapshot(&a->score);
+        if (score_add(&a->score, a->w_ghost.tick, a->w_ghost.len, a->w_ghost.note, a->w_ghost.hand, a->w_ghost.flat)) {
             a->score.cursor = a->w_ghost.tick + a->w_ghost.len;
+            for (int i = 0; a->w_editing && i < a->score.count; i++) {      /* what the note had: strength, signs, voice, part */
+                struct score_note *n = &a->score.n[i];
+                if (n->tick == a->w_ghost.tick && n->note == a->w_ghost.note && n->hand == a->w_ghost.hand) {
+                    n->vel = a->w_edit.vel, n->art = a->w_edit.art, n->voice = a->w_edit.voice, n->part = a->w_edit.part;
+                    break;
+                }
+            }
+            if (a->w_editing)
+                a->score.cursor = a->w_edit_cursor;
+        }
         a->w_seen = a->score.cursor;
     }
+    a->w_editing = false;
     a->w_pitch = false;
     pthread_mutex_unlock(&a->lock);
     a->win.redraw = true;
@@ -3306,10 +3321,20 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
         a->w_anchor = a->w_anchor_keep;
         s->cursor = a->mv_to;
         a->mv_clip.span = a->mv_to - a->mv_from;
-    } else if (gone >= 0) {
+    } else if (gone >= 0 && remove_only) {                  /* the right button takes the note away */
         score_snapshot(s);
         s->cursor = s->n[gone].tick;
         score_remove(s, gone);
+    } else if (gone >= 0) {                                 /* the left button takes the note up: pulled up or down it gets another pitch, let go it is put back */
+        score_snapshot(s);
+        a->w_edit = s->n[gone];
+        a->w_edit_cursor = s->cursor;
+        a->w_editing = true;
+        score_remove(s, gone);
+        a->w_pitch = true;
+        a->w_ghost = a->w_edit;
+        a->w_ghost.note = 0;
+        write_pitch(a, note);
     } else if (!remove_only) {
         int len = write_len(a), grid = write_grid(len);
         int32_t tick = (int32_t)((at < 0 ? 0 : at) + 5) / grid * grid;
@@ -3421,7 +3446,8 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             int note, hand;
             if (staff_write_hit(&a->win, top, bottom - wlsbar_w(), a->w_scroll, (int)a->px, (int)a->py, &at, &note, &hand)) {
                 pthread_mutex_lock(&a->lock);
-                a->w_ghost.hand = (uint8_t)pen_hand(a, hand);
+                if (!a->w_editing)
+                    a->w_ghost.hand = (uint8_t)pen_hand(a, hand);
                 write_pitch(a, note);
                 pthread_mutex_unlock(&a->lock);
             }

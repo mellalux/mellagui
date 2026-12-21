@@ -91,7 +91,7 @@ static bool put_note(struct score *s, struct score_note in)
         return false;
     int at = 0;
     while (at < s->count && s->n[at].tick <= tick) {
-        if (s->n[at].tick == tick && s->n[at].note == note) {
+        if (s->n[at].tick == tick && s->n[at].note == note && s->n[at].voice == in.voice) {
             s->n[at] = in;
             return true;
         }
@@ -109,7 +109,7 @@ bool score_add(struct score *s, int32_t tick, int len, int note, int hand, bool 
 {
     if (len > 30000)
         return false;
-    return put_note(s, (struct score_note){ tick, (int16_t)len, (uint8_t)note, (uint8_t)hand, flat, (uint8_t)(s->vel > 0 ? s->vel : SCORE_MF), (uint8_t)s->art });
+    return put_note(s, (struct score_note){ tick, (int16_t)len, (uint8_t)note, (uint8_t)hand, flat, (uint8_t)(s->vel > 0 ? s->vel : SCORE_MF), (uint8_t)s->art, (uint8_t)s->voice });
 }
 
 const char *const score_dynamic_name[6] = { "pp", "p", "mp", "mf", "f", "ff" };
@@ -130,6 +130,17 @@ static int play_vel(const struct score_note *n)
 {
     int v = n->vel ? n->vel : SCORE_MF;
     return n->art & SCORE_ACCENT ? (v + 25 > 127 ? 127 : v + 25) : v;
+}
+
+int score_set_voice(struct score *s, int32_t from, int32_t to, int voice)
+{
+    int count = 0;
+    for (int i = 0; i < s->count; i++)
+        if (s->n[i].tick >= from && s->n[i].tick < to) {
+            s->n[i].voice = (uint8_t)(voice != 0);
+            count++;
+        }
+    return count;
 }
 
 int score_set_art(struct score *s, int32_t from, int32_t to, int mask, bool on)
@@ -244,7 +255,7 @@ void score_paste(struct score *s, int32_t at, const struct score_clip *clip)
     score_erase(s, at, at + clip->span);
     for (int i = 0; i < clip->count; i++) {
         const struct score_note *n = &clip->n[i];
-        put_note(s, (struct score_note){ at + n->tick, n->len, n->note, n->hand, n->flat, n->vel, n->art });
+        put_note(s, (struct score_note){ at + n->tick, n->len, n->note, n->hand, n->flat, n->vel, n->art, n->voice });
     }
 }
 
@@ -322,13 +333,15 @@ bool score_from_song(struct score *s, const struct song *in)
         double a = tick_of(in, n->start, beat), b = tick_of(in, n->start + n->dur, beat);
         int32_t tick = (int32_t)((a + 6) / 12) * 12;
         int len = (int)((b - a + 6) / 12) * 12;
-        int keep_vel = s->vel, keep_art = s->art;
+        int keep_vel = s->vel, keep_art = s->art, keep_voice = s->voice;
         static const int black[12] = { 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0 };
         s->vel = n->vel ? n->vel : SCORE_MF;
         s->art = 0;
+        s->voice = 0;
         score_add(s, tick < 0 ? 0 : tick, len < 12 ? 12 : len > 30000 ? 30000 : len, n->note, n->hand, s->key < 0 && black[n->note % 12]);
         s->vel = keep_vel;
         s->art = keep_art;
+        s->voice = keep_voice;
     }
     return s->count > 0;
 }
@@ -533,12 +546,12 @@ static void xml_event(FILE *f, const struct xev *e, int voice, int staff, bool k
 }
 
 /* the events of one hand in one bar, cut at the bar lines and into the lengths a note can have */
-static int xml_events(const struct score *s, int hand, int32_t from, int32_t to, struct xev *ev)
+static int xml_events(const struct score *s, int hand, int voice, int32_t from, int32_t to, struct xev *ev)
 {
     int count = 0;
     for (int i = 0; i < s->count; i++) {
         const struct score_note *n = &s->n[i];
-        if (n->hand != hand || n->tick >= to || n->tick + n->len <= from)
+        if (n->hand != hand || n->voice != voice || n->tick >= to || n->tick + n->len <= from)
             continue;
         int32_t st = n->tick > from ? n->tick : from, en = n->tick + n->len < to ? n->tick + n->len : to;
         int pieces[64], np = 0;
@@ -607,22 +620,26 @@ bool score_save_xml(const struct score *s, const char *title, const char *path)
                        "<sound tempo=\"%d\"/></direction>\n", s->bpm, s->bpm);
         }
         for (int h = 0; h < 2; h++) {
-            int hand = h ? HAND_LEFT : HAND_RIGHT, staff = h + 1, n = xml_events(s, hand, from, to, ev);
-            if (!n) {
-                xml_rest(f, bar, staff * 4 - 3, staff, true);
-            } else {
-                int32_t lane_end[4] = { from, from, from, from };
+            int hand = h ? HAND_LEFT : HAND_RIGHT, staff = h + 1;
+            bool wrote = false;
+            for (int v = 0; v < 2; v++) {                           /* the hand's voices: 1 and 2, each with a lane or two for overlaps */
+                int n = xml_events(s, hand, v, from, to, ev);
+                if (!n) {
+                    if (!v && !xml_events(s, hand, 1, from, to, ev)) {
+                        xml_rest(f, bar, staff * 4 - 3, staff, true);
+                        wrote = true;
+                    }
+                    continue;
+                }
+                int32_t lane_end[2] = { from, from };
                 int lane_of[XEV_MAX];
                 for (int i = 0; i < n; i++) {
-                    int l = 0;
-                    while (l < 3 && lane_end[l] > ev[i].tick)
-                        l++;
+                    int l = lane_end[0] > ev[i].tick ? 1 : 0;
                     lane_of[i] = l;
                     lane_end[l] = ev[i].tick + ev[i].dur;
                 }
-                bool wrote = false;
-                for (int l = 0; l < 4; l++) {
-                    int pos = from, voice = staff * 4 - 3 + l;
+                for (int l = 0; l < 2; l++) {
+                    int pos = from, voice = staff * 4 - 3 + v * 2 + l;
                     bool used = false;
                     for (int i = 0; i < n; i++)
                         if (lane_of[i] == l) {
@@ -631,7 +648,7 @@ bool score_save_xml(const struct score *s, const char *title, const char *path)
                             used = true;
                             if (ev[i].tick > pos)
                                 xml_gap(f, pos, ev[i].tick, voice, staff);
-                            if (!h && !l) {
+                            if (!h && !v && !l) {
                                 int level = score_dynamic(ev[i].nt[0]->vel);
                                 if (level != prev_level) {
                                     fprintf(f, "      <direction placement=\"below\"><direction-type><dynamics><%s/></dynamics></direction-type><sound dynamics=\"%d\"/></direction>\n",

@@ -14,18 +14,19 @@ enum { WR_NONE = -1,
        WR_COPY, WR_CUT, WR_PASTE, WR_ALL,
        WR_UP, WR_DOWN, WR_OCTUP, WR_OCTDOWN,
        WR_KEYFLAT, WR_KEYNAME, WR_KEYSHARP, WR_PP, WR_P, WR_MP, WR_MF, WR_F, WR_FF,
-       WR_TRIP, WR_STACC, WR_ACCENT, WR_ZOOMOUT, WR_ZOOMIN, WR_XML,
+       WR_TRIP, WR_STACC, WR_ACCENT, WR_ZOOMOUT, WR_ZOOMIN, WR_XML, WR_VOICE,
        WR_METER, WR_SLOWER, WR_FASTER, WR_PLAY, WR_HERE, WR_STOP, WR_NEW, WR_FROM, WR_SAVE, WR_NAME, WR_CLOSE, WR_COUNT };
 
 struct writer_view {                    /* what the card shows */
     int len, dot, accidental, hand, meter_num, meter_den, bpm, notes, bar;
     int key, vel;                       /* the key signature (sharps +, flats -) and how hard new notes are struck */
-    int art, zoom;                      /* SCORE_* flags of the notes written now, the staff's zoom in percent */
+    int art, zoom, voice;               /* SCORE_* flags of the notes written now, the staff's zoom in percent, the voice (0 / 1) they are in */
     bool playing, naming;
     const char *name, *msg;
 };
 
-void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover);
+void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover, bool tip);   /* tip: the hovered button's tooltip is shown */
+const char *writer_tip(int id);                    /* what a button does, one line (NULL: none) */
 int writer_at(const struct wlcard *c, int x, int y);                /* WR_* or WR_NONE */
 void writer_place(const struct wlcard *c, int id, int *x, int *y);  /* a control's middle, for tests */
 void writer_name_box(const struct wlcard *c, int *x, int *y, int *w);

@@ -17,7 +17,7 @@
 #define SCORE_STACCATO 1                /* art: a short note, with a dot over or under it */
 #define SCORE_ACCENT 2                  /* stronger, with a > over it */
 #define SCORE_TRIPLET 4                 /* a note of a triplet: its len is two thirds of what it looks like */
-struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat, vel, art; };     /* hand: HAND_RIGHT / HAND_LEFT; flat: written as one; vel: how hard, 1..127 */
+struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat, vel, art, voice; };     /* hand: HAND_RIGHT / HAND_LEFT; flat: written as one; vel: how hard, 1..127; voice: 0 (stems up) or 1 (stems down) when a hand has two */
 
 struct score_step { struct score_note *n; int count, meter; int32_t cursor; int key; };
 
@@ -27,6 +27,7 @@ struct score {
     int key;                            /* the key signature: sharps (+) or flats (-), -7..7 */
     int vel;                            /* how hard the notes that are written now are struck */
     int art;                            /* SCORE_* the notes that are written now get */
+    int voice;                          /* the voice (0 / 1) of the notes that are written now */
     int32_t cursor;
     struct score_step undo[SCORE_UNDO];
     int undos;
@@ -50,6 +51,7 @@ int score_dynamic(int vel);                              /* 0..5: the nearest of
 extern const char *const score_dynamic_name[6];
 int score_set_vel(struct score *s, int32_t from, int32_t to, int vel);                      /* the notes that start in [from, to); their number */
 const char *score_key_name(int key, char *out, size_t size);                                /* "G major / E minor" */
+int score_set_voice(struct score *s, int32_t from, int32_t to, int voice);                           /* the notes that start in [from, to); their number */
 int score_set_art(struct score *s, int32_t from, int32_t to, int mask, bool on);           /* the notes that start in [from, to); their number */
 bool score_save_xml(const struct score *s, const char *title, const char *path);          /* MusicXML (partwise, one part of two staves) */
 int score_copy(const struct score *s, int32_t from, int32_t to, struct score_clip *clip);   /* the notes that start in [from, to); their number */

@@ -19,7 +19,11 @@ struct song_note { int32_t start, dur; uint8_t note, vel, hand, prog, col; };
 static inline uint32_t song_colour(int col, int hand)
 {
     static const uint32_t c[8] = { 0, 0x8a6d00u, 0x7a3fb0u, 0x0f8a8au, 0xc03a8au, 0x7a5230u, 0x7a8a1fu, 0x4a5a70u };
-    return col > 0 && col < 8 ? c[col] : hand ? 0x0e4a2au : 0x2f6fe0u;       /* the left hand: dark green; the right: a lighter blue */
+    if (col > 0 && col < 8) {                           /* a sound of its own: its colour, the left hand's a darker shade of it */
+        uint32_t x = c[col];
+        return hand ? ((x >> 16 & 0xff) * 55 / 100) << 16 | ((x >> 8 & 0xff) * 55 / 100) << 8 | (x & 0xff) * 55 / 100 : x;
+    }
+    return hand ? 0x17653au : 0x2f6fe0u;                /* the left hand: dark green; the right: a lighter blue */
 }
 
 struct song_beat { int32_t ms; uint8_t first, per; };     /* a beat: is it the first of its bar, how many the bar has */

@@ -24,6 +24,10 @@
 #define SCORE_GRACE 64                  /* a small note before the beat: it takes no time of its own (it is written at the tick of the note it leans on) */
 #define SCORE_PARTS 8                   /* the parts of a piece: each has a sound of its own and a colour */
 #define SCORE_DRUMS 254                 /* a part's sound: a drum kit (the notes are the drums of General MIDI, drawn with crosses, written on channel 10) */
+/* The ids of the sounds of a font: 0..127 the programs of bank 0; 128 + n program n of the drum bank (a kit); (b + 1) * 128 + n program n of bank b (1..127: the variations,
+ * 8, 9, 16 in FluidR3). SCORE_DRUMS and SCORE_SAME are not ids. */
+#define SCORE_ID_MAX 16512
+#define SCORE_IS_VARIATION(p) ((p) >= 256 && (p) < SCORE_ID_MAX)
 #define SCORE_KIT 128                   /* a part's sound: 128 + n is program n of the font's drum bank (a kit of the font: Standard 0, Room 8, Power 16, Electronic 24, TR-808 25, Jazz 32, Brush 40, Orchestra 48) */
 #define SCORE_IS_DRUMS(p) ((p) == SCORE_DRUMS || ((p) >= SCORE_KIT && (p) < SCORE_DRUMS))
 #define SCORE_SAME 255                  /* a part's sound: the one chosen on the keyboard */
@@ -47,11 +51,11 @@ enum { SPAN_SLUR, SPAN_CRESC, SPAN_DIM };                              /* a slur
 struct score_span { int32_t from, to; uint8_t kind, hand; };          /* from the first note's tick to the last note's tick, in one hand's staff */
 
 #define SCORE_PCH 32
-struct score_pch { int32_t tick; uint8_t part, prog; };               /* a part changes its sound at a tick (prog as in score.prog) */
+struct score_pch { int32_t tick; uint8_t part; uint16_t prog; };               /* a part changes its sound at a tick (prog as in score.prog) */
 
 struct score_step { struct score_note *n; int count, meter; int32_t cursor; int key; struct score_text *t; int ntext;
                     int bpm, nchg, nmark, ramp, nspan; struct score_chg chg[SCORE_CHG]; struct score_mark mark[SCORE_MARKS]; struct score_span span[SCORE_SPANS];
-                    uint8_t prog[SCORE_PARTS], vol[SCORE_PARTS]; int8_t pan[SCORE_PARTS]; int npch; struct score_pch pch[SCORE_PCH]; };
+                    uint16_t prog[SCORE_PARTS]; uint8_t vol[SCORE_PARTS]; int8_t pan[SCORE_PARTS]; int npch; struct score_pch pch[SCORE_PCH]; };
 
 struct score {
     struct score_note *n;               /* by tick */
@@ -67,7 +71,7 @@ struct score {
     int art;                            /* SCORE_* the notes that are written now get */
     int voice;                          /* the voice (0 / 1) of the notes that are written now */
     int part;                           /* the part (0 .. SCORE_PARTS - 1) of the notes that are written now */
-    uint8_t prog[SCORE_PARTS];          /* the General MIDI program of each part, or SCORE_SAME */
+    uint16_t prog[SCORE_PARTS];         /* the sound id (see above) of each part, or SCORE_SAME; the General MIDI program of each part, or SCORE_SAME */
     uint8_t vol[SCORE_PARTS];           /* each part's loudness, per cent (100 at first; the notes of the song are struck so much softer, MIDI gets it as volume) */
     int8_t pan[SCORE_PARTS];            /* each part's place, -100 (left) .. 100 (right) */
     struct score_pch pch[SCORE_PCH];    /* sound changes in the middle of the piece, by tick */

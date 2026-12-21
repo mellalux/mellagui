@@ -252,7 +252,7 @@ static void sampled_on(struct synth *s, int note, int velocity, int program)
         v->vel = vel;
         v->rel = 1.0f;
         v->r = r[k];
-        v->oneshot = program >= 128;
+        v->oneshot = (program >> 7) == 1;                          /* (a drum bank) */
         if (v->oneshot)
             v->r.loop = 0;
         v->wait = r[k].delay * SYNTH_RATE;
@@ -400,7 +400,7 @@ static float drum_frame(struct synth *s, struct voice *v)
 
 void synth_note_on_program(struct synth *s, int note, int velocity, int program)
 {
-    if (note < 0 || note > 127 || velocity <= 0 || !s->font || program < 0 || program > 127)
+    if (note < 0 || note > 127 || velocity <= 0 || !s->font || program < 0 || program >= 16512)
         return;
     sampled_on(s, note, velocity > 127 ? 127 : velocity, program);
 }

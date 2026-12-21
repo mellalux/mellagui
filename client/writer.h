@@ -21,7 +21,7 @@ enum { WR_NONE = -1,
        WR_FERMATA, WR_TRILL, WR_MORDENT, WR_GRACE, WR_TURN, WR_SLUR, WR_CRESC, WR_DIM,
        WR_SEGNO, WR_CODA, WR_TOCODA, WR_FINE, WR_DC, WR_DS, WR_RIT, WR_ACCEL,
        WR_METER, WR_SLOWER, WR_FASTER, WR_PLAY, WR_HERE, WR_STOP, WR_NEW, WR_FROM, WR_SAVE, WR_NAME, WR_CLOSE,
-       WR_PK0, WR_PKBACK = WR_PK0 + 18, WR_COUNT };           /* (the sound chooser: up to 18 choices and a way back) */
+       WR_PK0, WR_PKBACK = WR_PK0 + 48, WR_PKPREV, WR_PKNEXT, WR_COUNT };   /* (the sound chooser: up to 48 choices, a way back, and pages when they do not fit) */
 
 struct writer_view {                    /* what the card shows */
     int len, dot, accidental, hand, meter_num, meter_den, bpm, notes, bar;    /* the time signature, tempo and number of the bar at the blue line */
@@ -48,6 +48,7 @@ void writer_text_box(const struct wlcard *c, int *x, int *y, int *w);
 /* The sound chooser: instead of the rows the card shows `n` choices (mode 1: sound groups, six to a line; mode 2: the sounds of a group, two to a line) under a title and a BACK
  * button; `cur` is the one lit. Mode 0 = the rows. Set before painting or finding a control, like writer_scroll. */
 void writer_pick(int mode, const char *title, const char *const *labels, int n, int cur);
+void writer_pick_page(int step);                                    /* the chooser's next (+1) or previous (-1) page of choices */
 void writer_scroll(int scroll, int vis);                            /* the first row shown and how many show: set before painting or finding a control */
 void writer_cap(int rows);                                          /* the most rows shown at once (WRITER_SHOWN at first; the tests show all) */
 int writer_vis(int avail);                                          /* how many rows fit in a card of at most `avail` pixels */

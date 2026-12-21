@@ -119,9 +119,9 @@ struct app {
     bool w_editing;                             /* the pitch being pulled is that of a note that was there: it is put back with what it had */
     struct score_note w_edit;
     int32_t w_edit_cursor;
-    int w_nkit, w_kit_prog[18];                 /* the drum kits the chooser lists (the program's own, then those of the font) */
-    char w_kit_name[18][24], w_here_name[32];
-    const char *w_kit_lbl[18];
+    int w_nlist, w_list_prog[48];               /* what the chooser's second step lists when it is not a group of eight: the drum kits or the variations */
+    char w_list_name[48][24], w_here_name[32];
+    const char *w_list_lbl[48];
     int w_pick, w_pick_group;                   /* the sound chooser of the writer card: 0 off, 1 groups, 2 the sounds of a group */
     int64_t w_hover_ms;                         /* when the pointer came onto the card's button: the tooltip waits */
     bool w_moved;                               /* the writer card was dragged: it keeps where it was put */
@@ -305,7 +305,7 @@ static void press(struct app *a, int note, int velocity, int src)
     a->down[note] |= (uint8_t)src;
     bool stand_in = src == SRC_SONG && drumming(a);          /* a tune is not played on drums */
     int wp = a->writing ? score_prog_at(&a->score, a->score.part, a->score.cursor) : SCORE_SAME;      /* the sound the written part has at the blue line */
-    int cp = src == SRC_SONG ? a->cur_prog : wp < 128 && a->font && sf2_preset_name(a->font, wp) ? wp : -1;
+    int cp = src == SRC_SONG ? a->cur_prog : (wp < 128 || SCORE_IS_VARIATION(wp)) && a->font && sf2_preset_name(a->font, wp) ? wp : -1;
     if (src != SRC_SONG && a->writing)
         synth_pan(a->synth, a->score.pan[a->score.part]);
     if (src != SRC_SONG && a->writing && SCORE_IS_DRUMS(wp))
@@ -376,23 +376,26 @@ static void midi_apply(struct app *a, const struct midi_event *e)
     }
 }
 
-/* the drum kits a part can have: the program's own, then those of the font (score.prog values) */
-static void kits_fill(struct app *a)
+/* what the chooser lists: kind 0 the drum kits (the program's own first, then those of the font), 1 the variations of the font (score.prog values) */
+static void list_fill(struct app *a, int kind)
 {
-    a->w_nkit = 0;
-    snprintf(a->w_kit_name[0], sizeof(a->w_kit_name[0]), "Built-in kit");
-    a->w_kit_prog[a->w_nkit++] = SCORE_DRUMS;
-    for (int pass = 0; pass < 2 && a->w_nkit == 1; pass++)        /* the kits General MIDI names (0, 8, 16, 24, 25, 32, 40, 48, 56: Standard, Room, Power, Electronic,
-                                                                     TR-808, Jazz, Brush, Orchestra, SFX), and when the font has none of them, all it has */
-        for (int k = 0; a->font && k < 126 && a->w_nkit < 18; k++) {
-            const char *nm = sf2_preset_name(a->font, 128 + k);
-            if (!nm || (!pass && k % 8 && k != 25))
-                continue;
-            snprintf(a->w_kit_name[a->w_nkit], sizeof(a->w_kit_name[0]), "%.23s", nm);
-            a->w_kit_prog[a->w_nkit++] = SCORE_KIT + k;
-        }
-    for (int i = 0; i < a->w_nkit; i++)
-        a->w_kit_lbl[i] = a->w_kit_name[i];
+    static int ids[1024];
+    int n = a->font ? sf2_preset_ids(a->font, ids, 1024) : 0;
+    a->w_nlist = 0;
+    if (kind == 0) {
+        snprintf(a->w_list_name[0], sizeof(a->w_list_name[0]), "Built-in kit");
+        a->w_list_prog[a->w_nlist++] = SCORE_DRUMS;
+    }
+    for (int i = 0; i < n && a->w_nlist < 48; i++) {
+        bool ok = kind == 0 ? ids[i] >= SCORE_KIT && ids[i] < SCORE_DRUMS : SCORE_IS_VARIATION(ids[i]);
+        const char *nm = ok ? sf2_preset_name(a->font, ids[i]) : NULL;
+        if (!nm)
+            continue;
+        snprintf(a->w_list_name[a->w_nlist], sizeof(a->w_list_name[0]), "%.23s", nm);
+        a->w_list_prog[a->w_nlist++] = ids[i];
+    }
+    for (int i = 0; i < a->w_nlist; i++)
+        a->w_list_lbl[i] = a->w_list_name[i];
 }
 
 /* a drum hit of a kit of the font, or of the program's own kit */
@@ -1885,7 +1888,8 @@ static void paint_write(struct app *a, int top, int bottom)
     char sounds[SCORE_PCH][24];                     /* the names of the sound changes, for the staff */
     for (int i = 0; i < a->score.npch; i++) {
         int pr = a->score.pch[i].prog;
-        snprintf(sounds[i], sizeof(sounds[i]), "%s", pr < 128 ? gm_names[pr] : SCORE_IS_DRUMS(pr) ? "Drum kit" : "Keyboard");
+        const char *fn = SCORE_IS_VARIATION(pr) && a->font ? sf2_preset_name(a->font, pr) : NULL;
+        snprintf(sounds[i], sizeof(sounds[i]), "%s", pr < 128 ? gm_names[pr] : SCORE_IS_DRUMS(pr) ? "Drum kit" : fn ? fn : "Keyboard");
     }
     staff_write_sounds(a->score.npch ? (const char (*)[24])sounds : NULL);
     int32_t playing = a->w_playing && l->running ? score_play_tick(&a->score, l->pos) : -1;
@@ -2436,10 +2440,10 @@ static void paint(struct wlwin *w)
                 fprintf(f, "wdrop%d %d %d\n", i, r.x + r.w / 2, r.y + r.h / 2);
             }
             if (a->w_pick) {                                /* the sound chooser's choices */
-                for (int i = 0; i <= 18; i++) {
+                for (int i = 0; i <= 48; i++) {
                     int x, y;
-                    writer_place(&c, i == 18 ? WR_PKBACK : WR_PK0 + i, &x, &y);
-                    if (i == 18)
+                    writer_place(&c, i == 48 ? WR_PKBACK : WR_PK0 + i, &x, &y);
+                    if (i == 48)
                         fprintf(f, "wpkback %d %d\n", x, y);
                     else
                         fprintf(f, "wpk%d %d %d\n", i, x, y);
@@ -2697,16 +2701,16 @@ static void writer_rect(struct app *a, struct wlcard *c)
     a->w_rows = a->w_rows < 0 ? 0 : a->w_rows > WRITER_ROWS - vis ? WRITER_ROWS - vis : a->w_rows;
     writer_scroll(a->w_rows, vis);
     {                                               /* the sound chooser, when it is open */
-        static const char *const groups[18] = { "PIANO", "CHROMATIC", "ORGAN", "GUITAR", "BASS", "STRINGS", "ENSEMBLE", "BRASS", "REED", "PIPE", "SYNTH LEAD", "SYNTH PAD",
-                                                "SYNTH FX", "ETHNIC", "PERCUSSIVE", "SOUND FX", "KEYBOARD", "DRUM KIT" };
+        static const char *const groups[19] = { "PIANO", "CHROMATIC", "ORGAN", "GUITAR", "BASS", "STRINGS", "ENSEMBLE", "BRASS", "REED", "PIPE", "SYNTH LEAD", "SYNTH PAD",
+                                                "SYNTH FX", "ETHNIC", "PERCUSSIVE", "SOUND FX", "KEYBOARD", "DRUM KIT", "VARIATIONS" };
         int now = score_prog_at(&a->score, a->score.part, a->score.cursor);
         if (a->w_pick == 1)
-            writer_pick(1, "Choose a sound for the part", groups, 18, now < 128 ? now / 8 : SCORE_IS_DRUMS(now) ? 17 : 16);
-        else if (a->w_pick == 2 && a->w_pick_group == 16) {
+            writer_pick(1, "Choose a sound for the part", groups, 19, now < 128 ? now / 8 : SCORE_IS_DRUMS(now) ? 17 : SCORE_IS_VARIATION(now) ? 18 : 16);
+        else if (a->w_pick == 2 && a->w_pick_group >= 16) {
             int cur = -1;
-            for (int i = 0; i < a->w_nkit; i++)
-                cur = a->w_kit_prog[i] == now ? i : cur;
-            writer_pick(2, "DRUM KIT", a->w_kit_lbl, a->w_nkit, cur);
+            for (int i = 0; i < a->w_nlist; i++)
+                cur = a->w_list_prog[i] == now ? i : cur;
+            writer_pick(2, a->w_pick_group == 16 ? "DRUM KIT" : "VARIATIONS", a->w_list_lbl, a->w_nlist, cur);
         } else if (a->w_pick == 2)
             writer_pick(2, groups[a->w_pick_group], &gm_names[a->w_pick_group * 8], 8, now >= a->w_pick_group * 8 && now < a->w_pick_group * 8 + 8 ? now - a->w_pick_group * 8 : -1);
         else
@@ -2732,12 +2736,12 @@ static void paint_writer(struct app *a)
     pthread_mutex_lock(&a->lock);
     const struct score_meter m = score_meters[score_meter_at(&a->score, a->score.cursor)];
     int here = score_prog_at(&a->score, a->score.part, a->score.cursor);       /* the sound the line is on */
-    if (SCORE_IS_DRUMS(here) && here != SCORE_DRUMS) {
+    if ((SCORE_IS_DRUMS(here) && here != SCORE_DRUMS) || SCORE_IS_VARIATION(here)) {
         const char *kn = a->font ? sf2_preset_name(a->font, here) : NULL;
-        snprintf(a->w_here_name, sizeof(a->w_here_name), "KIT: %.20s", kn ? kn : "?");
+        snprintf(a->w_here_name, sizeof(a->w_here_name), SCORE_IS_VARIATION(here) ? "%.28s" : "KIT: %.20s", kn ? kn : "?");
     }
     struct writer_view v = { a->w_len, a->w_dot, a->w_acc, a->w_hand, m.num, m.den, score_bpm_at(&a->score, a->score.cursor), a->score.count,
-                             score_bar_index(&a->score, a->score.cursor) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, a->score.part, here < 128 ? gm_names[here] : here == SCORE_DRUMS ? "DRUM KIT" : SCORE_IS_DRUMS(here) ? a->w_here_name : "KEYBOARD SOUND", song_colour(a->score.part, a->w_hand == 2), rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg, a->score.vol[a->score.part], a->score.pan[a->score.part], sound_change_at(&a->score) };
+                             score_bar_index(&a->score, a->score.cursor) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, a->score.part, here < 128 ? gm_names[here] : here == SCORE_DRUMS ? "DRUM KIT" : SCORE_IS_DRUMS(here) || SCORE_IS_VARIATION(here) ? a->w_here_name : "KEYBOARD SOUND", song_colour(a->score.part, a->w_hand == 2), rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg, a->score.vol[a->score.part], a->score.pan[a->score.part], sound_change_at(&a->score) };
     char recmsg[64];
     if (a->rec) {
         int left = (rec_bar(a) + SCORE_PPQ - 1) / SCORE_PPQ - a->rec_beat;
@@ -3116,13 +3120,21 @@ static void write_tool(struct app *a, int id)
         break;
     case WR_SOUNDPREV: case WR_SOUNDNEXT: {                 /* the part's sound (or that of the change the blue line is on): the keyboard's, then the 128 of General MIDI */
         int now = score_prog_at(s, s->part, s->cursor);
-        kits_fill(a);                                       /* the keyboard's, the 128 of General MIDI, the drum kits (the program's own, then the font's) */
-        int total = 129 + a->w_nkit, idx = now < 128 ? now + 1 : 0;
-        for (int i = 0; i < a->w_nkit; i++)
-            idx = a->w_kit_prog[i] == now ? 129 + i : idx;
+        int seq[2 + 128 + 96], total = 0;                   /* the keyboard's, the 128 of General MIDI, the drum kits (the program's own, then the font's), the variations */
+        seq[total++] = SCORE_SAME;
+        for (int q = 0; q < 128; q++)
+            seq[total++] = q;
+        for (int kind = 0; kind < 2; kind++) {
+            list_fill(a, kind);
+            for (int q = 0; q < a->w_nlist; q++)
+                seq[total++] = a->w_list_prog[q];
+        }
+        int idx = 0;
+        for (int q = 0; q < total; q++)
+            idx = seq[q] == now ? q : idx;
         idx = (idx + (id == WR_SOUNDNEXT ? 1 : total - 1)) % total;
         score_snapshot(s);
-        score_prog_set_at(s, s->part, sound_change_at(s) ? s->cursor : 0, idx == 0 ? SCORE_SAME : idx >= 129 ? a->w_kit_prog[idx - 129] : idx - 1);
+        score_prog_set_at(s, s->part, sound_change_at(s) ? s->cursor : 0, seq[idx]);
         break;
     }
     case WR_SOUND:                                          /* the chooser: a group, then a sound */
@@ -3131,24 +3143,35 @@ static void write_tool(struct app *a, int id)
     case WR_PKBACK:
         a->w_pick = a->w_pick == 2 ? 1 : 0;
         break;
-    case WR_PK0 ... WR_PK0 + 17: {
+    case WR_PKPREV: case WR_PKNEXT:
+        writer_pick_page(id == WR_PKNEXT ? 1 : -1);
+        break;
+    case WR_PK0 ... WR_PK0 + 47: {
         int i = id - WR_PK0, prog = -1;
         if (a->w_pick == 1 && i < 16) {
             a->w_pick_group = i;
             a->w_pick = 2;
         } else if (a->w_pick == 1 && i == 16) {
             prog = SCORE_SAME;
-        } else if (a->w_pick == 1) {                        /* the drum kits: a list when the font has some, else the program's own */
-            kits_fill(a);
-            if (a->w_nkit > 1) {
+        } else if (a->w_pick == 1 && i == 17) {             /* the drum kits: a list when the font has some, else the program's own */
+            list_fill(a, 0);
+            if (a->w_nlist > 1) {
                 a->w_pick_group = 16;
                 a->w_pick = 2;
             } else {
                 prog = SCORE_DRUMS;
             }
-        } else if (a->w_pick == 2 && a->w_pick_group == 16) {
-            prog = i < a->w_nkit ? a->w_kit_prog[i] : -1;
-        } else if (a->w_pick == 2) {
+        } else if (a->w_pick == 1 && i == 18) {             /* the variations of the font, when it has any */
+            list_fill(a, 1);
+            if (a->w_nlist > 0) {
+                a->w_pick_group = 18;
+                a->w_pick = 2;
+            } else {
+                snprintf(a->w_msg, sizeof(a->w_msg), "This SoundFont has no variations");
+            }
+        } else if (a->w_pick == 2 && a->w_pick_group >= 16) {
+            prog = i < a->w_nlist ? a->w_list_prog[i] : -1;
+        } else if (a->w_pick == 2 && i < 8) {
             prog = a->w_pick_group * 8 + i;
         }
         if (prog >= 0) {
@@ -3618,9 +3641,12 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
                 a->w_pk_note = 0;
             }
             int pk = hover - WR_PK0;
-            if (a->w_pick == 2 && a->w_pick_group == 16 && pk >= 0 && pk < a->w_nkit) {        /* a kit: a snare and a kick */
-                drum_hit(a, 38, 90, a->w_kit_prog[pk]);
+            if (a->w_pick == 2 && a->w_pick_group == 16 && pk >= 0 && pk < a->w_nlist) {        /* a kit: a snare */
+                drum_hit(a, 38, 90, a->w_list_prog[pk]);
                 a->w_pk_note = 38;
+            } else if (a->w_pick == 2 && a->w_pick_group == 18 && pk >= 0 && pk < a->w_nlist) {
+                synth_note_on_program(a->synth, 60, 80, a->w_list_prog[pk]);
+                a->w_pk_note = 60;
             } else if (a->w_pick == 2 && a->w_pick_group < 16 && pk >= 0 && pk < 8 && a->font && sf2_preset_name(a->font, a->w_pick_group * 8 + pk)) {
                 synth_note_on_program(a->synth, 60, 80, a->w_pick_group * 8 + pk);
                 a->w_pk_note = 60;

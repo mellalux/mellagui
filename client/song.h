@@ -12,10 +12,10 @@
 enum { HAND_RIGHT, HAND_LEFT, HAND_PEDAL };         /* (the pedal staff, a third one under the left hand, only in the note writer: a song plays it as the left hand) */
 
 #define SONG_DRUMS 128                  /* prog of a note on the drum channel: not for the person to play, not drawn, only heard */
-#define SONG_IS_DRUM(p) ((p) >= SONG_DRUMS && (p) != SONG_OWN)      /* prog of a drum: SONG_DRUMS is the program's own kit, 129 + n program n of the font's drum bank */
+#define SONG_IS_DRUM(p) ((p) >= SONG_DRUMS && (p) < SONG_OWN)      /* prog of a drum: SONG_DRUMS is the program's own kit, 129 + n program n of the font's drum bank */
 #define SONG_OWN 255                    /* prog: no sound of its own: the one chosen on the keyboard */
 /* milliseconds at the song's own tempo; prog: the General MIDI program of its channel; col: which of the sounds it is, 0 .. 7, for its colour */
-struct song_note { int32_t start, dur; uint8_t note, vel, hand, prog, col; int8_t pan; uint8_t ch, vol, pedal; };       /* pan: -100 (left) .. 100 (right), 0 as the sound has it; ch: the MIDI channel of a file (0 .. 15); vol: the channel's volume per cent, 0 when the file says none; pedal: the pedal track of a file (its hand is the left) */
+struct song_note { int32_t start, dur; uint8_t note, vel, hand; uint16_t prog; uint8_t col; int8_t pan; uint8_t ch, vol, pedal; };       /* pan: -100 (left) .. 100 (right), 0 as the sound has it; ch: the MIDI channel of a file (0 .. 15); vol: the channel's volume per cent, 0 when the file says none; pedal: the pedal track of a file (its hand is the left) */
 /* the colour of a note on the staff and the falling notes: the first sound has the hand's, the others one each */
 static inline uint32_t song_colour(int col, int hand)
 {

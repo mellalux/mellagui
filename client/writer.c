@@ -103,13 +103,22 @@ static bool box_at(const struct wlcard *c, int i, int *x, int *y, bool strict)
     return true;
 }
 
-static int g_pick, g_pick_n, g_pick_cur;
+static int g_pick, g_pick_n, g_pick_cur, g_pick_page, g_pick_cap;
 static const char *const *g_pick_labels;
 static const char *g_pick_title;
 
 void writer_pick(int mode, const char *title, const char *const *labels, int n, int cur)
 {
-    g_pick = mode, g_pick_title = title, g_pick_labels = labels, g_pick_n = n > 18 ? 18 : n, g_pick_cur = cur;
+    n = n > 48 ? 48 : n;
+    if (mode != g_pick || n != g_pick_n || labels != g_pick_labels || title != g_pick_title)
+        g_pick_page = 0;                                        /* (a new list starts at its first page) */
+    g_pick = mode, g_pick_title = title, g_pick_labels = labels, g_pick_n = n, g_pick_cur = cur;
+}
+
+void writer_pick_page(int step)
+{
+    int pages = g_pick_cap > 0 ? (g_pick_n + g_pick_cap - 1) / g_pick_cap : 1;
+    g_pick_page = g_pick_page + step < 0 ? 0 : g_pick_page + step >= pages ? pages - 1 : g_pick_page + step;
 }
 
 /* where choice `i` of the sound chooser is (i = -1: the BACK button); false when it does not fit the card */
@@ -120,8 +129,21 @@ static bool pick_box(const struct wlcard *c, int i, int *x, int *y, int *w)
         return true;
     }
     int cols = g_pick == 1 ? 6 : g_pick_n > 8 ? 4 : g_vis >= 5 ? 2 : 4, cw = (c->w - 32 - (cols - 1) * 4) / cols;
-    *x = c->x + 16 + (i % cols) * (cw + 4);
-    *y = c->y + BODY_Y + (1 + i / cols) * ROW_PITCH;
+    int rows = 0;                                               /* the rows that fit under the title */
+    while (c->y + BODY_Y + (1 + rows) * ROW_PITCH + ROW_H <= c->y + c->h - FOOT_H + 6)
+        rows++;
+    g_pick_cap = (rows < 1 ? 1 : rows) * cols;
+    if (i == -2 || i == -3) {                                   /* the page buttons, left of BACK */
+        *w = 30;
+        *x = c->x + c->w - 16 - 90 - 4 - 30 * (i == -2 ? 1 : 2) - 4 * (i == -2 ? 0 : 1);
+        *y = c->y + BODY_Y;
+        return g_pick_n > g_pick_cap;
+    }
+    int j = i - g_pick_page * g_pick_cap;
+    if (j < 0 || j >= g_pick_cap)
+        return false;
+    *x = c->x + 16 + (j % cols) * (cw + 4);
+    *y = c->y + BODY_Y + (1 + j / cols) * ROW_PITCH;
     *w = cw;
     return *y + ROW_H <= c->y + c->h - FOOT_H + 6;
 }
@@ -136,6 +158,12 @@ static void pick_paint(struct wlwin *w, const struct wlcard *c, int hover)
     wlwin_round_fill(w, x, y, bw, ROW_H, 6, hover == WR_PKBACK ? lm_theme.button_hover : lm_theme.field);
     const char *back = g_pick == 1 ? "CANCEL" : "BACK";
     wlwin_text_sized(w, x + (bw - wlwin_text_sized_w(w, back, 0.8, false)) / 2, y + ROW_H / 2 - 7, back, 0.8, false, lm_theme.text_soft, bw);
+    for (int k = -3; k <= -2; k++)                              /* pages: < and > */
+        if (pick_box(c, k, &x, &y, &bw)) {
+            int id = k == -2 ? WR_PKNEXT : WR_PKPREV;
+            wlwin_round_fill(w, x, y, bw, ROW_H, 6, hover == id ? lm_theme.button_hover : lm_theme.field);
+            wlwin_text_sized(w, x + (bw - wlwin_text_sized_w(w, k == -2 ? ">" : "<", 0.8, false)) / 2, y + ROW_H / 2 - 7, k == -2 ? ">" : "<", 0.8, false, lm_theme.text_soft, bw);
+        }
     for (int i = 0; i < g_pick_n; i++) {
         if (!pick_box(c, i, &x, &y, &bw))
             continue;
@@ -154,6 +182,9 @@ int writer_at(const struct wlcard *c, int x, int y)
         pick_box(c, -1, &bx, &by, &bw);
         if (x >= bx && x < bx + bw && y >= by && y < by + ROW_H)
             return WR_PKBACK;
+        for (int k = -3; k <= -2; k++)
+            if (pick_box(c, k, &bx, &by, &bw) && x >= bx && x < bx + bw && y >= by && y < by + ROW_H)
+                return k == -2 ? WR_PKNEXT : WR_PKPREV;
         for (int i = 0; i < g_pick_n; i++)
             if (pick_box(c, i, &bx, &by, &bw) && x >= bx && x < bx + bw && y >= by && y < by + ROW_H)
                 return WR_PK0 + i;
@@ -172,9 +203,9 @@ int writer_at(const struct wlcard *c, int x, int y)
 void writer_place(const struct wlcard *c, int id, int *x, int *y)
 {
     int bx = 0, by = 0;
-    if (id >= WR_PK0 && id <= WR_PKBACK) {
+    if (id >= WR_PK0 && id <= WR_PKNEXT) {
         int bw = 0;
-        pick_box(c, id == WR_PKBACK ? -1 : id - WR_PK0, &bx, &by, &bw);
+        pick_box(c, id == WR_PKBACK ? -1 : id == WR_PKNEXT ? -2 : id == WR_PKPREV ? -3 : id - WR_PK0, &bx, &by, &bw);
         *x = bx + bw / 2;
         *y = by + 11;
         return;

@@ -96,15 +96,35 @@ void sf2_close(struct sf2 *f)
     free(f);
 }
 
-static int preset_index(const struct sf2 *f, int program)
+static int id_bank(int id) { int slot = id >> 7; return slot == 0 ? 0 : slot == 1 ? 128 : slot - 1; }
+
+static int preset_index(const struct sf2 *f, int id)
 {
     int n = (int)(f->phdr.n / 38) - 1;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n && id >= 0; i++) {
         const uint8_t *h = f->phdr.p + 38 * i;
-        if ((int)le16(h + 20) == (program & 127) && (int)le16(h + 22) == (program >= 128 ? 128 : 0))
+        if ((int)le16(h + 20) == (id & 127) && (int)le16(h + 22) == id_bank(id))
             return i;
     }
     return -1;
+}
+
+int sf2_preset_ids(const struct sf2 *f, int *ids, int max)
+{
+    int got = 0, n = f ? (int)(f->phdr.n / 38) - 1 : 0;
+    for (int i = 0; i < n && got < max; i++) {
+        const uint8_t *h = f->phdr.p + 38 * i;
+        int prog = (int)le16(h + 20), bank = (int)le16(h + 22);
+        if (prog < 128 && bank <= 128)
+            ids[got++] = bank == 0 ? prog : bank == 128 ? 128 + prog : (bank + 1) * 128 + prog;
+    }
+    for (int i = 1; i < got; i++) {                             /* by id (a few hundred at most) */
+        int v = ids[i], j = i;
+        for (; j > 0 && ids[j - 1] > v; j--)
+            ids[j] = ids[j - 1];
+        ids[j] = v;
+    }
+    return got;
 }
 
 const char *sf2_preset_name(const struct sf2 *f, int program)

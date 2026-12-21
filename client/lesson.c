@@ -26,7 +26,7 @@ static void hush(struct lesson *l)
     for (int i = 0; l->song && i < l->song->n; i++)
         if (l->state[i] == NOTE_SOUNDING) {
             l->state[i] = NOTE_DONE;
-            l->out(l->data, l->song->notes[i].note, 0, l->song->notes[i].prog);
+            l->out(l->data, l->song->notes[i].note, 0, l->song->notes[i].prog, l->song->notes[i].pan);
         }
 }
 
@@ -194,7 +194,7 @@ void lesson_advance(struct lesson *l, double real_ms)
         const struct song_note *n = &l->song->notes[i];
         if (l->state[i] == NOTE_SOUNDING && l->pos >= n->start + n->dur) {
             l->state[i] = NOTE_DONE;
-            l->out(l->data, n->note, 0, n->prog);
+            l->out(l->data, n->note, 0, n->prog, n->pan);
         }
         if (n->start > l->pos)
             continue;                               /* (not `break`: a longer note that began earlier may still have to end) */
@@ -202,7 +202,7 @@ void lesson_advance(struct lesson *l, double real_ms)
             continue;
         if (!lesson_yours(l, i)) {
             l->state[i] = NOTE_SOUNDING;
-            l->out(l->data, n->note, n->vel, n->prog);
+            l->out(l->data, n->note, n->vel, n->prog, n->pan);
         } else if (l->mode == LESSON_PLAY && l->pos > n->start + late) {
             l->state[i] = NOTE_MISSED;
             l->misses++;

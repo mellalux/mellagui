@@ -22,26 +22,28 @@ static const struct { int x, y, w; const char *label; } box[WR_COUNT] = {
     [WR_LEN1] = { 84, 38, 52, "1" }, [WR_LEN2] = { 140, 38, 52, "1/2" }, [WR_LEN4] = { 196, 38, 52, "1/4" }, [WR_LEN8] = { 252, 38, 52, "1/8" },
     [WR_LEN16] = { 308, 38, 52, "1/16" }, [WR_DOT] = { 368, 38, 52, "DOT" }, [WR_TRIP] = { 424, 38, 56, "TRIPLET" }, [WR_REST] = { 484, 38, 60, "REST" },
     [WR_NATURAL] = { 84, 63, 80, "NATURAL" }, [WR_SHARP] = { 168, 63, 80, "SHARP" }, [WR_FLAT] = { 252, 63, 80, "FLAT" }, [WR_HAND] = { 368, 63, 112, "" }, [WR_VOICE] = { 484, 63, 60, "" },
-    [WR_DELETE] = { 84, 113, 80, "DELETE" }, [WR_UNDO] = { 168, 113, 80, "UNDO" }, [WR_REDO] = { 252, 113, 80, "REDO" },
-    [WR_COPY] = { 84, 138, 80, "COPY" }, [WR_CUT] = { 168, 138, 80, "CUT" }, [WR_PASTE] = { 252, 138, 80, "PASTE" }, [WR_ALL] = { 336, 138, 80, "ALL" },
-    [WR_UP] = { 84, 163, 80, "SEMI UP" }, [WR_DOWN] = { 168, 163, 80, "SEMI DOWN" }, [WR_OCTUP] = { 252, 163, 80, "OCT UP" }, [WR_OCTDOWN] = { 336, 163, 80, "OCT DOWN" },
-    [WR_KEYFLAT] = { 84, 188, 44, "-" }, [WR_KEYNAME] = { 132, 188, 232, "" }, [WR_KEYSHARP] = { 368, 188, 44, "+" },
-    [WR_PP] = { 84, 213, 56, "pp" }, [WR_P] = { 144, 213, 56, "p" }, [WR_MP] = { 204, 213, 56, "mp" }, [WR_MF] = { 264, 213, 56, "mf" },
-    [WR_F] = { 324, 213, 56, "f" }, [WR_FF] = { 384, 213, 56, "ff" },
-    [WR_STACC] = { 84, 238, 96, "STACCATO" }, [WR_ACCENT] = { 184, 238, 80, "ACCENT" }, [WR_ZOOMOUT] = { 350, 238, 44, "-" }, [WR_ZOOMIN] = { 456, 238, 44, "+" },
-    [WR_METER] = { 84, 263, 80, "" }, [WR_SLOWER] = { 252, 263, 44, "-" }, [WR_FASTER] = { 388, 263, 44, "+" },
-    [WR_INSBAR] = { 84, 288, 80, "ADD BAR" }, [WR_DELBAR] = { 168, 288, 80, "CUT BAR" }, [WR_REPSTART] = { 252, 288, 44, "|:" }, [WR_REPEND] = { 300, 288, 44, ":|" },
-    [WR_VOLTA1] = { 348, 288, 44, "1." }, [WR_VOLTA2] = { 396, 288, 44, "2." }, [WR_CLEARBAR] = { 444, 288, 100, "CLEAR SIGNS" },
-    [WR_SEGNO] = { 84, 313, 72, "SEGNO" }, [WR_CODA] = { 160, 313, 60, "CODA" }, [WR_TOCODA] = { 224, 313, 84, "TO CODA" }, [WR_FINE] = { 312, 313, 60, "FINE" },
-    [WR_DC] = { 376, 313, 52, "D.C." }, [WR_DS] = { 432, 313, 52, "D.S." },
-    [WR_RIT] = { 84, 338, 80, "RIT." }, [WR_ACCEL] = { 168, 338, 80, "ACCEL." },
-    [WR_FERMATA] = { 84, 363, 88, "FERMATA" }, [WR_TRILL] = { 176, 363, 60, "TRILL" }, [WR_MORDENT] = { 240, 363, 88, "MORDENT" }, [WR_GRACE] = { 332, 363, 72, "GRACE" },
-    [WR_SLUR] = { 84, 388, 72, "SLUR" }, [WR_CRESC] = { 160, 388, 80, "CRESC. <" }, [WR_DIM] = { 244, 388, 80, "DIM. >" },
-    [WR_TRDOWN] = { 84, 413, 100, "ALL SEMI -" }, [WR_TRUP] = { 188, 413, 100, "ALL SEMI +" }, [WR_TROCTDOWN] = { 292, 413, 100, "ALL OCT -" }, [WR_TROCTUP] = { 396, 413, 100, "ALL OCT +" },
-    [WR_NEW] = { 84, 438, 112, "NEW" }, [WR_FROM] = { 200, 438, 196, "EDIT CURRENT SONG" },
-    [WR_TEXT] = { 84, 463, 220, "" }, [WR_LYRICS] = { 308, 463, 72, "LYRICS" }, [WR_CHORDS] = { 384, 463, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 463, 84, "NO TEXT" },
-    [WR_NAME] = { 84, 488, 312, "" }, [WR_SAVE] = { 400, 488, 70, "SAVE" }, [WR_XML] = { 474, 488, 70, "XML" },
+    [WR_DELETE] = { 84, 138, 80, "DELETE" }, [WR_UNDO] = { 168, 138, 80, "UNDO" }, [WR_REDO] = { 252, 138, 80, "REDO" },
+    [WR_COPY] = { 84, 163, 80, "COPY" }, [WR_CUT] = { 168, 163, 80, "CUT" }, [WR_PASTE] = { 252, 163, 80, "PASTE" }, [WR_ALL] = { 336, 163, 80, "ALL" },
+    [WR_UP] = { 84, 188, 80, "SEMI UP" }, [WR_DOWN] = { 168, 188, 80, "SEMI DOWN" }, [WR_OCTUP] = { 252, 188, 80, "OCT UP" }, [WR_OCTDOWN] = { 336, 188, 80, "OCT DOWN" },
+    [WR_KEYFLAT] = { 84, 213, 44, "-" }, [WR_KEYNAME] = { 132, 213, 232, "" }, [WR_KEYSHARP] = { 368, 213, 44, "+" },
+    [WR_PP] = { 84, 238, 56, "pp" }, [WR_P] = { 144, 238, 56, "p" }, [WR_MP] = { 204, 238, 56, "mp" }, [WR_MF] = { 264, 238, 56, "mf" },
+    [WR_F] = { 324, 238, 56, "f" }, [WR_FF] = { 384, 238, 56, "ff" },
+    [WR_STACC] = { 84, 263, 96, "STACCATO" }, [WR_ACCENT] = { 184, 263, 80, "ACCENT" }, [WR_ZOOMOUT] = { 350, 263, 44, "-" }, [WR_ZOOMIN] = { 456, 263, 44, "+" },
+    [WR_METER] = { 84, 288, 80, "" }, [WR_SLOWER] = { 252, 288, 44, "-" }, [WR_FASTER] = { 388, 288, 44, "+" },
+    [WR_INSBAR] = { 84, 313, 80, "ADD BAR" }, [WR_DELBAR] = { 168, 313, 80, "CUT BAR" }, [WR_REPSTART] = { 252, 313, 44, "|:" }, [WR_REPEND] = { 300, 313, 44, ":|" },
+    [WR_VOLTA1] = { 348, 313, 44, "1." }, [WR_VOLTA2] = { 396, 313, 44, "2." }, [WR_CLEARBAR] = { 444, 313, 100, "CLEAR SIGNS" },
+    [WR_SEGNO] = { 84, 338, 72, "SEGNO" }, [WR_CODA] = { 160, 338, 60, "CODA" }, [WR_TOCODA] = { 224, 338, 84, "TO CODA" }, [WR_FINE] = { 312, 338, 60, "FINE" },
+    [WR_DC] = { 376, 338, 52, "D.C." }, [WR_DS] = { 432, 338, 52, "D.S." },
+    [WR_RIT] = { 84, 363, 80, "RIT." }, [WR_ACCEL] = { 168, 363, 80, "ACCEL." },
+    [WR_FERMATA] = { 84, 388, 88, "FERMATA" }, [WR_TRILL] = { 176, 388, 60, "TRILL" }, [WR_MORDENT] = { 240, 388, 88, "MORDENT" }, [WR_GRACE] = { 332, 388, 72, "GRACE" },
+    [WR_SLUR] = { 84, 413, 72, "SLUR" }, [WR_CRESC] = { 160, 413, 80, "CRESC. <" }, [WR_DIM] = { 244, 413, 80, "DIM. >" },
+    [WR_TRDOWN] = { 84, 438, 100, "ALL SEMI -" }, [WR_TRUP] = { 188, 438, 100, "ALL SEMI +" }, [WR_TROCTDOWN] = { 292, 438, 100, "ALL OCT -" }, [WR_TROCTUP] = { 396, 438, 100, "ALL OCT +" },
+    [WR_NEW] = { 84, 463, 112, "NEW" }, [WR_FROM] = { 200, 463, 196, "EDIT CURRENT SONG" },
+    [WR_TEXT] = { 84, 488, 220, "" }, [WR_LYRICS] = { 308, 488, 72, "LYRICS" }, [WR_CHORDS] = { 384, 488, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 488, 84, "NO TEXT" },
+    [WR_NAME] = { 84, 513, 312, "" }, [WR_SAVE] = { 400, 513, 70, "SAVE" }, [WR_XML] = { 474, 513, 70, "XML" },
     [WR_PART] = { 84, 88, 84, "" }, [WR_SOUNDPREV] = { 172, 88, 44, "<" }, [WR_SOUND] = { 220, 88, 264, "" }, [WR_SOUNDNEXT] = { 488, 88, 44, ">" },
+    [WR_VOLM] = { 84, 113, 36, "-" }, [WR_VOL] = { 124, 113, 84, "" }, [WR_VOLP] = { 212, 113, 36, "+" },
+    [WR_PANL] = { 260, 113, 36, "<" }, [WR_PAN] = { 300, 113, 84, "" }, [WR_PANR] = { 388, 113, 36, ">" }, [WR_PCH] = { 436, 113, 108, "SOUND CHANGE" },
     [WR_CLOSE] = { 0, FOOT, 88, "Close" },
 };
 #define ROW_H 22
@@ -208,7 +210,10 @@ const char *writer_tip(int id)
         [WR_LYRICS] = "The words go under the notes, one to each place a note starts, from the blue line",
         [WR_CHORDS] = "The chord names go over the bars, one to a bar, from the bar of the blue line",
         [WR_NOTEXT] = "Take away the words and chords of the selection (all of them if nothing is selected)",
-        [WR_PART] = "The part the notes are written in: each part has its own sound and colour (press for the next). With notes selected they move to it", [WR_SOUNDPREV] = "The previous sound for this part", [WR_SOUNDNEXT] = "The next sound for this part", [WR_SOUND] = "The sound of this part: the one chosen on the keyboard, or one of General MIDI (needs a SoundFont to be heard)",
+        [WR_PART] = "The part the notes are written in: each part has its own sound and colour (press for the next). With notes selected they move to it", [WR_SOUNDPREV] = "The previous sound for this part", [WR_SOUNDNEXT] = "The next sound for this part",
+        [WR_VOLM] = "The part's volume down", [WR_VOLP] = "The part's volume up", [WR_VOL] = "How loud this part is next to the others (press for full)",
+        [WR_PANL] = "Move the part to the left speaker", [WR_PANR] = "Move the part to the right speaker", [WR_PAN] = "Where the part is between the speakers (press for the centre)",
+        [WR_PCH] = "Change the sound of this part from the blue line on (it goes on until the next change); press again to take the change away. While the line is on a change, the sound arrows change it", [WR_SOUND] = "The sound of this part: the one chosen on the keyboard, or one of General MIDI (needs a SoundFont to be heard)",
         [WR_NAME] = "The piece's name", [WR_SAVE] = "Save as a MIDI file (Ctrl+S)", [WR_XML] = "Export as MusicXML for notation programs", [WR_CLOSE] = "Close this card",
     };
     return id >= 0 && id < WR_COUNT ? tips[id] : NULL;
@@ -217,11 +222,16 @@ const char *writer_tip(int id)
 void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover, bool tip)
 {
     wlwin_round_fill(w, c->x + c->w / 2 - 24, c->y + c->h - 6, 48, 3, 1, lm_theme.text_dim);          /* the grip of the lower edge */
-    static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "BARS", "JUMPS", "TEMPO", "SYMBOLS", "SPANS", "TRANSPOSE", "PIECE", "TEXT", "NAME" };
+    static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "MIX", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "BARS", "JUMPS", "TEMPO", "SYMBOLS", "SPANS", "TRANSPOSE", "PIECE", "TEXT", "NAME" };
     for (int i = g_scroll; i < g_scroll + g_vis; i++)
         wlwin_text_sized(w, c->x + 16, row_y(c, i) + 5, rows[i], 0.8, false, lm_theme.text_dim, 70);
     static const char *const hands[4] = { "HAND: AUTO", "HAND: RIGHT", "HAND: LEFT", "PEDAL STAFF" };
-    char meter[12], s[64], snap[24], partname[16], voicename[12];
+    char meter[12], s[64], snap[24], partname[16], voicename[12], volname[16], panname[16];
+    snprintf(volname, sizeof(volname), "VOLUME %d", v->vol);
+    if (v->pan)
+        snprintf(panname, sizeof(panname), "PAN %c%d", v->pan < 0 ? 'L' : 'R', v->pan < 0 ? -v->pan : v->pan);
+    else
+        snprintf(panname, sizeof(panname), "PAN CENTRE");
     snprintf(voicename, sizeof(voicename), "VOICE %d", (v->voice & 3) + 1);
     snprintf(partname, sizeof(partname), "PART %d", (v->part & 7) + 1);
     snprintf(snap, sizeof(snap), "SNAP %s", v->snap ? v->snap : "");
@@ -236,12 +246,12 @@ void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_v
                 snprintf(sig, sizeof(sig), "%d %s", n, v->key > 0 ? (n == 1 ? "sharp" : "sharps") : (n == 1 ? "flat" : "flats"));
             snprintf(key, sizeof(key), "%s  %s", score_key_name(v->key, keyname, sizeof(keyname)), n ? sig : "no signs");
         }
-        const char *label = i == WR_HAND ? hands[v->hand] : i == WR_VOICE ? voicename : i == WR_PART ? partname : i == WR_SOUND ? v->sound : i == WR_SNAP ? snap : i == WR_PLAY && v->playing ? "STOP" : i == WR_METER ? meter : i == WR_KEYNAME ? key :
+        const char *label = i == WR_HAND ? hands[v->hand] : i == WR_VOICE ? voicename : i == WR_PART ? partname : i == WR_SOUND ? v->sound : i == WR_VOL ? volname : i == WR_PAN ? panname : i == WR_SNAP ? snap : i == WR_PLAY && v->playing ? "STOP" : i == WR_METER ? meter : i == WR_KEYNAME ? key :
                             i == WR_NATURAL && v->accidental == 0 && v->key ? "IN KEY" : box[i].label;
         bool on = (i >= WR_LEN1 && i <= WR_LEN16 && i - WR_LEN1 == v->len) || (i == WR_DOT && v->dot) || (i == WR_VOICE && v->voice) || (i == WR_REC && v->rec) || (i == WR_NATURAL && (v->accidental == 0 || v->accidental == 2)) ||
                   (i >= WR_PP && i <= WR_FF && score_dynamic(v->vel) == i - WR_PP) ||
                   (i == WR_TRIP && (v->art & SCORE_TRIPLET)) || (i == WR_STACC && (v->art & SCORE_STACCATO)) || (i == WR_ACCENT && (v->art & SCORE_ACCENT)) ||
-                  (i == WR_SHARP && v->accidental == 1) || (i == WR_FLAT && v->accidental < 0) || (i == WR_PLAY && v->playing);
+                  (i == WR_SHARP && v->accidental == 1) || (i == WR_FLAT && v->accidental < 0) || (i == WR_PLAY && v->playing) || (i == WR_PCH && v->change);
         pill(w, c, i, label, on, hover == i);
         if (i == WR_PART) {                                     /* the part's colour */
             int bx, by;

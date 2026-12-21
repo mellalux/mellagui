@@ -47,6 +47,8 @@ struct page {
 
 static int g_pedal;                     /* the writer shows a third staff, for the pedal */
 void staff_write_pedal(bool on) { g_pedal = on; }
+static const char (*g_sound_names)[24];
+void staff_write_sounds(const char (*names)[24]) { g_sound_names = names; }
 static int hand_idx(int hand) { return hand == HAND_LEFT ? 1 : hand == HAND_PEDAL ? 2 : 0; }
 static int staff_base(const struct page *p, int st) { return st == 2 ? p->pedal : st == 1 ? p->bass : p->treble; }
 static int lowest(const struct page *p) { return p->pedal ? p->pedal : p->bass; }
@@ -920,6 +922,13 @@ void staff_write_paint(struct wlwin *w, int top, int bottom, const struct score 
         }
     }
     (void)last_x;
+    for (int i = 0; i < s->npch && g_sound_names; i++) {            /* a part changes its sound: its name, in the part's colour, under the staves */
+        int x = now + (int)(s->pch[i].tick * ppt) - scroll - (int)(1.2 * p.s);
+        char t[32];
+        snprintf(t, sizeof(t), "> %s", g_sound_names[i]);
+        if (x > left - 80 && x < w->bw - 12)
+            wlwin_text_sized(w, x + 3, lowest(&p) + (int)(1.6 * p.s), t, 0.85, true, song_colour(s->pch[i].part, false), 150);
+    }
     for (int i = 0; i < s->nmark; i++) {                            /* repeat signs and endings */
         const struct score_mark *k = &s->mark[i];
         int x = now + (int)(k->tick * ppt) - scroll - (int)(1.2 * p.s);

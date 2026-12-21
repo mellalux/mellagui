@@ -35603,6 +35603,22 @@ class TestSynth(Base):
         self.line('write', 'part=1 prog=1 ')
         on_card('wpart')
         self.line('write', 'part=2 prog=255 ')
+        on_card('wvolm')                                            # the part's loudness and place, one step at a time
+        on_card('wvolm')
+        self.line('write', 'vol=80 ')
+        on_card('wvol')
+        self.line('write', 'vol=100 ')
+        on_card('wpanl')
+        on_card('wpanl')
+        self.line('write', 'pan=-50 ')
+        on_card('wpanr')
+        on_card('wpan')
+        self.line('write', 'pan=0 ')
+        on_card('wundo')
+        self.line('write', 'pan=-25 ')                               # (undo takes the centring back)
+        on_card('wpan')
+        on_card('wpch')                                             # a sound change needs a place after the start
+        self.line('write', 'pch=0 ')
         on_card('wsoundprev')                                       # backwards from the keyboard's sound: a drum kit
         self.line('write', 'part=2 prog=254 ')
         on_card('wsound')
@@ -35681,6 +35697,13 @@ class TestSynth(Base):
         self.line('write', 'chg=2 ')
         on_card('wundo')
         self.line('write', 'chg=0 ')
+        on_card('wpch')                                             # a sound change here (the line is past the start)
+        self.line('write', 'pch=1 ')
+        on_card('wpch')                                             # ... taken away by the same button
+        self.line('write', 'pch=0 ')
+        on_card('wpch')
+        on_card('wundo')
+        self.line('write', 'pch=0 ')
         for want in (1, 2, 3, 0):                                   # the hand: right, left, the third staff (the pedal), and by the pitch again
             on_card('whand')
             self.line('write', 'hand=%d ' % want)

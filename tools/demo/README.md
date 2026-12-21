@@ -52,3 +52,15 @@ screen's host name (bottom left) is covered by a box; the terminal's prompt show
 `build/demo/gui-for-kids-en.mp4` and `-et.mp4` (about 8 min). `tom.py SCENE...` records only those scenes again, `tom.py join [en|et]`
 only joins. Weather, date, feeder, vacuum, mail and camera are stand-ins. Some scenes wait for what the cat decides to do, so their length
 varies; look at the clip after recording.
+
+## The video of the synth
+
+`python3 tools/demo/synth.py` (build with `make` first; `ffmpeg`, `pactl` as above) records five scenes of `mellagui-synth` in headless sessions of their own, with the program's real sound
+(from a null sink of its own, `$SYNTH_SINK`, default `mgdemo_synth`), and joins them with captions into `build/demo/mellagui-synth-demo-en.mp4` and `-et.mp4` (about 6 min, 1280 x 720).
+Scenes: `play` (keys, mouse, sound groups, octaves, volume, reverb, sustain), `lab` (the Sound Lab), `learn` (a song: LISTEN, WAIT, PLAY, staff, hands, tempo, loop, metronome, help),
+`write` (the note writer: lengths, key, dynamics, triplets, staccato, fermata / trill / mordent / grace, repeats, meter and tempo changes, D.C. / Fine, slurs and hairpins, transpose,
+voices, parts and sounds, a drum kit, mix, a sound change, the pedal staff, lyrics, playing it with BAND, saving MIDI and MusicXML), `record` (playing notes in with a count-in).
+`synth.py SCENE...` records only those, `synth.py join [en|et]` only joins, `synth.py --shots SCENE` makes no video, only a picture at every caption (`build/demo/synth-shots/`).
+The program's own dump (`MELLAGUI_SYNTH_DUMP`) gives the coordinates; the Write card is a window of its own that the compositor moves, so `Scene.card_delta` adds how far it was dragged
+(the card is dragged down over the keyboard so that the staff stays in sight, and shows 5 rows through `writer_rows = 5` in a synth.conf of the run's own). The dock is switched off
+(a `--config` with `[dock] enabled = false`) because it would cover the keys. The sound of the written piece depends on a SoundFont (FluidR3_GM is looked for in the usual places).

@@ -114,6 +114,7 @@ struct app {
     bool writing;                   /* notes are being written: the staff takes them, the tools float */
     struct score score;             /* (with the lock held: keys of a MIDI keyboard come on the audio thread) */
     int w_len, w_dot, w_acc, w_hand;            /* the tools */
+    int w_drop;                                 /* 1 + the part square the pointer is over while a note or a selection is carried (0: none) */
     int w_pk_note;                              /* the note of the sound chooser's preview that sounds (0: none) */
     bool w_editing;                             /* the pitch being pulled is that of a note that was there: it is put back with what it had */
     struct score_note w_edit;
@@ -850,6 +851,7 @@ static void paint_words(struct app *a);
 static bool words_pointer(struct app *a, uint32_t op, const union lm_arg *args);
 static int words_collect(const struct song *s, int *idx, int max);
 
+static struct rect part_drop(const struct app *a, int i);
 static struct rect key_rect(const struct app *a, int note)
 {
     const int whites = whites_below(NOTE_HI + 1);
@@ -1605,7 +1607,7 @@ static const char *const HP_WRITE[] = {
     "# Putting notes in",
     "- Press computer keys or the keys of a MIDI keyboard. Keys pressed together make a chord. Each note is put where the blue line stands, and the line moves on by the length of the note.",
     "- Or click on the staff: the note sounds. Keep the button down and move up or down to find another note; each one you pass is heard. The note is written when you let go.",
-    "- The left button on a note takes it up: pull it up or down for another pitch (each one is heard) and sideways to move it in time (a sixteenth at a time), and let go; a click that moves nothing selects the note (and what starts with it), then DELETE, SEMI UP, SLUR and the rest work on it, and PART gives it to the next part; pulling a note over to the other staff gives it the other hand; with Ctrl pull its end for another length; with notes selected a pull on one of them carries them all. The right button on a note takes it away.",
+    "- The left button on a note takes it up: pull it up or down for another pitch (each one is heard) and sideways to move it in time (a sixteenth at a time), and let go; a click that moves nothing selects the note (and what starts with it), then DELETE, SEMI UP, SLUR and the rest work on it, and PART gives it to the next part; pulling a note over to the other staff gives it the other hand; while a note (a new one too) or a selection is held eight squares show at the right edge of the staff, and letting go on one gives it to that part (and changes nothing else); with Ctrl pull its end for another length; with notes selected a pull on one of them carries them all. The right button on a note takes it away.",
     "",
     "# The tools",
     "|PART and its sound|A piece can have up to eight parts, each with a sound of its own and a colour (the first keeps the colours of the hands). PART n picks the part the next notes are written in; with notes selected they move to it. The arrows beside the sound's name choose its sound: the keyboard's own, or one of the 128 of General MIDI. A part with a sound is heard with it when BAND is on and a SoundFont is there, and the MIDI file keeps it (one channel for each part, with its program), so the sounds and colours come back when the file is opened. An opened file also brings back each channel's volume and pan, its changes of sound (as sound changes), the changes of meter and tempo at bar lines (a tempo that moves inside a bar is rounded to the bar), the pedal track and the drums.",
@@ -1874,6 +1876,15 @@ static void paint_write(struct app *a, int top, int bottom)
         to = a->mv_to + a->mv_dt;
     }
     staff_write_paint(w, top, bottom - wlsbar_w(), &a->score, a->w_scroll, playing, from, to, a->w_pitch ? &a->w_ghost : NULL);
+    if (a->w_move || a->w_pitch)                       /* the part squares: let go on one and the note goes to that part */
+        for (int i = 0; i < SCORE_PARTS; i++) {
+            struct rect r = part_drop(a, i);
+            uint32_t c = i ? song_colour(i, 0) : 0x2f6fe0u;
+            char num[2] = { (char)('1' + i), 0 };
+            wlwin_round_fill(w, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 7, a->w_drop == i + 1 ? 0xffffffu : lm_theme.background);
+            wlwin_round_fill(w, r.x, r.y, r.w, r.h, 6, c);
+            wlwin_text(w, r.x + (r.w - lm_font_text_width(num)) / 2, r.y + (r.h - LM_FONT_H) / 2, num, 1, 0xffffffu, r.w);
+        }
     wlwin_fill(w, 0, bar.y, w->bw, bar.h, lm_theme.background);
     wlsbar_h_paint(w, &bar, a->w_grab >= 0);
 }
@@ -2386,6 +2397,10 @@ static void paint(struct wlwin *w)
                     x = r.x + r.w / 2, y = r.y + r.h / 2;
                 }
                 fprintf(f, "%s %d %d\n", at[i].name, x, y);
+            }
+            for (int i = 0; i < SCORE_PARTS; i++) {          /* the part squares (they show only while a note is carried) */
+                struct rect r = part_drop(a, i);
+                fprintf(f, "wdrop%d %d %d\n", i, r.x + r.w / 2, r.y + r.h / 2);
             }
             if (a->w_pick) {                                /* the sound chooser's choices */
                 for (int i = 0; i <= 18; i++) {
@@ -3261,20 +3276,27 @@ static void pitch_end(struct app *a)
         a->down[a->w_ghost.note] &= (uint8_t)~SRC_MOUSE;
         if (!a->down[a->w_ghost.note])
             synth_note_off(a->synth, a->w_ghost.note);
+        if (a->w_drop)                                      /* let go on a part square: the note is where it was taken (or written), only its part is the square's */
+            a->w_ghost = a->w_edit;
         if (!a->w_editing)
             score_snapshot(&a->score);
-        if (score_add(&a->score, a->w_ghost.tick, a->w_ghost.len, a->w_ghost.note, a->w_ghost.hand, a->w_ghost.flat)) {
+        int keep_part = a->score.part;
+        if (!a->w_editing && a->w_drop)
+            a->score.part = a->w_drop - 1;
+        bool added = score_add(&a->score, a->w_ghost.tick, a->w_ghost.len, a->w_ghost.note, a->w_ghost.hand, a->w_ghost.flat);
+        a->score.part = keep_part;
+        if (added) {
             a->score.cursor = a->w_ghost.tick + a->w_ghost.len;
             for (int i = 0; a->w_editing && i < a->score.count; i++) {      /* what the note had: strength, signs, voice, part */
                 struct score_note *n = &a->score.n[i];
                 if (n->tick == a->w_ghost.tick && n->note == a->w_ghost.note && n->hand == a->w_ghost.hand) {
-                    n->vel = a->w_edit.vel, n->art = a->w_edit.art, n->voice = a->w_edit.voice, n->part = a->w_edit.part;
+                    n->vel = a->w_edit.vel, n->art = a->w_edit.art, n->voice = a->w_edit.voice, n->part = (uint8_t)(a->w_drop ? a->w_drop - 1 : a->w_edit.part);
                     break;
                 }
             }
             if (a->w_editing) {
                 a->score.cursor = a->w_edit_cursor;
-                if (a->w_ghost.tick == a->w_edit.tick && a->w_ghost.note == a->w_edit.note) {      /* a click that moved nothing: the note is selected */
+                if (!a->w_drop && a->w_ghost.tick == a->w_edit.tick && a->w_ghost.note == a->w_edit.note) {      /* a click that moved nothing: the note is selected */
                     a->w_anchor = a->w_edit.tick;
                     a->score.cursor = a->w_edit.tick + a->w_edit.len;
                 }
@@ -3283,12 +3305,29 @@ static void pitch_end(struct app *a)
         a->w_seen = a->score.cursor;
     }
     a->w_editing = false;
+    a->w_drop = 0;
     a->w_pitch = false;
     pthread_mutex_unlock(&a->lock);
     a->win.redraw = true;
 }
 
 /* a press on the staff: writes a note there, or takes away the one that is (the right button only takes away) */
+/* the squares at the right edge of the staff that a carried note can be let go on: the part of the note is that of the square */
+static struct rect part_drop(const struct app *a, int i)
+{
+    return (struct rect){ a->win.bw - 40, panel_h(a) + 12 + i * 30, 32, 26 };
+}
+
+static int part_drop_at(const struct app *a, int x, int y)
+{
+    for (int i = 0; i < SCORE_PARTS; i++) {
+        struct rect r = part_drop(a, i);
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            return i + 1;
+    }
+    return 0;
+}
+
 /* the note whose head is at this place of the staff (an index), or -1 */
 static int write_head_at(const struct app *a, double at, int note, int hand)
 {
@@ -3356,6 +3395,7 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
         a->w_pitch = true;                                  /* it is written when the button is let go */
         a->w_ghost = (struct score_note){ tick, (int16_t)len, 0, (uint8_t)pen_hand(a, hand), 0, 0, 0, 0, (uint8_t)a->score.part };
         write_pitch(a, note);
+        a->w_edit = a->w_ghost;                              /* (where it goes if it is let go on a part square) */
     }
     pthread_mutex_unlock(&a->lock);
 }
@@ -3383,13 +3423,19 @@ static void move_end(struct app *a)
     pthread_mutex_lock(&a->lock);
     struct score *s = &a->score;
     bool fits = true;
+    if (a->w_drop) {                                        /* let go on a part square: the notes stay where they were and go to that part */
+        a->mv_dt = 0;
+        a->mv_semis = 0;
+        for (int i = 0; i < a->mv_clip.count; i++)
+            a->mv_clip.n[i].part = (uint8_t)(a->w_drop - 1);
+    }
     for (int i = 0; i < a->mv_clip.count; i++) {
         int note = a->mv_clip.n[i].note + a->mv_semis;
         fits = fits && note >= 21 && note <= 108;
     }
     if (!fits) {
         snprintf(a->w_msg, sizeof(a->w_msg), "That would leave the keyboard");
-    } else if (a->mv_dt || a->mv_semis) {
+    } else if (a->mv_dt || a->mv_semis || a->w_drop) {
         score_snapshot(s);
         score_erase(s, a->mv_from, a->mv_to);
         for (int i = 0; i < a->mv_clip.count; i++)
@@ -3403,6 +3449,7 @@ static void move_end(struct app *a)
     free(a->mv_clip.n);
     a->mv_clip = (struct score_clip){ 0 };
     a->w_move = false;
+    a->w_drop = 0;
     pthread_mutex_unlock(&a->lock);
     a->win.redraw = true;
 }
@@ -3444,6 +3491,15 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
                 a->win.redraw = true;
             }
             return true;
+        }
+        if (a->w_move || a->w_pitch) {
+            int drop = part_drop_at(a, (int)a->px, (int)a->py);
+            if (drop != a->w_drop) {
+                a->w_drop = drop;
+                a->win.redraw = true;
+            }
+            if (drop)
+                return true;                                /* (over a part square the note stays as it was) */
         }
         if (a->w_move) {                                    /* the carried notes: a step of a sixteenth in time, a line or space up or down */
             double at;

@@ -35592,8 +35592,9 @@ class TestSynth(Base):
         self.line('write', 'zoom=100 ')
         on_card('wvoice')
         self.line('write', 'voice=1 ')
-        on_card('wvoice')
-        self.line('write', 'voice=0 ')
+        for want in (2, 3, 0):                                      # four voices to a hand, round again
+            on_card('wvoice')
+            self.line('write', 'voice=%d ' % want)
         on_card('wpart')                                            # a part of its own, with a sound of its own
         self.line('write', 'part=1 prog=255 ')
         on_card('wsoundnext')
@@ -35601,6 +35602,10 @@ class TestSynth(Base):
         on_card('wsoundnext')
         self.line('write', 'part=1 prog=1 ')
         on_card('wpart')
+        self.line('write', 'part=2 prog=255 ')
+        on_card('wsoundprev')                                       # backwards from the keyboard's sound: a drum kit
+        self.line('write', 'part=2 prog=254 ')
+        on_card('wsound')
         self.line('write', 'part=2 prog=255 ')
         for _ in range(6):
             on_card('wpart')                                        # round to the first again
@@ -35667,12 +35672,35 @@ class TestSynth(Base):
         on_card('wtrdown')
         on_card('wend')
         self.line('write', 'notes=4 cursor=192 ')
+        on_card('wfine')                                            # jumps, glides and symbols
+        on_card('wdc')
+        self.line('write', 'marks=2 ')
+        on_card('wclearbar')
+        self.line('write', 'marks=0 ')
+        on_card('writ')                                             # a glide: a change here and one two bars on
+        self.line('write', 'chg=2 ')
+        on_card('wundo')
+        self.line('write', 'chg=0 ')
+        for want in (1, 2, 3, 0):                                   # the hand: right, left, the third staff (the pedal), and by the pitch again
+            on_card('whand')
+            self.line('write', 'hand=%d ' % want)
+        on_card('wfermata')
+        self.line('write', 'art=8 ')
+        on_card('wfermata')
+        on_card('wtrill')
+        self.line('write', 'art=16 ')
+        on_card('wmordent')
+        self.line('write', 'art=32 ')
+        on_card('wmordent')
+        on_card('wgrace')
+        self.line('write', 'art=64 ')
+        on_card('wgrace')
+        self.line('write', 'art=0 ')
         before = int(re.search(r'notes=(\d+)', self.line('write', 'notes=')).group(1))
         on_card('wsnap')                                            # the grid of a recording: 1/8 now
         self.line('write', 'snap=24 ')
-        on_card('wsnap')
-        on_card('wsnap')
-        on_card('wsnap')
+        for _ in range(5):                                          # 1/16, 1/8T, 1/4T, 1/16T, and round to 1/4
+            on_card('wsnap')
         self.line('write', 'snap=48 ')
         on_card('wrec')                                             # a bar of clicks, then what is played goes on the staff
         self.line('write', 'rec=1 ')

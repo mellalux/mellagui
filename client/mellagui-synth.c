@@ -126,6 +126,9 @@ struct app {
     int mv_semis, mv_note0;
     double mv_at0;
     struct score_clip mv_clip;
+    int w_vis, w_size_y, w_size_vis;                /* the rows of the writer card shown (the user pulls its lower edge); where a pull started */
+    bool w_size;
+    int w_last_h;
     int w_scroll, w_grab, w_hover, w_mode, w_zoom, w_stretch;      /* w_zoom: an index of zoom_levels; w_stretch: 1 + the note whose end is being pulled */      /* w_mode: the lesson's mode before */
     int32_t w_seen;                             /* the cursor last scrolled to */
     bool helping;                               /* the help card is open */
@@ -151,6 +154,7 @@ struct app {
     uint8_t rec_vel[128];
     bool click_first;
     bool tempo_focus;               /* - and + change the tempo; else what the display lists (voices or songs) */
+    int seek_grab;                  /* the song position bar under the notes: where its thumb is held (-1 = it is not) */
     int song_top, song_grab;        /* the song list: its first line, where the scroll bar's thumb is held (-1 = it is not) */
     int view, cat;                  /* what the display lists: the voices of group `cat`, or the songs */
     int last[CATS];                 /* the voice last chosen in each group */
@@ -208,8 +212,14 @@ static int write_grid(int len)
     return grid < 8 ? 8 : grid;
 }
 
-static const int rec_grids[4] = { 48, 24, 12, 16 };
-static const char *const rec_grid_names[4] = { "1/4", "1/8", "1/16", "1/8T" };
+static const int rec_grids[6] = { 48, 24, 12, 16, 32, 8 };
+static const char *const rec_grid_names[6] = { "1/4", "1/8", "1/16", "1/8T", "1/4T", "1/16T" };
+
+/* the hand a note is written in: the one chosen (AUTO: the one the pitch asks for) */
+static int pen_hand(const struct app *a, int automatic)
+{
+    return a->w_hand == 1 ? HAND_RIGHT : a->w_hand == 2 ? HAND_LEFT : a->w_hand == 3 ? HAND_PEDAL : automatic;
+}
 
 /* a recording keeps the tempo and the bar of the place it starts at */
 static int rec_bpm(const struct app *a) { return score_bpm_at(&a->score, a->rec_from); }
@@ -236,8 +246,8 @@ static void rec_note(struct app *a, int note, int64_t now)
     int keep_vel = a->score.vel, keep_art = a->score.art;
     a->score.vel = a->rec_vel[note] ? a->rec_vel[note] : SCORE_MF;
     a->score.art = (qs % 12 || len % 12) ? SCORE_TRIPLET : 0;
-    int hand = a->w_hand ? a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT : note < 60 ? HAND_LEFT : HAND_RIGHT;
-    if (score_add(&a->score, a->rec_from + qs, a->score.art & SCORE_TRIPLET ? len * 2 / 3 : len, note, hand, a->score.key < 0 && a->w_acc >= 0) && a->rec_from + qs + len > a->rec_last)
+    int hand = pen_hand(a, note < 60 ? HAND_LEFT : HAND_RIGHT);
+    if (score_add(&a->score, a->rec_from + qs, len, note, hand, a->score.key < 0 && a->w_acc >= 0) && a->rec_from + qs + len > a->rec_last)
         a->rec_last = a->rec_from + qs + len;
     a->score.vel = keep_vel;
     a->score.art = keep_art;
@@ -262,8 +272,9 @@ static void write_key(struct app *a, int note)
     if (!a->w_chord)
         score_snapshot(&a->score);
     a->w_anchor = -1;
-    int hand = a->w_hand ? a->w_hand - 1 == 0 ? HAND_RIGHT : HAND_LEFT : note < 60 ? HAND_LEFT : HAND_RIGHT;
-    if (score_add(&a->score, a->score.cursor, write_len(a), note, hand, a->w_acc < 0 || (a->w_acc == 0 && a->score.key < 0)))
+    int hand = pen_hand(a, note < 60 ? HAND_LEFT : HAND_RIGHT);
+    bool grace = a->score.art & SCORE_GRACE;                /* a grace note takes no time: the blue line stays */
+    if (score_add(&a->score, a->score.cursor, grace ? 12 : write_len(a), note, hand, a->w_acc < 0 || (a->w_acc == 0 && a->score.key < 0)) && !grace)
         a->w_chord = true;
 }
 
@@ -274,7 +285,9 @@ static void press(struct app *a, int note, int velocity, int src)
     a->down[note] |= (uint8_t)src;
     bool stand_in = src == SRC_SONG && drumming(a);          /* a tune is not played on drums */
     int cp = src == SRC_SONG ? a->cur_prog : a->writing && a->score.prog[a->score.part] < 128 && a->font && sf2_preset_name(a->font, a->score.prog[a->score.part]) ? a->score.prog[a->score.part] : -1;
-    if (cp >= 0)
+    if (src != SRC_SONG && a->writing && a->score.prog[a->score.part] == SCORE_DRUMS)
+        synth_drum(a->synth, note, velocity);                   /* a drum part: the keys are drums */
+    else if (cp >= 0)
         synth_note_on_program(a->synth, note, velocity, cp);
     else if (stand_in) {
         synth_set_instrument(a->synth, SYNTH_EPIANO);
@@ -668,7 +681,9 @@ static void conf_load(struct app *a)
         } else if (conf_patch(a, line)) {
         } else if (sscanf(line, "slot = %d", &v) == 1) {
             a->lab_slot = v >= 0 && v < SOUNDLAB_SLOTS ? v : -1;
-        } else if (sscanf(line, "staff = %d", &v) == 1)
+        } else if (sscanf(line, "writer_rows = %d", &v) == 1)
+            a->w_vis = v >= 3 && v <= WRITER_ROWS ? v : WRITER_SHOWN;
+        else if (sscanf(line, "staff = %d", &v) == 1)
             a->staff = v != 0;
         else if (sscanf(line, "bpm = %d", &v) == 1)
             a->bpm = LM_CLAMP(v, 40, 240);
@@ -697,7 +712,7 @@ static void conf_save(const struct app *a)
     if (!f)
         return;
     fprintf(f, "instrument = %d\nprogram = %d\nvolume = %d\nreverb = %d\nbase = %d\nband = %d\n", a->inst, a->program, a->volume, a->reverb, a->base, a->band);
-    fprintf(f, "bpm = %d\nstaff = %d\nslot = %d\n", a->bpm, a->staff, a->lab_slot);
+    fprintf(f, "bpm = %d\nstaff = %d\nslot = %d\nwriter_rows = %d\n", a->bpm, a->staff, a->lab_slot, a->w_vis ? a->w_vis : WRITER_SHOWN);
     for (int i = -1; i < SOUNDLAB_SLOTS; i++) {             /* the working sound and the saved ones */
         if (i >= 0 && !a->used[i])
             continue;
@@ -1573,13 +1588,19 @@ static const char *const HP_WRITE[] = {
     "",
     "# The tools",
     "|PART and its sound|A piece can have up to eight parts, each with a sound of its own and a colour (the first keeps the colours of the hands). PART n picks the part the next notes are written in; with notes selected they move to it. The arrows beside the sound's name choose its sound: the keyboard's own, or one of the 128 of General MIDI. A part with a sound is heard with it when BAND is on and a SoundFont is there, and the MIDI file keeps it (one channel for each part, with its program), so the sounds and colours come back when the file is opened.",
-    "|VOICE|Two parts in one hand (a melody over a held note): write the upper one as VOICE 1 (stems up), then press VOICE 2 - the blue line goes back to the start of the bar - and write the lower one (stems down). With notes selected VOICE moves them to the other voice.",
+    "|VOICE|Up to four parts in one hand: write the upper one as VOICE 1 (stems up), then press VOICE - the blue line goes back to the start of the bar - and write VOICE 2 (stems down); VOICE 3 and 4 are one more of each (a head that meets another one is moved aside; no rests are drawn for the third and fourth). With notes selected VOICE moves them to the next voice. A MIDI file does not keep the voices.",
     "|REC and SNAP|REC records what you play on the computer keys, the mouse keyboard or a MIDI keyboard: a bar of clicks at the tempo of the METER row (set it first), then every note goes on the staff from the blue line, in time. SNAP is the grid the starts and ends are rounded to (1/4, 1/8, 1/16 or 1/8 triplets); choose a coarse one if you play loosely. PLAY (it reads STOP) or REC ends it and one UNDO takes the whole take back.",
     "|TEXT|Words and chord names. Type them in the TEXT field: LYRICS puts the words under the notes of the right hand from the blue line, one to each place a note starts (a dash at the end of a word is a syllable that goes on, _ skips a note); CHORDS puts the names over the bars, one to a bar (C Am F G7). NO TEXT takes away those of the selection, or all. They are kept in the saved MIDI file (lyric events, and chords as text events starting with chord:) and in the XML, but moving, cutting or pasting notes does not move them.",
     "|LENGTH|1, 1/2, 1/4, 1/8, 1/16 and DOT (a dot makes the note half as long again). TRIPLET makes the next notes triplet notes: three of them take the time of two, and a 3 is drawn over them. Long notes that cross a bar line are shown as tied notes.",
     "|REST|Leaves a gap as long as the chosen length. Gaps are drawn as rests.",
     "|PITCH|NATURAL, SHARP or FLAT for the next note you click on the staff.",
-    "|HAND|AUTO puts notes below middle C in the left hand and the others in the right; or choose RIGHT or LEFT.",
+    "|HAND|AUTO puts notes below middle C in the left hand and the others in the right; or choose RIGHT, LEFT or PEDAL STAFF: a third staff (a bass clef) under the others, for an organ pedal. It shows while it is chosen and when the piece has notes in it; a song plays it as the left hand, MIDI keeps it as a third track and MusicXML as a third staff.",
+    "|JUMPS|SEGNO and CODA stand at the start of the bar of the blue line; FINE, D.C., D.S. and TO CODA at its end. After D.C. (back to the start) or D.S. (back to the segno) the piece is played once more without the repeats, to FINE, or to TO CODA and on from the CODA. Press again to take a sign away.",
+    "|TEMPO|RIT. and ACCEL. slow down or speed up from the bar of the blue line over two bars (the tempo at the end is a quarter lower, or a third higher: change it with - and + at that bar). The tempo glides, bar by bar, in playing and in MIDI files.",
+    "|SYMBOLS|FERMATA (a hold sign, the note sounds half as long again), TRILL (alternates with the note above), MORDENT (the note, the one below, the note) and GRACE (a small note before the beat that takes no time: the blue line does not move) work like STACCATO: for the notes written next and for the selected ones.",
+    "|SPANS|Select notes of one hand (Shift+drag), then SLUR draws a curve over them, CRESC. a hairpin that opens (they get louder) and DIM. one that closes. Press again on the same notes to take it away; with nothing selected it takes away those at the blue line.",
+    "|Part sounds|A part can be a DRUM KIT (press the sound arrows before the keyboard sound): its keys are drums, the notes are drawn with crosses, MIDI keeps them on channel 10 and an opened MIDI file brings its drums in as such a part.",
+    "|The card|The lower edge of this card has a grip: pull it to show more rows, or fewer. A tip over a button is wrapped to fit the card.",
     "|EDIT|DELETE takes away the last notes before the blue line (or the selection), UNDO and REDO go back and forth, < and > move the line.",
     "|METER|4/4, 3/4, 2/4, 6/8 or 3/8, and the tempo with - and +: from the bar of the blue line on. Put the blue line in another bar and the signature or the tempo changes there (shown in orange on the staff); notes stay where they are and are tied over the new bar lines. In the first bar it is the whole piece.",
     "|BARS|ADD BAR puts an empty bar at the blue line and moves all after it on; CUT BAR takes the bar out. |: marks where a repeated part starts and :| where it ends (the end of the bar of the blue line); 1. and 2. are the first and second ending (the first is played once, the repeat skips it). Press a sign again to take it away; CLEAR SIGNS takes away all signs and changes at this bar. PLAY, the lesson and MIDI files play the piece with its repeats; MusicXML keeps the signs.",
@@ -1633,8 +1654,8 @@ static const char *const HP_SAVE[] = {
     "What is on the staff is kept for you when you close the card or the program and is there again the next time. You do not need to save to keep it.",
     "",
     "# Not there yet",
-    "- D.C., D.S. and coda. A MIDI file has no repeat signs: it is saved as it is played; and a change of meter or tempo inside an opened MIDI file is not read, only the first. Only two voices a hand, and a MIDI file does not keep them (it plays, but the voices are one); the parts and their sounds it does keep.",
-    "- A MIDI file knows nothing of spelling, triplets or marks. When one is opened its key signature and strengths are read and the flats follow the key, but a staccato shows as a short note and a triplet as sixteenths.",
+    "- A MIDI file has no repeat signs or jumps: it is saved as it is played; and a change of meter or tempo inside an opened MIDI file is not read, only the first. Slurs, hairpins, fermatas and the other signs are in MusicXML; MIDI keeps what they sound like (a trill is quick notes), not the signs. A drum part is exported to MusicXML as ordinary notes. The pedal staff is not read back from MIDI (it comes back as the left hand).",
+    "- A MIDI file knows nothing of spelling, triplets or marks. When one is opened its key signature and strengths are read and the flats follow the key, but a staccato shows as a short note and a triplet as sixteenths. A triplet can be written in any length (and recorded as 1/4T, 1/8T or 1/16T).",
     "- Nothing is printed: use XML and a notation program for that.",
 };
 
@@ -1798,6 +1819,10 @@ static void paint_write(struct app *a, int top, int bottom)
 {
     struct wlwin *w = &a->win;
     const struct lesson *l = &a->lesson;
+    bool pedal = a->w_hand == 3;                    /* the third staff shows when it is chosen, or when a piece has notes for it */
+    for (int i = 0; i < a->score.count && !pedal; i++)
+        pedal = a->score.n[i].hand == HAND_PEDAL;
+    staff_write_pedal(pedal);
     int32_t playing = a->w_playing && l->running ? score_play_tick(&a->score, l->pos) : -1;
     if (a->rec == 2)                                /* what is recorded now */
         playing = a->rec_from + (int32_t)((lm_mono_ms() - rec_zero(a)) * rec_bpm(a) * SCORE_PPQ / 60000.0);
@@ -1823,7 +1848,29 @@ static void paint_write(struct app *a, int top, int bottom)
     wlsbar_h_paint(w, &bar, a->w_grab >= 0);
 }
 
+/* the bar under the notes of a song: where it is, and a pull seeks */
+static struct wlsbar seek_bar(const struct app *a)
+{
+    int bottom = key_rect(a, NOTE_LO).y, view = LOOK_MS, len = a->lesson.song ? a->lesson.song->length : 0;
+    double pos = a->lesson.pos < 0 ? 0 : a->lesson.pos > len ? len : a->lesson.pos;
+    return (struct wlsbar){ 0, bottom - wlsbar_w(), a->win.bw, wlsbar_w(), len + view / 2, view, (int)pos };
+}
+
+static void paint_fall_body(struct app *a, uint8_t *due);
+
 static void paint_fall(struct app *a, uint8_t *due)
+{
+    paint_fall_body(a, due);
+    if (!a->writing && a->lesson.song) {
+        struct wlsbar bar = seek_bar(a);
+        if (wlsbar_on(&bar)) {
+            wlwin_fill(&a->win, bar.x, bar.y, bar.w, bar.h, lm_theme.background);
+            wlsbar_h_paint(&a->win, &bar, a->seek_grab >= 0);
+        }
+    }
+}
+
+static void paint_fall_body(struct app *a, uint8_t *due)
 {
     struct wlwin *w = &a->win;
     int top = panel_h(a), bottom = key_rect(a, NOTE_LO).y;
@@ -2183,7 +2230,15 @@ static void paint(struct wlwin *w)
                     wlwin_fill(w, dir < 0 ? cx - 4 + x : cx + 4 - x, cy - half, 1, 2 * half + 1, ink);
                 }
             } else if (id == WR_BACK || id == WR_ON) {
-                icon(w, cx, cy, id == WR_BACK ? '<' : '>');
+                int dir = id == WR_BACK ? -1 : 1;           /* a step: two small chevrons, << or >> */
+                for (int k = 0; k < 2; k++) {
+                    int x0 = cx + dir * (k * 6 - 4) - dir * 2;
+                    for (int i = 0; i < 5; i++) {
+                        int px = x0 + dir * i - (dir < 0 ? 1 : 0);
+                        wlwin_fill(w, px, cy - 4 + i, 2, 2, ink);
+                        wlwin_fill(w, px, cy + 3 - i, 2, 2, ink);
+                    }
+                }
             } else if (id == WR_PLAY && playing) {  /* stop: a square */
                 wlwin_round_fill(w, cx - 6, cy - 6, 12, 12, 2, ink);
             } else if (id == WR_PLAY) {             /* play: a triangle that points on */
@@ -2279,7 +2334,7 @@ static void paint(struct wlwin *w)
             writer_rect(a, &cc);
             fprintf(f, "wcard %d %d %d %d\n", cc.x, cc.y, cc.w, cc.h);
         }
-        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d part=%d prog=%d rec=%d snap=%d texts=%d zoom=%d bars=%d bpm=%d chg=%d marks=%d end=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, score_meter_at(&a->score, a->score.cursor), a->score.key, a->score.vel, a->score.art, a->score.voice, a->score.part, a->score.prog[a->score.part], a->rec, rec_grids[a->rec_snap], a->score.ntext, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), score_bar_index(&a->score, a->score.cursor) + 1, score_bpm_at(&a->score, a->score.cursor), a->score.nchg, a->score.nmark, score_end(&a->score), a->w_name);
+        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d part=%d prog=%d rec=%d snap=%d texts=%d zoom=%d bars=%d bpm=%d chg=%d marks=%d end=%d hand=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, score_meter_at(&a->score, a->score.cursor), a->score.key, a->score.vel, a->score.art, a->score.voice, a->score.part, a->score.prog[a->score.part], a->rec, rec_grids[a->rec_snap], a->score.ntext, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), score_bar_index(&a->score, a->score.cursor) + 1, score_bpm_at(&a->score, a->score.cursor), a->score.nchg, a->score.nmark, score_end(&a->score), a->w_hand, a->w_name);
         if (a->writing) {
             struct wlcard c;
             writer_rect(a, &c);
@@ -2287,7 +2342,7 @@ static void paint(struct wlwin *w)
                                                                        { "wlen8", WR_LEN8 }, { "wlen4", WR_LEN4 }, { "wlen2", WR_LEN2 }, { "wclose", WR_CLOSE },
                                                                        { "wredo", WR_REDO },
                                                                        { "wup", WR_UP }, { "wpart", WR_PART }, { "wsound", WR_SOUND }, { "wsoundnext", WR_SOUNDNEXT }, { "wbegin", WR_BEGIN }, { "wend", WR_END }, { "wplay", WR_PLAY }, { "wback", WR_BACK }, { "wforward", WR_ON }, { "wtext", WR_TEXT }, { "wlyrics", WR_LYRICS }, { "wchords", WR_CHORDS }, { "wnotext", WR_NOTEXT }, { "wrec", WR_REC }, { "wsnap", WR_SNAP }, { "wvoice", WR_VOICE }, { "wtrip", WR_TRIP }, { "wstacc", WR_STACC }, { "waccent", WR_ACCENT }, { "wzoomin", WR_ZOOMIN }, { "wzoomout", WR_ZOOMOUT }, { "wxml", WR_XML }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL },
-                                                                       { "wmeter", WR_METER }, { "wslower", WR_SLOWER }, { "wfaster", WR_FASTER }, { "winsbar", WR_INSBAR }, { "wdelbar", WR_DELBAR }, { "wrepstart", WR_REPSTART }, { "wrepend", WR_REPEND }, { "wvolta1", WR_VOLTA1 }, { "wvolta2", WR_VOLTA2 }, { "wclearbar", WR_CLEARBAR }, { "wtrdown", WR_TRDOWN }, { "wtrup", WR_TRUP }, { "wtroctdown", WR_TROCTDOWN }, { "wtroctup", WR_TROCTUP } };
+                                                                       { "whand", WR_HAND }, { "wsoundprev", WR_SOUNDPREV }, { "wfermata", WR_FERMATA }, { "wtrill", WR_TRILL }, { "wmordent", WR_MORDENT }, { "wgrace", WR_GRACE }, { "wslur", WR_SLUR }, { "wcresc", WR_CRESC }, { "wdim", WR_DIM }, { "wsegno", WR_SEGNO }, { "wcoda", WR_CODA }, { "wtocoda", WR_TOCODA }, { "wfine", WR_FINE }, { "wdc", WR_DC }, { "wds", WR_DS }, { "writ", WR_RIT }, { "waccel", WR_ACCEL }, { "wmeter", WR_METER }, { "wslower", WR_SLOWER }, { "wfaster", WR_FASTER }, { "winsbar", WR_INSBAR }, { "wdelbar", WR_DELBAR }, { "wrepstart", WR_REPSTART }, { "wrepend", WR_REPEND }, { "wvolta1", WR_VOLTA1 }, { "wvolta2", WR_VOLTA2 }, { "wclearbar", WR_CLEARBAR }, { "wtrdown", WR_TRDOWN }, { "wtrup", WR_TRUP }, { "wtroctdown", WR_TROCTDOWN }, { "wtroctup", WR_TROCTUP } };
             {
                 struct wlsbar wb = writer_bar(&c);
                 fprintf(f, "wbar %d %d %d %d rows=%d\n", wb.x + wb.w / 2, wb.y, wb.w, wb.h, a->w_rows);
@@ -2544,8 +2599,12 @@ static void writer_rect(struct app *a, struct wlcard *c)
 {
     c->w = WRITER_W > a->win.bw - 16 ? a->win.bw - 16 : WRITER_W;
     struct rect tr = trans_rect(a, 0);
-    int vis = writer_vis(a->win.bh - (tr.y + tr.h + 8) - 8);        /* the rows that fit under the transport; the rest scroll */
+    writer_cap(a->w_vis ? a->w_vis : WRITER_SHOWN);
+    int vis = writer_vis(a->win.bh - (tr.y + tr.h + 8) - 8);        /* the rows that fit under the transport (or as many as the user pulled it to); the rest scroll */
     c->h = writer_card_h(vis);
+    if (a->w_moved && a->w_last_h && a->w_last_h != c->h)           /* a card that was moved grows from its top edge */
+        a->win.card_dy += (c->h - a->w_last_h) / 2;
+    a->w_last_h = c->h;
     a->w_rows = a->w_rows < 0 ? 0 : a->w_rows > WRITER_ROWS - vis ? WRITER_ROWS - vis : a->w_rows;
     writer_scroll(a->w_rows, vis);
     if (!a->w_moved) {                              /* not dragged: it stays under the transport, whatever the window does */
@@ -2568,7 +2627,7 @@ static void paint_writer(struct app *a)
     pthread_mutex_lock(&a->lock);
     const struct score_meter m = score_meters[score_meter_at(&a->score, a->score.cursor)];
     struct writer_view v = { a->w_len, a->w_dot, a->w_acc, a->w_hand, m.num, m.den, score_bpm_at(&a->score, a->score.cursor), a->score.count,
-                             score_bar_index(&a->score, a->score.cursor) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, a->score.part, a->score.prog[a->score.part] < 128 ? gm_names[a->score.prog[a->score.part]] : "KEYBOARD SOUND", song_colour(a->score.part, a->w_hand == 2), rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg };
+                             score_bar_index(&a->score, a->score.cursor) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, a->score.part, a->score.prog[a->score.part] < 128 ? gm_names[a->score.prog[a->score.part]] : a->score.prog[a->score.part] == SCORE_DRUMS ? "DRUM KIT" : "KEYBOARD SOUND", song_colour(a->score.part, a->w_hand == 2), rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg };
     char recmsg[64];
     if (a->rec) {
         int left = (rec_bar(a) + SCORE_PPQ - 1) / SCORE_PPQ - a->rec_beat;
@@ -2737,7 +2796,7 @@ static void write_tool(struct app *a, int id)
     case WR_HERE: write_play(a, a->score.cursor); return;
     case WR_STOP: write_stop(a); return;
     case WR_SNAP:
-        a->rec_snap = (a->rec_snap + 1) % 4;
+        a->rec_snap = (a->rec_snap + 1) % 6;
         return;
     case WR_REC:
         if (a->rec) {
@@ -2846,6 +2905,45 @@ static void write_tool(struct app *a, int id)
         }
         break;
     }
+    case WR_FERMATA: case WR_TRILL: case WR_MORDENT: case WR_GRACE: {
+        int flag = id == WR_FERMATA ? SCORE_FERMATA : id == WR_TRILL ? SCORE_TRILL : id == WR_MORDENT ? SCORE_MORDENT : SCORE_GRACE;
+        s->art ^= flag;                                     /* for the notes written next, and the selected ones (a note has a trill or a mordent, not both) */
+        int clash = id == WR_TRILL ? SCORE_MORDENT : id == WR_MORDENT ? SCORE_TRILL : 0;
+        if (s->art & flag)
+            s->art &= ~clash;
+        if (sel) {
+            score_snapshot(s);
+            score_set_art(s, from, to, flag, s->art & flag);
+            if (s->art & flag && clash)
+                score_set_art(s, from, to, clash, false);
+        }
+        break;
+    }
+    case WR_SLUR: case WR_CRESC: case WR_DIM: {
+        int kind = id == WR_SLUR ? SPAN_SLUR : id == WR_CRESC ? SPAN_CRESC : SPAN_DIM;
+        if (sel) {
+            int32_t first = -1, last = -1;
+            int hand = a->w_hand == 3 ? HAND_PEDAL : a->w_hand == 2 ? HAND_LEFT : a->w_hand == 1 ? HAND_RIGHT : -1;
+            for (int i = 0; i < s->count; i++)
+                if (s->n[i].tick >= from && s->n[i].tick < to && !(s->n[i].art & SCORE_GRACE) && (hand < 0 || s->n[i].hand == hand)) {
+                    first = first < 0 ? s->n[i].tick : first;
+                    last = s->n[i].tick;
+                    hand = hand < 0 ? s->n[i].hand : hand;
+                }
+            score_snapshot(s);
+            if (first < 0 || last <= first || !score_span_toggle(s, first, last, kind, hand)) {
+                score_undo(s);
+                snprintf(a->w_msg, sizeof(a->w_msg), first < 0 || last <= first ? "Select at least two notes of a hand first (Shift+drag)" : "Too many curves and hairpins");
+            }
+        } else {                                            /* nothing selected: those at the blue line go */
+            score_snapshot(s);
+            if (!score_span_clear(s, s->cursor, s->cursor)) {
+                score_undo(s);
+                snprintf(a->w_msg, sizeof(a->w_msg), "Select the notes first (Shift+drag): this makes the curve or hairpin over them");
+            }
+        }
+        break;
+    }
     case WR_ZOOMOUT: case WR_ZOOMIN: {
         int z = a->w_zoom + (id == WR_ZOOMIN ? 1 : -1);
         z = z < 0 ? 0 : z > 4 ? 4 : z;
@@ -2872,7 +2970,7 @@ static void write_tool(struct app *a, int id)
     }
     case WR_SHARP: a->w_acc = 1; break;
     case WR_FLAT: a->w_acc = -1; break;
-    case WR_HAND: a->w_hand = (a->w_hand + 1) % 3; break;
+    case WR_HAND: a->w_hand = (a->w_hand + 1) % 4; break;
     case WR_LYRICS: case WR_CHORDS: {
         score_snapshot(s);
         int n = id == WR_LYRICS ? score_lyrics(s, s->cursor, a->w_text) : score_chords(s, s->cursor, a->w_text);
@@ -2887,12 +2985,15 @@ static void write_tool(struct app *a, int id)
         snprintf(a->w_msg, sizeof(a->w_msg), "%d words and chords taken away", score_clear_text(s, sel ? from : 0, sel ? to : 0));
         break;
     case WR_VOICE:
-        s->voice ^= 1;
-        if (sel) {                                          /* the selected notes change voice */
-            score_snapshot(s);
-            score_set_voice(s, from, to, s->voice);
-        } else if (s->voice) {                              /* the second voice is written over the first: back to the start of the bar */
-            s->cursor = s->cursor > 0 ? score_bar_start(s, s->cursor - 1) : 0;
+        {
+            int was = s->voice;
+            s->voice = (s->voice + 1) % 4;
+            if (sel) {                                      /* the selected notes change voice */
+                score_snapshot(s);
+                score_set_voice(s, from, to, s->voice);
+            } else if (s->voice && !(was && s->cursor == score_bar_start(s, s->cursor))) {      /* another voice is written over the first: back to the start of the bar */
+                s->cursor = s->cursor > 0 ? score_bar_start(s, s->cursor - 1) : 0;
+            }
         }
         break;
     case WR_PART:
@@ -2903,9 +3004,9 @@ static void write_tool(struct app *a, int id)
         }
         break;
     case WR_SOUNDPREV: case WR_SOUNDNEXT: {                 /* the part's sound: the keyboard's, then the 128 of General MIDI */
-        int idx = s->prog[s->part] < 128 ? s->prog[s->part] + 1 : 0;
-        idx = (idx + (id == WR_SOUNDNEXT ? 1 : 128) ) % 129;
-        s->prog[s->part] = idx ? (uint8_t)(idx - 1) : SCORE_SAME;
+        int idx = s->prog[s->part] < 128 ? s->prog[s->part] + 1 : s->prog[s->part] == SCORE_DRUMS ? 129 : 0;        /* the keyboard's, the 128 of General MIDI, a drum kit */
+        idx = (idx + (id == WR_SOUNDNEXT ? 1 : 129)) % 130;
+        s->prog[s->part] = idx == 0 ? SCORE_SAME : idx == 129 ? SCORE_DRUMS : (uint8_t)(idx - 1);
         break;
     }
     case WR_SOUND:
@@ -2959,6 +3060,20 @@ static void write_tool(struct app *a, int id)
         if (!score_mark_toggle(s, s->cursor, id == WR_REPSTART ? MARK_START : id == WR_REPEND ? MARK_END : id == WR_VOLTA1 ? MARK_VOLTA1 : MARK_VOLTA2)) {
             score_undo(s);
             snprintf(a->w_msg, sizeof(a->w_msg), "Too many signs in the piece");
+        }
+        break;
+    case WR_SEGNO: case WR_CODA: case WR_TOCODA: case WR_FINE: case WR_DC: case WR_DS:
+        score_snapshot(s);
+        if (!score_mark_toggle(s, s->cursor, id == WR_SEGNO ? MARK_SEGNO : id == WR_CODA ? MARK_CODA : id == WR_TOCODA ? MARK_TOCODA : id == WR_FINE ? MARK_FINE : id == WR_DC ? MARK_DC : MARK_DS)) {
+            score_undo(s);
+            snprintf(a->w_msg, sizeof(a->w_msg), "Too many signs in the piece");
+        }
+        break;
+    case WR_RIT: case WR_ACCEL:
+        score_snapshot(s);
+        if (!score_ramp(s, s->cursor, 2, id == WR_RIT ? 75 : 133)) {
+            score_undo(s);
+            snprintf(a->w_msg, sizeof(a->w_msg), "Too many changes in the piece");
         }
         break;
     case WR_CLEARBAR:
@@ -3100,7 +3215,7 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
         int len = write_len(a), grid = write_grid(len);
         int32_t tick = (int32_t)((at < 0 ? 0 : at) + 5) / grid * grid;
         a->w_pitch = true;                                  /* it is written when the button is let go */
-        a->w_ghost = (struct score_note){ tick, (int16_t)len, 0, (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand), 0, 0, 0, 0, (uint8_t)a->score.part };
+        a->w_ghost = (struct score_note){ tick, (int16_t)len, 0, (uint8_t)pen_hand(a, hand), 0, 0, 0, 0, (uint8_t)a->score.part };
         write_pitch(a, note);
     }
     pthread_mutex_unlock(&a->lock);
@@ -3175,6 +3290,15 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             a->win.redraw = true;
             return true;
         }
+        if (a->w_size) {
+            int vis = a->w_size_vis + ((int)a->py - a->w_size_y) / writer_row_pitch();
+            vis = vis < 3 ? 3 : vis > WRITER_ROWS ? WRITER_ROWS : vis;
+            if (vis != a->w_vis) {
+                a->w_vis = vis;
+                a->win.redraw = true;
+            }
+            return true;
+        }
         if (a->w_move) {                                    /* the carried notes: a step of a sixteenth in time, a line or space up or down */
             double at;
             int note, hand;
@@ -3198,7 +3322,7 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             int note, hand;
             if (staff_write_hit(&a->win, top, bottom - wlsbar_w(), a->w_scroll, (int)a->px, (int)a->py, &at, &note, &hand)) {
                 pthread_mutex_lock(&a->lock);
-                a->w_ghost.hand = (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand);
+                a->w_ghost.hand = (uint8_t)pen_hand(a, hand);
                 write_pitch(a, note);
                 pthread_mutex_unlock(&a->lock);
             }
@@ -3246,6 +3370,11 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             pitch_end(a);
         if (a->w_move)
             move_end(a);
+        if (a->w_size) {
+            a->w_size = false;
+            conf_save(a);
+            held = true;
+        }
         held = held || a->w_line || a->w_selecting || a->w_grab >= 0 || a->w_stretch || a->w_rgrab;
         a->w_rgrab = 0;
         a->w_grab = -1;
@@ -3263,6 +3392,12 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             a->w_rows = top;
             a->w_rgrab = hit == 1 ? grab + 1 : 0;
             a->win.redraw = true;
+            return true;
+        }
+        if (writer_grip_at(&c, (int)a->px, (int)a->py)) {          /* the lower edge: taller or shorter, a row at a time */
+            a->w_size = true;
+            a->w_size_y = (int)a->py;
+            a->w_size_vis = a->w_vis ? a->w_vis : WRITER_SHOWN;
             return true;
         }
         int id = writer_at(&c, (int)a->px, (int)a->py);
@@ -3647,6 +3782,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             w->redraw = true;
             return;
         }
+        if (a->seek_grab >= 0) {
+            struct wlsbar bar = seek_bar(a);
+            pthread_mutex_lock(&a->lock);
+            lesson_seek(&a->lesson, wlsbar_h_drag(&bar, a->px, a->seek_grab));
+            pthread_mutex_unlock(&a->lock);
+            w->redraw = true;
+            return;
+        }
         if (a->song_grab >= 0) {
             struct wlsbar bar = song_bar(a);
             song_scroll(a, wlsbar_drag(&bar, a->py, a->song_grab));
@@ -3679,6 +3822,25 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         return;
     if (a->words && op != LM_WL_POINTER_EVT_LEAVE && words_pointer(a, op, args))
         return;
+    if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 0x110 && !args[3].u && a->seek_grab >= 0) {
+        a->seek_grab = -1;
+        w->redraw = true;
+        return;
+    }
+    if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 0x110 && args[3].u && !a->writing && a->lesson.song) {
+        struct wlsbar bar = seek_bar(a);
+        if (wlsbar_on(&bar) && wlsbar_h_has(&bar, a->px, a->py)) {
+            int top = bar.top, grab = 0, hit = wlsbar_h_press(&bar, a->px, a->py, &top, &grab);
+            if (hit) {
+                a->seek_grab = hit == 1 ? grab : -1;
+                pthread_mutex_lock(&a->lock);
+                lesson_seek(&a->lesson, top);
+                pthread_mutex_unlock(&a->lock);
+                w->redraw = true;
+                return;
+            }
+        }
+    }
     int hover = -1;
     for (int i = 0; i < B_ALL && op != LM_WL_POINTER_EVT_LEAVE; i++)
         if (inside(button_rect(a, i), a->px, a->py))
@@ -4049,7 +4211,7 @@ static int selftest(void)
         ok = ok && score_mark_toggle(&s, 0, MARK_START) && score_mark_toggle(&s, 192, MARK_END) && s.nmark == 2 && s.mark[1].tick == 384;
         struct score_run r[SCORE_RUNS];
         int n = score_runs(&s, r, SCORE_RUNS);                      /* bars 1-2 twice, then 3-4 */
-        ok = ok && n == 3 && r[0].from == 0 && r[0].to == 384 && r[1].from == 0 && r[1].to == 384 && r[2].from == 384 && r[2].to == 768;
+        ok = ok && n == 2 && r[0].from == 0 && r[0].to == 384 && r[1].from == 0 && r[1].to == 768;          /* (runs that follow each other are one) */
         struct song song;
         ok = ok && score_to_song(&s, "T", &song) && song.n == 6 && song.nbeats == 24 && song.notes[2].note == 60 && song.notes[4].note == 62;
         song_free(&song);
@@ -4062,6 +4224,93 @@ static int selftest(void)
         ok = ok && score_insert_bar(&s, 200) && s.n[2].tick == 576 && s.n[1].tick == 384 && score_delete_bar(&s, 200) && s.n[1].tick == 192 && s.n[2].tick == 384 && s.count == 4;
         ok = ok && score_delete_bar(&s, 0) && s.count == 3 && s.n[0].tick == 0 && s.n[0].note == 61;
         ok = ok && score_move(&s, 0, 0x7fffffff, 12) == 3 && s.n[0].note == 73;
+        score_clear(&s);                                            /* D.C. al Fine, D.S. al Coda, a glide of the tempo */
+        for (int b = 0; b < 6; b++)
+            ok = ok && score_add(&s, b * 192, 48, 60 + b, HAND_RIGHT, false);
+        ok = ok && score_mark_toggle(&s, 1 * 192, MARK_FINE) && score_mark_toggle(&s, 5 * 192, MARK_DC) && score_mark_toggle(&s, 0, MARK_SEGNO);
+        n = score_runs(&s, r, SCORE_RUNS);                          /* bars 1-6, then 1-2 up to Fine */
+        ok = ok && n == 2 && r[0].from == 0 && r[0].to == 6 * 192 && r[1].from == 0 && r[1].to == 2 * 192;
+        s.nmark = 0;
+        ok = ok && score_mark_toggle(&s, 2 * 192, MARK_TOCODA) && score_mark_toggle(&s, 3 * 192, MARK_DS) && score_mark_toggle(&s, 2 * 192, MARK_SEGNO) && score_mark_toggle(&s, 4 * 192, MARK_CODA);
+        n = score_runs(&s, r, SCORE_RUNS);                          /* bars 1-4, D.S. back to the segno: bar 3, "to coda" at its end: bars 5-6 */
+        ok = ok && n == 3 && r[0].from == 0 && r[0].to == 4 * 192 && r[1].from == 2 * 192 && r[1].to == 3 * 192 && r[2].from == 4 * 192 && r[2].to == 6 * 192;
+        s.nmark = 0;
+        double plain = score_ms(&s, 384);
+        ok = ok && score_ramp(&s, 0, 2, 50) && s.ramp == 1 && score_bpm_at(&s, 384) == 50 && score_ramp_at(&s, 10) == -1 && score_bpm_at(&s, 192) == 75;
+        ok = ok && score_ms(&s, 384) > plain * 1.3 && score_ms(&s, 384) < plain * 1.5 && abs(score_play_tick(&s, score_ms(&s, 300)) - 300) < 8;
+        ok = ok && score_clear_bar(&s, 0) >= 1 && s.ramp == 0;
+        score_clear(&s);
+        score_clear(&s);                                            /* a trill, a mordent, a grace note, a fermata, a hairpin and a slur */
+        s.art = SCORE_TRILL;
+        ok = ok && score_add(&s, 0, 96, 60, HAND_RIGHT, false);
+        s.art = 0;
+        ok = ok && score_to_song(&s, "T", &song) && song.n == 16 && song.notes[0].note == 60 && song.notes[1].note == 62 && song.notes[15].note == 60;
+        song_free(&song);
+        score_clear(&s);
+        s.art = SCORE_MORDENT;
+        ok = ok && score_add(&s, 0, 48, 60, HAND_RIGHT, false);
+        s.art = 0;
+        ok = ok && score_to_song(&s, "T", &song) && song.n == 4 && song.notes[1].note == 59 && song.notes[3].note == 60 && song.notes[3].dur > 300;
+        song_free(&song);
+        score_clear(&s);
+        s.art = SCORE_FERMATA;
+        ok = ok && score_add(&s, 0, 48, 60, HAND_RIGHT, false);
+        s.art = 0;
+        ok = ok && score_add(&s, 96, 48, 64, HAND_RIGHT, false);
+        s.art = SCORE_GRACE;
+        ok = ok && score_add(&s, 96, 12, 62, HAND_RIGHT, false);
+        s.art = 0;
+        ok = ok && score_to_song(&s, "T", &song) && song.n == 3 && abs(song.notes[0].dur - 900) < 5 && song.notes[1].note == 62 && song.notes[1].start < song.notes[2].start && song.notes[2].note == 64;
+        song_free(&song);
+        score_clear(&s);
+        for (int b = 0; b < 5; b++)
+            ok = ok && score_add(&s, b * 48, 48, 60, HAND_RIGHT, false);
+        ok = ok && score_span_toggle(&s, 0, 192, SPAN_CRESC, HAND_RIGHT) && score_span_toggle(&s, 0, 192, SPAN_SLUR, HAND_RIGHT) && s.nspan == 2;
+        ok = ok && score_to_song(&s, "T", &song) && song.notes[4].vel > song.notes[0].vel + 20;
+        song_free(&song);
+        ok = ok && score_span_toggle(&s, 0, 192, SPAN_SLUR, HAND_RIGHT) && s.nspan == 1 && score_span_clear(&s, 50, 60) == 1 && s.nspan == 0;
+        score_clear(&s);
+        score_clear(&s);                                            /* a drum part: heard as drums, kept on channel 10 of a MIDI file, and back */
+        ok = ok && score_add(&s, 0, 48, 72, HAND_RIGHT, false);
+        s.part = 1;
+        s.prog[1] = SCORE_DRUMS;
+        ok = ok && score_add(&s, 0, 24, 36, HAND_RIGHT, false) && score_add(&s, 24, 24, 38, HAND_RIGHT, false);
+        ok = ok && score_to_song(&s, "T", &song) && song.multi && song.n == 3 && song.notes[1].prog == SONG_DRUMS;
+        song_free(&song);
+        {
+            struct score s3;
+            char dpath[96], err[64];
+            snprintf(dpath, sizeof(dpath), "%s/drums.mid", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
+            ok = ok && score_init(&s3) && score_save(&s, dpath) && song_midi_load(dpath, &song, err, sizeof(err)) && score_from_song(&s3, &song);
+            ok = ok && s3.count == 3 && s3.prog[1] == SCORE_DRUMS;
+            int drums = 0;
+            for (int i = 0; ok && i < s3.count; i++)
+                drums += s3.n[i].part == 1 && (s3.n[i].note == 36 || s3.n[i].note == 38);
+            ok = ok && drums == 2;
+            song_free(&song);
+            score_free(&s3);
+            remove(dpath);
+        }
+        s.part = 0;
+        score_clear(&s);
+        score_clear(&s);                                            /* a third staff, for the pedal */
+        ok = ok && score_add(&s, 0, 48, 72, HAND_RIGHT, false) && score_add(&s, 0, 48, 36, HAND_PEDAL, false);
+        ok = ok && score_to_song(&s, "T", &song) && song.n == 2 && song.notes[song.notes[0].note == 36 ? 0 : 1].hand == HAND_LEFT;
+        song_free(&song);
+        {
+            char xp[96];
+            snprintf(xp, sizeof(xp), "%s/pedal.xml", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
+            ok = ok && score_save_xml(&s, "T", xp);
+            FILE *xf = fopen(xp, "r");
+            char buf[4096] = "";
+            size_t got = xf ? fread(buf, 1, sizeof(buf) - 1, xf) : 0;
+            buf[got] = 0;
+            ok = ok && strstr(buf, "<staves>3</staves>") && strstr(buf, "<staff>3</staff>");
+            if (xf)
+                fclose(xf);
+            remove(xp);
+        }
+        score_clear(&s);
         char path[64];
         snprintf(path, sizeof(path), "%s/sections.mid", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
         score_clear(&s);
@@ -4388,6 +4637,10 @@ static int selftest(void)
         for (int step = 0; step < 100000 && l.running; step++)
             lesson_advance(&l, 10);
         CHECK(l.done && l.hits == 0 && l.misses > 0 && g_sounding == 0);
+        lesson_seek(&l, s.length / 2);                /* a pull of the position bar: the first half is over, the rest waits */
+        CHECK(!l.done && l.pos == s.length / 2 && l.state[0] == NOTE_DONE && l.state[s.n - 1] == NOTE_PENDING);
+        lesson_seek(&l, -50);
+        CHECK(l.pos == 0 && l.state[0] == NOTE_PENDING);
         lesson_free(&l);
         song_free(&s);
     }
@@ -4492,6 +4745,7 @@ int main(int argc, char **argv)
     wlpicker_init(&a.pk, want_midi);
     a.song_no = -1;
     a.song_grab = -1;
+    a.seek_grab = -1;
     a.drag = -1;
     wlhelp_init(&a.hlp, HELP, WLHELP_N(HELP));
     a.w_zoom = 2;

@@ -43,6 +43,7 @@ void lesson_init(struct lesson *l, lesson_out out, void *data);
 bool lesson_load(struct lesson *l, const struct song *s);       /* NULL: no song */
 void lesson_free(struct lesson *l);
 void lesson_restart(struct lesson *l);                          /* to the start (of the loop), stopped */
+void lesson_seek(struct lesson *l, double ms);                  /* to `ms` of the song: what is before it is over, what is after it waits again (running or not stays) */
 void lesson_toggle(struct lesson *l);                           /* start / pause */
 void lesson_loop(struct lesson *l);                             /* sets A here, then B here, then removes both */
 void lesson_advance(struct lesson *l, double real_ms);

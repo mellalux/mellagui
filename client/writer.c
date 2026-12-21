@@ -35,7 +35,7 @@ static const struct { int x, y, w; const char *label; } box[WR_COUNT] = {
     [WR_SEGNO] = { 84, 338, 72, "SEGNO" }, [WR_CODA] = { 160, 338, 60, "CODA" }, [WR_TOCODA] = { 224, 338, 84, "TO CODA" }, [WR_FINE] = { 312, 338, 60, "FINE" },
     [WR_DC] = { 376, 338, 52, "D.C." }, [WR_DS] = { 432, 338, 52, "D.S." },
     [WR_RIT] = { 84, 363, 80, "RIT." }, [WR_ACCEL] = { 168, 363, 80, "ACCEL." },
-    [WR_FERMATA] = { 84, 388, 88, "FERMATA" }, [WR_TRILL] = { 176, 388, 60, "TRILL" }, [WR_MORDENT] = { 240, 388, 88, "MORDENT" }, [WR_GRACE] = { 332, 388, 72, "GRACE" },
+    [WR_FERMATA] = { 84, 388, 88, "FERMATA" }, [WR_TRILL] = { 176, 388, 60, "TRILL" }, [WR_MORDENT] = { 240, 388, 88, "MORDENT" }, [WR_GRACE] = { 332, 388, 72, "GRACE" }, [WR_TURN] = { 408, 388, 64, "TURN" },
     [WR_SLUR] = { 84, 413, 72, "SLUR" }, [WR_CRESC] = { 160, 413, 80, "CRESC. <" }, [WR_DIM] = { 244, 413, 80, "DIM. >" },
     [WR_TRDOWN] = { 84, 438, 100, "ALL SEMI -" }, [WR_TRUP] = { 188, 438, 100, "ALL SEMI +" }, [WR_TROCTDOWN] = { 292, 438, 100, "ALL OCT -" }, [WR_TROCTUP] = { 396, 438, 100, "ALL OCT +" },
     [WR_NEW] = { 84, 463, 112, "NEW" }, [WR_FROM] = { 200, 463, 196, "EDIT CURRENT SONG" },
@@ -119,7 +119,7 @@ static bool pick_box(const struct wlcard *c, int i, int *x, int *y, int *w)
         *x = c->x + c->w - 16 - 90, *y = c->y + BODY_Y, *w = 90;
         return true;
     }
-    int cols = g_pick == 1 ? 6 : g_vis >= 5 ? 2 : 4, cw = (c->w - 32 - (cols - 1) * 4) / cols;
+    int cols = g_pick == 1 ? 6 : g_pick_n > 8 ? 4 : g_vis >= 5 ? 2 : 4, cw = (c->w - 32 - (cols - 1) * 4) / cols;
     *x = c->x + 16 + (i % cols) * (cw + 4);
     *y = c->y + BODY_Y + (1 + i / cols) * ROW_PITCH;
     *w = cw;
@@ -256,6 +256,7 @@ const char *writer_tip(int id)
         [WR_VOLTA1] = "First ending: played the first time only (the repeat sign closes it)", [WR_VOLTA2] = "Second ending: played after the repeat",
         [WR_FERMATA] = "Fermata: a hold sign over the note, it sounds half as long again (for the notes written next, and the selected ones)",
         [WR_TRILL] = "Trill: the note alternates with the one above (plays quick notes)", [WR_MORDENT] = "Mordent: the note, the one below, and the note again",
+        [WR_TURN] = "Turn: the note above, the note, the one below and the note again (plays quick notes)",
         [WR_GRACE] = "Grace note: a small note before the beat that takes no time of its own (the blue line does not move on)",
         [WR_SLUR] = "Slur: a curve over the selected notes (again over the same notes: away; nothing selected: takes away the one at the blue line)",
         [WR_CRESC] = "Crescendo: a hairpin over the selected notes, they get louder", [WR_DIM] = "Diminuendo: a hairpin over the selected notes, they get softer",

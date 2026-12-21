@@ -20,9 +20,12 @@
 #define SCORE_FERMATA 8                 /* a hold sign over the note: it sounds longer */
 #define SCORE_TRILL 16                  /* "tr" over the note: it alternates with the note above */
 #define SCORE_MORDENT 32                /* the note, the one below and the note again, quickly */
+#define SCORE_TURN 128                  /* the note above, the note, the one below and the note again (a gruppetto) */
 #define SCORE_GRACE 64                  /* a small note before the beat: it takes no time of its own (it is written at the tick of the note it leans on) */
 #define SCORE_PARTS 8                   /* the parts of a piece: each has a sound of its own and a colour */
 #define SCORE_DRUMS 254                 /* a part's sound: a drum kit (the notes are the drums of General MIDI, drawn with crosses, written on channel 10) */
+#define SCORE_KIT 128                   /* a part's sound: 128 + n is program n of the font's drum bank (a kit of the font: Standard 0, Room 8, Power 16, Electronic 24, TR-808 25, Jazz 32, Brush 40, Orchestra 48) */
+#define SCORE_IS_DRUMS(p) ((p) == SCORE_DRUMS || ((p) >= SCORE_KIT && (p) < SCORE_DRUMS))
 #define SCORE_SAME 255                  /* a part's sound: the one chosen on the keyboard */
 struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat, vel, art, voice, part; };     /* hand: HAND_RIGHT / HAND_LEFT; flat: written as one; vel: how hard, 1..127; voice: 0 (stems up) or 1 (stems down) when a hand has two */
 

@@ -273,6 +273,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     uint32_t last_tick = 0;
     uint8_t named[128] = { 0 };     /* 1 + the hand a track's name says */
     uint8_t program[16] = { 0 };    /* the program each channel has now */
+    bool drum_prog = false;         /* the drum channel has had a program change: it names a kit of the font */
     uint8_t chvol[16] = { 0 };      /* its volume (controller 7, 0: none yet) and place (controller 10, +1: 0 none yet, else 1 + the value) */
     uint8_t chpan[16] = { 0 };
     size_t at = 8 + (size_t)be(p + 4, 4);
@@ -373,6 +374,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
             at += (size_t)need;
             if (kind == 0xc0) {
                 program[ch] = (uint8_t)a;
+                drum_prog = drum_prog || ch == 9;
                 continue;
             }
             if (kind == 0xb0) {
@@ -389,7 +391,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                 open[ch][a] = 0;
             }
             if (kind == 0x90 && b && nraw < SONG_MAX_NOTES) {
-                raw[nraw] = (struct raw){ tick, tick + (uint32_t)division, (uint8_t)a, (uint8_t)b, (uint8_t)track_no, ch == 9 ? SONG_DRUMS : program[ch], (uint8_t)ch, chvol[ch], 0 };
+                raw[nraw] = (struct raw){ tick, tick + (uint32_t)division, (uint8_t)a, (uint8_t)b, (uint8_t)track_no, ch == 9 ? (drum_prog && program[9] < 126 ? SONG_DRUMS + 1 + program[9] : SONG_DRUMS) : program[ch], (uint8_t)ch, chvol[ch], 0 };
                 if (chpan[ch]) {                    /* a place between the speakers, in steps of five (what a program writes is not exact) */
                     int pan = ((chpan[ch] - 1 - 64) * 100 + (chpan[ch] - 1 >= 64 ? 31 : -31)) / 63;
                     pan = (pan + (pan >= 0 ? 2 : -2)) / 5 * 5;
@@ -413,23 +415,24 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     bool seen[129] = { false };
     int sounds = 0;
     for (int i = 0; i < nraw; i++) {
-        if (!seen[raw[i].prog]) {
-            seen[raw[i].prog] = true;
+        int pk = raw[i].prog > SONG_DRUMS ? SONG_DRUMS : raw[i].prog;         /* (every kit is one sound here) */
+        if (!seen[pk]) {
+            seen[pk] = true;
             sounds++;
         }
-        if (raw[i].prog == SONG_DRUMS)              /* (the hands are the tunes' tracks) */
+        if (raw[i].prog >= SONG_DRUMS)              /* (the hands are the tunes' tracks) */
             continue;
         sum[raw[i].track] += raw[i].note;
         count[raw[i].track]++;
     }
     s->multi = sounds > 1;
     for (int i = 0; i < nraw; i++)
-        s->multi = s->multi || (raw[i].pan && raw[i].prog != SONG_DRUMS);            /* a place between the speakers is heard in the band's way */
+        s->multi = s->multi || (raw[i].pan && raw[i].prog < SONG_DRUMS);            /* a place between the speakers is heard in the band's way */
     uint8_t rank[129];                  /* the sounds by their first note: the colours */
     int ranks = 0;
     memset(rank, 0, sizeof(rank));
     for (int i = 0; i < nraw; i++)
-        if (raw[i].prog != SONG_DRUMS && !rank[raw[i].prog])
+        if (raw[i].prog < SONG_DRUMS && !rank[raw[i].prog])
             rank[raw[i].prog] = (uint8_t)(1 + ranks++);
     int with[2] = { -1, -1 }, nwith = 0;
     for (int t = 0; t < 128; t++)
@@ -453,9 +456,9 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
         double dur = off - on < 40 ? 40 : off - on > 60000 ? 60000 : off - on;
         int hand = named[raw[i].track] ? named[raw[i].track] - 1 : nwith == 2 ? raw[i].track == left_track : raw[i].note < 60;
         bool pedal = hand == HAND_PEDAL;
-        if (add(s, (int32_t)on, (int32_t)dur, raw[i].note, raw[i].vel, pedal ? HAND_LEFT : hand, raw[i].prog, rank[raw[i].prog] ? (rank[raw[i].prog] - 1) % 8 : 0)) {
+        if (add(s, (int32_t)on, (int32_t)dur, raw[i].note, raw[i].vel, pedal ? HAND_LEFT : hand, raw[i].prog, raw[i].prog < SONG_DRUMS && rank[raw[i].prog] ? (rank[raw[i].prog] - 1) % 8 : 0)) {
             struct song_note *n = &s->notes[s->n - 1];
-            n->pan = raw[i].prog == SONG_DRUMS ? 0 : raw[i].pan;
+            n->pan = raw[i].prog >= SONG_DRUMS ? 0 : raw[i].pan;
             n->ch = raw[i].ch;
             n->vol = raw[i].vol ? (uint8_t)((raw[i].vol * 100 + 63) / 127) : 0;
             n->pedal = pedal;

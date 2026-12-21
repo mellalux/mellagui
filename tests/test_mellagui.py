@@ -35735,6 +35735,12 @@ class TestSynth(Base):
         self.line('write', 'art=64 ')
         on_card('wgrace')
         self.line('write', 'art=0 ')
+        on_card('wturn')                                            # a turn; a note has a trill, a mordent or a turn, not two of them
+        self.line('write', 'art=128 ')
+        on_card('wtrill')
+        self.line('write', 'art=16 ')
+        on_card('wtrill')
+        self.line('write', 'art=0 ')
         before = int(re.search(r'notes=(\d+)', self.line('write', 'notes=')).group(1))
         on_card('wsnap')                                            # the grid of a recording: 1/8 now
         self.line('write', 'snap=24 ')
@@ -35903,6 +35909,40 @@ class TestSynth(Base):
         self.line('write', 'h0=1 ')
         self.assertLess(first()[0], note)
 
+
+    @unittest.skipUnless(os.path.exists('/usr/share/sounds/sf2/FluidR3_GM.sf2'), 'no SoundFont here')
+    def test_a_part_can_have_any_drum_kit_of_the_font(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_SF2='/usr/share/sounds/sf2/FluidR3_GM.sf2', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+        at = self.line('button 18', 'button').split()
+        ctl.click(w['x'] + int(at[2]), w['y'] + int(at[3]))         # WRITE
+        self.line('write', 'on=1 ')
+        time.sleep(1.0)                                             # (a SoundFont of 150 MB: the first frames are slow)
+
+        def on_card(name):
+            a = self.line(name, name).split()
+            ctl.click(w['x'] + int(a[1]), w['y'] + int(a[2]))
+            time.sleep(0.4)
+
+        on_card('wsound')
+        on_card('wpk17')                                            # DRUM KIT: a list of the kits (the program's own, then the font's)
+        on_card('wpk0')
+        self.line('write', 'prog=254 ')                             # the program's own kit
+        on_card('wsound')
+        on_card('wpk17')
+        on_card('wpk3')                                             # the fourth: a kit of the font (128 + its program)
+        line = self.line('write', 'prog=')
+        self.assertGreaterEqual(int(re.search(r'prog=(\d+)', line)[1]), 128)
+        self.assertLess(int(re.search(r'prog=(\d+)', line)[1]), 254)
+        on_card('wsoundnext')                                       # the arrows go on through the kits too
+        self.assertNotIn('prog=254 ', self.line('write', 'prog='))
 
     def test_frames_are_dragged_on_a_grid_and_remembered(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)

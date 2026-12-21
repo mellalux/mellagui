@@ -18,7 +18,7 @@ void lesson_init(struct lesson *l, lesson_out out, void *data)
 bool lesson_yours(const struct lesson *l, int i)
 {
     int hand = l->song->notes[i].hand, note = l->song->notes[i].note;
-    return l->mode != LESSON_LISTEN && l->song->notes[i].prog != SONG_DRUMS && note >= l->lo && note <= l->hi && (l->hands == HANDS_BOTH || (l->hands == HANDS_RIGHT ? hand == HAND_RIGHT : hand == HAND_LEFT));
+    return l->mode != LESSON_LISTEN && !SONG_IS_DRUM(l->song->notes[i].prog) && note >= l->lo && note <= l->hi && (l->hands == HANDS_BOTH || (l->hands == HANDS_RIGHT ? hand == HAND_RIGHT : hand == HAND_LEFT));
 }
 
 static void hush(struct lesson *l)

@@ -32,6 +32,8 @@ extern const struct score_meter { int num, den; } score_meters[SCORE_METERS];
 
 struct score_clip { struct score_note *n; int count; int32_t span; };       /* what was copied, ticks from 0 */
 
+/* the notes that start in [from, to) up or down by `semis`; their number, or -1 (nothing moved) when one would leave the keyboard */
+int score_move(struct score *s, int32_t from, int32_t to, int semis);
 int score_copy(const struct score *s, int32_t from, int32_t to, struct score_clip *clip);   /* the notes that start in [from, to); their number */
 void score_erase(struct score *s, int32_t from, int32_t to);                                /* the notes that start in [from, to) go */
 void score_paste(struct score *s, int32_t at, const struct score_clip *clip);               /* in place of what starts in the same stretch */

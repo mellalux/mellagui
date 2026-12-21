@@ -1607,7 +1607,7 @@ static void paint(struct wlwin *w)
             static const struct { const char *name; int id; } at[] = { { "wname", WR_NAME }, { "wsave", WR_SAVE }, { "wrest", WR_REST }, { "wundo", WR_UNDO },
                                                                        { "wlen8", WR_LEN8 }, { "wclose", WR_CLOSE },
                                                                        { "wredo", WR_REDO },
-                                                                       { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
+                                                                       { "wup", WR_UP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
             for (int i = 0; i < (int)(sizeof(at) / sizeof(at[0])); i++) {
                 int x, y;
                 writer_place(&c, at[i].id, &x, &y);
@@ -2032,6 +2032,32 @@ static void write_tool(struct app *a, int id)
         id == WR_METER)
         a->w_anchor = -1;
     switch (id) {
+    case WR_UP: case WR_DOWN: case WR_OCTUP: case WR_OCTDOWN: {
+        int semis = id == WR_UP ? 1 : id == WR_DOWN ? -1 : id == WR_OCTUP ? 12 : -12;
+        int32_t mf = from, mt = to;
+        if (!sel) {                                         /* nothing selected: what was written last */
+            int32_t last = -1;
+            for (int i = 0; i < s->count; i++)
+                if (s->n[i].tick < s->cursor)
+                    last = s->n[i].tick;
+            mf = last, mt = last + 1;
+        }
+        if (mf < 0) {
+            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing to move: select notes, or write one first");
+            break;
+        }
+        score_snapshot(s);
+        int moved = score_move(s, mf, mt, semis);
+        if (moved < 0) {
+            score_undo(s);
+            a->score.redos = 0;
+            snprintf(a->w_msg, sizeof(a->w_msg), "That would leave the keyboard");
+        } else if (!moved) {
+            score_undo(s);
+            snprintf(a->w_msg, sizeof(a->w_msg), "Nothing there to move");
+        }
+        break;
+    }
     case WR_COPY: case WR_CUT:
         if (!sel || !score_copy(s, from, to, &a->w_clip)) {
             snprintf(a->w_msg, sizeof(a->w_msg), "Select notes first: Shift+drag on the staff");
@@ -2334,6 +2360,11 @@ static bool write_keyboard(struct app *a, uint32_t code, bool down)
                 write_tool(a, id);
             return true;
         }
+    }
+    if (code == 103 || code == 108) {                       /* Up / Down: a semitone, with Ctrl an octave */
+        if (down)
+            write_tool(a, code == 103 ? ((a->win.mods & LM_MOD_CTRL) ? WR_OCTUP : WR_UP) : ((a->win.mods & LM_MOD_CTRL) ? WR_OCTDOWN : WR_DOWN));
+        return true;
     }
     int id = code == 105 ? WR_BACK : code == 106 ? WR_ON : code == 14 || code == 111 ? WR_DELETE : code == 28 ? (a->w_playing ? WR_STOP : WR_HERE) :
              code == 1 ? WR_CLOSE : (a->win.mods & LM_MOD_CTRL) && code == 44 ? (a->win.mods & LM_MOD_SHIFT ? WR_REDO : WR_UNDO) : (a->win.mods & LM_MOD_CTRL) && code == 21 ? WR_REDO : (a->win.mods & LM_MOD_CTRL) && code == 31 ? WR_SAVE : WR_NONE;
@@ -2738,6 +2769,19 @@ static void selftest_tick(void *data, bool first)
 
 static int selftest(void)
 {
+    {                                               /* moving notes */
+        struct score s;
+        if (!score_init(&s))
+            return 1;
+        score_add(&s, 0, 48, 60, 0, false);
+        score_add(&s, 48, 48, 107, 0, false);
+        bool ok = score_move(&s, 0, 48, 12) == 1 && s.n[0].note == 72 && score_move(&s, 0, 96, 12) == -1 && s.n[0].note == 72 && s.n[1].note == 107;
+        score_free(&s);
+        if (!ok) {
+            printf("moving notes wrong\n");
+            return 1;
+        }
+    }
     {                                               /* copy, paste, redo */
         struct score s;
         struct score_clip c = { 0 };

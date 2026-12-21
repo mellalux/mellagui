@@ -132,6 +132,22 @@ bool score_delete_back(struct score *s)
     return true;
 }
 
+int score_move(struct score *s, int32_t from, int32_t to, int semis)
+{
+    int count = 0;
+    for (int i = 0; i < s->count; i++)
+        if (s->n[i].tick >= from && s->n[i].tick < to) {
+            int note = s->n[i].note + semis;
+            if (note < 21 || note > 108)
+                return -1;
+            count++;
+        }
+    for (int i = 0; i < s->count; i++)
+        if (s->n[i].tick >= from && s->n[i].tick < to)
+            s->n[i].note = (uint8_t)(s->n[i].note + semis);
+    return count;
+}
+
 int score_copy(const struct score *s, int32_t from, int32_t to, struct score_clip *clip)
 {
     int count = 0;

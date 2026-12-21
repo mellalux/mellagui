@@ -7,11 +7,12 @@
 #include "wlcard.h"
 
 #define WRITER_W 560
-#define WRITER_H 302
+#define WRITER_H 330
 
 enum { WR_NONE = -1,
        WR_LEN1, WR_LEN2, WR_LEN4, WR_LEN8, WR_LEN16, WR_DOT, WR_NATURAL, WR_SHARP, WR_FLAT, WR_REST, WR_HAND, WR_DELETE, WR_UNDO, WR_REDO, WR_BACK, WR_ON,
        WR_COPY, WR_CUT, WR_PASTE, WR_ALL,
+       WR_UP, WR_DOWN, WR_OCTUP, WR_OCTDOWN,
        WR_METER, WR_SLOWER, WR_FASTER, WR_PLAY, WR_HERE, WR_STOP, WR_NEW, WR_FROM, WR_SAVE, WR_NAME, WR_CLOSE, WR_COUNT };
 
 struct writer_view {                    /* what the card shows */

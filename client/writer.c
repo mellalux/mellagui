@@ -13,11 +13,12 @@ static const struct { int x, y, w; const char *label; } box[WR_COUNT] = {
     [WR_DELETE] = { 84, 94, 80, "DELETE" }, [WR_UNDO] = { 168, 94, 80, "UNDO" }, [WR_REDO] = { 252, 94, 80, "REDO" }, [WR_BACK] = { 336, 94, 80, "<" },
     [WR_ON] = { 420, 94, 80, ">" },
     [WR_COPY] = { 84, 122, 80, "COPY" }, [WR_CUT] = { 168, 122, 80, "CUT" }, [WR_PASTE] = { 252, 122, 80, "PASTE" }, [WR_ALL] = { 336, 122, 80, "ALL" },
-    [WR_METER] = { 84, 150, 80, "" }, [WR_SLOWER] = { 252, 150, 44, "-" }, [WR_FASTER] = { 388, 150, 44, "+" },
-    [WR_PLAY] = { 84, 178, 112, "PLAY" }, [WR_HERE] = { 200, 178, 112, "FROM CURSOR" }, [WR_STOP] = { 316, 178, 80, "STOP" },
-    [WR_NEW] = { 84, 206, 112, "NEW" }, [WR_FROM] = { 200, 206, 196, "EDIT CURRENT SONG" },
-    [WR_NAME] = { 84, 234, 312, "" }, [WR_SAVE] = { 400, 234, 144, "SAVE" },
-    [WR_CLOSE] = { 456, 272, 88, "Close" },
+    [WR_UP] = { 84, 150, 80, "SEMI UP" }, [WR_DOWN] = { 168, 150, 80, "SEMI DOWN" }, [WR_OCTUP] = { 252, 150, 80, "OCT UP" }, [WR_OCTDOWN] = { 336, 150, 80, "OCT DOWN" },
+    [WR_METER] = { 84, 178, 80, "" }, [WR_SLOWER] = { 252, 178, 44, "-" }, [WR_FASTER] = { 388, 178, 44, "+" },
+    [WR_PLAY] = { 84, 206, 112, "PLAY" }, [WR_HERE] = { 200, 206, 112, "FROM CURSOR" }, [WR_STOP] = { 316, 206, 80, "STOP" },
+    [WR_NEW] = { 84, 234, 112, "NEW" }, [WR_FROM] = { 200, 234, 196, "EDIT CURRENT SONG" },
+    [WR_NAME] = { 84, 262, 312, "" }, [WR_SAVE] = { 400, 262, 144, "SAVE" },
+    [WR_CLOSE] = { 456, 300, 88, "Close" },
 };
 #define ROW_H 24
 
@@ -67,8 +68,8 @@ static void pill(struct wlwin *w, const struct wlcard *c, int i, const char *s, 
 
 void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover)
 {
-    static const char *const rows[] = { "LENGTH", "PITCH", "EDIT", "SELECT", "METER", "LISTEN", "PIECE", "NAME" };
-    for (int i = 0; i < 8; i++)
+    static const char *const rows[] = { "LENGTH", "PITCH", "EDIT", "SELECT", "MOVE", "METER", "LISTEN", "PIECE", "NAME" };
+    for (int i = 0; i < 9; i++)
         wlwin_text_sized(w, c->x + 16, c->y + 43 + i * 28, rows[i], 0.8, false, lm_theme.text_dim, 70);
     static const char *const hands[3] = { "HAND: AUTO", "HAND: RIGHT", "HAND: LEFT" };
     char meter[12], s[64];
@@ -82,13 +83,13 @@ void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_v
         pill(w, c, i, label, on, hover == i);
     }
     snprintf(s, sizeof(s), "%d BPM", v->bpm);
-    wlwin_text(w, c->x + 312, c->y + 154, s, 1, lm_theme.text_soft, 74);
+    wlwin_text(w, c->x + 312, c->y + 182, s, 1, lm_theme.text_soft, 74);
     snprintf(s, sizeof(s), "bar %d, %d notes", v->bar, v->notes);
-    wlwin_text_sized(w, c->x + 440, c->y + 155, s, 0.8, false, lm_theme.text_dim, 110);
+    wlwin_text_sized(w, c->x + 440, c->y + 183, s, 0.8, false, lm_theme.text_dim, 110);
     int x, y, bw;
     writer_name_box(c, &x, &y, &bw);
     wlwin_round_fill(w, x - 8, y - 5, bw + 16, ROW_H, 6, v->naming ? lm_theme.button_hover : lm_theme.field);
     wltext_paint(w, x, y, bw, v->name, v->naming, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
-    wlwin_text_sized(w, c->x + 16, c->y + 276, v->msg[0] ? v->msg : "Drag above the staff: the blue line. Shift+drag: select. Right click: remove.", 0.8, false,
+    wlwin_text_sized(w, c->x + 16, c->y + 304, v->msg[0] ? v->msg : "Drag above the staff: the blue line. Shift+drag: select. Right click: remove.", 0.8, false,
                      v->msg[0] ? lm_theme.error : lm_theme.text_dim, 430);
 }

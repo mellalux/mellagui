@@ -299,6 +299,8 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                     named[track_no] = 1 + HAND_LEFT;
                 if (type == 0x51 && n == 3 && nt < max_tempo && be(p + at, 3))
                     tempo[nt++] = (struct tempo){ tick, be(p + at, 3) };
+                if (type == 0x59 && n >= 1)
+                    s->key = (int8_t)p[at] < -7 ? -7 : (int8_t)p[at] > 7 ? 7 : (int8_t)p[at];
                 if (type == 0x58 && n >= 2 && nm < 64 && p[at] >= 1 && p[at] <= 32 && p[at + 1] <= 5)
                     meter[nm++] = (struct meter){ tick, p[at], 1 << p[at + 1] };
                 at += n;

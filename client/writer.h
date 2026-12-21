@@ -7,18 +7,20 @@
 #include "wlcard.h"
 
 #define WRITER_W 560
-#define WRITER_H 352
+#define WRITER_H 377
 
 enum { WR_NONE = -1,
        WR_LEN1, WR_LEN2, WR_LEN4, WR_LEN8, WR_LEN16, WR_DOT, WR_NATURAL, WR_SHARP, WR_FLAT, WR_REST, WR_HAND, WR_DELETE, WR_UNDO, WR_REDO, WR_BACK, WR_ON,
        WR_COPY, WR_CUT, WR_PASTE, WR_ALL,
        WR_UP, WR_DOWN, WR_OCTUP, WR_OCTDOWN,
        WR_KEYFLAT, WR_KEYNAME, WR_KEYSHARP, WR_PP, WR_P, WR_MP, WR_MF, WR_F, WR_FF,
+       WR_TRIP, WR_STACC, WR_ACCENT, WR_ZOOMOUT, WR_ZOOMIN, WR_XML,
        WR_METER, WR_SLOWER, WR_FASTER, WR_PLAY, WR_HERE, WR_STOP, WR_NEW, WR_FROM, WR_SAVE, WR_NAME, WR_CLOSE, WR_COUNT };
 
 struct writer_view {                    /* what the card shows */
     int len, dot, accidental, hand, meter_num, meter_den, bpm, notes, bar;
     int key, vel;                       /* the key signature (sharps +, flats -) and how hard new notes are struck */
+    int art, zoom;                      /* SCORE_* flags of the notes written now, the staff's zoom in percent */
     bool playing, naming;
     const char *name, *msg;
 };

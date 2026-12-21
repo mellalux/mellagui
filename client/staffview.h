@@ -15,6 +15,7 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
 
 /* the place of a note on the staff: diatonic steps, C0 = 0 (middle C = 28); *sharp is set for a black key */
 int staff_step(int note, int *sharp);
+void staff_write_zoom(double zoom);                    /* how wide the written staff is drawn (1 = as at first) */
 int staff_key_alt(int key, int letter);                 /* what the key signature does to a letter (0 = C .. 6 = B): -1, 0, +1 */
 
 /* The piece being written, scrolled by `scroll` pixels, the cursor (or, `playing` >= 0, the place being heard) as a line. */

@@ -18,6 +18,8 @@
 #define ROOF_BONUS 3000            /* what a level starts with; 10 go every ROOF_BONUS_TICKS, at 0 a life is lost */
 #define ROOF_BONUS_TICKS 5
 #define ROOF_STEP 3                /* ticks to a step of Tom; the bonus, the waits and death are counted in steps */
+#define ROOF_STEP_FAST 2           /* ... while a speed boost lasts */
+#define ROOF_BOOST_TICKS 150       /* how long a boost lasts, in ticks (not steps: the bonus and the barrels do not hurry with him) */
 #define ROOF_ROLL 4                /* ticks to a move of the barrels */
 #define ROOF_DEAD_TICKS 12
 #define ROOF_PTS_COIN 100
@@ -37,6 +39,10 @@ enum {
     ROOF_HATCH = 'V',              /* barrels come out here */
     ROOF_VANE = '&',               /* the weathervane: the way out */
     ROOF_START = 'S',
+    ROOF_BOOST = 'F',              /* a speed boost: whoever gets into the cell steps faster for a while */
+    ROOF_BLOCK = 'B',              /* a red block: solid until the blue switch is touched; gone then, until the red switch is */
+    ROOF_BLUE = 'U',               /* a blue switch: a plate in the cell, not solid; whoever gets into the cell (walking, jumping, falling) takes the red blocks away */
+    ROOF_RED = 'R',                /* a red switch: the same, and the red blocks are back */
 };
 
 #define ROOF_NAME_MAX 40                        /* bytes, UTF-8 */
@@ -64,7 +70,7 @@ struct roof_keys {
 };
 
 enum { ROOF_EV_JUMP = 1, ROOF_EV_COIN = 2, ROOF_EV_OVER_BARREL = 4, ROOF_EV_DIED = 8, ROOF_EV_WON = 16, ROOF_EV_BOUNCE = 32, ROOF_EV_CRUMBLE = 64, ROOF_EV_OVER = 128,
-       ROOF_EV_CAUGHT = 256 };       /* a jump ended by holding on to a ladder: the steering should stop (roof_order's direction is forgotten) */
+       ROOF_EV_CAUGHT = 256, ROOF_EV_SWITCH = 512, ROOF_EV_BOOST = 1024 };       /* a jump ended by holding on to a ladder: the steering should stop (roof_order's direction is forgotten) */
 
 struct roof_game {
     char cell[ROOF_ROWS][ROOF_COLS];          /* the level as it is now: coins taken, loose tiles gone */
@@ -77,6 +83,8 @@ struct roof_game {
     int clock;                      /* roof_tick() calls since Tom was put at the start */
     int dead;                       /* ticks left until Tom is back at the start */
     bool won, over;
+    int boost;                      /* ticks of speed boost left */
+    bool off;                       /* the blue switch was touched last: the red blocks are gone */
     struct roof_barrel barrel[ROOF_MAX_BARRELS];
     int wait;                       /* ticks until the next barrel */
     int hatch;                      /* the hatch it comes from */
@@ -90,6 +98,8 @@ struct roof_pilot {
     int climb;                      /* -1 up (waits, walking on, for a ladder), 1 down a ladder or else stop, 0 */
     bool jump;                      /* for the next step only */
 };
+
+static inline int roof_step_len(const struct roof_game *g) { return g->boost ? ROOF_STEP_FAST : ROOF_STEP; }
 
 void roof_order(struct roof_pilot *p, struct roof_keys pressed);
 /* The keys of Tom's next step: call it once a step. */

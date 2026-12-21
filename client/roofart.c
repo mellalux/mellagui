@@ -329,6 +329,7 @@ struct pen {
     struct wlwin *w;
     int x0, y0, x1, y1;                 /* the picture: nothing is drawn outside */
     int c, d;                           /* a cell, and the depth of things (towards up and right) */
+    bool off;                           /* the switch is on 'off': the blocks are ghosts */
 };
 
 static void fill(const struct pen *p, int x, int y, int w, int h, uint32_t rgb)
@@ -417,7 +418,7 @@ static void sky(const struct pen *p, const struct roof_game *g, double time)
     houses(p, -lean / 10, p->y0 + H * 15 / 16, c * 5 / 4, 0x151a34u, 0xd9a552u, 503u, false);
 }
 
-static bool solid_ch(char c) { return c == ROOF_TILE || c == ROOF_WALL || c == ROOF_LOOSE; }
+static bool solid_ch(char c) { return c == ROOF_TILE || c == ROOF_WALL || c == ROOF_LOOSE || c == ROOF_BLOCK; }
 
 static char cell_at(const struct roof_game *g, int x, int y)
 {
@@ -455,6 +456,18 @@ static void block(const struct pen *p, const struct roof_game *g, int gx, int gy
         fill(p, x, y, c, c, 0x646a75u);
         fill(p, x, y + c / 2, c, 1, 0x3a3e47u);
         fill(p, x + (gy % 2 ? c / 3 : c * 2 / 3), y, 1, c / 2, 0x3a3e47u);
+    } else if (ch == ROOF_BLOCK) {                      /* red while it is there, a blue ghost when the switch has taken it */
+        if (p->off) {
+            fill(p, x, y, c, 1, 0x4a78d8u);
+            fill(p, x, y + c - 1, c, 1, 0x4a78d8u);
+            fill(p, x, y, 1, c, 0x4a78d8u);
+            fill(p, x + c - 1, y, 1, c, 0x4a78d8u);
+        } else {
+            depth_faces(p, x, y, c, c, 0xff6b6bu, 0x7a1f2au, top, side);
+            fill(p, x, y, c, c, 0xd23c4au);
+            fill(p, x + c / 6, y + c / 6, c * 2 / 3, c * 2 / 3, 0xe5606cu);
+            fill(p, x, y, c, LM_MAX(2, c / 7), 0xff8a8au);
+        }
     } else {                                            /* a loose plank with a gap and a crack */
         depth_faces(p, x + 1, y, c - 3, c / 2, 0xc59a66u, 0x5a4128u, top, side);
         fill(p, x + 1, y, c - 3, c / 2, 0x94704au);
@@ -520,6 +533,28 @@ static void thing(const struct pen *p, char ch, int gx, int gy, int x, int y, do
         fill(p, x - c / 6, y + c / 6, c * 4 / 3, c * 5 / 6, 0x6a4534u);
         fill(p, x + c / 8, y + c / 3, c * 3 / 4, c * 2 / 3, 0x2a1c12u);
         fill(p, x + c / 4, y + c * 2 / 5, c / 2, c / 2, mix(0x7a4a10u, 0xffb540u, 0.5 + 0.2 * sin(time * 5 + gx)));
+        break;
+    }
+    case ROOF_BOOST: {                                          /* a lightning bolt in a glowing ring, bobbing */
+        int cx = mx - d / 2, cy = y + c / 2 - d / 2 + (int)(sin(time * 4 + gx) * c / 12), r = c * 9 / 20;
+        disc(p, cx, cy, r, 0x3fc7ffu);
+        disc(p, cx, cy, r - LM_MAX(1, c / 12), 0x0e2a46u);
+        int h = r * 3 / 2, half = h / 2, w = LM_MAX(2, c / 5), top = cy - half;
+        for (int k = 0; k < half; k++) {                        /* two slanted bars and the step between them */
+            int off = (r * 2 / 3) * k / half;
+            fill(p, cx + r / 3 - off, top + k, w, 1, 0xffe14bu);
+            fill(p, cx + r / 5 - off, cy + k, w, 1, 0xffe14bu);
+        }
+        fill(p, cx - r / 5, cy - 1, r * 3 / 4, 2, 0xffe14bu);
+        break;
+    }
+    case ROOF_BLUE:
+    case ROOF_RED: {                                            /* a plate on the roof; the one that would do something now is raised and lit */
+        bool blue = ch == ROOF_BLUE, live = blue != p->off, base = 0 == 0;
+        int ph = live ? c / 3 : c / 6, py = y + c - ph - d / 2;
+        (void)base;
+        round_fill(p, x + c / 8, py, c * 3 / 4, ph, c / 8, blue ? 0x24408au : 0x7a1f2au);
+        round_fill(p, x + c / 8, py, c * 3 / 4, LM_MAX(2, ph * 2 / 3), c / 10, blue ? (live ? 0x5b8cff : 0x34508a) : (live ? 0xff5560 : 0x8a3a42));
         break;
     }
     case ROOF_VANE: {
@@ -646,7 +681,7 @@ static void scuffle(const struct pen *p, const struct roof_game *g, const struct
 void roofart_paint(struct wlwin *w, const struct roof_game *g, const struct roofart_view *v)
 {
     int c = v->cell, sc = wlwin_scale(w);
-    struct pen p = { .w = w, .x0 = v->ox, .y0 = v->oy, .x1 = v->ox + c * ROOF_COLS, .y1 = v->oy + c * ROOF_ROWS, .c = c, .d = LM_MAX(2, c * 5 / 16) };
+    struct pen p = { .w = w, .x0 = v->ox, .y0 = v->oy, .x1 = v->ox + c * ROOF_COLS, .y1 = v->oy + c * ROOF_ROWS, .c = c, .d = LM_MAX(2, c * 5 / 16), .off = g->off };
     sky(&p, g, v->time);
     for (int y = ROOF_ROWS - 1; y >= 0; y--)
         for (int x = 0; x < ROOF_COLS; x++)
@@ -699,7 +734,7 @@ void roofart_paint(struct wlwin *w, const struct roof_game *g, const struct roof
         }
     }
     char under = cell_at(g, g->x, g->y + 1);
-    bool floor = solid_ch(under) || under == ROOF_LINE;
+    bool floor = (solid_ch(under) && !(under == ROOF_BLOCK && g->off)) || under == ROOF_LINE;
     /* straight down, the last step onto the floor too */
     bool dropping = g->y > g->py && g->x == g->px && !g->jump && !g->arc && !on_ladder && under != ROOF_LADDER && v->st < 0.9 && !v->still;
     int pose = P_SIT, frame = 0, tilt = 0;                  /* wherever he comes to a stop, he sits down */

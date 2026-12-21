@@ -124,13 +124,18 @@ struct app {
     int32_t w_anchor;                           /* where the selection began, -1 none; it runs to the cursor */
     struct score_clip w_clip;
     int w_confirm;                              /* the button that wants a second press */
-    char w_name[64], w_saved[64], w_msg[80];
+    char w_name[64], w_saved[64], w_msg[80], w_text[160];
+    bool w_texting;                             /* the words / chords field is being typed in */
     int heads;                      /* (the last picture's, for the dump) */
     int bpm;                        /* its speed without a running song */
     double free_ms;                 /* (the audio thread's: since its last free beat) */
     int free_beat;
     int clicks;                     /* beats sounded, and the last one, for the lamp */
     int64_t click_ms;
+    int rec, rec_beat, rec_snap;    /* recording what is played: 0 no, 1 the count-in, 2 recording; the beats clicked; the grid (an index of rec_grids) */
+    int64_t rec_t0, rec_on[128];    /* when it began (the audio thread's clock is the milliseconds) and when each key went down (0: up) */
+    int32_t rec_from, rec_last;     /* the tick it began at, and where the last note written ends */
+    uint8_t rec_vel[128];
     bool click_first;
     bool tempo_focus;               /* - and + change the tempo; else what the display lists (voices or songs) */
     int song_top, song_grab;        /* the song list: its first line, where the scroll bar's thumb is held (-1 = it is not) */
@@ -190,6 +195,50 @@ static int write_grid(int len)
     return grid < 8 ? 8 : grid;
 }
 
+static const int rec_grids[4] = { 48, 24, 12, 16 };
+static const char *const rec_grid_names[4] = { "1/4", "1/8", "1/16", "1/8T" };
+
+/* the ms a recording's notes are measured from: the end of its count-in */
+static int64_t rec_zero(const struct app *a)
+{
+    return a->rec_t0 + (int64_t)(score_bar(&a->score) * 60000.0 / (a->score.bpm * SCORE_PPQ));
+}
+
+/* a key let go (or the recording over) while recording: its note goes on the staff, rounded to the grid (the lock is held) */
+static void rec_note(struct app *a, int note, int64_t now)
+{
+    int64_t on = a->rec_on[note];
+    a->rec_on[note] = 0;
+    if (!on || a->rec != 2)
+        return;
+    double mpt = 60000.0 / (a->score.bpm * SCORE_PPQ);
+    int grid = rec_grids[a->rec_snap];
+    int32_t qs = (int32_t)((on - rec_zero(a)) / mpt / grid + 0.5) * grid, qe = (int32_t)((now - rec_zero(a)) / mpt / grid + 0.5) * grid;
+    qs = qs < 0 ? 0 : qs;
+    int len = qe - qs < grid ? grid : qe - qs;
+    int keep_vel = a->score.vel, keep_art = a->score.art;
+    a->score.vel = a->rec_vel[note] ? a->rec_vel[note] : SCORE_MF;
+    a->score.art = (qs % 12 || len % 12) ? SCORE_TRIPLET : 0;
+    int hand = a->w_hand ? a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT : note < 60 ? HAND_LEFT : HAND_RIGHT;
+    if (score_add(&a->score, a->rec_from + qs, a->score.art & SCORE_TRIPLET ? len * 2 / 3 : len, note, hand, a->score.key < 0 && a->w_acc >= 0) && a->rec_from + qs + len > a->rec_last)
+        a->rec_last = a->rec_from + qs + len;
+    a->score.vel = keep_vel;
+    a->score.art = keep_art;
+}
+
+/* the metronome is a bar of clicks, then recording, until it is stopped (the lock is held) */
+static void rec_stop(struct app *a)
+{
+    if (!a->rec)
+        return;
+    int64_t now = lm_mono_ms();
+    for (int n = 0; n < 128; n++)
+        rec_note(a, n, now);
+    if (a->rec == 2 && a->rec_last > a->rec_from)
+        a->score.cursor = a->rec_last;
+    a->rec = 0;
+}
+
 /* a key played while writing (the lock is held) */
 static void write_key(struct app *a, int note)
 {
@@ -212,7 +261,12 @@ static void press(struct app *a, int note, int velocity, int src)
     synth_note_on(a->synth, note, velocity);
     if (stand_in)
         synth_set_instrument(a->synth, a->inst);
-    if (src != SRC_SONG && a->writing)
+    if (src != SRC_SONG && a->writing && a->rec) {
+        if (a->rec == 2 && !a->rec_on[note]) {
+            a->rec_on[note] = lm_mono_ms();
+            a->rec_vel[note] = (uint8_t)(velocity > 0 ? velocity : SCORE_MF);
+        }
+    } else if (src != SRC_SONG && a->writing)
         write_key(a, note);
     else if (src != SRC_SONG)
         lesson_press(&a->lesson, note);
@@ -223,6 +277,8 @@ static void release(struct app *a, int note, int src)
     if (note < 0 || note > 127 || !(a->down[note] & src))
         return;
     a->down[note] &= (uint8_t)~src;
+    if (a->rec == 2 && src != SRC_SONG && !a->down[note])
+        rec_note(a, note, lm_mono_ms());
     if (!a->down[note])
         synth_note_off(a->synth, note);
     if (a->w_chord && src != SRC_SONG) {            /* the last key up: the chord is written, on */
@@ -471,7 +527,16 @@ static void *audio_main(void *arg)
         a->lesson.lo = a->midi_name[0] ? NOTE_LO : a->base;            /* what can be pressed: the keyboard shown, or the computer's keys */
         a->lesson.hi = a->midi_name[0] ? NOTE_HI : a->base + 28;
         lesson_advance(&a->lesson, BLOCK * 1000.0 / SYNTH_RATE);        /* the sound is the song's clock */
-        if (a->click_on && !a->lesson.running) {                        /* by itself: four to the bar */
+        if (a->rec) {                                                   /* the count-in and the clicks of a recording */
+            int64_t el = lm_mono_ms() - a->rec_t0;
+            double beat_ms = 60000.0 / a->score.bpm;
+            while (a->rec_beat * beat_ms <= el) {
+                click(a, (a->rec_beat * SCORE_PPQ) % score_bar(&a->score) == 0);
+                a->rec_beat++;
+            }
+            if (a->rec == 1 && lm_mono_ms() >= rec_zero(a))
+                a->rec = 2;
+        } else if (a->click_on && !a->lesson.running) {                 /* by itself: four to the bar */
             a->free_ms += BLOCK * 1000.0 / SYNTH_RATE;
             if (a->free_ms >= 60000.0 / a->bpm) {
                 a->free_ms -= 60000.0 / a->bpm;
@@ -1406,6 +1471,8 @@ static const char *const HP_WRITE[] = {
     "",
     "# The tools",
     "|VOICE|Two parts in one hand (a melody over a held note): write the upper one as VOICE 1 (stems up), then press VOICE 2 - the blue line goes back to the start of the bar - and write the lower one (stems down). With notes selected VOICE moves them to the other voice.",
+    "|REC and SNAP|REC records what you play on the computer keys, the mouse keyboard or a MIDI keyboard: a bar of clicks at the tempo of the METER row (set it first), then every note goes on the staff from the blue line, in time. SNAP is the grid the starts and ends are rounded to (1/4, 1/8, 1/16 or 1/8 triplets); choose a coarse one if you play loosely. STOP or REC ends it and one UNDO takes the whole take back.",
+    "|TEXT|Words and chord names. Type them in the TEXT field: LYRICS puts the words under the notes of the right hand from the blue line, one to each place a note starts (a dash at the end of a word is a syllable that goes on, _ skips a note); CHORDS puts the names over the bars, one to a bar (C Am F G7). NO TEXT takes away those of the selection, or all. They are kept in the saved MIDI file (lyric events, and chords as text events starting with chord:) and in the XML, but moving, cutting or pasting notes does not move them.",
     "|LENGTH|1, 1/2, 1/4, 1/8, 1/16 and DOT (a dot makes the note half as long again). TRIPLET makes the next notes triplet notes: three of them take the time of two, and a 3 is drawn over them. Long notes that cross a bar line are shown as tied notes.",
     "|REST|Leaves a gap as long as the chosen length. Gaps are drawn as rests.",
     "|PITCH|NATURAL, SHARP or FLAT for the next note you click on the staff.",
@@ -1626,6 +1693,8 @@ static void paint_write(struct app *a, int top, int bottom)
     struct wlwin *w = &a->win;
     const struct lesson *l = &a->lesson;
     int32_t playing = a->w_playing && l->running ? (int32_t)(l->pos * a->score.bpm * SCORE_PPQ / 60000.0) : -1;
+    if (a->rec == 2)                                /* what is recorded now */
+        playing = a->rec_from + (int32_t)((lm_mono_ms() - rec_zero(a)) * a->score.bpm * SCORE_PPQ / 60000.0);
     if (a->w_playing && !l->running)
         a->w_playing = false;
     int32_t look = playing >= 0 ? playing : a->score.cursor;
@@ -2042,14 +2111,14 @@ static void paint(struct wlwin *w)
                 fprintf(f, "%s %d %d\n", at[i].name, x, y);
             }
         }
-        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d zoom=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, a->score.meter, a->score.key, a->score.vel, a->score.art, a->score.voice, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->w_name);
+        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d rec=%d snap=%d texts=%d zoom=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, a->score.meter, a->score.key, a->score.vel, a->score.art, a->score.voice, a->rec, rec_grids[a->rec_snap], a->score.ntext, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->w_name);
         if (a->writing) {
             struct wlcard c;
             writer_rect(a, &c);
             static const struct { const char *name; int id; } at[] = { { "wname", WR_NAME }, { "wsave", WR_SAVE }, { "wrest", WR_REST }, { "wundo", WR_UNDO },
                                                                        { "wlen8", WR_LEN8 }, { "wlen4", WR_LEN4 }, { "wlen2", WR_LEN2 }, { "wclose", WR_CLOSE },
                                                                        { "wredo", WR_REDO },
-                                                                       { "wup", WR_UP }, { "wvoice", WR_VOICE }, { "wtrip", WR_TRIP }, { "wstacc", WR_STACC }, { "waccent", WR_ACCENT }, { "wzoomin", WR_ZOOMIN }, { "wzoomout", WR_ZOOMOUT }, { "wxml", WR_XML }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
+                                                                       { "wup", WR_UP }, { "wtext", WR_TEXT }, { "wlyrics", WR_LYRICS }, { "wchords", WR_CHORDS }, { "wnotext", WR_NOTEXT }, { "wrec", WR_REC }, { "wsnap", WR_SNAP }, { "wvoice", WR_VOICE }, { "wtrip", WR_TRIP }, { "wstacc", WR_STACC }, { "waccent", WR_ACCENT }, { "wzoomin", WR_ZOOMIN }, { "wzoomout", WR_ZOOMOUT }, { "wxml", WR_XML }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
             for (int i = 0; i < (int)(sizeof(at) / sizeof(at[0])); i++) {
                 int x, y;
                 writer_place(&c, at[i].id, &x, &y);
@@ -2311,7 +2380,16 @@ static void paint_writer(struct app *a)
     pthread_mutex_lock(&a->lock);
     const struct score_meter m = score_meters[a->score.meter];
     struct writer_view v = { a->w_len, a->w_dot, a->w_acc, a->w_hand, m.num, m.den, a->score.bpm, a->score.count,
-                             a->score.cursor / score_bar(&a->score) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->w_playing, a->w_naming, a->w_name, a->w_msg };
+                             a->score.cursor / score_bar(&a->score) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg };
+    char recmsg[64];
+    if (a->rec) {
+        int left = (score_bar(&a->score) + SCORE_PPQ - 1) / SCORE_PPQ - a->rec_beat;
+        if (a->rec == 1)
+            snprintf(recmsg, sizeof(recmsg), "Count-in: %d - then play", left > 0 ? left : 1);
+        else
+            snprintf(recmsg, sizeof(recmsg), "Recording: play. STOP or REC ends it");
+        v.msg = recmsg;
+    }
     pthread_mutex_unlock(&a->lock);
     w->card_float = true;
     wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, "Write notes", lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
@@ -2362,6 +2440,7 @@ static void write_open(struct app *a)
 static void write_stop(struct app *a)
 {
     pthread_mutex_lock(&a->lock);
+    rec_stop(a);
     a->lesson.running = false;
     release_source(a, SRC_SONG);
     pthread_mutex_unlock(&a->lock);
@@ -2459,13 +2538,36 @@ static void write_tool(struct app *a, int id)
         a->w_confirm = 0;
     a->w_msg[0] = 0;
     a->w_naming = id == WR_NAME;
+    a->w_texting = id == WR_TEXT;
     switch (id) {
     case WR_PLAY: write_play(a, 0); return;
     case WR_HERE: write_play(a, a->score.cursor); return;
     case WR_STOP: write_stop(a); return;
+    case WR_SNAP:
+        a->rec_snap = (a->rec_snap + 1) % 4;
+        return;
+    case WR_REC:
+        if (a->rec) {
+            write_stop(a);
+            return;
+        }
+        write_stop(a);
+        pthread_mutex_lock(&a->lock);
+        score_snapshot(&a->score);
+        a->w_chord = false;
+        a->w_anchor = -1;
+        a->rec_from = a->score.cursor / 12 * 12;
+        a->rec_last = a->rec_from;
+        a->rec_beat = 0;
+        memset(a->rec_on, 0, sizeof(a->rec_on));
+        a->rec_t0 = lm_mono_ms();
+        a->rec = 1;
+        pthread_mutex_unlock(&a->lock);
+        return;
     case WR_SAVE: write_save(a, false); return;
     case WR_CLOSE: write_close(a); return;
     case WR_NAME: wltext_end(a->w_name); return;
+    case WR_TEXT: wltext_end(a->w_text); return;
     default: break;
     }
     write_stop(a);
@@ -2578,6 +2680,19 @@ static void write_tool(struct app *a, int id)
     case WR_SHARP: a->w_acc = 1; break;
     case WR_FLAT: a->w_acc = -1; break;
     case WR_HAND: a->w_hand = (a->w_hand + 1) % 3; break;
+    case WR_LYRICS: case WR_CHORDS: {
+        score_snapshot(s);
+        int n = id == WR_LYRICS ? score_lyrics(s, s->cursor, a->w_text) : score_chords(s, s->cursor, a->w_text);
+        if (!a->w_text[0])
+            snprintf(a->w_msg, sizeof(a->w_msg), "Type the words or chords in the TEXT field first");
+        else
+            snprintf(a->w_msg, sizeof(a->w_msg), n ? id == WR_LYRICS ? "%d words under the notes" : "%d chords over the bars" : "No notes from the blue line on for the words", n);
+        break;
+    }
+    case WR_NOTEXT:
+        score_snapshot(s);
+        snprintf(a->w_msg, sizeof(a->w_msg), "%d words and chords taken away", score_clear_text(s, sel ? from : 0, sel ? to : 0));
+        break;
     case WR_VOICE:
         s->voice ^= 1;
         if (sel) {                                          /* the selected notes change voice */
@@ -2693,7 +2808,7 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
     if (!staff_write_hit(&a->win, top, bottom, a->w_scroll, (int)a->px, (int)a->py, &at, &note, &hand))
         return;
     write_stop(a);
-    a->w_naming = false;
+    a->w_naming = a->w_texting = false;
     a->w_msg[0] = 0;
     pthread_mutex_lock(&a->lock);
     struct score *s = &a->score;
@@ -2828,7 +2943,7 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         a->w_scroll = t;
     } else if (args[2].u == 0x110 && (a->win.mods & LM_MOD_SHIFT)) {
         write_stop(a);                                              /* a selection begins here */
-        a->w_naming = false;
+        a->w_naming = a->w_texting = false;
         write_drag_line(a, top, bottom - wlsbar_w());
         a->w_anchor = a->score.cursor;
         a->w_selecting = true;
@@ -2837,7 +2952,7 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         write_stop(a);
         a->w_anchor = -1;
         a->w_line = true;
-        a->w_naming = false;
+        a->w_naming = a->w_texting = false;
         write_drag_line(a, top, bottom - wlsbar_w());
     } else if (args[2].u == 0x110 || args[2].u == 0x111) {
         write_click(a, top, bottom - wlsbar_w(), args[2].u == 0x111);
@@ -2848,9 +2963,17 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 /* true: the key was the writer's */
 static bool write_keyboard(struct app *a, uint32_t code, bool down)
 {
+    if (a->w_texting) {
+        if (down && (code == 1 || code == 28))
+            a->w_texting = false;
+        else if (down)
+            wltext_edit(NULL, a->w_text, sizeof(a->w_text), lm_keymap_keysym(code, a->win.mods), a->win.mods);
+        a->win.redraw = true;
+        return down;
+    }
     if (a->w_naming) {
         if (down && (code == 1 || code == 28))
-            a->w_naming = false;
+            a->w_naming = a->w_texting = false;
         else if (down)
             wltext_edit(NULL, a->w_name, sizeof(a->w_name), lm_keymap_keysym(code, a->win.mods), a->win.mods);
         a->win.redraw = true;
@@ -3359,6 +3482,52 @@ static int selftest(void)
             return 1;
         }
     }
+    {                                               /* words and chords: placed on the notes, undone, written into the XML */
+        struct score s;
+        if (!score_init(&s))
+            return 1;
+        score_add(&s, 0, 48, 72, HAND_RIGHT, false);
+        score_add(&s, 0, 48, 48, HAND_LEFT, false);
+        score_add(&s, 48, 48, 74, HAND_RIGHT, false);
+        score_add(&s, 96, 48, 76, HAND_RIGHT, false);
+        score_snapshot(&s);
+        bool ok = score_lyrics(&s, 0, "Hel- lo _ x") == 3 && s.ntext == 2 && !strcmp(s.t[0].s, "Hel-") && s.t[1].tick == 48 && score_chords(&s, 100, "C Am") == 2 && s.ntext == 4;
+        ok = ok && s.t[1].kind == SCORE_CHORD && s.t[1].tick == 0 && s.t[3].tick == 192 && score_clear_text(&s, 0, 60) == 3 && s.ntext == 1 && score_undo(&s) && s.ntext == 0;
+        score_lyrics(&s, 0, "Hel- lo");
+        char xml[] = "/tmp/synth-selftest-XXXXXX";
+        int fd = mkstemp(xml);
+        ok = ok && fd >= 0 && score_save_xml(&s, "T", xml);
+        if (fd >= 0)
+            close(fd);
+        char text[8192] = { 0 };
+        FILE *f = fopen(xml, "r");
+        if (f) {
+            size_t got = fread(text, 1, sizeof(text) - 1, f);
+            text[got] = 0;
+            fclose(f);
+        }
+        unlink(xml);
+        ok = ok && strstr(text, "<syllabic>begin</syllabic><text>Hel</text>") && strstr(text, "<syllabic>end</syllabic><text>lo</text>");
+        score_chords(&s, 0, "C Am");
+        char mid[] = "/tmp/synth-selftest-XXXXXX";                  /* and the same through a MIDI file */
+        int md = mkstemp(mid);
+        struct song back;
+        char err[64];
+        struct score s3;
+        ok = ok && md >= 0 && score_save(&s, mid) && song_midi_load(mid, &back, err, sizeof(err)) && score_init(&s3) && score_from_song(&s3, &back);
+        if (md >= 0)
+            close(md);
+        unlink(mid);
+        ok = ok && s3.ntext == 4 && s3.t[0].kind == SCORE_LYRIC && !strcmp(s3.t[0].s, "Hel-") && s3.t[1].kind == SCORE_CHORD && !strcmp(s3.t[1].s, "C") &&
+             s3.t[3].kind == SCORE_CHORD && s3.t[3].tick == 192 && !strcmp(s3.t[3].s, "Am");
+        score_free(&s3);
+        song_free(&back);
+        score_free(&s);
+        if (!ok) {
+            printf("words and chords wrong\n");
+            return 1;
+        }
+    }
     {                                               /* two voices in one hand: the same pitch at the same tick twice, moved between voices, in the XML */
         struct score s;
         if (!score_init(&s))
@@ -3721,7 +3890,7 @@ int main(int argc, char **argv)
         return 1;
     while (a.win.running) {
         pthread_mutex_lock(&a.lock);
-        bool moving = a.lesson.running;
+        bool moving = a.lesson.running || a.rec;
         pthread_mutex_unlock(&a.lock);
         int64_t tip_in = a.writing && a.w_hover >= 0 ? 600 - (lm_mono_ms() - a.w_hover_ms) : -1;
         if (tip_in <= 0 && tip_in > -100)           /* the tooltip is due: one more picture */

@@ -558,6 +558,17 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
             wlwin_text_sized(w, x, p->treble + (int)(0.3 * p->s), score_dynamic_name[level], p->s / 14.0, true, 0x9a3030u, 40);
         prev = level;
     }
+    for (int i = 0; i < s->ntext; i++) {                            /* chord names over the staff, the words of a song under it */
+        const struct score_text *t = &s->t[i];
+        int x = now + (int)(t->tick * ppt) - scroll - (int)(0.4 * p->s);
+        if (t->kind == SCORE_CHORD && t->tick % score_bar(s) == 0)
+            x += (int)(1.2 * p->s);
+        if (x < left || x >= w->bw - 30)
+            continue;
+        int y = t->kind == SCORE_CHORD ? p->treble - (int)(5.6 * p->s) : p->bass + (int)(1.5 * p->s);
+        y = y < p->top + 1 ? p->top + 1 : y > p->bottom - 16 ? p->bottom - 16 : y;
+        wlwin_text_sized(w, x, y, t->s, 0.95, t->kind == SCORE_CHORD, t->kind == SCORE_CHORD ? 0x5a3a9au : 0x2b323eu, 120);
+    }
     memset(two_bars, 0, sizeof(two_bars));
     for (int i = 0; i < s->count; i++)
         if (s->n[i].voice)

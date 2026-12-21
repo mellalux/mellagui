@@ -35604,6 +35604,35 @@ class TestSynth(Base):
         on_card('wcopy')
         on_card('wpaste')
         self.line('write', 'notes=4 cursor=192 ')
+        before = int(re.search(r'notes=(\d+)', self.line('write', 'notes=')).group(1))
+        on_card('wsnap')                                            # the grid of a recording: 1/8 now
+        self.line('write', 'snap=24 ')
+        on_card('wsnap')
+        on_card('wsnap')
+        on_card('wsnap')
+        self.line('write', 'snap=48 ')
+        on_card('wrec')                                             # a bar of clicks, then what is played goes on the staff
+        self.line('write', 'rec=1 ')
+        self.line('write', 'rec=2 ')
+        ctl.key(17, True); time.sleep(0.05); ctl.key(17, False)                                                    # a short key press ...
+        time.sleep(0.8)
+        ctl.key(19, True)                                           # ... and one held for about a beat and a half
+        time.sleep(0.9)
+        ctl.key(19, False)
+        time.sleep(0.2)
+        on_card('wrec')                                             # stops it
+        self.line('write', 'rec=0 ')
+        self.line('write', 'notes=%d ' % (before + 2))
+        on_card('wtext')                                            # words under the notes and chords over the bars
+        for code in (35, 18, 38):                                   # h e l
+            ctl.key(code, True)
+            ctl.key(code, False)
+        on_card('wchords')                                          # (the words need notes after the blue line: the program's own test has them)
+        self.line('write', 'texts=1 ')
+        on_card('wnotext')
+        self.line('write', 'texts=0 ')
+        on_card('wundo')
+        self.line('write', 'texts=1 ')
         on_card('wname')
         for code in (50, 21):                                       # m y
             ctl.key(code, True)

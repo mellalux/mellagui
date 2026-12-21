@@ -200,6 +200,8 @@ static struct page blank_page(struct wlwin *w, int top, int bottom)
     return p;
 }
 
+static void draw_word(const struct page *p, int x, int y, const char *txt, uint32_t ink, bool bold, int avail);
+
 int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, const uint8_t down[128])
 {
     struct page p = blank_page(w, top, bottom);
@@ -237,6 +239,8 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
             int x = now + (int)((n->start - l->pos) * per_ms);
             if (x >= w->bw - 12)
                 break;
+            if (n->prog == SONG_DRUMS)
+                continue;
             if (x < left)
                 continue;
             double quarters = 1;
@@ -248,7 +252,7 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
                     quarters = n->dur / len * 4.0 / (song->unit == 8 ? 8 : 4);
             }
             bool due = l->state[i] == NOTE_PENDING && lesson_yours(l, i) && n->start <= l->pos + 30;
-            uint32_t c = l->state[i] == NOTE_HIT ? 0xc07c14u : l->state[i] == NOTE_MISSED ? 0xc23b3bu : n->hand == HAND_LEFT ? 0x1f8a4cu : 0x2a5fc0u;
+            uint32_t c = l->state[i] == NOTE_HIT ? 0xc07c14u : l->state[i] == NOTE_MISSED ? 0xc23b3bu : song_colour(song->multi ? n->col : 0, n->hand == HAND_LEFT);
             draw_note(&p, x, n->note, n->hand == HAND_LEFT, quarters, c, false);
             count++;
             if (due) {                                      /* its name, to learn the places by */
@@ -258,6 +262,24 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
                 y = y < top + 1 ? top + 1 : y > bottom - 14 ? bottom - 14 : y;
                 wlwin_text_sized(w, x + (int)(0.5 * p.s), y, name, 0.8, true, c, 40);
             }
+        }
+        for (int i = 0; i < song->ntexts; i++) {            /* the words in the gap under the right hand, the chord names over it, at their times */
+            const struct song_text *t = &song->texts[i];
+            int x = now + (int)((t->ms - l->pos) * per_ms);
+            if (x >= w->bw - 12)
+                break;
+            if (x < left - 40)
+                continue;
+            char txt[40];
+            snprintf(txt, sizeof(txt), "%s%s", t->s, t->kind == 0 && (t->flags & SONG_TEXT_JOIN) ? "-" : "");
+            uint32_t tc = t->ms <= l->pos ? 0x2a5fc0u : t->kind == 0 ? 0x4a2f8au : 0x7a4a14u;
+            int avail = 0;
+            for (int j = i + 1; j < song->ntexts; j++)
+                if (song->texts[j].kind == t->kind) {
+                    avail = now + (int)((song->texts[j].ms - l->pos) * per_ms) - x - 4;
+                    break;
+                }
+            draw_word(&p, x, t->kind == 0 ? p.treble + (int)(1.5 * p.s) : p.treble - (int)(7.4 * p.s), txt, tc, t->kind == 1, avail);
         }
         if (l->loop_b >= 0) {
             int x = now + (int)((l->loop_b - l->pos) * per_ms);
@@ -335,7 +357,7 @@ bool staff_write_hit(struct wlwin *w, int top, int bottom, int scroll, int x, in
 
 /* ---- what is written, as it would be engraved: bars, ties, beams, rests ---- */
 
-struct seg { int32_t tick; int16_t dur; uint8_t note, hand, flat, tie, up; uint16_t beam; uint8_t art; int8_t ref; uint8_t voice; };
+struct seg { int32_t tick; int16_t dur; uint8_t note, hand, flat, tie, up; uint16_t beam; uint8_t art; int8_t ref; uint8_t voice, part; };
 #define MAX_SEGS 4096
 static const int std_dur[] = { 192, 144, 96, 72, 48, 36, 24, 12 };      /* whole, dotted half, half, dotted quarter, quarter, dotted eighth, eighth, sixteenth */
 
@@ -356,7 +378,7 @@ static int segments(const struct score *s, int32_t t_from, int32_t t_to, struct 
         if (n->tick + n->len < t_from)
             continue;
         if (n->art & SCORE_TRIPLET) {                       /* a note of a triplet looks as long as it would without it */
-            out[k++] = (struct seg){ n->tick, (int16_t)(n->len * 3 / 2), n->note, n->hand, n->flat, 0, 0, 0, n->art, 0, n->voice };
+            out[k++] = (struct seg){ n->tick, (int16_t)(n->len * 3 / 2), n->note, n->hand, n->flat, 0, 0, 0, n->art, 0, n->voice, n->part };
             continue;
         }
         int32_t t = n->tick, remain = n->len;
@@ -372,7 +394,7 @@ static int segments(const struct score *s, int32_t t_from, int32_t t_to, struct 
                         d = std_dur[q];
                         break;
                     }
-                out[k++] = (struct seg){ pt, (int16_t)d, n->note, n->hand, n->flat, 0, 0, 0, n->art, 0, n->voice };
+                out[k++] = (struct seg){ pt, (int16_t)d, n->note, n->hand, n->flat, 0, 0, 0, n->art, 0, n->voice, n->part };
                 if (prev >= 0)
                     out[prev].tie = 1;
                 prev = k - 1;
@@ -395,7 +417,8 @@ static int seg_step(const struct seg *g)
     return g->flat && sharp ? st + 1 : st;
 }
 
-static uint32_t hand_colour(int hand) { return hand == HAND_LEFT ? 0x1f8a4cu : 0x2a5fc0u; }
+static uint32_t hand_colour(int hand) { return song_colour(0, hand == HAND_LEFT); }
+static uint32_t seg_colour(const struct seg *g) { return song_colour(g->part, g->hand == HAND_LEFT); }       /* (the first part keeps the hand's colour) */
 
 /* the beams of run `id`: one stem to each onset, a beam across (a second one for sixteenths) */
 static void draw_run(const struct page *p, const struct seg *sg, int n, int id, int now, int scroll, double ppt, bool up)
@@ -541,6 +564,23 @@ static void draw_rests(const struct page *p, const struct score *s, int hand, in
     }
 }
 
+/* A word or a chord name, after the notes, on a patch of paper so no stem runs through it. Words go in the gap between the staves, where the right hand's
+ * low notes are few; their size grows with the staff's. */
+static void draw_word(const struct page *p, int x, int y, const char *txt, uint32_t ink, bool bold, int avail)
+{
+    double sc = p->s / 9.5;
+    sc = sc < 1.0 ? 1.0 : sc > 1.8 ? 1.8 : sc;
+    int tw = wlwin_text_sized_w(p->w, txt, sc, bold);
+    if (avail > 8 && tw > avail) {                                  /* the next word is close: this one is smaller, not over it */
+        sc = sc * avail / tw < 0.6 ? 0.6 : sc * avail / tw;
+        tw = wlwin_text_sized_w(p->w, txt, sc, bold);
+    }
+    int th = (int)(LM_FONT_H * sc);
+    y = y < p->top + 1 ? p->top + 1 : y > p->bottom - th - 2 ? p->bottom - th - 2 : y;
+    fill(p, x - 2, y - 1, tw + 4, th + 2, PAPER);
+    wlwin_text_sized(p->w, x, y, txt, sc, bold, ink, tw + 8);
+}
+
 /* every note of the piece: rests, then heads with stems or beams, and the ties */
 static void draw_piece(const struct page *p, const struct score *s, int now, int left, int scroll, double ppt)
 {
@@ -548,9 +588,6 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
     int32_t t_from = (int32_t)((scroll - 2 * p->s) / ppt), t_to = (int32_t)((scroll + w->bw) / ppt);
     static struct seg sg[MAX_SEGS];
     int n = segments(s, t_from - 400, t_to, sg, MAX_SEGS);
-    bool lyrics = false;                                            /* (the dynamics step down to make room for the words) */
-    for (int i = 0; i < s->ntext; i++)
-        lyrics = lyrics || s->t[i].kind == SCORE_LYRIC;
     int prev = -1;                                                  /* the dynamics between the staves, where they change */
     for (int i = 0, at = -1; i < s->count; i++) {
         if (s->n[i].tick == at)
@@ -558,19 +595,8 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
         at = s->n[i].tick;
         int level = score_dynamic(s->n[i].vel), x = now + (int)(at * ppt) - scroll - (int)(0.4 * p->s);
         if (level != prev && x >= left && x < w->bw - 40)
-            wlwin_text_sized(w, x, p->treble + (int)(0.3 * p->s) + (lyrics ? 22 : 0), score_dynamic_name[level], p->s / 14.0, true, 0x9a3030u, 40);
+            wlwin_text_sized(w, x, p->treble + (int)(0.3 * p->s), score_dynamic_name[level], p->s / 14.0, true, 0x9a3030u, 40);
         prev = level;
-    }
-    for (int i = 0; i < s->ntext; i++) {                            /* chord names over the staff, the words of a song under it */
-        const struct score_text *t = &s->t[i];
-        int x = now + (int)(t->tick * ppt) - scroll - (int)(0.4 * p->s);
-        if (t->kind == SCORE_CHORD && t->tick % score_bar(s) == 0)
-            x += (int)(1.2 * p->s);
-        if (x < left || x >= w->bw - 30)
-            continue;
-        int y = t->kind == SCORE_CHORD ? p->treble - (int)(5.6 * p->s) : p->treble + (int)(0.7 * p->s);          /* the words are under the right hand */
-        y = y < p->top + 1 ? p->top + 1 : y > p->bottom - 16 ? p->bottom - 16 : y;
-        wlwin_text_sized(w, x, y, t->s, 0.95, t->kind == SCORE_CHORD, t->kind == SCORE_CHORD ? 0x5a3a9au : 0x2b323eu, 120);
     }
     memset(two_bars, 0, sizeof(two_bars));
     for (int i = 0; i < s->count; i++)
@@ -649,7 +675,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
                 if (k >= 0 && k < n && sg[k].tick == sg[i].tick && sg[k].hand == sg[i].hand && !sg[k].voice && abs(seg_step(&sg[k]) - st) <= 1)
                     x += (int)(1.3 * p->s);
         }
-        draw_note_ex(p, x, sg[i].note, sg[i].hand == HAND_LEFT, sg[i].dur / (double)SCORE_PPQ, hand_colour(sg[i].hand), sg[i].flat, sg[i].beam != 0, sg[i].ref, sg[i].up ? 1 : -1);
+        draw_note_ex(p, x, sg[i].note, sg[i].hand == HAND_LEFT, sg[i].dur / (double)SCORE_PPQ, seg_colour(&sg[i]), sg[i].flat, sg[i].beam != 0, sg[i].ref, sg[i].up ? 1 : -1);
     }
     for (int i = 0; i < n; i++) {                                   /* staccato dots and accents, on the side the stem is not */
         if (!(sg[i].art & (SCORE_STACCATO | SCORE_ACCENT)))
@@ -659,7 +685,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
             continue;
         bool up = sg[i].up;
         int side = up ? 1 : -1, y = step_y(p, st, bass) + side * (int)(1.5 * p->s);
-        uint32_t c = hand_colour(sg[i].hand);
+        uint32_t c = seg_colour(&sg[i]);
         if (sg[i].art & SCORE_STACCATO) {
             ellipse(p, x, y, 0.2 * p->s, 0.2 * p->s, c);
             y += side * (int)(1.0 * p->s);
@@ -688,7 +714,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
             continue;
         int mid = (x0 + x1) / 2, base = sg[i].hand == HAND_LEFT ? p->bass : p->treble;
         if (mid >= left && mid < w->bw - 12)
-            wlwin_text_sized(w, mid - (int)(0.3 * p->s), base - (int)(5.9 * p->s), "3", p->s / 12.0, true, hand_colour(sg[i].hand), 20);
+            wlwin_text_sized(w, mid - (int)(0.3 * p->s), base - (int)(5.9 * p->s), "3", p->s / 12.0, true, seg_colour(&sg[i]), 20);
     }
     for (int i = 0; i < n; i++) {                                   /* beams, each run once */
         if (!sg[i].beam)
@@ -708,7 +734,22 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
         int x0 = now + (int)(sg[i].tick * ppt) - scroll + (int)(0.5 * p->s), x1 = now + (int)((sg[i].tick + sg[i].dur) * ppt) - scroll - (int)(0.5 * p->s);
         if (x1 < left || x0 > w->bw - 12)
             continue;
-        draw_tie(p, x0, x1, step_y(p, st, bass) + (up ? 1 : -1) * (int)(0.6 * p->s), up, hand_colour(sg[i].hand));
+        draw_tie(p, x0, x1, step_y(p, st, bass) + (up ? 1 : -1) * (int)(0.6 * p->s), up, seg_colour(&sg[i]));
+    }
+    for (int i = 0; i < s->ntext; i++) {                            /* chord names over the staff, the words of a song in the gap under the right hand */
+        const struct score_text *t = &s->t[i];
+        int x = now + (int)(t->tick * ppt) - scroll - (int)(0.4 * p->s);
+        if (t->kind == SCORE_CHORD && t->tick % score_bar(s) == 0)
+            x += (int)(1.2 * p->s);
+        if (x < left || x >= w->bw - 30)
+            continue;
+        int avail = 0;
+        for (int j = i + 1; j < s->ntext; j++)
+            if (s->t[j].kind == t->kind) {
+                avail = now + (int)(s->t[j].tick * ppt) - scroll - (int)(0.4 * p->s) - x - 4;
+                break;
+            }
+        draw_word(p, x, t->kind == SCORE_CHORD ? p->treble - (int)(6.2 * p->s) : p->treble + (int)(1.5 * p->s), t->s, t->kind == SCORE_CHORD ? 0x5a3a9au : 0x2b323eu, t->kind == SCORE_CHORD, avail);
     }
 }
 

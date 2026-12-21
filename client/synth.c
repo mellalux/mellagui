@@ -15,7 +15,7 @@ static float g_sin[TAB + 1];
 
 struct voice {
     bool on, held, pedal;               /* sounding; the key is down; the key is up but the pedal keeps it */
-    int note, inst;
+    int note, inst, prog;
     uint32_t age;
     float vel;
     float env, rel;                     /* attack level 0 .. 1; release level 1 .. 0 */
@@ -229,12 +229,12 @@ static float fall(float seconds)
     return (float)pow(10.0, -5.0 / (seconds * SYNTH_RATE));
 }
 
-static void sampled_on(struct synth *s, int note, int velocity)
+static void sampled_on(struct synth *s, int note, int velocity, int program)
 {
     struct sf2_region r[SF2_LAYERS];
-    int n = sf2_regions(s->font, s->program, note, velocity, r, SF2_LAYERS);
+    int n = sf2_regions(s->font, program, note, velocity, r, SF2_LAYERS);
     for (int i = 0; i < SYNTH_VOICES; i++)          /* the same key again: what still sounds of it is let go */
-        if (s->v[i].on && s->v[i].note == note && s->v[i].inst == SYNTH_SAMPLED)
+        if (s->v[i].on && s->v[i].note == note && s->v[i].inst == SYNTH_SAMPLED && s->v[i].prog == program)
             s->v[i].held = s->v[i].pedal = false;
     float vel = (float)velocity / 127.0f;
     for (int k = 0; k < n; k++) {
@@ -243,11 +243,12 @@ static void sampled_on(struct synth *s, int note, int velocity)
         v->on = v->held = true;
         v->note = note;
         v->inst = SYNTH_SAMPLED;
+        v->prog = program;
         v->age = ++s->age;
         v->vel = vel;
         v->rel = 1.0f;
         v->r = r[k];
-        v->oneshot = s->program >= 128;
+        v->oneshot = program >= 128;
         if (v->oneshot)
             v->r.loop = 0;
         v->wait = r[k].delay * SYNTH_RATE;
@@ -392,6 +393,13 @@ static float drum_frame(struct synth *s, struct voice *v)
     return out;
 }
 
+void synth_note_on_program(struct synth *s, int note, int velocity, int program)
+{
+    if (note < 0 || note > 127 || velocity <= 0 || !s->font || program < 0 || program > 127)
+        return;
+    sampled_on(s, note, velocity > 127 ? 127 : velocity, program);
+}
+
 void synth_note_on(struct synth *s, int note, int velocity)
 {
     if (note < 0 || note > 127)
@@ -401,7 +409,7 @@ void synth_note_on(struct synth *s, int note, int velocity)
         return;
     }
     if (s->inst == SYNTH_SAMPLED) {
-        sampled_on(s, note, velocity > 127 ? 127 : velocity);
+        sampled_on(s, note, velocity > 127 ? 127 : velocity, s->program);
         return;
     }
     if (s->inst == SYNTH_DRUMS) {

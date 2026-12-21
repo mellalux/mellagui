@@ -35,6 +35,7 @@ void synth_set_instrument(struct synth *s, int inst);       /* sounding notes ke
 void synth_set_patch(struct synth *s, const struct synth_patch *patch);   /* also what sounds now changes; values out of range are pulled in */
 double synth_lab_seconds(int what, int value);              /* the time (LAB_ATTACK, DECAY, RELEASE, ECHO_TIME) a value stands for */
 void synth_note_on(struct synth *s, int note, int velocity);    /* MIDI numbers; velocity 0 = off */
+void synth_note_on_program(struct synth *s, int note, int velocity, int program);   /* a note of another program of the font than the chosen one (nothing without a font) */
 void synth_note_off(struct synth *s, int note);
 void synth_drum(struct synth *s, int note, int velocity);      /* a drum hit, whatever the instrument is */
 void synth_sustain(struct synth *s, bool down);             /* the pedal: released keys go on sounding while it is down */

@@ -11,7 +11,16 @@
 #define SONG_MAX_NOTES 20000
 enum { HAND_RIGHT, HAND_LEFT };
 
-struct song_note { int32_t start, dur; uint8_t note, vel, hand; };      /* milliseconds at the song's own tempo */
+#define SONG_DRUMS 128                  /* prog of a note on the drum channel: not for the person to play, not drawn, only heard */
+#define SONG_OWN 255                    /* prog: no sound of its own: the one chosen on the keyboard */
+/* milliseconds at the song's own tempo; prog: the General MIDI program of its channel; col: which of the sounds it is, 0 .. 7, for its colour */
+struct song_note { int32_t start, dur; uint8_t note, vel, hand, prog, col; };
+/* the colour of a note on the staff and the falling notes: the first sound has the hand's, the others one each */
+static inline uint32_t song_colour(int col, int hand)
+{
+    static const uint32_t c[8] = { 0, 0x8a6d00u, 0x7a3fb0u, 0x0f8a8au, 0xc03a8au, 0x7a5230u, 0x7a8a1fu, 0x4a5a70u };
+    return col > 0 && col < 8 ? c[col] : hand ? 0x0e4a2au : 0x2f6fe0u;       /* the left hand: dark green; the right: a lighter blue */
+}
 
 struct song_beat { int32_t ms; uint8_t first, per; };     /* a beat: is it the first of its bar, how many the bar has */
 
@@ -31,12 +40,13 @@ struct song {
     int key;                        /* the key signature of a MIDI file: sharps (+) or flats (-) */
     struct song_text *texts;        /* by ms */
     int ntexts;
+    bool multi;                     /* a MIDI file with more than one sound (programs, drums): it can be heard as the file has it */
 };
 
 int song_builtins(void);
 const char *song_builtin_name(int i);
 bool song_builtin(int i, struct song *s);
-/* A Standard MIDI File (format 0 or 1) in memory. Drums (channel 10) are left out. Two tracks with notes are the two hands (the higher one the
+/* A Standard MIDI File (format 0 or 1) in memory. Drums (channel 10) are in, as notes with prog SONG_DRUMS. Two tracks with notes are the two hands (the higher one the
  * right), otherwise the hands part at middle C. */
 bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, size_t en);
 bool song_midi_load(const char *path, struct song *s, char *err, size_t en);

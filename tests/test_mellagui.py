@@ -35621,7 +35621,23 @@ class TestSynth(Base):
         self.line('write', 'pch=0 ')
         on_card('wsoundprev')                                       # backwards from the keyboard's sound: a drum kit
         self.line('write', 'part=2 prog=254 ')
+        on_card('wsound')                                           # the chooser: a group, then a sound
+        on_card('wpk0')
+        time.sleep(0.4)                                             # (the card repaints before its choices have new places)
+        on_card('wpk2')
+        self.line('write', 'part=2 prog=2 ')
         on_card('wsound')
+        on_card('wpk3')
+        time.sleep(0.4)
+        on_card('wpkback')                                          # (a group's sounds, and back to the groups)
+        time.sleep(0.4)
+        on_card('wpkback')
+        self.line('write', 'part=2 prog=2 ')
+        on_card('wsound')
+        on_card('wpk17')                                            # the drum kit
+        self.line('write', 'part=2 prog=254 ')
+        on_card('wsound')
+        on_card('wpk16')                                            # the keyboard's own sound
         self.line('write', 'part=2 prog=255 ')
         for _ in range(6):
             on_card('wpart')                                        # round to the first again

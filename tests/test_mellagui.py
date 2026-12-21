@@ -35876,6 +35876,14 @@ class TestSynth(Base):
         press(X, Y, (X + 36, Y))                                    # (carried away from the blue line, then taken away)
         press(X + 36, Y, code=273)
         self.line('write', 'notes=0 ')
+        press(X, Y, (w['x'] + drop[0][0], w['y'] + drop[0][1]))     # a new note too: written where the press was, in the part of the square
+        self.line('write', 'notes=1 ')
+        self.line('write', 'p0=1 ')
+        self.line('write', 'part=0 ')                               # (the part the next notes are written in stays)
+        self.assertEqual(first(), (note, tick))
+        press(X, Y, (X + 36, Y))
+        press(X + 36, Y, code=273)
+        self.line('write', 'notes=0 ')
         press(X, Y)                                                 # the PART button gives a selected note to a part (this place is in the top strip of the staff,
         self.line('write', 'notes=1 ')                              # where a press used to be the blue line: the sideways pull above took a note there too)
         press(X, Y)                                                 # a click selects it

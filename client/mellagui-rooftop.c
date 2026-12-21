@@ -1962,6 +1962,17 @@ static int selftest(void)
         }
         rmdir(dir);
     }
+    for (int i = 0; i < NLEVELS; i++) {                     /* a level with switches needs them: without them something is out of reach */
+        static char bare[2048];
+        snprintf(bare, sizeof(bare), "%s", ROOF_LEVELS[i].text);
+        bool has = false;
+        for (char *p = bare; *p; p++)
+            if (*p == ROOF_BLUE || *p == ROOF_RED) {
+                *p = ROOF_AIR;
+                has = true;
+            }
+        CHECK(!has || (!roof_level_parse(&lv, bare, err, sizeof(err)) && !roof_reachable(&lv, err, sizeof(err))), "level %d does not need its switches", i + 1);
+    }
     {   /* the switches: blue takes the red blocks away, red brings them back, however Tom gets into the cell */
         CHECK(!roof_level_parse(&lv, "..S.U.R.B.&\n==========\n", err, sizeof(err)), "a level with switches: %s", err);
         roof_start(&g, &lv, 1);

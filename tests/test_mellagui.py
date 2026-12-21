@@ -24441,8 +24441,8 @@ class TestRooftop(DumpedGame, Base):
             f.write('@name half done\n....S....\n=========\n')                             # no vane: left out
         with open(os.path.join(folder, 'level-2.txt'), 'w') as f:
             f.write('@name Mine\n....S...&.\n==========\n')
-        self.launch('rooftop', ['--level', '7'], cfg=cfg)
-        self.wait(lambda s: s['state']['level'] == 7 and s['state']['won'] == 0)
+        self.launch('rooftop', ['--level', '8'], cfg=cfg)
+        self.wait(lambda s: s['state']['level'] == 8 and s['state']['won'] == 0)
 
     def test_the_best_players_can_be_looked_at(self):
         B, ESC, P_SCORES = 48, 1, 5

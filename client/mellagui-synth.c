@@ -43,6 +43,7 @@
 #include "wlpicker.h"
 #include "staffview.h"
 #include "soundlab.h"
+#include "gmnames.h"
 #include "writer.h"
 #include "wlsbar.h"
 #include "wltext.h"
@@ -69,7 +70,7 @@
 enum { SRC_KEYS = 1, SRC_MOUSE = 2, SRC_MIDI = 4, SRC_SONG = 8 };
 enum { B_REVERB, B_DOWN, B_UP, B_KNOB, B_PREV, B_NEXT,
        B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF, B_LAB, B_WRITE, B_HELP, B_WORDS,
-       B_CAT, B_ROW = B_CAT + CATS, B_COUNT = B_ROW + ROWS };
+       B_CAT, B_ROW = B_CAT + CATS, B_COUNT = B_ROW + ROWS, B_BAND = B_COUNT, B_ALL };      /* (B_BAND after the rows: the others keep their numbers) */
 enum { VIEW_VOICES, VIEW_SONGS };
 enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_LABF, G_SHOW, G_HELP, G_COUNT };
 struct place { bool set; int anchor, dx, y; };     /* a dragged frame: x from the left edge (anchor 0), the middle (1) or the right edge (2) */
@@ -114,6 +115,10 @@ struct app {
     struct score score;             /* (with the lock held: keys of a MIDI keyboard come on the audio thread) */
     int w_len, w_dot, w_acc, w_hand;            /* the tools */
     int64_t w_hover_ms;                         /* when the pointer came onto the card's button: the tooltip waits */
+    bool w_moved;                               /* the writer card was dragged: it keeps where it was put */
+    bool band;                                  /* a song with several sounds is heard as its file has them (with a SoundFont) */
+    int cur_prog;                               /* the program the song note being pressed has, -1: the chosen sound */
+    int t_hover;                                /* the transport button under the pointer (a WR_* id, or WR_NONE) */
     int w_rows, w_rgrab;                        /* the first row of tools the card shows; the grab of its scroll bar (+1) */
     int w_scroll, w_grab, w_hover, w_mode, w_zoom, w_stretch;      /* w_zoom: an index of zoom_levels; w_stretch: 1 + the note whose end is being pulled */      /* w_mode: the lesson's mode before */
     int32_t w_seen;                             /* the cursor last scrolled to */
@@ -258,10 +263,15 @@ static void press(struct app *a, int note, int velocity, int src)
         return;
     a->down[note] |= (uint8_t)src;
     bool stand_in = src == SRC_SONG && drumming(a);          /* a tune is not played on drums */
-    if (stand_in)
+    int cp = src == SRC_SONG ? a->cur_prog : a->writing && a->score.prog[a->score.part] < 128 && a->font && sf2_preset_name(a->font, a->score.prog[a->score.part]) ? a->score.prog[a->score.part] : -1;
+    if (cp >= 0)
+        synth_note_on_program(a->synth, note, velocity, cp);
+    else if (stand_in) {
         synth_set_instrument(a->synth, SYNTH_EPIANO);
-    synth_note_on(a->synth, note, velocity);
-    if (stand_in)
+        synth_note_on(a->synth, note, velocity);
+    } else
+        synth_note_on(a->synth, note, velocity);
+    if (stand_in && cp < 0)
         synth_set_instrument(a->synth, a->inst);
     if (src != SRC_SONG && a->writing && a->rec) {
         if (a->rec == 2 && !a->rec_on[note]) {
@@ -319,12 +329,21 @@ static void midi_apply(struct app *a, const struct midi_event *e)
 }
 
 /* the song's own notes (lesson.c calls this with the lock held) */
-static void song_out(void *data, int note, int velocity)
+static void song_out(void *data, int note, int velocity, int prog)
 {
+    struct app *a = data;
+    bool band = a->band && a->lesson.song && a->lesson.song->multi;
+    if (prog == SONG_DRUMS) {                                   /* the file's drums: with its own sounds only */
+        if (band && velocity)
+            synth_drum(a->synth, note, velocity);
+        return;
+    }
+    a->cur_prog = band && prog != SONG_OWN && a->font && sf2_preset_name(a->font, prog) ? prog : -1;
     if (velocity)
         press(data, note, velocity, SRC_SONG);
     else
         release(data, note, SRC_SONG);
+    a->cur_prog = -1;
 }
 
 /* one beat of the metronome (with the lock held): a wood block, the window is told for its lamp */
@@ -653,6 +672,8 @@ static void conf_load(struct app *a)
             a->volume = LM_CLAMP(v, 0, 100);
         else if (sscanf(line, "reverb = %d", &v) == 1)
             a->reverb = v != 0;
+        else if (sscanf(line, "band = %d", &v) == 1)
+            a->band = v != 0;
         else if (sscanf(line, "base = %d", &v) == 1)
             a->base = LM_CLAMP(v / 12 * 12, BASE_MIN, BASE_MAX);
     }
@@ -665,7 +686,7 @@ static void conf_save(const struct app *a)
     FILE *f = conf_path(path, sizeof(path), true) ? fopen(path, "w") : NULL;
     if (!f)
         return;
-    fprintf(f, "instrument = %d\nprogram = %d\nvolume = %d\nreverb = %d\nbase = %d\n", a->inst, a->program, a->volume, a->reverb, a->base);
+    fprintf(f, "instrument = %d\nprogram = %d\nvolume = %d\nreverb = %d\nbase = %d\nband = %d\n", a->inst, a->program, a->volume, a->reverb, a->base, a->band);
     fprintf(f, "bpm = %d\nstaff = %d\nslot = %d\n", a->bpm, a->staff, a->lab_slot);
     for (int i = -1; i < SOUNDLAB_SLOTS; i++) {             /* the working sound and the saved ones */
         if (i >= 0 && !a->used[i])
@@ -811,6 +832,61 @@ static struct rect lcd_rect(const struct app *a)
         x = 160 + (bw - 160 - 356 - w) / 2;
     }
     return (struct rect){ x, 12, w, 168 };
+}
+
+/* The transport under the display, always there. While the note writer is open it has all seven: to the beginning, a step back, PLAY, REC, a step on, to the end, the grid
+ * of a recording. Otherwise three: restart the song, start / pause it, and REC (opens the writer). The pictures are drawn, not letters. */
+static const struct { int id, w; } trans_btn[] = { { WR_BEGIN, 44 }, { WR_BACK, 44 }, { WR_PLAY, 52 }, { WR_REC, 44 }, { WR_ON, 44 }, { WR_END, 44 }, { WR_SNAP, 84 } };
+#define TRANS_N 7
+
+/* the buttons there are now: indexes into trans_btn */
+static int trans_list(const struct app *a, int *k)
+{
+    static const int lesson[] = { 0, 2, 3 };
+    int n = 0;
+    for (int i = 0; i < TRANS_N; i++)
+        if (a->writing || i == lesson[0] || i == lesson[1] || i == lesson[2])
+            k[n++] = i;
+    return n;
+}
+
+static int trans_find(const struct app *a, int id)
+{
+    int k[TRANS_N], n = trans_list(a, k);
+    for (int i = 0; i < n; i++)
+        if (trans_btn[k[i]].id == id)
+            return i;
+    return -1;
+}
+
+static struct rect trans_rect(const struct app *a, int pos)
+{
+    struct rect l = lcd_rect(a);
+    int k[TRANS_N], n = trans_list(a, k), total = (n - 1) * 4;
+    for (int i = 0; i < n; i++)
+        total += trans_btn[k[i]].w;
+    int x = l.x + (l.w - total) / 2;
+    for (int i = 0; i < pos; i++)
+        x += trans_btn[k[i]].w + 4;
+    return (struct rect){ x, l.y + l.h + 6, trans_btn[k[pos]].w, 22 };
+}
+
+static int trans_at(const struct app *a, double x, double y)
+{
+    int k[TRANS_N], n = trans_list(a, k);
+    for (int i = 0; i < n; i++) {
+        struct rect r = trans_rect(a, i);
+        if (x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            return trans_btn[k[i]].id;
+    }
+    return WR_NONE;
+}
+
+static const char *trans_tip(const struct app *a, int id)
+{
+    if (a->writing)
+        return writer_tip(id);
+    return id == WR_BEGIN ? "Start the song again (Backspace)" : id == WR_PLAY ? "Start or pause the song (Enter)" : id == WR_REC ? "Open the note writer, to record what you play" : NULL;
 }
 
 static bool inside(struct rect r, double x, double y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
@@ -987,6 +1063,10 @@ static int group_at(const struct app *a, double x, double y)
 static struct rect button_rect(const struct app *a, int i)
 {
     struct rect l = lcd_rect(a);
+    if (i == B_BAND) {
+        struct rect f = group_rect(a, G_SONG);
+        return (struct rect){ f.x + 230, f.y + 16, 64, 40 };
+    }
     if (i >= B_ROW) {
         int k = i - B_ROW, cw = (l.w - 28 - (a->view == VIEW_SONGS ? wlsbar_w() : 0)) / 2;
         return (struct rect){ l.x + 14 + (k / 4) * cw, l.y + 58 + (k % 4) * 22, cw, 21 };
@@ -1004,9 +1084,9 @@ static struct rect button_rect(const struct app *a, int i)
     case B_LISTEN: case B_WAIT: case B_PLAY: return (struct rect){ f.x + 8 + (i - B_LISTEN) * 58, f.y + 16, 54, 40 };
     case B_HANDS: return (struct rect){ f.x + 8, f.y + 16, 64, 40 };
     case B_SONG: return (struct rect){ f.x + 8, f.y + 16, 60, 40 };
-    case B_START: return (struct rect){ f.x + 72, f.y + 16, 64, 40 };
-    case B_RESTART: return (struct rect){ f.x + 140, f.y + 16, 72, 40 };
-    case B_LOOP: return (struct rect){ f.x + 216, f.y + 16, 78, 40 };
+    case B_START: return (struct rect){ -100, -100, 0, 0 };         /* (the transport under the display starts and pauses) */
+    case B_RESTART: return (struct rect){ f.x + 72, f.y + 16, 72, 40 };
+    case B_LOOP: return (struct rect){ f.x + 148, f.y + 16, 78, 40 };
     case B_TEMPO: return (struct rect){ f.x + 8, f.y + 16, 72, 40 };
     case B_CLICK: return (struct rect){ f.x + 84, f.y + 16, 84, 40 };
     case B_STAFF: return (struct rect){ f.x + 8, f.y + 16, 64, 40 };
@@ -1095,6 +1175,8 @@ static void use_song(struct app *a, struct song *s, int no)
         /* the computer's keys: from the lowest C of the song, or, when the right hand then does not reach, from the right hand's */
         int lo = 127, rlo = 127, rhi = 0;
         for (int i = 0; i < a->song.n; i++) {
+            if (a->song.notes[i].prog == SONG_DRUMS)
+                continue;
             int n = a->song.notes[i].note;
             lo = n < lo ? n : lo;
             if (a->song.notes[i].hand == HAND_RIGHT) {
@@ -1392,9 +1474,10 @@ static const char *const HP_LEARN[] = {
     "computer's keys reach only a few octaves.",
     "",
     "# The buttons",
-    "|START / PAUSE|Starts the song, and stops it where it is (Enter).",
+    "|The play button|The triangle under the display starts the song and stops it where it is (Enter); the bar and triangle beside it start the song again (Backspace). The red disc opens the note writer.",
     "|RESTART|Back to the beginning (Backspace).",
     "|TEMPO|Then - and + change the speed, from 30 to 150 percent of the song's own. Slow a hard place down and bring it up again.",
+    "|BAND|A MIDI file may have many sounds (piano, bass, strings, drums). With a SoundFont, BAND lets the song play as its file has it: every part in its own sound and the drums too. The lamp is on when the file has more than one sound. Off, everything the program plays uses the sound you chose. A file with one sound always uses yours.",
     "|LOOP|The first click marks A where the song is, the second marks B and plays A to B over and over, the third switches it off.",
     "",
     "# Notes outside your keys",
@@ -1479,6 +1562,7 @@ static const char *const HP_WRITE[] = {
     "- The right button on a note takes it away.",
     "",
     "# The tools",
+    "|PART and its sound|A piece can have up to eight parts, each with a sound of its own and a colour (the first keeps the colours of the hands). PART n picks the part the next notes are written in; with notes selected they move to it. The arrows beside the sound's name choose its sound: the keyboard's own, or one of the 128 of General MIDI. A part with a sound is heard with it when BAND is on and a SoundFont is there, and the MIDI file keeps it (one channel for each part, with its program), so the sounds and colours come back when the file is opened.",
     "|VOICE|Two parts in one hand (a melody over a held note): write the upper one as VOICE 1 (stems up), then press VOICE 2 - the blue line goes back to the start of the bar - and write the lower one (stems down). With notes selected VOICE moves them to the other voice.",
     "|REC and SNAP|REC records what you play on the computer keys, the mouse keyboard or a MIDI keyboard: a bar of clicks at the tempo of the METER row (set it first), then every note goes on the staff from the blue line, in time. SNAP is the grid the starts and ends are rounded to (1/4, 1/8, 1/16 or 1/8 triplets); choose a coarse one if you play loosely. PLAY (it reads STOP) or REC ends it and one UNDO takes the whole take back.",
     "|TEXT|Words and chord names. Type them in the TEXT field: LYRICS puts the words under the notes of the right hand from the blue line, one to each place a note starts (a dash at the end of a word is a syllable that goes on, _ skips a note); CHORDS puts the names over the bars, one to a bar (C Am F G7). NO TEXT takes away those of the selection, or all. They are kept in the saved MIDI file (lyric events, and chords as text events starting with chord:) and in the XML, but moving, cutting or pasting notes does not move them.",
@@ -1524,7 +1608,7 @@ static const char *const HP_EDIT[] = {
 
 static const char *const HP_SAVE[] = {
     "# The transport row",
-    "At the top of the card, always in sight: |< takes the blue line to the beginning (Home), < and > move it a step back and on (Left, Right), >| takes it to the end of the piece (End). PLAY plays from the blue line and then reads STOP (Enter does the same), REC records, SNAP is the grid of a recording. The rows below the transport row scroll: use the bar at the right of the card or the mouse wheel.",
+    "Under the display there are always buttons with pictures; with the note writer open they are all seven: |< takes the blue line to the beginning (Home), < and > move it a step back and on (Left, Right), >| takes it to the end of the piece (End). PLAY plays from the blue line and then reads STOP (Enter does the same), REC records, SNAP is the grid of a recording. The rows of the writer card scroll: use the bar at the right of the card or the mouse wheel.",
     "",
     "# Listening and saving",
     "|NEW|Empties the staff. Press it twice: the first press only asks. UNDO brings the piece back.",
@@ -1536,7 +1620,7 @@ static const char *const HP_SAVE[] = {
     "What is on the staff is kept for you when you close the card or the program and is there again the next time. You do not need to save to keep it.",
     "",
     "# Not there yet",
-    "- Repeat signs, and a change of meter or tempo inside a piece. Only two voices a hand, and a MIDI file does not keep them (it plays, but the voices are one).",
+    "- Repeat signs, and a change of meter or tempo inside a piece. Only two voices a hand, and a MIDI file does not keep them (it plays, but the voices are one); the parts and their sounds it does keep.",
     "- A MIDI file knows nothing of spelling, triplets or marks. When one is opened its key signature and strengths are read and the flats follow the key, but a staccato shows as a short note and a triplet as sixteenths.",
     "- Nothing is printed: use XML and a notation program for that.",
 };
@@ -1759,7 +1843,7 @@ static void paint_fall(struct app *a, uint8_t *due)
     for (int black = 0; black < 2; black++)
         for (int i = 0; i < l->song->n; i++) {
             const struct song_note *n = &l->song->notes[i];
-            if (n->note < NOTE_LO || n->note > NOTE_HI || is_black(n->note) != (black != 0))
+            if (n->prog == SONG_DRUMS || n->note < NOTE_LO || n->note > NOTE_HI || is_black(n->note) != (black != 0))
                 continue;
             if (n->start > l->pos + LOOK_MS)
                 break;
@@ -1772,7 +1856,7 @@ static void paint_fall(struct app *a, uint8_t *due)
             if (y1 - y0 < 4)
                 continue;
             uint32_t c = l->state[i] == NOTE_HIT ? lm_theme.btn_amber_lit : l->state[i] == NOTE_MISSED ? lm_theme.btn_red_lit :
-                         n->hand == HAND_LEFT ? lm_theme.btn_green_lit : lm_theme.btn_blue_lit;
+                         l->song->multi && n->col > 0 ? lm_mix_rgb(song_colour(n->col, 0), 0xffffff, 0.2) : n->hand == HAND_LEFT ? lm_mix_rgb(lm_theme.btn_green_lit, 0x000000, 0.45) : lm_theme.btn_blue_lit;
             wlwin_round_fill(w, k.x + 1, y0, k.w - 2, y1 - y0 - 1, 4, c);
             if (k.w >= 18 && y1 - y0 >= 18) {
                 const char *name = song_note_name(n->note);
@@ -2039,7 +2123,13 @@ static void paint(struct wlwin *w)
         snprintf(tempo_label, sizeof(tempo_label), "%d BPM", a->bpm);
     const char *names[B_CAT - B_PREV] = { "-", "+", "SONG", "LISTEN", "WAIT", "PLAY", l.running ? "PAUSE" : "START", "RESTART", hand_names[l.hands], tempo_label,
                                           l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B", "METRONOME", "STAFF", "LAB", "WRITE", "HELP", "WORDS" };
+    {
+        struct rect r = button_rect(a, B_BAND);
+        cap(w, r, "BAND", a->hover == B_BAND, a->band && l.song && l.song->multi);
+    }
     for (int i = B_PREV; i < B_CAT; i++) {
+        if (i == B_START)
+            continue;
         int led = i >= B_LISTEN && i <= B_PLAY ? i == B_LISTEN + l.mode : -1;
         if (i == B_STAFF)
             led = a->staff;
@@ -2056,6 +2146,46 @@ static void paint(struct wlwin *w)
         bool on = (i == B_TEMPO && a->tempo_focus) || (i == B_START && l.running) || (i == B_LOOP && l.loop_a >= 0) || (i == B_CLICK && a->click_on) || (i == B_SONG && a->view == VIEW_SONGS);
         struct rect r = button_rect(a, i);
         cap(w, r, names[i - B_PREV], a->hover == i || on, led);
+    }
+    {
+        int ks[TRANS_N], n = trans_list(a, ks);
+        for (int i = 0; i < n; i++) {
+            int id = trans_btn[ks[i]].id;
+            struct rect r = trans_rect(a, i);
+            bool playing = a->writing ? a->w_playing : l.running;
+            char snap[24];
+            snprintf(snap, sizeof(snap), "SNAP %s", rec_grid_names[a->rec_snap]);
+            cap(w, r, id == WR_SNAP ? snap : "", a->t_hover == id || (id == WR_REC && a->rec) || (id == WR_PLAY && playing), -1);
+            int cx = r.x + r.w / 2, cy = r.y + r.h / 2 - 1;
+            const uint32_t ink = 0xf4f5f7u;
+            if (id == WR_BEGIN || id == WR_END) {   /* a bar and a triangle */
+                int dir = id == WR_BEGIN ? -1 : 1;
+                wlwin_fill(w, dir < 0 ? cx - 7 : cx + 6, cy - 6, 2, 13, ink);
+                for (int x = 0; x < 10; x++) {
+                    int half = x * 6 / 9;
+                    wlwin_fill(w, dir < 0 ? cx - 4 + x : cx + 4 - x, cy - half, 1, 2 * half + 1, ink);
+                }
+            } else if (id == WR_BACK || id == WR_ON) {
+                icon(w, cx, cy, id == WR_BACK ? '<' : '>');
+            } else if (id == WR_PLAY && playing) {  /* stop: a square */
+                wlwin_round_fill(w, cx - 6, cy - 6, 12, 12, 2, ink);
+            } else if (id == WR_PLAY) {             /* play: a triangle that points on */
+                for (int x = 0; x < 12; x++) {
+                    int half = (12 - x) * 7 / 12;
+                    wlwin_fill(w, cx - 5 + x, cy - half, 1, 2 * half + 1, ink);
+                }
+            } else if (id == WR_REC) {              /* a red disc, brighter when it records */
+                wlwin_round_fill(w, cx - 6, cy - 6, 13, 13, 6, a->rec ? 0xff4a3du : 0xc23a30u);
+            }
+        }
+        const char *t = a->t_hover != WR_NONE && lm_mono_ms() - a->w_hover_ms >= 600 ? trans_tip(a, a->t_hover) : NULL;
+        if (t && *t) {                              /* the tooltip, under the button */
+            struct rect r = trans_rect(a, trans_find(a, a->t_hover));
+            int tw = lm_font_text_width(t) + 12, x = r.x + r.w / 2 - tw / 2;
+            x = x < 4 ? 4 : x + tw > w->bw - 4 ? w->bw - 4 - tw : x;
+            wlwin_round_fill(w, x, r.y + r.h + 4, tw, 22, 4, 0x20242bu);
+            wlwin_text(w, x + 6, r.y + r.h + 4 + (22 - LM_FONT_H) / 2, t, 1, 0xf2f0eau, tw);
+        }
     }
     char s[128];
     for (int black = 0; black < 2; black++)
@@ -2127,14 +2257,19 @@ static void paint(struct wlwin *w)
                 fprintf(f, "%s %d %d\n", at[i].name, x, y);
             }
         }
-        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d rec=%d snap=%d texts=%d zoom=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, a->score.meter, a->score.key, a->score.vel, a->score.art, a->score.voice, a->rec, rec_grids[a->rec_snap], a->score.ntext, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->w_name);
+        if (a->writing) {
+            struct wlcard cc;
+            writer_rect(a, &cc);
+            fprintf(f, "wcard %d %d %d %d\n", cc.x, cc.y, cc.w, cc.h);
+        }
+        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d part=%d prog=%d rec=%d snap=%d texts=%d zoom=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, a->score.meter, a->score.key, a->score.vel, a->score.art, a->score.voice, a->score.part, a->score.prog[a->score.part], a->rec, rec_grids[a->rec_snap], a->score.ntext, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->w_name);
         if (a->writing) {
             struct wlcard c;
             writer_rect(a, &c);
             static const struct { const char *name; int id; } at[] = { { "wname", WR_NAME }, { "wsave", WR_SAVE }, { "wrest", WR_REST }, { "wundo", WR_UNDO },
                                                                        { "wlen8", WR_LEN8 }, { "wlen4", WR_LEN4 }, { "wlen2", WR_LEN2 }, { "wclose", WR_CLOSE },
                                                                        { "wredo", WR_REDO },
-                                                                       { "wup", WR_UP }, { "wbegin", WR_BEGIN }, { "wend", WR_END }, { "wplay", WR_PLAY }, { "wback", WR_BACK }, { "wforward", WR_ON }, { "wtext", WR_TEXT }, { "wlyrics", WR_LYRICS }, { "wchords", WR_CHORDS }, { "wnotext", WR_NOTEXT }, { "wrec", WR_REC }, { "wsnap", WR_SNAP }, { "wvoice", WR_VOICE }, { "wtrip", WR_TRIP }, { "wstacc", WR_STACC }, { "waccent", WR_ACCENT }, { "wzoomin", WR_ZOOMIN }, { "wzoomout", WR_ZOOMOUT }, { "wxml", WR_XML }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
+                                                                       { "wup", WR_UP }, { "wpart", WR_PART }, { "wsound", WR_SOUND }, { "wsoundnext", WR_SOUNDNEXT }, { "wbegin", WR_BEGIN }, { "wend", WR_END }, { "wplay", WR_PLAY }, { "wback", WR_BACK }, { "wforward", WR_ON }, { "wtext", WR_TEXT }, { "wlyrics", WR_LYRICS }, { "wchords", WR_CHORDS }, { "wnotext", WR_NOTEXT }, { "wrec", WR_REC }, { "wsnap", WR_SNAP }, { "wvoice", WR_VOICE }, { "wtrip", WR_TRIP }, { "wstacc", WR_STACC }, { "waccent", WR_ACCENT }, { "wzoomin", WR_ZOOMIN }, { "wzoomout", WR_ZOOMOUT }, { "wxml", WR_XML }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
             {
                 struct wlsbar wb = writer_bar(&c);
                 fprintf(f, "wbar %d %d %d %d rows=%d\n", wb.x + wb.w / 2, wb.y, wb.w, wb.h, a->w_rows);
@@ -2142,6 +2277,10 @@ static void paint(struct wlwin *w)
             for (int i = 0; i < (int)(sizeof(at) / sizeof(at[0])); i++) {
                 int x, y;
                 writer_place(&c, at[i].id, &x, &y);
+                if (trans_find(a, at[i].id) >= 0) {
+                    struct rect r = trans_rect(a, trans_find(a, at[i].id));
+                    x = r.x + r.w / 2, y = r.y + r.h / 2;
+                }
                 fprintf(f, "%s %d %d\n", at[i].name, x, y);
             }
             int total, view, top = panel_h(a), bottom = key_rect(a, NOTE_LO).y - wlsbar_w();
@@ -2162,7 +2301,7 @@ static void paint(struct wlwin *w)
             if (due[n])
                 fprintf(f, " %d", n);
         fprintf(f, "\n");
-        for (int i = 0; i < B_COUNT; i++) {
+        for (int i = 0; i < B_ALL; i++) {
             struct rect r = button_rect(a, i);
             fprintf(f, "button %d %d %d\n", i, r.x + r.w / 2, r.y + r.h / 2);
         }
@@ -2386,10 +2525,15 @@ static void paint_lab(struct app *a)
 static void writer_rect(struct app *a, struct wlcard *c)
 {
     c->w = WRITER_W > a->win.bw - 16 ? a->win.bw - 16 : WRITER_W;
-    int vis = writer_vis(a->win.bh - 16);           /* the rows that fit; the rest scroll */
+    struct rect tr = trans_rect(a, 0);
+    int vis = writer_vis(a->win.bh - (tr.y + tr.h + 8) - 8);        /* the rows that fit under the transport; the rest scroll */
     c->h = writer_card_h(vis);
     a->w_rows = a->w_rows < 0 ? 0 : a->w_rows > WRITER_ROWS - vis ? WRITER_ROWS - vis : a->w_rows;
     writer_scroll(a->w_rows, vis);
+    if (!a->w_moved) {                              /* not dragged: it stays under the transport, whatever the window does */
+        a->win.card_dx = 0;
+        a->win.card_dy = tr.y + tr.h + 8 - (a->win.bh - c->h) / 2;
+    }
     wlcard_center(&a->win, c);
 }
 
@@ -2400,13 +2544,13 @@ static void paint_writer(struct app *a)
     if (a->w_place) {                               /* at first at the top, so the staff below stays clear (set while painting: */
         a->w_place = false;                         /* wlwin forgets an offset before a card's first picture) */
         w->card_dx = 0;
-        w->card_dy = -(w->bh - writer_card_h(writer_vis(w->bh - 16))) / 2 + 8;
+        a->w_moved = false;
     }
     writer_rect(a, &c);
     pthread_mutex_lock(&a->lock);
     const struct score_meter m = score_meters[a->score.meter];
     struct writer_view v = { a->w_len, a->w_dot, a->w_acc, a->w_hand, m.num, m.den, a->score.bpm, a->score.count,
-                             a->score.cursor / score_bar(&a->score) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg };
+                             a->score.cursor / score_bar(&a->score) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, a->score.part, a->score.prog[a->score.part] < 128 ? gm_names[a->score.prog[a->score.part]] : "KEYBOARD SOUND", song_colour(a->score.part, a->w_hand == 2), rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg };
     char recmsg[64];
     if (a->rec) {
         int left = (score_bar(&a->score) + SCORE_PPQ - 1) / SCORE_PPQ - a->rec_beat;
@@ -2442,7 +2586,7 @@ static void write_open(struct app *a)
     a->w_grab = -1;
     a->w_line = a->w_selecting = false;
     a->w_anchor = -1;
-    a->w_hover = WR_NONE;
+    a->w_hover = a->t_hover = WR_NONE;
     a->w_msg[0] = 0;
     a->w_naming = a->w_playing = a->w_chord = false;
     a->w_confirm = 0;
@@ -2734,6 +2878,22 @@ static void write_tool(struct app *a, int id)
             s->cursor = s->cursor > 0 ? (s->cursor - 1) / bar * bar : 0;
         }
         break;
+    case WR_PART:
+        s->part = (s->part + 1) % SCORE_PARTS;
+        if (sel) {                                          /* the selected notes go to the part */
+            score_snapshot(s);
+            score_set_part(s, from, to, s->part);
+        }
+        break;
+    case WR_SOUNDPREV: case WR_SOUNDNEXT: {                 /* the part's sound: the keyboard's, then the 128 of General MIDI */
+        int idx = s->prog[s->part] < 128 ? s->prog[s->part] + 1 : 0;
+        idx = (idx + (id == WR_SOUNDNEXT ? 1 : 128) ) % 129;
+        s->prog[s->part] = idx ? (uint8_t)(idx - 1) : SCORE_SAME;
+        break;
+    }
+    case WR_SOUND:
+        s->prog[s->part] = SCORE_SAME;
+        break;
     case WR_REST: score_snapshot(s); s->cursor += write_len(a); break;
     case WR_DELETE:
         score_snapshot(s);
@@ -2862,7 +3022,7 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
         int len = write_len(a), grid = write_grid(len);
         int32_t tick = (int32_t)((at < 0 ? 0 : at) + 5) / grid * grid;
         a->w_pitch = true;                                  /* it is written when the button is let go */
-        a->w_ghost = (struct score_note){ tick, (int16_t)len, 0, (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand), 0, 0, 0, 0 };
+        a->w_ghost = (struct score_note){ tick, (int16_t)len, 0, (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand), 0, 0, 0, 0, (uint8_t)a->score.part };
         write_pitch(a, note);
     }
     pthread_mutex_unlock(&a->lock);
@@ -2935,10 +3095,16 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             a->win.redraw = true;
             return true;
         }
-        int hover = over ? writer_at(&c, (int)a->px, (int)a->py) : WR_NONE;
-        if (hover != a->w_hover)
-            a->w_hover = hover, a->w_hover_ms = lm_mono_ms(), a->win.redraw = true;
-        return wlcard_drag_motion(&a->win, &c, a->px, a->py) || over;
+        int hover = over ? writer_at(&c, (int)a->px, (int)a->py) : WR_NONE, th = over ? WR_NONE : trans_at(a, a->px, a->py);
+        if (hover != a->w_hover || th != a->t_hover) {
+            a->w_hover = hover, a->t_hover = th;
+            a->w_hover_ms = lm_mono_ms(), a->win.redraw = true;
+        }
+        if (wlcard_drag_motion(&a->win, &c, a->px, a->py)) {
+            a->w_moved = true;
+            return true;
+        }
+        return over;
     }
     if (op == LM_WL_POINTER_EVT_AXIS) {
         if (staff && args[2].f != 0 && (a->win.mods & LM_MOD_CTRL)) {      /* Ctrl + wheel: zoom */
@@ -2982,6 +3148,11 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             write_tool(a, id);
         else
             wlcard_drag_press(&a->win, &c, a->px, a->py);
+        return true;
+    }
+    int tid = trans_at(a, a->px, a->py);
+    if (tid != WR_NONE && args[2].u == 0x110) {            /* the transport under the display */
+        write_tool(a, tid);
         return true;
     }
     if (!staff)
@@ -3071,8 +3242,8 @@ static bool write_keyboard(struct app *a, uint32_t code, bool down)
 
 /* ---- the Words card: the words of the song, the sung ones lit ---- */
 
-#define WORDS_W 620
-#define WORDS_H 262
+#define WORDS_W 900
+#define WORDS_H 400
 
 static void words_rect(struct app *a, struct wlcard *c)
 {
@@ -3147,9 +3318,9 @@ static void paint_words(struct app *a)
     int idx[SONG_MAX_TEXTS], start[SONG_MAX_TEXTS], n = s ? words_collect(s, idx, SONG_MAX_TEXTS) : 0;
     if (!n) {
         const char *msg = s ? "This song has no words" : "Choose a song: its words show here as it plays";
-        wlwin_text(w, c.x + (c.w - lm_font_text_width(msg)) / 2, c.y + c.h / 2 - 8, msg, 1, lm_theme.text_dim, c.w);
+        wlwin_text_sized(w, c.x + (c.w - (int)(lm_font_text_width(msg) * 1.5)) / 2, c.y + c.h / 2 - 12, msg, 1.5, false, lm_theme.text_dim, c.w);
     } else {
-        int lines = words_lines(s, idx, n, c.w - 60, start, SONG_MAX_TEXTS), cur = -1;
+        int lines = words_lines(s, idx, n, (int)((c.w - 60) / 1.5), start, SONG_MAX_TEXTS), cur = -1;
         for (int k = 0; k < n; k++)
             if (s->texts[idx[k]].ms <= pos + 60)
                 cur = k;
@@ -3157,7 +3328,7 @@ static void paint_words(struct app *a)
         for (int l = 0; l < lines; l++)
             if (start[l] <= (cur < 0 ? 0 : cur))
                 line = l;
-        static const int rows[4][3] = { { -1, 46, 100 }, { 0, 76, 200 }, { 1, 134, 100 }, { 2, 168, 100 } };      /* line offset, y, size percent */
+        static const int rows[4][3] = { { -1, 50, 150 }, { 0, 100, 300 }, { 1, 200, 150 }, { 2, 250, 150 } };      /* line offset, y, size percent */
         for (int r = 0; r < 4; r++) {
             int l = line + rows[r][0];
             if (l < 0 || l >= lines)
@@ -3308,6 +3479,7 @@ static void command(struct app *a, int b)
         break;
     case B_LISTEN: case B_WAIT: case B_PLAY: l->mode = b - B_LISTEN; lesson_restart(l); release_source(a, SRC_SONG); break;
     case B_START: lesson_toggle(l); break;
+    case B_BAND: a->band = !a->band; release_source(a, SRC_SONG); break;
     case B_RESTART: lesson_restart(l); break;
     case B_HANDS: l->hands = (l->hands + 1) % 3; lesson_restart(l); break;
     case B_LOOP: lesson_loop(l); break;
@@ -3385,12 +3557,20 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (a->words && op != LM_WL_POINTER_EVT_LEAVE && words_pointer(a, op, args))
         return;
     int hover = -1;
-    for (int i = 0; i < B_COUNT && op != LM_WL_POINTER_EVT_LEAVE; i++)
+    for (int i = 0; i < B_ALL && op != LM_WL_POINTER_EVT_LEAVE; i++)
         if (inside(button_rect(a, i), a->px, a->py))
             hover = i;
     if (hover != a->hover) {
         a->hover = hover;
         w->redraw = true;
+    }
+    {
+        int th = op == LM_WL_POINTER_EVT_LEAVE ? WR_NONE : trans_at(a, a->px, a->py);
+        if (th != a->t_hover) {
+            a->t_hover = th;
+            a->w_hover_ms = lm_mono_ms();
+            w->redraw = true;
+        }
     }
     if (a->view == VIEW_SONGS) {
         struct wlsbar bar = song_bar(a);
@@ -3460,6 +3640,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         a->drag_dx = (int)a->px - r.x;
         a->drag_dy = (int)a->py - r.y;
         w->redraw = true;
+    } else if (trans_at(a, a->px, a->py) != WR_NONE) {          /* the transport under the display, with no writer: the song */
+        int id = trans_at(a, a->px, a->py);
+        command(a, id == WR_BEGIN ? B_RESTART : id == WR_PLAY ? B_START : B_WRITE);
     } else if (hover >= 0)
         command(a, hover);
     else
@@ -3621,9 +3804,10 @@ static size_t tiny_font(uint8_t *out)
     memcpy(out + 8, "sfbk", 4);
     return (size_t)(p - out);
 }
-static void selftest_out(void *data, int note, int velocity)
+static void selftest_out(void *data, int note, int velocity, int prog)
 {
     (void)data;
+    (void)prog;
     (void)note;
     g_sounding += velocity ? 1 : -1;
 }
@@ -3754,6 +3938,34 @@ static int selftest(void)
             song_free(&k);
         if (!ok) {
             printf("karaoke words wrong\n");
+            return 1;
+        }
+    }
+    {                                               /* parts with sounds of their own: played, saved in channels, read back as parts */
+        struct score s, s2;
+        struct song song, back;
+        char err[96], mid[] = "/tmp/synth-parts-XXXXXX";
+        int md = mkstemp(mid);
+        bool ok = md >= 0 && score_init(&s) && score_init(&s2);
+        if (ok) {
+            score_add(&s, 0, 48, 72, HAND_RIGHT, false);
+            s.part = 1;
+            s.prog[1] = 73;
+            score_add(&s, 0, 48, 48, HAND_LEFT, false);
+            ok = score_to_song(&s, "p", &song) && song.multi && song.notes[0].prog == SONG_OWN && song.notes[1].prog == 73 && song.notes[1].col == 1;
+            song_free(&song);
+            ok = ok && score_save(&s, mid) && song_midi_load(mid, &back, err, sizeof(err)) && back.multi && score_from_song(&s2, &back) && s2.count == 2 &&
+                 s2.n[0].part != s2.n[1].part && s2.prog[s2.n[0].note == 48 ? s2.n[0].part : s2.n[1].part] == 73;
+            song_free(&back);
+        }
+        if (md >= 0) {
+            close(md);
+            unlink(mid);
+        }
+        score_free(&s);
+        score_free(&s2);
+        if (!ok) {
+            printf("parts wrong\n");
             return 1;
         }
     }
@@ -4021,6 +4233,18 @@ static int selftest(void)
     CHECK(m.n == 2 && m.notes[0].note == 48 && m.notes[0].hand == HAND_LEFT && m.notes[1].hand == HAND_RIGHT);
     CHECK(m.n == 2 && m.notes[0].start == 0 && m.notes[0].dur == 1000);
     song_free(&m);
+    {                                               /* two sounds (a program change) and a drum: the file is multi, the drum is not a note to play */
+        static const uint8_t two[] = { 'M','T','h','d', 0,0,0,6, 0,0, 0,1, 0,96,
+            'M','T','r','k', 0,0,0,30, 0,0xc0,40, 0,0x90,60,90, 96,0x80,60,0, 0,0xc1,19, 0,0x91,64,90, 96,0x81,64,0, 0,0x99,36,100, 96,0x89,36,0 };
+        struct song t2;
+        CHECK(song_midi_parse(two, sizeof(two), &t2, err, sizeof(err)));
+        CHECK(t2.multi && t2.n == 3 && t2.notes[0].prog != t2.notes[1].prog);
+        int drums = 0;
+        for (int k = 0; k < t2.n; k++)
+            drums += t2.notes[k].prog == SONG_DRUMS;
+        CHECK(drums == 1);
+        song_free(&t2);
+    }
     for (size_t cut = 0; cut < sizeof(smf); cut++)          /* cut short anywhere: no harm */
         if (song_midi_parse(smf, cut, &m, err, sizeof(err)))
             song_free(&m);
@@ -4102,6 +4326,8 @@ int main(int argc, char **argv)
     a.drag = -1;
     wlhelp_init(&a.hlp, HELP, WLHELP_N(HELP));
     a.w_zoom = 2;
+    a.t_hover = WR_NONE;
+    a.band = true;
     if (getenv("MELLAGUI_SYNTH_WRITER_ROWS"))
         writer_cap(atoi(getenv("MELLAGUI_SYNTH_WRITER_ROWS")));
     a.c_down = -1;
@@ -4123,7 +4349,7 @@ int main(int argc, char **argv)
         pthread_mutex_lock(&a.lock);
         bool moving = a.lesson.running || a.rec;
         pthread_mutex_unlock(&a.lock);
-        int64_t tip_in = a.writing && a.w_hover >= 0 ? 600 - (lm_mono_ms() - a.w_hover_ms) : -1;
+        int64_t tip_in = (a.writing && a.w_hover >= 0) || a.t_hover >= 0 ? 600 - (lm_mono_ms() - a.w_hover_ms) : -1;
         if (tip_in <= 0 && tip_in > -100)           /* the tooltip is due: one more picture */
             a.win.redraw = true;
         if (!wlwin_step_fd(&a.win, moving ? 16 : a.lab ? 40 : tip_in > 0 ? (int)tip_in : -1, a.wake[0]))

@@ -17,7 +17,9 @@
 #define SCORE_STACCATO 1                /* art: a short note, with a dot over or under it */
 #define SCORE_ACCENT 2                  /* stronger, with a > over it */
 #define SCORE_TRIPLET 4                 /* a note of a triplet: its len is two thirds of what it looks like */
-struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat, vel, art, voice; };     /* hand: HAND_RIGHT / HAND_LEFT; flat: written as one; vel: how hard, 1..127; voice: 0 (stems up) or 1 (stems down) when a hand has two */
+#define SCORE_PARTS 8                   /* the parts of a piece: each has a sound of its own and a colour */
+#define SCORE_SAME 255                  /* a part's sound: the one chosen on the keyboard */
+struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat, vel, art, voice, part; };     /* hand: HAND_RIGHT / HAND_LEFT; flat: written as one; vel: how hard, 1..127; voice: 0 (stems up) or 1 (stems down) when a hand has two */
 
 #define SCORE_TEXT_MAX 512
 #define SCORE_LYRIC 0                   /* a syllable under a note */
@@ -33,6 +35,8 @@ struct score {
     int vel;                            /* how hard the notes that are written now are struck */
     int art;                            /* SCORE_* the notes that are written now get */
     int voice;                          /* the voice (0 / 1) of the notes that are written now */
+    int part;                           /* the part (0 .. SCORE_PARTS - 1) of the notes that are written now */
+    uint8_t prog[SCORE_PARTS];          /* the General MIDI program of each part, or SCORE_SAME */
     struct score_text *t;               /* the words and chords, by tick; not moved by what is done to the notes */
     int ntext;
     int32_t cursor;
@@ -63,6 +67,7 @@ const char *score_key_name(int key, char *out, size_t size);                    
 int score_lyrics(struct score *s, int32_t from, const char *text);
 int score_chords(struct score *s, int32_t from, const char *text);
 int score_clear_text(struct score *s, int32_t from, int32_t to);                           /* to <= from: all of it; the number removed */
+int score_set_part(struct score *s, int32_t from, int32_t to, int part);                            /* the notes that start in [from, to); their number */
 int score_set_voice(struct score *s, int32_t from, int32_t to, int voice);                           /* the notes that start in [from, to); their number */
 int score_set_art(struct score *s, int32_t from, int32_t to, int mask, bool on);           /* the notes that start in [from, to); their number */
 bool score_save_xml(const struct score *s, const char *title, const char *path);          /* MusicXML (partwise, one part of two staves) */

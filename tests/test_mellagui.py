@@ -35438,7 +35438,7 @@ class TestSynth(Base):
         os.mkfifo(fifo)
         p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
-                                      MELLAGUI_SYNTH_MIDI=fifo, MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs'), MELLAGUI_SYNTH_WRITER_ROWS='12'))
+                                      MELLAGUI_SYNTH_MIDI=fifo, MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
         self.down([])
@@ -35474,7 +35474,7 @@ class TestSynth(Base):
         self.dump = os.path.join(d, 'dump')
         p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
-                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs'), MELLAGUI_SYNTH_WRITER_ROWS='12'))
+                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
         self.line('lcd', 'view=0 cat=17 voice=-1')                 # no font: the program's own E-Piano
@@ -35524,6 +35524,21 @@ class TestSynth(Base):
 
         def on_card(name):
             at = self.line(name, name).split()
+            if name[0] == 'w':                                      # the writer card scrolls: bring the row in sight (the transport is not on it)
+                for _ in range(8):
+                    card = [int(v) for v in self.line('wcard', 'wcard').split()[1:5]]
+                    y = int(at[2])
+                    if name in ('wrec', 'wsnap', 'wplay', 'wbegin', 'wend', 'wback', 'wforward'):
+                        break                                       # the transport is under the display, not on the card
+                    if y < card[1] + 38 or y >= card[1] + card[3] - 38:
+                        if False:
+                            break
+                        bar = [int(v) for v in self.line('wbar', 'wbar').split()[1:5]]
+                        ctl.click(w['x'] + bar[0], w['y'] + (bar[1] + bar[3] - 2 if y >= card[1] + 38 else bar[1] + 1))
+                        time.sleep(0.25)
+                        at = self.line(name, name).split()
+                    else:
+                        break
             ctl.click(w['x'] + int(at[1]), w['y'] + int(at[2]))
 
         on_card('bass')
@@ -35577,6 +35592,17 @@ class TestSynth(Base):
         self.line('write', 'voice=1 ')
         on_card('wvoice')
         self.line('write', 'voice=0 ')
+        on_card('wpart')                                            # a part of its own, with a sound of its own
+        self.line('write', 'part=1 prog=255 ')
+        on_card('wsoundnext')
+        self.line('write', 'part=1 prog=0 ')
+        on_card('wsoundnext')
+        self.line('write', 'part=1 prog=1 ')
+        on_card('wpart')
+        self.line('write', 'part=2 prog=255 ')
+        for _ in range(6):
+            on_card('wpart')                                        # round to the first again
+        self.line('write', 'part=0 prog=255 ')
         on_card('wstacc')
         on_card('wtrip')
         self.line('write', 'art=0 ')
@@ -35684,7 +35710,7 @@ class TestSynth(Base):
         self.dump = os.path.join(d, 'dump')
         p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
-                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs'), MELLAGUI_SYNTH_WRITER_ROWS='12'))
+                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
 
@@ -35739,7 +35765,7 @@ class TestSynth(Base):
         self.dump = os.path.join(d, 'dump')
         p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
-                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs'), MELLAGUI_SYNTH_WRITER_ROWS='12'))
+                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
 
@@ -35781,7 +35807,7 @@ class TestSynth(Base):
         self.dump = os.path.join(d, 'dump')
         p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
-                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs'), MELLAGUI_SYNTH_WRITER_ROWS='12'))
+                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
         w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
@@ -35805,7 +35831,7 @@ class TestSynth(Base):
         os.mkfifo(fifo)
         p = subprocess.Popen([self.EXE, '--song', '0', '--mode', 'wait'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
-                                      MELLAGUI_SYNTH_MIDI=fifo, MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs'), MELLAGUI_SYNTH_WRITER_ROWS='12'))
+                                      MELLAGUI_SYNTH_MIDI=fifo, MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
         self.line('lesson', 'running=0')

@@ -94,7 +94,7 @@ static bool add(struct song *s, int32_t start, int32_t dur, int note, int vel, i
             return false;
         s->notes = m;
     }
-    s->notes[s->n++] = (struct song_note){ start, dur, (uint8_t)note, (uint8_t)vel, (uint8_t)hand, (uint8_t)prog, (uint8_t)col, 0 };
+    s->notes[s->n++] = (struct song_note){ start, dur, (uint8_t)note, (uint8_t)vel, (uint8_t)hand, (uint8_t)prog, (uint8_t)col, 0, 0, 0, 0 };
     if (start + dur > s->length)
         s->length = start + dur;
     return true;
@@ -102,13 +102,13 @@ static bool add(struct song *s, int32_t start, int32_t dur, int note, int vel, i
 
 #define SONG_MAX_BEATS 20000
 
-static bool add_beat(struct song *s, int32_t ms, bool first, int per)
+static bool add_beat(struct song *s, int32_t ms, bool first, int per, int den)
 {
     if (s->nbeats >= SONG_MAX_BEATS)
         return false;
     if (!s->beats && !(s->beats = malloc(SONG_MAX_BEATS * sizeof(*s->beats))))
         return false;
-    s->beats[s->nbeats++] = (struct song_beat){ ms, first, (uint8_t)per };
+    s->beats[s->nbeats++] = (struct song_beat){ ms, first, (uint8_t)per, (uint8_t)den };
     return true;
 }
 
@@ -176,7 +176,7 @@ bool song_builtin(int i, struct song *s)
                 return false;
             }
         for (int k = 0; k < g_builtin[i].nbeats; k++)
-            add_beat(s, g_builtin[i].beats[k].ms, g_builtin[i].beats[k].first, g_builtin[i].beats[k].per);
+            add_beat(s, g_builtin[i].beats[k].ms, g_builtin[i].beats[k].first, g_builtin[i].beats[k].per, 0);
         s->unit = g_builtin[i].data == g_elise || g_builtin[i].data == g_greensleeves ? 8 : 4;     /* 3/8 and 6/8 */
         return true;
     }
@@ -186,7 +186,7 @@ bool song_builtin(int i, struct song *s)
     }
     qsort(s->notes, (size_t)s->n, sizeof(s->notes[0]), by_start);
     for (int b = 0; b * 60000.0 / g_builtin[i].bpm < s->length + 4000; b++)
-        if (!add_beat(s, (int32_t)(b * 60000.0 / g_builtin[i].bpm), b % 4 == 0, 4))
+        if (!add_beat(s, (int32_t)(b * 60000.0 / g_builtin[i].bpm), b % 4 == 0, 4, 0))
             break;
     return true;
 }
@@ -201,7 +201,7 @@ void song_free(struct song *s)
 
 /* ---- Standard MIDI Files ---- */
 
-struct raw { uint32_t on, off; uint8_t note, vel, track, prog; };     /* ticks */
+struct raw { uint32_t on, off; uint8_t note, vel, track, prog, ch, vol; int8_t pan; };     /* ticks */
 struct tempo { uint32_t tick, us; };
 struct meter { uint32_t tick; int num, den; };     /* a time signature */
 
@@ -273,6 +273,8 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     uint32_t last_tick = 0;
     uint8_t named[128] = { 0 };     /* 1 + the hand a track's name says */
     uint8_t program[16] = { 0 };    /* the program each channel has now */
+    uint8_t chvol[16] = { 0 };      /* its volume (controller 7, 0: none yet) and place (controller 10, +1: 0 none yet, else 1 + the value) */
+    uint8_t chpan[16] = { 0 };
     size_t at = 8 + (size_t)be(p + 4, 4);
     while (raw && tempo && at + 8 <= len && track_no < 128) {
         uint32_t size = be(p + at + 4, 4);
@@ -308,6 +310,8 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                     named[track_no] = 1 + HAND_RIGHT;
                 if (type == 0x03 && n == 9 && !memcmp(p + at, "Left hand", 9))
                     named[track_no] = 1 + HAND_LEFT;
+                if (type == 0x03 && n == 5 && !memcmp(p + at, "Pedal", 5))
+                    named[track_no] = 1 + HAND_PEDAL;
                 if (type == 0x51 && n == 3 && nt < max_tempo && be(p + at, 3))
                     tempo[nt++] = (struct tempo){ tick, be(p + at, 3) };
                 if (type == 0x59 && n >= 1)
@@ -371,6 +375,13 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                 program[ch] = (uint8_t)a;
                 continue;
             }
+            if (kind == 0xb0) {
+                if (a == 7)
+                    chvol[ch] = (uint8_t)(b ? b : 1);
+                else if (a == 10)
+                    chpan[ch] = (uint8_t)(1 + b);
+                continue;
+            }
             if (kind != 0x80 && kind != 0x90)
                 continue;
             if (open[ch][a]) {              /* an off, or the same key struck again */
@@ -378,7 +389,12 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                 open[ch][a] = 0;
             }
             if (kind == 0x90 && b && nraw < SONG_MAX_NOTES) {
-                raw[nraw] = (struct raw){ tick, tick + (uint32_t)division, (uint8_t)a, (uint8_t)b, (uint8_t)track_no, ch == 9 ? SONG_DRUMS : program[ch] };
+                raw[nraw] = (struct raw){ tick, tick + (uint32_t)division, (uint8_t)a, (uint8_t)b, (uint8_t)track_no, ch == 9 ? SONG_DRUMS : program[ch], (uint8_t)ch, chvol[ch], 0 };
+                if (chpan[ch]) {                    /* a place between the speakers, in steps of five (what a program writes is not exact) */
+                    int pan = ((chpan[ch] - 1 - 64) * 100 + (chpan[ch] - 1 >= 64 ? 31 : -31)) / 63;
+                    pan = (pan + (pan >= 0 ? 2 : -2)) / 5 * 5;
+                    raw[nraw].pan = (int8_t)(pan < -100 ? -100 : pan > 100 ? 100 : pan);
+                }
                 open[ch][a] = ++nraw;
             }
         }
@@ -407,6 +423,8 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
         count[raw[i].track]++;
     }
     s->multi = sounds > 1;
+    for (int i = 0; i < nraw; i++)
+        s->multi = s->multi || (raw[i].pan && raw[i].prog != SONG_DRUMS);            /* a place between the speakers is heard in the band's way */
     uint8_t rank[129];                  /* the sounds by their first note: the colours */
     int ranks = 0;
     memset(rank, 0, sizeof(rank));
@@ -434,7 +452,14 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
             continue;
         double dur = off - on < 40 ? 40 : off - on > 60000 ? 60000 : off - on;
         int hand = named[raw[i].track] ? named[raw[i].track] - 1 : nwith == 2 ? raw[i].track == left_track : raw[i].note < 60;
-        add(s, (int32_t)on, (int32_t)dur, raw[i].note, raw[i].vel, hand, raw[i].prog, rank[raw[i].prog] ? (rank[raw[i].prog] - 1) % 8 : 0);
+        bool pedal = hand == HAND_PEDAL;
+        if (add(s, (int32_t)on, (int32_t)dur, raw[i].note, raw[i].vel, pedal ? HAND_LEFT : hand, raw[i].prog, rank[raw[i].prog] ? (rank[raw[i].prog] - 1) % 8 : 0)) {
+            struct song_note *n = &s->notes[s->n - 1];
+            n->pan = raw[i].prog == SONG_DRUMS ? 0 : raw[i].pan;
+            n->ch = raw[i].ch;
+            n->vol = raw[i].vol ? (uint8_t)((raw[i].vol * 100 + 63) / 127) : 0;
+            n->pedal = pedal;
+        }
         if (raw[i].off > last_tick)
             last_tick = raw[i].off;
     }
@@ -466,7 +491,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
             next++;
             in_bar = 0;
         }
-        if (!add_beat(s, (int32_t)(ms_at(tempo, nt, tick, division) - lead), in_bar == 0, num))
+        if (!add_beat(s, (int32_t)(ms_at(tempo, nt, tick, division) - lead), in_bar == 0, num, den))
             break;
         in_bar = (in_bar + 1) % num;
         if (!tick)

@@ -318,15 +318,15 @@ def sc_write(s):
     for _ in range(3): s.ctrl('wvoice')
     s.say('Parts with sounds of their own, a left hand, a drum kit', 'Partiid oma heliga, vasak käsi, trummid')
     s.ctrl('wpart')
-    for _ in range(25): s.ctrl('wsoundnext', 0.05)
+    s.ctrl('wsound', 0.8); s.ctrl('wpk3', 0.8); s.ctrl('wpk0', 0.8)           # the sound chooser: Guitar, Nylon
     s.nav('home'); s.ctrl('whand'); s.ctrl('whand'); s.keys('zbzbzbzb', 0.45)
     s.pic('-g')
     s.ctrl('wpart'); s.ctrl('wsoundprev'); s.ctrl('whand'); s.ctrl('whand'); s.nav('home'); s.ctrl('wlen8'); s.keys('zgxgzgxgzgxgzgxg', 0.2)
     s.pic('-h')
     s.say('Mix: volume, pan, a change of sound in the middle', 'Miks: helitugevus, panoraam, heli vahetus keset pala')
     s.ctrl('wpart'); s.ctrl('wvolm'); s.ctrl('wvolm'); s.ctrl('wpanl'); s.ctrl('wpanl')
-    s.nav('home'); s.nav('right', 8); s.ctrl('wpch'); 
-    for _ in range(3): s.ctrl('wsoundnext', 0.05)
+    s.nav('home'); s.nav('right', 8); s.ctrl('wpch')
+    s.ctrl('wsound', 0.8); s.ctrl('wpk5', 0.8); s.ctrl('wpk0', 0.8)           # a new sound from here: Strings, Violin
     s.pic('-i')
     s.say('A third staff for the pedal', 'Kolmas noodirida pedaalile')
     s.ctrl('whand'); s.ctrl('whand'); s.ctrl('whand'); s.nav('home'); s.ctrl('wlen1'); s.keys('zx', 0.6)

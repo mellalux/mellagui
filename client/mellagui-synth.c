@@ -114,6 +114,7 @@ struct app {
     bool writing;                   /* notes are being written: the staff takes them, the tools float */
     struct score score;             /* (with the lock held: keys of a MIDI keyboard come on the audio thread) */
     int w_len, w_dot, w_acc, w_hand;            /* the tools */
+    int w_pk_note;                              /* the note of the sound chooser's preview that sounds (0: none) */
     bool w_editing;                             /* the pitch being pulled is that of a note that was there: it is put back with what it had */
     struct score_note w_edit;
     int32_t w_edit_cursor;
@@ -2363,8 +2364,8 @@ static void paint(struct wlwin *w)
             writer_rect(a, &cc);
             fprintf(f, "wcard %d %d %d %d\n", cc.x, cc.y, cc.w, cc.h);
         }
-        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d part=%d prog=%d rec=%d snap=%d texts=%d zoom=%d bars=%d bpm=%d chg=%d marks=%d end=%d hand=%d vol=%d pan=%d pch=%d n0=%d t0=%d sel=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, score_meter_at(&a->score, a->score.cursor), a->score.key, a->score.vel, a->score.art, a->score.voice, a->score.part, a->score.prog[a->score.part], a->rec, rec_grids[a->rec_snap], a->score.ntext, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), score_bar_index(&a->score, a->score.cursor) + 1, score_bpm_at(&a->score, a->score.cursor), a->score.nchg, a->score.nmark, score_end(&a->score), a->w_hand, a->score.vol[a->score.part], a->score.pan[a->score.part], a->score.npch,
-                a->score.count ? a->score.n[0].note : -1, a->score.count ? a->score.n[0].tick : -1, a->w_anchor >= 0 && a->w_anchor != a->score.cursor, a->w_name);
+        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d part=%d prog=%d rec=%d snap=%d texts=%d zoom=%d bars=%d bpm=%d chg=%d marks=%d end=%d hand=%d vol=%d pan=%d pch=%d n0=%d t0=%d h0=%d sel=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, score_meter_at(&a->score, a->score.cursor), a->score.key, a->score.vel, a->score.art, a->score.voice, a->score.part, a->score.prog[a->score.part], a->rec, rec_grids[a->rec_snap], a->score.ntext, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), score_bar_index(&a->score, a->score.cursor) + 1, score_bpm_at(&a->score, a->score.cursor), a->score.nchg, a->score.nmark, score_end(&a->score), a->w_hand, a->score.vol[a->score.part], a->score.pan[a->score.part], a->score.npch,
+                a->score.count ? a->score.n[0].note : -1, a->score.count ? a->score.n[0].tick : -1, a->score.count ? a->score.n[0].hand : -1, a->w_anchor >= 0 && a->w_anchor != a->score.cursor, a->w_name);
         if (a->writing) {
             struct wlcard c;
             writer_rect(a, &c);
@@ -3288,6 +3289,17 @@ static void pitch_end(struct app *a)
 }
 
 /* a press on the staff: writes a note there, or takes away the one that is (the right button only takes away) */
+/* the note whose head is at this place of the staff (an index), or -1 */
+static int write_head_at(const struct app *a, double at, int note, int hand)
+{
+    const struct score *s = &a->score;
+    for (int i = 0; i < s->count; i++)
+        if (s->n[i].hand == hand && s->n[i].tick >= at - 9 && s->n[i].tick <= at + 9 &&
+            staff_step(s->n[i].note, NULL) + (s->n[i].flat ? 1 : 0) == staff_step(note, NULL))
+            return i;
+    return -1;
+}
+
 static void write_click(struct app *a, int top, int bottom, bool remove_only)
 {
     double at;
@@ -3309,11 +3321,7 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
         }
     }
     a->w_anchor = -1;
-    int gone = -1;
-    for (int i = 0; i < s->count && gone < 0; i++)          /* a head under the pointer: this line, this place */
-        if (s->n[i].hand == hand && s->n[i].tick >= at - 9 && s->n[i].tick <= at + 9 &&
-            staff_step(s->n[i].note, NULL) + (s->n[i].flat ? 1 : 0) == staff_step(note, NULL))
-            gone = i;
+    int gone = write_head_at(a, at, note, hand);            /* a head under the pointer: this line, this place */
     if (gone >= 0 && !remove_only && (a->win.mods & LM_MOD_CTRL)) {  /* Ctrl on a head: its end is pulled */
         score_snapshot(s);
         a->w_stretch = gone + 1;
@@ -3400,6 +3408,13 @@ static void move_end(struct app *a)
 }
 
 /* true: the event was the writer's (its card or the staff) */
+static bool head_here(struct app *a, int top, int bottom)
+{
+    double at;
+    int note, hand;
+    return staff_write_hit(&a->win, top, bottom, a->w_scroll, (int)a->px, (int)a->py, &at, &note, &hand) && write_head_at(a, at, note, hand) >= 0;
+}
+
 static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
 {
     struct wlcard c;
@@ -3455,7 +3470,9 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
                 pthread_mutex_lock(&a->lock);
                 if (!a->w_editing)
                     a->w_ghost.hand = (uint8_t)pen_hand(a, hand);
-                else {                                      /* a note taken up also goes along in time, a sixteenth at a time */
+                else {
+                    a->w_ghost.hand = (uint8_t)hand;        /* pulled over to the other staff: the other hand;
+                                                           a note taken up also goes along in time, a sixteenth at a time */
                     int32_t dt = (int32_t)((at - a->mv_at0) / 12 + (at >= a->mv_at0 ? 0.5 : -0.5)) * 12;
                     a->w_ghost.tick = a->w_edit.tick + dt < 0 ? 0 : a->w_edit.tick + dt;
                 }
@@ -3477,6 +3494,17 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         }
         int hover = over ? writer_at(&c, (int)a->px, (int)a->py) : WR_NONE, th = over ? WR_NONE : trans_at(a, a->px, a->py);
         if (hover != a->w_hover || th != a->t_hover) {
+            pthread_mutex_lock(&a->lock);                   /* the sound chooser: a sound under the pointer is heard */
+            if (a->w_pk_note) {
+                synth_note_off(a->synth, a->w_pk_note);
+                a->w_pk_note = 0;
+            }
+            int pk = hover - WR_PK0;
+            if (a->w_pick == 2 && pk >= 0 && pk < 8 && a->font && sf2_preset_name(a->font, a->w_pick_group * 8 + pk)) {
+                synth_note_on_program(a->synth, 60, 80, a->w_pick_group * 8 + pk);
+                a->w_pk_note = 60;
+            }
+            pthread_mutex_unlock(&a->lock);
             a->w_hover = hover, a->t_hover = th;
             a->w_hover_ms = lm_mono_ms(), a->win.redraw = true;
         }
@@ -3562,7 +3590,7 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         write_drag_line(a, top, bottom - wlsbar_w());
         a->w_anchor = a->score.cursor;
         a->w_selecting = true;
-    } else if (args[2].u == 0x110 && (a->py < top + (bottom - top) / 9 ||      /* the strip above the staff, or the line itself */
+    } else if (args[2].u == 0x110 && ((a->py < top + (bottom - top) / 9 && !head_here(a, top, bottom - wlsbar_w())) ||      /* the strip above the staff (unless a note is there), or the line itself */
                abs((int)a->px - staff_write_line(&a->win, top, bottom - wlsbar_w(), a->w_scroll, a->score.cursor)) <= 8)) {
         write_stop(a);
         a->w_anchor = -1;

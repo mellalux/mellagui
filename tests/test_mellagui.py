@@ -35852,13 +35852,21 @@ class TestSynth(Base):
         self.assertGreater(first()[1], tick)
         press(X + 36, Y + 24, code=273)                             # the right button takes it away
         self.line('write', 'notes=0 ')
-        press(X, Y)                                                 # a new note, not selected: a pull takes it along in time as well
+        press(X, Y)                                                 # a new note, not selected: a pull takes it along in time
         self.line('write', 'notes=1 ')
         note, tick = first()
         press(X, Y, (X + 36, Y))
         self.line('write', 'notes=1 ')
         self.assertGreater(first()[1], tick)
         self.assertEqual(first()[0], note)
+        press(X + 36, Y, code=273)
+        self.line('write', 'notes=0 ')
+        press(X, Y)                                                 # and another: pulled down into the bass staff, the left hand has it
+        self.line('write', 'h0=0 ')
+        press(X, Y, (X, Y + 110))
+        self.line('write', 'notes=1 ')
+        self.line('write', 'h0=1 ')
+        self.assertLess(first()[0], note)
 
     def test_frames_are_dragged_on_a_grid_and_remembered(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)

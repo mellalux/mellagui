@@ -743,21 +743,44 @@ static int panel_max(const struct app *a)
     return h > BAR_MIN ? h : BAR_MIN;
 }
 
+/* The lower row: wide enough, everything has its own place (the voice keys under the middle of the display); a narrower window lets the frames
+ * flow from the left and wrap to another row. */
+static struct rect lower_default(const struct app *a, int g)
+{
+    static const int order[] = { G_MODE, G_HAND, G_VIEW, G_LABF, G_VOICE, G_SONG, G_TEMPO };
+    static const int width[G_COUNT] = { [G_MODE] = 186, [G_HAND] = 80, [G_VIEW] = 80, [G_LABF] = 140, [G_VOICE] = 140, [G_SONG] = 302, [G_TEMPO] = 176 };
+    struct rect l = lcd_rect(a);
+    int bw = a->win.bw, voice = l.x + l.w / 2 - 70;
+    if (voice >= 520 && voice + 140 <= bw - 492) {
+        switch (g) {
+        case G_MODE: return (struct rect){ 8, LOW_Y + 8, 186, 68 };
+        case G_HAND: return (struct rect){ 200, LOW_Y + 8, 80, 68 };
+        case G_VIEW: return (struct rect){ 288, LOW_Y + 8, 80, 68 };
+        case G_LABF: return (struct rect){ 376, LOW_Y + 8, 140, 68 };
+        case G_VOICE: return (struct rect){ voice, LOW_Y + 8, 140, 68 };
+        case G_SONG: return (struct rect){ bw - 488, LOW_Y + 8, 302, 68 };
+        default: return (struct rect){ bw - 184, LOW_Y + 8, 176, 68 };
+        }
+    }
+    int x = 8, y = LOW_Y + 8;
+    for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); i++) {
+        if (x > 8 && x + width[order[i]] > bw - 8)
+            x = 8, y += 76;
+        if (order[i] == g)
+            return (struct rect){ x, y, width[g], 68 };
+        x += width[order[i]] + 8;
+    }
+    return (struct rect){ 8, LOW_Y + 8, 100, 68 };
+}
+
 static struct rect group_default(const struct app *a, int g)
 {
-    struct rect l = lcd_rect(a);
     int bw = a->win.bw;
     switch (g) {
     case G_MASTER: return (struct rect){ 8, 8, 144, 138 };
     case G_OCTAVE: return (struct rect){ 8, 152, 144, 42 };
     case G_SOUNDS: return (struct rect){ bw - 352, 8, 344, 188 };
-    case G_MODE: return (struct rect){ 8, LOW_Y + 8, 186, 68 };
-    case G_HAND: return (struct rect){ 200, LOW_Y + 8, 80, 68 };
-    case G_VOICE: return (struct rect){ l.x + l.w / 2 - 70, LOW_Y + 8, 140, 68 };
-    case G_SONG: return (struct rect){ bw - 488, LOW_Y + 8, 302, 68 };
-    case G_VIEW: return (struct rect){ 288, LOW_Y + 8, 80, 68 };
-    case G_LABF: return (struct rect){ 376, LOW_Y + 8, 140, 68 };
-    default: return (struct rect){ bw - 184, LOW_Y + 8, 176, 68 };
+    default: return lower_default(a, g);
     }
 }
 

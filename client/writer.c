@@ -32,10 +32,15 @@ static const struct { int x, y, w; const char *label; } box[WR_COUNT] = {
     [WR_METER] = { 84, 263, 80, "" }, [WR_SLOWER] = { 252, 263, 44, "-" }, [WR_FASTER] = { 388, 263, 44, "+" },
     [WR_INSBAR] = { 84, 288, 80, "ADD BAR" }, [WR_DELBAR] = { 168, 288, 80, "CUT BAR" }, [WR_REPSTART] = { 252, 288, 44, "|:" }, [WR_REPEND] = { 300, 288, 44, ":|" },
     [WR_VOLTA1] = { 348, 288, 44, "1." }, [WR_VOLTA2] = { 396, 288, 44, "2." }, [WR_CLEARBAR] = { 444, 288, 100, "CLEAR SIGNS" },
-    [WR_TRDOWN] = { 84, 313, 100, "ALL SEMI -" }, [WR_TRUP] = { 188, 313, 100, "ALL SEMI +" }, [WR_TROCTDOWN] = { 292, 313, 100, "ALL OCT -" }, [WR_TROCTUP] = { 396, 313, 100, "ALL OCT +" },
-    [WR_NEW] = { 84, 338, 112, "NEW" }, [WR_FROM] = { 200, 338, 196, "EDIT CURRENT SONG" },
-    [WR_TEXT] = { 84, 363, 220, "" }, [WR_LYRICS] = { 308, 363, 72, "LYRICS" }, [WR_CHORDS] = { 384, 363, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 363, 84, "NO TEXT" },
-    [WR_NAME] = { 84, 388, 312, "" }, [WR_SAVE] = { 400, 388, 70, "SAVE" }, [WR_XML] = { 474, 388, 70, "XML" },
+    [WR_SEGNO] = { 84, 313, 72, "SEGNO" }, [WR_CODA] = { 160, 313, 60, "CODA" }, [WR_TOCODA] = { 224, 313, 84, "TO CODA" }, [WR_FINE] = { 312, 313, 60, "FINE" },
+    [WR_DC] = { 376, 313, 52, "D.C." }, [WR_DS] = { 432, 313, 52, "D.S." },
+    [WR_RIT] = { 84, 338, 80, "RIT." }, [WR_ACCEL] = { 168, 338, 80, "ACCEL." },
+    [WR_FERMATA] = { 84, 363, 88, "FERMATA" }, [WR_TRILL] = { 176, 363, 60, "TRILL" }, [WR_MORDENT] = { 240, 363, 88, "MORDENT" }, [WR_GRACE] = { 332, 363, 72, "GRACE" },
+    [WR_SLUR] = { 84, 388, 72, "SLUR" }, [WR_CRESC] = { 160, 388, 80, "CRESC. <" }, [WR_DIM] = { 244, 388, 80, "DIM. >" },
+    [WR_TRDOWN] = { 84, 413, 100, "ALL SEMI -" }, [WR_TRUP] = { 188, 413, 100, "ALL SEMI +" }, [WR_TROCTDOWN] = { 292, 413, 100, "ALL OCT -" }, [WR_TROCTUP] = { 396, 413, 100, "ALL OCT +" },
+    [WR_NEW] = { 84, 438, 112, "NEW" }, [WR_FROM] = { 200, 438, 196, "EDIT CURRENT SONG" },
+    [WR_TEXT] = { 84, 463, 220, "" }, [WR_LYRICS] = { 308, 463, 72, "LYRICS" }, [WR_CHORDS] = { 384, 463, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 463, 84, "NO TEXT" },
+    [WR_NAME] = { 84, 488, 312, "" }, [WR_SAVE] = { 400, 488, 70, "SAVE" }, [WR_XML] = { 474, 488, 70, "XML" },
     [WR_PART] = { 84, 88, 84, "" }, [WR_SOUNDPREV] = { 172, 88, 44, "<" }, [WR_SOUND] = { 220, 88, 264, "" }, [WR_SOUNDNEXT] = { 488, 88, 44, ">" },
     [WR_CLOSE] = { 0, FOOT, 88, "Close" },
 };
@@ -61,6 +66,10 @@ int writer_vis(int avail)
     int v = (avail - BODY_Y - FOOT_H) / ROW_PITCH;
     return v < 3 ? 3 : v > g_cap ? g_cap : v;
 }
+
+int writer_row_pitch(void) { return ROW_PITCH; }
+
+bool writer_grip_at(const struct wlcard *c, int x, int y) { return x >= c->x + 8 && x < c->x + c->w - 8 && y >= c->y + c->h - 8 && y < c->y + c->h; }
 
 int writer_card_h(int vis) { return BODY_Y + vis * ROW_PITCH + FOOT_H; }
 
@@ -180,6 +189,15 @@ const char *writer_tip(int id)
         [WR_INSBAR] = "Add an empty bar at the blue line: everything after it moves on", [WR_DELBAR] = "Cut out the bar of the blue line: what is after it moves back",
         [WR_REPSTART] = "Repeat sign: the repeated part starts at this bar", [WR_REPEND] = "Repeat sign: the part is played again from the start sign, at the end of this bar",
         [WR_VOLTA1] = "First ending: played the first time only (the repeat sign closes it)", [WR_VOLTA2] = "Second ending: played after the repeat",
+        [WR_FERMATA] = "Fermata: a hold sign over the note, it sounds half as long again (for the notes written next, and the selected ones)",
+        [WR_TRILL] = "Trill: the note alternates with the one above (plays quick notes)", [WR_MORDENT] = "Mordent: the note, the one below, and the note again",
+        [WR_GRACE] = "Grace note: a small note before the beat that takes no time of its own (the blue line does not move on)",
+        [WR_SLUR] = "Slur: a curve over the selected notes (again over the same notes: away; nothing selected: takes away the one at the blue line)",
+        [WR_CRESC] = "Crescendo: a hairpin over the selected notes, they get louder", [WR_DIM] = "Diminuendo: a hairpin over the selected notes, they get softer",
+        [WR_SEGNO] = "The sign D.S. goes back to, at the start of this bar", [WR_CODA] = "The coda: where the piece goes on after D.C. or D.S. and TO CODA, at the start of this bar",
+        [WR_TOCODA] = "At the end of this bar, the second time through (after D.C. / D.S.), jump to the coda", [WR_FINE] = "The end of the piece after D.C. / D.S., at the end of this bar",
+        [WR_DC] = "Da capo: at the end of this bar go back to the start, once", [WR_DS] = "Dal segno: at the end of this bar go back to the segno, once",
+        [WR_RIT] = "Slow down from this bar over two bars (the tempo at the end is a quarter lower: change it with - and +)", [WR_ACCEL] = "Speed up from this bar over two bars (a third faster at the end)",
         [WR_CLEARBAR] = "Take away the repeat signs and the changes of time signature and tempo at this bar",
         [WR_TRDOWN] = "The whole piece a semitone down", [WR_TRUP] = "The whole piece a semitone up", [WR_TROCTDOWN] = "The whole piece an octave down", [WR_TROCTUP] = "The whole piece an octave up",
         [WR_REC] = "Record what you play: a bar of clicks, then the notes go on the staff at the blue line",
@@ -198,11 +216,13 @@ const char *writer_tip(int id)
 
 void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover, bool tip)
 {
-    static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "BARS", "TRANSPOSE", "PIECE", "TEXT", "NAME" };
+    wlwin_round_fill(w, c->x + c->w / 2 - 24, c->y + c->h - 6, 48, 3, 1, lm_theme.text_dim);          /* the grip of the lower edge */
+    static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "BARS", "JUMPS", "TEMPO", "SYMBOLS", "SPANS", "TRANSPOSE", "PIECE", "TEXT", "NAME" };
     for (int i = g_scroll; i < g_scroll + g_vis; i++)
         wlwin_text_sized(w, c->x + 16, row_y(c, i) + 5, rows[i], 0.8, false, lm_theme.text_dim, 70);
-    static const char *const hands[3] = { "HAND: AUTO", "HAND: RIGHT", "HAND: LEFT" };
-    char meter[12], s[64], snap[24], partname[16];
+    static const char *const hands[4] = { "HAND: AUTO", "HAND: RIGHT", "HAND: LEFT", "PEDAL STAFF" };
+    char meter[12], s[64], snap[24], partname[16], voicename[12];
+    snprintf(voicename, sizeof(voicename), "VOICE %d", (v->voice & 3) + 1);
     snprintf(partname, sizeof(partname), "PART %d", (v->part & 7) + 1);
     snprintf(snap, sizeof(snap), "SNAP %s", v->snap ? v->snap : "");
     snprintf(meter, sizeof(meter), "%d/%d", v->meter_num, v->meter_den);
@@ -216,7 +236,7 @@ void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_v
                 snprintf(sig, sizeof(sig), "%d %s", n, v->key > 0 ? (n == 1 ? "sharp" : "sharps") : (n == 1 ? "flat" : "flats"));
             snprintf(key, sizeof(key), "%s  %s", score_key_name(v->key, keyname, sizeof(keyname)), n ? sig : "no signs");
         }
-        const char *label = i == WR_HAND ? hands[v->hand] : i == WR_VOICE ? (v->voice ? "VOICE 2" : "VOICE 1") : i == WR_PART ? partname : i == WR_SOUND ? v->sound : i == WR_SNAP ? snap : i == WR_PLAY && v->playing ? "STOP" : i == WR_METER ? meter : i == WR_KEYNAME ? key :
+        const char *label = i == WR_HAND ? hands[v->hand] : i == WR_VOICE ? voicename : i == WR_PART ? partname : i == WR_SOUND ? v->sound : i == WR_SNAP ? snap : i == WR_PLAY && v->playing ? "STOP" : i == WR_METER ? meter : i == WR_KEYNAME ? key :
                             i == WR_NATURAL && v->accidental == 0 && v->key ? "IN KEY" : box[i].label;
         bool on = (i >= WR_LEN1 && i <= WR_LEN16 && i - WR_LEN1 == v->len) || (i == WR_DOT && v->dot) || (i == WR_VOICE && v->voice) || (i == WR_REC && v->rec) || (i == WR_NATURAL && (v->accidental == 0 || v->accidental == 2)) ||
                   (i >= WR_PP && i <= WR_FF && score_dynamic(v->vel) == i - WR_PP) ||
@@ -263,10 +283,41 @@ void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_v
     if (t && *t) {                                              /* the tooltip, under the button (over it near the bottom) */
         int bx = 0, by = 0;
         box_at(c, hover, &bx, &by, false);
-        int tw = lm_font_text_width(t) + 12, x = bx, y = by + ROW_H + 3;
+        int maxw = c->w - 28, nl = 0, tw = 0;                   /* a long tip goes on to more lines, all of them inside the card */
+        char line[8][160];
+        for (const char *q = t; *q && nl < 8;) {
+            int n = 0, last = -1;
+            line[nl][0] = 0;
+            while (q[n] && n < 150) {
+                if (q[n] == ' ')
+                    last = n;
+                char keep = line[nl][0];
+                (void)keep;
+                memcpy(line[nl], q, (size_t)n + 1);
+                line[nl][n + 1] = 0;
+                if (lm_font_text_width(line[nl]) > maxw && last > 0) {
+                    n = last;
+                    break;
+                }
+                n++;
+            }
+            memcpy(line[nl], q, (size_t)n);
+            line[nl][n] = 0;
+            int lw = lm_font_text_width(line[nl]);
+            tw = lw > tw ? lw : tw;
+            nl++;
+            q += n;
+            while (*q == ' ')
+                q++;
+        }
+        int th = nl * (LM_FONT_H + 3) + 8, x = bx, y = by + ROW_H + 3;
+        tw += 12;
         x = x + tw > c->x + c->w - 6 ? c->x + c->w - 6 - tw : x;
-        y = y + 22 > c->y + c->h - 4 ? by - 25 : y;
-        wlwin_round_fill(w, x, y, tw, 22, 4, 0x20242bu);
-        wlwin_text(w, x + 6, y + (22 - LM_FONT_H) / 2, t, 1, 0xf2f0eau, tw);
+        x = x < c->x + 6 ? c->x + 6 : x;
+        y = y + th > c->y + c->h - 4 ? by - th - 3 : y;
+        y = y < c->y + 4 ? c->y + 4 : y;
+        wlwin_round_fill(w, x, y, tw, th, 4, 0x20242bu);
+        for (int i = 0; i < nl; i++)
+            wlwin_text(w, x + 6, y + 4 + i * (LM_FONT_H + 3), line[i], 1, 0xf2f0eau, tw);
     }
 }

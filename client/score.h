@@ -17,7 +17,12 @@
 #define SCORE_STACCATO 1                /* art: a short note, with a dot over or under it */
 #define SCORE_ACCENT 2                  /* stronger, with a > over it */
 #define SCORE_TRIPLET 4                 /* a note of a triplet: its len is two thirds of what it looks like */
+#define SCORE_FERMATA 8                 /* a hold sign over the note: it sounds longer */
+#define SCORE_TRILL 16                  /* "tr" over the note: it alternates with the note above */
+#define SCORE_MORDENT 32                /* the note, the one below and the note again, quickly */
+#define SCORE_GRACE 64                  /* a small note before the beat: it takes no time of its own (it is written at the tick of the note it leans on) */
 #define SCORE_PARTS 8                   /* the parts of a piece: each has a sound of its own and a colour */
+#define SCORE_DRUMS 254                 /* a part's sound: a drum kit (the notes are the drums of General MIDI, drawn with crosses, written on channel 10) */
 #define SCORE_SAME 255                  /* a part's sound: the one chosen on the keyboard */
 struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat, vel, art, voice, part; };     /* hand: HAND_RIGHT / HAND_LEFT; flat: written as one; vel: how hard, 1..127; voice: 0 (stems up) or 1 (stems down) when a hand has two */
 
@@ -28,20 +33,28 @@ struct score_text { int32_t tick; uint8_t kind; char s[23]; };
 
 #define SCORE_CHG 32                    /* changes of the time signature or the tempo inside a piece */
 #define SCORE_MARKS 48                  /* repeat signs and endings */
-struct score_chg { int32_t tick; uint8_t meter; uint16_t bpm; };      /* from the bar that starts at tick on: this time signature (an index of score_meters) and tempo */
-enum { MARK_END, MARK_START, MARK_VOLTA1, MARK_VOLTA2 };              /* (in the order they are met at one bar line) :| |: 1. 2. */
+struct score_chg { int32_t tick; uint8_t meter; uint16_t bpm; uint8_t ramp; };   /* ramp: the tempo glides from this bpm to that of the next change (rit. / accel.) */      /* from the bar that starts at tick on: this time signature (an index of score_meters) and tempo */
+enum { MARK_END, MARK_START, MARK_VOLTA1, MARK_VOLTA2,                /* (in the order they are met at one bar line) :| |: 1. 2. */
+       MARK_SEGNO, MARK_CODA,                                          /* at the start of a bar: the place D.S. goes to, the coda */
+       MARK_FINE, MARK_DC, MARK_DS, MARK_TOCODA };                     /* at the end of a bar: where D.C. / D.S. ends, goes back to the start / the segno, goes on to the coda */
 struct score_mark { int32_t tick; uint8_t kind; };                    /* END at the bar line that closes the repeat; the others at the start of their bar */
 
+#define SCORE_SPANS 48
+enum { SPAN_SLUR, SPAN_CRESC, SPAN_DIM };                              /* a slur over notes, a hairpin that opens (louder) or closes (softer) */
+struct score_span { int32_t from, to; uint8_t kind, hand; };          /* from the first note's tick to the last note's tick, in one hand's staff */
+
 struct score_step { struct score_note *n; int count, meter; int32_t cursor; int key; struct score_text *t; int ntext;
-                    int bpm, nchg, nmark; struct score_chg chg[SCORE_CHG]; struct score_mark mark[SCORE_MARKS]; };
+                    int bpm, nchg, nmark, ramp, nspan; struct score_chg chg[SCORE_CHG]; struct score_mark mark[SCORE_MARKS]; struct score_span span[SCORE_SPANS]; };
 
 struct score {
     struct score_note *n;               /* by tick */
     int count, meter, bpm;              /* meter: an index of score_meters; bpm: quarters a minute (of the start; chg holds the changes) */
     struct score_chg chg[SCORE_CHG];    /* by tick */
-    int nchg;
+    int nchg, ramp;                     /* ramp: the first section glides to the tempo of the first change */
     struct score_mark mark[SCORE_MARKS];    /* by tick, then by kind */
     int nmark;
+    struct score_span span[SCORE_SPANS];
+    int nspan;
     int key;                            /* the key signature: sharps (+) or flats (-), -7..7 */
     int vel;                            /* how hard the notes that are written now are struck */
     int art;                            /* SCORE_* the notes that are written now get */
@@ -61,7 +74,9 @@ extern const struct score_meter { int num, den; } score_meters[SCORE_METERS];
 
 /* Bars: the first starts at tick 0 with s->meter; a change in chg starts a new bar there (the bar before it is cut short when it does not fit). */
 int score_meter_at(const struct score *s, int32_t tick);
-int score_bpm_at(const struct score *s, int32_t tick);
+int score_bpm_at(const struct score *s, int32_t tick);                /* (the tempo of that moment, a gliding one too) */
+int score_ramp_at(const struct score *s, int32_t tick);               /* 1: this bar is in a glide to a faster tempo, -1: to a slower, 0: none */
+bool score_ramp(struct score *s, int32_t tick, int bars, int percent);   /* a glide from the bar of `tick`, over `bars`, to percent of its tempo */
 int32_t score_bar_start(const struct score *s, int32_t tick);       /* where the bar of `tick` starts, how long it is, where the next starts */
 int32_t score_bar_len(const struct score *s, int32_t tick);
 int32_t score_bar_next(const struct score *s, int32_t tick);
@@ -72,6 +87,8 @@ bool score_set_bpm_at(struct score *s, int32_t tick, int bpm);
 bool score_mark_toggle(struct score *s, int32_t tick, int kind);     /* put the sign at the bar of `tick`, or take it away when it is there */
 bool score_insert_bar(struct score *s, int32_t tick);                /* an empty bar at the bar of `tick`: all that is after it moves on */
 bool score_delete_bar(struct score *s, int32_t tick);                /* the bar of `tick` is cut out: all that is after it moves back */
+bool score_span_toggle(struct score *s, int32_t from, int32_t to, int kind, int hand);   /* put it there, or take away the one that is exactly there */
+int score_span_clear(struct score *s, int32_t from, int32_t to);     /* every span that touches the stretch goes; their number */
 int score_clear_bar(struct score *s, int32_t tick);                  /* the changes and signs of that bar go; their number */
 /* The order the piece is played in: the repeats unrolled. Every run is a stretch of ticks; a MARK_END repeats once, a MARK_VOLTA1 is left out the second time. */
 struct score_run { int32_t from, to; };

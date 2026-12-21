@@ -9,7 +9,7 @@
 
 #define WRITER_W 580
 #define WRITER_SHOWN 6                  /* the most rows the card shows at once: the staff stays in sight, the bar scrolls the rest */
-#define WRITER_ROWS 15                  /* the rows of tools: the card shows as many as the window has room for, and scrolls the rest */
+#define WRITER_ROWS 19                  /* the rows of tools: the card shows as many as the window has room for, and scrolls the rest */
 
 enum { WR_NONE = -1,
        WR_LEN1, WR_LEN2, WR_LEN4, WR_LEN8, WR_LEN16, WR_DOT, WR_NATURAL, WR_SHARP, WR_FLAT, WR_REST, WR_HAND, WR_DELETE, WR_UNDO, WR_REDO, WR_BACK, WR_ON,
@@ -18,6 +18,8 @@ enum { WR_NONE = -1,
        WR_KEYFLAT, WR_KEYNAME, WR_KEYSHARP, WR_PP, WR_P, WR_MP, WR_MF, WR_F, WR_FF,
        WR_TRIP, WR_STACC, WR_ACCENT, WR_ZOOMOUT, WR_ZOOMIN, WR_XML, WR_VOICE, WR_REC, WR_SNAP, WR_TEXT, WR_LYRICS, WR_CHORDS, WR_NOTEXT, WR_BEGIN, WR_END, WR_PART, WR_SOUNDPREV, WR_SOUND, WR_SOUNDNEXT,
        WR_INSBAR, WR_DELBAR, WR_REPSTART, WR_REPEND, WR_VOLTA1, WR_VOLTA2, WR_CLEARBAR, WR_TRDOWN, WR_TRUP, WR_TROCTDOWN, WR_TROCTUP,
+       WR_FERMATA, WR_TRILL, WR_MORDENT, WR_GRACE, WR_SLUR, WR_CRESC, WR_DIM,
+       WR_SEGNO, WR_CODA, WR_TOCODA, WR_FINE, WR_DC, WR_DS, WR_RIT, WR_ACCEL,
        WR_METER, WR_SLOWER, WR_FASTER, WR_PLAY, WR_HERE, WR_STOP, WR_NEW, WR_FROM, WR_SAVE, WR_NAME, WR_CLOSE, WR_COUNT };
 
 struct writer_view {                    /* what the card shows */
@@ -44,6 +46,8 @@ void writer_scroll(int scroll, int vis);                            /* the first
 void writer_cap(int rows);                                          /* the most rows shown at once (WRITER_SHOWN at first; the tests show all) */
 int writer_vis(int avail);                                          /* how many rows fit in a card of at most `avail` pixels */
 int writer_card_h(int vis);
+int writer_row_pitch(void);                                         /* how tall a row is: the card grows by this when pulled one row taller */
+bool writer_grip_at(const struct wlcard *c, int x, int y);          /* the grip on the lower edge that makes the card taller or shorter */
 struct wlsbar writer_bar(const struct wlcard *c);                   /* the scroll bar, in rows */
 void writer_name_box(const struct wlcard *c, int *x, int *y, int *w);
 

@@ -9,7 +9,7 @@
 #include <stdint.h>
 
 #define SONG_MAX_NOTES 20000
-enum { HAND_RIGHT, HAND_LEFT };
+enum { HAND_RIGHT, HAND_LEFT, HAND_PEDAL };         /* (the pedal staff, a third one under the left hand, only in the note writer: a song plays it as the left hand) */
 
 #define SONG_DRUMS 128                  /* prog of a note on the drum channel: not for the person to play, not drawn, only heard */
 #define SONG_OWN 255                    /* prog: no sound of its own: the one chosen on the keyboard */

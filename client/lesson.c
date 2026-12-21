@@ -90,6 +90,15 @@ static void rewind_to(struct lesson *l, double from, double lead)
     find_beat(l);
 }
 
+void lesson_seek(struct lesson *l, double ms)
+{
+    if (!l->song)
+        return;
+    ms = ms < 0 ? 0 : ms > l->song->length ? l->song->length : ms;
+    l->done = false;
+    rewind_to(l, ms, 0);
+}
+
 void lesson_restart(struct lesson *l)
 {
     l->running = l->done = false;

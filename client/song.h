@@ -23,6 +23,7 @@ struct song {
     struct song_beat *beats;        /* by ms, from about 0 past the end */
     int nbeats;
     int unit;                       /* what a beat is: 8 = an eighth (6/8), else a quarter */
+    int key;                        /* the key signature of a MIDI file: sharps (+) or flats (-) */
 };
 
 int song_builtins(void);

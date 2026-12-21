@@ -109,7 +109,7 @@ bool score_add(struct score *s, int32_t tick, int len, int note, int hand, bool 
 {
     if (len > 30000)
         return false;
-    return put_note(s, (struct score_note){ tick, (int16_t)len, (uint8_t)note, (uint8_t)hand, flat, (uint8_t)(s->vel > 0 ? s->vel : SCORE_MF) });
+    return put_note(s, (struct score_note){ tick, (int16_t)len, (uint8_t)note, (uint8_t)hand, flat, (uint8_t)(s->vel > 0 ? s->vel : SCORE_MF), (uint8_t)s->art });
 }
 
 const char *const score_dynamic_name[6] = { "pp", "p", "mp", "mf", "f", "ff" };
@@ -122,6 +122,25 @@ int score_dynamic(int vel)
         if (abs(vel - level[i]) < abs(vel - level[best]))
             best = i;
     return best;
+}
+
+/* how long and how hard a note really sounds: a staccato one half as long, an accented one stronger */
+static int play_len(const struct score_note *n) { return n->art & SCORE_STACCATO ? (n->len > 24 ? n->len / 2 : n->len * 2 / 3) : n->len; }
+static int play_vel(const struct score_note *n)
+{
+    int v = n->vel ? n->vel : SCORE_MF;
+    return n->art & SCORE_ACCENT ? (v + 25 > 127 ? 127 : v + 25) : v;
+}
+
+int score_set_art(struct score *s, int32_t from, int32_t to, int mask, bool on)
+{
+    int count = 0;
+    for (int i = 0; i < s->count; i++)
+        if (s->n[i].tick >= from && s->n[i].tick < to) {
+            s->n[i].art = (uint8_t)(on ? s->n[i].art | mask : s->n[i].art & ~mask);
+            count++;
+        }
+    return count;
 }
 
 int score_set_vel(struct score *s, int32_t from, int32_t to, int vel)
@@ -225,7 +244,7 @@ void score_paste(struct score *s, int32_t at, const struct score_clip *clip)
     score_erase(s, at, at + clip->span);
     for (int i = 0; i < clip->count; i++) {
         const struct score_note *n = &clip->n[i];
-        put_note(s, (struct score_note){ at + n->tick, n->len, n->note, n->hand, n->flat, n->vel });
+        put_note(s, (struct score_note){ at + n->tick, n->len, n->note, n->hand, n->flat, n->vel, n->art });
     }
 }
 
@@ -257,8 +276,8 @@ bool score_to_song(const struct score *s, const char *title, struct song *out)
     }
     for (int i = 0; i < s->count; i++) {
         const struct score_note *n = &s->n[i];
-        int32_t start = (int32_t)score_ms(s, n->tick), dur = (int32_t)score_ms(s, n->len);
-        out->notes[i] = (struct song_note){ start, dur, n->note, n->vel ? n->vel : 80, n->hand };
+        int32_t start = (int32_t)score_ms(s, n->tick), dur = (int32_t)score_ms(s, play_len(n));
+        out->notes[i] = (struct song_note){ start, dur, n->note, (uint8_t)play_vel(n), n->hand };
         out->length = start + dur > out->length ? start + dur : out->length;
     }
     out->n = s->count;
@@ -297,15 +316,19 @@ bool score_from_song(struct score *s, const struct song *in)
     }
     s->bpm = s->bpm < 30 ? 30 : s->bpm > 260 ? 260 : s->bpm;
     score_clear(s);
+    s->key = in->key < -7 ? -7 : in->key > 7 ? 7 : in->key;                      /* (a key signature of the file) */
     for (int i = 0; i < in->n && s->count < SCORE_MAX; i++) {
         const struct song_note *n = &in->notes[i];
         double a = tick_of(in, n->start, beat), b = tick_of(in, n->start + n->dur, beat);
         int32_t tick = (int32_t)((a + 6) / 12) * 12;
         int len = (int)((b - a + 6) / 12) * 12;
-        int keep_vel = s->vel;
+        int keep_vel = s->vel, keep_art = s->art;
+        static const int black[12] = { 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0 };
         s->vel = n->vel ? n->vel : SCORE_MF;
-        score_add(s, tick < 0 ? 0 : tick, len < 12 ? 12 : len > 30000 ? 30000 : len, n->note, n->hand, false);
+        s->art = 0;
+        score_add(s, tick < 0 ? 0 : tick, len < 12 ? 12 : len > 30000 ? 30000 : len, n->note, n->hand, s->key < 0 && black[n->note % 12]);
         s->vel = keep_vel;
+        s->art = keep_art;
     }
     return s->count > 0;
 }
@@ -356,8 +379,8 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
     int k = 0;
     for (int i = 0; i < s->count; i++)
         if (s->n[i].hand == hand) {
-            ev[k++] = (struct event){ s->n[i].tick, 1, s->n[i].note, s->n[i].vel ? s->n[i].vel : 80 };
-            ev[k++] = (struct event){ s->n[i].tick + s->n[i].len, 0, s->n[i].note, 0 };
+            ev[k++] = (struct event){ s->n[i].tick, 1, s->n[i].note, (uint8_t)play_vel(&s->n[i]) };
+            ev[k++] = (struct event){ s->n[i].tick + play_len(&s->n[i]), 0, s->n[i].note, 0 };
         }
     qsort(ev, (size_t)k, sizeof(*ev), by_time);
     int32_t at = 0;
@@ -392,4 +415,246 @@ bool score_save(const struct score *s, const char *path)
     free(m.p);
     free(ev);
     return ok;
+}
+
+/* ---- MusicXML ---- */
+
+static const int xml_std[] = { 192, 144, 96, 72, 48, 36, 24, 12, 6 };
+
+static const char *xml_type(int d, bool *dot)
+{
+    *dot = false;
+    switch (d) {
+    case 192: return "whole";
+    case 144: *dot = true; return "half";
+    case 96: return "half";
+    case 72: *dot = true; return "quarter";
+    case 48: return "quarter";
+    case 36: *dot = true; return "eighth";
+    case 24: return "eighth";
+    case 18: *dot = true; return "16th";
+    case 12: return "16th";
+    case 6: return "32nd";
+    default: return NULL;
+    }
+}
+
+struct xev { int32_t tick; int dur, nominal; uint8_t tie_in, tie_out, trip; int nn; const struct score_note *nt[12]; };
+#define XEV_MAX 600
+
+static int by_xev(const void *x, const void *y)
+{
+    const struct xev *a = x, *b = y;
+    return a->tick != b->tick ? (a->tick < b->tick ? -1 : 1) : a->dur - b->dur;
+}
+
+static void xml_escape(FILE *f, const char *s)
+{
+    for (; *s; s++)
+        switch (*s) {
+        case '<': fputs("&lt;", f); break;
+        case '>': fputs("&gt;", f); break;
+        case '&': fputs("&amp;", f); break;
+        case '"': fputs("&quot;", f); break;
+        default: fputc(*s, f);
+        }
+}
+
+static void xml_rest(FILE *f, int dur, int voice, int staff, bool whole_measure)
+{
+    bool dot = false;
+    const char *type = whole_measure ? NULL : xml_type(dur, &dot);
+    fprintf(f, "      <note>\n        <rest%s/>\n        <duration>%d</duration>\n        <voice>%d</voice>\n", whole_measure ? " measure=\"yes\"" : "", dur, voice);
+    if (type)
+        fprintf(f, "        <type>%s</type>\n%s", type, dot ? "        <dot/>\n" : "");
+    fprintf(f, "        <staff>%d</staff>\n      </note>\n", staff);
+}
+
+static void xml_gap(FILE *f, int from, int to, int voice, int staff)
+{
+    while (to - from >= 6) {
+        int d = 6;
+        for (size_t q = 0; q < sizeof(xml_std) / sizeof(xml_std[0]); q++)
+            if (xml_std[q] <= to - from) {
+                d = xml_std[q];
+                break;
+            }
+        xml_rest(f, d, voice, staff, false);
+        from += d;
+    }
+}
+
+static void xml_event(FILE *f, const struct xev *e, int voice, int staff, bool key_flats)
+{
+    static const char *const sharp_step[12] = { "C", "C", "D", "D", "E", "F", "F", "G", "G", "A", "A", "B" };
+    static const int black[12] = { 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0 };
+    (void)key_flats;
+    for (int k = 0; k < e->nn; k++) {
+        const struct score_note *n = e->nt[k];
+        int pc = n->note % 12, flat = black[pc] && n->flat;
+        const char *step = flat ? sharp_step[pc + 1] : sharp_step[pc];
+        bool dot = false;
+        const char *type = xml_type(e->nominal, &dot);
+        fprintf(f, "      <note>\n");
+        if (k)
+            fprintf(f, "        <chord/>\n");
+        fprintf(f, "        <pitch>\n          <step>%s</step>\n", step);
+        if (black[pc])
+            fprintf(f, "          <alter>%d</alter>\n", flat ? -1 : 1);
+        fprintf(f, "          <octave>%d</octave>\n        </pitch>\n        <duration>%d</duration>\n", n->note / 12 - 1, e->dur);
+        if (e->tie_in)
+            fprintf(f, "        <tie type=\"stop\"/>\n");
+        if (e->tie_out)
+            fprintf(f, "        <tie type=\"start\"/>\n");
+        fprintf(f, "        <voice>%d</voice>\n", voice);
+        if (type)
+            fprintf(f, "        <type>%s</type>\n%s", type, dot ? "        <dot/>\n" : "");
+        if (e->trip)
+            fprintf(f, "        <time-modification>\n          <actual-notes>3</actual-notes>\n          <normal-notes>2</normal-notes>\n        </time-modification>\n");
+        fprintf(f, "        <staff>%d</staff>\n", staff);
+        if (e->tie_in || e->tie_out || (n->art & (SCORE_STACCATO | SCORE_ACCENT))) {
+            fprintf(f, "        <notations>\n");
+            if (e->tie_in)
+                fprintf(f, "          <tied type=\"stop\"/>\n");
+            if (e->tie_out)
+                fprintf(f, "          <tied type=\"start\"/>\n");
+            if (n->art & (SCORE_STACCATO | SCORE_ACCENT)) {
+                fprintf(f, "          <articulations>\n");
+                if (n->art & SCORE_STACCATO)
+                    fprintf(f, "            <staccato/>\n");
+                if (n->art & SCORE_ACCENT)
+                    fprintf(f, "            <accent/>\n");
+                fprintf(f, "          </articulations>\n");
+            }
+            fprintf(f, "        </notations>\n");
+        }
+        fprintf(f, "      </note>\n");
+    }
+}
+
+/* the events of one hand in one bar, cut at the bar lines and into the lengths a note can have */
+static int xml_events(const struct score *s, int hand, int32_t from, int32_t to, struct xev *ev)
+{
+    int count = 0;
+    for (int i = 0; i < s->count; i++) {
+        const struct score_note *n = &s->n[i];
+        if (n->hand != hand || n->tick >= to || n->tick + n->len <= from)
+            continue;
+        int32_t st = n->tick > from ? n->tick : from, en = n->tick + n->len < to ? n->tick + n->len : to;
+        int pieces[64], np = 0;
+        bool trip = n->art & SCORE_TRIPLET;
+        if (trip) {
+            pieces[np++] = en - st;
+        } else {
+            for (int32_t rest = en - st; rest >= 6 && np < 64;) {
+                int d = 6;
+                for (size_t q = 0; q < sizeof(xml_std) / sizeof(xml_std[0]); q++)
+                    if (xml_std[q] <= rest) {
+                        d = xml_std[q];
+                        break;
+                    }
+                pieces[np++] = d;
+                rest -= d;
+            }
+        }
+        int32_t at = st;
+        for (int p = 0; p < np; p++) {
+            int nominal = trip ? pieces[p] * 3 / 2 : pieces[p];
+            uint8_t tie_in = n->tick < st || p > 0, tie_out = en < n->tick + n->len || p + 1 < np;
+            int e = -1;
+            for (int k = 0; k < count; k++)
+                if (ev[k].tick == at && ev[k].dur == pieces[p] && ev[k].trip == trip && ev[k].tie_in == tie_in && ev[k].tie_out == tie_out && ev[k].nn < 12)
+                    e = k;
+            if (e < 0 && count < XEV_MAX) {
+                e = count++;
+                ev[e] = (struct xev){ at, pieces[p], nominal, tie_in, tie_out, trip, 0, { NULL } };
+            }
+            if (e >= 0 && ev[e].nn < 12)
+                ev[e].nt[ev[e].nn++] = n;
+            at += pieces[p];
+        }
+    }
+    qsort(ev, (size_t)count, sizeof(*ev), by_xev);
+    return count;
+}
+
+bool score_save_xml(const struct score *s, const char *title, const char *path)
+{
+    if (!s->count)
+        return false;
+    FILE *f = fopen(path, "w");
+    struct xev *ev = malloc(XEV_MAX * sizeof(*ev));
+    if (!f || !ev) {
+        if (f)
+            fclose(f);
+        free(ev);
+        return false;
+    }
+    int bar = score_bar(s), bars = (score_end(s) + bar - 1) / bar, prev_level = -1;
+    bars = bars < 1 ? 1 : bars;
+    fprintf(f, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE score-partwise PUBLIC \"-//Recordare//DTD MusicXML 3.1 Partwise//EN\" "
+               "\"http://www.musicxml.org/dtds/partwise.dtd\">\n<score-partwise version=\"3.1\">\n  <work><work-title>");
+    xml_escape(f, title);
+    fprintf(f, "</work-title></work>\n  <part-list>\n    <score-part id=\"P1\"><part-name>Piano</part-name></score-part>\n  </part-list>\n  <part id=\"P1\">\n");
+    for (int m = 0; m < bars; m++) {
+        int32_t from = m * bar, to = from + bar;
+        fprintf(f, "    <measure number=\"%d\">\n", m + 1);
+        if (!m) {
+            fprintf(f, "      <attributes>\n        <divisions>%d</divisions>\n        <key><fifths>%d</fifths></key>\n", SCORE_PPQ, s->key);
+            fprintf(f, "        <time><beats>%d</beats><beat-type>%d</beat-type></time>\n        <staves>2</staves>\n", score_meters[s->meter].num, score_meters[s->meter].den);
+            fprintf(f, "        <clef number=\"1\"><sign>G</sign><line>2</line></clef>\n        <clef number=\"2\"><sign>F</sign><line>4</line></clef>\n      </attributes>\n");
+            fprintf(f, "      <direction placement=\"above\"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>%d</per-minute></metronome></direction-type>"
+                       "<sound tempo=\"%d\"/></direction>\n", s->bpm, s->bpm);
+        }
+        for (int h = 0; h < 2; h++) {
+            int hand = h ? HAND_LEFT : HAND_RIGHT, staff = h + 1, n = xml_events(s, hand, from, to, ev);
+            if (!n) {
+                xml_rest(f, bar, staff * 4 - 3, staff, true);
+            } else {
+                int32_t lane_end[4] = { from, from, from, from };
+                int lane_of[XEV_MAX];
+                for (int i = 0; i < n; i++) {
+                    int l = 0;
+                    while (l < 3 && lane_end[l] > ev[i].tick)
+                        l++;
+                    lane_of[i] = l;
+                    lane_end[l] = ev[i].tick + ev[i].dur;
+                }
+                bool wrote = false;
+                for (int l = 0; l < 4; l++) {
+                    int pos = from, voice = staff * 4 - 3 + l;
+                    bool used = false;
+                    for (int i = 0; i < n; i++)
+                        if (lane_of[i] == l) {
+                            if (wrote && !used)
+                                fprintf(f, "      <backup><duration>%d</duration></backup>\n", bar);
+                            used = true;
+                            if (ev[i].tick > pos)
+                                xml_gap(f, pos, ev[i].tick, voice, staff);
+                            if (!h && !l) {
+                                int level = score_dynamic(ev[i].nt[0]->vel);
+                                if (level != prev_level) {
+                                    fprintf(f, "      <direction placement=\"below\"><direction-type><dynamics><%s/></dynamics></direction-type><sound dynamics=\"%d\"/></direction>\n",
+                                            score_dynamic_name[level], ev[i].nt[0]->vel);
+                                    prev_level = level;
+                                }
+                            }
+                            xml_event(f, &ev[i], voice, staff, s->key < 0);
+                            pos = ev[i].tick + ev[i].dur;
+                        }
+                    if (used) {
+                        if (pos < to)
+                            xml_gap(f, pos, to, voice, staff);
+                        wrote = true;
+                    }
+                }
+            }
+            if (!h)
+                fprintf(f, "      <backup><duration>%d</duration></backup>\n", bar);
+        }
+        fprintf(f, "    </measure>\n");
+    }
+    fprintf(f, "  </part>\n</score-partwise>\n");
+    free(ev);
+    return fclose(f) == 0;
 }

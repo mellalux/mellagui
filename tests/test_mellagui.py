@@ -35484,7 +35484,7 @@ class TestSynth(Base):
             b = self.line('button %d' % button, 'button').split()
             ctl.click(w['x'] + int(b[2]), w['y'] + int(b[3]))
 
-        click(37 + 2)                                               # the display's third row: Organ
+        click(38 + 2)                                               # the display's third row: Organ
         self.line('lcd', 'voice=-3')
         click(6)                                                    # SONG
         self.line('lcd', 'view=1')
@@ -35492,7 +35492,7 @@ class TestSynth(Base):
         x, y, bw, bh = (int(v) for v in self.line('sbar', 'sbar').split()[1:5])
         ctl.click(w['x'] + x + bw // 2, w['y'] + y + bh - 2)        # the scroll bar's track: a page down
         self.line('sbar', 'top=4')
-        click(37)                                                   # the first of the lines shown now: the ninth song
+        click(38)                                                   # the first of the lines shown now: the ninth song
         self.line('lesson', 'song=8 ')
         self.line('lcd', 'view=0')
         click(6)
@@ -35565,6 +35565,17 @@ class TestSynth(Base):
         self.line('write', 'vel=80 ')
         on_card('wredo')
         self.line('write', 'cursor=144 ')
+        on_card('wtrip')                                            # triplet, marks and zoom
+        self.line('write', 'art=4 ')
+        on_card('wstacc')
+        self.line('write', 'art=5 ')
+        on_card('wzoomin')
+        self.line('write', 'zoom=140 ')
+        on_card('wzoomout')
+        self.line('write', 'zoom=100 ')
+        on_card('wstacc')
+        on_card('wtrip')
+        self.line('write', 'art=0 ')
         lx, ly = [int(v) for v in self.line('wline', 'wline').split()[1:]]
         def cursor():
             return int(re.search(r'write on=1 notes=2 cursor=(\d+)', open(self.dump).read()).group(1))

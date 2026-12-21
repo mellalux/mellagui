@@ -22,9 +22,11 @@ static const struct { int x, y, w; const char *label; } box[WR_COUNT] = {
     [WR_STACC] = { 84, 213, 96, "STACCATO" }, [WR_ACCENT] = { 184, 213, 80, "ACCENT" }, [WR_ZOOMOUT] = { 350, 213, 44, "-" }, [WR_ZOOMIN] = { 456, 213, 44, "+" },
     [WR_METER] = { 84, 238, 80, "" }, [WR_SLOWER] = { 252, 238, 44, "-" }, [WR_FASTER] = { 388, 238, 44, "+" },
     [WR_PLAY] = { 84, 263, 112, "PLAY" }, [WR_HERE] = { 200, 263, 112, "FROM CURSOR" }, [WR_STOP] = { 316, 263, 80, "STOP" },
+    [WR_REC] = { 400, 263, 52, "REC" }, [WR_SNAP] = { 456, 263, 88, "" },
     [WR_NEW] = { 84, 288, 112, "NEW" }, [WR_FROM] = { 200, 288, 196, "EDIT CURRENT SONG" },
-    [WR_NAME] = { 84, 313, 312, "" }, [WR_SAVE] = { 400, 313, 70, "SAVE" }, [WR_XML] = { 474, 313, 70, "XML" },
-    [WR_CLOSE] = { 456, 347, 88, "Close" },
+    [WR_TEXT] = { 84, 313, 220, "" }, [WR_LYRICS] = { 308, 313, 72, "LYRICS" }, [WR_CHORDS] = { 384, 313, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 313, 84, "NO TEXT" },
+    [WR_NAME] = { 84, 338, 312, "" }, [WR_SAVE] = { 400, 338, 70, "SAVE" }, [WR_XML] = { 474, 338, 70, "XML" },
+    [WR_CLOSE] = { 456, 372, 88, "Close" },
 };
 #define ROW_H 22
 
@@ -40,6 +42,13 @@ void writer_place(const struct wlcard *c, int id, int *x, int *y)
 {
     *x = c->x + box[id].x + box[id].w / 2;
     *y = c->y + box[id].y + 11;
+}
+
+void writer_text_box(const struct wlcard *c, int *x, int *y, int *w)
+{
+    *x = c->x + box[WR_TEXT].x + 8;
+    *y = c->y + box[WR_TEXT].y + 5;
+    *w = box[WR_TEXT].w - 16;
 }
 
 void writer_name_box(const struct wlcard *c, int *x, int *y, int *w)
@@ -87,8 +96,14 @@ const char *writer_tip(int id)
         [WR_PP] = "Very soft", [WR_P] = "Soft", [WR_MP] = "Medium soft", [WR_MF] = "Medium loud", [WR_F] = "Loud", [WR_FF] = "Very loud",
         [WR_STACC] = "Staccato: short and detached", [WR_ACCENT] = "Accent: stressed, struck harder", [WR_ZOOMOUT] = "Narrower staff (Ctrl + wheel)", [WR_ZOOMIN] = "Wider staff (Ctrl + wheel)",
         [WR_METER] = "Time signature: press to change", [WR_SLOWER] = "Slower", [WR_FASTER] = "Faster",
+        [WR_REC] = "Record what you play: a bar of clicks, then the notes go on the staff at the blue line",
+        [WR_SNAP] = "The grid a recording is rounded to: 1/4, 1/8, 1/16 or 1/8 triplets (1/8T)",
         [WR_PLAY] = "Play the piece from the start", [WR_HERE] = "Play from the blue line", [WR_STOP] = "Stop playing",
         [WR_NEW] = "Start an empty piece", [WR_FROM] = "Take the song being learned for editing",
+        [WR_TEXT] = "Type words (a space between them; a dash for a syllable that goes on; _ skips a note) or chord names (one to a bar)",
+        [WR_LYRICS] = "The words go under the notes, one to each place a note starts, from the blue line",
+        [WR_CHORDS] = "The chord names go over the bars, one to a bar, from the bar of the blue line",
+        [WR_NOTEXT] = "Take away the words and chords of the selection (all of them if nothing is selected)",
         [WR_NAME] = "The piece's name", [WR_SAVE] = "Save as a MIDI file (Ctrl+S)", [WR_XML] = "Export as MusicXML for notation programs", [WR_CLOSE] = "Close this card",
     };
     return id >= 0 && id < WR_COUNT ? tips[id] : NULL;
@@ -96,14 +111,15 @@ const char *writer_tip(int id)
 
 void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover, bool tip)
 {
-    static const char *const rows[] = { "LENGTH", "PITCH", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "LISTEN", "PIECE", "NAME" };
-    for (int i = 0; i < 12; i++)
+    static const char *const rows[] = { "LENGTH", "PITCH", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "LISTEN", "PIECE", "TEXT", "NAME" };
+    for (int i = 0; i < 13; i++)
         wlwin_text_sized(w, c->x + 16, c->y + 43 + i * 25, rows[i], 0.8, false, lm_theme.text_dim, 70);
     static const char *const hands[3] = { "HAND: AUTO", "HAND: RIGHT", "HAND: LEFT" };
-    char meter[12], s[64];
+    char meter[12], s[64], snap[24];
+    snprintf(snap, sizeof(snap), "SNAP %s", v->snap ? v->snap : "");
     snprintf(meter, sizeof(meter), "%d/%d", v->meter_num, v->meter_den);
     for (int i = 0; i < WR_COUNT; i++) {
-        if (i == WR_NAME)
+        if (i == WR_NAME || i == WR_TEXT)
             continue;
         char key[96], keyname[48], sig[24];
         if (i == WR_KEYNAME) {
@@ -112,9 +128,9 @@ void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_v
                 snprintf(sig, sizeof(sig), "%d %s", n, v->key > 0 ? (n == 1 ? "sharp" : "sharps") : (n == 1 ? "flat" : "flats"));
             snprintf(key, sizeof(key), "%s  %s", score_key_name(v->key, keyname, sizeof(keyname)), n ? sig : "no signs");
         }
-        const char *label = i == WR_HAND ? hands[v->hand] : i == WR_VOICE ? (v->voice ? "VOICE 2" : "VOICE 1") : i == WR_METER ? meter : i == WR_KEYNAME ? key :
+        const char *label = i == WR_HAND ? hands[v->hand] : i == WR_VOICE ? (v->voice ? "VOICE 2" : "VOICE 1") : i == WR_SNAP ? snap :  i == WR_METER ? meter : i == WR_KEYNAME ? key :
                             i == WR_NATURAL && v->accidental == 0 && v->key ? "IN KEY" : box[i].label;
-        bool on = (i >= WR_LEN1 && i <= WR_LEN16 && i - WR_LEN1 == v->len) || (i == WR_DOT && v->dot) || (i == WR_VOICE && v->voice) || (i == WR_NATURAL && (v->accidental == 0 || v->accidental == 2)) ||
+        bool on = (i >= WR_LEN1 && i <= WR_LEN16 && i - WR_LEN1 == v->len) || (i == WR_DOT && v->dot) || (i == WR_VOICE && v->voice) || (i == WR_REC && v->rec) || (i == WR_NATURAL && (v->accidental == 0 || v->accidental == 2)) ||
                   (i >= WR_PP && i <= WR_FF && score_dynamic(v->vel) == i - WR_PP) ||
                   (i == WR_TRIP && (v->art & SCORE_TRIPLET)) || (i == WR_STACC && (v->art & SCORE_STACCATO)) || (i == WR_ACCENT && (v->art & SCORE_ACCENT)) ||
                   (i == WR_SHARP && v->accidental == 1) || (i == WR_FLAT && v->accidental < 0) || (i == WR_PLAY && v->playing);
@@ -128,10 +144,15 @@ void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_v
     wlwin_text_sized(w, c->x + 400, c->y + 218, s, 0.8, false, lm_theme.text_soft, 50);
     wlwin_text_sized(w, c->x + 296, c->y + 218, "ZOOM", 0.8, false, lm_theme.text_dim, 50);
     int x, y, bw;
+    writer_text_box(c, &x, &y, &bw);
+    wlwin_round_fill(w, x - 8, y - 5, bw + 16, ROW_H, 6, v->texting ? lm_theme.button_hover : lm_theme.field);
+    wltext_paint(w, x, y, bw, v->text, v->texting, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
+    if (!v->text[0] && !v->texting)
+        wlwin_text_sized(w, x, y + 1, "words or chords...", 0.85, false, lm_theme.text_dim, bw);
     writer_name_box(c, &x, &y, &bw);
     wlwin_round_fill(w, x - 8, y - 5, bw + 16, ROW_H, 6, v->naming ? lm_theme.button_hover : lm_theme.field);
     wltext_paint(w, x, y, bw, v->name, v->naming, lm_theme.text_soft, lm_theme.button_hover, lm_theme.accent);
-    wlwin_text_sized(w, c->x + 16, c->y + 351, v->msg[0] ? v->msg : "Drag above the staff: the blue line. Shift+drag: select. Right click: remove.", 0.8, false,
+    wlwin_text_sized(w, c->x + 16, c->y + 376, v->msg[0] ? v->msg : "Drag above the staff: the blue line. Shift+drag: select. Right click: remove.", 0.8, false,
                      v->msg[0] ? lm_theme.error : lm_theme.text_dim, 430);
     const char *t = tip && hover >= 0 ? writer_tip(hover) : NULL;
     if (t && *t) {                                              /* the tooltip, under the button (over it near the bottom) */

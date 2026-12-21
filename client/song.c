@@ -194,6 +194,7 @@ void song_free(struct song *s)
 {
     free(s->notes);
     free(s->beats);
+    free(s->texts);
     memset(s, 0, sizeof(*s));
 }
 
@@ -264,6 +265,8 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     struct tempo *tempo = malloc((size_t)max_tempo * sizeof(*tempo));
     int nraw = 0, nt = 0, track_no = 0, nm = 0;
     struct meter meter[64];
+    struct { uint32_t tick; uint8_t kind; char s[23]; } txt[512];
+    int ntx = 0;
     uint32_t last_tick = 0;
     uint8_t named[128] = { 0 };     /* 1 + the hand a track's name says */
     size_t at = 8 + (size_t)be(p + 4, 4);
@@ -301,6 +304,17 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                     tempo[nt++] = (struct tempo){ tick, be(p + at, 3) };
                 if (type == 0x59 && n >= 1)
                     s->key = (int8_t)p[at] < -7 ? -7 : (int8_t)p[at] > 7 ? 7 : (int8_t)p[at];
+                if ((type == 0x05 || (type == 0x01 && n > 6 && !memcmp(p + at, "chord:", 6))) && n && ntx < 512) {
+                    size_t skip = type == 0x01 ? 6 : 0, take = n - skip > 22 ? 22 : n - skip;
+                    while (take && take < n - skip && (p[at + skip + take] & 0xc0) == 0x80)
+                        take--;                 /* not in the middle of a UTF-8 character */
+                    txt[ntx].tick = tick;
+                    txt[ntx].kind = type == 0x01;
+                    memset(txt[ntx].s, 0, sizeof(txt[ntx].s));
+                    memcpy(txt[ntx].s, p + at + skip, take);
+                    if (txt[ntx].s[0])
+                        ntx++;
+                }
                 if (type == 0x58 && n >= 2 && nm < 64 && p[at] >= 1 && p[at] <= 32 && p[at + 1] <= 5)
                     meter[nm++] = (struct meter){ tick, p[at], 1 << p[at + 1] };
                 at += n;
@@ -371,6 +385,17 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
         add(s, (int32_t)on, (int32_t)dur, raw[i].note, raw[i].vel, hand);
         if (raw[i].off > last_tick)
             last_tick = raw[i].off;
+    }
+    if (ntx && (s->texts = calloc((size_t)ntx, sizeof(*s->texts)))) {
+        for (int i = 0; i < ntx; i++) {
+            double ms = ms_at(tempo, nt, txt[i].tick, division) - lead;
+            if (ms < 0 || ms > 3600000)
+                continue;
+            s->texts[s->ntexts].ms = (int32_t)ms;
+            s->texts[s->ntexts].kind = txt[i].kind;
+            memcpy(s->texts[s->ntexts].s, txt[i].s, sizeof(txt[i].s));
+            s->ntexts++;
+        }
     }
     s->unit = 4;
     /* the beats: of the signature's lower number (4/4 counts quarters, 3/8 eighths), bars from the start and from every new signature */

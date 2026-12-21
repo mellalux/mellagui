@@ -15,6 +15,8 @@ struct song_note { int32_t start, dur; uint8_t note, vel, hand; };      /* milli
 
 struct song_beat { int32_t ms; uint8_t first, per; };     /* a beat: is it the first of its bar, how many the bar has */
 
+struct song_text { int32_t ms; uint8_t kind; char s[23]; };     /* a lyric (kind 0) or a chord name (1, written as "chord:Am" in a text event) of a MIDI file */
+
 struct song {
     char title[64];
     struct song_note *notes;        /* by start */
@@ -24,6 +26,8 @@ struct song {
     int nbeats;
     int unit;                       /* what a beat is: 8 = an eighth (6/8), else a quarter */
     int key;                        /* the key signature of a MIDI file: sharps (+) or flats (-) */
+    struct song_text *texts;        /* by ms */
+    int ntexts;
 };
 
 int song_builtins(void);

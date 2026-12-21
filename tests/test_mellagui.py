@@ -35803,6 +35803,63 @@ class TestSynth(Base):
             self.assertLess(time.time(), end, 'the rows did not scroll')
             time.sleep(0.05)
 
+    def test_a_note_is_selected_pulled_and_removed_with_the_mouse(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+        at = self.line('button 18', 'button').split()
+        ctl.click(w['x'] + int(at[2]), w['y'] + int(at[3]))         # WRITE
+        self.line('write', 'on=1 ')
+        sx, sy = (int(v) for v in self.line('wstaff', 'wstaff').split()[1:3])
+        X, Y = w['x'] + sx + 40, w['y'] + sy - 30                   # a place of the staff left of the card, not on the blue line
+
+        def press(x, y, to=None, code=272):
+            ctl.abs(x, y)
+            time.sleep(0.15)
+            ctl.button(code, True)
+            time.sleep(0.15)
+            if to:
+                steps = 6
+                for k in range(1, steps + 1):                        # (a pull in steps: each one is a pitch)
+                    ctl.abs(x + (to[0] - x) * k / steps, y + (to[1] - y) * k / steps)
+                    time.sleep(0.08)
+            ctl.button(code, False)
+            time.sleep(0.3)
+
+        def first():
+            l = self.line('write', 'n0=')
+            return int(re.search(r'n0=(-?\d+)', l)[1]), int(re.search(r't0=(-?\d+)', l)[1])
+
+        press(X, Y)                                                 # an empty place: a note is written
+        self.line('write', 'notes=1 ')
+        note, tick = first()
+        self.line('write', 'sel=0 ')
+        press(X, Y)                                                 # a click on the note: it is selected, nothing else changes
+        self.line('write', 'sel=1 ')
+        self.assertEqual(first(), (note, tick))
+        press(X, Y, (X, Y + 24))                                    # pulled down: another pitch, still one note
+        self.line('write', 'notes=1 ')
+        self.assertLess(first()[0], note)
+        self.assertEqual(first()[1], tick)
+        press(X, Y + 24, (X + 36, Y + 24))                          # pulled sideways: later in time
+        self.line('write', 'notes=1 ')
+        self.assertGreater(first()[1], tick)
+        press(X + 36, Y + 24, code=273)                             # the right button takes it away
+        self.line('write', 'notes=0 ')
+        press(X, Y)                                                 # a new note, not selected: a pull takes it along in time as well
+        self.line('write', 'notes=1 ')
+        note, tick = first()
+        press(X, Y, (X + 36, Y))
+        self.line('write', 'notes=1 ')
+        self.assertGreater(first()[1], tick)
+        self.assertEqual(first()[0], note)
+
     def test_frames_are_dragged_on_a_grid_and_remembered(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)

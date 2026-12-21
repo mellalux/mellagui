@@ -1604,7 +1604,7 @@ static const char *const HP_WRITE[] = {
     "# Putting notes in",
     "- Press computer keys or the keys of a MIDI keyboard. Keys pressed together make a chord. Each note is put where the blue line stands, and the line moves on by the length of the note.",
     "- Or click on the staff: the note sounds. Keep the button down and move up or down to find another note; each one you pass is heard. The note is written when you let go.",
-    "- The left button on a note takes it up: pull it up or down for another pitch (each one is heard) and let go; with Ctrl pull its end for another length; with notes selected a pull on one of them carries them all. The right button on a note takes it away.",
+    "- The left button on a note takes it up: pull it up or down for another pitch (each one is heard) and sideways to move it in time (a sixteenth at a time), and let go; a click that moves nothing selects the note (and what starts with it), then DELETE, SEMI UP, SLUR and the rest work on it; with Ctrl pull its end for another length; with notes selected a pull on one of them carries them all. The right button on a note takes it away.",
     "",
     "# The tools",
     "|PART and its sound|A piece can have up to eight parts, each with a sound of its own and a colour (the first keeps the colours of the hands). PART n picks the part the next notes are written in; with notes selected they move to it. The arrows beside the sound's name choose its sound: the keyboard's own, or one of the 128 of General MIDI. A part with a sound is heard with it when BAND is on and a SoundFont is there, and the MIDI file keeps it (one channel for each part, with its program), so the sounds and colours come back when the file is opened.",
@@ -2363,7 +2363,8 @@ static void paint(struct wlwin *w)
             writer_rect(a, &cc);
             fprintf(f, "wcard %d %d %d %d\n", cc.x, cc.y, cc.w, cc.h);
         }
-        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d part=%d prog=%d rec=%d snap=%d texts=%d zoom=%d bars=%d bpm=%d chg=%d marks=%d end=%d hand=%d vol=%d pan=%d pch=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, score_meter_at(&a->score, a->score.cursor), a->score.key, a->score.vel, a->score.art, a->score.voice, a->score.part, a->score.prog[a->score.part], a->rec, rec_grids[a->rec_snap], a->score.ntext, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), score_bar_index(&a->score, a->score.cursor) + 1, score_bpm_at(&a->score, a->score.cursor), a->score.nchg, a->score.nmark, score_end(&a->score), a->w_hand, a->score.vol[a->score.part], a->score.pan[a->score.part], a->score.npch, a->w_name);
+        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d part=%d prog=%d rec=%d snap=%d texts=%d zoom=%d bars=%d bpm=%d chg=%d marks=%d end=%d hand=%d vol=%d pan=%d pch=%d n0=%d t0=%d sel=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, score_meter_at(&a->score, a->score.cursor), a->score.key, a->score.vel, a->score.art, a->score.voice, a->score.part, a->score.prog[a->score.part], a->rec, rec_grids[a->rec_snap], a->score.ntext, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), score_bar_index(&a->score, a->score.cursor) + 1, score_bpm_at(&a->score, a->score.cursor), a->score.nchg, a->score.nmark, score_end(&a->score), a->w_hand, a->score.vol[a->score.part], a->score.pan[a->score.part], a->score.npch,
+                a->score.count ? a->score.n[0].note : -1, a->score.count ? a->score.n[0].tick : -1, a->w_anchor >= 0 && a->w_anchor != a->score.cursor, a->w_name);
         if (a->writing) {
             struct wlcard c;
             writer_rect(a, &c);
@@ -3270,8 +3271,13 @@ static void pitch_end(struct app *a)
                     break;
                 }
             }
-            if (a->w_editing)
+            if (a->w_editing) {
                 a->score.cursor = a->w_edit_cursor;
+                if (a->w_ghost.tick == a->w_edit.tick && a->w_ghost.note == a->w_edit.note) {      /* a click that moved nothing: the note is selected */
+                    a->w_anchor = a->w_edit.tick;
+                    a->score.cursor = a->w_edit.tick + a->w_edit.len;
+                }
+            }
         }
         a->w_seen = a->score.cursor;
     }
@@ -3305,7 +3311,7 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
     a->w_anchor = -1;
     int gone = -1;
     for (int i = 0; i < s->count && gone < 0; i++)          /* a head under the pointer: this line, this place */
-        if (s->n[i].hand == hand && s->n[i].tick >= at - 7 && s->n[i].tick <= at + 7 &&
+        if (s->n[i].hand == hand && s->n[i].tick >= at - 9 && s->n[i].tick <= at + 9 &&
             staff_step(s->n[i].note, NULL) + (s->n[i].flat ? 1 : 0) == staff_step(note, NULL))
             gone = i;
     if (gone >= 0 && !remove_only && (a->win.mods & LM_MOD_CTRL)) {  /* Ctrl on a head: its end is pulled */
@@ -3330,6 +3336,7 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
         a->w_edit = s->n[gone];
         a->w_edit_cursor = s->cursor;
         a->w_editing = true;
+        a->mv_at0 = at;
         score_remove(s, gone);
         a->w_pitch = true;
         a->w_ghost = a->w_edit;
@@ -3448,6 +3455,10 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
                 pthread_mutex_lock(&a->lock);
                 if (!a->w_editing)
                     a->w_ghost.hand = (uint8_t)pen_hand(a, hand);
+                else {                                      /* a note taken up also goes along in time, a sixteenth at a time */
+                    int32_t dt = (int32_t)((at - a->mv_at0) / 12 + (at >= a->mv_at0 ? 0.5 : -0.5)) * 12;
+                    a->w_ghost.tick = a->w_edit.tick + dt < 0 ? 0 : a->w_edit.tick + dt;
+                }
                 write_pitch(a, note);
                 pthread_mutex_unlock(&a->lock);
             }

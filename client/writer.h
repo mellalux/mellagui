@@ -9,7 +9,7 @@
 
 #define WRITER_W 580
 #define WRITER_SHOWN 6                  /* the most rows the card shows at once: the staff stays in sight, the bar scrolls the rest */
-#define WRITER_ROWS 13                  /* the rows of tools: the card shows as many as the window has room for, and scrolls the rest */
+#define WRITER_ROWS 15                  /* the rows of tools: the card shows as many as the window has room for, and scrolls the rest */
 
 enum { WR_NONE = -1,
        WR_LEN1, WR_LEN2, WR_LEN4, WR_LEN8, WR_LEN16, WR_DOT, WR_NATURAL, WR_SHARP, WR_FLAT, WR_REST, WR_HAND, WR_DELETE, WR_UNDO, WR_REDO, WR_BACK, WR_ON,
@@ -17,10 +17,11 @@ enum { WR_NONE = -1,
        WR_UP, WR_DOWN, WR_OCTUP, WR_OCTDOWN,
        WR_KEYFLAT, WR_KEYNAME, WR_KEYSHARP, WR_PP, WR_P, WR_MP, WR_MF, WR_F, WR_FF,
        WR_TRIP, WR_STACC, WR_ACCENT, WR_ZOOMOUT, WR_ZOOMIN, WR_XML, WR_VOICE, WR_REC, WR_SNAP, WR_TEXT, WR_LYRICS, WR_CHORDS, WR_NOTEXT, WR_BEGIN, WR_END, WR_PART, WR_SOUNDPREV, WR_SOUND, WR_SOUNDNEXT,
+       WR_INSBAR, WR_DELBAR, WR_REPSTART, WR_REPEND, WR_VOLTA1, WR_VOLTA2, WR_CLEARBAR, WR_TRDOWN, WR_TRUP, WR_TROCTDOWN, WR_TROCTUP,
        WR_METER, WR_SLOWER, WR_FASTER, WR_PLAY, WR_HERE, WR_STOP, WR_NEW, WR_FROM, WR_SAVE, WR_NAME, WR_CLOSE, WR_COUNT };
 
 struct writer_view {                    /* what the card shows */
-    int len, dot, accidental, hand, meter_num, meter_den, bpm, notes, bar;
+    int len, dot, accidental, hand, meter_num, meter_den, bpm, notes, bar;    /* the time signature, tempo and number of the bar at the blue line */
     int key, vel;                       /* the key signature (sharps +, flats -) and how hard new notes are struck */
     int art, zoom, voice;               /* SCORE_* flags of the notes written now, the staff's zoom in percent, the voice (0 / 1) they are in */
     int rec;                            /* 0: not recording, 1: the count-in, 2: recording */

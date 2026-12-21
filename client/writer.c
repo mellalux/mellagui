@@ -30,9 +30,12 @@ static const struct { int x, y, w; const char *label; } box[WR_COUNT] = {
     [WR_F] = { 324, 213, 56, "f" }, [WR_FF] = { 384, 213, 56, "ff" },
     [WR_STACC] = { 84, 238, 96, "STACCATO" }, [WR_ACCENT] = { 184, 238, 80, "ACCENT" }, [WR_ZOOMOUT] = { 350, 238, 44, "-" }, [WR_ZOOMIN] = { 456, 238, 44, "+" },
     [WR_METER] = { 84, 263, 80, "" }, [WR_SLOWER] = { 252, 263, 44, "-" }, [WR_FASTER] = { 388, 263, 44, "+" },
-    [WR_NEW] = { 84, 288, 112, "NEW" }, [WR_FROM] = { 200, 288, 196, "EDIT CURRENT SONG" },
-    [WR_TEXT] = { 84, 313, 220, "" }, [WR_LYRICS] = { 308, 313, 72, "LYRICS" }, [WR_CHORDS] = { 384, 313, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 313, 84, "NO TEXT" },
-    [WR_NAME] = { 84, 338, 312, "" }, [WR_SAVE] = { 400, 338, 70, "SAVE" }, [WR_XML] = { 474, 338, 70, "XML" },
+    [WR_INSBAR] = { 84, 288, 80, "ADD BAR" }, [WR_DELBAR] = { 168, 288, 80, "CUT BAR" }, [WR_REPSTART] = { 252, 288, 44, "|:" }, [WR_REPEND] = { 300, 288, 44, ":|" },
+    [WR_VOLTA1] = { 348, 288, 44, "1." }, [WR_VOLTA2] = { 396, 288, 44, "2." }, [WR_CLEARBAR] = { 444, 288, 100, "CLEAR SIGNS" },
+    [WR_TRDOWN] = { 84, 313, 100, "ALL SEMI -" }, [WR_TRUP] = { 188, 313, 100, "ALL SEMI +" }, [WR_TROCTDOWN] = { 292, 313, 100, "ALL OCT -" }, [WR_TROCTUP] = { 396, 313, 100, "ALL OCT +" },
+    [WR_NEW] = { 84, 338, 112, "NEW" }, [WR_FROM] = { 200, 338, 196, "EDIT CURRENT SONG" },
+    [WR_TEXT] = { 84, 363, 220, "" }, [WR_LYRICS] = { 308, 363, 72, "LYRICS" }, [WR_CHORDS] = { 384, 363, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 363, 84, "NO TEXT" },
+    [WR_NAME] = { 84, 388, 312, "" }, [WR_SAVE] = { 400, 388, 70, "SAVE" }, [WR_XML] = { 474, 388, 70, "XML" },
     [WR_PART] = { 84, 88, 84, "" }, [WR_SOUNDPREV] = { 172, 88, 44, "<" }, [WR_SOUND] = { 220, 88, 264, "" }, [WR_SOUNDNEXT] = { 488, 88, 44, ">" },
     [WR_CLOSE] = { 0, FOOT, 88, "Close" },
 };
@@ -173,7 +176,12 @@ const char *writer_tip(int id)
         [WR_KEYFLAT] = "Key signature: one more flat", [WR_KEYNAME] = "The key signature", [WR_KEYSHARP] = "Key signature: one more sharp",
         [WR_PP] = "Very soft", [WR_P] = "Soft", [WR_MP] = "Medium soft", [WR_MF] = "Medium loud", [WR_F] = "Loud", [WR_FF] = "Very loud",
         [WR_STACC] = "Staccato: short and detached", [WR_ACCENT] = "Accent: stressed, struck harder", [WR_ZOOMOUT] = "Narrower staff (Ctrl + wheel)", [WR_ZOOMIN] = "Wider staff (Ctrl + wheel)",
-        [WR_METER] = "Time signature: press to change", [WR_SLOWER] = "Slower", [WR_FASTER] = "Faster",
+        [WR_METER] = "Time signature from the bar of the blue line on: press to change", [WR_SLOWER] = "Slower from the bar of the blue line on", [WR_FASTER] = "Faster from the bar of the blue line on",
+        [WR_INSBAR] = "Add an empty bar at the blue line: everything after it moves on", [WR_DELBAR] = "Cut out the bar of the blue line: what is after it moves back",
+        [WR_REPSTART] = "Repeat sign: the repeated part starts at this bar", [WR_REPEND] = "Repeat sign: the part is played again from the start sign, at the end of this bar",
+        [WR_VOLTA1] = "First ending: played the first time only (the repeat sign closes it)", [WR_VOLTA2] = "Second ending: played after the repeat",
+        [WR_CLEARBAR] = "Take away the repeat signs and the changes of time signature and tempo at this bar",
+        [WR_TRDOWN] = "The whole piece a semitone down", [WR_TRUP] = "The whole piece a semitone up", [WR_TROCTDOWN] = "The whole piece an octave down", [WR_TROCTUP] = "The whole piece an octave up",
         [WR_REC] = "Record what you play: a bar of clicks, then the notes go on the staff at the blue line",
         [WR_SNAP] = "The grid a recording is rounded to: 1/4, 1/8, 1/16 or 1/8 triplets (1/8T)",
         [WR_PLAY] = "Play from the blue line (Enter); again: stop", [WR_BEGIN] = "The blue line to the beginning (Home)", [WR_END] = "The blue line to the end of the piece (End)",
@@ -190,7 +198,7 @@ const char *writer_tip(int id)
 
 void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover, bool tip)
 {
-    static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "PIECE", "TEXT", "NAME" };
+    static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "BARS", "TRANSPOSE", "PIECE", "TEXT", "NAME" };
     for (int i = g_scroll; i < g_scroll + g_vis; i++)
         wlwin_text_sized(w, c->x + 16, row_y(c, i) + 5, rows[i], 0.8, false, lm_theme.text_dim, 70);
     static const char *const hands[3] = { "HAND: AUTO", "HAND: RIGHT", "HAND: LEFT" };

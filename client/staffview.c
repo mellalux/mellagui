@@ -370,7 +370,7 @@ static int by_seg(const void *x, const void *y)
 /* the notes cut at the bar lines and into the lengths a note can have; the pieces of one note are tied */
 static int segments(const struct score *s, int32_t t_from, int32_t t_to, struct seg *out, int max)
 {
-    int bar = score_bar(s), k = 0;
+    int k = 0;
     for (int i = 0; i < s->count && k < max; i++) {
         const struct score_note *n = &s->n[i];
         if (n->tick > t_to)
@@ -384,7 +384,7 @@ static int segments(const struct score *s, int32_t t_from, int32_t t_to, struct 
         int32_t t = n->tick, remain = n->len;
         int prev = -1;
         while (remain >= 12 && k < max) {
-            int32_t be = (t / bar + 1) * bar;
+            int32_t be = score_bar_next(s, t);
             int whole = remain < be - t ? remain : be - t, piece = whole;
             int32_t pt = t;
             while (piece >= 12 && k < max) {
@@ -410,6 +410,14 @@ static int segments(const struct score *s, int32_t t_from, int32_t t_to, struct 
 }
 
 static bool beamable(const struct seg *g) { return g->dur < 48; }
+
+/* which group of a bar a tick is in: eighths hang together by the beat (by the dotted quarter in 6/8) */
+static int beam_window(const struct score *s, int32_t tick)
+{
+    int32_t at = score_bar_start(s, tick);
+    int gl = score_meters[score_meter_at(s, tick)].den == 8 ? 72 : 48;
+    return (int)(at * 8 + (tick - at) / gl);
+}
 
 static int seg_step(const struct seg *g)
 {
@@ -488,12 +496,19 @@ static void draw_tie(const struct page *p, int x0, int x1, int y, bool below, ui
 #define TWO_BARS 4096
 static uint8_t two_bars[2][TWO_BARS];            /* [hand][bar]: the bar has a second voice in that hand (set by draw_piece) */
 
-static bool two_voices(int hand, int32_t tick, int bar) { int b = tick / bar; return b >= 0 && b < TWO_BARS && two_bars[hand == HAND_LEFT][b]; }
+static const struct score *draw_s;               /* the piece being drawn (its bars are not all of one length) */
+
+static bool two_voices(int hand, int32_t tick, int bar)
+{
+    (void)bar;
+    int b = score_bar_index(draw_s, tick);
+    return b >= 0 && b < TWO_BARS && two_bars[hand == HAND_LEFT][b];
+}
 
 static void draw_rests(const struct page *p, const struct score *s, int hand, int voice, int now, int left, int scroll, double ppt)
 {
-    int bar = score_bar(s), base = hand == HAND_LEFT ? p->bass : p->treble;
-    int32_t limit = (score_end(s) + bar - 1) / bar * bar, covered = 0;
+    int bar = 0, base = hand == HAND_LEFT ? p->bass : p->treble;
+    int32_t limit = score_end(s) > 0 ? score_bar_next(s, score_end(s) - 1) : 0, covered = 0;
     bool any = false;
     for (int i = 0; i < s->count; i++)
         any = any || (s->n[i].hand == hand && s->n[i].voice == voice);
@@ -509,14 +524,14 @@ static void draw_rests(const struct page *p, const struct score *s, int hand, in
             next = s->n[i].tick;
         }
         for (int32_t t = covered; t < next;) {                      /* the gap, in pieces that do not cross a bar */
-            int32_t be = (t / bar + 1) * bar, end = next < be ? next : be, len = end - t;
+            int32_t be = score_bar_next(s, t), end = next < be ? next : be, len = end - t;
             int x = now + (int)(t * ppt) - scroll;
-            bool two = two_voices(hand, t, bar), whole_bar = len == bar && t % bar == 0;
+            bool two = two_voices(hand, t, bar), whole_bar = len == score_bar_len(s, t) && t == score_bar_start(s, t);
             int dy = !two ? 0 : voice ? (int)(1.3 * p->s) : -(int)(1.3 * p->s);   /* two voices: the rests keep apart */
             if (voice && !two)                      /* the second voice has rests only where it plays */
                 goto next_piece;
             if (whole_bar)
-                x += (int)(bar * ppt / 2) - (int)(1.2 * sp);
+                x += (int)(len * ppt / 2) - (int)(1.2 * sp);
             for (int at = t; len >= ((at % 12) || (len % 12) ? 8 : 12);) {
                 static const int tri_dur[] = { 64, 32, 16, 8 };               /* the rests of a triplet: they look as long as 96, 48, 24, 12 */
                 bool tri = (at % 12) || (len % 12);
@@ -598,10 +613,11 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
             wlwin_text_sized(w, x, p->treble + (int)(0.3 * p->s), score_dynamic_name[level], p->s / 14.0, true, 0x9a3030u, 40);
         prev = level;
     }
+    draw_s = s;
     memset(two_bars, 0, sizeof(two_bars));
     for (int i = 0; i < s->count; i++)
         if (s->n[i].voice)
-            for (int b = s->n[i].tick / score_bar(s); b <= (s->n[i].tick + s->n[i].len - 1) / score_bar(s) && b < TWO_BARS; b++)
+            for (int b = score_bar_index(s, s->n[i].tick); b <= score_bar_index(s, s->n[i].tick + s->n[i].len - 1) && b < TWO_BARS; b++)
                 two_bars[s->n[i].hand == HAND_LEFT][b] = 1;
     for (int v = 0; v < 2; v++) {
         draw_rests(p, s, HAND_RIGHT, v, now, left, scroll, ppt);
@@ -609,14 +625,14 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
     }
     {                                                               /* a sign holds to the end of the bar: only a change of it is written */
         int8_t state[2][128];
-        int bar_no[2] = { -1, -1 }, bar = score_bar(s);
+        int bar_no[2] = { -1, -1 };
         memset(state, 99, sizeof(state));
         for (int i = 0; i < n; i++) {
             int h = sg[i].hand == HAND_LEFT, sharp, step = staff_step(sg[i].note, &sharp), alt = sharp ? (sg[i].flat ? -1 : 1) : 0;
             if (sg[i].flat && sharp)
                 step++;
-            if (bar_no[h] != sg[i].tick / bar) {
-                bar_no[h] = sg[i].tick / bar;
+            if (bar_no[h] != score_bar_index(s, sg[i].tick)) {
+                bar_no[h] = score_bar_index(s, sg[i].tick);
                 memset(state[h], 99, sizeof(state[h]));
             }
             int cur = state[h][step & 127] == 99 ? staff_key_alt(draw_key, step % 7) : state[h][step & 127];
@@ -624,7 +640,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
             state[h][step & 127] = (int8_t)alt;
         }
     }
-    int gl = score_meters[s->meter].den == 8 ? 72 : 48, runs = 0;
+    int runs = 0;
     for (int hv = 0; hv < 4; hv++) {                                /* which eighths and sixteenths hang together: those of one beat, of one voice */
         int hand = hv & 1 ? HAND_LEFT : HAND_RIGHT, voice = hv >> 1;
         for (int i = 0; i < n;) {
@@ -632,11 +648,11 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
                 i++;
                 continue;
             }
-            int win = sg[i].tick / gl, j = i, ticks = 1, last = sg[i].tick;
+            int win = beam_window(s, sg[i].tick), j = i, ticks = 1, last = sg[i].tick;
             for (j = i + 1; j < n; j++) {
                 if (sg[j].hand != hand || sg[j].voice != voice)
                     continue;
-                if (!beamable(&sg[j]) || sg[j].tick / gl != win)
+                if (!beamable(&sg[j]) || beam_window(s, sg[j].tick) != win)
                     break;
                 if (sg[j].tick != last)
                     ticks++, last = sg[j].tick;
@@ -739,7 +755,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
     for (int i = 0; i < s->ntext; i++) {                            /* chord names over the staff, the words of a song in the gap under the right hand */
         const struct score_text *t = &s->t[i];
         int x = now + (int)(t->tick * ppt) - scroll - (int)(0.4 * p->s);
-        if (t->kind == SCORE_CHORD && t->tick % score_bar(s) == 0)
+        if (t->kind == SCORE_CHORD && t->tick == score_bar_start(s, t->tick))
             x += (int)(1.2 * p->s);
         if (x < left || x >= w->bw - 30)
             continue;
@@ -762,26 +778,89 @@ void staff_write_paint(struct wlwin *w, int top, int bottom, const struct score 
     draw_key = s->key;
     draw_signature(&p, s->key);
     int meter_x = 24 + (int)((3.8 + 0.75 * (s->key < 0 ? -s->key : s->key)) * p.s);
-    char num[8], den[8];
-    snprintf(num, sizeof(num), "%d", score_meters[s->meter].num);
-    snprintf(den, sizeof(den), "%d", score_meters[s->meter].den);
-    for (int k = 0; k < 2; k++) {
-        int base = k ? p.bass : p.treble;
-        wlwin_text_sized(w, meter_x, base - (int)(4.1 * p.s), num, p.s / 8.0, true, INK, 60);
-        wlwin_text_sized(w, meter_x, base - (int)(2.1 * p.s), den, p.s / 8.0, true, INK, 60);
+    draw_s = s;
+    {
+        char num[8], den[8];
+        snprintf(num, sizeof(num), "%d", score_meters[s->meter].num);
+        snprintf(den, sizeof(den), "%d", score_meters[s->meter].den);
+        for (int k = 0; k < 2; k++) {
+            int base = k ? p.bass : p.treble;
+            wlwin_text_sized(w, meter_x, base - (int)(4.1 * p.s), num, p.s / 8.0, true, INK, 60);
+            wlwin_text_sized(w, meter_x, base - (int)(2.1 * p.s), den, p.s / 8.0, true, INK, 60);
+        }
     }
-    int bar = score_bar(s);
-    for (int32_t t = 0, nr = 1;; t += bar, nr++) {
+    int prev_meter = s->meter, prev_bpm = -1, last_x = -1000;
+    int32_t piece_end = score_end(s) > 0 ? score_bar_next(s, score_end(s) - 1) : 0;
+    for (int32_t t = 0, nr = 1;; t = score_bar_next(s, t), nr++) {
         int x = now + (int)(t * ppt) - scroll - (int)(1.2 * p.s);
         if (x >= w->bw - 12)
             break;
-        if (x < left)
+        int meter = score_meter_at(s, t), bpm = score_bpm_at(s, t);
+        bool new_meter = meter != prev_meter, new_bpm = bpm != prev_bpm;
+        prev_meter = meter;
+        prev_bpm = bpm;
+        if (x < left && !(new_meter || new_bpm)) {
             continue;
-        fill(&p, x, p.treble - (int)(4 * p.s), 1, (int)(4 * p.s), RULE);
-        fill(&p, x, p.bass - (int)(4 * p.s), 1, (int)(4 * p.s), RULE);
-        char at[12];
-        snprintf(at, sizeof(at), "%d", (int)nr);
-        wlwin_text_sized(w, x + 2, p.treble - (int)(6 * p.s), at, 0.75, false, RULE, 40);
+        }
+        if (x >= left) {
+            fill(&p, x, p.treble - (int)(4 * p.s), 1, (int)(4 * p.s), RULE);
+            fill(&p, x, p.bass - (int)(4 * p.s), 1, (int)(4 * p.s), RULE);
+            char at[12];
+            snprintf(at, sizeof(at), "%d", (int)nr);
+            wlwin_text_sized(w, x + 2, p.treble - (int)(6 * p.s), at, 0.75, false, RULE, 40);
+            if (new_meter) {                                        /* a new time signature: in the room before the bar line */
+                char num[8], den[8];
+                snprintf(num, sizeof(num), "%d", score_meters[meter].num);
+                snprintf(den, sizeof(den), "%d", score_meters[meter].den);
+                for (int k = 0; k < 2; k++) {
+                    int base = k ? p.bass : p.treble;
+                    wlwin_text_sized(w, x - (int)(1.1 * p.s), base - (int)(4.1 * p.s), num, p.s / 8.0, true, 0xa03a00u, 60);
+                    wlwin_text_sized(w, x - (int)(1.1 * p.s), base - (int)(2.1 * p.s), den, p.s / 8.0, true, 0xa03a00u, 60);
+                }
+            }
+            if (new_bpm) {
+                char tp[16];
+                snprintf(tp, sizeof(tp), "= %d", bpm);
+                wlwin_text_sized(w, x + 2 + (int)(1.6 * p.s), p.treble - (int)(6 * p.s), tp, 0.85, true, 0xa03a00u, 80);
+                last_x = x;
+            }
+        }
+    }
+    (void)last_x;
+    for (int i = 0; i < s->nmark; i++) {                            /* repeat signs and endings */
+        const struct score_mark *k = &s->mark[i];
+        int x = now + (int)(k->tick * ppt) - scroll - (int)(1.2 * p.s);
+        int y0 = p.treble - (int)(4 * p.s), h = (int)(4 * p.s), y1 = p.bass - (int)(4 * p.s);
+        if (k->kind == MARK_START || k->kind == MARK_END) {
+            bool start = k->kind == MARK_START;
+            int dir = start ? 1 : -1, tx = start ? x - 1 : x - 2;
+            if (x < left - 40 || x >= w->bw - 12)
+                continue;
+            for (int st = 0; st < 2; st++) {
+                int y = st ? y1 : y0;
+                fill(&p, tx, y, 3, h + 1, INK);
+                fill(&p, start ? x + 4 : x - 6, y, 1, h + 1, INK);
+                int dx = start ? x + 8 + (int)(0.3 * p.s) : x - 9 - (int)(0.3 * p.s);
+                (void)dir;
+                ellipse(&p, dx, y + (int)(1.5 * p.s), 0.3 * p.s, 0.3 * p.s, INK);
+                ellipse(&p, dx, y + (int)(2.5 * p.s), 0.3 * p.s, 0.3 * p.s, INK);
+            }
+        } else {
+            int32_t end = piece_end;
+            for (int j = i + 1; j < s->nmark; j++)
+                if (k->kind == MARK_VOLTA1 ? s->mark[j].kind == MARK_END : (s->mark[j].kind == MARK_START || s->mark[j].kind == MARK_VOLTA1)) {
+                    end = s->mark[j].tick;
+                    break;
+                }
+            int xe = now + (int)(end * ppt) - scroll - (int)(1.2 * p.s);
+            int xs = x < left ? left : x, xt = xe > w->bw - 12 ? w->bw - 12 : xe, y = p.treble - (int)(5.4 * p.s);
+            if (xt <= xs)
+                continue;
+            fill(&p, xs, y, xt - xs, 2, INK);
+            if (x >= left)
+                fill(&p, x, y, 2, (int)(1.0 * p.s), INK);
+            wlwin_text_sized(w, x + 5, y + 3, k->kind == MARK_VOLTA1 ? "1." : "2.", 0.8, true, INK, 30);
+        }
     }
     int cx = now + (int)(s->cursor * ppt) - scroll;
     if (playing >= 0)

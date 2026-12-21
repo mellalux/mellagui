@@ -26,11 +26,22 @@ struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat, vel, ar
 #define SCORE_CHORD 1                   /* a chord name over a bar */
 struct score_text { int32_t tick; uint8_t kind; char s[23]; };
 
-struct score_step { struct score_note *n; int count, meter; int32_t cursor; int key; struct score_text *t; int ntext; };
+#define SCORE_CHG 32                    /* changes of the time signature or the tempo inside a piece */
+#define SCORE_MARKS 48                  /* repeat signs and endings */
+struct score_chg { int32_t tick; uint8_t meter; uint16_t bpm; };      /* from the bar that starts at tick on: this time signature (an index of score_meters) and tempo */
+enum { MARK_END, MARK_START, MARK_VOLTA1, MARK_VOLTA2 };              /* (in the order they are met at one bar line) :| |: 1. 2. */
+struct score_mark { int32_t tick; uint8_t kind; };                    /* END at the bar line that closes the repeat; the others at the start of their bar */
+
+struct score_step { struct score_note *n; int count, meter; int32_t cursor; int key; struct score_text *t; int ntext;
+                    int bpm, nchg, nmark; struct score_chg chg[SCORE_CHG]; struct score_mark mark[SCORE_MARKS]; };
 
 struct score {
     struct score_note *n;               /* by tick */
-    int count, meter, bpm;              /* meter: an index of score_meters; bpm: quarters a minute */
+    int count, meter, bpm;              /* meter: an index of score_meters; bpm: quarters a minute (of the start; chg holds the changes) */
+    struct score_chg chg[SCORE_CHG];    /* by tick */
+    int nchg;
+    struct score_mark mark[SCORE_MARKS];    /* by tick, then by kind */
+    int nmark;
     int key;                            /* the key signature: sharps (+) or flats (-), -7..7 */
     int vel;                            /* how hard the notes that are written now are struck */
     int art;                            /* SCORE_* the notes that are written now get */
@@ -47,6 +58,27 @@ struct score {
 };
 
 extern const struct score_meter { int num, den; } score_meters[SCORE_METERS];
+
+/* Bars: the first starts at tick 0 with s->meter; a change in chg starts a new bar there (the bar before it is cut short when it does not fit). */
+int score_meter_at(const struct score *s, int32_t tick);
+int score_bpm_at(const struct score *s, int32_t tick);
+int32_t score_bar_start(const struct score *s, int32_t tick);       /* where the bar of `tick` starts, how long it is, where the next starts */
+int32_t score_bar_len(const struct score *s, int32_t tick);
+int32_t score_bar_next(const struct score *s, int32_t tick);
+int score_bar_index(const struct score *s, int32_t tick);            /* from 0 */
+int32_t score_bar_tick(const struct score *s, int index);
+bool score_set_meter_at(struct score *s, int32_t tick, int meter);   /* from the bar of `tick` on */
+bool score_set_bpm_at(struct score *s, int32_t tick, int bpm);
+bool score_mark_toggle(struct score *s, int32_t tick, int kind);     /* put the sign at the bar of `tick`, or take it away when it is there */
+bool score_insert_bar(struct score *s, int32_t tick);                /* an empty bar at the bar of `tick`: all that is after it moves on */
+bool score_delete_bar(struct score *s, int32_t tick);                /* the bar of `tick` is cut out: all that is after it moves back */
+int score_clear_bar(struct score *s, int32_t tick);                  /* the changes and signs of that bar go; their number */
+/* The order the piece is played in: the repeats unrolled. Every run is a stretch of ticks; a MARK_END repeats once, a MARK_VOLTA1 is left out the second time. */
+struct score_run { int32_t from, to; };
+#define SCORE_RUNS 64
+int score_runs(const struct score *s, struct score_run *r, int max);
+double score_play_ms(const struct score *s, int32_t tick);           /* when `tick` is played the first time, in ms of the played piece */
+int32_t score_play_tick(const struct score *s, double ms);            /* which tick is sounding at `ms` of the played piece */
 
 struct score_clip { struct score_note *n; int count; int32_t span; };       /* what was copied, ticks from 0 */
 

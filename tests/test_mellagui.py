@@ -35637,6 +35637,36 @@ class TestSynth(Base):
         on_card('wcopy')
         on_card('wpaste')
         self.line('write', 'notes=4 cursor=192 ')
+        on_card('wmeter')                                           # 3/4 from the bar of the blue line on: a change is kept
+        self.line('write', 'meter=1 ')
+        self.line('write', 'chg=1 ')
+        for _ in range(4):
+            on_card('wmeter')                                       # round to 4/4 again: the change is no change, none is kept
+        self.line('write', 'meter=0 ')
+        self.line('write', 'chg=0 ')
+        on_card('wfaster')                                          # a faster tempo from this bar on
+        self.line('write', 'bpm=104 ')
+        self.line('write', 'chg=1 ')
+        on_card('wslower')
+        self.line('write', 'bpm=100 ')
+        self.line('write', 'chg=0 ')
+        on_card('wrepstart')                                        # repeat signs
+        self.line('write', 'marks=1 ')
+        on_card('wrepend')
+        self.line('write', 'marks=2 ')
+        on_card('wclearbar')
+        self.line('write', 'marks=0 ')
+        end = int(re.search(r'end=(\d+)', self.line('write', 'end=')).group(1))
+        on_card('wbegin')
+        on_card('winsbar')                                          # an empty bar: all after it moves on
+        self.line('write', 'end=%d ' % (end + 192))
+        on_card('wdelbar')
+        self.line('write', 'end=%d ' % end)
+        on_card('wtrup')                                            # the whole piece a semitone up, and back
+        self.line('write', 'notes=4 ')
+        on_card('wtrdown')
+        on_card('wend')
+        self.line('write', 'notes=4 cursor=192 ')
         before = int(re.search(r'notes=(\d+)', self.line('write', 'notes=')).group(1))
         on_card('wsnap')                                            # the grid of a recording: 1/8 now
         self.line('write', 'snap=24 ')

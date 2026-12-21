@@ -46,8 +46,23 @@ static void pill(struct wlwin *w, const struct wlcard *c, int i, const char *s, 
 {
     int x = c->x + box[i].x, y = c->y + box[i].y, bw = box[i].w, h = i == WR_CLOSE ? 22 : ROW_H;
     wlwin_round_fill(w, x, y, bw, h, 6, on ? lm_theme.btn_blue : hot ? lm_theme.button_hover : lm_theme.field);
+    uint32_t ink = on ? lm_theme.text_bright : lm_theme.text_soft;
+    if (s[0] && !s[1] && (s[0] == '<' || s[0] == '>' || s[0] == '-' || s[0] == '+')) {      /* drawn, not typed */
+        int cx = x + bw / 2, cy = y + h / 2;
+        if (s[0] == '<' || s[0] == '>')
+            for (int k = 0; k < 10; k++) {
+                int half = k * 6 / 9;
+                wlwin_fill(w, s[0] == '<' ? cx - 5 + k : cx + 4 - k, cy - half, 1, 2 * half + 1, ink);
+            }
+        else {
+            wlwin_round_fill(w, cx - 6, cy - 1, 12, 2, 1, ink);
+            if (s[0] == '+')
+                wlwin_round_fill(w, cx - 1, cy - 6, 2, 12, 1, ink);
+        }
+        return;
+    }
     int tw = wlwin_text_sized_w(w, s, 0.8, false);
-    wlwin_text_sized(w, x + (bw - tw) / 2, y + h / 2 - 7, s, 0.8, false, on ? lm_theme.text_bright : lm_theme.text_soft, bw);
+    wlwin_text_sized(w, x + (bw - tw) / 2, y + h / 2 - 7, s, 0.8, false, ink, bw);
 }
 
 void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover)

@@ -114,6 +114,8 @@ struct app {
     int w_scroll, w_grab, w_hover, w_mode;      /* w_mode: the lesson's mode before */
     int32_t w_seen;                             /* the cursor last scrolled to */
     bool w_chord, w_naming, w_playing, w_place, w_line;    /* w_line: the cursor's line is being dragged */
+    bool w_pitch;                               /* a note is held down with the pointer: it sounds, and up or down changes it */
+    struct score_note w_ghost;                  /* (tick, note and hand of it; flat as written) */
     bool w_selecting;                           /* a selection is being dragged */
     int32_t w_anchor;                           /* where the selection began, -1 none; it runs to the cursor */
     struct score_clip w_clip;
@@ -1207,7 +1209,7 @@ static void paint_write(struct app *a, int top, int bottom)
     struct wlsbar bar = write_bar(a, top, bottom);
     int32_t from, to;
     selection(a, &from, &to);
-    staff_write_paint(w, top, bottom - wlsbar_w(), &a->score, a->w_scroll, playing, from, to);
+    staff_write_paint(w, top, bottom - wlsbar_w(), &a->score, a->w_scroll, playing, from, to, a->w_pitch ? &a->w_ghost : NULL);
     wlwin_fill(w, 0, bar.y, w->bw, bar.h, lm_theme.background);
     wlsbar_h_paint(w, &bar, a->w_grab >= 0);
 }
@@ -2120,6 +2122,39 @@ static void write_tool(struct app *a, int id)
     pthread_mutex_unlock(&a->lock);
 }
 
+/* the held note changes to `pitch`: the old one stops, the new one sounds (the lock is held) */
+static void pitch_to(struct app *a, int pitch)
+{
+    if (a->w_ghost.note == pitch || pitch < 21 || pitch > 108)
+        return;
+    if (a->w_ghost.note) {
+        a->down[a->w_ghost.note] &= (uint8_t)~SRC_MOUSE;
+        synth_note_off(a->synth, a->w_ghost.note);
+    }
+    a->w_ghost.note = (uint8_t)pitch;
+    a->down[pitch] |= SRC_MOUSE;
+    synth_note_on(a->synth, pitch, 80);
+    a->win.redraw = true;
+}
+
+/* the button is let go: the note is written where it is */
+static void pitch_end(struct app *a)
+{
+    pthread_mutex_lock(&a->lock);
+    if (a->w_ghost.note) {
+        a->down[a->w_ghost.note] &= (uint8_t)~SRC_MOUSE;
+        if (!a->down[a->w_ghost.note])
+            synth_note_off(a->synth, a->w_ghost.note);
+        score_snapshot(&a->score);
+        if (score_add(&a->score, a->w_ghost.tick, a->w_ghost.len, a->w_ghost.note, a->w_ghost.hand, a->w_ghost.flat))
+            a->score.cursor = a->w_ghost.tick + a->w_ghost.len;
+        a->w_seen = a->score.cursor;
+    }
+    a->w_pitch = false;
+    pthread_mutex_unlock(&a->lock);
+    a->win.redraw = true;
+}
+
 /* a press on the staff: writes a note there, or takes away the one that is (the right button only takes away) */
 static void write_click(struct app *a, int top, int bottom, bool remove_only)
 {
@@ -2146,13 +2181,10 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
         int len = write_len(a), grid = len < SCORE_PPQ ? (len / 12) * 12 : SCORE_PPQ;
         grid = grid < 12 ? 12 : grid;
         int32_t tick = (int32_t)((at < 0 ? 0 : at) + 5) / grid * grid;
-        int pitch = note + a->w_acc;
-        score_snapshot(s);
-        if (score_add(s, tick, len, pitch, a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand, a->w_acc < 0))
-            s->cursor = tick + len;
-        synth_note_on(a->synth, pitch, 80);                 /* to hear what was put down */
-        synth_note_off(a->synth, pitch);
-        a->w_seen = s->cursor;                              /* (no jumping under the pointer) */
+        a->w_pitch = true;                                  /* it is written when the button is let go */
+        a->w_ghost = (struct score_note){ tick, (int16_t)len, 0, (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand), a->w_acc < 0 };
+        a->w_ghost.note = 0;
+        pitch_to(a, note + a->w_acc);
     }
     pthread_mutex_unlock(&a->lock);
 }
@@ -2184,6 +2216,18 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
     bool over = wlcard_over(&a->win, &c, (int)a->px, (int)a->py);
     bool staff = !over && a->py >= top && a->py < bottom;
     if (op == LM_WL_POINTER_EVT_MOTION) {
+        if (a->w_pitch) {                                   /* up and down: other notes, each one heard */
+            double at;
+            int note, hand;
+            if (staff_write_hit(&a->win, top, bottom - wlsbar_w(), a->w_scroll, (int)a->px, (int)a->py, &at, &note, &hand)) {
+                pthread_mutex_lock(&a->lock);
+                a->w_ghost.hand = (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand);
+                pitch_to(a, note + a->w_acc);
+                pthread_mutex_unlock(&a->lock);
+            }
+            a->win.redraw = true;
+            return true;
+        }
         if (a->w_line || a->w_selecting) {
             write_drag_line(a, top, bottom - wlsbar_w());
             return true;
@@ -2209,7 +2253,10 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
     if (op != LM_WL_POINTER_EVT_BUTTON)
         return false;
     if (args[3].u != 1) {
-        bool held = a->w_line || a->w_selecting || a->w_grab >= 0;
+        bool held = a->w_pitch;
+        if (a->w_pitch)
+            pitch_end(a);
+        held = held || a->w_line || a->w_selecting || a->w_grab >= 0;
         a->w_grab = -1;
         a->w_line = a->w_selecting = false;
         wlcard_drag_release(&a->win);

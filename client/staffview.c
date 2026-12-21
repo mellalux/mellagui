@@ -286,7 +286,7 @@ bool staff_write_hit(struct wlwin *w, int top, int bottom, int scroll, int x, in
 }
 
 void staff_write_paint(struct wlwin *w, int top, int bottom, const struct score *s, int scroll, int32_t playing,
-                       int32_t sel_from, int32_t sel_to)
+                       int32_t sel_from, int32_t sel_to, const struct score_note *ghost)
 {
     struct page p = blank_page(w, top, bottom);
     int now = 24 + (int)(LEFT_EDGE * p.s), left = now - (int)p.s;
@@ -334,6 +334,11 @@ void staff_write_paint(struct wlwin *w, int top, int bottom, const struct score 
         if (x < left)
             continue;
         draw_note(&p, x, n->note, n->hand == HAND_LEFT, n->len / (double)SCORE_PPQ, n->hand == HAND_LEFT ? 0x1f8a4cu : 0x2a5fc0u, n->flat);
+    }
+    if (ghost) {
+        int x = now + (int)(ghost->tick * ppt) - scroll;
+        if (x >= left && x < w->bw - 12)
+            draw_note(&p, x, ghost->note, ghost->hand == HAND_LEFT, ghost->len / (double)SCORE_PPQ, 0x7a3fb0u, ghost->flat);
     }
     if (sel_to > sel_from) {
         int x0 = now + (int)(sel_from * ppt) - scroll - (int)(0.8 * p.s), x1 = now + (int)(sel_to * ppt) - scroll - (int)(0.8 * p.s);

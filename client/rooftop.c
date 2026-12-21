@@ -49,7 +49,7 @@ int roof_level_parse(struct roof_level *lv, const char *text, char *err, int err
         int y = ROOF_ROWS - n + i;
         for (int x = 0; x < len[i]; x++) {
             char c = line[i][x] == ' ' ? ROOF_AIR : line[i][x];
-            if (!c || !strchr(".=#-TH$^GV&SBURF", c))
+            if (!c || !strchr(".=#-TH$^GV&SBURFDZ", c))
                 return snprintf(err, (size_t)errn, "row %d has the unknown character '%c'", i + 1, c), -1;
             if (c == ROOF_START) {
                 lv->sx = x;
@@ -112,7 +112,7 @@ static void place(struct roof_game *g, const struct roof_level *lv)
     g->jump = g->jdir = g->jkind = 0;
     g->dead = 0;
     g->off = false;
-    g->boost = 0;
+    g->boost = g->acc = g->since = 0;
     g->won = false;
     memset(g->barrel, 0, sizeof(g->barrel));
     g->wait = 8;
@@ -380,20 +380,16 @@ static void step(struct roof_game *g, const struct roof_level *lv, struct roof_k
         die(g);
         return;
     }
-    if (g->clock % ROOF_STEP == 0)                          /* (the barrels' coming does not hurry with a boost) */
-        spawn(g, lv);
-    if (hit(g)) {
-        die(g);
-        return;
-    }
     jumped_over(g);
     if (at(g, g->x, g->y) == ROOF_COIN) {
         g->cell[g->y][g->x] = ROOF_AIR;
         g->score += ROOF_PTS_COIN;
         g->ev |= ROOF_EV_COIN;
     }
-    if (at(g, g->x, g->y) == ROOF_BOOST) {
+    char boost = at(g, g->x, g->y);
+    if (boost == ROOF_BOOST || boost == ROOF_BOOST2 || boost == ROOF_BOOST3) {
         g->cell[g->y][g->x] = ROOF_AIR;
+        g->rate = boost == ROOF_BOOST ? 3 : boost == ROOF_BOOST2 ? 4 : 5;
         g->boost = ROOF_BOOST_TICKS;
         g->ev |= ROOF_EV_BOOST;
     }
@@ -420,10 +416,20 @@ void roof_tick(struct roof_game *g, const struct roof_level *lv, struct roof_key
     if (g->over || g->won)
         return;
     g->clock++;
+    g->acc += roof_rate(g);
+    g->since++;
     if (g->boost)
         g->boost--;
-    if (g->clock % roof_step_len(g) == 0)
+    if (g->acc >= ROOF_ACC_STEP) {
+        g->acc -= ROOF_ACC_STEP;
+        g->since = 0;
         step(g, lv, k);
+    }
+    if (!g->dead && !g->won && !g->over && g->clock % ROOF_STEP == 0) {      /* the barrels' coming does not hurry with a boost */
+        spawn(g, lv);
+        if (hit(g))
+            die(g);
+    }
     if (!g->dead && !g->won && g->clock % (ROOF_STEP * ROOF_BONUS_TICKS) == 0)
         bonus_tick(g);
     if (g->dead || g->won || g->over || g->clock == 0 || g->clock % ROOF_ROLL)

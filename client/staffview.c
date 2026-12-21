@@ -228,23 +228,26 @@ static void draw_word(const struct page *p, int x, int y, const char *txt, uint3
 
 int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, const uint8_t down[128])
 {
-    struct page p = blank_page(w, top, bottom, false);
+    const struct song *song = l->song;
+    bool pedal = false;                                     /* a song written with a pedal staff has it here too */
+    for (int i = 0; song && i < song->n && !pedal; i++)
+        pedal = song->notes[i].pedal && !SONG_IS_DRUM(song->notes[i].prog);
+    struct page p = blank_page(w, top, bottom, pedal);
     draw_key = 0;
     int now = 24 + (int)(9 * p.s);                          /* the line the notes are played at */
-    const struct song *song = l->song;
     int count = 0;
     if (song && song->nbeats > 1) {
         char num[8];
         snprintf(num, sizeof(num), "%d", song->beats[0].per);
         const char *den = song->unit == 8 ? "8" : "4";
         double size = p.s / 8.0;
-        for (int k = 0; k < 2; k++) {
-            int base = k ? p.bass : p.treble;
+        for (int k = 0; k < (pedal ? 3 : 2); k++) {
+            int base = staff_base(&p, k);
             wlwin_text_sized(w, 24 + (int)(3.8 * p.s), base - (int)(4.1 * p.s), num, size, true, INK, 60);
             wlwin_text_sized(w, 24 + (int)(3.8 * p.s), base - (int)(2.1 * p.s), den, size, true, INK, 60);
         }
     }
-    fill(&p, now, p.treble - (int)(6 * p.s), 2, p.bass - p.treble + (int)(8 * p.s), 0x3d7fe0u);
+    fill(&p, now, p.treble - (int)(6 * p.s), 2, lowest(&p) - p.treble + (int)(8 * p.s), 0x3d7fe0u);
     if (song) {
         double per_ms = (w->bw - now) / (double)AHEAD_MS;
         int left = now - (int)(2.5 * p.s);
@@ -255,6 +258,8 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
             if (song->beats[i].first && x > left) {
                 fill(&p, x, p.treble - (int)(4 * p.s), 1, (int)(4 * p.s), RULE);
                 fill(&p, x, p.bass - (int)(4 * p.s), 1, (int)(4 * p.s), RULE);
+                if (pedal)
+                    fill(&p, x, p.pedal - (int)(4 * p.s), 1, (int)(4 * p.s), RULE);
             }
         }
         int beat = 0;
@@ -263,7 +268,7 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
             int x = now + (int)((n->start - l->pos) * per_ms);
             if (x >= w->bw - 12)
                 break;
-            if (n->prog == SONG_DRUMS)
+            if (SONG_IS_DRUM(n->prog))
                 continue;
             if (x < left)
                 continue;
@@ -277,12 +282,13 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
             }
             bool due = l->state[i] == NOTE_PENDING && lesson_yours(l, i) && n->start <= l->pos + 30;
             uint32_t c = l->state[i] == NOTE_HIT ? 0xc07c14u : l->state[i] == NOTE_MISSED ? 0xc23b3bu : song_colour(song->multi ? n->col : 0, n->hand == HAND_LEFT);
-            draw_note(&p, x, n->note, n->hand == HAND_LEFT, quarters, c, false);
+            int st = pedal && n->pedal ? 2 : n->hand == HAND_LEFT;
+            draw_note(&p, x, n->note, st, quarters, c, false);
             count++;
             if (due) {                                      /* its name, to learn the places by */
                 char name[16];
                 snprintf(name, sizeof(name), "%s", song_note_name(n->note));
-                int y = n->hand == HAND_LEFT ? p.bass + (int)(0.9 * p.s) : p.treble - (int)(6 * p.s);     /* above and below, clear of notes */
+                int y = st == 2 ? p.pedal + (int)(0.9 * p.s) : st ? p.bass + (int)(0.9 * p.s) : p.treble - (int)(6 * p.s);     /* above and below, clear of notes */
                 y = y < top + 1 ? top + 1 : y > bottom - 14 ? bottom - 14 : y;
                 wlwin_text_sized(w, x + (int)(0.5 * p.s), y, name, 0.8, true, c, 40);
             }
@@ -308,7 +314,7 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
         if (l->loop_b >= 0) {
             int x = now + (int)((l->loop_b - l->pos) * per_ms);
             if (x > left && x < w->bw - 12)
-                fill(&p, x, p.treble - (int)(5 * p.s), 2, p.bass - p.treble + (int)(6 * p.s), 0xd08a1eu);
+                fill(&p, x, p.treble - (int)(5 * p.s), 2, lowest(&p) - p.treble + (int)(6 * p.s), 0xd08a1eu);
         }
     }
     for (int n = 0; n < 128; n++)                           /* free play: the keys held, to the left of the line (in a lesson */
@@ -533,8 +539,6 @@ static bool two_voices(int hand, int32_t tick, int bar)
 static void draw_rests(const struct page *p, const struct score *s, int hand, int voice, int now, int left, int scroll, double ppt)
 {
     int bar = 0, base = staff_base(p, hand_idx(hand));
-    if (voice >= 2)                                                 /* (the third and fourth voices have no rests drawn) */
-        return;
     int32_t limit = score_end(s) > 0 ? score_bar_next(s, score_end(s) - 1) : 0, covered = 0;
     bool any = false;
     for (int i = 0; i < s->count; i++)
@@ -554,7 +558,7 @@ static void draw_rests(const struct page *p, const struct score *s, int hand, in
             int32_t be = score_bar_next(s, t), end = next < be ? next : be, len = end - t;
             int x = now + (int)(t * ppt) - scroll;
             bool two = two_voices(hand, t, bar), whole_bar = len == score_bar_len(s, t) && t == score_bar_start(s, t);
-            int dy = !two ? 0 : voice ? (int)(1.3 * p->s) : -(int)(1.3 * p->s);   /* two voices: the rests keep apart */
+            int dy = !two ? 0 : (voice & 1 ? 1 : -1) * (int)((voice >= 2 ? 2.6 : 1.3) * p->s);   /* several voices: the rests keep apart (the third and fourth outside the first two) */
             if (voice && !two)                      /* the second voice has rests only where it plays */
                 goto next_piece;
             if (whole_bar)
@@ -646,7 +650,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
         if (s->n[i].voice)
             for (int b = score_bar_index(s, s->n[i].tick); b <= score_bar_index(s, s->n[i].tick + s->n[i].len - 1) && b < TWO_BARS; b++)
                 two_bars[hand_idx(s->n[i].hand)][b] = 1;
-    for (int v = 0; v < 2; v++) {
+    for (int v = 0; v < 4; v++) {
         draw_rests(p, s, HAND_RIGHT, v, now, left, scroll, ppt);
         draw_rests(p, s, HAND_LEFT, v, now, left, scroll, ppt);
         if (p->pedal)
@@ -720,7 +724,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
                 if (k >= 0 && k < n && sg[k].tick == sg[i].tick && sg[k].hand == sg[i].hand && sg[k].voice < sg[i].voice && abs(seg_step(&sg[k]) - st) <= 1)
                     x += (int)(1.3 * p->s);
         }
-        draw_cross = s->prog[sg[i].part % SCORE_PARTS] == SCORE_DRUMS;
+        draw_cross = SCORE_IS_DRUMS(s->prog[sg[i].part % SCORE_PARTS]);
         draw_note_ex(p, x, sg[i].note, hand_idx(sg[i].hand), sg[i].dur / (double)SCORE_PPQ, seg_colour(&sg[i]), sg[i].flat, sg[i].beam != 0, sg[i].ref, sg[i].up ? 1 : -1);
         draw_cross = false;
     }
@@ -786,7 +790,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
     {                                                               /* grace notes, fermatas, ornaments, slurs and hairpins */
         for (int i = 0; i < s->count; i++) {
             const struct score_note *nt = &s->n[i];
-            if (!(nt->art & (SCORE_GRACE | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT)))
+            if (!(nt->art & (SCORE_GRACE | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN)))
                 continue;
             int x = now + (int)(nt->tick * ppt) - scroll;
             if (x < left - 20 || x >= w->bw - 12)
@@ -811,6 +815,9 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
                 ellipse(p, x, above - (int)(0.2 * p->s), 0.17 * p->s, 0.17 * p->s, INK);
             } else if (nt->art & SCORE_TRILL) {
                 wlwin_text_sized(w, x - (int)(0.6 * p->s), above - (int)(0.9 * p->s), "tr", p->s / 10.0, true, 0x5a3a9au, 40);
+            } else if (nt->art & SCORE_TURN) {                         /* a lying S */
+                static const double sw[6][2] = { { -0.9, 0.1 }, { -0.5, 0.65 }, { -0.05, 0.45 }, { 0.05, 0.05 }, { 0.5, -0.1 }, { 0.9, 0.45 } };
+                stroke(p, x, above, sw, 6, 0.14, INK);
             } else {
                 static const double zig[5][2] = { { -0.8, 0 }, { -0.4, 0.6 }, { 0, 0 }, { 0.4, 0.6 }, { 0.8, 0 } };
                 stroke(p, x, above, zig, 5, 0.14, INK);

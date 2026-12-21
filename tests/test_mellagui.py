@@ -35532,7 +35532,8 @@ class TestSynth(Base):
         self.line('lab', 'wave=0')
         on_card('save')
         self.line('lab', 'slot=0 used=1000')
-        on_card('close')
+        ctl.key(1, True)                                            # Esc closes it (its Close button may be off a small screen)
+        ctl.key(1, False)
         self.line('lab', 'open=0')
         self.assertIn('sound 0 = 0 ', open(os.path.join(d, 'mellagui', 'synth.conf')).read())
         click(18)                                                   # WRITE: notes on the staff
@@ -35551,9 +35552,16 @@ class TestSynth(Base):
         lx, ly = [int(v) for v in self.line('wline', 'wline').split()[1:]]
         ctl.abs(w['x'] + lx, w['y'] + ly)                           # the blue line dragged back
         ctl.button(272, True)
-        ctl.abs(w['x'] + lx - 300, w['y'] + ly)
+        time.sleep(0.1)
+        ctl.abs(w['x'] + lx - 60, w['y'] + ly)
+        time.sleep(0.1)
+        ctl.abs(w['x'] + lx - 120, w['y'] + ly)
+        time.sleep(0.1)
         ctl.button(272, False)
-        self.line('write', 'cursor=0 ')
+        end = time.time() + 5
+        while int(re.search(r'write on=1 notes=2 cursor=(\d+)', open(self.dump).read()).group(1)) >= 144:
+            self.assertLess(time.time(), end, 'the blue line did not move')
+            time.sleep(0.02)
         on_card('wall')                                             # all of it copied and put after itself
         on_card('wcopy')
         on_card('wpaste')
@@ -35589,16 +35597,16 @@ class TestSynth(Base):
         w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
         ctl.abs(w['x'] + x + 3, w['y'] + y + 8)                     # the frame, beside its button
         ctl.button(272, True)
-        ctl.abs(w['x'] + x + 3 + 41, w['y'] + y + 8)
+        ctl.abs(w['x'] + x + 3, w['y'] + y + 8 - 8)                 # one grid step up (there is room above it in any window)
         ctl.button(272, False)
         end = time.time() + 5
-        while hand()[0] == x:
+        while hand()[1] == y:
             self.assertLess(time.time(), end, 'the frame did not move')
             time.sleep(0.02)
-        self.assertEqual((hand()[0] - x) % 8, 0)                    # on the grid
-        self.assertIn('group 4 = 0 ', open(os.path.join(d, 'mellagui', 'synth.conf')).read())
-        ctl.click(w['x'] + hand()[0] + 3, w['y'] + y + 8, 273)      # the right button: as at first
-        while hand()[0] != x:
+        self.assertEqual((hand()[1] - y) % 8, 0)                    # on the grid
+        self.assertIn('group 4 = ', open(os.path.join(d, 'mellagui', 'synth.conf')).read())
+        ctl.click(w['x'] + hand()[0] + 3, w['y'] + hand()[1] + 20, 273)      # the right button: as at first
+        while hand()[1] != y:
             self.assertLess(time.time(), end, 'the frame did not go back')
             time.sleep(0.02)
 

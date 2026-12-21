@@ -103,8 +103,64 @@ static bool box_at(const struct wlcard *c, int i, int *x, int *y, bool strict)
     return true;
 }
 
+static int g_pick, g_pick_n, g_pick_cur;
+static const char *const *g_pick_labels;
+static const char *g_pick_title;
+
+void writer_pick(int mode, const char *title, const char *const *labels, int n, int cur)
+{
+    g_pick = mode, g_pick_title = title, g_pick_labels = labels, g_pick_n = n > 18 ? 18 : n, g_pick_cur = cur;
+}
+
+/* where choice `i` of the sound chooser is (i = -1: the BACK button); false when it does not fit the card */
+static bool pick_box(const struct wlcard *c, int i, int *x, int *y, int *w)
+{
+    if (i < 0) {
+        *x = c->x + c->w - 16 - 90, *y = c->y + BODY_Y, *w = 90;
+        return true;
+    }
+    int cols = g_pick == 1 ? 6 : g_vis >= 5 ? 2 : 4, cw = (c->w - 32 - (cols - 1) * 4) / cols;
+    *x = c->x + 16 + (i % cols) * (cw + 4);
+    *y = c->y + BODY_Y + (1 + i / cols) * ROW_PITCH;
+    *w = cw;
+    return *y + ROW_H <= c->y + c->h - FOOT_H + 6;
+}
+
+static void pick_paint(struct wlwin *w, const struct wlcard *c, int hover)
+{
+    char title[96];
+    snprintf(title, sizeof(title), g_pick == 1 ? "%s" : "Sound: %s", g_pick_title ? g_pick_title : "");
+    wlwin_text_sized(w, c->x + 16, c->y + BODY_Y + 5, title, 0.9, true, lm_theme.text_soft, c->w - 140);
+    int x, y, bw;
+    pick_box(c, -1, &x, &y, &bw);
+    wlwin_round_fill(w, x, y, bw, ROW_H, 6, hover == WR_PKBACK ? lm_theme.button_hover : lm_theme.field);
+    const char *back = g_pick == 1 ? "CANCEL" : "BACK";
+    wlwin_text_sized(w, x + (bw - wlwin_text_sized_w(w, back, 0.8, false)) / 2, y + ROW_H / 2 - 7, back, 0.8, false, lm_theme.text_soft, bw);
+    for (int i = 0; i < g_pick_n; i++) {
+        if (!pick_box(c, i, &x, &y, &bw))
+            continue;
+        bool on = i == g_pick_cur;
+        wlwin_round_fill(w, x, y, bw, ROW_H, 6, on ? lm_theme.btn_blue : hover == WR_PK0 + i ? lm_theme.button_hover : lm_theme.field);
+        const char *s = g_pick_labels[i];
+        int tw = wlwin_text_sized_w(w, s, 0.8, false);
+        wlwin_text_sized(w, x + (tw < bw - 8 ? (bw - tw) / 2 : 4), y + ROW_H / 2 - 7, s, 0.8, false, on ? lm_theme.text_bright : lm_theme.text_soft, bw - 6);
+    }
+}
+
 int writer_at(const struct wlcard *c, int x, int y)
 {
+    if (g_pick) {
+        int bx, by, bw;
+        pick_box(c, -1, &bx, &by, &bw);
+        if (x >= bx && x < bx + bw && y >= by && y < by + ROW_H)
+            return WR_PKBACK;
+        for (int i = 0; i < g_pick_n; i++)
+            if (pick_box(c, i, &bx, &by, &bw) && x >= bx && x < bx + bw && y >= by && y < by + ROW_H)
+                return WR_PK0 + i;
+        if (box_at(c, WR_CLOSE, &bx, &by, true) && x >= bx && x < bx + box[WR_CLOSE].w && y >= by && y < by + ROW_H)
+            return WR_CLOSE;
+        return WR_NONE;
+    }
     for (int i = 0; i < WR_COUNT; i++) {
         int bx, by;
         if (box_at(c, i, &bx, &by, true) && x >= bx && x < bx + box[i].w && y >= by && y < by + ROW_H)
@@ -116,6 +172,13 @@ int writer_at(const struct wlcard *c, int x, int y)
 void writer_place(const struct wlcard *c, int id, int *x, int *y)
 {
     int bx = 0, by = 0;
+    if (id >= WR_PK0 && id <= WR_PKBACK) {
+        int bw = 0;
+        pick_box(c, id == WR_PKBACK ? -1 : id - WR_PK0, &bx, &by, &bw);
+        *x = bx + bw / 2;
+        *y = by + 11;
+        return;
+    }
     box_at(c, id, &bx, &by, false);
     *x = bx + box[id].w / 2;
     *y = by + 11;
@@ -222,6 +285,14 @@ const char *writer_tip(int id)
 void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover, bool tip)
 {
     wlwin_round_fill(w, c->x + c->w / 2 - 24, c->y + c->h - 6, 48, 3, 1, lm_theme.text_dim);          /* the grip of the lower edge */
+    if (g_pick) {                                               /* the sound chooser in place of the rows */
+        pick_paint(w, c, hover);
+        int fx, fy;
+        if (box_at(c, WR_CLOSE, &fx, &fy, true))
+            pill(w, c, WR_CLOSE, box[WR_CLOSE].label, false, hover == WR_CLOSE);
+        wlwin_text_sized(w, c->x + 16, c->y + c->h - 26, "Choose a group, then a sound. Esc goes back.", 0.8, false, lm_theme.text_dim, 430);
+        return;
+    }
     static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "MIX", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "BARS", "JUMPS", "TEMPO", "SYMBOLS", "SPANS", "TRANSPOSE", "PIECE", "TEXT", "NAME" };
     for (int i = g_scroll; i < g_scroll + g_vis; i++)
         wlwin_text_sized(w, c->x + 16, row_y(c, i) + 5, rows[i], 0.8, false, lm_theme.text_dim, 70);

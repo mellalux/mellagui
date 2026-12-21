@@ -114,6 +114,7 @@ struct app {
     bool writing;                   /* notes are being written: the staff takes them, the tools float */
     struct score score;             /* (with the lock held: keys of a MIDI keyboard come on the audio thread) */
     int w_len, w_dot, w_acc, w_hand;            /* the tools */
+    int w_pick, w_pick_group;                   /* the sound chooser of the writer card: 0 off, 1 groups, 2 the sounds of a group */
     int64_t w_hover_ms;                         /* when the pointer came onto the card's button: the tooltip waits */
     bool w_moved;                               /* the writer card was dragged: it keeps where it was put */
     bool band;                                  /* a song with several sounds is heard as its file has them (with a SoundFont) */
@@ -1617,6 +1618,7 @@ static const char *const HP_WRITE[] = {
     "|SPANS|Select notes of one hand (Shift+drag), then SLUR draws a curve over them, CRESC. a hairpin that opens (they get louder) and DIM. one that closes. Press again on the same notes to take it away; with nothing selected it takes away those at the blue line.",
     "|Part sounds|A part can be a DRUM KIT (press the sound arrows before the keyboard sound): its keys are drums, the notes are drawn with crosses, MIDI keeps them on channel 10 and an opened MIDI file brings its drums in as such a part.",
     "|MIX|VOLUME - / + set how loud the part is next to the others (the notes are struck so much softer; MIDI files get it as the channel volume); PAN < / > move it between the left and the right speaker (heard with the BAND button on and a part of its own sound; MIDI files get it as the channel's pan). Press the name to go back to full volume or the centre.",
+    "|Choosing a sound|Press the name of the part's sound: the card shows the 16 General MIDI groups (and KEYBOARD, the sound chosen on the keyboard, and DRUM KIT); press a group to see its eight sounds, then a sound. BACK or Esc goes a step back. The arrows at its sides still step through the sounds one by one.",
     "|SOUND CHANGE|Puts a change of the part's sound at the blue line: from there on (to the next change) the part sounds as another instrument; its name is written under the staff. While the line stands on a change the sound arrows change that one. Press the button again to take it away. All of these can be undone. A MIDI file you open does not bring volume, pan or its mid-piece sound changes back (it makes a part for each sound).",
     "|The card|The lower edge of this card has a grip: pull it to show more rows, or fewer. A tip over a button is wrapped to fit the card.",
     "|EDIT|DELETE takes away the last notes before the blue line (or the selection), UNDO and REDO go back and forth, < and > move the line.",
@@ -2380,6 +2382,16 @@ static void paint(struct wlwin *w)
                 }
                 fprintf(f, "%s %d %d\n", at[i].name, x, y);
             }
+            if (a->w_pick) {                                /* the sound chooser's choices */
+                for (int i = 0; i <= 18; i++) {
+                    int x, y;
+                    writer_place(&c, i == 18 ? WR_PKBACK : WR_PK0 + i, &x, &y);
+                    if (i == 18)
+                        fprintf(f, "wpkback %d %d\n", x, y);
+                    else
+                        fprintf(f, "wpk%d %d %d\n", i, x, y);
+                }
+            }
             int total, view, top = panel_h(a), bottom = key_rect(a, NOTE_LO).y - wlsbar_w();
             staff_write_extent(&a->win, top, bottom, &a->score, &total, &view);
             fprintf(f, "wline %d %d\n", staff_write_line(&a->win, top, bottom - wlsbar_w(), a->w_scroll, a->score.cursor), (top + bottom) / 2);
@@ -2631,6 +2643,17 @@ static void writer_rect(struct app *a, struct wlcard *c)
     a->w_last_h = c->h;
     a->w_rows = a->w_rows < 0 ? 0 : a->w_rows > WRITER_ROWS - vis ? WRITER_ROWS - vis : a->w_rows;
     writer_scroll(a->w_rows, vis);
+    {                                               /* the sound chooser, when it is open */
+        static const char *const groups[18] = { "PIANO", "CHROMATIC", "ORGAN", "GUITAR", "BASS", "STRINGS", "ENSEMBLE", "BRASS", "REED", "PIPE", "SYNTH LEAD", "SYNTH PAD",
+                                                "SYNTH FX", "ETHNIC", "PERCUSSIVE", "SOUND FX", "KEYBOARD", "DRUM KIT" };
+        int now = score_prog_at(&a->score, a->score.part, a->score.cursor);
+        if (a->w_pick == 1)
+            writer_pick(1, "Choose a sound for the part", groups, 18, now < 128 ? now / 8 : now == SCORE_DRUMS ? 17 : 16);
+        else if (a->w_pick == 2)
+            writer_pick(2, groups[a->w_pick_group], &gm_names[a->w_pick_group * 8], 8, now >= a->w_pick_group * 8 && now < a->w_pick_group * 8 + 8 ? now - a->w_pick_group * 8 : -1);
+        else
+            writer_pick(0, NULL, NULL, 0, -1);
+    }
     if (!a->w_moved) {                              /* not dragged: it stays under the transport, whatever the window does */
         a->win.card_dx = 0;
         a->win.card_dy = tr.y + tr.h + 8 - (a->win.bh - c->h) / 2;
@@ -2721,6 +2744,7 @@ static void write_stop(struct app *a)
 
 static void write_close(struct app *a)
 {
+    a->w_pick = 0;
     write_stop(a);
     char path[600];
     pthread_mutex_lock(&a->lock);
@@ -3036,10 +3060,29 @@ static void write_tool(struct app *a, int id)
         score_prog_set_at(s, s->part, sound_change_at(s) ? s->cursor : 0, idx == 0 ? SCORE_SAME : idx == 129 ? SCORE_DRUMS : idx - 1);
         break;
     }
-    case WR_SOUND:
-        score_snapshot(s);
-        score_prog_set_at(s, s->part, sound_change_at(s) ? s->cursor : 0, SCORE_SAME);
+    case WR_SOUND:                                          /* the chooser: a group, then a sound */
+        a->w_pick = 1;
         break;
+    case WR_PKBACK:
+        a->w_pick = a->w_pick == 2 ? 1 : 0;
+        break;
+    case WR_PK0 ... WR_PK0 + 17: {
+        int i = id - WR_PK0, prog = -1;
+        if (a->w_pick == 1 && i < 16) {
+            a->w_pick_group = i;
+            a->w_pick = 2;
+        } else if (a->w_pick == 1) {
+            prog = i == 16 ? SCORE_SAME : SCORE_DRUMS;
+        } else if (a->w_pick == 2) {
+            prog = a->w_pick_group * 8 + i;
+        }
+        if (prog >= 0) {
+            score_snapshot(s);
+            score_prog_set_at(s, s->part, sound_change_at(s) ? s->cursor : 0, prog);
+            a->w_pick = 0;
+        }
+        break;
+    }
     case WR_VOLM: case WR_VOLP:
         score_snapshot(s);
         s->vol[s->part] = (uint8_t)LM_CLAMP(s->vol[s->part] + (id == WR_VOLP ? 10 : -10), 0, 100);
@@ -3522,6 +3565,13 @@ static bool write_keyboard(struct app *a, uint32_t code, bool down)
                 a->w_anchor = a->score.cursor;
             a->score.cursor = code == 106 ? a->score.cursor + len : a->score.cursor > len ? a->score.cursor - len : 0;
             pthread_mutex_unlock(&a->lock);
+            a->win.redraw = true;
+        }
+        return true;
+    }
+    if (code == 1 && a->w_pick) {                           /* Esc: the sound chooser goes back */
+        if (down) {
+            a->w_pick = a->w_pick == 2 ? 1 : 0;
             a->win.redraw = true;
         }
         return true;

@@ -35494,6 +35494,8 @@ class TestSynth(Base):
         self.line('sbar', 'top=4')
         click(39)                                                   # the first of the lines shown now: the ninth song
         self.line('lesson', 'song=8 ')
+        self.line('lcd', 'view=1')                                  # the list stays open after a song is chosen
+        click(6)                                                    # SONG again: back to the sounds
         self.line('lcd', 'view=0')
         click(6)
         click(5)                                                    # +: the next song, the list stays

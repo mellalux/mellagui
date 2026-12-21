@@ -1856,7 +1856,7 @@ static void paint_fall(struct app *a, uint8_t *due)
             if (y1 - y0 < 4)
                 continue;
             uint32_t c = l->state[i] == NOTE_HIT ? lm_theme.btn_amber_lit : l->state[i] == NOTE_MISSED ? lm_theme.btn_red_lit :
-                         l->song->multi && n->col > 0 ? lm_mix_rgb(song_colour(n->col, 0), 0xffffff, 0.2) : n->hand == HAND_LEFT ? lm_mix_rgb(lm_theme.btn_green_lit, 0x000000, 0.45) : lm_theme.btn_blue_lit;
+                         l->song->multi && n->col > 0 ? lm_mix_rgb(song_colour(n->col, n->hand == HAND_LEFT), 0xffffff, 0.2) : n->hand == HAND_LEFT ? lm_mix_rgb(lm_theme.btn_green_lit, 0x000000, 0.45) : lm_theme.btn_blue_lit;
             wlwin_round_fill(w, k.x + 1, y0, k.w - 2, y1 - y0 - 1, 4, c);
             if (k.w >= 18 && y1 - y0 >= 18) {
                 const char *name = song_note_name(n->note);
@@ -3387,7 +3387,8 @@ static void command(struct app *a, int b)
                 card_open(a);
             else
                 use_song(a, NULL, -1);
-            a->view = VIEW_VOICES;
+            if (k >= songs_listed(a) - 2)           /* the list stays open after a song is chosen; "Open a MIDI file" and "No song" go back to the sounds */
+                a->view = VIEW_VOICES;
         } else if (k < cat_voices(a, a->cat, id)) {
             select_voice(a, id[k]);
             if (id[k] == VOICE_LAB)

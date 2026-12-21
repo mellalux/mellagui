@@ -35484,7 +35484,7 @@ class TestSynth(Base):
             b = self.line('button %d' % button, 'button').split()
             ctl.click(w['x'] + int(b[2]), w['y'] + int(b[3]))
 
-        click(38 + 2)                                               # the display's third row: Organ
+        click(39 + 2)                                               # the display's third row: Organ
         self.line('lcd', 'voice=-3')
         click(6)                                                    # SONG
         self.line('lcd', 'view=1')
@@ -35492,7 +35492,7 @@ class TestSynth(Base):
         x, y, bw, bh = (int(v) for v in self.line('sbar', 'sbar').split()[1:5])
         ctl.click(w['x'] + x + bw // 2, w['y'] + y + bh - 2)        # the scroll bar's track: a page down
         self.line('sbar', 'top=4')
-        click(38)                                                   # the first of the lines shown now: the ninth song
+        click(39)                                                   # the first of the lines shown now: the ninth song
         self.line('lesson', 'song=8 ')
         self.line('lcd', 'view=0')
         click(6)
@@ -35582,7 +35582,12 @@ class TestSynth(Base):
         self.line('write', 'art=0 ')
         lx, ly = [int(v) for v in self.line('wline', 'wline').split()[1:]]
         def cursor():
-            return int(re.search(r'write on=1 notes=2 cursor=(\d+)', open(self.dump).read()).group(1))
+            for _ in range(50):                                     # (the dump is being written now and then)
+                m = re.search(r'write on=1 notes=2 cursor=(\d+)', open(self.dump).read())
+                if m:
+                    return int(m.group(1))
+                time.sleep(0.02)
+            return 10 ** 6
 
         for attempt in range(4):                                    # the blue line dragged back (a busy machine may drop the first try)
             ctl.abs(w['x'] + lx, w['y'] + ly)
@@ -35646,6 +35651,11 @@ class TestSynth(Base):
             time.sleep(0.05)
         on_card('wclose')
         self.line('write', 'on=0')
+        click(20)                                                   # WORDS: its own card (a song with no words says so)
+        self.line('words', 'open=1')
+        ctl.key(1, True)
+        ctl.key(1, False)
+        self.line('words', 'open=0')
 
     def test_frames_are_dragged_on_a_grid_and_remembered(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
@@ -35689,7 +35699,7 @@ class TestSynth(Base):
         def settles(value):
             end = time.time() + 5
             while value() is False:
-                self.assertLess(time.time(), end, open(self.dump).read()[:300])
+                self.assertLess(time.time(), end, ''.join(l for l in open(self.dump) if l.startswith(('group', 'panel'))))
                 time.sleep(0.02)
 
         first = panel()
@@ -35697,9 +35707,9 @@ class TestSynth(Base):
         settles(lambda: panel() == first + 60)
         ctl.click(w['x'] + x + 3, w['y'] + y + 8, 273)
         settles(lambda: panel() == first)
-        pull(x + 3, y + 8, x + 3, y + 88)                           # a frame carried down: the panel grows with it
+        pull(x + 3, y + 8, x + 163, y + 88)                           # a frame carried down: the panel grows with it
         settles(lambda: hand()[1] > y and panel() > first)
-        pull(x + 3, hand()[1] + 8, x + 3, y + 8)                    # and back: it is as before
+        pull(hand()[0] + 3, hand()[1] + 8, x + 3, y + 8)                    # and back: it is as before
         settles(lambda: hand()[1] == y and panel() == first)
 
     def test_the_help_has_pages_and_takes_the_keyboard(self):

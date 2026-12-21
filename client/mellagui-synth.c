@@ -68,10 +68,10 @@
 
 enum { SRC_KEYS = 1, SRC_MOUSE = 2, SRC_MIDI = 4, SRC_SONG = 8 };
 enum { B_REVERB, B_DOWN, B_UP, B_KNOB, B_PREV, B_NEXT,
-       B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF, B_LAB, B_WRITE, B_HELP,
+       B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF, B_LAB, B_WRITE, B_HELP, B_WORDS,
        B_CAT, B_ROW = B_CAT + CATS, B_COUNT = B_ROW + ROWS };
 enum { VIEW_VOICES, VIEW_SONGS };
-enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_LABF, G_COUNT };
+enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_LABF, G_SHOW, G_COUNT };
 struct place { bool set; int anchor, dx, y; };     /* a dragged frame: x from the left edge (anchor 0), the middle (1) or the right edge (2) */
 
 /* the computer's keys (evdev codes: places, not letters) as semitones above the base */
@@ -101,6 +101,7 @@ struct app {
     int drag;                       /* the frame being carried, -1 none */
     int drag_dx, drag_dy;           /* where it was taken hold of */
     bool click_on;                  /* the metronome */
+    bool words, words_place;        /* the card of the words of the song being played */
     bool staff;                     /* the notes on a staff, not falling */
     bool lab;                       /* the Sound Lab card is open */
     struct synth_patch patch, user[SOUNDLAB_SLOTS];
@@ -777,6 +778,9 @@ static void paint_writer(struct app *a);
 static void writer_rect(struct app *a, struct wlcard *c);
 static void lab_rect(struct app *a, struct wlcard *c);
 static void paint_lab(struct app *a);
+static void paint_words(struct app *a);
+static bool words_pointer(struct app *a, uint32_t op, const union lm_arg *args);
+static int words_collect(const struct song *s, int *idx, int max);
 
 static struct rect key_rect(const struct app *a, int note)
 {
@@ -825,8 +829,8 @@ static int panel_max(const struct app *a)
  * flow from the left and wrap to another row. */
 static struct rect lower_default(const struct app *a, int g)
 {
-    static const int order[] = { G_MODE, G_HAND, G_VIEW, G_LABF, G_VOICE, G_SONG, G_TEMPO };
-    static const int width[G_COUNT] = { [G_MODE] = 186, [G_HAND] = 80, [G_VIEW] = 80, [G_LABF] = 140, [G_VOICE] = 140, [G_SONG] = 302, [G_TEMPO] = 176 };
+    static const int order[] = { G_MODE, G_HAND, G_VIEW, G_LABF, G_VOICE, G_SONG, G_TEMPO, G_SHOW };
+    static const int width[G_COUNT] = { [G_MODE] = 186, [G_HAND] = 80, [G_VIEW] = 80, [G_LABF] = 140, [G_SHOW] = 140, [G_VOICE] = 140, [G_SONG] = 302, [G_TEMPO] = 176 };
     struct rect l = lcd_rect(a);
     int bw = a->win.bw, voice = l.x + l.w / 2 - 70;
     if (voice >= 520 && voice + 140 <= bw - 492) {
@@ -835,6 +839,7 @@ static struct rect lower_default(const struct app *a, int g)
         case G_HAND: return (struct rect){ 200, LOW_Y + 8, 80, 68 };
         case G_VIEW: return (struct rect){ 288, LOW_Y + 8, 80, 68 };
         case G_LABF: return (struct rect){ 376, LOW_Y + 8, 140, 68 };
+        case G_SHOW: return (struct rect){ 164, 8, 140, 68 };        /* beside the master knob: there is room to the left of the display */
         case G_VOICE: return (struct rect){ voice, LOW_Y + 8, 140, 68 };
         case G_SONG: return (struct rect){ bw - 488, LOW_Y + 8, 302, 68 };
         default: return (struct rect){ bw - 184, LOW_Y + 8, 176, 68 };
@@ -985,7 +990,7 @@ static struct rect button_rect(const struct app *a, int i)
         return (struct rect){ l.x + 14 + (k / 4) * cw, l.y + 58 + (k % 4) * 22, cw, 21 };
     }
     int g = i >= B_CAT ? G_SOUNDS : i == B_KNOB || i == B_REVERB ? G_MASTER : i == B_DOWN || i == B_UP ? G_OCTAVE : i == B_PREV || i == B_NEXT ? G_VOICE :
-            i >= B_LISTEN && i <= B_PLAY ? G_MODE : i == B_HANDS ? G_HAND : i == B_TEMPO || i == B_CLICK ? G_TEMPO : i == B_STAFF ? G_VIEW : i == B_LAB || i == B_WRITE || i == B_HELP ? G_LABF : G_SONG;
+            i >= B_LISTEN && i <= B_PLAY ? G_MODE : i == B_HANDS ? G_HAND : i == B_TEMPO || i == B_CLICK ? G_TEMPO : i == B_STAFF ? G_VIEW : i == B_LAB || i == B_WRITE ? G_LABF : i == B_HELP || i == B_WORDS ? G_SHOW : G_SONG;
     struct rect f = group_rect(a, g);
     switch (i) {                                    /* inside its frame */
     case B_KNOB: return (struct rect){ f.x + 38, f.y + 12, 68, 68 };
@@ -1003,9 +1008,8 @@ static struct rect button_rect(const struct app *a, int i)
     case B_TEMPO: return (struct rect){ f.x + 8, f.y + 16, 72, 40 };
     case B_CLICK: return (struct rect){ f.x + 84, f.y + 16, 84, 40 };
     case B_STAFF: return (struct rect){ f.x + 8, f.y + 16, 64, 40 };
-    case B_LAB: return (struct rect){ f.x + 8, f.y + 16, 36, 40 };
-    case B_WRITE: return (struct rect){ f.x + 47, f.y + 16, 46, 40 };
-    case B_HELP: return (struct rect){ f.x + 96, f.y + 16, 36, 40 };
+    case B_LAB: case B_WORDS: return (struct rect){ f.x + 8, f.y + 16, 60, 40 };
+    case B_WRITE: case B_HELP: return (struct rect){ f.x + 72, f.y + 16, 60, 40 };
     default: break;
     }
     int k = i - B_CAT;
@@ -1334,7 +1338,10 @@ static const char *const HP_PANEL[] = {
     "",
     "# MODE, HAND, the song buttons, TEMPO",
     "They are for learning songs and have a page of their own (Learning a song). STAFF shows the notes on a staff, STUDIO holds the Sound Lab and the "
-    "note writer.",
+    "note writer. SHOW holds WORDS (the words of the song as it plays) and HELP (this help).",
+    "",
+    "# The words",
+    "WORDS opens a card that floats over the window: the line being sung is large and the words already sung are lit, the next lines follow below it. It works for songs from MIDI files that have words: lyric events (the ones the note writer saves) and karaoke files (.kar and .mid with a @KMIDI KARAOKE FILE mark or a track called Words; / and \\ start a new line). Drag the card by its title; Esc or Close puts it away. A song without words says so. The card cannot be open together with the writer or the Sound Lab.",
     "",
     "# Moving the frames",
     "- Take a frame by its edge, beside the buttons, and drag it. It moves by 8 pixels at a time. Let it go on another frame and the two change places.",
@@ -1989,7 +1996,7 @@ static void paint(struct wlwin *w)
     wlwin_round_fill(w, w->bw / 2 - 24, bar - 4, 48, 4, 2, a->edge_down ? 0xffc0a0u : 0xd9707au);
 
     const char *group_names[G_COUNT] = { "MASTER", "OCTAVE", "SOUND GROUPS", "MODE", "HAND", a->tempo_focus ? "TEMPO" : a->view == VIEW_SONGS ? "SONG" : "VOICE",
-                                         "LESSON", "TEMPO", "NOTES", "STUDIO" };
+                                         "LESSON", "TEMPO", "NOTES", "STUDIO", "SHOW" };
     for (int g = 0; g < G_COUNT; g++)
         frame(w, group_rect(a, g), group_names[g]);
     if (a->drag >= 0) {                                 /* the grid, and where the carried one would land */
@@ -2029,7 +2036,7 @@ static void paint(struct wlwin *w)
     else
         snprintf(tempo_label, sizeof(tempo_label), "%d BPM", a->bpm);
     const char *names[B_CAT - B_PREV] = { "-", "+", "SONG", "LISTEN", "WAIT", "PLAY", l.running ? "PAUSE" : "START", "RESTART", hand_names[l.hands], tempo_label,
-                                          l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B", "METRONOME", "STAFF", "LAB", "WRITE", "HELP" };
+                                          l.loop_a < 0 ? "LOOP" : l.loop_b < 0 ? "LOOP A" : "LOOP A-B", "METRONOME", "STAFF", "LAB", "WRITE", "HELP", "WORDS" };
     for (int i = B_PREV; i < B_CAT; i++) {
         int led = i >= B_LISTEN && i <= B_PLAY ? i == B_LISTEN + l.mode : -1;
         if (i == B_STAFF)
@@ -2040,6 +2047,8 @@ static void paint(struct wlwin *w)
             led = a->writing;
         if (i == B_HELP)
             led = a->helping;
+        if (i == B_WORDS)
+            led = a->words;
         if (i == B_CLICK)                           /* the lamp blinks with the beat */
             led = a->click_on && lm_mono_ms() - a->click_ms < (a->click_first ? 160 : 90);
         bool on = (i == B_TEMPO && a->tempo_focus) || (i == B_START && l.running) || (i == B_LOOP && l.loop_a >= 0) || (i == B_CLICK && a->click_on) || (i == B_SONG && a->view == VIEW_SONGS);
@@ -2092,6 +2101,11 @@ static void paint(struct wlwin *w)
         fprintf(f, "panel %d\n", bar);
         fprintf(f, "lcd view=%d cat=%d voice=%d tempo_focus=%d\n", a->view, a->cat, cur_voice(a), a->tempo_focus);
         fprintf(f, "staff on=%d heads=%d\n", a->staff, a->staff ? a->heads : 0);
+        {
+            const struct song *ws = a->lesson.song;
+            int idx[SONG_MAX_TEXTS], nw = ws ? words_collect(ws, idx, SONG_MAX_TEXTS) : 0;
+            fprintf(f, "words open=%d n=%d\n", a->words, nw);
+        }
         fprintf(f, "helpcard open=%d pill %d %d\n", a->helping, help_pill(a).x + help_pill(a).w / 2, help_pill(a).y + help_pill(a).h / 2);
         if (a->helping) {
             struct wlcard hc;
@@ -2168,6 +2182,8 @@ static void paint(struct wlwin *w)
         paint_lab(a);
     else if (a->writing)
         paint_writer(a);
+    else if (a->words)
+        paint_words(a);
 }
 
 /* ---- input ---- */
@@ -2249,6 +2265,7 @@ static void step(struct app *a, int by)
 
 static void lab_open(struct app *a)
 {
+    a->words = false;
     a->lab = true;
     a->lab_drag = -1;
     a->lab_msg[0] = 0;
@@ -2411,7 +2428,7 @@ static bool draft_path(char *path, size_t n)
 static void write_open(struct app *a)
 {
     a->writing = true;
-    a->lab = false;
+    a->lab = a->words = false;
     staff_write_zoom(zoom_levels[a->w_zoom]);
     a->w_grab = -1;
     a->w_line = a->w_selecting = false;
@@ -3018,6 +3035,136 @@ static bool write_keyboard(struct app *a, uint32_t code, bool down)
     return true;
 }
 
+/* ---- the Words card: the words of the song, the sung ones lit ---- */
+
+#define WORDS_W 620
+#define WORDS_H 262
+
+static void words_rect(struct app *a, struct wlcard *c)
+{
+    c->w = WORDS_W > a->win.bw - 16 ? a->win.bw - 16 : WORDS_W;
+    c->h = WORDS_H > a->win.bh - 16 ? a->win.bh - 16 : WORDS_H;
+    if (a->words_place) {                           /* at first at the top, over the falling notes, not the keys (set while painting) */
+        a->words_place = false;
+        a->win.card_dx = 0;
+        a->win.card_dy = -(a->win.bh - c->h) / 2 + panel_h(a) + 8;
+    }
+    wlcard_center(&a->win, c);
+}
+
+/* the lyrics of a song: their places in song->texts */
+static int words_collect(const struct song *s, int *idx, int max)
+{
+    int n = 0;
+    for (int i = 0; s && i < s->ntexts && n < max; i++)
+        if (s->texts[i].kind == SCORE_LYRIC)
+            idx[n++] = i;
+    return n;
+}
+
+/* where lines start (the index into idx): at a mark of the file, after a long pause, or when the line would not fit */
+static int words_lines(const struct song *s, const int *idx, int n, int maxw, int *start, int max)
+{
+    int lines = 0, space = lm_font_text_width(" ");
+    int32_t prev = 0;
+    double acc = 0;
+    for (int k = 0; k < n && lines < max; k++) {
+        const struct song_text *t = &s->texts[idx[k]];
+        int w = lm_font_text_width(t->s);
+        if (k == 0 || (t->flags & SONG_TEXT_BREAK) || t->ms - prev > 2500 || acc + w > maxw) {
+            start[lines++] = k;
+            acc = 0;
+        }
+        acc += w + (t->flags & SONG_TEXT_JOIN ? 0 : space);
+        prev = t->ms;
+    }
+    return lines;
+}
+
+/* one line of words, in the middle of the card; the sung ones (up to `cur`) are lit */
+static void words_draw_line(struct app *a, const struct wlcard *c, int y, const struct song *s, const int *idx, int k0, int k1, int cur, double scale, bool fit,
+                            uint32_t ink, uint32_t lit)
+{
+    int space = lm_font_text_width(" "), total = 0;
+    for (int k = k0; k < k1; k++)
+        total += lm_font_text_width(s->texts[idx[k]].s) + (s->texts[idx[k]].flags & SONG_TEXT_JOIN ? 0 : space);
+    if (fit && total * scale > c->w - 50)
+        scale = (c->w - 50.0) / total;
+    int x = c->x + (c->w - (int)(total * scale)) / 2;
+    for (int k = k0; k < k1; k++) {
+        const struct song_text *t = &s->texts[idx[k]];
+        wlwin_text_sized(&a->win, x, y, t->s, scale, false, k <= cur ? lit : ink, c->w);
+        x += (int)((lm_font_text_width(t->s) + (t->flags & SONG_TEXT_JOIN ? 0 : space)) * scale);
+    }
+}
+
+static void paint_words(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    struct wlcard c;
+    words_rect(a, &c);
+    w->card_float = true;
+    wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, "Words", lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
+    w->card_float = false;
+    pthread_mutex_lock(&a->lock);
+    const struct song *s = a->lesson.song;
+    double pos = a->lesson.pos;
+    pthread_mutex_unlock(&a->lock);
+    int idx[SONG_MAX_TEXTS], start[SONG_MAX_TEXTS], n = s ? words_collect(s, idx, SONG_MAX_TEXTS) : 0;
+    if (!n) {
+        const char *msg = s ? "This song has no words" : "Choose a song: its words show here as it plays";
+        wlwin_text(w, c.x + (c.w - lm_font_text_width(msg)) / 2, c.y + c.h / 2 - 8, msg, 1, lm_theme.text_dim, c.w);
+    } else {
+        int lines = words_lines(s, idx, n, c.w - 60, start, SONG_MAX_TEXTS), cur = -1;
+        for (int k = 0; k < n; k++)
+            if (s->texts[idx[k]].ms <= pos + 60)
+                cur = k;
+        int line = 0;
+        for (int l = 0; l < lines; l++)
+            if (start[l] <= (cur < 0 ? 0 : cur))
+                line = l;
+        static const int rows[4][3] = { { -1, 46, 100 }, { 0, 76, 200 }, { 1, 134, 100 }, { 2, 168, 100 } };      /* line offset, y, size percent */
+        for (int r = 0; r < 4; r++) {
+            int l = line + rows[r][0];
+            if (l < 0 || l >= lines)
+                continue;
+            int k1 = l + 1 < lines ? start[l + 1] : n;
+            words_draw_line(a, &c, c.y + rows[r][1], s, idx, start[l], k1, rows[r][0] == 0 ? cur : rows[r][0] < 0 ? n : -1, rows[r][2] / 100.0, rows[r][0] == 0,
+                            rows[r][0] == 0 ? lm_theme.text_bright : lm_theme.text_dim, lm_theme.accent);
+        }
+    }
+    wlwin_round_fill(w, c.x + c.w - 104, c.y + c.h - 34, 88, 22, 6, lm_theme.field);
+    wlwin_text(w, c.x + c.w - 104 + (88 - lm_font_text_width("Close")) / 2, c.y + c.h - 34 + (22 - LM_FONT_H) / 2, "Close", 1, lm_theme.text_soft, 88);
+}
+
+static bool words_pointer(struct app *a, uint32_t op, const union lm_arg *args)
+{
+    struct wlcard c;
+    words_rect(a, &c);
+    bool over = wlcard_over(&a->win, &c, (int)a->px, (int)a->py);
+    if (op == LM_WL_POINTER_EVT_MOTION)
+        return wlcard_drag_motion(&a->win, &c, a->px, a->py) || over;
+    if (op == LM_WL_POINTER_EVT_AXIS)
+        return over;
+    if (op != LM_WL_POINTER_EVT_BUTTON)
+        return false;
+    if (args[3].u != 1) {
+        wlcard_drag_release(&a->win);
+        return over;
+    }
+    if (!over)
+        return false;
+    if (args[2].u == 0x110) {
+        if (a->px >= c.x + c.w - 104 && a->px < c.x + c.w - 16 && a->py >= c.y + c.h - 34 && a->py < c.y + c.h - 12) {
+            a->words = false;
+            a->win.redraw = true;
+        } else {
+            wlcard_drag_press(&a->win, &c, a->px, a->py);
+        }
+    }
+    return true;
+}
+
 static void command(struct app *a, int b)
 {
     a->note_msg[0] = 0;
@@ -3062,6 +3209,17 @@ static void command(struct app *a, int b)
     }
     if (b == B_HELP) {
         help_open(a);
+        return;
+    }
+    if (b == B_WORDS) {
+        if (a->words) {
+            a->words = false;
+        } else {
+            if (a->writing)
+                write_close(a);
+            a->lab = false;
+            a->words = a->words_place = true;
+        }
         return;
     }
     if (b == B_WRITE) {
@@ -3174,7 +3332,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             return;
         }
     }
-    if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 0x110 && !args[3].u && a->mouse_down && (a->writing || a->lab || a->helping)) {
+    if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 0x110 && !args[3].u && a->mouse_down && (a->writing || a->lab || a->helping || a->words)) {
         a->mouse_down = false;                      /* a press that opened a card: its release lands on the card, and must still end the press */
         mouse_to(a, -1);
     }
@@ -3189,6 +3347,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (a->lab && op != LM_WL_POINTER_EVT_LEAVE && lab_pointer(a, op, args))
         return;
     if (a->writing && op != LM_WL_POINTER_EVT_LEAVE && write_pointer(a, op, args))
+        return;
+    if (a->words && op != LM_WL_POINTER_EVT_LEAVE && words_pointer(a, op, args))
         return;
     int hover = -1;
     for (int i = 0; i < B_COUNT && op != LM_WL_POINTER_EVT_LEAVE; i++)
@@ -3321,6 +3481,11 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     }
     if (a->writing && write_keyboard(a, code, down))
         return;
+    if (a->words && down && code == 1) {            /* Esc */
+        a->words = false;
+        w->redraw = true;
+        return;
+    }
     if (a->lab && down && code == 1) {              /* Esc */
         a->lab = false;
         w->redraw = true;
@@ -3525,6 +3690,36 @@ static int selftest(void)
         score_free(&s);
         if (!ok) {
             printf("words and chords wrong\n");
+            return 1;
+        }
+    }
+    {                                               /* a karaoke file: the text events are the words, / and \\ start lines, spaces end words */
+        uint8_t b[256] = { 'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 'M', 'T', 'r', 'k', 0, 0, 0, 0 };
+        size_t n = 22;
+        static const char *const texts[] = { "@KMIDI KARAOKE FILE", NULL, "\\Hel", "lo ", NULL, "/wor", "ld" };
+        for (size_t i = 0; i < sizeof(texts) / sizeof(texts[0]); i++) {
+            if (!texts[i]) {                                        /* a note on, or off */
+                static const uint8_t on[] = { 0, 0x90, 60, 100 }, off[] = { 96, 0x80, 60, 0 };
+                memcpy(b + n, i == 1 ? on : off, 4);
+                n += 4;
+                continue;
+            }
+            b[n++] = 0, b[n++] = 0xff, b[n++] = 1, b[n++] = (uint8_t)strlen(texts[i]);
+            memcpy(b + n, texts[i], strlen(texts[i]));
+            n += strlen(texts[i]);
+        }
+        memcpy(b + n, "\0\xff\x2f\0", 4);
+        n += 4;
+        b[21] = (uint8_t)(n - 22);
+        struct song k;
+        char err[64];
+        bool ok = song_midi_parse(b, n, &k, err, sizeof(err)) && k.ntexts == 4 && !strcmp(k.texts[0].s, "Hel") && (k.texts[0].flags & SONG_TEXT_BREAK) &&
+                  (k.texts[0].flags & SONG_TEXT_JOIN) && !strcmp(k.texts[1].s, "lo") && !(k.texts[1].flags & SONG_TEXT_JOIN) && (k.texts[2].flags & SONG_TEXT_BREAK) &&
+                  !strcmp(k.texts[3].s, "ld");
+        if (ok)
+            song_free(&k);
+        if (!ok) {
+            printf("karaoke words wrong\n");
             return 1;
         }
     }
@@ -3798,7 +3993,7 @@ static int selftest(void)
     {                                               /* a saved place under the display must not stop the others from being carried */
         static struct app t;
         t.win.bw = 1920, t.win.bh = 1000, t.drag = -1;
-        t.place[G_MODE] = (struct place){ true, 0, 160, 8 };
+        t.place[G_MODE] = (struct place){ true, 0, 160, 88 };
         t.place[G_VOICE] = (struct place){ true, 1, 176, 80 };
         struct place np[G_COUNT];
         CHECK(group_rect(&t, G_MODE).x == 160 && group_rect(&t, G_VOICE).x == group_default(&t, G_VOICE).x);

@@ -465,7 +465,9 @@ bool score_from_song(struct score *s, const struct song *in)
         int32_t tick = (int32_t)((tick_of(in, in->texts[i].ms, beat) + 6) / 12) * 12;
         if (in->texts[i].kind == SCORE_CHORD)
             tick = tick / score_bar(s) * score_bar(s);
-        text_add(s, tick < 0 ? 0 : tick, in->texts[i].kind, in->texts[i].s, strlen(in->texts[i].s));
+        char word[24];
+        snprintf(word, sizeof(word), "%s%s", in->texts[i].s, in->texts[i].kind == SCORE_LYRIC && (in->texts[i].flags & SONG_TEXT_JOIN) ? "-" : "");
+        text_add(s, tick < 0 ? 0 : tick, in->texts[i].kind, word, strlen(word));
     }
     return s->count > 0;
 }

@@ -14,7 +14,7 @@ enum { HAND_RIGHT, HAND_LEFT, HAND_PEDAL };         /* (the pedal staff, a third
 #define SONG_DRUMS 128                  /* prog of a note on the drum channel: not for the person to play, not drawn, only heard */
 #define SONG_OWN 255                    /* prog: no sound of its own: the one chosen on the keyboard */
 /* milliseconds at the song's own tempo; prog: the General MIDI program of its channel; col: which of the sounds it is, 0 .. 7, for its colour */
-struct song_note { int32_t start, dur; uint8_t note, vel, hand, prog, col; int8_t pan; };       /* pan: -100 (left) .. 100 (right), 0 as the sound has it */
+struct song_note { int32_t start, dur; uint8_t note, vel, hand, prog, col; int8_t pan; uint8_t ch, vol, pedal; };       /* pan: -100 (left) .. 100 (right), 0 as the sound has it; ch: the MIDI channel of a file (0 .. 15); vol: the channel's volume per cent, 0 when the file says none; pedal: the pedal track of a file (its hand is the left) */
 /* the colour of a note on the staff and the falling notes: the first sound has the hand's, the others one each */
 static inline uint32_t song_colour(int col, int hand)
 {
@@ -26,7 +26,7 @@ static inline uint32_t song_colour(int col, int hand)
     return hand ? 0x17653au : 0x2f6fe0u;                /* the left hand: dark green; the right: a lighter blue */
 }
 
-struct song_beat { int32_t ms; uint8_t first, per; };     /* a beat: is it the first of its bar, how many the bar has */
+struct song_beat { int32_t ms; uint8_t first, per, den; };     /* a beat: is it the first of its bar, how many the bar has, and what a beat is (4 a quarter, 8 an eighth; 0: the song's unit) */
 
 #define SONG_MAX_TEXTS 512
 #define SONG_TEXT_BREAK 1                /* a lyric that starts a new line (karaoke files mark it with / or \) */

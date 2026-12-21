@@ -1080,7 +1080,7 @@ bool score_to_song(const struct score *s, const char *title, struct song *out)
                 int32_t start = (int32_t)(base + score_ms(s, pn[q].tick) - from_ms), dur = (int32_t)(score_ms(s, end) - score_ms(s, pn[q].tick));
                 start = start < 0 ? 0 : start;
                 out->notes[k++] = (struct song_note){ start, dur, pn[q].note, (uint8_t)(pn[q].vel * s->vol[n->part % SCORE_PARTS] / 100 < 1 ? 1 : pn[q].vel * s->vol[n->part % SCORE_PARTS] / 100), n->hand == HAND_PEDAL ? HAND_LEFT : n->hand,
-                                                     score_prog_at(s, n->part, pn[q].tick) == SCORE_DRUMS ? SONG_DRUMS : (uint8_t)score_prog_at(s, n->part, pn[q].tick), n->part % SCORE_PARTS, s->pan[n->part % SCORE_PARTS] };
+                                                     score_prog_at(s, n->part, pn[q].tick) == SCORE_DRUMS ? SONG_DRUMS : (uint8_t)score_prog_at(s, n->part, pn[q].tick), n->part % SCORE_PARTS, s->pan[n->part % SCORE_PARTS], 0, 0, 0 };
                 out->length = start + dur > out->length ? start + dur : out->length;
             }
             used[n->part % SCORE_PARTS] = true;
@@ -1089,7 +1089,7 @@ bool score_to_song(const struct score *s, const char *title, struct song *out)
             int m = score_meter_at(s, bar), beat = SCORE_PPQ * 4 / score_meters[m].den, per = score_meters[m].num;
             int32_t next = score_bar_next(s, bar);
             for (int32_t t = bar, q = 0; t < next && t < runs[r].to && nb < beats; t += beat, q++)
-                out->beats[nb++] = (struct song_beat){ (int32_t)(base + score_ms(s, t) - from_ms), q == 0, (uint8_t)per };
+                out->beats[nb++] = (struct song_beat){ (int32_t)(base + score_ms(s, t) - from_ms), q == 0, (uint8_t)per, (uint8_t)score_meters[m].den };
         }
         base += score_ms(s, runs[r].to) - from_ms;
     }
@@ -1114,22 +1114,32 @@ bool score_to_song(const struct score *s, const char *title, struct song *out)
 }
 
 /* where `ms` of a song lies, in ticks: by its beats */
-static double tick_of(const struct song *s, int32_t ms, int beat)
+static int beat_den(const struct song *s, int k)
 {
-    if (s->nbeats < 2)
+    int d = s->beats[k].den ? s->beats[k].den : s->unit;
+    return d == 8 ? 8 : d == 2 ? 2 : 4;
+}
+
+/* `bt` holds the tick of every beat of the song (a beat of an eighth is half as long as one of a quarter) */
+static double tick_of(const struct song *s, const double *bt, int32_t ms)
+{
+    if (s->nbeats < 2 || !bt)
         return ms * (double)SCORE_PPQ / 500.0;
     int k = 0;
     while (k + 2 < s->nbeats && s->beats[k + 1].ms <= ms)
         k++;
     double len = s->beats[k + 1].ms - s->beats[k].ms;
-    return (k + (ms - s->beats[k].ms) / (len > 0 ? len : 500)) * beat;
+    return bt[k] + (ms - s->beats[k].ms) / (len > 0 ? len : 500) * (bt[k + 1] - bt[k]);
 }
 
 bool score_from_song(struct score *s, const struct song *in)
 {
     if (!in || !in->n)
         return false;
-    int per = in->nbeats ? in->beats[0].per : 4, den = in->unit == 8 ? 8 : 4;
+    int per = in->nbeats ? in->beats[0].per : 4, den = in->nbeats ? beat_den(in, 0) : 4;
+    double *bt = in->nbeats > 1 ? malloc((size_t)in->nbeats * sizeof(*bt)) : NULL;
+    for (int k = 0; bt && k < in->nbeats; k++)
+        bt[k] = k ? bt[k - 1] + SCORE_PPQ * 4.0 / beat_den(in, k - 1) : 0;
     s->meter = 0;
     s->ntext = 0;
     for (int i = 0; i < SCORE_METERS; i++)
@@ -1141,15 +1151,23 @@ bool score_from_song(struct score *s, const struct song *in)
         s->bpm = ms > 0 ? (int)(60000.0 * beat / SCORE_PPQ / ms + 0.5) : 100;
     }
     s->bpm = s->bpm < 30 ? 30 : s->bpm > 260 ? 260 : s->bpm;
+    int meter0 = s->meter, bpm0 = s->bpm;
     score_clear(s);
-    int part_of[129], nparts = 0;                               /* each sound of a file with several is a part of its own (the first eight) */
+    s->meter = meter0;                                          /* (what a file starts with) */
+    s->bpm = bpm0;
+    /* a file with several sounds: each channel is a part of its own (the first eight; a channel that changes its sound gets sound changes) */
+    int part_of[16], nparts = 0;
     memset(part_of, -1, sizeof(part_of));
+    uint8_t cur[SCORE_PARTS] = { 0 };
     if (in->multi)
-        for (int i = 0; i < in->n; i++)
-            if (in->notes[i].prog < 128 && part_of[in->notes[i].prog] < 0 && nparts < SCORE_PARTS) {
-                part_of[in->notes[i].prog] = nparts;
-                s->prog[nparts++] = in->notes[i].prog;
+        for (int i = 0; i < in->n; i++) {
+            const struct song_note *n = &in->notes[i];
+            if (n->prog < 128 && part_of[n->ch & 15] < 0 && nparts < SCORE_PARTS) {
+                part_of[n->ch & 15] = nparts;
+                cur[nparts] = s->prog[nparts] = n->prog;
+                nparts++;
             }
+        }
     int drum_part = -1;                                         /* the drums of the file: a part of their own */
     for (int i = 0; i < in->n && drum_part < 0; i++)
         if (in->notes[i].prog == SONG_DRUMS) {
@@ -1160,11 +1178,12 @@ bool score_from_song(struct score *s, const struct song *in)
                 drum_part = -2;
         }
     s->key = in->key < -7 ? -7 : in->key > 7 ? 7 : in->key;                      /* (a key signature of the file) */
+    bool placed[SCORE_PARTS] = { false };                       /* volume and place of a part: those of its first note */
     for (int i = 0; i < in->n && s->count < SCORE_MAX; i++) {
         const struct song_note *n = &in->notes[i];
         if (n->prog == SONG_DRUMS && drum_part < 0)
             continue;
-        double a = tick_of(in, n->start, beat), b = tick_of(in, n->start + n->dur, beat);
+        double a = tick_of(in, bt, n->start), b = tick_of(in, bt, n->start + n->dur);
         int32_t tick = (int32_t)((a + 6) / 12) * 12;
         int len = (int)((b - a + 6) / 12) * 12;
         int keep_vel = s->vel, keep_art = s->art, keep_voice = s->voice;
@@ -1173,21 +1192,52 @@ bool score_from_song(struct score *s, const struct song *in)
         s->art = 0;
         s->voice = 0;
         int keep_part = s->part;
-        s->part = n->prog == SONG_DRUMS ? drum_part : in->multi && n->prog < 128 && part_of[n->prog] >= 0 ? part_of[n->prog] : in->multi && nparts ? nparts - 1 : 0;
-        score_add(s, tick < 0 ? 0 : tick, len < 12 ? 12 : len > 30000 ? 30000 : len, n->note, n->hand, s->key < 0 && black[n->note % 12]);
+        s->part = n->prog == SONG_DRUMS ? drum_part : in->multi && n->prog < 128 && part_of[n->ch & 15] >= 0 ? part_of[n->ch & 15] : in->multi && nparts ? nparts - 1 : 0;
+        int part = s->part;
+        if (part >= 0 && part < SCORE_PARTS && !placed[part]) {
+            placed[part] = true;
+            if (n->vol)
+                s->vol[part] = n->vol > 100 ? 100 : n->vol;
+            s->pan[part] = n->pan;
+        }
+        if (in->multi && n->prog < 128 && part >= 0 && part < SCORE_PARTS && part_of[n->ch & 15] == part && cur[part] != n->prog) {
+            cur[part] = n->prog;                                /* the channel changes its sound here */
+            score_prog_set_at(s, part, tick < 1 ? 1 : tick, n->prog);
+        }
+        score_add(s, tick < 0 ? 0 : tick, len < 12 ? 12 : len > 30000 ? 30000 : len, n->note, n->pedal ? HAND_PEDAL : n->hand, s->key < 0 && black[n->note % 12]);
         s->part = keep_part;
         s->vel = keep_vel;
         s->art = keep_art;
         s->voice = keep_voice;
     }
+    if (in->nbeats > 1 && bt) {                                 /* changes of the time signature and the tempo: at the start of a bar, what its beats say */
+        int cm = s->meter, cb = s->bpm;
+        for (int k = 1; k + 1 < in->nbeats; k++) {
+            if (!in->beats[k].first)
+                continue;
+            int d = beat_den(in, k), m = -1;
+            for (int i = 0; i < SCORE_METERS; i++)
+                if (score_meters[i].num == in->beats[k].per && score_meters[i].den == d)
+                    m = i;
+            int ms = in->beats[k + 1].ms - in->beats[k].ms;
+            int bpm = ms > 0 ? (int)(60000.0 * (4.0 / d) / ms + 0.5) : cb;
+            bpm = bpm < 30 ? 30 : bpm > 260 ? 260 : bpm;
+            int32_t at = (int32_t)(bt[k] + 0.5);
+            if (m >= 0 && m != cm && score_set_meter_at(s, at, m))
+                cm = m;
+            if (abs(bpm - cb) >= 3 && score_set_bpm_at(s, at, bpm))
+                cb = bpm;
+        }
+    }
     for (int i = 0; i < in->ntexts; i++) {                      /* the words and chords of the file, on the same grid as the notes */
-        int32_t tick = (int32_t)((tick_of(in, in->texts[i].ms, beat) + 6) / 12) * 12;
+        int32_t tick = (int32_t)((tick_of(in, bt, in->texts[i].ms) + 6) / 12) * 12;
         if (in->texts[i].kind == SCORE_CHORD)
             tick = score_bar_start(s, tick);
         char word[24];
         snprintf(word, sizeof(word), "%s%s", in->texts[i].s, in->texts[i].kind == SCORE_LYRIC && (in->texts[i].flags & SONG_TEXT_JOIN) ? "-" : "");
         text_add(s, tick < 0 ? 0 : tick, in->texts[i].kind, word, strlen(word));
     }
+    free(bt);
     return s->count > 0;
 }
 

@@ -1608,7 +1608,7 @@ static const char *const HP_WRITE[] = {
     "- The left button on a note takes it up: pull it up or down for another pitch (each one is heard) and sideways to move it in time (a sixteenth at a time), and let go; a click that moves nothing selects the note (and what starts with it), then DELETE, SEMI UP, SLUR and the rest work on it; with Ctrl pull its end for another length; with notes selected a pull on one of them carries them all. The right button on a note takes it away.",
     "",
     "# The tools",
-    "|PART and its sound|A piece can have up to eight parts, each with a sound of its own and a colour (the first keeps the colours of the hands). PART n picks the part the next notes are written in; with notes selected they move to it. The arrows beside the sound's name choose its sound: the keyboard's own, or one of the 128 of General MIDI. A part with a sound is heard with it when BAND is on and a SoundFont is there, and the MIDI file keeps it (one channel for each part, with its program), so the sounds and colours come back when the file is opened.",
+    "|PART and its sound|A piece can have up to eight parts, each with a sound of its own and a colour (the first keeps the colours of the hands). PART n picks the part the next notes are written in; with notes selected they move to it. The arrows beside the sound's name choose its sound: the keyboard's own, or one of the 128 of General MIDI. A part with a sound is heard with it when BAND is on and a SoundFont is there, and the MIDI file keeps it (one channel for each part, with its program), so the sounds and colours come back when the file is opened. An opened file also brings back each channel's volume and pan, its changes of sound (as sound changes), the changes of meter and tempo at bar lines (a tempo that moves inside a bar is rounded to the bar), the pedal track and the drums.",
     "|VOICE|Up to four parts in one hand: write the upper one as VOICE 1 (stems up), then press VOICE - the blue line goes back to the start of the bar - and write VOICE 2 (stems down); VOICE 3 and 4 are one more of each (a head that meets another one is moved aside; no rests are drawn for the third and fourth). With notes selected VOICE moves them to the next voice. A MIDI file does not keep the voices.",
     "|REC and SNAP|REC records what you play on the computer keys, the mouse keyboard or a MIDI keyboard: a bar of clicks at the tempo of the METER row (set it first), then every note goes on the staff from the blue line, in time. SNAP is the grid the starts and ends are rounded to (1/4, 1/8, 1/16 or 1/8 triplets); choose a coarse one if you play loosely. PLAY (it reads STOP) or REC ends it and one UNDO takes the whole take back.",
     "|TEXT|Words and chord names. Type them in the TEXT field: LYRICS puts the words under the notes of the right hand from the blue line, one to each place a note starts (a dash at the end of a word is a syllable that goes on, _ skips a note); CHORDS puts the names over the bars, one to a bar (C Am F G7). NO TEXT takes away those of the selection, or all. They are kept in the saved MIDI file (lyric events, and chords as text events starting with chord:) and in the XML, but moving, cutting or pasting notes does not move them.",
@@ -4580,6 +4580,56 @@ static int selftest(void)
         score_free(&s2);
         if (!ok) {
             printf("parts wrong\n");
+            return 1;
+        }
+    }
+    {                                               /* a MIDI file written from a score comes back with its volumes, places, sound changes, meter and tempo changes, pedal and drums */
+        struct score s, s2;
+        struct song back;
+        char err[96], mid[] = "/tmp/synth-back-XXXXXX";
+        int md = mkstemp(mid);
+        bool ok = md >= 0 && score_init(&s) && score_init(&s2);
+        if (ok) {
+            score_add(&s, 0, 96, 72, HAND_RIGHT, false);
+            s.part = 1;
+            s.prog[1] = 73;
+            s.vol[1] = 80;
+            s.pan[1] = -50;
+            score_add(&s, 0, 96, 48, HAND_LEFT, false);
+            score_add(&s, 384, 96, 50, HAND_LEFT, false);
+            score_prog_set_at(&s, 1, 384, 19);
+            score_add(&s, 192, 96, 36, HAND_PEDAL, false);
+            s.part = 3;
+            s.prog[3] = SCORE_DRUMS;
+            score_add(&s, 192, 48, 38, HAND_RIGHT, false);
+            s.part = 0;
+            score_add(&s, 192, 96, 74, HAND_RIGHT, false);
+            score_add(&s, 384, 96, 76, HAND_RIGHT, false);
+            score_add(&s, 528, 96, 77, HAND_RIGHT, false);
+            ok = score_set_bpm_at(&s, 192, 140) && score_set_meter_at(&s, 384, 1);
+            ok = ok && score_save(&s, mid) && song_midi_load(mid, &back, err, sizeof(err)) && score_from_song(&s2, &back);
+            int pt = -1, drum = -1, pedal = 0;
+            for (int i = 0; ok && i < s2.count; i++) {
+                pt = s2.n[i].note == 48 ? s2.n[i].part : pt;
+                drum = s2.n[i].note == 38 ? s2.n[i].part : drum;
+                pedal += s2.n[i].hand == HAND_PEDAL && s2.n[i].note == 36;
+            }
+            ok = ok && pt >= 0 && drum >= 0 && s2.prog[pt] == 73 && s2.vol[pt] == 80 && s2.pan[pt] == -50 && s2.prog[drum] == SCORE_DRUMS && pedal == 1 &&
+                 s2.npch == 1 && s2.pch[0].part == pt && s2.pch[0].prog == 19 && s2.pch[0].tick == 384 &&
+                 score_meter_at(&s2, 384) == 1 && score_meter_at(&s2, 0) == 0 && score_bpm_at(&s2, 0) == 100 && score_bpm_at(&s2, 192) == 140;
+            if (!ok)
+                printf("midi back: pt=%d drum=%d pedal=%d vol=%d pan=%d npch=%d meter=%d bpm=%d/%d count=%d\n", pt, drum, pedal, pt >= 0 ? s2.vol[pt] : -1,
+                       pt >= 0 ? s2.pan[pt] : -1, s2.npch, score_meter_at(&s2, 384), score_bpm_at(&s2, 0), score_bpm_at(&s2, 192), s2.count);
+            song_free(&back);
+        }
+        if (md >= 0) {
+            close(md);
+            unlink(mid);
+        }
+        score_free(&s);
+        score_free(&s2);
+        if (!ok) {
+            printf("midi back wrong\n");
             return 1;
         }
     }

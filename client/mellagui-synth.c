@@ -112,6 +112,7 @@ struct app {
     bool writing;                   /* notes are being written: the staff takes them, the tools float */
     struct score score;             /* (with the lock held: keys of a MIDI keyboard come on the audio thread) */
     int w_len, w_dot, w_acc, w_hand;            /* the tools */
+    int64_t w_hover_ms;                         /* when the pointer came onto the card's button: the tooltip waits */
     int w_scroll, w_grab, w_hover, w_mode, w_zoom, w_stretch;      /* w_zoom: an index of zoom_levels; w_stretch: 1 + the note whose end is being pulled */      /* w_mode: the lesson's mode before */
     int32_t w_seen;                             /* the cursor last scrolled to */
     bool helping;                               /* the help card is open */
@@ -1404,6 +1405,7 @@ static const char *const HP_WRITE[] = {
     "- The right button on a note takes it away.",
     "",
     "# The tools",
+    "|VOICE|Two parts in one hand (a melody over a held note): write the upper one as VOICE 1 (stems up), then press VOICE 2 - the blue line goes back to the start of the bar - and write the lower one (stems down). With notes selected VOICE moves them to the other voice.",
     "|LENGTH|1, 1/2, 1/4, 1/8, 1/16 and DOT (a dot makes the note half as long again). TRIPLET makes the next notes triplet notes: three of them take the time of two, and a 3 is drawn over them. Long notes that cross a bar line are shown as tied notes.",
     "|REST|Leaves a gap as long as the chosen length. Gaps are drawn as rests.",
     "|PITCH|NATURAL, SHARP or FLAT for the next note you click on the staff.",
@@ -1458,7 +1460,7 @@ static const char *const HP_SAVE[] = {
     "What is on the staff is kept for you when you close the card or the program and is there again the next time. You do not need to save to keep it.",
     "",
     "# Not there yet",
-    "- Several voices in one hand, repeat signs, and a change of meter or tempo inside a piece.",
+    "- Repeat signs, and a change of meter or tempo inside a piece. Only two voices a hand, and a MIDI file does not keep them (it plays, but the voices are one).",
     "- A MIDI file knows nothing of spelling, triplets or marks. When one is opened its key signature and strengths are read and the flats follow the key, but a staccato shows as a short note and a triplet as sixteenths.",
     "- Nothing is printed: use XML and a notation program for that.",
 };
@@ -2040,14 +2042,14 @@ static void paint(struct wlwin *w)
                 fprintf(f, "%s %d %d\n", at[i].name, x, y);
             }
         }
-        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d zoom=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, a->score.meter, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->w_name);
+        fprintf(f, "write on=%d notes=%d cursor=%d len=%d meter=%d key=%d vel=%d art=%d voice=%d zoom=%d name=%s\n", a->writing, a->score.count, a->score.cursor, a->w_len, a->score.meter, a->score.key, a->score.vel, a->score.art, a->score.voice, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->w_name);
         if (a->writing) {
             struct wlcard c;
             writer_rect(a, &c);
             static const struct { const char *name; int id; } at[] = { { "wname", WR_NAME }, { "wsave", WR_SAVE }, { "wrest", WR_REST }, { "wundo", WR_UNDO },
-                                                                       { "wlen8", WR_LEN8 }, { "wclose", WR_CLOSE },
+                                                                       { "wlen8", WR_LEN8 }, { "wlen4", WR_LEN4 }, { "wlen2", WR_LEN2 }, { "wclose", WR_CLOSE },
                                                                        { "wredo", WR_REDO },
-                                                                       { "wup", WR_UP }, { "wtrip", WR_TRIP }, { "wstacc", WR_STACC }, { "waccent", WR_ACCENT }, { "wzoomin", WR_ZOOMIN }, { "wzoomout", WR_ZOOMOUT }, { "wxml", WR_XML }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
+                                                                       { "wup", WR_UP }, { "wvoice", WR_VOICE }, { "wtrip", WR_TRIP }, { "wstacc", WR_STACC }, { "waccent", WR_ACCENT }, { "wzoomin", WR_ZOOMIN }, { "wzoomout", WR_ZOOMOUT }, { "wxml", WR_XML }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL } };
             for (int i = 0; i < (int)(sizeof(at) / sizeof(at[0])); i++) {
                 int x, y;
                 writer_place(&c, at[i].id, &x, &y);
@@ -2309,12 +2311,12 @@ static void paint_writer(struct app *a)
     pthread_mutex_lock(&a->lock);
     const struct score_meter m = score_meters[a->score.meter];
     struct writer_view v = { a->w_len, a->w_dot, a->w_acc, a->w_hand, m.num, m.den, a->score.bpm, a->score.count,
-                             a->score.cursor / score_bar(&a->score) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->w_playing, a->w_naming, a->w_name, a->w_msg };
+                             a->score.cursor / score_bar(&a->score) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->w_playing, a->w_naming, a->w_name, a->w_msg };
     pthread_mutex_unlock(&a->lock);
     w->card_float = true;
     wlcard_frame_at(w, &c, c.x, c.y, c.w, c.h, "Write notes", lm_theme.accent, lm_theme.card, lm_theme.text_bright, false);
     w->card_float = false;
-    writer_paint(w, &c, &v, a->w_hover);
+    writer_paint(w, &c, &v, a->w_hover, a->w_hover >= 0 && lm_mono_ms() - a->w_hover_ms >= 600);
 }
 
 static bool draft_path(char *path, size_t n)
@@ -2576,6 +2578,16 @@ static void write_tool(struct app *a, int id)
     case WR_SHARP: a->w_acc = 1; break;
     case WR_FLAT: a->w_acc = -1; break;
     case WR_HAND: a->w_hand = (a->w_hand + 1) % 3; break;
+    case WR_VOICE:
+        s->voice ^= 1;
+        if (sel) {                                          /* the selected notes change voice */
+            score_snapshot(s);
+            score_set_voice(s, from, to, s->voice);
+        } else if (s->voice) {                              /* the second voice is written over the first: back to the start of the bar */
+            int bar = score_bar(s);
+            s->cursor = s->cursor > 0 ? (s->cursor - 1) / bar * bar : 0;
+        }
+        break;
     case WR_REST: score_snapshot(s); s->cursor += write_len(a); break;
     case WR_DELETE:
         score_snapshot(s);
@@ -2702,7 +2714,7 @@ static void write_click(struct app *a, int top, int bottom, bool remove_only)
         int len = write_len(a), grid = write_grid(len);
         int32_t tick = (int32_t)((at < 0 ? 0 : at) + 5) / grid * grid;
         a->w_pitch = true;                                  /* it is written when the button is let go */
-        a->w_ghost = (struct score_note){ tick, (int16_t)len, 0, (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand), 0, 0, 0 };
+        a->w_ghost = (struct score_note){ tick, (int16_t)len, 0, (uint8_t)(a->w_hand ? (a->w_hand == 1 ? HAND_RIGHT : HAND_LEFT) : hand), 0, 0, 0, 0 };
         write_pitch(a, note);
     }
     pthread_mutex_unlock(&a->lock);
@@ -2771,7 +2783,7 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         }
         int hover = over ? writer_at(&c, (int)a->px, (int)a->py) : WR_NONE;
         if (hover != a->w_hover)
-            a->w_hover = hover, a->win.redraw = true;
+            a->w_hover = hover, a->w_hover_ms = lm_mono_ms(), a->win.redraw = true;
         return wlcard_drag_motion(&a->win, &c, a->px, a->py) || over;
     }
     if (op == LM_WL_POINTER_EVT_AXIS) {
@@ -3347,6 +3359,35 @@ static int selftest(void)
             return 1;
         }
     }
+    {                                               /* two voices in one hand: the same pitch at the same tick twice, moved between voices, in the XML */
+        struct score s;
+        if (!score_init(&s))
+            return 1;
+        score_add(&s, 0, 96, 72, HAND_RIGHT, false);
+        s.voice = 1;
+        score_add(&s, 0, 48, 72, HAND_RIGHT, false);
+        score_add(&s, 48, 48, 64, HAND_RIGHT, false);
+        bool ok = s.count == 3 && score_set_voice(&s, 48, 96, 0) == 1 && s.n[2].voice == 0 && score_set_voice(&s, 48, 96, 1) == 1;
+        char xml[] = "/tmp/synth-selftest-XXXXXX";
+        int fd = mkstemp(xml);
+        ok = ok && fd >= 0 && score_save_xml(&s, "V", xml);
+        if (fd >= 0)
+            close(fd);
+        char text[8192] = { 0 };
+        FILE *f = fopen(xml, "r");
+        if (f) {
+            size_t got = fread(text, 1, sizeof(text) - 1, f);
+            text[got] = 0;
+            fclose(f);
+        }
+        unlink(xml);
+        ok = ok && strstr(text, "<voice>1</voice>") && strstr(text, "<voice>3</voice>") && strstr(text, "<backup>");
+        score_free(&s);
+        if (!ok) {
+            printf("two voices wrong\n");
+            return 1;
+        }
+    }
     {                                               /* every page of the help lays out inside its room, at three widths */
         static struct wlhelp h;
         wlhelp_init(&h, HELP, WLHELP_N(HELP));
@@ -3682,7 +3723,10 @@ int main(int argc, char **argv)
         pthread_mutex_lock(&a.lock);
         bool moving = a.lesson.running;
         pthread_mutex_unlock(&a.lock);
-        if (!wlwin_step_fd(&a.win, moving ? 16 : a.lab ? 40 : -1, a.wake[0]))
+        int64_t tip_in = a.writing && a.w_hover >= 0 ? 600 - (lm_mono_ms() - a.w_hover_ms) : -1;
+        if (tip_in <= 0 && tip_in > -100)           /* the tooltip is due: one more picture */
+            a.win.redraw = true;
+        if (!wlwin_step_fd(&a.win, moving ? 16 : a.lab ? 40 : tip_in > 0 ? (int)tip_in : -1, a.wake[0]))
             break;
         if (moving || a.lab)                        /* the wave of the Sound Lab lives */
             a.win.redraw = true;

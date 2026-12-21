@@ -11,7 +11,7 @@
 
 /* ================================================================ Tom and Filip as pictures ================================================================ */
 
-enum { P_SIT, P_STAND, P_WALK, P_JUMP, P_CLIMB, P_ROLL, P_PEEK, P_BRISTLE, P_SWIPE, P_BACK, P_LEAP, P_FALL };
+enum { P_SIT, P_STAND, P_WALK, P_JUMP, P_CLIMB, P_ROLL, P_PEEK, P_BRISTLE, P_SWIPE, P_BACK, P_LEAP, P_FALL, P_RUN };
 #define LEAP_FRAMES 16
 #define WALK_FRAMES 8
 #define CLIMB_FRAMES 4
@@ -146,6 +146,10 @@ static uint32_t *tom_render(int pose, int frame, int face, int size)
     case P_WALK:
         st.stand = st.walk = 1;
         st.dist = 0.34f * (float)frame / WALK_FRAMES;
+        break;
+    case P_RUN:                                         /* the long, flying gait of the cat's run */
+        st.stand = st.walk = st.run = 1;
+        st.dist = 0.34f * 1.78f * (float)frame / WALK_FRAMES;
         break;
     case P_JUMP:
         st.stand = st.stretch = 1;
@@ -422,7 +426,9 @@ static bool solid_ch(char c) { return c == ROOF_TILE || c == ROOF_WALL || c == R
 
 static char cell_at(const struct roof_game *g, int x, int y)
 {
-    return x < 0 || x >= ROOF_COLS || y < 0 || y >= ROOF_ROWS ? ROOF_AIR : g->cell[y][x];
+    if (x < 0 || x >= ROOF_COLS || y < 0 || y >= ROOF_ROWS)
+        return ROOF_AIR;
+    return g->cell[y][x] == ROOF_BLOCK && g->off ? ROOF_AIR : g->cell[y][x];       /* a red block the switch has taken is not there at all */
 }
 
 /* the top and right faces of a block whose front is (x, y, w, h) */
@@ -456,13 +462,8 @@ static void block(const struct pen *p, const struct roof_game *g, int gx, int gy
         fill(p, x, y, c, c, 0x646a75u);
         fill(p, x, y + c / 2, c, 1, 0x3a3e47u);
         fill(p, x + (gy % 2 ? c / 3 : c * 2 / 3), y, 1, c / 2, 0x3a3e47u);
-    } else if (ch == ROOF_BLOCK) {                      /* red while it is there, a blue ghost when the switch has taken it */
-        if (p->off) {
-            fill(p, x, y, c, 1, 0x4a78d8u);
-            fill(p, x, y + c - 1, c, 1, 0x4a78d8u);
-            fill(p, x, y, 1, c, 0x4a78d8u);
-            fill(p, x + c - 1, y, 1, c, 0x4a78d8u);
-        } else {
+    } else if (ch == ROOF_BLOCK) {                      /* red while it is there, nothing at all once the switch has taken it */
+        if (!p->off) {
             depth_faces(p, x, y, c, c, 0xff6b6bu, 0x7a1f2au, top, side);
             fill(p, x, y, c, c, 0xd23c4au);
             fill(p, x + c / 6, y + c / 6, c * 2 / 3, c * 2 / 3, 0xe5606cu);
@@ -535,9 +536,13 @@ static void thing(const struct pen *p, char ch, int gx, int gy, int x, int y, do
         fill(p, x + c / 4, y + c * 2 / 5, c / 2, c / 2, mix(0x7a4a10u, 0xffb540u, 0.5 + 0.2 * sin(time * 5 + gx)));
         break;
     }
-    case ROOF_BOOST: {                                          /* a lightning bolt in a glowing ring, bobbing */
-        int cx = mx - d / 2, cy = y + c / 2 - d / 2 + (int)(sin(time * 4 + gx) * c / 12), r = c * 9 / 20;
-        disc(p, cx, cy, r, 0x3fc7ffu);
+    case ROOF_BOOST:
+    case ROOF_BOOST2:
+    case ROOF_BOOST3: {                                         /* a lightning bolt in a glowing ring, bobbing; the colour and the dots above say how fast */
+        int tier = ch == ROOF_BOOST ? 1 : ch == ROOF_BOOST2 ? 2 : 3;
+        uint32_t ring = tier == 1 ? 0x3fc7ffu : tier == 2 ? 0x6fe35bu : 0xffa13bu;
+        int cx = mx - d / 2, cy = y + c / 2 - d / 2 + (int)(sin(time * 4 + gx) * c / 12), r = c * 2 / 5;
+        disc(p, cx, cy, r, ring);
         disc(p, cx, cy, r - LM_MAX(1, c / 12), 0x0e2a46u);
         int h = r * 3 / 2, half = h / 2, w = LM_MAX(2, c / 5), top = cy - half;
         for (int k = 0; k < half; k++) {                        /* two slanted bars and the step between them */
@@ -546,6 +551,8 @@ static void thing(const struct pen *p, char ch, int gx, int gy, int x, int y, do
             fill(p, cx + r / 5 - off, cy + k, w, 1, 0xffe14bu);
         }
         fill(p, cx - r / 5, cy - 1, r * 3 / 4, 2, 0xffe14bu);
+        for (int i = 0; i < tier; i++)
+            disc(p, cx + (2 * i - tier + 1) * LM_MAX(2, c / 8), y + LM_MAX(2, c / 12) - d / 2, LM_MAX(1, c / 14), ring);
         break;
     }
     case ROOF_BLUE:
@@ -678,6 +685,20 @@ static void scuffle(const struct pen *p, const struct roof_game *g, const struct
     }
 }
 
+/* the dust a boosted Tom kicks up behind him: puffs along the way he came, older ones bigger, higher and paler */
+static void dust(const struct pen *p, const struct roof_game *g, const struct roofart_view *v, int cx, int feet)
+{
+    if (!g->boost || g->x == g->px || g->y != g->py || v->still || g->dead)
+        return;
+    int tier = g->rate - 2, n = 2 + tier * 2, c = p->c, dir = g->x > g->px ? 1 : -1, lift = p->d / 2;
+    for (int k = n - 1; k >= 0; k--) {
+        double age = (k + 1.0) / n;
+        int bx = cx - dir * (int)((0.55 + 0.4 * k) * c), r = LM_MAX(2, (int)(c / 9 + age * c / 3));
+        int by = feet - r / 2 - (int)(age * c * 0.45 + sin(v->time * 7 + k * 1.7) * c / 24);
+        disc(p, bx + lift, by - lift, r, mix(0xd2c2a6u, 0x2a3260u, age * 0.8));
+    }
+}
+
 void roofart_paint(struct wlwin *w, const struct roof_game *g, const struct roofart_view *v)
 {
     int c = v->cell, sc = wlwin_scale(w);
@@ -722,6 +743,7 @@ void roofart_paint(struct wlwin *w, const struct roof_game *g, const struct roof
         return;
     }
     shadow(&p, g, cx, feet, c, g->x, g->y, v->oy);
+    dust(&p, g, v, cx, feet);
     bool on_ladder = cell_at(g, g->x, g->y) == ROOF_LADDER;
     /* A leap goes by steps in the rules (up, up, along, down, down); it is drawn as a parabola through the same beginning and end */
     double leap = -1;
@@ -752,6 +774,10 @@ void roofart_paint(struct wlwin *w, const struct roof_game *g, const struct roof
     } else if ((g->y != g->py && g->x == g->px && (on_ladder || under == ROOF_LADDER)) || (on_ladder && !floor)) {
         pose = P_CLIMB;                                     /* climbing, or holding on half way up */
         frame = ((int)(ty * 2)) % CLIMB_FRAMES;
+    } else if (g->x != g->px && !v->still && g->boost && g->rate >= 4) {
+        pose = P_RUN;                                       /* the faster boosts: a run, the body leaning into it */
+        frame = ((int)(tx * WALK_FRAMES / 3)) % WALK_FRAMES;
+        tilt = (g->rate >= 5 ? 3 : 2) * g->face;
     } else if (g->x != g->px && !v->still) {
         pose = P_WALK;
         frame = ((int)(tx * WALK_FRAMES / 2)) % WALK_FRAMES;

@@ -24420,7 +24420,7 @@ class TestRooftop(DumpedGame, Base):
             time.sleep(0.05)
         self.assertEqual(open(slot).read().split('\n')[4][10], '.')
         ox, oy, c = (int(v) for v in st['grid'].split())
-        self.click_rect(st['lev'][20])                                                       # the name field
+        self.click_rect(st['lev'][22])                                                       # the name field
         for code in (20, 24, 50, 28):                                                        # t o m, Enter
             ctl.tap(code)
         while '@name tom' not in open(slot).read() and time.time() < end + 5:

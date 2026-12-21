@@ -14,13 +14,15 @@
 #define SCORE_UNDO 40
 #define SCORE_METERS 5
 
-struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat; };     /* hand: HAND_RIGHT / HAND_LEFT; flat: written as one */
+struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat, vel; };     /* hand: HAND_RIGHT / HAND_LEFT; flat: written as one; vel: how hard, 1..127 */
 
-struct score_step { struct score_note *n; int count, meter; int32_t cursor; };
+struct score_step { struct score_note *n; int count, meter; int32_t cursor; int key; };
 
 struct score {
     struct score_note *n;               /* by tick */
     int count, meter, bpm;              /* meter: an index of score_meters; bpm: quarters a minute */
+    int key;                            /* the key signature: sharps (+) or flats (-), -7..7 */
+    int vel;                            /* how hard the notes that are written now are struck */
     int32_t cursor;
     struct score_step undo[SCORE_UNDO];
     int undos;
@@ -34,6 +36,16 @@ struct score_clip { struct score_note *n; int count; int32_t span; };       /* w
 
 /* the notes that start in [from, to) up or down by `semis`; their number, or -1 (nothing moved) when one would leave the keyboard */
 int score_move(struct score *s, int32_t from, int32_t to, int semis);
+#define SCORE_PP 33
+#define SCORE_P 49
+#define SCORE_MP 64
+#define SCORE_MF 80
+#define SCORE_F 96
+#define SCORE_FF 112
+int score_dynamic(int vel);                              /* 0..5: the nearest of pp p mp mf f ff */
+extern const char *const score_dynamic_name[6];
+int score_set_vel(struct score *s, int32_t from, int32_t to, int vel);                      /* the notes that start in [from, to); their number */
+const char *score_key_name(int key, char *out, size_t size);                                /* "G major / E minor" */
 int score_copy(const struct score *s, int32_t from, int32_t to, struct score_clip *clip);   /* the notes that start in [from, to); their number */
 void score_erase(struct score *s, int32_t from, int32_t to);                                /* the notes that start in [from, to) go */
 void score_paste(struct score *s, int32_t at, const struct score_clip *clip);               /* in place of what starts in the same stretch */

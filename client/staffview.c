@@ -23,6 +23,17 @@ int staff_step(int note, int *sharp)
     return (note / 12 - 1) * 7 + letter[note % 12];
 }
 
+static int draw_key;                    /* the key signature the notes are written in (the lesson's staff has none) */
+
+int staff_key_alt(int key, int letter)
+{
+    static const int sharps[7] = { 3, 0, 4, 1, 5, 2, 6 }, flats[7] = { 6, 2, 5, 1, 4, 0, 3 };     /* F C G D A E B, and B E A D G C F */
+    for (int i = 0; i < (key < 0 ? -key : key) && i < 7; i++)
+        if ((key > 0 ? sharps[i] : flats[i]) == letter)
+            return key > 0 ? 1 : -1;
+    return 0;
+}
+
 struct page {
     struct wlwin *w;
     int top, bottom;
@@ -73,14 +84,49 @@ static int step_y(const struct page *p, int step, int bass)
     return (bass ? p->bass : p->treble) - (int)((step - (bass ? BASS_LOW : TREBLE_LOW)) * p->s / 2);
 }
 
+/* a sharp, a flat or a natural sign, its middle at x, y */
+static void accidental(const struct page *p, int x, int y, int sign, uint32_t c)
+{
+    if (sign < 0) {
+        static const double b[][2] = { { -0.25, 1.4 }, { -0.25, -0.5 }, { 0.3, 0.0 }, { 0.3, 0.45 }, { -0.25, 0.3 } };
+        stroke(p, x, y, b, 5, 0.14, c);
+    } else if (sign > 0) {
+        static const double v1[2][2] = { { -0.22, -0.9 }, { -0.22, 0.8 } }, v2[2][2] = { { 0.22, -0.8 }, { 0.22, 0.9 } };
+        static const double h1[2][2] = { { -0.45, 0.2 }, { 0.45, 0.45 } }, h2[2][2] = { { -0.45, -0.45 }, { 0.45, -0.2 } };
+        stroke(p, x, y, v1, 2, 0.1, c);
+        stroke(p, x, y, v2, 2, 0.1, c);
+        stroke(p, x, y, h1, 2, 0.18, c);
+        stroke(p, x, y, h2, 2, 0.18, c);
+    } else {
+        static const double v1[2][2] = { { -0.22, -1.0 }, { -0.22, 0.55 } }, v2[2][2] = { { 0.22, -0.55 }, { 0.22, 1.0 } };
+        static const double h1[2][2] = { { -0.22, 0.55 }, { 0.22, 0.35 } }, h2[2][2] = { { -0.22, -0.35 }, { 0.22, -0.55 } };
+        stroke(p, x, y, v1, 2, 0.1, c);
+        stroke(p, x, y, v2, 2, 0.1, c);
+        stroke(p, x, y, h1, 2, 0.18, c);
+        stroke(p, x, y, h2, 2, 0.18, c);
+    }
+}
+
+/* the key signature after the clefs of both staves */
+static void draw_signature(const struct page *p, int key)
+{
+    static const int sharp_at[2][7] = { { 38, 35, 39, 36, 33, 37, 34 }, { 24, 21, 25, 22, 19, 23, 20 } };    /* F C G D A E B: treble, bass */
+    static const int flat_at[2][7] = { { 34, 37, 33, 36, 32, 35, 31 }, { 20, 23, 19, 22, 18, 21, 17 } };     /* B E A D G C F */
+    for (int i = 0; i < (key < 0 ? -key : key) && i < 7; i++)
+        for (int k = 0; k < 2; k++)
+            accidental(p, 24 + (int)((3.2 + 0.75 * i) * p->s), step_y(p, key > 0 ? sharp_at[k][i] : flat_at[k][i], k), key > 0 ? 1 : -1, INK);
+}
+
 /* One note: its head at x, ledger lines, a sharp, stem, flags and dot after its length in quarters (0 = a head only). */
 static void draw_note_ex(const struct page *p, int x, int note, int bass, double quarters, uint32_t c, bool flat, bool nostem)
 {
     int sharp, step = staff_step(note, &sharp), low = bass ? BASS_LOW : TREBLE_LOW;
+    int sign = 0;                                           /* the accidental the note has: -1 flat, 0 natural, +1 sharp */
     if (flat && sharp)
-        step++;
-    else
-        flat = false;
+        step++, sign = -1;
+    else if (sharp)
+        sign = 1;
+    int key_alt = staff_key_alt(draw_key, step % 7);
     if (step > low + 18)                                    /* too far for ledger lines: the other staff */
         bass = 0, low = TREBLE_LOW;
     else if (step < low - 10)
@@ -96,18 +142,8 @@ static void draw_note_ex(const struct page *p, int x, int note, int bass, double
     ellipse(p, x, y, rx, ry, c);
     if (open)
         ellipse(p, x, y, rx * 0.6, ry * 0.55, PAPER);
-    if (flat) {
-        static const double b[][2] = { { -0.25, 1.4 }, { -0.25, -0.5 }, { 0.3, 0.0 }, { 0.3, 0.45 }, { -0.25, 0.3 } };
-        stroke(p, x - 1.45 * s, y, b, 5, 0.14, c);
-    } else if (sharp) {
-        static const double v1[2][2] = { { -0.22, -0.9 }, { -0.22, 0.8 } }, v2[2][2] = { { 0.22, -0.8 }, { 0.22, 0.9 } };
-        static const double h1[2][2] = { { -0.45, 0.2 }, { 0.45, 0.45 } }, h2[2][2] = { { -0.45, -0.45 }, { 0.45, -0.2 } };
-        double sx = x - 1.45 * s;
-        stroke(p, sx, y, v1, 2, 0.1, c);
-        stroke(p, sx, y, v2, 2, 0.1, c);
-        stroke(p, sx, y, h1, 2, 0.18, c);
-        stroke(p, sx, y, h2, 2, 0.18, c);
-    }
+    if (sign != key_alt)
+        accidental(p, x - (int)(1.45 * s), y, sign, c);
     if (dot)
         ellipse(p, x + (int)(1.15 * s), step % 2 == low % 2 ? y - (int)(s / 2) : y, 0.18 * s, 0.18 * s, c);
     if (!stem || nostem)
@@ -163,6 +199,7 @@ static struct page blank_page(struct wlwin *w, int top, int bottom)
 int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, const uint8_t down[128])
 {
     struct page p = blank_page(w, top, bottom);
+    draw_key = 0;
     int now = 24 + (int)(9 * p.s);                          /* the line the notes are played at */
     const struct song *song = l->song;
     int count = 0;
@@ -232,7 +269,7 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
 
 /* ---- writing ---- */
 
-#define LEFT_EDGE 9                     /* in line spaces from 24: where tick 0 is, after the clefs and the time signature */
+#define LEFT_EDGE 11                     /* in line spaces from 24: where tick 0 is, after the clefs and the time signature */
 
 static struct page write_page(struct wlwin *w, int top, int bottom)
 {
@@ -492,6 +529,16 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
     int32_t t_from = (int32_t)((scroll - 2 * p->s) / ppt), t_to = (int32_t)((scroll + w->bw) / ppt);
     static struct seg sg[MAX_SEGS];
     int n = segments(s, t_from - 400, t_to, sg, MAX_SEGS);
+    int prev = -1;                                                  /* the dynamics between the staves, where they change */
+    for (int i = 0, at = -1; i < s->count; i++) {
+        if (s->n[i].tick == at)
+            continue;
+        at = s->n[i].tick;
+        int level = score_dynamic(s->n[i].vel), x = now + (int)(at * ppt) - scroll - (int)(0.4 * p->s);
+        if (level != prev && x >= left && x < w->bw - 40)
+            wlwin_text_sized(w, x, p->treble + (int)(0.3 * p->s), score_dynamic_name[level], p->s / 14.0, true, 0x9a3030u, 40);
+        prev = level;
+    }
     draw_rests(p, s, HAND_RIGHT, now, left, scroll, ppt);
     draw_rests(p, s, HAND_LEFT, now, left, scroll, ppt);
     int gl = score_meters[s->meter].den == 8 ? 72 : 48, runs = 0;
@@ -563,13 +610,16 @@ void staff_write_paint(struct wlwin *w, int top, int bottom, const struct score 
     struct page p = blank_page(w, top, bottom);
     int now = 24 + (int)(LEFT_EDGE * p.s), left = now - (int)p.s;
     double ppt = px_per_tick(&p);
+    draw_key = s->key;
+    draw_signature(&p, s->key);
+    int meter_x = 24 + (int)((3.8 + 0.75 * (s->key < 0 ? -s->key : s->key)) * p.s);
     char num[8], den[8];
     snprintf(num, sizeof(num), "%d", score_meters[s->meter].num);
     snprintf(den, sizeof(den), "%d", score_meters[s->meter].den);
     for (int k = 0; k < 2; k++) {
         int base = k ? p.bass : p.treble;
-        wlwin_text_sized(w, 24 + (int)(3.8 * p.s), base - (int)(4.1 * p.s), num, p.s / 8.0, true, INK, 60);
-        wlwin_text_sized(w, 24 + (int)(3.8 * p.s), base - (int)(2.1 * p.s), den, p.s / 8.0, true, INK, 60);
+        wlwin_text_sized(w, meter_x, base - (int)(4.1 * p.s), num, p.s / 8.0, true, INK, 60);
+        wlwin_text_sized(w, meter_x, base - (int)(2.1 * p.s), den, p.s / 8.0, true, INK, 60);
     }
     int bar = score_bar(s);
     for (int32_t t = 0, nr = 1;; t += bar, nr++) {

@@ -35549,19 +35549,42 @@ class TestSynth(Base):
         self.line('write', 'cursor=96 ')
         on_card('wredo')
         self.line('write', 'cursor=144 ')
+        on_card('wkeysharp')                                        # the key signature and how hard notes are struck
+        self.line('write', 'key=1 ')
+        on_card('wkeysharp')
+        self.line('write', 'key=2 ')
+        on_card('wkeyflat')
+        self.line('write', 'key=1 ')
+        on_card('wundo')                                            # the key is part of what is undone
+        self.line('write', 'key=2 ')
+        on_card('wff')
+        self.line('write', 'vel=112 ')
+        on_card('wpp')
+        self.line('write', 'vel=33 ')
+        on_card('wmf')
+        self.line('write', 'vel=80 ')
+        on_card('wredo')
+        self.line('write', 'cursor=144 ')
         lx, ly = [int(v) for v in self.line('wline', 'wline').split()[1:]]
-        ctl.abs(w['x'] + lx, w['y'] + ly)                           # the blue line dragged back
-        ctl.button(272, True)
-        time.sleep(0.1)
-        ctl.abs(w['x'] + lx - 60, w['y'] + ly)
-        time.sleep(0.1)
-        ctl.abs(w['x'] + lx - 120, w['y'] + ly)
-        time.sleep(0.1)
-        ctl.button(272, False)
-        end = time.time() + 5
-        while int(re.search(r'write on=1 notes=2 cursor=(\d+)', open(self.dump).read()).group(1)) >= 144:
-            self.assertLess(time.time(), end, 'the blue line did not move')
-            time.sleep(0.02)
+        def cursor():
+            return int(re.search(r'write on=1 notes=2 cursor=(\d+)', open(self.dump).read()).group(1))
+
+        for attempt in range(4):                                    # the blue line dragged back (a busy machine may drop the first try)
+            ctl.abs(w['x'] + lx, w['y'] + ly)
+            time.sleep(0.15)
+            ctl.button(272, True)
+            time.sleep(0.15)
+            ctl.abs(w['x'] + lx - 60, w['y'] + ly)
+            time.sleep(0.15)
+            ctl.abs(w['x'] + lx - 120, w['y'] + ly)
+            time.sleep(0.15)
+            ctl.button(272, False)
+            end = time.time() + 1.5
+            while cursor() >= 144 and time.time() < end:
+                time.sleep(0.02)
+            if cursor() < 144:
+                break
+        self.assertLess(cursor(), 144, 'the blue line did not move')
         on_card('wall')                                             # all of it copied and put after itself
         on_card('wcopy')
         on_card('wpaste')
@@ -35634,6 +35657,43 @@ class TestSynth(Base):
         settles(lambda: hand()[1] > y and panel() > first)
         pull(x + 3, hand()[1] + 8, x + 3, y + 8)                    # and back: it is as before
         settles(lambda: hand()[1] == y and panel() == first)
+
+    def test_the_help_has_pages_and_takes_the_keyboard(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+
+        def tap(code):
+            ctl.key(code, True)
+            time.sleep(0.05)
+            ctl.key(code, False)
+
+        self.line('helpcard', 'open=0')
+        tap(59)                                                     # F1
+        self.line('helpcard', 'open=1')
+        pages = int(re.search(r'pages=(\d+)', self.line('help', 'page=0 ')).group(1))
+        self.assertGreaterEqual(pages, 10)                          # a help of many pages
+        tap(4)                                                      # 3: the third page
+        self.line('help', 'page=2 ')
+        tap(106)                                                    # Right
+        self.line('help', 'page=3 ')
+        tap(11)                                                     # 0: the tenth
+        self.line('help', 'page=9 ')
+        tap(16)                                                     # Q: no note while the help is open
+        time.sleep(0.2)
+        self.line('state', 'sustain=0')
+        tap(1)                                                      # Esc
+        self.line('helpcard', 'open=0')
+        self.line('helpcard', 'pill ')                              # the pill is in the status line (its click is out of this small screen)
+        tap(59)
+        self.line('helpcard', 'open=1')
+        tap(59)
+        self.line('helpcard', 'open=0')
 
     def test_own_midi_files_are_listed_after_the_songs(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)

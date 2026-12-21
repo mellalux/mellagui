@@ -15,7 +15,10 @@ struct song_note { int32_t start, dur; uint8_t note, vel, hand; };      /* milli
 
 struct song_beat { int32_t ms; uint8_t first, per; };     /* a beat: is it the first of its bar, how many the bar has */
 
-struct song_text { int32_t ms; uint8_t kind; char s[23]; };     /* a lyric (kind 0) or a chord name (1, written as "chord:Am" in a text event) of a MIDI file */
+#define SONG_MAX_TEXTS 512
+#define SONG_TEXT_BREAK 1                /* a lyric that starts a new line (karaoke files mark it with / or \) */
+#define SONG_TEXT_JOIN 2                 /* a lyric that goes on in the next one: no space between them */
+struct song_text { int32_t ms; uint8_t kind, flags; char s[22]; };   /* a lyric (kind 0) or a chord name (1, written as "chord:Am" in a text event) of a MIDI file */
 
 struct song {
     char title[64];

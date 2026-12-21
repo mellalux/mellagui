@@ -265,8 +265,10 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     struct tempo *tempo = malloc((size_t)max_tempo * sizeof(*tempo));
     int nraw = 0, nt = 0, track_no = 0, nm = 0;
     struct meter meter[64];
-    struct { uint32_t tick; uint8_t kind; char s[23]; } txt[512];
+    struct { uint32_t tick; uint8_t kind, flags, space_before, space_after; char s[22]; } txt[512];
     int ntx = 0;
+    bool kar_header = false;            /* a karaoke file ("@KMIDI KARAOKE FILE" in a text event), or a track called Words: its text events are the words */
+    uint8_t words_track[128] = { 0 };
     uint32_t last_tick = 0;
     uint8_t named[128] = { 0 };     /* 1 + the hand a track's name says */
     size_t at = 8 + (size_t)be(p + 4, 4);
@@ -296,6 +298,10 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                 uint8_t type = p[at++];
                 if (!varlen(p, end, &at, &n) || n > end - at)
                     break;
+                if (type == 0x03 && n == 5 && !memcmp(p + at, "Words", 5))
+                    words_track[track_no] = 1;
+                if (type == 0x01 && n >= 19 && !memcmp(p + at, "@KMIDI KARAOKE FILE", 19))
+                    kar_header = true;
                 if (type == 0x03 && n == 10 && !memcmp(p + at, "Right hand", 10))
                     named[track_no] = 1 + HAND_RIGHT;
                 if (type == 0x03 && n == 9 && !memcmp(p + at, "Left hand", 9))
@@ -304,14 +310,39 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                     tempo[nt++] = (struct tempo){ tick, be(p + at, 3) };
                 if (type == 0x59 && n >= 1)
                     s->key = (int8_t)p[at] < -7 ? -7 : (int8_t)p[at] > 7 ? 7 : (int8_t)p[at];
-                if ((type == 0x05 || (type == 0x01 && n > 6 && !memcmp(p + at, "chord:", 6))) && n && ntx < 512) {
-                    size_t skip = type == 0x01 ? 6 : 0, take = n - skip > 22 ? 22 : n - skip;
-                    while (take && take < n - skip && (p[at + skip + take] & 0xc0) == 0x80)
-                        take--;                 /* not in the middle of a UTF-8 character */
+                bool chord = type == 0x01 && n > 6 && !memcmp(p + at, "chord:", 6);
+                bool word = type == 0x05 || (type == 0x01 && !chord && n && p[at] != '@' && (words_track[track_no] || kar_header));    /* (a karaoke file's text events) */
+                if ((chord || word) && n && ntx < 512) {
+                    size_t skip = chord ? 6 : 0, take = n - skip;
+                    const uint8_t *q = p + at + skip;
+                    txt[ntx].flags = 0;
+                    txt[ntx].space_before = txt[ntx].space_after = 0;
+                    if (word && take && (*q == '/' || *q == '\\')) {          /* a new line or a new paragraph */
+                        txt[ntx].flags |= SONG_TEXT_BREAK;
+                        q++, take--;
+                    }
+                    if (word && take && *q == ' ')
+                        txt[ntx].space_before = 1, q++, take--;
+                    while (word && take && (q[take - 1] == ' ' || q[take - 1] == '\r' || q[take - 1] == '\n')) {
+                        txt[ntx].space_after = q[take - 1] == ' ';
+                        take--;
+                    }
+                    if (word && type == 0x05 && take > 1 && q[take - 1] == '-') {     /* our own way: a dash at the end goes on in the next */
+                        txt[ntx].flags |= SONG_TEXT_JOIN;
+                        take--;
+                    } else if (word && type == 0x05) {
+                        txt[ntx].space_after = 1;
+                    }
+                    if (take > 21) {
+                        take = 21;
+                        while (take && (q[take] & 0xc0) == 0x80)
+                            take--;             /* not in the middle of a UTF-8 character */
+                    }
                     txt[ntx].tick = tick;
-                    txt[ntx].kind = type == 0x01;
+                    txt[ntx].kind = chord;
+                    txt[ntx].flags |= type == 0x01 && word ? 4 : 0;               /* (4: a karaoke syllable: its spaces decide the joins) */
                     memset(txt[ntx].s, 0, sizeof(txt[ntx].s));
-                    memcpy(txt[ntx].s, p + at + skip, take);
+                    memcpy(txt[ntx].s, q, take);
                     if (txt[ntx].s[0])
                         ntx++;
                 }
@@ -393,6 +424,12 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                 continue;
             s->texts[s->ntexts].ms = (int32_t)ms;
             s->texts[s->ntexts].kind = txt[i].kind;
+            s->texts[s->ntexts].flags = txt[i].flags & 3;
+            if ((txt[i].flags & 4) && !txt[i].kind) {   /* a karaoke syllable goes on in the next unless a space is between them */
+                bool next_space = i + 1 < ntx && txt[i + 1].space_before;
+                if (!txt[i].space_after && !next_space && i + 1 < ntx && !(txt[i + 1].flags & SONG_TEXT_BREAK))
+                    s->texts[s->ntexts].flags |= SONG_TEXT_JOIN;
+            }
             memcpy(s->texts[s->ntexts].s, txt[i].s, sizeof(txt[i].s));
             s->ntexts++;
         }

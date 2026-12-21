@@ -7,12 +7,58 @@
 
 const struct score_meter score_meters[SCORE_METERS] = { { 4, 4 }, { 3, 4 }, { 2, 4 }, { 6, 8 }, { 3, 8 } };
 
+int score_prog_at(const struct score *s, int part, int32_t tick)
+{
+    int prog = s->prog[part % SCORE_PARTS];
+    int32_t at = -1;
+    for (int i = 0; i < s->npch; i++)
+        if (s->pch[i].part == part % SCORE_PARTS && s->pch[i].tick <= tick && s->pch[i].tick >= at) {
+            prog = s->pch[i].prog;
+            at = s->pch[i].tick;
+        }
+    return prog;
+}
+
+bool score_prog_clear_at(struct score *s, int part, int32_t tick)
+{
+    for (int i = 0; i < s->npch; i++)
+        if (s->pch[i].part == part && s->pch[i].tick == tick) {
+            memmove(s->pch + i, s->pch + i + 1, (size_t)(s->npch - i - 1) * sizeof(s->pch[0]));
+            s->npch--;
+            return true;
+        }
+    return false;
+}
+
+bool score_prog_set_at(struct score *s, int part, int32_t tick, int prog)
+{
+    part %= SCORE_PARTS;
+    if (tick <= 0) {
+        s->prog[part] = (uint8_t)prog;
+        score_prog_clear_at(s, part, 0);
+        return true;
+    }
+    for (int i = 0; i < s->npch; i++)
+        if (s->pch[i].part == part && s->pch[i].tick == tick) {
+            s->pch[i].prog = (uint8_t)prog;
+            return true;
+        }
+    if (s->npch >= SCORE_PCH)
+        return false;
+    int i = s->npch++;
+    for (; i > 0 && s->pch[i - 1].tick > tick; i--)
+        s->pch[i] = s->pch[i - 1];
+    s->pch[i] = (struct score_pch){ tick, (uint8_t)part, (uint8_t)prog };
+    return true;
+}
+
 bool score_init(struct score *s)
 {
     memset(s, 0, sizeof(*s));
     s->bpm = 100;
     s->vel = SCORE_MF;
     memset(s->prog, SCORE_SAME, sizeof(s->prog));
+    memset(s->vol, 100, sizeof(s->vol));
     s->n = malloc(SCORE_MAX * sizeof(*s->n));
     s->t = malloc(SCORE_TEXT_MAX * sizeof(*s->t));
     return s->n != NULL && s->t != NULL;
@@ -41,15 +87,22 @@ void score_clear(struct score *s)
     s->ntext = 0;
     s->cursor = 0;
     s->key = 0;
-    s->nchg = s->nmark = s->ramp = s->nspan = 0;
+    s->nchg = s->nmark = s->ramp = s->nspan = s->npch = 0;
     memset(s->prog, SCORE_SAME, sizeof(s->prog));
+    memset(s->vol, 100, sizeof(s->vol));
+    memset(s->pan, 0, sizeof(s->pan));
 }
 
 /* the piece as it is onto a stack; the oldest goes when it is full */
 static void keep(const struct score *s, struct score_step *stack, int *depth)
 {
-    struct score_step st = { malloc((size_t)(s->count ? s->count : 1) * sizeof(*s->n)), s->count, s->meter, s->cursor, s->key, NULL, 0, s->bpm, s->nchg, s->nmark, s->ramp, s->nspan, { { 0, 0, 0, 0 } }, { { 0, 0 } }, { { 0, 0, 0, 0 } } };
+    struct score_step st = { malloc((size_t)(s->count ? s->count : 1) * sizeof(*s->n)), s->count, s->meter, s->cursor, s->key, NULL, 0, s->bpm, s->nchg, s->nmark, s->ramp, s->nspan, { { 0, 0, 0, 0 } }, { { 0, 0 } }, { { 0, 0, 0, 0 } }, { 0 }, { 0 }, { 0 }, 0, { { 0, 0, 0 } } };
     memcpy(st.span, s->span, sizeof(st.span));
+    memcpy(st.prog, s->prog, sizeof(st.prog));
+    memcpy(st.vol, s->vol, sizeof(st.vol));
+    memcpy(st.pan, s->pan, sizeof(st.pan));
+    memcpy(st.pch, s->pch, sizeof(st.pch));
+    st.npch = s->npch;
     memcpy(st.chg, s->chg, sizeof(st.chg));
     memcpy(st.mark, s->mark, sizeof(st.mark));
     st.t = malloc((size_t)(s->ntext ? s->ntext : 1) * sizeof(*s->t));
@@ -82,6 +135,11 @@ static void bring_back(struct score *s, struct score_step st)
     memcpy(s->span, st.span, sizeof(s->span));
     memcpy(s->chg, st.chg, sizeof(s->chg));
     memcpy(s->mark, st.mark, sizeof(s->mark));
+    memcpy(s->prog, st.prog, sizeof(s->prog));
+    memcpy(s->vol, st.vol, sizeof(s->vol));
+    memcpy(s->pan, st.pan, sizeof(s->pan));
+    memcpy(s->pch, st.pch, sizeof(s->pch));
+    s->npch = st.npch;
     s->cursor = st.cursor;
     s->key = st.key;
     memcpy(s->t, st.t, (size_t)st.ntext * sizeof(*s->t));
@@ -638,6 +696,9 @@ bool score_insert_bar(struct score *s, int32_t tick)
     for (int i = 0; i < s->nmark; i++)
         if (s->mark[i].tick > at || (s->mark[i].tick == at && !closes(s->mark[i].kind)))
             s->mark[i].tick += len;
+    for (int i = 0; i < s->npch; i++)
+        if (s->pch[i].tick >= at)
+            s->pch[i].tick += len;
     for (int i = 0; i < s->nspan; i++) {
         if (s->span[i].from >= at)
             s->span[i].from += len;
@@ -683,6 +744,16 @@ bool score_delete_bar(struct score *s, int32_t tick)
             s->nchg--;
         } else
             i++;
+    for (int i = 0; i < s->npch;) {                             /* a change in the bar goes, the rest moves back */
+        if (s->pch[i].tick >= a && s->pch[i].tick < b) {
+            memmove(s->pch + i, s->pch + i + 1, (size_t)(s->npch - i - 1) * sizeof(s->pch[0]));
+            s->npch--;
+            continue;
+        }
+        if (s->pch[i].tick >= b)
+            s->pch[i].tick -= len;
+        i++;
+    }
     for (int i = 0; i < s->nspan;) {                            /* what lay in the bar is gone, the rest moves back */
         struct score_span *sp = &s->span[i];
         if (sp->from >= a && sp->to < b) {
@@ -1008,7 +1079,8 @@ bool score_to_song(const struct score *s, const char *title, struct song *out)
                 int32_t end = pn[q].tick + pn[q].len > runs[r].to ? runs[r].to : pn[q].tick + pn[q].len;
                 int32_t start = (int32_t)(base + score_ms(s, pn[q].tick) - from_ms), dur = (int32_t)(score_ms(s, end) - score_ms(s, pn[q].tick));
                 start = start < 0 ? 0 : start;
-                out->notes[k++] = (struct song_note){ start, dur, pn[q].note, pn[q].vel, n->hand == HAND_PEDAL ? HAND_LEFT : n->hand, s->prog[n->part % SCORE_PARTS] == SCORE_DRUMS ? SONG_DRUMS : s->prog[n->part % SCORE_PARTS], n->part % SCORE_PARTS };
+                out->notes[k++] = (struct song_note){ start, dur, pn[q].note, (uint8_t)(pn[q].vel * s->vol[n->part % SCORE_PARTS] / 100 < 1 ? 1 : pn[q].vel * s->vol[n->part % SCORE_PARTS] / 100), n->hand == HAND_PEDAL ? HAND_LEFT : n->hand,
+                                                     score_prog_at(s, n->part, pn[q].tick) == SCORE_DRUMS ? SONG_DRUMS : (uint8_t)score_prog_at(s, n->part, pn[q].tick), n->part % SCORE_PARTS, s->pan[n->part % SCORE_PARTS] };
                 out->length = start + dur > out->length ? start + dur : out->length;
             }
             used[n->part % SCORE_PARTS] = true;
@@ -1032,7 +1104,10 @@ bool score_to_song(const struct score *s, const char *title, struct song *out)
         }
     for (int q = 0; q < SCORE_PARTS; q++)
         drums = drums || (used[q] && s->prog[q] == SCORE_DRUMS);
-    out->multi = sounds > 1 || drums;                           /* (drums are heard with the sounds of the file only) */
+    bool placed = s->npch > 0;                                  /* sound changes and places between the speakers are heard in the band's way too */
+    for (int q = 0; q < SCORE_PARTS; q++)
+        placed = placed || (used[q] && s->pan[q]);
+    out->multi = sounds > 1 || drums || placed;                           /* (drums are heard with the sounds of the file only) */
     out->nbeats = nb;
     out->unit = score_meters[s->meter].den;
     return true;
@@ -1135,7 +1210,7 @@ static void varnum(struct mid *m, uint32_t v)
     byte(m, v & 0x7f);
 }
 
-struct event { int32_t tick; uint8_t on, note, vel, ch; };
+struct event { int32_t tick; uint8_t on, note, vel, ch; };     /* on: 0 a key let go, 1 the sound of the channel changes (note: the program), 2 a key struck */
 
 static int by_time(const void *x, const void *y)
 {
@@ -1168,10 +1243,12 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
     for (int i = 0; i < s->count; i++)
         if (s->n[i].hand == hand)
             in_use[s->n[i].part % SCORE_PARTS] = true;
-    for (int part = 0; part < SCORE_PARTS; part++)
-        if (in_use[part] && s->prog[part] < 128) {
+    for (int part = 0; part < SCORE_PARTS; part++)              /* volume and place of each part (the sound comes with the events: it can change) */
+        if (in_use[part] && s->prog[part] != SCORE_DRUMS) {
             varnum(m, 0);
-            byte(m, 0xc0 | part), byte(m, s->prog[part]);
+            byte(m, 0xb0 | part), byte(m, 7), byte(m, s->vol[part] * 127 / 100);
+            varnum(m, 0);
+            byte(m, 0xb0 | part), byte(m, 10), byte(m, 64 + s->pan[part] * 63 / 100);
         }
     int ti = 0;                                                 /* the words and chords: lyric and text events of the right hand's track */
     int32_t at = 0, off = 0;
@@ -1185,9 +1262,19 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
             int np = expand(s, n, pn);
             for (int q = 0; q < np && k + 2 <= 2 * SCORE_MAX; q++) {
                 int32_t end = pn[q].tick + pn[q].len > runs[r].to ? runs[r].to : pn[q].tick + pn[q].len, at = pn[q].tick < runs[r].from ? runs[r].from : pn[q].tick;
-                ev[k++] = (struct event){ off + at - runs[r].from, 1, pn[q].note, pn[q].vel, channel_of(s, n->part) };
+                ev[k++] = (struct event){ off + at - runs[r].from, 2, pn[q].note, pn[q].vel, channel_of(s, n->part) };
                 ev[k++] = (struct event){ off + end - runs[r].from, 0, pn[q].note, 0, channel_of(s, n->part) };
             }
+        }
+        for (int part = 0; part < SCORE_PARTS; part++) {        /* the sounds: those of the run's start, and the changes in it */
+            if (!in_use[part] || k + 1 > 2 * SCORE_MAX)
+                continue;
+            int p0 = score_prog_at(s, part, runs[r].from);
+            if (p0 < 128)
+                ev[k++] = (struct event){ off, 1, (uint8_t)p0, 0, (uint8_t)part };
+            for (int i = 0; i < s->npch; i++)
+                if (s->pch[i].part == part && s->pch[i].tick > runs[r].from && s->pch[i].tick < runs[r].to && s->pch[i].prog < 128 && k + 1 <= 2 * SCORE_MAX)
+                    ev[k++] = (struct event){ off + s->pch[i].tick - runs[r].from, 1, s->pch[i].prog, 0, (uint8_t)part };
         }
         if (meta) {
             meta[nmeta++] = (struct meta){ off, 1, score_meter_at(s, runs[r].from), score_bpm_at(s, runs[r].from), NULL };
@@ -1237,6 +1324,10 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
             break;
         varnum(m, (uint32_t)(ev[i].tick - at));
         at = ev[i].tick;
+        if (ev[i].on == 1) {
+            byte(m, 0xc0 | ev[i].ch), byte(m, ev[i].note);
+            continue;
+        }
         byte(m, (ev[i].on ? 0x90 : 0x80) | ev[i].ch), byte(m, ev[i].note), byte(m, ev[i].on ? ev[i].vel : 0);
     }
     free(meta);

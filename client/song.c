@@ -94,7 +94,7 @@ static bool add(struct song *s, int32_t start, int32_t dur, int note, int vel, i
             return false;
         s->notes = m;
     }
-    s->notes[s->n++] = (struct song_note){ start, dur, (uint8_t)note, (uint8_t)vel, (uint8_t)hand, (uint8_t)prog, (uint8_t)col };
+    s->notes[s->n++] = (struct song_note){ start, dur, (uint8_t)note, (uint8_t)vel, (uint8_t)hand, (uint8_t)prog, (uint8_t)col, 0 };
     if (start + dur > s->length)
         s->length = start + dur;
     return true;

@@ -43,8 +43,12 @@ struct score_mark { int32_t tick; uint8_t kind; };                    /* END at 
 enum { SPAN_SLUR, SPAN_CRESC, SPAN_DIM };                              /* a slur over notes, a hairpin that opens (louder) or closes (softer) */
 struct score_span { int32_t from, to; uint8_t kind, hand; };          /* from the first note's tick to the last note's tick, in one hand's staff */
 
+#define SCORE_PCH 32
+struct score_pch { int32_t tick; uint8_t part, prog; };               /* a part changes its sound at a tick (prog as in score.prog) */
+
 struct score_step { struct score_note *n; int count, meter; int32_t cursor; int key; struct score_text *t; int ntext;
-                    int bpm, nchg, nmark, ramp, nspan; struct score_chg chg[SCORE_CHG]; struct score_mark mark[SCORE_MARKS]; struct score_span span[SCORE_SPANS]; };
+                    int bpm, nchg, nmark, ramp, nspan; struct score_chg chg[SCORE_CHG]; struct score_mark mark[SCORE_MARKS]; struct score_span span[SCORE_SPANS];
+                    uint8_t prog[SCORE_PARTS], vol[SCORE_PARTS]; int8_t pan[SCORE_PARTS]; int npch; struct score_pch pch[SCORE_PCH]; };
 
 struct score {
     struct score_note *n;               /* by tick */
@@ -61,6 +65,10 @@ struct score {
     int voice;                          /* the voice (0 / 1) of the notes that are written now */
     int part;                           /* the part (0 .. SCORE_PARTS - 1) of the notes that are written now */
     uint8_t prog[SCORE_PARTS];          /* the General MIDI program of each part, or SCORE_SAME */
+    uint8_t vol[SCORE_PARTS];           /* each part's loudness, per cent (100 at first; the notes of the song are struck so much softer, MIDI gets it as volume) */
+    int8_t pan[SCORE_PARTS];            /* each part's place, -100 (left) .. 100 (right) */
+    struct score_pch pch[SCORE_PCH];    /* sound changes in the middle of the piece, by tick */
+    int npch;
     struct score_text *t;               /* the words and chords, by tick; not moved by what is done to the notes */
     int ntext;
     int32_t cursor;
@@ -75,6 +83,9 @@ extern const struct score_meter { int num, den; } score_meters[SCORE_METERS];
 /* Bars: the first starts at tick 0 with s->meter; a change in chg starts a new bar there (the bar before it is cut short when it does not fit). */
 int score_meter_at(const struct score *s, int32_t tick);
 int score_bpm_at(const struct score *s, int32_t tick);                /* (the tempo of that moment, a gliding one too) */
+int score_prog_at(const struct score *s, int part, int32_t tick);    /* the sound the part has at that tick (its own, or a change before it) */
+bool score_prog_set_at(struct score *s, int part, int32_t tick, int prog);   /* a change at the tick (at 0 it is the part's own sound); one that is there is replaced */
+bool score_prog_clear_at(struct score *s, int part, int32_t tick);   /* the change that is exactly there goes */
 int score_ramp_at(const struct score *s, int32_t tick);               /* 1: this bar is in a glide to a faster tempo, -1: to a slower, 0: none */
 bool score_ramp(struct score *s, int32_t tick, int bars, int percent);   /* a glide from the bar of `tick`, over `bars`, to percent of its tempo */
 int32_t score_bar_start(const struct score *s, int32_t tick);       /* where the bar of `tick` starts, how long it is, where the next starts */

@@ -16,6 +16,7 @@ static float g_sin[TAB + 1];
 struct voice {
     bool on, held, pedal;               /* sounding; the key is down; the key is up but the pedal keeps it */
     int note, inst, prog;
+    int pan;                            /* -100 .. 100, from synth_pan */
     uint32_t age;
     float vel;
     float env, rel;                     /* attack level 0 .. 1; release level 1 .. 0 */
@@ -44,6 +45,7 @@ struct synth {
     struct voice v[SYNTH_VOICES];
     int inst;
     uint32_t age;
+    int next_pan;
     bool sustain, reverb;
     float bend, mod, volume;
     float lfo;                          /* phase of vibrato and the organ's rotor, 0 .. 1 */
@@ -189,6 +191,7 @@ const char *synth_inst_name(int inst)
 
 void synth_set_font(struct synth *s, const struct sf2 *font) { s->font = font; }
 void synth_set_program(struct synth *s, int program) { s->program = program; }
+void synth_pan(struct synth *s, int pan) { s->next_pan = pan < -100 ? -100 : pan > 100 ? 100 : pan; }
 
 void synth_set_instrument(struct synth *s, int inst)
 {
@@ -240,6 +243,7 @@ static void sampled_on(struct synth *s, int note, int velocity, int program)
     for (int k = 0; k < n; k++) {
         struct voice *v = voice_for(s, -1);
         memset(v, 0, sizeof(*v));
+    v->pan = s->next_pan;
         v->on = v->held = true;
         v->note = note;
         v->inst = SYNTH_SAMPLED;
@@ -318,6 +322,7 @@ void synth_drum(struct synth *s, int note, int velocity)
                 s->v[i].on = false;
     struct voice *v = voice_for(s, -1);
     memset(v, 0, sizeof(*v));
+    v->pan = s->next_pan;
     v->on = true;
     v->inst = SYNTH_DRUMS;
     v->note = note;
@@ -418,6 +423,7 @@ void synth_note_on(struct synth *s, int note, int velocity)
     }
     struct voice *v = voice_for(s, note);
     memset(v, 0, sizeof(*v));
+    v->pan = s->next_pan;
     v->on = v->held = true;
     v->note = note;
     v->inst = s->inst;
@@ -578,14 +584,18 @@ void synth_render(struct synth *s, int16_t *out, size_t frames)
             struct voice *v = &s->v[i];
             if (!v->on)
                 continue;
+            float l0 = left, r0 = right;                /* what this voice adds is moved by its pan */
+#define PAN_FIX do { if (v->pan) { float g = (float)v->pan * 0.01f; left = l0 + (left - l0) * (g > 0 ? 1.0f - g : 1.0f); right = r0 + (right - r0) * (g < 0 ? 1.0f + g : 1.0f); } } while (0)
             if (v->inst == SYNTH_DRUMS) {
                 float d = drum_frame(s, v) * (0.2f + 0.8f * v->vel * v->vel);
                 left += d;
                 right += d;
+                PAN_FIX;
                 continue;
             }
             if (v->inst == SYNTH_SAMPLED) {
                 sampled_frame(v, pitch, &left, &right);
+                PAN_FIX;
                 continue;
             }
             if (v->inst == SYNTH_LAB) {
@@ -602,6 +612,7 @@ void synth_render(struct synth *s, int16_t *out, size_t frames)
             pan = pan < -0.3f ? -0.3f : pan > 0.3f ? 0.3f : pan;
             left += x * (1.0f - pan);
             right += x * (1.0f + pan);
+            PAN_FIX;
             v->t += 1.0f / SYNTH_RATE;
             float loud = 0;
             for (int k = 0; k < v->n; k++)

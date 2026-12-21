@@ -38,6 +38,7 @@ void synth_note_on(struct synth *s, int note, int velocity);    /* MIDI numbers;
 void synth_note_on_program(struct synth *s, int note, int velocity, int program);   /* a note of another program of the font than the chosen one (nothing without a font) */
 void synth_note_off(struct synth *s, int note);
 void synth_drum(struct synth *s, int note, int velocity);      /* a drum hit, whatever the instrument is */
+void synth_pan(struct synth *s, int pan);                    /* the place of the notes and drums that start from now on: -100 left .. 100 right, 0 as the sound has it */
 void synth_sustain(struct synth *s, bool down);             /* the pedal: released keys go on sounding while it is down */
 void synth_bend(struct synth *s, int value);                /* MIDI pitch bend, -8192 .. 8191 = two semitones each way */
 void synth_mod(struct synth *s, int value);                 /* modulation wheel 0 .. 127: vibrato */

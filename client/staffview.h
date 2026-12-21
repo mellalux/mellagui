@@ -16,6 +16,7 @@ int staff_paint(struct wlwin *w, int top, int bottom, const struct lesson *l, co
 /* the place of a note on the staff: diatonic steps, C0 = 0 (middle C = 28); *sharp is set for a black key */
 int staff_step(int note, int *sharp);
 void staff_write_pedal(bool on);                     /* the written staff has a third staff, for the pedal (set before painting and before a click is placed) */
+void staff_write_sounds(const char (*names)[24]);        /* the names of the sounds the score's changes (pch) bring, in their order, to write on the staff (NULL: none) */
 void staff_write_zoom(double zoom);                    /* how wide the written staff is drawn (1 = as at first) */
 int staff_key_alt(int key, int letter);                 /* what the key signature does to a letter (0 = C .. 6 = B): -1, 0, +1 */
 

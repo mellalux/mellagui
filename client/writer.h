@@ -9,14 +9,14 @@
 
 #define WRITER_W 580
 #define WRITER_SHOWN 6                  /* the most rows the card shows at once: the staff stays in sight, the bar scrolls the rest */
-#define WRITER_ROWS 19                  /* the rows of tools: the card shows as many as the window has room for, and scrolls the rest */
+#define WRITER_ROWS 20                  /* the rows of tools: the card shows as many as the window has room for, and scrolls the rest */
 
 enum { WR_NONE = -1,
        WR_LEN1, WR_LEN2, WR_LEN4, WR_LEN8, WR_LEN16, WR_DOT, WR_NATURAL, WR_SHARP, WR_FLAT, WR_REST, WR_HAND, WR_DELETE, WR_UNDO, WR_REDO, WR_BACK, WR_ON,
        WR_COPY, WR_CUT, WR_PASTE, WR_ALL,
        WR_UP, WR_DOWN, WR_OCTUP, WR_OCTDOWN,
        WR_KEYFLAT, WR_KEYNAME, WR_KEYSHARP, WR_PP, WR_P, WR_MP, WR_MF, WR_F, WR_FF,
-       WR_TRIP, WR_STACC, WR_ACCENT, WR_ZOOMOUT, WR_ZOOMIN, WR_XML, WR_VOICE, WR_REC, WR_SNAP, WR_TEXT, WR_LYRICS, WR_CHORDS, WR_NOTEXT, WR_BEGIN, WR_END, WR_PART, WR_SOUNDPREV, WR_SOUND, WR_SOUNDNEXT,
+       WR_TRIP, WR_STACC, WR_ACCENT, WR_ZOOMOUT, WR_ZOOMIN, WR_XML, WR_VOICE, WR_REC, WR_SNAP, WR_TEXT, WR_LYRICS, WR_CHORDS, WR_NOTEXT, WR_BEGIN, WR_END, WR_PART, WR_SOUNDPREV, WR_SOUND, WR_SOUNDNEXT, WR_VOLM, WR_VOL, WR_VOLP, WR_PANL, WR_PAN, WR_PANR, WR_PCH,
        WR_INSBAR, WR_DELBAR, WR_REPSTART, WR_REPEND, WR_VOLTA1, WR_VOLTA2, WR_CLEARBAR, WR_TRDOWN, WR_TRUP, WR_TROCTDOWN, WR_TROCTUP,
        WR_FERMATA, WR_TRILL, WR_MORDENT, WR_GRACE, WR_SLUR, WR_CRESC, WR_DIM,
        WR_SEGNO, WR_CODA, WR_TOCODA, WR_FINE, WR_DC, WR_DS, WR_RIT, WR_ACCEL,
@@ -35,6 +35,8 @@ struct writer_view {                    /* what the card shows */
     bool texting;
     bool playing, naming;
     const char *name, *msg;
+    int vol, pan;                       /* the part's loudness (per cent) and place (-100 .. 100) */
+    bool change;                        /* the blue line is on a change of the part's sound */
 };
 
 void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_view *v, int hover, bool tip);   /* tip: the hovered button's tooltip is shown */

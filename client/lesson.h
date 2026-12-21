@@ -21,7 +21,7 @@ enum lesson_mode { LESSON_LISTEN, LESSON_WAIT, LESSON_PLAY };
 enum { HANDS_BOTH, HANDS_RIGHT, HANDS_LEFT };
 enum { NOTE_PENDING, NOTE_HIT, NOTE_MISSED, NOTE_SOUNDING /* by the program */, NOTE_DONE };
 
-typedef void (*lesson_out)(void *data, int note, int velocity, int prog);     /* velocity 0 = the key is let go; prog: the song note's program (SONG_DRUMS: a drum) */
+typedef void (*lesson_out)(void *data, int note, int velocity, int prog, int pan);     /* velocity 0 = the key is let go; prog: the song note's program (SONG_DRUMS: a drum); pan as in song_note */
 typedef void (*lesson_tick)(void *data, bool first);                /* a beat of the song went by; `first` of its bar */
 
 struct lesson {

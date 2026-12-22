@@ -201,6 +201,16 @@ void song_free(struct song *s)
 
 /* ---- Standard MIDI Files ---- */
 
+/* the prog of a note of channel `ch`: the drum channel has the program\'s own kit, or (when it has had a program change) the font\'s kit of that program, bank 127 asking for the own one;
+ * another channel its program, or a variation of the font when it has a bank (not 0 and not 128, the drum bank) */
+static uint16_t channel_prog(int ch, bool drum_prog, int msb, int lsb, int program)
+{
+    if (ch == 9)
+        return drum_prog && !(msb == 127 && !lsb) ? (uint16_t)(128 + program) : SONG_DRUMS;
+    int bank = msb + 128 * lsb;
+    return bank > 0 && bank <= 509 && bank != 128 ? (uint16_t)((bank + 1) * 128 + program) : (uint16_t)program;
+}
+
 struct raw { uint32_t on, off; uint16_t prog; uint8_t note, vel, track, ch, vol; int8_t pan; };     /* ticks */
 struct tempo { uint32_t tick, us; };
 struct meter { uint32_t tick; int num, den; };     /* a time signature */
@@ -274,7 +284,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     uint8_t named[128] = { 0 };     /* 1 + the hand a track's name says */
     uint8_t program[16] = { 0 };    /* the program each channel has now */
     bool drum_prog = false;         /* the drum channel has had a program change: it names a kit of the font */
-    uint8_t chbank[16] = { 0 };     /* the bank (controller 0) of each channel: 1 .. 119 a variation of the font */
+    uint8_t chmsb[16] = { 0 }, chlsb[16] = { 0 };   /* the bank of each channel: controller 0 and 32 (the bank is msb + 128 * lsb: 1 .. 509 but 128 a variation of the font; msb 127 on the drum channel: the program's own kit) */
     uint8_t chvol[16] = { 0 };      /* its volume (controller 7, 0: none yet) and place (controller 10, +1: 0 none yet, else 1 + the value) */
     uint8_t chpan[16] = { 0 };
     size_t at = 8 + (size_t)be(p + 4, 4);
@@ -380,7 +390,9 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
             }
             if (kind == 0xb0) {
                 if (a == 0)
-                    chbank[ch] = b > 0 && (b < 120 || b == 127) ? (uint8_t)b : 0;      /* (127 on the drum channel: the program's own kit) */
+                    chmsb[ch] = (uint8_t)b;
+                else if (a == 32)
+                    chlsb[ch] = b <= 3 ? (uint8_t)b : 0;                /* (more is not a bank of ours) */
                 else if (a == 7)
                     chvol[ch] = (uint8_t)(b ? b : 1);
                 else if (a == 10)
@@ -394,7 +406,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                 open[ch][a] = 0;
             }
             if (kind == 0x90 && b && nraw < SONG_MAX_NOTES) {
-                raw[nraw] = (struct raw){ tick, tick + (uint32_t)division, ch == 9 ? (drum_prog && chbank[9] != 127 && program[9] < 126 ? SONG_DRUMS + 1 + program[9] : SONG_DRUMS) : chbank[ch] && chbank[ch] < 120 ? (uint16_t)((chbank[ch] + 1) * 128 + program[ch]) : program[ch], (uint8_t)a, (uint8_t)b, (uint8_t)track_no, (uint8_t)ch, chvol[ch], 0 };
+                raw[nraw] = (struct raw){ tick, tick + (uint32_t)division, channel_prog(ch, drum_prog, chmsb[ch], chlsb[ch], program[ch]), (uint8_t)a, (uint8_t)b, (uint8_t)track_no, (uint8_t)ch, chvol[ch], 0 };
                 if (chpan[ch]) {                    /* a place between the speakers, in steps of five (what a program writes is not exact) */
                     int pan = ((chpan[ch] - 1 - 64) * 100 + (chpan[ch] - 1 >= 64 ? 31 : -31)) / 63;
                     pan = (pan + (pan >= 0 ? 2 : -2)) / 5 * 5;
@@ -415,11 +427,11 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     qsort(tempo, (size_t)nt, sizeof(*tempo), by_tick);
 
     long sum[128] = { 0 }, count[128] = { 0 };
-    static __thread bool seen[16512];
+    static __thread bool seen[65536];
     memset(seen, 0, sizeof(seen));
     int sounds = 0;
     for (int i = 0; i < nraw; i++) {
-        int pk = raw[i].prog > SONG_DRUMS && raw[i].prog < 256 ? SONG_DRUMS : raw[i].prog;         /* (every kit is one sound here) */
+        int pk = SONG_IS_DRUM(raw[i].prog) ? SONG_DRUMS : raw[i].prog;         /* (every kit is one sound here) */
         if (!seen[pk]) {
             seen[pk] = true;
             sounds++;
@@ -432,7 +444,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
     s->multi = sounds > 1;
     for (int i = 0; i < nraw; i++)
         s->multi = s->multi || (raw[i].pan && !SONG_IS_DRUM(raw[i].prog));            /* a place between the speakers is heard in the band's way */
-    static __thread uint8_t rank[16512];   /* the sounds by their first note: the colours */
+    static __thread uint8_t rank[65536];   /* the sounds by their first note: the colours */
     int ranks = 0;
     memset(rank, 0, sizeof(rank));
     for (int i = 0; i < nraw; i++)

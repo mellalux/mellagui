@@ -44,7 +44,7 @@ bool score_prog_clear_at(struct score *s, int part, int32_t tick)
 /* the song prog of a sound id: a drum is SONG_DRUMS (the program's own kit) or 129 + n (a kit of the font); the others keep their id (SONG_OWN is the keyboard's) */
 static uint16_t song_prog_of(int p)
 {
-    return p == SCORE_DRUMS ? SONG_DRUMS : p >= SCORE_KIT && p < SCORE_DRUMS ? (uint16_t)(p + 1) : p == SCORE_SAME ? SONG_OWN : (uint16_t)p;
+    return (uint16_t)p;                                         /* (the same ids: SCORE_DRUMS is SONG_DRUMS, SCORE_SAME is SONG_OWN, 128 + n a kit) */
 }
 
 bool score_prog_set_at(struct score *s, int part, int32_t tick, int prog)
@@ -1157,7 +1157,7 @@ bool score_to_song(const struct score *s, const char *title, struct song *out)
     }
     out->n = k;
     sort_by_start(out->notes, k);           /* (a grace note comes before the beat) */
-    static __thread bool seen[SCORE_ID_MAX > 256 ? SCORE_ID_MAX : 256];
+    static __thread bool seen[65536];
     memset(seen, 0, sizeof(seen));                                 /* more than one sound among the parts in use: it can be heard as it is written */
     int sounds = 0;
     for (int q = 0; q < SCORE_PARTS; q++)
@@ -1237,7 +1237,7 @@ bool score_from_song(struct score *s, const struct song *in)
             drum_part = in->multi ? nparts : 1;
             if (drum_part < SCORE_PARTS)
             {
-                s->prog[drum_part] = in->notes[i].prog == SONG_DRUMS ? SCORE_DRUMS : (uint16_t)(in->notes[i].prog - 1);
+                s->prog[drum_part] = in->notes[i].prog;
                 cur[drum_part] = 0xffff;                        /* (the first kit is the part's own sound, not a change) */
             }
             else
@@ -1268,7 +1268,7 @@ bool score_from_song(struct score *s, const struct song *in)
         }
         if (SONG_IS_DRUM(n->prog) && part >= 0 && part < SCORE_PARTS && n->prog != cur[part]) {
             if (cur[part] != 0xffff)                            /* the drum channel changes its kit here */
-                score_prog_set_at(s, part, tick < 1 ? 1 : tick, n->prog == SONG_DRUMS ? SCORE_DRUMS : n->prog - 1);
+                score_prog_set_at(s, part, tick < 1 ? 1 : tick, n->prog);
             cur[part] = n->prog;
         }
         if (in->multi && !SONG_IS_DRUM(n->prog) && n->prog != SONG_OWN && part >= 0 && part < SCORE_PARTS && part_of[n->ch & 15] == part && cur[part] != n->prog) {
@@ -1331,7 +1331,7 @@ static void varnum(struct mid *m, uint32_t v)
     byte(m, v & 0x7f);
 }
 
-struct event { int32_t tick; uint8_t on, note, vel, ch; };     /* on: 0 a key let go, 1 the sound of the channel changes (note: the program, vel: the bank, 0 = none), 2 a key struck */
+struct event { int32_t tick; uint8_t on, note, vel, ch, hi; };     /* on: 0 a key let go, 1 the sound of the channel changes (note: the program, vel: the bank's controller 0 (0 = no bank), hi: its controller 32), 2 a key struck */
 
 static int by_time(const void *x, const void *y)
 {
@@ -1383,8 +1383,8 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
             int np = expand(s, n, pn);
             for (int q = 0; q < np && k + 2 <= 2 * SCORE_MAX; q++) {
                 int32_t end = pn[q].tick + pn[q].len > runs[r].to ? runs[r].to : pn[q].tick + pn[q].len, at = pn[q].tick < runs[r].from ? runs[r].from : pn[q].tick;
-                ev[k++] = (struct event){ off + at - runs[r].from, 2, pn[q].note, pn[q].vel, channel_of(s, n->part) };
-                ev[k++] = (struct event){ off + end - runs[r].from, 0, pn[q].note, 0, channel_of(s, n->part) };
+                ev[k++] = (struct event){ off + at - runs[r].from, 2, pn[q].note, pn[q].vel, channel_of(s, n->part), 0 };
+                ev[k++] = (struct event){ off + end - runs[r].from, 0, pn[q].note, 0, channel_of(s, n->part), 0 };
             }
         }
         for (int part = 0; part < SCORE_PARTS; part++) {        /* the sounds: those of the run's start, and the changes in it */
@@ -1392,24 +1392,24 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
                 continue;
             int p0 = score_prog_at(s, part, runs[r].from);
             if (p0 < 128)
-                ev[k++] = (struct event){ off, 1, (uint8_t)p0, 0, (uint8_t)part };
+                ev[k++] = (struct event){ off, 1, (uint8_t)p0, 0, (uint8_t)part, 0 };
             else if (SCORE_IS_VARIATION(p0))
-                ev[k++] = (struct event){ off, 1, (uint8_t)(p0 & 127), (uint8_t)((p0 >> 7) - 1), (uint8_t)part };
-            else if (p0 >= SCORE_KIT && p0 < SCORE_DRUMS)                  /* a kit of the font: the program of the drum channel */
-                ev[k++] = (struct event){ off, 1, (uint8_t)(p0 - SCORE_KIT), 0, 9 };
+                ev[k++] = (struct event){ off, 1, (uint8_t)(p0 & 127), (uint8_t)(((p0 >> 7) - 1) & 127), (uint8_t)part, (uint8_t)(((p0 >> 7) - 1) >> 7) };
+            else if (p0 >= SCORE_KIT && p0 < 256)                  /* a kit of the font: the program of the drum channel */
+                ev[k++] = (struct event){ off, 1, (uint8_t)(p0 - SCORE_KIT), 0, 9, 0 };
             else if (p0 == SCORE_DRUMS) {                                  /* the own kit, when the part also has kits of the font: bank 127 says it */
                 bool kits = false;
                 for (int i = 0; i < s->npch; i++)
-                    kits = kits || (s->pch[i].part == part && s->pch[i].prog >= SCORE_KIT && s->pch[i].prog < SCORE_DRUMS);
+                    kits = kits || (s->pch[i].part == part && s->pch[i].prog >= SCORE_KIT && s->pch[i].prog < 256);
                 if (kits)
-                    ev[k++] = (struct event){ off, 1, 0, 127, 9 };
+                    ev[k++] = (struct event){ off, 1, 0, 127, 9, 0 };
             }
             for (int i = 0; i < s->npch; i++)
                 if (s->pch[i].part == part && s->pch[i].tick > runs[r].from && s->pch[i].tick < runs[r].to && SCORE_IS_DRUMS(s->pch[i].prog) && k + 1 <= 2 * SCORE_MAX)
-                    ev[k++] = s->pch[i].prog == SCORE_DRUMS ? (struct event){ off + s->pch[i].tick - runs[r].from, 1, 0, 127, 9 }      /* a kit changes on the drum channel (127: the own one) */
-                                                            : (struct event){ off + s->pch[i].tick - runs[r].from, 1, (uint8_t)(s->pch[i].prog - SCORE_KIT), 0, 9 };
+                    ev[k++] = s->pch[i].prog == SCORE_DRUMS ? (struct event){ off + s->pch[i].tick - runs[r].from, 1, 0, 127, 9, 0 }      /* a kit changes on the drum channel (127: the own one) */
+                                                            : (struct event){ off + s->pch[i].tick - runs[r].from, 1, (uint8_t)(s->pch[i].prog - SCORE_KIT), 0, 9, 0 };
                 else if (s->pch[i].part == part && s->pch[i].tick > runs[r].from && s->pch[i].tick < runs[r].to && (s->pch[i].prog < 128 || SCORE_IS_VARIATION(s->pch[i].prog)) && k + 1 <= 2 * SCORE_MAX)
-                    ev[k++] = (struct event){ off + s->pch[i].tick - runs[r].from, 1, (uint8_t)(s->pch[i].prog & 127), s->pch[i].prog < 128 ? 0 : (uint8_t)((s->pch[i].prog >> 7) - 1), (uint8_t)part };
+                    ev[k++] = (struct event){ off + s->pch[i].tick - runs[r].from, 1, (uint8_t)(s->pch[i].prog & 127), s->pch[i].prog < 128 ? 0 : (uint8_t)(((s->pch[i].prog >> 7) - 1) & 127), (uint8_t)part, s->pch[i].prog < 128 ? 0 : (uint8_t)(((s->pch[i].prog >> 7) - 1) >> 7) };
         }
         if (meta) {
             meta[nmeta++] = (struct meta){ off, 1, score_meter_at(s, runs[r].from), score_bpm_at(s, runs[r].from), NULL };
@@ -1460,8 +1460,11 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
         varnum(m, (uint32_t)(ev[i].tick - at));
         at = ev[i].tick;
         if (ev[i].on == 1) {
-            if (ev[i].vel)                                      /* a variation: the bank first */
+            if (ev[i].vel || ev[i].hi) {                        /* a variation: the bank first (controller 0, and 32 for a bank above 127) */
                 byte(m, 0xb0 | ev[i].ch), byte(m, 0), byte(m, ev[i].vel), varnum(m, 0);
+                if (ev[i].hi)
+                    byte(m, 0xb0 | ev[i].ch), byte(m, 32), byte(m, ev[i].hi), varnum(m, 0);
+            }
             byte(m, 0xc0 | ev[i].ch), byte(m, ev[i].note);
             continue;
         }

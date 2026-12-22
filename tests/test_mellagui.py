@@ -35596,13 +35596,13 @@ class TestSynth(Base):
             on_card('wvoice')
             self.line('write', 'voice=%d ' % want)
         on_card('wpart')                                            # a part of its own, with a sound of its own
-        self.line('write', 'part=1 prog=255 ')
+        self.line('write', 'part=1 prog=65535 ')
         on_card('wsoundnext')
         self.line('write', 'part=1 prog=0 ')
         on_card('wsoundnext')
         self.line('write', 'part=1 prog=1 ')
         on_card('wpart')
-        self.line('write', 'part=2 prog=255 ')
+        self.line('write', 'part=2 prog=65535 ')
         on_card('wvolm')                                            # the part's loudness and place, one step at a time
         on_card('wvolm')
         self.line('write', 'vol=80 ')
@@ -35620,7 +35620,7 @@ class TestSynth(Base):
         on_card('wpch')                                             # a sound change needs a place after the start
         self.line('write', 'pch=0 ')
         on_card('wsoundprev')                                       # backwards from the keyboard's sound: a drum kit
-        self.line('write', 'part=2 prog=254 ')
+        self.line('write', 'part=2 prog=65534 ')
         on_card('wsound')                                           # the chooser: a group, then a sound
         on_card('wpk0')
         time.sleep(0.4)                                             # (the card repaints before its choices have new places)
@@ -35635,13 +35635,13 @@ class TestSynth(Base):
         self.line('write', 'part=2 prog=2 ')
         on_card('wsound')
         on_card('wpk17')                                            # the drum kit
-        self.line('write', 'part=2 prog=254 ')
+        self.line('write', 'part=2 prog=65534 ')
         on_card('wsound')
         on_card('wpk16')                                            # the keyboard's own sound
-        self.line('write', 'part=2 prog=255 ')
+        self.line('write', 'part=2 prog=65535 ')
         for _ in range(6):
             on_card('wpart')                                        # round to the first again
-        self.line('write', 'part=0 prog=255 ')
+        self.line('write', 'part=0 prog=65535 ')
         on_card('wstacc')
         on_card('wtrip')
         self.line('write', 'art=0 ')
@@ -35928,6 +35928,62 @@ class TestSynth(Base):
         self.assertLess(first()[0], note)
 
 
+    def test_chords_and_a_backing_are_made_from_names(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_SF2='none', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+        at = self.line('button 18', 'button').split()
+        ctl.click(w['x'] + int(at[2]), w['y'] + int(at[3]))         # WRITE
+        self.line('write', 'on=1 ')
+
+        def on_card(name):
+            at = self.line(name, name).split()
+            for _ in range(10):                                     # the card scrolls: bring the row in sight
+                card = [int(v) for v in self.line('wcard', 'wcard').split()[1:5]]
+                y = int(at[2])
+                if name in ('wbegin',) or card[1] + 38 <= y < card[1] + card[3] - 38:
+                    break
+                bar = [int(v) for v in self.line('wbar', 'wbar').split()[1:5]]
+                ctl.click(w['x'] + bar[0], w['y'] + (bar[1] + bar[3] - 2 if y >= card[1] + 38 else bar[1] + 1))
+                time.sleep(0.25)
+                at = self.line(name, name).split()
+            ctl.click(w['x'] + int(at[1]), w['y'] + int(at[2]))
+            time.sleep(0.4)
+
+        on_card('wcroot')                                           # D minor, written at the blue line
+        on_card('wcroot')
+        on_card('wcqual')
+        on_card('wcadd')
+        self.line('write', 'notes=3 ')
+        self.line('write', 'cursor=48 ')
+        on_card('wafill')                                           # no chord names yet: nothing is made
+        self.line('write', 'notes=3 ')
+        on_card('wbegin')
+        on_card('wtext')                                            # the chord name C over the first bar, and its backing
+        for code, down in ((42, True), (46, True), (46, False), (42, False)):      # shift + c
+            ctl.key(code, down)
+        on_card('wchords')
+        self.line('write', 'texts=1 ')
+        on_card('wafill')                                           # the left hand: C in a block (three notes), no bass
+        self.line('write', 'notes=6 ')
+        on_card('wabass')                                           # BASS: ROOT: the C a bass note under it, in the next part
+        on_card('wafill')
+        self.line('write', 'notes=7 ')
+        on_card('wundo')
+        self.line('write', 'notes=6 ')
+        on_card('wdstyle')                                          # DISCO drums over the bars: a part with the drum kit
+        on_card('wdfill')
+        n = int(re.search(r'notes=(\d+) ', self.line('write', 'notes=')).group(1))
+        self.assertGreater(n, 6 + 10)
+        on_card('wundo')
+        self.line('write', 'notes=6 ')
+
     @unittest.skipUnless(os.path.exists('/usr/share/sounds/sf2/FluidR3_GM.sf2'), 'no SoundFont here')
     def test_the_chooser_has_an_all_parts_switch_and_the_panel_a_group_of_all_the_variations(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
@@ -36030,7 +36086,7 @@ class TestSynth(Base):
         on_card('wsound')
         on_card('wpk17')                                            # DRUM KIT: a list of the kits (the program's own, then the font's)
         on_card('wpk0')
-        self.line('write', 'prog=254 ')                             # the program's own kit
+        self.line('write', 'prog=65534 ')                             # the program's own kit
         on_card('wsound')
         on_card('wpk17')
         bar = [int(v) for v in self.line('wbar', 'wbar').split()[1:5]]      # the 31 kits do not fit: the chooser has a scroll bar of its own (in lines)
@@ -36044,9 +36100,9 @@ class TestSynth(Base):
         on_card('wpk3')                                             # the fourth: a kit of the font (128 + its program)
         line = self.line('write', 'prog=')
         self.assertGreaterEqual(int(re.search(r'prog=(\d+)', line)[1]), 128)
-        self.assertLess(int(re.search(r'prog=(\d+)', line)[1]), 254)
+        self.assertLess(int(re.search(r'prog=(\d+)', line)[1]), 256)
         on_card('wsoundnext')                                       # the arrows go on through the kits too
-        self.assertNotIn('prog=254 ', self.line('write', 'prog='))
+        self.assertNotIn('prog=65534 ', self.line('write', 'prog='))
 
     def test_frames_are_dragged_on_a_grid_and_remembered(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)

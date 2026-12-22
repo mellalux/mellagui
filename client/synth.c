@@ -400,7 +400,7 @@ static float drum_frame(struct synth *s, struct voice *v)
 
 void synth_note_on_program(struct synth *s, int note, int velocity, int program)
 {
-    if (note < 0 || note > 127 || velocity <= 0 || !s->font || program < 0 || program >= 16512)
+    if (note < 0 || note > 127 || velocity <= 0 || !s->font || program < 0 || program >= 0xFFF0)
         return;
     sampled_on(s, note, velocity > 127 ? 127 : velocity, program);
 }

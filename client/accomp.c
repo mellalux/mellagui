@@ -4,7 +4,7 @@
 #include <string.h>
 
 const char *const accomp_quality_names[CH_QUALITIES] = { "MAJOR", "MINOR", "7", "MAJ7", "MIN7", "DIM", "AUG", "SUS2", "SUS4" };
-const char *const accomp_pattern_names[PAT_COUNT] = { "BLOCK", "BEATS", "ALBERTI", "ARPEGGIO", "OOM-PAH" };
+const char *const accomp_pattern_names[PAT_COUNT] = { "BLOCK", "BEATS", "ALBERTI", "ARPEGGIO", "OOM-PAH", "PAH-PAH" };
 const char *const accomp_bass_names[BASS_COUNT] = { "NONE", "ROOT", "ROOT-FIFTH", "OCTAVES", "WALKING" };
 
 static const int intervals[CH_QUALITIES][4] = {
@@ -152,6 +152,11 @@ static void pattern(struct score *s, int part, int pat, const int *ct, int n, in
         }
         break;
     }
+    case PAT_PAH:                                               /* nothing on the first beat (the bass has it), the chord on the others */
+        for (int b = 1; b < beats; b++)
+            for (int i = 0; i < n; i++)
+                put(s, part, t + b * beat, beat, ct[i]);
+        break;
     case PAT_OOMPAH:                                            /* the root on the strong beats, the chord on the others */
         for (int b = 0; b < beats; b++) {
             int32_t at = t + b * beat;
@@ -254,6 +259,20 @@ static const struct drum_pattern { int step; struct drum_line line[5]; } drum_pa
     [DR_BALLAD] = { 12, { { 36, "x.....x......." }, { 37, "....x.......x..." }, { 42, "o.o.o.o.o.o.o.o." }, { 0, 0 } } },
 };
 
+static void drum_bar(struct score *s, const struct drum_pattern *p, int32_t t, int32_t len, int32_t to)
+{
+    for (int l = 0; l < 5 && p->line[l].steps; l++) {
+        int n = (int)strlen(p->line[l].steps);
+        for (int k = 0; k * p->step < len && t + k * p->step < to; k++) {
+            char ch = p->line[l].steps[k % n];
+            if (ch == '.')
+                continue;
+            s->vel = ch == 'o' ? SCORE_P : SCORE_MF;
+            score_add(s, t + k * p->step, p->step, p->line[l].note, HAND_LEFT, false);
+        }
+    }
+}
+
 int accomp_drums(struct score *s, int32_t from, int32_t to, int style, int part)
 {
     if (style < 0 || style >= DR_COUNT || part < 0 || part >= SCORE_PARTS)
@@ -268,19 +287,71 @@ int accomp_drums(struct score *s, int32_t from, int32_t to, int style, int part)
         int32_t len = score_bar_len(s, t);
         if (len < 1)
             break;
-        for (int l = 0; l < 5 && p->line[l].steps; l++) {
-            int n = (int)strlen(p->line[l].steps);
-            for (int k = 0; k * p->step < len && t + k * p->step < to; k++) {
-                char ch = p->line[l].steps[k % n];
-                if (ch == '.')
-                    continue;
-                s->vel = ch == 'o' ? SCORE_P : SCORE_MF;
-                score_add(s, t + k * p->step, p->step, p->line[l].note, HAND_LEFT, false);
-            }
-        }
+        drum_bar(s, p, t, len, to);
         t += len;
         bars++;
     }
     s->part = keep_part, s->art = keep_art, s->voice = keep_voice, s->vel = keep_vel;
     return bars;
+}
+
+/* ---- the backing that plays by itself ---- */
+
+const char *const accomp_style_names[ST_COUNT] = { "ROCK", "DISCO", "WALTZ", "BOSSA", "SHUFFLE", "BALLAD" };
+
+static const struct { int drums, pattern, bass, beats; } styles[ST_COUNT] = {
+    [ST_ROCK] = { DR_ROCK, PAT_BLOCK, BASS_ROOT, 4 },
+    [ST_DISCO] = { DR_DISCO, PAT_BEATS, BASS_OCTAVES, 4 },
+    [ST_WALTZ] = { DR_WALTZ, PAT_PAH, BASS_ROOT, 3 },
+    [ST_BOSSA] = { DR_BOSSA, PAT_ALBERTI, BASS_FIFTH, 4 },
+    [ST_SHUFFLE] = { DR_SHUFFLE, PAT_BEATS, BASS_WALKING, 4 },
+    [ST_BALLAD] = { DR_BALLAD, PAT_ARPEGGIO, BASS_ROOT, 4 },
+};
+
+int accomp_style_beats(int style) { return style >= 0 && style < ST_COUNT ? styles[style].beats : 4; }
+
+void accomp_bar(struct score *s, int style, const struct chord *c, int next_root)
+{
+    if (style < 0 || style >= ST_COUNT)
+        return;
+    int ct[4], nt = accomp_notes(c, 48, 0, ct), len = styles[style].beats * SCORE_PPQ;
+    int root = 36 + (c->bass >= 0 ? c->bass : c->root);
+    int keep_art = s->art, keep_voice = s->voice, keep_vel = s->vel;
+    s->art = 0, s->voice = 0, s->vel = SCORE_MP;
+    pattern(s, 0, styles[style].pattern, ct, nt, 0, len, SCORE_PPQ, true);
+    s->vel = SCORE_MF;
+    bassline(s, 1, styles[style].bass, c, root, next_root, 0, len, SCORE_PPQ);
+    int keep_part = s->part;
+    s->part = 2;
+    drum_bar(s, &drum_patterns[styles[style].drums], 0, len, len);
+    s->part = keep_part, s->art = keep_art, s->voice = keep_voice, s->vel = keep_vel;
+}
+
+bool accomp_detect(const int *notes, int n, struct chord *c)
+{
+    static const struct { unsigned mask; int quality; } shapes[] = {
+        { 0x091, CH_MAJOR }, { 0x089, CH_MINOR }, { 0x491, CH_7 }, { 0x891, CH_MAJ7 }, { 0x489, CH_MIN7 }, { 0x049, CH_DIM }, { 0x111, CH_AUG }, { 0x085, CH_SUS2 }, { 0x0A1, CH_SUS4 },
+        { 0x411, CH_7 }, { 0x409, CH_MIN7 }, { 0x811, CH_MAJ7 },                   /* (the fifth left out) */
+        { 0x011, CH_MAJOR }, { 0x009, CH_MINOR }, { 0x081, CH_MAJOR },   /* two notes: a major third, a minor third, a fifth */
+    };
+    if (n < 1 || n > 8)
+        return false;
+    unsigned pcs = 0;
+    for (int i = 0; i < n; i++)
+        pcs |= 1u << (notes[i] % 12);
+    if (n == 1 || !(pcs & (pcs - 1))) {                                         /* one note (or one note's octaves) */
+        c->root = notes[0] % 12, c->quality = CH_MAJOR, c->bass = -1;
+        return true;
+    }
+    for (int i = 0; i < n; i++) {
+        int root = notes[i] % 12;
+        unsigned rel = ((pcs >> root) | (pcs << (12 - root))) & 0xFFF;
+        for (size_t k = 0; k < sizeof(shapes) / sizeof(shapes[0]); k++)
+            if (shapes[k].mask == rel) {
+                c->root = root, c->quality = shapes[k].quality;
+                c->bass = notes[0] % 12 != root ? notes[0] % 12 : -1;
+                return true;
+            }
+    }
+    return false;
 }

@@ -35997,13 +35997,16 @@ class TestSynth(Base):
         self.line('acc', 'on=0 ')
         btn = lambda n: [int(v) for v in self.line('button %d' % n, 'button').split()[2:4]]
         names = [l for l in open(self.dump) if l.startswith('button')]
-        n_acc = len(names) - 2                                      # (the last two buttons: AUTO and its style)
+        n_acc = len(names) - 4                                      # (the last four buttons: AUTO, its style, CHORD and BASS)
         ctl.click(w['x'] + btn(n_acc)[0], w['y'] + btn(n_acc)[1])
         self.line('acc', 'on=1 ')
         ctl.key(44, True)                                           # Z: a chord key (the bottom row): C major
         self.line('acc', 'run=1 ')
         self.line('acc', 'quality=0 ')
         time.sleep(2.6)                                             # a bar and more: the rock bar's notes (8 hats, kick, snare ...) have been started
+        ctl.abs(w['x'] + 5, w['y'] + 5)                             # (the dump is written when the window is painted: the pointer moving makes one)
+        ctl.abs(w['x'] + 9, w['y'] + 7)
+        time.sleep(0.3)
         n1 = int(re.search(r'emitted=(\d+)', self.line('acc', 'emitted=')).group(1))
         self.assertGreater(n1, 12)
         self.assertLess(n1, 80)
@@ -36014,9 +36017,41 @@ class TestSynth(Base):
         ctl.click(w['x'] + btn(n_acc + 1)[0], w['y'] + btn(n_acc + 1)[1])      # the next style: DISCO
         self.line('acc', 'style=1 ')
         time.sleep(4.0)                                             # a bar without a chord key: it stops
+        ctl.abs(w['x'] + 5, w['y'] + 5)
+        ctl.abs(w['x'] + 9, w['y'] + 7)
         self.line('acc', 'run=0 ')
         ctl.click(w['x'] + btn(n_acc)[0], w['y'] + btn(n_acc)[1])
         self.line('acc', 'on=0 ')
+
+    @unittest.skipUnless(os.path.exists('/usr/share/sounds/sf2/FluidR3_GM.sf2'), 'no SoundFont here')
+    def test_the_backing_has_sounds_of_its_own(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_SF2='/usr/share/sounds/sf2/FluidR3_GM.sf2', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+        time.sleep(1.0)
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+        btn = lambda n: [int(v) for v in self.line('button %d' % n, 'button').split()[2:4]]
+        press = lambda n: (ctl.click(w['x'] + btn(n)[0], w['y'] + btn(n)[1]), time.sleep(0.3))
+        n_all = len([l for l in open(self.dump) if l.startswith('button ')])
+        n_acv, n_abv = n_all - 2, n_all - 1
+        self.line('accsound', 'chord=0 bass=33 pick=0')
+        press(n_acv)                                                # CHORD: the list chooses
+        self.line('accsound', 'pick=1')
+        press(21 + 4)                                               # the BASS group (the keyboard's own sound is not changed)
+        self.line('accsound', 'pick=1')
+        press(39)                                                   # its first sound
+        self.line('accsound', 'chord=32 bass=33 pick=0')
+        press(n_abv)                                                # BASS: a sound of the piano group
+        press(21)
+        press(39 + 1)
+        self.line('accsound', 'chord=32 bass=1 pick=0')
+        self.assertIn('acc_chord = 32', open(os.path.join(d, 'mellagui', 'synth.conf')).read())
+        self.assertIn('acc_bass = 1', open(os.path.join(d, 'mellagui', 'synth.conf')).read())
 
     @unittest.skipUnless(os.path.exists('/usr/share/sounds/sf2/FluidR3_GM.sf2'), 'no SoundFont here')
     def test_the_chooser_has_an_all_parts_switch_and_the_panel_a_group_of_all_the_variations(self):
@@ -36188,7 +36223,7 @@ class TestSynth(Base):
         settles(lambda: panel() == first + 60)
         ctl.click(w['x'] + x + 3, w['y'] + y + 8, 273)
         settles(lambda: panel() == first)
-        pull(x + 3, y + 8, x + 403, y + 88)                           # a frame carried down (to an empty place): the panel grows with it
+        pull(x + 3, y + 8, x + 453, y + 88)                           # a frame carried down (to an empty place): the panel grows with it
         settles(lambda: hand()[1] > y and panel() > first)
         pull(hand()[0] + 3, hand()[1] + 8, x + 3, y + 8)                    # and back: it is as before
         settles(lambda: hand()[1] == y and panel() == first)

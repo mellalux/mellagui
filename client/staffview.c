@@ -759,6 +759,23 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
             stroke(p, x, y, ac, 3, 0.1, c);
         }
     }
+    for (int i = 0; i < n; i++) {                                   /* a tremolo: three slashes across the stem (over the head of a note that has none) */
+        if (!(sg[i].art & SCORE_TREM))
+            continue;
+        int st = seg_step(&sg[i]), bass = eff_staff(st, hand_idx(sg[i].hand)), x = now + (int)(sg[i].tick * ppt) - scroll;
+        if (x < left || x >= w->bw - 12)
+            continue;
+        double quarters = sg[i].dur / (double)SCORE_PPQ, sl = p->s;
+        int y = step_y(p, st, bass), len = (int)(3.4 * sl);
+        bool stem = quarters > 0 && quarters < 3.4, up = sg[i].up;
+        int sx = stem ? (up ? x + (int)(0.66 * sl) : x - (int)(0.66 * sl)) : x;             /* (the stem's x, as draw_note_ex has it, about) */
+        int end = up ? y - len : y + len;
+        static const double slash[2][2] = { { -0.6, -0.25 }, { 0.6, 0.25 } };
+        for (int k = 0; k < 3; k++) {
+            int ky = stem ? (up ? end + (int)((0.7 + 0.55 * k) * sl) : end - (int)((0.7 + 0.55 * k) * sl)) : y - (int)((2.2 + 0.45 * k) * sl);
+            stroke(p, sx, ky, slash, 2, 0.16, seg_colour(&sg[i]));
+        }
+    }
     for (int i = 0; i < n; i++) {                                   /* a 3 over each triplet */
         if (!(sg[i].art & SCORE_TRIPLET))
             continue;
@@ -840,11 +857,6 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
                         stroke(p, x, y, pts, 2, 0.12, col);
                     }
                 }
-            }
-            if (nt->art & SCORE_TREM) {                                 /* three slashes over the head */
-                static const double sl[2][2] = { { -0.5, -0.25 }, { 0.5, 0.25 } };
-                for (int k = 0; k < 3; k++)
-                    stroke(p, x, y - (int)((2.2 + 0.45 * k) * p->s), sl, 2, 0.16, INK);
             }
             if (!(nt->art & (SCORE_GRACE | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN)))
                 continue;

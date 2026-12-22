@@ -28,7 +28,7 @@ struct sf2;
 struct sf2 *sf2_open(const char *path);                         /* NULL: not there or not a SoundFont */
 struct sf2 *sf2_parse(const void *mem, size_t len);             /* the memory stays the caller's */
 void sf2_close(struct sf2 *f);
-/* A sound id: 0..127 the programs of bank 0; 128 + n program n of the drum bank (bank 128); (b + 1) * 128 + n program n of bank b (1..127, the variations). */
+/* A sound id: 0..127 the programs of bank 0; 128 + n program n of the drum bank (bank 128); (b + 1) * 128 + n program n of bank b (1..509 but 128, the variations). */
 const char *sf2_preset_name(const struct sf2 *f, int id);  /* NULL when there is none */
 int sf2_preset_ids(const struct sf2 *f, int *ids, int max);   /* the ids of all the presets of the font, in order; their number */
 int sf2_regions(const struct sf2 *f, int program, int note, int velocity, struct sf2_region *out, int max);

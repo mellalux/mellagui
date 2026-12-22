@@ -28,14 +28,14 @@
 #define SCORE_GLISS 4096                /* a glissando: from this note a quick run (a semitone at a time) to the next note of the part, hand and voice */
 #define SCORE_GRACE 64                  /* a small note before the beat: it takes no time of its own (it is written at the tick of the note it leans on) */
 #define SCORE_PARTS 8                   /* the parts of a piece: each has a sound of its own and a colour */
-#define SCORE_DRUMS 254                 /* a part's sound: a drum kit (the notes are the drums of General MIDI, drawn with crosses, written on channel 10) */
-/* The ids of the sounds of a font: 0..127 the programs of bank 0; 128 + n program n of the drum bank (a kit); (b + 1) * 128 + n program n of bank b (1..127: the variations,
- * 8, 9, 16 in FluidR3). SCORE_DRUMS and SCORE_SAME are not ids. */
-#define SCORE_ID_MAX 16512
+#define SCORE_DRUMS 0xFFFE              /* a part's sound: the program's own drum kit (the notes are the drums of General MIDI, drawn with crosses, written on channel 10) */
+/* The ids of the sounds of a font: 0..127 the programs of bank 0; 128 + n program n (0..127) of the drum bank (a kit); (b + 1) * 128 + n program n of bank b (1..509 but 128:
+ * the variations, 8, 9, 16 in FluidR3). SCORE_DRUMS and SCORE_SAME are not ids. */
+#define SCORE_ID_MAX 0xFFF0
 #define SCORE_IS_VARIATION(p) ((p) >= 256 && (p) < SCORE_ID_MAX)
 #define SCORE_KIT 128                   /* a part's sound: 128 + n is program n of the font's drum bank (a kit of the font: Standard 0, Room 8, Power 16, Electronic 24, TR-808 25, Jazz 32, Brush 40, Orchestra 48) */
-#define SCORE_IS_DRUMS(p) ((p) == SCORE_DRUMS || ((p) >= SCORE_KIT && (p) < SCORE_DRUMS))
-#define SCORE_SAME 255                  /* a part's sound: the one chosen on the keyboard */
+#define SCORE_IS_DRUMS(p) ((p) == SCORE_DRUMS || ((p) >= SCORE_KIT && (p) < 256))
+#define SCORE_SAME 0xFFFF               /* a part's sound: the one chosen on the keyboard */
 struct score_note { int32_t tick; int16_t len; uint8_t note, hand, flat, vel; uint16_t art; uint8_t voice, part; };     /* hand: HAND_RIGHT / HAND_LEFT; flat: written as one; vel: how hard, 1..127; voice: 0 (stems up) or 1 (stems down) when a hand has two */
 
 #define SCORE_TEXT_MAX 512

@@ -38,10 +38,13 @@ static const struct { int x, y, w; const char *label; } box[WR_COUNT] = {
     [WR_FERMATA] = { 84, 388, 88, "FERMATA" }, [WR_TRILL] = { 176, 388, 60, "TRILL" }, [WR_MORDENT] = { 240, 388, 88, "MORDENT" }, [WR_GRACE] = { 332, 388, 72, "GRACE" }, [WR_TURN] = { 408, 388, 64, "TURN" },
     [WR_IMORDENT] = { 84, 413, 100, "INV. MORDENT" }, [WR_ITURN] = { 188, 413, 88, "INV. TURN" }, [WR_TREM] = { 280, 413, 84, "TREMOLO" }, [WR_ARPEGGIO] = { 368, 413, 96, "ARPEGGIO" }, [WR_GLISS] = { 468, 413, 76, "GLISS." },
     [WR_SLUR] = { 84, 438, 72, "SLUR" }, [WR_CRESC] = { 160, 438, 80, "CRESC. <" }, [WR_DIM] = { 244, 438, 80, "DIM. >" },
+    [WR_CROOT] = { 84, 488, 76, "" }, [WR_CQUAL] = { 164, 488, 88, "" }, [WR_CINV] = { 256, 488, 76, "" }, [WR_CADD] = { 336, 488, 100, "ADD CHORD" }, [WR_CTYPED] = { 440, 488, 104, "FROM TEXT" },
+    [WR_APAT] = { 84, 513, 150, "" }, [WR_ABASS] = { 238, 513, 150, "" }, [WR_AFILL] = { 392, 513, 152, "FILL FROM CHORDS" },
+    [WR_DSTYLE] = { 84, 538, 190, "" }, [WR_DFILL] = { 278, 538, 150, "FILL DRUMS" },
     [WR_TRDOWN] = { 84, 463, 100, "ALL SEMI -" }, [WR_TRUP] = { 188, 463, 100, "ALL SEMI +" }, [WR_TROCTDOWN] = { 292, 463, 100, "ALL OCT -" }, [WR_TROCTUP] = { 396, 463, 100, "ALL OCT +" },
-    [WR_NEW] = { 84, 488, 112, "NEW" }, [WR_FROM] = { 200, 488, 196, "EDIT CURRENT SONG" },
-    [WR_TEXT] = { 84, 513, 220, "" }, [WR_LYRICS] = { 308, 513, 72, "LYRICS" }, [WR_CHORDS] = { 384, 513, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 513, 84, "NO TEXT" },
-    [WR_NAME] = { 84, 538, 312, "" }, [WR_SAVE] = { 400, 538, 70, "SAVE" }, [WR_XML] = { 474, 538, 70, "XML" },
+    [WR_NEW] = { 84, 563, 112, "NEW" }, [WR_FROM] = { 200, 563, 196, "EDIT CURRENT SONG" },
+    [WR_TEXT] = { 84, 588, 220, "" }, [WR_LYRICS] = { 308, 588, 72, "LYRICS" }, [WR_CHORDS] = { 384, 588, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 588, 84, "NO TEXT" },
+    [WR_NAME] = { 84, 613, 312, "" }, [WR_SAVE] = { 400, 613, 70, "SAVE" }, [WR_XML] = { 474, 613, 70, "XML" },
     [WR_PART] = { 84, 88, 84, "" }, [WR_SOUNDPREV] = { 172, 88, 44, "<" }, [WR_SOUND] = { 220, 88, 264, "" }, [WR_SOUNDNEXT] = { 488, 88, 44, ">" },
     [WR_VOLM] = { 84, 113, 36, "-" }, [WR_VOL] = { 124, 113, 84, "" }, [WR_VOLP] = { 212, 113, 36, "+" },
     [WR_PANL] = { 260, 113, 36, "<" }, [WR_PAN] = { 300, 113, 84, "" }, [WR_PANR] = { 388, 113, 36, ">" }, [WR_PCH] = { 436, 113, 108, "SOUND CHANGE" },
@@ -118,7 +121,7 @@ static const char *g_pick_title;
 
 void writer_pick(int mode, const char *title, const char *const *labels, int n, int cur)
 {
-    n = n > 48 ? 48 : n;
+    n = n > 128 ? 128 : n;
     if (mode != g_pick || n != g_pick_n || labels != g_pick_labels || title != g_pick_title)
         g_pick_top = 0;                                         /* (a new list starts at its first line) */
     g_pick = mode, g_pick_title = title, g_pick_labels = labels, g_pick_n = n, g_pick_cur = cur;
@@ -339,6 +342,15 @@ const char *writer_tip(int id)
         [WR_REC] = "Record what you play: a bar of clicks, then the notes go on the staff at the blue line",
         [WR_SNAP] = "The grid a recording is rounded to: 1/4, 1/8, 1/16 or 1/8 triplets (1/8T)",
         [WR_PLAY] = "Play from the blue line (Enter); again: stop", [WR_BEGIN] = "The blue line to the beginning (Home)", [WR_END] = "The blue line to the end of the piece (End)",
+        [WR_CROOT] = "The root of the chord to write: press for the next note (C, C#, D ...)", [WR_CQUAL] = "The kind of the chord: major, minor, 7, maj7, min7, dim, aug, sus2, sus4",
+        [WR_CINV] = "Which inversion: 0 the root lowest, 1 and 2 turn the lowest notes up an octave",
+        [WR_CADD] = "Write the chord at the blue line (the length chosen above, the middle octave): the blue line goes on",
+        [WR_CTYPED] = "Write the chord named first in the TEXT field (C, Am, F#m7, Bbmaj7, Dsus4, G/B ...)",
+        [WR_APAT] = "The pattern of the left hand: block, beats, Alberti, arpeggio, oom-pah (press for the next)",
+        [WR_ABASS] = "The bass line: none, the root, root and fifth, octaves, walking (it goes in the next part, a bass sound when that has none)",
+        [WR_AFILL] = "Make the backing of the chord names over the bars (the TEXT field and CHORDS) in this part, and the bass in the next one; selected bars only when there is a selection",
+        [WR_DSTYLE] = "The drum pattern: rock, disco, waltz, bossa nova, shuffle, ballad (press for the next)",
+        [WR_DFILL] = "Write the drum pattern over all the bars of the piece (or the selected bars): in the part that has a drum kit, or in the third part from this one, which gets the drum kit",
         [WR_NEW] = "Start an empty piece", [WR_FROM] = "Take the song being learned for editing",
         [WR_TEXT] = "Type words (a space between them; a dash for a syllable that goes on; _ skips a note) or chord names (one to a bar)",
         [WR_LYRICS] = "The words go under the notes, one to each place a note starts, from the blue line",
@@ -364,7 +376,7 @@ void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_v
         wlwin_text_sized(w, c->x + 16, c->y + c->h - 26, "Choose a group, then a sound. Esc goes back.", 0.8, false, lm_theme.text_dim, 430);
         return;
     }
-    static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "MIX", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "BARS", "JUMPS", "TEMPO", "SYMBOLS", "MORE", "SPANS", "TRANSPOSE", "PIECE", "TEXT", "NAME" };
+    static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "MIX", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "BARS", "JUMPS", "TEMPO", "SYMBOLS", "MORE", "SPANS", "TRANSPOSE", "CHORD", "BACKING", "DRUMS", "PIECE", "TEXT", "NAME" };
     for (int i = g_scroll; i < g_scroll + g_vis; i++)
         wlwin_text_sized(w, c->x + 16, row_y(c, i) + 5, rows[i], 0.8, false, lm_theme.text_dim, 70);
     static const char *const hands[4] = { "HAND: AUTO", "HAND: RIGHT", "HAND: LEFT", "PEDAL STAFF" };
@@ -388,7 +400,7 @@ void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_v
                 snprintf(sig, sizeof(sig), "%d %s", n, v->key > 0 ? (n == 1 ? "sharp" : "sharps") : (n == 1 ? "flat" : "flats"));
             snprintf(key, sizeof(key), "%s  %s", score_key_name(v->key, keyname, sizeof(keyname)), n ? sig : "no signs");
         }
-        const char *label = i == WR_HAND ? hands[v->hand] : i == WR_VOICE ? voicename : i == WR_PART ? partname : i == WR_SOUND ? v->sound : i == WR_VOL ? volname : i == WR_PAN ? panname : i == WR_SNAP ? snap : i == WR_PLAY && v->playing ? "STOP" : i == WR_METER ? meter : i == WR_KEYNAME ? key :
+        const char *label = i == WR_DSTYLE ? v->c_drum : i == WR_CROOT ? v->c_root : i == WR_CQUAL ? v->c_qual : i == WR_CINV ? v->c_inv : i == WR_APAT ? v->c_pat : i == WR_ABASS ? v->c_bass : i == WR_HAND ? hands[v->hand] : i == WR_VOICE ? voicename : i == WR_PART ? partname : i == WR_SOUND ? v->sound : i == WR_VOL ? volname : i == WR_PAN ? panname : i == WR_SNAP ? snap : i == WR_PLAY && v->playing ? "STOP" : i == WR_METER ? meter : i == WR_KEYNAME ? key :
                             i == WR_NATURAL && v->accidental == 0 && v->key ? "IN KEY" : box[i].label;
         bool on = (i >= WR_LEN1 && i <= WR_LEN16 && i - WR_LEN1 == v->len) || (i == WR_DOT && v->dot) || (i == WR_VOICE && v->voice) || (i == WR_REC && v->rec) || (i == WR_NATURAL && (v->accidental == 0 || v->accidental == 2)) ||
                   (i >= WR_PP && i <= WR_FF && score_dynamic(v->vel) == i - WR_PP) ||

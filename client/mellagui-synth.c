@@ -24,6 +24,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "accomp.h"
 #include "cliutil.h"
 #include "font.h"
 #include "keymap.h"
@@ -62,7 +63,7 @@
 #define CAT_DRUMS 16
 #define CAT_OWN 17
 #define CAT_VAR 18                 /* all the variations of the font, in one list */
-#define MAXV 48                    /* voices of one group (the drum kits are the most) */
+#define MAXV 128                   /* voices of one group (the drum kits are the most) */
 #define ROWS 8                     /* lines of the display's list, in two columns */
 #define NO_VOICE (-100)
 #define VOICE_LAB (-5)              /* the sound being made */
@@ -122,10 +123,12 @@ struct app {
     bool w_editing;                             /* the pitch being pulled is that of a note that was there: it is put back with what it had */
     struct score_note w_edit;
     int32_t w_edit_cursor;
+    int w_chroot, w_chqual, w_chinv, w_pat, w_bass, w_drum;      /* the chord to write (root, kind, inversion) and the backing (pattern, bass line) */
+    char w_chlab[6][24];
     bool w_pick_all;                            /* the sound chosen goes to all the parts */
-    int w_nlist, w_list_prog[48];               /* what the chooser's second step lists when it is not a group of eight: the drum kits or the variations */
-    char w_list_name[48][24], w_here_name[32];
-    const char *w_list_lbl[48];
+    int w_nlist, w_list_prog[128];               /* what the chooser's second step lists when it is not a group of eight: the drum kits or the variations */
+    char w_list_name[128][24], w_here_name[32];
+    const char *w_list_lbl[128];
     int w_pick, w_pick_group;                   /* the sound chooser of the writer card: 0 off, 1 groups, 2 the sounds of a group */
     int64_t w_hover_ms;                         /* when the pointer came onto the card's button: the tooltip waits */
     bool w_moved;                               /* the writer card was dragged: it keeps where it was put */
@@ -301,6 +304,22 @@ static void write_key(struct app *a, int note)
         a->w_chord = true;
 }
 
+/* a chord written at the blue line, the length chosen, in the middle octave; the blue line goes on (the lock is held) */
+static bool write_chord(struct app *a, const struct chord *c)
+{
+    int notes[4], n = accomp_notes(c, 60, a->w_chinv, notes), len = write_len(a);
+    score_snapshot(&a->score);
+    a->w_anchor = -1;
+    bool any = false;
+    for (int i = 0; i < n; i++)
+        any = score_add(&a->score, a->score.cursor, len, notes[i], pen_hand(a, notes[i] < 60 ? HAND_LEFT : HAND_RIGHT), a->w_acc < 0 || (a->w_acc == 0 && a->score.key < 0)) || any;
+    if (any)
+        a->score.cursor += len;
+    else
+        score_undo(&a->score);
+    return any;
+}
+
 static void drum_hit(struct app *a, int note, int velocity, int kit_prog);
 
 static void press(struct app *a, int note, int velocity, int src)
@@ -391,8 +410,8 @@ static void list_fill(struct app *a, int kind)
         snprintf(a->w_list_name[0], sizeof(a->w_list_name[0]), "Built-in kit");
         a->w_list_prog[a->w_nlist++] = SCORE_DRUMS;
     }
-    for (int i = 0; i < n && a->w_nlist < 48; i++) {
-        bool ok = kind == 0 ? ids[i] >= SCORE_KIT && ids[i] < SCORE_DRUMS : SCORE_IS_VARIATION(ids[i]);
+    for (int i = 0; i < n && a->w_nlist < 128; i++) {
+        bool ok = kind == 0 ? ids[i] >= SCORE_KIT && ids[i] < 256 : SCORE_IS_VARIATION(ids[i]);
         const char *nm = ok ? sf2_preset_name(a->font, ids[i]) : NULL;
         if (!nm)
             continue;
@@ -406,7 +425,7 @@ static void list_fill(struct app *a, int kind)
 /* a drum hit of a kit of the font, or of the program's own kit */
 static void drum_hit(struct app *a, int note, int velocity, int kit_prog)
 {
-    if (kit_prog >= SCORE_KIT && kit_prog < SCORE_DRUMS && a->font && sf2_preset_name(a->font, kit_prog))
+    if (kit_prog >= SCORE_KIT && kit_prog < 256 && a->font && sf2_preset_name(a->font, kit_prog))
         synth_note_on_program(a->synth, note, velocity, kit_prog);
     else
         synth_drum(a->synth, note, velocity);
@@ -419,7 +438,7 @@ static void song_out(void *data, int note, int velocity, int prog, int pan)
     bool band = a->band && a->lesson.song && a->lesson.song->multi;
     if (SONG_IS_DRUM(prog)) {                                   /* the file's drums: with its own sounds only (a kit of the font when the file names one) */
         if (band && velocity)
-            drum_hit(a, note, velocity, prog > SONG_DRUMS ? prog - 1 : SCORE_DRUMS);
+            drum_hit(a, note, velocity, prog);
         return;
     }
     a->cur_prog = band && prog != SONG_OWN && a->font && sf2_preset_name(a->font, prog) ? prog : -1;
@@ -755,7 +774,7 @@ static void conf_load(struct app *a)
         else if (sscanf(line, "instrument = %d", &v) == 1)
             a->inst = LM_CLAMP(v, 0, SYNTH_LAB);
         else if (sscanf(line, "program = %d", &v) == 1)
-            a->program = LM_CLAMP(v, 0, 16511);
+            a->program = LM_CLAMP(v, 0, 0xFFEF);
         else if (sscanf(line, "volume = %d", &v) == 1)
             a->volume = LM_CLAMP(v, 0, 100);
         else if (sscanf(line, "reverb = %d", &v) == 1)
@@ -839,7 +858,7 @@ static int cat_voices(const struct app *a, int cat, int *id)
                 id[n++] = ids[i];
     } else if (cat == CAT_DRUMS) {
         id[n++] = -4;
-        for (int p = 128; p < 254 && n < MAXV && a->font; p++)
+        for (int p = 128; p < 256 && n < MAXV && a->font; p++)
             if (sf2_preset_name(a->font, p))
                 id[n++] = p;
     } else {
@@ -2485,7 +2504,7 @@ static void paint(struct wlwin *w)
                                                                        { "wlen8", WR_LEN8 }, { "wlen4", WR_LEN4 }, { "wlen2", WR_LEN2 }, { "wclose", WR_CLOSE },
                                                                        { "wredo", WR_REDO },
                                                                        { "wup", WR_UP }, { "wpart", WR_PART }, { "wsound", WR_SOUND }, { "wsoundnext", WR_SOUNDNEXT }, { "wbegin", WR_BEGIN }, { "wend", WR_END }, { "wplay", WR_PLAY }, { "wback", WR_BACK }, { "wforward", WR_ON }, { "wtext", WR_TEXT }, { "wlyrics", WR_LYRICS }, { "wchords", WR_CHORDS }, { "wnotext", WR_NOTEXT }, { "wrec", WR_REC }, { "wsnap", WR_SNAP }, { "wvoice", WR_VOICE }, { "wtrip", WR_TRIP }, { "wstacc", WR_STACC }, { "waccent", WR_ACCENT }, { "wzoomin", WR_ZOOMIN }, { "wzoomout", WR_ZOOMOUT }, { "wxml", WR_XML }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL },
-                                                                       { "whand", WR_HAND }, { "wlen1", WR_LEN1 }, { "wlen16", WR_LEN16 }, { "wdot", WR_DOT }, { "wsharp", WR_SHARP }, { "wflat", WR_FLAT }, { "wdelete", WR_DELETE }, { "wcut", WR_CUT }, { "wp", WR_P }, { "wmp", WR_MP }, { "wf", WR_F }, { "wdown", WR_DOWN }, { "woctup", WR_OCTUP }, { "woctdown", WR_OCTDOWN }, { "wnew", WR_NEW }, { "wfrom", WR_FROM }, { "wkeyname", WR_KEYNAME }, { "wsoundnext2", WR_SOUNDNEXT }, { "wvolm", WR_VOLM }, { "wvolp", WR_VOLP }, { "wvol", WR_VOL }, { "wpanl", WR_PANL }, { "wpanr", WR_PANR }, { "wpan", WR_PAN }, { "wpch", WR_PCH }, { "wsoundprev", WR_SOUNDPREV }, { "wfermata", WR_FERMATA }, { "wtrill", WR_TRILL }, { "wmordent", WR_MORDENT }, { "wgrace", WR_GRACE }, { "wturn", WR_TURN }, { "wimord", WR_IMORDENT }, { "witurn", WR_ITURN }, { "wtrem", WR_TREM }, { "warp", WR_ARPEGGIO }, { "wgliss", WR_GLISS }, { "wslur", WR_SLUR }, { "wcresc", WR_CRESC }, { "wdim", WR_DIM }, { "wsegno", WR_SEGNO }, { "wcoda", WR_CODA }, { "wtocoda", WR_TOCODA }, { "wfine", WR_FINE }, { "wdc", WR_DC }, { "wds", WR_DS }, { "writ", WR_RIT }, { "waccel", WR_ACCEL }, { "wmeter", WR_METER }, { "wslower", WR_SLOWER }, { "wfaster", WR_FASTER }, { "winsbar", WR_INSBAR }, { "wdelbar", WR_DELBAR }, { "wrepstart", WR_REPSTART }, { "wrepend", WR_REPEND }, { "wvolta1", WR_VOLTA1 }, { "wvolta2", WR_VOLTA2 }, { "wclearbar", WR_CLEARBAR }, { "wtrdown", WR_TRDOWN }, { "wtrup", WR_TRUP }, { "wtroctdown", WR_TROCTDOWN }, { "wtroctup", WR_TROCTUP } };
+                                                                       { "whand", WR_HAND }, { "wlen1", WR_LEN1 }, { "wlen16", WR_LEN16 }, { "wdot", WR_DOT }, { "wsharp", WR_SHARP }, { "wflat", WR_FLAT }, { "wdelete", WR_DELETE }, { "wcut", WR_CUT }, { "wp", WR_P }, { "wmp", WR_MP }, { "wf", WR_F }, { "wdown", WR_DOWN }, { "woctup", WR_OCTUP }, { "woctdown", WR_OCTDOWN }, { "wnew", WR_NEW }, { "wfrom", WR_FROM }, { "wkeyname", WR_KEYNAME }, { "wsoundnext2", WR_SOUNDNEXT }, { "wvolm", WR_VOLM }, { "wvolp", WR_VOLP }, { "wvol", WR_VOL }, { "wpanl", WR_PANL }, { "wpanr", WR_PANR }, { "wpan", WR_PAN }, { "wpch", WR_PCH }, { "wsoundprev", WR_SOUNDPREV }, { "wfermata", WR_FERMATA }, { "wtrill", WR_TRILL }, { "wmordent", WR_MORDENT }, { "wgrace", WR_GRACE }, { "wturn", WR_TURN }, { "wcroot", WR_CROOT }, { "wcqual", WR_CQUAL }, { "wcinv", WR_CINV }, { "wcadd", WR_CADD }, { "wctyped", WR_CTYPED }, { "wapat", WR_APAT }, { "wabass", WR_ABASS }, { "wafill", WR_AFILL }, { "wdstyle", WR_DSTYLE }, { "wdfill", WR_DFILL }, { "wimord", WR_IMORDENT }, { "witurn", WR_ITURN }, { "wtrem", WR_TREM }, { "warp", WR_ARPEGGIO }, { "wgliss", WR_GLISS }, { "wslur", WR_SLUR }, { "wcresc", WR_CRESC }, { "wdim", WR_DIM }, { "wsegno", WR_SEGNO }, { "wcoda", WR_CODA }, { "wtocoda", WR_TOCODA }, { "wfine", WR_FINE }, { "wdc", WR_DC }, { "wds", WR_DS }, { "writ", WR_RIT }, { "waccel", WR_ACCEL }, { "wmeter", WR_METER }, { "wslower", WR_SLOWER }, { "wfaster", WR_FASTER }, { "winsbar", WR_INSBAR }, { "wdelbar", WR_DELBAR }, { "wrepstart", WR_REPSTART }, { "wrepend", WR_REPEND }, { "wvolta1", WR_VOLTA1 }, { "wvolta2", WR_VOLTA2 }, { "wclearbar", WR_CLEARBAR }, { "wtrdown", WR_TRDOWN }, { "wtrup", WR_TRUP }, { "wtroctdown", WR_TROCTDOWN }, { "wtroctup", WR_TROCTUP } };
             {
                 struct wlsbar wb = writer_bar(&c);
                 fprintf(f, "wbar %d %d %d %d rows=%d\n", wb.x + wb.w / 2, wb.y, wb.w, wb.h, a->w_pick ? writer_pick_top() : a->w_rows);
@@ -2504,10 +2523,10 @@ static void paint(struct wlwin *w)
                 fprintf(f, "wdrop%d %d %d\n", i, r.x + r.w / 2, r.y + r.h / 2);
             }
             if (a->w_pick) {                                /* the sound chooser's choices */
-                for (int i = 0; i <= 48; i++) {
+                for (int i = 0; i <= 128; i++) {
                     int x, y;
-                    writer_place(&c, i == 48 ? WR_PKBACK : WR_PK0 + i, &x, &y);
-                    if (i == 48)
+                    writer_place(&c, i == 128 ? WR_PKBACK : WR_PK0 + i, &x, &y);
+                    if (i == 128)
                         fprintf(f, "wpkback %d %d\n", x, y);
                     else
                         fprintf(f, "wpk%d %d %d\n", i, x, y);
@@ -2811,7 +2830,15 @@ static void paint_writer(struct app *a)
         snprintf(a->w_here_name, sizeof(a->w_here_name), SCORE_IS_VARIATION(here) ? "%.28s" : "KIT: %.20s", kn ? kn : "?");
     }
     struct writer_view v = { a->w_len, a->w_dot, a->w_acc, a->w_hand, m.num, m.den, score_bpm_at(&a->score, a->score.cursor), a->score.count,
-                             score_bar_index(&a->score, a->score.cursor) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, a->score.part, here < 128 ? gm_names[here] : here == SCORE_DRUMS ? "DRUM KIT" : SCORE_IS_DRUMS(here) || SCORE_IS_VARIATION(here) ? a->w_here_name : "KEYBOARD SOUND", song_colour(a->score.part, a->w_hand == 2), rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg, a->score.vol[a->score.part], a->score.pan[a->score.part], sound_change_at(&a->score) };
+                             score_bar_index(&a->score, a->score.cursor) + 1, a->score.key, a->score.vel, a->score.art, (int)(zoom_levels[a->w_zoom] * 100 + 0.5), a->score.voice, a->rec, a->score.part, here < 128 ? gm_names[here] : here == SCORE_DRUMS ? "DRUM KIT" : SCORE_IS_DRUMS(here) || SCORE_IS_VARIATION(here) ? a->w_here_name : "KEYBOARD SOUND", song_colour(a->score.part, a->w_hand == 2), rec_grid_names[a->rec_snap], a->w_text, a->w_texting, a->w_playing, a->w_naming, a->w_name, a->w_msg, a->score.vol[a->score.part], a->score.pan[a->score.part], sound_change_at(&a->score), NULL, NULL, NULL, NULL, NULL, NULL };
+    snprintf(a->w_chlab[0], sizeof(a->w_chlab[0]), "ROOT: %s", accomp_root_name(a->w_chroot));
+    snprintf(a->w_chlab[1], sizeof(a->w_chlab[1]), "%s", accomp_quality_names[a->w_chqual]);
+    snprintf(a->w_chlab[2], sizeof(a->w_chlab[2]), "INVERSION %d", a->w_chinv);
+    snprintf(a->w_chlab[3], sizeof(a->w_chlab[3]), "PATTERN: %s", accomp_pattern_names[a->w_pat]);
+    snprintf(a->w_chlab[4], sizeof(a->w_chlab[4]), "BASS: %s", accomp_bass_names[a->w_bass]);
+    snprintf(a->w_chlab[5], sizeof(a->w_chlab[5]), "DRUMS: %s", accomp_drum_names[a->w_drum]);
+    v.c_drum = a->w_chlab[5];
+    v.c_root = a->w_chlab[0], v.c_qual = a->w_chlab[1], v.c_inv = a->w_chlab[2], v.c_pat = a->w_chlab[3], v.c_bass = a->w_chlab[4];
     char recmsg[64];
     if (a->rec) {
         int left = (rec_bar(a) + SCORE_PPQ - 1) / SCORE_PPQ - a->rec_beat;
@@ -3167,6 +3194,61 @@ static void write_tool(struct app *a, int id)
             snprintf(a->w_msg, sizeof(a->w_msg), n ? id == WR_LYRICS ? "%d words under the notes" : "%d chords over the bars" : "No notes from the blue line on for the words", n);
         break;
     }
+    case WR_CROOT: a->w_chroot = (a->w_chroot + 1) % 12; break;
+    case WR_CQUAL: a->w_chqual = (a->w_chqual + 1) % CH_QUALITIES; break;
+    case WR_CINV: a->w_chinv = (a->w_chinv + 1) % 3; break;
+    case WR_APAT: a->w_pat = (a->w_pat + 1) % PAT_COUNT; break;
+    case WR_DSTYLE: a->w_drum = (a->w_drum + 1) % DR_COUNT; break;
+    case WR_DFILL: {
+        score_snapshot(s);
+        int part = -1;
+        for (int i = 0; i < SCORE_PARTS && part < 0; i++)
+            if (i != s->part && SCORE_IS_DRUMS(s->prog[i]))
+                part = i;
+        if (part < 0) {
+            part = (s->part + 2) % SCORE_PARTS;
+            score_prog_set_at(s, part, 0, SCORE_DRUMS);
+        }
+        int n = accomp_drums(s, sel ? from : 0, sel ? to : 0, a->w_drum, part);
+        if (!n) {
+            score_undo(s);
+            snprintf(a->w_msg, sizeof(a->w_msg), "No bars to play drums in: write some notes first");
+        } else {
+            snprintf(a->w_msg, sizeof(a->w_msg), "%s drums for %d bars in part %d", accomp_drum_names[a->w_drum], n, part + 1);
+        }
+        break;
+    }
+    case WR_ABASS: a->w_bass = (a->w_bass + 1) % BASS_COUNT; break;
+    case WR_CADD: case WR_CTYPED: {
+        struct chord c = { a->w_chroot, a->w_chqual, -1 };
+        char word[24] = "";
+        if (id == WR_CTYPED) {
+            sscanf(a->w_text, "%23s", word);
+            if (!accomp_parse(word, &c)) {
+                snprintf(a->w_msg, sizeof(a->w_msg), word[0] ? "\"%s\" is not a chord name (C, Am, F#m7, Bbmaj7, Dsus4, G/B ...)" : "Type a chord name in the TEXT field first", word);
+                break;
+            }
+            a->w_chroot = c.root;                           /* (the buttons show what was written) */
+            a->w_chqual = c.quality;
+        }
+        if (!write_chord(a, &c))
+            snprintf(a->w_msg, sizeof(a->w_msg), "No room for the chord here");
+        break;
+    }
+    case WR_AFILL: {
+        score_snapshot(s);
+        int chords_part = s->part, bass_part = (s->part + 1) % SCORE_PARTS;
+        if (a->w_bass != BASS_OFF && s->prog[bass_part] == SCORE_SAME)        /* a bass sound for the bass part when it has none */
+            score_prog_set_at(s, bass_part, 0, 33);
+        int n = accomp_fill(s, sel ? from : 0, sel ? to : 0, a->w_pat, a->w_bass, chords_part, bass_part);
+        if (!n) {
+            score_undo(s);
+            snprintf(a->w_msg, sizeof(a->w_msg), "No chord names: type them in TEXT, press CHORDS, then this");
+        } else {
+            snprintf(a->w_msg, sizeof(a->w_msg), a->w_bass != BASS_OFF ? "Backing of %d chords in part %d, the bass in part %d" : "Backing of %d chords in part %d", n, chords_part + 1, bass_part + 1);
+        }
+        break;
+    }
     case WR_NOTEXT:
         score_snapshot(s);
         snprintf(a->w_msg, sizeof(a->w_msg), "%d words and chords taken away", score_clear_text(s, sel ? from : 0, sel ? to : 0));
@@ -3192,7 +3274,7 @@ static void write_tool(struct app *a, int id)
         break;
     case WR_SOUNDPREV: case WR_SOUNDNEXT: {                 /* the part's sound (or that of the change the blue line is on): the keyboard's, then the 128 of General MIDI */
         int now = score_prog_at(s, s->part, s->cursor);
-        int seq[2 + 128 + 96], total = 0;                   /* the keyboard's, the 128 of General MIDI, the drum kits (the program's own, then the font's), the variations */
+        int seq[2 + 128 + 2 * 128], total = 0;                   /* the keyboard's, the 128 of General MIDI, the drum kits (the program's own, then the font's), the variations */
         seq[total++] = SCORE_SAME;
         for (int q = 0; q < 128; q++)
             seq[total++] = q;
@@ -3221,7 +3303,7 @@ static void write_tool(struct app *a, int id)
     case WR_PKPREV: case WR_PKNEXT:
         writer_pick_page(id == WR_PKNEXT ? 1 : -1);
         break;
-    case WR_PK0 ... WR_PK0 + 47: {
+    case WR_PK0 ... WR_PK0 + 127: {
         int i = id - WR_PK0, prog = -1;
         if (a->w_pick == 1 && i < 16) {
             a->w_pick_group = i;
@@ -4936,7 +5018,7 @@ static int selftest(void)
             ok = ok && score_to_song(&s, "k", &song) && song.multi && song.n == 4;
             for (int i = 0, seen = 0; ok && i < song.n; i++)          /* (the three strikes of the drum part, in time: Room, TR-808, the own kit) */
                 if (song.notes[i].note == 38)
-                    ok = song.notes[i].prog == (seen++ == 0 ? SONG_DRUMS + 1 + 8 : seen == 2 ? SONG_DRUMS + 1 + 25 : SONG_DRUMS);
+                    ok = song.notes[i].prog == (seen++ == 0 ? 128 + 8 : seen == 2 ? 128 + 25 : SONG_DRUMS);
             song_free(&song);
             ok = ok && score_save(&s, mid) && song_midi_load(mid, &back, err, sizeof(err)) && score_from_song(&s2, &back);
             int drum = -1;
@@ -4953,6 +5035,95 @@ static int selftest(void)
         score_free(&s2);
         if (!ok) {
             printf("drum kit wrong\n");
+            return 1;
+        }
+    }
+    {                                               /* chords from names, and a backing from the chord names over the bars */
+        struct chord c;
+        int notes[4];
+        bool ok = accomp_parse("C", &c) && c.root == 0 && c.quality == CH_MAJOR && c.bass < 0 && accomp_parse("F#m7", &c) && c.root == 6 && c.quality == CH_MIN7 &&
+                  accomp_parse("Bbmaj7", &c) && c.root == 10 && c.quality == CH_MAJ7 && accomp_parse("Dsus4", &c) && c.quality == CH_SUS4 && accomp_parse("G/B", &c) && c.root == 7 && c.bass == 11 &&
+                  accomp_parse("Am", &c) && c.quality == CH_MINOR && !accomp_parse("H", &c) && !accomp_parse("Cx", &c) && !accomp_parse("C/", &c) && !accomp_parse("", &c);
+        accomp_parse("C", &c);
+        ok = ok && accomp_notes(&c, 60, 0, notes) == 3 && notes[0] == 60 && notes[1] == 64 && notes[2] == 67 && accomp_notes(&c, 60, 1, notes) == 3 && notes[0] == 64 && notes[2] == 72;
+        struct score s;
+        ok = ok && score_init(&s);
+        if (ok) {
+            score_add(&s, 0, 192, 72, HAND_RIGHT, false);
+            score_add(&s, 192, 192, 74, HAND_RIGHT, false);
+            ok = score_chords(&s, 0, "C G") == 2 && accomp_fill(&s, 0, 0, PAT_BLOCK, BASS_ROOT, 1, 2) == 2;
+            int in1 = 0, in2 = 0, low = -1, low2 = -1;
+            for (int i = 0; i < s.count; i++) {
+                in1 += s.n[i].part == 1;
+                in2 += s.n[i].part == 2;
+                low = s.n[i].part == 2 && s.n[i].tick == 0 ? s.n[i].note : low;
+                low2 = s.n[i].part == 2 && s.n[i].tick == 192 ? s.n[i].note : low2;
+            }
+            ok = ok && in1 == 6 && in2 == 2 && low == 36 && low2 == 43;
+            score_clear(&s);
+            score_add(&s, 0, 192, 72, HAND_RIGHT, false);
+            score_add(&s, 192, 192, 74, HAND_RIGHT, false);
+            score_chords(&s, 0, "C G");
+            ok = ok && accomp_fill(&s, 0, 0, PAT_OOMPAH, BASS_WALKING, 1, 2) == 2;
+            int approach = -1, bass = 0, pah = 0;
+            for (int i = 0; i < s.count; i++) {
+                approach = s.n[i].part == 2 && s.n[i].tick == 144 ? s.n[i].note : approach;
+                bass += s.n[i].part == 2;
+                pah += s.n[i].part == 1 && s.n[i].tick == 48;
+            }
+            ok = ok && approach == 42 && bass == 8 && pah == 2;       /* the way into G: a semitone under its root; and the chord on the second beat (two notes above the root) */
+            ok = ok && accomp_drums(&s, 0, 0, DR_ROCK, 3) == 2;
+            int kick = 0, snare = 0, hat = 0;
+            for (int i = 0; i < s.count; i++)
+                if (s.n[i].part == 3)
+                    kick += s.n[i].note == 36, snare += s.n[i].note == 38, hat += s.n[i].note == 42;
+            ok = ok && kick == 6 && snare == 4 && hat == 16;               /* two bars of rock: kick on 1, 3 and the and of 3; snare on 2 and 4; eight hats */
+            score_clear(&s);
+            ok = ok && accomp_fill(&s, 0, 0, PAT_BLOCK, BASS_ROOT, 1, 2) == 0 && accomp_drums(&s, 0, 0, DR_ROCK, 3) == 0;     /* no chord names, no bars: nothing */
+        }
+        score_free(&s);
+        if (!ok) {
+            printf("chords and backing wrong\n");
+            return 1;
+        }
+    }
+    {                                               /* the last kits (programs 126 and 127) and a bank above 127 (200: controller 0 = 72, controller 32 = 1): through the song, a MIDI file and back */
+        struct score s, s2;
+        struct song song, back;
+        char err[96], mid[] = "/tmp/synth-bank-XXXXXX";
+        int md = mkstemp(mid), var = (200 + 1) * 128 + 5;
+        bool ok = md >= 0 && score_init(&s) && score_init(&s2) && SCORE_IS_VARIATION(var) && !SCORE_IS_VARIATION(SCORE_DRUMS) && !SCORE_IS_VARIATION(SCORE_SAME);
+        if (ok) {
+            s.prog[1] = SCORE_KIT + 127;
+            s.prog[2] = (uint16_t)var;
+            score_add(&s, 0, 96, 72, HAND_RIGHT, false);
+            s.part = 1;
+            score_add(&s, 0, 48, 38, HAND_RIGHT, false);
+            s.part = 2;
+            score_add(&s, 0, 48, 60, HAND_RIGHT, false);
+            ok = score_to_song(&s, "b", &song) && song.n == 3;
+            for (int i = 0; ok && i < song.n; i++)
+                ok = song.notes[i].note != 38 || (SONG_IS_DRUM(song.notes[i].prog) && song.notes[i].prog == 128 + 127);
+            for (int i = 0; ok && i < song.n; i++)
+                ok = song.notes[i].note != 60 || (!SONG_IS_DRUM(song.notes[i].prog) && song.notes[i].prog == var);
+            song_free(&song);
+            ok = ok && score_save(&s, mid) && song_midi_load(mid, &back, err, sizeof(err)) && score_from_song(&s2, &back);
+            int drum = -1, bank = -1;
+            for (int i = 0; ok && i < s2.count; i++) {
+                drum = s2.n[i].note == 38 ? s2.n[i].part : drum;
+                bank = s2.n[i].note == 60 ? s2.n[i].part : bank;
+            }
+            ok = ok && drum >= 0 && bank >= 0 && s2.prog[drum] == SCORE_KIT + 127 && s2.prog[bank] == var;
+            song_free(&back);
+        }
+        if (md >= 0) {
+            close(md);
+            unlink(mid);
+        }
+        score_free(&s);
+        score_free(&s2);
+        if (!ok) {
+            printf("kit 127 / bank 200 wrong\n");
             return 1;
         }
     }

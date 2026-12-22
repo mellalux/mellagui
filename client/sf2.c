@@ -96,7 +96,7 @@ void sf2_close(struct sf2 *f)
     free(f);
 }
 
-static int id_bank(int id) { int slot = id >> 7; return slot == 0 ? 0 : slot == 1 ? 128 : slot - 1; }
+static int id_bank(int id) { int slot = id >> 7; return slot == 0 ? 0 : slot == 1 ? 128 : slot - 1; }       /* (slot 129 would be bank 128 again, which is slot 1) */
 
 static int preset_index(const struct sf2 *f, int id)
 {
@@ -115,7 +115,7 @@ int sf2_preset_ids(const struct sf2 *f, int *ids, int max)
     for (int i = 0; i < n && got < max; i++) {
         const uint8_t *h = f->phdr.p + 38 * i;
         int prog = (int)le16(h + 20), bank = (int)le16(h + 22);
-        if (prog < 128 && bank <= 128)
+        if (prog < 128 && bank <= 509)
             ids[got++] = bank == 0 ? prog : bank == 128 ? 128 + prog : (bank + 1) * 128 + prog;
     }
     for (int i = 1; i < got; i++) {                             /* by id (a few hundred at most) */

@@ -36,11 +36,12 @@ static const struct { int x, y, w; const char *label; } box[WR_COUNT] = {
     [WR_DC] = { 376, 338, 52, "D.C." }, [WR_DS] = { 432, 338, 52, "D.S." },
     [WR_RIT] = { 84, 363, 80, "RIT." }, [WR_ACCEL] = { 168, 363, 80, "ACCEL." },
     [WR_FERMATA] = { 84, 388, 88, "FERMATA" }, [WR_TRILL] = { 176, 388, 60, "TRILL" }, [WR_MORDENT] = { 240, 388, 88, "MORDENT" }, [WR_GRACE] = { 332, 388, 72, "GRACE" }, [WR_TURN] = { 408, 388, 64, "TURN" },
-    [WR_SLUR] = { 84, 413, 72, "SLUR" }, [WR_CRESC] = { 160, 413, 80, "CRESC. <" }, [WR_DIM] = { 244, 413, 80, "DIM. >" },
-    [WR_TRDOWN] = { 84, 438, 100, "ALL SEMI -" }, [WR_TRUP] = { 188, 438, 100, "ALL SEMI +" }, [WR_TROCTDOWN] = { 292, 438, 100, "ALL OCT -" }, [WR_TROCTUP] = { 396, 438, 100, "ALL OCT +" },
-    [WR_NEW] = { 84, 463, 112, "NEW" }, [WR_FROM] = { 200, 463, 196, "EDIT CURRENT SONG" },
-    [WR_TEXT] = { 84, 488, 220, "" }, [WR_LYRICS] = { 308, 488, 72, "LYRICS" }, [WR_CHORDS] = { 384, 488, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 488, 84, "NO TEXT" },
-    [WR_NAME] = { 84, 513, 312, "" }, [WR_SAVE] = { 400, 513, 70, "SAVE" }, [WR_XML] = { 474, 513, 70, "XML" },
+    [WR_IMORDENT] = { 84, 413, 100, "INV. MORDENT" }, [WR_ITURN] = { 188, 413, 88, "INV. TURN" }, [WR_TREM] = { 280, 413, 84, "TREMOLO" }, [WR_ARPEGGIO] = { 368, 413, 96, "ARPEGGIO" },
+    [WR_SLUR] = { 84, 438, 72, "SLUR" }, [WR_CRESC] = { 160, 438, 80, "CRESC. <" }, [WR_DIM] = { 244, 438, 80, "DIM. >" },
+    [WR_TRDOWN] = { 84, 463, 100, "ALL SEMI -" }, [WR_TRUP] = { 188, 463, 100, "ALL SEMI +" }, [WR_TROCTDOWN] = { 292, 463, 100, "ALL OCT -" }, [WR_TROCTUP] = { 396, 463, 100, "ALL OCT +" },
+    [WR_NEW] = { 84, 488, 112, "NEW" }, [WR_FROM] = { 200, 488, 196, "EDIT CURRENT SONG" },
+    [WR_TEXT] = { 84, 513, 220, "" }, [WR_LYRICS] = { 308, 513, 72, "LYRICS" }, [WR_CHORDS] = { 384, 513, 72, "CHORDS" }, [WR_NOTEXT] = { 460, 513, 84, "NO TEXT" },
+    [WR_NAME] = { 84, 538, 312, "" }, [WR_SAVE] = { 400, 538, 70, "SAVE" }, [WR_XML] = { 474, 538, 70, "XML" },
     [WR_PART] = { 84, 88, 84, "" }, [WR_SOUNDPREV] = { 172, 88, 44, "<" }, [WR_SOUND] = { 220, 88, 264, "" }, [WR_SOUNDNEXT] = { 488, 88, 44, ">" },
     [WR_VOLM] = { 84, 113, 36, "-" }, [WR_VOL] = { 124, 113, 84, "" }, [WR_VOLP] = { 212, 113, 36, "+" },
     [WR_PANL] = { 260, 113, 36, "<" }, [WR_PAN] = { 300, 113, 84, "" }, [WR_PANR] = { 388, 113, 36, ">" }, [WR_PCH] = { 436, 113, 108, "SOUND CHANGE" },
@@ -122,9 +123,17 @@ void writer_pick_page(int step)
 }
 
 /* where choice `i` of the sound chooser is (i = -1: the BACK button); false when it does not fit the card */
+static bool g_pick_all;                                         /* the choice goes to all the parts */
+
+void writer_pick_all(bool on) { g_pick_all = on; }
+
 static bool pick_box(const struct wlcard *c, int i, int *x, int *y, int *w)
 {
-    if (i < 0) {
+    if (i == -4) {                                              /* ALL PARTS, left of the page buttons */
+        *x = c->x + c->w - 16 - 90 - 4 - 60 - 4 - 4 - 110, *y = c->y + BODY_Y, *w = 110;
+        return true;
+    }
+    if (i == -1) {
         *x = c->x + c->w - 16 - 90, *y = c->y + BODY_Y, *w = 90;
         return true;
     }
@@ -152,12 +161,15 @@ static void pick_paint(struct wlwin *w, const struct wlcard *c, int hover)
 {
     char title[96];
     snprintf(title, sizeof(title), g_pick == 1 ? "%s" : "Sound: %s", g_pick_title ? g_pick_title : "");
-    wlwin_text_sized(w, c->x + 16, c->y + BODY_Y + 5, title, 0.9, true, lm_theme.text_soft, c->w - 140);
+    wlwin_text_sized(w, c->x + 16, c->y + BODY_Y + 5, title, 0.9, true, lm_theme.text_soft, c->w - 310);
     int x, y, bw;
     pick_box(c, -1, &x, &y, &bw);
     wlwin_round_fill(w, x, y, bw, ROW_H, 6, hover == WR_PKBACK ? lm_theme.button_hover : lm_theme.field);
     const char *back = g_pick == 1 ? "CANCEL" : "BACK";
     wlwin_text_sized(w, x + (bw - wlwin_text_sized_w(w, back, 0.8, false)) / 2, y + ROW_H / 2 - 7, back, 0.8, false, lm_theme.text_soft, bw);
+    pick_box(c, -4, &x, &y, &bw);                               /* ALL PARTS: the choice is given to every part of the piece */
+    wlwin_round_fill(w, x, y, bw, ROW_H, 6, g_pick_all ? lm_theme.btn_blue : hover == WR_PKALL ? lm_theme.button_hover : lm_theme.field);
+    wlwin_text_sized(w, x + (bw - wlwin_text_sized_w(w, "ALL PARTS", 0.8, false)) / 2, y + ROW_H / 2 - 7, "ALL PARTS", 0.8, false, g_pick_all ? 0xffffffu : lm_theme.text_soft, bw);
     for (int k = -3; k <= -2; k++)                              /* pages: < and > */
         if (pick_box(c, k, &x, &y, &bw)) {
             int id = k == -2 ? WR_PKNEXT : WR_PKPREV;
@@ -182,6 +194,8 @@ int writer_at(const struct wlcard *c, int x, int y)
         pick_box(c, -1, &bx, &by, &bw);
         if (x >= bx && x < bx + bw && y >= by && y < by + ROW_H)
             return WR_PKBACK;
+        if (pick_box(c, -4, &bx, &by, &bw) && x >= bx && x < bx + bw && y >= by && y < by + ROW_H)
+            return WR_PKALL;
         for (int k = -3; k <= -2; k++)
             if (pick_box(c, k, &bx, &by, &bw) && x >= bx && x < bx + bw && y >= by && y < by + ROW_H)
                 return k == -2 ? WR_PKNEXT : WR_PKPREV;
@@ -203,9 +217,9 @@ int writer_at(const struct wlcard *c, int x, int y)
 void writer_place(const struct wlcard *c, int id, int *x, int *y)
 {
     int bx = 0, by = 0;
-    if (id >= WR_PK0 && id <= WR_PKNEXT) {
+    if (id >= WR_PK0 && id <= WR_PKALL) {
         int bw = 0;
-        pick_box(c, id == WR_PKBACK ? -1 : id == WR_PKNEXT ? -2 : id == WR_PKPREV ? -3 : id - WR_PK0, &bx, &by, &bw);
+        pick_box(c, id == WR_PKBACK ? -1 : id == WR_PKNEXT ? -2 : id == WR_PKPREV ? -3 : id == WR_PKALL ? -4 : id - WR_PK0, &bx, &by, &bw);
         *x = bx + bw / 2;
         *y = by + 11;
         return;
@@ -287,7 +301,11 @@ const char *writer_tip(int id)
         [WR_VOLTA1] = "First ending: played the first time only (the repeat sign closes it)", [WR_VOLTA2] = "Second ending: played after the repeat",
         [WR_FERMATA] = "Fermata: a hold sign over the note, it sounds half as long again (for the notes written next, and the selected ones)",
         [WR_TRILL] = "Trill: the note alternates with the one above (plays quick notes)", [WR_MORDENT] = "Mordent: the note, the one below, and the note again",
+        [WR_PKALL] = "Give the sound you choose to all the parts of the piece, not only to the one that is chosen",
         [WR_TURN] = "Turn: the note above, the note, the one below and the note again (plays quick notes)",
+        [WR_IMORDENT] = "Inverted mordent: the note, the one above, and the note again", [WR_ITURN] = "Inverted turn: the note below, the note, the one above and the note again (plays quick notes)",
+        [WR_TREM] = "Tremolo: the note struck again and again, thirty-seconds (three slashes over it)",
+        [WR_ARPEGGIO] = "Arpeggio: the notes of a chord with it are struck one after the other, the lowest first (a wavy line)",
         [WR_GRACE] = "Grace note: a small note before the beat that takes no time of its own (the blue line does not move on)",
         [WR_SLUR] = "Slur: a curve over the selected notes (again over the same notes: away; nothing selected: takes away the one at the blue line)",
         [WR_CRESC] = "Crescendo: a hairpin over the selected notes, they get louder", [WR_DIM] = "Diminuendo: a hairpin over the selected notes, they get softer",
@@ -325,7 +343,7 @@ void writer_paint(struct wlwin *w, const struct wlcard *c, const struct writer_v
         wlwin_text_sized(w, c->x + 16, c->y + c->h - 26, "Choose a group, then a sound. Esc goes back.", 0.8, false, lm_theme.text_dim, 430);
         return;
     }
-    static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "MIX", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "BARS", "JUMPS", "TEMPO", "SYMBOLS", "SPANS", "TRANSPOSE", "PIECE", "TEXT", "NAME" };
+    static const char *const rows[WRITER_ROWS] = { "LENGTH", "PITCH", "PART", "MIX", "EDIT", "SELECT", "MOVE", "KEY", "DYNAMICS", "MARKS", "METER", "BARS", "JUMPS", "TEMPO", "SYMBOLS", "MORE", "SPANS", "TRANSPOSE", "PIECE", "TEXT", "NAME" };
     for (int i = g_scroll; i < g_scroll + g_vis; i++)
         wlwin_text_sized(w, c->x + 16, row_y(c, i) + 5, rows[i], 0.8, false, lm_theme.text_dim, 70);
     static const char *const hands[4] = { "HAND: AUTO", "HAND: RIGHT", "HAND: LEFT", "PEDAL STAFF" };

@@ -141,9 +141,11 @@ static void draw_note_ex(const struct page *p, int x, int note, int bass, double
     else if (sharp)
         sign = 1;
     int key_alt = ref == REF_KEY ? staff_key_alt(draw_key, step % 7) : ref;
-    if (step > low + 18)                                    /* too far for ledger lines: the other staff */
+    if (bass == 2 && step > low + 14)                       /* the pedal staff: above three ledger lines its notes would run into the bass staff above it, so they are written there */
+        bass = 1;
+    if (bass != 2 && step > low + 18)                       /* too far for ledger lines: the other staff */
         bass = 0, low = TREBLE_LOW;
-    else if (step < low - 10)
+    else if (bass != 2 && step < low - 10)
         bass = 1, low = BASS_LOW;
     int y = step_y(p, step, bass);
     double s = p->s, rx = 0.66 * s, ry = 0.47 * s;
@@ -388,7 +390,7 @@ bool staff_write_hit(struct wlwin *w, int top, int bottom, int scroll, int x, in
 
 /* ---- what is written, as it would be engraved: bars, ties, beams, rests ---- */
 
-struct seg { int32_t tick; int16_t dur; uint8_t note, hand, flat, tie, up; uint16_t beam; uint8_t art; int8_t ref; uint8_t voice, part; };
+struct seg { int32_t tick; int16_t dur; uint8_t note, hand, flat, tie, up; uint16_t beam; uint16_t art; int8_t ref; uint8_t voice, part; };
 #define MAX_SEGS 4096
 static const int std_dur[] = { 192, 144, 96, 72, 48, 36, 24, 12 };      /* whole, dotted half, half, dotted quarter, quarter, dotted eighth, eighth, sixteenth */
 
@@ -790,7 +792,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
     {                                                               /* grace notes, fermatas, ornaments, slurs and hairpins */
         for (int i = 0; i < s->count; i++) {
             const struct score_note *nt = &s->n[i];
-            if (!(nt->art & (SCORE_GRACE | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN)))
+            if (!(nt->art & (SCORE_GRACE | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN | SCORE_TREM | SCORE_ARPEGGIO)))
                 continue;
             int x = now + (int)(nt->tick * ppt) - scroll;
             if (x < left - 20 || x >= w->bw - 12)
@@ -809,18 +811,40 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
                 continue;
             }
             int above = y - (int)(3.6 * p->s) < top - (int)(1.2 * p->s) ? y - (int)(3.6 * p->s) : top - (int)(1.2 * p->s);
+            if (nt->art & SCORE_ARPEGGIO) {                             /* a wavy line left of the head (a chord has one long line: each of its notes one piece of it) */
+                static const double wv[5][2] = { { 0.0, 1.0 }, { 0.3, 0.5 }, { 0.0, 0.0 }, { 0.3, -0.5 }, { 0.0, -1.0 } };
+                double pts[5][2];
+                for (int k = 0; k < 5; k++)
+                    pts[k][0] = wv[k][0], pts[k][1] = wv[k][1];
+                stroke(p, x - (int)(1.6 * p->s), y, pts, 5, 0.12, INK);
+            }
+            if (nt->art & SCORE_TREM) {                                 /* three slashes over the head */
+                static const double sl[2][2] = { { -0.5, -0.25 }, { 0.5, 0.25 } };
+                for (int k = 0; k < 3; k++)
+                    stroke(p, x, y - (int)((2.2 + 0.45 * k) * p->s), sl, 2, 0.16, INK);
+            }
+            if (!(nt->art & (SCORE_GRACE | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN)))
+                continue;
             if (nt->art & SCORE_FERMATA) {
                 static const double arc[5][2] = { { -0.9, 0 }, { -0.6, 0.55 }, { 0, 0.85 }, { 0.6, 0.55 }, { 0.9, 0 } };
                 stroke(p, x, above, arc, 5, 0.14, INK);
                 ellipse(p, x, above - (int)(0.2 * p->s), 0.17 * p->s, 0.17 * p->s, INK);
             } else if (nt->art & SCORE_TRILL) {
                 wlwin_text_sized(w, x - (int)(0.6 * p->s), above - (int)(0.9 * p->s), "tr", p->s / 10.0, true, 0x5a3a9au, 40);
-            } else if (nt->art & SCORE_TURN) {                         /* a lying S */
+            } else if (nt->art & (SCORE_TURN | SCORE_ITURN)) {         /* a lying S (an inverted turn: with a stroke through it) */
                 static const double sw[6][2] = { { -0.9, 0.1 }, { -0.5, 0.65 }, { -0.05, 0.45 }, { 0.05, 0.05 }, { 0.5, -0.1 }, { 0.9, 0.45 } };
                 stroke(p, x, above, sw, 6, 0.14, INK);
+                if (nt->art & SCORE_ITURN) {
+                    static const double bar[2][2] = { { 0, -0.2 }, { 0, 1.0 } };
+                    stroke(p, x, above, bar, 2, 0.12, INK);
+                }
             } else {
                 static const double zig[5][2] = { { -0.8, 0 }, { -0.4, 0.6 }, { 0, 0 }, { 0.4, 0.6 }, { 0.8, 0 } };
                 stroke(p, x, above, zig, 5, 0.14, INK);
+                if (nt->art & SCORE_IMORDENT) {                         /* (the inverted mordent has a stroke through it) */
+                    static const double bar[2][2] = { { 0, -0.2 }, { 0, 0.8 } };
+                    stroke(p, x, above, bar, 2, 0.12, INK);
+                }
             }
         }
         for (int i = 0; i < s->nspan; i++) {

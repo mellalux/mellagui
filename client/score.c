@@ -206,7 +206,7 @@ bool score_add(struct score *s, int32_t tick, int len, int note, int hand, bool 
 {
     if (len > 30000)
         return false;
-    return put_note(s, (struct score_note){ tick, (int16_t)len, (uint8_t)note, (uint8_t)hand, flat, (uint8_t)(s->vel > 0 ? s->vel : SCORE_MF), (uint8_t)s->art, (uint8_t)s->voice, (uint8_t)s->part });
+    return put_note(s, (struct score_note){ tick, (int16_t)len, (uint8_t)note, (uint8_t)hand, flat, (uint8_t)(s->vel > 0 ? s->vel : SCORE_MF), (uint16_t)s->art, (uint8_t)s->voice, (uint8_t)s->part });
 }
 
 const char *const score_dynamic_name[6] = { "pp", "p", "mp", "mf", "f", "ff" };
@@ -236,8 +236,20 @@ static uint8_t channel_of(const struct score *s, int part) { return SCORE_IS_DRU
 struct pnote { int32_t tick, len; uint8_t note, vel; };
 #define PNOTES 70
 
-static int expand(const struct score *s, const struct score_note *n, struct pnote *out)
+static int expand(const struct score *s, const struct score_note *orig, struct pnote *out)
 {
+    struct score_note m = *orig;                                /* (an arpeggio starts a note later: the copy has the later start) */
+    const struct score_note *n = &m;
+    if (m.art & SCORE_ARPEGGIO) {
+        int rank = 0;
+        for (int i = 0; i < s->count; i++)
+            rank += s->n[i].tick == m.tick && s->n[i].part == m.part && s->n[i].hand == m.hand && s->n[i].voice == m.voice && (s->n[i].art & SCORE_ARPEGGIO) &&
+                    (s->n[i].note < m.note || (s->n[i].note == m.note && &s->n[i] < orig));
+        int shift = rank * 4;
+        shift = shift > m.len / 2 ? m.len / 2 : shift;
+        m.tick += shift;
+        m.len = (int16_t)(m.len - shift);
+    }
     int v = play_vel(n), len = play_len(n);
     for (int i = 0; i < s->nspan; i++) {
         const struct score_span *sp = &s->span[i];
@@ -253,18 +265,25 @@ static int expand(const struct score *s, const struct score_note *n, struct pnot
     }
     if (n->art & SCORE_FERMATA)
         len = len * 3 / 2;
-    if (len >= 24 && (n->art & SCORE_TURN)) {                  /* above, the note, below, the note: four quick notes, the last one holds */
-        static const int off[4] = { 2, 0, -1, 0 };
+    if (len >= 24 && (n->art & SCORE_TREM)) {                  /* the note again and again, thirty-seconds */
+        int k = 0;
+        for (int32_t t = n->tick; t < n->tick + len && k < PNOTES - 1; t += 6)
+            out[k++] = (struct pnote){ t, t + 12 > n->tick + len ? n->tick + len - t : 6, n->note, (uint8_t)v };
+        return k;
+    }
+    if (len >= 24 && (n->art & (SCORE_TURN | SCORE_ITURN))) {  /* above, the note, below, the note (inverted: below, the note, above, the note): four quick notes, the last one holds */
+        static const int off[4] = { 2, 0, -1, 0 }, inv[4] = { -1, 0, 2, 0 };
+        const int *off_use = n->art & SCORE_ITURN ? inv : off;
         int k = 0;
         int32_t t = n->tick, end = n->tick + len;
         for (int q = 0; q < 4 && t + 6 <= end; q++, t += 6) {
-            int x = n->note + off[q];
+            int x = n->note + off_use[q];
             out[k++] = (struct pnote){ t, q == 3 ? end - t : 6, (uint8_t)(x < 21 ? 21 : x > 108 ? 108 : x), (uint8_t)v };
         }
         return k;
     }
-    if (len >= 24 && (n->art & (SCORE_TRILL | SCORE_MORDENT))) {
-        int k = 0, other = n->art & SCORE_TRILL ? n->note + 2 : n->note - 1;
+    if (len >= 24 && (n->art & (SCORE_TRILL | SCORE_MORDENT | SCORE_IMORDENT))) {
+        int k = 0, other = n->art & (SCORE_TRILL | SCORE_IMORDENT) ? n->note + 2 : n->note - 1;
         other = other < 21 ? 21 : other > 108 ? 108 : other;
         int32_t t = n->tick, end = n->tick + len;
         for (int q = 0; t + 6 <= end && k < PNOTES - 1; q++, t += 6) {
@@ -410,7 +429,7 @@ int score_set_art(struct score *s, int32_t from, int32_t to, int mask, bool on)
     int count = 0;
     for (int i = 0; i < s->count; i++)
         if (s->n[i].tick >= from && s->n[i].tick < to) {
-            s->n[i].art = (uint8_t)(on ? s->n[i].art | mask : s->n[i].art & ~mask);
+            s->n[i].art = (uint16_t)(on ? s->n[i].art | mask : s->n[i].art & ~mask);
             count++;
         }
     return count;
@@ -1353,9 +1372,17 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
                 ev[k++] = (struct event){ off, 1, (uint8_t)(p0 & 127), (uint8_t)((p0 >> 7) - 1), (uint8_t)part };
             else if (p0 >= SCORE_KIT && p0 < SCORE_DRUMS)                  /* a kit of the font: the program of the drum channel */
                 ev[k++] = (struct event){ off, 1, (uint8_t)(p0 - SCORE_KIT), 0, 9 };
+            else if (p0 == SCORE_DRUMS) {                                  /* the own kit, when the part also has kits of the font: bank 127 says it */
+                bool kits = false;
+                for (int i = 0; i < s->npch; i++)
+                    kits = kits || (s->pch[i].part == part && s->pch[i].prog >= SCORE_KIT && s->pch[i].prog < SCORE_DRUMS);
+                if (kits)
+                    ev[k++] = (struct event){ off, 1, 0, 127, 9 };
+            }
             for (int i = 0; i < s->npch; i++)
-                if (s->pch[i].part == part && s->pch[i].tick > runs[r].from && s->pch[i].tick < runs[r].to && s->pch[i].prog > SCORE_KIT && s->pch[i].prog < SCORE_DRUMS && k + 1 <= 2 * SCORE_MAX)
-                    ev[k++] = (struct event){ off + s->pch[i].tick - runs[r].from, 1, (uint8_t)(s->pch[i].prog - SCORE_KIT), 0, 9 };     /* a kit changes on the drum channel */
+                if (s->pch[i].part == part && s->pch[i].tick > runs[r].from && s->pch[i].tick < runs[r].to && SCORE_IS_DRUMS(s->pch[i].prog) && k + 1 <= 2 * SCORE_MAX)
+                    ev[k++] = s->pch[i].prog == SCORE_DRUMS ? (struct event){ off + s->pch[i].tick - runs[r].from, 1, 0, 127, 9 }      /* a kit changes on the drum channel (127: the own one) */
+                                                            : (struct event){ off + s->pch[i].tick - runs[r].from, 1, (uint8_t)(s->pch[i].prog - SCORE_KIT), 0, 9 };
                 else if (s->pch[i].part == part && s->pch[i].tick > runs[r].from && s->pch[i].tick < runs[r].to && (s->pch[i].prog < 128 || SCORE_IS_VARIATION(s->pch[i].prog)) && k + 1 <= 2 * SCORE_MAX)
                     ev[k++] = (struct event){ off + s->pch[i].tick - runs[r].from, 1, (uint8_t)(s->pch[i].prog & 127), s->pch[i].prog < 128 ? 0 : (uint8_t)((s->pch[i].prog >> 7) - 1), (uint8_t)part };
         }
@@ -1580,7 +1607,7 @@ static void xml_event(FILE *f, const struct xev *e, int voice, int staff, bool k
                 slur_start += sc->span[q].from == n->tick && !e->tie_in;
                 slur_stop += sc->span[q].to == n->tick && !e->tie_out;
             }
-        if (e->tie_in || e->tie_out || slur_start || slur_stop || (n->art & (SCORE_STACCATO | SCORE_ACCENT | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN))) {
+        if (e->tie_in || e->tie_out || slur_start || slur_stop || (n->art & (SCORE_STACCATO | SCORE_ACCENT | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN | SCORE_TREM | SCORE_ARPEGGIO))) {
             fprintf(f, "        <notations>\n");
             if (slur_stop)
                 fprintf(f, "          <slur type=\"stop\" number=\"1\"/>\n");
@@ -1588,8 +1615,11 @@ static void xml_event(FILE *f, const struct xev *e, int voice, int staff, bool k
                 fprintf(f, "          <slur type=\"start\" number=\"1\"/>\n");
             if (n->art & SCORE_FERMATA)
                 fprintf(f, "          <fermata/>\n");
-            if (n->art & (SCORE_TRILL | SCORE_MORDENT | SCORE_TURN))
-                fprintf(f, "          <ornaments>%s</ornaments>\n", n->art & SCORE_TRILL ? "<trill-mark/>" : n->art & SCORE_TURN ? "<turn/>" : "<mordent/>");
+            if (n->art & (SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN | SCORE_TREM))
+                fprintf(f, "          <ornaments>%s</ornaments>\n", n->art & SCORE_TRILL ? "<trill-mark/>" : n->art & SCORE_TURN ? "<turn/>" : n->art & SCORE_ITURN ? "<inverted-turn/>" :
+                        n->art & SCORE_IMORDENT ? "<inverted-mordent/>" : n->art & SCORE_TREM ? "<tremolo type=\"single\">3</tremolo>" : "<mordent/>");
+            if (n->art & SCORE_ARPEGGIO)
+                fprintf(f, "          <arpeggiate/>\n");
             if (e->tie_in)
                 fprintf(f, "          <tied type=\"stop\"/>\n");
             if (e->tie_out)

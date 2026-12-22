@@ -35741,6 +35741,17 @@ class TestSynth(Base):
         self.line('write', 'art=16 ')
         on_card('wtrill')
         self.line('write', 'art=0 ')
+        on_card('wimord')                                           # the later ornaments: the same rule (one of the shakes), and the arpeggio goes with any
+        self.line('write', 'art=256 ')
+        on_card('wtrem')
+        self.line('write', 'art=1024 ')
+        on_card('warp')
+        self.line('write', 'art=3072 ')
+        on_card('witurn')
+        self.line('write', 'art=2560 ')
+        on_card('witurn')
+        on_card('warp')
+        self.line('write', 'art=0 ')
         before = int(re.search(r'notes=(\d+)', self.line('write', 'notes=')).group(1))
         on_card('wsnap')                                            # the grid of a recording: 1/8 now
         self.line('write', 'snap=24 ')
@@ -35909,6 +35920,48 @@ class TestSynth(Base):
         self.line('write', 'h0=1 ')
         self.assertLess(first()[0], note)
 
+
+    @unittest.skipUnless(os.path.exists('/usr/share/sounds/sf2/FluidR3_GM.sf2'), 'no SoundFont here')
+    def test_the_chooser_has_an_all_parts_switch_and_the_panel_a_group_of_all_the_variations(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_SF2='/usr/share/sounds/sf2/FluidR3_GM.sf2', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+
+        def click(button):
+            b = self.line('button %d' % button, 'button').split()
+            ctl.click(w['x'] + int(b[2]), w['y'] + int(b[3]))
+            time.sleep(0.3)
+
+        click(18)                                                   # WRITE
+        self.line('write', 'on=1 ')
+        time.sleep(1.0)
+
+        def on_card(name):
+            a = self.line(name, name).split()
+            ctl.click(w['x'] + int(a[1]), w['y'] + int(a[2]))
+            time.sleep(0.4)
+
+        on_card('wsound')
+        self.line('wpkall', 'all=0')
+        on_card('wpkall')                                           # the choice goes to all the parts
+        self.line('wpkall', 'all=1')
+        on_card('wpkall')
+        self.line('wpkall', 'all=0')
+        on_card('wpkback')                                          # (CANCEL: closes the chooser)
+        click(18)                                                   # WRITE off again
+        # the variations are a group of their own on the panel (B_VAR, after the band button), with a scroll bar
+        click(48)
+        self.line('lcd', 'cat=18')
+        self.line('sbar', 'sbar')
+        click(39)                                                   # the first of them
+        self.assertGreaterEqual(int(self.line('lcd', 'lcd').split('voice=')[1].split()[0]), 256)
+        self.line('lcd', 'cat=18')                                  # (the list stays: a variation chosen from it does not move to its home group)
 
     @unittest.skipUnless(os.path.exists('/usr/share/sounds/sf2/FluidR3_GM.sf2'), 'no SoundFont here')
     def test_the_panel_lists_the_variations_and_all_kits_with_a_scroll_bar(self):

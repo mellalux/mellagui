@@ -57,9 +57,11 @@
 #define MIDI_MAX 4
 #define VELOCITY_KEYS 90
 #define BAR_MIN 198                 /* the instrument's panel is at least as tall as the display */
-#define CATS 18                    /* the sound groups: sixteen of General MIDI, the drum kits, the program's own */
+#define CAT_BUTTONS 18             /* (the first eighteen have their numbers among the buttons; the variations' is B_VAR, after the others) */
+#define CATS 19                    /* the sound groups: sixteen of General MIDI, the drum kits, the program's own */
 #define CAT_DRUMS 16
 #define CAT_OWN 17
+#define CAT_VAR 18                 /* all the variations of the font, in one list */
 #define MAXV 48                    /* voices of one group (the drum kits are the most) */
 #define ROWS 8                     /* lines of the display's list, in two columns */
 #define NO_VOICE (-100)
@@ -71,7 +73,7 @@
 enum { SRC_KEYS = 1, SRC_MOUSE = 2, SRC_MIDI = 4, SRC_SONG = 8 };
 enum { B_REVERB, B_DOWN, B_UP, B_KNOB, B_PREV, B_NEXT,
        B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF, B_LAB, B_WRITE, B_HELP, B_WORDS,
-       B_CAT, B_ROW = B_CAT + CATS, B_COUNT = B_ROW + ROWS, B_BAND = B_COUNT, B_ALL };      /* (B_BAND after the rows: the others keep their numbers) */
+       B_CAT, B_ROW = B_CAT + CAT_BUTTONS, B_COUNT = B_ROW + ROWS, B_BAND = B_COUNT, B_VAR, B_ALL };      /* (B_BAND after the rows: the others keep their numbers) */
 enum { VIEW_VOICES, VIEW_SONGS };
 enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_LABF, G_SHOW, G_HELP, G_COUNT };
 struct place { bool set; int anchor, dx, y; };     /* a dragged frame: x from the left edge (anchor 0), the middle (1) or the right edge (2) */
@@ -120,6 +122,7 @@ struct app {
     bool w_editing;                             /* the pitch being pulled is that of a note that was there: it is put back with what it had */
     struct score_note w_edit;
     int32_t w_edit_cursor;
+    bool w_pick_all;                            /* the sound chosen goes to all the parts */
     int w_nlist, w_list_prog[48];               /* what the chooser's second step lists when it is not a group of eight: the drum kits or the variations */
     char w_list_name[48][24], w_here_name[32];
     const char *w_list_lbl[48];
@@ -828,6 +831,12 @@ static int cat_voices(const struct app *a, int cat, int *id)
         for (int i = 0; i < SOUNDLAB_SLOTS; i++)
             if (a->used[i])
                 id[n++] = VOICE_USER - i;
+    } else if (cat == CAT_VAR) {
+        static int ids[1024];
+        int m = a->font ? sf2_preset_ids(a->font, ids, 1024) : 0;
+        for (int i = 0; i < m && n < MAXV; i++)
+            if (ids[i] >= 256)
+                id[n++] = ids[i];
     } else if (cat == CAT_DRUMS) {
         id[n++] = -4;
         for (int p = 128; p < 254 && n < MAXV && a->font; p++)
@@ -1163,6 +1172,10 @@ static int group_at(const struct app *a, double x, double y)
 static struct rect button_rect(const struct app *a, int i)
 {
     struct rect l = lcd_rect(a);
+    if (i == B_VAR) {
+        struct rect f = group_rect(a, G_SOUNDS);
+        return (struct rect){ f.x + 8, f.y + 18 + 3 * 41, 51, 36 };
+    }
     if (i == B_BAND) {
         struct rect f = group_rect(a, G_SONG);
         return (struct rect){ f.x + 230, f.y + 16, 64, 40 };
@@ -1195,7 +1208,7 @@ static struct rect button_rect(const struct app *a, int i)
     default: break;
     }
     int k = i - B_CAT;
-    return (struct rect){ f.x + 8 + (k % 6) * 55, f.y + 18 + (k / 6) * 55, 51, 42 };
+    return (struct rect){ f.x + 8 + (k % 6) * 55, f.y + 18 + (k / 6) * 41, 51, 36 };
 }
 
 
@@ -1672,9 +1685,9 @@ static const char *const HP_WRITE[] = {
     "|HAND|AUTO puts notes below middle C in the left hand and the others in the right; or choose RIGHT, LEFT or PEDAL STAFF: a third staff (a bass clef) under the others, for an organ pedal. It shows while it is chosen and when the piece has notes in it; a song plays it as the left hand and the STAFF view of the lesson shows it as a third staff, MIDI keeps it as a third track and MusicXML as a third staff.",
     "|JUMPS|SEGNO and CODA stand at the start of the bar of the blue line; FINE, D.C., D.S. and TO CODA at its end. After D.C. (back to the start) or D.S. (back to the segno) the piece is played once more without the repeats, to FINE, or to TO CODA and on from the CODA. Press again to take a sign away.",
     "|TEMPO|RIT. and ACCEL. slow down or speed up from the bar of the blue line over two bars, or, with notes selected, over the bars of the selection from its first bar on (the tempo at the end is a quarter lower, or a third higher: change it with - and + at that bar). The tempo glides, bar by bar, in playing and in MIDI files.",
-    "|SYMBOLS|FERMATA (a hold sign, the note sounds half as long again), TRILL (alternates with the note above), MORDENT (the note, the one below, the note), TURN (the note above, the note, the one below, the note; a note has one of the three) and GRACE (a small note before the beat that takes no time: the blue line does not move) work like STACCATO: for the notes written next and for the selected ones.",
+    "|SYMBOLS|FERMATA (a hold sign, the note sounds half as long again), TRILL (alternates with the note above), MORDENT (the note, the one below, the note), TURN (the note above, the note, the one below, the note), and on the MORE row INV. MORDENT (the note, the one above, the note), INV. TURN (the note below, the note, the one above, the note), TREMOLO (the note struck again and again) and ARPEGGIO (the notes of a chord struck one after the other, lowest first); a note has one of the trill / mordent / turn / tremolo kinds, an arpeggio goes with any) and GRACE (a small note before the beat that takes no time: the blue line does not move) work like STACCATO: for the notes written next and for the selected ones.",
     "|SPANS|Select notes of one hand (Shift+drag), then SLUR draws a curve over them, CRESC. a hairpin that opens (they get louder) and DIM. one that closes. Press again on the same notes to take it away; with nothing selected it takes away those at the blue line.",
-    "|Part sounds|A part can be a DRUM KIT (the DRUM KIT button of the sound chooser, or the sound arrows before the keyboard sound; with a SoundFont the chooser lists the program's own kit and the font's kits: Standard, Room, Power, Electronic, TR-808, Jazz, Brush, Orchestra; a kit sounds as you point at it): its keys are drums, the notes are drawn with crosses, MIDI keeps them on channel 10 and an opened MIDI file brings its drums in as such a part.",
+    "|Part sounds|A part can be a DRUM KIT (the DRUM KIT button of the sound chooser, or the sound arrows before the keyboard sound; with a SoundFont the chooser lists the program's own kit and the font's kits: Standard, Room, Power, Electronic, TR-808, Jazz, Brush, Orchestra; a kit sounds as you point at it): its keys are drums, the notes are drawn with crosses, MIDI keeps them on channel 10 (a change of kit in the middle too, the program's own kit as bank 127) and an opened MIDI file brings its drums in as such a part). VARIATIONS are the font's other banks (Detuned EP, Church Organ 2 ...). ALL PARTS in the chooser gives the sound you pick to every part that has notes.",
     "|MIX|VOLUME - / + set how loud the part is next to the others (the notes are struck so much softer; MIDI files get it as the channel volume); PAN < / > move it between the left and the right speaker (heard with the BAND button on and a part of its own sound; MIDI files get it as the channel's pan). Press the name to go back to full volume or the centre.",
     "|Choosing a sound|Press the name of the part's sound: the card shows the 16 General MIDI groups (and KEYBOARD, the sound chosen on the keyboard, and DRUM KIT); press a group to see its eight sounds, then a sound. BACK or Esc goes a step back. The arrows at its sides still step through the sounds one by one.",
     "|SOUND CHANGE|Puts a change of the part's sound at the blue line: from there on (to the next change) the part sounds as another instrument; its name is written under the staff. While the line stands on a change the sound arrows change that one. Press the button again to take it away. All of these can be undone. A MIDI file you open does not bring volume, pan or its mid-piece sound changes back (it makes a part for each sound).",
@@ -2204,7 +2217,7 @@ static void paint_lcd(struct wlwin *w, const struct app *a, const struct lesson 
     snprintf(s, sizeof(s), "C%d%s", a->base / 12 - 1, a->reverb ? "  REV" : "");
     text_in(w, r.x + r.w - 14 - wlwin_text_sized_w(w, s, 0.8, false), r.y + 12, s, 0.8, LCD_INK, 100);
     static const char *const group[CATS] = { "PIANO", "CHROMATIC PERCUSSION", "ORGAN", "GUITAR", "BASS", "STRINGS", "ENSEMBLE", "BRASS", "REED", "PIPE",
-                                             "SYNTH LEAD", "SYNTH PAD", "SYNTH EFFECTS", "ETHNIC", "PERCUSSIVE", "SOUND EFFECTS", "DRUM KITS", "OWN SYNTH" };
+                                             "SYNTH LEAD", "SYNTH PAD", "SYNTH EFFECTS", "ETHNIC", "PERCUSSIVE", "SOUND EFFECTS", "DRUM KITS", "OWN SYNTH", "VARIATIONS" };
     bool songs = a->view == VIEW_SONGS;
     text_in(w, r.x + 14, r.y + 40, songs ? "SELECT A SONG" : group[a->cat], 0.75, LCD_DIM, r.w - 28);
     wlwin_fill(w, r.x + 10, r.y + 55, r.w - 20, 1, LCD_DIM);
@@ -2301,10 +2314,12 @@ static void paint(struct wlwin *w)
     paint_lcd(w, a, &l);
 
     static const char *const cats[CATS] = { "PIANO", "CHROM", "ORGAN", "GUITAR", "BASS", "STRING", "ENSEM", "BRASS", "REED", "PIPE", "LEAD", "PAD",
-                                            "FX", "ETHNIC", "PERC", "SFX", "DRUMS", "SYNTH" };
+                                            "FX", "ETHNIC", "PERC", "SFX", "DRUMS", "SYNTH", "VARI." };
     int sounding_cat = voice_cat(cur_voice(a));
-    for (int i = 0; i < CATS; i++)
-        cap(w, button_rect(a, B_CAT + i), cats[i], a->hover == B_CAT + i, i == sounding_cat);
+    for (int i = 0; i < CATS; i++) {
+        int bi = i < CAT_BUTTONS ? B_CAT + i : B_VAR;
+        cap(w, button_rect(a, bi), cats[i], a->hover == bi, i == sounding_cat || (i == CAT_VAR && a->cat == CAT_VAR && cur_voice(a) >= 256));
+    }
 
     static const char *const hand_names[3] = { "BOTH", "RIGHT", "LEFT" };
     char tempo_label[16];
@@ -2470,7 +2485,7 @@ static void paint(struct wlwin *w)
                                                                        { "wlen8", WR_LEN8 }, { "wlen4", WR_LEN4 }, { "wlen2", WR_LEN2 }, { "wclose", WR_CLOSE },
                                                                        { "wredo", WR_REDO },
                                                                        { "wup", WR_UP }, { "wpart", WR_PART }, { "wsound", WR_SOUND }, { "wsoundnext", WR_SOUNDNEXT }, { "wbegin", WR_BEGIN }, { "wend", WR_END }, { "wplay", WR_PLAY }, { "wback", WR_BACK }, { "wforward", WR_ON }, { "wtext", WR_TEXT }, { "wlyrics", WR_LYRICS }, { "wchords", WR_CHORDS }, { "wnotext", WR_NOTEXT }, { "wrec", WR_REC }, { "wsnap", WR_SNAP }, { "wvoice", WR_VOICE }, { "wtrip", WR_TRIP }, { "wstacc", WR_STACC }, { "waccent", WR_ACCENT }, { "wzoomin", WR_ZOOMIN }, { "wzoomout", WR_ZOOMOUT }, { "wxml", WR_XML }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL },
-                                                                       { "whand", WR_HAND }, { "wlen1", WR_LEN1 }, { "wlen16", WR_LEN16 }, { "wdot", WR_DOT }, { "wsharp", WR_SHARP }, { "wflat", WR_FLAT }, { "wdelete", WR_DELETE }, { "wcut", WR_CUT }, { "wp", WR_P }, { "wmp", WR_MP }, { "wf", WR_F }, { "wdown", WR_DOWN }, { "woctup", WR_OCTUP }, { "woctdown", WR_OCTDOWN }, { "wnew", WR_NEW }, { "wfrom", WR_FROM }, { "wkeyname", WR_KEYNAME }, { "wsoundnext2", WR_SOUNDNEXT }, { "wvolm", WR_VOLM }, { "wvolp", WR_VOLP }, { "wvol", WR_VOL }, { "wpanl", WR_PANL }, { "wpanr", WR_PANR }, { "wpan", WR_PAN }, { "wpch", WR_PCH }, { "wsoundprev", WR_SOUNDPREV }, { "wfermata", WR_FERMATA }, { "wtrill", WR_TRILL }, { "wmordent", WR_MORDENT }, { "wgrace", WR_GRACE }, { "wturn", WR_TURN }, { "wslur", WR_SLUR }, { "wcresc", WR_CRESC }, { "wdim", WR_DIM }, { "wsegno", WR_SEGNO }, { "wcoda", WR_CODA }, { "wtocoda", WR_TOCODA }, { "wfine", WR_FINE }, { "wdc", WR_DC }, { "wds", WR_DS }, { "writ", WR_RIT }, { "waccel", WR_ACCEL }, { "wmeter", WR_METER }, { "wslower", WR_SLOWER }, { "wfaster", WR_FASTER }, { "winsbar", WR_INSBAR }, { "wdelbar", WR_DELBAR }, { "wrepstart", WR_REPSTART }, { "wrepend", WR_REPEND }, { "wvolta1", WR_VOLTA1 }, { "wvolta2", WR_VOLTA2 }, { "wclearbar", WR_CLEARBAR }, { "wtrdown", WR_TRDOWN }, { "wtrup", WR_TRUP }, { "wtroctdown", WR_TROCTDOWN }, { "wtroctup", WR_TROCTUP } };
+                                                                       { "whand", WR_HAND }, { "wlen1", WR_LEN1 }, { "wlen16", WR_LEN16 }, { "wdot", WR_DOT }, { "wsharp", WR_SHARP }, { "wflat", WR_FLAT }, { "wdelete", WR_DELETE }, { "wcut", WR_CUT }, { "wp", WR_P }, { "wmp", WR_MP }, { "wf", WR_F }, { "wdown", WR_DOWN }, { "woctup", WR_OCTUP }, { "woctdown", WR_OCTDOWN }, { "wnew", WR_NEW }, { "wfrom", WR_FROM }, { "wkeyname", WR_KEYNAME }, { "wsoundnext2", WR_SOUNDNEXT }, { "wvolm", WR_VOLM }, { "wvolp", WR_VOLP }, { "wvol", WR_VOL }, { "wpanl", WR_PANL }, { "wpanr", WR_PANR }, { "wpan", WR_PAN }, { "wpch", WR_PCH }, { "wsoundprev", WR_SOUNDPREV }, { "wfermata", WR_FERMATA }, { "wtrill", WR_TRILL }, { "wmordent", WR_MORDENT }, { "wgrace", WR_GRACE }, { "wturn", WR_TURN }, { "wimord", WR_IMORDENT }, { "witurn", WR_ITURN }, { "wtrem", WR_TREM }, { "warp", WR_ARPEGGIO }, { "wslur", WR_SLUR }, { "wcresc", WR_CRESC }, { "wdim", WR_DIM }, { "wsegno", WR_SEGNO }, { "wcoda", WR_CODA }, { "wtocoda", WR_TOCODA }, { "wfine", WR_FINE }, { "wdc", WR_DC }, { "wds", WR_DS }, { "writ", WR_RIT }, { "waccel", WR_ACCEL }, { "wmeter", WR_METER }, { "wslower", WR_SLOWER }, { "wfaster", WR_FASTER }, { "winsbar", WR_INSBAR }, { "wdelbar", WR_DELBAR }, { "wrepstart", WR_REPSTART }, { "wrepend", WR_REPEND }, { "wvolta1", WR_VOLTA1 }, { "wvolta2", WR_VOLTA2 }, { "wclearbar", WR_CLEARBAR }, { "wtrdown", WR_TRDOWN }, { "wtrup", WR_TRUP }, { "wtroctdown", WR_TROCTDOWN }, { "wtroctup", WR_TROCTUP } };
             {
                 struct wlsbar wb = writer_bar(&c);
                 fprintf(f, "wbar %d %d %d %d rows=%d\n", wb.x + wb.w / 2, wb.y, wb.w, wb.h, a->w_rows);
@@ -2497,6 +2512,9 @@ static void paint(struct wlwin *w)
                     else
                         fprintf(f, "wpk%d %d %d\n", i, x, y);
                 }
+                int ax, ay;
+                writer_place(&c, WR_PKALL, &ax, &ay);
+                fprintf(f, "wpkall %d %d all=%d\n", ax, ay, a->w_pick_all);
             }
             int total, view, top = panel_h(a), bottom = key_rect(a, NOTE_LO).y - wlsbar_w();
             staff_write_extent(&a->win, top, bottom, &a->score, &total, &view);
@@ -2578,7 +2596,8 @@ static void select_voice(struct app *a, int id)
     if (drumming(a) && !was_drums)
         a->base = BASE_MIN;                         /* the kit is at C2 */
     pthread_mutex_unlock(&a->lock);
-    a->cat = voice_cat(id);
+    if (!(a->cat == CAT_VAR && id >= 256))                  /* (chosen from the list of all the variations: it stays) */
+        a->cat = voice_cat(id);
     a->last[a->cat] = id;
     voice_show(a);
     a->view = VIEW_VOICES;
@@ -2590,7 +2609,7 @@ static void select_voice(struct app *a, int id)
 static void step_voice(struct app *a, int by)
 {
     int all[CATS * MAXV], n = 0, cur = 0;
-    for (int c = 0; c < CATS; c++)
+    for (int c = 0; c < CAT_VAR; c++)                       /* (the list of the variations has the same ones again) */
         n += cat_voices(a, c, all + n);
     for (int i = 0; i < n; i++)
         if (all[i] == cur_voice(a))
@@ -2754,6 +2773,7 @@ static void writer_rect(struct app *a, struct wlcard *c)
         static const char *const groups[19] = { "PIANO", "CHROMATIC", "ORGAN", "GUITAR", "BASS", "STRINGS", "ENSEMBLE", "BRASS", "REED", "PIPE", "SYNTH LEAD", "SYNTH PAD",
                                                 "SYNTH FX", "ETHNIC", "PERCUSSIVE", "SOUND FX", "KEYBOARD", "DRUM KIT", "VARIATIONS" };
         int now = score_prog_at(&a->score, a->score.part, a->score.cursor);
+        writer_pick_all(a->w_pick_all);
         if (a->w_pick == 1)
             writer_pick(1, "Choose a sound for the part", groups, 19, now < 128 ? now / 8 : SCORE_IS_DRUMS(now) ? 17 : SCORE_IS_VARIATION(now) ? 18 : 16);
         else if (a->w_pick == 2 && a->w_pick_group >= 16) {
@@ -3070,10 +3090,12 @@ static void write_tool(struct app *a, int id)
         }
         break;
     }
-    case WR_FERMATA: case WR_TRILL: case WR_MORDENT: case WR_GRACE: case WR_TURN: {
-        int flag = id == WR_FERMATA ? SCORE_FERMATA : id == WR_TRILL ? SCORE_TRILL : id == WR_MORDENT ? SCORE_MORDENT : id == WR_TURN ? SCORE_TURN : SCORE_GRACE;
+    case WR_FERMATA: case WR_TRILL: case WR_MORDENT: case WR_GRACE: case WR_TURN: case WR_IMORDENT: case WR_ITURN: case WR_TREM: case WR_ARPEGGIO: {
+        int flag = id == WR_FERMATA ? SCORE_FERMATA : id == WR_TRILL ? SCORE_TRILL : id == WR_MORDENT ? SCORE_MORDENT : id == WR_TURN ? SCORE_TURN : id == WR_IMORDENT ? SCORE_IMORDENT :
+                   id == WR_ITURN ? SCORE_ITURN : id == WR_TREM ? SCORE_TREM : id == WR_ARPEGGIO ? SCORE_ARPEGGIO : SCORE_GRACE;
         s->art ^= flag;                                     /* for the notes written next, and the selected ones (a note has a trill or a mordent, not both) */
-        int clash = id == WR_TRILL ? SCORE_MORDENT | SCORE_TURN : id == WR_MORDENT ? SCORE_TRILL | SCORE_TURN : id == WR_TURN ? SCORE_TRILL | SCORE_MORDENT : 0;
+        const int shakes = SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN | SCORE_TREM;     /* one of these to a note (an arpeggio goes with any) */
+        int clash = flag & shakes ? shakes & ~flag : 0;
         if (s->art & flag)
             s->art &= ~clash;
         if (sel) {
@@ -3193,6 +3215,9 @@ static void write_tool(struct app *a, int id)
     case WR_PKBACK:
         a->w_pick = a->w_pick == 2 ? 1 : 0;
         break;
+    case WR_PKALL:
+        a->w_pick_all = !a->w_pick_all;
+        break;
     case WR_PKPREV: case WR_PKNEXT:
         writer_pick_page(id == WR_PKNEXT ? 1 : -1);
         break;
@@ -3226,8 +3251,15 @@ static void write_tool(struct app *a, int id)
         }
         if (prog >= 0) {
             score_snapshot(s);
-            score_prog_set_at(s, s->part, sound_change_at(s) ? s->cursor : 0, prog);
+            bool used[SCORE_PARTS] = { false };                 /* ALL PARTS: every part that has notes (and the chosen one) */
+            used[s->part % SCORE_PARTS] = true;
+            for (int q = 0; a->w_pick_all && q < s->count; q++)
+                used[s->n[q].part % SCORE_PARTS] = true;
+            for (int q = 0; q < SCORE_PARTS; q++)
+                if (used[q])
+                    score_prog_set_at(s, q, sound_change_at(s) ? s->cursor : 0, prog);
             a->w_pick = 0;
+            a->w_pick_all = false;
         }
         break;
     }
@@ -3999,7 +4031,7 @@ static void command(struct app *a, int b)
 {
     a->note_msg[0] = 0;
     a->win.redraw = true;
-    if (b >= B_ROW) {
+    if (b >= B_ROW && b < B_COUNT) {
         int k = b - B_ROW, id[MAXV];
         a->tempo_focus = false;
         if (a->view == VIEW_SONGS) {
@@ -4024,8 +4056,8 @@ static void command(struct app *a, int b)
         }
         return;
     }
-    if (b >= B_CAT) {                               /* a group: its voice of last time, and pressed again the next one */
-        int c = b - B_CAT, id[MAXV], n = cat_voices(a, c, id), at = -1;
+    if ((b >= B_CAT && b < B_ROW) || b == B_VAR) {   /* a group: its voice of last time, and pressed again the next one */
+        int c = b == B_VAR ? CAT_VAR : b - B_CAT, id[MAXV], n = cat_voices(a, c, id), at = -1;
         a->view = VIEW_VOICES;
         a->tempo_focus = false;
         a->cat = c;
@@ -4632,6 +4664,36 @@ static int selftest(void)
         ok = ok && score_to_song(&s, "T", &song) && song.n == 4 && song.notes[0].note == 62 && song.notes[1].note == 60 && song.notes[2].note == 59 && song.notes[3].note == 60 && song.notes[3].dur > 300;
         song_free(&song);
         score_clear(&s);
+        s.art = SCORE_IMORDENT;                             /* an inverted mordent: the note, the one above, the note */
+        ok = ok && score_add(&s, 0, 48, 60, HAND_RIGHT, false);
+        s.art = 0;
+        ok = ok && score_to_song(&s, "T", &song) && song.n == 4 && song.notes[1].note == 62 && song.notes[3].note == 60;
+        song_free(&song);
+        score_clear(&s);
+        s.art = SCORE_ITURN;                                /* an inverted turn: below, the note, above, the note */
+        ok = ok && score_add(&s, 0, 48, 60, HAND_RIGHT, false);
+        s.art = 0;
+        ok = ok && score_to_song(&s, "T", &song) && song.n == 4 && song.notes[0].note == 59 && song.notes[2].note == 62;
+        song_free(&song);
+        score_clear(&s);
+        s.art = SCORE_TREM;                                 /* a tremolo: the note again and again (48 ticks of thirty-seconds: eight strikes) */
+        ok = ok && score_add(&s, 0, 48, 60, HAND_RIGHT, false);
+        s.art = 0;
+        ok = ok && score_to_song(&s, "T", &song) && song.n == 8 && song.notes[7].note == 60;
+        song_free(&song);
+        score_clear(&s);
+        s.art = SCORE_ARPEGGIO;                             /* a chord with it: the lowest first, the others a little later */
+        ok = ok && score_add(&s, 0, 48, 64, HAND_RIGHT, false) && score_add(&s, 0, 48, 60, HAND_RIGHT, false) && score_add(&s, 0, 48, 67, HAND_RIGHT, false);
+        s.art = 0;
+        ok = ok && score_to_song(&s, "T", &song) && song.n == 3;
+        if (ok) {
+            int t60 = -1, t64 = -1, t67 = -1;
+            for (int i = 0; i < song.n; i++)
+                *(song.notes[i].note == 60 ? &t60 : song.notes[i].note == 64 ? &t64 : &t67) = song.notes[i].start;
+            ok = t60 == 0 && t64 > t60 && t67 > t64;
+        }
+        song_free(&song);
+        score_clear(&s);
         s.art = SCORE_FERMATA;
         ok = ok && score_add(&s, 0, 48, 60, HAND_RIGHT, false);
         s.art = 0;
@@ -4852,16 +4914,18 @@ static int selftest(void)
             s.part = 1;
             score_add(&s, 0, 48, 38, HAND_RIGHT, false);
             score_add(&s, 384, 48, 38, HAND_RIGHT, false);
-            ok = score_prog_set_at(&s, 1, 384, SCORE_KIT + 25);     /* the kit changes in the middle: TR-808 */
-            ok = ok && score_to_song(&s, "k", &song) && song.multi && song.n == 3;
-            for (int i = 0; ok && i < song.n; i++)
-                ok = song.notes[i].note != 38 || song.notes[i].prog == (song.notes[i].start < 1000 ? SONG_DRUMS + 1 + 8 : SONG_DRUMS + 1 + 25);
+            score_add(&s, 768, 48, 38, HAND_RIGHT, false);
+            ok = score_prog_set_at(&s, 1, 384, SCORE_KIT + 25) && score_prog_set_at(&s, 1, 768, SCORE_DRUMS);     /* the kit changes in the middle: TR-808, then the own kit again */
+            ok = ok && score_to_song(&s, "k", &song) && song.multi && song.n == 4;
+            for (int i = 0, seen = 0; ok && i < song.n; i++)          /* (the three strikes of the drum part, in time: Room, TR-808, the own kit) */
+                if (song.notes[i].note == 38)
+                    ok = song.notes[i].prog == (seen++ == 0 ? SONG_DRUMS + 1 + 8 : seen == 2 ? SONG_DRUMS + 1 + 25 : SONG_DRUMS);
             song_free(&song);
             ok = ok && score_save(&s, mid) && song_midi_load(mid, &back, err, sizeof(err)) && score_from_song(&s2, &back);
             int drum = -1;
             for (int i = 0; ok && i < s2.count; i++)
                 drum = s2.n[i].note == 38 ? s2.n[i].part : drum;
-            ok = ok && drum >= 0 && s2.prog[drum] == SCORE_KIT + 8 && s2.npch == 1 && s2.pch[0].part == drum && s2.pch[0].prog == SCORE_KIT + 25 && s2.pch[0].tick == 384;
+            ok = ok && drum >= 0 && s2.prog[drum] == SCORE_KIT + 8 && s2.npch == 2 && s2.pch[0].part == drum && s2.pch[0].prog == SCORE_KIT + 25 && s2.pch[0].tick == 384 && s2.pch[1].prog == SCORE_DRUMS && s2.pch[1].tick == 768;
             song_free(&back);
         }
         if (md >= 0) {

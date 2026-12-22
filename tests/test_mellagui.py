@@ -35911,6 +35911,42 @@ class TestSynth(Base):
 
 
     @unittest.skipUnless(os.path.exists('/usr/share/sounds/sf2/FluidR3_GM.sf2'), 'no SoundFont here')
+    def test_the_panel_lists_the_variations_and_all_kits_with_a_scroll_bar(self):
+        d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        self.dump = os.path.join(d, 'dump')
+        p = subprocess.Popen([self.EXE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             env=dict(os.environ, XDG_CONFIG_HOME=d, MELLAGUI_SYNTH_DUMP=self.dump, MELLAGUI_SYNTH_PLAYER='none',
+                                      MELLAGUI_SYNTH_SF2='/usr/share/sounds/sf2/FluidR3_GM.sf2', MELLAGUI_SYNTH_SONGS=os.path.join(d, 'songs')))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.synth'), 'the window did not appear')
+        time.sleep(1.0)
+        w = [w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.synth'][0]
+
+        def click(button):
+            b = self.line('button %d' % button, 'button').split()
+            ctl.click(w['x'] + int(b[2]), w['y'] + int(b[3]))
+            time.sleep(0.3)
+
+        click(21)                                                   # PIANO: eight of General MIDI and the variations of them (Detuned EP ...)
+        self.line('lcd', 'cat=0')
+        self.line('sbar', 'sbar')                                   # more than four lines: a scroll bar
+        x, y, bw, bh = (int(v) for v in self.line('sbar', 'sbar').split()[1:5])
+        ctl.click(w['x'] + x + bw // 2, w['y'] + y + bh - 2)        # a page down
+        time.sleep(0.3)
+        self.assertNotIn('top=0', self.line('sbar', 'sbar'))
+        click(21 + 16)                                              # DRUM KITS: all of the font's (31), the first line again
+        self.line('lcd', 'cat=16')
+        self.assertIn('top=0', self.line('sbar', 'sbar'))
+        click(21 + 2)                                               # ORGAN
+        click(5)                                                    # + goes on through the variations too: a voice above 255 turns up
+        seen = set()
+        for _ in range(40):
+            click(5)
+            seen.add(int(self.line('lcd', 'lcd').split('voice=')[1].split()[0]))
+        self.assertTrue([v for v in seen if v >= 256], 'no variation among %s' % sorted(seen))
+
+    @unittest.skipUnless(os.path.exists('/usr/share/sounds/sf2/FluidR3_GM.sf2'), 'no SoundFont here')
     def test_a_part_can_have_any_drum_kit_of_the_font(self):
         d = tempfile.mkdtemp(prefix='synth-', dir=tmp)
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)

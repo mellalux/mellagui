@@ -60,6 +60,7 @@
 #define CATS 18                    /* the sound groups: sixteen of General MIDI, the drum kits, the program's own */
 #define CAT_DRUMS 16
 #define CAT_OWN 17
+#define MAXV 48                    /* voices of one group (the drum kits are the most) */
 #define ROWS 8                     /* lines of the display's list, in two columns */
 #define NO_VOICE (-100)
 #define VOICE_LAB (-5)              /* the sound being made */
@@ -164,6 +165,7 @@ struct app {
     bool click_first;
     bool tempo_focus;               /* - and + change the tempo; else what the display lists (voices or songs) */
     int seek_grab;                  /* the song position bar under the notes: where its thumb is held (-1 = it is not) */
+    int v_top;                      /* the voice list: its first line when it has more than four */
     int song_top, song_grab;        /* the song list: its first line, where the scroll bar's thumb is held (-1 = it is not) */
     int view, cat;                  /* what the display lists: the voices of group `cat`, or the songs */
     int last[CATS];                 /* the voice last chosen in each group */
@@ -202,7 +204,7 @@ static const char *g_dump;
 
 static bool drumming(const struct app *a)
 {
-    return a->inst == SYNTH_DRUMS || (a->inst == SYNTH_SAMPLED && a->program >= 128);
+    return a->inst == SYNTH_DRUMS || (a->inst == SYNTH_SAMPLED && a->program >= 128 && a->program < 256);
 }
 
 /* the chosen length in ticks */
@@ -750,7 +752,7 @@ static void conf_load(struct app *a)
         else if (sscanf(line, "instrument = %d", &v) == 1)
             a->inst = LM_CLAMP(v, 0, SYNTH_LAB);
         else if (sscanf(line, "program = %d", &v) == 1)
-            a->program = LM_CLAMP(v, 0, 128);
+            a->program = LM_CLAMP(v, 0, 16511);
         else if (sscanf(line, "volume = %d", &v) == 1)
             a->volume = LM_CLAMP(v, 0, 100);
         else if (sscanf(line, "reverb = %d", &v) == 1)
@@ -815,7 +817,7 @@ static struct sf2 *find_font(void)
     return f;
 }
 
-/* A voice: 0 .. 127 a program of the font, 128 .. 255 its drum kits, -1 .. -3 the program's own sounds, -4 its own kit. */
+/* A voice: 0 .. 127 a program of the font, 128 .. 253 its drum kits, 256 .. 16511 a variation (the sound ids of sf2.h), -1 .. -3 the program's own sounds, -4 its own kit. */
 static int cat_voices(const struct app *a, int cat, int *id)
 {
     int n = 0;
@@ -828,23 +830,37 @@ static int cat_voices(const struct app *a, int cat, int *id)
                 id[n++] = VOICE_USER - i;
     } else if (cat == CAT_DRUMS) {
         id[n++] = -4;
-        for (int p = 128; p < 256 && n < ROWS && a->font; p++)
+        for (int p = 128; p < 254 && n < MAXV && a->font; p++)
             if (sf2_preset_name(a->font, p))
                 id[n++] = p;
     } else {
         for (int p = cat * 8; p < cat * 8 + 8 && a->font; p++)
             if (sf2_preset_name(a->font, p))
                 id[n++] = p;
+        static int ids[1024];                               /* the variations of the font that belong to the group (by the program they vary) */
+        int m = a->font ? sf2_preset_ids(a->font, ids, 1024) : 0;
+        for (int i = 0; i < m && n < MAXV; i++)
+            if (ids[i] >= 256 && (ids[i] & 127) / 8 == cat)
+                id[n++] = ids[i];
     }
     return n;
 }
+
+/* the lines of the display's list: songs go along the rows (two in a line), voices down the columns (the first column is full first) */
+static int list_rows(const struct app *a, int count) { return a->view == VIEW_SONGS || count > 8 ? (count + 1) / 2 : 4; }
+static bool voice_bar_needed(const struct app *a)           /* the voice list has more than its four lines */
+{
+    int id[MAXV];
+    return a->view != VIEW_SONGS && list_rows(a, cat_voices(a, a->cat, id)) > 4;
+}
+static bool list_has_bar(const struct app *a) { return a->view == VIEW_SONGS || voice_bar_needed(a); }
 
 static int cur_voice(const struct app *a)
 {
     return a->inst == SYNTH_SAMPLED ? a->program : a->inst == SYNTH_DRUMS ? -4 : a->inst == SYNTH_LAB ? (a->lab_slot >= 0 ? VOICE_USER - a->lab_slot : VOICE_LAB) : -1 - a->inst;
 }
 
-static int voice_cat(int id) { return id == -4 || id >= 128 ? CAT_DRUMS : id < 0 ? CAT_OWN : id / 8; }
+static int voice_cat(int id) { return id == -4 || (id >= 128 && id < 256) ? CAT_DRUMS : id < 0 ? CAT_OWN : id >= 256 ? (id & 127) / 8 : id / 8; }
 
 static const char *voice_name(const struct app *a, int id)
 {
@@ -1152,7 +1168,7 @@ static struct rect button_rect(const struct app *a, int i)
         return (struct rect){ f.x + 230, f.y + 16, 64, 40 };
     }
     if (i >= B_ROW) {
-        int k = i - B_ROW, cw = (l.w - 28 - (a->view == VIEW_SONGS ? wlsbar_w() : 0)) / 2;
+        int k = i - B_ROW, cw = (l.w - 28 - (list_has_bar(a) ? wlsbar_w() : 0)) / 2;
         return (struct rect){ l.x + 14 + (k / 4) * cw, l.y + 58 + (k % 4) * 22, cw, 21 };
     }
     int g = i >= B_CAT ? G_SOUNDS : i == B_KNOB || i == B_REVERB ? G_MASTER : i == B_DOWN || i == B_UP ? G_OCTAVE : i == B_PREV || i == B_NEXT ? G_VOICE :
@@ -2112,10 +2128,16 @@ static void paint_knob(struct wlwin *w, const struct app *a, bool hot)
 #define SONG_LINES 4
 static int songs_listed(const struct app *a) { return song_builtins() + a->nfiles + 2; }      /* the songs, "Open", "No song" */
 
+static int list_count(const struct app *a)                  /* the lines of the list the display shows: songs or the voices of the group */
+{
+    int id[MAXV];
+    return a->view == VIEW_SONGS ? songs_listed(a) : cat_voices(a, a->cat, id);
+}
+
 static struct wlsbar song_bar(const struct app *a)
 {
     struct rect l = lcd_rect(a);
-    return (struct wlsbar){ l.x + l.w - wlsbar_w() - 6, l.y + 58, wlsbar_w(), SONG_LINES * 22 - 1, (songs_listed(a) + 1) / 2, SONG_LINES, a->song_top };
+    return (struct wlsbar){ l.x + l.w - wlsbar_w() - 6, l.y + 58, wlsbar_w(), SONG_LINES * 22 - 1, list_rows(a, list_count(a)), SONG_LINES, a->view == VIEW_SONGS ? a->song_top : a->v_top };
 }
 
 /* what the display's place k (two columns of four) shows in the song list, -1 nothing */
@@ -2125,11 +2147,38 @@ static int song_at(const struct app *a, int k)
     return item < songs_listed(a) ? item : -1;
 }
 
-static void song_scroll(struct app *a, int top)
+static void song_scroll(struct app *a, int top)             /* (the song list, or the voice list) */
 {
-    int max = (songs_listed(a) + 1) / 2 - SONG_LINES;
-    a->song_top = LM_CLAMP(top, 0, max > 0 ? max : 0);
+    int max = list_rows(a, list_count(a)) - SONG_LINES;
+    top = LM_CLAMP(top, 0, max > 0 ? max : 0);
+    if (a->view == VIEW_SONGS)
+        a->song_top = top;
+    else
+        a->v_top = top;
     a->win.redraw = true;
+}
+
+static int voice_at(const struct app *a, int k, const int *id, int n)       /* what place k of the display shows: an index in id, -1 nothing */
+{
+    (void)id;
+    int h = list_rows(a, n), item = (k / 4) * h + a->v_top + k % 4;
+    return a->v_top + k % 4 < h && item < n ? item : -1;
+}
+
+static void voice_show(struct app *a)                       /* the sounding voice is in sight in its list */
+{
+    int id[MAXV], n = cat_voices(a, a->cat, id), at = -1;
+    for (int i = 0; i < n; i++)
+        if (id[i] == cur_voice(a))
+            at = i;
+    int top = a->v_top;
+    int line = at >= 0 ? at % list_rows(a, n) : 0;
+    if (at >= 0 && line < top)
+        top = line;
+    if (at >= 0 && line >= top + SONG_LINES)
+        top = line - SONG_LINES + 1;
+    int max = list_rows(a, n) - SONG_LINES;
+    a->v_top = LM_CLAMP(top, 0, max > 0 ? max : 0);
 }
 
 static void paint_lcd(struct wlwin *w, const struct app *a, const struct lesson *l)
@@ -2159,10 +2208,10 @@ static void paint_lcd(struct wlwin *w, const struct app *a, const struct lesson 
     bool songs = a->view == VIEW_SONGS;
     text_in(w, r.x + 14, r.y + 40, songs ? "SELECT A SONG" : group[a->cat], 0.75, LCD_DIM, r.w - 28);
     wlwin_fill(w, r.x + 10, r.y + 55, r.w - 20, 1, LCD_DIM);
-    int id[ROWS], n = songs ? ROWS : cat_voices(a, a->cat, id);
-    for (int k = 0; k < n && k < ROWS; k++) {
+    int id[MAXV], n = songs ? ROWS : cat_voices(a, a->cat, id), vn = n;
+    for (int k = 0; k < ROWS && (songs || n > 0); k++) {
         struct rect row = button_rect(a, B_ROW + k);
-        int item = songs ? song_at(a, k) : 0;
+        int item = songs ? song_at(a, k) : voice_at(a, k, id, vn);
         if (item < 0)
             continue;
         char stem[NAME_MAX + 1] = "";
@@ -2173,14 +2222,14 @@ static void paint_lcd(struct wlwin *w, const struct app *a, const struct lesson 
             if (dot)
                 *dot = 0;
         }
-        const char *name = !songs ? voice_name(a, id[k]) : item < song_builtins() ? song_builtin_name(item) : stem[0] ? stem :
+        const char *name = !songs ? voice_name(a, id[item]) : item < song_builtins() ? song_builtin_name(item) : stem[0] ? stem :
                            item == songs_listed(a) - 2 ? "Open a MIDI file..." : "No song (free play)";
-        bool on = songs ? item == a->song_no : id[k] == voice;
+        bool on = songs ? item == a->song_no : id[item] == voice;
         if (on || a->hover == B_ROW + k)
             wlwin_fill(w, row.x, row.y, row.w - 6, row.h, on ? LCD_INK : 0x86b08cu);
         text_in(w, row.x + 6, row.y + 2, name, 0.85, on ? LCD_BG : LCD_INK, row.w - 16);
     }
-    if (songs) {
+    if (list_has_bar(a)) {
         struct wlsbar bar = song_bar(a);
         wlwin_round_fill(w, bar.x, bar.y, bar.w, bar.h, bar.w / 2, 0x86b08cu);
         wlsbar_paint(w, &bar, a->song_grab >= 0);
@@ -2471,9 +2520,9 @@ static void paint(struct wlwin *w)
             struct rect r = button_rect(a, i);
             fprintf(f, "button %d %d %d\n", i, r.x + r.w / 2, r.y + r.h / 2);
         }
-        if (a->view == VIEW_SONGS) {
+        if (list_has_bar(a)) {
             struct wlsbar bar = song_bar(a);
-            fprintf(f, "sbar %d %d %d %d top=%d\n", bar.x, bar.y, bar.w, bar.h, a->song_top);
+            fprintf(f, "sbar %d %d %d %d top=%d\n", bar.x, bar.y, bar.w, bar.h, a->view == VIEW_SONGS ? a->song_top : a->v_top);
         }
         for (int g = 0; g < G_COUNT; g++) {
             struct rect r = group_rect(a, g);
@@ -2531,6 +2580,7 @@ static void select_voice(struct app *a, int id)
     pthread_mutex_unlock(&a->lock);
     a->cat = voice_cat(id);
     a->last[a->cat] = id;
+    voice_show(a);
     a->view = VIEW_VOICES;
     conf_save(a);
     a->win.redraw = true;
@@ -2539,7 +2589,7 @@ static void select_voice(struct app *a, int id)
 /* - and +: through every voice there is, group after group */
 static void step_voice(struct app *a, int by)
 {
-    int all[CATS * ROWS], n = 0, cur = 0;
+    int all[CATS * MAXV], n = 0, cur = 0;
     for (int c = 0; c < CATS; c++)
         n += cat_voices(a, c, all + n);
     for (int i = 0; i < n; i++)
@@ -3950,7 +4000,7 @@ static void command(struct app *a, int b)
     a->note_msg[0] = 0;
     a->win.redraw = true;
     if (b >= B_ROW) {
-        int k = b - B_ROW, id[ROWS];
+        int k = b - B_ROW, id[MAXV];
         a->tempo_focus = false;
         if (a->view == VIEW_SONGS) {
             k = song_at(a, k);
@@ -3964,18 +4014,22 @@ static void command(struct app *a, int b)
                 use_song(a, NULL, -1);
             if (k >= songs_listed(a) - 2)           /* the list stays open after a song is chosen; "Open a MIDI file" and "No song" go back to the sounds */
                 a->view = VIEW_VOICES;
-        } else if (k < cat_voices(a, a->cat, id)) {
-            select_voice(a, id[k]);
-            if (id[k] == VOICE_LAB)
-                lab_open(a);
+        } else {
+            int vn = cat_voices(a, a->cat, id), vi = voice_at(a, k, id, vn);
+            if (vi >= 0) {
+                select_voice(a, id[vi]);
+                if (id[vi] == VOICE_LAB)
+                    lab_open(a);
+            }
         }
         return;
     }
     if (b >= B_CAT) {                               /* a group: its voice of last time, and pressed again the next one */
-        int c = b - B_CAT, id[ROWS], n = cat_voices(a, c, id), at = -1;
+        int c = b - B_CAT, id[MAXV], n = cat_voices(a, c, id), at = -1;
         a->view = VIEW_VOICES;
         a->tempo_focus = false;
         a->cat = c;
+        a->v_top = 0;
         for (int i = 0; i < n; i++)
             if (id[i] == cur_voice(a))
                 at = i;
@@ -4175,14 +4229,14 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             w->redraw = true;
         }
     }
-    if (a->view == VIEW_SONGS) {
+    if (list_has_bar(a)) {
         struct wlsbar bar = song_bar(a);
         if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && args[2].f != 0 && inside(lcd_rect(a), a->px, a->py)) {
-            song_scroll(a, a->song_top + (args[2].f > 0 ? 1 : -1));
+            song_scroll(a, (a->view == VIEW_SONGS ? a->song_top : a->v_top) + (args[2].f > 0 ? 1 : -1));
             return;
         }
         if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 0x110 && args[3].u && wlsbar_has(&bar, a->px, a->py)) {
-            int top = a->song_top, grab = 0, hit = wlsbar_press(&bar, a->px, a->py, &top, &grab);
+            int top = a->view == VIEW_SONGS ? a->song_top : a->v_top, grab = 0, hit = wlsbar_press(&bar, a->px, a->py, &top, &grab);
             a->song_grab = hit == 1 ? grab : -1;
             song_scroll(a, top);
             return;

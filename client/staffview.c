@@ -96,6 +96,20 @@ static int step_y(const struct page *p, int step, int bass)
     return staff_base(p, bass) - (int)((step - (bass ? BASS_LOW : TREBLE_LOW)) * p->s / 2);
 }
 
+/* the staff a note of `bass` (0 treble, 1 bass, 2 pedal) is really drawn on: one that is too far from its own staff for ledger lines is written on the next one
+ * (what draw_note_ex does; the signs, ties and beams of the note must follow it) */
+static int eff_staff(int step, int bass)
+{
+    int low = bass ? BASS_LOW : TREBLE_LOW;
+    if (bass == 2 && step > low + 14)
+        bass = 1;
+    if (bass != 2 && step > low + 18)
+        return 0;
+    if (bass != 2 && step < low - 10)
+        return 1;
+    return bass;
+}
+
 /* a sharp, a flat or a natural sign, its middle at x, y */
 static void accidental(const struct page *p, int x, int y, int sign, uint32_t c)
 {
@@ -141,12 +155,8 @@ static void draw_note_ex(const struct page *p, int x, int note, int bass, double
     else if (sharp)
         sign = 1;
     int key_alt = ref == REF_KEY ? staff_key_alt(draw_key, step % 7) : ref;
-    if (bass == 2 && step > low + 14)                       /* the pedal staff: above three ledger lines its notes would run into the bass staff above it, so they are written there */
-        bass = 1;
-    if (bass != 2 && step > low + 18)                       /* too far for ledger lines: the other staff */
-        bass = 0, low = TREBLE_LOW;
-    else if (bass != 2 && step < low - 10)
-        bass = 1, low = BASS_LOW;
+    bass = eff_staff(step, bass);                           /* too far for ledger lines: the other staff (above the pedal staff: the bass staff) */
+    low = bass ? BASS_LOW : TREBLE_LOW;
     int y = step_y(p, step, bass);
     double s = p->s, rx = 0.66 * s, ry = 0.47 * s;
     for (int k = low - 2; k >= step; k -= 2)
@@ -469,8 +479,9 @@ static void draw_run(const struct page *p, const struct seg *sg, int n, int id, 
     for (int i = 0; i < n; i++) {
         if (sg[i].beam != id)
             continue;
-        bass = hand_idx(sg[i].hand);
-        int st = seg_step(&sg[i]), y = step_y(p, st, bass);
+        int st = seg_step(&sg[i]);
+        bass = eff_staff(st, hand_idx(sg[i].hand));
+        int y = step_y(p, st, bass);
         if (!m || onset_tick[m - 1] != sg[i].tick) {
             if (m == 64)
                 break;
@@ -733,7 +744,7 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
     for (int i = 0; i < n; i++) {                                   /* staccato dots and accents, on the side the stem is not */
         if (!(sg[i].art & (SCORE_STACCATO | SCORE_ACCENT)))
             continue;
-        int bass = hand_idx(sg[i].hand), st = seg_step(&sg[i]), x = now + (int)(sg[i].tick * ppt) - scroll;
+        int st = seg_step(&sg[i]), bass = eff_staff(st, hand_idx(sg[i].hand)), x = now + (int)(sg[i].tick * ppt) - scroll;
         if (x < left || x >= w->bw - 12)
             continue;
         bool up = sg[i].up;
@@ -781,9 +792,8 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
     for (int i = 0; i < n; i++) {                                   /* ties */
         if (!sg[i].tie)
             continue;
-        int bass = hand_idx(sg[i].hand), st = seg_step(&sg[i]);
+        int st = seg_step(&sg[i]), bass = eff_staff(st, hand_idx(sg[i].hand));
         bool up = sg[i].up;
-        (void)st;
         int x0 = now + (int)(sg[i].tick * ppt) - scroll + (int)(0.5 * p->s), x1 = now + (int)((sg[i].tick + sg[i].dur) * ppt) - scroll - (int)(0.5 * p->s);
         if (x1 < left || x0 > w->bw - 12)
             continue;
@@ -792,14 +802,14 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
     {                                                               /* grace notes, fermatas, ornaments, slurs and hairpins */
         for (int i = 0; i < s->count; i++) {
             const struct score_note *nt = &s->n[i];
-            if (!(nt->art & (SCORE_GRACE | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN | SCORE_TREM | SCORE_ARPEGGIO)))
+            if (!(nt->art & (SCORE_GRACE | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN | SCORE_TREM | SCORE_ARPEGGIO | SCORE_GLISS)))
                 continue;
             int x = now + (int)(nt->tick * ppt) - scroll;
             if (x < left - 20 || x >= w->bw - 12)
                 continue;
-            int bass = hand_idx(nt->hand);
             int sharp, st = staff_step(nt->note, &sharp);
             st = nt->flat && sharp ? st + 1 : st;
+            int bass = eff_staff(st, hand_idx(nt->hand));
             int y = step_y(p, st, bass), top = staff_base(p, bass) - (int)(4 * p->s);
             uint32_t col = song_colour(nt->part, bass);
             if (nt->art & SCORE_GRACE) {                                /* a small head, a stem and a slash */
@@ -817,6 +827,19 @@ static void draw_piece(const struct page *p, const struct score *s, int now, int
                 for (int k = 0; k < 5; k++)
                     pts[k][0] = wv[k][0], pts[k][1] = wv[k][1];
                 stroke(p, x - (int)(1.6 * p->s), y, pts, 5, 0.12, INK);
+            }
+            if (nt->art & SCORE_GLISS) {                                /* a line from this head to the next one */
+                const struct score_note *gn = score_gliss_next(s, nt);
+                if (gn) {
+                    int gsharp, gst = staff_step(gn->note, &gsharp);
+                    gst = gn->flat && gsharp ? gst + 1 : gst;
+                    int gx = now + (int)(gn->tick * ppt) - scroll, gy = step_y(p, gst, eff_staff(gst, hand_idx(gn->hand)));
+                    double ex = (gx - x) / p->s - 0.8, ey = (y - gy) / p->s;      /* (up is positive for stroke) */
+                    if (ex > 0.5) {
+                        double pts[2][2] = { { 0.8, 0 }, { ex, ey } };
+                        stroke(p, x, y, pts, 2, 0.12, col);
+                    }
+                }
             }
             if (nt->art & SCORE_TREM) {                                 /* three slashes over the head */
                 static const double sl[2][2] = { { -0.5, -0.25 }, { 0.5, 0.25 } };

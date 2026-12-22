@@ -35752,6 +35752,13 @@ class TestSynth(Base):
         on_card('witurn')
         on_card('warp')
         self.line('write', 'art=0 ')
+        on_card('wgliss')                                           # a glissando is one of the shakes too (an arpeggio goes with it)
+        self.line('write', 'art=4096 ')
+        on_card('warp')
+        self.line('write', 'art=6144 ')
+        on_card('wgliss')
+        on_card('warp')
+        self.line('write', 'art=0 ')
         before = int(re.search(r'notes=(\d+)', self.line('write', 'notes=')).group(1))
         on_card('wsnap')                                            # the grid of a recording: 1/8 now
         self.line('write', 'snap=24 ')
@@ -36026,6 +36033,14 @@ class TestSynth(Base):
         self.line('write', 'prog=254 ')                             # the program's own kit
         on_card('wsound')
         on_card('wpk17')
+        bar = [int(v) for v in self.line('wbar', 'wbar').split()[1:5]]      # the 31 kits do not fit: the chooser has a scroll bar of its own (in lines)
+        self.assertIn('rows=0', self.line('wbar', 'wbar'))
+        ctl.click(w['x'] + bar[0], w['y'] + bar[1] + bar[3] - 2)    # a page down
+        time.sleep(0.4)
+        self.assertNotIn('rows=0', self.line('wbar', 'wbar'))
+        ctl.click(w['x'] + bar[0], w['y'] + bar[1] + 1)             # and back up
+        time.sleep(0.4)
+        self.assertIn('rows=0', self.line('wbar', 'wbar'))
         on_card('wpk3')                                             # the fourth: a kit of the font (128 + its program)
         line = self.line('write', 'prog=')
         self.assertGreaterEqual(int(re.search(r'prog=(\d+)', line)[1]), 128)

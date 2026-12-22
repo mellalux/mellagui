@@ -36,7 +36,7 @@ static const struct { int x, y, w; const char *label; } box[WR_COUNT] = {
     [WR_DC] = { 376, 338, 52, "D.C." }, [WR_DS] = { 432, 338, 52, "D.S." },
     [WR_RIT] = { 84, 363, 80, "RIT." }, [WR_ACCEL] = { 168, 363, 80, "ACCEL." },
     [WR_FERMATA] = { 84, 388, 88, "FERMATA" }, [WR_TRILL] = { 176, 388, 60, "TRILL" }, [WR_MORDENT] = { 240, 388, 88, "MORDENT" }, [WR_GRACE] = { 332, 388, 72, "GRACE" }, [WR_TURN] = { 408, 388, 64, "TURN" },
-    [WR_IMORDENT] = { 84, 413, 100, "INV. MORDENT" }, [WR_ITURN] = { 188, 413, 88, "INV. TURN" }, [WR_TREM] = { 280, 413, 84, "TREMOLO" }, [WR_ARPEGGIO] = { 368, 413, 96, "ARPEGGIO" },
+    [WR_IMORDENT] = { 84, 413, 100, "INV. MORDENT" }, [WR_ITURN] = { 188, 413, 88, "INV. TURN" }, [WR_TREM] = { 280, 413, 84, "TREMOLO" }, [WR_ARPEGGIO] = { 368, 413, 96, "ARPEGGIO" }, [WR_GLISS] = { 468, 413, 76, "GLISS." },
     [WR_SLUR] = { 84, 438, 72, "SLUR" }, [WR_CRESC] = { 160, 438, 80, "CRESC. <" }, [WR_DIM] = { 244, 438, 80, "DIM. >" },
     [WR_TRDOWN] = { 84, 463, 100, "ALL SEMI -" }, [WR_TRUP] = { 188, 463, 100, "ALL SEMI +" }, [WR_TROCTDOWN] = { 292, 463, 100, "ALL OCT -" }, [WR_TROCTUP] = { 396, 463, 100, "ALL OCT +" },
     [WR_NEW] = { 84, 488, 112, "NEW" }, [WR_FROM] = { 200, 488, 196, "EDIT CURRENT SONG" },
@@ -76,8 +76,17 @@ bool writer_grip_at(const struct wlcard *c, int x, int y) { return x >= c->x + 8
 
 int writer_card_h(int vis) { return BODY_Y + vis * ROW_PITCH + FOOT_H; }
 
+static int g_pick, g_pick_n, g_pick_cur, g_pick_top, g_pick_cap, g_pick_cols, g_pick_rows;   /* g_pick_top: the first line of choices shown */
+static bool pick_box(const struct wlcard *c, int i, int *x, int *y, int *w);
+
 struct wlsbar writer_bar(const struct wlcard *c)
 {
+    if (g_pick) {                                               /* the sound chooser's choices scroll a line at a time */
+        int bx, by, bw;
+        pick_box(c, -2, &bx, &by, &bw);                         /* (sets the layout) */
+        int lines = (g_pick_n + g_pick_cols - 1) / g_pick_cols;
+        return (struct wlsbar){ c->x + c->w - wlsbar_w() - 4, c->y + BODY_Y + ROW_PITCH, wlsbar_w(), g_pick_rows * ROW_PITCH - 3, lines, g_pick_rows, g_pick_top };
+    }
     return (struct wlsbar){ c->x + c->w - wlsbar_w() - 4, c->y + BODY_Y, wlsbar_w(), g_vis * ROW_PITCH - 3, WRITER_ROWS, g_vis, g_scroll };
 }
 
@@ -104,7 +113,6 @@ static bool box_at(const struct wlcard *c, int i, int *x, int *y, bool strict)
     return true;
 }
 
-static int g_pick, g_pick_n, g_pick_cur, g_pick_page, g_pick_cap;
 static const char *const *g_pick_labels;
 static const char *g_pick_title;
 
@@ -112,15 +120,19 @@ void writer_pick(int mode, const char *title, const char *const *labels, int n, 
 {
     n = n > 48 ? 48 : n;
     if (mode != g_pick || n != g_pick_n || labels != g_pick_labels || title != g_pick_title)
-        g_pick_page = 0;                                        /* (a new list starts at its first page) */
+        g_pick_top = 0;                                         /* (a new list starts at its first line) */
     g_pick = mode, g_pick_title = title, g_pick_labels = labels, g_pick_n = n, g_pick_cur = cur;
 }
 
-void writer_pick_page(int step)
+int writer_pick_top(void) { return g_pick_top; }
+
+void writer_pick_scroll(int top)
 {
-    int pages = g_pick_cap > 0 ? (g_pick_n + g_pick_cap - 1) / g_pick_cap : 1;
-    g_pick_page = g_pick_page + step < 0 ? 0 : g_pick_page + step >= pages ? pages - 1 : g_pick_page + step;
+    int lines = g_pick_cols > 0 ? (g_pick_n + g_pick_cols - 1) / g_pick_cols : 1, max = lines - g_pick_rows;
+    g_pick_top = top < 0 ? 0 : top > max ? (max > 0 ? max : 0) : top;
 }
+
+void writer_pick_page(int step) { writer_pick_scroll(g_pick_top + step * (g_pick_rows > 0 ? g_pick_rows : 1)); }
 
 /* where choice `i` of the sound chooser is (i = -1: the BACK button); false when it does not fit the card */
 static bool g_pick_all;                                         /* the choice goes to all the parts */
@@ -137,18 +149,23 @@ static bool pick_box(const struct wlcard *c, int i, int *x, int *y, int *w)
         *x = c->x + c->w - 16 - 90, *y = c->y + BODY_Y, *w = 90;
         return true;
     }
-    int cols = g_pick == 1 ? 6 : g_pick_n > 8 ? 4 : g_vis >= 5 ? 2 : 4, cw = (c->w - 32 - (cols - 1) * 4) / cols;
+    int cols = g_pick == 1 ? 6 : g_pick_n > 8 ? 4 : g_vis >= 5 ? 2 : 4;
     int rows = 0;                                               /* the rows that fit under the title */
     while (c->y + BODY_Y + (1 + rows) * ROW_PITCH + ROW_H <= c->y + c->h - FOOT_H + 6)
         rows++;
-    g_pick_cap = (rows < 1 ? 1 : rows) * cols;
+    rows = rows < 1 ? 1 : rows;
+    bool bar = (g_pick_n + cols - 1) / cols > rows;             /* more lines than fit: a scroll bar on the right takes some room */
+    int cw = (c->w - 32 - (bar ? wlsbar_w() + 4 : 0) - (cols - 1) * 4) / cols;
+    g_pick_cap = rows * cols, g_pick_cols = cols, g_pick_rows = rows;
+    if (g_pick_top > 0 && !bar)
+        g_pick_top = 0;
     if (i == -2 || i == -3) {                                   /* the page buttons, left of BACK */
         *w = 30;
         *x = c->x + c->w - 16 - 90 - 4 - 30 * (i == -2 ? 1 : 2) - 4 * (i == -2 ? 0 : 1);
         *y = c->y + BODY_Y;
         return g_pick_n > g_pick_cap;
     }
-    int j = i - g_pick_page * g_pick_cap;
+    int j = i - g_pick_top * cols;
     if (j < 0 || j >= g_pick_cap)
         return false;
     *x = c->x + 16 + (j % cols) * (cw + 4);
@@ -185,6 +202,9 @@ static void pick_paint(struct wlwin *w, const struct wlcard *c, int hover)
         int tw = wlwin_text_sized_w(w, s, 0.8, false);
         wlwin_text_sized(w, x + (tw < bw - 8 ? (bw - tw) / 2 : 4), y + ROW_H / 2 - 7, s, 0.8, false, on ? lm_theme.text_bright : lm_theme.text_soft, bw - 6);
     }
+    struct wlsbar sb = writer_bar(c);
+    if (wlsbar_on(&sb))
+        wlsbar_paint(w, &sb, false);
 }
 
 int writer_at(const struct wlcard *c, int x, int y)
@@ -305,6 +325,7 @@ const char *writer_tip(int id)
         [WR_TURN] = "Turn: the note above, the note, the one below and the note again (plays quick notes)",
         [WR_IMORDENT] = "Inverted mordent: the note, the one above, and the note again", [WR_ITURN] = "Inverted turn: the note below, the note, the one above and the note again (plays quick notes)",
         [WR_TREM] = "Tremolo: the note struck again and again, thirty-seconds (three slashes over it)",
+        [WR_GLISS] = "Glissando: from the note a quick run, a semitone at a time, to the next note of the part and hand (a line between the two heads)",
         [WR_ARPEGGIO] = "Arpeggio: the notes of a chord with it are struck one after the other, the lowest first (a wavy line)",
         [WR_GRACE] = "Grace note: a small note before the beat that takes no time of its own (the blue line does not move on)",
         [WR_SLUR] = "Slur: a curve over the selected notes (again over the same notes: away; nothing selected: takes away the one at the blue line)",

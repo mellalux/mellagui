@@ -9,7 +9,7 @@
 
 #define WRITER_W 580
 #define WRITER_SHOWN 6                  /* the most rows the card shows at once: the staff stays in sight, the bar scrolls the rest */
-#define WRITER_ROWS 20                  /* the rows of tools: the card shows as many as the window has room for, and scrolls the rest */
+#define WRITER_ROWS 21                  /* the rows of tools: the card shows as many as the window has room for, and scrolls the rest */
 
 enum { WR_NONE = -1,
        WR_LEN1, WR_LEN2, WR_LEN4, WR_LEN8, WR_LEN16, WR_DOT, WR_NATURAL, WR_SHARP, WR_FLAT, WR_REST, WR_HAND, WR_DELETE, WR_UNDO, WR_REDO, WR_BACK, WR_ON,
@@ -18,10 +18,10 @@ enum { WR_NONE = -1,
        WR_KEYFLAT, WR_KEYNAME, WR_KEYSHARP, WR_PP, WR_P, WR_MP, WR_MF, WR_F, WR_FF,
        WR_TRIP, WR_STACC, WR_ACCENT, WR_ZOOMOUT, WR_ZOOMIN, WR_XML, WR_VOICE, WR_REC, WR_SNAP, WR_TEXT, WR_LYRICS, WR_CHORDS, WR_NOTEXT, WR_BEGIN, WR_END, WR_PART, WR_SOUNDPREV, WR_SOUND, WR_SOUNDNEXT, WR_VOLM, WR_VOL, WR_VOLP, WR_PANL, WR_PAN, WR_PANR, WR_PCH,
        WR_INSBAR, WR_DELBAR, WR_REPSTART, WR_REPEND, WR_VOLTA1, WR_VOLTA2, WR_CLEARBAR, WR_TRDOWN, WR_TRUP, WR_TROCTDOWN, WR_TROCTUP,
-       WR_FERMATA, WR_TRILL, WR_MORDENT, WR_GRACE, WR_TURN, WR_SLUR, WR_CRESC, WR_DIM,
+       WR_FERMATA, WR_TRILL, WR_MORDENT, WR_GRACE, WR_TURN, WR_IMORDENT, WR_ITURN, WR_TREM, WR_ARPEGGIO, WR_SLUR, WR_CRESC, WR_DIM,
        WR_SEGNO, WR_CODA, WR_TOCODA, WR_FINE, WR_DC, WR_DS, WR_RIT, WR_ACCEL,
        WR_METER, WR_SLOWER, WR_FASTER, WR_PLAY, WR_HERE, WR_STOP, WR_NEW, WR_FROM, WR_SAVE, WR_NAME, WR_CLOSE,
-       WR_PK0, WR_PKBACK = WR_PK0 + 48, WR_PKPREV, WR_PKNEXT, WR_COUNT };   /* (the sound chooser: up to 48 choices, a way back, and pages when they do not fit) */
+       WR_PK0, WR_PKBACK = WR_PK0 + 48, WR_PKPREV, WR_PKNEXT, WR_PKALL, WR_COUNT };   /* (the sound chooser: up to 48 choices, a way back, and pages when they do not fit) */
 
 struct writer_view {                    /* what the card shows */
     int len, dot, accidental, hand, meter_num, meter_den, bpm, notes, bar;    /* the time signature, tempo and number of the bar at the blue line */
@@ -48,6 +48,7 @@ void writer_text_box(const struct wlcard *c, int *x, int *y, int *w);
 /* The sound chooser: instead of the rows the card shows `n` choices (mode 1: sound groups, six to a line; mode 2: the sounds of a group, two to a line) under a title and a BACK
  * button; `cur` is the one lit. Mode 0 = the rows. Set before painting or finding a control, like writer_scroll. */
 void writer_pick(int mode, const char *title, const char *const *labels, int n, int cur);
+void writer_pick_all(bool on);                                      /* the chooser's ALL PARTS switch as it is shown */
 void writer_pick_page(int step);                                    /* the chooser's next (+1) or previous (-1) page of choices */
 void writer_scroll(int scroll, int vis);                            /* the first row shown and how many show: set before painting or finding a control */
 void writer_cap(int rows);                                          /* the most rows shown at once (WRITER_SHOWN at first; the tests show all) */

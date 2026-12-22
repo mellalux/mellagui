@@ -380,7 +380,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
             }
             if (kind == 0xb0) {
                 if (a == 0)
-                    chbank[ch] = b > 0 && b < 120 ? (uint8_t)b : 0;
+                    chbank[ch] = b > 0 && (b < 120 || b == 127) ? (uint8_t)b : 0;      /* (127 on the drum channel: the program's own kit) */
                 else if (a == 7)
                     chvol[ch] = (uint8_t)(b ? b : 1);
                 else if (a == 10)
@@ -394,7 +394,7 @@ bool song_midi_parse(const uint8_t *p, size_t len, struct song *s, char *err, si
                 open[ch][a] = 0;
             }
             if (kind == 0x90 && b && nraw < SONG_MAX_NOTES) {
-                raw[nraw] = (struct raw){ tick, tick + (uint32_t)division, ch == 9 ? (drum_prog && program[9] < 126 ? SONG_DRUMS + 1 + program[9] : SONG_DRUMS) : chbank[ch] ? (uint16_t)((chbank[ch] + 1) * 128 + program[ch]) : program[ch], (uint8_t)a, (uint8_t)b, (uint8_t)track_no, (uint8_t)ch, chvol[ch], 0 };
+                raw[nraw] = (struct raw){ tick, tick + (uint32_t)division, ch == 9 ? (drum_prog && chbank[9] != 127 && program[9] < 126 ? SONG_DRUMS + 1 + program[9] : SONG_DRUMS) : chbank[ch] && chbank[ch] < 120 ? (uint16_t)((chbank[ch] + 1) * 128 + program[ch]) : program[ch], (uint8_t)a, (uint8_t)b, (uint8_t)track_no, (uint8_t)ch, chvol[ch], 0 };
                 if (chpan[ch]) {                    /* a place between the speakers, in steps of five (what a program writes is not exact) */
                     int pan = ((chpan[ch] - 1 - 64) * 100 + (chpan[ch] - 1 >= 64 ? 31 : -31)) / 63;
                     pan = (pan + (pan >= 0 ? 2 : -2)) / 5 * 5;

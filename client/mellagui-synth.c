@@ -74,7 +74,7 @@
 enum { SRC_KEYS = 1, SRC_MOUSE = 2, SRC_MIDI = 4, SRC_SONG = 8 };
 enum { B_REVERB, B_DOWN, B_UP, B_KNOB, B_PREV, B_NEXT,
        B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF, B_LAB, B_WRITE, B_HELP, B_WORDS,
-       B_CAT, B_ROW = B_CAT + CAT_BUTTONS, B_COUNT = B_ROW + ROWS, B_BAND = B_COUNT, B_VAR, B_ACC, B_STYLE, B_ALL };      /* (B_BAND after the rows: the others keep their numbers) */
+       B_CAT, B_ROW = B_CAT + CAT_BUTTONS, B_COUNT = B_ROW + ROWS, B_BAND = B_COUNT, B_VAR, B_ACC, B_STYLE, B_ACV, B_ABV, B_ALL };      /* (B_BAND after the rows: the others keep their numbers) */
 enum { VIEW_VOICES, VIEW_SONGS };
 enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_LABF, G_SHOW, G_HELP, G_ACC, G_COUNT };
 struct place { bool set; int anchor, dx, y; };     /* a dragged frame: x from the left edge (anchor 0), the middle (1) or the right edge (2) */
@@ -126,7 +126,7 @@ struct app {
     int w_chroot, w_chqual, w_chinv, w_pat, w_bass, w_drum;      /* the chord to write (root, kind, inversion) and the backing (pattern, bass line) */
     char w_chlab[6][24];
     bool acc_on, acc_have, acc_run, acc_dirty, acc_held;      /* the backing that plays by itself: switched on, a chord is known, going, the bar to be made again, a chord key is down */
-    int acc_style;
+    int acc_style, acc_cprog, acc_bprog, acc_pick;           /* the sounds of its chords and bass (SoundFont programs); 1 / 2: the list is choosing one of them */
     struct chord acc_chord;
     struct score acc_sc;                                      /* the bar of the style over the chord (parts 0 chords, 1 bass, 2 drums) */
     double acc_pos, acc_abs, acc_idle;                        /* ticks into the bar, ticks since it started, ms since the last chord key went up */
@@ -331,8 +331,6 @@ static void drum_hit(struct app *a, int note, int velocity, int kit_prog);
 
 /* ---- the backing that plays by itself (outside the writer): the keys under the split are a chord, not notes ---- */
 
-#define ACC_CHORD_PROG 0                /* the sounds of its chords and bass: an acoustic piano and a fingered bass */
-#define ACC_BASS_PROG 33
 
 static int acc_split(const struct app *a) { return a->midi_name[0] ? 60 : a->base + 12; }
 static bool acc_zone(const struct app *a, int note) { return a->acc_on && !a->writing && !a->lesson.running && note < acc_split(a); }
@@ -381,7 +379,7 @@ static void acc_emit(struct app *a, const struct score_note *n, double off_at)
     }
     if (!a->font || a->acc_noff >= 96)
         return;
-    synth_back_on(a->synth, n->note, n->vel, n->part == 0 ? ACC_CHORD_PROG : ACC_BASS_PROG);
+    synth_back_on(a->synth, n->note, n->vel, n->part == 0 ? a->acc_cprog : a->acc_bprog);
     a->acc_off[a->acc_noff].note = n->note;
     a->acc_off[a->acc_noff++].at = off_at;
 }
@@ -910,6 +908,12 @@ static void conf_load(struct app *a)
             a->want_h = LM_CLAMP(v, 0, 10000);
         else if (sscanf(line, "instrument = %d", &v) == 1)
             a->inst = LM_CLAMP(v, 0, SYNTH_LAB);
+        else if (sscanf(line, "acc_chord = %d", &v) == 1)
+            a->acc_cprog = LM_CLAMP(v, 0, 0xFFEF);
+        else if (sscanf(line, "acc_bass = %d", &v) == 1)
+            a->acc_bprog = LM_CLAMP(v, 0, 0xFFEF);
+        else if (sscanf(line, "acc_style = %d", &v) == 1)
+            a->acc_style = LM_CLAMP(v, 0, ST_COUNT - 1);
         else if (sscanf(line, "program = %d", &v) == 1)
             a->program = LM_CLAMP(v, 0, 0xFFEF);
         else if (sscanf(line, "volume = %d", &v) == 1)
@@ -931,6 +935,7 @@ static void conf_save(const struct app *a)
     if (!f)
         return;
     fprintf(f, "instrument = %d\nprogram = %d\nvolume = %d\nreverb = %d\nbase = %d\nband = %d\n", a->inst, a->program, a->volume, a->reverb, a->base, a->band);
+    fprintf(f, "acc_chord = %d\nacc_bass = %d\nacc_style = %d\n", a->acc_cprog, a->acc_bprog, a->acc_style);
     fprintf(f, "bpm = %d\nstaff = %d\nslot = %d\nwriter_rows = %d\n", a->bpm, a->staff, a->lab_slot, a->w_vis ? a->w_vis : WRITER_SHOWN);
     for (int i = -1; i < SOUNDLAB_SLOTS; i++) {             /* the working sound and the saved ones */
         if (i >= 0 && !a->used[i])
@@ -1172,7 +1177,7 @@ static int panel_max(const struct app *a)
 static struct rect lower_default(const struct app *a, int g)
 {
     static const int order[] = { G_MODE, G_HAND, G_VIEW, G_LABF, G_VOICE, G_SONG, G_TEMPO, G_SHOW, G_HELP, G_ACC };
-    static const int width[G_COUNT] = { [G_ACC] = 148, [G_MODE] = 186, [G_HAND] = 80, [G_VIEW] = 80, [G_LABF] = 140, [G_SHOW] = 76, [G_HELP] = 76, [G_VOICE] = 140, [G_SONG] = 302, [G_TEMPO] = 176 };
+    static const int width[G_COUNT] = { [G_ACC] = 284, [G_MODE] = 186, [G_HAND] = 80, [G_VIEW] = 80, [G_LABF] = 140, [G_SHOW] = 76, [G_HELP] = 76, [G_VOICE] = 140, [G_SONG] = 302, [G_TEMPO] = 176 };
     struct rect l = lcd_rect(a);
     int bw = a->win.bw, voice = l.x + l.w / 2 - 70;
     if (voice >= 520 && voice + 140 <= bw - 492) {
@@ -1183,7 +1188,7 @@ static struct rect lower_default(const struct app *a, int g)
         case G_LABF: return (struct rect){ 376, LOW_Y + 8, 140, 68 };
         case G_SHOW: return (struct rect){ 164, 8, 76, 68 };         /* beside the master knob: there is room to the left of the display */
         case G_HELP: return (struct rect){ 246, 8, 76, 68 };
-        case G_ACC: return voice >= 684 ? (struct rect){ 524, LOW_Y + 8, 148, 68 } : (struct rect){ 8, LOW_Y + 84, 148, 68 };
+        case G_ACC: return voice >= 820 ? (struct rect){ 524, LOW_Y + 8, 284, 68 } : (struct rect){ 8, LOW_Y + 84, 284, 68 };
         case G_VOICE: return (struct rect){ voice, LOW_Y + 8, 140, 68 };
         case G_SONG: return (struct rect){ bw - 488, LOW_Y + 8, 302, 68 };
         default: return (struct rect){ bw - 184, LOW_Y + 8, 176, 68 };
@@ -1337,9 +1342,10 @@ static struct rect button_rect(const struct app *a, int i)
         struct rect f = group_rect(a, G_SONG);
         return (struct rect){ f.x + 230, f.y + 16, 64, 40 };
     }
-    if (i == B_ACC || i == B_STYLE) {
+    if (i >= B_ACC && i <= B_ABV) {
         struct rect f = group_rect(a, G_ACC);
-        return i == B_ACC ? (struct rect){ f.x + 8, f.y + 16, 56, 40 } : (struct rect){ f.x + 68, f.y + 16, 72, 40 };
+        static const int dx[4] = { 8, 68, 144, 212 }, dw[4] = { 56, 72, 64, 64 };
+        return (struct rect){ f.x + dx[i - B_ACC], f.y + 16, dw[i - B_ACC], 40 };
     }
     if (i >= B_ROW) {
         int k = i - B_ROW, cw = (l.w - 28 - (list_has_bar(a) ? wlsbar_w() : 0)) / 2;
@@ -2497,6 +2503,8 @@ static void paint(struct wlwin *w)
     }
     cap(w, button_rect(a, B_ACC), "AUTO", a->hover == B_ACC, a->acc_on);
     cap(w, button_rect(a, B_STYLE), accomp_style_names[a->acc_style], a->hover == B_STYLE, -1);
+    cap(w, button_rect(a, B_ACV), "CHORD", a->hover == B_ACV, a->acc_pick == 1);
+    cap(w, button_rect(a, B_ABV), "BASS", a->hover == B_ABV, a->acc_pick == 2);
     for (int i = B_PREV; i < B_CAT; i++) {
         if (i == B_START)
             continue;
@@ -2592,6 +2600,10 @@ static void paint(struct wlwin *w)
         snprintf(s, sizeof(s), "%s", err);
     else if (a->note_msg[0])
         snprintf(s, sizeof(s), "%s", a->note_msg);
+    else if (a->acc_pick)
+        snprintf(s, sizeof(s), "Choose the sound of the %s: a group, then a sound in the list", a->acc_pick == 1 ? "chords" : "bass");
+    else if (a->hover == B_ACV || a->hover == B_ABV)
+        snprintf(s, sizeof(s), "%s: %s (press to change)", a->hover == B_ACV ? "Chord sound" : "Bass sound", voice_name(a, a->hover == B_ACV ? a->acc_cprog : a->acc_bprog));
     else if (midi[0])
         snprintf(s, sizeof(s), "MIDI: %s", midi);
     else
@@ -2688,6 +2700,7 @@ static void paint(struct wlwin *w)
         fprintf(f, "metro on=%d bpm=%d clicks=%d\n", a->click_on, a->bpm, a->clicks);
         fprintf(f, "acc on=%d style=%d have=%d run=%d root=%d quality=%d bass=%d split=%d notes=%d emitted=%d\n", a->acc_on, a->acc_style, a->acc_have, a->acc_run, a->acc_chord.root, a->acc_chord.quality,
                 a->acc_chord.bass, acc_split(a), a->acc_sc.count, a->acc_emitted);
+        fprintf(f, "accsound chord=%d bass=%d pick=%d\n", a->acc_cprog, a->acc_bprog, a->acc_pick);
         fprintf(f, "down");
         for (int n = 0; n < 128; n++)
             if (down[n])
@@ -4287,7 +4300,18 @@ static void command(struct app *a, int b)
                 a->view = VIEW_VOICES;
         } else {
             int vn = cat_voices(a, a->cat, id), vi = voice_at(a, k, id, vn);
-            if (vi >= 0) {
+            if (vi >= 0 && a->acc_pick) {                        /* the list chooses the sound of the chords or of the bass */
+                if (id[vi] < 0 || (id[vi] >= 128 && id[vi] < 256) || !a->font)
+                    snprintf(a->note_msg, sizeof(a->note_msg), "%s", a->font ? "Chords and bass play the SoundFont's sounds, not drum kits" : "Chords and bass need a SoundFont");
+                else {
+                    pthread_mutex_lock(&a->lock);
+                    *(a->acc_pick == 1 ? &a->acc_cprog : &a->acc_bprog) = id[vi];
+                    a->acc_dirty = true;
+                    pthread_mutex_unlock(&a->lock);
+                    a->acc_pick = 0;
+                    conf_save(a);
+                }
+            } else if (vi >= 0) {
                 select_voice(a, id[vi]);
                 if (id[vi] == VOICE_LAB)
                     lab_open(a);
@@ -4301,6 +4325,8 @@ static void command(struct app *a, int b)
         a->tempo_focus = false;
         a->cat = c;
         a->v_top = 0;
+        if (a->acc_pick)                            /* choosing for the backing: only the list changes */
+            return;
         for (int i = 0; i < n; i++)
             if (id[i] == cur_voice(a))
                 at = i;
@@ -4387,6 +4413,10 @@ static void command(struct app *a, int b)
             acc_stop(a);
         else
             acc_update(a);
+        break;
+    case B_ACV: case B_ABV:
+        a->acc_pick = a->acc_pick == b - B_ACV + 1 ? 0 : b - B_ACV + 1;
+        a->view = VIEW_VOICES;
         break;
     case B_STYLE:
         a->acc_style = (a->acc_style + 1) % ST_COUNT;
@@ -5649,6 +5679,7 @@ int main(int argc, char **argv)
     static struct app a;
     a.volume = 80;
     a.bpm = 100;
+    a.acc_bprog = 33;
     a.lab_slot = -1;
     a.w_len = 2;                                    /* quarters */
     a.lab_drag = -1;
@@ -5710,8 +5741,9 @@ int main(int argc, char **argv)
         pthread_mutex_lock(&a.lock);
         bool moving = a.lesson.running || a.rec;
         pthread_mutex_unlock(&a.lock);
-        int64_t tip_in = (a.writing && a.w_hover >= 0) || a.t_hover >= 0 ? 600 - (lm_mono_ms() - a.w_hover_ms) : -1;
-        if (tip_in <= 0 && tip_in > -100)           /* the tooltip is due: one more picture */
+        bool tipping = (a.writing && a.w_hover >= 0) || a.t_hover >= 0;
+        int64_t tip_in = tipping ? 600 - (lm_mono_ms() - a.w_hover_ms) : -1;
+        if (tipping && tip_in <= 0 && tip_in > -100)    /* the tooltip is due: one more picture (-1 with no tooltip is not "due": that painted the window again and again) */
             a.win.redraw = true;
         if (!wlwin_step_fd(&a.win, moving ? 16 : a.lab ? 40 : tip_in > 0 ? (int)tip_in : -1, a.wake[0]))
             break;

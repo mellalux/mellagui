@@ -1685,7 +1685,7 @@ static const char *const HP_WRITE[] = {
     "|HAND|AUTO puts notes below middle C in the left hand and the others in the right; or choose RIGHT, LEFT or PEDAL STAFF: a third staff (a bass clef) under the others, for an organ pedal. It shows while it is chosen and when the piece has notes in it; a song plays it as the left hand and the STAFF view of the lesson shows it as a third staff, MIDI keeps it as a third track and MusicXML as a third staff.",
     "|JUMPS|SEGNO and CODA stand at the start of the bar of the blue line; FINE, D.C., D.S. and TO CODA at its end. After D.C. (back to the start) or D.S. (back to the segno) the piece is played once more without the repeats, to FINE, or to TO CODA and on from the CODA. Press again to take a sign away.",
     "|TEMPO|RIT. and ACCEL. slow down or speed up from the bar of the blue line over two bars, or, with notes selected, over the bars of the selection from its first bar on (the tempo at the end is a quarter lower, or a third higher: change it with - and + at that bar). The tempo glides, bar by bar, in playing and in MIDI files.",
-    "|SYMBOLS|FERMATA (a hold sign, the note sounds half as long again), TRILL (alternates with the note above), MORDENT (the note, the one below, the note), TURN (the note above, the note, the one below, the note), and on the MORE row INV. MORDENT (the note, the one above, the note), INV. TURN (the note below, the note, the one above, the note), TREMOLO (the note struck again and again) and ARPEGGIO (the notes of a chord struck one after the other, lowest first); a note has one of the trill / mordent / turn / tremolo kinds, an arpeggio goes with any) and GRACE (a small note before the beat that takes no time: the blue line does not move) work like STACCATO: for the notes written next and for the selected ones.",
+    "|SYMBOLS|FERMATA (a hold sign, the note sounds half as long again), TRILL (alternates with the note above), MORDENT (the note, the one below, the note), TURN (the note above, the note, the one below, the note), and on the MORE row INV. MORDENT (the note, the one above, the note), INV. TURN (the note below, the note, the one above, the note), TREMOLO (the note struck again and again) ARPEGGIO (the notes of a chord struck one after the other, lowest first) and GLISS. (a quick run to the next note of the part, with a line between the heads); a note has one of the trill / mordent / turn / tremolo kinds, an arpeggio goes with any) and GRACE (a small note before the beat that takes no time: the blue line does not move) work like STACCATO: for the notes written next and for the selected ones.",
     "|SPANS|Select notes of one hand (Shift+drag), then SLUR draws a curve over them, CRESC. a hairpin that opens (they get louder) and DIM. one that closes. Press again on the same notes to take it away; with nothing selected it takes away those at the blue line.",
     "|Part sounds|A part can be a DRUM KIT (the DRUM KIT button of the sound chooser, or the sound arrows before the keyboard sound; with a SoundFont the chooser lists the program's own kit and the font's kits: Standard, Room, Power, Electronic, TR-808, Jazz, Brush, Orchestra; a kit sounds as you point at it): its keys are drums, the notes are drawn with crosses, MIDI keeps them on channel 10 (a change of kit in the middle too, the program's own kit as bank 127) and an opened MIDI file brings its drums in as such a part). VARIATIONS are the font's other banks (Detuned EP, Church Organ 2 ...). ALL PARTS in the chooser gives the sound you pick to every part that has notes.",
     "|MIX|VOLUME - / + set how loud the part is next to the others (the notes are struck so much softer; MIDI files get it as the channel volume); PAN < / > move it between the left and the right speaker (heard with the BAND button on and a part of its own sound; MIDI files get it as the channel's pan). Press the name to go back to full volume or the centre.",
@@ -2485,10 +2485,10 @@ static void paint(struct wlwin *w)
                                                                        { "wlen8", WR_LEN8 }, { "wlen4", WR_LEN4 }, { "wlen2", WR_LEN2 }, { "wclose", WR_CLOSE },
                                                                        { "wredo", WR_REDO },
                                                                        { "wup", WR_UP }, { "wpart", WR_PART }, { "wsound", WR_SOUND }, { "wsoundnext", WR_SOUNDNEXT }, { "wbegin", WR_BEGIN }, { "wend", WR_END }, { "wplay", WR_PLAY }, { "wback", WR_BACK }, { "wforward", WR_ON }, { "wtext", WR_TEXT }, { "wlyrics", WR_LYRICS }, { "wchords", WR_CHORDS }, { "wnotext", WR_NOTEXT }, { "wrec", WR_REC }, { "wsnap", WR_SNAP }, { "wvoice", WR_VOICE }, { "wtrip", WR_TRIP }, { "wstacc", WR_STACC }, { "waccent", WR_ACCENT }, { "wzoomin", WR_ZOOMIN }, { "wzoomout", WR_ZOOMOUT }, { "wxml", WR_XML }, { "wkeysharp", WR_KEYSHARP }, { "wkeyflat", WR_KEYFLAT }, { "wnatural", WR_NATURAL }, { "wmf", WR_MF }, { "wff", WR_FF }, { "wpp", WR_PP }, { "wcopy", WR_COPY }, { "wpaste", WR_PASTE }, { "wall", WR_ALL },
-                                                                       { "whand", WR_HAND }, { "wlen1", WR_LEN1 }, { "wlen16", WR_LEN16 }, { "wdot", WR_DOT }, { "wsharp", WR_SHARP }, { "wflat", WR_FLAT }, { "wdelete", WR_DELETE }, { "wcut", WR_CUT }, { "wp", WR_P }, { "wmp", WR_MP }, { "wf", WR_F }, { "wdown", WR_DOWN }, { "woctup", WR_OCTUP }, { "woctdown", WR_OCTDOWN }, { "wnew", WR_NEW }, { "wfrom", WR_FROM }, { "wkeyname", WR_KEYNAME }, { "wsoundnext2", WR_SOUNDNEXT }, { "wvolm", WR_VOLM }, { "wvolp", WR_VOLP }, { "wvol", WR_VOL }, { "wpanl", WR_PANL }, { "wpanr", WR_PANR }, { "wpan", WR_PAN }, { "wpch", WR_PCH }, { "wsoundprev", WR_SOUNDPREV }, { "wfermata", WR_FERMATA }, { "wtrill", WR_TRILL }, { "wmordent", WR_MORDENT }, { "wgrace", WR_GRACE }, { "wturn", WR_TURN }, { "wimord", WR_IMORDENT }, { "witurn", WR_ITURN }, { "wtrem", WR_TREM }, { "warp", WR_ARPEGGIO }, { "wslur", WR_SLUR }, { "wcresc", WR_CRESC }, { "wdim", WR_DIM }, { "wsegno", WR_SEGNO }, { "wcoda", WR_CODA }, { "wtocoda", WR_TOCODA }, { "wfine", WR_FINE }, { "wdc", WR_DC }, { "wds", WR_DS }, { "writ", WR_RIT }, { "waccel", WR_ACCEL }, { "wmeter", WR_METER }, { "wslower", WR_SLOWER }, { "wfaster", WR_FASTER }, { "winsbar", WR_INSBAR }, { "wdelbar", WR_DELBAR }, { "wrepstart", WR_REPSTART }, { "wrepend", WR_REPEND }, { "wvolta1", WR_VOLTA1 }, { "wvolta2", WR_VOLTA2 }, { "wclearbar", WR_CLEARBAR }, { "wtrdown", WR_TRDOWN }, { "wtrup", WR_TRUP }, { "wtroctdown", WR_TROCTDOWN }, { "wtroctup", WR_TROCTUP } };
+                                                                       { "whand", WR_HAND }, { "wlen1", WR_LEN1 }, { "wlen16", WR_LEN16 }, { "wdot", WR_DOT }, { "wsharp", WR_SHARP }, { "wflat", WR_FLAT }, { "wdelete", WR_DELETE }, { "wcut", WR_CUT }, { "wp", WR_P }, { "wmp", WR_MP }, { "wf", WR_F }, { "wdown", WR_DOWN }, { "woctup", WR_OCTUP }, { "woctdown", WR_OCTDOWN }, { "wnew", WR_NEW }, { "wfrom", WR_FROM }, { "wkeyname", WR_KEYNAME }, { "wsoundnext2", WR_SOUNDNEXT }, { "wvolm", WR_VOLM }, { "wvolp", WR_VOLP }, { "wvol", WR_VOL }, { "wpanl", WR_PANL }, { "wpanr", WR_PANR }, { "wpan", WR_PAN }, { "wpch", WR_PCH }, { "wsoundprev", WR_SOUNDPREV }, { "wfermata", WR_FERMATA }, { "wtrill", WR_TRILL }, { "wmordent", WR_MORDENT }, { "wgrace", WR_GRACE }, { "wturn", WR_TURN }, { "wimord", WR_IMORDENT }, { "witurn", WR_ITURN }, { "wtrem", WR_TREM }, { "warp", WR_ARPEGGIO }, { "wgliss", WR_GLISS }, { "wslur", WR_SLUR }, { "wcresc", WR_CRESC }, { "wdim", WR_DIM }, { "wsegno", WR_SEGNO }, { "wcoda", WR_CODA }, { "wtocoda", WR_TOCODA }, { "wfine", WR_FINE }, { "wdc", WR_DC }, { "wds", WR_DS }, { "writ", WR_RIT }, { "waccel", WR_ACCEL }, { "wmeter", WR_METER }, { "wslower", WR_SLOWER }, { "wfaster", WR_FASTER }, { "winsbar", WR_INSBAR }, { "wdelbar", WR_DELBAR }, { "wrepstart", WR_REPSTART }, { "wrepend", WR_REPEND }, { "wvolta1", WR_VOLTA1 }, { "wvolta2", WR_VOLTA2 }, { "wclearbar", WR_CLEARBAR }, { "wtrdown", WR_TRDOWN }, { "wtrup", WR_TRUP }, { "wtroctdown", WR_TROCTDOWN }, { "wtroctup", WR_TROCTUP } };
             {
                 struct wlsbar wb = writer_bar(&c);
-                fprintf(f, "wbar %d %d %d %d rows=%d\n", wb.x + wb.w / 2, wb.y, wb.w, wb.h, a->w_rows);
+                fprintf(f, "wbar %d %d %d %d rows=%d\n", wb.x + wb.w / 2, wb.y, wb.w, wb.h, a->w_pick ? writer_pick_top() : a->w_rows);
             }
             for (int i = 0; i < (int)(sizeof(at) / sizeof(at[0])); i++) {
                 int x, y;
@@ -3090,11 +3090,11 @@ static void write_tool(struct app *a, int id)
         }
         break;
     }
-    case WR_FERMATA: case WR_TRILL: case WR_MORDENT: case WR_GRACE: case WR_TURN: case WR_IMORDENT: case WR_ITURN: case WR_TREM: case WR_ARPEGGIO: {
+    case WR_FERMATA: case WR_TRILL: case WR_MORDENT: case WR_GRACE: case WR_TURN: case WR_IMORDENT: case WR_ITURN: case WR_TREM: case WR_ARPEGGIO: case WR_GLISS: {
         int flag = id == WR_FERMATA ? SCORE_FERMATA : id == WR_TRILL ? SCORE_TRILL : id == WR_MORDENT ? SCORE_MORDENT : id == WR_TURN ? SCORE_TURN : id == WR_IMORDENT ? SCORE_IMORDENT :
-                   id == WR_ITURN ? SCORE_ITURN : id == WR_TREM ? SCORE_TREM : id == WR_ARPEGGIO ? SCORE_ARPEGGIO : SCORE_GRACE;
+                   id == WR_ITURN ? SCORE_ITURN : id == WR_TREM ? SCORE_TREM : id == WR_ARPEGGIO ? SCORE_ARPEGGIO : id == WR_GLISS ? SCORE_GLISS : SCORE_GRACE;
         s->art ^= flag;                                     /* for the notes written next, and the selected ones (a note has a trill or a mordent, not both) */
-        const int shakes = SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN | SCORE_TREM;     /* one of these to a note (an arpeggio goes with any) */
+        const int shakes = SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN | SCORE_TREM | SCORE_GLISS;     /* one of these to a note (an arpeggio goes with any) */
         int clash = flag & shakes ? shakes & ~flag : 0;
         if (s->art & flag)
             s->art &= ~clash;
@@ -3682,7 +3682,11 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         }
         if (a->w_rgrab) {                                   /* the card's scroll bar is held */
             struct wlsbar bar = writer_bar(&c);
-            a->w_rows = wlsbar_drag(&bar, a->py, a->w_rgrab - 1);
+            int top = wlsbar_drag(&bar, a->py, a->w_rgrab - 1);
+            if (a->w_pick)
+                writer_pick_scroll(top);                    /* (the sound chooser has the bar now) */
+            else
+                a->w_rows = top;
             a->win.redraw = true;
             return true;
         }
@@ -3750,7 +3754,10 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
             a->w_scroll += args[2].f > 0 ? 80 : -80;
             a->win.redraw = true;
         } else if (over && args[2].f != 0) {                /* the card's rows */
-            a->w_rows += args[2].f > 0 ? 1 : -1;
+            if (a->w_pick)
+                writer_pick_scroll(writer_pick_top() + (args[2].f > 0 ? 1 : -1));
+            else
+                a->w_rows += args[2].f > 0 ? 1 : -1;
             a->win.redraw = true;
         }
         return staff || over;
@@ -3780,9 +3787,12 @@ static bool write_pointer(struct app *a, uint32_t op, const union lm_arg *args)
         if (args[2].u != 0x110)
             return true;
         struct wlsbar bar = writer_bar(&c);
-        int top = a->w_rows, grab = 0, hit = wlsbar_on(&bar) ? wlsbar_press(&bar, a->px, a->py, &top, &grab) : 0;
+        int top = a->w_pick ? writer_pick_top() : a->w_rows, grab = 0, hit = wlsbar_on(&bar) ? wlsbar_press(&bar, a->px, a->py, &top, &grab) : 0;
         if (hit) {
-            a->w_rows = top;
+            if (a->w_pick)
+                writer_pick_scroll(top);
+            else
+                a->w_rows = top;
             a->w_rgrab = hit == 1 ? grab + 1 : 0;
             a->win.redraw = true;
             return true;
@@ -4680,6 +4690,13 @@ static int selftest(void)
         ok = ok && score_add(&s, 0, 48, 60, HAND_RIGHT, false);
         s.art = 0;
         ok = ok && score_to_song(&s, "T", &song) && song.n == 8 && song.notes[7].note == 60;
+        song_free(&song);
+        score_clear(&s);
+        s.art = SCORE_GLISS;                                /* a glissando from 60 to 64: the note, then 61 62 63 run in */
+        ok = ok && score_add(&s, 0, 48, 60, HAND_RIGHT, false);
+        s.art = 0;
+        ok = ok && score_add(&s, 48, 48, 64, HAND_RIGHT, false);
+        ok = ok && score_to_song(&s, "T", &song) && song.n == 5 && song.notes[0].note == 60 && song.notes[1].note == 61 && song.notes[3].note == 63 && song.notes[4].note == 64;
         song_free(&song);
         score_clear(&s);
         s.art = SCORE_ARPEGGIO;                             /* a chord with it: the lowest first, the others a little later */

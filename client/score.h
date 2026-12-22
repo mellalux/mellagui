@@ -25,6 +25,7 @@
 #define SCORE_ITURN 512                 /* an inverted turn: the note below, the note, the one above and the note again */
 #define SCORE_TREM 1024                 /* a tremolo: the note struck again and again, as quick as a thirty-second */
 #define SCORE_ARPEGGIO 2048             /* the notes of a chord (same start, part and hand) with it flagged are struck one after the other, the lowest first */
+#define SCORE_GLISS 4096                /* a glissando: from this note a quick run (a semitone at a time) to the next note of the part, hand and voice */
 #define SCORE_GRACE 64                  /* a small note before the beat: it takes no time of its own (it is written at the tick of the note it leans on) */
 #define SCORE_PARTS 8                   /* the parts of a piece: each has a sound of its own and a colour */
 #define SCORE_DRUMS 254                 /* a part's sound: a drum kit (the notes are the drums of General MIDI, drawn with crosses, written on channel 10) */
@@ -94,6 +95,7 @@ extern const struct score_meter { int num, den; } score_meters[SCORE_METERS];
 /* Bars: the first starts at tick 0 with s->meter; a change in chg starts a new bar there (the bar before it is cut short when it does not fit). */
 int score_meter_at(const struct score *s, int32_t tick);
 int score_bpm_at(const struct score *s, int32_t tick);                /* (the tempo of that moment, a gliding one too) */
+const struct score_note *score_gliss_next(const struct score *s, const struct score_note *n);     /* the note a glissando from n runs to (NULL: none) */
 int score_prog_at(const struct score *s, int part, int32_t tick);    /* the sound the part has at that tick (its own, or a change before it) */
 bool score_prog_set_at(struct score *s, int part, int32_t tick, int prog);   /* a change at the tick (at 0 it is the part's own sound); one that is there is replaced */
 bool score_prog_clear_at(struct score *s, int part, int32_t tick);   /* the change that is exactly there goes */

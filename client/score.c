@@ -7,6 +7,17 @@
 
 const struct score_meter score_meters[SCORE_METERS] = { { 4, 4 }, { 3, 4 }, { 2, 4 }, { 6, 8 }, { 3, 8 } };
 
+const struct score_note *score_gliss_next(const struct score *s, const struct score_note *n)
+{
+    const struct score_note *best = NULL;
+    for (int i = 0; i < s->count; i++) {
+        const struct score_note *o = &s->n[i];
+        if (o->tick > n->tick && o->part == n->part && o->hand == n->hand && o->voice == n->voice && !(o->art & SCORE_GRACE) && (!best || o->tick < best->tick))
+            best = o;
+    }
+    return best;
+}
+
 int score_prog_at(const struct score *s, int part, int32_t tick)
 {
     int prog = s->prog[part % SCORE_PARTS];
@@ -241,11 +252,15 @@ static int expand(const struct score *s, const struct score_note *orig, struct p
     struct score_note m = *orig;                                /* (an arpeggio starts a note later: the copy has the later start) */
     const struct score_note *n = &m;
     if (m.art & SCORE_ARPEGGIO) {
-        int rank = 0;
+        int rank = 0, count = 0;
         for (int i = 0; i < s->count; i++)
-            rank += s->n[i].tick == m.tick && s->n[i].part == m.part && s->n[i].hand == m.hand && s->n[i].voice == m.voice && (s->n[i].art & SCORE_ARPEGGIO) &&
-                    (s->n[i].note < m.note || (s->n[i].note == m.note && &s->n[i] < orig));
-        int shift = rank * 4;
+            if (s->n[i].tick == m.tick && s->n[i].part == m.part && s->n[i].hand == m.hand && s->n[i].voice == m.voice && (s->n[i].art & SCORE_ARPEGGIO)) {
+                count++;
+                rank += s->n[i].note < m.note || (s->n[i].note == m.note && &s->n[i] < orig);
+            }
+        int step = m.len / (count * 2 > 0 ? count * 2 : 1);          /* the chord is rolled over its first half: a long chord rolls slower (a sixteenth at most, a 32nd of a tick or two at least) */
+        step = step < 2 ? 2 : step > 12 ? 12 : step;
+        int shift = rank * step;
         shift = shift > m.len / 2 ? m.len / 2 : shift;
         m.tick += shift;
         m.len = (int16_t)(m.len - shift);
@@ -265,6 +280,16 @@ static int expand(const struct score *s, const struct score_note *orig, struct p
     }
     if (n->art & SCORE_FERMATA)
         len = len * 3 / 2;
+    const struct score_note *gl = n->art & SCORE_GLISS ? score_gliss_next(s, n) : NULL;
+    if (gl && gl->note != n->note && len >= 12) {               /* the note sounds, and in the end of it a run to the next one (3 ticks a semitone at most, half of the note at most) */
+        int steps = gl->note > n->note ? gl->note - n->note : n->note - gl->note, dir = gl->note > n->note ? 1 : -1;
+        steps = steps > 24 ? 24 : steps;
+        int run = steps * 3 > len / 2 ? len / 2 : steps * 3, k = 0, each = run / steps > 0 ? run / steps : 1;
+        out[k++] = (struct pnote){ n->tick, len - run, n->note, (uint8_t)v };
+        for (int q = 1; q < steps && k < PNOTES - 1; q++)
+            out[k++] = (struct pnote){ n->tick + len - run + (q - 1) * each, each, (uint8_t)(n->note + dir * q), (uint8_t)v };
+        return k;
+    }
     if (len >= 24 && (n->art & SCORE_TREM)) {                  /* the note again and again, thirty-seconds */
         int k = 0;
         for (int32_t t = n->tick; t < n->tick + len && k < PNOTES - 1; t += 6)
@@ -1562,6 +1587,15 @@ static const char *xml_syllable(const struct score *s, int32_t tick, char *word,
     return NULL;
 }
 
+/* is `n` the note a glissando of another note runs to */
+static bool is_gliss_stop(const struct score *sc, const struct score_note *n)
+{
+    for (int i = 0; i < sc->count; i++)
+        if ((sc->n[i].art & SCORE_GLISS) && score_gliss_next(sc, &sc->n[i]) == n)
+            return true;
+    return false;
+}
+
 static void xml_event(FILE *f, const struct xev *e, int voice, int staff, bool key_flats, const struct score *sc)
 {
     static const char *const sharp_step[12] = { "C", "C", "D", "D", "E", "F", "F", "G", "G", "A", "A", "B" };
@@ -1607,7 +1641,7 @@ static void xml_event(FILE *f, const struct xev *e, int voice, int staff, bool k
                 slur_start += sc->span[q].from == n->tick && !e->tie_in;
                 slur_stop += sc->span[q].to == n->tick && !e->tie_out;
             }
-        if (e->tie_in || e->tie_out || slur_start || slur_stop || (n->art & (SCORE_STACCATO | SCORE_ACCENT | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN | SCORE_TREM | SCORE_ARPEGGIO))) {
+        if (e->tie_in || e->tie_out || slur_start || slur_stop || (n->art & (SCORE_STACCATO | SCORE_ACCENT | SCORE_FERMATA | SCORE_TRILL | SCORE_MORDENT | SCORE_TURN | SCORE_IMORDENT | SCORE_ITURN | SCORE_TREM | SCORE_ARPEGGIO | SCORE_GLISS)) || is_gliss_stop(sc, n)) {
             fprintf(f, "        <notations>\n");
             if (slur_stop)
                 fprintf(f, "          <slur type=\"stop\" number=\"1\"/>\n");
@@ -1620,6 +1654,10 @@ static void xml_event(FILE *f, const struct xev *e, int voice, int staff, bool k
                         n->art & SCORE_IMORDENT ? "<inverted-mordent/>" : n->art & SCORE_TREM ? "<tremolo type=\"single\">3</tremolo>" : "<mordent/>");
             if (n->art & SCORE_ARPEGGIO)
                 fprintf(f, "          <arpeggiate/>\n");
+            if (is_gliss_stop(sc, n))
+                fprintf(f, "          <glissando type=\"stop\" number=\"1\"/>\n");
+            if ((n->art & SCORE_GLISS) && score_gliss_next(sc, n))
+                fprintf(f, "          <glissando type=\"start\" number=\"1\" line-type=\"solid\"/>\n");
             if (e->tie_in)
                 fprintf(f, "          <tied type=\"stop\"/>\n");
             if (e->tie_out)

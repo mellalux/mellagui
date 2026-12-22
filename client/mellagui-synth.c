@@ -74,9 +74,9 @@
 enum { SRC_KEYS = 1, SRC_MOUSE = 2, SRC_MIDI = 4, SRC_SONG = 8 };
 enum { B_REVERB, B_DOWN, B_UP, B_KNOB, B_PREV, B_NEXT,
        B_SONG, B_LISTEN, B_WAIT, B_PLAY, B_START, B_RESTART, B_HANDS, B_TEMPO, B_LOOP, B_CLICK, B_STAFF, B_LAB, B_WRITE, B_HELP, B_WORDS,
-       B_CAT, B_ROW = B_CAT + CAT_BUTTONS, B_COUNT = B_ROW + ROWS, B_BAND = B_COUNT, B_VAR, B_ALL };      /* (B_BAND after the rows: the others keep their numbers) */
+       B_CAT, B_ROW = B_CAT + CAT_BUTTONS, B_COUNT = B_ROW + ROWS, B_BAND = B_COUNT, B_VAR, B_ACC, B_STYLE, B_ALL };      /* (B_BAND after the rows: the others keep their numbers) */
 enum { VIEW_VOICES, VIEW_SONGS };
-enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_LABF, G_SHOW, G_HELP, G_COUNT };
+enum { G_MASTER, G_OCTAVE, G_SOUNDS, G_MODE, G_HAND, G_VOICE, G_SONG, G_TEMPO, G_VIEW, G_LABF, G_SHOW, G_HELP, G_ACC, G_COUNT };
 struct place { bool set; int anchor, dx, y; };     /* a dragged frame: x from the left edge (anchor 0), the middle (1) or the right edge (2) */
 
 /* the computer's keys (evdev codes: places, not letters) as semitones above the base */
@@ -125,6 +125,13 @@ struct app {
     int32_t w_edit_cursor;
     int w_chroot, w_chqual, w_chinv, w_pat, w_bass, w_drum;      /* the chord to write (root, kind, inversion) and the backing (pattern, bass line) */
     char w_chlab[6][24];
+    bool acc_on, acc_have, acc_run, acc_dirty, acc_held;      /* the backing that plays by itself: switched on, a chord is known, going, the bar to be made again, a chord key is down */
+    int acc_style;
+    struct chord acc_chord;
+    struct score acc_sc;                                      /* the bar of the style over the chord (parts 0 chords, 1 bass, 2 drums) */
+    double acc_pos, acc_abs, acc_idle;                        /* ticks into the bar, ticks since it started, ms since the last chord key went up */
+    struct { int note; double at; } acc_off[96];
+    int acc_noff, acc_emitted;                                /* (how many notes it has started: for the tests) */
     bool w_pick_all;                            /* the sound chosen goes to all the parts */
     int w_nlist, w_list_prog[128];               /* what the chooser's second step lists when it is not a group of eight: the drum kits or the variations */
     char w_list_name[128][24], w_here_name[32];
@@ -322,11 +329,138 @@ static bool write_chord(struct app *a, const struct chord *c)
 
 static void drum_hit(struct app *a, int note, int velocity, int kit_prog);
 
+/* ---- the backing that plays by itself (outside the writer): the keys under the split are a chord, not notes ---- */
+
+#define ACC_CHORD_PROG 0                /* the sounds of its chords and bass: an acoustic piano and a fingered bass */
+#define ACC_BASS_PROG 33
+
+static int acc_split(const struct app *a) { return a->midi_name[0] ? 60 : a->base + 12; }
+static bool acc_zone(const struct app *a, int note) { return a->acc_on && !a->writing && !a->lesson.running && note < acc_split(a); }
+
+static void acc_silence(struct app *a)
+{
+    for (int i = 0; i < a->acc_noff; i++)
+        synth_back_off(a->synth, a->acc_off[i].note);
+    a->acc_noff = 0;
+}
+
+static void acc_stop(struct app *a)
+{
+    acc_silence(a);
+    a->acc_run = false;
+    a->acc_pos = a->acc_abs = a->acc_idle = 0;
+}
+
+/* the chord the keys of the zone hold (the lock is held) */
+static void acc_update(struct app *a)
+{
+    int notes[8], n = 0;
+    for (int k = 0; k < 128 && n < 8; k++)
+        if ((a->down[k] & ~SRC_SONG) && k < acc_split(a))
+            notes[n++] = k;
+    a->acc_held = n > 0;
+    struct chord c;
+    if (n && accomp_detect(notes, n, &c) && (!a->acc_have || memcmp(&c, &a->acc_chord, sizeof(c)))) {
+        a->acc_chord = c;
+        a->acc_have = true;
+        a->acc_dirty = true;
+    }
+    if (n && a->acc_have && !a->acc_run) {
+        a->acc_run = true;
+        a->acc_pos = a->acc_abs = a->acc_idle = 0;
+        a->acc_dirty = true;
+    }
+}
+
+static void acc_emit(struct app *a, const struct score_note *n, double off_at)
+{
+    a->acc_emitted++;
+    if (n->part == 2) {
+        drum_hit(a, n->note, n->vel, SCORE_DRUMS);
+        return;
+    }
+    if (!a->font || a->acc_noff >= 96)
+        return;
+    synth_back_on(a->synth, n->note, n->vel, n->part == 0 ? ACC_CHORD_PROG : ACC_BASS_PROG);
+    a->acc_off[a->acc_noff].note = n->note;
+    a->acc_off[a->acc_noff++].at = off_at;
+}
+
+/* the events of the bar from tick `from` up to `to`, which began at `abs` ticks of the clock */
+static void acc_events(struct app *a, double from, double to, double abs)
+{
+    for (int i = 0; i < a->acc_sc.count; i++) {
+        const struct score_note *n = &a->acc_sc.n[i];
+        if (n->tick >= from && n->tick < to)
+            acc_emit(a, n, abs + (n->tick - from) + n->len);
+    }
+}
+
+/* one block of time (ms) of the backing (the lock is held) */
+static void acc_tick(struct app *a, double ms)
+{
+    if (!a->acc_on || a->writing) {
+        if (a->acc_run)
+            acc_stop(a);
+        return;
+    }
+    if (!a->acc_run)
+        return;
+    int len = accomp_style_beats(a->acc_style) * SCORE_PPQ;
+    a->acc_idle = a->acc_held ? 0 : a->acc_idle + ms;
+    if (a->acc_idle >= len * 60000.0 / (a->bpm * SCORE_PPQ)) {          /* a whole bar without a chord key: it stops */
+        acc_stop(a);
+        return;
+    }
+    if (a->acc_dirty) {                                                 /* a new chord or style: the notes of the old one are let go, the new one's sounding ones start now */
+        a->acc_dirty = false;
+        acc_silence(a);
+        if (a->acc_pos >= len)
+            a->acc_pos = fmod(a->acc_pos, len);
+        score_clear(&a->acc_sc);
+        accomp_bar(&a->acc_sc, a->acc_style, &a->acc_chord, -1);
+        for (int i = 0; i < a->acc_sc.count; i++) {
+            const struct score_note *n = &a->acc_sc.n[i];
+            if (n->part != 2 && n->tick < a->acc_pos && n->tick + n->len > a->acc_pos)
+                acc_emit(a, n, a->acc_abs + (n->tick + n->len - a->acc_pos));
+        }
+    }
+    double dt = ms * a->bpm * SCORE_PPQ / 60000.0, old = a->acc_pos, now = old + dt;
+    synth_pan(a->synth, 0);
+    if (now >= len) {
+        acc_events(a, old, len, a->acc_abs);
+        a->acc_abs += len - a->acc_pos;
+        now -= len;
+        a->acc_pos = 0;
+        old = 0;
+        a->acc_dirty = false;
+        score_clear(&a->acc_sc);
+        accomp_bar(&a->acc_sc, a->acc_style, &a->acc_chord, -1);
+        acc_events(a, 0, now, a->acc_abs);
+        a->acc_abs += now;
+    } else {
+        acc_events(a, old, now, a->acc_abs);
+        a->acc_abs += dt;
+    }
+    a->acc_pos = now;
+    for (int i = 0; i < a->acc_noff;) {                                 /* the notes that have run out */
+        if (a->acc_off[i].at <= a->acc_abs) {
+            synth_back_off(a->synth, a->acc_off[i].note);
+            a->acc_off[i] = a->acc_off[--a->acc_noff];
+        } else
+            i++;
+    }
+}
+
 static void press(struct app *a, int note, int velocity, int src)
 {
     if (note < 0 || note > 127)
         return;
     a->down[note] |= (uint8_t)src;
+    if (src != SRC_SONG && acc_zone(a, note)) {                 /* a chord key: the backing follows it, the key itself is not heard */
+        acc_update(a);
+        return;
+    }
     bool stand_in = src == SRC_SONG && drumming(a);          /* a tune is not played on drums */
     int wp = a->writing ? score_prog_at(&a->score, a->score.part, a->score.cursor) : SCORE_SAME;      /* the sound the written part has at the blue line */
     int cp = src == SRC_SONG ? a->cur_prog : (wp < 128 || SCORE_IS_VARIATION(wp)) && a->font && sf2_preset_name(a->font, wp) ? wp : -1;
@@ -361,6 +495,8 @@ static void release(struct app *a, int note, int src)
     if (note < 0 || note > 127 || !(a->down[note] & src))
         return;
     a->down[note] &= (uint8_t)~src;
+    if (src != SRC_SONG && a->acc_on && note < acc_split(a))
+        acc_update(a);
     if (a->rec == 2 && src != SRC_SONG && !a->down[note])
         rec_note(a, note, lm_mono_ms());
     if (!a->down[note])
@@ -671,6 +807,7 @@ static void *audio_main(void *arg)
                 click(a, a->free_beat++ % 4 == 0);
             }
         }
+        acc_tick(a, BLOCK * 1000.0 / SYNTH_RATE);
         if (was && !a->lesson.running && write(a->wake[1], "", 1) < 0) {
         }
         synth_render(a->synth, pcm, BLOCK);
@@ -1034,8 +1171,8 @@ static int panel_max(const struct app *a)
  * flow from the left and wrap to another row. */
 static struct rect lower_default(const struct app *a, int g)
 {
-    static const int order[] = { G_MODE, G_HAND, G_VIEW, G_LABF, G_VOICE, G_SONG, G_TEMPO, G_SHOW, G_HELP };
-    static const int width[G_COUNT] = { [G_MODE] = 186, [G_HAND] = 80, [G_VIEW] = 80, [G_LABF] = 140, [G_SHOW] = 76, [G_HELP] = 76, [G_VOICE] = 140, [G_SONG] = 302, [G_TEMPO] = 176 };
+    static const int order[] = { G_MODE, G_HAND, G_VIEW, G_LABF, G_VOICE, G_SONG, G_TEMPO, G_SHOW, G_HELP, G_ACC };
+    static const int width[G_COUNT] = { [G_ACC] = 148, [G_MODE] = 186, [G_HAND] = 80, [G_VIEW] = 80, [G_LABF] = 140, [G_SHOW] = 76, [G_HELP] = 76, [G_VOICE] = 140, [G_SONG] = 302, [G_TEMPO] = 176 };
     struct rect l = lcd_rect(a);
     int bw = a->win.bw, voice = l.x + l.w / 2 - 70;
     if (voice >= 520 && voice + 140 <= bw - 492) {
@@ -1046,6 +1183,7 @@ static struct rect lower_default(const struct app *a, int g)
         case G_LABF: return (struct rect){ 376, LOW_Y + 8, 140, 68 };
         case G_SHOW: return (struct rect){ 164, 8, 76, 68 };         /* beside the master knob: there is room to the left of the display */
         case G_HELP: return (struct rect){ 246, 8, 76, 68 };
+        case G_ACC: return voice >= 684 ? (struct rect){ 524, LOW_Y + 8, 148, 68 } : (struct rect){ 8, LOW_Y + 84, 148, 68 };
         case G_VOICE: return (struct rect){ voice, LOW_Y + 8, 140, 68 };
         case G_SONG: return (struct rect){ bw - 488, LOW_Y + 8, 302, 68 };
         default: return (struct rect){ bw - 184, LOW_Y + 8, 176, 68 };
@@ -1198,6 +1336,10 @@ static struct rect button_rect(const struct app *a, int i)
     if (i == B_BAND) {
         struct rect f = group_rect(a, G_SONG);
         return (struct rect){ f.x + 230, f.y + 16, 64, 40 };
+    }
+    if (i == B_ACC || i == B_STYLE) {
+        struct rect f = group_rect(a, G_ACC);
+        return i == B_ACC ? (struct rect){ f.x + 8, f.y + 16, 56, 40 } : (struct rect){ f.x + 68, f.y + 16, 72, 40 };
     }
     if (i >= B_ROW) {
         int k = i - B_ROW, cw = (l.w - 28 - (list_has_bar(a) ? wlsbar_w() : 0)) / 2;
@@ -1610,6 +1752,7 @@ static const char *const HP_LEARN[] = {
     "|RESTART|Back to the beginning (Backspace).",
     "|TEMPO|Then - and + change the speed, from 30 to 150 percent of the song's own. Slow a hard place down and bring it up again.",
     "|BAND|A MIDI file may have many sounds (piano, bass, strings, drums). With a SoundFont, BAND lets the song play as its file has it: every part in its own sound and the drums too. The lamp is on when the file has more than one sound. Off, everything the program plays uses the sound you chose. A file with one sound always uses yours.",
+    "|AUTO|The backing plays by itself. Press AUTO, then hold a chord with your left hand: the keys of the lowest octave (with the computer's keys the bottom row Z S X D C ...; with a MIDI keyboard the keys under middle C) are not notes but the chord. One key is a major chord; two keys a third apart a minor or major one (C and E flat: C minor); three or four keys any chord, also turned over (E G C is C major). The drums, the bass and the chords then play on in time with the tempo (the TEMPO button); STYLE picks rock, disco, waltz, bossa, shuffle or ballad. Let the keys go and it goes on for one more bar, then stops. The bass and the chords need a SoundFont. It is off while you write notes or learn a song.",
     "|LOOP|The first click marks A where the song is, the second marks B and plays A to B over and over, the third switches it off.",
     "",
     "# Notes outside your keys",
@@ -2305,7 +2448,7 @@ static void paint(struct wlwin *w)
     wlwin_round_fill(w, w->bw / 2 - 24, bar - 4, 48, 4, 2, a->edge_down ? 0xffc0a0u : 0xd9707au);
 
     const char *group_names[G_COUNT] = { "MASTER", "OCTAVE", "SOUND GROUPS", "MODE", "HAND", a->tempo_focus ? "TEMPO" : a->view == VIEW_SONGS ? "SONG" : "VOICE",
-                                         "LESSON", "TEMPO", "NOTES", "STUDIO", "WORDS", "HELP" };
+                                         "LESSON", "TEMPO", "NOTES", "STUDIO", "WORDS", "HELP", "BACKING" };
     for (int g = 0; g < G_COUNT; g++)
         frame(w, group_rect(a, g), group_names[g]);
     if (a->drag >= 0) {                                 /* the grid, and where the carried one would land */
@@ -2352,6 +2495,8 @@ static void paint(struct wlwin *w)
         struct rect r = button_rect(a, B_BAND);
         cap(w, r, "BAND", a->hover == B_BAND, a->band && l.song && l.song->multi);
     }
+    cap(w, button_rect(a, B_ACC), "AUTO", a->hover == B_ACC, a->acc_on);
+    cap(w, button_rect(a, B_STYLE), accomp_style_names[a->acc_style], a->hover == B_STYLE, -1);
     for (int i = B_PREV; i < B_CAT; i++) {
         if (i == B_START)
             continue;
@@ -2541,6 +2686,8 @@ static void paint(struct wlwin *w)
             fprintf(f, "wstaff %d %d\n", staff_write_x(&a->win, top, bottom, a->w_scroll, 0), (top + bottom) / 2);
         }
         fprintf(f, "metro on=%d bpm=%d clicks=%d\n", a->click_on, a->bpm, a->clicks);
+        fprintf(f, "acc on=%d style=%d have=%d run=%d root=%d quality=%d bass=%d split=%d notes=%d emitted=%d\n", a->acc_on, a->acc_style, a->acc_have, a->acc_run, a->acc_chord.root, a->acc_chord.quality,
+                a->acc_chord.bass, acc_split(a), a->acc_sc.count, a->acc_emitted);
         fprintf(f, "down");
         for (int n = 0; n < 128; n++)
             if (down[n])
@@ -4234,6 +4381,17 @@ static void command(struct app *a, int b)
     case B_LISTEN: case B_WAIT: case B_PLAY: l->mode = b - B_LISTEN; lesson_restart(l); release_source(a, SRC_SONG); break;
     case B_START: lesson_toggle(l); break;
     case B_BAND: a->band = !a->band; release_source(a, SRC_SONG); break;
+    case B_ACC:
+        a->acc_on = !a->acc_on;
+        if (!a->acc_on)
+            acc_stop(a);
+        else
+            acc_update(a);
+        break;
+    case B_STYLE:
+        a->acc_style = (a->acc_style + 1) % ST_COUNT;
+        a->acc_dirty = true;
+        break;
     case B_RESTART: lesson_restart(l); break;
     case B_HANDS: l->hands = (l->hands + 1) % 3; lesson_restart(l); break;
     case B_LOOP: lesson_loop(l); break;
@@ -5087,6 +5245,44 @@ static int selftest(void)
             return 1;
         }
     }
+    {                                               /* the chord that held keys mean, and a bar of a style over it */
+        struct chord c;
+        static const struct { int n, notes[4]; int root, quality, bass; } cases[] = {
+            { 1, { 60 }, 0, CH_MAJOR, -1 }, { 2, { 60, 63 }, 0, CH_MINOR, -1 }, { 2, { 62, 66 }, 2, CH_MAJOR, -1 }, { 2, { 57, 67 }, -1, -1, -1 }, { 3, { 60, 64, 67 }, 0, CH_MAJOR, -1 },
+            { 3, { 64, 67, 72 }, 0, CH_MAJOR, 4 }, { 3, { 57, 60, 64 }, 9, CH_MINOR, -1 }, { 4, { 60, 64, 67, 70 }, 0, CH_7, -1 }, { 4, { 60, 63, 67, 70 }, 0, CH_MIN7, -1 },
+            { 3, { 60, 65, 67 }, 0, CH_SUS4, -1 }, { 3, { 60, 63, 66 }, 0, CH_DIM, -1 }, { 2, { 60, 62 }, -1, -1, -1 },
+        };
+        bool ok = true;
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            bool got = accomp_detect(cases[i].notes, cases[i].n, &c);
+            if (cases[i].root < 0)
+                ok = ok && !got;
+            else
+                ok = ok && got && c.root == cases[i].root && c.quality == cases[i].quality && c.bass == cases[i].bass;
+            if (!ok) {
+                printf("chord case %zu wrong\n", i);
+                return 1;
+            }
+        }
+        struct score s;
+        ok = score_init(&s);
+        accomp_parse("Am", &c);
+        if (ok)
+            accomp_bar(&s, ST_WALTZ, &c, -1);
+        int bass = 0, chordn = 0, kick = 0, last = 0;
+        for (int i = 0; ok && i < s.count; i++) {
+            bass += s.n[i].part == 1;
+            chordn += s.n[i].part == 0;
+            kick += s.n[i].part == 2 && s.n[i].note == 36;
+            last = s.n[i].tick + s.n[i].len > last ? s.n[i].tick + s.n[i].len : last;
+        }
+        ok = ok && bass == 1 && chordn == 6 && kick == 1 && last <= 3 * SCORE_PPQ && accomp_style_beats(ST_WALTZ) == 3;      /* oom-pah-pah: the bass once, the chord on beats 2 and 3 */
+        score_free(&s);
+        if (!ok) {
+            printf("backing bar wrong\n");
+            return 1;
+        }
+    }
     {                                               /* the last kits (programs 126 and 127) and a bank above 127 (200: controller 0 = 72, controller 32 = 1): through the song, a MIDI file and back */
         struct score s, s2;
         struct song song, back;
@@ -5480,6 +5676,8 @@ int main(int argc, char **argv)
     synth_reverb(a.synth, a.reverb);
     pthread_mutex_init(&a.lock, NULL);
     lesson_init(&a.lesson, song_out, &a);
+    if (!score_init(&a.acc_sc))
+        return 1;
     if (!score_init(&a.score))
         return 1;
     wlpicker_init(&a.pk, want_midi);

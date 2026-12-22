@@ -31,6 +31,7 @@ struct voice {
     float attack_step, decay_mul, release_mul;
     float wait;                         /* frames left of the delay or the hold */
     bool oneshot;                       /* a drum: letting the key go changes nothing */
+    bool back;                          /* a note of the automatic backing: only synth_back_off lets it go */
     float tone_hz, tone_end, sweep;     /* a made drum: a tone that falls from one pitch towards another ... */
     float tone_amp, tone_mul, noise_amp, noise_mul, prev, prev2;     /* ... and noise with the low part taken off */
     int bright, bursts;                 /* how much of it is taken off (0 .. 2); a clap's extra starts */
@@ -46,7 +47,7 @@ struct synth {
     int inst;
     uint32_t age;
     int next_pan;
-    bool sustain, reverb;
+    bool sustain, reverb, tag;          /* tag: the notes started now are the backing's */
     float bend, mod, volume;
     float lfo;                          /* phase of vibrato and the organ's rotor, 0 .. 1 */
     struct comb comb[2][4];
@@ -237,7 +238,7 @@ static void sampled_on(struct synth *s, int note, int velocity, int program)
     struct sf2_region r[SF2_LAYERS];
     int n = sf2_regions(s->font, program, note, velocity, r, SF2_LAYERS);
     for (int i = 0; i < SYNTH_VOICES; i++)          /* the same key again: what still sounds of it is let go */
-        if (s->v[i].on && s->v[i].note == note && s->v[i].inst == SYNTH_SAMPLED && s->v[i].prog == program)
+        if (s->v[i].on && s->v[i].note == note && s->v[i].inst == SYNTH_SAMPLED && s->v[i].prog == program && s->v[i].back == s->tag)
             s->v[i].held = s->v[i].pedal = false;
     float vel = (float)velocity / 127.0f;
     for (int k = 0; k < n; k++) {
@@ -252,6 +253,7 @@ static void sampled_on(struct synth *s, int note, int velocity, int program)
         v->vel = vel;
         v->rel = 1.0f;
         v->r = r[k];
+        v->back = s->tag;
         v->oneshot = (program >> 7) == 1;                          /* (a drum bank) */
         if (v->oneshot)
             v->r.loop = 0;
@@ -471,11 +473,25 @@ void synth_note_off(struct synth *s, int note)
 {
     for (int i = 0; i < SYNTH_VOICES; i++) {
         struct voice *v = &s->v[i];
-        if (v->on && v->held && v->note == note) {
+        if (v->on && v->held && v->note == note && !v->back) {
             v->held = false;
             v->pedal = s->sustain;
         }
     }
+}
+
+void synth_back_on(struct synth *s, int note, int velocity, int program)
+{
+    s->tag = true;
+    synth_note_on_program(s, note, velocity, program);
+    s->tag = false;
+}
+
+void synth_back_off(struct synth *s, int note)
+{
+    for (int i = 0; i < SYNTH_VOICES; i++)
+        if (s->v[i].on && s->v[i].held && s->v[i].back && s->v[i].note == note)
+            s->v[i].held = false;               /* (the pedal is the player's) */
 }
 
 void synth_sustain(struct synth *s, bool down)

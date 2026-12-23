@@ -8,7 +8,7 @@
  *
  * A DOOR is a sector whose ceiling lies on its floor until it is opened; a LIFT is one whose floor moves between two
  * heights. The map that cl_map_cellar() returns is the level as it starts: a game keeps a COPY of it, and the doors,
- * the lift and the keys taken are changed in that copy.
+ * the lift, the enemies and what was picked up are changed in that copy.
  */
 #ifndef MELLAGUI_CELLAR_H
 #define MELLAGUI_CELLAR_H
@@ -17,16 +17,15 @@
 
 #define CL_EDGES 16             /* corners of one sector */
 #define CL_SECTORS 64
-#define CL_ITEMS 8
-#define CL_MICE 16
-#define CL_CORKS 8
+#define CL_ITEMS 40
+#define CL_FOES 32
+#define CL_SHOTS 32
+#define CL_BURSTS 4
 
 #define CL_HEALTH 100           /* the cat's, at the start */
-#define CL_RELOAD 0.45f         /* seconds between two corks */
-#define CL_BITE 8               /* what one bite of a mouse takes */
-#define CL_MOUSE_HP 3           /* corks that break a mouse */
-#define CL_MOUSE_R 0.22f        /* a mouse: as wide as 2 x this, this tall */
-#define CL_MOUSE_H 0.45f
+#define CL_CORKS_MAX 80
+#define CL_BOTTLES_MAX 12
+#define CL_CORKS_START 20
 
 #define CL_RADIUS 0.28f         /* the cat: as wide as 2 x this, this tall, the eyes this high above the floor */
 #define CL_HEIGHT 0.9f
@@ -41,32 +40,59 @@ enum cl_kind { CL_PLAIN, CL_DOOR, CL_LIFT, CL_EXIT };         /* EXIT: whoever s
 enum cl_key { CL_KEY_NONE, CL_KEY_BRASS, CL_KEY_RED };
 enum cl_move { CL_AT_LOW, CL_RISING, CL_AT_HIGH, CL_FALLING };  /* a closed door is AT_LOW */
 
+/* what lies about */
+enum cl_item_kind { CL_IT_KEY, CL_IT_CHEESE, CL_IT_MILK, CL_IT_CORKS, CL_IT_BOTTLES, CL_IT_DOUBLE, CL_IT_FIZZ, CL_IT_N };
+
 struct cl_item {
 	float x, y;
-	int key;                        /* CL_KEY_* */
+	int kind;                       /* CL_IT_* */
+	int key;                        /* CL_IT_KEY: CL_KEY_* */
 	bool taken;
 };
 
-/* a wind-up mouse: it stands until it sees the cat (or a cork hits it), then it comes and bites */
-enum cl_foe { CL_M_IDLE, CL_M_CHASE, CL_M_BITE, CL_M_BROKEN };
+/* The cat's weapons: its own claws, the popgun it starts with, the two found in the cellar. */
+enum cl_weapon { CL_W_CLAWS, CL_W_POPGUN, CL_W_DOUBLE, CL_W_FIZZ, CL_W_N };
 
-struct cl_mouse {
+/* The enemies, all wound up with a key: a mouse, a big rat, and a tin mouse that throws nuts from afar. They stand until they see the cat (or are
+ * hit), then they come. */
+enum cl_foe_type { CL_F_MOUSE, CL_F_RAT, CL_F_THROWER, CL_F_N };
+enum cl_foe_state { CL_M_IDLE, CL_M_CHASE, CL_M_BITE, CL_M_THROW, CL_M_BROKEN };
+
+struct cl_foe_kind {
+	float r, h, step;               /* as wide as 2 x r, this tall */
+	float speed;
+	int hp, bite;
+};
+extern const struct cl_foe_kind cl_foe_kinds[CL_F_N];
+
+struct cl_foe {
 	float x, y, z;
 	float yaw;
+	int type;                       /* CL_F_* */
 	int sector;
 	int state;                      /* CL_M_* */
 	int hp;
-	float timer;                    /* BITE: seconds since it reared up; CHASE: seconds it has not seen the cat */
+	float timer;                    /* BITE, THROW: seconds since it reared up; CHASE: seconds it has not seen the cat */
 	float rest;                     /* seconds until it may rear up again */
 	float hurt;                     /* seconds the flash of a hit is still shown */
 	float walk;                     /* metres walked: its wheels and its key turn with this */
-	bool bitten;                    /* BITE: this bite has already been tried */
+	bool struck;                    /* BITE, THROW: it has already been tried */
 };
 
-struct cl_cork {
+/* what flies */
+enum cl_shot_kind { CL_SHOT_CORK, CL_SHOT_FIZZ, CL_SHOT_NUT };
+
+struct cl_shot {
 	float x, y, z, vx, vy, vz;
 	int sector;
+	int kind;                       /* CL_SHOT_*: a nut hurts the cat, the others the enemies */
 	float age;
+	bool live;
+};
+
+/* where a champagne cork went off, for the picture */
+struct cl_burst {
+	float x, y, z, age;
 	bool live;
 };
 
@@ -91,9 +117,10 @@ struct cl_map {
 	float start_x, start_y, start_yaw;
 	int items;
 	struct cl_item item[CL_ITEMS];
-	int mice;
-	struct cl_mouse mouse[CL_MICE];
-	struct cl_cork cork[CL_CORKS];
+	int foes;
+	struct cl_foe foe[CL_FOES];
+	struct cl_shot shot[CL_SHOTS];
+	struct cl_burst burst[CL_BURSTS];
 };
 
 struct cl_player {
@@ -109,6 +136,9 @@ struct cl_player {
 	int health;                     /* 0: down */
 	float reload;                   /* seconds until the gun takes the next cork */
 	float hurt;                     /* seconds the red of a bite is still shown */
+	int weapon;                     /* CL_W_*, in the paws */
+	unsigned owned;                 /* bit CL_W_* */
+	int corks, bottles;
 };
 
 struct cl_input {
@@ -126,22 +156,34 @@ void cl_player_step(const struct cl_map *m, struct cl_player *p, const struct cl
 #define CL_EV_BRASS 1u          /* a key was picked up */
 #define CL_EV_RED 2u
 #define CL_EV_WON 4u            /* the cat got out */
-
-#define CL_EV_BITTEN 8u         /* a mouse bit the cat */
+#define CL_EV_BITTEN 8u         /* something bit the cat or hit it */
 #define CL_EV_DOWN 16u          /* and that was the last of its health */
-#define CL_EV_BROKE 32u         /* a mouse fell to pieces */
+#define CL_EV_BROKE 32u         /* an enemy fell to pieces */
+#define CL_EV_CHEESE 64u        /* picked up */
+#define CL_EV_MILK 128u
+#define CL_EV_CORKS 256u
+#define CL_EV_BOTTLES 512u
+#define CL_EV_DOUBLE 1024u
+#define CL_EV_FIZZ 2048u
+#define CL_EV_BURST 4096u       /* a champagne cork went off */
 
-/* The doors, the lift, the keys on the floor, the mice and the corks: call after cl_player_step with the same dt. */
+/* The doors, the lift, what lies about, the enemies and what flies: call after cl_player_step with the same dt. */
 unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt);
 
 enum cl_use { CL_USE_NOTHING, CL_USE_DOOR, CL_USE_LIFT, CL_USE_NEEDS_BRASS, CL_USE_NEEDS_RED };
 int cl_use(struct cl_map *m, const struct cl_player *p);        /* the paw on the door or the lift in front */
 
-/* The popgun. False while it is still loading. A mouse near the middle of the view is aimed at, up or down, as in the games of the time. */
+/* The weapon in the paws. False while it is still loading or has nothing to shoot. An enemy near the middle of the view is aimed at, up or down,
+ * as in the games of the time. */
 bool cl_fire(struct cl_map *m, struct cl_player *p);
+/* Take a weapon the cat owns into its paws. */
+bool cl_select(struct cl_player *p, int weapon);
+/* The next (step 1) or the one before (-1) that the cat owns and can shoot with. */
+void cl_cycle(struct cl_player *p, int step);
+bool cl_loaded(const struct cl_player *p, int weapon);    /* is there anything to shoot it with? */
 /* Is the straight line from a (in sector `at`) to b free of walls, floors, ceilings and closed doors? */
 bool cl_sees(const struct cl_map *m, int at, float ax, float ay, float az, float bx, float by, float bz);
-int cl_mice_left(const struct cl_map *m);
+int cl_foes_left(const struct cl_map *m);
 
 float cl_player_eye(const struct cl_player *p);                 /* the height of the eyes, with the sway of the gait */
 

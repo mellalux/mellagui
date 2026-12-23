@@ -329,7 +329,7 @@ struct thing {
 	bool mirror, flash;
 };
 
-#define THINGS (CL_ITEMS + CL_MICE + CL_CORKS)
+#define THINGS (CL_ITEMS + CL_FOES + CL_SHOTS + CL_BURSTS)
 
 /* hidden by what the columns found nearer */
 static void thing_draw(const struct frame *f, const struct thing *t)
@@ -387,15 +387,17 @@ static void thing_add(const struct frame *f, struct thing *list, int *n, struct 
 	list[i] = t;
 }
 
-/* which picture of a mouse the eye sees, from where it looks and which way the mouse does */
-static struct thing mouse_thing(const struct frame *f, const struct cl_mouse *o)
+/* which picture of an enemy the eye sees, from where it looks and which way the enemy does */
+static struct thing foe_thing(const struct frame *f, const struct cl_foe *o)
 {
-	struct thing t = { .x = o->x, .y = o->y, .z = o->z, .wide = CL_ART_WIDE, .high = CL_ART_HIGH, .aw = CL_ART_W, .ah = CL_ART_H, .flash = o->hurt > 0.0f };
+	static const float wide[CL_F_N] = { 0.76f, 1.15f, 0.82f };
+	struct thing t = { .x = o->x, .y = o->y, .z = o->z, .wide = wide[o->type], .high = wide[o->type] * 0.75f, .aw = CL_ART_W, .ah = CL_ART_H,
+	                   .flash = o->hurt > 0.0f };
 	int step = (int)(o->walk * 9.0f) & 1, what;
 	float off = remainderf(o->yaw - atan2f(f->y - o->y, f->x - o->x), 2.0f * (float)M_PI);
 	if (o->state == CL_M_BROKEN)
 		what = CL_ART_BROKEN;
-	else if (o->state == CL_M_BITE)
+	else if (o->state == CL_M_BITE || o->state == CL_M_THROW)
 		what = CL_ART_BITE;
 	else if (fabsf(off) < 0.8f)
 		what = CL_ART_FRONT + step;
@@ -405,7 +407,7 @@ static struct thing mouse_thing(const struct frame *f, const struct cl_mouse *o)
 		what = CL_ART_SIDE + step;
 		t.mirror = -cosf(o->yaw) * f->fy + sinf(o->yaw) * f->fx < 0.0f;     /* (it goes to the left of the screen) */
 	}
-	t.art = cl_art(what);
+	t.art = cl_foe_art(o->type, what);
 	return t;
 }
 
@@ -425,17 +427,28 @@ static void things_draw(const struct frame *f, float t_now)
 	for (int i = 0; i < m->items; i++) {
 		const struct cl_item *it = &m->item[i];
 		int at = cl_sector_at(m, it->x, it->y);
-		if (!it->taken && at >= 0)
+		if (!it->taken && at >= 0 && it->kind != CL_IT_KEY)
+			thing_add(f, list, &n, (struct thing){ .x = it->x, .y = it->y, .z = m->s[at].floor, .wide = 0.5f, .high = 0.375f,
+			                                       .art = cl_item_art(it->kind), .aw = CL_ART_W, .ah = CL_ART_H });
+		else if (!it->taken && at >= 0)
 			thing_add(f, list, &n, (struct thing){ .x = it->x, .y = it->y, .z = m->s[at].floor + 0.19f + sinf(t_now * 2.5f) * 0.05f, .wide = 0.42f,
 			                                       .high = 0.42f * CL_KEY_ART_H / CL_KEY_ART_W, .art = keys[it->key], .aw = CL_KEY_ART_W, .ah = CL_KEY_ART_H });
 	}
-	for (int i = 0; i < m->mice; i++)
-		thing_add(f, list, &n, mouse_thing(f, &m->mouse[i]));
-	for (int i = 0; i < CL_CORKS; i++) {
-		const struct cl_cork *c = &m->cork[i];
-		if (c->live && c->age > 0.02f)                      /* (not the one still in the muzzle) */
-			thing_add(f, list, &n, (struct thing){ .x = c->x, .y = c->y, .z = c->z - 0.045f, .wide = 0.12f, .high = 0.09f, .art = cl_art(CL_ART_CORK),
-			                                       .aw = CL_ART_W, .ah = CL_ART_H });
+	for (int i = 0; i < m->foes; i++)
+		thing_add(f, list, &n, foe_thing(f, &m->foe[i]));
+	for (int i = 0; i < CL_SHOTS; i++) {
+		const struct cl_shot *c = &m->shot[i];
+		float size = c->kind == CL_SHOT_CORK ? 0.12f : 0.18f;
+		if (c->live && (c->age > 0.02f || c->kind == CL_SHOT_NUT))   /* (not the one still in the muzzle) */
+			thing_add(f, list, &n, (struct thing){ .x = c->x, .y = c->y, .z = c->z - size * 0.375f, .wide = size, .high = size * 0.75f,
+			                                       .art = cl_shot_art(c->kind), .aw = CL_ART_W, .ah = CL_ART_H });
+	}
+	for (int i = 0; i < CL_BURSTS; i++) {
+		const struct cl_burst *b = &m->burst[i];
+		float size = 0.6f + b->age * 6.0f;
+		if (b->live)
+			thing_add(f, list, &n, (struct thing){ .x = b->x, .y = b->y, .z = b->z - size * 0.375f, .wide = size, .high = size * 0.75f,
+			                                       .art = cl_burst_art(), .aw = CL_ART_W, .ah = CL_ART_H });
 	}
 	for (int i = 0; i < n; i++)
 		thing_draw(f, &list[i]);
@@ -463,11 +476,13 @@ void cl_render(const struct cl_map *m, const struct cl_camera *c, uint32_t *dst,
 		return;
 	float focal = (float)height * 0.5f / tanf(CL_FOV_Y * 0.5f);
 	threads = threads < 1 ? 1 : threads > 8 ? 8 : threads;
-	bool things = m->mice > 0;
+	bool things = m->foes > 0;
 	for (int i = 0; i < m->items; i++)
 		things |= !m->item[i].taken;
-	for (int i = 0; i < CL_CORKS; i++)
-		things |= m->cork[i].live;
+	for (int i = 0; i < CL_SHOTS; i++)
+		things |= m->shot[i].live;
+	for (int i = 0; i < CL_BURSTS; i++)
+		things |= m->burst[i].live;
 	struct clip *clips = things ? malloc((size_t)width * CLIPS * sizeof *clips) : NULL;
 	const struct frame f = { .clips = clips, .m = m, .x = c->x, .y = c->y, .z = c->z, .fx = cosf(c->yaw), .fy = sinf(c->yaw), .focal = focal,
 	                         .horizon = (float)height * 0.5f + tanf(c->pitch) * focal, .sector = c->sector,

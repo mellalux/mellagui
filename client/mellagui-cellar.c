@@ -1,8 +1,8 @@
 /* mellagui-cellar - Tom's Cellar: a first person game in a cellar, seen through the cat's eyes (the map and the movement cellar.c, the picture
- * cellarview.c). Stage 3: a popgun that shoots corks, and wind-up mice that bite; doors, a lift and two keys; the way out is behind the red door.
+ * cellarview.c). Stage 4: claws and three guns, wind-up mice, rats and nut throwers, things to pick up and a panel; doors, a lift and two keys; the way out is behind the red door.
  *
  * Click to play: the pointer is locked to the window (wlwin_lock_pointer) and its motion looks round. W A S D walk, Space jumps, Shift runs, the arrow
- * keys also turn and walk (without a pointer lock they are how to look round), the left button or Ctrl shoots (held: again and again), E opens a door or calls the lift, Tab shows the map, Esc pauses, Ctrl+Q quits.
+ * keys also turn and walk (without a pointer lock they are how to look round), the left button or Ctrl shoots (held: again and again), 1-4 or the wheel choose the weapon, E opens a door or calls the lift, Tab shows the map, Esc pauses, Ctrl+Q quits.
  *
  * Options: --size WxH, --render WxH (the size of the picture before it is scaled to the window), --threads N.
  * MELLAGUI_CELLAR_DUMP=FILE writes what the game holds there after every picture (for the tests). */
@@ -26,12 +26,13 @@
 #include "wlcard.h"
 #include "wlwin.h"
 
-enum { K_ESC = 1, K_TAB = 15, K_Q = 16, K_W = 17, K_E = 18, K_ENTER = 28, K_LCTRL = 29, K_RCTRL = 97, K_A = 30, K_S = 31, K_D = 32, K_LSHIFT = 42, K_RSHIFT = 54, K_SPACE = 57, K_F3 = 61,
+enum { K_ESC = 1, K_1 = 2, K_4 = 5, K_TAB = 15, K_Q = 16, K_W = 17, K_E = 18, K_ENTER = 28, K_LCTRL = 29, K_RCTRL = 97, K_A = 30, K_S = 31, K_D = 32, K_LSHIFT = 42, K_RSHIFT = 54, K_SPACE = 57, K_F3 = 61,
        K_UP = 103, K_LEFT = 105, K_RIGHT = 106, K_DOWN = 108 };
 
 #define TURN_RATE 2.4f                  /* radians a second by the arrow keys */
 #define SENSITIVITY 0.0025f             /* radians a pixel of the locked pointer */
 #define RENDER_W 960                    /* the picture is never made wider than this */
+#define PANEL_H 68                      /* the panel at the bottom */
 
 struct app {
 	struct wlwin win;
@@ -47,6 +48,7 @@ struct app {
 	int fix_w, fix_h;
 	uint32_t *frame;
 	size_t frame_cap;
+	uint32_t face[64 * 64];
 	const char *msg;
 	int64_t msg_ms;
 	float t;                        /* seconds played */
@@ -59,7 +61,7 @@ static const char *g_dump;
 static void card_rect(const struct app *a, struct wlcard *c)
 {
 	c->w = LM_MIN(460, a->win.bw - 16);
-	c->h = LM_MIN(200, a->win.bh - 16);
+	c->h = LM_MIN(222, a->win.bh - 16);
 	wlcard_center(&a->win, c);
 }
 
@@ -151,30 +153,70 @@ static void paint_map(struct app *a)
 	map_line(w, cx + c * 10, cy + s * 10, cx - c * 6 + s * 6, cy - s * 6 - c * 6, 0xffa030u);
 }
 
-/* the keys carried, at the bottom left, and what was last said at the top */
+static void panel_text(struct wlwin *w, int cx, int y, const char *s, int scale, uint32_t rgb)
+{
+	int x = cx - lm_font_text_width(s) * scale / 2;
+	wlwin_text(w, x + 1, y + 1, s, scale, 0x000000u, 0);
+	wlwin_text(w, x, y, s, scale, rgb, 0);
+}
+
+/* the panel: health, what is left to shoot, the weapons, the cat's face, the keys, the enemies; and what was last said at the top */
 static void paint_hud(struct app *a)
 {
 	struct wlwin *w = &a->win;
-	int x = 14;
+	const struct cl_player *p = &a->pl;
+	int top = w->bh - PANEL_H, col = w->bw / 6, big = top + 8, small = top + PANEL_H - LM_FONT_H - 6;
+	char t[48];
+	wlwin_fill(w, 0, top, w->bw, PANEL_H, 0x1c1814u);
+	wlwin_fill(w, 0, top, w->bw, 2, 0x8a6a40u);
+	for (int i = 1; i < 6; i++)
+		wlwin_fill(w, i * col, top + 6, 1, PANEL_H - 12, 0x5a4830u);
+
+	snprintf(t, sizeof t, "%d", p->health);
+	panel_text(w, col / 2, big, t, 2, p->health > 30 ? 0xffd890u : 0xff5040u);
+	panel_text(w, col / 2, small, "HEALTH", 1, 0xa89878u);
+
+	int w_ = p->weapon, n = w_ == CL_W_FIZZ ? p->bottles : p->corks;
+	if (w_ == CL_W_CLAWS)
+		snprintf(t, sizeof t, "-");
+	else
+		snprintf(t, sizeof t, "%d", n);
+	panel_text(w, col + col / 2, big, t, 2, w_ == CL_W_CLAWS || n > 0 ? 0xffd890u : 0xff5040u);
+	panel_text(w, col + col / 2, small, w_ == CL_W_FIZZ ? "BOTTLES" : "CORKS", 1, 0xa89878u);
+
+	static const char *const names[CL_W_N] = { "CLAWS", "POPGUN", "DOUBLE", "FIZZ" };
+	int slot = (col - 8) / CL_W_N;
+	for (int i = 0; i < CL_W_N; i++) {
+		int x = 2 * col + 4 + i * slot;
+		bool has = p->owned & 1u << i;
+		if (i == p->weapon)
+			wlwin_fill(w, x + 1, big, slot - 2, LM_FONT_H * 2, 0x6a5030u);
+		snprintf(t, sizeof t, "%d", i + 1);
+		panel_text(w, x + slot / 2, big, t, 2, has ? cl_loaded(p, i) ? 0xffd890u : 0x9a5040u : 0x4a4238u);
+	}
+	panel_text(w, 2 * col + col / 2, small, names[p->weapon], 1, 0xa89878u);
+
+	int face = p->health <= 0 ? CL_FACE_DOWN : p->hurt > 0.0f ? CL_FACE_HIT : p->health < 50 ? CL_FACE_WORRIED : CL_FACE_FINE;
+	for (int i = 0; i < 64 * 64; i++)
+		a->face[i] = 0xff1c1814u;
+	cl_draw_face(a->face, 64, 64, 64, 0, 0, 64, face);
+	wlwin_blit(w, 3 * col + (col - 60) / 2, top + 5, 60, 60, a->face, 64, 64, 64);
+
 	for (int key = CL_KEY_BRASS; key <= CL_KEY_RED; key++) {
-		if (!(a->pl.keys & 1u << key))
-			continue;
+		int x = 4 * col + col / 2 - CL_KEY_ART_W * 2 / 2, y = top + 8 + (key - CL_KEY_BRASS) * 20;
 		for (int r = 0; r < CL_KEY_ART_H; r++)
 			for (int c = 0; c < CL_KEY_ART_W; c++)
 				if (cl_key_art[r][c] == '#' || cl_key_art[r][c] == '+')
-					wlwin_fill(w, x + c * 3, w->bh - 14 - (CL_KEY_ART_H - r) * 3, 3, 3, cl_key_rgb(key));
-		x += CL_KEY_ART_W * 3 + 12;
+					wlwin_fill(w, x + c * 2, y + r * 2, 2, 2, p->keys & 1u << key ? cl_key_rgb(key) : 0x3a342cu);
 	}
-	char t[48];
-	snprintf(t, sizeof t, "HEALTH %d", a->pl.health);
-	int hx = w->bw - lm_font_text_width(t) * 2 - 16, hy = w->bh - LM_FONT_H * 2 - 12;
-	wlwin_text(w, hx + 2, hy + 2, t, 2, 0x000000u, 0);
-	wlwin_text(w, hx, hy, t, 2, a->pl.health > 30 ? 0xffd890u : 0xff5040u, 0);
-	if (a->msg && lm_mono_ms() - a->msg_ms < 3000) {
-		int tx = (w->bw - lm_font_text_width(a->msg)) / 2;
-		wlwin_text(w, tx + 1, 29, a->msg, 1, 0x000000u, 0);
-		wlwin_text(w, tx, 28, a->msg, 1, 0xffffffu, 0);
-	}
+	panel_text(w, 4 * col + col / 2, small, "KEYS", 1, 0xa89878u);
+
+	snprintf(t, sizeof t, "%d/%d", cl_foes_left(&a->map), a->map.foes);
+	panel_text(w, 5 * col + col / 2, big, t, 2, 0xffd890u);
+	panel_text(w, 5 * col + col / 2, small, "ENEMIES", 1, 0xa89878u);
+
+	if (a->msg && lm_mono_ms() - a->msg_ms < 3000)
+		panel_text(w, w->bw / 2, 28, a->msg, 1, 0xffffffu);
 }
 
 static void paint_card(struct app *a)
@@ -185,11 +227,12 @@ static void paint_card(struct app *a)
 	wlcard_frame(w, &c, c.w, c.h, a->pl.won ? "Out of the cellar" : a->pl.health <= 0 ? "Tom is down" : a->started ? "Paused" : "Tom's Cellar", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
 	int tx = c.x + WLCARD_PAD, ty = c.y + 44, tw = c.w - 2 * WLCARD_PAD;
 	char done[96];
-	snprintf(done, sizeof done, "%s %d of %d mice broken.", a->pl.won ? "Tom is out." : "The mice were too many.", a->map.mice - cl_mice_left(&a->map), a->map.mice);
+	snprintf(done, sizeof done, "%s %d of %d enemies broken.", a->pl.won ? "Tom is out." : "They were too many.", a->map.foes - cl_foes_left(&a->map), a->map.foes);
 	wlwin_text(w, tx, ty, a->pl.won || a->pl.health <= 0 ? done : a->started ? "Click Play to go on." : "Something is ticking down there. Click Play.", 1, lm_theme.text, tw);
 	wlwin_text(w, tx, ty + LM_FONT_H + 5, "W A S D walk, Space jumps, Shift runs, click shoots.", 1, lm_theme.text_dim, tw);
 	wlwin_text(w, tx, ty + 2 * (LM_FONT_H + 5), "The mouse looks round, Tab shows the map, Esc pauses.", 1, lm_theme.text_dim, tw);
 	wlwin_text(w, tx, ty + 3 * (LM_FONT_H + 5), "E opens a door. The way out is behind the red one.", 1, lm_theme.text_dim, tw);
+	wlwin_text(w, tx, ty + 4 * (LM_FONT_H + 5), "1-4 or the wheel choose a weapon. Cheese and milk heal.", 1, lm_theme.text_dim, tw);
 	const char *const labels[2] = { "Quit", a->pl.won || a->pl.health <= 0 ? "Again" : "Play" };
 	const uint32_t cols[2] = { lm_theme.btn_red, lm_theme.btn_green };
 	wlcard_buttons(w, &c, labels, 2, cols, a->hover, -1, lm_theme.text_bright);
@@ -204,7 +247,8 @@ static void write_dump(const struct app *a)
 	FILE *f = fopen(tmp, "w");
 	if (!f)
 		return;
-	fprintf(f, "health %d\nmice %d\nshots %d\nkeys %u\nwon %d\nstate %s\npos %.3f %.3f %.3f\nlook %.3f %.3f\nsector %d\nmap %d\n", a->pl.health, cl_mice_left(&a->map), a->shots, a->pl.keys, a->pl.won, a->playing ? "playing" : "paused", a->pl.x, a->pl.y, a->pl.z,
+	fprintf(f, "weapon %d\ncorks %d\nbottles %d\n", a->pl.weapon, a->pl.corks, a->pl.bottles);
+	fprintf(f, "health %d\nenemies %d\nshots %d\nkeys %u\nwon %d\nstate %s\npos %.3f %.3f %.3f\nlook %.3f %.3f\nsector %d\nmap %d\n", a->pl.health, cl_foes_left(&a->map), a->shots, a->pl.keys, a->pl.won, a->playing ? "playing" : "paused", a->pl.x, a->pl.y, a->pl.z,
 	        a->pl.yaw, a->pl.pitch, a->pl.sector, a->show_map);
 	if (!a->playing) {
 		struct wlcard c;
@@ -242,7 +286,9 @@ static void paint(struct wlwin *w)
 	}
 	const struct cl_camera cam = { a->pl.x, a->pl.y, cl_player_eye(&a->pl), a->pl.yaw, a->pl.pitch, a->pl.sector, a->t };
 	cl_render(&a->map, &cam, a->frame, rw, rh, rw, a->threads);
-	cl_draw_gun(a->frame, rw, rh, rw, a->pl.bob, a->pl.bob_k, a->kick, a->pl.reload > 0.0f);
+	/* the weapon stands on the panel */
+	cl_draw_gun(a->frame, rw, rh - PANEL_H * rh / LM_MAX(w->bh, 1), rw, a->pl.weapon, a->pl.bob, a->pl.bob_k, a->kick,
+	            a->pl.reload > 0.0f || !cl_loaded(&a->pl, a->pl.weapon));
 	wlwin_blit(w, 0, 0, w->bw, w->bh, a->frame, rw, rh, rw);
 	if (a->pl.hurt > 0.0f)
 		wlwin_shade(w, 0, 0, w->bw, w->bh, 0xc01008u, (int)(a->pl.hurt / 0.35f * 110.0f));
@@ -289,6 +335,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 		if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272) {
 			a->b_fire = args[3].u != 0;
 			a->shoot |= a->b_fire;                            /* (a short click counts) */
+		} else if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && args[2].f != 0) {
+			cl_cycle(&a->pl, args[2].f > 0 ? 1 : -1);
+			w->redraw = true;
 		}
 		return;
 	}
@@ -366,6 +415,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 		else if (did == CL_USE_NEEDS_RED)
 			say(a, "Locked. It needs the red key.");
 	}
+	else if (code >= K_1 && code <= K_4 && a->playing) {
+		if (!cl_select(&a->pl, (int)(code - K_1)))
+			say(a, "You do not have that one yet.");
+	}
 	else if (code == K_TAB)
 		a->show_map = !a->show_map;
 	else if (code == K_F3)
@@ -403,11 +456,28 @@ static void advance(struct app *a, float dt)
 		a->kick = 1.0f;
 		a->shoot = false;
 	}
+	/* out of corks or bottles: take what still shoots */
+	if (a->pl.reload <= 0.0f && !cl_loaded(&a->pl, a->pl.weapon)) {
+		cl_select(&a->pl, CL_W_CLAWS);
+		cl_cycle(&a->pl, -1);
+	}
 	unsigned ev = cl_world_step(&a->map, &a->pl, dt);
 	if (ev & CL_EV_BRASS)
 		say(a, "You have the brass key.");
 	if (ev & CL_EV_RED)
 		say(a, "You have the red key.");
+	if (ev & CL_EV_CHEESE)
+		say(a, "Cheese. Better.");
+	if (ev & CL_EV_MILK)
+		say(a, "A saucer of milk. Much better.");
+	if (ev & CL_EV_CORKS)
+		say(a, "Corks.");
+	if (ev & CL_EV_BOTTLES)
+		say(a, "Bottles of fizz.");
+	if (ev & CL_EV_DOUBLE)
+		say(a, "You found the double popgun!");
+	if (ev & CL_EV_FIZZ)
+		say(a, "You found the champagne! Not too close.");
 	if (ev & (CL_EV_WON | CL_EV_DOWN))
 		pause_game(a);
 }

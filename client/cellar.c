@@ -3,6 +3,7 @@
 
 #include <math.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 #define REACH 1.2f              /* how far the paw goes */
 #define DOOR_SPEED 2.2f
@@ -17,14 +18,33 @@
 #define JUMP 3.6f               /* (about 0.6 m high) */
 
 #define CORK_SPEED 16.0f
-#define AIM 0.12f               /* radians to either side a mouse is still aimed at */
-#define MOUSE_STEP 0.35f
-#define MOUSE_SPEED 1.9f
-#define MOUSE_SIGHT 8.0f        /* it notices the cat this far */
-#define MOUSE_FORGETS 6.0f      /* seconds without seeing the cat */
-#define MOUSE_REARS 0.4f        /* from rearing up to the teeth: the cat's time to step back */
-#define MOUSE_BITE_LASTS 0.7f
-#define MOUSE_RESTS 0.5f
+#define FIZZ_SPEED 11.0f
+#define NUT_SPEED 6.0f
+#define AIM 0.12f               /* radians to either side an enemy is still aimed at */
+#define SIGHT 8.0f              /* they notice the cat this far */
+#define FORGETS 6.0f            /* seconds without seeing the cat */
+#define REARS 0.4f              /* from rearing up to the teeth: the cat's time to step back */
+#define BITE_LASTS 0.7f
+#define RESTS 0.5f
+#define THROW_FROM 1.3f         /* a thrower throws from this far to that, nearer it bites */
+#define THROW_TO 7.0f
+#define THROW_REARS 0.55f
+#define THROW_RESTS 1.4f
+#define NUT_HURTS 10
+#define BURST_R 1.7f            /* the champagne: everything this near */
+#define BURST_DAMAGE 8
+
+const struct cl_foe_kind cl_foe_kinds[CL_F_N] = {
+	[CL_F_MOUSE] = { .r = 0.22f, .h = 0.45f, .step = 0.35f, .speed = 1.9f, .hp = 3, .bite = 8 },
+	[CL_F_RAT] = { .r = 0.33f, .h = 0.7f, .step = 0.35f, .speed = 1.4f, .hp = 9, .bite = 16 },
+	[CL_F_THROWER] = { .r = 0.24f, .h = 0.55f, .step = 0.35f, .speed = 1.5f, .hp = 4, .bite = 6 },
+};
+
+/* what each weapon takes and how long it loads */
+static const struct {
+	float reload;
+	int corks, bottles;
+} k_weapon[CL_W_N] = { [CL_W_CLAWS] = { 0.4f, 0, 0 }, [CL_W_POPGUN] = { 0.4f, 1, 0 }, [CL_W_DOUBLE] = { 0.9f, 2, 0 }, [CL_W_FIZZ] = { 1.1f, 0, 1 } };
 
 /* ---- the level ------------------------------------------------------------------------------------------------------- */
 
@@ -150,20 +170,39 @@ const struct cl_map *cl_map_cellar(void)
 		m.start_x = 1.0f;
 		m.start_y = 5.0f;
 		m.start_yaw = 0.0f;
-		m.item[0] = (struct cl_item){ .x = 18.8f, .y = 15.0f, .key = CL_KEY_BRASS };    /* up on the ledge in the boiler room */
-		m.item[1] = (struct cl_item){ .x = 6.0f, .y = 13.8f, .key = CL_KEY_RED };       /* on the coal heap */
-		m.items = 2;
-		static const float mice[][2] = {
-			{ 10.5f, 2.2f }, { 11.0f, 7.8f },                       /* the vault, round the corner from the stairs */
-			{ 16.0f, 1.6f }, { 17.6f, 4.4f },                       /* the wine cellar */
-			{ 15.1f, 7.6f },                                        /* the passage down */
-			{ 12.0f, 14.8f }, { 13.8f, 13.4f },                     /* the boiler room */
-			{ 4.4f, 11.6f }, { 7.0f, 12.4f }, { 5.0f, 14.0f },      /* the coal room: they guard the red key */
+		static const struct cl_item items[] = {
+			{ .x = 18.8f, .y = 15.0f, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },     /* up on the ledge in the boiler room */
+			{ .x = 6.0f, .y = 13.8f, .kind = CL_IT_KEY, .key = CL_KEY_RED },        /* on the coal heap */
+			{ .x = 18.2f, .y = 4.6f, .kind = CL_IT_DOUBLE },                        /* the wine cellar */
+			{ .x = 18.8f, .y = 14.4f, .kind = CL_IT_FIZZ },                         /* the ledge */
+			{ .x = 5.0f, .y = 1.6f, .kind = CL_IT_CORKS }, { .x = 11.8f, .y = 8.4f, .kind = CL_IT_CORKS },
+			{ .x = 13.6f, .y = 1.2f, .kind = CL_IT_CORKS }, { .x = 15.1f, .y = 6.4f, .kind = CL_IT_CORKS },
+			{ .x = 10.6f, .y = 15.4f, .kind = CL_IT_CORKS }, { .x = 3.6f, .y = 12.6f, .kind = CL_IT_CORKS },
+			{ .x = 14.0f, .y = 5.0f, .kind = CL_IT_BOTTLES }, { .x = 7.6f, .y = 10.2f, .kind = CL_IT_BOTTLES },
+			{ .x = 18.0f, .y = 15.5f, .kind = CL_IT_BOTTLES },
+			{ .x = 8.4f, .y = 1.5f, .kind = CL_IT_CHEESE }, { .x = 11.8f, .y = 1.6f, .kind = CL_IT_CHEESE },
+			{ .x = 4.5f, .y = 10.2f, .kind = CL_IT_CHEESE }, { .x = 10.6f, .y = 12.6f, .kind = CL_IT_CHEESE },
+			{ .x = 18.0f, .y = 1.2f, .kind = CL_IT_MILK }, { .x = 15.4f, .y = 15.4f, .kind = CL_IT_MILK },
 		};
-		m.mice = (int)(sizeof mice / sizeof mice[0]);
-		for (int i = 0; i < m.mice; i++) {
-			struct cl_mouse *o = &m.mouse[i];
-			*o = (struct cl_mouse){ .x = mice[i][0], .y = mice[i][1], .yaw = (float)M_PI, .hp = CL_MOUSE_HP };
+		m.items = (int)(sizeof items / sizeof items[0]);
+		for (int i = 0; i < m.items; i++)
+			m.item[i] = items[i];
+		static const struct {
+			float x, y;
+			int type;
+		} foes[] = {
+			{ 10.5f, 2.2f, CL_F_MOUSE }, { 11.0f, 7.8f, CL_F_MOUSE },              /* the vault, round the corner from the stairs */
+			{ 11.8f, 5.0f, CL_F_THROWER },
+			{ 16.0f, 1.6f, CL_F_MOUSE }, { 17.6f, 4.4f, CL_F_MOUSE }, { 18.6f, 2.6f, CL_F_THROWER },   /* the wine cellar */
+			{ 15.1f, 7.6f, CL_F_MOUSE },                                            /* the passage down */
+			{ 12.0f, 14.8f, CL_F_MOUSE }, { 13.8f, 13.4f, CL_F_MOUSE }, { 12.6f, 15.0f, CL_F_RAT },    /* the boiler room */
+			{ 19.0f, 15.4f, CL_F_THROWER },                                         /* up on the ledge */
+			{ 4.4f, 11.6f, CL_F_MOUSE }, { 7.0f, 12.4f, CL_F_RAT }, { 5.0f, 14.0f, CL_F_MOUSE },       /* the coal room: the red key */
+		};
+		m.foes = (int)(sizeof foes / sizeof foes[0]);
+		for (int i = 0; i < m.foes; i++) {
+			struct cl_foe *o = &m.foe[i];
+			*o = (struct cl_foe){ .x = foes[i].x, .y = foes[i].y, .yaw = (float)M_PI, .type = foes[i].type, .hp = cl_foe_kinds[foes[i].type].hp };
 			o->sector = cl_sector_at(&m, o->x, o->y);
 			o->z = m.s[o->sector].floor;
 		}
@@ -206,7 +245,13 @@ struct body {
 	float r, h, step;
 };
 
-static const struct body k_cat = { CL_RADIUS, CL_HEIGHT, CL_STEP }, k_mouse = { CL_MOUSE_R, CL_MOUSE_H, MOUSE_STEP };
+static const struct body k_cat = { CL_RADIUS, CL_HEIGHT, CL_STEP };
+
+static struct body foe_body(const struct cl_foe *o)
+{
+	const struct cl_foe_kind *k = &cl_foe_kinds[o->type];
+	return (struct body){ k->r, k->h, k->step };
+}
 
 /* Can one whose feet are at z go from a through the edge into b? (b < 0: a wall) */
 static bool passable(const struct cl_map *m, int a, int b, float z, const struct body *w)
@@ -317,9 +362,9 @@ static void door_step(const struct cl_map *m, struct cl_sector *s, const struct 
 {
 	float px, py;
 	bool in_the_way = away(s, p->x, p->y, &px, &py) < CL_RADIUS + 0.05f;
-	for (int i = 0; i < m->mice; i++)
-		if (m->mouse[i].state != CL_M_BROKEN)
-			in_the_way |= away(s, m->mouse[i].x, m->mouse[i].y, &px, &py) < CL_MOUSE_R;
+	for (int i = 0; i < m->foes; i++)
+		if (m->foe[i].state != CL_M_BROKEN)
+			in_the_way |= away(s, m->foe[i].x, m->foe[i].y, &px, &py) < cl_foe_kinds[m->foe[i].type].r;
 	if (s->move == CL_RISING && slide(&s->ceil, s->high, DOOR_SPEED * dt)) {
 		s->move = CL_AT_HIGH;
 		s->timer = 0.0f;
@@ -405,29 +450,114 @@ bool cl_sees(const struct cl_map *m, int at, float ax, float ay, float az, float
 	return trace(m, at, ax, ay, az, bx, by, bz, NULL);
 }
 
-int cl_mice_left(const struct cl_map *m)
+int cl_foes_left(const struct cl_map *m)
 {
 	int n = 0;
-	for (int i = 0; i < m->mice; i++)
-		n += m->mouse[i].state != CL_M_BROKEN;
+	for (int i = 0; i < m->foes; i++)
+		n += m->foe[i].state != CL_M_BROKEN;
 	return n;
+}
+
+/* ---- the weapons ----------------------------------------------------------------------------------------------------- */
+
+bool cl_loaded(const struct cl_player *p, int w)
+{
+	return w >= 0 && w < CL_W_N && p->corks >= k_weapon[w].corks && p->bottles >= k_weapon[w].bottles;
+}
+
+bool cl_select(struct cl_player *p, int w)
+{
+	if (w < 0 || w >= CL_W_N || !(p->owned & 1u << w))
+		return false;
+	if (w != p->weapon)
+		p->reload = fmaxf(p->reload, 0.2f);             /* (it takes a moment to get it out) */
+	p->weapon = w;
+	return true;
+}
+
+void cl_cycle(struct cl_player *p, int step)
+{
+	for (int i = 1; i < CL_W_N; i++) {
+		int w = (p->weapon + step * i + CL_W_N * CL_W_N) % CL_W_N;
+		if (p->owned & 1u << w && cl_loaded(p, w)) {
+			cl_select(p, w);
+			return;
+		}
+	}
+}
+
+static unsigned hurt_foe(struct cl_foe *o, int damage)
+{
+	if (o->state == CL_M_BROKEN)
+		return 0;
+	o->hurt = 0.18f;
+	o->hp -= damage;
+	if (o->hp <= 0) {
+		o->hp = 0;
+		o->state = CL_M_BROKEN;
+		return CL_EV_BROKE;
+	}
+	if (o->state == CL_M_IDLE) {
+		o->state = CL_M_CHASE;
+		o->timer = 0.0f;
+	}
+	return 0;
+}
+
+static unsigned hurt_cat(struct cl_player *p, int damage)
+{
+	if (p->health <= 0 || damage <= 0)
+		return 0;
+	p->health = p->health > damage ? p->health - damage : 0;
+	p->hurt = 0.35f;
+	return CL_EV_BITTEN | (p->health ? 0 : CL_EV_DOWN);
+}
+
+static bool shot_add(struct cl_map *m, int kind, int sector, float x, float y, float z, float yaw, float slope, float speed)
+{
+	for (int i = 0; i < CL_SHOTS; i++)
+		if (!m->shot[i].live) {
+			m->shot[i] = (struct cl_shot){ .x = x, .y = y, .z = z, .vx = cosf(yaw) * speed, .vy = sinf(yaw) * speed, .vz = slope * speed,
+			                               .sector = sector, .kind = kind, .live = true };
+			return true;
+		}
+	return false;
+}
+
+/* the claws: the nearest enemy in front, within reach */
+static void swipe(struct cl_map *m, const struct cl_player *p)
+{
+	struct cl_foe *best = NULL;
+	float near = 1e9f, eye = cl_player_eye(p);
+	for (int i = 0; i < m->foes; i++) {
+		struct cl_foe *o = &m->foe[i];
+		float dx = o->x - p->x, dy = o->y - p->y, d = hypotf(dx, dy);
+		if (o->state == CL_M_BROKEN || d >= near || d > CL_RADIUS + cl_foe_kinds[o->type].r + 0.45f || fabsf(o->z - p->z) > 0.6f ||
+		    fabsf(remainderf(atan2f(dy, dx) - p->yaw, 2.0f * (float)M_PI)) > 0.8f ||
+		    !cl_sees(m, p->sector, p->x, p->y, eye, o->x, o->y, o->z + cl_foe_kinds[o->type].h * 0.5f))
+			continue;
+		near = d;
+		best = o;
+	}
+	if (best)
+		hurt_foe(best, 2);                              /* (what it breaks shows in cl_foes_left) */
 }
 
 bool cl_fire(struct cl_map *m, struct cl_player *p)
 {
-	if (p->reload > 0.0f || p->health <= 0)
+	int w = p->weapon;
+	if (p->reload > 0.0f || p->health <= 0 || !cl_loaded(p, w))
 		return false;
-	struct cl_cork *c = NULL;
-	for (int i = 0; i < CL_CORKS && !c; i++)
-		if (!m->cork[i].live)
-			c = &m->cork[i];
-	if (!c)
-		return false;
+	if (w == CL_W_CLAWS) {
+		swipe(m, p);
+		p->reload = k_weapon[w].reload;
+		return true;
+	}
 	float eye = cl_player_eye(p), z = eye - 0.12f, yaw = p->yaw, slope = tanf(p->pitch);
 	float near = 1e9f;
-	for (int i = 0; i < m->mice; i++) {
-		const struct cl_mouse *o = &m->mouse[i];
-		float dx = o->x - p->x, dy = o->y - p->y, d = hypotf(dx, dy), mz = o->z + CL_MOUSE_H * 0.5f;
+	for (int i = 0; i < m->foes; i++) {
+		const struct cl_foe *o = &m->foe[i];
+		float dx = o->x - p->x, dy = o->y - p->y, d = hypotf(dx, dy), mz = o->z + cl_foe_kinds[o->type].h * 0.5f;
 		float off = remainderf(atan2f(dy, dx) - p->yaw, 2.0f * (float)M_PI);
 		if (o->state == CL_M_BROKEN || d < 0.05f || d >= near || fabsf(off) > AIM + 0.15f / d || !cl_sees(m, p->sector, p->x, p->y, eye, o->x, o->y, mz))
 			continue;
@@ -435,53 +565,95 @@ bool cl_fire(struct cl_map *m, struct cl_player *p)
 		yaw = atan2f(dy, dx);
 		slope = (mz - z) / d;
 	}
-	*c = (struct cl_cork){ .x = p->x, .y = p->y, .z = z, .vx = cosf(yaw) * CORK_SPEED, .vy = sinf(yaw) * CORK_SPEED, .vz = slope * CORK_SPEED,
-	                       .sector = p->sector, .live = true };
-	p->reload = CL_RELOAD;
+	bool gone = false;
+	if (w == CL_W_DOUBLE) {
+		static const float spread[6][2] = { { -0.075f, 0.01f }, { -0.045f, -0.025f }, { -0.012f, 0.02f },
+		                                    { 0.012f, -0.02f }, { 0.045f, 0.025f }, { 0.075f, -0.01f } };
+		for (int i = 0; i < 6; i++)
+			gone |= shot_add(m, CL_SHOT_CORK, p->sector, p->x, p->y, z, yaw + spread[i][0], slope + spread[i][1], CORK_SPEED);
+	} else {
+		gone = shot_add(m, w == CL_W_FIZZ ? CL_SHOT_FIZZ : CL_SHOT_CORK, p->sector, p->x, p->y, z, yaw, slope, w == CL_W_FIZZ ? FIZZ_SPEED : CORK_SPEED);
+	}
+	if (!gone)
+		return false;
+	p->corks -= k_weapon[w].corks;
+	p->bottles -= k_weapon[w].bottles;
+	p->reload = k_weapon[w].reload;
 	return true;
 }
 
-static unsigned cork_step(struct cl_map *m, struct cl_cork *c, float dt)
+/* The champagne goes off where it stopped: everything near that the spot can see takes it, the more the nearer - the cat too. */
+static unsigned burst(struct cl_map *m, struct cl_player *p, const struct cl_shot *c)
+{
+	unsigned ev = CL_EV_BURST;
+	int b = 0;
+	for (int i = 1; i < CL_BURSTS; i++)
+		if (m->burst[i].age > m->burst[b].age || !m->burst[i].live)
+			b = i;
+	m->burst[b] = (struct cl_burst){ .x = c->x, .y = c->y, .z = c->z, .live = true };
+	for (int i = 0; i < m->foes; i++) {
+		struct cl_foe *o = &m->foe[i];
+		float d = hypotf(o->x - c->x, o->y - c->y) - cl_foe_kinds[o->type].r;
+		if (o->state == CL_M_BROKEN || d > BURST_R || !cl_sees(m, c->sector, c->x, c->y, c->z, o->x, o->y, o->z + cl_foe_kinds[o->type].h * 0.5f))
+			continue;
+		ev |= hurt_foe(o, d < 0.3f ? BURST_DAMAGE : 1 + (int)((float)(BURST_DAMAGE - 1) * (1.0f - d / BURST_R)));
+	}
+	float d = hypotf(p->x - c->x, p->y - c->y);
+	if (d < BURST_R && cl_sees(m, c->sector, c->x, c->y, c->z, p->x, p->y, p->z + CL_HEIGHT * 0.5f))
+		ev |= hurt_cat(p, (int)(24.0f * (1.0f - d / BURST_R)));
+	return ev;
+}
+
+static unsigned shot_step(struct cl_map *m, struct cl_player *p, struct cl_shot *c, float dt)
 {
 	unsigned ev = 0;
-	int steps = 1 + (int)(CORK_SPEED * dt / 0.1f);
+	float speed = hypotf(c->vx, c->vy);
+	int steps = 1 + (int)(speed * dt / 0.1f);
 	float h = dt / (float)steps;
-	for (int i = 0; i < steps && c->live; i++) {
+	bool stopped = false;
+	for (int i = 0; i < steps && !stopped; i++) {
 		float x = c->x + c->vx * h, y = c->y + c->vy * h, z = c->z + c->vz * h;
 		int at;
 		if (!trace(m, c->sector, c->x, c->y, c->z, x, y, z, &at)) {
-			c->live = false;
+			stopped = true;
 			break;
 		}
 		c->x = x;
 		c->y = y;
 		c->z = z;
 		c->sector = at;
-		for (int k = 0; k < m->mice; k++) {
-			struct cl_mouse *o = &m->mouse[k];
-			if (o->state == CL_M_BROKEN || hypotf(o->x - x, o->y - y) > CL_MOUSE_R + 0.05f || z < o->z - 0.05f || z > o->z + CL_MOUSE_H + 0.05f)
-				continue;
-			c->live = false;
-			o->hurt = 0.18f;
-			if (--o->hp <= 0) {
-				o->state = CL_M_BROKEN;
-				ev |= CL_EV_BROKE;
-			} else if (o->state == CL_M_IDLE) {
-				o->state = CL_M_CHASE;
-				o->timer = 0.0f;
+		if (c->kind == CL_SHOT_NUT) {
+			if (hypotf(p->x - x, p->y - y) < CL_RADIUS && z > p->z && z < p->z + CL_HEIGHT) {
+				stopped = true;
+				ev |= hurt_cat(p, NUT_HURTS);
 			}
-			break;
+			continue;
+		}
+		for (int k = 0; k < m->foes && !stopped; k++) {
+			struct cl_foe *o = &m->foe[k];
+			const struct cl_foe_kind *kind = &cl_foe_kinds[o->type];
+			if (o->state == CL_M_BROKEN || hypotf(o->x - x, o->y - y) > kind->r + 0.05f || z < o->z - 0.05f || z > o->z + kind->h + 0.05f)
+				continue;
+			stopped = true;
+			if (c->kind == CL_SHOT_CORK)
+				ev |= hurt_foe(o, 1);
 		}
 	}
 	c->age += dt;
-	if (c->age > 2.0f)
+	if (stopped || c->age > 3.0f) {
 		c->live = false;
+		if (stopped && c->kind == CL_SHOT_FIZZ)
+			ev |= burst(m, p, c);
+	}
 	return ev;
 }
 
+/* ---- the enemies ----------------------------------------------------------------------------------------------------- */
+
 /* Where to head when the cat is not to be seen: through the first edge of the shortest way of sectors to its own. False: no way (a shut door). */
-static bool way_to(const struct cl_map *m, const struct cl_mouse *o, int goal, float *tx, float *ty)
+static bool way_to(const struct cl_map *m, const struct cl_foe *o, int goal, float *tx, float *ty)
 {
+	const struct body body = foe_body(o);
 	int list[CL_SECTORS], first[CL_SECTORS], n = 1;
 	bool seen[CL_SECTORS] = { false };
 	list[0] = o->sector;
@@ -492,11 +664,11 @@ static bool way_to(const struct cl_map *m, const struct cl_mouse *o, int goal, f
 		float z = i ? s->floor : o->z;
 		for (int k = 0; k < s->n; k++) {
 			int b = s->next[k];
-			if (b < 0 || seen[b] || !passable(m, list[i], b, z, &k_mouse))
+			if (b < 0 || seen[b] || !passable(m, list[i], b, z, &body))
 				continue;
 			int l = (k + 1) % s->n;
 			float ex = s->x[l] - s->x[k], ey = s->y[l] - s->y[k], len = hypotf(ex, ey);
-			if (len < CL_MOUSE_R * 2.0f)
+			if (len < body.r * 2.0f)
 				continue;
 			seen[b] = true;
 			first[n] = i ? first[i] : k;
@@ -516,10 +688,11 @@ static bool way_to(const struct cl_map *m, const struct cl_mouse *o, int goal, f
 	return false;
 }
 
-static void mouse_move(const struct cl_map *m, struct cl_mouse *o, float dx, float dy)
+static void foe_move(const struct cl_map *m, struct cl_foe *o, float dx, float dy)
 {
+	const struct body body = foe_body(o);
 	float x = o->x + dx, y = o->y + dy;
-	push_out(m, o->sector, &x, &y, o->z, &k_mouse);
+	push_out(m, o->sector, &x, &y, o->z, &body);
 	int at = cl_sector_at(m, x, y);
 	if (at < 0)
 		return;
@@ -528,83 +701,130 @@ static void mouse_move(const struct cl_map *m, struct cl_mouse *o, float dx, flo
 	o->sector = at;
 }
 
-static unsigned mouse_step(struct cl_map *m, struct cl_mouse *o, struct cl_player *p, float dt)
+static unsigned foe_step(struct cl_map *m, struct cl_foe *o, struct cl_player *p, float dt)
 {
+	const struct cl_foe_kind *kind = &cl_foe_kinds[o->type];
+	const struct body body = foe_body(o);
 	unsigned ev = 0;
 	o->hurt = fmaxf(0.0f, o->hurt - dt);
 	o->rest = fmaxf(0.0f, o->rest - dt);
 	float floor, ceil;
-	heights(m, o->sector, o->x, o->y, o->z, &k_mouse, &floor, &ceil);
+	heights(m, o->sector, o->x, o->y, o->z, &body, &floor, &ceil);
 	o->z = o->z <= floor + 1e-3f || floor >= o->z - 0.05f ? floor : fmaxf(floor, o->z - 3.0f * dt);
 	if (o->state == CL_M_BROKEN)
 		return 0;
-	float dx = p->x - o->x, dy = p->y - o->y, d = hypotf(dx, dy);
-	bool sees = d < MOUSE_SIGHT && cl_sees(m, o->sector, o->x, o->y, o->z + CL_MOUSE_H * 0.8f, p->x, p->y, p->z + CL_EYE);
-	bool reach = d < CL_RADIUS + CL_MOUSE_R + 0.25f && fabsf(p->z - o->z) < 0.6f;
+	float dx = p->x - o->x, dy = p->y - o->y, d = hypotf(dx, dy), head = o->z + kind->h * 0.8f;
+	bool sees = d < SIGHT && cl_sees(m, o->sector, o->x, o->y, head, p->x, p->y, p->z + CL_EYE);
+	bool reach = d < CL_RADIUS + kind->r + 0.25f && fabsf(p->z - o->z) < 0.6f;
 	if (o->state == CL_M_IDLE) {
 		if (sees) {
 			o->state = CL_M_CHASE;
 			o->timer = 0.0f;
+			o->rest = o->type == CL_F_THROWER ? 0.6f : 0.0f;
 		}
 		return 0;
 	}
-	if (o->state == CL_M_BITE) {
+	if (o->state == CL_M_BITE || o->state == CL_M_THROW) {
+		bool throws = o->state == CL_M_THROW;
 		o->yaw = atan2f(dy, dx);
 		o->timer += dt;
-		if (!o->bitten && o->timer >= MOUSE_REARS) {
-			o->bitten = true;
-			if (reach && p->health > 0) {
-				p->health = p->health > CL_BITE ? p->health - CL_BITE : 0;
-				p->hurt = 0.35f;
-				ev |= CL_EV_BITTEN | (p->health ? 0 : CL_EV_DOWN);
-			}
+		if (!o->struck && o->timer >= (throws ? THROW_REARS : REARS)) {
+			o->struck = true;
+			if (throws && d > 0.1f)
+				shot_add(m, CL_SHOT_NUT, o->sector, o->x, o->y, head, o->yaw, (p->z + CL_EYE - 0.25f - head) / d, NUT_SPEED);
+			else if (!throws && reach)
+				ev |= hurt_cat(p, kind->bite);
 		}
-		if (o->timer >= MOUSE_BITE_LASTS) {
+		if (o->timer >= BITE_LASTS + (throws ? 0.1f : 0.0f)) {
 			o->state = CL_M_CHASE;
 			o->timer = 0.0f;
-			o->rest = MOUSE_RESTS;
+			o->rest = throws ? THROW_RESTS : RESTS;
 		}
 		return ev;
 	}
-	if (reach && sees) {
+	bool range = o->type == CL_F_THROWER && sees && d > THROW_FROM && d < THROW_TO;
+	if ((reach && sees) || range) {
 		o->yaw = atan2f(dy, dx);
+		o->timer = 0.0f;
 		if (o->rest <= 0.0f) {
-			o->state = CL_M_BITE;
-			o->timer = 0.0f;
-			o->bitten = false;
+			o->state = reach ? CL_M_BITE : CL_M_THROW;
+			o->struck = false;
 		}
-		return 0;
+		return 0;                                       /* (it stands its ground) */
 	}
 	o->timer = sees ? 0.0f : o->timer + dt;
 	float tx = p->x, ty = p->y;
-	if (o->timer >= MOUSE_FORGETS || (!sees && o->sector != p->sector && !way_to(m, o, p->sector, &tx, &ty))) {
+	if (o->timer >= FORGETS || (!sees && o->sector != p->sector && !way_to(m, o, p->sector, &tx, &ty))) {
 		o->state = CL_M_IDLE;
 		return 0;
 	}
 	o->yaw = atan2f(ty - o->y, tx - o->x);
 	float ox = o->x, oy = o->y;
-	mouse_move(m, o, cosf(o->yaw) * MOUSE_SPEED * dt, sinf(o->yaw) * MOUSE_SPEED * dt);
+	foe_move(m, o, cosf(o->yaw) * kind->speed * dt, sinf(o->yaw) * kind->speed * dt);
 	o->walk += hypotf(o->x - ox, o->y - oy);
 	return 0;
 }
 
-/* no two bodies in one place: the mice make room for each other and for the cat (the cat is not moved) */
+/* no two bodies in one place: the enemies make room for each other and for the cat (the cat is not moved) */
 static void crowd(struct cl_map *m, const struct cl_player *p)
 {
-	for (int i = 0; i < m->mice; i++) {
-		struct cl_mouse *o = &m->mouse[i];
+	for (int i = 0; i < m->foes; i++) {
+		struct cl_foe *o = &m->foe[i];
 		if (o->state == CL_M_BROKEN)
 			continue;
-		for (int k = -1; k < m->mice; k++) {
-			if (k == i || (k >= 0 && m->mouse[k].state == CL_M_BROKEN) || (k < 0 && fabsf(p->z - o->z) > 0.6f))
+		for (int k = -1; k < m->foes; k++) {
+			if (k == i || (k >= 0 && m->foe[k].state == CL_M_BROKEN) || (k < 0 && fabsf(p->z - o->z) > 0.6f))
 				continue;
-			float dx = o->x - (k < 0 ? p->x : m->mouse[k].x), dy = o->y - (k < 0 ? p->y : m->mouse[k].y), d = hypotf(dx, dy);
-			float room = CL_MOUSE_R + (k < 0 ? CL_RADIUS : CL_MOUSE_R);
+			float dx = o->x - (k < 0 ? p->x : m->foe[k].x), dy = o->y - (k < 0 ? p->y : m->foe[k].y), d = hypotf(dx, dy);
+			float room = cl_foe_kinds[o->type].r + (k < 0 ? CL_RADIUS : cl_foe_kinds[m->foe[k].type].r);
 			if (d < room && d > 1e-4f) {
 				float by = (room - d) * (k < 0 ? 1.0f : 0.5f);
-				mouse_move(m, o, dx / d * by, dy / d * by);
+				foe_move(m, o, dx / d * by, dy / d * by);
 			}
 		}
+	}
+}
+
+/* ---- what lies about ------------------------------------------------------------------------------------------------- */
+
+static bool add(int *have, int more, int most)
+{
+	if (*have >= most)
+		return false;
+	*have = *have + more > most ? most : *have + more;
+	return true;
+}
+
+/* the cat walks over it: false when it has no use for it now, and it stays */
+static unsigned take(struct cl_player *p, const struct cl_item *it)
+{
+	switch (it->kind) {
+	case CL_IT_KEY:
+		p->keys |= 1u << it->key;
+		return it->key == CL_KEY_BRASS ? CL_EV_BRASS : CL_EV_RED;
+	case CL_IT_CHEESE:
+		return add(&p->health, 10, CL_HEALTH) ? CL_EV_CHEESE : 0;
+	case CL_IT_MILK:
+		return add(&p->health, 25, CL_HEALTH) ? CL_EV_MILK : 0;
+	case CL_IT_CORKS:
+		return add(&p->corks, 12, CL_CORKS_MAX) ? CL_EV_CORKS : 0;
+	case CL_IT_BOTTLES:
+		return add(&p->bottles, 3, CL_BOTTLES_MAX) ? CL_EV_BOTTLES : 0;
+	case CL_IT_DOUBLE:
+	case CL_IT_FIZZ: {
+		int w = it->kind == CL_IT_DOUBLE ? CL_W_DOUBLE : CL_W_FIZZ;
+		bool had = p->owned & 1u << w;
+		p->owned |= 1u << w;
+		if (w == CL_W_DOUBLE)
+			add(&p->corks, 8, CL_CORKS_MAX);
+		else
+			add(&p->bottles, 3, CL_BOTTLES_MAX);
+		if (!had)
+			cl_select(p, w);
+		return w == CL_W_DOUBLE ? CL_EV_DOUBLE : CL_EV_FIZZ;
+	}
+	default:
+		return 0;
 	}
 }
 
@@ -622,19 +842,22 @@ unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt)
 	for (int i = 0; i < m->items; i++) {
 		struct cl_item *it = &m->item[i];
 		int at = cl_sector_at(m, it->x, it->y);
-		if (it->taken || at < 0 || hypotf(it->x - p->x, it->y - p->y) > CL_RADIUS + 0.2f || fabsf(p->z - m->s[at].floor) > 0.5f)
+		if (it->taken || at < 0 || p->health <= 0 || hypotf(it->x - p->x, it->y - p->y) > CL_RADIUS + 0.2f || fabsf(p->z - m->s[at].floor) > 0.5f)
 			continue;
-		it->taken = true;
-		p->keys |= 1u << it->key;
-		ev |= it->key == CL_KEY_BRASS ? CL_EV_BRASS : CL_EV_RED;
+		unsigned got = take(p, it);
+		it->taken = got != 0;
+		ev |= got;
 	}
 	p->reload = fmaxf(0.0f, p->reload - dt);
 	p->hurt = fmaxf(0.0f, p->hurt - dt);
-	for (int i = 0; i < CL_CORKS; i++)
-		if (m->cork[i].live)
-			ev |= cork_step(m, &m->cork[i], dt);
-	for (int i = 0; i < m->mice; i++)
-		ev |= mouse_step(m, &m->mouse[i], p, dt);
+	for (int i = 0; i < CL_BURSTS; i++)
+		if (m->burst[i].live && (m->burst[i].age += dt) > 0.35f)
+			m->burst[i].live = false;
+	for (int i = 0; i < CL_SHOTS; i++)
+		if (m->shot[i].live)
+			ev |= shot_step(m, p, &m->shot[i], dt);
+	for (int i = 0; i < m->foes; i++)
+		ev |= foe_step(m, &m->foe[i], p, dt);
 	crowd(m, p);
 	if (!p->won && p->health > 0 && m->s[p->sector].kind == CL_EXIT) {
 		p->won = true;
@@ -680,7 +903,8 @@ int cl_use(struct cl_map *m, const struct cl_player *p)
 
 void cl_player_start(const struct cl_map *m, struct cl_player *p)
 {
-	*p = (struct cl_player){ .x = m->start_x, .y = m->start_y, .yaw = m->start_yaw, .on_ground = true, .health = CL_HEALTH };
+	*p = (struct cl_player){ .x = m->start_x, .y = m->start_y, .yaw = m->start_yaw, .on_ground = true, .health = CL_HEALTH,
+	                         .weapon = CL_W_POPGUN, .owned = 1u << CL_W_CLAWS | 1u << CL_W_POPGUN, .corks = CL_CORKS_START };
 	p->sector = cl_sector_at(m, p->x, p->y);
 	if (p->sector < 0)
 		p->sector = 0;

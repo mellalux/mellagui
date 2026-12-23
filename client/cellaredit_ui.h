@@ -1,0 +1,53 @@
+/* cellaredit_ui.h - the level editor in Tom's Cellar's window: the floor plan seen from above, rooms drawn as rectangles, things and enemies put
+ * on it. The model and the file are cellaredit.h. It draws with wlwin and takes the pointer and the keys; the program plays what it holds. */
+#ifndef MELLAGUI_CELLAREDIT_UI_H
+#define MELLAGUI_CELLAREDIT_UI_H
+
+#include <limits.h>
+#include <stdint.h>
+#include <stdio.h>
+
+#include "cellaredit.h"
+#include "wlwin.h"
+
+#define CED_UNDO 40
+#define CED_BUTTONS 48
+
+enum ced_result { CED_STAY, CED_PLAY, CED_BACK };
+
+struct ced_button {
+	int x, y, w, h, id, value;
+};
+
+struct ced {
+	struct cl_design d;
+	char path[PATH_MAX];            /* the file it is kept in */
+	int number;                     /* level-N.lvl of one's own folder; 0: a file named with --edit */
+	bool dirty, locked;             /* locked: the file could not be read, so it is never written over */
+	int tool, sel;                  /* sel: a room, -1 */
+	int thing, key, foe, from;      /* what the Thing and the Enemy tools put down */
+	float vx, vy, zoom;             /* the metre at the canvas's top left, pixels a metre */
+	int drag, drag_index, edge;
+	double px, py;
+	float ax, ay, bx, by;           /* the drag: where it began and is, in metres */
+	struct cl_design before;        /* as it was when the drag began */
+	struct cl_design *undo[CED_UNDO];
+	int undos;
+	struct ced_button button[CED_BUTTONS];
+	int buttons, hover;
+	char msg[200];
+	bool placed;                    /* the view has been set */
+};
+
+void ced_open(struct ced *e, const char *path);    /* NULL: one's own folder, the first level there (or a new one) */
+void ced_close(struct ced *e);                     /* saved if changed, the undo stack freed */
+bool ced_keep(struct ced *e);                      /* save if changed; false: it could not be */
+void ced_paint(struct ced *e, struct wlwin *w);
+/* button: 272 left, 273 right; wheel: +1 down, -1 up */
+enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, int button);
+void ced_motion(struct ced *e, double px, double py);
+void ced_release(struct ced *e);
+void ced_wheel(struct ced *e, int step);
+enum ced_result ced_keypress(struct ced *e, struct wlwin *w, uint32_t code, bool ctrl);
+
+#endif

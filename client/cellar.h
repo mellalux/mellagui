@@ -150,6 +150,36 @@ struct cl_input {
 	bool jump, run;
 };
 
+/* an enemy of a level as it is laid out; `from`: the easiest skill that has it */
+struct cl_foe_at {
+	float x, y;
+	int type, from;
+};
+
+/* A level made of rectangles that touch (the editor's, cellaredit.h): a room, a door, a lift or the way out. */
+struct cl_room {
+	float x0, y0, x1, y1;           /* metres, all above 0 */
+	float floor, height;            /* the ceiling is `height` over the floor (a lift: over its top) */
+	float top;                      /* a lift: how high it goes */
+	float light;
+	int style;                      /* CL_ST_*: the textures */
+	int kind, key;                  /* CL_PLAIN ...; a door: CL_KEY_* */
+};
+
+enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, CL_ST_EARTH, CL_ST_N };
+
+struct cl_design {
+	int rooms;
+	struct cl_room room[CL_SECTORS];
+	int items;
+	struct cl_item item[CL_ITEMS];
+	int foes;
+	struct cl_foe_at foe[CL_FOES];
+	float start_x, start_y, start_yaw;
+};
+
+void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill);
+
 const struct cl_map *cl_map_cellar(void);                       /* the first level, CL_CAT */
 void cl_map_load(struct cl_map *m, int level, int skill);       /* a level (0 .. CL_LEVELS - 1) as it starts */
 const char *cl_level_name(int level);

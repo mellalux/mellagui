@@ -182,11 +182,11 @@ $(BUILD)/blocks-test: $(BUILD)/tests/blocks_test.o $(BUILD)/client/blocks.o $(BU
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-cellar: $(BUILD)/client/mellagui-cellar.o $(BUILD)/client/cellar.o $(BUILD)/client/cellarview.o $(BUILD)/client/cellarart.o $(BUILD)/client/hopsound.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-cellar: $(BUILD)/client/mellagui-cellar.o $(BUILD)/client/cellar.o $(BUILD)/client/cellarview.o $(BUILD)/client/cellarart.o $(BUILD)/client/cellaredit.o $(BUILD)/client/cellaredit_ui.o $(BUILD)/client/hopsound.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/cellar-test: $(BUILD)/tests/cellar_test.o $(BUILD)/client/cellar.o $(BUILD)/client/cellarview.o $(BUILD)/client/cellarart.o
+$(BUILD)/cellar-test: $(BUILD)/tests/cellar_test.o $(BUILD)/client/cellar.o $(BUILD)/client/cellarview.o $(BUILD)/client/cellarart.o $(BUILD)/client/cellaredit.o
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 

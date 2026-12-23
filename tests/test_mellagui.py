@@ -35080,6 +35080,55 @@ class TestCellar(Base):
         self.assertEqual(p.wait(timeout=5), 0)
 
 
+    def test_the_editor_keeps_and_plays_a_level(self):
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-cellar not built')
+        dump, level = os.path.join(tmp, 'cellaredit.dump'), os.path.join(tmp, 'mine.lvl')
+        for f in (dump, level):
+            if os.path.exists(f):
+                os.unlink(f)
+        env = dict(os.environ, MELLAGUI_CELLAR_DUMP=dump, XDG_CONFIG_HOME=os.path.join(tmp, 'cellar-conf'), MELLAGUI_HOP_PLAYER='none')
+        p = subprocess.Popen([self.EXE, '--edit', level, '--size', '640x400', '--render', '160x100'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.cellar'), 'the window did not appear')
+
+        def wait(**want):
+            end = time.time() + 5.0
+            state = {}
+            while time.time() < end:
+                try:
+                    with open(dump) as f:
+                        state = dict(line.strip().split(' ', 1) for line in f)
+                except OSError:
+                    pass
+                if all(state.get(k) == v for k, v in want.items()):
+                    return
+                time.sleep(0.05)
+            self.fail(state)
+
+        def key(code):
+            ctl.cmd('key %d 1' % code)
+            ctl.cmd('key %d 0' % code)
+
+        wait(edit='1', rooms='3')
+        ctl.cmd('key 29 1')
+        key(31)                                                 # Ctrl+S
+        ctl.cmd('key 29 0')
+        end = time.time() + 5.0
+        while time.time() < end and not os.path.exists(level):
+            time.sleep(0.05)
+        with open(level) as f:
+            self.assertEqual(f.readline(), 'cellar-level 1\n')
+        key(28)                                                 # Enter: play it
+        wait(edit='0', custom='1', state='playing')
+        key(1)                                                  # Esc: pause
+        wait(state='paused')
+        ctl.cmd('key 29 1')
+        key(16)                                                 # Ctrl+Q
+        ctl.cmd('key 29 0')
+        self.assertEqual(p.wait(timeout=5), 0)
+
+
 class TestBlocksEngine(unittest.TestCase):
     """client/blocks.c (the block world: generation, picking, the player's physics, the save file) and client/blocksview.c (its
     picture), through build/blocks-test (no compositor needed)."""

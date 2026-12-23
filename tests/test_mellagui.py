@@ -35060,6 +35060,9 @@ class TestCellar(Base):
         ctl.cmd('key 29 1')                                     # Ctrl shoots a cork
         wait(lambda s: int(s.get('shots', 0)) >= 1)
         ctl.cmd('key 29 0')
+        self.assertLess(int(state()['corks']), 20)
+        tap(2)                                                  # 1: the claws
+        wait(lambda s: s.get('weapon') == '0')
         tap(15)                                                 # Tab: the map
         wait(lambda s: s.get('map') == '1')
         tap(1)                                                  # Esc: pause

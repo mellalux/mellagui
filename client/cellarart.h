@@ -1,22 +1,31 @@
-/* cellarart.h - what stands and lies in Tom's Cellar, painted by the code: the wind-up mice, the cork, and the popgun in the cat's paws. */
+/* cellarart.h - what stands and lies in Tom's Cellar, painted by the code: the wind-up enemies, the things to pick up, what flies, the weapons
+ * in the cat's paws and the cat's face for the panel. */
 #ifndef MELLAGUI_CELLARART_H
 #define MELLAGUI_CELLARART_H
 
 #include <stdint.h>
 
-/* A picture of a mouse is CL_ART_W x CL_ART_H pixels for CL_ART_WIDE x CL_ART_HIGH metres, its wheels at the bottom row.
+#include "cellar.h"
+
+/* A picture is CL_ART_W x CL_ART_H pixels, standing on its bottom row.
  * A pixel is 0 (nothing), 0xFFrrggbb (lit by the room) or 0xFErrggbb (glows: the eyes). */
 #define CL_ART_W 64
 #define CL_ART_H 48
-#define CL_ART_WIDE 0.76f
-#define CL_ART_HIGH 0.57f
 
-/* two of each way of walking, so that the wheels and the key turn; the side view looks to the right */
-enum cl_art { CL_ART_FRONT, CL_ART_FRONT2, CL_ART_SIDE, CL_ART_SIDE2, CL_ART_BACK, CL_ART_BACK2, CL_ART_BITE, CL_ART_BROKEN, CL_ART_CORK, CL_ART_N };
+/* The poses of an enemy: two of each way of walking, so that the wheels and the key turn; the side view looks to the right. BITE is also the
+ * pose of a throw. */
+enum cl_art { CL_ART_FRONT, CL_ART_FRONT2, CL_ART_SIDE, CL_ART_SIDE2, CL_ART_BACK, CL_ART_BACK2, CL_ART_BITE, CL_ART_BROKEN, CL_ART_N };
 
-const uint32_t *cl_art(int what);       /* CL_ART_W x CL_ART_H; the cork fills the whole of it */
+const uint32_t *cl_foe_art(int type, int pose);         /* CL_F_*, CL_ART_* */
+const uint32_t *cl_item_art(int kind);                  /* CL_IT_* (not the key: cellarview.h) */
+const uint32_t *cl_shot_art(int kind);                  /* CL_SHOT_*: it fills the whole picture */
+const uint32_t *cl_burst_art(void);
 
-/* The popgun at the bottom of a w x h picture. bob / bob_k: the cat's gait; kick 1 .. 0 after a shot; no cork in the muzzle while `loading`. */
-void cl_draw_gun(uint32_t *dst, int w, int h, int stride, float bob, float bob_k, float kick, int loading);
+/* The weapon at the bottom of a w x h picture. bob / bob_k: the cat's gait; kick 1 .. 0 after a shot; `loading`: nothing in the muzzle. */
+void cl_draw_gun(uint32_t *dst, int w, int h, int stride, int weapon, float bob, float bob_k, float kick, int loading);
+
+/* the cat's face, size x size at (x, y): how it is by its health */
+enum cl_face { CL_FACE_FINE, CL_FACE_WORRIED, CL_FACE_HIT, CL_FACE_DOWN };
+void cl_draw_face(uint32_t *dst, int w, int h, int stride, int x, int y, int size, int face);
 
 #endif

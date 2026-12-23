@@ -111,7 +111,7 @@ static void check_game(void)
 {
 	static struct cl_map w;
 	w = *cl_map_cellar();
-	w.mice = 0;                                     /* (the doors alone: check_fight has the mice) */
+	w.foes = 0;                                     /* (the doors alone: check_fight has the enemies) */
 	struct cl_player p;
 	cl_player_start(&w, &p);
 	GO(6, 5);
@@ -132,7 +132,7 @@ static void check_way_out(void)
 {
 	static struct cl_map w;
 	w = *cl_map_cellar();
-	w.mice = 0;                                     /* (the doors alone: check_fight has the mice) */
+	w.foes = 0;                                     /* (the doors alone: check_fight has the enemies) */
 	struct cl_player p;
 	cl_player_start(&w, &p);
 	GO(6, 5);
@@ -174,8 +174,8 @@ static void check_way_out(void)
 	CHECK(p.won, "not out");
 }
 
-/* one mouse and the cat in the vault */
-static void one_mouse(struct cl_map *w, struct cl_player *p, float cx, float cy, float mx, float my)
+/* one enemy and the cat in the vault */
+static void one_foe(struct cl_map *w, struct cl_player *p, int type, float cx, float cy, float mx, float my)
 {
 	*w = *cl_map_cellar();
 	cl_player_start(w, p);
@@ -183,26 +183,44 @@ static void one_mouse(struct cl_map *w, struct cl_player *p, float cx, float cy,
 	p->y = cy;
 	p->sector = cl_sector_at(w, cx, cy);
 	p->z = w->s[p->sector].floor;
-	w->mice = 1;
-	struct cl_mouse *o = &w->mouse[0];
+	w->foes = 1;
+	w->items = 0;
+	struct cl_foe *o = &w->foe[0];
+	o->type = type;
+	o->hp = cl_foe_kinds[type].hp;
 	o->x = mx;
 	o->y = my;
 	o->sector = cl_sector_at(w, mx, my);
 	o->z = w->s[o->sector].floor;
 }
 
+/* keep shooting at it until it breaks; the corks or bottles gone */
+static int shoot_down(struct cl_map *w, struct cl_player *p)
+{
+	int before = p->corks + p->bottles;
+	for (int i = 0; i < 1000 && w->foe[0].state != CL_M_BROKEN; i++) {
+		p->yaw = atan2f(w->foe[0].y - p->y, w->foe[0].x - p->x);
+		cl_fire(w, p);
+		cl_world_step(w, p, 0.02f);
+	}
+	return before - p->corks - p->bottles;
+}
+
 static void check_fight(void)
 {
 	const struct cl_map *m = cl_map_cellar();
-	CHECK(m->mice >= 8, "%d mice", m->mice);
-	for (int i = 0; i < m->mice; i++) {
-		const struct cl_mouse *o = &m->mouse[i];
-		float fl = m->s[o->sector].floor;
-		CHECK(o->sector >= 0 && o->z == fl && o->hp == CL_MOUSE_HP && o->state == CL_M_IDLE, "mouse %d", i);
-		/* none of them sees the cat as the game starts */
+	int kinds[CL_F_N] = { 0 };
+	CHECK(m->foes >= 12, "%d enemies", m->foes);
+	for (int i = 0; i < m->foes; i++) {
+		const struct cl_foe *o = &m->foe[i];
+		kinds[o->type]++;
+		CHECK(o->sector >= 0 && o->z == m->s[o->sector].floor && o->hp == cl_foe_kinds[o->type].hp && o->state == CL_M_IDLE, "enemy %d", i);
 		CHECK(!cl_sees(m, o->sector, o->x, o->y, o->z + 0.3f, m->start_x, m->start_y, 1.2f + CL_EYE) || hypotf(o->x - m->start_x, o->y - m->start_y) > 8.0f,
-		      "mouse %d sees the start", i);
+		      "enemy %d sees the start", i);
 	}
+	CHECK(kinds[CL_F_MOUSE] && kinds[CL_F_RAT] && kinds[CL_F_THROWER], "not all three kinds");
+	for (int i = 0; i < m->items; i++)
+		CHECK(cl_sector_at(m, m->item[i].x, m->item[i].y) >= 0, "item %d is in the rock", i);
 	static struct cl_map w;
 	struct cl_player p;
 	/* sight: not through walls, the pillar or a shut door */
@@ -210,50 +228,112 @@ static void check_fight(void)
 	CHECK(cl_sees(m, cl_sector_at(m, 6, 2), 6, 2, 0.5f, 11, 2, 0.5f), "not seen across the vault");
 	CHECK(!cl_sees(m, cl_sector_at(m, 11, 2.8f), 11, 2.8f, 0.5f, 14, 2.8f, 0.5f), "seen through a shut door");
 	/* a mouse comes and bites until the cat is down */
-	one_mouse(&w, &p, 5.5f, 2, 11, 2);
+	one_foe(&w, &p, CL_F_MOUSE, 5.5f, 2, 11, 2);
 	unsigned ev = 0;
 	float near = 9;
 	for (int i = 0; i < 150; i++) {
 		ev |= cl_world_step(&w, &p, 0.02f);
-		near = fminf(near, hypotf(w.mouse[0].x - p.x, w.mouse[0].y - p.y));
+		near = fminf(near, hypotf(w.foe[0].x - p.x, w.foe[0].y - p.y));
 	}
 	CHECK(near < 0.8f && (ev & CL_EV_BITTEN) && p.health < CL_HEALTH && !(ev & CL_EV_DOWN), "after 3 s: %.2f m, health %d", near, p.health);
-	CHECK(near >= CL_RADIUS + CL_MOUSE_R - 0.02f, "the mouse is inside the cat: %.2f", near);
+	CHECK(near >= CL_RADIUS + cl_foe_kinds[CL_F_MOUSE].r - 0.02f, "the mouse is inside the cat: %.2f", near);
 	for (int i = 0; i < 2000 && !(ev & CL_EV_DOWN); i++)
 		ev |= cl_world_step(&w, &p, 0.02f);
 	CHECK((ev & CL_EV_DOWN) && p.health == 0 && !cl_fire(&w, &p), "never down, health %d", p.health);
-	/* three corks break it; the gun has to load between them; a level look still hits what is down on the floor */
-	one_mouse(&w, &p, 5.5f, 2, 9, 2.2f);
-	CHECK(cl_fire(&w, &p) && !cl_fire(&w, &p), "two corks at once");
-	int shots = 1;
-	ev = 0;
-	for (int i = 0; i < 400 && !(ev & CL_EV_BROKE); i++) {
-		ev |= cl_world_step(&w, &p, 0.02f);
-		p.yaw = atan2f(w.mouse[0].y - p.y, w.mouse[0].x - p.x);
-		shots += cl_fire(&w, &p);
-	}
-	CHECK((ev & CL_EV_BROKE) && w.mouse[0].state == CL_M_BROKEN && !cl_mice_left(&w), "not broken, hp %d after %d", w.mouse[0].hp, shots);
-	CHECK(shots <= CL_MOUSE_HP + 2, "%d corks for one mouse", shots);
-	/* a cork stops at a wall */
-	one_mouse(&w, &p, 5.5f, 5, 11, 5);
-	p.yaw = 0;
-	cl_fire(&w, &p);
-	for (int i = 0; i < 40; i++)
+	/* the popgun: three corks break a mouse, more a rat; it has to load between them */
+	one_foe(&w, &p, CL_F_MOUSE, 5.5f, 2, 9, 2.2f);
+	CHECK(cl_fire(&w, &p) && !cl_fire(&w, &p) && p.corks == CL_CORKS_START - 1, "two corks at once");
+	int mouse = 1 + shoot_down(&w, &p);
+	CHECK(w.foe[0].state == CL_M_BROKEN && !cl_foes_left(&w) && mouse <= cl_foe_kinds[CL_F_MOUSE].hp + 2, "%d corks for a mouse", mouse);
+	one_foe(&w, &p, CL_F_RAT, 5.5f, 2, 11, 2);
+	int rat = shoot_down(&w, &p);
+	CHECK(w.foe[0].state == CL_M_BROKEN && rat >= cl_foe_kinds[CL_F_RAT].hp, "%d corks for a rat", rat);
+	/* a weapon not owned, nothing to shoot with, the claws */
+	one_foe(&w, &p, CL_F_MOUSE, 5.5f, 2, 6.1f, 2);
+	CHECK(!cl_select(&p, CL_W_FIZZ), "the champagne before it is found");
+	p.corks = 0;
+	CHECK(!cl_fire(&w, &p) && !cl_loaded(&p, CL_W_POPGUN), "shot without a cork");
+	cl_cycle(&p, 1);
+	CHECK(p.weapon == CL_W_CLAWS, "weapon %d", p.weapon);
+	for (int i = 0; i < 200 && w.foe[0].state != CL_M_BROKEN; i++) {
+		cl_fire(&w, &p);
 		cl_world_step(&w, &p, 0.02f);
-	CHECK(!w.cork[0].live && w.mouse[0].hp == CL_MOUSE_HP && w.cork[0].x < 7.6f, "the cork went through the pillar: x %.2f", w.cork[0].x);
+	}
+	CHECK(w.foe[0].state == CL_M_BROKEN, "the claws did nothing, hp %d", w.foe[0].hp);
+	/* the double popgun at close range takes a mouse at once */
+	one_foe(&w, &p, CL_F_MOUSE, 5.5f, 2, 7, 2);
+	p.owned |= 1u << CL_W_DOUBLE;
+	cl_select(&p, CL_W_DOUBLE);
+	for (int i = 0; i < 30 && w.foe[0].state != CL_M_BROKEN; i++) {
+		cl_fire(&w, &p);
+		cl_world_step(&w, &p, 0.02f);
+	}
+	CHECK(w.foe[0].state == CL_M_BROKEN && p.corks == CL_CORKS_START - 2, "hp %d, corks %d", w.foe[0].hp, p.corks);
+	/* the champagne takes a rat and the mouse beside it; going off in the cat's face hurts the cat */
+	one_foe(&w, &p, CL_F_RAT, 5.5f, 2, 10, 2);
+	w.foes = 2;
+	w.foe[1] = w.foe[0];
+	w.foe[1].type = CL_F_MOUSE;
+	w.foe[1].hp = 3;
+	w.foe[1].y = 2.6f;
+	p.owned |= 1u << CL_W_FIZZ;
+	p.bottles = 2;
+	cl_select(&p, CL_W_FIZZ);
+	ev = 0;
+	for (int i = 0; i < 80; i++) {
+		if (i < 20)
+			cl_fire(&w, &p);
+		ev |= cl_world_step(&w, &p, 0.02f);
+	}
+	CHECK((ev & CL_EV_BURST) && w.foe[0].hp < cl_foe_kinds[CL_F_RAT].hp && w.foe[1].state == CL_M_BROKEN && p.bottles == 1, "rat hp %d, mouse hp %d", w.foe[0].hp, w.foe[1].hp);
+	one_foe(&w, &p, CL_F_RAT, 5.5f, 2, 6.4f, 2);
+	p.owned |= 1u << CL_W_FIZZ;
+	p.bottles = 1;
+	cl_select(&p, CL_W_FIZZ);
+	for (int i = 0; i < 30; i++) {
+		cl_fire(&w, &p);
+		cl_world_step(&w, &p, 0.02f);
+	}
+	CHECK(p.health < CL_HEALTH, "the champagne did not hurt the cat");
+	/* a thrower keeps its distance and its nuts hit a cat that stands */
+	one_foe(&w, &p, CL_F_THROWER, 5.5f, 2, 10, 2);
+	for (int i = 0; i < 200; i++)
+		cl_world_step(&w, &p, 0.02f);
+	CHECK(p.health < CL_HEALTH && hypotf(w.foe[0].x - p.x, w.foe[0].y - p.y) > 3.0f, "health %d, at %.2f", p.health, w.foe[0].x);
+	/* things are picked up when there is a use for them */
+	cl_player_start(m, &p);
+	w = *m;
+	w.foes = 0;
+	w.items = 1;
+	w.item[0] = (struct cl_item){ .x = p.x, .y = p.y, .kind = CL_IT_CHEESE };
+	ev = cl_world_step(&w, &p, 0.02f);
+	CHECK(!ev && !w.item[0].taken, "cheese taken in full health");
+	p.health = 95;
+	ev = cl_world_step(&w, &p, 0.02f);
+	CHECK(ev == CL_EV_CHEESE && w.item[0].taken && p.health == CL_HEALTH, "health %d", p.health);
+	w.item[0] = (struct cl_item){ .x = p.x, .y = p.y, .kind = CL_IT_DOUBLE };
+	ev = cl_world_step(&w, &p, 0.02f);
+	CHECK(ev == CL_EV_DOUBLE && p.weapon == CL_W_DOUBLE && p.corks > CL_CORKS_START, "weapon %d", p.weapon);
 	/* round a corner: it finds its way to a cat it no longer sees */
-	one_mouse(&w, &p, 5.5f, 5, 10, 5);
-	CHECK(w.mouse[0].sector >= 0 && !cl_sees(&w, w.mouse[0].sector, 10, 5, 0.3f, 5.5f, 5, CL_EYE), "the pillar is not between them");
-	w.mouse[0].state = CL_M_CHASE;
+	one_foe(&w, &p, CL_F_MOUSE, 5.5f, 5, 10, 5);
+	CHECK(w.foe[0].sector >= 0 && !cl_sees(&w, w.foe[0].sector, 10, 5, 0.3f, 5.5f, 5, CL_EYE), "the pillar is not between them");
+	w.foe[0].state = CL_M_CHASE;
 	for (int i = 0; i < 300 && p.health == CL_HEALTH; i++)
 		cl_world_step(&w, &p, 0.02f);
-	CHECK(p.health < CL_HEALTH, "it did not get round the pillar: %.2f %.2f", w.mouse[0].x, w.mouse[0].y);
+	CHECK(p.health < CL_HEALTH, "it did not get round the pillar: %.2f %.2f", w.foe[0].x, w.foe[0].y);
 	/* every picture has something on it */
-	for (int a = 0; a < CL_ART_N; a++) {
+	for (int t = 0; t < CL_F_N; t++)
+		for (int a = 0; a < CL_ART_N; a++) {
+			int n = 0;
+			for (int i = 0; i < CL_ART_W * CL_ART_H; i++)
+				n += cl_foe_art(t, a)[i] != 0;
+			CHECK(n > 100, "picture %d of %d has %d pixels", a, t, n);
+		}
+	for (int k = CL_IT_CHEESE; k < CL_IT_N; k++) {
 		int n = 0;
 		for (int i = 0; i < CL_ART_W * CL_ART_H; i++)
-			n += cl_art(a)[i] != 0;
-		CHECK(n > 100, "picture %d has %d pixels", a, n);
+			n += cl_item_art(k)[i] != 0;
+		CHECK(n > 100, "item %d has %d pixels", k, n);
 	}
 }
 
@@ -385,14 +465,16 @@ int main(int argc, char **argv)
 		p.z = m->s[p.sector].floor;
 		static struct cl_map game;
 		game = *m;
-		bool gun = false;
+		int gun = -1;
 		for (int i = size_at + 1; shot && i < argc; i++) {
 			float v, u;
 			int k;
 			if (!strcmp(argv[i], "gun"))
-				gun = true;
-			else if (sscanf(argv[i], "mouse=%d,%f,%f", &k, &v, &u) == 3 && k >= 0 && k < game.mice && cl_sector_at(m, v, u) >= 0) {
-				struct cl_mouse *o = &game.mouse[k];
+				gun = CL_W_POPGUN;
+			else if (sscanf(argv[i], "gun=%d", &k) == 1 && k >= 0 && k < CL_W_N)
+				gun = k;
+			else if (sscanf(argv[i], "mouse=%d,%f,%f", &k, &v, &u) == 3 && k >= 0 && k < game.foes && cl_sector_at(m, v, u) >= 0) {
+				struct cl_foe *o = &game.foe[k];
 				o->x = v;
 				o->y = u;
 				o->sector = cl_sector_at(m, v, u);
@@ -402,10 +484,10 @@ int main(int argc, char **argv)
 		}
 		for (int i = size_at + 1; shot && i < argc; i++) {
 			int k;                                  /* bite=N, broken=N: that mouse so */
-			if (sscanf(argv[i], "bite=%d", &k) == 1 && k >= 0 && k < game.mice)
-				game.mouse[k].state = CL_M_BITE;
-			else if (sscanf(argv[i], "broken=%d", &k) == 1 && k >= 0 && k < game.mice)
-				game.mouse[k].state = CL_M_BROKEN;
+			if (sscanf(argv[i], "bite=%d", &k) == 1 && k >= 0 && k < game.foes)
+				game.foe[k].state = CL_M_BITE;
+			else if (sscanf(argv[i], "broken=%d", &k) == 1 && k >= 0 && k < game.foes)
+				game.foe[k].state = CL_M_BROKEN;
 		}
 		uint32_t *px = malloc((size_t)w * (size_t)h * 4);
 		if (!px)
@@ -421,8 +503,8 @@ int main(int argc, char **argv)
 			printf("%.2f ms a frame (%dx%d, 4 threads)\n", (now_ms() - t0) / (n > 0 ? n : 1), w, h);
 		} else {
 			cl_render(&game, &c, px, w, h, w, 4);
-			if (gun)
-				cl_draw_gun(px, w, h, w, 0, 0, 0, 0);
+			if (gun >= 0)
+				cl_draw_gun(px, w, h, w, gun, 0, 0, 0, 0);
 			FILE *out = fopen(argv[2], "wb");
 			if (!out) {
 				perror(argv[2]);

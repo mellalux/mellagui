@@ -17,6 +17,10 @@
  * last such report; then it is as it was before. A card says that it was switched on, or that it could
  * not be.
  *
+ * With `mail=ADDRESS` a mail with a picture is sent (`mellagui-mail --alert`, $MELLAGUI_CCTV_MAIL_BIN) when the camera reports a PERSON or somebody comes along
+ * the path. It waits CCTV_MAIL_WAIT_MS ($MELLAGUI_CCTV_MAIL_WAIT_MS) and is not sent when in that time somebody known was named, or somebody only LEFT along
+ * the path; at most one in CCTV_MAIL_EVERY_MS. A card says when it could not be sent.
+ *
  * A camera can have a PATH (cctvpath.h), kept as `path=X1,Y1,...,X4,Y4`, with actions of its own for each way along it: `leave` / `arrive` (a card),
  * `leave-sound=S` / `arrive-sound=S` and `leave-scene=ID` / `arrive-scene=ID`. While one of them is wanted the watcher watches the camera's small stream
  * all the time (it does not wait for the camera's alarms); the same way is acted on at most once in CCTV_WAY_EVERY_MS.
@@ -40,6 +44,8 @@
 #define CCTV_QUIET_MS 120000
 #define CCTV_SCENES_MAX 10
 #define CCTV_WAY_EVERY_MS 20000
+#define CCTV_MAIL_WAIT_MS 25000         /* a mail waits this long for the faces to say it is somebody known */
+#define CCTV_MAIL_EVERY_MS 300000       /* at most one mail in five minutes for a camera */
 
 #define CCTV_STRANGER CCTV_WAYS         /* in side[]: a face that nobody known has (it has no scene) */
 #define CCTV_SIDES (CCTV_WAYS + 1)
@@ -56,6 +62,7 @@ struct cctv_want {
     bool notify, record;
     bool lamp;                          /* the camera's lamp for a person at night */
     char sound[40];                     /* "" = none */
+    char mail[128];                     /* where a mail with a picture goes, "" = none */
     char scene[40], after[40];          /* smart home scenes (their ids), "" = none */
 };
 
@@ -73,7 +80,7 @@ static inline bool cctv_path_wanted(const struct cctv_want *w)
 /* Is anything at all wanted? */
 static inline bool cctv_wanted(const struct cctv_want *w)
 {
-    return w->notify || w->record || w->lamp || w->sound[0] || w->scene[0] || w->after[0] || cctv_path_wanted(w);
+    return w->notify || w->record || w->lamp || w->mail[0] || w->sound[0] || w->scene[0] || w->after[0] || cctv_path_wanted(w);
 }
 
 struct cctv_scene {

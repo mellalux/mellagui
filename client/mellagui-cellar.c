@@ -196,7 +196,7 @@ static void level_start(struct app *a)
 static void play(struct app *a)
 {
 	if (a->seconds == 0.0f)
-		say(a, a->custom ? "Your level" : cl_level_name(a->level));
+		say(a, a->custom ? a->ed.d.name[0] ? a->ed.d.name : "Your level" : cl_level_name(a->level));
 	a->jingle_ms = 0;
 	a->playing = a->started = true;
 	sound_state(a);
@@ -476,7 +476,7 @@ static void paint_card(struct app *a)
 		snprintf(line, sizeof line, "%s %d of %d enemies broken, %d:%02d.", done ? "On to the next." : a->pl.won ? "Tom is out." : "They were too many.",
 		         a->map.foes - cl_foes_left(&a->map), a->map.foes, (int)a->seconds / 60, (int)a->seconds % 60);
 	else if (a->custom)
-		snprintf(line, sizeof line, "A level of your own. %s.", k_skill_names[a->skill]);
+		snprintf(line, sizeof line, "%s. %s.", a->ed.d.name[0] ? a->ed.d.name : "A level of your own", k_skill_names[a->skill]);
 	else
 		snprintf(line, sizeof line, "Level %d of %d: %s. %s.", a->level + 1, CL_LEVELS, cl_level_name(a->level), k_skill_names[a->skill]);
 	wlwin_text(w, tx, ty, line, 1, lm_theme.text, tw);
@@ -524,6 +524,12 @@ static void write_dump(const struct app *a)
 	}
 	fclose(f);
 	rename(tmp, g_dump);
+}
+
+static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver)
+{
+	struct app *a = w->data;
+	wlclip_global(&a->ed.clip, w, name, iface, ver);       /* (the clipboard, for the name of a level) */
 }
 
 static void paint(struct wlwin *w)
@@ -660,10 +666,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 	uint32_t code = args[2].u;
 	bool down = args[3].u != 0, held = down && a->playing;
 	if (a->editing) {
-		if (down && (w->mods & LM_MOD_CTRL) && code == K_Q)
+		if (down && (w->mods & LM_MOD_CTRL) && code == K_Q && !a->ed.naming)
 			w->running = false;
 		else if (down)
-			editor_did(a, ced_keypress(&a->ed, w, code, (w->mods & LM_MOD_CTRL) != 0));
+			editor_did(a, ced_keypress(&a->ed, w, code));
 		w->redraw = true;
 		return;
 	}
@@ -845,9 +851,10 @@ int main(int argc, char **argv)
 	/* (level_start takes what the cat carries from a->entry) */
 	level_start(&a);
 
-	static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .lock = lock_event, .relative = relative_event };
+	static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .lock = lock_event, .relative = relative_event, .global = global_event };
 	if (wlwin_connect(&a.win, "mellagui-cellar", &ops, &a) < 0)
 		return 1;
+	wlclip_attach(&a.ed.clip, &a.win);
 	if (wlwin_open(&a.win, "Tom's Cellar", "mellagui.cellar", win_w, win_h, 480, 320) < 0)
 		return 1;
 	if (edit)

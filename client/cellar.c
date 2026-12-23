@@ -364,9 +364,14 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 	for (int i = 0; i < n; i++) {
 		const struct cl_room *r = &d->room[i];
 		const int *t = style[r->style >= 0 && r->style < CL_ST_N ? r->style : 0];
+		int corners = r->n < 0 ? 0 : r->n > CL_ROOM_CORNERS ? CL_ROOM_CORNERS : r->n;
 		sp[i] = (struct spec){ .floor = r->floor, .ceil = (r->kind == CL_LIFT ? r->top : r->floor) + r->height, .light = r->light, .wall = t[0],
-		                       .floor_tex = t[1], .ceil_tex = t[2], .pt = { { r->x0, r->y0 }, { r->x1, r->y0 }, { r->x1, r->y1 }, { r->x0, r->y1 } },
+		                       .floor_tex = t[1], .ceil_tex = t[2],
 		                       .kind = r->kind, .key = r->kind == CL_DOOR ? r->key : CL_KEY_NONE, .top = r->top };
+		for (int k = 0; k < corners; k++) {
+			sp[i].pt[k][0] = r->x[k];
+			sp[i].pt[k][1] = r->y[k];
+		}
 	}
 	map_begin(m, sp, n, 0, skill, d->start_x, d->start_y, d->start_yaw);
 	map_fill(m, d->item, d->items, d->foe, d->foes);

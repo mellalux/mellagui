@@ -156,9 +156,13 @@ struct cl_foe_at {
 	int type, from;
 };
 
-/* A level made of rectangles that touch (the editor's, cellaredit.h): a room, a door, a lift or the way out. */
+/* A level made of rooms (plain polygons) that touch (the editor's, cellaredit.h): a room, a door, a lift or the way out. */
+#define CL_ROOM_CORNERS 12
+#define CL_NAME 32
+
 struct cl_room {
-	float x0, y0, x1, y1;           /* metres, all above 0 */
+	int n;                          /* corners, 3 or more; in order round the room, the walls not crossing */
+	float x[CL_ROOM_CORNERS], y[CL_ROOM_CORNERS];   /* metres, all above 0 */
 	float floor, height;            /* the ceiling is `height` over the floor (a lift: over its top) */
 	float top;                      /* a lift: how high it goes */
 	float light;
@@ -169,6 +173,7 @@ struct cl_room {
 enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, CL_ST_EARTH, CL_ST_N };
 
 struct cl_design {
+	char name[CL_NAME];             /* "" none */
 	int rooms;
 	struct cl_room room[CL_SECTORS];
 	int items;

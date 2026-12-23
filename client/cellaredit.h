@@ -10,10 +10,16 @@
 #define CE_GRID 0.5f            /* rooms sit on this grid */
 #define CE_FAR 60.0f            /* and within 0.5 .. this, both ways */
 
+/* the four corners of a rectangle; the smallest rectangle round a room */
+void ce_rect(struct cl_room *r, float x0, float y0, float x1, float y1);
+void ce_bounds(const struct cl_room *r, float *x0, float *y0, float *x1, float *y1);
+/* do the walls cross or touch anywhere but at their corners, or is there hardly any floor? */
+bool ce_room_bad(const struct cl_room *r);
+
 /* a level to start from: one room, the way out behind a door, one mouse */
 void ce_new(struct cl_design *d);
 
-/* The file: "cellar-level 1", then a line each for the start, the rooms, the things and the enemies. ce_load refuses anything out of range and says
+/* The file: "cellar-level 1", then a line each for the name, the start, the rooms ("room": a rectangle, "poly": any other), the things and the enemies. ce_load refuses anything out of range and says
  * what (false); `d` is then not touched. ce_save writes a new file and renames it over the old one. */
 bool ce_parse(struct cl_design *d, const char *text, char *err, size_t n_err);
 int ce_print(const struct cl_design *d, char *out, size_t n);     /* bytes, or -1: no room */

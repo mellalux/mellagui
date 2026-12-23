@@ -8,6 +8,7 @@
 #include <stdio.h>
 
 #include "cellaredit.h"
+#include "wlclip.h"
 #include "wlwin.h"
 
 #define CED_UNDO 40
@@ -31,8 +32,14 @@ struct ced {
 	double px, py;
 	float ax, ay, bx, by;           /* the drag: where it began and is, in metres */
 	struct cl_design before;        /* as it was when the drag began */
-	struct cl_design *undo[CED_UNDO];
-	int undos;
+	struct cl_design *undo[CED_UNDO], *redo[CED_UNDO];
+	int undos, redos;
+	int corner;                     /* the corner dragged, or the first of the edge's two */
+	bool joined;                    /* Shift: the corners of other rooms at the same spot go along */
+	bool naming;                    /* the name is being typed */
+	bool sure;                      /* "Delete level" was pressed once */
+	char name[CL_NAME];
+	struct wlclip clip;             /* the program attaches it */
 	struct ced_button button[CED_BUTTONS];
 	int buttons, hover;
 	char msg[200];
@@ -48,6 +55,6 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 void ced_motion(struct ced *e, double px, double py);
 void ced_release(struct ced *e);
 void ced_wheel(struct ced *e, int step);
-enum ced_result ced_keypress(struct ced *e, struct wlwin *w, uint32_t code, bool ctrl);
+enum ced_result ced_keypress(struct ced *e, struct wlwin *w, uint32_t code);
 
 #endif

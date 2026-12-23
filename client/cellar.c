@@ -230,12 +230,7 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 	}
 }
 
-/* what lies and stands in a level; `from` of an enemy: the easiest skill that has it */
-struct foe_at {
-	float x, y;
-	int type, from;
-};
-
+/* what lies and stands in a level */
 static const struct cl_item k_cellar_items[] = {
 	{ .x = 18.8f, .y = 15.0f, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },     /* up on the ledge in the boiler room */
 	{ .x = 6.0f, .y = 13.8f, .kind = CL_IT_KEY, .key = CL_KEY_RED },        /* on the coal heap */
@@ -251,7 +246,7 @@ static const struct cl_item k_cellar_items[] = {
 	{ .x = 18.0f, .y = 1.2f, .kind = CL_IT_MILK }, { .x = 15.4f, .y = 15.4f, .kind = CL_IT_MILK },
 };
 
-static const struct foe_at k_cellar_foes[] = {
+static const struct cl_foe_at k_cellar_foes[] = {
 	{ 10.5f, 2.2f, CL_F_MOUSE, 0 }, { 11.0f, 7.8f, CL_F_MOUSE, 0 },         /* the vault, round the corner from the stairs */
 	{ 11.8f, 5.0f, CL_F_THROWER, 1 },
 	{ 16.0f, 1.6f, CL_F_MOUSE, 0 }, { 17.6f, 4.4f, CL_F_MOUSE, 0 }, { 18.6f, 2.6f, CL_F_THROWER, 0 },   /* the wine cellar */
@@ -273,7 +268,7 @@ static const struct cl_item k_vaults_items[] = {
 	{ .x = 7.8f, .y = 0.8f, .kind = CL_IT_MILK }, { .x = 13.0f, .y = 2.0f, .kind = CL_IT_MILK },
 };
 
-static const struct foe_at k_vaults_foes[] = {
+static const struct cl_foe_at k_vaults_foes[] = {
 	{ 8.0f, 6.0f, CL_F_MOUSE, 0 }, { 8.0f, 10.0f, CL_F_MOUSE, 0 }, { 7.0f, 8.0f, CL_F_MOUSE, 2 },       /* the hall */
 	{ 9.0f, 1.0f, CL_F_THROWER, 0 }, { 4.0f, 1.2f, CL_F_MOUSE, 0 }, { 10.4f, 1.4f, CL_F_RAT, 2 },       /* the north racks */
 	{ 4.0f, 15.0f, CL_F_RAT, 0 }, { 8.6f, 15.4f, CL_F_MOUSE, 0 }, { 8.0f, 17.0f, CL_F_THROWER, 2 },     /* the south room */
@@ -293,7 +288,7 @@ static const struct cl_item k_works_items[] = {
 	{ .x = 1.6f, .y = 8.6f, .kind = CL_IT_MILK }, { .x = 12.0f, .y = 12.4f, .kind = CL_IT_MILK },
 };
 
-static const struct foe_at k_works_foes[] = {
+static const struct cl_foe_at k_works_foes[] = {
 	{ 11.0f, 3.0f, CL_F_MOUSE, 0 }, { 11.0f, 6.0f, CL_F_MOUSE, 0 }, { 14.0f, 2.0f, CL_F_THROWER, 0 },
 	{ 14.0f, 6.0f, CL_F_RAT, 0 }, { 13.0f, 4.0f, CL_F_MOUSE, 1 }, { 15.0f, 4.0f, CL_F_MOUSE, 2 }, { 10.0f, 7.0f, CL_F_RAT, 2 },    /* the hall */
 	{ 19.0f, 2.6f, CL_F_THROWER, 0 }, { 19.0f, 6.0f, CL_F_THROWER, 1 },                                  /* the catwalk */
@@ -309,7 +304,7 @@ static const struct {
 	const char *name;
 	const struct spec *spec;
 	const struct cl_item *items;
-	const struct foe_at *foes;
+	const struct cl_foe_at *foes;
 	int n, n_items, n_foes;
 	float x, y, yaw;
 } k_levels[CL_LEVELS] = {
@@ -323,23 +318,13 @@ const char *cl_level_name(int level)
 	return k_levels[level >= 0 && level < CL_LEVELS ? level : 0].name;
 }
 
-void cl_map_load(struct cl_map *m, int level, int skill)
+static void map_fill(struct cl_map *m, const struct cl_item *items, int n_items, const struct cl_foe_at *foes, int n_foes)
 {
-	level = level >= 0 && level < CL_LEVELS ? level : 0;
-	skill = skill >= 0 && skill < CL_SKILLS ? skill : CL_CAT;
-	memset(m, 0, sizeof *m);
-	map_build(m, k_levels[level].spec, k_levels[level].n);
-	m->level = level;
-	m->skill = skill;
-	m->start_x = k_levels[level].x;
-	m->start_y = k_levels[level].y;
-	m->start_yaw = k_levels[level].yaw;
-	m->items = k_levels[level].n_items;
-	for (int i = 0; i < m->items; i++)
-		m->item[i] = k_levels[level].items[i];
-	for (int i = 0; i < k_levels[level].n_foes && m->foes < CL_FOES; i++) {
-		const struct foe_at *f = &k_levels[level].foes[i];
-		if (f->from > skill)
+	for (int i = 0; i < n_items && m->items < CL_ITEMS; i++)
+		m->item[m->items++] = items[i];
+	for (int i = 0; i < n_foes && m->foes < CL_FOES; i++) {
+		const struct cl_foe_at *f = &foes[i];
+		if (f->from > m->skill || f->type < 0 || f->type >= CL_F_N)
 			continue;
 		struct cl_foe *o = &m->foe[m->foes++];
 		*o = (struct cl_foe){ .x = f->x, .y = f->y, .yaw = (float)M_PI, .type = f->type, .hp = cl_foe_kinds[f->type].hp };
@@ -347,6 +332,44 @@ void cl_map_load(struct cl_map *m, int level, int skill)
 		o->sector = o->sector < 0 ? 0 : o->sector;
 		o->z = m->s[o->sector].floor;
 	}
+}
+
+static void map_begin(struct cl_map *m, const struct spec *sp, int n, int level, int skill, float x, float y, float yaw)
+{
+	memset(m, 0, sizeof *m);
+	map_build(m, sp, n);
+	m->level = level;
+	m->skill = skill >= 0 && skill < CL_SKILLS ? skill : CL_CAT;
+	m->start_x = x;
+	m->start_y = y;
+	m->start_yaw = yaw;
+}
+
+void cl_map_load(struct cl_map *m, int level, int skill)
+{
+	level = level >= 0 && level < CL_LEVELS ? level : 0;
+	map_begin(m, k_levels[level].spec, k_levels[level].n, level, skill, k_levels[level].x, k_levels[level].y, k_levels[level].yaw);
+	map_fill(m, k_levels[level].items, k_levels[level].n_items, k_levels[level].foes, k_levels[level].n_foes);
+}
+
+void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
+{
+	static const int style[CL_ST_N][3] = {          /* wall, floor, ceiling */
+		[CL_ST_BRICK] = { CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_BEAM }, [CL_ST_STONE] = { CL_TEX_STONE, CL_TEX_PLANK, CL_TEX_BEAM },
+		[CL_ST_RACKS] = { CL_TEX_RACK, CL_TEX_STONE, CL_TEX_BRICK }, [CL_ST_COAL] = { CL_TEX_BRICK, CL_TEX_COAL, CL_TEX_BEAM },
+		[CL_ST_METAL] = { CL_TEX_METAL, CL_TEX_PLANK, CL_TEX_METAL }, [CL_ST_EARTH] = { CL_TEX_STONE, CL_TEX_DIRT, CL_TEX_STONE },
+	};
+	struct spec sp[CL_SECTORS];
+	int n = d->rooms < 0 ? 0 : d->rooms > CL_SECTORS ? CL_SECTORS : d->rooms;
+	for (int i = 0; i < n; i++) {
+		const struct cl_room *r = &d->room[i];
+		const int *t = style[r->style >= 0 && r->style < CL_ST_N ? r->style : 0];
+		sp[i] = (struct spec){ .floor = r->floor, .ceil = (r->kind == CL_LIFT ? r->top : r->floor) + r->height, .light = r->light, .wall = t[0],
+		                       .floor_tex = t[1], .ceil_tex = t[2], .pt = { { r->x0, r->y0 }, { r->x1, r->y0 }, { r->x1, r->y1 }, { r->x0, r->y1 } },
+		                       .kind = r->kind, .key = r->kind == CL_DOOR ? r->key : CL_KEY_NONE, .top = r->top };
+	}
+	map_begin(m, sp, n, 0, skill, d->start_x, d->start_y, d->start_yaw);
+	map_fill(m, d->item, d->items, d->foe, d->foes);
 }
 
 const struct cl_map *cl_map_cellar(void)

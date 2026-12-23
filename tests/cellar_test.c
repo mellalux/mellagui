@@ -10,6 +10,7 @@
 
 #include "cellar.h"
 #include "cellarart.h"
+#include "cellaredit.h"
 #include "cellarview.h"
 
 static int g_checks, g_failed;
@@ -18,7 +19,7 @@ static int g_checks, g_failed;
 
 static void check_map(const struct cl_map *m)
 {
-	CHECK(m->n > 10, "the level has %d sectors", m->n);
+	CHECK(m->n >= 3, "the level has %d sectors", m->n);
 	for (int i = 0; i < m->n; i++) {
 		const struct cl_sector *s = &m->s[i];
 		CHECK(s->n >= 3, "sector %d has %d corners", i, s->n);
@@ -467,6 +468,54 @@ static void check_level_3(void)
 	CHECK(p.won, "level 3: not out");
 }
 
+/* the editor's model: the new level, the file there and back, what is refused, what is wrong with a level */
+static void check_editor(void)
+{
+	static struct cl_design d, e;
+	static struct cl_map w;
+	static char text[65536];
+	char err[160];
+	int room;
+	ce_new(&d);
+	CHECK(!ce_check(&d, &room), "the new level: %s", ce_check(&d, &room));
+	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err), "there and back: %s", err);
+	CHECK(e.rooms == d.rooms && e.foes == d.foes && e.room[1].kind == CL_DOOR && e.start_x == d.start_x, "it came back changed");
+	/* it plays: through the door and out */
+	cl_map_design(&w, &d, CL_CAT);
+	check_map(&w);
+	w.foes = 0;
+	struct cl_player p;
+	cl_player_enter(&w, &p, NULL);
+	GO(7.2f, 4.75f);
+	CHECK(use_at(&w, &p, 8.2f, 4.75f) == CL_USE_DOOR, "its door");
+	GO(10, 4.75f);
+	CHECK(p.won, "not out of the new level");
+	/* refused, and the design not touched */
+	static const char *const bad[] = { "", "nonsense\n", "cellar-level 1\nroom 1 1 4\n", "cellar-level 1\nroom 0 0 4 4 0 2 0 1 0 0 0\n",
+		                           "cellar-level 1\nroom 1 1 4 4 nan 2 0 1 0 0 0\n", "cellar-level 1\nroom 1 1 4 4 0 2 0 1 99 0 0\n",
+		                           "cellar-level 1\nroom 1 1 4 4 0 2 0 1 0 0 0\nroom 2 2 5 5 0 2 0 1 0 0 0\n", "cellar-level 1\nfoe 2 2 7 0\n",
+		                           "cellar-level 1\nitem 2 2 0 0\n", "cellar-level 1\nstart 1e30 1 0\n" };
+	for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+		e.rooms = 77;
+		CHECK(!ce_parse(&e, bad[i], err, sizeof err) && e.rooms == 77, "file %zu was taken", i);
+	}
+	/* a locked door without its key, then with it; a step too high; a lift that gets there; a room taken out with what was in it */
+	d.room[1].key = CL_KEY_RED;
+	CHECK(ce_check(&d, &room), "no key and no complaint");
+	d.item[d.items++] = (struct cl_item){ .x = 4, .y = 6, .kind = CL_IT_KEY, .key = CL_KEY_RED };
+	CHECK(!ce_check(&d, &room), "with the key: %s", ce_check(&d, &room));
+	d.room[2].floor = 1.2f;
+	CHECK(ce_check(&d, &room), "a wall of 1.2 m walked up");
+	d.room[1].kind = CL_LIFT;
+	d.room[1].key = 0;
+	d.room[1].top = 1.2f;
+	CHECK(!ce_check(&d, &room), "by the lift: %s", ce_check(&d, &room));
+	d.room[2].kind = CL_PLAIN;
+	CHECK(ce_check(&d, &room), "no way out and no complaint");
+	ce_room_delete(&d, 0);
+	CHECK(d.rooms == 2 && !d.items && !d.foes, "%d rooms, %d things, %d enemies", d.rooms, d.items, d.foes);
+}
+
 static void check_walking(const struct cl_map *m)
 {
 	struct cl_player p;
@@ -665,6 +714,7 @@ int main(int argc, char **argv)
 	check_levels();
 	check_level_2();
 	check_level_3();
+	check_editor();
 	for (int level = 0; level < CL_LEVELS; level++) {
 		static struct cl_map w;
 		cl_map_load(&w, level, CL_TIGER);

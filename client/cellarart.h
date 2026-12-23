@@ -24,6 +24,12 @@ const uint32_t *cl_burst_art(void);
 /* The weapon at the bottom of a w x h picture. bob / bob_k: the cat's gait; kick 1 .. 0 after a shot; `loading`: nothing in the muzzle. */
 void cl_draw_gun(uint32_t *dst, int w, int h, int stride, int weapon, float bob, float bob_k, float kick, int loading);
 
+/* The cat from behind, for the third person view: CL_CAT_W x CL_CAT_H, standing on its bottom row, its weapon in the right paw. */
+#define CL_CAT_W 48
+#define CL_CAT_H 64
+enum cl_cat { CL_CAT_STAND, CL_CAT_WALK, CL_CAT_WALK2, CL_CAT_JUMP, CL_CAT_ACT, CL_CAT_N };
+const uint32_t *cl_cat_art(int pose, int weapon);       /* CL_CAT_*, CL_W_* */
+
 /* the cat's face, size x size at (x, y): how it is by its health */
 enum cl_face { CL_FACE_FINE, CL_FACE_WORRIED, CL_FACE_HIT, CL_FACE_DOWN };
 void cl_draw_face(uint32_t *dst, int w, int h, int stride, int x, int y, int size, int face);

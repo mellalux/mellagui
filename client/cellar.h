@@ -230,6 +230,12 @@ bool cl_loaded(const struct cl_player *p, int weapon);    /* is there anything t
 bool cl_sees(const struct cl_map *m, int at, float ax, float ay, float az, float bx, float by, float bz);
 int cl_foes_left(const struct cl_map *m);
 
+/* The camera of the third person view: behind the cat and a little over its eyes, pulled in where a wall, a door, a step or a low ceiling is
+ * in the way. Returns how far behind it got (metres; under CL_CHASE_NEAR there is no room to see the cat). */
+#define CL_CHASE 2.1f
+#define CL_CHASE_NEAR 0.7f
+float cl_chase(const struct cl_map *m, const struct cl_player *p, float *x, float *y, float *z, int *sector);
+
 float cl_player_eye(const struct cl_player *p);                 /* the height of the eyes, with the sway of the gait */
 
 #endif

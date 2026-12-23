@@ -80,7 +80,7 @@ static const struct skin k_skin[CL_F_N] = {
 };
 
 static uint32_t g_foe[CL_F_N][CL_ART_N][CL_ART_W * CL_ART_H], g_item[CL_IT_N][CL_ART_W * CL_ART_H], g_shot[3][CL_ART_W * CL_ART_H],
-                g_burst[CL_ART_W * CL_ART_H];
+                g_burst[CL_ART_W * CL_ART_H], g_cat[CL_CAT_N][CL_W_N][CL_CAT_W * CL_CAT_H];
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 
 static void wheel(const struct canvas *c, float x, float y, int turn)
@@ -277,8 +277,67 @@ static void item_paint(const struct canvas *c, int kind)
 	}
 }
 
+/* Tom from behind: the tail up, a paw with the weapon to the right. (The colours are cl_draw_gun's.) */
+static void cat_back(const struct canvas *c, int pose, int weapon)
+{
+	const uint32_t fur = 0xffd88a3cu, dark = 0xffa8602au, pad = 0xffe8b0a0u, wood = 0xff7a4a26u, brass = 0xffc89c3cu;
+	int step = pose == CL_CAT_WALK ? 1 : pose == CL_CAT_WALK2 ? -1 : 0, jump = pose == CL_CAT_JUMP, act = pose == CL_CAT_ACT;
+	float up = step ? 1.0f : 0.0f;
+	/* the legs */
+	for (int s = -1; s <= 1; s += 2) {
+		float lift = jump ? 9.0f : s == step ? 6.0f : 0.0f, out = jump ? 5.0f : 0.0f;
+		rod(c, 24.0f + 6.0f * (float)s, 43 - up, 5.5f, 24.0f + (8.0f + out) * (float)s, 58 - lift, 3.6f, fur, 0);
+		ball(c, 24.0f + (8.5f + out) * (float)s, 60 - lift, 3.8f, 0xfff4e4c8u);
+	}
+	/* the left arm, the back, the head */
+	rod(c, 16, 30 - up, 4.0f, 9.0f - (float)step, 42 - up - (jump ? 14.0f : 0.0f), 3.2f, fur, 0);
+	rod(c, 24, 29 - up, 9.0f, 24, 43 - up, 10.5f, fur, 0);
+	for (int i = 0; i < 3; i++) {
+		line(c, 18, 29 + (float)i * 5.0f - up, 23, 31 + (float)i * 5.0f - up, 1.0f, dark);
+		line(c, 30, 29 + (float)i * 5.0f - up, 25, 31 + (float)i * 5.0f - up, 1.0f, dark);
+	}
+	for (int s = -1; s <= 1; s += 2) {
+		rod(c, 24.0f + 7.0f * (float)s, 12 - up, 4.6f, 24.0f + 10.0f * (float)s, 3 - up, 0.6f, fur, 0);
+		line(c, 24.0f + 7.6f * (float)s, 11 - up, 24.0f + 9.0f * (float)s, 6 - up, 1.0f, pad);
+		line(c, 24.0f + 9.0f * (float)s, 20 - up, 24.0f + 14.0f * (float)s, 19 - up, 0.4f, 0xffd8c0a0u);
+	}
+	ball(c, 24, 17 - up, 10.5f, fur);
+	for (int i = -1; i <= 1; i++)
+		line(c, 24.0f + 4.0f * (float)i, 8 - up, 24.0f + 3.0f * (float)i, 15 - up, 1.0f, dark);
+	/* the collar */
+	line(c, 18, 27 - up, 30, 27 - up, 1.2f, 0xffc03028u);
+	/* the tail: up and waving as it walks */
+	float tip = 20.0f - 4.0f * (float)step;
+	rod(c, 24, 45 - up, 3.0f, tip - 6.0f, 44 - up, 2.8f, fur, 0);
+	rod(c, tip - 6.0f, 44 - up, 2.8f, tip - 10.0f, 31 - up, 2.5f, fur, 0);
+	rod(c, tip - 10.0f, 31 - up, 2.5f, tip - 8.0f, 25 - up, 2.2f, dark, 0);
+	/* the right arm and what it holds; in action it reaches further forward, which from here is up and in */
+	float px = act ? 34.0f : 39.0f, py = (act ? 27.0f : 38.0f) - up;
+	if (weapon == CL_W_FIZZ) {
+		rod(c, px + 1, py + 3, 4.5f, px - 2, py - 9, 4.0f, 0xff2c7848u, 0);
+		rod(c, px - 2, py - 9, 2.4f, px - 3, py - 16, 1.8f, 0xffe0b848u, 0);
+	} else if (weapon == CL_W_DOUBLE) {
+		rod(c, px + 2, py + 5, 3.4f, px, py - 2, 3.0f, wood, 0);
+		rod(c, px - 2, py - 2, 1.8f, px - 5, py - 16, 1.6f, brass, 0);
+		rod(c, px + 2, py - 2, 1.8f, px - 1, py - 16, 1.6f, brass, 0);
+	} else if (weapon == CL_W_POPGUN) {
+		rod(c, px + 2, py + 5, 3.2f, px, py - 2, 2.8f, wood, 0);
+		rod(c, px, py - 2, 2.4f, px - 3, py - 16, 1.9f, brass, 0);
+	}
+	rod(c, 32, 30 - up, 4.0f, px, py, 3.4f, fur, 0);
+	ball(c, px, py, 3.6f, fur);
+	if (weapon == CL_W_CLAWS)
+		for (int i = -1; i <= 1; i++)
+			line(c, px + 2.4f * (float)i, py - 3, px + 3.4f * (float)i - (act ? 3.0f : 0.0f), py - (act ? 10.0f : 6.0f), 0.6f, 0xfff4f0e4u);
+}
+
 static void art_make(void)
 {
+	for (int p = 0; p < CL_CAT_N; p++)
+		for (int w = 0; w < CL_W_N; w++) {
+			const struct canvas c = { g_cat[p][w], CL_CAT_W, CL_CAT_H, CL_CAT_W };
+			cat_back(&c, p, w);
+		}
 	for (int t = 0; t < CL_F_N; t++)
 		for (int i = 0; i < CL_ART_N; i++) {
 			const struct canvas c = { g_foe[t][i], CL_ART_W, CL_ART_H, CL_ART_W };
@@ -317,6 +376,12 @@ const uint32_t *cl_foe_art(int type, int pose)
 {
 	pthread_once(&g_once, art_make);
 	return g_foe[type >= 0 && type < CL_F_N ? type : 0][pose >= 0 && pose < CL_ART_N ? pose : 0];
+}
+
+const uint32_t *cl_cat_art(int pose, int weapon)
+{
+	pthread_once(&g_once, art_make);
+	return g_cat[pose >= 0 && pose < CL_CAT_N ? pose : 0][weapon >= 0 && weapon < CL_W_N ? weapon : 0];
 }
 
 const uint32_t *cl_item_art(int kind)

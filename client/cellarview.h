@@ -19,6 +19,8 @@ struct cl_camera {
 	float yaw, pitch;
 	int sector;             /* the sector the eye is in */
 	float t;                /* seconds: the keys bob */
+	const uint32_t *me;     /* the cat seen from behind (cellarart.h) standing at me_x, me_y, me_z; NULL: the eye is the cat's */
+	float me_x, me_y, me_z;
 };
 
 /* Fill `dst` (width x height, `stride` pixels a row). threads 1 .. 8. */

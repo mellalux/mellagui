@@ -7,7 +7,7 @@
 #include <stddef.h>
 
 enum ck_act { CK_FORWARD, CK_BACK, CK_LEFT, CK_RIGHT, CK_TURN_LEFT, CK_TURN_RIGHT, CK_JUMP, CK_RUN, CK_USE, CK_SHOOT, CK_W1, CK_W2, CK_W3, CK_W4,
-              CK_MAP, CK_MUSIC, CK_SOUNDS, CK_N };
+              CK_MAP, CK_MUSIC, CK_SOUNDS, CK_VIEW, CK_N };
 
 #define CK_SLOTS 2              /* two keys for everything */
 #define CK_SENS_MAX 30
@@ -17,6 +17,7 @@ struct ck_keys {
 	int key[CK_N][CK_SLOTS];
 	int sens;               /* of the mouse, 1 .. CK_SENS_MAX */
 	bool invert;            /* pushing the mouse forward looks down */
+	bool third;             /* the cat is seen from behind */
 };
 
 void ck_defaults(struct ck_keys *k);
@@ -27,7 +28,7 @@ bool ck_is(const struct ck_keys *k, int act, int code);
 bool ck_reserved(int code);
 /* Put `code` (0: nothing) in a place; it is taken from wherever else it was. Returns the act it was taken from, -1 none. */
 int ck_bind(struct ck_keys *k, int act, int slot, int code);
-/* The file: lines "key NAME = CODE CODE", "sensitivity = N", "invert = 0|1". What cannot be read is left as it was. */
+/* The file: lines "key NAME = CODE CODE", "sensitivity = N", "invert = 0|1", "third = 0|1". What cannot be read is left as it was. */
 void ck_parse(struct ck_keys *k, const char *text);
 int ck_print(const struct ck_keys *k, char *out, size_t n);     /* bytes, or -1: no room */
 

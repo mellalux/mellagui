@@ -35120,6 +35120,10 @@ class TestCellar(Base):
         wait(lambda s: s.get('controls') == '0')
         key(28)
         wait(lambda s: s.get('state') == 'playing')
+        key(47)                                                 # V: the cat from behind
+        wait(lambda s: s.get('third') == '1')
+        with open(os.path.join(conf, 'mellagui', 'cellar-keys.conf')) as f:
+            self.assertIn('third = 1', f.read())
         start = float(state()['pos'].split()[0])
         ctl.cmd('key 45 1')
         wait(lambda s: float(s['pos'].split()[0]) > start + 1.0)

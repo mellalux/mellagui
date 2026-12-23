@@ -21,6 +21,9 @@
  * the path. It waits CCTV_MAIL_WAIT_MS ($MELLAGUI_CCTV_MAIL_WAIT_MS) and is not sent when in that time somebody known was named, or somebody only LEFT along
  * the path; at most one in CCTV_MAIL_EVERY_MS. A card says when it could not be sent.
  *
+ * A SECOND mail follows with a series of CCTV_SERIES pictures when the person goes: they left along the path, or the camera has reported no person for CCTV_GONE_MS
+ * ($MELLAGUI_CCTV_GONE_MS). The pictures are cut out of the watcher's recording, which for that is made (and kept) even without `record`, and goes on meanwhile.
+ *
  * A camera can have a PATH (cctvpath.h), kept as `path=X1,Y1,...,X4,Y4`, with actions of its own for each way along it: `leave` / `arrive` (a card),
  * `leave-sound=S` / `arrive-sound=S` and `leave-scene=ID` / `arrive-scene=ID`. While one of them is wanted the watcher watches the camera's small stream
  * all the time (it does not wait for the camera's alarms); the same way is acted on at most once in CCTV_WAY_EVERY_MS.
@@ -46,6 +49,9 @@
 #define CCTV_WAY_EVERY_MS 20000
 #define CCTV_MAIL_WAIT_MS 25000         /* a mail waits this long for the faces to say it is somebody known */
 #define CCTV_MAIL_EVERY_MS 300000       /* at most one mail in five minutes for a camera */
+#define CCTV_GONE_MS 60000              /* so long without a report of a person: they have gone */
+#define CCTV_GONE_GIVE_UP_MS 900000     /* somebody who stays this long gets no second mail */
+#define CCTV_SERIES 8                   /* pictures of the second mail */
 
 #define CCTV_STRANGER CCTV_WAYS         /* in side[]: a face that nobody known has (it has no scene) */
 #define CCTV_SIDES (CCTV_WAYS + 1)

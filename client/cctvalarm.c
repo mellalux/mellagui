@@ -195,6 +195,11 @@ struct watched {
     struct cctv_job *shot;                  /* the picture for a mail */
     int64_t mail_since, mail_at, mailed;    /* a mail that waits: since when, when it goes (0 = none); the last one */
     int64_t known_at, left_at, came_at;     /* somebody known was named; somebody left / came along the path */
+    bool away, present;                     /* the second mail is wanted; the camera reports a person just now */
+    int64_t seen_at, gone_at;               /* the last report of a person; when they were found to have gone (0 = not) */
+    bool by_path;                           /* ... by the path */
+    char film[512];                         /* the recording the pictures come from, and when it began */
+    int64_t film_at;
 };
 
 static volatile sig_atomic_t g_quit;
@@ -310,13 +315,41 @@ static void mail_wanted(const struct heard *h)
         return;
     const char *env = getenv("MELLAGUI_CCTV_MAIL_WAIT_MS");
     w->mail_since = now;
+    w->away = true;
+    w->seen_at = now;
+    w->gone_at = 0;
+    w->film[0] = 0;
+    if (!w->rec && h->ffmpeg) {
+        w->rec = cctv_job_start(&w->t, CCTV_RECORD, h->dir, h->ffmpeg);
+        w->rec_start = now;
+        w->rec_end = now + CCTV_AFTER_MS;
+    }
     w->mail_at = now + (env && atoi(env) > 0 ? atoi(env) : CCTV_MAIL_WAIT_MS);
     cctv_job_free(w->shot);
     w->shot = h->ffmpeg ? cctv_job_start(&w->t, CCTV_SNAPSHOT, h->dir, h->ffmpeg) : NULL;
 }
 
-/* The mail program in a child of a child; a card when it says that the mail did not go. */
-static void mail_send(const char *camera, const char *to, const char *picture)
+struct alert {
+    const char *camera, *to, *subject, *text;
+    const char *picture;                    /* one, ready; or NULL */
+    const char *ffmpeg, *film;              /* else: CCTV_SERIES pictures out of this recording, from `from` seconds on, `len` long */
+    double from, len;
+};
+
+static void run_wait(char *const *argv, int *status)
+{
+    pid_t p = fork();
+    if (p == 0) {
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    *status = -1;
+    if (p > 0 && waitpid(p, status, 0) != p)
+        *status = -1;
+}
+
+/* In a child of a child: the pictures are cut, the mail program runs, the pictures are removed; a card when the mail did not go. */
+static void mail_child(const struct alert *m)
 {
     const char *own = getenv("MELLAGUI_CCTV_MAIL_BIN");
     char prog[PATH_MAX + 32] = "mellagui-mail";
@@ -327,33 +360,119 @@ static void mail_send(const char *camera, const char *to, const char *picture)
         char *slash = n > 0 ? (prog[n] = 0, strrchr(prog, '/')) : NULL;
         strcpy(slash ? slash + 1 : prog, "mellagui-mail");
     }
-    char subject[128], text[256], when[32] = "";
-    time_t t = time(NULL);
-    struct tm tm;
-    if (localtime_r(&t, &tm))
-        strftime(when, sizeof(when), "%d.%m.%Y %H:%M", &tm);
-    snprintf(subject, sizeof(subject), "Camera %s: a person at %s", camera, when);
-    snprintf(text, sizeof(text), "The camera %s saw a person (%s).%s\n", camera, when, picture ? "" : " No picture could be taken.");
+    static char dir[PATH_MAX], file[CCTV_SERIES][PATH_MAX + 16];
+    char *argv[5 + CCTV_SERIES + 1] = { prog, "--alert", (char *)m->to, (char *)m->subject, (char *)m->text };
+    int argc = 5, status = 0;
+    const char *run = getenv("XDG_RUNTIME_DIR");
+    dir[0] = 0;
+    if (m->picture) {
+        argv[argc++] = (char *)m->picture;
+    } else if (m->film && run) {
+        snprintf(dir, sizeof(dir), "%s/mellagui-cctv-mail-XXXXXX", run);
+        if (mkdtemp(dir)) {
+            char from[32], len[32], rate[32], out[PATH_MAX + 16];
+            snprintf(from, sizeof(from), "%.1f", m->from);
+            snprintf(len, sizeof(len), "%.1f", m->len);
+            snprintf(rate, sizeof(rate), "fps=%.3f,scale=1280:-2", CCTV_SERIES / m->len);
+            snprintf(out, sizeof(out), "%s/%%02d.jpg", dir);
+            char *cut[] = { (char *)m->ffmpeg, "-nostdin", "-v", "error", "-ss", from, "-t", len, "-i", (char *)m->film, "-vf", rate, "-q:v", "4",
+                            "-frames:v", "8", out, NULL };
+            run_wait(cut, &status);
+            for (int i = 0; i < CCTV_SERIES; i++) {
+                snprintf(file[i], sizeof(file[i]), "%s/%02d.jpg", dir, i + 1);
+                if (access(file[i], R_OK) == 0)
+                    argv[argc++] = file[i];
+            }
+        } else {
+            dir[0] = 0;
+        }
+    }
+    run_wait(argv, &status);
+    if (status < 0 || !WIFEXITED(status) || WEXITSTATUS(status)) {
+        char title[96];
+        snprintf(title, sizeof(title), "Camera %s", m->camera);
+        notify(title, "The mail could not be sent", NULL);
+    }
+    if (dir[0]) {
+        for (int i = 0; i < CCTV_SERIES; i++)
+            unlink(file[i]);
+        rmdir(dir);
+    }
+}
+
+static void mail_send(const struct alert *m)
+{
     pid_t pid = fork();
     if (pid == 0) {
         if (fork() == 0) {
-            pid_t m = fork();
-            if (m == 0) {
-                execlp(prog, prog, "--alert", to, subject, text, picture, (char *)NULL);
-                _exit(127);
-            }
-            int status = 0;
-            if (m < 0 || waitpid(m, &status, 0) != m || !WIFEXITED(status) || WEXITSTATUS(status)) {
-                char title[96];
-                snprintf(title, sizeof(title), "Camera %s", camera);
-                notify(title, "The mail could not be sent", NULL);
-            }
+            mail_child(m);
             _exit(0);
         }
         _exit(0);
     }
     if (pid > 0)
         waitpid(pid, NULL, 0);
+}
+
+/* The clock's time of a moment of the monotonic clock. */
+static void clock_text(int64_t at, const char *form, char *out, size_t cap)
+{
+    time_t t = time(NULL) - (time_t)((lm_mono_ms() - at) / 1000);
+    struct tm tm;
+    out[0] = 0;
+    if (localtime_r(&t, &tm))
+        strftime(out, cap, form, &tm);
+}
+
+/* The second mail: is the person gone, and is the film of it finished? */
+static void mail_gone(struct watched *w, const struct cctv_want *want, const char *ffmpeg, int64_t now)
+{
+    if (!w->away)
+        return;
+    struct cctv_status s = { .state = CCTV_DONE };
+    if (w->rec) {
+        cctv_job_status(w->rec, &s);
+        if (s.file[0]) {
+            snprintf(w->film, sizeof(w->film), "%s", s.file);
+            if (s.state == CCTV_RECORDING)
+                w->film_at = s.since_ms;
+        }
+    }
+    if (w->mail_at)                                 /* (the first mail has not gone) */
+        return;
+    if (!want->mail[0] || !ffmpeg || now - w->mail_since > CCTV_GONE_GIVE_UP_MS) {
+        w->away = false;
+        return;
+    }
+    const char *env = getenv("MELLAGUI_CCTV_GONE_MS");
+    int gone = env && atoi(env) > 0 ? atoi(env) : CCTV_GONE_MS;
+    if (!w->gone_at) {
+        if (w->left_at >= w->mail_since && w->left_at > w->came_at) {
+            w->gone_at = w->left_at;
+            w->by_path = true;
+        } else if (!w->present && now - w->seen_at >= gone) {
+            w->gone_at = w->seen_at;
+            w->by_path = false;
+        }
+        return;
+    }
+    if (w->by_path && now - w->gone_at < (gone < 10000 ? gone : 10000))
+        return;                                     /* (the film goes on until they are out of the picture) */
+    if (w->rec && s.state != CCTV_DONE && s.state != CCTV_FAILED) {
+        cctv_job_stop(w->rec);
+        return;
+    }
+    w->away = false;
+    double off = w->film_at ? (double)(w->gone_at - w->film_at) / 1000 : 0;
+    double from = off - (w->by_path ? 4 : 12), len = 14;
+    char when[32], date[32], subject[128], text[200];
+    clock_text(w->gone_at, "%H:%M:%S", when, sizeof(when));
+    clock_text(w->gone_at, "%d.%m.%Y", date, sizeof(date));
+    snprintf(subject, sizeof(subject), w->by_path ? "Camera %s: the person left, %s %s" : "Camera %s: no person seen since %s %s", w->t.name, date, when);
+    snprintf(text, sizeof(text), "%s\n", subject);
+    struct alert m = { .camera = w->t.name, .to = want->mail, .subject = subject, .text = text, .ffmpeg = ffmpeg, .film = w->film[0] ? w->film : NULL,
+                       .from = from > 0 ? from : 0, .len = len };
+    mail_send(&m);
 }
 
 /* A mail that waits goes when its time has come, the faces are done and the picture is there. */
@@ -371,7 +490,15 @@ static void mail_due(struct watched *w, const struct cctv_want *want, int64_t no
     bool only_left = w->left_at && w->left_at >= from && !(w->came_at && w->came_at >= from);
     if (want->mail[0] && !known && !only_left) {
         w->mailed = now;
-        mail_send(w->t.name, want->mail, s.state == CCTV_DONE && s.file[0] ? s.file : NULL);
+        bool picture = s.state == CCTV_DONE && s.file[0];
+        char when[32], subject[128], text[256];
+        clock_text(w->mail_since, "%d.%m.%Y %H:%M", when, sizeof(when));
+        snprintf(subject, sizeof(subject), "Camera %s: a person at %s", w->t.name, when);
+        snprintf(text, sizeof(text), "The camera %s saw a person (%s).%s\n", w->t.name, when, picture ? "" : " No picture could be taken.");
+        struct alert m = { .camera = w->t.name, .to = want->mail, .subject = subject, .text = text, .picture = picture ? s.file : NULL };
+        mail_send(&m);
+    } else {
+        w->away = false;
     }
     w->mail_at = 0;
     cctv_job_free(w->shot);
@@ -454,6 +581,12 @@ static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
         lamp_for(h, h->quiet_ms);
     if (human && begins)
         mail_wanted(h);
+    if (human) {
+        w->present = begins;
+        w->seen_at = now;
+        if (begins)
+            w->gone_at = 0;                     /* (there again) */
+    }
     const char *sound = "";                 /* the one this event sets off */
     if (motion && begins && h->want->sound[0] && !w->talk && (!w->told_sound || now - w->told_sound >= CCTV_SOUND_EVERY_MS)) {
         w->told_sound = now;
@@ -625,6 +758,7 @@ static void walked(const struct heard *h, int way)
     if (way == CCTV_ARRIVING) {
         w->came_at = now;
         mail_wanted(h);
+        w->gone_at = 0;
     } else if (way == CCTV_LEAVING) {
         w->left_at = now;
     }
@@ -673,6 +807,7 @@ static void forget(struct watched *w)
     cctv_job_free(w->shot);
     w->shot = NULL;
     w->mail_at = 0;
+    w->away = false;
     cctv_lamp_free(w->lamp);
     w->lamp = NULL;
     cctv_follow_free(w->follow);
@@ -790,6 +925,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
             if (w[i].greet && w[i].who[0])
                 greet(&h);
             mail_due(&w[i], &want[i], now);
+            mail_gone(&w[i], &want[i], ffmpeg, now);
             if (w[i].talk) {
                 struct cctv_talk_state ts;
                 cctv_talk_state(w[i].talk, &ts);
@@ -813,9 +949,14 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                 if (rs.state == CCTV_DONE || rs.state == CCTV_FAILED) {
                     cctv_job_free(w[i].rec);
                     w[i].rec = NULL;
-                } else if (!want[i].record || now >= w[i].rec_end || now - w[i].rec_start >= CCTV_LONGEST_MS) {
+                } else if ((!want[i].record && !w[i].away) || (now >= w[i].rec_end && !w[i].away) || now - w[i].rec_start >= CCTV_LONGEST_MS) {
                     cctv_job_stop(w[i].rec);
                 }
+            }
+            if (w[i].away && !w[i].rec && !w[i].gone_at && ffmpeg && w[i].s.ctl >= 0 && now - w[i].rec_start >= CCTV_LONGEST_MS) {
+                w[i].rec = cctv_job_start(&w[i].t, CCTV_RECORD, dir, ffmpeg);
+                w[i].rec_start = now;
+                w[i].rec_end = now + after;
             }
             if (w[i].lamp && !want[i].lamp)
                 cctv_lamp_off(w[i].lamp);

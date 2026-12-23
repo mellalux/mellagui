@@ -51147,28 +51147,38 @@ class TestCctv(Base):
         sent = os.path.join(self.dir, 'sent')                               # a stand-in for mellagui-mail
         mailer = os.path.join(self.dir, 'mailer')
         with open(mailer, 'w') as f:
-            f.write('#!/bin/sh\necho "$1|$2|$(test -s "$5" && echo picture)" >> %s\n' % sent)
+            f.write('#!/bin/sh\nto="$2"; shift 4; n=0; for f; do test -s "$f" && n=$((n+1)); done; echo "$to|$n" >> %s\n' % sent)
         os.chmod(mailer, 0o700)
         env = dict(os.environ, MELLAGUI_CCTV_CONF=os.path.join(self.dir, 'cctv.conf'), MELLAGUI_CCTV_NOTIFY='none', MELLAGUI_CCTV_MAIL_BIN=mailer,
-                   MELLAGUI_CCTV_MAIL_WAIT_MS='500', MELLAGUI_CCTV_DIR=self.saved)
+                   MELLAGUI_CCTV_MAIL_WAIT_MS='500', MELLAGUI_CCTV_GONE_MS='4000', MELLAGUI_CCTV_DIR=self.saved)
         env.pop('WAYLAND_DISPLAY', None)
         w = subprocess.Popen([self.EXE, '--watch'], env=env)
         self.addCleanup(lambda: (w.poll() is None) and (w.kill(), w.wait()))
         end = time.time() + 8
         while time.time() < end and not self.lines(log, 'subscribe'):
             time.sleep(0.05)
-        for _ in range(2):                                                  # the second within five minutes sends nothing
+        def alarm(what):
             with open(os.path.join(self.dir, 'alarm'), 'w') as f:
-                f.write('appEventHumanDetectAlarm Start')
-            time.sleep(2)
-        end = time.time() + 20
-        while time.time() < end and not os.path.exists(sent):
-            time.sleep(0.05)
+                f.write('appEventHumanDetectAlarm ' + what)
+
+        def lines(n, seconds):
+            end = time.time() + seconds
+            while True:
+                got = open(sent).read().splitlines() if os.path.exists(sent) else []
+                if len(got) >= n or time.time() > end:
+                    return got
+                time.sleep(0.05)
+
+        alarm('Start')
+        self.assertEqual(lines(1, 20), ['me@example.org|1'])
+        time.sleep(5)                                                       # somebody who is still reported is not gone
+        self.assertEqual(len(lines(1, 0)), 1)
+        alarm('Stop')
+        got = lines(2, 30)
+        self.assertEqual(len(got), 2)
+        self.assertRegex(got[1], r'^me@example\.org\|[2-8]$')                 # a series
         time.sleep(1)
-        with open(sent) as f:
-            lines = f.read().splitlines()
-        self.assertEqual(len(lines), 1)
-        self.assertRegex(lines[0], r'^--alert\|me@example\.org\|picture$')
+        self.assertEqual(len(lines(2, 0)), 2)
         w.terminate()
         self.assertEqual(w.wait(10), 0)
 

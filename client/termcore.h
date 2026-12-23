@@ -85,7 +85,7 @@ struct term_io {
     void (*title)(struct term_io *io, const char *s);   /* the program set its title (may be NULL) */
 };
 
-void term_init(struct term *t, int cols, int rows);
+bool term_init(struct term *t, int cols, int rows);      /* false: no memory, nothing is allocated */
 void term_free(struct term *t);
 void term_resize(struct term *t, int cols, int rows);
 void term_feed(struct term *t, struct term_io *io, const unsigned char *buf, size_t n);

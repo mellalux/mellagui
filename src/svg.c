@@ -153,7 +153,10 @@ static struct node *xml_parse(const char *buf, size_t len, struct doc *doc, char
             if (!q)
                 q = end;
             if (cur && (!strcmp(cur->name, "style") || !strcmp(cur->name, "title"))) {
-                cur->text = realloc(cur->text, cur->tlen + (size_t)(q - p) + 1);
+                char *g = realloc(cur->text, cur->tlen + (size_t)(q - p) + 1);
+                if (!g)
+                    goto nomem;
+                cur->text = g;
                 memcpy(cur->text + cur->tlen, p, (size_t)(q - p));
                 cur->tlen += (size_t)(q - p);
                 cur->text[cur->tlen] = 0;
@@ -174,7 +177,10 @@ static struct node *xml_parse(const char *buf, size_t len, struct doc *doc, char
                 q++;
             if (cur && !strcmp(cur->name, "style")) {
                 size_t l = (size_t)(q - (p + 9));
-                cur->text = realloc(cur->text, cur->tlen + l + 1);
+                char *g = realloc(cur->text, cur->tlen + l + 1);
+                if (!g)
+                    goto nomem;
+                cur->text = g;
                 memcpy(cur->text + cur->tlen, p + 9, l);
                 cur->tlen += l;
                 cur->text[cur->tlen] = 0;
@@ -223,9 +229,15 @@ static struct node *xml_parse(const char *buf, size_t len, struct doc *doc, char
             return NULL;
         }
         struct node *n = calloc(1, sizeof(*n));
+        if (!n)
+            goto nomem;
         size_t ln;
         const char *nm = local_name(s, (size_t)(te - s), &ln);
         n->name = sdup(nm, ln);
+        if (!n->name) {
+            node_free(n);
+            goto nomem;
+        }
         n->parent = cur;
         bool self = q > s && q[-1] == '/';
         const char *a = te, *ae = self ? q - 1 : q;
@@ -254,9 +266,20 @@ static struct node *xml_parse(const char *buf, size_t len, struct doc *doc, char
             size_t kl;
             const char *kn = ke > ks ? local_name(ks, (size_t)(ke - ks), &kl) : ks;
             if (ke > ks && !(ke - ks > 5 && !strncmp(ks, "xmlns", 5)) && n->nat < 400) {
-                n->at = realloc(n->at, (size_t)(n->nat + 1) * sizeof(struct attr));
+                struct attr *g = realloc(n->at, (size_t)(n->nat + 1) * sizeof(struct attr));
+                if (!g) {
+                    node_free(n);
+                    goto nomem;
+                }
+                n->at = g;
                 n->at[n->nat].k = sdup(kn, kl);
                 n->at[n->nat].v = sdup(vs, (size_t)(a - vs));
+                if (!n->at[n->nat].k || !n->at[n->nat].v) {
+                    free(n->at[n->nat].k);
+                    free(n->at[n->nat].v);
+                    node_free(n);
+                    goto nomem;
+                }
                 unentity(n->at[n->nat].v);
                 n->nat++;
             }
@@ -264,7 +287,12 @@ static struct node *xml_parse(const char *buf, size_t len, struct doc *doc, char
         }
         if (cur) {
             if (cur->nkid < 20000) {
-                cur->kid = realloc(cur->kid, (size_t)(cur->nkid + 1) * sizeof(struct node *));
+                struct node **g = realloc(cur->kid, (size_t)(cur->nkid + 1) * sizeof(struct node *));
+                if (!g) {
+                    node_free(n);
+                    goto nomem;
+                }
+                cur->kid = g;
                 cur->kid[cur->nkid++] = n;
             } else {
                 node_free(n);
@@ -285,6 +313,10 @@ static struct node *xml_parse(const char *buf, size_t len, struct doc *doc, char
     if (!root)
         fail(err, errn, "SVG: no element found");
     return root;
+nomem:
+    fail(err, errn, "SVG: out of memory");
+    node_free(root);
+    return NULL;
 }
 
 /* ---- CSS: rules with simple selectors ---- */

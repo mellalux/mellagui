@@ -1658,6 +1658,8 @@ int main(int argc, char **argv)
         int level = 6, n = 0;
         bool ow = false;
         char **paths = calloc((size_t)argc, sizeof(char *));
+        if (!paths)
+            return 1;
         for (int i = 3; i < argc; i++) {
             if (!strcmp(argv[i], "--level") && i + 1 < argc)
                 level = atoi(argv[++i]);

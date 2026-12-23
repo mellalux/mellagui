@@ -87,13 +87,13 @@ static inline int wltrash_put(const char *src, char *err, size_t errsz)
         bool ok = write(fd, body, (size_t)bl) == bl;
         ok = close(fd) == 0 && ok;
         if (!ok || rename(src, dst) < 0) {
-            snprintf(err, errsz, "cannot move %s to the trash: %s", base, !ok ? "the info file failed" : strerror(errno));
+            snprintf(err, errsz, "cannot move %.200s to the trash: %s", base, !ok ? "the info file failed" : strerror(errno));
             unlink(ipath);
             return -1;
         }
         return 0;
     }
-    snprintf(err, errsz, "no free name in the trash for %s", base);
+    snprintf(err, errsz, "no free name in the trash for %.200s", base);
     return -1;
 }
 

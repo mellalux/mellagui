@@ -1914,8 +1914,8 @@ static void item_full_path(const struct app *a, int i, char *out, size_t n)
     item_path(a, i, path, sizeof(path));
     if (path[0] != '/' && getcwd(cwd, sizeof(cwd)))
         lm_resolve_path(cwd, path, out, n);
-    else
-        snprintf(out, n, "%s", path);
+    else if ((size_t)snprintf(out, n, "%s", path) >= n)
+        out[0] = 0;                       /* a cut path could name another file */
 }
 
 static int name_index(const struct app *a, const char *name)

@@ -84,7 +84,10 @@ static int cam_open(void)
         _exit(127);
     }
     close(fd[1]);
-    return cam_pid > 0 ? fd[0] : -1;
+    if (cam_pid > 0)
+        return fd[0];
+    close(fd[0]);
+    return -1;
 }
 
 static void cam_close(int fd)

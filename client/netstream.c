@@ -310,8 +310,20 @@ static bool sftp_spawn(void)
     char self[PATH_MAX], askpass[PATH_MAX + 16], pass[160], port[16], target[200];
     ssize_t sl = readlink("/proc/self/exe", self, sizeof(self) - 1);
     int in[2], out[2], er[2];
-    if (sl <= 0 || pipe2(in, O_CLOEXEC) < 0 || pipe2(out, O_CLOEXEC) < 0 || pipe2(er, O_CLOEXEC) < 0)
+    if (sl <= 0 || pipe2(in, O_CLOEXEC) < 0)
         return false;
+    if (pipe2(out, O_CLOEXEC) < 0) {
+        close(in[0]);
+        close(in[1]);
+        return false;
+    }
+    if (pipe2(er, O_CLOEXEC) < 0) {
+        close(in[0]);
+        close(in[1]);
+        close(out[0]);
+        close(out[1]);
+        return false;
+    }
     self[sl] = 0;
     const char *prog = getenv("MELLAGUI_SSH");
     if (!prog || !*prog)

@@ -343,8 +343,11 @@ static int connect_daemon(void)
         return -1;
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     struct sockaddr_un sa = { .sun_family = AF_UNIX };
-    if (fd < 0 || strlen(path) >= sizeof(sa.sun_path))
+    if (fd < 0 || strlen(path) >= sizeof(sa.sun_path)) {
+        if (fd >= 0)
+            close(fd);
         return -1;
+    }
     strcpy(sa.sun_path, path);
     if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
         close(fd);

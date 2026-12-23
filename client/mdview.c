@@ -81,6 +81,8 @@ static void sapp(struct str *s, const char *t, size_t n)
 static char *sdup(const char *t, size_t n)
 {
     char *r = malloc(n + 1);
+    if (!r)
+        return NULL;
     memcpy(r, t, n);
     r[n] = 0;
     return r;
@@ -543,15 +545,24 @@ struct toks {
 
 static struct tok *tpush(struct toks *T, int kind, unsigned fl, int link, const char *s, size_t n)
 {
+    static struct tok lost;              /* out of memory: the caller writes here and the token is left out */
+    lost = (struct tok){ 0 };
     if (T->n == T->cap) {
-        T->cap = T->cap ? T->cap * 2 : 32;
-        T->t = realloc(T->t, (size_t)T->cap * sizeof(T->t[0]));
+        int cap = T->cap ? T->cap * 2 : 32;
+        struct tok *g = realloc(T->t, (size_t)cap * sizeof(T->t[0]));
+        if (!g)
+            return &lost;
+        T->t = g;
+        T->cap = cap;
     }
+    char *text = s ? sdup(s, n) : NULL;
+    if (s && !text)
+        return &lost;
     struct tok *k = &T->t[T->n++];
     k->kind = kind;
     k->fl = fl;
     k->link = link;
-    k->s = s ? sdup(s, n) : NULL;
+    k->s = text;
     k->w = 0;
     return k;
 }

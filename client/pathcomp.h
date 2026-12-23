@@ -15,16 +15,20 @@
 #include <string.h>
 #include <sys/stat.h>
 
-/* "~/x" is in the home folder, "/x" is absolute, anything else is relative to `base`. */
+/* "~/x" is in the home folder, "/x" is absolute, anything else is relative to `base`. A "~" or "/" path that does not fit gives "":
+ * a cut path could name another file. */
 static inline void lm_resolve_path(const char *base, const char *text, char *out, size_t sz)
 {
     const char *home = getenv("HOME");
+    int len = 0;
     if (text[0] == '~' && (text[1] == '/' || !text[1]) && home && home[0])
-        snprintf(out, sz, "%s%s", home, text + 1);
+        len = snprintf(out, sz, "%s%s", home, text + 1);
     else if (text[0] == '/')
-        snprintf(out, sz, "%s", text);
+        len = snprintf(out, sz, "%s", text);
     else
         snprintf(out, sz, "%.*s%s%.*s", (int)(sz / 2), base, base[1] ? "/" : "", (int)(sz / 2) - 2, text);
+    if (sz && (len < 0 || (size_t)len >= sz))
+        out[0] = 0;
 }
 
 struct lm_cand {

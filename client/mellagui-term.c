@@ -1345,7 +1345,10 @@ static void spawn_handover(char *const argv[], int pty, int state);
 static struct tab *tab_alloc(int cols, int rows)
 {
     struct tab *tb = calloc(1, sizeof(*tb));
-    term_init(&tb->t, cols, rows);
+    if (!tb || !term_init(&tb->t, cols, rows)) {
+        free(tb);
+        return NULL;
+    }
     tb->io.pty = -1;
     tb->io.title = tab_set_title;
     snprintf(tb->title, sizeof(tb->title), "mellagui-term");
@@ -1416,6 +1419,8 @@ static void tab_new(void)
     if (A.ntabs >= MAX_TABS || A.ntabs < 1)
         return;
     struct tab *tb = tab_alloc(CUR->t.cols, CUR->t.rows);
+    if (!tb)
+        return;
     tab_read_cwd(CUR);
     tb->io.pty = spawn_shell(tb, NULL, CUR->cwd);
     if (tb->io.pty < 0) {
@@ -2132,6 +2137,10 @@ int main(int argc, char **argv)
     A.repeat_rate = 25;
     A.repeat_delay = 400;
     struct tab *first = tab_alloc(DEFAULT_COLS, DEFAULT_ROWS);
+    if (!first) {
+        fprintf(stderr, "mellagui-term: out of memory\n");
+        return 1;
+    }
     A.tabs[0] = first;
     A.ntabs = 1;
     if (adopt) {                                                /* a tab handed over: its pty is fd 3, its screen fd 4 */

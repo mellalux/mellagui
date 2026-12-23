@@ -1,8 +1,8 @@
 /* mellagui-cellar - Tom's Cellar: a first person game in a cellar, seen through the cat's eyes (the map and the movement cellar.c, the picture
- * cellarview.c). Stage 1: the engine and one level to walk in. Doors, weapons and the mechanical mice come later.
+ * cellarview.c). Stage 3: a popgun that shoots corks, and wind-up mice that bite; doors, a lift and two keys; the way out is behind the red door.
  *
  * Click to play: the pointer is locked to the window (wlwin_lock_pointer) and its motion looks round. W A S D walk, Space jumps, Shift runs, the arrow
- * keys also turn and walk (without a pointer lock they are how to look round), Tab shows the map, Esc pauses, Ctrl+Q quits.
+ * keys also turn and walk (without a pointer lock they are how to look round), the left button or Ctrl shoots (held: again and again), E opens a door or calls the lift, Tab shows the map, Esc pauses, Ctrl+Q quits.
  *
  * Options: --size WxH, --render WxH (the size of the picture before it is scaled to the window), --threads N.
  * MELLAGUI_CELLAR_DUMP=FILE writes what the game holds there after every picture (for the tests). */
@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "cellar.h"
+#include "cellarart.h"
 #include "cellarview.h"
 #include "font.h"
 #include "keymap.h"
@@ -25,7 +26,7 @@
 #include "wlcard.h"
 #include "wlwin.h"
 
-enum { K_ESC = 1, K_TAB = 15, K_Q = 16, K_W = 17, K_ENTER = 28, K_A = 30, K_S = 31, K_D = 32, K_LSHIFT = 42, K_RSHIFT = 54, K_SPACE = 57, K_F3 = 61,
+enum { K_ESC = 1, K_TAB = 15, K_Q = 16, K_W = 17, K_E = 18, K_ENTER = 28, K_LCTRL = 29, K_RCTRL = 97, K_A = 30, K_S = 31, K_D = 32, K_LSHIFT = 42, K_RSHIFT = 54, K_SPACE = 57, K_F3 = 61,
        K_UP = 103, K_LEFT = 105, K_RIGHT = 106, K_DOWN = 108 };
 
 #define TURN_RATE 2.4f                  /* radians a second by the arrow keys */
@@ -34,15 +35,21 @@ enum { K_ESC = 1, K_TAB = 15, K_Q = 16, K_W = 17, K_ENTER = 28, K_A = 30, K_S = 
 
 struct app {
 	struct wlwin win;
-	const struct cl_map *map;
+	struct cl_map map;              /* this game's copy: the doors, the lift, the keys taken */
 	struct cl_player pl;
 	bool playing, started, show_map, show_fps;
 	bool k_w, k_a, k_s, k_d, k_up, k_down, k_left, k_right, k_shift, jump;
+	bool k_fire, b_fire, shoot;      /* Ctrl held, the button held, a press no step has seen yet */
+	int shots;
+	float kick;                     /* 1 .. 0 after a shot: the gun jumps */
 	double px, py;
 	int hover, threads;
 	int fix_w, fix_h;
 	uint32_t *frame;
 	size_t frame_cap;
+	const char *msg;
+	int64_t msg_ms;
+	float t;                        /* seconds played */
 	int64_t fps_t0;
 	int fps_n, fps;
 };
@@ -52,17 +59,37 @@ static const char *g_dump;
 static void card_rect(const struct app *a, struct wlcard *c)
 {
 	c->w = LM_MIN(460, a->win.bw - 16);
-	c->h = LM_MIN(178, a->win.bh - 16);
+	c->h = LM_MIN(200, a->win.bh - 16);
 	wlcard_center(&a->win, c);
 }
 
 static void keys_release(struct app *a)
 {
 	a->k_w = a->k_a = a->k_s = a->k_d = a->k_up = a->k_down = a->k_left = a->k_right = a->k_shift = a->jump = false;
+	a->k_fire = a->b_fire = a->shoot = false;
+}
+
+static void say(struct app *a, const char *msg)
+{
+	a->msg = msg;
+	a->msg_ms = lm_mono_ms();
+	a->win.redraw = true;
+}
+
+static void new_game(struct app *a)
+{
+	a->map = *cl_map_cellar();
+	cl_player_start(&a->map, &a->pl);
+	a->msg = NULL;
+	a->started = a->show_map = false;
+	a->shots = 0;
+	a->kick = 0.0f;
 }
 
 static void play(struct app *a)
 {
+	if (a->pl.won || a->pl.health <= 0)
+		new_game(a);
 	a->playing = a->started = true;
 	a->hover = -1;
 	wlwin_lock_pointer(&a->win, true);
@@ -92,7 +119,7 @@ static void map_line(struct wlwin *w, float x0, float y0, float x1, float y1, ui
 static void paint_map(struct app *a)
 {
 	struct wlwin *w = &a->win;
-	const struct cl_map *m = a->map;
+	const struct cl_map *m = &a->map;
 	float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
 	for (int i = 0; i < m->n; i++)
 		for (int k = 0; k < m->s[i].n; k++) {
@@ -108,14 +135,46 @@ static void paint_map(struct app *a)
 		const struct cl_sector *s = &m->s[i];
 		for (int k = 0; k < s->n; k++) {
 			int l = (k + 1) % s->n, b = s->next[k];
-			if (b >= 0 && m->s[b].floor == s->floor)
+			uint32_t rgb = b < 0 ? 0xe8d8b0u : 0x6a5c44u;
+			if (s->kind == CL_DOOR)
+				rgb = s->key ? cl_key_rgb(s->key) : 0xb07840u;
+			else if (b >= 0 && m->s[b].floor == s->floor)
 				continue;
-			map_line(w, ox + s->x[k] * z, oy + s->y[k] * z, ox + s->x[l] * z, oy + s->y[l] * z, b < 0 ? 0xe8d8b0u : 0x6a5c44u);
+			map_line(w, ox + s->x[k] * z, oy + s->y[k] * z, ox + s->x[l] * z, oy + s->y[l] * z, rgb);
 		}
 	}
+	for (int i = 0; i < m->items; i++)
+		if (!m->item[i].taken)
+			wlwin_fill(w, (int)(ox + m->item[i].x * z) - 3, (int)(oy + m->item[i].y * z) - 3, 7, 7, cl_key_rgb(m->item[i].key));
 	float cx = ox + a->pl.x * z, cy = oy + a->pl.y * z, c = cosf(a->pl.yaw), s = sinf(a->pl.yaw);
 	map_line(w, cx + c * 10, cy + s * 10, cx - c * 6 - s * 6, cy - s * 6 + c * 6, 0xffa030u);
 	map_line(w, cx + c * 10, cy + s * 10, cx - c * 6 + s * 6, cy - s * 6 - c * 6, 0xffa030u);
+}
+
+/* the keys carried, at the bottom left, and what was last said at the top */
+static void paint_hud(struct app *a)
+{
+	struct wlwin *w = &a->win;
+	int x = 14;
+	for (int key = CL_KEY_BRASS; key <= CL_KEY_RED; key++) {
+		if (!(a->pl.keys & 1u << key))
+			continue;
+		for (int r = 0; r < CL_KEY_ART_H; r++)
+			for (int c = 0; c < CL_KEY_ART_W; c++)
+				if (cl_key_art[r][c] == '#' || cl_key_art[r][c] == '+')
+					wlwin_fill(w, x + c * 3, w->bh - 14 - (CL_KEY_ART_H - r) * 3, 3, 3, cl_key_rgb(key));
+		x += CL_KEY_ART_W * 3 + 12;
+	}
+	char t[48];
+	snprintf(t, sizeof t, "HEALTH %d", a->pl.health);
+	int hx = w->bw - lm_font_text_width(t) * 2 - 16, hy = w->bh - LM_FONT_H * 2 - 12;
+	wlwin_text(w, hx + 2, hy + 2, t, 2, 0x000000u, 0);
+	wlwin_text(w, hx, hy, t, 2, a->pl.health > 30 ? 0xffd890u : 0xff5040u, 0);
+	if (a->msg && lm_mono_ms() - a->msg_ms < 3000) {
+		int tx = (w->bw - lm_font_text_width(a->msg)) / 2;
+		wlwin_text(w, tx + 1, 29, a->msg, 1, 0x000000u, 0);
+		wlwin_text(w, tx, 28, a->msg, 1, 0xffffffu, 0);
+	}
 }
 
 static void paint_card(struct app *a)
@@ -123,12 +182,15 @@ static void paint_card(struct app *a)
 	struct wlwin *w = &a->win;
 	struct wlcard c;
 	card_rect(a, &c);
-	wlcard_frame(w, &c, c.w, c.h, a->started ? "Paused" : "Tom's Cellar", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+	wlcard_frame(w, &c, c.w, c.h, a->pl.won ? "Out of the cellar" : a->pl.health <= 0 ? "Tom is down" : a->started ? "Paused" : "Tom's Cellar", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
 	int tx = c.x + WLCARD_PAD, ty = c.y + 44, tw = c.w - 2 * WLCARD_PAD;
-	wlwin_text(w, tx, ty, a->started ? "Click Play to go on." : "Something is ticking down there. Click Play.", 1, lm_theme.text, tw);
-	wlwin_text(w, tx, ty + LM_FONT_H + 5, "W A S D walk, Space jumps, Shift runs.", 1, lm_theme.text_dim, tw);
+	char done[96];
+	snprintf(done, sizeof done, "%s %d of %d mice broken.", a->pl.won ? "Tom is out." : "The mice were too many.", a->map.mice - cl_mice_left(&a->map), a->map.mice);
+	wlwin_text(w, tx, ty, a->pl.won || a->pl.health <= 0 ? done : a->started ? "Click Play to go on." : "Something is ticking down there. Click Play.", 1, lm_theme.text, tw);
+	wlwin_text(w, tx, ty + LM_FONT_H + 5, "W A S D walk, Space jumps, Shift runs, click shoots.", 1, lm_theme.text_dim, tw);
 	wlwin_text(w, tx, ty + 2 * (LM_FONT_H + 5), "The mouse looks round, Tab shows the map, Esc pauses.", 1, lm_theme.text_dim, tw);
-	const char *const labels[2] = { "Quit", "Play" };
+	wlwin_text(w, tx, ty + 3 * (LM_FONT_H + 5), "E opens a door. The way out is behind the red one.", 1, lm_theme.text_dim, tw);
+	const char *const labels[2] = { "Quit", a->pl.won || a->pl.health <= 0 ? "Again" : "Play" };
 	const uint32_t cols[2] = { lm_theme.btn_red, lm_theme.btn_green };
 	wlcard_buttons(w, &c, labels, 2, cols, a->hover, -1, lm_theme.text_bright);
 }
@@ -142,7 +204,7 @@ static void write_dump(const struct app *a)
 	FILE *f = fopen(tmp, "w");
 	if (!f)
 		return;
-	fprintf(f, "state %s\npos %.3f %.3f %.3f\nlook %.3f %.3f\nsector %d\nmap %d\n", a->playing ? "playing" : "paused", a->pl.x, a->pl.y, a->pl.z,
+	fprintf(f, "health %d\nmice %d\nshots %d\nkeys %u\nwon %d\nstate %s\npos %.3f %.3f %.3f\nlook %.3f %.3f\nsector %d\nmap %d\n", a->pl.health, cl_mice_left(&a->map), a->shots, a->pl.keys, a->pl.won, a->playing ? "playing" : "paused", a->pl.x, a->pl.y, a->pl.z,
 	        a->pl.yaw, a->pl.pitch, a->pl.sector, a->show_map);
 	if (!a->playing) {
 		struct wlcard c;
@@ -178,11 +240,19 @@ static void paint(struct wlwin *w)
 		wlwin_fill(w, 0, 0, w->bw, w->bh, 0x000000u);
 		return;
 	}
-	const struct cl_camera cam = { a->pl.x, a->pl.y, cl_player_eye(&a->pl), a->pl.yaw, a->pl.pitch, a->pl.sector };
-	cl_render(a->map, &cam, a->frame, rw, rh, rw, a->threads);
+	const struct cl_camera cam = { a->pl.x, a->pl.y, cl_player_eye(&a->pl), a->pl.yaw, a->pl.pitch, a->pl.sector, a->t };
+	cl_render(&a->map, &cam, a->frame, rw, rh, rw, a->threads);
+	cl_draw_gun(a->frame, rw, rh, rw, a->pl.bob, a->pl.bob_k, a->kick, a->pl.reload > 0.0f);
 	wlwin_blit(w, 0, 0, w->bw, w->bh, a->frame, rw, rh, rw);
+	if (a->pl.hurt > 0.0f)
+		wlwin_shade(w, 0, 0, w->bw, w->bh, 0xc01008u, (int)(a->pl.hurt / 0.35f * 110.0f));
+	for (int s = -1; s <= 1; s += 2) {                      /* the sight */
+		wlwin_fill(w, w->bw / 2 + s * 7 - 3, w->bh / 2 - 1, 6, 2, 0xfff0c0u);
+		wlwin_fill(w, w->bw / 2 - 1, w->bh / 2 + s * 7 - 3, 2, 6, 0xfff0c0u);
+	}
 	if (a->show_map)
 		paint_map(a);
+	paint_hud(a);
 	if (a->show_fps) {
 		char t[64];
 		snprintf(t, sizeof t, "%d fps  %dx%d", a->fps, rw, rh);
@@ -215,8 +285,13 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 		a->px = lm_fixed_to_double(args[1].f);
 		a->py = lm_fixed_to_double(args[2].f);
 	}
-	if (a->playing)
+	if (a->playing) {
+		if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272) {
+			a->b_fire = args[3].u != 0;
+			a->shoot |= a->b_fire;                            /* (a short click counts) */
+		}
 		return;
+	}
 	struct wlcard c;
 	card_rect(a, &c);
 	if (op == LM_WL_POINTER_EVT_MOTION) {
@@ -266,6 +341,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 	case K_LEFT: a->k_left = held; break;
 	case K_RIGHT: a->k_right = held; break;
 	case K_LSHIFT: case K_RSHIFT: a->k_shift = held; break;
+	case K_LCTRL: case K_RCTRL:
+		a->k_fire = held;
+		a->shoot |= held;
+		break;
 	case K_SPACE:
 		if (held)
 			a->jump = true;                                  /* (kept until a step has seen it: a short tap counts) */
@@ -280,6 +359,13 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 		a->playing ? pause_game(a) : play(a);
 	else if (code == K_ENTER && !a->playing)
 		play(a);
+	else if (code == K_E && a->playing) {
+		int did = cl_use(&a->map, &a->pl);
+		if (did == CL_USE_NEEDS_BRASS)
+			say(a, "Locked. It needs the brass key.");
+		else if (did == CL_USE_NEEDS_RED)
+			say(a, "Locked. It needs the red key.");
+	}
 	else if (code == K_TAB)
 		a->show_map = !a->show_map;
 	else if (code == K_F3)
@@ -308,8 +394,22 @@ static void advance(struct app *a, float dt)
 	if (a->k_left || a->k_right)
 		cl_player_look(&a->pl, (float)(a->k_right - a->k_left) * TURN_RATE * dt, 0);
 	struct cl_input in = { .fwd = (float)((a->k_w || a->k_up) - (a->k_s || a->k_down)), .strafe = (float)(a->k_d - a->k_a), .jump = a->jump, .run = a->k_shift };
-	cl_player_step(a->map, &a->pl, &in, dt);
+	cl_player_step(&a->map, &a->pl, &in, dt);
 	a->jump = false;
+	a->t += dt;
+	a->kick = fmaxf(0.0f, a->kick - dt * 5.0f);
+	if ((a->k_fire || a->b_fire || a->shoot) && cl_fire(&a->map, &a->pl)) {
+		a->shots++;
+		a->kick = 1.0f;
+		a->shoot = false;
+	}
+	unsigned ev = cl_world_step(&a->map, &a->pl, dt);
+	if (ev & CL_EV_BRASS)
+		say(a, "You have the brass key.");
+	if (ev & CL_EV_RED)
+		say(a, "You have the red key.");
+	if (ev & (CL_EV_WON | CL_EV_DOWN))
+		pause_game(a);
 }
 
 int main(int argc, char **argv)
@@ -338,8 +438,7 @@ int main(int argc, char **argv)
 		}
 	}
 	g_dump = getenv("MELLAGUI_CELLAR_DUMP");
-	a.map = cl_map_cellar();
-	cl_player_start(a.map, &a.pl);
+	new_game(&a);
 
 	static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .lock = lock_event, .relative = relative_event };
 	if (wlwin_connect(&a.win, "mellagui-cellar", &ops, &a) < 0)

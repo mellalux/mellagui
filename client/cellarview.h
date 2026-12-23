@@ -18,9 +18,16 @@ struct cl_camera {
 	float x, y, z;          /* the eye */
 	float yaw, pitch;
 	int sector;             /* the sector the eye is in */
+	float t;                /* seconds: the keys bob */
 };
 
 /* Fill `dst` (width x height, `stride` pixels a row). threads 1 .. 8. */
 void cl_render(const struct cl_map *m, const struct cl_camera *c, uint32_t *dst, int width, int height, int stride, int threads);
+
+/* The picture of a key, CL_KEY_ART_W x CL_KEY_ART_H: '#' metal, '+' its light edge, anything else nothing. */
+#define CL_KEY_ART_W 16
+#define CL_KEY_ART_H 8
+extern const char *const cl_key_art[CL_KEY_ART_H];
+uint32_t cl_key_rgb(int key);
 
 #endif

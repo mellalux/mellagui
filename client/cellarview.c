@@ -1,14 +1,40 @@
 /* cellarview.c - see cellarview.h. */
 #include "cellarview.h"
 
+#include "cellarart.h"
+
 #include <math.h>
 #include <pthread.h>
 #include <stdbool.h>
+#include <stdlib.h>
 
 #define TEX 64                  /* texels along a metre */
 #define MIPS 4
 #define BAND 16                 /* columns a thread takes at a time */
 #define DEPTH 48                /* portals one column may go through */
+#define CLIPS 12                /* of them remembered for the things that stand in the rooms */
+
+/* what of a column is open from depth `from` on */
+struct clip {
+	float from;
+	short top, bot;
+};
+
+const char *const cl_key_art[CL_KEY_ART_H] = {
+	"..+++...........",
+	".+###+..........",
+	"+#...#+.........",
+	"+#...##+++++++++",
+	"+#...###########",
+	"+#...#+...##.##.",
+	".+###+....##.#..",
+	"..+++...........",
+};
+
+uint32_t cl_key_rgb(int key)
+{
+	return key == CL_KEY_RED ? 0xe0342cu : 0xe8b436u;
+}
 
 /* ---- textures -------------------------------------------------------------------------------------------------------- */
 
@@ -91,6 +117,21 @@ static uint32_t texel(int t, int x, int y)                  /* y grows downwards
 		float rust = noise(x, y, 8, 29) * noise(x, y, 32, 31);
 		return rgb(106 + rust * 120, 100 + rust * 20, 98 - rust * 40, 1.0f + grain * 0.1f + fine * 0.15f);
 	}
+	case CL_TEX_DOOR:
+	case CL_TEX_DOOR_BRASS:
+	case CL_TEX_DOOR_RED: {                                 /* boards with two iron bands; a locked one wears its colour round the keyhole */
+		int ex = x - 32, ey = y - 36;
+		if (t != CL_TEX_DOOR && ex * ex + ey * ey <= 110) {
+			if ((ex * ex + (ey + 2) * (ey + 2) <= 9) || (abs(ex) <= 1 && ey >= 0 && ey <= 6))
+				return rgb(14, 10, 8, 1.0f);
+			return t == CL_TEX_DOOR_BRASS ? rgb(214, 166, 52, k) : rgb(196, 46, 38, k);
+		}
+		if (y % 32 >= 8 && y % 32 < 14)
+			return x % 16 == 7 && y % 32 >= 10 && y % 32 < 12 ? rgb(190, 180, 160, 1.0f) : rgb(62, 58, 56, k);
+		if (x % 13 == 0)
+			return rgb(46, 30, 18, k);
+		return rgb(128, 84, 46, k + sinf((float)y * 0.16f + noise(x, y, 8, 37) * 6.0f) * 0.07f);
+	}
 	default: {                                              /* a rack of bottles: a wooden lattice, the round ends of the bottles in it */
 		int cx = x % 16 - 8, cy = y % 16 - 8, r2 = cx * cx + cy * cy;
 		if (x % 16 == 0 || y % 16 == 0 || x % 16 == 15 || y % 16 == 15)
@@ -138,6 +179,7 @@ struct frame {
 	int sector;
 	uint32_t *dst;
 	int w, h, stride, threads;
+	struct clip *clips;             /* CLIPS a column, or NULL: nothing stands anywhere */
 };
 
 /* the texture at (u, v) metres, `step` = metres between two pixels there, lit for a distance */
@@ -177,13 +219,13 @@ static void flat(const struct frame *f, int col, int a, int b, float drop, int t
 	}
 }
 
-/* rows [a, b) of an upright face at depth t, u metres along it */
-static void upright(const struct frame *f, int col, int a, int b, float t, float u, int tex, float light)
+/* rows [a, b) of an upright face at depth t, u metres along it; the texture hangs from the height `base` (a door and a lift carry theirs) */
+static void upright(const struct frame *f, int col, int a, int b, float t, float u, int tex, float light, float base)
 {
 	float per = t / f->focal;
 	for (int y = a; y < b; y++) {
 		float z = f->z - ((float)y + 0.5f - f->horizon) * per;
-		f->dst[y * f->stride + col] = shade(tex, u, -z, per, light, t);
+		f->dst[y * f->stride + col] = shade(tex, u, base - z, per, light, t);
 	}
 }
 
@@ -193,7 +235,11 @@ static void column(const struct frame *f, int col)
 	float dx = f->fx - f->fy * side, dy = f->fy + f->fx * side;     /* (t along it is the depth, not the length) */
 	int top = 0, bot = f->h, at = f->sector;
 	float near = 0.0f;
+	struct clip *clip = f->clips ? &f->clips[col * CLIPS] : NULL;
+	int clips = 0;
 	for (int depth = 0; depth < DEPTH && top < bot; depth++) {
+		if (clip && clips < CLIPS)
+			clip[clips++] = (struct clip){ near, (short)top, (short)bot };
 		const struct cl_sector *s = &f->m->s[at];
 		int edge = -1;
 		float best = 1e9f, along = 0.0f;
@@ -227,25 +273,172 @@ static void column(const struct frame *f, int col)
 		float contrast = 1.0f - 0.22f * fabsf(ey) / hypotf(ex, ey);
 		int next = s->next[edge];
 		if (next < 0) {
-			upright(f, col, top, bot, t, along, s->wall, s->light * contrast);
+			upright(f, col, top, bot, t, along, s->wall, s->light * contrast, 0);
+			if (clip && clips < CLIPS)
+				clip[clips++] = (struct clip){ t, 0, 0 };      /* (nothing is seen beyond a wall) */
+			while (clip && clips < CLIPS)
+				clip[clips++] = (struct clip){ 1e9f, 0, 0 };
 			return;
 		}
 		const struct cl_sector *o = &f->m->s[next];
 		if (o->ceil < s->ceil) {
 			int y = row(f->horizon - (o->ceil - f->z) * p, top, bot);
-			upright(f, col, top, y, t, along, o->wall, o->light * contrast);
+			if (o->kind == CL_DOOR) {
+				/* the frame above the opening, and under it the door, drawn up as it opens */
+				int h = row(f->horizon - (fminf(o->high, s->ceil) - f->z) * p, top, y);
+				int panel = o->key == CL_KEY_BRASS ? CL_TEX_DOOR_BRASS : o->key == CL_KEY_RED ? CL_TEX_DOOR_RED : CL_TEX_DOOR;
+				upright(f, col, top, h, t, along, o->wall, o->light * contrast, 0);
+				float lit = o->light * contrast * 1.2f, mid = along - hypotf(ex, ey) * 0.5f;
+				int a = h, b = y;                       /* the metre of the door that bears its one lock */
+				if (o->key != CL_KEY_NONE && fabsf(mid) < 0.5f) {
+					a = row(f->horizon - (o->ceil + 1.0f - f->z) * p, h, y);
+					upright(f, col, a, b, t, mid + 0.5f, panel, lit, o->ceil);
+					b = a;
+					a = h;
+				}
+				upright(f, col, a, b, t, along, CL_TEX_DOOR, lit, o->ceil);
+			} else {
+				upright(f, col, top, y, t, along, o->wall, o->light * contrast, 0);
+			}
 			top = y;
 		}
 		if (o->floor > s->floor) {
 			int y = row(f->horizon - (o->floor - f->z) * p, top, bot);
-			upright(f, col, y, bot, t, along, o->wall, o->light * contrast);
+			upright(f, col, y, bot, t, along, o->wall, o->light * contrast, o->kind == CL_LIFT ? o->floor : 0);
 			bot = y;
 		}
 		at = next;
 		near = best;
 	}
+	if (clip && clips < CLIPS) {
+		if (top >= bot)
+			clip[clips++] = (struct clip){ near, 0, 0 };           /* (a closed door, a step up to the top of the picture) */
+		while (clips < CLIPS)
+			clip[clips++] = (struct clip){ 1e9f, 0, 0 };
+	}
 	for (int y = top; y < bot; y++)                         /* (only when something went wrong: never left unpainted) */
 		f->dst[y * f->stride + col] = 0xFF000000u;
+}
+
+/* something that stands (or lies, or flies) in a room, always facing the eye */
+struct thing {
+	float x, y, z;                  /* the middle of its foot */
+	float wide, high, depth, light;
+	const uint32_t *art;
+	int aw, ah;
+	bool mirror, flash;
+};
+
+#define THINGS (CL_ITEMS + CL_MICE + CL_CORKS)
+
+/* hidden by what the columns found nearer */
+static void thing_draw(const struct frame *f, const struct thing *t)
+{
+	float side = -(t->x - f->x) * f->fy + (t->y - f->y) * f->fx;
+	float per = f->focal / t->depth, wide = t->wide * per, high = t->high * per;
+	float x0 = (float)f->w * 0.5f + side * per - wide * 0.5f;
+	float y0 = f->horizon - (t->z - f->z) * per - high;
+	float k = t->light * 1.45f / (1.0f + t->depth * 0.11f);
+	k = k > 1.15f ? 1.15f : k < 0.34f ? 0.34f : k;          /* (a mouse in the coal is still seen) */
+	uint32_t q = (uint32_t)(k * 256.0f);
+	int xa = row(x0, 0, f->w), xb = row(x0 + wide, 0, f->w);
+	for (int x = xa; x < xb; x++) {
+		const struct clip *clip = &f->clips[x * CLIPS];
+		int c = 0;
+		while (c + 1 < CLIPS && clip[c + 1].from < t->depth)
+			c++;
+		int ya = row(y0, clip[c].top, clip[c].bot), yb = row(y0 + high, ya, clip[c].bot);
+		int ax = (int)(((float)x + 0.5f - x0) / wide * (float)t->aw);
+		ax = ax < 0 ? 0 : ax >= t->aw ? t->aw - 1 : ax;
+		if (t->mirror)
+			ax = t->aw - 1 - ax;
+		for (int y = ya; y < yb; y++) {
+			int ay = (int)(((float)y + 0.5f - y0) / high * (float)t->ah);
+			uint32_t p = t->art[(ay < 0 ? 0 : ay >= t->ah ? t->ah - 1 : ay) * t->aw + ax];
+			if (!p)
+				continue;
+			if (p >> 24 == 0xFF) {
+				uint32_t out = 0xFF000000u;
+				for (int sh = 0; sh < 24; sh += 8) {
+					uint32_t v = (p >> sh & 255) * q >> 8;
+					if (t->flash)
+						v = (v + 3 * 255) / 4;
+					out |= (v > 255 ? 255 : v) << sh;
+				}
+				p = out;
+			}
+			f->dst[y * f->stride + x] = p | 0xFF000000u;
+		}
+	}
+}
+
+static void thing_add(const struct frame *f, struct thing *list, int *n, struct thing t)
+{
+	int at = cl_sector_at(f->m, t.x, t.y);
+	t.depth = (t.x - f->x) * f->fx + (t.y - f->y) * f->fy;
+	if (at < 0 || t.depth < 0.15f)
+		return;
+	t.light = f->m->s[at].light;
+	int i = (*n)++;
+	while (i > 0 && list[i - 1].depth < t.depth) {          /* (the far ones first) */
+		list[i] = list[i - 1];
+		i--;
+	}
+	list[i] = t;
+}
+
+/* which picture of a mouse the eye sees, from where it looks and which way the mouse does */
+static struct thing mouse_thing(const struct frame *f, const struct cl_mouse *o)
+{
+	struct thing t = { .x = o->x, .y = o->y, .z = o->z, .wide = CL_ART_WIDE, .high = CL_ART_HIGH, .aw = CL_ART_W, .ah = CL_ART_H, .flash = o->hurt > 0.0f };
+	int step = (int)(o->walk * 9.0f) & 1, what;
+	float off = remainderf(o->yaw - atan2f(f->y - o->y, f->x - o->x), 2.0f * (float)M_PI);
+	if (o->state == CL_M_BROKEN)
+		what = CL_ART_BROKEN;
+	else if (o->state == CL_M_BITE)
+		what = CL_ART_BITE;
+	else if (fabsf(off) < 0.8f)
+		what = CL_ART_FRONT + step;
+	else if (fabsf(off) > 2.35f)
+		what = CL_ART_BACK + step;
+	else {
+		what = CL_ART_SIDE + step;
+		t.mirror = -cosf(o->yaw) * f->fy + sinf(o->yaw) * f->fx < 0.0f;     /* (it goes to the left of the screen) */
+	}
+	t.art = cl_art(what);
+	return t;
+}
+
+static void things_draw(const struct frame *f, float t_now)
+{
+	static uint32_t keys[CL_KEY_RED + 1][CL_KEY_ART_W * CL_KEY_ART_H];
+	for (int key = CL_KEY_BRASS; key <= CL_KEY_RED; key++) {
+		uint32_t base = cl_key_rgb(key), light = ((base >> 1) & 0x7f7f7fu) + 0x808080u;
+		for (int i = 0; i < CL_KEY_ART_W * CL_KEY_ART_H; i++) {
+			char c = cl_key_art[i / CL_KEY_ART_W][i % CL_KEY_ART_W];
+			keys[key][i] = c == '#' ? 0xFE000000u | base : c == '+' ? 0xFE000000u | light : 0;
+		}
+	}
+	struct thing list[THINGS];
+	int n = 0;
+	const struct cl_map *m = f->m;
+	for (int i = 0; i < m->items; i++) {
+		const struct cl_item *it = &m->item[i];
+		int at = cl_sector_at(m, it->x, it->y);
+		if (!it->taken && at >= 0)
+			thing_add(f, list, &n, (struct thing){ .x = it->x, .y = it->y, .z = m->s[at].floor + 0.19f + sinf(t_now * 2.5f) * 0.05f, .wide = 0.42f,
+			                                       .high = 0.42f * CL_KEY_ART_H / CL_KEY_ART_W, .art = keys[it->key], .aw = CL_KEY_ART_W, .ah = CL_KEY_ART_H });
+	}
+	for (int i = 0; i < m->mice; i++)
+		thing_add(f, list, &n, mouse_thing(f, &m->mouse[i]));
+	for (int i = 0; i < CL_CORKS; i++) {
+		const struct cl_cork *c = &m->cork[i];
+		if (c->live && c->age > 0.02f)                      /* (not the one still in the muzzle) */
+			thing_add(f, list, &n, (struct thing){ .x = c->x, .y = c->y, .z = c->z - 0.045f, .wide = 0.12f, .high = 0.09f, .art = cl_art(CL_ART_CORK),
+			                                       .aw = CL_ART_W, .ah = CL_ART_H });
+	}
+	for (int i = 0; i < n; i++)
+		thing_draw(f, &list[i]);
 }
 
 struct job {
@@ -270,7 +463,13 @@ void cl_render(const struct cl_map *m, const struct cl_camera *c, uint32_t *dst,
 		return;
 	float focal = (float)height * 0.5f / tanf(CL_FOV_Y * 0.5f);
 	threads = threads < 1 ? 1 : threads > 8 ? 8 : threads;
-	const struct frame f = { .m = m, .x = c->x, .y = c->y, .z = c->z, .fx = cosf(c->yaw), .fy = sinf(c->yaw), .focal = focal,
+	bool things = m->mice > 0;
+	for (int i = 0; i < m->items; i++)
+		things |= !m->item[i].taken;
+	for (int i = 0; i < CL_CORKS; i++)
+		things |= m->cork[i].live;
+	struct clip *clips = things ? malloc((size_t)width * CLIPS * sizeof *clips) : NULL;
+	const struct frame f = { .clips = clips, .m = m, .x = c->x, .y = c->y, .z = c->z, .fx = cosf(c->yaw), .fy = sinf(c->yaw), .focal = focal,
 	                         .horizon = (float)height * 0.5f + tanf(c->pitch) * focal, .sector = c->sector,
 	                         .dst = dst, .w = width, .h = height, .stride = stride, .threads = threads };
 	struct job jobs[8];
@@ -287,4 +486,7 @@ void cl_render(const struct cl_map *m, const struct cl_camera *c, uint32_t *dst,
 		else
 			render_thread(&jobs[i]);
 	}
+	if (clips)
+		things_draw(&f, c->t);
+	free(clips);
 }

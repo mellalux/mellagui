@@ -15,12 +15,15 @@
 
 #include <stdbool.h>
 
-#define CL_EDGES 16             /* corners of one sector */
+#define CL_EDGES 32             /* corners of one sector */
 #define CL_SECTORS 64
 #define CL_ITEMS 40
 #define CL_FOES 32
 #define CL_SHOTS 32
 #define CL_BURSTS 4
+
+#define CL_LEVELS 3
+enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what bites, how many there are */
 
 #define CL_HEALTH 100           /* the cat's, at the start */
 #define CL_CORKS_MAX 80
@@ -112,6 +115,7 @@ struct cl_sector {
 };
 
 struct cl_map {
+	int level, skill;
 	int n;
 	struct cl_sector s[CL_SECTORS];
 	float start_x, start_y, start_yaw;
@@ -146,7 +150,11 @@ struct cl_input {
 	bool jump, run;
 };
 
-const struct cl_map *cl_map_cellar(void);                       /* the built-in level */
+const struct cl_map *cl_map_cellar(void);                       /* the first level, CL_CAT */
+void cl_map_load(struct cl_map *m, int level, int skill);       /* a level (0 .. CL_LEVELS - 1) as it starts */
+const char *cl_level_name(int level);
+/* Start on m with what the cat carries from `from` (health, at least half; weapons, ammunition; no keys). NULL: as a new game. */
+void cl_player_enter(const struct cl_map *m, struct cl_player *p, const struct cl_player *from);
 int cl_sector_at(const struct cl_map *m, float x, float y);     /* -1: outside every sector (inside the rock) */
 void cl_player_start(const struct cl_map *m, struct cl_player *p);
 void cl_player_look(struct cl_player *p, float dyaw, float dpitch);
@@ -166,6 +174,8 @@ void cl_player_step(const struct cl_map *m, struct cl_player *p, const struct cl
 #define CL_EV_DOUBLE 1024u
 #define CL_EV_FIZZ 2048u
 #define CL_EV_BURST 4096u       /* a champagne cork went off */
+#define CL_EV_WOKE 8192u        /* an enemy has noticed the cat */
+#define CL_EV_THREW 16384u      /* a nut was thrown */
 
 /* The doors, the lift, what lies about, the enemies and what flies: call after cl_player_step with the same dt. */
 unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt);

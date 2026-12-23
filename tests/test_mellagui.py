@@ -35025,8 +35025,10 @@ class TestCellar(Base):
         dump = os.path.join(tmp, 'cellar.dump')
         if os.path.exists(dump):
             os.unlink(dump)
-        p = subprocess.Popen([self.EXE, '--size', '640x400', '--render', '160x100', '--threads', '2'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             env=dict(os.environ, MELLAGUI_CELLAR_DUMP=dump))
+        conf = os.path.join(tmp, 'cellar-conf')
+        shutil.rmtree(conf, ignore_errors=True)
+        env = dict(os.environ, MELLAGUI_CELLAR_DUMP=dump, XDG_CONFIG_HOME=conf, MELLAGUI_HOP_PLAYER='none')
+        p = subprocess.Popen([self.EXE, '--size', '640x400', '--render', '160x100', '--threads', '2'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
         self.assertIsNotNone(wait_for_window('mellagui.cellar'), 'the window did not appear')
 
@@ -35049,6 +35051,11 @@ class TestCellar(Base):
 
         wait(lambda s: s.get('state') == 'paused')
         start = float(state()['pos'].split()[0])
+        self.assertEqual((state()['level'], state()['skill']), ('0', '1'))
+        tap(50)                                                 # M: the music off, and that is kept
+        wait(lambda s: s.get('music') == '0')
+        with open(os.path.join(conf, 'mellagui', 'cellar.conf')) as f:
+            self.assertIn('music = 0', f.read())
         tap(28)                                                 # Enter: play
         wait(lambda s: s.get('state') == 'playing')
         ctl.cmd('key 17 1')                                     # W

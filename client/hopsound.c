@@ -67,6 +67,21 @@ static const struct tune TUNES[HS_TUNES] = {
         "D5 . . F5 . . A5 .  C6 . A#5 . A5 . F5 .  G5 . E5 . C#5 . E5 .  D5 - - . . . A4 . ",
         "D3 - F3 - G3 - G#3 -  A3 - F3 - E3 - D3 -  C3 - E3 - G3 - A#3 -  A3 - E3 - C#3 - A2 - "
         "D3 - F3 - A3 - F3 -  A#2 - D3 - F3 - A3 -  G2 - A#2 - A2 - C#3 -  D3 - A2 - D3 - - . ", true },
+    [HS_CEL1] = { 108,   /* Tom's Cellar: something ticks in the dark */
+        "E4 . . G4 . . B4 .  A#4 - . . . . . .  E4 . . G4 . . C5 .  B4 - . . . . . . "
+        "E4 . . G4 . . B4 .  D5 . C#5 . C5 . B4 .  A4 . . F#4 . . D#4 .  E4 - - - . . . . ",
+        "E2 . E2 . E3 . E2 .  E2 . E2 . A#2 . B2 .  C2 . C2 . C3 . C2 .  B1 . B1 . B2 . B1 . "
+        "E2 . E2 . E3 . E2 .  G2 . G2 . G3 . G2 .  A2 . A2 . B2 . B2 .  E2 . E2 . E2 . . . ", true },
+    [HS_CEL2] = { 126,   /* the wine vaults: a crooked waltz of a march */
+        "A4 . C5 . E5 . D#5 E5  F5 - E5 - C5 - . .  D5 . F5 . A5 . G#5 A5  B5 - G#5 - E5 - . . "
+        "A4 . C5 . E5 . A5 .  G5 . F5 . E5 . D5 .  C5 . E5 . B4 . D5 .  A4 - - - . . . . ",
+        "A2 . E3 . A2 . E3 .  F2 . C3 . F2 . C3 .  D2 . A2 . D2 . A2 .  E2 . B2 . E2 . B2 . "
+        "A2 . E3 . A2 . E3 .  C3 . G3 . B2 . F3 .  A2 . E3 . E2 . B2 .  A2 . E2 . A2 . . . ", true },
+    [HS_CEL3] = { 150,   /* the boiler works: pistons */
+        "D5 D5 . D5 . F5 . D5  G#5 - G5 - F5 - . .  D5 D5 . D5 . F5 . A5  G#5 - - - . . . . "
+        "C5 C5 . C5 . D#5 . C5  F#5 - F5 - D#5 - . .  D5 . F5 . G#5 . C#6 .  D6 - - - . . . . ",
+        "D2 D3 D2 D3 D2 D3 D2 D3  D2 D3 D2 D3 G#2 G#3 A2 A3  D2 D3 D2 D3 D2 D3 D2 D3  G#2 G#3 G#2 G#3 A2 A3 A2 A3 "
+        "C2 C3 C2 C3 C2 C3 C2 C3  C2 C3 C2 C3 F#2 F#3 G2 G3  D2 D3 D2 D3 G#2 G#3 A2 A3  D2 D3 D2 D3 D2 . . . ", true },
 };
 
 #define MAX_WORDS 128
@@ -165,6 +180,19 @@ static const struct note SFX[HS_SFX][4] = {
     [HS_LIFE] =   { { 659, 659, 100, false }, { 784, 784, 100, false }, { 1319, 1319, 100, false }, { 1568, 1568, 260, false } },
     [HS_WON] =    { { 523, 523, 160, false }, { 659, 659, 160, false }, { 784, 784, 160, false }, { 1047, 1047, 620, false } },
     [HS_OVER] =   { { 392, 392, 280, false }, { 330, 330, 280, false }, { 262, 262, 280, false }, { 196, 180, 800, false } },
+    [HS_C_CORK] =   { { 4000, 1200, 25, true }, { 420, 110, 90, false } },
+    [HS_C_DOUBLE] = { { 3000, 500, 110, true }, { 260, 70, 140, false } },
+    [HS_C_CLAW] =   { { 5000, 2000, 70, true } },
+    [HS_C_FIZZ] =   { { 300, 900, 60, false }, { 2500, 1500, 120, true } },
+    [HS_C_BURST] =  { { 1200, 200, 220, true }, { 140, 50, 260, false } },
+    [HS_C_DOOR] =   { { 90, 130, 180, false }, { 130, 80, 200, false } },
+    [HS_C_LIFT] =   { { 110, 110, 90, false }, { 165, 165, 90, false }, { 110, 110, 90, false } },
+    [HS_C_SQUEAK] = { { 1700, 2600, 60, false }, { 2400, 1500, 80, false } },
+    [HS_C_BREAK] =  { { 2400, 400, 90, true }, { 900, 240, 90, false }, { 1400, 200, 160, false } },
+    [HS_C_NUT] =    { { 700, 1400, 100, false } },
+    [HS_C_BITE] =   { { 3500, 800, 40, true }, { 300, 140, 160, false } },
+    [HS_C_ITEM] =   { { 880, 880, 50, false }, { 1175, 1175, 90, false } },
+    [HS_C_KEY] =    { { 784, 784, 70, false }, { 988, 988, 70, false }, { 1319, 1319, 70, false }, { 1568, 1568, 180, false } },
 };
 
 void hs_mix_init(struct hs_mix *m)

@@ -337,6 +337,136 @@ static void check_fight(void)
 	}
 }
 
+/* every level and skill is sound: the map, what lies in it, who stands in it; and each level can be played through */
+static int foes_of(int level, int skill)
+{
+	static struct cl_map w;
+	cl_map_load(&w, level, skill);
+	return w.foes;
+}
+
+static void check_levels(void)
+{
+	static struct cl_map w;
+	for (int level = 0; level < CL_LEVELS; level++) {
+		cl_map_load(&w, level, CL_TIGER);
+		check_map(&w);
+		int exits = 0, keys = 0;
+		for (int i = 0; i < w.n; i++) {
+			exits += w.s[i].kind == CL_EXIT;
+			CHECK(w.s[i].n < CL_EDGES, "level %d sector %d is full of corners", level, i);
+		}
+		for (int i = 0; i < w.items; i++) {
+			keys += w.item[i].kind == CL_IT_KEY;
+			CHECK(cl_sector_at(&w, w.item[i].x, w.item[i].y) >= 0, "level %d item %d is in the rock", level, i);
+		}
+		CHECK(exits == 1 && keys == 2, "level %d: %d exits, %d keys", level, exits, keys);
+		for (int i = 0; i < w.foes; i++) {
+			const struct cl_foe *o = &w.foe[i];
+			CHECK(cl_sector_at(&w, o->x, o->y) >= 0, "level %d enemy %d is in the rock", level, i);
+			CHECK(!cl_sees(&w, o->sector, o->x, o->y, o->z + 0.3f, w.start_x, w.start_y, w.s[cl_sector_at(&w, w.start_x, w.start_y)].floor + CL_EYE) ||
+			      hypotf(o->x - w.start_x, o->y - w.start_y) > 8.0f, "level %d enemy %d sees the start", level, i);
+		}
+		CHECK(foes_of(level, CL_KITTEN) < foes_of(level, CL_CAT) && foes_of(level, CL_CAT) < foes_of(level, CL_TIGER), "level %d: the skills", level);
+	}
+	/* a bite by skill */
+	for (int skill = 0; skill < CL_SKILLS; skill++) {
+		struct cl_player p;
+		cl_map_load(&w, 0, skill);
+		cl_player_start(&w, &p);
+		w.foes = 1;
+		w.foe[0].x = p.x + 0.6f;
+		w.foe[0].y = p.y;
+		w.foe[0].sector = cl_sector_at(&w, w.foe[0].x, p.y);
+		w.foe[0].z = w.s[w.foe[0].sector].floor;
+		w.foe[0].state = CL_M_CHASE;
+		for (int i = 0; i < 100 && p.health == CL_HEALTH; i++)
+			cl_world_step(&w, &p, 0.02f);
+		int want[CL_SKILLS] = { 4, 8, 12 };
+		CHECK(CL_HEALTH - p.health == want[skill], "skill %d: a bite took %d", skill, CL_HEALTH - p.health);
+	}
+	/* what is carried on */
+	struct cl_player p, was = { .health = 3, .owned = 1u << CL_W_FIZZ, .weapon = CL_W_FIZZ, .corks = 33, .bottles = 4, .keys = 6 };
+	cl_map_load(&w, 1, CL_CAT);
+	cl_player_enter(&w, &p, &was);
+	CHECK(p.health == CL_HEALTH / 2 && p.weapon == CL_W_FIZZ && p.corks == 33 && p.bottles == 4 && !p.keys && (p.owned & 1u << CL_W_POPGUN), "carried: %d %d %d",
+	      p.health, p.weapon, p.corks);
+}
+
+/* levels 2 and 3 from the start to the way out, nobody in them */
+static void check_level_2(void)
+{
+	static struct cl_map w;
+	cl_map_load(&w, 1, CL_CAT);
+	w.foes = 0;
+	struct cl_player p;
+	cl_player_enter(&w, &p, NULL);
+	GO(2.2f, 8);
+	use_at(&w, &p, 3.3f, 8);
+	GO(4.5f, 8);
+	GO(8.4f, 8);
+	CHECK(use_at(&w, &p, 9.3f, 8) == CL_USE_NEEDS_BRASS, "level 2: the gallery door without its key");
+	GO(5.7f, 10);
+	GO(5.7f, 15);
+	GO(6.5f, 16.6f);
+	wait_s(&w, &p, 0.1f);
+	CHECK(p.keys & 1u << CL_KEY_BRASS, "level 2: no brass key");
+	GO(5.7f, 15);
+	GO(5.7f, 10);
+	GO(8.4f, 8);
+	CHECK(use_at(&w, &p, 9.3f, 8) == CL_USE_DOOR, "level 2: the gallery door");
+	GO(10.5f, 8);
+	GO(14.7f, 8);
+	GO(14.7f, 3.2f);
+	GO(14.7f, 1.5f);
+	GO(18.2f, 1);
+	wait_s(&w, &p, 0.1f);
+	CHECK(p.keys & 1u << CL_KEY_RED, "level 2: no red key");
+	GO(14.7f, 1.5f);
+	GO(14.7f, 8);
+	GO(17.4f, 8);
+	CHECK(use_at(&w, &p, 18.3f, 8) == CL_USE_DOOR, "level 2: the red door");
+	GO(19.5f, 8);
+	CHECK(p.won, "level 2: not out");
+}
+
+static void check_level_3(void)
+{
+	static struct cl_map w;
+	cl_map_load(&w, 2, CL_CAT);
+	w.foes = 0;
+	struct cl_player p;
+	cl_player_enter(&w, &p, NULL);
+	GO(5, 1.75f);
+	GO(10, 1.75f);
+	GO(15, 4);
+	GO(17, 4);
+	wait_s(&w, &p, 4.0f);
+	CHECK(fabsf(p.z - 1.2f) < 1e-3f, "level 3: the lift did not carry him up: z %.2f", p.z);
+	GO(19, 4);
+	GO(19, 1.2f);
+	wait_s(&w, &p, 0.1f);
+	CHECK(p.keys & 1u << CL_KEY_BRASS, "level 3: no brass key");
+	GO(19, 4);
+	GO(17, 4);
+	wait_s(&w, &p, 4.0f);
+	GO(15, 4);
+	GO(12, 7.3f);
+	CHECK(use_at(&w, &p, 12, 8.3f) == CL_USE_DOOR, "level 3: the coal door");
+	GO(12, 10.5f);
+	GO(7.6f, 10.5f);
+	GO(4.5f, 10.5f);
+	GO(2, 14.2f);
+	wait_s(&w, &p, 0.1f);
+	CHECK(p.keys & 1u << CL_KEY_RED, "level 3: no red key");
+	GO(4.5f, 10.5f);
+	GO(7.6f, 10.5f);
+	GO(16.4f, 10.7f);
+	CHECK(use_at(&w, &p, 17.3f, 10.7f) == CL_USE_DOOR, "level 3: the red door");
+	GO(19, 10.7f);
+	CHECK(p.won, "level 3: not out");
+}
+
 static void check_walking(const struct cl_map *m)
 {
 	struct cl_player p;
@@ -444,6 +574,12 @@ int main(int argc, char **argv)
 			fprintf(stderr, "cellar-test: --shot FILE WxH, --bench WxH [N]\n");
 			return 2;
 		}
+		static struct cl_map lv;
+		int level = 0;
+		for (int i = size_at + 1; shot && i < argc; i++)
+			sscanf(argv[i], "level=%d", &level);
+		cl_map_load(&lv, level, CL_CAT);
+		m = &lv;
 		struct cl_player p;
 		cl_player_start(m, &p);
 		for (int i = size_at + 1; shot && i < argc; i++) {
@@ -526,7 +662,14 @@ int main(int argc, char **argv)
 	check_game();
 	check_fight();
 	check_way_out();
-	check_picture(m);
+	check_levels();
+	check_level_2();
+	check_level_3();
+	for (int level = 0; level < CL_LEVELS; level++) {
+		static struct cl_map w;
+		cl_map_load(&w, level, CL_TIGER);
+		check_picture(&w);
+	}
 	printf("cellar-test: %s, %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

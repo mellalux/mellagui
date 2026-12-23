@@ -11,6 +11,7 @@
 #include "cellar.h"
 #include "cellarart.h"
 #include "cellaredit.h"
+#include "cellarkeys.h"
 #include "cellarview.h"
 
 static int g_checks, g_failed;
@@ -548,6 +549,34 @@ static void check_editor(void)
 		CHECK(!ce_parse(&e, poly[i], err, sizeof err), "polygon file %zu was taken", i);
 }
 
+/* the keys: the usual ones, moved, taken from another, kept in the file */
+static void check_keys(void)
+{
+	struct ck_keys k, l;
+	char text[4096], name[24];
+	ck_defaults(&k);
+	CHECK(ck_is(&k, CK_FORWARD, 17) && ck_is(&k, CK_FORWARD, 103) && !ck_is(&k, CK_LEFT, 0), "the usual keys");
+	for (int a = 0; a < CK_N; a++)
+		for (int b = 0; b < CK_N; b++)
+			for (int s = 0; a != b && s < CK_SLOTS; s++)
+				CHECK(!ck_is(&k, b, k.key[a][s]), "%s and %s share a key", ck_act_name(a), ck_act_name(b));
+	CHECK(ck_bind(&k, CK_USE, 0, 17) == CK_FORWARD && ck_is(&k, CK_USE, 17) && !ck_is(&k, CK_FORWARD, 17) && ck_is(&k, CK_FORWARD, 103), "taken over");
+	CHECK(ck_bind(&k, CK_USE, 0, 1) == -1 && ck_is(&k, CK_USE, 17), "Esc was given away");
+	ck_bind(&k, CK_JUMP, 1, 45);
+	k.sens = 17;
+	k.invert = true;
+	CHECK(ck_print(&k, text, sizeof text) > 0, "no text");
+	ck_defaults(&l);
+	ck_parse(&l, text);
+	CHECK(!memcmp(&k, &l, sizeof k), "the file changed them");
+	ck_parse(&l, "key jump = 999 0\nkey nothing = 1 2\nsensitivity = 500\nrubbish\n");
+	CHECK(!memcmp(&k, &l, sizeof k), "rubbish was taken");
+	ck_key_name(57, name, sizeof name);
+	CHECK(!strcmp(name, "Space"), "57 is %s", name);
+	ck_key_name(45, name, sizeof name);
+	CHECK(!strcmp(name, "X"), "45 is %s", name);
+}
+
 static void check_walking(const struct cl_map *m)
 {
 	struct cl_player p;
@@ -747,6 +776,7 @@ int main(int argc, char **argv)
 	check_level_2();
 	check_level_3();
 	check_editor();
+	check_keys();
 	for (int level = 0; level < CL_LEVELS; level++) {
 		static struct cl_map w;
 		cl_map_load(&w, level, CL_TIGER);

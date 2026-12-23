@@ -2,6 +2,9 @@
  * cellarview.c). Claws and three guns, wind-up mice, rats and nut throwers, things to pick up and a panel, three levels, three ways
  * of how hard, music and sounds (hopsound.c), and an editor for levels of one's own (cellaredit_ui.c); doors, a lift and two keys; the way out is behind the red door.
  *
+ * The keys below are the usual ones: the card "Controls" (its button, or F1) changes them, the mouse's speed and which way up is (cellarkeys.c, kept
+ * in $XDG_CONFIG_HOME/mellagui/cellar-keys.conf).
+ *
  * Click to play: the pointer is locked to the window (wlwin_lock_pointer) and its motion looks round. W A S D walk, Space jumps, Shift runs, the arrow
  * keys also turn and walk (without a pointer lock they are how to look round), the left button or Ctrl shoots (held: again and again), 1-4 or the wheel choose the weapon, E opens a door or calls the lift, Tab shows the map, M the music and N the sounds off and on, Esc pauses, Ctrl+Q quits.
  * Where one has got to, how hard and the sound switches are kept in $XDG_CONFIG_HOME/mellagui/cellar.conf.
@@ -19,6 +22,7 @@
 
 #include "cellar.h"
 #include "cellarart.h"
+#include "cellarkeys.h"
 #include "cellaredit_ui.h"
 #include "cellarview.h"
 #include "font.h"
@@ -32,11 +36,10 @@
 #include "wlcard.h"
 #include "wlwin.h"
 
-enum { K_ESC = 1, K_1 = 2, K_4 = 5, K_TAB = 15, K_Q = 16, K_W = 17, K_E = 18, K_N = 49, K_M = 50, K_ENTER = 28, K_LCTRL = 29, K_RCTRL = 97, K_A = 30, K_S = 31, K_D = 32, K_LSHIFT = 42, K_RSHIFT = 54, K_SPACE = 57, K_F3 = 61,
-       K_UP = 103, K_LEFT = 105, K_RIGHT = 106, K_DOWN = 108 };
+enum { K_ESC = 1, K_Q = 16, K_ENTER = 28, K_F1 = 59, K_F3 = 61, K_BACKSPACE = 14, K_UP = 103, K_LEFT = 105, K_RIGHT = 106, K_DOWN = 108, K_DELETE = 111 };
 
 #define TURN_RATE 2.4f                  /* radians a second by the arrow keys */
-#define SENSITIVITY 0.0025f             /* radians a pixel of the locked pointer */
+#define SENSITIVITY 0.00025f            /* radians a pixel of the locked pointer, times the Controls card's 1 .. 30 */
 #define RENDER_W 960                    /* the picture is never made wider than this */
 #define PANEL_H 68                      /* the panel at the bottom */
 
@@ -45,8 +48,12 @@ struct app {
 	struct cl_map map;              /* this game's copy: the doors, the lift, the keys taken */
 	struct cl_player pl;
 	bool playing, started, show_map, show_fps;
-	bool k_w, k_a, k_s, k_d, k_up, k_down, k_left, k_right, k_shift, jump;
-	bool k_fire, b_fire, shoot;      /* Ctrl held, the button held, a press no step has seen yet */
+	bool held[256], jump;           /* keys that are down while playing */
+	struct ck_keys keys;
+	bool controls, waiting;         /* the Controls card is up; it waits for the key of the chosen place */
+	int cell;                       /* the chosen place: act * CK_SLOTS + slot */
+	char note[80];
+	bool b_fire, shoot;             /* the button held, a press no step has seen yet */
 	int shots;
 	float kick;                     /* 1 .. 0 after a shot: the gun jumps */
 	double px, py;
@@ -74,15 +81,28 @@ static const char *g_dump;
 
 static void card_rect(const struct app *a, struct wlcard *c)
 {
-	c->w = LM_MIN(500, a->win.bw - 16);
-	c->h = LM_MIN(244, a->win.bh - 16);
+	c->w = LM_MIN(a->controls ? 520 : 500, a->win.bw - 16);
+	c->h = LM_MIN(a->controls ? 304 : 244, a->win.bh - 16);
 	wlcard_center(&a->win, c);
 }
 
 static void keys_release(struct app *a)
 {
-	a->k_w = a->k_a = a->k_s = a->k_d = a->k_up = a->k_down = a->k_left = a->k_right = a->k_shift = a->jump = false;
-	a->k_fire = a->b_fire = a->shoot = false;
+	memset(a->held, 0, sizeof a->held);
+	a->jump = a->b_fire = a->shoot = false;
+}
+
+/* is one of the keys of an act down? */
+static bool down_for(const struct app *a, int act)
+{
+	return a->held[a->keys.key[act][0]] || a->held[a->keys.key[act][1]];    /* (held[0] is never set) */
+}
+
+/* the first key of an act, to name it in a sentence */
+static const char *key_of(const struct app *a, int act, char *out, size_t n)
+{
+	ck_key_name(a->keys.key[act][0] ? a->keys.key[act][0] : a->keys.key[act][1], out, n);
+	return out;
 }
 
 static void say(struct app *a, const char *msg)
@@ -128,6 +148,42 @@ static void conf_save(const struct app *a)
 	fprintf(f, "skill = %d\nmusic = %d\nsounds = %d\nlevel = %d\nhealth = %d\nweapon = %d\nowned = %u\ncorks = %d\nbottles = %d\n", a->skill, a->music,
 	        a->sounds, level, p->health, p->weapon, p->owned, p->corks, p->bottles);
 	if (fclose(f) == 0)
+		rename(tmp, path);
+}
+
+/* the keys have their own file: they are the person's, whatever is being played */
+static bool keys_path(char *out, size_t n, bool make)
+{
+	char path[PATH_MAX];
+	if (!conf_path(path, sizeof path, make))
+		return false;
+	return (size_t)snprintf(out, n, "%.*s-keys.conf", (int)(strlen(path) - 5), path) < n;
+}
+
+static void keys_load(struct app *a)
+{
+	char path[PATH_MAX], text[4096];
+	ck_defaults(&a->keys);
+	FILE *f = keys_path(path, sizeof path, false) ? fopen(path, "r") : NULL;
+	if (!f)
+		return;
+	text[fread(text, 1, sizeof text - 1, f)] = '\0';
+	fclose(f);
+	ck_parse(&a->keys, text);
+}
+
+static void keys_save(const struct app *a)
+{
+	char path[PATH_MAX], tmp[PATH_MAX + 8], text[4096];
+	int len = ck_print(&a->keys, text, sizeof text);
+	if (len < 0 || !keys_path(path, sizeof path, true))
+		return;
+	snprintf(tmp, sizeof tmp, "%s.tmp", path);
+	FILE *f = fopen(tmp, "w");
+	if (!f)
+		return;
+	bool ok = fwrite(text, 1, (size_t)len, f) == (size_t)len;
+	if (fclose(f) == 0 && ok)
 		rename(tmp, path);
 }
 
@@ -459,6 +515,148 @@ static void do_main(struct app *a)
 	do_act(a, acts[n - 1]);
 }
 
+/* ---- the Controls card ----------------------------------------------------------------------------------------------- */
+
+#define CELLS (CK_N * CK_SLOTS)
+#define ROWS ((CK_N + 1) / 2)
+#define CTL_BUTTONS 4           /* mouse slower, faster, invert, and (the card's own row) defaults, done */
+
+struct rect {
+	int x, y, w, h;
+};
+
+static struct rect cell_rect(const struct wlcard *c, int cell)
+{
+	int act = cell / CK_SLOTS, slot = cell % CK_SLOTS, half = (c->w - 2 * WLCARD_PAD) / 2;
+	int key_w = (half - 92) / CK_SLOTS;
+	return (struct rect){ c->x + WLCARD_PAD + (act / ROWS) * half + 86 + slot * key_w, c->y + 38 + (act % ROWS) * 20, key_w - 3, 18 };
+}
+
+/* 0 slower, 1 faster, 2 invert, 3 defaults, 4 done */
+static struct rect ctl_rect(const struct wlcard *c, int k)
+{
+	int y = c->y + 38 + ROWS * 20 + 6, x = c->x + WLCARD_PAD;
+	if (k == 0)
+		return (struct rect){ x + 96, y, 26, 24 };
+	if (k == 1)
+		return (struct rect){ x + 154, y, 26, 24 };
+	if (k == 2)
+		return (struct rect){ x + 196, y, LM_MIN(150, c->w - 2 * WLCARD_PAD - 196), 24 };
+	return (struct rect){ c->x + c->w - WLCARD_PAD - (k == 3 ? 186 : 86), c->y + c->h - 34, k == 3 ? 92 : 86, 26 };
+}
+
+static bool in_rect(struct rect r, double x, double y)
+{
+	return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
+
+static void paint_controls(struct app *a)
+{
+	struct wlwin *w = &a->win;
+	struct wlcard c;
+	card_rect(a, &c);
+	wlcard_frame(w, &c, c.w, c.h, "Controls", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+	for (int i = 0; i < CELLS; i++) {
+		struct rect r = cell_rect(&c, i);
+		char t[24];
+		if (i % CK_SLOTS == 0)
+			wlwin_text(w, r.x - 86, r.y + (r.h - LM_FONT_H) / 2, ck_act_name(i / CK_SLOTS), 1, lm_theme.text, 84);
+		ck_key_name(a->keys.key[i / CK_SLOTS][i % CK_SLOTS], t, sizeof t);
+		bool chosen = i == a->cell;
+		if (chosen && a->waiting)
+			snprintf(t, sizeof t, "press");
+		wlwin_round_fill(w, r.x, r.y, r.w, r.h, 4, chosen ? (a->waiting ? lm_theme.btn_green : lm_theme.accent) : lm_theme.button_hover);
+		int tw = lm_font_text_width(t);
+		wlwin_text(w, r.x + LM_MAX(2, (r.w - tw) / 2), r.y + (r.h - LM_FONT_H) / 2, t, 1, chosen ? lm_theme.text_bright : lm_theme.text, r.w - 4);
+	}
+	struct rect r = ctl_rect(&c, 0);
+	char t[32];
+	wlwin_text(w, c.x + WLCARD_PAD, r.y + (r.h - LM_FONT_H) / 2, "Mouse speed", 1, lm_theme.text, 94);
+	snprintf(t, sizeof t, "%d", a->keys.sens);
+	wlwin_text(w, r.x + 30, r.y + (r.h - LM_FONT_H) / 2, t, 1, lm_theme.text_bright, 0);
+	static const char *const names[] = { "-", "+", NULL, "Defaults", "Done" };
+	for (int k = 0; k < 5; k++) {
+		struct rect b = ctl_rect(&c, k);
+		const char *label = k == 2 ? a->keys.invert ? "Up/down: inverted" : "Up/down: normal" : names[k];
+		wlcard_drop(w, b.x, b.y, b.w, b.h, k == 4 ? lm_theme.btn_green : lm_theme.accent, a->hover == k, false, label, lm_theme.text_bright);
+	}
+	wlwin_text(w, c.x + WLCARD_PAD, c.y + c.h - 34 + (26 - LM_FONT_H) / 2, a->note[0] ? a->note : "Click, then press a key.", 1,
+	           lm_theme.text_dim, c.w - 2 * WLCARD_PAD - 192);
+}
+
+static void controls_open(struct app *a, bool on)
+{
+	a->controls = on;
+	a->waiting = false;
+	a->note[0] = '\0';
+	a->hover = -1;
+	a->win.redraw = true;
+}
+
+static void control_do(struct app *a, int k)
+{
+	a->waiting = false;
+	a->note[0] = '\0';
+	if (k == 0 && a->keys.sens > 1)
+		a->keys.sens--;
+	else if (k == 1 && a->keys.sens < CK_SENS_MAX)
+		a->keys.sens++;
+	else if (k == 2)
+		a->keys.invert = !a->keys.invert;
+	else if (k == 3)
+		ck_defaults(&a->keys);
+	else if (k == 4)
+		controls_open(a, false);
+	if (k < 4)
+		keys_save(a);
+	a->win.redraw = true;
+}
+
+/* a key put into the chosen place */
+static void control_bind(struct app *a, int code)
+{
+	int from = ck_bind(&a->keys, a->cell / CK_SLOTS, a->cell % CK_SLOTS, code);
+	a->waiting = false;
+	a->note[0] = '\0';
+	if (from >= 0)
+		snprintf(a->note, sizeof a->note, "Taken from %s.", ck_act_name(from));
+	keys_save(a);
+}
+
+static void control_key(struct app *a, int code)
+{
+	if (a->waiting) {
+		if (code == K_ESC)
+			a->waiting = false;
+		else if (ck_reserved(code))
+			snprintf(a->note, sizeof a->note, "That key stays what it is.");
+		else
+			control_bind(a, code);
+		return;
+	}
+	int act = a->cell / CK_SLOTS;
+	if (code == K_ESC || code == K_F1)
+		controls_open(a, false);
+	else if (code == K_ENTER)
+		a->waiting = true;
+	else if (code == K_DELETE || code == K_BACKSPACE)
+		control_bind(a, 0);
+	else if (code == K_LEFT)
+		a->cell = (a->cell + CELLS - 1) % CELLS;
+	else if (code == K_RIGHT)
+		a->cell = (a->cell + 1) % CELLS;
+	else if (code == K_UP && act > 0)
+		a->cell -= CK_SLOTS;
+	else if (code == K_DOWN && act + 1 < CK_N)
+		a->cell += CK_SLOTS;
+}
+
+/* the little button in the card's top corner */
+static struct rect controls_button(const struct wlcard *c)
+{
+	return (struct rect){ c->x + c->w - WLCARD_PAD - 92, c->y + 10, 92, 24 };
+}
+
 static void paint_card(struct app *a)
 {
 	struct wlwin *w = &a->win;
@@ -480,11 +678,18 @@ static void paint_card(struct app *a)
 	else
 		snprintf(line, sizeof line, "Level %d of %d: %s. %s.", a->level + 1, CL_LEVELS, cl_level_name(a->level), k_skill_names[a->skill]);
 	wlwin_text(w, tx, ty, line, 1, lm_theme.text, tw);
-	static const char *const help[] = { "W A S D walk, Space jumps, Shift runs, click shoots.", "The mouse looks round, Tab shows the map, Esc pauses.",
-		                            "E opens a door. The way out is behind the red one.", "1-4 or the wheel: weapons. Cheese and milk heal." };
+	char help[4][160], k[7][16];
+	snprintf(help[0], sizeof help[0], "%s %s %s %s walk, %s jumps, %s runs.", key_of(a, CK_FORWARD, k[0], 16), key_of(a, CK_LEFT, k[1], 16),
+	         key_of(a, CK_BACK, k[2], 16), key_of(a, CK_RIGHT, k[3], 16), key_of(a, CK_JUMP, k[4], 16), key_of(a, CK_RUN, k[5], 16));
+	snprintf(help[1], sizeof help[1], "Click or %s shoots, %s shows the map, Esc pauses.", key_of(a, CK_SHOOT, k[0], 16), key_of(a, CK_MAP, k[1], 16));
+	snprintf(help[2], sizeof help[2], "%s opens a door. The way out is %s.", key_of(a, CK_USE, k[0], 16), a->custom ? "the green Exit room" : "behind the red one");
+	snprintf(help[3], sizeof help[3], "Cheese and milk heal. The wheel changes weapons.");
 	for (int i = 0; i < 4; i++)
-		wlwin_text(w, tx, ty + (i + 1) * (LM_FONT_H + 5), i == 2 && a->custom ? "E opens a door. The way out is the green Exit room." : help[i], 1, lm_theme.text_dim, tw);
-	snprintf(line, sizeof line, "M: music %s.   N: sounds %s.", a->music ? "on" : "off", a->sounds ? "on" : "off");
+		wlwin_text(w, tx, ty + (i + 1) * (LM_FONT_H + 5), help[i], 1, lm_theme.text_dim, tw);
+	struct rect b = controls_button(&c);
+	wlcard_drop(w, b.x, b.y, b.w, b.h, lm_theme.accent, a->hover == BUTTONS, false, "Controls", lm_theme.text_bright);
+	snprintf(line, sizeof line, "%s: music %s.   %s: sounds %s.", key_of(a, CK_MUSIC, k[0], 16), a->music ? "on" : "off", key_of(a, CK_SOUNDS, k[1], 16),
+	         a->sounds ? "on" : "off");
 	wlwin_text(w, tx, ty + 5 * (LM_FONT_H + 5), line, 1, lm_theme.text_dim, tw);
 	int acts[BUTTONS], n = card_acts(a, acts);
 	const char *labels[BUTTONS];
@@ -507,6 +712,7 @@ static void write_dump(const struct app *a)
 	FILE *f = fopen(tmp, "w");
 	if (!f)
 		return;
+	fprintf(f, "controls %d\nwaiting %d\nforward %d\n", a->controls, a->waiting, a->keys.key[CK_FORWARD][0]);
 	fprintf(f, "edit %d\ncustom %d\nrooms %d\n", a->editing, a->custom, a->editing ? a->ed.d.rooms : 0);
 	fprintf(f, "level %d\nskill %d\nmusic %d\nsounds %d\n", a->level, a->skill, a->music, a->sounds);
 	fprintf(f, "weapon %d\ncorks %d\nbottles %d\n", a->pl.weapon, a->pl.corks, a->pl.bottles);
@@ -579,8 +785,12 @@ static void paint(struct wlwin *w)
 		wlwin_text(w, 9, 9, t, 1, 0x000000u, 0);
 		wlwin_text(w, 8, 8, t, 1, 0xffffffu, 0);
 	}
-	if (!a->playing)
-		paint_card(a);
+	if (!a->playing) {
+		if (a->controls)
+			paint_controls(a);
+		else
+			paint_card(a);
+	}
 	a->fps_n++;
 	int64_t now = lm_mono_ms();
 	if (now - a->fps_t0 >= 1000) {
@@ -629,11 +839,40 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 	}
 	struct wlcard c;
 	card_rect(a, &c);
+	if (a->controls) {
+		int hit = -1;
+		for (int k = 0; k < 5; k++)
+			if (in_rect(ctl_rect(&c, k), a->px, a->py))
+				hit = k;
+		if (op == LM_WL_POINTER_EVT_MOTION) {
+			if (!wlcard_drag_motion(w, &c, a->px, a->py) && hit != a->hover) {
+				a->hover = hit;
+				w->redraw = true;
+			}
+		} else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272 && !args[3].u) {
+			wlcard_drag_release(w);
+		} else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272) {
+			for (int i = 0; i < CELLS; i++)
+				if (in_rect(cell_rect(&c, i), a->px, a->py)) {
+					a->cell = i;
+					a->waiting = true;
+					a->note[0] = '\0';
+					w->redraw = true;
+					return;
+				}
+			if (hit >= 0)
+				control_do(a, hit);
+			else
+				wlcard_drag_press(w, &c, a->px, a->py);
+		}
+		return;
+	}
 	int acts[BUTTONS], n = card_acts(a, acts);
+	bool on_controls = in_rect(controls_button(&c), a->px, a->py);
 	if (op == LM_WL_POINTER_EVT_MOTION) {
 		if (wlcard_drag_motion(w, &c, a->px, a->py))
 			return;
-		int at = wlcard_button_at(&c, n, (int)a->px, (int)a->py);
+		int at = on_controls ? BUTTONS : wlcard_button_at(&c, n, (int)a->px, (int)a->py);
 		if (at != a->hover) {
 			a->hover = at;
 			w->redraw = true;
@@ -647,7 +886,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 		return;
 	}
 	int k = wlcard_button_at(&c, n, (int)a->px, (int)a->py);
-	if (k >= 0)
+	if (on_controls)
+		controls_open(a, true);
+	else if (k >= 0)
 		do_act(a, acts[k]);
 	else
 		wlcard_drag_press(w, &c, a->px, a->py);
@@ -664,7 +905,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 	if (op != LM_WL_KEYBOARD_EVT_KEY)
 		return;
 	uint32_t code = args[2].u;
-	bool down = args[3].u != 0, held = down && a->playing;
+	bool down = args[3].u != 0;
 	if (a->editing) {
 		if (down && (w->mods & LM_MOD_CTRL) && code == K_Q && !a->ed.naming)
 			w->running = false;
@@ -673,43 +914,56 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 		w->redraw = true;
 		return;
 	}
-	switch (code) {
-	case K_W: a->k_w = held; break;
-	case K_A: a->k_a = held; break;
-	case K_S: a->k_s = held; break;
-	case K_D: a->k_d = held; break;
-	case K_UP: a->k_up = held; break;
-	case K_DOWN: a->k_down = held; break;
-	case K_LEFT: a->k_left = held; break;
-	case K_RIGHT: a->k_right = held; break;
-	case K_LSHIFT: case K_RSHIFT: a->k_shift = held; break;
-	case K_LCTRL: case K_RCTRL:
-		a->k_fire = held;
-		a->shoot |= held;
-		break;
-	case K_SPACE:
-		if (held)
-			a->jump = true;                                  /* (kept until a step has seen it: a short tap counts) */
-		break;
-	default: break;
-	}
+	if (code > 0 && code < 256)
+		a->held[code] = down && a->playing;
 	if (!down)
 		return;
-	if ((w->mods & LM_MOD_CTRL) && code == K_Q)
+	w->redraw = true;
+	if ((w->mods & LM_MOD_CTRL) && code == K_Q && !a->waiting) {
 		w->running = false;
-	else if (code == K_ESC)
+		return;
+	}
+	if (a->controls) {
+		control_key(a, (int)code);
+		return;
+	}
+	if (code == K_ESC) {
 		a->playing ? pause_game(a) : do_main(a);
-	else if (code == K_ENTER && !a->playing)
+		return;
+	}
+	if (code == K_ENTER && !a->playing) {
 		do_main(a);
-	else if (code == K_M || code == K_N) {
-		bool *on = code == K_M ? &a->music : &a->sounds;
+		return;
+	}
+	if (code == K_F1) {
+		if (a->playing)
+			pause_game(a);
+		controls_open(a, true);
+		return;
+	}
+	if (code == K_F3)
+		a->show_fps = !a->show_fps;
+	int c = (int)code;
+	if (ck_is(&a->keys, CK_MUSIC, c) || ck_is(&a->keys, CK_SOUNDS, c)) {
+		bool music = ck_is(&a->keys, CK_MUSIC, c), *on = music ? &a->music : &a->sounds;
 		*on = !*on;
 		sound_state(a);
 		conf_save(a);
 		if (a->playing)
-			say(a, code == K_M ? (a->music ? "Music on." : "Music off.") : (a->sounds ? "Sounds on." : "Sounds off."));
+			say(a, music ? (a->music ? "Music on." : "Music off.") : (a->sounds ? "Sounds on." : "Sounds off."));
 	}
-	else if (code == K_E && a->playing) {
+	if (ck_is(&a->keys, CK_MAP, c))
+		a->show_map = !a->show_map;
+	if (!a->playing)
+		return;
+	if (ck_is(&a->keys, CK_JUMP, c))
+		a->jump = true;                                     /* (kept until a step has seen it: a short tap counts) */
+	if (ck_is(&a->keys, CK_SHOOT, c))
+		a->shoot = true;
+	for (int i = 0; i < CL_W_N; i++)
+		if (ck_is(&a->keys, CK_W1 + i, c) && !cl_select(&a->pl, i))
+			say(a, "You do not have that one yet.");
+	if (ck_is(&a->keys, CK_USE, c)) {
 		int did = cl_use(&a->map, &a->pl);
 		if (did == CL_USE_DOOR)
 			hs_play(HS_C_DOOR);
@@ -720,15 +974,6 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 		else if (did == CL_USE_NEEDS_RED)
 			say(a, "Locked. It needs the red key.");
 	}
-	else if (code >= K_1 && code <= K_4 && a->playing) {
-		if (!cl_select(&a->pl, (int)(code - K_1)))
-			say(a, "You do not have that one yet.");
-	}
-	else if (code == K_TAB)
-		a->show_map = !a->show_map;
-	else if (code == K_F3)
-		a->show_fps = !a->show_fps;
-	w->redraw = true;
 }
 
 static void lock_event(struct wlwin *w, bool locked)
@@ -743,20 +988,23 @@ static void relative_event(struct wlwin *w, double dx, double dy)
 	struct app *a = w->data;
 	if (!a->playing)
 		return;
-	cl_player_look(&a->pl, (float)dx * SENSITIVITY, (float)-dy * SENSITIVITY);
+	float speed = SENSITIVITY * (float)a->keys.sens;
+	cl_player_look(&a->pl, (float)dx * speed, (float)(a->keys.invert ? dy : -dy) * speed);
 	w->redraw = true;
 }
 
 static void advance(struct app *a, float dt)
 {
-	if (a->k_left || a->k_right)
-		cl_player_look(&a->pl, (float)(a->k_right - a->k_left) * TURN_RATE * dt, 0);
-	struct cl_input in = { .fwd = (float)((a->k_w || a->k_up) - (a->k_s || a->k_down)), .strafe = (float)(a->k_d - a->k_a), .jump = a->jump, .run = a->k_shift };
+	int turn = down_for(a, CK_TURN_RIGHT) - down_for(a, CK_TURN_LEFT);
+	if (turn)
+		cl_player_look(&a->pl, (float)turn * TURN_RATE * dt, 0);
+	struct cl_input in = { .fwd = (float)(down_for(a, CK_FORWARD) - down_for(a, CK_BACK)), .strafe = (float)(down_for(a, CK_RIGHT) - down_for(a, CK_LEFT)),
+	                       .jump = a->jump, .run = down_for(a, CK_RUN) };
 	cl_player_step(&a->map, &a->pl, &in, dt);
 	a->jump = false;
 	a->t += dt;
 	a->kick = fmaxf(0.0f, a->kick - dt * 5.0f);
-	if ((a->k_fire || a->b_fire || a->shoot) && cl_fire(&a->map, &a->pl)) {
+	if ((down_for(a, CK_SHOOT) || a->b_fire || a->shoot) && cl_fire(&a->map, &a->pl)) {
 		static const int bang[CL_W_N] = { HS_C_CLAW, HS_C_CORK, HS_C_DOUBLE, HS_C_FIZZ };
 		hs_play(bang[a->pl.weapon]);
 		a->shots++;
@@ -847,6 +1095,7 @@ int main(int argc, char **argv)
 	}
 	g_dump = getenv("MELLAGUI_CELLAR_DUMP");
 	conf_load(&a);
+	keys_load(&a);
 	hs_open();
 	/* (level_start takes what the cat carries from a->entry) */
 	level_start(&a);

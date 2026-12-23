@@ -231,6 +231,10 @@ struct watched {
     struct cctv_job *lastj;
     char last[512];                         /* that picture, "" = none */
     int64_t heard_at;                       /* when the camera last sent anything */
+    int64_t greet_by;                       /* until when arriving waits for a face */
+    bool unseen;                            /* ... and it has been told without one */
+    char greeted[4][CCTV_PERSON_NAME];      /* who was greeted lately, and when */
+    int64_t greeted_at[4];
 };
 
 static volatile sig_atomic_t g_quit;
@@ -800,7 +804,42 @@ static void who_read(struct watched *w, int64_t now)
     w->who_at = now;
 }
 
-/* The answer for an arrival that waits. Somebody known: their own sound and no card. Else a card and a sound: a stranger's, or arriving's. */
+/* Was this one greeted a short while ago? If not, now they are. */
+static bool greeted_lately(struct watched *w, const char *name, int64_t now)
+{
+    int old = 0;
+    for (int i = 0; i < 4; i++) {
+        if (w->greeted_at[i] && !strcmp(w->greeted[i], name)) {
+            if (now - w->greeted_at[i] < CCTV_GREET_EVERY_MS)
+                return true;
+            old = i;
+            break;
+        }
+        if (w->greeted_at[i] < w->greeted_at[old])
+            old = i;
+    }
+    snprintf(w->greeted[old], sizeof(w->greeted[old]), "%s", name);
+    w->greeted_at[old] = now;
+    return false;
+}
+
+/* Arriving's card and sound, or a stranger's. At home the sound is left out. */
+static void arrival_told(const struct heard *h, bool stranger, const char *text, bool quiet)
+{
+    struct watched *w = h->w;
+    const struct cctv_side *s = &h->want->side[stranger ? CCTV_STRANGER : CCTV_ARRIVING];
+    const char *sound = quiet || cctv_home(h->conf) ? "" : s->sound;
+    fprintf(stderr, "mellagui-cctv: %s: %s, sound: %s\n", w->t.name, text, sound[0] ? sound : "none");
+    if (s->notify)
+        tell(w->t.name, text, sound, true);
+    if (sound[0])
+        sound_in_turn(h, sound);
+}
+
+static const char *s_arrive(const struct heard *h) { return h->want->side[CCTV_ARRIVING].sound; }
+
+/* The answer about who is there. Somebody known: their own sound and no card. Else, for an arrival that waits, a card and a sound: a stranger's, or
+ * arriving's. After arriving was already told without a face only a known one's greeting or a stranger's own is still to come. */
 static void greet(const struct heard *h)
 {
     struct watched *w = h->w;
@@ -810,21 +849,18 @@ static void greet(const struct heard *h)
         cctv_people_dir(dir, sizeof(dir), h->conf);
         cctv_person_sound(dir, w->who, sound, sizeof(sound));
         w->known_at = lm_mono_ms();
-        fprintf(stderr, "mellagui-cctv: %s: %s is arriving, sound: %s\n", w->t.name, w->who, sound[0] ? sound : "none");
-        if (sound[0])
-            sound_in_turn(h, sound);
+        if (!greeted_lately(w, w->who, w->known_at)) {
+            fprintf(stderr, "mellagui-cctv: %s: %s is there, sound: %s\n", w->t.name, w->who, sound[0] ? sound : "none");
+            if (sound[0])
+                sound_in_turn(h, sound);
+        }
     } else {
         bool stranger = unknown && cctv_side_wanted(&h->want->side[CCTV_STRANGER]);
-        const struct cctv_side *s = &h->want->side[stranger ? CCTV_STRANGER : CCTV_ARRIVING];
-        const char *text = stranger ? "A stranger is arriving" : unknown ? "Someone is arriving (not recognised)" : "Someone is arriving (no face seen)";
-        fprintf(stderr, "mellagui-cctv: %s: %s, sound: %s\n", w->t.name, text, s->sound[0] ? s->sound : "none");
-        const char *sound = cctv_home(h->conf) ? "" : s->sound;
-        if (s->notify)
-            tell(w->t.name, text, sound, true);
-        if (sound[0])
-            sound_in_turn(h, sound);
+        if (!w->unseen || stranger)
+            arrival_told(h, stranger, stranger ? "A stranger is arriving" : unknown ? "Someone is arriving (not recognised)" : "Someone is arriving (no face seen)",
+                         w->unseen && !strcmp(s_arrive(h), h->want->side[CCTV_STRANGER].sound));      /* (the same warning was just played) */
     }
-    w->greet = false;
+    w->greet = w->unseen = false;
     w->who[0] = 0;
 }
 
@@ -835,6 +871,7 @@ static void walked(const struct heard *h, int way)
     const struct cctv_side *s = &h->want->side[way];
     int64_t now = lm_mono_ms();
     bool naming = way == CCTV_ARRIVING && naming_wanted(h);
+    bool just_greeted = way == CCTV_ARRIVING && w->known_at && lm_mono_ms() - w->known_at < 30000;
     if (way == CCTV_ARRIVING) {
         w->came_at = now;
         mail_wanted(h);
@@ -847,6 +884,8 @@ static void walked(const struct heard *h, int way)
     w->told_way[way] = now;
     if (s->scene[0])
         run_scene(s->scene);
+    if (just_greeted)
+        return;                             /* (known by their face before the way was) */
     if (!naming) {
         const char *sound = way == CCTV_ARRIVING && cctv_home(h->conf) ? "" : s->sound;
         if (s->notify)
@@ -862,6 +901,9 @@ static void walked(const struct heard *h, int way)
     if (w->who_pid <= 0 && !w->who[0])
         snprintf(w->who, sizeof(w->who), "-");
     w->greet = true;                        /* (the card and the sound follow when it is known who: greet) */
+    w->unseen = false;
+    const char *wait = getenv("MELLAGUI_CCTV_FACE_WAIT_MS");
+    w->greet_by = now + (wait && atoi(wait) > 0 ? atoi(wait) : CCTV_FACE_WAIT_MS);
 }
 
 static void drop(struct watched *w, int64_t now)
@@ -1007,8 +1049,15 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                         walked(&h, k);
             }
             who_read(&w[i], now);
-            if (w[i].greet && w[i].who[0])
+            bool named = w[i].who[0] && strcmp(w[i].who, "?") && strcmp(w[i].who, "-");
+            if (w[i].greet && w[i].who[0]) {
                 greet(&h);
+            } else if (named && !(w[i].left_at && now - w[i].left_at < 60000)) {
+                greet(&h);                  /* known: no need to know the way */
+            } else if (w[i].greet && !w[i].unseen && now >= w[i].greet_by) {
+                w[i].unseen = true;
+                arrival_told(&h, false, "Someone is arriving (no face seen yet)", false);
+            }
             mail_due(&w[i], &want[i], conf_path, now);
             mail_gone(&w[i], &want[i], conf_path, ffmpeg, now);
             camera_there(&w[i], &want[i], conf_path, ffmpeg, now);

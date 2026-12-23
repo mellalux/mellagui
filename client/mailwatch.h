@@ -29,6 +29,9 @@ struct mw_acct {
 /* The accounts as mail.conf has them now; *on = the notifications are wanted. Returns how many. */
 typedef int (*mw_load_fn)(struct mw_acct *v, int max, bool *on);
 
+/* The account's password (the remembered file, pass-cmd or an OAuth token made now); false = there is none. */
+bool mw_password(const struct mw_acct *a, char *out, size_t n);
+
 int mw_run(mw_load_fn load, const char *conf_path);     /* the watcher itself */
 void mw_spawn(void);                                    /* start one beside this program, if none runs (it sees to that itself) */
 

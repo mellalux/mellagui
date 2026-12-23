@@ -554,7 +554,7 @@ static bool oauth_password(const struct mw_acct *a, char *out, size_t n)
     return ok;
 }
 
-static bool password(const struct mw_acct *a, char *out, size_t n)
+bool mw_password(const struct mw_acct *a, char *out, size_t n)
 {
     out[0] = 0;
     if (a->oauth)
@@ -604,7 +604,7 @@ static void connect_box(struct box *b)
 {
     char pw[OAUTH_TOK + 64];
     b->at = lm_mono_ms() + RETRY_LOGIN;
-    if (!password(&b->a, pw, sizeof(pw)))
+    if (!mw_password(&b->a, pw, sizeof(pw)))
         return;
     b->open = imap_open(&b->im, b->a.host, b->a.port, b->a.sec, b->a.user, pw);
     explicit_bzero(pw, sizeof(pw));

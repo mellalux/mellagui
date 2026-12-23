@@ -27109,6 +27109,24 @@ class TestMail(Base):
             time.sleep(0.05)
         self.fail('nothing was delivered')
 
+    def test_an_alert_is_mailed_without_a_window_from_the_account_of_the_receiver(self):
+        sp = self.smtp()
+        d = tempfile.mkdtemp(prefix='alert-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        os.makedirs(os.path.join(d, 'mellagui'))
+        with open(os.path.join(d, 'mellagui', 'mail.conf'), 'w') as f:
+            f.write('host=127.0.0.1\nport=1\nsecurity=plain\nuser=test\npass-cmd=echo secret\n' + self.smtp_conf(sp))
+        picture = os.path.join(d, 'shot.jpg')
+        with open(picture, 'wb') as f:
+            f.write(b'\xff\xd8picture\xff\xd9')
+        env = dict(os.environ, XDG_CONFIG_HOME=d, HOME=d)
+        r = subprocess.run([self.EXE, '--alert', 'me@example.org', 'Camera Yard', 'a person', picture], env=env, capture_output=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        msg, envelope = self.delivered()
+        self.assertEqual(envelope, ['test@example.com', 'me@example.org'])
+        self.assertEqual(str(msg['Subject']), 'Camera Yard')
+        self.assertEqual([a.get_content() for a in msg.iter_attachments()], [b'\xff\xd8picture\xff\xd9'])
+
     def test_a_new_message_is_sent_and_a_copy_kept_in_sent(self):
         sp = self.smtp()
         self.launch(extra=self.smtp_conf(sp))
@@ -51116,6 +51134,41 @@ class TestCctv(Base):
         self.assertEqual(done(), ['--scene s1 --notify', '--scene s2 --notify'])
         self.assertEqual(self.lines(log, 'claim talk'), ['claim talk G711_ALAW'])       # one sound in a minute
         self.assertTrue(int(self.lines(log, 'talk sound')[0].split()[2]) > 50)
+        w.terminate()
+        self.assertEqual(w.wait(10), 0)
+
+    def test_a_person_is_mailed_with_a_picture(self):
+        port, log = self.camera('')
+        with open(os.path.join(self.dir, 'cctv.conf'), 'w') as f:
+            f.write('Yard 127.0.0.1:%d admin -\n' % port)
+        with open(os.path.join(self.dir, 'cctv-alarms.conf'), 'w') as f:
+            f.write('Yard mail=me@example.org\n')
+        self.saved = os.path.join(self.dir, 'saved')
+        sent = os.path.join(self.dir, 'sent')                               # a stand-in for mellagui-mail
+        mailer = os.path.join(self.dir, 'mailer')
+        with open(mailer, 'w') as f:
+            f.write('#!/bin/sh\necho "$1|$2|$(test -s "$5" && echo picture)" >> %s\n' % sent)
+        os.chmod(mailer, 0o700)
+        env = dict(os.environ, MELLAGUI_CCTV_CONF=os.path.join(self.dir, 'cctv.conf'), MELLAGUI_CCTV_NOTIFY='none', MELLAGUI_CCTV_MAIL_BIN=mailer,
+                   MELLAGUI_CCTV_MAIL_WAIT_MS='500', MELLAGUI_CCTV_DIR=self.saved)
+        env.pop('WAYLAND_DISPLAY', None)
+        w = subprocess.Popen([self.EXE, '--watch'], env=env)
+        self.addCleanup(lambda: (w.poll() is None) and (w.kill(), w.wait()))
+        end = time.time() + 8
+        while time.time() < end and not self.lines(log, 'subscribe'):
+            time.sleep(0.05)
+        for _ in range(2):                                                  # the second within five minutes sends nothing
+            with open(os.path.join(self.dir, 'alarm'), 'w') as f:
+                f.write('appEventHumanDetectAlarm Start')
+            time.sleep(2)
+        end = time.time() + 20
+        while time.time() < end and not os.path.exists(sent):
+            time.sleep(0.05)
+        time.sleep(1)
+        with open(sent) as f:
+            lines = f.read().splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertRegex(lines[0], r'^--alert\|me@example\.org\|picture$')
         w.terminate()
         self.assertEqual(w.wait(10), 0)
 

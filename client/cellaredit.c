@@ -12,9 +12,12 @@
 void ce_new(struct cl_design *d)
 {
 	memset(d, 0, sizeof *d);
-	d->room[0] = (struct cl_room){ .x0 = 2, .y0 = 2, .x1 = 8, .y1 = 7, .height = 2.5f, .light = 0.7f, .style = CL_ST_BRICK };
-	d->room[1] = (struct cl_room){ .x0 = 8, .y0 = 4, .x1 = 8.5f, .y1 = 5.5f, .height = 2.0f, .light = 0.6f, .style = CL_ST_STONE, .kind = CL_DOOR };
-	d->room[2] = (struct cl_room){ .x0 = 8.5f, .y0 = 3.5f, .x1 = 11, .y1 = 6, .height = 2.5f, .light = 1.0f, .style = CL_ST_STONE, .kind = CL_EXIT };
+	d->room[0] = (struct cl_room){ .height = 2.5f, .light = 0.7f, .style = CL_ST_BRICK };
+	d->room[1] = (struct cl_room){ .height = 2.0f, .light = 0.6f, .style = CL_ST_STONE, .kind = CL_DOOR };
+	d->room[2] = (struct cl_room){ .height = 2.5f, .light = 1.0f, .style = CL_ST_STONE, .kind = CL_EXIT };
+	ce_rect(&d->room[0], 2, 2, 8, 7);
+	ce_rect(&d->room[1], 8, 4, 8.5f, 5.5f);
+	ce_rect(&d->room[2], 8.5f, 3.5f, 11, 6);
 	d->rooms = 3;
 	d->start_x = 3;
 	d->start_y = 4.5f;
@@ -22,10 +25,102 @@ void ce_new(struct cl_design *d)
 	d->foe[0] = (struct cl_foe_at){ .x = 6.5f, .y = 3, .type = CL_F_MOUSE };
 }
 
+void ce_rect(struct cl_room *r, float x0, float y0, float x1, float y1)
+{
+	r->n = 4;
+	r->x[0] = r->x[3] = x0;
+	r->x[1] = r->x[2] = x1;
+	r->y[0] = r->y[1] = y0;
+	r->y[2] = r->y[3] = y1;
+}
+
+void ce_bounds(const struct cl_room *r, float *x0, float *y0, float *x1, float *y1)
+{
+	*x0 = *y0 = 1e9f;
+	*x1 = *y1 = -1e9f;
+	for (int i = 0; i < r->n; i++) {
+		*x0 = fminf(*x0, r->x[i]);
+		*y0 = fminf(*y0, r->y[i]);
+		*x1 = fmaxf(*x1, r->x[i]);
+		*y1 = fmaxf(*y1, r->y[i]);
+	}
+}
+
+static bool in_room(const struct cl_room *r, float x, float y)
+{
+	bool in = false;
+	for (int k = 0, l = r->n - 1; k < r->n; l = k++)
+		if ((r->y[k] > y) != (r->y[l] > y) && x < (r->x[l] - r->x[k]) * (y - r->y[k]) / (r->y[l] - r->y[k]) + r->x[k])
+			in = !in;
+	return in;
+}
+
+/* which side of the line a-b the point c is on: -1, 0 (on it), 1 */
+static int side(float ax, float ay, float bx, float by, float cx, float cy)
+{
+	float v = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+	return v > 1e-3f ? 1 : v < -1e-3f ? -1 : 0;
+}
+
+/* do a-b and c-d cross at a point inside both? */
+static bool cross(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy)
+{
+	return side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0 && side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0;
+}
+
+/* is c on the segment a-b? */
+static bool on(float ax, float ay, float bx, float by, float cx, float cy)
+{
+	return !side(ax, ay, bx, by, cx, cy) && cx >= fminf(ax, bx) - 1e-3f && cx <= fmaxf(ax, bx) + 1e-3f && cy >= fminf(ay, by) - 1e-3f &&
+	       cy <= fmaxf(ay, by) + 1e-3f;
+}
+
+static float area(const struct cl_room *r)         /* its sign says which way round the corners go */
+{
+	float a = 0.0f;
+	for (int k = 0; k < r->n; k++) {
+		int l = (k + 1) % r->n;
+		a += r->x[k] * r->y[l] - r->x[l] * r->y[k];
+	}
+	return a * 0.5f;
+}
+
+bool ce_room_bad(const struct cl_room *r)
+{
+	if (r->n < 3 || r->n > CL_ROOM_CORNERS || fabsf(area(r)) < 0.2f)
+		return true;
+	for (int i = 0; i < r->n; i++) {
+		int j = (i + 1) % r->n;
+		if (hypotf(r->x[j] - r->x[i], r->y[j] - r->y[i]) < 0.25f)
+			return true;
+		for (int k = 0; k < r->n; k++) {
+			int l = (k + 1) % r->n;
+			if (k != i && k != j && on(r->x[i], r->y[i], r->x[j], r->y[j], r->x[k], r->y[k]))
+				return true;
+			if (k > j && l != i && cross(r->x[i], r->y[i], r->x[j], r->y[j], r->x[k], r->y[k], r->x[l], r->y[l]))
+				return true;
+		}
+	}
+	return false;
+}
+
+/* a point just inside the middle of each wall of `a`: is one of them inside `b`? */
+static bool reaches_in(const struct cl_room *a, const struct cl_room *b)
+{
+	float turn = area(a) > 0 ? 1.0f : -1.0f;
+	for (int i = 0; i < a->n; i++) {
+		int j = (i + 1) % a->n;
+		float ex = a->x[j] - a->x[i], ey = a->y[j] - a->y[i], len = hypotf(ex, ey);
+		if (len > 0 && in_room(b, (a->x[i] + a->x[j]) * 0.5f - turn * ey / len * 0.02f, (a->y[i] + a->y[j]) * 0.5f + turn * ex / len * 0.02f))
+			return true;
+	}
+	return false;
+}
+
 int ce_room_at(const struct cl_design *d, float x, float y)
 {
 	for (int i = 0; i < d->rooms; i++)
-		if (x > d->room[i].x0 && x < d->room[i].x1 && y > d->room[i].y0 && y < d->room[i].y1)
+		if (in_room(&d->room[i], x, y))
 			return i;
 	return -1;
 }
@@ -34,15 +129,17 @@ bool ce_overlaps(const struct cl_design *d, const struct cl_room *r, int but)
 {
 	for (int i = 0; i < d->rooms; i++) {
 		const struct cl_room *o = &d->room[i];
-		if (i != but && r->x0 < o->x1 - 1e-3f && o->x0 < r->x1 - 1e-3f && r->y0 < o->y1 - 1e-3f && o->y0 < r->y1 - 1e-3f)
+		if (i == but)
+			continue;
+		for (int a = 0; a < r->n; a++) {
+			for (int b = 0; b < o->n; b++)
+				if (cross(r->x[a], r->y[a], r->x[(a + 1) % r->n], r->y[(a + 1) % r->n], o->x[b], o->y[b], o->x[(b + 1) % o->n], o->y[(b + 1) % o->n]))
+					return true;
+		}
+		if (reaches_in(r, o) || reaches_in(o, r))
 			return true;
 	}
 	return false;
-}
-
-static bool in_room(const struct cl_room *r, float x, float y)
-{
-	return x > r->x0 && x < r->x1 && y > r->y0 && y < r->y1;
 }
 
 void ce_room_delete(struct cl_design *d, int i)
@@ -81,7 +178,7 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 	for (const char *p = text; *p && !bad;) {
 		const char *end = strchr(p, '\n');
 		size_t len = end ? (size_t)(end - p) : strlen(p);
-		char l[200], junk;
+		char l[400], junk;
 		if (len >= sizeof l) {
 			bad = "a line too long";
 			break;
@@ -95,7 +192,10 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 				bad = "not a level of Tom's Cellar";
 			continue;
 		}
-		struct cl_room r;
+		struct cl_room r = { 0 };
+		float x0, y0, x1, y1;
+		int used = 0;
+		bool room = false;
 		struct cl_item it = { 0 };
 		struct cl_foe_at f;
 		float x, y, yaw;
@@ -107,15 +207,33 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 			d->start_x = x;
 			d->start_y = y;
 			d->start_yaw = yaw;
-		} else if (sscanf(l, "room %f %f %f %f %f %f %f %f %d %d %d %c", &r.x0, &r.y0, &r.x1, &r.y1, &r.floor, &r.height, &r.top, &r.light, &r.style,
-		                  &r.kind, &r.key, &junk) == 11) {
-			if (d->rooms >= CL_SECTORS || !within(r.x0, 0.5f, CE_FAR) || !within(r.y0, 0.5f, CE_FAR) || !within(r.x1, r.x0 + 0.49f, CE_FAR) ||
-			    !within(r.y1, r.y0 + 0.49f, CE_FAR) || !within(r.floor, -3, 3) || !within(r.height, 0.5f, 6) || !within(r.top, -3, 4) ||
-			    !within(r.light, 0.1f, 1) || r.style < 0 || r.style >= CL_ST_N || r.kind < CL_PLAIN || r.kind > CL_EXIT || r.key < CL_KEY_NONE ||
-			    r.key > CL_KEY_RED || ce_overlaps(d, &r, -1))
+		} else if (!strncmp(l, "name ", 5)) {
+			if (strlen(l + 5) >= CL_NAME)
+				bad = "a name too long";
+			for (const char *c = l + 5; *c && !bad; c++)
+				if ((unsigned char)*c < 32 || *c == 127)
+					bad = "a name with a control character";
+			if (!bad)
+				snprintf(d->name, sizeof d->name, "%s", l + 5);
+		} else if (sscanf(l, "room %f %f %f %f %f %f %f %f %d %d %d %c", &x0, &y0, &x1, &y1, &r.floor, &r.height, &r.top, &r.light, &r.style, &r.kind,
+		                  &r.key, &junk) == 11) {
+			if (!(x1 > x0 && y1 > y0))
 				bad = "a room that cannot be";
-			else
-				d->room[d->rooms++] = r;
+			else {
+				ce_rect(&r, x0, y0, x1, y1);
+				room = true;
+			}
+		} else if (sscanf(l, "poly %f %f %f %f %d %d %d %d%n", &r.floor, &r.height, &r.top, &r.light, &r.style, &r.kind, &r.key, &r.n, &used) == 8) {
+			const char *at = l + used;
+			for (int i = 0; i < r.n && i < CL_ROOM_CORNERS && !bad; i++) {
+				int step = 0;
+				if (sscanf(at, "%f %f%n", &r.x[i], &r.y[i], &step) != 2)
+					bad = "a room with a corner missing";
+				at += step;
+			}
+			if (!bad && (r.n < 3 || r.n > CL_ROOM_CORNERS || at[strspn(at, " ")]))
+				bad = "a room that cannot be";
+			room = !bad;
 		} else if (sscanf(l, "item %f %f %d %d %c", &it.x, &it.y, &it.kind, &it.key, &junk) == 4) {
 			if (d->items >= CL_ITEMS || !within(it.x, 0.5f, CE_FAR) || !within(it.y, 0.5f, CE_FAR) || it.kind < 0 || it.kind >= CL_IT_N ||
 			    it.key < CL_KEY_NONE || it.key > CL_KEY_RED || (it.kind == CL_IT_KEY && !it.key))
@@ -130,6 +248,17 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 				d->foe[d->foes++] = f;
 		} else {
 			bad = "a line that is not understood";
+		}
+		if (room && !bad) {
+			for (int i = 0; i < r.n; i++)
+				if (!within(r.x[i], 0.5f, CE_FAR) || !within(r.y[i], 0.5f, CE_FAR))
+					bad = "a room that cannot be";
+			if (bad || d->rooms >= CL_SECTORS || !within(r.floor, -3, 3) || !within(r.height, 0.5f, 6) || !within(r.top, -3, 4) || !within(r.light, 0.1f, 1) ||
+			    r.style < 0 || r.style >= CL_ST_N || r.kind < CL_PLAIN || r.kind > CL_EXIT || r.key < CL_KEY_NONE || r.key > CL_KEY_RED || ce_room_bad(&r) ||
+			    ce_overlaps(d, &r, -1))
+				bad = "a room that cannot be";
+			else
+				d->room[d->rooms++] = r;
 		}
 	}
 	if (!bad && line == 0)
@@ -146,11 +275,21 @@ int ce_print(const struct cl_design *d, char *out, size_t n)
 {
 	size_t at = 0;
 #define PUT(...) do { int w_ = snprintf(out + at, n - at, __VA_ARGS__); if (w_ < 0 || (size_t)w_ >= n - at) return -1; at += (size_t)w_; } while (0)
-	PUT("cellar-level 1\nstart %g %g %g\n", (double)d->start_x, (double)d->start_y, (double)d->start_yaw);
+	PUT("cellar-level 1\n");
+	if (d->name[0])
+		PUT("name %s\n", d->name);
+	PUT("start %g %g %g\n", (double)d->start_x, (double)d->start_y, (double)d->start_yaw);
 	for (int i = 0; i < d->rooms; i++) {
 		const struct cl_room *r = &d->room[i];
-		PUT("room %g %g %g %g %g %g %g %g %d %d %d\n", (double)r->x0, (double)r->y0, (double)r->x1, (double)r->y1, (double)r->floor, (double)r->height,
-		    (double)r->top, (double)r->light, r->style, r->kind, r->key);
+		if (r->n == 4 && r->x[0] == r->x[3] && r->x[1] == r->x[2] && r->y[0] == r->y[1] && r->y[2] == r->y[3] && r->x[1] > r->x[0] && r->y[2] > r->y[0]) {
+			PUT("room %g %g %g %g %g %g %g %g %d %d %d\n", (double)r->x[0], (double)r->y[0], (double)r->x[2], (double)r->y[2], (double)r->floor,
+			    (double)r->height, (double)r->top, (double)r->light, r->style, r->kind, r->key);
+			continue;
+		}
+		PUT("poly %g %g %g %g %d %d %d %d", (double)r->floor, (double)r->height, (double)r->top, (double)r->light, r->style, r->kind, r->key, r->n);
+		for (int k = 0; k < r->n; k++)
+			PUT(" %g %g", (double)r->x[k], (double)r->y[k]);
+		PUT("\n");
 	}
 	for (int i = 0; i < d->items; i++)
 		PUT("item %g %g %d %d\n", (double)d->item[i].x, (double)d->item[i].y, d->item[i].kind, d->item[i].key);
@@ -220,6 +359,8 @@ const char *ce_check(const struct cl_design *d, int *room)
 			return "That room is too low for Tom (at least 0.9).";
 		if (r->kind == CL_LIFT && r->top <= r->floor)
 			return "A lift's top must be above its floor.";
+		if (ce_room_bad(r))
+			return "That room's walls cross, or it has hardly any floor.";
 		if (ce_overlaps(d, r, i))
 			return "Two rooms lie on each other.";
 	}

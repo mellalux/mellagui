@@ -514,6 +514,38 @@ static void check_editor(void)
 	CHECK(ce_check(&d, &room), "no way out and no complaint");
 	ce_room_delete(&d, 0);
 	CHECK(d.rooms == 2 && !d.items && !d.foes, "%d rooms, %d things, %d enemies", d.rooms, d.items, d.foes);
+	/* a name, a slanted wall: kept in the file and walked through */
+	ce_new(&d);
+	snprintf(d.name, sizeof d.name, "Cheese Alley");
+	d.room[0].n = 5;                                        /* the north east corner cut off: (2,2) (6,2) (8,3.5) (8,7) (2,7) */
+	d.room[0].x[1] = 6;
+	d.room[0].x[4] = d.room[0].x[3];
+	d.room[0].y[4] = d.room[0].y[3];
+	d.room[0].x[3] = d.room[0].x[2];
+	d.room[0].y[3] = d.room[0].y[2];
+	d.room[0].x[2] = 8;
+	d.room[0].y[2] = 3.5f;
+	d.foes = 0;
+	CHECK(!ce_room_bad(&d.room[0]) && !ce_check(&d, &room), "slanted: %s", ce_check(&d, &room));
+	CHECK(ce_print(&d, text, sizeof text) > 0 && strstr(text, "\npoly ") && ce_parse(&e, text, err, sizeof err), "there and back: %s", err);
+	CHECK(!strcmp(e.name, "Cheese Alley") && e.room[0].n == 5 && e.room[0].y[2] == 3.5f, "name %s, %d corners", e.name, e.room[0].n);
+	cl_map_design(&w, &e, CL_CAT);
+	check_map(&w);
+	cl_player_enter(&w, &p, NULL);
+	walk(&w, &p, 7.9f, 2.1f, 3);                            /* into the slanted wall: it stops him */
+	CHECK(cl_sector_at(&w, p.x, p.y) == 0 && p.y > 2.0f + (p.x - 6.0f) * 0.75f, "through the slanted wall: %.2f %.2f", p.x, p.y);
+	/* walls that cross, one room over another in the same place */
+	struct cl_room r = d.room[0];
+	r.x[1] = 3;
+	r.y[1] = 8;
+	CHECK(ce_room_bad(&r), "crossing walls");
+	CHECK(ce_overlaps(&d, &d.room[0], -1), "a room on itself");
+	ce_rect(&r, 7, 1, 8.5f, 2.5f);
+	CHECK(ce_overlaps(&d, &r, -1) == false, "a room in the corner that was cut off");
+	static const char *const poly[] = { "cellar-level 1\npoly 0 2 0 1 0 0 0 2 1 1 3 3\n", "cellar-level 1\npoly 0 2 0 1 0 0 0 3 1 1 3 3 5\n",
+		                            "cellar-level 1\npoly 0 2 0 1 0 0 0 99 1 1\n", "cellar-level 1\npoly 0 2 0 1 0 0 0 4 1 1 4 4 4 1 1 4\n" };
+	for (size_t i = 0; i < sizeof poly / sizeof poly[0]; i++)
+		CHECK(!ce_parse(&e, poly[i], err, sizeof err), "polygon file %zu was taken", i);
 }
 
 static void check_walking(const struct cl_map *m)

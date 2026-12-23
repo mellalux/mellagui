@@ -40,6 +40,8 @@
 #   make build/chess-test  the rules engine of the chess game (client/chess.c) and its tests: perft, FEN / SAN, draws
 #   make mellagui-blocks   build/mellagui-blocks (client/mellagui-blocks.c, a Minecraft-style block game; world blocks.c, picture blocksview.c)
 #   make build/blocks-test  the block world (client/blocks.c, the picture client/blocksview.c): tests, --bench, --shot, --info
+#   make mellagui-cellar   build/mellagui-cellar (client/mellagui-cellar.c, Tom's Cellar, a first person game; map cellar.c, picture cellarview.c)
+#   make build/cellar-test  its map, movement and picture: tests, --shot, --bench
 #   make mellagui-smart  build/mellagui-smart (client/mellagui-smart.c, the devices of a Smart Life / Tuya account)
 #   make mellagui-bluetooth  build/mellagui-bluetooth (client/mellagui-bluetooth.c, the Bluetooth devices window)
 #   make mellagui-cctv  build/mellagui-cctv  (client/mellagui-cctv.c, the network cameras)
@@ -105,9 +107,9 @@ PICKER_OBJS = $(BUILD)/client/ficons.o $(BUILD)/client/fthumbs.o $(BUILD)/src/im
 CLIENT_COMMON_OBJS := $(patsubst src/%.c,$(BUILD)/src/%.o,$(CLIENT_COMMON_SRCS))
 
 TARGETS := $(BUILD)/mellagui $(BUILD)/mellagui-term $(BUILD)/mellagui-calc $(BUILD)/keymap-test $(BUILD)/logind-test $(BUILD)/gl-test $(BUILD)/screenoff-test \
-           $(BUILD)/mellagui-run $(BUILD)/mellagui-settings $(BUILD)/mellagui-monitor $(BUILD)/mellagui-view $(BUILD)/mellagui-pdf $(BUILD)/mellagui-notify $(BUILD)/mellagui-edit $(BUILD)/mellagui-files $(BUILD)/mellagui-matrix $(BUILD)/mellagui-cam $(BUILD)/mellagui-record $(BUILD)/mellagui-calendar $(BUILD)/mellagui-quick $(BUILD)/mellagui-timer $(BUILD)/mellagui-keys $(BUILD)/mellagui-top $(BUILD)/mellagui-server $(BUILD)/mellagui-server-helper $(BUILD)/mellagui-du $(BUILD)/mellagui-status $(BUILD)/mellagui-notes $(BUILD)/mellagui-desktop $(BUILD)/mellagui-archive $(BUILD)/mellagui-shot $(BUILD)/mellagui-paint $(BUILD)/mellagui-solitaire $(BUILD)/mellagui-mahjong $(BUILD)/mellagui-sokoban $(BUILD)/mellagui-reversi $(BUILD)/mellagui-tetris $(BUILD)/mellagui-hop $(BUILD)/mellagui-rooftop $(BUILD)/mellagui-chess $(BUILD)/mellagui-draughts $(BUILD)/mellagui-gomoku $(BUILD)/mellagui-synth $(BUILD)/mellagui-equalizer $(BUILD)/mellagui-disco $(BUILD)/mellagui-blocks $(BUILD)/chess-test $(BUILD)/chessai-test $(BUILD)/draughts-test $(BUILD)/gomoku-test $(BUILD)/blocks-test $(BUILD)/mellagui-bluetooth $(BUILD)/mellagui-cctv $(BUILD)/mellagui-smart $(BUILD)/mellagui-gadget $(BUILD)/mellagui-face $(BUILD)/mellagui-gadgets $(BUILD)/mellagui-tom $(BUILD)/mellagui-mouse $(BUILD)/mellagui-tv $(BUILD)/mellagui-weather $(BUILD)/mellagui-stocks $(BUILD)/mellagui-mail $(BUILD)/mellagui-music $(BUILD)/mellagui-photos $(BUILD)/fuzz-server $(BUILD)/hwprobe $(BUILD)/mellagui-greetd $(BUILD)/mellagui-greeter
+           $(BUILD)/mellagui-run $(BUILD)/mellagui-settings $(BUILD)/mellagui-monitor $(BUILD)/mellagui-view $(BUILD)/mellagui-pdf $(BUILD)/mellagui-notify $(BUILD)/mellagui-edit $(BUILD)/mellagui-files $(BUILD)/mellagui-matrix $(BUILD)/mellagui-cam $(BUILD)/mellagui-record $(BUILD)/mellagui-calendar $(BUILD)/mellagui-quick $(BUILD)/mellagui-timer $(BUILD)/mellagui-keys $(BUILD)/mellagui-top $(BUILD)/mellagui-server $(BUILD)/mellagui-server-helper $(BUILD)/mellagui-du $(BUILD)/mellagui-status $(BUILD)/mellagui-notes $(BUILD)/mellagui-desktop $(BUILD)/mellagui-archive $(BUILD)/mellagui-shot $(BUILD)/mellagui-paint $(BUILD)/mellagui-solitaire $(BUILD)/mellagui-mahjong $(BUILD)/mellagui-sokoban $(BUILD)/mellagui-reversi $(BUILD)/mellagui-tetris $(BUILD)/mellagui-hop $(BUILD)/mellagui-rooftop $(BUILD)/mellagui-chess $(BUILD)/mellagui-draughts $(BUILD)/mellagui-gomoku $(BUILD)/mellagui-synth $(BUILD)/mellagui-equalizer $(BUILD)/mellagui-disco $(BUILD)/mellagui-blocks $(BUILD)/chess-test $(BUILD)/chessai-test $(BUILD)/draughts-test $(BUILD)/gomoku-test $(BUILD)/blocks-test $(BUILD)/mellagui-cellar $(BUILD)/cellar-test $(BUILD)/mellagui-bluetooth $(BUILD)/mellagui-cctv $(BUILD)/mellagui-smart $(BUILD)/mellagui-gadget $(BUILD)/mellagui-face $(BUILD)/mellagui-gadgets $(BUILD)/mellagui-tom $(BUILD)/mellagui-mouse $(BUILD)/mellagui-tv $(BUILD)/mellagui-weather $(BUILD)/mellagui-stocks $(BUILD)/mellagui-mail $(BUILD)/mellagui-music $(BUILD)/mellagui-photos $(BUILD)/fuzz-server $(BUILD)/hwprobe $(BUILD)/mellagui-greetd $(BUILD)/mellagui-greeter
 
-.PHONY: all mellagui mellagui-face mellagui-gadgets mellagui-term mellagui-calc mellagui-run mellagui-settings mellagui-monitor mellagui-view mellagui-pdf mellagui-notify mellagui-edit mellagui-files mellagui-matrix mellagui-cam mellagui-record mellagui-calendar mellagui-quick mellagui-timer mellagui-keys mellagui-top mellagui-server mellagui-server-helper mellagui-du mellagui-status mellagui-notes mellagui-desktop mellagui-archive mellagui-shot mellagui-paint mellagui-solitaire mellagui-mahjong mellagui-sokoban mellagui-reversi mellagui-tetris mellagui-hop mellagui-rooftop mellagui-chess mellagui-draughts mellagui-gomoku mellagui-synth mellagui-equalizer mellagui-disco mellagui-blocks mellagui-bluetooth mellagui-cctv mellagui-smart mellagui-gadget mellagui-tom mellagui-mouse mellagui-tv mellagui-weather mellagui-stocks mellagui-mail mellagui-music mellagui-photos asan test run clean fuzz fuzz-run hwprobe
+.PHONY: all mellagui mellagui-face mellagui-gadgets mellagui-term mellagui-calc mellagui-run mellagui-settings mellagui-monitor mellagui-view mellagui-pdf mellagui-notify mellagui-edit mellagui-files mellagui-matrix mellagui-cam mellagui-record mellagui-calendar mellagui-quick mellagui-timer mellagui-keys mellagui-top mellagui-server mellagui-server-helper mellagui-du mellagui-status mellagui-notes mellagui-desktop mellagui-archive mellagui-shot mellagui-paint mellagui-solitaire mellagui-mahjong mellagui-sokoban mellagui-reversi mellagui-tetris mellagui-hop mellagui-rooftop mellagui-chess mellagui-draughts mellagui-gomoku mellagui-synth mellagui-equalizer mellagui-disco mellagui-blocks mellagui-cellar mellagui-bluetooth mellagui-cctv mellagui-smart mellagui-gadget mellagui-tom mellagui-mouse mellagui-tv mellagui-weather mellagui-stocks mellagui-mail mellagui-music mellagui-photos asan test run clean fuzz fuzz-run hwprobe
 all: $(TARGETS)
 
 mellagui: $(BUILD)/mellagui
@@ -177,6 +179,14 @@ $(BUILD)/gomoku-test: $(BUILD)/tests/gomoku_test.o $(BUILD)/client/gomoku.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
 $(BUILD)/blocks-test: $(BUILD)/tests/blocks_test.o $(BUILD)/client/blocks.o $(BUILD)/client/blocksview.o $(BUILD)/client/blockspets.o $(BUILD)/client/blocksmobs.o $(BUILD)/client/blockspath.o $(BUILD)/client/blocksbuild.o $(BUILD)/client/blockshero.o $(BUILD)/client/matrixcat.o $(BUILD)/client/matrixturtle.o
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
+
+$(BUILD)/mellagui-cellar: $(BUILD)/client/mellagui-cellar.o $(BUILD)/client/cellar.o $(BUILD)/client/cellarview.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
+
+$(BUILD)/cellar-test: $(BUILD)/tests/cellar_test.o $(BUILD)/client/cellar.o $(BUILD)/client/cellarview.o
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
@@ -510,7 +520,7 @@ PAMDIR     ?= $(SYSCONFDIR)/pam.d
 PAM_STYLE  ?= auto
 INSTALL    ?= install
 
-TEST_TARGETS  := keymap-test logind-test gl-test screenoff-test chess-test chessai-test draughts-test gomoku-test blocks-test fuzz-server hwprobe
+TEST_TARGETS  := keymap-test logind-test gl-test screenoff-test chess-test chessai-test draughts-test gomoku-test blocks-test cellar-test fuzz-server hwprobe
 INSTALL_PROGS := $(filter-out $(addprefix $(BUILD)/,$(TEST_TARGETS)),$(TARGETS))
 INSTALL_DOCS  := README.md docs/ARCHITECTURE.md docs/GADGETS.md docs/GREETER.md docs/HARDWARE.md docs/SERVER.md docs/FUZZING.md
 # the variables sudo would not hand on

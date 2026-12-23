@@ -142,6 +142,7 @@
     X("icon-mail",            icon_mail,         0xd2573f) /* the mail client */ \
     X("icon-paw",             icon_paw,          0xe0793a) /* Nine Lives, the platform game */ \
     X("icon-ladder",          icon_ladder,       0x3f6fb5) /* Rooftop Tom */ \
+    X("icon-mouse",           icon_mouse,        0x8a6a55) /* Tom's Cellar */ \
     X("icon-blocks",          icon_blocks,       0x1c8fd6) /* the tetris game */ \
     X("icon-chess",           icon_chess,        0x6d4c9f) /* the chess game */ \
     X("icon-cube",            icon_cube,         0x4c9a2a) /* the blocks game */ \

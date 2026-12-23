@@ -35007,6 +35007,63 @@ class TestChessRules(unittest.TestCase):
         self.assertIn('nodes 400', r.stdout)
 
 
+class TestCellar(Base):
+    """client/mellagui-cellar.c: Tom's Cellar, the first person game (map and movement cellar.c, picture cellarview.c; build/cellar-test)."""
+    EXE = os.path.join(ROOT, 'build', 'mellagui-cellar')
+    ENGINE = os.path.join(ROOT, 'build', 'cellar-test')
+
+    def test_the_map_the_cat_and_the_picture(self):
+        if not os.path.exists(self.ENGINE):
+            self.skipTest('cellar-test not built')
+        r = subprocess.run([self.ENGINE], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr)
+        self.assertIn('0 failed', r.stdout)
+
+    def test_the_window_plays_walks_and_pauses(self):
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-cellar not built')
+        dump = os.path.join(tmp, 'cellar.dump')
+        if os.path.exists(dump):
+            os.unlink(dump)
+        p = subprocess.Popen([self.EXE, '--size', '640x400', '--render', '160x100', '--threads', '2'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             env=dict(os.environ, MELLAGUI_CELLAR_DUMP=dump))
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.cellar'), 'the window did not appear')
+
+        def state():
+            try:
+                with open(dump) as f:
+                    return dict(line.strip().split(' ', 1) for line in f)
+            except OSError:
+                return {}
+
+        def wait(cond):
+            end = time.time() + 5.0
+            while time.time() < end and not cond(state()):
+                time.sleep(0.05)
+            self.assertTrue(cond(state()), state())
+
+        def tap(code):
+            ctl.cmd('key %d 1' % code)
+            ctl.cmd('key %d 0' % code)
+
+        wait(lambda s: s.get('state') == 'paused')
+        start = float(state()['pos'].split()[0])
+        tap(28)                                                 # Enter: play
+        wait(lambda s: s.get('state') == 'playing')
+        ctl.cmd('key 17 1')                                     # W
+        wait(lambda s: float(s['pos'].split()[0]) > start + 1.0)
+        ctl.cmd('key 17 0')
+        tap(15)                                                 # Tab: the map
+        wait(lambda s: s.get('map') == '1')
+        tap(1)                                                  # Esc: pause
+        wait(lambda s: s.get('state') == 'paused')
+        ctl.cmd('key 29 1')
+        tap(16)                                                 # Ctrl+Q
+        ctl.cmd('key 29 0')
+        self.assertEqual(p.wait(timeout=5), 0)
+
+
 class TestBlocksEngine(unittest.TestCase):
     """client/blocks.c (the block world: generation, picking, the player's physics, the save file) and client/blocksview.c (its
     picture), through build/blocks-test (no compositor needed)."""
@@ -40207,7 +40264,7 @@ class TestLauncherDefaults(Base):
         self.assertEqual(before.count('mellagui-run'), 1)                              # (Run was there under that command already)
 
     def test_a_long_list_of_your_own_still_gets_them_and_a_full_one_says_so(self):
-        own = ''.join('Own %d = true\n' % i for i in range(28))                      # with MellaGUI's 36 the list goes far past the old limit of 32
+        own = ''.join('Own %d = true\n' % i for i in range(24))                      # with MellaGUI's 38 the list goes far past the old limit of 32
         c = self.start('mellagui-ld5', '[dock-apps]\nLauncher = [launcher] @launcher\n[launcher-apps]\n' + own)
         c.cmd('settings launcher-defaults 1')
         names = self.names(c)

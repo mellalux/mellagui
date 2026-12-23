@@ -10048,7 +10048,7 @@ static int watch_accounts(struct mw_acct *v, int max, bool *on)
 }
 
 /*
- * mellagui-mail --alert TO SUBJECT TEXT [PICTURE.jpg ...]: one message with no window, for a program that has something to tell (the camera watcher). It goes
+ * mellagui-mail --alert TO SUBJECT TEXT [FILE.jpg|.mp3|.wav ...]: one message with no window, for a program that has something to tell (the camera watcher). It goes
  * from the account whose address is TO, else from the first whose password can be had. No copy is put in Sent. 0 = the server took it.
  */
 #define ALERT_PICTURES 12
@@ -10088,7 +10088,11 @@ static int alert_send(const char *to, const char *subject, const char *text, cha
             fclose(f);
         const char *slash = strrchr(picture[i], '/');
         if (dlen)
-            att[natt++] = (struct mm_att){ .name = slash ? slash + 1 : picture[i], .type = "image/jpeg", .data = data, .len = dlen };
+            {
+            const char *dot = strrchr(picture[i], '.');
+            const char *type = dot && !strcasecmp(dot, ".mp3") ? "audio/mpeg" : dot && !strcasecmp(dot, ".wav") ? "audio/wav" : "image/jpeg";
+            att[natt++] = (struct mm_att){ .name = slash ? slash + 1 : picture[i], .type = type, .data = data, .len = dlen };
+        }
         else
             free(data);
     }

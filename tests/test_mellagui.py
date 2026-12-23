@@ -35080,6 +35080,55 @@ class TestCellar(Base):
         self.assertEqual(p.wait(timeout=5), 0)
 
 
+    def test_the_keys_can_be_changed(self):
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-cellar not built')
+        dump, conf = os.path.join(tmp, 'cellarkeys.dump'), os.path.join(tmp, 'cellar-keys')
+        shutil.rmtree(conf, ignore_errors=True)
+        env = dict(os.environ, MELLAGUI_CELLAR_DUMP=dump, XDG_CONFIG_HOME=conf, MELLAGUI_HOP_PLAYER='none')
+        p = subprocess.Popen([self.EXE, '--size', '640x400', '--render', '160x100'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.cellar'), 'the window did not appear')
+
+        def state():
+            try:
+                with open(dump) as f:
+                    return dict(line.strip().split(' ', 1) for line in f)
+            except OSError:
+                return {}
+
+        def wait(cond):
+            end = time.time() + 5.0
+            while time.time() < end and not cond(state()):
+                time.sleep(0.05)
+            self.assertTrue(cond(state()), state())
+
+        def key(code):
+            ctl.cmd('key %d 1' % code)
+            ctl.cmd('key %d 0' % code)
+
+        wait(lambda s: s.get('forward') == '17')
+        key(59)                                                 # F1: the Controls card
+        wait(lambda s: s.get('controls') == '1')
+        key(28)                                                 # Enter: the first place waits for a key
+        wait(lambda s: s.get('waiting') == '1')
+        key(45)                                                 # X walks forward now
+        wait(lambda s: s.get('forward') == '45' and s.get('waiting') == '0')
+        with open(os.path.join(conf, 'mellagui', 'cellar-keys.conf')) as f:
+            self.assertIn('key forward = 45 103', f.read())
+        key(1)                                                  # Esc: back to the card
+        wait(lambda s: s.get('controls') == '0')
+        key(28)
+        wait(lambda s: s.get('state') == 'playing')
+        start = float(state()['pos'].split()[0])
+        ctl.cmd('key 45 1')
+        wait(lambda s: float(s['pos'].split()[0]) > start + 1.0)
+        ctl.cmd('key 45 0')
+        ctl.cmd('key 29 1')
+        key(16)
+        ctl.cmd('key 29 0')
+        self.assertEqual(p.wait(timeout=5), 0)
+
     def test_the_editor_keeps_and_plays_a_level(self):
         if not os.path.exists(self.EXE):
             self.skipTest('mellagui-cellar not built')

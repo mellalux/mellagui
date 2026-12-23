@@ -51551,7 +51551,7 @@ class TestCctv(Base):
         self.assertEqual(self.lines(log, 'ptz'), [])                        # the keys did not move the camera
         p.terminate()
 
-    def arrival(self, known, shows, **extra):
+    def arrival(self, known, shows, wanted='arriving', sounds=1, **extra):
         """One arrival: `known` = the sample picture of the only person known (it greets with Whistle), `shows` = what the camera's big picture shows (a
         sample picture, None = a grey wall). Returns the cards and what the watcher says of it, once it has said it."""
         models = os.path.expanduser('~/.local/share/mellagui/models')
@@ -51590,7 +51590,7 @@ class TestCctv(Base):
         with open(os.path.join(self.dir, 'cctv-alarms.conf'), 'w') as f:
             f.write('Yard path=%s arrive arrive-sound=Bell stranger stranger-sound=Meow\n' % self.PATH)
         env = dict(os.environ, MELLAGUI_CCTV_CONF=conf, MELLAGUI_CCTV_NOTIFY=teller, MELLAGUI_CCTV_DIR=os.path.join(self.dir, 'saved'),
-                   MELLAGUI_FACE_MODELS=models, **extra)
+                   MELLAGUI_FACE_MODELS=models, **{'MELLAGUI_CCTV_FACE_WAIT_MS': '60000', **extra})
         env.pop('WAYLAND_DISPLAY', None)
         env.pop('MELLAGUI_CCTV_PEOPLE', None)
         said = os.path.join(self.dir, 'said')
@@ -51602,11 +51602,14 @@ class TestCctv(Base):
         while time.time() < end and not line:
             time.sleep(0.05)
             with open(said) as f:
-                line = next((l for l in f.read().splitlines() if 'arriving' in l), None)
+                line = next((l for l in f.read().splitlines() if wanted in l), None)
         self.assertTrue(line)
         time.sleep(1.0)                                                     # the card, and the sound's beginning
         self.assertIn('claim Main', self.lines(log, 'claim'))
-        self.assertEqual([c for c in self.lines(log, 'claim') if c.startswith('claim talk')], ['claim talk G711_ALAW'])
+        end = time.time() + 10                                              # (a second sound waits for the first)
+        while time.time() < end and len([c for c in self.lines(log, 'claim') if c.startswith('claim talk')]) < sounds:
+            time.sleep(0.05)
+        self.assertEqual([c for c in self.lines(log, 'claim') if c.startswith('claim talk')], ['claim talk G711_ALAW'] * sounds)
         w.terminate()
         self.assertEqual(w.wait(10), 0)
         cards = []
@@ -51616,13 +51619,18 @@ class TestCctv(Base):
         return cards, line.split('Yard: ', 1)[1]
 
     def test_somebody_known_who_arrives_gets_only_their_greeting(self):
-        cards, said = self.arrival('lena.jpg', 'lena.jpg')
-        self.assertEqual((cards, said), ([], 'Ann is arriving, sound: Whistle'))
+        cards, said = self.arrival('lena.jpg', 'lena.jpg', 'is there')
+        self.assertEqual((cards, said), ([], 'Ann is there, sound: Whistle'))
         self.assertEqual(os.stat(os.path.join(self.dir, 'cctv-people', '.prints')).st_mode & 0o777, 0o600)
 
     def test_a_face_nobody_known_has_is_a_stranger(self):
         cards, said = self.arrival('messi5.jpg', 'lena.jpg')
         self.assertEqual((cards, said), (['Camera Yard A stranger is arriving - sound: Meow'], 'A stranger is arriving, sound: Meow'))
+
+    def test_arriving_does_not_wait_long_for_a_face_and_a_stranger_is_still_told(self):
+        cards, said = self.arrival('messi5.jpg', 'lena.jpg', 'stranger', 2, MELLAGUI_CCTV_FACE_WAIT_MS='1')
+        self.assertEqual(said, 'A stranger is arriving, sound: Meow')
+        self.assertEqual(cards, ['Camera Yard Someone is arriving (no face seen yet) - sound: Bell', 'Camera Yard A stranger is arriving - sound: Meow'])
 
     def test_who_shows_no_face_is_told_as_arriving(self):
         cards, said = self.arrival('lena.jpg', None, MELLAGUI_CCTV_WHO_MS='3000')

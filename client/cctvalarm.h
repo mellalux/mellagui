@@ -35,10 +35,10 @@
  * all the time (it does not wait for the camera's alarms); the same way is acted on at most once in CCTV_WAY_EVERY_MS.
  *
  * When people are known by their faces (cctvpeople.h), somebody coming along the path is named by a helper process (cctvwho.h) that is started as soon as
- * something of a person's size moves, often before the way is known; arriving's card and sound wait for it. Somebody KNOWN gets only their own sound (no
- * card). A face that nobody known has gets what is wanted of a STRANGER (`stranger` a card, `stranger-sound=S`), or arriving's when that is nothing. No
- * face seen: arriving's. Arriving's scene is run at once, whoever it is.
- */
+ * something of a person's size moves, often before the way is known. Somebody KNOWN gets only their own sound (no card), at once when the name is there, the
+ * path not waited for (not within a minute of somebody leaving; once in CCTV_GREET_EVERY_MS). Arriving's card and sound wait for a face at most
+ * CCTV_FACE_WAIT_MS; then they go as for no face, and a face found later that nobody known has still gets what is wanted of a STRANGER (`stranger` a card,
+ * `stranger-sound=S`). Arriving's scene is run at once, whoever it is. */
 
 #include <stdbool.h>
 
@@ -57,6 +57,8 @@
 #define CCTV_MAIL_EVERY_MS 300000       /* at most one mail in five minutes for a camera */
 #define CCTV_GONE_MS 60000              /* so long without a report of a person: they have gone */
 #define CCTV_GONE_GIVE_UP_MS 900000     /* somebody who stays this long gets no second mail */
+#define CCTV_FACE_WAIT_MS 3000          /* arriving waits this long for a face ($MELLAGUI_CCTV_FACE_WAIT_MS) */
+#define CCTV_GREET_EVERY_MS 300000      /* a known person is greeted at most this often */
 #define CCTV_LOST_MS 120000             /* so long without the camera: a mail ($MELLAGUI_CCTV_LOST_MS) */
 #define CCTV_LAST_MS 600000             /* how often the picture that goes with that mail is taken anew */
 #define CCTV_SERIES 8                   /* pictures of the second mail */

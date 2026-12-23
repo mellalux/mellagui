@@ -10048,10 +10048,12 @@ static int watch_accounts(struct mw_acct *v, int max, bool *on)
 }
 
 /*
- * mellagui-mail --alert TO SUBJECT TEXT [PICTURE.jpg]: one message with no window, for a program that has something to tell (the camera watcher). It goes
+ * mellagui-mail --alert TO SUBJECT TEXT [PICTURE.jpg ...]: one message with no window, for a program that has something to tell (the camera watcher). It goes
  * from the account whose address is TO, else from the first whose password can be had. No copy is put in Sent. 0 = the server took it.
  */
-static int alert_send(const char *to, const char *subject, const char *text, const char *picture)
+#define ALERT_PICTURES 12
+
+static int alert_send(const char *to, const char *subject, const char *text, char *const *picture, int npic)
 {
     static struct mw_acct v[MW_ACCOUNTS];
     bool on;
@@ -10076,19 +10078,22 @@ static int alert_send(const char *to, const char *subject, const char *text, con
         return 1;
     }
     const struct conf *c = &a->accts[from];
-    uint8_t *data = NULL;
-    size_t dlen = 0;
-    if (picture) {
-        FILE *f = fopen(picture, "rb");
-        data = f ? malloc(8 << 20) : NULL;
-        dlen = data ? fread(data, 1, 8 << 20, f) : 0;
+    struct mm_att att[ALERT_PICTURES] = { 0 };
+    int natt = 0;
+    for (int i = 0; i < npic && natt < ALERT_PICTURES; i++) {
+        FILE *f = fopen(picture[i], "rb");
+        uint8_t *data = f ? malloc(2 << 20) : NULL;
+        size_t dlen = data ? fread(data, 1, 2 << 20, f) : 0;
         if (f)
             fclose(f);
+        const char *slash = strrchr(picture[i], '/');
+        if (dlen)
+            att[natt++] = (struct mm_att){ .name = slash ? slash + 1 : picture[i], .type = "image/jpeg", .data = data, .len = dlen };
+        else
+            free(data);
     }
-    const char *slash = picture ? strrchr(picture, '/') : NULL;
-    struct mm_att att = { .name = slash ? slash + 1 : picture, .type = "image/jpeg", .data = data, .len = dlen };
     const char *me = c->address[0] ? c->address : c->user;
-    struct mm_out o = { .from_name = c->name, .from_addr = me, .to = to, .cc = "", .subject = subject, .body = text, .att = &att, .natt = dlen ? 1 : 0 };
+    struct mm_out o = { .from_name = c->name, .from_addr = me, .to = to, .cc = "", .subject = subject, .body = text, .att = att, .natt = natt };
     size_t len = 0;
     char *msg = mm_build(&o, &len);
     char host[220];
@@ -10109,7 +10114,8 @@ static int alert_send(const char *to, const char *subject, const char *text, con
         fprintf(stderr, "mellagui-mail: not sent: %s\n", sm.err[0] ? sm.err : "no answer from the server");
     smtp_close(&sm);
     free(msg);
-    free(data);
+    for (int i = 0; i < natt; i++)
+        free((void *)att[i].data);
     free(a);
     return ok ? 0 : 1;
 }
@@ -12773,8 +12779,8 @@ int main(int argc, char **argv)
     wlwin_hidpi();
     lm_theme_load_env();
     signal(SIGPIPE, SIG_IGN);
-    if ((argc == 5 || argc == 6) && !strcmp(argv[1], "--alert"))
-        return alert_send(argv[2], argv[3], argv[4], argc == 6 ? argv[5] : NULL);
+    if (argc >= 5 && !strcmp(argv[1], "--alert"))
+        return alert_send(argv[2], argv[3], argv[4], argv + 5, argc - 5);
     if (argc == 2 && !strcmp(argv[1], "--watch")) {             /* new mail, without a window (mailwatch.h) */
         struct app *tmp = calloc(1, sizeof(*tmp));
         if (!tmp)

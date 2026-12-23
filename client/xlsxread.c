@@ -259,6 +259,11 @@ static int zip_open(struct zip *z, const char *path, char *err, size_t errn)
         return -1;
     }
     z->e = calloc(count ? count : 1, sizeof(struct zent));
+    if (!z->e) {
+        free(cd);
+        zip_close(z);
+        return -1;
+    }
     size_t p = 0;
     for (uint32_t i = 0; i < count; i++) {
         if (p + 46 > cdsize || memcmp(cd + p, "PK\1\2", 4))

@@ -39,8 +39,13 @@ struct who {
 static bool decoder(struct who *q)
 {
     int to[2], from[2];
-    if (pipe2(to, O_CLOEXEC) < 0 || pipe2(from, O_CLOEXEC) < 0)
+    if (pipe2(to, O_CLOEXEC) < 0)
         return false;
+    if (pipe2(from, O_CLOEXEC) < 0) {
+        close(to[0]);
+        close(to[1]);
+        return false;
+    }
     q->pid = fork();
     if (q->pid == 0) {
         prctl(PR_SET_PDEATHSIG, SIGKILL);

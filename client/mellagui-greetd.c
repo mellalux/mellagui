@@ -462,6 +462,8 @@ fail:
 static char **session_env(pam_handle_t *h, const struct passwd *pw, const char *klass, const char *extra)
 {
     char **env = calloc(64, sizeof(char *));
+    if (!env)
+        return NULL;
     int n = 0;
     char buf[PATH_MAX + 32];
 #define ADD(...) do { if (n < 60) { snprintf(buf, sizeof(buf), __VA_ARGS__); env[n++] = strdup(buf); } } while (0)
@@ -491,6 +493,8 @@ static char **session_env(pam_handle_t *h, const struct passwd *pw, const char *
 /* Runs `cmd` as the user in a new process group; the caller waits. In fake mode (or without root) the user stays the one we are. */
 static pid_t spawn_as(const struct passwd *pw, char **env, const char *cmd, bool new_session)
 {
+    if (!env)
+        return -1;
     pid_t pid = fork();
     if (pid != 0)
         return pid;
@@ -709,6 +713,8 @@ static int listen_socket(void)
     struct sockaddr_un sa = { .sun_family = AF_UNIX };
     if (fd < 0 || strlen(opt.socket) >= sizeof(sa.sun_path)) {
         logf_("bad socket path %s", opt.socket);
+        if (fd >= 0)
+            close(fd);
         return -1;
     }
     strcpy(sa.sun_path, opt.socket);
@@ -717,6 +723,7 @@ static int listen_socket(void)
     umask(old);
     if (rc < 0 || listen(fd, 4) < 0) {
         logf_("cannot listen on %s: %s", opt.socket, strerror(errno));
+        close(fd);
         return -1;
     }
     if (!opt.fake_mode && geteuid() == 0) {

@@ -2268,11 +2268,14 @@ static int collect(struct clist *l, const char *abs, const char *rel, int depth,
         return 0;
     }
     if (l->n == l->cap) {
-        l->cap = l->cap ? l->cap * 2 : 256;
-        struct cent *t = realloc(l->v, (size_t)l->cap * sizeof(*t));
-        if (!t)
+        int cap = l->cap ? l->cap * 2 : 256;
+        struct cent *t = realloc(l->v, (size_t)cap * sizeof(*t));
+        if (!t) {
+            report_err(rep, "%s: %s", abs, "out of memory");
             return -1;
+        }
         l->v = t;
+        l->cap = cap;
     }
     struct cent *c = &l->v[l->n++];
     memset(c, 0, sizeof(*c));
@@ -2281,6 +2284,8 @@ static int collect(struct clist *l, const char *abs, const char *rel, int depth,
     if (S_ISDIR(st.st_mode)) {
         size_t rl = strlen(rel);
         c->rel = malloc(rl + 2);
+        if (!c->abs || !c->rel)
+            goto nomem;
         memcpy(c->rel, rel, rl);
         c->rel[rl] = '/';
         c->rel[rl + 1] = 0;
@@ -2298,18 +2303,32 @@ static int collect(struct clist *l, const char *abs, const char *rel, int depth,
             if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))
                 continue;
             if (nn == nc) {
-                nc = nc ? nc * 2 : 32;
-                names = realloc(names, (size_t)nc * sizeof(char *));
+                int cap = nc ? nc * 2 : 32;
+                char **g = realloc(names, (size_t)cap * sizeof(char *));
+                if (!g) {
+                    report_err(rep, "%s: %s", abs, "out of memory");
+                    break;
+                }
+                names = g;
+                nc = cap;
             }
-            names[nn++] = strdup(de->d_name);
+            if (!(names[nn] = strdup(de->d_name))) {
+                report_err(rep, "%s: %s", abs, "out of memory");
+                break;
+            }
+            nn++;
         }
         closedir(d);
-        qsort(names, (size_t)nn, sizeof(char *), cmp_names);
+        if (nn)
+            qsort(names, (size_t)nn, sizeof(char *), cmp_names);
         for (int i = 0; i < nn; i++) {
             char *ca = malloc(strlen(abs) + strlen(names[i]) + 2), *cr = malloc(strlen(rel) + strlen(names[i]) + 2);
-            sprintf(ca, "%s/%s", abs, names[i]);
-            sprintf(cr, "%s/%s", rel, names[i]);
-            collect(l, ca, cr, depth + 1, rep);
+            if (ca && cr) {
+                sprintf(ca, "%s/%s", abs, names[i]);
+                sprintf(cr, "%s/%s", rel, names[i]);
+                collect(l, ca, cr, depth + 1, rep);
+            } else
+                report_err(rep, "%s: %s", abs, "out of memory");
             free(ca);
             free(cr);
             free(names[i]);
@@ -2318,6 +2337,8 @@ static int collect(struct clist *l, const char *abs, const char *rel, int depth,
         return 0;
     }
     c->rel = strdup(rel);
+    if (!c->abs || !c->rel)
+        goto nomem;
     if (S_ISLNK(st.st_mode)) {
         char t[4096];
         ssize_t n = readlink(abs, t, sizeof(t) - 1);
@@ -2333,6 +2354,12 @@ static int collect(struct clist *l, const char *abs, const char *rel, int depth,
     } else
         l->total += (uint64_t)st.st_size;
     return 0;
+nomem:
+    report_err(rep, "%s: %s", abs, "out of memory");
+    free(c->rel);
+    free(c->abs);
+    l->n--;
+    return -1;
 }
 
 static void clist_free(struct clist *l)
@@ -2826,6 +2853,10 @@ int aio_create(const char *out, int format, const char *const *inputs, int n, in
     }
     for (int i = 0; i < n; i++) {
         char *dup = strdup(inputs[i]);
+        if (!dup) {
+            report_err(rep, "%s: %s", inputs[i], "out of memory");
+            continue;
+        }
         size_t dl = strlen(dup);
         while (dl > 1 && dup[dl - 1] == '/')
             dup[--dl] = 0;

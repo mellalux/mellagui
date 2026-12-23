@@ -120,7 +120,7 @@ void term_modes_check(struct term_io *tb)       /* a program that died without t
 static struct line line_new(int cols)
 {
     struct line l = { .cells = calloc((size_t)cols, sizeof(struct cell)), .cols = cols };
-    for (int i = 0; i < cols; i++) {
+    for (int i = 0; l.cells && i < cols; i++) {
         l.cells[i].cp = ' ';
         l.cells[i].fg = DEFAULT_FG;
         l.cells[i].bg = DEFAULT_BG;
@@ -135,14 +135,6 @@ static void line_clear(struct line *l, uint32_t fg, uint32_t bg)
     l->wrapped = false;
 }
 
-static struct line *screen_new(int rows, int cols)
-{
-    struct line *s = calloc((size_t)rows, sizeof(*s));
-    for (int i = 0; i < rows; i++)
-        s[i] = line_new(cols);
-    return s;
-}
-
 static void screen_free(struct line *s, int rows)
 {
     if (!s)
@@ -150,6 +142,20 @@ static void screen_free(struct line *s, int rows)
     for (int i = 0; i < rows; i++)
         free(s[i].cells);
     free(s);
+}
+
+/* NULL when there is no memory for all of it. */
+static struct line *screen_new(int rows, int cols)
+{
+    struct line *s = calloc((size_t)rows, sizeof(*s));
+    for (int i = 0; s && i < rows; i++) {
+        s[i] = line_new(cols);
+        if (!s[i].cells) {
+            screen_free(s, i);
+            return NULL;
+        }
+    }
+    return s;
 }
 
 static void tabs_reset(struct term *t)
@@ -181,7 +187,7 @@ static void term_reset(struct term *t)
         line_clear(&t->scr[i], t->fg, t->bg);
 }
 
-void term_init(struct term *t, int cols, int rows)
+bool term_init(struct term *t, int cols, int rows)
 {
     memset(t, 0, sizeof(*t));
     t->cols = cols;
@@ -190,7 +196,13 @@ void term_init(struct term *t, int cols, int rows)
     t->alt_scr = screen_new(rows, cols);
     t->scr = t->main_scr;
     t->sb = calloc(SCROLLBACK, sizeof(struct line));
+    if (!t->main_scr || !t->alt_scr || !t->sb) {
+        term_free(t);
+        memset(t, 0, sizeof(*t));
+        return false;
+    }
     term_reset(t);
+    return true;
 }
 
 static void sb_push(struct term *t, const struct line *l)
@@ -200,8 +212,9 @@ static void sb_push(struct term *t, const struct line *l)
     struct line *slot = &t->sb[t->sb_head];
     free(slot->cells);
     slot->cells = malloc((size_t)l->cols * sizeof(struct cell));
-    memcpy(slot->cells, l->cells, (size_t)l->cols * sizeof(struct cell));
-    slot->cols = l->cols;
+    if (slot->cells)
+        memcpy(slot->cells, l->cells, (size_t)l->cols * sizeof(struct cell));
+    slot->cols = slot->cells ? l->cols : 0;             /* (no memory: an empty line in the history) */
     slot->wrapped = l->wrapped;
     t->sb_head = (t->sb_head + 1) % SCROLLBACK;
     if (t->sb_count < SCROLLBACK)
@@ -780,10 +793,14 @@ void term_resize(struct term *t, int cols, int rows)
 {
     if (cols == t->cols && rows == t->rows)
         return;
-    struct line *ns[2] = { NULL, NULL };
+    struct line *ns[2] = { screen_new(rows, cols), screen_new(rows, cols) };
+    if (!ns[0] || !ns[1]) {                              /* no memory: the screen keeps its size */
+        screen_free(ns[0], rows);
+        screen_free(ns[1], rows);
+        return;
+    }
     for (int s = 0; s < 2; s++) {
         struct line *old = s == 0 ? t->main_scr : t->alt_scr;
-        ns[s] = screen_new(rows, cols);
         /* Keep the bottom of the old screen when it shrinks (so the cursor line stays visible). */
         int shift = 0;
         if (s == 0 && !t->alt_active)
@@ -1023,6 +1040,8 @@ char *term_selection_text(const struct term *t)
     }
     size_t cap = (size_t)(y1 - y0 + 1) * (size_t)(t->cols * 4 + 2) + 1;
     char *out = malloc(cap), *p = out;
+    if (!out)
+        return NULL;
     for (int y = y0; y <= y1; y++) {
         int xa = y == y0 ? x0 : 0, xb = y == y1 ? x1 : t->cols - 1;
         char *line_start = p;

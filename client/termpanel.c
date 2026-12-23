@@ -91,7 +91,8 @@ bool tp_start(struct termpanel *p, const char *dir)
         return true;
     memset(&p->io, 0, sizeof(p->io));
     p->io.title = set_title;
-    term_init(&p->t, p->cols, p->rows);
+    if (!term_init(&p->t, p->cols, p->rows))
+        return false;
     p->pid = 0;
     p->io.pty = term_spawn("terminal", p->cols, p->rows, NULL, dir, &p->pid);
     if (p->io.pty < 0) {

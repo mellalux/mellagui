@@ -114,8 +114,13 @@ static bool start_source(struct audiocap *a, const char *spec, const char *label
     if (!prog || !*prog)
         prog = "parec";
     int out[2], status[2];
-    if (pipe2(out, O_CLOEXEC) < 0 || pipe2(status, O_CLOEXEC) < 0) {
+    if (pipe2(out, O_CLOEXEC) < 0) {
         snprintf(err, en, "pipe: %s", strerror(errno));
+        return false;
+    }
+    if (pipe2(status, O_CLOEXEC) < 0) {
+        snprintf(err, en, "pipe: %s", strerror(errno));
+        close(out[0]); close(out[1]);
         return false;
     }
     char dev[256];

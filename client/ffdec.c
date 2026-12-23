@@ -108,8 +108,14 @@ struct ffdec *ffdec_open(const char *path, int w, int h, int src_w, int src_h, i
         return NULL;
     }
     int out[2], status[2];
-    if (pipe2(out, O_CLOEXEC) < 0 || pipe2(status, O_CLOEXEC) < 0) {
+    if (pipe2(out, O_CLOEXEC) < 0) {
         snprintf(err, errsz, "pipe: %s", strerror(errno));
+        return NULL;
+    }
+    if (pipe2(status, O_CLOEXEC) < 0) {
+        snprintf(err, errsz, "pipe: %s", strerror(errno));
+        close(out[0]);
+        close(out[1]);
         return NULL;
     }
     char ss[32], vf[64];
@@ -121,6 +127,10 @@ struct ffdec *ffdec_open(const char *path, int w, int h, int src_w, int src_h, i
     pid_t pid = fork();
     if (pid < 0) {
         snprintf(err, errsz, "fork: %s", strerror(errno));
+        close(out[0]);
+        close(out[1]);
+        close(status[0]);
+        close(status[1]);
         return NULL;
     }
     if (pid == 0) {

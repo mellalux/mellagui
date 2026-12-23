@@ -108,12 +108,15 @@ static void hist_add(struct hist *h, const char *s)
 {
     if (!*s || (h->n && !strcmp(h->items[h->n - 1], s)))
         return;
+    char *line = strdup(s);
+    if (!line)
+        return;
     if (h->n == HIST_MAX) {
         free(h->items[0]);
         memmove(h->items, h->items + 1, sizeof(h->items[0]) * (HIST_MAX - 1));
         h->n--;
     }
-    h->items[h->n++] = strdup(s);
+    h->items[h->n++] = line;
 }
 
 static void hist_free(struct hist *h)

@@ -1532,6 +1532,7 @@ enum { PG_PICTURE, PG_DETECTION, PG_ALARMS, PG_ARRIVALS, PG_PEOPLE, PG_CAMERA, P
 #define DO_ASCENE 403
 #define DO_AAFTER 404
 #define DO_NIGHTLAMP 405
+#define DO_HOME 406
 #define DO_PICK 600                         /* in such a list: DO_PICK = none, DO_PICK + 1 + i = entry i */
 #define DO_PICK_PAGE 700                    /* DO_PICK_PAGE + p = page p of a list that does not fit one menu (the sounds) */
 #define PICK_MAX 10
@@ -3821,7 +3822,7 @@ static void centred(struct wlwin *w, struct lm_rect r, const char *text, uint32_
 
 /* One card with a page for each matter. What is on a page is made anew whenever it is wanted (painting, the pointer, the dump): rows with a name at the
  * left and buttons beside it, lines of text under them. A button's number tells what it does; the camera's own settings keep their SU_ numbers. */
-enum { SE_NIGHT = 20, SE_LAMP = 30, SE_NOTIFY = 40, SE_RECORD, SE_SOUND, SE_SCENE, SE_AFTER, SE_NIGHTLAMP, SE_PATH = 50, SE_PATH_OFF, SE_WAY, SE_EDIT = 60, SE_REMOVE,
+enum { SE_NIGHT = 20, SE_LAMP = 30, SE_NOTIFY = 40, SE_RECORD, SE_SOUND, SE_SCENE, SE_AFTER, SE_NIGHTLAMP, SE_HOME, SE_PATH = 50, SE_PATH_OFF, SE_WAY, SE_EDIT = 60, SE_REMOVE,
        SE_PFOLDER = 70, SE_PSOUND = 90, SE_PMORE = 110, SE_PADD = 130, SE_VOLUME = 140, SE_TAB = 200 };
 
 #define SET_ITEMS 48
@@ -4011,6 +4012,10 @@ static bool settings_view(const struct app *a, struct set_view *v)
             set_row(v, "At night");
             set_button(v, SE_NIGHTLAMP, "Lamp on for a person", wt->lamp, watch || wt->lamp);
         }
+        if (wt->mail[0]) {
+            set_row(v, "Home");
+            set_button(v, SE_HOME, "I am home: no mails", cctv_home(a->conf), true);
+        }
         set_note(v, "These happen when the camera itself notices movement or a person, also when this window is closed.");
         if (wt->lamp)
             set_note(v, "Lamp: sunset to sunrise, until 2 minutes after the last person. Needs Movement and Person on (page Detection).");
@@ -4157,6 +4162,9 @@ static void settings_do(struct app *a, int id)
             cctv_ctl_night(c->ctl, -1, LAMP[id - SE_LAMP].mode);
     } else if (id == SE_NOTIFY || id == SE_RECORD) {
         change_want(a, a->single, id == SE_NOTIFY ? DO_NOTIFY : DO_RECORD);
+    } else if (id == SE_HOME) {
+        cctv_home_set(a->conf, !cctv_home(a->conf));
+        a->win.redraw = true;
     } else if (id == SE_NIGHTLAMP) {
         change_want(a, a->single, DO_NIGHTLAMP);
     } else if (id >= SE_SOUND && id <= SE_AFTER) {
@@ -4453,6 +4461,8 @@ static void write_dump(struct app *a)
         if (a->want[i].lamp)
             fprintf(f, "nightlamp %d\n", i);
     }
+    if (cctv_home(a->conf))
+        fputs("home\n", f);
     if (a->arch >= 0) {
         char day[16];
         day_string(&a->day, day, sizeof(day));
@@ -5765,7 +5775,7 @@ static void card_paint(struct wlwin *w)
     if (k->rec)
         snprintf(rec, sizeof(rec), k->rec_secs >= 0 ? "REC %d:%02d" : "REC", k->rec_secs / 60, k->rec_secs % 60);
     bool noting = k->note[0] && now_ms() < k->note_until;
-    const char *word = noting ? k->note : k->rec ? rec : k->snap ? "Taking a picture..." : k->paused ? "Paused" : "";
+    const char *word = noting ? k->note : k->rec ? rec : k->snap ? "Taking a picture..." : k->paused ? "Paused" : cctv_home(k->conf) ? "Home" : "";
     wlwin_round_fill(w, w->bw - 30, (CARD_TOP - 18) / 2, 18, 18, 9, lm_theme.button);       /* the "x" every desktop card has */
     wlwin_text(w, w->bw - 21 - wlcard_text_w("x") / 2, (CARD_TOP - LM_FONT_H) / 2, "x", 1, lm_theme.text, 0);
     int right = w->bw - 36;
@@ -5864,7 +5874,7 @@ static void card_rec_poll(struct card *k)
     k->rec = NULL;
 }
 
-enum { CM_PAUSE, CM_SOUND, CM_PICTURE, CM_RECORD, CM_FILL, CM_AGAIN, CM_OPEN, CM_CLOSE, CM_REMOVE };
+enum { CM_PAUSE, CM_SOUND, CM_PICTURE, CM_RECORD, CM_FILL, CM_AGAIN, CM_OPEN, CM_CLOSE, CM_REMOVE, CM_HOME };
 
 static void card_pointer(struct wlwin *w, uint32_t op, const union lm_arg *args)
 {
@@ -5898,10 +5908,11 @@ static void card_pointer(struct wlwin *w, uint32_t op, const union lm_arg *args)
         pthread_mutex_unlock(&c->lock);
         card_move(k, -1);
         char menu[400];                     /* (in the order of CM_*; "~" = cannot be chosen now) */
-        snprintf(menu, sizeof(menu), "%s\n%s%s\n%sTake a picture\n%s%s\n%s\n%sConnect again\nOpen Cameras\nClose\nTake this card off the desktop",
+        snprintf(menu, sizeof(menu), "%s\n%s%s\n%sTake a picture\n%s%s\n%s\n%sConnect again\nOpen Cameras\nClose\nTake this card off the desktop\n%s",
                  k->paused ? "Resume" : "Pause", k->paused || k->asleep ? "~" : "", k->sound ? "Sound off" : "Sound on",
                  live && !k->paused && !k->snap ? "" : "~", live || k->rec ? "" : "~", k->rec ? "Stop recording" : "Record",
-                 k->fill ? "Show the whole picture" : "Fill the card", stuck && !k->paused && !k->asleep ? "" : "~");
+                 k->fill ? "Show the whole picture" : "Fill the card", stuck && !k->paused && !k->asleep ? "" : "~",
+                 cctv_home(k->conf) ? "I am away: alert mails on" : "I am home: no alert mails");
         wlwin_menu(w, menu);
         return;
     }
@@ -5963,6 +5974,10 @@ static void card_menu(struct wlwin *w, int index)
         break;
     case CM_CLOSE:                          /* only now: the file stays, so the card is back at the next login */
         w->running = false;
+        break;
+    case CM_HOME:
+        cctv_home_set(k->conf, !cctv_home(k->conf));
+        w->redraw = true;
         break;
     case CM_REMOVE:
         card_remove(k->cam->name);
@@ -6056,6 +6071,16 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--selftest"))
             return selftest();
+        if (!strcmp(argv[i], "--home") || !strcmp(argv[i], "--away") || !strcmp(argv[i], "--mode")) {    /* (a --config before this counts) */
+            char list_of[PATH_MAX];
+            conf_path(list_of, sizeof(list_of), cli_conf);
+            if (strcmp(argv[i], "--mode") && !cctv_home_set(list_of, !strcmp(argv[i], "--home"))) {
+                fprintf(stderr, "mellagui-cctv: it could not be written\n");
+                return 1;
+            }
+            puts(cctv_home(list_of) ? "home" : "away");
+            return 0;
+        }
         if (!strcmp(argv[i], "--list")) {
             list = true;
         } else if (!strcmp(argv[i], "--watch")) {

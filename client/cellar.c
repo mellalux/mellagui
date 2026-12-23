@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
+#include <string.h>
 
 #define REACH 1.2f              /* how far the paw goes */
 #define DOOR_SPEED 2.2f
@@ -47,6 +48,9 @@ static const struct {
 } k_weapon[CL_W_N] = { [CL_W_CLAWS] = { 0.4f, 0, 0 }, [CL_W_POPGUN] = { 0.4f, 1, 0 }, [CL_W_DOUBLE] = { 0.9f, 2, 0 }, [CL_W_FIZZ] = { 1.1f, 0, 1 } };
 
 /* ---- the level ------------------------------------------------------------------------------------------------------- */
+
+/* a sector as a rectangle, for the levels made of those: the corners where others touch it are put in by map_build */
+#define ROOM(x0, y0, x1, y1) { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } }
 
 struct spec {
 	float floor, ceil, light;
@@ -102,6 +106,38 @@ static const struct spec k_cellar[] = {
 	{ 0.0f, 2.0f, 0.55f, S, S, S, { { 19.5f, 2 }, { 20.1f, 2 }, { 20.1f, 4 }, { 19.5f, 4 } }, CL_DOOR, CL_KEY_RED, 0 },
 	{ 0.0f, 2.4f, 1.00f, S, P, E, { { 20.1f, 2 }, { 22, 2 }, { 22, 4 }, { 20.1f, 4 } }, CL_EXIT, CL_KEY_NONE, 0 },
 };
+/* level 2: the wine vaults */
+static const struct spec k_vaults[] = {
+	{ 0.0f, 2.4f, 0.80f, B, S, E, ROOM(0.5f, 7, 3, 9) },                    /* the start */
+	{ 0.0f, 2.0f, 0.60f, S, S, S, ROOM(3, 7.3f, 3.6f, 8.7f), CL_DOOR, CL_KEY_NONE, 0 },
+	{ 0.0f, 3.0f, 0.70f, B, S, E, ROOM(3.6f, 5, 9, 11) },                   /* the hall */
+	{ 0.0f, 2.2f, 0.45f, S, S, E, ROOM(5, 2, 6.5f, 5) },
+	{ 0.0f, 2.4f, 0.55f, R, S, B, ROOM(3, 0.2f, 11, 2) },                   /* the north racks */
+	{ 0.0f, 2.2f, 0.40f, S, D, E, ROOM(5, 11, 6.5f, 14) },
+	{ -0.4f, 2.4f, 0.48f, B, D, E, ROOM(3, 14, 10, 17.5f) },                /* the south room: the brass key */
+	{ 0.0f, 2.0f, 0.55f, S, S, S, ROOM(9, 7.3f, 9.6f, 8.7f), CL_DOOR, CL_KEY_BRASS, 0 },
+	{ 0.0f, 3.2f, 0.62f, R, S, E, ROOM(9.6f, 6, 18, 10) },                  /* the long gallery */
+	{ 0.3f, 3.0f, 0.55f, S, P, E, ROOM(14, 4, 15.5f, 6) },                  /* two steps up */
+	{ 0.6f, 3.0f, 0.60f, S, P, E, ROOM(14, 2.5f, 15.5f, 4) },
+	{ 0.9f, 3.0f, 0.75f, B, P, E, ROOM(12, 0.2f, 19, 2.5f) },               /* the loft: the red key */
+	{ 0.0f, 2.0f, 0.55f, S, S, S, ROOM(18, 7.3f, 18.6f, 8.7f), CL_DOOR, CL_KEY_RED, 0 },
+	{ 0.0f, 2.4f, 1.00f, S, P, E, ROOM(18.6f, 7, 21, 9), CL_EXIT, CL_KEY_NONE, 0 },
+};
+
+/* level 3: the boiler works */
+static const struct spec k_works[] = {
+	{ 0.0f, 2.4f, 0.80f, M, P, M, ROOM(0.5f, 0.5f, 3, 3) },                 /* the start */
+	{ 0.0f, 2.0f, 0.45f, S, S, S, ROOM(3, 1, 8, 2.5f) },
+	{ -0.4f, 3.2f, 0.66f, M, S, M, ROOM(8, 0.5f, 16, 8) },                  /* the boiler hall */
+	{ -0.4f, 3.4f, 0.55f, M, P, M, ROOM(16, 3, 18, 5), CL_LIFT, CL_KEY_NONE, 1.2f },
+	{ 1.2f, 3.4f, 0.75f, M, P, M, ROOM(18, 0.5f, 20, 8) },                  /* the catwalk: the brass key */
+	{ -0.4f, 1.6f, 0.45f, S, S, S, ROOM(11, 8, 13, 8.6f), CL_DOOR, CL_KEY_BRASS, 0 },
+	{ -0.4f, 2.2f, 0.36f, B, C, E, ROOM(7, 8.6f, 17, 13) },                 /* the coal store */
+	{ -0.4f, 0.6f, 0.30f, S, D, S, ROOM(5.5f, 10, 7, 11) },                 /* a crawl hole */
+	{ -0.4f, 2.6f, 0.60f, M, C, M, ROOM(1, 8, 5.5f, 15) },                  /* the furnace: the red key */
+	{ -0.4f, 1.6f, 0.55f, S, S, S, ROOM(17, 10, 17.6f, 11.4f), CL_DOOR, CL_KEY_RED, 0 },
+	{ -0.4f, 2.0f, 1.00f, S, P, E, ROOM(17.6f, 9.7f, 20, 11.7f), CL_EXIT, CL_KEY_NONE, 0 },
+};
 #pragma GCC diagnostic pop
 
 #undef B
@@ -112,6 +148,37 @@ static const struct spec k_cellar[] = {
 #undef C
 #undef M
 #undef R
+
+/* a corner of another sector that lies inside an edge becomes a corner of this one too, so that the two share an edge */
+static void corners_add(struct cl_map *m)
+{
+	for (int i = 0; i < m->n; i++) {
+		struct cl_sector *s = &m->s[i];
+		for (int k = 0; k < s->n && s->n < CL_EDGES; k++) {
+			int l = (k + 1) % s->n;
+			float ex = s->x[l] - s->x[k], ey = s->y[l] - s->y[k], len2 = ex * ex + ey * ey, best = 1.0f - 1e-4f, bx = 0, by = 0;
+			for (int j = 0; j < m->n; j++)
+				for (int q = 0; j != i && q < m->s[j].n; q++) {
+					float x = m->s[j].x[q], y = m->s[j].y[q];
+					float t = ((x - s->x[k]) * ex + (y - s->y[k]) * ey) / len2;
+					if (t > 1e-4f && t < best && fabsf((x - s->x[k]) * ey - (y - s->y[k]) * ex) < 1e-3f) {
+						best = t;
+						bx = x;
+						by = y;
+					}
+				}
+			if (best >= 1.0f - 1e-4f)
+				continue;
+			for (int q = s->n; q > k + 1; q--) {
+				s->x[q] = s->x[q - 1];
+				s->y[q] = s->y[q - 1];
+			}
+			s->x[k + 1] = bx;
+			s->y[k + 1] = by;
+			s->n++;                                         /* (the rest of the edge is looked at as edge k + 1) */
+		}
+	}
+}
 
 static void map_build(struct cl_map *m, const struct spec *sp, int n)
 {
@@ -140,6 +207,7 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 		}
 		s->turn = area > 0.0f ? 1.0f : -1.0f;
 	}
+	corners_add(m);
 	/* the portals: an edge with the same two ends in another sector */
 	for (int i = 0; i < n; i++) {
 		struct cl_sector *s = &m->s[i];
@@ -162,51 +230,130 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 	}
 }
 
+/* what lies and stands in a level; `from` of an enemy: the easiest skill that has it */
+struct foe_at {
+	float x, y;
+	int type, from;
+};
+
+static const struct cl_item k_cellar_items[] = {
+	{ .x = 18.8f, .y = 15.0f, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },     /* up on the ledge in the boiler room */
+	{ .x = 6.0f, .y = 13.8f, .kind = CL_IT_KEY, .key = CL_KEY_RED },        /* on the coal heap */
+	{ .x = 18.2f, .y = 4.6f, .kind = CL_IT_DOUBLE },                        /* the wine cellar */
+	{ .x = 18.8f, .y = 14.4f, .kind = CL_IT_FIZZ },                         /* the ledge */
+	{ .x = 5.0f, .y = 1.6f, .kind = CL_IT_CORKS }, { .x = 11.8f, .y = 8.4f, .kind = CL_IT_CORKS },
+	{ .x = 13.6f, .y = 1.2f, .kind = CL_IT_CORKS }, { .x = 15.1f, .y = 6.4f, .kind = CL_IT_CORKS },
+	{ .x = 10.6f, .y = 15.4f, .kind = CL_IT_CORKS }, { .x = 3.6f, .y = 12.6f, .kind = CL_IT_CORKS },
+	{ .x = 14.0f, .y = 5.0f, .kind = CL_IT_BOTTLES }, { .x = 7.6f, .y = 10.2f, .kind = CL_IT_BOTTLES },
+	{ .x = 18.0f, .y = 15.5f, .kind = CL_IT_BOTTLES },
+	{ .x = 8.4f, .y = 1.5f, .kind = CL_IT_CHEESE }, { .x = 11.8f, .y = 1.6f, .kind = CL_IT_CHEESE },
+	{ .x = 4.5f, .y = 10.2f, .kind = CL_IT_CHEESE }, { .x = 10.6f, .y = 12.6f, .kind = CL_IT_CHEESE },
+	{ .x = 18.0f, .y = 1.2f, .kind = CL_IT_MILK }, { .x = 15.4f, .y = 15.4f, .kind = CL_IT_MILK },
+};
+
+static const struct foe_at k_cellar_foes[] = {
+	{ 10.5f, 2.2f, CL_F_MOUSE, 0 }, { 11.0f, 7.8f, CL_F_MOUSE, 0 },         /* the vault, round the corner from the stairs */
+	{ 11.8f, 5.0f, CL_F_THROWER, 1 },
+	{ 16.0f, 1.6f, CL_F_MOUSE, 0 }, { 17.6f, 4.4f, CL_F_MOUSE, 0 }, { 18.6f, 2.6f, CL_F_THROWER, 0 },   /* the wine cellar */
+	{ 15.1f, 7.6f, CL_F_MOUSE, 0 },                                         /* the passage down */
+	{ 12.0f, 14.8f, CL_F_MOUSE, 0 }, { 13.8f, 13.4f, CL_F_MOUSE, 1 }, { 12.6f, 15.0f, CL_F_RAT, 1 },    /* the boiler room */
+	{ 19.0f, 15.4f, CL_F_THROWER, 1 },                                      /* up on the ledge */
+	{ 4.4f, 11.6f, CL_F_MOUSE, 0 }, { 7.0f, 12.4f, CL_F_RAT, 0 }, { 5.0f, 14.0f, CL_F_MOUSE, 0 },       /* the coal room: the red key */
+	{ 12.0f, 3.0f, CL_F_MOUSE, 2 }, { 16.5f, 2.8f, CL_F_RAT, 2 }, { 10.6f, 14.0f, CL_F_THROWER, 2 }, { 8.0f, 11.0f, CL_F_MOUSE, 2 },
+};
+
+static const struct cl_item k_vaults_items[] = {
+	{ .x = 6.5f, .y = 16.6f, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },
+	{ .x = 18.2f, .y = 1.0f, .kind = CL_IT_KEY, .key = CL_KEY_RED },
+	{ .x = 10.2f, .y = 1.0f, .kind = CL_IT_DOUBLE }, { .x = 12.8f, .y = 1.0f, .kind = CL_IT_FIZZ },
+	{ .x = 4.2f, .y = 10.4f, .kind = CL_IT_CORKS }, { .x = 3.6f, .y = 0.8f, .kind = CL_IT_CORKS }, { .x = 3.6f, .y = 16.8f, .kind = CL_IT_CORKS },
+	{ .x = 10.4f, .y = 6.6f, .kind = CL_IT_CORKS }, { .x = 10.4f, .y = 9.4f, .kind = CL_IT_CORKS },
+	{ .x = 4.4f, .y = 0.8f, .kind = CL_IT_BOTTLES }, { .x = 17.4f, .y = 9.4f, .kind = CL_IT_BOTTLES },
+	{ .x = 8.4f, .y = 5.6f, .kind = CL_IT_CHEESE }, { .x = 9.4f, .y = 16.8f, .kind = CL_IT_CHEESE }, { .x = 17.4f, .y = 6.6f, .kind = CL_IT_CHEESE },
+	{ .x = 7.8f, .y = 0.8f, .kind = CL_IT_MILK }, { .x = 13.0f, .y = 2.0f, .kind = CL_IT_MILK },
+};
+
+static const struct foe_at k_vaults_foes[] = {
+	{ 8.0f, 6.0f, CL_F_MOUSE, 0 }, { 8.0f, 10.0f, CL_F_MOUSE, 0 }, { 7.0f, 8.0f, CL_F_MOUSE, 2 },       /* the hall */
+	{ 9.0f, 1.0f, CL_F_THROWER, 0 }, { 4.0f, 1.2f, CL_F_MOUSE, 0 }, { 10.4f, 1.4f, CL_F_RAT, 2 },       /* the north racks */
+	{ 4.0f, 15.0f, CL_F_RAT, 0 }, { 8.6f, 15.4f, CL_F_MOUSE, 0 }, { 8.0f, 17.0f, CL_F_THROWER, 2 },     /* the south room */
+	{ 12.0f, 7.0f, CL_F_MOUSE, 0 }, { 13.0f, 9.2f, CL_F_MOUSE, 0 }, { 15.5f, 7.0f, CL_F_RAT, 1 }, { 17.0f, 8.0f, CL_F_THROWER, 0 },
+	{ 14.0f, 9.0f, CL_F_MOUSE, 1 }, { 16.5f, 9.0f, CL_F_MOUSE, 2 },                                      /* the gallery */
+	{ 16.5f, 1.4f, CL_F_THROWER, 0 }, { 13.6f, 1.2f, CL_F_MOUSE, 1 }, { 17.6f, 1.8f, CL_F_RAT, 2 },     /* the loft */
+};
+
+static const struct cl_item k_works_items[] = {
+	{ .x = 19.0f, .y = 1.2f, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },
+	{ .x = 2.0f, .y = 14.2f, .kind = CL_IT_KEY, .key = CL_KEY_RED },
+	{ .x = 15.2f, .y = 1.2f, .kind = CL_IT_DOUBLE }, { .x = 19.0f, .y = 7.2f, .kind = CL_IT_FIZZ },
+	{ .x = 2.4f, .y = 0.9f, .kind = CL_IT_CORKS }, { .x = 8.8f, .y = 7.2f, .kind = CL_IT_CORKS }, { .x = 15.2f, .y = 7.2f, .kind = CL_IT_CORKS },
+	{ .x = 8.0f, .y = 12.2f, .kind = CL_IT_CORKS }, { .x = 16.2f, .y = 9.4f, .kind = CL_IT_CORKS }, { .x = 4.8f, .y = 8.8f, .kind = CL_IT_CORKS },
+	{ .x = 8.8f, .y = 1.0f, .kind = CL_IT_BOTTLES }, { .x = 16.2f, .y = 12.2f, .kind = CL_IT_BOTTLES }, { .x = 4.8f, .y = 14.2f, .kind = CL_IT_BOTTLES },
+	{ .x = 12.0f, .y = 1.0f, .kind = CL_IT_CHEESE }, { .x = 19.0f, .y = 4.0f, .kind = CL_IT_CHEESE }, { .x = 8.0f, .y = 9.4f, .kind = CL_IT_CHEESE },
+	{ .x = 1.6f, .y = 8.6f, .kind = CL_IT_MILK }, { .x = 12.0f, .y = 12.4f, .kind = CL_IT_MILK },
+};
+
+static const struct foe_at k_works_foes[] = {
+	{ 11.0f, 3.0f, CL_F_MOUSE, 0 }, { 11.0f, 6.0f, CL_F_MOUSE, 0 }, { 14.0f, 2.0f, CL_F_THROWER, 0 },
+	{ 14.0f, 6.0f, CL_F_RAT, 0 }, { 13.0f, 4.0f, CL_F_MOUSE, 1 }, { 15.0f, 4.0f, CL_F_MOUSE, 2 }, { 10.0f, 7.0f, CL_F_RAT, 2 },    /* the hall */
+	{ 19.0f, 2.6f, CL_F_THROWER, 0 }, { 19.0f, 6.0f, CL_F_THROWER, 1 },                                  /* the catwalk */
+	{ 9.0f, 11.0f, CL_F_MOUSE, 0 }, { 14.0f, 11.6f, CL_F_RAT, 0 }, { 15.6f, 10.0f, CL_F_THROWER, 0 },
+	{ 11.0f, 12.0f, CL_F_MOUSE, 1 }, { 13.0f, 9.6f, CL_F_MOUSE, 2 },                                     /* the coal store */
+	{ 3.0f, 10.0f, CL_F_RAT, 0 }, { 3.0f, 13.0f, CL_F_RAT, 1 }, { 1.8f, 11.6f, CL_F_THROWER, 0 }, { 4.4f, 12.0f, CL_F_MOUSE, 0 },
+	{ 2.0f, 9.6f, CL_F_RAT, 2 },                                                                         /* the furnace */
+};
+
+#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
+static const struct {
+	const char *name;
+	const struct spec *spec;
+	const struct cl_item *items;
+	const struct foe_at *foes;
+	int n, n_items, n_foes;
+	float x, y, yaw;
+} k_levels[CL_LEVELS] = {
+	{ "The Cellar", k_cellar, k_cellar_items, k_cellar_foes, COUNT(k_cellar), COUNT(k_cellar_items), COUNT(k_cellar_foes), 1, 5, 0 },
+	{ "The Wine Vaults", k_vaults, k_vaults_items, k_vaults_foes, COUNT(k_vaults), COUNT(k_vaults_items), COUNT(k_vaults_foes), 1.2f, 8, 0 },
+	{ "The Boiler Works", k_works, k_works_items, k_works_foes, COUNT(k_works), COUNT(k_works_items), COUNT(k_works_foes), 1.2f, 1.75f, 0 },
+};
+
+const char *cl_level_name(int level)
+{
+	return k_levels[level >= 0 && level < CL_LEVELS ? level : 0].name;
+}
+
+void cl_map_load(struct cl_map *m, int level, int skill)
+{
+	level = level >= 0 && level < CL_LEVELS ? level : 0;
+	skill = skill >= 0 && skill < CL_SKILLS ? skill : CL_CAT;
+	memset(m, 0, sizeof *m);
+	map_build(m, k_levels[level].spec, k_levels[level].n);
+	m->level = level;
+	m->skill = skill;
+	m->start_x = k_levels[level].x;
+	m->start_y = k_levels[level].y;
+	m->start_yaw = k_levels[level].yaw;
+	m->items = k_levels[level].n_items;
+	for (int i = 0; i < m->items; i++)
+		m->item[i] = k_levels[level].items[i];
+	for (int i = 0; i < k_levels[level].n_foes && m->foes < CL_FOES; i++) {
+		const struct foe_at *f = &k_levels[level].foes[i];
+		if (f->from > skill)
+			continue;
+		struct cl_foe *o = &m->foe[m->foes++];
+		*o = (struct cl_foe){ .x = f->x, .y = f->y, .yaw = (float)M_PI, .type = f->type, .hp = cl_foe_kinds[f->type].hp };
+		o->sector = cl_sector_at(m, o->x, o->y);
+		o->sector = o->sector < 0 ? 0 : o->sector;
+		o->z = m->s[o->sector].floor;
+	}
+}
+
 const struct cl_map *cl_map_cellar(void)
 {
 	static struct cl_map m;
-	if (!m.n) {
-		map_build(&m, k_cellar, (int)(sizeof k_cellar / sizeof k_cellar[0]));
-		m.start_x = 1.0f;
-		m.start_y = 5.0f;
-		m.start_yaw = 0.0f;
-		static const struct cl_item items[] = {
-			{ .x = 18.8f, .y = 15.0f, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },     /* up on the ledge in the boiler room */
-			{ .x = 6.0f, .y = 13.8f, .kind = CL_IT_KEY, .key = CL_KEY_RED },        /* on the coal heap */
-			{ .x = 18.2f, .y = 4.6f, .kind = CL_IT_DOUBLE },                        /* the wine cellar */
-			{ .x = 18.8f, .y = 14.4f, .kind = CL_IT_FIZZ },                         /* the ledge */
-			{ .x = 5.0f, .y = 1.6f, .kind = CL_IT_CORKS }, { .x = 11.8f, .y = 8.4f, .kind = CL_IT_CORKS },
-			{ .x = 13.6f, .y = 1.2f, .kind = CL_IT_CORKS }, { .x = 15.1f, .y = 6.4f, .kind = CL_IT_CORKS },
-			{ .x = 10.6f, .y = 15.4f, .kind = CL_IT_CORKS }, { .x = 3.6f, .y = 12.6f, .kind = CL_IT_CORKS },
-			{ .x = 14.0f, .y = 5.0f, .kind = CL_IT_BOTTLES }, { .x = 7.6f, .y = 10.2f, .kind = CL_IT_BOTTLES },
-			{ .x = 18.0f, .y = 15.5f, .kind = CL_IT_BOTTLES },
-			{ .x = 8.4f, .y = 1.5f, .kind = CL_IT_CHEESE }, { .x = 11.8f, .y = 1.6f, .kind = CL_IT_CHEESE },
-			{ .x = 4.5f, .y = 10.2f, .kind = CL_IT_CHEESE }, { .x = 10.6f, .y = 12.6f, .kind = CL_IT_CHEESE },
-			{ .x = 18.0f, .y = 1.2f, .kind = CL_IT_MILK }, { .x = 15.4f, .y = 15.4f, .kind = CL_IT_MILK },
-		};
-		m.items = (int)(sizeof items / sizeof items[0]);
-		for (int i = 0; i < m.items; i++)
-			m.item[i] = items[i];
-		static const struct {
-			float x, y;
-			int type;
-		} foes[] = {
-			{ 10.5f, 2.2f, CL_F_MOUSE }, { 11.0f, 7.8f, CL_F_MOUSE },              /* the vault, round the corner from the stairs */
-			{ 11.8f, 5.0f, CL_F_THROWER },
-			{ 16.0f, 1.6f, CL_F_MOUSE }, { 17.6f, 4.4f, CL_F_MOUSE }, { 18.6f, 2.6f, CL_F_THROWER },   /* the wine cellar */
-			{ 15.1f, 7.6f, CL_F_MOUSE },                                            /* the passage down */
-			{ 12.0f, 14.8f, CL_F_MOUSE }, { 13.8f, 13.4f, CL_F_MOUSE }, { 12.6f, 15.0f, CL_F_RAT },    /* the boiler room */
-			{ 19.0f, 15.4f, CL_F_THROWER },                                         /* up on the ledge */
-			{ 4.4f, 11.6f, CL_F_MOUSE }, { 7.0f, 12.4f, CL_F_RAT }, { 5.0f, 14.0f, CL_F_MOUSE },       /* the coal room: the red key */
-		};
-		m.foes = (int)(sizeof foes / sizeof foes[0]);
-		for (int i = 0; i < m.foes; i++) {
-			struct cl_foe *o = &m.foe[i];
-			*o = (struct cl_foe){ .x = foes[i].x, .y = foes[i].y, .yaw = (float)M_PI, .type = foes[i].type, .hp = cl_foe_kinds[foes[i].type].hp };
-			o->sector = cl_sector_at(&m, o->x, o->y);
-			o->z = m.s[o->sector].floor;
-		}
-	}
+	if (!m.n)
+		cl_map_load(&m, 0, CL_CAT);
 	return &m;
 }
 
@@ -504,8 +651,9 @@ static unsigned hurt_foe(struct cl_foe *o, int damage)
 	return 0;
 }
 
-static unsigned hurt_cat(struct cl_player *p, int damage)
+static unsigned hurt_cat(const struct cl_map *m, struct cl_player *p, int damage)
 {
+	damage = damage > 0 ? (damage * (1 + m->skill) + 1) / 2 : 0;       /* half, all of it, half as much again */
 	if (p->health <= 0 || damage <= 0)
 		return 0;
 	p->health = p->health > damage ? p->health - damage : 0;
@@ -600,7 +748,7 @@ static unsigned burst(struct cl_map *m, struct cl_player *p, const struct cl_sho
 	}
 	float d = hypotf(p->x - c->x, p->y - c->y);
 	if (d < BURST_R && cl_sees(m, c->sector, c->x, c->y, c->z, p->x, p->y, p->z + CL_HEIGHT * 0.5f))
-		ev |= hurt_cat(p, (int)(24.0f * (1.0f - d / BURST_R)));
+		ev |= hurt_cat(m, p, (int)(24.0f * (1.0f - d / BURST_R)));
 	return ev;
 }
 
@@ -625,7 +773,7 @@ static unsigned shot_step(struct cl_map *m, struct cl_player *p, struct cl_shot 
 		if (c->kind == CL_SHOT_NUT) {
 			if (hypotf(p->x - x, p->y - y) < CL_RADIUS && z > p->z && z < p->z + CL_HEIGHT) {
 				stopped = true;
-				ev |= hurt_cat(p, NUT_HURTS);
+				ev |= hurt_cat(m, p, NUT_HURTS);
 			}
 			continue;
 		}
@@ -721,6 +869,7 @@ static unsigned foe_step(struct cl_map *m, struct cl_foe *o, struct cl_player *p
 			o->state = CL_M_CHASE;
 			o->timer = 0.0f;
 			o->rest = o->type == CL_F_THROWER ? 0.6f : 0.0f;
+			return CL_EV_WOKE;
 		}
 		return 0;
 	}
@@ -730,10 +879,10 @@ static unsigned foe_step(struct cl_map *m, struct cl_foe *o, struct cl_player *p
 		o->timer += dt;
 		if (!o->struck && o->timer >= (throws ? THROW_REARS : REARS)) {
 			o->struck = true;
-			if (throws && d > 0.1f)
-				shot_add(m, CL_SHOT_NUT, o->sector, o->x, o->y, head, o->yaw, (p->z + CL_EYE - 0.25f - head) / d, NUT_SPEED);
+			if (throws && d > 0.1f && shot_add(m, CL_SHOT_NUT, o->sector, o->x, o->y, head, o->yaw, (p->z + CL_EYE - 0.25f - head) / d, NUT_SPEED))
+				ev |= CL_EV_THREW;
 			else if (!throws && reach)
-				ev |= hurt_cat(p, kind->bite);
+				ev |= hurt_cat(m, p, kind->bite);
 		}
 		if (o->timer >= BITE_LASTS + (throws ? 0.1f : 0.0f)) {
 			o->state = CL_M_CHASE;
@@ -760,7 +909,8 @@ static unsigned foe_step(struct cl_map *m, struct cl_foe *o, struct cl_player *p
 	}
 	o->yaw = atan2f(ty - o->y, tx - o->x);
 	float ox = o->x, oy = o->y;
-	foe_move(m, o, cosf(o->yaw) * kind->speed * dt, sinf(o->yaw) * kind->speed * dt);
+	float speed = kind->speed * (m->skill == CL_TIGER ? 1.2f : m->skill == CL_KITTEN ? 0.85f : 1.0f);
+	foe_move(m, o, cosf(o->yaw) * speed * dt, sinf(o->yaw) * speed * dt);
 	o->walk += hypotf(o->x - ox, o->y - oy);
 	return 0;
 }
@@ -909,6 +1059,20 @@ void cl_player_start(const struct cl_map *m, struct cl_player *p)
 	if (p->sector < 0)
 		p->sector = 0;
 	p->z = m->s[p->sector].floor;
+}
+
+void cl_player_enter(const struct cl_map *m, struct cl_player *p, const struct cl_player *from)
+{
+	struct cl_player had = from ? *from : (struct cl_player){ 0 };
+	cl_player_start(m, p);
+	if (!from)
+		return;
+	p->health = had.health < CL_HEALTH / 2 ? CL_HEALTH / 2 : had.health > CL_HEALTH ? CL_HEALTH : had.health;
+	p->owned |= had.owned & ((1u << CL_W_N) - 1);
+	p->corks = had.corks < CL_CORKS_START ? CL_CORKS_START : had.corks > CL_CORKS_MAX ? CL_CORKS_MAX : had.corks;
+	p->bottles = had.bottles < 0 ? 0 : had.bottles > CL_BOTTLES_MAX ? CL_BOTTLES_MAX : had.bottles;
+	cl_select(p, had.weapon);
+	p->reload = 0.0f;
 }
 
 void cl_player_look(struct cl_player *p, float dyaw, float dpitch)

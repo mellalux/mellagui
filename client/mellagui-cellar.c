@@ -1,22 +1,27 @@
 /* mellagui-cellar - Tom's Cellar: a first person game in a cellar, seen through the cat's eyes (the map and the movement cellar.c, the picture
- * cellarview.c). Stage 4: claws and three guns, wind-up mice, rats and nut throwers, things to pick up and a panel; doors, a lift and two keys; the way out is behind the red door.
+ * cellarview.c). Claws and three guns, wind-up mice, rats and nut throwers, things to pick up and a panel, three levels, three ways
+ * of how hard, music and sounds (hopsound.c); doors, a lift and two keys; the way out is behind the red door.
  *
  * Click to play: the pointer is locked to the window (wlwin_lock_pointer) and its motion looks round. W A S D walk, Space jumps, Shift runs, the arrow
- * keys also turn and walk (without a pointer lock they are how to look round), the left button or Ctrl shoots (held: again and again), 1-4 or the wheel choose the weapon, E opens a door or calls the lift, Tab shows the map, Esc pauses, Ctrl+Q quits.
+ * keys also turn and walk (without a pointer lock they are how to look round), the left button or Ctrl shoots (held: again and again), 1-4 or the wheel choose the weapon, E opens a door or calls the lift, Tab shows the map, M the music and N the sounds off and on, Esc pauses, Ctrl+Q quits.
+ * Where one has got to, how hard and the sound switches are kept in $XDG_CONFIG_HOME/mellagui/cellar.conf.
  *
  * Options: --size WxH, --render WxH (the size of the picture before it is scaled to the window), --threads N.
  * MELLAGUI_CELLAR_DUMP=FILE writes what the game holds there after every picture (for the tests). */
+#include <limits.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "cellar.h"
 #include "cellarart.h"
 #include "cellarview.h"
 #include "font.h"
+#include "hopsound.h"
 #include "keymap.h"
 #include "protocol.h"
 #include "theme.h"
@@ -26,7 +31,7 @@
 #include "wlcard.h"
 #include "wlwin.h"
 
-enum { K_ESC = 1, K_1 = 2, K_4 = 5, K_TAB = 15, K_Q = 16, K_W = 17, K_E = 18, K_ENTER = 28, K_LCTRL = 29, K_RCTRL = 97, K_A = 30, K_S = 31, K_D = 32, K_LSHIFT = 42, K_RSHIFT = 54, K_SPACE = 57, K_F3 = 61,
+enum { K_ESC = 1, K_1 = 2, K_4 = 5, K_TAB = 15, K_Q = 16, K_W = 17, K_E = 18, K_N = 49, K_M = 50, K_ENTER = 28, K_LCTRL = 29, K_RCTRL = 97, K_A = 30, K_S = 31, K_D = 32, K_LSHIFT = 42, K_RSHIFT = 54, K_SPACE = 57, K_F3 = 61,
        K_UP = 103, K_LEFT = 105, K_RIGHT = 106, K_DOWN = 108 };
 
 #define TURN_RATE 2.4f                  /* radians a second by the arrow keys */
@@ -49,6 +54,12 @@ struct app {
 	uint32_t *frame;
 	size_t frame_cap;
 	uint32_t face[64 * 64];
+	int level, skill;               /* this game's */
+	bool music, sounds;
+	struct cl_player entry;         /* the cat as it came into the level: what dying or quitting goes back to */
+	int foes_left;                  /* to hear one break */
+	float seconds;                  /* in this level */
+	int64_t jingle_ms;              /* a level's last tune is being played on the card: since when */
 	const char *msg;
 	int64_t msg_ms;
 	float t;                        /* seconds played */
@@ -61,7 +72,7 @@ static const char *g_dump;
 static void card_rect(const struct app *a, struct wlcard *c)
 {
 	c->w = LM_MIN(460, a->win.bw - 16);
-	c->h = LM_MIN(222, a->win.bh - 16);
+	c->h = LM_MIN(244, a->win.bh - 16);
 	wlcard_center(&a->win, c);
 }
 
@@ -78,21 +89,110 @@ static void say(struct app *a, const char *msg)
 	a->win.redraw = true;
 }
 
-static void new_game(struct app *a)
+/* ---- what is kept ---------------------------------------------------------------------------------------------------- */
+
+static bool conf_path(char *out, size_t n, bool make)
 {
-	a->map = *cl_map_cellar();
-	cl_player_start(&a->map, &a->pl);
+	const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
+	char dir[PATH_MAX];
+	if (x && *x)
+		snprintf(dir, sizeof dir, "%s", x);
+	else if (h && *h)
+		snprintf(dir, sizeof dir, "%s/.config", h);
+	else
+		return false;
+	if (make)
+		mkdir(dir, 0700);
+	size_t len = strlen(dir);
+	snprintf(dir + len, sizeof dir - len, "/mellagui");
+	if (make)
+		mkdir(dir, 0700);
+	return (size_t)snprintf(out, n, "%s/cellar.conf", dir) < n;
+}
+
+static void conf_save(const struct app *a)
+{
+	char path[PATH_MAX], tmp[PATH_MAX + 8];
+	if (!conf_path(path, sizeof path, true))
+		return;
+	snprintf(tmp, sizeof tmp, "%s.tmp", path);
+	FILE *f = fopen(tmp, "w");
+	if (!f)
+		return;
+	/* a level got through: the next one is where one starts from here on (the last: the first again) */
+	int level = !a->pl.won ? a->level : (a->level + 1) % CL_LEVELS;
+	const struct cl_player *p = a->pl.won ? &a->pl : &a->entry;
+	fprintf(f, "skill = %d\nmusic = %d\nsounds = %d\nlevel = %d\nhealth = %d\nweapon = %d\nowned = %u\ncorks = %d\nbottles = %d\n", a->skill, a->music,
+	        a->sounds, level, p->health, p->weapon, p->owned, p->corks, p->bottles);
+	if (fclose(f) == 0)
+		rename(tmp, path);
+}
+
+static void conf_load(struct app *a)
+{
+	char path[PATH_MAX], line[128], key[32];
+	long v;
+	a->skill = CL_CAT;
+	a->music = a->sounds = true;
+	a->level = 0;
+	a->entry = (struct cl_player){ .health = CL_HEALTH, .weapon = CL_W_POPGUN, .corks = CL_CORKS_START };
+	FILE *f = conf_path(path, sizeof path, false) ? fopen(path, "r") : NULL;
+	if (!f)
+		return;
+	while (fgets(line, sizeof line, f)) {
+		if (sscanf(line, "%31s = %ld", key, &v) != 2 || v < 0 || v > 1000)
+			continue;
+		if (!strcmp(key, "skill") && v < CL_SKILLS)
+			a->skill = (int)v;
+		else if (!strcmp(key, "music"))
+			a->music = v != 0;
+		else if (!strcmp(key, "sounds"))
+			a->sounds = v != 0;
+		else if (!strcmp(key, "level") && v < CL_LEVELS)
+			a->level = (int)v;
+		else if (!strcmp(key, "health"))
+			a->entry.health = (int)v;
+		else if (!strcmp(key, "weapon") && v < CL_W_N)
+			a->entry.weapon = (int)v;
+		else if (!strcmp(key, "owned"))
+			a->entry.owned = (unsigned)v;
+		else if (!strcmp(key, "corks"))
+			a->entry.corks = (int)v;
+		else if (!strcmp(key, "bottles"))
+			a->entry.bottles = (int)v;
+	}
+	fclose(f);
+}
+
+/* ---- the game -------------------------------------------------------------------------------------------------------- */
+
+static void sound_state(const struct app *a)
+{
+	hs_set(a->music, a->sounds, a->playing);
+}
+
+/* a->level from its start, with what the cat had on coming in (the first level: as new) */
+static void level_start(struct app *a)
+{
+	cl_map_load(&a->map, a->level, a->skill);
+	cl_player_enter(&a->map, &a->pl, a->level ? &a->entry : NULL);
+	a->entry = a->pl;
+	a->foes_left = cl_foes_left(&a->map);
+	a->seconds = 0.0f;
 	a->msg = NULL;
 	a->started = a->show_map = false;
 	a->shots = 0;
 	a->kick = 0.0f;
+	hs_tune(HS_CEL1 + a->level);
 }
 
 static void play(struct app *a)
 {
-	if (a->pl.won || a->pl.health <= 0)
-		new_game(a);
+	if (a->seconds == 0.0f)
+		say(a, cl_level_name(a->level));
+	a->jingle_ms = 0;
 	a->playing = a->started = true;
+	sound_state(a);
 	a->hover = -1;
 	wlwin_lock_pointer(&a->win, true);
 	wlwin_hide_cursor(&a->win, true);
@@ -102,6 +202,7 @@ static void play(struct app *a)
 static void pause_game(struct app *a)
 {
 	a->playing = false;
+	sound_state(a);
 	keys_release(a);
 	wlwin_lock_pointer(&a->win, false);
 	wlwin_hide_cursor(&a->win, false);
@@ -219,23 +320,120 @@ static void paint_hud(struct app *a)
 		panel_text(w, w->bw / 2, 28, a->msg, 1, 0xffffffu);
 }
 
+/* what the card's buttons do, the main one last */
+enum act { ACT_QUIT, ACT_SKILL, ACT_NEW, ACT_RESTART, ACT_PLAY, ACT_NEXT, ACT_AGAIN };
+
+#define BUTTONS 4
+
+static bool level_done(const struct app *a) { return a->pl.won && a->level + 1 < CL_LEVELS; }
+
+static int card_acts(const struct app *a, int *acts)
+{
+	int n = 0;
+	acts[n++] = ACT_QUIT;
+	if (level_done(a)) {
+		acts[n++] = ACT_NEXT;
+	} else if (a->pl.won) {
+		acts[n++] = ACT_SKILL;
+		acts[n++] = ACT_AGAIN;                          /* a new game */
+	} else if (a->pl.health <= 0) {
+		acts[n++] = ACT_SKILL;
+		acts[n++] = ACT_RESTART;
+	} else if (a->started) {
+		acts[n++] = ACT_RESTART;
+		acts[n++] = ACT_PLAY;
+	} else {
+		acts[n++] = ACT_SKILL;
+		if (a->level)
+			acts[n++] = ACT_NEW;
+		acts[n++] = ACT_PLAY;
+	}
+	return n;
+}
+
+static const char *const k_skill_names[CL_SKILLS] = { "Kitten", "Cat", "Tiger" };
+
+static void do_act(struct app *a, int act)
+{
+	switch (act) {
+	case ACT_QUIT:
+		a->win.running = false;
+		return;
+	case ACT_SKILL:
+		a->skill = (a->skill + 1) % CL_SKILLS;
+		/* (a game not yet begun is laid out again; a finished one waits for Again) */
+		if (!a->started) {
+				level_start(a);
+		}
+		break;
+	case ACT_NEW:
+	case ACT_AGAIN:
+		a->level = 0;
+		level_start(a);
+		if (act == ACT_AGAIN)
+			play(a);
+		break;
+	case ACT_RESTART:
+		level_start(a);
+		play(a);
+		break;
+	case ACT_NEXT:
+		a->level++;
+		a->entry = a->pl;
+		level_start(a);
+		play(a);
+		break;
+	default:
+		play(a);
+		break;
+	}
+	conf_save(a);
+	a->hover = -1;
+	a->win.redraw = true;
+}
+
+/* Enter and Esc on the card: the main button */
+static void do_main(struct app *a)
+{
+	int acts[BUTTONS], n = card_acts(a, acts);
+	do_act(a, acts[n - 1]);
+}
+
 static void paint_card(struct app *a)
 {
 	struct wlwin *w = &a->win;
 	struct wlcard c;
 	card_rect(a, &c);
-	wlcard_frame(w, &c, c.w, c.h, a->pl.won ? "Out of the cellar" : a->pl.health <= 0 ? "Tom is down" : a->started ? "Paused" : "Tom's Cellar", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+	bool dead = a->pl.health <= 0, done = level_done(a);
+	char title[64], line[128];
+	if (done)
+		snprintf(title, sizeof title, "%s: done", cl_level_name(a->level));
+	else
+		snprintf(title, sizeof title, "%s", a->pl.won ? "Out of the cellar" : dead ? "Tom is down" : a->started ? "Paused" : "Tom's Cellar");
+	wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
 	int tx = c.x + WLCARD_PAD, ty = c.y + 44, tw = c.w - 2 * WLCARD_PAD;
-	char done[96];
-	snprintf(done, sizeof done, "%s %d of %d enemies broken.", a->pl.won ? "Tom is out." : "They were too many.", a->map.foes - cl_foes_left(&a->map), a->map.foes);
-	wlwin_text(w, tx, ty, a->pl.won || a->pl.health <= 0 ? done : a->started ? "Click Play to go on." : "Something is ticking down there. Click Play.", 1, lm_theme.text, tw);
-	wlwin_text(w, tx, ty + LM_FONT_H + 5, "W A S D walk, Space jumps, Shift runs, click shoots.", 1, lm_theme.text_dim, tw);
-	wlwin_text(w, tx, ty + 2 * (LM_FONT_H + 5), "The mouse looks round, Tab shows the map, Esc pauses.", 1, lm_theme.text_dim, tw);
-	wlwin_text(w, tx, ty + 3 * (LM_FONT_H + 5), "E opens a door. The way out is behind the red one.", 1, lm_theme.text_dim, tw);
-	wlwin_text(w, tx, ty + 4 * (LM_FONT_H + 5), "1-4 or the wheel choose a weapon. Cheese and milk heal.", 1, lm_theme.text_dim, tw);
-	const char *const labels[2] = { "Quit", a->pl.won || a->pl.health <= 0 ? "Again" : "Play" };
-	const uint32_t cols[2] = { lm_theme.btn_red, lm_theme.btn_green };
-	wlcard_buttons(w, &c, labels, 2, cols, a->hover, -1, lm_theme.text_bright);
+	if (a->pl.won || dead)
+		snprintf(line, sizeof line, "%s %d of %d enemies broken, %d:%02d.", done ? "On to the next." : a->pl.won ? "Tom is out." : "They were too many.",
+		         a->map.foes - cl_foes_left(&a->map), a->map.foes, (int)a->seconds / 60, (int)a->seconds % 60);
+	else
+		snprintf(line, sizeof line, "Level %d of %d: %s. %s.", a->level + 1, CL_LEVELS, cl_level_name(a->level), k_skill_names[a->skill]);
+	wlwin_text(w, tx, ty, line, 1, lm_theme.text, tw);
+	static const char *const help[] = { "W A S D walk, Space jumps, Shift runs, click shoots.", "The mouse looks round, Tab shows the map, Esc pauses.",
+		                            "E opens a door. The way out is behind the red one.", "1-4 or the wheel: weapons. Cheese and milk heal." };
+	for (int i = 0; i < 4; i++)
+		wlwin_text(w, tx, ty + (i + 1) * (LM_FONT_H + 5), help[i], 1, lm_theme.text_dim, tw);
+	snprintf(line, sizeof line, "M: music %s.   N: sounds %s.", a->music ? "on" : "off", a->sounds ? "on" : "off");
+	wlwin_text(w, tx, ty + 5 * (LM_FONT_H + 5), line, 1, lm_theme.text_dim, tw);
+	int acts[BUTTONS], n = card_acts(a, acts);
+	const char *labels[BUTTONS];
+	uint32_t cols[BUTTONS];
+	for (int i = 0; i < n; i++) {
+		static const char *const name[] = { "Quit", NULL, "New game", "Restart", "Play", "Next level", "Again" };
+		labels[i] = acts[i] == ACT_SKILL ? k_skill_names[a->skill] : acts[i] == ACT_PLAY && !a->started && a->level ? "Continue" :
+		            acts[i] == ACT_RESTART && dead ? "Again" : name[acts[i]];
+		cols[i] = acts[i] == ACT_QUIT ? lm_theme.btn_red : i == n - 1 ? lm_theme.btn_green : lm_theme.accent;
+	}
+	wlcard_buttons(w, &c, labels, n, cols, a->hover, -1, lm_theme.text_bright);
 }
 
 static void write_dump(const struct app *a)
@@ -247,15 +445,17 @@ static void write_dump(const struct app *a)
 	FILE *f = fopen(tmp, "w");
 	if (!f)
 		return;
+	fprintf(f, "level %d\nskill %d\nmusic %d\nsounds %d\n", a->level, a->skill, a->music, a->sounds);
 	fprintf(f, "weapon %d\ncorks %d\nbottles %d\n", a->pl.weapon, a->pl.corks, a->pl.bottles);
 	fprintf(f, "health %d\nenemies %d\nshots %d\nkeys %u\nwon %d\nstate %s\npos %.3f %.3f %.3f\nlook %.3f %.3f\nsector %d\nmap %d\n", a->pl.health, cl_foes_left(&a->map), a->shots, a->pl.keys, a->pl.won, a->playing ? "playing" : "paused", a->pl.x, a->pl.y, a->pl.z,
 	        a->pl.yaw, a->pl.pitch, a->pl.sector, a->show_map);
 	if (!a->playing) {
 		struct wlcard c;
 		card_rect(a, &c);
-		for (int k = 0; k < 2; k++) {
+		int acts[BUTTONS], n = card_acts(a, acts);
+		for (int k = 0; k < n; k++) {
 			int x, y, bw, bh;
-			wlcard_button_rect(&c, k, 2, &x, &y, &bw, &bh);
+			wlcard_button_rect(&c, k, n, &x, &y, &bw, &bh);
 			fprintf(f, "button %d %d %d %d %d\n", k, x, y, bw, bh);
 		}
 	}
@@ -343,10 +543,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 	}
 	struct wlcard c;
 	card_rect(a, &c);
+	int acts[BUTTONS], n = card_acts(a, acts);
 	if (op == LM_WL_POINTER_EVT_MOTION) {
 		if (wlcard_drag_motion(w, &c, a->px, a->py))
 			return;
-		int at = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
+		int at = wlcard_button_at(&c, n, (int)a->px, (int)a->py);
 		if (at != a->hover) {
 			a->hover = at;
 			w->redraw = true;
@@ -359,11 +560,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 		wlcard_drag_release(w);
 		return;
 	}
-	int k = wlcard_button_at(&c, 2, (int)a->px, (int)a->py);
-	if (k == 0)
-		w->running = false;
-	else if (k == 1)
-		play(a);
+	int k = wlcard_button_at(&c, n, (int)a->px, (int)a->py);
+	if (k >= 0)
+		do_act(a, acts[k]);
 	else
 		wlcard_drag_press(w, &c, a->px, a->py);
 }
@@ -405,11 +604,23 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 	if ((w->mods & LM_MOD_CTRL) && code == K_Q)
 		w->running = false;
 	else if (code == K_ESC)
-		a->playing ? pause_game(a) : play(a);
+		a->playing ? pause_game(a) : do_main(a);
 	else if (code == K_ENTER && !a->playing)
-		play(a);
+		do_main(a);
+	else if (code == K_M || code == K_N) {
+		bool *on = code == K_M ? &a->music : &a->sounds;
+		*on = !*on;
+		sound_state(a);
+		conf_save(a);
+		if (a->playing)
+			say(a, code == K_M ? (a->music ? "Music on." : "Music off.") : (a->sounds ? "Sounds on." : "Sounds off."));
+	}
 	else if (code == K_E && a->playing) {
 		int did = cl_use(&a->map, &a->pl);
+		if (did == CL_USE_DOOR)
+			hs_play(HS_C_DOOR);
+		else if (did == CL_USE_LIFT)
+			hs_play(HS_C_LIFT);
 		if (did == CL_USE_NEEDS_BRASS)
 			say(a, "Locked. It needs the brass key.");
 		else if (did == CL_USE_NEEDS_RED)
@@ -452,6 +663,8 @@ static void advance(struct app *a, float dt)
 	a->t += dt;
 	a->kick = fmaxf(0.0f, a->kick - dt * 5.0f);
 	if ((a->k_fire || a->b_fire || a->shoot) && cl_fire(&a->map, &a->pl)) {
+		static const int bang[CL_W_N] = { HS_C_CLAW, HS_C_CORK, HS_C_DOUBLE, HS_C_FIZZ };
+		hs_play(bang[a->pl.weapon]);
 		a->shots++;
 		a->kick = 1.0f;
 		a->shoot = false;
@@ -462,6 +675,22 @@ static void advance(struct app *a, float dt)
 		cl_cycle(&a->pl, -1);
 	}
 	unsigned ev = cl_world_step(&a->map, &a->pl, dt);
+	a->seconds += dt;
+	if (cl_foes_left(&a->map) < a->foes_left)
+		hs_play(HS_C_BREAK);
+	a->foes_left = cl_foes_left(&a->map);
+	if (ev & CL_EV_WOKE)
+		hs_play(HS_C_SQUEAK);
+	if (ev & CL_EV_THREW)
+		hs_play(HS_C_NUT);
+	if (ev & CL_EV_BURST)
+		hs_play(HS_C_BURST);
+	if (ev & CL_EV_BITTEN)
+		hs_play(HS_C_BITE);
+	if (ev & (CL_EV_BRASS | CL_EV_RED))
+		hs_play(HS_C_KEY);
+	if (ev & (CL_EV_CHEESE | CL_EV_MILK | CL_EV_CORKS | CL_EV_BOTTLES | CL_EV_DOUBLE | CL_EV_FIZZ))
+		hs_play(HS_C_ITEM);
 	if (ev & CL_EV_BRASS)
 		say(a, "You have the brass key.");
 	if (ev & CL_EV_RED)
@@ -478,8 +707,15 @@ static void advance(struct app *a, float dt)
 		say(a, "You found the double popgun!");
 	if (ev & CL_EV_FIZZ)
 		say(a, "You found the champagne! Not too close.");
-	if (ev & (CL_EV_WON | CL_EV_DOWN))
+	if (ev & (CL_EV_WON | CL_EV_DOWN)) {
+		if (ev & CL_EV_WON)
+			conf_save(a);
 		pause_game(a);
+		/* (the tune stops with the game; the last sound is still heard) */
+		hs_set(false, a->sounds, true);
+		hs_play(ev & CL_EV_WON ? HS_WON : HS_OVER);
+		a->jingle_ms = lm_mono_ms();
+	}
 }
 
 int main(int argc, char **argv)
@@ -508,7 +744,10 @@ int main(int argc, char **argv)
 		}
 	}
 	g_dump = getenv("MELLAGUI_CELLAR_DUMP");
-	new_game(&a);
+	conf_load(&a);
+	hs_open();
+	/* (level_start takes what the cat carries from a->entry) */
+	level_start(&a);
 
 	static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .lock = lock_event, .relative = relative_event };
 	if (wlwin_connect(&a.win, "mellagui-cellar", &ops, &a) < 0)
@@ -518,9 +757,13 @@ int main(int argc, char **argv)
 	int64_t last = lm_mono_ms();
 	a.fps_t0 = last;
 	while (a.win.running) {
-		if (!wlwin_step(&a.win, a.playing ? 4 : -1))
+		if (!wlwin_step(&a.win, a.playing ? 4 : a.jingle_ms ? 200 : -1))
 			break;
 		int64_t now = lm_mono_ms();
+		if (a.jingle_ms && now - a.jingle_ms > 2500) {
+			a.jingle_ms = 0;
+			sound_state(&a);                        /* (no player runs while there is nothing to hear) */
+		}
 		if (a.playing) {
 			float dt = (float)(now - last) / 1000.0f;
 			if (dt >= 0.004f) {
@@ -533,6 +776,7 @@ int main(int argc, char **argv)
 		}
 	}
 	wlwin_lock_pointer(&a.win, false);
+	hs_close();
 	free(a.frame);
 	wlwin_destroy(&a.win);
 	return 0;

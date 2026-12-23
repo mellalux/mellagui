@@ -51182,6 +51182,59 @@ class TestCctv(Base):
         w.terminate()
         self.assertEqual(w.wait(10), 0)
 
+    def test_a_camera_that_is_gone_is_mailed_of_unless_somebody_is_home(self):
+        port, log = self.camera('')
+        conf = os.path.join(self.dir, 'cctv.conf')
+        with open(conf, 'w') as f:
+            f.write('Yard 127.0.0.1:%d admin -\n' % port)
+        os.chmod(conf, 0o600)
+        with open(os.path.join(self.dir, 'cctv-alarms.conf'), 'w') as f:
+            f.write('Yard mail=me@example.org\n')
+        sent = os.path.join(self.dir, 'sent')
+        mailer = os.path.join(self.dir, 'mailer')
+        with open(mailer, 'w') as f:
+            f.write('#!/bin/sh\necho "$3" >> %s\n' % sent)
+        os.chmod(mailer, 0o700)
+        env = dict(os.environ, MELLAGUI_CCTV_CONF=conf, MELLAGUI_CCTV_NOTIFY='none', MELLAGUI_CCTV_MAIL_BIN=mailer, MELLAGUI_CCTV_MAIL_WAIT_MS='300',
+                   MELLAGUI_CCTV_LOST_MS='1000', MELLAGUI_CCTV_DIR=os.path.join(self.dir, 'saved'))
+        env.pop('WAYLAND_DISPLAY', None)
+
+        def mode(word):
+            return subprocess.run([self.EXE, '--config', conf, word], env=env, capture_output=True, text=True, timeout=10).stdout.strip()
+
+        def said():
+            return open(sent).read().splitlines() if os.path.exists(sent) else []
+
+        def watch():
+            w = subprocess.Popen([self.EXE, '--watch'], env=env)
+            self.addCleanup(lambda: (w.poll() is None) and (w.kill(), w.wait()))
+            return w
+
+        self.assertEqual(mode('--mode'), 'away')
+        self.assertEqual(mode('--home'), 'home')
+        w = watch()
+        end = time.time() + 8
+        while time.time() < end and not self.lines(log, 'subscribe'):
+            time.sleep(0.05)
+        with open(os.path.join(self.dir, 'alarm'), 'w') as f:
+            f.write('appEventHumanDetectAlarm Start')
+        time.sleep(2.5)
+        self.assertEqual(said(), [])                                        # at home: a person is nobody's news
+        w.terminate()
+        self.assertEqual(w.wait(10), 0)
+        self.assertEqual(mode('--away'), 'away')
+        with open(os.path.join(self.dir, 'cctv.conf'), 'w') as f:
+            f.write('Yard 127.0.0.1:1 admin -\n')                          # nothing answers there
+        w = watch()
+        end = time.time() + 15
+        while time.time() < end and not said():
+            time.sleep(0.05)
+        time.sleep(2)
+        self.assertEqual(len(said()), 1)
+        self.assertIn('Camera Yard cannot be reached since', said()[0])
+        w.terminate()
+        self.assertEqual(w.wait(10), 0)
+
     def test_a_person_at_night_switches_the_lamp_on_for_a_while(self):
         port, log = self.camera('')
         with open(os.path.join(self.dir, 'cctv.conf'), 'w') as f:
@@ -51719,7 +51772,7 @@ class TestCctv(Base):
             return TestMixer.menu_entries(c, again=None)
         names = [e[0] for e in menu()]
         self.assertEqual([n.lstrip('~') for n in names], ['Pause', 'Sound on', 'Take a picture', 'Record', 'Fill the card', 'Connect again', 'Open Cameras',
-                                                          'Close', 'Take this card off the desktop'])
+                                                          'Close', 'Take this card off the desktop', 'I am home: no alert mails'])
         c.tap(1)                                                            # (Esc closes the menu)
         until(lambda: 'open=0' in c.cmd('dockmenu')[0], 'the menu closed')
         # the steering arrows show while the pointer is on the card; one held moves the camera, let go stops it

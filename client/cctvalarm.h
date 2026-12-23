@@ -24,6 +24,12 @@
  * A SECOND mail follows with a series of CCTV_SERIES pictures when the person goes: they left along the path, or the camera has reported no person for CCTV_GONE_MS
  * ($MELLAGUI_CCTV_GONE_MS). The pictures are cut out of the watcher's recording, which for that is made (and kept) even without `record`, and goes on meanwhile.
  *
+ * A camera with `mail=` that cannot be reached for CCTV_LOST_MS is told of by a mail with the last picture taken of it (one is kept in XDG_RUNTIME_DIR, taken anew
+ * every CCTV_LAST_MS), and by another one when it is back.
+ *
+ * SOMEBODY IS HOME while the file `cctv-home` is beside the list of cameras (cctv_home_set; `mellagui-cctv --home` / `--away`, the Alarms page, the card's menu):
+ * then no mail is sent and arriving's and a stranger's sound are not played (a known person's greeting and leaving's sound are). Without the file: away.
+ *
  * A camera can have a PATH (cctvpath.h), kept as `path=X1,Y1,...,X4,Y4`, with actions of its own for each way along it: `leave` / `arrive` (a card),
  * `leave-sound=S` / `arrive-sound=S` and `leave-scene=ID` / `arrive-scene=ID`. While one of them is wanted the watcher watches the camera's small stream
  * all the time (it does not wait for the camera's alarms); the same way is acted on at most once in CCTV_WAY_EVERY_MS.
@@ -51,6 +57,8 @@
 #define CCTV_MAIL_EVERY_MS 300000       /* at most one mail in five minutes for a camera */
 #define CCTV_GONE_MS 60000              /* so long without a report of a person: they have gone */
 #define CCTV_GONE_GIVE_UP_MS 900000     /* somebody who stays this long gets no second mail */
+#define CCTV_LOST_MS 120000             /* so long without the camera: a mail ($MELLAGUI_CCTV_LOST_MS) */
+#define CCTV_LAST_MS 600000             /* how often the picture that goes with that mail is taken anew */
 #define CCTV_SERIES 8                   /* pictures of the second mail */
 
 #define CCTV_STRANGER CCTV_WAYS         /* in side[]: a face that nobody known has (it has no scene) */
@@ -100,6 +108,10 @@ int cctv_scenes_list(struct cctv_scene *out, int max);
 void cctv_wants_load(const char *path, const char *const *name, struct cctv_want *want, int n);
 /* Writes the file (0600). False when that fails. */
 bool cctv_wants_save(const char *path, const char *const *name, const struct cctv_want *want, int n);
+
+/* Is somebody home (conf: the list of cameras)? And saying so. */
+bool cctv_home(const char *conf);
+bool cctv_home_set(const char *conf, bool home);
 
 /* The watcher: returns when nothing is wanted, the Wayland session is gone or it is told to end (SIGTERM / SIGINT). 0, or 1 when another one watches
  * already or it cannot begin. */

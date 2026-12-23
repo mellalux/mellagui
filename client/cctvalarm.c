@@ -164,6 +164,32 @@ bool cctv_wants_save(const char *path, const char *const *name, const struct cct
     return ok;
 }
 
+static void home_file(const char *conf, char *out, size_t cap)
+{
+    const char *slash = strrchr(conf, '/');
+    snprintf(out, cap, "%.*scctv-home", slash ? (int)(slash - conf + 1) : 0, conf);
+}
+
+bool cctv_home(const char *conf)
+{
+    char file[PATH_MAX];
+    home_file(conf, file, sizeof(file));
+    return access(file, F_OK) == 0;
+}
+
+bool cctv_home_set(const char *conf, bool home)
+{
+    char file[PATH_MAX];
+    home_file(conf, file, sizeof(file));
+    if (!home)
+        return unlink(file) == 0 || errno == ENOENT;
+    int fd = open(file, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return false;
+    close(fd);
+    return true;
+}
+
 struct watched {
     struct cctv_entry e;
     struct cctv_target t;                   /* points into e: aim() after e was written or moved */
@@ -195,11 +221,16 @@ struct watched {
     struct cctv_job *shot;                  /* the picture for a mail */
     int64_t mail_since, mail_at, mailed;    /* a mail that waits: since when, when it goes (0 = none); the last one */
     int64_t known_at, left_at, came_at;     /* somebody known was named; somebody left / came along the path */
-    bool away, present;                     /* the second mail is wanted; the camera reports a person just now */
+    bool second, present;                   /* the second mail is wanted; the camera reports a person just now */
     int64_t seen_at, gone_at;               /* the last report of a person; when they were found to have gone (0 = not) */
     bool by_path;                           /* ... by the path */
     char film[512];                         /* the recording the pictures come from, and when it began */
     int64_t film_at;
+    int64_t down_since, last_at;            /* since when the camera cannot be reached (0 = it can); the last picture was asked for */
+    bool told_lost;
+    struct cctv_job *lastj;
+    char last[512];                         /* that picture, "" = none */
+    int64_t heard_at;                       /* when the camera last sent anything */
 };
 
 static volatile sig_atomic_t g_quit;
@@ -311,11 +342,11 @@ static void mail_wanted(const struct heard *h)
 {
     struct watched *w = h->w;
     int64_t now = lm_mono_ms();
-    if (!h->want->mail[0] || w->mail_at || (w->mailed && now - w->mailed < CCTV_MAIL_EVERY_MS))
+    if (!h->want->mail[0] || cctv_home(h->conf) || w->mail_at || (w->mailed && now - w->mailed < CCTV_MAIL_EVERY_MS))
         return;
     const char *env = getenv("MELLAGUI_CCTV_MAIL_WAIT_MS");
     w->mail_since = now;
-    w->away = true;
+    w->second = true;
     w->seen_at = now;
     w->gone_at = 0;
     w->film[0] = 0;
@@ -425,9 +456,9 @@ static void clock_text(int64_t at, const char *form, char *out, size_t cap)
 }
 
 /* The second mail: is the person gone, and is the film of it finished? */
-static void mail_gone(struct watched *w, const struct cctv_want *want, const char *ffmpeg, int64_t now)
+static void mail_gone(struct watched *w, const struct cctv_want *want, const char *conf, const char *ffmpeg, int64_t now)
 {
-    if (!w->away)
+    if (!w->second)
         return;
     struct cctv_status s = { .state = CCTV_DONE };
     if (w->rec) {
@@ -440,8 +471,8 @@ static void mail_gone(struct watched *w, const struct cctv_want *want, const cha
     }
     if (w->mail_at)                                 /* (the first mail has not gone) */
         return;
-    if (!want->mail[0] || !ffmpeg || now - w->mail_since > CCTV_GONE_GIVE_UP_MS) {
-        w->away = false;
+    if (!want->mail[0] || !ffmpeg || cctv_home(conf) || now - w->mail_since > CCTV_GONE_GIVE_UP_MS) {
+        w->second = false;
         return;
     }
     const char *env = getenv("MELLAGUI_CCTV_GONE_MS");
@@ -462,7 +493,7 @@ static void mail_gone(struct watched *w, const struct cctv_want *want, const cha
         cctv_job_stop(w->rec);
         return;
     }
-    w->away = false;
+    w->second = false;
     double off = w->film_at ? (double)(w->gone_at - w->film_at) / 1000 : 0;
     double from = off - (w->by_path ? 4 : 12), len = 14;
     char when[32], date[32], subject[128], text[200];
@@ -476,7 +507,7 @@ static void mail_gone(struct watched *w, const struct cctv_want *want, const cha
 }
 
 /* A mail that waits goes when its time has come, the faces are done and the picture is there. */
-static void mail_due(struct watched *w, const struct cctv_want *want, int64_t now)
+static void mail_due(struct watched *w, const struct cctv_want *want, const char *conf, int64_t now)
 {
     if (!w->mail_at || now < w->mail_at || w->who_pid > 0 || w->greet)
         return;
@@ -488,7 +519,7 @@ static void mail_due(struct watched *w, const struct cctv_want *want, int64_t no
     int64_t from = w->mail_since - 30000;
     bool known = w->known_at && w->known_at >= from;
     bool only_left = w->left_at && w->left_at >= from && !(w->came_at && w->came_at >= from);
-    if (want->mail[0] && !known && !only_left) {
+    if (want->mail[0] && !known && !only_left && !cctv_home(conf)) {
         w->mailed = now;
         bool picture = s.state == CCTV_DONE && s.file[0];
         char when[32], subject[128], text[256];
@@ -498,7 +529,7 @@ static void mail_due(struct watched *w, const struct cctv_want *want, int64_t no
         struct alert m = { .camera = w->t.name, .to = want->mail, .subject = subject, .text = text, .picture = picture ? s.file : NULL };
         mail_send(&m);
     } else {
-        w->away = false;
+        w->second = false;
     }
     w->mail_at = 0;
     cctv_job_free(w->shot);
@@ -529,6 +560,54 @@ static void tell(const char *camera, const char *text, const char *sound, bool m
             *p = ' ';
     snprintf(body, sizeof(body), "%s%s%s", text, name[0] ? " - sound: " : "", name);
     notify(title, body, moving && strlen(action) <= 40 ? action : NULL);
+}
+
+/* Is the camera there? A mail when it has been gone for a while, and when it is back; meanwhile a picture of it is kept for the first one. */
+static void camera_there(struct watched *w, const struct cctv_want *want, const char *conf, const char *ffmpeg, int64_t now)
+{
+    const char *env = getenv("MELLAGUI_CCTV_LOST_MS"), *run = getenv("XDG_RUNTIME_DIR");
+    if (w->lastj) {
+        struct cctv_status s;
+        cctv_job_status(w->lastj, &s);
+        if (s.state == CCTV_DONE || s.state == CCTV_FAILED) {
+            if (s.state == CCTV_DONE && s.file[0]) {
+                if (w->last[0] && strcmp(w->last, s.file))
+                    unlink(w->last);
+                snprintf(w->last, sizeof(w->last), "%s", s.file);
+            }
+            cctv_job_free(w->lastj);
+            w->lastj = NULL;
+        }
+    }
+    if (!want->mail[0] || w->refused) {
+        w->down_since = 0;
+        w->told_lost = false;
+        return;
+    }
+    if (w->s.ctl >= 0 && ffmpeg && run && !w->lastj && (!w->last_at || now - w->last_at >= CCTV_LAST_MS)) {
+        char dir[PATH_MAX];
+        snprintf(dir, sizeof(dir), "%s/mellagui-cctv-last", run);
+        w->last_at = now;
+        w->lastj = cctv_job_start(&w->t, CCTV_SNAPSHOT, dir, ffmpeg);
+    }
+    bool back = w->s.ctl >= 0 && w->told_lost, lost = false;
+    if (w->s.ctl >= 0) {
+        w->down_since = 0;
+        w->told_lost = false;
+    } else if (!w->down_since) {
+        w->down_since = now;
+    } else if (!w->told_lost && now - w->down_since >= (env && atoi(env) > 0 ? atoi(env) : CCTV_LOST_MS)) {
+        w->told_lost = lost = true;
+        tell(w->t.name, "The camera cannot be reached", "", false);
+    }
+    if ((!back && !lost) || cctv_home(conf))
+        return;
+    char when[32], subject[128], text[256];
+    clock_text(lost ? w->down_since : now, "%d.%m.%Y %H:%M", when, sizeof(when));
+    snprintf(subject, sizeof(subject), lost ? "Camera %s cannot be reached since %s" : "Camera %s is back, %s", w->t.name, when);
+    snprintf(text, sizeof(text), "%s\n%s", subject, lost && w->last[0] ? "The picture is the last one kept of it, at most 10 minutes older than that.\n" : "");
+    struct alert m = { .camera = w->t.name, .to = want->mail, .subject = subject, .text = text, .picture = lost && w->last[0] ? w->last : NULL };
+    mail_send(&m);
 }
 
 /* Where the mode the lamp had is kept while it is on: beside the list of cameras. */
@@ -739,10 +818,11 @@ static void greet(const struct heard *h)
         const struct cctv_side *s = &h->want->side[stranger ? CCTV_STRANGER : CCTV_ARRIVING];
         const char *text = stranger ? "A stranger is arriving" : unknown ? "Someone is arriving (not recognised)" : "Someone is arriving (no face seen)";
         fprintf(stderr, "mellagui-cctv: %s: %s, sound: %s\n", w->t.name, text, s->sound[0] ? s->sound : "none");
+        const char *sound = cctv_home(h->conf) ? "" : s->sound;
         if (s->notify)
-            tell(w->t.name, text, s->sound, true);
-        if (s->sound[0])
-            sound_in_turn(h, s->sound);
+            tell(w->t.name, text, sound, true);
+        if (sound[0])
+            sound_in_turn(h, sound);
     }
     w->greet = false;
     w->who[0] = 0;
@@ -768,10 +848,11 @@ static void walked(const struct heard *h, int way)
     if (s->scene[0])
         run_scene(s->scene);
     if (!naming) {
+        const char *sound = way == CCTV_ARRIVING && cctv_home(h->conf) ? "" : s->sound;
         if (s->notify)
-            tell(w->t.name, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving", s->sound, true);
-        if (s->sound[0])
-            sound_in_turn(h, s->sound);
+            tell(w->t.name, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving", sound, true);
+        if (sound[0])
+            sound_in_turn(h, sound);
         return;
     }
     if (w->who[0] && (!strcmp(w->who, "-") || now - w->who_at > WHO_FRESH_MS))
@@ -806,8 +887,12 @@ static void forget(struct watched *w)
     who_stop(w);
     cctv_job_free(w->shot);
     w->shot = NULL;
+    cctv_job_free(w->lastj);
+    w->lastj = NULL;
+    if (w->last[0])
+        unlink(w->last);
     w->mail_at = 0;
-    w->away = false;
+    w->second = false;
     cctv_lamp_free(w->lamp);
     w->lamp = NULL;
     cctv_follow_free(w->follow);
@@ -924,8 +1009,9 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
             who_read(&w[i], now);
             if (w[i].greet && w[i].who[0])
                 greet(&h);
-            mail_due(&w[i], &want[i], now);
-            mail_gone(&w[i], &want[i], ffmpeg, now);
+            mail_due(&w[i], &want[i], conf_path, now);
+            mail_gone(&w[i], &want[i], conf_path, ffmpeg, now);
+            camera_there(&w[i], &want[i], conf_path, ffmpeg, now);
             if (w[i].talk) {
                 struct cctv_talk_state ts;
                 cctv_talk_state(w[i].talk, &ts);
@@ -949,11 +1035,11 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                 if (rs.state == CCTV_DONE || rs.state == CCTV_FAILED) {
                     cctv_job_free(w[i].rec);
                     w[i].rec = NULL;
-                } else if ((!want[i].record && !w[i].away) || (now >= w[i].rec_end && !w[i].away) || now - w[i].rec_start >= CCTV_LONGEST_MS) {
+                } else if ((!want[i].record && !w[i].second) || (now >= w[i].rec_end && !w[i].second) || now - w[i].rec_start >= CCTV_LONGEST_MS) {
                     cctv_job_stop(w[i].rec);
                 }
             }
-            if (w[i].away && !w[i].rec && !w[i].gone_at && ffmpeg && w[i].s.ctl >= 0 && now - w[i].rec_start >= CCTV_LONGEST_MS) {
+            if (w[i].second && !w[i].rec && !w[i].gone_at && ffmpeg && w[i].s.ctl >= 0 && now - w[i].rec_start >= CCTV_LONGEST_MS) {
                 w[i].rec = cctv_job_start(&w[i].t, CCTV_RECORD, dir, ffmpeg);
                 w[i].rec_start = now;
                 w[i].rec_end = now + after;
@@ -1004,6 +1090,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                 continue;
             }
             w[i].packets.len = 0;
+            w[i].heard_at = lm_mono_ms();
             w[i].next_alive = lm_mono_ms() + w[i].s.alive_s * 500;
             fcntl(w[i].s.ctl, F_SETFL, O_NONBLOCK);
         }
@@ -1028,6 +1115,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
             if (p[i].revents) {
                 ssize_t k = recv(w[i].s.ctl, buf, sizeof(buf), 0);
                 if (k > 0) {
+                    w[i].heard_at = now;
                     struct heard h = { .w = &w[i], .want = &want[i], .dir = dir, .ffmpeg = ffmpeg, .sounds = sounds, .conf = conf_path };
                     h.after_ms = after;
                     h.quiet_ms = quiet;
@@ -1040,6 +1128,10 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                     drop(&w[i], now);
                     continue;
                 }
+            }
+            if (w[i].s.alive_s && now - w[i].heard_at > w[i].s.alive_s * 2000) {       /* (keep-alives are answered: a pulled plug) */
+                drop(&w[i], now);
+                continue;
             }
             if (now >= w[i].next_alive) {
                 w[i].next_alive = now + w[i].s.alive_s * 500;

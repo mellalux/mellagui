@@ -35054,6 +35054,12 @@ class TestCellar(Base):
         ctl.cmd('key 17 1')                                     # W
         wait(lambda s: float(s['pos'].split()[0]) > start + 1.0)
         ctl.cmd('key 17 0')
+        tap(18)                                                 # E with nothing in reach does nothing
+        self.assertEqual((state().get('keys'), state().get('won')), ('0', '0'))
+        self.assertEqual((state().get('health'), state().get('shots')), ('100', '0'))
+        ctl.cmd('key 29 1')                                     # Ctrl shoots a cork
+        wait(lambda s: int(s.get('shots', 0)) >= 1)
+        ctl.cmd('key 29 0')
         tap(15)                                                 # Tab: the map
         wait(lambda s: s.get('map') == '1')
         tap(1)                                                  # Esc: pause

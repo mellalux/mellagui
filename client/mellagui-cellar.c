@@ -5,6 +5,8 @@
  * The keys below are the usual ones: the card "Controls" (its button, or F1) changes them, the mouse's speed and which way up is (cellarkeys.c, kept
  * in $XDG_CONFIG_HOME/mellagui/cellar-keys.conf).
  *
+ * V sees the cat from behind (the third person); where there is no room behind it, the view is the cat's own.
+ *
  * Click to play: the pointer is locked to the window (wlwin_lock_pointer) and its motion looks round. W A S D walk, Space jumps, Shift runs, the arrow
  * keys also turn and walk (without a pointer lock they are how to look round), the left button or Ctrl shoots (held: again and again), 1-4 or the wheel choose the weapon, E opens a door or calls the lift, Tab shows the map, M the music and N the sounds off and on, Esc pauses, Ctrl+Q quits.
  * Where one has got to, how hard and the sound switches are kept in $XDG_CONFIG_HOME/mellagui/cellar.conf.
@@ -56,6 +58,7 @@ struct app {
 	bool b_fire, shoot;             /* the button held, a press no step has seen yet */
 	int shots;
 	float kick;                     /* 1 .. 0 after a shot: the gun jumps */
+	float behind;                   /* how far behind the cat the last picture was seen from, 0: through its eyes */
 	double px, py;
 	int hover, threads;
 	int fix_w, fix_h;
@@ -603,8 +606,11 @@ static void control_do(struct app *a, int k)
 		a->keys.sens++;
 	else if (k == 2)
 		a->keys.invert = !a->keys.invert;
-	else if (k == 3)
+	else if (k == 3) {
+		bool third = a->keys.third;                     /* (the view is not on this card) */
 		ck_defaults(&a->keys);
+		a->keys.third = third;
+	}
 	else if (k == 4)
 		controls_open(a, false);
 	if (k < 4)
@@ -683,7 +689,7 @@ static void paint_card(struct app *a)
 	         key_of(a, CK_BACK, k[2], 16), key_of(a, CK_RIGHT, k[3], 16), key_of(a, CK_JUMP, k[4], 16), key_of(a, CK_RUN, k[5], 16));
 	snprintf(help[1], sizeof help[1], "Click or %s shoots, %s shows the map, Esc pauses.", key_of(a, CK_SHOOT, k[0], 16), key_of(a, CK_MAP, k[1], 16));
 	snprintf(help[2], sizeof help[2], "%s opens a door. The way out is %s.", key_of(a, CK_USE, k[0], 16), a->custom ? "the green Exit room" : "behind the red one");
-	snprintf(help[3], sizeof help[3], "Cheese and milk heal. The wheel changes weapons.");
+	snprintf(help[3], sizeof help[3], "Cheese and milk heal. Wheel: weapons. %s: the view.", key_of(a, CK_VIEW, k[0], 16));
 	for (int i = 0; i < 4; i++)
 		wlwin_text(w, tx, ty + (i + 1) * (LM_FONT_H + 5), help[i], 1, lm_theme.text_dim, tw);
 	struct rect b = controls_button(&c);
@@ -712,6 +718,7 @@ static void write_dump(const struct app *a)
 	FILE *f = fopen(tmp, "w");
 	if (!f)
 		return;
+	fprintf(f, "third %d\nbehind %.2f\n", a->keys.third, a->behind);
 	fprintf(f, "controls %d\nwaiting %d\nforward %d\n", a->controls, a->waiting, a->keys.key[CK_FORWARD][0]);
 	fprintf(f, "edit %d\ncustom %d\nrooms %d\n", a->editing, a->custom, a->editing ? a->ed.d.rooms : 0);
 	fprintf(f, "level %d\nskill %d\nmusic %d\nsounds %d\n", a->level, a->skill, a->music, a->sounds);
@@ -764,10 +771,30 @@ static void paint(struct wlwin *w)
 		wlwin_fill(w, 0, 0, w->bw, w->bh, 0x000000u);
 		return;
 	}
-	const struct cl_camera cam = { a->pl.x, a->pl.y, cl_player_eye(&a->pl), a->pl.yaw, a->pl.pitch, a->pl.sector, a->t };
+	struct cl_camera cam = { .x = a->pl.x, .y = a->pl.y, .z = cl_player_eye(&a->pl), .yaw = a->pl.yaw, .pitch = a->pl.pitch, .sector = a->pl.sector, .t = a->t };
+	a->behind = 0.0f;
+	if (a->keys.third) {
+		float x, y, z;
+		int sector;
+		float d = cl_chase(&a->map, &a->pl, &x, &y, &z, &sector);
+		if (d >= CL_CHASE_NEAR) {
+			int pose = a->kick > 0.0f ? CL_CAT_ACT : !a->pl.on_ground ? CL_CAT_JUMP
+			           : a->pl.bob_k < 0.2f ? CL_CAT_STAND : sinf(a->pl.bob) > 0.0f ? CL_CAT_WALK : CL_CAT_WALK2;
+			cam.x = x;
+			cam.y = y;
+			cam.z = z;
+			cam.sector = sector;
+			cam.me = cl_cat_art(pose, a->pl.weapon);
+			cam.me_x = a->pl.x;
+			cam.me_y = a->pl.y;
+			cam.me_z = a->pl.z;
+			a->behind = d;
+		}
+	}
 	cl_render(&a->map, &cam, a->frame, rw, rh, rw, a->threads);
 	/* the weapon stands on the panel */
-	cl_draw_gun(a->frame, rw, rh - PANEL_H * rh / LM_MAX(w->bh, 1), rw, a->pl.weapon, a->pl.bob, a->pl.bob_k, a->kick,
+	if (!cam.me)
+		cl_draw_gun(a->frame, rw, rh - PANEL_H * rh / LM_MAX(w->bh, 1), rw, a->pl.weapon, a->pl.bob, a->pl.bob_k, a->kick,
 	            a->pl.reload > 0.0f || !cl_loaded(&a->pl, a->pl.weapon));
 	wlwin_blit(w, 0, 0, w->bw, w->bh, a->frame, rw, rh, rw);
 	if (a->pl.hurt > 0.0f)
@@ -951,6 +978,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 		conf_save(a);
 		if (a->playing)
 			say(a, music ? (a->music ? "Music on." : "Music off.") : (a->sounds ? "Sounds on." : "Sounds off."));
+	}
+	if (ck_is(&a->keys, CK_VIEW, c)) {
+		a->keys.third = !a->keys.third;
+		keys_save(a);
 	}
 	if (ck_is(&a->keys, CK_MAP, c))
 		a->show_map = !a->show_map;

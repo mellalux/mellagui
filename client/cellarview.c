@@ -329,7 +329,7 @@ struct thing {
 	bool mirror, flash;
 };
 
-#define THINGS (CL_ITEMS + CL_FOES + CL_SHOTS + CL_BURSTS)
+#define THINGS (CL_ITEMS + CL_FOES + CL_SHOTS + CL_BURSTS + 1)     /* (and the cat) */
 
 /* hidden by what the columns found nearer */
 static void thing_draw(const struct frame *f, const struct thing *t)
@@ -411,8 +411,9 @@ static struct thing foe_thing(const struct frame *f, const struct cl_foe *o)
 	return t;
 }
 
-static void things_draw(const struct frame *f, float t_now)
+static void things_draw(const struct frame *f, const struct cl_camera *cam)
 {
+	float t_now = cam->t;
 	static uint32_t keys[CL_KEY_RED + 1][CL_KEY_ART_W * CL_KEY_ART_H];
 	for (int key = CL_KEY_BRASS; key <= CL_KEY_RED; key++) {
 		uint32_t base = cl_key_rgb(key), light = ((base >> 1) & 0x7f7f7fu) + 0x808080u;
@@ -424,6 +425,9 @@ static void things_draw(const struct frame *f, float t_now)
 	struct thing list[THINGS];
 	int n = 0;
 	const struct cl_map *m = f->m;
+	if (cam->me)
+		thing_add(f, list, &n, (struct thing){ .x = cam->me_x, .y = cam->me_y, .z = cam->me_z, .wide = 0.69f, .high = 0.92f, .art = cam->me,
+		                                       .aw = CL_CAT_W, .ah = CL_CAT_H });
 	for (int i = 0; i < m->items; i++) {
 		const struct cl_item *it = &m->item[i];
 		int at = cl_sector_at(m, it->x, it->y);
@@ -476,7 +480,7 @@ void cl_render(const struct cl_map *m, const struct cl_camera *c, uint32_t *dst,
 		return;
 	float focal = (float)height * 0.5f / tanf(CL_FOV_Y * 0.5f);
 	threads = threads < 1 ? 1 : threads > 8 ? 8 : threads;
-	bool things = m->foes > 0;
+	bool things = m->foes > 0 || c->me;
 	for (int i = 0; i < m->items; i++)
 		things |= !m->item[i].taken;
 	for (int i = 0; i < CL_SHOTS; i++)
@@ -502,6 +506,6 @@ void cl_render(const struct cl_map *m, const struct cl_camera *c, uint32_t *dst,
 			render_thread(&jobs[i]);
 	}
 	if (clips)
-		things_draw(&f, c->t);
+		things_draw(&f, c);
 	free(clips);
 }

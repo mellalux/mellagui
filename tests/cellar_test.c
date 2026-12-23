@@ -577,6 +577,35 @@ static void check_keys(void)
 	CHECK(!strcmp(name, "X"), "45 is %s", name);
 }
 
+/* the third person camera: its full length in the open, short against a wall, never through one */
+static void check_chase(void)
+{
+	static struct cl_map w;
+	struct cl_design d;
+	struct cl_player p;
+	float x, y, z;
+	int sector;
+	ce_new(&d);
+	d.foes = 0;
+	cl_map_design(&w, &d, CL_CAT);
+	cl_player_enter(&w, &p, NULL);
+	p.x = 6;
+	p.y = 4.5f;
+	p.yaw = 0;
+	p.sector = cl_sector_at(&w, p.x, p.y);
+	float got = cl_chase(&w, &p, &x, &y, &z, &sector);
+	CHECK(got > 2.05f && x < 4.0f && x > 3.8f && z > cl_player_eye(&p) + 0.25f && sector == p.sector, "in the open: %.2f at %.2f", got, x);
+	p.x = 2.4f;                                             /* the west wall is at 2 */
+	got = cl_chase(&w, &p, &x, &y, &z, &sector);
+	CHECK(got < CL_CHASE_NEAR && x >= 2.1f && cl_sector_at(&w, x, y) >= 0, "against the wall: %.2f at %.2f", got, x);
+	for (int i = 0; i < 64; i++) {
+		p.x = 5;
+		p.yaw = (float)i * 0.1f;
+		cl_chase(&w, &p, &x, &y, &z, &sector);
+		CHECK(cl_sector_at(&w, x, y) >= 0 && x > 2.05f && y > 2.05f && y < 6.95f, "outside at yaw %.1f: %.2f %.2f", p.yaw, x, y);
+	}
+}
+
 static void check_walking(const struct cl_map *m)
 {
 	struct cl_player p;
@@ -648,7 +677,7 @@ static void check_picture(const struct cl_map *m)
 		if (cl_sector_at(m, x, y) != i || s->ceil - s->floor < CL_HEIGHT)
 			continue;
 		for (int turn = 0; turn < 8; turn++) {
-			struct cl_camera c = { x, y, s->floor + CL_EYE, (float)turn * 0.7854f, (float)(turn % 3 - 1) * 0.5f, i, (float)turn };
+			struct cl_camera c = { x, y, s->floor + CL_EYE, (float)turn * 0.7854f, (float)(turn % 3 - 1) * 0.5f, i, (float)turn, NULL, 0, 0, 0 };
 			memset(a, 0, sizeof a);
 			memset(b, 0, sizeof b);
 			cl_render(m, &c, a, W, H, W, 1);
@@ -738,7 +767,7 @@ int main(int argc, char **argv)
 		uint32_t *px = malloc((size_t)w * (size_t)h * 4);
 		if (!px)
 			return 1;
-		struct cl_camera c = { p.x, p.y, cl_player_eye(&p), p.yaw, p.pitch, p.sector, 0 };
+		struct cl_camera c = { p.x, p.y, cl_player_eye(&p), p.yaw, p.pitch, p.sector, 0, NULL, 0, 0, 0 };
 		if (!shot) {
 			int n = argc > 3 ? atoi(argv[3]) : 200;
 			double t0 = now_ms();
@@ -777,6 +806,7 @@ int main(int argc, char **argv)
 	check_level_3();
 	check_editor();
 	check_keys();
+	check_chase();
 	for (int level = 0; level < CL_LEVELS; level++) {
 		static struct cl_map w;
 		cl_map_load(&w, level, CL_TIGER);

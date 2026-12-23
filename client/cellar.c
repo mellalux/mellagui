@@ -625,6 +625,32 @@ bool cl_sees(const struct cl_map *m, int at, float ax, float ay, float az, float
 	return trace(m, at, ax, ay, az, bx, by, bz, NULL);
 }
 
+float cl_chase(const struct cl_map *m, const struct cl_player *p, float *x, float *y, float *z, int *sector)
+{
+	float eye = cl_player_eye(p), bx = -cosf(p->yaw), by = -sinf(p->yaw), got = 0.0f;
+	*x = p->x;
+	*y = p->y;
+	*z = eye;
+	*sector = p->sector;
+	for (int i = 1; i <= 42; i++) {
+		float d = CL_CHASE * (float)i / 42.0f;
+		/* (a hand's breadth further must be free too, so that the eye never touches a wall) */
+		float cx = p->x + bx * d, cy = p->y + by * d, ex = p->x + bx * (d + 0.15f), ey = p->y + by * (d + 0.15f);
+		int at = cl_sector_at(m, cx, cy);
+		if (at < 0 || cl_sector_at(m, ex, ey) < 0)
+			break;
+		float cz = fminf(eye + 0.32f * d / CL_CHASE, m->s[at].ceil - 0.1f);
+		if (cz < m->s[at].floor + 0.1f || !cl_sees(m, p->sector, p->x, p->y, eye, ex, ey, cz))
+			break;
+		*x = cx;
+		*y = cy;
+		*z = cz;
+		*sector = at;
+		got = d;
+	}
+	return got;
+}
+
 int cl_foes_left(const struct cl_map *m)
 {
 	int n = 0;

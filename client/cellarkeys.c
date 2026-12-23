@@ -15,6 +15,7 @@ static const struct {
 	[CK_SHOOT] = { "shoot", "Shoot", { 29, 97 } }, [CK_W1] = { "claws", "Claws", { 2, 0 } }, [CK_W2] = { "popgun", "Popgun", { 3, 0 } },
 	[CK_W3] = { "double", "Double", { 4, 0 } }, [CK_W4] = { "fizz", "Fizz", { 5, 0 } }, [CK_MAP] = { "map", "Map", { 15, 0 } },
 	[CK_MUSIC] = { "music", "Music", { 50, 0 } }, [CK_SOUNDS] = { "sounds", "Sounds", { 49, 0 } },
+	[CK_VIEW] = { "view", "View", { 47, 0 } },
 };
 
 void ck_defaults(struct ck_keys *k)
@@ -22,7 +23,7 @@ void ck_defaults(struct ck_keys *k)
 	for (int a = 0; a < CK_N; a++)
 		memcpy(k->key[a], k_acts[a].key, sizeof k->key[a]);
 	k->sens = CK_SENS_USUAL;
-	k->invert = false;
+	k->invert = k->third = false;
 }
 
 const char *ck_act_name(int act)
@@ -108,13 +109,15 @@ void ck_parse(struct ck_keys *k, const char *text)
 			k->sens = a;
 		} else if (sscanf(line, "invert = %d", &a) == 1) {
 			k->invert = a != 0;
+		} else if (sscanf(line, "third = %d", &a) == 1) {
+			k->third = a != 0;
 		}
 	}
 }
 
 int ck_print(const struct ck_keys *k, char *out, size_t n)
 {
-	int at = snprintf(out, n, "sensitivity = %d\ninvert = %d\n", k->sens, k->invert);
+	int at = snprintf(out, n, "sensitivity = %d\ninvert = %d\nthird = %d\n", k->sens, k->invert, k->third);
 	for (int a = 0; a < CK_N && at >= 0 && (size_t)at < n; a++)
 		at += snprintf(out + at, n - (size_t)at, "key %s = %d %d\n", k_acts[a].id, k->key[a][0], k->key[a][1]);
 	return at >= 0 && (size_t)at < n ? at : -1;

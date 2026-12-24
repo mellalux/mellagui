@@ -45,14 +45,14 @@
 #define BTN_RIGHT 273
 #define BTN_MIDDLE 274
 #define SW_W 22
-#define FILE_MAX (32 * 1024 * 1024)
+#define FILE_MAX (96 * 1024 * 1024)        /* (pictures are inside) */
 #define FONT_ROWS 10
 #define FONT_ROW_H 22
 
-enum tool { T_SELECT, T_NODES, T_PEN, T_PENCIL, T_LINE, T_RECT, T_ELLIPSE, T_POLY, T_TEXT, T_GRAD, T_HAND, T_N };
-enum { A_NEW, A_OPEN, A_SAVE, A_SAVEAS, A_EXPORT, A_UNDO, A_REDO, A_LAYERS, A_HELP, A_N };
-enum prompt { P_NONE, P_NEW, P_OPEN, P_SAVEAS, P_EXPORT, P_OVERWRITE, P_COLOR, P_DISCARD, P_HELP, P_FONT, P_LAYER };
-enum drag { D_NONE, D_PAN, D_MOVE, D_SCALE, D_ROTATE, D_BAND, D_NODE, D_HANDLE, D_SHAPE, D_PENCIL, D_PEN, D_GLINE, D_GHANDLE, D_STOP, D_LBAR };
+enum tool { T_SELECT, T_NODES, T_PEN, T_PENCIL, T_LINE, T_RECT, T_ELLIPSE, T_POLY, T_TEXT, T_GRAD, T_HAND, T_PICK, T_N };
+enum { A_NEW, A_OPEN, A_SAVE, A_SAVEAS, A_EXPORT, A_UNDO, A_REDO, A_LAYERS, A_HELP, A_PLACE, A_RULERS, A_SMART, A_N };
+enum prompt { P_NONE, P_NEW, P_OPEN, P_SAVEAS, P_EXPORT, P_OVERWRITE, P_COLOR, P_DISCARD, P_HELP, P_FONT, P_LAYER, P_PLACE };
+enum drag { D_NONE, D_PAN, D_MOVE, D_SCALE, D_ROTATE, D_BAND, D_NODE, D_HANDLE, D_SHAPE, D_PENCIL, D_PEN, D_GLINE, D_GHANDLE, D_STOP, D_LBAR, D_GUIDE, D_CORNER };
 enum pending { AF_NONE, AF_NEW, AF_OPEN, AF_QUIT };
 enum { OP_FILL_NONE, OP_STROKE_NONE, OP_FILL_HEX, OP_STROKE_HEX, OP_THIN, OP_THICK, OP_LESS, OP_MORE, OP_ROUND, OP_SNAP, OP_FIT, OP_DASH, OP_N };
 /* the layers panel's buttons */
@@ -110,6 +110,10 @@ static const char *const HP_SELECT[] = {
     "- Drag an object to move it (Shift: straight across or down).",
     "- Drag a square handle to resize (Shift: keep the proportions, Ctrl: from the middle).",
     "- Drag the round handle above to turn (Shift: steps of 15 degrees).",
+    "|Ctrl+[  Ctrl+]|A quarter turn left, right",
+    "|Ctrl+Shift+F  J|Mirror across, down",
+    "A rectangle has a Corners slider: how round its corners are. It stays until its nodes are edited.",
+    "|I|The pipette: click an object to give its look to the selection and to new shapes. On a picture it takes a colour (Shift: the stroke).",
     "|Arrows|Move by one pixel (Shift: ten)",
     "|Ctrl+A|Select everything",
     "|Ctrl+C  X  V|Copy, cut, paste",
@@ -176,6 +180,17 @@ static const char *const HP_ARRANGE[] = {
     "|Ctrl+Shift+I|Keep what they share",
     "|Ctrl+Shift+X|Cut out what they share",
 };
+static const char *const HP_HELPERS[] = {
+    "# Pictures",
+    "|Ctrl+I|Place a PNG or JPEG picture. It moves, resizes and turns like a shape, and is saved inside the drawing: trace it, then lock or hide its layer.",
+    "# Rulers and guides",
+    "|Ctrl+R|Show or hide them",
+    "- Drag from the top or the left ruler to make a guide.",
+    "- With the Select tool drag a guide, from empty paper, to move it; drop it on its ruler to remove it.",
+    "# Catching",
+    "|N|On or off (the magnet button)",
+    "What you draw or move catches on the edges and middles of other objects, on guides and on the page. A pink line shows where.",
+};
 static const char *const HP_LAYERS[] = {
     "Y, or the layers button, shows the layers. The top of the list is on top of the drawing.",
     "- Click a name to draw on that layer. Selecting an object chooses its layer.",
@@ -201,10 +216,20 @@ static const char *const HP_FILES[] = {
 static const struct wlhelp_page HELP[] = {
     { "Welcome", HP_WELCOME, WLHELP_N(HP_WELCOME) },        { "Drawing shapes", HP_SHAPES, WLHELP_N(HP_SHAPES) },   { "Selecting", HP_SELECT, WLHELP_N(HP_SELECT) },
     { "Nodes and curves", HP_NODES, WLHELP_N(HP_NODES) }, { "Text", HP_TEXT, WLHELP_N(HP_TEXT) },               { "Colours and lines", HP_COLOURS, WLHELP_N(HP_COLOURS) },
-    { "Gradients", HP_GRADIENTS, WLHELP_N(HP_GRADIENTS) },    { "Arranging", HP_ARRANGE, WLHELP_N(HP_ARRANGE) },       { "Layers", HP_LAYERS, WLHELP_N(HP_LAYERS) },
+    { "Gradients", HP_GRADIENTS, WLHELP_N(HP_GRADIENTS) },    { "Arranging", HP_ARRANGE, WLHELP_N(HP_ARRANGE) },       { "Pictures, guides", HP_HELPERS, WLHELP_N(HP_HELPERS) },
+    { "Layers", HP_LAYERS, WLHELP_N(HP_LAYERS) },
     { "Files", HP_FILES, WLHELP_N(HP_FILES) },
 };
 #define HELP_PAGES ((int)(sizeof(HELP) / sizeof(HELP[0])))
+
+struct app;
+static void changing(struct app *a);
+
+/* The buttons that turn and mirror, beside the lining up strip. */
+enum { TR_LEFT, TR_RIGHT, TR_ACROSS, TR_DOWN, TR_N };
+
+#define RULER 18
+#define CORNER_NEW_MAX 100.0                /* the slider's end when no rectangle is selected */
 
 struct app {
     struct wlwin win;
@@ -260,6 +285,10 @@ struct app {
     bool space;
     struct wlhelp help;
     bool layers;                            /* the panel is open */
+    bool rulers, smart;                     /* rulers and guides shown; points catch on other objects */
+    double corner;                          /* the corner radius of new rectangles */
+    double snapx, snapy;                    /* the page lines last caught on (NAN: none) */
+    int guide;                              /* the guide being dragged */
     int ltop, lgrab, rename;                /* its first row (0 = the top layer), the scroll bar's hold, the layer being renamed */
     int lclicked;                           /* the layer whose name was pressed last (a double click renames) */
     uint32_t lclick_ms;
@@ -313,15 +342,66 @@ static double grid_step(const struct app *a)
             return g;
 }
 
-static struct vd_pt page_point(const struct app *a, double x, double y)
+/* The nearest line to catch on across (vertical: a page x) among the page, the guides and the objects that are not selected; tol in page pixels. */
+static bool catch_line(const struct app *a, bool vertical, double v, double tol, double *at, double *off)
 {
-    struct vd_pt p = { dx_(a, x), dy_(a, y) };
+    double best = tol, size = vertical ? a->doc->w : a->doc->h;
+    bool hit = false;
+#define TRY(line) do { double l_ = (line), d_ = fabs(l_ - v); if (d_ <= best) { best = d_; *at = l_; *off = l_ - v; hit = true; } } while (0)
+    TRY(0);
+    TRY(size / 2);
+    TRY(size);
+    for (int i = 0; a->rulers && i < a->doc->nguide; i++)
+        if (a->doc->guide[i].vertical == vertical && !(a->drag == D_GUIDE && i == a->guide))
+            TRY(a->doc->guide[i].at);
+    for (int i = 0; i < a->doc->n; i++) {
+        const struct vd_obj *o = a->doc->obj[i];
+        struct vd_box b;
+        if (o->sel || !vd_usable(a->doc, o) || !vd_bounds(o, &b))
+            continue;
+        double lo = vertical ? b.x0 : b.y0, hi = vertical ? b.x1 : b.y1;
+        TRY(lo);
+        TRY((lo + hi) / 2);
+        TRY(hi);
+    }
+#undef TRY
+    return hit;
+}
+
+static struct vd_pt page_point(struct app *a, double x, double y)
+{
+    struct vd_pt p = { dx_(a, x), dy_(a, y) }, q = p;
     if (a->snap) {
         double g = grid_step(a);
-        p.x = round(p.x / g) * g;
-        p.y = round(p.y / g) * g;
+        q.x = round(p.x / g) * g;
+        q.y = round(p.y / g) * g;
     }
-    return p;
+    double at, off;
+    if (a->smart && catch_line(a, true, p.x, 6 / a->zoom, &at, &off))
+        q.x = a->snapx = at;
+    if (a->smart && catch_line(a, false, p.y, 6 / a->zoom, &at, &off))
+        q.y = a->snapy = at;
+    return q;
+}
+
+/* A move of the selection by dx: the nearest of its left, middle and right edge (or top ...) catches. */
+static void catch_move(struct app *a, bool vertical, double lo, double hi, double *d)
+{
+    double best = 6 / a->zoom + 1e-9, add = 0, line = 0;
+    bool hit = false;
+    for (int k = 0; k < 3; k++) {
+        double at, off, v = (k == 0 ? lo : k == 1 ? (lo + hi) / 2 : hi) + *d;
+        if (catch_line(a, vertical, v, best, &at, &off)) {
+            best = fabs(off);
+            add = off;
+            line = at;
+            hit = true;
+        }
+    }
+    if (hit) {
+        *d += add;
+        *(vertical ? &a->snapx : &a->snapy) = line;
+    }
 }
 
 static void fit(struct app *a)
@@ -1201,6 +1281,8 @@ static void set_style(struct app *a, int what, uint32_t colour, double v)
             struct vd_obj *o = a->doc->obj[i];
             if (!o->sel)
                 continue;
+            if (o->img && what != ST_OPACITY)
+                continue;                                   /* a picture has no paint of its own */
             if (what == ST_FILL) {
                 o->fill = colour;
                 o->grad.type = VD_FLAT;                     /* a flat colour takes the gradient's place */
@@ -1277,6 +1359,8 @@ static void style_new(const struct app *a, struct vd_obj *o, bool line)
         o->round = a->round;
     else
         o->round = a->round && o->round;
+    if (o->rr.on && o->rr.r > 0)
+        o->round = true;
 }
 
 static void take(struct app *a, struct vd_obj *o)
@@ -1321,7 +1405,8 @@ static void set_tool(struct app *a, enum tool t)
     static const char *const hints[T_N] = {
         "Click selects (Shift adds), drag moves", "Drag nodes; double click adds or changes one", "Click corners, drag curves; Enter ends",
         "Draw by dragging", "Drag a line (Shift: 45 degrees)", "Shift: square, Ctrl: from the middle", "Shift: circle, Ctrl: from the middle",
-        "[ ] corners, * star", "Click a place or a text, then type", "Drag over an object for a gradient", "Drag to move the view" };
+        "[ ] corners, * star", "Click a place or a text, then type", "Drag over an object for a gradient", "Drag to move the view",
+        "Click an object: its look. Picture: a colour (Shift: stroke)" };
     say(a, "%s", hints[t]);
 }
 
@@ -1477,6 +1562,44 @@ static bool export_png(struct app *a, const char *path)
 }
 
 /* What the field says, as a path (~ and relative names in the folder of the drawing), with `ext` added when it has none. */
+/* A picture file into the drawing: in the middle of what is in view, made smaller to fit the page. */
+static bool place(struct app *a, const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    struct stat st;
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    if (f && fstat(fileno(f), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= 24 << 20 && (buf = malloc((size_t)st.st_size)))
+        len = fread(buf, 1, (size_t)st.st_size, f);
+    if (f)
+        fclose(f);
+    if (!buf) {
+        say(a, "%.150s: cannot be read (or is over 24 MB)", base_name(path));
+        return false;
+    }
+    const char *why = "";
+    struct vd_image *im = vd_image_new(buf, len, &why);
+    free(buf);
+    if (!im) {
+        say(a, "%.150s: %s", base_name(path), why);
+        return false;
+    }
+    if (!can_draw(a)) {
+        vd_image_unref(im);
+        return true;
+    }
+    double k = fmin(1.0, fmin(a->doc->w * 0.9 / im->w, a->doc->h * 0.9 / im->h)), w = im->w * k, h = im->h * k;
+    double cx = LM_CLAMP(dx_(a, SIDE + canvas_w(a) / 2.0), w / 2, a->doc->w - w / 2), cy = LM_CLAMP(dy_(a, canvas_h(a) / 2.0), h / 2, a->doc->h - h / 2);
+    int iw = im->w, ih = im->h;
+    struct vd_obj *o = vd_image_obj(im, floor(cx - w / 2 + 0.5), floor(cy - h / 2 + 0.5), w, h);
+    if (!o)
+        return false;
+    set_tool(a, T_SELECT);
+    take(a, o);
+    say(a, "Placed %.150s (%d x %d)", base_name(path), iw, ih);
+    return true;
+}
+
 static bool field_path(const struct app *a, const char *ext, char *out, size_t n)
 {
     char base[PATH_MAX], name[PATH_MAX];
@@ -1496,6 +1619,12 @@ static bool field_path(const struct app *a, const char *ext, char *out, size_t n
 }
 
 /* ---- cards ------------------------------------------------------------------------------------------------------------------ */
+
+static bool picture_name(const char *n)
+{
+    const char *e = strrchr(n, '.');
+    return e && (!strcasecmp(e, ".png") || !strcasecmp(e, ".jpg") || !strcasecmp(e, ".jpeg"));
+}
 
 static bool svg_name(const char *n)
 {
@@ -1523,7 +1652,8 @@ static void open_prompt(struct app *a, enum prompt p)
     } else if (p == P_NEW) {
         snprintf(a->field, sizeof(a->field), "%d", a->doc->w);
         snprintf(a->field2, sizeof(a->field2), "%d", a->doc->h);
-    } else if (p == P_OPEN || p == P_SAVEAS || p == P_EXPORT) {
+    } else if (p == P_OPEN || p == P_SAVEAS || p == P_EXPORT || p == P_PLACE) {
+        a->pk.want = p == P_PLACE ? picture_name : svg_name;
         const char *home = getenv("HOME");
         char dir[PATH_MAX] = "~/";
         if (a->path[0]) {
@@ -1536,7 +1666,7 @@ static void open_prompt(struct app *a, enum prompt p)
                 dir[0] = '~';
             }
         }
-        const char *name = p == P_OPEN ? "" : a->path[0] ? base_name(a->path) : "drawing.svg";
+        const char *name = p == P_OPEN || p == P_PLACE ? "" : a->path[0] ? base_name(a->path) : "drawing.svg";
         int stem = (int)strlen(name);
         if (p == P_EXPORT && strrchr(name, '.'))
             stem = (int)(strrchr(name, '.') - name);
@@ -1599,7 +1729,7 @@ static void font_scroll(struct app *a, int by)
 
 static void card_rect(const struct app *a, struct wlcard *c, int *nb)
 {
-    bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
+    bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT || a->prompt == P_PLACE;
     *nb = a->prompt == P_HELP || a->prompt == P_FONT ? 1 : a->prompt == P_DISCARD ? 3 : 2;
     c->w = LM_MIN(file ? 480 : a->prompt == P_HELP ? 900 : 440, a->win.bw - 16);
     c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 560 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
@@ -1629,7 +1759,7 @@ static void paint_card(struct app *a)
     struct wlcard c;
     int nb;
     card_rect(a, &c, &nb);
-    static const char *const titles[] = { "", "New drawing", "Open", "Save as", "Export a PNG picture", "Replace the file?", "Colour", "Unsaved drawing", "How to draw", "Font", "Name of the layer" };
+    static const char *const titles[] = { "", "New drawing", "Open", "Save as", "Export a PNG picture", "Replace the file?", "Colour", "Unsaved drawing", "How to draw", "Font", "Name of the layer", "Place a picture" };
     wlcard_frame(w, &c, c.w, c.h, a->prompt == P_COLOR ? (a->color_stroke ? "Stroke colour" : "Fill colour") : titles[a->prompt],
                  lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     const char *labels[3] = { "Cancel", "OK", "" };
@@ -1641,8 +1771,8 @@ static void paint_card(struct app *a)
         field_box(w, x + 52, c.y + 46, 100, a->field, a->fsel == 0);
         wlwin_text(w, x + 170, c.y + 52, "Height", 1, lm_theme.text, 0);
         field_box(w, x + 232, c.y + 46, 100, a->field2, a->fsel == 1);
-    } else if (a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT) {
-        labels[1] = a->prompt == P_OPEN ? "Open" : a->prompt == P_SAVEAS ? "Save" : "Export";
+    } else if (a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT || a->prompt == P_PLACE) {
+        labels[1] = a->prompt == P_PLACE ? "Place" : a->prompt == P_OPEN ? "Open" : a->prompt == P_SAVEAS ? "Save" : "Export";
         field_box(w, x, c.y + 42, iw, a->field, true);
         int rows = card_rows(a);
         if (rows)
@@ -1715,6 +1845,9 @@ static void card_accept(struct app *a, int which)
             a->path[0] = 0;
             title(a);
         }
+    } else if (p == P_PLACE) {
+        if (field_path(a, NULL, path, sizeof(path)) && place(a, path))
+            a->prompt = P_NONE;
     } else if (p == P_OPEN) {
         if (field_path(a, NULL, path, sizeof(path)) && load(a, path))
             a->prompt = P_NONE;
@@ -1870,10 +2003,12 @@ static void paint_bar(struct app *a)
 
 /* ---- the text strip --------------------------------------------------------------------------------------------------------- */
 
+static int strip_y = 6;                 /* below the ruler when it shows */
+
 static struct rect tb_rect(int i)
 {
     static const int x[TB_N] = { 0, 188, 216, 278, 312, 344, 380 }, w[TB_N] = { 182, 26, 60, 26, 28, 28, 72 };
-    return (struct rect){ SIDE + 8 + x[i], 6, w[i], 26 };
+    return (struct rect){ SIDE + 8 + x[i], strip_y, w[i], 26 };
 }
 
 static void paint_strip(struct app *a)
@@ -1930,7 +2065,7 @@ static void begin_drag(struct app *a, enum drag d);
 static struct rect gb_rect(int i)
 {
     static const int x[GB_N] = { 0, 50, 118, 196, 376, 406, 436, 512 }, w[GB_N] = { 46, 64, 68, 170, 26, 26, 70, 62 };
-    return (struct rect){ SIDE + 12 + x[i], 6, w[i], 26 };
+    return (struct rect){ SIDE + 12 + x[i], strip_y, w[i], 26 };
 }
 
 static void paint_grad_strip(struct app *a)
@@ -2051,6 +2186,126 @@ static void al_icon(struct wlwin *w, struct rect r, int how, uint32_t c)
 #undef PUT
 }
 
+static struct rect tr_rect(const struct app *a, int i)
+{
+    struct rect last = al_rect(a, al_count(a) - 1);
+    return (struct rect){ last.x + last.w + 14 + i * 30, last.y, 28, 26 };
+}
+
+/* The selection a quarter turn or mirrored, about its own middle. */
+static void turn(struct app *a, int how)
+{
+    struct vd_box b;
+    if (!nselected(a) || !sel_box(a, &b))
+        return;
+    double cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+    struct vd_mat m = how == TR_LEFT ? (struct vd_mat){ 0, -1, 1, 0, cx - cy, cy + cx } : how == TR_RIGHT ? (struct vd_mat){ 0, 1, -1, 0, cx + cy, cy - cx }
+                    : how == TR_ACROSS ? (struct vd_mat){ -1, 0, 0, 1, 2 * cx, 0 } : (struct vd_mat){ 1, 0, 0, -1, 0, 2 * cy };
+    remember(a);
+    for (int i = 0; i < a->doc->n; i++)
+        if (a->doc->obj[i]->sel)
+            vd_transform(a->doc->obj[i], m);
+    a->win.redraw = true;
+}
+
+/* A quarter arrow, or a shape and its mirror image on the two sides of a line. */
+static void tr_icon(struct wlwin *w, struct rect r, int how, uint32_t c)
+{
+    int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    if (how == TR_LEFT || how == TR_RIGHT) {
+        int d = how == TR_RIGHT ? 1 : -1;
+        for (int i = 0; i <= 18; i++) {
+            double t = -M_PI * 0.5 + i / 18.0 * M_PI * 1.5;
+            wlwin_fill(w, cx - d * (int)lround(cos(t) * 6), cy + (int)lround(sin(t) * 6), 2, 2, c);
+        }
+        for (int i = 0; i < 4; i++)
+            wlwin_fill(w, cx + d * (i - 1), cy - 9 + i, 1, 7 - 2 * i, c);
+        return;
+    }
+    bool down = how == TR_DOWN;
+    for (int i = 0; i < 6; i++)                             /* two triangles, one filled */
+        for (int j = -i - 1; j <= i + 1; j++) {
+            int u = -8 + i, v = j;
+            wlwin_fill(w, cx + (down ? v : u), cy + (down ? u : v), 1, 1, c);
+            if (j == -i - 1 || j == i + 1 || i == 5)
+                wlwin_fill(w, cx + (down ? v : -u), cy + (down ? -u : v), 1, 1, c);
+        }
+    for (int i = -8; i <= 8; i += 3)
+        wlwin_fill(w, cx + (down ? i : 0), cy + (down ? 0 : i), 1, 1, c);
+}
+
+/* The corner slider: the first selected rectangle's radius, or (the rectangle tool) the one new rectangles get. */
+static const struct vd_obj *rounded(const struct app *a)
+{
+    for (int i = a->doc->n - 1; i >= 0; i--)
+        if (a->doc->obj[i]->sel && a->doc->obj[i]->rr.on && !a->doc->obj[i]->img && vd_usable(a->doc, a->doc->obj[i]))
+            return a->doc->obj[i];
+    return NULL;
+}
+
+static bool corner_strip(const struct app *a) { return a->tool == T_RECT || (a->tool == T_SELECT && rounded(a) && !shown_text(a)); }
+
+static struct rect corner_rect(const struct app *a)          /* the slider's track */
+{
+    return (struct rect){ SIDE + 90, a->rulers ? RULER + 10 : 10, 180, 20 };
+}
+
+static double corner_max(const struct app *a)
+{
+    const struct vd_obj *o = rounded(a);
+    return o ? fmax(fmin(o->rr.w, o->rr.h) / 2, 1) : CORNER_NEW_MAX;
+}
+
+static void corner_set(struct app *a, double r)
+{
+    a->corner = r;
+    for (int i = 0; i < a->doc->n; i++) {
+        struct vd_obj *o = a->doc->obj[i];
+        if (o->sel && o->rr.on && !o->img && vd_usable(a->doc, o))
+            vd_rrect_radius(o, r);
+    }
+}
+
+static void corner_drag(struct app *a)
+{
+    struct rect t = corner_rect(a);
+    double r = floor(LM_CLAMP((a->px - t.x) / t.w, 0.0, 1.0) * corner_max(a) + 0.5);
+    if (rounded(a))
+        changing(a);
+    corner_set(a, r);
+    a->win.redraw = true;
+}
+
+static void paint_corners(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    if (!corner_strip(a))
+        return;
+    struct rect t = corner_rect(a);
+    const struct vd_obj *o = rounded(a);
+    double r = o ? o->rr.r : a->corner, f = LM_CLAMP(r / corner_max(a), 0.0, 1.0);
+    wlwin_round_fill(w, t.x - 72, t.y - 3, t.w + 140, 26, 12, lm_theme.bar);
+    wlwin_text(w, t.x - 62, t.y + 2, "Corners", 1, lm_theme.text, 0);
+    wlwin_round_fill(w, t.x, t.y + 7, t.w, 6, 3, lm_theme.control);
+    wlwin_round_fill(w, t.x, t.y + 7, (int)(f * t.w) + 1, 6, 3, lm_theme.btn_blue);
+    wlwin_round_fill(w, t.x + (int)(f * t.w) - 7, t.y + 3, 14, 14, 7, lm_theme.text);
+    char n[32];
+    snprintf(n, sizeof(n), "%.0f px", r);
+    wlwin_text(w, t.x + t.w + 14, t.y + 2, n, 1, lm_theme.text, 52);
+}
+
+static bool press_corners(struct app *a)
+{
+    struct rect t = corner_rect(a);
+    if (!corner_strip(a) || !in((struct rect){ t.x - 72, t.y - 3, t.w + 140, 26 }, a->px, a->py))
+        return false;
+    if (in((struct rect){ t.x - 8, t.y - 3, t.w + 16, 26 }, a->px, a->py)) {
+        begin_drag(a, D_CORNER);
+        corner_drag(a);
+    }
+    return true;
+}
+
 static void paint_align(struct app *a)
 {
     static const char *const tips[AL_N] = { "Left edges  Ctrl+Shift+L", "Centres  Ctrl+Shift+C", "Right edges  Ctrl+Shift+R", "Tops  Ctrl+Shift+T",
@@ -2077,6 +2332,22 @@ static void paint_align(struct app *a)
         else
             al_icon(w, r, i, lm_theme.text);
     }
+    static const char *const tr_tips[TR_N] = { "Turn left  Ctrl+[", "Turn right  Ctrl+]", "Mirror across  Ctrl+Shift+F", "Mirror down  Ctrl+Shift+J" };
+    struct rect t0 = tr_rect(a, 0), t1 = tr_rect(a, TR_N - 1);
+    wlwin_round_fill(w, t0.x - 4, t0.y - 4, t1.x + t1.w - t0.x + 8, t0.h + 8, 12, lm_theme.bar);
+    int turn_hot = -1;
+    for (int i = 0; i < TR_N; i++) {
+        struct rect r = tr_rect(a, i);
+        if (a->drag == D_NONE && in(r, a->px, a->py))
+            turn_hot = i;
+        wlwin_round_fill(w, r.x, r.y, r.w, r.h, 8, turn_hot == i ? lm_theme.button_hover : lm_theme.control);
+        tr_icon(w, r, i, lm_theme.text);
+    }
+    if (turn_hot >= 0) {
+        int tw = wlcard_text_w(tr_tips[turn_hot]) + 16, tx = t1.x + t1.w + 4 - tw;
+        wlwin_round_fill(w, tx, t0.y - 32, tw, 24, 12, lm_theme.bar);
+        wlwin_text(w, tx + 8, t0.y - 28, tr_tips[turn_hot], 1, lm_theme.text, 0);
+    }
     if (hot >= 0) {
         int tw = wlcard_text_w(tips[hot]) + 16;
         wlwin_round_fill(w, first.x - 4, first.y - 32, tw, 24, 12, lm_theme.bar);
@@ -2088,6 +2359,11 @@ static bool press_align(struct app *a)
 {
     if (!align_strip(a))
         return false;
+    for (int i = 0; i < TR_N; i++)
+        if (in(tr_rect(a, i), a->px, a->py)) {
+            turn(a, i);
+            return true;
+        }
     for (int i = 0; i < al_count(a); i++)
         if (in(al_rect(a, i), a->px, a->py)) {
             if (i >= AL_UNION)
@@ -2424,6 +2700,56 @@ static int handle_at(const struct app *a, double px, double py)
     return -1;
 }
 
+/* A tick every few page pixels, numbers where there is room; the pointer's place is marked. */
+static void paint_rulers(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    int cw = canvas_w(a), ch = canvas_h(a);
+    uint32_t ink = lm_theme.text_dim;
+    wlwin_fill(w, SIDE, 0, cw, RULER, lm_theme.bar);
+    wlwin_fill(w, SIDE, 0, RULER, ch, lm_theme.bar);
+    double step = 1;
+    static const double s[] = { 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000 };
+    for (int i = 0; i < 12; i++) {
+        step = s[i];
+        if (step * a->zoom >= 56)
+            break;
+    }
+    for (int dir = 0; dir < 2; dir++) {
+        double pan = dir ? a->pany : a->panx, from = dir ? RULER : SIDE + RULER, to = dir ? ch : SIDE + cw;
+        double fine = step / 5;
+        for (long long k = (long long)floor((from - pan) / a->zoom / fine); ; k++) {
+            double at = pan + (double)k * fine * a->zoom;
+            if (at >= to)
+                break;
+            if (at < from)
+                continue;
+            bool big = k % 5 == 0;
+            int len = big ? 8 : 4, q = (int)floor(at);
+            if (dir)
+                wlwin_fill(w, SIDE + RULER - len, q, len, 1, ink);
+            else
+                wlwin_fill(w, q, RULER - len, 1, len, ink);
+            if (!big)
+                continue;
+            char t[24];
+            snprintf(t, sizeof(t), "%lld", llabs(k / 5) * (long long)step);
+            if (!dir && q + 3 + wlcard_text_w(t) < to)
+                wlwin_text(w, q + 3, 0, t, 1, ink, 0);
+            else if (dir)                                   /* down the side the digits stand on each other */
+                for (int c = 0; t[c] && q + 2 + (c + 1) * 11 < to; c++) {
+                    char one[2] = { t[c], 0 };
+                    wlwin_text(w, SIDE + 1, q + 1 + c * 11, one, 1, ink, 0);
+                }
+        }
+    }
+    if (on_canvas(a, a->px, a->py)) {
+        wlwin_fill(w, (int)a->px, 0, 1, RULER, lm_theme.accent);
+        wlwin_fill(w, SIDE, (int)a->py, RULER, 1, lm_theme.accent);
+    }
+    wlwin_fill(w, SIDE, 0, RULER, RULER, lm_theme.bar);
+}
+
 static void paint_canvas(struct app *a)
 {
     struct wlwin *w = &a->win;
@@ -2497,7 +2823,7 @@ static void paint_canvas(struct app *a)
         ov_nodes(&v, a->pen, -1, -1);
     } else if (a->tool == T_NODES) {
         for (int i = 0; i < a->doc->n; i++)
-            if (a->doc->obj[i]->sel && !a->doc->obj[i]->text) {
+            if (a->doc->obj[i]->sel && !a->doc->obj[i]->text && !a->doc->obj[i]->img) {
                 ov_outline(&v, a->doc->obj[i]);
                 ov_nodes(&v, a->doc->obj[i], i == a->no ? a->ns : -1, i == a->no ? a->nn : -1);
             }
@@ -2536,6 +2862,20 @@ static void paint_canvas(struct app *a)
             ov_dot(&v, hx[8], hy[8], 4.5, false);
         }
     }
+    if (a->rulers)
+        for (int i = 0; i < a->doc->nguide; i++) {
+            double at = a->doc->guide[i].at;
+            if (a->doc->guide[i].vertical)
+                ov_line(&v, bx(&v, at), 0, bx(&v, at), v.h, 0xff12b5cbu, 1);
+            else
+                ov_line(&v, 0, by(&v, at), v.w, by(&v, at), 0xff12b5cbu, 1);
+        }
+    if (a->drag != D_NONE && a->moved) {
+        if (!isnan(a->snapx))
+            ov_line(&v, bx(&v, a->snapx), 0, bx(&v, a->snapx), v.h, 0xffff3d9au, 1);
+        if (!isnan(a->snapy))
+            ov_line(&v, 0, by(&v, a->snapy), v.w, by(&v, a->snapy), 0xffff3d9au, 1);
+    }
     if (a->drag == D_BAND && a->moved) {
         double ax = (fmin(a->sx, a->px) - SIDE) * S, ay = fmin(a->sy, a->py) * S, cx = (fmax(a->sx, a->px) - SIDE) * S, cy = fmax(a->sy, a->py) * S;
         ov_box(&v, ax, ay, cx + 1, cy + 1, 0x302f7de1u, 0xff2f7de1u);
@@ -2543,6 +2883,8 @@ static void paint_canvas(struct app *a)
     for (size_t i = 0; i < need; i++)
         v.px[i] &= 0xffffff;
     wlwin_blit_px(w, SIDE, 0, v.px, v.w, v.h, v.w, SIDE, 0, cw, ch);
+    if (a->rulers)
+        paint_rulers(a);
 }
 
 /* ---- the rails -------------------------------------------------------------------------------------------------------------- */
@@ -2644,16 +2986,56 @@ static void ic_layers(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     }
 }
 
+static void ic_pick(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlrail_line(w, cx - 6, cy + 6, cx + 2, cy - 2, 3, c);
+    wlrail_line(w, cx, cy - 6, cx + 6, cy, 2, c);
+    wlwin_round_fill(w, cx + 2, cy - 8, 7, 7, 3, c);
+}
+
+static void ic_place(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlrail_box(w, cx - 8, cy - 7, 16, 14, c);
+    wlwin_round_fill(w, cx + 1, cy - 4, 4, 4, 2, c);
+    wlrail_line(w, cx - 7, cy + 5, cx - 2, cy - 1, 2, c);
+    wlrail_line(w, cx - 2, cy - 1, cx + 6, cy + 5, 2, c);
+}
+
+static void ic_rulers(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_fill(w, cx - 8, cy - 8, 16, 2, c);
+    wlwin_fill(w, cx - 8, cy - 8, 2, 16, c);
+    for (int i = 0; i < 4; i++) {
+        wlwin_fill(w, cx - 4 + i * 4, cy - 6, 1, i % 2 ? 3 : 5, c);
+        wlwin_fill(w, cx - 6, cy - 4 + i * 4, i % 2 ? 3 : 5, 1, c);
+    }
+}
+
+static void ic_smart(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    wlwin_round_fill(w, cx - 7, cy - 8, 14, 14, 7, c);         /* a magnet */
+    wlwin_round_fill(w, cx - 3, cy - 4, 6, 6, 3, bg);
+    wlwin_fill(w, cx - 7, cy - 1, 14, 9, bg);
+    wlwin_fill(w, cx - 7, cy - 1, 4, 8, c);
+    wlwin_fill(w, cx + 3, cy - 1, 4, 8, c);
+    wlwin_fill(w, cx - 7, cy + 3, 14, 1, bg);
+}
+
 static void rails(const struct app *a, struct wlrail L[2])
 {
     static const char *const tool_tips[T_N] = { "Select  V", "Edit nodes  A", "Pen (curves)  P", "Pencil  B", "Line  L", "Rectangle  R", "Ellipse  E",
-                                                "Polygon, star  G", "Text  T", "Gradient  D", "Move the view  H" };
+                                                "Polygon, star  G", "Text  T", "Gradient  D", "Move the view  H", "Pipette  I" };
     static void (*const tool_icons[T_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_select, ic_nodes, ic_pen, ic_pencil, ic_line, ic_rect,
-                                                                                         ic_ellipse, ic_poly, ic_text, ic_grad, ic_hand };
+                                                                                         ic_ellipse, ic_poly, ic_text, ic_grad, ic_hand, ic_pick };
     static const char *const act_tips[A_N] = { "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Save as  Ctrl+Shift+S", "Export PNG  Ctrl+E", "Undo  Ctrl+Z",
-                                               "Redo  Ctrl+Y", "Layers  Y", "Help  F1" };
+                                               "Redo  Ctrl+Y", "Layers  Y", "Help  F1",
+                                               "Place a picture  Ctrl+I", "Rulers and guides  Ctrl+R", "Catch on objects  N" };
     static void (*const act_icons[A_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_saveas,
-                                                                                        wlrail_ic_down, wlrail_ic_undo, wlrail_ic_redo, ic_layers, NULL };
+                                                                                        wlrail_ic_down, wlrail_ic_undo, wlrail_ic_redo, ic_layers, NULL,
+                                                                                        ic_place, ic_rulers, ic_smart };
     memset(L, 0, 2 * sizeof(*L));
     L[0].y1 = L[1].y1 = canvas_h(a);
     L[1].x = a->win.bw - SIDE;
@@ -2664,9 +3046,9 @@ static void rails(const struct app *a, struct wlrail L[2])
     L[1].n = A_N;
     for (int i = 0; i < A_N; i++)
         L[1].it[i] = (struct wlrail_item){ .tip = act_tips[i], .icon = act_icons[i], .text = i == A_HELP ? "?" : NULL, .show = true,
-                                           .lit = i == A_LAYERS && a->layers, .base = i < A_UNDO ? lm_theme.btn_teal : i == A_HELP ? lm_theme.btn_rose : lm_theme.btn_slate,
+                                           .lit = (i == A_LAYERS && a->layers) || (i == A_RULERS && a->rulers) || (i == A_SMART && a->smart), .base = i < A_UNDO ? lm_theme.btn_teal : i == A_HELP ? lm_theme.btn_rose : lm_theme.btn_slate,
                                            .lite = i < A_UNDO ? lm_theme.btn_teal_lit : i == A_HELP ? lm_theme.btn_rose_lit : lm_theme.btn_slate_lit,
-                                           .idle = (i == A_UNDO && !a->nundo) || (i == A_REDO && !a->nredo), .gap = i == A_UNDO || i == A_LAYERS, .bottom = i == A_HELP };
+                                           .idle = (i == A_UNDO && !a->nundo) || (i == A_REDO && !a->nredo), .gap = i == A_UNDO || i == A_LAYERS || i == A_PLACE, .bottom = i == A_HELP };
 }
 
 /* ---- the dump and the picture ----------------------------------------------------------------------------------------------- */
@@ -2741,6 +3123,23 @@ static void write_dump(struct app *a)
             fprintf(f, "lbtn%d %d %d %d %d\n", i, q.x, q.y, q.w, q.h);
         }
     }
+    for (int i = 0; i < a->doc->n; i++)
+        if (a->doc->obj[i]->img)
+            fprintf(f, "image%d %d %d\n", i, a->doc->obj[i]->img->w, a->doc->obj[i]->img->h);
+        else if (a->doc->obj[i]->rr.on)
+            fprintf(f, "corner%d %g\n", i, a->doc->obj[i]->rr.r);
+    fprintf(f, "view rulers=%d smart=%d\n", a->rulers, a->smart);
+    for (int i = 0; i < a->doc->nguide; i++)
+        fprintf(f, "guide%d %c %d\n", i, a->doc->guide[i].vertical ? 'v' : 'h', (int)floor(a->doc->guide[i].at + 0.5));
+    if (align_strip(a))
+        for (int i = 0; i < TR_N; i++) {
+            struct rect r = tr_rect(a, i);
+            fprintf(f, "tbtn%d %d %d %d %d\n", i, r.x, r.y, r.w, r.h);
+        }
+    if (corner_strip(a)) {
+        struct rect r = corner_rect(a);
+        fprintf(f, "cslider %d %d %d %d\n", r.x, r.y, r.w, r.h);
+    }
     {
         struct rect r = op_rect(a, OP_DASH);
         fprintf(f, "obtn-dash %d %d %d %d\n", r.x, r.y, r.w, r.h);
@@ -2780,6 +3179,7 @@ static void paint(struct wlwin *w)
     paint_strip(a);
     paint_align(a);
     paint_grad_strip(a);
+    paint_corners(a);
     paint_layers(a);
     paint_bar(a);
     struct wlrail L[2];
@@ -2799,7 +3199,7 @@ static bool node_hit(struct app *a, double x, double y, int *which)
     /* handles first (they can lie on the node), of the selected objects, top first */
     for (int i = a->doc->n - 1; i >= 0; i--) {
         struct vd_obj *o = a->doc->obj[i];
-        if (!o->sel || o->text)
+        if (!o->sel || o->text || o->img)
             continue;
         for (int pass = 0; pass < 2; pass++)
             for (int s = 0; s < o->nsub; s++)
@@ -2828,7 +3228,7 @@ static void begin_drag(struct app *a, enum drag d)
     a->moved = a->pushed = false;
     a->sx = a->lx = a->px;
     a->sy = a->ly = a->py;
-    if (d == D_MOVE || d == D_SCALE || d == D_ROTATE || d == D_NODE || d == D_HANDLE || d == D_GLINE || d == D_GHANDLE || d == D_STOP) {
+    if (d == D_MOVE || d == D_SCALE || d == D_ROTATE || d == D_NODE || d == D_HANDLE || d == D_GLINE || d == D_GHANDLE || d == D_STOP || d == D_GUIDE || d == D_CORNER) {
         vd_doc_free(a->before);
         a->before = vd_doc_copy(a->doc);
         sel_box(a, &a->sbox);
@@ -2846,6 +3246,106 @@ static void changing(struct app *a)
     a->change++;
 }
 
+/* The guide under the pointer (only when the rulers show them), -1: none. */
+static int guide_at(const struct app *a, double px, double py)
+{
+    for (int i = a->rulers ? a->doc->nguide - 1 : -1; i >= 0; i--)
+        if (fabs(a->doc->guide[i].vertical ? wx(a, a->doc->guide[i].at) - px : wy(a, a->doc->guide[i].at) - py) <= 4)
+            return i;
+    return -1;
+}
+
+/* A drag from a ruler makes a guide; a press on one (on empty paper) takes it. */
+static bool press_guide(struct app *a)
+{
+    if (!a->rulers)
+        return false;
+    bool top = a->py < RULER, left = a->px < SIDE + RULER;
+    if (top || left) {
+        if (top && left)
+            return true;
+        if (a->doc->nguide >= VD_MAX_GUIDES) {
+            say(a, "No room for another guide");
+            return true;
+        }
+        a->guide = a->doc->nguide;
+        begin_drag(a, D_GUIDE);
+        a->before->nguide = a->doc->nguide;
+        a->doc->guide[a->doc->nguide].vertical = left;
+        a->doc->guide[a->doc->nguide].at = left ? dx_(a, a->px) : dy_(a, a->py);
+        a->doc->nguide++;
+        return true;
+    }
+    int i = a->tool == T_SELECT && handle_at(a, a->px, a->py) < 0 && object_at(a, a->px, a->py) < 0 ? guide_at(a, a->px, a->py) : -1;
+    if (i < 0)
+        return false;
+    a->guide = i;
+    begin_drag(a, D_GUIDE);
+    return true;
+}
+
+/* The pipette: an object's look goes to the selected ones and to new objects; from a picture or bare paper, one colour (Shift: the stroke). */
+static void pick_style(struct app *a, bool shift)
+{
+    int i = object_at(a, a->px, a->py);
+    const struct vd_obj *o = i >= 0 ? a->doc->obj[i] : NULL;
+    double x = dx_(a, a->px), y = dy_(a, a->py);
+    uint32_t c = x >= 0 && y >= 0 && x < a->doc->w && y < a->doc->h ? a->doc->bg : 0;
+    if (!o || o->img) {
+        if (o && !vd_image_colour(o, x, y, &c))
+            return;
+        if (!(c >> 24)) {
+            say(a, "Nothing to take a colour from here");
+            return;
+        }
+        char t[16];
+        vd_color_text(c, t, sizeof(t));
+        set_style(a, shift ? ST_STROKE : ST_FILL, c, 0);
+        say(a, "%s colour %s", shift ? "Stroke" : "Fill", t);
+        return;
+    }
+    a->fill = o->fill;
+    a->stroke = o->stroke;
+    a->width = o->width;
+    a->opacity = o->opacity;
+    a->round = o->round;
+    a->dash = LM_MAX(dash_kind(o->dash, o->ndash), 0);
+    struct vd_box from, to;
+    bool kept = false;
+    for (int k = 0; k < a->doc->n; k++) {
+        struct vd_obj *t = a->doc->obj[k];
+        if (!t->sel || k == i || t->img || !vd_usable(a->doc, t))
+            continue;
+        if (!kept)
+            remember(a);
+        kept = true;
+        o = a->doc->obj[i];
+        t = a->doc->obj[k];
+        t->fill = o->fill;
+        t->stroke = o->stroke;
+        t->width = o->width;
+        t->opacity = o->opacity;
+        t->round = o->round;
+        t->ndash = o->ndash;
+        t->dash_off = o->dash_off;
+        memcpy(t->dash, o->dash, sizeof(t->dash));
+        t->grad = o->grad;
+        t->sgrad = o->sgrad;
+        /* a gradient is laid from one box into the other */
+        if (vd_bounds(o, &from) && vd_bounds(t, &to)) {
+            double kx = (to.x1 - to.x0) / fmax(from.x1 - from.x0, 1e-6), ky = (to.y1 - to.y0) / fmax(from.y1 - from.y0, 1e-6);
+            struct vd_grad *g[2] = { &t->grad, &t->sgrad };
+            for (int j = 0; j < 2; j++) {
+                struct vd_mat *m = &g[j]->m;
+                if (!g[j]->type)
+                    continue;
+                *m = (struct vd_mat){ m->a * kx, m->b * ky, m->c * kx, m->d * ky, to.x0 + (m->e - from.x0) * kx, to.y0 + (m->f - from.y0) * ky };
+            }
+        }
+    }
+    say(a, kept ? "The look is on the selection" : "New objects get this look");
+}
+
 static void press_canvas(struct app *a, uint32_t time_ms)
 {
     bool shift = a->win.mods & LM_MOD_SHIFT;
@@ -2853,6 +3353,11 @@ static void press_canvas(struct app *a, uint32_t time_ms)
     a->click_ms = dbl ? 0 : time_ms;
     a->click_x = a->px;
     a->click_y = a->py;
+    a->snapx = a->snapy = NAN;
+    if (a->tool != T_HAND && press_guide(a)) {
+        a->win.redraw = true;
+        return;
+    }
     struct vd_pt p = page_point(a, a->px, a->py);
     bool makes = a->tool == T_PEN || a->tool == T_PENCIL || a->tool == T_LINE || a->tool == T_RECT || a->tool == T_ELLIPSE || a->tool == T_POLY;
     if (a->tool == T_TEXT && !a->typing) {
@@ -2862,6 +3367,9 @@ static void press_canvas(struct app *a, uint32_t time_ms)
     if (makes && !can_draw(a))
         return;
     switch (a->tool) {
+    case T_PICK:
+        pick_style(a, shift);
+        break;
     case T_HAND:
         begin_drag(a, D_PAN);
         break;
@@ -2918,6 +3426,7 @@ static void press_canvas(struct app *a, uint32_t time_ms)
         if (node_hit(a, a->px, a->py, &which)) {
             if (which < 0 && dbl) {
                 remember(a);
+                a->doc->obj[a->no]->rr.on = false;
                 vd_toggle_smooth(&a->doc->obj[a->no]->sub[a->ns], a->nn);
                 break;
             }
@@ -2928,8 +3437,9 @@ static void press_canvas(struct app *a, uint32_t time_ms)
         int i = object_at(a, a->px, a->py);
         int s, seg;
         double t;
-        if (dbl && i >= 0 && a->doc->obj[i]->sel && !a->doc->obj[i]->text && vd_nearest(a->doc->obj[i], dx_(a, a->px), dy_(a, a->py), 6 / a->zoom + a->doc->obj[i]->width / 2, &s, &seg, &t)) {
+        if (dbl && i >= 0 && a->doc->obj[i]->sel && !a->doc->obj[i]->text && !a->doc->obj[i]->img && vd_nearest(a->doc->obj[i], dx_(a, a->px), dy_(a, a->py), 6 / a->zoom + a->doc->obj[i]->width / 2, &s, &seg, &t)) {
             remember(a);
+            a->doc->obj[i]->rr.on = false;
             int n = vd_split(&a->doc->obj[i]->sub[s], seg, t);
             if (n >= 0) {
                 a->no = i;
@@ -3051,7 +3561,7 @@ static void drag_shape(struct app *a)
     }
     if (w * a->zoom < 3 || h * a->zoom < 3)
         return;
-    a->shape = a->tool == T_RECT ? vd_rect(x, y, w, h, 0) : vd_ellipse(x + w / 2, y + h / 2, w / 2, h / 2);
+    a->shape = a->tool == T_RECT ? vd_rrect_make(x, y, w, h, a->corner) : vd_ellipse(x + w / 2, y + h / 2, w / 2, h / 2);
     if (a->shape)
         style_new(a, a->shape, false);
 }
@@ -3072,6 +3582,8 @@ static void apply_to_selection(struct app *a, struct vd_mat m)
     }
 }
 
+static void corner_drag(struct app *a);
+
 static void motion_canvas(struct app *a)
 {
     if (a->drag == D_NONE) {
@@ -3082,7 +3594,20 @@ static void motion_canvas(struct app *a)
     if (hypot(a->px - a->sx, a->py - a->sy) > 3)
         a->moved = true;
     bool shift = a->win.mods & LM_MOD_SHIFT, ctrl = a->win.mods & LM_MOD_CTRL;
+    a->snapx = a->snapy = NAN;
     switch (a->drag) {
+    case D_GUIDE: {
+        if (!a->moved || a->guide >= a->doc->nguide)
+            break;
+        changing(a);
+        bool v = a->doc->guide[a->guide].vertical;
+        struct vd_pt p = page_point(a, a->px, a->py);
+        a->doc->guide[a->guide].at = v ? p.x : p.y;
+        break;
+    }
+    case D_CORNER:
+        corner_drag(a);
+        break;
     case D_PAN:
         a->panx += a->px - a->lx;
         a->pany += a->py - a->ly;
@@ -3104,6 +3629,12 @@ static void motion_canvas(struct app *a)
                 dx = round((a->sbox.x0 + dx) / g) * g - a->sbox.x0;
             if (dy != 0)
                 dy = round((a->sbox.y0 + dy) / g) * g - a->sbox.y0;
+        }
+        if (a->smart) {
+            if (dx != 0 || !shift)
+                catch_move(a, true, a->sbox.x0, a->sbox.x1, &dx);
+            if (dy != 0 || !shift)
+                catch_move(a, false, a->sbox.y0, a->sbox.y1, &dy);
         }
         apply_to_selection(a, (struct vd_mat){ 1, 0, 0, 1, dx, dy });
         break;
@@ -3146,6 +3677,7 @@ static void motion_canvas(struct app *a)
         if (!a->moved || a->no < 0 || a->no >= a->doc->n)
             break;
         changing(a);
+        a->doc->obj[a->no]->rr.on = false;
         struct vd_node *n = &a->doc->obj[a->no]->sub[a->ns].node[a->nn];
         struct vd_pt p = page_point(a, a->px, a->py);
         if (a->drag == D_NODE) {
@@ -3262,7 +3794,17 @@ static void release_canvas(struct app *a)
         return;
     a->drag = D_NONE;
     a->win.redraw = true;
-    if (d == D_BAND && a->moved) {
+    if (d == D_GUIDE && a->guide < a->doc->nguide) {
+        /* let go on the ruler or off the drawing area: the guide goes away (a click on a ruler makes none) */
+        bool v = a->doc->guide[a->guide].vertical, gone = v ? a->px < SIDE + RULER || a->px >= SIDE + canvas_w(a) : a->py < RULER || a->py >= canvas_h(a);
+        if (gone) {
+            changing(a);
+            memmove(&a->doc->guide[a->guide], &a->doc->guide[a->guide + 1], (size_t)(a->doc->nguide - a->guide - 1) * sizeof(a->doc->guide[0]));
+            a->doc->nguide--;
+        } else if (!a->pushed && a->before && a->doc->nguide > a->before->nguide) {
+            changing(a);
+        }
+    } else if (d == D_BAND && a->moved) {
         double x0 = dx_(a, fmin(a->sx, a->px)), x1 = dx_(a, fmax(a->sx, a->px)), y0 = dy_(a, fmin(a->sy, a->py)), y1 = dy_(a, fmax(a->sy, a->py));
         for (int i = 0; i < a->doc->n; i++) {
             struct vd_box b;
@@ -3297,6 +3839,18 @@ static void action(struct app *a, int i)
     case A_EXPORT: open_prompt(a, P_EXPORT); break;
     case A_UNDO: pen_finish(a, false); step_history(a, false); break;
     case A_REDO: pen_finish(a, false); step_history(a, true); break;
+    case A_PLACE: open_prompt(a, P_PLACE); break;
+    case A_RULERS:
+        a->rulers = !a->rulers;
+        strip_y = a->rulers ? RULER + 6 : 6;
+        say(a, a->rulers ? "Drag from a ruler for a guide; drop it back to remove it" : "Rulers off");
+        a->win.redraw = true;
+        break;
+    case A_SMART:
+        a->smart = !a->smart;
+        say(a, a->smart ? "Points catch on objects, guides and the page" : "Catching is off");
+        a->win.redraw = true;
+        break;
     case A_LAYERS:
         a->layers = !a->layers;
         layer_show(a);
@@ -3372,7 +3926,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         int nb;
         card_rect(a, &c, &nb);
         int k = wlcard_button_at(&c, nb, (int)a->px, (int)a->py);
-        bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
+        bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT || a->prompt == P_PLACE;
         int rows = file ? card_rows(a) : 0, x = c.x + WLCARD_PAD, iw = c.w - 2 * WLCARD_PAD;
         if (a->prompt == P_FONT) {
             struct wlsbar sb = font_bar(a, &c);
@@ -3528,7 +4082,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     }
     if (a->layers && button != BTN_LEFT && in(layer_panel(a), a->px, a->py))
         return;
-    if (button == BTN_LEFT && (press_layers(a, args[1].u) || press_strip(a) || press_align(a) || press_grad_strip(a))) {
+    if (button == BTN_LEFT && (press_layers(a, args[1].u) || press_strip(a) || press_align(a) || press_grad_strip(a) || press_corners(a))) {
         w->redraw = true;
         return;
     }
@@ -3592,7 +4146,7 @@ static void menu_event(struct wlwin *w, int index)
 
 static void card_key(struct app *a, uint32_t ks)
 {
-    bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
+    bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT || a->prompt == P_PLACE;
     if (a->prompt == P_HELP) {
         struct wlcard c;
         int nb;
@@ -3694,6 +4248,14 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             to_path(a);
             return;
         }
+        if (c == '[' || c == ']') {
+            turn(a, c == '[' ? TR_LEFT : TR_RIGHT);
+            return;
+        }
+        if (shift && (c == 'f' || c == 'j')) {
+            turn(a, c == 'f' ? TR_ACROSS : TR_DOWN);
+            return;
+        }
         static const char ops[] = "udix";               /* VB_UNION .. VB_EXCLUDE */
         const char *op = shift && c ? strchr(ops, c) : NULL;
         if (op) {
@@ -3713,6 +4275,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         case 'o': action(a, A_OPEN); break;
         case 's': action(a, shift ? A_SAVEAS : A_SAVE); break;
         case 'e': action(a, A_EXPORT); break;
+        case 'i': action(a, A_PLACE); break;
+        case 'r': action(a, A_RULERS); break;
         case 'q': leave(a, AF_QUIT); break;
         case 'c': copy_selected(a); break;
         case 'x': copy_selected(a); delete_selected(a); break;
@@ -3750,6 +4314,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         } else if (a->tool == T_NODES && a->no >= 0 && a->no < a->doc->n && a->ns < a->doc->obj[a->no]->nsub && a->nn < a->doc->obj[a->no]->sub[a->ns].n) {
             remember(a);
             struct vd_obj *o = a->doc->obj[a->no];
+            o->rr.on = false;
             vd_node_remove(&o->sub[a->ns], a->nn);
             if (o->sub[a->ns].n < 2) {                  /* nothing left to draw: the piece goes, and an empty object with it */
                 free(o->sub[a->ns].node);
@@ -3803,6 +4368,10 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         action(a, A_LAYERS);
     } else if (c == 'h') {
         set_tool(a, T_HAND);
+    } else if (c == 'i') {
+        set_tool(a, T_PICK);
+    } else if (c == 'n') {
+        action(a, A_SMART);
     } else if (c == '0') {
         fit(a);
     } else if (c == '1') {
@@ -4117,6 +4686,60 @@ static int selftest(void)
         CHECK(r && !skipped && r->obj[0]->ndash == 2 && r->obj[0]->dash[0] == 3 && r->obj[0]->dash[1] == 3);
         vd_doc_free(r);
     }
+    /* a placed picture, a rectangle that keeps its corners, guides: through the SVG and back */
+    {
+        static const uint8_t ppm[] = "P6\n1 1\n255\n\xff\x00\x00";
+        const char *why;
+        CHECK(!vd_image_new(ppm, sizeof(ppm) - 1, &why));            /* only PNG and JPEG */
+        struct vd_doc *g = vd_doc_new(40, 40);
+        uint32_t red = 0xffff0000u;
+        uint8_t *png = NULL;
+        size_t plen = 0;
+        struct vd_obj *box = vd_rect(0, 0, 8, 8, 0);
+        box->fill = red;
+        box->stroke = 0;
+        CHECK(vd_add(g, box));
+        char file[] = "/tmp/draw-selftest-XXXXXX";
+        int fd = mkstemp(file);
+        CHECK(fd >= 0);
+        static struct app tmp_app;
+        tmp_app.doc = g;
+        CHECK(export_png(&tmp_app, file));
+        FILE *f = fopen(file, "rb");
+        CHECK(f && (png = malloc(1 << 16)) && (plen = fread(png, 1, 1 << 16, f)) > 8);
+        fclose(f);
+        close(fd);
+        unlink(file);
+        struct vd_image *im = vd_image_new(png, plen, &why);
+        free(png);
+        CHECK(im && im->w == 40 && im->h == 40);
+        vd_remove(g, 0);
+        CHECK(vd_add(g, vd_image_obj(im, 10, 10, 20, 20)));
+        CHECK(vd_add(g, vd_rrect_make(2, 2, 20, 10, 3)));
+        g->guide[0].vertical = true;
+        g->guide[0].at = 12.5;
+        g->nguide = 1;
+        size_t n = 0;
+        int skipped = 0;
+        char err[64], *text = vd_svg_write(g, &n);
+        struct vd_doc *back = vd_svg_read(text, n, &skipped, err, sizeof(err));
+        CHECK(back && !skipped && back->n == 2 && back->obj[0]->img && back->nguide == 1 && back->guide[0].vertical && back->guide[0].at == 12.5);
+        CHECK(back->obj[1]->rr.on && back->obj[1]->rr.r == 3 && back->obj[1]->rr.w == 20);
+        uint32_t c = 0;
+        CHECK(vd_image_colour(back->obj[0], 11, 11, &c) && c == red);
+        /* stretching leaves the corners round; mirroring twice is where it was */
+        vd_transform(back->obj[1], (struct vd_mat){ 2, 0, 0, 1, 0, 0 });
+        struct vd_box b;
+        CHECK(back->obj[1]->rr.on && back->obj[1]->rr.w == 40 && back->obj[1]->rr.r == 3);
+        vd_transform(back->obj[1], (struct vd_mat){ -1, 0, 0, 1, 50, 0 });
+        vd_transform(back->obj[1], (struct vd_mat){ -1, 0, 0, 1, 50, 0 });
+        CHECK(vd_bounds(back->obj[1], &b) && fabs(b.x0 - 4) < 0.01 && fabs(b.x1 - 44) < 0.01);
+        vd_rrect_radius(back->obj[1], 100);
+        CHECK(back->obj[1]->rr.r == 5);
+        free(text);
+        vd_doc_free(back);
+        vd_doc_free(g);
+    }
     /* the help: every page has its text and fits the card's room for lines */
     {
         static struct wlhelp h;
@@ -4170,6 +4793,8 @@ int main(int argc, char **argv)
     a.edit = -1;
     a.tsize = 32;
     a.gtype = VD_LINEAR;
+    a.smart = true;
+    a.snapx = a.snapy = NAN;
     wlhelp_init(&a.help, HELP, HELP_PAGES);
     a.tfill = 0xff000000u;
     a.hover[0] = a.hover[1] = a.pc_hover = a.pc_down = -1;

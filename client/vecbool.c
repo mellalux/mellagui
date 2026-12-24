@@ -361,6 +361,11 @@ static struct vd_obj *attempt(const struct vd_obj *const *obj, int n, int op, co
         *why = n < 2 ? "Select two shapes or more" : "Too many shapes at once";
         return NULL;
     }
+    for (int i = 0; i < n; i++)
+        if (obj[i]->img) {
+            *why = "A picture cannot be joined or cut";
+            goto done;
+        }
     for (int i = 0; i < n && !w.full; i++) {
         int before = w.nseg;
         for (int k = 0; k < obj[i]->nsub; k++) {
@@ -434,6 +439,7 @@ static struct vd_obj *attempt(const struct vd_obj *const *obj, int n, int op, co
     }
     o = vd_obj_copy(obj[0]);
     if (o) {
+        o->rr.on = false;
         vd_clear_path(o);
         free(o->text);
         o->text = NULL;

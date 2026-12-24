@@ -603,6 +603,55 @@ static void contour(float *acc, int w, int h, const struct pt *p, int n)
         edge(acc, w, h, x, y, sx, sy);
 }
 
+static void walk_contour(const struct pt *p, int n, const struct lm_ttf_path *to)
+{
+    if (n < 2)
+        return;
+    double sx, sy;                                      /* the same start as contour() takes */
+    int first;
+    if (p[0].on) {
+        sx = p[0].x; sy = p[0].y; first = 1;
+    } else if (p[n - 1].on) {
+        sx = p[n - 1].x; sy = p[n - 1].y; first = 0;
+    } else {
+        sx = (p[0].x + p[n - 1].x) / 2; sy = (p[0].y + p[n - 1].y) / 2; first = 0;
+    }
+    double cx = 0, cy = 0;
+    bool ctrl = false;
+    to->move(to->arg, sx, sy);
+    for (int k = 0; k < n; k++) {
+        const struct pt *q = &p[(first + k) % n];
+        if (q->on) {
+            if (ctrl)
+                to->quad(to->arg, cx, cy, q->x, q->y);
+            else
+                to->line(to->arg, q->x, q->y);
+            ctrl = false;
+        } else {
+            if (ctrl)
+                to->quad(to->arg, cx, cy, (cx + q->x) / 2, (cy + q->y) / 2);
+            cx = q->x; cy = q->y;
+            ctrl = true;
+        }
+    }
+    if (ctrl)
+        to->quad(to->arg, cx, cy, sx, sy);
+}
+
+bool lm_ttf_outline(struct lm_ttf *f, int glyph, const struct lm_ttf_path *to)
+{
+    f->npts = 0;
+    const float id[6] = { 1, 0, 0, 1, 0, 0 };
+    if (!load_glyph(f, glyph, id, 0) || f->npts < 2)
+        return false;
+    for (int i = 0, start = 0; i < f->npts; i++)
+        if (f->pts[i].end) {
+            walk_contour(f->pts + start, i - start + 1, to);
+            start = i + 1;
+        }
+    return true;
+}
+
 bool lm_ttf_render(struct lm_ttf *f, int glyph, double sx, double sy, double ox, double baseline,
                    uint8_t *out, int w, int h)
 {

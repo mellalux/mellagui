@@ -1,5 +1,5 @@
 /*
- * mellagui-draw - a vector graphics program: rectangles, ellipses, polygons and stars, straight and Bezier lines, freehand; select, move,
+ * mellagui-draw - a vector graphics program: rectangles, ellipses, polygons and stars, straight and Bezier lines, freehand, text; select, move,
  * resize, turn, edit the nodes; fill and stroke; groups, order, undo; SVG files and PNG export. The drawing itself is client/vecdoc.c.
  *
  * mellagui-draw [--size WxH] [file.svg] | --selftest
@@ -25,9 +25,13 @@
 #include "uikit.h"
 #include "util.h"
 #include "vecdoc.h"
+#include "vectext.h"
 #include "wlcard.h"
+#include "wlclip.h"
 #include "wlpicker.h"
 #include "wlrail.h"
+#include "wlsbar.h"
+#include "wltext.h"
 #include "wlwin.h"
 
 #define BAR_H 60
@@ -40,13 +44,17 @@
 #define BTN_MIDDLE 274
 #define SW_W 22
 #define FILE_MAX (32 * 1024 * 1024)
+#define FONT_ROWS 10
+#define FONT_ROW_H 22
 
-enum tool { T_SELECT, T_NODES, T_PEN, T_PENCIL, T_LINE, T_RECT, T_ELLIPSE, T_POLY, T_HAND, T_N };
+enum tool { T_SELECT, T_NODES, T_PEN, T_PENCIL, T_LINE, T_RECT, T_ELLIPSE, T_POLY, T_TEXT, T_HAND, T_N };
 enum { A_NEW, A_OPEN, A_SAVE, A_SAVEAS, A_EXPORT, A_UNDO, A_REDO, A_HELP, A_N };
-enum prompt { P_NONE, P_NEW, P_OPEN, P_SAVEAS, P_EXPORT, P_OVERWRITE, P_COLOR, P_DISCARD, P_HELP };
+enum prompt { P_NONE, P_NEW, P_OPEN, P_SAVEAS, P_EXPORT, P_OVERWRITE, P_COLOR, P_DISCARD, P_HELP, P_FONT };
 enum drag { D_NONE, D_PAN, D_MOVE, D_SCALE, D_ROTATE, D_BAND, D_NODE, D_HANDLE, D_SHAPE, D_PENCIL, D_PEN };
 enum pending { AF_NONE, AF_NEW, AF_OPEN, AF_QUIT };
 enum { OP_FILL_NONE, OP_STROKE_NONE, OP_FILL_HEX, OP_STROKE_HEX, OP_THIN, OP_THICK, OP_LESS, OP_MORE, OP_ROUND, OP_SNAP, OP_FIT, OP_N };
+/* the strip over the picture for text */
+enum { TB_FONT, TB_SMALLER, TB_SIZE, TB_BIGGER, TB_BOLD, TB_ITALIC, TB_ALIGN, TB_N };
 
 static const uint32_t PALETTE[] = {
     0x000000, 0x555555, 0x999999, 0xcccccc, 0xffffff, 0xe03131, 0xf76707, 0xfab005, 0x74b816, 0x2f9e44,
@@ -89,6 +97,18 @@ struct app {
     struct vd_obj *pen;                     /* the Bezier line being placed */
     struct vd_obj *clip[64];
     int nclip;
+    struct wlclip wclip;
+
+    bool typing, typing_new, pushed_text;   /* letters go into a text (typing_new: the object is not there before the first one) */
+    int edit;                               /* its object, -1 while there is none */
+    size_t caret;
+    struct vd_pt at;                        /* where a new text begins */
+    char family[64];                        /* what new texts are set in */
+    double tsize;
+    bool tbold, titalic;
+    int talign;
+    uint32_t tfill;
+    int ftop, fgrab;                        /* the font card: the first family shown, the scroll bar's hold (-1: none) */
     bool space;
 
     uint32_t *canvas;
@@ -266,6 +286,250 @@ static void step_history(struct app *a, bool redo)
     say(a, redo ? "Redone" : "Undone");
 }
 
+/* ---- text ------------------------------------------------------------------------------------------------------------------- */
+
+/* The text whose settings the strip shows and changes: the one typed into, else the topmost selected one. */
+static const struct vd_text *shown_text(const struct app *a)
+{
+    if (a->typing)
+        return a->edit >= 0 ? a->doc->obj[a->edit]->text : NULL;
+    for (int i = a->doc->n - 1; i >= 0; i--)
+        if (a->doc->obj[i]->sel && a->doc->obj[i]->text)
+            return a->doc->obj[i]->text;
+    return NULL;
+}
+
+static bool text_strip(const struct app *a) { return a->tool == T_TEXT || (a->tool == T_SELECT && shown_text(a)); }
+
+/* Ends the typing: a text with nothing to see goes. */
+static void text_finish(struct app *a)
+{
+    if (!a->typing)
+        return;
+    a->typing = false;
+    a->win.redraw = true;
+    if (a->edit < 0 || a->edit >= a->doc->n)
+        return;
+    if (!a->doc->obj[a->edit]->nsub) {
+        vd_remove(a->doc, a->edit);
+        if (a->typing_new && a->pushed_text && a->nundo) {          /* it never was: nothing to undo */
+            vd_doc_free(a->undo[--a->nundo]);
+            a->change--;
+        }
+    }
+    a->edit = -1;
+}
+
+static void text_begin(struct app *a, int i, double x, double y)
+{
+    text_finish(a);
+    select_none(a);
+    a->tool = T_TEXT;
+    a->typing = true;
+    a->pushed_text = false;
+    a->typing_new = i < 0;
+    a->edit = i;
+    if (i >= 0) {
+        a->doc->obj[i]->sel = true;
+        a->caret = vt_index_at(a->doc->obj[i]->text, dx_(a, x), dy_(a, y));
+    } else {
+        a->at = page_point(a, x, y);
+        a->caret = 0;
+    }
+    say(a, "Type; Enter: new line, Esc: done");
+}
+
+/* Puts `n` bytes in at the caret (n = 0: only takes `del` bytes after it away). */
+static void text_change(struct app *a, const char *in_, size_t n, size_t del)
+{
+    struct vd_obj *o = a->edit >= 0 ? a->doc->obj[a->edit] : NULL;
+    size_t len = o ? strlen(o->text->s) : 0;
+    if (len - del + n >= VD_TEXT_MAX) {
+        say(a, "The text is full");
+        return;
+    }
+    if (!o && !n)
+        return;
+    if (!a->pushed_text) {
+        remember(a);
+        a->pushed_text = true;
+    } else {
+        a->change++;
+    }
+    if (!o) {
+        o = vd_obj_new();
+        struct vd_text *t = o ? calloc(1, sizeof(*t)) : NULL;
+        if (!t) {
+            vd_obj_free(o);
+            return;
+        }
+        o->text = t;
+        snprintf(t->family, sizeof(t->family), "%s", a->family);
+        t->size = a->tsize;
+        t->bold = a->tbold;
+        t->italic = a->titalic;
+        t->align = a->talign;
+        t->m = (struct vd_mat){ 1, 0, 0, 1, a->at.x, a->at.y };
+        o->fill = a->tfill;
+        o->stroke = 0;
+        o->width = a->width;
+        o->opacity = a->opacity;
+        o->sel = true;
+        if (!vd_add(a->doc, o))
+            return;
+        a->edit = a->doc->n - 1;
+    }
+    char *s = o->text->s;
+    memmove(s + a->caret + n, s + a->caret + del, len - a->caret - del + 1);
+    memcpy(s + a->caret, in_, n);
+    a->caret += n;
+    if (!vt_build(o))
+        say(a, "No font to draw the letters with");
+    a->win.redraw = true;
+}
+
+static size_t before_char(const char *s, size_t i)
+{
+    while (i && (s[--i] & 0xc0) == 0x80)
+        ;
+    return i;
+}
+
+static size_t after_char(const char *s, size_t i)
+{
+    if (s[i])
+        i++;
+    while ((s[i] & 0xc0) == 0x80)
+        i++;
+    return i;
+}
+
+/* A key while typing. */
+static void text_key(struct app *a, uint32_t ks)
+{
+    const struct vd_text *t = a->edit >= 0 ? a->doc->obj[a->edit]->text : NULL;
+    const char *s = t ? t->s : "";
+    size_t c = a->caret;
+    char txt[8];
+    a->win.redraw = true;
+    if (ks == LM_KS_Escape) {
+        text_finish(a);
+    } else if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
+        text_change(a, "\n", 1, 0);
+    } else if (ks == LM_KS_BackSpace) {
+        if (c) {
+            a->caret = before_char(s, c);
+            text_change(a, "", 0, c - a->caret);
+        }
+    } else if (ks == LM_KS_Delete) {
+        if (s[c])
+            text_change(a, "", 0, after_char(s, c) - c);
+    } else if (ks == LM_KS_Left) {
+        a->caret = before_char(s, c);
+    } else if (ks == LM_KS_Right) {
+        a->caret = after_char(s, c);
+    } else if (ks == LM_KS_Home) {
+        while (a->caret && s[a->caret - 1] != '\n')
+            a->caret--;
+    } else if (ks == LM_KS_End) {
+        while (s[a->caret] && s[a->caret] != '\n')
+            a->caret++;
+    } else if ((ks == LM_KS_Up || ks == LM_KS_Down) && t) {
+        struct vd_pt top, bot;
+        if (vt_caret(t, c, &top, &bot)) {
+            double step = (ks == LM_KS_Up ? -1.2 : 1.2) * t->size;          /* a line, turned as the text is */
+            a->caret = vt_index_at(t, (top.x + bot.x) / 2 + t->m.c * step, (top.y + bot.y) / 2 + t->m.d * step);
+        }
+    } else {
+        int l = lm_keysym_to_utf8(ks, txt);
+        if (l > 0 && (unsigned char)txt[0] >= 32 && txt[0] != 127)
+            text_change(a, txt, (size_t)l, 0);
+    }
+}
+
+static void text_paste(struct app *a)
+{
+    size_t n = 0;
+    char *t = wltext_paste_text(&a->wclip, &n);                 /* one line, as a field takes it */
+    if (t && n)
+        text_change(a, t, strlen(t), 0);
+    free(t);
+}
+
+enum { TS_FAMILY, TS_SIZE, TS_BOLD, TS_ITALIC, TS_ALIGN };
+
+/* A setting of the strip: for new texts, the one typed into and the selected ones. */
+static void set_text(struct app *a, int what, const char *family, double v)
+{
+    switch (what) {
+    case TS_FAMILY: snprintf(a->family, sizeof(a->family), "%s", family); break;
+    case TS_SIZE: a->tsize = v; break;
+    case TS_BOLD: a->tbold = v != 0; break;
+    case TS_ITALIC: a->titalic = v != 0; break;
+    default: a->talign = (int)v; break;
+    }
+    bool kept = false;
+    for (int i = 0; i < a->doc->n; i++) {
+        struct vd_obj *o = a->doc->obj[i];
+        if (!o->sel || !o->text)
+            continue;
+        if (!kept) {
+            if (a->typing && a->pushed_text) {
+                a->change++;
+            } else {
+                remember(a);
+                a->pushed_text = a->typing;
+            }
+            kept = true;
+        }
+        struct vd_text *t = o->text;
+        switch (what) {
+        case TS_FAMILY: snprintf(t->family, sizeof(t->family), "%s", family); break;
+        case TS_SIZE: t->size = v; break;
+        case TS_BOLD: t->bold = v != 0; break;
+        case TS_ITALIC: t->italic = v != 0; break;
+        default: t->align = (int)v; break;
+        }
+        vt_build(o);
+    }
+    a->win.redraw = true;
+}
+
+/* Text becomes a plain path: its nodes can be moved, its letters no longer typed. */
+static void to_path(struct app *a)
+{
+    text_finish(a);
+    bool kept = false;
+    for (int i = 0; i < a->doc->n; i++) {
+        struct vd_obj *o = a->doc->obj[i];
+        if (!o->sel || !o->text)
+            continue;
+        if (!kept)
+            remember(a);
+        kept = true;
+        o = a->doc->obj[i];
+        free(o->text);
+        o->text = NULL;
+    }
+    say(a, kept ? "The text is a path now" : "Select a text first");
+}
+
+static double size_step(double v, int dir)
+{
+    static const double s_[] = { 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 64, 80, 96, 128, 192, 256, 384, 512 };
+    int n = (int)(sizeof(s_) / sizeof(s_[0]));
+    if (dir > 0) {
+        for (int i = 0; i < n; i++)
+            if (s_[i] > v + 1e-6)
+                return s_[i];
+        return s_[n - 1];
+    }
+    for (int i = n - 1; i >= 0; i--)
+        if (s_[i] < v - 1e-6)
+            return s_[i];
+    return s_[0];
+}
+
 /* ---- changing the objects --------------------------------------------------------------------------------------------------- */
 
 static void delete_selected(struct app *a)
@@ -403,14 +667,24 @@ enum { ST_FILL, ST_STROKE, ST_WIDTH, ST_OPACITY, ST_ROUND };
 static void set_style(struct app *a, int what, uint32_t colour, double v)
 {
     switch (what) {
-    case ST_FILL: a->fill = colour; break;
+    case ST_FILL:
+        if (a->tool == T_TEXT)
+            a->tfill = colour;
+        else
+            a->fill = colour;
+        break;
     case ST_STROKE: a->stroke = colour; break;
     case ST_WIDTH: a->width = v; break;
     case ST_OPACITY: a->opacity = v; break;
     default: a->round = v != 0; break;
     }
     if (nselected(a)) {
-        remember(a);
+        if (a->typing && a->pushed_text) {
+            a->change++;
+        } else {
+            remember(a);
+            a->pushed_text = a->typing;
+        }
         for (int i = 0; i < a->doc->n; i++) {
             struct vd_obj *o = a->doc->obj[i];
             if (!o->sel)
@@ -438,6 +712,10 @@ static void shown_style(const struct app *a, uint32_t *fill, uint32_t *stroke, d
     *width = a->width;
     *opacity = a->opacity;
     *round_ = a->round;
+    if (a->tool == T_TEXT) {
+        *fill = a->tfill;
+        *stroke = 0;
+    }
     for (int i = a->doc->n - 1; i >= 0; i--) {
         const struct vd_obj *o = a->doc->obj[i];
         if (!o->sel)
@@ -498,6 +776,7 @@ static void take(struct app *a, struct vd_obj *o)
 static void pen_finish(struct app *a, bool closed)
 {
     struct vd_obj *o = a->pen;
+    text_finish(a);                                 /* (whatever is half made ends here) */
     if (!o)
         return;
     a->pen = NULL;
@@ -519,7 +798,7 @@ static void set_tool(struct app *a, enum tool t)
     static const char *const hints[T_N] = {
         "Click selects (Shift adds), drag moves", "Drag nodes; double click adds or changes one", "Click corners, drag curves; Enter ends",
         "Draw by dragging", "Drag a line (Shift: 45 degrees)", "Shift: square, Ctrl: from the middle", "Shift: circle, Ctrl: from the middle",
-        "[ ] corners, * star", "Drag to move the view" };
+        "[ ] corners, * star", "Click a place or a text, then type", "Drag to move the view" };
     say(a, "%s", hints[t]);
 }
 
@@ -695,8 +974,15 @@ static bool svg_name(const char *n)
 
 static void open_prompt(struct app *a, enum prompt p)
 {
-    pen_finish(a, false);
+    if (p != P_FONT)
+        pen_finish(a, false);
     a->prompt = p;
+    a->fgrab = -1;
+    if (p == P_FONT) {
+        const struct vd_text *t = shown_text(a);
+        int i = vt_find(t ? t->family : a->family);
+        a->ftop = LM_CLAMP((i < 0 ? 0 : i) - FONT_ROWS / 2, 0, LM_MAX(vt_families() - FONT_ROWS, 0));
+    }
     a->pc_hover = a->pc_down = -1;
     a->fsel = 0;
     if (p == P_NEW) {
@@ -761,7 +1047,8 @@ static int card_rows(const struct app *a) { return wlpicker_fit(a->win.bh, 130);
 
 static const char *const HELP_LINES[] = {
     "Tools: V select, A nodes, P pen, B pencil, L line,",
-    "R rectangle, E ellipse, G polygon / star, H hand.",
+    "R rectangle, E ellipse, G polygon / star, T text, H hand.",
+    "Ctrl+Shift+P turns a text into a path (nodes).",
     "Wheel zooms, middle button or Space drags the view,",
     "0 fits the page, 1 shows it 100 %, # snaps to the grid.",
     "Colours: left click fills, right click strokes.",
@@ -772,12 +1059,25 @@ static const char *const HELP_LINES[] = {
     "Ctrl+Z / Y undo and redo, Ctrl+S saves (SVG).",
 };
 
+static int font_rows(const struct app *a) { return LM_CLAMP((a->win.bh - 130) / FONT_ROW_H, 3, FONT_ROWS); }
+
+static struct wlsbar font_bar(const struct app *a, const struct wlcard *c)
+{
+    return (struct wlsbar){ c->x + c->w - WLCARD_PAD - wlsbar_w(), c->y + 40, wlsbar_w(), font_rows(a) * FONT_ROW_H, vt_families(), font_rows(a), a->ftop };
+}
+
+static void font_scroll(struct app *a, int by)
+{
+    a->ftop = LM_CLAMP(a->ftop + by, 0, LM_MAX(vt_families() - font_rows(a), 0));
+    a->win.redraw = true;
+}
+
 static void card_rect(const struct app *a, struct wlcard *c, int *nb)
 {
     bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
-    *nb = a->prompt == P_HELP ? 1 : a->prompt == P_DISCARD ? 3 : 2;
+    *nb = a->prompt == P_HELP || a->prompt == P_FONT ? 1 : a->prompt == P_DISCARD ? 3 : 2;
     c->w = LM_MIN(file ? 480 : 440, a->win.bw - 16);
-    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 290 : 140, a->win.bh - 16);
+    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 310 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
 
@@ -804,7 +1104,7 @@ static void paint_card(struct app *a)
     struct wlcard c;
     int nb;
     card_rect(a, &c, &nb);
-    static const char *const titles[] = { "", "New drawing", "Open", "Save as", "Export a PNG picture", "Replace the file?", "Colour", "Unsaved drawing", "How to draw" };
+    static const char *const titles[] = { "", "New drawing", "Open", "Save as", "Export a PNG picture", "Replace the file?", "Colour", "Unsaved drawing", "How to draw", "Font" };
     wlcard_frame(w, &c, c.w, c.h, a->prompt == P_COLOR ? (a->color_stroke ? "Stroke colour" : "Fill colour") : titles[a->prompt],
                  lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     const char *labels[3] = { "Cancel", "OK", "" };
@@ -834,6 +1134,22 @@ static void paint_card(struct app *a)
         labels[1] = "Discard";
         labels[2] = "Save";
         wlwin_text(w, x, c.y + 48, "The drawing has changes that are not saved.", 1, lm_theme.text, iw);
+    } else if (a->prompt == P_FONT) {
+        cols[0] = lm_theme.btn_grey;
+        struct wlsbar sb = font_bar(a, &c);
+        int rw = iw - (wlsbar_on(&sb) ? wlsbar_w() + 4 : 0);
+        const struct vd_text *t = shown_text(a);
+        for (int i = 0; i < sb.vis && a->ftop + i < vt_families(); i++) {
+            const char *name = vt_family(a->ftop + i);
+            struct { int x, y; } r = { x, c.y + 40 + i * FONT_ROW_H };
+            bool on = !strcasecmp(name, t ? t->family : a->family), over_ = a->px >= x && a->px < x + rw && a->py >= r.y && a->py < r.y + FONT_ROW_H;
+            if (on || over_)
+                wlwin_round_fill(w, r.x, r.y, rw, FONT_ROW_H, 10, on ? lm_theme.btn_blue : lm_theme.button_hover);
+            wlwin_text(w, r.x + 8, r.y + (FONT_ROW_H - LM_FONT_H) / 2, name, 1, on ? lm_theme.on_colour : lm_theme.text, rw - 16);
+        }
+        if (!vt_families())
+            wlwin_text(w, x, c.y + 48, "No TrueType fonts were found.", 1, lm_theme.text, iw);
+        wlsbar_paint(w, &sb, a->fgrab >= 0);
     } else {
         labels[0] = "Close";
         cols[0] = lm_theme.btn_blue;
@@ -848,7 +1164,7 @@ static void card_accept(struct app *a, int which)
     enum prompt p = a->prompt;
     char path[PATH_MAX];
     a->win.redraw = true;
-    if (which == 0 || p == P_HELP) {
+    if (which == 0 || p == P_HELP || p == P_FONT) {
         a->prompt = P_NONE;
         a->quit_after = false;
         a->after = AF_NONE;
@@ -1006,6 +1322,61 @@ static void paint_bar(struct app *a)
         wlwin_text(w, 516, w->bh - BAR_H + 35, a->msg, 1, 0xfff3bfu, w->bw - 524);
 }
 
+/* ---- the text strip --------------------------------------------------------------------------------------------------------- */
+
+static struct rect tb_rect(int i)
+{
+    static const int x[TB_N] = { 0, 188, 216, 278, 312, 344, 380 }, w[TB_N] = { 182, 26, 60, 26, 28, 28, 72 };
+    return (struct rect){ SIDE + 8 + x[i], 6, w[i], 26 };
+}
+
+static void paint_strip(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    if (!text_strip(a))
+        return;
+    const struct vd_text *t = shown_text(a);
+    struct rect first = tb_rect(TB_FONT), last = tb_rect(TB_ALIGN);
+    wlwin_round_fill(w, first.x - 4, first.y - 4, last.x + last.w - first.x + 8, first.h + 8, 12, lm_theme.bar);
+    char size[24];
+    snprintf(size, sizeof(size), "%g px", t ? t->size : a->tsize);
+    const char *family = t ? t->family : a->family;
+    int al = t ? t->align : a->talign;
+    small_button(w, tb_rect(TB_FONT), family, false);
+    small_button(w, tb_rect(TB_SMALLER), "-", false);
+    small_button(w, tb_rect(TB_SIZE), size, false);
+    small_button(w, tb_rect(TB_BIGGER), "+", false);
+    small_button(w, tb_rect(TB_BOLD), "B", t ? t->bold : a->tbold);
+    small_button(w, tb_rect(TB_ITALIC), "I", t ? t->italic : a->titalic);
+    small_button(w, tb_rect(TB_ALIGN), al == 1 ? "Centre" : al == 2 ? "Right" : "Left", false);
+}
+
+static bool press_strip(struct app *a)
+{
+    if (!text_strip(a))
+        return false;
+    const struct vd_text *t = shown_text(a);
+    double size = t ? t->size : a->tsize;
+    int al = t ? t->align : a->talign;
+    bool bold = t ? t->bold : a->tbold, italic = t ? t->italic : a->titalic;
+    for (int i = 0; i < TB_N; i++) {
+        if (!in(tb_rect(i), a->px, a->py))
+            continue;
+        if (i == TB_FONT)
+            open_prompt(a, P_FONT);
+        else if (i == TB_SMALLER || i == TB_BIGGER)
+            set_text(a, TS_SIZE, NULL, size_step(size, i == TB_BIGGER ? 1 : -1));
+        else if (i == TB_BOLD)
+            set_text(a, TS_BOLD, NULL, !bold);
+        else if (i == TB_ITALIC)
+            set_text(a, TS_ITALIC, NULL, !italic);
+        else if (i == TB_ALIGN)
+            set_text(a, TS_ALIGN, NULL, (al + 1) % 3);
+        return true;
+    }
+    return false;
+}
+
 /* ---- the canvas ------------------------------------------------------------------------------------------------------------- */
 
 struct view {
@@ -1158,6 +1529,14 @@ static void paint_canvas(struct app *a)
             ov_line(&v, bx(&v, a->ink[i - 1].x), by(&v, a->ink[i - 1].y), bx(&v, a->ink[i].x), by(&v, a->ink[i].y), a->stroke >> 24 ? a->stroke : 0xff000000u,
                     a->width * a->zoom);
 
+    if (a->typing) {
+        struct vd_pt top = { a->at.x, a->at.y - a->tsize * 0.93 }, bot = { a->at.x, a->at.y + a->tsize * 0.24 };
+        if (a->edit >= 0)
+            vt_caret(a->doc->obj[a->edit]->text, a->caret, &top, &bot);
+        ov_line(&v, bx(&v, top.x), by(&v, top.y), bx(&v, bot.x), by(&v, bot.y), 0xffffffffu, 3);
+        ov_line(&v, bx(&v, top.x), by(&v, top.y), bx(&v, bot.x), by(&v, bot.y), 0xff2f7de1u, 1.5);
+    }
+
     if (a->pen) {
         struct vd_sub *s = &a->pen->sub[0];
         ov_outline(&v, a->pen);
@@ -1174,7 +1553,7 @@ static void paint_canvas(struct app *a)
         ov_nodes(&v, a->pen, -1, -1);
     } else if (a->tool == T_NODES) {
         for (int i = 0; i < a->doc->n; i++)
-            if (a->doc->obj[i]->sel) {
+            if (a->doc->obj[i]->sel && !a->doc->obj[i]->text) {
                 ov_outline(&v, a->doc->obj[i]);
                 ov_nodes(&v, a->doc->obj[i], i == a->no ? a->ns : -1, i == a->no ? a->nn : -1);
             }
@@ -1267,6 +1646,16 @@ static void ic_poly(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
         wlrail_line(w, cx + at[i][0], cy + at[i][1], cx + at[i + 1][0], cy + at[i + 1][1], 2, c);
 }
 
+static void ic_text(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    (void)bg;
+    wlwin_fill(w, cx - 7, cy - 7, 14, 3, c);
+    wlwin_fill(w, cx - 7, cy - 7, 2, 5, c);
+    wlwin_fill(w, cx + 5, cy - 7, 2, 5, c);
+    wlwin_fill(w, cx - 1, cy - 6, 3, 13, c);
+    wlwin_fill(w, cx - 4, cy + 6, 9, 2, c);
+}
+
 static void ic_hand(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     (void)bg;
@@ -1279,9 +1668,9 @@ static void ic_hand(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 static void rails(const struct app *a, struct wlrail L[2])
 {
     static const char *const tool_tips[T_N] = { "Select  V", "Edit nodes  A", "Pen (curves)  P", "Pencil  B", "Line  L", "Rectangle  R", "Ellipse  E",
-                                                "Polygon, star  G", "Move the view  H" };
+                                                "Polygon, star  G", "Text  T", "Move the view  H" };
     static void (*const tool_icons[T_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_select, ic_nodes, ic_pen, ic_pencil, ic_line, ic_rect,
-                                                                                         ic_ellipse, ic_poly, ic_hand };
+                                                                                         ic_ellipse, ic_poly, ic_text, ic_hand };
     static const char *const act_tips[A_N] = { "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Save as  Ctrl+Shift+S", "Export PNG  Ctrl+E", "Undo  Ctrl+Z",
                                                "Redo  Ctrl+Y", "Help  F1" };
     static void (*const act_icons[A_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_saveas,
@@ -1312,9 +1701,9 @@ static void write_dump(struct app *a)
     FILE *f = fopen(tmp, "w");
     if (!f)
         return;
-    fprintf(f, "state tool=%d objs=%d selected=%d undo=%d redo=%d unsaved=%d prompt=%d zoom=%d panx=%d pany=%d w=%d h=%d pen=%d lost=%d\n", a->tool, a->doc->n,
+    fprintf(f, "state tool=%d objs=%d selected=%d undo=%d redo=%d unsaved=%d prompt=%d zoom=%d panx=%d pany=%d w=%d h=%d pen=%d lost=%d typing=%d\n", a->tool, a->doc->n,
             nselected(a), a->nundo, a->nredo, unsaved(a), a->prompt, (int)(a->zoom * 1000 + 0.5), (int)floor(a->panx + 0.5), (int)floor(a->pany + 0.5), a->doc->w,
-            a->doc->h, a->pen ? a->pen->sub[0].n : 0, a->lost);
+            a->doc->h, a->pen ? a->pen->sub[0].n : 0, a->lost, a->typing);
     for (int i = 0; i < a->doc->n; i++) {
         const struct vd_obj *o = a->doc->obj[i];
         struct vd_box b = { 0 };
@@ -1327,6 +1716,15 @@ static void write_dump(struct app *a)
         vd_color_text(o->stroke, sc, sizeof(sc));
         fprintf(f, "obj %d %d %d %d %d nodes=%d sel=%d group=%d fill=%s stroke=%s width=%g\n", i, (int)floor(b.x0 + 0.5), (int)floor(b.y0 + 0.5),
                 (int)floor(b.x1 + 0.5), (int)floor(b.y1 + 0.5), nodes, o->sel, o->group, fc, sc, o->width);
+        if (o->text) {
+            fprintf(f, "text%d ", i);
+            for (const char *t = o->text->s; *t; t++)
+                if (*t == '\n')
+                    fputs("\\n", f);
+                else
+                    fputc(*t, f);
+            fprintf(f, "\nfont%d %g %d %d %d %s\n", i, o->text->size, o->text->bold, o->text->italic, o->text->align, o->text->family);
+        }
     }
     fprintf(f, "path %s\n", a->path);
     fprintf(f, "msg %s\n", a->msg);
@@ -1354,6 +1752,7 @@ static void paint(struct wlwin *w)
     }
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
     paint_canvas(a);
+    paint_strip(a);
     paint_bar(a);
     struct wlrail L[2];
     rails(a, L);
@@ -1372,7 +1771,7 @@ static bool node_hit(struct app *a, double x, double y, int *which)
     /* handles first (they can lie on the node), of the selected objects, top first */
     for (int i = a->doc->n - 1; i >= 0; i--) {
         struct vd_obj *o = a->doc->obj[i];
-        if (!o->sel)
+        if (!o->sel || o->text)
             continue;
         for (int pass = 0; pass < 2; pass++)
             for (int s = 0; s < o->nsub; s++)
@@ -1445,6 +1844,10 @@ static void press_canvas(struct app *a, uint32_t time_ms)
             begin_drag(a, D_BAND);
             break;
         }
+        if (dbl && a->doc->obj[i]->text) {
+            text_begin(a, i, a->px, a->py);
+            break;
+        }
         if (shift) {
             select_obj(a, i, !a->doc->obj[i]->sel);
             break;
@@ -1471,7 +1874,7 @@ static void press_canvas(struct app *a, uint32_t time_ms)
         int i = object_at(a, a->px, a->py);
         int s, seg;
         double t;
-        if (dbl && i >= 0 && a->doc->obj[i]->sel && vd_nearest(a->doc->obj[i], dx_(a, a->px), dy_(a, a->py), 6 / a->zoom + a->doc->obj[i]->width / 2, &s, &seg, &t)) {
+        if (dbl && i >= 0 && a->doc->obj[i]->sel && !a->doc->obj[i]->text && vd_nearest(a->doc->obj[i], dx_(a, a->px), dy_(a, a->py), 6 / a->zoom + a->doc->obj[i]->width / 2, &s, &seg, &t)) {
             remember(a);
             int n = vd_split(&a->doc->obj[i]->sub[s], seg, t);
             if (n >= 0) {
@@ -1486,6 +1889,8 @@ static void press_canvas(struct app *a, uint32_t time_ms)
             select_none(a);
         if (i >= 0)
             a->doc->obj[i]->sel = true;             /* (one object of a group can be reshaped by itself) */
+        if (i >= 0 && a->doc->obj[i]->text)
+            say(a, "Ctrl+Shift+P turns a text into a path");
         break;
     }
     case T_PEN: {
@@ -1509,6 +1914,19 @@ static void press_canvas(struct app *a, uint32_t time_ms)
         }
         vd_node_add(s, p.x, p.y);
         begin_drag(a, D_PEN);
+        break;
+    }
+    case T_TEXT: {
+        int i = object_at(a, a->px, a->py);
+        if (i >= 0 && a->doc->obj[i]->text && a->typing && i == a->edit) {
+            a->caret = vt_index_at(a->doc->obj[i]->text, dx_(a, a->px), dy_(a, a->py));
+            break;
+        }
+        struct vd_obj *o = i >= 0 && a->doc->obj[i]->text ? a->doc->obj[i] : NULL;
+        text_finish(a);                             /* (an empty one going away moves the others down) */
+        for (i = a->doc->n - 1; i >= 0 && a->doc->obj[i] != o; i--)
+            ;
+        text_begin(a, o ? i : -1, a->px, a->py);
         break;
     }
     case T_PENCIL:
@@ -1834,6 +2252,38 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         int k = wlcard_button_at(&c, nb, (int)a->px, (int)a->py);
         bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
         int rows = file ? card_rows(a) : 0, x = c.x + WLCARD_PAD, iw = c.w - 2 * WLCARD_PAD;
+        if (a->prompt == P_FONT) {
+            struct wlsbar sb = font_bar(a, &c);
+            bool down = op == LM_WL_POINTER_EVT_BUTTON && args[2].u == BTN_LEFT && args[3].u == 1;
+            if (op == LM_WL_POINTER_EVT_AXIS) {
+                font_scroll(a, lm_fixed_to_double(args[2].f) > 0 ? 3 : -3);
+                return;
+            }
+            if (op == LM_WL_POINTER_EVT_MOTION && a->fgrab >= 0) {
+                a->ftop = wlsbar_drag(&sb, a->py, a->fgrab);
+                w->redraw = true;
+                return;
+            }
+            if (op == LM_WL_POINTER_EVT_MOTION)
+                w->redraw = true;
+            if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u != 1)
+                a->fgrab = -1;
+            if (down) {
+                int top = a->ftop, grab = 0, how = wlsbar_press(&sb, a->px, a->py, &top, &grab);
+                if (how) {
+                    a->fgrab = how == 1 ? grab : -1;
+                    a->ftop = top;
+                    w->redraw = true;
+                    return;
+                }
+                int row = a->py >= c.y + 40 && a->px >= x && a->px < x + iw ? (int)(a->py - c.y - 40) / FONT_ROW_H : -1;
+                if (row >= 0 && row < sb.vis && a->ftop + row < vt_families()) {
+                    a->prompt = P_NONE;
+                    set_text(a, TS_FAMILY, vt_family(a->ftop + row), 0);
+                    return;
+                }
+            }
+        }
         if (op == LM_WL_POINTER_EVT_AXIS && file) {
             wlpicker_wheel(&a->pk, lm_fixed_to_double(args[2].f) > 0 ? 1 : -1);
             w->redraw = true;
@@ -1896,6 +2346,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     if (op != LM_WL_POINTER_EVT_BUTTON)
         return;
     uint32_t button = args[2].u;
+    a->wclip.serial = a->wclip.ptr_serial = args[0].u;
     if (args[3].u != 1) {
         wlrail_release(&a->an[0]);
         wlrail_release(&a->an[1]);
@@ -1920,6 +2371,10 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             return;
         }
     }
+    if (button == BTN_LEFT && press_strip(a)) {
+        w->redraw = true;
+        return;
+    }
     if (press_bar(a, button) || !on_canvas(a, a->px, a->py))
         return;
     if (button == BTN_MIDDLE || (button == BTN_LEFT && a->space)) {
@@ -1927,6 +2382,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     } else if (button == BTN_LEFT) {
         press_canvas(a, args[1].u);
     } else if (button == BTN_RIGHT) {
+        text_finish(a);
         if (a->pen) {
             pen_finish(a, false);
         } else {
@@ -1936,7 +2392,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 select_obj(a, i, true);
             }
             if (i >= 0)
-                wlwin_menu(w, "Copy\nPaste\nDuplicate\nDelete\nBring to front\nSend to back\nGroup\nUngroup");
+                wlwin_menu(w, "Copy\nPaste\nDuplicate\nDelete\nBring to front\nSend to back\nGroup\nUngroup\nText to path");
         }
         w->redraw = true;
     }
@@ -1968,6 +2424,7 @@ static void menu_event(struct wlwin *w, int index)
     case 5: reorder(a, -2); break;
     case 6: group(a, true); break;
     case 7: group(a, false); break;
+    case 8: to_path(a); break;
     default: break;
     }
     w->redraw = true;
@@ -2023,8 +2480,9 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (op != LM_WL_KEYBOARD_EVT_KEY)
         return;
     uint32_t ks = lm_keymap_keysym(args[2].u, w->mods);
+    a->wclip.serial = args[0].u;
     if (ks == ' ')
-        a->space = args[3].u != 0;
+        a->space = args[3].u != 0 && !a->typing;
     if (args[3].u == 0)
         return;
     w->redraw = true;
@@ -2043,6 +2501,25 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             c = (char)(ks + 32);
         else if (ks >= 'a' && ks <= 'z')
             c = (char)ks;
+    }
+    if (a->typing && ks != LM_KS_F1) {
+        if (ctrl && c == 'v') {
+            text_paste(a);
+            return;
+        }
+        if (!ctrl) {
+            text_key(a, ks);
+            return;
+        }
+        if (!c)
+            return;                                     /* (Ctrl itself going down) */
+        text_finish(a);
+    }
+    if (ctrl) {
+        if (c == 'p' && shift) {
+            to_path(a);
+            return;
+        }
         switch (c) {
         case 'z': action(a, shift ? A_REDO : A_UNDO); break;
         case 'y': action(a, A_REDO); break;
@@ -2132,6 +2609,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         set_tool(a, T_ELLIPSE);
     } else if (c == 'g') {
         set_tool(a, T_POLY);
+    } else if (c == 't') {
+        set_tool(a, T_TEXT);
     } else if (c == 'h') {
         set_tool(a, T_HAND);
     } else if (c == '0') {
@@ -2171,6 +2650,12 @@ static bool close_event(struct wlwin *w)
     leave(a, AF_QUIT);
     w->redraw = true;
     return !w->running;
+}
+
+static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t version)
+{
+    struct app *a = w->data;
+    wlclip_global(&a->wclip, w, name, iface, version);
 }
 
 /* ---- the self test ---------------------------------------------------------------------------------------------------------- */
@@ -2232,7 +2717,7 @@ static int selftest(void)
     free(s2);
 
     static const char other[] = "<?xml version=\"1.0\"?><!-- x --><svg viewBox=\"0 0 10 10\" width=\"100\" height=\"100\"><g transform=\"translate(1,2)\" fill=\"red\">"
-                                "<rect width=\"2\" height=\"2\"/><path d=\"m0 0h4v4a2 2 0 01-2 2q-1 0-2-2t0-4z\" style=\"fill:#00f\"/></g><text x=\"1\">hi</text></svg>";
+                                "<rect width=\"2\" height=\"2\"/><path d=\"m0 0h4v4a2 2 0 01-2 2q-1 0-2-2t0-4z\" style=\"fill:#00f\"/></g><image x=\"1\"/></svg>";
     r = vd_svg_read(other, sizeof(other) - 1, &skipped, err, sizeof(err));
     CHECK(r && r->n == 2 && skipped == 1 && r->w == 100);
     struct vd_box b;
@@ -2254,6 +2739,35 @@ static int selftest(void)
     CHECK(f && f->sub[0].n == 3 && !f->sub[0].closed);
     vd_obj_free(f);
     vd_doc_free(d);
+
+    /* text: letters have outlines, the file keeps what was typed, a turn is kept too */
+    if (vt_families()) {
+        d = vd_doc_new(200, 100);
+        struct vd_obj *t = vd_obj_new();
+        t->text = calloc(1, sizeof(*t->text));
+        snprintf(t->text->s, sizeof(t->text->s), "A<b> & \"c\"\nÕö");
+        snprintf(t->text->family, sizeof(t->text->family), "%s", vt_family(vt_default()));
+        t->text->size = 24;
+        t->text->m = (struct vd_mat){ 1, 0, 0, 1, 10, 30 };
+        t->fill = 0xff000000u;
+        t->stroke = 0;
+        CHECK(vt_build(t) && t->nsub > 6 && vd_bounds(t, &b1) && b1.x0 >= 9 && b1.y0 > 5 && b1.y1 > 40);
+        vd_transform(t, (struct vd_mat){ 1, 0, 0, 1, 5, 0 });
+        CHECK(t->text->m.e == 15 && vd_bounds(t, &b2) && fabs(b2.x0 - b1.x0 - 5) < 0.01);
+        CHECK(vt_index_at(t->text, 15, 25) == 0);
+        vd_add(d, t);
+        s1 = vd_svg_write(d, &n1);
+        r = vd_svg_read(s1, n1, &skipped, err, sizeof(err));
+        CHECK(r && !skipped && r->n == 1 && r->obj[0]->text && !strcmp(r->obj[0]->text->s, t->text->s) && r->obj[0]->text->m.e == 15);
+        CHECK(vt_build(r->obj[0]) && vd_bounds(r->obj[0], &b1) && fabs(b1.x0 - b2.x0) < 0.01 && fabs(b1.y1 - b2.y1) < 0.01);
+        vd_doc_free(r);
+        free(s1);
+        static const char typed[] = "<svg width=\"100\" height=\"50\"><text x=\"5\" y=\"20\" font-size=\"12\">one <tspan>two</tspan></text></svg>";
+        r = vd_svg_read(typed, sizeof(typed) - 1, &skipped, err, sizeof(err));
+        CHECK(r && r->n == 1 && skipped == 1 && r->obj[0]->text && !strcmp(r->obj[0]->text->s, "one two"));
+        vd_doc_free(r);
+        vd_doc_free(d);
+    }
     puts("selftest ok");
     return 0;
 }
@@ -2294,15 +2808,21 @@ int main(int argc, char **argv)
     a.zoom = 1;
     a.tool = T_RECT;
     a.no = -1;
+    a.edit = -1;
+    a.tsize = 32;
+    a.tfill = 0xff000000u;
     a.hover[0] = a.hover[1] = a.pc_hover = a.pc_down = -1;
     wlrail_init(&a.an[0]);
     wlrail_init(&a.an[1]);
     wlpicker_init(&a.pk, svg_name);
-    static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event, .menu = menu_event };
+    if (vt_default() >= 0)
+        snprintf(a.family, sizeof(a.family), "%s", vt_family(vt_default()));
+    static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event, .menu = menu_event, .global = global_event };
     if (wlwin_connect(&a.win, "mellagui-draw", &ops, &a) < 0)
         return 1;
     if (wlwin_open(&a.win, "Draw", "mellagui.draw", win_w, win_h, 760, 440) < 0)
         return 1;
+    wlclip_attach(&a.wclip, &a.win);
     say(&a, "F1: help");
     if (file) {
         char full[PATH_MAX];

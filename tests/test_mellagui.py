@@ -24605,6 +24605,36 @@ class TestDraw(DumpedGame, Base):
         ctl.tap(DEL)
         self.wait(lambda s: s['state']['objs'] == 1)
 
+    def test_text_is_typed_changed_and_saved(self):
+        T, H, I, BACK, ENTER, ESC, CTRL, Z, S, V = 20, 35, 23, 14, 28, 1, 29, 44, 31, 47
+        path = os.path.join(tmp, 'text-%d.svg' % int(time.time() * 1000))
+        self.launch('draw', [path])
+        st = self.wait(lambda s: s['state']['objs'] == 0)
+        ctl.tap(T)
+        self.wait(lambda s: s['state']['tool'] == 8)
+        ctl.click(*self.at(st, 100, 200))
+        self.wait(lambda s: s['state']['typing'] == 1 and s['state']['objs'] == 0)
+        for k in (H, I, V):                                       # a tool's letter is a letter while typing
+            ctl.tap(k)
+        self.wait(lambda s: s['text0'] == 'hiv')
+        ctl.tap(BACK)
+        ctl.tap(ENTER)
+        ctl.tap(H)
+        ctl.tap(ESC)
+        st = self.wait(lambda s: s['text0'] == 'hi\\nh' and s['state']['typing'] == 0 and s['state']['objs'] == 1)
+        box = st['obj'][0]['box']
+        self.assertTrue(95 <= box[0] <= 110 and box[1] < 200 < box[3], box)
+        ctl.key(CTRL, True)
+        ctl.tap(S)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['state']['unsaved'] == 0)
+        with open(path) as f:
+            self.assertIn('data-text="hi&#10;h"', f.read())
+        ctl.key(CTRL, True)
+        ctl.tap(Z)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['state']['objs'] == 0)
+
     def test_the_pen_makes_a_closed_shape(self):
         P = 25
         self.launch('draw', [])

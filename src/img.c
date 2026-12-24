@@ -1650,10 +1650,11 @@ int lm_img_load(const char *path, struct lm_image *img, char *err, size_t errsz)
 
 int lm_img_decode_alpha(const uint8_t *data, size_t len, struct lm_image *img, char *err, size_t errsz)
 {
+    int keep = g_keep_alpha, real = g_real_alpha;       /* (svg.c calls this for a picture inside a drawing, from within a decode) */
     g_keep_alpha = 1;
     g_real_alpha = 0;
     int rc = lm_img_decode(data, len, img, err, errsz);
-    g_keep_alpha = 0;
+    g_keep_alpha = keep;
     if (rc == 0 && img->px && !g_real_alpha) {          /* JPEG and PPM have no alpha: make them opaque (not an empty PNG: that one is see-through) */
         size_t n = (size_t)img->w * (size_t)img->h;
         if (!(img->px[0] >> 24) && !(img->px[n - 1] >> 24)) {
@@ -1665,6 +1666,7 @@ int lm_img_decode_alpha(const uint8_t *data, size_t len, struct lm_image *img, c
                     img->px[i] |= 0xff000000u;
         }
     }
+    g_real_alpha = real;
     return rc;
 }
 

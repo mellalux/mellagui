@@ -2507,6 +2507,14 @@ static int svg_selftest(void)
         bad++;
     }
     lm_img_free(&im);
+    /* a PNG inside (one see-through red pixel beside an opaque blue one), stretched over the drawing */
+    const char *pic = SVG("<image width='100' height='100' preserveAspectRatio='none' href='data:image/png;base64,"
+                          "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DQwMDw/z8ADX4DfuoeFyEAAAAASUVORK5CYII='/>");
+    if (!RENDER(pic) || B(75, 50) != 255 || R(75, 50) != 0 || R(5, 50) != 255 || A(5, 50) != 128) {
+        fprintf(stderr, "svg selftest: a picture inside the drawing is not drawn\n");
+        bad++;
+    }
+    lm_img_free(&im);
     const char *big = "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><rect width='24' height='24' fill='black'/></svg>";      /* a small icon is made about 512 pixels big */
     if (lm_svg_render((const uint8_t *)big, strlen(big), &im, err, sizeof(err)) != 0 || im.w < 500 || im.w > 520 || im.w != im.h) {
         fprintf(stderr, "svg selftest: a 24 pixel icon came out %dx%d\n", im.w, im.h);

@@ -6,8 +6,8 @@
  * included), rect (rounded), circle, ellipse, line, polyline, polygon; transforms; fill and stroke (colours: names, #rgb[a], #rrggbb[aa], rgb(), rgba(), hsl(),
  * currentColor; opacities; fill-rule; stroke width, caps, joins, miter limit, dashes); linear and radial gradients (units, transforms, spread, href chains);
  * clip-path with plain shapes; group opacity; viewBox with preserveAspectRatio; styles from presentation attributes, `style="..."` and <style> rules with
- * simple selectors (tag, .class, #id, compounds, lists). NOT drawn: text, filters, masks, patterns, markers, embedded images, animation, external
- * references. Anti-aliased with exact area coverage. Every count and size is limited, so a hostile file gives a picture or an error, not a crash.
+ * simple selectors (tag, .class, #id, compounds, lists); PNG and JPEG pictures that are inside the file (data: addresses). NOT drawn: text, filters, masks,
+ * patterns, markers, animation, external references. Anti-aliased with exact area coverage. Every count and size is limited, so a hostile file gives a picture or an error, not a crash.
  */
 
 #include <stddef.h>

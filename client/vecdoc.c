@@ -1,0 +1,1637 @@
+/* vecdoc.c - see vecdoc.h */
+#include "vecdoc.h"
+
+#include <ctype.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#define KAPPA 0.5522847498307936            /* of a quarter circle drawn with one cubic */
+#define MAX_FLAT 2000000
+
+/* ---- the objects ------------------------------------------------------------------------------------------------------------ */
+
+struct vd_doc *vd_doc_new(int w, int h)
+{
+    struct vd_doc *d = calloc(1, sizeof(*d));
+    if (!d)
+        return NULL;
+    d->w = w < 1 ? 1 : w > VD_MAX_PAGE ? VD_MAX_PAGE : w;
+    d->h = h < 1 ? 1 : h > VD_MAX_PAGE ? VD_MAX_PAGE : h;
+    d->bg = 0xffffffffu;
+    d->next_group = 1;
+    return d;
+}
+
+struct vd_obj *vd_obj_new(void)
+{
+    struct vd_obj *o = calloc(1, sizeof(*o));
+    if (!o)
+        return NULL;
+    o->stroke = 0xff000000u;
+    o->width = 2;
+    o->opacity = 1;
+    o->round = true;
+    return o;
+}
+
+void vd_obj_free(struct vd_obj *o)
+{
+    if (!o)
+        return;
+    for (int i = 0; i < o->nsub; i++)
+        free(o->sub[i].node);
+    free(o->sub);
+    free(o);
+}
+
+struct vd_obj *vd_obj_copy(const struct vd_obj *o)
+{
+    struct vd_obj *c = malloc(sizeof(*c));
+    if (!c)
+        return NULL;
+    *c = *o;
+    c->sub = o->nsub ? calloc((size_t)o->nsub, sizeof(*c->sub)) : NULL;
+    if (o->nsub && !c->sub) {
+        free(c);
+        return NULL;
+    }
+    for (int i = 0; i < o->nsub; i++) {
+        struct vd_sub *s = &c->sub[i];
+        *s = o->sub[i];
+        s->cap = s->n;
+        s->node = s->n ? malloc((size_t)s->n * sizeof(*s->node)) : NULL;
+        if (s->n && !s->node) {
+            c->nsub = i;
+            vd_obj_free(c);
+            return NULL;
+        }
+        if (s->n)
+            memcpy(s->node, o->sub[i].node, (size_t)s->n * sizeof(*s->node));
+    }
+    return c;
+}
+
+bool vd_add(struct vd_doc *d, struct vd_obj *o)
+{
+    if (!o)
+        return false;
+    if (d->n == d->cap) {
+        int cap = d->cap ? d->cap * 2 : 32;
+        struct vd_obj **g = d->n < VD_MAX_OBJS ? realloc(d->obj, (size_t)cap * sizeof(*g)) : NULL;
+        if (!g) {
+            vd_obj_free(o);
+            return false;
+        }
+        d->obj = g;
+        d->cap = cap;
+    }
+    d->obj[d->n++] = o;
+    return true;
+}
+
+void vd_remove(struct vd_doc *d, int i)
+{
+    if (i < 0 || i >= d->n)
+        return;
+    vd_obj_free(d->obj[i]);
+    memmove(d->obj + i, d->obj + i + 1, (size_t)(d->n - i - 1) * sizeof(*d->obj));
+    d->n--;
+}
+
+void vd_doc_free(struct vd_doc *d)
+{
+    if (!d)
+        return;
+    for (int i = 0; i < d->n; i++)
+        vd_obj_free(d->obj[i]);
+    free(d->obj);
+    free(d);
+}
+
+struct vd_doc *vd_doc_copy(const struct vd_doc *d)
+{
+    struct vd_doc *c = vd_doc_new(d->w, d->h);
+    if (!c)
+        return NULL;
+    c->bg = d->bg;
+    c->next_group = d->next_group;
+    for (int i = 0; i < d->n; i++)
+        if (!vd_add(c, vd_obj_copy(d->obj[i]))) {
+            vd_doc_free(c);
+            return NULL;
+        }
+    return c;
+}
+
+struct vd_sub *vd_sub_add(struct vd_obj *o)
+{
+    struct vd_sub *g = o->nsub < 10000 ? realloc(o->sub, (size_t)(o->nsub + 1) * sizeof(*g)) : NULL;
+    if (!g)
+        return NULL;
+    o->sub = g;
+    struct vd_sub *s = &o->sub[o->nsub++];
+    memset(s, 0, sizeof(*s));
+    return s;
+}
+
+bool vd_node_insert(struct vd_sub *s, int at, const struct vd_node *n)
+{
+    if (at < 0 || at > s->n || s->n >= VD_MAX_NODES)
+        return false;
+    if (s->n == s->cap) {
+        int cap = s->cap ? s->cap * 2 : 8;
+        struct vd_node *g = realloc(s->node, (size_t)cap * sizeof(*g));
+        if (!g)
+            return false;
+        s->node = g;
+        s->cap = cap;
+    }
+    memmove(s->node + at + 1, s->node + at, (size_t)(s->n - at) * sizeof(*s->node));
+    s->node[at] = *n;
+    s->n++;
+    return true;
+}
+
+bool vd_node_add(struct vd_sub *s, double x, double y)
+{
+    struct vd_node n = { { x, y }, { x, y }, { x, y }, false };
+    return vd_node_insert(s, s->n, &n);
+}
+
+void vd_node_remove(struct vd_sub *s, int i)
+{
+    if (i < 0 || i >= s->n)
+        return;
+    memmove(s->node + i, s->node + i + 1, (size_t)(s->n - i - 1) * sizeof(*s->node));
+    s->n--;
+}
+
+static struct vd_pt mix(struct vd_pt a, struct vd_pt b, double t)
+{
+    return (struct vd_pt){ a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t };
+}
+
+static bool same(struct vd_pt a, struct vd_pt b) { return fabs(a.x - b.x) < 1e-9 && fabs(a.y - b.y) < 1e-9; }
+
+static int seg_count(const struct vd_sub *s) { return s->n < 2 ? 0 : s->closed ? s->n : s->n - 1; }
+
+int vd_split(struct vd_sub *s, int seg, double t)
+{
+    if (seg < 0 || seg >= seg_count(s))
+        return -1;
+    int j = (seg + 1) % s->n;
+    struct vd_node *a = &s->node[seg], *b = &s->node[j], n;
+    bool straight = same(a->out, a->p) && same(b->in, b->p);
+    struct vd_pt p01 = mix(a->p, a->out, t), p12 = mix(a->out, b->in, t), p23 = mix(b->in, b->p, t);
+    struct vd_pt q0 = mix(p01, p12, t), q1 = mix(p12, p23, t);
+    n.p = straight ? mix(a->p, b->p, t) : mix(q0, q1, t);
+    n.in = straight ? n.p : q0;
+    n.out = straight ? n.p : q1;
+    n.smooth = !straight;
+    if (!straight) {
+        a->out = p01;
+        b->in = p23;
+    }
+    return vd_node_insert(s, seg + 1, &n) ? seg + 1 : -1;
+}
+
+void vd_toggle_smooth(struct vd_sub *s, int i)
+{
+    if (i < 0 || i >= s->n)
+        return;
+    struct vd_node *n = &s->node[i];
+    if (n->smooth) {
+        n->smooth = false;
+        n->in = n->out = n->p;
+        return;
+    }
+    bool has_prev = s->closed || i > 0, has_next = s->closed || i < s->n - 1;
+    struct vd_pt prev = has_prev ? s->node[(i + s->n - 1) % s->n].p : n->p;
+    struct vd_pt next = has_next ? s->node[(i + 1) % s->n].p : n->p;
+    double dx = next.x - prev.x, dy = next.y - prev.y, len = hypot(dx, dy);
+    if (len < 1e-9)
+        return;
+    dx /= len;
+    dy /= len;
+    double li = hypot(n->p.x - prev.x, n->p.y - prev.y) / 3, lo = hypot(next.x - n->p.x, next.y - n->p.y) / 3;
+    n->in = (struct vd_pt){ n->p.x - dx * li, n->p.y - dy * li };
+    n->out = (struct vd_pt){ n->p.x + dx * lo, n->p.y + dy * lo };
+    n->smooth = true;
+}
+
+/* ---- shapes ----------------------------------------------------------------------------------------------------------------- */
+
+static void node3(struct vd_sub *s, double x, double y, double ix, double iy, double ox, double oy, bool smooth)
+{
+    struct vd_node n = { { x, y }, { ix, iy }, { ox, oy }, smooth };
+    vd_node_insert(s, s->n, &n);
+}
+
+static struct vd_sub *one_sub(struct vd_obj **o)
+{
+    *o = vd_obj_new();
+    struct vd_sub *s = *o ? vd_sub_add(*o) : NULL;
+    if (!s) {
+        vd_obj_free(*o);
+        *o = NULL;
+    }
+    return s;
+}
+
+static void rect_sub(struct vd_sub *s, double x, double y, double w, double h, double rx, double ry)
+{
+    s->closed = true;
+    if (rx > w / 2)
+        rx = w / 2;
+    if (ry > h / 2)
+        ry = h / 2;
+    if (rx <= 0 || ry <= 0) {
+        vd_node_add(s, x, y);
+        vd_node_add(s, x + w, y);
+        vd_node_add(s, x + w, y + h);
+        vd_node_add(s, x, y + h);
+        return;
+    }
+    double kx = rx * KAPPA, ky = ry * KAPPA, r = x + w, b = y + h;
+    node3(s, x + rx, y, x + rx - kx, y, x + rx, y, false);
+    node3(s, r - rx, y, r - rx, y, r - rx + kx, y, false);
+    node3(s, r, y + ry, r, y + ry - ky, r, y + ry, false);
+    node3(s, r, b - ry, r, b - ry, r, b - ry + ky, false);
+    node3(s, r - rx, b, r - rx + kx, b, r - rx, b, false);
+    node3(s, x + rx, b, x + rx, b, x + rx - kx, b, false);
+    node3(s, x, b - ry, x, b - ry + ky, x, b - ry, false);
+    node3(s, x, y + ry, x, y + ry, x, y + ry - ky, false);
+}
+
+static void ellipse_sub(struct vd_sub *s, double cx, double cy, double rx, double ry)
+{
+    double kx = rx * KAPPA, ky = ry * KAPPA;
+    s->closed = true;
+    node3(s, cx + rx, cy, cx + rx, cy - ky, cx + rx, cy + ky, true);
+    node3(s, cx, cy + ry, cx + kx, cy + ry, cx - kx, cy + ry, true);
+    node3(s, cx - rx, cy, cx - rx, cy + ky, cx - rx, cy - ky, true);
+    node3(s, cx, cy - ry, cx - kx, cy - ry, cx + kx, cy - ry, true);
+}
+
+struct vd_obj *vd_rect(double x, double y, double w, double h, double r)
+{
+    struct vd_obj *o;
+    struct vd_sub *s = one_sub(&o);
+    if (s)
+        rect_sub(s, x, y, w, h, r, r);
+    if (o && r <= 0)
+        o->round = false;
+    return o;
+}
+
+struct vd_obj *vd_ellipse(double cx, double cy, double rx, double ry)
+{
+    struct vd_obj *o;
+    struct vd_sub *s = one_sub(&o);
+    if (s)
+        ellipse_sub(s, cx, cy, rx, ry);
+    return o;
+}
+
+struct vd_obj *vd_line(double x0, double y0, double x1, double y1)
+{
+    struct vd_obj *o;
+    struct vd_sub *s = one_sub(&o);
+    if (s) {
+        vd_node_add(s, x0, y0);
+        vd_node_add(s, x1, y1);
+    }
+    return o;
+}
+
+struct vd_obj *vd_polygon(double cx, double cy, double r, double angle, int sides, bool star, double inner)
+{
+    struct vd_obj *o;
+    struct vd_sub *s = one_sub(&o);
+    if (!s)
+        return NULL;
+    sides = sides < 3 ? 3 : sides > 100 ? 100 : sides;
+    int n = star ? sides * 2 : sides;
+    s->closed = true;
+    for (int i = 0; i < n; i++) {
+        double a = angle + 2 * M_PI * i / n, k = star && i % 2 ? r * inner : r;
+        vd_node_add(s, cx + cos(a) * k, cy + sin(a) * k);
+    }
+    o->round = false;
+    return o;
+}
+
+static double seg_dist(struct vd_pt p, struct vd_pt a, struct vd_pt b, double *tt)
+{
+    double dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy;
+    double t = l > 0 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / l : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    if (tt)
+        *tt = t;
+    return hypot(p.x - a.x - dx * t, p.y - a.y - dy * t);
+}
+
+/* Ramer-Douglas-Peucker: keep[] marks the points that stay (a stack of ranges, no recursion). */
+static void thin(const struct vd_pt *pt, int n, double tol, bool *keep)
+{
+    int *stack = malloc((size_t)n * 2 * sizeof(int)), top = 0;
+    keep[0] = keep[n - 1] = true;
+    if (!stack) {
+        for (int i = 0; i < n; i++)
+            keep[i] = true;
+        return;
+    }
+    stack[top++] = 0;
+    stack[top++] = n - 1;
+    while (top) {
+        int b = stack[--top], a = stack[--top], at = -1;
+        double far = tol;
+        for (int i = a + 1; i < b; i++) {
+            double dist = seg_dist(pt[i], pt[a], pt[b], NULL);
+            if (dist > far) {
+                far = dist;
+                at = i;
+            }
+        }
+        if (at < 0)
+            continue;
+        keep[at] = true;
+        /* every split adds one range to the stack: at most n of them at a time */
+        stack[top++] = a;
+        stack[top++] = at;
+        stack[top++] = at;
+        stack[top++] = b;
+    }
+    free(stack);
+}
+
+struct vd_obj *vd_freehand(const struct vd_pt *pt, int n, double tol)
+{
+    if (n < 2 || n > VD_MAX_NODES)
+        return NULL;
+    bool *keep = calloc((size_t)n, sizeof(*keep));
+    struct vd_obj *o;
+    struct vd_sub *s = one_sub(&o);
+    if (!keep || !s) {
+        free(keep);
+        vd_obj_free(o);
+        return NULL;
+    }
+    thin(pt, n, tol, keep);
+    for (int i = 0; i < n; i++)
+        if (keep[i])
+            vd_node_add(s, pt[i].x, pt[i].y);
+    free(keep);
+    /* a line that ends where it began is closed */
+    if (s->n > 3 && hypot(s->node[0].p.x - s->node[s->n - 1].p.x, s->node[0].p.y - s->node[s->n - 1].p.y) <= tol * 3) {
+        vd_node_remove(s, s->n - 1);
+        s->closed = true;
+    }
+    for (int i = 0; i < s->n; i++) {
+        if (!s->closed && (i == 0 || i == s->n - 1))
+            continue;
+        struct vd_pt p = s->node[i].p, a = s->node[(i + s->n - 1) % s->n].p, b = s->node[(i + 1) % s->n].p;
+        double ux = p.x - a.x, uy = p.y - a.y, vx = b.x - p.x, vy = b.y - p.y;
+        if (ux * vx + uy * vy > 0)                  /* a sharp turn stays a corner */
+            vd_toggle_smooth(s, i);
+    }
+    return o;
+}
+
+/* ---- flattening ------------------------------------------------------------------------------------------------------------- */
+
+struct poly {
+    struct vd_pt *pt;
+    int n, cap;
+};
+
+static void poly_add(struct poly *p, double x, double y)
+{
+    if (p->n == p->cap) {
+        int cap = p->cap ? p->cap * 2 : 64;
+        struct vd_pt *g = p->n < MAX_FLAT ? realloc(p->pt, (size_t)cap * sizeof(*g)) : NULL;
+        if (!g)
+            return;
+        p->pt = g;
+        p->cap = cap;
+    }
+    p->pt[p->n++] = (struct vd_pt){ x, y };
+}
+
+/* How many straight pieces keep a cubic within `tol`. */
+static int cubic_steps(struct vd_pt p0, struct vd_pt p1, struct vd_pt p2, struct vd_pt p3, double tol)
+{
+    double ax = p0.x - 2 * p1.x + p2.x, ay = p0.y - 2 * p1.y + p2.y, bx = p1.x - 2 * p2.x + p3.x, by = p1.y - 2 * p2.y + p3.y;
+    double m = fmax(hypot(ax, ay), hypot(bx, by));
+    double k = ceil(sqrt(0.75 * m / (tol > 0 ? tol : 0.25)));
+    return !(k >= 1) ? 1 : k > 500 ? 500 : (int)k;
+}
+
+static struct vd_pt cubic_at(struct vd_pt p0, struct vd_pt p1, struct vd_pt p2, struct vd_pt p3, double t)
+{
+    double u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
+    return (struct vd_pt){ a * p0.x + b * p1.x + c * p2.x + d * p3.x, a * p0.y + b * p1.y + c * p2.y + d * p3.y };
+}
+
+/* The sub-path as a polyline in (ox + x * scale, oy + y * scale); a closed one does not repeat its first point. */
+static void flatten(const struct vd_sub *s, double scale, double ox, double oy, double tol, struct poly *out)
+{
+    out->n = 0;
+    if (!s->n)
+        return;
+    poly_add(out, ox + s->node[0].p.x * scale, oy + s->node[0].p.y * scale);
+    for (int i = 0; i < seg_count(s); i++) {
+        const struct vd_node *a = &s->node[i], *b = &s->node[(i + 1) % s->n];
+        struct vd_pt p0 = { ox + a->p.x * scale, oy + a->p.y * scale }, p1 = { ox + a->out.x * scale, oy + a->out.y * scale };
+        struct vd_pt p2 = { ox + b->in.x * scale, oy + b->in.y * scale }, p3 = { ox + b->p.x * scale, oy + b->p.y * scale };
+        int k = same(a->out, a->p) && same(b->in, b->p) ? 1 : cubic_steps(p0, p1, p2, p3, tol);
+        for (int j = 1; j <= k; j++) {
+            struct vd_pt p = cubic_at(p0, p1, p2, p3, (double)j / k);
+            if (fabs(p.x - out->pt[out->n - 1].x) > 1e-7 || fabs(p.y - out->pt[out->n - 1].y) > 1e-7)
+                poly_add(out, p.x, p.y);
+        }
+    }
+    if (s->closed && out->n > 1 && hypot(out->pt[0].x - out->pt[out->n - 1].x, out->pt[0].y - out->pt[out->n - 1].y) < 1e-6)
+        out->n--;
+}
+
+void vd_transform(struct vd_obj *o, struct vd_mat m)
+{
+    for (int i = 0; i < o->nsub; i++)
+        for (int j = 0; j < o->sub[i].n; j++) {
+            struct vd_node *n = &o->sub[i].node[j];
+            struct vd_pt *p[3] = { &n->p, &n->in, &n->out };
+            for (int k = 0; k < 3; k++) {
+                double x = p[k]->x, y = p[k]->y;
+                p[k]->x = m.a * x + m.c * y + m.e;
+                p[k]->y = m.b * x + m.d * y + m.f;
+            }
+        }
+}
+
+bool vd_bounds(const struct vd_obj *o, struct vd_box *b)
+{
+    struct poly p = { 0 };
+    *b = (struct vd_box){ 1e18, 1e18, -1e18, -1e18 };
+    for (int i = 0; i < o->nsub; i++) {
+        flatten(&o->sub[i], 1, 0, 0, 0.1, &p);
+        for (int j = 0; j < p.n; j++) {
+            b->x0 = fmin(b->x0, p.pt[j].x);
+            b->y0 = fmin(b->y0, p.pt[j].y);
+            b->x1 = fmax(b->x1, p.pt[j].x);
+            b->y1 = fmax(b->y1, p.pt[j].y);
+        }
+    }
+    free(p.pt);
+    return b->x0 <= b->x1;
+}
+
+bool vd_hit(const struct vd_obj *o, double x, double y, double tol)
+{
+    struct poly p = { 0 };
+    int wind = 0, cross = 0;
+    double near = 1e18, reach = tol + (o->stroke >> 24 ? o->width / 2 : 0);
+    for (int i = 0; i < o->nsub; i++) {
+        flatten(&o->sub[i], 1, 0, 0, 0.2, &p);
+        for (int j = 0; j < p.n; j++) {
+            struct vd_pt a = p.pt[j], b = p.pt[(j + 1) % p.n];
+            if (j + 1 < p.n || o->sub[i].closed)
+                near = fmin(near, seg_dist((struct vd_pt){ x, y }, a, b, NULL));
+            if ((a.y <= y) != (b.y <= y) && a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x) > x) {
+                wind += b.y > a.y ? 1 : -1;
+                cross++;
+            }
+        }
+    }
+    free(p.pt);
+    return near <= reach || (o->fill >> 24 && (o->evenodd ? cross & 1 : wind != 0));
+}
+
+bool vd_nearest(const struct vd_obj *o, double x, double y, double tol, int *sub, int *seg, double *t)
+{
+    double best = tol;
+    bool found = false;
+    for (int i = 0; i < o->nsub; i++) {
+        const struct vd_sub *s = &o->sub[i];
+        for (int k = 0; k < seg_count(s); k++) {
+            const struct vd_node *a = &s->node[k], *b = &s->node[(k + 1) % s->n];
+            struct vd_pt last = a->p;
+            for (int j = 1; j <= 64; j++) {
+                struct vd_pt q = cubic_at(a->p, a->out, b->in, b->p, j / 64.0);
+                double u, dist = seg_dist((struct vd_pt){ x, y }, last, q, &u);
+                if (dist <= best) {
+                    best = dist;
+                    *sub = i;
+                    *seg = k;
+                    *t = (j - 1 + u) / 64.0;
+                    found = true;
+                }
+                last = q;
+            }
+        }
+    }
+    return found;
+}
+
+/* ---- painting: signed area coverage ----------------------------------------------------------------------------------------- */
+
+struct cov {
+    float *a;                   /* (w + 2) x h: the change of coverage from each pixel to the next */
+    int w, h;
+};
+
+/* An edge inside 0 <= x <= w. */
+static void cov_line(struct cov *c, double x0, double y0, double x1, double y1)
+{
+    if (y0 == y1)
+        return;
+    double dir = 1;
+    if (y0 > y1) {
+        double t = x0; x0 = x1; x1 = t;
+        t = y0; y0 = y1; y1 = t;
+        dir = -1;
+    }
+    double dxdy = (x1 - x0) / (y1 - y0), x = x0;
+    if (y0 < 0) {
+        x -= y0 * dxdy;
+        y0 = 0;
+    }
+    if (y1 > c->h)
+        y1 = c->h;
+    for (int y = (int)y0; y < c->h && y < y1; y++) {
+        float *row = c->a + (size_t)y * (size_t)(c->w + 2);
+        double dy = fmin(y + 1.0, y1) - fmax((double)y, y0);
+        double xnext = x + dxdy * dy, d = dy * dir;
+        double a = fmin(x, xnext), b = fmax(x, xnext);
+        a = a < 0 ? 0 : a > c->w ? c->w : a;
+        b = b < 0 ? 0 : b > c->w ? c->w : b;
+        int i0 = (int)a, i1 = (int)ceil(b);
+        if (i1 <= i0 + 1) {
+            double mid = 0.5 * (a + b) - i0;
+            row[i0] += (float)(d - d * mid);
+            row[i0 + 1] += (float)(d * mid);
+        } else {
+            double s = 1.0 / (b - a), f0 = a - i0, f1 = b - i1 + 1;
+            double a0 = 0.5 * s * (1 - f0) * (1 - f0), am = 0.5 * s * f1 * f1;
+            row[i0] += (float)(d * a0);
+            if (i1 == i0 + 2) {
+                row[i0 + 1] += (float)(d * (1 - a0 - am));
+            } else {
+                double a1 = s * (1.5 - f0);
+                row[i0 + 1] += (float)(d * (a1 - a0));
+                for (int i = i0 + 2; i < i1 - 1; i++)
+                    row[i] += (float)(d * s);
+                double a2 = a1 + (i1 - i0 - 3) * s;
+                row[i1 - 1] += (float)(d * (1 - a2 - am));
+            }
+            row[i1] += (float)(d * am);
+        }
+        x = xnext;
+    }
+}
+
+/* Any edge: what is left of the picture counts as lying on its left side, what is right of it does not count. */
+static void cov_edge(struct cov *c, double x0, double y0, double x1, double y1)
+{
+    if (!(isfinite(x0) && isfinite(y0) && isfinite(x1) && isfinite(y1)))
+        return;
+    if ((y0 <= 0 && y1 <= 0) || (y0 >= c->h && y1 >= c->h))
+        return;
+    double cuts[4] = { 0, 1, 1, 1 };
+    int n = 1;
+    for (int k = 0; k < 2; k++) {
+        double edge = k ? c->w : 0;
+        if ((x0 - edge) * (x1 - edge) < 0)
+            cuts[n++] = (edge - x0) / (x1 - x0);
+    }
+    if (n == 3 && cuts[1] > cuts[2]) {
+        double t = cuts[1]; cuts[1] = cuts[2]; cuts[2] = t;
+    }
+    cuts[n] = 1;
+    for (int k = 0; k < n; k++) {
+        double ax = x0 + (x1 - x0) * cuts[k], ay = y0 + (y1 - y0) * cuts[k];
+        double bx = x0 + (x1 - x0) * cuts[k + 1], by = y0 + (y1 - y0) * cuts[k + 1];
+        ax = ax < 0 ? 0 : ax > c->w ? c->w : ax;
+        bx = bx < 0 ? 0 : bx > c->w ? c->w : bx;
+        cov_line(c, ax, ay, bx, by);
+    }
+}
+
+/* A closed polygon, its edges all in the same sense (so that overlapping pieces of a stroke add up). */
+static void cov_piece(struct cov *c, const struct vd_pt *p, int n)
+{
+    double area = 0;
+    for (int i = 0; i < n; i++)
+        area += p[i].x * p[(i + 1) % n].y - p[(i + 1) % n].x * p[i].y;
+    if (fabs(area) < 1e-9)
+        return;
+    for (int i = 0; i < n; i++) {
+        struct vd_pt a = p[i], b = p[(i + 1) % n];
+        if (area > 0)
+            cov_edge(c, a.x, a.y, b.x, b.y);
+        else
+            cov_edge(c, b.x, b.y, a.x, a.y);
+    }
+}
+
+static void cov_disc(struct cov *c, struct vd_pt at, double r)
+{
+    struct vd_pt p[64];
+    int n = (int)(r * 2) + 8;
+    n = n > 64 ? 64 : n;
+    if (at.x + r < 0 || at.y + r < 0 || at.x - r > c->w || at.y - r > c->h)
+        return;
+    for (int i = 0; i < n; i++)
+        p[i] = (struct vd_pt){ at.x + cos(2 * M_PI * i / n) * r, at.y + sin(2 * M_PI * i / n) * r };
+    cov_piece(c, p, n);
+}
+
+static void cov_stroke(struct cov *c, const struct vd_pt *p, int n, bool closed, double half, bool round)
+{
+    if (n == 1) {
+        if (round)
+            cov_disc(c, p[0], half);
+        return;
+    }
+    int segs = closed ? n : n - 1;
+    for (int i = 0; i < segs; i++) {
+        struct vd_pt a = p[i], b = p[(i + 1) % n];
+        double len = hypot(b.x - a.x, b.y - a.y);
+        if (len < 1e-9)
+            continue;
+        double nx = -(b.y - a.y) / len * half, ny = (b.x - a.x) / len * half;
+        struct vd_pt q[4] = { { a.x + nx, a.y + ny }, { b.x + nx, b.y + ny }, { b.x - nx, b.y - ny }, { a.x - nx, a.y - ny } };
+        cov_piece(c, q, 4);
+    }
+    for (int i = 0; i < n; i++) {
+        if (!closed && (i == 0 || i == n - 1)) {
+            if (round)
+                cov_disc(c, p[i], half);
+            continue;
+        }
+        struct vd_pt a = p[(i + n - 1) % n], v = p[i], b = p[(i + 1) % n];
+        double l1 = hypot(v.x - a.x, v.y - a.y), l2 = hypot(b.x - v.x, b.y - v.y);
+        if (l1 < 1e-9 || l2 < 1e-9)
+            continue;
+        double ux = (v.x - a.x) / l1, uy = (v.y - a.y) / l1, wx = (b.x - v.x) / l2, wy = (b.y - v.y) / l2;
+        double cross = ux * wy - uy * wx, dot = ux * wx + uy * wy;
+        if (fabs(cross) < 1e-6 && dot > 0)
+            continue;                                           /* straight on: nothing to fill */
+        if (round && dot < 0.95) {
+            cov_disc(c, v, half);
+            continue;
+        }
+        double s = cross > 0 ? -half : half;                    /* the outer side of the turn */
+        struct vd_pt p1 = { v.x - uy * s, v.y + ux * s }, p2 = { v.x - wy * s, v.y + wx * s };
+        struct vd_pt q[4] = { v, p1, p2, p2 };
+        int qn = 3;
+        /* the mitre point, unless it would stick out more than 4 half widths */
+        if (!round && 1 + dot > 0.125 && fabs(cross) > 1e-6) {
+            double t = ((p2.x - p1.x) * wy - (p2.y - p1.y) * wx) / cross;
+            q[2] = (struct vd_pt){ p1.x + ux * t, p1.y + uy * t };
+            q[3] = p2;
+            qn = 4;
+        }
+        cov_piece(c, q, qn);
+    }
+}
+
+/* Source over destination, both straight alpha. */
+static uint32_t over(uint32_t dst, uint32_t src, unsigned a)
+{
+    if (a >= 255)
+        return src | 0xff000000u;
+    unsigned da = dst >> 24, ra = a + da * (255 - a) / 255;
+    if (!ra)
+        return 0;
+    unsigned kd = da * (255 - a) / 255;
+    unsigned r = (((src >> 16) & 255) * a + ((dst >> 16) & 255) * kd) / ra;
+    unsigned g = (((src >> 8) & 255) * a + ((dst >> 8) & 255) * kd) / ra;
+    unsigned b = ((src & 255) * a + (dst & 255) * kd) / ra;
+    return ra << 24 | r << 16 | g << 8 | b;
+}
+
+/* Lays `colour` where the coverage says and clears the coverage. */
+static void cov_paint(struct cov *c, uint32_t *px, int stride, int x0, int y0, uint32_t colour, double opacity, bool evenodd)
+{
+    double alpha = (colour >> 24) * opacity;
+    for (int y = 0; y < c->h; y++) {
+        float *row = c->a + (size_t)y * (size_t)(c->w + 2), acc = 0;
+        uint32_t *out = px + (size_t)(y0 + y) * (size_t)stride + x0;
+        for (int x = 0; x < c->w; x++) {
+            acc += row[x];
+            float v = fabsf(acc);
+            if (evenodd) {
+                v = fmodf(v, 2.0f);
+                if (v > 1)
+                    v = 2 - v;
+            } else if (v > 1) {
+                v = 1;
+            }
+            unsigned a = (unsigned)(v * alpha + 0.5);
+            if (a)
+                out[x] = over(out[x], colour, a);
+        }
+        memset(row, 0, (size_t)(c->w + 2) * sizeof(*row));
+    }
+}
+
+void vd_render_obj(const struct vd_obj *o, uint32_t *px, int w, int h, int stride, double scale, double ox, double oy)
+{
+    bool fill = o->fill >> 24, stroke = o->stroke >> 24 && o->width > 0;
+    if ((!fill && !stroke) || o->opacity <= 0 || scale <= 0)
+        return;
+    /* the part of the picture the object can touch: the box of all anchors and handles, grown by the stroke and its mitres */
+    double x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+    for (int i = 0; i < o->nsub; i++)
+        for (int j = 0; j < o->sub[i].n; j++) {
+            const struct vd_node *n = &o->sub[i].node[j];
+            x0 = fmin(x0, fmin(n->p.x, fmin(n->in.x, n->out.x)));
+            y0 = fmin(y0, fmin(n->p.y, fmin(n->in.y, n->out.y)));
+            x1 = fmax(x1, fmax(n->p.x, fmax(n->in.x, n->out.x)));
+            y1 = fmax(y1, fmax(n->p.y, fmax(n->in.y, n->out.y)));
+        }
+    double half = stroke ? o->width * scale / 2 : 0, pad = (o->round ? half : half * 4) + 2;
+    double bx0 = floor(ox + x0 * scale - pad), by0 = floor(oy + y0 * scale - pad);
+    double bx1 = ceil(ox + x1 * scale + pad), by1 = ceil(oy + y1 * scale + pad);
+    int cx0 = bx0 > 0 ? (bx0 < w ? (int)bx0 : w) : 0, cy0 = by0 > 0 ? (by0 < h ? (int)by0 : h) : 0;
+    int cx1 = bx1 < w ? (bx1 > 0 ? (int)bx1 : 0) : w, cy1 = by1 < h ? (by1 > 0 ? (int)by1 : 0) : h;
+    if (cx1 <= cx0 || cy1 <= cy0)
+        return;
+    struct cov c = { NULL, cx1 - cx0, cy1 - cy0 };
+    c.a = calloc((size_t)(c.w + 2) * (size_t)c.h, sizeof(*c.a));
+    if (!c.a)
+        return;
+    struct poly p = { 0 };
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass ? !stroke : !fill)
+            continue;
+        for (int i = 0; i < o->nsub; i++) {
+            flatten(&o->sub[i], scale, ox - cx0, oy - cy0, 0.2, &p);
+            if (!p.n)
+                continue;
+            if (!pass) {
+                for (int j = 0; j < p.n; j++) {
+                    struct vd_pt a = p.pt[j], b = p.pt[(j + 1) % p.n];
+                    cov_edge(&c, a.x, a.y, b.x, b.y);
+                }
+            } else {
+                cov_stroke(&c, p.pt, p.n, o->sub[i].closed, half, o->round);
+            }
+        }
+        cov_paint(&c, px, stride, cx0, cy0, pass ? o->stroke : o->fill, o->opacity, !pass && o->evenodd);
+    }
+    free(p.pt);
+    free(c.a);
+}
+
+void vd_render(const struct vd_doc *d, uint32_t *px, int w, int h, int stride, double scale, double ox, double oy)
+{
+    for (int i = 0; i < d->n; i++)
+        vd_render_obj(d->obj[i], px, w, h, stride, scale, ox, oy);
+}
+
+/* ---- colours ---------------------------------------------------------------------------------------------------------------- */
+
+static const struct { const char *name; uint32_t rgb; } NAMES[] = {
+    { "black", 0x000000 }, { "white", 0xffffff }, { "red", 0xff0000 }, { "green", 0x008000 }, { "blue", 0x0000ff }, { "yellow", 0xffff00 },
+    { "lime", 0x00ff00 }, { "cyan", 0x00ffff }, { "aqua", 0x00ffff }, { "magenta", 0xff00ff }, { "fuchsia", 0xff00ff }, { "gray", 0x808080 },
+    { "grey", 0x808080 }, { "silver", 0xc0c0c0 }, { "maroon", 0x800000 }, { "navy", 0x000080 }, { "olive", 0x808000 }, { "purple", 0x800080 },
+    { "teal", 0x008080 }, { "orange", 0xffa500 }, { "pink", 0xffc0cb }, { "brown", 0xa52a2a },
+};
+
+bool vd_color_parse(const char *s, uint32_t *out)
+{
+    while (isspace((unsigned char)*s))
+        s++;
+    size_t n = strlen(s);
+    while (n && isspace((unsigned char)s[n - 1]))
+        n--;
+    if (n == 4 && !strncasecmp(s, "none", 4)) {
+        *out = 0;
+        return true;
+    }
+    if (n == 11 && !strncasecmp(s, "transparent", 11)) {
+        *out = 0;
+        return true;
+    }
+    if (n && *s == '#') {
+        unsigned v = 0;
+        for (size_t i = 1; i < n; i++) {
+            if (!isxdigit((unsigned char)s[i]) || n > 9)
+                return false;
+            v = v * 16 + (unsigned)(isdigit((unsigned char)s[i]) ? s[i] - '0' : (s[i] | 32) - 'a' + 10);
+        }
+        if (n == 4)
+            *out = 0xff000000u | ((v >> 8 & 15) * 0x11) << 16 | ((v >> 4 & 15) * 0x11) << 8 | (v & 15) * 0x11;
+        else if (n == 7)
+            *out = 0xff000000u | v;
+        else if (n == 9)
+            *out = (v & 255) << 24 | v >> 8;
+        else
+            return false;
+        return true;
+    }
+    if (n > 4 && !strncasecmp(s, "rgb", 3)) {
+        const char *p = memchr(s, '(', n);
+        double v[4] = { 0, 0, 0, 1 };
+        int k = 0;
+        while (p && k < 4) {
+            char *end;
+            p++;
+            while (*p == ' ' || *p == ',' || *p == '/')
+                p++;
+            double x = strtod(p, &end);
+            if (end == p)
+                break;
+            if (*end == '%') {
+                x = k < 3 ? x * 2.55 : x / 100;
+                end++;
+            }
+            v[k++] = x;
+            p = *end == ')' ? NULL : end - 1;
+        }
+        if (k < 3)
+            return false;
+        uint32_t c = 0;
+        for (int i = 0; i < 3; i++)
+            c = c << 8 | (uint32_t)(v[i] < 0 ? 0 : v[i] > 255 ? 255 : v[i] + 0.5);
+        *out = (uint32_t)((v[3] < 0 ? 0 : v[3] > 1 ? 1 : v[3]) * 255 + 0.5) << 24 | c;
+        return true;
+    }
+    for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); i++)
+        if (strlen(NAMES[i].name) == n && !strncasecmp(s, NAMES[i].name, n)) {
+            *out = 0xff000000u | NAMES[i].rgb;
+            return true;
+        }
+    return false;
+}
+
+void vd_color_text(uint32_t c, char *out, size_t n)
+{
+    if (!(c >> 24))
+        snprintf(out, n, "none");
+    else if (c >> 24 == 255)
+        snprintf(out, n, "#%06x", c & 0xffffff);
+    else
+        snprintf(out, n, "#%06x%02x", c & 0xffffff, c >> 24);
+}
+
+/* ---- SVG out ---------------------------------------------------------------------------------------------------------------- */
+
+struct str {
+    char *s;
+    size_t n, cap;
+    bool bad;
+};
+
+static __attribute__((format(printf, 2, 3))) void add(struct str *s, const char *fmt, ...)
+{
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    int k = vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    if (k < 0 || s->bad)
+        return;
+    if (s->n + (size_t)k + 1 > s->cap) {
+        size_t cap = (s->cap + (size_t)k + 1) * 2;
+        char *g = realloc(s->s, cap);
+        if (!g) {
+            s->bad = true;
+            return;
+        }
+        s->s = g;
+        s->cap = cap;
+    }
+    memcpy(s->s + s->n, buf, (size_t)k + 1);
+    s->n += (size_t)k;
+}
+
+/* A number with at most three decimals and no tail of zeros. */
+static const char *num(double v, char out[32])
+{
+    snprintf(out, 32, "%.3f", fabs(v) < 0.0005 || !isfinite(v) ? 0.0 : v > 1e9 ? 1e9 : v < -1e9 ? -1e9 : v);
+    char *p = out + strlen(out) - 1;
+    while (*p == '0')
+        *p-- = 0;
+    if (*p == '.')
+        *p = 0;
+    return out;
+}
+
+static void add_pt(struct str *s, char cmd, struct vd_pt p)
+{
+    char a[32], b[32];
+    if (cmd)
+        add(s, "%c%s %s", cmd, num(p.x, a), num(p.y, b));
+    else
+        add(s, " %s %s", num(p.x, a), num(p.y, b));
+}
+
+static void add_paint(struct str *s, const char *what, uint32_t c)
+{
+    if (!(c >> 24)) {
+        add(s, " %s=\"none\"", what);
+        return;
+    }
+    add(s, " %s=\"#%06x\"", what, c & 0xffffff);
+    if (c >> 24 != 255) {
+        char a[32];
+        add(s, " %s-opacity=\"%s\"", what, num((c >> 24) / 255.0, a));
+    }
+}
+
+static void add_obj(struct str *s, const struct vd_obj *o)
+{
+    char a[32];
+    add(s, "<path d=\"");
+    for (int i = 0; i < o->nsub; i++) {
+        const struct vd_sub *u = &o->sub[i];
+        if (!u->n)
+            continue;
+        add_pt(s, 'M', u->node[0].p);
+        for (int k = 0; k < seg_count(u); k++) {
+            const struct vd_node *p = &u->node[k], *q = &u->node[(k + 1) % u->n];
+            if (same(p->out, p->p) && same(q->in, q->p)) {
+                if (!(u->closed && k == u->n - 1))                  /* the closing straight line is what Z draws */
+                    add_pt(s, 'L', q->p);
+            } else {
+                add_pt(s, 'C', p->out);
+                add_pt(s, 0, q->in);
+                add_pt(s, 0, q->p);
+            }
+        }
+        if (u->closed)
+            add(s, "Z");
+    }
+    add(s, "\"");
+    add_paint(s, "fill", o->fill);
+    add_paint(s, "stroke", o->stroke);
+    add(s, " stroke-width=\"%s\"", num(o->width, a));
+    if (o->round)
+        add(s, " stroke-linecap=\"round\" stroke-linejoin=\"round\"");
+    if (o->evenodd)
+        add(s, " fill-rule=\"evenodd\"");
+    if (o->opacity < 1)
+        add(s, " opacity=\"%s\"", num(o->opacity, a));
+    add(s, "/>\n");
+}
+
+char *vd_svg_write(const struct vd_doc *d, size_t *len)
+{
+    struct str s = { 0 };
+    add(&s, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" viewBox=\"0 0 %d %d\">\n",
+        d->w, d->h, d->w, d->h);
+    if (d->bg >> 24) {
+        add(&s, "<rect data-page=\"1\" width=\"%d\" height=\"%d\"", d->w, d->h);
+        add_paint(&s, "fill", d->bg);
+        add(&s, "/>\n");
+    }
+    int open = 0;
+    for (int i = 0; i < d->n; i++) {
+        int g = d->obj[i]->group;
+        if (g != open) {
+            if (open)
+                add(&s, "</g>\n");
+            if (g)
+                add(&s, "<g data-group=\"%d\">\n", g);
+            open = g;
+        }
+        add_obj(&s, d->obj[i]);
+    }
+    if (open)
+        add(&s, "</g>\n");
+    add(&s, "</svg>\n");
+    if (s.bad) {
+        free(s.s);
+        return NULL;
+    }
+    *len = s.n;
+    return s.s;
+}
+
+/* ---- SVG in ----------------------------------------------------------------------------------------------------------------- */
+
+#define MAX_ATTR 64
+#define MAX_DEPTH 64
+
+struct tag {
+    char name[32];
+    int na;
+    struct { char k[32]; char *v; } a[MAX_ATTR];
+    bool closing, self;
+};
+
+struct state {                      /* what a group hands down */
+    struct vd_mat m;
+    uint32_t fill, stroke;
+    double width, opacity, fill_op, stroke_op;
+    bool round, evenodd, hidden;
+    int group;
+};
+
+static const char *tget(const struct tag *t, const char *k)
+{
+    for (int i = 0; i < t->na; i++)
+        if (!strcmp(t->a[i].k, k))
+            return t->a[i].v;
+    return NULL;
+}
+
+static void tag_clear(struct tag *t)
+{
+    for (int i = 0; i < t->na; i++)
+        free(t->a[i].v);
+    t->na = 0;
+}
+
+static const char *skip_to(const char *p, const char *end, const char *what)
+{
+    size_t n = strlen(what);
+    for (; p + n <= end; p++)
+        if (!memcmp(p, what, n))
+            return p + n;
+    return end;
+}
+
+/* The next element or closing tag. NULL at the end. */
+static const char *next_tag(const char *p, const char *end, struct tag *t)
+{
+    tag_clear(t);
+    for (;;) {
+        p = memchr(p, '<', (size_t)(end - p));
+        if (!p || p + 1 >= end)
+            return NULL;
+        if (end - p >= 4 && !memcmp(p, "<!--", 4)) {
+            p = skip_to(p + 4, end, "-->");
+        } else if (end - p >= 9 && !memcmp(p, "<![CDATA[", 9)) {
+            p = skip_to(p + 9, end, "]]>");
+        } else if (p[1] == '?') {
+            p = skip_to(p + 2, end, "?>");
+        } else if (p[1] == '!') {
+            int br = 0;
+            for (p += 2; p < end && (br > 0 || *p != '>'); p++)
+                br += *p == '[' ? 1 : *p == ']' && br > 0 ? -1 : 0;
+        } else {
+            break;
+        }
+    }
+    p++;
+    t->closing = *p == '/';
+    if (t->closing)
+        p++;
+    size_t k = 0;
+    while (p < end && !isspace((unsigned char)*p) && *p != '/' && *p != '>') {
+        if (*p == ':')
+            k = 0;                                              /* the name without its namespace */
+        else if (k < sizeof(t->name) - 1)
+            t->name[k++] = *p;
+        p++;
+    }
+    t->name[k] = 0;
+    t->self = false;
+    while (p < end) {
+        while (p < end && isspace((unsigned char)*p))
+            p++;
+        if (p >= end)
+            return NULL;
+        if (*p == '>')
+            return p + 1;
+        if (*p == '/') {
+            t->self = true;
+            p++;
+            continue;
+        }
+        const char *ks = p;
+        while (p < end && *p != '=' && *p != '>' && *p != '/' && !isspace((unsigned char)*p))
+            p++;
+        const char *ke = p;
+        while (p < end && isspace((unsigned char)*p))
+            p++;
+        if (p >= end || *p != '=') {
+            if (p == ks)
+                p++;
+            continue;
+        }
+        p++;
+        while (p < end && isspace((unsigned char)*p))
+            p++;
+        if (p >= end || (*p != '"' && *p != '\''))
+            continue;
+        char q = *p++;
+        const char *vs = p, *ve = memchr(p, q, (size_t)(end - p));
+        if (!ve)
+            return NULL;
+        p = ve + 1;
+        if (t->na < MAX_ATTR && (size_t)(ke - ks) < sizeof(t->a[0].k)) {
+            char *v = strndup(vs, (size_t)(ve - vs));
+            if (v) {
+                memcpy(t->a[t->na].k, ks, (size_t)(ke - ks));
+                t->a[t->na].k[ke - ks] = 0;
+                t->a[t->na++].v = v;
+            }
+        }
+    }
+    return NULL;
+}
+
+/* A presentation value: the style="..." attribute wins over the attribute of the same name. */
+static bool prop(const struct tag *t, const char *name, char *out, size_t cap)
+{
+    const char *st = tget(t, "style");
+    size_t n = strlen(name);
+    bool found = false;
+    while (st && *st) {
+        while (isspace((unsigned char)*st) || *st == ';')
+            st++;
+        const char *semi = strchr(st, ';'), *e = semi ? semi : st + strlen(st);
+        const char *colon = memchr(st, ':', (size_t)(e - st));
+        if (colon) {
+            const char *ke = colon;
+            while (ke > st && isspace((unsigned char)ke[-1]))
+                ke--;
+            if ((size_t)(ke - st) == n && !strncmp(st, name, n)) {
+                snprintf(out, cap, "%.*s", (int)(e - colon - 1), colon + 1);
+                found = true;                                   /* the last one wins */
+            }
+        }
+        st = e;
+    }
+    if (found)
+        return true;
+    const char *v = tget(t, name);
+    if (v)
+        snprintf(out, cap, "%s", v);
+    return v != NULL;
+}
+
+static double length(const char *s, double ref)
+{
+    char *end;
+    double v = s ? strtod(s, &end) : 0;
+    if (!s || end == s || !isfinite(v))
+        return 0;
+    if (*end == '%')
+        return v * ref / 100;
+    if (!strncmp(end, "mm", 2))
+        return v * 96 / 25.4;
+    if (!strncmp(end, "cm", 2))
+        return v * 96 / 2.54;
+    if (!strncmp(end, "in", 2))
+        return v * 96;
+    if (!strncmp(end, "pt", 2))
+        return v * 96 / 72;
+    if (!strncmp(end, "pc", 2))
+        return v * 16;
+    return v;
+}
+
+static struct vd_mat mul(struct vd_mat m, struct vd_mat n)       /* n first, then m */
+{
+    return (struct vd_mat){ m.a * n.a + m.c * n.b, m.b * n.a + m.d * n.b, m.a * n.c + m.c * n.d, m.b * n.c + m.d * n.d,
+                            m.a * n.e + m.c * n.f + m.e, m.b * n.e + m.d * n.f + m.f };
+}
+
+static bool next_num(const char **p, double *v)
+{
+    const char *s = *p;
+    while (isspace((unsigned char)*s) || *s == ',')
+        s++;
+    if (!(isdigit((unsigned char)*s) || *s == '-' || *s == '+' || *s == '.'))
+        return false;
+    char *end;
+    *v = strtod(s, &end);
+    if (end == s || !isfinite(*v))
+        return false;
+    *p = end;
+    return true;
+}
+
+static struct vd_mat transform(const char *s)
+{
+    struct vd_mat m = { 1, 0, 0, 1, 0, 0 };
+    while (s && *s) {
+        while (*s && !isalpha((unsigned char)*s))
+            s++;
+        const char *name = s;
+        while (isalpha((unsigned char)*s))
+            s++;
+        size_t len = (size_t)(s - name);
+        s = strchr(s, '(');
+        if (!s || !len)
+            break;
+        s++;
+        double v[6] = { 0 };
+        int n = 0;
+        while (n < 6 && next_num(&s, &v[n]))
+            n++;
+        struct vd_mat t = { 1, 0, 0, 1, 0, 0 };
+        if (len == 6 && !strncmp(name, "matrix", 6) && n == 6)
+            t = (struct vd_mat){ v[0], v[1], v[2], v[3], v[4], v[5] };
+        else if (len == 9 && !strncmp(name, "translate", 9) && n)
+            t = (struct vd_mat){ 1, 0, 0, 1, v[0], n > 1 ? v[1] : 0 };
+        else if (len == 5 && !strncmp(name, "scale", 5) && n)
+            t = (struct vd_mat){ v[0], 0, 0, n > 1 ? v[1] : v[0], 0, 0 };
+        else if (len == 6 && !strncmp(name, "rotate", 6) && n) {
+            double a = v[0] * M_PI / 180, co = cos(a), si = sin(a), cx = n > 2 ? v[1] : 0, cy = n > 2 ? v[2] : 0;
+            t = (struct vd_mat){ co, si, -si, co, cx - co * cx + si * cy, cy - si * cx - co * cy };
+        } else if (len == 5 && !strncmp(name, "skewX", 5) && n)
+            t = (struct vd_mat){ 1, 0, tan(v[0] * M_PI / 180), 1, 0, 0 };
+        else if (len == 5 && !strncmp(name, "skewY", 5) && n)
+            t = (struct vd_mat){ 1, tan(v[0] * M_PI / 180), 0, 1, 0, 0 };
+        m = mul(m, t);
+        s = strchr(s, ')');
+    }
+    return m;
+}
+
+/* An elliptical arc from the end of `s` to (x, y) as cubics (the endpoint form of SVG, turned into a centre). */
+static void arc_to(struct vd_sub *s, double rx, double ry, double rot, bool large, bool sweep, double x, double y)
+{
+    struct vd_pt from = s->node[s->n - 1].p;
+    rx = fabs(rx);
+    ry = fabs(ry);
+    if (rx < 1e-9 || ry < 1e-9 || (fabs(from.x - x) < 1e-9 && fabs(from.y - y) < 1e-9)) {
+        vd_node_add(s, x, y);
+        return;
+    }
+    double phi = rot * M_PI / 180, co = cos(phi), si = sin(phi);
+    double hx = (from.x - x) / 2, hy = (from.y - y) / 2, px = co * hx + si * hy, py = -si * hx + co * hy;
+    double l = px * px / (rx * rx) + py * py / (ry * ry);
+    if (l > 1) {
+        rx *= sqrt(l);
+        ry *= sqrt(l);
+    }
+    double num_ = rx * rx * ry * ry - rx * rx * py * py - ry * ry * px * px, den = rx * rx * py * py + ry * ry * px * px;
+    double k = den > 0 && num_ > 0 ? sqrt(num_ / den) : 0;
+    if (large == sweep)
+        k = -k;
+    double qx = k * rx * py / ry, qy = -k * ry * px / rx;
+    double cx = co * qx - si * qy + (from.x + x) / 2, cy = si * qx + co * qy + (from.y + y) / 2;
+    double a0 = atan2((py - qy) / ry, (px - qx) / rx), a1 = atan2((-py - qy) / ry, (-px - qx) / rx), da = a1 - a0;
+    if (sweep && da < 0)
+        da += 2 * M_PI;
+    if (!sweep && da > 0)
+        da -= 2 * M_PI;
+    int n = (int)ceil(fabs(da) / (M_PI / 2) - 1e-6);
+    n = n < 1 ? 1 : n > 4 ? 4 : n;
+    double step = da / n, h = 4.0 / 3 * tan(step / 4);
+    for (int i = 0; i < n; i++) {
+        double t0 = a0 + step * i, t1 = t0 + step;
+        double e0x = rx * cos(t0), e0y = ry * sin(t0), e1x = rx * cos(t1), e1y = ry * sin(t1);
+        double d0x = -rx * sin(t0) * h, d0y = ry * cos(t0) * h, d1x = -rx * sin(t1) * h, d1y = ry * cos(t1) * h;
+        struct vd_pt p1 = { cx + co * (e0x + d0x) - si * (e0y + d0y), cy + si * (e0x + d0x) + co * (e0y + d0y) };
+        struct vd_pt p2 = { cx + co * (e1x - d1x) - si * (e1y - d1y), cy + si * (e1x - d1x) + co * (e1y - d1y) };
+        struct vd_pt p3 = i == n - 1 ? (struct vd_pt){ x, y } : (struct vd_pt){ cx + co * e1x - si * e1y, cy + si * e1x + co * e1y };
+        s->node[s->n - 1].out = p1;
+        if (!vd_node_add(s, p3.x, p3.y))
+            return;
+        s->node[s->n - 1].in = p2;
+    }
+}
+
+static void end_sub(struct vd_sub *s, bool closed)
+{
+    if (!s)
+        return;
+    s->closed = closed;
+    if (closed && s->n > 2) {                               /* a last node on top of the first one is the same node */
+        struct vd_node *a = &s->node[0], *b = &s->node[s->n - 1];
+        if (hypot(a->p.x - b->p.x, a->p.y - b->p.y) < 0.002) {
+            a->in = b->in;
+            s->n--;
+        }
+    }
+}
+
+static void path_data(struct vd_obj *o, const char *d)
+{
+    struct vd_sub *s = NULL;
+    double x = 0, y = 0, sx = 0, sy = 0, lcx = 0, lcy = 0;
+    char cmd = 0, last = 0;
+    int total = 0;
+    while (d && *d && total < 200000) {
+        while (isspace((unsigned char)*d) || *d == ',')
+            d++;
+        if (!*d)
+            break;
+        if (isalpha((unsigned char)*d))
+            cmd = *d++;
+        else if (!cmd || cmd == 'Z' || cmd == 'z')
+            break;
+        char up = (char)toupper((unsigned char)cmd);
+        bool rel = cmd != up;
+        double v[7], bx = rel ? x : 0, by = rel ? y : 0;
+        int want = up == 'M' || up == 'L' || up == 'T' ? 2 : up == 'H' || up == 'V' ? 1 : up == 'C' ? 6 : up == 'S' || up == 'Q' ? 4 : up == 'A' ? 7 : up == 'Z' ? 0 : -1;
+        if (want < 0)
+            break;
+        int got = 0;
+        while (got < want) {
+            if (up == 'A' && (got == 3 || got == 4)) {      /* the two flags may stand with nothing between */
+                while (isspace((unsigned char)*d) || *d == ',')
+                    d++;
+                if (*d != '0' && *d != '1')
+                    break;
+                v[got++] = *d++ == '1';
+            } else if (!next_num(&d, &v[got])) {
+                break;
+            } else {
+                got++;
+            }
+        }
+        if (got < want)
+            break;
+        total++;
+        if (up == 'Z') {
+            end_sub(s, true);
+            s = NULL;
+            x = sx;
+            y = sy;
+            last = 'Z';
+            continue;
+        }
+        if (up == 'M') {
+            end_sub(s, false);
+            s = vd_sub_add(o);
+            x = sx = bx + v[0];
+            y = sy = by + v[1];
+            if (!s || !vd_node_add(s, x, y))
+                break;
+            cmd = rel ? 'l' : 'L';                          /* more pairs after a move are lines */
+            last = 'M';
+            continue;
+        }
+        if (!s) {                                           /* drawing goes on after Z: from where the closed one began */
+            s = vd_sub_add(o);
+            if (!s || !vd_node_add(s, x, y))
+                break;
+        }
+        if (up == 'L' || up == 'H' || up == 'V') {
+            x = up == 'V' ? x : bx + v[0];
+            y = up == 'H' ? y : by + v[up == 'V' ? 0 : 1];
+            vd_node_add(s, x, y);
+        } else if (up == 'A') {
+            x = bx + v[5];
+            y = by + v[6];
+            arc_to(s, v[0], v[1], v[2], v[3] != 0, v[4] != 0, x, y);
+        } else {
+            struct vd_pt c1, c2, p;
+            if (up == 'C') {
+                c1 = (struct vd_pt){ bx + v[0], by + v[1] };
+                c2 = (struct vd_pt){ bx + v[2], by + v[3] };
+                p = (struct vd_pt){ bx + v[4], by + v[5] };
+                lcx = c2.x;
+                lcy = c2.y;
+            } else if (up == 'S') {
+                bool sm = last == 'C' || last == 'S';
+                c1 = (struct vd_pt){ sm ? 2 * x - lcx : x, sm ? 2 * y - lcy : y };
+                c2 = (struct vd_pt){ bx + v[0], by + v[1] };
+                p = (struct vd_pt){ bx + v[2], by + v[3] };
+                lcx = c2.x;
+                lcy = c2.y;
+            } else {                                        /* Q and T: a quadratic is a cubic with its handles 2/3 of the way */
+                struct vd_pt q;
+                if (up == 'Q') {
+                    q = (struct vd_pt){ bx + v[0], by + v[1] };
+                    p = (struct vd_pt){ bx + v[2], by + v[3] };
+                } else {
+                    bool sm = last == 'Q' || last == 'T';
+                    q = (struct vd_pt){ sm ? 2 * x - lcx : x, sm ? 2 * y - lcy : y };
+                    p = (struct vd_pt){ bx + v[0], by + v[1] };
+                }
+                lcx = q.x;
+                lcy = q.y;
+                c1 = (struct vd_pt){ x + (q.x - x) * 2 / 3, y + (q.y - y) * 2 / 3 };
+                c2 = (struct vd_pt){ p.x + (q.x - p.x) * 2 / 3, p.y + (q.y - p.y) * 2 / 3 };
+            }
+            s->node[s->n - 1].out = c1;
+            if (!vd_node_add(s, p.x, p.y))
+                break;
+            s->node[s->n - 1].in = c2;
+            x = p.x;
+            y = p.y;
+        }
+        last = up;
+    }
+    end_sub(s, false);
+    /* a node whose two handles lie opposite each other is a smooth one */
+    for (int i = 0; i < o->nsub; i++)
+        for (int j = 0; j < o->sub[i].n; j++) {
+            struct vd_node *n = &o->sub[i].node[j];
+            double ax = n->in.x - n->p.x, ay = n->in.y - n->p.y, bx2 = n->out.x - n->p.x, by2 = n->out.y - n->p.y;
+            double la = hypot(ax, ay), lb = hypot(bx2, by2);
+            n->smooth = la > 0.01 && lb > 0.01 && (ax * bx2 + ay * by2) / (la * lb) < -0.999;
+        }
+}
+
+static double clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+static void style_apply(const struct tag *t, struct state *st, int *skipped)
+{
+    char v[256];
+    uint32_t c;
+    for (int k = 0; k < 2; k++)
+        if (prop(t, k ? "stroke" : "fill", v, sizeof(v))) {
+            uint32_t *to = k ? &st->stroke : &st->fill;
+            if (vd_color_parse(v, &c)) {
+                *to = c;
+            } else if (strstr(v, "url(")) {                 /* a gradient or a pattern: grey stands for it */
+                *to = 0xff808080u;
+                (*skipped)++;
+            }
+        }
+    if (prop(t, "stroke-width", v, sizeof(v)))
+        st->width = fmax(0, length(v, 100));
+    if (prop(t, "opacity", v, sizeof(v)))
+        st->opacity *= clamp01(length(v, 1));
+    if (prop(t, "fill-opacity", v, sizeof(v)))
+        st->fill_op = clamp01(length(v, 1));
+    if (prop(t, "stroke-opacity", v, sizeof(v)))
+        st->stroke_op = clamp01(length(v, 1));
+    if (prop(t, "stroke-linejoin", v, sizeof(v)))
+        st->round = strstr(v, "round") != NULL;
+    else if (prop(t, "stroke-linecap", v, sizeof(v)))
+        st->round = strstr(v, "round") != NULL;
+    if (prop(t, "fill-rule", v, sizeof(v)))
+        st->evenodd = strstr(v, "evenodd") != NULL;
+    if (prop(t, "display", v, sizeof(v)) && strstr(v, "none"))
+        st->hidden = true;
+    if (prop(t, "visibility", v, sizeof(v)))
+        st->hidden = strstr(v, "hidden") != NULL;
+    if (tget(t, "transform"))
+        st->m = mul(st->m, transform(tget(t, "transform")));
+}
+
+static uint32_t with_alpha(uint32_t c, double a)
+{
+    return (uint32_t)((c >> 24) * a + 0.5) << 24 | (c & 0xffffff);
+}
+
+static void add_shape(struct vd_doc *d, const struct tag *t, const struct state *st, int *skipped, struct vd_obj *o)
+{
+    if (!o)
+        return;
+    int nodes = 0;
+    for (int i = 0; i < o->nsub; i++)
+        nodes += o->sub[i].n;
+    if (nodes < 1) {
+        vd_obj_free(o);
+        return;
+    }
+    (void)t;
+    o->fill = with_alpha(st->fill, st->fill_op);
+    o->stroke = with_alpha(st->stroke, st->stroke_op);
+    o->opacity = st->opacity;
+    o->round = st->round;
+    o->evenodd = st->evenodd;
+    o->group = st->group;
+    /* the stroke is scaled by the transform as far as one number can say it */
+    o->width = st->width * sqrt(fabs(st->m.a * st->m.d - st->m.b * st->m.c));
+    vd_transform(o, st->m);
+    if (!vd_add(d, o))
+        (*skipped)++;
+}
+
+static void points_attr(struct vd_sub *s, const char *p)
+{
+    double x, y;
+    while (p && s->n < VD_MAX_NODES && next_num(&p, &x) && next_num(&p, &y))
+        if (!vd_node_add(s, x, y))
+            break;
+}
+
+static void shape(struct vd_doc *d, const struct tag *t, const struct state *st, int *skipped, double vw, double vh)
+{
+    struct vd_obj *o = NULL;
+    struct vd_sub *s;
+    const char *n = t->name;
+    if (!strcmp(n, "path")) {
+        o = vd_obj_new();
+        if (o)
+            path_data(o, tget(t, "d"));
+    } else if (!strcmp(n, "rect")) {
+        double w = length(tget(t, "width"), vw), h = length(tget(t, "height"), vh);
+        const char *ax = tget(t, "rx"), *ay = tget(t, "ry");
+        double rx = length(ax ? ax : ay, vw), ry = length(ay ? ay : ax, vh);
+        if (w > 0 && h > 0 && (s = one_sub(&o)))
+            rect_sub(s, length(tget(t, "x"), vw), length(tget(t, "y"), vh), w, h, rx, ry);
+    } else if (!strcmp(n, "circle") || !strcmp(n, "ellipse")) {
+        bool circle = n[0] == 'c';
+        double rx = length(tget(t, circle ? "r" : "rx"), vw), ry = length(tget(t, circle ? "r" : "ry"), vh);
+        if (rx > 0 && ry > 0 && (s = one_sub(&o)))
+            ellipse_sub(s, length(tget(t, "cx"), vw), length(tget(t, "cy"), vh), rx, ry);
+    } else if (!strcmp(n, "line")) {
+        if ((s = one_sub(&o))) {
+            vd_node_add(s, length(tget(t, "x1"), vw), length(tget(t, "y1"), vh));
+            vd_node_add(s, length(tget(t, "x2"), vw), length(tget(t, "y2"), vh));
+        }
+    } else if (!strcmp(n, "polyline") || !strcmp(n, "polygon")) {
+        if ((s = one_sub(&o))) {
+            points_attr(s, tget(t, "points"));
+            s->closed = !strcmp(n, "polygon");
+        }
+    }
+    add_shape(d, t, st, skipped, o);
+}
+
+struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err, size_t errsz)
+{
+    const char *p = buf, *end = buf + len;
+    struct tag *t = calloc(1, sizeof(*t));
+    struct state st[MAX_DEPTH];
+    struct vd_doc *d = NULL;
+    int depth = 0, unread = 0, hide = 0, seen = 0, group = 0;
+    double vw = 0, vh = 0;
+    *skipped = 0;
+    st[0] = (struct state){ { 1, 0, 0, 1, 0, 0 }, 0xff000000u, 0, 1, 1, 1, 1, false, false, false, 0 };
+    while (t && (p = next_tag(p, end, t)) && ++seen < 100000) {
+        if (!d) {
+            if (t->closing || strcmp(t->name, "svg"))
+                continue;
+            double bx = 0, by = 0, bw = 0, bh = 0;
+            const char *vb = tget(t, "viewBox");
+            if (vb && !(next_num(&vb, &bx) && next_num(&vb, &by) && next_num(&vb, &bw) && next_num(&vb, &bh)))
+                bw = bh = 0;
+            double w = length(tget(t, "width"), bw > 0 ? bw : 512), h = length(tget(t, "height"), bh > 0 ? bh : 512);
+            if (w <= 0)
+                w = bw > 0 ? bw : 512;
+            if (h <= 0)
+                h = bh > 0 ? bh : 512;
+            d = vd_doc_new((int)ceil(fmin(w, VD_MAX_PAGE)), (int)ceil(fmin(h, VD_MAX_PAGE)));
+            if (!d)
+                break;
+            d->bg = 0;
+            vw = bw > 0 ? bw : w;
+            vh = bh > 0 ? bh : h;
+            if (bw > 0 && bh > 0) {                             /* viewBox, "xMidYMid meet" */
+                double k = fmin(d->w / bw, d->h / bh);
+                st[0].m = (struct vd_mat){ k, 0, 0, k, (d->w - bw * k) / 2 - bx * k, (d->h - bh * k) / 2 - by * k };
+            }
+            style_apply(t, &st[0], skipped);
+            if (t->self)
+                break;
+            continue;
+        }
+        if (hide) {                                             /* inside something that is not drawn */
+            hide += t->closing ? -1 : t->self ? 0 : 1;
+            continue;
+        }
+        if (t->closing) {
+            if (unread > 0)
+                unread--;
+            else if (depth > 0)
+                depth--;
+            continue;
+        }
+        const char *n = t->name;
+        if (!strcmp(n, "g") || !strcmp(n, "a") || !strcmp(n, "svg") || !strcmp(n, "switch")) {
+            if (t->self)
+                continue;
+            if (depth + 1 >= MAX_DEPTH) {
+                unread++;
+                continue;
+            }
+            st[depth + 1] = st[depth];
+            depth++;
+            style_apply(t, &st[depth], skipped);
+            if (tget(t, "data-group") && !st[depth].group) {
+                st[depth].group = ++group;
+            }
+            continue;
+        }
+        if (!strcmp(n, "path") || !strcmp(n, "rect") || !strcmp(n, "circle") || !strcmp(n, "ellipse") || !strcmp(n, "line") ||
+            !strcmp(n, "polyline") || !strcmp(n, "polygon")) {
+            struct state one = st[depth];
+            style_apply(t, &one, skipped);
+            if (tget(t, "data-page") && !d->n) {                /* our own page background */
+                d->bg = with_alpha(one.fill, one.fill_op);
+            } else if (!one.hidden) {
+                shape(d, t, &one, skipped, vw, vh);
+            } else {
+                (*skipped)++;
+            }
+            if (!t->self)
+                hide = 1;
+            continue;
+        }
+        /* everything else is not drawn and not kept */
+        if (strcmp(n, "title") && strcmp(n, "desc") && strcmp(n, "metadata") && strcmp(n, "namedview"))
+            (*skipped)++;
+        if (!t->self)
+            hide = 1;
+    }
+    if (t) {
+        tag_clear(t);
+        free(t);
+    }
+    if (!d)
+        snprintf(err, errsz, "not an SVG drawing");
+    else
+        d->next_group = group + 1;
+    return d;
+}

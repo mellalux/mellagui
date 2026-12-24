@@ -136,6 +136,7 @@ void anim_finish_all(struct lm_wm *wm)
 {
     wobble_stop(wm);
     bubble_end(wm);
+    ws_cards_end(wm);
     for (int i = 0; i < ANIM_MAX; i++)
         if (wm->anim[i].used)
             anim_end(wm, &wm->anim[i]);
@@ -200,12 +201,225 @@ struct wm_anim *anim_start(struct lm_wm *wm, enum anim_kind kind, struct lm_wind
     return a;
 }
 
+/* ---- the workspace switches made of two pictures of the whole screen (cards, cube, zoom, fade) -------------------------------------------------------------------------------------- */
+
+#define WSC_GAP 56                      /* between the two cards */
+#define WSC_SHRINK 0.18f                /* how much smaller they are half way */
+
+static struct lm_output *wsc_output(const struct lm_wm *wm, const char *name)
+{
+    struct lm_output *o;
+    if (wm->srv->backend)
+        lm_list_for_each(o, &wm->srv->backend->outputs, link)
+            if (!strcmp(o->name, name))
+                return o;
+    return NULL;
+}
+
+static void wsc_damage(struct lm_wm *wm)
+{
+    for (int i = 0; i < wm->wsc.n; i++) {
+        struct lm_output *o = wsc_output(wm, wm->wsc.card[i].out);
+        if (o) {
+            struct lm_rect r = lm_output_rect(o);
+            damage_rect(wm, &r);
+        }
+    }
+}
+
+void ws_cards_end(struct lm_wm *wm)
+{
+    if (!wm->wsc.n)
+        return;
+    wsc_damage(wm);
+    if (wm->wsc.active) {
+        struct lm_window *w;
+        lm_list_for_each(w, &wm->windows, link)
+            w->anim_hidden = false;                             /* (anim_finish_all ends the other animations with this one) */
+    }
+    for (int i = 0; i < wm->wsc.n; i++) {
+        lm_render_ghost_free(wm->srv->render, &wm->wsc.card[i].from);
+        lm_render_ghost_free(wm->srv->render, &wm->wsc.card[i].to);
+    }
+    memset(&wm->wsc, 0, sizeof(wm->wsc));
+}
+
+/* The windows that belong to a card: the ones of this workspace alone (what is on every workspace stays where it is, live, over the cards). */
+static bool wsc_carded(const struct lm_wm *wm, const struct lm_window *w)
+{
+    return w->mapped && win_visible(wm, w) && !win_is_aux(w) && !window_on_all(w);
+}
+
+/* One output as it looks now: its wallpaper and the carded windows. */
+static bool wsc_picture(struct lm_wm *wm, struct lm_output *o, struct lm_ghost *g)
+{
+    enum { MAX_ITEMS = 1 + 2 * 48 };
+    struct lm_scene_item *it = calloc(MAX_ITEMS, sizeof(*it));
+    if (!it)
+        return false;
+    int n = 1;
+    it[0].kind = LM_SCENE_WALLPAPER;
+    it[0].output = o;
+    struct lm_rect orc = lm_output_rect(o);
+    struct lm_window *w;
+    lm_list_for_each(w, &wm->windows, link) {
+        struct lm_rect outer = frame_outer(w);
+        if (!wsc_carded(wm, w) || !lm_rect_overlaps(&outer, &orc) || n + 2 > MAX_ITEMS)
+            continue;
+        if (!(w->states & LM_WINDOW_FULLSCREEN) && !win_is_card(w)) {
+            it[n].kind = LM_SCENE_FRAME;
+            frame_info(wm, w, &it[n++].u.frame);
+        }
+        int32_t ox, oy;
+        win_origin(w, &ox, &oy);
+        it[n].kind = LM_SCENE_SURFACE;
+        it[n].u.surface.root = w->surface;
+        it[n].u.surface.x = ox;
+        it[n++].u.surface.y = oy;
+    }
+    bool ok = lm_render_snapshot_output(wm->srv->render, o, it, n, g);
+    free(it);
+    return ok;
+}
+
+/* Before the switch (leaving) the old pictures are taken, after it the new ones and the cards start to move. */
+static void ws_cards(struct lm_wm *wm, int dir, bool leaving)
+{
+    struct wm_ws_cards *c = &wm->wsc;
+    if (leaving) {
+        ws_cards_end(wm);
+        struct lm_output *o;
+        lm_list_for_each(o, &wm->srv->backend->outputs, link) {
+            if (c->n >= WS_CARDS)
+                break;
+            snprintf(c->card[c->n].out, sizeof(c->card[0].out), "%s", o->name);
+            if (wsc_picture(wm, o, &c->card[c->n].from))
+                c->n++;
+        }
+        return;
+    }
+    for (int i = 0; i < c->n; i++) {
+        struct lm_output *o = wsc_output(wm, c->card[i].out);
+        if (!o || !wsc_picture(wm, o, &c->card[i].to)) {        /* (a window without pixels: the switch is at once) */
+            ws_cards_end(wm);
+            return;
+        }
+    }
+    if (!c->n)
+        return;
+    struct lm_window *w;
+    lm_list_for_each(w, &wm->windows, link)
+        if (wsc_carded(wm, w))
+            w->anim_hidden = true;                              /* it is in its card */
+    c->active = true;
+    c->dir = dir;
+    c->effect = wm->srv->config.workspace_effect;
+    c->dur = anim_duration(wm) * 3 / 2;
+    c->start = lm_now_ms();
+    wsc_damage(wm);
+    if (wm->anim_timer && !lm_timer_is_armed(wm->anim_timer))
+        lm_timer_arm_ms(wm->anim_timer, ANIM_TICK_MS, ANIM_TICK_MS);
+}
+
+bool ws_cards_tick(struct lm_wm *wm, uint64_t now)
+{
+    struct wm_ws_cards *c = &wm->wsc;
+    if (!c->active)
+        return false;
+    c->prog = fminf((float)(now - c->start) / (float)LM_MAX(c->dur, 1), 1.0f);
+    if (c->prog >= 1.0f) {
+        ws_cards_end(wm);
+        return false;
+    }
+    wsc_damage(wm);
+    return true;
+}
+
+/* Picture `side` (0 the one that leaves, 1 the one that comes) on output o now: where it is and how solid. */
+static void wsc_place(const struct wm_ws_cards *c, const struct lm_output *o, int side, struct lm_rect *r, int *alpha)
+{
+    float e = ease_smooth(c->prog), near = side ? e : 1.0f - e;          /* how far it is "here": 0 gone / not yet, 1 the screen itself */
+    float bulge = sinf(3.14159265f * c->prog);
+    float w = (float)o->width, h = (float)o->height;
+    float cx = (float)o->x + w / 2.0f, cy = (float)o->y + h / 2.0f;
+    *alpha = 255;
+    switch (c->effect) {
+    case LM_WS_CUBE: {                                  /* a box turning: the old face narrows to one side, the new one widens from the other */
+        float fw = w * near, left = (side == 0) == (c->dir > 0) ? (float)o->x : (float)o->x + w - fw;
+        cx = left + fw / 2.0f;
+        w = fw;
+        h *= 1.0f - 0.10f * (1.0f - near) - 0.06f * bulge;
+        *alpha = 90 + (int)(165.0f * near);             /* (the face turned away is in the shade) */
+        break;
+    }
+    case LM_WS_ZOOM: {                                  /* going up: the old one flies past, the new one comes from far; going down the other way round */
+        bool flies = (side == 0) == (c->dir > 0);
+        float s = flies ? 1.0f + 0.35f * (1.0f - near) : 0.65f + 0.35f * near;
+        w *= s;
+        h *= s;
+        *alpha = (int)(255.0f * (flies ? near * near : near));
+        break;
+    }
+    case LM_WS_FADE:
+        *alpha = side ? (int)(255.0f * e) : 255;        /* (the new one comes over the old one, which stays solid under it) */
+        break;
+    default: {                                          /* cards */
+        float s = 1.0f - WSC_SHRINK * bulge, off = (float)c->dir * (w + WSC_GAP) * ((float)side - e);
+        cx += off * s;
+        w *= s;
+        h *= s;
+        *alpha = 150 + (int)(105.0f * near);
+        break;
+    }
+    }
+    int iw = (int)lroundf(w), ih = (int)lroundf(h);
+    *r = lm_rect_make((int)lroundf(cx - (float)iw / 2.0f), (int)lroundf(cy - (float)ih / 2.0f), iw, ih);
+}
+
+bool ws_cards_scene(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data)
+{
+    const struct wm_ws_cards *c = &wm->wsc;
+    for (int i = 0; c->active && i < c->n; i++) {
+        struct lm_output *o = wsc_output(wm, c->card[i].out);
+        if (!o)
+            continue;
+        struct lm_rect orc = lm_output_rect(o);
+        if (clip && !lm_rect_overlaps(&orc, clip))
+            continue;
+        struct lm_scene_item it;
+        memset(&it, 0, sizeof(it));
+        it.kind = LM_SCENE_OVERVIEW;                            /* (the overview's dimming, all the way: the dark behind the pictures) */
+        it.output = o;
+        it.u.overview.rect = orc;
+        it.u.overview.dim = 255;
+        if (!fn(&it, data))
+            return false;
+        bool old_on_top = c->effect == LM_WS_ZOOM && c->dir > 0;       /* the one that flies past is nearer */
+        for (int k = 0; k < 2; k++) {
+            int side = old_on_top ? 1 - k : k;
+            memset(&it, 0, sizeof(it));
+            it.kind = LM_SCENE_GHOST;
+            it.u.ghost.ghost = (struct lm_ghost *)(side ? &c->card[i].to : &c->card[i].from);
+            wsc_place(c, o, side, &it.u.ghost.dst, &it.u.ghost.alpha);
+            if (it.u.ghost.dst.w > 0 && it.u.ghost.alpha > 0 && lm_rect_overlaps(&it.u.ghost.dst, &orc) && !fn(&it, data))
+                return false;
+        }
+    }
+    return true;
+}
+
 /* The windows of the current workspace that show now (before a switch: those that leave; after it: those that arrive) slide: each is a
  * picture moving by one output width. Not for fullscreen windows (they just appear) or while the overview or the lock screen is up. */
 void anim_workspace(struct lm_wm *wm, int dir, bool leaving)
 {
     if (anim_duration(wm) <= 0 || !wm->srv->render || lm_lock_active(wm->srv->lock) || wm->ov.open || wm->ov.closing)
         return;
+    if (wm->srv->config.workspace_effect == LM_WS_NONE)
+        return;
+    if (wm->srv->config.workspace_effect != LM_WS_SLIDE) {      /* pictures of the whole screen (cards is the default) */
+        ws_cards(wm, dir, leaving);
+        return;
+    }
     struct lm_window *w;
     lm_list_for_each(w, &wm->windows, link) {
         if (!win_visible(wm, w) || !w->mapped || !anim_wanted(wm, w) || window_on_all(w))

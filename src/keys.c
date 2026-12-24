@@ -31,10 +31,18 @@
     "Super+2           = workspace 2\n" \
     "Super+3           = workspace 3\n" \
     "Super+4           = workspace 4\n" \
+    "Super+5           = workspace 5\n" \
+    "Super+6           = workspace 6\n" \
+    "Super+7           = workspace 7\n" \
+    "Super+8           = workspace 8\n" \
     "Super+Shift+1     = move-to-workspace 1\n" \
     "Super+Shift+2     = move-to-workspace 2\n" \
     "Super+Shift+3     = move-to-workspace 3\n" \
     "Super+Shift+4     = move-to-workspace 4\n" \
+    "Super+Shift+5     = move-to-workspace 5\n" \
+    "Super+Shift+6     = move-to-workspace 6\n" \
+    "Super+Shift+7     = move-to-workspace 7\n" \
+    "Super+Shift+8     = move-to-workspace 8\n" \
     "Ctrl+Alt+Left     = workspace-prev\n" \
     "Ctrl+Alt+Right    = workspace-next\n" \
     "Ctrl+Alt+Shift+Left  = move-to-workspace-prev\n" \
@@ -254,7 +262,7 @@ static bool parse_action(const char *value, struct lm_keybind *nb)
     if (def->arg == ARG_WORKSPACE) {
         char *end;
         long n = strtol(arg, &end, 10);
-        if (end == arg || *end || n < 1 || n > 4)      /* LM_NUM_WORKSPACES */
+        if (end == arg || *end || n < 1 || n > 8)      /* LM_MAX_WORKSPACES */
             return false;
         nb->num = (int)n - 1;
     }

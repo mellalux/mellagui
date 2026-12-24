@@ -120,7 +120,8 @@ void panel_info(const struct lm_wm *wm, struct lm_output *o, struct lm_panel_inf
     int y = p->bar.y + 2, h = p->bar.h - 4;
     p->launcher = lm_rect_make(p->bar.x + 4, y, h, h);              /* the round logo button */
     int x = p->launcher.x + p->launcher.w + 10;
-    for (int i = 0; i < LM_NUM_WORKSPACES; i++) {
+    p->nworkspaces = ws_count(wm);
+    for (int i = 0; i < p->nworkspaces; i++) {
         p->workspace[i] = lm_rect_make(x, y, PANEL_WS_W, h);
         x += PANEL_WS_W + 2;
     }
@@ -682,6 +683,23 @@ void window_set_all_ws(struct lm_wm *wm, struct lm_window *w, bool on)
     overview_changed(wm);
 }
 
+void lm_wm_workspaces_changed(struct lm_wm *wm)
+{
+    int n = ws_count(wm);
+    if (wm->workspace >= n)
+        lm_wm_switch_workspace(wm, n - 1);
+    struct lm_window *w;
+    lm_list_for_each(w, &wm->windows, link)
+        if (w->workspace >= n) {
+            w->workspace = n - 1;
+            update_outputs(wm, w);
+        }
+    wm->hover_panel_ws = -1;
+    overview_changed(wm);
+    damage_all(wm);
+    refresh_pointer(wm);
+}
+
 /* The wheel over a workspace cell of the panel. */
 bool lm_wm_workspace_scroll(struct lm_wm *wm, double value, int32_t discrete)
 {
@@ -705,7 +723,7 @@ bool lm_wm_workspace_scroll(struct lm_wm *wm, double value, int32_t discrete)
 static void step_with_window(struct lm_wm *wm, struct lm_window *w, int step)
 {
     int ws = wm->workspace + step;
-    if (!w || win_is_aux(w) || ws < 0 || ws >= LM_NUM_WORKSPACES)
+    if (!w || win_is_aux(w) || ws < 0 || ws >= ws_count(wm))
         return;
     lm_xdg_dismiss_popups(w->surface);
     w->all_ws = true;
@@ -726,7 +744,7 @@ static int panel_ws_at(struct lm_wm *wm, double x, double y)
 
 void lm_wm_switch_workspace(struct lm_wm *wm, int ws)
 {
-    if (ws < 0 || ws >= LM_NUM_WORKSPACES || ws == wm->workspace)
+    if (ws < 0 || ws >= ws_count(wm) || ws == wm->workspace)
         return;
     if (wm->focused)
         lm_xdg_dismiss_popups(wm->focused->surface);
@@ -740,10 +758,10 @@ void lm_wm_switch_workspace(struct lm_wm *wm, int ws)
             w->workspace = ws;                                  /* the gadgets, the desktop, Tom and the windows the user put there are on every workspace */
         update_outputs(wm, w);
     }
-    anim_workspace(wm, dir, false);                             /* ... and the ones that arrive slide in */
     lm_render_set_workspace(wm->srv->render, ws);               /* (its own wallpaper, if it has one) */
     set_focus(wm, NULL);
     set_focus(wm, top_visible(wm, NULL));
+    anim_workspace(wm, dir, false);                             /* ... and the ones that arrive come in (focused already: their title bars are right) */
     overview_changed(wm);
     damage_all(wm);
     refresh_pointer(wm);
@@ -1270,7 +1288,7 @@ void lm_wm_window_map(struct lm_window *w)
         wm->cal_pending = false;
         return;
     }
-    int rule = w->parent || win_is_aux(w) ? -1 : places_rule(wm, w->app_id);
+    int rule = w->parent || win_is_aux(w) ? -1 : LM_MIN(places_rule(wm, w->app_id), ws_count(wm) - 1);
     if (rule >= 0 && rule != wm->workspace)
         lm_wm_switch_workspace(wm, rule);                       /* "always open on workspace N": the view goes there with it */
     w->mapped = true;
@@ -1778,7 +1796,7 @@ void lm_wm_pick(struct lm_wm *wm, double x, double y, struct lm_pick *out)
                     out->index = pi.tray[i].id;
                     out->rect = pi.tray[i].rect;
                 }
-            for (int i = 0; i < LM_NUM_WORKSPACES; i++)
+            for (int i = 0; i < pi.nworkspaces; i++)
                 if (lm_rect_contains(&pi.workspace[i], ix, iy)) {
                     out->kind = LM_PICK_PANEL_WORKSPACE;
                     out->index = i;
@@ -2244,7 +2262,7 @@ void open_shot(struct lm_wm *wm)
 
 void move_to_workspace(struct lm_wm *wm, struct lm_window *w, int ws)
 {
-    if (ws < 0 || ws >= LM_NUM_WORKSPACES || w->workspace == ws)
+    if (ws < 0 || ws >= ws_count(wm) || w->workspace == ws)
         return;
     struct lm_rect r = frame_outer(w);
     lm_xdg_dismiss_popups(w->surface);

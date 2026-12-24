@@ -120,8 +120,16 @@ static const struct entry table[] = {
     { "wallpaper", NULL, "Wallpaper file",
       "The path of a PNG, JPEG or PPM picture (~/ is your home folder). Enter or Apply shows it at once; 'Browse...' lets you pick one from a list of "
       "your folders (the same list as every Open dialog); 'No picture' goes back to the plain colours." },
+    { "@Workspaces", NULL, "Workspaces",
+      "Separate screens full of windows. The panel's numbered buttons, Super+1..8 and Ctrl+Alt+Left / Right go between them." },
+    { "workspace-effect", NULL, "How a switch looks",
+      "Cards: both screens shrink and pass each other. Slide: only the windows move. Cube: a turning box. Zoom: one flies past, the other comes near. Fade: one melts into the other. None: at once." },
+    { "workspaces", NULL, "How many",
+      "From 2 to 8. When there are fewer, the windows of the ones that go move to the last one that stays." },
+    { "workspace-name-2", NULL, "Names of the workspaces",
+      "A name is shown in the overview, when the pointer rests on the panel's button and in a window's right click menu. Press Enter to apply; empty shows the number alone." },
     { "wall-ws", NULL, "Which workspace",
-      "All is the picture of every workspace. 1 - 4 give that workspace a picture of its own; 'No picture' there goes back to the one of All." },
+      "All is the picture of every workspace. A number gives that workspace a picture of its own; 'No picture' there goes back to the one of All." },
     { "wallpaper-mode", NULL, "How the picture fits",
       "Fill covers the whole screen and cuts what does not fit; Fit shows the whole picture with bars where it is smaller; Stretch squeezes it to the "
       "screen's shape; Center shows it at its own size in the middle." },

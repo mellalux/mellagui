@@ -238,11 +238,29 @@ struct wm_ov_item {
     struct lm_rect home;                /* where its picture is at full size (the window, global) */
     struct lm_rect slot;                /* ... and in the grid */
 };
+/* The "cards" workspace switch: each output's picture before and after, shrunk, side by side, passing across a dark backdrop. */
+#define WS_CARDS 4                      /* outputs */
+struct wm_ws_cards {
+    bool active;
+    int n, dir, dur, effect;           /* effect: LM_WS_CARDS / _CUBE / _ZOOM / _FADE */
+    uint64_t start;
+    float prog;
+    struct {
+        char out[32];
+        struct lm_ghost from, to;
+    } card[WS_CARDS];
+};
 struct wm_overview {
     bool open, closing;
     char out[32];                       /* the output it is shown on */
     int n, cols;
     struct wm_ov_item item[LM_OVERVIEW_MAX];
+    struct wm_ov_mini {                 /* the windows of every workspace, shrunk into its cell */
+        struct lm_ghost ghost;
+        int ws;
+        struct lm_rect r;               /* global */
+    } mini[LM_MAX_WORKSPACES * LM_OV_WS_MINI];
+    int nmini;
     float prog, from;                   /* 0 = the windows where they are, 1 = in the grid */
     uint64_t start;
     int dur;
@@ -260,6 +278,7 @@ struct lm_wm {
     struct lm_server *srv;
     struct wm_anim anim[ANIM_MAX];
     struct wm_overview ov;
+    struct wm_ws_cards wsc;
     double ws_wheel;                    /* the wheel over the workspace cells, until it makes a step */
     int gaze;                           /* 0 = off, 1 = on, 2 = ring, 3 = target ... */
     struct lm_rect gaze_rect;           /* ... where it is painted (2, 3) */
@@ -545,6 +564,11 @@ bool fullscreen_covers(const struct lm_wm *wm, const struct lm_output *o);
 void grab_begin(struct lm_wm *wm, struct lm_window *w, enum grab_kind kind, uint32_t edges);
 void launch_settings(struct lm_wm *wm);
 void move_to_workspace(struct lm_wm *wm, struct lm_window *w, int ws);
+static inline int ws_count(const struct lm_wm *wm)
+{
+    return LM_CLAMP(wm->srv->config.workspaces, 2, LM_MAX_WORKSPACES);
+}
+static inline const char *ws_name(const struct lm_wm *wm, int i) { return wm->srv->config.workspace_name[i]; }
 static inline bool window_on_all(const struct lm_window *w)   /* itself, or a dialog of such a window */
 {
     return w->all_ws || (w->parent && w->parent->all_ws);
@@ -796,6 +820,10 @@ void osk_gaze(struct lm_wm *wm, bool looking, double x, double y);   /* where th
 void osk_release(struct lm_wm *wm);
 void osk_set(struct lm_wm *wm, bool open);
 void anim_fly(struct lm_wm *wm, enum anim_kind kind, struct lm_window *w);
+void ws_cards_end(struct lm_wm *wm);
+bool ws_cards_tick(struct lm_wm *wm, uint64_t now);
+bool ws_cards_scene(struct lm_wm *wm, const struct lm_rect *clip, lm_scene_fn fn, void *data);
+
 /* A workspace switch: pictures of the windows that leave (call before the switch) and of the ones that arrive (after it) slide sideways. dir = +1: to a higher workspace. */
 void anim_workspace(struct lm_wm *wm, int dir, bool leaving);
 void anim_open(struct lm_wm *wm, struct lm_window *w);

@@ -52,7 +52,7 @@
 enum key_id {
     K_LAYOUTS, K_LAYOUT, K_STICKY, K_REPEAT_DELAY, K_REPEAT_RATE, K_POINTER_SPEED, K_NATURAL_SCROLL, K_SOUND,
     K_GADGET, K_MIXER, K_SYSINFO, K_SMART, K_RESOLUTION, K_AUDIO_OUT, K_WALLPAPER, K_WALLPAPER_MODE, K_OUTPUT_ORDER, K_SAVER, K_SAVER_MINUTES, K_SAVER_LOCK, K_SAVER_BLANK, K_SAVER_STYLE, K_SAVER_CAT, K_SAVER_MEOW, K_SAVER_TURTLE, K_SAVER_WEATHER, K_MAGNIFIER, K_MAGNIFIER_ZOOM, K_OSK_AVOID, K_OSK_GAZE_MS, K_GAZE_CLICK, K_GAZE_ZOOM, K_GAZE_HELPER, K_GAZE_KEEP, K_LAYOUT_BADGES, K_LAYOUT_LABEL, K_LAYOUT_STYLE, K_PANEL_ORDER, K_LOCK_WALLPAPER, K_SCALE, K_DESKTOP_ICONS,
-    K_CLOCK_HOURS, K_CLOCK_SECONDS, K_CLOCK_DATE, K_CLOCK_WEEKDAY, K_DATE_FORMAT, K_CAL_ENABLED, K_CAL_WEEK_START, K_CAL_WEEKS, K_CAL_REMIND, K_AUDIO_PROFILE_KEEP, K_NIGHT_LIGHT, K_NIGHT_TEMP, K_NIGHT_FROM, K_NIGHT_TO, K_NIGHT_SUN, K_DND, K_STARTUP_SOUND, K_TOM, K_MICE_CAUGHT, K_MICE_AWAY, K_HUNT_MICE, K_WALLPAPER_1, K_WALLPAPER_2, K_WALLPAPER_3, K_WALLPAPER_4, K_FILE,
+    K_CLOCK_HOURS, K_CLOCK_SECONDS, K_CLOCK_DATE, K_CLOCK_WEEKDAY, K_DATE_FORMAT, K_CAL_ENABLED, K_CAL_WEEK_START, K_CAL_WEEKS, K_CAL_REMIND, K_AUDIO_PROFILE_KEEP, K_NIGHT_LIGHT, K_NIGHT_TEMP, K_NIGHT_FROM, K_NIGHT_TO, K_NIGHT_SUN, K_DND, K_STARTUP_SOUND, K_TOM, K_MICE_CAUGHT, K_MICE_AWAY, K_HUNT_MICE, K_WALLPAPER_1, K_WALLPAPER_2, K_WALLPAPER_3, K_WALLPAPER_4, K_WALLPAPER_5, K_WALLPAPER_6, K_WALLPAPER_7, K_WALLPAPER_8, K_WORKSPACES, K_WS_NAME_1, K_WS_NAME_2, K_WS_NAME_3, K_WS_NAME_4, K_WS_NAME_5, K_WS_NAME_6, K_WS_NAME_7, K_WS_NAME_8, K_WORKSPACE_EFFECT, K_FILE,
     K_RESOLUTIONS, K_RESOLUTION_NOW, K_MONITOR, K_RESOLUTION_CONFIRM, K_AUDIO_OUTS, K_SINKS, K_SINK, K_SINKS_STATUS, K_SOURCES, K_SOURCE, K_SOURCE_VOLUME, K_SOURCE_MUTE, K_SINK_VOLUME, K_SINK_MUTE, K_SINK_BEEP, K_TIMER_BEEP, K_CARD_SOUND, K_GAME_SOUND, K_AUDIO_PROFILES, K_AUDIO_PROFILE, K_AUDIO_RESCAN, K_WALLPAPER_STATUS, K_OUTPUTS,
     K_LOCK_KIND, K_LOCK_TIMEOUT, K_LOCK_START, K_LOCK_BLANK, K_LOCK_VT, K_LOCK_STATUS, K_LOCK_SET, K_LOCK_NOW, K_LOCK_FACE, K_LOCK_FACE_WAIT, K_LOCK_FACE_TRACKER, K_LOCKED, K_NOTIFY, K_CONFIG_FILE, K_CONFIG_STATUS, K_CONFIG_RELOAD, K_CONFIG_CREATE, K_SAVER_NOW, K_NIGHT_SUN_INFO,
     K_KEYS_HELP_0, K_KEYS_HELP_LAST = K_KEYS_HELP_0 + KEYS_HELP_CHUNKS - 1,
@@ -72,7 +72,7 @@ static const char *const key_names[K_COUNT] = {
     [K_REPEAT_RATE] = "repeat-rate", [K_POINTER_SPEED] = "pointer-speed", [K_NATURAL_SCROLL] = "natural-scroll",
     [K_SOUND] = "sound", [K_GADGET] = "gadget", [K_MIXER] = "mixer", [K_SYSINFO] = "sysinfo", [K_SMART] = "smart", [K_RESOLUTION] = "resolution", [K_AUDIO_OUT] = "audio-out", [K_WALLPAPER] = "wallpaper", [K_WALLPAPER_MODE] = "wallpaper-mode", [K_OUTPUT_ORDER] = "output-order", [K_SAVER] = "saver", [K_SAVER_MINUTES] = "saver-minutes", [K_SAVER_LOCK] = "saver-lock", [K_SAVER_BLANK] = "saver-blank", [K_SAVER_STYLE] = "saver-style", [K_SAVER_CAT] = "saver-cat", [K_SAVER_MEOW] = "saver-meow", [K_SAVER_TURTLE] = "saver-turtle", [K_SAVER_WEATHER] = "saver-weather", [K_MAGNIFIER] = "magnifier", [K_MAGNIFIER_ZOOM] = "magnifier-zoom", [K_OSK_AVOID] = "osk-avoid", [K_OSK_GAZE_MS] = "osk-gaze-ms", [K_GAZE_CLICK] = "gaze-click", [K_GAZE_ZOOM] = "gaze-zoom", [K_GAZE_HELPER] = "gaze-helper", [K_GAZE_KEEP] = "gaze-keep", [K_LAYOUT_BADGES] = "layout-badges", [K_LAYOUT_LABEL] = "layout-label", [K_LAYOUT_STYLE] = "layout-style", [K_PANEL_ORDER] = "panel-order", [K_LOCK_WALLPAPER] = "lock-wallpaper", [K_SCALE] = "scale", [K_DESKTOP_ICONS] = "desktop-icons",
     [K_CLOCK_HOURS] = "clock-hours", [K_CLOCK_SECONDS] = "clock-seconds", [K_CLOCK_DATE] = "clock-date", [K_CLOCK_WEEKDAY] = "clock-weekday",
-    [K_DATE_FORMAT] = "date-format", [K_CAL_ENABLED] = "cal-enabled", [K_CAL_WEEK_START] = "cal-week-start", [K_CAL_WEEKS] = "cal-weeks", [K_CAL_REMIND] = "cal-remind", [K_AUDIO_PROFILE_KEEP] = "audio-profile-keep", [K_NIGHT_LIGHT] = "night-light", [K_NIGHT_TEMP] = "night-temp", [K_NIGHT_FROM] = "night-from", [K_NIGHT_TO] = "night-to", [K_NIGHT_SUN] = "night-sun", [K_DND] = "dnd", [K_STARTUP_SOUND] = "startup-sound", [K_TOM] = "tom", [K_MICE_CAUGHT] = "mice-caught", [K_MICE_AWAY] = "mice-away", [K_HUNT_MICE] = "hunt-mice", [K_WALLPAPER_1] = "wallpaper-1", [K_WALLPAPER_2] = "wallpaper-2", [K_WALLPAPER_3] = "wallpaper-3", [K_WALLPAPER_4] = "wallpaper-4", [K_FILE] = "file",
+    [K_DATE_FORMAT] = "date-format", [K_CAL_ENABLED] = "cal-enabled", [K_CAL_WEEK_START] = "cal-week-start", [K_CAL_WEEKS] = "cal-weeks", [K_CAL_REMIND] = "cal-remind", [K_AUDIO_PROFILE_KEEP] = "audio-profile-keep", [K_NIGHT_LIGHT] = "night-light", [K_NIGHT_TEMP] = "night-temp", [K_NIGHT_FROM] = "night-from", [K_NIGHT_TO] = "night-to", [K_NIGHT_SUN] = "night-sun", [K_DND] = "dnd", [K_STARTUP_SOUND] = "startup-sound", [K_TOM] = "tom", [K_MICE_CAUGHT] = "mice-caught", [K_MICE_AWAY] = "mice-away", [K_HUNT_MICE] = "hunt-mice", [K_WALLPAPER_1] = "wallpaper-1", [K_WALLPAPER_2] = "wallpaper-2", [K_WALLPAPER_3] = "wallpaper-3", [K_WALLPAPER_4] = "wallpaper-4", [K_WALLPAPER_5] = "wallpaper-5", [K_WALLPAPER_6] = "wallpaper-6", [K_WALLPAPER_7] = "wallpaper-7", [K_WALLPAPER_8] = "wallpaper-8", [K_WORKSPACES] = "workspaces", [K_WORKSPACE_EFFECT] = "workspace-effect", [K_WS_NAME_1] = "workspace-name-1", [K_WS_NAME_2] = "workspace-name-2", [K_WS_NAME_3] = "workspace-name-3", [K_WS_NAME_4] = "workspace-name-4", [K_WS_NAME_5] = "workspace-name-5", [K_WS_NAME_6] = "workspace-name-6", [K_WS_NAME_7] = "workspace-name-7", [K_WS_NAME_8] = "workspace-name-8", [K_FILE] = "file",
     [K_RESOLUTIONS] = "resolutions", [K_RESOLUTION_NOW] = "resolution-now", [K_MONITOR] = "monitor", [K_RESOLUTION_CONFIRM] = "resolution-confirm",
     [K_AUDIO_OUTS] = "audio-outs", [K_SINKS] = "sinks", [K_SINK] = "sink", [K_SINKS_STATUS] = "sinks-status", [K_SOURCES] = "sources", [K_SOURCE] = "source", [K_SOURCE_VOLUME] = "source-volume", [K_SOURCE_MUTE] = "source-mute", [K_SINK_VOLUME] = "sink-volume", [K_SINK_MUTE] = "sink-mute", [K_SINK_BEEP] = "sink-beep", [K_TIMER_BEEP] = "timer-beep", [K_CARD_SOUND] = "card-sound", [K_GAME_SOUND] = "game-sound", [K_AUDIO_PROFILES] = "audio-profiles",
     [K_AUDIO_PROFILE] = "audio-profile", [K_AUDIO_RESCAN] = "audio-rescan", [K_WALLPAPER_STATUS] = "wallpaper-status", [K_OUTPUTS] = "outputs",
@@ -251,6 +251,7 @@ static bool output_order_ok(const char *v)
     return true;
 }
 
+static const char *const ws_effects[LM_WS_EFFECTS] = { "cards", "slide", "cube", "zoom", "fade", "none" };   /* enum lm_ws_effect */
 static const char *const wall_modes[] = { "fill", "fit", "stretch", "center" };
 static int wallpaper_mode_parse(const char *v)
 {
@@ -337,7 +338,21 @@ static int cfg_set(struct lm_config *cfg, const char *key, const char *val, char
         if (!wallpaper_path_ok(val)) return -1;
         snprintf(cfg->wallpaper, sizeof(cfg->wallpaper), "%s", val);
         break;
-    case K_WALLPAPER_1: case K_WALLPAPER_2: case K_WALLPAPER_3: case K_WALLPAPER_4:
+    case K_WORKSPACE_EFFECT:
+        for (n = 0; n < LM_WS_EFFECTS && strcmp(val, ws_effects[n]); n++)
+            ;
+        if (n == LM_WS_EFFECTS) return -1;
+        cfg->workspace_effect = n;
+        break;
+    case K_WORKSPACES:
+        if (val[0] < '2' || val[0] > '8' || val[1]) return -1;
+        cfg->workspaces = val[0] - '0';
+        break;
+    case K_WS_NAME_1: case K_WS_NAME_2: case K_WS_NAME_3: case K_WS_NAME_4: case K_WS_NAME_5: case K_WS_NAME_6: case K_WS_NAME_7: case K_WS_NAME_8:
+        if (!wallpaper_path_ok(val) || strlen(val) >= sizeof(cfg->workspace_name[0])) return -1;   /* (one line, no control characters) */
+        snprintf(cfg->workspace_name[k - K_WS_NAME_1], sizeof(cfg->workspace_name[0]), "%.23s", val);
+        break;
+    case K_WALLPAPER_1: case K_WALLPAPER_2: case K_WALLPAPER_3: case K_WALLPAPER_4: case K_WALLPAPER_5: case K_WALLPAPER_6: case K_WALLPAPER_7: case K_WALLPAPER_8:
         if (!wallpaper_path_ok(val)) return -1;
         snprintf(cfg->wallpaper_ws[k - K_WALLPAPER_1], sizeof(cfg->wallpaper_ws[0]), "%s", val);
         break;
@@ -743,7 +758,10 @@ static void get_value(struct lm_settings *s, int k, char *out, size_t n)
     case K_AUDIO_OUT: snprintf(out, n, "%s", c->audio_device); break;
     case K_AUDIO_PROFILE_KEEP: snprintf(out, n, "%s", c->audio_profile); break;
     case K_WALLPAPER: snprintf(out, n, "%s", c->wallpaper); break;
-    case K_WALLPAPER_1: case K_WALLPAPER_2: case K_WALLPAPER_3: case K_WALLPAPER_4: snprintf(out, n, "%s", c->wallpaper_ws[k - K_WALLPAPER_1]); break;
+    case K_WALLPAPER_1: case K_WALLPAPER_2: case K_WALLPAPER_3: case K_WALLPAPER_4: case K_WALLPAPER_5: case K_WALLPAPER_6: case K_WALLPAPER_7: case K_WALLPAPER_8: snprintf(out, n, "%s", c->wallpaper_ws[k - K_WALLPAPER_1]); break;
+    case K_WORKSPACE_EFFECT: snprintf(out, n, "%s", ws_effects[LM_CLAMP(c->workspace_effect, 0, LM_WS_EFFECTS - 1)]); break;
+    case K_WORKSPACES: snprintf(out, n, "%d", c->workspaces); break;
+    case K_WS_NAME_1: case K_WS_NAME_2: case K_WS_NAME_3: case K_WS_NAME_4: case K_WS_NAME_5: case K_WS_NAME_6: case K_WS_NAME_7: case K_WS_NAME_8: snprintf(out, n, "%s", c->workspace_name[k - K_WS_NAME_1]); break;
     case K_WALLPAPER_MODE: snprintf(out, n, "%s", wallpaper_mode_name(c->wallpaper_mode)); break;
     case K_WALLPAPER_STATUS: snprintf(out, n, "%s", srv->render ? lm_render_wallpaper_status(srv->render) : ""); break;
     case K_OUTPUT_ORDER: snprintf(out, n, "%s", c->output_order); break;
@@ -947,7 +965,7 @@ void lm_settings_dump(struct lm_settings *s, char *out, size_t n)
 {
     out[0] = 0;
     for (int k = 0; k < K_COUNT; k++) {
-        if (k == K_RESOLUTIONS || k == K_AUDIO_OUTS || k == K_SINKS || k == K_SOURCES || (k >= K_DOCK_0 && k <= K_DOCK_LAST) || k == K_DOCK_OPTS || k == K_GAZE_BAR || k == K_KEYS_ACTIONS || k == K_THEME_COLORS || k == K_THEME_LIST || k == K_FONT_NAME || k == K_FONT_FILE || k == K_FONT_UI || k == K_FONT_UI_NAME || k == K_METRICS || (k >= K_KEYS_ROW_0 && k <= K_KEYS_ROW_LAST) || (k >= K_KEYS_HELP_0 && k <= K_KEYS_HELP_LAST) || (k >= K_NOTES_0 && k <= K_NOTES_LAST) || (k >= K_CLIP_0 && k <= K_CLIP_LAST))
+        if ((k >= K_WS_NAME_1 && k <= K_WS_NAME_8) || k == K_RESOLUTIONS || k == K_AUDIO_OUTS || k == K_SINKS || k == K_SOURCES || (k >= K_DOCK_0 && k <= K_DOCK_LAST) || k == K_DOCK_OPTS || k == K_GAZE_BAR || k == K_KEYS_ACTIONS || k == K_THEME_COLORS || k == K_THEME_LIST || k == K_FONT_NAME || k == K_FONT_FILE || k == K_FONT_UI || k == K_FONT_UI_NAME || k == K_METRICS || (k >= K_KEYS_ROW_0 && k <= K_KEYS_ROW_LAST) || (k >= K_KEYS_HELP_0 && k <= K_KEYS_HELP_LAST) || (k >= K_NOTES_0 && k <= K_NOTES_LAST) || (k >= K_CLIP_0 && k <= K_CLIP_LAST))
             continue;                                   /* lists contain spaces and are long: ask for them one by one */
         char v[VALUE_MAX];
         get_value(s, k, v, sizeof(v));
@@ -2191,7 +2209,15 @@ static bool apply(struct lm_settings *s, const char *key, const char *val)
         if (srv->render)
             lm_render_set_wallpaper(srv->render, 0, cfg->wallpaper, cfg->wallpaper_mode);
         return true;
-    case K_WALLPAPER_1: case K_WALLPAPER_2: case K_WALLPAPER_3: case K_WALLPAPER_4: {
+    case K_WORKSPACE_EFFECT:
+        return cfg_set(cfg, key, val, NULL, 0) >= 0;
+    case K_WORKSPACES: case K_WS_NAME_1: case K_WS_NAME_2: case K_WS_NAME_3: case K_WS_NAME_4: case K_WS_NAME_5: case K_WS_NAME_6: case K_WS_NAME_7: case K_WS_NAME_8:
+        if (cfg_set(cfg, key, val, NULL, 0) < 0)
+            return false;
+        if (srv->wm)
+            lm_wm_workspaces_changed(srv->wm);
+        return true;
+    case K_WALLPAPER_1: case K_WALLPAPER_2: case K_WALLPAPER_3: case K_WALLPAPER_4: case K_WALLPAPER_5: case K_WALLPAPER_6: case K_WALLPAPER_7: case K_WALLPAPER_8: {
         int i = key_find(key) - K_WALLPAPER_1;
         if (cfg_set(cfg, key, val, NULL, 0) < 0)
             return false;

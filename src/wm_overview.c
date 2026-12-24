@@ -4,7 +4,79 @@
 
 /* ---- the desktop overview ----------------------------------------------------------------------------------------------- */
 
-#define OV_STRIP_H 56                       /* the band of workspace cells at the top */
+#define OV_WS_GAP 12
+#define OV_WS_LABEL_H 18
+
+/* Workspace cell i of the overview's band at the top: shaped like the output. */
+static struct lm_rect ov_cell(const struct lm_wm *wm, const struct lm_output *o, int i)
+{
+    int n = ws_count(wm);
+    int cw = LM_MIN(LM_CLAMP(o->width / 10, 96, 190), (o->width - 80) / n - OV_WS_GAP), total = n * cw + (n - 1) * OV_WS_GAP;
+    int ch = LM_MAX(cw * o->height / LM_MAX(o->width, 1), 24);
+    return lm_rect_make(o->x + (o->width - total) / 2 + i * (cw + OV_WS_GAP), o->y + LM_PANEL_HEIGHT + 14, cw, ch);
+}
+
+/* The picture shrunk to the part `src` of it at dw x dh, each pixel the mean of the ones it stands for. */
+static bool ghost_shrink(struct lm_ghost *g, const struct lm_rect *src, int dw, int dh)
+{
+    uint32_t *px = malloc((size_t)dw * (size_t)dh * 4);
+    if (!px)
+        return false;
+    for (int y = 0; y < dh; y++) {
+        int y0 = src->y + y * src->h / dh, y1 = LM_MAX(src->y + (y + 1) * src->h / dh, y0 + 1);
+        for (int x = 0; x < dw; x++) {
+            int x0 = src->x + x * src->w / dw, x1 = LM_MAX(src->x + (x + 1) * src->w / dw, x0 + 1);
+            uint32_t sum[4] = { 0 }, n = 0;
+            for (int sy = y0; sy < y1 && sy < g->h; sy++)
+                for (int sx = x0; sx < x1 && sx < g->w; sx++, n++)
+                    for (int c = 0; c < 4; c++)
+                        sum[c] += (g->px[(size_t)sy * (size_t)g->w + (size_t)sx] >> (8 * c)) & 255;
+            uint32_t v = 0;
+            for (int c = 0; n && c < 4; c++)
+                v |= (sum[c] / n) << (8 * c);
+            px[(size_t)y * (size_t)dw + (size_t)x] = v;
+        }
+    }
+    free(g->px);
+    g->px = px;
+    g->w = dw;
+    g->h = dh;
+    return true;
+}
+
+/* The small pictures of every workspace's windows, where they lie on the output, shrunk into its cell. */
+static void overview_minis(struct lm_wm *wm, struct lm_output *o)
+{
+    struct wm_overview *ov = &wm->ov;
+    struct lm_rect orc = lm_output_rect(o);
+    for (int i = 0; i < ws_count(wm); i++) {
+        struct lm_rect cell = ov_cell(wm, o, i), in = lm_rect_make(cell.x + 3, cell.y + 3, cell.w - 6, cell.h - 6);
+        int have = 0;
+        struct lm_window *w;
+        lm_list_for_each(w, &wm->windows, link) {
+            if (have >= LM_OV_WS_MINI || !w->mapped || w->minimized || win_is_aux(w) || (w->workspace != i && !window_on_all(w)) ||
+                window_output(wm, w) != o)
+                continue;
+            struct lm_rect f = frame_outer(w), vis;
+            if (!lm_rect_intersect(&f, &orc, &vis))
+                continue;
+            struct wm_ov_mini *m = &ov->mini[ov->nmini];
+            memset(m, 0, sizeof(*m));
+            m->ws = i;
+            int x0 = in.x + (vis.x - o->x) * in.w / o->width, y0 = in.y + (vis.y - o->y) * in.h / o->height;
+            int x1 = in.x + (vis.x + vis.w - o->x) * in.w / o->width, y1 = in.y + (vis.y + vis.h - o->y) * in.h / o->height;
+            m->r = lm_rect_make(x0, y0, LM_MAX(x1 - x0, 4), LM_MAX(y1 - y0, 4));
+            struct lm_rect home;
+            if (anim_prepare(wm, w, &m->ghost, &home)) {     /* (no picture: the plain box under it stays) */
+                struct lm_rect src = lm_rect_make(vis.x - home.x, vis.y - home.y, vis.w, vis.h);
+                if (!ghost_shrink(&m->ghost, &src, m->r.w, m->r.h))
+                    lm_render_ghost_free(wm->srv->render, &m->ghost);
+            }
+            ov->nmini++;
+            have++;
+        }
+    }
+}
 #define OV_LABEL_H 20
 #define OV_GAP 28
 
@@ -37,6 +109,9 @@ static void overview_free(struct lm_wm *wm)
     for (int i = 0; i < wm->ov.n; i++)
         lm_render_ghost_free(wm->srv->render, &wm->ov.item[i].ghost);
     wm->ov.n = 0;
+    for (int i = 0; i < wm->ov.nmini; i++)
+        lm_render_ghost_free(wm->srv->render, &wm->ov.mini[i].ghost);
+    wm->ov.nmini = 0;
 }
 
 void overview_damage(struct lm_wm *wm)
@@ -55,7 +130,8 @@ static void overview_layout(struct lm_wm *wm, struct lm_output *o)
     int n = ov->n;
     if (n == 0)
         return;
-    int top = o->y + LM_PANEL_HEIGHT + OV_STRIP_H + 36, bottom = o->y + o->height - 24;
+    struct lm_rect cell = ov_cell(wm, o, 0);
+    int top = cell.y + cell.h + OV_WS_LABEL_H + 22, bottom = o->y + o->height - 24;
     struct lm_output *dock_o = dock_output(wm);
     if (dock_o == o) {
         struct dock_geo g;
@@ -111,6 +187,7 @@ static void overview_build(struct lm_wm *wm)
     ov->drag = false;
     if (!o)
         return;
+    overview_minis(wm, o);
     struct lm_window *list[LM_OVERVIEW_MAX];
     int n = 0;
     struct lm_window *w;
@@ -151,15 +228,23 @@ static void overview_info(const struct lm_wm *wm, struct lm_output *o, struct lm
     oi->rect = lm_output_rect(o);
     oi->dim = (int)(0xb4 * ease_smooth(ov->prog));
     oi->ui = !ov->closing && ov->prog >= 1.0f;
-    int cw = LM_MIN(96, (o->width - 80) / LM_NUM_WORKSPACES - 12), total = LM_NUM_WORKSPACES * cw + (LM_NUM_WORKSPACES - 1) * 12;
-    for (int i = 0; i < LM_NUM_WORKSPACES; i++) {
-        oi->ws[i].rect = lm_rect_make(o->x + (o->width - total) / 2 + i * (cw + 12), o->y + LM_PANEL_HEIGHT + 14, cw, OV_STRIP_H - 14);
+    oi->n_ws = ws_count(wm);
+    for (int i = 0; i < oi->n_ws; i++) {
+        struct lm_rect cell = ov_cell(wm, o, i);
+        oi->ws[i].rect = cell;
+        oi->ws[i].label = lm_rect_make(cell.x - OV_WS_GAP / 2, cell.y + cell.h + 2, cell.w + OV_WS_GAP, OV_WS_LABEL_H);
+        snprintf(oi->ws[i].name, sizeof(oi->ws[i].name), "%s", ws_name(wm, i));
         oi->ws[i].active = i == wm->workspace;
         oi->ws[i].hover = i == ov->hover_ws;
         const struct lm_window *w;
         lm_list_for_each(w, &wm->windows, link)
             if (w->mapped && w->workspace == i && !win_is_aux(w))
                 oi->ws[i].count++;
+    }
+    for (int k = 0; k < ov->nmini; k++) {
+        int i = ov->mini[k].ws;
+        if (i < oi->n_ws && oi->ws[i].nmini < LM_OV_WS_MINI)
+            oi->ws[i].mini[oi->ws[i].nmini++] = ov->mini[k].r;
     }
     oi->n = ov->n;
     for (int i = 0; i < ov->n; i++) {
@@ -311,8 +396,8 @@ bool overview_pick(const struct lm_wm *wm, int ix, int iy, struct lm_pick *out)
     overview_info(wm, o, &oi);
     out->kind = LM_PICK_OVERVIEW;
     out->rect = orc;
-    for (int i = 0; i < LM_NUM_WORKSPACES; i++)
-        if (lm_rect_contains(&oi.ws[i].rect, ix, iy)) {
+    for (int i = 0; i < oi.n_ws; i++)
+        if (lm_rect_contains(&oi.ws[i].rect, ix, iy) || lm_rect_contains(&oi.ws[i].label, ix, iy)) {
             out->kind = LM_PICK_OVERVIEW_WS;
             out->index = i;
             return true;
@@ -329,7 +414,7 @@ bool overview_pick(const struct lm_wm *wm, int ix, int iy, struct lm_pick *out)
 
 static void overview_switch_workspace(struct lm_wm *wm, int ws)
 {
-    if (ws < 0 || ws >= LM_NUM_WORKSPACES || ws == wm->workspace)
+    if (ws < 0 || ws >= ws_count(wm) || ws == wm->workspace)
         return;
     lm_wm_switch_workspace(wm, ws);                              /* (its hook takes the pictures of the new workspace) */
 }
@@ -344,7 +429,7 @@ void overview_key(struct lm_wm *wm, uint32_t code, bool repeat, uint32_t mods)
         overview_close(wm, -1);
         return;
     }
-    if (code >= KEY_1 && code < KEY_1 + LM_NUM_WORKSPACES && !repeat) {
+    if (code >= KEY_1 && code < KEY_1 + (uint32_t)ws_count(wm) && !repeat) {
         overview_switch_workspace(wm, (int)(code - KEY_1));
         return;
     }
@@ -506,6 +591,8 @@ size_t lm_wm_anim_describe(struct lm_wm *wm, char *buf, size_t size)
         n += (size_t)snprintf(buf + n, size - n, "item kind=%s x=%d y=%d w=%d h=%d alpha=%d\n", names[a->kind], a->shown.x, a->shown.y,
                               a->shown.w, a->shown.h, a->alpha);
     }
+    if (wm->wsc.active && n < size)                              /* the workspace cards: "cards n=<outputs> dir=+1|-1 prog=0..1" */
+        n += (size_t)snprintf(buf + n, size - n, "cards n=%d dir=%+d prog=%.3f\n", wm->wsc.n, wm->wsc.dir, (double)wm->wsc.prog);
     if (wm->bubble.active && n < size)                           /* the launcher's bubble: "bubble opening|closing prog=0..1 x= y= w= h=" (the box that covers it) */
         n += (size_t)snprintf(buf + n, size - n, "bubble %s prog=%.3f x=%d y=%d w=%d h=%d\n", wm->bubble.closing ? "closing" : "opening", (double)wm->bubble.prog,
                               wm->bubble.shown.x, wm->bubble.shown.y, wm->bubble.shown.w, wm->bubble.shown.h);
@@ -613,6 +700,9 @@ static void scene_below_gaze(struct lm_wm *wm, const struct lm_rect *clip, lm_sc
         }
     }
 
+    if (!ws_cards_scene(wm, clip, fn, data))
+        return;
+
     struct lm_window *w;
     lm_list_for_each(w, &wm->windows, link) {
         if (!win_visible(wm, w) || w->anim_hidden || ov_hides(wm, w) || win_is_pet(w))      /* (Tom is painted further up) */
@@ -717,6 +807,16 @@ static void scene_below_gaze(struct lm_wm *wm, const struct lm_rect *clip, lm_sc
                 overview_info(wm, oo, &it.u.overview);
                 if (!fn(&it, data))
                     return;
+                for (int i = 0; it.u.overview.ui && i < wm->ov.nmini; i++) {   /* the windows in the workspace cells */
+                    struct lm_scene_item m;
+                    memset(&m, 0, sizeof(m));
+                    m.kind = LM_SCENE_GHOST;
+                    m.u.ghost.ghost = (struct lm_ghost *)&wm->ov.mini[i].ghost;
+                    m.u.ghost.dst = wm->ov.mini[i].r;
+                    m.u.ghost.alpha = 255;
+                    if (wm->ov.mini[i].ghost.px && (!clip || lm_rect_overlaps(&m.u.ghost.dst, clip)) && !fn(&m, data))
+                        return;
+                }
                 for (int pass = 0; pass < 2; pass++)                  /* the carried picture last, above the others */
                     for (int i = 0; i < wm->ov.n; i++) {
                         bool carried = wm->ov.drag && i == wm->ov.drag_i;

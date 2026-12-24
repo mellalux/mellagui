@@ -87,7 +87,9 @@ struct lm_output;
 struct lm_window;
 struct lm_popup;
 
-#define LM_NUM_WORKSPACES   4
+#define LM_MAX_WORKSPACES   8        /* how many are in use: setting `workspaces` (lm_wm_workspaces) */
+#define LM_WS_NAME_MAX      24
+#define LM_OV_WS_MINI       8        /* window pictures in one workspace cell of the overview */
 #define LM_BORDER_WIDTH     (lm_metrics.border_width)
 #define LM_TITLEBAR_HEIGHT  (lm_metrics.titlebar_height)
 #define LM_PANEL_HEIGHT     (lm_metrics.panel_height)
@@ -145,7 +147,7 @@ struct lm_window {
     uint32_t states;                /* LM_WINDOW_* currently applied */
     bool mapped;
     bool minimized;
-    int workspace;                  /* 0..LM_NUM_WORKSPACES-1 */
+    int workspace;                  /* 0..LM_MAX_WORKSPACES-1 */
     bool all_ws;                    /* shown on every workspace (window menu): `workspace` follows the current one */
 
     /* private to wm.c (animations) */
@@ -247,6 +249,8 @@ bool lm_wm_surface_origin(struct lm_wm *wm, struct lm_surface *s, int32_t *x, in
 void lm_wm_usable_area(struct lm_wm *wm, int32_t gx, int32_t gy, struct lm_rect *out);
 struct lm_window *lm_wm_focused_window(const struct lm_wm *wm);
 void lm_wm_switch_workspace(struct lm_wm *wm, int ws);
+/* The settings `workspaces` / `workspace-name-N` changed: windows of a workspace that is gone move to the last one, the screen is painted again. */
+void lm_wm_workspaces_changed(struct lm_wm *wm);
 /* The wheel over the panel's workspace cell: down / right = the next workspace. True when it was taken. */
 bool lm_wm_workspace_scroll(struct lm_wm *wm, double value, int32_t discrete);
 void lm_wm_focus_window(struct lm_wm *wm, struct lm_window *w); /* raises, switches workspace if needed */
@@ -459,7 +463,8 @@ struct lm_panel_info {
     struct lm_output *output;
     struct lm_rect bar;             /* whole panel */
     struct lm_rect launcher;        /* launcher button */
-    struct lm_rect workspace[LM_NUM_WORKSPACES];
+    struct lm_rect workspace[LM_MAX_WORKSPACES];
+    int nworkspaces;
     int current_workspace;
     uint32_t workspace_occupied;    /* bit n set = workspace n has windows */
     int hover_workspace;            /* -1 = none */
@@ -524,7 +529,7 @@ struct lm_tooltip_info {
 
 /* A small menu card: the dock icon's right-click menu (the button's name and New window, Close all windows, Change..., Remove from dock) or a
  * menu a program asked for through mellagui_menu_v1 (menu.h: text field actions; no title). */
-#define LM_MENU_MAX 12
+#define LM_MENU_MAX 16
 #define LM_MENU_HEAD 28             /* the title row of the card */
 struct lm_menu_info {
     struct lm_rect rect;            /* the card */
@@ -781,7 +786,12 @@ struct lm_overview_info {
         struct lm_rect rect;
         bool active, hover;
         int count;                  /* windows on that workspace */
-    } ws[LM_NUM_WORKSPACES];
+        struct lm_rect label;       /* under the cell: its number and name */
+        char name[LM_WS_NAME_MAX];
+        int nmini;                  /* where its windows' small pictures lie in the cell (bottom to top) */
+        struct lm_rect mini[LM_OV_WS_MINI];
+    } ws[LM_MAX_WORKSPACES];
+    int n_ws;
     int n;
     struct {
         struct lm_rect frame;       /* around the picture at its place in the grid */

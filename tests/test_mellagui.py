@@ -140,7 +140,7 @@ def _lib_present(name):
 
 
 PANEL_TABS = ('Accessibility', 'Assistant', 'Clock', 'Config', 'Desktop', 'Display', 'Dock', 'Input', 'Keys', 'Night', 'Printers',
-              'Screensaver', 'Security', 'Sound', 'Themes', 'User')       # the settings panel's list: alphabetical
+              'Screensaver', 'Security', 'Sound', 'Themes', 'User', 'Workspaces')       # the settings panel's list: alphabetical
 
 
 def panel_tab_click(c, win, name):
@@ -10151,19 +10151,31 @@ esac
         self.assertTrue(wait(lambda: 'enabled = no' in open(conf).read()))
 
     def test_panel_tab_list_has_a_scroll_bar_only_when_the_tabs_do_not_fit(self):
+        exe = os.path.join(ROOT, 'build', 'mellagui-settings')
+        if not os.path.exists(exe):
+            self.skipTest('mellagui-settings not built')
+        sock, c, stop = self.private_compositor('mellagui-tl0', '--size', '1024x700', '--config', 'none')   # (high enough for every tab)
+
         def sidebar(name, x, y, h):
-            ppm = ctl.dump(os.path.join(tmp, name))
+            ppm = c.dump(os.path.join(tmp, name))
             return ppm.px(x + 133, y + 20), ppm.px(x + 100, y + h - 3)            # the top of the bar's track (a thumb lies there), the list's own colour
-        p, win = self.open_panel()                                                # 470 high: the tabs do not fit
+        pr = subprocess.Popen([exe], env=dict(os.environ, WAYLAND_DISPLAY='mellagui-tl0'), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: (pr.poll() is None) and (pr.kill(), pr.wait()))
+        find = lambda: next((w for w in c.windows()['windows'] if w['app_id'] == 'mellagui.settings'), None)
+        end = time.time() + 5
+        while time.time() < end and not find():
+            time.sleep(0.05)
+        time.sleep(0.4)
+        win = find()                                                              # 470 high: the tabs do not fit
         top, bg = sidebar('tabs-low.ppm', win['x'], win['y'], win['h'])
         self.assertNotEqual(top, bg, 'a scroll bar while the tabs do not fit')
-        ctl.key(125, True)                                                        # Super+Up: maximized, high enough for all of them
-        ctl.tap(103)
-        ctl.key(125, False)
+        c.key(125, True)                                                        # Super+Up: maximized, high enough for all of them
+        c.tap(103)
+        c.key(125, False)
         end = time.time() + 5
         while time.time() < end and win['h'] < 12 + len(PANEL_TABS) * 32 + 8:
             time.sleep(0.1)
-            win = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.settings')
+            win = find()
         self.assertGreaterEqual(win['h'], 12 + len(PANEL_TABS) * 32 + 8)
         time.sleep(0.5)
         top, bg = sidebar('tabs-high.ppm', win['x'], win['y'], win['h'])
@@ -10280,7 +10292,7 @@ esac
         end = Ppm(os.path.join(tmp, 'tabs-small2.ppm'))
         self.assertEqual(end.px(x0 + 133, y0 + 8), bg, 'the thumb left the top')
         self.assertNotEqual(end.px(x0 + 133, y0 + win['h'] - 12), bg, 'the thumb lies at the bottom')
-        panel_tab_click(c, win, 'User')                                                 # the last tab: reachable now
+        panel_tab_click(c, win, PANEL_TABS[-1])                                         # the last tab: reachable now
         time.sleep(0.3)
         c.cmd('dump ' + os.path.join(tmp, 'tabs-small3.ppm'))
         themes = Ppm(os.path.join(tmp, 'tabs-small3.ppm'))
@@ -10330,11 +10342,11 @@ esac
         self.assertEqual(settings()['sound'], '0')
         # keyboard only: the focus sits on the sound box (last clicked); Tab runs on through the mixer and system monitor boxes,
         # the wallpaper field, its four radio buttons and its three buttons (and the "?" circles on the way), wraps over the page tabs (the headings are skipped)
-        # and reaches the gadget checkbox with the 40th press (the small "?" circles are stops of their own, right after what they explain); Space toggles it
+        # and reaches the gadget checkbox with the 47th press (the small "?" circles are stops of their own, right after what they explain); Space toggles it
         ctl.cmd('settings gadget 1')                            # (a fresh compositor starts with the card off, a later test finds it on: start from on)
         time.sleep(0.2)
         ctl.abs(x0 + 400, y0 + 300)
-        for _ in range(40):                                     # (15 page tabs, "User" among them)                                   
+        for _ in range(47):                                     # (17 page tabs; the wallpaper part has the All / 1..4 radios and their "?")
             ctl.tap(KEY_TAB)
         ctl.tap(KEY_SPACE)
         time.sleep(0.15)
@@ -13059,6 +13071,7 @@ class TestAnimation(Base):
 
     def test_a_workspace_switch_slides_the_windows_out_and_in(self):
         c = self.start('mellagui-an9')
+        c.cmd('settings workspace-effect slide')
         cl = Client(name='mellagui-an9')
         self.clients.append(cl)
         win = Window(cl, 300, 200, color=0xff00ff00)
@@ -13091,6 +13104,57 @@ class TestAnimation(Base):
             time.sleep(0.05)
         ppm = c.dump(os.path.join(tmp, 'an9b.ppm'))
         self.assertEqual(ppm.px(full['x'] + 150, full['y'] + 100), (0, 255, 0))          # it has arrived
+
+    def test_a_workspace_switch_passes_two_cards_over_a_dark_backdrop(self):
+        c = self.start('mellagui-an11')
+        cl = Client(name='mellagui-an11')
+        self.clients.append(cl)
+        Window(cl, 300, 200, color=0xff00ff00)
+        cl.wl.roundtrip()
+        end = time.time() + 4
+        while time.time() < end and self.items(c):
+            time.sleep(0.05)
+        full = c.windows()['windows'][0]
+        self.switch(c, 2)
+        cards = lambda: [ln for ln in c.cmd('anim') if ln.startswith('cards ')]
+        self.assertEqual(len(cards()), 1)
+        self.assertIn('dir=+1', cards()[0])
+        time.sleep(0.9)                                                 # (half way: the cards are small, dark shows above them)
+        ppm = c.dump(os.path.join(tmp, 'an11.ppm'))
+        self.assertLess(sum(ppm.px(400, 40)), 90)
+        end = time.time() + 4
+        while time.time() < end and cards():
+            time.sleep(0.05)
+        self.switch(c, 1)
+        end = time.time() + 4
+        while time.time() < end and cards():
+            time.sleep(0.05)
+        ppm = c.dump(os.path.join(tmp, 'an11b.ppm'))
+        self.assertEqual(ppm.px(full['x'] + 150, full['y'] + 100), (0, 255, 0))      # the real window is back
+
+    def test_the_other_switch_effects_end_with_the_real_window_and_none_is_at_once(self):
+        c = self.start('mellagui-an12', ms='300')
+        cl = Client(name='mellagui-an12')
+        self.clients.append(cl)
+        Window(cl, 300, 200, color=0xff00ff00)
+        cl.wl.roundtrip()
+        busy = lambda: [ln for ln in c.cmd('anim') if ln.startswith(('cards ', 'item '))]
+
+        def settle():
+            end = time.time() + 4
+            while time.time() < end and busy():
+                time.sleep(0.05)
+        settle()
+        full = c.windows()['windows'][0]
+        for effect in ('cube', 'zoom', 'fade', 'none'):
+            c.cmd('settings workspace-effect ' + effect)
+            self.switch(c, 2)
+            self.assertEqual(bool(busy()), effect != 'none', effect)
+            settle()
+            self.switch(c, 1)
+            settle()
+            ppm = c.dump(os.path.join(tmp, 'an12.ppm'))
+            self.assertEqual(ppm.px(full['x'] + 150, full['y'] + 100), (0, 255, 0), effect)
 
     def test_a_workspace_switch_is_at_once_without_animations(self):
         c = self.start('mellagui-an10', ms='0')
@@ -13335,6 +13399,36 @@ class TestWorkspaceExtras(Base):
         self.assertEqual(own(), (0, 0xc0, 0))
         self.chord(KEY_1, KEY_LEFTMETA)
         self.assertNotEqual(own(), (0, 0xc0, 0))
+
+
+    def test_the_number_of_workspaces_and_their_names(self):
+        self.addCleanup(lambda: (ctl.cmd('settings workspaces 4'), ctl.cmd('settings workspace-name-2 ""')))
+        self.window(300, 200)
+        ctl.cmd('settings workspaces 6')
+        self.chord(7, KEY_LEFTMETA, KEY_LEFTSHIFT)                     # Super+Shift+6
+        self.assertEqual(self.state(), (0, [5]))
+        ctl.cmd('settings workspaces 2')
+        ctl.sync()
+        self.assertEqual(self.state(), (0, [1]))                       # its workspace is gone: the last one takes it
+        self.chord(4, KEY_LEFTMETA)                                    # Super+3: there is none
+        self.assertEqual(ctl.windows()['workspace'], 0)
+        ctl.cmd('settings workspace-name-2 Mail')
+        self.chord(KEY_2, KEY_LEFTMETA)
+        self.menu_entry('Show on all workspaces')
+        w = ctl.windows()['windows'][0]
+        self.right_click(w['x'] + 100, w['y'] - 12)
+        self.assertIn('Move to workspace 2 (Mail)', [e['label'] for e in self.menu_state()['entries']])
+        ctl.tap(KEY_ESC)
+
+    def test_the_overview_cells_show_the_windows_of_every_workspace(self):
+        self.window(600, 400, color=0xff00ff00)
+        self.chord(KEY_2, KEY_LEFTMETA)
+        ctl.cmd('overview open')
+        ppm = ctl.dump(os.path.join(tmp, 'wsmini.ppm'))
+        green = [x for x in range(250, 780) for y in range(46, 105, 4) if ppm.px(x, y) == (0, 255, 0)]
+        ctl.cmd('overview close')
+        self.assertTrue(green, 'no small picture of the window of workspace 1')
+        self.assertLess(max(green), 400)                               # in the first cell
 
 
 class TestOverview(Base):

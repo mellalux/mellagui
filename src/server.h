@@ -139,6 +139,9 @@ struct lm_global {
 
 /* ---- configuration (filled by main.c from argv/env) ------------------------- */
 
+/* How a workspace switch looks. */
+enum lm_ws_effect { LM_WS_CARDS, LM_WS_SLIDE, LM_WS_CUBE, LM_WS_ZOOM, LM_WS_FADE, LM_WS_NONE, LM_WS_EFFECTS };
+
 struct lm_config {
     const char *backend;        /* "auto" (settled in main: "wayland" when $WAYLAND_DISPLAY names a host compositor, else "drm") | "drm" | "wayland" | "headless" */
     int headless_width;         /* --size WxH (default 1280x720) */
@@ -210,7 +213,10 @@ struct lm_config {
     const char *lock_path;      /* file the screen lock's password / PIN hash is kept in (--lock-file); NULL = in memory only */
     struct lm_keybinds keys;     /* keyboard shortcuts (keys.h; mellagui.conf [keys]) */
     const char *drm_device;     /* NULL = auto-detect /dev/dri/card* */
-    char wallpaper_ws[4][256];  /* settings wallpaper-1..4: workspace N's own picture, "" = `wallpaper` */
+    int workspace_effect;       /* settings workspace-effect: enum lm_ws_effect */
+    int workspaces;             /* settings workspaces: how many there are, 2..8 */
+    char workspace_name[8][24]; /* settings workspace-name-1..8, "" = only the number */
+    char wallpaper_ws[8][256];  /* settings wallpaper-1..8: workspace N's own picture, "" = `wallpaper` */
     char wallpaper[256];        /* image file of the desktop background (settings: wallpaper), "" = the gradient; "~/" is the home directory */
     char output_order[200];     /* connector names, leftmost first (settings: output-order); outputs not named follow in connection order */
     int wallpaper_mode;         /* 0 fill (cover, cropped), 1 fit (whole picture, bars), 2 stretch, 3 center */
@@ -283,6 +289,7 @@ static inline void lm_config_defaults(struct lm_config *c)
         .osk_avoid = true,
         .desktop_icons = true,
         .lock_wallpaper = true,
+        .workspaces = 4,
         .clock = { .show_date = true },
         .cal_enabled = true,
         .cal_week_start = 1,

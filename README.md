@@ -169,7 +169,7 @@ The Super+... shortcuts below are the defaults. Change them in the `[keys]` sect
 | Super+R                     | run dialog (`--run` command)            |
 | Super+Q                     | close focused window                    |
 | Alt+Tab / Alt+Shift+Tab     | window list in use order (all workspaces): hold Alt, Tab steps, releasing Alt goes there, Esc stays |
-| Super+1..4 / +Shift         | switch workspace / move window there    |
+| Super+1..8 / +Shift         | switch workspace / move window there    |
 | Ctrl+Alt+Left/Right / +Shift | previous / next workspace / take the window along |
 | Super+Tab (+Shift)          | cycle windows (minimized ones included) |
 | Super+M / Super+F           | maximize / fullscreen toggle            |

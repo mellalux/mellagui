@@ -24635,6 +24635,35 @@ class TestDraw(DumpedGame, Base):
         ctl.key(CTRL, False)
         self.wait(lambda s: s['state']['objs'] == 0)
 
+    def test_shapes_are_lined_up_and_spaced(self):
+        CTRL, SHIFT, A, L, Z = 29, 42, 30, 38, 44
+        self.launch('draw', [])
+        st = self.wait(lambda s: s['state']['objs'] == 0)
+        for n, (x0, y0, x1, y1) in enumerate([(50, 50, 150, 100), (200, 150, 260, 250), (500, 300, 540, 340)], 1):
+            self.drag(self.at(st, x0, y0), self.at(st, x1, y1))
+            st = self.wait(lambda s: s['state']['objs'] == n)
+        ctl.key(CTRL, True)
+        ctl.tap(A)
+        ctl.key(CTRL, False)
+        st = self.wait(lambda s: s['state']['selected'] == 3 and 'abtn6' in s)
+        left = [st['obj'][i]['box'][0] for i in range(3)]
+        self.click_rect(tuple(int(v) for v in st['abtn6'].split()))                  # space out across
+        st = self.wait(lambda s: s['obj'][1]['box'][0] != left[1])
+        b = [st['obj'][i]['box'] for i in range(3)]
+        self.assertTrue(abs((b[1][0] - b[0][2]) - (b[2][0] - b[1][2])) <= 2, b)
+        self.assertEqual((b[0][0], b[2][0]), (left[0], left[2]))                     # the outer two stay
+        ctl.key(CTRL, True)
+        ctl.key(SHIFT, True)
+        ctl.tap(L)
+        ctl.key(SHIFT, False)
+        ctl.key(CTRL, False)
+        st = self.wait(lambda s: len({s['obj'][i]['box'][0] for i in range(3)}) == 1)
+        self.near((st['obj'][0]['box'][0],), (left[0],))
+        ctl.key(CTRL, True)
+        ctl.tap(Z)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['obj'][2]['box'][0] == left[2])
+
     def test_the_pen_makes_a_closed_shape(self):
         P = 25
         self.launch('draw', [])

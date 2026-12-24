@@ -55,6 +55,8 @@ enum pending { AF_NONE, AF_NEW, AF_OPEN, AF_QUIT };
 enum { OP_FILL_NONE, OP_STROKE_NONE, OP_FILL_HEX, OP_STROKE_HEX, OP_THIN, OP_THICK, OP_LESS, OP_MORE, OP_ROUND, OP_SNAP, OP_FIT, OP_N };
 /* the strip over the picture for text */
 enum { TB_FONT, TB_SMALLER, TB_SIZE, TB_BIGGER, TB_BOLD, TB_ITALIC, TB_ALIGN, TB_N };
+/* the strip under the picture for lining the selection up */
+enum { AL_LEFT, AL_CENTRE, AL_RIGHT, AL_TOP, AL_MIDDLE, AL_BOTTOM, AL_ACROSS, AL_DOWN, AL_PAGE, AL_N };
 
 static const uint32_t PALETTE[] = {
     0x000000, 0x555555, 0x999999, 0xcccccc, 0xffffff, 0xe03131, 0xf76707, 0xfab005, 0x74b816, 0x2f9e44,
@@ -108,6 +110,7 @@ struct app {
     bool tbold, titalic;
     int talign;
     uint32_t tfill;
+    bool to_page;                           /* line up with the page, not with the selection */
     int ftop, fgrab;                        /* the font card: the first family shown, the scroll bar's hold (-1: none) */
     bool space;
 
@@ -660,6 +663,109 @@ static void nudge(struct app *a, double dx, double dy)
     a->win.redraw = true;
 }
 
+/* ---- lining up -------------------------------------------------------------------------------------------------------------- */
+
+/* What moves as one: a selected object, or a group. */
+struct unit {
+    int group, first;                   /* first = an object of it */
+    struct vd_box b;
+    double dx, dy;
+};
+
+static int units(const struct app *a, struct unit *u)
+{
+    int n = 0;
+    for (int i = 0; i < a->doc->n; i++) {
+        const struct vd_obj *o = a->doc->obj[i];
+        struct vd_box b;
+        if (!o->sel || !vd_bounds(o, &b))
+            continue;
+        int k = 0;
+        while (k < n && !(o->group && u[k].group == o->group))
+            k++;
+        if (k == n) {
+            u[n++] = (struct unit){ .group = o->group, .first = i, .b = b };
+            continue;
+        }
+        u[k].b.x0 = fmin(u[k].b.x0, b.x0);
+        u[k].b.y0 = fmin(u[k].b.y0, b.y0);
+        u[k].b.x1 = fmax(u[k].b.x1, b.x1);
+        u[k].b.y1 = fmax(u[k].b.y1, b.y1);
+    }
+    return n;
+}
+
+static bool g_down;                     /* what by_place sorts on */
+
+static int by_place(const void *x, const void *y)
+{
+    const struct unit *p = x, *q = y;
+    double d = g_down ? p->b.y0 + p->b.y1 - q->b.y0 - q->b.y1 : p->b.x0 + p->b.x1 - q->b.x0 - q->b.x1;
+    return d < 0 ? -1 : d > 0 ? 1 : p->first - q->first;
+}
+
+static void line_up(struct app *a, int how)
+{
+    struct unit *u = a->doc->n ? malloc((size_t)a->doc->n * sizeof(*u)) : NULL;
+    int n = u ? units(a, u) : 0;
+    bool spread = how == AL_ACROSS || how == AL_DOWN;
+    if (!n || (spread && n < 3)) {
+        say(a, spread ? "Select three or more to space them out" : "Select something first");
+        free(u);
+        return;
+    }
+    struct vd_box to = { 0, 0, a->doc->w, a->doc->h };
+    if (spread) {
+        g_down = how == AL_DOWN;
+        qsort(u, (size_t)n, sizeof(*u), by_place);
+        double used = 0;
+        for (int i = 0; i < n; i++)
+            used += g_down ? u[i].b.y1 - u[i].b.y0 : u[i].b.x1 - u[i].b.x0;
+        double from = g_down ? u[0].b.y0 : u[0].b.x0, end = g_down ? u[n - 1].b.y1 : u[n - 1].b.x1;
+        if (a->to_page) {
+            from = 0;
+            end = g_down ? a->doc->h : a->doc->w;
+        }
+        double gap = (end - from - used) / (n - 1), at = from;               /* equal gaps; below nothing: equal overlaps */
+        for (int i = 0; i < n; i++) {
+            *(g_down ? &u[i].dy : &u[i].dx) = at - (g_down ? u[i].b.y0 : u[i].b.x0);
+            at += (g_down ? u[i].b.y1 - u[i].b.y0 : u[i].b.x1 - u[i].b.x0) + gap;
+        }
+    } else {
+        if (n > 1 && !a->to_page)                                            /* one alone goes by the page */
+            sel_box(a, &to);
+        for (int i = 0; i < n; i++) {
+            const struct vd_box *b = &u[i].b;
+            if (how == AL_LEFT)
+                u[i].dx = to.x0 - b->x0;
+            else if (how == AL_CENTRE)
+                u[i].dx = (to.x0 + to.x1 - b->x0 - b->x1) / 2;
+            else if (how == AL_RIGHT)
+                u[i].dx = to.x1 - b->x1;
+            else if (how == AL_TOP)
+                u[i].dy = to.y0 - b->y0;
+            else if (how == AL_MIDDLE)
+                u[i].dy = (to.y0 + to.y1 - b->y0 - b->y1) / 2;
+            else
+                u[i].dy = to.y1 - b->y1;
+        }
+    }
+    bool moves = false;
+    for (int i = 0; i < n; i++)
+        moves = moves || fabs(u[i].dx) > 1e-6 || fabs(u[i].dy) > 1e-6;
+    if (moves) {
+        remember(a);
+        for (int i = 0; i < n; i++)
+            for (int k = 0; k < a->doc->n; k++) {
+                struct vd_obj *o = a->doc->obj[k];
+                if (o->sel && (k == u[i].first || (u[i].group && o->group == u[i].group)))
+                    vd_transform(o, (struct vd_mat){ 1, 0, 0, 1, u[i].dx, u[i].dy });
+            }
+    }
+    free(u);
+    a->win.redraw = true;
+}
+
 /* ---- style ------------------------------------------------------------------------------------------------------------------ */
 
 enum { ST_FILL, ST_STROKE, ST_WIDTH, ST_OPACITY, ST_ROUND };
@@ -1056,6 +1162,7 @@ static const char *const HELP_LINES[] = {
     "Ctrl+C / V / D copy, paste, double. Delete removes.",
     "PgUp / PgDn order (Home / End: front, back).",
     "Ctrl+G groups, Ctrl+U ungroups, arrows nudge.",
+    "Line up: the strip below a selection (one goes by the page).",
     "Ctrl+Z / Y undo and redo, Ctrl+S saves (SVG).",
 };
 
@@ -1077,7 +1184,7 @@ static void card_rect(const struct app *a, struct wlcard *c, int *nb)
     bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
     *nb = a->prompt == P_HELP || a->prompt == P_FONT ? 1 : a->prompt == P_DISCARD ? 3 : 2;
     c->w = LM_MIN(file ? 480 : 440, a->win.bw - 16);
-    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 310 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
+    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 330 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
 
@@ -1374,6 +1481,80 @@ static bool press_strip(struct app *a)
             set_text(a, TS_ALIGN, NULL, (al + 1) % 3);
         return true;
     }
+    return false;
+}
+
+/* ---- the lining up strip ---------------------------------------------------------------------------------------------------- */
+
+static bool align_strip(const struct app *a) { return a->tool == T_SELECT && nselected(a) > 0; }
+
+static struct rect al_rect(const struct app *a, int i)
+{
+    int x = SIDE + 12 + i * 30 + (i >= AL_TOP ? 6 : 0) + (i >= AL_ACROSS ? 6 : 0) + (i >= AL_PAGE ? 6 : 0);
+    return (struct rect){ x, canvas_h(a) - 32, i == AL_PAGE ? 52 : 28, 26 };
+}
+
+/* A line that things are set against, and two bars of different lengths at it. */
+static void al_icon(struct wlwin *w, struct rect r, int how, uint32_t c)
+{
+    int x = r.x + r.w / 2 - 8, y = r.y + r.h / 2 - 8;
+    bool down = how == AL_TOP || how == AL_MIDDLE || how == AL_BOTTOM || how == AL_DOWN;
+    /* drawn for the sideways case; `down` swaps the axes */
+#define PUT(px, py, pw, ph) wlwin_fill(w, x + (down ? (py) : (px)), y + (down ? (px) : (py)), down ? (ph) : (pw), down ? (pw) : (ph), c)
+    if (how == AL_ACROSS || how == AL_DOWN) {
+        PUT(0, 0, 2, 16);
+        PUT(14, 0, 2, 16);
+        PUT(6, 3, 4, 10);
+    } else {
+        int at = how == AL_LEFT || how == AL_TOP ? 0 : how == AL_CENTRE || how == AL_MIDDLE ? 1 : 2;
+        PUT(at * 7, 0, 2, 16);
+        PUT(at == 0 ? 3 : at == 1 ? 2 : 1, 3, 12, 4);
+        PUT(at == 0 ? 3 : at == 1 ? 4 : 5, 9, 8, 4);
+    }
+#undef PUT
+}
+
+static void paint_align(struct app *a)
+{
+    static const char *const tips[AL_N] = { "Left edges  Ctrl+Shift+L", "Centres  Ctrl+Shift+C", "Right edges  Ctrl+Shift+R", "Tops  Ctrl+Shift+T",
+                                            "Middles  Ctrl+Shift+M", "Bottoms  Ctrl+Shift+B", "Space out across  Ctrl+Shift+H",
+                                            "Space out down  Ctrl+Shift+V", "Line up with the page" };
+    struct wlwin *w = &a->win;
+    if (!align_strip(a))
+        return;
+    struct rect first = al_rect(a, 0), last = al_rect(a, AL_PAGE);
+    wlwin_round_fill(w, first.x - 4, first.y - 4, last.x + last.w - first.x + 8, first.h + 8, 12, lm_theme.bar);
+    int hot = -1;
+    for (int i = 0; i < AL_N; i++) {
+        struct rect r = al_rect(a, i);
+        if (a->drag == D_NONE && in(r, a->px, a->py))
+            hot = i;
+        if (i == AL_PAGE) {
+            small_button(w, r, "Page", a->to_page);
+            continue;
+        }
+        wlwin_round_fill(w, r.x, r.y, r.w, r.h, 8, hot == i ? lm_theme.button_hover : lm_theme.control);
+        al_icon(w, r, i, lm_theme.text);
+    }
+    if (hot >= 0) {
+        int tw = wlcard_text_w(tips[hot]) + 16;
+        wlwin_round_fill(w, first.x - 4, first.y - 32, tw, 24, 12, lm_theme.bar);
+        wlwin_text(w, first.x + 4, first.y - 28, tips[hot], 1, lm_theme.text, 0);
+    }
+}
+
+static bool press_align(struct app *a)
+{
+    if (!align_strip(a))
+        return false;
+    for (int i = 0; i < AL_N; i++)
+        if (in(al_rect(a, i), a->px, a->py)) {
+            if (i == AL_PAGE)
+                a->to_page = !a->to_page;
+            else
+                line_up(a, i);
+            return true;
+        }
     return false;
 }
 
@@ -1726,6 +1907,11 @@ static void write_dump(struct app *a)
             fprintf(f, "\nfont%d %g %d %d %d %s\n", i, o->text->size, o->text->bold, o->text->italic, o->text->align, o->text->family);
         }
     }
+    if (align_strip(a))
+        for (int i = 0; i < AL_N; i++) {
+            struct rect r = al_rect(a, i);
+            fprintf(f, "abtn%d %d %d %d %d\n", i, r.x, r.y, r.w, r.h);
+        }
     fprintf(f, "path %s\n", a->path);
     fprintf(f, "msg %s\n", a->msg);
     if (a->prompt != P_NONE) {
@@ -1753,6 +1939,7 @@ static void paint(struct wlwin *w)
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
     paint_canvas(a);
     paint_strip(a);
+    paint_align(a);
     paint_bar(a);
     struct wlrail L[2];
     rails(a, L);
@@ -2341,6 +2528,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             }
         }
         motion_canvas(a);
+        if (align_strip(a) && a->py > canvas_h(a) - 70)
+            w->redraw = true;                       /* (the name of the button under the pointer) */
         return;
     }
     if (op != LM_WL_POINTER_EVT_BUTTON)
@@ -2371,7 +2560,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             return;
         }
     }
-    if (button == BTN_LEFT && press_strip(a)) {
+    if (button == BTN_LEFT && (press_strip(a) || press_align(a))) {
         w->redraw = true;
         return;
     }
@@ -2518,6 +2707,12 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (ctrl) {
         if (c == 'p' && shift) {
             to_path(a);
+            return;
+        }
+        static const char keys[] = "lcrtmbhv";          /* AL_LEFT .. AL_DOWN */
+        const char *k = shift && c ? strchr(keys, c) : NULL;
+        if (k) {
+            line_up(a, (int)(k - keys));
             return;
         }
         switch (c) {

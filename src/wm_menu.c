@@ -109,23 +109,25 @@ void lm_wm_menu_cancel(struct lm_wm *wm)
     }
 }
 
-/* Right click on a window's title bar or its taskbar button: Maximize / Restore, Minimize, Move to workspace 1..4, Close. */
+/* Right click on a window's title bar or its taskbar button: Maximize / Restore, Minimize, Move to workspace 1..N, on all, the rule, Close. */
 void window_menu_open(struct lm_wm *wm, struct lm_window *w)
 {
     if (!w || !w->mapped || win_is_aux(w) || !wm->srv->seat)
         return;
-    static char names[LM_NUM_WORKSPACES][40], rule_name[48];
-    const char *labels[5 + LM_NUM_WORKSPACES];
-    bool enabled[5 + LM_NUM_WORKSPACES];
-    _Static_assert(5 + LM_NUM_WORKSPACES <= LM_MENU_MAX, "the window menu is too long");
+    static char names[LM_MAX_WORKSPACES][48], rule_name[48];
+    const int nws = ws_count(wm);
+    const char *labels[5 + LM_MAX_WORKSPACES];
+    bool enabled[5 + LM_MAX_WORKSPACES];
+    _Static_assert(5 + LM_MAX_WORKSPACES <= LM_MENU_MAX, "the window menu is too long");
     int n = 0;
     bool max = (w->states & LM_WINDOW_MAXIMIZED) != 0;
     labels[n] = max ? "Restore" : "Maximize";
     enabled[n++] = !(w->states & LM_WINDOW_FULLSCREEN);
     labels[n] = "Minimize";
     enabled[n++] = !w->minimized;
-    for (int i = 0; i < LM_NUM_WORKSPACES; i++) {
-        snprintf(names[i], sizeof(names[i]), "Move to workspace %d", i + 1);
+    for (int i = 0; i < nws; i++) {
+        const char *nm = ws_name(wm, i);
+        snprintf(names[i], sizeof(names[i]), "Move to workspace %d%s%s%s", i + 1, *nm ? " (" : "", nm, *nm ? ")" : "");
         labels[n] = names[i];
         enabled[n++] = i != w->workspace;
     }
@@ -160,11 +162,11 @@ void window_menu_activate(struct lm_wm *wm, int which)
         lm_wm_window_request_maximize(w, !(w->states & LM_WINDOW_MAXIMIZED));
     else if (which == 1)
         lm_wm_window_request_minimize(w);
-    else if (which >= 2 && which < 2 + LM_NUM_WORKSPACES)
+    else if (which >= 2 && which < 2 + ws_count(wm))
         move_to_workspace(wm, w, which - 2);
-    else if (which == 2 + LM_NUM_WORKSPACES)
+    else if (which == 2 + ws_count(wm))
         window_set_all_ws(wm, w, !w->all_ws);
-    else if (which == 3 + LM_NUM_WORKSPACES)
+    else if (which == 3 + ws_count(wm))
         places_rule_set(wm, w->app_id, places_rule(wm, w->app_id) >= 0 ? -1 : w->workspace);
     else
         lm_wm_window_close(w);

@@ -80,7 +80,7 @@ void places_load(struct lm_wm *wm)
         struct wm_place p;
         int max = 0, ws = 0;
         if (sscanf(line, "@ws %63s %d", p.app, &ws) == 2) {
-            if (ws >= 1 && ws <= LM_NUM_WORKSPACES && rule_of(p.app) < 0 && nrules < RULES_MAX) {
+            if (ws >= 1 && ws <= LM_MAX_WORKSPACES && rule_of(p.app) < 0 && nrules < RULES_MAX) {
                 snprintf(rules[nrules].app, sizeof(rules[0].app), "%s", p.app);
                 rules[nrules++].ws = ws - 1;
             }

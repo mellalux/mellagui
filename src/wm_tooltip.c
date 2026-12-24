@@ -95,13 +95,13 @@ static bool tip_text(struct lm_wm *wm, const struct lm_panel_info *p, struct lm_
         break;
     case LM_PICK_PANEL_WORKSPACE: {
         int ws = wm->tip.index, n = 0;
-        if (ws < 0 || ws >= LM_NUM_WORKSPACES)
+        if (ws < 0 || ws >= ws_count(wm))
             return false;
         *at = p->workspace[ws];
         const struct lm_window *w;
         lm_list_for_each(w, &wm->windows, link)
             n += w->mapped && w->workspace == ws && !win_is_aux(w);
-        add_line(ti, max_px, "Workspace %d%s", ws + 1, shortcut(wm, LM_ACT_WORKSPACE, ws, key, sizeof(key)));
+        add_line(ti, max_px, "Workspace %d%s%s%s", ws + 1, *ws_name(wm, ws) ? ": " : "", ws_name(wm, ws), shortcut(wm, LM_ACT_WORKSPACE, ws, key, sizeof(key)));
         if (n)
             add_line(ti, max_px, "%d window%s", n, n == 1 ? "" : "s");
         else

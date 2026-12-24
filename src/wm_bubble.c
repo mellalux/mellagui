@@ -422,6 +422,8 @@ void anim_tick(void *data)
     }
     if (overview_tick(wm, now))
         any = true;
+    if (ws_cards_tick(wm, now))
+        any = true;
     struct lm_window *g = wm->glide_win;
     if (g) {                                                        /* a dragged window follows the pointer with a short delay: it glides */
         float tau = (float)LM_MAX(anim_duration(wm) / 5, 20);       /* ms: how fast it catches up (a fifth of the animation time) */

@@ -44,7 +44,10 @@
  *                                              anything. Only a kept value is saved. auto = the preferred mode corrected to the
  *                                              monitor's native shape (edid.h), preferred = the monitor's own preferred mode
  *   wallpaper       "" | file name             desktop background picture (PNG, JPEG or PPM; "~/" = home; at most 200 bytes); "" = the gradient
- *   wallpaper-1..4  "" | file name             workspace N's own picture; "" = `wallpaper`
+ *   wallpaper-1..8  "" | file name             workspace N's own picture; "" = `wallpaper`
+ *   workspace-effect  cards | slide | cube | zoom | fade | none   how a workspace switch looks (default cards)
+ *   workspaces      2 .. 8                     how many workspaces there are (default 4)
+ *   workspace-name-1..8  "" | name             shown in the overview, the tooltip and the window menu (at most 23 bytes; not in the `settings` dump)
  *   wallpaper-mode  fill | fit | stretch | center   how it is placed: cover and crop, whole picture with bars, stretched, unscaled in the middle
  *   wallpaper-status (read only)               "" (none set) | ok | error: <why> for the last wallpaper that was set
  *   output-order    "HDMI-A-1,DP-2" | ""       connector names, leftmost monitor first; outputs not named follow in connection order (empty = connection

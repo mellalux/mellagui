@@ -387,11 +387,11 @@ static int selftest(void)
 #define DEFAULT_H 470                                   /* (the tab list scrolls when it does not fit) */
 #define SIDE_W 140
 #define MAX_WIDGETS 180
-#define MAX_KV 240
+#define MAX_KV 280
 #define VALUE_MAX 3300          /* longest value (the lists of resolutions / sound outputs) */
 
-enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, PAGE_PRINTERS, PAGE_USER, N_PAGES };
-static const char *const PAGE_NAMES[N_PAGES] = { "Input", "Accessibility", "Desktop", "Display", "Sound", "Security", "Screensaver", "Config", "Keys", "Themes", "Dock", "Clock", "Night", "Assistant", "Printers", "User" };
+enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, PAGE_PRINTERS, PAGE_USER, PAGE_WS, N_PAGES };
+static const char *const PAGE_NAMES[N_PAGES] = { "Input", "Accessibility", "Desktop", "Display", "Sound", "Security", "Screensaver", "Config", "Keys", "Themes", "Dock", "Clock", "Night", "Assistant", "Printers", "User", "Workspaces" };
 
 #define NOTE_SIZE 0.8                                     /* fine print is 80 % of the normal size ... */
 #define NOTE_LINE_H 14                                  /* ... on lines 14 px apart */
@@ -470,6 +470,7 @@ struct app {
     uint32_t dbl_last_ms;               /* Pointer page, the double click test: when the box was last pressed (0: not before) */
     int dbl_state;                      /* 0 not tried yet, 1 a single click, 2 a double click */
     char wall[220];                     /* the wallpaper file field while it is being edited */
+    char field_key[24];                 /* the setting `wall` is being edited for (any W_FIELD) */
     int wall_ws;                        /* whose picture the wallpaper part edits: 0 = the default, 1..4 = a workspace's own */
     bool wall_edited;                   /* (else the field shows the compositor's value) */
     struct wlclip clip;                 /* the clipboard of the text fields (Ctrl+V / C / X, the right-click menu) */
@@ -632,8 +633,15 @@ static void add_slider(struct app *a, int x, int y, int w, const char *text, con
 /* The setting the wallpaper field and its buttons write: the default picture, or a workspace's own. */
 static const char *wall_key(const struct app *a)
 {
-    static const char *const keys[5] = { "wallpaper", "wallpaper-1", "wallpaper-2", "wallpaper-3", "wallpaper-4" };
-    return keys[a->wall_ws >= 0 && a->wall_ws < 5 ? a->wall_ws : 0];
+    static const char *const keys[9] = { "wallpaper", "wallpaper-1", "wallpaper-2", "wallpaper-3", "wallpaper-4",
+                                         "wallpaper-5", "wallpaper-6", "wallpaper-7", "wallpaper-8" };
+    return keys[a->wall_ws >= 0 && a->wall_ws < 9 ? a->wall_ws : 0];
+}
+
+/* The setting a text field writes. */
+static const char *field_setting(const struct app *a, const struct widget *f)
+{
+    return strcmp(f->key, "wallpaper") ? f->key : wall_key(a);
 }
 
 static struct widget *add_radio(struct app *a, int x, int y, int w, const char *text, const char *key, const char *arg, bool on);
@@ -1057,6 +1065,38 @@ static void build_pointer(struct app *a, int x, int y, int w)
     }
 }
 
+static void build_workspaces(struct app *a, int x, int y, int w)
+{
+    int nws = LM_CLAMP(kv_int(a, "workspaces", 4), 2, 8);
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Workspaces");
+    y += ROW_H;
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "How many there are:");
+    y += ROW_H;
+    static const char *const nums[7] = { "2", "3", "4", "5", "6", "7", "8" };
+    for (int i = 0; i < 7; i++)
+        add_radio(a, x + i * (w / 7), y, w / 7, nums[i], "workspaces", nums[i], nws == i + 2);
+    y += ROW_H + 8;
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Switching looks like:");
+    y += ROW_H;
+    static const char *const effects[6] = { "cards", "slide", "cube", "zoom", "fade", "none" };
+    static const char *const effect_names[6] = { "Cards", "Slide", "Cube", "Zoom", "Fade", "None" };
+    const char *now = kv_get(a, "workspace-effect");
+    for (int i = 0; i < 6; i++) {                       /* three to a line */
+        if (i == 3)
+            y += ROW_H;
+        add_radio(a, x + (i % 3) * (w / 3), y, w / 3, effect_names[i], "workspace-effect", effects[i], !strcmp(now, effects[i]));
+    }
+    y += ROW_H + 8;
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Names (Enter applies):");
+    y += ROW_H;
+    for (int i = 0; i < nws; i++) {                     /* two to a line: eight fit a low screen too */
+        int cx = x + (i % 2) * (w / 2), cy = y + (i / 2) * 32;
+        add(a, W_LABEL, (struct rect){ cx, cy + 4, 16, ROW_H }, i == 0 ? "1" : nums[i - 1]);
+        struct widget *f = add(a, W_FIELD, (struct rect){ cx + 20, cy, w / 2 - 48, 28 }, "workspace-name");
+        snprintf(f->key, sizeof(f->key), "workspace-name-%c", '1' + i);
+    }
+}
+
 static void build_desktop(struct app *a, int x, int y, int w)
 {
     add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Desktop");
@@ -1072,10 +1112,19 @@ static void build_desktop(struct app *a, int x, int y, int w)
     add_check(a, x, y, w, "Smart home gadget (Super+H)", "smart", kv_int(a, "smart", 0) != 0);
     y += ROW_H + 8;
     add(a, W_HEADING, (struct rect){ x, y, 110, ROW_H }, "Wallpaper");
-    static const char *const slots[5] = { "All", "1", "2", "3", "4" };
-    for (int i = 0; i < 5; i++) {                       /* whose picture: every workspace's, or one workspace's own */
+    int nws = LM_CLAMP(kv_int(a, "workspaces", 4), 2, 8);
+    if (a->wall_ws > nws)
+        a->wall_ws = 0;
+    static const char *const slots[9] = { "All", "1", "2", "3", "4", "5", "6", "7", "8" };
+    int rx = x + 120, rw = w - 120;                     /* whose picture: every workspace's, or one workspace's own */
+    if (nws > 4) {                                      /* too many for the heading's line: a line of their own */
+        y += ROW_H;
+        rx = x;
+        rw = w;
+    }
+    for (int i = 0; i <= nws; i++) {
         char arg[2] = { (char)('0' + i), 0 };
-        add_radio(a, x + 120 + i * ((w - 120) / 5), y, (w - 120) / 5, slots[i], "wall-ws", arg, a->wall_ws == i);
+        add_radio(a, rx + i * (rw / (nws + 1)), y, rw / (nws + 1), slots[i], "wall-ws", arg, a->wall_ws == i);
     }
     y += ROW_H;
     add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "PNG, JPEG or PPM file (~/ is your home). Enter applies.");
@@ -1743,7 +1792,7 @@ static void keys_cycle_action(struct app *a, int dir)
         rest++;
     char out[300];
     if (ws)
-        snprintf(out, sizeof(out), "%s %s", list[to], *rest && atoi(rest) >= 1 && atoi(rest) <= 4 ? rest : "1");
+        snprintf(out, sizeof(out), "%s %s", list[to], *rest && atoi(rest) >= 1 && atoi(rest) <= 8 ? rest : "1");
     else if (!strcmp(list[to], "exec"))
         snprintf(out, sizeof(out), "%s%s%s", list[to], *rest ? " " : "", at >= 0 && !strcmp(cur, "exec") ? rest : "");
     else
@@ -1786,8 +1835,8 @@ static void keys_put(struct app *a)
     while (*arg == ' ')
         arg++;
     bool ws = !strcmp(word, "workspace") || !strcmp(word, "move-to-workspace"), ex = !strcmp(word, "exec");
-    if ((ws && !(atoi(arg) >= 1 && atoi(arg) <= 4)) || (ex && !*arg) || (!ws && !ex && *arg) || strlen(a->input[2]) > 250) {
-        snprintf(a->keys_err, sizeof(a->keys_err), ws ? "workspace needs a number 1..4." : ex ? "exec needs a command." : "That action takes no argument.");
+    if ((ws && !(atoi(arg) >= 1 && atoi(arg) <= 8)) || (ex && !*arg) || (!ws && !ex && *arg) || strlen(a->input[2]) > 250) {
+        snprintf(a->keys_err, sizeof(a->keys_err), ws ? "workspace needs a number 1..8." : ex ? "exec needs a command." : "That action takes no argument.");
         return;
     }
     if (a->ksel[0] && strcmp(a->ksel, a->kcombo))                    /* moved to another key: the old one goes */
@@ -2370,6 +2419,7 @@ static void build(struct app *a)
     case PAGE_AI: build_assistant(a, x, y, w); break;
     case PAGE_PRINTERS: build_printers(a, x, y, w); break;
     case PAGE_USER: build_user(a, x, y, w); break;
+    case PAGE_WS: build_workspaces(a, x, y, w); break;
     default: build_desktop(a, x, y, w); break;
     }
     attach_help(a, x, w);
@@ -2424,6 +2474,8 @@ static bool help_key(const struct widget *w, char *key, size_t n, const char **a
     case W_RADIO:
     case W_FIELD:
         if (!strcmp(w->key, "layout-enable") || !strcmp(w->key, "layout"))          /* the layouts' rows have their own buttons at the end: the heading explains them */
+            return false;
+        if (!strncmp(w->key, "workspace-name-", 15) && strcmp(w->key, "workspace-name-2"))    /* one "?" for all the names, at the end of the first line */
             return false;
         snprintf(key, n, "%s", w->key);
         *arg = w->arg;
@@ -3898,7 +3950,7 @@ static void activate(struct app *a, int idx)
                 send_set(a, "output-order", joined);
             }
         } else if (!strcmp(w->key, "wall-apply")) {
-            send_set(a, wall_key(a), a->wall_edited ? a->wall : kv_get(a, wall_key(a)));
+            send_set(a, wall_key(a), a->wall_edited && !strcmp(a->field_key, wall_key(a)) ? a->wall : kv_get(a, wall_key(a)));
             a->wall_edited = false;
         } else if (!strcmp(w->key, "wall-clear")) {
             send_set(a, wall_key(a), "");
@@ -4101,11 +4153,13 @@ static void paint_widget(struct app *a, int idx)
     case W_FIELD: {
         fill(a, *r, COL_FIELD);
         outline(a, *r, focus ? COL_ACCENT : COL_KEY);
-        if (focus && a->wall_edited) {
+        const char *key = field_setting(a, w);
+        bool edited = a->wall_edited && !strcmp(a->field_key, key);
+        if (focus && edited) {
             wltext_paint(&a->win, r->x + 6, r->y + (r->h - LM_FONT_H) / 2, r->w - 12, a->wall, true, COL_TEXT, COL_HOVER, COL_ACCENT);
         } else {
             char shown[240];
-            snprintf(shown, sizeof(shown), "%s%s", a->wall_edited ? a->wall : kv_get(a, wall_key(a)), focus ? "_" : "");
+            snprintf(shown, sizeof(shown), "%s%s", edited ? a->wall : kv_get(a, key), focus ? "_" : "");
             draw_text(a, r->x + 6, r->y + (r->h - LM_FONT_H) / 2, shown, COL_TEXT, r->w - 12);
         }
         break;
@@ -4419,11 +4473,13 @@ static char *field_buffer(struct app *a, const struct widget *f, size_t *max)
         return a->input[which];
     }
     if (f->kind == W_FIELD) {
-        if (!a->wall_edited) {
-            snprintf(a->wall, sizeof(a->wall), "%s", kv_get(a, wall_key(a)));
+        const char *key = field_setting(a, f);
+        if (!a->wall_edited || strcmp(a->field_key, key)) {
+            snprintf(a->wall, sizeof(a->wall), "%s", kv_get(a, key));
+            snprintf(a->field_key, sizeof(a->field_key), "%s", key);
             a->wall_edited = true;
         }
-        *max = sizeof(a->wall);
+        *max = strncmp(key, "wallpaper", 9) ? 24 : sizeof(a->wall);      /* (a workspace's name is short) */
         return a->wall;
     }
     if (f->kind == W_TEXT) {
@@ -4525,7 +4581,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             a->win.redraw = true;
         } else if (f && f->kind == W_FIELD) {
             if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
-                send_set(a, wall_key(a), a->wall_edited ? a->wall : kv_get(a, wall_key(a)));
+                const char *key = field_setting(a, f);
+                send_set(a, key, a->wall_edited && !strcmp(a->field_key, key) ? a->wall : kv_get(a, key));
                 a->wall_edited = false;
             } else {
                 size_t max;

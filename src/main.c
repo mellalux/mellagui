@@ -770,7 +770,7 @@ int main(int argc, char **argv)
         goto out;
     }
     lm_render_set_wallpaper(srv->render, 0, cfg.wallpaper, cfg.wallpaper_mode);         /* from the settings file */
-    for (int i = 0; i < 4; i++)
+    for (int i = 0; i < 8; i++)
         if (cfg.wallpaper_ws[i][0])
             lm_render_set_wallpaper(srv->render, i + 1, cfg.wallpaper_ws[i], cfg.wallpaper_mode);
     lm_input_set_handler(srv->input, lm_seat_handle_input_cb, srv->seat);

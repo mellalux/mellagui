@@ -55,7 +55,7 @@
 
 #define ALPHA(a, rgb) ((((uint32_t)(a) & 0xffu) << 24) | ((rgb) & 0x00ffffffu))     /* an alpha byte and an 0xRRGGBB colour */
 
-#define WALL_SLOTS 5
+#define WALL_SLOTS 9
 
 struct out_state {
     struct lm_output *out;
@@ -2514,7 +2514,7 @@ static void paint_panel(const struct paint_ctx *c, const struct lm_panel_info *p
                     (float)p->launcher.w / 2.0f + 1.5f, SHAPE_DISC, COL_PANEL_ACCENT, p->about_open ? 0xff : 0xa0);
     paint_logo(c, &p->launcher);
 
-    for (int i = 0; i < LM_NUM_WORKSPACES; i++) {          /* round, each workspace in its own colour: bright = the current one, tinted = the others */
+    for (int i = 0; i < p->nworkspaces; i++) {          /* round, each workspace in its own colour: bright = the current one, tinted = the others */
         const struct lm_rect *w = &p->workspace[i];
         bool cur = i == p->current_workspace, occupied = (p->workspace_occupied >> i) & 1;
         uint32_t col = panel_palette[i % 8];
@@ -2665,20 +2665,15 @@ static void paint_overview_ui(const struct paint_ctx *c, const struct lm_overvie
 {
     if (!ov->ui)
         return;
-    for (int i = 0; i < LM_NUM_WORKSPACES; i++) {
+    for (int i = 0; i < ov->n_ws; i++) {                    /* the cells: a box per window (its picture is painted over it), number and name under it */
         const struct lm_rect *r = &ov->ws[i].rect;
-        fill_round(c, r, 10, ov->ws[i].active ? ALPHA(0xf0, lm_theme.accent) : ov->ws[i].hover ? ALPHA(0xc0, lm_theme.button_hover) : ALPHA(0x90, lm_theme.button));
-        char num[16];
-        snprintf(num, sizeof(num), "%d", i + 1);
-        uint32_t fg = ov->ws[i].active ? lm_theme.background : lm_theme.text;
-        draw_text_centered(c, r, num, fg);
-        if (ov->ws[i].count > 0) {                                                      /* a dot per window (up to 6) */
-            int n = LM_MIN(ov->ws[i].count, 6), x = r->x + (r->w - (n * 8 - 3)) / 2;
-            for (int k = 0; k < n; k++) {
-                struct lm_rect d = lm_rect_make(x + k * 8, r->y + r->h - 12, 5, 5);
-                fill_round(c, &d, 2, ALPHA(0xff, fg));
-            }
-        }
+        fill_round(c, r, 8, ov->ws[i].active ? ALPHA(0xf0, lm_theme.accent) : ov->ws[i].hover ? ALPHA(0xc0, lm_theme.button_hover) : ALPHA(0x90, lm_theme.button));
+        for (int k = 0; k < ov->ws[i].nmini; k++)
+            fill_round(c, &ov->ws[i].mini[k], 2, ALPHA(0xc0, lm_theme.glass));
+        char text[48], fit[48];
+        snprintf(text, sizeof(text), "%d%s%s", i + 1, ov->ws[i].name[0] ? " " : "", ov->ws[i].name);
+        fit_text(fit, sizeof(fit), text, ov->ws[i].label.w - 4, false);
+        draw_text_centered(c, &ov->ws[i].label, fit, ov->ws[i].active ? lm_theme.accent : lm_theme.glass_text);
     }
     for (int i = 0; i < ov->n; i++) {
         if (ov->item[i].sel)
@@ -3173,6 +3168,31 @@ void lm_render_ghost_free(struct lm_renderer *r, struct lm_ghost *g)
     lm_render_ghost_gl_free(r, g);
     free(g->px);
     memset(g, 0, sizeof(*g));
+}
+
+bool lm_render_snapshot_output(struct lm_renderer *r, struct lm_output *out, const struct lm_scene_item *items, int n, struct lm_ghost *g)
+{
+    memset(g, 0, sizeof(*g));
+    int w = lm_output_pw(out), h = lm_output_ph(out);
+    if (w <= 0 || h <= 0 || (int64_t)w * h > 16 * 1000 * 1000)
+        return false;
+    for (int i = 0; i < n; i++)
+        if (items[i].kind == LM_SCENE_SURFACE && items[i].u.surface.root->gl_dmabuf)
+            return false;
+    uint32_t *px = calloc((size_t)w * (size_t)h, 4);
+    if (!px)
+        return false;
+    struct lm_framebuffer fb = { .pixels = px, .width = w, .height = h, .stride = w * 4 };
+    struct paint_ctx c = { .r = r, .out = out, .fb = &fb, .clip = lm_output_rect(out), .cov_idx = -1, .snapshot = true };
+    ctx_init(&c);
+    for (int i = 0; i < n; i++)
+        scene_cb(&items[i], &c);
+    for (size_t i = 0; i < (size_t)w * (size_t)h; i++)
+        px[i] |= 0xff000000u;
+    g->px = px;
+    g->w = w;
+    g->h = h;
+    return true;
 }
 
 bool lm_render_snapshot(struct lm_renderer *r, const struct lm_scene_item *items, int n, const struct lm_rect *rect,

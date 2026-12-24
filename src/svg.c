@@ -1139,6 +1139,7 @@ struct ctx {
     int nids;
     int layers;
     long work;                          /* a budget so that a hostile file ends */
+    long picture_px;                    /* ... and one for the pictures inside */
 };
 
 static const struct node *find_id(const struct ctx *c, const char *id)
@@ -1398,10 +1399,42 @@ struct src {
     struct grad g;
     struct mat inv;                     /* device -> gradient space */
     float opacity;
+    const struct lm_image *img;         /* a picture instead: inv is device -> its pixels */
+    int samples;                        /* a side of each device pixel */
 };
+
+/* The picture at (u, v) in its pixels, between the four nearest; colours are weighted by their alpha and added into sum[] premultiplied. */
+static void picture_at(const struct lm_image *im, double u, double v, double sum[4])
+{
+    u = clampd(u - 0.5, 0, im->w - 1);
+    v = clampd(v - 0.5, 0, im->h - 1);
+    int x = (int)u, y = (int)v, x1 = x + 1 < im->w ? x + 1 : x, y1 = y + 1 < im->h ? y + 1 : y;
+    double fx = u - x, fy = v - y;
+    const uint32_t px[4] = { im->px[(size_t)y * im->w + x], im->px[(size_t)y * im->w + x1], im->px[(size_t)y1 * im->w + x], im->px[(size_t)y1 * im->w + x1] };
+    const double wt[4] = { (1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy };
+    for (int k = 0; k < 4; k++) {
+        double a = (px[k] >> 24) / 255.0 * wt[k];
+        sum[0] += ((px[k] >> 16) & 255) / 255.0 * a;
+        sum[1] += ((px[k] >> 8) & 255) / 255.0 * a;
+        sum[2] += (px[k] & 255) / 255.0 * a;
+        sum[3] += a;
+    }
+}
 
 static struct col src_at(const struct src *s, int x, int y)
 {
+    if (s->img) {
+        double sum[4] = { 0 };
+        int n = s->samples;
+        for (int j = 0; j < n; j++)
+            for (int i = 0; i < n; i++) {
+                double u, v;
+                mat_apply(&s->inv, x + (i + 0.5) / n, y + (j + 0.5) / n, &u, &v);
+                picture_at(s->img, u, v, sum);
+            }
+        double a = sum[3] > 0 ? sum[3] : 1;
+        return (struct col){ (float)(sum[0] / a), (float)(sum[1] / a), (float)(sum[2] / a), (float)(sum[3] / (n * n)) };
+    }
     if (!s->grad)
         return s->c;
     double gx, gy;
@@ -1975,6 +2008,80 @@ static void draw_path(struct ctx *c, struct canvas *cv, const struct path *pa, c
     rings_free(&rs);
 }
 
+/* ---- pictures inside ---- */
+static uint8_t *base64_bytes(const char *s, size_t *n)
+{
+    uint8_t *out = malloc(strlen(s) / 4 * 3 + 4);
+    if (!out)
+        return NULL;
+    uint32_t v = 0;
+    int bits = 0;
+    *n = 0;
+    for (; *s && *s != '='; s++) {
+        int d = *s >= 'A' && *s <= 'Z' ? *s - 'A' : *s >= 'a' && *s <= 'z' ? *s - 'a' + 26 : *s >= '0' && *s <= '9' ? *s - '0' + 52 : *s == '+' ? 62 : *s == '/' ? 63 : -1;
+        if (d < 0)
+            continue;                                       /* (blanks and line ends) */
+        v = v << 6 | (uint32_t)d;
+        if ((bits += 6) >= 8)
+            out[(*n)++] = (uint8_t)(v >> (bits -= 8));
+    }
+    return out;
+}
+
+/* <image> with its PNG or JPEG in a data: address (a file or a web address beside the drawing is never fetched). */
+static void draw_image(struct ctx *c, const struct node *n, const struct style *st, const struct mat *ctm, struct canvas *cv, const float *mask)
+{
+    const char *h = attr_get(n, "href"), *b = h && !strncmp(h, "data:image/", 11) ? strstr(h, ";base64,") : NULL;
+    if (!b || c->picture_px > (48 << 20))
+        return;
+    size_t len = 0;
+    uint8_t *file = base64_bytes(b + 8, &len);
+    /* by its first bytes: PNG or JPEG only, so that a drawing cannot hold a drawing */
+    bool known = file && len > 8 && (!memcmp(file, "\x89PNG", 4) || (file[0] == 0xff && file[1] == 0xd8));
+    struct lm_image im = { 0 };
+    char err[96];
+    if (!known || lm_img_decode_alpha(file, len, &im, err, sizeof(err)) != 0 || im.w < 1 || im.h < 1) {
+        free(file);
+        lm_img_free(&im);
+        return;
+    }
+    free(file);
+    c->picture_px += (long)im.w * im.h;
+    double x = num_attr(c, n, "x", 0, 100, st->fsize), y = num_attr(c, n, "y", 0, 100, st->fsize);
+    double w = num_attr(c, n, "width", im.w, 100, st->fsize), hh = num_attr(c, n, "height", im.h, 100, st->fsize);
+    if (w > 0 && hh > 0) {
+        /* where the picture lies: stretched to the box, or whole inside it (meet), or covering it (slice) */
+        double kx = w / im.w, ky = hh / im.h, ix = x, iy = y;
+        const char *par = attr_get(n, "preserveAspectRatio");
+        if (!par || !strstr(par, "none")) {
+            kx = ky = par && strstr(par, "slice") ? fmax(kx, ky) : fmin(kx, ky);
+            ix += (w - im.w * kx) * (par && strstr(par, "xMin") ? 0 : par && strstr(par, "xMax") ? 1 : 0.5);
+            iy += (hh - im.h * ky) * (par && strstr(par, "YMin") ? 0 : par && strstr(par, "YMax") ? 1 : 0.5);
+        }
+        double x0 = fmax(x, ix), y0 = fmax(y, iy), x1 = fmin(x + w, ix + im.w * kx), y1 = fmin(y + hh, iy + im.h * ky);
+        struct mat to_dev = mat_mul(*ctm, (struct mat){ kx, 0, 0, ky, ix, iy });
+        struct src s;
+        memset(&s, 0, sizeof(s));
+        if (x1 > x0 && y1 > y0 && mat_inv(&to_dev, &s.inv)) {
+            double step = 1 / fmax(mat_scale(&to_dev), 1e-9);
+            s.img = &im;
+            s.samples = step > 3 ? 4 : step > 1.5 ? 2 : 1;
+            struct rings rs = { 0 };
+            struct ring *r = rings_add(&rs);
+            const double pts[4][2] = { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } };
+            for (int i = 0; i < 4 && r; i++) {
+                double px, py;
+                mat_apply(ctm, pts[i][0], pts[i][1], &px, &py);
+                ring_pt(r, px, py);
+            }
+            raster(c, cv, &rs, false, &s, mask);
+            rings_free(&rs);
+            c->work += (long)cv->w * cv->h / 8;
+        }
+    }
+    lm_img_free(&im);
+}
+
 /* ---- the tree ---- */
 static struct mat viewbox_ctm(const struct node *n, double vw, double vh, double *ow, double *oh)
 {
@@ -2040,7 +2147,7 @@ static void composite_layer(struct canvas *dst, const struct canvas *layer, doub
 static void render_node(struct ctx *c, const struct node *n, const struct style *parent, struct mat ctm, struct canvas *cv, const float *mask, int depth, int use_depth)
 {
     static const char *const skip[] = { "defs", "clipPath", "mask", "marker", "pattern", "symbol", "linearGradient", "radialGradient", "style", "title", "desc",
-                                        "metadata", "filter", "text", "image", "script", "foreignObject", "stop", "animate", "set", "animateTransform" };
+                                        "metadata", "filter", "text", "script", "foreignObject", "stop", "animate", "set", "animateTransform" };
     if (depth > MAX_DEPTH || c->work > 80000000)
         return;
     for (size_t i = 0; i < sizeof(skip) / sizeof(skip[0]); i++)
@@ -2123,6 +2230,8 @@ static void render_node(struct ctx *c, const struct node *n, const struct style 
                 render_node(c, ref, &st, m, target, use_mask, depth + 1, use_depth + 1);
             }
         }
+    } else if (!strcmp(nm, "image")) {
+        draw_image(c, n, &st, &ctm, target, use_mask);
     } else {
         struct path pa = { 0 };
         double sc = mat_scale(&ctm);

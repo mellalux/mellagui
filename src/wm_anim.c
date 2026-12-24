@@ -208,7 +208,7 @@ void anim_workspace(struct lm_wm *wm, int dir, bool leaving)
         return;
     struct lm_window *w;
     lm_list_for_each(w, &wm->windows, link) {
-        if (!win_visible(wm, w) || !w->mapped || !anim_wanted(wm, w))
+        if (!win_visible(wm, w) || !w->mapped || !anim_wanted(wm, w) || window_on_all(w))
             continue;
         struct lm_ghost g;
         struct lm_rect home;

@@ -260,6 +260,7 @@ struct lm_wm {
     struct lm_server *srv;
     struct wm_anim anim[ANIM_MAX];
     struct wm_overview ov;
+    double ws_wheel;                    /* the wheel over the workspace cells, until it makes a step */
     int gaze;                           /* 0 = off, 1 = on, 2 = ring, 3 = target ... */
     struct lm_rect gaze_rect;           /* ... where it is painted (2, 3) */
     struct lm_timer *gaze_timer;
@@ -544,6 +545,14 @@ bool fullscreen_covers(const struct lm_wm *wm, const struct lm_output *o);
 void grab_begin(struct lm_wm *wm, struct lm_window *w, enum grab_kind kind, uint32_t edges);
 void launch_settings(struct lm_wm *wm);
 void move_to_workspace(struct lm_wm *wm, struct lm_window *w, int ws);
+static inline bool window_on_all(const struct lm_window *w)   /* itself, or a dialog of such a window */
+{
+    return w->all_ws || (w->parent && w->parent->all_ws);
+}
+void window_set_all_ws(struct lm_wm *wm, struct lm_window *w, bool on);
+/* Window rules ("always open on workspace N", wm_places.c): -1 = none for this app id; ws -1 removes. */
+int places_rule(struct lm_wm *wm, const char *app_id);
+void places_rule_set(struct lm_wm *wm, const char *app_id, int ws);
 void open_shot(struct lm_wm *wm);
 struct lm_rect output_panel_rect(const struct lm_output *o);
 void panel_info(const struct lm_wm *wm, struct lm_output *o, struct lm_panel_info *p);

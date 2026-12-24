@@ -120,6 +120,8 @@ static const struct entry table[] = {
     { "wallpaper", NULL, "Wallpaper file",
       "The path of a PNG, JPEG or PPM picture (~/ is your home folder). Enter or Apply shows it at once; 'Browse...' lets you pick one from a list of "
       "your folders (the same list as every Open dialog); 'No picture' goes back to the plain colours." },
+    { "wall-ws", NULL, "Which workspace",
+      "All is the picture of every workspace. 1 - 4 give that workspace a picture of its own; 'No picture' there goes back to the one of All." },
     { "wallpaper-mode", NULL, "How the picture fits",
       "Fill covers the whole screen and cuts what does not fit; Fit shows the whole picture with bars where it is smaller; Stretch squeezes it to the "
       "screen's shape; Center shows it at its own size in the middle." },

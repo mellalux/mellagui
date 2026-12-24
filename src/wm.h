@@ -57,6 +57,7 @@
  *   Super+S            show / hide the system monitor gadget (CPU, memory, temperature)
  *   Super+Q            close focused window (ops->close)
  *   Super+1..4         switch workspace;  Super+Shift+1..4 move focused window there
+ *   Ctrl+Alt+Left/Right  previous / next workspace;  with Shift the focused window comes along
  *   Super+Tab          focus next window (cycle, raises it); Super+Shift+Tab previous
  *   Super+F / Super+M  toggle fullscreen / maximize on focused window
  *   Super+Left/Right   tile the focused window to the left/right half of the usable area
@@ -145,6 +146,7 @@ struct lm_window {
     bool mapped;
     bool minimized;
     int workspace;                  /* 0..LM_NUM_WORKSPACES-1 */
+    bool all_ws;                    /* shown on every workspace (window menu): `workspace` follows the current one */
 
     /* private to wm.c (animations) */
     bool anim_hidden;               /* a picture of it is animated in its place: the scene leaves the real window out meanwhile */
@@ -245,6 +247,8 @@ bool lm_wm_surface_origin(struct lm_wm *wm, struct lm_surface *s, int32_t *x, in
 void lm_wm_usable_area(struct lm_wm *wm, int32_t gx, int32_t gy, struct lm_rect *out);
 struct lm_window *lm_wm_focused_window(const struct lm_wm *wm);
 void lm_wm_switch_workspace(struct lm_wm *wm, int ws);
+/* The wheel over the panel's workspace cell: down / right = the next workspace. True when it was taken. */
+bool lm_wm_workspace_scroll(struct lm_wm *wm, double value, int32_t discrete);
 void lm_wm_focus_window(struct lm_wm *wm, struct lm_window *w); /* raises, switches workspace if needed */
 
 /*

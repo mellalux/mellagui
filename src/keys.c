@@ -35,6 +35,10 @@
     "Super+Shift+2     = move-to-workspace 2\n" \
     "Super+Shift+3     = move-to-workspace 3\n" \
     "Super+Shift+4     = move-to-workspace 4\n" \
+    "Ctrl+Alt+Left     = workspace-prev\n" \
+    "Ctrl+Alt+Right    = workspace-next\n" \
+    "Ctrl+Alt+Shift+Left  = move-to-workspace-prev\n" \
+    "Ctrl+Alt+Shift+Right = move-to-workspace-next\n" \
     "Super+Tab         = focus-next\n" \
     "Super+Shift+Tab   = focus-prev\n" \
     "Super+F           = fullscreen\n" \
@@ -182,6 +186,8 @@ static const struct action_def actions[] = {
     { "gadget-mixer", LM_ACT_GADGET_MIXER, ARG_NONE }, { "gadget-system", LM_ACT_GADGET_SYSTEM, ARG_NONE }, { "gadget-smart", LM_ACT_GADGET_SMART, ARG_NONE },
     { "close", LM_ACT_CLOSE, ARG_NONE }, { "lock", LM_ACT_LOCK, ARG_NONE }, { "quit", LM_ACT_QUIT, ARG_NONE },
     { "workspace", LM_ACT_WORKSPACE, ARG_WORKSPACE }, { "move-to-workspace", LM_ACT_MOVE_TO_WORKSPACE, ARG_WORKSPACE },
+    { "workspace-prev", LM_ACT_WORKSPACE_STEP_PREV, ARG_NONE }, { "workspace-next", LM_ACT_WORKSPACE_STEP_NEXT, ARG_NONE },
+    { "move-to-workspace-prev", LM_ACT_MOVE_STEP_PREV, ARG_NONE }, { "move-to-workspace-next", LM_ACT_MOVE_STEP_NEXT, ARG_NONE },
     { "focus-next", LM_ACT_FOCUS_NEXT, ARG_NONE }, { "focus-prev", LM_ACT_FOCUS_PREV, ARG_NONE },
     { "fullscreen", LM_ACT_FULLSCREEN, ARG_NONE }, { "maximize-toggle", LM_ACT_MAXIMIZE_TOGGLE, ARG_NONE },
     { "maximize", LM_ACT_MAXIMIZE, ARG_NONE }, { "restore", LM_ACT_RESTORE, ARG_NONE },

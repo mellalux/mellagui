@@ -674,6 +674,56 @@ void raise_window(struct lm_wm *wm, struct lm_window *w)
     }
 }
 
+void window_set_all_ws(struct lm_wm *wm, struct lm_window *w, bool on)
+{
+    w->all_ws = on;
+    cards_follow(wm, w);
+    damage_panels(wm);
+    overview_changed(wm);
+}
+
+/* The wheel over a workspace cell of the panel. */
+bool lm_wm_workspace_scroll(struct lm_wm *wm, double value, int32_t discrete)
+{
+    int step = 0;
+    if (discrete) {
+        step = discrete > 0 ? 1 : -1;
+        wm->ws_wheel = 0.0;
+    } else {
+        wm->ws_wheel += value;                                  /* a touchpad: some way of scrolling is one step */
+        if (wm->ws_wheel > 40.0 || wm->ws_wheel < -40.0) {
+            step = wm->ws_wheel > 0 ? 1 : -1;
+            wm->ws_wheel = 0.0;
+        }
+    }
+    if (step)
+        lm_wm_switch_workspace(wm, wm->workspace + step);       /* (stops at the first and the last) */
+    return true;
+}
+
+/* The focused window is carried one workspace over, and the view goes with it: it stays where it is while the others slide. */
+static void step_with_window(struct lm_wm *wm, struct lm_window *w, int step)
+{
+    int ws = wm->workspace + step;
+    if (!w || win_is_aux(w) || ws < 0 || ws >= LM_NUM_WORKSPACES)
+        return;
+    lm_xdg_dismiss_popups(w->surface);
+    w->all_ws = true;
+    lm_wm_switch_workspace(wm, ws);
+    w->all_ws = false;                                          /* (a window that was on every workspace is on this one from now on) */
+    cards_follow(wm, w);
+    set_focus(wm, w);
+    overview_changed(wm);
+}
+
+/* The workspace cell of the panel under (x, y), -1 none. */
+static int panel_ws_at(struct lm_wm *wm, double x, double y)
+{
+    struct lm_pick pick;
+    lm_wm_pick(wm, x, y, &pick);
+    return pick.kind == LM_PICK_PANEL_WORKSPACE ? pick.index : -1;
+}
+
 void lm_wm_switch_workspace(struct lm_wm *wm, int ws)
 {
     if (ws < 0 || ws >= LM_NUM_WORKSPACES || ws == wm->workspace)
@@ -686,11 +736,12 @@ void lm_wm_switch_workspace(struct lm_wm *wm, int ws)
     wm->workspace = ws;
     struct lm_window *w;
     lm_list_for_each(w, &wm->windows, link) {
-        if (win_is_gadget(w) || win_is_desktop(w) || win_is_pet(w))
-            w->workspace = ws;                                  /* the gadgets, the desktop and Tom are on every workspace */
+        if (win_is_gadget(w) || win_is_desktop(w) || win_is_pet(w) || window_on_all(w))
+            w->workspace = ws;                                  /* the gadgets, the desktop, Tom and the windows the user put there are on every workspace */
         update_outputs(wm, w);
     }
     anim_workspace(wm, dir, false);                             /* ... and the ones that arrive slide in */
+    lm_render_set_workspace(wm->srv->render, ws);               /* (its own wallpaper, if it has one) */
     set_focus(wm, NULL);
     set_focus(wm, top_visible(wm, NULL));
     overview_changed(wm);
@@ -1219,8 +1270,11 @@ void lm_wm_window_map(struct lm_window *w)
         wm->cal_pending = false;
         return;
     }
+    int rule = w->parent || win_is_aux(w) ? -1 : places_rule(wm, w->app_id);
+    if (rule >= 0 && rule != wm->workspace)
+        lm_wm_switch_workspace(wm, rule);                       /* "always open on workspace N": the view goes there with it */
     w->mapped = true;
-    w->workspace = wm->workspace;
+    w->workspace = w->parent && w->parent->all_ws ? w->parent->workspace : wm->workspace;
     w->minimized = false;
     dock_window_came(wm, w);
     raise_window(wm, w);
@@ -1905,6 +1959,16 @@ static void grab_end(struct lm_wm *wm)
     wm->grab_kind = GRAB_NONE;
     wm->grab_win = NULL;
     uint32_t snap = kind == GRAB_MOVE && w && !win_is_gadget(w) && !win_is_card(w) ? wm->snap_zone : 0;
+    int drop_ws = -1;
+    if (kind == GRAB_MOVE && w && !win_is_aux(w) && wm->srv->seat) {    /* let go on a workspace cell: the window goes there */
+        double px, py;
+        lm_seat_pointer_position(wm->srv->seat, &px, &py);
+        drop_ws = panel_ws_at(wm, px, py);
+        if (drop_ws == w->workspace)
+            drop_ws = -1;
+        wm->hover_panel_ws = -1;
+        damage_panels(wm);
+    }
     snap_clear(wm);
     if (wm->wb.active)
         wm->wb.released = true;                                  /* the mesh settles and goes */
@@ -1915,6 +1979,17 @@ static void grab_end(struct lm_wm *wm)
     if (w && kind == GRAB_RESIZE) {
         w->states &= ~LM_WINDOW_RESIZING;
         send_configure(wm, w, w->width, w->height);
+    }
+    if (w && drop_ws >= 0) {
+        wm->glide_win = NULL;
+        wobble_stop(wm);
+        struct lm_rect r = frame_outer(w);
+        w->x = wm->grab_x;                                      /* it keeps the place it was picked up from */
+        w->y = wm->grab_y;
+        damage_rect(wm, &r);
+        move_to_workspace(wm, w, drop_ws);
+        cards_follow(wm, w);
+        return;
     }
     if (w && snap) {                                            /* let go at an edge: the window goes to the zone the preview showed */
         wm->glide_win = NULL;                                   /* (it must not glide on to where the pointer would have taken it) */
@@ -1968,11 +2043,19 @@ static void grab_motion(struct lm_pointer_grab *g, uint32_t time_ms, double x, d
         int32_t tx = wm->grab_x + (int32_t)dx, ty = wm->grab_y + (int32_t)dy;
         struct lm_rect ua;
         lm_wm_usable_area(wm, (int32_t)x, (int32_t)y, &ua);
+        int cell = win_is_aux(w) ? -1 : panel_ws_at(wm, x, y);     /* over a workspace cell: it lights up, no snapping */
+        if (cell != wm->hover_panel_ws) {
+            wm->hover_panel_ws = cell;
+            damage_panels(wm);
+        }
         int top = win_is_gadget(w) || win_is_card(w) ? ua.y : ua.y + LM_TITLEBAR_HEIGHT;     /* (a gadget and a card have no title bar above) */
         if (ty < top && !(w->states & LM_WINDOW_FULLSCREEN))
             ty = top;
         if (!wm->wb.active && !win_is_card(w) && anim_glide_to(wm, w, tx, ty)) {
-            snap_update(wm, x, y);
+            if (cell < 0)
+                snap_update(wm, x, y);
+            else
+                snap_clear(wm);
             return;
         }
         w->x = tx;
@@ -1981,7 +2064,9 @@ static void grab_motion(struct lm_pointer_grab *g, uint32_t time_ms, double x, d
         damage_frame(wm, w);
         update_outputs(wm, w);
         pet_follow(wm);                                         /* (Tom rides along on the window being carried) */
-        if (!win_is_card(w))
+        if (cell >= 0)
+            snap_clear(wm);
+        else if (!win_is_card(w))
             snap_update(wm, x, y);                              /* at an edge or a corner: show where it would go */
     } else if (wm->grab_kind == GRAB_RESIZE) {
         int32_t nw = wm->grab_w, nh = wm->grab_h;
@@ -2164,6 +2249,7 @@ void move_to_workspace(struct lm_wm *wm, struct lm_window *w, int ws)
     struct lm_rect r = frame_outer(w);
     lm_xdg_dismiss_popups(w->surface);
     w->workspace = ws;
+    w->all_ws = false;
     update_outputs(wm, w);
     damage_rect(wm, &r);
     cards_follow(wm, w);
@@ -2400,6 +2486,10 @@ static bool run_keybind(struct lm_wm *wm, const struct lm_keybind *kb, bool pres
     case LM_ACT_MOVE_TO_WORKSPACE:
         if (f) move_to_workspace(wm, f, kb->num);
         break;
+    case LM_ACT_WORKSPACE_STEP_PREV: lm_wm_switch_workspace(wm, wm->workspace - 1); break;
+    case LM_ACT_WORKSPACE_STEP_NEXT: lm_wm_switch_workspace(wm, wm->workspace + 1); break;
+    case LM_ACT_MOVE_STEP_PREV: step_with_window(wm, f, -1); break;
+    case LM_ACT_MOVE_STEP_NEXT: step_with_window(wm, f, 1); break;
     case LM_ACT_FOCUS_NEXT: cycle_focus(wm, false); break;
     case LM_ACT_FOCUS_PREV: cycle_focus(wm, true); break;
     case LM_ACT_FULLSCREEN:

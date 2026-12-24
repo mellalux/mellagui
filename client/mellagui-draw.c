@@ -24,6 +24,7 @@
 #include "theme.h"
 #include "uikit.h"
 #include "util.h"
+#include "vecbool.h"
 #include "vecdoc.h"
 #include "vectext.h"
 #include "wlcard.h"
@@ -58,7 +59,7 @@ enum { TB_FONT, TB_SMALLER, TB_SIZE, TB_BIGGER, TB_BOLD, TB_ITALIC, TB_ALIGN, TB
 /* the strip over the picture for gradients */
 enum { GB_FLAT, GB_LINEAR, GB_RADIAL, GB_RAMP, GB_ADD, GB_LESS, GB_REVERSE, GB_N };
 /* the strip under the picture for lining the selection up */
-enum { AL_LEFT, AL_CENTRE, AL_RIGHT, AL_TOP, AL_MIDDLE, AL_BOTTOM, AL_ACROSS, AL_DOWN, AL_PAGE, AL_N };
+enum { AL_LEFT, AL_CENTRE, AL_RIGHT, AL_TOP, AL_MIDDLE, AL_BOTTOM, AL_ACROSS, AL_DOWN, AL_PAGE, AL_UNION, AL_SUBTRACT, AL_INTERSECT, AL_EXCLUDE, AL_N };
 
 static const uint32_t PALETTE[] = {
     0x000000, 0x555555, 0x999999, 0xcccccc, 0xffffff, 0xe03131, 0xf76707, 0xfab005, 0x74b816, 0x2f9e44,
@@ -921,6 +922,39 @@ static int grad_handles(const struct app *a, double *x, double *y)
     return 3;
 }
 
+/* ---- joining and cutting ---------------------------------------------------------------------------------------------------- */
+
+/* The selected shapes become one, in the place and the style of the lowest. */
+static void combine(struct app *a, int op)
+{
+    const struct vd_obj **in_ = a->doc->n ? malloc((size_t)a->doc->n * sizeof(*in_)) : NULL;
+    int n = 0, bottom = -1;
+    for (int i = 0; i < a->doc->n && in_; i++)
+        if (a->doc->obj[i]->sel) {
+            if (bottom < 0)
+                bottom = i;
+            in_[n++] = a->doc->obj[i];
+        }
+    const char *why = "Select two shapes or more";
+    struct vd_obj *o = n > 1 ? vb_combine(in_, n, op, &why) : NULL;
+    free(in_);
+    if (!o) {
+        say(a, "%s", why);
+        return;
+    }
+    remember(a);
+    o->sel = true;
+    o->group = 0;
+    for (int i = a->doc->n - 1; i > bottom; i--)
+        if (a->doc->obj[i]->sel)
+            vd_remove(a->doc, i);
+    vd_obj_free(a->doc->obj[bottom]);
+    a->doc->obj[bottom] = o;
+    a->no = -1;
+    static const char *const done[] = { "Joined", "The upper ones are cut out", "What they share is left", "What they share is cut out" };
+    say(a, "%s", done[op]);
+}
+
 /* ---- style ------------------------------------------------------------------------------------------------------------------ */
 
 enum { ST_FILL, ST_STROKE, ST_WIDTH, ST_OPACITY, ST_ROUND };
@@ -1332,6 +1366,7 @@ static const char *const HELP_LINES[] = {
     "PgUp / PgDn order (Home / End: front, back).",
     "Ctrl+G groups, Ctrl+U ungroups, arrows nudge.",
     "Line up: the strip below a selection (one goes by the page).",
+    "Shapes: Ctrl+Shift+U join, D cut, I shared, X exclude.",
     "Ctrl+Z / Y undo and redo, Ctrl+S saves (SVG).",
 };
 
@@ -1353,7 +1388,7 @@ static void card_rect(const struct app *a, struct wlcard *c, int *nb)
     bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
     *nb = a->prompt == P_HELP || a->prompt == P_FONT ? 1 : a->prompt == P_DISCARD ? 3 : 2;
     c->w = LM_MIN(file ? 480 : 440, a->win.bw - 16);
-    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 350 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
+    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 370 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
 
@@ -1741,10 +1776,26 @@ static bool press_grad_strip(struct app *a)
 
 static bool align_strip(const struct app *a) { return a->tool == T_SELECT && nselected(a) > 0; }
 
+static int al_count(const struct app *a) { return nselected(a) > 1 ? AL_N : AL_UNION; }
+
 static struct rect al_rect(const struct app *a, int i)
 {
-    int x = SIDE + 12 + i * 30 + (i >= AL_TOP ? 6 : 0) + (i >= AL_ACROSS ? 6 : 0) + (i >= AL_PAGE ? 6 : 0);
+    int x = SIDE + 12 + i * 30 + (i >= AL_TOP ? 6 : 0) + (i >= AL_ACROSS ? 6 : 0) + (i >= AL_PAGE ? 6 : 0) + (i >= AL_UNION ? 30 : 0);
     return (struct rect){ x, canvas_h(a) - 32, i == AL_PAGE ? 52 : 28, 26 };
+}
+
+/* Two squares over one another: what the operation leaves is filled, the rest only outlined. */
+static void bool_icon(struct wlwin *w, struct rect r, int op, uint32_t c)
+{
+    int x = r.x + r.w / 2 - 8, y = r.y + r.h / 2 - 8;
+    for (int py = 0; py < 16; py++)
+        for (int px = 0; px < 16; px++) {
+            bool a_ = px < 11 && py < 11, b = px >= 5 && py >= 5;
+            bool edge = (a_ && (px == 0 || py == 0 || px == 10 || py == 10)) || (b && (px == 5 || py == 5 || px == 15 || py == 15));
+            bool fill = op == VB_UNION ? a_ || b : op == VB_SUBTRACT ? a_ && !b : op == VB_INTERSECT ? a_ && b : a_ != b;
+            if (fill || edge)
+                wlwin_fill(w, x + px, y + py, 1, 1, c);
+        }
 }
 
 /* A line that things are set against, and two bars of different lengths at it. */
@@ -1771,14 +1822,15 @@ static void paint_align(struct app *a)
 {
     static const char *const tips[AL_N] = { "Left edges  Ctrl+Shift+L", "Centres  Ctrl+Shift+C", "Right edges  Ctrl+Shift+R", "Tops  Ctrl+Shift+T",
                                             "Middles  Ctrl+Shift+M", "Bottoms  Ctrl+Shift+B", "Space out across  Ctrl+Shift+H",
-                                            "Space out down  Ctrl+Shift+V", "Line up with the page" };
+                                            "Space out down  Ctrl+Shift+V", "Line up with the page", "Join  Ctrl+Shift+U",
+                                            "Cut the upper ones out  Ctrl+Shift+D", "Keep what they share  Ctrl+Shift+I", "Cut what they share  Ctrl+Shift+X" };
     struct wlwin *w = &a->win;
     if (!align_strip(a))
         return;
-    struct rect first = al_rect(a, 0), last = al_rect(a, AL_PAGE);
+    struct rect first = al_rect(a, 0), last = al_rect(a, al_count(a) - 1);
     wlwin_round_fill(w, first.x - 4, first.y - 4, last.x + last.w - first.x + 8, first.h + 8, 12, lm_theme.bar);
     int hot = -1;
-    for (int i = 0; i < AL_N; i++) {
+    for (int i = 0; i < al_count(a); i++) {
         struct rect r = al_rect(a, i);
         if (a->drag == D_NONE && in(r, a->px, a->py))
             hot = i;
@@ -1787,7 +1839,10 @@ static void paint_align(struct app *a)
             continue;
         }
         wlwin_round_fill(w, r.x, r.y, r.w, r.h, 8, hot == i ? lm_theme.button_hover : lm_theme.control);
-        al_icon(w, r, i, lm_theme.text);
+        if (i >= AL_UNION)
+            bool_icon(w, r, i - AL_UNION, lm_theme.text);           /* AL_UNION .. are VB_UNION .. */
+        else
+            al_icon(w, r, i, lm_theme.text);
     }
     if (hot >= 0) {
         int tw = wlcard_text_w(tips[hot]) + 16;
@@ -1800,9 +1855,11 @@ static bool press_align(struct app *a)
 {
     if (!align_strip(a))
         return false;
-    for (int i = 0; i < AL_N; i++)
+    for (int i = 0; i < al_count(a); i++)
         if (in(al_rect(a, i), a->px, a->py)) {
-            if (i == AL_PAGE)
+            if (i >= AL_UNION)
+                combine(a, i - AL_UNION);
+            else if (i == AL_PAGE)
                 a->to_page = !a->to_page;
             else
                 line_up(a, i);
@@ -2200,7 +2257,7 @@ static void write_dump(struct app *a)
             fprintf(f, "gbtn%d %d %d %d %d\n", i, r.x, r.y, r.w, r.h);
         }
     if (align_strip(a))
-        for (int i = 0; i < AL_N; i++) {
+        for (int i = 0; i < al_count(a); i++) {
             struct rect r = al_rect(a, i);
             fprintf(f, "abtn%d %d %d %d %d\n", i, r.x, r.y, r.w, r.h);
         }
@@ -2954,7 +3011,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 select_obj(a, i, true);
             }
             if (i >= 0)
-                wlwin_menu(w, "Copy\nPaste\nDuplicate\nDelete\nBring to front\nSend to back\nGroup\nUngroup\nText to path");
+                wlwin_menu(w, "Copy\nPaste\nDuplicate\nDelete\nBring to front\nSend to back\nGroup\nUngroup\nText to path\nJoin\nCut upper out\nKeep shared\nCut shared");
         }
         w->redraw = true;
     }
@@ -2987,6 +3044,7 @@ static void menu_event(struct wlwin *w, int index)
     case 6: group(a, true); break;
     case 7: group(a, false); break;
     case 8: to_path(a); break;
+    case 9: case 10: case 11: case 12: combine(a, index - 9); break;
     default: break;
     }
     w->redraw = true;
@@ -3080,6 +3138,12 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
     if (ctrl) {
         if (c == 'p' && shift) {
             to_path(a);
+            return;
+        }
+        static const char ops[] = "udix";               /* VB_UNION .. VB_EXCLUDE */
+        const char *op = shift && c ? strchr(ops, c) : NULL;
+        if (op) {
+            combine(a, (int)(op - ops));
             return;
         }
         static const char keys[] = "lcrtmbhv";          /* AL_LEFT .. AL_DOWN */
@@ -3365,6 +3429,62 @@ static int selftest(void)
     CHECK(r && r->n == 2 && !skipped && r->obj[0]->grad.type == VD_LINEAR && r->obj[0]->grad.m.a == 40 && r->obj[0]->grad.m.e == 10);
     CHECK(r->obj[1]->grad.type == VD_RADIAL && r->obj[1]->grad.n == 2 && r->obj[1]->grad.m.a == 5 && r->obj[1]->grad.m.e == 5);
     vd_doc_free(r);
+    /* joining and cutting: areas come out right, curves stay curves */
+    {
+        struct vd_obj *p = vd_rect(0, 0, 20, 20, 0), *q2 = vd_rect(10, 10, 20, 20, 0), *c1 = vd_ellipse(40, 40, 10, 10), *c2 = vd_ellipse(50, 40, 10, 10);
+        struct vd_obj *side = vd_rect(20, 0, 20, 20, 0), *small = vd_rect(5, 5, 5, 5, 0), *far_ = vd_rect(100, 100, 5, 5, 0);
+        p->fill = c1->fill = 0xff000000u;
+        const char *why;
+        const struct vd_obj *two[2] = { p, q2 };
+        struct vd_obj *u = vb_combine(two, 2, VB_UNION, &why);
+        CHECK(u && u->nsub == 1 && u->sub[0].n == 8 && vd_bounds(u, &b1) && b1.x1 == 30 && b1.y1 == 30);
+        vd_obj_free(u);
+        u = vb_combine(two, 2, VB_SUBTRACT, &why);
+        CHECK(u && u->nsub == 1 && u->sub[0].n == 6 && vd_hit(u, 5, 5, 0) && !vd_hit(u, 15, 15, 0) && !vd_hit(u, 25, 25, 0));
+        vd_obj_free(u);
+        u = vb_combine(two, 2, VB_INTERSECT, &why);
+        CHECK(u && u->nsub == 1 && u->sub[0].n == 4 && vd_bounds(u, &b1) && fabs(b1.x0 - 10) < 0.05 && fabs(b1.x1 - 20) < 0.05);
+        vd_obj_free(u);
+        u = vb_combine(two, 2, VB_EXCLUDE, &why);
+        CHECK(u && u->nsub == 2);
+        u->fill = 0xff000000u;
+        CHECK(vd_hit(u, 5, 5, -1) && vd_hit(u, 25, 25, -1) && !vd_hit(u, 15, 15, -1));
+        vd_obj_free(u);
+        two[1] = side;                                      /* an edge in common goes */
+        u = vb_combine(two, 2, VB_UNION, &why);
+        CHECK(u && u->nsub == 1 && u->sub[0].n == 4 && vd_bounds(u, &b1) && b1.x1 == 40);
+        vd_obj_free(u);
+        two[1] = small;                                     /* a hole */
+        u = vb_combine(two, 2, VB_SUBTRACT, &why);
+        u->fill = 0xff000000u;
+        CHECK(u->nsub == 2 && vd_hit(u, 2, 2, -1) && !vd_hit(u, 7.5, 7.5, -1));
+        vd_obj_free(u);
+        two[1] = far_;
+        CHECK(!vb_combine(two, 2, VB_INTERSECT, &why));
+        two[1] = p;                                         /* a shape and its own copy */
+        u = vb_combine(two, 2, VB_UNION, &why);
+        CHECK(u && u->nsub == 1 && u->sub[0].n == 4);
+        vd_obj_free(u);
+        two[0] = c1;
+        two[1] = c2;
+        u = vb_combine(two, 2, VB_UNION, &why);
+        CHECK(u && u->nsub == 1 && u->sub[0].n <= 10 && vd_bounds(u, &b1) && fabs(b1.x0 - 30) < 0.02 && fabs(b1.x1 - 60) < 0.02 && vd_hit(u, 45, 40, 0));
+        bool curved = false;
+        for (int i = 0; i < u->sub[0].n; i++)
+            curved = curved || fabs(u->sub[0].node[i].out.x - u->sub[0].node[i].p.x) > 1;
+        CHECK(curved);
+        vd_obj_free(u);
+        u = vb_combine(two, 2, VB_INTERSECT, &why);
+        CHECK(u && u->nsub == 1 && vd_bounds(u, &b1) && fabs(b1.x0 - 40) < 0.05 && fabs(b1.x1 - 50) < 0.05);
+        vd_obj_free(u);
+        vd_obj_free(p);
+        vd_obj_free(q2);
+        vd_obj_free(c1);
+        vd_obj_free(c2);
+        vd_obj_free(side);
+        vd_obj_free(small);
+        vd_obj_free(far_);
+    }
     puts("selftest ok");
     return 0;
 }

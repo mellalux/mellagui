@@ -24,6 +24,8 @@ struct vd_doc *vd_doc_new(int w, int h)
     d->h = h < 1 ? 1 : h > VD_MAX_PAGE ? VD_MAX_PAGE : h;
     d->bg = 0xffffffffu;
     d->next_group = 1;
+    d->nlayer = 1;
+    snprintf(d->layer[0].name, sizeof(d->layer[0].name), "Layer 1");
     return d;
 }
 
@@ -107,7 +109,13 @@ bool vd_add(struct vd_doc *d, struct vd_obj *o)
         d->obj = g;
         d->cap = cap;
     }
-    d->obj[d->n++] = o;
+    o->layer = o->layer < 0 ? 0 : o->layer >= d->nlayer ? d->nlayer - 1 : o->layer;
+    int at = d->n;
+    while (at && d->obj[at - 1]->layer > o->layer)
+        at--;
+    memmove(d->obj + at + 1, d->obj + at, (size_t)(d->n - at) * sizeof(*d->obj));
+    d->obj[at] = o;
+    d->n++;
     return true;
 }
 
@@ -137,6 +145,9 @@ struct vd_doc *vd_doc_copy(const struct vd_doc *d)
         return NULL;
     c->bg = d->bg;
     c->next_group = d->next_group;
+    c->nlayer = d->nlayer;
+    c->active = d->active;
+    memcpy(c->layer, d->layer, sizeof(c->layer));
     for (int i = 0; i < d->n; i++)
         if (!vd_add(c, vd_obj_copy(d->obj[i]))) {
             vd_doc_free(c);
@@ -877,10 +888,99 @@ void vd_render_obj(const struct vd_obj *o, uint32_t *px, int w, int h, int strid
     free(c.a);
 }
 
+void vd_sort(struct vd_doc *d)
+{
+    for (int i = 1; i < d->n; i++) {                    /* (nearly in order already) */
+        struct vd_obj *o = d->obj[i];
+        int k = i;
+        for (; k && d->obj[k - 1]->layer > o->layer; k--)
+            d->obj[k] = d->obj[k - 1];
+        d->obj[k] = o;
+    }
+}
+
+bool vd_usable(const struct vd_doc *d, const struct vd_obj *o)
+{
+    return !d->layer[o->layer].hidden && !d->layer[o->layer].locked;
+}
+
+bool vd_layer_add(struct vd_doc *d, int at, const char *name)
+{
+    if (d->nlayer >= VD_MAX_LAYERS)
+        return false;
+    at = at < 0 ? 0 : at > d->nlayer ? d->nlayer : at;
+    char n[VD_LAYER_NAME];
+    for (int k = d->nlayer + 1, taken = 1; !name && taken; k++) {
+        snprintf(n, sizeof(n), "Layer %d", k);
+        taken = 0;
+        for (int i = 0; i < d->nlayer; i++)
+            taken = taken || !strcmp(d->layer[i].name, n);
+    }
+    for (int i = 0; i < d->n; i++)
+        d->obj[i]->layer += d->obj[i]->layer >= at;
+    memmove(d->layer + at + 1, d->layer + at, (size_t)(d->nlayer - at) * sizeof(*d->layer));
+    memset(&d->layer[at], 0, sizeof(d->layer[at]));
+    snprintf(d->layer[at].name, sizeof(d->layer[at].name), "%s", name ? name : n);
+    d->nlayer++;
+    d->active = at;
+    return true;
+}
+
+void vd_layer_remove(struct vd_doc *d, int i)
+{
+    if (i < 0 || i >= d->nlayer || d->nlayer < 2)
+        return;
+    for (int k = d->n - 1; k >= 0; k--) {
+        if (d->obj[k]->layer == i)
+            vd_remove(d, k);
+        else
+            d->obj[k]->layer -= d->obj[k]->layer > i;
+    }
+    memmove(d->layer + i, d->layer + i + 1, (size_t)(d->nlayer - i - 1) * sizeof(*d->layer));
+    d->nlayer--;
+    if (d->active > i || d->active >= d->nlayer)
+        d->active--;
+}
+
+void vd_layer_move(struct vd_doc *d, int i, int to)
+{
+    if (i < 0 || i >= d->nlayer || to < 0 || to >= d->nlayer || i == to)
+        return;
+    struct vd_layer moved = d->layer[i];
+    int step = to > i ? 1 : -1;
+    for (int k = i; k != to; k += step)
+        d->layer[k] = d->layer[k + step];
+    d->layer[to] = moved;
+    for (int k = 0; k < d->n; k++) {
+        int *l = &d->obj[k]->layer;
+        if (*l == i)
+            *l = to;
+        else if (step > 0 ? *l > i && *l <= to : *l >= to && *l < i)
+            *l -= step;
+    }
+    if (d->active == i)
+        d->active = to;
+    else if (step > 0 ? d->active > i && d->active <= to : d->active >= to && d->active < i)
+        d->active -= step;
+    vd_sort(d);
+}
+
+void vd_layer_merge_down(struct vd_doc *d, int i)
+{
+    if (i < 1 || i >= d->nlayer)
+        return;
+    for (int k = 0; k < d->n; k++)
+        if (d->obj[k]->layer == i)
+            d->obj[k]->layer = i - 1;
+    vd_layer_remove(d, i);                              /* (empty now) */
+    d->active = i - 1;
+}
+
 void vd_render(const struct vd_doc *d, uint32_t *px, int w, int h, int stride, double scale, double ox, double oy)
 {
     for (int i = 0; i < d->n; i++)
-        vd_render_obj(d->obj[i], px, w, h, stride, scale, ox, oy);
+        if (!d->layer[d->obj[i]->layer].hidden)
+            vd_render_obj(d->obj[i], px, w, h, stride, scale, ox, oy);
 }
 
 /* ---- colours ---------------------------------------------------------------------------------------------------------------- */
@@ -1113,27 +1213,40 @@ static void add_obj(struct str *s, const struct vd_obj *o, int id)
 char *vd_svg_write(const struct vd_doc *d, size_t *len)
 {
     struct str s = { 0 };
-    add(&s, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" viewBox=\"0 0 %d %d\">\n",
-        d->w, d->h, d->w, d->h);
+    /* a drawing with one ordinary layer says nothing about layers */
+    bool layers = d->nlayer > 1 || d->layer[0].hidden || d->layer[0].locked || strcmp(d->layer[0].name, "Layer 1");
+    add(&s, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"%s width=\"%d\" height=\"%d\" viewBox=\"0 0 %d %d\">\n",
+        layers ? " xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"" : "", d->w, d->h, d->w, d->h);
     if (d->bg >> 24) {
         add(&s, "<rect data-page=\"1\" width=\"%d\" height=\"%d\"", d->w, d->h);
         add_paint(&s, "fill", d->bg);
         add(&s, "/>\n");
     }
-    int open = 0;
-    for (int i = 0; i < d->n; i++) {
-        int g = d->obj[i]->group;
-        if (g != open) {
-            if (open)
-                add(&s, "</g>\n");
-            if (g)
-                add(&s, "<g data-group=\"%d\">\n", g);
-            open = g;
+    for (int l = 0, i = 0; l < d->nlayer; l++) {
+        if (layers) {
+            add(&s, "<g data-layer=\"");
+            add_escaped(&s, d->layer[l].name);
+            add(&s, "\" inkscape:groupmode=\"layer\" inkscape:label=\"");
+            add_escaped(&s, d->layer[l].name);
+            add(&s, "\"%s%s>\n", d->layer[l].locked ? " data-locked=\"1\"" : "", d->layer[l].hidden ? " display=\"none\"" : "");
         }
-        add_obj(&s, d->obj[i], i + 1);
+        int open = 0;
+        for (; i < d->n && d->obj[i]->layer == l; i++) {
+            int g = d->obj[i]->group;
+            if (g != open) {
+                if (open)
+                    add(&s, "</g>\n");
+                if (g)
+                    add(&s, "<g data-group=\"%d\">\n", g);
+                open = g;
+            }
+            add_obj(&s, d->obj[i], i + 1);
+        }
+        if (open)
+            add(&s, "</g>\n");
+        if (layers)
+            add(&s, "</g>\n");
     }
-    if (open)
-        add(&s, "</g>\n");
     add(&s, "</svg>\n");
     if (s.bad) {
         free(s.s);
@@ -1162,6 +1275,7 @@ struct state {                      /* what a group hands down */
     bool round, evenodd, hidden;
     int group;
     char grad[64];                  /* the id of the gradient the fill names, "" = a flat colour */
+    int layer;                      /* 1 + the layer of the file this lies in, 0 = in none */
 };
 
 /* A <linearGradient> / <radialGradient> as the file says it: what it does not say comes from the one it refers to. */
@@ -1832,6 +1946,7 @@ static void add_shape(struct vd_doc *d, const struct grads *gs, const struct tag
     /* the stroke is scaled by the transform as far as one number can say it */
     o->width = st->width * sqrt(fabs(st->m.a * st->m.d - st->m.b * st->m.c));
     vd_transform(o, st->m);
+    o->layer = st->layer - 1;
     if (!vd_add(d, o))
         (*skipped)++;
 }
@@ -1935,6 +2050,20 @@ static const char *foreign_text(struct vd_doc *d, const struct grads *gs, const 
     return p;
 }
 
+/* Where the next object read goes: its layer of the file, or one made for those outside (in the file's order). */
+static void layer_for(struct vd_doc *d, struct state *st, bool *loose)
+{
+    if (st->layer)
+        return;
+    if (!*loose && d->nlayer < VD_MAX_LAYERS) {
+        struct vd_layer *l = &d->layer[d->nlayer++];
+        memset(l, 0, sizeof(*l));
+        snprintf(l->name, sizeof(l->name), "Layer %d", d->nlayer);
+        *loose = true;
+    }
+    st->layer = d->nlayer;
+}
+
 struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err, size_t errsz)
 {
     const char *p = buf, *end = buf + len;
@@ -1944,7 +2073,8 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
     int depth = 0, unread = 0, hide = 0, seen = 0, group = 0;
     double vw = 0, vh = 0;
     *skipped = 0;
-    st[0] = (struct state){ { 1, 0, 0, 1, 0, 0 }, 0xff000000u, 0, 1, 1, 1, 1, false, false, false, 0, "" };
+    st[0] = (struct state){ { 1, 0, 0, 1, 0, 0 }, 0xff000000u, 0, 1, 1, 1, 1, false, false, false, 0, "", 0 };
+    bool loose = false;             /* the top layer was made for objects that are in none */
     struct grads gs = { 0 };
     if (t)
         grads_read(&gs, buf, end, t);
@@ -1965,6 +2095,7 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
             if (!d)
                 break;
             d->bg = 0;
+            d->nlayer = 0;
             vw = bw > 0 ? bw : w;
             vh = bh > 0 ? bh : h;
             if (bw > 0 && bh > 0) {                             /* viewBox, "xMidYMid meet" */
@@ -1998,6 +2129,22 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
             st[depth + 1] = st[depth];
             depth++;
             style_apply(t, &st[depth], skipped);
+            const char *mode = tget(t, "inkscape:groupmode"), *name = tget(t, "data-layer");
+            if ((name || (mode && !strcmp(mode, "layer"))) && !st[depth].layer && d->nlayer < VD_MAX_LAYERS) {
+                if (!name)
+                    name = tget(t, "inkscape:label");
+                struct vd_layer *l = &d->layer[d->nlayer++];
+                memset(l, 0, sizeof(*l));
+                if (name)
+                    unescape(name, l->name, sizeof(l->name));
+                if (!l->name[0])
+                    snprintf(l->name, sizeof(l->name), "Layer %d", d->nlayer);
+                l->locked = tget(t, "data-locked") != NULL;
+                l->hidden = st[depth].hidden && !st[depth - 1].hidden;
+                st[depth].hidden = st[depth - 1].hidden;        /* (a hidden layer's objects are kept) */
+                st[depth].layer = d->nlayer;
+                loose = false;
+            }
             if (tget(t, "data-group") && !st[depth].group) {
                 st[depth].group = ++group;
             }
@@ -2010,6 +2157,7 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
             if (tget(t, "data-page") && !d->n) {                /* our own page background */
                 d->bg = with_alpha(one.fill, one.fill_op);
             } else if (!one.hidden) {
+                layer_for(d, &one, &loose);
                 shape(d, &gs, t, &one, skipped, vw, vh);
             } else {
                 (*skipped)++;
@@ -2022,7 +2170,7 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
             struct state one = st[depth];
             style_apply(t, &one, skipped);
             if (!one.hidden)
-                p = foreign_text(d, &gs, t, &one, skipped, p, end);
+                layer_for(d, &one, &loose), p = foreign_text(d, &gs, t, &one, skipped, p, end);
             else
                 hide = 1;
             (*skipped)++;                                       /* the font and the spacing are ours: not the same file any more */
@@ -2039,9 +2187,15 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
         tag_clear(t);
         free(t);
     }
-    if (!d)
+    if (!d) {
         snprintf(err, errsz, "not an SVG drawing");
-    else
+    } else {
         d->next_group = group + 1;
+        if (!d->nlayer) {
+            d->nlayer = 1;
+            snprintf(d->layer[0].name, sizeof(d->layer[0].name), "Layer 1");
+        }
+        d->active = d->nlayer - 1;
+    }
     return d;
 }

@@ -35,6 +35,8 @@ struct vd_sub {
 struct vd_mat { double a, b, c, d, e, f; };
 
 #define VD_TEXT_MAX 4000
+#define VD_MAX_LAYERS 32
+#define VD_LAYER_NAME 48
 
 /* What a text object was made from. Its sub-paths are the letters' outlines, built again from this by vt_build (vectext.h). */
 struct vd_text {
@@ -59,7 +61,13 @@ struct vd_grad {
     struct { double at; uint32_t c; } stop[VD_STOPS];
 };
 
+struct vd_layer {
+    char name[VD_LAYER_NAME];
+    bool hidden, locked;                    /* hidden: not painted; either way its objects cannot be picked */
+};
+
 struct vd_obj {
+    int layer;                              /* index into the drawing's layers */
     struct vd_grad grad;
     struct vd_text *text;                   /* NULL: a plain path */
     struct vd_sub *sub;
@@ -76,7 +84,9 @@ struct vd_obj {
 struct vd_doc {
     int w, h;                               /* the page */
     uint32_t bg;                            /* alpha 0 = see-through */
-    struct vd_obj **obj;                    /* bottom to top */
+    struct vd_obj **obj;                    /* bottom to top; a layer's objects lie together, the layers in their order */
+    struct vd_layer layer[VD_MAX_LAYERS];   /* bottom to top, one at least */
+    int nlayer, active;                     /* the one new objects go to */
     int n, cap;
     int next_group;
 };
@@ -91,7 +101,15 @@ struct vd_obj *vd_obj_new(void);            /* no sub-paths, black stroke of 2, 
 struct vd_obj *vd_obj_copy(const struct vd_obj *o);
 void vd_obj_free(struct vd_obj *o);
 void vd_clear_path(struct vd_obj *o);                /* the sub-paths go, the rest stays */
-bool vd_add(struct vd_doc *d, struct vd_obj *o);        /* on top; takes the object (freed when it does not fit) */
+bool vd_add(struct vd_doc *d, struct vd_obj *o);        /* on top of its layer; takes the object (freed when it does not fit) */
+/* Puts the objects back into layer order after their layers or places were changed (objects of one layer keep their order). */
+void vd_sort(struct vd_doc *d);
+bool vd_usable(const struct vd_doc *d, const struct vd_obj *o);        /* its layer is neither hidden nor locked */
+/* A new empty layer at place `at` (0 = bottom), which becomes the active one; `name` NULL: "Layer N". False: there are too many. */
+bool vd_layer_add(struct vd_doc *d, int at, const char *name);
+void vd_layer_remove(struct vd_doc *d, int i);          /* with its objects; the last layer stays */
+void vd_layer_move(struct vd_doc *d, int i, int to);
+void vd_layer_merge_down(struct vd_doc *d, int i);      /* its objects go on top of the layer below */
 void vd_remove(struct vd_doc *d, int i);
 
 struct vd_sub *vd_sub_add(struct vd_obj *o);

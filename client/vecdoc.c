@@ -58,6 +58,7 @@ void vd_obj_free(struct vd_obj *o)
         return;
     vd_clear_path(o);
     free(o->text);
+    vd_image_unref(o->img);
     free(o);
 }
 
@@ -75,8 +76,11 @@ struct vd_obj *vd_obj_copy(const struct vd_obj *o)
         }
         *c->text = *o->text;
     }
+    if (c->img)
+        c->img->ref++;
     c->sub = o->nsub ? calloc((size_t)o->nsub, sizeof(*c->sub)) : NULL;
     if (o->nsub && !c->sub) {
+        vd_image_unref(c->img);
         free(c->text);
         free(c);
         return NULL;
@@ -147,6 +151,8 @@ struct vd_doc *vd_doc_copy(const struct vd_doc *d)
         return NULL;
     c->bg = d->bg;
     c->next_group = d->next_group;
+    c->nguide = d->nguide;
+    memcpy(c->guide, d->guide, sizeof(c->guide));
     c->nlayer = d->nlayer;
     c->active = d->active;
     memcpy(c->layer, d->layer, sizeof(c->layer));
@@ -496,6 +502,127 @@ static struct vd_mat mul(struct vd_mat m, struct vd_mat n)       /* n first, the
                             m.a * n.e + m.c * n.f + m.e, m.b * n.e + m.d * n.f + m.f };
 }
 
+/* The outline of a kept rectangle from what it is made of. */
+static void rr_build(struct vd_obj *o)
+{
+    vd_clear_path(o);
+    struct vd_sub *s = vd_sub_add(o);
+    if (!s)
+        return;
+    rect_sub(s, 0, 0, o->rr.w, o->rr.h, o->rr.r, o->rr.r);
+    const struct vd_mat *m = &o->rr.m;
+    for (int i = 0; i < s->n; i++) {
+        struct vd_pt *p[3] = { &s->node[i].p, &s->node[i].in, &s->node[i].out };
+        for (int k = 0; k < 3; k++)
+            *p[k] = (struct vd_pt){ m->a * p[k]->x + m->c * p[k]->y + m->e, m->b * p[k]->x + m->d * p[k]->y + m->f };
+    }
+}
+
+/* Stretching goes into the sides, so that the corners stay round; a skew stays in the matrix. */
+static void rr_move(struct vd_obj *o, struct vd_mat by)
+{
+    struct vd_rrect *r = &o->rr;
+    r->m = mul(by, r->m);
+    double sx = hypot(r->m.a, r->m.b), sy = hypot(r->m.c, r->m.d);
+    if (sx > 1e-9 && sy > 1e-9 && fabs(r->m.a * r->m.c + r->m.b * r->m.d) <= 1e-6 * sx * sy) {
+        r->w *= sx;
+        r->h *= sy;
+        r->r *= fmin(sx, sy);
+        r->m.a /= sx;
+        r->m.b /= sx;
+        r->m.c /= sy;
+        r->m.d /= sy;
+    }
+    rr_build(o);
+}
+
+struct vd_obj *vd_rrect_make(double x, double y, double w, double h, double r)
+{
+    struct vd_obj *o = vd_obj_new();
+    if (!o)
+        return NULL;
+    o->rr = (struct vd_rrect){ true, w, h, fmin(fmax(r, 0), fmin(w, h) / 2), { 1, 0, 0, 1, x, y } };
+    o->round = r > 0;
+    rr_build(o);
+    if (!o->nsub) {
+        vd_obj_free(o);
+        return NULL;
+    }
+    return o;
+}
+
+void vd_rrect_radius(struct vd_obj *o, double r)
+{
+    if (!o->rr.on)
+        return;
+    o->rr.r = fmin(fmax(r, 0), fmin(o->rr.w, o->rr.h) / 2);
+    if (o->rr.r > 0)
+        o->round = true;
+    rr_build(o);
+}
+
+void vd_image_unref(struct vd_image *im)
+{
+    if (!im || --im->ref > 0)
+        return;
+    free(im->px);
+    free(im->file);
+    free(im);
+}
+
+struct vd_image *vd_image_new(const uint8_t *file, size_t len, const char **why)
+{
+    bool png = len > 8 && !memcmp(file, "\x89PNG", 4), jpg = len > 4 && file[0] == 0xff && file[1] == 0xd8;
+    *why = "Only PNG and JPEG pictures can be placed";
+    if (!png && !jpg)
+        return NULL;
+    *why = "The picture is too big";
+    if (len > 24u << 20)
+        return NULL;
+    struct lm_image dec = { 0 };
+    char err[128];
+    if (lm_img_decode_alpha(file, len, &dec, err, sizeof(err)) != 0 || dec.w < 1 || dec.h < 1) {
+        *why = "The picture cannot be read";
+        return NULL;
+    }
+    struct vd_image *im = (long long)dec.w * dec.h <= 40000000 ? calloc(1, sizeof(*im)) : NULL;
+    uint8_t *copy = im ? malloc(len) : NULL;
+    if (!copy) {
+        free(im);
+        lm_img_free(&dec);
+        return NULL;
+    }
+    memcpy(copy, file, len);
+    *im = (struct vd_image){ 1, dec.w, dec.h, dec.px, copy, len };
+    return im;
+}
+
+struct vd_obj *vd_image_obj(struct vd_image *im, double x, double y, double w, double h)
+{
+    struct vd_obj *o = im ? vd_rect(x, y, w, h, 0) : NULL;
+    if (!o) {
+        vd_image_unref(im);
+        return NULL;
+    }
+    o->img = im;
+    o->im = (struct vd_mat){ w / im->w, 0, 0, h / im->h, x, y };
+    o->stroke = 0;
+    return o;
+}
+
+bool vd_image_colour(const struct vd_obj *o, double x, double y, uint32_t *c)
+{
+    const struct vd_mat *m = &o->im;
+    double det = m->a * m->d - m->b * m->c;
+    if (!o->img || !(fabs(det) > 1e-12))
+        return false;
+    double u = (m->d * (x - m->e) - m->c * (y - m->f)) / det, v = (m->a * (y - m->f) - m->b * (x - m->e)) / det;
+    if (!(u >= 0 && v >= 0 && u < o->img->w && v < o->img->h))
+        return false;
+    *c = o->img->px[(size_t)v * (size_t)o->img->w + (size_t)u];
+    return true;
+}
+
 void vd_transform(struct vd_obj *o, struct vd_mat m)
 {
     if (o->text)
@@ -504,6 +631,8 @@ void vd_transform(struct vd_obj *o, struct vd_mat m)
         o->grad.m = mul(m, o->grad.m);
     if (o->sgrad.type)
         o->sgrad.m = mul(m, o->sgrad.m);
+    if (o->img)
+        o->im = mul(m, o->im);
     for (int i = 0; i < o->nsub; i++)
         for (int j = 0; j < o->sub[i].n; j++) {
             struct vd_node *n = &o->sub[i].node[j];
@@ -514,6 +643,8 @@ void vd_transform(struct vd_obj *o, struct vd_mat m)
                 p[k]->y = m.b * x + m.d * y + m.f;
             }
         }
+    if (o->rr.on)
+        rr_move(o, m);                                  /* (built again, in place of the points moved above) */
 }
 
 bool vd_bounds(const struct vd_obj *o, struct vd_box *b)
@@ -555,7 +686,7 @@ bool vd_hit(const struct vd_obj *o, double x, double y, double tol)
         }
     }
     free(p.pt);
-    return near <= reach || ((o->fill >> 24 || o->grad.type) && (o->evenodd ? cross & 1 : wind != 0));
+    return near <= reach || ((o->fill >> 24 || o->grad.type || o->img) && (o->evenodd ? cross & 1 : wind != 0));
 }
 
 bool vd_nearest(const struct vd_obj *o, double x, double y, double tol, int *sub, int *seg, double *t)
@@ -836,22 +967,61 @@ struct shade {
     int type;
     double a, b, c, d, e, f;
     uint32_t lut[512];
+    const struct vd_image *img;             /* type SHADE_IMAGE: (u, v) is a pixel of the picture */
+    int samples;                            /* a side: more when the picture is made smaller */
 };
 
-static bool shade_make(struct shade *s, const struct vd_grad *g, double scale, double ox, double oy)
+#define SHADE_IMAGE 3
+
+static uint32_t image_at(const struct vd_image *im, double u, double v)
 {
-    const struct vd_mat *m = &g->m;
+    u = u - 0.5 > 0 ? u - 0.5 < im->w - 1 ? u - 0.5 : im->w - 1 : 0;
+    v = v - 0.5 > 0 ? v - 0.5 < im->h - 1 ? v - 0.5 : im->h - 1 : 0;
+    int x = (int)u, y = (int)v, x1 = x + 1 < im->w ? x + 1 : x, y1 = y + 1 < im->h ? y + 1 : y;
+    double fx = u - x, fy = v - y;
+    const uint32_t *a = im->px + (size_t)y * (size_t)im->w, *b = im->px + (size_t)y1 * (size_t)im->w;
+    uint32_t out = 0;
+    for (int s = 0; s < 32; s += 8) {
+        double top = ((a[x] >> s) & 255) * (1 - fx) + ((a[x1] >> s) & 255) * fx, bot = ((b[x] >> s) & 255) * (1 - fx) + ((b[x1] >> s) & 255) * fx;
+        out |= (uint32_t)(top * (1 - fy) + bot * fy + 0.5) << s;
+    }
+    return out;
+}
+
+static uint32_t image_sample(const struct shade *s, double gx, double gy)
+{
+    unsigned sum[4] = { 0 };
+    int n = s->samples;
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < n; i++) {
+            double x = gx + (i + 0.5) / n - 0.5, y = gy + (j + 0.5) / n - 0.5;
+            uint32_t c = image_at(s->img, s->a * x + s->c * y + s->e, s->b * x + s->d * y + s->f);
+            for (int k = 0; k < 4; k++)
+                sum[k] += (c >> 8 * k) & 255;
+        }
+    return sum[0] / (n * n) | sum[1] / (n * n) << 8 | sum[2] / (n * n) << 16 | sum[3] / (n * n) << 24;
+}
+
+static bool shade_plane(struct shade *s, const struct vd_mat *m, double scale, double ox, double oy)
+{
     double det = m->a * m->d - m->b * m->c;
     if (!(fabs(det) > 1e-12))
         return false;
     double ia = m->d / det, ib = -m->b / det, ic = -m->c / det, id = m->a / det;
-    s->type = g->type;
     s->a = ia / scale;
     s->b = ib / scale;
     s->c = ic / scale;
     s->d = id / scale;
     s->e = -(ia * (ox / scale + m->e) + ic * (oy / scale + m->f));
     s->f = -(ib * (ox / scale + m->e) + id * (oy / scale + m->f));
+    return true;
+}
+
+static bool shade_make(struct shade *s, const struct vd_grad *g, double scale, double ox, double oy)
+{
+    if (!shade_plane(s, &g->m, scale, ox, oy))
+        return false;
+    s->type = g->type;
     for (int i = 0; i < 512; i++)
         s->lut[i] = vd_grad_colour(g, i / 511.0);
     return true;
@@ -874,7 +1044,10 @@ static void cov_paint(struct cov *c, uint32_t *px, int stride, int x0, int y0, u
             } else if (v > 1) {
                 v = 1;
             }
-            if (sh && v > 0.001f) {
+            if (sh && sh->type == SHADE_IMAGE && v > 0.001f) {
+                colour = image_sample(sh, x0 + x + 0.5, y0 + y + 0.5);
+                alpha = (colour >> 24) * opacity;
+            } else if (sh && v > 0.001f) {
                 double gx = x0 + x + 0.5, gy = y0 + y + 0.5;
                 double u = sh->a * gx + sh->c * gy + sh->e;
                 if (sh->type == VD_RADIAL) {
@@ -894,7 +1067,7 @@ static void cov_paint(struct cov *c, uint32_t *px, int stride, int x0, int y0, u
 
 void vd_render_obj(const struct vd_obj *o, uint32_t *px, int w, int h, int stride, double scale, double ox, double oy)
 {
-    bool fill = o->fill >> 24 || o->grad.type, stroke = (o->stroke >> 24 || o->sgrad.type) && o->width > 0;
+    bool fill = o->fill >> 24 || o->grad.type || o->img, stroke = (o->stroke >> 24 || o->sgrad.type) && o->width > 0;
     if ((!fill && !stroke) || o->opacity <= 0 || scale <= 0)
         return;
     /* the part of the picture the object can touch: the box of all anchors and handles, grown by the stroke and its mitres */
@@ -944,6 +1117,14 @@ void vd_render_obj(const struct vd_obj *o, uint32_t *px, int w, int h, int strid
         const struct vd_grad *g = pass ? &o->sgrad : &o->grad;
         bool graded = g->type && shade_make(&sh, g, scale, ox, oy);
         uint32_t flat = g->type && !graded ? vd_grad_colour(g, 1) : pass ? o->stroke : o->fill;
+        if (!pass && o->img) {
+            graded = shade_plane(&sh, &o->im, scale, ox, oy);
+            sh.type = SHADE_IMAGE;
+            sh.img = o->img;
+            double step = hypot(sh.a, sh.b);
+            sh.samples = step > 3 ? 4 : step > 1.5 ? 2 : 1;
+            flat = 0xff808080u;
+        }
         cov_paint(&c, px, stride, cx0, cy0, flat, graded ? &sh : NULL, o->opacity, !pass && o->evenodd);
     }
     free(p.pt);
@@ -1196,6 +1377,34 @@ static void add_paint(struct str *s, const char *what, uint32_t c)
     }
 }
 
+static void add_base64(struct str *s, const uint8_t *p, size_t n)
+{
+    static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t need = (n + 2) / 3 * 4;
+    if (s->bad)
+        return;
+    if (s->n + need + 1 > s->cap) {
+        size_t cap = (s->cap + need + 1) * 2;
+        char *g = realloc(s->s, cap);
+        if (!g) {
+            s->bad = true;
+            return;
+        }
+        s->s = g;
+        s->cap = cap;
+    }
+    char *o = s->s + s->n;
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+        *o++ = t[v >> 18];
+        *o++ = t[v >> 12 & 63];
+        *o++ = i + 1 < n ? t[v >> 6 & 63] : '=';
+        *o++ = i + 2 < n ? t[v & 63] : '=';
+    }
+    *o = 0;
+    s->n += need;
+}
+
 static void add_escaped(struct str *s, const char *t)
 {
     for (; *t; t++)
@@ -1224,6 +1433,16 @@ static void add_gradient(struct str *s, const struct vd_grad *g, char kind, int 
 static void add_obj(struct str *s, const struct vd_obj *o, int id)
 {
     char a[32];
+    if (o->img) {
+        add(s, "<image width=\"%d\" height=\"%d\" preserveAspectRatio=\"none\"", o->img->w, o->img->h);
+        add(s, " transform=\"matrix(%.9g %.9g %.9g %.9g %.9g %.9g)\"", o->im.a, o->im.b, o->im.c, o->im.d, o->im.e, o->im.f);
+        if (o->opacity < 1)
+            add(s, " opacity=\"%s\"", num(o->opacity, a));
+        add(s, " href=\"data:image/%s;base64,", o->img->file[0] == 0xff ? "jpeg" : "png");
+        add_base64(s, o->img->file, o->img->len);
+        add(s, "\"/>\n");
+        return;                                             /* (an outline round a picture is not kept) */
+    }
     if (o->grad.type)
         add_gradient(s, &o->grad, 'g', id);
     if (o->sgrad.type)
@@ -1257,6 +1476,10 @@ static void add_obj(struct str *s, const struct vd_obj *o, int id)
         add(s, " stroke=\"url(#s%d)\"", id);
     else
         add_paint(s, "stroke", o->stroke);
+    if (o->rr.on) {
+        add(s, " data-rect=\"%.9g %.9g %.9g\"", o->rr.w, o->rr.h, o->rr.r);
+        add(s, " data-matrix=\"%.9g %.9g %.9g %.9g %.9g %.9g\"", o->rr.m.a, o->rr.m.b, o->rr.m.c, o->rr.m.d, o->rr.m.e, o->rr.m.f);
+    }
     if (o->ndash) {
         for (int i = 0; i < o->ndash; i++) {
             double v = !(i & 1) && !o->round && o->dash[i] <= 0 ? 1 : o->dash[i];
@@ -1293,6 +1516,14 @@ char *vd_svg_write(const struct vd_doc *d, size_t *len)
     bool layers = d->nlayer > 1 || d->layer[0].hidden || d->layer[0].locked || strcmp(d->layer[0].name, "Layer 1");
     add(&s, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"%s width=\"%d\" height=\"%d\" viewBox=\"0 0 %d %d\">\n",
         layers ? " xmlns:inkscape=\"http://www.inkscape.org/namespaces/inkscape\"" : "", d->w, d->h, d->w, d->h);
+    if (d->nguide) {
+        add(&s, "<metadata data-guides=\"");
+        for (int i = 0; i < d->nguide; i++) {
+            char a[32];
+            add(&s, "%s%c%s", i ? " " : "", d->guide[i].vertical ? 'v' : 'h', num(d->guide[i].at, a));
+        }
+        add(&s, "\"/>\n");
+    }
     if (d->bg >> 24) {
         add(&s, "<rect data-page=\"1\" width=\"%d\" height=\"%d\"", d->w, d->h);
         add_paint(&s, "fill", d->bg);
@@ -2070,6 +2301,84 @@ static void points_attr(struct vd_sub *s, const char *p)
             break;
 }
 
+/* Our own rounded rectangle: taken back only when it still is what the path draws (another program may have changed the path). */
+static void rect_attrs(const struct tag *t, struct vd_obj *o)
+{
+    const char *r = tget(t, "data-rect"), *m = tget(t, "data-matrix");
+    struct vd_rrect rr = { .on = true };
+    struct vd_box was, now;
+    if (!r || !m || o->text || !(next_num(&r, &rr.w) && next_num(&r, &rr.h) && next_num(&r, &rr.r)) ||
+        !(next_num(&m, &rr.m.a) && next_num(&m, &rr.m.b) && next_num(&m, &rr.m.c) && next_num(&m, &rr.m.d) && next_num(&m, &rr.m.e) && next_num(&m, &rr.m.f)) ||
+        !(rr.w > 0 && rr.h > 0 && rr.w < 1e7 && rr.h < 1e7 && rr.r >= 0) || !vd_bounds(o, &was))
+        return;
+    struct vd_obj *c = vd_obj_new();
+    if (!c)
+        return;
+    c->rr = rr;
+    rr_build(c);
+    if (vd_bounds(c, &now) && fabs(now.x0 - was.x0) < 0.5 && fabs(now.y0 - was.y0) < 0.5 && fabs(now.x1 - was.x1) < 0.5 && fabs(now.y1 - was.y1) < 0.5)
+        o->rr = rr;
+    vd_obj_free(c);
+}
+
+/* The bytes of a base64 text (malloc'd). */
+static uint8_t *base64_bytes(const char *s, size_t *n)
+{
+    uint8_t *out = malloc(strlen(s) / 4 * 3 + 4);
+    if (!out)
+        return NULL;
+    uint32_t v = 0;
+    int bits = 0;
+    *n = 0;
+    for (; *s && *s != '='; s++) {
+        int c = *s >= 'A' && *s <= 'Z' ? *s - 'A' : *s >= 'a' && *s <= 'z' ? *s - 'a' + 26 : *s >= '0' && *s <= '9' ? *s - '0' + 52 : *s == '+' ? 62 : *s == '/' ? 63 : -1;
+        if (c < 0)
+            continue;                                       /* (blanks and line ends) */
+        v = v << 6 | (uint32_t)c;
+        if ((bits += 6) >= 8)
+            out[(*n)++] = (uint8_t)(v >> (bits -= 8));
+    }
+    return out;
+}
+
+/* An <image> that carries its picture; one that names another file is not followed. */
+static void image_shape(struct vd_doc *d, const struct tag *t, const struct state *st, int *skipped, double vw, double vh)
+{
+    const char *h = tget(t, "href") ? tget(t, "href") : tget(t, "xlink:href"), *b = h && !strncmp(h, "data:image/", 11) ? strstr(h, ";base64,") : NULL;
+    const char *why;
+    size_t n = 0;
+    uint8_t *file = b ? base64_bytes(b + 8, &n) : NULL;
+    struct vd_image *im = file ? vd_image_new(file, n, &why) : NULL;
+    free(file);
+    if (!im) {
+        (*skipped)++;
+        return;
+    }
+    double w = length(tget(t, "width"), vw), hh = length(tget(t, "height"), vh), x = length(tget(t, "x"), vw), y = length(tget(t, "y"), vh);
+    if (!(w > 0))
+        w = im->w;
+    if (!(hh > 0))
+        hh = im->h;
+    const char *par = tget(t, "preserveAspectRatio");
+    if (!par || !strstr(par, "none")) {                     /* "meet": the whole picture, in the middle of the box */
+        double k = fmin(w / im->w, hh / im->h);
+        x += (w - im->w * k) / 2;
+        y += (hh - im->h * k) / 2;
+        w = im->w * k;
+        hh = im->h * k;
+    }
+    struct vd_obj *o = vd_image_obj(im, x, y, w, hh);
+    if (!o) {
+        (*skipped)++;
+        return;
+    }
+    o->opacity = st->opacity;
+    vd_transform(o, st->m);
+    o->layer = st->layer - 1;
+    if (!vd_add(d, o))
+        (*skipped)++;
+}
+
 static void shape(struct vd_doc *d, const struct grads *gs, const struct tag *t, const struct state *st, int *skipped, double vw, double vh)
 {
     struct vd_obj *o = NULL;
@@ -2083,8 +2392,12 @@ static void shape(struct vd_doc *d, const struct grads *gs, const struct tag *t,
         double w = length(tget(t, "width"), vw), h = length(tget(t, "height"), vh);
         const char *ax = tget(t, "rx"), *ay = tget(t, "ry");
         double rx = length(ax ? ax : ay, vw), ry = length(ay ? ay : ax, vh);
-        if (w > 0 && h > 0 && (s = one_sub(&o)))
-            rect_sub(s, length(tget(t, "x"), vw), length(tget(t, "y"), vh), w, h, rx, ry);
+        if (w > 0 && h > 0 && (s = one_sub(&o))) {
+            double x = length(tget(t, "x"), vw), y = length(tget(t, "y"), vh);
+            rect_sub(s, x, y, w, h, rx, ry);
+            if (rx == ry)                                   /* its corners can still be changed */
+                o->rr = (struct vd_rrect){ true, w, h, fmin(fmax(rx, 0), fmin(w, h) / 2), { 1, 0, 0, 1, x, y } };
+        }
     } else if (!strcmp(n, "circle") || !strcmp(n, "ellipse")) {
         bool circle = n[0] == 'c';
         double rx = length(tget(t, circle ? "r" : "rx"), vw), ry = length(tget(t, circle ? "r" : "ry"), vh);
@@ -2101,8 +2414,10 @@ static void shape(struct vd_doc *d, const struct grads *gs, const struct tag *t,
             s->closed = !strcmp(n, "polygon");
         }
     }
-    if (o && !strcmp(n, "path"))
+    if (o && !strcmp(n, "path")) {
         text_attrs(t, o);
+        rect_attrs(t, o);
+    }
     add_shape(d, gs, t, st, skipped, o);
 }
 
@@ -2344,6 +2659,30 @@ static struct vd_doc *svg_read(const char *buf, size_t len, int *skipped, char *
             if (!t->self)
                 hide = 1;
             continue;
+        }
+        if (!strcmp(n, "image")) {
+            struct state one = st[depth];
+            style_apply(t, &one, skipped);
+            if (!one.hidden) {
+                layer_for(d, &one, &loose);
+                image_shape(d, t, &one, skipped, vw, vh);
+            } else {
+                (*skipped)++;
+            }
+            if (!t->self)
+                hide = 1;
+            continue;
+        }
+        if (!strcmp(n, "metadata") && tget(t, "data-guides")) {
+            const char *g = tget(t, "data-guides");
+            while (*g && d->nguide < VD_MAX_GUIDES) {
+                char kind = *g++;
+                double at;
+                if ((kind == 'v' || kind == 'h') && next_num(&g, &at)) {
+                    d->guide[d->nguide].vertical = kind == 'v';
+                    d->guide[d->nguide++].at = at;
+                }
+            }
         }
         if (!strcmp(n, "text") && !t->self) {
             struct state one = st[depth];

@@ -50,6 +50,7 @@ struct vd_text {
 
 #define VD_STOPS 16
 #define VD_DASHES 8
+#define VD_MAX_GUIDES 64
 
 enum { VD_FLAT, VD_LINEAR, VD_RADIAL };
 
@@ -67,7 +68,25 @@ struct vd_layer {
     bool hidden, locked;                    /* hidden: not painted; either way its objects cannot be picked */
 };
 
+/* A picture placed in the drawing (PNG or JPEG), shared by the copies of its object. */
+struct vd_image {
+    int ref, w, h;
+    uint32_t *px;                           /* ARGB */
+    uint8_t *file;                          /* as it came, for writing */
+    size_t len;
+};
+
+/* What a rectangle was made from, so that its corners can be changed later: w x h with corner radius r, taken to the page by m. */
+struct vd_rrect {
+    bool on;
+    double w, h, r;
+    struct vd_mat m;
+};
+
 struct vd_obj {
+    struct vd_image *img;                   /* NULL: not a picture; else the outline is its frame */
+    struct vd_mat im;                       /* from the picture's pixels to the page */
+    struct vd_rrect rr;                     /* off once the nodes are edited */
     int layer;                              /* index into the drawing's layers */
     struct vd_grad grad, sgrad;             /* of the fill and of the stroke */
     double dash[VD_DASHES], dash_off;       /* on, off, on ... in stroke widths, so a thicker line keeps its look */
@@ -92,6 +111,8 @@ struct vd_doc {
     int nlayer, active;                     /* the one new objects go to */
     int n, cap;
     int next_group;
+    struct { double at; bool vertical; } guide[VD_MAX_GUIDES];     /* help lines, page pixels */
+    int nguide;
 };
 
 struct vd_box { double x0, y0, x1, y1; };
@@ -145,6 +166,18 @@ bool vd_nearest(const struct vd_obj *o, double x, double y, double tol, int *sub
  */
 void vd_render(const struct vd_doc *d, uint32_t *px, int w, int h, int stride, double scale, double ox, double oy);
 void vd_render_obj(const struct vd_obj *o, uint32_t *px, int w, int h, int stride, double scale, double ox, double oy);
+
+/* A rectangle that keeps what it is made of. */
+struct vd_obj *vd_rrect_make(double x, double y, double w, double h, double r);
+void vd_rrect_radius(struct vd_obj *o, double r);             /* held to half the shorter side; only for o->rr.on */
+
+/* A picture from a PNG or JPEG file's bytes (copied). NULL: *why says in words. */
+struct vd_image *vd_image_new(const uint8_t *file, size_t len, const char **why);
+void vd_image_unref(struct vd_image *im);
+/* An object showing the picture in the box (takes the reference; no fill, no stroke). */
+struct vd_obj *vd_image_obj(struct vd_image *im, double x, double y, double w, double h);
+/* The picture's colour under a page point; false: not on it. */
+bool vd_image_colour(const struct vd_obj *o, double x, double y, uint32_t *c);
 
 /* The drawing as an SVG file (malloc'd, NUL ended; *len without the NUL). */
 char *vd_svg_write(const struct vd_doc *d, size_t *len);

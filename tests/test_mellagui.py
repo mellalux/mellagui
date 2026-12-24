@@ -26,6 +26,7 @@ import urllib.error
 import urllib.request
 import unittest
 import wave
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -24821,17 +24822,90 @@ class TestDraw(DumpedGame, Base):
         self.assertIn('stroke="url(#s1)"', svg)
         self.assertIn('stroke-dasharray=', svg)
 
+    def test_pictures_corners_guides_turning_and_the_pipette(self):
+        CTRL, SHIFT, I, R, N, V, S, LB = 29, 42, 23, 19, 49, 47, 31, 26
+        base = os.path.join(tmp, 'helpers-%d' % int(time.time() * 1000))
+        name = 'picture%d.png' % int(time.time() * 1000)
+        picture, path = os.path.join(tmp, name), base + '.svg'
+        with open(path, 'w') as f:
+            f.write('<svg width="640" height="440"><rect data-page="1" width="640" height="440" fill="#ffffff"/>'
+                    '<rect x="100" y="100" width="100" height="60" fill="#ff0000"/>'
+                    '<rect x="400" y="300" width="100" height="60" fill="#0000ff"/></svg>')
+
+        def chunk(kind, data):
+            return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+        with open(picture, 'wb') as f:
+            f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 40, 20, 8, 2, 0, 0, 0))
+                    + chunk(b'IDAT', zlib.compress((b'\0' + b'\0\x80\0' * 40) * 20)) + chunk(b'IEND', b''))
+        self.launch('draw', ['--size', '940x540', path])
+        st = self.wait(lambda s: s['state']['objs'] == 2)
+
+        def chord(*keys):
+            for k in keys[:-1]:
+                ctl.key(k, True)
+            ctl.tap(keys[-1])
+            for k in keys[:-1]:
+                ctl.key(k, False)
+
+        def click_part(st, name):
+            w = [v for v in ctl.windows()['windows'] if v['app_id'] == self.app][0]
+            x, y, wd, ht = (int(v) for v in st[name].split())
+            ctl.click(w['x'] + x + wd // 2, w['y'] + y + ht // 2)
+
+        # turned a quarter about its middle, and it keeps its corners
+        ctl.tap(V)
+        ctl.click(*self.at(st, 150, 130))
+        st = self.wait(lambda s: s['obj'][0]['sel'] == '1' and 'tbtn1' in s and 'cslider' in s)
+        click_part(st, 'tbtn1')
+        st = self.wait(lambda s: s['obj'][0]['box'] == (120, 80, 180, 180))
+        chord(CTRL, LB)
+        st = self.wait(lambda s: s['obj'][0]['box'] == (100, 100, 200, 160))
+        # the corner slider, dragged to its end: half the shorter side
+        w = [v for v in ctl.windows()['windows'] if v['app_id'] == self.app][0]
+        x, y, wd, ht = (int(v) for v in st['cslider'].split())
+        self.drag((w['x'] + x + 2, w['y'] + y + ht // 2), (w['x'] + x + wd + 4, w['y'] + y + ht // 2))
+        st = self.wait(lambda s: s.get('corner0') == '30')
+        # moved next to the other rectangle's left edge, it catches on it
+        self.drag(self.at(st, 150, 130), self.at(st, 453, 130))
+        st = self.wait(lambda s: s['obj'][0]['box'][0] > 390)
+        self.assertEqual(st['obj'][0]['box'][0], 400)
+        ctl.tap(N)
+        self.wait(lambda s: s['view'] == 'rulers=0 smart=0')
+        # a guide out of the left ruler
+        chord(CTRL, R)
+        st = self.wait(lambda s: s['view'] == 'rulers=1 smart=0')
+        self.drag((w['x'] + 52 + 8, self.at(st, 0, 250)[1]), self.at(st, 300, 250))
+        st = self.wait(lambda s: s.get('guide0', '').split()[:1] == ['v'] and abs(int(s['guide0'].split()[1]) - 300) < 3)
+        # the pipette gives the blue rectangle's look to the selection
+        ctl.tap(I)
+        self.wait(lambda s: s['state']['tool'] == 11)
+        ctl.click(*self.at(st, 450, 340))
+        self.wait(lambda s: s['obj'][0]['fill'] == '#0000ff')
+        # a picture file is placed, and saved inside the drawing
+        chord(CTRL, I)
+        self.wait(lambda s: s['state']['prompt'] == 11)
+        for ch in name:                                        # (the card starts in the drawing's folder)
+            ctl.tap(52 if ch == '.' else KEYCODES[ch])
+        ctl.tap(28)
+        st = self.wait(lambda s: s['state']['objs'] == 3 and s.get('image2') == '40 20')
+        chord(CTRL, S)
+        self.wait(lambda s: s['state']['unsaved'] == 0)
+        with open(path) as f:
+            svg = f.read()
+        for part in ('href="data:image/png;base64,', 'data-rect=', 'data-guides="v'):
+            self.assertIn(part, svg)
+
     def test_the_help_has_pages(self):
         ESC, F1, LEFT, RIGHT = 1, 59, 105, 106
         self.launch('draw', [])
         self.wait(lambda s: s['state']['objs'] == 0)
         ctl.tap(F1)
-        self.wait(lambda s: s.get('help', '').startswith('page=0 pages=10 '))
+        self.wait(lambda s: s.get('help', '').startswith('page=0 pages=11 '))
         ctl.tap(RIGHT)
         ctl.tap(RIGHT)
-        self.wait(lambda s: s['help'].startswith('page=2 pages=10 '))
+        self.wait(lambda s: s['help'].startswith('page=2 pages=11 '))
         ctl.tap(LEFT)
-        self.wait(lambda s: s['help'].startswith('page=1 pages=10 '))
+        self.wait(lambda s: s['help'].startswith('page=1 pages=11 '))
         ctl.tap(ESC)
         self.wait(lambda s: s['state']['prompt'] == 0)
 

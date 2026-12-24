@@ -144,14 +144,14 @@ static struct gl_out *gl_out_get(struct lm_renderer *r, struct out_state *st)
  * upload for every frame of a see-through window over the whole screen (the rain). */
 static void gl_bg_update(struct lm_renderer *r, struct out_state *st, struct gl_out *go)
 {
-    if (go->bg_ok && go->wall_gen == r->wall.gen)
+    if (go->bg_ok && go->wall_gen == wall_now(r)->gen)
         return;
     struct lm_framebuffer fb = { .pixels = go->bg, .width = go->w, .height = go->h, .stride = go->w * 4 };
     struct paint_ctx c = { .r = r, .out = st->out, .fb = &fb, .clip = lm_output_rect(st->out), .cov_idx = -1 };
     ctx_init(&c);
     paint_wallpaper(&c);
     lm_gl_tex_update(r->gl, go->bg_tex, 0, 0, go->w, go->h, go->bg, go->w);
-    go->wall_gen = r->wall.gen;
+    go->wall_gen = wall_now(r)->gen;
 }
 
 /* ---- chrome painted by the software painters ------------------------------------------------------------------------- */
@@ -654,7 +654,10 @@ static bool gl_scene_cb(const struct lm_scene_item *item, void *data)
                     base = lm_rect_union(&base, &li->arrow[i]);
             uint64_t h = fnv(1469598103934665603ull, &base, sizeof(base));
             h = fnv(h, &li->rect, sizeof(li->rect));
-            h = fnv(h, &p->r->wall.gen, sizeof(p->r->wall.gen));
+            {
+                uint32_t wg = wall_now(p->r)->gen;
+                h = fnv(h, &wg, sizeof(wg));
+            }
             h = fnv(h, &li->form, sizeof(li->form));
             h = fnv(h, &li->edit, sizeof(li->edit));
             h = fnv(h, &li->n, sizeof(li->n));

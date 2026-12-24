@@ -1259,8 +1259,9 @@ class TestWindows(Base):
         self.right_click(r['x'] + 100, r['y'] - 12)                      # the title bar
         m = self.menu_state()
         self.assertEqual((m['open'], [e['label'] for e in m['entries']]),
-                         (1, ['Maximize', 'Minimize', 'Move to workspace 1', 'Move to workspace 2', 'Move to workspace 3', 'Move to workspace 4', 'Close']))
-        self.assertEqual([e['enabled'] for e in m['entries']], [1, 1, 0, 1, 1, 1, 1])        # (it is on workspace 1)
+                         (1, ['Maximize', 'Minimize', 'Move to workspace 1', 'Move to workspace 2', 'Move to workspace 3', 'Move to workspace 4',
+                              'Show on all workspaces', 'Always open on this workspace', 'Close']))
+        self.assertEqual([e['enabled'] for e in m['entries']], [1, 1, 0, 1, 1, 1, 1, 1, 1])  # (it is on workspace 1)
         ctl.click(m['entries'][0]['x'], m['entries'][0]['y'])            # Maximize
         ctl.sync()
         self.assertIn('maximized', ctl.windows()['windows'][0]['flags'])
@@ -13228,6 +13229,112 @@ class TestThemes(Base):
             c.cmd('setraw theme-use nonesuch')
         with self.assertRaises(RuntimeError):
             c.cmd('setraw theme-use ../../etc/passwd')
+
+
+class TestWorkspaceExtras(Base):
+    """Next / previous workspace, the wheel on the panel's cells, a window on every workspace, dropping a window on a cell, the window rules
+    and a wallpaper of a workspace's own."""
+
+    KEY_LEFT_, KEY_RIGHT_ = 105, 106
+
+    def tearDown(self):
+        ctl.cmd('settings wallpaper-2 ""')
+        ctl.key(KEY_LEFTMETA, True)
+        ctl.tap(KEY_1)
+        ctl.key(KEY_LEFTMETA, False)
+        super().tearDown()
+
+    def chord(self, code, *mods):
+        for m in mods:
+            ctl.key(m, True)
+        ctl.tap(code)
+        for m in mods:
+            ctl.key(m, False)
+        ctl.sync()
+
+    def state(self):
+        r = ctl.windows()
+        return r['workspace'], [w['ws'] for w in r['windows']]
+
+    def menu_entry(self, label):
+        w = ctl.windows()['windows'][0]
+        self.right_click(w['x'] + 100, w['y'] - 12)
+        e = [e for e in self.menu_state()['entries'] if e['label'] == label]
+        self.assertEqual(len(e), 1, self.menu_state())
+        ctl.click(e[0]['x'], e[0]['y'])
+        ctl.sync()
+
+    def test_the_arrows_step_and_carry_the_window_and_stop_at_the_ends(self):
+        self.window(300, 200)
+        self.chord(self.KEY_LEFT_, KEY_LEFTCTRL, KEY_LEFTALT)
+        self.assertEqual(self.state(), (0, [0]))
+        self.chord(self.KEY_RIGHT_, KEY_LEFTCTRL, KEY_LEFTALT)
+        self.assertEqual(self.state(), (1, [0]))
+        self.chord(self.KEY_LEFT_, KEY_LEFTCTRL, KEY_LEFTALT)
+        self.chord(self.KEY_RIGHT_, KEY_LEFTCTRL, KEY_LEFTALT, KEY_LEFTSHIFT)
+        self.assertEqual(self.state(), (1, [1]))
+        self.assertIn('focused', ctl.windows()['windows'][0]['flags'])
+
+    def test_the_wheel_on_a_workspace_cell_steps(self):
+        ctl.abs(76, 14)
+        ctl.cmd('axis v 15 1')
+        ctl.sync()
+        self.assertEqual(ctl.windows()['workspace'], 1)
+        ctl.cmd('axis v -15 -1')
+        ctl.cmd('axis v -15 -1')
+        ctl.sync()
+        self.assertEqual(ctl.windows()['workspace'], 0)
+
+    def test_a_window_shown_on_all_workspaces_comes_along(self):
+        self.window(300, 200)
+        self.menu_entry('Show on all workspaces')
+        self.chord(KEY_2, KEY_LEFTMETA)
+        self.assertEqual(self.state(), (1, [1]))
+        self.menu_entry('Only on this workspace')
+        self.chord(KEY_1, KEY_LEFTMETA)
+        self.assertEqual(self.state(), (0, [1]))
+        self.chord(KEY_2, KEY_LEFTMETA)
+
+    def test_a_window_let_go_on_a_workspace_cell_goes_there(self):
+        self.window(300, 200)
+        before = ctl.windows()['windows'][0]
+        ctl.abs(before['x'] + 100, before['y'] - 12)
+        ctl.button(272, True)
+        ctl.abs(before['x'] + 120, before['y'] + 40)
+        ctl.abs(76, 14)
+        ctl.button(272, False)
+        ctl.sync()
+        after = ctl.windows()['windows'][0]
+        self.assertEqual((after['ws'], after['x'], after['y']), (1, before['x'], before['y']))
+        self.assertNotIn('maximized', after['flags'])                  # (the top edge of the screen does not snap here)
+
+    def test_a_rule_opens_the_program_on_its_workspace_and_is_kept(self):
+        path = os.path.join(tmp, 'rules.conf')
+        with open(path, 'w') as f:
+            f.write('@ws mellagui.ruled 3\n')
+        p, c, stop = self.private_compositor('mellagui-rules', '--windows-file', path)
+        cl = Client('mellagui-rules')
+        self.clients.append(cl)
+        Window(cl, 200, 150, app_id='mellagui.ruled')
+        cl.wl.roundtrip()
+        c.sync()
+        r = c.windows()
+        self.assertEqual((r['workspace'], [w['ws'] for w in r['windows']]), (2, [2]))
+        with open(path) as f:
+            self.assertIn('@ws mellagui.ruled 3', f.read())
+
+    def test_a_workspace_can_have_a_wallpaper_of_its_own(self):
+        path = os.path.join(tmp, 'ws2.ppm')
+        with open(path, 'wb') as f:
+            f.write(b'P6 4 4 255\n' + b'\x00\xc0\x00' * 16)
+        ctl.cmd('settings wallpaper-2 %s' % path)
+        ctl.sync()
+        own = lambda: ctl.dump(os.path.join(tmp, 'wsw.ppm')).px(500, 300)
+        self.assertNotEqual(own(), (0, 0xc0, 0))
+        self.chord(KEY_2, KEY_LEFTMETA)
+        self.assertEqual(own(), (0, 0xc0, 0))
+        self.chord(KEY_1, KEY_LEFTMETA)
+        self.assertNotEqual(own(), (0, 0xc0, 0))
 
 
 class TestOverview(Base):

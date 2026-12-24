@@ -55,6 +55,8 @@
 
 #define ALPHA(a, rgb) ((((uint32_t)(a) & 0xffu) << 24) | ((rgb) & 0x00ffffffu))     /* an alpha byte and an 0xRRGGBB colour */
 
+#define WALL_SLOTS 5
+
 struct out_state {
     struct lm_output *out;
     uint64_t dmg_serial;                /* counts the damage that reached this output (screencopy asks whether the picture changed) */
@@ -64,10 +66,12 @@ struct out_state {
     bool presented;                     /* a frame was presented, frame-done not yet sent */
     bool full;                          /* next frame must repaint everything */
     void *gl;                           /* struct gl_out: the GL renderer's per-output state (render_gl.inc) */
-    uint32_t *wall_px;                  /* the wallpaper scaled for this output (wall_rect of it), built on demand */
-    struct lm_rect wall_rect;           /* output-local */
-    uint32_t wall_gen;
-    int wall_w, wall_h;
+    struct wall_cache {                 /* the wallpapers scaled for this output (wall_rect of it), built on demand: one per slot */
+        uint32_t *px;
+        struct lm_rect rect;            /* output-local */
+        uint32_t gen;
+        int mode, w, h;
+    } wall[WALL_SLOTS];
     uint32_t *lock_px;                  /* the wallpaper blurred and dimmed for the lock screen: lock_w x lock_h, a small picture that is scaled up */
     int lock_w, lock_h;
     uint32_t lock_gen, lock_ink;        /* what it was made from: the wallpaper's generation and the dimming colour */
@@ -78,8 +82,7 @@ struct out_state {
 
 struct wallpaper {
     struct lm_image img;
-    int mode;                           /* 0 fill, 1 fit, 2 stretch, 3 center */
-    uint32_t gen;                       /* bumped on every change: the per-output copies are rebuilt */
+    uint32_t gen;                       /* a new number on every load: the per-output copies are rebuilt */
     char status[160];                   /* "", "ok", "error: ..." */
 };
 
@@ -105,7 +108,10 @@ struct shot_fx {
 
 struct lm_renderer {
     struct shot_fx shot;
-    struct wallpaper wall;
+    struct wallpaper walls[WALL_SLOTS]; /* 0 = the default, 1.. = a workspace's own */
+    int wall_mode;                      /* 0 fill, 1 fit, 2 stretch, 3 center */
+    int wall_ws, wall_status_slot;
+    uint32_t wall_serial;
     uint32_t *frost_px;                 /* the wallpaper blurred (a small picture, frost_w x frost_h) for the launcher's frosted glass; made for one output size */
     int frost_w, frost_h, frost_ow, frost_oh;
     uint32_t frost_gen, frost_theme;
@@ -546,22 +552,32 @@ static void wall_scale(const struct lm_image *img, double sx0, double sy0, doubl
     }
 }
 
+/* The slot that shows now: the workspace's own picture, else the default one. */
+static int wall_slot(const struct lm_renderer *r)
+{
+    return r->walls[r->wall_ws + 1].img.px ? r->wall_ws + 1 : 0;
+}
+
+static const struct wallpaper *wall_now(const struct lm_renderer *r) { return &r->walls[wall_slot(r)]; }
+
 /* The wallpaper for an output of w x h pixels: the destination rectangle (output-local) and its pixels. */
 static void wall_build(struct lm_renderer *r, struct out_state *st)
 {
-    const struct lm_image *img = &r->wall.img;
+    const struct lm_image *img = &wall_now(r)->img;
+    struct wall_cache *wc = &st->wall[wall_slot(r)];
     int W = lm_output_pw(st->out), H = lm_output_ph(st->out);      /* the picture is made for the physical pixels: sharp at any scale */
-    free(st->wall_px);
-    st->wall_px = NULL;
-    st->wall_gen = r->wall.gen;
-    st->wall_w = W;
-    st->wall_h = H;
+    free(wc->px);
+    wc->px = NULL;
+    wc->gen = wall_now(r)->gen;
+    wc->mode = r->wall_mode;
+    wc->w = W;
+    wc->h = H;
     if (!img->px || W <= 0 || H <= 0)
         return;
     double iw = img->w, ih = img->h;
     struct lm_rect dest = lm_rect_make(0, 0, W, H);
     double sx0 = 0, sy0 = 0, sw = iw, sh = ih;
-    switch (r->wall.mode) {
+    switch (r->wall_mode) {
     case 0: {                                           /* fill: cover the output, crop the overflow */
         double sc = LM_MAX((double)W / iw, (double)H / ih);
         sw = W / sc;
@@ -588,11 +604,11 @@ static void wall_build(struct lm_renderer *r, struct out_state *st)
     default:                                            /* stretch */
         break;
     }
-    st->wall_px = malloc((size_t)dest.w * (size_t)dest.h * 4);
-    if (!st->wall_px)
+    wc->px = malloc((size_t)dest.w * (size_t)dest.h * 4);
+    if (!wc->px)
         return;
-    st->wall_rect = dest;
-    wall_scale(img, sx0, sy0, sw, sh, st->wall_px, dest.w, dest.h);
+    wc->rect = dest;
+    wall_scale(img, sx0, sy0, sw, sh, wc->px, dest.w, dest.h);
 }
 
 static void paint_wallpaper(const struct paint_ctx *c)
@@ -605,18 +621,19 @@ static void paint_wallpaper(const struct paint_ctx *c)
         uint32_t col = lerp_color(COL_WALL_TOP, COL_WALL_BOTTOM, y, H);
         fill32(fb_row(&pc, y) + r.x, col, (size_t)r.w);
     }
-    struct out_state *st = c->r->wall.img.px ? state_of(c->out) : NULL;
+    struct out_state *st = wall_now(c->r)->img.px ? state_of(c->out) : NULL;
     if (!st)
         return;
-    if (!st->wall_px || st->wall_gen != c->r->wall.gen || st->wall_w != lm_output_pw(c->out) || st->wall_h != H)
+    const struct wall_cache *wc = &st->wall[wall_slot(c->r)];
+    if (!wc->px || wc->gen != wall_now(c->r)->gen || wc->mode != c->r->wall_mode || wc->w != lm_output_pw(c->out) || wc->h != H)
         wall_build(c->r, st);
-    if (!st->wall_px)
+    if (!wc->px)
         return;
-    struct lm_rect img = st->wall_rect, v;
+    struct lm_rect img = wc->rect, v;
     if (!lm_rect_intersect(&img, &r, &v))
         return;
     for (int y = v.y; y < v.y + v.h; y++)
-        memcpy(fb_row(&pc, y) + v.x, st->wall_px + (size_t)(y - img.y) * (size_t)img.w + (size_t)(v.x - img.x), (size_t)v.w * 4);
+        memcpy(fb_row(&pc, y) + v.x, wc->px + (size_t)(y - img.y) * (size_t)img.w + (size_t)(v.x - img.x), (size_t)v.w * 4);
 }
 
 static float cov01(float v);
@@ -872,14 +889,14 @@ static void wall_blur_small(const struct lm_image *img, uint32_t *px, uint32_t *
  * output; it is scaled back up with a bilinear filter, which blurs it further. false = no wallpaper (or no picture): the caller paints plain ink. */
 static bool paint_lock_backdrop(const struct paint_ctx *c)
 {
-    const struct lm_image *img = &c->r->wall.img;
+    const struct lm_image *img = &wall_now(c->r)->img;
     struct out_state *st = img->px ? state_of(c->out) : NULL;
     if (!st)
         return false;
     int W = lm_output_pw(c->out), H = lm_output_ph(c->out);
     if (W <= 0 || H <= 0)
         return false;
-    if (!st->lock_px || st->lock_gen != c->r->wall.gen || st->lock_ink != lm_theme.ink || st->lock_pw != W || st->lock_ph != H) {
+    if (!st->lock_px || st->lock_gen != wall_now(c->r)->gen || st->lock_ink != lm_theme.ink || st->lock_pw != W || st->lock_ph != H) {
         free(st->lock_px);
         int tw = LM_MAX(W / 8, 16), th = LM_MAX(H / 8, 9);
         uint32_t *px = malloc((size_t)tw * (size_t)th * 4), *tmp = malloc((size_t)tw * (size_t)th * 4);
@@ -896,7 +913,7 @@ static bool paint_lock_backdrop(const struct paint_ctx *c)
         st->lock_px = px;
         st->lock_w = tw;
         st->lock_h = th;
-        st->lock_gen = c->r->wall.gen;
+        st->lock_gen = wall_now(c->r)->gen;
         st->lock_ink = lm_theme.ink;
         st->lock_pw = W;
         st->lock_ph = H;
@@ -1698,10 +1715,10 @@ static void paint_launcher_button(const struct paint_ctx *c, const struct lm_rec
 static bool paint_launcher_frost(const struct paint_ctx *c, const struct lm_launcher_info *li, int radius)
 {
     struct lm_renderer *r = c->r;
-    const struct lm_image *img = &r->wall.img;
+    const struct lm_image *img = &wall_now(r)->img;
     if (!img->px || li->rect.w <= 0 || li->rect.h <= 0 || li->card.w <= 0 || li->card.h <= 0)
         return false;
-    if (!r->frost_px || r->frost_gen != r->wall.gen || r->frost_theme != lm_theme_generation() || r->frost_ow != li->rect.w || r->frost_oh != li->rect.h) {
+    if (!r->frost_px || r->frost_gen != wall_now(r)->gen || r->frost_theme != lm_theme_generation() || r->frost_ow != li->rect.w || r->frost_oh != li->rect.h) {
         int tw = LM_MAX(li->rect.w / 8, 16), th = LM_MAX(li->rect.h / 8, 9);
         uint32_t *px = malloc((size_t)tw * (size_t)th * 4), *tmp = malloc((size_t)tw * (size_t)th * 4);
         if (!px || !tmp) {
@@ -1719,7 +1736,7 @@ static bool paint_launcher_frost(const struct paint_ctx *c, const struct lm_laun
         r->frost_h = th;
         r->frost_ow = li->rect.w;
         r->frost_oh = li->rect.h;
-        r->frost_gen = r->wall.gen;
+        r->frost_gen = wall_now(r)->gen;
         r->frost_theme = lm_theme_generation();
     }
     struct paint_ctx pc;
@@ -3687,7 +3704,8 @@ void lm_render_destroy(struct lm_renderer *r)
         lm_timer_destroy(r->shot.timer);
     free(r->shot.thumb);
     free(r->frost_px);
-    lm_img_free(&r->wall.img);
+    for (int i = 0; i < WALL_SLOTS; i++)
+        lm_img_free(&r->walls[i].img);
     if (r->gl) {
         lm_gl_make_current(r->gl);
         for (int i = 0; i <= LM_CURSOR_POINTER; i++)
@@ -3743,7 +3761,8 @@ void lm_render_output_removed(struct lm_renderer *r, struct lm_output *out)
         return;
     if (r->gl)
         gl_out_free(r, st);
-    free(st->wall_px);
+    for (int i = 0; i < WALL_SLOTS; i++)
+        free(st->wall[i].px);
     free(st->lock_px);
     free(st->mag_px);
     lm_region_fini(&st->pending);
@@ -3895,11 +3914,15 @@ struct lm_gl *lm_render_gl(struct lm_renderer *r)
     return r ? r->gl : NULL;
 }
 
-void lm_render_set_wallpaper(struct lm_renderer *r, const char *path, int mode)
+void lm_render_set_wallpaper(struct lm_renderer *r, int slot, const char *path, int mode)
 {
-    lm_img_free(&r->wall.img);
-    r->wall.status[0] = 0;
-    r->wall.mode = mode;
+    if (slot < 0 || slot >= WALL_SLOTS)
+        return;
+    struct wallpaper *wp = &r->walls[slot];
+    lm_img_free(&wp->img);
+    wp->status[0] = 0;
+    r->wall_mode = mode;
+    r->wall_status_slot = slot;
     if (path && *path) {
         char full[512];
         const char *home = getenv("HOME");
@@ -3908,19 +3931,29 @@ void lm_render_set_wallpaper(struct lm_renderer *r, const char *path, int mode)
         else
             snprintf(full, sizeof(full), "%s", path);
         char err[120];
-        if (lm_img_load(full, &r->wall.img, err, sizeof(err)) == 0) {
-            snprintf(r->wall.status, sizeof(r->wall.status), "ok");
-            lm_info("wallpaper: %s (%dx%d)", full, r->wall.img.w, r->wall.img.h);
+        if (lm_img_load(full, &wp->img, err, sizeof(err)) == 0) {
+            snprintf(wp->status, sizeof(wp->status), "ok");
+            lm_info("wallpaper: %s (%dx%d)", full, wp->img.w, wp->img.h);
         } else {
-            snprintf(r->wall.status, sizeof(r->wall.status), "error: %s", err);
+            snprintf(wp->status, sizeof(wp->status), "error: %s", err);
             lm_warn("wallpaper: %s", err);
         }
     }
-    r->wall.gen++;
+    wp->gen = ++r->wall_serial;
     lm_render_damage_all(r);
+}
+
+void lm_render_set_workspace(struct lm_renderer *r, int workspace)
+{
+    if (!r || workspace < 0 || workspace + 1 >= WALL_SLOTS || workspace == r->wall_ws)
+        return;
+    uint32_t before = wall_now(r)->gen;
+    r->wall_ws = workspace;
+    if (wall_now(r)->gen != before)
+        lm_render_damage_all(r);
 }
 
 const char *lm_render_wallpaper_status(const struct lm_renderer *r)
 {
-    return r->wall.status;
+    return r->walls[r->wall_status_slot].status;
 }

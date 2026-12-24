@@ -70,7 +70,9 @@ void lm_render_dmabuf_drop(struct lm_renderer *r, struct lm_surface *s);
 
 /* The desktop background picture (settings: wallpaper, wallpaper-mode 0 fill 1 fit 2 stretch 3 center): loads it (PNG / PPM through
  * img.c) and repaints. An empty path or a file that cannot be read gives the gradient. */
-void lm_render_set_wallpaper(struct lm_renderer *r, const char *path, int mode);
+/* `slot` 0 = the picture of every workspace that has none of its own, 1..4 = the own picture of workspace 1..4; `mode` is one for all. */
+void lm_render_set_wallpaper(struct lm_renderer *r, int slot, const char *path, int mode);
+void lm_render_set_workspace(struct lm_renderer *r, int workspace);          /* 0-based: whose picture shows */
 const char *lm_render_wallpaper_status(const struct lm_renderer *r);          /* "", "ok" or "error: ..." */
 
 /* A ghost (struct lm_ghost, wm.h) is a picture of a window that is about to appear, disappear or move. */

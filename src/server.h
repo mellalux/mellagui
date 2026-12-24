@@ -210,6 +210,7 @@ struct lm_config {
     const char *lock_path;      /* file the screen lock's password / PIN hash is kept in (--lock-file); NULL = in memory only */
     struct lm_keybinds keys;     /* keyboard shortcuts (keys.h; mellagui.conf [keys]) */
     const char *drm_device;     /* NULL = auto-detect /dev/dri/card* */
+    char wallpaper_ws[4][256];  /* settings wallpaper-1..4: workspace N's own picture, "" = `wallpaper` */
     char wallpaper[256];        /* image file of the desktop background (settings: wallpaper), "" = the gradient; "~/" is the home directory */
     char output_order[200];     /* connector names, leftmost first (settings: output-order); outputs not named follow in connection order */
     int wallpaper_mode;         /* 0 fill (cover, cropped), 1 fit (whole picture, bars), 2 stretch, 3 center */

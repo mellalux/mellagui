@@ -387,7 +387,7 @@ static int selftest(void)
 #define DEFAULT_H 470                                   /* (the tab list scrolls when it does not fit) */
 #define SIDE_W 140
 #define MAX_WIDGETS 180
-#define MAX_KV 220
+#define MAX_KV 240
 #define VALUE_MAX 3300          /* longest value (the lists of resolutions / sound outputs) */
 
 enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, PAGE_PRINTERS, PAGE_USER, N_PAGES };
@@ -470,6 +470,7 @@ struct app {
     uint32_t dbl_last_ms;               /* Pointer page, the double click test: when the box was last pressed (0: not before) */
     int dbl_state;                      /* 0 not tried yet, 1 a single click, 2 a double click */
     char wall[220];                     /* the wallpaper file field while it is being edited */
+    int wall_ws;                        /* whose picture the wallpaper part edits: 0 = the default, 1..4 = a workspace's own */
     bool wall_edited;                   /* (else the field shows the compositor's value) */
     struct wlclip clip;                 /* the clipboard of the text fields (Ctrl+V / C / X, the right-click menu) */
     int menu_widget;                    /* the field whose right-click menu is showing, -1 none */
@@ -626,6 +627,13 @@ static void add_slider(struct app *a, int x, int y, int w, const char *text, con
     wd->step = step;
     wd->unit = unit;
     wd->val = LM_MAX(lo, LM_MIN(hi, kv_int(a, key, lo)));
+}
+
+/* The setting the wallpaper field and its buttons write: the default picture, or a workspace's own. */
+static const char *wall_key(const struct app *a)
+{
+    static const char *const keys[5] = { "wallpaper", "wallpaper-1", "wallpaper-2", "wallpaper-3", "wallpaper-4" };
+    return keys[a->wall_ws >= 0 && a->wall_ws < 5 ? a->wall_ws : 0];
 }
 
 static struct widget *add_radio(struct app *a, int x, int y, int w, const char *text, const char *key, const char *arg, bool on);
@@ -1063,7 +1071,12 @@ static void build_desktop(struct app *a, int x, int y, int w)
     y += ROW_H;
     add_check(a, x, y, w, "Smart home gadget (Super+H)", "smart", kv_int(a, "smart", 0) != 0);
     y += ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Wallpaper");
+    add(a, W_HEADING, (struct rect){ x, y, 110, ROW_H }, "Wallpaper");
+    static const char *const slots[5] = { "All", "1", "2", "3", "4" };
+    for (int i = 0; i < 5; i++) {                       /* whose picture: every workspace's, or one workspace's own */
+        char arg[2] = { (char)('0' + i), 0 };
+        add_radio(a, x + 120 + i * ((w - 120) / 5), y, (w - 120) / 5, slots[i], "wall-ws", arg, a->wall_ws == i);
+    }
     y += ROW_H;
     add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "PNG, JPEG or PPM file (~/ is your home). Enter applies.");
     y += ROW_H;
@@ -2718,7 +2731,7 @@ static void pick_base(char *out, size_t n)
 
 static void pick_begin(struct app *a)
 {
-    const char *cur = kv_get(a, "wallpaper");
+    const char *cur = kv_get(a, wall_key(a));
     char start[PATH_MAX] = "";
     if (*cur && strcmp(cur, "-")) {                                     /* the folder of the picture in use */
         snprintf(start, sizeof(start), "%s", cur);
@@ -2770,7 +2783,7 @@ static void pick_accept(struct app *a)
         snprintf(a->pick_err, sizeof(a->pick_err), "There is no such file");
         return;
     }
-    send_set(a, "wallpaper", full);                                     /* the same setting the field and Apply write */
+    send_set(a, wall_key(a), full);                                     /* the same setting the field and Apply write */
     pick_close(a);
 }
 
@@ -3582,7 +3595,10 @@ static void activate(struct app *a, int idx)
             gaze_press(a, w->key, w->arg);
             break;
         }
-        if (!strcmp(w->key, "sec-kind")) {
+        if (!strcmp(w->key, "wall-ws")) {
+            a->wall_ws = w->arg[0] - '0';
+            a->wall_edited = false;
+        } else if (!strcmp(w->key, "sec-kind")) {
             a->sec_pin = !strcmp(w->arg, "pin");
         } else if (!strcmp(w->key, "font-pick")) {                      /* a font of the list goes by its number: a path does not fit the widget */
             int i = w->arg[0] == '#' ? atoi(w->arg + 1) : -1;
@@ -3882,10 +3898,10 @@ static void activate(struct app *a, int idx)
                 send_set(a, "output-order", joined);
             }
         } else if (!strcmp(w->key, "wall-apply")) {
-            send_set(a, "wallpaper", a->wall_edited ? a->wall : kv_get(a, "wallpaper"));
+            send_set(a, wall_key(a), a->wall_edited ? a->wall : kv_get(a, wall_key(a)));
             a->wall_edited = false;
         } else if (!strcmp(w->key, "wall-clear")) {
-            send_set(a, "wallpaper", "");
+            send_set(a, wall_key(a), "");
             a->wall_edited = false;
         } else if (!strcmp(w->key, "resolution-confirm")) {
             send_set(a, w->key, w->arg);
@@ -4089,7 +4105,7 @@ static void paint_widget(struct app *a, int idx)
             wltext_paint(&a->win, r->x + 6, r->y + (r->h - LM_FONT_H) / 2, r->w - 12, a->wall, true, COL_TEXT, COL_HOVER, COL_ACCENT);
         } else {
             char shown[240];
-            snprintf(shown, sizeof(shown), "%s%s", a->wall_edited ? a->wall : kv_get(a, "wallpaper"), focus ? "_" : "");
+            snprintf(shown, sizeof(shown), "%s%s", a->wall_edited ? a->wall : kv_get(a, wall_key(a)), focus ? "_" : "");
             draw_text(a, r->x + 6, r->y + (r->h - LM_FONT_H) / 2, shown, COL_TEXT, r->w - 12);
         }
         break;
@@ -4404,7 +4420,7 @@ static char *field_buffer(struct app *a, const struct widget *f, size_t *max)
     }
     if (f->kind == W_FIELD) {
         if (!a->wall_edited) {
-            snprintf(a->wall, sizeof(a->wall), "%s", kv_get(a, "wallpaper"));
+            snprintf(a->wall, sizeof(a->wall), "%s", kv_get(a, wall_key(a)));
             a->wall_edited = true;
         }
         *max = sizeof(a->wall);
@@ -4509,7 +4525,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
             a->win.redraw = true;
         } else if (f && f->kind == W_FIELD) {
             if (ks == LM_KS_Return || ks == LM_KS_KP_Enter) {
-                send_set(a, "wallpaper", a->wall_edited ? a->wall : kv_get(a, "wallpaper"));
+                send_set(a, wall_key(a), a->wall_edited ? a->wall : kv_get(a, wall_key(a)));
                 a->wall_edited = false;
             } else {
                 size_t max;

@@ -114,9 +114,10 @@ void window_menu_open(struct lm_wm *wm, struct lm_window *w)
 {
     if (!w || !w->mapped || win_is_aux(w) || !wm->srv->seat)
         return;
-    static char names[LM_NUM_WORKSPACES][40];
-    const char *labels[3 + LM_NUM_WORKSPACES + 1];
-    bool enabled[3 + LM_NUM_WORKSPACES + 1];
+    static char names[LM_NUM_WORKSPACES][40], rule_name[48];
+    const char *labels[5 + LM_NUM_WORKSPACES];
+    bool enabled[5 + LM_NUM_WORKSPACES];
+    _Static_assert(5 + LM_NUM_WORKSPACES <= LM_MENU_MAX, "the window menu is too long");
     int n = 0;
     bool max = (w->states & LM_WINDOW_MAXIMIZED) != 0;
     labels[n] = max ? "Restore" : "Maximize";
@@ -128,6 +129,15 @@ void window_menu_open(struct lm_wm *wm, struct lm_window *w)
         labels[n] = names[i];
         enabled[n++] = i != w->workspace;
     }
+    labels[n] = w->all_ws ? "Only on this workspace" : "Show on all workspaces";
+    enabled[n++] = true;
+    int rule = places_rule(wm, w->app_id);
+    if (rule >= 0)
+        snprintf(rule_name, sizeof(rule_name), "Stop opening on workspace %d", rule + 1);
+    else
+        snprintf(rule_name, sizeof(rule_name), "Always open on this workspace");
+    labels[n] = rule_name;
+    enabled[n++] = !w->parent && w->app_id && w->app_id[0];
     labels[n] = "Close";
     enabled[n++] = true;
     double px = 0, py = 0;
@@ -152,6 +162,10 @@ void window_menu_activate(struct lm_wm *wm, int which)
         lm_wm_window_request_minimize(w);
     else if (which >= 2 && which < 2 + LM_NUM_WORKSPACES)
         move_to_workspace(wm, w, which - 2);
+    else if (which == 2 + LM_NUM_WORKSPACES)
+        window_set_all_ws(wm, w, !w->all_ws);
+    else if (which == 3 + LM_NUM_WORKSPACES)
+        places_rule_set(wm, w->app_id, places_rule(wm, w->app_id) >= 0 ? -1 : w->workspace);
     else
         lm_wm_window_close(w);
 }

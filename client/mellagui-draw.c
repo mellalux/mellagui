@@ -49,11 +49,15 @@
 #define FONT_ROW_H 22
 
 enum tool { T_SELECT, T_NODES, T_PEN, T_PENCIL, T_LINE, T_RECT, T_ELLIPSE, T_POLY, T_TEXT, T_GRAD, T_HAND, T_N };
-enum { A_NEW, A_OPEN, A_SAVE, A_SAVEAS, A_EXPORT, A_UNDO, A_REDO, A_HELP, A_N };
-enum prompt { P_NONE, P_NEW, P_OPEN, P_SAVEAS, P_EXPORT, P_OVERWRITE, P_COLOR, P_DISCARD, P_HELP, P_FONT };
-enum drag { D_NONE, D_PAN, D_MOVE, D_SCALE, D_ROTATE, D_BAND, D_NODE, D_HANDLE, D_SHAPE, D_PENCIL, D_PEN, D_GLINE, D_GHANDLE, D_STOP };
+enum { A_NEW, A_OPEN, A_SAVE, A_SAVEAS, A_EXPORT, A_UNDO, A_REDO, A_LAYERS, A_HELP, A_N };
+enum prompt { P_NONE, P_NEW, P_OPEN, P_SAVEAS, P_EXPORT, P_OVERWRITE, P_COLOR, P_DISCARD, P_HELP, P_FONT, P_LAYER };
+enum drag { D_NONE, D_PAN, D_MOVE, D_SCALE, D_ROTATE, D_BAND, D_NODE, D_HANDLE, D_SHAPE, D_PENCIL, D_PEN, D_GLINE, D_GHANDLE, D_STOP, D_LBAR };
 enum pending { AF_NONE, AF_NEW, AF_OPEN, AF_QUIT };
 enum { OP_FILL_NONE, OP_STROKE_NONE, OP_FILL_HEX, OP_STROKE_HEX, OP_THIN, OP_THICK, OP_LESS, OP_MORE, OP_ROUND, OP_SNAP, OP_FIT, OP_N };
+/* the layers panel's buttons */
+enum { LB_NEW, LB_DELETE, LB_RENAME, LB_UP, LB_DOWN, LB_MERGE, LB_MOVE, LB_N };
+#define LAYER_W 232
+#define LAYER_H 26
 /* the strip over the picture for text */
 enum { TB_FONT, TB_SMALLER, TB_SIZE, TB_BIGGER, TB_BOLD, TB_ITALIC, TB_ALIGN, TB_N };
 /* the strip over the picture for gradients */
@@ -117,6 +121,10 @@ struct app {
     int ftop, fgrab;
     int gtype, stop;                        /* what a drag on a flat object makes; the stop held in the ramp */                        /* the font card: the first family shown, the scroll bar's hold (-1: none) */
     bool space;
+    bool layers;                            /* the panel is open */
+    int ltop, lgrab, rename;                /* its first row (0 = the top layer), the scroll bar's hold, the layer being renamed */
+    int lclicked;                           /* the layer whose name was pressed last (a double click renames) */
+    uint32_t lclick_ms;
 
     uint32_t *canvas;
     size_t canvas_n;
@@ -216,6 +224,10 @@ static void select_none(struct app *a)
 static void select_obj(struct app *a, int i, bool on)
 {
     int g = a->doc->obj[i]->group;
+    if (on && !vd_usable(a->doc, a->doc->obj[i]))
+        return;
+    if (on)
+        a->doc->active = a->doc->obj[i]->layer;
     a->doc->obj[i]->sel = on;
     for (int k = 0; g && k < a->doc->n; k++)
         if (a->doc->obj[k]->group == g)
@@ -244,7 +256,7 @@ static int object_at(const struct app *a, double x, double y)
 {
     double px = dx_(a, x), py = dy_(a, y);
     for (int i = a->doc->n - 1; i >= 0; i--)
-        if (vd_hit(a->doc->obj[i], px, py, 4 / a->zoom))
+        if (vd_usable(a->doc, a->doc->obj[i]) && vd_hit(a->doc->obj[i], px, py, 4 / a->zoom))
             return i;
     return -1;
 }
@@ -347,6 +359,15 @@ static void text_begin(struct app *a, int i, double x, double y)
 }
 
 /* Puts `n` bytes in at the caret (n = 0: only takes `del` bytes after it away). */
+/* May something new go to the active layer? Says why not. */
+static bool can_draw(struct app *a)
+{
+    const struct vd_layer *l = &a->doc->layer[a->doc->active];
+    if (l->hidden || l->locked)
+        say(a, "The layer \"%s\" is %s", l->name, l->hidden ? "hidden" : "locked");
+    return !l->hidden && !l->locked;
+}
+
 static void text_change(struct app *a, const char *in_, size_t n, size_t del)
 {
     struct vd_obj *o = a->edit >= 0 ? a->doc->obj[a->edit] : NULL;
@@ -382,9 +403,11 @@ static void text_change(struct app *a, const char *in_, size_t n, size_t del)
         o->width = a->width;
         o->opacity = a->opacity;
         o->sel = true;
+        o->layer = a->doc->active;
         if (!vd_add(a->doc, o))
             return;
-        a->edit = a->doc->n - 1;
+        for (a->edit = a->doc->n - 1; a->edit && a->doc->obj[a->edit] != o; a->edit--)
+            ;
     }
     char *s = o->text->s;
     memmove(s + a->caret + n, s + a->caret + del, len - a->caret - del + 1);
@@ -566,7 +589,7 @@ static void copy_selected(struct app *a)
 
 static void paste(struct app *a)
 {
-    if (!a->nclip)
+    if (!a->nclip || !can_draw(a))
         return;
     remember(a);
     select_none(a);
@@ -589,6 +612,7 @@ static void paste(struct app *a)
             o->group = fresh[k];
         }
         o->sel = true;
+        o->layer = a->doc->active;
         vd_add(a->doc, o);
     }
     a->win.redraw = true;
@@ -623,6 +647,7 @@ static void reorder(struct app *a, int how)
             memcpy(o, tmp, (size_t)n * sizeof(*o));
         free(tmp);
     }
+    vd_sort(a->doc);                                        /* (the order is within a layer) */
     a->no = -1;
     a->win.redraw = true;
 }
@@ -652,6 +677,11 @@ static void group(struct app *a, bool on)
             memcpy(a->doc->obj, tmp, (size_t)k * sizeof(*tmp));
             free(tmp);
         }
+        int layer = a->doc->obj[top]->layer;                /* a group lies in one layer: the topmost member's */
+        for (int i = 0; i < a->doc->n; i++)
+            if (a->doc->obj[i]->sel)
+                a->doc->obj[i]->layer = layer;
+        vd_sort(a->doc);
     }
     say(a, on ? "Grouped" : "Ungrouped");
 }
@@ -1069,9 +1099,14 @@ static void take(struct app *a, struct vd_obj *o)
 {
     if (!o)
         return;
+    if (!can_draw(a)) {                                     /* (locked while the shape was being made) */
+        vd_obj_free(o);
+        return;
+    }
     remember(a);
     select_none(a);
     o->sel = true;
+    o->layer = a->doc->active;
     if (!vd_add(a->doc, o))
         say(a, "The drawing is full");
     a->win.redraw = true;
@@ -1289,7 +1324,9 @@ static void open_prompt(struct app *a, enum prompt p)
     }
     a->pc_hover = a->pc_down = -1;
     a->fsel = 0;
-    if (p == P_NEW) {
+    if (p == P_LAYER) {
+        snprintf(a->field, sizeof(a->field), "%s", a->doc->layer[a->rename].name);
+    } else if (p == P_NEW) {
         snprintf(a->field, sizeof(a->field), "%d", a->doc->w);
         snprintf(a->field2, sizeof(a->field2), "%d", a->doc->h);
     } else if (p == P_OPEN || p == P_SAVEAS || p == P_EXPORT) {
@@ -1365,6 +1402,7 @@ static const char *const HELP_LINES[] = {
     "Ctrl+C / V / D copy, paste, double. Delete removes.",
     "PgUp / PgDn order (Home / End: front, back).",
     "Ctrl+G groups, Ctrl+U ungroups, arrows nudge.",
+    "Y shows the layers: hide, lock, order, move to one.",
     "Line up: the strip below a selection (one goes by the page).",
     "Shapes: Ctrl+Shift+U join, D cut, I shared, X exclude.",
     "Ctrl+Z / Y undo and redo, Ctrl+S saves (SVG).",
@@ -1388,7 +1426,7 @@ static void card_rect(const struct app *a, struct wlcard *c, int *nb)
     bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
     *nb = a->prompt == P_HELP || a->prompt == P_FONT ? 1 : a->prompt == P_DISCARD ? 3 : 2;
     c->w = LM_MIN(file ? 480 : 440, a->win.bw - 16);
-    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 370 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
+    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 390 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
 
@@ -1415,7 +1453,7 @@ static void paint_card(struct app *a)
     struct wlcard c;
     int nb;
     card_rect(a, &c, &nb);
-    static const char *const titles[] = { "", "New drawing", "Open", "Save as", "Export a PNG picture", "Replace the file?", "Colour", "Unsaved drawing", "How to draw", "Font" };
+    static const char *const titles[] = { "", "New drawing", "Open", "Save as", "Export a PNG picture", "Replace the file?", "Colour", "Unsaved drawing", "How to draw", "Font", "Name of the layer" };
     wlcard_frame(w, &c, c.w, c.h, a->prompt == P_COLOR ? (a->color_stroke ? "Stroke colour" : "Fill colour") : titles[a->prompt],
                  lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     const char *labels[3] = { "Cancel", "OK", "" };
@@ -1438,6 +1476,8 @@ static void paint_card(struct app *a)
         uint32_t col;
         if (vd_color_parse(a->field, &col) && col >> 24)
             wlwin_round_fill(w, x + 172, c.y + 46, 60, 26, 8, col & 0xffffff);
+    } else if (a->prompt == P_LAYER) {
+        field_box(w, x, c.y + 46, iw, a->field, true);
     } else if (a->prompt == P_OVERWRITE) {
         labels[1] = "Replace";
         wlwin_text(w, x, c.y + 48, "A file of this name is there already.", 1, lm_theme.text, iw);
@@ -1481,7 +1521,13 @@ static void card_accept(struct app *a, int which)
         a->after = AF_NONE;
         return;
     }
-    if (p == P_NEW) {
+    if (p == P_LAYER) {
+        a->prompt = P_NONE;
+        if (a->field[0] && a->rename < a->doc->nlayer && strcmp(a->field, a->doc->layer[a->rename].name)) {
+            remember(a);
+            snprintf(a->doc->layer[a->rename].name, sizeof(a->doc->layer[a->rename].name), "%.*s", VD_LAYER_NAME - 1, a->field);
+        }
+    } else if (p == P_NEW) {
         int w = atoi(a->field), h = atoi(a->field2);
         if (w < 1 || h < 1 || w > VD_MAX_PAGE || h > VD_MAX_PAGE) {
             say(a, "A side is 1 .. %d pixels", VD_MAX_PAGE);
@@ -1868,6 +1914,224 @@ static bool press_align(struct app *a)
     return false;
 }
 
+/* ---- the layers panel ------------------------------------------------------------------------------------------------------- */
+
+static int layer_count(const struct app *a, int l)
+{
+    int n = 0;
+    for (int i = 0; i < a->doc->n; i++)
+        n += a->doc->obj[i]->layer == l;
+    return n;
+}
+
+static int layer_vis(const struct app *a) { return LM_CLAMP((canvas_h(a) - 92 - 30 - 3 * 28 - 8) / LAYER_H, 1, a->doc->nlayer); }
+static int layer_top(const struct app *a) { return LM_CLAMP(a->ltop, 0, a->doc->nlayer - layer_vis(a)); }
+
+static struct rect layer_panel(const struct app *a)
+{
+    return (struct rect){ SIDE + canvas_w(a) - LAYER_W - 8, 46, LAYER_W, 30 + layer_vis(a) * LAYER_H + 3 * 28 + 8 };
+}
+
+static struct wlsbar layer_bar(const struct app *a)
+{
+    struct rect p = layer_panel(a);
+    return (struct wlsbar){ p.x + p.w - wlsbar_w() - 4, p.y + 30, wlsbar_w(), layer_vis(a) * LAYER_H, a->doc->nlayer, layer_vis(a), layer_top(a) };
+}
+
+/* Row r of those shown; the top layer comes first. */
+static struct rect layer_row(const struct app *a, int r)
+{
+    struct rect p = layer_panel(a);
+    struct wlsbar sb = layer_bar(a);
+    return (struct rect){ p.x + 6, p.y + 30 + r * LAYER_H, p.w - 12 - (wlsbar_on(&sb) ? wlsbar_w() : 0), LAYER_H - 2 };
+}
+
+static struct rect layer_button(const struct app *a, int i)
+{
+    struct rect p = layer_panel(a);
+    int y = p.y + 30 + layer_vis(a) * LAYER_H + 4, bw = (p.w - 12 - 8) / 3;
+    if (i == LB_MOVE)
+        return (struct rect){ p.x + 6, y + 56, p.w - 12, 24 };
+    return (struct rect){ p.x + 6 + i % 3 * (bw + 4), y + i / 3 * 28, bw, 24 };
+}
+
+/* Scrolls so that the active layer is in view. */
+static void layer_show(struct app *a)
+{
+    int vis = layer_vis(a), r = a->doc->nlayer - 1 - a->doc->active;
+    a->ltop = LM_CLAMP(layer_top(a), LM_MAX(r - vis + 1, 0), r);
+    a->win.redraw = true;
+}
+
+/* Nothing of a layer that is hidden or locked stays selected or half made. */
+static void layer_let_go(struct app *a)
+{
+    for (int i = 0; i < a->doc->n; i++)
+        if (!vd_usable(a->doc, a->doc->obj[i]))
+            a->doc->obj[i]->sel = false;
+    a->no = -1;
+}
+
+static void layer_rename(struct app *a, int l)
+{
+    a->rename = l;
+    open_prompt(a, P_LAYER);
+}
+
+static void layer_do(struct app *a, int what)
+{
+    struct vd_doc *d = a->doc;
+    int l = d->active;
+    pen_finish(a, false);
+    switch (what) {
+    case LB_NEW:
+        if (d->nlayer >= VD_MAX_LAYERS) {
+            say(a, "No room for more layers");
+            return;
+        }
+        remember(a);
+        vd_layer_add(a->doc, l + 1, NULL);
+        select_none(a);
+        break;
+    case LB_DELETE:
+        if (d->nlayer < 2) {
+            say(a, "A drawing has one layer at least");
+            return;
+        }
+        remember(a);
+        say(a, "\"%s\" is gone (%d objects); Ctrl+Z brings it back", a->doc->layer[l].name, layer_count(a, l));
+        vd_layer_remove(a->doc, l);
+        a->no = -1;
+        break;
+    case LB_RENAME:
+        layer_rename(a, l);
+        return;
+    case LB_UP:
+    case LB_DOWN: {
+        int to = l + (what == LB_UP ? 1 : -1);
+        if (to < 0 || to >= d->nlayer)
+            return;
+        remember(a);
+        vd_layer_move(a->doc, l, to);
+        a->no = -1;
+        break;
+    }
+    case LB_MERGE:
+        if (!l) {
+            say(a, "There is no layer below");
+            return;
+        }
+        remember(a);
+        vd_layer_merge_down(a->doc, l);
+        layer_let_go(a);
+        break;
+    default:
+        if (!nselected(a)) {
+            say(a, "Select something first");
+            return;
+        }
+        if (!can_draw(a))
+            return;
+        remember(a);
+        for (int i = 0; i < a->doc->n; i++)
+            if (a->doc->obj[i]->sel)
+                a->doc->obj[i]->layer = l;
+        vd_sort(a->doc);
+        a->no = -1;
+        say(a, "Moved to \"%s\"", a->doc->layer[l].name);
+        break;
+    }
+    layer_show(a);
+}
+
+static void paint_layers(struct app *a)
+{
+    static const char *const names[LB_N] = { "New", "Delete", "Rename", "Up", "Down", "Merge", "Move selection here" };
+    struct wlwin *w = &a->win;
+    if (!a->layers)
+        return;
+    struct rect p = layer_panel(a);
+    wlwin_round_fill(w, p.x, p.y, p.w, p.h, 12, lm_theme.bar);
+    wlwin_text(w, p.x + 12, p.y + 8, "Layers", 1, lm_theme.text_bright, 0);
+    int top = layer_top(a);
+    for (int r = 0; r < layer_vis(a); r++) {
+        int l = a->doc->nlayer - 1 - top - r;
+        const struct vd_layer *ly = &a->doc->layer[l];
+        struct rect q = layer_row(a, r);
+        bool on = l == a->doc->active;
+        uint32_t ink = on ? lm_theme.on_colour : lm_theme.text, bg = on ? lm_theme.btn_blue : lm_theme.control;
+        wlwin_round_fill(w, q.x, q.y, q.w, q.h, 8, bg);
+        /* the eye: open, or struck through; the lock: shut or open */
+        int cx = q.x + 14, cy = q.y + q.h / 2;
+        wlwin_round_fill(w, cx - 8, cy - 5, 16, 10, 5, ink);
+        wlwin_round_fill(w, cx - 3, cy - 3, 6, 6, 3, bg);
+        if (ly->hidden)
+            for (int i = -7; i <= 7; i++) {
+                wlwin_fill(w, cx + i - 1, cy - i - 1, 3, 2, bg);
+                wlwin_fill(w, cx + i, cy - i, 2, 2, ink);
+            }
+        int lx = q.x + 38;
+        wlwin_fill(w, lx - 6, cy - 1, 12, 9, ink);
+        wlwin_fill(w, lx - 4 + (ly->locked ? 0 : 6), cy - 7, 2, 6, ink);
+        wlwin_fill(w, lx + 2 + (ly->locked ? 0 : 6), cy - 7, 2, ly->locked ? 6 : 3, ink);
+        wlwin_fill(w, lx - 4 + (ly->locked ? 0 : 6), cy - 8, 8, 2, ink);
+        char n[16];
+        snprintf(n, sizeof(n), "%d", layer_count(a, l));
+        int nw = wlcard_text_w(n);
+        wlwin_text(w, q.x + 54, cy - LM_FONT_H / 2, ly->name, 1, ink, q.w - 54 - nw - 14);
+        wlwin_text(w, q.x + q.w - nw - 8, cy - LM_FONT_H / 2, n, 1, on ? lm_theme.on_colour : lm_theme.text_dim, 0);
+    }
+    struct wlsbar sb = layer_bar(a);
+    wlsbar_paint(w, &sb, a->drag == D_LBAR);
+    for (int i = 0; i < LB_N; i++) {
+        struct rect r = layer_button(a, i);
+        small_button(w, r, names[i], a->drag == D_NONE && in(r, a->px, a->py));
+    }
+}
+
+static bool press_layers(struct app *a, uint32_t time_ms)
+{
+    if (!a->layers || !in(layer_panel(a), a->px, a->py))
+        return false;
+    struct wlsbar sb = layer_bar(a);
+    int top = sb.top, grab = 0, how = wlsbar_press(&sb, a->px, a->py, &top, &grab);
+    if (how) {
+        a->ltop = top;
+        if (how == 1) {
+            a->lgrab = grab;
+            a->drag = D_LBAR;
+        }
+        return true;
+    }
+    for (int r = 0; r < layer_vis(a); r++) {
+        struct rect q = layer_row(a, r);
+        if (!in(q, a->px, a->py))
+            continue;
+        int l = a->doc->nlayer - 1 - layer_top(a) - r;
+        pen_finish(a, false);
+        if (a->px < q.x + 50) {
+            remember(a);
+            if (a->px < q.x + 26)
+                a->doc->layer[l].hidden = !a->doc->layer[l].hidden;
+            else
+                a->doc->layer[l].locked = !a->doc->layer[l].locked;
+            layer_let_go(a);
+        } else {
+            bool dbl = a->lclicked == l && time_ms - a->lclick_ms < (uint32_t)lm_metrics.double_click_ms;
+            a->lclicked = l;
+            a->lclick_ms = dbl ? 0 : time_ms;
+            a->doc->active = l;
+            if (dbl)
+                layer_rename(a, l);
+        }
+        return true;
+    }
+    for (int i = 0; i < LB_N; i++)
+        if (in(layer_button(a, i), a->px, a->py))
+            layer_do(a, i);
+    return true;
+}
+
 /* ---- the canvas ------------------------------------------------------------------------------------------------------------- */
 
 struct view {
@@ -2183,6 +2447,15 @@ static void ic_hand(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlrail_line(w, cx - 8, cy - 1, cx - 5, cy + 4, 2, c);
 }
 
+static void ic_layers(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    for (int i = 2; i >= 0; i--) {
+        int y = cy - 7 + i * 4;
+        wlwin_fill(w, cx - 8, y, 16, 6, bg);
+        wlrail_box(w, cx - 8, y, 16, 6, c);
+    }
+}
+
 static void rails(const struct app *a, struct wlrail L[2])
 {
     static const char *const tool_tips[T_N] = { "Select  V", "Edit nodes  A", "Pen (curves)  P", "Pencil  B", "Line  L", "Rectangle  R", "Ellipse  E",
@@ -2190,9 +2463,9 @@ static void rails(const struct app *a, struct wlrail L[2])
     static void (*const tool_icons[T_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_select, ic_nodes, ic_pen, ic_pencil, ic_line, ic_rect,
                                                                                          ic_ellipse, ic_poly, ic_text, ic_grad, ic_hand };
     static const char *const act_tips[A_N] = { "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Save as  Ctrl+Shift+S", "Export PNG  Ctrl+E", "Undo  Ctrl+Z",
-                                               "Redo  Ctrl+Y", "Help  F1" };
+                                               "Redo  Ctrl+Y", "Layers  Y", "Help  F1" };
     static void (*const act_icons[A_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_saveas,
-                                                                                        wlrail_ic_down, wlrail_ic_undo, wlrail_ic_redo, NULL };
+                                                                                        wlrail_ic_down, wlrail_ic_undo, wlrail_ic_redo, ic_layers, NULL };
     memset(L, 0, 2 * sizeof(*L));
     L[0].y1 = L[1].y1 = canvas_h(a);
     L[1].x = a->win.bw - SIDE;
@@ -2203,9 +2476,9 @@ static void rails(const struct app *a, struct wlrail L[2])
     L[1].n = A_N;
     for (int i = 0; i < A_N; i++)
         L[1].it[i] = (struct wlrail_item){ .tip = act_tips[i], .icon = act_icons[i], .text = i == A_HELP ? "?" : NULL, .show = true,
-                                           .base = i < A_UNDO ? lm_theme.btn_teal : i == A_HELP ? lm_theme.btn_rose : lm_theme.btn_slate,
+                                           .lit = i == A_LAYERS && a->layers, .base = i < A_UNDO ? lm_theme.btn_teal : i == A_HELP ? lm_theme.btn_rose : lm_theme.btn_slate,
                                            .lite = i < A_UNDO ? lm_theme.btn_teal_lit : i == A_HELP ? lm_theme.btn_rose_lit : lm_theme.btn_slate_lit,
-                                           .idle = (i == A_UNDO && !a->nundo) || (i == A_REDO && !a->nredo), .gap = i == A_UNDO, .bottom = i == A_HELP };
+                                           .idle = (i == A_UNDO && !a->nundo) || (i == A_REDO && !a->nredo), .gap = i == A_UNDO || i == A_LAYERS, .bottom = i == A_HELP };
 }
 
 /* ---- the dump and the picture ----------------------------------------------------------------------------------------------- */
@@ -2261,6 +2534,21 @@ static void write_dump(struct app *a)
             struct rect r = al_rect(a, i);
             fprintf(f, "abtn%d %d %d %d %d\n", i, r.x, r.y, r.w, r.h);
         }
+    fprintf(f, "layers %d %d\n", a->doc->nlayer, a->doc->active);
+    for (int l = 0; l < a->doc->nlayer; l++)
+        fprintf(f, "layer%d %d %d %d %s\n", l, a->doc->layer[l].hidden, a->doc->layer[l].locked, layer_count(a, l), a->doc->layer[l].name);
+    for (int i = 0; i < a->doc->n; i++)
+        fprintf(f, "olayer%d %d\n", i, a->doc->obj[i]->layer);
+    if (a->layers) {
+        for (int r = 0; r < layer_vis(a); r++) {
+            struct rect q = layer_row(a, r);
+            fprintf(f, "lrow%d %d %d %d %d\n", a->doc->nlayer - 1 - layer_top(a) - r, q.x, q.y, q.w, q.h);
+        }
+        for (int i = 0; i < LB_N; i++) {
+            struct rect q = layer_button(a, i);
+            fprintf(f, "lbtn%d %d %d %d %d\n", i, q.x, q.y, q.w, q.h);
+        }
+    }
     fprintf(f, "path %s\n", a->path);
     fprintf(f, "msg %s\n", a->msg);
     if (a->prompt != P_NONE) {
@@ -2290,6 +2578,7 @@ static void paint(struct wlwin *w)
     paint_strip(a);
     paint_align(a);
     paint_grad_strip(a);
+    paint_layers(a);
     paint_bar(a);
     struct wlrail L[2];
     rails(a, L);
@@ -2363,6 +2652,13 @@ static void press_canvas(struct app *a, uint32_t time_ms)
     a->click_x = a->px;
     a->click_y = a->py;
     struct vd_pt p = page_point(a, a->px, a->py);
+    bool makes = a->tool == T_PEN || a->tool == T_PENCIL || a->tool == T_LINE || a->tool == T_RECT || a->tool == T_ELLIPSE || a->tool == T_POLY;
+    if (a->tool == T_TEXT && !a->typing) {
+        int i = object_at(a, a->px, a->py);
+        makes = i < 0 || !a->doc->obj[i]->text;
+    }
+    if (makes && !can_draw(a))
+        return;
     switch (a->tool) {
     case T_HAND:
         begin_drag(a, D_PAN);
@@ -2767,7 +3063,7 @@ static void release_canvas(struct app *a)
         double x0 = dx_(a, fmin(a->sx, a->px)), x1 = dx_(a, fmax(a->sx, a->px)), y0 = dy_(a, fmin(a->sy, a->py)), y1 = dy_(a, fmax(a->sy, a->py));
         for (int i = 0; i < a->doc->n; i++) {
             struct vd_box b;
-            if (vd_bounds(a->doc->obj[i], &b) && b.x0 >= x0 && b.x1 <= x1 && b.y0 >= y0 && b.y1 <= y1)
+            if (vd_usable(a->doc, a->doc->obj[i]) && vd_bounds(a->doc->obj[i], &b) && b.x0 >= x0 && b.x1 <= x1 && b.y0 >= y0 && b.y1 <= y1)
                 select_obj(a, i, true);
         }
     } else if (d == D_SHAPE) {
@@ -2798,6 +3094,10 @@ static void action(struct app *a, int i)
     case A_EXPORT: open_prompt(a, P_EXPORT); break;
     case A_UNDO: pen_finish(a, false); step_history(a, false); break;
     case A_REDO: pen_finish(a, false); step_history(a, true); break;
+    case A_LAYERS:
+        a->layers = !a->layers;
+        layer_show(a);
+        break;
     case A_HELP: open_prompt(a, P_HELP); break;
     default: break;
     }
@@ -2939,7 +3239,11 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
         return;
     }
     if (op == LM_WL_POINTER_EVT_AXIS) {
-        if (args[1].u == 0 && on_canvas(a, a->px, a->py))
+        if (args[1].u == 0 && a->layers && in(layer_panel(a), a->px, a->py)) {
+            a->ltop = layer_top(a) + (lm_fixed_to_double(args[2].f) > 0 ? 1 : -1);
+            a->ltop = layer_top(a);
+            w->redraw = true;
+        } else if (args[1].u == 0 && on_canvas(a, a->px, a->py))
             zoom_at(a, lm_fixed_to_double(args[2].f) > 0 ? 1 / 1.2 : 1.2, a->px, a->py);
         else if (args[1].u == 1) {
             a->panx -= lm_fixed_to_double(args[2].f) * 3;
@@ -2957,7 +3261,15 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 w->redraw = true;
             }
         }
+        if (a->drag == D_LBAR) {
+            struct wlsbar sb = layer_bar(a);
+            a->ltop = wlsbar_drag(&sb, a->py, a->lgrab);
+            w->redraw = true;
+            return;
+        }
         motion_canvas(a);
+        if (a->layers)
+            w->redraw = true;
         if (align_strip(a) && a->py > canvas_h(a) - 70)
             w->redraw = true;                       /* (the name of the button under the pointer) */
         return;
@@ -2990,7 +3302,9 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             return;
         }
     }
-    if (button == BTN_LEFT && (press_strip(a) || press_align(a) || press_grad_strip(a))) {
+    if (a->layers && button != BTN_LEFT && in(layer_panel(a), a->px, a->py))
+        return;
+    if (button == BTN_LEFT && (press_layers(a, args[1].u) || press_strip(a) || press_align(a) || press_grad_strip(a))) {
         w->redraw = true;
         return;
     }
@@ -3070,8 +3384,8 @@ static void card_key(struct app *a, uint32_t ks)
         return;
     }
     char *f = a->prompt == P_NEW && a->fsel ? a->field2 : a->field;
-    size_t cap = f == a->field2 ? sizeof(a->field2) : a->prompt == P_NEW ? 6 : sizeof(a->field);
-    if (!file && a->prompt != P_NEW && a->prompt != P_COLOR)
+    size_t cap = f == a->field2 ? sizeof(a->field2) : a->prompt == P_NEW ? 6 : a->prompt == P_LAYER ? VD_LAYER_NAME : sizeof(a->field);
+    if (!file && a->prompt != P_NEW && a->prompt != P_COLOR && a->prompt != P_LAYER)
         return;
     size_t n = strlen(f);
     char txt[8];
@@ -3169,7 +3483,7 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         case 'a':
             set_tool(a, T_SELECT);
             for (int i = 0; i < a->doc->n; i++)
-                a->doc->obj[i]->sel = true;
+                a->doc->obj[i]->sel = vd_usable(a->doc, a->doc->obj[i]);
             break;
         default: break;
         }
@@ -3245,6 +3559,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         set_tool(a, T_TEXT);
     } else if (c == 'd') {
         set_tool(a, T_GRAD);
+    } else if (c == 'y') {
+        action(a, A_LAYERS);
     } else if (c == 'h') {
         set_tool(a, T_HAND);
     } else if (c == '0') {
@@ -3484,6 +3800,40 @@ static int selftest(void)
         vd_obj_free(side);
         vd_obj_free(small);
         vd_obj_free(far_);
+    }
+    /* layers: the order follows them, a hidden one is not painted, the file keeps them */
+    {
+        d = vd_doc_new(40, 40);
+        struct vd_obj *low = vd_rect(0, 0, 20, 20, 0), *high = vd_rect(10, 10, 20, 20, 0), *again = vd_rect(20, 20, 10, 10, 0);
+        low->fill = high->fill = again->fill = 0xff000000u;
+        vd_add(d, low);
+        CHECK(vd_layer_add(d, 1, "Ink & <lines>") && d->active == 1);
+        high->layer = 1;
+        vd_add(d, high);
+        vd_add(d, again);                                   /* layer 0: it goes under `high` */
+        CHECK(d->obj[0] == low && d->obj[1] == again && d->obj[2] == high);
+        d->layer[1].hidden = d->layer[1].locked = true;
+        static uint32_t lp[40 * 40];
+        vd_render(d, lp, 40, 40, 40, 1, 0, 0);
+        CHECK(!(lp[15 * 40 + 28] >> 24) && (lp[5 * 40 + 5] >> 24) == 255 && !vd_usable(d, high) && vd_usable(d, low));
+        s1 = vd_svg_write(d, &n1);
+        r = vd_svg_read(s1, n1, &skipped, err, sizeof(err));
+        CHECK(r && !skipped && r->nlayer == 2 && r->n == 3 && r->obj[2]->layer == 1 && r->layer[1].hidden && r->layer[1].locked && !r->layer[0].hidden);
+        CHECK(!strcmp(r->layer[1].name, "Ink & <lines>"));
+        s2 = vd_svg_write(r, &n2);
+        CHECK(n1 == n2 && !memcmp(s1, s2, n1));
+        free(s1);
+        free(s2);
+        vd_layer_move(r, 1, 0);
+        CHECK(r->obj[0]->layer == 0 && r->layer[0].hidden && r->obj[2]->layer == 1);
+        vd_layer_merge_down(r, 1);
+        CHECK(r->nlayer == 1 && r->n == 3 && r->active == 0);
+        vd_doc_free(r);
+        vd_layer_remove(d, 1);
+        CHECK(d->nlayer == 1 && d->n == 2);
+        vd_layer_remove(d, 0);
+        CHECK(d->nlayer == 1 && d->n == 2);
+        vd_doc_free(d);
     }
     puts("selftest ok");
     return 0;

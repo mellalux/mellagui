@@ -24728,6 +24728,49 @@ class TestDraw(DumpedGame, Base):
         self.click_rect(tuple(int(v) for v in st['abtn10'].split()))                 # cut the upper one out
         self.wait(lambda s: s['state']['objs'] == 1 and s['obj'][0]['nodes'] == '6')
 
+    def test_layers_hide_lock_and_keep_the_order(self):
+        Y, CTRL, A, Z, S = 21, 29, 30, 44, 31
+        path = os.path.join(tmp, 'layers-%d.svg' % int(time.time() * 1000))
+        self.launch('draw', [path])
+        st = self.wait(lambda s: s['state']['objs'] == 0)
+        self.drag(self.at(st, 100, 100), self.at(st, 300, 300))
+        st = self.wait(lambda s: s['state']['objs'] == 1)
+
+        def press(name):
+            self.click_rect(tuple(int(v) for v in self.state()[name].split()))
+
+        ctl.tap(Y)
+        self.wait(lambda s: 'lbtn0' in s)
+        press('lbtn0')                                                              # a new layer on top
+        self.wait(lambda s: s['layers'] == '2 1')
+        self.drag(self.at(st, 100, 100), self.at(st, 200, 200))
+        self.wait(lambda s: s['state']['objs'] == 2 and s['olayer1'] == '1')
+        x, y, w, h = [int(v) for v in self.state()['lrow1'].split()]
+        self.click_rect((x + 8, y + 4, 12, h - 8))                                  # its eye
+        self.wait(lambda s: s['layer1'].startswith('1 0 1 ') and s['state']['selected'] == 0)
+        self.drag(self.at(st, 320, 320), self.at(st, 340, 340))                     # nothing is drawn on a hidden layer
+        ctl.key(CTRL, True)
+        ctl.tap(A)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['state']['objs'] == 2 and s['state']['selected'] == 1)
+        press('lbtn6')                                                              # not to a hidden layer
+        self.wait(lambda s: s['olayer0'] == '0' and 'hidden' in s['msg'])
+        self.click_rect((x + 8, y + 4, 12, h - 8))
+        press('lbtn4')                                                              # the layer goes down
+        self.wait(lambda s: s['layers'] == '2 0' and s['olayer0'] == '0' and s['obj'][0]['box'][2] == 200)
+        ctl.key(CTRL, True)
+        ctl.tap(S)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['state']['unsaved'] == 0)
+        with open(path) as f:
+            self.assertEqual(f.read().count('inkscape:groupmode="layer"'), 2)
+        press('lbtn1')                                                              # delete, and back
+        self.wait(lambda s: s['layers'] == '1 0' and s['state']['objs'] == 1)
+        ctl.key(CTRL, True)
+        ctl.tap(Z)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['layers'].startswith('2 ') and s['state']['objs'] == 2)
+
     def test_the_pen_makes_a_closed_shape(self):
         P = 25
         self.launch('draw', [])

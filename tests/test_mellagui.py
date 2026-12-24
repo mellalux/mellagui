@@ -24694,6 +24694,40 @@ class TestDraw(DumpedGame, Base):
         ctl.key(CTRL, False)
         self.wait(lambda s: s['grad0'].startswith('1 3 '))
 
+    def test_shapes_are_joined_and_cut(self):
+        CTRL, SHIFT, A, U, D, Z = 29, 42, 30, 22, 32, 44
+        self.launch('draw', [])
+        st = self.wait(lambda s: s['state']['objs'] == 0)
+        self.drag(self.at(st, 100, 100), self.at(st, 300, 300))
+        st = self.wait(lambda s: s['state']['objs'] == 1)
+        self.drag(self.at(st, 200, 200), self.at(st, 400, 400))
+        st = self.wait(lambda s: s['state']['objs'] == 2)
+
+        def chord(key):
+            ctl.key(CTRL, True)
+            ctl.key(SHIFT, True)
+            ctl.tap(key)
+            ctl.key(SHIFT, False)
+            ctl.key(CTRL, False)
+
+        ctl.key(CTRL, True)
+        ctl.tap(A)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['state']['selected'] == 2)
+        chord(U)
+        st = self.wait(lambda s: s['state']['objs'] == 1 and s['obj'][0]['nodes'] == '8')
+        self.near(st['obj'][0]['box'], (100, 100, 400, 400))
+        ctl.key(CTRL, True)
+        ctl.tap(Z)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['state']['objs'] == 2)
+        ctl.key(CTRL, True)
+        ctl.tap(A)
+        ctl.key(CTRL, False)
+        st = self.wait(lambda s: s['state']['selected'] == 2 and 'abtn10' in s)
+        self.click_rect(tuple(int(v) for v in st['abtn10'].split()))                 # cut the upper one out
+        self.wait(lambda s: s['state']['objs'] == 1 and s['obj'][0]['nodes'] == '6')
+
     def test_the_pen_makes_a_closed_shape(self):
         P = 25
         self.launch('draw', [])

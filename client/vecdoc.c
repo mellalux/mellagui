@@ -1,5 +1,6 @@
 /* vecdoc.c - see vecdoc.h */
 #include "vecdoc.h"
+#include "vectext.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -38,13 +39,21 @@ struct vd_obj *vd_obj_new(void)
     return o;
 }
 
+void vd_clear_path(struct vd_obj *o)
+{
+    for (int i = 0; i < o->nsub; i++)
+        free(o->sub[i].node);
+    free(o->sub);
+    o->sub = NULL;
+    o->nsub = 0;
+}
+
 void vd_obj_free(struct vd_obj *o)
 {
     if (!o)
         return;
-    for (int i = 0; i < o->nsub; i++)
-        free(o->sub[i].node);
-    free(o->sub);
+    vd_clear_path(o);
+    free(o->text);
     free(o);
 }
 
@@ -54,8 +63,17 @@ struct vd_obj *vd_obj_copy(const struct vd_obj *o)
     if (!c)
         return NULL;
     *c = *o;
+    if (o->text) {
+        c->text = malloc(sizeof(*c->text));
+        if (!c->text) {
+            free(c);
+            return NULL;
+        }
+        *c->text = *o->text;
+    }
     c->sub = o->nsub ? calloc((size_t)o->nsub, sizeof(*c->sub)) : NULL;
     if (o->nsub && !c->sub) {
+        free(c->text);
         free(c);
         return NULL;
     }
@@ -459,8 +477,16 @@ static void flatten(const struct vd_sub *s, double scale, double ox, double oy, 
         out->n--;
 }
 
+static struct vd_mat mul(struct vd_mat m, struct vd_mat n)       /* n first, then m */
+{
+    return (struct vd_mat){ m.a * n.a + m.c * n.b, m.b * n.a + m.d * n.b, m.a * n.c + m.c * n.d, m.b * n.c + m.d * n.d,
+                            m.a * n.e + m.c * n.f + m.e, m.b * n.e + m.d * n.f + m.f };
+}
+
 void vd_transform(struct vd_obj *o, struct vd_mat m)
 {
+    if (o->text)
+        o->text->m = mul(m, o->text->m);
     for (int i = 0; i < o->nsub; i++)
         for (int j = 0; j < o->sub[i].n; j++) {
             struct vd_node *n = &o->sub[i].node[j];
@@ -492,6 +518,10 @@ bool vd_bounds(const struct vd_obj *o, struct vd_box *b)
 
 bool vd_hit(const struct vd_obj *o, double x, double y, double tol)
 {
+    if (o->text) {                                      /* the space between two letters is the text too */
+        struct vd_box b;
+        return vd_bounds(o, &b) && x >= b.x0 - tol && x <= b.x1 + tol && y >= b.y0 - tol && y <= b.y1 + tol;
+    }
     struct poly p = { 0 };
     int wind = 0, cross = 0;
     double near = 1e18, reach = tol + (o->stroke >> 24 ? o->width / 2 : 0);
@@ -946,6 +976,15 @@ static void add_paint(struct str *s, const char *what, uint32_t c)
     }
 }
 
+static void add_escaped(struct str *s, const char *t)
+{
+    for (; *t; t++)
+        if (*t == '&' || *t == '<' || *t == '>' || *t == '"' || (unsigned char)*t < 32)
+            add(s, "&#%d;", (unsigned char)*t);
+        else
+            add(s, "%c", *t);
+}
+
 static void add_obj(struct str *s, const struct vd_obj *o)
 {
     char a[32];
@@ -979,6 +1018,16 @@ static void add_obj(struct str *s, const struct vd_obj *o)
         add(s, " fill-rule=\"evenodd\"");
     if (o->opacity < 1)
         add(s, " opacity=\"%s\"", num(o->opacity, a));
+    if (o->text) {
+        const struct vd_text *t = o->text;
+        add(s, " data-text=\"");
+        add_escaped(s, t->s);
+        add(s, "\" data-font=\"");
+        add_escaped(s, t->family);
+        add(s, "\" data-size=\"%s\"", num(t->size, a));
+        add(s, " data-style=\"%s%s\" data-align=\"%d\"", t->bold ? "b" : "", t->italic ? "i" : "", t->align);
+        add(s, " data-matrix=\"%.9g %.9g %.9g %.9g %.9g %.9g\"", t->m.a, t->m.b, t->m.c, t->m.d, t->m.e, t->m.f);
+    }
     add(s, "/>\n");
 }
 
@@ -1189,12 +1238,6 @@ static double length(const char *s, double ref)
     if (!strncmp(end, "pc", 2))
         return v * 16;
     return v;
-}
-
-static struct vd_mat mul(struct vd_mat m, struct vd_mat n)       /* n first, then m */
-{
-    return (struct vd_mat){ m.a * n.a + m.c * n.b, m.b * n.a + m.d * n.b, m.a * n.c + m.c * n.d, m.b * n.c + m.d * n.d,
-                            m.a * n.e + m.c * n.f + m.e, m.b * n.e + m.d * n.f + m.f };
 }
 
 static bool next_num(const char **p, double *v)
@@ -1429,6 +1472,74 @@ static void path_data(struct vd_obj *o, const char *d)
         }
 }
 
+/* &amp; &#10; and their kind; control characters other than the line's end are dropped. */
+static void unescape(const char *in, char *out, size_t cap)
+{
+    static const struct { const char *n; char c; } E[] = { { "&amp;", '&' }, { "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&apos;", '\'' } };
+    size_t k = 0;
+    while (*in && k + 5 < cap) {
+        if (*in == '&' && in[1] == '#') {
+            char *end;
+            unsigned long cp = in[2] == 'x' ? strtoul(in + 3, &end, 16) : strtoul(in + 2, &end, 10);
+            if (*end == ';' && cp < 0x110000) {
+                if (cp == 10 || cp >= 32) {
+                    if (cp < 0x80) {
+                        out[k++] = (char)cp;
+                    } else if (cp < 0x800) {
+                        out[k++] = (char)(0xc0 | cp >> 6);
+                        out[k++] = (char)(0x80 | (cp & 63));
+                    } else if (cp < 0x10000) {
+                        out[k++] = (char)(0xe0 | cp >> 12);
+                        out[k++] = (char)(0x80 | (cp >> 6 & 63));
+                        out[k++] = (char)(0x80 | (cp & 63));
+                    } else {
+                        out[k++] = (char)(0xf0 | cp >> 18);
+                        out[k++] = (char)(0x80 | (cp >> 12 & 63));
+                        out[k++] = (char)(0x80 | (cp >> 6 & 63));
+                        out[k++] = (char)(0x80 | (cp & 63));
+                    }
+                }
+                in = end + 1;
+                continue;
+            }
+        }
+        size_t i = 0;
+        while (i < sizeof(E) / sizeof(E[0]) && strncmp(in, E[i].n, strlen(E[i].n)))
+            i++;
+        if (*in == '&' && i < sizeof(E) / sizeof(E[0])) {
+            out[k++] = E[i].c;
+            in += strlen(E[i].n);
+        } else {
+            out[k++] = *in++;
+        }
+    }
+    out[k] = 0;
+}
+
+/* Our own text objects say what they were made from: kept, so that they can be typed into again (the outlines are in `d`). */
+static void text_attrs(const struct tag *t, struct vd_obj *o)
+{
+    const char *s = tget(t, "data-text"), *mx = tget(t, "data-matrix");
+    struct vd_text *x = s ? calloc(1, sizeof(*x)) : NULL;
+    if (!x)
+        return;
+    unescape(s, x->s, sizeof(x->s));
+    unescape(tget(t, "data-font") ? tget(t, "data-font") : "", x->family, sizeof(x->family));
+    x->size = fmin(fmax(length(tget(t, "data-size"), 100), 1), 2000);
+    const char *st = tget(t, "data-style");
+    x->bold = st && strchr(st, 'b');
+    x->italic = st && strchr(st, 'i');
+    x->align = (int)fmin(fmax(length(tget(t, "data-align"), 2), 0), 2);
+    x->m = (struct vd_mat){ 1, 0, 0, 1, 0, 0 };
+    double v[6];
+    int n = 0;
+    while (mx && n < 6 && next_num(&mx, &v[n]))
+        n++;
+    if (n == 6)
+        x->m = (struct vd_mat){ v[0], v[1], v[2], v[3], v[4], v[5] };
+    o->text = x;
+}
+
 static double clamp01(double v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
 static void style_apply(const struct tag *t, struct state *st, int *skipped)
@@ -1536,7 +1647,64 @@ static void shape(struct vd_doc *d, const struct tag *t, const struct state *st,
             s->closed = !strcmp(n, "polygon");
         }
     }
+    if (o && !strcmp(n, "path"))
+        text_attrs(t, o);
     add_shape(d, t, st, skipped, o);
+}
+
+/* A <text> of another program: its characters (tags inside are dropped, blanks run together), set in a font we have. */
+static const char *foreign_text(struct vd_doc *d, const struct tag *t, const struct state *st, int *skipped, const char *p, const char *end)
+{
+    char raw[VD_TEXT_MAX], v[128];
+    size_t k = 0;
+    int depth = 1;
+    while (p < end && depth) {
+        if (*p == '<') {
+            const char *q = memchr(p, '>', (size_t)(end - p));
+            if (!q)
+                return end;
+            if (p[1] == '/')
+                depth--;
+            else if (p[1] != '!' && q[-1] != '/')
+                depth++;
+            p = q + 1;
+            continue;
+        }
+        bool blank = isspace((unsigned char)*p);
+        if (k + 1 < sizeof(raw) && !(blank && (!k || raw[k - 1] == ' ')))
+            raw[k++] = blank ? ' ' : *p;
+        p++;
+    }
+    while (k && raw[k - 1] == ' ')
+        k--;
+    raw[k] = 0;
+    struct vd_obj *o = vd_obj_new();
+    struct vd_text *x = o ? calloc(1, sizeof(*x)) : NULL;
+    if (!x || !k) {
+        free(x);
+        vd_obj_free(o);
+        return p;
+    }
+    o->text = x;
+    unescape(raw, x->s, sizeof(x->s));
+    x->size = prop(t, "font-size", v, sizeof(v)) ? fmin(fmax(length(v, 16), 1), 2000) : 16;
+    if (prop(t, "font-family", v, sizeof(v))) {
+        char *f = v;
+        while (*f == ' ' || *f == '\'' || *f == '"')
+            f++;
+        f[strcspn(f, ",'\"")] = 0;
+        snprintf(x->family, sizeof(x->family), "%.63s", f);
+    }
+    x->bold = prop(t, "font-weight", v, sizeof(v)) && (strstr(v, "bold") || atoi(v) >= 600);
+    x->italic = prop(t, "font-style", v, sizeof(v)) && (strstr(v, "italic") || strstr(v, "oblique"));
+    if (prop(t, "text-anchor", v, sizeof(v)))
+        x->align = strstr(v, "middle") ? 1 : strstr(v, "end") ? 2 : 0;
+    x->m = (struct vd_mat){ 1, 0, 0, 1, length(tget(t, "x"), d->w), length(tget(t, "y"), d->h) };
+    if (vt_build(o))
+        add_shape(d, t, st, skipped, o);
+    else
+        vd_obj_free(o);
+    return p;
 }
 
 struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err, size_t errsz)
@@ -1617,6 +1785,16 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
             }
             if (!t->self)
                 hide = 1;
+            continue;
+        }
+        if (!strcmp(n, "text") && !t->self) {
+            struct state one = st[depth];
+            style_apply(t, &one, skipped);
+            if (!one.hidden)
+                p = foreign_text(d, t, &one, skipped, p, end);
+            else
+                hide = 1;
+            (*skipped)++;                                       /* the font and the spacing are ours: not the same file any more */
             continue;
         }
         /* everything else is not drawn and not kept */

@@ -31,7 +31,23 @@ struct vd_sub {
     bool closed;
 };
 
+/* 2 x 3 affine: x' = a x + c y + e, y' = b x + d y + f */
+struct vd_mat { double a, b, c, d, e, f; };
+
+#define VD_TEXT_MAX 4000
+
+/* What a text object was made from. Its sub-paths are the letters' outlines, built again from this by vt_build (vectext.h). */
+struct vd_text {
+    char s[VD_TEXT_MAX];                    /* UTF-8, lines end with \n */
+    char family[64];
+    double size;                            /* pixels, before `m` */
+    bool bold, italic;
+    int align;                              /* 0 left, 1 centred, 2 right */
+    struct vd_mat m;                        /* from the text's own place (the first baseline's start is 0, 0) to the page */
+};
+
 struct vd_obj {
+    struct vd_text *text;                   /* NULL: a plain path */
     struct vd_sub *sub;
     int nsub;
     uint32_t fill, stroke;
@@ -53,9 +69,6 @@ struct vd_doc {
 
 struct vd_box { double x0, y0, x1, y1; };
 
-/* 2 x 3 affine: x' = a x + c y + e, y' = b x + d y + f */
-struct vd_mat { double a, b, c, d, e, f; };
-
 struct vd_doc *vd_doc_new(int w, int h);
 struct vd_doc *vd_doc_copy(const struct vd_doc *d);
 void vd_doc_free(struct vd_doc *d);
@@ -63,6 +76,7 @@ void vd_doc_free(struct vd_doc *d);
 struct vd_obj *vd_obj_new(void);            /* no sub-paths, black stroke of 2, no fill, opaque */
 struct vd_obj *vd_obj_copy(const struct vd_obj *o);
 void vd_obj_free(struct vd_obj *o);
+void vd_clear_path(struct vd_obj *o);                /* the sub-paths go, the rest stays */
 bool vd_add(struct vd_doc *d, struct vd_obj *o);        /* on top; takes the object (freed when it does not fit) */
 void vd_remove(struct vd_doc *d, int i);
 

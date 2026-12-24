@@ -47,4 +47,13 @@ int lm_ttf_advance(const struct lm_ttf *f, int glyph);
 bool lm_ttf_render(struct lm_ttf *f, int glyph, double sx, double sy, double ox, double baseline,
                    uint8_t *out, int w, int h);
 
+/* The glyph's outline in font units (y up): a contour is one `move` and then lines and quadratic curves, and is closed. False when it has none. */
+struct lm_ttf_path {
+    void (*move)(void *arg, double x, double y);
+    void (*line)(void *arg, double x, double y);
+    void (*quad)(void *arg, double cx, double cy, double x, double y);
+    void *arg;
+};
+bool lm_ttf_outline(struct lm_ttf *f, int glyph, const struct lm_ttf_path *to);
+
 #endif

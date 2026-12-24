@@ -5774,6 +5774,11 @@ static void cmd_edit(struct app *a)
         snprintf(path, sizeof(path), "%s", local);
         msg(a, "Editing a copy of %s: it is not sent back, copy it over with F5", e->name);
     }
+    if (ext_is(e->name, "svg")) {                                       /* a vector drawing stays one: the drawing program */
+        if (!launch("mellagui-draw", path, workdir(a), err, sizeof(err)))
+            msg(a, "%s", err);
+        return;
+    }
     if (is_picture_name(e->name)) {                                     /* a picture: the picture editor (Enter still opens the viewer) */
         if (!launch("mellagui-paint", path, workdir(a), err, sizeof(err)))
             msg(a, "%s", err);
@@ -9582,7 +9587,7 @@ static void paint_help(struct wlwin *w)
         "Drag              a frame around files (start beside the names; Ctrl adds)",
         "F2                rename the file under the cursor",
         "F3 / Ctrl+Q       preview of the file under the cursor in the other pane",
-        "F4                edit a text file",
+        "F4                edit a text file, a picture or a drawing (SVG)",
         "F5 / F6           copy / move to the other pane's folder (the name is editable)",
         "F7                new folder",
         "F8 / Delete       move to the trash (asks first); Shift+F8: delete for good",
@@ -10558,6 +10563,8 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                                   e->dir ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress..." :
                                   lm_video_name(e->name) && !is_net(cur(a)->cwd) ?
                                            "Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nShare (H.264)..." :
+                                  ext_is(e->name, "svg") ?
+                                           "Open\nEdit in Draw\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress..." :
                                            "Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...");
                 } else if (in_list) {
                     a->menu_kind = 2;                                   /* (Undo / Redo last: "~" greys out what there is not) */

@@ -30,6 +30,7 @@
 #include "wlcard.h"
 #include "wlclip.h"
 #include "wlpicker.h"
+#include "wlhelp.h"
 #include "wlrail.h"
 #include "wlsbar.h"
 #include "wltext.h"
@@ -53,7 +54,7 @@ enum { A_NEW, A_OPEN, A_SAVE, A_SAVEAS, A_EXPORT, A_UNDO, A_REDO, A_LAYERS, A_HE
 enum prompt { P_NONE, P_NEW, P_OPEN, P_SAVEAS, P_EXPORT, P_OVERWRITE, P_COLOR, P_DISCARD, P_HELP, P_FONT, P_LAYER };
 enum drag { D_NONE, D_PAN, D_MOVE, D_SCALE, D_ROTATE, D_BAND, D_NODE, D_HANDLE, D_SHAPE, D_PENCIL, D_PEN, D_GLINE, D_GHANDLE, D_STOP, D_LBAR };
 enum pending { AF_NONE, AF_NEW, AF_OPEN, AF_QUIT };
-enum { OP_FILL_NONE, OP_STROKE_NONE, OP_FILL_HEX, OP_STROKE_HEX, OP_THIN, OP_THICK, OP_LESS, OP_MORE, OP_ROUND, OP_SNAP, OP_FIT, OP_N };
+enum { OP_FILL_NONE, OP_STROKE_NONE, OP_FILL_HEX, OP_STROKE_HEX, OP_THIN, OP_THICK, OP_LESS, OP_MORE, OP_ROUND, OP_SNAP, OP_FIT, OP_DASH, OP_N };
 /* the layers panel's buttons */
 enum { LB_NEW, LB_DELETE, LB_RENAME, LB_UP, LB_DOWN, LB_MERGE, LB_MOVE, LB_N };
 #define LAYER_W 232
@@ -61,7 +62,7 @@ enum { LB_NEW, LB_DELETE, LB_RENAME, LB_UP, LB_DOWN, LB_MERGE, LB_MOVE, LB_N };
 /* the strip over the picture for text */
 enum { TB_FONT, TB_SMALLER, TB_SIZE, TB_BIGGER, TB_BOLD, TB_ITALIC, TB_ALIGN, TB_N };
 /* the strip over the picture for gradients */
-enum { GB_FLAT, GB_LINEAR, GB_RADIAL, GB_RAMP, GB_ADD, GB_LESS, GB_REVERSE, GB_N };
+enum { GB_FLAT, GB_LINEAR, GB_RADIAL, GB_RAMP, GB_ADD, GB_LESS, GB_REVERSE, GB_TARGET, GB_N };
 /* the strip under the picture for lining the selection up */
 enum { AL_LEFT, AL_CENTRE, AL_RIGHT, AL_TOP, AL_MIDDLE, AL_BOTTOM, AL_ACROSS, AL_DOWN, AL_PAGE, AL_UNION, AL_SUBTRACT, AL_INTERSECT, AL_EXCLUDE, AL_N };
 
@@ -70,6 +71,140 @@ static const uint32_t PALETTE[] = {
     0x0ca678, 0x1098ad, 0x1c7ed6, 0x4263eb, 0x7048e8, 0xae3ec9, 0xd6336c, 0x8b5a2b, 0xffd8a8, 0xa5d8ff,
 };
 #define NPAL ((int)(sizeof(PALETTE) / sizeof(PALETTE[0])))
+
+/* ---- the help --------------------------------------------------------------------------------------------------------------- */
+
+static const char *const HP_WELCOME[] = {
+    "Draw makes vector drawings: everything you draw stays a shape that can be moved, resized and reshaped at any time, and stays sharp at any size.",
+    "Drawings are saved as SVG files, and can be exported as PNG pictures.",
+    "# The window",
+    "|Left rail|The tools",
+    "|Right rail|New, open, save, export, undo, redo, layers, help",
+    "|Bottom bar|Colours, line width, opacity, the kind of line, the grid and the zoom",
+    "# Looking around",
+    "|Wheel|Zoom in and out around the pointer",
+    "|Middle button, Space|Drag to move the view (also the Hand tool, H)",
+    "|0  1|Fit the page; show it at 100 %",
+    "|+  -|Zoom in and out",
+    "|#|Snap to the grid (the Grid button)",
+};
+static const char *const HP_SHAPES[] = {
+    "Choose a tool and drag on the page.",
+    "|R|Rectangle. Shift: a square; Ctrl: from the middle",
+    "|E|Ellipse. Shift: a circle; Ctrl: from the middle",
+    "|L|Line. Shift: steps of 45 degrees",
+    "|G|Polygon or star, dragged from the middle. Shift: a point straight up",
+    "|[  ]|Fewer or more corners",
+    "|*|Star or polygon",
+    "|B|Pencil: draw freely, the line is smoothed. End where you began to close it.",
+    "# The pen (P)",
+    "- Click for a corner, or drag to pull out a curve.",
+    "- Click the first point to close the shape.",
+    "- Enter or a double click ends an open line.",
+    "- Backspace takes the last point back, Esc gives the shape up.",
+};
+static const char *const HP_SELECT[] = {
+    "# The Select tool (V)",
+    "- Click an object to select it; Shift adds or takes away.",
+    "- Drag from an empty place to select everything inside the frame.",
+    "- Drag an object to move it (Shift: straight across or down).",
+    "- Drag a square handle to resize (Shift: keep the proportions, Ctrl: from the middle).",
+    "- Drag the round handle above to turn (Shift: steps of 15 degrees).",
+    "|Arrows|Move by one pixel (Shift: ten)",
+    "|Ctrl+A|Select everything",
+    "|Ctrl+C  X  V|Copy, cut, paste",
+    "|Ctrl+D|Double",
+    "|Delete|Remove",
+    "|Esc|Drop the selection",
+    "|Right click|A menu for the object under the pointer",
+};
+static const char *const HP_NODES[] = {
+    "Every shape is made of nodes joined by straight or curved pieces. The node tool (A) changes them.",
+    "- Drag a node to move it.",
+    "- Drag the round handles to bend the curve. Ctrl moves one handle on its own.",
+    "- Double click a node to make it a corner, or smooth again.",
+    "- Double click the outline of a selected object to add a node.",
+    "- Delete removes the chosen node.",
+    "A text must first be made into a path: Ctrl+Shift+P.",
+};
+static const char *const HP_TEXT[] = {
+    "With the Text tool (T) click a place and type. Click a text to change it (a double click with the Select tool does the same).",
+    "|Enter|A new line",
+    "|Esc|Done",
+    "|Ctrl+V|Paste",
+    "The strip over the page sets the font, the size, bold, italic and the alignment. It also works on a selected text.",
+    "|Ctrl+Shift+P|Turn a text into a path: its nodes can then be moved, its letters no longer typed.",
+};
+static const char *const HP_COLOURS[] = {
+    "# Colours",
+    "- Left click a colour to fill, right click to stroke (the outline).",
+    "- The x beside Fill removes the fill; a right click on Stroke removes the stroke.",
+    "- Click Fill or Stroke (or press F or S) to type a colour: #rrggbb, or #rrggbbaa to see through.",
+    "|X|Swap fill and stroke",
+    "# The line",
+    "- - and + change the width, and the opacity of the whole object.",
+    "- Round or Sharp: the ends and corners of the line.",
+    "- The line button goes through Solid, Dashed, Dotted and Dash-dot.",
+    "With nothing selected, these set what you draw next.",
+};
+static const char *const HP_GRADIENTS[] = {
+    "The Gradient tool (D) paints a run of colours.",
+    "- Drag over an object: a linear gradient runs along the drag; a radial one from where you began outwards.",
+    "- Hold Shift while dragging the line for steps of 45 degrees.",
+    "- Drag the handles to change it.",
+    "# The strip over the page",
+    "|Flat  Linear  Radial|The kind of fill",
+    "|The colour ramp|Click to add a colour, drag one to move it. Then choose its colour in the palette.",
+    "|+  -|Add or remove a colour",
+    "|Reverse|Turn the colours round",
+    "|Fill / Stroke|Which of the two gets the gradient",
+    "A flat colour chosen with another tool takes the gradient away.",
+};
+static const char *const HP_ARRANGE[] = {
+    "# Order and groups",
+    "|PgUp  PgDn|One step up or down (within the layer)",
+    "|Home  End|To the front, to the back",
+    "|Ctrl+G  Ctrl+U|Group, ungroup",
+    "# Lining up",
+    "With something selected, the strip below the page lines up edges and centres, and spaces three or more evenly. One object, or the Page button, goes by the page.",
+    "|Ctrl+Shift+L C R|Left edges, centres, right edges",
+    "|Ctrl+Shift+T M B|Tops, middles, bottoms",
+    "|Ctrl+Shift+H V|Space out across, down",
+    "# Joining and cutting (two or more shapes)",
+    "|Ctrl+Shift+U|Join into one",
+    "|Ctrl+Shift+D|Cut the upper ones out of the lowest",
+    "|Ctrl+Shift+I|Keep what they share",
+    "|Ctrl+Shift+X|Cut out what they share",
+};
+static const char *const HP_LAYERS[] = {
+    "Y, or the layers button, shows the layers. The top of the list is on top of the drawing.",
+    "- Click a name to draw on that layer. Selecting an object chooses its layer.",
+    "- The eye hides a layer; the lock keeps it from being changed.",
+    "- A double click on a name, or Rename, names it.",
+    "|New  Delete|A layer above the chosen one; remove it with its objects",
+    "|Up  Down|Move the layer",
+    "|Merge|Put it together with the layer below",
+    "|Move selection here|Bring the selected objects to this layer",
+    "Hidden layers are not in the exported picture.",
+};
+static const char *const HP_FILES[] = {
+    "|Ctrl+N|A new drawing: its size in pixels",
+    "|Ctrl+O|Open an SVG or SVGZ file",
+    "|Ctrl+S|Save (Shift: under a new name). A name ending in .svgz is compressed.",
+    "|Ctrl+E|Export a PNG picture",
+    "|Ctrl+Z  Ctrl+Y|Undo, redo",
+    "|Ctrl+Q|Close the window",
+    "In Files, Edit (F4) on an SVG file opens it here.",
+    "A file from another program may hold things Draw cannot keep (pictures, patterns, filters). Then Save asks for a new name, so the original is not lost.",
+};
+
+static const struct wlhelp_page HELP[] = {
+    { "Welcome", HP_WELCOME, WLHELP_N(HP_WELCOME) },        { "Drawing shapes", HP_SHAPES, WLHELP_N(HP_SHAPES) },   { "Selecting", HP_SELECT, WLHELP_N(HP_SELECT) },
+    { "Nodes and curves", HP_NODES, WLHELP_N(HP_NODES) }, { "Text", HP_TEXT, WLHELP_N(HP_TEXT) },               { "Colours and lines", HP_COLOURS, WLHELP_N(HP_COLOURS) },
+    { "Gradients", HP_GRADIENTS, WLHELP_N(HP_GRADIENTS) },    { "Arranging", HP_ARRANGE, WLHELP_N(HP_ARRANGE) },       { "Layers", HP_LAYERS, WLHELP_N(HP_LAYERS) },
+    { "Files", HP_FILES, WLHELP_N(HP_FILES) },
+};
+#define HELP_PAGES ((int)(sizeof(HELP) / sizeof(HELP[0])))
 
 struct app {
     struct wlwin win;
@@ -119,8 +254,11 @@ struct app {
     uint32_t tfill;
     bool to_page;                           /* line up with the page, not with the selection */
     int ftop, fgrab;
+    bool gstroke;                           /* the gradient tool works on the stroke */
+    int dash;                               /* the kind of line of new objects (DASHES) */
     int gtype, stop;                        /* what a drag on a flat object makes; the stop held in the ramp */                        /* the font card: the first family shown, the scroll bar's hold (-1: none) */
     bool space;
+    struct wlhelp help;
     bool layers;                            /* the panel is open */
     int ltop, lgrab, rename;                /* its first row (0 = the top layer), the scroll bar's hold, the layer being renamed */
     int lclicked;                           /* the layer whose name was pressed last (a double click renames) */
@@ -802,32 +940,37 @@ static void line_up(struct app *a, int how)
 
 /* ---- gradients -------------------------------------------------------------------------------------------------------------- */
 
-/* The topmost selected object with a gradient, -1 none. */
+/* The gradient the tool works on: the fill's or the stroke's. */
+static struct vd_grad *gradof(const struct app *a, struct vd_obj *o) { return a->gstroke ? &o->sgrad : &o->grad; }
+
+/* The topmost selected object with such a gradient, -1 none. */
 static int graded(const struct app *a)
 {
     for (int i = a->doc->n - 1; i >= 0; i--)
-        if (a->doc->obj[i]->sel && a->doc->obj[i]->grad.type)
+        if (a->doc->obj[i]->sel && gradof(a, a->doc->obj[i])->type)
             return i;
     return -1;
 }
 
 /* A gradient across the object's box, from its flat colour to white. */
-static void grad_start(struct vd_obj *o, int type)
+static void grad_start(const struct app *a, struct vd_obj *o, int type)
 {
+    struct vd_grad *g = gradof(a, o);
     struct vd_box b;
     if (!vd_bounds(o, &b))
         return;
     double w = fmax(b.x1 - b.x0, 1), h = fmax(b.y1 - b.y0, 1), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
-    if (!o->grad.type) {
-        uint32_t c = o->fill >> 24 ? o->fill : o->stroke >> 24 ? o->stroke : 0xff1c7ed6u;
-        o->grad.n = 2;
-        o->grad.stop[0].at = 0;
-        o->grad.stop[0].c = c;
-        o->grad.stop[1].at = 1;
-        o->grad.stop[1].c = (c & 0xffffff) == 0xffffff ? 0xff000000u : 0xffffffffu;
+    if (!g->type) {
+        uint32_t own = a->gstroke ? o->stroke : o->fill, other = a->gstroke ? o->fill : o->stroke;
+        uint32_t c = own >> 24 ? own : other >> 24 ? other : 0xff1c7ed6u;
+        g->n = 2;
+        g->stop[0].at = 0;
+        g->stop[0].c = c;
+        g->stop[1].at = 1;
+        g->stop[1].c = (c & 0xffffff) == 0xffffff ? 0xff000000u : 0xffffffffu;
     }
-    o->grad.type = type;
-    o->grad.m = type == VD_RADIAL ? (struct vd_mat){ w / 2, 0, 0, h / 2, cx, cy } : (struct vd_mat){ w, 0, 0, w, b.x0, cy };
+    g->type = type;
+    g->m = type == VD_RADIAL ? (struct vd_mat){ w / 2, 0, 0, h / 2, cx, cy } : (struct vd_mat){ w, 0, 0, w, b.x0, cy };
 }
 
 static void grad_kind(struct app *a, int type)
@@ -841,13 +984,13 @@ static void grad_kind(struct app *a, int type)
     remember(a);
     for (int i = 0; i < a->doc->n; i++) {
         struct vd_obj *o = a->doc->obj[i];
-        if (!o->sel || o->grad.type == type)
+        if (!o->sel || gradof(a, o)->type == type)
             continue;
         if (type) {
-            grad_start(o, type);
+            grad_start(a, o, type);
         } else {
-            o->fill = vd_grad_colour(&o->grad, 0);
-            o->grad.type = VD_FLAT;
+            *(a->gstroke ? &o->stroke : &o->fill) = vd_grad_colour(gradof(a, o), 0);
+            gradof(a, o)->type = VD_FLAT;
         }
     }
     a->stop = 0;
@@ -860,10 +1003,10 @@ static void grad_share(struct app *a, const struct vd_grad *g)
     struct vd_grad from = *g;
     for (int i = 0; i < a->doc->n; i++) {
         struct vd_obj *o = a->doc->obj[i];
-        if (!o->sel || !o->grad.type)
+        if (!o->sel || !gradof(a, o)->type)
             continue;
-        o->grad.n = from.n;
-        memcpy(o->grad.stop, from.stop, sizeof(from.stop));
+        gradof(a, o)->n = from.n;
+        memcpy(gradof(a, o)->stop, from.stop, sizeof(from.stop));
     }
     a->win.redraw = true;
 }
@@ -873,7 +1016,7 @@ static void stop_add(struct app *a, double at)
     int i = graded(a);
     if (i < 0)
         return;
-    struct vd_grad g = a->doc->obj[i]->grad;
+    struct vd_grad g = gradof(a, a->doc->obj[i])[0];
     if (g.n >= VD_STOPS) {
         say(a, "No room for more colours");
         return;
@@ -897,7 +1040,7 @@ static void stop_more(struct app *a)
     int i = graded(a);
     if (i < 0)
         return;
-    const struct vd_grad *g = &a->doc->obj[i]->grad;
+    const struct vd_grad *g = &gradof(a, a->doc->obj[i])[0];
     int k = LM_CLAMP(a->stop, 0, g->n - 1);
     double right = (k + 1 < g->n ? g->stop[k + 1].at : 1) - g->stop[k].at, left = g->stop[k].at - (k ? g->stop[k - 1].at : 0);
     stop_add(a, right >= left ? g->stop[k].at + right / 2 : g->stop[k].at - left / 2);
@@ -906,11 +1049,11 @@ static void stop_more(struct app *a)
 static void stop_less(struct app *a)
 {
     int i = graded(a);
-    if (i < 0 || a->doc->obj[i]->grad.n <= 2) {
+    if (i < 0 || gradof(a, a->doc->obj[i])[0].n <= 2) {
         say(a, "A gradient has two colours at least");
         return;
     }
-    struct vd_grad g = a->doc->obj[i]->grad;
+    struct vd_grad g = gradof(a, a->doc->obj[i])[0];
     int k = LM_CLAMP(a->stop, 0, g.n - 1);
     memmove(g.stop + k, g.stop + k + 1, (size_t)(g.n - k - 1) * sizeof(g.stop[0]));
     g.n--;
@@ -924,10 +1067,10 @@ static void grad_reverse(struct app *a)
     int i = graded(a);
     if (i < 0)
         return;
-    struct vd_grad g = a->doc->obj[i]->grad;
+    struct vd_grad g = gradof(a, a->doc->obj[i])[0];
     for (int k = 0; k < g.n; k++) {
-        g.stop[k].at = 1 - a->doc->obj[i]->grad.stop[g.n - 1 - k].at;
-        g.stop[k].c = a->doc->obj[i]->grad.stop[g.n - 1 - k].c;
+        g.stop[k].at = 1 - gradof(a, a->doc->obj[i])[0].stop[g.n - 1 - k].at;
+        g.stop[k].c = gradof(a, a->doc->obj[i])[0].stop[g.n - 1 - k].c;
     }
     remember(a);
     grad_share(a, &g);
@@ -940,12 +1083,12 @@ static int grad_handles(const struct app *a, double *x, double *y)
     int i = graded(a);
     if (a->tool != T_GRAD || i < 0)
         return 0;
-    const struct vd_mat *m = &a->doc->obj[i]->grad.m;
+    const struct vd_mat *m = &gradof(a, a->doc->obj[i])[0].m;
     x[0] = wx(a, m->e);
     y[0] = wy(a, m->f);
     x[1] = wx(a, m->e + m->a);
     y[1] = wy(a, m->f + m->b);
-    if (a->doc->obj[i]->grad.type != VD_RADIAL)
+    if (gradof(a, a->doc->obj[i])[0].type != VD_RADIAL)
         return 2;
     x[2] = wx(a, m->e + m->c);
     y[2] = wy(a, m->f + m->d);
@@ -987,14 +1130,50 @@ static void combine(struct app *a, int op)
 
 /* ---- style ------------------------------------------------------------------------------------------------------------------ */
 
-enum { ST_FILL, ST_STROKE, ST_WIDTH, ST_OPACITY, ST_ROUND };
+enum { ST_FILL, ST_STROKE, ST_WIDTH, ST_OPACITY, ST_ROUND, ST_DASH };
+
+/* The kinds of line, lengths in line widths. */
+static const struct { const char *name; int n; double d[4]; } DASHES[] = { { "Solid", 0, { 0 } }, { "Dashed", 2, { 4, 3 } },
+                                                                          { "Dotted", 2, { 0, 2 } }, { "Dash-dot", 4, { 5, 3, 0, 3 } } };
+#define NDASHES 4
+
+/* Which of them a pattern is; -1: another one (from a file). A flat ended dot is one width long. */
+static int dash_kind(const double *d, int n)
+{
+    for (int k = 0; k < NDASHES; k++) {
+        if (DASHES[k].n != n)
+            continue;
+        int i = 0;
+        while (i < n && (fabs(d[i] - DASHES[k].d[i]) < 0.02 || (DASHES[k].d[i] == 0 && fabs(d[i] - 1) < 0.02)))
+            i++;
+        if (i == n)
+            return k;
+    }
+    return -1;
+}
+
+static void dash_set(struct vd_obj *o, int kind)
+{
+    o->ndash = DASHES[kind].n;
+    memcpy(o->dash, DASHES[kind].d, sizeof(DASHES[kind].d));
+    o->dash_off = 0;
+}
+
+/* The kind of line shown on the bar: of the topmost selected object, else of what is drawn next. */
+static int shown_dash(const struct app *a)
+{
+    for (int i = a->doc->n - 1; i >= 0; i--)
+        if (a->doc->obj[i]->sel)
+            return dash_kind(a->doc->obj[i]->dash, a->doc->obj[i]->ndash);
+    return a->dash;
+}
 
 static void set_style(struct app *a, int what, uint32_t colour, double v)
 {
     switch (what) {
     case ST_FILL:
         if (a->tool == T_GRAD && graded(a) >= 0) {          /* the colour of the stop held */
-            struct vd_grad g = a->doc->obj[graded(a)]->grad;
+            struct vd_grad g = gradof(a, a->doc->obj[graded(a)])[0];
             g.stop[LM_CLAMP(a->stop, 0, g.n - 1)].c = colour;
             remember(a);
             grad_share(a, &g);
@@ -1008,6 +1187,7 @@ static void set_style(struct app *a, int what, uint32_t colour, double v)
     case ST_STROKE: a->stroke = colour; break;
     case ST_WIDTH: a->width = v; break;
     case ST_OPACITY: a->opacity = v; break;
+    case ST_DASH: a->dash = (int)v; break;
     default: a->round = v != 0; break;
     }
     if (nselected(a)) {
@@ -1025,8 +1205,11 @@ static void set_style(struct app *a, int what, uint32_t colour, double v)
                 o->fill = colour;
                 o->grad.type = VD_FLAT;                     /* a flat colour takes the gradient's place */
             }
-            else if (what == ST_STROKE)
+            else if (what == ST_STROKE) {
                 o->stroke = colour;
+                o->sgrad.type = VD_FLAT;
+            } else if (what == ST_DASH)
+                dash_set(o, (int)v);
             else if (what == ST_WIDTH)
                 o->width = v;
             else if (what == ST_OPACITY)
@@ -1089,6 +1272,7 @@ static void style_new(const struct app *a, struct vd_obj *o, bool line)
         o->stroke = 0xff000000u;                    /* a line without a stroke could not be seen */
     o->width = a->width;
     o->opacity = a->opacity;
+    dash_set(o, a->dash);
     if (line)
         o->round = a->round;
     else
@@ -1234,6 +1418,14 @@ static bool save(struct app *a, const char *path)
 {
     size_t len = 0;
     char *s = vd_svg_write(a->doc, &len);
+    size_t l = strlen(path);
+    if (s && l > 5 && !strcasecmp(path + l - 5, ".svgz")) {
+        char *z = vd_gzip(s, len, &len);
+        free(s);
+        s = z;
+        if (!z)
+            say(a, "Out of memory");
+    }
     bool ok = s && write_file(a, path, s, len);
     free(s);
     if (ok) {
@@ -1308,7 +1500,7 @@ static bool field_path(const struct app *a, const char *ext, char *out, size_t n
 static bool svg_name(const char *n)
 {
     size_t l = strlen(n);
-    return l > 4 && !strcasecmp(n + l - 4, ".svg");
+    return (l > 4 && !strcasecmp(n + l - 4, ".svg")) || (l > 5 && !strcasecmp(n + l - 5, ".svgz"));
 }
 
 static void open_prompt(struct app *a, enum prompt p)
@@ -1317,6 +1509,8 @@ static void open_prompt(struct app *a, enum prompt p)
         pen_finish(a, false);
     a->prompt = p;
     a->fgrab = -1;
+    if (p == P_HELP)
+        wlhelp_open(&a->help);
     if (p == P_FONT) {
         const struct vd_text *t = shown_text(a);
         int i = vt_find(t ? t->family : a->family);
@@ -1355,7 +1549,7 @@ static void open_prompt(struct app *a, enum prompt p)
         shown_style(a, &fill, &stroke, &w, &o, &r);
         uint32_t c = a->color_stroke ? stroke : fill;
         if (!a->color_stroke && a->tool == T_GRAD && graded(a) >= 0) {
-            const struct vd_grad *g = &a->doc->obj[graded(a)]->grad;
+            const struct vd_grad *g = &gradof(a, a->doc->obj[graded(a)])[0];
             c = g->stop[LM_CLAMP(a->stop, 0, g->n - 1)].c;
         }
         vd_color_text(c >> 24 ? c : 0xff000000u, a->field, sizeof(a->field));
@@ -1390,24 +1584,6 @@ static void do_save(struct app *a, bool as)
 
 static int card_rows(const struct app *a) { return wlpicker_fit(a->win.bh, 130); }
 
-static const char *const HELP_LINES[] = {
-    "Tools: V select, A nodes, P pen, B pencil, L line,",
-    "R rectangle, E ellipse, G polygon / star, T text, H hand,",
-    "D gradient: drag over an object, colours in the strip.",
-    "Ctrl+Shift+P turns a text into a path (nodes).",
-    "Wheel zooms, middle button or Space drags the view,",
-    "0 fits the page, 1 shows it 100 %, # snaps to the grid.",
-    "Colours: left click fills, right click strokes.",
-    "X swaps them, F and S type a colour (#rrggbb).",
-    "Ctrl+C / V / D copy, paste, double. Delete removes.",
-    "PgUp / PgDn order (Home / End: front, back).",
-    "Ctrl+G groups, Ctrl+U ungroups, arrows nudge.",
-    "Y shows the layers: hide, lock, order, move to one.",
-    "Line up: the strip below a selection (one goes by the page).",
-    "Shapes: Ctrl+Shift+U join, D cut, I shared, X exclude.",
-    "Ctrl+Z / Y undo and redo, Ctrl+S saves (SVG).",
-};
-
 static int font_rows(const struct app *a) { return LM_CLAMP((a->win.bh - 130) / FONT_ROW_H, 3, FONT_ROWS); }
 
 static struct wlsbar font_bar(const struct app *a, const struct wlcard *c)
@@ -1425,8 +1601,8 @@ static void card_rect(const struct app *a, struct wlcard *c, int *nb)
 {
     bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
     *nb = a->prompt == P_HELP || a->prompt == P_FONT ? 1 : a->prompt == P_DISCARD ? 3 : 2;
-    c->w = LM_MIN(file ? 480 : 440, a->win.bw - 16);
-    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 390 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
+    c->w = LM_MIN(file ? 480 : a->prompt == P_HELP ? 900 : 440, a->win.bw - 16);
+    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 560 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
 
@@ -1504,8 +1680,7 @@ static void paint_card(struct app *a)
     } else {
         labels[0] = "Close";
         cols[0] = lm_theme.btn_blue;
-        for (size_t i = 0; i < sizeof(HELP_LINES) / sizeof(HELP_LINES[0]); i++)
-            wlwin_text(w, x, c.y + 42 + (int)i * (LM_FONT_H + 4), HELP_LINES[i], 1, lm_theme.text, iw);
+        wlhelp_paint(&a->help, w, &c, a->px, a->py, true);
     }
     wlcard_buttons(w, &c, labels, nb, cols, a->pc_hover, a->pc_down, lm_theme.on_colour);
 }
@@ -1625,6 +1800,7 @@ static struct rect op_rect(const struct app *a, int i)
     case OP_MORE: return (struct rect){ 262, y2, 22, 22 };
     case OP_ROUND: return (struct rect){ 296, y2, 74, 22 };
     case OP_SNAP: return (struct rect){ 376, y2, 62, 22 };
+    case OP_DASH: return (struct rect){ 512, y2, 78, 22 };
     default: return (struct rect){ 444, y2, 62, 22 };
     }
 }
@@ -1656,12 +1832,18 @@ static void paint_bar(struct app *a)
     shown_style(a, &fill, &stroke, &width, &opacity, &round_);
     wlwin_fill(w, 0, w->bh - BAR_H, w->bw, BAR_H, lm_theme.bar);
     paint_swatch(w, op_rect(a, OP_FILL_NONE), "Fill", fill);
-    if (graded(a) >= 0) {
-        struct rect r = op_rect(a, OP_FILL_NONE);
-        for (int i = 0; i < 26; i++)
-            wlwin_fill(w, r.x + r.w - 28 + i, r.y + 2, 1, r.h - 4, vd_grad_colour(&a->doc->obj[graded(a)]->grad, i / 25.0) & 0xffffff);
-    }
     paint_swatch(w, op_rect(a, OP_STROKE_NONE), "Stroke", stroke);
+    for (int k = 0; k < 2; k++) {
+        const struct vd_grad *g = NULL;                         /* of the topmost selected object */
+        for (int i = a->doc->n - 1; i >= 0; i--)
+            if (a->doc->obj[i]->sel) {
+                g = k ? &a->doc->obj[i]->sgrad : &a->doc->obj[i]->grad;
+                break;
+            }
+        struct rect r = op_rect(a, k ? OP_STROKE_NONE : OP_FILL_NONE);
+        for (int i = 0; g && g->type && i < 26; i++)
+            wlwin_fill(w, r.x + r.w - 28 + i, r.y + 2, 1, r.h - 4, vd_grad_colour(g, i / 25.0) & 0xffffff);
+    }
     small_button(w, op_rect(a, OP_FILL_HEX), "x", !(fill >> 24));
     for (int i = 0; i < NPAL; i++) {
         struct rect r = pal_rect(a, i);
@@ -1677,11 +1859,13 @@ static void paint_bar(struct app *a)
     wlwin_text(w, 176, w->bh - BAR_H + 35, t, 1, lm_theme.text, 84);
     small_button(w, op_rect(a, OP_MORE), "+", false);
     small_button(w, op_rect(a, OP_ROUND), round_ ? "Round" : "Sharp", false);
+    int kind = shown_dash(a);
+    small_button(w, op_rect(a, OP_DASH), kind < 0 ? "Custom" : DASHES[kind].name, kind != 0);
     small_button(w, op_rect(a, OP_SNAP), "Grid", a->snap);
     snprintf(t, sizeof(t), "%d %%", (int)(a->zoom * 100 + 0.5));
     small_button(w, op_rect(a, OP_FIT), t, false);
     if (a->msg[0])
-        wlwin_text(w, 516, w->bh - BAR_H + 35, a->msg, 1, 0xfff3bfu, w->bw - 524);
+        wlwin_text(w, 600, w->bh - BAR_H + 35, a->msg, 1, 0xfff3bfu, w->bw - 608);
 }
 
 /* ---- the text strip --------------------------------------------------------------------------------------------------------- */
@@ -1745,7 +1929,7 @@ static void begin_drag(struct app *a, enum drag d);
 
 static struct rect gb_rect(int i)
 {
-    static const int x[GB_N] = { 0, 50, 118, 196, 376, 406, 436 }, w[GB_N] = { 46, 64, 68, 170, 26, 26, 70 };
+    static const int x[GB_N] = { 0, 50, 118, 196, 376, 406, 436, 512 }, w[GB_N] = { 46, 64, 68, 170, 26, 26, 70, 62 };
     return (struct rect){ SIDE + 12 + x[i], 6, w[i], 26 };
 }
 
@@ -1754,19 +1938,20 @@ static void paint_grad_strip(struct app *a)
     struct wlwin *w = &a->win;
     if (a->tool != T_GRAD)
         return;
-    int i = graded(a), type = i >= 0 ? a->doc->obj[i]->grad.type : VD_FLAT;
-    struct rect first = gb_rect(GB_FLAT), last = gb_rect(GB_REVERSE), r = gb_rect(GB_RAMP);
+    int i = graded(a), type = i >= 0 ? gradof(a, a->doc->obj[i])[0].type : VD_FLAT;
+    struct rect first = gb_rect(GB_FLAT), last = gb_rect(GB_TARGET), r = gb_rect(GB_RAMP);
     wlwin_round_fill(w, first.x - 4, first.y - 4, last.x + last.w - first.x + 8, first.h + 8 + 8, 12, lm_theme.bar);
     small_button(w, first, "Flat", nselected(a) && !type);
     small_button(w, gb_rect(GB_LINEAR), "Linear", type == VD_LINEAR);
     small_button(w, gb_rect(GB_RADIAL), "Radial", type == VD_RADIAL);
     small_button(w, gb_rect(GB_ADD), "+", false);
     small_button(w, gb_rect(GB_LESS), "-", false);
-    small_button(w, last, "Reverse", false);
+    small_button(w, gb_rect(GB_REVERSE), "Reverse", false);
+    small_button(w, last, a->gstroke ? "Stroke" : "Fill", a->gstroke);
     wlwin_fill(w, r.x, r.y + 2, r.w, 18, lm_theme.control);
     if (i < 0)
         return;
-    const struct vd_grad *g = &a->doc->obj[i]->grad;
+    const struct vd_grad *g = &gradof(a, a->doc->obj[i])[0];
     for (int x = 0; x < r.w; x++) {
         uint32_t c = vd_grad_colour(g, x / (r.w - 1.0));
         for (int row = 0; row < 3; row++) {                 /* see-through colours show a chequer through */
@@ -1790,7 +1975,7 @@ static bool press_grad_strip(struct app *a)
         int i = graded(a), hit = -1;
         if (i < 0)
             return true;
-        const struct vd_grad *g = &a->doc->obj[i]->grad;
+        const struct vd_grad *g = &gradof(a, a->doc->obj[i])[0];
         for (int k = 0; k < g->n; k++)
             if (fabs(a->px - (r.x + g->stop[k].at * (r.w - 1))) <= 6 && (hit < 0 || k == a->stop || a->py >= r.y + 17))
                 hit = k;
@@ -1811,6 +1996,8 @@ static bool press_grad_strip(struct app *a)
             stop_more(a);
         else if (k == GB_LESS)
             stop_less(a);
+        else if (k == GB_TARGET)
+            a->gstroke = !a->gstroke, a->stop = 0;
         else
             grad_reverse(a);
         return true;
@@ -2147,7 +2334,8 @@ static void ov(const struct view *v, struct vd_obj *o, uint32_t fill, uint32_t s
     if (!o)
         return;
     o->fill = fill;
-    o->grad.type = VD_FLAT;
+    o->grad.type = o->sgrad.type = VD_FLAT;
+    o->ndash = 0;
     o->stroke = stroke;
     o->width = width * v->scale;
     vd_render_obj(o, v->px, v->w, v->h, v->w, 1, 0, 0);
@@ -2514,6 +2702,10 @@ static void write_dump(struct app *a)
             fprintf(f, "grad%d %d %d %s %s %d %d %d %d\n", i, o->grad.type, o->grad.n, c0, c1, (int)floor(o->grad.m.e + 0.5), (int)floor(o->grad.m.f + 0.5),
                     (int)floor(o->grad.m.e + o->grad.m.a + 0.5), (int)floor(o->grad.m.f + o->grad.m.b + 0.5));
         }
+        if (o->ndash)
+            fprintf(f, "dash%d %d\n", i, dash_kind(o->dash, o->ndash));
+        if (o->sgrad.type)
+            fprintf(f, "sgrad%d %d %d\n", i, o->sgrad.type, o->sgrad.n);
         if (o->text) {
             fprintf(f, "text%d ", i);
             for (const char *t = o->text->s; *t; t++)
@@ -2548,6 +2740,16 @@ static void write_dump(struct app *a)
             struct rect q = layer_button(a, i);
             fprintf(f, "lbtn%d %d %d %d %d\n", i, q.x, q.y, q.w, q.h);
         }
+    }
+    {
+        struct rect r = op_rect(a, OP_DASH);
+        fprintf(f, "obtn-dash %d %d %d %d\n", r.x, r.y, r.w, r.h);
+    }
+    if (a->prompt == P_HELP) {
+        struct wlcard c;
+        int nb;
+        card_rect(a, &c, &nb);
+        wlhelp_dump(&a->help, f, &c);
     }
     fprintf(f, "path %s\n", a->path);
     fprintf(f, "msg %s\n", a->msg);
@@ -2994,9 +3196,10 @@ static void motion_canvas(struct app *a)
             struct vd_obj *o = a->doc->obj[i];
             if (!o->sel)
                 continue;
-            if (!o->grad.type)
-                grad_start(o, a->gtype);
-            o->grad.m = o->grad.type == VD_RADIAL ? (struct vd_mat){ r, 0, 0, r, p0.x, p0.y } : (struct vd_mat){ dx, dy, -dy, dx, p0.x, p0.y };
+            struct vd_grad *g = gradof(a, o);
+            if (!g->type)
+                grad_start(a, o, a->gtype);
+            g->m = g->type == VD_RADIAL ? (struct vd_mat){ r, 0, 0, r, p0.x, p0.y } : (struct vd_mat){ dx, dy, -dy, dx, p0.x, p0.y };
         }
         break;
     }
@@ -3005,7 +3208,7 @@ static void motion_canvas(struct app *a)
         if (!a->moved || i < 0)
             break;
         changing(a);
-        struct vd_grad *g = &a->doc->obj[i]->grad;
+        struct vd_grad *g = gradof(a, a->doc->obj[i]);
         struct vd_pt p = page_point(a, a->px, a->py);
         struct vd_mat *m = &g->m;
         if (g->type == VD_RADIAL) {
@@ -3030,7 +3233,7 @@ static void motion_canvas(struct app *a)
         int i = graded(a);
         if (!a->moved || i < 0)
             break;
-        struct vd_grad g = a->doc->obj[i]->grad;
+        struct vd_grad g = *gradof(a, a->doc->obj[i]);
         int k = LM_CLAMP(a->stop, 0, g.n - 1);
         struct rect r = gb_rect(GB_RAMP);
         changing(a);
@@ -3116,7 +3319,9 @@ static bool press_bar(struct app *a, uint32_t button)
         if (in(pal_rect(a, i), a->px, a->py))
             set_style(a, button == BTN_RIGHT ? ST_STROKE : ST_FILL, 0xff000000u | PALETTE[i], 0);
     if (button == BTN_LEFT) {
-        if (in(op_rect(a, OP_FILL_NONE), a->px, a->py) || in(op_rect(a, OP_STROKE_NONE), a->px, a->py)) {
+        if (in(op_rect(a, OP_DASH), a->px, a->py)) {
+            set_style(a, ST_DASH, 0, (shown_dash(a) + 1) % NDASHES);
+        } else if (in(op_rect(a, OP_FILL_NONE), a->px, a->py) || in(op_rect(a, OP_STROKE_NONE), a->px, a->py)) {
             a->color_stroke = in(op_rect(a, OP_STROKE_NONE), a->px, a->py);
             open_prompt(a, P_COLOR);
         } else if (in(op_rect(a, OP_FILL_HEX), a->px, a->py)) {
@@ -3197,6 +3402,25 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                 if (row >= 0 && row < sb.vis && a->ftop + row < vt_families()) {
                     a->prompt = P_NONE;
                     set_text(a, TS_FAMILY, vt_family(a->ftop + row), 0);
+                    return;
+                }
+            }
+        }
+        if (a->prompt == P_HELP) {
+            if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0) {
+                wlhelp_scroll(&a->help, &c, (lm_fixed_to_double(args[2].f) > 0 ? 1 : -1) * WLHELP_LH * 3);
+                w->redraw = true;
+                return;
+            }
+            if (op == LM_WL_POINTER_EVT_MOTION) {
+                wlhelp_motion(&a->help, &c, a->px, a->py);
+                w->redraw = true;
+            }
+            if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == BTN_LEFT) {
+                bool mine = args[3].u == 1 ? wlhelp_press(&a->help, &c, a->px, a->py) || wlhelp_hit(&a->help, &c, a->px, a->py)
+                                           : wlhelp_release(&a->help, &c, a->px, a->py);
+                if (mine) {
+                    w->redraw = true;
                     return;
                 }
             }
@@ -3369,6 +3593,22 @@ static void menu_event(struct wlwin *w, int index)
 static void card_key(struct app *a, uint32_t ks)
 {
     bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
+    if (a->prompt == P_HELP) {
+        struct wlcard c;
+        int nb;
+        card_rect(a, &c, &nb);
+        static const struct { uint32_t ks; int to; } KEYS[] = { { LM_KS_Left, WLHELP_LEFT }, { LM_KS_Right, WLHELP_RIGHT }, { LM_KS_Up, WLHELP_UP },
+            { LM_KS_Down, WLHELP_DOWN }, { LM_KS_Page_Up, WLHELP_PGUP }, { LM_KS_Page_Down, WLHELP_PGDN }, { ' ', WLHELP_PGDN },
+            { LM_KS_Home, WLHELP_HOME }, { LM_KS_End, WLHELP_END } };
+        if (ks == LM_KS_Escape || ks == LM_KS_Return || ks == LM_KS_KP_Enter || ks == LM_KS_F1)
+            card_accept(a, 0);
+        else if (ks >= '1' && ks <= '9')
+            wlhelp_nav(&a->help, &c, WLHELP_PAGE, (int)(ks - '1'));
+        for (size_t i = 0; i < sizeof(KEYS) / sizeof(KEYS[0]); i++)
+            if (ks == KEYS[i].ks)
+                wlhelp_nav(&a->help, &c, KEYS[i].to, 0);
+        return;
+    }
     if (ks == LM_KS_Escape) {
         card_accept(a, 0);
         return;
@@ -3835,6 +4075,58 @@ static int selftest(void)
         CHECK(d->nlayer == 1 && d->n == 2);
         vd_doc_free(d);
     }
+    /* dashes, a gradient on the stroke, and the compressed file */
+    {
+        d = vd_doc_new(100, 20);
+        struct vd_obj *l = vd_line(0, 10, 100, 10);
+        l->width = 4;
+        l->round = false;
+        dash_set(l, 1);                                     /* 16 on, 12 off */
+        vd_add(d, l);
+        static uint32_t dp[100 * 20];
+        vd_render(d, dp, 100, 20, 100, 1, 0, 0);
+        CHECK((dp[1000 + 8] >> 24) == 255 && !(dp[1000 + 22] >> 24) && (dp[1000 + 36] >> 24) == 255 && !(dp[1000 + 50] >> 24));
+        l->round = true;
+        dash_set(l, 2);                                     /* dots every 8 */
+        memset(dp, 0, sizeof(dp));
+        vd_render(d, dp, 100, 20, 100, 1, 0, 0);
+        CHECK((dp[1000 + 16] >> 24) == 255 && !(dp[1000 + 20] >> 24));
+        l->sgrad = (struct vd_grad){ .type = VD_LINEAR, .m = { 100, 0, 0, 100, 0, 0 }, .n = 2, .stop = { { 0, 0xff000000u }, { 1, 0xffff0000u } } };
+        dash_set(l, 3);
+        memset(dp, 0, sizeof(dp));
+        vd_render(d, dp, 100, 20, 100, 1, 0, 0);
+        CHECK(((dp[1000 + 2] >> 16) & 255) < 20 && ((dp[1000 + 92] >> 16) & 255) > 200);
+        s1 = vd_svg_write(d, &n1);
+        size_t zn = 0;
+        char *z = vd_gzip(s1, n1, &zn);
+        CHECK(z && (uint8_t)z[0] == 0x1f);
+        r = vd_svg_read(z, zn, &skipped, err, sizeof(err));
+        CHECK(r && !skipped && r->obj[0]->sgrad.type == VD_LINEAR && r->obj[0]->ndash == 4 && dash_kind(r->obj[0]->dash, 4) == 3);
+        s2 = vd_svg_write(r, &n2);
+        CHECK(n1 == n2 && !memcmp(s1, s2, n1));
+        vd_doc_free(r);
+        z[zn / 2] ^= 0x55;
+        r = vd_svg_read(z, 12, &skipped, err, sizeof(err));
+        CHECK(!r);
+        free(z);
+        free(s1);
+        free(s2);
+        vd_doc_free(d);
+        static const char odd[] = "<svg width=\"10\" height=\"10\"><line x2=\"10\" stroke=\"#000\" stroke-width=\"2\" stroke-dasharray=\"6px\"/></svg>";
+        r = vd_svg_read(odd, sizeof(odd) - 1, &skipped, err, sizeof(err));
+        CHECK(r && !skipped && r->obj[0]->ndash == 2 && r->obj[0]->dash[0] == 3 && r->obj[0]->dash[1] == 3);
+        vd_doc_free(r);
+    }
+    /* the help: every page has its text and fits the card's room for lines */
+    {
+        static struct wlhelp h;
+        wlhelp_init(&h, HELP, HELP_PAGES);
+        for (int i = 0; i < HELP_PAGES; i++) {
+            h.page = i;
+            wlhelp_layout(&h, 300);
+            CHECK(HELP[i].title[0] && h.h > 100 && h.nl > 3 && h.nl < WLHELP_MAX);
+        }
+    }
     puts("selftest ok");
     return 0;
 }
@@ -3878,6 +4170,7 @@ int main(int argc, char **argv)
     a.edit = -1;
     a.tsize = 32;
     a.gtype = VD_LINEAR;
+    wlhelp_init(&a.help, HELP, HELP_PAGES);
     a.tfill = 0xff000000u;
     a.hover[0] = a.hover[1] = a.pc_hover = a.pc_down = -1;
     wlrail_init(&a.an[0]);

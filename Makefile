@@ -353,7 +353,7 @@ $(BUILD)/mellagui-equalizer: $(BUILD)/client/mellagui-equalizer.o $(BUILD)/clien
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS) -pthread
 
-$(BUILD)/mellagui-draw: $(BUILD)/client/mellagui-draw.o $(BUILD)/client/vecdoc.o $(BUILD)/client/vectext.o $(BUILD)/client/vecbool.o $(BUILD)/client/fontread.o $(BUILD)/src/png.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-draw: $(BUILD)/client/mellagui-draw.o $(BUILD)/client/vecdoc.o $(BUILD)/client/vectext.o $(BUILD)/client/vecbool.o $(BUILD)/client/fontread.o $(BUILD)/src/png.o $(BUILD)/client/deflate.o $(BUILD)/src/img.o $(BUILD)/src/svg.o $(BUILD)/src/webp.o $(BUILD)/src/jpeg.o $(BUILD)/client/wlclip.o $(BUILD)/client/wltext.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(PICKER_OBJS) $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 

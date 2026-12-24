@@ -11,6 +11,7 @@ import io
 import random
 import re
 import json
+import gzip
 import os
 import unittest.mock
 import signal
@@ -24786,6 +24787,53 @@ class TestDraw(DumpedGame, Base):
         ctl.tap(Z)
         ctl.key(CTRL, False)
         self.wait(lambda s: s['layers'].startswith('2 ') and s['state']['objs'] == 2)
+
+    def test_dashes_a_stroke_gradient_and_a_compressed_file(self):
+        D, CTRL, S = 32, 29, 31
+        path = os.path.join(tmp, 'dash-%d.svgz' % int(time.time() * 1000))
+        self.launch('draw', ['--size', '820x440', path])                  # (the bottom bar clear of the dock)
+        st = self.wait(lambda s: s['state']['objs'] == 0)
+        self.drag(self.at(st, 100, 100), self.at(st, 300, 220))
+        st = self.wait(lambda s: s['state']['objs'] == 1)
+
+        win = next(w for w in ctl.windows()['windows'] if w['app_id'] == 'mellagui.draw')
+        self.drag((win['x'] + 200, win['y'] - 14), (win['x'] + 200, win['y'] - 40))         # up, the bottom bar clear of the dock
+        st = self.wait(lambda s: s['state']['objs'] == 1)
+
+        def press(name):
+            self.click_rect(tuple(int(v) for v in self.state()[name].split()))
+
+        press('obtn-dash')
+        self.wait(lambda s: s.get('dash0') == '1')
+        press('obtn-dash')
+        self.wait(lambda s: s.get('dash0') == '2')
+        ctl.tap(D)
+        self.wait(lambda s: s['state']['tool'] == 9 and 'gbtn7' in s)
+        press('gbtn7')                                                              # the stroke, not the fill
+        press('gbtn1')
+        self.wait(lambda s: s.get('sgrad0') == '1 2' and 'grad0' not in s)
+        ctl.key(CTRL, True)
+        ctl.tap(S)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['state']['unsaved'] == 0)
+        with open(path, 'rb') as f:
+            svg = gzip.decompress(f.read()).decode()
+        self.assertIn('stroke="url(#s1)"', svg)
+        self.assertIn('stroke-dasharray=', svg)
+
+    def test_the_help_has_pages(self):
+        ESC, F1, LEFT, RIGHT = 1, 59, 105, 106
+        self.launch('draw', [])
+        self.wait(lambda s: s['state']['objs'] == 0)
+        ctl.tap(F1)
+        self.wait(lambda s: s.get('help', '').startswith('page=0 pages=10 '))
+        ctl.tap(RIGHT)
+        ctl.tap(RIGHT)
+        self.wait(lambda s: s['help'].startswith('page=2 pages=10 '))
+        ctl.tap(LEFT)
+        self.wait(lambda s: s['help'].startswith('page=1 pages=10 '))
+        ctl.tap(ESC)
+        self.wait(lambda s: s['state']['prompt'] == 0)
 
     def test_the_pen_makes_a_closed_shape(self):
         P = 25

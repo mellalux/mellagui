@@ -49,6 +49,7 @@ struct vd_text {
 };
 
 #define VD_STOPS 16
+#define VD_DASHES 8
 
 enum { VD_FLAT, VD_LINEAR, VD_RADIAL };
 
@@ -68,7 +69,9 @@ struct vd_layer {
 
 struct vd_obj {
     int layer;                              /* index into the drawing's layers */
-    struct vd_grad grad;
+    struct vd_grad grad, sgrad;             /* of the fill and of the stroke */
+    double dash[VD_DASHES], dash_off;       /* on, off, on ... in stroke widths, so a thicker line keeps its look */
+    int ndash;                              /* 0: a solid line; else even */
     struct vd_text *text;                   /* NULL: a plain path */
     struct vd_sub *sub;
     int nsub;
@@ -150,6 +153,9 @@ char *vd_svg_write(const struct vd_doc *d, size_t *len);
  * *skipped counts what could not be kept (text, images, gradients, <style> ...): a program must not write over such a file unasked.
  */
 struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err, size_t errsz);
+
+/* `n` bytes as a gzip file (.svgz), malloc'd; NULL: out of memory. vd_svg_read takes such a file as it is. */
+char *vd_gzip(const char *in, size_t n, size_t *outn);
 
 /* The colour of a gradient at t (held at the ends). */
 uint32_t vd_grad_colour(const struct vd_grad *g, double t);

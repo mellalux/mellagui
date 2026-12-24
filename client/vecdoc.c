@@ -1,5 +1,7 @@
 /* vecdoc.c - see vecdoc.h */
 #include "vecdoc.h"
+#include "deflate.h"
+#include "img.h"
 #include "vectext.h"
 
 #include <ctype.h>
@@ -500,6 +502,8 @@ void vd_transform(struct vd_obj *o, struct vd_mat m)
         o->text->m = mul(m, o->text->m);
     if (o->grad.type)
         o->grad.m = mul(m, o->grad.m);
+    if (o->sgrad.type)
+        o->sgrad.m = mul(m, o->sgrad.m);
     for (int i = 0; i < o->nsub; i++)
         for (int j = 0; j < o->sub[i].n; j++) {
             struct vd_node *n = &o->sub[i].node[j];
@@ -537,7 +541,7 @@ bool vd_hit(const struct vd_obj *o, double x, double y, double tol)
     }
     struct poly p = { 0 };
     int wind = 0, cross = 0;
-    double near = 1e18, reach = tol + (o->stroke >> 24 ? o->width / 2 : 0);
+    double near = 1e18, reach = tol + (o->stroke >> 24 || o->sgrad.type ? o->width / 2 : 0);
     for (int i = 0; i < o->nsub; i++) {
         flatten(&o->sub[i], 1, 0, 0, 0.2, &p);
         for (int j = 0; j < p.n; j++) {
@@ -743,6 +747,58 @@ static void cov_stroke(struct cov *c, const struct vd_pt *p, int n, bool closed,
     }
 }
 
+/* The outline cut into the dashes of `pat` (pixels; on, off ...), each stroked as a line of its own. */
+static void cov_dashed(struct cov *c, const struct vd_pt *p, int n, bool closed, double half, bool round, const double *pat, int np, double off)
+{
+    double total = 0;
+    for (int i = 0; i < np; i++)
+        total += pat[i];
+    if (!(total >= 0.5) || n < 2) {
+        cov_stroke(c, p, n, closed, half, round);
+        return;
+    }
+    struct vd_pt *run = malloc((size_t)(n + 2) * sizeof(*run));
+    if (!run)
+        return;
+    double at = fmod(off, total);
+    if (at < 0)
+        at += total;
+    int k = 0;
+    while (at >= pat[k] && at > 0) {
+        at -= pat[k];
+        k = (k + 1) % np;
+    }
+    double left = pat[k] - at;                  /* of the dash or gap begun */
+    int m = 0, segs = closed ? n : n - 1;
+    long steps = 0;
+    if (!(k & 1))
+        run[m++] = p[0];
+    for (int i = 0; i < segs && steps < 1000000; i++) {
+        struct vd_pt a = p[i], b = p[(i + 1) % n];
+        double len = hypot(b.x - a.x, b.y - a.y), done = 0;
+        while (len - done >= left && steps++ < 1000000) {
+            done += left;
+            struct vd_pt q = len > 0 ? (struct vd_pt){ a.x + (b.x - a.x) * done / len, a.y + (b.y - a.y) * done / len } : a;
+            if (!(k & 1)) {
+                run[m++] = q;
+                cov_stroke(c, run, m, false, half, round);
+                m = 0;
+            } else {
+                run[0] = q;
+                m = 1;
+            }
+            k = (k + 1) % np;
+            left = pat[k];
+        }
+        left -= len - done;
+        if (!(k & 1) && len > done && m < n + 1)
+            run[m++] = b;
+    }
+    if (!(k & 1) && m > 1)
+        cov_stroke(c, run, m, false, half, round);
+    free(run);
+}
+
 /* Source over destination, both straight alpha. */
 static uint32_t over(uint32_t dst, uint32_t src, unsigned a)
 {
@@ -838,7 +894,7 @@ static void cov_paint(struct cov *c, uint32_t *px, int stride, int x0, int y0, u
 
 void vd_render_obj(const struct vd_obj *o, uint32_t *px, int w, int h, int stride, double scale, double ox, double oy)
 {
-    bool fill = o->fill >> 24 || o->grad.type, stroke = o->stroke >> 24 && o->width > 0;
+    bool fill = o->fill >> 24 || o->grad.type, stroke = (o->stroke >> 24 || o->sgrad.type) && o->width > 0;
     if ((!fill && !stroke) || o->opacity <= 0 || scale <= 0)
         return;
     /* the part of the picture the object can touch: the box of all anchors and handles, grown by the stroke and its mitres */
@@ -875,13 +931,19 @@ void vd_render_obj(const struct vd_obj *o, uint32_t *px, int w, int h, int strid
                     struct vd_pt a = p.pt[j], b = p.pt[(j + 1) % p.n];
                     cov_edge(&c, a.x, a.y, b.x, b.y);
                 }
+            } else if (o->ndash) {
+                double pat[VD_DASHES];
+                for (int j = 0; j < o->ndash; j++)         /* (a dot needs a round end to be seen) */
+                    pat[j] = (!(j & 1) && !o->round && o->dash[j] <= 0 ? 1 : o->dash[j]) * o->width * scale;
+                cov_dashed(&c, p.pt, p.n, o->sub[i].closed, half, o->round, pat, o->ndash, o->dash_off * o->width * scale);
             } else {
                 cov_stroke(&c, p.pt, p.n, o->sub[i].closed, half, o->round);
             }
         }
         struct shade sh;
-        bool graded = !pass && o->grad.type && shade_make(&sh, &o->grad, scale, ox, oy);
-        uint32_t flat = pass ? o->stroke : o->grad.type && !graded ? vd_grad_colour(&o->grad, 1) : o->fill;
+        const struct vd_grad *g = pass ? &o->sgrad : &o->grad;
+        bool graded = g->type && shade_make(&sh, g, scale, ox, oy);
+        uint32_t flat = g->type && !graded ? vd_grad_colour(g, 1) : pass ? o->stroke : o->fill;
         cov_paint(&c, px, stride, cx0, cy0, flat, graded ? &sh : NULL, o->opacity, !pass && o->evenodd);
     }
     free(p.pt);
@@ -1143,11 +1205,11 @@ static void add_escaped(struct str *s, const char *t)
             add(s, "%c", *t);
 }
 
-static void add_gradient(struct str *s, const struct vd_grad *g, int id)
+static void add_gradient(struct str *s, const struct vd_grad *g, char kind, int id)
 {
     char a[32];
     bool radial = g->type == VD_RADIAL;
-    add(s, "<%s id=\"g%d\" gradientUnits=\"userSpaceOnUse\" %s", radial ? "radialGradient" : "linearGradient", id,
+    add(s, "<%s id=\"%c%d\" gradientUnits=\"userSpaceOnUse\" %s", radial ? "radialGradient" : "linearGradient", kind, id,
         radial ? "cx=\"0\" cy=\"0\" r=\"1\"" : "x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"");
     add(s, " gradientTransform=\"matrix(%.9g %.9g %.9g %.9g %.9g %.9g)\">", g->m.a, g->m.b, g->m.c, g->m.d, g->m.e, g->m.f);
     for (int i = 0; i < g->n; i++) {
@@ -1163,7 +1225,9 @@ static void add_obj(struct str *s, const struct vd_obj *o, int id)
 {
     char a[32];
     if (o->grad.type)
-        add_gradient(s, &o->grad, id);
+        add_gradient(s, &o->grad, 'g', id);
+    if (o->sgrad.type)
+        add_gradient(s, &o->sgrad, 's', id);
     add(s, "<path d=\"");
     for (int i = 0; i < o->nsub; i++) {
         const struct vd_sub *u = &o->sub[i];
@@ -1189,7 +1253,19 @@ static void add_obj(struct str *s, const struct vd_obj *o, int id)
         add(s, " fill=\"url(#g%d)\"", id);
     else
         add_paint(s, "fill", o->fill);
-    add_paint(s, "stroke", o->stroke);
+    if (o->sgrad.type)
+        add(s, " stroke=\"url(#s%d)\"", id);
+    else
+        add_paint(s, "stroke", o->stroke);
+    if (o->ndash) {
+        for (int i = 0; i < o->ndash; i++) {
+            double v = !(i & 1) && !o->round && o->dash[i] <= 0 ? 1 : o->dash[i];
+            add(s, "%s%s", i ? " " : " stroke-dasharray=\"", num(v * o->width, a));
+        }
+        add(s, "\"");
+        if (o->dash_off != 0)
+            add(s, " stroke-dashoffset=\"%s\"", num(o->dash_off * o->width, a));
+    }
     add(s, " stroke-width=\"%s\"", num(o->width, a));
     if (o->round)
         add(s, " stroke-linecap=\"round\" stroke-linejoin=\"round\"");
@@ -1274,7 +1350,9 @@ struct state {                      /* what a group hands down */
     double width, opacity, fill_op, stroke_op;
     bool round, evenodd, hidden;
     int group;
-    char grad[64];                  /* the id of the gradient the fill names, "" = a flat colour */
+    char grad[64], sgrad[64];       /* the ids of the gradients the fill and the stroke name, "" = a flat colour */
+    double dash[VD_DASHES], dash_off;
+    int ndash;
     int layer;                      /* 1 + the layer of the file this lies in, 0 = in none */
 };
 
@@ -1760,17 +1838,42 @@ static void style_apply(const struct tag *t, struct state *st, int *skipped)
             uint32_t *to = k ? &st->stroke : &st->fill;
             if (vd_color_parse(v, &c)) {
                 *to = c;
-                if (!k)
-                    st->grad[0] = 0;
+                *(k ? st->sgrad : st->grad) = 0;
             } else if (strstr(v, "url(")) {
                 const char *h = strchr(v, '#');
                 *to = 0xff808080u;                          /* grey stands for what cannot be found */
-                if (!k && h)
-                    snprintf(st->grad, sizeof(st->grad), "%.*s", (int)strcspn(h + 1, ")'\" "), h + 1);
+                if (h)
+                    snprintf(k ? st->sgrad : st->grad, sizeof(st->grad), "%.*s", (int)strcspn(h + 1, ")'\" "), h + 1);
                 else
-                    (*skipped)++;                           /* (a gradient on the stroke is not kept) */
+                    (*skipped)++;
             }
         }
+    if (prop(t, "stroke-dasharray", v, sizeof(v))) {
+        const char *s = v;
+        double d, sum = 0;
+        int n = 0;
+        bool bad = false;
+        while (next_num(&s, &d)) {
+            while (isalpha((unsigned char)*s))              /* (px) */
+                s++;
+            if (n == VD_DASHES || d < 0) {
+                bad = true;
+                break;
+            }
+            st->dash[n++] = d;
+            sum += d;
+        }
+        if (strchr(v, '%') || (n & 1 && n * 2 > VD_DASHES))
+            bad = true;
+        if (bad)
+            (*skipped)++;
+        else if (n & 1)                                     /* an odd list is said twice */
+            for (int i = 0, m = n; i < m; i++)
+                st->dash[n++] = st->dash[i];
+        st->ndash = bad || !(sum > 0) ? 0 : n;
+    }
+    if (prop(t, "stroke-dashoffset", v, sizeof(v)))
+        st->dash_off = length(v, 100);
     if (prop(t, "stroke-width", v, sizeof(v)))
         st->width = fmax(0, length(v, 100));
     if (prop(t, "opacity", v, sizeof(v)))
@@ -1866,7 +1969,7 @@ static const struct gdef *grad_find(const struct grads *gs, const char *id)
 }
 
 /* The gradient `id` for the shape `o` (still in its own coordinates). False: there is no such gradient. */
-static bool grad_apply(const struct grads *gs, const char *id, struct vd_obj *o, double vw, double vh, double opacity, int *skipped)
+static bool grad_apply(const struct grads *gs, const char *id, const struct vd_obj *o, struct vd_grad *out, double vw, double vh, double opacity, int *skipped)
 {
     const struct gdef *first = grad_find(gs, id);
     if (!first)
@@ -1911,12 +2014,12 @@ static bool grad_apply(const struct grads *gs, const char *id, struct vd_obj *o,
         if (vd_bounds(o, &b))
             m = mul((struct vd_mat){ b.x1 - b.x0, 0, 0, b.y1 - b.y0, b.x0, b.y0 }, m);
     }
-    o->grad.type = g.radial ? VD_RADIAL : VD_LINEAR;
-    o->grad.m = m;
-    o->grad.n = g.n;
+    out->type = g.radial ? VD_RADIAL : VD_LINEAR;
+    out->m = m;
+    out->n = g.n;
     for (int i = 0; i < g.n; i++) {
-        o->grad.stop[i].at = g.stop[i].at;
-        o->grad.stop[i].c = (uint32_t)((g.stop[i].c >> 24) * opacity + 0.5) << 24 | (g.stop[i].c & 0xffffff);
+        out->stop[i].at = g.stop[i].at;
+        out->stop[i].c = (uint32_t)((g.stop[i].c >> 24) * opacity + 0.5) << 24 | (g.stop[i].c & 0xffffff);
     }
     if (g.too_many || (g.spread[0] && strcmp(g.spread, "pad")))
         (*skipped)++;
@@ -1941,8 +2044,16 @@ static void add_shape(struct vd_doc *d, const struct grads *gs, const struct tag
     o->round = st->round;
     o->evenodd = st->evenodd;
     o->group = st->group;
-    if (st->grad[0] && !grad_apply(gs, st->grad, o, d->w, d->h, st->fill_op, skipped))
+    if (st->grad[0] && !grad_apply(gs, st->grad, o, &o->grad, d->w, d->h, st->fill_op, skipped))
         (*skipped)++;
+    if (st->sgrad[0] && !grad_apply(gs, st->sgrad, o, &o->sgrad, d->w, d->h, st->stroke_op, skipped))
+        (*skipped)++;
+    if (st->ndash && st->width > 0) {
+        o->ndash = st->ndash;
+        for (int i = 0; i < st->ndash; i++)
+            o->dash[i] = st->dash[i] / st->width;
+        o->dash_off = st->dash_off / st->width;
+    }
     /* the stroke is scaled by the transform as far as one number can say it */
     o->width = st->width * sqrt(fabs(st->m.a * st->m.d - st->m.b * st->m.c));
     vd_transform(o, st->m);
@@ -2064,7 +2175,75 @@ static void layer_for(struct vd_doc *d, struct state *st, bool *loose)
     st->layer = d->nlayer;
 }
 
+char *vd_gzip(const char *in, size_t n, size_t *outn)
+{
+    size_t body = 0;
+    uint8_t *z = lm_deflate_buf((const uint8_t *)in, n, 9, &body);
+    uint8_t *out = z ? malloc(body + 18) : NULL;
+    if (out) {
+        static const uint8_t head[10] = { 0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3 };
+        uint32_t crc = lm_crc32(0, (const uint8_t *)in, n);
+        memcpy(out, head, 10);
+        memcpy(out + 10, z, body);
+        for (int i = 0; i < 4; i++) {
+            out[10 + body + i] = (uint8_t)(crc >> 8 * i);
+            out[14 + body + i] = (uint8_t)((uint32_t)n >> 8 * i);
+        }
+        *outn = body + 18;
+    }
+    free(z);
+    return (char *)out;
+}
+
+/* The inside of a gzip file (malloc'd, NUL ended), NULL: broken or bigger than `max`. */
+static char *gunzip(const uint8_t *g, size_t len, size_t max, size_t *outlen)
+{
+    if (len < 18 || g[2] != 8)
+        return NULL;
+    int flg = g[3];
+    size_t at = 10;
+    if (flg & 4)
+        at += 2 + (size_t)(g[10] | g[11] << 8);
+    for (int bit = 8; bit <= 16; bit <<= 1)             /* a name, a comment */
+        if (flg & bit) {
+            while (at < len && g[at])
+                at++;
+            at++;
+        }
+    if (flg & 2)
+        at += 2;
+    if (at + 8 > len)
+        return NULL;
+    size_t size = (size_t)g[len - 4] | (size_t)g[len - 3] << 8 | (size_t)g[len - 2] << 16 | (size_t)g[len - 1] << 24;
+    char *out = size <= max ? malloc(size + 1) : NULL;
+    if (!out || lm_inflate_raw(g + at, len - at - 8, (uint8_t *)out, size) != 0) {
+        free(out);
+        return NULL;
+    }
+    out[size] = 0;
+    *outlen = size;
+    return out;
+}
+
+static struct vd_doc *svg_read(const char *buf, size_t len, int *skipped, char *err, size_t errsz);
+
 struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err, size_t errsz)
+{
+    if (len < 2 || (uint8_t)buf[0] != 0x1f || (uint8_t)buf[1] != 0x8b)
+        return svg_read(buf, len, skipped, err, errsz);
+    size_t n = 0;
+    char *text = gunzip((const uint8_t *)buf, len, 64u << 20, &n);
+    if (!text) {
+        *skipped = 0;
+        snprintf(err, errsz, "a broken (or too big) compressed file");
+        return NULL;
+    }
+    struct vd_doc *d = svg_read(text, n, skipped, err, errsz);
+    free(text);
+    return d;
+}
+
+static struct vd_doc *svg_read(const char *buf, size_t len, int *skipped, char *err, size_t errsz)
 {
     const char *p = buf, *end = buf + len;
     struct tag *t = calloc(1, sizeof(*t));
@@ -2073,7 +2252,7 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
     int depth = 0, unread = 0, hide = 0, seen = 0, group = 0;
     double vw = 0, vh = 0;
     *skipped = 0;
-    st[0] = (struct state){ { 1, 0, 0, 1, 0, 0 }, 0xff000000u, 0, 1, 1, 1, 1, false, false, false, 0, "", 0 };
+    st[0] = (struct state){ { 1, 0, 0, 1, 0, 0 }, 0xff000000u, 0, 1, 1, 1, 1, false, false, false, 0, "", "", { 0 }, 0, 0, 0 };
     bool loose = false;             /* the top layer was made for objects that are in none */
     struct grads gs = { 0 };
     if (t)

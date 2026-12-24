@@ -53,6 +53,7 @@ struct lm_dock_settings lm_dock = { .enabled = true, .icon_size = 48, .zoom = 16
     "Archiver      = [archive] mellagui-archive\n" \
     "PDF           = [editor] mellagui-pdf\n" \
     "Paint         = [paint] mellagui-paint\n" \
+    "Draw          = [paint] mellagui-draw\n" \
     "Solitaire     = [cards] mellagui-solitaire\n" \
     "Mahjong       = [mahjong] mellagui-mahjong\n" \
     "Sokoban       = [crate] mellagui-sokoban\n" \

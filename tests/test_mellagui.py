@@ -24300,7 +24300,7 @@ class TestDefaultConfigHasEveryProgram(Base):
         both = '\n'.join(sections['dock-apps'] + sections['launcher-apps'])
         for prog in ('mellagui-files', 'mellagui-edit', 'mellagui-calc', 'mellagui-cam', 'mellagui-record', 'mellagui-top', 'mellagui-du', 'mellagui-monitor',
                      'mellagui-keys', 'mellagui-notes', 'mellagui-bluetooth', 'mellagui-shot', 'mellagui-timer', 'mellagui-smart', 'mellagui-archive',
-                     'mellagui-paint', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-draughts', 'mellagui-gomoku', 'mellagui-synth', 'mellagui-equalizer', 'mellagui-stocks', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
+                     'mellagui-paint', 'mellagui-draw', 'mellagui-solitaire', 'mellagui-mahjong', 'mellagui-sokoban', 'mellagui-reversi', 'mellagui-tetris', 'mellagui-chess', 'mellagui-draughts', 'mellagui-gomoku', 'mellagui-synth', 'mellagui-equalizer', 'mellagui-stocks', 'mellagui-blocks', 'mellagui-cctv', 'mellagui-server', 'mellagui-tom', 'mellagui-tv', '@terminal', '@view', '@run', '@settings'):
             self.assertIn(prog, both, prog + ' is in neither list')
 
 
@@ -24518,6 +24518,105 @@ class DumpedGame:
     def gone(self, p):
         p.kill()
         p.wait()
+
+
+class TestDraw(DumpedGame, Base):
+    """client/mellagui-draw.c (vector graphics). The painter and the SVG through --selftest, the window through its dump."""
+
+    def setUp(self):
+        super().setUp()
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-draw')):
+            self.skipTest('mellagui-draw not built')
+
+    def state(self):
+        st = {}
+        try:
+            with open(self.dump) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return st
+        for line in lines:
+            f = line.split()
+            if not f:
+                continue
+            if f[0] == 'state':
+                st['state'] = {k: int(v) for k, v in (x.split('=') for x in f[1:])}
+            elif f[0] == 'obj':
+                o = dict(x.split('=', 1) for x in f[6:])
+                o['box'] = tuple(int(v) for v in f[2:6])
+                st.setdefault('obj', {})[int(f[1])] = o
+            elif f[0] == 'cbtn':
+                st.setdefault('cbtn', {})[int(f[1])] = tuple(int(v) for v in f[2:6])
+            else:
+                st[f[0]] = ' '.join(f[1:])
+        return st
+
+    def at(self, st, x, y):
+        """the screen position of page point (x, y)"""
+        w = [v for v in ctl.windows()['windows'] if v['app_id'] == self.app][0]
+        s = st['state']
+        return int(w['x'] + s['panx'] + x * s['zoom'] / 1000), int(w['y'] + s['pany'] + y * s['zoom'] / 1000)
+
+    def drag(self, a, b):
+        ctl.abs(*a)
+        ctl.button(272, True)
+        ctl.abs((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)
+        ctl.abs(*b)
+        ctl.button(272, False)
+
+    def near(self, box, want, slack=3):
+        self.assertTrue(all(abs(a - b) <= slack for a, b in zip(box, want)), (box, want))
+
+    def test_selftest(self):
+        r = subprocess.run([os.path.join(ROOT, 'build', 'mellagui-draw'), '--selftest'], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('selftest ok', r.stdout)
+
+    def test_draw_move_undo_and_save(self):
+        CTRL, E, V, S, Z, DEL = 29, 18, 47, 31, 44, 111
+        path = os.path.join(tmp, 'drawing-%d.svg' % int(time.time() * 1000))
+        self.launch('draw', [path])
+        st = self.wait(lambda s: s['state']['objs'] == 0 and s['state']['tool'] == 5)           # the rectangle tool
+        self.drag(self.at(st, 100, 100), self.at(st, 300, 220))
+        st = self.wait(lambda s: s['state']['objs'] == 1 and s['state']['unsaved'] == 1)
+        self.near(st['obj'][0]['box'], (100, 100, 300, 220))
+        ctl.tap(E)
+        self.wait(lambda s: s['state']['tool'] == 6)
+        self.drag(self.at(st, 400, 300), self.at(st, 500, 400))
+        st = self.wait(lambda s: s['state']['objs'] == 2 and s['obj'][1]['nodes'] == '4')
+        ctl.tap(V)
+        self.wait(lambda s: s['state']['tool'] == 0)
+        self.drag(self.at(st, 200, 160), self.at(st, 240, 200))                                # the rectangle is moved
+        st = self.wait(lambda s: s['obj'][0]['box'][0] > 130)
+        self.near(st['obj'][0]['box'], (140, 140, 340, 260))
+        ctl.key(CTRL, True)
+        ctl.tap(Z)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['obj'][0]['box'][0] == 100 and s['state']['redo'] == 1)
+        ctl.key(CTRL, True)
+        ctl.tap(S)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['state']['unsaved'] == 0)
+        with open(path) as f:
+            svg = f.read()
+        self.assertEqual(svg.count('<path '), 2)
+        ctl.click(*self.at(st, 200, 160))
+        self.wait(lambda s: s['obj'][0]['sel'] == '1' and s['obj'][1]['sel'] == '0')
+        ctl.tap(DEL)
+        self.wait(lambda s: s['state']['objs'] == 1)
+
+    def test_the_pen_makes_a_closed_shape(self):
+        P = 25
+        self.launch('draw', [])
+        st = self.wait(lambda s: s['state']['objs'] == 0)
+        ctl.tap(P)
+        self.wait(lambda s: s['state']['tool'] == 2)
+        for n, p in enumerate([(100, 100), (300, 120), (200, 300)], 1):
+            ctl.click(*self.at(st, *p))
+            self.wait(lambda s: s['state']['pen'] == n)
+            time.sleep(0.05)
+        ctl.click(*self.at(st, 100, 100))
+        self.wait(lambda s: s['state']['objs'] == 1 and s['state']['pen'] == 0 and s['obj'][0]['nodes'] == '3')
 
 
 class TestSokoban(DumpedGame, Base):

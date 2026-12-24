@@ -487,6 +487,8 @@ void vd_transform(struct vd_obj *o, struct vd_mat m)
 {
     if (o->text)
         o->text->m = mul(m, o->text->m);
+    if (o->grad.type)
+        o->grad.m = mul(m, o->grad.m);
     for (int i = 0; i < o->nsub; i++)
         for (int j = 0; j < o->sub[i].n; j++) {
             struct vd_node *n = &o->sub[i].node[j];
@@ -538,7 +540,7 @@ bool vd_hit(const struct vd_obj *o, double x, double y, double tol)
         }
     }
     free(p.pt);
-    return near <= reach || (o->fill >> 24 && (o->evenodd ? cross & 1 : wind != 0));
+    return near <= reach || ((o->fill >> 24 || o->grad.type) && (o->evenodd ? cross & 1 : wind != 0));
 }
 
 bool vd_nearest(const struct vd_obj *o, double x, double y, double tol, int *sub, int *seg, double *t)
@@ -745,8 +747,51 @@ static uint32_t over(uint32_t dst, uint32_t src, unsigned a)
     return ra << 24 | r << 16 | g << 8 | b;
 }
 
-/* Lays `colour` where the coverage says and clears the coverage. */
-static void cov_paint(struct cov *c, uint32_t *px, int stride, int x0, int y0, uint32_t colour, double opacity, bool evenodd)
+uint32_t vd_grad_colour(const struct vd_grad *g, double t)
+{
+    if (g->n < 1)
+        return 0;
+    if (!(t > g->stop[0].at))
+        return g->stop[0].c;
+    for (int i = 1; i < g->n; i++)
+        if (t <= g->stop[i].at) {
+            double span = g->stop[i].at - g->stop[i - 1].at, k = span > 0 ? (t - g->stop[i - 1].at) / span : 1;
+            uint32_t a = g->stop[i - 1].c, b = g->stop[i].c, out = 0;
+            for (int s = 0; s < 32; s += 8)
+                out |= (uint32_t)(((a >> s) & 255) + ((int)((b >> s) & 255) - (int)((a >> s) & 255)) * k + 0.5) << s;
+            return out;
+        }
+    return g->stop[g->n - 1].c;
+}
+
+/* A gradient made ready for painting: pixel (x, y) of the picture lies at (u, v) of its plane. */
+struct shade {
+    int type;
+    double a, b, c, d, e, f;
+    uint32_t lut[512];
+};
+
+static bool shade_make(struct shade *s, const struct vd_grad *g, double scale, double ox, double oy)
+{
+    const struct vd_mat *m = &g->m;
+    double det = m->a * m->d - m->b * m->c;
+    if (!(fabs(det) > 1e-12))
+        return false;
+    double ia = m->d / det, ib = -m->b / det, ic = -m->c / det, id = m->a / det;
+    s->type = g->type;
+    s->a = ia / scale;
+    s->b = ib / scale;
+    s->c = ic / scale;
+    s->d = id / scale;
+    s->e = -(ia * (ox / scale + m->e) + ic * (oy / scale + m->f));
+    s->f = -(ib * (ox / scale + m->e) + id * (oy / scale + m->f));
+    for (int i = 0; i < 512; i++)
+        s->lut[i] = vd_grad_colour(g, i / 511.0);
+    return true;
+}
+
+/* Lays `colour` (or the gradient) where the coverage says and clears the coverage. */
+static void cov_paint(struct cov *c, uint32_t *px, int stride, int x0, int y0, uint32_t colour, const struct shade *sh, double opacity, bool evenodd)
 {
     double alpha = (colour >> 24) * opacity;
     for (int y = 0; y < c->h; y++) {
@@ -762,6 +807,16 @@ static void cov_paint(struct cov *c, uint32_t *px, int stride, int x0, int y0, u
             } else if (v > 1) {
                 v = 1;
             }
+            if (sh && v > 0.001f) {
+                double gx = x0 + x + 0.5, gy = y0 + y + 0.5;
+                double u = sh->a * gx + sh->c * gy + sh->e;
+                if (sh->type == VD_RADIAL) {
+                    double w = sh->b * gx + sh->d * gy + sh->f;
+                    u = sqrt(u * u + w * w);
+                }
+                colour = sh->lut[u > 0 ? u < 1 ? (int)(u * 511 + 0.5) : 511 : 0];
+                alpha = (colour >> 24) * opacity;
+            }
             unsigned a = (unsigned)(v * alpha + 0.5);
             if (a)
                 out[x] = over(out[x], colour, a);
@@ -772,7 +827,7 @@ static void cov_paint(struct cov *c, uint32_t *px, int stride, int x0, int y0, u
 
 void vd_render_obj(const struct vd_obj *o, uint32_t *px, int w, int h, int stride, double scale, double ox, double oy)
 {
-    bool fill = o->fill >> 24, stroke = o->stroke >> 24 && o->width > 0;
+    bool fill = o->fill >> 24 || o->grad.type, stroke = o->stroke >> 24 && o->width > 0;
     if ((!fill && !stroke) || o->opacity <= 0 || scale <= 0)
         return;
     /* the part of the picture the object can touch: the box of all anchors and handles, grown by the stroke and its mitres */
@@ -813,7 +868,10 @@ void vd_render_obj(const struct vd_obj *o, uint32_t *px, int w, int h, int strid
                 cov_stroke(&c, p.pt, p.n, o->sub[i].closed, half, o->round);
             }
         }
-        cov_paint(&c, px, stride, cx0, cy0, pass ? o->stroke : o->fill, o->opacity, !pass && o->evenodd);
+        struct shade sh;
+        bool graded = !pass && o->grad.type && shade_make(&sh, &o->grad, scale, ox, oy);
+        uint32_t flat = pass ? o->stroke : o->grad.type && !graded ? vd_grad_colour(&o->grad, 1) : o->fill;
+        cov_paint(&c, px, stride, cx0, cy0, flat, graded ? &sh : NULL, o->opacity, !pass && o->evenodd);
     }
     free(p.pt);
     free(c.a);
@@ -985,9 +1043,27 @@ static void add_escaped(struct str *s, const char *t)
             add(s, "%c", *t);
 }
 
-static void add_obj(struct str *s, const struct vd_obj *o)
+static void add_gradient(struct str *s, const struct vd_grad *g, int id)
 {
     char a[32];
+    bool radial = g->type == VD_RADIAL;
+    add(s, "<%s id=\"g%d\" gradientUnits=\"userSpaceOnUse\" %s", radial ? "radialGradient" : "linearGradient", id,
+        radial ? "cx=\"0\" cy=\"0\" r=\"1\"" : "x1=\"0\" y1=\"0\" x2=\"1\" y2=\"0\"");
+    add(s, " gradientTransform=\"matrix(%.9g %.9g %.9g %.9g %.9g %.9g)\">", g->m.a, g->m.b, g->m.c, g->m.d, g->m.e, g->m.f);
+    for (int i = 0; i < g->n; i++) {
+        add(s, "<stop offset=\"%s\" stop-color=\"#%06x\"", num(g->stop[i].at, a), g->stop[i].c & 0xffffff);
+        if (g->stop[i].c >> 24 != 255)
+            add(s, " stop-opacity=\"%s\"", num((g->stop[i].c >> 24) / 255.0, a));
+        add(s, "/>");
+    }
+    add(s, "</%s>\n", radial ? "radialGradient" : "linearGradient");
+}
+
+static void add_obj(struct str *s, const struct vd_obj *o, int id)
+{
+    char a[32];
+    if (o->grad.type)
+        add_gradient(s, &o->grad, id);
     add(s, "<path d=\"");
     for (int i = 0; i < o->nsub; i++) {
         const struct vd_sub *u = &o->sub[i];
@@ -1009,7 +1085,10 @@ static void add_obj(struct str *s, const struct vd_obj *o)
             add(s, "Z");
     }
     add(s, "\"");
-    add_paint(s, "fill", o->fill);
+    if (o->grad.type)
+        add(s, " fill=\"url(#g%d)\"", id);
+    else
+        add_paint(s, "fill", o->fill);
     add_paint(s, "stroke", o->stroke);
     add(s, " stroke-width=\"%s\"", num(o->width, a));
     if (o->round)
@@ -1051,7 +1130,7 @@ char *vd_svg_write(const struct vd_doc *d, size_t *len)
                 add(&s, "<g data-group=\"%d\">\n", g);
             open = g;
         }
-        add_obj(&s, d->obj[i]);
+        add_obj(&s, d->obj[i], i + 1);
     }
     if (open)
         add(&s, "</g>\n");
@@ -1082,6 +1161,22 @@ struct state {                      /* what a group hands down */
     double width, opacity, fill_op, stroke_op;
     bool round, evenodd, hidden;
     int group;
+    char grad[64];                  /* the id of the gradient the fill names, "" = a flat colour */
+};
+
+/* A <linearGradient> / <radialGradient> as the file says it: what it does not say comes from the one it refers to. */
+#define MAX_GRADS 2000
+
+struct gdef {
+    char id[64], href[64], at[5][24], units[24], spread[12], xform[160];       /* at: x1 y1 x2 y2, or cx cy r fx fy */
+    bool radial, too_many;
+    int n;
+    struct { double at; uint32_t c; } stop[VD_STOPS];
+};
+
+struct grads {
+    struct gdef *g;
+    int n;
 };
 
 static const char *tget(const struct tag *t, const char *k)
@@ -1551,9 +1646,15 @@ static void style_apply(const struct tag *t, struct state *st, int *skipped)
             uint32_t *to = k ? &st->stroke : &st->fill;
             if (vd_color_parse(v, &c)) {
                 *to = c;
-            } else if (strstr(v, "url(")) {                 /* a gradient or a pattern: grey stands for it */
-                *to = 0xff808080u;
-                (*skipped)++;
+                if (!k)
+                    st->grad[0] = 0;
+            } else if (strstr(v, "url(")) {
+                const char *h = strchr(v, '#');
+                *to = 0xff808080u;                          /* grey stands for what cannot be found */
+                if (!k && h)
+                    snprintf(st->grad, sizeof(st->grad), "%.*s", (int)strcspn(h + 1, ")'\" "), h + 1);
+                else
+                    (*skipped)++;                           /* (a gradient on the stroke is not kept) */
             }
         }
     if (prop(t, "stroke-width", v, sizeof(v)))
@@ -1583,7 +1684,132 @@ static uint32_t with_alpha(uint32_t c, double a)
     return (uint32_t)((c >> 24) * a + 0.5) << 24 | (c & 0xffffff);
 }
 
-static void add_shape(struct vd_doc *d, const struct tag *t, const struct state *st, int *skipped, struct vd_obj *o)
+static void grads_read(struct grads *gs, const char *p, const char *end, struct tag *t)
+{
+    struct gdef *cur = NULL;
+    int cap = 0, seen = 0;
+    while ((p = next_tag(p, end, t)) && ++seen < 100000) {
+        bool lin = !strcmp(t->name, "linearGradient"), rad = !strcmp(t->name, "radialGradient");
+        if (lin || rad) {
+            cur = NULL;
+            if (t->closing || gs->n >= MAX_GRADS)
+                continue;
+            if (gs->n == cap) {
+                struct gdef *g = realloc(gs->g, (size_t)(cap + 32) * sizeof(*g));
+                if (!g)
+                    break;
+                gs->g = g;
+                cap += 32;
+            }
+            struct gdef *g = &gs->g[gs->n++];
+            memset(g, 0, sizeof(*g));
+            g->radial = rad;
+            const char *v;
+            if ((v = tget(t, "id")))
+                snprintf(g->id, sizeof(g->id), "%s", v);
+            if (((v = tget(t, "href")) || (v = tget(t, "xlink:href"))) && *v == '#')
+                snprintf(g->href, sizeof(g->href), "%s", v + 1);
+            static const char *const names[2][5] = { { "x1", "y1", "x2", "y2", "" }, { "cx", "cy", "r", "fx", "fy" } };
+            for (int i = 0; i < 5; i++)
+                if ((v = tget(t, names[rad][i])))
+                    snprintf(g->at[i], sizeof(g->at[i]), "%s", v);
+            if ((v = tget(t, "gradientUnits")))
+                snprintf(g->units, sizeof(g->units), "%s", v);
+            if ((v = tget(t, "spreadMethod")))
+                snprintf(g->spread, sizeof(g->spread), "%s", v);
+            if ((v = tget(t, "gradientTransform")))
+                snprintf(g->xform, sizeof(g->xform), "%s", v);
+            if (!t->self)
+                cur = g;
+        } else if (cur && !t->closing && !strcmp(t->name, "stop")) {
+            if (cur->n >= VD_STOPS) {
+                cur->too_many = true;
+                continue;
+            }
+            char v[128];
+            uint32_t c = 0xff000000u;
+            double a = 1, at = 0;
+            if (prop(t, "stop-color", v, sizeof(v)))
+                vd_color_parse(v, &c);
+            if (prop(t, "stop-opacity", v, sizeof(v)))
+                a = fmin(fmax(length(v, 1), 0), 1);
+            if (tget(t, "offset"))
+                at = fmin(fmax(length(tget(t, "offset"), 1), 0), 1);
+            if (cur->n && at < cur->stop[cur->n - 1].at)
+                at = cur->stop[cur->n - 1].at;
+            cur->stop[cur->n].at = at;
+            cur->stop[cur->n++].c = (uint32_t)((c >> 24) * a + 0.5) << 24 | (c & 0xffffff);
+        }
+    }
+}
+
+static const struct gdef *grad_find(const struct grads *gs, const char *id)
+{
+    for (int i = 0; *id && i < gs->n; i++)
+        if (!strcmp(gs->g[i].id, id))
+            return &gs->g[i];
+    return NULL;
+}
+
+/* The gradient `id` for the shape `o` (still in its own coordinates). False: there is no such gradient. */
+static bool grad_apply(const struct grads *gs, const char *id, struct vd_obj *o, double vw, double vh, double opacity, int *skipped)
+{
+    const struct gdef *first = grad_find(gs, id);
+    if (!first)
+        return false;
+    struct gdef g = *first;
+    const struct gdef *r = first;
+    for (int depth = 0; depth < 8 && (r = grad_find(gs, r->href)); depth++) {
+        for (int i = 0; i < 5; i++)
+            if (!g.at[i][0] && r->radial == g.radial)
+                memcpy(g.at[i], r->at[i], sizeof(g.at[i]));
+        if (!g.units[0])
+            memcpy(g.units, r->units, sizeof(g.units));
+        if (!g.spread[0])
+            memcpy(g.spread, r->spread, sizeof(g.spread));
+        if (!g.xform[0])
+            memcpy(g.xform, r->xform, sizeof(g.xform));
+        if (!g.n) {
+            memcpy(g.stop, r->stop, sizeof(g.stop));
+            g.n = r->n;
+            g.too_many = r->too_many;
+        }
+    }
+    if (!g.n)
+        return false;
+    bool user = !strcmp(g.units, "userSpaceOnUse");
+    double rw = user ? vw : 1, rh = user ? vh : 1;
+#define GV(i, def, ref) (g.at[i][0] ? length(g.at[i], ref) : (def) * (ref))
+    struct vd_mat base;
+    if (g.radial) {
+        double cx = GV(0, 0.5, rw), cy = GV(1, 0.5, rh), rr = GV(2, 0.5, rw);
+        base = (struct vd_mat){ rr, 0, 0, rr, cx, cy };
+        if ((g.at[3][0] && fabs(length(g.at[3], rw) - cx) > 1e-3) || (g.at[4][0] && fabs(length(g.at[4], rh) - cy) > 1e-3))
+            (*skipped)++;                                   /* (a focus off the middle is not kept) */
+    } else {
+        double x1 = GV(0, 0, rw), y1 = GV(1, 0, rh), x2 = GV(2, 1, rw), y2 = GV(3, 0, rh);
+        base = (struct vd_mat){ x2 - x1, y2 - y1, y1 - y2, x2 - x1, x1, y1 };
+    }
+#undef GV
+    struct vd_mat m = mul(transform(g.xform), base);
+    if (!user) {
+        struct vd_box b;
+        if (vd_bounds(o, &b))
+            m = mul((struct vd_mat){ b.x1 - b.x0, 0, 0, b.y1 - b.y0, b.x0, b.y0 }, m);
+    }
+    o->grad.type = g.radial ? VD_RADIAL : VD_LINEAR;
+    o->grad.m = m;
+    o->grad.n = g.n;
+    for (int i = 0; i < g.n; i++) {
+        o->grad.stop[i].at = g.stop[i].at;
+        o->grad.stop[i].c = (uint32_t)((g.stop[i].c >> 24) * opacity + 0.5) << 24 | (g.stop[i].c & 0xffffff);
+    }
+    if (g.too_many || (g.spread[0] && strcmp(g.spread, "pad")))
+        (*skipped)++;
+    return true;
+}
+
+static void add_shape(struct vd_doc *d, const struct grads *gs, const struct tag *t, const struct state *st, int *skipped, struct vd_obj *o)
 {
     if (!o)
         return;
@@ -1601,6 +1827,8 @@ static void add_shape(struct vd_doc *d, const struct tag *t, const struct state 
     o->round = st->round;
     o->evenodd = st->evenodd;
     o->group = st->group;
+    if (st->grad[0] && !grad_apply(gs, st->grad, o, d->w, d->h, st->fill_op, skipped))
+        (*skipped)++;
     /* the stroke is scaled by the transform as far as one number can say it */
     o->width = st->width * sqrt(fabs(st->m.a * st->m.d - st->m.b * st->m.c));
     vd_transform(o, st->m);
@@ -1616,7 +1844,7 @@ static void points_attr(struct vd_sub *s, const char *p)
             break;
 }
 
-static void shape(struct vd_doc *d, const struct tag *t, const struct state *st, int *skipped, double vw, double vh)
+static void shape(struct vd_doc *d, const struct grads *gs, const struct tag *t, const struct state *st, int *skipped, double vw, double vh)
 {
     struct vd_obj *o = NULL;
     struct vd_sub *s;
@@ -1649,11 +1877,11 @@ static void shape(struct vd_doc *d, const struct tag *t, const struct state *st,
     }
     if (o && !strcmp(n, "path"))
         text_attrs(t, o);
-    add_shape(d, t, st, skipped, o);
+    add_shape(d, gs, t, st, skipped, o);
 }
 
 /* A <text> of another program: its characters (tags inside are dropped, blanks run together), set in a font we have. */
-static const char *foreign_text(struct vd_doc *d, const struct tag *t, const struct state *st, int *skipped, const char *p, const char *end)
+static const char *foreign_text(struct vd_doc *d, const struct grads *gs, const struct tag *t, const struct state *st, int *skipped, const char *p, const char *end)
 {
     char raw[VD_TEXT_MAX], v[128];
     size_t k = 0;
@@ -1701,7 +1929,7 @@ static const char *foreign_text(struct vd_doc *d, const struct tag *t, const str
         x->align = strstr(v, "middle") ? 1 : strstr(v, "end") ? 2 : 0;
     x->m = (struct vd_mat){ 1, 0, 0, 1, length(tget(t, "x"), d->w), length(tget(t, "y"), d->h) };
     if (vt_build(o))
-        add_shape(d, t, st, skipped, o);
+        add_shape(d, gs, t, st, skipped, o);
     else
         vd_obj_free(o);
     return p;
@@ -1716,7 +1944,10 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
     int depth = 0, unread = 0, hide = 0, seen = 0, group = 0;
     double vw = 0, vh = 0;
     *skipped = 0;
-    st[0] = (struct state){ { 1, 0, 0, 1, 0, 0 }, 0xff000000u, 0, 1, 1, 1, 1, false, false, false, 0 };
+    st[0] = (struct state){ { 1, 0, 0, 1, 0, 0 }, 0xff000000u, 0, 1, 1, 1, 1, false, false, false, 0, "" };
+    struct grads gs = { 0 };
+    if (t)
+        grads_read(&gs, buf, end, t);
     while (t && (p = next_tag(p, end, t)) && ++seen < 100000) {
         if (!d) {
             if (t->closing || strcmp(t->name, "svg"))
@@ -1779,7 +2010,7 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
             if (tget(t, "data-page") && !d->n) {                /* our own page background */
                 d->bg = with_alpha(one.fill, one.fill_op);
             } else if (!one.hidden) {
-                shape(d, t, &one, skipped, vw, vh);
+                shape(d, &gs, t, &one, skipped, vw, vh);
             } else {
                 (*skipped)++;
             }
@@ -1791,18 +2022,19 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
             struct state one = st[depth];
             style_apply(t, &one, skipped);
             if (!one.hidden)
-                p = foreign_text(d, t, &one, skipped, p, end);
+                p = foreign_text(d, &gs, t, &one, skipped, p, end);
             else
                 hide = 1;
             (*skipped)++;                                       /* the font and the spacing are ours: not the same file any more */
             continue;
         }
         /* everything else is not drawn and not kept */
-        if (strcmp(n, "title") && strcmp(n, "desc") && strcmp(n, "metadata") && strcmp(n, "namedview"))
+        if (strcmp(n, "defs") && strcmp(n, "linearGradient") && strcmp(n, "radialGradient") && strcmp(n, "title") && strcmp(n, "desc") && strcmp(n, "metadata") && strcmp(n, "namedview"))
             (*skipped)++;
         if (!t->self)
             hide = 1;
     }
+    free(gs.g);
     if (t) {
         tag_clear(t);
         free(t);

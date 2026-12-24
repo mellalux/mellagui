@@ -47,14 +47,16 @@
 #define FONT_ROWS 10
 #define FONT_ROW_H 22
 
-enum tool { T_SELECT, T_NODES, T_PEN, T_PENCIL, T_LINE, T_RECT, T_ELLIPSE, T_POLY, T_TEXT, T_HAND, T_N };
+enum tool { T_SELECT, T_NODES, T_PEN, T_PENCIL, T_LINE, T_RECT, T_ELLIPSE, T_POLY, T_TEXT, T_GRAD, T_HAND, T_N };
 enum { A_NEW, A_OPEN, A_SAVE, A_SAVEAS, A_EXPORT, A_UNDO, A_REDO, A_HELP, A_N };
 enum prompt { P_NONE, P_NEW, P_OPEN, P_SAVEAS, P_EXPORT, P_OVERWRITE, P_COLOR, P_DISCARD, P_HELP, P_FONT };
-enum drag { D_NONE, D_PAN, D_MOVE, D_SCALE, D_ROTATE, D_BAND, D_NODE, D_HANDLE, D_SHAPE, D_PENCIL, D_PEN };
+enum drag { D_NONE, D_PAN, D_MOVE, D_SCALE, D_ROTATE, D_BAND, D_NODE, D_HANDLE, D_SHAPE, D_PENCIL, D_PEN, D_GLINE, D_GHANDLE, D_STOP };
 enum pending { AF_NONE, AF_NEW, AF_OPEN, AF_QUIT };
 enum { OP_FILL_NONE, OP_STROKE_NONE, OP_FILL_HEX, OP_STROKE_HEX, OP_THIN, OP_THICK, OP_LESS, OP_MORE, OP_ROUND, OP_SNAP, OP_FIT, OP_N };
 /* the strip over the picture for text */
 enum { TB_FONT, TB_SMALLER, TB_SIZE, TB_BIGGER, TB_BOLD, TB_ITALIC, TB_ALIGN, TB_N };
+/* the strip over the picture for gradients */
+enum { GB_FLAT, GB_LINEAR, GB_RADIAL, GB_RAMP, GB_ADD, GB_LESS, GB_REVERSE, GB_N };
 /* the strip under the picture for lining the selection up */
 enum { AL_LEFT, AL_CENTRE, AL_RIGHT, AL_TOP, AL_MIDDLE, AL_BOTTOM, AL_ACROSS, AL_DOWN, AL_PAGE, AL_N };
 
@@ -111,7 +113,8 @@ struct app {
     int talign;
     uint32_t tfill;
     bool to_page;                           /* line up with the page, not with the selection */
-    int ftop, fgrab;                        /* the font card: the first family shown, the scroll bar's hold (-1: none) */
+    int ftop, fgrab;
+    int gtype, stop;                        /* what a drag on a flat object makes; the stop held in the ramp */                        /* the font card: the first family shown, the scroll bar's hold (-1: none) */
     bool space;
 
     uint32_t *canvas;
@@ -766,6 +769,158 @@ static void line_up(struct app *a, int how)
     a->win.redraw = true;
 }
 
+/* ---- gradients -------------------------------------------------------------------------------------------------------------- */
+
+/* The topmost selected object with a gradient, -1 none. */
+static int graded(const struct app *a)
+{
+    for (int i = a->doc->n - 1; i >= 0; i--)
+        if (a->doc->obj[i]->sel && a->doc->obj[i]->grad.type)
+            return i;
+    return -1;
+}
+
+/* A gradient across the object's box, from its flat colour to white. */
+static void grad_start(struct vd_obj *o, int type)
+{
+    struct vd_box b;
+    if (!vd_bounds(o, &b))
+        return;
+    double w = fmax(b.x1 - b.x0, 1), h = fmax(b.y1 - b.y0, 1), cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+    if (!o->grad.type) {
+        uint32_t c = o->fill >> 24 ? o->fill : o->stroke >> 24 ? o->stroke : 0xff1c7ed6u;
+        o->grad.n = 2;
+        o->grad.stop[0].at = 0;
+        o->grad.stop[0].c = c;
+        o->grad.stop[1].at = 1;
+        o->grad.stop[1].c = (c & 0xffffff) == 0xffffff ? 0xff000000u : 0xffffffffu;
+    }
+    o->grad.type = type;
+    o->grad.m = type == VD_RADIAL ? (struct vd_mat){ w / 2, 0, 0, h / 2, cx, cy } : (struct vd_mat){ w, 0, 0, w, b.x0, cy };
+}
+
+static void grad_kind(struct app *a, int type)
+{
+    if (type)
+        a->gtype = type;
+    if (!nselected(a)) {
+        say(a, "Select something first");
+        return;
+    }
+    remember(a);
+    for (int i = 0; i < a->doc->n; i++) {
+        struct vd_obj *o = a->doc->obj[i];
+        if (!o->sel || o->grad.type == type)
+            continue;
+        if (type) {
+            grad_start(o, type);
+        } else {
+            o->fill = vd_grad_colour(&o->grad, 0);
+            o->grad.type = VD_FLAT;
+        }
+    }
+    a->stop = 0;
+    a->win.redraw = true;
+}
+
+/* The stops of `g` for every selected object that has a gradient. */
+static void grad_share(struct app *a, const struct vd_grad *g)
+{
+    struct vd_grad from = *g;
+    for (int i = 0; i < a->doc->n; i++) {
+        struct vd_obj *o = a->doc->obj[i];
+        if (!o->sel || !o->grad.type)
+            continue;
+        o->grad.n = from.n;
+        memcpy(o->grad.stop, from.stop, sizeof(from.stop));
+    }
+    a->win.redraw = true;
+}
+
+static void stop_add(struct app *a, double at)
+{
+    int i = graded(a);
+    if (i < 0)
+        return;
+    struct vd_grad g = a->doc->obj[i]->grad;
+    if (g.n >= VD_STOPS) {
+        say(a, "No room for more colours");
+        return;
+    }
+    int k = 0;
+    while (k < g.n && g.stop[k].at <= at)
+        k++;
+    uint32_t c = vd_grad_colour(&g, at);
+    memmove(g.stop + k + 1, g.stop + k, (size_t)(g.n - k) * sizeof(g.stop[0]));
+    g.stop[k].at = at;
+    g.stop[k].c = c;
+    g.n++;
+    remember(a);
+    grad_share(a, &g);
+    a->stop = k;
+}
+
+/* "+": in the middle of the widest gap beside the stop held. */
+static void stop_more(struct app *a)
+{
+    int i = graded(a);
+    if (i < 0)
+        return;
+    const struct vd_grad *g = &a->doc->obj[i]->grad;
+    int k = LM_CLAMP(a->stop, 0, g->n - 1);
+    double right = (k + 1 < g->n ? g->stop[k + 1].at : 1) - g->stop[k].at, left = g->stop[k].at - (k ? g->stop[k - 1].at : 0);
+    stop_add(a, right >= left ? g->stop[k].at + right / 2 : g->stop[k].at - left / 2);
+}
+
+static void stop_less(struct app *a)
+{
+    int i = graded(a);
+    if (i < 0 || a->doc->obj[i]->grad.n <= 2) {
+        say(a, "A gradient has two colours at least");
+        return;
+    }
+    struct vd_grad g = a->doc->obj[i]->grad;
+    int k = LM_CLAMP(a->stop, 0, g.n - 1);
+    memmove(g.stop + k, g.stop + k + 1, (size_t)(g.n - k - 1) * sizeof(g.stop[0]));
+    g.n--;
+    remember(a);
+    grad_share(a, &g);
+    a->stop = LM_MIN(k, g.n - 1);
+}
+
+static void grad_reverse(struct app *a)
+{
+    int i = graded(a);
+    if (i < 0)
+        return;
+    struct vd_grad g = a->doc->obj[i]->grad;
+    for (int k = 0; k < g.n; k++) {
+        g.stop[k].at = 1 - a->doc->obj[i]->grad.stop[g.n - 1 - k].at;
+        g.stop[k].c = a->doc->obj[i]->grad.stop[g.n - 1 - k].c;
+    }
+    remember(a);
+    grad_share(a, &g);
+    a->stop = g.n - 1 - LM_CLAMP(a->stop, 0, g.n - 1);
+}
+
+/* The handles of the shown gradient, window pixels: 0 the start or middle, 1 the end; a radial one has 2, its other radius. */
+static int grad_handles(const struct app *a, double *x, double *y)
+{
+    int i = graded(a);
+    if (a->tool != T_GRAD || i < 0)
+        return 0;
+    const struct vd_mat *m = &a->doc->obj[i]->grad.m;
+    x[0] = wx(a, m->e);
+    y[0] = wy(a, m->f);
+    x[1] = wx(a, m->e + m->a);
+    y[1] = wy(a, m->f + m->b);
+    if (a->doc->obj[i]->grad.type != VD_RADIAL)
+        return 2;
+    x[2] = wx(a, m->e + m->c);
+    y[2] = wy(a, m->f + m->d);
+    return 3;
+}
+
 /* ---- style ------------------------------------------------------------------------------------------------------------------ */
 
 enum { ST_FILL, ST_STROKE, ST_WIDTH, ST_OPACITY, ST_ROUND };
@@ -774,6 +929,13 @@ static void set_style(struct app *a, int what, uint32_t colour, double v)
 {
     switch (what) {
     case ST_FILL:
+        if (a->tool == T_GRAD && graded(a) >= 0) {          /* the colour of the stop held */
+            struct vd_grad g = a->doc->obj[graded(a)]->grad;
+            g.stop[LM_CLAMP(a->stop, 0, g.n - 1)].c = colour;
+            remember(a);
+            grad_share(a, &g);
+            return;
+        }
         if (a->tool == T_TEXT)
             a->tfill = colour;
         else
@@ -795,8 +957,10 @@ static void set_style(struct app *a, int what, uint32_t colour, double v)
             struct vd_obj *o = a->doc->obj[i];
             if (!o->sel)
                 continue;
-            if (what == ST_FILL)
+            if (what == ST_FILL) {
                 o->fill = colour;
+                o->grad.type = VD_FLAT;                     /* a flat colour takes the gradient's place */
+            }
             else if (what == ST_STROKE)
                 o->stroke = colour;
             else if (what == ST_WIDTH)
@@ -904,7 +1068,7 @@ static void set_tool(struct app *a, enum tool t)
     static const char *const hints[T_N] = {
         "Click selects (Shift adds), drag moves", "Drag nodes; double click adds or changes one", "Click corners, drag curves; Enter ends",
         "Draw by dragging", "Drag a line (Shift: 45 degrees)", "Shift: square, Ctrl: from the middle", "Shift: circle, Ctrl: from the middle",
-        "[ ] corners, * star", "Click a place or a text, then type", "Drag to move the view" };
+        "[ ] corners, * star", "Click a place or a text, then type", "Drag over an object for a gradient", "Drag to move the view" };
     say(a, "%s", hints[t]);
 }
 
@@ -1119,6 +1283,10 @@ static void open_prompt(struct app *a, enum prompt p)
         bool r;
         shown_style(a, &fill, &stroke, &w, &o, &r);
         uint32_t c = a->color_stroke ? stroke : fill;
+        if (!a->color_stroke && a->tool == T_GRAD && graded(a) >= 0) {
+            const struct vd_grad *g = &a->doc->obj[graded(a)]->grad;
+            c = g->stop[LM_CLAMP(a->stop, 0, g->n - 1)].c;
+        }
         vd_color_text(c >> 24 ? c : 0xff000000u, a->field, sizeof(a->field));
     }
     a->win.redraw = true;
@@ -1153,7 +1321,8 @@ static int card_rows(const struct app *a) { return wlpicker_fit(a->win.bh, 130);
 
 static const char *const HELP_LINES[] = {
     "Tools: V select, A nodes, P pen, B pencil, L line,",
-    "R rectangle, E ellipse, G polygon / star, T text, H hand.",
+    "R rectangle, E ellipse, G polygon / star, T text, H hand,",
+    "D gradient: drag over an object, colours in the strip.",
     "Ctrl+Shift+P turns a text into a path (nodes).",
     "Wheel zooms, middle button or Space drags the view,",
     "0 fits the page, 1 shows it 100 %, # snaps to the grid.",
@@ -1184,7 +1353,7 @@ static void card_rect(const struct app *a, struct wlcard *c, int *nb)
     bool file = a->prompt == P_OPEN || a->prompt == P_SAVEAS || a->prompt == P_EXPORT;
     *nb = a->prompt == P_HELP || a->prompt == P_FONT ? 1 : a->prompt == P_DISCARD ? 3 : 2;
     c->w = LM_MIN(file ? 480 : 440, a->win.bw - 16);
-    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 330 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
+    c->h = LM_MIN(file ? 130 + card_rows(a) * WLPICKER_ROW_H + 8 : a->prompt == P_HELP ? 350 : a->prompt == P_FONT ? 100 + font_rows(a) * FONT_ROW_H : 140, a->win.bh - 16);
     wlcard_center(&a->win, c);
 }
 
@@ -1406,6 +1575,11 @@ static void paint_bar(struct app *a)
     shown_style(a, &fill, &stroke, &width, &opacity, &round_);
     wlwin_fill(w, 0, w->bh - BAR_H, w->bw, BAR_H, lm_theme.bar);
     paint_swatch(w, op_rect(a, OP_FILL_NONE), "Fill", fill);
+    if (graded(a) >= 0) {
+        struct rect r = op_rect(a, OP_FILL_NONE);
+        for (int i = 0; i < 26; i++)
+            wlwin_fill(w, r.x + r.w - 28 + i, r.y + 2, 1, r.h - 4, vd_grad_colour(&a->doc->obj[graded(a)]->grad, i / 25.0) & 0xffffff);
+    }
     paint_swatch(w, op_rect(a, OP_STROKE_NONE), "Stroke", stroke);
     small_button(w, op_rect(a, OP_FILL_HEX), "x", !(fill >> 24));
     for (int i = 0; i < NPAL; i++) {
@@ -1479,6 +1653,85 @@ static bool press_strip(struct app *a)
             set_text(a, TS_ITALIC, NULL, !italic);
         else if (i == TB_ALIGN)
             set_text(a, TS_ALIGN, NULL, (al + 1) % 3);
+        return true;
+    }
+    return false;
+}
+
+/* ---- the gradient strip ----------------------------------------------------------------------------------------------------- */
+
+static void begin_drag(struct app *a, enum drag d);
+
+static struct rect gb_rect(int i)
+{
+    static const int x[GB_N] = { 0, 50, 118, 196, 376, 406, 436 }, w[GB_N] = { 46, 64, 68, 170, 26, 26, 70 };
+    return (struct rect){ SIDE + 12 + x[i], 6, w[i], 26 };
+}
+
+static void paint_grad_strip(struct app *a)
+{
+    struct wlwin *w = &a->win;
+    if (a->tool != T_GRAD)
+        return;
+    int i = graded(a), type = i >= 0 ? a->doc->obj[i]->grad.type : VD_FLAT;
+    struct rect first = gb_rect(GB_FLAT), last = gb_rect(GB_REVERSE), r = gb_rect(GB_RAMP);
+    wlwin_round_fill(w, first.x - 4, first.y - 4, last.x + last.w - first.x + 8, first.h + 8 + 8, 12, lm_theme.bar);
+    small_button(w, first, "Flat", nselected(a) && !type);
+    small_button(w, gb_rect(GB_LINEAR), "Linear", type == VD_LINEAR);
+    small_button(w, gb_rect(GB_RADIAL), "Radial", type == VD_RADIAL);
+    small_button(w, gb_rect(GB_ADD), "+", false);
+    small_button(w, gb_rect(GB_LESS), "-", false);
+    small_button(w, last, "Reverse", false);
+    wlwin_fill(w, r.x, r.y + 2, r.w, 18, lm_theme.control);
+    if (i < 0)
+        return;
+    const struct vd_grad *g = &a->doc->obj[i]->grad;
+    for (int x = 0; x < r.w; x++) {
+        uint32_t c = vd_grad_colour(g, x / (r.w - 1.0));
+        for (int row = 0; row < 3; row++) {                 /* see-through colours show a chequer through */
+            uint32_t under = ((x / 6 + row) & 1) ? 0xffffff : 0xbbbbbb;
+            wlwin_fill(w, r.x + x, r.y + 2 + row * 6, 1, 6, lm_mix_rgb(under, c & 0xffffff, (c >> 24) / 255.0));
+        }
+    }
+    for (int k = 0; k < g->n; k++) {
+        int x = r.x + (int)(g->stop[k].at * (r.w - 1) + 0.5);
+        wlwin_round_fill(w, x - 6, r.y + 17, 13, 13, 6, k == a->stop ? lm_theme.accent : 0xffffff);
+        wlwin_round_fill(w, x - 4, r.y + 19, 9, 9, 4, g->stop[k].c & 0xffffff);
+    }
+}
+
+static bool press_grad_strip(struct app *a)
+{
+    if (a->tool != T_GRAD)
+        return false;
+    struct rect r = gb_rect(GB_RAMP);
+    if (a->px >= r.x - 6 && a->px < r.x + r.w + 6 && a->py >= r.y && a->py < r.y + 32) {
+        int i = graded(a), hit = -1;
+        if (i < 0)
+            return true;
+        const struct vd_grad *g = &a->doc->obj[i]->grad;
+        for (int k = 0; k < g->n; k++)
+            if (fabs(a->px - (r.x + g->stop[k].at * (r.w - 1))) <= 6 && (hit < 0 || k == a->stop || a->py >= r.y + 17))
+                hit = k;
+        if (hit < 0) {
+            stop_add(a, LM_CLAMP((a->px - r.x) / (r.w - 1), 0.0, 1.0));
+        } else {
+            a->stop = hit;
+            begin_drag(a, D_STOP);
+        }
+        return true;
+    }
+    for (int k = 0; k < GB_N; k++) {
+        if (k == GB_RAMP || !in(gb_rect(k), a->px, a->py))
+            continue;
+        if (k <= GB_RADIAL)
+            grad_kind(a, k);                                /* GB_FLAT .. GB_RADIAL are VD_FLAT .. VD_RADIAL */
+        else if (k == GB_ADD)
+            stop_more(a);
+        else if (k == GB_LESS)
+            stop_less(a);
+        else
+            grad_reverse(a);
         return true;
     }
     return false;
@@ -1573,6 +1826,7 @@ static void ov(const struct view *v, struct vd_obj *o, uint32_t fill, uint32_t s
     if (!o)
         return;
     o->fill = fill;
+    o->grad.type = VD_FLAT;
     o->stroke = stroke;
     o->width = width * v->scale;
     vd_render_obj(o, v->px, v->w, v->h, v->w, 1, 0, 0);
@@ -1738,6 +1992,25 @@ static void paint_canvas(struct app *a)
                 ov_outline(&v, a->doc->obj[i]);
                 ov_nodes(&v, a->doc->obj[i], i == a->no ? a->ns : -1, i == a->no ? a->nn : -1);
             }
+    } else if (a->tool == T_GRAD) {
+        for (int i = 0; i < a->doc->n; i++)
+            if (a->doc->obj[i]->sel)
+                ov_outline(&v, a->doc->obj[i]);
+        double hx[3], hy[3];
+        int n = grad_handles(a, hx, hy);
+        for (int i = 0; i < n; i++) {
+            hx[i] = (hx[i] - SIDE) * S;
+            hy[i] *= S;
+        }
+        for (int i = 1; i < n; i++) {
+            ov_line(&v, hx[0], hy[0], hx[i], hy[i], 0xffffffffu, 3);
+            ov_line(&v, hx[0], hy[0], hx[i], hy[i], 0xff2f7de1u, 1.5);
+        }
+        for (int i = 0; i < n; i++)
+            if (i)
+                ov_dot(&v, hx[i], hy[i], 5, false);
+            else
+                ov_square(&v, hx[i], hy[i], 5, false);
     } else if (a->tool == T_SELECT) {
         struct vd_box b;
         if (sel_box(a, &b)) {
@@ -1837,6 +2110,13 @@ static void ic_text(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
     wlwin_fill(w, cx - 4, cy + 6, 9, 2, c);
 }
 
+static void ic_grad(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
+{
+    for (int i = 0; i < 14; i++)
+        wlwin_fill(w, cx - 7 + i, cy - 7, 1, 14, lm_mix_rgb(c, bg, i / 13.0));
+    wlrail_box(w, cx - 8, cy - 8, 16, 16, c);
+}
+
 static void ic_hand(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 {
     (void)bg;
@@ -1849,9 +2129,9 @@ static void ic_hand(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 static void rails(const struct app *a, struct wlrail L[2])
 {
     static const char *const tool_tips[T_N] = { "Select  V", "Edit nodes  A", "Pen (curves)  P", "Pencil  B", "Line  L", "Rectangle  R", "Ellipse  E",
-                                                "Polygon, star  G", "Text  T", "Move the view  H" };
+                                                "Polygon, star  G", "Text  T", "Gradient  D", "Move the view  H" };
     static void (*const tool_icons[T_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_select, ic_nodes, ic_pen, ic_pencil, ic_line, ic_rect,
-                                                                                         ic_ellipse, ic_poly, ic_text, ic_hand };
+                                                                                         ic_ellipse, ic_poly, ic_text, ic_grad, ic_hand };
     static const char *const act_tips[A_N] = { "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Save as  Ctrl+Shift+S", "Export PNG  Ctrl+E", "Undo  Ctrl+Z",
                                                "Redo  Ctrl+Y", "Help  F1" };
     static void (*const act_icons[A_N])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_saveas,
@@ -1897,6 +2177,13 @@ static void write_dump(struct app *a)
         vd_color_text(o->stroke, sc, sizeof(sc));
         fprintf(f, "obj %d %d %d %d %d nodes=%d sel=%d group=%d fill=%s stroke=%s width=%g\n", i, (int)floor(b.x0 + 0.5), (int)floor(b.y0 + 0.5),
                 (int)floor(b.x1 + 0.5), (int)floor(b.y1 + 0.5), nodes, o->sel, o->group, fc, sc, o->width);
+        if (o->grad.type) {
+            char c0[16], c1[16];
+            vd_color_text(o->grad.stop[0].c, c0, sizeof(c0));
+            vd_color_text(o->grad.stop[o->grad.n - 1].c, c1, sizeof(c1));
+            fprintf(f, "grad%d %d %d %s %s %d %d %d %d\n", i, o->grad.type, o->grad.n, c0, c1, (int)floor(o->grad.m.e + 0.5), (int)floor(o->grad.m.f + 0.5),
+                    (int)floor(o->grad.m.e + o->grad.m.a + 0.5), (int)floor(o->grad.m.f + o->grad.m.b + 0.5));
+        }
         if (o->text) {
             fprintf(f, "text%d ", i);
             for (const char *t = o->text->s; *t; t++)
@@ -1907,6 +2194,11 @@ static void write_dump(struct app *a)
             fprintf(f, "\nfont%d %g %d %d %d %s\n", i, o->text->size, o->text->bold, o->text->italic, o->text->align, o->text->family);
         }
     }
+    if (a->tool == T_GRAD)
+        for (int i = 0; i < GB_N; i++) {
+            struct rect r = gb_rect(i);
+            fprintf(f, "gbtn%d %d %d %d %d\n", i, r.x, r.y, r.w, r.h);
+        }
     if (align_strip(a))
         for (int i = 0; i < AL_N; i++) {
             struct rect r = al_rect(a, i);
@@ -1940,6 +2232,7 @@ static void paint(struct wlwin *w)
     paint_canvas(a);
     paint_strip(a);
     paint_align(a);
+    paint_grad_strip(a);
     paint_bar(a);
     struct wlrail L[2];
     rails(a, L);
@@ -1987,7 +2280,7 @@ static void begin_drag(struct app *a, enum drag d)
     a->moved = a->pushed = false;
     a->sx = a->lx = a->px;
     a->sy = a->ly = a->py;
-    if (d == D_MOVE || d == D_SCALE || d == D_ROTATE || d == D_NODE || d == D_HANDLE) {
+    if (d == D_MOVE || d == D_SCALE || d == D_ROTATE || d == D_NODE || d == D_HANDLE || d == D_GLINE || d == D_GHANDLE || d == D_STOP) {
         vd_doc_free(a->before);
         a->before = vd_doc_copy(a->doc);
         sel_box(a, &a->sbox);
@@ -2017,6 +2310,25 @@ static void press_canvas(struct app *a, uint32_t time_ms)
     case T_HAND:
         begin_drag(a, D_PAN);
         break;
+    case T_GRAD: {
+        double hx[3], hy[3];
+        for (int k = grad_handles(a, hx, hy) - 1; k >= 0; k--)
+            if (fabs(a->px - hx[k]) <= 7 && fabs(a->py - hy[k]) <= 7) {
+                a->handle = k;
+                begin_drag(a, D_GHANDLE);
+                return;
+            }
+        int i = object_at(a, a->px, a->py);
+        if (i >= 0 && !a->doc->obj[i]->sel) {
+            if (!shift)
+                select_none(a);
+            select_obj(a, i, true);
+            a->stop = 0;
+        }
+        if (nselected(a))
+            begin_drag(a, D_GLINE);                 /* a drag (also from beside the object) draws the gradient's line */
+        break;
+    }
     case T_SELECT: {
         int h = handle_at(a, a->px, a->py);
         if (h >= 0) {
@@ -2312,6 +2624,67 @@ static void motion_canvas(struct app *a)
         n->smooth = true;
         break;
     }
+    case D_GLINE: {
+        if (!a->moved)
+            break;
+        changing(a);
+        struct vd_pt p0 = page_point(a, a->sx, a->sy), p1 = page_point(a, a->px, a->py);
+        double dx = p1.x - p0.x, dy = p1.y - p0.y, r = hypot(dx, dy);
+        if (r < 1e-6)
+            break;
+        if (shift) {
+            double ang = round(atan2(dy, dx) / (M_PI / 4)) * (M_PI / 4);
+            dx = cos(ang) * r;
+            dy = sin(ang) * r;
+        }
+        for (int i = 0; i < a->doc->n; i++) {
+            struct vd_obj *o = a->doc->obj[i];
+            if (!o->sel)
+                continue;
+            if (!o->grad.type)
+                grad_start(o, a->gtype);
+            o->grad.m = o->grad.type == VD_RADIAL ? (struct vd_mat){ r, 0, 0, r, p0.x, p0.y } : (struct vd_mat){ dx, dy, -dy, dx, p0.x, p0.y };
+        }
+        break;
+    }
+    case D_GHANDLE: {
+        int i = graded(a);
+        if (!a->moved || i < 0)
+            break;
+        changing(a);
+        struct vd_grad *g = &a->doc->obj[i]->grad;
+        struct vd_pt p = page_point(a, a->px, a->py);
+        struct vd_mat *m = &g->m;
+        if (g->type == VD_RADIAL) {
+            if (a->handle == 0) {
+                m->e = p.x;
+                m->f = p.y;
+            } else if (a->handle == 1) {
+                m->a = p.x - m->e;
+                m->b = p.y - m->f;
+            } else {
+                m->c = p.x - m->e;
+                m->d = p.y - m->f;
+            }
+        } else {
+            double x0 = a->handle ? m->e : p.x, y0 = a->handle ? m->f : p.y;
+            double x1 = a->handle ? p.x : m->e + m->a, y1 = a->handle ? p.y : m->f + m->b;
+            *m = (struct vd_mat){ x1 - x0, y1 - y0, y0 - y1, x1 - x0, x0, y0 };
+        }
+        break;
+    }
+    case D_STOP: {
+        int i = graded(a);
+        if (!a->moved || i < 0)
+            break;
+        struct vd_grad g = a->doc->obj[i]->grad;
+        int k = LM_CLAMP(a->stop, 0, g.n - 1);
+        struct rect r = gb_rect(GB_RAMP);
+        changing(a);
+        g.stop[k].at = LM_CLAMP((a->px - r.x) / (r.w - 1), k ? g.stop[k - 1].at : 0.0, k + 1 < g.n ? g.stop[k + 1].at : 1.0);
+        grad_share(a, &g);
+        break;
+    }
     case D_PENCIL:
         ink_add(a);
         break;
@@ -2560,7 +2933,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             return;
         }
     }
-    if (button == BTN_LEFT && (press_strip(a) || press_align(a))) {
+    if (button == BTN_LEFT && (press_strip(a) || press_align(a) || press_grad_strip(a))) {
         w->redraw = true;
         return;
     }
@@ -2806,6 +3179,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
         set_tool(a, T_POLY);
     } else if (c == 't') {
         set_tool(a, T_TEXT);
+    } else if (c == 'd') {
+        set_tool(a, T_GRAD);
     } else if (c == 'h') {
         set_tool(a, T_HAND);
     } else if (c == '0') {
@@ -2963,6 +3338,33 @@ static int selftest(void)
         vd_doc_free(r);
         vd_doc_free(d);
     }
+    /* gradients: the colour runs, a turn takes it along, the file keeps it, another program's forms are read */
+    d = vd_doc_new(100, 20);
+    struct vd_obj *q = vd_rect(0, 0, 100, 20, 0);
+    q->stroke = 0;
+    q->grad = (struct vd_grad){ .type = VD_LINEAR, .m = { 100, 0, 0, 100, 0, 0 }, .n = 2, .stop = { { 0, 0xff000000u }, { 1, 0x80ff0000u } } };
+    vd_add(d, q);
+    static uint32_t gp[100 * 20];
+    vd_render(d, gp, 100, 20, 100, 1, 0, 0);
+    CHECK(((gp[1000 + 1] >> 16) & 255) < 12 && ((gp[1000 + 98] >> 16) & 255) > 240 && (gp[1000 + 1] >> 24) > 250 && (gp[1000 + 98] >> 24) < 135);
+    s1 = vd_svg_write(d, &n1);
+    r = vd_svg_read(s1, n1, &skipped, err, sizeof(err));
+    CHECK(r && !skipped && r->n == 1 && r->obj[0]->grad.type == VD_LINEAR && r->obj[0]->grad.n == 2 && r->obj[0]->grad.stop[1].c == 0x80ff0000u);
+    s2 = vd_svg_write(r, &n2);
+    CHECK(n1 == n2 && !memcmp(s1, s2, n1));
+    vd_doc_free(r);
+    free(s1);
+    free(s2);
+    vd_transform(q, (struct vd_mat){ 0, 1, -1, 0, 7, 0 });
+    CHECK(q->grad.m.a == 0 && q->grad.m.b == 100 && q->grad.m.e == 7);
+    vd_doc_free(d);
+    static const char ink[] = "<svg width=\"100\" height=\"100\"><defs><linearGradient id=\"a\"><stop offset=\"0\" style=\"stop-color:#00f\"/>"
+                              "<stop offset=\"100%\" stop-color=\"#0f0\"/></linearGradient></defs><radialGradient id=\"c\" xlink:href=\"#a\"/>"
+                              "<rect x=\"10\" y=\"20\" width=\"40\" height=\"60\" fill=\"url(#a)\"/><rect width=\"10\" height=\"10\" fill=\"url(#c)\"/></svg>";
+    r = vd_svg_read(ink, sizeof(ink) - 1, &skipped, err, sizeof(err));
+    CHECK(r && r->n == 2 && !skipped && r->obj[0]->grad.type == VD_LINEAR && r->obj[0]->grad.m.a == 40 && r->obj[0]->grad.m.e == 10);
+    CHECK(r->obj[1]->grad.type == VD_RADIAL && r->obj[1]->grad.n == 2 && r->obj[1]->grad.m.a == 5 && r->obj[1]->grad.m.e == 5);
+    vd_doc_free(r);
     puts("selftest ok");
     return 0;
 }
@@ -3005,6 +3407,7 @@ int main(int argc, char **argv)
     a.no = -1;
     a.edit = -1;
     a.tsize = 32;
+    a.gtype = VD_LINEAR;
     a.tfill = 0xff000000u;
     a.hover[0] = a.hover[1] = a.pc_hover = a.pc_down = -1;
     wlrail_init(&a.an[0]);
@@ -3015,7 +3418,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event, .menu = menu_event, .global = global_event };
     if (wlwin_connect(&a.win, "mellagui-draw", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Draw", "mellagui.draw", win_w, win_h, 760, 440) < 0)
+    if (wlwin_open(&a.win, "Draw", "mellagui.draw", win_w, win_h, 760, 480) < 0)
         return 1;
     wlclip_attach(&a.wclip, &a.win);
     say(&a, "F1: help");

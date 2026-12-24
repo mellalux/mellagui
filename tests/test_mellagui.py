@@ -24664,6 +24664,36 @@ class TestDraw(DumpedGame, Base):
         ctl.key(CTRL, False)
         self.wait(lambda s: s['obj'][2]['box'][0] == left[2])
 
+    def test_a_gradient_is_drawn_and_coloured(self):
+        D, CTRL, Z, S = 32, 29, 44, 31
+        path = os.path.join(tmp, 'grad-%d.svg' % int(time.time() * 1000))
+        self.launch('draw', [path])
+        st = self.wait(lambda s: s['state']['objs'] == 0)
+        self.drag(self.at(st, 100, 100), self.at(st, 300, 220))
+        st = self.wait(lambda s: s['state']['objs'] == 1)
+        ctl.tap(D)
+        self.wait(lambda s: s['state']['tool'] == 9 and 'gbtn0' in s)
+        self.drag(self.at(st, 150, 160), self.at(st, 250, 160))
+        st = self.wait(lambda s: s['grad0'].startswith('1 2 '))
+        x0, y0, x1, y1 = [int(v) for v in st['grad0'].split()[4:]]
+        self.near((x0, y0, x1, y1), (150, 160, 250, 160))
+        self.click_rect(tuple(int(v) for v in st['gbtn4'].split()))                  # another colour
+        st = self.wait(lambda s: s['grad0'].startswith('1 3 '))
+        self.click_rect(tuple(int(v) for v in st['gbtn2'].split()))                  # radial
+        self.wait(lambda s: s['grad0'].startswith('2 3 '))
+        ctl.key(CTRL, True)
+        ctl.tap(S)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['state']['unsaved'] == 0)
+        with open(path) as f:
+            svg = f.read()
+        self.assertIn('<radialGradient', svg)
+        self.assertEqual(svg.count('<stop '), 3)
+        ctl.key(CTRL, True)
+        ctl.tap(Z)
+        ctl.key(CTRL, False)
+        self.wait(lambda s: s['grad0'].startswith('1 3 '))
+
     def test_the_pen_makes_a_closed_shape(self):
         P = 25
         self.launch('draw', [])

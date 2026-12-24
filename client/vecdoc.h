@@ -46,7 +46,21 @@ struct vd_text {
     struct vd_mat m;                        /* from the text's own place (the first baseline's start is 0, 0) to the page */
 };
 
+#define VD_STOPS 16
+
+enum { VD_FLAT, VD_LINEAR, VD_RADIAL };
+
+/* A gradient fill. `m` takes the gradient's own plane to the page: a linear one runs from u = 0 to u = 1, a radial one from the middle (0, 0)
+ * to the circle of radius 1; so turning and stretching an object takes its gradient along. The stops are in rising order. */
+struct vd_grad {
+    int type;                               /* VD_FLAT: the object's `fill` is used */
+    struct vd_mat m;
+    int n;                                  /* >= 1 when type is not VD_FLAT */
+    struct { double at; uint32_t c; } stop[VD_STOPS];
+};
+
 struct vd_obj {
+    struct vd_grad grad;
     struct vd_text *text;                   /* NULL: a plain path */
     struct vd_sub *sub;
     int nsub;
@@ -118,6 +132,9 @@ char *vd_svg_write(const struct vd_doc *d, size_t *len);
  * *skipped counts what could not be kept (text, images, gradients, <style> ...): a program must not write over such a file unasked.
  */
 struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err, size_t errsz);
+
+/* The colour of a gradient at t (held at the ends). */
+uint32_t vd_grad_colour(const struct vd_grad *g, double t);
 
 /* "#rgb", "#rrggbb", "#rrggbbaa", a few names, "none". */
 bool vd_color_parse(const char *s, uint32_t *out);

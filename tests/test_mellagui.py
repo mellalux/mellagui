@@ -3869,6 +3869,22 @@ class TestClients(Base):
         ctl.tap(61)                                                       # F3: the other pane previews the file under the cursor
         return p, win
 
+    def test_files_edit_opens_a_drawing_in_draw(self):
+        if not os.path.exists(os.path.join(ROOT, 'build', 'mellagui-draw')):
+            self.skipTest('mellagui-draw not built')
+        d = tempfile.mkdtemp(prefix='files-draw-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        with open(os.path.join(d, 'plan.svg'), 'w') as f:
+            f.write('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"><rect width="20" height="10" fill="#f00"/></svg>')
+        p, win = self.files_start_preview(d, {})
+        ctl.tap(62)                                                        # F4
+        draw = wait_for_window('mellagui.draw')
+        self.assertIsNotNone(draw, 'Draw did not open the drawing')
+        self.assertIn('plan.svg', draw['title'])
+        pid = subprocess.run(['pgrep', '-P', str(p.pid), '-f', 'mellagui-draw'], stdout=subprocess.PIPE).stdout.split()
+        for n in pid:                                                      # (started by the file manager of this test)
+            os.kill(int(n), 15)
+
     def test_files_previews_markdown_as_a_page(self):
         d = tempfile.mkdtemp(prefix='files-md-', dir=tmp)
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)

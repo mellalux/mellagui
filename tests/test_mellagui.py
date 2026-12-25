@@ -74,6 +74,7 @@ def setUpModule():
     os.environ['MELLAGUI_RAILS'] = '0'                                # (the side rails of cam, du, top ... have tests of their own: MELLAGUI_RAILS=1)
     os.environ['MELLAGUI_FILES_RAIL'] = '0'                           # (the programs' side rails have tests of their own; the rest were written for the bars)
     os.environ['MELLAGUI_FILES_NAV'] = '0'                             # (the file manager's navigation bar and Places move its rows: its own tests set 1)
+    os.environ['MELLAGUI_UDISKSCTL'] = 'none'                         # never mount or power off a disk of this machine (TestDrives uses a fake)
     os.environ['MELLAGUI_MEOW_PLAYER'] = 'none'                       # (no cat is heard from the speakers during the tests)
     os.environ['MELLAGUI_SETTINGS_PAGE'] = '0'                        # (the settings panel opens on Input, not where the test before left it; its own test sets 1)
     os.environ['MELLAGUI_EDIT_RAIL'] = '0'
@@ -13647,6 +13648,63 @@ class TestOverview(Base):
         while time.time() < end and self.ov(c)[0]['open'] == '1':
             time.sleep(0.05)
         self.assertEqual(self.ov(c)[0]['open'], '0')
+
+
+class TestDrives(Base):
+    """USB sticks in mellagui-status (tests/fake_udisks.py stands for lsblk and udisksctl)."""
+
+    def start(self, tag, **state):
+        import json
+        d = os.path.join(tmp, 'drives-' + tag)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(os.path.join(d, 'power'))
+        self.state_path, self.log_path = os.path.join(d, 'state.json'), os.path.join(d, 'udisks.log')
+        with open(self.state_path, 'w') as f:
+            json.dump(dict({'stick': True, 'mounted': False}, **state), f)
+        fake = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fake_udisks.py')
+        env = {'MELLAGUI_STATUS_PRELOAD': '1', 'MELLAGUI_POWER_ROOT': os.path.join(d, 'power'), 'MELLAGUI_NMCLI': 'none', 'MELLAGUI_BLUETOOTHCTL': 'none',
+               'MELLAGUI_LSBLK': fake, 'MELLAGUI_UDISKSCTL': fake, 'MELLAGUI_FSTAB': os.devnull, 'FAKE_DRIVES_STATE': self.state_path,
+               'FAKE_DRIVES_LOG': self.log_path}
+        p, c, stop = self.private_compositor('mellagui-dr-' + tag, '--size', '1280x600', env=env)
+        return c
+
+    def log(self):
+        return open(self.log_path).read() if os.path.exists(self.log_path) else ''
+
+    def wait_log(self, text, wait=8.0):
+        end = time.time() + wait
+        while time.time() < end and text not in self.log():
+            time.sleep(0.1)
+        return self.log()
+
+    def menu(self, c):
+        end = time.time() + 8                                                       # (the bell of "Drive connected" may be there too)
+        while time.time() < end and not any(not i['text'] and i['icon'] != '-' for i in TestStatus.items(c)):
+            time.sleep(0.1)
+        its = [i for i in TestStatus.items(c) if not i['text']]
+        self.assertEqual(len(its), 1, TestStatus.items(c))
+        TestStatus.click_item(self, c, its[0])
+        return TestStatus.entries(c)
+
+    def test_a_stick_is_mounted_gets_a_button_and_is_removed_safely(self):
+        c = self.start('a')
+        self.assertEqual(self.wait_log('mount /dev/sdc1'), 'mount /dev/sdc1\n')       # (neither the system disk nor the set-up SSD)
+        e = self.menu(c)
+        self.assertEqual([x[0] for x in e], ['Open PHOTOS  (16 GB)', 'Safely remove Test Stick'])
+        c.click(e[1][1], e[1][2])
+        self.assertEqual(self.wait_log('power-off /dev/sdc'), 'mount /dev/sdc1\nunmount /dev/sdc1\npower-off /dev/sdc\n')
+        end = time.time() + 8                                                       # the drive's button goes (the bell stays)
+        while time.time() < end and any(not i['text'] for i in TestStatus.items(c)):
+            time.sleep(0.2)
+        self.assertFalse([i for i in TestStatus.items(c) if not i['text']])
+
+    def test_a_busy_stick_stays_powered(self):
+        c = self.start('b', mounted=True, busy=True)
+        e = self.menu(c)
+        c.click(e[1][1], e[1][2])
+        self.wait_log('unmount /dev/sdc1')
+        time.sleep(1.5)
+        self.assertNotIn('power-off', self.log())
 
 
 class TestStatus(Base):

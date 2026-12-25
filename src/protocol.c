@@ -563,7 +563,7 @@ static const struct lm_message mellagui_tray_requests[] = {
     MSG("destroy", "", 1, NULL),
     MSG("create_item", "n", 1, TY(&lm_mellagui_tray_item_v1_interface)),
 };
-DEFINE_IFACE_REQ(lm_mellagui_tray_v1_interface, "mellagui_tray_v1", 4, mellagui_tray_requests);
+DEFINE_IFACE_REQ(lm_mellagui_tray_v1_interface, "mellagui_tray_v1", 5, mellagui_tray_requests);
 
 static const struct lm_message mellagui_tray_item_requests[] = {
     MSG("destroy", "", 1, NULL),
@@ -577,7 +577,7 @@ static const struct lm_message mellagui_tray_item_events[] = {
     MSG("size", "i", 1, NULL),
     MSG("clicked", "u", 1, NULL),
 };
-DEFINE_IFACE(lm_mellagui_tray_item_v1_interface, "mellagui_tray_item_v1", 4,
+DEFINE_IFACE(lm_mellagui_tray_item_v1_interface, "mellagui_tray_item_v1", 5,
              mellagui_tray_item_requests, mellagui_tray_item_events);
 
 /* ---- zwp_linux_dmabuf_v1 -------------------------------------------------------------------- */

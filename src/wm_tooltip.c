@@ -57,7 +57,7 @@ static const char *shortcut(const struct lm_wm *wm, enum lm_action action, int n
 static void tray_lines(struct lm_wm *wm, struct lm_tooltip_info *ti, int max_px, int id)
 {
     static const struct { const char *name, *text; } known[] = {
-        { "battery", "Battery" }, { "network", "Network" }, { "bell", "Notifications" }, { "bluetooth", "Bluetooth" },
+        { "battery", "Battery" }, { "network", "Network" }, { "bell", "Notifications" }, { "bluetooth", "Bluetooth" }, { "drives", "USB drives" },
         { "record", "Screen recording" }, { "timer", "Timer" },
     };
     struct lm_tray_view v;

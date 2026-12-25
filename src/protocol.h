@@ -154,7 +154,7 @@ extern const struct lm_interface lm_mellagui_tray_item_v1_interface;
 #define LM_ZWP_POINTER_CONSTRAINTS_V1_VERSION 1
 #define LM_MELLAGUI_SETTINGS_V1_VERSION        1
 #define LM_MELLAGUI_CAPTURE_V1_VERSION         1
-#define LM_MELLAGUI_TRAY_V1_VERSION            4
+#define LM_MELLAGUI_TRAY_V1_VERSION            5
 #define LM_MELLAGUI_MENU_V1_VERSION            9
 
 /* ---- wl_display (version 1) ------------------------------------------------- */

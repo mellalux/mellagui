@@ -37,6 +37,7 @@
 #include <unistd.h>
 
 #include "btctl.h"
+#include "drives.h"
 #include "font.h"
 #include "keymap.h"
 #include "monitor.h"
@@ -48,6 +49,8 @@
 #include "loop.h"
 
 #define BT_POLL_MS 10000
+#define DRIVES_POLL_MS 3000
+#define DRIVES_WATCHED_MS 30000     /* with `udisksctl monitor` telling of changes */
 #define MAX_BAT 8
 #define MAX_NETS 32
 #define MENU_ENTRIES 12                 /* LM_MENU_MAX */
@@ -642,6 +645,21 @@ static void draw_bell(uint32_t *px, int s, bool unread, bool dnd)
 }
 
 /* Ethernet: a plug (a body with a notch and a cable), white: its button is coloured. */
+/* A USB stick: the metal plug above the body. */
+static void draw_stick(uint32_t *px, int s)
+{
+    float u = (float)s / 22.0f;
+    memset(px, 0, (size_t)s * (size_t)s * 4);
+    for (int y = 0; y < s; y++)
+        for (int x = 0; x < s; x++) {
+            float fx = (float)x + 0.5f, fy = (float)y + 0.5f;
+            float plug = cov_box(fx, fy, 7.5f * u, 2.0f * u, 14.5f * u, 8.0f * u, 1.0f * u);
+            float body = cov_box(fx, fy, 5.5f * u, 8.5f * u, 16.5f * u, 20.0f * u, 3.0f * u);
+            float pins = LM_MAX(cov_box(fx, fy, 9.0f * u, 3.8f * u, 10.4f * u, 5.8f * u, 0.0f), cov_box(fx, fy, 11.6f * u, 3.8f * u, 13.0f * u, 5.8f * u, 0.0f));
+            blend(&px[y * s + x], lm_theme.text, LM_MAX(plug * (1.0f - pins), body), 1.0f);
+        }
+}
+
 static void draw_ethernet(uint32_t *px, int s)
 {
     memset(px, 0, (size_t)s * (size_t)s * 4);
@@ -660,7 +678,7 @@ static void draw_ethernet(uint32_t *px, int s)
 
 /* ---- the tray buttons ------------------------------------------------------------------------------------------------------------- */
 
-enum { ITEM_BATTERY, ITEM_NETWORK, ITEM_BELL, ITEM_BLUETOOTH, ITEM_COUNT };
+enum { ITEM_BATTERY, ITEM_NETWORK, ITEM_BELL, ITEM_BLUETOOTH, ITEM_DRIVES, ITEM_COUNT };
 
 struct tray_item {
     uint32_t id, pool, buf;
@@ -680,7 +698,16 @@ struct app {
     uint32_t tray, settings, menu_global;
     uint32_t tray_ver;                  /* 2: a button can have a colour, 3: a name, 4: a tooltip */
     struct tray_item item[ITEM_COUNT];
-    bool want_battery, want_network, want_bluetooth;
+    bool want_battery, want_network, want_bluetooth, want_drives;
+    struct drives drives;
+    uint64_t drives_at;
+    char drive_seen[DRIVES_MAX_VOLS][128];                        /* volumes met already: mounted once, not again after the user unmounted one */
+    int ndrive_seen;
+    char drive_todo[DRIVES_MAX_VOLS][128];                        /* volumes still to be mounted */
+    int ndrive_todo;
+    pid_t job;                                                    /* a mount or a removal that runs (0 = none): it may take minutes */
+    int job_fd, job_kind;                                         /* what it says; 1 mount, 2 mount and open, 3 removal */
+    char job_name[48];
     struct btinfo bt;
     uint64_t bt_at;
     struct { char mac[18]; bool w15, w5; } bt_warn[MAX_BT];       /* which device has been warned about its battery */
@@ -700,7 +727,7 @@ struct app {
     char self[512];
 };
 
-enum { ACT_NONE, ACT_BT_DEVICES, ACT_BT_POWER, ACT_BT_SCAN, ACT_BT_CONNECT, ACT_BT_DISCONNECT, ACT_BT_PAIR, ACT_NOTES_SHOW, ACT_NOTES_DND, ACT_NOTES_CLEAR, ACT_RADIO, ACT_RESCAN, ACT_DISCONNECT, ACT_CONNECT_KNOWN, ACT_CONNECT_OPEN, ACT_CONNECT_PASSWORD };
+enum { ACT_NONE, ACT_BT_DEVICES, ACT_BT_POWER, ACT_BT_SCAN, ACT_BT_CONNECT, ACT_BT_DISCONNECT, ACT_BT_PAIR, ACT_NOTES_SHOW, ACT_NOTES_DND, ACT_NOTES_CLEAR, ACT_RADIO, ACT_RESCAN, ACT_DISCONNECT, ACT_CONNECT_KNOWN, ACT_CONNECT_OPEN, ACT_CONNECT_PASSWORD, ACT_DRIVE_OPEN, ACT_DRIVE_EJECT };
 
 static void buffer_nothing(struct wlc *c, uint32_t id, uint32_t op, const union lm_arg *args, void *data)
 {
@@ -764,7 +791,7 @@ static void item_make(struct app *a, int which)
     it->id = wlc_alloc(a->win.c, &lm_mellagui_tray_item_v1_interface, tray_item_event, it);
     WLC_SEND(a->win.c, a->tray, LM_MELLAGUI_TRAY_V1_REQ_CREATE_ITEM, { .n = it->id });
     if (a->tray_ver >= 3) {
-        static const char *const names[ITEM_COUNT] = { "battery", "network", "bell", "bluetooth" };
+        static const char *const names[ITEM_COUNT] = { "battery", "network", "bell", "bluetooth", "drives" };
         WLC_SEND(a->win.c, it->id, LM_MELLAGUI_TRAY_ITEM_V1_REQ_SET_NAME, { .s = names[which] });
     }
     it->icon_key = UINT64_MAX;
@@ -891,6 +918,12 @@ static void draw_bluetooth_item(struct app *a, struct tray_item *it)
     draw_bluetooth(it->map, it->size, a->bt.powered, a->bt.nconn > 0);
 }
 
+static void draw_drives_item(struct app *a, struct tray_item *it)
+{
+    (void)a;
+    draw_stick(it->map, it->size);
+}
+
 static void draw_network_item(struct app *a, struct tray_item *it)
 {
     const struct netinfo *n = &a->net;
@@ -955,6 +988,21 @@ static void items_update(struct app *a)
         char tip[192];
         bluetooth_tip(&a->bt, tip, sizeof(tip));
         item_tip(a, ITEM_BLUETOOTH, tip);
+    }
+    bool have_drives = a->drives.ndisks > 0 && a->tray_ver >= 5;        /* (an older compositor takes four buttons of a program) */
+    if (have_drives)
+        item_make(a, ITEM_DRIVES);
+    else
+        item_drop(a, ITEM_DRIVES);
+    if (have_drives) {
+        char t[32] = "", tip[192];
+        size_t o = 0;
+        if (a->drives.ndisks > 1)
+            snprintf(t, sizeof(t), "%d", a->drives.ndisks);
+        for (int i = 0; i < a->drives.ndisks && o < sizeof(tip); i++)
+            o += (size_t)snprintf(tip + o, sizeof(tip) - o, "%s%s", i ? "\n" : "", a->drives.disk[i].name);
+        item_set(a, ITEM_DRIVES, 1 + ((uint64_t)lm_theme.text << 32), t, draw_drives_item);
+        item_tip(a, ITEM_DRIVES, tip);
     }
     bool have_bell = a->settings && (a->unread > 0 || a->dnd);          /* the bell is there while there is something to read or DND is on */
     if (have_bell)
@@ -1275,6 +1323,203 @@ static void open_bell_menu(struct app *a)
     wlwin_menu(&a->win, buf);
 }
 
+/* ---- USB sticks and external disks ------------------------------------------------------------------------------------ */
+
+static void paint_nothing(struct wlwin *w);
+static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint32_t ver);
+
+/* Mounting and removing run in a child of their own: writing out a stick can take minutes and the other buttons stay alive. */
+static bool drive_job(struct app *a, int kind, int vol)
+{
+    int p[2];
+    if (a->job || pipe2(p, O_CLOEXEC) < 0)
+        return false;
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(p[0]);
+        char msg[512] = "";
+        bool ok = kind == 3 ? drives_eject(&a->drives, a->drives.vol[vol].disk, msg, sizeof(msg))
+                            : drives_mount(&a->drives.vol[vol], msg, sizeof(msg));
+        if (write(p[1], msg, strlen(msg)) < 0) {}
+        _exit(ok ? 0 : 1);
+    }
+    close(p[1]);
+    if (pid < 0) {
+        close(p[0]);
+        return false;
+    }
+    a->job = pid;
+    a->job_fd = p[0];
+    a->job_kind = kind;
+    copy(a->job_name, sizeof(a->job_name), kind == 3 ? a->drives.disk[a->drives.vol[vol].disk].name : a->drives.vol[vol].label);
+    return true;
+}
+
+static void drives_open(struct app *a, const char *path)
+{
+    char prog[sizeof(a->self) + 32];
+    snprintf(prog, sizeof(prog), "%s", a->self);
+    char *slash = strrchr(prog, '/');
+    if (slash)
+        snprintf(slash + 1, sizeof(prog) - (size_t)(slash + 1 - prog), "mellagui-files");
+    else
+        snprintf(prog, sizeof(prog), "mellagui-files");
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() == 0) {
+            setsid();
+            signal(SIGCHLD, SIG_DFL);
+            execlp(prog, prog, path, (char *)NULL);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
+}
+
+/* The next volume that waits to be mounted. */
+static void drives_next(struct app *a)
+{
+    while (!a->job && a->ndrive_todo > 0) {
+        char id[128];
+        copy(id, sizeof(id), a->drive_todo[0]);
+        memmove(a->drive_todo[0], a->drive_todo[1], (size_t)--a->ndrive_todo * sizeof(a->drive_todo[0]));
+        for (int i = 0; i < a->drives.nvols; i++)
+            if (!strcmp(a->drives.vol[i].id, id) && !a->drives.vol[i].mount[0])
+                drive_job(a, 1, i);
+    }
+}
+
+/* Reads the list again; a volume that was not there before is mounted. */
+static void refresh_drives(struct app *a)
+{
+    drives_read(&a->drives);
+    a->drives_at = lm_now_ms();
+    char seen[DRIVES_MAX_VOLS][128];
+    int n = 0;
+    for (int i = 0; i < a->drives.nvols; i++) {
+        const struct drive_vol *v = &a->drives.vol[i];
+        bool met = false;
+        for (int k = 0; k < a->ndrive_seen; k++)
+            met = met || !strcmp(a->drive_seen[k], v->id);
+        if (!met && !v->mount[0] && !v->locked && a->ndrive_todo < DRIVES_MAX_VOLS)
+            copy(a->drive_todo[a->ndrive_todo++], sizeof(a->drive_todo[0]), v->id);
+        else if (!met && v->locked)
+            notify(a, "Encrypted drive", "Opening encrypted drives is not supported yet", 8000);
+        copy(seen[n++], sizeof(seen[0]), v->id);
+    }
+    memcpy(a->drive_seen, seen, sizeof(seen));
+    a->ndrive_seen = n;
+    drives_next(a);
+}
+
+/* The running mount or removal has ended: says so. */
+static void drives_job_done(struct app *a)
+{
+    int status = 0;
+    if (!a->job || waitpid(a->job, &status, WNOHANG) != a->job)
+        return;
+    char msg[512] = "";
+    ssize_t k = read(a->job_fd, msg, sizeof(msg) - 1);
+    msg[k > 0 ? k : 0] = 0;
+    close(a->job_fd);
+    a->job = 0;
+    bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    char body[640];
+    if (a->job_kind == 3) {
+        snprintf(body, sizeof(body), "%s%s%.500s", a->job_name, ok ? " can be pulled out now" : ": ", ok ? "" : msg);
+        notify(a, ok ? "Safe to remove" : "Do not pull it out yet", body, ok ? 8000 : 0);
+    } else if (!ok) {
+        snprintf(body, sizeof(body), "%s: %.500s", a->job_name, msg);
+        notify(a, "Cannot open the drive", body, 0);
+    } else if (a->job_kind == 2) {
+        drives_open(a, msg);
+    } else {
+        notify(a, "Drive connected", a->job_name, 5000);
+    }
+    refresh_drives(a);
+    items_update(a);
+}
+
+static void open_drives_menu(struct app *a)
+{
+    char buf[1024], line[128];
+    size_t o = 0;
+    a->menu_n = 0;
+    for (int d = 0; d < a->drives.ndisks && a->menu_n < MENU_ENTRIES - 1; d++) {
+        for (int i = 0; i < a->drives.nvols && a->menu_n < MENU_ENTRIES - 1; i++) {
+            const struct drive_vol *v = &a->drives.vol[i];
+            if (v->disk != d)
+                continue;
+            double gb = (double)v->size / 1e9;
+            snprintf(line, sizeof(line), v->locked ? "~%s  (%.*f GB, encrypted)" : "Open %s  (%.*f GB)", v->label, gb < 10 ? 1 : 0, gb);
+            menu_line(buf, sizeof(buf), &o, line);
+            a->menu_act[a->menu_n].action = v->locked ? ACT_NONE : ACT_DRIVE_OPEN;
+            copy(a->menu_act[a->menu_n++].ssid, sizeof(a->menu_act[0].ssid), v->dev);
+        }
+        for (int i = 0; i < a->drives.nvols; i++)
+            if (a->drives.vol[i].disk == d) {
+                snprintf(line, sizeof(line), "Safely remove %s", a->drives.disk[d].name);
+                menu_line(buf, sizeof(buf), &o, line);
+                a->menu_act[a->menu_n].action = ACT_DRIVE_EJECT;
+                copy(a->menu_act[a->menu_n++].ssid, sizeof(a->menu_act[0].ssid), a->drives.vol[i].dev);
+                break;
+            }
+    }
+    if (!a->menu_n)
+        return;
+    a->menu_kind = 5;
+    wlwin_menu(&a->win, buf);
+}
+
+static void drive_action(struct app *a, int action, const char *dev)
+{
+    for (int i = 0; i < a->drives.nvols; i++) {
+        const struct drive_vol *v = &a->drives.vol[i];
+        if (strcmp(v->dev, dev))
+            continue;
+        if (action == ACT_DRIVE_OPEN && v->mount[0]) {
+            drives_open(a, v->mount);
+        } else if (a->job) {
+            notify(a, "Drives", "Wait until the previous one is done", 5000);
+        } else if (action == ACT_DRIVE_OPEN) {
+            drive_job(a, 2, i);
+        } else {
+            notify(a, "Removing the drive", "Writing the last data, do not pull it out yet", 4000);
+            drive_job(a, 3, i);
+        }
+        return;
+    }
+}
+
+/* `--eject DIR` (the file manager's Places): removes the drive that is mounted there and says how it went. */
+static int run_eject(const char *dir)
+{
+    static const struct wlwin_ops ops = { .paint = paint_nothing, .global = global_event };
+    struct app a = { 0 };
+    bool shown = wlwin_connect(&a.win, "mellagui-status", &ops, &a) == 0;
+    drives_read(&a.drives);
+    int v = drives_at(&a.drives, dir);
+    char msg[512] = "", body[640];
+    bool ok = false;
+    if (v < 0) {
+        snprintf(body, sizeof(body), "%.500s is not a removable drive", dir);
+    } else {
+        const char *name = a.drives.disk[a.drives.vol[v].disk].name;
+        notify(&a, "Removing the drive", "Writing the last data, do not pull it out yet", 4000);
+        ok = drives_eject(&a.drives, a.drives.vol[v].disk, msg, sizeof(msg));
+        snprintf(body, sizeof(body), "%s%s%.500s", name, ok ? " can be pulled out now" : ": ", ok ? "" : msg);
+    }
+    notify(&a, ok ? "Safe to remove" : "Do not pull it out yet", body, ok ? 8000 : 0);
+    fprintf(stderr, "mellagui-status: %s\n", body);
+    if (shown) {
+        wlc_dispatch(a.win.c, 100);
+        wlwin_destroy(&a.win);
+    }
+    return ok ? 0 : 1;
+}
+
 static void do_action(struct app *a, int idx)
 {
     if (idx < 0 || idx >= a->menu_n)
@@ -1288,6 +1533,9 @@ static void do_action(struct app *a, int idx)
         return;
     }
     switch (a->menu_act[idx].action) {
+    case ACT_DRIVE_OPEN: case ACT_DRIVE_EJECT:
+        drive_action(a, a->menu_act[idx].action, ssid);
+        return;
     case ACT_BT_DEVICES:
         start_sibling(a, "mellagui-bluetooth");
         return;
@@ -1351,7 +1599,7 @@ static void menu_event(struct wlwin *w, int index)
     struct app *a = w->data;
     int kind = a->menu_kind;
     a->menu_kind = 0;
-    if ((kind == 2 || kind == 3 || kind == 4) && index >= 0)
+    if ((kind == 2 || kind == 3 || kind == 4 || kind == 5) && index >= 0)
         do_action(a, index);
 }
 
@@ -1376,17 +1624,17 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
 {
     struct app *a = w->data;
     if (!strcmp(iface, "mellagui_tray_v1"))
-        a->tray = wlc_bind(w->c, w->registry, name, &lm_mellagui_tray_v1_interface, a->tray_ver = LM_MIN(ver, 4u), settings_event, a);
+        a->tray = wlc_bind(w->c, w->registry, name, &lm_mellagui_tray_v1_interface, a->tray_ver = LM_MIN(ver, 5u), settings_event, a);
     else if (!strcmp(iface, "mellagui_settings_v1"))
         a->settings = wlc_bind(w->c, w->registry, name, &lm_mellagui_settings_v1_interface, 1, settings_event, a);
 }
 
 static void paint_nothing(struct wlwin *w) { (void)w; }
 
-static int run_background(bool battery, bool network, bool bluetooth)
+static int run_background(bool battery, bool network, bool bluetooth, bool drives)
 {
     static const struct wlwin_ops ops = { .paint = paint_nothing, .global = global_event, .menu = menu_event };
-    struct app a = { .want_battery = battery, .want_network = network, .want_bluetooth = bluetooth };
+    struct app a = { .want_battery = battery, .want_network = network, .want_bluetooth = bluetooth, .want_drives = drives };
     ssize_t k = readlink("/proc/self/exe", a.self, sizeof(a.self) - 1);
     if (k > 0)
         a.self[k] = 0;
@@ -1403,6 +1651,8 @@ static int run_background(bool battery, bool network, bool bluetooth)
     refresh_net(&a);
     if (bluetooth)
         refresh_bt(&a);
+    if (drives)
+        refresh_drives(&a);
     items_update(&a);
     if (!a.item[ITEM_BATTERY].id && !a.item[ITEM_NETWORK].id && !a.settings) {
         rc = 0;                                                  /* nothing to show: no battery and no NetworkManager */
@@ -1415,8 +1665,23 @@ static int run_background(bool battery, bool network, bool bluetooth)
         const char *watch[] = { nmcli_program(), "monitor", NULL };
         mon_pid = monitor_start(watch, &mon);
     }
+    int dmon = -1;
+    pid_t dmon_pid = -1;
+    bool drives_stale = false;
+    if (drives && drives_udisksctl()) {
+        const char *watch[] = { drives_udisksctl(), "monitor", NULL };
+        dmon_pid = monitor_start(watch, &dmon);
+    }
     for (;;) {
         uint64_t now = lm_now_ms();
+        if (monitor_heard(dmon_pid, &dmon))
+            drives_stale = true;
+        drives_job_done(&a);
+        if (a.want_drives && ((drives_stale && now - a.drives_at >= 1000) || now - a.drives_at >= (dmon >= 0 ? DRIVES_WATCHED_MS : DRIVES_POLL_MS))) {
+            drives_stale = false;
+            refresh_drives(&a);
+            items_update(&a);
+        }
         if (monitor_heard(mon_pid, &mon))
             net_stale = true;
         if (now - a.bat_at >= BAT_POLL_MS) {
@@ -1441,6 +1706,12 @@ static int run_background(bool battery, bool network, bool bluetooth)
         if (a.bell_dirty) {
             a.bell_dirty = false;
             items_update(&a);
+        }
+        if (a.item[ITEM_DRIVES].clicked) {
+            a.item[ITEM_DRIVES].clicked = false;
+            refresh_drives(&a);
+            items_update(&a);
+            open_drives_menu(&a);
         }
         if (a.item[ITEM_BELL].clicked) {
             a.item[ITEM_BELL].clicked = false;
@@ -1692,9 +1963,10 @@ static int selftest(void)
 
 int main(int argc, char **argv)
 {
+    signal(SIGCHLD, SIG_DFL);           /* (inherited as ignored, waitpid would tell nothing about a mount) */
     wlwin_hidpi();                      /* the password window draws through the wlwin_* calls only */
     lm_theme_load_env();
-    bool battery = true, network = true, bluetooth = true;
+    bool battery = true, network = true, bluetooth = true, drives = true;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--selftest"))
             return selftest();
@@ -1702,16 +1974,20 @@ int main(int argc, char **argv)
             return run_list();
         if (!strcmp(argv[i], "--password") && i + 1 < argc)
             return run_password(argv[i + 1]);
-        if (!strcmp(argv[i], "--no-battery"))
+        if (!strcmp(argv[i], "--eject") && i + 1 < argc)
+            return run_eject(argv[i + 1]);
+        if (!strcmp(argv[i], "--no-drives"))
+            drives = false;
+        else if (!strcmp(argv[i], "--no-battery"))
             battery = false;
         else if (!strcmp(argv[i], "--no-network"))
             network = false;
         else if (!strcmp(argv[i], "--no-bluetooth"))
             bluetooth = false;
         else {
-            fprintf(stderr, "usage: mellagui-status [--no-battery] [--no-network] [--no-bluetooth] | --password SSID | --list | --selftest\n");
+            fprintf(stderr, "usage: mellagui-status [--no-battery] [--no-network] [--no-bluetooth] [--no-drives] | --eject DIR | --password SSID | --list | --selftest\n");
             return 2;
         }
     }
-    return run_background(battery, network, bluetooth);
+    return run_background(battery, network, bluetooth, drives);
 }

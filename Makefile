@@ -373,7 +373,7 @@ $(BUILD)/mellagui-desktop: $(BUILD)/client/mellagui-desktop.o $(BUILD)/client/fi
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD)/mellagui-status: $(BUILD)/client/mellagui-status.o $(BUILD)/client/btctl.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
+$(BUILD)/mellagui-status: $(BUILD)/client/mellagui-status.o $(BUILD)/client/drives.o $(BUILD)/client/json.o $(BUILD)/client/btctl.o $(BUILD)/src/wlc.o $(BUILD)/client/wlwin.o $(CLIENT_COMMON_OBJS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 

@@ -2,7 +2,7 @@
  * mellagui-mahjong - mahjong solitaire for MellaGUI: take a pile of tiles away in pairs.
  *
  *   mellagui-mahjong [--seed N] [--layout NAME] [--size WxH]
- *                                                    a game (layout quick, bridge, pyramid or turtle; the same seed and layout is the same game)
+ *                                                    a game (the same seed and layout is the same game; random makes its shape from the seed)
  *   mellagui-mahjong --selftest                      the rules without a display
  *   mellagui-mahjong --sheet FILE.ppm [W]            the 42 pictures of the tiles
  *
@@ -51,7 +51,9 @@ struct place {
     int8_t x, y, z;
 };
 
-enum { L_QUICK, L_BRIDGE, L_PYRAMID, L_TURTLE, NL };
+enum { L_QUICK, L_BRIDGE, L_PYRAMID, L_TURTLE,
+       L_CROSS, L_DIAMOND, L_FORTRESS, L_TOWERS, L_BUTTERFLY, L_FRAME, L_STAIRS, L_GATE, L_HOURGLASS, L_CASTLE,
+       L_RANDOM, NL };                                      /* (at most 16: the compositor's menu) */
 
 /* A layout: its places (always a multiple of four, so the tiles are whole sets of four pictures) and how far they reach. */
 struct shape {
@@ -59,6 +61,7 @@ struct shape {
     struct place p[NT];
     int n;
     int w, h, layers;                                       /* in half tiles, and the number of layers */
+    int order[NT];                                          /* the draw order of the places: bottom layer first, then from the top left */
 };
 
 static struct shape g_shape[NL] = {
@@ -66,6 +69,17 @@ static struct shape g_shape[NL] = {
     [L_BRIDGE] = { .key = "bridge", .name = "Bridge" },
     [L_PYRAMID] = { .key = "pyramid", .name = "Pyramid" },
     [L_TURTLE] = { .key = "turtle", .name = "Turtle" },
+    [L_CROSS] = { .key = "cross", .name = "Cross" },
+    [L_DIAMOND] = { .key = "diamond", .name = "Diamond" },
+    [L_FORTRESS] = { .key = "fortress", .name = "Fortress" },
+    [L_TOWERS] = { .key = "towers", .name = "Towers" },
+    [L_BUTTERFLY] = { .key = "butterfly", .name = "Butterfly" },
+    [L_FRAME] = { .key = "frame", .name = "Frame" },
+    [L_STAIRS] = { .key = "stairs", .name = "Stairs" },
+    [L_GATE] = { .key = "gate", .name = "Gate" },
+    [L_HOURGLASS] = { .key = "hourglass", .name = "Hourglass" },
+    [L_CASTLE] = { .key = "castle", .name = "Castle" },
+    [L_RANDOM] = { .key = "random", .name = "Random" },     /* made from the game's seed (random_shape) */
 };
 
 static void put(struct shape *s, int x, int y, int z)
@@ -84,8 +98,78 @@ static void block(struct shape *s, int x, int y, int cols, int rows, int z)
             put(s, x + 2 * c, y + 2 * r, z);
 }
 
+/*
+ * The other layouts are drawn as the top left QUARTER, the other three are its mirrors (so the tiles are always whole sets of four): a figure is the
+ * number of tiles on top of each other there, '.' none. The last character of the last row is the middle of the table.
+ */
+#define QW 7
+#define QH 4
+
+static const char *const QUARTERS[L_RANDOM - L_CROSS][QH] = {
+    [L_CROSS - L_CROSS] = { "....11", "....12", "111123", "111234" },
+    [L_DIAMOND - L_CROSS] = { "....1", "..112", "11223", "12234" },
+    [L_FORTRESS - L_CROSS] = { "32222", "21111", "21.23", "21.34" },
+    [L_TOWERS - L_CROSS] = { "44..11", "44..11", "111111", "....11" },
+    [L_BUTTERFLY - L_CROSS] = { "11.....", "122...1", "1233..2", "12332.2" },
+    [L_FRAME - L_CROSS] = { "222222", "2.....", "2.1111", "2.1.33" },
+    [L_STAIRS - L_CROSS] = { "1234", "1234", "1234" },
+    [L_GATE - L_CROSS] = { "333333", "22....", "22....", "22.111" },
+    [L_HOURGLASS - L_CROSS] = { "222222", ".11112", "...123", "....34" },
+    [L_CASTLE - L_CROSS] = { "4.3.2.1", "1111111", "1111111", "1.1.1.1" },
+};
+
+static const struct shape *g_sorting;
+
+static int cmp_order(const void *a, const void *b)
+{
+    const struct place *p = &g_sorting->p[*(const int *)a], *q = &g_sorting->p[*(const int *)b];
+    if (p->z != q->z)
+        return p->z - q->z;
+    if (p->x + p->y != q->x + q->y)                         /* a tile's thickness is covered by its neighbour to the right and below */
+        return (p->x + p->y) - (q->x + q->y);
+    return p->x - q->x;
+}
+
+static void sort_shape(struct shape *s)
+{
+    for (int i = 0; i < s->n; i++)
+        s->order[i] = i;
+    g_sorting = s;
+    qsort(s->order, (size_t)s->n, sizeof(s->order[0]), cmp_order);
+}
+
+/* The quarter's heights and its three mirrors as places, pushed against the left and the top edge. */
+static void mirrored(struct shape *s, uint8_t h[QH][QW], int qw, int qh)
+{
+    s->n = s->w = s->h = s->layers = 0;
+    int left = qw, top = qh;
+    for (int y = 0; y < qh; y++)
+        for (int x = 0; x < qw; x++)
+            if (h[y][x]) {
+                left = LM_MIN(left, x);
+                top = LM_MIN(top, y);
+            }
+    for (int z = 0; z < 8; z++)
+        for (int y = 0; y < 2 * qh; y++)
+            for (int x = 0; x < 2 * qw; x++)
+                if (h[y < qh ? y : 2 * qh - 1 - y][x < qw ? x : 2 * qw - 1 - x] > z)
+                    put(s, 2 * (x - left), 2 * (y - top), z);
+}
+
 static void shapes_init(void)
 {
+    for (int l = L_CROSS; l < L_RANDOM; l++) {
+        uint8_t h[QH][QW] = { { 0 } };
+        int qw = 0, qh = 0;
+        for (; qh < QH && QUARTERS[l - L_CROSS][qh]; qh++) {
+            const char *row = QUARTERS[l - L_CROSS][qh];
+            qw = (int)strlen(row);
+            for (int x = 0; x < qw; x++)
+                h[qh][x] = row[x] == '.' ? 0 : (uint8_t)(row[x] - '0');
+        }
+        mirrored(&g_shape[l], h, qw, qh);
+    }
+
     struct shape *s = &g_shape[L_QUICK];                    /* 32 + 12 + 4 = 48 */
     block(s, 0, 0, 8, 4, 0);
     block(s, 2, 2, 6, 2, 1);
@@ -117,6 +201,9 @@ static void shapes_init(void)
     block(s, 10, 4, 4, 4, 2);
     block(s, 12, 6, 2, 2, 3);
     put(s, 13, 7, 4);
+
+    for (int l = 0; l < L_RANDOM; l++)
+        sort_shape(&g_shape[l]);
 }
 
 struct game {
@@ -242,8 +329,62 @@ static bool arrange(struct game *g, uint32_t *rng, int *order)
     return false;
 }
 
+/*
+ * The Random layout of a seed: 18 .. 36 tiles in the quarter (72 .. 144 on the table). The bottom layer grows out from the middle, so it is one piece;
+ * the rest is piled on it, more towards the middle. A shape that cannot be dealt so that it ends is thrown away for the next one.
+ */
+static void random_shape(uint32_t seed)
+{
+    struct shape *s = &g_shape[L_RANDOM];
+    uint32_t r = seed * 2246822519u + 3266489917u;
+    for (int i = 0; i < 8; i++)
+        rng_next(&r);
+    for (int attempt = 0; attempt < 50; attempt++) {
+        int qw = 4 + (int)(rng_next(&r) % 4), qh = 3 + (int)(rng_next(&r) % 2);
+        int total = 18 + (int)(rng_next(&r) % 19);
+        int percent = 50 + (int)(rng_next(&r) % 35);       /* (not inside LM_MIN, which would draw twice) */
+        int base = LM_MIN(total * percent / 100, qw * qh);
+        uint8_t h[QH][QW] = { { 0 } };
+        h[qh - 1][qw - 1] = 1;
+        for (int n = 1; n < base; n++) {                    /* one of the empty cells beside a full one */
+            int at[QH * QW], na = 0;
+            for (int y = 0; y < qh; y++)
+                for (int x = 0; x < qw; x++)
+                    if (!h[y][x] && ((x > 0 && h[y][x - 1]) || (x < qw - 1 && h[y][x + 1]) || (y > 0 && h[y - 1][x]) || (y < qh - 1 && h[y + 1][x])))
+                        at[na++] = y * QW + x;
+            int c = at[(rng_next(&r) >> 8) % (uint32_t)na];
+            h[c / QW][c % QW] = 1;
+        }
+        int n = base;
+        for (int tries = 0; n < total && tries < 4000; tries++) {
+            int x = (int)((rng_next(&r) >> 8) % (uint32_t)qw), y = (int)((rng_next(&r) >> 8) % (uint32_t)qh);
+            int x2 = (int)((rng_next(&r) >> 8) % (uint32_t)qw), y2 = (int)((rng_next(&r) >> 8) % (uint32_t)qh);
+            if (h[y2][x2] && (!h[y][x] || x2 + y2 > x + y)) {
+                x = x2;
+                y = y2;
+            }
+            if (h[y][x] && h[y][x] < 5) {
+                h[y][x]++;
+                n++;
+            }
+        }
+        mirrored(s, h, qw, qh);
+        struct game t = { .shape = L_RANDOM, .left = s->n };
+        for (int i = 0; i < s->n; i++) {
+            t.face[i] = (uint8_t)(i / 4 % 34);
+            t.on[i] = 1;
+        }
+        uint32_t trial = r;
+        if (arrange(&t, &trial, NULL))
+            break;
+    }
+    sort_shape(s);
+}
+
 static void game_deal(struct game *g, int shape, uint32_t seed, int *order)
 {
+    if (shape == L_RANDOM)
+        random_shape(seed);
     memset(g, 0, sizeof(*g));
     g->shape = (uint8_t)shape;
     g->seed = seed;
@@ -466,7 +607,6 @@ struct app {
 };
 
 static const char *g_dump;
-static int g_order[NL][NT];                                 /* the draw order of the places: bottom layer first, then from the top left */
 
 static int64_t now_ms(void) { return wlrail_now(); }
 
@@ -680,6 +820,8 @@ static bool load_game(struct app *a)
     for (int l = 0; ok && l < NL; l++)
         if (!strcmp(key, g_shape[l].key))
             shape = l;
+    if (ok && shape == L_RANDOM)
+        random_shape(seed);
     struct game *g = ok && shape >= 0 ? calloc((size_t)count, sizeof(*g)) : NULL;
     ok = g != NULL;
     for (int i = 0; ok && i < count; i++)
@@ -906,6 +1048,7 @@ static void new_game_of(struct app *a, int shape)
 /* ---- the geometry ---- */
 
 #define BOX_PAD 4
+#define LM_MENU_ROOM (16 * 48)                               /* the list of layouts: 16 lines at most */
 
 struct lay {
     int tw, th, d;                                          /* a tile's face, and its thickness */
@@ -947,29 +1090,6 @@ static void tile_xy(const struct app *a, const struct lay *L, int i, int *x, int
     *y = L->oy + p->y * L->th / 2 - p->z * L->d;
 }
 
-static const struct shape *g_sorting;
-
-static int cmp_order(const void *a, const void *b)
-{
-    const struct place *p = &g_sorting->p[*(const int *)a], *q = &g_sorting->p[*(const int *)b];
-    if (p->z != q->z)
-        return p->z - q->z;
-    if (p->x + p->y != q->x + q->y)                         /* a tile's thickness is covered by its neighbour to the right and below */
-        return (p->x + p->y) - (q->x + q->y);
-    return p->x - q->x;
-}
-
-static void order_init(void)
-{
-    shapes_init();
-    for (int l = 0; l < NL; l++) {
-        for (int i = 0; i < g_shape[l].n; i++)
-            g_order[l][i] = i;
-        g_sorting = &g_shape[l];
-        qsort(g_order[l], (size_t)g_shape[l].n, sizeof(g_order[l][0]), cmp_order);
-    }
-}
-
 /* The box, or the topmost tile whose face is under the point; -1 = none. */
 static int hit(const struct app *a, double x, double y)
 {
@@ -981,7 +1101,7 @@ static int hit(const struct app *a, double x, double y)
             return NT + k;
     }
     for (int k = g_shape[a->g.shape].n - 1; k >= 0; k--) {
-        int i = g_order[a->g.shape][k], tx, ty;
+        int i = g_shape[a->g.shape].order[k], tx, ty;
         if (!a->g.on[i])
             continue;
         tile_xy(a, &L, i, &tx, &ty);
@@ -1057,7 +1177,7 @@ static void paint_table(struct app *a)
     if (!a->tint[T_SHADOW])
         a->tint[T_SHADOW] = tileart_tint(fw, fh, tints[T_SHADOW]);
     for (int k = 0; k < g_shape[a->g.shape].n; k++) {
-        int i = g_order[a->g.shape][k], x, y;
+        int i = g_shape[a->g.shape].order[k], x, y;
         if (!a->g.on[i])
             continue;
         tile_xy(a, &L, i, &x, &y);
@@ -1336,10 +1456,13 @@ static void choose_shape(struct app *a, int shape)
 /* the list at the pointer, drawn by the compositor; without it the next layout */
 static void layout_menu(struct app *a)
 {
-    char t[200] = "";
+    char t[LM_MENU_ROOM] = "";
     size_t n = 0;
     for (int l = 0; l < NL && n < sizeof(t); l++) {
-        int k = snprintf(t + n, sizeof(t) - n, "%s%s - %d tiles%s", l ? "\n" : "", g_shape[l].name, g_shape[l].n, l == a->g.shape ? "  \xe2\x80\xa2" : "");
+        char size[24] = "new every game";
+        if (l != L_RANDOM)
+            snprintf(size, sizeof(size), "%d tiles", g_shape[l].n);
+        int k = snprintf(t + n, sizeof(t) - n, "%s%s - %s%s", l ? "\n" : "", g_shape[l].name, size, l == a->g.shape ? "  \xe2\x80\xa2" : "");
         n += k > 0 ? (size_t)k : 0;
     }
     if (!wlwin_menu(&a->win, t))
@@ -1538,18 +1661,23 @@ static int selftest(void)
 {
     int bad = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { fprintf(stderr, "selftest: " __VA_ARGS__); fputc('\n', stderr); bad++; } } while (0)
-    static const int sizes[NL] = { 48, 56, 108, 144 };
+    static const int sizes[4] = { 48, 56, 108, 144 };
     for (int l = 0; l < NL; l++) {
         const struct shape *sh = &g_shape[l];
+        if (l == L_RANDOM)
+            random_shape(1);
         int n = sh->n;
-        CHECK(n == sizes[l], "%s has %d places", sh->key, n);
+        CHECK(l < 4 ? n == sizes[l] : n >= 72 && n <= NT && n % 4 == 0, "%s has %d places", sh->key, n);
         for (int i = 0; i < n; i++)                         /* no two places overlap in a layer */
             for (int k = i + 1; k < n; k++)
                 CHECK(sh->p[i].z != sh->p[k].z || abs(sh->p[i].x - sh->p[k].x) >= 2 || abs(sh->p[i].y - sh->p[k].y) >= 2, "%s: places %d and %d overlap", sh->key, i, k);
         for (uint32_t seed = 1; seed <= 200 && bad < 10; seed++) {      /* every deal is whole sets of four, and the order it was made in finishes it */
             struct game g;
-            int order[NT], seen[36] = { 0 }, sets = 0, half = n / 2;
+            int order[NT], seen[36] = { 0 }, sets = 0, half;
             game_deal(&g, l, seed, order);
+            n = sh->n;                                      /* (the random layout changes with the seed) */
+            half = n / 2 & ~1;
+            CHECK(n >= 48 && n <= NT && n % 4 == 0, "%s deal %u has %d places", sh->key, seed, n);
             for (int i = 0; i < n; i++)
                 seen[group_of(g.face[i])]++;
             for (int k = 0; k < 36; k++) {
@@ -1672,7 +1800,7 @@ int main(int argc, char **argv)
     wlwin_hidpi();
     lm_theme_load_env();
     signal(SIGPIPE, SIG_IGN);
-    order_init();
+    shapes_init();
     uint32_t seed = 0;
     int win_w = 1040, win_h = 740, setup = 0, shape = -1;
     for (int i = 1; i < argc; i++) {
@@ -1687,7 +1815,10 @@ int main(int argc, char **argv)
             for (shape = NL - 1; shape >= 0 && strcmp(g_shape[shape].key, key); shape--)
                 ;
             if (shape < 0) {
-                fprintf(stderr, "mellagui-mahjong: --layout wants quick, bridge, pyramid or turtle\n");
+                fprintf(stderr, "mellagui-mahjong: --layout wants one of:");
+                for (int l = 0; l < NL; l++)
+                    fprintf(stderr, " %s", g_shape[l].key);
+                fprintf(stderr, "\n");
                 return 2;
             }
         } else if (!strcmp(argv[i], "--size") && i + 1 < argc) {
@@ -1700,7 +1831,7 @@ int main(int argc, char **argv)
             i++;
             setup = !strcmp(argv[i], "almost") ? 1 : !strcmp(argv[i], "stuck") ? 2 : 3;
         } else {
-            fprintf(stderr, "usage: mellagui-mahjong [--seed N] [--layout quick|bridge|pyramid|turtle] [--size WxH] | --selftest | --sheet FILE.ppm [W]\n");
+            fprintf(stderr, "usage: mellagui-mahjong [--seed N] [--layout NAME] [--size WxH] | --selftest | --sheet FILE.ppm [W]\n");
             return 2;
         }
     }

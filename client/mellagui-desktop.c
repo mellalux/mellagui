@@ -35,6 +35,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "labelwrap.h"
 #include "dockicon.h"
 #include "ficons.h"
 #include "font.h"
@@ -669,33 +670,6 @@ static void fill_alpha(struct wlwin *w, int x, int y, int bw, int bh, int r, uin
         }
 }
 
-/* The name under an icon in at most two lines of LABEL_W pixels. */
-static int label_lines(const char *s, char out[2][170])
-{
-    int len = (int)strlen(s);
-    int fit = lm_font_fit(s, LABEL_W);
-    if (fit >= len) {
-        snprintf(out[0], 170, "%s", s);
-        return 1;
-    }
-    int cut = fit;
-    for (int i = fit; i > 0; i--)
-        if (s[i] == ' ') {
-            cut = i;
-            break;
-        }
-    snprintf(out[0], 170, "%.*s", cut, s);
-    const char *rest = s + cut + (s[cut] == ' ' ? 1 : 0);
-    int f2 = lm_font_fit(rest, LABEL_W);
-    if (f2 >= (int)strlen(rest)) {
-        snprintf(out[1], 170, "%s", rest);
-    } else {
-        int f3 = lm_font_fit(rest, LABEL_W - lm_font_text_width("..."));
-        snprintf(out[1], 170, "%.*s...", f3, rest);
-    }
-    return 2;
-}
-
 static void paint_prompt(struct app *a, struct wlwin *w)
 {
     static const char *const titles[] = { "", "Rename", "New folder", "New text file", "Replace files" };
@@ -774,7 +748,7 @@ static void paint(struct wlwin *w)
             wlwin_text_small(w, x0 + (CW - ISZ) / 2 + (int)(ISZ * 0.5) - (int)(tw * 0.6 / 2), y0 + 6 + (int)(ISZ * 0.585), it->ext, 0.62, 0xffffff, 0);
         }
         char lines[2][170];
-        int nl = label_lines(it->shown, lines);
+        int nl = label_wrap(it->shown, LABEL_W, lines[0], lines[1], sizeof(lines[0]));
         for (int l = 0; l < nl; l++) {
             int tw = lm_font_text_width(lines[l]), tx = x0 + (CW - tw) / 2, ty = y0 + 6 + ISZ + 4 + l * 15;
             if (ghost) {

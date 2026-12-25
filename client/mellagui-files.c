@@ -63,6 +63,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "labelwrap.h"
 #include "img.h"
 #include "ffaudio.h"
 #include "ffdec.h"
@@ -7220,29 +7221,6 @@ static const uint32_t *icon_art(int which, int P)
     return art[which];
 }
 
-/* A name in at most two lines of `room` pixels (the second one ends in ".." when there is more). */
-static int icon_label(const char *name, int room, char out[2][NAME_MAX + 4])
-{
-    int len = (int)strlen(name), fit = lm_font_fit(name, room);
-    if (fit >= len) {
-        snprintf(out[0], NAME_MAX + 4, "%s", name);
-        return 1;
-    }
-    int cut = fit;
-    for (int i = fit; i > fit / 2; i--)                                 /* break after a blank, a dot, a dash or an underscore */
-        if (name[i - 1] == ' ' || name[i - 1] == '-' || name[i - 1] == '_' || name[i] == '.') {
-            cut = i;
-            break;
-        }
-    snprintf(out[0], NAME_MAX + 4, "%.*s", cut, name);
-    const char *rest = name + cut;
-    if (lm_font_fit(rest, room) >= (int)strlen(rest))
-        snprintf(out[1], NAME_MAX + 4, "%s", rest);
-    else
-        snprintf(out[1], NAME_MAX + 4, "%.*s..", lm_font_fit(rest, room - lm_font_text_width("..")), rest);
-    return 2;
-}
-
 static void paint_icons(struct wlwin *w, struct app *a, int idx, const struct grid *g)
 {
     struct pane *p = &a->pane[idx];
@@ -7295,7 +7273,7 @@ static void paint_icons(struct wlwin *w, struct app *a, int idx, const struct gr
         }
         char lines[2][NAME_MAX + 4], name[NAME_MAX + 4];
         snprintf(name, sizeof(name), "%s%s", marked ? "* " : "", !e ? ".." : p->found ? base_of(e->name) : e->name);
-        int nl = icon_label(name, r.w - 8, lines);
+        int nl = label_wrap(name, r.w - 8, lines[0], lines[1], sizeof(lines[0]));
         uint32_t col = marked ? COL_MARK : e && e->broken ? COL_DIM : sel && active ? lm_theme.text_bright : COL_FG;
         for (int l = 0; l < nl; l++) {
             int tw = lm_font_text_width(lines[l]);
@@ -11122,7 +11100,7 @@ static void icons_selftest(void)
     p->cap = 0;
 
     char lines[2][NAME_MAX + 4];
-    CHECK(icon_label("a", 80, lines) == 1 && icon_label("a very long name of a file that cannot fit.txt", 80, lines) == 2 && strstr(lines[1], ".."), "labels %s", lines[1]);
+    CHECK(label_wrap("a", 80, lines[0], lines[1], sizeof(lines[0])) == 1 && label_wrap("a very long name of a file that cannot fit.txt", 80, lines[0], lines[1], sizeof(lines[0])) == 2 && strstr(lines[1], ".."), "labels %s", lines[1]);
     CHECK(entry_fic(&(struct entry){ .name = "x.PDF" }) == FIC_PDF && entry_fic(&(struct entry){ .name = "x.c" }) == FIC_CODE && entry_fic(&(struct entry){ .name = "x.png" }) == FIC_IMAGE, "kinds");
 
     char dir[] = "/tmp/mellagui-files-thumbs-XXXXXX", path[PATH_MAX], bad_path[PATH_MAX];

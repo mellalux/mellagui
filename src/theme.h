@@ -140,6 +140,7 @@
     X("icon-equalizer",       icon_equalizer,    0x7a5ab5) /* the equalizer */ \
     X("icon-stocks",          icon_stocks,       0x2f9a6a) /* the stocks */ \
     X("icon-mail",            icon_mail,         0xd2573f) /* the mail client */ \
+    X("icon-scanner",         icon_scanner,      0x4f7f8a) /* the scanning program */ \
     X("icon-paw",             icon_paw,          0xe0793a) /* Nine Lives, the platform game */ \
     X("icon-ladder",          icon_ladder,       0x3f6fb5) /* Rooftop Tom */ \
     X("icon-mouse",           icon_mouse,        0x8a6a55) /* Tom's Cellar */ \

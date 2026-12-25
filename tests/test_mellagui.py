@@ -32162,6 +32162,8 @@ class TestSolitaire(Base):
                 st.setdefault('btn', {})[f[1]] = tuple(int(kv[k]) for k in ('x', 'y', 'w', 'h'))
             elif f[0] == 'cbtn':
                 st.setdefault('cbtn', {})[int(f[1])] = tuple(int(v) for v in f[2:6])
+            elif f[0] == 'help':
+                st['help'] = int(kv['page'])
             elif f[0] == 'hand':
                 st['hand'] = kv
         return st
@@ -32201,6 +32203,87 @@ class TestSolitaire(Base):
         ctl.tap(code)
         for m in reversed(mods):
             ctl.key(m, False)
+
+    def piles(self):
+        out = {}
+        try:
+            lines = open(self.dump).read().splitlines()
+        except OSError:
+            return out
+        for l in lines:
+            f = l.split()
+            if f and f[0] == 'pile':
+                cards = f[f.index('cards') + 1:f.index('at')]
+                out[int(f[1])] = dict(kind=int(f[2][5:]), cards=[c.split('@')[0] for c in cards],
+                                      xy=[tuple(int(v) for v in c.split('@')[1].split(',')) for c in cards], at=(int(f[-2]), int(f[-1])))
+        return out
+
+    def test_the_other_games_are_dealt(self):
+        for game, cards, piles in (('freecell', 52, 16), ('spider', 104, 12), ('pyramid', 52, 30), ('tripeaks', 52, 30)):
+            with self.subTest(game=game):
+                p = self.start('--game', game, '--seed', '5')
+                self.wait(lambda s: len(self.piles()) == piles)
+                self.assertEqual(sum(len(x['cards']) for x in self.piles().values()), cards)
+                p.terminate()
+                p.wait()
+                time.sleep(0.3)
+
+    def test_tripeaks_turns_a_card_takes_it_back_and_remembers_the_game(self):
+        cfg = tempfile.mkdtemp(prefix='sol-cfg-', dir=tmp)
+        p = self.start('--game', 'tripeaks', '--seed', '5', cfg=cfg)
+        st = self.wait(lambda s: len(self.piles()) == 30)
+        before = self.piles()
+        ctl.tap(57)                                                                           # Space
+        self.wait(lambda s: len(self.piles()[1]['cards']) == 2)
+        ctl.tap(22)                                                                           # U
+        self.wait(lambda s: self.piles()[1] == before[1] and self.piles()[0] == before[0])
+        x, y = self.piles()[0]['at']
+        self.click(x + 20, y + 20)
+        self.wait(lambda s: len(self.piles()[1]['cards']) == 2)
+        p.terminate()
+        p.wait()
+        self.assertIn('game = 4', open(os.path.join(cfg, 'mellagui', 'solitaire.conf')).read())
+
+    def test_freecell_a_card_is_dragged_to_a_free_cell(self):
+        self.start('--game', 'freecell', '--seed', '5')
+        st = self.wait(lambda s: len(self.piles()) == 16)
+        col = self.piles()[8]
+        card, (x, y), (cx, cy) = col['cards'][-1], col['xy'][-1], self.piles()[0]['at']
+        self.drag((x + 20, y + 20), (cx + 20, cy + 20))
+        self.wait(lambda s: self.piles()[0]['cards'] == [card])
+
+    def test_the_help_has_a_page_a_game(self):
+        self.start('--game', 'spider', '--seed', '5')
+        ctl.tap(59)                                                                           # F1: the page of the game on the table
+        self.wait(lambda s: s.get('help') == 3)
+        ctl.tap(106)                                                                          # Right
+        self.wait(lambda s: s.get('help') == 4)
+        x, y, w, h = self.state()['cbtn'][0]                                                  # Previous
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: s.get('help') == 3)
+        x, y, w, h = self.state()['cbtn'][2]                                                  # Close
+        self.click(x + w // 2, y + h // 2)
+        self.wait(lambda s: 'help' not in s)
+
+    def test_the_difficulty_levels(self):
+        cfg = tempfile.mkdtemp(prefix='sol-cfg-', dir=tmp)
+        p = self.start('--level', 'hard', cfg=cfg)
+        st = self.wait(lambda s: s['state']['level'] == 3 and s['state']['want'] == 3)
+        rated = subprocess.run([self.EXE, '--rate', str(st['state']['seed']), '1'], stdout=subprocess.PIPE, check=True).stdout.decode()
+        self.assertIn('deal %d Hard ' % st['state']['seed'], rated)
+        ctl.tap(38)                                                                           # L: the menu (Easy is its first entry)
+        time.sleep(0.3)
+        ctl.tap(108)
+        ctl.tap(28)
+        self.wait(lambda s: s['state']['level'] == 1 and s['state']['want'] == 1)
+        p.terminate()
+        p.wait()
+        self.assertIn('level = 1', open(os.path.join(cfg, 'mellagui', 'solitaire.conf')).read())
+
+    def test_a_game_by_its_number_has_no_level(self):
+        self.start('--seed', '7', '--level', 'easy')
+        st = self.wait(lambda s: s['state']['seed'] == 7)
+        self.assertEqual((st['state']['level'], st['state']['want']), (0, 1))
 
     def test_selftest(self):
         r = subprocess.run([self.EXE, '--selftest'], capture_output=True, text=True, timeout=60)
@@ -32533,7 +32616,7 @@ class TestSolitaire(Base):
     def test_the_rail_has_new_undo_hint_draw_finish_and_help(self):
         self.start('--seed', '9')
         st = self.wait(lambda s: s['state']['seed'] == 9)
-        self.assertEqual(sorted(st['btn']), ['Draw', 'Finish', 'Help', 'Hint', 'New', 'Undo'])
+        self.assertEqual(sorted(st['btn']), ['Draw', 'Finish', 'Game', 'Help', 'Hint', 'Level', 'New', 'Undo'])
         x, y, w, h = st['btn']['Draw']
         self.click(x + w // 2, y + h // 2)                                                     # nothing played yet: Turn 3 starts a new game
         st = self.wait(lambda s: s['state']['draw'] == 3)

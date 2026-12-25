@@ -20,6 +20,7 @@
 
 #include "dockicon.h"
 #include "font.h"
+#include "labelwrap.h"
 #include "smarthome.h"
 #include "gl.h"
 #include "img.h"
@@ -1828,12 +1829,17 @@ static void paint_launcher_page(const struct paint_ctx *c, const struct lm_launc
             fill_round(&pc, &hl, 12, ALPHA(0x2cu, lm_theme.launcher_text));
         }
         paint_dock_icon(&pc, &box, li->icon[g].item, sel ? 1.0f : 0.0f);
-        char fit[LM_DOCK_NAME_MAX + 4];
-        fit_text(fit, sizeof(fit), li->icon[g].item->name, LM_LAUNCHER_CELL_W - 12, false);
-        struct lm_rect label = lm_rect_make(cell.x, box.y + box.h + 10, cell.w, LM_FONT_H);
-        lc_text_centered(&pc, &label, fit, lm_theme.launcher_text);
-        if (li->icon[g].running)
-            paint_shape(&pc, (float)(box.x + box.w / 2), (float)(label.y + LM_FONT_H + 4), 2.2f, SHAPE_DISC, lm_theme.launcher_text, 0xdd);
+        char name[2][LM_DOCK_NAME_MAX + 4];
+        int lines = 1;
+        if (li->gcell_h >= LM_LAUNCHER_ICON + 12 + 2 * LM_FONT_H)       /* (a low screen's closer rows have room for one line) */
+            lines = label_wrap(li->icon[g].item->name, LM_LAUNCHER_CELL_W - 12, name[0], name[1], sizeof(name[0]));
+        else
+            fit_text(name[0], sizeof(name[0]), li->icon[g].item->name, LM_LAUNCHER_CELL_W - 12, false);
+        struct lm_rect label = lm_rect_make(cell.x, box.y + box.h + 6, cell.w, LM_FONT_H);
+        for (int l = 0; l < lines; l++, label.y += LM_FONT_H)
+            lc_text_centered(&pc, &label, name[l], lm_theme.launcher_text);
+        if (li->icon[g].running)                                        /* (label.y is now under the last line) */
+            paint_shape(&pc, (float)(box.x + box.w / 2), (float)(label.y + 4), 2.2f, SHAPE_DISC, lm_theme.launcher_text, 0xdd);
         if (li->edit) {
             struct lm_rect x = lm_rect_make(box.x - 8, box.y - 8, 24, 24);
             float xc = (float)x.x + (float)x.w / 2.0f, yc = (float)x.y + (float)x.h / 2.0f;

@@ -1,4 +1,4 @@
-/* The name under an icon (mellagui-desktop, the icon view of mellagui-files): at most two lines, broken only between words. */
+/* The name under an icon (the launcher, mellagui-desktop, the icon view of mellagui-files): at most two lines, broken only between words. */
 #pragma once
 
 #include "font.h"

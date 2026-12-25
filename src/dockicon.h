@@ -62,6 +62,7 @@ enum lm_dockicon {
     LM_DOCKICON_BOLT,           /* the electricity price card: a flash of lightning */
     LM_DOCKICON_LADDER,         /* Rooftop Tom: a ladder */
     LM_DOCKICON_MOUSE,          /* Tom's Cellar: a mouse's head, two round ears */
+    LM_DOCKICON_SCANNER,        /* the scanning program: a flatbed with its lid open */
     LM_DOCKICON_COUNT
 };
 

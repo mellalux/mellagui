@@ -52,6 +52,7 @@ struct lm_dock_settings lm_dock = { .enabled = true, .icon_size = 48, .zoom = 16
     "Smart home    = [home] mellagui-smart\n" \
     "Archiver      = [archive] mellagui-archive\n" \
     "PDF           = [editor] mellagui-pdf\n" \
+    "Scanner       = [scanner] mellagui-scan\n" \
     "Paint         = [paint] mellagui-paint\n" \
     "Draw          = [paint] mellagui-draw\n" \
     "Solitaire     = [cards] mellagui-solitaire\n" \

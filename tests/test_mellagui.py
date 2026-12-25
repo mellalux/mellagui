@@ -74,6 +74,7 @@ def setUpModule():
     os.environ['MELLAGUI_RAILS'] = '0'                                # (the side rails of cam, du, top ... have tests of their own: MELLAGUI_RAILS=1)
     os.environ['MELLAGUI_FILES_RAIL'] = '0'                           # (the programs' side rails have tests of their own; the rest were written for the bars)
     os.environ['MELLAGUI_FILES_NAV'] = '0'                             # (the file manager's navigation bar and Places move its rows: its own tests set 1)
+    os.environ['MELLAGUI_SCANIMAGE'] = 'false'                          # nothing is scanned by a real scanner (TestScan uses a fake)
     os.environ['MELLAGUI_UDISKSCTL'] = 'none'                         # never mount or power off a disk of this machine (TestDrives uses a fake)
     os.environ['MELLAGUI_MEOW_PLAYER'] = 'none'                       # (no cat is heard from the speakers during the tests)
     os.environ['MELLAGUI_SETTINGS_PAGE'] = '0'                        # (the settings panel opens on Input, not where the test before left it; its own test sets 1)
@@ -13648,6 +13649,83 @@ class TestOverview(Base):
         while time.time() < end and self.ov(c)[0]['open'] == '1':
             time.sleep(0.05)
         self.assertEqual(self.ov(c)[0]['open'], '0')
+
+
+class TestScan(Base):
+    """mellagui-scan with tests/fake_scanimage.py."""
+
+    def start(self, tag, fail=False):
+        d = os.path.join(tmp, 'scan-' + tag)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(os.path.join(d, 'home', 'Documents'))
+        self.dir, self.dump, self.log = d, os.path.join(d, 'state'), os.path.join(d, 'scan.log')
+        prog = os.path.join(os.path.dirname(BIN), 'mellagui-scan')
+        if not os.path.exists(prog):
+            self.skipTest('no mellagui-scan')
+        env = dict(os.environ, WAYLAND_DISPLAY='mellagui-test', HOME=os.path.join(d, 'home'), XDG_CONFIG_HOME=os.path.join(d, 'conf'),
+                   MELLAGUI_SCAN_DUMP=self.dump, FAKE_SCAN_LOG=self.log, MELLAGUI_RAILS='1',
+                   MELLAGUI_SCANIMAGE=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fake_scanimage.py'))
+        if fail:
+            env['FAKE_SCAN_FAIL'] = '1'
+        p = subprocess.Popen([prog], env=env, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        self.wait_state('devices=1 ')
+        end = time.time() + 8
+        while time.time() < end and not ctl.windows()['windows']:
+            time.sleep(0.05)
+        ctl.sync()
+
+    def state(self):
+        return open(self.dump).read() if os.path.exists(self.dump) else ''
+
+    def wait_state(self, text, wait=8.0):
+        end = time.time() + wait
+        while time.time() < end and text not in self.state():
+            time.sleep(0.05)
+        self.assertIn(text, self.state())
+
+    def key(self, code, mod=False):
+        if mod:
+            ctl.key(29, True)                                                       # Ctrl
+        ctl.tap(code)
+        if mod:
+            ctl.key(29, False)
+        ctl.sync()
+
+    def test_two_pages_are_scanned_turned_and_saved_as_a_pdf(self):
+        self.start('a')
+        self.assertIn('dev=airscan:e0:Canon Test scanner gray=0 dpi=300', self.state())     # one scanner, though two drivers found it
+        self.key(31)                                                                    # S
+        self.wait_state('pages=1 ')
+        self.key(50)                                                                    # M: grey
+        self.key(31)
+        self.wait_state('pages=2 ')
+        self.key(19)                                                                    # R turns the second page
+        self.wait_state('page w=160 h=240 dpi=300 turns=1 view=240x160')
+        with open(self.log) as f:
+            self.assertEqual([('--mode Color' in l, '--mode Gray' in l, '--resolution 300' in l) for l in f], [(True, False, True), (False, True, True)])
+        self.key(31, mod=True)                                                         # Ctrl+S, Enter takes the offered name
+        self.wait_state('card=1')
+        self.key(28)
+        self.wait_state('unsaved=0 card=0')
+        saved = [f for f in os.listdir(os.path.join(self.dir, 'home', 'Documents'))]
+        self.assertEqual(len(saved), 1, saved)
+        self.assertRegex(saved[0], r'^Scan \d{4}-\d\d-\d\d \d\d\.\d\d\.pdf$')
+        with open(os.path.join(self.dir, 'home', 'Documents', saved[0]), 'rb') as f:
+            pdf = f.read()
+        self.assertTrue(pdf.startswith(b'%PDF-1.4') and pdf.rstrip().endswith(b'%%EOF'))
+        self.assertEqual(pdf.count(b'/Type /Page '), 2)
+        self.assertIn(b'/MediaBox [0 0 38.40 57.60] /Rotate 90', pdf)
+        start = int(pdf.rsplit(b'startxref\n', 1)[1].split()[0])                          # the table points at the objects
+        rows = pdf[start:].split(b'\n')[3:11]
+        for i, row in enumerate(rows):
+            self.assertTrue(pdf[int(row.split()[0]):].startswith(b'%d 0 obj' % (i + 1)), i)
+
+    def test_a_failed_scan_is_told_and_adds_no_page(self):
+        self.start('b', fail=True)
+        self.key(31)
+        self.wait_state('msg=Scanning failed: scanimage: open of device failed: Device busy')
+        self.assertIn('pages=0 ', self.state())
 
 
 class TestDrives(Base):

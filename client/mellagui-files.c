@@ -8450,13 +8450,42 @@ static void places_menu(struct app *a, int x, int y)
     if (i >= 0) {
         snprintf(a->menu_place, sizeof(a->menu_place), "%s", g_places[i].path);
         a->menu_kind = 4;
-        snprintf(entries, sizeof(entries), "Open\nRemove from Places\nAdd this folder to Places\n%s\nOpen in new tab", back);
+        bool pluggable = g_places[i].kind == FP_DISK && (!strncmp(g_places[i].path, "/media/", 7) || !strncmp(g_places[i].path, "/run/media/", 11));
+        snprintf(entries, sizeof(entries), "Open\nRemove from Places\nAdd this folder to Places\n%s\nOpen in new tab%s", back, pluggable ? "\nSafely remove" : "");
     } else {
         a->menu_kind = 5;
         snprintf(entries, sizeof(entries), "Add this folder to Places\n%s", back);
     }
     wlwin_menu(&a->win, entries);
     a->win.redraw = true;
+}
+
+/* Takes a USB drive out safely (mellagui-status does it and tells how it went); the panes leave it first. */
+static void place_eject(struct app *a, const char *dir)
+{
+    char mount[PATH_MAX], prog[PATH_MAX];
+    snprintf(mount, sizeof(mount), "%s", dir);
+    size_t n = strlen(mount);
+    const char *home = getenv("HOME");
+    for (int i = 0; i < 2; i++) {
+        struct pane *p = &a->pane[i];
+        if (!strncmp(p->cwd, mount, n) && (!p->cwd[n] || p->cwd[n] == '/'))
+            go_to(a, p, home && *home ? home : "/", NULL);
+    }
+    sibling("mellagui-status", prog, sizeof(prog));
+    const char *argv[] = { prog, "--eject", mount, NULL };
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() == 0) {
+            setsid();
+            signal(SIGCHLD, SIG_DFL);
+            execvp(argv[0], (char *const *)argv);
+            _exit(127);
+        }
+        _exit(0);
+    }
+    if (pid > 0)
+        waitpid(pid, NULL, 0);
 }
 
 static void places_menu_do(struct app *a, int kind, int index)
@@ -8475,6 +8504,8 @@ static void places_menu_do(struct app *a, int kind, int index)
         places_change(a, PC_ADD, cur(a)->cwd);
     } else if (index == 3) {
         places_change(a, PC_RESTORE, "");
+    } else if (index == 5) {
+        place_eject(a, a->menu_place);
     } else {
         tab_behind(a, a->menu_place);
     }

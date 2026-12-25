@@ -18,7 +18,7 @@
  *   item.destroy          the item goes; so does one whose client disconnects
  *   event clicked(button) the button was pressed and let go on the item (272 left, 273 right, 274 middle)
  *
- * Limits: 4 items per client, 16 in all (more are accepted but stay inert: never shown, never clicked). Access is the settings'
+ * Limits: 5 items per client, 16 in all (more are accepted but stay inert: never shown, never clicked). Access is the settings'
  * (lm_settings_client_allowed): on the drm backend only MellaGUI's own programs; any other client gets inert items. Owner: tray.c; the bar's layout, painting
  * and picking are in wm.c / render.c, which read the items through lm_tray_get().
  */
@@ -31,7 +31,7 @@
 #include "shm.h"
 
 #define LM_TRAY_MAX_ITEMS 16
-#define LM_TRAY_PER_CLIENT 4
+#define LM_TRAY_PER_CLIENT 5
 #define LM_TRAY_MAX_ICON 64
 #define LM_TRAY_TEXT 32
 #define LM_TRAY_TOOLTIP 192

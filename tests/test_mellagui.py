@@ -24399,20 +24399,22 @@ class TestMahjong(Base):
         st = self.wait(lambda s: s['state']['left'] == 144 and 'hint' in s)
         a, b = st['hint']
         self.click_tile(st, a)
-        self.wait(lambda s: s['state']['sel'] == a)
+        self.wait(lambda s: s['state']['boxed'] == 1)
         self.click_tile(st, b)
         self.wait(lambda s: s['state']['left'] == 142 and a not in s['tile'] and b not in s['tile'])
-        ctl.tap(22)                                                                          # U
+        ctl.tap(22)                                                                          # U: the second click
+        self.wait(lambda s: s['state']['left'] == 143 and s['state']['boxed'] == 1)
+        ctl.tap(22)                                                                          # and the first
         self.wait(lambda s: s['state']['left'] == 144 and s['state']['undo'] == 0)
         self.click_tile(st, 1)                                                               # the second tile of a row is not free
         time.sleep(0.2)
-        self.assertEqual(self.state()['state']['sel'], -1)
+        self.assertEqual(self.state()['state']['boxed'], 0)
 
     def test_the_last_pair_wins(self):
         self.start('--setup', 'almost')
         st = self.wait(lambda s: s['state']['left'] == 2)
         self.click_tile(st, 0)
-        self.wait(lambda s: s['state']['sel'] == 0)
+        self.wait(lambda s: s['state']['boxed'] == 1)
         self.click_tile(st, 1)
         self.wait(lambda s: s['state']['won'] == 1 and s['state']['wins'] == 1 and s['state']['prompt'] == 2)
         self.assertIn('won = 1', open(os.path.join(self.cfg, 'mellagui', 'mahjong.conf')).read())
@@ -24435,7 +24437,7 @@ class TestMahjong(Base):
         self.assertIn('layout = quick', open(os.path.join(self.cfg, 'mellagui', 'mahjong.conf')).read())
         a, b = st['hint']
         self.click_tile(st, a)
-        self.wait(lambda s: s['state']['sel'] == a)
+        self.wait(lambda s: s['state']['boxed'] == 1)
         self.click_tile(st, b)
         self.wait(lambda s: s['state']['left'] == 46 and s['state']['gone'] == 0)              # the pair has faded away
 
@@ -24444,7 +24446,7 @@ class TestMahjong(Base):
         st = self.wait(lambda s: s['state']['left'] == 48 and 'hint' in s)
         a, b = st['hint']
         self.click_tile(st, a)
-        self.wait(lambda s: s['state']['sel'] == a)
+        self.wait(lambda s: s['state']['boxed'] == 1)
         self.click_tile(st, b)
         st = self.wait(lambda s: s['state']['left'] == 46 and s['state']['gone'] == 0)
         table = {i: t['kind'] for i, t in st['tile'].items()}
@@ -24457,9 +24459,11 @@ class TestMahjong(Base):
             time.sleep(0.05)
         self.start(cfg=self.cfg)
         st = self.wait(lambda s: s['state']['left'] == 46)
-        self.assertEqual((st['state']['layout'], st['state']['seed'], st['state']['undo'], st['state']['played']), (0, 5, 1, 1))
+        self.assertEqual((st['state']['layout'], st['state']['seed'], st['state']['undo'], st['state']['played']), (0, 5, 2, 1))
         self.assertEqual({i: t['kind'] for i, t in st['tile'].items()}, table)
-        ctl.tap(22)                                                                          # U: the pair taken before can be taken back
+        ctl.tap(22)                                                                          # U twice: the two clicks before can be taken back
+        self.wait(lambda s: s['state']['boxed'] == 1)
+        ctl.tap(22)
         self.wait(lambda s: s['state']['left'] == 48)
         ctl.tap(49)                                                                          # N, nothing taken: a new deal at once, the saved game is gone
         self.wait(lambda s: s['state']['seed'] != 5)
@@ -24470,6 +24474,28 @@ class TestMahjong(Base):
         self.wait(lambda s: s['state']['left'] == 4 and s['state']['pairs'] == 0)
         ctl.tap(31)                                                                          # S
         self.wait(lambda s: s['state']['shuffles'] == 1 and s['state']['pairs'] > 0 and s['state']['left'] == 4)
+
+    def test_a_tile_waits_in_a_box_for_its_pair(self):
+        self.start('--setup', 'stuck')                                                       # 1 2 1 2 in a row
+        st = self.wait(lambda s: s['state']['left'] == 4)
+        self.click_tile(st, 0)
+        self.wait(lambda s: s['state']['boxed'] == 1 and s['state']['left'] == 3)
+        self.click_tile(st, 3)                                                               # the two 2s on the table
+        self.click_tile(st, 1)
+        self.wait(lambda s: s['state']['left'] == 1 and s['state']['gone'] == 0)
+        self.click_tile(st, 2)                                                               # and the 1 takes the one in the box
+        self.wait(lambda s: s['state']['won'] == 1 and s['state']['boxed'] == 0)
+
+    def test_four_different_tiles_in_the_boxes_mix_the_table(self):
+        self.start('--setup', 'boxes')                                                       # 1 2 3 4 4 3 2 1 in a row
+        st = self.wait(lambda s: s['state']['left'] == 8)
+        for n, i in enumerate((0, 1, 2)):
+            self.click_tile(st, i)
+            self.wait(lambda s: s['state']['boxed'] == n + 1)
+        self.click_tile(st, 3)
+        self.wait(lambda s: s['state']['shuffles'] == 1 and s['state']['boxed'] == 0 and s['state']['left'] == 8)
+        ctl.tap(22)                                                                          # U: the fourth tile and the mix are one step
+        self.wait(lambda s: s['state']['boxed'] == 3 and s['state']['left'] == 5 and s['state']['shuffles'] == 0)
 
 
 class DumpedGame:

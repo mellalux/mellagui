@@ -37,6 +37,7 @@
 #include "wlcard.h"
 #include "wlclip.h"
 #include "wlpicker.h"
+#include "wlconvert.h"
 #include "wlsbar.h"
 #include "wltext.h"
 #include "wlwin.h"
@@ -165,6 +166,7 @@ struct app {
 	bool inking;
 	double ink_x, ink_y;
 	struct job save;
+	char file[PATH_MAX];             /* what the tools read: the file, or the PDF made of a PostScript one */
 	char save_tmp[PATH_MAX], save_ps[PATH_MAX];
 	/* the cards */
 	int card;
@@ -287,6 +289,9 @@ static void doc_close(struct app *a)
 	a->link = NULL;
 	a->raw = NULL;
 	a->nlinks = 0;
+	if (a->file[0] && strcmp(a->file, a->path))
+		unlink(a->file);
+	a->file[0] = 0;
 	a->link_down = -1;
 	a->sel = false;
 	for (int i = 0; i < a->n; i++) {
@@ -339,6 +344,17 @@ static void doc_open(struct app *a, const char *path, const char *secret)
 		return;
 	}
 	snprintf(a->path, sizeof(a->path), "%s", real);
+	snprintf(a->file, sizeof(a->file), "%s", real);
+	char magic[4] = "";
+	FILE *mf = fopen(real, "rb");
+	bool ps = mf && fread(magic, 1, 4, mf) == 4 && !memcmp(magic, "%!PS", 4);
+	if (mf)
+		fclose(mf);
+	if (ps && !wlconvert_ps(real, a->file, sizeof(a->file))) {         /* (an old Illustrator file) */
+		a->file[0] = 0;
+		snprintf(a->error, sizeof(a->error), "ghostscript could not convert this PostScript file");
+		return;
+	}
 	struct job j = { 0 };
 	int r = -1;
 	bool locked = false;
@@ -348,7 +364,7 @@ static void doc_open(struct app *a, const char *path, const char *secret)
 			strcpy(a->pwflag, try ? "-opw" : "-upw");
 		}
 		char *argv[12];
-		tool_argv(a, argv, (char *[]){ "pdfinfo", "-f", "1", "-l", "20000", NULL }, (char *[]){ a->path, NULL });
+		tool_argv(a, argv, (char *[]){ "pdfinfo", "-f", "1", "-l", "20000", NULL }, (char *[]){ a->file, NULL });
 		job_kill(&j);
 		if (!job_start_err(&j, argv, true)) {
 			snprintf(a->error, sizeof(a->error), "pdfinfo could not be started");
@@ -394,7 +410,7 @@ static void doc_open(struct app *a, const char *path, const char *secret)
 	job_kill(&j);
 	words_start(a);
 	char *argv[16];
-	tool_argv(a, argv, (char *[]){ "pdftohtml", "-xml", "-i", "-stdout", "-zoom", "1", NULL }, (char *[]){ a->path, NULL });
+	tool_argv(a, argv, (char *[]){ "pdftohtml", "-xml", "-i", "-stdout", "-zoom", "1", NULL }, (char *[]){ a->file, NULL });
 	job_start(&a->lnk, argv);
 }
 
@@ -530,7 +546,7 @@ static void render_page(struct app *a, struct job *j, int i, bool thumb)
 	snprintf(ws, sizeof(ws), "%d", w);
 	snprintf(hs, sizeof(hs), "%d", h);
 	char *argv[16];
-	tool_argv(a, argv, (char *[]){ "pdftoppm", "-cropbox", "-f", num, "-l", num, "-scale-to-x", ws, "-scale-to-y", hs, NULL }, (char *[]){ a->path, NULL });
+	tool_argv(a, argv, (char *[]){ "pdftoppm", "-cropbox", "-f", num, "-l", num, "-scale-to-x", ws, "-scale-to-y", hs, NULL }, (char *[]){ a->file, NULL });
 	if (job_start(j, argv)) {
 		j->page = i;
 		j->thumb = thumb;
@@ -589,7 +605,7 @@ static void schedule(struct app *a)
 static void words_start(struct app *a)
 {
 	char *argv[12];
-	tool_argv(a, argv, (char *[]){ "pdftotext", "-bbox", NULL }, (char *[]){ a->path, "-", NULL });
+	tool_argv(a, argv, (char *[]){ "pdftotext", "-bbox", NULL }, (char *[]){ a->file, "-", NULL });
 	a->words_state = job_start(&a->txt, argv) ? 1 : -1;
 }
 
@@ -1076,7 +1092,7 @@ static void print_send(struct app *a)
 		argv[n++] = "sh";
 		argv[n++] = a->pwflag;
 		argv[n++] = a->pw;
-		argv[n++] = a->path;
+		argv[n++] = a->file;
 	} else {
 		argv[n++] = "exec \"$@\"";
 		argv[n++] = "sh";
@@ -1092,7 +1108,7 @@ static void print_send(struct app *a)
 	}
 	argv[n++] = "--";
 	if (!a->pw[0])
-		argv[n++] = a->path;
+		argv[n++] = a->file;
 	argv[n] = NULL;
 	a->card = CARD_NONE;
 	if (job_start(&a->lp, argv))
@@ -1408,7 +1424,7 @@ static void save_start(struct app *a)
 	argv[n++] = "-o";
 	argv[n++] = out;
 	argv[n++] = a->save_ps;
-	argv[n++] = a->path;
+	argv[n++] = a->file;
 	argv[n] = NULL;
 	if (job_start(&a->save, argv)) {
 		toast(a, "Saving...%s", "");
@@ -1426,6 +1442,8 @@ static void save_done(struct app *a, bool ok)
 	size_t stem = strlen(a->path);
 	if (stem > 4 && !strcasecmp(a->path + stem - 4, ".pdf"))
 		stem -= 4;
+	else if (stem > 3 && !strcasecmp(a->path + stem - 3, ".ai"))
+		stem -= 3;
 	bool placed = false;
 	for (int i = 1; ok && !placed && i < 1000; i++) {
 		if (i == 1)
@@ -1668,7 +1686,7 @@ static bool card_want(const char *name)
 	if (g_want_picture)
 		return wlpicker_picture(name);
 	size_t n = strlen(name);
-	return n > 4 && !strcasecmp(name + n - 4, ".pdf");
+	return (n > 4 && !strcasecmp(name + n - 4, ".pdf")) || (n > 3 && !strcasecmp(name + n - 3, ".ai"));
 }
 
 static void card_open(struct app *a)

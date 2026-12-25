@@ -4434,7 +4434,7 @@ static void open_path(struct app *a, const char *path)
             msg(a, "%s", err);
         return;
     }
-    if (ext_is(path, "pdf") && S_ISREG(st.st_mode)) {
+    if ((ext_is(path, "pdf") || ext_is(path, "ai")) && S_ISREG(st.st_mode)) {
         if (!launch("mellagui-pdf", path, workdir(a), err, sizeof(err)))
             msg(a, "%s", err);
         return;
@@ -5779,7 +5779,7 @@ static void cmd_edit(struct app *a)
         snprintf(path, sizeof(path), "%s", local);
         msg(a, "Editing a copy of %s: it is not sent back, copy it over with F5", e->name);
     }
-    if (ext_is(e->name, "svg") || ext_is(e->name, "svgz")) {             /* a vector drawing stays one: the drawing program */
+    if (ext_is(e->name, "svg") || ext_is(e->name, "svgz") || ext_is(e->name, "ai")) {   /* a vector drawing stays one: the drawing program */
         if (!launch("mellagui-draw", path, workdir(a), err, sizeof(err)))
             msg(a, "%s", err);
         return;
@@ -7176,7 +7176,7 @@ static enum fic entry_fic(const struct entry *e)
         return FIC_AUDIO;
     if (is_archive_name(e->name))
         return FIC_ARCHIVE;
-    if (ext_is(e->name, "pdf"))
+    if (ext_is(e->name, "pdf") || ext_is(e->name, "ai"))
         return FIC_PDF;
     for (size_t i = 0; i < sizeof(code) / sizeof(code[0]); i++)
         if (ext_is(e->name, code[i]))
@@ -10568,7 +10568,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
                                   e->dir ? "Open\n~Edit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress..." :
                                   lm_video_name(e->name) && !is_net(cur(a)->cwd) ?
                                            "Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...\nShare (H.264)..." :
-                                  ext_is(e->name, "svg") || ext_is(e->name, "svgz") ?
+                                  ext_is(e->name, "svg") || ext_is(e->name, "svgz") || ext_is(e->name, "ai") ?
                                            "Open\nEdit in Draw\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress..." :
                                            "Open\nEdit\nRename...\nCopy...\nMove...\nDelete...\nNew folder...\nTerminal here\nCompress...");
                 } else if (in_list) {

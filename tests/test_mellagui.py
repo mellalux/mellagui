@@ -24590,6 +24590,36 @@ class TestDraw(DumpedGame, Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('selftest ok', r.stdout)
 
+    def test_an_ai_file_is_imported_and_never_written_over(self):
+        CTRL, S, ENTER = 29, 31, 28
+        for tool in ('gs', 'pdftocairo', 'pdfinfo'):
+            if not shutil.which(tool):
+                self.skipTest(tool + ' not installed')
+        d = tempfile.mkdtemp(prefix='ai-', dir=tmp)
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        ps = os.path.join(d, 'old.ai')                                      # the PostScript kind
+        with open(ps, 'w') as f:
+            f.write('%!PS-Adobe-3.0\n%%BoundingBox: 0 0 300 200\n1 0 0 setrgbcolor 20 20 100 60 rectfill\n'
+                    '/Helvetica findfont 30 scalefont setfont 0 setgray 20 120 moveto (Two words) show showpage\n')
+        new = os.path.join(d, 'new.ai')                                     # the PDF kind
+        subprocess.run(['gs', '-q', '-dBATCH', '-dNOPAUSE', '-dEPSCrop', '-sDEVICE=pdfwrite', '-o', new, ps], check=True, timeout=30)
+        for path in (ps, new):
+            with open(path, 'rb') as f:
+                was = f.read()
+            p = self.launch('draw', [path])
+            self.wait(lambda s: s['state']['objs'] == 2 and s['state']['lost'] == 0 and s['state']['unsaved'] == 0)    # (one shape the words)
+            ctl.key(CTRL, True)
+            ctl.tap(S)
+            ctl.key(CTRL, False)
+            self.wait(lambda s: s['state']['prompt'] != 0)                  # Save asks: an SVG of the same name
+            ctl.tap(ENTER)
+            svg = path[:-3] + '.svg'
+            self.wait(lambda s: s['state']['prompt'] == 0 and os.path.exists(svg))
+            with open(path, 'rb') as f:
+                self.assertEqual(f.read(), was)
+            p.kill()
+            p.wait()
+
     def test_draw_move_undo_and_save(self):
         CTRL, E, V, S, Z, DEL = 29, 18, 47, 31, 44, 111
         path = os.path.join(tmp, 'drawing-%d.svg' % int(time.time() * 1000))
@@ -37154,6 +37184,13 @@ class TestPdf(Base):
             ctl.cmd('key %d 0' % k)
             time.sleep(0.03)
         time.sleep(0.15)
+
+    def test_a_postscript_ai_file_is_shown(self):
+        path = os.path.join(self.d, 'old.ai')
+        with open(path, 'w') as f:
+            f.write('%!PS-Adobe-3.0\n%%BoundingBox: 0 0 300 200\n20 20 100 60 rectfill showpage\n')
+        self.start(path, XDG_RUNTIME_DIR=os.environ['XDG_RUNTIME_DIR'])
+        self.wait(pages=1, ready=1, error=0)
 
     def test_pages_zoom_and_search(self):
         path = os.path.join(self.d, 'six pages.pdf')

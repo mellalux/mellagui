@@ -30,6 +30,7 @@
 #include "wlcard.h"
 #include "wlclip.h"
 #include "wlpicker.h"
+#include "wlconvert.h"
 #include "wlhelp.h"
 #include "wlrail.h"
 #include "wlsbar.h"
@@ -204,12 +205,13 @@ static const char *const HP_LAYERS[] = {
 };
 static const char *const HP_FILES[] = {
     "|Ctrl+N|A new drawing: its size in pixels",
-    "|Ctrl+O|Open an SVG or SVGZ file",
+    "|Ctrl+O|Open an SVG or SVGZ file, or import an AI or PDF one",
     "|Ctrl+S|Save (Shift: under a new name). A name ending in .svgz is compressed.",
     "|Ctrl+E|Export a PNG picture",
     "|Ctrl+Z  Ctrl+Y|Undo, redo",
     "|Ctrl+Q|Close the window",
-    "In Files, Edit (F4) on an SVG file opens it here.",
+    "In Files, Edit (F4) on an SVG or AI file opens it here.",
+    "AI and PDF: the first page comes in as shapes, text as outlines. They are never written over: Save makes an SVG.",
     "A file from another program may hold things Draw cannot keep (pictures, patterns, filters). Then Save asks for a new name, so the original is not lost.",
 };
 
@@ -239,6 +241,7 @@ struct app {
     unsigned long change, saved_change;     /* the drawing is unsaved while they differ */
     char path[PATH_MAX];                    /* "" = never saved */
     int lost;                               /* things of the opened file that were not read: Save asks for a new name */
+    bool imported;                          /* opened from a .ai / .pdf: it is never written over, Save asks for a name */
 
     enum tool tool;
     uint32_t fill, stroke;                  /* the style of new objects */
@@ -1436,8 +1439,38 @@ static void start_over(struct app *a, struct vd_doc *d)
     a->change = a->saved_change = 0;
     a->no = -1;
     a->lost = 0;
+    a->imported = false;
     a->fitted = false;
     a->win.redraw = true;
+}
+
+/* The first page of a PDF (so also of an .ai) as SVG; a PostScript one goes through a PDF first. NULL: *why says in words. */
+static char *as_svg(const char *path, bool ps, size_t *len, int *pages, const char **why)
+{
+    char pdf[PATH_MAX] = "";
+    *pages = 1;
+    *why = "it could not be converted";
+    if (ps) {
+        if (!wlconvert_ps(path, pdf, sizeof(pdf))) {
+            *why = "ghostscript could not convert it";
+            return NULL;
+        }
+        path = pdf;
+    }
+    size_t n = 0;
+    char *info[] = { "pdfinfo", (char *)path, NULL };
+    char *said = wlconvert_run(info, 1 << 20, 15, &n);
+    const char *at = said ? strstr(said, "Pages:") : NULL;
+    if (at)
+        *pages = atoi(at + 6);
+    free(said);
+    char *argv[] = { "pdftocairo", "-svg", "-f", "1", "-l", "1", (char *)path, "-", NULL };
+    char *svg = wlconvert_run(argv, FILE_MAX, 60, len);
+    if (!svg)
+        *why = "it could not be converted (locked, damaged, too big, or poppler-utils is missing)";
+    if (pdf[0])
+        unlink(pdf);
+    return svg;
 }
 
 static bool load(struct app *a, const char *path)
@@ -1459,19 +1492,39 @@ static bool load(struct app *a, const char *path)
         say(a, "%.150s: cannot be read (or is too big)", base_name(path));
         return false;
     }
+    bool ps = len > 4 && !memcmp(buf, "%!PS", 4), printed = ps || (len > 5 && !memcmp(buf, "%PDF-", 5));
+    int pages = 1;
+    if (printed) {
+        const char *why = "";
+        free(buf);
+        if (!(buf = as_svg(path, ps, &len, &pages, &why))) {
+            say(a, "%.150s: %s", base_name(path), why);
+            return false;
+        }
+    }
     char err[128] = "";
     int skipped = 0;
     struct vd_doc *d = vd_svg_read(buf, len, &skipped, err, sizeof(err));
     free(buf);
+    if (d && printed)
+        d->bg = 0xffffffffu;                            /* paper */
     if (!d) {
         say(a, "%.150s: %s", base_name(path), err);
         return false;
     }
     start_over(a, d);
     a->lost = skipped;
+    a->imported = printed;
     snprintf(a->path, sizeof(a->path), "%s", path);
     title(a);
-    if (skipped)
+    if (printed) {
+        char more[80] = "", gone[80] = "";
+        if (pages > 1)
+            snprintf(more, sizeof(more), " (page 1 of %d)", pages);
+        if (skipped)
+            snprintf(gone, sizeof(gone), ", %d thing%s not kept", skipped, skipped == 1 ? "" : "s");
+        say(a, "Imported %.150s%s%s: Save makes an SVG", base_name(path), more, gone);
+    } else if (skipped)
         say(a, "%d thing%s of the file (text, gradients, images ...) not kept: Save asks for a new name", skipped, skipped == 1 ? "" : "s");
     else
         say(a, "Opened %.200s", base_name(path));
@@ -1518,6 +1571,7 @@ static bool save(struct app *a, const char *path)
             snprintf(a->path, sizeof(a->path), "%s", path);
         a->saved_change = a->change;
         a->lost = 0;
+        a->imported = false;
         title(a);
         say(a, "Saved %.200s", base_name(path));
     }
@@ -1632,6 +1686,13 @@ static bool svg_name(const char *n)
     return (l > 4 && !strcasecmp(n + l - 4, ".svg")) || (l > 5 && !strcasecmp(n + l - 5, ".svgz"));
 }
 
+/* What Open lists: drawings, and what can be imported. */
+static bool open_name(const char *n)
+{
+    size_t l = strlen(n);
+    return svg_name(n) || (l > 3 && !strcasecmp(n + l - 3, ".ai")) || (l > 4 && !strcasecmp(n + l - 4, ".pdf"));
+}
+
 static void open_prompt(struct app *a, enum prompt p)
 {
     if (p != P_FONT)
@@ -1653,7 +1714,7 @@ static void open_prompt(struct app *a, enum prompt p)
         snprintf(a->field, sizeof(a->field), "%d", a->doc->w);
         snprintf(a->field2, sizeof(a->field2), "%d", a->doc->h);
     } else if (p == P_OPEN || p == P_SAVEAS || p == P_EXPORT || p == P_PLACE) {
-        a->pk.want = p == P_PLACE ? picture_name : svg_name;
+        a->pk.want = p == P_PLACE ? picture_name : p == P_OPEN ? open_name : svg_name;
         const char *home = getenv("HOME");
         char dir[PATH_MAX] = "~/";
         if (a->path[0]) {
@@ -1668,9 +1729,10 @@ static void open_prompt(struct app *a, enum prompt p)
         }
         const char *name = p == P_OPEN || p == P_PLACE ? "" : a->path[0] ? base_name(a->path) : "drawing.svg";
         int stem = (int)strlen(name);
-        if (p == P_EXPORT && strrchr(name, '.'))
+        bool renamed = p == P_EXPORT || (p == P_SAVEAS && a->imported);
+        if (renamed && strrchr(name, '.'))
             stem = (int)(strrchr(name, '.') - name);
-        snprintf(a->field, sizeof(a->field), "%.*s%.*s%s", PATH_MAX - 300, dir, stem < 250 ? stem : 250, name, p == P_EXPORT ? ".png" : "");
+        snprintf(a->field, sizeof(a->field), "%.*s%.*s%s", PATH_MAX - 300, dir, stem < 250 ? stem : 250, name, p == P_EXPORT ? ".png" : renamed ? ".svg" : "");
         wlpicker_reset(&a->pk);
     } else if (p == P_COLOR) {
         uint32_t fill, stroke;
@@ -1706,7 +1768,7 @@ static void leave(struct app *a, enum pending what)
 static void do_save(struct app *a, bool as)
 {
     pen_finish(a, false);
-    if (as || !a->path[0] || a->lost)
+    if (as || !a->path[0] || a->lost || a->imported)
         open_prompt(a, P_SAVEAS);
     else
         save(a, a->path);
@@ -1857,7 +1919,7 @@ static void card_accept(struct app *a, int which)
             return;
         }
         struct stat st;
-        if (stat(path, &st) == 0 && strcmp(path, a->path)) {
+        if (stat(path, &st) == 0 && (strcmp(path, a->path) || a->imported)) {
             a->quit_after = p == P_EXPORT;              /* (here: which of the two writes) */
             snprintf(a->field, sizeof(a->field), "%s", path);
             a->prompt = P_OVERWRITE;
@@ -1896,7 +1958,7 @@ static void card_accept(struct app *a, int which)
             a->after = AF_NONE;
             a->saved_change = a->change;
             leave(a, f);
-        } else if (a->path[0] && !a->lost) {
+        } else if (a->path[0] && !a->lost && !a->imported) {
             if (save(a, a->path)) {
                 a->after = AF_NONE;
                 leave(a, f);
@@ -4749,6 +4811,26 @@ static int selftest(void)
             wlhelp_layout(&h, 300);
             CHECK(HELP[i].title[0] && h.h > 100 && h.nl > 3 && h.nl < WLHELP_MAX);
         }
+    }
+    /* what a converted PDF is made of: letters behind <use> (one shape a line, spaces too), a clip path, a gradient of many stops */
+    {
+        static char many[16384];
+        size_t n = (size_t)snprintf(many, sizeof(many),
+            "<svg width='100' height='100'><defs><g><g id='glyph-0-0'><path d='M 0 0 L 5 0 L 5 -8 Z'/></g><g id='glyph-0-1'></g></g>"
+            "<clipPath id='c'><path d='M 10 10 L 50 10 L 50 50 L 10 50 Z'/></clipPath><linearGradient id='g'>");
+        for (int i = 0; i <= 200; i++)
+            n += (size_t)snprintf(many + n, sizeof(many) - n, "<stop offset='%g' stop-color='rgb(%d,0,0)'/>", i / 200.0, i);
+        n += (size_t)snprintf(many + n, sizeof(many) - n,
+            "</linearGradient></defs><g fill='#0000ff'><use href='#glyph-0-0' x='60' y='90'/><use href='#glyph-0-1' x='66' y='90'/>"
+            "<use href='#glyph-0-0' x='72' y='90'/></g><g clip-path='url(#c)'><rect x='0' y='0' width='100' height='100' fill='url(#g)'/>"
+            "<rect x='60' y='60' width='10' height='10' fill='#000'/></g></svg>");
+        struct vd_doc *r = vd_svg_read(many, n, &skipped, err, sizeof(err));
+        CHECK(r && r->n == 2 && !skipped);
+        CHECK(r->obj[0]->nsub == 2 && r->obj[0]->fill == 0xff0000ffu);
+        struct vd_box b;
+        CHECK(vd_bounds(r->obj[1], &b) && fabs(b.x0 - 10) < 0.01 && fabs(b.x1 - 50) < 0.01 && fabs(b.y1 - 50) < 0.01);
+        CHECK(r->obj[1]->grad.n >= 2 && r->obj[1]->grad.stop[r->obj[1]->grad.n - 1].c == 0xffc80000u);
+        vd_doc_free(r);
     }
     puts("selftest ok");
     return 0;

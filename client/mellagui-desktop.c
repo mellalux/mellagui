@@ -197,7 +197,7 @@ static enum kind classify(const char *path, const char *name, bool *exec)
     if (ext_in(ext, vid)) return K_VIDEO;
     if (ext_in(ext, aud)) return K_AUDIO;
     if (ext_in(ext, arc)) return K_ARCHIVE;
-    if (!strcasecmp(ext, "pdf")) return K_PDF;
+    if (!strcasecmp(ext, "pdf") || !strcasecmp(ext, "ai")) return K_PDF;
     if (ext_in(ext, code)) return K_CODE;
     if (!strcasecmp(ext, "txt") || !strcasecmp(ext, "md") || !strcasecmp(ext, "log") || !strcasecmp(ext, "csv") || !strcasecmp(ext, "conf") || !strcasecmp(ext, "ini"))
         return K_TEXT;

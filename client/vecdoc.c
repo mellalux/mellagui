@@ -3,6 +3,7 @@
 #include "deflate.h"
 #include "img.h"
 #include "vectext.h"
+#include "vecbool.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -1567,6 +1568,10 @@ char *vd_svg_write(const struct vd_doc *d, size_t *len)
 
 #define MAX_ATTR 64
 #define MAX_DEPTH 64
+#define MAX_CLIPS 4
+#define MAX_TAGS 1000000                    /* elements read, those behind a <use> counted each time */
+#define MAX_USE 8                           /* a <use> of a <use> of ... */
+#define MAX_FILE_STOPS 1024
 
 struct tag {
     char name[32];
@@ -1585,6 +1590,27 @@ struct state {                      /* what a group hands down */
     double dash[VD_DASHES], dash_off;
     int ndash;
     int layer;                      /* 1 + the layer of the file this lies in, 0 = in none */
+    int nclip;                      /* the clip paths it lies inside, each with the transform it was named under */
+    struct { char id[40]; struct vd_mat m; } clip[MAX_CLIPS];
+};
+
+/* Where in the file an element with an id begins (for <use> and clip-path). */
+struct ident {
+    char id[40];
+    const char *at;
+};
+
+/* What is kept while a file is read. */
+struct reader {
+    const char *buf, *end;
+    struct vd_doc *d;
+    int *skipped;
+    struct grads *gs;
+    struct ident *ids;
+    int nids, seen, group;
+    double vw, vh;
+    bool loose;                     /* the top layer was made for objects that are in none */
+    struct vd_obj *last;            /* the object added last */
 };
 
 /* A <linearGradient> / <radialGradient> as the file says it: what it does not say comes from the one it refers to. */
@@ -1594,7 +1620,7 @@ struct gdef {
     char id[64], href[64], at[5][24], units[24], spread[12], xform[160];       /* at: x1 y1 x2 y2, or cx cy r fx fy */
     bool radial, too_many;
     int n;
-    struct { double at; uint32_t c; } stop[VD_STOPS];
+    struct gstop { double at; uint32_t c; } stop[VD_STOPS];
 };
 
 struct grads {
@@ -2125,6 +2151,17 @@ static void style_apply(const struct tag *t, struct state *st, int *skipped)
         st->hidden = strstr(v, "hidden") != NULL;
     if (tget(t, "transform"))
         st->m = mul(st->m, transform(tget(t, "transform")));
+    if (prop(t, "mask", v, sizeof(v)) && strstr(v, "url("))
+        (*skipped)++;
+    if (prop(t, "clip-path", v, sizeof(v)) && strstr(v, "url(")) {
+        const char *h = strchr(v, '#');
+        if (h && st->nclip < MAX_CLIPS) {
+            snprintf(st->clip[st->nclip].id, sizeof(st->clip[0].id), "%.*s", (int)strcspn(h + 1, ")'\" "), h + 1);
+            st->clip[st->nclip++].m = st->m;
+        } else {
+            (*skipped)++;
+        }
+    }
 }
 
 static uint32_t with_alpha(uint32_t c, double a)
@@ -2132,14 +2169,44 @@ static uint32_t with_alpha(uint32_t c, double a)
     return (uint32_t)((c >> 24) * a + 0.5) << 24 | (c & 0xffffff);
 }
 
+/* A file's gradient may have hundreds of stops (a converted PDF's shading): those are left out whose absence shows least. */
+static void stops_keep(struct gdef *g, struct gstop *s, int n)
+{
+    double worst = 0;
+    while (n > VD_STOPS) {
+        int best = 1;
+        double least = 1e9;
+        for (int i = 1; i + 1 < n; i++) {
+            double w = s[i + 1].at - s[i - 1].at, k = w > 0 ? (s[i].at - s[i - 1].at) / w : 0.5, err = 0;
+            for (int sh = 0; sh < 32; sh += 8) {
+                double a = s[i - 1].c >> sh & 255, b = s[i + 1].c >> sh & 255;
+                err = fmax(err, fabs(a + (b - a) * k - (double)(s[i].c >> sh & 255)));
+            }
+            if (err < least) {
+                least = err;
+                best = i;
+            }
+        }
+        worst = fmax(worst, least);
+        memmove(s + best, s + best + 1, (size_t)(--n - best) * sizeof(*s));
+    }
+    g->n = n;
+    memcpy(g->stop, s, (size_t)n * sizeof(*s));
+    g->too_many = g->too_many || worst > 8;
+}
+
 static void grads_read(struct grads *gs, const char *p, const char *end, struct tag *t)
 {
     struct gdef *cur = NULL;
-    int cap = 0, seen = 0;
-    while ((p = next_tag(p, end, t)) && ++seen < 100000) {
+    struct gstop *st = malloc(MAX_FILE_STOPS * sizeof(*st));
+    int cap = 0, seen = 0, ns = 0;
+    while (st && (p = next_tag(p, end, t)) && ++seen < MAX_TAGS) {
         bool lin = !strcmp(t->name, "linearGradient"), rad = !strcmp(t->name, "radialGradient");
         if (lin || rad) {
+            if (cur)
+                stops_keep(cur, st, ns);
             cur = NULL;
+            ns = 0;
             if (t->closing || gs->n >= MAX_GRADS)
                 continue;
             if (gs->n == cap) {
@@ -2170,7 +2237,7 @@ static void grads_read(struct grads *gs, const char *p, const char *end, struct 
             if (!t->self)
                 cur = g;
         } else if (cur && !t->closing && !strcmp(t->name, "stop")) {
-            if (cur->n >= VD_STOPS) {
+            if (ns >= MAX_FILE_STOPS) {
                 cur->too_many = true;
                 continue;
             }
@@ -2183,12 +2250,15 @@ static void grads_read(struct grads *gs, const char *p, const char *end, struct 
                 a = fmin(fmax(length(v, 1), 0), 1);
             if (tget(t, "offset"))
                 at = fmin(fmax(length(tget(t, "offset"), 1), 0), 1);
-            if (cur->n && at < cur->stop[cur->n - 1].at)
-                at = cur->stop[cur->n - 1].at;
-            cur->stop[cur->n].at = at;
-            cur->stop[cur->n++].c = (uint32_t)((c >> 24) * a + 0.5) << 24 | (c & 0xffffff);
+            if (ns && at < st[ns - 1].at)
+                at = st[ns - 1].at;
+            st[ns].at = at;
+            st[ns++].c = (uint32_t)((c >> 24) * a + 0.5) << 24 | (c & 0xffffff);
         }
     }
+    if (cur)
+        stops_keep(cur, st, ns);                        /* (too_many of the last one too) */
+    free(st);
 }
 
 static const struct gdef *grad_find(const struct grads *gs, const char *id)
@@ -2257,42 +2327,6 @@ static bool grad_apply(const struct grads *gs, const char *id, const struct vd_o
     return true;
 }
 
-static void add_shape(struct vd_doc *d, const struct grads *gs, const struct tag *t, const struct state *st, int *skipped, struct vd_obj *o)
-{
-    if (!o)
-        return;
-    int nodes = 0;
-    for (int i = 0; i < o->nsub; i++)
-        nodes += o->sub[i].n;
-    if (nodes < 1) {
-        vd_obj_free(o);
-        return;
-    }
-    (void)t;
-    o->fill = with_alpha(st->fill, st->fill_op);
-    o->stroke = with_alpha(st->stroke, st->stroke_op);
-    o->opacity = st->opacity;
-    o->round = st->round;
-    o->evenodd = st->evenodd;
-    o->group = st->group;
-    if (st->grad[0] && !grad_apply(gs, st->grad, o, &o->grad, d->w, d->h, st->fill_op, skipped))
-        (*skipped)++;
-    if (st->sgrad[0] && !grad_apply(gs, st->sgrad, o, &o->sgrad, d->w, d->h, st->stroke_op, skipped))
-        (*skipped)++;
-    if (st->ndash && st->width > 0) {
-        o->ndash = st->ndash;
-        for (int i = 0; i < st->ndash; i++)
-            o->dash[i] = st->dash[i] / st->width;
-        o->dash_off = st->dash_off / st->width;
-    }
-    /* the stroke is scaled by the transform as far as one number can say it */
-    o->width = st->width * sqrt(fabs(st->m.a * st->m.d - st->m.b * st->m.c));
-    vd_transform(o, st->m);
-    o->layer = st->layer - 1;
-    if (!vd_add(d, o))
-        (*skipped)++;
-}
-
 static void points_attr(struct vd_sub *s, const char *p)
 {
     double x, y;
@@ -2341,9 +2375,202 @@ static uint8_t *base64_bytes(const char *s, size_t *n)
     return out;
 }
 
-/* An <image> that carries its picture; one that names another file is not followed. */
-static void image_shape(struct vd_doc *d, const struct tag *t, const struct state *st, int *skipped, double vw, double vh)
+static struct vd_obj *geometry(const struct tag *t, double vw, double vh);
+
+static int ident_cmp(const void *a, const void *b) { return strcmp(((const struct ident *)a)->id, ((const struct ident *)b)->id); }
+
+static const char *ident_find(const struct reader *r, const char *id)
 {
+    struct ident key;
+    snprintf(key.id, sizeof(key.id), "%s", id);
+    const struct ident *e = r->nids ? bsearch(&key, r->ids, (size_t)r->nids, sizeof(key), ident_cmp) : NULL;
+    return e ? e->at : NULL;
+}
+
+static void idents_read(struct reader *r, struct tag *t)
+{
+    const char *p = r->buf;
+    int cap = 0, seen = 0;
+    while (p && ++seen < MAX_TAGS) {
+        const char *lt = memchr(p, '<', (size_t)(r->end - p));
+        if (!lt || !(p = next_tag(lt, r->end, t)))
+            break;
+        const char *id = t->closing ? NULL : tget(t, "id");
+        if (!id || !*id || strlen(id) >= sizeof(r->ids->id))
+            continue;
+        if (r->nids == cap) {
+            struct ident *n = realloc(r->ids, (size_t)(cap * 2 + 64) * sizeof(*n));
+            if (!n)
+                break;
+            r->ids = n;
+            cap = cap * 2 + 64;
+        }
+        /* (the '<' of this element: comments before it are passed over again by next_tag) */
+        snprintf(r->ids[r->nids].id, sizeof(r->ids->id), "%s", id);
+        r->ids[r->nids++].at = lt;
+    }
+    if (r->nids)
+        qsort(r->ids, (size_t)r->nids, sizeof(*r->ids), ident_cmp);
+}
+
+/* The outline of the clip path `id`, on the page. NULL: there is none, or it is made of something else than shapes. */
+static struct vd_obj *clip_shape(struct reader *r, const char *id, struct vd_mat m)
+{
+    const char *p = ident_find(r, id);
+    struct tag *t = p ? calloc(1, sizeof(*t)) : NULL;
+    struct vd_obj *c = NULL;
+    if (t && (p = next_tag(p, r->end, t)) && !strcmp(t->name, "clipPath") && !t->self) {
+        if (tget(t, "transform"))
+            m = mul(m, transform(tget(t, "transform")));
+        c = vd_obj_new();
+        int seen = 0;
+        while (c && (p = next_tag(p, r->end, t)) && ++seen < 1000) {
+            if (t->closing) {
+                if (!strcmp(t->name, "clipPath"))
+                    break;
+                continue;
+            }
+            struct vd_obj *one = geometry(t, r->vw, r->vh);
+            if (!one) {
+                vd_obj_free(c);
+                c = NULL;
+                break;
+            }
+            vd_transform(one, tget(t, "transform") ? mul(m, transform(tget(t, "transform"))) : m);
+            const char *rule = tget(t, "clip-rule");
+            c->evenodd = rule && strstr(rule, "evenodd");
+            for (int i = 0; i < one->nsub; i++) {
+                struct vd_sub *s = vd_sub_add(c);
+                if (!s)
+                    break;
+                *s = one->sub[i];
+                memset(&one->sub[i], 0, sizeof(one->sub[i]));
+            }
+            vd_obj_free(one);
+        }
+    }
+    if (t) {
+        tag_clear(t);
+        free(t);
+    }
+    if (c && !c->nsub) {
+        vd_obj_free(c);
+        c = NULL;
+    }
+    return c;
+}
+
+/* Is the clip outline a plain upright rectangle (as a page's or a picture's frame is)? */
+static bool upright_rect(const struct vd_obj *o, const struct vd_box *b)
+{
+    if (o->nsub != 1 || o->sub[0].n < 4 || o->sub[0].n > 5)
+        return false;
+    for (int i = 0; i < o->sub[0].n; i++) {
+        const struct vd_node *n = &o->sub[0].node[i];
+        if ((fabs(n->p.x - b->x0) > 0.01 && fabs(n->p.x - b->x1) > 0.01) || (fabs(n->p.y - b->y0) > 0.01 && fabs(n->p.y - b->y1) > 0.01) ||
+            !same(n->in, n->p) || !same(n->out, n->p))
+            return false;
+    }
+    return true;
+}
+
+/*
+ * Draw has no clipping: a filled shape is cut to what shows of it. A line or a picture that sticks out stays whole and is counted.
+ * NULL: nothing of the object shows.
+ */
+static struct vd_obj *clipped(struct reader *r, const struct state *st, struct vd_obj *o)
+{
+    for (int i = 0; o && i < st->nclip; i++) {
+        struct vd_obj *c = clip_shape(r, st->clip[i].id, st->clip[i].m);
+        struct vd_box cb, ob;
+        if (!c || !vd_bounds(c, &cb) || !vd_bounds(o, &ob)) {
+            (*r->skipped)++;
+            vd_obj_free(c);
+            continue;
+        }
+        double half = o->stroke >> 24 ? o->width / 2 : 0;
+        if (ob.x1 + half <= cb.x0 || ob.x0 - half >= cb.x1 || ob.y1 + half <= cb.y0 || ob.y0 - half >= cb.y1) {
+            vd_obj_free(o);
+            o = NULL;
+        } else if (upright_rect(c, &cb) && ob.x0 - half >= cb.x0 - 0.5 && ob.x1 + half <= cb.x1 + 0.5 && ob.y0 - half >= cb.y0 - 0.5 && ob.y1 + half <= cb.y1 + 0.5) {
+            /* all of it shows */
+        } else if (!o->img && !(o->stroke >> 24) && (o->fill >> 24 || o->grad.type)) {
+            const struct vd_obj *two[2] = { o, c };
+            const char *why = "";
+            struct vd_obj *cut = vb_combine(two, 2, VB_INTERSECT, &why);
+            if (cut) {
+                cut->layer = o->layer;
+                cut->group = o->group;
+                vd_obj_free(o);
+                o = cut;
+            } else if (!strcmp(why, "Nothing would be left")) {
+                vd_obj_free(o);
+                o = NULL;
+            } else {
+                (*r->skipped)++;
+            }
+        } else {
+            (*r->skipped)++;
+        }
+        vd_obj_free(c);
+    }
+    return o;
+}
+
+/* An object read, into the drawing. */
+static void put(struct reader *r, const struct state *st, struct vd_obj *o)
+{
+    o = clipped(r, st, o);
+    if (!o)
+        return;
+    if (vd_add(r->d, o))
+        r->last = o;
+    else
+        (*r->skipped)++;
+}
+
+static void add_shape(struct reader *r, const struct state *st, struct vd_obj *o)
+{
+    struct vd_doc *d = r->d;
+    const struct grads *gs = r->gs;
+    int *skipped = r->skipped;
+    if (!o)
+        return;
+    int nodes = 0;
+    for (int i = 0; i < o->nsub; i++)
+        nodes += o->sub[i].n;
+    if (nodes < 1) {
+        vd_obj_free(o);
+        return;
+    }
+    o->fill = with_alpha(st->fill, st->fill_op);
+    o->stroke = with_alpha(st->stroke, st->stroke_op);
+    o->opacity = st->opacity;
+    o->round = st->round;
+    o->evenodd = st->evenodd;
+    o->group = st->group;
+    if (st->grad[0] && !grad_apply(gs, st->grad, o, &o->grad, d->w, d->h, st->fill_op, skipped))
+        (*skipped)++;
+    if (st->sgrad[0] && !grad_apply(gs, st->sgrad, o, &o->sgrad, d->w, d->h, st->stroke_op, skipped))
+        (*skipped)++;
+    if (st->ndash && st->width > 0) {
+        o->ndash = st->ndash;
+        for (int i = 0; i < st->ndash; i++)
+            o->dash[i] = st->dash[i] / st->width;
+        o->dash_off = st->dash_off / st->width;
+    }
+    /* the stroke is scaled by the transform as far as one number can say it */
+    o->width = st->width * sqrt(fabs(st->m.a * st->m.d - st->m.b * st->m.c));
+    vd_transform(o, st->m);
+    o->layer = st->layer - 1;
+    put(r, st, o);
+}
+
+/* An <image> that carries its picture; one that names another file is not followed. */
+static void image_shape(struct reader *r, const struct tag *t, const struct state *st)
+{
+    int *skipped = r->skipped;
+    double vw = r->vw, vh = r->vh;
     const char *h = tget(t, "href") ? tget(t, "href") : tget(t, "xlink:href"), *b = h && !strncmp(h, "data:image/", 11) ? strstr(h, ";base64,") : NULL;
     const char *why;
     size_t n = 0;
@@ -2375,11 +2602,11 @@ static void image_shape(struct vd_doc *d, const struct tag *t, const struct stat
     o->opacity = st->opacity;
     vd_transform(o, st->m);
     o->layer = st->layer - 1;
-    if (!vd_add(d, o))
-        (*skipped)++;
+    put(r, st, o);
 }
 
-static void shape(struct vd_doc *d, const struct grads *gs, const struct tag *t, const struct state *st, int *skipped, double vw, double vh)
+/* The outline an element of a shape says, in its own coordinates; NULL: not a shape, or an empty one. */
+static struct vd_obj *geometry(const struct tag *t, double vw, double vh)
 {
     struct vd_obj *o = NULL;
     struct vd_sub *s;
@@ -2414,16 +2641,24 @@ static void shape(struct vd_doc *d, const struct grads *gs, const struct tag *t,
             s->closed = !strcmp(n, "polygon");
         }
     }
-    if (o && !strcmp(n, "path")) {
+    return o;
+}
+
+static void shape(struct reader *r, const struct tag *t, const struct state *st)
+{
+    struct vd_obj *o = geometry(t, r->vw, r->vh);
+    if (o && !strcmp(t->name, "path")) {
         text_attrs(t, o);
         rect_attrs(t, o);
     }
-    add_shape(d, gs, t, st, skipped, o);
+    add_shape(r, st, o);
 }
 
 /* A <text> of another program: its characters (tags inside are dropped, blanks run together), set in a font we have. */
-static const char *foreign_text(struct vd_doc *d, const struct grads *gs, const struct tag *t, const struct state *st, int *skipped, const char *p, const char *end)
+static const char *foreign_text(struct reader *r, const struct tag *t, const struct state *st, const char *p)
 {
+    struct vd_doc *d = r->d;
+    const char *end = r->end;
     char raw[VD_TEXT_MAX], v[128];
     size_t k = 0;
     int depth = 1;
@@ -2470,7 +2705,7 @@ static const char *foreign_text(struct vd_doc *d, const struct grads *gs, const 
         x->align = strstr(v, "middle") ? 1 : strstr(v, "end") ? 2 : 0;
     x->m = (struct vd_mat){ 1, 0, 0, 1, length(tget(t, "x"), d->w), length(tget(t, "y"), d->h) };
     if (vt_build(o))
-        add_shape(d, gs, t, st, skipped, o);
+        add_shape(r, st, o);
     else
         vd_obj_free(o);
     return p;
@@ -2558,64 +2793,62 @@ struct vd_doc *vd_svg_read(const char *buf, size_t len, int *skipped, char *err,
     return d;
 }
 
-static struct vd_doc *svg_read(const char *buf, size_t len, int *skipped, char *err, size_t errsz)
+/* The letters `o` become part of `run`. */
+static void join(struct vd_doc *d, struct vd_obj *run, struct vd_obj *o)
 {
-    const char *p = buf, *end = buf + len;
+    for (int i = 0; i < o->nsub; i++) {
+        struct vd_sub *s = vd_sub_add(run);
+        if (!s)
+            return;
+        *s = o->sub[i];
+        memset(&o->sub[i], 0, sizeof(o->sub[i]));
+    }
+    for (int i = d->n - 1; i >= 0; i--)
+        if (d->obj[i] == o) {
+            vd_remove(d, i);
+            break;
+        }
+}
+
+/*
+ * The elements from `p` on, inside `base`: to the end of the file, or (single) only the element there with what it holds, which is how a
+ * <use> draws what it names.
+ */
+static void walk(struct reader *r, const char *p, const struct state *base, bool single, int nest)
+{
     struct tag *t = calloc(1, sizeof(*t));
     struct state st[MAX_DEPTH];
-    struct vd_doc *d = NULL;
-    int depth = 0, unread = 0, hide = 0, seen = 0, group = 0;
-    double vw = 0, vh = 0;
-    *skipped = 0;
-    st[0] = (struct state){ { 1, 0, 0, 1, 0, 0 }, 0xff000000u, 0, 1, 1, 1, 1, false, false, false, 0, "", "", { 0 }, 0, 0, 0 };
-    bool loose = false;             /* the top layer was made for objects that are in none */
-    struct grads gs = { 0 };
-    if (t)
-        grads_read(&gs, buf, end, t);
-    while (t && (p = next_tag(p, end, t)) && ++seen < 100000) {
-        if (!d) {
-            if (t->closing || strcmp(t->name, "svg"))
-                continue;
-            double bx = 0, by = 0, bw = 0, bh = 0;
-            const char *vb = tget(t, "viewBox");
-            if (vb && !(next_num(&vb, &bx) && next_num(&vb, &by) && next_num(&vb, &bw) && next_num(&vb, &bh)))
-                bw = bh = 0;
-            double w = length(tget(t, "width"), bw > 0 ? bw : 512), h = length(tget(t, "height"), bh > 0 ? bh : 512);
-            if (w <= 0)
-                w = bw > 0 ? bw : 512;
-            if (h <= 0)
-                h = bh > 0 ? bh : 512;
-            d = vd_doc_new((int)ceil(fmin(w, VD_MAX_PAGE)), (int)ceil(fmin(h, VD_MAX_PAGE)));
-            if (!d)
-                break;
-            d->bg = 0;
-            d->nlayer = 0;
-            vw = bw > 0 ? bw : w;
-            vh = bh > 0 ? bh : h;
-            if (bw > 0 && bh > 0) {                             /* viewBox, "xMidYMid meet" */
-                double k = fmin(d->w / bw, d->h / bh);
-                st[0].m = (struct vd_mat){ k, 0, 0, k, (d->w - bw * k) / 2 - bx * k, (d->h - bh * k) / 2 - by * k };
-            }
-            style_apply(t, &st[0], skipped);
-            if (t->self)
-                break;
-            continue;
-        }
+    struct vd_doc *d = r->d;
+    int *skipped = r->skipped;
+    int depth = 0, unread = 0, hide = 0;
+    bool begun = false;
+    struct vd_obj *run = NULL;                  /* the letters being gathered */
+    st[0] = *base;
+    while (t && (p = next_tag(p, r->end, t)) && ++r->seen < MAX_TAGS) {
         if (hide) {                                             /* inside something that is not drawn */
             hide += t->closing ? -1 : t->self ? 0 : 1;
             continue;
         }
         if (t->closing) {
+            run = NULL;
             if (unread > 0)
                 unread--;
             else if (depth > 0)
                 depth--;
+            if (single && !depth)
+                break;
             continue;
         }
         const char *n = t->name;
-        if (!strcmp(n, "g") || !strcmp(n, "a") || !strcmp(n, "svg") || !strcmp(n, "switch")) {
-            if (t->self)
+        bool first = single && !begun;                          /* the element a <use> names */
+        begun = true;
+        if (!strcmp(n, "g") || !strcmp(n, "a") || !strcmp(n, "svg") || !strcmp(n, "switch") || (first && !strcmp(n, "symbol"))) {
+            run = NULL;
+            if (t->self) {
+                if (first)
+                    break;
                 continue;
+            }
             if (depth + 1 >= MAX_DEPTH) {
                 unread++;
                 continue;
@@ -2637,10 +2870,10 @@ static struct vd_doc *svg_read(const char *buf, size_t len, int *skipped, char *
                 l->hidden = st[depth].hidden && !st[depth - 1].hidden;
                 st[depth].hidden = st[depth - 1].hidden;        /* (a hidden layer's objects are kept) */
                 st[depth].layer = d->nlayer;
-                loose = false;
+                r->loose = false;
             }
             if (tget(t, "data-group") && !st[depth].group) {
-                st[depth].group = ++group;
+                st[depth].group = ++r->group;
             }
             continue;
         }
@@ -2651,24 +2884,59 @@ static struct vd_doc *svg_read(const char *buf, size_t len, int *skipped, char *
             if (tget(t, "data-page") && !d->n) {                /* our own page background */
                 d->bg = with_alpha(one.fill, one.fill_op);
             } else if (!one.hidden) {
-                layer_for(d, &one, &loose);
-                shape(d, &gs, t, &one, skipped, vw, vh);
+                layer_for(d, &one, &r->loose);
+                shape(r, t, &one);
             } else {
                 (*skipped)++;
             }
+            if (single && !depth)
+                break;
+            run = NULL;
             if (!t->self)
                 hide = 1;
             continue;
         }
+        if (!strcmp(n, "use")) {
+            struct state one = st[depth];
+            style_apply(t, &one, skipped);
+            const char *h = tget(t, "href") ? tget(t, "href") : tget(t, "xlink:href");
+            const char *at = h && *h == '#' ? ident_find(r, h + 1) : NULL;
+            if (!at || nest >= MAX_USE) {
+                (*skipped)++;
+            } else if (!one.hidden) {
+                layer_for(d, &one, &r->loose);
+                one.m = mul(one.m, (struct vd_mat){ 1, 0, 0, 1, length(tget(t, "x"), r->vw), length(tget(t, "y"), r->vh) });
+                bool glyph = !strncmp(h, "#glyph", 6);
+                r->last = NULL;
+                walk(r, at, &one, true, nest + 1);
+                /* the letters of a line of a converted PDF are one shape */
+                struct vd_obj *o = r->last;
+                if (glyph && !o)
+                    ;                                   /* (a space has no outline) */
+                else if (glyph && run && o != run && o->layer == run->layer && o->fill == run->fill && o->stroke == run->stroke && o->opacity == run->opacity &&
+                    !o->grad.type && !run->grad.type)
+                    join(d, run, o);
+                else
+                    run = glyph ? o : NULL;
+            }
+            if (single && !depth)
+                break;
+            if (!t->self)
+                hide = 1;
+            continue;
+        }
+        run = NULL;
         if (!strcmp(n, "image")) {
             struct state one = st[depth];
             style_apply(t, &one, skipped);
             if (!one.hidden) {
-                layer_for(d, &one, &loose);
-                image_shape(d, t, &one, skipped, vw, vh);
+                layer_for(d, &one, &r->loose);
+                image_shape(r, t, &one);
             } else {
                 (*skipped)++;
             }
+            if (single && !depth)
+                break;
             if (!t->self)
                 hide = 1;
             continue;
@@ -2688,19 +2956,70 @@ static struct vd_doc *svg_read(const char *buf, size_t len, int *skipped, char *
             struct state one = st[depth];
             style_apply(t, &one, skipped);
             if (!one.hidden)
-                layer_for(d, &one, &loose), p = foreign_text(d, &gs, t, &one, skipped, p, end);
+                layer_for(d, &one, &r->loose), p = foreign_text(r, t, &one, p);
             else
                 hide = 1;
             (*skipped)++;                                       /* the font and the spacing are ours: not the same file any more */
             continue;
         }
         /* everything else is not drawn and not kept */
-        if (strcmp(n, "defs") && strcmp(n, "linearGradient") && strcmp(n, "radialGradient") && strcmp(n, "title") && strcmp(n, "desc") && strcmp(n, "metadata") && strcmp(n, "namedview"))
+        if (strcmp(n, "defs") && strcmp(n, "linearGradient") && strcmp(n, "radialGradient") && strcmp(n, "title") && strcmp(n, "desc") && strcmp(n, "metadata") && strcmp(n, "namedview") && strcmp(n, "symbol") && strcmp(n, "clipPath") && strcmp(n, "mask"))
             (*skipped)++;
+        if (single && !depth)
+            break;
         if (!t->self)
             hide = 1;
     }
+    if (t) {
+        tag_clear(t);
+        free(t);
+    }
+}
+
+static struct vd_doc *svg_read(const char *buf, size_t len, int *skipped, char *err, size_t errsz)
+{
+    const char *p = buf, *end = buf + len;
+    struct tag *t = calloc(1, sizeof(*t));
+    struct grads gs = { 0 };
+    struct reader r = { .buf = buf, .end = end, .skipped = skipped, .gs = &gs };
+    struct state base = { .m = { 1, 0, 0, 1, 0, 0 }, .fill = 0xff000000u, .width = 1, .opacity = 1, .fill_op = 1, .stroke_op = 1 };
+    struct vd_doc *d = NULL;
+    *skipped = 0;
+    if (t) {
+        grads_read(&gs, buf, end, t);
+        idents_read(&r, t);
+    }
+    while (t && (p = next_tag(p, end, t)) && ++r.seen < MAX_TAGS) {
+        if (t->closing || strcmp(t->name, "svg"))
+            continue;
+        double bx = 0, by = 0, bw = 0, bh = 0;
+        const char *vb = tget(t, "viewBox");
+        if (vb && !(next_num(&vb, &bx) && next_num(&vb, &by) && next_num(&vb, &bw) && next_num(&vb, &bh)))
+            bw = bh = 0;
+        double w = length(tget(t, "width"), bw > 0 ? bw : 512), h = length(tget(t, "height"), bh > 0 ? bh : 512);
+        if (w <= 0)
+            w = bw > 0 ? bw : 512;
+        if (h <= 0)
+            h = bh > 0 ? bh : 512;
+        d = vd_doc_new((int)ceil(fmin(w, VD_MAX_PAGE)), (int)ceil(fmin(h, VD_MAX_PAGE)));
+        if (!d)
+            break;
+        r.d = d;
+        d->bg = 0;
+        d->nlayer = 0;
+        r.vw = bw > 0 ? bw : w;
+        r.vh = bh > 0 ? bh : h;
+        if (bw > 0 && bh > 0) {                             /* viewBox, "xMidYMid meet" */
+            double k = fmin(d->w / bw, d->h / bh);
+            base.m = (struct vd_mat){ k, 0, 0, k, (d->w - bw * k) / 2 - bx * k, (d->h - bh * k) / 2 - by * k };
+        }
+        style_apply(t, &base, skipped);
+        if (!t->self)
+            walk(&r, p, &base, false, 0);
+        break;
+    }
     free(gs.g);
+    free(r.ids);
     if (t) {
         tag_clear(t);
         free(t);
@@ -2708,7 +3027,7 @@ static struct vd_doc *svg_read(const char *buf, size_t len, int *skipped, char *
     if (!d) {
         snprintf(err, errsz, "not an SVG drawing");
     } else {
-        d->next_group = group + 1;
+        d->next_group = r.group + 1;
         if (!d->nlayer) {
             d->nlayer = 1;
             snprintf(d->layer[0].name, sizeof(d->layer[0].name), "Layer 1");

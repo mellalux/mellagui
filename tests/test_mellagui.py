@@ -24429,7 +24429,7 @@ class TestMahjong(Base):
         while not entries and time.time() < end:
             entries = [line for line in ctl.cmd('dockmenu') if line.startswith('entry ')]
             time.sleep(0.05)
-        self.assertEqual(len(entries), 4, entries)
+        self.assertEqual(len(entries), 15, entries)
         self.assertIn('Quick - 48 tiles', entries[0])
         v = dict(part.split('=') for part in entries[0].split('"')[2].split())
         ctl.click(int(v['x']) + int(v['w']) // 2, int(v['y']) + int(v['h']) // 2)
@@ -24468,6 +24468,26 @@ class TestMahjong(Base):
         ctl.tap(49)                                                                          # N, nothing taken: a new deal at once, the saved game is gone
         self.wait(lambda s: s['state']['seed'] != 5)
         self.assertFalse(os.path.exists(save))
+
+    def test_a_random_layout_is_saved_and_comes_back(self):
+        p = self.start('--seed', '11', '--layout', 'random')
+        st = self.wait(lambda s: s['state']['layout'] == 14 and 'hint' in s)
+        n = st['state']['left']
+        self.assertTrue(72 <= n <= 144 and n % 4 == 0, n)
+        a, b = st['hint']
+        self.click_tile(st, a)
+        self.wait(lambda s: s['state']['boxed'] == 1)
+        self.click_tile(st, b)
+        st = self.wait(lambda s: s['state']['left'] == n - 2 and s['state']['gone'] == 0)
+        table = {i: (t['kind'], t['x'], t['y']) for i, t in st['tile'].items()}
+        p.kill()
+        p.wait()
+        end = time.time() + 4
+        while any(w['app_id'] == 'mellagui.mahjong' for w in ctl.windows()['windows']) and time.time() < end:
+            time.sleep(0.05)
+        self.start(cfg=self.cfg)
+        st = self.wait(lambda s: s['state']['left'] == n - 2)
+        self.assertEqual({i: (t['kind'], t['x'], t['y']) for i, t in st['tile'].items()}, table)
 
     def test_no_pair_free_is_mixed(self):
         self.start('--setup', 'stuck')

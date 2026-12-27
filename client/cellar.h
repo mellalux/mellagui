@@ -15,14 +15,14 @@
 
 #include <stdbool.h>
 
-#define CL_EDGES 32             /* corners of one sector */
-#define CL_SECTORS 128
-#define CL_ITEMS 40
-#define CL_FOES 32
+#define CL_EDGES 48             /* corners of one sector */
+#define CL_SECTORS 384
+#define CL_ITEMS 96
+#define CL_FOES 64
 #define CL_SHOTS 32
 #define CL_BURSTS 4
 
-#define CL_LEVELS 4
+#define CL_LEVELS 5
 enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what bites, how many there are */
 
 #define CL_HEALTH 100           /* the cat's, at the start */
@@ -102,7 +102,7 @@ struct cl_burst {
 	bool live;
 };
 
-#define CL_OVER 4               /* sectors one over another behind one edge */
+#define CL_OVER 10              /* sectors one over another behind one edge */
 
 struct cl_sector {
 	float floor, ceil, light;       /* light 0 .. 1 */
@@ -124,6 +124,7 @@ struct cl_map {
 	int n;
 	struct cl_sector s[CL_SECTORS];
 	float start_x, start_y, start_yaw;
+	float start_z;                  /* (the floor the cat starts on) */
 	int items;
 	struct cl_item item[CL_ITEMS];
 	int foes;
@@ -182,7 +183,8 @@ struct cl_room {
 
 enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, CL_ST_EARTH, CL_ST_GARDEN, CL_ST_PATH, CL_ST_HOUSE, CL_ST_LOGS, CL_ST_DECK, CL_ST_N };
 #define CL_STOREY 3.0f          /* from one floor of a house to the next */
-#define CL_SKY_H 14.0f          /* the top of the outdoors */
+#define CL_SKY_H 24.0f          /* the top of the outdoors */
+#define CL_SKY_MIN 13.9f        /* a room that reaches this high has the sky for its ceiling (the first yards were 14 m) */
 
 struct cl_design {
 	char name[CL_NAME];             /* "" none */

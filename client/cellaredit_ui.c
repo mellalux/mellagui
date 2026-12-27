@@ -216,7 +216,7 @@ static float snap(float v, float step)
 }
 
 /* what lies or stands at height z is drawn and picked on this storey */
-static bool here(const struct ced *e, float z) { return (int)((z + 0.4f) / CL_STOREY) == e->storey; }
+static bool here(const struct ced *e, float z) { return (int)floorf((z + 0.4f) / CL_STOREY) == e->storey; }
 
 static int item_at(const struct ced *e, float x, float y)
 {
@@ -498,8 +498,9 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 		return (N_THINGS + COLS - 1) / COLS * CELL_H;
 	}
 	if (e->tool == T_HOUSE) {
+		static const char *const floors[CE_HOUSE] = { "1 floor", "2 floors", "3 floors", "4 floors", "5 floors" };
 		if (draw) {
-			button(e, w, x, y, bw, B_HSTOREYS, 0, e->house_storeys == 2 ? "Two storeys" : "One storey", -1, false);
+			button(e, w, x, y, bw, B_HSTOREYS, 0, floors[e->house_storeys - 1], -1, false);
 			button(e, w, x, y + ROW_H + 2, bw, B_HSTYLE, 0, e->house_logs ? "Logs" : "Plaster", -1, false);
 		}
 		return 2 * ROW_H + 2;
@@ -589,9 +590,9 @@ static void paint_card(struct ced *e, struct wlwin *w)
 	for (int i = 0; i < 3; i++)
 		button(e, w, x + i * (COLS * CELL_W) / 3, y, COLS * CELL_W / 3, B_ZOOM, i - 1, zooms[i], -1, false);
 	y += ROW_H;
-	static const char *const storeys[CE_STOREYS] = { "Ground", "Upstairs", "Top", "Roof" };
+	static const char *const storeys[CE_HIGH - CE_LOW + 1] = { "Cellar 3", "Cellar 2", "Cellar 1", "Ground", "Floor 2", "Floor 3", "Floor 4", "Floor 5", "Roof" };
 	button(e, w, x, y, COLS * CELL_W / 4, B_STOREY, -1, "Down", -1, false);
-	button(e, w, x + COLS * CELL_W / 4, y, COLS * CELL_W / 2, B_STOREY, 0, storeys[e->storey], -1, true);
+	button(e, w, x + COLS * CELL_W / 4, y, COLS * CELL_W / 2, B_STOREY, 0, storeys[e->storey - CE_LOW], -1, true);
 	button(e, w, x + COLS * CELL_W * 3 / 4, y, COLS * CELL_W / 4, B_STOREY, 1, "Up", -1, false);
 	y += ROW_H + 8;
 	paint_context(e, w, x, y, true);
@@ -713,11 +714,11 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 			e->sel = -1;
 		return CED_STAY;
 	case B_STOREY:
-		e->storey = value < 0 ? LM_MAX(e->storey - 1, 0) : value > 0 ? LM_MIN(e->storey + 1, CE_STOREYS - 1) : e->storey;
+		e->storey = value < 0 ? LM_MAX(e->storey - 1, CE_LOW) : value > 0 ? LM_MIN(e->storey + 1, CE_HIGH) : e->storey;
 		e->sel = -1;
 		return CED_STAY;
 	case B_HSTOREYS:
-		e->house_storeys = 3 - e->house_storeys;
+		e->house_storeys = e->house_storeys % CE_HOUSE + 1;
 		return CED_STAY;
 	case B_HSTYLE:
 		e->house_logs = !e->house_logs;
@@ -809,13 +810,13 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 	undo_push(e, &e->d);
 	switch (id) {
 	case B_FLOOR:
-		r->floor = round1(clampf(r->floor + 0.3f * (float)value, -1.5f, 9.9f));
+		r->floor = round1(clampf(r->floor + 0.3f * (float)value, -9.0f, 15.0f));
 		break;
 	case B_HEIGHT:
 		r->height = round1(clampf(r->height + 0.2f * (float)value, 0.9f, CL_SKY_H));
 		break;
 	case B_TOP:
-		r->top = round1(clampf(r->top + 0.3f * (float)value, r->floor + 0.3f, 9.0f));
+		r->top = round1(clampf(r->top + 0.3f * (float)value, r->floor + 0.3f, 18.0f));
 		break;
 	case B_LIGHT:
 		r->light = round1(clampf(r->light + 0.1f * (float)value, 0.2f, 1.0f));

@@ -8,7 +8,7 @@
 #include "cellar.h"
 
 #define CE_GRID 0.5f            /* rooms sit on this grid */
-#define CE_FAR 120.0f           /* and within 0.5 .. this, both ways */
+#define CE_FAR 250.0f           /* and within 0.5 .. this, both ways */
 
 /* the four corners of a rectangle; the smallest rectangle round a room */
 void ce_rect(struct cl_room *r, float x0, float y0, float x1, float y1);
@@ -33,11 +33,13 @@ const char *ce_check(const struct cl_design *d, int *room);
 int ce_room_at(const struct cl_design *d, float x, float y);
 /* Storeys, CL_STOREY apart, 0 the ground. A room is on those its height reaches (the outdoors on all). The room at (x, y) on a storey, -1 none;
  * the room for something at height z. */
-#define CE_STOREYS 4
+#define CE_LOW (-3)             /* three storeys of cellar under the ground */
+#define CE_HIGH 5               /* five floors above it, and the roof */
+#define CE_HOUSE 5              /* floors a house can have */
 bool ce_on_storey(const struct cl_room *r, int storey);
 int ce_room_on(const struct cl_design *d, float x, float y, int storey);
 int ce_room_z(const struct cl_design *d, float x, float y, float z);
-/* A house on the rectangle: walls, `storeys` (1 or 2) rooms one over another and a door in the south wall. It takes the place of the yard there.
+/* A house on the rectangle: walls, `storeys` (1 .. CE_HOUSE) rooms one over another and a door in the south wall. It takes the place of the yard there.
  * false: not there, *why says it. */
 bool ce_house(struct cl_design *d, float x0, float y0, float x1, float y1, int storeys, int style, const char **why);
 /* a window (or a door) in the house wall at (x, y) on a storey: the new room, -1 with *why */

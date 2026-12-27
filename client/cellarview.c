@@ -11,7 +11,7 @@
 #define TEX 64                  /* texels along a metre */
 #define MIPS 4
 #define BAND 16                 /* columns a thread takes at a time */
-#define DEPTH 96                /* portals one column may go through */
+#define DEPTH 192               /* portals one column may go through */
 
 const char *const cl_key_art[CL_KEY_ART_H] = {
 	"..+++...........",

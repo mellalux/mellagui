@@ -417,6 +417,24 @@ static const struct cl_foe_at k_yard_foes[] = {
 	{ 26.0f, 15.0f, CL_F_RAT, 1, 0 }, { 18.0f, 17.0f, CL_F_MOUSE, 1, 0 }, { 17.0f, 7.0f, CL_F_THROWER, 2, 3 },
 };
 
+/* level 5: the tall house (the rooms are made by `tower`); the cat starts on the fifth floor */
+static const struct cl_item k_tower_items[] = {
+	{ .x = 11.0f, .y = 17.0f, .z = 12, .kind = CL_IT_CORKS }, { .x = 24.5f, .y = 9.2f, .z = 12, .kind = CL_IT_FISH },
+	{ .x = 24.5f, .y = 10.5f, .z = 9, .kind = CL_IT_LASER }, { .x = 11.0f, .y = 18.8f, .z = 9, .kind = CL_IT_FISH },
+	{ .x = 24.5f, .y = 9.2f, .z = 6, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },  /* (out of the way of the stairs) */
+	{ .x = 11.0f, .y = 9.0f, .z = 6, .kind = CL_IT_MILK }, { .x = 24.5f, .y = 9.2f, .z = 3, .kind = CL_IT_FIZZ },
+	{ .x = 11.0f, .y = 18.8f, .z = 3, .kind = CL_IT_BOTTLES }, { .x = 24.5f, .y = 18.8f, .z = 0, .kind = CL_IT_FISH },
+	{ .x = 4.0f, .y = 4.0f, .kind = CL_IT_CORKS }, { .x = 34.0f, .y = 24.0f, .kind = CL_IT_MILK },
+};
+static const struct cl_foe_at k_tower_foes[] = {
+	{ 22.0f, 14.0f, CL_F_MOUSE, 0, 12 }, { 23.0f, 17.0f, CL_F_MOUSE, 2, 12 },
+	{ 22.0f, 12.0f, CL_F_MOUSE, 0, 9 }, { 14.0f, 14.0f, CL_F_THROWER, 0, 9 }, { 23.0f, 16.0f, CL_F_GHOST, 2, 9 },
+	{ 14.0f, 15.0f, CL_F_RAT, 0, 6 }, { 22.0f, 11.0f, CL_F_MOUSE, 0, 6 }, { 23.0f, 16.0f, CL_F_THROWER, 1, 6 },
+	{ 22.0f, 14.0f, CL_F_THROWER, 0, 3 }, { 13.0f, 13.0f, CL_F_MOUSE, 0, 3 }, { 14.0f, 16.0f, CL_F_GHOST, 1, 3 },
+	{ 14.0f, 14.0f, CL_F_RAT, 0, 0 }, { 22.0f, 16.0f, CL_F_MOUSE, 0, 0 }, { 22.0f, 11.0f, CL_F_RAT, 2, 0 },
+	{ 32.0f, 10.0f, CL_F_MOUSE, 0, 0 }, { 33.0f, 20.0f, CL_F_THROWER, 0, 0 }, { 6.0f, 22.0f, CL_F_RAT, 2, 0 },
+};
+
 #define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static const struct {
@@ -425,12 +443,13 @@ static const struct {
 	const struct cl_item *items;
 	const struct cl_foe_at *foes;
 	int n, n_items, n_foes;
-	float x, y, yaw;
+	float x, y, yaw, z;
 } k_levels[CL_LEVELS] = {
-	{ "The Cellar", k_cellar, k_cellar_items, k_cellar_foes, COUNT(k_cellar), COUNT(k_cellar_items), COUNT(k_cellar_foes), 1, 5, 0 },
-	{ "The Wine Vaults", k_vaults, k_vaults_items, k_vaults_foes, COUNT(k_vaults), COUNT(k_vaults_items), COUNT(k_vaults_foes), 1.2f, 8, 0 },
-	{ "The Boiler Works", k_works, k_works_items, k_works_foes, COUNT(k_works), COUNT(k_works_items), COUNT(k_works_foes), 1.2f, 1.75f, 0 },
-	{ "The Yard", k_yard, k_yard_items, k_yard_foes, COUNT(k_yard), COUNT(k_yard_items), COUNT(k_yard_foes), 2.5f, 9.25f, 0 },
+	{ "The Cellar", k_cellar, k_cellar_items, k_cellar_foes, COUNT(k_cellar), COUNT(k_cellar_items), COUNT(k_cellar_foes), 1, 5, 0, 0 },
+	{ "The Wine Vaults", k_vaults, k_vaults_items, k_vaults_foes, COUNT(k_vaults), COUNT(k_vaults_items), COUNT(k_vaults_foes), 1.2f, 8, 0, 0 },
+	{ "The Boiler Works", k_works, k_works_items, k_works_foes, COUNT(k_works), COUNT(k_works_items), COUNT(k_works_foes), 1.2f, 1.75f, 0, 0 },
+	{ "The Yard", k_yard, k_yard_items, k_yard_foes, COUNT(k_yard), COUNT(k_yard_items), COUNT(k_yard_foes), 2.5f, 9.25f, 0, 0 },
+	{ "The Tall House", NULL, k_tower_items, k_tower_foes, 0, COUNT(k_tower_items), COUNT(k_tower_foes), 11.5f, 14.0f, 0, 12 },
 };
 
 const char *cl_level_name(int level)
@@ -543,6 +562,95 @@ static void surface(struct spec *sp, int *n, int level, struct cl_item *items, i
 		foes[(*n_foes)++] = up[i];
 }
 
+/* The tall house: five floors in a yard. A wall down the middle with one door on every floor, and the flights of stairs by turns on its two sides,
+ * so the way down crosses every floor. Walls are where no room is; over the roof (and in the windows) they are rooms, as out of doors needs. */
+#define FLIGHT_STEPS 8
+
+static void tower(struct spec *sp, int *n)
+{
+	const float roof = 14.9f;
+#define ROOM_AT(x0, y0, x1, y1, z) box(sp, n, x0, y0, x1, y1, z, (z) + 2.7f, 0.75f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM)
+#define ABOVE(x0, y0, x1, y1) box(sp, n, x0, y0, x1, y1, roof, CL_SKY_H, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY)
+#define DOORWAY(x0, y0, x1, y1, z, wall)                                                                  \
+	do {                                                                                              \
+		box(sp, n, x0, y0, x1, y1, z, (z) + 2.2f, 0.75f, wall, CL_TEX_PLANK, CL_TEX_BEAM);        \
+		if (*n <= CL_SECTORS)                                                                     \
+			sp[*n - 1].kind = CL_DOOR;                                                        \
+	} while (0)
+	/* the floors: west and east of the middle wall, and along the north and south walls the strips with the stairs */
+	for (int k = 0; k < 5; k++) {
+		float z = 3.0f * (float)k;
+		ROOM_AT(10.3f, 9.8f, 17.85f, 18.2f, z);
+		ROOM_AT(18.15f, 9.8f, 25.7f, 18.2f, z);
+		DOORWAY(17.85f, 13.0f, 18.15f, 14.5f, z, CL_TEX_PLASTER);
+		ROOM_AT(18.15f, 8.3f, 25.7f, 9.8f, z);
+		ROOM_AT(10.3f, 18.2f, 17.85f, 19.7f, z);
+		if (k == 4) {
+			ROOM_AT(10.3f, 8.3f, 17.85f, 9.8f, z);
+		} else {
+			ROOM_AT(10.3f, 8.3f, 12.0f, 9.8f, z);
+			ROOM_AT(16.0f, 8.3f, 17.85f, 9.8f, z);
+		}
+		if (k == 0) {
+			ROOM_AT(18.15f, 18.2f, 25.7f, 19.7f, z);
+		} else {
+			ROOM_AT(18.15f, 18.2f, 20.0f, 19.7f, z);
+			ROOM_AT(24.0f, 18.2f, 25.7f, 19.7f, z);
+		}
+	}
+	/* the flights: from floor k to k + 1, climbing east; on the north side from 0 and 2, on the south from 1 and 3 */
+	for (int k = 0; k < 4; k++)
+		for (int i = 0; i < FLIGHT_STEPS; i++) {
+			float x = (k % 2 ? 20.0f : 12.0f) + 0.5f * (float)i, y = k % 2 ? 18.2f : 8.3f;
+			box(sp, n, x, y, x + 0.5f, y + 1.5f, 3.0f * (float)k + 3.0f * (float)(i + 1) / FLIGHT_STEPS, 3.0f * (float)k + 5.7f, 0.8f,
+			    CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM);
+		}
+	/* the roof */
+	ABOVE(10.3f, 8.3f, 17.85f, 19.7f);
+	ABOVE(17.85f, 8.3f, 18.15f, 13.0f);
+	ABOVE(17.85f, 13.0f, 18.15f, 14.5f);
+	ABOVE(17.85f, 14.5f, 18.15f, 19.7f);
+	ABOVE(18.15f, 8.3f, 25.7f, 19.7f);
+	/* the outer walls and their windows: {from, to, a window} along each side; the front door is in the east one */
+	static const struct { float a, b; int window; } along[] = { { 10, 12, 0 }, { 12, 13.4f, 1 }, { 13.4f, 21, 0 }, { 21, 22.4f, 1 }, { 22.4f, 26, 0 } },
+	        across[] = { { 8.3f, 11, 0 }, { 11, 12.4f, 1 }, { 12.4f, 13, 0 }, { 13, 14.5f, 2 }, { 14.5f, 15.6f, 0 }, { 15.6f, 17, 1 }, { 17, 19.7f, 0 } };
+	for (int side = 0; side < 4; side++)
+		for (int i = 0; i < (side < 2 ? 5 : 7); i++) {
+			float a = side < 2 ? along[i].a : across[i].a, b = side < 2 ? along[i].b : across[i].b;
+			float t = side == 0 ? 8.0f : side == 1 ? 19.7f : side == 2 ? 10.0f : 25.7f;
+			float x0 = side < 2 ? a : t, x1 = side < 2 ? b : t + 0.3f, y0 = side < 2 ? t : a, y1 = side < 2 ? t + 0.3f : b;
+			int what = side < 2 ? along[i].window : across[i].window;
+			for (int k = 0; what == 1 && k < 5; k++)
+				box(sp, n, x0, y0, x1, y1, 3.0f * (float)k + 1.1f, 3.0f * (float)k + 2.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK);
+			if (what == 2 && side == 3)
+				DOORWAY(x0, y0, x1, y1, 0.0f, CL_TEX_PLASTER);
+			ABOVE(x0, y0, x1, y1);
+		}
+	/* the yard round it, a path from the front door to the gate */
+#define GROUND(x0, y0, x1, y1, floor_tex) box(sp, n, x0, y0, x1, y1, 0.0f, CL_SKY_H, 1.0f, CL_TEX_FENCE, floor_tex, CL_TEX_SKY)
+	GROUND(1, 1, 10, 8, CL_TEX_GRASS);
+	GROUND(10, 1, 26, 8, CL_TEX_GRASS);
+	GROUND(26, 1, 40, 8, CL_TEX_GRASS);
+	GROUND(1, 8, 10, 20, CL_TEX_GRASS);
+	GROUND(1, 20, 10, 28, CL_TEX_GRASS);
+	GROUND(10, 20, 26, 28, CL_TEX_GRASS);
+	GROUND(26, 20, 40, 28, CL_TEX_GRASS);
+	GROUND(26, 8, 40, 13, CL_TEX_GRASS);
+	GROUND(26, 13, 40, 14.5f, CL_TEX_COBBLE);
+	GROUND(26, 14.5f, 40, 20, CL_TEX_GRASS);
+	DOORWAY(40.0f, 13.0f, 40.4f, 14.5f, 0.0f, CL_TEX_FENCE);
+	if (*n <= CL_SECTORS)
+		sp[*n - 1].key = CL_KEY_BRASS;
+	box(sp, n, 40.0f, 13.0f, 40.4f, 14.5f, 2.6f, CL_SKY_H, 1.0f, CL_TEX_FENCE, CL_TEX_BEAM, CL_TEX_SKY);
+	GROUND(40.4f, 13, 42, 14.5f, CL_TEX_COBBLE);
+	if (*n <= CL_SECTORS)
+		sp[*n - 1].kind = CL_EXIT;
+#undef ROOM_AT
+#undef ABOVE
+#undef DOORWAY
+#undef GROUND
+}
+
 void cl_map_load(struct cl_map *m, int level, int skill)
 {
 	level = level >= 0 && level < CL_LEVELS ? level : 0;
@@ -550,12 +658,16 @@ void cl_map_load(struct cl_map *m, int level, int skill)
 	struct cl_item items[CL_ITEMS];
 	struct cl_foe_at foes[CL_FOES * 2];
 	int n = k_levels[level].n, n_items = k_levels[level].n_items, n_foes = k_levels[level].n_foes;
-	memcpy(sp, k_levels[level].spec, (size_t)n * sizeof sp[0]);
+	if (k_levels[level].spec)
+		memcpy(sp, k_levels[level].spec, (size_t)n * sizeof sp[0]);
+	else
+		tower(sp, &n);
 	memcpy(items, k_levels[level].items, (size_t)n_items * sizeof items[0]);
 	memcpy(foes, k_levels[level].foes, (size_t)n_foes * sizeof foes[0]);
 	if (level < 3)                          /* (the fourth is the yard itself) */
 		surface(sp, &n, level, items, &n_items, foes, &n_foes);
 	map_begin(m, sp, n, level, skill, k_levels[level].x, k_levels[level].y, k_levels[level].yaw);
+	m->start_z = k_levels[level].z;
 	map_fill(m, items, n_items, foes, n_foes);
 }
 
@@ -576,7 +688,7 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 		const int *t = style[r->style >= 0 && r->style < CL_ST_N ? r->style : 0];
 		int corners = r->n < 0 ? 0 : r->n > CL_ROOM_CORNERS ? CL_ROOM_CORNERS : r->n;
 		sp[i] = (struct spec){ .floor = r->floor, .ceil = (r->kind == CL_LIFT ? r->top : r->floor) + r->height, .light = r->light, .wall = t[0],
-		                       .floor_tex = t[1], .ceil_tex = r->floor + r->height >= CL_SKY_H - 0.1f ? CL_TEX_SKY : t[2],
+		                       .floor_tex = t[1], .ceil_tex = r->floor + r->height >= CL_SKY_MIN ? CL_TEX_SKY : t[2],
 		                       .kind = r->kind, .key = r->kind == CL_DOOR ? r->key : CL_KEY_NONE, .top = r->top };
 		for (int k = 0; k < corners; k++) {
 			sp[i].pt[k][0] = r->x[k];
@@ -1365,7 +1477,7 @@ void cl_player_start(const struct cl_map *m, struct cl_player *p)
 {
 	*p = (struct cl_player){ .x = m->start_x, .y = m->start_y, .yaw = m->start_yaw, .on_ground = true, .health = CL_HEALTH,
 	                         .weapon = CL_W_POPGUN, .owned = 1u << CL_W_CLAWS | 1u << CL_W_POPGUN, .corks = CL_CORKS_START, .charge = CL_CHARGE_MAX };
-	p->sector = cl_sector_z(m, p->x, p->y, 0.0f);
+	p->sector = cl_sector_z(m, p->x, p->y, m->start_z);
 	if (p->sector < 0)
 		p->sector = 0;
 	p->z = m->s[p->sector].floor;

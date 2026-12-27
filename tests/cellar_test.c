@@ -429,7 +429,8 @@ static void check_levels(void)
 		for (int i = 0; i < w.foes; i++) {
 			const struct cl_foe *o = &w.foe[i];
 			CHECK(cl_sector_at(&w, o->x, o->y) >= 0, "level %d enemy %d is in the rock", level, i);
-			CHECK(!cl_sees(&w, o->sector, o->x, o->y, o->z + 0.3f, w.start_x, w.start_y, w.s[cl_sector_at(&w, w.start_x, w.start_y)].floor + CL_EYE) ||
+			CHECK(!cl_sees(&w, o->sector, o->x, o->y, o->z + 0.3f, w.start_x, w.start_y,
+			               w.s[cl_sector_z(&w, w.start_x, w.start_y, w.start_z)].floor + CL_EYE) ||
 			      hypotf(o->x - w.start_x, o->y - w.start_y) > 8.0f, "level %d enemy %d sees the start", level, i);
 		}
 		CHECK(foes_of(level, CL_KITTEN) < foes_of(level, CL_CAT) && foes_of(level, CL_CAT) < foes_of(level, CL_TIGER), "level %d: the skills", level);
@@ -930,6 +931,96 @@ static void check_upstairs(void)
 	CHECK(w.foe[0].state == CL_M_BROKEN, "not shot upstairs: hp %d", w.foe[0].hp);
 }
 
+/* a cellar three storeys down, a yard and a five floor house over it, stairs from the cellar up into the house */
+static void check_deep(void)
+{
+	static struct cl_design d, e;
+	static struct cl_map w;
+	static char text[262144];
+	char err[160];
+	const char *why = "";
+	int room = 0;
+	memset(&d, 0, sizeof d);
+	d.rooms = 2;
+	d.room[0] = (struct cl_room){ .height = CL_SKY_H, .light = 1, .style = CL_ST_GARDEN };
+	ce_rect(&d.room[0], 100, 100, 130, 130);
+	d.room[1] = (struct cl_room){ .floor = -3, .height = 2.7f, .light = 0.6f, .style = CL_ST_BRICK };
+	ce_rect(&d.room[1], 108, 108, 122, 122);
+	d.start_x = 103;
+	d.start_y = 103;
+	CHECK(ce_house(&d, 110, 110, 120, 120, 5, CL_ST_HOUSE, &why), "no house over a cellar: %s", why);
+	CHECK(ce_house_stairs(&d, 111, 111, 116, 112.5f, -1, &why) == 8, "no stairs out of the cellar: %s", why);
+	CHECK(ce_opening(&d, 110.1f, 115, 4, false, &why) >= 0, "no window on the fifth floor: %s", why);
+	CHECK(ce_opening(&d, 110.1f, 115, -1, false, &why) < 0, "a window under the ground");
+	d.room[d.rooms] = (struct cl_room){ .height = CL_SKY_H, .light = 1, .style = CL_ST_PATH, .kind = CL_EXIT };
+	ce_rect(&d.room[d.rooms++], 130, 110, 132, 112);
+	CHECK(!ce_check(&d, &room), "the deep level: %s (room %d)", ce_check(&d, &room), room);
+	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err), "there and back: %s", err);
+	cl_map_design(&w, &e, CL_CAT);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	p.x = 117.5f;                           /* down in the cellar, at the top end of the flight's far side */
+	p.y = 116;
+	p.z = -3;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	CHECK(walk(&w, &p, 110.7f, 116, 8) && walk(&w, &p, 110.7f, 111.7f, 8) && walk(&w, &p, 117.5f, 111.7f, 8) && p.z > -0.1f && p.z < 0.1f,
+	      "not up from the cellar: %.2f %.2f %.2f", p.x, p.y, p.z);
+	/* and a hatch: out of a cellar room straight into the yard */
+	d.room[d.rooms] = (struct cl_room){ .floor = -3, .height = 2.7f, .light = 0.6f, .style = CL_ST_BRICK };
+	ce_rect(&d.room[d.rooms++], 101, 112, 108, 120);
+	CHECK(ce_house_stairs(&d, 102, 113, 107, 114.5f, -1, &why) == 8, "no stairs up into the yard: %s", why);
+	cl_map_design(&w, &d, CL_CAT);
+	cl_player_start(&w, &p);
+	p.x = 101.5f;
+	p.y = 119;
+	p.z = -3;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	CHECK(walk(&w, &p, 101.5f, 113.7f, 8) && walk(&w, &p, 108.5f, 113.7f, 10) && p.z > -0.1f, "not out into the yard: %.2f %.2f %.2f", p.x, p.y, p.z);
+}
+
+/* the tall house: down the four flights from the fifth floor, through every floor's door, and out by the gate with the key from the third */
+static void check_tower(void)
+{
+	static struct cl_map w;
+	cl_map_load(&w, 4, CL_CAT);
+	w.foes = 0;
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	CHECK(p.z == 12.0f, "not on the fifth floor: %.2f", p.z);
+#define TO(tx, ty, what) CHECK(walk_use(&w, &p, tx, ty, 10), what ": at %.2f %.2f %.2f", p.x, p.y, p.z)
+	TO(17, 13.75f, "floor 5, the door");
+	TO(19, 13.75f, "floor 5, through");
+	TO(24.7f, 16, "floor 5, to the stairs");
+	TO(24.7f, 18.95f, "floor 5, the head of the stairs");
+	TO(19.3f, 18.95f, "down to floor 4");
+	CHECK(fabsf(p.z - 9) < 0.05f, "floor 4: %.2f", p.z);
+	TO(19, 13.75f, "floor 4, the door");
+	TO(17, 13.75f, "floor 4, through");
+	TO(16.8f, 8.95f, "floor 4, the head of the stairs");
+	TO(11.2f, 8.95f, "down to floor 3");
+	CHECK(fabsf(p.z - 6) < 0.05f, "floor 3: %.2f", p.z);
+	TO(17, 13.75f, "floor 3, the door");
+	TO(19, 13.75f, "floor 3, through");
+	TO(24.5f, 9.2f, "floor 3, the key");
+	CHECK(p.keys & 1u << CL_KEY_BRASS, "no key");
+	TO(24.7f, 18.95f, "floor 3, the head of the stairs");
+	TO(19.3f, 18.95f, "down to floor 2");
+	TO(19, 13.75f, "floor 2, the door");
+	TO(17, 13.75f, "floor 2, through");
+	TO(16.8f, 8.95f, "floor 2, the head of the stairs");
+	TO(11.2f, 8.95f, "down to the ground");
+	CHECK(fabsf(p.z) < 0.05f, "ground: %.2f", p.z);
+	TO(17, 13.75f, "the ground floor's door");
+	TO(19, 13.75f, "through");
+	TO(25, 13.75f, "the front door");
+	TO(27, 13.75f, "out of doors");
+	TO(39, 13.75f, "the gate");
+	walk_use(&w, &p, 41.5f, 13.75f, 10);
+	cl_world_step(&w, &p, 0.02f);
+	CHECK(p.won, "not out: %.2f %.2f", p.x, p.y);
+#undef TO
+}
+
 static void check_yard(void)
 {
 	static struct cl_map w;
@@ -1074,6 +1165,8 @@ int main(int argc, char **argv)
 	check_storeys();
 	check_house();
 	check_yard();
+	check_tower();
+	check_deep();
 	check_upstairs();
 	printf("cellar-test: %s, %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
 	return g_failed ? 1 : 0;

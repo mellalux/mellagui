@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define FILE_MAX 65536
+#define FILE_MAX 262144
 
 void ce_new(struct cl_design *d)
 {
@@ -331,7 +331,7 @@ int ce_stairs(struct cl_design *d, float ax, float ay, float bx, float by, const
 		*why = "Drag from the bottom to the top: at least 1 m long and 1 m wide.";
 		return 0;
 	}
-	struct cl_room all = { .floor = -3.0f, .height = CL_SKY_H + 6.0f };     /* (old-style stairs take the whole height) */
+	struct cl_room all = { .floor = -12.0f, .height = CL_SKY_H + 15.0f };     /* (old-style stairs take the whole height) */
 	if (along_x)
 		ce_rect(&all, fminf(from, to), c0, fmaxf(from, to), c1);
 	else
@@ -459,7 +459,7 @@ bool ce_house(struct cl_design *d, float x0, float y0, float x1, float y1, int s
 	}
 	*was = *d;
 	int found;
-	bool ok = cut(d, x0, y0, x1, y1, -3.0f, CL_SKY_H + 3.0f, outdoors, &found, why);
+	bool ok = cut(d, x0, y0, x1, y1, 0.0f, CL_SKY_H + 3.0f, outdoors, &found, why);
 	if (ok) {
 		float top = CL_STOREY * (float)storeys - 0.1f, rest = CL_SKY_H - top;
 		const float wall[4][4] = { { x0, y0, x1, y0 + WALL }, { x0, y1 - WALL, x1, y1 }, { x0, y0 + WALL, x0 + WALL, y1 - WALL },
@@ -485,6 +485,10 @@ bool ce_house(struct cl_design *d, float x0, float y0, float x1, float y1, int s
 int ce_opening(struct cl_design *d, float x, float y, int storey, bool door, const char **why)
 {
 	float base = CL_STOREY * (float)storey;
+	if (storey < 0) {
+		*why = "There are no house walls under the ground.";
+		return -1;
+	}
 	for (int i = 0; i < d->rooms; i++) {
 		const struct cl_room *r = &d->room[i];
 		float a, b, c, e;
@@ -534,7 +538,7 @@ bool ce_balcony(struct cl_design *d, float x0, float y0, float x1, float y1, int
 	}
 	*was = *d;
 	int found;
-	bool ok = cut(d, x0, y0, x1, y1, -3.0f, CL_SKY_H + 3.0f, outdoors, &found, why);
+	bool ok = cut(d, x0, y0, x1, y1, 0.0f, CL_SKY_H + 3.0f, outdoors, &found, why);
 	if (ok && !found) {
 		*why = "A balcony hangs over the yard.";
 		ok = false;
@@ -585,6 +589,9 @@ int ce_house_stairs(struct cl_design *d, float ax, float ay, float bx, float by,
 	}
 	*was = *d;
 	int found, steps = 0;
+	int above = ce_room_on(d, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, storey + 1);
+	bool hatch = above >= 0 && outdoors(&d->room[above]);
+	float top = hatch ? CL_SKY_H : base + CL_STOREY + 2.6f;
 	if (cut(d, x0, y0, x1, y1, base, base + CL_STOREY + 2.6f, NULL, &found, why)) {
 		steps = found >= 2 ? 8 : 0;
 		if (!steps)
@@ -593,7 +600,7 @@ int ce_house_stairs(struct cl_design *d, float ax, float ay, float bx, float by,
 			float a = from + (to - from) * (float)i / 8.0f, b = from + (to - from) * (float)(i + 1) / 8.0f;
 			float floor = base + CL_STOREY / 8.0f * (float)(i + 1);
 			if (!put(d, along_x ? fminf(a, b) : c0, along_x ? c0 : fminf(a, b), along_x ? fmaxf(a, b) : c1, along_x ? c1 : fmaxf(a, b), floor,
-			         base + CL_STOREY + 2.6f - floor, 0.75f, CL_ST_HOUSE)) {
+			         top - floor, 0.75f, hatch ? CL_ST_PATH : CL_ST_HOUSE)) {
 				*why = "No more rooms.";
 				steps = 0;
 			}
@@ -697,13 +704,13 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 				bad = "a room that cannot be";
 			room = !bad;
 		} else if ((used = sscanf(l, "item %f %f %d %d %f %c", &it.x, &it.y, &it.kind, &it.key, &it.z, &junk)) == 4 || used == 5) {
-			if (d->items >= CL_ITEMS || !within(it.x, 0.5f, CE_FAR) || !within(it.y, 0.5f, CE_FAR) || it.kind < 0 || it.kind >= CL_IT_N || !within(it.z, -3, 12) ||
+			if (d->items >= CL_ITEMS || !within(it.x, 0.5f, CE_FAR) || !within(it.y, 0.5f, CE_FAR) || it.kind < 0 || it.kind >= CL_IT_N || !within(it.z, -12, 20) ||
 			    it.key < CL_KEY_NONE || it.key > CL_KEY_RED || (it.kind == CL_IT_KEY && !it.key))
 				bad = "a thing that cannot be";
 			else
 				d->item[d->items++] = it;
 		} else if ((f.z = 0.0f, used = sscanf(l, "foe %f %f %d %d %f %c", &f.x, &f.y, &f.type, &f.from, &f.z, &junk)) == 4 || used == 5) {
-			if (d->foes >= CL_FOES || !within(f.x, 0.5f, CE_FAR) || !within(f.y, 0.5f, CE_FAR) || f.type < 0 || f.type >= CL_F_N || !within(f.z, -3, 12) || f.from < 0 ||
+			if (d->foes >= CL_FOES || !within(f.x, 0.5f, CE_FAR) || !within(f.y, 0.5f, CE_FAR) || f.type < 0 || f.type >= CL_F_N || !within(f.z, -12, 20) || f.from < 0 ||
 			    f.from >= CL_SKILLS)
 				bad = "an enemy that cannot be";
 			else
@@ -715,7 +722,7 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 			for (int i = 0; i < r.n; i++)
 				if (!within(r.x[i], 0.5f, CE_FAR) || !within(r.y[i], 0.5f, CE_FAR))
 					bad = "a room that cannot be";
-			if (bad || d->rooms >= CL_SECTORS || !within(r.floor, -3, 12) || !within(r.height, 0.5f, CL_SKY_H + 3) || !within(r.top, -3, 4) || !within(r.light, 0.1f, 1) ||
+			if (bad || d->rooms >= CL_SECTORS || !within(r.floor, -12, 20) || !within(r.height, 0.5f, CL_SKY_H + 3) || !within(r.top, -12, 20) || !within(r.light, 0.1f, 1) ||
 			    r.style < 0 || r.style >= CL_ST_N || r.kind < CL_PLAIN || r.kind > CL_EXIT || r.key < CL_KEY_NONE || r.key > CL_KEY_RED || ce_room_bad(&r) ||
 			    ce_overlaps(d, &r, -1))
 				bad = "a room that cannot be";

@@ -6,8 +6,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-enum ck_act { CK_FORWARD, CK_BACK, CK_LEFT, CK_RIGHT, CK_TURN_LEFT, CK_TURN_RIGHT, CK_JUMP, CK_RUN, CK_USE, CK_SHOOT, CK_W1, CK_W2, CK_W3, CK_W4,
-              CK_MAP, CK_MUSIC, CK_SOUNDS, CK_VIEW, CK_N };
+enum ck_act { CK_FORWARD, CK_BACK, CK_LEFT, CK_RIGHT, CK_TURN_LEFT, CK_TURN_RIGHT, CK_JUMP, CK_RUN, CK_USE, CK_SHOOT, CK_W1, CK_W2, CK_W3, CK_W4, CK_W5, CK_W6,
+              CK_MAP, CK_MUSIC, CK_SOUNDS, CK_VIEW, CK_HELPERS, CK_N };
 
 #define CK_SLOTS 2              /* two keys for everything */
 #define CK_SENS_MAX 30

@@ -1129,6 +1129,69 @@ static void check_village(void)
 #undef TO
 }
 
+/* the automatic: found with its corks, chosen at once, many shots while the trigger is held */
+static void check_auto(void)
+{
+	static struct cl_map w;
+	cl_map_load(&w, 1, CL_CAT);
+	w.foes = 0;
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	p.x = 21;
+	p.y = 3;
+	p.sector = cl_sector_z(&w, p.x, p.y, 0);
+	p.z = w.s[p.sector].floor;
+	unsigned ev = cl_world_step(&w, &p, 0.02f);
+	CHECK((ev & CL_EV_AUTO) && p.weapon == CL_W_AUTO && p.corks == CL_CORKS_START + 40, "found: ev %u weapon %d corks %d", ev, p.weapon, p.corks);
+	int before = p.corks;
+	for (int i = 0; i < 50; i++) {          /* a second */
+		cl_fire(&w, &p);
+		cl_world_step(&w, &p, 0.02f);
+	}
+	CHECK(before - p.corks >= 8 && before - p.corks <= 12, "%d corks in a second", before - p.corks);
+	/* the minigun: far more of them */
+	p.x = 27;
+	p.y = 14;
+	p.sector = cl_sector_z(&w, p.x, p.y, 0);
+	p.z = w.s[p.sector].floor;
+	ev = cl_world_step(&w, &p, 0.02f);
+	CHECK((ev & CL_EV_MINI) && p.weapon == CL_W_MINI, "no minigun: ev %u weapon %d", ev, p.weapon);
+	p.reload = 0;
+	before = p.corks;
+	for (int i = 0; i < 50; i++) {
+		cl_fire(&w, &p);
+		cl_world_step(&w, &p, 0.02f);
+	}
+	CHECK(before - p.corks >= 20, "only %d corks in a second", before - p.corks);
+}
+
+/* the helpers: beside the cat, after an enemy that has seen him, not after one that sleeps, and back to his side when left far behind */
+static void check_pals(void)
+{
+	static struct cl_map w;
+	cl_map_load(&w, 0, CL_CAT);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	CHECK(w.pals == 0, "a level comes with %d helpers", w.pals);
+	w.foes = 1;
+	w.foe[0] = (struct cl_foe){ .x = p.x + 3.0f, .y = p.y, .z = p.z, .type = CL_F_MOUSE, .hp = 2 };
+	w.foe[0].sector = cl_sector_z(&w, w.foe[0].x, w.foe[0].y, p.z);
+	cl_pals(&w, &p, CL_PALS);
+	for (int i = 0; i < 50; i++)
+		cl_world_step(&w, &p, 0.02f);
+	CHECK(w.pals == CL_PALS && hypotf(w.pal[0].o.x - p.x, w.pal[0].o.y - p.y) < 2.5f, "not beside him");
+	p.health = CL_HEALTH;
+	w.foe[0].state = CL_M_CHASE;
+	for (int i = 0; i < 500 && w.foe[0].state != CL_M_BROKEN; i++) {
+		p.health = CL_HEALTH;
+		cl_world_step(&w, &p, 0.02f);
+	}
+	CHECK(w.foe[0].state == CL_M_BROKEN, "the mouse lives: hp %d", w.foe[0].hp);
+	w.pal[0].o.x += 30.0f;
+	cl_world_step(&w, &p, 0.02f);
+	CHECK(hypotf(w.pal[0].o.x - p.x, w.pal[0].o.y - p.y) < 2.0f, "not back at his side");
+}
+
 static void check_yard(void)
 {
 	static struct cl_map w;
@@ -1271,6 +1334,8 @@ int main(int argc, char **argv)
 	check_storeys();
 	check_house();
 	check_yard();
+	check_auto();
+	check_pals();
 	check_tower();
 	check_village();
 	check_deep();

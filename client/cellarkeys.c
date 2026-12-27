@@ -13,9 +13,11 @@ static const struct {
 	[CK_TURN_LEFT] = { "turn_left", "Turn left", { 105, 0 } }, [CK_TURN_RIGHT] = { "turn_right", "Turn right", { 106, 0 } },
 	[CK_JUMP] = { "jump", "Jump", { 57, 0 } }, [CK_RUN] = { "run", "Run", { 42, 54 } }, [CK_USE] = { "use", "Open / use", { 18, 0 } },
 	[CK_SHOOT] = { "shoot", "Shoot", { 29, 97 } }, [CK_W1] = { "claws", "Claws", { 2, 0 } }, [CK_W2] = { "popgun", "Popgun", { 3, 0 } },
-	[CK_W3] = { "double", "Laser", { 4, 0 } }, [CK_W4] = { "fizz", "Fizz", { 5, 0 } }, [CK_MAP] = { "map", "Map", { 15, 0 } },
+	[CK_W3] = { "double", "Laser", { 4, 0 } }, [CK_W4] = { "fizz", "Fizz", { 5, 0 } },
+	[CK_W5] = { "auto", "Automatic", { 6, 0 } },
+	[CK_W6] = { "minigun", "Minigun", { 7, 0 } }, [CK_MAP] = { "map", "Map", { 15, 0 } },
 	[CK_MUSIC] = { "music", "Music", { 50, 0 } }, [CK_SOUNDS] = { "sounds", "Sounds", { 49, 0 } },
-	[CK_VIEW] = { "view", "View", { 47, 0 } },
+	[CK_VIEW] = { "view", "View", { 47, 0 } }, [CK_HELPERS] = { "helpers", "Helpers", { 35, 0 } },
 };
 
 void ck_defaults(struct ck_keys *k)

@@ -46,7 +46,8 @@ static const struct {
 } k_things[] = {
 	{ "Brass key", "K", CL_IT_KEY, CL_KEY_BRASS }, { "Red key", "K", CL_IT_KEY, CL_KEY_RED }, { "Fish", "f", CL_IT_FISH, 0 },
 	{ "Milk", "M", CL_IT_MILK, 0 }, { "Corks", "c", CL_IT_CORKS, 0 }, { "Bottles", "b", CL_IT_BOTTLES, 0 }, { "Laser", "L", CL_IT_LASER, 0 },
-	{ "Champagne", "F", CL_IT_FIZZ, 0 },
+	{ "Champagne", "F", CL_IT_FIZZ, 0 }, { "Automatic", "A", CL_IT_AUTO, 0 },
+	{ "Minigun", "G", CL_IT_MINI, 0 },
 };
 #define N_THINGS ((int)(sizeof k_things / sizeof k_things[0]))
 
@@ -154,6 +155,30 @@ bool ced_keep(struct ced *e)
 	}
 	e->dirty = false;
 	return true;
+}
+
+bool ced_own_load(int number, struct cl_design *d)
+{
+	char path[PATH_MAX], err[160];
+	return number > 0 && number <= LEVELS_MAX && there(number) && own_path(path, sizeof path, number, false) && ce_load(d, path, err, sizeof err) &&
+	       !ce_check(d, NULL);
+}
+
+int ced_own_next(int after)
+{
+	static struct cl_design d;
+	for (int i = after + 1; i <= LEVELS_MAX; i++)
+		if (ced_own_load(i, &d))
+			return i;
+	return 0;
+}
+
+void ced_show(struct ced *e, int number)
+{
+	ced_keep(e);
+	e->storey = 0;
+	e->zoom = 0;
+	open_number(e, number);
 }
 
 void ced_close(struct ced *e)
@@ -489,7 +514,7 @@ static const char *const k_help[] = { "Drag: room, wall or corner.", "Right clic
 /* what depends on the tool and the chosen room, from (x, y) down; returns its height. `draw` false: only measure. */
 static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw)
 {
-	static const char *const thing_names[N_THINGS] = { "Brass", "Red", "Fish", "Milk", "Corks", "Bottles", "Laser", "Fizz" };
+	static const char *const thing_names[N_THINGS] = { "Brass", "Red", "Fish", "Milk", "Corks", "Bottles", "Laser", "Fizz", "Auto", "Minigun" };
 	int bw = COLS * CELL_W, y0 = y;
 	if (e->tool == T_THING) {
 		for (int i = 0; draw && i < N_THINGS; i++)

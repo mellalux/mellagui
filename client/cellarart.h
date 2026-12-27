@@ -35,6 +35,8 @@ void cl_draw_beam(uint32_t *dst, int w, int h, int stride, float x0, float y0, f
 #define CL_CAT_H 64
 enum cl_cat { CL_CAT_STAND, CL_CAT_WALK, CL_CAT_WALK2, CL_CAT_JUMP, CL_CAT_ACT, CL_CAT_N };
 const uint32_t *cl_cat_art(int pose, int weapon);       /* CL_CAT_*, CL_W_* */
+/* a helper (0 grey, 1 black), the same size: towards the eye or away from it; step CL_CAT_STAND, _WALK or _WALK2 */
+const uint32_t *cl_pal_art(int which, bool front, int step);
 
 /* The level editor's icons. CL_IC_ITEM + CL_IT_* (not the key) and CL_IC_FOE + CL_F_* are the game's own pictures. */
 enum cl_icon { CL_IC_SELECT, CL_IC_ROOM, CL_IC_DOOR, CL_IC_LIFT, CL_IC_STAIRS, CL_IC_THING, CL_IC_ENEMY, CL_IC_START, CL_IC_ERASE, CL_IC_YARD, CL_IC_HOUSE, CL_IC_WINDOW,

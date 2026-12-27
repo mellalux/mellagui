@@ -35997,6 +35997,52 @@ class TestCellar(Base):
         self.assertEqual(p.wait(timeout=5), 0)
 
 
+    def test_the_game_goes_on_to_ones_own_levels(self):
+        if not os.path.exists(self.EXE):
+            self.skipTest('mellagui-cellar not built')
+        dump, conf, data = (os.path.join(tmp, n) for n in ('cellarown.dump', 'cellarown-conf', 'cellarown-data'))
+        for d in (conf, data):
+            shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(os.path.join(conf, 'mellagui'))
+        os.makedirs(os.path.join(data, 'mellagui', 'cellar'))
+        for n in (1, 2):                                        # the way out is straight ahead
+            with open(os.path.join(data, 'mellagui', 'cellar', 'level-%d.lvl' % n), 'w') as f:
+                f.write('cellar-level 1\nname Mine %d\nstart 3 3 0\nroom 2 2 4 4 0 2.5 0 0.8 0 0 0\nroom 4 2 8 4 0 2.5 0 1 0 %d 0\n' % (n, 3))                        # (3: an Exit)
+        with open(os.path.join(conf, 'mellagui', 'cellar.conf'), 'w') as f:
+            f.write('own = 1\ncorks = 33\nowned = 3\n')
+        env = dict(os.environ, MELLAGUI_CELLAR_DUMP=dump, XDG_CONFIG_HOME=conf, XDG_DATA_HOME=data, MELLAGUI_HOP_PLAYER='none')
+        p = subprocess.Popen([self.EXE, '--size', '640x400', '--render', '160x100'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+        self.addCleanup(lambda: (p.poll() is None) and (p.kill(), p.wait()))
+        self.assertIsNotNone(wait_for_window('mellagui.cellar'), 'the window did not appear')
+
+        def state():
+            try:
+                with open(dump) as f:
+                    return dict(line.strip().split(' ', 1) for line in f)
+            except OSError:
+                return {}
+
+        def wait(cond):
+            end = time.time() + 8.0
+            while time.time() < end and not cond(state()):
+                time.sleep(0.05)
+            self.assertTrue(cond(state()), state())
+
+        wait(lambda s: s.get('own') == '1' and s.get('state') == 'paused')
+        time.sleep(0.5)                                         # (the window takes the keys)
+        ctl.cmd('key 28 1')
+        ctl.cmd('key 28 0')
+        wait(lambda s: s.get('state') == 'playing')
+        self.assertEqual(state()['corks'], '33')
+        ctl.cmd('key 17 1')
+        wait(lambda s: s.get('won') == '1')
+        ctl.cmd('key 17 0')
+        with open(os.path.join(conf, 'mellagui', 'cellar.conf')) as f:
+            self.assertIn('own = 2', f.read())
+        ctl.cmd('key 28 1')                                     # Next level
+        ctl.cmd('key 28 0')
+        wait(lambda s: s.get('own') == '2' and s.get('won') == '0' and s.get('state') == 'playing')
+
     def test_the_keys_can_be_changed(self):
         if not os.path.exists(self.EXE):
             self.skipTest('mellagui-cellar not built')

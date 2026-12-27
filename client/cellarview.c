@@ -593,6 +593,14 @@ static void things_draw(const struct frame *f, const struct cl_camera *cam)
 	}
 	for (int i = 0; i < m->foes; i++)
 		thing_add(f, list, &n, foe_thing(f, &m->foe[i]));
+	for (int i = 0; i < m->pals; i++) {
+		const struct cl_foe *o = &m->pal[i].o;
+		bool front = fabsf(remainderf(o->yaw - atan2f(f->y - o->y, f->x - o->x), 2.0f * (float)M_PI)) < 1.57f;
+		int step = (int)(o->walk * 5.0f) % 4;
+		thing_add(f, list, &n, (struct thing){ .x = o->x, .y = o->y, .z = o->z, .wide = 0.63f, .high = 0.84f,
+		                                       .art = cl_pal_art(i, front, step == 1 ? CL_CAT_WALK : step == 3 ? CL_CAT_WALK2 : CL_CAT_STAND),
+		                                       .aw = CL_CAT_W, .ah = CL_CAT_H });
+	}
 	for (int i = 0; i < m->decos; i++) {
 		const struct cl_deco *d = &m->deco[i];
 		static const float wides[CL_DECO_N] = { 2.4f, 2.6f, 1.1f, 0.2f, 0.26f, 0.42f };
@@ -640,7 +648,7 @@ void cl_render(const struct cl_map *m, const struct cl_camera *c, uint32_t *dst,
 		return;
 	float focal = (float)height * 0.5f / tanf(CL_FOV_Y * 0.5f);
 	threads = threads < 1 ? 1 : threads > 8 ? 8 : threads;
-	bool things = m->foes > 0 || c->me;
+	bool things = m->foes > 0 || m->pals > 0 || c->me;
 	for (int i = 0; i < m->items; i++)
 		things |= !m->item[i].taken;
 	for (int i = 0; i < CL_SHOTS; i++)

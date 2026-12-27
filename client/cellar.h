@@ -20,14 +20,14 @@
 #define CL_ITEMS 96
 #define CL_FOES 96
 #define CL_DECOS 256            /* trees, bushes and the small things on the furniture */
-#define CL_SHOTS 32
+#define CL_SHOTS 96
 #define CL_BURSTS 4
 
 #define CL_LEVELS 4
 enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what bites, how many there are */
 
 #define CL_HEALTH 100           /* the cat's, at the start */
-#define CL_CORKS_MAX 80
+#define CL_CORKS_MAX 300
 #define CL_BOTTLES_MAX 12
 #define CL_CORKS_START 20
 
@@ -53,7 +53,7 @@ enum cl_key { CL_KEY_NONE, CL_KEY_BRASS, CL_KEY_RED };
 enum cl_move { CL_AT_LOW, CL_RISING, CL_AT_HIGH, CL_FALLING };  /* a closed door is AT_LOW */
 
 /* what lies about */
-enum cl_item_kind { CL_IT_KEY, CL_IT_FISH, CL_IT_MILK, CL_IT_CORKS, CL_IT_BOTTLES, CL_IT_LASER, CL_IT_FIZZ, CL_IT_N };
+enum cl_item_kind { CL_IT_KEY, CL_IT_FISH, CL_IT_MILK, CL_IT_CORKS, CL_IT_BOTTLES, CL_IT_LASER, CL_IT_FIZZ, CL_IT_AUTO, CL_IT_MINI, CL_IT_N };
 
 struct cl_item {
 	float x, y;
@@ -64,7 +64,7 @@ struct cl_item {
 };
 
 /* The cat's weapons: its own claws, the popgun it starts with, the two found in the cellar. */
-enum cl_weapon { CL_W_CLAWS, CL_W_POPGUN, CL_W_LASER, CL_W_FIZZ, CL_W_N };
+enum cl_weapon { CL_W_CLAWS, CL_W_POPGUN, CL_W_LASER, CL_W_FIZZ, CL_W_AUTO, CL_W_MINI, CL_W_N };
 
 /* The enemies, all wound up with a key: a mouse, a big rat, and a tin mouse that throws nuts from afar. They stand until they see the cat (or are
  * hit), then they come. */
@@ -136,8 +136,19 @@ struct cl_deco {
 	int kind;
 };
 
+/* a helper: a cat of the computer's that keeps by Tom and fights the enemies that have seen him. Nothing hurts it. Its body is a rat's for
+ * size (o.type), so that it goes wherever one does. */
+#define CL_PALS 2
+struct cl_pal {
+	struct cl_foe o;                /* where it is, which way it looks, the metres walked */
+	float rest;                     /* seconds until it may strike or shoot again */
+	float lost;                     /* seconds Tom has been out of its sight */
+};
+
 struct cl_map {
 	int level, skill;
+	int pals;
+	struct cl_pal pal[CL_PALS];
 	int decos;
 	struct cl_deco deco[CL_DECOS];
 	int parts, part;                /* a level of several keys' worlds: where each begins (a sector index), the furthest the cat has been */
@@ -247,6 +258,8 @@ void cl_player_step(const struct cl_map *m, struct cl_player *p, const struct cl
 #define CL_EV_LASER 1024u
 #define CL_EV_FIZZ 2048u
 #define CL_EV_BURST 4096u       /* a champagne cork went off */
+#define CL_EV_AUTO 1048576u     /* the automatic was found */
+#define CL_EV_MINI 2097152u     /* the minigun was found */
 #define CL_EV_WOKE 8192u        /* an enemy has noticed the cat */
 #define CL_EV_THREW 16384u      /* a nut was thrown */
 
@@ -262,6 +275,7 @@ int cl_use(struct cl_map *m, const struct cl_player *p);        /* the paw on th
 /* The weapon in the paws. False while it is still loading or has nothing to shoot. An enemy near the middle of the view is aimed at, up or down,
  * as in the games of the time. */
 bool cl_fire(struct cl_map *m, struct cl_player *p);
+void cl_pals(struct cl_map *m, const struct cl_player *p, int n);     /* n helpers (0 .. CL_PALS) beside the cat; a level is loaded with none */
 /* Take a weapon the cat owns into its paws. */
 bool cl_select(struct cl_player *p, int weapon);
 /* The next (step 1) or the one before (-1) that the cat owns and can shoot with. */

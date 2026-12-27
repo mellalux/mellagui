@@ -46,7 +46,8 @@ const struct cl_foe_kind cl_foe_kinds[CL_F_N] = {
 static const struct {
 	float reload;
 	int corks, bottles;
-} k_weapon[CL_W_N] = { [CL_W_CLAWS] = { 0.4f, 0, 0 }, [CL_W_POPGUN] = { 0.4f, 1, 0 }, [CL_W_LASER] = { 0.2f, 0, 0 }, [CL_W_FIZZ] = { 1.1f, 0, 1 } };
+} k_weapon[CL_W_N] = { [CL_W_CLAWS] = { 0.4f, 0, 0 }, [CL_W_POPGUN] = { 0.4f, 1, 0 }, [CL_W_LASER] = { 0.2f, 0, 0 }, [CL_W_FIZZ] = { 1.1f, 0, 1 },
+	             [CL_W_AUTO] = { 0.09f, 1, 0 }, [CL_W_MINI] = { 0.03f, 1, 0 } };
 
 /* ---- the level ------------------------------------------------------------------------------------------------------- */
 
@@ -419,6 +420,8 @@ static const struct spec k_yard[] = {
 	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_COBBLE, CL_TEX_SKY, ROOM(30.4f, 9.0f, 32.0f, 11.0f), CL_EXIT, CL_KEY_NONE, 0 },
 };
 static const struct cl_item k_yard_items[] = {
+	{ .x = 27.0f, .y = 14.0f, .kind = CL_IT_MINI },
+	{ .x = 21.0f, .y = 3.0f, .kind = CL_IT_AUTO },
 	{ .x = 13.2f, .y = 9.2f, .z = 3, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },   /* on the balcony */
 	{ .x = 6.0f, .y = 16.4f, .kind = CL_IT_LASER }, { .x = 21.0f, .y = 11.0f, .z = 3, .kind = CL_IT_FIZZ },
 	{ .x = 16.0f, .y = 12.0f, .kind = CL_IT_FISH }, { .x = 27.0f, .y = 3.0f, .kind = CL_IT_FISH },
@@ -434,6 +437,8 @@ static const struct cl_foe_at k_yard_foes[] = {
 
 /* level 5: the tall house (the rooms are made by `tower`); the cat starts on the fifth floor */
 static const struct cl_item k_tower_items[] = {
+	{ .x = 11.0f, .y = 9.0f, .z = 3, .kind = CL_IT_MINI },
+	{ .x = 11.0f, .y = 9.0f, .z = 9, .kind = CL_IT_AUTO },
 	{ .x = 11.0f, .y = 17.0f, .z = 12, .kind = CL_IT_CORKS }, { .x = 24.5f, .y = 9.2f, .z = 12, .kind = CL_IT_FISH },
 	{ .x = 24.5f, .y = 10.5f, .z = 9, .kind = CL_IT_LASER }, { .x = 11.0f, .y = 18.8f, .z = 9, .kind = CL_IT_FISH },
 	{ .x = 24.5f, .y = 9.2f, .z = 6, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },  /* (out of the way of the stairs) */
@@ -452,6 +457,8 @@ static const struct cl_foe_at k_tower_foes[] = {
 
 /* level 6: the village (the land and the buildings are made by `village`); north is towards smaller y */
 static const struct cl_item k_village_items[] = {
+	{ .x = 24.0f, .y = 16.0f, .z = -3, .kind = CL_IT_MINI },      /* (under the house) */
+	{ .x = 10.5f, .y = 25.5f, .z = -3, .kind = CL_IT_AUTO },
 	{ .x = 14.5f, .y = 27.0f, .z = -3, .kind = CL_IT_CORKS }, { .x = 27.0f, .y = 19.0f, .z = -3, .kind = CL_IT_FISH },
 	{ .x = 45.0f, .y = 19.0f, .z = -3, .kind = CL_IT_MILK },
 	{ .x = 8.0f, .y = 24.0f, .kind = CL_IT_CORKS }, { .x = 14.8f, .y = 24.0f, .kind = CL_IT_FISH },
@@ -746,6 +753,8 @@ static void shifted(struct spec *sp, int *n, struct cl_item *items, int *n_items
 }
 
 static const struct cl_item k_home_items[] = {
+	{ .x = 44.0f, .y = 3.0f, .kind = CL_IT_MINI },        /* (in the passage to the boiler works) */
+	{ .x = 22.5f, .y = 3.0f, .kind = CL_IT_AUTO },        /* (in the passage to the wine vaults) */
 	{ .x = 70.0f, .y = 8.5f, .z = HOME, .kind = CL_IT_FISH }, { .x = 78.0f, .y = 16.0f, .z = HOME, .kind = CL_IT_MILK },
 };
 static const struct cl_foe_at k_home_foes[] = {
@@ -1604,6 +1613,10 @@ bool cl_fire(struct cl_map *m, struct cl_player *p)
 		p->reload = k_weapon[w].reload;
 		return true;
 	}
+	if (w == CL_W_AUTO || w == CL_W_MINI) { /* it shakes: the corks stray a little, by turns */
+		static const float stray[5] = { 0.0f, 0.025f, -0.018f, 0.012f, -0.028f };
+		yaw += stray[p->corks % 5];
+	}
 	bool gone = shot_add(m, w == CL_W_FIZZ ? CL_SHOT_FIZZ : CL_SHOT_CORK, p->sector, p->x, p->y, z, yaw, slope, w == CL_W_FIZZ ? FIZZ_SPEED : CORK_SPEED);
 	if (!gone)
 		return false;
@@ -1814,6 +1827,96 @@ static unsigned foe_step(struct cl_map *m, struct cl_foe *o, struct cl_player *p
 	return 0;
 }
 
+/* ---- the helpers ----------------------------------------------------------------------------------------------------- */
+
+#define PAL_SPEED 3.4f
+#define PAL_HUNTS 9.0f          /* how far from Tom an enemy is still theirs */
+#define PAL_KEEPS 1.6f          /* how near Tom they stay when there is nothing to do */
+
+static void pal_beside(const struct cl_map *m, struct cl_pal *a, const struct cl_player *p, int which)
+{
+	float side = which ? 1.0f : -1.0f;
+	a->o = (struct cl_foe){ .x = p->x, .y = p->y, .z = p->z, .yaw = p->yaw, .type = CL_F_RAT, .sector = p->sector };
+	foe_move(m, &a->o, -sinf(p->yaw) * side * 0.6f - cosf(p->yaw) * 0.4f, cosf(p->yaw) * side * 0.6f - sinf(p->yaw) * 0.4f);
+	a->lost = 0.0f;
+}
+
+void cl_pals(struct cl_map *m, const struct cl_player *p, int n)
+{
+	m->pals = n < 0 ? 0 : n > CL_PALS ? CL_PALS : n;
+	for (int i = 0; i < m->pals; i++) {
+		pal_beside(m, &m->pal[i], p, i);
+		m->pal[i].rest = 0.5f + 0.4f * (float)i;
+	}
+}
+
+static void pal_step(struct cl_map *m, int which, const struct cl_player *p, float dt)
+{
+	struct cl_pal *a = &m->pal[which];
+	struct cl_foe *o = &a->o;
+	const struct body body = foe_body(o);
+	a->rest = fmaxf(0.0f, a->rest - dt);
+	float floor, ceil;
+	heights(m, o->sector, o->x, o->y, o->z, &body, &floor, &ceil);
+	o->z = o->z <= floor + 1e-3f || floor >= o->z - 0.05f ? floor : fmaxf(floor, o->z - 3.0f * dt);
+	/* left behind (a lift, a drop, a shut door): it turns up at his side again */
+	float dp = hypotf(p->x - o->x, p->y - o->y);
+	bool sees_tom = cl_sees(m, o->sector, o->x, o->y, o->z + 0.5f, p->x, p->y, p->z + CL_EYE);
+	a->lost = sees_tom && fabsf(p->z - o->z) < 1.5f ? 0.0f : a->lost + dt;
+	if (dp > 14.0f || a->lost > 3.0f) {
+		pal_beside(m, a, p, which);
+		return;
+	}
+	/* the nearest awake enemy it can see; the second of the two would rather take another than the first's */
+	struct cl_foe *prey = NULL;
+	float best = 1e9f;
+	for (int i = 0; i < m->foes; i++) {
+		struct cl_foe *f = &m->foe[i];
+		float d = hypotf(f->x - o->x, f->y - o->y);
+		if (f->state == CL_M_BROKEN || f->state == CL_M_IDLE || hypotf(f->x - p->x, f->y - p->y) > PAL_HUNTS)
+			continue;
+		if (which && m->pals > 1 && hypotf(f->x - m->pal[0].o.x, f->y - m->pal[0].o.y) < 1.0f)
+			d += 4.0f;
+		if (d < best && cl_sees(m, o->sector, o->x, o->y, o->z + 0.5f, f->x, f->y, f->z + cl_foe_kinds[f->type].h * 0.5f)) {
+			best = d;
+			prey = f;
+		}
+	}
+	float tx = p->x, ty = p->y;
+	if (prey) {
+		tx = prey->x;
+		ty = prey->y;
+		float d = hypotf(tx - o->x, ty - o->y), mz = prey->z + cl_foe_kinds[prey->type].h * 0.5f, z = o->z + 0.45f;
+		o->yaw = atan2f(ty - o->y, tx - o->x);
+		if (a->rest <= 0.0f && d < body.r + cl_foe_kinds[prey->type].r + 0.3f) {
+			hurt_foe(prey, 1);
+			a->rest = 0.8f;
+		} else if (a->rest <= 0.0f && d > 0.8f) {
+			shot_add(m, CL_SHOT_CORK, o->sector, o->x, o->y, z, o->yaw, (mz - z) / d, CORK_SPEED);
+			a->rest = 1.3f;
+		}
+		if (d < 2.5f && d < body.r + cl_foe_kinds[prey->type].r + 0.1f)
+			return;
+	} else {
+		if (dp < PAL_KEEPS && sees_tom)
+			return;
+		if ((!sees_tom || fabsf(p->z - o->z) > CL_STEP) && o->sector != p->sector && !way_to(m, o, p->sector, &tx, &ty) && !sees_tom)
+			return;
+		o->yaw = atan2f(ty - o->y, tx - o->x);
+	}
+	float ox = o->x, oy = o->y;
+	foe_move(m, o, cosf(o->yaw) * PAL_SPEED * dt, sinf(o->yaw) * PAL_SPEED * dt);
+	/* not through one another, nor into Tom */
+	for (int k = -1; k < m->pals; k++) {
+		if (k == which)
+			continue;
+		float dx = o->x - (k < 0 ? p->x : m->pal[k].o.x), dy = o->y - (k < 0 ? p->y : m->pal[k].o.y), d = hypotf(dx, dy), room = 0.7f;
+		if (d < room && d > 1e-4f)
+			foe_move(m, o, dx / d * (room - d), dy / d * (room - d));
+	}
+	o->walk += hypotf(o->x - ox, o->y - oy);
+}
+
 /* no two bodies in one place: the enemies make room for each other and for the cat (the cat is not moved) */
 static void crowd(struct cl_map *m, const struct cl_player *p)
 {
@@ -1859,6 +1962,26 @@ static unsigned take(struct cl_player *p, const struct cl_item *it)
 		return add(&p->corks, 12, CL_CORKS_MAX) ? CL_EV_CORKS : 0;
 	case CL_IT_BOTTLES:
 		return add(&p->bottles, 3, CL_BOTTLES_MAX) ? CL_EV_BOTTLES : 0;
+	case CL_IT_MINI: {
+		bool had = p->owned & 1u << CL_W_MINI;
+		if (had && p->corks >= CL_CORKS_MAX)
+			return 0;
+		add(&p->corks, 120, CL_CORKS_MAX);
+		p->owned |= 1u << CL_W_MINI;
+		if (!had)
+			cl_select(p, CL_W_MINI);
+		return had ? CL_EV_CORKS : CL_EV_MINI;
+	}
+	case CL_IT_AUTO: {
+		bool had = p->owned & 1u << CL_W_AUTO;
+		if (had && p->corks >= CL_CORKS_MAX)
+			return 0;
+		add(&p->corks, 40, CL_CORKS_MAX);
+		p->owned |= 1u << CL_W_AUTO;
+		if (!had)
+			cl_select(p, CL_W_AUTO);
+		return had ? CL_EV_CORKS : CL_EV_AUTO;
+	}
 	case CL_IT_LASER:
 	case CL_IT_FIZZ: {
 		int w = it->kind == CL_IT_LASER ? CL_W_LASER : CL_W_FIZZ;
@@ -1911,6 +2034,8 @@ unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt)
 	for (int i = 0; i < m->foes; i++)
 		ev |= foe_step(m, &m->foe[i], p, dt);
 	crowd(m, p);
+	for (int i = 0; i < m->pals; i++)
+		pal_step(m, i, p, dt);
 	int part = m->part;
 	while (part + 1 < m->parts && p->sector >= m->part_first[part + 1])
 		part++;

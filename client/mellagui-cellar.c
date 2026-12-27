@@ -1,5 +1,5 @@
 /* mellagui-cellar - Tom's Cellar: a first person game in a cellar, seen through the cat's eyes (the map and the movement cellar.c, the picture
- * cellarview.c). Claws and three guns, wind-up mice, rats and nut throwers, things to pick up and a panel, four levels, three ways
+ * cellarview.c). Claws and five guns, wind-up mice, rats and nut throwers, things to pick up and a panel, four levels, three ways
  * of how hard, music and sounds (hopsound.c), and an editor for levels of one's own (cellaredit_ui.c); doors, a lift and two keys; the way out is behind the red door.
  *
  * The keys below are the usual ones: the card "Controls" (its button, or F1) changes them, the mouse's speed and which way up is (cellarkeys.c, kept
@@ -8,7 +8,7 @@
  * V sees the cat from behind (the third person); where there is no room behind it, the view is the cat's own.
  *
  * Click to play: the pointer is locked to the window (wlwin_lock_pointer) and its motion looks round. W A S D walk, Space jumps, Shift runs, the arrow
- * keys also turn and walk (without a pointer lock they are how to look round), the left button or Ctrl shoots (held: again and again), 1-4 or the wheel choose the weapon, E opens a door or calls the lift, Tab shows the map, M the music and N the sounds off and on, Esc pauses, Ctrl+Q quits.
+ * keys also turn and walk (without a pointer lock they are how to look round), the left button or Ctrl shoots (held: again and again), 1-6 or the wheel choose the weapon, E opens a door or calls the lift, Tab shows the map, M the music and N the sounds off and on, Esc pauses, Ctrl+Q quits.
  * Where one has got to, how hard and the sound switches are kept in $XDG_CONFIG_HOME/mellagui/cellar.conf.
  *
  * Options: --edit [FILE] (start in the editor), --size WxH, --render WxH (the size of the picture before it is scaled to the window), --threads N.
@@ -72,7 +72,10 @@ struct app {
 	struct cl_player entry;         /* the cat as it came into the level: what dying or quitting goes back to */
 	int foes_left;                  /* to hear one break */
 	float seconds;                  /* in this level */
-	bool editing, custom;           /* the editor is up; the game on is a level of one's own */
+	bool helpers;                   /* the two cats of the computer's come along */
+	bool editing, custom;           /* the editor is up; the game on is a level of one's own, played from the editor */
+	int own;                        /* the game has gone on to one's own levels: the number of the one that is up (0: not) */
+	struct cl_design own_d;
 	struct ced ed;
 	int64_t jingle_ms;              /* a level's last tune is being played on the card: since when */
 	const char *msg;
@@ -87,7 +90,7 @@ static const char *g_dump;
 static void card_rect(const struct app *a, struct wlcard *c)
 {
 	c->w = LM_MIN(a->controls ? 520 : 500, a->win.bw - 16);
-	c->h = LM_MIN(a->controls ? 304 : 244, a->win.bh - 16);
+	c->h = LM_MIN(a->controls ? 344 : 244, a->win.bh - 16);       /* (eleven rows of keys) */
 	wlcard_center(&a->win, c);
 }
 
@@ -148,10 +151,18 @@ static void conf_save(const struct app *a)
 	if (!f)
 		return;
 	/* a level got through: the next one is where one starts from here on (the last: the first again) */
-	int level = !a->pl.won ? a->level : (a->level + 1) % CL_LEVELS;
+	int level = a->level, own = a->own;
+	if (a->pl.won && !a->own && a->level + 1 < CL_LEVELS)
+		level++;
+	else if (a->pl.won) {                   /* after the last one come one's own, and after those the first again */
+		own = ced_own_next(a->own);
+		if (!own)
+			level = 0;
+	}
 	const struct cl_player *p = a->pl.won ? &a->pl : &a->entry;
 	fprintf(f, "skill = %d\nmusic = %d\nsounds = %d\nlevel = %d\nhealth = %d\nweapon = %d\nowned = %u\ncorks = %d\nbottles = %d\n", a->skill, a->music,
 	        a->sounds, level, p->health, p->weapon, p->owned, p->corks, p->bottles);
+	fprintf(f, "own = %d\nhelpers = %d\n", own, a->helpers);
 	if (fclose(f) == 0)
 		rename(tmp, path);
 }
@@ -197,8 +208,8 @@ static void conf_load(struct app *a)
 	char path[PATH_MAX], line[128], key[32];
 	long v;
 	a->skill = CL_CAT;
-	a->music = a->sounds = true;
-	a->level = 0;
+	a->music = a->sounds = a->helpers = true;
+	a->level = a->own = 0;
 	a->entry = (struct cl_player){ .health = CL_HEALTH, .weapon = CL_W_POPGUN, .corks = CL_CORKS_START };
 	FILE *f = conf_path(path, sizeof path, false) ? fopen(path, "r") : NULL;
 	if (!f)
@@ -214,6 +225,10 @@ static void conf_load(struct app *a)
 			a->sounds = v != 0;
 		else if (!strcmp(key, "level") && v < CL_LEVELS)
 			a->level = (int)v;
+		else if (!strcmp(key, "helpers"))
+			a->helpers = v != 0;
+		else if (!strcmp(key, "own"))
+			a->own = (int)v;
 		else if (!strcmp(key, "health"))
 			a->entry.health = (int)v;
 		else if (!strcmp(key, "weapon") && v < CL_W_N)
@@ -226,6 +241,8 @@ static void conf_load(struct app *a)
 			a->entry.bottles = (int)v;
 	}
 	fclose(f);
+	if (a->own && !ced_own_load(a->own, &a->own_d))          /* (it was taken away or broken since) */
+		a->own = a->level = 0;
 }
 
 /* ---- the game -------------------------------------------------------------------------------------------------------- */
@@ -240,24 +257,33 @@ static void level_start(struct app *a)
 {
 	if (a->custom)
 		cl_map_design(&a->map, &a->ed.d, a->skill);
+	else if (a->own)
+		cl_map_design(&a->map, &a->own_d, a->skill);
 	else
 		cl_map_load(&a->map, a->level, a->skill);
-	cl_player_enter(&a->map, &a->pl, a->level && !a->custom ? &a->entry : NULL);
+	cl_player_enter(&a->map, &a->pl, (a->level || a->own) && !a->custom ? &a->entry : NULL);
 	if (!a->custom)
 		a->entry = a->pl;
+	cl_pals(&a->map, &a->pl, a->helpers ? CL_PALS : 0);
 	a->foes_left = cl_foes_left(&a->map);
 	a->seconds = 0.0f;
 	a->msg = NULL;
 	a->started = a->show_map = false;
 	a->shots = 0;
 	a->kick = 0.0f;
-	hs_tune(a->custom ? HS_CEL1 : HS_CEL1 + a->level % 3);
+	hs_tune(a->custom ? HS_CEL1 : HS_CEL1 + (a->own ? a->own : a->level) % 3);
+}
+
+static const char *game_name(const struct app *a)
+{
+	const struct cl_design *d = a->custom ? &a->ed.d : a->own ? &a->own_d : NULL;
+	return !d ? cl_level_name(a->level) : d->name[0] ? d->name : "Your level";
 }
 
 static void play(struct app *a)
 {
 	if (a->seconds == 0.0f)
-		say(a, a->custom ? a->ed.d.name[0] ? a->ed.d.name : "Your level" : cl_level_name(a->level));
+		say(a, game_name(a));
 	a->jingle_ms = 0;
 	a->playing = a->started = true;
 	sound_state(a);
@@ -353,7 +379,7 @@ static void paint_hud(struct app *a)
 	panel_text(w, col + col / 2, big, t, 2, w_ == CL_W_CLAWS || n > 0 ? 0xffd890u : 0xff5040u);
 	panel_text(w, col + col / 2, small, w_ == CL_W_FIZZ ? "BOTTLES" : w_ == CL_W_LASER ? "CHARGE" : "CORKS", 1, 0xa89878u);
 
-	static const char *const names[CL_W_N] = { "CLAWS", "POPGUN", "LASER", "FIZZ" };
+	static const char *const names[CL_W_N] = { "CLAWS", "POPGUN", "LASER", "FIZZ", "AUTO", "MINI" };
 	int slot = (col - 8) / CL_W_N;
 	for (int i = 0; i < CL_W_N; i++) {
 		int x = 2 * col + 4 + i * slot;
@@ -393,7 +419,15 @@ enum act { ACT_QUIT, ACT_EDITOR, ACT_SKILL, ACT_NEW, ACT_RESTART, ACT_PLAY, ACT_
 
 #define BUTTONS 5
 
-static bool level_done(const struct app *a) { return !a->custom && a->pl.won && a->level + 1 < CL_LEVELS; }
+/* is there somewhere to go on to? */
+static bool level_done(const struct app *a)
+{
+	if (!a->pl.won)
+		return false;
+	if (a->custom)
+		return a->ed.number && ced_own_next(a->ed.number);
+	return (!a->own && a->level + 1 < CL_LEVELS) || ced_own_next(a->own);
+}
 
 static int card_acts(const struct app *a, int *acts)
 {
@@ -401,26 +435,33 @@ static int card_acts(const struct app *a, int *acts)
 	acts[n++] = ACT_QUIT;
 	if (a->custom) {
 		acts[n++] = ACT_EDITOR;
-		if (a->pl.won || a->pl.health <= 0)
+		if (level_done(a)) {
+			acts[n++] = ACT_RESTART;
+			acts[n++] = ACT_NEXT;
+		} else if (a->pl.won || a->pl.health <= 0)
 			acts[n++] = ACT_RESTART;
 		else {
 			acts[n++] = ACT_RESTART;
 			acts[n++] = ACT_PLAY;
 		}
 	} else if (level_done(a)) {
+		acts[n++] = ACT_EDITOR;                         /* (one's own levels are a press away from every card) */
 		acts[n++] = ACT_NEXT;
 	} else if (a->pl.won) {
+		acts[n++] = ACT_EDITOR;
 		acts[n++] = ACT_SKILL;
 		acts[n++] = ACT_AGAIN;                          /* a new game */
 	} else if (a->pl.health <= 0) {
+		acts[n++] = ACT_EDITOR;
 		acts[n++] = ACT_SKILL;
 		acts[n++] = ACT_RESTART;
 	} else if (a->started) {
+		acts[n++] = ACT_EDITOR;
 		acts[n++] = ACT_RESTART;
 		acts[n++] = ACT_PLAY;
 	} else {
 		acts[n++] = ACT_SKILL;
-		if (a->level)
+		if (a->level || a->own)
 			acts[n++] = ACT_NEW;
 		acts[n++] = ACT_EDITOR;
 		acts[n++] = ACT_PLAY;
@@ -489,7 +530,7 @@ static void do_act(struct app *a, int act)
 		break;
 	case ACT_NEW:
 	case ACT_AGAIN:
-		a->level = 0;
+		a->level = a->own = 0;
 		level_start(a);
 		if (act == ACT_AGAIN)
 			play(a);
@@ -499,7 +540,16 @@ static void do_act(struct app *a, int act)
 		play(a);
 		break;
 	case ACT_NEXT:
-		a->level++;
+		if (a->custom) {
+			ced_show(&a->ed, ced_own_next(a->ed.number));
+		} else if (!a->own && a->level + 1 < CL_LEVELS) {
+			a->level++;
+		} else {
+			int next = ced_own_next(a->own);
+			if (!ced_own_load(next, &a->own_d))
+				break;
+			a->own = next;
+		}
 		a->entry = a->pl;
 		level_start(a);
 		play(a);
@@ -680,7 +730,7 @@ static void paint_card(struct app *a)
 	bool dead = a->pl.health <= 0, done = level_done(a);
 	char title[64], line[128];
 	if (done)
-		snprintf(title, sizeof title, "%s: done", cl_level_name(a->level));
+		snprintf(title, sizeof title, "%s: done", game_name(a));
 	else
 		snprintf(title, sizeof title, "%s", a->pl.won ? "Out of the cellar" : dead ? "Tom is down" : a->started ? "Paused" : "Tom's Cellar");
 	wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
@@ -690,6 +740,8 @@ static void paint_card(struct app *a)
 		         a->map.foes - cl_foes_left(&a->map), a->map.foes, (int)a->seconds / 60, (int)a->seconds % 60);
 	else if (a->custom)
 		snprintf(line, sizeof line, "%s. %s.", a->ed.d.name[0] ? a->ed.d.name : "A level of your own", k_skill_names[a->skill]);
+	else if (a->own)
+		snprintf(line, sizeof line, "Your level %d: %s. %s.", a->own, game_name(a), k_skill_names[a->skill]);
 	else
 		snprintf(line, sizeof line, "Level %d of %d: %s. %s.", a->level + 1, CL_LEVELS, cl_level_name(a->level), k_skill_names[a->skill]);
 	wlwin_text(w, tx, ty, line, 1, lm_theme.text, tw);
@@ -697,8 +749,9 @@ static void paint_card(struct app *a)
 	snprintf(help[0], sizeof help[0], "%s %s %s %s walk, %s jumps, %s runs.", key_of(a, CK_FORWARD, k[0], 16), key_of(a, CK_LEFT, k[1], 16),
 	         key_of(a, CK_BACK, k[2], 16), key_of(a, CK_RIGHT, k[3], 16), key_of(a, CK_JUMP, k[4], 16), key_of(a, CK_RUN, k[5], 16));
 	snprintf(help[1], sizeof help[1], "Click or %s shoots, %s shows the map, Esc pauses.", key_of(a, CK_SHOOT, k[0], 16), key_of(a, CK_MAP, k[1], 16));
-	snprintf(help[2], sizeof help[2], "%s opens a door. The way out is %s.", key_of(a, CK_USE, k[0], 16), a->custom ? "the green Exit room" : "behind the red one");
-	snprintf(help[3], sizeof help[3], "Fish and milk heal. Wheel: weapons. %s: the view.", key_of(a, CK_VIEW, k[0], 16));
+	snprintf(help[2], sizeof help[2], "%s opens a door. The way out is %s.", key_of(a, CK_USE, k[0], 16), a->custom || a->own ? "the green Exit room" : "behind the red one");
+	snprintf(help[3], sizeof help[3], "Fish heals. Wheel: weapons. %s: view, %s: helpers.", key_of(a, CK_VIEW, k[0], 16),
+	         key_of(a, CK_HELPERS, k[1], 16));
 	for (int i = 0; i < 4; i++)
 		wlwin_text(w, tx, ty + (i + 1) * (LM_FONT_H + 5), help[i], 1, lm_theme.text_dim, tw);
 	struct rect b = controls_button(&c);
@@ -711,7 +764,7 @@ static void paint_card(struct app *a)
 	uint32_t cols[BUTTONS];
 	for (int i = 0; i < n; i++) {
 		static const char *const name[] = { "Quit", "Editor", NULL, "New game", "Restart", "Play", "Next level", "Again" };
-		labels[i] = acts[i] == ACT_SKILL ? k_skill_names[a->skill] : acts[i] == ACT_PLAY && !a->started && a->level ? "Continue" :
+		labels[i] = acts[i] == ACT_SKILL ? k_skill_names[a->skill] : acts[i] == ACT_PLAY && !a->started && (a->level || a->own) ? "Continue" :
 		            acts[i] == ACT_RESTART && dead ? "Again" : name[acts[i]];
 		cols[i] = acts[i] == ACT_QUIT ? lm_theme.btn_red : i == n - 1 ? lm_theme.btn_green : lm_theme.accent;
 	}
@@ -734,6 +787,7 @@ static void write_dump(const struct app *a)
 	fprintf(f, "third %d\nbehind %.2f\n", a->keys.third, a->behind);
 	fprintf(f, "controls %d\nwaiting %d\nforward %d\n", a->controls, a->waiting, a->keys.key[CK_FORWARD][0]);
 	fprintf(f, "edit %d\ncustom %d\nrooms %d\n", a->editing, a->custom, a->editing ? a->ed.d.rooms : 0);
+	fprintf(f, "own %d\npals %d\n", a->own, a->map.pals);
 	fprintf(f, "level %d\nskill %d\nmusic %d\nsounds %d\n", a->level, a->skill, a->music, a->sounds);
 	fprintf(f, "weapon %d\ncorks %d\nbottles %d\n", a->pl.weapon, a->pl.corks, a->pl.bottles);
 	fprintf(f, "health %d\nenemies %d\nshots %d\nkeys %u\nwon %d\nstate %s\npos %.3f %.3f %.3f\nlook %.3f %.3f\nsector %d\nmap %d\n", a->pl.health, cl_foes_left(&a->map), a->shots, a->pl.keys, a->pl.won, a->playing ? "playing" : "paused", a->pl.x, a->pl.y, a->pl.z,
@@ -815,7 +869,7 @@ static void paint(struct wlwin *w)
 	/* the weapon stands on the panel */
 	if (!cam.me)
 		cl_draw_gun(a->frame, rw, gun_h, rw, a->pl.weapon, a->pl.bob, a->pl.bob_k, a->pl.weapon == CL_W_CLAWS && a->left_paw ? -a->kick : a->kick,
-	            a->pl.reload > 0.0f || !cl_loaded(&a->pl, a->pl.weapon));
+	            a->pl.weapon == CL_W_MINI ? a->shots : a->pl.reload > 0.0f || !cl_loaded(&a->pl, a->pl.weapon));
 	wlwin_blit(w, 0, 0, w->bw, w->bh, a->frame, rw, rh, rw);
 	if (a->pl.hurt > 0.0f)
 		wlwin_shade(w, 0, 0, w->bw, w->bh, 0xc01008u, (int)(a->pl.hurt / 0.35f * 110.0f));
@@ -1014,6 +1068,12 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 	for (int i = 0; i < CL_W_N; i++)
 		if (ck_is(&a->keys, CK_W1 + i, c) && !cl_select(&a->pl, i))
 			say(a, "You do not have that one yet.");
+	if (ck_is(&a->keys, CK_HELPERS, c)) {
+		a->helpers = !a->helpers;
+		cl_pals(&a->map, &a->pl, a->helpers ? CL_PALS : 0);
+		conf_save(a);
+		say(a, a->helpers ? "Smoke and Pepper are with you." : "You go alone.");
+	}
 	if (ck_is(&a->keys, CK_USE, c)) {
 		int did = cl_use(&a->map, &a->pl);
 		if (did == CL_USE_DOOR)
@@ -1059,10 +1119,10 @@ static void advance(struct app *a, float dt)
 	a->kick = fmaxf(0.0f, a->kick - dt * 5.0f);
 	a->beam = fmaxf(0.0f, a->beam - dt);
 	if ((down_for(a, CK_SHOOT) || a->b_fire || a->shoot) && cl_fire(&a->map, &a->pl)) {
-		static const int bang[CL_W_N] = { HS_C_CLAW, HS_C_CORK, HS_C_LASER, HS_C_FIZZ };
+		static const int bang[CL_W_N] = { HS_C_CLAW, HS_C_CORK, HS_C_LASER, HS_C_FIZZ, HS_C_CORK, HS_C_CORK };
 		hs_play(bang[a->pl.weapon]);
 		a->shots++;
-		a->kick = 1.0f;
+		a->kick = a->pl.weapon == CL_W_AUTO ? 0.55f : a->pl.weapon == CL_W_MINI ? 0.4f : 1.0f;
 		if (a->pl.weapon == CL_W_CLAWS)
 			a->left_paw = !a->left_paw;
 		a->beam = a->pl.weapon == CL_W_LASER ? 0.09f : 0.0f;
@@ -1088,7 +1148,7 @@ static void advance(struct app *a, float dt)
 		hs_play(HS_C_BITE);
 	if (ev & (CL_EV_BRASS | CL_EV_RED))
 		hs_play(HS_C_KEY);
-	if (ev & (CL_EV_FISH | CL_EV_MILK | CL_EV_CORKS | CL_EV_BOTTLES | CL_EV_LASER | CL_EV_FIZZ))
+	if (ev & (CL_EV_FISH | CL_EV_MILK | CL_EV_CORKS | CL_EV_BOTTLES | CL_EV_LASER | CL_EV_FIZZ | CL_EV_AUTO | CL_EV_MINI))
 		hs_play(HS_C_ITEM);
 	if (ev & CL_EV_BRASS)
 		say(a, "You have the brass key.");
@@ -1104,6 +1164,10 @@ static void advance(struct app *a, float dt)
 		say(a, "Bottles of fizz.");
 	if (ev & CL_EV_LASER)
 		say(a, "You found the laser!");
+	if (ev & CL_EV_MINI)
+		say(a, "THE MINIGUN! Hold the button and nothing is left.");
+	if (ev & CL_EV_AUTO)
+		say(a, "An automatic! Hold the button. It eats corks.");
 	if (ev & CL_EV_FIZZ)
 		say(a, "You found the champagne! Not too close.");
 	if (ev & (CL_EV_WON | CL_EV_DOWN)) {

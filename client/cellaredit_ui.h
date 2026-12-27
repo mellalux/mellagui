@@ -57,6 +57,11 @@ struct ced {
 void ced_open(struct ced *e, const char *path);    /* NULL: one's own folder, the first level there (or a new one) */
 void ced_close(struct ced *e);                     /* saved if changed, the undo stack freed */
 bool ced_keep(struct ced *e);                      /* save if changed; false: it could not be */
+/* one's own levels as the game goes on to them: level `number` of one's own folder into `d` (false: none, or it cannot be played), the first
+ * playable one after `after` (0: there is none), and the editor turned to a level */
+bool ced_own_load(int number, struct cl_design *d);
+int ced_own_next(int after);
+void ced_show(struct ced *e, int number);
 void ced_paint(struct ced *e, struct wlwin *w);
 /* button: 272 left, 273 right; wheel: +1 down, -1 up */
 enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, int button);

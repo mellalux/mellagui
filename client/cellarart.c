@@ -297,6 +297,22 @@ static void item_paint(const struct canvas *c, int kind)
 		line(c, 10, 34, 10, 46, 2.4f, 0xff6a4420u);
 		line(c, 54, 34, 54, 46, 2.4f, 0xff6a4420u);
 		break;
+	case CL_IT_MINI:                                        /* the minigun: a bundle of barrels out of a fat body */
+		rod(c, 6, 36, 9.0f, 24, 35, 9.0f, 0xff3a3e48u, 0);
+		for (int i = -2; i <= 2; i++)
+			rod(c, 24, 35.0f + 3.4f * (float)i, 1.6f, 60, 33.0f + 3.4f * (float)i, 1.5f, i & 1 ? 0xff6a707cu : 0xff4a505cu, 0);
+		rod(c, 42, 25, 2.0f, 42, 43, 2.0f, 0xff2a2e36u, 0);
+		rod(c, 56, 24, 2.0f, 56, 42, 2.0f, 0xff2a2e36u, 0);
+		ball(c, 15, 44, 6.0f, 0xffc89c3cu);
+		break;
+	case CL_IT_AUTO:                                        /* the automatic: a drum under a short barrel */
+		rod(c, 12, 34, 5.0f, 24, 31, 4.5f, 0xff7a4a26u, 0);
+		rod(c, 22, 30, 5.5f, 42, 27, 5.0f, 0xff3c4048u, 0);
+		rod(c, 40, 27, 2.8f, 58, 24, 2.6f, 0xff5a606cu, 0);
+		ball(c, 34, 39, 8.0f, 0xff2c3038u);
+		ball(c, 34, 39, 3.0f, 0xff8a6a30u);
+		rod(c, 24, 34, 3.0f, 22, 44, 2.6f, 0xff7a4a26u, 0);
+		break;
 	case CL_IT_LASER:                                       /* the laser */
 		rod(c, 16, 44, 4.5f, 22, 34, 4.0f, 0xff30343cu, 0);
 		rod(c, 14, 34, 6.0f, 50, 27, 5.0f, 0xff8c98a8u, 0);
@@ -315,10 +331,13 @@ static void item_paint(const struct canvas *c, int kind)
 	}
 }
 
+static uint32_t g_pal[2][2][3][CL_CAT_W * CL_CAT_H];      /* which, front, step */
+static const uint32_t k_pal_fur[2][2] = { { 0xff9098a4u, 0xff5c646eu }, { 0xff34343cu, 0xff181820u } };
+
 /* Tom from behind: the tail up, a paw with the weapon to the right. (The colours are cl_draw_gun's.) */
-static void cat_back(const struct canvas *c, int pose, int weapon)
+static void cat_back(const struct canvas *c, int pose, int weapon, uint32_t fur, uint32_t dark)
 {
-	const uint32_t fur = 0xffd88a3cu, dark = 0xffa8602au, pad = 0xffe8b0a0u, wood = 0xff7a4a26u, brass = 0xffc89c3cu;
+	const uint32_t pad = 0xffe8b0a0u, wood = 0xff7a4a26u, brass = 0xffc89c3cu;
 	int step = pose == CL_CAT_WALK ? 1 : pose == CL_CAT_WALK2 ? -1 : 0, jump = pose == CL_CAT_JUMP, act = pose == CL_CAT_ACT;
 	float up = step ? 1.0f : 0.0f;
 	/* the legs */
@@ -338,6 +357,15 @@ static void cat_back(const struct canvas *c, int pose, int weapon)
 		rod(c, px + 2, py + 5, 3.2f, px + 1, py - 2, 3.0f, 0xff30343cu, 0);
 		rod(c, px + 1, py - 2, 3.0f, px - 1, py - 15, 2.4f, 0xff8c98a8u, 0);
 		ball(c, px - 1.2f, py - 16, 2.0f, 0xfeff4838u);
+	} else if (weapon == CL_W_MINI) {
+		rod(c, px + 2, py + 6, 5.0f, px + 1, py - 4, 5.0f, 0xff3a3e48u, 0);
+		for (int i = -1; i <= 1; i++)
+			rod(c, px + 1 + 2.6f * (float)i, py - 4, 1.4f, px + 2.0f * (float)i, py - 24, 1.3f, 0xff6a707cu, 0);
+		line(c, px - 3, py - 19, px + 4, py - 19, 1.4f, 0xff2a2e36u);
+	} else if (weapon == CL_W_AUTO) {
+		rod(c, px + 2, py + 5, 3.2f, px + 1, py - 2, 3.0f, wood, 0);
+		rod(c, px + 1, py - 2, 3.0f, px, py - 14, 2.2f, 0xff3c4048u, 0);
+		ball(c, px + 3.5f, py - 5, 3.5f, 0xff2c3038u);
 	} else if (weapon == CL_W_POPGUN) {
 		rod(c, px + 2, py + 5, 3.2f, px + 1, py - 2, 2.8f, wood, 0);
 		rod(c, px + 1, py - 2, 2.4f, px, py - 17, 1.9f, brass, 0);
@@ -368,6 +396,41 @@ static void cat_back(const struct canvas *c, int pose, int weapon)
 		x = nx;
 		y = ny;
 	}
+}
+
+/* a helper coming this way, a popgun across its chest */
+static void cat_front(const struct canvas *c, int pose, uint32_t fur, uint32_t dark)
+{
+	const uint32_t pale = 0xffe8e4dcu, pad = 0xffe8b0a0u;
+	int step = pose == CL_CAT_WALK ? 1 : pose == CL_CAT_WALK2 ? -1 : 0;
+	float up = step ? 1.0f : 0.0f;
+	for (int s = -1; s <= 1; s += 2) {
+		float lift = s == step ? 6.0f : 0.0f;
+		rod(c, 24.0f + 6.0f * (float)s, 43 - up, 5.5f, 24.0f + 8.0f * (float)s, 58 - lift, 3.6f, fur, 0);
+		ball(c, 24.0f + 8.5f * (float)s, 60 - lift, 3.8f, pale);
+	}
+	rod(c, 24, 29 - up, 9.0f, 24, 43 - up, 10.5f, fur, 0);
+	ball(c, 24, 37 - up, 6.5f, pale);
+	rod(c, 14, 42 - up, 2.8f, 34, 33 - up, 2.4f, 0xff7a4a26u, 0);
+	rod(c, 28, 36 - up, 2.0f, 41, 30 - up, 1.6f, 0xffc89c3cu, 0);
+	for (int s = -1; s <= 1; s += 2) {
+		rod(c, 24.0f + 9.0f * (float)s, 29 - up, 3.6f, 24.0f + 6.0f * (float)s, 38.0f - 2.0f * (float)s - up, 3.0f, fur, 0);
+		ball(c, 24.0f + 6.0f * (float)s, 38.0f - 2.0f * (float)s - up, 3.2f, pale);
+		rod(c, 24.0f + 7.0f * (float)s, 12 - up, 4.6f, 24.0f + 10.0f * (float)s, 3 - up, 0.6f, fur, 0);
+		line(c, 24.0f + 7.6f * (float)s, 11 - up, 24.0f + 9.0f * (float)s, 6 - up, 1.6f, pad);
+	}
+	ball(c, 24, 17 - up, 10.5f, fur);
+	for (int i = -1; i <= 1; i++)
+		line(c, 24.0f + 4.0f * (float)i, 8 - up, 24.0f + 3.0f * (float)i, 12 - up, 1.0f, dark);
+	ball(c, 24, 21 - up, 4.5f, pale);
+	for (int s = -1; s <= 1; s += 2) {
+		ball(c, 24.0f + 4.3f * (float)s, 15 - up, 2.6f, 0xffd8e048u);
+		line(c, 24.0f + 4.3f * (float)s, 13.5f - up, 24.0f + 4.3f * (float)s, 16.5f - up, 0.9f, 0xff101010u);
+		line(c, 24.0f + 4.0f * (float)s, 21 - up, 24.0f + 14.0f * (float)s, 19 - up, 0.4f, pale);
+		line(c, 24.0f + 4.0f * (float)s, 22 - up, 24.0f + 14.0f * (float)s, 23 - up, 0.4f, pale);
+	}
+	ball(c, 24, 19.5f - up, 1.3f, pad);
+	line(c, 18, 27 - up, 30, 27 - up, 1.2f, 0xff2868c0u);
 }
 
 static uint32_t g_deco[CL_DECO_N][CL_DECO_W * CL_DECO_H];
@@ -433,7 +496,13 @@ static void art_make(void)
 	for (int p = 0; p < CL_CAT_N; p++)
 		for (int w = 0; w < CL_W_N; w++) {
 			const struct canvas c = { g_cat[p][w], CL_CAT_W, CL_CAT_H, CL_CAT_W };
-			cat_back(&c, p, w);
+			cat_back(&c, p, w, 0xffd88a3cu, 0xffa8602au);
+		}
+	for (int i = 0; i < 2; i++)
+		for (int step = 0; step < 3; step++) {
+			const struct canvas back = { g_pal[i][0][step], CL_CAT_W, CL_CAT_H, CL_CAT_W }, front = { g_pal[i][1][step], CL_CAT_W, CL_CAT_H, CL_CAT_W };
+			cat_back(&back, step, CL_W_POPGUN, k_pal_fur[i][0], k_pal_fur[i][1]);
+			cat_front(&front, step, k_pal_fur[i][0], k_pal_fur[i][1]);
 		}
 	for (int t = 0; t < CL_F_N; t++)
 		for (int i = 0; i < CL_ART_N; i++) {
@@ -489,6 +558,12 @@ const uint32_t *cl_cat_art(int pose, int weapon)
 {
 	pthread_once(&g_once, art_make);
 	return g_cat[pose >= 0 && pose < CL_CAT_N ? pose : 0][weapon >= 0 && weapon < CL_W_N ? weapon : 0];
+}
+
+const uint32_t *cl_pal_art(int which, bool front, int step)
+{
+	pthread_once(&g_once, art_make);
+	return g_pal[which & 1][front][step >= 0 && step < 3 ? step : 0];
 }
 
 const uint32_t *cl_item_art(int kind)
@@ -830,6 +905,38 @@ void cl_draw_gun(uint32_t *dst, int w, int h, int stride, int weapon, float bob,
 		bottle(&c, ox, oy, u, loading);
 	else if (weapon == CL_W_LASER) {
 		laser(&c, ox, oy, u);
+	} else if (weapon == CL_W_MINI) {
+		/* a big drum of a body that fills the paws, six barrels in a ring that turns as it fires (`loading` counts the shots), two clamps */
+		TUBE(0, -40, 104, 0, 46, 82, 0xff3a3e48u);
+		TUBE(0, 30, 90, 0, 52, 86, 0xff2a2e36u);
+		TUBE(0, 14, 58, 0, 24, 56, 0xffc89c3cu);
+		for (int pass = 0; pass < 2; pass++)            /* (the far barrels first) */
+			for (int i = 0; i < 6; i++) {
+				float a = 6.2832f * (float)i / 6.0f + 0.35f * (float)(loading % 3), sx = cosf(a) * 46.0f, sy = sinf(a) * 24.0f;
+				if ((sy > 0.0f) != !pass)
+					continue;
+				TUBE(sx, 46.0f + sy, 17, sx * 0.62f, 196.0f + sy * 0.62f, 11, pass ? 0xff6a707cu : 0xff464c58u);
+				ball(&c, X(sx * 0.62f), Y(leaned(196.0f + sy * 0.62f)), 8.0f * lean(196) * u, 0xff101216u);
+			}
+		TUBE(0, 104, 64, 0, 116, 62, 0xff2a2e36u);
+		TUBE(0, 160, 48, 0, 170, 46, 0xff2a2e36u);
+	} else if (weapon == CL_W_AUTO) {
+		/* a wooden stock, an iron body with its drum on the near side, a ribbed barrel */
+		TUBE(0, -40, 60, 0, 20, 46, WOOD);
+		TUBE(0, 14, 46, 0, 88, 34, IRON);
+		TUBE(0, 26, 52, 0, 46, 52, 0xff2a2e36u);
+		TUBE(0, 40, 26, 0, 58, 24, BRASS);
+		TUBE(0, 84, 19, 0, 160, 13, 0xff4a505cu);              /* a long iron barrel and its muzzle */
+		TUBE(0, 156, 18, 0, 166, 16, 0xff2a2e36u);
+		for (int i = 0; i < 4; i++)
+			TUBE(0, 98.0f + 11.0f * (float)i, 19, 0, 102.0f + 11.0f * (float)i, 19, 0xff30343cu);
+		/* the drum of corks, standing out on the left side */
+		ball(&c, X(-60), Y(leaned(94)), 44.0f * lean(94) * u, 0xff3a3e48u);
+		ball(&c, X(-60), Y(leaned(94)), 27.0f * lean(94) * u, 0xff5a606cu);
+		ball(&c, X(-60), Y(leaned(94)), 9.0f * lean(94) * u, 0xffc89c3cu);
+		for (int i = 0; i < 6; i++)                     /* the corks in it */
+			ball(&c, X(-60.0f + cosf((float)i) * 34.0f), Y(leaned(94.0f + sinf((float)i) * 34.0f)), 7.0f * lean(94) * u, 0xffb88a58u);
+		TUBE(-44, 90, 12, -20, 86, 12, 0xff2a2e36u);
 	} else {
 		TUBE(0, -40, 64, 0, 68, 40, WOOD);
 		barrel(&c, ox, oy, u, 0, 58, 34, 0, 160, 18, loading);

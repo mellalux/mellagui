@@ -16,7 +16,7 @@
 #include <stdbool.h>
 
 #define CL_EDGES 48             /* corners of one sector */
-#define CL_SECTORS 384
+#define CL_SECTORS 640
 #define CL_ITEMS 96
 #define CL_FOES 64
 #define CL_SHOTS 32
@@ -38,7 +38,8 @@ enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what 
 
 enum cl_tex { CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_DIRT, CL_TEX_PLANK, CL_TEX_BEAM, CL_TEX_COAL, CL_TEX_METAL, CL_TEX_RACK,
               CL_TEX_DOOR, CL_TEX_DOOR_BRASS, CL_TEX_DOOR_RED,
-              CL_TEX_GRASS, CL_TEX_COBBLE, CL_TEX_PLASTER, CL_TEX_LOGS, CL_TEX_FENCE, CL_TEX_SKY, CL_TEX_N };
+              CL_TEX_GRASS, CL_TEX_COBBLE, CL_TEX_PLASTER, CL_TEX_LOGS, CL_TEX_FENCE,
+              CL_TEX_BLANKET, CL_TEX_COVER, CL_TEX_LINEN, CL_TEX_BOOKS, CL_TEX_CABINET, CL_TEX_SKY, CL_TEX_N };
 
 enum cl_kind { CL_PLAIN, CL_DOOR, CL_LIFT, CL_EXIT };         /* EXIT: whoever steps in has won */
 enum cl_key { CL_KEY_NONE, CL_KEY_BRASS, CL_KEY_RED };
@@ -107,6 +108,7 @@ struct cl_burst {
 struct cl_sector {
 	float floor, ceil, light;       /* light 0 .. 1 */
 	int wall, floor_tex, ceil_tex;  /* CL_TEX_*; `wall` also covers the step and the lintel that lead INTO this sector */
+	int skin;                       /* furniture: CL_TEX_* + 1 of its sides (`wall` is then what stands behind it), else 0 */
 	int n;                          /* corners */
 	float x[CL_EDGES], y[CL_EDGES];
 	int next[CL_EDGES][CL_OVER];    /* the sectors beyond the edge from corner i to corner i+1 (one over another: storeys), ended by -1; none: a wall */

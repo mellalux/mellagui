@@ -125,6 +125,27 @@ static uint32_t texel(int t, int x, int y)                  /* y grows downwards
 			return rgb(46, 30, 18, k);
 		return rgb(128, 84, 46, k + sinf((float)y * 0.16f + noise(x, y, 8, 37) * 6.0f) * 0.07f);
 	}
+	case CL_TEX_BLANKET:                                    /* red wool with a pale stripe */
+		return rgb(y % 32 < 4 ? 214 : 158, y % 32 < 4 ? 180 : 44, y % 32 < 4 ? 140 : 42, k);
+	case CL_TEX_COVER:                                      /* green cloth, stitched */
+		return rgb(58, 104, 82, k + (x % 24 == 0 ? -0.3f : 0.0f) + grain * 0.2f);
+	case CL_TEX_LINEN:
+		return rgb(216, 212, 200, 1.0f + grain * 0.08f + blot * 0.12f);
+	case CL_TEX_BOOKS: {                                    /* three shelves a metre, spines of many colours */
+		if (y % 24 < 3 || x % 64 < 2)
+			return rgb(70, 46, 28, k);
+		int b = x / 5;
+		uint32_t h = hash(b, y / 24, 61);
+		if (x % 5 == 0 || y % 24 < 4 + (int)(h & 3))
+			return rgb(34, 22, 14, 1.0f);
+		return rgb(70 + (float)(h >> 3 & 127), 50 + (float)(h >> 10 & 63), 40 + (float)(h >> 16 & 95), 1.0f + grain * 0.1f);
+	}
+	case CL_TEX_CABINET: {                                  /* panelled doors with brass knobs */
+		int px = x % 32, py = y % 64;
+		if (px >= 25 && px < 29 && py >= 30 && py < 34)
+			return rgb(206, 170, 80, 1.0f);
+		return rgb(112, 70, 40, k + (px < 2 || py < 2 ? -0.45f : px == 5 || px == 22 || py == 5 || py == 58 ? -0.2f : 0.0f));
+	}
 	case CL_TEX_GRASS:
 		return rgb(72 + fine * 40, 122 + blot * 30, 48, k + ((hash(x, y, 51) & 31) == 0 ? 0.3f : 0.0f));
 	case CL_TEX_COBBLE: {
@@ -341,7 +362,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		const struct cl_sector *o = &f->m->s[list[i]];
 		int y = row(f->horizon - (fminf(top_of(o), top_of(s)) - f->z) * p, done, g);
 		int under = row(f->horizon - (fmaxf(o->floor, s->floor) - f->z) * p, y, g);
-		upright(f, col, done, y, t, along, o->wall, o->light * contrast, 0, fog);
+		upright(f, col, done, y, t, along, o->skin ? o->skin - 1 : o->wall, o->light * contrast, 0, fog);
 		bool shut = false;
 		if (o->kind == CL_DOOR && s->kind != CL_DOOR) {
 			/* two leaves that slide apart, from the middle to the sides */
@@ -368,7 +389,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		done = under;
 	}
 	const struct cl_sector *o = &f->m->s[list[n - 1]];
-	upright(f, col, done, g, t, along, o->wall, o->light * contrast, o->kind == CL_LIFT ? o->floor : 0, fog);
+	upright(f, col, done, g, t, along, o->skin ? o->skin - 1 : o->wall, o->light * contrast, o->kind == CL_LIFT ? o->floor : 0, fog);
 }
 
 static void column(const struct frame *f, int col)

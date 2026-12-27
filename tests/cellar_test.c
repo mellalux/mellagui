@@ -18,13 +18,29 @@ static int g_checks, g_failed;
 
 #define CHECK(c, ...) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
+/* a sector that stands beside `s` (not wholly over or under it) and has the point in its plan, or -1 */
+static int beside_at(const struct cl_map *m, const struct cl_sector *s, float x, float y)
+{
+	for (int i = 0; i < m->n; i++) {
+		const struct cl_sector *o = &m->s[i];
+		bool inside = o != s && s->floor < (o->kind == CL_DOOR ? o->high : o->ceil) && o->floor < (s->kind == CL_DOOR ? s->high : s->ceil);
+		for (int k = 0; inside && k < o->n; k++) {
+			int l = (k + 1) % o->n;
+			inside = o->turn * ((o->x[l] - o->x[k]) * (y - o->y[k]) - (o->y[l] - o->y[k]) * (x - o->x[k])) >= 0.0f;
+		}
+		if (inside)
+			return i;
+	}
+	return -1;
+}
+
 static void check_map(const struct cl_map *m)
 {
 	CHECK(m->n >= 3, "the level has %d sectors", m->n);
 	for (int i = 0; i < m->n; i++) {
 		const struct cl_sector *s = &m->s[i];
 		CHECK(s->n >= 3, "sector %d has %d corners", i, s->n);
-		CHECK((s->kind == CL_DOOR ? s->high : s->ceil) - s->floor >= CL_HEIGHT, "sector %d is too low for the cat", i);
+		CHECK(s->skin || (s->kind == CL_DOOR ? s->high : s->ceil) - s->floor >= CL_HEIGHT, "sector %d is too low for the cat", i);
 		for (int k = 0; k < s->n; k++) {
 			int l = (k + 1) % s->n;
 			float ex = s->x[l] - s->x[k], ey = s->y[l] - s->y[k], len = hypotf(ex, ey);
@@ -32,7 +48,7 @@ static void check_map(const struct cl_map *m)
 			/* just outside the middle of an edge: the portal's other sector, or rock */
 			float x = (s->x[k] + s->x[l]) * 0.5f + s->turn * ey / len * 0.02f;
 			float y = (s->y[k] + s->y[l]) * 0.5f - s->turn * ex / len * 0.02f;
-			int at = cl_sector_at(m, x, y);
+			int at = beside_at(m, s, x, y);
 			if (s->next[k][0] < 0)
 				CHECK(at < 0, "sector %d edge %d: %d is beyond it, and no portal", i, k, at);
 			else {
@@ -986,35 +1002,72 @@ static void check_tower(void)
 	w.foes = 0;
 	struct cl_player p;
 	cl_player_start(&w, &p);
+	int furniture = 0;
+	for (int i = 0; i < w.n; i++)
+		furniture += w.s[i].skin != 0;
+	CHECK(w.n < CL_SECTORS - 16 && furniture > 60, "%d sectors, %d of furniture", w.n, furniture);
+	static struct cl_map all;
+	cl_map_load(&all, 4, CL_TIGER);
+	for (int i = 0; i < all.items; i++)
+		CHECK(!all.s[cl_sector_z(&all, all.item[i].x, all.item[i].y, all.item[i].z)].skin, "item %d is on the furniture", i);
+	for (int i = 0; i < all.foes; i++)
+		CHECK(!all.s[all.foe[i].sector].skin, "enemy %d is on the furniture", i);
 	CHECK(p.z == 12.0f, "not on the fifth floor: %.2f", p.z);
 #define TO(tx, ty, what) CHECK(walk_use(&w, &p, tx, ty, 10), what ": at %.2f %.2f %.2f", p.x, p.y, p.z)
-	TO(17, 13.75f, "floor 5, the door");
-	TO(19, 13.75f, "floor 5, through");
-	TO(24.7f, 16, "floor 5, to the stairs");
-	TO(24.7f, 18.95f, "floor 5, the head of the stairs");
-	TO(19.3f, 18.95f, "down to floor 4");
+	TO(17.0f, 13.75f, "floor 5");
+	TO(19.0f, 13.75f, "floor 5");
+	TO(23.6f, 13.75f, "floor 5");
+	TO(23.6f, 17.0f, "floor 5");
+	TO(24.7f, 17.0f, "floor 5");
+	TO(24.7f, 18.95f, "floor 5");
+	TO(19.3f, 18.95f, "floor 5");
 	CHECK(fabsf(p.z - 9) < 0.05f, "floor 4: %.2f", p.z);
-	TO(19, 13.75f, "floor 4, the door");
-	TO(17, 13.75f, "floor 4, through");
-	TO(16.8f, 8.95f, "floor 4, the head of the stairs");
-	TO(11.2f, 8.95f, "down to floor 3");
+	TO(19.3f, 17.0f, "floor 4");
+	TO(23.6f, 17.0f, "floor 4");
+	TO(23.6f, 13.75f, "floor 4");
+	TO(19.0f, 13.75f, "floor 4");
+	TO(17.0f, 13.75f, "floor 4");
+	TO(14.0f, 13.75f, "floor 4");
+	TO(14.0f, 11.0f, "floor 4");
+	TO(16.8f, 10.5f, "floor 4");
+	TO(16.8f, 8.95f, "floor 4");
+	TO(11.2f, 8.95f, "floor 4");
 	CHECK(fabsf(p.z - 6) < 0.05f, "floor 3: %.2f", p.z);
-	TO(17, 13.75f, "floor 3, the door");
-	TO(19, 13.75f, "floor 3, through");
-	TO(24.5f, 9.2f, "floor 3, the key");
+	TO(11.2f, 10.5f, "floor 3");
+	TO(14.0f, 10.5f, "floor 3");
+	TO(14.0f, 13.75f, "floor 3");
+	TO(17.0f, 13.75f, "floor 3");
+	TO(19.0f, 13.75f, "floor 3");
+	TO(22.0f, 13.75f, "floor 3");
+	TO(22.0f, 11.0f, "floor 3");
+	TO(24.5f, 9.2f, "floor 3");
 	CHECK(p.keys & 1u << CL_KEY_BRASS, "no key");
-	TO(24.7f, 18.95f, "floor 3, the head of the stairs");
-	TO(19.3f, 18.95f, "down to floor 2");
-	TO(19, 13.75f, "floor 2, the door");
-	TO(17, 13.75f, "floor 2, through");
-	TO(16.8f, 8.95f, "floor 2, the head of the stairs");
-	TO(11.2f, 8.95f, "down to the ground");
+	TO(22.0f, 11.0f, "floor 3 to the ground");
+	TO(22.0f, 13.75f, "floor 3 to the ground");
+	TO(23.6f, 13.75f, "floor 3 to the ground");
+	TO(23.6f, 17.0f, "floor 3 to the ground");
+	TO(24.7f, 17.0f, "floor 3 to the ground");
+	TO(24.7f, 18.95f, "floor 3 to the ground");
+	TO(19.3f, 18.95f, "floor 3 to the ground");
+	TO(19.3f, 17.0f, "floor 3 to the ground");
+	TO(23.6f, 17.0f, "floor 3 to the ground");
+	TO(23.6f, 13.75f, "floor 3 to the ground");
+	TO(19.0f, 13.75f, "floor 3 to the ground");
+	TO(17.0f, 13.75f, "floor 3 to the ground");
+	TO(14.0f, 13.75f, "floor 3 to the ground");
+	TO(14.0f, 11.0f, "floor 3 to the ground");
+	TO(16.8f, 10.5f, "floor 3 to the ground");
+	TO(16.8f, 8.95f, "floor 3 to the ground");
+	TO(11.2f, 8.95f, "floor 3 to the ground");
 	CHECK(fabsf(p.z) < 0.05f, "ground: %.2f", p.z);
-	TO(17, 13.75f, "the ground floor's door");
-	TO(19, 13.75f, "through");
-	TO(25, 13.75f, "the front door");
-	TO(27, 13.75f, "out of doors");
-	TO(39, 13.75f, "the gate");
+	TO(11.2f, 10.5f, "the ground floor");
+	TO(14.0f, 10.5f, "the ground floor");
+	TO(14.0f, 13.75f, "the ground floor");
+	TO(17.0f, 13.75f, "the ground floor");
+	TO(19.0f, 13.75f, "the ground floor");
+	TO(25.0f, 13.75f, "the ground floor");
+	TO(27.0f, 13.75f, "the ground floor");
+	TO(39.0f, 13.75f, "the ground floor");
 	walk_use(&w, &p, 41.5f, 13.75f, 10);
 	cl_world_step(&w, &p, 0.02f);
 	CHECK(p.won, "not out: %.2f %.2f", p.x, p.y);

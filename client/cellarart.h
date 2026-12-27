@@ -21,8 +21,11 @@ const uint32_t *cl_item_art(int kind);                  /* CL_IT_* (not the key:
 const uint32_t *cl_shot_art(int kind);                  /* CL_SHOT_*: it fills the whole picture */
 const uint32_t *cl_burst_art(void);
 
-/* The weapon at the bottom of a w x h picture. bob / bob_k: the cat's gait; kick 1 .. 0 after a shot; `loading`: nothing in the muzzle. */
+/* The weapon at the bottom of a w x h picture. bob / bob_k: the cat's gait; kick 1 .. 0 after a shot (claws: negative = the left paw strikes); `loading`: nothing in the muzzle. */
 void cl_draw_gun(uint32_t *dst, int w, int h, int stride, int weapon, float bob, float bob_k, float kick, int loading);
+
+/* the laser's light from (x0, y0) to (x1, y1) over the picture; u: a 600th of its height */
+void cl_draw_beam(uint32_t *dst, int w, int h, int stride, float x0, float y0, float x1, float y1, float u);
 
 /* The cat from behind, for the third person view: CL_CAT_W x CL_CAT_H, standing on its bottom row, its weapon in the right paw. */
 #define CL_CAT_W 48
@@ -31,7 +34,7 @@ enum cl_cat { CL_CAT_STAND, CL_CAT_WALK, CL_CAT_WALK2, CL_CAT_JUMP, CL_CAT_ACT, 
 const uint32_t *cl_cat_art(int pose, int weapon);       /* CL_CAT_*, CL_W_* */
 
 /* The level editor's icons. CL_IC_ITEM + CL_IT_* (not the key) and CL_IC_FOE + CL_F_* are the game's own pictures. */
-enum cl_icon { CL_IC_SELECT, CL_IC_ROOM, CL_IC_DOOR, CL_IC_THING, CL_IC_ENEMY, CL_IC_START, CL_IC_ERASE, CL_IC_NEW, CL_IC_PREV, CL_IC_NEXT, CL_IC_SAVE,
+enum cl_icon { CL_IC_SELECT, CL_IC_ROOM, CL_IC_DOOR, CL_IC_LIFT, CL_IC_STAIRS, CL_IC_THING, CL_IC_ENEMY, CL_IC_START, CL_IC_ERASE, CL_IC_NEW, CL_IC_PREV, CL_IC_NEXT, CL_IC_SAVE,
 	CL_IC_UNDO, CL_IC_REDO, CL_IC_PLAY, CL_IC_BACK, CL_IC_NAME, CL_IC_DELETE, CL_IC_ITEM = 32, CL_IC_FOE = 64 };
 /* size x size pixels, opaque, on `bg` */
 void cl_editor_icon(uint32_t *px, int size, int icon, uint32_t bg, uint32_t ink);

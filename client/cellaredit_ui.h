@@ -28,9 +28,11 @@ struct ced {
 	int tool, sel;                  /* sel: a room, -1 */
 	int thing, key, foe, from;      /* what the Thing and the Enemy tools put down */
 	float vx, vy, zoom;             /* the metre at the canvas's top left, pixels a metre */
+	float far_zoom;                 /* as far out as it goes */
 	int drag, drag_index, edge;
 	double px, py;
 	float ax, ay, bx, by;           /* the drag: where it began and is, in metres */
+	float rx, ry;                   /* where it began, not snapped */
 	struct cl_design before;        /* as it was when the drag began */
 	struct cl_design *undo[CED_UNDO], *redo[CED_UNDO];
 	int undos, redos;

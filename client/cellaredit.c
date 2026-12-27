@@ -58,8 +58,8 @@ static bool in_room(const struct cl_room *r, float x, float y)
 /* which side of the line a-b the point c is on: -1, 0 (on it), 1 */
 static int side(float ax, float ay, float bx, float by, float cx, float cy)
 {
-	float v = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-	return v > 1e-3f ? 1 : v < -1e-3f ? -1 : 0;
+	float v = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), far = 1e-3f * hypotf(bx - ax, by - ay);     /* (how far off the line) */
+	return v > far ? 1 : v < -far ? -1 : 0;
 }
 
 /* do a-b and c-d cross at a point inside both? */
@@ -140,6 +140,207 @@ bool ce_overlaps(const struct cl_design *d, const struct cl_room *r, int but)
 			return true;
 	}
 	return false;
+}
+
+void ce_centre(struct cl_design *d)
+{
+	float x0 = CE_FAR, y0 = CE_FAR, x1 = 0, y1 = 0;
+	for (int i = 0; i < d->rooms; i++) {
+		float a, b, c, e;
+		ce_bounds(&d->room[i], &a, &b, &c, &e);
+		x0 = fminf(x0, a);
+		y0 = fminf(y0, b);
+		x1 = fmaxf(x1, c);
+		y1 = fmaxf(y1, e);
+	}
+	if (x1 <= x0)
+		return;
+	float dx = roundf((CE_FAR - x0 - x1) * 0.5f), dy = roundf((CE_FAR - y0 - y1) * 0.5f);
+	for (int i = 0; i < d->rooms; i++)
+		for (int k = 0; k < d->room[i].n; k++) {
+			d->room[i].x[k] += dx;
+			d->room[i].y[k] += dy;
+		}
+	for (int i = 0; i < d->items; i++) {
+		d->item[i].x += dx;
+		d->item[i].y += dy;
+	}
+	for (int i = 0; i < d->foes; i++) {
+		d->foe[i].x += dx;
+		d->foe[i].y += dy;
+	}
+	d->start_x += dx;
+	d->start_y += dy;
+}
+
+/* where the ray from (px, py) along (nx, ny) meets the line through (ax, ay)-(bx, by): how far along the ray, and where on the wall (0 .. 1) */
+static bool ray_hit(float px, float py, float nx, float ny, float ax, float ay, float bx, float by, float *far, float *at)
+{
+	float ex = bx - ax, ey = by - ay, den = nx * ey - ny * ex;
+	if (fabsf(den) < 1e-6f)
+		return false;
+	*far = ((ax - px) * ey - (ay - py) * ex) / den;
+	*at = ((ax - px) * ny - (ay - py) * nx) / den;
+	return true;
+}
+
+#define DOOR_GAP 8.0f           /* the other wall is looked for this far */
+#define DOOR_W 1.5f             /* a door that was not dragged along the wall */
+
+int ce_slant_door(const struct cl_design *d, float ax, float ay, float bx, float by, float reach, struct cl_room *out, const char **why)
+{
+	/* the slanted wall nearest to where the drag began */
+	float near = reach;
+	int wall = -1, k0 = 0;
+	for (int i = 0; i < d->rooms; i++) {
+		const struct cl_room *r = &d->room[i];
+		for (int k = 0; k < r->n && r->kind != CL_DOOR; k++) {
+			int l = (k + 1) % r->n;
+			float ex = r->x[l] - r->x[k], ey = r->y[l] - r->y[k];
+			if (fabsf(ex) < 0.01f || fabsf(ey) < 0.01f)
+				continue;
+			float t = ((ax - r->x[k]) * ex + (ay - r->y[k]) * ey) / (ex * ex + ey * ey);
+			t = t < 0 ? 0 : t > 1 ? 1 : t;
+			float h = hypotf(r->x[k] + ex * t - ax, r->y[k] + ey * t - ay);
+			if (h < near) {
+				near = h;
+				wall = i;
+				k0 = k;
+			}
+		}
+	}
+	if (wall < 0)
+		return 0;
+	const struct cl_room *a = &d->room[wall];
+	int k1 = (k0 + 1) % a->n;
+	float wx = a->x[k0], wy = a->y[k0], ux = a->x[k1] - wx, uy = a->y[k1] - wy, len = hypotf(ux, uy);
+	ux /= len;
+	uy /= len;
+	float turn = area(a) > 0 ? 1.0f : -1.0f, nx = turn * uy, ny = -turn * ux;       /* (out of the room) */
+	/* how much of the wall: as dragged along it, else a door's width round where it began */
+	float s0 = (ax - wx) * ux + (ay - wy) * uy, s1 = (bx - wx) * ux + (by - wy) * uy;
+	if (fabsf(s1 - s0) < 1.0f) {
+		s0 -= DOOR_W * 0.5f;
+		s1 = s0 + DOOR_W;
+	} else if (s1 < s0) {
+		float t = s0;
+		s0 = s1;
+		s1 = t;
+	}
+	float wide = s1 - s0;
+	if (len < 1.0f) {
+		*why = "That wall is too short for a door.";
+		return -1;
+	}
+	wide = wide > len ? len : wide;
+	s0 = s0 < 0 ? 0 : s0 > len - wide ? len - wide : s0;
+	s1 = s0 + wide;
+	/* the wall across the gap: the first one met straight out from the middle of the door */
+	float mx = wx + ux * (s0 + s1) * 0.5f, my = wy + uy * (s0 + s1) * 0.5f, gap = DOOR_GAP;
+	int other = -1, q0 = 0;
+	for (int i = 0; i < d->rooms; i++) {
+		const struct cl_room *r = &d->room[i];
+		for (int k = 0; k < r->n; k++) {
+			int l = (k + 1) % r->n;
+			float far, at;
+			if ((i == wall && k == k0) || !ray_hit(mx, my, nx, ny, r->x[k], r->y[k], r->x[l], r->y[l], &far, &at) || at < 0 || at > 1 || far < -0.01f ||
+			    far >= gap)
+				continue;
+			gap = far;
+			other = i;
+			q0 = k;
+		}
+	}
+	if (other >= 0 && gap < 0.05f) {
+		*why = "The rooms touch there: a door needs a gap between them.";
+		return -1;
+	}
+	struct cl_room r = { .floor = a->floor, .height = 2.0f, .light = a->light, .style = CL_ST_STONE, .kind = CL_DOOR, .n = 4 };
+	r.x[0] = wx + ux * s0, r.y[0] = wy + uy * s0, r.x[1] = wx + ux * s1, r.y[1] = wy + uy * s1;
+	if (other >= 0) {                               /* from wall to wall */
+		const struct cl_room *o = &d->room[other];
+		int q1 = (q0 + 1) % o->n;
+		for (int end = 0; end < 2; end++) {
+			float far, at;
+			if (!ray_hit(r.x[end], r.y[end], nx, ny, o->x[q0], o->y[q0], o->x[q1], o->y[q1], &far, &at) || at < -0.001f || at > 1.001f || far < 0.01f) {
+				*why = "The other wall ends there: drag nearer its middle.";
+				return -1;
+			}
+			int c = end ? 2 : 3;
+			r.x[c] = r.x[end] + nx * far;
+			r.y[c] = r.y[end] + ny * far;
+		}
+	} else {                                        /* nothing across: as deep as it was dragged */
+		float deep = (bx - ax) * nx + (by - ay) * ny;
+		deep = deep < 0.5f ? 0.5f : deep;
+		r.x[2] = r.x[1] + nx * deep, r.y[2] = r.y[1] + ny * deep;
+		r.x[3] = r.x[0] + nx * deep, r.y[3] = r.y[0] + ny * deep;
+	}
+	for (int k = 0; k < 4; k++)
+		if (r.x[k] < CE_GRID || r.y[k] < CE_GRID || r.x[k] > CE_FAR || r.y[k] > CE_FAR) {
+			*why = "The door would reach over the edge of the plan.";
+			return -1;
+		}
+	if (ce_room_bad(&r) || ce_overlaps(d, &r, -1)) {
+		*why = "No room for a door there: rooms would lie on each other.";
+		return -1;
+	}
+	*out = r;
+	return 1;
+}
+
+int ce_stairs(struct cl_design *d, float ax, float ay, float bx, float by, const char **why)
+{
+	bool along_x = fabsf(bx - ax) >= fabsf(by - ay);
+	float from = along_x ? ax : ay, to = along_x ? bx : by, dir = to < from ? -1.0f : 1.0f;
+	float c0 = fminf(along_x ? ay : ax, along_x ? by : bx), c1 = fmaxf(along_x ? ay : ax, along_x ? by : bx), mid = (c0 + c1) * 0.5f;
+	int cells = (int)lroundf(fabsf(to - from) / CE_GRID);
+	if (cells < 2 || c1 - c0 < 2 * CE_GRID - 0.01f) {          /* (the cat does not fit a 0.5 m flight) */
+		*why = "Drag from the bottom to the top: at least 1 m long and 1 m wide.";
+		return 0;
+	}
+	struct cl_room all = { 0 };
+	if (along_x)
+		ce_rect(&all, fminf(from, to), c0, fmaxf(from, to), c1);
+	else
+		ce_rect(&all, c0, fminf(from, to), c1, fmaxf(from, to));
+	if (ce_overlaps(d, &all, -1)) {
+		*why = "Rooms may touch, not lie on each other.";
+		return 0;
+	}
+	float back = from - dir * 0.25f, ahead = to + dir * 0.25f;
+	int low = ce_room_at(d, along_x ? back : mid, along_x ? mid : back), high = ce_room_at(d, along_x ? ahead : mid, along_x ? mid : ahead);
+	float base = low >= 0 ? d->room[low].floor : 0.0f, rise = 0.3f;
+	float diff = high >= 0 ? d->room[high].floor - base : 0.0f;
+	int n;
+	if (fabsf(diff) > CL_STEP) {                    /* between two levels: even steps */
+		n = (int)ceilf(fabsf(diff) / 0.3f - 0.01f) - 1;
+		n = n > cells ? cells : n;
+		rise = diff / (float)(n + 1);
+		if (fabsf(rise) > CL_STEP) {
+			*why = "Too short for that height: drag it longer.";
+			return 0;
+		}
+	} else {
+		int most = (int)floorf((2.4f - base) / rise + 0.01f);      /* (the highest floor there is) */
+		n = cells > 8 ? 8 : cells;
+		n = n > most ? most : n;
+	}
+	if (n < 1 || d->rooms + n > CL_SECTORS) {
+		*why = n < 1 ? "No higher than this: start lower." : "No more rooms.";
+		return 0;
+	}
+	for (int i = 0; i < n; i++) {
+		float a = from + dir * CE_GRID * (float)(cells * i / n), b = from + dir * CE_GRID * (float)(cells * (i + 1) / n);
+		struct cl_room r = { .height = 2.5f, .light = low >= 0 ? d->room[low].light : 0.7f, .style = CL_ST_STONE };
+		r.floor = roundf((base + rise * (float)(i + 1)) * 10.0f) / 10.0f;
+		if (along_x)
+			ce_rect(&r, fminf(a, b), c0, fmaxf(a, b), c1);
+		else
+			ce_rect(&r, c0, fminf(a, b), c1, fmaxf(a, b));
+		d->room[d->rooms++] = r;
+	}
+	return n;
 }
 
 void ce_room_delete(struct cl_design *d, int i)
@@ -278,23 +479,23 @@ int ce_print(const struct cl_design *d, char *out, size_t n)
 	PUT("cellar-level 1\n");
 	if (d->name[0])
 		PUT("name %s\n", d->name);
-	PUT("start %g %g %g\n", (double)d->start_x, (double)d->start_y, (double)d->start_yaw);
+	PUT("start %.9g %.9g %.9g\n", (double)d->start_x, (double)d->start_y, (double)d->start_yaw);
 	for (int i = 0; i < d->rooms; i++) {
 		const struct cl_room *r = &d->room[i];
 		if (r->n == 4 && r->x[0] == r->x[3] && r->x[1] == r->x[2] && r->y[0] == r->y[1] && r->y[2] == r->y[3] && r->x[1] > r->x[0] && r->y[2] > r->y[0]) {
-			PUT("room %g %g %g %g %g %g %g %g %d %d %d\n", (double)r->x[0], (double)r->y[0], (double)r->x[2], (double)r->y[2], (double)r->floor,
+			PUT("room %.9g %.9g %.9g %.9g %.9g %.9g %.9g %.9g %d %d %d\n", (double)r->x[0], (double)r->y[0], (double)r->x[2], (double)r->y[2], (double)r->floor,
 			    (double)r->height, (double)r->top, (double)r->light, r->style, r->kind, r->key);
 			continue;
 		}
-		PUT("poly %g %g %g %g %d %d %d %d", (double)r->floor, (double)r->height, (double)r->top, (double)r->light, r->style, r->kind, r->key, r->n);
+		PUT("poly %.9g %.9g %.9g %.9g %d %d %d %d", (double)r->floor, (double)r->height, (double)r->top, (double)r->light, r->style, r->kind, r->key, r->n);
 		for (int k = 0; k < r->n; k++)
-			PUT(" %g %g", (double)r->x[k], (double)r->y[k]);
+			PUT(" %.9g %.9g", (double)r->x[k], (double)r->y[k]);
 		PUT("\n");
 	}
 	for (int i = 0; i < d->items; i++)
-		PUT("item %g %g %d %d\n", (double)d->item[i].x, (double)d->item[i].y, d->item[i].kind, d->item[i].key);
+		PUT("item %.9g %.9g %d %d\n", (double)d->item[i].x, (double)d->item[i].y, d->item[i].kind, d->item[i].key);
 	for (int i = 0; i < d->foes; i++)
-		PUT("foe %g %g %d %d\n", (double)d->foe[i].x, (double)d->foe[i].y, d->foe[i].type, d->foe[i].from);
+		PUT("foe %.9g %.9g %d %d\n", (double)d->foe[i].x, (double)d->foe[i].y, d->foe[i].type, d->foe[i].from);
 #undef PUT
 	return (int)at;
 }

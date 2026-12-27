@@ -262,15 +262,23 @@ static void check_fight(void)
 		cl_world_step(&w, &p, 0.02f);
 	}
 	CHECK(w.foe[0].state == CL_M_BROKEN, "the claws did nothing, hp %d", w.foe[0].hp);
-	/* the double popgun at close range takes a mouse at once */
+	/* the laser hits at once, takes no corks, and its battery fills again */
 	one_foe(&w, &p, CL_F_MOUSE, 5.5f, 2, 7, 2);
-	p.owned |= 1u << CL_W_DOUBLE;
-	cl_select(&p, CL_W_DOUBLE);
+	p.owned |= 1u << CL_W_LASER;
+	cl_select(&p, CL_W_LASER);
+	p.reload = 0;
+	CHECK(cl_fire(&w, &p) && w.foe[0].hp == cl_foe_kinds[CL_F_MOUSE].hp - 1 && p.charge == CL_CHARGE_MAX - CL_CHARGE_SHOT, "hp %d, charge %.0f", w.foe[0].hp, (double)p.charge);
 	for (int i = 0; i < 30 && w.foe[0].state != CL_M_BROKEN; i++) {
 		cl_fire(&w, &p);
 		cl_world_step(&w, &p, 0.02f);
 	}
-	CHECK(w.foe[0].state == CL_M_BROKEN && p.corks == CL_CORKS_START - 2, "hp %d, corks %d", w.foe[0].hp, p.corks);
+	CHECK(w.foe[0].state == CL_M_BROKEN && p.corks == CL_CORKS_START, "hp %d, corks %d", w.foe[0].hp, p.corks);
+	p.charge = 0;
+	p.reload = 0;
+	CHECK(!cl_fire(&w, &p), "a shot with an empty battery");
+	for (int i = 0; i < 100; i++)
+		cl_world_step(&w, &p, 0.02f), cl_player_step(&w, &p, &(struct cl_input){ 0 }, 0.02f);
+	CHECK(p.charge > 2 * CL_CHARGE_SHOT, "the battery stays empty: %.0f", (double)p.charge);
 	/* the champagne takes a rat and the mouse beside it; going off in the cat's face hurts the cat */
 	one_foe(&w, &p, CL_F_RAT, 5.5f, 2, 10, 2);
 	w.foes = 2;
@@ -313,9 +321,9 @@ static void check_fight(void)
 	p.health = 95;
 	ev = cl_world_step(&w, &p, 0.02f);
 	CHECK(ev == CL_EV_CHEESE && w.item[0].taken && p.health == CL_HEALTH, "health %d", p.health);
-	w.item[0] = (struct cl_item){ .x = p.x, .y = p.y, .kind = CL_IT_DOUBLE };
+	w.item[0] = (struct cl_item){ .x = p.x, .y = p.y, .kind = CL_IT_LASER };
 	ev = cl_world_step(&w, &p, 0.02f);
-	CHECK(ev == CL_EV_DOUBLE && p.weapon == CL_W_DOUBLE && p.corks > CL_CORKS_START, "weapon %d", p.weapon);
+	CHECK(ev == CL_EV_LASER && p.weapon == CL_W_LASER && p.charge == CL_CHARGE_MAX, "weapon %d", p.weapon);
 	/* round a corner: it finds its way to a cat it no longer sees */
 	one_foe(&w, &p, CL_F_MOUSE, 5.5f, 5, 10, 5);
 	CHECK(w.foe[0].sector >= 0 && !cl_sees(&w, w.foe[0].sector, 10, 5, 0.3f, 5.5f, 5, CL_EYE), "the pillar is not between them");
@@ -515,6 +523,66 @@ static void check_editor(void)
 	CHECK(ce_check(&d, &room), "no way out and no complaint");
 	ce_room_delete(&d, 0);
 	CHECK(d.rooms == 2 && !d.items && !d.foes, "%d rooms, %d things, %d enemies", d.rooms, d.items, d.foes);
+	/* stairs: walked up from the room behind them; to a higher room they lead evenly; refused on a room */
+	ce_new(&d);
+	const char *why = NULL;
+	int steps = ce_stairs(&d, 2, 3, 0.5f, 4, &why);
+	CHECK(steps == 3 && d.room[d.rooms - 1].floor > 0.85f && d.room[d.rooms - 1].floor < 0.95f, "%d steps: %s", steps, why ? why : "");
+	CHECK(!ce_check(&d, &room) && ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err), "with stairs: %s", ce_check(&d, &room));
+	cl_map_design(&w, &d, CL_CAT);
+	check_map(&w);
+	w.foes = 0;
+	cl_player_enter(&w, &p, NULL);
+	GO(2.2f, 3.5f);
+	GO(0.8f, 3.5f);
+	CHECK(p.z > 0.8f, "not up the stairs: %.2f", (double)p.z);
+	CHECK(!ce_stairs(&d, 3, 3, 6, 4, &why) && why, "stairs on a room");
+	ce_new(&d);
+	d.room[d.rooms] = (struct cl_room){ .floor = 1.2f, .height = 2.5f, .light = 0.7f, .n = 4, .x = { 2, 8, 8, 2 }, .y = { 9, 9, 12, 12 } };
+	d.rooms++;
+	steps = ce_stairs(&d, 3, 7, 4, 9, &why);
+	CHECK(steps == 3 && d.room[d.rooms - 3].floor < d.room[d.rooms - 1].floor && d.room[d.rooms - 1].floor < 1.0f, "%d steps to 1.2: %s", steps, why ? why : "");
+
+	/* a slanted door: dragged along a 45 degree wall and across it; it fits, keeps in the file, opens and is walked through */
+	d = (struct cl_design){ .rooms = 2, .start_x = 11, .start_y = 11 };
+	d.room[0] = (struct cl_room){ .height = 2.5f, .light = 0.8f, .n = 4, .x = { 10, 15, 11, 10 }, .y = { 10, 10, 14, 14 } };
+	d.room[1] = (struct cl_room){ .height = 2.5f, .light = 0.8f, .kind = CL_EXIT, .n = 4, .x = { 15.5f, 17, 13, 11.5f }, .y = { 10.5f, 12, 16, 14.5f } };
+	struct cl_room door;
+	CHECK(ce_slant_door(&d, 10, 12, 10.5f, 13, 0.2f, &door, &why) == 0, "a straight wall taken for a slanted one");
+	CHECK(ce_slant_door(&d, 13, 12, 13, 12, 0.2f, &door, &why) == 1 && fabsf(hypotf(door.x[1] - door.x[0], door.y[1] - door.y[0]) - 1.5f) < 0.01f,
+	      "a click makes no door: %s", why);
+	/* walls at odd angles that are not quite parallel, long ones: from wall to wall all the same, and the file keeps it fitting */
+	static struct cl_design o;
+	o = (struct cl_design){ .rooms = 2, .start_x = 55, .start_y = 80 };
+	o.room[0] = (struct cl_room){ .height = 2.5f, .light = 0.7f, .n = 4, .x = { 44.5f, 61, 75.5f, 61 }, .y = { 70, 70, 86.5f, 86.5f } };
+	o.room[1] = (struct cl_room){ .height = 2.5f, .light = 0.7f, .kind = CL_EXIT, .n = 4, .x = { 62.5f, 62.5f, 90, 76 }, .y = { 71, 56.5f, 56.5f, 86.5f } };
+	CHECK(ce_slant_door(&o, 68.3f, 78.3f, 69.5f, 77.6f, 0.3f, &door, &why) == 1, "between odd walls: %s", why);
+	o.room[o.rooms++] = door;
+	CHECK(ce_print(&o, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err), "odd door, there and back: %s", err);
+	cl_map_design(&w, &e, CL_CAT);
+	int portals = 0;
+	for (int k = 0; k < w.s[2].n; k++)
+		portals += w.s[2].next[k] >= 0;
+	CHECK(portals == 2, "the odd door joins %d rooms", portals);
+	CHECK(ce_slant_door(&d, 14.5f, 10.5f, 12.5f, 13.5f, 0.2f, &door, &why) == 1, "no slanted door: %s", why);
+	d.room[d.rooms++] = door;
+	CHECK(!ce_check(&d, &room) && ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err), "slanted door: %s", ce_check(&d, &room));
+	cl_map_design(&w, &d, CL_CAT);
+	w.foes = 0;
+	cl_player_enter(&w, &p, NULL);
+	CHECK(!go(&w, &p, 14, 14) , "through the closed slanted door");
+	CHECK(use_at(&w, &p, 14, 14) == CL_USE_DOOR, "the slanted door does not open");
+	GO(14, 14);
+	CHECK(p.won, "not through the slanted door");
+
+	/* moved to the middle: the same plan, room on every side */
+	ce_new(&d);
+	ce_centre(&d);
+	float x0, y0, x1, y1;
+	ce_bounds(&d.room[0], &x0, &y0, &x1, &y1);
+	CHECK(x0 > 40 && y0 > 40 && x1 - x0 == 6 && y1 - y0 == 5 && d.start_x - x0 == 1 && !ce_check(&d, &room), "centred: %.1f %.1f", (double)x0, (double)y0);
+	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err), "centred, there and back: %s", err);
+
 	/* a name, a slanted wall: kept in the file and walked through */
 	ce_new(&d);
 	snprintf(d.name, sizeof d.name, "Cheese Alley");

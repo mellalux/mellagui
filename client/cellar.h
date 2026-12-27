@@ -44,7 +44,7 @@ enum cl_key { CL_KEY_NONE, CL_KEY_BRASS, CL_KEY_RED };
 enum cl_move { CL_AT_LOW, CL_RISING, CL_AT_HIGH, CL_FALLING };  /* a closed door is AT_LOW */
 
 /* what lies about */
-enum cl_item_kind { CL_IT_KEY, CL_IT_CHEESE, CL_IT_MILK, CL_IT_CORKS, CL_IT_BOTTLES, CL_IT_DOUBLE, CL_IT_FIZZ, CL_IT_N };
+enum cl_item_kind { CL_IT_KEY, CL_IT_CHEESE, CL_IT_MILK, CL_IT_CORKS, CL_IT_BOTTLES, CL_IT_LASER, CL_IT_FIZZ, CL_IT_N };
 
 struct cl_item {
 	float x, y;
@@ -54,7 +54,7 @@ struct cl_item {
 };
 
 /* The cat's weapons: its own claws, the popgun it starts with, the two found in the cellar. */
-enum cl_weapon { CL_W_CLAWS, CL_W_POPGUN, CL_W_DOUBLE, CL_W_FIZZ, CL_W_N };
+enum cl_weapon { CL_W_CLAWS, CL_W_POPGUN, CL_W_LASER, CL_W_FIZZ, CL_W_N };
 
 /* The enemies, all wound up with a key: a mouse, a big rat, and a tin mouse that throws nuts from afar. They stand until they see the cat (or are
  * hit), then they come. */
@@ -143,7 +143,11 @@ struct cl_player {
 	int weapon;                     /* CL_W_*, in the paws */
 	unsigned owned;                 /* bit CL_W_* */
 	int corks, bottles;
+	float charge;                   /* the laser's battery, 0 .. CL_CHARGE_MAX: it fills by itself */
 };
+#define CL_CHARGE_MAX 100.0f
+#define CL_CHARGE_SHOT 5.0f     /* a shot of the laser takes this much */
+#define CL_CHARGE_RATE 8.0f     /* and this much comes back in a second */
 
 struct cl_input {
 	float fwd, strafe;              /* -1 .. 1; strafe positive = to the right */
@@ -206,7 +210,7 @@ void cl_player_step(const struct cl_map *m, struct cl_player *p, const struct cl
 #define CL_EV_MILK 128u
 #define CL_EV_CORKS 256u
 #define CL_EV_BOTTLES 512u
-#define CL_EV_DOUBLE 1024u
+#define CL_EV_LASER 1024u
 #define CL_EV_FIZZ 2048u
 #define CL_EV_BURST 4096u       /* a champagne cork went off */
 #define CL_EV_WOKE 8192u        /* an enemy has noticed the cat */

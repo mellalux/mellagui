@@ -261,12 +261,12 @@ static void item_paint(const struct canvas *c, int kind)
 		line(c, 10, 34, 10, 46, 2.4f, 0xff6a4420u);
 		line(c, 54, 34, 54, 46, 2.4f, 0xff6a4420u);
 		break;
-	case CL_IT_DOUBLE:                                      /* the double popgun */
-		rod(c, 8, 42, 5.0f, 26, 36, 4.0f, 0xff7a4a26u, 0);
-		rod(c, 24, 32, 2.8f, 58, 24, 2.8f, 0xfec89c3cu, 0);
-		rod(c, 26, 39, 2.8f, 60, 31, 2.8f, 0xfec89c3cu, 0);
-		ball(c, 60, 23, 3.0f, 0xfeb88a58u);
-		ball(c, 62, 30, 3.0f, 0xfeb88a58u);
+	case CL_IT_LASER:                                       /* the laser */
+		rod(c, 16, 44, 4.5f, 22, 34, 4.0f, 0xff30343cu, 0);
+		rod(c, 14, 34, 6.0f, 50, 27, 5.0f, 0xff8c98a8u, 0);
+		rod(c, 26, 32, 6.6f, 28, 31.6f, 6.6f, 0xffd03830u, 0);
+		rod(c, 36, 30, 6.4f, 38, 29.6f, 6.4f, 0xffd03830u, 0);
+		ball(c, 55, 26, 4.5f, 0xfeff4838u);
 		break;
 	case CL_IT_FIZZ:                                        /* the big bottle */
 		rod(c, 14, 40, 8.0f, 38, 32, 8.0f, 0xff2c7848u, 0);
@@ -298,10 +298,10 @@ static void cat_back(const struct canvas *c, int pose, int weapon)
 	if (weapon == CL_W_FIZZ) {
 		rod(c, px + 1, py + 3, 4.5f, px, py - 9, 4.0f, 0xff2c7848u, 0);
 		rod(c, px, py - 9, 2.4f, px - 1, py - 16, 1.8f, 0xffe0b848u, 0);
-	} else if (weapon == CL_W_DOUBLE) {
-		rod(c, px + 2, py + 5, 3.4f, px + 1, py - 2, 3.0f, wood, 0);
-		rod(c, px - 1, py - 2, 1.8f, px - 2, py - 17, 1.6f, brass, 0);
-		rod(c, px + 3, py - 2, 1.8f, px + 2, py - 17, 1.6f, brass, 0);
+	} else if (weapon == CL_W_LASER) {
+		rod(c, px + 2, py + 5, 3.2f, px + 1, py - 2, 3.0f, 0xff30343cu, 0);
+		rod(c, px + 1, py - 2, 3.0f, px - 1, py - 15, 2.4f, 0xff8c98a8u, 0);
+		ball(c, px - 1.2f, py - 16, 2.0f, 0xfeff4838u);
 	} else if (weapon == CL_W_POPGUN) {
 		rod(c, px + 2, py + 5, 3.2f, px + 1, py - 2, 2.8f, wood, 0);
 		rod(c, px + 1, py - 2, 2.4f, px, py - 17, 1.9f, brass, 0);
@@ -546,8 +546,9 @@ static void claw(const struct canvas *c, float ox, float oy, float u, float x, f
 	}
 }
 
-/* A whole fore paw seen from above: the arm from (ex, ey) to the wrist (wx, wy), the paw and its four toes on from there. `out`: the claws. */
-static void paw(const struct canvas *c, float ox, float oy, float u, float ex, float ey, float wx, float wy, int out)
+/* A whole fore paw seen from above: the arm from (ex, ey) to the wrist (wx, wy), the paw and its four toes on from there, the thumb lower down on
+ * the side `thumb` (1: the right, -1: the left - the side of the other paw). `out`: the claws. */
+static void paw(const struct canvas *c, float ox, float oy, float u, float ex, float ey, float wx, float wy, int thumb, int out)
 {
 	float ax = wx - ex, ay = wy - ey, al = hypotf(ax, ay);
 	ax /= al;
@@ -557,102 +558,185 @@ static void paw(const struct canvas *c, float ox, float oy, float u, float ex, f
 	struct limb l[8] = {
 		{ ex, ey, 74, wx, wy, 43, 0, 0, 1 },
 		{ AT(-8, 0), 44, AT(40, 0), 56, 0, 0, 0 },
-		{ AT(20, -30), 30, AT(42, 30), 30, 0, 1, 0 },
+		{ AT(20, -30), 30, AT(42, 30), 30, 0, 0, 0 },
+		[7] = { AT(-6, (float)thumb * 36), 22, AT(38, (float)thumb * 80), 17, 1, 1, 0 },
 	};
-	static const float side[4] = { -52, -19, 19, 52 }, reach[4] = { 80, 100, 102, 84 };
+	static const float side[4] = { -45, -16, 16, 45 }, reach[4] = { 94, 104, 104, 94 };
 	for (int i = 0; i < 4; i++)
-		l[3 + i] = (struct limb){ AT(46, side[i] * 0.70f), 18, AT(reach[i], side[i]), 19, 1, 1, 0 };
+		l[3 + i] = (struct limb){ AT(46, side[i] * 0.70f), 18, AT(reach[i] - (thumb ? 0.0f : 30.0f), side[i]), 19, 1, 1, 0 };
 	if (out)
 		for (int i = 0; i < 4; i++) {
 			float tx = wx + ax * (reach[i] + 11.0f) + px * side[i] * 1.03f, ty = wy + ay * (reach[i] + 11.0f) + py * side[i] * 1.03f;
 			claw(c, ox, oy, u, tx, ty, ax + px * side[i] / 300.0f, ay + py * side[i] / 300.0f, ax > 0.0f ? -0.7f : 0.7f, 32.0f);
 		}
-	fur_paint(c, ox, oy, u, l, 7);
+	if (out)
+		claw(c, ox, oy, u, AT(46, (float)thumb * 89), ax + px * (float)thumb * 0.6f, ay + py * (float)thumb * 0.6f, thumb > 0 ? 0.6f : -0.6f, 28.0f);
+	fur_paint(c, ox, oy, u, l, thumb ? 8 : 7);
 #undef AT
 }
 
 /* ---- the popgun ------------------------------------------------------------------------------------------------------ */
+
+/* A cylinder from (x0, y0) to (x1, y1), radius r0 to r1, its ends cut flat, shaded round with a streak of light. Picture coordinates. */
+static void tube(const struct canvas *c, float x0, float y0, float r0, float x1, float y1, float r1, uint32_t rgb)
+{
+	float r = fmaxf(r0, r1), ex = x1 - x0, ey = y1 - y0, len = hypotf(ex, ey);
+	if (len < 0.5f)
+		return;
+	ex /= len;
+	ey /= len;
+	int xa = (int)fmaxf(0.0f, fminf(x0, x1) - r), xb = (int)fminf((float)c->w, fmaxf(x0, x1) + r + 1.0f);
+	int ya = (int)fmaxf(0.0f, fminf(y0, y1) - r), yb = (int)fminf((float)c->h, fmaxf(y0, y1) + r + 1.0f);
+	for (int y = ya; y < yb; y++)
+		for (int x = xa; x < xb; x++) {
+			float px = (float)x + 0.5f - x0, py = (float)y + 0.5f - y0, along = px * ex + py * ey, rad = r0 + (r1 - r0) * along / len;
+			float q = (px * ey - py * ex) / rad;           /* -1 .. 1 across */
+			if (along < 0.0f || along > len || fabsf(q) > 1.0f)
+				continue;
+			float k = 0.45f + 0.65f * sqrtf(1.0f - q * q) + 0.45f * unit(1.0f - fabsf(q - 0.4f) * 5.0f);
+			c->px[y * c->stride + x] = tint(rgb, k);
+		}
+}
+
+#define CORK 0xffc89058u
+
+/* The weapon leans away into the picture: of its length (-40 the near end .. 180 the far one) the farther parts are seen shorter and thinner.
+ * lean(): how large things are there; leaned(): the height that place is seen at. */
+static float lean(float y) { return 1.35f / (1.0f + 0.55f * (y + 40.0f) / 210.0f); }
+static float leaned(float y) { return -40.0f + (y + 40.0f) * lean(y); }
+
+/* A brass barrel from (x0, y0) to its mouth (x1, y1) (cl_draw_gun's coordinates), seen from behind and pointing away: a lip, and past it the end
+ * of the cork on its string. */
+static void barrel(const struct canvas *c, float ox, float oy, float u, float x0, float y0, float r0, float x1, float y1, float r1, int empty)
+{
+	r0 *= lean(y0);
+	r1 *= lean(y1);
+	y0 = leaned(y0);
+	y1 = leaned(y1);
+	float ax = ox + x0 * u, ay = oy - y0 * u, bx = ox + x1 * u, by = oy - y1 * u, len = hypotf(bx - ax, by - ay);
+	float ex = (bx - ax) / len, ey = (by - ay) / len, m = r1 * u;
+	float tx = bx + ex * 18 * u, ty = by + ey * 18 * u;
+	if (!empty)
+		tube(c, bx, by, m * 0.85f, tx, ty, m * 0.70f, CORK);
+	tube(c, ax, ay, r0 * u, bx, by, m, 0xffc89c3cu);
+	tube(c, bx - ex * 9 * u, by - ey * 9 * u, m * 1.2f, bx, by, m * 1.2f, 0xffd8ac48u);          /* the lip */
+	if (empty)
+		return;
+	line(c, tx, ty, bx + m * 1.6f, by + 14 * u, 1.3f * u, 0xffe8e0d0u);
+	line(c, bx + m * 1.6f, by + 14 * u, ax + r0 * u * 0.7f, ay - 24 * u, 1.3f * u, 0xffe8e0d0u);
+}
+
+/* the champagne, its neck to the front: label, gold foil, the fat cork in its wire */
+static void bottle(const struct canvas *c, float ox, float oy, float u, int empty)
+{
+#define TUBE(y0, r0, y1, r1, col) tube(c, ox, oy - leaned(y0) * u, (r0) * lean(y0) * u, ox, oy - leaned(y1) * u, (r1) * lean(y1) * u, col)
+	TUBE(-40, 70, 66, 54, 0xff1e6038u);
+	TUBE(66, 54, 108, 26, 0xff1e6038u);                /* the shoulder */
+	TUBE(108, 24, 148, 19, 0xff1e6038u);               /* the neck */
+	TUBE(-2, 65, 46, 57.5f, 0xfff0e8d0u);              /* the label */
+	TUBE(19, 62.5f, 28, 61, 0xffb02c28u);
+	TUBE(128, 23, 154, 20, 0xffe0b840u);               /* the foil */
+	if (!empty) {
+		TUBE(154, 12, 164, 12, CORK);
+		TUBE(164, 19, 180, 16, CORK);
+		for (int i = -1; i <= 1; i++)                  /* the wire */
+			line(c, ox + (float)i * 8 * u, oy - leaned(180 - (float)(i * i) * 3) * u, ox + (float)i * 14 * u, oy - leaned(154) * u, 1.4f * u, 0xff9098a0u);
+	}
+#undef TUBE
+}
+
+/* the laser: a steel body with red coils, getting slimmer towards the far end, which glows */
+static void laser(const struct canvas *c, float ox, float oy, float u)
+{
+#define TUBE(y0, r0, y1, r1, col) tube(c, ox, oy - leaned(y0) * u, (r0) * lean(y0) * u, ox, oy - leaned(y1) * u, (r1) * lean(y1) * u, col)
+	TUBE(-40, 60, 56, 42, 0xff3a3e48u);                /* the grip end */
+	TUBE(52, 36, 118, 27, 0xff8c98a8u);                /* the body */
+	for (int i = 0; i < 3; i++) {                       /* the coils */
+		float y = 66.0f + 18.0f * (float)i, r = 38.0f - 3.0f * (float)i;
+		TUBE(y, r, y + 8, r - 1, 0xffd03830u);
+	}
+	TUBE(118, 18, 148, 13, 0xffb8c4d4u);               /* the barrel */
+	TUBE(144, 18, 156, 17, 0xff30343cu);               /* the collar */
+	TUBE(156, 13, 161, 12, 0xffff4830u);               /* the light of the lens, from behind */
+#undef TUBE
+}
+
+/* where the middle of the weapon is at height y, and how thick it is each way */
+static void gun_at(int weapon, float y, float *mid, float *half)
+{
+	static const float shape[2][3][3] = {          /* { y, middle, half } : a gun, the champagne */
+		{ { -40, 0, 62 }, { 60, 0, 35 }, { 156, 0, 20 } },
+		{ { -40, 0, 74 }, { 80, 0, 52 }, { 150, 0, 22 } },
+	};
+	const float (*p)[3] = shape[weapon == CL_W_FIZZ];
+	float seen = y;                                 /* (a height on the screen: find the place along the weapon) */
+	y = -40.0f + (y + 40.0f) / (1.35f - 0.55f * (seen + 40.0f) / 210.0f);
+	int i = y < p[1][0] ? 0 : 1;
+	float t = (y - p[i][0]) / (p[i + 1][0] - p[i][0]);
+	*mid = p[i][1] + (p[i + 1][1] - p[i][1]) * t;
+	*half = (p[i][2] + (p[i + 1][2] - p[i][2]) * t) * lean(y);
+}
+
+/* the thumb of the paw that holds from the side `s` (-1 left, 1 right): from there over the top of the weapon */
+static void thumb_over(const struct canvas *c, float ox, float oy, float u, int weapon, int s, float x, float y, float to_y)
+{
+	float mid, half;
+	gun_at(weapon, to_y, &mid, &half);
+	const struct limb l[2] = {
+		{ x, y, 24, mid + (float)s * half * 0.9f, to_y - 8, 19, 0, 0, 0 },
+		{ mid + (float)s * half * 0.9f, to_y - 8, 19, mid + (float)s * half * 0.45f, to_y + 4, 15, 0, 1, 0 },
+	};
+	fur_paint(c, ox, oy, u, l, 2);
+}
 
 void cl_draw_gun(uint32_t *dst, int w, int h, int stride, int weapon, float bob, float bob_k, float kick, int loading)
 {
 	const struct canvas c = { dst, w, h, stride };
 	float u = (float)h / 600.0f;
 	/* (x, y) below: from the middle of the bottom edge, in 600ths of the height, y upwards */
-	float side = weapon == CL_W_CLAWS ? 0.0f : 40.0f;
-	float ox = (float)w * 0.5f + (side + cosf(bob) * 14.0f * bob_k + 14.0f * (weapon == CL_W_CLAWS ? 0.0f : kick)) * u;
+	float ox = (float)w * 0.5f + cosf(bob) * 14.0f * bob_k * u;
 	float oy = (float)h + (-4.0f + fabsf(sinf(bob)) * 12.0f * bob_k + (weapon == CL_W_CLAWS ? 0.0f : 34.0f * kick)) * u;
 #define X(x) (ox + (x) * u)
 #define Y(y) (oy - (y) * u)
-#define ROD(x0, y0, r0, x1, y1, r1, col) rod(&c, X(x0), Y(y0), (r0) * u, X(x1), Y(y1), (r1) * u, col, 0)
+#define TUBE(x0, y0, r0, x1, y1, r1, col) tube(&c, X(x0), Y(leaned(y0)), (r0) * lean(y0) * u, X(x1), Y(leaned(y1)), (r1) * lean(y1) * u, col)
 	if (weapon == CL_W_CLAWS) {
 		/* two paws, the claws out; a swipe brings the right one across the middle */
 		for (int s = -1; s <= 1; s += 2) {
-			float k = s > 0 ? kick : 0.0f, dx = (float)s * 208.0f - k * 210.0f, dy = 40.0f + k * 110.0f;
-			paw(&c, ox, oy, u, dx + (float)s * 112.0f, -130.0f + dy * 0.3f, dx, dy, 1);
+			float k = (float)s * kick > 0.0f ? fabsf(kick) : 0.0f, dx = (float)s * (208.0f - k * 210.0f), dy = 40.0f + k * 110.0f;
+			paw(&c, ox, oy, u, dx + (float)s * 112.0f, -130.0f + dy * 0.3f, dx, dy, -s, 1);
 		}
 		return;
 	}
-	/* the left arm, under the barrel */
-	static const struct limb left[] = {
-		{ -268, -112, 70, -96, 4, 40, 0, 0, 1 },
-		{ -100, 2, 40, -48, 52, 37, 0, 0, 0 },
-	};
-	fur_paint(&c, ox, oy, u, left, 2);
-	if (weapon == CL_W_FIZZ) {
-		ROD(96, -40, 74, 36, 80, 56, 0xff2c7848u);          /* the bottle, its neck to the front */
-		ROD(64, 24, 62, 46, 60, 58, 0xfff0e8d0u);
-		ROD(34, 90, 40, 8, 150, 22, 0xff2c7848u);
-		ROD(14, 136, 25, 4, 160, 20, 0xffe0b848u);
-		if (!loading) {
-			ROD(3, 166, 20, -2, 186, 18, 0xffb88a58u);
-		} else {
-			ROD(3, 164, 13, 3, 164, 13, 0xff101c14u);
-		}
-	} else if (weapon == CL_W_DOUBLE) {
-		ROD(96, -40, 68, 36, 72, 48, WOOD);
-		for (int s = -1; s <= 1; s += 2) {
-			float o = (float)s * 22.0f;
-			ROD(48 + o, 58, 24, 4 + o * 0.7f, 166, 17, 0xffc89c3cu);
-			if (!loading) {
-				ROD(4 + o * 0.7f, 168, 12, -1 + o * 0.7f, 186, 11, 0xffb88a58u);
-			} else {
-				ROD(4 + o * 0.7f, 168, 10, 4 + o * 0.7f, 168, 10, 0xff181210u);
-			}
-		}
-		ROD(-12, 110, 8, 58, 112, 8, IRON);
+	/* Both paws hold alike: the whole paw goes under the weapon, painted before it, so the arm shows on its own side and the four toes come out
+	 * on the other; then the thumb over the top. */
+	float lm, lh, rm, rh;
+	gun_at(weapon, 76.0f, &lm, &lh);
+	gun_at(weapon, 10.0f, &rm, &rh);
+	paw(&c, ox, oy, u, -262, -100, lm + lh - 42, 52, 0, 0);
+	paw(&c, ox, oy, u, 300, -140, rm - rh + 38, -8, 0, 0);
+	if (weapon == CL_W_FIZZ)
+		bottle(&c, ox, oy, u, loading);
+	else if (weapon == CL_W_LASER) {
+		laser(&c, ox, oy, u);
 	} else {
-		/* the stock and the brass barrel, drawn towards the middle of the view */
-		ROD(96, -40, 62, 36, 72, 40, WOOD);
-		ROD(48, 58, 34, 4, 156, 22, 0xffc89c3cu);
-		ROD(7, 82, 6, 69, 90, 6, IRON);                         /* two iron bands */
-		ROD(-13, 142, 5, 27, 148, 5, IRON);
-		if (!loading) {
-			ROD(4, 158, 16, -2, 178, 14, 0xffb88a58u);
-		} else {
-			ROD(4, 158, 13, 4, 158, 13, 0xff181210u);
-		}
+		TUBE(0, -40, 64, 0, 68, 40, WOOD);
+		barrel(&c, ox, oy, u, 0, 58, 34, 0, 160, 18, loading);
+		TUBE(0, 80, 33, 0, 96, 31, IRON);               /* an iron band */
 	}
-	/* the left toes curl over the barrel */
-	static const struct limb grip_l[] = {
-		{ -60, 32, 26, -40, 52, 24, 0, 0, 0 },
-		{ -48, 34, 17, 4, 42, 15, 1, 1, 0 },
-		{ -52, 60, 18, 2, 72, 15, 1, 1, 0 },
-		{ -50, 86, 17, -2, 101, 14, 1, 1, 0 },
-		{ -46, 111, 14, -12, 126, 12, 1, 1, 0 },
-	};
-	fur_paint(&c, ox, oy, u, grip_l, 5);
-	/* the right paw on the stock */
-	static const struct limb right[] = {
-		{ 318, -124, 78, 156, -8, 42, 0, 0, 1 },
-		{ 160, -6, 43, 108, 26, 37, 0, 0, 0 },
-		{ 110, 46, 17, 58, 52, 14, 1, 1, 0 },
-		{ 106, 20, 18, 50, 24, 15, 1, 1, 0 },
-		{ 108, -6, 17, 58, -6, 14, 1, 1, 0 },
-	};
-	fur_paint(&c, ox, oy, u, right, 5);
-#undef ROD
+	thumb_over(&c, ox, oy, u, weapon, -1, lm - lh - 34, 30, 60);
+	thumb_over(&c, ox, oy, u, weapon, 1, rm + rh + 34, -10, 18);
+#undef TUBE
 #undef X
 #undef Y
+}
+
+void cl_draw_beam(uint32_t *dst, int w, int h, int stride, float x0, float y0, float x1, float y1, float u)
+{
+	const struct canvas c = { dst, w, h, stride };
+	rod(&c, x0, y0, 7.0f * u, x1, y1, 3.0f * u, 0xffff2818u, 1);
+	rod(&c, x0, y0, 2.5f * u, x1, y1, 1.2f * u, 0xffffe0d0u, 1);
+	dot(&c, x1, y1, 7.0f * u, 0xffff5030u);
+	dot(&c, x1, y1, 3.0f * u, 0xfffff0e0u);
 }
 
 /* ---- the face --------------------------------------------------------------------------------------------------------- */
@@ -751,6 +835,23 @@ static void paint_icon(const struct canvas *c, int icon, int s, uint32_t ink)
 		L(18, 3, 18, 21, 1.4f);
 		L(3, 21, 21, 21, 1.2f);
 		D(15, 12.5f, 1.7f, ink);
+		break;
+	case CL_IC_LIFT:                                               /* a floor with an arrow up and one down */
+		L(3, 21, 21, 21, 1.5f);
+		L(8, 4, 8, 17, 1.4f);
+		L(8, 4, 4.5f, 8, 1.4f);
+		L(8, 4, 11.5f, 8, 1.4f);
+		L(16, 4, 16, 17, 1.4f);
+		L(16, 17, 12.5f, 13, 1.4f);
+		L(16, 17, 19.5f, 13, 1.4f);
+		break;
+	case CL_IC_STAIRS:
+		L(3, 20, 9, 20, 1.3f);
+		L(9, 20, 9, 14, 1.3f);
+		L(9, 14, 15, 14, 1.3f);
+		L(15, 14, 15, 8, 1.3f);
+		L(15, 8, 21, 8, 1.3f);
+		L(21, 8, 21, 3, 1.3f);
 		break;
 	case CL_IC_THING:
 		sprite(c, cl_item_art(CL_IT_CHEESE), s);

@@ -27,12 +27,12 @@
 #define ROW_H 24
 #define LEVELS_MAX 99
 
-enum { T_SELECT, T_ROOM, T_DOOR, T_THING, T_ENEMY, T_START, T_ERASE, T_N };
+enum { T_SELECT, T_ROOM, T_DOOR, T_LIFT, T_STAIRS, T_THING, T_ENEMY, T_START, T_ERASE, T_N };
 enum { B_TOOL = 1, B_NEW, B_PREV, B_NEXT, B_SAVE, B_UNDO, B_PLAY, B_BACK, B_FLOOR, B_HEIGHT, B_TOP, B_LIGHT, B_STYLE, B_KIND, B_KEY, B_DELETE, B_THING,
-       B_FOE, B_FROM, B_REDO, B_NAME, B_REMOVE };
+       B_FOE, B_FROM, B_REDO, B_NAME, B_REMOVE, B_ZOOM };
 enum { D_NONE, D_NEW, D_MOVE, D_EDGE, D_CORNER, D_PAN, D_ITEM, D_FOE };
 
-static const char *const k_tools[T_N] = { "Select", "Room", "Door", "Thing", "Enemy", "Start", "Erase" };
+static const char *const k_tools[T_N] = { "Select", "Room", "Door", "Lift", "Stairs", "Thing", "Enemy", "Start", "Erase" };
 static const char *const k_styles[CL_ST_N] = { "Brick", "Stone", "Racks", "Coal", "Metal", "Earth" };
 static const uint32_t k_style_rgb[CL_ST_N] = { 0x8a4a38u, 0x6e6a62u, 0x2e5a40u, 0x34343cu, 0x7a6258u, 0x685038u };
 static const char *const k_kinds[] = { "Room", "Door", "Lift", "Exit" };
@@ -45,7 +45,7 @@ static const struct {
 	int kind, key;
 } k_things[] = {
 	{ "Brass key", "K", CL_IT_KEY, CL_KEY_BRASS }, { "Red key", "K", CL_IT_KEY, CL_KEY_RED }, { "Cheese", "C", CL_IT_CHEESE, 0 },
-	{ "Milk", "M", CL_IT_MILK, 0 }, { "Corks", "c", CL_IT_CORKS, 0 }, { "Bottles", "b", CL_IT_BOTTLES, 0 }, { "Double gun", "2", CL_IT_DOUBLE, 0 },
+	{ "Milk", "M", CL_IT_MILK, 0 }, { "Corks", "c", CL_IT_CORKS, 0 }, { "Bottles", "b", CL_IT_BOTTLES, 0 }, { "Laser", "L", CL_IT_LASER, 0 },
 	{ "Champagne", "F", CL_IT_FIZZ, 0 },
 };
 #define N_THINGS ((int)(sizeof k_things / sizeof k_things[0]))
@@ -103,6 +103,7 @@ static void read_in(struct ced *e)
 		e->locked = true;
 		snprintf(e->msg, sizeof e->msg, "%s The file is left as it is.", err);
 	}
+	ce_centre(&e->d);                       /* (written only if something is changed) */
 }
 
 static void open_number(struct ced *e, int number)
@@ -312,9 +313,32 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 	int cw = w->bw, ch = w->bh - STATUS_H;
 	wlwin_fill(w, 0, 0, cw, ch, 0x181614u);
 	for (int x = (int)ceilf(e->vx); at_x(e, (float)x) < cw; x++)
-		wlwin_fill(w, at_x(e, (float)x), 0, 1, ch, x % 5 ? 0x262320u : 0x383430u);
+		if (e->zoom >= 8 || !(x % 5))
+			wlwin_fill(w, at_x(e, (float)x), 0, 1, ch, x % 5 ? 0x262320u : 0x383430u);
 	for (int y = (int)ceilf(e->vy); at_y(e, (float)y) < ch; y++)
-		wlwin_fill(w, 0, at_y(e, (float)y), cw, 1, y % 5 ? 0x262320u : 0x383430u);
+		if (e->zoom >= 8 || !(y % 5))
+			wlwin_fill(w, 0, at_y(e, (float)y), cw, 1, y % 5 ? 0x262320u : 0x383430u);
+	{                                       /* the edge of the space: nothing is drawn beyond it */
+		int x0 = at_x(e, CE_GRID), y0 = at_y(e, CE_GRID), x1 = at_x(e, CE_FAR), y1 = at_y(e, CE_FAR);
+		if (x0 > 0)
+			wlwin_fill(w, 0, 0, LM_MIN(x0, cw), ch, 0x40201cu);
+		if (x1 < cw)
+			wlwin_fill(w, LM_MAX(x1, 0), 0, cw - LM_MAX(x1, 0), ch, 0x40201cu);
+		if (y0 > 0)
+			wlwin_fill(w, 0, 0, cw, LM_MIN(y0, ch), 0x40201cu);
+		if (y1 < ch)
+			wlwin_fill(w, 0, LM_MAX(y1, 0), cw, ch - LM_MAX(y1, 0), 0x40201cu);
+		/* and a line along it */
+		int a = LM_MAX(x0, 0), b = LM_MIN(x1, cw), c = LM_MAX(y0, 0), d = LM_MIN(y1, ch);
+		if (y0 >= 0 && y0 < ch)
+			wlwin_fill(w, a, y0, b - a, 3, 0xe06050u);
+		if (y1 > 2 && y1 <= ch)
+			wlwin_fill(w, a, y1 - 3, b - a, 3, 0xe06050u);
+		if (x0 >= 0 && x0 < cw)
+			wlwin_fill(w, x0, c, 3, d - c, 0xe06050u);
+		if (x1 > 2 && x1 <= cw)
+			wlwin_fill(w, x1 - 3, c, 3, d - c, 0xe06050u);
+	}
 	for (int i = 0; i < e->d.rooms; i++)
 		paint_room(e, w, &e->d.room[i], i == e->sel);
 	int s = (int)fmaxf(12.0f, e->zoom * 0.5f);
@@ -342,9 +366,33 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 	line(w, cx + c * 12, cy + sn * 12, cx - c * 7 - sn * 7, cy - sn * 7 + c * 7, 0xffa030u);
 	line(w, cx + c * 12, cy + sn * 12, cx - c * 7 + sn * 7, cy - sn * 7 - c * 7, 0xffa030u);
 	line(w, cx - c * 7 - sn * 7, cy - sn * 7 + c * 7, cx - c * 7 + sn * 7, cy - sn * 7 - c * 7, 0xffa030u);
-	if (e->drag == D_NEW) {
+	struct cl_room slant;
+	const char *why = NULL;
+	if (e->drag == D_NEW && e->tool == T_DOOR &&
+	    ce_slant_door(&e->d, e->rx, e->ry, to_x(e, e->px), to_y(e, e->py), 8.0f / e->zoom, &slant, &why) != 0) {
+		if (ce_slant_door(&e->d, e->rx, e->ry, to_x(e, e->px), to_y(e, e->py), 8.0f / e->zoom, &slant, &why) > 0)
+			for (int k = 0; k < slant.n; k++) {
+				int l = (k + 1) % slant.n;
+				line(w, (float)at_x(e, slant.x[k]) - 1, (float)at_y(e, slant.y[k]) - 1, (float)at_x(e, slant.x[l]) - 1, (float)at_y(e, slant.y[l]) - 1,
+				     0xffffffu);
+			}
+	} else if (e->drag == D_NEW) {
 		int x = at_x(e, fminf(e->ax, e->bx)), y = at_y(e, fminf(e->ay, e->by));
-		frame(w, x, y, at_x(e, fmaxf(e->ax, e->bx)) - x, at_y(e, fmaxf(e->ay, e->by)) - y, 2, 0xffffffu);
+		int x1 = at_x(e, fmaxf(e->ax, e->bx)), y1 = at_y(e, fmaxf(e->ay, e->by));
+		frame(w, x, y, x1 - x, y1 - y, 2, 0xffffffu);
+		if (e->tool == T_STAIRS) {                      /* the steps, and an arrow the way they go */
+			bool along_x = fabsf(e->bx - e->ax) >= fabsf(e->by - e->ay);
+			for (float m = CE_GRID; along_x ? at_x(e, fminf(e->ax, e->bx) + m) < x1 : at_y(e, fminf(e->ay, e->by) + m) < y1; m += CE_GRID)
+				if (along_x)
+					wlwin_fill(w, at_x(e, fminf(e->ax, e->bx) + m), y, 1, y1 - y, 0xb0b0b0u);
+				else
+					wlwin_fill(w, x, at_y(e, fminf(e->ay, e->by) + m), x1 - x, 1, 0xb0b0b0u);
+			float cx = (float)(x + x1) * 0.5f, cy = (float)(y + y1) * 0.5f;
+			float dx = along_x ? (e->bx < e->ax ? -1.0f : 1.0f) : 0.0f, dy = along_x ? 0.0f : (e->by < e->ay ? -1.0f : 1.0f);
+			line(w, cx - dx * 14, cy - dy * 14, cx + dx * 14, cy + dy * 14, 0xffd040u);
+			line(w, cx + dx * 14, cy + dy * 14, cx + dx * 6 - dy * 7, cy + dy * 6 + dx * 7, 0xffd040u);
+			line(w, cx + dx * 14, cy + dy * 14, cx + dx * 6 + dy * 7, cy + dy * 6 - dx * 7, 0xffd040u);
+		}
 	}
 }
 
@@ -416,13 +464,13 @@ static void stepper(struct ced *e, struct wlwin *w, int x, int y, int id, const 
 }
 
 static const char *const k_help[] = { "Drag: room, wall or corner.", "Right click a wall: a new", "corner; a corner: remove it.", "Shift: joined corners move.",
-	                              "Right drag: pan. Wheel: zoom.", "Tab: hide the tools." };
+	                              "Right drag: pan. Wheel, + -: zoom.", "Tab: hide the tools." };
 #define N_HELP ((int)(sizeof k_help / sizeof k_help[0]))
 
 /* what depends on the tool and the chosen room, from (x, y) down; returns its height. `draw` false: only measure. */
 static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw)
 {
-	static const char *const thing_names[N_THINGS] = { "Brass", "Red", "Cheese", "Milk", "Corks", "Bottles", "Double", "Fizz" };
+	static const char *const thing_names[N_THINGS] = { "Brass", "Red", "Cheese", "Milk", "Corks", "Bottles", "Laser", "Fizz" };
 	int bw = COLS * CELL_W, y0 = y;
 	if (e->tool == T_THING) {
 		for (int i = 0; draw && i < N_THINGS; i++)
@@ -486,7 +534,7 @@ static void paint_card(struct ced *e, struct wlwin *w)
 		      { "Undo", B_UNDO, CL_IC_UNDO }, { "Redo", B_REDO, CL_IC_REDO }, { "Play", B_PLAY, CL_IC_PLAY }, { "Back", B_BACK, CL_IC_BACK } };
 	int tools_h = (T_N + COLS - 1) / COLS * CELL_H, files_h = 2 * CELL_H;
 	e->card_w = CARD_W;
-	e->card_h = TITLE_H + tools_h + 8 + files_h + 8 + paint_context(e, w, 0, 0, false) + CARD_PAD;
+	e->card_h = TITLE_H + tools_h + 8 + files_h + 4 + ROW_H + 8 + paint_context(e, w, 0, 0, false) + CARD_PAD;
 	if (!wlwin_pane_shown(w, WLPANE_CARD)) {                /* (drawn in the window: kept inside it) */
 		e->card_x = LM_MAX(LM_MIN(e->card_x, w->bw - e->card_w), 0);
 		e->card_y = LM_MAX(LM_MIN(e->card_y, w->bh - e->card_h), 0);
@@ -505,7 +553,11 @@ static void paint_card(struct ced *e, struct wlwin *w)
 	y += tools_h + 8;
 	for (int i = 0; i < 8; i++)
 		cell(e, w, x + i % COLS * CELL_W, y + i / COLS * CELL_H, files[i].id, 0, files[i].icon, files[i].name, false);
-	y += files_h + 8;
+	y += files_h + 4;
+	static const char *const zooms[3] = { "Zoom -", "Fit", "Zoom +" };
+	for (int i = 0; i < 3; i++)
+		button(e, w, x + i * (COLS * CELL_W) / 3, y, COLS * CELL_W / 3, B_ZOOM, i - 1, zooms[i], -1, false);
+	y += ROW_H + 8;
 	paint_context(e, w, x, y, true);
 	wlwin_pane_end(w);
 }
@@ -534,7 +586,7 @@ static void fit(struct ced *e, const struct wlwin *w)
 		x1 = y1 = 20;
 	}
 	float cw = (float)(w->bw - CARD_W - 16), ch = (float)(w->bh - STATUS_H);   /* (beside the card) */
-	e->zoom = fminf(48.0f, fmaxf(10.0f, fminf(cw / (x1 - x0 + 4), ch / (y1 - y0 + 4))));
+	e->zoom = fminf(48.0f, fmaxf(5.0f, fminf(cw / (x1 - x0 + 4), ch / (y1 - y0 + 4))));
 	e->vx = (x0 + x1) * 0.5f - cw * 0.5f / e->zoom;
 	e->vy = (y0 + y1) * 0.5f - ch * 0.5f / e->zoom;
 	e->placed = true;
@@ -542,10 +594,13 @@ static void fit(struct ced *e, const struct wlwin *w)
 
 void ced_paint(struct ced *e, struct wlwin *w)
 {
+	e->far_zoom = fminf(5.0f, (float)(w->bh - STATUS_H) / (CE_FAR + 4));      /* (all the space fits in the window) */
 	if (!e->placed) {
 		fit(e, w);
-		e->card_x = LM_MAX(w->bw - CARD_W - 8, 0);
-		e->card_y = 8;
+		if (!e->card_w) {
+			e->card_x = LM_MAX(w->bw - CARD_W - 8, 0);
+			e->card_y = 8;
+		}
 	}
 	paint_canvas(e, w);
 	e->buttons = 0;
@@ -587,6 +642,24 @@ static enum ced_result play(struct ced *e)
 	}
 	ced_keep(e);
 	return CED_PLAY;
+}
+
+/* nearer or farther, what is at (px, py) staying there */
+static void zoom_at(struct ced *e, double px, double py, float by)
+{
+	float x = to_x(e, px), y = to_y(e, py);
+	e->zoom = fminf(160.0f, fmaxf(e->far_zoom, e->zoom * by));
+	e->vx = x - (float)px / e->zoom;
+	e->vy = y - (float)py / e->zoom;
+}
+
+/* the buttons' and keys' zoom: -1 farther, 1 nearer, 0 the whole plan; round the middle of the window */
+static void zoom_step(struct ced *e, const struct wlwin *w, int step)
+{
+	if (!step)
+		e->placed = false;              /* (the next picture fits it) */
+	else if (e->zoom > 0)
+		zoom_at(e, (double)w->bw * 0.5, (double)(w->bh - STATUS_H) * 0.5, step > 0 ? 1.25f : 0.8f);
 }
 
 static enum ced_result press_button(struct ced *e, int id, int value)
@@ -817,8 +890,12 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 			return CED_STAY;
 		for (int k = 0; k < e->buttons; k++) {
 			const struct ced_button *b = &e->button[k];
-			if (px >= b->x && px < b->x + b->w && py >= b->y && py < b->y + b->h)
-				return press_button(e, b->id, b->value);
+			if (px >= b->x && px < b->x + b->w && py >= b->y && py < b->y + b->h) {
+				if (b->id != B_ZOOM)
+					return press_button(e, b->id, b->value);
+				zoom_step(e, w, b->value);
+				return CED_STAY;
+			}
 		}
 		if (py < e->card_y + TITLE_H) {                 /* the title: carry it */
 			if (wlwin_pane_shown(w, WLPANE_CARD))
@@ -837,8 +914,8 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 	e->msg[0] = '\0';
 	e->sure = e->naming = false;
 	e->before = e->d;
-	e->ax = e->bx = x;
-	e->ay = e->by = y;
+	e->ax = e->bx = e->rx = x;
+	e->ay = e->by = e->ry = y;
 	if (btn != 272) {
 		if (e->tool == T_SELECT && e->sel >= 0 && corner_click(e, x, y))
 			return CED_STAY;
@@ -867,6 +944,8 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 		break;
 	case T_ROOM:
 	case T_DOOR:
+	case T_LIFT:
+	case T_STAIRS:
 		e->drag = D_NEW;
 		e->ax = e->bx = snap(x, CE_GRID);
 		e->ay = e->by = snap(y, CE_GRID);
@@ -1026,6 +1105,34 @@ void ced_release(struct ced *e)
 	int drag = e->drag;
 	e->drag = D_NONE;
 	e->moving = false;
+	if (drag == D_NEW && e->tool == T_STAIRS) {
+		const char *why = NULL;
+		struct cl_design before = e->d;
+		int n = ce_stairs(&e->d, e->ax, e->ay, e->bx, e->by, &why);
+		if (!n) {
+			snprintf(e->msg, sizeof e->msg, "%s", why);
+			return;
+		}
+		undo_push(e, &before);
+		e->sel = e->d.rooms - 1;
+		snprintf(e->msg, sizeof e->msg, "%d steps, up to %.1f.", n, (double)e->d.room[e->sel].floor);
+		return;
+	}
+	if (drag == D_NEW && e->tool == T_DOOR) {
+		struct cl_room r;
+		const char *why = NULL;
+		int got = ce_slant_door(&e->d, e->rx, e->ry, to_x(e, e->px), to_y(e, e->py), 8.0f / e->zoom, &r, &why);
+		if (got < 0 || (got > 0 && e->d.rooms >= CL_SECTORS)) {
+			snprintf(e->msg, sizeof e->msg, "%s", got < 0 ? why : "No more rooms.");
+			return;
+		}
+		if (got > 0) {
+			undo_push(e, &e->d);
+			e->d.room[e->d.rooms] = r;
+			e->sel = e->d.rooms++;
+			return;
+		}
+	}
 	if (drag == D_NEW) {
 		float x0 = fminf(e->ax, e->bx), y0 = fminf(e->ay, e->by), x1 = fmaxf(e->ax, e->bx), y1 = fmaxf(e->ay, e->by);
 		struct cl_room r = { .height = 2.5f, .light = 0.7f, .style = CL_ST_BRICK };
@@ -1053,6 +1160,11 @@ void ced_release(struct ced *e)
 				break;
 			}
 		}
+		if (e->tool == T_LIFT) {                        /* from the floor beside it, 1.2 m up */
+			r.kind = CL_LIFT;
+			r.style = CL_ST_METAL;
+			r.top = fminf(3.6f, r.floor + 1.2f);
+		}
 		undo_push(e, &e->d);
 		e->d.room[e->d.rooms] = r;
 		e->sel = e->d.rooms++;
@@ -1066,10 +1178,7 @@ void ced_wheel(struct ced *e, struct wlwin *w, int step)
 {
 	if (e->zoom <= 0 || on_card(e, w, e->px, e->py))
 		return;
-	float x = to_x(e, e->px), y = to_y(e, e->py);
-	e->zoom = clampf(e->zoom * (step < 0 ? 1.2f : 1.0f / 1.2f), 8.0f, 96.0f);
-	e->vx = x - (float)e->px / e->zoom;                     /* (what is under the pointer stays there) */
-	e->vy = y - (float)e->py / e->zoom;
+	zoom_at(e, e->px, e->py, step < 0 ? 1.2f : 1.0f / 1.2f);       /* (what is under the pointer stays there) */
 }
 
 enum ced_result ced_keypress(struct ced *e, struct wlwin *w, uint32_t code)
@@ -1109,6 +1218,12 @@ enum ced_result ced_keypress(struct ced *e, struct wlwin *w, uint32_t code)
 		return press_button(e, B_BACK, 0);
 	if (code == 111 && e->sel >= 0)                         /* Delete */
 		return press_button(e, B_DELETE, 0);
+	if (code == 13 || code == 78)                           /* + and -, 0: all of it */
+		zoom_step(e, w, 1);
+	else if (code == 12 || code == 74)
+		zoom_step(e, w, -1);
+	else if (code == 11 || code == 82)
+		zoom_step(e, w, 0);
 	if (e->zoom > 0) {
 		float step = 40.0f / e->zoom;
 		if (code == 105)

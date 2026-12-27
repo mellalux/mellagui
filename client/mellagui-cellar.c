@@ -58,6 +58,8 @@ struct app {
 	bool b_fire, shoot;             /* the button held, a press no step has seen yet */
 	int shots;
 	float kick;                     /* 1 .. 0 after a shot: the gun jumps */
+	bool left_paw;                  /* the claws strike with it this time: they take turns */
+	float beam;                     /* seconds the laser's light is still seen */
 	float behind;                   /* how far behind the cat the last picture was seen from, 0: through its eyes */
 	double px, py;
 	int hover, threads;
@@ -343,15 +345,15 @@ static void paint_hud(struct app *a)
 	panel_text(w, col / 2, big, t, 2, p->health > 30 ? 0xffd890u : 0xff5040u);
 	panel_text(w, col / 2, small, "HEALTH", 1, 0xa89878u);
 
-	int w_ = p->weapon, n = w_ == CL_W_FIZZ ? p->bottles : p->corks;
+	int w_ = p->weapon, n = w_ == CL_W_FIZZ ? p->bottles : w_ == CL_W_LASER ? (int)p->charge : p->corks;
 	if (w_ == CL_W_CLAWS)
 		snprintf(t, sizeof t, "-");
 	else
 		snprintf(t, sizeof t, "%d", n);
 	panel_text(w, col + col / 2, big, t, 2, w_ == CL_W_CLAWS || n > 0 ? 0xffd890u : 0xff5040u);
-	panel_text(w, col + col / 2, small, w_ == CL_W_FIZZ ? "BOTTLES" : "CORKS", 1, 0xa89878u);
+	panel_text(w, col + col / 2, small, w_ == CL_W_FIZZ ? "BOTTLES" : w_ == CL_W_LASER ? "CHARGE" : "CORKS", 1, 0xa89878u);
 
-	static const char *const names[CL_W_N] = { "CLAWS", "POPGUN", "DOUBLE", "FIZZ" };
+	static const char *const names[CL_W_N] = { "CLAWS", "POPGUN", "LASER", "FIZZ" };
 	int slot = (col - 8) / CL_W_N;
 	for (int i = 0; i < CL_W_N; i++) {
 		int x = 2 * col + 4 + i * slot;
@@ -803,9 +805,16 @@ static void paint(struct wlwin *w)
 		}
 	}
 	cl_render(&a->map, &cam, a->frame, rw, rh, rw, a->threads);
+	int gun_h = rh - PANEL_H * rh / LM_MAX(w->bh, 1);
+	if (a->beam > 0.0f) {                                   /* the laser's light, from its lens to the sight */
+		float u = (float)gun_h / 600.0f, x0 = (float)rw * 0.5f, y0 = (float)gun_h - 148.0f * u;
+		if (cam.me)
+			y0 = (float)gun_h - 120.0f * u;
+		cl_draw_beam(a->frame, rw, rh, rw, x0, y0, (float)rw * 0.5f, (float)rh * 0.5f, u);
+	}
 	/* the weapon stands on the panel */
 	if (!cam.me)
-		cl_draw_gun(a->frame, rw, rh - PANEL_H * rh / LM_MAX(w->bh, 1), rw, a->pl.weapon, a->pl.bob, a->pl.bob_k, a->kick,
+		cl_draw_gun(a->frame, rw, gun_h, rw, a->pl.weapon, a->pl.bob, a->pl.bob_k, a->pl.weapon == CL_W_CLAWS && a->left_paw ? -a->kick : a->kick,
 	            a->pl.reload > 0.0f || !cl_loaded(&a->pl, a->pl.weapon));
 	wlwin_blit(w, 0, 0, w->bw, w->bh, a->frame, rw, rh, rw);
 	if (a->pl.hurt > 0.0f)
@@ -1046,15 +1055,19 @@ static void advance(struct app *a, float dt)
 	a->jump = false;
 	a->t += dt;
 	a->kick = fmaxf(0.0f, a->kick - dt * 5.0f);
+	a->beam = fmaxf(0.0f, a->beam - dt);
 	if ((down_for(a, CK_SHOOT) || a->b_fire || a->shoot) && cl_fire(&a->map, &a->pl)) {
-		static const int bang[CL_W_N] = { HS_C_CLAW, HS_C_CORK, HS_C_DOUBLE, HS_C_FIZZ };
+		static const int bang[CL_W_N] = { HS_C_CLAW, HS_C_CORK, HS_C_LASER, HS_C_FIZZ };
 		hs_play(bang[a->pl.weapon]);
 		a->shots++;
 		a->kick = 1.0f;
+		if (a->pl.weapon == CL_W_CLAWS)
+			a->left_paw = !a->left_paw;
+		a->beam = a->pl.weapon == CL_W_LASER ? 0.09f : 0.0f;
 		a->shoot = false;
 	}
 	/* out of corks or bottles: take what still shoots */
-	if (a->pl.reload <= 0.0f && !cl_loaded(&a->pl, a->pl.weapon)) {
+	if (a->pl.reload <= 0.0f && a->pl.weapon != CL_W_LASER && !cl_loaded(&a->pl, a->pl.weapon)) {   /* (the laser fills again) */
 		cl_select(&a->pl, CL_W_CLAWS);
 		cl_cycle(&a->pl, -1);
 	}
@@ -1073,7 +1086,7 @@ static void advance(struct app *a, float dt)
 		hs_play(HS_C_BITE);
 	if (ev & (CL_EV_BRASS | CL_EV_RED))
 		hs_play(HS_C_KEY);
-	if (ev & (CL_EV_CHEESE | CL_EV_MILK | CL_EV_CORKS | CL_EV_BOTTLES | CL_EV_DOUBLE | CL_EV_FIZZ))
+	if (ev & (CL_EV_CHEESE | CL_EV_MILK | CL_EV_CORKS | CL_EV_BOTTLES | CL_EV_LASER | CL_EV_FIZZ))
 		hs_play(HS_C_ITEM);
 	if (ev & CL_EV_BRASS)
 		say(a, "You have the brass key.");
@@ -1087,8 +1100,8 @@ static void advance(struct app *a, float dt)
 		say(a, "Corks.");
 	if (ev & CL_EV_BOTTLES)
 		say(a, "Bottles of fizz.");
-	if (ev & CL_EV_DOUBLE)
-		say(a, "You found the double popgun!");
+	if (ev & CL_EV_LASER)
+		say(a, "You found the laser!");
 	if (ev & CL_EV_FIZZ)
 		say(a, "You found the champagne! Not too close.");
 	if (ev & (CL_EV_WON | CL_EV_DOWN)) {

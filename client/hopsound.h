@@ -16,7 +16,7 @@
 enum hs_tune { HS_QUIET, HS_MAP, HS_DAY, HS_EVENING, HS_NIGHT, HS_BOSS, HS_ROOFS, HS_WATER_TUNE, HS_CELLAR, HS_TOM,
                HS_CEL1, HS_CEL2, HS_CEL3, HS_TUNES };      /* HS_TOM: mellagui-rooftop's; HS_CEL*: the levels of Tom's Cellar */
 enum hs_sfx { HS_JUMP, HS_FISH, HS_BOX, HS_STOMP, HS_HURT, HS_FELL, HS_POWER, HS_SHRINK, HS_POST, HS_KICK, HS_THROW, HS_KING, HS_LIFE, HS_WON, HS_OVER,
-              HS_C_CORK, HS_C_DOUBLE, HS_C_CLAW, HS_C_FIZZ, HS_C_BURST, HS_C_DOOR, HS_C_LIFT, HS_C_SQUEAK, HS_C_BREAK, HS_C_NUT, HS_C_BITE, HS_C_ITEM, HS_C_KEY,
+              HS_C_CORK, HS_C_LASER, HS_C_CLAW, HS_C_FIZZ, HS_C_BURST, HS_C_DOOR, HS_C_LIFT, HS_C_SQUEAK, HS_C_BREAK, HS_C_NUT, HS_C_BITE, HS_C_ITEM, HS_C_KEY,
               HS_SFX };
 
 /* the mixer alone, without a thread or a player (the selftest) */

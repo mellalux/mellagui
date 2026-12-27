@@ -45,7 +45,7 @@ const struct cl_foe_kind cl_foe_kinds[CL_F_N] = {
 static const struct {
 	float reload;
 	int corks, bottles;
-} k_weapon[CL_W_N] = { [CL_W_CLAWS] = { 0.4f, 0, 0 }, [CL_W_POPGUN] = { 0.4f, 1, 0 }, [CL_W_DOUBLE] = { 0.9f, 2, 0 }, [CL_W_FIZZ] = { 1.1f, 0, 1 } };
+} k_weapon[CL_W_N] = { [CL_W_CLAWS] = { 0.4f, 0, 0 }, [CL_W_POPGUN] = { 0.4f, 1, 0 }, [CL_W_LASER] = { 0.2f, 0, 0 }, [CL_W_FIZZ] = { 1.1f, 0, 1 } };
 
 /* ---- the level ------------------------------------------------------------------------------------------------------- */
 
@@ -161,7 +161,7 @@ static void corners_add(struct cl_map *m)
 				for (int q = 0; j != i && q < m->s[j].n; q++) {
 					float x = m->s[j].x[q], y = m->s[j].y[q];
 					float t = ((x - s->x[k]) * ex + (y - s->y[k]) * ey) / len2;
-					if (t > 1e-4f && t < best && fabsf((x - s->x[k]) * ey - (y - s->y[k]) * ex) < 1e-3f) {
+					if (t > 1e-4f && t < best && fabsf((x - s->x[k]) * ey - (y - s->y[k]) * ex) < 2e-3f * sqrtf(len2)) {
 						best = t;
 						bx = x;
 						by = y;
@@ -234,7 +234,7 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 static const struct cl_item k_cellar_items[] = {
 	{ .x = 18.8f, .y = 15.0f, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },     /* up on the ledge in the boiler room */
 	{ .x = 6.0f, .y = 13.8f, .kind = CL_IT_KEY, .key = CL_KEY_RED },        /* on the coal heap */
-	{ .x = 18.2f, .y = 4.6f, .kind = CL_IT_DOUBLE },                        /* the wine cellar */
+	{ .x = 18.2f, .y = 4.6f, .kind = CL_IT_LASER },                        /* the wine cellar */
 	{ .x = 18.8f, .y = 14.4f, .kind = CL_IT_FIZZ },                         /* the ledge */
 	{ .x = 5.0f, .y = 1.6f, .kind = CL_IT_CORKS }, { .x = 11.8f, .y = 8.4f, .kind = CL_IT_CORKS },
 	{ .x = 13.6f, .y = 1.2f, .kind = CL_IT_CORKS }, { .x = 15.1f, .y = 6.4f, .kind = CL_IT_CORKS },
@@ -260,7 +260,7 @@ static const struct cl_foe_at k_cellar_foes[] = {
 static const struct cl_item k_vaults_items[] = {
 	{ .x = 6.5f, .y = 16.6f, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },
 	{ .x = 18.2f, .y = 1.0f, .kind = CL_IT_KEY, .key = CL_KEY_RED },
-	{ .x = 10.2f, .y = 1.0f, .kind = CL_IT_DOUBLE }, { .x = 12.8f, .y = 1.0f, .kind = CL_IT_FIZZ },
+	{ .x = 10.2f, .y = 1.0f, .kind = CL_IT_LASER }, { .x = 12.8f, .y = 1.0f, .kind = CL_IT_FIZZ },
 	{ .x = 4.2f, .y = 10.4f, .kind = CL_IT_CORKS }, { .x = 3.6f, .y = 0.8f, .kind = CL_IT_CORKS }, { .x = 3.6f, .y = 16.8f, .kind = CL_IT_CORKS },
 	{ .x = 10.4f, .y = 6.6f, .kind = CL_IT_CORKS }, { .x = 10.4f, .y = 9.4f, .kind = CL_IT_CORKS },
 	{ .x = 4.4f, .y = 0.8f, .kind = CL_IT_BOTTLES }, { .x = 17.4f, .y = 9.4f, .kind = CL_IT_BOTTLES },
@@ -280,7 +280,7 @@ static const struct cl_foe_at k_vaults_foes[] = {
 static const struct cl_item k_works_items[] = {
 	{ .x = 19.0f, .y = 1.2f, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },
 	{ .x = 2.0f, .y = 14.2f, .kind = CL_IT_KEY, .key = CL_KEY_RED },
-	{ .x = 15.2f, .y = 1.2f, .kind = CL_IT_DOUBLE }, { .x = 19.0f, .y = 7.2f, .kind = CL_IT_FIZZ },
+	{ .x = 15.2f, .y = 1.2f, .kind = CL_IT_LASER }, { .x = 19.0f, .y = 7.2f, .kind = CL_IT_FIZZ },
 	{ .x = 2.4f, .y = 0.9f, .kind = CL_IT_CORKS }, { .x = 8.8f, .y = 7.2f, .kind = CL_IT_CORKS }, { .x = 15.2f, .y = 7.2f, .kind = CL_IT_CORKS },
 	{ .x = 8.0f, .y = 12.2f, .kind = CL_IT_CORKS }, { .x = 16.2f, .y = 9.4f, .kind = CL_IT_CORKS }, { .x = 4.8f, .y = 8.8f, .kind = CL_IT_CORKS },
 	{ .x = 8.8f, .y = 1.0f, .kind = CL_IT_BOTTLES }, { .x = 16.2f, .y = 12.2f, .kind = CL_IT_BOTTLES }, { .x = 4.8f, .y = 14.2f, .kind = CL_IT_BOTTLES },
@@ -663,7 +663,7 @@ int cl_foes_left(const struct cl_map *m)
 
 bool cl_loaded(const struct cl_player *p, int w)
 {
-	return w >= 0 && w < CL_W_N && p->corks >= k_weapon[w].corks && p->bottles >= k_weapon[w].bottles;
+	return w >= 0 && w < CL_W_N && p->corks >= k_weapon[w].corks && p->bottles >= k_weapon[w].bottles && (w != CL_W_LASER || p->charge >= CL_CHARGE_SHOT);
 }
 
 bool cl_select(struct cl_player *p, int w)
@@ -757,25 +757,26 @@ bool cl_fire(struct cl_map *m, struct cl_player *p)
 	}
 	float eye = cl_player_eye(p), z = eye - 0.12f, yaw = p->yaw, slope = tanf(p->pitch);
 	float near = 1e9f;
+	struct cl_foe *aimed = NULL;
 	for (int i = 0; i < m->foes; i++) {
-		const struct cl_foe *o = &m->foe[i];
+		struct cl_foe *o = &m->foe[i];
 		float dx = o->x - p->x, dy = o->y - p->y, d = hypotf(dx, dy), mz = o->z + cl_foe_kinds[o->type].h * 0.5f;
 		float off = remainderf(atan2f(dy, dx) - p->yaw, 2.0f * (float)M_PI);
 		if (o->state == CL_M_BROKEN || d < 0.05f || d >= near || fabsf(off) > AIM + 0.15f / d || !cl_sees(m, p->sector, p->x, p->y, eye, o->x, o->y, mz))
 			continue;
 		near = d;
+		aimed = o;
 		yaw = atan2f(dy, dx);
 		slope = (mz - z) / d;
 	}
-	bool gone = false;
-	if (w == CL_W_DOUBLE) {
-		static const float spread[6][2] = { { -0.075f, 0.01f }, { -0.045f, -0.025f }, { -0.012f, 0.02f },
-		                                    { 0.012f, -0.02f }, { 0.045f, 0.025f }, { 0.075f, -0.01f } };
-		for (int i = 0; i < 6; i++)
-			gone |= shot_add(m, CL_SHOT_CORK, p->sector, p->x, p->y, z, yaw + spread[i][0], slope + spread[i][1], CORK_SPEED);
-	} else {
-		gone = shot_add(m, w == CL_W_FIZZ ? CL_SHOT_FIZZ : CL_SHOT_CORK, p->sector, p->x, p->y, z, yaw, slope, w == CL_W_FIZZ ? FIZZ_SPEED : CORK_SPEED);
+	if (w == CL_W_LASER) {                  /* light: there at once */
+		if (aimed)
+			hurt_foe(aimed, 1);
+		p->charge -= CL_CHARGE_SHOT;
+		p->reload = k_weapon[w].reload;
+		return true;
 	}
+	bool gone = shot_add(m, w == CL_W_FIZZ ? CL_SHOT_FIZZ : CL_SHOT_CORK, p->sector, p->x, p->y, z, yaw, slope, w == CL_W_FIZZ ? FIZZ_SPEED : CORK_SPEED);
 	if (!gone)
 		return false;
 	p->corks -= k_weapon[w].corks;
@@ -1014,18 +1015,20 @@ static unsigned take(struct cl_player *p, const struct cl_item *it)
 		return add(&p->corks, 12, CL_CORKS_MAX) ? CL_EV_CORKS : 0;
 	case CL_IT_BOTTLES:
 		return add(&p->bottles, 3, CL_BOTTLES_MAX) ? CL_EV_BOTTLES : 0;
-	case CL_IT_DOUBLE:
+	case CL_IT_LASER:
 	case CL_IT_FIZZ: {
-		int w = it->kind == CL_IT_DOUBLE ? CL_W_DOUBLE : CL_W_FIZZ;
+		int w = it->kind == CL_IT_LASER ? CL_W_LASER : CL_W_FIZZ;
 		bool had = p->owned & 1u << w;
-		p->owned |= 1u << w;
-		if (w == CL_W_DOUBLE)
-			add(&p->corks, 8, CL_CORKS_MAX);
-		else
+		if (w == CL_W_LASER) {
+			if (had && p->charge >= CL_CHARGE_MAX)
+				return 0;
+			p->charge = CL_CHARGE_MAX;
+		} else
 			add(&p->bottles, 3, CL_BOTTLES_MAX);
+		p->owned |= 1u << w;
 		if (!had)
 			cl_select(p, w);
-		return w == CL_W_DOUBLE ? CL_EV_DOUBLE : CL_EV_FIZZ;
+		return w == CL_W_LASER ? CL_EV_LASER : CL_EV_FIZZ;
 	}
 	default:
 		return 0;
@@ -1053,6 +1056,7 @@ unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt)
 		ev |= got;
 	}
 	p->reload = fmaxf(0.0f, p->reload - dt);
+	p->charge = fminf(CL_CHARGE_MAX, p->charge + CL_CHARGE_RATE * dt);
 	p->hurt = fmaxf(0.0f, p->hurt - dt);
 	for (int i = 0; i < CL_BURSTS; i++)
 		if (m->burst[i].live && (m->burst[i].age += dt) > 0.35f)
@@ -1108,7 +1112,7 @@ int cl_use(struct cl_map *m, const struct cl_player *p)
 void cl_player_start(const struct cl_map *m, struct cl_player *p)
 {
 	*p = (struct cl_player){ .x = m->start_x, .y = m->start_y, .yaw = m->start_yaw, .on_ground = true, .health = CL_HEALTH,
-	                         .weapon = CL_W_POPGUN, .owned = 1u << CL_W_CLAWS | 1u << CL_W_POPGUN, .corks = CL_CORKS_START };
+	                         .weapon = CL_W_POPGUN, .owned = 1u << CL_W_CLAWS | 1u << CL_W_POPGUN, .corks = CL_CORKS_START, .charge = CL_CHARGE_MAX };
 	p->sector = cl_sector_at(m, p->x, p->y);
 	if (p->sector < 0)
 		p->sector = 0;

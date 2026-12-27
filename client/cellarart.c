@@ -374,6 +374,33 @@ static uint32_t g_deco[CL_DECO_N][CL_DECO_W * CL_DECO_H];
 
 static void deco_paint(const struct canvas *c, int kind)
 {
+	if (kind == CL_DECO_CANDLE) {
+		rod(c, 32, 95, 22.0f, 32, 88, 14.0f, 0xffc8a040u, 0);   /* the brass foot */
+		rod(c, 32, 88, 9.0f, 32, 48, 8.0f, 0xfff0e8d0u, 0);
+		line(c, 32, 46, 32, 38, 1.5f, 0xff302018u);
+		ball(c, 32, 30, 9.0f, 0xfeffb030u);
+		ball(c, 32, 24, 5.0f, 0xfefff0a0u);
+		return;
+	}
+	if (kind == CL_DECO_JUG) {
+		ball(c, 30, 74, 20.0f, 0xff4878a8u);
+		rod(c, 30, 58, 10.0f, 30, 42, 9.0f, 0xff4878a8u, 0);
+		rod(c, 20, 40, 3.0f, 40, 40, 3.0f, 0xffe8e8e0u, 0);
+		rod(c, 40, 48, 2.5f, 54, 62, 2.5f, 0xff4878a8u, 0);
+		rod(c, 54, 62, 2.5f, 47, 76, 2.5f, 0xff4878a8u, 0);
+		line(c, 16, 72, 44, 72, 2.0f, 0xffe8e8e0u);
+		return;
+	}
+	if (kind == CL_DECO_POT) {
+		rod(c, 32, 95, 12.0f, 32, 70, 18.0f, 0xffb05830u, 0);
+		rod(c, 13, 69, 3.5f, 51, 69, 3.5f, 0xffc06838u, 0);
+		for (int i = 0; i < 14; i++) {
+			float a = -3.14f * ((float)i + 0.5f) / 14.0f, far = 20.0f + (float)(i * 7 % 18);
+			rod(c, 32, 68, 1.5f, 32 + cosf(a) * far, 66 + sinf(a) * far, 1.0f, 0xff3f7a34u, 0);
+			ball(c, 32 + cosf(a) * far, 66 + sinf(a) * far, 6.0f, i % 3 ? 0xff4a8a3cu : 0xff66a048u);
+		}
+		return;
+	}
 	if (kind == CL_DECO_PINE) {
 		rod(c, 32, 95, 4.0f, 32, 70, 3.0f, 0xff5a3c24u, 0);
 		for (int i = 0; i < 6; i++) {               /* boughs, wider the lower */

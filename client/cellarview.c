@@ -154,6 +154,23 @@ static uint32_t texel(int t, int x, int y)                  /* y grows downwards
 			return rgb(70, 30, 26, k);
 		return rgb(150 + (float)(hash(tx / 12, row, 81) & 31), 64, 48, k);
 	}
+	case CL_TEX_SILL:                                       /* a pale painted board */
+		return rgb(206, 196, 172, k);
+	case CL_TEX_RUG: {                                      /* a border round a pattern of lozenges, a metre each */
+		int ax = abs(x % 32 - 16), ay = abs(y % 32 - 16);
+		if (x < 5 || x > TEX - 6)
+			return rgb(214, 180, 110, k);
+		return ax + ay < 9 ? rgb(214, 180, 110, k) : ax + ay < 14 ? rgb(46, 62, 110, k) : rgb(146, 42, 40, k);
+	}
+	case CL_TEX_OVEN: {                                     /* black iron, its door with the fire behind */
+		int px = x % 58, py = y % 56;
+		if (px > 12 && px < 46 && py > 24 && py < 46) {
+			if (px % 8 < 2)
+				return rgb(30, 26, 24, k);
+			return rgb(255, 130 + (float)(hash(px, py, 91) & 63), 30, 1.2f);
+		}
+		return rgb(52, 50, 52, k + (py < 4 ? 0.5f : 0.0f));
+	}
 	case CL_TEX_GRASS:
 		return rgb(72 + fine * 40, 122 + blot * 30, 48, k + ((hash(x, y, 51) & 31) == 0 ? 0.3f : 0.0f));
 	case CL_TEX_COBBLE: {
@@ -296,6 +313,23 @@ static void flat(const struct frame *f, int col, int a, int b, float drop, int t
 	}
 }
 
+static float floor_at(const struct cl_sector *s, float y) { return s->floor + s->slope * (y - s->eave_y); }
+
+/* rows [a, b) of a roof: a floor that rises with y */
+static void sloped(const struct frame *f, int col, int a, int b, const struct cl_sector *s, float dx, float dy, float fog)
+{
+	float high = f->z - floor_at(s, f->y);
+	for (int y = a; y < b; y++) {
+		float den = ((float)y + 0.5f - f->horizon) / f->focal + s->slope * dy;
+		float t = fabsf(den) < 1e-5f ? 1000.0f : high / den;
+		if (t < 0.0f || t > 1000.0f)
+			t = 1000.0f;
+		f->dst[y * f->stride + col] = shade(s->floor_tex, f->x + dx * t, f->y + dy * t, t / f->focal, s->light, t * fog);
+		if (f->depth)
+			f->depth[y * f->w + col] = t;
+	}
+}
+
 /* rows [a, b) of an upright face at depth t, u metres along it; the texture hangs from the height `base` (a door and a lift carry theirs) */
 static void upright(const struct frame *f, int col, int a, int b, float t, float u, int tex, float light, float base, float fog)
 {
@@ -348,7 +382,8 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	}
 	float t = best < 0.01f ? 0.01f : best;
 	float p = f->focal / t;
-	float yc = f->horizon - (top_of(s) - f->z) * p, yf = f->horizon - (s->floor - f->z) * p;
+	float hit = f->y + dy * best, here = floor_at(s, hit);     /* (where the ray leaves, and the floor there) */
+	float yc = f->horizon - (top_of(s) - f->z) * p, yf = f->horizon - (here - f->z) * p;
 	int c = row(yc, top, bot), g = row(yf, c, bot);
 	bool open = s->ceil_tex == CL_TEX_SKY;
 	float fog = open ? 0.12f : 1.0f;
@@ -356,7 +391,10 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		sky(f, col, top, c, dx, dy);
 	else
 		flat(f, col, top, c, f->z - top_of(s), s->ceil_tex, s->light, dx, dy, fog);
-	flat(f, col, g, bot, f->z - s->floor, s->floor_tex, s->light * 1.05f, dx, dy, fog);
+	if (s->slope != 0.0f)
+		sloped(f, col, g, bot, s, dx, dy, fog);
+	else
+		flat(f, col, g, bot, f->z - s->floor, s->floor_tex, s->light * 1.05f, dx, dy, fog);
 	/* walls that face east or west are a little darker than the others, so the corners show */
 	int l = (edge + 1) % s->n;
 	float ex = s->x[l] - s->x[edge], ey = s->y[l] - s->y[edge];
@@ -365,7 +403,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	int list[CL_OVER], n = 0;
 	for (int q = 0; q < CL_OVER && s->next[edge][q] >= 0; q++) {
 		int i = n++, b = s->next[edge][q];
-		while (i > 0 && f->m->s[list[i - 1]].floor < f->m->s[b].floor) {
+		while (i > 0 && floor_at(&f->m->s[list[i - 1]], hit) < floor_at(&f->m->s[b], hit)) {
 			list[i] = list[i - 1];
 			i--;
 		}
@@ -390,7 +428,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	for (int i = 0; i < n; i++) {
 		const struct cl_sector *o = &f->m->s[list[i]];
 		int y = row(f->horizon - (fminf(top_of(o), top_of(s)) - f->z) * p, done, g);
-		int under = row(f->horizon - (fmaxf(o->floor, s->floor) - f->z) * p, y, g);
+		int under = row(f->horizon - (fmaxf(floor_at(o, hit), here) - f->z) * p, y, g);
 		upright(f, col, done, y, t, along, o->skin ? o->skin - 1 : o->wall, o->light * contrast, 0, fog);
 		bool shut = false;
 		if (o->kind == CL_DOOR && s->kind != CL_DOOR) {
@@ -557,7 +595,8 @@ static void things_draw(const struct frame *f, const struct cl_camera *cam)
 		thing_add(f, list, &n, foe_thing(f, &m->foe[i]));
 	for (int i = 0; i < m->decos; i++) {
 		const struct cl_deco *d = &m->deco[i];
-		float wide = d->kind == CL_DECO_PINE ? 2.4f : d->kind == CL_DECO_TREE ? 2.6f : 1.1f, high = wide * CL_DECO_H / CL_DECO_W;
+		static const float wides[CL_DECO_N] = { 2.4f, 2.6f, 1.1f, 0.2f, 0.26f, 0.42f };
+		float wide = wides[d->kind], high = wide * CL_DECO_H / CL_DECO_W;
 		thing_add(f, list, &n, (struct thing){ .x = d->x, .y = d->y, .z = d->z - (d->kind == CL_DECO_BUSH ? high * 0.08f : 0.0f), .wide = wide,
 		                                       .high = high, .art = cl_deco_art(d->kind), .aw = CL_DECO_W, .ah = CL_DECO_H });
 	}

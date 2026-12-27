@@ -16,10 +16,10 @@
 #include <stdbool.h>
 
 #define CL_EDGES 48             /* corners of one sector */
-#define CL_SECTORS 640
+#define CL_SECTORS 800
 #define CL_ITEMS 96
 #define CL_FOES 96
-#define CL_DECOS 96             /* trees and bushes */
+#define CL_DECOS 256            /* trees, bushes and the small things on the furniture */
 #define CL_SHOTS 32
 #define CL_BURSTS 4
 
@@ -36,14 +36,17 @@ enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what 
 #define CL_EYE 0.75f
 #define CL_STEP 0.4f            /* the highest step walked up */
 #define CL_SILL 0.5f            /* a window: under the cat's eye, and lower than the cat is tall, so that it looks out and does not get out */
-#define CL_PANE 0.85f
+#define CL_PANE 1.5f
+/* (0.85: the lower windows of level files made before) */
+#define cl_is_window(h) (((h) > CL_PANE - 0.01f && (h) < CL_PANE + 0.01f) || ((h) > 0.84f && (h) < 0.86f))
 #define CL_PITCH_MAX 0.6f       /* radians up or down */
 
 enum cl_tex { CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_DIRT, CL_TEX_PLANK, CL_TEX_BEAM, CL_TEX_COAL, CL_TEX_METAL, CL_TEX_RACK,
               CL_TEX_DOOR, CL_TEX_DOOR_BRASS, CL_TEX_DOOR_RED,
               CL_TEX_GRASS, CL_TEX_COBBLE, CL_TEX_PLASTER, CL_TEX_LOGS, CL_TEX_FENCE,
               CL_TEX_BLANKET, CL_TEX_COVER, CL_TEX_LINEN, CL_TEX_BOOKS, CL_TEX_CABINET,
-              CL_TEX_WATER, CL_TEX_OPEN, CL_TEX_ROOF, CL_TEX_SKY, CL_TEX_N };
+              CL_TEX_WATER, CL_TEX_OPEN, CL_TEX_ROOF,
+              CL_TEX_SILL, CL_TEX_RUG, CL_TEX_OVEN, CL_TEX_SKY, CL_TEX_N };
 
 enum cl_kind { CL_PLAIN, CL_DOOR, CL_LIFT, CL_EXIT };         /* EXIT: whoever steps in has won */
 enum cl_key { CL_KEY_NONE, CL_KEY_BRASS, CL_KEY_RED };
@@ -114,6 +117,7 @@ struct cl_sector {
 	float floor, ceil, light;       /* light 0 .. 1 */
 	int wall, floor_tex, ceil_tex;  /* CL_TEX_*; `wall` also covers the step and the lintel that lead INTO this sector */
 	int skin;                       /* furniture: CL_TEX_* + 1 of its sides (`wall` is then what stands behind it), else 0 */
+	float slope, eave_y;            /* a roof: the floor is `floor` along y = eave_y and rises `slope` metres per metre of y */
 	int n;                          /* corners */
 	float x[CL_EDGES], y[CL_EDGES];
 	int next[CL_EDGES][CL_OVER];    /* the sectors beyond the edge from corner i to corner i+1 (one over another: storeys), ended by -1; none: a wall */
@@ -126,7 +130,7 @@ struct cl_sector {
 	bool ridden;                    /* a lift: the cat has not stepped off since it last moved */
 };
 
-enum cl_deco_kind { CL_DECO_PINE, CL_DECO_TREE, CL_DECO_BUSH, CL_DECO_N };
+enum cl_deco_kind { CL_DECO_PINE, CL_DECO_TREE, CL_DECO_BUSH, CL_DECO_CANDLE, CL_DECO_JUG, CL_DECO_POT, CL_DECO_N };
 struct cl_deco {
 	float x, y, z;                  /* a tree's trunk stops whoever walks; a bush does not */
 	int kind;

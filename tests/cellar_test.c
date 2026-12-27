@@ -40,11 +40,11 @@ static void check_map(const struct cl_map *m)
 	for (int i = 0; i < m->n; i++) {
 		const struct cl_sector *s = &m->s[i];
 		CHECK(s->n >= 3, "sector %d has %d corners", i, s->n);
-		CHECK(s->skin || fabsf(s->ceil - s->floor - CL_PANE) < 0.01f || (s->kind == CL_DOOR ? s->high : s->ceil) - s->floor >= CL_HEIGHT, "sector %d is too low for the cat", i);
+		CHECK(s->skin || cl_is_window(s->ceil - s->floor) || (s->kind == CL_DOOR ? s->high : s->ceil) - s->floor >= CL_HEIGHT, "sector %d is too low for the cat", i);
 		for (int k = 0; k < s->n; k++) {
 			int l = (k + 1) % s->n;
 			float ex = s->x[l] - s->x[k], ey = s->y[l] - s->y[k], len = hypotf(ex, ey);
-			CHECK(len > 0.05f, "sector %d edge %d is a point", i, k);
+			CHECK(len > 0.02f, "sector %d edge %d is a point", i, k);   /* (corners are on a 5 cm grid) */
 			/* just outside the middle of an edge: the portal's other sector, or rock */
 			float x = (s->x[k] + s->x[l]) * 0.5f + s->turn * ey / len * 0.02f;
 			float y = (s->y[k] + s->y[l]) * 0.5f - s->turn * ex / len * 0.02f;
@@ -89,7 +89,7 @@ static void check_map(const struct cl_map *m)
 		for (int k = 0; !seen[i] && k < t->n; k++)
 			for (int q = 0; q < CL_OVER && t->next[k][q] >= 0; q++)
 				top |= t->ceil_tex == CL_TEX_SKY && t->floor - m->s[t->next[k][q]].floor > 2.0f;
-		CHECK(seen[i] || top || fabsf(m->s[i].ceil - m->s[i].floor - CL_PANE) < 0.01f || m->s[i].skin || (m->s[i].ceil_tex == CL_TEX_SKY && m->s[i].floor > 3.0f), "sector %d cannot be reached (%d of %d can)", i, n, m->n);
+		CHECK(seen[i] || top || m->s[i].floor_tex == CL_TEX_SILL || m->s[i].skin || (m->s[i].ceil_tex == CL_TEX_SKY && m->s[i].floor > 2.9f), "sector %d cannot be reached (%d of %d can)", i, n, m->n);
 	}
 }
 

@@ -834,7 +834,7 @@ const char *ce_check(const struct cl_design *d, int *room)
 		const struct cl_room *r = &d->room[i];
 		exits += r->kind == CL_EXIT;
 		*room = i;
-		if (r->height < CL_HEIGHT && fabsf(r->height - CL_PANE) > 0.01f)          /* (a window is lower on purpose) */
+		if (r->height < CL_HEIGHT && !cl_is_window(r->height))             /* (a window is lower on purpose) */
 			return "That room is too low for Tom (at least 0.9).";
 		if (r->kind == CL_LIFT && r->top <= r->floor)
 			return "A lift's top must be above its floor.";

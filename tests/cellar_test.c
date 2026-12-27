@@ -67,11 +67,14 @@ static void check_map(const struct cl_map *m)
 			}
 		}
 	}
-	bool storeys = false;           /* (there the tops of walls are sectors too, where nobody gets) */
-	for (int i = 0; i < m->n; i++)
-		for (int k = 0; k < m->s[i].n; k++)
-			storeys |= m->s[i].next[k][0] >= 0 && m->s[i].next[k][1] >= 0;
-	CHECK(storeys || n == m->n, "%d of %d sectors can be reached", n, m->n);
+	for (int i = 0; m->level < 3 && i < m->n; i++) {  /* (all but the tops of the walls out of doors; The Yard has its own walk) */
+		const struct cl_sector *t = &m->s[i];
+		bool top = false;
+		for (int k = 0; !seen[i] && k < t->n; k++)
+			for (int q = 0; q < CL_OVER && t->next[k][q] >= 0; q++)
+				top |= t->ceil_tex == CL_TEX_SKY && t->floor - m->s[t->next[k][q]].floor > 2.0f;
+		CHECK(seen[i] || top, "sector %d cannot be reached (%d of %d can)", i, n, m->n);
+	}
 }
 
 /* walk towards (tx, ty) for at most `seconds`; true when there */
@@ -98,6 +101,23 @@ static bool walk_use(struct cl_map *m, struct cl_player *p, float tx, float ty, 
 		cl_world_step(m, p, 0.02f);
 	}
 	return false;
+}
+
+/* from the old way out of a cellar level: up the stairs, round to the gate and through */
+static bool climb_out(struct cl_map *m, struct cl_player *p)
+{
+	float ex = 0, ey = 0, ym = p->y;
+	for (int i = 0; i < m->n; i++)
+		if (m->s[i].kind == CL_EXIT) {
+			ex = ey = 0;
+			for (int k = 0; k < m->s[i].n; k++)
+				ex += m->s[i].x[k] / (float)m->s[i].n, ey += m->s[i].y[k] / (float)m->s[i].n;
+		}
+	float a = ex - 15.2f;                   /* the yard's west side */
+	bool ok = !p->won && walk_use(m, p, a + 1.0f, ym, 8) && p->z > 2.0f && walk_use(m, p, a + 2.0f, ey, 8);
+	walk_use(m, p, ex, ey, 12);
+	cl_world_step(m, p, 0.02f);
+	return ok && p->won;
 }
 
 /* a second of the game, the cat standing */
@@ -198,7 +218,7 @@ static void check_way_out(void)
 	GO(18.8f, 3);
 	CHECK(use_at(&w, &p, 20, 3) == CL_USE_DOOR && !p.won, "the red door");
 	GO(21, 3);
-	CHECK(p.won, "not out");
+	CHECK(climb_out(&w, &p), "not out: %.2f %.2f %.2f", p.x, p.y, p.z);
 }
 
 /* one enemy and the cat in the vault */
@@ -472,7 +492,7 @@ static void check_level_2(void)
 	GO(17.4f, 8);
 	CHECK(use_at(&w, &p, 18.3f, 8) == CL_USE_DOOR, "level 2: the red door");
 	GO(19.5f, 8);
-	CHECK(p.won, "level 2: not out");
+	CHECK(climb_out(&w, &p), "level 2: not out: %.2f %.2f %.2f", p.x, p.y, p.z);
 }
 
 static void check_level_3(void)
@@ -509,7 +529,7 @@ static void check_level_3(void)
 	GO(16.4f, 10.7f);
 	CHECK(use_at(&w, &p, 17.3f, 10.7f) == CL_USE_DOOR, "level 3: the red door");
 	GO(19, 10.7f);
-	CHECK(p.won, "level 3: not out");
+	CHECK(climb_out(&w, &p), "level 3: not out: %.2f %.2f %.2f", p.x, p.y, p.z);
 }
 
 /* the editor's model: the new level, the file there and back, what is refused, what is wrong with a level */

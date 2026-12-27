@@ -464,11 +464,98 @@ static void map_begin(struct cl_map *m, const struct spec *sp, int n, int level,
 	m->start_yaw = yaw;
 }
 
+/* ---- above the cellar -------------------------------------------------------------------------------------------------
+ * The three cellar levels do not end where their tables say: what was the way out leads east up a flight of stairs to a yard of its own, with a
+ * shed, something waiting in it and the gate that is the way out now. */
+#define UP 2.8f                 /* from the cellar's way out to the ground above */
+#define UP_STEPS 8
+
+static void box(struct spec *sp, int *n, float x0, float y0, float x1, float y1, float floor, float ceil, float light, int wall, int floor_tex,
+                int ceil_tex)
+{
+	if (*n < CL_SECTORS)
+		sp[(*n)++] = (struct spec){ .floor = floor, .ceil = ceil, .light = light, .wall = wall, .floor_tex = floor_tex, .ceil_tex = ceil_tex,
+		                            .pt = ROOM(x0, y0, x1, y1) };
+}
+
+static void surface(struct spec *sp, int *n, int level, struct cl_item *items, int *n_items, struct cl_foe_at *foes, int *n_foes)
+{
+	int out = 0;
+	while (out < *n && sp[out].kind != CL_EXIT)
+		out++;
+	if (out == *n)
+		return;
+	sp[out].kind = CL_PLAIN;
+	float x = sp[out].pt[1][0], y0 = sp[out].pt[0][1], y1 = sp[out].pt[2][1], f = sp[out].floor, g = f + UP, sky = g + CL_SKY_H;
+	for (int i = 0; i < UP_STEPS; i++) {
+		float at = f + UP * (float)(i + 1) / UP_STEPS;
+		bool open = i >= UP_STEPS / 2;          /* (the upper half is under the sky) */
+		box(sp, n, x + 0.5f * (float)i, y0, x + 0.5f * (float)(i + 1), y1, at, open ? sky : at + 2.4f, 0.8f + 0.025f * (float)i, CL_TEX_STONE,
+		    CL_TEX_STONE, open ? CL_TEX_SKY : CL_TEX_BEAM);
+	}
+	/* the yard, 14 m each way, round the shed */
+	float a = x + 0.5f * UP_STEPS, b = fmaxf(0.5f, (y0 + y1) * 0.5f - 7.0f), mid = b + 9.0f;
+	float hx = a + 5.0f, hy = b + 1.5f;     /* the shed: 5 x 4 */
+	int shed = level == 1 ? CL_TEX_PLASTER : level == 2 ? CL_TEX_BRICK : CL_TEX_LOGS;
+#define GRASS(x0, y0_, x1, y1_) box(sp, n, x0, y0_, x1, y1_, g, sky, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY)
+#define OVER(x0, y0_, x1, y1_, wall) box(sp, n, x0, y0_, x1, y1_, g + 2.6f, sky, 1.0f, wall, CL_TEX_BEAM, CL_TEX_SKY)
+	GRASS(a, b, hx, mid - 1.0f);
+	box(sp, n, a, mid - 1.0f, hx, mid + 1.0f, g, sky, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY);
+	GRASS(a, mid + 1.0f, hx, b + 14.0f);
+	GRASS(hx, b, hx + 5.0f, hy);
+	GRASS(hx, hy + 4.0f, hx + 5.0f, mid - 1.0f);
+	box(sp, n, hx, mid - 1.0f, hx + 5.0f, mid + 1.0f, g, sky, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY);
+	GRASS(hx, mid + 1.0f, hx + 5.0f, b + 14.0f);
+	GRASS(hx + 5.0f, b, a + 14.0f, mid - 1.0f);
+	box(sp, n, hx + 5.0f, mid - 1.0f, a + 14.0f, mid + 1.0f, g, sky, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY);
+	GRASS(hx + 5.0f, mid + 1.0f, a + 14.0f, b + 14.0f);
+	/* the shed's walls are what is there over its roof; its doorway looks south */
+	OVER(hx, hy, hx + 5.0f, hy + 0.3f, shed);
+	OVER(hx, hy + 0.3f, hx + 0.3f, hy + 3.7f, shed);
+	OVER(hx + 4.7f, hy + 0.3f, hx + 5.0f, hy + 3.7f, shed);
+	OVER(hx, hy + 3.7f, hx + 1.8f, hy + 4.0f, shed);
+	OVER(hx + 3.2f, hy + 3.7f, hx + 5.0f, hy + 4.0f, shed);
+	for (int k = 0; k < 2; k++) {
+		float x0 = k ? hx + 1.8f : hx + 0.3f, x1 = k ? hx + 3.2f : hx + 4.7f, y = k ? hy + 3.7f : hy + 0.3f, yy = k ? hy + 4.0f : hy + 3.7f;
+		box(sp, n, x0, y, x1, yy, g, g + 2.4f, 0.7f, shed, CL_TEX_PLANK, CL_TEX_BEAM);
+		OVER(x0, y, x1, yy, shed);
+	}
+	/* the gate and what is beyond it */
+	box(sp, n, a + 14.0f, mid - 1.0f, a + 14.4f, mid + 1.0f, g, g + 2.4f, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_PLANK);
+	if (*n <= CL_SECTORS)
+		sp[*n - 1].kind = CL_DOOR;
+	OVER(a + 14.0f, mid - 1.0f, a + 14.4f, mid + 1.0f, CL_TEX_FENCE);
+	box(sp, n, a + 14.4f, mid - 1.0f, a + 16.0f, mid + 1.0f, g, sky, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY);
+	if (*n <= CL_SECTORS)
+		sp[*n - 1].kind = CL_EXIT;
+#undef GRASS
+#undef OVER
+	if (*n_items + 2 <= CL_ITEMS) {
+		items[(*n_items)++] = (struct cl_item){ .x = hx + 1.5f, .y = hy + 1.5f, .z = g, .kind = CL_IT_FISH };
+		items[(*n_items)++] = (struct cl_item){ .x = hx + 3.5f, .y = hy + 1.5f, .z = g, .kind = level == 2 ? CL_IT_MILK : CL_IT_CORKS };
+	}
+	const struct cl_foe_at up[] = {
+		{ a + 3.0f, b + 3.0f, CL_F_MOUSE, 0, g }, { a + 12.0f, b + 12.0f, CL_F_THROWER, 0, g }, { hx + 2.5f, hy + 1.2f, CL_F_GHOST, 1, g },
+		{ a + 11.0f, b + 3.0f, CL_F_RAT, 2, g },
+	};
+	for (int i = 0; i < 4 && *n_foes < CL_FOES * 2; i++)
+		foes[(*n_foes)++] = up[i];
+}
+
 void cl_map_load(struct cl_map *m, int level, int skill)
 {
 	level = level >= 0 && level < CL_LEVELS ? level : 0;
-	map_begin(m, k_levels[level].spec, k_levels[level].n, level, skill, k_levels[level].x, k_levels[level].y, k_levels[level].yaw);
-	map_fill(m, k_levels[level].items, k_levels[level].n_items, k_levels[level].foes, k_levels[level].n_foes);
+	struct spec sp[CL_SECTORS];
+	struct cl_item items[CL_ITEMS];
+	struct cl_foe_at foes[CL_FOES * 2];
+	int n = k_levels[level].n, n_items = k_levels[level].n_items, n_foes = k_levels[level].n_foes;
+	memcpy(sp, k_levels[level].spec, (size_t)n * sizeof sp[0]);
+	memcpy(items, k_levels[level].items, (size_t)n_items * sizeof items[0]);
+	memcpy(foes, k_levels[level].foes, (size_t)n_foes * sizeof foes[0]);
+	if (level < 3)                          /* (the fourth is the yard itself) */
+		surface(sp, &n, level, items, &n_items, foes, &n_foes);
+	map_begin(m, sp, n, level, skill, k_levels[level].x, k_levels[level].y, k_levels[level].yaw);
+	map_fill(m, items, n_items, foes, n_foes);
 }
 
 void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)

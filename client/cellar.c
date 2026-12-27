@@ -354,8 +354,8 @@ static const struct spec k_yard[] = {
 	{ 1.1f, 2.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 4.1f, 5.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 2.2f, 0.75f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 3.0f, 5.2f, 0.8f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 2.2f, 0.75f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_DOOR, CL_KEY_NONE, 0 },
+	{ 3.0f, 5.2f, 0.8f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_DOOR, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.3f, 4.0f, 23.7f, 4.3f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 1.1f, 2.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(16.0f, 13.7f, 17.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
@@ -477,6 +477,9 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 		[CL_ST_BRICK] = { CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_BEAM }, [CL_ST_STONE] = { CL_TEX_STONE, CL_TEX_PLANK, CL_TEX_BEAM },
 		[CL_ST_RACKS] = { CL_TEX_RACK, CL_TEX_STONE, CL_TEX_BRICK }, [CL_ST_COAL] = { CL_TEX_BRICK, CL_TEX_COAL, CL_TEX_BEAM },
 		[CL_ST_METAL] = { CL_TEX_METAL, CL_TEX_PLANK, CL_TEX_METAL }, [CL_ST_EARTH] = { CL_TEX_STONE, CL_TEX_DIRT, CL_TEX_STONE },
+		[CL_ST_GARDEN] = { CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY }, [CL_ST_PATH] = { CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY },
+		[CL_ST_HOUSE] = { CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM }, [CL_ST_LOGS] = { CL_TEX_LOGS, CL_TEX_DIRT, CL_TEX_BEAM },
+		[CL_ST_DECK] = { CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_SKY },
 	};
 	struct spec sp[CL_SECTORS];
 	int n = d->rooms < 0 ? 0 : d->rooms > CL_SECTORS ? CL_SECTORS : d->rooms;
@@ -485,7 +488,7 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 		const int *t = style[r->style >= 0 && r->style < CL_ST_N ? r->style : 0];
 		int corners = r->n < 0 ? 0 : r->n > CL_ROOM_CORNERS ? CL_ROOM_CORNERS : r->n;
 		sp[i] = (struct spec){ .floor = r->floor, .ceil = (r->kind == CL_LIFT ? r->top : r->floor) + r->height, .light = r->light, .wall = t[0],
-		                       .floor_tex = t[1], .ceil_tex = t[2],
+		                       .floor_tex = t[1], .ceil_tex = r->floor + r->height >= CL_SKY_H - 0.1f ? CL_TEX_SKY : t[2],
 		                       .kind = r->kind, .key = r->kind == CL_DOOR ? r->key : CL_KEY_NONE, .top = r->top };
 		for (int k = 0; k < corners; k++) {
 			sp[i].pt[k][0] = r->x[k];

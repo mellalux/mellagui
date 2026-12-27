@@ -50,6 +50,8 @@ struct ced {
 	double grab_x, grab_y;
 	char msg[200];
 	bool placed;                    /* the view has been set */
+	int storey;                     /* the one being drawn, 0 the ground */
+	int house_storeys, house_logs;  /* what the House tool builds */
 };
 
 void ced_open(struct ced *e, const char *path);    /* NULL: one's own folder, the first level there (or a new one) */

@@ -273,6 +273,9 @@ static void dark(const struct frame *f, int col, int a, int b)
 	}
 }
 
+/* a door's panels go aside, so its room is as high as when open */
+static float top_of(const struct cl_sector *s) { return s->kind == CL_DOOR ? s->high : s->ceil; }
+
 /* What column `col` sees of the sector `at` and beyond, in its rows [top, bot). `near`: how far the ray came in. */
 static void look(const struct frame *f, int col, float dx, float dy, int at, float near, int top, int bot, int depth)
 {
@@ -301,14 +304,14 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	}
 	float t = best < 0.01f ? 0.01f : best;
 	float p = f->focal / t;
-	float yc = f->horizon - (s->ceil - f->z) * p, yf = f->horizon - (s->floor - f->z) * p;
+	float yc = f->horizon - (top_of(s) - f->z) * p, yf = f->horizon - (s->floor - f->z) * p;
 	int c = row(yc, top, bot), g = row(yf, c, bot);
 	bool open = s->ceil_tex == CL_TEX_SKY;
 	float fog = open ? 0.12f : 1.0f;
 	if (open)
 		sky(f, col, top, c, dx, dy);
 	else
-		flat(f, col, top, c, f->z - s->ceil, s->ceil_tex, s->light, dx, dy, fog);
+		flat(f, col, top, c, f->z - top_of(s), s->ceil_tex, s->light, dx, dy, fog);
 	flat(f, col, g, bot, f->z - s->floor, s->floor_tex, s->light * 1.05f, dx, dy, fog);
 	/* walls that face east or west are a little darker than the others, so the corners show */
 	int l = (edge + 1) % s->n;
@@ -327,7 +330,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	if (!n) {
 		int cap = c;
 		if (open) {                                     /* out of doors a wall is a fence: the sky is over it */
-			cap = row(f->horizon - (fminf(s->ceil, s->floor + 2.4f) - f->z) * p, c, g);
+			cap = row(f->horizon - (fminf(top_of(s), s->floor + 2.4f) - f->z) * p, c, g);
 			sky(f, col, c, cap, dx, dy);
 		}
 		upright(f, col, cap, g, t, along, s->wall, s->light * contrast, 0, fog);
@@ -336,26 +339,32 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	int done = c;                                           /* painted down to this row */
 	for (int i = 0; i < n; i++) {
 		const struct cl_sector *o = &f->m->s[list[i]];
-		int y = row(f->horizon - (fminf(o->ceil, s->ceil) - f->z) * p, done, g);
+		int y = row(f->horizon - (fminf(top_of(o), top_of(s)) - f->z) * p, done, g);
 		int under = row(f->horizon - (fmaxf(o->floor, s->floor) - f->z) * p, y, g);
-		if (o->kind == CL_DOOR) {
-			/* the frame above the opening, and under it the door, drawn up as it opens */
-			int h = row(f->horizon - (fminf(o->high, s->ceil) - f->z) * p, done, y);
-			int panel = o->key == CL_KEY_BRASS ? CL_TEX_DOOR_BRASS : o->key == CL_KEY_RED ? CL_TEX_DOOR_RED : CL_TEX_DOOR;
-			upright(f, col, done, h, t, along, o->wall, o->light * contrast, 0, fog);
-			float lit = o->light * contrast * 1.2f, mid = along - hypotf(ex, ey) * 0.5f;
-			int a = h, b = y;                       /* the metre of the door that bears its one lock */
-			if (o->key != CL_KEY_NONE && fabsf(mid) < 0.5f) {
-				a = row(f->horizon - (o->ceil + 1.0f - f->z) * p, h, y);
-				upright(f, col, a, b, t, mid + 0.5f, panel, lit, o->ceil, fog);
-				b = a;
-				a = h;
+		upright(f, col, done, y, t, along, o->wall, o->light * contrast, 0, fog);
+		bool shut = false;
+		if (o->kind == CL_DOOR && s->kind != CL_DOOR) {
+			/* two leaves that slide apart, from the middle to the sides */
+			float len = hypotf(ex, ey), mid = along - len * 0.5f;
+			float open = o->high > o->low ? (o->ceil - o->low) / (o->high - o->low) : 1.0f;
+			float half = fmaxf(0.0f, fminf(1.0f, open)) * len * 0.5f;
+			shut = fabsf(mid) >= half;
+			if (shut) {
+				float at = mid < 0.0f ? mid + half : mid - half;    /* (where on the closed door this strip of a leaf is) */
+				int panel = o->key == CL_KEY_BRASS ? CL_TEX_DOOR_BRASS : o->key == CL_KEY_RED ? CL_TEX_DOOR_RED : CL_TEX_DOOR;
+				float lit = o->light * contrast * 1.2f * (fabsf(at) < 0.02f ? 0.3f : 1.0f);    /* (where the leaves meet) */
+				int a = y;
+				if (o->key != CL_KEY_NONE && fabsf(at) < 0.5f) {    /* the metre that bears the one lock */
+					a = row(f->horizon - (o->floor + 1.0f - f->z) * p, y, under);
+					upright(f, col, a, under, t, at + 0.5f, panel, lit, o->floor, fog);
+					upright(f, col, y, a, t, at + len * 0.5f, CL_TEX_DOOR, lit, o->floor, fog);
+				} else {
+					upright(f, col, y, under, t, at + len * 0.5f, CL_TEX_DOOR, lit, o->floor, fog);
+				}
 			}
-			upright(f, col, a, b, t, along, CL_TEX_DOOR, lit, o->ceil, fog);
-		} else {
-			upright(f, col, done, y, t, along, o->wall, o->light * contrast, 0, fog);
 		}
-		look(f, col, dx, dy, list[i], best, y, under, depth + 1);
+		if (!shut)
+			look(f, col, dx, dy, list[i], best, y, under, depth + 1);
 		done = under;
 	}
 	const struct cl_sector *o = &f->m->s[list[n - 1]];

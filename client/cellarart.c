@@ -917,6 +917,36 @@ static void paint_icon(const struct canvas *c, int icon, int s, uint32_t ink)
 		rod(c, 7 * u, 16 * u, 4.5f * u, 10 * u, 13 * u, 4.5f * u, ink, 1);
 		L(4, 21, 20, 21, 1.1f);
 		break;
+	case CL_IC_YARD:                                               /* grass under the sun */
+		L(3, 20, 21, 20, 1.3f);
+		for (float x = 5.0f; x <= 19.0f; x += 3.5f) {
+			L(x, 20, x - 1.5f, 14, 0.9f);
+			L(x, 20, x + 1.5f, 15, 0.9f);
+		}
+		L(16, 6, 16.1f, 6, 3.0f);
+		break;
+	case CL_IC_HOUSE:                                              /* a roof, two walls, a door */
+		L(3, 11, 12, 3, 1.3f);
+		L(12, 3, 21, 11, 1.3f);
+		L(6, 11, 6, 21, 1.2f);
+		L(18, 11, 18, 21, 1.2f);
+		L(6, 21, 18, 21, 1.2f);
+		L(12, 21, 12, 15, 2.2f);
+		break;
+	case CL_IC_WINDOW:                                             /* a frame with a cross */
+		L(5, 5, 19, 5, 1.2f);
+		L(5, 19, 19, 19, 1.2f);
+		L(5, 5, 5, 19, 1.2f);
+		L(19, 5, 19, 19, 1.2f);
+		L(12, 5, 12, 19, 0.8f);
+		L(5, 12, 19, 12, 0.8f);
+		break;
+	case CL_IC_BALCONY:                                            /* a floor with a rail */
+		L(3, 10, 21, 10, 1.2f);
+		L(3, 19, 21, 19, 1.8f);
+		for (float x = 4.0f; x <= 20.0f; x += 4.0f)
+			L(x, 10, x, 19, 0.9f);
+		break;
 	case CL_IC_NEW:
 		L(5, 3, 14, 3, 1.2f);
 		L(14, 3, 19, 8, 1.2f);

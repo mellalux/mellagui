@@ -86,6 +86,20 @@ static bool walk(const struct cl_map *m, struct cl_player *p, float tx, float ty
 	return false;
 }
 
+/* the same, pushing open the doors on the way */
+static bool walk_use(struct cl_map *m, struct cl_player *p, float tx, float ty, float seconds)
+{
+	for (float t = 0; t < seconds; t += 0.02f) {
+		if (hypotf(tx - p->x, ty - p->y) < 0.15f)
+			return true;
+		p->yaw = atan2f(ty - p->y, tx - p->x);
+		cl_use(m, p);
+		cl_player_step(m, p, &(struct cl_input){ .fwd = 1.0f }, 0.02f);
+		cl_world_step(m, p, 0.02f);
+	}
+	return false;
+}
+
 /* a second of the game, the cat standing */
 static void wait_s(struct cl_map *m, struct cl_player *p, float seconds)
 {
@@ -826,6 +840,48 @@ static void check_storeys(void)
 	cl_render(&m, &c, px, 320, 200, 320, 2);
 }
 
+/* the editor's house: a yard, a house of two storeys on it, stairs, a window, a balcony - kept in a file and walked */
+static void check_house(void)
+{
+	static struct cl_design d, e;
+	static struct cl_map w;
+	static char text[65536];
+	char err[160];
+	const char *why = "";
+	int room = 0;
+	memset(&d, 0, sizeof d);
+	d.rooms = 1;
+	d.room[0] = (struct cl_room){ .height = CL_SKY_H, .light = 1, .style = CL_ST_GARDEN };
+	ce_rect(&d.room[0], 2, 2, 24, 22);
+	d.start_x = 10;
+	d.start_y = 18;
+	d.start_yaw = -(float)M_PI / 2;
+	CHECK(ce_house(&d, 6, 6, 16, 14, 2, CL_ST_HOUSE, &why), "no house: %s", why);
+	CHECK(!ce_house(&d, 7, 7, 12, 12, 1, CL_ST_LOGS, &why), "a house in a house");
+	CHECK(ce_house_stairs(&d, 8, 6.3f, 12, 7.8f, 0, &why) == 8, "no stairs: %s", why);
+	CHECK(ce_opening(&d, 6.1f, 10, 0, false, &why) >= 0 && ce_opening(&d, 6.1f, 10, 1, false, &why) >= 0, "no window: %s", why);
+	CHECK(ce_opening(&d, 6.1f, 10, 0, false, &why) < 0, "two windows in one place");
+	CHECK(ce_opening(&d, 11, 13.9f, 1, true, &why) >= 0, "no balcony door: %s", why);
+	CHECK(ce_balcony(&d, 9.5f, 14, 12.5f, 16, 1, &why), "no balcony: %s", why);
+	d.items = 1;
+	d.item[0] = (struct cl_item){ .x = 11, .y = 15, .z = 3, .kind = CL_IT_KEY, .key = CL_KEY_BRASS };
+	CHECK(ce_check(&d, &room), "no way out and no complaint");
+	d.room[d.rooms] = (struct cl_room){ .height = CL_SKY_H, .light = 1, .style = CL_ST_PATH, .kind = CL_EXIT };
+	ce_rect(&d.room[d.rooms++], 24, 10, 26, 12);
+	CHECK(!ce_check(&d, &room), "the house level: %s (room %d)", ce_check(&d, &room), room);
+	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err), "there and back: %s", err);
+	CHECK(e.rooms == d.rooms && e.item[0].z == 3.0f, "it came back changed");
+	cl_map_design(&w, &e, CL_CAT);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	static const float way[][2] = { { 11, 15.5f }, { 11, 12 }, { 7.5f, 7 }, { 13, 7 }, { 11, 11 }, { 11, 15 } };
+	for (int i = 0; i < 6; i++) {
+		CHECK(walk_use(&w, &p, way[i][0], way[i][1], 8), "stuck on the way to %.1f %.1f: at %.2f %.2f %.2f", way[i][0], way[i][1], p.x, p.y, p.z);
+		cl_world_step(&w, &p, 0.02f);
+	}
+	CHECK(p.z > 2.9f && p.keys & 1u << CL_KEY_BRASS, "the balcony was not reached: z %.2f", p.z);
+}
+
 static void check_yard(void)
 {
 	static struct cl_map w;
@@ -839,14 +895,14 @@ static void check_yard(void)
 	for (int i = 0; i < 7; i++) {
 		if (i == 5 || i == 6)
 			cl_use(&w, &p);
-		CHECK(walk(&w, &p, way[i][0], way[i][1], 8), "stuck on the way to %.1f %.1f: at %.2f %.2f %.2f", way[i][0], way[i][1], p.x, p.y, p.z);
+		CHECK(walk_use(&w, &p, way[i][0], way[i][1], 8), "stuck on the way to %.1f %.1f: at %.2f %.2f %.2f", way[i][0], way[i][1], p.x, p.y, p.z);
 		cl_world_step(&w, &p, 0.02f);
 	}
 	CHECK(p.z > 2.9f && p.keys & 1u << CL_KEY_BRASS, "no key from the balcony, z %.2f", p.z);
 	/* back in, down the stairs, out of the door and to the gate */
 	static const float back[][2] = { { 15.5f, 9.25f }, { 23, 7 }, { 23, 5 }, { 16, 5 }, { 15.5f, 9.25f }, { 11.5f, 9.25f }, { 11.5f, 2 }, { 27, 2 }, { 28.5f, 10 } };
 	for (int i = 0; i < 9; i++)
-		CHECK(walk(&w, &p, back[i][0], back[i][1], 8), "stuck on the way back to %.1f %.1f: at %.2f %.2f %.2f", back[i][0], back[i][1], p.x, p.y, p.z);
+		CHECK(walk_use(&w, &p, back[i][0], back[i][1], 8), "stuck on the way back to %.1f %.1f: at %.2f %.2f %.2f", back[i][0], back[i][1], p.x, p.y, p.z);
 	CHECK(walk(&w, &p, 29.3f, 10, 4), "not at the gate: %.2f %.2f", p.x, p.y);
 	p.yaw = 0;
 	CHECK(cl_use(&w, &p) == CL_USE_DOOR, "the gate does not open");
@@ -968,6 +1024,7 @@ int main(int argc, char **argv)
 		check_picture(&w);
 	}
 	check_storeys();
+	check_house();
 	check_yard();
 	printf("cellar-test: %s, %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
 	return g_failed ? 1 : 0;

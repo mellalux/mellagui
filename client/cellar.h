@@ -180,7 +180,9 @@ struct cl_room {
 	int kind, key;                  /* CL_PLAIN ...; a door: CL_KEY_* */
 };
 
-enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, CL_ST_EARTH, CL_ST_N };
+enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, CL_ST_EARTH, CL_ST_GARDEN, CL_ST_PATH, CL_ST_HOUSE, CL_ST_LOGS, CL_ST_DECK, CL_ST_N };
+#define CL_STOREY 3.0f          /* from one floor of a house to the next */
+#define CL_SKY_H 14.0f          /* the top of the outdoors */
 
 struct cl_design {
 	char name[CL_NAME];             /* "" none */

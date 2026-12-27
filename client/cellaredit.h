@@ -29,8 +29,23 @@ bool ce_save(const struct cl_design *d, const char *path, char *err, size_t n_er
 /* NULL: it can be played and finished. Else the first thing wrong, in a sentence for the screen. *room: the room it is about, or -1. */
 const char *ce_check(const struct cl_design *d, int *room);
 
-/* the room at (x, y), -1 none */
+/* the room at (x, y), -1 none; of rooms over each other the first one */
 int ce_room_at(const struct cl_design *d, float x, float y);
+/* Storeys, CL_STOREY apart, 0 the ground. A room is on those its height reaches (the outdoors on all). The room at (x, y) on a storey, -1 none;
+ * the room for something at height z. */
+#define CE_STOREYS 4
+bool ce_on_storey(const struct cl_room *r, int storey);
+int ce_room_on(const struct cl_design *d, float x, float y, int storey);
+int ce_room_z(const struct cl_design *d, float x, float y, float z);
+/* A house on the rectangle: walls, `storeys` (1 or 2) rooms one over another and a door in the south wall. It takes the place of the yard there.
+ * false: not there, *why says it. */
+bool ce_house(struct cl_design *d, float x0, float y0, float x1, float y1, int storeys, int style, const char **why);
+/* a window (or a door) in the house wall at (x, y) on a storey: the new room, -1 with *why */
+int ce_opening(struct cl_design *d, float x, float y, int storey, bool door, const char **why);
+/* a balcony with its rail on a storey over the yard: under it one still walks */
+bool ce_balcony(struct cl_design *d, float x0, float y0, float x1, float y1, int storey, const char **why);
+/* stairs inside a house from a storey to the next, rising from (ax, ay) towards (bx, by): the number of steps, 0 with *why */
+int ce_house_stairs(struct cl_design *d, float ax, float ay, float bx, float by, int storey, const char **why);
 /* would room `r` lie on another one (not `but`)? */
 bool ce_overlaps(const struct cl_design *d, const struct cl_room *r, int but);
 /* A flight of stairs on the rectangle from (ax, ay) to (bx, by), on the grid: rooms one after another along its longer side, rising towards

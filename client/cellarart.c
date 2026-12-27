@@ -79,6 +79,7 @@ static const struct skin k_skin[CL_F_N] = {
 	[CL_F_MOUSE] = { STEEL, COPPER, PINK, 0xfeff3820u, 9.0f, 0, 0 },
 	[CL_F_RAT] = { 0xff8a5c40u, 0xff605048u, 0xff9a6a60u, 0xfeffc820u, 6.5f, 1, 0 },
 	[CL_F_THROWER] = { 0xff4c7cb8u, 0xffd8b060u, 0xfff0d8a0u, 0xfeff3820u, 8.0f, 0, 1 },
+	[CL_F_GHOST] = { 0 },           /* (painted by ghost()) */
 };
 
 static uint32_t g_foe[CL_F_N][CL_ART_N][CL_ART_W * CL_ART_H], g_item[CL_IT_N][CL_ART_W * CL_ART_H], g_shot[3][CL_ART_W * CL_ART_H],
@@ -227,23 +228,58 @@ static void in_pieces(const struct canvas *c, const struct skin *k)
 	dot(c, 22, 41, 1.6f, IRON);                             /* its eye is out */
 }
 
+/* a ghost: a round head on a sheet that ends in tatters. It glows a little by itself (alpha 0xfe), the view lets the world show through it. */
+static void ghost(const struct canvas *c, int pose)
+{
+	const uint32_t sheet = 0xfed8ecffu, shade = 0xfeb0c8e8u, hole = 0xfe101830u;
+	if (pose == CL_ART_BROKEN) {                             /* a puddle of what it was */
+		rod(c, 20, 44, 3.0f, 44, 44, 3.0f, shade, 1);
+		dot(c, 26, 41, 4.0f, sheet);
+		dot(c, 38, 42, 3.0f, sheet);
+		return;
+	}
+	int wave = pose == CL_ART_FRONT2 || pose == CL_ART_SIDE2 || pose == CL_ART_BACK2;
+	float lean = pose == CL_ART_SIDE || pose == CL_ART_SIDE2 ? 3.0f : 0.0f;
+	for (int i = -2; i <= 2; i++)                            /* the tatters */
+		rod(c, 32.0f + 5.5f * (float)i, 30, 3.2f, 32.0f + 7.0f * (float)i + lean * 2.0f, 43.0f + (float)((i + wave) & 1) * 4.0f, 0.3f, sheet, 1);
+	rod(c, 32, 15, 10.5f, 32.0f + lean * 0.5f, 26, 12.0f, sheet, 1);
+	rod(c, 20, 25, 3.6f, 10, 30.0f - (float)wave * 3.0f, 1.4f, shade, 1);        /* the arms */
+	rod(c, 44, 25, 3.6f, 54, 27.0f + (float)wave * 3.0f, 1.4f, shade, 1);
+	ball(c, 32.0f - lean, 14, 11.5f, sheet);
+	if (pose == CL_ART_BACK || pose == CL_ART_BACK2)
+		return;
+	dot(c, 27.0f - lean * 2.0f, 13, 2.8f, hole);
+	dot(c, 37.0f - lean * 2.0f, 13, 2.8f, hole);
+	rod(c, 32.0f - lean * 2.0f, 20, 2.4f, 32.0f - lean * 2.0f, 23, 2.8f, hole, 1);
+}
+
 /* ---- what lies about and what flies ------------------------------------------------------------------------------------ */
 
 static void item_paint(const struct canvas *c, int kind)
 {
 	switch (kind) {
-	case CL_IT_CHEESE:
-		for (int i = 0; i <= 14; i++)                       /* a wedge, row by row */
-			line(c, 14.0f + (float)i * 2.2f, 30.0f - (float)i * 0.4f, 50, 30.0f - (float)i * 0.4f, 1.2f, 0xfff0c040u);
-		for (int y = 30; y < 45; y += 2)
-			line(c, 15, (float)y, 50, (float)y, 1.3f, 0xffd8a020u);
-		dot(c, 24, 38, 3.0f, 0xffa87010u);
-		dot(c, 40, 35, 2.2f, 0xffa87010u);
-		dot(c, 45, 42, 1.8f, 0xffa87010u);
+	case CL_IT_FISH:                                        /* a herring, head to the right */
+		rod(c, 17, 36, 1.5f, 8, 28, 3.0f, 0xff5878a0u, 0);  /* the tail */
+		rod(c, 17, 36, 1.5f, 8, 45, 3.0f, 0xff5878a0u, 0);
+		rod(c, 30, 30, 2.0f, 36, 25, 1.0f, 0xff5878a0u, 0); /* the fin on its back */
+		rod(c, 17, 36, 2.0f, 32, 36, 9.0f, 0xff90b0d0u, 0);
+		rod(c, 32, 36, 9.0f, 56, 37, 2.5f, 0xff90b0d0u, 0);
+		line(c, 21, 38, 50, 39, 2.2f, 0xffe8f0f8u);             /* the pale belly */
+		line(c, 43, 30, 41, 36, 0.9f, 0xff405878u);             /* the gill */
+		line(c, 41, 36, 43, 42, 0.9f, 0xff405878u);
+		dot(c, 49, 35, 2.4f, 0xfff8f8f8u);
+		dot(c, 49.5f, 35, 1.2f, 0xff101010u);
 		break;
-	case CL_IT_MILK:                                        /* a saucer of it */
-		rod(c, 18, 40, 7.0f, 46, 40, 7.0f, 0xff5078c0u, 0);
-		rod(c, 17, 36, 4.0f, 47, 36, 4.0f, 0xfefcfaf0u, 1);
+	case CL_IT_MILK:                                        /* a glass bottle of it: shoulders, neck, a foil cap, a label */
+		rod(c, 32, 26, 9.0f, 32, 38, 9.0f, 0xfef4f4ecu, 0);
+		rod(c, 27, 42, 4.0f, 37, 42, 4.0f, 0xfef4f4ecu, 0);
+		rod(c, 32, 24, 8.5f, 32, 17, 4.5f, 0xfef4f4ecu, 0);
+		rod(c, 32, 17, 4.5f, 32, 9, 4.0f, 0xfef4f4ecu, 0);
+		line(c, 27, 8, 37, 8, 2.4f, 0xffd03830u);
+		for (int y = 29; y <= 37; y++)
+			line(c, 24, (float)y, 40, (float)y, 0.8f, 0xff3868c0u);
+		for (int i = -1; i <= 1; i++)
+			dot(c, 32.0f + 5.0f * (float)i, 33.0f + (float)(i & 1), 1.6f, 0xfff4f4ecu);
 		break;
 	case CL_IT_CORKS:                                       /* a little sack of them */
 		ball(c, 32, 34, 13, 0xff9a7a50u);
@@ -345,6 +381,10 @@ static void art_make(void)
 		for (int i = 0; i < CL_ART_N; i++) {
 			const struct canvas c = { g_foe[t][i], CL_ART_W, CL_ART_H, CL_ART_W };
 			const struct skin *k = &k_skin[t];
+			if (t == CL_F_GHOST) {
+				ghost(&c, i);
+				continue;
+			}
 			switch (i) {
 			case CL_ART_FRONT: case CL_ART_FRONT2: face_on(&c, k, i == CL_ART_FRONT2, 0, 0); break;
 			case CL_ART_SIDE: case CL_ART_SIDE2: side_on(&c, k, i == CL_ART_SIDE2); break;
@@ -862,7 +902,7 @@ static void paint_icon(const struct canvas *c, int icon, int s, uint32_t ink)
 		L(21, 8, 21, 3, 1.3f);
 		break;
 	case CL_IC_THING:
-		sprite(c, cl_item_art(CL_IT_CHEESE), s);
+		sprite(c, cl_item_art(CL_IT_FISH), s);
 		break;
 	case CL_IC_ENEMY:
 		sprite(c, cl_foe_art(CL_F_MOUSE, CL_ART_FRONT), s);

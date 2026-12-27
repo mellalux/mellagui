@@ -37,14 +37,14 @@ static const char *const k_styles[CL_ST_N] = { "Brick", "Stone", "Racks", "Coal"
 static const uint32_t k_style_rgb[CL_ST_N] = { 0x8a4a38u, 0x6e6a62u, 0x2e5a40u, 0x34343cu, 0x7a6258u, 0x685038u };
 static const char *const k_kinds[] = { "Room", "Door", "Lift", "Exit" };
 static const char *const k_keys[] = { "no key", "brass", "red" };
-static const char *const k_foes[CL_F_N] = { "Mouse", "Rat", "Thrower" };
+static const char *const k_foes[CL_F_N] = { "Mouse", "Rat", "Thrower", "Ghost" };
 static const char *const k_froms[CL_SKILLS] = { "Kitten up", "Cat up", "Tiger only" };
 /* what the Thing tool offers: a kind, and for a key which */
 static const struct {
 	const char *name, *mark;
 	int kind, key;
 } k_things[] = {
-	{ "Brass key", "K", CL_IT_KEY, CL_KEY_BRASS }, { "Red key", "K", CL_IT_KEY, CL_KEY_RED }, { "Cheese", "C", CL_IT_CHEESE, 0 },
+	{ "Brass key", "K", CL_IT_KEY, CL_KEY_BRASS }, { "Red key", "K", CL_IT_KEY, CL_KEY_RED }, { "Fish", "f", CL_IT_FISH, 0 },
 	{ "Milk", "M", CL_IT_MILK, 0 }, { "Corks", "c", CL_IT_CORKS, 0 }, { "Bottles", "b", CL_IT_BOTTLES, 0 }, { "Laser", "L", CL_IT_LASER, 0 },
 	{ "Champagne", "F", CL_IT_FIZZ, 0 },
 };
@@ -354,7 +354,7 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 	}
 	for (int i = 0; i < e->d.foes; i++) {
 		const struct cl_foe_at *f = &e->d.foe[i];
-		static const uint32_t rgb[CL_F_N] = { 0xb0b6c0u, 0xa86840u, 0x4c84c8u };
+		static const uint32_t rgb[CL_F_N] = { 0xb0b6c0u, 0xa86840u, 0x4c84c8u, 0xd8ecffu };
 		int x = at_x(e, f->x), y = at_y(e, f->y), d = f->type == CL_F_RAT ? s + 6 : s;
 		char mark[2] = { k_foes[f->type][0], 0 };
 		wlwin_round_fill(w, x - d / 2, y - d / 2, d, d, d / 2, rgb[f->type]);
@@ -470,7 +470,7 @@ static const char *const k_help[] = { "Drag: room, wall or corner.", "Right clic
 /* what depends on the tool and the chosen room, from (x, y) down; returns its height. `draw` false: only measure. */
 static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw)
 {
-	static const char *const thing_names[N_THINGS] = { "Brass", "Red", "Cheese", "Milk", "Corks", "Bottles", "Laser", "Fizz" };
+	static const char *const thing_names[N_THINGS] = { "Brass", "Red", "Fish", "Milk", "Corks", "Bottles", "Laser", "Fizz" };
 	int bw = COLS * CELL_W, y0 = y;
 	if (e->tool == T_THING) {
 		for (int i = 0; draw && i < N_THINGS; i++)

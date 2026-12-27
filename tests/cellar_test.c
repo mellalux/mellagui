@@ -310,17 +310,27 @@ static void check_fight(void)
 	for (int i = 0; i < 200; i++)
 		cl_world_step(&w, &p, 0.02f);
 	CHECK(p.health < CL_HEALTH && hypotf(w.foe[0].x - p.x, w.foe[0].y - p.y) > 3.0f, "health %d, at %.2f", p.health, w.foe[0].x);
+	/* a ghost: no bite, a hundredth of the cat's life every second that it touches; it can be destroyed like the others */
+	one_foe(&w, &p, CL_F_GHOST, 5.5f, 2, 6.1f, 2);
+	for (int i = 0; i < 500; i++)                   /* ten seconds, give or take the moment it takes to drift up */
+		cl_world_step(&w, &p, 0.02f);
+	CHECK(p.health <= CL_HEALTH - 9 && p.health >= CL_HEALTH - 10, "the ghost took %d", CL_HEALTH - p.health);
+	for (int i = 0; i < 200 && w.foe[0].state != CL_M_BROKEN; i++) {
+		cl_fire(&w, &p);
+		cl_world_step(&w, &p, 0.02f);
+	}
+	CHECK(w.foe[0].state == CL_M_BROKEN, "the ghost stands, hp %d", w.foe[0].hp);
 	/* things are picked up when there is a use for them */
 	cl_player_start(m, &p);
 	w = *m;
 	w.foes = 0;
 	w.items = 1;
-	w.item[0] = (struct cl_item){ .x = p.x, .y = p.y, .kind = CL_IT_CHEESE };
+	w.item[0] = (struct cl_item){ .x = p.x, .y = p.y, .kind = CL_IT_FISH };
 	ev = cl_world_step(&w, &p, 0.02f);
-	CHECK(!ev && !w.item[0].taken, "cheese taken in full health");
+	CHECK(!ev && !w.item[0].taken, "a fish taken in full health");
 	p.health = 95;
 	ev = cl_world_step(&w, &p, 0.02f);
-	CHECK(ev == CL_EV_CHEESE && w.item[0].taken && p.health == CL_HEALTH, "health %d", p.health);
+	CHECK(ev == CL_EV_FISH && w.item[0].taken && p.health == CL_HEALTH, "health %d", p.health);
 	w.item[0] = (struct cl_item){ .x = p.x, .y = p.y, .kind = CL_IT_LASER };
 	ev = cl_world_step(&w, &p, 0.02f);
 	CHECK(ev == CL_EV_LASER && p.weapon == CL_W_LASER && p.charge == CL_CHARGE_MAX, "weapon %d", p.weapon);
@@ -339,7 +349,7 @@ static void check_fight(void)
 				n += cl_foe_art(t, a)[i] != 0;
 			CHECK(n > 100, "picture %d of %d has %d pixels", a, t, n);
 		}
-	for (int k = CL_IT_CHEESE; k < CL_IT_N; k++) {
+	for (int k = CL_IT_FISH; k < CL_IT_N; k++) {
 		int n = 0;
 		for (int i = 0; i < CL_ART_W * CL_ART_H; i++)
 			n += cl_item_art(k)[i] != 0;

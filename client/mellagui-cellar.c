@@ -698,7 +698,7 @@ static void paint_card(struct app *a)
 	         key_of(a, CK_BACK, k[2], 16), key_of(a, CK_RIGHT, k[3], 16), key_of(a, CK_JUMP, k[4], 16), key_of(a, CK_RUN, k[5], 16));
 	snprintf(help[1], sizeof help[1], "Click or %s shoots, %s shows the map, Esc pauses.", key_of(a, CK_SHOOT, k[0], 16), key_of(a, CK_MAP, k[1], 16));
 	snprintf(help[2], sizeof help[2], "%s opens a door. The way out is %s.", key_of(a, CK_USE, k[0], 16), a->custom ? "the green Exit room" : "behind the red one");
-	snprintf(help[3], sizeof help[3], "Cheese and milk heal. Wheel: weapons. %s: the view.", key_of(a, CK_VIEW, k[0], 16));
+	snprintf(help[3], sizeof help[3], "Fish and milk heal. Wheel: weapons. %s: the view.", key_of(a, CK_VIEW, k[0], 16));
 	for (int i = 0; i < 4; i++)
 		wlwin_text(w, tx, ty + (i + 1) * (LM_FONT_H + 5), help[i], 1, lm_theme.text_dim, tw);
 	struct rect b = controls_button(&c);
@@ -1086,16 +1086,16 @@ static void advance(struct app *a, float dt)
 		hs_play(HS_C_BITE);
 	if (ev & (CL_EV_BRASS | CL_EV_RED))
 		hs_play(HS_C_KEY);
-	if (ev & (CL_EV_CHEESE | CL_EV_MILK | CL_EV_CORKS | CL_EV_BOTTLES | CL_EV_LASER | CL_EV_FIZZ))
+	if (ev & (CL_EV_FISH | CL_EV_MILK | CL_EV_CORKS | CL_EV_BOTTLES | CL_EV_LASER | CL_EV_FIZZ))
 		hs_play(HS_C_ITEM);
 	if (ev & CL_EV_BRASS)
 		say(a, "You have the brass key.");
 	if (ev & CL_EV_RED)
 		say(a, "You have the red key.");
-	if (ev & CL_EV_CHEESE)
-		say(a, "Cheese. Better.");
+	if (ev & CL_EV_FISH)
+		say(a, "A fish. Better.");
 	if (ev & CL_EV_MILK)
-		say(a, "A saucer of milk. Much better.");
+		say(a, "A bottle of milk. Much better.");
 	if (ev & CL_EV_CORKS)
 		say(a, "Corks.");
 	if (ev & CL_EV_BOTTLES)

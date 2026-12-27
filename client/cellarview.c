@@ -327,6 +327,7 @@ struct thing {
 	const uint32_t *art;
 	int aw, ah;
 	bool mirror, flash;
+	bool see_through;               /* a ghost */
 };
 
 #define THINGS (CL_ITEMS + CL_FOES + CL_SHOTS + CL_BURSTS + 1)     /* (and the cat) */
@@ -367,6 +368,10 @@ static void thing_draw(const struct frame *f, const struct thing *t)
 				}
 				p = out;
 			}
+			if (t->see_through) {           /* half of what is behind shows */
+				uint32_t under = f->dst[y * f->stride + x];
+				p = ((p >> 1) & 0x7f7f7fu) + ((under >> 1) & 0x7f7f7fu);
+			}
 			f->dst[y * f->stride + x] = p | 0xFF000000u;
 		}
 	}
@@ -390,7 +395,7 @@ static void thing_add(const struct frame *f, struct thing *list, int *n, struct 
 /* which picture of an enemy the eye sees, from where it looks and which way the enemy does */
 static struct thing foe_thing(const struct frame *f, const struct cl_foe *o)
 {
-	static const float wide[CL_F_N] = { 0.76f, 1.15f, 0.82f };
+	static const float wide[CL_F_N] = { 0.76f, 1.15f, 0.82f, 1.0f };
 	struct thing t = { .x = o->x, .y = o->y, .z = o->z, .wide = wide[o->type], .high = wide[o->type] * 0.75f, .aw = CL_ART_W, .ah = CL_ART_H,
 	                   .flash = o->hurt > 0.0f };
 	int step = (int)(o->walk * 9.0f) & 1, what;
@@ -408,6 +413,10 @@ static struct thing foe_thing(const struct frame *f, const struct cl_foe *o)
 		t.mirror = -cosf(o->yaw) * f->fy + sinf(o->yaw) * f->fx < 0.0f;     /* (it goes to the left of the screen) */
 	}
 	t.art = cl_foe_art(o->type, what);
+	if (o->type == CL_F_GHOST) {            /* it is seen through, and does not quite stand on the floor */
+		t.see_through = o->state != CL_M_BROKEN;
+		t.z += 0.08f + 0.04f * sinf(o->walk * 4.0f);
+	}
 	return t;
 }
 

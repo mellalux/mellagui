@@ -39,6 +39,7 @@ const struct cl_foe_kind cl_foe_kinds[CL_F_N] = {
 	[CL_F_MOUSE] = { .r = 0.22f, .h = 0.45f, .step = 0.35f, .speed = 1.9f, .hp = 3, .bite = 8 },
 	[CL_F_RAT] = { .r = 0.33f, .h = 0.7f, .step = 0.35f, .speed = 1.4f, .hp = 9, .bite = 16 },
 	[CL_F_THROWER] = { .r = 0.24f, .h = 0.55f, .step = 0.35f, .speed = 1.5f, .hp = 4, .bite = 6 },
+	[CL_F_GHOST] = { .r = 0.25f, .h = 0.8f, .step = 0.35f, .speed = 1.0f, .hp = 6, .bite = 0 },    /* (no teeth: see foe_step) */
 };
 
 /* what each weapon takes and how long it loads */
@@ -241,8 +242,8 @@ static const struct cl_item k_cellar_items[] = {
 	{ .x = 10.6f, .y = 15.4f, .kind = CL_IT_CORKS }, { .x = 3.6f, .y = 12.6f, .kind = CL_IT_CORKS },
 	{ .x = 14.0f, .y = 5.0f, .kind = CL_IT_BOTTLES }, { .x = 7.6f, .y = 10.2f, .kind = CL_IT_BOTTLES },
 	{ .x = 18.0f, .y = 15.5f, .kind = CL_IT_BOTTLES },
-	{ .x = 8.4f, .y = 1.5f, .kind = CL_IT_CHEESE }, { .x = 11.8f, .y = 1.6f, .kind = CL_IT_CHEESE },
-	{ .x = 4.5f, .y = 10.2f, .kind = CL_IT_CHEESE }, { .x = 10.6f, .y = 12.6f, .kind = CL_IT_CHEESE },
+	{ .x = 8.4f, .y = 1.5f, .kind = CL_IT_FISH }, { .x = 11.8f, .y = 1.6f, .kind = CL_IT_FISH },
+	{ .x = 4.5f, .y = 10.2f, .kind = CL_IT_FISH }, { .x = 10.6f, .y = 12.6f, .kind = CL_IT_FISH },
 	{ .x = 18.0f, .y = 1.2f, .kind = CL_IT_MILK }, { .x = 15.4f, .y = 15.4f, .kind = CL_IT_MILK },
 };
 
@@ -250,6 +251,7 @@ static const struct cl_foe_at k_cellar_foes[] = {
 	{ 10.5f, 2.2f, CL_F_MOUSE, 0 }, { 11.0f, 7.8f, CL_F_MOUSE, 0 },         /* the vault, round the corner from the stairs */
 	{ 11.8f, 5.0f, CL_F_THROWER, 1 },
 	{ 16.0f, 1.6f, CL_F_MOUSE, 0 }, { 17.6f, 4.4f, CL_F_MOUSE, 0 }, { 18.6f, 2.6f, CL_F_THROWER, 0 },   /* the wine cellar */
+	{ 16.0f, 3.4f, CL_F_GHOST, 0 },
 	{ 15.1f, 7.6f, CL_F_MOUSE, 0 },                                         /* the passage down */
 	{ 12.0f, 14.8f, CL_F_MOUSE, 0 }, { 13.8f, 13.4f, CL_F_MOUSE, 1 }, { 12.6f, 15.0f, CL_F_RAT, 1 },    /* the boiler room */
 	{ 19.0f, 15.4f, CL_F_THROWER, 1 },                                      /* up on the ledge */
@@ -264,12 +266,12 @@ static const struct cl_item k_vaults_items[] = {
 	{ .x = 4.2f, .y = 10.4f, .kind = CL_IT_CORKS }, { .x = 3.6f, .y = 0.8f, .kind = CL_IT_CORKS }, { .x = 3.6f, .y = 16.8f, .kind = CL_IT_CORKS },
 	{ .x = 10.4f, .y = 6.6f, .kind = CL_IT_CORKS }, { .x = 10.4f, .y = 9.4f, .kind = CL_IT_CORKS },
 	{ .x = 4.4f, .y = 0.8f, .kind = CL_IT_BOTTLES }, { .x = 17.4f, .y = 9.4f, .kind = CL_IT_BOTTLES },
-	{ .x = 8.4f, .y = 5.6f, .kind = CL_IT_CHEESE }, { .x = 9.4f, .y = 16.8f, .kind = CL_IT_CHEESE }, { .x = 17.4f, .y = 6.6f, .kind = CL_IT_CHEESE },
+	{ .x = 8.4f, .y = 5.6f, .kind = CL_IT_FISH }, { .x = 9.4f, .y = 16.8f, .kind = CL_IT_FISH }, { .x = 17.4f, .y = 6.6f, .kind = CL_IT_FISH },
 	{ .x = 7.8f, .y = 0.8f, .kind = CL_IT_MILK }, { .x = 13.0f, .y = 2.0f, .kind = CL_IT_MILK },
 };
 
 static const struct cl_foe_at k_vaults_foes[] = {
-	{ 8.0f, 6.0f, CL_F_MOUSE, 0 }, { 8.0f, 10.0f, CL_F_MOUSE, 0 }, { 7.0f, 8.0f, CL_F_MOUSE, 2 },       /* the hall */
+	{ 7.5f, 7.0f, CL_F_GHOST, 0 }, { 8.0f, 6.0f, CL_F_MOUSE, 0 }, { 8.0f, 10.0f, CL_F_MOUSE, 0 }, { 7.0f, 8.0f, CL_F_MOUSE, 2 },       /* the hall */
 	{ 9.0f, 1.0f, CL_F_THROWER, 0 }, { 4.0f, 1.2f, CL_F_MOUSE, 0 }, { 10.4f, 1.4f, CL_F_RAT, 2 },       /* the north racks */
 	{ 4.0f, 15.0f, CL_F_RAT, 0 }, { 8.6f, 15.4f, CL_F_MOUSE, 0 }, { 8.0f, 17.0f, CL_F_THROWER, 2 },     /* the south room */
 	{ 12.0f, 7.0f, CL_F_MOUSE, 0 }, { 13.0f, 9.2f, CL_F_MOUSE, 0 }, { 15.5f, 7.0f, CL_F_RAT, 1 }, { 17.0f, 8.0f, CL_F_THROWER, 0 },
@@ -284,12 +286,12 @@ static const struct cl_item k_works_items[] = {
 	{ .x = 2.4f, .y = 0.9f, .kind = CL_IT_CORKS }, { .x = 8.8f, .y = 7.2f, .kind = CL_IT_CORKS }, { .x = 15.2f, .y = 7.2f, .kind = CL_IT_CORKS },
 	{ .x = 8.0f, .y = 12.2f, .kind = CL_IT_CORKS }, { .x = 16.2f, .y = 9.4f, .kind = CL_IT_CORKS }, { .x = 4.8f, .y = 8.8f, .kind = CL_IT_CORKS },
 	{ .x = 8.8f, .y = 1.0f, .kind = CL_IT_BOTTLES }, { .x = 16.2f, .y = 12.2f, .kind = CL_IT_BOTTLES }, { .x = 4.8f, .y = 14.2f, .kind = CL_IT_BOTTLES },
-	{ .x = 12.0f, .y = 1.0f, .kind = CL_IT_CHEESE }, { .x = 19.0f, .y = 4.0f, .kind = CL_IT_CHEESE }, { .x = 8.0f, .y = 9.4f, .kind = CL_IT_CHEESE },
+	{ .x = 12.0f, .y = 1.0f, .kind = CL_IT_FISH }, { .x = 19.0f, .y = 4.0f, .kind = CL_IT_FISH }, { .x = 8.0f, .y = 9.4f, .kind = CL_IT_FISH },
 	{ .x = 1.6f, .y = 8.6f, .kind = CL_IT_MILK }, { .x = 12.0f, .y = 12.4f, .kind = CL_IT_MILK },
 };
 
 static const struct cl_foe_at k_works_foes[] = {
-	{ 11.0f, 3.0f, CL_F_MOUSE, 0 }, { 11.0f, 6.0f, CL_F_MOUSE, 0 }, { 14.0f, 2.0f, CL_F_THROWER, 0 },
+	{ 12.5f, 5.0f, CL_F_GHOST, 0 }, { 11.0f, 3.0f, CL_F_MOUSE, 0 }, { 11.0f, 6.0f, CL_F_MOUSE, 0 }, { 14.0f, 2.0f, CL_F_THROWER, 0 },
 	{ 14.0f, 6.0f, CL_F_RAT, 0 }, { 13.0f, 4.0f, CL_F_MOUSE, 1 }, { 15.0f, 4.0f, CL_F_MOUSE, 2 }, { 10.0f, 7.0f, CL_F_RAT, 2 },    /* the hall */
 	{ 19.0f, 2.6f, CL_F_THROWER, 0 }, { 19.0f, 6.0f, CL_F_THROWER, 1 },                                  /* the catwalk */
 	{ 9.0f, 11.0f, CL_F_MOUSE, 0 }, { 14.0f, 11.6f, CL_F_RAT, 0 }, { 15.6f, 10.0f, CL_F_THROWER, 0 },
@@ -946,6 +948,18 @@ static unsigned foe_step(struct cl_map *m, struct cl_foe *o, struct cl_player *p
 		}
 		return ev;
 	}
+	if (o->type == CL_F_GHOST) {            /* no teeth: while it touches the cat, a hundredth of the cat's life goes every second */
+		if (sees && d < CL_RADIUS + kind->r + 0.15f && fabsf(p->z - o->z) < 0.8f && p->health > 0) {
+			o->drain += dt;
+			while (o->drain >= 1.0f && p->health > 0) {
+				o->drain -= 1.0f;
+				p->health = p->health > CL_HEALTH / 100 ? p->health - CL_HEALTH / 100 : 0;
+				p->hurt = 0.35f;
+				ev |= CL_EV_BITTEN | (p->health ? 0 : CL_EV_DOWN);
+			}
+		}
+		reach = false;                  /* (it drifts on, up to the cat) */
+	}
 	bool range = o->type == CL_F_THROWER && sees && d > THROW_FROM && d < THROW_TO;
 	if ((reach && sees) || range) {
 		o->yaw = atan2f(dy, dx);
@@ -1007,8 +1021,8 @@ static unsigned take(struct cl_player *p, const struct cl_item *it)
 	case CL_IT_KEY:
 		p->keys |= 1u << it->key;
 		return it->key == CL_KEY_BRASS ? CL_EV_BRASS : CL_EV_RED;
-	case CL_IT_CHEESE:
-		return add(&p->health, 10, CL_HEALTH) ? CL_EV_CHEESE : 0;
+	case CL_IT_FISH:
+		return add(&p->health, 10, CL_HEALTH) ? CL_EV_FISH : 0;
 	case CL_IT_MILK:
 		return add(&p->health, 25, CL_HEALTH) ? CL_EV_MILK : 0;
 	case CL_IT_CORKS:

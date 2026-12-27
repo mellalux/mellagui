@@ -44,7 +44,7 @@ enum cl_key { CL_KEY_NONE, CL_KEY_BRASS, CL_KEY_RED };
 enum cl_move { CL_AT_LOW, CL_RISING, CL_AT_HIGH, CL_FALLING };  /* a closed door is AT_LOW */
 
 /* what lies about */
-enum cl_item_kind { CL_IT_KEY, CL_IT_CHEESE, CL_IT_MILK, CL_IT_CORKS, CL_IT_BOTTLES, CL_IT_LASER, CL_IT_FIZZ, CL_IT_N };
+enum cl_item_kind { CL_IT_KEY, CL_IT_FISH, CL_IT_MILK, CL_IT_CORKS, CL_IT_BOTTLES, CL_IT_LASER, CL_IT_FIZZ, CL_IT_N };
 
 struct cl_item {
 	float x, y;
@@ -58,7 +58,7 @@ enum cl_weapon { CL_W_CLAWS, CL_W_POPGUN, CL_W_LASER, CL_W_FIZZ, CL_W_N };
 
 /* The enemies, all wound up with a key: a mouse, a big rat, and a tin mouse that throws nuts from afar. They stand until they see the cat (or are
  * hit), then they come. */
-enum cl_foe_type { CL_F_MOUSE, CL_F_RAT, CL_F_THROWER, CL_F_N };
+enum cl_foe_type { CL_F_MOUSE, CL_F_RAT, CL_F_THROWER, CL_F_GHOST, CL_F_N };
 enum cl_foe_state { CL_M_IDLE, CL_M_CHASE, CL_M_BITE, CL_M_THROW, CL_M_BROKEN };
 
 struct cl_foe_kind {
@@ -74,6 +74,7 @@ struct cl_foe {
 	int type;                       /* CL_F_* */
 	int sector;
 	int state;                      /* CL_M_* */
+	float drain;                    /* a ghost that touches the cat: seconds not yet taken from its life */
 	int hp;
 	float timer;                    /* BITE, THROW: seconds since it reared up; CHASE: seconds it has not seen the cat */
 	float rest;                     /* seconds until it may rear up again */
@@ -206,7 +207,7 @@ void cl_player_step(const struct cl_map *m, struct cl_player *p, const struct cl
 #define CL_EV_BITTEN 8u         /* something bit the cat or hit it */
 #define CL_EV_DOWN 16u          /* and that was the last of its health */
 #define CL_EV_BROKE 32u         /* an enemy fell to pieces */
-#define CL_EV_CHEESE 64u        /* picked up */
+#define CL_EV_FISH 64u        /* picked up */
 #define CL_EV_MILK 128u
 #define CL_EV_CORKS 256u
 #define CL_EV_BOTTLES 512u

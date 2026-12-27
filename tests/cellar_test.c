@@ -902,6 +902,34 @@ static void check_house(void)
 	CHECK(p.z > 2.9f && p.keys & 1u << CL_KEY_BRASS, "the balcony was not reached: z %.2f", p.z);
 }
 
+/* a fight upstairs: a mouse comes up the stairs to the cat and bites; the popgun takes it there */
+static void check_upstairs(void)
+{
+	static struct cl_map w;
+	cl_map_load(&w, 3, CL_CAT);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	p.x = 21;
+	p.y = 8;
+	p.z = 3;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	w.foes = 1;
+	w.foe[0] = (struct cl_foe){ .x = 16, .y = 9, .type = CL_F_MOUSE, .hp = 3, .state = CL_M_CHASE };
+	w.foe[0].sector = cl_sector_z(&w, 16, 9, 0);
+	float top = 0;
+	for (int i = 0; i < 1000 && p.health == CL_HEALTH; i++) {
+		cl_world_step(&w, &p, 0.02f);
+		top = fmaxf(top, w.foe[0].z);
+	}
+	CHECK(p.health < CL_HEALTH && top > 2.9f, "the mouse did not come up: at %.2f %.2f %.2f", w.foe[0].x, w.foe[0].y, w.foe[0].z);
+	for (int i = 0; i < 300 && w.foe[0].state != CL_M_BROKEN; i++) {
+		p.yaw = atan2f(w.foe[0].y - p.y, w.foe[0].x - p.x);
+		cl_fire(&w, &p);
+		cl_world_step(&w, &p, 0.02f);
+	}
+	CHECK(w.foe[0].state == CL_M_BROKEN, "not shot upstairs: hp %d", w.foe[0].hp);
+}
+
 static void check_yard(void)
 {
 	static struct cl_map w;
@@ -1046,6 +1074,7 @@ int main(int argc, char **argv)
 	check_storeys();
 	check_house();
 	check_yard();
+	check_upstairs();
 	printf("cellar-test: %s, %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

@@ -36,10 +36,10 @@
 #define BURST_DAMAGE 8
 
 const struct cl_foe_kind cl_foe_kinds[CL_F_N] = {
-	[CL_F_MOUSE] = { .r = 0.22f, .h = 0.45f, .step = 0.35f, .speed = 1.9f, .hp = 3, .bite = 8 },
-	[CL_F_RAT] = { .r = 0.33f, .h = 0.7f, .step = 0.35f, .speed = 1.4f, .hp = 9, .bite = 16 },
-	[CL_F_THROWER] = { .r = 0.24f, .h = 0.55f, .step = 0.35f, .speed = 1.5f, .hp = 4, .bite = 6 },
-	[CL_F_GHOST] = { .r = 0.25f, .h = 0.8f, .step = 0.35f, .speed = 1.0f, .hp = 6, .bite = 0 },    /* (no teeth: see foe_step) */
+	[CL_F_MOUSE] = { .r = 0.22f, .h = 0.45f, .step = CL_STEP, .speed = 1.9f, .hp = 3, .bite = 8 },
+	[CL_F_RAT] = { .r = 0.33f, .h = 0.7f, .step = CL_STEP, .speed = 1.4f, .hp = 9, .bite = 16 },
+	[CL_F_THROWER] = { .r = 0.24f, .h = 0.55f, .step = CL_STEP, .speed = 1.5f, .hp = 4, .bite = 6 },
+	[CL_F_GHOST] = { .r = 0.25f, .h = 0.8f, .step = CL_STEP, .speed = 1.0f, .hp = 6, .bite = 0 },    /* (no teeth: see foe_step) */
 };
 
 /* what each weapon takes and how long it loads */
@@ -412,7 +412,8 @@ static const struct cl_item k_yard_items[] = {
 };
 static const struct cl_foe_at k_yard_foes[] = {
 	{ 9.0f, 3.0f, CL_F_MOUSE, 0, 0 }, { 10.0f, 17.0f, CL_F_MOUSE, 0, 0 }, { 6.0f, 15.6f, CL_F_RAT, 0, 0 },
-	{ 20.0f, 9.0f, CL_F_MOUSE, 0, 0 }, { 19.0f, 10.0f, CL_F_GHOST, 0, 3 }, { 26.0f, 6.0f, CL_F_THROWER, 0, 0 },
+	{ 20.0f, 9.0f, CL_F_MOUSE, 0, 0 }, { 19.0f, 10.0f, CL_F_GHOST, 0, 3 },
+	{ 17.0f, 11.5f, CL_F_MOUSE, 0, 3 }, { 21.5f, 12.0f, CL_F_MOUSE, 0, 3 }, { 22.0f, 7.0f, CL_F_THROWER, 0, 3 }, { 16.0f, 6.8f, CL_F_RAT, 1, 3 }, { 26.0f, 6.0f, CL_F_THROWER, 0, 0 },
 	{ 26.0f, 15.0f, CL_F_RAT, 1, 0 }, { 18.0f, 17.0f, CL_F_MOUSE, 1, 0 }, { 17.0f, 7.0f, CL_F_THROWER, 2, 3 },
 };
 
@@ -1203,7 +1204,10 @@ static unsigned foe_step(struct cl_map *m, struct cl_foe *o, struct cl_player *p
 	}
 	o->timer = sees ? 0.0f : o->timer + dt;
 	float tx = p->x, ty = p->y;
-	if (o->timer >= FORGETS || (!sees && o->sector != p->sector && !way_to(m, o, p->sector, &tx, &ty))) {
+	/* to a cat on another floor it goes by the stairs, seen or not: not straight at the wall under it */
+	bool other_floor = fabsf(p->z - o->z) > CL_STEP && o->sector != p->sector;
+	bool round = (!sees || other_floor) && o->sector != p->sector;
+	if (o->timer >= FORGETS || (round && !way_to(m, o, p->sector, &tx, &ty) && !sees)) {
 		o->state = CL_M_IDLE;
 		return 0;
 	}

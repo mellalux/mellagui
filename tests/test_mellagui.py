@@ -52557,6 +52557,11 @@ class TestCctv(Base):
         cards, said = self.arrival('lena.jpg', None, MELLAGUI_CCTV_WHO_MS='3000')
         self.assertEqual((cards, said), (['Camera Yard Someone is arriving (no face seen) - sound: Bell'], 'Someone is arriving (no face seen), sound: Bell'))
 
+    def test_being_home_does_not_silence_an_arrival(self):
+        open(os.path.join(self.dir, 'cctv-home'), 'w').close()              # (beside cctv.conf: somebody is home, only the mail is left out)
+        cards, said = self.arrival('lena.jpg', None, MELLAGUI_CCTV_WHO_MS='3000')
+        self.assertEqual((cards, said), (['Camera Yard Someone is arriving (no face seen) - sound: Bell'], 'Someone is arriving (no face seen), sound: Bell'))
+
     def test_a_person_s_sound_is_chosen_in_the_settings(self):
         ann = os.path.join(self.dir, 'cctv-people', 'Ann')
         os.makedirs(ann)

@@ -28,7 +28,7 @@
  * every CCTV_LAST_MS), and by another one when it is back.
  *
  * SOMEBODY IS HOME while the file `cctv-home` is beside the list of cameras (cctv_home_set; `mellagui-cctv --home` / `--away`, the Alarms page, the card's menu):
- * then no mail is sent and arriving's and a stranger's sound are not played (a known person's greeting and leaving's sound are). Without the file: away.
+ * then no mail is sent; cards and sounds are as when away. Without the file: away.
  *
  * A camera can have a PATH (cctvpath.h), kept as `path=X1,Y1,...,X4,Y4`, with actions of its own for each way along it: `leave` / `arrive` (a card),
  * `leave-sound=S` / `arrive-sound=S` and `leave-scene=ID` / `arrive-scene=ID`. While one of them is wanted the watcher watches the camera's small stream

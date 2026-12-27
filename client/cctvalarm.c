@@ -867,14 +867,14 @@ static bool greeted_lately(struct watched *w, const char *name, int64_t now)
     return false;
 }
 
-/* Arriving's card and sound, or a stranger's. At home the sound is left out. */
+/* Arriving's card and sound, or a stranger's. */
 static void arrival_told(const struct heard *h, bool stranger, const char *text, bool quiet)
 {
     struct watched *w = h->w;
     const struct cctv_side *s = &h->want->side[stranger ? CCTV_STRANGER : CCTV_ARRIVING];
-    const char *sound = quiet || cctv_home(h->conf) ? "" : s->sound;
+    const char *sound = quiet ? "" : s->sound;
     wlog("%s: %s, sound: %s%s", w->t.name, text, sound[0] ? sound : "none",
-         sound[0] || !s->sound[0] ? "" : quiet ? " (the same one was just played)" : " (left out: somebody is home)");
+         sound[0] || !s->sound[0] ? "" : " (the same one was just played)");
     if (s->notify)
         tell(w->t.name, text, sound, true);
     if (sound[0])
@@ -939,8 +939,8 @@ static void walked(const struct heard *h, int way)
         return;
     }
     if (!naming) {
-        const char *sound = way == CCTV_ARRIVING && cctv_home(h->conf) ? "" : s->sound;
-        wlog("%s: sound: %s%s", w->t.name, sound[0] ? sound : "none", !sound[0] && s->sound[0] ? " (left out: somebody is home)" : "");
+        const char *sound = s->sound;
+        wlog("%s: sound: %s", w->t.name, sound[0] ? sound : "none");
         if (s->notify)
             tell(w->t.name, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving", sound, true);
         if (sound[0])
@@ -1076,7 +1076,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
     while (!g_quit) {
         if (home != (int)cctv_home(conf_path)) {
             home = cctv_home(conf_path);
-            wlog("%s", home ? "somebody is home: no arriving or stranger sound, no mail" : "nobody is home: sounds and mail are on");
+            wlog("%s", home ? "somebody is home: no mail" : "nobody is home: mail is on");
         }
         follow_list(conf_path, &listed, w, &n);
         const char *names[MAX_WATCHED];

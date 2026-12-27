@@ -5,6 +5,7 @@
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -164,6 +165,41 @@ bool cctv_wants_save(const char *path, const char *const *name, const struct cct
     return ok;
 }
 
+/* The watcher's own diary, cctv-watch.log beside the list of cameras: what it saw, what it played and why not, each line with its date and time.
+ * Opened for every line, so it is there however long the watcher has run (its stderr is the compositor's log, which is rotated away from under it). */
+#define WATCH_LOG_MAX (256 * 1024)          /* then it becomes cctv-watch.log.1 */
+
+static const char *g_log_conf;              /* set while this process is the watcher */
+
+__attribute__((format(printf, 1, 2))) static void wlog(const char *fmt, ...)
+{
+    char text[400];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "mellagui-cctv: %s\n", text);
+    if (!g_log_conf)
+        return;
+    char file[PATH_MAX], old[PATH_MAX + 4], when[32];
+    const char *slash = strrchr(g_log_conf, '/');
+    snprintf(file, sizeof(file), "%.*scctv-watch.log", slash ? (int)(slash - g_log_conf + 1) : 0, g_log_conf);
+    struct stat st;
+    if (stat(file, &st) == 0 && st.st_size > WATCH_LOG_MAX) {
+        snprintf(old, sizeof(old), "%s.1", file);
+        if (rename(file, old) != 0) {}
+    }
+    int fd = open(file, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0)
+        return;
+    time_t t = time(NULL);
+    struct tm tm;
+    localtime_r(&t, &tm);
+    strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S", &tm);
+    dprintf(fd, "%s %s\n", when, text);
+    close(fd);
+}
+
 static void home_file(const char *conf, char *out, size_t cap)
 {
     const char *slash = strrchr(conf, '/');
@@ -201,6 +237,7 @@ struct watched {
     int backoff;
     bool refused;
     struct cctv_talk *talk;                 /* a sound that is being played on the camera */
+    char playing[40];                       /* its name */
     int64_t told_sound, quiet_at;           /* quiet_at: a movement goes on until then (0 = quiet) */
     char after[40];                         /* the scene to run when it is over */
     struct cctv_follow *follow;             /* watching the path, NULL = no */
@@ -548,8 +585,11 @@ static void play_sound(const struct heard *h, const char *name)
     for (int i = 0; i < n; i++)
         if (!strcmp(list[i].name, name)) {
             h->w->talk = cctv_talk_play(&h->w->t, &list[i], h->ffmpeg);
+            snprintf(h->w->playing, sizeof(h->w->playing), "%s", name);
+            wlog("%s: sound %s: %s", h->w->t.name, name, h->w->talk ? "being sent to the camera" : "COULD NOT BE STARTED");
             return;
         }
+    wlog("%s: sound %s: NOT FOUND among the sounds", h->w->t.name, name);
 }
 
 /* What an alert's card says, with the name of the sound that goes with it, if any. */
@@ -676,6 +716,8 @@ static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
         play_sound(h, h->want->sound);
         sound = h->want->sound;
     }
+    if (begins)
+        wlog("%s: the camera reports %s%s%s", w->t.name, event, sound[0] ? ", sound: " : "", sound);
     if (!begins || !h->want->notify)
         return;
     int64_t *told = motion ? &w->told_motion : &w->told_other;
@@ -693,9 +735,10 @@ static void on_message(void *ud, int msg, const uint8_t *body, size_t len)
 /* A sound now, or after the one that is being played. */
 static void sound_in_turn(const struct heard *h, const char *name)
 {
-    if (h->w->talk)
+    if (h->w->talk) {
         snprintf(h->w->then, sizeof(h->w->then), "%s", name);
-    else
+        wlog("%s: sound %s: waits for %s to end", h->w->t.name, name, h->w->playing);
+    } else
         play_sound(h, name);
 }
 
@@ -802,6 +845,7 @@ static void who_read(struct watched *w, int64_t now)
         *nl = 0;
     snprintf(w->who, sizeof(w->who), "%.*s", CCTV_PERSON_NAME - 1, nl && w->who_line[0] ? w->who_line : "-");
     w->who_at = now;
+    wlog("%s: the faces: %s", w->t.name, !strcmp(w->who, "?") ? "somebody not known" : !strcmp(w->who, "-") ? "no face seen" : w->who);
 }
 
 /* Was this one greeted a short while ago? If not, now they are. */
@@ -829,7 +873,8 @@ static void arrival_told(const struct heard *h, bool stranger, const char *text,
     struct watched *w = h->w;
     const struct cctv_side *s = &h->want->side[stranger ? CCTV_STRANGER : CCTV_ARRIVING];
     const char *sound = quiet || cctv_home(h->conf) ? "" : s->sound;
-    fprintf(stderr, "mellagui-cctv: %s: %s, sound: %s\n", w->t.name, text, sound[0] ? sound : "none");
+    wlog("%s: %s, sound: %s%s", w->t.name, text, sound[0] ? sound : "none",
+         sound[0] || !s->sound[0] ? "" : quiet ? " (the same one was just played)" : " (left out: somebody is home)");
     if (s->notify)
         tell(w->t.name, text, sound, true);
     if (sound[0])
@@ -850,7 +895,7 @@ static void greet(const struct heard *h)
         cctv_person_sound(dir, w->who, sound, sizeof(sound));
         w->known_at = lm_mono_ms();
         if (!greeted_lately(w, w->who, w->known_at)) {
-            fprintf(stderr, "mellagui-cctv: %s: %s is there, sound: %s\n", w->t.name, w->who, sound[0] ? sound : "none");
+            wlog("%s: %s is there, sound: %s", w->t.name, w->who, sound[0] ? sound : "none");
             if (sound[0])
                 sound_in_turn(h, sound);
         }
@@ -872,6 +917,7 @@ static void walked(const struct heard *h, int way)
     int64_t now = lm_mono_ms();
     bool naming = way == CCTV_ARRIVING && naming_wanted(h);
     bool just_greeted = way == CCTV_ARRIVING && w->known_at && lm_mono_ms() - w->known_at < 30000;
+    wlog("%s: seen %s along the path", w->t.name, way == CCTV_LEAVING ? "leaving" : "arriving");
     if (way == CCTV_ARRIVING) {
         w->came_at = now;
         mail_wanted(h);
@@ -879,15 +925,22 @@ static void walked(const struct heard *h, int way)
     } else if (way == CCTV_LEAVING) {
         w->left_at = now;
     }
-    if ((!naming && !cctv_side_wanted(s)) || (w->told_way[way] && now - w->told_way[way] < CCTV_WAY_EVERY_MS))
+    if (!naming && !cctv_side_wanted(s))
         return;
+    if (w->told_way[way] && now - w->told_way[way] < CCTV_WAY_EVERY_MS) {
+        wlog("%s: nothing told: it was told %d s ago", w->t.name, (int)((now - w->told_way[way]) / 1000));
+        return;
+    }
     w->told_way[way] = now;
     if (s->scene[0])
         run_scene(s->scene);
-    if (just_greeted)
-        return;                             /* (known by their face before the way was) */
+    if (just_greeted) {                     /* (known by their face before the way was) */
+        wlog("%s: nothing told: somebody known was just greeted", w->t.name);
+        return;
+    }
     if (!naming) {
         const char *sound = way == CCTV_ARRIVING && cctv_home(h->conf) ? "" : s->sound;
+        wlog("%s: sound: %s%s", w->t.name, sound[0] ? sound : "none", !sound[0] && s->sound[0] ? " (left out: somebody is home)" : "");
         if (s->notify)
             tell(w->t.name, way == CCTV_LEAVING ? "Someone is leaving" : "Someone is arriving", sound, true);
         if (sound[0])
@@ -908,6 +961,8 @@ static void walked(const struct heard *h, int way)
 
 static void drop(struct watched *w, int64_t now)
 {
+    if (w->s.ctl >= 0)
+        wlog("%s: the connection was lost", w->e.name);
     dv_close(&w->s);
     w->packets.len = 0;
     w->backoff = w->backoff ? (w->backoff * 2 > 60000 ? 60000 : w->backoff * 2) : 2000;
@@ -1015,7 +1070,14 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
     char sounds[PATH_MAX];
     cctv_sounds_dir(conf_path, sounds, sizeof(sounds));
     static uint8_t buf[65536];
+    g_log_conf = conf_path;
+    int home = -1;                          /* (not looked yet) */
+    wlog("the watcher started (pid %d)", (int)getpid());
     while (!g_quit) {
+        if (home != (int)cctv_home(conf_path)) {
+            home = cctv_home(conf_path);
+            wlog("%s", home ? "somebody is home: no arriving or stranger sound, no mail" : "nobody is home: sounds and mail are on");
+        }
         follow_list(conf_path, &listed, w, &n);
         const char *names[MAX_WATCHED];
         for (int i = 0; i < n; i++)
@@ -1065,6 +1127,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                 struct cctv_talk_state ts;
                 cctv_talk_state(w[i].talk, &ts);
                 if (ts.state == CCTV_TALK_ENDED) {
+                    wlog("%s: sound %s: %s%s", w[i].t.name, w[i].playing, ts.failed ? "FAILED: " : "sent", ts.failed ? ts.msg : "");
                     cctv_talk_free(w[i].talk);
                     w[i].talk = NULL;
                 }
@@ -1129,6 +1192,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
             int r = dv_login(&w[i].s, w[i].t.host, w[i].t.port, w[i].t.user, w[i].t.password, -1, err, sizeof(err));
             if (r > 0) {
                 w[i].refused = true;
+                wlog("%s: not watched, the login was refused: %s", w[i].t.name, err);
                 char title[96];
                 snprintf(title, sizeof(title), "Camera %s is not watched", w[i].t.name);
                 notify(title, err, NULL);
@@ -1138,6 +1202,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
                 drop(&w[i], lm_mono_ms());
                 continue;
             }
+            wlog("%s: connected", w[i].t.name);
             w[i].packets.len = 0;
             w[i].heard_at = lm_mono_ms();
             w[i].next_alive = lm_mono_ms() + w[i].s.alive_s * 500;
@@ -1194,6 +1259,7 @@ int cctv_watch(const char *conf_path, const char *wants_path, const char *dir, c
             cctv_job_stop(w[i].rec);
     for (int i = 0; i < n; i++)
         forget(&w[i]);
+    wlog("the watcher ends: %s", g_quit ? "it was told to" : "nothing to watch, or the desktop has gone");
     close(lfd);
     return 0;
 }

@@ -52040,8 +52040,23 @@ class TestCctv(Base):
         self.assertEqual(done(), ['--scene s1 --notify', '--scene s2 --notify'])
         self.assertEqual(self.lines(log, 'claim talk'), ['claim talk G711_ALAW'])       # one sound in a minute
         self.assertTrue(int(self.lines(log, 'talk sound')[0].split()[2]) > 50)
+        def diary_text():
+            path = os.path.join(self.dir, 'cctv-watch.log')
+            if not os.path.exists(path):
+                return ''
+            with open(path) as f:
+                return f.read()
+        end = time.time() + 15                                              # the sound is still being played
+        while time.time() < end and 'sound Bell: sent' not in diary_text():
+            time.sleep(0.1)
         w.terminate()
         self.assertEqual(w.wait(10), 0)
+        diary = diary_text()                                                # the watcher's diary, every line with its time
+        for said in ('the watcher started', 'nobody is home', 'Yard: connected', 'Yard: sound Bell: being sent to the camera',
+                     'Yard: sound Bell: sent', 'the watcher ends: it was told to'):
+            self.assertIn(said, diary)
+        for line in diary.splitlines():
+            self.assertRegex(line, r'^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ')
 
     def test_a_person_is_mailed_with_a_picture(self):
         port, log = self.camera('')

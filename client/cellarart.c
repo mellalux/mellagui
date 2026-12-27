@@ -577,7 +577,10 @@ static void paw(const struct canvas *c, float ox, float oy, float u, float ex, f
 
 /* ---- the popgun ------------------------------------------------------------------------------------------------------ */
 
-/* A cylinder from (x0, y0) to (x1, y1), radius r0 to r1, its ends cut flat, shaded round with a streak of light. Picture coordinates. */
+/* A cylinder from (x0, y0) to (x1, y1), radius r0 to r1, shaded round with a streak of light. Seen from behind and a little above, so its ends (and
+ * the edges of the rings put on it) are arcs that bulge the way it points. Picture coordinates. */
+#define BULGE 0.55f             /* how far an edge arcs forward, of the radius */
+
 static void tube(const struct canvas *c, float x0, float y0, float r0, float x1, float y1, float r1, uint32_t rgb)
 {
 	float r = fmaxf(r0, r1), ex = x1 - x0, ey = y1 - y0, len = hypotf(ex, ey);
@@ -587,13 +590,18 @@ static void tube(const struct canvas *c, float x0, float y0, float r0, float x1,
 	ey /= len;
 	int xa = (int)fmaxf(0.0f, fminf(x0, x1) - r), xb = (int)fminf((float)c->w, fmaxf(x0, x1) + r + 1.0f);
 	int ya = (int)fmaxf(0.0f, fminf(y0, y1) - r), yb = (int)fminf((float)c->h, fmaxf(y0, y1) + r + 1.0f);
+	ya = (int)fmaxf(0.0f, fminf(y0, y1) - r * 2.0f);
+	yb = (int)fminf((float)c->h, fmaxf(y0, y1) + r * 2.0f + 1.0f);
 	for (int y = ya; y < yb; y++)
 		for (int x = xa; x < xb; x++) {
-			float px = (float)x + 0.5f - x0, py = (float)y + 0.5f - y0, along = px * ex + py * ey, rad = r0 + (r1 - r0) * along / len;
+			float px = (float)x + 0.5f - x0, py = (float)y + 0.5f - y0, along = px * ex + py * ey, rad = r0 + (r1 - r0) * unit(along / len);
 			float q = (px * ey - py * ex) / rad;           /* -1 .. 1 across */
-			if (along < 0.0f || along > len || fabsf(q) > 1.0f)
+			if (fabsf(q) > 1.0f)
 				continue;
-			float k = 0.45f + 0.65f * sqrtf(1.0f - q * q) + 0.45f * unit(1.0f - fabsf(q - 0.4f) * 5.0f);
+			float round = sqrtf(1.0f - q * q), from = along - BULGE * rad * round;
+			if (from < 0.0f || from > len)
+				continue;
+			float k = 0.45f + 0.65f * round + 0.45f * unit(1.0f - fabsf(q - 0.4f) * 5.0f);
 			c->px[y * c->stride + x] = tint(rgb, k);
 		}
 }

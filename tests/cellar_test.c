@@ -40,7 +40,7 @@ static void check_map(const struct cl_map *m)
 	for (int i = 0; i < m->n; i++) {
 		const struct cl_sector *s = &m->s[i];
 		CHECK(s->n >= 3, "sector %d has %d corners", i, s->n);
-		CHECK(s->skin || (s->kind == CL_DOOR ? s->high : s->ceil) - s->floor >= CL_HEIGHT, "sector %d is too low for the cat", i);
+		CHECK(s->skin || fabsf(s->ceil - s->floor - CL_PANE) < 0.01f || (s->kind == CL_DOOR ? s->high : s->ceil) - s->floor >= CL_HEIGHT, "sector %d is too low for the cat", i);
 		for (int k = 0; k < s->n; k++) {
 			int l = (k + 1) % s->n;
 			float ex = s->x[l] - s->x[k], ey = s->y[l] - s->y[k], len = hypotf(ex, ey);
@@ -83,13 +83,13 @@ static void check_map(const struct cl_map *m)
 			}
 		}
 	}
-	for (int i = 0; m->level < 3 && i < m->n; i++) {  /* (all but the tops of the walls out of doors; The Yard has its own walk) */
+	for (int i = 0; m->level < 1 && i < m->n; i++) {  /* (all but the tops of the walls out of doors; The Yard has its own walk) */
 		const struct cl_sector *t = &m->s[i];
 		bool top = false;
 		for (int k = 0; !seen[i] && k < t->n; k++)
 			for (int q = 0; q < CL_OVER && t->next[k][q] >= 0; q++)
 				top |= t->ceil_tex == CL_TEX_SKY && t->floor - m->s[t->next[k][q]].floor > 2.0f;
-		CHECK(seen[i] || top, "sector %d cannot be reached (%d of %d can)", i, n, m->n);
+		CHECK(seen[i] || top || fabsf(m->s[i].ceil - m->s[i].floor - CL_PANE) < 0.01f || m->s[i].skin || (m->s[i].ceil_tex == CL_TEX_SKY && m->s[i].floor > 3.0f), "sector %d cannot be reached (%d of %d can)", i, n, m->n);
 	}
 }
 
@@ -117,23 +117,6 @@ static bool walk_use(struct cl_map *m, struct cl_player *p, float tx, float ty, 
 		cl_world_step(m, p, 0.02f);
 	}
 	return false;
-}
-
-/* from the old way out of a cellar level: up the stairs, round to the gate and through */
-static bool climb_out(struct cl_map *m, struct cl_player *p)
-{
-	float ex = 0, ey = 0, ym = p->y;
-	for (int i = 0; i < m->n; i++)
-		if (m->s[i].kind == CL_EXIT) {
-			ex = ey = 0;
-			for (int k = 0; k < m->s[i].n; k++)
-				ex += m->s[i].x[k] / (float)m->s[i].n, ey += m->s[i].y[k] / (float)m->s[i].n;
-		}
-	float a = ex - 15.2f;                   /* the yard's west side */
-	bool ok = !p->won && walk_use(m, p, a + 1.0f, ym, 8) && p->z > 2.0f && walk_use(m, p, a + 2.0f, ey, 8);
-	walk_use(m, p, ex, ey, 12);
-	cl_world_step(m, p, 0.02f);
-	return ok && p->won;
 }
 
 /* a second of the game, the cat standing */
@@ -234,7 +217,79 @@ static void check_way_out(void)
 	GO(18.8f, 3);
 	CHECK(use_at(&w, &p, 20, 3) == CL_USE_DOOR && !p.won, "the red door");
 	GO(21, 3);
-	CHECK(climb_out(&w, &p), "not out: %.2f %.2f %.2f", p.x, p.y, p.z);
+	/* out of the cellar: the passage to the wine vaults, where its keys are of no more use */
+	GO(22.5f, 3.0f);
+	wait_s(&w, &p, 0.1f);
+	CHECK(!p.keys && w.part == 1, "the cellar's keys went on: %u, part %d", p.keys, w.part);
+	GO(23.7f, 3.0f);
+	GO(24.7f, 3.0f);
+	use_at(&w, &p, 25.8f, 3.0f);
+	GO(27.0f, 3.0f);
+	GO(30.9f, 3.0f);
+	CHECK(use_at(&w, &p, 31.8f, 3.0f) == CL_USE_NEEDS_BRASS, "level 2: the gallery door without its key");
+	GO(28.2f, 5.0f);
+	GO(28.2f, 10.0f);
+	GO(29.0f, 11.6f);
+	wait_s(&w, &p, 0.1f);
+	CHECK(p.keys & 1u << CL_KEY_BRASS, "level 2: no brass key");
+	GO(28.2f, 10.0f);
+	GO(28.2f, 5.0f);
+	GO(30.9f, 3.0f);
+	CHECK(use_at(&w, &p, 31.8f, 3.0f) == CL_USE_DOOR, "level 2: the gallery door");
+	GO(33.0f, 3.0f);
+	GO(37.2f, 3.0f);
+	GO(37.2f, -1.8f);
+	GO(37.2f, -3.5f);
+	GO(40.7f, -4.0f);
+	wait_s(&w, &p, 0.1f);
+	CHECK(p.keys & 1u << CL_KEY_RED, "level 2: no red key");
+	GO(37.2f, -3.5f);
+	GO(37.2f, 3.0f);
+	GO(39.9f, 3.0f);
+	CHECK(use_at(&w, &p, 40.8f, 3.0f) == CL_USE_DOOR, "level 2: the red door");
+	GO(42.0f, 3.0f);
+	GO(43.0f, 3.0f);
+	GO(44.0f, 3.0f);
+	wait_s(&w, &p, 0.1f);
+	CHECK(!p.keys && w.part == 2, "the vaults' keys went on: %u, part %d", p.keys, w.part);
+	GO(45.2f, 3.0f);
+	GO(49.0f, 3.25f);
+	GO(54.0f, 3.25f);
+	GO(59.0f, 5.5f);
+	GO(61.0f, 5.5f);
+	wait_s(&w, &p, 4.0f);
+	CHECK(fabsf(p.z - 1.2f) < 1e-3f, "level 3: the lift did not carry him up: z %.2f", p.z);
+	GO(63.0f, 5.5f);
+	GO(63.0f, 2.7f);
+	wait_s(&w, &p, 0.1f);
+	CHECK(p.keys & 1u << CL_KEY_BRASS, "level 3: no brass key");
+	GO(63.0f, 5.5f);
+	GO(61.0f, 5.5f);
+	wait_s(&w, &p, 4.0f);
+	GO(59.0f, 5.5f);
+	GO(56.0f, 8.8f);
+	CHECK(use_at(&w, &p, 56.0f, 9.8f) == CL_USE_DOOR, "level 3: the coal door");
+	GO(56.0f, 12.0f);
+	GO(51.6f, 12.0f);
+	GO(48.5f, 12.0f);
+	GO(46.0f, 15.7f);
+	wait_s(&w, &p, 0.1f);
+	CHECK(p.keys & 1u << CL_KEY_RED, "level 3: no red key");
+	GO(48.5f, 12.0f);
+	GO(51.6f, 12.0f);
+	GO(60.4f, 12.2f);
+	CHECK(use_at(&w, &p, 61.3f, 12.2f) == CL_USE_DOOR, "level 3: the red door");
+	GO(63.0f, 12.2f);
+	/* and up the stairs into the house, and out of its front door */
+	GO(63.0f, 12.2f);
+	GO(68.8f, 12.2f);
+	CHECK(fabsf(p.z - 2.6f) < 0.05f, "not up in the house: %.2f", p.z);
+	GO(79.2f, 12.2f);
+	CHECK(use_at(&w, &p, 79.85f, 12.2f) == CL_USE_DOOR && !p.won, "the front door");
+	GO(82.0f, 12.2f);
+	walk(&w, &p, 89.0f, 12.2f, 8);
+	cl_world_step(&w, &p, 0.02f);
+	CHECK(p.won, "not out: %.2f %.2f %.2f", p.x, p.y, p.z);
 }
 
 /* one enemy and the cat in the vault */
@@ -441,7 +496,7 @@ static void check_levels(void)
 			keys += w.item[i].kind == CL_IT_KEY;
 			CHECK(cl_sector_at(&w, w.item[i].x, w.item[i].y) >= 0, "level %d item %d is in the rock", level, i);
 		}
-		CHECK(exits == 1 && keys == (level < 3 ? 2 : 1), "level %d: %d exits, %d keys", level, exits, keys);
+		CHECK(exits == 1 && keys == (level == 0 ? 6 : level < 3 ? 1 : 0), "level %d: %d exits, %d keys", level, exits, keys);
 		for (int i = 0; i < w.foes; i++) {
 			const struct cl_foe *o = &w.foe[i];
 			CHECK(cl_sector_at(&w, o->x, o->y) >= 0, "level %d enemy %d is in the rock", level, i);
@@ -473,80 +528,6 @@ static void check_levels(void)
 	cl_player_enter(&w, &p, &was);
 	CHECK(p.health == CL_HEALTH / 2 && p.weapon == CL_W_FIZZ && p.corks == 33 && p.bottles == 4 && !p.keys && (p.owned & 1u << CL_W_POPGUN), "carried: %d %d %d",
 	      p.health, p.weapon, p.corks);
-}
-
-/* levels 2 and 3 from the start to the way out, nobody in them */
-static void check_level_2(void)
-{
-	static struct cl_map w;
-	cl_map_load(&w, 1, CL_CAT);
-	w.foes = 0;
-	struct cl_player p;
-	cl_player_enter(&w, &p, NULL);
-	GO(2.2f, 8);
-	use_at(&w, &p, 3.3f, 8);
-	GO(4.5f, 8);
-	GO(8.4f, 8);
-	CHECK(use_at(&w, &p, 9.3f, 8) == CL_USE_NEEDS_BRASS, "level 2: the gallery door without its key");
-	GO(5.7f, 10);
-	GO(5.7f, 15);
-	GO(6.5f, 16.6f);
-	wait_s(&w, &p, 0.1f);
-	CHECK(p.keys & 1u << CL_KEY_BRASS, "level 2: no brass key");
-	GO(5.7f, 15);
-	GO(5.7f, 10);
-	GO(8.4f, 8);
-	CHECK(use_at(&w, &p, 9.3f, 8) == CL_USE_DOOR, "level 2: the gallery door");
-	GO(10.5f, 8);
-	GO(14.7f, 8);
-	GO(14.7f, 3.2f);
-	GO(14.7f, 1.5f);
-	GO(18.2f, 1);
-	wait_s(&w, &p, 0.1f);
-	CHECK(p.keys & 1u << CL_KEY_RED, "level 2: no red key");
-	GO(14.7f, 1.5f);
-	GO(14.7f, 8);
-	GO(17.4f, 8);
-	CHECK(use_at(&w, &p, 18.3f, 8) == CL_USE_DOOR, "level 2: the red door");
-	GO(19.5f, 8);
-	CHECK(climb_out(&w, &p), "level 2: not out: %.2f %.2f %.2f", p.x, p.y, p.z);
-}
-
-static void check_level_3(void)
-{
-	static struct cl_map w;
-	cl_map_load(&w, 2, CL_CAT);
-	w.foes = 0;
-	struct cl_player p;
-	cl_player_enter(&w, &p, NULL);
-	GO(5, 1.75f);
-	GO(10, 1.75f);
-	GO(15, 4);
-	GO(17, 4);
-	wait_s(&w, &p, 4.0f);
-	CHECK(fabsf(p.z - 1.2f) < 1e-3f, "level 3: the lift did not carry him up: z %.2f", p.z);
-	GO(19, 4);
-	GO(19, 1.2f);
-	wait_s(&w, &p, 0.1f);
-	CHECK(p.keys & 1u << CL_KEY_BRASS, "level 3: no brass key");
-	GO(19, 4);
-	GO(17, 4);
-	wait_s(&w, &p, 4.0f);
-	GO(15, 4);
-	GO(12, 7.3f);
-	CHECK(use_at(&w, &p, 12, 8.3f) == CL_USE_DOOR, "level 3: the coal door");
-	GO(12, 10.5f);
-	GO(7.6f, 10.5f);
-	GO(4.5f, 10.5f);
-	GO(2, 14.2f);
-	wait_s(&w, &p, 0.1f);
-	CHECK(p.keys & 1u << CL_KEY_RED, "level 3: no red key");
-	GO(4.5f, 10.5f);
-	GO(7.6f, 10.5f);
-	GO(16.4f, 10.7f);
-	CHECK(use_at(&w, &p, 17.3f, 10.7f) == CL_USE_DOOR, "level 3: the red door");
-	GO(19, 10.7f);
-	CHECK(climb_out(&w, &p), "level 3: not out: %.2f %.2f %.2f", p.x, p.y, p.z);
 }
 
 /* the editor's model: the new level, the file there and back, what is refused, what is wrong with a level */
@@ -923,7 +904,7 @@ static void check_house(void)
 static void check_upstairs(void)
 {
 	static struct cl_map w;
-	cl_map_load(&w, 3, CL_CAT);
+	cl_map_load(&w, 1, CL_CAT);
 	struct cl_player p;
 	cl_player_start(&w, &p);
 	p.x = 21;
@@ -998,7 +979,7 @@ static void check_deep(void)
 static void check_tower(void)
 {
 	static struct cl_map w;
-	cl_map_load(&w, 4, CL_CAT);
+	cl_map_load(&w, 2, CL_CAT);
 	w.foes = 0;
 	struct cl_player p;
 	cl_player_start(&w, &p);
@@ -1007,7 +988,7 @@ static void check_tower(void)
 		furniture += w.s[i].skin != 0;
 	CHECK(w.n < CL_SECTORS - 16 && furniture > 60, "%d sectors, %d of furniture", w.n, furniture);
 	static struct cl_map all;
-	cl_map_load(&all, 4, CL_TIGER);
+	cl_map_load(&all, 2, CL_TIGER);
 	for (int i = 0; i < all.items; i++)
 		CHECK(!all.s[cl_sector_z(&all, all.item[i].x, all.item[i].y, all.item[i].z)].skin, "item %d is on the furniture", i);
 	for (int i = 0; i < all.foes; i++)
@@ -1074,10 +1055,84 @@ static void check_tower(void)
 #undef TO
 }
 
-static void check_yard(void)
+/* the village: the barn, the house and the mill in turn, over the bridge and away; the water and a locked door keep the cat out */
+static void check_village(void)
 {
 	static struct cl_map w;
 	cl_map_load(&w, 3, CL_CAT);
+	int in[4] = { 0 };
+	for (int i = 0; i < w.foes; i++) {
+		in[w.foe[i].group]++;
+		CHECK(w.s[w.foe[i].sector].ceil_tex == CL_TEX_SKY || !w.s[w.foe[i].sector].skin, "enemy %d is on the furniture", i);
+	}
+	CHECK(!in[0] && in[1] >= 3 && in[2] >= 4 && in[3] >= 4, "in the buildings: %d %d %d, %d outside", in[1], in[2], in[3], in[0]);
+	for (int i = 0; i < w.items; i++)
+	{
+		const struct cl_sector *s = &w.s[cl_sector_z(&w, w.item[i].x, w.item[i].y, w.item[i].z)];
+		CHECK(s->ceil_tex == CL_TEX_SKY || !s->skin, "item %d is on the furniture", i);
+	}
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	struct cl_foe keep[CL_FOES];
+	int foes = w.foes;
+	memcpy(keep, w.foe, sizeof keep);
+#define TO(tx, ty) CHECK(walk_use(&w, &p, tx, ty, 20), "village, to %.1f %.1f: at %.2f %.2f %.2f", (double)(tx), (double)(ty), p.x, p.y, p.z)
+	/* (nothing bites while the cat walks: the enemies are counted, not met) */
+	for (int i = 0; i < foes; i++) {
+		w.foe[i].x = -1000;
+		w.foe[i].sector = 0;
+	}
+	CHECK(cl_left(&w, 1) == in[1], "the barn's rats");
+	TO(10.8f, 33);
+	TO(24, 33);
+	TO(24, 21);
+	p.yaw = -(float)M_PI / 2;
+	CHECK(cl_use(&w, &p) == CL_USE_NEEDS_CLEAR, "the house is open too soon");
+	TO(29, 23);
+	TO(42, 23);
+	TO(34.5f, 23);
+	CHECK(!walk(&w, &p, 34.5f, 30, 5) && p.y < 24.1f, "into the river: %.2f %.2f", p.x, p.y);
+	TO(56, 23);
+	walk(&w, &p, 59, 23, 5);
+	cl_world_step(&w, &p, 0.02f);
+	CHECK(!p.won, "away with the rats still there");
+	for (int i = 0; i < foes; i++)
+		w.foe[i].state = CL_M_BROKEN;
+	TO(42, 23);
+	TO(24, 23);
+	TO(24, 16);                             /* into the house */
+	TO(22.5f, 14.2f);
+	TO(21.5f, 13);
+	TO(27, 13);                             /* up the stairs */
+	CHECK(fabsf(p.z - 3) < 0.05f, "upstairs: %.2f", p.z);
+	cl_player_start(&w, &p);
+	TO(10.8f, 26);                          /* the barn's door */
+	TO(14.5f, 24);                          /* down into its cellar and up again */
+	TO(14.5f, 22);
+	TO(7.5f, 22);
+	CHECK(fabsf(p.z + 3) < 0.05f, "not down in the cellar: %.2f", p.z);
+	TO(14.5f, 22);
+	CHECK(fabsf(p.z) < 0.05f, "not up again: %.2f", p.z);
+	TO(14.5f, 25);
+	TO(10.8f, 26);
+	TO(10.8f, 29);
+	TO(10.8f, 33);
+	TO(24, 33);
+	TO(24, 23);
+	TO(47.8f, 23);
+	TO(47.8f, 17);                          /* the mill */
+	TO(47.8f, 23);
+	TO(56, 23);
+	walk(&w, &p, 59, 23, 5);
+	cl_world_step(&w, &p, 0.02f);
+	CHECK(p.won, "not away: %.2f %.2f", p.x, p.y);
+#undef TO
+}
+
+static void check_yard(void)
+{
+	static struct cl_map w;
+	cl_map_load(&w, 1, CL_CAT);
 	w.foes = 0;
 	struct cl_player p;
 	cl_player_start(&w, &p);
@@ -1205,8 +1260,6 @@ int main(int argc, char **argv)
 	check_fight();
 	check_way_out();
 	check_levels();
-	check_level_2();
-	check_level_3();
 	check_editor();
 	check_keys();
 	check_chase();
@@ -1219,6 +1272,7 @@ int main(int argc, char **argv)
 	check_house();
 	check_yard();
 	check_tower();
+	check_village();
 	check_deep();
 	check_upstairs();
 	printf("cellar-test: %s, %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);

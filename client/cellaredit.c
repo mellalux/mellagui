@@ -505,7 +505,7 @@ int ce_opening(struct cl_design *d, float x, float y, int storey, bool door, con
 		}
 		float at = roundf((along_x ? x : y) * 10.0f) / 10.0f - wide * 0.5f, lo = (along_x ? a : b) + 0.3f, hi = (along_x ? c : e) - 0.3f - wide;
 		at = at < lo ? lo : at > hi ? hi : at;
-		struct cl_room o = { .floor = base + (door ? 0.0f : 1.1f), .height = door ? 2.2f : 1.0f, .light = 0.9f, .style = r->style, .kind = door ? CL_DOOR : CL_PLAIN };
+		struct cl_room o = { .floor = base + (door ? 0.0f : CL_SILL), .height = door ? 2.2f : CL_PANE, .light = 0.9f, .style = r->style, .kind = door ? CL_DOOR : CL_PLAIN };
 		if (along_x)
 			ce_rect(&o, at, b, at + wide, e);
 		else
@@ -834,7 +834,7 @@ const char *ce_check(const struct cl_design *d, int *room)
 		const struct cl_room *r = &d->room[i];
 		exits += r->kind == CL_EXIT;
 		*room = i;
-		if (r->height < CL_HEIGHT)
+		if (r->height < CL_HEIGHT && fabsf(r->height - CL_PANE) > 0.01f)          /* (a window is lower on purpose) */
 			return "That room is too low for Tom (at least 0.9).";
 		if (r->kind == CL_LIFT && r->top <= r->floor)
 			return "A lift's top must be above its floor.";

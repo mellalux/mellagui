@@ -370,8 +370,39 @@ static void cat_back(const struct canvas *c, int pose, int weapon)
 	}
 }
 
+static uint32_t g_deco[CL_DECO_N][CL_DECO_W * CL_DECO_H];
+
+static void deco_paint(const struct canvas *c, int kind)
+{
+	if (kind == CL_DECO_PINE) {
+		rod(c, 32, 95, 4.0f, 32, 70, 3.0f, 0xff5a3c24u, 0);
+		for (int i = 0; i < 6; i++) {               /* boughs, wider the lower */
+			float y = 14.0f + 12.0f * (float)i, half = 8.0f + 3.8f * (float)i;
+			for (int k = 0; k <= 8; k++) {
+				float u = (float)k / 4.0f - 1.0f;
+				rod(c, 32, y - 9.0f, 3.0f, 32 + u * half, y + 6.0f - 2.0f * u * u, 4.0f, k & 1 ? 0xff2c5a38u : 0xff1f4a2eu, 0);
+			}
+		}
+		return;
+	}
+	if (kind == CL_DECO_TREE) {
+		rod(c, 32, 95, 4.5f, 32, 50, 3.0f, 0xff6a4a2cu, 0);
+		rod(c, 32, 62, 2.0f, 18, 44, 1.5f, 0xff6a4a2cu, 0);
+		rod(c, 32, 58, 2.0f, 47, 40, 1.5f, 0xff6a4a2cu, 0);
+	}
+	float cy = kind == CL_DECO_TREE ? 34.0f : 76.0f;
+	for (int i = 0; i < 40; i++) {                  /* a crown of leaves: a tree's up high, a bush's on the ground */
+		float a = (float)i * 2.4f, r = sqrtf((float)i / 40.0f);
+		ball(c, 32 + cosf(a) * r * 22.0f, cy + sinf(a) * r * (kind == CL_DECO_TREE ? 25.0f : 13.0f), 8.0f, i % 3 ? 0xff3f7a34u : 0xff5a9440u);
+	}
+}
+
 static void art_make(void)
 {
+	for (int i = 0; i < CL_DECO_N; i++) {
+		const struct canvas c = { g_deco[i], CL_DECO_W, CL_DECO_H, CL_DECO_W };
+		deco_paint(&c, i);
+	}
 	for (int p = 0; p < CL_CAT_N; p++)
 		for (int w = 0; w < CL_W_N; w++) {
 			const struct canvas c = { g_cat[p][w], CL_CAT_W, CL_CAT_H, CL_CAT_W };
@@ -419,6 +450,12 @@ const uint32_t *cl_foe_art(int type, int pose)
 {
 	pthread_once(&g_once, art_make);
 	return g_foe[type >= 0 && type < CL_F_N ? type : 0][pose >= 0 && pose < CL_ART_N ? pose : 0];
+}
+
+const uint32_t *cl_deco_art(int kind)
+{
+	pthread_once(&g_once, art_make);
+	return g_deco[kind >= 0 && kind < CL_DECO_N ? kind : 0];
 }
 
 const uint32_t *cl_cat_art(int pose, int weapon)

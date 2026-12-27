@@ -146,6 +146,14 @@ static uint32_t texel(int t, int x, int y)                  /* y grows downwards
 			return rgb(206, 170, 80, 1.0f);
 		return rgb(112, 70, 40, k + (px < 2 || py < 2 ? -0.45f : px == 5 || px == 22 || py == 5 || py == 58 ? -0.2f : 0.0f));
 	}
+	case CL_TEX_WATER:                                      /* ripples across */
+		return rgb(48, 100, 146, 1.0f + sinf((float)y * 0.39f + noise(x, y, 16, 71) * 9.0f) * 0.16f + blot * 0.15f);
+	case CL_TEX_ROOF: {                                     /* rows of tiles, every other one set over */
+		int row = y / 10, tx = (x + (row & 1) * 6) % TEX;
+		if (y % 10 < 2 || tx % 12 < 1)
+			return rgb(70, 30, 26, k);
+		return rgb(150 + (float)(hash(tx / 12, row, 81) & 31), 64, 48, k);
+	}
 	case CL_TEX_GRASS:
 		return rgb(72 + fine * 40, 122 + blot * 30, 48, k + ((hash(x, y, 51) & 31) == 0 ? 0.3f : 0.0f));
 	case CL_TEX_COBBLE: {
@@ -245,15 +253,30 @@ static int row(float y, int lo, int hi)
 	return r <= (float)lo ? lo : r >= (float)hi ? hi : (int)r;
 }
 
+/* far off, all round: mountains with snow on the high ones, and a forest before them. Heights are the tangent of how high one looks. */
+static float ridge(float a) { return 0.10f + 0.055f * sinf(3.0f * a + 1.0f) + 0.035f * sinf(7.0f * a) + 0.012f * sinf(23.0f * a + 2.0f); }
+
+static float treetops(float a)
+{
+	float spike = fabsf(a * 70.0f - floorf(a * 70.0f) - 0.5f);
+	return 0.035f + 0.008f * sinf(11.0f * a) + 0.022f * (0.5f - spike) * (1.0f + 0.5f * sinf(37.0f * a));
+}
+
 /* rows [a, b) of the sky: it goes by where one looks, not by where one stands */
 static void sky(const struct frame *f, int col, int a, int b, float dx, float dy)
 {
-	float u = atan2f(dy, dx) * (4.0f / (2.0f * (float)M_PI));
+	float az = atan2f(dy, dx), u = az * (4.0f / (2.0f * (float)M_PI));
 	u -= floorf(u);
+	float peak = ridge(az), wood = treetops(az);
 	for (int y = a; y < b; y++) {
 		float up = (f->horizon - (float)y - 0.5f) / f->focal / hypotf(dx, dy), v = 2.0f / (fmaxf(up, 0.0f) + 0.35f);
 		int tx = (int)(u * TEX) & (TEX - 1), ty = (int)((v - floorf(v)) * TEX) & (TEX - 1);
-		f->dst[y * f->stride + col] = g_tex[CL_TEX_SKY][0][ty * TEX + tx];
+		uint32_t c = g_tex[CL_TEX_SKY][0][ty * TEX + tx];
+		if (up < wood)
+			c = up < wood * 0.45f ? 0xFF1E3A2Au : 0xFF2A4C36u;
+		else if (up < peak)
+			c = up > 0.135f && up > peak - 0.035f ? 0xFFE4E9F2u : up > peak - 0.012f ? 0xFF8496B4u : 0xFF71849Eu;
+		f->dst[y * f->stride + col] = c;
 		if (f->depth)
 			f->depth[y * f->w + col] = 1e9f;
 	}
@@ -348,6 +371,12 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		}
 		list[i] = b;
 	}
+	if (!n && open && s->wall == CL_TEX_OPEN) {     /* no wall: the land goes on to the forest */
+		int far = row(f->horizon, c, g);
+		sky(f, col, c, far, dx, dy);
+		flat(f, col, far, g, f->z - s->floor, s->floor_tex, s->light * 1.05f, dx, dy, fog);
+		return;
+	}
 	if (!n) {
 		int cap = c;
 		if (open) {                                     /* out of doors a wall is a fence: the sky is over it */
@@ -410,7 +439,7 @@ struct thing {
 	float fog;                      /* how fast it gets dim with distance: 1 indoors */
 };
 
-#define THINGS (CL_ITEMS + CL_FOES + CL_SHOTS + CL_BURSTS + 1)     /* (and the cat) */
+#define THINGS (CL_ITEMS + CL_FOES + CL_SHOTS + CL_BURSTS + CL_DECOS + 1)     /* (and the cat) */
 
 /* hidden where the picture has something nearer */
 static void thing_draw(const struct frame *f, const struct thing *t)
@@ -526,6 +555,12 @@ static void things_draw(const struct frame *f, const struct cl_camera *cam)
 	}
 	for (int i = 0; i < m->foes; i++)
 		thing_add(f, list, &n, foe_thing(f, &m->foe[i]));
+	for (int i = 0; i < m->decos; i++) {
+		const struct cl_deco *d = &m->deco[i];
+		float wide = d->kind == CL_DECO_PINE ? 2.4f : d->kind == CL_DECO_TREE ? 2.6f : 1.1f, high = wide * CL_DECO_H / CL_DECO_W;
+		thing_add(f, list, &n, (struct thing){ .x = d->x, .y = d->y, .z = d->z - (d->kind == CL_DECO_BUSH ? high * 0.08f : 0.0f), .wide = wide,
+		                                       .high = high, .art = cl_deco_art(d->kind), .aw = CL_DECO_W, .ah = CL_DECO_H });
+	}
 	for (int i = 0; i < CL_SHOTS; i++) {
 		const struct cl_shot *c = &m->shot[i];
 		float size = c->kind == CL_SHOT_CORK ? 0.12f : 0.18f;

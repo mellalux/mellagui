@@ -1024,6 +1024,8 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 			say(a, "Locked. It needs the brass key.");
 		else if (did == CL_USE_NEEDS_RED)
 			say(a, "Locked. It needs the red key.");
+		else if (did == CL_USE_NEEDS_CLEAR)
+			say(a, "Not yet: there are still rats in the last building.");
 	}
 }
 

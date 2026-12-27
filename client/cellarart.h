@@ -20,6 +20,9 @@ const uint32_t *cl_foe_art(int type, int pose);         /* CL_F_*, CL_ART_* */
 const uint32_t *cl_item_art(int kind);                  /* CL_IT_* (not the key: cellarview.h) */
 const uint32_t *cl_shot_art(int kind);                  /* CL_SHOT_*: it fills the whole picture */
 const uint32_t *cl_burst_art(void);
+#define CL_DECO_W 64
+#define CL_DECO_H 96
+const uint32_t *cl_deco_art(int kind);                  /* CL_DECO_*: CL_DECO_W x CL_DECO_H, standing on its bottom row */
 
 /* The weapon at the bottom of a w x h picture. bob / bob_k: the cat's gait; kick 1 .. 0 after a shot (claws: negative = the left paw strikes); `loading`: nothing in the muzzle. */
 void cl_draw_gun(uint32_t *dst, int w, int h, int stride, int weapon, float bob, float bob_k, float kick, int loading);

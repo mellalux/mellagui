@@ -18,11 +18,12 @@
 #define CL_EDGES 48             /* corners of one sector */
 #define CL_SECTORS 640
 #define CL_ITEMS 96
-#define CL_FOES 64
+#define CL_FOES 96
+#define CL_DECOS 96             /* trees and bushes */
 #define CL_SHOTS 32
 #define CL_BURSTS 4
 
-#define CL_LEVELS 5
+#define CL_LEVELS 4
 enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what bites, how many there are */
 
 #define CL_HEALTH 100           /* the cat's, at the start */
@@ -34,12 +35,15 @@ enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what 
 #define CL_HEIGHT 0.9f
 #define CL_EYE 0.75f
 #define CL_STEP 0.4f            /* the highest step walked up */
+#define CL_SILL 0.5f            /* a window: under the cat's eye, and lower than the cat is tall, so that it looks out and does not get out */
+#define CL_PANE 0.85f
 #define CL_PITCH_MAX 0.6f       /* radians up or down */
 
 enum cl_tex { CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_DIRT, CL_TEX_PLANK, CL_TEX_BEAM, CL_TEX_COAL, CL_TEX_METAL, CL_TEX_RACK,
               CL_TEX_DOOR, CL_TEX_DOOR_BRASS, CL_TEX_DOOR_RED,
               CL_TEX_GRASS, CL_TEX_COBBLE, CL_TEX_PLASTER, CL_TEX_LOGS, CL_TEX_FENCE,
-              CL_TEX_BLANKET, CL_TEX_COVER, CL_TEX_LINEN, CL_TEX_BOOKS, CL_TEX_CABINET, CL_TEX_SKY, CL_TEX_N };
+              CL_TEX_BLANKET, CL_TEX_COVER, CL_TEX_LINEN, CL_TEX_BOOKS, CL_TEX_CABINET,
+              CL_TEX_WATER, CL_TEX_OPEN, CL_TEX_ROOF, CL_TEX_SKY, CL_TEX_N };
 
 enum cl_kind { CL_PLAIN, CL_DOOR, CL_LIFT, CL_EXIT };         /* EXIT: whoever steps in has won */
 enum cl_key { CL_KEY_NONE, CL_KEY_BRASS, CL_KEY_RED };
@@ -76,6 +80,7 @@ struct cl_foe {
 	float yaw;
 	int type;                       /* CL_F_* */
 	int sector;
+	int group;                      /* the building it has to be cleared out of (1 ..), or 0 */
 	int state;                      /* CL_M_* */
 	float drain;                    /* a ghost that touches the cat: seconds not yet taken from its life */
 	int hp;
@@ -121,8 +126,18 @@ struct cl_sector {
 	bool ridden;                    /* a lift: the cat has not stepped off since it last moved */
 };
 
+enum cl_deco_kind { CL_DECO_PINE, CL_DECO_TREE, CL_DECO_BUSH, CL_DECO_N };
+struct cl_deco {
+	float x, y, z;                  /* a tree's trunk stops whoever walks; a bush does not */
+	int kind;
+};
+
 struct cl_map {
 	int level, skill;
+	int decos;
+	struct cl_deco deco[CL_DECOS];
+	int parts, part;                /* a level of several keys' worlds: where each begins (a sector index), the furthest the cat has been */
+	int part_first[4];
 	int n;
 	struct cl_sector s[CL_SECTORS];
 	float start_x, start_y, start_yaw;
@@ -234,7 +249,10 @@ void cl_player_step(const struct cl_map *m, struct cl_player *p, const struct cl
 /* The doors, the lift, what lies about, the enemies and what flies: call after cl_player_step with the same dt. */
 unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt);
 
-enum cl_use { CL_USE_NOTHING, CL_USE_DOOR, CL_USE_LIFT, CL_USE_NEEDS_BRASS, CL_USE_NEEDS_RED };
+#define CL_KEY_CLEAR 10         /* a door with the key CL_KEY_CLEAR + g opens when no enemy of the group g is left */
+
+enum cl_use { CL_USE_NOTHING, CL_USE_DOOR, CL_USE_LIFT, CL_USE_NEEDS_BRASS, CL_USE_NEEDS_RED, CL_USE_NEEDS_CLEAR };
+int cl_left(const struct cl_map *m, int group);                  /* enemies of a group still going (0: of any group) */
 int cl_use(struct cl_map *m, const struct cl_player *p);        /* the paw on the door or the lift in front */
 
 /* The weapon in the paws. False while it is still loading or has nothing to shoot. An enemy near the middle of the view is aimed at, up or down,

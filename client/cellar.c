@@ -53,6 +53,8 @@ static const struct {
 /* a sector as a rectangle, for the levels made of those: the corners where others touch it are put in by map_build */
 #define ROOM(x0, y0, x1, y1) { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 } }
 
+#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+
 struct spec {
 	float floor, ceil, light;
 	int wall, floor_tex, ceil_tex;
@@ -216,6 +218,7 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 		s->turn = area > 0.0f ? 1.0f : -1.0f;
 	}
 	corners_add(m);
+	corners_add(m);                         /* (a corner that a later sector only just got is passed on) */
 	/* the portals: an edge with the same two ends in another sector */
 	for (int i = 0; i < n; i++) {
 		struct cl_sector *s = &m->s[i];
@@ -313,19 +316,19 @@ static const struct cl_foe_at k_works_foes[] = {
 
 /* the yard: everything is a rectangle. A wall of a house is a sector that only exists over the roof; a window, a door or a balcony adds a storey to it. */
 static const struct spec k_yard[] = {
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(1.0f, 1.0f, 12.45f, 8.5f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY, ROOM(1.0f, 8.5f, 12.45f, 10.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(1.0f, 10.0f, 4.0f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(8.0f, 10.0f, 12.45f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(4.0f, 10.0f, 8.0f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(4.0f, 18.0f, 8.0f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(12.45f, 1.0f, 14.0f, 7.65f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(12.45f, 10.85f, 14.0f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(14.0f, 1.0f, 24.0f, 4.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(14.0f, 14.0f, 24.0f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(24.0f, 1.0f, 30.0f, 9.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY, ROOM(24.0f, 9.0f, 30.0f, 11.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY, ROOM(24.0f, 11.0f, 30.0f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(1.0f, 1.0f, 12.45f, 8.5f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_COBBLE, CL_TEX_SKY, ROOM(1.0f, 8.5f, 12.45f, 10.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(1.0f, 10.0f, 4.0f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(8.0f, 10.0f, 12.45f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(4.0f, 10.0f, 8.0f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(4.0f, 18.0f, 8.0f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(12.45f, 1.0f, 14.0f, 7.65f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(12.45f, 10.85f, 14.0f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(14.0f, 1.0f, 24.0f, 4.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(14.0f, 14.0f, 24.0f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(24.0f, 1.0f, 30.0f, 9.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_COBBLE, CL_TEX_SKY, ROOM(24.0f, 9.0f, 30.0f, 11.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_GRASS, CL_TEX_SKY, ROOM(24.0f, 11.0f, 30.0f, 20.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.0f, 2.7f, 0.75f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(14.3f, 5.8f, 23.7f, 13.7f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 3.0f, 5.6f, 0.8f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(14.3f, 5.8f, 23.7f, 13.7f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.3f, 5.8f, 23.7f, 13.7f), CL_PLAIN, CL_KEY_NONE, 0 },
@@ -355,21 +358,21 @@ static const struct spec k_yard[] = {
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 7.2f, 14.3f, 8.5f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 10.0f, 14.3f, 11.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 12.2f, 14.3f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 1.1f, 2.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(14.0f, 6.0f, 14.3f, 7.2f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 4.1f, 5.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(14.0f, 6.0f, 14.3f, 7.2f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.5f, 1.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(14.0f, 6.0f, 14.3f, 7.2f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.5f, 4.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(14.0f, 6.0f, 14.3f, 7.2f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 6.0f, 14.3f, 7.2f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 1.1f, 2.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 4.1f, 5.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.5f, 1.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.5f, 4.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.0f, 2.2f, 0.75f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_DOOR, CL_KEY_NONE, 0 },
 	{ 3.0f, 5.2f, 0.8f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_DOOR, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.3f, 4.0f, 23.7f, 4.3f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 1.1f, 2.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(16.0f, 13.7f, 17.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 4.1f, 5.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(16.0f, 13.7f, 17.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.5f, 1.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(16.0f, 13.7f, 17.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.5f, 4.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(16.0f, 13.7f, 17.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(16.0f, 13.7f, 17.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 1.1f, 2.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(20.4f, 13.7f, 21.8f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 4.1f, 5.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(20.4f, 13.7f, 21.8f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.5f, 1.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(20.4f, 13.7f, 21.8f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.5f, 4.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(20.4f, 13.7f, 21.8f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(20.4f, 13.7f, 21.8f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.3f, 13.7f, 16.0f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(17.4f, 13.7f, 20.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
@@ -379,11 +382,11 @@ static const struct spec k_yard[] = {
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(23.7f, 4.3f, 24.0f, 7.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(23.7f, 8.4f, 24.0f, 10.6f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(23.7f, 12.0f, 24.0f, 13.7f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 1.1f, 2.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(23.7f, 7.0f, 24.0f, 8.4f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 4.1f, 5.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(23.7f, 7.0f, 24.0f, 8.4f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.5f, 1.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(23.7f, 7.0f, 24.0f, 8.4f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.5f, 4.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(23.7f, 7.0f, 24.0f, 8.4f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(23.7f, 7.0f, 24.0f, 8.4f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 1.1f, 2.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(23.7f, 10.6f, 24.0f, 12.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 4.1f, 5.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(23.7f, 10.6f, 24.0f, 12.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.5f, 1.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(23.7f, 10.6f, 24.0f, 12.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.5f, 4.35f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK, ROOM(23.7f, 10.6f, 24.0f, 12.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(23.7f, 10.6f, 24.0f, 12.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.0f, 2.7f, 0.8f, CL_TEX_PLANK, CL_TEX_GRASS, CL_TEX_PLANK, ROOM(12.6f, 7.8f, 14.0f, 8.5f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 3.0f, 14.0f, 1.0f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_SKY, ROOM(12.6f, 7.8f, 14.0f, 8.5f), CL_PLAIN, CL_KEY_NONE, 0 },
@@ -406,9 +409,9 @@ static const struct spec k_yard[] = {
 	{ 2.7f, 14.0f, 1.0f, CL_TEX_LOGS, CL_TEX_BEAM, CL_TEX_SKY, ROOM(7.7f, 14.3f, 8.0f, 17.7f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.0f, 2.4f, 0.7f, CL_TEX_LOGS, CL_TEX_DIRT, CL_TEX_BEAM, ROOM(5.3f, 14.0f, 6.7f, 14.3f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 2.7f, 14.0f, 1.0f, CL_TEX_LOGS, CL_TEX_BEAM, CL_TEX_SKY, ROOM(5.3f, 14.0f, 6.7f, 14.3f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 2.4f, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_PLANK, ROOM(30.0f, 9.0f, 30.4f, 11.0f), CL_DOOR, CL_KEY_BRASS, 0 },
-	{ 2.6f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_BEAM, CL_TEX_SKY, ROOM(30.0f, 9.0f, 30.4f, 11.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.0f, 14.0f, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY, ROOM(30.4f, 9.0f, 32.0f, 11.0f), CL_EXIT, CL_KEY_NONE, 0 },
+	{ 0.0f, 2.4f, 1.0f, CL_TEX_LOGS, CL_TEX_COBBLE, CL_TEX_PLANK, ROOM(30.0f, 9.0f, 30.4f, 11.0f), CL_DOOR, CL_KEY_BRASS, 0 },
+	{ 2.6f, 14.0f, 1.0f, CL_TEX_LOGS, CL_TEX_BEAM, CL_TEX_SKY, ROOM(30.0f, 9.0f, 30.4f, 11.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.0f, 14.0f, 1.0f, CL_TEX_OPEN, CL_TEX_COBBLE, CL_TEX_SKY, ROOM(30.4f, 9.0f, 32.0f, 11.0f), CL_EXIT, CL_KEY_NONE, 0 },
 };
 static const struct cl_item k_yard_items[] = {
 	{ .x = 13.2f, .y = 9.2f, .z = 3, .kind = CL_IT_KEY, .key = CL_KEY_BRASS },   /* on the balcony */
@@ -442,7 +445,32 @@ static const struct cl_foe_at k_tower_foes[] = {
 	{ 32.0f, 10.0f, CL_F_MOUSE, 0, 0 }, { 33.0f, 20.0f, CL_F_THROWER, 0, 0 }, { 6.0f, 22.0f, CL_F_RAT, 2, 0 },
 };
 
-#define COUNT(a) ((int)(sizeof(a) / sizeof((a)[0])))
+/* level 6: the village (the land and the buildings are made by `village`); north is towards smaller y */
+static const struct cl_item k_village_items[] = {
+	{ .x = 14.5f, .y = 27.0f, .z = -3, .kind = CL_IT_CORKS }, { .x = 27.0f, .y = 19.0f, .z = -3, .kind = CL_IT_FISH },
+	{ .x = 45.0f, .y = 19.0f, .z = -3, .kind = CL_IT_MILK },
+	{ .x = 8.0f, .y = 24.0f, .kind = CL_IT_CORKS }, { .x = 14.8f, .y = 24.0f, .kind = CL_IT_FISH },
+	{ .x = 24.0f, .y = 18.0f, .kind = CL_IT_LASER }, { .x = 26.8f, .y = 13.0f, .z = 3, .kind = CL_IT_MILK },
+	{ .x = 29.5f, .y = 25.0f, .kind = CL_IT_FISH }, { .x = 45.5f, .y = 13.5f, .kind = CL_IT_FIZZ },
+	{ .x = 50.5f, .y = 18.5f, .kind = CL_IT_BOTTLES }, { .x = 39.0f, .y = 24.5f, .kind = CL_IT_CORKS },
+};
+static const struct cl_foe_at k_village_foes[] = {
+	/* the barn */
+	/* the cellars */
+	{ 8.0f, 25.0f, CL_F_RAT, 0, -3 }, { 13.0f, 26.0f, CL_F_MOUSE, 0, -3 }, { 24.0f, 17.0f, CL_F_RAT, 0, -3 }, { 26.0f, 15.0f, CL_F_MOUSE, 1, -3 },
+	{ 46.0f, 17.0f, CL_F_RAT, 0, -3 }, { 50.0f, 18.0f, CL_F_MOUSE, 0, -3 },
+	{ 8.0f, 25.0f, CL_F_MOUSE, 0, 0 }, { 13.5f, 24.0f, CL_F_RAT, 0, 0 }, { 10.0f, 23.5f, CL_F_MOUSE, 1, 0 }, { 12.0f, 26.0f, CL_F_RAT, 2, 0 },
+	/* the house, both floors */
+	{ 22.0f, 16.0f, CL_F_RAT, 0, 0 }, { 26.0f, 17.0f, CL_F_MOUSE, 0, 0 }, { 24.0f, 18.0f, CL_F_THROWER, 1, 3 }, { 22.0f, 17.0f, CL_F_RAT, 0, 3 },
+	{ 26.0f, 16.0f, CL_F_MOUSE, 2, 3 },
+	/* the mill */
+	{ 46.5f, 15.0f, CL_F_RAT, 0, 0 }, { 50.0f, 16.0f, CL_F_RAT, 0, 0 }, { 48.0f, 15.0f, CL_F_THROWER, 0, 0 }, { 47.0f, 17.0f, CL_F_MOUSE, 1, 0 },
+	{ 49.5f, 14.0f, CL_F_RAT, 2, 0 },
+};
+
+/* where each building stands: what lives there belongs to it */
+static const float k_houses[3][4] = { { 6, 21, 16, 28 }, { 20, 12, 28, 20 }, { 44, 12, 52, 20 } };
+
 
 static const struct {
 	const char *name;
@@ -452,11 +480,10 @@ static const struct {
 	int n, n_items, n_foes;
 	float x, y, yaw, z;
 } k_levels[CL_LEVELS] = {
-	{ "The Cellar", k_cellar, k_cellar_items, k_cellar_foes, COUNT(k_cellar), COUNT(k_cellar_items), COUNT(k_cellar_foes), 1, 5, 0, 0 },
-	{ "The Wine Vaults", k_vaults, k_vaults_items, k_vaults_foes, COUNT(k_vaults), COUNT(k_vaults_items), COUNT(k_vaults_foes), 1.2f, 8, 0, 0 },
-	{ "The Boiler Works", k_works, k_works_items, k_works_foes, COUNT(k_works), COUNT(k_works_items), COUNT(k_works_foes), 1.2f, 1.75f, 0, 0 },
+	{ "The Cellar", NULL, NULL, NULL, 0, 0, 0, 1, 5, 0, 0 },
 	{ "The Yard", k_yard, k_yard_items, k_yard_foes, COUNT(k_yard), COUNT(k_yard_items), COUNT(k_yard_foes), 2.5f, 9.25f, 0, 0 },
 	{ "The Tall House", NULL, k_tower_items, k_tower_foes, 0, COUNT(k_tower_items), COUNT(k_tower_foes), 11.5f, 14.0f, 0, 12 },
+	{ "The Village", NULL, k_village_items, k_village_foes, 0, COUNT(k_village_items), COUNT(k_village_foes), 10.8f, 40.0f, -1.5708f, 0 },
 };
 
 const char *cl_level_name(int level)
@@ -491,12 +518,6 @@ static void map_begin(struct cl_map *m, const struct spec *sp, int n, int level,
 	m->start_yaw = yaw;
 }
 
-/* ---- above the cellar -------------------------------------------------------------------------------------------------
- * The three cellar levels do not end where their tables say: what was the way out leads east up a flight of stairs to a yard of its own, with a
- * shed, something waiting in it and the gate that is the way out now. */
-#define UP 2.8f                 /* from the cellar's way out to the ground above */
-#define UP_STEPS 8
-
 /* (corners that are meant to be one are to the bit the same, or the edge between them is a point) */
 #define SNAP(v) (roundf((v) * 20.0f) / 20.0f)
 
@@ -508,69 +529,6 @@ static void box(struct spec *sp, int *n, float x0, float y0, float x1, float y1,
 		                            .pt = ROOM(SNAP(x0), SNAP(y0), SNAP(x1), SNAP(y1)) };
 }
 
-static void surface(struct spec *sp, int *n, int level, struct cl_item *items, int *n_items, struct cl_foe_at *foes, int *n_foes)
-{
-	int out = 0;
-	while (out < *n && sp[out].kind != CL_EXIT)
-		out++;
-	if (out == *n)
-		return;
-	sp[out].kind = CL_PLAIN;
-	float x = sp[out].pt[1][0], y0 = sp[out].pt[0][1], y1 = sp[out].pt[2][1], f = sp[out].floor, g = f + UP, sky = g + CL_SKY_H;
-	for (int i = 0; i < UP_STEPS; i++) {
-		float at = f + UP * (float)(i + 1) / UP_STEPS;
-		bool open = i >= UP_STEPS / 2;          /* (the upper half is under the sky) */
-		box(sp, n, x + 0.5f * (float)i, y0, x + 0.5f * (float)(i + 1), y1, at, open ? sky : at + 2.4f, 0.8f + 0.025f * (float)i, CL_TEX_STONE,
-		    CL_TEX_STONE, open ? CL_TEX_SKY : CL_TEX_BEAM);
-	}
-	/* the yard, 14 m each way, round the shed */
-	float a = x + 0.5f * UP_STEPS, b = fmaxf(0.5f, (y0 + y1) * 0.5f - 7.0f), mid = b + 9.0f;
-	float hx = a + 5.0f, hy = b + 1.5f;     /* the shed: 5 x 4 */
-	int shed = level == 1 ? CL_TEX_PLASTER : level == 2 ? CL_TEX_BRICK : CL_TEX_LOGS;
-#define GRASS(x0, y0_, x1, y1_) box(sp, n, x0, y0_, x1, y1_, g, sky, 1.0f, CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY)
-#define OVER(x0, y0_, x1, y1_, wall) box(sp, n, x0, y0_, x1, y1_, g + 2.6f, sky, 1.0f, wall, CL_TEX_BEAM, CL_TEX_SKY)
-	GRASS(a, b, hx, mid - 1.0f);
-	box(sp, n, a, mid - 1.0f, hx, mid + 1.0f, g, sky, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY);
-	GRASS(a, mid + 1.0f, hx, b + 14.0f);
-	GRASS(hx, b, hx + 5.0f, hy);
-	GRASS(hx, hy + 4.0f, hx + 5.0f, mid - 1.0f);
-	box(sp, n, hx, mid - 1.0f, hx + 5.0f, mid + 1.0f, g, sky, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY);
-	GRASS(hx, mid + 1.0f, hx + 5.0f, b + 14.0f);
-	GRASS(hx + 5.0f, b, a + 14.0f, mid - 1.0f);
-	box(sp, n, hx + 5.0f, mid - 1.0f, a + 14.0f, mid + 1.0f, g, sky, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY);
-	GRASS(hx + 5.0f, mid + 1.0f, a + 14.0f, b + 14.0f);
-	/* the shed's walls are what is there over its roof; its doorway looks south */
-	OVER(hx, hy, hx + 5.0f, hy + 0.3f, shed);
-	OVER(hx, hy + 0.3f, hx + 0.3f, hy + 3.7f, shed);
-	OVER(hx + 4.7f, hy + 0.3f, hx + 5.0f, hy + 3.7f, shed);
-	OVER(hx, hy + 3.7f, hx + 1.8f, hy + 4.0f, shed);
-	OVER(hx + 3.2f, hy + 3.7f, hx + 5.0f, hy + 4.0f, shed);
-	for (int k = 0; k < 2; k++) {
-		float x0 = k ? hx + 1.8f : hx + 0.3f, x1 = k ? hx + 3.2f : hx + 4.7f, y = k ? hy + 3.7f : hy + 0.3f, yy = k ? hy + 4.0f : hy + 3.7f;
-		box(sp, n, x0, y, x1, yy, g, g + 2.4f, 0.7f, shed, CL_TEX_PLANK, CL_TEX_BEAM);
-		OVER(x0, y, x1, yy, shed);
-	}
-	/* the gate and what is beyond it */
-	box(sp, n, a + 14.0f, mid - 1.0f, a + 14.4f, mid + 1.0f, g, g + 2.4f, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_PLANK);
-	if (*n <= CL_SECTORS)
-		sp[*n - 1].kind = CL_DOOR;
-	OVER(a + 14.0f, mid - 1.0f, a + 14.4f, mid + 1.0f, CL_TEX_FENCE);
-	box(sp, n, a + 14.4f, mid - 1.0f, a + 16.0f, mid + 1.0f, g, sky, 1.0f, CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY);
-	if (*n <= CL_SECTORS)
-		sp[*n - 1].kind = CL_EXIT;
-#undef GRASS
-#undef OVER
-	if (*n_items + 2 <= CL_ITEMS) {
-		items[(*n_items)++] = (struct cl_item){ .x = hx + 1.5f, .y = hy + 1.5f, .z = g, .kind = CL_IT_FISH };
-		items[(*n_items)++] = (struct cl_item){ .x = hx + 3.5f, .y = hy + 1.5f, .z = g, .kind = level == 2 ? CL_IT_MILK : CL_IT_CORKS };
-	}
-	const struct cl_foe_at up[] = {
-		{ a + 3.0f, b + 3.0f, CL_F_MOUSE, 0, g }, { a + 12.0f, b + 12.0f, CL_F_THROWER, 0, g }, { hx + 2.5f, hy + 1.2f, CL_F_GHOST, 1, g },
-		{ a + 11.0f, b + 3.0f, CL_F_RAT, 2, g },
-	};
-	for (int i = 0; i < 4 && *n_foes < CL_FOES * 2; i++)
-		foes[(*n_foes)++] = up[i];
-}
 
 /* ---- furniture: a piece is a block that stands in a room; the cat can jump on the low ones */
 enum { F_BED, F_TABLE, F_SOFA, F_CABINET, F_BOOKS, F_STOVE, F_CRATES, F_N };
@@ -581,6 +539,7 @@ struct piece {
 };
 
 #define PIECES 8
+#define FLIGHT_STEPS 8
 
 /* what stands in a slot x0 .. x1 along a wall that is at y = wall, the room lying towards `in` (+1 or -1) */
 static int furnish(struct piece *p, int n, int kind, float x0, float x1, float wall, float in)
@@ -624,7 +583,7 @@ static int furnish(struct piece *p, int n, int kind, float x0, float x1, float w
 static int by_value(const void *a, const void *b) { return (*(const float *)a > *(const float *)b) - (*(const float *)a < *(const float *)b); }
 
 /* a room with its pieces: cut along every piece's sides into rectangles, those of the floor in a row joined */
-static void room_of(struct spec *sp, int *n, float x0, float y0, float x1, float y1, float z, const struct piece *p, int pieces)
+static void room_of(struct spec *sp, int *n, float x0, float y0, float x1, float y1, float z, const struct piece *p, int pieces, int wall)
 {
 	float xs[2 * PIECES + 2] = { x0, x1 }, ys[2 * PIECES + 2] = { y0, y1 };
 	int nx = 2, ny = 2;
@@ -651,18 +610,313 @@ static void room_of(struct spec *sp, int *n, float x0, float y0, float x1, float
 			if (!on)
 				continue;
 			if (xs[i] - from > 0.01f)
-				box(sp, n, from, ys[j], xs[i], ys[j + 1], z, z + 2.7f, 0.75f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM);
-			box(sp, n, xs[i], ys[j], xs[i + 1], ys[j + 1], z + on->h, z + 2.7f, 0.75f, CL_TEX_PLASTER | (on->side + 1) << 8, on->top, CL_TEX_BEAM);
+				box(sp, n, from, ys[j], xs[i], ys[j + 1], z, z + 2.7f, 0.75f, wall, CL_TEX_PLANK, CL_TEX_BEAM);
+			box(sp, n, xs[i], ys[j], xs[i + 1], ys[j + 1], z + on->h, z + 2.7f, 0.75f, wall | (on->side + 1) << 8, on->top, CL_TEX_BEAM);
 			from = xs[i + 1];
 		}
 		if (x1 - from > 0.01f)
-			box(sp, n, from, ys[j], x1, ys[j + 1], z, z + 2.7f, 0.75f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM);
+			box(sp, n, from, ys[j], x1, ys[j + 1], z, z + 2.7f, 0.75f, wall, CL_TEX_PLANK, CL_TEX_BEAM);
 	}
+}
+
+/* ---- pitched roofs: the rooms over a house step up to a ridge that runs east and west. What is between the two gable walls wears tiles; the gable
+ * walls themselves and the eaves' strips keep the house's own wall, which is drawn from the ground to the step's top. */
+#define ROOF_STRIPS 8
+#define ROOF_RISE 1.6f
+
+static void roof(struct spec *sp, int *n, const float *house, float x0, float y0, float x1, float y1, float eave, int wall)
+{
+	float depth = (house[3] - house[1]) / ROOF_STRIPS;
+	bool middle = x0 > house[0] + 0.05f && x1 < house[2] - 0.05f;
+	for (int i = 0; i < ROOF_STRIPS; i++) {
+		float a = fmaxf(y0, house[1] + depth * (float)i), b = fminf(y1, i + 1 < ROOF_STRIPS ? house[1] + depth * (float)(i + 1) : house[3]);
+		int up = i < ROOF_STRIPS / 2 ? i : ROOF_STRIPS - 1 - i;
+		if (b - a < 0.06f)
+			continue;
+		box(sp, n, x0, a, x1, b, eave + ROOF_RISE * (float)up / (ROOF_STRIPS / 2 - 1), CL_SKY_H, 1.0f, wall | (middle && up ? CL_TEX_ROOF + 1 : 0) << 8,
+		    CL_TEX_BEAM, CL_TEX_SKY);
+	}
+}
+
+static void doorway(struct spec *sp, int *n, float x0, float y0, float x1, float y1, float z, int wall, int key)
+{
+	box(sp, n, x0, y0, x1, y1, z, z + 2.2f, 0.8f, wall, CL_TEX_PLANK, CL_TEX_BEAM);
+	if (*n <= CL_SECTORS) {
+		sp[*n - 1].kind = CL_DOOR;
+		sp[*n - 1].key = key;
+	}
+}
+
+static void land(struct spec *sp, int *n, float x0, float y0, float x1, float y1, float z, int floor_tex)
+{
+	box(sp, n, x0, y0, x1, y1, z, z + CL_SKY_H, 1.0f, CL_TEX_OPEN | (CL_TEX_DIRT + 1) << 8, floor_tex, CL_TEX_SKY);
+}
+
+static void room(struct spec *sp, int *n, float x0, float y0, float x1, float y1, float z, float high, int wall, int floor_tex)
+{
+	box(sp, n, x0, y0, x1, y1, z, z + high, 0.75f, wall, floor_tex, CL_TEX_BEAM);
+}
+
+/* a tree or a bush */
+static void plant(struct cl_map *m, const float (*at)[3], int count, float z)
+{
+	for (int i = 0; i < count && m->decos < CL_DECOS; i++)
+		m->deco[m->decos++] = (struct cl_deco){ .x = at[i][0], .y = at[i][1], .z = z, .kind = (int)at[i][2] };
+}
+
+/* ---- level 1: the three cellars one after the other, and up into a house -------------------------------------------- */
+#define HOME 2.6f               /* the house's ground floor, over the boiler works' -0.4 */
+
+static void shifted(struct spec *sp, int *n, struct cl_item *items, int *n_items, struct cl_foe_at *foes, int *n_foes, int part, float dx, float dy)
+{
+	static const struct {
+		const struct spec *spec;
+		const struct cl_item *items;
+		const struct cl_foe_at *foes;
+		int n, n_items, n_foes;
+	} parts[3] = {
+		{ k_cellar, k_cellar_items, k_cellar_foes, COUNT(k_cellar), COUNT(k_cellar_items), COUNT(k_cellar_foes) },
+		{ k_vaults, k_vaults_items, k_vaults_foes, COUNT(k_vaults), COUNT(k_vaults_items), COUNT(k_vaults_foes) },
+		{ k_works, k_works_items, k_works_foes, COUNT(k_works), COUNT(k_works_items), COUNT(k_works_foes) },
+	};
+	for (int i = 0; i < parts[part].n && *n < CL_SECTORS; i++) {
+		struct spec *s = &sp[(*n)++];
+		*s = parts[part].spec[i];
+		if (s->kind == CL_EXIT)
+			s->kind = CL_PLAIN;             /* (the way out is the way on) */
+		for (int k = 0; k < CL_EDGES && (s->pt[k][0] != 0.0f || s->pt[k][1] != 0.0f); k++) {
+			s->pt[k][0] = SNAP(s->pt[k][0] + dx);
+			s->pt[k][1] = SNAP(s->pt[k][1] + dy);
+		}
+	}
+	for (int i = 0; i < parts[part].n_items && *n_items < CL_ITEMS; i++) {
+		struct cl_item *it = &items[(*n_items)++];
+		*it = parts[part].items[i];
+		it->x += dx;
+		it->y += dy;
+	}
+	for (int i = 0; i < parts[part].n_foes && *n_foes < CL_FOES * 2; i++) {
+		struct cl_foe_at *f = &foes[(*n_foes)++];
+		*f = parts[part].foes[i];
+		f->x += dx;
+		f->y += dy;
+	}
+}
+
+static const struct cl_item k_home_items[] = {
+	{ .x = 70.0f, .y = 8.5f, .z = HOME, .kind = CL_IT_FISH }, { .x = 78.0f, .y = 16.0f, .z = HOME, .kind = CL_IT_MILK },
+};
+static const struct cl_foe_at k_home_foes[] = {
+	{ 76.0f, 12.2f, CL_F_MOUSE, 0, HOME }, { 71.0f, 9.0f, CL_F_RAT, 0, HOME }, { 77.0f, 16.0f, CL_F_THROWER, 1, HOME }, { 75.0f, 9.0f, CL_F_MOUSE, 2, HOME },
+};
+
+static void cellars(struct cl_map *m, struct spec *sp, int *n, struct cl_item *items, int *n_items, struct cl_foe_at *foes, int *n_foes, int *first)
+{
+	shifted(sp, n, items, n_items, foes, n_foes, 0, 0, 0);
+	first[0] = 0;
+	first[1] = *n;                                  /* a passage, and the wine vaults east of the cellar */
+	room(sp, n, 22.0f, 2.0f, 23.0f, 4.0f, 0.0f, 2.4f, CL_TEX_BRICK, CL_TEX_STONE);
+	shifted(sp, n, items, n_items, foes, n_foes, 1, 22.5f, -5.0f);
+	first[2] = *n;                                  /* and the boiler works east of them */
+	room(sp, n, 43.5f, 2.0f, 44.5f, 4.0f, 0.0f, 2.4f, CL_TEX_BRICK, CL_TEX_STONE);
+	shifted(sp, n, items, n_items, foes, n_foes, 2, 44.0f, 1.5f);
+	/* the stairs up, and the house: a hall with a room on either side, the front door and the garden path */
+	for (int i = 0; i < FLIGHT_STEPS; i++)
+		room(sp, n, 64.0f + 0.5f * (float)i, 11.2f, 64.5f + 0.5f * (float)i, 13.2f, -0.4f + 0.375f * (float)(i + 1), 2.4f, CL_TEX_STONE, CL_TEX_STONE);
+	static const float house[4] = { 68, 7, 80, 18 };
+	int wall = CL_TEX_PLASTER;
+	room(sp, n, 68.0f, 11.2f, 68.3f, 13.2f, HOME, 2.4f, wall, CL_TEX_PLANK);
+	room(sp, n, 68.3f, 10.9f, 79.7f, 13.5f, HOME, 2.7f, wall, CL_TEX_PLANK);
+	doorway(sp, n, 73.0f, 10.6f, 74.2f, 10.9f, HOME, wall, CL_KEY_NONE);
+	doorway(sp, n, 75.0f, 13.5f, 76.2f, 13.8f, HOME, wall, CL_KEY_NONE);
+	struct piece p[PIECES];
+	int c = furnish(p, 0, F_STOVE, 69.0f, 69.9f, 7.3f, 1.0f);
+	c = furnish(p, c, F_TABLE, 71.0f, 72.6f, 7.3f, 1.0f);
+	c = furnish(p, c, F_CABINET, 77.5f, 78.7f, 7.3f, 1.0f);
+	room_of(sp, n, 68.3f, 7.3f, 79.7f, 10.6f, HOME, p, c, wall);
+	c = furnish(p, 0, F_SOFA, 69.0f, 71.0f, 17.7f, -1.0f);
+	c = furnish(p, c, F_BOOKS, 72.0f, 73.8f, 17.7f, -1.0f);
+	room_of(sp, n, 68.3f, 13.8f, 79.7f, 17.7f, HOME, p, c, wall);
+	doorway(sp, n, 79.7f, 11.4f, 80.0f, 13.0f, HOME, wall, CL_KEY_NONE);
+	for (int side = 0; side < 2; side++)            /* windows north and south */
+		for (int w = 0; w < 2; w++) {
+			float x = w ? 76.0f : 71.0f, y = side ? 17.7f : 7.0f;
+			room(sp, n, x, y, x + 1.4f, y + 0.3f, HOME + CL_SILL, CL_PANE, wall, CL_TEX_PLANK);
+		}
+	/* the roof, cut so that its edges are those of what is under it */
+	static const float xs[] = { 68, 68.3f, 71, 72.4f, 76, 77.4f, 79.7f, 80 }, ys[] = { 7, 7.3f, 11.2f, 11.4f, 13, 13.2f, 17.7f, 18 };
+	for (int i = 0; i + 1 < (int)COUNT(xs); i++)
+		for (int j = 0; j + 1 < (int)COUNT(ys); j++)
+			if (xs[i] < 68.2f || xs[i] > 79.6f || ys[j] < 7.2f || ys[j] > 17.6f)
+				roof(sp, n, house, xs[i], ys[j], xs[i + 1], ys[j + 1], HOME + 3.4f, wall);
+	roof(sp, n, house, 68.3f, 7.3f, 79.7f, 17.7f, HOME + 3.4f, wall);
+	land(sp, n, 68.0f, 0.5f, 80.0f, 7.0f, HOME, CL_TEX_GRASS);
+	land(sp, n, 68.0f, 18.0f, 80.0f, 25.0f, HOME, CL_TEX_GRASS);
+	land(sp, n, 80.0f, 0.5f, 90.0f, 11.4f, HOME, CL_TEX_GRASS);
+	land(sp, n, 80.0f, 13.0f, 90.0f, 25.0f, HOME, CL_TEX_GRASS);
+	land(sp, n, 80.0f, 11.4f, 88.0f, 13.0f, HOME, CL_TEX_DIRT);
+	land(sp, n, 88.0f, 11.4f, 90.0f, 13.0f, HOME, CL_TEX_DIRT);
+	if (*n <= CL_SECTORS)
+		sp[*n - 1].kind = CL_EXIT;
+	for (int i = 0; i < (int)COUNT(k_home_items) && *n_items < CL_ITEMS; i++)
+		items[(*n_items)++] = k_home_items[i];
+	for (int i = 0; i < (int)COUNT(k_home_foes) && *n_foes < CL_FOES * 2; i++)
+		foes[(*n_foes)++] = k_home_foes[i];
+	static const float green[][3] = { { 72, 3, CL_DECO_TREE }, { 77, 22, CL_DECO_PINE }, { 85, 6, CL_DECO_PINE }, { 86, 19, CL_DECO_TREE },
+		                          { 82, 10.5f, CL_DECO_BUSH }, { 82, 13.8f, CL_DECO_BUSH }, { 84, 16, CL_DECO_BUSH } };
+	plant(m, green, (int)COUNT(green), HOME);
+}
+
+/* ---- the village: open land with a river, a lake, paths and three buildings, one to be cleared after the other ---- */
+struct area {
+	float x0, y0, x1, y1;
+};
+
+static bool in_any(const struct area *a, int n, float x, float y)
+{
+	for (int i = 0; i < n; i++)
+		if (x > a[i].x0 && x < a[i].x1 && y > a[i].y0 && y < a[i].y1)
+			return true;
+	return false;
+}
+
+/* a building with its door in the south wall and a window in the east and the west one on every floor. The walls are where no room is. */
+static void building(struct spec *sp, int *n, const float *at, int storeys, int wall, float door, int key)
+{
+	float x0 = at[0], y0 = at[1], x1 = at[2], y1 = at[3], mid = (y0 + y1) * 0.5f, eave = storeys < 2 ? 3.0f : 3.0f * (float)storeys - 0.1f;
+	roof(sp, n, at, x0, y0, x1, y0 + 0.3f, eave, wall);
+	roof(sp, n, at, x0, y1 - 0.3f, door, y1, eave, wall);
+	roof(sp, n, at, door, y1 - 0.3f, door + 1.6f, y1, eave, wall);
+	roof(sp, n, at, door + 1.6f, y1 - 0.3f, x1, y1, eave, wall);
+	for (int side = 0; side < 2; side++) {
+		float a = side ? x1 - 0.3f : x0;
+		roof(sp, n, at, a, y0 + 0.3f, a + 0.3f, mid - 0.7f, eave, wall);
+		roof(sp, n, at, a, mid - 0.7f, a + 0.3f, mid + 0.7f, eave, wall);
+		roof(sp, n, at, a, mid + 0.7f, a + 0.3f, y1 - 0.3f, eave, wall);
+		for (int k = 0; k < storeys; k++)
+			room(sp, n, a, mid - 0.7f, a + 0.3f, mid + 0.7f, 3.0f * (float)k + CL_SILL, CL_PANE, wall, CL_TEX_PLANK);
+	}
+	roof(sp, n, at, x0 + 0.3f, y0 + 0.3f, x1 - 0.3f, y1 - 0.3f, eave, wall);
+	doorway(sp, n, door, y1 - 0.3f, door + 1.6f, y1, 0.0f, wall, key);
+}
+
+/* a flight out of a cellar 3 m under a building, climbing east: eight steps from x0, 1.5 m wide from y0 */
+static void cellar_stairs(struct spec *sp, int *n, float x0, float y0, int wall)
+{
+	for (int i = 0; i < FLIGHT_STEPS; i++)
+		box(sp, n, x0 + 0.5f * (float)i, y0, x0 + 0.5f * (float)(i + 1), y0 + 1.5f, -3.0f + 0.375f * (float)(i + 1), 2.7f, 0.7f,
+		    wall | (CL_TEX_PLANK + 1) << 8, CL_TEX_PLANK, CL_TEX_BEAM);
+}
+
+static void village(struct spec *sp, int *n)
+{
+	/* water, the bridge over the river, the paths */
+	static const struct area water[] = { { 33, 0, 36, 22 }, { 33, 24, 36, 48 }, { 40, 30, 54, 42 }, { 40, 28, 48, 30 }, { 3, 6, 13, 13 } };
+	static const struct area path[] = {
+		{ 10, 28, 11.6f, 42 },                                  /* from the start to the barn's door */
+		{ 11.6f, 32, 24.8f, 34 }, { 23.2f, 20, 24.8f, 32 },     /* on to the house */
+		{ 24.8f, 22, 47, 24 }, { 47, 20, 48.6f, 24 },           /* over the bridge to the mill */
+		{ 48.6f, 22, 58, 24 },                                  /* and away, east */
+	};
+	static const struct area end = { 58, 22, 60, 24 };
+	float xs[64] = { 0.5f, 60, end.x0, end.x1 }, ys[64] = { 0.5f, 48, end.y0, end.y1 };    /* (a corner at 0, 0 would end a spec's list) */
+	int nx = 4, ny = 4;
+	for (int v = 9; v < 60; v += 9)         /* (no rectangle so long that its edges run out of corners) */
+		xs[nx++] = (float)v;
+	for (int i = 0; i < 5; i++) {
+		xs[nx++] = water[i].x0, xs[nx++] = water[i].x1;
+		ys[ny++] = water[i].y0, ys[ny++] = water[i].y1;
+	}
+	for (int i = 0; i < 6; i++) {
+		xs[nx++] = path[i].x0, xs[nx++] = path[i].x1;
+		ys[ny++] = path[i].y0, ys[ny++] = path[i].y1;
+	}
+	for (int i = 0; i < 3; i++) {
+		xs[nx++] = k_houses[i][0], xs[nx++] = k_houses[i][2];
+		ys[ny++] = k_houses[i][1], ys[ny++] = k_houses[i][3];
+	}
+	qsort(xs, (size_t)nx, sizeof xs[0], by_value);
+	qsort(ys, (size_t)ny, sizeof ys[0], by_value);
+	/* the land: rectangles of one kind, joined along x */
+	for (int j = 0; j + 1 < ny; j++) {
+		if (ys[j + 1] - ys[j] < 0.01f)
+			continue;
+		float from = 0.5f;
+		int was = -1;
+		for (int i = 0; i < nx; i++) {
+			int kind = -1;                  /* -1: no land (a building, or the end); 0 grass, 1 path, 2 water, 3 the way out */
+			if (i + 1 < nx) {
+				if (xs[i + 1] - xs[i] < 0.01f)
+					continue;
+				float x = (xs[i] + xs[i + 1]) * 0.5f, y = (ys[j] + ys[j + 1]) * 0.5f;
+				bool built = false;
+				for (int h = 0; h < 3; h++)
+					built |= x > k_houses[h][0] && x < k_houses[h][2] && y > k_houses[h][1] && y < k_houses[h][3];
+				kind = built ? -1 : in_any(&end, 1, x, y) ? 3 : in_any(water, 5, x, y) ? 2 : in_any(path, 6, x, y) ? 1 : 0;
+			}
+			if (kind == was)
+				continue;
+			if (was >= 0) {
+				box(sp, n, from, ys[j], xs[i], ys[j + 1], was == 2 ? -0.35f : 0.0f, CL_SKY_H, 1.0f, CL_TEX_OPEN | (CL_TEX_DIRT + 1) << 8,
+				    was == 2 ? CL_TEX_WATER : was == 0 ? CL_TEX_GRASS : CL_TEX_DIRT, CL_TEX_SKY);
+				if (was == 3 && *n <= CL_SECTORS)
+					sp[*n - 1].kind = CL_EXIT;
+			}
+			from = i + 1 < nx ? xs[i] : from;
+			was = kind;
+		}
+	}
+	struct piece p[PIECES];
+	int c;
+	/* the barn: its stairs down along the north wall, the cellar under all of it */
+	building(sp, n, k_houses[0], 1, CL_TEX_LOGS, 10.0f, CL_KEY_NONE);
+	c = furnish(p, 0, F_CRATES, 6.3f, 7.9f, 27.7f, -1.0f);
+	c = furnish(p, c, F_CRATES, 14.0f, 15.6f, 27.7f, -1.0f);
+	room_of(sp, n, 6.3f, 22.8f, 15.7f, 27.7f, 0.0f, p, c, CL_TEX_LOGS);
+	room(sp, n, 6.3f, 21.3f, 9.0f, 22.8f, 0.0f, 2.7f, CL_TEX_LOGS, CL_TEX_PLANK);
+	room(sp, n, 13.0f, 21.3f, 15.7f, 22.8f, 0.0f, 2.7f, CL_TEX_LOGS, CL_TEX_PLANK);
+	cellar_stairs(sp, n, 9.0f, 21.3f, CL_TEX_STONE);
+	room(sp, n, 6.3f, 21.3f, 9.0f, 22.8f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
+	room(sp, n, 13.0f, 21.3f, 15.7f, 22.8f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
+	room(sp, n, 6.3f, 22.8f, 15.7f, 27.7f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
+	/* the house: two floors, the stairs up along its north wall, those down along the west one */
+	building(sp, n, k_houses[1], 2, CL_TEX_PLASTER, 23.2f, CL_KEY_CLEAR + 1);
+	c = furnish(p, 0, F_TABLE, 21.8f, 23.0f, 19.7f, -1.0f);
+	c = furnish(p, c, F_STOVE, 26.6f, 27.6f, 19.7f, -1.0f);
+	room_of(sp, n, 21.8f, 13.8f, 27.7f, 19.7f, 0.0f, p, c, CL_TEX_PLASTER);
+	room(sp, n, 20.3f, 13.8f, 21.8f, 14.8f, 0.0f, 2.7f, CL_TEX_PLASTER, CL_TEX_PLANK);
+	room(sp, n, 20.3f, 18.8f, 21.8f, 19.7f, 0.0f, 2.7f, CL_TEX_PLASTER, CL_TEX_PLANK);
+	c = furnish(p, 0, F_BED, 20.3f, 22.4f, 19.7f, -1.0f);
+	c = furnish(p, c, F_CABINET, 25.8f, 27.2f, 19.7f, -1.0f);
+	room_of(sp, n, 20.3f, 13.8f, 27.7f, 19.7f, 3.0f, p, c, CL_TEX_PLASTER);
+	for (int k = 0; k < 2; k++) {
+		room(sp, n, 20.3f, 12.3f, 22.0f, 13.8f, 3.0f * (float)k, 2.7f, CL_TEX_PLASTER, CL_TEX_PLANK);
+		room(sp, n, 26.0f, 12.3f, 27.7f, 13.8f, 3.0f * (float)k, 2.7f, CL_TEX_PLASTER, CL_TEX_PLANK);
+	}
+	for (int i = 0; i < FLIGHT_STEPS; i++) {
+		box(sp, n, 22.0f + 0.5f * (float)i, 12.3f, 22.5f + 0.5f * (float)i, 13.8f, 3.0f * (float)(i + 1) / FLIGHT_STEPS, 5.7f, 0.8f,
+		    CL_TEX_PLASTER | (CL_TEX_PLANK + 1) << 8, CL_TEX_PLANK, CL_TEX_BEAM);
+		box(sp, n, 20.3f, 14.8f + 0.5f * (float)i, 21.8f, 15.3f + 0.5f * (float)i, -3.0f + 0.375f * (float)(i + 1), 2.7f, 0.7f,
+		    CL_TEX_STONE | (CL_TEX_PLANK + 1) << 8, CL_TEX_PLANK, CL_TEX_BEAM);
+	}
+	room(sp, n, 20.3f, 13.8f, 21.8f, 14.8f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
+	room(sp, n, 20.3f, 18.8f, 21.8f, 19.7f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
+	room(sp, n, 21.8f, 13.8f, 27.7f, 19.7f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
+	/* the mill */
+	building(sp, n, k_houses[2], 1, CL_TEX_BRICK, 47.0f, CL_KEY_CLEAR + 2);
+	c = furnish(p, 0, F_CRATES, 44.3f, 45.9f, 19.7f, -1.0f);
+	c = furnish(p, c, F_CABINET, 50.3f, 51.7f, 19.7f, -1.0f);
+	room_of(sp, n, 44.3f, 13.8f, 51.7f, 19.7f, 0.0f, p, c, CL_TEX_BRICK);
+	room(sp, n, 44.3f, 12.3f, 46.0f, 13.8f, 0.0f, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
+	room(sp, n, 50.0f, 12.3f, 51.7f, 13.8f, 0.0f, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
+	cellar_stairs(sp, n, 46.0f, 12.3f, CL_TEX_STONE);
+	room(sp, n, 44.3f, 12.3f, 46.0f, 13.8f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
+	room(sp, n, 50.0f, 12.3f, 51.7f, 13.8f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
+	room(sp, n, 44.3f, 13.8f, 51.7f, 19.7f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
 }
 
 /* The tall house: five floors in a yard. A wall down the middle with one door on every floor, and the flights of stairs by turns on its two sides,
  * so the way down crosses every floor. Walls are where no room is; over the roof (and in the windows) they are rooms, as out of doors needs. */
-#define FLIGHT_STEPS 8
 
 static void tower(struct spec *sp, int *n)
 {
@@ -702,7 +956,7 @@ static void tower(struct spec *sp, int *n)
 				if (what[k][r][j] >= 0)
 					count = furnish(pieces, count, what[k][r][j], rooms[r].slot[j].x0, rooms[r].slot[j].x1, rooms[r].north ? y1 : y0,
 					                rooms[r].north ? -1.0f : 1.0f);
-			room_of(sp, n, rooms[r].x0, y0, rooms[r].x1, y1, z, pieces, count);
+			room_of(sp, n, rooms[r].x0, y0, rooms[r].x1, y1, z, pieces, count, CL_TEX_PLASTER);
 			float wy0 = rooms[r].north ? 12.5f : 14.8f, wy1 = rooms[r].north ? 12.7f : 15.0f;
 			if ((k + r) % 2)
 				DOORWAY(rooms[r].door, wy0, rooms[r].door + 1.2f, wy1, z, CL_TEX_PLASTER);
@@ -748,13 +1002,13 @@ static void tower(struct spec *sp, int *n)
 			float x0 = side < 2 ? a : t, x1 = side < 2 ? b : t + 0.3f, y0 = side < 2 ? t : a, y1 = side < 2 ? t + 0.3f : b;
 			int what = side < 2 ? along[i].window : across[i].window;
 			for (int k = 0; what == 1 && k < 5; k++)
-				box(sp, n, x0, y0, x1, y1, 3.0f * (float)k + 1.1f, 3.0f * (float)k + 2.1f, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK);
+				box(sp, n, x0, y0, x1, y1, 3.0f * (float)k + CL_SILL, 3.0f * (float)k + CL_SILL + CL_PANE, 0.9f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_PLANK);
 			if (what == 2 && side == 3)
 				DOORWAY(x0, y0, x1, y1, 0.0f, CL_TEX_PLASTER);
 			ABOVE(x0, y0, x1, y1);
 		}
 	/* the yard round it, a path from the front door to the gate */
-#define GROUND(x0, y0, x1, y1, floor_tex) box(sp, n, x0, y0, x1, y1, 0.0f, CL_SKY_H, 1.0f, CL_TEX_FENCE, floor_tex, CL_TEX_SKY)
+#define GROUND(x0, y0, x1, y1, floor_tex) box(sp, n, x0, y0, x1, y1, 0.0f, CL_SKY_H, 1.0f, CL_TEX_OPEN, floor_tex, CL_TEX_SKY)
 	GROUND(1, 1, 10, 8, CL_TEX_GRASS);
 	GROUND(10, 1, 26, 8, CL_TEX_GRASS);
 	GROUND(26, 1, 40, 8, CL_TEX_GRASS);
@@ -765,10 +1019,10 @@ static void tower(struct spec *sp, int *n)
 	GROUND(26, 8, 40, 13, CL_TEX_GRASS);
 	GROUND(26, 13, 40, 14.5f, CL_TEX_COBBLE);
 	GROUND(26, 14.5f, 40, 20, CL_TEX_GRASS);
-	DOORWAY(40.0f, 13.0f, 40.4f, 14.5f, 0.0f, CL_TEX_FENCE);
+	DOORWAY(40.0f, 13.0f, 40.4f, 14.5f, 0.0f, CL_TEX_LOGS);
 	if (*n <= CL_SECTORS)
 		sp[*n - 1].key = CL_KEY_BRASS;
-	box(sp, n, 40.0f, 13.0f, 40.4f, 14.5f, 2.6f, CL_SKY_H, 1.0f, CL_TEX_FENCE, CL_TEX_BEAM, CL_TEX_SKY);
+	box(sp, n, 40.0f, 13.0f, 40.4f, 14.5f, 2.6f, CL_SKY_H, 1.0f, CL_TEX_LOGS, CL_TEX_BEAM, CL_TEX_SKY);
 	GROUND(40.4f, 13, 42, 14.5f, CL_TEX_COBBLE);
 	if (*n <= CL_SECTORS)
 		sp[*n - 1].kind = CL_EXIT;
@@ -781,21 +1035,75 @@ static void tower(struct spec *sp, int *n)
 void cl_map_load(struct cl_map *m, int level, int skill)
 {
 	level = level >= 0 && level < CL_LEVELS ? level : 0;
+	skill = skill >= 0 && skill < CL_SKILLS ? skill : CL_CAT;
 	struct spec sp[CL_SECTORS];
 	struct cl_item items[CL_ITEMS];
 	struct cl_foe_at foes[CL_FOES * 2];
-	int n = k_levels[level].n, n_items = k_levels[level].n_items, n_foes = k_levels[level].n_foes;
-	if (k_levels[level].spec)
-		memcpy(sp, k_levels[level].spec, (size_t)n * sizeof sp[0]);
-	else
-		tower(sp, &n);
-	memcpy(items, k_levels[level].items, (size_t)n_items * sizeof items[0]);
-	memcpy(foes, k_levels[level].foes, (size_t)n_foes * sizeof foes[0]);
-	if (level < 3)                          /* (the fourth is the yard itself) */
-		surface(sp, &n, level, items, &n_items, foes, &n_foes);
+	static struct cl_map plants;                    /* (where the builders put their trees) */
+	int first[4] = { 0 };
+	plants.decos = 0;
+	int n = k_levels[level].n, n_items = 0, n_foes = 0;
+	if (level == 0) {
+		n = 0;
+		cellars(&plants, sp, &n, items, &n_items, foes, &n_foes, first);
+	} else {
+		if (k_levels[level].spec)
+			memcpy(sp, k_levels[level].spec, (size_t)n * sizeof sp[0]);
+		else if (level == 2)
+			tower(sp, &n);
+		else
+			village(sp, &n);
+		n_items = k_levels[level].n_items;
+		n_foes = k_levels[level].n_foes;
+		memcpy(items, k_levels[level].items, (size_t)n_items * sizeof items[0]);
+		memcpy(foes, k_levels[level].foes, (size_t)n_foes * sizeof foes[0]);
+	}
+	if (level == 1) {
+		static const float green[][3] = { { 3, 3, CL_DECO_TREE }, { 3, 17, CL_DECO_PINE }, { 10, 19, CL_DECO_TREE }, { 28, 3, CL_DECO_PINE },
+			                          { 28, 17.5f, CL_DECO_TREE }, { 19, 2, CL_DECO_PINE }, { 8, 7.5f, CL_DECO_BUSH }, { 25.5f, 12, CL_DECO_BUSH } };
+		plant(&plants, green, (int)COUNT(green), 0);
+	} else if (level == 2) {
+		static const float green[][3] = { { 4, 4, CL_DECO_PINE }, { 6, 24, CL_DECO_TREE }, { 15, 4, CL_DECO_TREE }, { 30, 5, CL_DECO_PINE },
+			                          { 36, 10, CL_DECO_TREE }, { 34, 25, CL_DECO_PINE }, { 30, 12, CL_DECO_BUSH }, { 34, 15.5f, CL_DECO_BUSH },
+			                          { 15, 24, CL_DECO_BUSH } };
+		plant(&plants, green, (int)COUNT(green), 0);
+	} else if (level == 3) {
+		static const float green[][3] = {
+			{ 8, 37, CL_DECO_TREE }, { 14, 39, CL_DECO_PINE }, { 8, 33, CL_DECO_BUSH }, { 13.5f, 36, CL_DECO_BUSH }, { 17, 30.5f, CL_DECO_TREE },
+			{ 20, 36, CL_DECO_PINE }, { 27, 34.5f, CL_DECO_TREE }, { 21.5f, 26, CL_DECO_BUSH }, { 26.5f, 28, CL_DECO_PINE }, { 30, 20, CL_DECO_TREE },
+			{ 30, 27, CL_DECO_BUSH }, { 38, 20, CL_DECO_PINE }, { 39, 27, CL_DECO_BUSH }, { 43, 17, CL_DECO_TREE }, { 54, 17, CL_DECO_PINE },
+			{ 54, 27, CL_DECO_TREE }, { 57, 19, CL_DECO_BUSH }, { 3, 18, CL_DECO_PINE }, { 4, 24, CL_DECO_PINE }, { 2.5f, 33, CL_DECO_TREE },
+			{ 16, 8, CL_DECO_PINE }, { 19, 5, CL_DECO_PINE }, { 23, 7, CL_DECO_TREE }, { 30, 8, CL_DECO_PINE }, { 40, 6, CL_DECO_PINE },
+			{ 43, 9, CL_DECO_TREE }, { 55, 6, CL_DECO_PINE }, { 20, 44, CL_DECO_PINE }, { 29, 43, CL_DECO_TREE }, { 57, 45, CL_DECO_PINE },
+		};
+		plant(&plants, green, (int)COUNT(green), 0);
+	}
 	map_begin(m, sp, n, level, skill, k_levels[level].x, k_levels[level].y, k_levels[level].yaw);
 	m->start_z = k_levels[level].z;
+	m->decos = plants.decos;
+	memcpy(m->deco, plants.deco, sizeof m->deco);
+	if (level == 0) {
+		m->parts = 3;
+		memcpy(m->part_first, first, sizeof first);
+	}
 	map_fill(m, items, n_items, foes, n_foes);
+	for (int i = 0; level == 3 && i < m->foes; i++)
+		for (int h = 0; h < 3; h++)
+			if (m->foe[i].x > k_houses[h][0] && m->foe[i].x < k_houses[h][2] && m->foe[i].y > k_houses[h][1] && m->foe[i].y < k_houses[h][3])
+				m->foe[i].group = h + 1;
+}
+
+/* a tree's trunk keeps a walker off */
+static void trunks(const struct cl_map *m, float *x, float *y, float z, float r)
+{
+	for (int i = 0; i < m->decos; i++) {
+		const struct cl_deco *d = &m->deco[i];
+		float dx = *x - d->x, dy = *y - d->y, far = hypotf(dx, dy), least = r + 0.25f;
+		if (d->kind != CL_DECO_BUSH && far < least && far > 1e-4f && fabsf(z - d->z) < 2.0f) {
+			*x = d->x + dx / far * least;
+			*y = d->y + dy / far * least;
+		}
+	}
 }
 
 void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
@@ -899,6 +1207,8 @@ static bool passable(const struct cl_map *m, int a, int b, float z, const struct
 		return false;
 	const struct cl_sector *s = &m->s[a], *o = &m->s[b];
 	float lo = fmaxf(s->floor, o->floor), hi = fminf(s->ceil, o->ceil);
+	if (o->floor_tex == CL_TEX_WATER && s->floor_tex != CL_TEX_WATER)
+		return false;                   /* (nobody here swims) */
 	return o->floor <= z + w->step && hi - lo >= w->h && hi - fmaxf(z, o->floor) >= w->h - 1e-3f;
 }
 
@@ -1368,6 +1678,7 @@ static void foe_move(const struct cl_map *m, struct cl_foe *o, float dx, float d
 {
 	const struct body body = foe_body(o);
 	float x = o->x + dx, y = o->y + dy;
+	trunks(m, &x, &y, o->z, body.r);
 	push_out(m, o->sector, &x, &y, o->z, &body);
 	int at = cl_sector_z(m, x, y, o->z);
 	if (at < 0)
@@ -1555,11 +1866,29 @@ unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt)
 	for (int i = 0; i < m->foes; i++)
 		ev |= foe_step(m, &m->foe[i], p, dt);
 	crowd(m, p);
-	if (!p->won && p->health > 0 && m->s[p->sector].kind == CL_EXIT) {
+	int part = m->part;
+	while (part + 1 < m->parts && p->sector >= m->part_first[part + 1])
+		part++;
+	if (part > m->part) {                           /* (what is behind stays open: nobody is shut out of going back and forth) */
+		m->part = part;
+		p->keys = 0;
+		for (int i = 0; i < m->part_first[part]; i++)
+			if (m->s[i].kind == CL_DOOR)
+				m->s[i].key = CL_KEY_NONE;
+	}
+	if (!p->won && p->health > 0 && m->s[p->sector].kind == CL_EXIT && !cl_left(m, 0)) {
 		p->won = true;
 		ev |= CL_EV_WON;
 	}
 	return ev;
+}
+
+int cl_left(const struct cl_map *m, int group)
+{
+	int left = 0;
+	for (int i = 0; i < m->foes; i++)
+		left += m->foe[i].group && (!group || m->foe[i].group == group) && m->foe[i].state != CL_M_BROKEN;
+	return left;
 }
 
 int cl_use(struct cl_map *m, const struct cl_player *p)
@@ -1589,7 +1918,10 @@ int cl_use(struct cl_map *m, const struct cl_player *p)
 		}
 		return CL_USE_LIFT;
 	}
-	if (best->key != CL_KEY_NONE && !(p->keys & 1u << best->key))
+	if (best->key >= CL_KEY_CLEAR) {
+		if (cl_left(m, best->key - CL_KEY_CLEAR))
+			return CL_USE_NEEDS_CLEAR;
+	} else if (best->key != CL_KEY_NONE && !(p->keys & 1u << best->key))
 		return best->key == CL_KEY_BRASS ? CL_USE_NEEDS_BRASS : CL_USE_NEEDS_RED;
 	if (best->move == CL_AT_LOW || best->move == CL_FALLING)
 		best->move = CL_RISING;
@@ -1647,6 +1979,7 @@ void cl_player_step(const struct cl_map *m, struct cl_player *p, const struct cl
 	float ox = p->x, oy = p->y;
 	for (int i = 0; i < steps; i++) {
 		float x = p->x + dx / (float)steps, y = p->y + dy / (float)steps;
+		trunks(m, &x, &y, p->z, CL_RADIUS);
 		push_out(m, p->sector, &x, &y, p->z, &k_cat);
 		int at = cl_sector_z(m, x, y, p->z);
 		if (at < 0)

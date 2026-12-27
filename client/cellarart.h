@@ -30,6 +30,12 @@ void cl_draw_gun(uint32_t *dst, int w, int h, int stride, int weapon, float bob,
 enum cl_cat { CL_CAT_STAND, CL_CAT_WALK, CL_CAT_WALK2, CL_CAT_JUMP, CL_CAT_ACT, CL_CAT_N };
 const uint32_t *cl_cat_art(int pose, int weapon);       /* CL_CAT_*, CL_W_* */
 
+/* The level editor's icons. CL_IC_ITEM + CL_IT_* (not the key) and CL_IC_FOE + CL_F_* are the game's own pictures. */
+enum cl_icon { CL_IC_SELECT, CL_IC_ROOM, CL_IC_DOOR, CL_IC_THING, CL_IC_ENEMY, CL_IC_START, CL_IC_ERASE, CL_IC_NEW, CL_IC_PREV, CL_IC_NEXT, CL_IC_SAVE,
+	CL_IC_UNDO, CL_IC_REDO, CL_IC_PLAY, CL_IC_BACK, CL_IC_NAME, CL_IC_DELETE, CL_IC_ITEM = 32, CL_IC_FOE = 64 };
+/* size x size pixels, opaque, on `bg` */
+void cl_editor_icon(uint32_t *px, int size, int icon, uint32_t bg, uint32_t ink);
+
 /* the cat's face, size x size at (x, y): how it is by its health */
 enum cl_face { CL_FACE_FINE, CL_FACE_WORRIED, CL_FACE_HIT, CL_FACE_DOWN };
 void cl_draw_face(uint32_t *dst, int w, int h, int stride, int x, int y, int size, int face);

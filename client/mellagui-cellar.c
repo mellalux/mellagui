@@ -553,6 +553,13 @@ static bool in_rect(struct rect r, double x, double y)
 	return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
 
+/* white words cannot be read on a light button (a theme's accent may be one): dark ones there */
+static uint32_t ink_on(uint32_t fill)
+{
+	unsigned lum = ((fill >> 16 & 255) * 299 + (fill >> 8 & 255) * 587 + (fill & 255) * 114) / 1000;
+	return lum > 140 ? 0x101010u : 0xffffffu;
+}
+
 static void paint_controls(struct app *a)
 {
 	struct wlwin *w = &a->win;
@@ -570,7 +577,7 @@ static void paint_controls(struct app *a)
 			snprintf(t, sizeof t, "press");
 		wlwin_round_fill(w, r.x, r.y, r.w, r.h, 4, chosen ? (a->waiting ? lm_theme.btn_green : lm_theme.accent) : lm_theme.button_hover);
 		int tw = lm_font_text_width(t);
-		wlwin_text(w, r.x + LM_MAX(2, (r.w - tw) / 2), r.y + (r.h - LM_FONT_H) / 2, t, 1, chosen ? lm_theme.text_bright : lm_theme.text, r.w - 4);
+		wlwin_text(w, r.x + LM_MAX(2, (r.w - tw) / 2), r.y + (r.h - LM_FONT_H) / 2, t, 1, chosen ? ink_on(a->waiting ? lm_theme.btn_green : lm_theme.accent) : lm_theme.text, r.w - 4);
 	}
 	struct rect r = ctl_rect(&c, 0);
 	char t[32];
@@ -581,7 +588,7 @@ static void paint_controls(struct app *a)
 	for (int k = 0; k < 5; k++) {
 		struct rect b = ctl_rect(&c, k);
 		const char *label = k == 2 ? a->keys.invert ? "Up/down: inverted" : "Up/down: normal" : names[k];
-		wlcard_drop(w, b.x, b.y, b.w, b.h, k == 4 ? lm_theme.btn_green : lm_theme.accent, a->hover == k, false, label, lm_theme.text_bright);
+		wlcard_drop(w, b.x, b.y, b.w, b.h, k == 4 ? lm_theme.btn_green : lm_theme.accent, a->hover == k, false, label, ink_on(k == 4 ? lm_theme.btn_green : lm_theme.accent));
 	}
 	wlwin_text(w, c.x + WLCARD_PAD, c.y + c.h - 34 + (26 - LM_FONT_H) / 2, a->note[0] ? a->note : "Click, then press a key.", 1,
 	           lm_theme.text_dim, c.w - 2 * WLCARD_PAD - 192);
@@ -693,7 +700,7 @@ static void paint_card(struct app *a)
 	for (int i = 0; i < 4; i++)
 		wlwin_text(w, tx, ty + (i + 1) * (LM_FONT_H + 5), help[i], 1, lm_theme.text_dim, tw);
 	struct rect b = controls_button(&c);
-	wlcard_drop(w, b.x, b.y, b.w, b.h, lm_theme.accent, a->hover == BUTTONS, false, "Controls", lm_theme.text_bright);
+	wlcard_drop(w, b.x, b.y, b.w, b.h, lm_theme.accent, a->hover == BUTTONS, false, "Controls", ink_on(lm_theme.accent));
 	snprintf(line, sizeof line, "%s: music %s.   %s: sounds %s.", key_of(a, CK_MUSIC, k[0], 16), a->music ? "on" : "off", key_of(a, CK_SOUNDS, k[1], 16),
 	         a->sounds ? "on" : "off");
 	wlwin_text(w, tx, ty + 5 * (LM_FONT_H + 5), line, 1, lm_theme.text_dim, tw);
@@ -706,7 +713,11 @@ static void paint_card(struct app *a)
 		            acts[i] == ACT_RESTART && dead ? "Again" : name[acts[i]];
 		cols[i] = acts[i] == ACT_QUIT ? lm_theme.btn_red : i == n - 1 ? lm_theme.btn_green : lm_theme.accent;
 	}
-	wlcard_buttons(w, &c, labels, n, cols, a->hover, -1, lm_theme.text_bright);
+	for (int k = 0; k < n; k++) {
+		int x, y, bw, bh;
+		wlcard_button_rect(&c, k, n, &x, &y, &bw, &bh);
+		wlcard_drop(w, x, y, bw, bh, cols[k], a->hover == k, false, labels[k], ink_on(cols[k]));
+	}
 }
 
 static void write_dump(const struct app *a)
@@ -844,13 +855,13 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
 	}
 	if (a->editing) {
 		if (op == LM_WL_POINTER_EVT_MOTION)
-			ced_motion(&a->ed, a->px, a->py);
+			ced_motion(&a->ed, w, a->px, a->py);
 		else if (op == LM_WL_POINTER_EVT_BUTTON && args[3].u)
 			editor_did(a, ced_press(&a->ed, w, a->px, a->py, (int)args[2].u));
 		else if (op == LM_WL_POINTER_EVT_BUTTON)
 			ced_release(&a->ed);
 		else if (op == LM_WL_POINTER_EVT_AXIS && args[1].u == 0 && args[2].f != 0)
-			ced_wheel(&a->ed, args[2].f > 0 ? 1 : -1);
+			ced_wheel(&a->ed, w, args[2].f > 0 ? 1 : -1);
 		w->redraw = true;
 		return;
 	}

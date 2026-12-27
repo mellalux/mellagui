@@ -42,6 +42,10 @@ struct ced {
 	struct wlclip clip;             /* the program attaches it */
 	struct ced_button button[CED_BUTTONS];
 	int buttons, hover;
+	bool hidden;                    /* Tab: the tools card is put away */
+	int card_x, card_y, card_w, card_h;     /* where the card is drawn (with card windows the compositor carries it from there) */
+	bool moving;                    /* the card is carried (where there are no card windows) */
+	double grab_x, grab_y;
 	char msg[200];
 	bool placed;                    /* the view has been set */
 };
@@ -52,9 +56,9 @@ bool ced_keep(struct ced *e);                      /* save if changed; false: it
 void ced_paint(struct ced *e, struct wlwin *w);
 /* button: 272 left, 273 right; wheel: +1 down, -1 up */
 enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, int button);
-void ced_motion(struct ced *e, double px, double py);
+void ced_motion(struct ced *e, struct wlwin *w, double px, double py);
 void ced_release(struct ced *e);
-void ced_wheel(struct ced *e, int step);
+void ced_wheel(struct ced *e, struct wlwin *w, int step);
 enum ced_result ced_keypress(struct ced *e, struct wlwin *w, uint32_t code);
 
 #endif

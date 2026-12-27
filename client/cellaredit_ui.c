@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "cellarart.h"
 #include "cellarview.h"
 #include "font.h"
 #include "keymap.h"
@@ -15,8 +16,13 @@
 #include "wlcard.h"
 #include "wltext.h"
 
-#define BAR_H 60                /* two rows of buttons */
-#define PANEL_W 156
+#define CELL_W 62               /* a button with an icon on the tools card */
+#define CELL_H 50
+#define ICON 26
+#define COLS 4
+#define CARD_PAD 10
+#define CARD_W (COLS * CELL_W + 2 * CARD_PAD)
+#define TITLE_H 30
 #define STATUS_H 22
 #define ROW_H 24
 #define LEVELS_MAX 99
@@ -195,9 +201,9 @@ static void undo_step(struct ced *e, bool again)
 /* ---- where ----------------------------------------------------------------------------------------------------------- */
 
 static float to_x(const struct ced *e, double px) { return e->vx + (float)px / e->zoom; }
-static float to_y(const struct ced *e, double py) { return e->vy + (float)(py - BAR_H) / e->zoom; }
+static float to_y(const struct ced *e, double py) { return e->vy + (float)py / e->zoom; }
 static int at_x(const struct ced *e, float x) { return (int)lroundf((x - e->vx) * e->zoom); }
-static int at_y(const struct ced *e, float y) { return BAR_H + (int)lroundf((y - e->vy) * e->zoom); }
+static int at_y(const struct ced *e, float y) { return (int)lroundf((y - e->vy) * e->zoom); }
 
 static float snap(float v, float step)
 {
@@ -245,7 +251,7 @@ static void fill_room(struct ced *e, struct wlwin *w, const struct cl_room *r, u
 {
 	float x0, y0, x1, y1;
 	ce_bounds(r, &x0, &y0, &x1, &y1);
-	int ya = LM_MAX(at_y(e, y0), BAR_H), yb = LM_MIN(at_y(e, y1), w->bh - STATUS_H);
+	int ya = LM_MAX(at_y(e, y0), 0), yb = LM_MIN(at_y(e, y1), w->bh - STATUS_H);
 	for (int py = ya; py < yb; py++) {
 		float y = to_y(e, (double)py + 0.5), cut[CL_ROOM_CORNERS];
 		int n = 0;
@@ -303,11 +309,11 @@ static void paint_room(struct ced *e, struct wlwin *w, const struct cl_room *r, 
 
 static void paint_canvas(struct ced *e, struct wlwin *w)
 {
-	int cw = w->bw - PANEL_W, ch = w->bh - BAR_H - STATUS_H;
-	wlwin_fill(w, 0, BAR_H, cw, ch, 0x181614u);
+	int cw = w->bw, ch = w->bh - STATUS_H;
+	wlwin_fill(w, 0, 0, cw, ch, 0x181614u);
 	for (int x = (int)ceilf(e->vx); at_x(e, (float)x) < cw; x++)
-		wlwin_fill(w, at_x(e, (float)x), BAR_H, 1, ch, x % 5 ? 0x262320u : 0x383430u);
-	for (int y = (int)ceilf(e->vy); at_y(e, (float)y) < BAR_H + ch; y++)
+		wlwin_fill(w, at_x(e, (float)x), 0, 1, ch, x % 5 ? 0x262320u : 0x383430u);
+	for (int y = (int)ceilf(e->vy); at_y(e, (float)y) < ch; y++)
 		wlwin_fill(w, 0, at_y(e, (float)y), cw, 1, y % 5 ? 0x262320u : 0x383430u);
 	for (int i = 0; i < e->d.rooms; i++)
 		paint_room(e, w, &e->d.room[i], i == e->sel);
@@ -342,74 +348,173 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 	}
 }
 
-static void button(struct ced *e, struct wlwin *w, int x, int y, int bw, int bh, int id, int value, const char *label, bool on)
+static uint32_t ink_on(uint32_t fill)
+{
+	unsigned lum = ((fill >> 16 & 255) * 299 + (fill >> 8 & 255) * 587 + (fill & 255) * 114) / 1000;
+	return lum > 140 ? 0x101010u : 0xffffffu;
+}
+
+/* a button's place and its fill: what every button of the card is */
+static uint32_t plate(struct ced *e, struct wlwin *w, int x, int y, int bw, int bh, int id, int value, bool on)
 {
 	if (e->buttons == CED_BUTTONS)
-		return;
+		return lm_theme.background;
 	int k = e->buttons++;
 	e->button[k] = (struct ced_button){ x, y, bw, bh, id, value };
-	uint32_t fill = on ? lm_theme.btn_green : lm_theme.accent;
-	wlcard_drop(w, x + 1, y + 1, bw - 2, bh - 2, fill, e->hover == k, false, label, lm_theme.text_bright);
+	uint32_t fill = on ? lm_theme.btn_green : lm_mix_rgb(lm_theme.background, lm_theme.text, e->hover == k ? 0.24 : 0.10);
+	if (on && e->hover == k)
+		fill = lm_mix_rgb(fill, 0xffffffu, 0.15);
+	wlwin_round_fill(w, x + 1, y + 1, bw - 2, bh - 2, 7, fill);
+	return fill;
+}
+
+static void icon_at(struct wlwin *w, int x, int y, int size, int icon, uint32_t bg, uint32_t ink)
+{
+	static uint32_t px[ICON * 4 * ICON * 4];
+	int s = size * (wlwin_scale(w) > 1 ? 2 : 1);
+	cl_editor_icon(px, s, icon, bg, ink);
+	wlwin_blit(w, x, y, size, size, px, s, s, s);
+}
+
+/* a row of words, a small icon before them when there is one */
+static void button(struct ced *e, struct wlwin *w, int x, int y, int bw, int id, int value, const char *label, int icon, bool on)
+{
+	uint32_t fill = plate(e, w, x, y, bw, ROW_H, id, value, on);
+	int tw = wlcard_text_w(label), iw = icon >= 0 ? 20 : 0, tx = x + (bw - tw - iw) / 2;
+	if (icon >= 0)
+		icon_at(w, tx, y + (ROW_H - 16) / 2, 16, icon, fill, ink_on(fill));
+	wlwin_text(w, tx + iw, y + (ROW_H - LM_FONT_H) / 2, label, 1, ink_on(fill), bw - 4);
+}
+
+/* an icon with its name under it */
+static void cell(struct ced *e, struct wlwin *w, int x, int y, int id, int value, int icon, const char *label, bool on)
+{
+	uint32_t fill = plate(e, w, x, y, CELL_W, CELL_H, id, value, on), ink = ink_on(fill);
+	if (icon < 0) {                                         /* a key, in its colour */
+		uint32_t rgb = cl_key_rgb(-icon);
+		int kx = x + CELL_W / 2 - 10, ky = y + 7;
+		wlwin_round_fill(w, kx, ky + 3, 12, 12, 6, rgb);
+		wlwin_round_fill(w, kx + 4, ky + 7, 4, 4, 2, fill);
+		wlwin_fill(w, kx + 10, ky + 8, 12, 3, rgb);
+		wlwin_fill(w, kx + 17, ky + 11, 2, 4, rgb);
+		wlwin_fill(w, kx + 21, ky + 11, 2, 4, rgb);
+	} else
+		icon_at(w, x + (CELL_W - ICON) / 2, y + 3, ICON, icon, fill, ink);
+	int tw = wlcard_text_w(label);
+	wlwin_text(w, x + (CELL_W - LM_MIN(tw, CELL_W - 4)) / 2, y + CELL_H - LM_FONT_H - 3, label, 1, ink, CELL_W - 4);
 }
 
 /* a value with - and + beside it */
-static void stepper(struct ced *e, struct wlwin *w, int y, int id, const char *name, float v)
+static void stepper(struct ced *e, struct wlwin *w, int x, int y, int id, const char *name, float v)
 {
 	char t[40];
-	int x = w->bw - PANEL_W + 4;
+	int bw = COLS * CELL_W;
 	snprintf(t, sizeof t, "%s %.1f", name, (double)v);
-	wlwin_text(w, x + 2, y + (ROW_H - LM_FONT_H) / 2, t, 1, lm_theme.text, PANEL_W - 60);
-	button(e, w, w->bw - 56, y, 26, ROW_H, id, -1, "-", false);
-	button(e, w, w->bw - 30, y, 26, ROW_H, id, 1, "+", false);
+	wlwin_text(w, x + 4, y + (ROW_H - LM_FONT_H) / 2, t, 1, lm_theme.text, bw - 80);
+	button(e, w, x + bw - 68, y, 34, id, -1, "-", -1, false);
+	button(e, w, x + bw - 34, y, 34, id, 1, "+", -1, false);
 }
 
-static void paint_panel(struct ced *e, struct wlwin *w)
+static const char *const k_help[] = { "Drag: room, wall or corner.", "Right click a wall: a new", "corner; a corner: remove it.", "Shift: joined corners move.",
+	                              "Right drag: pan. Wheel: zoom.", "Tab: hide the tools." };
+#define N_HELP ((int)(sizeof k_help / sizeof k_help[0]))
+
+/* what depends on the tool and the chosen room, from (x, y) down; returns its height. `draw` false: only measure. */
+static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw)
 {
-	int x = w->bw - PANEL_W, y = BAR_H + 4, bw = PANEL_W - 8;
-	wlwin_fill(w, x, BAR_H, PANEL_W, w->bh - BAR_H - STATUS_H, lm_theme.background);
-	x += 4;
+	static const char *const thing_names[N_THINGS] = { "Brass", "Red", "Cheese", "Milk", "Corks", "Bottles", "Double", "Fizz" };
+	int bw = COLS * CELL_W, y0 = y;
 	if (e->tool == T_THING) {
-		for (int i = 0; i < N_THINGS; i++, y += ROW_H)
-			button(e, w, x, y, bw, ROW_H, B_THING, i, k_things[i].name, e->thing == i);
-	} else if (e->tool == T_ENEMY) {
-		for (int i = 0; i < CL_F_N; i++, y += ROW_H)
-			button(e, w, x, y, bw, ROW_H, B_FOE, i, k_foes[i], e->foe == i);
-		y += 8;
-		button(e, w, x, y, bw, ROW_H, B_FROM, 0, k_froms[e->from], false);
-	} else if (e->sel >= 0 && e->sel < e->d.rooms) {
+		for (int i = 0; draw && i < N_THINGS; i++)
+			cell(e, w, x + i % COLS * CELL_W, y + i / COLS * CELL_H, B_THING, i,
+			     k_things[i].kind == CL_IT_KEY ? -k_things[i].key : CL_IC_ITEM + k_things[i].kind, thing_names[i], e->thing == i);
+		return (N_THINGS + COLS - 1) / COLS * CELL_H;
+	}
+	if (e->tool == T_ENEMY) {
+		for (int i = 0; draw && i < CL_F_N; i++)
+			cell(e, w, x + i * CELL_W, y, B_FOE, i, CL_IC_FOE + i, k_foes[i], e->foe == i);
+		if (draw)
+			button(e, w, x, y + CELL_H + 4, bw, B_FROM, 0, k_froms[e->from], -1, false);
+		return CELL_H + 4 + ROW_H;
+	}
+	if (e->sel >= 0 && e->sel < e->d.rooms) {
 		const struct cl_room *r = &e->d.room[e->sel];
-		button(e, w, x, y, bw, ROW_H, B_KIND, 0, k_kinds[r->kind], false);
+		if (draw)
+			button(e, w, x, y, bw, B_KIND, 0, k_kinds[r->kind], -1, false);
 		y += ROW_H + 2;
-		stepper(e, w, y, B_FLOOR, "Floor", r->floor);
-		y += ROW_H;
-		stepper(e, w, y, B_HEIGHT, "Height", r->height);
-		y += ROW_H;
-		if (r->kind == CL_LIFT) {
-			stepper(e, w, y, B_TOP, "Top", r->top);
-			y += ROW_H;
-		}
-		stepper(e, w, y, B_LIGHT, "Light", r->light);
-		y += ROW_H + 2;
-		button(e, w, x, y, bw, ROW_H, B_STYLE, 0, k_styles[r->style], false);
+		const struct { const char *name; int id; float v; bool shown; } rows[] = {
+			{ "Floor", B_FLOOR, r->floor, true }, { "Height", B_HEIGHT, r->height, true }, { "Top", B_TOP, r->top, r->kind == CL_LIFT },
+			{ "Light", B_LIGHT, r->light, true },
+		};
+		for (int i = 0; i < 4; i++)
+			if (rows[i].shown) {
+				if (draw)
+					stepper(e, w, x, y, rows[i].id, rows[i].name, rows[i].v);
+				y += ROW_H;
+			}
+		y += 2;
+		if (draw)
+			button(e, w, x, y, bw, B_STYLE, 0, k_styles[r->style], -1, false);
 		y += ROW_H;
 		if (r->kind == CL_DOOR) {
-			button(e, w, x, y, bw, ROW_H, B_KEY, 0, k_keys[r->key], false);
+			if (draw)
+				button(e, w, x, y, bw, B_KEY, 0, k_keys[r->key], -1, false);
 			y += ROW_H;
 		}
-		button(e, w, x, y + 4, bw, ROW_H, B_DELETE, 0, "Delete", false);
-	} else {
-		button(e, w, x, y, bw, ROW_H, B_NAME, 0, "Name...", e->naming);
-		y += ROW_H;
-		if (e->number) {
-			button(e, w, x, y, bw, ROW_H, B_REMOVE, 0, e->sure ? "Really delete?" : "Delete level", e->sure);
-			y += ROW_H;
-		}
-		y += 6;
-		static const char *const help[] = { "Drag: room, wall", "or corner.", "Right click wall:", "new corner; on a", "corner: remove.", "Shift: joined.",
-			                            "Right drag: pan", "Wheel: zoom", "Ctrl+Z / Ctrl+Y" };
-		for (size_t i = 0; i < sizeof help / sizeof help[0] && y + (int)(i + 1) * (LM_FONT_H + 4) < w->bh - STATUS_H; i++)
-			wlwin_text(w, x + 2, y + (int)i * (LM_FONT_H + 4), help[i], 1, lm_theme.text_dim, bw);
+		if (draw)
+			button(e, w, x, y + 4, bw, B_DELETE, 0, "Delete room", CL_IC_DELETE, false);
+		return y + 4 + ROW_H - y0;
 	}
+	if (draw) {
+		button(e, w, x, y, bw / 2, B_NAME, 0, "Name...", CL_IC_NAME, e->naming);
+		if (e->number)
+			button(e, w, x + bw / 2, y, bw / 2, B_REMOVE, 0, e->sure ? "Really?" : "Delete", CL_IC_DELETE, e->sure);
+	}
+	y += ROW_H + 6;
+	for (int i = 0; draw && i < N_HELP; i++)
+		wlwin_text(w, x + 4, y + i * (LM_FONT_H + 3), k_help[i], 1, lm_theme.text_dim, bw - 4);
+	return ROW_H + 6 + N_HELP * (LM_FONT_H + 3);
+}
+
+/* the tools: a card of its own that floats over the plan and is carried by its title */
+static void paint_card(struct ced *e, struct wlwin *w)
+{
+	static const struct {
+		const char *name;
+		int id, icon;
+	} files[] = { { "New", B_NEW, CL_IC_NEW }, { "Prev", B_PREV, CL_IC_PREV }, { "Next", B_NEXT, CL_IC_NEXT }, { "Save", B_SAVE, CL_IC_SAVE },
+		      { "Undo", B_UNDO, CL_IC_UNDO }, { "Redo", B_REDO, CL_IC_REDO }, { "Play", B_PLAY, CL_IC_PLAY }, { "Back", B_BACK, CL_IC_BACK } };
+	int tools_h = (T_N + COLS - 1) / COLS * CELL_H, files_h = 2 * CELL_H;
+	e->card_w = CARD_W;
+	e->card_h = TITLE_H + tools_h + 8 + files_h + 8 + paint_context(e, w, 0, 0, false) + CARD_PAD;
+	if (!wlwin_pane_shown(w, WLPANE_CARD)) {                /* (drawn in the window: kept inside it) */
+		e->card_x = LM_MAX(LM_MIN(e->card_x, w->bw - e->card_w), 0);
+		e->card_y = LM_MAX(LM_MIN(e->card_y, w->bh - e->card_h), 0);
+	}
+	int x = e->card_x, y = e->card_y;
+	wlcard_pane(w, x, y, e->card_w, e->card_h, 15, lm_theme.accent, false);
+	wlwin_round_fill(w, x - 1, y - 1, e->card_w + 2, e->card_h + 2, 15, lm_theme.accent);
+	wlwin_round_fill(w, x, y, e->card_w, e->card_h, 14, lm_theme.background);
+	wlwin_text(w, x + CARD_PAD + 2, y + (TITLE_H - LM_FONT_H) / 2, "Tools", 1, lm_theme.text_bright, 0);
+	for (int i = 0; i < 3; i++)                             /* (the grip) */
+		wlwin_round_fill(w, x + e->card_w - CARD_PAD - 26 + i * 9, y + TITLE_H / 2 - 2, 5, 5, 2, lm_theme.text_dim);
+	x += CARD_PAD;
+	y += TITLE_H;
+	for (int i = 0; i < T_N; i++)
+		cell(e, w, x + i % COLS * CELL_W, y + i / COLS * CELL_H, B_TOOL, i, CL_IC_SELECT + i, k_tools[i], e->tool == i);
+	y += tools_h + 8;
+	for (int i = 0; i < 8; i++)
+		cell(e, w, x + i % COLS * CELL_W, y + i / COLS * CELL_H, files[i].id, 0, files[i].icon, files[i].name, false);
+	y += files_h + 8;
+	paint_context(e, w, x, y, true);
+	wlwin_pane_end(w);
+}
+
+/* the pointer is on the card */
+static bool on_card(const struct ced *e, const struct wlwin *w, double px, double py)
+{
+	struct wlcard c = { e->card_x, e->card_y, e->card_w, e->card_h };
+	return !e->hidden && wlcard_over(w, &c, (int)px, (int)py);
 }
 
 /* the whole plan in view */
@@ -428,7 +533,7 @@ static void fit(struct ced *e, const struct wlwin *w)
 		x0 = y0 = 0;
 		x1 = y1 = 20;
 	}
-	float cw = (float)(w->bw - PANEL_W), ch = (float)(w->bh - BAR_H - STATUS_H);
+	float cw = (float)(w->bw - CARD_W - 16), ch = (float)(w->bh - STATUS_H);   /* (beside the card) */
 	e->zoom = fminf(48.0f, fmaxf(10.0f, fminf(cw / (x1 - x0 + 4), ch / (y1 - y0 + 4))));
 	e->vx = (x0 + x1) * 0.5f - cw * 0.5f / e->zoom;
 	e->vy = (y0 + y1) * 0.5f - ch * 0.5f / e->zoom;
@@ -437,22 +542,13 @@ static void fit(struct ced *e, const struct wlwin *w)
 
 void ced_paint(struct ced *e, struct wlwin *w)
 {
-	if (!e->placed)
+	if (!e->placed) {
 		fit(e, w);
+		e->card_x = LM_MAX(w->bw - CARD_W - 8, 0);
+		e->card_y = 8;
+	}
 	paint_canvas(e, w);
 	e->buttons = 0;
-	wlwin_fill(w, 0, 0, w->bw, BAR_H, lm_theme.background);
-	int tw = w->bw / T_N;
-	for (int i = 0; i < T_N; i++)
-		button(e, w, i * tw, 2, tw, 28, B_TOOL, i, k_tools[i], e->tool == i);
-	static const struct {
-		const char *name;
-		int id;
-	} files[] = { { "New", B_NEW }, { "Prev", B_PREV }, { "Next", B_NEXT }, { "Save", B_SAVE }, { "Undo", B_UNDO }, { "Redo", B_REDO },
-		      { "Play", B_PLAY }, { "Back", B_BACK } };
-	for (int i = 0; i < 8; i++)
-		button(e, w, i * (w->bw / 8), 31, w->bw / 8, 28, files[i].id, 0, files[i].name, false);
-	paint_panel(e, w);
 	wlwin_fill(w, 0, w->bh - STATUS_H, w->bw, STATUS_H, 0x1c1814u);
 	char t[300];
 	int room;
@@ -466,10 +562,12 @@ void ced_paint(struct ced *e, struct wlwin *w)
 		wlwin_text(w, 6, w->bh - STATUS_H + (STATUS_H - LM_FONT_H) / 2, "Name:", 1, 0xffd890u, 0);
 		int x = 12 + lm_font_text_width("Name:");
 		wltext_paint(w, x, w->bh - STATUS_H + (STATUS_H - LM_FONT_H) / 2, w->bw - x - 8, e->name, true, 0xffffffu, lm_theme.accent, 0xffd890u);
-		return;
+	} else {
+		snprintf(t, sizeof t, "%s%s: %s%s", name, e->dirty ? " *" : "", e->msg[0] ? e->msg : wrong ? wrong : "Ready to play.", e->hidden ? "  (Tab: tools)" : "");
+		wlwin_text(w, 6, w->bh - STATUS_H + (STATUS_H - LM_FONT_H) / 2, t, 1, wrong && !e->msg[0] ? 0xffb060u : 0xd8d0c0u, w->bw - 12);
 	}
-	snprintf(t, sizeof t, "%s%s: %s", name, e->dirty ? " *" : "", e->msg[0] ? e->msg : wrong ? wrong : "Ready to play.");
-	wlwin_text(w, 6, w->bh - STATUS_H + (STATUS_H - LM_FONT_H) / 2, t, 1, wrong && !e->msg[0] ? 0xffb060u : 0xd8d0c0u, w->bw - 12);
+	if (!e->hidden)
+		paint_card(e, w);
 }
 
 /* ---- the pointer and the keys ---------------------------------------------------------------------------------------- */
@@ -714,13 +812,26 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 	e->py = py;
 	if (e->drag != D_NONE)
 		return CED_STAY;
-	if (btn == 272)
+	if (on_card(e, w, px, py)) {
+		if (btn != 272)
+			return CED_STAY;
 		for (int k = 0; k < e->buttons; k++) {
 			const struct ced_button *b = &e->button[k];
 			if (px >= b->x && px < b->x + b->w && py >= b->y && py < b->y + b->h)
 				return press_button(e, b->id, b->value);
 		}
-	if (px >= w->bw - PANEL_W || py < BAR_H || py >= w->bh - STATUS_H || e->zoom <= 0)
+		if (py < e->card_y + TITLE_H) {                 /* the title: carry it */
+			if (wlwin_pane_shown(w, WLPANE_CARD))
+				wlwin_pane_move(w, WLPANE_CARD);
+			else {
+				e->moving = true;
+				e->grab_x = px - e->card_x;
+				e->grab_y = py - e->card_y;
+			}
+		}
+		return CED_STAY;
+	}
+	if (py >= w->bh - STATUS_H || e->zoom <= 0)
 		return CED_STAY;
 	float x = to_x(e, px), y = to_y(e, py);
 	e->msg[0] = '\0';
@@ -808,13 +919,18 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 	return CED_STAY;
 }
 
-void ced_motion(struct ced *e, double px, double py)
+void ced_motion(struct ced *e, struct wlwin *w, double px, double py)
 {
 	double ox = e->px, oy = e->py;
 	e->px = px;
 	e->py = py;
+	if (e->moving) {
+		e->card_x = (int)(px - e->grab_x);
+		e->card_y = (int)(py - e->grab_y);
+		return;
+	}
 	int hover = -1;
-	for (int k = 0; k < e->buttons; k++) {
+	for (int k = 0; on_card(e, w, px, py) && k < e->buttons; k++) {
 		const struct ced_button *b = &e->button[k];
 		if (px >= b->x && px < b->x + b->w && py >= b->y && py < b->y + b->h)
 			hover = k;
@@ -909,6 +1025,7 @@ void ced_release(struct ced *e)
 {
 	int drag = e->drag;
 	e->drag = D_NONE;
+	e->moving = false;
 	if (drag == D_NEW) {
 		float x0 = fminf(e->ax, e->bx), y0 = fminf(e->ay, e->by), x1 = fmaxf(e->ax, e->bx), y1 = fmaxf(e->ay, e->by);
 		struct cl_room r = { .height = 2.5f, .light = 0.7f, .style = CL_ST_BRICK };
@@ -945,14 +1062,14 @@ void ced_release(struct ced *e)
 		undo_push(e, &e->before);
 }
 
-void ced_wheel(struct ced *e, int step)
+void ced_wheel(struct ced *e, struct wlwin *w, int step)
 {
-	if (e->zoom <= 0)
+	if (e->zoom <= 0 || on_card(e, w, e->px, e->py))
 		return;
 	float x = to_x(e, e->px), y = to_y(e, e->py);
 	e->zoom = clampf(e->zoom * (step < 0 ? 1.2f : 1.0f / 1.2f), 8.0f, 96.0f);
 	e->vx = x - (float)e->px / e->zoom;                     /* (what is under the pointer stays there) */
-	e->vy = y - (float)(e->py - BAR_H) / e->zoom;
+	e->vy = y - (float)e->py / e->zoom;
 }
 
 enum ced_result ced_keypress(struct ced *e, struct wlwin *w, uint32_t code)
@@ -973,6 +1090,11 @@ enum ced_result ced_keypress(struct ced *e, struct wlwin *w, uint32_t code)
 		} else {
 			wltext_edit(&e->clip, e->name, sizeof e->name, ks, w->mods);
 		}
+		return CED_STAY;
+	}
+	if (code == 15) {                                       /* Tab */
+		e->hidden = !e->hidden;
+		e->moving = false;
 		return CED_STAY;
 	}
 	if (ctrl && code == 31)                                 /* Ctrl+S */

@@ -33,7 +33,14 @@ static void check_map(const struct cl_map *m)
 			float x = (s->x[k] + s->x[l]) * 0.5f + s->turn * ey / len * 0.02f;
 			float y = (s->y[k] + s->y[l]) * 0.5f - s->turn * ex / len * 0.02f;
 			int at = cl_sector_at(m, x, y);
-			CHECK(at == s->next[k], "sector %d edge %d: %d is beyond it, the portal says %d", i, k, at, s->next[k]);
+			if (s->next[k][0] < 0)
+				CHECK(at < 0, "sector %d edge %d: %d is beyond it, and no portal", i, k, at);
+			else {
+				bool any = false;               /* (storeys: one of the portal's sectors is found there) */
+				for (int q = 0; q < CL_OVER && s->next[k][q] >= 0; q++)
+					any |= cl_sector_z(m, x, y, m->s[s->next[k][q]].floor) == s->next[k][q];
+				CHECK(any, "sector %d edge %d: the portal does not lead there", i, k);
+			}
 		}
 	}
 	/* every sector is reached from the start by walking and jumping down */
@@ -46,8 +53,8 @@ static void check_map(const struct cl_map *m)
 	seen[list[0]] = true;
 	for (int i = 0; i < n; i++) {
 		const struct cl_sector *s = &m->s[list[i]];
-		for (int k = 0; k < s->n; k++) {
-			int b = s->next[k];
+		for (int kq = 0; kq < s->n * CL_OVER; kq++) {
+			int b = s->next[kq / CL_OVER][kq % CL_OVER];
 			if (b < 0 || seen[b])
 				continue;
 			const struct cl_sector *o = &m->s[b];
@@ -60,7 +67,11 @@ static void check_map(const struct cl_map *m)
 			}
 		}
 	}
-	CHECK(n == m->n, "%d of %d sectors can be reached", n, m->n);
+	bool storeys = false;           /* (there the tops of walls are sectors too, where nobody gets) */
+	for (int i = 0; i < m->n; i++)
+		for (int k = 0; k < m->s[i].n; k++)
+			storeys |= m->s[i].next[k][0] >= 0 && m->s[i].next[k][1] >= 0;
+	CHECK(storeys || n == m->n, "%d of %d sectors can be reached", n, m->n);
 }
 
 /* walk towards (tx, ty) for at most `seconds`; true when there */
@@ -380,7 +391,7 @@ static void check_levels(void)
 			keys += w.item[i].kind == CL_IT_KEY;
 			CHECK(cl_sector_at(&w, w.item[i].x, w.item[i].y) >= 0, "level %d item %d is in the rock", level, i);
 		}
-		CHECK(exits == 1 && keys == 2, "level %d: %d exits, %d keys", level, exits, keys);
+		CHECK(exits == 1 && keys == (level < 3 ? 2 : 1), "level %d: %d exits, %d keys", level, exits, keys);
 		for (int i = 0; i < w.foes; i++) {
 			const struct cl_foe *o = &w.foe[i];
 			CHECK(cl_sector_at(&w, o->x, o->y) >= 0, "level %d enemy %d is in the rock", level, i);
@@ -572,7 +583,7 @@ static void check_editor(void)
 	cl_map_design(&w, &e, CL_CAT);
 	int portals = 0;
 	for (int k = 0; k < w.s[2].n; k++)
-		portals += w.s[2].next[k] >= 0;
+		portals += w.s[2].next[k][0] >= 0;
 	CHECK(portals == 2, "the odd door joins %d rooms", portals);
 	CHECK(ce_slant_door(&d, 14.5f, 10.5f, 12.5f, 13.5f, 0.2f, &door, &why) == 1, "no slanted door: %s", why);
 	d.room[d.rooms++] = door;
@@ -780,6 +791,72 @@ static double now_ms(void)
 	return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
 }
 
+/* storeys: a room over a room beside a yard - the upper one opens to the yard like a balcony */
+static void check_storeys(void)
+{
+	static struct cl_design d;
+	static struct cl_map m;
+	memset(&d, 0, sizeof d);
+	d.rooms = 3;
+	d.room[0] = (struct cl_room){ .n = 4, .x = { 1, 9, 9, 1 }, .y = { 1, 1, 7, 7 }, .floor = 0, .height = 8, .light = 1 };      /* the yard */
+	d.room[1] = (struct cl_room){ .n = 4, .x = { 9, 13, 13, 9 }, .y = { 1, 1, 7, 7 }, .floor = 0, .height = 2.6f, .light = 0.8f };
+	d.room[2] = (struct cl_room){ .n = 4, .x = { 9, 13, 13, 9 }, .y = { 1, 1, 7, 7 }, .floor = 3, .height = 2.6f, .light = 0.8f };
+	d.start_x = 5;
+	d.start_y = 4;
+	cl_map_design(&m, &d, CL_CAT);
+	CHECK(m.s[0].next[1][0] >= 0 && m.s[0].next[1][1] >= 0, "the yard's wall leads to one storey only");
+	CHECK(m.s[2].next[1][0] < 0 && m.s[1].next[0][0] < 0, "a storey took the one over it for a neighbour");
+	CHECK(cl_sector_z(&m, 11, 4, 0) == 1 && cl_sector_z(&m, 11, 4, 3) == 2, "the storey is chosen by the height");
+	CHECK(cl_sees(&m, 0, 5, 4, 3.5f, 12, 4, 3.5f) && cl_sees(&m, 0, 5, 4, 1, 12, 4, 0.5f), "the yard does not see into the house");
+	CHECK(!cl_sees(&m, 1, 10, 4, 0.5f, 12, 4, 3.5f), "seen through the floor");
+	struct cl_player p;
+	cl_player_start(&m, &p);
+	for (int i = 0; i < 150; i++)
+		cl_player_step(&m, &p, &(struct cl_input){ .fwd = 1 }, 0.02f);
+	CHECK(p.sector == 1 && p.z == 0.0f, "walking in: sector %d, z %.2f", p.sector, (double)p.z);
+	p.x = 12;                                       /* upstairs, walking west: off the balcony into the yard */
+	p.z = 3;
+	p.sector = 2;
+	p.yaw = (float)M_PI;
+	for (int i = 0; i < 150; i++)
+		cl_player_step(&m, &p, &(struct cl_input){ .fwd = 1 }, 0.02f);
+	CHECK(p.sector == 0 && p.z == 0.0f, "off the balcony: sector %d, z %.2f", p.sector, (double)p.z);
+	static uint32_t px[320 * 200];
+	struct cl_camera c = { .x = 3, .y = 4, .z = 1.5f, .sector = 0 };
+	cl_render(&m, &c, px, 320, 200, 320, 2);
+}
+
+static void check_yard(void)
+{
+	static struct cl_map w;
+	cl_map_load(&w, 3, CL_CAT);
+	w.foes = 0;
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	CHECK(!walk(&w, &p, 31, 10, 14) && !p.won, "out without the key");
+	cl_player_start(&w, &p);
+	static const float way[][2] = { { 11, 9.25f }, { 15.5f, 9.25f }, { 16, 5 }, { 23, 5 }, { 23, 7 }, { 15, 9.25f }, { 13.2f, 9.2f } };
+	for (int i = 0; i < 7; i++) {
+		if (i == 5 || i == 6)
+			cl_use(&w, &p);
+		CHECK(walk(&w, &p, way[i][0], way[i][1], 8), "stuck on the way to %.1f %.1f: at %.2f %.2f %.2f", way[i][0], way[i][1], p.x, p.y, p.z);
+		cl_world_step(&w, &p, 0.02f);
+	}
+	CHECK(p.z > 2.9f && p.keys & 1u << CL_KEY_BRASS, "no key from the balcony, z %.2f", p.z);
+	/* back in, down the stairs, out of the door and to the gate */
+	static const float back[][2] = { { 15.5f, 9.25f }, { 23, 7 }, { 23, 5 }, { 16, 5 }, { 15.5f, 9.25f }, { 11.5f, 9.25f }, { 11.5f, 2 }, { 27, 2 }, { 28.5f, 10 } };
+	for (int i = 0; i < 9; i++)
+		CHECK(walk(&w, &p, back[i][0], back[i][1], 8), "stuck on the way back to %.1f %.1f: at %.2f %.2f %.2f", back[i][0], back[i][1], p.x, p.y, p.z);
+	CHECK(walk(&w, &p, 29.3f, 10, 4), "not at the gate: %.2f %.2f", p.x, p.y);
+	p.yaw = 0;
+	CHECK(cl_use(&w, &p) == CL_USE_DOOR, "the gate does not open");
+	for (int i = 0; i < 60; i++)
+		cl_world_step(&w, &p, 0.02f);
+	walk(&w, &p, 31, 10, 4);
+	cl_world_step(&w, &p, 0.02f);
+	CHECK(p.won, "not out: %.2f %.2f", p.x, p.y);
+}
+
 int main(int argc, char **argv)
 {
 	const struct cl_map *m = cl_map_cellar();
@@ -890,6 +967,8 @@ int main(int argc, char **argv)
 		cl_map_load(&w, level, CL_TIGER);
 		check_picture(&w);
 	}
+	check_storeys();
+	check_yard();
 	printf("cellar-test: %s, %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

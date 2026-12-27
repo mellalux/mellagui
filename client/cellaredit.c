@@ -598,8 +598,8 @@ const char *ce_check(const struct cl_design *d, int *room)
 			}
 		}
 		for (int a = 0; a < m->n; a++)
-			for (int k = 0; seen[a] && k < m->s[a].n; k++) {
-				int b = m->s[a].next[k];
+			for (int kq = 0; seen[a] && kq < m->s[a].n * CL_OVER; kq++) {
+				int k = kq / CL_OVER, b = m->s[a].next[k][kq % CL_OVER];
 				if (b < 0 || seen[b])
 					continue;
 				const struct cl_sector *s = &m->s[a], *o = &m->s[b];

@@ -16,13 +16,13 @@
 #include <stdbool.h>
 
 #define CL_EDGES 32             /* corners of one sector */
-#define CL_SECTORS 64
+#define CL_SECTORS 128
 #define CL_ITEMS 40
 #define CL_FOES 32
 #define CL_SHOTS 32
 #define CL_BURSTS 4
 
-#define CL_LEVELS 3
+#define CL_LEVELS 4
 enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what bites, how many there are */
 
 #define CL_HEALTH 100           /* the cat's, at the start */
@@ -37,7 +37,8 @@ enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what 
 #define CL_PITCH_MAX 0.6f       /* radians up or down */
 
 enum cl_tex { CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_DIRT, CL_TEX_PLANK, CL_TEX_BEAM, CL_TEX_COAL, CL_TEX_METAL, CL_TEX_RACK,
-              CL_TEX_DOOR, CL_TEX_DOOR_BRASS, CL_TEX_DOOR_RED, CL_TEX_N };
+              CL_TEX_DOOR, CL_TEX_DOOR_BRASS, CL_TEX_DOOR_RED,
+              CL_TEX_GRASS, CL_TEX_COBBLE, CL_TEX_PLASTER, CL_TEX_LOGS, CL_TEX_FENCE, CL_TEX_SKY, CL_TEX_N };
 
 enum cl_kind { CL_PLAIN, CL_DOOR, CL_LIFT, CL_EXIT };         /* EXIT: whoever steps in has won */
 enum cl_key { CL_KEY_NONE, CL_KEY_BRASS, CL_KEY_RED };
@@ -51,6 +52,7 @@ struct cl_item {
 	int kind;                       /* CL_IT_* */
 	int key;                        /* CL_IT_KEY: CL_KEY_* */
 	bool taken;
+	float z;                        /* about the height of the floor it lies on (only matters where there are storeys) */
 };
 
 /* The cat's weapons: its own claws, the popgun it starts with, the two found in the cellar. */
@@ -100,12 +102,14 @@ struct cl_burst {
 	bool live;
 };
 
+#define CL_OVER 4               /* sectors one over another behind one edge */
+
 struct cl_sector {
 	float floor, ceil, light;       /* light 0 .. 1 */
 	int wall, floor_tex, ceil_tex;  /* CL_TEX_*; `wall` also covers the step and the lintel that lead INTO this sector */
 	int n;                          /* corners */
 	float x[CL_EDGES], y[CL_EDGES];
-	int next[CL_EDGES];             /* the sector beyond the edge from corner i to corner i+1, -1: a wall */
+	int next[CL_EDGES][CL_OVER];    /* the sectors beyond the edge from corner i to corner i+1 (one over another: storeys), ended by -1; none: a wall */
 	float turn;                     /* +1 or -1: which side of an edge is outside (from the order of the corners) */
 	int kind;                       /* CL_PLAIN ... */
 	int key;                        /* a door: the key it needs */
@@ -159,6 +163,7 @@ struct cl_input {
 struct cl_foe_at {
 	float x, y;
 	int type, from;
+	float z;
 };
 
 /* A level made of rooms (plain polygons) that touch (the editor's, cellaredit.h): a room, a door, a lift or the way out. */
@@ -195,6 +200,9 @@ void cl_map_load(struct cl_map *m, int level, int skill);       /* a level (0 ..
 const char *cl_level_name(int level);
 /* Start on m with what the cat carries from `from` (health, at least half; weapons, ammunition; no keys). NULL: as a new game. */
 void cl_player_enter(const struct cl_map *m, struct cl_player *p, const struct cl_player *from);
+/* Sectors may lie over each other. The one (x, y) is in for feet at height z: of those there, the highest floor that is not more than a step above z,
+ * or else the lowest one. -1: rock. cl_sector_at is the first one in the list, for maps and places with one storey. */
+int cl_sector_z(const struct cl_map *m, float x, float y, float z);
 int cl_sector_at(const struct cl_map *m, float x, float y);     /* -1: outside every sector (inside the rock) */
 void cl_player_start(const struct cl_map *m, struct cl_player *p);
 void cl_player_look(struct cl_player *p, float dyaw, float dpitch);

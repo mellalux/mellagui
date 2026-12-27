@@ -1,5 +1,5 @@
 /* mellagui-cellar - Tom's Cellar: a first person game in a cellar, seen through the cat's eyes (the map and the movement cellar.c, the picture
- * cellarview.c). Claws and three guns, wind-up mice, rats and nut throwers, things to pick up and a panel, three levels, three ways
+ * cellarview.c). Claws and three guns, wind-up mice, rats and nut throwers, things to pick up and a panel, four levels, three ways
  * of how hard, music and sounds (hopsound.c), and an editor for levels of one's own (cellaredit_ui.c); doors, a lift and two keys; the way out is behind the red door.
  *
  * The keys below are the usual ones: the card "Controls" (its button, or F1) changes them, the mouse's speed and which way up is (cellarkeys.c, kept
@@ -251,7 +251,7 @@ static void level_start(struct app *a)
 	a->started = a->show_map = false;
 	a->shots = 0;
 	a->kick = 0.0f;
-	hs_tune(a->custom ? HS_CEL1 : HS_CEL1 + a->level);
+	hs_tune(a->custom ? HS_CEL1 : HS_CEL1 + a->level % 3);
 }
 
 static void play(struct app *a)
@@ -305,7 +305,7 @@ static void paint_map(struct app *a)
 	for (int i = 0; i < m->n; i++) {
 		const struct cl_sector *s = &m->s[i];
 		for (int k = 0; k < s->n; k++) {
-			int l = (k + 1) % s->n, b = s->next[k];
+			int l = (k + 1) % s->n, b = s->next[k][0];
 			uint32_t rgb = b < 0 ? 0xe8d8b0u : 0x6a5c44u;
 			if (s->kind == CL_DOOR)
 				rgb = s->key ? cl_key_rgb(s->key) : 0xb07840u;
@@ -1127,6 +1127,7 @@ int main(int argc, char **argv)
 	a.hover = -1;
 	bool edit = false;
 	const char *edit_file = NULL;
+	int go_to = 0;                  /* --level N: begin there */
 	for (int i = 1; i < argc; i++) {
 		char junk;
 		if (!strcmp(argv[i], "--edit")) {
@@ -1143,13 +1144,19 @@ int main(int argc, char **argv)
 		} else if (!strcmp(argv[i], "--threads") && i + 1 < argc) {
 			int n = atoi(argv[++i]);
 			a.threads = LM_CLAMP(n, 1, 8);
+		} else if (!strcmp(argv[i], "--level") && i + 1 < argc && atoi(argv[i + 1]) >= 1 && atoi(argv[i + 1]) <= CL_LEVELS) {
+			go_to = atoi(argv[++i]);
 		} else {
-			fprintf(stderr, "usage: mellagui-cellar [--edit [FILE]] [--size WxH] [--render WxH] [--threads N]\n");
+			fprintf(stderr, "usage: mellagui-cellar [--edit [FILE]] [--level N] [--size WxH] [--render WxH] [--threads N]\n");
 			return 2;
 		}
 	}
 	g_dump = getenv("MELLAGUI_CELLAR_DUMP");
 	conf_load(&a);
+	if (go_to) {
+		a.level = go_to - 1;
+		a.entry = (struct cl_player){ .health = CL_HEALTH, .weapon = CL_W_POPGUN, .corks = CL_CORKS_START };
+	}
 	keys_load(&a);
 	hs_open();
 	/* (level_start takes what the cat carries from a->entry) */

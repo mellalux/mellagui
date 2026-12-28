@@ -1,0 +1,5 @@
+# Scanning (mellagui-scan)
+
+* **The program** (2026-12-25): `client/mellagui-scan.c` (window) and `client/scandoc.[ch]` (scanner list, PNM, turning, the PDF writer: JPEG pages in the paper's size, `/Rotate` for turned ones). SANE's `scanimage` runs as a child (`$MELLAGUI_SCANIMAGE`): `--formatted-device-list` in the background (network scanners take seconds; one scanner found by escl and airscan is listed once, airscan kept), a scan is `-d DEV --mode Color|Gray --resolution N --format=pnm -p -o FILE` with the progress from stderr, Esc sends SIGINT to that child. Pages are kept as JPEG (quality 90) in memory. Save: a card with the folder list (`wlpicker`); an empty name field means `Scan DATE TIME.pdf`; `.jpg` writes one file a page; an existing file needs Save twice. Settings in `~/.config/mellagui/scan.conf`. Launcher: *Scanner* (`[scanner]` icon).
+* **Tests**: `--selftest`, `TestScan` with `tests/fake_scanimage.py` (the harness sets `MELLAGUI_SCANIMAGE=false`).
+* **Not tried**: a real scan (only the real scanner list: a network scanner). No document feeder, no scan area (the whole glass), no OCR, no Help card.

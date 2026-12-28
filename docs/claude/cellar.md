@@ -1,0 +1,146 @@
+# Tom's Cellar (mellagui-cellar)
+
+A first person game of its own: a cellar where Tom the cat fights mechanical mice. Sector engine (the user chose it over a grid raycaster and the
+Blocks voxels, 2026-12-23). App id `mellagui.cellar`, launcher entry `Tom's Cellar = [mouse] mellagui-cellar` (icon `icon-mouse`).
+
+Stages, each playable: **1 engine and walking one level (done)**; **2 doors, lifts, keys (done)**; 3 one weapon and one enemy (done); 4 more weapons, enemies, items, HUD (done);
+5 levels, music, difficulty (done); 6 optional level editor (done).
+
+## Stage 1: the engine
+
+* `client/cellar.[ch]`: the map (sectors = simple polygons with floor, ceiling, light, textures; an edge two sectors share is a portal, found by
+  `map_build`), the built-in level (`k_cellar`), the cat's movement (radius 0.28, height 0.9, eyes 0.75, step 0.4, jump about 0.6). No window, no clock.
+  * Authoring: a corner of one sector on the edge of another must be in both point lists; no holes (cut a room round a pillar); no corner at (0, 0).
+    `build/cellar-test` checks all of that.
+* `client/cellarview.[ch]`: a ray a column walked through the portals, floor and ceiling per pixel, textures made in code (mip levels), y-shear for
+  looking up and down, up to 8 threads. 9.8 ms a frame at 960x600 on the dev machine (`--bench`). No sprites yet and no depth buffer kept for them.
+* `client/mellagui-cellar.c`: the window. Mouse look by pointer lock, WASD, Space, Shift, arrows, Tab = map, F3 = fps, Esc = pause, Ctrl+Q.
+  `--size`, `--render`, `--threads`; `$MELLAGUI_CELLAR_DUMP` for the tests.
+* Tests: `build/cellar-test` (also `--shot FILE.ppm WxH [x= y= yaw= pitch=]`, `--bench WxH [N]`), `TestCellar`.
+* Never tried: a real mouse (sensitivity 0.0025 rad/px is taken from Blocks), a real screen, the feel of the speeds and the jump.
+
+## Stage 2: doors, a lift, keys
+
+* A game keeps a COPY of `cl_map_cellar()`; doors (ceiling on the floor until opened, shut again after 4 s, never on the cat), the lift (goes after the
+  cat has stood on it 0.7 s, comes down 5 s after it is left at the top) and the keys are state in it: `cl_world_step`, `cl_use` (key E).
+* The way through the level: wine door (no key) -> the red door there is locked; coal door needs the brass key -> crawl hole, boiler room, lift,
+  ledge: brass key -> coal heap: red key -> red door -> the exit sector (`CL_EXIT`, "Out of the cellar" card). `check_way_out` plays it.
+* Keys are the first sprites: `cellarview.c` remembers per column what is open at which depth (`struct clip`) and `key_draw` clips to it. Enemies of
+  stage 3 can use the same.
+* No sounds yet.
+
+## Stage 3: the popgun and the wind-up mice
+
+* The gun: corks from a popgun in Tom's paws (left button or Ctrl, held = again; `CL_RELOAD` 0.45 s, no ammunition count yet). A cork flies (16 m/s);
+  a mouse within about 7 degrees of the middle of the view is aimed at, up and down too (`cl_fire`).
+* The mice: 10 of them (`cl_map_cellar`), `CL_MOUSE_HP` 3 corks, bite `CL_BITE` 8 of 100 health after rearing up 0.4 s. They stand until they see
+  the cat (8 m) or are hit, then come; out of sight they head through the sectors to the cat's (`way_to`), give up after 6 s or at a shut door.
+  They do not use the lift; a door does not shut on one. Health 0: the "Tom is down" card, "Again".
+* `cl_sees` / `trace`: a straight line through the portals, used for the mice's sight, the aim and the corks.
+* `client/cellarart.[ch]`: the mouse pictures (front, side, back, biting, broken; painted by code at start) and the gun drawn over the picture.
+  The fore paws are round-ended "limbs" run together and painted per pixel with shading, fur, tabby rings, cream toes and hooked claws
+  (`fur_paint` / `paw` in cellarart.c).
+  `cellarview.c` `things_draw` draws keys, mice and corks far to near, clipped per column.
+* `build/cellar-test`: `check_fight`; `--shot` also takes `gun`, `mouse=N,x,y`, `bite=N`, `broken=N`. The door tests run with `mice = 0`.
+* 5.8 ms a frame at 960x600 (`--bench`, 4 threads).
+* Never tried: how hard the fight is for a person (speeds, damage, the mice's number and places are guesses), shooting with a real mouse.
+
+## Stage 4: weapons, enemies, things, the panel
+
+Replaces the "mice" of stage 3 by "foes" (`struct cl_foe`, `cl_foe_kinds`), corks by "shots" (`struct cl_shot`: cork, champagne, nut).
+
+* Weapons (`CL_W_*`, keys 1-4, wheel): claws (2 damage, always), popgun (1 cork, 1 damage), laser (instant, 1 damage every 0.2 s, its own battery that refills: no items used), champagne (1 bottle,
+  bursts: up to 8 to everything within 1.7 m it can see, the cat too). Out of ammunition the window takes another weapon.
+* Enemies: mouse (hp 3, bite 8), rat (hp 9, bite 16, slower, bigger), thrower (hp 4, stops 1.3-7 m away and throws a nut, 10 damage, dodgeable).
+  14 in the level. The claws do not report `CL_EV_BROKE`.
+* The ghost (`CL_F_GHOST`): see-through, floats, no bite; while it touches the cat 1 % of the life goes every second (the same at every skill). 6 hp, the weapons take it like the others. One in each built-in level; the editor's Enemy tool has it.
+* Things (`CL_IT_*`, `take`): keys, a fish +10, a bottle of milk +25, corks +12, bottles +3, the laser and the champagne; left lying when there is no use for them.
+* Panel (`paint_hud`, `PANEL_H` 68): health, ammunition, weapon slots, the cat's face (`cl_draw_face`), keys, enemies left. The gun stands on it.
+* `--shot` takes `gun=N`. 487 checks in `build/cellar-test`.
+* Never tried: the balance (all numbers are guesses), the wheel with a real mouse.
+
+## Stage 5: levels, how hard, music
+
+* Three levels (`k_levels` in cellar.c: The Cellar, The Wine Vaults, The Boiler Works), `cl_map_load(m, level, skill)`. Levels 2 and 3 are made of
+  rectangles (`ROOM`): `corners_add` puts the corners of the neighbours into an edge, so rooms need only touch.
+* Carried to the next level (`cl_player_enter`): health (at least half), weapons, ammunition; not the keys. Dying or Restart goes back to how the
+  level was entered.
+* Kitten / Cat / Tiger: damage half / all / half as much again, pace 0.85 / 1 / 1.2, and which enemies are there (`foe_at.from`). Cat is what
+  stage 4 played like.
+* Music and sounds: `client/hopsound.c`, the mixer of Nine Lives, with `HS_CEL1..3` and `HS_C_*` added. M / N switch them.
+* `$XDG_CONFIG_HOME/mellagui/cellar.conf`: skill, music, sounds, the level reached and what was carried into it.
+* `build/cellar-test`: `check_levels`, `check_level_2`, `check_level_3` (each played to the exit, nobody in it); `--shot level=N`. TestCellar sets
+  `MELLAGUI_HOP_PLAYER=none` and its own `XDG_CONFIG_HOME`.
+* Never tried: the tunes and sounds were never listened to; the balance of levels 2 and 3 and of Kitten / Tiger.
+
+## Stage 6: the level editor
+
+* `client/cellaredit.[ch]` (no window): `struct cl_design` (cellar.h: rectangles `cl_room`, things, enemies, the start), the text file
+  (`cellar-level 1`, lines `start` / `room` / `item` / `foe`; every value range checked), `ce_check` (can it be played and finished).
+  `cl_map_design` in cellar.c makes the map from it.
+* `client/cellaredit_ui.[ch]`: the editor in the game's window (card button "Editor", or `--edit [FILE]`). All buttons are on the "Tools" card: a
+  floating card (its own window where there are card windows, else drawn in the window; not modal, carried by its title, Tab hides it) with icon
+  buttons (`cl_editor_icon` in cellarart.c): Select / Room / Door / Lift / Stairs / Thing / Enemy / Start / Erase (Lift: a lift 1.2 m up from the
+  floor beside it; Stairs: drag from the bottom to the top, `ce_stairs` in cellaredit.c makes the step rooms); New / Prev / Next / Save / Undo / Redo / Play /
+  Back; under them what the tool offers (things, enemies with the game's pictures) or the selected room's floor, height, light, style, kind, key,
+  lift top. Button words are dark or white by the fill (the theme's accent can be light); the game's cards do the same.
+  Grid 0.5 m, rooms may touch but not overlap. Saved by itself on Play, Back, another level and quitting; a file that cannot be read is never
+  written over. Own levels: `$XDG_DATA_HOME/mellagui/cellar/level-N.lvl`.
+* A level of one's own moves no campaign progress; its card has "Editor" and "Restart".
+* Door started on a slanted wall (`ce_slant_door`): from that wall straight across to the next one, any slant, as wide as dragged (1.5 m for a
+  click); else a rectangle. Corners off the grid: `corners_add` and the overlap check measure distance from the line, the file has %.9g.
+* The space is 0.5 .. `CE_FAR` (120 m); a level opened is moved to its middle (`ce_centre`); beyond the edge the plan is red. Zoom: wheel, + - 0
+  and the card's buttons.
+* Tests: `check_editor` in `build/cellar-test`, `TestCellar.test_the_editor_keeps_and_plays_a_level`.
+* Rooms are polygons (`cl_room`: up to 12 corners): drag a corner or a wall, right click a wall for a new corner or a corner to remove it, Shift drags
+  the corners other rooms have at the same spot along. File: `room` for a rectangle, `poly ... n x y ...` for any other; `name NAME`.
+* Name... and Delete level (pressed twice) are in the panel when no room is chosen; Ctrl+Y / Ctrl+Shift+Z do again.
+* Not done: renaming by the file name (levels stay level-N.lvl). Never tried: a real mouse on the corners.
+
+## Keys and the mouse (cellarkeys.[ch])
+
+The card "Controls" (button on the start / pause card, or F1): two keys per action, click a place and press the new key (Esc: never mind; Delete on the
+chosen place: none). A key already in use is taken from its old action. Esc, F1, F3 and Ctrl+Q stay fixed; so does the editor's keyboard. Also the
+mouse's speed (1..30, 10 as before) and inverted up/down. Kept in `$XDG_CONFIG_HOME/mellagui/cellar-keys.conf`, apart from cellar.conf. The start card's
+help text names the chosen keys. Keys are evdev codes, so the place on the keyboard, not the letter of the layout; the names shown are US.
+
+## The third person view
+
+V (act `view`, on the Controls card) switches; kept as `third` in cellar-keys.conf. `cl_chase` (cellar.c) puts the camera up to 2.1 m behind the cat,
+pulled in by walls, doors, steps and ceilings; under 0.7 m the view is first person. Tom from behind is `cl_cat_art` (cellarart.c), drawn by cellarview
+as one more thing (`cl_camera.me`). His arms are painted before his back, so they are in front of him and no claws show; the tail hangs down. Shots and aiming still start at the cat's eyes. Never tried: a long game in this view.
+
+## Storeys (the yard and the houses), stage 1: the engine
+An edge may lead to up to `CL_OVER` sectors one over another (`next[edge][q]`, -1 ends). `cl_sector_z(x, y, z)` picks the sector by height (`cl_sector_at` is only for
+one-storey places). The renderer (`look`) recurses into every opening; sprites are hidden by a depth buffer. A balcony is an upper sector open to the yard, a window a thin
+sector with a raised floor and a lowered ceiling. Items and enemies have `z` (0 in all levels so far). Stage 2 (done): level 4 "The Yard" (`k_yard`, all rectangles; a house wall is a sector that exists only over the roof, a window / door /
+balcony adds a storey to it), sky (`CL_TEX_SKY` ceiling: daylight does not dim, a solid wall is 2.4 m with sky over it), `--level N`. Stage 3 (done): the editor's storeys (`CE_STOREYS`, PgUp / PgDn, `ce_on_storey` / `ce_room_on` / `ce_room_z`), rooms may lie over each other; tools Yard, House
+(`ce_house`), Window and Door on a house wall (`ce_opening`), Balcony (`ce_balcony`), Stairs inside a house (`ce_house_stairs`); `cut` takes a rectangle out of
+rectangular rooms. Item and enemy lines of the level file may end with their height. Doors slide apart to the sides (renderer only: the game still opens them by
+`ceil`). Start is on the ground storey only.
+
+The three cellar levels also end above ground (`surface` in `cellar.c`, added when a level is loaded): the old way out leads up eight steps to a 14 m yard with a shed
+(logs / plaster / brick), a fish and corks or milk, mice, a thrower, a ghost (Cat and up), a rat (Tiger), and a gate that is the way out. The tests climb out (`climb_out`).
+
+Depth and size: the editor's storeys are `CE_LOW` (-3, Cellar 3 at -9 m) .. `CE_HIGH` (5 = the roof), a house has up to `CE_HOUSE` (5) floors and leaves what is under
+the ground alone; stairs from a cellar into a yard are an open hatch. The plan is `CE_FAR` 250 m, the sky 24 m (`CL_SKY_MIN` keeps the 14 m yards of older level files).
+
+Level 5, The Tall House (`tower` in `cellar.c`): five floors, the cat starts on the top one (`start_z`); a middle wall with one door per floor and the flights by
+turns on its two sides; the gate's brass key lies on the third floor.
+Each floor is a hall and four rooms with furniture (`furnish`, `room_of`): blocks cut out of the room's rectangle, their sides in `cl_sector.skin`.
+
+Level 6, The Village (`village` in `cellar.c`): open land (`CL_TEX_OPEN`: no wall, the ground goes on to the drawn forest and mountains), a river with a bridge and a
+lake (`CL_TEX_WATER`, nobody swims), a barn, a two floor house and a mill. A building's door (`CL_KEY_CLEAR + g`) opens when the enemies of the group before are
+gone (`cl_left`), and the way out counts only when none of any group is left.
+
+Now four levels: 1 The Cellar (the three cellars in a row, `shifted`, then up into a house; `cl_map.parts` - on the way into the next one the keys are dropped and
+the doors behind stay unlocked), 2 The Yard, 3 The Tall House, 4 The Village. No yard after a cellar, no fences. Pitched roofs are stepped rooms (`roof`), the
+village's buildings have cellars, and `cl_map.deco` are trees (the trunk stops whoever walks) and bushes. Older numbers above (levels 1-6) are of before.
+
+Roofs are now sloping floors (`cl_sector.slope`, `eave_y`, `sloped` in `cellarview.c`), not steps. Windows are 0.5 .. 2.0 m and nobody gets through a sill
+(`CL_TEX_SILL`). Furniture has legs (`piece.under`: a second sector below the top), rugs, and candles, jugs and pot plants (`cl_deco`).
+
+The automatic (`CL_W_AUTO`, key 5, `CL_IT_AUTO`): about ten corks a second from the popgun's supply while the trigger is held, straying a little; one lies in every level.
+The minigun (`CL_W_MINI`, key 6, `CL_IT_MINI`): a shot every other step from the same corks (up to 300); its six barrels turn with the shots. One in every level.
+After the last level of the game come one's own (`level-1.lvl`, `level-2.lvl` ... in one's folder, those that pass `ce_check`), with what the cat carries; `own = N` in cellar.conf is where one is. A level played from the editor offers the next one too. Every card has the Editor button.
+Helpers (`cl_pals`, `struct cl_pal`): two computer cats, Smoke and Pepper, keep by Tom and fight enemies that are awake and within 9 m of him (claws, a cork every 1.3 s); nothing hurts them; H switches them (`helpers` in cellar.conf). A level loaded by the engine has none; the game adds them.

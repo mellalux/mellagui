@@ -1233,6 +1233,21 @@ void ced_release(struct ced *e)
 		snprintf(e->msg, sizeof e->msg, "%d steps, up to %.1f.", n, (double)e->d.room[e->sel].floor);
 		return;
 	}
+	if (drag == D_NEW && (e->tool == T_ROOM || e->tool == T_DOOR || e->tool == T_LIFT)) {       /* inside a house: cut into it */
+		const char *why = NULL;
+		struct cl_design before = e->d;
+		int made = ce_inside(&e->d, fminf(e->ax, e->bx), fminf(e->ay, e->by), fmaxf(e->ax, e->bx), fmaxf(e->ay, e->by), e->storey,
+		                     e->tool == T_ROOM ? CL_PLAIN : e->tool == T_DOOR ? CL_DOOR : CL_LIFT, &why);
+		if (made >= 0) {
+			undo_push(e, &before);
+			e->sel = made;
+			return;
+		}
+		if (made == -1) {
+			snprintf(e->msg, sizeof e->msg, "%s", why);
+			return;
+		}
+	}
 	if (drag == D_NEW && e->tool == T_DOOR) {
 		struct cl_room r;
 		const char *why = NULL;

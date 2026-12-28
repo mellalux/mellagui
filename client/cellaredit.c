@@ -612,6 +612,91 @@ int ce_house_stairs(struct cl_design *d, float ax, float ay, float bx, float by,
 	return steps;
 }
 
+/* the floor of a house (or of any room) at (x, y) on a storey: a plain rectangle with a ceiling */
+static int floor_at_storey(const struct cl_design *d, float x, float y, int storey)
+{
+	float base = CL_STOREY * (float)storey;
+	for (int i = 0; i < d->rooms; i++) {
+		const struct cl_room *r = &d->room[i];
+		if (is_rect(r) && r->kind == CL_PLAIN && !outdoors(r) && fabsf(r->floor - base) < 0.05f && r->height >= 2.0f && ceiling_of(r) < CL_SKY_MIN &&
+		    x > r->x[0] && x < r->x[1] && y > r->y[0] && y < r->y[2])
+			return i;
+	}
+	return -1;
+}
+
+static bool within_floor(const struct cl_design *d, float x0, float y0, float x1, float y1, int storey)
+{
+	const float at[5][2] = { { x0 + 0.02f, y0 + 0.02f }, { x1 - 0.02f, y0 + 0.02f }, { x0 + 0.02f, y1 - 0.02f }, { x1 - 0.02f, y1 - 0.02f },
+	                         { (x0 + x1) * 0.5f, (y0 + y1) * 0.5f } };
+	for (int k = 0; k < 5; k++)
+		if (floor_at_storey(d, at[k][0], at[k][1], storey) < 0)
+			return false;
+	return true;
+}
+
+/* A room, a door or a lift drawn inside a house: it is cut out of the floor there. A thin door drawn across is a wall with a door in it.
+ * The new room's index; -1: cannot (*why); -2: not inside one, the caller draws it as usual. */
+int ce_inside(struct cl_design *d, float x0, float y0, float x1, float y1, int storey, int kind, const char **why)
+{
+	if (!within_floor(d, x0, y0, x1, y1, storey))
+		return -2;
+	const struct cl_room floor = d->room[floor_at_storey(d, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f, storey)];
+	int lo = storey, hi = storey;
+	if (kind == CL_LIFT) {
+		while (within_floor(d, x0, y0, x1, y1, lo - 1))
+			lo--;
+		while (within_floor(d, x0, y0, x1, y1, hi + 1))
+			hi++;
+		if (lo == hi) {
+			*why = "A lift goes in a house with two floors or more.";
+			return -1;
+		}
+		if (x1 - x0 < 1.5f - 0.01f || y1 - y0 < 1.5f - 0.01f) {
+			*why = "A lift is at least 1.5 m each way.";
+			return -1;
+		}
+	}
+	struct cl_design *was = malloc(sizeof *was);
+	if (!was) {
+		*why = "Out of memory.";
+		return -1;
+	}
+	*was = *d;
+	int found, made = -1;
+	float from = CL_STOREY * (float)lo;
+	if (cut(d, x0, y0, x1, y1, from + 0.05f, CL_STOREY * (float)hi + 2.5f, NULL, &found, why)) {
+		struct cl_room r = { .floor = from, .height = floor.height, .light = floor.light, .style = floor.style, .kind = kind };
+		float a = x0, b = y0, c = x1, e = y1;
+		bool across_x = x1 - x0 > y1 - y0;
+		float thick = across_x ? y1 - y0 : x1 - x0, len = across_x ? x1 - x0 : y1 - y0;
+		if (kind == CL_DOOR) {
+			r.height = 2.2f;
+			if (thick <= 0.51f && len > 2.1f) {     /* (the rest of the strip stays solid: a wall) */
+				float mid = (across_x ? x0 + x1 : y0 + y1) * 0.5f;
+				if (across_x)
+					a = mid - 0.75f, c = mid + 0.75f;
+				else
+					b = mid - 0.75f, e = mid + 0.75f;
+			}
+		} else if (kind == CL_LIFT) {
+			r.height = 2.4f;
+			r.top = CL_STOREY * (float)hi;
+			r.style = CL_ST_METAL;
+		}
+		ce_rect(&r, a, b, c, e);
+		if (d->rooms >= CL_SECTORS || ce_overlaps(d, &r, -1)) {
+			*why = d->rooms >= CL_SECTORS ? "No more rooms." : "Something is in the way there.";
+			*d = *was;
+		} else {
+			made = d->rooms;
+			d->room[d->rooms++] = r;
+		}
+	}
+	free(was);
+	return made;
+}
+
 void ce_room_delete(struct cl_design *d, int i)
 {
 	if (i < 0 || i >= d->rooms)
@@ -845,7 +930,7 @@ const char *ce_check(const struct cl_design *d, int *room)
 	}
 	*room = -1;
 	if (!exits)
-		return "There is no way out: make a room an Exit.";
+		return "There is no way out: select a room and set its Kind to Exit.";
 	for (int i = 0; i < d->items; i++)
 		if (ce_room_at(d, d->item[i].x, d->item[i].y) < 0)
 			return "A thing lies outside the rooms.";
@@ -881,7 +966,7 @@ const char *ce_check(const struct cl_design *d, int *room)
 				if (b < 0 || seen[b])
 					continue;
 				const struct cl_sector *s = &m->s[a], *o = &m->s[b];
-				if (o->kind == CL_DOOR && o->key && !(keys & 1u << o->key))
+				if (o->kind == CL_DOOR && o->key && o->key != CL_KEY_LIFT && !(keys & 1u << o->key))
 					continue;
 				int l = (k + 1) % s->n;
 				float sf = s->kind == CL_LIFT ? s->high : s->floor, of = o->kind == CL_LIFT ? o->low : o->floor;
@@ -890,7 +975,12 @@ const char *ce_check(const struct cl_design *d, int *room)
 					continue;
 				/* a lift: from either of its heights */
 				bool step = of <= sf + CL_STEP || (s->kind == CL_LIFT && o->floor <= s->low + CL_STEP);
-				if (step && fminf(sc, oc) - fmaxf(s->kind == CL_LIFT ? s->low : sf, of) >= CL_HEIGHT) {
+				bool fits = step && fminf(sc, oc) - fmaxf(s->kind == CL_LIFT ? s->low : sf, of) >= CL_HEIGHT;
+				/* a cabin with stops comes to every floor from its lowest to its highest */
+				const struct cl_sector *cab = s->stop > 0.0f ? s : o->stop > 0.0f ? o : NULL, *by = cab == s ? o : s;
+				if (cab)
+					fits = by->floor > cab->low - CL_STEP && by->floor < cab->high + CL_STEP;
+				if (fits) {
 					seen[b] = true;
 					more = true;
 					out |= o->kind == CL_EXIT;
@@ -899,5 +989,15 @@ const char *ce_check(const struct cl_design *d, int *room)
 	}
 	free(m);
 	out |= d->room[start].kind == CL_EXIT;
-	return out ? NULL : "Tom cannot get to the way out (a step too high, a gap, or a missing key).";
+	if (out)
+		return NULL;
+	for (int i = 0; i < d->rooms; i++) {            /* a lock with no key to be had is the usual reason */
+		const struct cl_room *r = &d->room[i];
+		if (r->kind != CL_DOOR || !r->key || (keys & 1u << r->key))
+			continue;
+		*room = i;
+		return r->key == CL_KEY_BRASS ? "No way to the Exit: no brass key for this door. Add one (Thing), or set Key to none."
+		                              : "No way to the Exit: no red key for this door. Add one (Thing), or set Key to none.";
+	}
+	return "Tom cannot get to the Exit (a step too high, a gap, or a wall in between).";
 }

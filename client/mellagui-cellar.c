@@ -923,6 +923,8 @@ static const char *const HP_EDITOR[] = {
 	"# Your own levels",
 	"F4, or the pencil button, opens the level editor. Draw rooms on the plan, put in doors, lifts, stairs, things and enemies, and set where Tom starts.",
 	"- Tools: Select, Room, Door, Lift, Stairs, Thing, Enemy, Start, Erase, Yard, House, Window, Balcony.",
+	"- Inside a house: Room, Door and Lift are cut into the floor there. A thin door drawn across a room is a wall with a door.",
+	"- A way out: choose a room and set its kind to Exit. A locked door needs its key somewhere.",
 	"- Drag to draw. Choose a room to change its floor, height, light, style, kind, key and how its door opens.",
 	"- PgUp and PgDn change the storey; the wheel zooms.",
 	"- Play tries the level; the Exit room is the way out.",

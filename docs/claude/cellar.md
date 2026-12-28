@@ -205,3 +205,9 @@ free edge, `leaves_find`); it is solid. A cat in the leaf's quarter circle while
 waits for that up to `DOOR_WAITS`; while the cat is in it the door does not shut. Flights in the buildings are not solid blocks: under a step
 high enough for the cat (the flight itself is two rises thick, `STEP_THICK`) there is a room of its own (`under()`; not the house flight of the first level, which has rock on both sides).
 
+## Inside a house, in the editor
+
+Room, Door and Lift drawn inside a house (or any plain rectangle) are cut out of its floor (`ce_inside`). A thin door drawn across a room (0.5 m,
+longer than 2.1 m) is a wall with a 1.5 m door. A lift there takes all the storeys above and below; a lift whose Top is whole storeys above its
+floor is a cabin (`cabin_lift`, `cabin_make`): walls round it, a door on each floor on its most open side. `ce_check` names a lock that has no key.
+

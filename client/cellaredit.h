@@ -47,6 +47,8 @@ int ce_opening(struct cl_design *d, float x, float y, int storey, bool door, con
 /* a balcony with its rail on a storey over the yard: under it one still walks */
 bool ce_balcony(struct cl_design *d, float x0, float y0, float x1, float y1, int storey, const char **why);
 /* stairs inside a house from a storey to the next, rising from (ax, ay) towards (bx, by): the number of steps, 0 with *why */
+/* a room, a door or a lift inside a house (cut into its floor): its index, -1 cannot (*why), -2 not inside one */
+int ce_inside(struct cl_design *d, float x0, float y0, float x1, float y1, int storey, int kind, const char **why);
 int ce_house_stairs(struct cl_design *d, float ax, float ay, float bx, float by, int storey, const char **why);
 /* would room `r` lie on another one (not `but`)? */
 bool ce_overlaps(const struct cl_design *d, const struct cl_room *r, int but);

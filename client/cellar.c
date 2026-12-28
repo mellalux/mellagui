@@ -751,6 +751,7 @@ struct piece {
 static struct cl_map g_props;           /* where the builders put what is not a room: trees, candles, jugs */
 
 #define PIECES 20
+#define CABIN 2.4f              /* the height of a lift's cabin */
 #define FLIGHT_STEPS 16         /* a storey of 3 m: steps low enough for a cat */
 #define STEP_DEEP 0.25f
 #define STEP_RISE 0.1875f
@@ -1485,7 +1486,6 @@ static const struct {
 	{ 3, 50.2f, 12.3f, 51.7f, 13.6f, 50.0f, 51.7f, -3.0f, 3.0f },      /* the mill */
 	{ 3, 26.2f, 12.3f, 27.7f, 13.6f, 26.0f, 27.7f, 0.0f, 3.0f },       /* the village house */
 };
-#define CABIN 2.4f
 #define LIFT_DOOR 0.2f          /* the thickness of the wall its doors are in */
 
 /* what lay where a wall now stands is moved off it */
@@ -1723,6 +1723,46 @@ static void trunks(const struct cl_map *m, float *x, float *y, float z, float r)
 	}
 }
 
+/* A lift that goes a whole number of storeys is a cabin: walls round it, and a door at every floor on its most open side. */
+static bool cabin_lift(const struct cl_room *r)
+{
+	float span = r->top - r->floor;
+	return r->kind == CL_LIFT && r->n == 4 && span > CL_STOREY - 0.05f && fabsf(remainderf(span, CL_STOREY)) < 0.05f;
+}
+
+static void cabin_make(struct spec *sp, int *n, int at, const struct cl_design *d, const struct cl_room *r, const int *t)
+{
+	float x0 = fminf(r->x[0], r->x[2]), x1 = fmaxf(r->x[0], r->x[2]), y0 = fminf(r->y[0], r->y[2]), y1 = fmaxf(r->y[0], r->y[2]);
+	int side = 3, most = -1;
+	for (int k = 3; k >= 0; k--) {          /* west, east, north, south */
+		float x = k == 0 ? x0 - 0.15f : k == 1 ? x1 + 0.15f : (x0 + x1) * 0.5f, y = k == 2 ? y0 - 0.15f : k == 3 ? y1 + 0.15f : (y0 + y1) * 0.5f;
+		int open = 0;
+		for (int i = 0; i < d->rooms; i++) {
+			const struct cl_room *o = &d->room[i];
+			if (o->kind == CL_PLAIN && o->floor >= r->floor - 0.05f && o->floor <= r->top + 0.05f && o->floor + o->height < CL_SKY_MIN && o->n == 4 &&
+			    x > fminf(o->x[0], o->x[2]) && x < fmaxf(o->x[0], o->x[2]) && y > fminf(o->y[0], o->y[2]) && y < fmaxf(o->y[0], o->y[2]))
+				open++;
+		}
+		if (open > most)
+			most = open, side = k;
+	}
+	const float in = 0.2f;
+	float cx0 = x0 + in, cy0 = y0 + in, cx1 = x1 - in, cy1 = y1 - in;
+	int m = 0;
+	box(&sp[at], &m, cx0, cy0, cx1, cy1, r->floor, r->floor + CABIN, 1.0f, CL_TEX_METAL, CL_TEX_METAL, CL_TEX_METAL);
+	sp[at].kind = CL_LIFT;
+	sp[at].top = r->top;
+	sp[at].key = (int)lroundf(CL_STOREY * 100.0f);
+	for (float z = r->floor; z <= r->top + 0.1f; z += CL_STOREY) {
+		box(sp, n, side == 0 ? x0 : side == 1 ? cx1 : cx0, side == 2 ? y0 : side == 3 ? cy1 : cy0, side == 0 ? cx0 : side == 1 ? x1 : cx1,
+		    side == 2 ? cy0 : side == 3 ? y1 : cy1, z, z + 2.2f, 0.9f, t[0], CL_TEX_METAL, CL_TEX_METAL);
+		if (*n <= CL_SECTORS) {
+			sp[*n - 1].kind = CL_DOOR;
+			sp[*n - 1].key = CL_KEY_LIFT;
+		}
+	}
+}
+
 void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 {
 	static const int style[CL_ST_N][3] = {          /* wall, floor, ceiling */
@@ -1749,6 +1789,9 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 			sp[i].pt[k][1] = r->y[k];
 		}
 	}
+	for (int i = 0, rooms = n; i < rooms; i++)
+		if (cabin_lift(&d->room[i]))
+			cabin_make(sp, &n, i, d, &d->room[i], style[d->room[i].style >= 0 && d->room[i].style < CL_ST_N ? d->room[i].style : 0]);
 	map_begin(m, sp, n, 0, skill, d->start_x, d->start_y, d->start_yaw);
 	map_fill(m, d->item, d->items, d->foe, d->foes);
 }

@@ -1473,6 +1473,54 @@ static void check_yard(void)
 	CHECK(p.won, "not out: %.2f %.2f", p.x, p.y);
 }
 
+/* a lift inside a house: cut into its floors, a cabin with a door on each */
+static void test_house_lift(void)
+{
+	static struct cl_design d;
+	static struct cl_map w;
+	const char *why = "";
+	int room = 0;
+	memset(&d, 0, sizeof d);
+	d.rooms = 1;
+	d.room[0] = (struct cl_room){ .height = CL_SKY_H, .light = 1, .style = CL_ST_GARDEN };
+	ce_rect(&d.room[0], 2, 2, 24, 22);
+	d.start_x = 11, d.start_y = 18, d.start_yaw = -(float)M_PI / 2;
+	CHECK(ce_house(&d, 6, 6, 16, 14, 2, CL_ST_HOUSE, &why), "no house: %s", why);
+	CHECK(ce_inside(&d, 18, 8, 20, 10, 0, CL_LIFT, &why) == -2, "out of doors is not inside");
+	int lift = ce_inside(&d, 13.7f, 6.3f, 15.7f, 8.3f, 0, CL_LIFT, &why);
+	CHECK(lift >= 0 && d.room[lift].top == 3.0f, "no lift: %d %s", lift, why);
+	int up = ce_inside(&d, 6.3f, 6.3f, 9, 9, 1, CL_PLAIN, &why);
+	CHECK(up >= 0, "no room in the house: %s", why);
+	if (lift < 0 || up < 0)
+		return;
+	d.room[up].kind = CL_EXIT;
+	CHECK(!ce_check(&d, &room), "the lift level: %s (room %d)", ce_check(&d, &room), room);
+	int wall = ce_inside(&d, 6.3f, 10, 15.7f, 10.5f, 0, CL_DOOR, &why);
+	CHECK(wall >= 0 && fabsf(d.room[wall].x[1] - d.room[wall].x[0] - 1.5f) < 0.01f, "no wall with a door: %s", why);
+	if (wall < 0)
+		return;
+	d.room[wall].key = CL_KEY_RED;
+	const char *said = ce_check(&d, &room);
+	CHECK(said && strstr(said, "red key") && room == wall, "the lock is not named: %s", said ? said : "ready");
+	d.room[wall].key = CL_KEY_NONE;
+	cl_map_design(&w, &d, CL_CAT);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	CHECK(walk_use(&w, &p, 11, 12, 8) && walk_use(&w, &p, 11, 7.3f, 8), "stuck on the way: %.2f %.2f %.2f", p.x, p.y, p.z);
+	walk_use(&w, &p, 14.7f, 9.4f, 8);                                /* (its doors are on the south side) */
+	walk_use(&w, &p, 14.7f, 7.3f, 8);
+	CHECK(fabsf(p.x - 14.7f) < 0.3f && fabsf(p.y - 7.3f) < 0.3f, "not into the cabin: %.2f %.2f %.2f", p.x, p.y, p.z);
+	int bottom = 0, top = 0, now = 0;
+	CHECK(cl_lift_floors(&w, &p, &bottom, &top, &now) && bottom == 1 && top == 2, "the cabin's buttons: %d .. %d", bottom, top);
+	cl_lift_to(&w, &p, 2);                                          /* (under way already, if E has started it) */
+	wait_s(&w, &p, 8.0f);
+	CHECK(fabsf(p.z - 3.0f) < 0.1f, "the lift did not take Tom up: %.2f", p.z);
+	walk_use(&w, &p, 14.7f, 9.4f, 8);
+	walk_use(&w, &p, 11, 9.4f, 8);
+	walk_use(&w, &p, 7.5f, 7.5f, 8);
+	CHECK(p.won, "not out: %.2f %.2f %.2f", p.x, p.y, p.z);
+}
+
 int main(int argc, char **argv)
 {
 	const struct cl_map *m = cl_map_cellar();
@@ -1591,6 +1639,7 @@ int main(int argc, char **argv)
 	check_village();
 	check_deep();
 	check_upstairs();
+	test_house_lift();
 	printf("cellar-test: %s, %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

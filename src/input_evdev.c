@@ -53,6 +53,7 @@ struct device {
     unsigned classes;
     bool grabbed;
     bool has_leds;          /* EV_LED with LED_CAPSL / LED_NUML: the lock lamps are driven from in->locked */
+    uint8_t held[KEY_MAX / 8 + 1];  /* keys this device pressed and has not let go: released for it when it goes away */
     /* relative accumulation */
     double rel_x, rel_y;
     int wheel, hwheel;
@@ -100,6 +101,7 @@ struct lm_input {
 };
 
 static void device_close(struct device *d);
+static void device_release_keys(struct device *d);
 
 /* Light the Caps / Num Lock lamps of every keyboard that has them (the kernel does not do it for a grabbed device,
  * and with the console in K_OFF the VT layer does not either). Best effort: a read-only node just stays dark. */
@@ -472,6 +474,12 @@ static void device_event(struct device *d, const struct input_event *e)
         if (e->code < BTN_MISC) {
             if (!(d->classes & DEV_KEYBOARD) || e->value == 2)
                 break;
+            if (e->code <= KEY_MAX) {
+                if (e->value)
+                    d->held[e->code / 8] |= (uint8_t)(1u << (e->code % 8));
+                else
+                    d->held[e->code / 8] &= (uint8_t)~(1u << (e->code % 8));
+            }
             handle_key(in, e->code, e->value != 0, lm_now_msec32());
         } else if (e->code >= BTN_MOUSE && e->code < BTN_JOYSTICK) {
             if (e->value == 2)
@@ -550,6 +558,7 @@ static void device_fd_cb(int fd, uint32_t events, void *data)
 
     if (events & (EPOLLERR | EPOLLHUP)) {
         lm_info("input: %s went away", d->path);
+        device_release_keys(d);
         device_close(d);
         return;
     }
@@ -560,11 +569,13 @@ static void device_fd_cb(int fd, uint32_t events, void *data)
                 continue;
             if (errno != EAGAIN) {
                 lm_info("input: read error on %s: %s", d->path, strerror(errno));
+                device_release_keys(d);
                 device_close(d);
             }
             return;
         }
         if (n == 0) {
+            device_release_keys(d);
             device_close(d);
             return;
         }
@@ -581,12 +592,25 @@ static void device_fd_cb(int fd, uint32_t events, void *data)
 
 /* ---- device management -------------------------------------------------------------- */
 
+/* A device that is gone sends no releases any more (an unplugged keyboard, a KVM switched away with a key down): without
+ * them a modifier would stay down for good and the lock screen would ignore every key. */
+static void device_release_keys(struct device *d)
+{
+    struct lm_input *in = d->in;
+    for (uint32_t c = 0; c <= KEY_MAX; c++) {
+        if (!(d->held[c / 8] & (1u << (c % 8))))
+            continue;
+        d->held[c / 8] &= (uint8_t)~(1u << (c % 8));
+        in->tap_ok = false;             /* not a tap: sticky keys must not latch it */
+        handle_key(in, c, false, lm_now_msec32());
+    }
+}
+
 static void device_close(struct device *d)
 {
     struct lm_input *in = d->in;
     if (d->classes & DEV_KEYBOARD) {
         in->n_keyboards--;
-        /* release keys that were down so nothing sticks */
     }
     if (d->source)
         lm_source_remove(d->source);

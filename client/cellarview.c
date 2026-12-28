@@ -236,6 +236,13 @@ static void textures_make(void)
 
 /* ---- the picture ----------------------------------------------------------------------------------------------------- */
 
+/* an open hinged door: from its hinge (x, y) to its free edge (x + ex, y + ey) */
+struct leaf {
+	const struct cl_sector *door;
+	float x, y, ex, ey, light, fog;
+};
+#define LEAVES 64
+
 struct frame {
 	const struct cl_map *m;
 	float x, y, z, fx, fy, focal, horizon;
@@ -243,6 +250,8 @@ struct frame {
 	uint32_t *dst;
 	int w, h, stride, threads;
 	float *depth;                   /* how far each pixel is, or NULL: nothing stands anywhere */
+	const struct leaf *leaf;        /* the hinged doors that stand open */
+	int leaves;
 };
 
 /* the texture at (u, v) metres, `step` = metres between two pixels there, lit for a distance */
@@ -420,6 +429,34 @@ static bool looks_in(const struct frame *f, const struct cl_sector *w)
 static float top_of(const struct cl_sector *s) { return s->kind == CL_DOOR ? s->high : s->ceil; }
 
 /* What column `col` sees of the sector `at` and beyond, in its rows [top, bot). `near`: how far the ray came in. */
+static float door_gap(const struct cl_sector *o)
+{
+	return o->high > o->low ? fmaxf(0.0f, fminf(1.0f, (o->ceil - o->low) / (o->high - o->low))) : 1.0f;
+}
+
+/* A strip of the face of a whole door leaf `len` wide, at `along` it; `base`: the height of its foot. A locked one bears the lock in its
+ * middle, a metre up, and a swinging one a knob by its free edge. */
+static void leaf_face(const struct frame *f, int col, int a, int b, float t, float along, float len, float base, const struct cl_sector *o, float light,
+                      float fog)
+{
+	int panel = o->key == CL_KEY_BRASS ? CL_TEX_DOOR_BRASS : o->key == CL_KEY_RED ? CL_TEX_DOOR_RED : CL_TEX_DOOR;
+	float mid = along - len * 0.5f;
+	if (o->key != CL_KEY_NONE && fabsf(mid) < 0.5f) {
+		int c = row(f->horizon - (base + 1.0f - f->z) * f->focal / t, a, b);
+		upright(f, col, c, b, t, mid + 0.5f, panel, light, base, fog);
+		upright(f, col, a, c, t, along, CL_TEX_DOOR, light, base, fog);
+	} else {
+		upright(f, col, a, b, t, along, CL_TEX_DOOR, light, base, fog);
+	}
+	if (o->how == CL_DOOR_HINGE) {
+		if (along > len - 0.22f && along < len - 0.12f)
+			strip(f, col, a, b, t, base + 0.95f, base + 1.08f, lit(0xe0b848u, 1.0f, t * fog));
+		if (along < 0.22f)                              /* the hinges */
+			for (int i = 0; i < 2; i++)
+				strip(f, col, a, b, t, base + 0.3f + 1.2f * (float)i, base + 0.42f + 1.2f * (float)i, lit(0x30343cu, 1.0f, t * fog));
+	}
+}
+
 static void look(const struct frame *f, int col, float dx, float dy, int at, float near, int top, int bot, int depth)
 {
 	if (top >= bot)
@@ -500,10 +537,35 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		int y = row(f->horizon - (fminf(top_of(o), top_of(s)) - f->z) * p, done, g);
 		int under = row(f->horizon - (fmaxf(floor_at(o, hit), here) - f->z) * p, y, g);
 		upright(f, col, done, y, t, along, o->skin ? o->skin - 1 : o->wall, (house ? house->light : o->light) * contrast, 0, fog);
+		/* how far along the whole of a door (or window) this column is, and how wide that is: not the edge, which may be a part */
+		float wide = hypotf(ex, ey), on = along, knob = along;
+		if (o->kind == CL_DOOR || o->floor_tex == CL_TEX_SILL) {
+			float ox, oy, ux, uy, hx = f->x + dx * best, hy = f->y + dy * best;
+			cl_face(o, s->x[edge], s->y[edge], s->x[l], s->y[l], &ox, &oy, &ux, &uy);
+			wide = fmaxf(1e-6f, hypotf(ux, uy));
+			on = knob = ((hx - ox) * ux + (hy - oy) * uy) / wide;
+			if (cl_hung(o, &ox, &oy, &ux, &uy))     /* (measured from its hinges) */
+				knob = ((hx - ox) * ux + (hy - oy) * uy) / fmaxf(1e-6f, hypotf(ux, uy));
+		}
 		bool shut = false;
-		if (o->kind == CL_DOOR && s->kind != CL_DOOR) {
+		int from = y;                                   /* what is under a risen leaf starts here */
+		if (o->kind == CL_DOOR && s->kind != CL_DOOR && o->how == CL_DOOR_HINGE) {
+			shut = door_gap(o) <= 0.001f;           /* (an open one swings free: leaves()) */
+			if (shut)
+				leaf_face(f, col, y, under, t, knob, wide, o->floor, o, o->light * contrast * 1.2f, fog);
+		} else if (o->kind == CL_DOOR && s->kind != CL_DOOR && o->how == CL_DOOR_RISE) {
+			/* one leaf that goes up into the lintel, iron along its foot and across it */
+			if (door_gap(o) < 0.999f) {
+				from = row(f->horizon - (o->ceil - f->z) * p, y, under);
+				shut = from >= under;
+				float base = o->floor + (o->ceil - o->low), lit_ = o->light * contrast * 1.2f;
+				leaf_face(f, col, y, from, t, on, wide, base, o, lit_, fog);
+				for (int i = 0; i < 3; i++)
+					strip(f, col, y, from, t, base + 0.75f * (float)i, base + 0.75f * (float)i + 0.1f, lit(0x3a3e48u, o->light * contrast, t));
+			}
+		} else if (o->kind == CL_DOOR && s->kind != CL_DOOR) {
 			/* two leaves that slide apart, from the middle to the sides */
-			float len = hypotf(ex, ey), mid = along - len * 0.5f;
+			float len = wide, mid = on - len * 0.5f;
 			float open = o->high > o->low ? (o->ceil - o->low) / (o->high - o->low) : 1.0f;
 			float half = fmaxf(0.0f, fminf(1.0f, open)) * len * 0.5f;
 			shut = fabsf(mid) >= half;
@@ -522,17 +584,17 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 			}
 		}
 		if (!shut)
-			look(f, col, dx, dy, list[i], best, y, under, depth + 1);
-		float len = hypotf(ex, ey), lo = fmaxf(floor_at(o, hit), here), hi = fminf(top_of(o), top_of(s));
+			look(f, col, dx, dy, list[i], best, from, under, depth + 1);
+		float len = wide, lo = fmaxf(floor_at(o, hit), here), hi = fminf(top_of(o), top_of(s));
 		if (o->floor_tex == CL_TEX_SILL && s->floor_tex != CL_TEX_SILL)
-			window_pane(f, col, y, under, t, along, len, lo, hi, o->wall, !looks_in(f, o), o->light * contrast);
+			window_pane(f, col, y, under, t, on, len, lo, hi, o->wall, !looks_in(f, o), o->light * contrast);
 		if (o->kind == CL_DOOR && open && s->kind != CL_DOOR) {     /* the frame of a front door, and a lintel over it */
-			if (along < 0.1f || along > len - 0.1f)
+			if (on < 0.1f || on > len - 0.1f)
 				strip(f, col, y, under, t, lo, hi, lit(0x4a2e1au, o->light * contrast, t));
 			strip(f, col, done, under, t, hi - 0.06f, hi + 0.14f, lit(0x4a2e1au, o->light * contrast, t));
 		}
 		if (o->kind == CL_DOOR && o->key == CL_KEY_LIFT && s->kind != CL_DOOR) {     /* a lift: brass round its doors, a lamp over them */
-			float at = fabsf(along - len * 0.5f);
+			float at = fabsf(on - len * 0.5f);
 			if (at > len * 0.5f - 0.1f)
 				strip(f, col, y, under, t, lo, hi, lit(0xd8a840u, 1.0f, t));
 			strip(f, col, done, under, t, hi - 0.08f, hi + 0.12f, lit(0xd8a840u, 1.0f, t));
@@ -559,6 +621,45 @@ static void column(const struct frame *f, int col)
 	float side = ((float)col + 0.5f - (float)f->w * 0.5f) / f->focal;
 	float dx = f->fx - f->fy * side, dy = f->fy + f->fx * side;     /* (t along it is the depth, not the length) */
 	look(f, col, dx, dy, f->sector, 0.0f, 0, f->h, 0);
+	for (int i = 0; i < f->leaves && f->depth; i++) {
+		const struct leaf *l = &f->leaf[i];
+		float den = dx * l->ey - dy * l->ex;
+		if (fabsf(den) < 1e-9f)
+			continue;
+		float ox = l->x - f->x, oy = l->y - f->y;
+		float d = (ox * l->ey - oy * l->ex) / den, at = (ox * dy - oy * dx) / den;
+		if (d < 0.08f || at < 0.0f || at > 1.0f)
+			continue;
+		const struct cl_sector *o = l->door;
+		float p = f->focal / d, len = hypotf(l->ex, l->ey);
+		int a = row(f->horizon - (o->high - f->z) * p, 0, f->h), b = row(f->horizon - (o->floor - f->z) * p, a, f->h);
+		/* (row by row: only where the leaf is the nearest) */
+		for (int y = a, from = -1; y <= b; y++) {
+			bool seen = y < b && f->depth[y * f->w + col] >= d;
+			if (seen && from < 0)
+				from = y;
+			if (!seen && from >= 0) {
+				leaf_face(f, col, from, y, d, at * len, len, o->floor, o, l->light, l->fog);
+				from = -1;
+			}
+		}
+	}
+}
+
+/* the open hinged doors near the eye, each leaf where cl_leaf has it */
+static int leaves_find(const struct cl_map *m, const struct cl_camera *c, struct leaf *out)
+{
+	int n = 0;
+	for (int i = 0; i < m->hinges && n < LEAVES; i++) {
+		const struct cl_sector *s = &m->s[m->hinge[i]];
+		struct leaf l = { .door = s, .light = s->light };
+		if (!cl_leaf(s, &l.x, &l.y, &l.ex, &l.ey) || hypotf(l.x - c->x, l.y - c->y) > 40.0f)
+			continue;
+		const struct cl_sector *room = s->next[s->swing][0] >= 0 ? &m->s[s->next[s->swing][0]] : s;
+		l.fog = room->ceil_tex == CL_TEX_SKY ? 0.12f : 1.0f;
+		out[n++] = l;
+	}
+	return n;
 }
 
 /* something that stands (or lies, or flies) in a room, always facing the eye */
@@ -751,8 +852,11 @@ void cl_render(const struct cl_map *m, const struct cl_camera *c, uint32_t *dst,
 		things |= m->shot[i].live;
 	for (int i = 0; i < CL_BURSTS; i++)
 		things |= m->burst[i].live;
+	struct leaf leaf[LEAVES];
+	int leaves = leaves_find(m, c, leaf);
+	things |= leaves > 0;
 	float *depth = things ? malloc((size_t)width * (size_t)height * sizeof *depth) : NULL;
-	const struct frame f = { .depth = depth, .m = m, .x = c->x, .y = c->y, .z = c->z, .fx = cosf(c->yaw), .fy = sinf(c->yaw), .focal = focal,
+	const struct frame f = { .leaf = leaf, .leaves = leaves, .depth = depth, .m = m, .x = c->x, .y = c->y, .z = c->z, .fx = cosf(c->yaw), .fy = sinf(c->yaw), .focal = focal,
 	                         .horizon = (float)height * 0.5f + tanf(c->pitch) * focal, .sector = c->sector,
 	                         .dst = dst, .w = width, .h = height, .stride = stride, .threads = threads };
 	struct job jobs[8];

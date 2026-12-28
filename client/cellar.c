@@ -212,6 +212,7 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 			s->low = s->floor;
 			s->high = s->ceil;
 			s->ceil = s->floor;                     /* (it starts closed) */
+			s->how = sp[i].top == 1.0f || sp[i].top == 2.0f || sp[i].top == 3.0f ? (int)sp[i].top : CL_DOOR_AUTO;
 		} else if (s->kind == CL_LIFT) {
 			s->low = s->floor;
 			s->high = sp[i].top;
@@ -264,6 +265,124 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 				}
 			}
 		}
+	}
+}
+
+void cl_face(const struct cl_sector *s, float ax, float ay, float bx, float by, float *x, float *y, float *ex, float *ey)
+{
+	float len = fmaxf(1e-6f, hypotf(bx - ax, by - ay)), ux = (bx - ax) / len, uy = (by - ay) / len, lo = 0.0f, hi = len;
+	for (int i = 0; i < s->n; i++) {
+		float px = s->x[i] - ax, py = s->y[i] - ay, along = px * ux + py * uy;
+		if (fabsf(px * uy - py * ux) < 2e-3f)
+			lo = fminf(lo, along), hi = fmaxf(hi, along);
+	}
+	*x = ax + ux * lo;
+	*y = ay + uy * lo;
+	*ex = ux * (hi - lo);
+	*ey = uy * (hi - lo);
+}
+
+bool cl_hung(const struct cl_sector *s, float *x, float *y, float *ex, float *ey)
+{
+	if (s->kind != CL_DOOR || s->how != CL_DOOR_HINGE || s->swing < 0)
+		return false;
+	int k = s->swing, l = (k + 1) % s->n;
+	cl_face(s, s->x[k], s->y[k], s->x[l], s->y[l], x, y, ex, ey);
+	if (*ex < -1e-3f || (*ex < 1e-3f && *ey < 0.0f)) {      /* (the western jamb, or the northern) */
+		*x += *ex, *y += *ey;
+		*ex = -*ex, *ey = -*ey;
+	}
+	return true;
+}
+
+bool cl_leaf(const struct cl_sector *s, float *x, float *y, float *ex, float *ey)
+{
+	float hx, hy, vx, vy, cx = 0.0f, cy = 0.0f;
+	if (!cl_hung(s, &hx, &hy, &vx, &vy) || s->high <= s->low || s->ceil <= s->low + 0.002f)
+		return false;
+	for (int q = 0; q < s->n; q++)
+		cx += s->x[q] / (float)s->n, cy += s->y[q] / (float)s->n;
+	/* it turns towards the side of its edge away from the door's middle, a right angle when wide open */
+	float side = -vy * (hx - cx) + vx * (hy - cy) > 0.0f ? 1.0f : -1.0f;
+	float a = side * fminf(1.0f, (s->ceil - s->low) / (s->high - s->low)) * 1.55f, ca = cosf(a), sa = sinf(a);
+	*x = hx;
+	*y = hy;
+	*ex = vx * ca - vy * sa;
+	*ey = vx * sa + vy * ca;
+	return true;
+}
+
+/* a body of radius r, its feet at z, h tall, is put out of the leaves it is in */
+static void leaves_push(const struct cl_map *m, float *x, float *y, float z, float r, float h)
+{
+	for (int i = 0; i < m->hinges; i++) {
+		const struct cl_sector *s = &m->s[m->hinge[i]];
+		float lx, ly, ex, ey;
+		if (z >= s->high || z + h <= s->floor || !cl_leaf(s, &lx, &ly, &ex, &ey))
+			continue;
+		float u = fminf(1.0f, fmaxf(0.0f, ((*x - lx) * ex + (*y - ly) * ey) / fmaxf(1e-6f, ex * ex + ey * ey)));
+		float dx = *x - lx - ex * u, dy = *y - ly - ey * u, d = hypotf(dx, dy);
+		if (d < r && d > 1e-4f) {
+			*x += dx / d * (r - d);
+			*y += dy / d * (r - d);
+		}
+	}
+}
+
+/* does a leaf stand in the straight line from a to b? */
+static bool leaves_cross(const struct cl_map *m, float ax, float ay, float az, float bx, float by, float bz)
+{
+	float dx = bx - ax, dy = by - ay;
+	for (int i = 0; i < m->hinges; i++) {
+		const struct cl_sector *s = &m->s[m->hinge[i]];
+		float lx, ly, ex, ey;
+		if (!cl_leaf(s, &lx, &ly, &ex, &ey))
+			continue;
+		float den = dx * ey - dy * ex;
+		if (fabsf(den) < 1e-9f)
+			continue;
+		float t = ((lx - ax) * ey - (ly - ay) * ex) / den, u = ((lx - ax) * dy - (ly - ay) * dx) / den, z = az + (bz - az) * t;
+		if (t >= 0.0f && t <= 1.0f && u >= 0.0f && u <= 1.0f && z >= s->floor && z <= s->high)
+			return true;
+	}
+	return false;
+}
+
+/* A door with no way of its own gets one: a lift's slides, a house door on the outside swings, a locked one rises, the rest slide. */
+static void doors_ready(struct cl_map *m)
+{
+	for (int i = 0; i < m->n; i++) {
+		struct cl_sector *s = &m->s[i];
+		if (s->kind != CL_DOOR)
+			continue;
+		bool outside = false;
+		s->swing = -1;
+		for (int k = 0; k < s->n; k++)
+			for (int q = 0; q < CL_OVER && s->next[k][q] >= 0; q++) {
+				outside |= m->s[s->next[k][q]].ceil_tex == CL_TEX_SKY;
+				if (s->swing < 0 && m->s[s->next[k][q]].kind != CL_DOOR)
+					s->swing = k;
+			}
+		if (s->key == CL_KEY_LIFT)
+			s->how = CL_DOOR_SLIDE;
+		else if (s->how == CL_DOOR_AUTO)
+			s->how = outside ? CL_DOOR_HINGE : s->key != CL_KEY_NONE ? CL_DOOR_RISE : CL_DOOR_SLIDE;
+		if (s->how == CL_DOOR_HINGE && m->hinges < CL_HINGES)
+			m->hinge[m->hinges++] = i;
+	}
+}
+
+/* a hinged door about to open: its leaf goes away from who stands at it */
+static void swing_away(const struct cl_map *m, struct cl_sector *s, const struct cl_player *p)
+{
+	float far = -1.0f;
+	for (int k = 0; k < s->n; k++) {
+		int l = (k + 1) % s->n;
+		if (s->next[k][0] < 0 || m->s[s->next[k][0]].kind == CL_DOOR)
+			continue;
+		float d = hypotf((s->x[k] + s->x[l]) * 0.5f - p->x, (s->y[k] + s->y[l]) * 0.5f - p->y);
+		if (d > far)
+			far = d, s->swing = k;
 	}
 }
 
@@ -580,6 +699,7 @@ static void map_begin(struct cl_map *m, const struct spec *sp, int n, int level,
 	memset(m, 0, sizeof *m);
 	map_build(m, sp, n);
 	lifts_ready(m);
+	doors_ready(m);
 	m->level = level;
 	m->skill = skill >= 0 && skill < CL_SKILLS ? skill : CL_CAT;
 	m->start_x = x;
@@ -1870,6 +1990,8 @@ static void lift_step(struct cl_sector *s, bool on, float dt)
 static bool trace(const struct cl_map *m, int at, float ax, float ay, float az, float bx, float by, float bz, int *end)
 {
 	float dx = bx - ax, dy = by - ay, near = 0.0f;
+	if (leaves_cross(m, ax, ay, az, bx, by, bz))
+		return false;
 	for (int depth = 0; depth < CL_SECTORS; depth++) {
 		const struct cl_sector *s = &m->s[at];
 		int edge = -1;
@@ -2236,6 +2358,7 @@ static void foe_move(const struct cl_map *m, struct cl_foe *o, float dx, float d
 	const struct body body = foe_body(o);
 	float x = o->x + dx, y = o->y + dy;
 	trunks(m, &x, &y, o->z, body.r);
+	leaves_push(m, &x, &y, o->z, body.r, body.h);
 	push_out(m, o->sector, &x, &y, o->z, &body);
 	int at = cl_sector_z(m, x, y, o->z);
 	if (at < 0)
@@ -2751,6 +2874,8 @@ int cl_use(struct cl_map *m, const struct cl_player *p)
 		}
 		return CL_USE_LIFT;
 	}
+	if (best->how == CL_DOOR_HINGE && best->ceil <= best->low + 0.01f)
+		swing_away(m, best, p);                 /* (before it is known to open: a locked one stays shut either way) */
 	if (best->key >= CL_KEY_CLEAR) {
 		if (cl_left(m, best->key - CL_KEY_CLEAR))
 			return CL_USE_NEEDS_CLEAR;
@@ -2813,6 +2938,7 @@ void cl_player_step(const struct cl_map *m, struct cl_player *p, const struct cl
 	for (int i = 0; i < steps; i++) {
 		float x = p->x + dx / (float)steps, y = p->y + dy / (float)steps;
 		trunks(m, &x, &y, p->z, CL_RADIUS);
+		leaves_push(m, &x, &y, p->z, CL_RADIUS, CL_HEIGHT);
 		push_out(m, p->sector, &x, &y, p->z, &k_cat);
 		int at = cl_sector_z(m, x, y, p->z);
 		if (at < 0)

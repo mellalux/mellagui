@@ -133,6 +133,8 @@ struct cl_sector {
 	int dir;                        /* and +1 or -1, the way the next ride takes it */
 	float cab;                      /* and the height of its cabin: the ceiling goes with the floor */
 	int lift;                       /* a lift's door: the sector of the cabin */
+	int how;                        /* a door: CL_DOOR_HINGE, _SLIDE or _RISE */
+	int swing;                      /* a hinged one: the edge its leaf hangs on, on the far side from who opened it */
 	int move;                       /* CL_AT_LOW ... */
 	float timer;                    /* seconds: how long an open door or a raised lift has been left, or the cat has waited on the lift */
 	bool ridden;                    /* a lift: the cat has not stepped off since it last moved */
@@ -164,7 +166,9 @@ struct cl_pal {
 	float face;                     /* the way the picture of it faces, on the way to o.yaw */
 };
 
+#define CL_HINGES 128           /* the most swinging doors a level has */
 struct cl_map {
+	int hinge[CL_HINGES], hinges;   /* the sectors of the swinging doors */
 	int level, skill;
 	int pals;
 	struct cl_pal pal[CL_PALS];
@@ -221,6 +225,9 @@ struct cl_foe_at {
 /* A level made of rooms (plain polygons) that touch (the editor's, cellaredit.h): a room, a door, a lift or the way out. */
 #define CL_ROOM_CORNERS 12
 #define CL_NAME 32
+
+/* how a door opens. A room keeps it in `top` (nothing else of a door's); CL_DOOR_AUTO: by where it is and whether it is locked. */
+enum cl_door { CL_DOOR_AUTO, CL_DOOR_HINGE, CL_DOOR_SLIDE, CL_DOOR_RISE, CL_DOOR_N };
 
 struct cl_room {
 	int n;                          /* corners, 3 or more; in order round the room, the walls not crossing */
@@ -313,6 +320,15 @@ bool cl_select(struct cl_player *p, int weapon);
 void cl_cycle(struct cl_player *p, int step);
 bool cl_loaded(const struct cl_player *p, int weapon);    /* is there anything to shoot it with? */
 /* Is the straight line from a (in sector `at`) to b free of walls, floors, ceilings and closed doors? */
+/* The whole straight face of sector `s` that lies along the line of an edge from (ax, ay) to (bx, by) (an edge is cut where others have
+ * corners, so one face may be several edges): *x, *y its end on a's side, *ex, *ey to the other end. */
+void cl_face(const struct cl_sector *s, float ax, float ay, float bx, float by, float *x, float *y, float *ex, float *ey);
+/* A swinging door shut, on the face it opens from (s->swing): from its hinge (x, y) along (ex, ey). The hinges are on the same jamb
+ * whichever face that is. False: not such a door. */
+bool cl_hung(const struct cl_sector *s, float *x, float *y, float *ex, float *ey);
+/* The leaf of swinging door `s` while it is not shut: from its hinge (x, y) to its free edge (x + ex, y + ey), between s->floor and s->high.
+ * It is solid: bodies, corks and sight stop at it. False: no leaf stands free. */
+bool cl_leaf(const struct cl_sector *s, float *x, float *y, float *ex, float *ey);
 bool cl_sees(const struct cl_map *m, int at, float ax, float ay, float az, float bx, float by, float bz);
 int cl_foes_left(const struct cl_map *m);
 

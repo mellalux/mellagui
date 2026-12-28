@@ -1301,6 +1301,55 @@ static void check_world(void)
 	}
 	cl_map_load(&w, CL_WORLD, CL_TIGER);
 	cl_clear_sites(&w, 1u);
+	int how[CL_DOOR_N] = { 0 };
+	for (int i = 0; i < w.n; i++)
+		if (w.s[i].kind == CL_DOOR) {
+			how[w.s[i].how]++;
+			CHECK(w.s[i].how != CL_DOOR_AUTO && (w.s[i].how != CL_DOOR_HINGE || w.s[i].swing >= 0), "door %d opens no way", i);
+		}
+	CHECK(how[CL_DOOR_HINGE] && how[CL_DOOR_SLIDE] && how[CL_DOOR_RISE], "swing %d, slide %d, rise %d", how[1], how[2], how[3]);
+	/* an open swinging door is solid: walked at, it holds Tom, and nothing is seen through it */
+	{
+		struct cl_sector *d = NULL;
+		for (int i = 0; i < w.hinges && !d; i++)
+			if (w.s[w.hinge[i]].key == CL_KEY_NONE && w.s[w.hinge[i]].swing >= 0)
+				d = &w.s[w.hinge[i]];
+		float lx, ly, ex, ey;
+		CHECK(d && !cl_leaf(d, &lx, &ly, &ex, &ey), "a shut door has no free leaf");
+		d->ceil = d->high;
+		CHECK(cl_leaf(d, &lx, &ly, &ex, &ey), "an open one has");
+		CHECK(fabsf(hypotf(ex, ey) - fmaxf(d->bx1 - d->bx0, d->by1 - d->by0)) < 0.01f, "the leaf is as wide as its door: %.2f", hypotf(ex, ey));
+		float len = hypotf(ex, ey), nx = -ey / len, ny = ex / len, mx = lx + ex * 0.6f, my = ly + ey * 0.6f;
+		for (int side = -1; side <= 1; side += 2) {
+			float ax = mx + nx * 0.7f * (float)side, ay = my + ny * 0.7f * (float)side;
+			int at = cl_sector_z(&w, ax, ay, d->floor);
+			if (at < 0)
+				continue;
+			struct cl_player q;
+			cl_player_start(&w, &q);
+			q.x = ax, q.y = ay, q.z = w.s[at].floor, q.vz = 0.0f, q.sector = at;
+			walk(&w, &q, mx - nx * 0.7f * (float)side, my - ny * 0.7f * (float)side, 3);
+			CHECK(((q.x - lx) * nx + (q.y - ly) * ny) * (float)side >= CL_RADIUS - 0.02f, "through the leaf from side %d: %.2f %.2f", side, q.x, q.y);
+			float z = w.s[at].floor + 0.5f;
+			CHECK(!cl_sees(&w, at, ax, ay, z, mx - nx * 0.3f * (float)side, my - ny * 0.3f * (float)side, z), "seen through the leaf, side %d", side);
+		}
+		d->ceil = d->low;
+		/* the hinges stay on their jamb, from whichever side it is opened */
+		float first = 0.0f;
+		int faces = 0, was = d->swing;
+		for (int k = 0; k < d->n; k++) {
+			if (d->next[k][0] < 0 || w.s[d->next[k][0]].kind == CL_DOOR)
+				continue;
+			d->swing = k;
+			cl_hung(d, &lx, &ly, &ex, &ey);
+			float jamb = fabsf(ex) > fabsf(ey) ? lx : ly;   /* (where along the face) */
+			if (!faces++)
+				first = jamb;
+			CHECK(fabsf(jamb - first) < 0.01f, "the hinges moved: %.2f, then %.2f", first, jamb);
+		}
+		CHECK(faces >= 2, "%d faces", faces);
+		d->swing = was;
+	}
 	/* the flights of the world, walked: where one starts, the two places gone to, and the floor one ends on */
 	static const struct {
 		const char *name;

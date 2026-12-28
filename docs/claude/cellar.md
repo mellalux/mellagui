@@ -184,3 +184,7 @@ The helpers' picture: painted at `CL_PAL_ZOOM` (4) times Tom's size, when asked 
 changes). `cl_pal.gait` / `stride` / `turn` ease the walk and the head (`pal_ease`); `step` / `head` stay the whole-number states the tests read.
 A helper is a cat of rods in space (`cat_round`), painted at the angle it is seen at; `cl_pal.face` follows `o.yaw` at 5 rad/s. Tom from
 behind shows no weapon (held in both paws in front); bare clawed his paws strike in turn (`CL_CAT_ACT`, `CL_CAT_ACT2`).
+
+Doors open one of three ways (`enum cl_door`, `cl_sector.how`): swinging on hinges (the leaf is drawn free, `leaves_find`; it goes away from
+who opens it, `swing_away`; it is solid: `cl_leaf` for bodies, corks, sight and the picture), sliding apart in two leaves, or rising. A room keeps it in `top` (0: `doors_ready` picks:
+outside doors swing, locked ones rise, the rest and lifts slide). The editor's button under the key sets it. The file format is unchanged.

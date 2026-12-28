@@ -29,7 +29,7 @@
 
 enum { T_SELECT, T_ROOM, T_DOOR, T_LIFT, T_STAIRS, T_THING, T_ENEMY, T_START, T_ERASE, T_YARD, T_HOUSE, T_WINDOW, T_BALCONY, T_N };
 enum { B_TOOL = 1, B_NEW, B_PREV, B_NEXT, B_SAVE, B_UNDO, B_PLAY, B_BACK, B_FLOOR, B_HEIGHT, B_TOP, B_LIGHT, B_STYLE, B_KIND, B_KEY, B_DELETE, B_THING,
-       B_FOE, B_FROM, B_REDO, B_NAME, B_REMOVE, B_ZOOM, B_STOREY, B_HSTOREYS, B_HSTYLE };
+       B_FOE, B_FROM, B_REDO, B_NAME, B_REMOVE, B_ZOOM, B_STOREY, B_HSTOREYS, B_HSTYLE, B_HOW };
 enum { D_NONE, D_NEW, D_MOVE, D_EDGE, D_CORNER, D_PAN, D_ITEM, D_FOE };
 
 static const char *const k_tools[T_N] = { "Select", "Room", "Door", "Lift", "Stairs", "Thing", "Enemy", "Start", "Erase", "Yard", "House", "Window", "Balcony" };
@@ -37,6 +37,9 @@ static const char *const k_styles[CL_ST_N] = { "Brick", "Stone", "Racks", "Coal"
 static const uint32_t k_style_rgb[CL_ST_N] = { 0x8a4a38u, 0x6e6a62u, 0x2e5a40u, 0x34343cu, 0x7a6258u, 0x685038u, 0x4c7a34u, 0x8c887cu, 0xc4b290u, 0x96683eu, 0xa8804cu };
 static const char *const k_kinds[] = { "Room", "Door", "Lift", "Exit" };
 static const char *const k_keys[] = { "no key", "brass", "red" };
+static const char *const k_hows[] = { "opens: as fits", "swings", "slides", "rises" };
+
+static int door_how(const struct cl_room *r) { return r->top == 1.0f || r->top == 2.0f || r->top == 3.0f ? (int)r->top : CL_DOOR_AUTO; }
 static const char *const k_foes[CL_F_N] = { "Mouse", "Rat", "Thrower", "Ghost" };
 static const char *const k_froms[CL_SKILLS] = { "Kitten up", "Cat up", "Tiger only" };
 /* what the Thing tool offers: a kind, and for a key which */
@@ -565,6 +568,9 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 			if (draw)
 				button(e, w, x, y, bw, B_KEY, 0, k_keys[r->key], -1, false);
 			y += ROW_H;
+			if (draw)
+				button(e, w, x, y, bw, B_HOW, 0, k_hows[door_how(r)], -1, false);
+			y += ROW_H;
 		}
 		if (draw)
 			button(e, w, x, y + 4, bw, B_DELETE, 0, "Delete room", CL_IC_DELETE, false);
@@ -855,6 +861,11 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 			r->top = round1(r->floor + 1.2f);
 		if (r->kind != CL_DOOR)
 			r->key = CL_KEY_NONE;
+		else
+			r->top = 0.0f;
+		break;
+	case B_HOW:
+		r->top = (float)((door_how(r) + 1) % CL_DOOR_N);
 		break;
 	case B_KEY:
 		r->key = (r->key + 1) % 3;

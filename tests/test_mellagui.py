@@ -36072,7 +36072,22 @@ class TestCellar(Base):
 
         wait(lambda s: s.get('forward') == '17')
         time.sleep(0.5)                                         # (the window takes the keys)
-        key(59)                                                 # F1: the Controls card
+        key(59)                                                 # F1: the help, its pages turned by the arrows
+        wait(lambda s: s.get('help') == '1' and s.get('helppage') == '0')
+        key(106)
+        wait(lambda s: s.get('helppage') == '1')
+        key(1)
+        wait(lambda s: s.get('help') == '0')
+        x, y = (int(v) for v in state()['rail10'].split())        # the rail's ? does the same
+        win = wait_for_window('mellagui.cellar')
+        ctl.abs(win['x'] + x, win['y'] + y)
+        time.sleep(0.2)
+        ctl.button(272, True)
+        ctl.button(272, False)
+        wait(lambda s: s.get('help') == '1')
+        key(1)
+        wait(lambda s: s.get('help') == '0')
+        key(60)                                                 # F2: the Controls card
         wait(lambda s: s.get('controls') == '1')
         key(28)                                                 # Enter: the first place waits for a key
         wait(lambda s: s.get('waiting') == '1')

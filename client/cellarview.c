@@ -240,8 +240,9 @@ static void textures_make(void)
 struct leaf {
 	const struct cl_sector *door;
 	float x, y, ex, ey, light, fog;
+	bool edge;                      /* the free edge, its thickness */
 };
-#define LEAVES 64
+#define LEAVES 192                      /* (three sides a leaf) */
 
 struct frame {
 	const struct cl_map *m;
@@ -572,15 +573,17 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 			if (shut) {
 				float at = mid < 0.0f ? mid + half : mid - half;    /* (where on the closed door this strip of a leaf is) */
 				int panel = o->key == CL_KEY_BRASS ? CL_TEX_DOOR_BRASS : o->key == CL_KEY_RED ? CL_TEX_DOOR_RED : o->key == CL_KEY_LIFT ? CL_TEX_METAL : CL_TEX_DOOR;
-				float lit = o->light * contrast * 1.2f * (fabsf(at) < 0.02f ? 0.3f : 1.0f);    /* (where the leaves meet) */
+				float glow = o->light * contrast * 1.2f * (fabsf(at) < 0.02f ? 0.3f : 1.0f);    /* (where the leaves meet) */
 				int a = y;
 				if (o->key != CL_KEY_NONE && o->key != CL_KEY_LIFT && fabsf(at) < 0.5f) {    /* the metre that bears the one lock */
 					a = row(f->horizon - (o->floor + 1.0f - f->z) * p, y, under);
-					upright(f, col, a, under, t, at + 0.5f, panel, lit, o->floor, fog);
-					upright(f, col, y, a, t, at + len * 0.5f, CL_TEX_DOOR, lit, o->floor, fog);
+					upright(f, col, a, under, t, at + 0.5f, panel, glow, o->floor, fog);
+					upright(f, col, y, a, t, at + len * 0.5f, CL_TEX_DOOR, glow, o->floor, fog);
 				} else {
-					upright(f, col, y, under, t, at + len * 0.5f, o->key == CL_KEY_LIFT ? panel : CL_TEX_DOOR, lit, o->floor, fog);
+					upright(f, col, y, under, t, at + len * 0.5f, o->key == CL_KEY_LIFT ? panel : CL_TEX_DOOR, glow, o->floor, fog);
 				}
+				if (half < len * 0.5f - 0.001f && fabsf(mid) - half < 0.07f)     /* (the thickness of the edge, as they part) */
+					strip(f, col, y, under, t, o->floor, o->high, lit(o->key == CL_KEY_LIFT ? 0x50545cu : 0x4a2e1au, o->light * contrast, t));
 			}
 		}
 		if (!shut)
@@ -639,7 +642,13 @@ static void column(const struct frame *f, int col)
 			if (seen && from < 0)
 				from = y;
 			if (!seen && from >= 0) {
-				leaf_face(f, col, from, y, d, at * len, len, o->floor, o, l->light, l->fog);
+				if (l->edge) {
+					strip(f, col, from, y, d, o->floor, o->high, lit(0x5a3a22u, l->light, d * l->fog));
+					for (int r = from; r < y && f->depth; r++)
+						f->depth[r * f->w + col] = d;
+				} else {
+					leaf_face(f, col, from, y, d, at * len, len, o->floor, o, l->light, l->fog);
+				}
 				from = -1;
 			}
 		}
@@ -650,14 +659,24 @@ static void column(const struct frame *f, int col)
 static int leaves_find(const struct cl_map *m, const struct cl_camera *c, struct leaf *out)
 {
 	int n = 0;
-	for (int i = 0; i < m->hinges && n < LEAVES; i++) {
+	for (int i = 0; i < m->hinges && n + 3 <= LEAVES; i++) {
 		const struct cl_sector *s = &m->s[m->hinge[i]];
 		struct leaf l = { .door = s, .light = s->light };
 		if (!cl_leaf(s, &l.x, &l.y, &l.ex, &l.ey) || hypotf(l.x - c->x, l.y - c->y) > 40.0f)
 			continue;
 		const struct cl_sector *room = s->next[s->swing][0] >= 0 ? &m->s[s->next[s->swing][0]] : s;
 		l.fog = room->ceil_tex == CL_TEX_SKY ? 0.12f : 1.0f;
-		out[n++] = l;
+		/* the two faces, a thickness apart, and the end that joins them */
+		float len = fmaxf(1e-4f, hypotf(l.ex, l.ey)), tx = -l.ey / len * CL_LEAF_THICK, ty = l.ex / len * CL_LEAF_THICK;
+		for (int side = -1; side <= 1; side += 2) {
+			out[n] = l;
+			out[n].x += tx * 0.5f * (float)side, out[n].y += ty * 0.5f * (float)side;
+			n++;
+		}
+		out[n] = l;
+		out[n].x += l.ex - tx * 0.5f, out[n].y += l.ey - ty * 0.5f;
+		out[n].ex = tx, out[n].ey = ty;
+		out[n++].edge = true;
 	}
 	return n;
 }

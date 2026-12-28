@@ -99,8 +99,8 @@ Replaces the "mice" of stage 3 by "foes" (`struct cl_foe`, `cl_foe_kinds`), cork
 
 ## Keys and the mouse (cellarkeys.[ch])
 
-The card "Controls" (button on the start / pause card, or F1): two keys per action, click a place and press the new key (Esc: never mind; Delete on the
-chosen place: none). A key already in use is taken from its old action. Esc, F1, F3 and Ctrl+Q stay fixed; so does the editor's keyboard. Also the
+The card "Controls" (button on the start / pause card, the rail, or F2): two keys per action, click a place and press the new key (Esc: never mind; Delete on the
+chosen place: none). A key already in use is taken from its old action. Esc, F1 to F6 and Ctrl+Q stay fixed; so does the editor's keyboard. Also the
 mouse's speed (1..30, 10 as before) and inverted up/down. Kept in `$XDG_CONFIG_HOME/mellagui/cellar-keys.conf`, apart from cellar.conf. The start card's
 help text names the chosen keys. Keys are evdev codes, so the place on the keyboard, not the letter of the layout; the names shown are US.
 
@@ -185,6 +185,23 @@ changes). `cl_pal.gait` / `stride` / `turn` ease the walk and the head (`pal_eas
 A helper is a cat of rods in space (`cat_round`), painted at the angle it is seen at; `cl_pal.face` follows `o.yaw` at 5 rad/s. Tom from
 behind shows no weapon (held in both paws in front); bare clawed his paws strike in turn (`CL_CAT_ACT`, `CL_CAT_ACT2`).
 
-Doors open one of three ways (`enum cl_door`, `cl_sector.how`): swinging on hinges (the leaf is drawn free, `leaves_find`; it goes away from
-who opens it, `swing_away`; it is solid: `cl_leaf` for bodies, corks, sight and the picture), sliding apart in two leaves, or rising. A room keeps it in `top` (0: `doors_ready` picks:
+Doors open one of three ways (`enum cl_door`, `cl_sector.how`): swinging on hinges (the leaf is drawn free, `leaves_find`; it always goes out
+of the house, see below; it is solid: `cl_leaf` for bodies, corks, sight and the picture), sliding apart in two leaves, or rising. A room keeps it in `top` (0: `doors_ready` picks:
 outside doors swing, locked ones rise, the rest and lifts slide). The editor's button under the key sets it. The file format is unchanged.
+
+## The rail and the help
+
+A rail of buttons at the left (`wlrail.h`, `rail_build` / `rail_action`; the window has a 52 px inset): play / pause, Restart (F5) and New game
+(F6; both want a second press within 3 s once a game is begun), editor (F4), view, map, helpers, music, sounds; Controls (F2) and ? (F1) at the
+bottom. The pointer is locked while playing, so then each button shows its key instead of its picture; paused they are clicked. In the editor only
+"back to the game" (F4) and ?. The cards have no Quit, Editor or Restart (the window, Ctrl+Q and the rail have them); a lost or finished game's
+card keeps "Again". The help: nine pages (`CELLAR_HELP`, `wlhelp.h`); a changed feature needs its line there.
+
+## Swinging doors and flights
+
+A swinging door opens one way only, out of the house (`hang()`: the face with the sky over it), hinged
+on the left as seen from outside (`cl_hung`). Its leaf is `CL_LEAF_THICK` thick (two faces and the
+free edge, `leaves_find`); it is solid. A cat in the leaf's quarter circle while it opens steps back (`in_sweep`, `STEP_BACK`), and the leaf
+waits for that up to `DOOR_WAITS`; while the cat is in it the door does not shut. Flights in the buildings are not solid blocks: under a step
+high enough for the cat there is a room of its own (`under()`; not the house flight of the first level, which has rock on both sides).
+

@@ -39,6 +39,7 @@ enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what 
 #define CL_STEP 0.4f            /* the highest step walked up */
 #define CL_SILL 0.5f            /* a window: under the cat's eye, and lower than the cat is tall, so that it looks out and does not get out */
 #define CL_PANE 1.5f
+#define CL_LEAF_THICK 0.1f      /* the leaf of a swinging door */
 /* (0.85: the lower windows of level files made before) */
 #define cl_is_window(h) (((h) > CL_PANE - 0.01f && (h) < CL_PANE + 0.01f) || ((h) > 0.84f && (h) < 0.86f))
 #define CL_PITCH_MAX 0.6f       /* radians up or down */
@@ -134,7 +135,7 @@ struct cl_sector {
 	float cab;                      /* and the height of its cabin: the ceiling goes with the floor */
 	int lift;                       /* a lift's door: the sector of the cabin */
 	int how;                        /* a door: CL_DOOR_HINGE, _SLIDE or _RISE */
-	int swing;                      /* a hinged one: the edge its leaf hangs on, on the far side from who opened it */
+	int swing;                      /* a hinged one: the edge its leaf hangs on; it always opens to that side (outdoors) */
 	int move;                       /* CL_AT_LOW ... */
 	float timer;                    /* seconds: how long an open door or a raised lift has been left, or the cat has waited on the lift */
 	bool ridden;                    /* a lift: the cat has not stepped off since it last moved */
@@ -323,8 +324,8 @@ bool cl_loaded(const struct cl_player *p, int weapon);    /* is there anything t
 /* The whole straight face of sector `s` that lies along the line of an edge from (ax, ay) to (bx, by) (an edge is cut where others have
  * corners, so one face may be several edges): *x, *y its end on a's side, *ex, *ey to the other end. */
 void cl_face(const struct cl_sector *s, float ax, float ay, float bx, float by, float *x, float *y, float *ex, float *ey);
-/* A swinging door shut, on the face it opens from (s->swing): from its hinge (x, y) along (ex, ey). The hinges are on the same jamb
- * whichever face that is. False: not such a door. */
+/* A swinging door shut, on the face it opens from (s->swing): from its hinge (x, y) along (ex, ey). The hinges are on the left as seen
+ * from the side the leaf opens to, the outdoors. */
 bool cl_hung(const struct cl_sector *s, float *x, float *y, float *ex, float *ey);
 /* The leaf of swinging door `s` while it is not shut: from its hinge (x, y) to its free edge (x + ex, y + ey), between s->floor and s->high.
  * It is solid: bodies, corks and sight stop at it. False: no leaf stands free. */

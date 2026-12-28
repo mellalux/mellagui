@@ -73,7 +73,7 @@ bool ck_is(const struct ck_keys *k, int act, int code)
 
 bool ck_reserved(int code)
 {
-	return code == 1 || code == 59 || code == 61;
+	return code == 1 || (code >= 59 && code <= 64);               /* (Esc and F1 .. F6 */
 }
 
 int ck_bind(struct ck_keys *k, int act, int slot, int code)

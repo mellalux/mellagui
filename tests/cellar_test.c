@@ -1334,21 +1334,48 @@ static void check_world(void)
 			CHECK(!cl_sees(&w, at, ax, ay, z, mx - nx * 0.3f * (float)side, my - ny * 0.3f * (float)side, z), "seen through the leaf, side %d", side);
 		}
 		d->ceil = d->low;
-		/* the hinges stay on their jamb, from whichever side it is opened */
-		float first = 0.0f;
-		int faces = 0, was = d->swing;
-		for (int k = 0; k < d->n; k++) {
-			if (d->next[k][0] < 0 || w.s[d->next[k][0]].kind == CL_DOOR)
-				continue;
-			d->swing = k;
-			cl_hung(d, &lx, &ly, &ex, &ey);
-			float jamb = fabsf(ex) > fabsf(ey) ? lx : ly;   /* (where along the face) */
-			if (!faces++)
-				first = jamb;
-			CHECK(fabsf(jamb - first) < 0.01f, "the hinges moved: %.2f, then %.2f", first, jamb);
+		/* opened from outdoors, right in front of it: Tom steps back, the leaf comes all the way, and he is not in it */
+		{
+			float fx, fy, vx, vy;
+			CHECK(cl_hung(d, &fx, &fy, &vx, &vy), "it hangs");
+			float cx = (d->bx0 + d->bx1) * 0.5f, cy = (d->by0 + d->by1) * 0.5f, wide = hypotf(vx, vy);
+			float ox = -vy / wide, oy = vx / wide;
+			if (ox * (fx - cx) + oy * (fy - cy) < 0.0f)     /* (out of the door, to where it opens) */
+				ox = -ox, oy = -oy;
+			struct cl_player q;
+			cl_player_start(&w, &q);
+			q.x = fx + vx * 0.5f + ox * 0.6f, q.y = fy + vy * 0.5f + oy * 0.6f, q.z = d->floor, q.vz = 0.0f;
+			q.sector = cl_sector_z(&w, q.x, q.y, q.z);
+			q.yaw = atan2f(-oy, -ox);
+			CHECK(cl_use(&w, &q) == CL_USE_DOOR, "the door, from outdoors");
+			wait_s(&w, &q, 2.5f);
+			CHECK(d->ceil >= d->high - 0.01f, "it opened: %.2f of %.2f", d->ceil, d->high);
+			CHECK(cl_leaf(d, &lx, &ly, &ex, &ey), "its leaf");
+			float u = fminf(1.0f, fmaxf(0.0f, ((q.x - lx) * ex + (q.y - ly) * ey) / (ex * ex + ey * ey)));
+			CHECK(hypotf(q.x - lx - ex * u, q.y - ly - ey * u) >= CL_RADIUS - 0.02f, "Tom is in the leaf: %.2f %.2f", q.x, q.y);
+			d->ceil = d->low, d->move = CL_AT_LOW, d->timer = 0.0f;
 		}
-		CHECK(faces >= 2, "%d faces", faces);
-		d->swing = was;
+		/* it opens one way only, out of the house, its hinges on the left as seen from there */
+		for (int i = 0; i < w.hinges; i++) {
+			const struct cl_sector *o = &w.s[w.hinge[i]];
+			CHECK(o->swing >= 0 && o->next[o->swing][0] >= 0, "door %d hangs nowhere", w.hinge[i]);
+			bool sky = false, outdoors = false;
+			for (int k = 0; k < o->n; k++)
+				for (int q = 0; q < CL_OVER && o->next[k][q] >= 0; q++) {
+					const struct cl_sector *r = &w.s[o->next[k][q]];
+					if (r->kind == CL_DOOR || r->floor > o->floor + CL_STEP || r->ceil < o->floor + 1.0f)
+						continue;
+					outdoors |= r->ceil_tex == CL_TEX_SKY;
+					if (k == o->swing)
+						sky = r->ceil_tex == CL_TEX_SKY;
+				}
+			CHECK(sky || !outdoors, "door %d opens indoors", w.hinge[i]);
+			float hx, hy, vx, vy;
+			if (o->swing >= 0 && cl_hung(o, &hx, &hy, &vx, &vy)) {
+				float nx = hx + vx * 0.5f - (o->bx0 + o->bx1) * 0.5f, ny = hy + vy * 0.5f - (o->by0 + o->by1) * 0.5f;
+				CHECK(vy * nx - vx * ny <= 1e-3f, "door %d: the hinges are on the right", w.hinge[i]);
+			}
+		}
 	}
 	/* the flights of the world, walked: where one starts, the two places gone to, and the floor one ends on */
 	static const struct {

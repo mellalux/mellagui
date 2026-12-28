@@ -373,6 +373,25 @@ static void paint_map(struct app *a)
 	map_line(w, cx + c * 10, cy + s * 10, cx - c * 6 + s * 6, cy - s * 6 - c * 6, 0xffa030u);
 }
 
+/* in a lift: its buttons, the floor it is at lit */
+static void paint_lift(struct app *a)
+{
+	struct wlwin *w = &a->win;
+	int low, high, now;
+	if (!cl_lift_floors(&a->map, &a->pl, &low, &high, &now))
+		return;
+	int n = high - low + 1, size = 40, gap = 8, wide = n * size + (n - 1) * gap, x0 = (w->bw - wide) / 2, y = w->bh - PANEL_H - size - 14;
+	panel_text(w, w->bw / 2, y - LM_FONT_H - 8, low < 1 ? "LIFT: press the floor's number (0 is the cellar)" : "LIFT: press the floor's number", 1, 0xffffffu);
+	for (int i = 0; i < n; i++) {
+		int floor = low + i, x = x0 + i * (size + gap);
+		char t[8];
+		snprintf(t, sizeof t, "%d", floor);
+		wlwin_fill(w, x, y, size, size, 0x8a6a40u);
+		wlwin_fill(w, x + 2, y + 2, size - 4, size - 4, floor == now ? 0xd8a040u : 0x1c1814u);
+		panel_text(w, x + size / 2, y + size / 2 - LM_FONT_H, t, 2, floor == now ? 0x1c1814u : 0xffd890u);
+	}
+}
+
 /* the panel: health, what is left to shoot, the weapons, the cat's face, the keys, the enemies; and what was last said at the top */
 static void paint_hud(struct app *a)
 {
@@ -781,7 +800,7 @@ static void paint_card(struct app *a)
 	snprintf(help[0], sizeof help[0], "%s %s %s %s walk, %s jumps, %s runs.", key_of(a, CK_FORWARD, k[0], 16), key_of(a, CK_LEFT, k[1], 16),
 	         key_of(a, CK_BACK, k[2], 16), key_of(a, CK_RIGHT, k[3], 16), key_of(a, CK_JUMP, k[4], 16), key_of(a, CK_RUN, k[5], 16));
 	snprintf(help[1], sizeof help[1], "Click or %s shoots, %s shows the map, Esc pauses.", key_of(a, CK_SHOOT, k[0], 16), key_of(a, CK_MAP, k[1], 16));
-	snprintf(help[2], sizeof help[2], "%s opens a door. %s", key_of(a, CK_USE, k[0], 16), a->custom || a->own ? "The way out is the green Exit room." :
+	snprintf(help[2], sizeof help[2], "%s: a door or a lift. %s", key_of(a, CK_USE, k[0], 16), a->custom || a->own ? "The way out is the green Exit room." :
 	         a->level == CL_WORLD ? "The map shows the buildings." : "The way out is behind the red one.");
 	snprintf(help[3], sizeof help[3], "Fish heals. Wheel: weapons. %s: view, %s: helpers.", key_of(a, CK_VIEW, k[0], 16),
 	         key_of(a, CK_HELPERS, k[1], 16));
@@ -913,6 +932,8 @@ static void paint(struct wlwin *w)
 	if (a->show_map)
 		paint_map(a);
 	paint_hud(a);
+	if (a->playing)
+		paint_lift(a);
 	if (a->show_fps) {
 		char t[64];
 		snprintf(t, sizeof t, "%d fps  %dx%d", a->fps, rw, rh);
@@ -1098,7 +1119,12 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 		a->jump = true;                                     /* (kept until a step has seen it: a short tap counts) */
 	if (ck_is(&a->keys, CK_SHOOT, c))
 		a->shoot = true;
-	for (int i = 0; i < CL_W_N; i++)
+	/* in a lift the number keys are its buttons (KEY_1 .. KEY_9 are 2 .. 10, KEY_0 is 11); the wheel still changes the weapon */
+	int low, high, now;
+	bool lift = cl_lift_floors(&a->map, &a->pl, &low, &high, &now) && c >= 2 && c <= 11;
+	if (lift && cl_lift_to(&a->map, &a->pl, c == 11 ? 0 : (int)c - 1))
+		hs_play(HS_C_LIFT);
+	for (int i = 0; !lift && i < CL_W_N; i++)
 		if (ck_is(&a->keys, CK_W1 + i, c) && !cl_select(&a->pl, i))
 			say(a, "You do not have that one yet.");
 	if (ck_is(&a->keys, CK_HELPERS, c)) {

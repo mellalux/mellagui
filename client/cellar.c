@@ -11,6 +11,7 @@
 #define DOOR_STAYS 4.0f         /* seconds open before it swings to */
 #define LIFT_SPEED 0.8f
 #define LIFT_WAIT 0.7f          /* the cat stands on it this long and it goes */
+#define LIFT_DOORS 0.7f         /* a cabin with stops waits this long for its doors to shut */
 #define LIFT_STAYS 5.0f         /* left alone at the top it comes down */
 
 #define WALK 3.0f               /* metres a second */
@@ -158,7 +159,9 @@ static bool beside(const struct cl_sector *a, const struct cl_sector *b)
 {
 	if (a->bx0 > b->bx1 + 0.01f || b->bx0 > a->bx1 + 0.01f || a->by0 > b->by1 + 0.01f || b->by0 > a->by1 + 0.01f)
 		return false;
-	return a->floor < (b->kind == CL_DOOR ? b->high : b->ceil) && b->floor < (a->kind == CL_DOOR ? a->high : a->ceil);
+	/* (a cabin is beside everything it passes) */
+	return a->floor < (b->kind == CL_DOOR ? b->high : b->stop > 0.0f ? b->high + b->cab : b->ceil) &&
+	       b->floor < (a->kind == CL_DOOR ? a->high : a->stop > 0.0f ? a->high + a->cab : a->ceil);
 }
 
 /* a corner of another sector that lies inside an edge becomes a corner of this one too, so that the two share an edge. (One wholly above or below it
@@ -212,6 +215,11 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 		} else if (s->kind == CL_LIFT) {
 			s->low = s->floor;
 			s->high = sp[i].top;
+			s->stop = (float)s->key / 100.0f;       /* (a lift keeps the spacing of its stops where a door keeps its key) */
+			s->key = 0;
+			s->target = s->floor;
+			s->dir = 1;
+			s->cab = s->ceil - s->floor;
 		}
 		while (s->n < CL_EDGES && (sp[i].pt[s->n][0] != 0.0f || sp[i].pt[s->n][1] != 0.0f)) {
 			s->x[s->n] = sp[i].pt[s->n][0];
@@ -255,6 +263,27 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 					}
 				}
 			}
+		}
+	}
+}
+
+static void lifts_ready(struct cl_map *m)
+{
+	for (int i = 0; i < m->n; i++) {
+		struct cl_sector *s = &m->s[i];
+		if (s->kind != CL_DOOR || s->key != CL_KEY_LIFT)
+			continue;
+		s->lift = -1;
+		for (int k = 0; k < s->n; k++)
+			for (int q = 0; q < CL_OVER && s->next[k][q] >= 0; q++)
+				if (m->s[s->next[k][q]].stop > 0.0f)
+					s->lift = s->next[k][q];
+	}
+	for (int i = 0; i < m->n; i++) {
+		struct cl_sector *s = &m->s[i];
+		if (s->stop > 0.0f) {
+			s->floor = s->target = fminf(s->high, fmaxf(s->low, 0.0f));
+			s->ceil = s->floor + s->cab;
 		}
 	}
 }
@@ -472,7 +501,7 @@ static const struct cl_item k_village_items[] = {
 	{ .x = 8.0f, .y = 24.0f, .kind = CL_IT_CORKS }, { .x = 14.8f, .y = 24.0f, .kind = CL_IT_FISH },
 	{ .x = 24.0f, .y = 18.0f, .kind = CL_IT_LASER }, { .x = 26.8f, .y = 13.0f, .z = 3, .kind = CL_IT_MILK },
 	{ .x = 29.5f, .y = 25.0f, .kind = CL_IT_FISH }, { .x = 45.5f, .y = 13.5f, .kind = CL_IT_FIZZ },
-	{ .x = 50.5f, .y = 18.5f, .kind = CL_IT_BOTTLES }, { .x = 39.0f, .y = 24.5f, .kind = CL_IT_CORKS },
+	{ .x = 49.5f, .y = 18.2f, .kind = CL_IT_BOTTLES }, { .x = 45.5f, .y = 15.0f, .z = 3, .kind = CL_IT_FISH }, { .x = 39.0f, .y = 24.5f, .kind = CL_IT_CORKS },
 };
 static const struct cl_foe_at k_village_foes[] = {
 	/* the barn */
@@ -534,6 +563,7 @@ static void map_begin(struct cl_map *m, const struct spec *sp, int n, int level,
 {
 	memset(m, 0, sizeof *m);
 	map_build(m, sp, n);
+	lifts_ready(m);
 	m->level = level;
 	m->skill = skill >= 0 && skill < CL_SKILLS ? skill : CL_CAT;
 	m->start_x = x;
@@ -1017,14 +1047,28 @@ static void village(struct spec *sp, int *n)
 	room(sp, n, 21.8f, 13.8f, 27.7f, 19.7f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
 	/* the mill */
 	/* the mill: taller, under a steep roof, narrow windows one over another */
-	static const struct win mill[] = { { 2, 44.9f, 45.6f, 0.5f, 1.9f }, { 2, 50.4f, 51.1f, 0.5f, 1.9f }, { 2, 44.9f, 45.6f, 3.2f, 1.0f },
-	                                   { 2, 50.4f, 51.1f, 3.2f, 1.0f }, { 2, 47.45f, 48.15f, 3.0f, 0.7f }, { 0, 14.0f, 14.7f, 0.5f, 1.9f },
-	                                   { 0, 17.3f, 18.0f, 0.5f, 1.9f }, { 1, 15.6f, 16.4f, 1.0f, 1.2f }, { 1, 15.6f, 16.4f, 3.2f, 0.8f } };
-	building(sp, n, k_houses[2], 4.8f, 3.0f, CL_TEX_BRICK, 47.0f, CL_KEY_CLEAR + 2, mill, COUNT(mill));
+	static const struct win mill[] = { { 2, 44.9f, 45.6f, 0.5f, 1.9f }, { 2, 50.4f, 51.1f, 0.5f, 1.9f }, { 2, 44.9f, 45.6f, 3.6f, 1.5f },
+	                                   { 2, 50.4f, 51.1f, 3.6f, 1.5f }, { 2, 47.45f, 48.15f, 3.6f, 1.2f }, { 0, 14.0f, 14.7f, 0.5f, 1.9f },
+	                                   { 0, 17.3f, 18.0f, 0.5f, 1.9f }, { 1, 15.6f, 16.4f, 1.0f, 1.2f }, { 1, 15.6f, 16.4f, 3.8f, 1.2f } };
+	building(sp, n, k_houses[2], 5.9f, 3.0f, CL_TEX_BRICK, 47.0f, CL_KEY_CLEAR + 2, mill, COUNT(mill));
 	lean_to(sp, n, k_sheds[1], CL_TEX_BRICK);
 	c = furnish(p, 0, F_CRATES, 44.3f, 45.9f, 19.7f, -1.0f);
-	c = furnish(p, c, F_CABINET, 50.3f, 51.7f, 19.7f, -1.0f);
-	room_of(sp, n, 44.3f, 13.8f, 51.7f, 19.7f, 0.0f, p, c, CL_TEX_BRICK);
+	c = furnish(p, c, F_CABINET, 48.8f, 50.2f, 19.7f, -1.0f);
+	room_of(sp, n, 44.3f, 13.8f, 50.2f, 19.7f, 0.0f, p, c, CL_TEX_BRICK);
+	/* the floor upstairs, and the flight up to it along the east wall */
+	c = furnish(p, 0, F_CRATES, 44.3f, 45.9f, 19.7f, -1.0f);
+	c = furnish(p, c, F_TABLE, 47.0f, 48.6f, 19.7f, -1.0f);
+	room_of(sp, n, 44.3f, 13.8f, 50.2f, 19.7f, 3.0f, p, c, CL_TEX_BRICK);
+	room(sp, n, 44.3f, 12.3f, 46.0f, 13.8f, 3.0f, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
+	room(sp, n, 46.0f, 12.3f, 50.0f, 13.8f, 3.0f, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
+	room(sp, n, 50.0f, 12.3f, 51.7f, 13.8f, 3.0f, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
+	for (int k = 0; k < 2; k++) {           /* (the landings: before the first step and after the last) */
+		room(sp, n, 50.2f, 13.8f, 51.7f, 14.8f, 3.0f * (float)k, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
+		room(sp, n, 50.2f, 18.8f, 51.7f, 19.7f, 3.0f * (float)k, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
+	}
+	for (int i = 0; i < FLIGHT_STEPS; i++)
+		box(sp, n, 50.2f, 14.8f + 0.5f * (float)i, 51.7f, 15.3f + 0.5f * (float)i, 3.0f * (float)(i + 1) / FLIGHT_STEPS, 5.7f, 0.8f,
+		    CL_TEX_BRICK | (CL_TEX_PLANK + 1) << 8, CL_TEX_PLANK, CL_TEX_BEAM);
 	room(sp, n, 44.3f, 12.3f, 46.0f, 13.8f, 0.0f, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
 	room(sp, n, 50.0f, 12.3f, 51.7f, 13.8f, 0.0f, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
 	cellar_stairs(sp, n, 46.0f, 12.3f, CL_TEX_STONE);
@@ -1202,6 +1246,127 @@ static void lay(int level, struct spec *sp, int *out_n, struct cl_item *items, i
 	*out_foes = n_foes;
 }
 
+/* ---- rooms and lifts cut into the buildings of the world -------------------------------------------------------------- */
+
+/* Takes a rectangle out of every room indoors whose floor is between z0 and z1; what is left of each stays a room. */
+static void carve(struct spec *sp, int *n, float x0, float y0, float x1, float y1, float z0, float z1)
+{
+	for (int i = 0, had = *n; i < had; i++) {
+		struct spec s = sp[i];
+		float ax = s.pt[0][0], ay = s.pt[0][1], bx = s.pt[2][0], by = s.pt[2][1];
+		if (s.ceil_tex == CL_TEX_SKY || s.floor_tex == CL_TEX_SILL || s.floor < z0 - 0.01f || s.floor > z1 || bx <= x0 + 0.01f || ax >= x1 - 0.01f ||
+		    by <= y0 + 0.01f || ay >= y1 - 0.01f)
+			continue;
+		const float part[4][4] = { { ax, ay, bx, y0 }, { ax, y1, bx, by }, { ax, fmaxf(ay, y0), x0, fminf(by, y1) }, { x1, fmaxf(ay, y0), bx, fminf(by, y1) } };
+		int put = 0;
+		for (int k = 0; k < 4; k++) {
+			if (part[k][2] - part[k][0] < 0.04f || part[k][3] - part[k][1] < 0.04f)
+				continue;
+			struct spec q = s;
+			const float pt[4][2] = ROOM(SNAP(part[k][0]), SNAP(part[k][1]), SNAP(part[k][2]), SNAP(part[k][3]));
+			memset(q.pt, 0, sizeof q.pt);
+			memcpy(q.pt, pt, sizeof pt);
+			if (!put++)
+				sp[i] = q;
+			else if (*n < CL_SECTORS)
+				sp[(*n)++] = q;
+		}
+		if (!put)
+			sp[i].pt[0][0] = -1.0f;         /* (all of it went: taken out below) */
+	}
+	int keep = 0;
+	for (int i = 0; i < *n; i++)
+		if (sp[i].pt[0][0] >= 0.0f)
+			sp[keep++] = sp[i];
+	*n = keep;
+}
+
+/* a wall across a room, with a doorway in it from a to b along the wall */
+static const struct {
+	int level;
+	float x0, y0, x1, y1, z, a, b;
+} k_walls[] = {
+	{ 3, 44.3f, 16.6f, 50.2f, 16.9f, 0.0f, 45.2f, 46.4f },          /* the mill, below and upstairs */
+	{ 3, 47.2f, 13.8f, 47.5f, 19.7f, 3.0f, 15.0f, 16.2f },
+	{ 3, 21.8f, 16.6f, 27.7f, 16.9f, 0.0f, 22.4f, 23.6f },          /* the village house: ground, upstairs, cellar */
+	{ 3, 24.0f, 13.8f, 24.3f, 19.7f, 3.0f, 15.0f, 16.2f },
+	{ 3, 24.0f, 13.8f, 24.3f, 19.7f, -3.0f, 15.0f, 16.2f },
+	{ 3, 9.4f, 22.8f, 9.7f, 27.7f, 0.0f, 24.0f, 25.4f },            /* the barn: a stall at either end */
+	{ 3, 12.2f, 22.8f, 12.5f, 27.7f, 0.0f, 24.0f, 25.4f },
+	{ 0, 74.5f, 7.3f, 74.8f, 10.6f, HOME, 8.4f, 9.6f },             /* the cellar house */
+	{ 0, 72.2f, 13.8f, 72.5f, 17.7f, HOME, 15.0f, 16.2f },
+	{ 1, 18.6f, 5.8f, 18.9f, 13.7f, 0.0f, 9.0f, 10.4f },            /* the yard house, both floors */
+	{ 1, 18.6f, 5.8f, 18.9f, 13.7f, 3.0f, 9.0f, 10.4f },
+	{ 1, 18.9f, 9.6f, 23.7f, 9.9f, 0.0f, 20.5f, 21.7f },
+	{ 1, 18.9f, 9.6f, 23.7f, 9.9f, 3.0f, 20.5f, 21.7f },
+};
+/* a lift in a corner: a cabin from the floor `low` to `high`, a stop every three metres, its doors to the south. `cx0 .. cx1` is what is
+ * taken from the rooms for it and its walls. */
+static const struct {
+	int level;
+	float x0, y0, x1, y1, cx0, cx1, low, high;
+} k_lifts[] = {
+	{ 2, 23.9f, 8.3f, 25.7f, 9.6f, 23.7f, 25.7f, 0.0f, 12.0f },        /* the tall house */
+	{ 3, 50.2f, 12.3f, 51.7f, 13.6f, 50.0f, 51.7f, -3.0f, 3.0f },      /* the mill */
+	{ 3, 26.2f, 12.3f, 27.7f, 13.6f, 26.0f, 27.7f, 0.0f, 3.0f },       /* the village house */
+};
+#define CABIN 2.4f
+#define LIFT_DOOR 0.2f          /* the thickness of the wall its doors are in */
+
+/* what lay where a wall now stands is moved off it */
+static void off_wall(float *x, float *y, float z, int level)
+{
+	static const struct { int level; float x0, x1, y1; } shafts[] = { { 2, 23.7f, 25.7f, 9.8f }, { 3, 50.0f, 51.7f, 13.8f }, { 3, 26.0f, 27.7f, 13.8f } };
+	for (int i = 0; i < (int)COUNT(shafts); i++)
+		if (shafts[i].level == level && *x > shafts[i].x0 - 0.2f && *x < shafts[i].x1 + 0.2f && *y < shafts[i].y1 + 0.3f && *y > shafts[i].y1 - 1.8f)
+			*y = shafts[i].y1 + 0.5f;
+	for (int i = 0; i < (int)COUNT(k_walls); i++) {
+		if (k_walls[i].level != level || fabsf(k_walls[i].z - z) > 1.0f || *x < k_walls[i].x0 - 0.3f || *x > k_walls[i].x1 + 0.3f ||
+		    *y < k_walls[i].y0 - 0.3f || *y > k_walls[i].y1 + 0.3f)
+			continue;
+		if (k_walls[i].x1 - k_walls[i].x0 < k_walls[i].y1 - k_walls[i].y0)
+			*x = k_walls[i].x0 - 0.4f;
+		else
+			*y = k_walls[i].y0 - 0.4f;
+	}
+}
+
+static void fit_out(struct spec *sp, int *n, int level)
+{
+	for (int i = 0; i < (int)COUNT(k_walls); i++) {
+		if (k_walls[i].level != level)
+			continue;
+		float x0 = k_walls[i].x0, y0 = k_walls[i].y0, x1 = k_walls[i].x1, y1 = k_walls[i].y1, z = k_walls[i].z, a = k_walls[i].a, b = k_walls[i].b;
+		bool along = x1 - x0 > y1 - y0;
+		carve(sp, n, x0, y0, x1, y1, z, z + 2.5f);
+		int wall = CL_TEX_PLASTER;
+		for (int k = 0; k < *n; k++)            /* (the wall of the house it is in) */
+			if (sp[k].ceil_tex == CL_TEX_BEAM && fabsf(sp[k].floor - z) < 0.01f && sp[k].pt[0][0] < x1 + 0.1f && sp[k].pt[2][0] > x0 - 0.1f &&
+			    sp[k].pt[0][1] < y1 + 0.1f && sp[k].pt[2][1] > y0 - 0.1f)
+				wall = sp[k].wall & 255;
+		box(sp, n, along ? a : x0, along ? y0 : a, along ? b : x1, along ? y1 : b, z, z + 2.2f, 0.75f, wall, CL_TEX_PLANK, CL_TEX_BEAM);
+	}
+	for (int i = 0; i < (int)COUNT(k_lifts); i++) {
+		if (k_lifts[i].level != level)
+			continue;
+		float x0 = k_lifts[i].x0, y0 = k_lifts[i].y0, x1 = k_lifts[i].x1, y1 = k_lifts[i].y1, low = k_lifts[i].low, high = k_lifts[i].high;
+		carve(sp, n, k_lifts[i].cx0, y0, k_lifts[i].cx1, y1 + LIFT_DOOR, low, high);
+		box(sp, n, x0, y0, x1, y1, low, low + CABIN, 1.0f, CL_TEX_METAL, CL_TEX_METAL, CL_TEX_METAL);
+		if (*n <= CL_SECTORS) {
+			sp[*n - 1].kind = CL_LIFT;
+			sp[*n - 1].top = high;
+			sp[*n - 1].key = 300;
+		}
+		for (float z = low; z <= high + 0.1f; z += 3.0f) {
+			box(sp, n, x0 + 0.15f, y1, x1 - 0.15f, y1 + LIFT_DOOR, z, z + 2.2f, 0.9f, CL_TEX_METAL, CL_TEX_METAL, CL_TEX_METAL);
+			if (*n <= CL_SECTORS) {
+				sp[*n - 1].kind = CL_DOOR;
+				sp[*n - 1].key = CL_KEY_LIFT;
+			}
+		}
+	}
+}
+
 /* ---- the world: the four levels on one ground, roads and grass between them ------------------------------------------ */
 
 static const struct {
@@ -1258,6 +1423,7 @@ static void world(struct cl_map *m, int skill)
 		g_props.decos = 0;
 		lay(level, one, &count, some, &ni, them, &nf, first);
 		plants(level);
+		fit_out(one, &count, level);
 		for (int i = 0; i < count && n < CL_SECTORS; i++) {
 			struct spec s = one[i];
 			if (level == 2 && s.pt[0][0] >= 40.0f && s.pt[1][0] >= 40.0f)
@@ -1283,6 +1449,7 @@ static void world(struct cl_map *m, int skill)
 			struct cl_item it = some[i];
 			if (level == 2 && it.kind == CL_IT_KEY)
 				continue;               /* (it was the gate's) */
+			off_wall(&it.x, &it.y, it.z, level);
 			it.x += dx, it.y += dy, it.z += dz;
 			items[n_items++] = it;
 		}
@@ -1292,6 +1459,7 @@ static void world(struct cl_map *m, int skill)
 			for (int h = 0; level == 3 && h < 3; h++)
 				if (f.x > k_houses[h][0] && f.x < k_houses[h][2] && f.y > k_houses[h][1] && f.y < k_houses[h][3])
 					site = 4 + h;
+			off_wall(&f.x, &f.y, f.z, level);
 			f.x += dx, f.y += dy, f.z += dz;
 			group[n_foes] = site;
 			foes[n_foes++] = f;
@@ -1593,6 +1761,17 @@ static void door_step(const struct cl_map *m, struct cl_sector *s, const struct 
 	for (int i = 0; i < m->foes; i++)
 		if (m->foe[i].state != CL_M_BROKEN && m->foe[i].z > s->floor - 0.5f && m->foe[i].z < s->high)
 			in_the_way |= away(s, m->foe[i].x, m->foe[i].y, &px, &py) < cl_foe_kinds[m->foe[i].type].r;
+	if (s->key == CL_KEY_LIFT && s->lift >= 0) {     /* open while the cabin stands here and the cat is by it */
+		const struct cl_sector *cab = &m->s[s->lift];
+		bool want = cab->move != CL_RISING && cab->move != CL_FALLING && fabsf(cab->floor - s->floor) < 0.05f &&
+		            (p->sector == s->lift || (fabsf(p->z - s->floor) < 1.0f && away(s, p->x, p->y, &px, &py) < 1.6f));
+		if (want || in_the_way)
+			slide(&s->ceil, s->high, DOOR_SPEED * dt);
+		else
+			slide(&s->ceil, s->low, DOOR_SPEED * dt);
+		s->move = s->ceil >= s->high - 0.01f ? CL_AT_HIGH : CL_AT_LOW;
+		return;
+	}
 	if (s->move == CL_RISING && slide(&s->ceil, s->high, DOOR_SPEED * dt)) {
 		s->move = CL_AT_HIGH;
 		s->timer = 0.0f;
@@ -1608,8 +1787,38 @@ static void door_step(const struct cl_map *m, struct cl_sector *s, const struct 
 	}
 }
 
+/* a lift with stops: on to the next floor the way it is going, turning round at the ends */
+static void lift_next(struct cl_sector *s)
+{
+	if (s->floor + s->dir * s->stop > s->high + 0.05f || s->floor + s->dir * s->stop < s->low - 0.05f)
+		s->dir = -s->dir;
+	s->target = fminf(s->high, fmaxf(s->low, s->floor + s->dir * s->stop));
+	s->move = s->target > s->floor ? CL_RISING : CL_FALLING;
+	s->timer = -LIFT_DOORS;
+}
+
+static void stops_step(struct cl_sector *s, float dt)
+{
+	if (s->move == CL_RISING || s->move == CL_FALLING) {
+		if (s->timer < 0.0f) {                  /* (the doors shut first) */
+			s->timer += dt;
+			return;
+		}
+		bool there = slide(&s->floor, s->target, 2.0f * LIFT_SPEED * dt);
+		s->ceil = s->floor + s->cab;
+		if (there) {
+			s->move = CL_AT_LOW;            /* (standing, at whichever floor) */
+			s->timer = 0.0f;
+		}
+	}
+}
+
 static void lift_step(struct cl_sector *s, bool on, float dt)
 {
+	if (s->stop > 0.0f) {
+		stops_step(s, dt);
+		return;
+	}
 	if (!on)
 		s->ridden = false;
 	if (s->move == CL_RISING || s->move == CL_FALLING) {
@@ -2422,6 +2631,36 @@ int cl_left(const struct cl_map *m, int group)
 	return left;
 }
 
+static struct cl_sector *lift_under(const struct cl_map *m, const struct cl_player *p)
+{
+	const struct cl_sector *s = &m->s[p->sector];
+	return s->kind == CL_LIFT && s->stop > 0.0f && fabsf(p->z - s->floor) < CL_STEP ? (struct cl_sector *)s : NULL;
+}
+
+bool cl_lift_floors(const struct cl_map *m, const struct cl_player *p, int *lowest, int *highest, int *now)
+{
+	const struct cl_sector *s = lift_under(m, p);
+	if (!s)
+		return false;
+	*lowest = (int)lroundf(s->low / s->stop) + 1;
+	*highest = (int)lroundf(s->high / s->stop) + 1;
+	*now = (int)lroundf(s->floor / s->stop) + 1;
+	return true;
+}
+
+bool cl_lift_to(struct cl_map *m, const struct cl_player *p, int floor)
+{
+	struct cl_sector *s = lift_under(m, p);
+	float z = s ? (float)(floor - 1) * s->stop : 0.0f;
+	if (!s || s->move == CL_RISING || s->move == CL_FALLING || z < s->low - 0.05f || z > s->high + 0.05f || fabsf(z - s->floor) < 0.05f)
+		return false;
+	s->target = z;
+	s->dir = z > s->floor ? 1 : -1;
+	s->move = z > s->floor ? CL_RISING : CL_FALLING;
+	s->timer = -LIFT_DOORS;
+	return true;
+}
+
 int cl_use(struct cl_map *m, const struct cl_player *p)
 {
 	struct cl_sector *best = NULL;
@@ -2432,7 +2671,7 @@ int cl_use(struct cl_map *m, const struct cl_player *p)
 			continue;
 		float px, py, d = away(s, p->x, p->y, &px, &py);
 		/* (on this storey) */
-		if (p->z >= (s->kind == CL_DOOR ? s->high : s->ceil) || p->z + CL_HEIGHT <= (s->kind == CL_LIFT ? s->low : s->floor))
+		if (p->z >= (s->kind == CL_DOOR ? s->high : s->stop > 0.0f ? s->high + s->cab : s->ceil) || p->z + CL_HEIGHT <= (s->kind == CL_LIFT ? s->low : s->floor))
 			continue;
 		/* in reach, and in front of the nose (or under the paws) */
 		if (d >= near || (d > 0.0f && (px - p->x) * cosf(p->yaw) + (py - p->y) * sinf(p->yaw) < d * 0.5f))
@@ -2442,10 +2681,35 @@ int cl_use(struct cl_map *m, const struct cl_player *p)
 	}
 	if (!best)
 		return CL_USE_NOTHING;
+	if (best->kind == CL_LIFT && best->stop > 0.0f) {
+		if (best->move == CL_RISING || best->move == CL_FALLING)
+			return CL_USE_LIFT;
+		if (&m->s[p->sector] == best) {         /* on it: the next floor; looking up or down says which way */
+			if (fabsf(p->pitch) > 0.2f)
+				best->dir = p->pitch > 0.0f ? 1 : -1;
+			lift_next(best);
+		} else {                                /* called: to the caller's floor */
+			float at = fminf(best->high, fmaxf(best->low, best->low + roundf((p->z - best->low) / best->stop) * best->stop));
+			if (fabsf(at - best->floor) > 0.01f) {
+				best->target = at;
+				best->move = at > best->floor ? CL_RISING : CL_FALLING;
+			}
+		}
+		return CL_USE_LIFT;
+	}
 	if (best->kind == CL_LIFT) {
 		if (best->move == CL_AT_LOW || best->move == CL_AT_HIGH) {
 			best->move = best->move == CL_AT_LOW ? CL_RISING : CL_FALLING;
 			best->ridden = true;
+		}
+		return CL_USE_LIFT;
+	}
+	if (best->key == CL_KEY_LIFT) {                 /* the button by the door */
+		struct cl_sector *cab = best->lift >= 0 ? &m->s[best->lift] : NULL;
+		if (cab && cab->move != CL_RISING && cab->move != CL_FALLING && fabsf(cab->floor - best->floor) > 0.05f) {
+			cab->target = best->floor;
+			cab->move = cab->target > cab->floor ? CL_RISING : CL_FALLING;
+			cab->timer = -LIFT_DOORS;
 		}
 		return CL_USE_LIFT;
 	}

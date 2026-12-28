@@ -164,3 +164,14 @@ cellar.conf) with what the cat carries: Restart and the next start go on from th
 world come one's own levels. `--level 1..4` still plays one of the parts as before (the tests do). About 1500 sectors, 110 enemies:
 `CL_SECTORS` 2048, `CL_FOES` / `CL_ITEMS` 160; each sector has a box (`bx0` ..) that `cl_sector_z` and `beside` reject by. One sky height
 everywhere (two different ones draw the step between as a wall in the air). At 1280x720 on four threads a frame is about 16 ms.
+
+The mill has a floor upstairs (z 3, the flight along its east wall), its eave at 5.9 like the village house's.
+
+Rooms and lifts of the world (`fit_out`): `k_walls` cuts a wall with a doorway into a big room (`carve` takes the rectangle out of the rooms
+indoors), `k_lifts` puts a lift in a corner of the tall house (five floors), the mill (cellar to upstairs) and the village house. Such a
+lift has stops (`cl_sector.stop`, 3 m) and waits for a button: standing on it, the floors are shown (`paint_lift`, `cl_lift_floors`) and
+the number keys choose (`cl_lift_to`; 0 the cellar; the wheel still changes weapons); E takes the next floor, E from a floor calls it. The single levels (`--level`) are as they were.
+
+A lift with stops is a cabin: its ceiling goes with its floor (`cab`), so where it is not there is only wall. On every floor it has doors
+(a `CL_DOOR` with `CL_KEY_LIFT`, `cl_sector.lift` names the cabin) that open only while the cabin stands there and the cat is by them; E on
+them calls it. Brass round the doors and a lamp over them (green: here). It waits `LIFT_DOORS` for them to shut before it moves.

@@ -1259,6 +1259,48 @@ static void check_world(void)
 	cl_player_start(&w, &p);
 	cl_world_step(&w, &p, 0.02f);
 	CHECK(!p.won, "won too soon");
+	/* the mill's floor upstairs is reached (the fish there) */
+	bool up = false;
+	for (int i = 0; i < w.n; i++)
+		up |= seen[i] && fabsf(w.s[i].floor - 3.0f) < 0.01f && cl_sector_z(&w, 45.5f, 15.0f, 3.0f) == i;
+	CHECK(up, "no way up in the mill");
+	/* the tall house's lift: called from the ground, ridden a floor at a time to the top */
+	static struct cl_map t;
+	cl_map_load(&t, CL_WORLD, CL_CAT);
+	t.foes = 0;
+	struct cl_player r;
+	cl_player_start(&t, &r);
+	r.x = 91.8f, r.y = 9.05f, r.z = 0.0f, r.vz = 0.0f;
+	r.sector = cl_sector_z(&t, r.x, r.y, 0.0f);
+	CHECK(r.sector >= 0 && t.s[r.sector].kind == CL_LIFT && t.s[r.sector].stop == 3.0f, "no lift in the tall house");
+	const struct cl_input still = { 0 };
+	for (int i = 0; i < 1500 && r.z < 11.99f; i++) {
+		r.pitch = 0.5f;
+		if (i % 150 == 100)
+			CHECK(cl_use(&t, &r) == CL_USE_LIFT, "E does not move the lift");
+		cl_world_step(&t, &r, 0.02f);
+		cl_player_step(&t, &r, &still, 0.02f);
+	}
+	CHECK(r.z > 11.99f, "the lift did not bring him up: %.2f", r.z);
+	int cab = r.sector, doors = 0, open = 0;
+	CHECK(fabsf(t.s[cab].ceil - t.s[cab].floor - 2.4f) < 0.01f, "the cabin: %.2f .. %.2f", t.s[cab].floor, t.s[cab].ceil);
+	for (int i = 0; i < 100; i++)
+		cl_world_step(&t, &r, 0.02f);
+	for (int i = 0; i < t.n; i++)
+		if (t.s[i].kind == CL_DOOR && t.s[i].key == CL_KEY_LIFT && t.s[i].lift == cab) {
+			doors++;
+			open += t.s[i].ceil > t.s[i].floor + 1.0f;
+			CHECK((t.s[i].ceil > t.s[i].floor + 1.0f) == (fabsf(t.s[i].floor - 12.0f) < 0.01f), "the door at %.0f", t.s[i].floor);
+		}
+	CHECK(doors == 5 && open == 1, "%d doors, %d open", doors, open);
+	int low, high, now;
+	CHECK(cl_lift_floors(&t, &r, &low, &high, &now) && low == 1 && high == 5 && now == 5, "the lift's buttons: %d .. %d at %d", low, high, now);
+	CHECK(!cl_lift_to(&t, &r, 6) && !cl_lift_to(&t, &r, 0) && cl_lift_to(&t, &r, 2), "which floors it goes to");
+	for (int i = 0; i < 1000; i++) {
+		cl_world_step(&t, &r, 0.02f);
+		cl_player_step(&t, &r, &still, 0.02f);
+	}
+	CHECK(fabsf(r.z - 3.0f) < 0.01f, "not on the second floor, or it went on by itself: %.2f", r.z);
 	cl_clear_sites(&w, (1u << CL_SITES) - 1);
 	cl_world_step(&w, &p, 0.02f);
 	CHECK(p.won, "all clean and not won");

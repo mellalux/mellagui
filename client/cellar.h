@@ -129,6 +129,10 @@ struct cl_sector {
 	int kind;                       /* CL_PLAIN ... */
 	int key;                        /* a door: the key it needs */
 	float low, high;                /* a door: the ceiling closed and open; a lift: the floor down and up */
+	float stop, target;             /* a lift that stops on the floors between: their spacing (0: it only goes down and up) and where it is going */
+	int dir;                        /* and +1 or -1, the way the next ride takes it */
+	float cab;                      /* and the height of its cabin: the ceiling goes with the floor */
+	int lift;                       /* a lift's door: the sector of the cabin */
 	int move;                       /* CL_AT_LOW ... */
 	float timer;                    /* seconds: how long an open door or a raised lift has been left, or the cat has waited on the lift */
 	bool ridden;                    /* a lift: the cat has not stepped off since it last moved */
@@ -280,6 +284,7 @@ void cl_player_step(const struct cl_map *m, struct cl_player *p, const struct cl
 /* The doors, the lift, what lies about, the enemies and what flies: call after cl_player_step with the same dt. */
 unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt);
 
+#define CL_KEY_LIFT 9           /* a door with this key is a lift's: it opens when the cabin stands behind it */
 #define CL_KEY_CLEAR 10         /* a door with the key CL_KEY_CLEAR + g opens when no enemy of the group g is left */
 
 enum cl_use { CL_USE_NOTHING, CL_USE_DOOR, CL_USE_LIFT, CL_USE_NEEDS_BRASS, CL_USE_NEEDS_RED, CL_USE_NEEDS_CLEAR };
@@ -291,6 +296,9 @@ void cl_site_at(int site, float *x, float *y);
 unsigned cl_sites_clean(const struct cl_map *m);
 void cl_clear_sites(struct cl_map *m, unsigned mask);
 int cl_use(struct cl_map *m, const struct cl_player *p);        /* the paw on the door or the lift in front */
+/* A lift with stops, while the cat stands on it: its floors are numbered as the house's (1 the ground floor, 0 the cellar). False: not on one. */
+bool cl_lift_floors(const struct cl_map *m, const struct cl_player *p, int *lowest, int *highest, int *now);
+bool cl_lift_to(struct cl_map *m, const struct cl_player *p, int floor);        /* its button: true when it sets off */
 
 /* The weapon in the paws. False while it is still loading or has nothing to shoot. An enemy near the middle of the view is aimed at, up or down,
  * as in the games of the time. */

@@ -509,15 +509,15 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 			shut = fabsf(mid) >= half;
 			if (shut) {
 				float at = mid < 0.0f ? mid + half : mid - half;    /* (where on the closed door this strip of a leaf is) */
-				int panel = o->key == CL_KEY_BRASS ? CL_TEX_DOOR_BRASS : o->key == CL_KEY_RED ? CL_TEX_DOOR_RED : CL_TEX_DOOR;
+				int panel = o->key == CL_KEY_BRASS ? CL_TEX_DOOR_BRASS : o->key == CL_KEY_RED ? CL_TEX_DOOR_RED : o->key == CL_KEY_LIFT ? CL_TEX_METAL : CL_TEX_DOOR;
 				float lit = o->light * contrast * 1.2f * (fabsf(at) < 0.02f ? 0.3f : 1.0f);    /* (where the leaves meet) */
 				int a = y;
-				if (o->key != CL_KEY_NONE && fabsf(at) < 0.5f) {    /* the metre that bears the one lock */
+				if (o->key != CL_KEY_NONE && o->key != CL_KEY_LIFT && fabsf(at) < 0.5f) {    /* the metre that bears the one lock */
 					a = row(f->horizon - (o->floor + 1.0f - f->z) * p, y, under);
 					upright(f, col, a, under, t, at + 0.5f, panel, lit, o->floor, fog);
 					upright(f, col, y, a, t, at + len * 0.5f, CL_TEX_DOOR, lit, o->floor, fog);
 				} else {
-					upright(f, col, y, under, t, at + len * 0.5f, CL_TEX_DOOR, lit, o->floor, fog);
+					upright(f, col, y, under, t, at + len * 0.5f, o->key == CL_KEY_LIFT ? panel : CL_TEX_DOOR, lit, o->floor, fog);
 				}
 			}
 		}
@@ -530,6 +530,14 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 			if (along < 0.1f || along > len - 0.1f)
 				strip(f, col, y, under, t, lo, hi, lit(0x4a2e1au, o->light * contrast, t));
 			strip(f, col, done, under, t, hi - 0.06f, hi + 0.14f, lit(0x4a2e1au, o->light * contrast, t));
+		}
+		if (o->kind == CL_DOOR && o->key == CL_KEY_LIFT && s->kind != CL_DOOR) {     /* a lift: brass round its doors, a lamp over them */
+			float at = fabsf(along - len * 0.5f);
+			if (at > len * 0.5f - 0.1f)
+				strip(f, col, y, under, t, lo, hi, lit(0xd8a840u, 1.0f, t));
+			strip(f, col, done, under, t, hi - 0.08f, hi + 0.12f, lit(0xd8a840u, 1.0f, t));
+			if (at < 0.14f)                         /* (green: the cabin is here) */
+				strip(f, col, done, under, t, hi + 0.14f, hi + 0.32f, o->lift >= 0 && fabsf(f->m->s[o->lift].floor - o->floor) < 0.05f ? 0x40f060u : 0xf04030u);
 		}
 		done = under;
 	}

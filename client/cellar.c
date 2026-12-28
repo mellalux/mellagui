@@ -913,7 +913,7 @@ static void plant(struct cl_map *m, const float (*at)[3], int count, float z)
 }
 
 /* Under a step that stands high enough there is room: the flight is not a solid block. `base` is the floor the flight starts from. */
-#define STEP_THICK 0.22f
+#define STEP_THICK (2.0f * STEP_RISE)       /* (the step, and one more block under it) */
 static void under(struct spec *sp, int *n, float x0, float y0, float x1, float y1, float base, float top, float light, int wall, int floor_tex)
 {
 	if (top - STEP_THICK - base >= CL_HEIGHT + 0.05f)         /* (lower than the cat: stays solid) */

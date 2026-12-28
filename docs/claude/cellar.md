@@ -203,5 +203,5 @@ A swinging door opens one way only, out of the house (`hang()`: the face with th
 on the left as seen from outside (`cl_hung`). Its leaf is `CL_LEAF_THICK` thick (two faces and the
 free edge, `leaves_find`); it is solid. A cat in the leaf's quarter circle while it opens steps back (`in_sweep`, `STEP_BACK`), and the leaf
 waits for that up to `DOOR_WAITS`; while the cat is in it the door does not shut. Flights in the buildings are not solid blocks: under a step
-high enough for the cat there is a room of its own (`under()`; not the house flight of the first level, which has rock on both sides).
+high enough for the cat (the flight itself is two rises thick, `STEP_THICK`) there is a room of its own (`under()`; not the house flight of the first level, which has rock on both sides).
 

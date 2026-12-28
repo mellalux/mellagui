@@ -16,14 +16,16 @@
 #include <stdbool.h>
 
 #define CL_EDGES 48             /* corners of one sector */
-#define CL_SECTORS 800
-#define CL_ITEMS 96
-#define CL_FOES 96
+#define CL_SECTORS 2048
+#define CL_ITEMS 160
+#define CL_FOES 160
 #define CL_DECOS 256            /* trees, bushes and the small things on the furniture */
 #define CL_SHOTS 96
 #define CL_BURSTS 4
 
 #define CL_LEVELS 4
+#define CL_WORLD CL_LEVELS       /* all of them on one ground, the game itself */
+#define CL_SITES 6              /* the buildings to be cleared: the foes' groups 1 .. CL_SITES */
 enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what bites, how many there are */
 
 #define CL_HEALTH 100           /* the cat's, at the start */
@@ -123,6 +125,7 @@ struct cl_sector {
 	float x[CL_EDGES], y[CL_EDGES];
 	int next[CL_EDGES][CL_OVER];    /* the sectors beyond the edge from corner i to corner i+1 (one over another: storeys), ended by -1; none: a wall */
 	float turn;                     /* +1 or -1: which side of an edge is outside (from the order of the corners) */
+	float bx0, by0, bx1, by1;       /* the box round its corners: the quick "not here" */
 	int kind;                       /* CL_PLAIN ... */
 	int key;                        /* a door: the key it needs */
 	float low, high;                /* a door: the ceiling closed and open; a lift: the floor down and up */
@@ -281,6 +284,12 @@ unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt);
 
 enum cl_use { CL_USE_NOTHING, CL_USE_DOOR, CL_USE_LIFT, CL_USE_NEEDS_BRASS, CL_USE_NEEDS_RED, CL_USE_NEEDS_CLEAR };
 int cl_left(const struct cl_map *m, int group);                  /* enemies of a group still going (0: of any group) */
+/* The world's buildings to be cleared, 0 .. CL_SITES - 1 (bit i of a mask): their names, where they are on the plan, which have nobody left,
+ * and taking the enemies of those out of a world just loaded (a game gone on with). The world is won when all are clean. */
+const char *cl_site_name(int site);
+void cl_site_at(int site, float *x, float *y);
+unsigned cl_sites_clean(const struct cl_map *m);
+void cl_clear_sites(struct cl_map *m, unsigned mask);
 int cl_use(struct cl_map *m, const struct cl_player *p);        /* the paw on the door or the lift in front */
 
 /* The weapon in the paws. False while it is still loading or has nothing to shoot. An enemy near the middle of the view is aimed at, up or down,

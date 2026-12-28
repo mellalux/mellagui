@@ -1216,6 +1216,54 @@ static void check_pals(void)
 	CHECK(shut && turned && trod, "no life in it: blink %d head %d paws %d", shut, turned, trod);
 }
 
+/* the world: everything of it can be got to from where one starts, the buildings stay clean, and it is won by clearing them all */
+static void check_world(void)
+{
+	static struct cl_map w;
+	cl_map_load(&w, CL_WORLD, CL_TIGER);
+	check_map(&w);
+	for (int i = 0; i < w.n; i++)
+		CHECK(w.s[i].n < CL_EDGES && w.s[i].kind != CL_EXIT, "world sector %d: %d corners, kind %d", i, w.s[i].n, w.s[i].kind);
+	/* from room to room as on foot: a step up at most, any drop; doors and lifts as if open and there */
+	static bool seen[CL_SECTORS];
+	static int list[CL_SECTORS];
+	int n = 1;
+	memset(seen, 0, sizeof seen);
+	list[0] = cl_sector_z(&w, w.start_x, w.start_y, w.start_z);
+	seen[list[0]] = true;
+	for (int i = 0; i < n; i++) {
+		const struct cl_sector *s = &w.s[list[i]];
+		float from = s->kind == CL_LIFT ? s->high : s->floor;
+		for (int k = 0; k < s->n; k++)
+			for (int q = 0; q < CL_OVER && s->next[k][q] >= 0; q++) {
+				const struct cl_sector *o = &w.s[s->next[k][q]];
+				float top = o->kind == CL_DOOR ? o->high : o->ceil;
+				if (!seen[s->next[k][q]] && o->floor <= from + CL_STEP + 0.01f && top - fmaxf(o->floor, s->floor) > 0.5f) {
+					seen[s->next[k][q]] = true;
+					list[n++] = s->next[k][q];
+				}
+			}
+	}
+	for (int i = 0; i < w.foes; i++)
+		CHECK(seen[w.foe[i].sector], "world enemy %d at %.1f %.1f %.1f cannot be got to", i, w.foe[i].x, w.foe[i].y, w.foe[i].z);
+	for (int i = 0; i < w.items; i++) {
+		int at = cl_sector_z(&w, w.item[i].x, w.item[i].y, w.item[i].z);
+		CHECK(at >= 0 && seen[at], "world item %d at %.1f %.1f cannot be got to", i, w.item[i].x, w.item[i].y);
+	}
+	for (int i = 0; i < CL_SITES; i++)
+		CHECK(cl_left(&w, i + 1) > 0, "%s is empty", cl_site_name(i));
+	int all = w.foes, first = cl_left(&w, 1);
+	cl_clear_sites(&w, 1u);
+	CHECK(w.foes == all - first && cl_sites_clean(&w) == 1u, "the first building is not clean: %d of %d", w.foes, all);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	cl_world_step(&w, &p, 0.02f);
+	CHECK(!p.won, "won too soon");
+	cl_clear_sites(&w, (1u << CL_SITES) - 1);
+	cl_world_step(&w, &p, 0.02f);
+	CHECK(p.won, "all clean and not won");
+}
+
 static void check_yard(void)
 {
 	static struct cl_map w;
@@ -1360,6 +1408,7 @@ int main(int argc, char **argv)
 	check_yard();
 	check_auto();
 	check_pals();
+	check_world();
 	check_tower();
 	check_village();
 	check_deep();

@@ -156,6 +156,8 @@ static const struct spec k_works[] = {
 /* do the two ever stand side by side? (a door at its opening's height, a lift at its bottom) */
 static bool beside(const struct cl_sector *a, const struct cl_sector *b)
 {
+	if (a->bx0 > b->bx1 + 0.01f || b->bx0 > a->bx1 + 0.01f || a->by0 > b->by1 + 0.01f || b->by0 > a->by1 + 0.01f)
+		return false;
 	return a->floor < (b->kind == CL_DOOR ? b->high : b->ceil) && b->floor < (a->kind == CL_DOOR ? a->high : a->ceil);
 }
 
@@ -222,6 +224,12 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 			area += s->x[k] * s->y[l] - s->x[l] * s->y[k];
 		}
 		s->turn = area > 0.0f ? 1.0f : -1.0f;
+		s->bx0 = s->by0 = 1e9f;
+		s->bx1 = s->by1 = -1e9f;
+		for (int k = 0; k < s->n; k++) {        /* (corners added later lie on the edges: the box stays) */
+			s->bx0 = fminf(s->bx0, s->x[k]), s->bx1 = fmaxf(s->bx1, s->x[k]);
+			s->by0 = fminf(s->by0, s->y[k]), s->by1 = fmaxf(s->by1, s->y[k]);
+		}
 	}
 	corners_add(m);
 	corners_add(m);                         /* (a corner that a later sector only just got is passed on) */
@@ -501,6 +509,8 @@ static const struct {
 
 const char *cl_level_name(int level)
 {
+	if (level == CL_WORLD)
+		return "The world";
 	return k_levels[level >= 0 && level < CL_LEVELS ? level : 0].name;
 }
 
@@ -1143,31 +1153,9 @@ static void tower(struct spec *sp, int *n)
 #undef GROUND
 }
 
-void cl_map_load(struct cl_map *m, int level, int skill)
+/* a level's own trees and bushes */
+static void plants(int level)
 {
-	level = level >= 0 && level < CL_LEVELS ? level : 0;
-	skill = skill >= 0 && skill < CL_SKILLS ? skill : CL_CAT;
-	struct spec sp[CL_SECTORS];
-	struct cl_item items[CL_ITEMS];
-	struct cl_foe_at foes[CL_FOES * 2];
-	int first[4] = { 0 };
-	g_props.decos = 0;
-	int n = k_levels[level].n, n_items = 0, n_foes = 0;
-	if (level == 0) {
-		n = 0;
-		cellars(&g_props, sp, &n, items, &n_items, foes, &n_foes, first);
-	} else {
-		if (k_levels[level].spec)
-			memcpy(sp, k_levels[level].spec, (size_t)n * sizeof sp[0]);
-		else if (level == 2)
-			tower(sp, &n);
-		else
-			village(sp, &n);
-		n_items = k_levels[level].n_items;
-		n_foes = k_levels[level].n_foes;
-		memcpy(items, k_levels[level].items, (size_t)n_items * sizeof items[0]);
-		memcpy(foes, k_levels[level].foes, (size_t)n_foes * sizeof foes[0]);
-	}
 	if (level == 1) {
 		static const float green[][3] = { { 3, 3, CL_DECO_TREE }, { 3, 17, CL_DECO_PINE }, { 10, 19, CL_DECO_TREE }, { 28, 3, CL_DECO_PINE },
 			                          { 28, 17.5f, CL_DECO_TREE }, { 19, 2, CL_DECO_PINE }, { 8, 7.5f, CL_DECO_BUSH }, { 25.5f, 12, CL_DECO_BUSH } };
@@ -1188,6 +1176,179 @@ void cl_map_load(struct cl_map *m, int level, int skill)
 		};
 		plant(&g_props, green, (int)COUNT(green), 0);
 	}
+}
+
+/* a level as it is laid out: its rooms, items and foes; its trees and small things go into g_props */
+static void lay(int level, struct spec *sp, int *out_n, struct cl_item *items, int *out_items, struct cl_foe_at *foes, int *out_foes, int *first)
+{
+	int n = k_levels[level].n, n_items = 0, n_foes = 0;
+	if (level == 0) {
+		n = 0;
+		cellars(&g_props, sp, &n, items, &n_items, foes, &n_foes, first);
+	} else {
+		if (k_levels[level].spec)
+			memcpy(sp, k_levels[level].spec, (size_t)n * sizeof sp[0]);
+		else if (level == 2)
+			tower(sp, &n);
+		else
+			village(sp, &n);
+		n_items = k_levels[level].n_items;
+		n_foes = k_levels[level].n_foes;
+		memcpy(items, k_levels[level].items, (size_t)n_items * sizeof items[0]);
+		memcpy(foes, k_levels[level].foes, (size_t)n_foes * sizeof foes[0]);
+	}
+	*out_n = n;
+	*out_items = n_items;
+	*out_foes = n_foes;
+}
+
+/* ---- the world: the four levels on one ground, roads and grass between them ------------------------------------------ */
+
+static const struct {
+	int level;
+	float dx, dy, dz;               /* where it is put */
+} k_place[CL_LEVELS] = {
+	{ 3, 0.0f, 0.0f, 0.0f },        /* the village, where one starts */
+	{ 2, 67.0f, 0.0f, 0.0f },       /* the tall house */
+	{ 0, 0.0f, 63.0f, -HOME },      /* the house with the cellars under the ground, south */
+	{ 1, 91.0f, 62.5f, 0.0f },      /* the yard */
+};
+
+/* open ground; `road`: a dirt road */
+static void ground(struct spec *sp, int *n, float x0, float y0, float x1, float y1)
+{
+	static const struct area road[] = {
+		{ 60, 22, 66, 24 }, { 64, 24, 66, 55 }, { 66, 55, 112, 57 }, { 78, 57, 80, 63.5f }, { 100, 57, 102, 63.5f }, { 110, 13, 112, 55 },
+		{ 107, 13, 110, 15 },
+	};
+	float xs[32] = { x0, x1 }, ys[32] = { y0, y1 };
+	int nx = 2, ny = 2;
+	for (float v = x0 + 8.0f; v < x1 - 0.5f && nx < 20; v += 8.0f)
+		xs[nx++] = v;
+	for (float v = y0 + 8.0f; v < y1 - 0.5f && ny < 20; v += 8.0f)
+		ys[ny++] = v;
+	for (int i = 0; i < (int)COUNT(road); i++) {
+		if (road[i].x0 > x0 && road[i].x0 < x1) xs[nx++] = road[i].x0;
+		if (road[i].x1 > x0 && road[i].x1 < x1) xs[nx++] = road[i].x1;
+		if (road[i].y0 > y0 && road[i].y0 < y1) ys[ny++] = road[i].y0;
+		if (road[i].y1 > y0 && road[i].y1 < y1) ys[ny++] = road[i].y1;
+	}
+	qsort(xs, (size_t)nx, sizeof xs[0], by_value);
+	qsort(ys, (size_t)ny, sizeof ys[0], by_value);
+	for (int j = 0; j + 1 < ny; j++)
+		for (int i = 0; i + 1 < nx; i++) {
+			if (xs[i + 1] - xs[i] < 0.04f || ys[j + 1] - ys[j] < 0.04f)
+				continue;
+			float x = (xs[i] + xs[i + 1]) * 0.5f, y = (ys[j] + ys[j + 1]) * 0.5f;
+			land(sp, n, xs[i], ys[j], xs[i + 1], ys[j + 1], 0.0f, in_any(road, (int)COUNT(road), x, y) ? CL_TEX_DIRT : CL_TEX_GRASS);
+		}
+}
+
+static void world(struct cl_map *m, int skill)
+{
+	static struct spec sp[CL_SECTORS], one[CL_SECTORS];
+	static struct cl_item items[CL_ITEMS], some[CL_ITEMS];
+	static struct cl_foe_at foes[CL_FOES * 2], them[CL_FOES * 2];
+	static struct cl_deco decos[CL_DECOS];
+	static int group[CL_FOES * 2];
+	int n = 0, n_items = 0, n_foes = 0, n_decos = 0;
+	for (int w = 0; w < CL_LEVELS; w++) {
+		int level = k_place[w].level, count, ni, nf, first[4] = { 0 };
+		float dx = k_place[w].dx, dy = k_place[w].dy, dz = k_place[w].dz;
+		g_props.decos = 0;
+		lay(level, one, &count, some, &ni, them, &nf, first);
+		plants(level);
+		for (int i = 0; i < count && n < CL_SECTORS; i++) {
+			struct spec s = one[i];
+			if (level == 2 && s.pt[0][0] >= 40.0f && s.pt[1][0] >= 40.0f)
+				continue;               /* (the tall house's gate: nothing is shut in any more) */
+			if (s.kind == CL_EXIT)
+				s.kind = CL_PLAIN;
+			if (s.kind == CL_DOOR && s.key >= CL_KEY_CLEAR)
+				s.key = CL_KEY_NONE;
+			for (int k = 0; k < CL_EDGES && (s.pt[k][0] != 0.0f || s.pt[k][1] != 0.0f); k++) {
+				s.pt[k][0] = SNAP(s.pt[k][0] + dx);
+				s.pt[k][1] = SNAP(s.pt[k][1] + dy);
+			}
+			s.floor += dz;
+			/* (one sky height everywhere: where two differ, the step between would be drawn as a wall up in the air) */
+			s.ceil = s.ceil_tex == CL_TEX_SKY ? CL_SKY_H : s.ceil + dz;
+			if (s.kind == CL_LIFT)
+				s.top += dz;
+			if (s.floor_tex == CL_TEX_ROOF)
+				s.key += (int)lroundf(dy * 100.0f);
+			sp[n++] = s;
+		}
+		for (int i = 0; i < ni && n_items < CL_ITEMS; i++) {
+			struct cl_item it = some[i];
+			if (level == 2 && it.kind == CL_IT_KEY)
+				continue;               /* (it was the gate's) */
+			it.x += dx, it.y += dy, it.z += dz;
+			items[n_items++] = it;
+		}
+		for (int i = 0; i < nf && n_foes < CL_FOES * 2; i++) {
+			struct cl_foe_at f = them[i];
+			int site = level == 0 ? 1 : level == 1 ? 2 : level == 2 ? 3 : 0;
+			for (int h = 0; level == 3 && h < 3; h++)
+				if (f.x > k_houses[h][0] && f.x < k_houses[h][2] && f.y > k_houses[h][1] && f.y < k_houses[h][3])
+					site = 4 + h;
+			f.x += dx, f.y += dy, f.z += dz;
+			group[n_foes] = site;
+			foes[n_foes++] = f;
+		}
+		for (int i = 0; i < g_props.decos && n_decos < CL_DECOS; i++) {
+			struct cl_deco d = g_props.deco[i];
+			d.x += dx, d.y += dy, d.z += dz;
+			decos[n_decos++] = d;
+		}
+	}
+	/* what is between them */
+	ground(sp, &n, 60.0f, 0.5f, 68.0f, 48.0f);
+	ground(sp, &n, 68.0f, 0.5f, 124.0f, 1.0f);
+	ground(sp, &n, 107.0f, 1.0f, 124.0f, 28.0f);
+	ground(sp, &n, 68.0f, 28.0f, 124.0f, 48.0f);
+	ground(sp, &n, 0.5f, 48.0f, 124.0f, 57.0f);
+	ground(sp, &n, 66.0f, 57.0f, 124.0f, 63.5f);
+	ground(sp, &n, 90.0f, 63.5f, 92.0f, 88.0f);
+	ground(sp, &n, 92.0f, 82.5f, 123.0f, 88.0f);
+	ground(sp, &n, 123.0f, 63.5f, 124.0f, 88.0f);
+	static const float green[][3] = { { 62, 10, CL_DECO_PINE }, { 63, 34, CL_DECO_TREE }, { 75, 36, CL_DECO_PINE }, { 90, 42, CL_DECO_TREE },
+		                          { 100, 34, CL_DECO_PINE }, { 118, 8, CL_DECO_PINE }, { 117, 40, CL_DECO_TREE }, { 30, 52, CL_DECO_PINE },
+		                          { 48, 51, CL_DECO_TREE }, { 14, 53, CL_DECO_PINE }, { 95, 60, CL_DECO_BUSH }, { 120, 60, CL_DECO_PINE } };
+	for (int i = 0; i < (int)COUNT(green) && n_decos < CL_DECOS; i++)
+		decos[n_decos++] = (struct cl_deco){ .x = green[i][0], .y = green[i][1], .z = 0, .kind = (int)green[i][2] };
+	const int v = 3;                /* (the village's start) */
+	map_begin(m, sp, n, CL_WORLD, skill, k_levels[v].x, k_levels[v].y, k_levels[v].yaw);
+	m->start_z = k_levels[v].z;
+	m->decos = n_decos;
+	memcpy(m->deco, decos, (size_t)n_decos * sizeof decos[0]);
+	m->items = 0;
+	for (int i = 0; i < n_items && m->items < CL_ITEMS; i++)
+		m->item[m->items++] = items[i];
+	for (int i = 0; i < n_foes; i++) {
+		int had = m->foes;
+		map_fill(m, NULL, 0, &foes[i], 1);
+		if (m->foes > had)
+			m->foe[had].group = group[i];
+	}
+}
+
+void cl_map_load(struct cl_map *m, int level, int skill)
+{
+	skill = skill >= 0 && skill < CL_SKILLS ? skill : CL_CAT;
+	if (level == CL_WORLD) {
+		world(m, skill);
+		return;
+	}
+	level = level >= 0 && level < CL_LEVELS ? level : 0;
+	struct spec sp[CL_SECTORS];
+	struct cl_item items[CL_ITEMS];
+	struct cl_foe_at foes[CL_FOES * 2];
+	int first[4] = { 0 };
+	int n, n_items, n_foes;
+	g_props.decos = 0;
+	lay(level, sp, &n, items, &n_items, foes, &n_foes, first);
+	plants(level);
 	map_begin(m, sp, n, level, skill, k_levels[level].x, k_levels[level].y, k_levels[level].yaw);
 	m->start_z = k_levels[level].z;
 	m->decos = g_props.decos;
@@ -1278,7 +1439,7 @@ int cl_sector_z(const struct cl_map *m, float x, float y, float z)
 	int under = -1, lowest = -1;
 	for (int i = 0; i < m->n; i++) {
 		const struct cl_sector *s = &m->s[i];
-		if (!inside(s, x, y))
+		if (x < s->bx0 - 0.01f || x > s->bx1 + 0.01f || y < s->by0 - 0.01f || y > s->by1 + 0.01f || !inside(s, x, y))
 			continue;
 		if (s->floor <= z + CL_STEP && (under < 0 || s->floor > m->s[under].floor))
 			under = i;
@@ -2178,8 +2339,10 @@ unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt)
 	}
 	for (int i = 0; i < m->items; i++) {
 		struct cl_item *it = &m->item[i];
+		if (it->taken || p->health <= 0 || hypotf(it->x - p->x, it->y - p->y) > CL_RADIUS + 0.2f)
+			continue;
 		int at = cl_sector_z(m, it->x, it->y, it->z);
-		if (it->taken || at < 0 || p->health <= 0 || hypotf(it->x - p->x, it->y - p->y) > CL_RADIUS + 0.2f || fabsf(p->z - m->s[at].floor) > 0.5f)
+		if (at < 0 || fabsf(p->z - m->s[at].floor) > 0.5f)
 			continue;
 		unsigned got = take(p, it);
 		it->taken = got != 0;
@@ -2209,11 +2372,46 @@ unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt)
 			if (m->s[i].kind == CL_DOOR)
 				m->s[i].key = CL_KEY_NONE;
 	}
-	if (!p->won && p->health > 0 && m->s[p->sector].kind == CL_EXIT && !cl_left(m, 0)) {
+	/* (the world has no way out: it is won when the last building is clean) */
+	if (!p->won && p->health > 0 && (m->level == CL_WORLD ? cl_sites_clean(m) == (1u << CL_SITES) - 1 : m->s[p->sector].kind == CL_EXIT && !cl_left(m, 0))) {
 		p->won = true;
 		ev |= CL_EV_WON;
 	}
 	return ev;
+}
+
+static const struct {
+	const char *name;
+	float x, y;
+} k_sites[CL_SITES] = {
+	{ "The cellar house", 74.0f, 75.5f }, { "The yard house", 110.0f, 71.5f }, { "The tall house", 85.0f, 14.0f },
+	{ "The barn", 11.0f, 24.5f }, { "The village house", 24.0f, 16.0f }, { "The mill", 48.0f, 16.0f },
+};
+
+const char *cl_site_name(int site) { return k_sites[site >= 0 && site < CL_SITES ? site : 0].name; }
+
+void cl_site_at(int site, float *x, float *y)
+{
+	*x = k_sites[site >= 0 && site < CL_SITES ? site : 0].x;
+	*y = k_sites[site >= 0 && site < CL_SITES ? site : 0].y;
+}
+
+unsigned cl_sites_clean(const struct cl_map *m)
+{
+	unsigned mask = 0;
+	for (int i = 0; i < CL_SITES; i++)
+		if (!cl_left(m, i + 1))
+			mask |= 1u << i;
+	return mask;
+}
+
+void cl_clear_sites(struct cl_map *m, unsigned mask)
+{
+	int n = 0;
+	for (int i = 0; i < m->foes; i++)
+		if (m->foe[i].group < 1 || m->foe[i].group > CL_SITES || !(mask & 1u << (m->foe[i].group - 1)))
+			m->foe[n++] = m->foe[i];
+	m->foes = n;
 }
 
 int cl_left(const struct cl_map *m, int group)

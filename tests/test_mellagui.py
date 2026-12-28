@@ -35967,8 +35967,8 @@ class TestCellar(Base):
             ctl.cmd('key %d 0' % code)
 
         wait(lambda s: s.get('state') == 'paused')
-        start = float(state()['pos'].split()[0])
-        self.assertEqual((state()['level'], state()['skill']), ('0', '1'))
+        start = float(state()['pos'].split()[1])
+        self.assertEqual((state()['level'], state()['skill']), ('4', '1'))
         tap(50)                                                 # M: the music off, and that is kept
         wait(lambda s: s.get('music') == '0')
         with open(os.path.join(conf, 'mellagui', 'cellar.conf')) as f:
@@ -35976,7 +35976,7 @@ class TestCellar(Base):
         tap(28)                                                 # Enter: play
         wait(lambda s: s.get('state') == 'playing')
         ctl.cmd('key 17 1')                                     # W
-        wait(lambda s: float(s['pos'].split()[0]) > start + 1.0)
+        wait(lambda s: float(s['pos'].split()[1]) < start - 1.0)
         ctl.cmd('key 17 0')
         tap(18)                                                 # E with nothing in reach does nothing
         self.assertEqual((state().get('keys'), state().get('won')), ('0', '0'))
@@ -36088,9 +36088,9 @@ class TestCellar(Base):
         wait(lambda s: s.get('third') == '1')
         with open(os.path.join(conf, 'mellagui', 'cellar-keys.conf')) as f:
             self.assertIn('third = 1', f.read())
-        start = float(state()['pos'].split()[0])
+        start = float(state()['pos'].split()[1])
         ctl.cmd('key 45 1')
-        wait(lambda s: float(s['pos'].split()[0]) > start + 1.0)
+        wait(lambda s: float(s['pos'].split()[1]) < start - 1.0)
         ctl.cmd('key 45 0')
         ctl.cmd('key 29 1')
         key(16)

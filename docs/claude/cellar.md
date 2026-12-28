@@ -152,3 +152,15 @@ Standing, a helper blinks, turns its head, treads on the spot, and turns its fac
 `blink`, `clock`, set in `pal_step`; `cl_pal_art` has a picture for each). A cork or a beam of Tom's that hits one, his claws (when no
 enemy is in reach) or his champagne sends it running (`pal_scare`, `flee`), and after 2.2 s it is `gone` (`CL_EV_PAL_0` / `_1`, a message).
 It is back with the next level, or when the helpers are switched off and on (H). The helpers' own corks (`cl_shot.pal`) do them no harm.
+
+## The world (what the game is now)
+
+The game starts in one world (`CL_WORLD`, `world()` in cellar.c): the four levels above, laid out by `lay()` / `plants()` as before and put
+on one ground (`k_place`; the cellars go down by `HOME`, so their house stands on the grass), with grass and dirt roads between (`ground`).
+No exits, no gates, no locked building doors; keys are shared (a brass key opens any brass door). Six buildings (`cl_site_name`, the foes'
+`group` 1 .. `CL_SITES`; who stands outdoors in the village is in none) are cleared in any order, and the game is won when all are clean
+(`cl_sites_clean`). The HUD says `CLEAN n/6`, the plan (Tab) names the buildings. A cleared one is saved at once (`clean = MASK` in
+cellar.conf) with what the cat carries: Restart and the next start go on from there (at the village start, `cl_clear_sites`). After the
+world come one's own levels. `--level 1..4` still plays one of the parts as before (the tests do). About 1500 sectors, 110 enemies:
+`CL_SECTORS` 2048, `CL_FOES` / `CL_ITEMS` 160; each sector has a box (`bx0` ..) that `cl_sector_z` and `beside` reject by. One sky height
+everywhere (two different ones draw the step between as a wall in the air). At 1280x720 on four threads a frame is about 16 ms.

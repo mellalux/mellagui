@@ -351,6 +351,71 @@ static void dark(const struct frame *f, int col, int a, int b)
 	}
 }
 
+/* a plain colour lit like a face at depth t */
+static uint32_t lit(uint32_t rgb, float light, float dist)
+{
+	float k = light * 1.45f / (1.0f + dist * 0.11f);
+	uint32_t q = (uint32_t)((k > 1.15f ? 1.15f : k) * 256.0f);
+	uint32_t r = (rgb >> 16 & 255) * q >> 8, g = (rgb >> 8 & 255) * q >> 8, b = (rgb & 255) * q >> 8;
+	b = b * 232 >> 8;
+	return 0xFF000000u | (r > 255 ? 255 : r) << 16 | (g > 255 ? 255 : g) << 8 | (b > 255 ? 255 : b);
+}
+
+/* the rows [a, b) of a face at depth t that lie between the heights lo and hi, in one colour */
+static void strip(const struct frame *f, int col, int a, int b, float t, float lo, float hi, uint32_t rgb)
+{
+	int from = row(f->horizon - (hi - f->z) * f->focal / t, a, b), to = row(f->horizon - (lo - f->z) * f->focal / t, from, b);
+	for (int y = from; y < to; y++) {
+		f->dst[y * f->stride + col] = rgb;
+		if (f->depth)
+			f->depth[y * f->w + col] = t;
+	}
+}
+
+/* A window in the opening lo .. hi, `len` metres wide, seen at u along it: a frame, bars that part it into panes by its size, and glass. `blind`:
+ * nothing is behind it (an attic), the glass is dark. */
+static void window_pane(const struct frame *f, int col, int a, int b, float t, float u, float len, float lo, float hi, int wall, bool blind, float light)
+{
+	uint32_t paint = wall == CL_TEX_LOGS ? 0x6a4224u : wall == CL_TEX_BRICK ? 0xe8e4d8u : 0x3f6e5cu;
+	uint32_t frame = lit(paint, light, t), bar = lit(paint, light * 0.8f, t);
+	int panes = len < 1.0f ? 1 : len < 1.6f ? 2 : 3;
+	float part = len / (float)panes, in = fmodf(u, part), high = hi - lo;
+	if (u < 0.08f || u > len - 0.08f) {
+		strip(f, col, a, b, t, lo, hi, frame);
+		return;
+	}
+	if (u > part - 0.025f && u < len - part + 0.025f && (in < 0.025f || in > part - 0.025f))
+		strip(f, col, a, b, t, lo, hi, bar);
+	else {
+		int from = row(f->horizon - (hi - f->z) * f->focal / t, a, b), to = row(f->horizon - (lo - f->z) * f->focal / t, from, b);
+		for (int y = from; y < to; y++) {
+			float z = f->z - ((float)y + 0.5f - f->horizon) * t / f->focal;
+			float g = fmodf(u * 0.7f + z + 16.0f, 1.35f);           /* (the light lies across it) */
+			uint32_t mix = g < 0.07f ? 110 : g < 0.2f && g > 0.14f ? 80 : blind ? 225 : 46;
+			uint32_t to_rgb = blind && g >= 0.2f ? 0x1c2834u : 0xc4e0f4u, c = f->dst[y * f->stride + col];
+			uint32_t rb = ((c & 0xff00ffu) * (256 - mix) + (to_rgb & 0xff00ffu) * mix) >> 8;
+			uint32_t gg = ((c & 0x00ff00u) * (256 - mix) + (to_rgb & 0x00ff00u) * mix) >> 8;
+			f->dst[y * f->stride + col] = 0xFF000000u | (rb & 0xff00ffu) | (gg & 0x00ff00u);
+		}
+		if (high > 1.1f)
+			strip(f, col, a, b, t, lo + high * 0.68f - 0.025f, lo + high * 0.68f + 0.025f, bar);
+	}
+	strip(f, col, a, b, t, lo, lo + 0.08f, frame);
+	strip(f, col, a, b, t, hi - 0.08f, hi, frame);
+}
+
+/* is there a room behind a window? */
+static bool looks_in(const struct frame *f, const struct cl_sector *w)
+{
+	for (int k = 0; k < w->n; k++)
+		for (int q = 0; q < CL_OVER && w->next[k][q] >= 0; q++) {
+			const struct cl_sector *o = &f->m->s[w->next[k][q]];
+			if (o->ceil_tex != CL_TEX_SKY && o->floor < w->ceil && o->ceil > w->floor)
+				return true;
+		}
+	return false;
+}
+
 /* a door's panels go aside, so its room is as high as when open */
 static float top_of(const struct cl_sector *s) { return s->kind == CL_DOOR ? s->high : s->ceil; }
 
@@ -425,11 +490,16 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		return;
 	}
 	int done = c;                                           /* painted down to this row */
+	/* a house seen from outside is lit by its roof all over, not by what stands behind each piece of the wall */
+	const struct cl_sector *house = NULL;
+	for (int i = 0; open && s->floor_tex != CL_TEX_ROOF && s->floor_tex != CL_TEX_SILL && i < n; i++)
+		if (f->m->s[list[i]].ceil_tex == CL_TEX_SKY && f->m->s[list[i]].floor > s->floor + 2.5f)     /* (a roof, sloped or flat) */
+			house = &f->m->s[list[i]];
 	for (int i = 0; i < n; i++) {
 		const struct cl_sector *o = &f->m->s[list[i]];
 		int y = row(f->horizon - (fminf(top_of(o), top_of(s)) - f->z) * p, done, g);
 		int under = row(f->horizon - (fmaxf(floor_at(o, hit), here) - f->z) * p, y, g);
-		upright(f, col, done, y, t, along, o->skin ? o->skin - 1 : o->wall, o->light * contrast, 0, fog);
+		upright(f, col, done, y, t, along, o->skin ? o->skin - 1 : o->wall, (house ? house->light : o->light) * contrast, 0, fog);
 		bool shut = false;
 		if (o->kind == CL_DOOR && s->kind != CL_DOOR) {
 			/* two leaves that slide apart, from the middle to the sides */
@@ -453,10 +523,27 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		}
 		if (!shut)
 			look(f, col, dx, dy, list[i], best, y, under, depth + 1);
+		float len = hypotf(ex, ey), lo = fmaxf(floor_at(o, hit), here), hi = fminf(top_of(o), top_of(s));
+		if (o->floor_tex == CL_TEX_SILL && s->floor_tex != CL_TEX_SILL)
+			window_pane(f, col, y, under, t, along, len, lo, hi, o->wall, !looks_in(f, o), o->light * contrast);
+		if (o->kind == CL_DOOR && open && s->kind != CL_DOOR) {     /* the frame of a front door, and a lintel over it */
+			if (along < 0.1f || along > len - 0.1f)
+				strip(f, col, y, under, t, lo, hi, lit(0x4a2e1au, o->light * contrast, t));
+			strip(f, col, done, under, t, hi - 0.06f, hi + 0.14f, lit(0x4a2e1au, o->light * contrast, t));
+		}
 		done = under;
 	}
 	const struct cl_sector *o = &f->m->s[list[n - 1]];
-	upright(f, col, done, g, t, along, o->skin ? o->skin - 1 : o->wall, o->light * contrast, o->kind == CL_LIFT ? o->floor : 0, fog);
+	upright(f, col, done, g, t, along, o->skin ? o->skin - 1 : o->wall, (house ? house->light : o->light) * contrast, o->kind == CL_LIFT ? o->floor : 0, fog);
+	/* a house from outside: a stone footing, a dark board under the roof, a beam between its floors */
+	if (house) {
+		float eave = floor_at(house, hit), light = house->light * contrast;
+		strip(f, col, c, g, t, eave - 0.16f, eave, lit(0x4a2e1au, light, t));
+		strip(f, col, done, g, t, s->floor, s->floor + 0.3f, lit(0x77736au, light, t));
+		strip(f, col, done, g, t, s->floor + 0.3f, s->floor + 0.34f, lit(0x4c4a44u, light, t));
+		for (float z = s->floor + 3.0f; z < house->floor - 1.0f; z += 3.0f)     /* (by the height of the eaves) */
+			strip(f, col, c, g, t, z - 0.2f, z - 0.04f, lit(0x5a3a22u, light, t));
+	}
 }
 
 static void column(const struct frame *f, int col)
@@ -594,12 +681,12 @@ static void things_draw(const struct frame *f, const struct cl_camera *cam)
 	for (int i = 0; i < m->foes; i++)
 		thing_add(f, list, &n, foe_thing(f, &m->foe[i]));
 	for (int i = 0; i < m->pals; i++) {
-		const struct cl_foe *o = &m->pal[i].o;
+		const struct cl_pal *a = &m->pal[i];
+		const struct cl_foe *o = &a->o;
 		bool front = fabsf(remainderf(o->yaw - atan2f(f->y - o->y, f->x - o->x), 2.0f * (float)M_PI)) < 1.57f;
-		int step = (int)(o->walk * 5.0f) % 4;
-		thing_add(f, list, &n, (struct thing){ .x = o->x, .y = o->y, .z = o->z, .wide = 0.63f, .high = 0.84f,
-		                                       .art = cl_pal_art(i, front, step == 1 ? CL_CAT_WALK : step == 3 ? CL_CAT_WALK2 : CL_CAT_STAND),
-		                                       .aw = CL_CAT_W, .ah = CL_CAT_H });
+		if (!a->gone)
+			thing_add(f, list, &n, (struct thing){ .x = o->x, .y = o->y, .z = o->z, .wide = 0.63f, .high = 0.84f,
+			                                       .art = cl_pal_art(i, front, a->step, a->head, a->blink), .aw = CL_CAT_W, .ah = CL_CAT_H });
 	}
 	for (int i = 0; i < m->decos; i++) {
 		const struct cl_deco *d = &m->deco[i];

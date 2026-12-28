@@ -365,20 +365,20 @@ static const struct spec k_yard[] = {
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 10.0f, 14.3f, 11.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 12.2f, 14.3f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.5f, 2.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(14.0f, 6.0f, 14.3f, 7.2f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 3.5f, 5.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(14.0f, 6.0f, 14.3f, 7.2f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.8f, 4.8f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(14.0f, 6.0f, 14.3f, 7.2f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 6.0f, 14.3f, 7.2f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.5f, 2.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 3.5f, 5.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.8f, 4.8f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 11.0f, 14.3f, 12.2f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.0f, 2.2f, 0.75f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_DOOR, CL_KEY_NONE, 0 },
 	{ 3.0f, 5.2f, 0.8f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_DOOR, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 8.5f, 14.3f, 10.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.3f, 4.0f, 23.7f, 4.3f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.5f, 2.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(16.0f, 13.7f, 17.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 3.5f, 5.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(16.0f, 13.7f, 17.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.8f, 4.8f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(16.0f, 13.7f, 17.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(16.0f, 13.7f, 17.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.5f, 2.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(20.4f, 13.7f, 21.8f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 3.5f, 5.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(20.4f, 13.7f, 21.8f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.8f, 4.8f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(20.4f, 13.7f, 21.8f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(20.4f, 13.7f, 21.8f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.3f, 13.7f, 16.0f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(17.4f, 13.7f, 20.4f, 14.0f), CL_PLAIN, CL_KEY_NONE, 0 },
@@ -389,10 +389,10 @@ static const struct spec k_yard[] = {
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(23.7f, 8.4f, 24.0f, 10.6f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(23.7f, 12.0f, 24.0f, 13.7f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.5f, 2.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(23.7f, 7.0f, 24.0f, 8.4f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 3.5f, 5.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(23.7f, 7.0f, 24.0f, 8.4f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.8f, 4.8f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(23.7f, 7.0f, 24.0f, 8.4f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(23.7f, 7.0f, 24.0f, 8.4f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.5f, 2.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(23.7f, 10.6f, 24.0f, 12.0f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 3.5f, 5.0f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(23.7f, 10.6f, 24.0f, 12.0f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.8f, 4.8f, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK, ROOM(23.7f, 10.6f, 24.0f, 12.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(23.7f, 10.6f, 24.0f, 12.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 0.0f, 2.7f, 0.8f, CL_TEX_PLANK, CL_TEX_GRASS, CL_TEX_PLANK, ROOM(12.6f, 7.8f, 14.0f, 8.5f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 3.0f, 14.0f, 1.0f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_SKY, ROOM(12.6f, 7.8f, 14.0f, 8.5f), CL_PLAIN, CL_KEY_NONE, 0 },
@@ -482,6 +482,7 @@ static const struct cl_foe_at k_village_foes[] = {
 
 /* where each building stands: what lives there belongs to it */
 static const float k_houses[3][4] = { { 6, 21, 16, 28 }, { 20, 12, 28, 20 }, { 44, 12, 52, 20 } };
+static const float k_sheds[2][4] = { { 24, 9.6f, 28, 12 }, { 44, 10, 49, 12 } };       /* (against the north walls of the house and the mill) */
 
 
 static const struct {
@@ -671,10 +672,11 @@ static void room_of(struct spec *sp, int *n, float x0, float y0, float x1, float
 /* ---- pitched roofs: the rooms over a house have a sloping floor, two planes that meet at a ridge running east and west. The house's own wall goes from
  * the ground up to them, so the gable ends come out as triangles. */
 #define ROOF_RISE 1.8f
+static float g_rise = ROOF_RISE;       /* (the builders set it for a steeper or a flatter house) */
 
 static void roof(struct spec *sp, int *n, const float *house, float x0, float y0, float x1, float y1, float eave, int wall)
 {
-	float mid = (house[1] + house[3]) * 0.5f, slope = ROOF_RISE / (mid - house[1]);
+	float mid = (house[1] + house[3]) * 0.5f, slope = g_rise / (mid - house[1]);
 	for (int south = 0; south < 2; south++) {
 		float a = south ? fmaxf(y0, mid) : y0, b = south ? y1 : fminf(y1, mid);
 		if (b - a < 0.06f)
@@ -831,24 +833,59 @@ static bool in_any(const struct area *a, int n, float x, float y)
 	return false;
 }
 
-/* a building with its door in the south wall and a window in the east and the west one on every floor. The walls are where no room is. */
-static void building(struct spec *sp, int *n, const float *at, int storeys, int wall, float door, int key)
+/* a window of a building: in its side (0 west, 1 east, 2 south, 3 north), from a to b along it, the sill's height and its own */
+struct win {
+	int side;
+	float a, b, sill, high;
+};
+
+/* a building with its door in the south wall and windows of the sizes given. The walls are where no room is: a wall is cut into pieces of roof
+ * at its windows' sides. */
+static void building(struct spec *sp, int *n, const float *at, float eave, float rise, int wall, float door, int key, const struct win *w, int nw)
 {
-	float x0 = at[0], y0 = at[1], x1 = at[2], y1 = at[3], mid = (y0 + y1) * 0.5f, eave = storeys < 2 ? 3.0f : 3.0f * (float)storeys - 0.1f;
-	roof(sp, n, at, x0, y0, x1, y0 + 0.3f, eave, wall);
-	roof(sp, n, at, x0, y1 - 0.3f, door, y1, eave, wall);
-	roof(sp, n, at, door, y1 - 0.3f, door + 1.6f, y1, eave, wall);
-	roof(sp, n, at, door + 1.6f, y1 - 0.3f, x1, y1, eave, wall);
-	for (int side = 0; side < 2; side++) {
-		float a = side ? x1 - 0.3f : x0;
-		roof(sp, n, at, a, y0 + 0.3f, a + 0.3f, mid - 0.7f, eave, wall);
-		roof(sp, n, at, a, mid - 0.7f, a + 0.3f, mid + 0.7f, eave, wall);
-		roof(sp, n, at, a, mid + 0.7f, a + 0.3f, y1 - 0.3f, eave, wall);
-		for (int k = 0; k < storeys; k++)
-			room(sp, n, a, mid - 0.7f, a + 0.3f, mid + 0.7f, 3.0f * (float)k + CL_SILL, CL_PANE, wall, CL_TEX_SILL);
+	float x0 = at[0], y0 = at[1], x1 = at[2], y1 = at[3];
+	g_rise = rise;
+	for (int side = 0; side < 4; side++) {
+		bool along = side >= 2;                 /* (along x) */
+		float t = side == 0 ? x0 : side == 1 ? x1 - 0.3f : side == 2 ? y1 - 0.3f : y0;
+		float cut[32] = { along ? x0 : y0 + 0.3f, along ? x1 : y1 - 0.3f };
+		int nc = 2;
+		for (int i = 0; i < nw && nc < 28; i++)
+			if (w[i].side == side)
+				cut[nc++] = w[i].a, cut[nc++] = w[i].b;
+		if (side == 2)
+			cut[nc++] = door, cut[nc++] = door + 1.6f;
+		qsort(cut, (size_t)nc, sizeof cut[0], by_value);
+		for (int i = 0; i + 1 < nc; i++)
+			if (cut[i + 1] - cut[i] > 0.01f) {
+				if (along)
+					roof(sp, n, at, cut[i], t, cut[i + 1], t + 0.3f, eave, wall);
+				else
+					roof(sp, n, at, t, cut[i], t + 0.3f, cut[i + 1], eave, wall);
+			}
+		for (int i = 0; i < nw; i++)
+			if (w[i].side == side)
+				room(sp, n, along ? w[i].a : t, along ? t : w[i].a, along ? w[i].b : t + 0.3f, along ? t + 0.3f : w[i].b, w[i].sill, w[i].high, wall, CL_TEX_SILL);
 	}
-	roof(sp, n, at, x0 + 0.3f, y0 + 0.3f, x1 - 0.3f, y1 - 0.3f, eave, wall);
+	/* the middle of the roof, round a chimney of brick near its ridge */
+	float cx = x0 + (x1 - x0) * 0.68f, cy = (y0 + y1) * 0.5f - 1.3f;
+	roof(sp, n, at, x0 + 0.3f, y0 + 0.3f, x1 - 0.3f, cy, eave, wall);
+	roof(sp, n, at, x0 + 0.3f, cy + 0.7f, x1 - 0.3f, y1 - 0.3f, eave, wall);
+	roof(sp, n, at, x0 + 0.3f, cy, cx, cy + 0.7f, eave, wall);
+	roof(sp, n, at, cx + 0.7f, cy, x1 - 0.3f, cy + 0.7f, eave, wall);
+	box(sp, n, cx, cy, cx + 0.7f, cy + 0.7f, eave + rise + 0.5f, CL_SKY_H, 0.9f, CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_SKY);
 	doorway(sp, n, door, y1 - 0.3f, door + 1.6f, y1, 0.0f, wall, key);
+	g_rise = ROOF_RISE;
+}
+
+/* a shed built against a north wall: solid, its roof falling away from the house */
+static void lean_to(struct spec *sp, int *n, const float *at, int wall)
+{
+	box(sp, n, at[0], at[1], at[2], at[3], 2.95f, CL_SKY_H, 0.9f, wall, CL_TEX_ROOF, CL_TEX_SKY);
+	if (*n <= CL_SECTORS) {
+		sp[*n - 1].top = 0.45f;
+		sp[*n - 1].key = (int)lroundf(at[3] * 100.0f);
+	}
 }
 
 /* a flight out of a cellar 3 m under a building, climbing east: eight steps from x0, 1.5 m wide from y0 */
@@ -882,6 +919,10 @@ static void village(struct spec *sp, int *n)
 		xs[nx++] = path[i].x0, xs[nx++] = path[i].x1;
 		ys[ny++] = path[i].y0, ys[ny++] = path[i].y1;
 	}
+	for (int i = 0; i < 2; i++) {
+		xs[nx++] = k_sheds[i][0], xs[nx++] = k_sheds[i][2];
+		ys[ny++] = k_sheds[i][1], ys[ny++] = k_sheds[i][3];
+	}
 	for (int i = 0; i < 3; i++) {
 		xs[nx++] = k_houses[i][0], xs[nx++] = k_houses[i][2];
 		ys[ny++] = k_houses[i][1], ys[ny++] = k_houses[i][3];
@@ -903,6 +944,7 @@ static void village(struct spec *sp, int *n)
 				bool built = false;
 				for (int h = 0; h < 3; h++)
 					built |= x > k_houses[h][0] && x < k_houses[h][2] && y > k_houses[h][1] && y < k_houses[h][3];
+				built |= in_any((const struct area[]){ { 24, 9.6f, 28, 12 }, { 44, 10, 49, 12 } }, 2, x, y);
 				kind = built ? -1 : in_any(&end, 1, x, y) ? 3 : in_any(water, 5, x, y) ? 2 : in_any(path, 6, x, y) ? 1 : 0;
 			}
 			if (kind == was)
@@ -920,7 +962,11 @@ static void village(struct spec *sp, int *n)
 	struct piece p[PIECES];
 	int c;
 	/* the barn: its stairs down along the north wall, the cellar under all of it */
-	building(sp, n, k_houses[0], 1, CL_TEX_LOGS, 10.0f, CL_KEY_NONE);
+	/* the barn: low and broad, small square windows set high, a hayloft's hatch over its door */
+	static const struct win barn[] = { { 0, 23.0f, 23.8f, 1.2f, 0.8f }, { 0, 25.6f, 26.4f, 1.2f, 0.8f }, { 1, 24.0f, 25.0f, 1.0f, 1.0f },
+	                                   { 2, 7.8f, 8.6f, 1.2f, 0.8f }, { 2, 12.8f, 13.6f, 1.2f, 0.8f }, { 2, 10.4f, 11.2f, 2.35f, 0.55f },
+	                                   { 3, 14.0f, 14.8f, 1.2f, 0.8f } };
+	building(sp, n, k_houses[0], 3.0f, 2.6f, CL_TEX_LOGS, 10.0f, CL_KEY_NONE, barn, COUNT(barn));
 	c = furnish(p, 0, F_CRATES, 6.3f, 7.9f, 27.7f, -1.0f);
 	c = furnish(p, c, F_CRATES, 14.0f, 15.6f, 27.7f, -1.0f);
 	room_of(sp, n, 6.3f, 22.8f, 15.7f, 27.7f, 0.0f, p, c, CL_TEX_LOGS);
@@ -931,7 +977,13 @@ static void village(struct spec *sp, int *n)
 	room(sp, n, 13.0f, 21.3f, 15.7f, 22.8f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
 	room(sp, n, 6.3f, 22.8f, 15.7f, 27.7f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
 	/* the house: two floors, the stairs up along its north wall, those down along the west one */
-	building(sp, n, k_houses[1], 2, CL_TEX_PLASTER, 23.2f, CL_KEY_CLEAR + 1);
+	/* the house: tall windows below, a wide one upstairs in front, small ones at the back */
+	static const struct win home[] = { { 2, 21.0f, 22.2f, 0.5f, 1.7f }, { 2, 25.4f, 26.6f, 0.5f, 1.7f }, { 2, 23.0f, 25.2f, 3.6f, 1.4f },
+	                                   { 2, 20.6f, 21.4f, 3.7f, 1.1f }, { 2, 26.6f, 27.4f, 3.7f, 1.1f }, { 0, 15.0f, 16.8f, 0.5f, 1.5f },
+	                                   { 1, 15.4f, 16.4f, 0.5f, 1.5f }, { 0, 16.0f, 16.8f, 3.8f, 0.9f }, { 1, 14.4f, 16.6f, 3.5f, 1.3f },
+	                                   { 3, 21.0f, 21.8f, 1.1f, 0.8f }, { 3, 23.6f, 24.4f, 3.8f, 0.8f } };
+	building(sp, n, k_houses[1], 5.9f, 1.8f, CL_TEX_PLASTER, 23.2f, CL_KEY_CLEAR + 1, home, COUNT(home));
+	lean_to(sp, n, k_sheds[0], CL_TEX_LOGS);
 	c = furnish(p, 0, F_TABLE, 21.8f, 23.0f, 19.7f, -1.0f);
 	c = furnish(p, c, F_STOVE, 26.6f, 27.6f, 19.7f, -1.0f);
 	room_of(sp, n, 21.8f, 13.8f, 27.7f, 19.7f, 0.0f, p, c, CL_TEX_PLASTER);
@@ -954,7 +1006,12 @@ static void village(struct spec *sp, int *n)
 	room(sp, n, 20.3f, 18.8f, 21.8f, 19.7f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
 	room(sp, n, 21.8f, 13.8f, 27.7f, 19.7f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
 	/* the mill */
-	building(sp, n, k_houses[2], 1, CL_TEX_BRICK, 47.0f, CL_KEY_CLEAR + 2);
+	/* the mill: taller, under a steep roof, narrow windows one over another */
+	static const struct win mill[] = { { 2, 44.9f, 45.6f, 0.5f, 1.9f }, { 2, 50.4f, 51.1f, 0.5f, 1.9f }, { 2, 44.9f, 45.6f, 3.2f, 1.0f },
+	                                   { 2, 50.4f, 51.1f, 3.2f, 1.0f }, { 2, 47.45f, 48.15f, 3.0f, 0.7f }, { 0, 14.0f, 14.7f, 0.5f, 1.9f },
+	                                   { 0, 17.3f, 18.0f, 0.5f, 1.9f }, { 1, 15.6f, 16.4f, 1.0f, 1.2f }, { 1, 15.6f, 16.4f, 3.2f, 0.8f } };
+	building(sp, n, k_houses[2], 4.8f, 3.0f, CL_TEX_BRICK, 47.0f, CL_KEY_CLEAR + 2, mill, COUNT(mill));
+	lean_to(sp, n, k_sheds[1], CL_TEX_BRICK);
 	c = furnish(p, 0, F_CRATES, 44.3f, 45.9f, 19.7f, -1.0f);
 	c = furnish(p, c, F_CABINET, 50.3f, 51.7f, 19.7f, -1.0f);
 	room_of(sp, n, 44.3f, 13.8f, 51.7f, 19.7f, 0.0f, p, c, CL_TEX_BRICK);
@@ -1053,7 +1110,10 @@ static void tower(struct spec *sp, int *n)
 			float x0 = side < 2 ? a : t, x1 = side < 2 ? b : t + 0.3f, y0 = side < 2 ? t : a, y1 = side < 2 ? t + 0.3f : b;
 			int what = side < 2 ? along[i].window : across[i].window;
 			for (int k = 0; what == 1 && k < 5; k++)
-				box(sp, n, x0, y0, x1, y1, 3.0f * (float)k + CL_SILL, 3.0f * (float)k + CL_SILL + CL_PANE, 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK);
+			{       /* (tall ones at the bottom, small ones under the roof) */
+				static const float sill[5] = { 0.5f, 0.5f, 0.6f, 0.6f, 1.0f }, high[5] = { 1.9f, 1.6f, 1.4f, 1.3f, 0.8f };
+				box(sp, n, x0, y0, x1, y1, 3.0f * (float)k + sill[k], 3.0f * (float)k + sill[k] + high[k], 0.9f, CL_TEX_PLASTER, CL_TEX_SILL, CL_TEX_PLANK);
+			}
 			if (what == 2 && side == 3)
 				DOORWAY(x0, y0, x1, y1, 0.0f, CL_TEX_PLASTER);
 			ABOVE(x0, y0, x1, y1);
@@ -1552,15 +1612,29 @@ static unsigned hurt_cat(const struct cl_map *m, struct cl_player *p, int damage
 	return CL_EV_BITTEN | (p->health ? 0 : CL_EV_DOWN);
 }
 
-static bool shot_add(struct cl_map *m, int kind, int sector, float x, float y, float z, float yaw, float slope, float speed)
+static struct cl_shot *shot_add(struct cl_map *m, int kind, int sector, float x, float y, float z, float yaw, float slope, float speed)
 {
 	for (int i = 0; i < CL_SHOTS; i++)
 		if (!m->shot[i].live) {
 			m->shot[i] = (struct cl_shot){ .x = x, .y = y, .z = z, .vx = cosf(yaw) * speed, .vy = sinf(yaw) * speed, .vz = slope * speed,
 			                               .sector = sector, .kind = kind, .live = true };
-			return true;
+			return &m->shot[i];
 		}
-	return false;
+	return NULL;
+}
+
+/* ---- Tom hits a helper ----------------------------------------------------------------------------------------------- */
+
+#define PAL_R 0.22f             /* what a shot can hit of it */
+#define PAL_H 0.8f
+#define PAL_FLEES 2.2f          /* seconds it is seen running before it is gone */
+
+static bool pal_there(const struct cl_pal *a) { return !a->gone && a->flee <= 0.0f; }
+
+static void pal_scare(struct cl_pal *a)
+{
+	if (pal_there(a))
+		a->flee = PAL_FLEES;
 }
 
 /* the claws: the nearest enemy in front, within reach */
@@ -1578,8 +1652,17 @@ static void swipe(struct cl_map *m, const struct cl_player *p)
 		near = d;
 		best = o;
 	}
-	if (best)
+	if (best) {
 		hurt_foe(best, 2);                              /* (what it breaks shows in cl_foes_left) */
+		return;
+	}
+	for (int i = 0; i < m->pals; i++) {             /* nothing else there: it was a friend */
+		const struct cl_foe *o = &m->pal[i].o;
+		float dx = o->x - p->x, dy = o->y - p->y, d = hypotf(dx, dy);
+		if (d <= CL_RADIUS + PAL_R + 0.45f && fabsf(o->z - p->z) <= 0.6f && fabsf(remainderf(atan2f(dy, dx) - p->yaw, 2.0f * (float)M_PI)) <= 0.8f &&
+		    cl_sees(m, p->sector, p->x, p->y, eye, o->x, o->y, o->z + PAL_H * 0.5f))
+			pal_scare(&m->pal[i]);
+	}
 }
 
 bool cl_fire(struct cl_map *m, struct cl_player *p)
@@ -1607,7 +1690,20 @@ bool cl_fire(struct cl_map *m, struct cl_player *p)
 		slope = (mz - z) / d;
 	}
 	if (w == CL_W_LASER) {                  /* light: there at once */
-		if (aimed)
+		int friend = -1;                /* one that stands in the beam takes it */
+		for (int i = 0; i < m->pals; i++) {
+			const struct cl_foe *o = &m->pal[i].o;
+			float dx = o->x - p->x, dy = o->y - p->y, on = dx * cosf(yaw) + dy * sinf(yaw), by = fabsf(dy * cosf(yaw) - dx * sinf(yaw));
+			float at = z + slope * on;
+			if (pal_there(&m->pal[i]) && on > 0.0f && on < near && by < PAL_R && at > o->z && at < o->z + PAL_H &&
+			    cl_sees(m, p->sector, p->x, p->y, eye, o->x, o->y, at)) {
+				near = on;
+				friend = i;
+			}
+		}
+		if (friend >= 0)
+			pal_scare(&m->pal[friend]);
+		else if (aimed)
 			hurt_foe(aimed, 1);
 		p->charge -= CL_CHARGE_SHOT;
 		p->reload = k_weapon[w].reload;
@@ -1642,6 +1738,11 @@ static unsigned burst(struct cl_map *m, struct cl_player *p, const struct cl_sho
 			continue;
 		ev |= hurt_foe(o, d < 0.3f ? BURST_DAMAGE : 1 + (int)((float)(BURST_DAMAGE - 1) * (1.0f - d / BURST_R)));
 	}
+	for (int i = 0; i < m->pals; i++) {
+		const struct cl_foe *o = &m->pal[i].o;
+		if (!c->pal && hypotf(o->x - c->x, o->y - c->y) - PAL_R < BURST_R && cl_sees(m, c->sector, c->x, c->y, c->z, o->x, o->y, o->z + PAL_H * 0.5f))
+			pal_scare(&m->pal[i]);
+	}
 	float d = hypotf(p->x - c->x, p->y - c->y);
 	if (d < BURST_R && cl_sees(m, c->sector, c->x, c->y, c->z, p->x, p->y, p->z + CL_HEIGHT * 0.5f))
 		ev |= hurt_cat(m, p, (int)(24.0f * (1.0f - d / BURST_R)));
@@ -1672,6 +1773,13 @@ static unsigned shot_step(struct cl_map *m, struct cl_player *p, struct cl_shot 
 				ev |= hurt_cat(m, p, NUT_HURTS);
 			}
 			continue;
+		}
+		for (int k = 0; k < m->pals && !stopped && !c->pal; k++) {
+			const struct cl_foe *o = &m->pal[k].o;
+			if (!pal_there(&m->pal[k]) || hypotf(o->x - x, o->y - y) > PAL_R + 0.05f || z < o->z - 0.05f || z > o->z + PAL_H)
+				continue;
+			stopped = true;
+			pal_scare(&m->pal[k]);
 		}
 		for (int k = 0; k < m->foes && !stopped; k++) {
 			struct cl_foe *o = &m->foe[k];
@@ -1850,7 +1958,8 @@ void cl_pals(struct cl_map *m, const struct cl_player *p, int n)
 	}
 }
 
-static void pal_step(struct cl_map *m, int which, const struct cl_player *p, float dt)
+/* what it does; true while it is at an enemy */
+static bool pal_act(struct cl_map *m, int which, const struct cl_player *p, float dt)
 {
 	struct cl_pal *a = &m->pal[which];
 	struct cl_foe *o = &a->o;
@@ -1865,7 +1974,7 @@ static void pal_step(struct cl_map *m, int which, const struct cl_player *p, flo
 	a->lost = sees_tom && fabsf(p->z - o->z) < 1.5f ? 0.0f : a->lost + dt;
 	if (dp > 14.0f || a->lost > 3.0f) {
 		pal_beside(m, a, p, which);
-		return;
+		return false;
 	}
 	/* the nearest awake enemy it can see; the second of the two would rather take another than the first's */
 	struct cl_foe *prey = NULL;
@@ -1875,7 +1984,7 @@ static void pal_step(struct cl_map *m, int which, const struct cl_player *p, flo
 		float d = hypotf(f->x - o->x, f->y - o->y);
 		if (f->state == CL_M_BROKEN || f->state == CL_M_IDLE || hypotf(f->x - p->x, f->y - p->y) > PAL_HUNTS)
 			continue;
-		if (which && m->pals > 1 && hypotf(f->x - m->pal[0].o.x, f->y - m->pal[0].o.y) < 1.0f)
+		if (which && m->pals > 1 && pal_there(&m->pal[0]) && hypotf(f->x - m->pal[0].o.x, f->y - m->pal[0].o.y) < 1.0f)
 			d += 4.0f;
 		if (d < best && cl_sees(m, o->sector, o->x, o->y, o->z + 0.5f, f->x, f->y, f->z + cl_foe_kinds[f->type].h * 0.5f)) {
 			best = d;
@@ -1892,29 +2001,83 @@ static void pal_step(struct cl_map *m, int which, const struct cl_player *p, flo
 			hurt_foe(prey, 1);
 			a->rest = 0.8f;
 		} else if (a->rest <= 0.0f && d > 0.8f) {
-			shot_add(m, CL_SHOT_CORK, o->sector, o->x, o->y, z, o->yaw, (mz - z) / d, CORK_SPEED);
+			struct cl_shot *c = shot_add(m, CL_SHOT_CORK, o->sector, o->x, o->y, z, o->yaw, (mz - z) / d, CORK_SPEED);
+			if (c)
+				c->pal = true;
 			a->rest = 1.3f;
 		}
 		if (d < 2.5f && d < body.r + cl_foe_kinds[prey->type].r + 0.1f)
-			return;
+			return true;
 	} else {
 		if (dp < PAL_KEEPS && sees_tom)
-			return;
+			return false;
 		if ((!sees_tom || fabsf(p->z - o->z) > CL_STEP) && o->sector != p->sector && !way_to(m, o, p->sector, &tx, &ty) && !sees_tom)
-			return;
+			return false;
 		o->yaw = atan2f(ty - o->y, tx - o->x);
 	}
 	float ox = o->x, oy = o->y;
 	foe_move(m, o, cosf(o->yaw) * PAL_SPEED * dt, sinf(o->yaw) * PAL_SPEED * dt);
 	/* not through one another, nor into Tom */
 	for (int k = -1; k < m->pals; k++) {
-		if (k == which)
+		if (k == which || (k >= 0 && !pal_there(&m->pal[k])))
 			continue;
 		float dx = o->x - (k < 0 ? p->x : m->pal[k].o.x), dy = o->y - (k < 0 ? p->y : m->pal[k].o.y), d = hypotf(dx, dy), room = 0.7f;
 		if (d < room && d > 1e-4f)
 			foe_move(m, o, dx / d * (room - d), dy / d * (room - d));
 	}
 	o->walk += hypotf(o->x - ox, o->y - oy);
+	return prey != NULL;
+}
+
+/* away from Tom as fast as its legs go, along the walls where they are in the way; then it is gone */
+static void pal_run_off(struct cl_map *m, struct cl_pal *a, const struct cl_player *p, float dt)
+{
+	struct cl_foe *o = &a->o;
+	if (a->flee == PAL_FLEES)
+		o->yaw = atan2f(o->y - p->y, o->x - p->x);
+	float ox = o->x, oy = o->y, far = PAL_SPEED * 1.5f * dt;
+	foe_move(m, o, cosf(o->yaw) * far, sinf(o->yaw) * far);
+	float got = hypotf(o->x - ox, o->y - oy);
+	if (got < far * 0.4f)
+		o->yaw += 1.3f;
+	o->walk += got * 1.5f;
+	a->step = (int)(a->clock * 14.0f) % 2 + 1;
+	a->head = 0;
+	a->blink = false;
+	a->flee -= dt;
+	a->gone = a->flee <= 0.0f;
+}
+
+static unsigned pal_step(struct cl_map *m, int which, const struct cl_player *p, float dt)
+{
+	struct cl_pal *a = &m->pal[which];
+	struct cl_foe *o = &a->o;
+	if (a->gone)
+		return 0;
+	a->clock += dt;
+	if (a->flee > 0.0f) {
+		unsigned ev = a->told ? 0 : which ? CL_EV_PAL_1 : CL_EV_PAL_0;
+		a->told = true;
+		pal_run_off(m, a, p, dt);
+		return ev;
+	}
+	float walked = o->walk;
+	bool fights = pal_act(m, which, p, dt), walks = o->walk - walked > 0.2f * dt;
+	/* what it does by itself, each at its own time */
+	float t = a->clock + 2.7f * (float)which;
+	a->blink = fmodf(t, 2.9f) < 0.16f || (fmodf(t, 11.3f) > 0.25f && fmodf(t, 11.3f) < 0.4f);
+	float look = fmodf(t, 6.4f);
+	a->head = fights ? 0 : look > 1.2f && look < 2.3f ? 1 : look > 3.9f && look < 5.0f ? 2 : 0;
+	if (walks) {
+		int s = (int)(o->walk * 5.0f) % 4;
+		a->step = s == 1 ? 1 : s == 3 ? 2 : 0;
+	} else {
+		float tread = fmodf(t, 5.3f);           /* now and then it treads on the spot */
+		a->step = tread > 3.6f ? (int)(t * 5.0f) % 2 + 1 : 0;
+		if (!fights)                            /* (and waits with its face to him, or looking where he looks) */
+			o->yaw = fmodf(t, 9.0f) < 6.0f ? atan2f(p->y - o->y, p->x - o->x) : p->yaw;
+	}
+	return 0;
 }
 
 /* no two bodies in one place: the enemies make room for each other and for the cat (the cat is not moved) */
@@ -2035,7 +2198,7 @@ unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt)
 		ev |= foe_step(m, &m->foe[i], p, dt);
 	crowd(m, p);
 	for (int i = 0; i < m->pals; i++)
-		pal_step(m, i, p, dt);
+		ev |= pal_step(m, i, p, dt);
 	int part = m->part;
 	while (part + 1 < m->parts && p->sector >= m->part_first[part + 1])
 		part++;

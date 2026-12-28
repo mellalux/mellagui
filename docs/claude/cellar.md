@@ -144,3 +144,11 @@ The automatic (`CL_W_AUTO`, key 5, `CL_IT_AUTO`): about ten corks a second from 
 The minigun (`CL_W_MINI`, key 6, `CL_IT_MINI`): a shot every other step from the same corks (up to 300); its six barrels turn with the shots. One in every level.
 After the last level of the game come one's own (`level-1.lvl`, `level-2.lvl` ... in one's folder, those that pass `ce_check`), with what the cat carries; `own = N` in cellar.conf is where one is. A level played from the editor offers the next one too. Every card has the Editor button.
 Helpers (`cl_pals`, `struct cl_pal`): two computer cats, Smoke and Pepper, keep by Tom and fight enemies that are awake and within 9 m of him (claws, a cork every 1.3 s); nothing hurts them; H switches them (`helpers` in cellar.conf). A level loaded by the engine has none; the game adds them.
+Houses from outside (`cellarview.c`): a window sector gets a frame, bars by its width and glass (dark when no room is behind: `looks_in`); a face under a roof gets a stone footing, a fascia board and, when tall, a beam between floors; a front door a frame. The village's windows are a table per house (`struct win`), the mill and barn have their own eave and rise, sheds (`lean_to`) and brick chimneys break the box.
+
+## The helpers' own life, and hitting them
+
+Standing, a helper blinks, turns its head, treads on the spot, and turns its face to Tom now and then (`struct cl_pal`: `step`, `head`,
+`blink`, `clock`, set in `pal_step`; `cl_pal_art` has a picture for each). A cork or a beam of Tom's that hits one, his claws (when no
+enemy is in reach) or his champagne sends it running (`pal_scare`, `flee`), and after 2.2 s it is `gone` (`CL_EV_PAL_0` / `_1`, a message).
+It is back with the next level, or when the helpers are switched off and on (H). The helpers' own corks (`cl_shot.pal`) do them no harm.

@@ -103,6 +103,7 @@ struct cl_shot {
 	int kind;                       /* CL_SHOT_*: a nut hurts the cat, the others the enemies */
 	float age;
 	bool live;
+	bool pal;                       /* a helper's: it does no harm to the helpers */
 };
 
 /* where a champagne cork went off, for the picture */
@@ -136,13 +137,21 @@ struct cl_deco {
 	int kind;
 };
 
-/* a helper: a cat of the computer's that keeps by Tom and fights the enemies that have seen him. Nothing hurts it. Its body is a rat's for
+/* a helper: a cat of the computer's that keeps by Tom and fights the enemies that have seen him. A shot of Tom's that hits one, his claws
+ * or his champagne sends it running off, and it is gone until the helpers are called again (the next level). Its body is a rat's for
  * size (o.type), so that it goes wherever one does. */
 #define CL_PALS 2
 struct cl_pal {
 	struct cl_foe o;                /* where it is, which way it looks, the metres walked */
 	float rest;                     /* seconds until it may strike or shoot again */
 	float lost;                     /* seconds Tom has been out of its sight */
+	float clock;                    /* seconds, for what it does by itself */
+	float flee;                     /* > 0: hit by Tom and running off, for this much longer */
+	bool gone;                      /* run off: no longer there */
+	bool told;                      /* CL_EV_PAL_* has been given */
+	int step;                       /* how it looks: 0 standing, 1 and 2 a paw up */
+	int head;                       /* 0 ahead, 1 turned to the left of the picture, 2 to the right */
+	bool blink;                     /* its eyes are shut */
 };
 
 struct cl_map {
@@ -262,6 +271,8 @@ void cl_player_step(const struct cl_map *m, struct cl_player *p, const struct cl
 #define CL_EV_MINI 2097152u     /* the minigun was found */
 #define CL_EV_WOKE 8192u        /* an enemy has noticed the cat */
 #define CL_EV_THREW 16384u      /* a nut was thrown */
+#define CL_EV_PAL_0 4194304u    /* Tom hit a helper, and it runs: the grey one */
+#define CL_EV_PAL_1 8388608u    /* the black one */
 
 /* The doors, the lift, what lies about, the enemies and what flies: call after cl_player_step with the same dt. */
 unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt);

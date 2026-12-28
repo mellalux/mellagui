@@ -331,11 +331,11 @@ static void item_paint(const struct canvas *c, int kind)
 	}
 }
 
-static uint32_t g_pal[2][2][3][CL_CAT_W * CL_CAT_H];      /* which, front, step */
+static uint32_t g_pal[2][2][3][3][2][CL_CAT_W * CL_CAT_H];      /* which, front, step, head, blink */
 static const uint32_t k_pal_fur[2][2] = { { 0xff9098a4u, 0xff5c646eu }, { 0xff34343cu, 0xff181820u } };
 
 /* Tom from behind: the tail up, a paw with the weapon to the right. (The colours are cl_draw_gun's.) */
-static void cat_back(const struct canvas *c, int pose, int weapon, uint32_t fur, uint32_t dark)
+static void cat_back(const struct canvas *c, int pose, int weapon, uint32_t fur, uint32_t dark, int turn)
 {
 	const uint32_t pad = 0xffe8b0a0u, wood = 0xff7a4a26u, brass = 0xffc89c3cu;
 	int step = pose == CL_CAT_WALK ? 1 : pose == CL_CAT_WALK2 ? -1 : 0, jump = pose == CL_CAT_JUMP, act = pose == CL_CAT_ACT;
@@ -378,14 +378,20 @@ static void cat_back(const struct canvas *c, int pose, int weapon, uint32_t fur,
 		line(c, 18, 29 + (float)i * 5.0f - up, 23, 31 + (float)i * 5.0f - up, 1.0f, dark);
 		line(c, 30, 29 + (float)i * 5.0f - up, 25, 31 + (float)i * 5.0f - up, 1.0f, dark);
 	}
+	const float hx = 24.0f + 3.0f * (float)turn;
 	for (int s = -1; s <= 1; s += 2) {
-		rod(c, 24.0f + 7.0f * (float)s, 12 - up, 4.6f, 24.0f + 10.0f * (float)s, 3 - up, 0.6f, fur, 0);
-		line(c, 24.0f + 7.6f * (float)s, 11 - up, 24.0f + 9.0f * (float)s, 6 - up, 1.0f, pad);
-		line(c, 24.0f + 9.0f * (float)s, 20 - up, 24.0f + 14.0f * (float)s, 19 - up, 0.4f, 0xffd8c0a0u);
+		rod(c, hx + 7.0f * (float)s, 12 - up, 4.6f, hx + 10.0f * (float)s, 3 - up, 0.6f, fur, 0);
+		line(c, hx + 7.6f * (float)s, 11 - up, hx + 9.0f * (float)s, 6 - up, 1.0f, pad);
+		line(c, hx + 9.0f * (float)s, 20 - up, hx + 14.0f * (float)s, 19 - up, 0.4f, 0xffd8c0a0u);
 	}
-	ball(c, 24, 17 - up, 10.5f, fur);
+	ball(c, hx, 17 - up, 10.5f, fur);
 	for (int i = -1; i <= 1; i++)
-		line(c, 24.0f + 4.0f * (float)i, 8 - up, 24.0f + 3.0f * (float)i, 15 - up, 1.0f, dark);
+		line(c, hx + 4.0f * (float)i, 8 - up, hx + 3.0f * (float)i, 15 - up, 1.0f, dark);
+	if (turn) {                             /* a cheek and an eye come into sight */
+		ball(c, hx + 8.0f * (float)turn, 21 - up, 3.2f, 0xffe8e4dcu);
+		ball(c, hx + 7.5f * (float)turn, 15 - up, 2.0f, 0xffd8e048u);
+		ball(c, hx + 10.8f * (float)turn, 19 - up, 1.0f, pad);
+	}
 	/* the collar */
 	line(c, 18, 27 - up, 30, 27 - up, 1.2f, 0xffc03028u);
 	/* the tail: from the rump down between his legs, ringed, its end swaying as he walks (higher up it would pass for a third arm) */
@@ -399,8 +405,9 @@ static void cat_back(const struct canvas *c, int pose, int weapon, uint32_t fur,
 }
 
 /* a helper coming this way, a popgun across its chest */
-static void cat_front(const struct canvas *c, int pose, uint32_t fur, uint32_t dark)
+static void cat_front(const struct canvas *c, int pose, uint32_t fur, uint32_t dark, int turn, int blink)
 {
+	const float hx = 24.0f + 3.0f * (float)turn, fx = hx + 1.5f * (float)turn;    /* the head, and the face on it */
 	const uint32_t pale = 0xffe8e4dcu, pad = 0xffe8b0a0u;
 	int step = pose == CL_CAT_WALK ? 1 : pose == CL_CAT_WALK2 ? -1 : 0;
 	float up = step ? 1.0f : 0.0f;
@@ -416,20 +423,24 @@ static void cat_front(const struct canvas *c, int pose, uint32_t fur, uint32_t d
 	for (int s = -1; s <= 1; s += 2) {
 		rod(c, 24.0f + 9.0f * (float)s, 29 - up, 3.6f, 24.0f + 6.0f * (float)s, 38.0f - 2.0f * (float)s - up, 3.0f, fur, 0);
 		ball(c, 24.0f + 6.0f * (float)s, 38.0f - 2.0f * (float)s - up, 3.2f, pale);
-		rod(c, 24.0f + 7.0f * (float)s, 12 - up, 4.6f, 24.0f + 10.0f * (float)s, 3 - up, 0.6f, fur, 0);
-		line(c, 24.0f + 7.6f * (float)s, 11 - up, 24.0f + 9.0f * (float)s, 6 - up, 1.6f, pad);
+		rod(c, hx + 7.0f * (float)s, 12 - up, 4.6f, hx + 10.0f * (float)s, 3 - up, 0.6f, fur, 0);
+		line(c, hx + 7.6f * (float)s, 11 - up, hx + 9.0f * (float)s, 6 - up, 1.6f, pad);
 	}
-	ball(c, 24, 17 - up, 10.5f, fur);
+	ball(c, hx, 17 - up, 10.5f, fur);
 	for (int i = -1; i <= 1; i++)
-		line(c, 24.0f + 4.0f * (float)i, 8 - up, 24.0f + 3.0f * (float)i, 12 - up, 1.0f, dark);
-	ball(c, 24, 21 - up, 4.5f, pale);
+		line(c, fx + 4.0f * (float)i, 8 - up, fx + 3.0f * (float)i, 12 - up, 1.0f, dark);
+	ball(c, fx, 21 - up, 4.5f, pale);
 	for (int s = -1; s <= 1; s += 2) {
-		ball(c, 24.0f + 4.3f * (float)s, 15 - up, 2.6f, 0xffd8e048u);
-		line(c, 24.0f + 4.3f * (float)s, 13.5f - up, 24.0f + 4.3f * (float)s, 16.5f - up, 0.9f, 0xff101010u);
-		line(c, 24.0f + 4.0f * (float)s, 21 - up, 24.0f + 14.0f * (float)s, 19 - up, 0.4f, pale);
-		line(c, 24.0f + 4.0f * (float)s, 22 - up, 24.0f + 14.0f * (float)s, 23 - up, 0.4f, pale);
+		if (blink) {
+			line(c, fx + 2.0f * (float)s, 15.5f - up, fx + 6.6f * (float)s, 15.5f - up, 1.1f, 0xff101010u);
+		} else {
+			ball(c, fx + 4.3f * (float)s, 15 - up, 2.6f, 0xffd8e048u);
+			line(c, fx + 4.3f * (float)s, 13.5f - up, fx + 4.3f * (float)s, 16.5f - up, 0.9f, 0xff101010u);
+		}
+		line(c, fx + 4.0f * (float)s, 21 - up, fx + 14.0f * (float)s, 19 - up, 0.4f, pale);
+		line(c, fx + 4.0f * (float)s, 22 - up, fx + 14.0f * (float)s, 23 - up, 0.4f, pale);
 	}
-	ball(c, 24, 19.5f - up, 1.3f, pad);
+	ball(c, fx, 19.5f - up, 1.3f, pad);
 	line(c, 18, 27 - up, 30, 27 - up, 1.2f, 0xff2868c0u);
 }
 
@@ -496,13 +507,15 @@ static void art_make(void)
 	for (int p = 0; p < CL_CAT_N; p++)
 		for (int w = 0; w < CL_W_N; w++) {
 			const struct canvas c = { g_cat[p][w], CL_CAT_W, CL_CAT_H, CL_CAT_W };
-			cat_back(&c, p, w, 0xffd88a3cu, 0xffa8602au);
+			cat_back(&c, p, w, 0xffd88a3cu, 0xffa8602au, 0);
 		}
 	for (int i = 0; i < 2; i++)
-		for (int step = 0; step < 3; step++) {
-			const struct canvas back = { g_pal[i][0][step], CL_CAT_W, CL_CAT_H, CL_CAT_W }, front = { g_pal[i][1][step], CL_CAT_W, CL_CAT_H, CL_CAT_W };
-			cat_back(&back, step, CL_W_POPGUN, k_pal_fur[i][0], k_pal_fur[i][1]);
-			cat_front(&front, step, k_pal_fur[i][0], k_pal_fur[i][1]);
+		for (int k = 0; k < 3 * 3 * 2; k++) {
+			int step = k / 6, head = k / 2 % 3, blink = k % 2, turn = head == 1 ? -1 : head == 2 ? 1 : 0;
+			const struct canvas back = { g_pal[i][0][step][head][blink], CL_CAT_W, CL_CAT_H, CL_CAT_W };
+			const struct canvas front = { g_pal[i][1][step][head][blink], CL_CAT_W, CL_CAT_H, CL_CAT_W };
+			cat_back(&back, step, CL_W_POPGUN, k_pal_fur[i][0], k_pal_fur[i][1], turn);
+			cat_front(&front, step, k_pal_fur[i][0], k_pal_fur[i][1], turn, blink);
 		}
 	for (int t = 0; t < CL_F_N; t++)
 		for (int i = 0; i < CL_ART_N; i++) {
@@ -560,10 +573,10 @@ const uint32_t *cl_cat_art(int pose, int weapon)
 	return g_cat[pose >= 0 && pose < CL_CAT_N ? pose : 0][weapon >= 0 && weapon < CL_W_N ? weapon : 0];
 }
 
-const uint32_t *cl_pal_art(int which, bool front, int step)
+const uint32_t *cl_pal_art(int which, bool front, int step, int head, bool blink)
 {
 	pthread_once(&g_once, art_make);
-	return g_pal[which & 1][front][step >= 0 && step < 3 ? step : 0];
+	return g_pal[which & 1][front][step >= 0 && step < 3 ? step : 0][head >= 0 && head < 3 ? head : 0][blink];
 }
 
 const uint32_t *cl_item_art(int kind)

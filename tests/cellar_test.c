@@ -40,7 +40,7 @@ static void check_map(const struct cl_map *m)
 	for (int i = 0; i < m->n; i++) {
 		const struct cl_sector *s = &m->s[i];
 		CHECK(s->n >= 3, "sector %d has %d corners", i, s->n);
-		CHECK(s->skin || cl_is_window(s->ceil - s->floor) || (s->kind == CL_DOOR ? s->high : s->ceil) - s->floor >= CL_HEIGHT, "sector %d is too low for the cat", i);
+		CHECK(s->skin || s->floor_tex == CL_TEX_SILL || (s->kind == CL_DOOR ? s->high : s->ceil) - s->floor >= CL_HEIGHT, "sector %d is too low for the cat", i);
 		for (int k = 0; k < s->n; k++) {
 			int l = (k + 1) % s->n;
 			float ex = s->x[l] - s->x[k], ey = s->y[l] - s->y[k], len = hypotf(ex, ey);
@@ -1190,6 +1190,30 @@ static void check_pals(void)
 	w.pal[0].o.x += 30.0f;
 	cl_world_step(&w, &p, 0.02f);
 	CHECK(hypotf(w.pal[0].o.x - p.x, w.pal[0].o.y - p.y) < 2.0f, "not back at his side");
+	/* a cork of his own into the grey one: it runs and is gone; the black one stays */
+	w.foes = 0;
+	cl_pals(&w, &p, CL_PALS);
+	w.pal[0].o.x = p.x + cosf(p.yaw) * 1.5f;
+	w.pal[0].o.y = p.y + sinf(p.yaw) * 1.5f;
+	w.pal[0].o.sector = cl_sector_z(&w, w.pal[0].o.x, w.pal[0].o.y, p.z);
+	w.pal[1].o.x = p.x - cosf(p.yaw) * 0.8f;
+	w.pal[1].o.y = p.y - sinf(p.yaw) * 0.8f;
+	w.pal[1].o.sector = cl_sector_z(&w, w.pal[1].o.x, w.pal[1].o.y, p.z);
+	w.pal[0].clock = w.pal[1].clock = 0.0f;
+	p.reload = 0.0f;
+	p.pitch = -0.1f;
+	CHECK(cl_fire(&w, &p), "no shot");
+	unsigned ev = 0;
+	bool shut = false, turned = false, trod = false;
+	for (int i = 0; i < 700; i++) {
+		ev |= cl_world_step(&w, &p, 0.02f);
+		shut |= w.pal[1].blink;
+		turned |= w.pal[1].head != 0;
+		trod |= w.pal[1].step != 0;
+	}
+	CHECK(ev & CL_EV_PAL_0 && w.pal[0].gone, "the grey one is still here: %x", ev);
+	CHECK(!(ev & CL_EV_PAL_1) && !w.pal[1].gone, "the black one ran too");
+	CHECK(shut && turned && trod, "no life in it: blink %d head %d paws %d", shut, turned, trod);
 }
 
 static void check_yard(void)

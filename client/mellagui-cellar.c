@@ -1150,6 +1150,9 @@ static void advance(struct app *a, float dt)
 		hs_play(HS_C_KEY);
 	if (ev & (CL_EV_FISH | CL_EV_MILK | CL_EV_CORKS | CL_EV_BOTTLES | CL_EV_LASER | CL_EV_FIZZ | CL_EV_AUTO | CL_EV_MINI))
 		hs_play(HS_C_ITEM);
+	if (ev & (CL_EV_PAL_0 | CL_EV_PAL_1))
+		say(a, (ev & CL_EV_PAL_0) && (ev & CL_EV_PAL_1) ? "Smoke and Pepper ran off!" :
+		       ev & CL_EV_PAL_0 ? "You hit Smoke! Smoke runs away." : "You hit Pepper! Pepper runs away.");
 	if (ev & CL_EV_BRASS)
 		say(a, "You have the brass key.");
 	if (ev & CL_EV_RED)

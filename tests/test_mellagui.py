@@ -36071,6 +36071,7 @@ class TestCellar(Base):
             ctl.cmd('key %d 0' % code)
 
         wait(lambda s: s.get('forward') == '17')
+        time.sleep(0.5)                                         # (the window takes the keys)
         key(59)                                                 # F1: the Controls card
         wait(lambda s: s.get('controls') == '1')
         key(28)                                                 # Enter: the first place waits for a key

@@ -175,3 +175,12 @@ the number keys choose (`cl_lift_to`; 0 the cellar; the wheel still changes weap
 A lift with stops is a cabin: its ceiling goes with its floor (`cab`), so where it is not there is only wall. On every floor it has doors
 (a `CL_DOOR` with `CL_KEY_LIFT`, `cl_sector.lift` names the cabin) that open only while the cabin stands there and the cat is by them; E on
 them calls it. Brass round the doors and a lamp over them (green: here). It waits `LIFT_DOORS` for them to shut before it moves.
+
+Flights in the buildings: 16 steps a storey (`STEP_RISE` 0.1875, `STEP_DEEP` 0.25). The red door at the foot of the cellar house's stairs is
+unlocked in the world (the cellars are come into from their old way out, and every red key lies behind it); `check_world` walks the world
+with the doors locked, taking the keys as it reaches them.
+
+The helpers' picture: painted at `CL_PAL_ZOOM` (4) times Tom's size, when asked for (`cl_pal_art`, about 2 ms, again only when the look
+changes). `cl_pal.gait` / `stride` / `turn` ease the walk and the head (`pal_ease`); `step` / `head` stay the whole-number states the tests read.
+A helper is a cat of rods in space (`cat_round`), painted at the angle it is seen at; `cl_pal.face` follows `o.yaw` at 5 rad/s. Tom from
+behind shows no weapon (held in both paws in front); bare clawed his paws strike in turn (`CL_CAT_ACT`, `CL_CAT_ACT2`).

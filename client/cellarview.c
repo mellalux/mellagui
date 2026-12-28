@@ -691,10 +691,11 @@ static void things_draw(const struct frame *f, const struct cl_camera *cam)
 	for (int i = 0; i < m->pals; i++) {
 		const struct cl_pal *a = &m->pal[i];
 		const struct cl_foe *o = &a->o;
-		bool front = fabsf(remainderf(o->yaw - atan2f(f->y - o->y, f->x - o->x), 2.0f * (float)M_PI)) < 1.57f;
+		float seen = a->face - atan2f(f->y - o->y, f->x - o->x);
 		if (!a->gone)
 			thing_add(f, list, &n, (struct thing){ .x = o->x, .y = o->y, .z = o->z, .wide = 0.63f, .high = 0.84f,
-			                                       .art = cl_pal_art(i, front, a->step, a->head, a->blink), .aw = CL_CAT_W, .ah = CL_CAT_H });
+			                                       .art = cl_pal_art(i, seen, sinf(a->gait * 2.0f * (float)M_PI) * a->stride, a->turn, a->blink),
+			                                       .aw = CL_PAL_W, .ah = CL_PAL_H });
 	}
 	for (int i = 0; i < m->decos; i++) {
 		const struct cl_deco *d = &m->deco[i];

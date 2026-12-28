@@ -1264,6 +1264,66 @@ static void check_world(void)
 	for (int i = 0; i < w.n; i++)
 		up |= seen[i] && fabsf(w.s[i].floor - 3.0f) < 0.01f && cl_sector_z(&w, 45.5f, 15.0f, 3.0f) == i;
 	CHECK(up, "no way up in the mill");
+	/* and with the doors locked: a key is had only once it has been walked to */
+	unsigned have = 0;
+	cl_map_load(&w, CL_WORLD, CL_TIGER);    /* (afresh: the first building was emptied above) */
+	for (bool more = true; more;) {
+		more = false;
+		static bool got[CL_SECTORS];
+		int c = 1;
+		memset(got, 0, sizeof got);
+		list[0] = cl_sector_z(&w, w.start_x, w.start_y, w.start_z);
+		got[list[0]] = true;
+		for (int i = 0; i < c; i++) {
+			const struct cl_sector *s = &w.s[list[i]];
+			float from = s->kind == CL_LIFT ? s->high : s->floor;
+			for (int k = 0; k < s->n; k++)
+				for (int q = 0; q < CL_OVER && s->next[k][q] >= 0; q++) {
+					const struct cl_sector *o = &w.s[s->next[k][q]];
+					float top = o->kind == CL_DOOR ? o->high : o->ceil;
+					bool locked = o->kind == CL_DOOR && o->key != CL_KEY_NONE && o->key != CL_KEY_LIFT && !(have & 1u << o->key);
+					if (!locked && !got[s->next[k][q]] && o->floor <= from + CL_STEP + 0.01f && top - fmaxf(o->floor, s->floor) > 0.5f) {
+						got[s->next[k][q]] = true;
+						list[c++] = s->next[k][q];
+					}
+				}
+		}
+		for (int i = 0; i < w.items; i++) {
+			int at = cl_sector_z(&w, w.item[i].x, w.item[i].y, w.item[i].z);
+			if (w.item[i].kind == CL_IT_KEY && at >= 0 && got[at] && !(have & 1u << w.item[i].key)) {
+				have |= 1u << w.item[i].key;
+				more = true;
+			}
+		}
+		if (!more)
+			for (int i = 0; i < w.foes; i++)
+				CHECK(got[w.foe[i].sector], "with the locks: world enemy %d at %.1f %.1f %.1f cannot be got to (keys %x)", i, w.foe[i].x, w.foe[i].y, w.foe[i].z, have);
+	}
+	cl_map_load(&w, CL_WORLD, CL_TIGER);
+	cl_clear_sites(&w, 1u);
+	/* the flights of the world, walked: where one starts, the two places gone to, and the floor one ends on */
+	static const struct {
+		const char *name;
+		float x, y, z, ax, ay, bx, by, end;
+	} flights[] = {
+		{ "the village house, up", 21.0f, 13.0f, 0.0f, 25.7f, 13.0f, 25.7f, 15.0f, 3.0f },
+		{ "the village house, down", 25.7f, 15.0f, 3.0f, 25.7f, 13.0f, 21.0f, 13.0f, 0.0f },
+		{ "the mill, up", 50.9f, 14.2f, 0.0f, 50.9f, 19.2f, 49.0f, 19.2f, 3.0f },
+		{ "the mill, to its cellar", 50.2f, 15.0f, 0.0f, 49.7f, 13.0f, 45.0f, 13.0f, -3.0f },
+		{ "the tall house, a floor up", 78.0f, 9.05f, 0.0f, 79.0f, 9.05f, 84.0f, 9.05f, 3.0f },
+		{ "the yard house, up", 108.0f, 67.5f, 0.0f, 110.0f, 67.55f, 113.5f, 67.55f, 3.0f },
+	};
+	static struct cl_map u;
+	cl_map_load(&u, CL_WORLD, CL_CAT);
+	u.foes = 0;
+	for (int i = 0; i < (int)(sizeof flights / sizeof flights[0]); i++) {
+		struct cl_player q;
+		cl_player_start(&u, &q);
+		q.x = flights[i].x, q.y = flights[i].y, q.z = flights[i].z, q.vz = 0.0f;
+		q.sector = cl_sector_z(&u, q.x, q.y, q.z);
+		bool a = walk(&u, &q, flights[i].ax, flights[i].ay, 8), b = walk(&u, &q, flights[i].bx, flights[i].by, 8);
+		CHECK(a && b && fabsf(q.z - flights[i].end) < 0.05f, "%s: at %.2f %.2f %.2f", flights[i].name, q.x, q.y, q.z);
+	}
 	/* the tall house's lift: called from the ground, ridden a floor at a time to the top */
 	static struct cl_map t;
 	cl_map_load(&t, CL_WORLD, CL_CAT);

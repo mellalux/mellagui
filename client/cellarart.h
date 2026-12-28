@@ -30,14 +30,17 @@ void cl_draw_gun(uint32_t *dst, int w, int h, int stride, int weapon, float bob,
 /* the laser's light from (x0, y0) to (x1, y1) over the picture; u: a 600th of its height */
 void cl_draw_beam(uint32_t *dst, int w, int h, int stride, float x0, float y0, float x1, float y1, float u);
 
-/* The cat from behind, for the third person view: CL_CAT_W x CL_CAT_H, standing on its bottom row, its weapon in the right paw. */
+/* The cat from behind, for the third person view: CL_CAT_W x CL_CAT_H, standing on its bottom row, its weapon out of sight in front of him. */
 #define CL_CAT_W 48
 #define CL_CAT_H 64
-enum cl_cat { CL_CAT_STAND, CL_CAT_WALK, CL_CAT_WALK2, CL_CAT_JUMP, CL_CAT_ACT, CL_CAT_N };
+enum cl_cat { CL_CAT_STAND, CL_CAT_WALK, CL_CAT_WALK2, CL_CAT_JUMP, CL_CAT_ACT, CL_CAT_ACT2, CL_CAT_N };  /* (ACT the right paw, ACT2 the left) */
 const uint32_t *cl_cat_art(int pose, int weapon);       /* CL_CAT_*, CL_W_* */
-/* a helper (0 grey, 1 black), the same size: towards the eye or away from it; step CL_CAT_STAND, _WALK or _WALK2; head 0 ahead, 1 left,
- * 2 right; blink: the eyes shut */
-const uint32_t *cl_pal_art(int which, bool front, int step, int head, bool blink);
+/* A helper, finer than Tom: CL_PAL_W x CL_PAL_H. angle: 0 it faces us, pi we see its back; step: -1 .. 1, which paw is up and how far;
+ * turn: the head, -1 the left of the picture, 1 the right; blink: the eyes shut. The picture is good until the next call for the same helper. */
+#define CL_PAL_ZOOM 4
+#define CL_PAL_W (CL_CAT_W * CL_PAL_ZOOM)
+#define CL_PAL_H (CL_CAT_H * CL_PAL_ZOOM)
+const uint32_t *cl_pal_art(int which, float angle, float step, float turn, bool blink);
 
 /* The level editor's icons. CL_IC_ITEM + CL_IT_* (not the key) and CL_IC_FOE + CL_F_* are the game's own pictures. */
 enum cl_icon { CL_IC_SELECT, CL_IC_ROOM, CL_IC_DOOR, CL_IC_LIFT, CL_IC_STAIRS, CL_IC_THING, CL_IC_ENEMY, CL_IC_START, CL_IC_ERASE, CL_IC_YARD, CL_IC_HOUSE, CL_IC_WINDOW,

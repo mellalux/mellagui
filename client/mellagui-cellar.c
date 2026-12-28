@@ -864,6 +864,31 @@ static void global_event(struct wlwin *w, uint32_t name, const char *iface, uint
 	wlclip_global(&a->ed.clip, w, name, iface, ver);       /* (the clipboard, for the name of a level) */
 }
 
+/* The laser seen from behind Tom: from the gun he holds in front of him to the sight, hidden where his picture (the one the camera took) is in
+ * the way of it. */
+static void beam_behind(struct app *a, const struct cl_camera *cam, int rw, int rh, float u)
+{
+	const float wide_m = 0.69f, high_m = 0.92f;             /* (the size cellarview.c draws him) */
+	float fx = cosf(cam->yaw), fy = sinf(cam->yaw), depth = (cam->me_x - cam->x) * fx + (cam->me_y - cam->y) * fy;
+	if (depth < 0.15f)
+		return;
+	float focal = (float)rh * 0.5f / tanf(CL_FOV_Y * 0.5f), horizon = (float)rh * 0.5f + tanf(cam->pitch) * focal, per = focal / depth;
+	float side = -(cam->me_x - cam->x) * fy + (cam->me_y - cam->y) * fx;
+	float wide = wide_m * per, high = high_m * per, left = (float)rw * 0.5f + side * per - wide * 0.5f, top = horizon - (cam->me_z - cam->z) * per - high;
+	float sx = 24.0f, sy = 30.0f;                           /* (the gun is in front of his chest) */
+	uint32_t *before = malloc((size_t)rw * (size_t)rh * 4);
+	if (before)
+		memcpy(before, a->frame, (size_t)rw * (size_t)rh * 4);
+	cl_draw_beam(a->frame, rw, rh, rw, left + sx / CL_CAT_W * wide, top + sy / CL_CAT_H * high, (float)rw * 0.5f, (float)rh * 0.5f, u);
+	for (int y = LM_MAX((int)top, 0); before && y < rh && (float)y < top + high; y++)
+		for (int x = LM_MAX((int)left, 0); x < rw && (float)x < left + wide; x++) {
+			int ax = (int)(((float)x + 0.5f - left) / wide * CL_CAT_W), ay = (int)(((float)y + 0.5f - top) / high * CL_CAT_H);
+			if (ax >= 0 && ax < CL_CAT_W && ay >= 0 && ay < CL_CAT_H && cam->me[ay * CL_CAT_W + ax])
+				a->frame[y * rw + x] = before[y * rw + x];
+		}
+	free(before);
+}
+
 static void paint(struct wlwin *w)
 {
 	struct app *a = w->data;
@@ -897,7 +922,7 @@ static void paint(struct wlwin *w)
 		int sector;
 		float d = cl_chase(&a->map, &a->pl, &x, &y, &z, &sector);
 		if (d >= CL_CHASE_NEAR) {
-			int pose = a->kick > 0.0f ? CL_CAT_ACT : !a->pl.on_ground ? CL_CAT_JUMP
+			int pose = a->kick > 0.0f ? (a->left_paw ? CL_CAT_ACT2 : CL_CAT_ACT) : !a->pl.on_ground ? CL_CAT_JUMP
 			           : a->pl.bob_k < 0.2f ? CL_CAT_STAND : sinf(a->pl.bob) > 0.0f ? CL_CAT_WALK : CL_CAT_WALK2;
 			cam.x = x;
 			cam.y = y;
@@ -913,10 +938,11 @@ static void paint(struct wlwin *w)
 	cl_render(&a->map, &cam, a->frame, rw, rh, rw, a->threads);
 	int gun_h = rh - PANEL_H * rh / LM_MAX(w->bh, 1);
 	if (a->beam > 0.0f) {                                   /* the laser's light, from its lens to the sight */
-		float u = (float)gun_h / 600.0f, x0 = (float)rw * 0.5f, y0 = (float)gun_h - 148.0f * u;
+		float u = (float)gun_h / 600.0f;
 		if (cam.me)
-			y0 = (float)gun_h - 120.0f * u;
-		cl_draw_beam(a->frame, rw, rh, rw, x0, y0, (float)rw * 0.5f, (float)rh * 0.5f, u);
+			beam_behind(a, &cam, rw, rh, u);
+		else
+			cl_draw_beam(a->frame, rw, rh, rw, (float)rw * 0.5f, (float)gun_h - 148.0f * u, (float)rw * 0.5f, (float)rh * 0.5f, u);
 	}
 	/* the weapon stands on the panel */
 	if (!cam.me)

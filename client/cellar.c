@@ -381,22 +381,38 @@ static const struct spec k_yard[] = {
 	{ 0.0f, 2.7f, 0.75f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(22.0f, 4.3f, 23.7f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 3.0f, 5.6f, 0.8f, CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(22.0f, 4.3f, 23.7f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(22.0f, 4.3f, 23.7f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.375f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(18.0f, 4.3f, 18.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(18.0f, 4.3f, 18.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 0.75f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(18.5f, 4.3f, 19.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(18.5f, 4.3f, 19.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 1.125f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(19.0f, 4.3f, 19.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(19.0f, 4.3f, 19.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 1.5f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(19.5f, 4.3f, 20.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(19.5f, 4.3f, 20.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 1.875f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(20.0f, 4.3f, 20.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(20.0f, 4.3f, 20.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 2.25f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(20.5f, 4.3f, 21.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(20.5f, 4.3f, 21.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 2.625f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(21.0f, 4.3f, 21.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(21.0f, 4.3f, 21.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 3.0f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(21.5f, 4.3f, 22.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
-	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(21.5f, 4.3f, 22.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.1875f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(18.0f, 4.3f, 18.25f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(18.0f, 4.3f, 18.25f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.375f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(18.25f, 4.3f, 18.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(18.25f, 4.3f, 18.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.5625f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(18.5f, 4.3f, 18.75f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(18.5f, 4.3f, 18.75f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.75f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(18.75f, 4.3f, 19.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(18.75f, 4.3f, 19.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 0.9375f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(19.0f, 4.3f, 19.25f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(19.0f, 4.3f, 19.25f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 1.125f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(19.25f, 4.3f, 19.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(19.25f, 4.3f, 19.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 1.3125f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(19.5f, 4.3f, 19.75f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(19.5f, 4.3f, 19.75f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 1.5f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(19.75f, 4.3f, 20.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(19.75f, 4.3f, 20.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 1.6875f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(20.0f, 4.3f, 20.25f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(20.0f, 4.3f, 20.25f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 1.875f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(20.25f, 4.3f, 20.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(20.25f, 4.3f, 20.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 2.0625f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(20.5f, 4.3f, 20.75f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(20.5f, 4.3f, 20.75f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 2.25f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(20.75f, 4.3f, 21.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(20.75f, 4.3f, 21.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 2.4375f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(21.0f, 4.3f, 21.25f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(21.0f, 4.3f, 21.25f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 2.625f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(21.25f, 4.3f, 21.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(21.25f, 4.3f, 21.5f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 2.8125f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(21.5f, 4.3f, 21.75f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(21.5f, 4.3f, 21.75f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 3.0f, 5.6f, 0.75f, CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_BEAM, ROOM(21.75f, 4.3f, 22.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
+	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(21.75f, 4.3f, 22.0f, 5.8f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 4.0f, 14.3f, 6.0f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 7.2f, 14.3f, 8.5f), CL_PLAIN, CL_KEY_NONE, 0 },
 	{ 5.9f, 14.0f, 1.0f, CL_TEX_PLASTER, CL_TEX_BEAM, CL_TEX_SKY, ROOM(14.0f, 10.0f, 14.3f, 11.0f), CL_PLAIN, CL_KEY_NONE, 0 },
@@ -596,7 +612,9 @@ struct piece {
 static struct cl_map g_props;           /* where the builders put what is not a room: trees, candles, jugs */
 
 #define PIECES 20
-#define FLIGHT_STEPS 8
+#define FLIGHT_STEPS 16         /* a storey of 3 m: steps low enough for a cat */
+#define STEP_DEEP 0.25f
+#define STEP_RISE 0.1875f
 
 /* what stands in a slot x0 .. x1 along a wall that is at y = wall, the room lying towards `in` (+1 or -1) */
 static int furnish(struct piece *p, int n, int kind, float x0, float x1, float wall, float in)
@@ -815,7 +833,7 @@ static void cellars(struct cl_map *m, struct spec *sp, int *n, struct cl_item *i
 	shifted(sp, n, items, n_items, foes, n_foes, 2, 44.0f, 1.5f);
 	/* the stairs up, and the house: a hall with a room on either side, the front door and the garden path */
 	for (int i = 0; i < FLIGHT_STEPS; i++)
-		room(sp, n, 64.0f + 0.5f * (float)i, 11.2f, 64.5f + 0.5f * (float)i, 13.2f, -0.4f + 0.375f * (float)(i + 1), 2.4f, CL_TEX_STONE, CL_TEX_STONE);
+		room(sp, n, 64.0f + STEP_DEEP * (float)i, 11.2f, 64.0f + STEP_DEEP * (float)(i + 1), 13.2f, -0.4f + STEP_RISE * (float)(i + 1), 2.4f, CL_TEX_STONE, CL_TEX_STONE);
 	static const float house[4] = { 68, 7, 80, 18 };
 	int wall = CL_TEX_PLASTER;
 	room(sp, n, 68.0f, 11.2f, 68.3f, 13.2f, HOME, 2.4f, wall, CL_TEX_PLANK);
@@ -932,7 +950,7 @@ static void lean_to(struct spec *sp, int *n, const float *at, int wall)
 static void cellar_stairs(struct spec *sp, int *n, float x0, float y0, int wall)
 {
 	for (int i = 0; i < FLIGHT_STEPS; i++)
-		box(sp, n, x0 + 0.5f * (float)i, y0, x0 + 0.5f * (float)(i + 1), y0 + 1.5f, -3.0f + 0.375f * (float)(i + 1), 2.7f, 0.7f,
+		box(sp, n, x0 + STEP_DEEP * (float)i, y0, x0 + STEP_DEEP * (float)(i + 1), y0 + 1.5f, -3.0f + STEP_RISE * (float)(i + 1), 2.7f, 0.7f,
 		    wall | (CL_TEX_PLANK + 1) << 8, CL_TEX_PLANK, CL_TEX_BEAM);
 }
 
@@ -1037,9 +1055,9 @@ static void village(struct spec *sp, int *n)
 		room(sp, n, 26.0f, 12.3f, 27.7f, 13.8f, 3.0f * (float)k, 2.7f, CL_TEX_PLASTER, CL_TEX_PLANK);
 	}
 	for (int i = 0; i < FLIGHT_STEPS; i++) {
-		box(sp, n, 22.0f + 0.5f * (float)i, 12.3f, 22.5f + 0.5f * (float)i, 13.8f, 3.0f * (float)(i + 1) / FLIGHT_STEPS, 5.7f, 0.8f,
+		box(sp, n, 22.0f + STEP_DEEP * (float)i, 12.3f, 22.0f + STEP_DEEP * (float)(i + 1), 13.8f, 3.0f * (float)(i + 1) / FLIGHT_STEPS, 5.7f, 0.8f,
 		    CL_TEX_PLASTER | (CL_TEX_PLANK + 1) << 8, CL_TEX_PLANK, CL_TEX_BEAM);
-		box(sp, n, 20.3f, 14.8f + 0.5f * (float)i, 21.8f, 15.3f + 0.5f * (float)i, -3.0f + 0.375f * (float)(i + 1), 2.7f, 0.7f,
+		box(sp, n, 20.3f, 14.8f + STEP_DEEP * (float)i, 21.8f, 14.8f + STEP_DEEP * (float)(i + 1), -3.0f + STEP_RISE * (float)(i + 1), 2.7f, 0.7f,
 		    CL_TEX_STONE | (CL_TEX_PLANK + 1) << 8, CL_TEX_PLANK, CL_TEX_BEAM);
 	}
 	room(sp, n, 20.3f, 13.8f, 21.8f, 14.8f, -3.0f, 2.7f, CL_TEX_STONE, CL_TEX_DIRT);
@@ -1067,7 +1085,7 @@ static void village(struct spec *sp, int *n)
 		room(sp, n, 50.2f, 18.8f, 51.7f, 19.7f, 3.0f * (float)k, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
 	}
 	for (int i = 0; i < FLIGHT_STEPS; i++)
-		box(sp, n, 50.2f, 14.8f + 0.5f * (float)i, 51.7f, 15.3f + 0.5f * (float)i, 3.0f * (float)(i + 1) / FLIGHT_STEPS, 5.7f, 0.8f,
+		box(sp, n, 50.2f, 14.8f + STEP_DEEP * (float)i, 51.7f, 14.8f + STEP_DEEP * (float)(i + 1), 3.0f * (float)(i + 1) / FLIGHT_STEPS, 5.7f, 0.8f,
 		    CL_TEX_BRICK | (CL_TEX_PLANK + 1) << 8, CL_TEX_PLANK, CL_TEX_BEAM);
 	room(sp, n, 44.3f, 12.3f, 46.0f, 13.8f, 0.0f, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
 	room(sp, n, 50.0f, 12.3f, 51.7f, 13.8f, 0.0f, 2.7f, CL_TEX_BRICK, CL_TEX_PLANK);
@@ -1144,8 +1162,8 @@ static void tower(struct spec *sp, int *n)
 	/* the flights: from floor k to k + 1, climbing east; on the north side from 0 and 2, on the south from 1 and 3 */
 	for (int k = 0; k < 4; k++)
 		for (int i = 0; i < FLIGHT_STEPS; i++) {
-			float x = (k % 2 ? 20.0f : 12.0f) + 0.5f * (float)i, y = k % 2 ? 18.2f : 8.3f;
-			box(sp, n, x, y, x + 0.5f, y + 1.5f, 3.0f * (float)k + 3.0f * (float)(i + 1) / FLIGHT_STEPS, 3.0f * (float)k + 5.7f, 0.8f,
+			float x = (k % 2 ? 20.0f : 12.0f) + STEP_DEEP * (float)i, y = k % 2 ? 18.2f : 8.3f;
+			box(sp, n, x, y, x + STEP_DEEP, y + 1.5f, 3.0f * (float)k + 3.0f * (float)(i + 1) / FLIGHT_STEPS, 3.0f * (float)k + 5.7f, 0.8f,
 			    CL_TEX_PLASTER | (CL_TEX_PLANK + 1) << 8, CL_TEX_PLANK, CL_TEX_BEAM);
 		}
 	/* the roof */
@@ -1431,6 +1449,9 @@ static void world(struct cl_map *m, int skill)
 			if (s.kind == CL_EXIT)
 				s.kind = CL_PLAIN;
 			if (s.kind == CL_DOOR && s.key >= CL_KEY_CLEAR)
+				s.key = CL_KEY_NONE;
+			/* (the cellars are come into from the house, their old way out: the red door there, whose keys are all behind it, is not locked) */
+			if (level == 0 && s.kind == CL_DOOR && s.key == CL_KEY_RED && s.pt[0][0] > 60.0f)
 				s.key = CL_KEY_NONE;
 			for (int k = 0; k < CL_EDGES && (s.pt[k][0] != 0.0f || s.pt[k][1] != 0.0f); k++) {
 				s.pt[k][0] = SNAP(s.pt[k][0] + dx);
@@ -2399,6 +2420,18 @@ static bool pal_act(struct cl_map *m, int which, const struct cl_player *p, floa
 	return prey != NULL;
 }
 
+static float toward(float v, float to, float by) { return to > v ? fminf(to, v + by) : fmaxf(to, v - by); }
+
+/* what the picture of it does between one look and the next */
+static void pal_ease(struct cl_pal *a, float pace, float dt)
+{
+	a->gait = fmodf(a->gait + pace * dt, 1.0f);
+	a->stride = toward(a->stride, pace > 0.0f ? 1.0f : 0.0f, 6.0f * dt);
+	float off = remainderf(a->o.yaw - a->face, 2.0f * (float)M_PI);    /* it turns round, not at once */
+	a->face = remainderf(a->face + toward(0.0f, off, 5.0f * dt), 2.0f * (float)M_PI);
+	a->turn = toward(a->turn, a->head == 1 ? -1.0f : a->head == 2 ? 1.0f : 0.0f, 4.0f * dt);
+}
+
 /* away from Tom as fast as its legs go, along the walls where they are in the way; then it is gone */
 static void pal_run_off(struct cl_map *m, struct cl_pal *a, const struct cl_player *p, float dt)
 {
@@ -2414,6 +2447,7 @@ static void pal_run_off(struct cl_map *m, struct cl_pal *a, const struct cl_play
 	a->step = (int)(a->clock * 14.0f) % 2 + 1;
 	a->head = 0;
 	a->blink = false;
+	pal_ease(a, 3.5f, dt);
 	a->flee -= dt;
 	a->gone = a->flee <= 0.0f;
 }
@@ -2438,15 +2472,19 @@ static unsigned pal_step(struct cl_map *m, int which, const struct cl_player *p,
 	a->blink = fmodf(t, 2.9f) < 0.16f || (fmodf(t, 11.3f) > 0.25f && fmodf(t, 11.3f) < 0.4f);
 	float look = fmodf(t, 6.4f);
 	a->head = fights ? 0 : look > 1.2f && look < 2.3f ? 1 : look > 3.9f && look < 5.0f ? 2 : 0;
+	float pace = 0.0f;                      /* strides a second */
 	if (walks) {
+		pace = (o->walk - walked) * 1.25f / fmaxf(dt, 1e-4f);
 		int s = (int)(o->walk * 5.0f) % 4;
 		a->step = s == 1 ? 1 : s == 3 ? 2 : 0;
 	} else {
 		float tread = fmodf(t, 5.3f);           /* now and then it treads on the spot */
 		a->step = tread > 3.6f ? (int)(t * 5.0f) % 2 + 1 : 0;
+		pace = tread > 3.6f ? 2.0f : 0.0f;
 		if (!fights)                            /* (and waits with its face to him, or looking where he looks) */
 			o->yaw = fmodf(t, 9.0f) < 6.0f ? atan2f(p->y - o->y, p->x - o->x) : p->yaw;
 	}
+	pal_ease(a, pace, dt);
 	return 0;
 }
 

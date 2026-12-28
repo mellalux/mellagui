@@ -159,6 +159,9 @@ struct cl_pal {
 	int step;                       /* how it looks: 0 standing, 1 and 2 a paw up */
 	int head;                       /* 0 ahead, 1 turned to the left of the picture, 2 to the right */
 	bool blink;                     /* its eyes are shut */
+	float gait, stride;             /* the picture's walk: where in a stride (turns), and how much of one (0 standing .. 1), */
+	float turn;                     /* and its head on the way to `head`: -1 .. 1 */
+	float face;                     /* the way the picture of it faces, on the way to o.yaw */
 };
 
 struct cl_map {

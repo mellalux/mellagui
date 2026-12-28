@@ -36128,6 +36128,7 @@ class TestCellar(Base):
             ctl.cmd('key %d 0' % code)
 
         wait(edit='1', rooms='3')
+        time.sleep(0.5)                                         # (the window takes the keys)
         ctl.cmd('key 29 1')
         key(31)                                                 # Ctrl+S
         ctl.cmd('key 29 0')

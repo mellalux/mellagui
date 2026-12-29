@@ -922,12 +922,14 @@ static const char *const HP_HELPERS[] = {
 static const char *const HP_EDITOR[] = {
 	"# Your own levels",
 	"F4, or the pencil button, opens the level editor. Draw rooms on the plan, put in doors, lifts, stairs, things and enemies, and set where Tom starts.",
-	"- Tools: Select, Room, Door, Lift, Stairs, Thing, Enemy, Start, Erase, Yard, House, Window, Balcony.",
+	"- A new level is a meadow with forest and mountains round it. The tools are in three groups: Land, Building, Things.",
+	"- Land: Land, Path, Water, Fence, Pine, Tree, Bush. Drag trees to plant many. Land or a Path across water is a bridge.",
+	"- Building: House (floors, plaster or logs, pitched or flat roof), Wall, Room, Door, Window, Balcony, Stairs, Lift.",
 	"- Inside a house: Room, Door and Lift are cut into the floor there. A thin door drawn across a room is a wall with a door.",
-	"- A way out: choose a room and set its kind to Exit. A locked door needs its key somewhere.",
+	"- A way out: click with Exit on the land or in a house. A locked door needs its key somewhere.",
 	"- Drag to draw. Choose a room to change its floor, height, light, style, kind, key and how its door opens.",
 	"- PgUp and PgDn change the storey; the wheel zooms.",
-	"- Play tries the level; the Exit room is the way out.",
+	"- Erase takes away a tree or a thing; a path, water or fence becomes land again.",
 	"A level is saved by itself on Play, on Back, when you take another and when you quit.",
 };
 static const char *const HP_KEYS[] = {

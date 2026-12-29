@@ -1206,6 +1206,68 @@ static void paint_icon(const struct canvas *c, int icon, int s, uint32_t ink)
 		for (float x = 4.0f; x <= 20.0f; x += 4.0f)
 			L(x, 10, x, 19, 0.9f);
 		break;
+	case CL_IC_WATER:                                              /* three waves */
+		for (int k = 0; k < 3; k++)
+			for (int i = 0; i < 4; i++) {
+				float x = 4.0f + 4.0f * (float)i, y = 7.0f + 5.0f * (float)k;
+				L(x, y + (i & 1 ? -1.5f : 1.5f), x + 4.0f, y + (i & 1 ? 1.5f : -1.5f), 1.1f);
+			}
+		break;
+	case CL_IC_ROAD:                                               /* a road into the distance */
+		L(5, 21, 10, 3, 1.3f);
+		L(19, 21, 14, 3, 1.3f);
+		L(12, 5, 12, 8, 0.8f);
+		L(12, 12, 12, 15, 0.9f);
+		L(12, 19, 12, 21, 1.0f);
+		break;
+	case CL_IC_FENCE:                                              /* stakes on two rails */
+		for (float x = 5.0f; x <= 19.0f; x += 4.7f) {
+			L(x, 7, x, 21, 1.4f);
+			L(x - 1.2f, 7, x, 4.5f, 0.8f);
+			L(x + 1.2f, 7, x, 4.5f, 0.8f);
+		}
+		L(3, 11, 21, 11, 0.9f);
+		L(3, 17, 21, 17, 0.9f);
+		break;
+	case CL_IC_PINE:
+		for (int k = 0; k < 3; k++) {
+			float y = 8.0f + 4.5f * (float)k, w = 4.0f + 2.0f * (float)k;
+			L(12, y - 5, 12 - w, y, 1.2f);
+			L(12, y - 5, 12 + w, y, 1.2f);
+			L(12 - w, y, 12 + w, y, 0.9f);
+		}
+		L(12, 17, 12, 22, 1.8f);
+		break;
+	case CL_IC_TREE:                                               /* a round crown on a trunk */
+		L(12, 8, 12.1f, 8, 10.0f);
+		L(8, 11, 8.1f, 11, 6.0f);
+		L(16, 11, 16.1f, 11, 6.0f);
+		L(12, 13, 12, 22, 2.0f);
+		break;
+	case CL_IC_BUSH:
+		L(8, 16, 8.1f, 16, 8.0f);
+		L(16, 16, 16.1f, 16, 8.0f);
+		L(12, 12, 12.1f, 12, 8.0f);
+		L(3, 21, 21, 21, 1.0f);
+		break;
+	case CL_IC_EXIT:                                               /* an open gate and an arrow through it */
+		L(12, 3, 20, 3, 1.3f);
+		L(20, 3, 20, 21, 1.3f);
+		L(12, 21, 20, 21, 1.3f);
+		L(3, 12, 15, 12, 1.4f);
+		L(15, 12, 11, 8, 1.2f);
+		L(15, 12, 11, 16, 1.2f);
+		break;
+	case CL_IC_WALL:                                               /* courses of stones */
+		for (float y = 6.0f; y <= 21.0f; y += 5.0f)
+			L(3, y, 21, y, 1.0f);
+		L(9, 6, 9, 11, 0.9f);
+		L(16, 6, 16, 11, 0.9f);
+		L(6, 11, 6, 16, 0.9f);
+		L(13, 11, 13, 16, 0.9f);
+		L(9, 16, 9, 21, 0.9f);
+		L(16, 16, 16, 21, 0.9f);
+		break;
 	case CL_IC_NEW:
 		L(5, 3, 14, 3, 1.2f);
 		L(14, 3, 19, 8, 1.2f);

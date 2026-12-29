@@ -211,3 +211,24 @@ Room, Door and Lift drawn inside a house (or any plain rectangle) are cut out of
 longer than 2.1 m) is a wall with a 1.5 m door. A lift there takes all the storeys above and below; a lift whose Top is whole storeys above its
 floor is a cabin (`cabin_lift`, `cabin_make`): walls round it, a door on each floor on its most open side. `ce_check` names a lock that has no key.
 
+
+### Water in the editor
+
+The Water tool draws a river or a lake: a room of style `CL_ST_WATER`, its floor at `CL_WATER_Z` (-0.25, so it does not show on the cellar storey below), nobody
+goes in (`passable`, and `ce_check` the same). `ce_ground` puts both Yard and Water: what of the outdoors is under the rectangle gives way, so water runs through
+a yard and a yard drawn across water is a bridge. The Style button skips Water (a flat floor is not water). `ce_check` says when the Exit touches no floor and
+selects it. Inside a house `to_walls` takes an edge drawn within half a metre of a wall to the wall (the inside is 0.3 off
+the grid). A wall without a door inside a house has no tool: draw a thin Room across and take it away with Erase.
+
+### The landscape editor
+
+A new level (`ce_meadow`) is a 60 m meadow (nine pieces of `CL_ST_LAND`) with trees, an Exit and a mouse. `CL_ST_LAND`, `_ROAD` and `_WATER` have
+`CL_TEX_OPEN` for a wall: at their edges the land goes on to the drawn forest and mountains. `CL_ST_FENCE` is ground raised to `CL_FENCE_Z`. `_GARDEN` and
+`_PATH` are the older fenced yards, kept for old files. `ce_ground` cuts the ground under what is drawn and `merge_ground` joins the pieces again (not past
+24 m: a piece has at most `CL_EDGES` corners). Trees and bushes are `cl_design.deco` ("deco x y kind" in the file), a house's pitched roof `cl_design.roof`
+("roof x0 y0 x1 y1 eave"): `cl_map_design` turns the pieces at the eaves into two slopes. `ce_exit` puts the way out with one click (out of doors a stone gate: the Exit, two 0.25 m posts and a lintel from
+`GATE_Z`; `ce_gate_delete`), `ce_to_land` is what
+Erase does to a path, water or fence. The card's tools are in three tabs (`k_group`).
+
+The Wall tool (`ce_wall`): in a house a strip of floor gives way (solid, `to_walls` takes its ends to the walls; a Door drawn into a gap of it is a doorway);
+out of doors ground of style `CL_ST_WALL` standing at `CL_WALL_Z`, which Erase turns back to land.

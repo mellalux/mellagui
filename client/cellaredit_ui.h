@@ -12,7 +12,7 @@
 #include "wlwin.h"
 
 #define CED_UNDO 40
-#define CED_BUTTONS 48
+#define CED_BUTTONS 64
 
 enum ced_result { CED_STAY, CED_PLAY, CED_BACK };
 
@@ -51,6 +51,8 @@ struct ced {
 	char msg[200];
 	bool placed;                    /* the view has been set */
 	int storey;                     /* the one being drawn, 0 the ground */
+	int tab;                        /* which group of tools the card shows */
+	bool flat;                      /* the House tool: no pitched roof */
 	int house_storeys, house_logs;  /* what the House tool builds */
 };
 

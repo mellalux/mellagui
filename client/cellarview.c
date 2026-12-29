@@ -607,7 +607,9 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		done = under;
 	}
 	const struct cl_sector *o = &f->m->s[list[n - 1]];
-	upright(f, col, done, g, t, along, o->skin ? o->skin - 1 : o->wall, (house ? house->light : o->light) * contrast, o->kind == CL_LIFT ? o->floor : 0, fog);
+	/* (the bank of a river or a lake is earth, not the fence round the yard) */
+	bool bank = s->floor_tex == CL_TEX_WATER && o->floor_tex != CL_TEX_WATER;
+	upright(f, col, done, g, t, along, bank ? CL_TEX_DIRT : o->skin ? o->skin - 1 : o->wall, (house ? house->light : o->light) * contrast, o->kind == CL_LIFT ? o->floor : 0, fog);
 	/* a house from outside: a stone footing, a dark board under the roof, a beam between its floors */
 	if (house) {
 		float eave = floor_at(house, hit), light = house->light * contrast;

@@ -1521,6 +1521,108 @@ static void test_house_lift(void)
 	CHECK(p.won, "not out: %.2f %.2f %.2f", p.x, p.y, p.z);
 }
 
+static void test_partition(void)
+{
+	static struct cl_design d;
+	const char *why = "";
+	memset(&d, 0, sizeof d);
+	CHECK(ce_house(&d, 120, 120, 130, 130, 1, CL_ST_HOUSE, &why), "no house: %s", why);
+	/* drawn on the grid, from the outer corner of one wall to the other's: the floor inside ends 0.3 m short of it */
+	int across = ce_inside(&d, 120, 124, 130, 124.5f, 0, CL_DOOR, &why);
+	CHECK(across >= 0 && d.room[across].kind == CL_DOOR, "no partition: %d %s", across, why);
+	CHECK(ce_room_on(&d, 120.4f, 124.2f, 0) < 0 && ce_room_on(&d, 129.6f, 124.2f, 0) < 0, "the partition does not reach the walls");
+	/* and one that stops short of the walls by a little */
+	int second = ce_inside(&d, 125, 124.5f, 125.5f, 129.5f, 0, CL_DOOR, &why);
+	CHECK(second >= 0, "no second partition: %d %s", second, why);
+	CHECK(ce_room_on(&d, 125.2f, 124.6f, 0) < 0 && ce_room_on(&d, 125.2f, 129.6f, 0) < 0, "the second one does not reach");
+}
+
+static void test_meadow(void)
+{
+	static struct cl_design d, back;
+	static struct cl_map m;
+	static char text[65536];
+	const char *why = "";
+	char err[160];
+	int room;
+	ce_meadow(&d);
+	const char *w = ce_check(&d, &room);
+	CHECK(!w, "the meadow: %s", w);
+	CHECK(d.decos >= 4, "no trees: %d", d.decos);
+	CHECK(ce_ground(&d, 100, 122, 150, 124, CL_ST_WATER, &why), "no river: %s", why);
+	CHECK(ce_check(&d, &room) == NULL || d.room[0].style == CL_ST_LAND, "river");
+	CHECK(ce_ground(&d, 124, 116, 126, 130, CL_ST_ROAD, &why), "no path over it: %s", why);
+	w = ce_check(&d, &room);
+	CHECK(!w, "over the bridge: %s", w);
+	CHECK(ce_ground(&d, 140, 130, 148, 130.5f, CL_ST_FENCE, &why), "no fence: %s", why);
+	CHECK(ce_house(&d, 134, 134, 144, 142, 2, CL_ST_HOUSE, &why), "no house: %s", why);
+	ce_roof(&d, 134, 134, 144, 142, 2);
+	int trees = d.decos;
+	CHECK(ce_plant(&d, 100, 140, CL_DECO_PINE) && d.decos == trees + 1, "no pine");
+	CHECK(!ce_plant(&d, 139, 138, CL_DECO_PINE), "a pine in the house");
+	CHECK(ce_exit(&d, 139, 137, 0, &why) >= 0, "no exit in the house: %s", why);
+	w = ce_check(&d, &room);
+	CHECK(!w, "with a house: %s (%d)", w, room);
+	cl_map_design(&m, &d, CL_CAT);
+	int slopes = 0;
+	for (int i = 0; i < m.n; i++)
+		slopes += m.s[i].floor_tex == CL_TEX_ROOF;
+	CHECK(slopes >= 4 && m.decos == d.decos, "roof %d, trees %d of %d", slopes, m.decos, d.decos);
+	CHECK(ce_print(&d, text, sizeof text) > 0, "not written");
+	CHECK(ce_parse(&back, text, err, sizeof err), "not read: %s", err);
+	CHECK(back.rooms == d.rooms && back.decos == d.decos && back.roofs == d.roofs, "read back differs");
+	/* the gate on the meadow goes as one, from either part */
+	int rooms = d.rooms, exits = 0, again = 0;
+	CHECK(ce_gate_delete(&d, ce_room_on(&d, 125.0f, 112.0f, 0)) && d.rooms < rooms, "the gate stays");
+	for (int i = 0; i < d.rooms; i++) {
+		exits += d.room[i].kind == CL_EXIT;
+		again += d.room[i].floor > 2.5f && d.room[i].floor < 2.7f;
+	}
+	CHECK(exits == 1 && !again, "exits %d, lintels %d", exits, again);
+}
+
+static void test_wall(void)
+{
+	static struct cl_design d;
+	const char *why = "";
+	int room;
+	ce_meadow(&d);
+	CHECK(ce_wall(&d, 100, 140, 110, 140, 0, &why), "no wall outside: %s", why);
+	int at = ce_room_on(&d, 105, 140.2f, 0);
+	CHECK(at >= 0 && d.room[at].style == CL_ST_WALL, "no stone there");
+	CHECK(ce_to_land(&d, at) && d.room[ce_room_on(&d, 105, 140.2f, 0)].style == CL_ST_LAND, "erase left it");
+	CHECK(ce_house(&d, 134, 134, 144, 142, 1, CL_ST_HOUSE, &why), "no house: %s", why);
+	CHECK(ce_wall(&d, 139, 134, 139, 142, 0, &why), "no wall inside: %s", why);
+	CHECK(ce_room_on(&d, 139.2f, 134.4f, 0) < 0 && ce_room_on(&d, 139.2f, 141.6f, 0) < 0, "it does not reach the walls");
+	CHECK(!ce_check(&d, &room), "with walls: %s", ce_check(&d, &room));
+}
+
+static void test_water(void)
+{
+	static struct cl_design d;
+	const char *why = NULL;
+	int room;
+	memset(&d, 0, sizeof d);
+	CHECK(ce_ground(&d, 100, 100, 112, 106, CL_ST_GARDEN, &why), "water check 6");
+	d.start_x = 102, d.start_y = 103;
+	struct cl_room exit_room = { .floor = 0, .height = 2.5f, .light = 1.0f, .style = CL_ST_STONE, .kind = CL_EXIT };
+	ce_rect(&exit_room, 114, 102, 115, 103);
+	d.room[d.rooms++] = exit_room;
+	const char *w = ce_check(&d, &room);
+	CHECK(w && strstr(w, "touches no floor") && room >= 0 && d.room[room].kind == CL_EXIT, "water check 12");
+	CHECK(ce_ground(&d, 112, 100, 114, 106, CL_ST_GARDEN, &why), "water check 13");
+	CHECK(!ce_check(&d, &room), "water check 14");
+	CHECK(ce_ground(&d, 106, 100, 108, 106, CL_ST_WATER, &why), "water check 15");       /* a river across: no way over */
+	w = ce_check(&d, &room);
+	CHECK(w && strstr(w, "water"), "water check 17");
+	CHECK(ce_ground(&d, 106, 102, 108, 104, CL_ST_GARDEN, &why), "water check 18");      /* the bridge */
+	CHECK(!ce_check(&d, &room), "water check 19");
+	static char text[65536];
+	static struct cl_design back;
+	char err[160];
+	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&back, text, err, sizeof err) && back.rooms == d.rooms, "water check 23");
+}
+
 int main(int argc, char **argv)
 {
 	const struct cl_map *m = cl_map_cellar();
@@ -1640,6 +1742,10 @@ int main(int argc, char **argv)
 	check_deep();
 	check_upstairs();
 	test_house_lift();
+	test_water();
+	test_partition();
+	test_meadow();
+	test_wall();
 	printf("cellar-test: %s, %d checks, %d failed\n", g_failed ? "FAILED" : "ok", g_checks, g_failed);
 	return g_failed ? 1 : 0;
 }

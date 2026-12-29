@@ -10,6 +10,24 @@
 #define CE_GRID 0.5f            /* rooms sit on this grid */
 #define CE_FAR 250.0f           /* and within 0.5 .. this, both ways */
 
+/* a new level of the editor: a meadow with the forest and the mountains round it, a few trees, the way out and a mouse */
+void ce_meadow(struct cl_design *d);
+/* a tree or a bush (CL_DECO_PINE, _TREE, _BUSH) at (x, y) on the land; false: not there (water, a fence, a house, another one too near) */
+bool ce_plant(struct cl_design *d, float x, float y, int kind);
+/* the tree at (x, y), -1 none */
+int ce_deco_at(const struct cl_design *d, float x, float y);
+/* the way out, put down with one click: on the land, or in a house's floor. The new room's index, -1 with *why */
+int ce_exit(struct cl_design *d, float x, float y, int storey, const char **why);
+/* a wall along the longer side of the drag, half a metre thick at most: in a house the floor gives way (what is left there is solid), out of
+ * doors a stone wall stands on the land. false with *why */
+bool ce_wall(struct cl_design *d, float x0, float y0, float x1, float y1, int storey, const char **why);
+/* room `i` is a part of an outdoor gate: the whole gate goes and the land comes back */
+bool ce_gate_delete(struct cl_design *d, int i);
+/* room `i` is a path, water or a fence: it becomes plain land again. false: it is none of those. */
+bool ce_to_land(struct cl_design *d, int i);
+/* is it ground out of doors (land, yard, path, water, fence)? */
+bool ce_outdoors(const struct cl_room *r);
+
 /* the four corners of a rectangle; the smallest rectangle round a room */
 void ce_rect(struct cl_room *r, float x0, float y0, float x1, float y1);
 void ce_bounds(const struct cl_room *r, float *x0, float *y0, float *x1, float *y1);
@@ -42,6 +60,11 @@ int ce_room_z(const struct cl_design *d, float x, float y, float z);
 /* A house on the rectangle: walls, `storeys` (1 .. CE_HOUSE) rooms one over another and a door in the south wall. It takes the place of the yard there.
  * false: not there, *why says it. */
 bool ce_house(struct cl_design *d, float x0, float y0, float x1, float y1, int storeys, int style, const char **why);
+/* give the house on that rectangle a pitched roof */
+void ce_roof(struct cl_design *d, float x0, float y0, float x1, float y1, int storeys);
+/* Yard or water (CL_ST_GARDEN, CL_ST_WATER ...) on the rectangle: what of the outdoors was there gives way, so water goes through a yard and a
+ * yard over water is a bridge. false: a house or a room is in the way (*why). */
+bool ce_ground(struct cl_design *d, float x0, float y0, float x1, float y1, int style, const char **why);
 /* a window (or a door) in the house wall at (x, y) on a storey: the new room, -1 with *why */
 int ce_opening(struct cl_design *d, float x, float y, int storey, bool door, const char **why);
 /* a balcony with its rail on a storey over the yard: under it one still walks */

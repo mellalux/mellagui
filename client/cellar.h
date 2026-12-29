@@ -240,10 +240,19 @@ struct cl_room {
 	int kind, key;                  /* CL_PLAIN ...; a door: CL_KEY_* */
 };
 
-enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, CL_ST_EARTH, CL_ST_GARDEN, CL_ST_PATH, CL_ST_HOUSE, CL_ST_LOGS, CL_ST_DECK, CL_ST_N };
+enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, CL_ST_EARTH, CL_ST_GARDEN, CL_ST_PATH, CL_ST_HOUSE, CL_ST_LOGS, CL_ST_DECK, CL_ST_WATER, CL_ST_LAND, CL_ST_ROAD, CL_ST_FENCE, CL_ST_WALL, CL_ST_N };
+#define CL_WALL_Z 2.6f             /* a wall out of doors */
+#define CL_FENCE_Z 0.7f            /* a fence's height: more than a step, less than the eyes */
+#define CL_WATER_Z (-0.25f)        /* a river's or a lake's surface under the land's */
 #define CL_STOREY 3.0f          /* from one floor of a house to the next */
 #define CL_SKY_H 24.0f          /* the top of the outdoors */
 #define CL_SKY_MIN 13.9f        /* a room that reaches this high has the sky for its ceiling (the first yards were 14 m) */
+
+#define CE_DECOS 200            /* trees and bushes of a level of one's own */
+#define CE_ROOFS 32
+struct cl_roof_at {                                     /* a house's pitched roof: its outline, and the height of its walls' tops */
+	float x0, y0, x1, y1, eave;
+};
 
 struct cl_design {
 	char name[CL_NAME];             /* "" none */
@@ -253,6 +262,10 @@ struct cl_design {
 	struct cl_item item[CL_ITEMS];
 	int foes;
 	struct cl_foe_at foe[CL_FOES];
+	int decos;
+	struct cl_deco deco[CE_DECOS];
+	int roofs;
+	struct cl_roof_at roof[CE_ROOFS];
 	float start_x, start_y, start_yaw;
 };
 

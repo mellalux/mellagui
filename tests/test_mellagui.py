@@ -36142,7 +36142,7 @@ class TestCellar(Base):
             ctl.cmd('key %d 1' % code)
             ctl.cmd('key %d 0' % code)
 
-        wait(edit='1', rooms='3')
+        wait(edit='1', rooms='14')                              # (a new level: the meadow and its gate)
         time.sleep(0.5)                                         # (the window takes the keys)
         ctl.cmd('key 29 1')
         key(31)                                                 # Ctrl+S

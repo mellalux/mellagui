@@ -1772,6 +1772,12 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 		[CL_ST_GARDEN] = { CL_TEX_FENCE, CL_TEX_GRASS, CL_TEX_SKY }, [CL_ST_PATH] = { CL_TEX_FENCE, CL_TEX_COBBLE, CL_TEX_SKY },
 		[CL_ST_HOUSE] = { CL_TEX_PLASTER, CL_TEX_PLANK, CL_TEX_BEAM }, [CL_ST_LOGS] = { CL_TEX_LOGS, CL_TEX_DIRT, CL_TEX_BEAM },
 		[CL_ST_DECK] = { CL_TEX_PLANK, CL_TEX_PLANK, CL_TEX_SKY },
+		[CL_ST_WATER] = { CL_TEX_OPEN | (CL_TEX_DIRT + 1) << 8, CL_TEX_WATER, CL_TEX_SKY },
+		/* (CL_TEX_OPEN: no wall, the land goes on to the forest and the mountains) */
+		[CL_ST_LAND] = { CL_TEX_OPEN | (CL_TEX_DIRT + 1) << 8, CL_TEX_GRASS, CL_TEX_SKY },
+		[CL_ST_ROAD] = { CL_TEX_OPEN | (CL_TEX_DIRT + 1) << 8, CL_TEX_DIRT, CL_TEX_SKY },
+		[CL_ST_FENCE] = { CL_TEX_FENCE, CL_TEX_PLANK, CL_TEX_SKY },
+		[CL_ST_WALL] = { CL_TEX_STONE, CL_TEX_STONE, CL_TEX_SKY },
 	};
 	struct spec sp[CL_SECTORS];
 	int n = d->rooms < 0 ? 0 : d->rooms > CL_SECTORS ? CL_SECTORS : d->rooms;
@@ -1792,7 +1798,32 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 	for (int i = 0, rooms = n; i < rooms; i++)
 		if (cabin_lift(&d->room[i]))
 			cabin_make(sp, &n, i, d, &d->room[i], style[d->room[i].style >= 0 && d->room[i].style < CL_ST_N ? d->room[i].style : 0]);
+	/* the houses' roofs: what of the walls' tops and the top rooms lies at the eaves becomes two slopes */
+	for (int k = 0; k < d->roofs; k++) {
+		const struct cl_roof_at *r = &d->roof[k];
+		const float house[4] = { r->x0, r->y0, r->x1, r->y1 };
+		/* (the deeper the house, the higher its ridge: a low one does not show from the ground) */
+		g_rise = fminf(4.5f, fmaxf(ROOF_RISE, (r->y1 - r->y0) * 0.4f));
+		for (int i = 0, rooms = n; i < rooms && i < d->rooms; i++) {
+			struct spec s = sp[i];
+			float x0, y0, x1, y1;
+			if (s.floor_tex == CL_TEX_ROOF || s.ceil_tex != CL_TEX_SKY || fabsf(s.floor - r->eave) > 0.01f || n + 2 > CL_SECTORS)
+				continue;
+			x0 = fminf(s.pt[0][0], s.pt[2][0]), x1 = fmaxf(s.pt[0][0], s.pt[2][0]);
+			y0 = fminf(s.pt[0][1], s.pt[2][1]), y1 = fmaxf(s.pt[0][1], s.pt[2][1]);
+			if (x0 < r->x0 - 0.01f || x1 > r->x1 + 0.01f || y0 < r->y0 - 0.01f || y1 > r->y1 + 0.01f)
+				continue;
+			int was = n;
+			roof(sp, &n, house, x0, y0, x1, y1, r->eave, s.wall);
+			if (n > was)                    /* (the first half takes the room's own place) */
+				sp[i] = sp[--n];
+		}
+	}
+	g_rise = ROOF_RISE;
 	map_begin(m, sp, n, 0, skill, d->start_x, d->start_y, d->start_yaw);
+	m->decos = 0;
+	for (int i = 0; i < d->decos && i < CE_DECOS; i++)
+		m->deco[m->decos++] = d->deco[i];
 	map_fill(m, d->item, d->items, d->foe, d->foes);
 }
 

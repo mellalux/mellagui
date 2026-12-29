@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "cellar.h"
@@ -64,6 +65,8 @@ struct app {
 	bool b_fire, shoot;             /* the button held, a press no step has seen yet */
 	int shots;
 	float kick;                     /* 1 .. 0 after a shot: the gun jumps */
+	int lift_digit;                 /* the digit pressed last in a lift, and when: the first of two */
+	double lift_at;
 	bool left_paw;                  /* the claws strike with it this time: they take turns */
 	float beam;                     /* seconds the laser's light is still seen */
 	float behind;                   /* how far behind the cat the last picture was seen from, 0: through its eyes */
@@ -393,15 +396,16 @@ static void paint_lift(struct app *a)
 	int low, high, now;
 	if (!cl_lift_floors(&a->map, &a->pl, &low, &high, &now))
 		return;
-	int n = high - low + 1, size = 40, gap = 8, wide = n * size + (n - 1) * gap, x0 = (w->bw - wide) / 2, y = w->bh - PANEL_H - size - 14;
+	int n = high - low + 1, size = n > 10 ? 34 : 40, gap = 8, cols = LM_MIN(n, 10), rows = (n + cols - 1) / cols;
+	int wide = cols * size + (cols - 1) * gap, x0 = (w->bw - wide) / 2, y = w->bh - PANEL_H - rows * (size + gap) - 6;
 	panel_text(w, w->bw / 2, y - LM_FONT_H - 8, low < 1 ? "LIFT: press the floor's number (0 is the cellar)" : "LIFT: press the floor's number", 1, 0xffffffu);
 	for (int i = 0; i < n; i++) {
-		int floor = low + i, x = x0 + i * (size + gap);
+		int floor = low + i, x = x0 + i % cols * (size + gap), top = y + i / cols * (size + gap);
 		char t[8];
 		snprintf(t, sizeof t, "%d", floor);
-		wlwin_fill(w, x, y, size, size, 0x8a6a40u);
-		wlwin_fill(w, x + 2, y + 2, size - 4, size - 4, floor == now ? 0xd8a040u : 0x1c1814u);
-		panel_text(w, x + size / 2, y + size / 2 - LM_FONT_H, t, 2, floor == now ? 0x1c1814u : 0xffd890u);
+		wlwin_fill(w, x, top, size, size, 0x8a6a40u);
+		wlwin_fill(w, x + 2, top + 2, size - 4, size - 4, floor == now ? 0xd8a040u : 0x1c1814u);
+		panel_text(w, x + size / 2, top + size / 2 - LM_FONT_H, t, 2, floor == now ? 0x1c1814u : 0xffd890u);
 	}
 }
 
@@ -924,12 +928,14 @@ static const char *const HP_EDITOR[] = {
 	"F4, or the pencil button, opens the level editor. Draw rooms on the plan, put in doors, lifts, stairs, things and enemies, and set where Tom starts.",
 	"- A new level is a meadow with forest and mountains round it. The tools are in three groups: Land, Building, Things.",
 	"- Land: Land, Path, Water, Fence, Pine, Tree, Bush. Drag trees to plant many. Land or a Path across water is a bridge.",
-	"- Building: House (floors, plaster or logs, pitched or flat roof), Wall, Room, Door, Window, Balcony, Stairs, Lift.",
+	"- Building: House (1 to 25 floors, plaster or logs, pitched or flat roof), Wall, Room, Door, Window, Balcony, Stairs, Lift, Cellar.",
+	"- Cellar: drag it (4.5 x 2 m or more) in a house or on the meadow: a room underground with its stairs. Down / Up change storey.",
+	"- Window: click a house wall. The card sets its width, sill (height from the floor) and height; drag it along the wall.",
 	"- Inside a house: Room, Door and Lift are cut into the floor there. A thin door drawn across a room is a wall with a door.",
 	"- A way out: click with Exit on the land or in a house. A locked door needs its key somewhere.",
 	"- Drag to draw. Choose a room to change its floor, height, light, style, kind, key and how its door opens.",
 	"- PgUp and PgDn change the storey; the wheel zooms.",
-	"- Erase takes away a tree or a thing; a path, water or fence becomes land again.",
+	"- Erase takes away a tree or a thing; a path, water or fence becomes land again; a house's floor or wall: the whole house.",
 	"A level is saved by itself on Play, on Back, when you take another and when you quit.",
 };
 static const char *const HP_KEYS[] = {
@@ -1582,8 +1588,18 @@ static void keyboard_event(struct wlwin *w, uint32_t op, const union lm_arg *arg
 	/* in a lift the number keys are its buttons (KEY_1 .. KEY_9 are 2 .. 10, KEY_0 is 11); the wheel still changes the weapon */
 	int low, high, now;
 	bool lift = cl_lift_floors(&a->map, &a->pl, &low, &high, &now) && c >= 2 && c <= 11;
-	if (lift && cl_lift_to(&a->map, &a->pl, c == 11 ? 0 : (int)c - 1))
-		hs_play(HS_C_LIFT);
+	if (lift) {                             /* (floor 25: 2 and then 5, while the doors shut) */
+		int digit = c == 11 ? 0 : (int)c - 1;
+		struct timespec ts;
+		clock_gettime(CLOCK_MONOTONIC, &ts);
+		double at = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+		int both = at - a->lift_at < 1.2 ? a->lift_digit * 10 + digit : digit;
+		int floor = both != digit && both <= high ? both : digit;
+		a->lift_digit = floor == digit ? digit : 0;
+		a->lift_at = at;
+		if (cl_lift_to(&a->map, &a->pl, floor))
+			hs_play(HS_C_LIFT);
+	}
 	for (int i = 0; !lift && i < CL_W_N; i++)
 		if (ck_is(&a->keys, CK_W1 + i, c) && !cl_select(&a->pl, i))
 			say(a, "You do not have that one yet.");

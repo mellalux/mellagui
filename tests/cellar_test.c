@@ -877,9 +877,9 @@ static void check_house(void)
 	CHECK(ce_house(&d, 6, 6, 16, 14, 2, CL_ST_HOUSE, &why), "no house: %s", why);
 	CHECK(!ce_house(&d, 7, 7, 12, 12, 1, CL_ST_LOGS, &why), "a house in a house");
 	CHECK(ce_house_stairs(&d, 8, 6.3f, 12, 7.8f, 0, &why) == 8, "no stairs: %s", why);
-	CHECK(ce_opening(&d, 6.1f, 10, 0, false, &why) >= 0 && ce_opening(&d, 6.1f, 10, 1, false, &why) >= 0, "no window: %s", why);
-	CHECK(ce_opening(&d, 6.1f, 10, 0, false, &why) < 0, "two windows in one place");
-	CHECK(ce_opening(&d, 11, 13.9f, 1, true, &why) >= 0, "no balcony door: %s", why);
+	CHECK(ce_opening(&d, 6.1f, 10, 0, false, 1.2f, CL_SILL, CL_PANE, &why) >= 0 && ce_opening(&d, 6.1f, 10, 1, false, 1.2f, CL_SILL, CL_PANE, &why) >= 0, "no window: %s", why);
+	CHECK(ce_opening(&d, 6.1f, 10, 0, false, 1.2f, CL_SILL, CL_PANE, &why) < 0, "two windows in one place");
+	CHECK(ce_opening(&d, 11, 13.9f, 1, true, 1.2f, CL_SILL, CL_PANE, &why) >= 0, "no balcony door: %s", why);
 	CHECK(ce_balcony(&d, 9.5f, 14, 12.5f, 16, 1, &why), "no balcony: %s", why);
 	d.items = 1;
 	d.item[0] = (struct cl_item){ .x = 11, .y = 15, .z = 3, .kind = CL_IT_KEY, .key = CL_KEY_BRASS };
@@ -898,6 +898,133 @@ static void check_house(void)
 		cl_world_step(&w, &p, 0.02f);
 	}
 	CHECK(p.z > 2.9f && p.keys & 1u << CL_KEY_BRASS, "the balcony was not reached: z %.2f", p.z);
+}
+
+/* windows of any size: put in, changed, slid along the wall, through the file and into the map */
+static void check_windows(void)
+{
+	static struct cl_design d, e;
+	static struct cl_map w;
+	static char text[1 << 16];
+	char err[160];
+	const char *why = "";
+	ce_meadow(&d);
+	CHECK(ce_house(&d, 110, 110, 120, 120, 2, CL_ST_HOUSE, &why), "no house: %s", why);
+	int i = ce_opening(&d, 110.1f, 115, 1, false, 2.4f, 0.9f, 1.0f, &why);
+	CHECK(i >= 0 && d.room[i].kind == CL_WINDOW, "no window: %s", why);
+	float wide, sill, high;
+	ce_window_size(&d.room[i], &wide, &sill, &high);
+	CHECK(fabsf(wide - 2.4f) < 0.01f && fabsf(sill - 0.9f) < 0.01f && fabsf(high - 1.0f) < 0.01f, "measures %.2f %.2f %.2f", wide, sill, high);
+	CHECK(ce_window_set(&d, i, NAN, NAN, 3.0f, 0.0f, 9.0f, &why), "not changed: %s", why);
+	ce_window_size(&d.room[i], &wide, &sill, &high);
+	CHECK(fabsf(wide - 3.0f) < 0.01f && sill < 0.01f && fabsf(high - CE_WIN_TOP) < 0.01f, "measures %.2f %.2f %.2f", wide, sill, high);
+	CHECK(ce_window_set(&d, i, 110.1f, 200.0f, 1.0f, 0.5f, 0.6f, &why), "not slid: %s", why);
+	float x0, y0, x1, y1;
+	ce_bounds(&d.room[i], &x0, &y0, &x1, &y1);
+	CHECK(y1 <= 119.71f && y1 > 119.0f, "it left its wall: %.2f", y1);
+	int k = ce_opening(&d, 110.1f, 112, 1, false, 1.2f, CL_SILL, CL_PANE, &why);
+	CHECK(k >= 0 && !ce_window_set(&d, k, 110.1f, 119, 1.2f, CL_SILL, CL_PANE, &why),
+	      "two windows in one place");
+	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err), "there and back: %s", err);
+	CHECK(e.room[i].kind == CL_WINDOW && e.room[i].height == d.room[i].height, "it came back changed");
+	cl_map_design(&w, &e, CL_CAT);
+	CHECK(w.s[i].floor_tex == CL_TEX_SILL && w.s[i].kind == CL_PLAIN, "not a window in the map");
+	e.room[i].kind = CL_PLAIN;              /* (as files from before have it) */
+	e.room[i].height = CL_PANE;
+	CHECK(ce_print(&e, text, sizeof text) > 0 && ce_parse(&d, text, err, sizeof err) && d.room[i].kind == CL_WINDOW, "an old window: %s", err);
+}
+
+/* a cellar with one drag, and a whole house taken away again */
+static void check_cellar_tool(void)
+{
+	static struct cl_design d, e;
+	static struct cl_map w;
+	const char *why = "";
+	int room;
+	ce_meadow(&d);
+	int rooms = d.rooms;
+	CHECK(ce_house(&d, 110, 110, 120, 120, 2, CL_ST_HOUSE, &why), "no house: %s", why);
+	ce_roof(&d, 110, 110, 120, 120, 2);
+	CHECK(ce_balcony(&d, 112, 120, 116, 122, 1, &why), "no balcony: %s", why);
+	CHECK(ce_cellar(&d, 112, 112, 114, 114, 0, &why) < 0, "a cellar too small for stairs");
+	int top = ce_cellar(&d, 110.5f, 111, 119.5f, 116, 0, &why);
+	CHECK(top >= 0, "no cellar: %s", why);
+	CHECK(!ce_check(&d, &room), "the cellar level: %s", ce_check(&d, &room));
+	cl_map_design(&w, &d, CL_CAT);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	p.x = 111.0f;                           /* at the foot of the flight */
+	p.y = 111.5f;
+	p.z = -3;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	CHECK(walk(&w, &p, 116.2f, 111.5f, 8) && p.z > -0.1f, "not up out of the cellar: %.2f %.2f %.2f", p.x, p.y, p.z);
+	float x0, y0, x1, y1;
+	CHECK(ce_house_at(&d, 115, 115, &x0, &y0, &x1, &y1) && x0 == 110 && y0 == 110 && x1 == 120 && y1 == 120, "no house found");
+	CHECK(!ce_house_at(&d, 130, 130, &x0, &y0, &x1, &y1), "a house on the meadow");
+	e = d;
+	CHECK(ce_house_delete(&e, 110.1f, 115), "not deleted");
+	CHECK(!ce_house_at(&e, 115, 115, &x0, &y0, &x1, &y1) && !e.roofs, "something of the house is left");
+	for (int i = 0; i < e.rooms; i++) {
+		ce_bounds(&e.room[i], &x0, &y0, &x1, &y1);
+		bool there = x0 < 120 && x1 > 110 && y0 < 122 && y1 > 110;
+		CHECK(!there || e.room[i].floor < -0.5f || e.room[i].style == CL_ST_LAND, "left over: room %d style %d floor %.2f", i, e.room[i].style, e.room[i].floor);
+	}
+	CHECK(ce_room_on(&e, 112, 120.9f, 0) >= 0 && e.room[ce_room_on(&e, 112, 120.9f, 0)].style == CL_ST_LAND, "no land where the balcony was");
+	CHECK(ce_room_on(&e, 115, 115, -1) >= 0, "the cellar went with it");
+	/* out on the meadow: through a hatch */
+	ce_meadow(&d);
+	CHECK(d.rooms == rooms && ce_cellar(&d, 100, 100, 106, 103, 0, &why) >= 0, "no cellar under the meadow: %s", why);
+	CHECK(ce_cellar(&d, 100, 100, 106, 103, 0, &why) < 0, "two cellars in one place");
+	CHECK(ce_cellar(&d, 100, 100, 106, 103, -2, &why) >= 0, "no deeper cellar: %s", why);
+}
+
+/* a house of 25 floors: a window on each, the lift to the top, and the skies of older files */
+static void check_tall(void)
+{
+	static struct cl_design d, e;
+	static struct cl_map w;
+	static char text[1 << 18];
+	char err[160];
+	const char *why = "";
+	int room;
+	ce_meadow(&d);
+	CHECK(ce_house(&d, 110, 110, 120, 120, CE_HOUSE, CL_ST_HOUSE, &why), "no house: %s", why);
+	ce_roof(&d, 110, 110, 120, 120, CE_HOUSE);
+	for (int k = 0; k < CE_HOUSE; k++)
+		CHECK(ce_opening(&d, 110.1f, 115, k, false, 1.2f, CL_SILL, CL_PANE, &why) >= 0, "no window on floor %d: %s", k + 1, why);
+	int lift = ce_inside(&d, 116, 111, 118, 113, 0, CL_LIFT, &why);
+	CHECK(lift >= 0 && fabsf(d.room[lift].top - 72.0f) < 0.01f, "no lift to the top: %s", why);
+	CHECK(!ce_check(&d, &room), "the tall level: %s", ce_check(&d, &room));
+	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err), "there and back: %s", err);
+	cl_map_design(&w, &e, CL_CAT);
+	/* from the yard, west of the house: all the windows are behind the one edge of the wall */
+	int most = 0;
+	for (int i = 0; i < w.n; i++)
+		for (int k = 0; k < w.s[i].n; k++) {
+			int n = 0;
+			while (n < CL_OVER && w.s[i].next[k][n] >= 0)
+				n++;
+			most = n > most ? n : most;
+		}
+	CHECK(most > CE_HOUSE && most < CL_OVER, "%d over one another", most);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	p.x = 117;
+	p.y = 112;
+	p.z = 0;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	CHECK(cl_lift_to(&w, &p, 2) && cl_lift_to(&w, &p, 25), "no floor 25 while the doors shut");
+	for (int i = 0; i < 3000; i++) {
+		cl_world_step(&w, &p, 0.02f);
+		struct cl_input in = { 0 };
+		cl_player_step(&w, &p, &in, 0.02f);
+	}
+	CHECK(fabsf(p.z - 72.0f) < 0.1f, "not at the top: %.2f", p.z);
+	/* a yard of an older file, 24 m high */
+	ce_new(&d);
+	d.room[d.rooms] = (struct cl_room){ .height = 24, .light = 1, .style = CL_ST_GARDEN };
+	ce_rect(&d.room[d.rooms++], 60, 60, 70, 70);
+	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err) && e.room[e.rooms - 1].height == CL_SKY_H, "an old sky stayed low: %s", err);
 }
 
 /* a fight upstairs: a mouse comes up the stairs to the cat and bites; the popgun takes it there */
@@ -947,8 +1074,8 @@ static void check_deep(void)
 	d.start_y = 103;
 	CHECK(ce_house(&d, 110, 110, 120, 120, 5, CL_ST_HOUSE, &why), "no house over a cellar: %s", why);
 	CHECK(ce_house_stairs(&d, 111, 111, 116, 112.5f, -1, &why) == 8, "no stairs out of the cellar: %s", why);
-	CHECK(ce_opening(&d, 110.1f, 115, 4, false, &why) >= 0, "no window on the fifth floor: %s", why);
-	CHECK(ce_opening(&d, 110.1f, 115, -1, false, &why) < 0, "a window under the ground");
+	CHECK(ce_opening(&d, 110.1f, 115, 4, false, 1.2f, CL_SILL, CL_PANE, &why) >= 0, "no window on the fifth floor: %s", why);
+	CHECK(ce_opening(&d, 110.1f, 115, -1, false, 1.2f, CL_SILL, CL_PANE, &why) < 0, "a window under the ground");
 	d.room[d.rooms] = (struct cl_room){ .height = CL_SKY_H, .light = 1, .style = CL_ST_PATH, .kind = CL_EXIT };
 	ce_rect(&d.room[d.rooms++], 130, 110, 132, 112);
 	CHECK(!ce_check(&d, &room), "the deep level: %s (room %d)", ce_check(&d, &room), room);
@@ -1740,6 +1867,9 @@ int main(int argc, char **argv)
 	check_tower();
 	check_village();
 	check_deep();
+	check_windows();
+	check_cellar_tool();
+	check_tall();
 	check_upstairs();
 	test_house_lift();
 	test_water();

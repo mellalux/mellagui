@@ -1258,6 +1258,16 @@ static void paint_icon(const struct canvas *c, int icon, int s, uint32_t ink)
 		L(15, 12, 11, 8, 1.2f);
 		L(15, 12, 11, 16, 1.2f);
 		break;
+	case CL_IC_CELLAR:                                             /* the ground, and steps down under it */
+		L(2, 7, 22, 7, 1.4f);
+		L(5, 7, 5, 12, 1.2f);
+		L(5, 12, 10, 12, 1.2f);
+		L(10, 12, 10, 16, 1.2f);
+		L(10, 16, 15, 16, 1.2f);
+		L(15, 16, 15, 20, 1.2f);
+		L(15, 20, 20, 20, 1.2f);
+		L(20, 7, 20, 20, 1.2f);
+		break;
 	case CL_IC_WALL:                                               /* courses of stones */
 		for (float y = 6.0f; y <= 21.0f; y += 5.0f)
 			L(3, y, 21, y, 1.0f);

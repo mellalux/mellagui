@@ -54,6 +54,7 @@ struct ced {
 	int tab;                        /* which group of tools the card shows */
 	bool flat;                      /* the House tool: no pitched roof */
 	int house_storeys, house_logs;  /* what the House tool builds */
+	float win_w, win_sill, win_h;   /* what the Window tool puts in */
 };
 
 void ced_open(struct ced *e, const char *path);    /* NULL: one's own folder, the first level there (or a new one) */

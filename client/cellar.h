@@ -13,6 +13,7 @@
 #ifndef MELLAGUI_CELLAR_H
 #define MELLAGUI_CELLAR_H
 
+#include <stdint.h>
 #include <stdbool.h>
 
 #define CL_EDGES 48             /* corners of one sector */
@@ -51,7 +52,7 @@ enum cl_tex { CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_DIRT, CL_TEX_PLANK, CL_TEX_BEAM
               CL_TEX_WATER, CL_TEX_OPEN, CL_TEX_ROOF,
               CL_TEX_SILL, CL_TEX_RUG, CL_TEX_OVEN, CL_TEX_SKY, CL_TEX_N };
 
-enum cl_kind { CL_PLAIN, CL_DOOR, CL_LIFT, CL_EXIT };         /* EXIT: whoever steps in has won */
+enum cl_kind { CL_PLAIN, CL_DOOR, CL_LIFT, CL_EXIT, CL_WINDOW };   /* EXIT: whoever steps in has won. WINDOW: in a design only, a map's sector is PLAIN */
 enum cl_key { CL_KEY_NONE, CL_KEY_BRASS, CL_KEY_RED };
 enum cl_move { CL_AT_LOW, CL_RISING, CL_AT_HIGH, CL_FALLING };  /* a closed door is AT_LOW */
 
@@ -115,7 +116,7 @@ struct cl_burst {
 	bool live;
 };
 
-#define CL_OVER 10              /* sectors one over another behind one edge */
+#define CL_OVER 40              /* sectors one over another behind one edge: a window on each of 25 floors, and what is over and under them */
 
 struct cl_sector {
 	float floor, ceil, light;       /* light 0 .. 1 */
@@ -124,7 +125,7 @@ struct cl_sector {
 	float slope, eave_y;            /* a roof: the floor is `floor` along y = eave_y and rises `slope` metres per metre of y */
 	int n;                          /* corners */
 	float x[CL_EDGES], y[CL_EDGES];
-	int next[CL_EDGES][CL_OVER];    /* the sectors beyond the edge from corner i to corner i+1 (one over another: storeys), ended by -1; none: a wall */
+	int16_t next[CL_EDGES][CL_OVER];    /* the sectors beyond the edge from corner i to corner i+1 (one over another: storeys), ended by -1; none: a wall */
 	float turn;                     /* +1 or -1: which side of an edge is outside (from the order of the corners) */
 	float bx0, by0, bx1, by1;       /* the box round its corners: the quick "not here" */
 	int kind;                       /* CL_PLAIN ... */
@@ -245,8 +246,8 @@ enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, 
 #define CL_FENCE_Z 0.7f            /* a fence's height: more than a step, less than the eyes */
 #define CL_WATER_Z (-0.25f)        /* a river's or a lake's surface under the land's */
 #define CL_STOREY 3.0f          /* from one floor of a house to the next */
-#define CL_SKY_H 24.0f          /* the top of the outdoors */
-#define CL_SKY_MIN 13.9f        /* a room that reaches this high has the sky for its ceiling (the first yards were 14 m) */
+#define CL_SKY_H 84.0f          /* the top of the outdoors: over a house of 25 floors and its roof */
+#define CL_SKY_MIN 80.0f        /* a room that reaches this high has the sky for its ceiling */
 
 #define CE_DECOS 200            /* trees and bushes of a level of one's own */
 #define CE_ROOFS 32

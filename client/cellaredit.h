@@ -21,6 +21,13 @@ int ce_exit(struct cl_design *d, float x, float y, int storey, const char **why)
 /* a wall along the longer side of the drag, half a metre thick at most: in a house the floor gives way (what is left there is solid), out of
  * doors a stone wall stands on the land. false with *why */
 bool ce_wall(struct cl_design *d, float x0, float y0, float x1, float y1, int storey, const char **why);
+/* A cellar room on the rectangle, a storey under `storey` (which is at or above the ground: under the ground; else that storey itself), with
+ * stairs up: into the house over it, or out of the meadow through a hatch. The stairs' topmost step, -1 with *why and nothing changed. */
+int ce_cellar(struct cl_design *d, float x0, float y0, float x1, float y1, int storey, const char **why);
+/* the house (at or over the ground) at (x, y): its outside corners. false: none there */
+bool ce_house_at(const struct cl_design *d, float x, float y, float *x0, float *y0, float *x1, float *y1);
+/* The whole house at (x, y) goes, with its balconies, roof and what was in it; the land comes back. A cellar under it stays. false: no house there */
+bool ce_house_delete(struct cl_design *d, float x, float y);
 /* room `i` is a part of an outdoor gate: the whole gate goes and the land comes back */
 bool ce_gate_delete(struct cl_design *d, int i);
 /* room `i` is a path, water or a fence: it becomes plain land again. false: it is none of those. */
@@ -52,8 +59,8 @@ int ce_room_at(const struct cl_design *d, float x, float y);
 /* Storeys, CL_STOREY apart, 0 the ground. A room is on those its height reaches (the outdoors on all). The room at (x, y) on a storey, -1 none;
  * the room for something at height z. */
 #define CE_LOW (-3)             /* three storeys of cellar under the ground */
-#define CE_HIGH 5               /* five floors above it, and the roof */
-#define CE_HOUSE 5              /* floors a house can have */
+#define CE_HIGH 25              /* 25 floors above the ground's, the last one the roof */
+#define CE_HOUSE 25             /* floors a house can have */
 bool ce_on_storey(const struct cl_room *r, int storey);
 int ce_room_on(const struct cl_design *d, float x, float y, int storey);
 int ce_room_z(const struct cl_design *d, float x, float y, float z);
@@ -65,8 +72,18 @@ void ce_roof(struct cl_design *d, float x0, float y0, float x1, float y1, int st
 /* Yard or water (CL_ST_GARDEN, CL_ST_WATER ...) on the rectangle: what of the outdoors was there gives way, so water goes through a yard and a
  * yard over water is a bridge. false: a house or a room is in the way (*why). */
 bool ce_ground(struct cl_design *d, float x0, float y0, float x1, float y1, int style, const char **why);
-/* a window (or a door) in the house wall at (x, y) on a storey: the new room, -1 with *why */
-int ce_opening(struct cl_design *d, float x, float y, int storey, bool door, const char **why);
+/* A window (or a door) in the house wall at (x, y) on a storey: the new room, -1 with *why. A window is `wide` metres, its sill `sill` above the
+ * storey's floor and `high` metres from there (brought within the limits by ce_window_fit); a door has its own size. */
+#define CE_WIN_NARROW 0.5f
+#define CE_WIN_WIDE 6.0f
+#define CE_WIN_LOW 0.5f         /* the lowest pane */
+#define CE_WIN_TOP 2.7f         /* a window ends under the ceiling */
+void ce_window_fit(float *wide, float *sill, float *high);
+int ce_opening(struct cl_design *d, float x, float y, int storey, bool door, float wide, float sill, float high, const char **why);
+/* what window `r` measures */
+void ce_window_size(const struct cl_room *r, float *wide, float *sill, float *high);
+/* give window `i` another size, and slide it along its wall to (x, y) (NAN: it stays). false with *why, nothing changed */
+bool ce_window_set(struct cl_design *d, int i, float x, float y, float wide, float sill, float high, const char **why);
 /* a balcony with its rail on a storey over the yard: under it one still walks */
 bool ce_balcony(struct cl_design *d, float x0, float y0, float x1, float y1, int storey, const char **why);
 /* stairs inside a house from a storey to the next, rising from (ax, ay) towards (bx, by): the number of steps, 0 with *why */

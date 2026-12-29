@@ -13,7 +13,7 @@
 #define STEP_BACK 7.0f          /* m/s */
 #define LIFT_SPEED 0.8f
 #define LIFT_WAIT 0.7f          /* the cat stands on it this long and it goes */
-#define LIFT_DOORS 0.7f         /* a cabin with stops waits this long for its doors to shut */
+#define LIFT_DOORS 1.2f         /* a cabin with stops waits this long for its doors to shut */
 #define LIFT_STAYS 5.0f         /* left alone at the top it comes down */
 
 #define WALK 3.0f               /* metres a second */
@@ -261,7 +261,7 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 					/* (one over or under this very room has the same edge, but lies on this side of it) */
 					float out = s->turn * o->turn * ((s->x[l] - s->x[k]) * (o->x[r] - o->x[q]) + (s->y[l] - s->y[k]) * (o->y[r] - o->y[q]));
 					if ((same || back) && out < 0.0f) {
-						s->next[k][found++] = j;
+						s->next[k][found++] = (int16_t)j;
 						break;
 					}
 				}
@@ -1787,8 +1787,8 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 		int corners = r->n < 0 ? 0 : r->n > CL_ROOM_CORNERS ? CL_ROOM_CORNERS : r->n;
 		sp[i] = (struct spec){ .floor = r->floor, .ceil = (r->kind == CL_LIFT ? r->top : r->floor) + r->height, .light = r->light, .wall = t[0],
 		                       .floor_tex = t[1], .ceil_tex = r->floor + r->height >= CL_SKY_MIN ? CL_TEX_SKY : t[2],
-		                       .kind = r->kind, .key = r->kind == CL_DOOR ? r->key : CL_KEY_NONE, .top = r->top };
-		if (r->kind == CL_PLAIN && cl_is_window(r->height))
+		                       .kind = r->kind == CL_WINDOW ? CL_PLAIN : r->kind, .key = r->kind == CL_DOOR ? r->key : CL_KEY_NONE, .top = r->top };
+		if (r->kind == CL_WINDOW)
 			sp[i].floor_tex = CL_TEX_SILL;
 		for (int k = 0; k < corners; k++) {
 			sp[i].pt[k][0] = r->x[k];
@@ -2951,7 +2951,8 @@ bool cl_lift_to(struct cl_map *m, const struct cl_player *p, int floor)
 {
 	struct cl_sector *s = lift_under(m, p);
 	float z = s ? (float)(floor - 1) * s->stop : 0.0f;
-	if (!s || s->move == CL_RISING || s->move == CL_FALLING || z < s->low - 0.05f || z > s->high + 0.05f || fabsf(z - s->floor) < 0.05f)
+	bool moving = s && (s->move == CL_RISING || s->move == CL_FALLING), shutting = moving && s->timer < 0.0f;      /* (still: another floor may be pressed) */
+	if (!s || (moving && !shutting) || z < s->low - 0.05f || z > s->high + 0.05f || (!shutting && fabsf(z - s->floor) < 0.05f))
 		return false;
 	s->target = z;
 	s->dir = z > s->floor ? 1 : -1;

@@ -122,8 +122,10 @@ rectangular rooms. Item and enemy lines of the level file may end with their hei
 The three cellar levels also end above ground (`surface` in `cellar.c`, added when a level is loaded): the old way out leads up eight steps to a 14 m yard with a shed
 (logs / plaster / brick), a fish and corks or milk, mice, a thrower, a ghost (Cat and up), a rat (Tiger), and a gate that is the way out. The tests climb out (`climb_out`).
 
-Depth and size: the editor's storeys are `CE_LOW` (-3, Cellar 3 at -9 m) .. `CE_HIGH` (5 = the roof), a house has up to `CE_HOUSE` (5) floors and leaves what is under
-the ground alone; stairs from a cellar into a yard are an open hatch. The plan is `CE_FAR` 250 m, the sky 24 m (`CL_SKY_MIN` keeps the 14 m yards of older level files).
+Depth and size: the editor's storeys are `CE_LOW` (-3, Cellar 3 at -9 m) .. `CE_HIGH` (25 = the roof), a house has up to `CE_HOUSE` (25) floors and leaves what is under
+the ground alone; stairs from a cellar into a yard are an open hatch. The plan is `CE_FAR` 250 m, the sky 84 m (`CL_SKY_H`; yards of older level files, 14 or 24 m, are stretched to it when read).
+`CL_OVER` 40 sectors can lie behind one edge (a window on every floor). In a lift, floors over 9 are two digits pressed one after
+another while the doors shut (`check_tall`; the lift's buttons on the screen with more than ten floors were not looked at).
 
 Level 5, The Tall House (`tower` in `cellar.c`): five floors, the cat starts on the top one (`start_z`); a middle wall with one door per floor and the flights by
 turns on its two sides; the gate's brass key lies on the third floor.
@@ -232,3 +234,21 @@ Erase does to a path, water or fence. The card's tools are in three tabs (`k_gro
 
 The Wall tool (`ce_wall`): in a house a strip of floor gives way (solid, `to_walls` takes its ends to the walls; a Door drawn into a gap of it is a doorway);
 out of doors ground of style `CL_ST_WALL` standing at `CL_WALL_Z`, which Erase turns back to land.
+
+## Windows of any size
+
+A window is a room of kind `CL_WINDOW` in a design (a plain sector with `CL_TEX_SILL` in the map). Width 0.5 .. 6 m, sill 0 .. 2.2 m above
+the storey's floor, height 0.5 m up to `CE_WIN_TOP` (2.7 m) less the sill (`ce_window_fit`). `ce_opening` puts one in a house wall,
+`ce_window_set` resizes it or slides it along that wall (false, nothing changed: the wall is too short or something else is there). In the
+editor the Window tool's card has Width / Sill / Height for the next window; a placed or clicked window is chosen and the same rows size
+it (Light, style = the frame's colour, Delete), dragging it slides it. Level files from before (plain rooms 1.5 or 0.85 high) are read as
+windows. Tested: `check_windows` in `tests/cellar_test.c`; in the editor by mouse (headless), the look of other sizes in the game not yet.
+
+## A cellar, and deleting a house
+
+The Cellar tool (Building; `ce_cellar`): a drag of 4.5 x 2 m or more makes a brick room a storey under the ground (on a cellar storey:
+on that storey) with its flight of stairs (`ce_house_stairs`), coming up into a house's floor or through a hatch in the meadow; the
+editor then shows Cellar 1. A house is known by its north and south walls (`ce_house_at`). `ce_house_delete` takes all of it above the
+ground, with balconies and roof; the land comes back, a cellar under it stays (without its stairs). In the editor: Erase on a house's
+floor or wall (a door, window or lift by itself), or "Delete house" on the card of a chosen room of it. A house of which a north or south
+wall piece is gone is not known any more. Tested: `check_cellar_tool`; both by mouse (headless); the dug cellar was not looked at in game.

@@ -1027,6 +1027,107 @@ static void check_tall(void)
 	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err) && e.room[e.rooms - 1].height == CL_SKY_H, "an old sky stayed low: %s", err);
 }
 
+/* rounded corners: a lake's (cut off to land, filled in to water) and a cellar room's, kept in the file, built into the map */
+static void check_round(void)
+{
+	static struct cl_design d, e, b;
+	static struct cl_map w;
+	static char text[1 << 16];
+	char err[160];
+	const char *why = "";
+	int room;
+	ce_meadow(&d);
+	CHECK(ce_ground(&d, 100, 100, 110, 108, CL_ST_WATER, &why) && ce_ground(&d, 110, 100, 114, 104, CL_ST_WATER, &why), "no lake: %s", why);
+	float x, y;
+	CHECK(ce_round_find(&d, 100.2f, 100.1f, 0, 1.0f, &x, &y) && x == 100 && y == 100, "no corner found");
+	CHECK(!ce_round_find(&d, 105, 100, 0, 0.4f, &x, &y), "a corner in the middle of a shore");
+	CHECK(ce_round_set(&d, 100, 100, 0, 3.0f) == 3.0f, "not rounded");
+	CHECK(ce_round_set(&d, 110, 104, 0, 2.0f) == 2.0f, "the inner corner not rounded");
+	CHECK(ce_round_set(&d, 105, 104, 0, 1.0f) < 0, "open water rounded");
+	CHECK(ce_round_set(&d, 100, 108, 0, 8.0f) == 8.0f, "a wide one");
+	b = d;
+	ce_round_apply(&b);
+	int at = ce_room_on(&b, 100.3f, 100.3f, 0);
+	CHECK(at >= 0 && b.room[at].style == CL_ST_LAND, "the cut corner is not land");
+	at = ce_room_on(&b, 102.0f, 102.0f, 0);
+	CHECK(at >= 0 && b.room[at].style == CL_ST_WATER, "the lake lost its water");
+	at = ce_room_on(&b, 110.3f, 104.3f, 0);
+	CHECK(at >= 0 && b.room[at].style == CL_ST_WATER, "the inner corner was not filled");
+	for (int i = 0; i < b.rooms; i++)
+		CHECK(b.room[i].n == 3 || !ce_overlaps(&b, &b.room[i], i), "room %d of the rounded plan", i);
+	CHECK(!ce_check(&d, &room), "the lake level: %s", ce_check(&d, &room));
+	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err) && e.rounds == 3 && e.round[0].radius == 3.0f, "there and back: %s", err);
+	cl_map_design(&w, &e, CL_CAT);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	p.x = 99;
+	p.y = 99;
+	p.z = 0;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	walk(&w, &p, 100.6f, 100.6f, 3);
+	CHECK(w.s[p.sector].floor_tex != CL_TEX_WATER && p.x > 100.2f, "not onto the cut corner: %.2f %.2f", p.x, p.y);
+	CHECK(walk(&w, &p, 104, 104, 4) && w.s[p.sector].floor_tex == CL_TEX_WATER, "not into the lake: %.2f %.2f", p.x, p.y);
+	CHECK(ce_round_set(&d, 100, 100, 0, 0) == 0 && d.rounds == 2, "not sharp again");
+	/* a room under the ground: what is cut off is rock */
+	ce_meadow(&d);
+	d.room[d.rooms] = (struct cl_room){ .floor = -3, .height = 2.5f, .light = 0.7f, .style = CL_ST_BRICK };
+	ce_rect(&d.room[d.rooms++], 100, 100, 108, 106);
+	CHECK(ce_round_set(&d, 100, 100, -1, 2.0f) == 2.0f, "a cellar corner");
+	ce_round_apply(&d);
+	CHECK(ce_room_on(&d, 100.2f, 100.2f, -1) < 0 && ce_room_on(&d, 102, 102, -1) >= 0, "the cellar's corner");
+}
+
+/* a river, a path over it and a lake drawn by hand: in the file, on the map, a bridge to walk */
+static void check_strokes(void)
+{
+	static struct cl_design d, e, b;
+	static struct cl_map w;
+	static char text[1 << 17];
+	char err[160];
+	const char *why = "";
+	int room;
+	ce_meadow(&d);
+	struct cl_stroke river = { .style = CL_ST_WATER, .width = 3 }, path = { .style = CL_ST_ROAD, .width = 2 }, lake = { .style = CL_ST_WATER, .lake = 1 };
+	for (int i = 0; i <= 60; i++)                  /* a winding river right across */
+		ce_stroke_point(&river, 96 + (float)i, 115 + 4.0f * sinf((float)i * 0.15f));
+	CHECK(river.n > 20 && river.n <= CE_POINTS, "%d points", river.n);
+	ce_stroke_point(&path, 125.3f, 131);
+	ce_stroke_point(&path, 127, 115);
+	ce_stroke_point(&path, 124.6f, 100);
+	for (int i = 0; i < 16; i++)
+		ce_stroke_point(&lake, 142 + 8.0f * cosf((float)i * 0.3927f), 138 + 6.0f * sinf((float)i * 0.3927f));
+	CHECK(ce_stroke_add(&d, &river, &why) && ce_stroke_add(&d, &path, &why) && ce_stroke_add(&d, &lake, &why), "not drawn: %s", why);
+	CHECK(ce_stroke_at(&d, 142, 138) == 2 && ce_stroke_at(&d, 100, 150) < 0, "which line");
+	b = d;
+	CHECK(ce_stroke_apply(&b), "no room for them");
+	int at = ce_room_on(&b, 142.3f, 138.2f, 0);
+	CHECK(at >= 0 && b.room[at].style == CL_ST_WATER, "no lake");
+	at = ce_room_on(&b, 110.2f, 115 + 4.0f * sinf(14.0f * 0.15f), 0);
+	CHECK(at >= 0 && b.room[at].style == CL_ST_WATER, "no river");
+	for (float y = 130; y > 101; y -= 0.37f) {
+		at = ce_room_on(&b, 125.4f, y, 0);
+		CHECK(at >= 0 && b.room[at].style != CL_ST_WATER, "water across the path at %.1f", y);
+	}
+	CHECK(!ce_check(&d, &room), "the drawn level: %s (room %d)", ce_check(&d, &room), room);
+	CHECK(ce_print(&d, text, sizeof text) > 0 && ce_parse(&e, text, err, sizeof err) && e.strokes == 3 && e.stroke[0].n == river.n, "there and back: %s", err);
+	cl_map_design(&w, &e, CL_CAT);
+	for (int i = 0; i < w.n; i++)
+		CHECK(w.s[i].n < CL_EDGES, "sector %d is full of corners", i);
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	p.x = 125.3f;
+	p.y = 130;
+	p.z = 0;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	CHECK(walk(&w, &p, 127, 115, 10) && walk(&w, &p, 124.8f, 101, 10), "not over the bridge: %.2f %.2f", p.x, p.y);
+	p.x = 110;
+	p.y = 130;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	CHECK(walk(&w, &p, 110, 100, 12) && p.health == CL_HEALTH, "not waded through the river: %.2f %.2f", p.x, p.y);
+	ce_stroke_delete(&e, 0);
+	CHECK(e.strokes == 2 && e.stroke[1].lake, "not erased");
+}
+
 /* a fight upstairs: a mouse comes up the stairs to the cat and bites; the popgun takes it there */
 static void check_upstairs(void)
 {
@@ -1218,7 +1319,12 @@ static void check_village(void)
 	TO(29, 23);
 	TO(42, 23);
 	TO(34.5f, 23);
-	CHECK(!walk(&w, &p, 34.5f, 30, 5) && p.y < 24.1f, "into the river: %.2f %.2f", p.x, p.y);
+	CHECK(walk(&w, &p, 34.5f, 25, 5), "not into the river: %.2f %.2f", p.x, p.y);
+	int health = p.health;
+	for (int i = 0; i < 125; i++)
+		cl_world_step(&w, &p, 0.02f);
+	CHECK(p.health == health - 2 * CL_WATER_HARM, "two seconds and a half in the water took %d", health - p.health);
+	CHECK(walk(&w, &p, 34.5f, 23, 5), "not out of the river again: %.2f %.2f %.2f", p.x, p.y, p.z);
 	TO(56, 23);
 	walk(&w, &p, 59, 23, 5);
 	cl_world_step(&w, &p, 0.02f);
@@ -1739,9 +1845,8 @@ static void test_water(void)
 	CHECK(w && strstr(w, "touches no floor") && room >= 0 && d.room[room].kind == CL_EXIT, "water check 12");
 	CHECK(ce_ground(&d, 112, 100, 114, 106, CL_ST_GARDEN, &why), "water check 13");
 	CHECK(!ce_check(&d, &room), "water check 14");
-	CHECK(ce_ground(&d, 106, 100, 108, 106, CL_ST_WATER, &why), "water check 15");       /* a river across: no way over */
-	w = ce_check(&d, &room);
-	CHECK(w && strstr(w, "water"), "water check 17");
+	CHECK(ce_ground(&d, 106, 100, 108, 106, CL_ST_WATER, &why), "water check 15");       /* a river across: waded */
+	CHECK(!ce_check(&d, &room), "water check 17");
 	CHECK(ce_ground(&d, 106, 102, 108, 104, CL_ST_GARDEN, &why), "water check 18");      /* the bridge */
 	CHECK(!ce_check(&d, &room), "water check 19");
 	static char text[65536];
@@ -1870,6 +1975,8 @@ int main(int argc, char **argv)
 	check_windows();
 	check_cellar_tool();
 	check_tall();
+	check_round();
+	check_strokes();
 	check_upstairs();
 	test_house_lift();
 	test_water();

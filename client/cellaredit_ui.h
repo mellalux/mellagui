@@ -53,6 +53,14 @@ struct ced {
 	int storey;                     /* the one being drawn, 0 the ground */
 	int tab;                        /* which group of tools the card shows */
 	bool flat;                      /* the House tool: no pitched roof */
+	struct cl_stroke line;          /* the one being drawn by hand */
+	int water_mode, path_mode;      /* 0 by hand, 1 (water) a lake's shore; the last one: a rectangle */
+	float river_w, path_w;
+	struct cl_design checked;       /* the status line's verdict, and of which design */
+	const char *wrong;
+	bool judged;
+	bool rounding;                  /* a corner is chosen, to be rounded: where */
+	float round_x, round_y;
 	int house_storeys, house_logs;  /* what the House tool builds */
 	float win_w, win_sill, win_h;   /* what the Window tool puts in */
 };

@@ -28,6 +28,32 @@ int ce_cellar(struct cl_design *d, float x0, float y0, float x1, float y1, int s
 bool ce_house_at(const struct cl_design *d, float x, float y, float *x0, float *y0, float *x1, float *y1);
 /* The whole house at (x, y) goes, with its balconies, roof and what was in it; the land comes back. A cellar under it stays. false: no house there */
 bool ce_house_delete(struct cl_design *d, float x, float y);
+/* Rounded corners: of water, paths and rooms of their own (not of a house). The radius stays with the spot on the plan, whatever the rooms there
+ * are cut into; a spot that is no corner any more is passed over. */
+#define CE_RADIUS_MAX 8.0f
+#define CE_ARC 6                /* the straight pieces of an arc */
+struct ce_round_shape {
+	float x, y, radius;             /* the corner, and as round as it can be (not more than asked) */
+	float ax[CE_ARC + 1], ay[CE_ARC + 1], cx, cy;           /* the arc, and its centre */
+	int inner, outer;               /* the room inside the bend, and the one that gets what is cut off; -1 rock */
+};
+bool ce_round_shape(const struct cl_design *d, float x, float y, int storey, float radius, struct ce_round_shape *s);
+/* the corner that can be rounded nearest (x, y), within `reach`: false none */
+bool ce_round_find(const struct cl_design *d, float x, float y, int storey, float reach, float *cx, float *cy);
+float ce_round_radius(const struct cl_design *d, float x, float y, int storey);        /* 0: sharp */
+/* the radius the corner got (0: sharp again), -1 it cannot be rounded */
+float ce_round_set(struct cl_design *d, float x, float y, int storey, float radius);
+void ce_round_apply(struct cl_design *d);       /* the rooms as they are built: the corners cut into them */
+/* Drawn by hand: rivers, lakes and paths, kept as their points and cut into the ground when the level is built. A path goes over water (a
+ * bridge); neither goes into a house, a fence or a wall. */
+#define CE_WIDTH_MIN 1.5f
+#define CE_WIDTH_MAX 12.0f
+/* one more point of a line being drawn: kept if a metre from the last one; when full every other point goes */
+void ce_stroke_point(struct cl_stroke *s, float x, float y);
+bool ce_stroke_add(struct cl_design *d, const struct cl_stroke *s, const char **why);
+int ce_stroke_at(const struct cl_design *d, float x, float y);    /* -1 none */
+void ce_stroke_delete(struct cl_design *d, int i);
+bool ce_stroke_apply(struct cl_design *d);      /* false: more rooms than a level has */
 /* room `i` is a part of an outdoor gate: the whole gate goes and the land comes back */
 bool ce_gate_delete(struct cl_design *d, int i);
 /* room `i` is a path, water or a fence: it becomes plain land again. false: it is none of those. */

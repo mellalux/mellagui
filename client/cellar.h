@@ -40,6 +40,7 @@ enum cl_skill { CL_KITTEN, CL_CAT, CL_TIGER, CL_SKILLS };     /* how hard: what 
 #define CL_STEP 0.4f            /* the highest step walked up */
 #define CL_SILL 0.5f            /* a window: under the cat's eye, and lower than the cat is tall, so that it looks out and does not get out */
 #define CL_PANE 1.5f
+#define CL_WATER_HARM 10        /* what of the cat's life every second in the water takes */
 #define CL_LEAF_THICK 0.1f      /* the leaf of a swinging door */
 /* (0.85: the lower windows of level files made before) */
 #define cl_is_window(h) (((h) > CL_PANE - 0.01f && (h) < CL_PANE + 0.01f) || ((h) > 0.84f && (h) < 0.86f))
@@ -203,6 +204,7 @@ struct cl_player {
 	int health;                     /* 0: down */
 	float reload;                   /* seconds until the gun takes the next cork */
 	float hurt;                     /* seconds the red of a bite is still shown */
+	float wet;                      /* seconds in the water not yet taken from its life */
 	int weapon;                     /* CL_W_*, in the paws */
 	unsigned owned;                 /* bit CL_W_* */
 	int corks, bottles;
@@ -255,6 +257,18 @@ struct cl_roof_at {                                     /* a house's pitched roo
 	float x0, y0, x1, y1, eave;
 };
 
+#define CE_ROUNDS 64            /* rounded corners of a design */
+struct cl_round_at { float x, y; int storey; float radius; };
+#define CE_STROKES 32           /* rivers, lakes and paths drawn by hand */
+#define CE_POINTS 64
+struct cl_stroke {
+	int style;                      /* CL_ST_WATER or CL_ST_ROAD */
+	int lake;                       /* the points are its shore, all inside is filled; else a line `width` wide */
+	float width;
+	int n;
+	float x[CE_POINTS], y[CE_POINTS];
+};
+
 struct cl_design {
 	char name[CL_NAME];             /* "" none */
 	int rooms;
@@ -267,6 +281,10 @@ struct cl_design {
 	struct cl_deco deco[CE_DECOS];
 	int roofs;
 	struct cl_roof_at roof[CE_ROOFS];
+	int rounds;
+	struct cl_round_at round[CE_ROUNDS];
+	int strokes;
+	struct cl_stroke stroke[CE_STROKES];
 	float start_x, start_y, start_yaw;
 };
 

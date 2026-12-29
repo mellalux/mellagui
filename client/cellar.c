@@ -1,5 +1,6 @@
 /* cellar.c - see cellar.h. */
 #include "cellar.h"
+#include "cellaredit.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -1765,6 +1766,13 @@ static void cabin_make(struct spec *sp, int *n, int at, const struct cl_design *
 
 void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 {
+	struct cl_design *round = d->rounds || d->strokes ? malloc(sizeof *round) : NULL;
+	if (round) {
+		*round = *d;
+		ce_round_apply(round);
+		ce_stroke_apply(round);
+		d = round;
+	}
 	static const int style[CL_ST_N][3] = {          /* wall, floor, ceiling */
 		[CL_ST_BRICK] = { CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_BEAM }, [CL_ST_STONE] = { CL_TEX_STONE, CL_TEX_PLANK, CL_TEX_BEAM },
 		[CL_ST_RACKS] = { CL_TEX_RACK, CL_TEX_STONE, CL_TEX_BRICK }, [CL_ST_COAL] = { CL_TEX_BRICK, CL_TEX_COAL, CL_TEX_BEAM },
@@ -1825,6 +1833,7 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 	for (int i = 0; i < d->decos && i < CE_DECOS; i++)
 		m->deco[m->decos++] = d->deco[i];
 	map_fill(m, d->item, d->items, d->foe, d->foes);
+	free(round);
 }
 
 const struct cl_map *cl_map_cellar(void)
@@ -1883,14 +1892,15 @@ static void nearest(const struct cl_sector *s, int k, float x, float y, float *n
 /* who walks: the cat, or a mouse */
 struct body {
 	float r, h, step;
+	bool swims;                     /* goes into water: the cat only, and pays for it */
 };
 
-static const struct body k_cat = { CL_RADIUS, CL_HEIGHT, CL_STEP };
+static const struct body k_cat = { CL_RADIUS, CL_HEIGHT, CL_STEP, true };
 
 static struct body foe_body(const struct cl_foe *o)
 {
 	const struct cl_foe_kind *k = &cl_foe_kinds[o->type];
-	return (struct body){ k->r, k->h, k->step };
+	return (struct body){ k->r, k->h, k->step, false };
 }
 
 /* Can one whose feet are at z go from a through the edge into b? (b < 0: a wall) */
@@ -1900,8 +1910,8 @@ static bool passable(const struct cl_map *m, int a, int b, float z, const struct
 		return false;
 	const struct cl_sector *s = &m->s[a], *o = &m->s[b];
 	float lo = fmaxf(s->floor, o->floor), hi = fminf(s->ceil, o->ceil);
-	if (o->floor_tex == CL_TEX_WATER && s->floor_tex != CL_TEX_WATER)
-		return false;                   /* (nobody here swims) */
+	if (o->floor_tex == CL_TEX_WATER && s->floor_tex != CL_TEX_WATER && !w->swims)
+		return false;
 	if (o->floor_tex == CL_TEX_SILL)
 		return false;                   /* (nor climbs through a window) */
 	return o->floor <= z + w->step && hi - lo >= w->h && hi - fmaxf(z, o->floor) >= w->h - 1e-3f;
@@ -2859,6 +2869,16 @@ unsigned cl_world_step(struct cl_map *m, struct cl_player *p, float dt)
 	p->reload = fmaxf(0.0f, p->reload - dt);
 	p->charge = fminf(CL_CHARGE_MAX, p->charge + CL_CHARGE_RATE * dt);
 	p->hurt = fmaxf(0.0f, p->hurt - dt);
+	/* paws in the water: a tenth of its life each second, however the second is made up */
+	if (p->health > 0 && m->s[p->sector].floor_tex == CL_TEX_WATER && p->z < m->s[p->sector].floor + 0.1f) {
+		p->wet += dt;
+		while (p->wet >= 1.0f && p->health > 0) {
+			p->wet -= 1.0f;
+			p->health = p->health > CL_WATER_HARM ? p->health - CL_WATER_HARM : 0;
+			p->hurt = 0.35f;
+			ev |= CL_EV_BITTEN | (p->health ? 0 : CL_EV_DOWN);
+		}
+	}
 	for (int i = 0; i < CL_BURSTS; i++)
 		if (m->burst[i].live && (m->burst[i].age += dt) > 0.35f)
 			m->burst[i].live = false;

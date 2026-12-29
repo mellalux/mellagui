@@ -132,7 +132,7 @@ turns on its two sides; the gate's brass key lies on the third floor.
 Each floor is a hall and four rooms with furniture (`furnish`, `room_of`): blocks cut out of the room's rectangle, their sides in `cl_sector.skin`.
 
 Level 6, The Village (`village` in `cellar.c`): open land (`CL_TEX_OPEN`: no wall, the ground goes on to the drawn forest and mountains), a river with a bridge and a
-lake (`CL_TEX_WATER`, nobody swims), a barn, a two floor house and a mill. A building's door (`CL_KEY_CLEAR + g`) opens when the enemies of the group before are
+lake (`CL_TEX_WATER`: the cat wades and loses `CL_WATER_HARM` of its life every full second in it, added up over visits; enemies and helpers stay out), a barn, a two floor house and a mill. A building's door (`CL_KEY_CLEAR + g`) opens when the enemies of the group before are
 gone (`cl_left`), and the way out counts only when none of any group is left.
 
 Now four levels: 1 The Cellar (the three cellars in a row, `shifted`, then up into a house; `cl_map.parts` - on the way into the next one the keys are dropped and
@@ -216,8 +216,8 @@ floor is a cabin (`cabin_lift`, `cabin_make`): walls round it, a door on each fl
 
 ### Water in the editor
 
-The Water tool draws a river or a lake: a room of style `CL_ST_WATER`, its floor at `CL_WATER_Z` (-0.25, so it does not show on the cellar storey below), nobody
-goes in (`passable`, and `ce_check` the same). `ce_ground` puts both Yard and Water: what of the outdoors is under the rectangle gives way, so water runs through
+The Water tool draws a river or a lake: a room of style `CL_ST_WATER`, its floor at `CL_WATER_Z` (-0.25, so it does not show on the cellar storey below), only the
+cat goes in (`passable`; `ce_check` lets the way lead through it) and it costs it `CL_WATER_HARM` a second. `ce_ground` puts both Yard and Water: what of the outdoors is under the rectangle gives way, so water runs through
 a yard and a yard drawn across water is a bridge. The Style button skips Water (a flat floor is not water). `ce_check` says when the Exit touches no floor and
 selects it. Inside a house `to_walls` takes an edge drawn within half a metre of a wall to the wall (the inside is 0.3 off
 the grid). A wall without a door inside a house has no tool: draw a thin Room across and take it away with Erase.
@@ -252,3 +252,15 @@ editor then shows Cellar 1. A house is known by its north and south walls (`ce_h
 ground, with balconies and roof; the land comes back, a cellar under it stays (without its stairs). In the editor: Erase on a house's
 floor or wall (a door, window or lift by itself), or "Delete house" on the card of a chosen room of it. A house of which a north or south
 wall piece is gone is not known any more. Tested: `check_cellar_tool`; both by mouse (headless); the dug cellar was not looked at in game.
+
+## Rounded corners and lines drawn by hand
+
+Rounded corners (`d->round[]`: a spot, a storey, a radius; `ce_round_shape`, `ce_round_apply`): of water, paths and rooms that are not a
+house's. In the editor, Select and click a corner: the card has Radius (steps of 0.5 m, 0 = sharp). The convex and the concave kind both
+work; what is cut off becomes what is outside the bend (rock round a cellar room).
+
+Lines drawn by hand (`d->stroke[]`: points a metre apart, a width, or a lake's shore): rivers, lakes, paths. The Water and Path cards have
+the mode (by hand / lake / rectangle) and Width. `ce_stroke_apply` cuts them into the open ground on a 1 m grid with slanted pieces; a
+path goes over water; houses, fences and walls are left. Land is tiled at 8 m round them (`CL_EDGES`). Erase on one removes it. Both are
+applied by `cl_map_design` and by the second pass of `ce_check` (a few hundred ms with long rivers, so the editor's status line is
+cached). Tested: `check_round`, `check_strokes`; by mouse headless, and one picture from inside.

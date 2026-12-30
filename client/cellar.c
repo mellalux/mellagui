@@ -738,7 +738,8 @@ static int specs(const struct cl_design *d, struct spec *sp, struct cl_deco *pro
 		const struct cl_roof_at *r = &d->roof[k];
 		const float house[4] = { r->x0, r->y0, r->x1, r->y1 };
 		/* (the deeper the house, the higher its ridge: a low one does not show from the ground) */
-		g_rise = fminf(4.5f, fmaxf(ROOF_RISE, (r->y1 - r->y0) * 0.4f));
+		float deep = r->y1 - r->y0;
+		g_rise = deep < 3.0f ? deep * 0.6f : fminf(4.5f, fmaxf(ROOF_RISE, deep * 0.4f));         /* (a shed's is not a spire) */
 		for (int i = 0, rooms = n; i < rooms && i < d->rooms; i++) {
 			struct spec s = sp[i];
 			float x0, y0, x1, y1;

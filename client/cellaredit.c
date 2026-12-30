@@ -600,11 +600,12 @@ static bool cut(struct cl_design *d, float x0, float y0, float x1, float y1, flo
 }
 
 #define WALL 0.3f
+#define HOUSE_MIN 1.5f                  /* each way; what is that small is still a house to `ce_house_at` */
 
 bool ce_house(struct cl_design *d, float x0, float y0, float x1, float y1, int storeys, int style, const char **why)
 {
-	if (x1 - x0 < 3.0f || y1 - y0 < 3.0f) {
-		*why = "A house is at least 3 m each way.";
+	if (x1 - x0 < HOUSE_MIN - 0.01f || y1 - y0 < HOUSE_MIN - 0.01f) {
+		*why = "A house is at least 1.5 m each way.";
 		return false;
 	}
 	struct cl_design *was = malloc(sizeof *was);
@@ -627,7 +628,10 @@ bool ce_house(struct cl_design *d, float x0, float y0, float x1, float y1, int s
 		if (ok)
 			clear_decos(d, x0, y0, x1, y1);
 		float mid = roundf((x0 + x1)) * 0.5f;
-		ok = ok && put(d, mid - 0.75f, y1 - WALL, mid + 0.75f, y1, 0.0f, 2.2f, 0.9f, style);
+		float half = fminf(0.75f, (x1 - x0) * 0.5f - WALL);       /* (a narrow house: as wide as it is inside) */
+		if (half < 0.75f)
+			mid = roundf((x0 + x1) * 10.0f) * 0.05f;
+		ok = ok && put(d, mid - half, y1 - WALL, mid + half, y1, 0.0f, 2.2f, 0.9f, style);
 		if (ok)
 			d->room[d->rooms - 1].kind = CL_DOOR;
 		if (!ok) {
@@ -1195,7 +1199,7 @@ static bool wall_strip(const struct cl_room *r)
 {
 	float over = (r->floor + 0.1f) / CL_STOREY;
 	return is_rect(r) && r->kind == CL_PLAIN && r->floor > 1.0f && fabsf(over - roundf(over)) < 0.01f && ceiling_of(r) >= CL_SKY_MIN &&
-	       fabsf(r->y[2] - r->y[0] - WALL) < 0.01f && r->x[1] - r->x[0] >= 3.0f - 0.01f && !outdoors(r);
+	       fabsf(r->y[2] - r->y[0] - WALL) < 0.01f && r->x[1] - r->x[0] >= HOUSE_MIN - 0.01f && !outdoors(r);
 }
 
 bool ce_house_at(const struct cl_design *d, float x, float y, float *x0, float *y0, float *x1, float *y1)
@@ -1208,7 +1212,7 @@ bool ce_house_at(const struct cl_design *d, float x, float y, float *x0, float *
 		for (int k = 0; k < d->rooms; k++) {
 			const struct cl_room *o = &d->room[k];
 			if (k != i && wall_strip(o) && fabsf(o->x[0] - n->x[0]) < 0.01f && fabsf(o->x[1] - n->x[1]) < 0.01f && fabsf(o->floor - n->floor) < 0.01f &&
-			    o->y[2] >= n->y[0] + 3.0f - 0.01f && (!s || o->y[2] < s->y[2]))
+			    o->y[2] >= n->y[0] + HOUSE_MIN - 0.01f && (!s || o->y[2] < s->y[2]))
 				s = o;
 		}
 		if (s && y <= s->y[2]) {

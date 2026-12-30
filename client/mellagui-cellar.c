@@ -562,6 +562,8 @@ static void editor_leave(struct app *a)
 	a->win.redraw = true;
 }
 
+static void help_open(struct app *a, bool on);
+
 static void editor_did(struct app *a, enum ced_result r)
 {
 	if (r == CED_PLAY) {
@@ -571,6 +573,8 @@ static void editor_did(struct app *a, enum ced_result r)
 		play(a);
 	} else if (r == CED_BACK) {
 		editor_leave(a);
+	} else if (r == CED_HELP) {
+		help_open(a, true);
 	}
 	a->win.redraw = true;
 }
@@ -1277,6 +1281,7 @@ static void paint(struct wlwin *w)
 	struct app *a = w->data;
 	int rw = a->fix_w, rh = a->fix_h;
 	if (a->editing) {
+		a->ed.covered = a->help_on;
 		ced_paint(&a->ed, w);
 		if (a->help_on)
 			paint_help(a);

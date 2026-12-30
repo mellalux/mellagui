@@ -17,7 +17,7 @@ static const char *const EH_START[] = {
 	"# Levels",
 	"|New|A new level.",
 	"|Prev  Next|Go through your levels.",
-	"|Name...|Gives the level a name. Enter keeps it.",
+	"|Name|Gives the level a name. Enter keeps it.",
 	"|Delete|Deletes the level for good; press it twice.",
 	"A level is saved by itself on Play, on Back, when you take another one and when you quit. Save and Ctrl+S save it at once.",
 };
@@ -61,7 +61,7 @@ static const char *const EH_SELECT[] = {
 };
 static const char *const EH_HOUSE[] = {
 	"# A house",
-	"Building, House: drag it on the grass, at least 3 m each way. It comes with a door on its south side.",
+	"Building, House: drag it on the grass, at least 1.5 m each way. It comes with a door on its south side.",
 	"|- +  -5 +5|How many floors, up to 25.",
 	"|Plaster  Logs|What the walls are made of.",
 	"|Pitched  Flat|The roof.",
@@ -119,7 +119,7 @@ static const char *const EH_KEYS[] = {
 	"|Enter|Play the level.",
 	"|Esc|Save and go back to the game.",
 	"|F4|The same.",
-	"|F1|This help.",
+	"|F1|This help. The ? Help button on the Tools card too.",
 	"|Ctrl+S|Save.",
 	"|Ctrl+Z|Undo. With Shift: redo.",
 	"|Ctrl+Y|Redo.",

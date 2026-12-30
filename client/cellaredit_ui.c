@@ -29,7 +29,7 @@
 
 enum { T_SELECT, T_ROOM, T_DOOR, T_LIFT, T_STAIRS, T_THING, T_ENEMY, T_START, T_ERASE, T_YARD, T_HOUSE, T_WINDOW, T_BALCONY, T_WATER, T_ROAD, T_FENCE, T_PINE, T_TREE, T_BUSH, T_EXIT, T_WALL, T_CELLAR, T_FURN, T_SITE, T_BRIDGE, T_N };
 enum { B_TOOL = 1, B_NEW, B_PREV, B_NEXT, B_SAVE, B_UNDO, B_PLAY, B_BACK, B_FLOOR, B_HEIGHT, B_TOP, B_LIGHT, B_STYLE, B_KIND, B_KEY, B_DELETE, B_THING,
-       B_FOE, B_FROM, B_REDO, B_NAME, B_REMOVE, B_ZOOM, B_STOREY, B_HSTOREYS, B_HSTYLE, B_HOW, B_TAB, B_HROOF, B_WWIDE, B_WSILL, B_WHIGH, B_DELHOUSE, B_RADIUS, B_MODE, B_WIDTH, B_PIECE, B_SITEDEL, B_GROUP, B_MAT };
+       B_FOE, B_FROM, B_REDO, B_NAME, B_REMOVE, B_ZOOM, B_STOREY, B_HSTOREYS, B_HSTYLE, B_HOW, B_TAB, B_HROOF, B_WWIDE, B_WSILL, B_WHIGH, B_DELHOUSE, B_RADIUS, B_MODE, B_WIDTH, B_PIECE, B_SITEDEL, B_GROUP, B_MAT, B_HELP };
 enum { D_NONE, D_NEW, D_MOVE, D_EDGE, D_CORNER, D_PAN, D_ITEM, D_FOE, D_PLANT, D_WINDOW, D_STROKE, D_PIECE, D_BRIDGE, D_TURN, D_HOUSE };
 
 static const char *const k_tools[T_N] = { "Select", "Room", "Door", "Lift", "Stairs", "Thing", "Enemy", "Start", "Erase", "Land", "House", "Window", "Balcony", "Water", "Path", "Fence", "Pine", "Tree", "Bush", "Exit", "Wall", "Cellar", "Furnish", "Clean", "Bridge" };
@@ -1028,9 +1028,10 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 		return y - y0;
 	}
 	if (draw) {
-		button(e, w, x, y, bw / 2, B_NAME, 0, "Name...", CL_IC_NAME, e->naming);
+		button(e, w, x, y, bw / 3, B_NAME, 0, "Name", CL_IC_NAME, e->naming);
 		if (e->number >= 0)
-			button(e, w, x + bw / 2, y, bw / 2, B_REMOVE, 0, e->sure ? "Really?" : "Delete", CL_IC_DELETE, e->sure);
+			button(e, w, x + bw / 3, y, bw / 3, B_REMOVE, 0, e->sure ? "Really?" : "Delete", CL_IC_DELETE, e->sure);
+		button(e, w, x + bw - bw / 3, y, bw / 3, B_HELP, 0, "? Help", -1, false);
 	}
 	y += ROW_H + 6;
 	for (int i = 0; draw && i < N_HELP; i++)
@@ -1156,7 +1157,7 @@ void ced_paint(struct ced *e, struct wlwin *w)
 		snprintf(t, sizeof t, "%s%s: %s%s", name, e->dirty ? " *" : "", e->msg[0] ? e->msg : wrong ? wrong : "Ready to play.", e->hidden ? "  (Tab: tools)" : "");
 		wlwin_text(w, 6, w->bh - STATUS_H + (STATUS_H - LM_FONT_H) / 2, t, 1, wrong && !e->msg[0] ? 0xffb060u : 0xd8d0c0u, w->bw - 12);
 	}
-	if (!e->hidden)
+	if (!e->hidden && !e->covered)          /* (the help's card and this one would be one card window, jumping to and fro) */
 		paint_card(e, w);
 }
 
@@ -1205,6 +1206,8 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 	if (e->naming && id != B_NAME)
 		e->naming = false;
 	switch (id) {
+	case B_HELP:
+		return CED_HELP;
 	case B_TOOL:
 		e->tool = value;
 		e->rounding = false;

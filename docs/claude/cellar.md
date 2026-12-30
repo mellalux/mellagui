@@ -335,5 +335,8 @@ Select, a click in a house: two yellow handles over its north side. The round ar
 
 ## The editor's help
 
+The Tools card has a "? Help" button (`CED_HELP`). While the help is up the Tools card is not drawn (`ced.covered`): both would use the one card
+window, which then jumped between them every frame.
+
 F1 or "?" in the editor opens pages of its own (`client/cellaredithelp.h`, `wlhelp.h`, `a->ed_help`); in the game they open the game's. A feature of the
 editor needs its line in those pages.

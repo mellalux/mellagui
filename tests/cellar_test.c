@@ -893,6 +893,19 @@ static void check_storeys(void)
 	cl_render(&m, &c, px, 320, 200, 320, 2);
 }
 
+/* the smallest house is still one: found and taken down */
+static void check_shed(void)
+{
+	static struct cl_design d;
+	const char *why = NULL;
+	float x0, y0, x1, y1;
+	ce_meadow(&d);
+	CHECK(ce_house(&d, 100, 100, 101.5f, 101.5f, 2, CL_ST_HOUSE, &why), "no shed: %s", why);
+	ce_roof(&d, 100, 100, 101.5f, 101.5f, 2);
+	CHECK(ce_house_at(&d, 100.75f, 100.75f, &x0, &y0, &x1, &y1) && x1 - x0 < 1.6f, "the shed is not found");
+	CHECK(ce_house_delete(&d, 100.75f, 100.75f) && !d.roofs && !ce_house_at(&d, 100.75f, 100.75f, &x0, &y0, &x1, &y1), "the shed stays");
+}
+
 /* the editor's house: a yard, a house of two storeys on it, stairs, a window, a balcony - kept in a file and walked */
 static void check_furnish(void)
 {
@@ -2264,6 +2277,7 @@ int main(int argc, char **argv)
 	}
 	check_storeys();
 	check_furnish();
+	check_shed();
 	check_house();
 	check_yard();
 	check_auto();

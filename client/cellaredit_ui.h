@@ -14,7 +14,7 @@
 #define CED_UNDO 40
 #define CED_BUTTONS 64
 
-enum ced_result { CED_STAY, CED_PLAY, CED_BACK };
+enum ced_result { CED_STAY, CED_PLAY, CED_BACK, CED_HELP };
 
 struct ced_button {
 	int x, y, w, h, id, value;
@@ -50,6 +50,7 @@ struct ced {
 	struct ced_button button[CED_BUTTONS];
 	int buttons, hover;
 	bool hidden;                    /* Tab: the tools card is put away */
+	bool covered;                   /* another card (the help) is up: the program sets it, the tools card is not drawn */
 	int card_x, card_y, card_w, card_h;     /* where the card is drawn (with card windows the compositor carries it from there) */
 	bool moving;                    /* the card is carried (where there are no card windows) */
 	double grab_x, grab_y;

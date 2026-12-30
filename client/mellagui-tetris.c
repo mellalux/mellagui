@@ -42,6 +42,7 @@
 #include "wlrail.h"
 #include "wlwin.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 /* ================================================================ the rules (no display needed) ================================================================ */
 
@@ -637,21 +638,21 @@ static void events(struct app *a)
     if (ev & EV_CLEAR) {
         a->clear_at = now_ms() + CLEAR_MS;
         if (g->last_clear == 4)
-            say(a, "Tetris!  +%d", g->last_gain);
+            say(a, tr("Tetris!  +%d"), g->last_gain);
         else if (g->combo > 0)
-            say(a, "%d lines  combo x%d  +%d", g->last_clear, g->combo + 1, g->last_gain);
+            say(a, tr("%d lines  combo x%d  +%d"), g->last_clear, g->combo + 1, g->last_gain);
         else
-            say(a, "%d line%s  +%d", g->last_clear, g->last_clear == 1 ? "" : "s", g->last_gain);
+            say(a, trn("%d line  +%d", "%d lines  +%d", g->last_clear), g->last_clear, g->last_gain);
     }
     if (ev & EV_LEVEL)
-        say(a, "Level %d", g->level);
+        say(a, tr("Level %d"), g->level);
     if (ev & EV_OVER) {
         bool best = bank(a);
         a->prompt = P_OVER;
         a->pc_hover = a->pc_down = -1;
         keys_release(a);
         if (best)
-            say(a, "A new best score!");
+            say(a, tr("A new best score!"));
         sound(a, "no");
         return;
     }
@@ -776,7 +777,7 @@ static void paint_board(struct app *a, const struct lay *L)
     for (int y = 1; y < VIS; y++)
         wlwin_fill(w, bx, by + y * cs, BW * cs, 1, WELL_LINE);
     if (a->paused) {                                        /* the board is hidden while the game waits */
-        const char *t = "Paused", *h = "P continues";
+        const char *t = tr("Paused"), *h = "P continues";
         wlwin_text_bold(w, bx + (BW * cs - lm_font_text_width_bold(t) * 2) / 2, by + VIS * cs / 2 - 24, t, 2, COL_TEXT, 0);
         wlwin_text(w, bx + (BW * cs - lm_font_text_width(h)) / 2, by + VIS * cs / 2 + 14, h, 1, COL_DIM, 0);
         return;
@@ -822,7 +823,7 @@ static void paint_panels(struct app *a, const struct lay *L)
     int cs = L->cs, pw = L->pw, by = L->by;
     int boxh = 3 * cs + cs / 2;
     /* hold */
-    label(w, L->hx, by, "HOLD", COL_ACCENT);
+    label(w, L->hx, by, tr("HOLD"), COL_ACCENT);
     wlwin_round_fill(w, L->hx, by + 22, pw, boxh, 10, COL_BAR);
     if (g->hold >= 0 && !a->paused)
         draw_preview(w, g->hold, L->hx + pw / 2, by + 22 + boxh / 2, cs * 4 / 5, g->hold_used);
@@ -831,13 +832,13 @@ static void paint_panels(struct app *a, const struct lay *L)
     int y = by + 22 + boxh + cs;
     int step = 2 * LM_FONT_H + cs / 2 + 6;
     snprintf(v, sizeof(v), "%d", g->score);
-    stat_line(w, L->hx, y, pw, "SCORE", v, true);
+    stat_line(w, L->hx, y, pw, tr("SCORE"), v, true);
     snprintf(v, sizeof(v), "%d", g->lines);
-    stat_line(w, L->hx, y + step, pw, "LINES", v, false);
+    stat_line(w, L->hx, y + step, pw, tr("LINES"), v, false);
     snprintf(v, sizeof(v), "%d", g->level);
-    stat_line(w, L->hx, y + 2 * step, pw, "LEVEL", v, false);
+    stat_line(w, L->hx, y + 2 * step, pw, tr("LEVEL"), v, false);
     /* next */
-    label(w, L->nx, by, "NEXT", COL_ACCENT);
+    label(w, L->nx, by, tr("NEXT"), COL_ACCENT);
     int ph = cs * 4 / 5, slot = ph * 3;
     wlwin_round_fill(w, L->nx, by + 22, pw, slot * 3 + 8, 10, COL_BAR);
     if (!a->paused)
@@ -845,9 +846,9 @@ static void paint_panels(struct app *a, const struct lay *L)
             draw_preview(w, g->q[i], L->nx + pw / 2, by + 22 + 4 + slot * i + slot / 2, ph, false);
     int y2 = by + 22 + slot * 3 + 8 + cs;
     fmt_time(elapsed_s(a), v, sizeof(v));
-    stat_line(w, L->nx, y2, pw, "TIME", v, false);
+    stat_line(w, L->nx, y2, pw, tr("TIME"), v, false);
     snprintf(v, sizeof(v), "%d", LM_MAX(a->st.best, g->score));
-    stat_line(w, L->nx, y2 + step, pw, "BEST", v, false);
+    stat_line(w, L->nx, y2 + step, pw, tr("BEST"), v, false);
 }
 
 static void paint_status(struct app *a)
@@ -856,10 +857,10 @@ static void paint_status(struct app *a)
     int y = w->bh - STAT_H;
     wlwin_fill(w, 0, y, w->bw, STAT_H, COL_BAR);
     char line[200];
-    snprintf(line, sizeof(line), "Pieces %d   Next level in %d lines   Game %u", a->g.pieces, 10 - a->g.lines % 10, a->g.seed);
+    snprintf(line, sizeof(line), tr("Pieces %d   Next level in %d lines   Game %u"), a->g.pieces, 10 - a->g.lines % 10, a->g.seed);
     wlwin_text(w, WLRAIL_W + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, COL_TEXT, w->bw - WLRAIL_W - 24);
     char right[100];
-    snprintf(right, sizeof(right), "Games %d   Most lines %d", a->st.played, a->st.lines);
+    snprintf(right, sizeof(right), tr("Games %d   Most lines %d"), a->st.played, a->st.lines);
     int rw = lm_font_text_width(right);
     if (a->msg[0] && now_ms() - a->msg_ms < 6000)
         wlwin_text_bold(w, WLRAIL_W + 12, y - 24, a->msg, 1, 0xfff3bfu, w->bw - WLRAIL_W - 24);
@@ -890,7 +891,7 @@ static void ic_ghost(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "New game  N", "Pause  P", "Ghost piece  G", "Starting level", "Keys  F1" };
+    static const char *const tips[B_COUNT] = { N_("New game  N"), N_("Pause  P"), N_("Ghost piece  G"), N_("Starting level"), N_("Keys  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_new, ic_pause, ic_ghost, NULL, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_slate, lm_theme.btn_purple, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_green_lit, lm_theme.btn_amber_lit, lm_theme.btn_slate_lit, lm_theme.btn_purple_lit, lm_theme.btn_rose_lit };
@@ -903,7 +904,7 @@ static void rails(const struct app *a, struct wlrail *L)
     L->n = B_COUNT;
     for (int i = 0; i < B_COUNT; i++) {
         bool idle = i == B_PAUSE && a->g.over;
-        L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == B_LEVEL ? lv : i == B_HELP ? "?" : NULL,
+        L->it[i] = (struct wlrail_item){ .tip = tr(tips[i]), .icon = icons[i], .text = i == B_LEVEL ? lv : i == B_HELP ? "?" : NULL,
                                          .base = base[i], .lite = lite[i], .show = true, .idle = idle,
                                          .lit = (i == B_PAUSE && a->paused) || (i == B_GHOST && a->st.ghost), .gap = i == B_PAUSE || i == B_LEVEL, .bottom = i == B_HELP };
     }
@@ -923,14 +924,14 @@ static void card_rect(const struct app *a, struct wlcard *c, int *nb)
 }
 
 static const char *const HELP_LINES[] = {
-    "Left and Right move the piece (hold the key to keep going),",
-    "Down drops it softly, Space drops it all the way.",
-    "Up or X turn it clockwise, Z anticlockwise.",
-    "C or Shift keeps a piece for later (one swap for each piece).",
-    "A full row goes; four at once (a Tetris) is worth the most.",
-    "The game speeds up every ten lines.",
-    "P or Esc pauses, G shows or hides the ghost where the piece lands,",
-    "N a new game. The game also pauses when the window loses the keyboard.",
+    N_("Left and Right move the piece (hold the key to keep going),"),
+    N_("Down drops it softly, Space drops it all the way."),
+    N_("Up or X turn it clockwise, Z anticlockwise."),
+    N_("C or Shift keeps a piece for later (one swap for each piece)."),
+    N_("A full row goes; four at once (a Tetris) is worth the most."),
+    N_("The game speeds up every ten lines."),
+    N_("P or Esc pauses, G shows or hides the ghost where the piece lands,"),
+    N_("N a new game. The game also pauses when the window loses the keyboard."),
 };
 
 static void paint_card(struct app *a)
@@ -939,29 +940,29 @@ static void paint_card(struct app *a)
     struct wlcard c;
     int nb;
     card_rect(a, &c, &nb);
-    const char *title = a->prompt == P_NEW ? "New game" : a->prompt == P_OVER ? "Game over" : "Keys";
+    const char *title = a->prompt == P_NEW ? tr("New game") : a->prompt == P_OVER ? tr("Game over") : tr("Keys");
     wlcard_frame(w, &c, c.w, c.h, title, COL_ACCENT, lm_theme.background, lm_theme.text_bright);
     char line[160] = "", line2[120] = "", line3[120] = "";
-    const char *labels[2] = { "Cancel", "OK" };
+    const char *labels[2] = { N_("Cancel"), "OK" };
     uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
     if (a->prompt == P_NEW) {
-        snprintf(line, sizeof(line), "Give this game up and start a new one?");
-        labels[1] = "New game";
+        snprintf(line, sizeof(line), tr("Give this game up and start a new one?"));
+        labels[1] = tr("New game");
         cols[1] = lm_theme.btn_green;
     } else if (a->prompt == P_OVER) {
         char t[16];
         fmt_time(elapsed_s(a), t, sizeof(t));
-        snprintf(line, sizeof(line), "Score %d.", a->g.score);
-        snprintf(line2, sizeof(line2), "%d lines, level %d, %s.", a->g.lines, a->g.level, t);
-        snprintf(line3, sizeof(line3), a->g.score >= a->st.best && a->g.score > 0 ? "A new best score!" : "Best score %d.", a->st.best);
-        labels[0] = "Close";
-        labels[1] = "New game";
+        snprintf(line, sizeof(line), tr("Score %d."), a->g.score);
+        snprintf(line2, sizeof(line2), tr("%d lines, level %d, %s."), a->g.lines, a->g.level, t);
+        snprintf(line3, sizeof(line3), a->g.score >= a->st.best && a->g.score > 0 ? tr("A new best score!") : tr("Best score %d."), a->st.best);
+        labels[0] = tr("Close");
+        labels[1] = tr("New game");
         cols[1] = lm_theme.btn_green;
     } else {
-        labels[0] = "Close";
+        labels[0] = tr("Close");
         cols[0] = lm_theme.btn_blue;
         for (size_t i = 0; i < sizeof(HELP_LINES) / sizeof(HELP_LINES[0]); i++)
-            wlwin_text(w, c.x + WLCARD_PAD, c.y + 40 + (int)i * (LM_FONT_H + 4), HELP_LINES[i], 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
+            wlwin_text(w, c.x + WLCARD_PAD, c.y + 40 + (int)i * (LM_FONT_H + 4), tr(HELP_LINES[i]), 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     }
     if (line[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, line, 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
@@ -1024,7 +1025,7 @@ static void write_dump(struct app *a)
     rails(a, &R);
     int ys[WLRAIL_MAX];
     wlrail_layout(&R, ys);
-    static const char *const names[B_COUNT] = { "New", "Pause", "Ghost", "Level", "Help" };
+    static const char *const names[B_COUNT] = { N_("New"), N_("Pause"), N_("Ghost"), N_("Level"), N_("Help") };
     for (int i = 0; i < R.n; i++)
         if (ys[i] >= 0)
             fprintf(f, "btn %s x=%d y=%d w=%d h=%d\n", names[i], R.x + (WLRAIL_W - WLRAIL_D) / 2, ys[i], WLRAIL_D, WLRAIL_D);
@@ -1079,7 +1080,7 @@ static void press_button(struct app *a, int i)
         else {
             a->prompt = P_NEW;
             a->pc_hover = a->pc_down = -1;
-            say(a, "Level %d starts with the next new game", lv);
+            say(a, tr("Level %d starts with the next new game"), lv);
         }
         break;
     }
@@ -1598,7 +1599,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .close = close_event };
     if (wlwin_connect(&a.win, "mellagui-tetris", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Tetris", "mellagui.tetris", win_w, win_h, 600, 540) < 0)
+    if (wlwin_open(&a.win, N_("Tetris"), "mellagui.tetris", win_w, win_h, 600, 540) < 0)
         return 1;
     new_game(&a, seed ? seed : cli_fresh_seed(), a.st.level, first);
     if (setup) {

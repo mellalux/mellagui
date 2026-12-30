@@ -33,6 +33,7 @@
 #include "wlcard.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define NLEVELS ((int)(sizeof(SOKO_LEVELS) / sizeof(SOKO_LEVELS[0])))
 
@@ -512,7 +513,7 @@ static void do_undo(struct app *a)
 {
     calm(a);
     if (!level_undo(&a->l)) {
-        say(a, "Nothing to take back");
+        say(a, tr("Nothing to take back"));
         return;
     }
     a->prompt = P_NONE;
@@ -529,12 +530,12 @@ static void do_hint(struct app *a)
         a->hint_box = box;
         a->hint_dir = dir;
         a->hint_until = now_ms() + 4000;
-        say(a, "Push the marked crate the way of the arrow (%d pushes to go at best)", n);
+        say(a, tr("Push the marked crate the way of the arrow (%d pushes to go at best)"), n);
     } else if (n == SOLVE_STUCK) {
-        say(a, "From here the level can no longer be solved: take steps back (U) or start again (R)");
+        say(a, tr("From here the level can no longer be solved: take steps back (U) or start again (R)"));
         sound(a, "no");
     } else if (n == SOLVE_TOO_BIG) {
-        say(a, "Too much to look through from here");
+        say(a, tr("Too much to look through from here"));
     }
 }
 
@@ -724,7 +725,7 @@ static void ic_list(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "Previous level  P", "Next level  N", "Levels  L", "Start again  R", "Take a step back  U", "Show the next push  H", "Help  F1" };
+    static const char *const tips[B_COUNT] = { N_("Previous level  P"), N_("Next level  N"), N_("Levels  L"), N_("Start again  R"), N_("Take a step back  U"), N_("Show the next push  H"), N_("Help  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_prev, ic_next, ic_list, wlrail_ic_again, wlrail_ic_undo, wlrail_ic_hint, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_blue, lm_theme.btn_purple, lm_theme.btn_green, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_blue_lit, lm_theme.btn_blue_lit, lm_theme.btn_purple_lit, lm_theme.btn_green_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_rose_lit };
@@ -733,19 +734,19 @@ static void rails(const struct app *a, struct wlrail *L)
     L->n = B_COUNT;
     for (int i = 0; i < B_COUNT; i++) {
         bool idle = (i == B_UNDO || i == B_RESTART) && !a->l.nhist;
-        L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
+        L->it[i] = (struct wlrail_item){ .tip = tr(tips[i]), .icon = icons[i], .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
                                          .idle = idle, .gap = i == B_RESTART, .bottom = i == B_HELP };
     }
 }
 
 static const char *const HELP_LINES[] = {
-    "Push every crate onto a marked place (the yellow diamonds).",
-    "A crate can be pushed, never pulled, and one at a time.",
-    "Arrows or W A S D walk and push. A click on the floor",
-    "walks there; a click on a crate beside you pushes it.",
-    "U takes a step back, R starts the level again.",
-    "H shows the next push, or says that it is too late.",
-    "N and P change the level, L shows them all.",
+    N_("Push every crate onto a marked place (the yellow diamonds)."),
+    N_("A crate can be pushed, never pulled, and one at a time."),
+    N_("Arrows or W A S D walk and push. A click on the floor"),
+    N_("walks there; a click on a crate beside you pushes it."),
+    N_("U takes a step back, R starts the level again."),
+    N_("H shows the next push, or says that it is too late."),
+    N_("N and P change the level, L shows them all."),
 };
 
 /* the card's frame and, for the list of levels, the place of its k-th button */
@@ -784,13 +785,13 @@ static void paint_card(struct app *a)
     int nb;
     card_rect(a, &c, &nb);
     char title[64], line[160] = "", line2[120] = "";
-    snprintf(title, sizeof(title), "%s", a->prompt == P_SOLVED ? "Level solved!" : a->prompt == P_LEVELS ? "Levels" : "How to play");
+    snprintf(title, sizeof(title), "%s", a->prompt == P_SOLVED ? tr("Level solved!") : a->prompt == P_LEVELS ? tr("Levels") : tr("How to play"));
     wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
-    const char *labels[2] = { "Close", "Next level" };
+    const char *labels[2] = { N_("Close"), N_("Next level") };
     uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_green };
     if (a->prompt == P_SOLVED) {
-        snprintf(line, sizeof(line), "%d steps, %d pushes.", a->l.nhist, a->l.pushes);
-        snprintf(line2, sizeof(line2), "It can be done with %d pushes.", SOKO_LEVELS[a->index].pushes);
+        snprintf(line, sizeof(line), tr("%d steps, %d pushes."), a->l.nhist, a->l.pushes);
+        snprintf(line2, sizeof(line2), tr("It can be done with %d pushes."), SOKO_LEVELS[a->index].pushes);
     } else if (a->prompt == P_LEVELS) {
         for (int k = 0; k < NLEVELS; k++) {
             int x, y, bw, bh;
@@ -802,7 +803,7 @@ static void paint_card(struct app *a)
         }
     } else {
         for (size_t i = 0; i < sizeof(HELP_LINES) / sizeof(HELP_LINES[0]); i++)
-            wlwin_text(w, c.x + WLCARD_PAD, c.y + 40 + (int)i * (LM_FONT_H + 4), HELP_LINES[i], 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
+            wlwin_text(w, c.x + WLCARD_PAD, c.y + 40 + (int)i * (LM_FONT_H + 4), tr(HELP_LINES[i]), 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     }
     if (line[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, line, 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
@@ -863,8 +864,8 @@ static void paint(struct wlwin *w)
     wlwin_fill(w, 0, y, w->bw, STAT_H, lm_theme.bar);
     char line[200], best[64] = "";
     if (a->best_moves[a->index])
-        snprintf(best, sizeof(best), "   Your best %d steps, %d pushes", a->best_moves[a->index], a->best_pushes[a->index]);
-    snprintf(line, sizeof(line), "Level %d of %d   Steps %d   Pushes %d (least %d)   Solved %d%s", a->index + 1, NLEVELS, a->l.nhist, a->l.pushes,
+        snprintf(best, sizeof(best), tr("   Your best %d steps, %d pushes"), a->best_moves[a->index], a->best_pushes[a->index]);
+    snprintf(line, sizeof(line), tr("Level %d of %d   Steps %d   Pushes %d (least %d)   Solved %d%s"), a->index + 1, NLEVELS, a->l.nhist, a->l.pushes,
              SOKO_LEVELS[a->index].pushes, solved_count(a), best);
     wlwin_text(w, WLRAIL_W + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, lm_theme.text_soft, w->bw - WLRAIL_W - 24);
     struct wlrail L;
@@ -1102,7 +1103,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event };
     if (wlwin_connect(&a.win, "mellagui-sokoban", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Sokoban", "mellagui.sokoban", win_w, win_h, 560, 460) < 0)
+    if (wlwin_open(&a.win, N_("Sokoban"), "mellagui.sokoban", win_w, win_h, 560, 460) < 0)
         return 1;
     while (a.win.running) {
         struct wlrail L;

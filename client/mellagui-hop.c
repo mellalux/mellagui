@@ -50,6 +50,7 @@
 #include "wlcard.h"
 #include "wlrail.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define VIEW_H (HOP_ROWS * HOP_TILE)
 #define VIEW_MAX_W 432
@@ -716,7 +717,7 @@ static void draw_back(struct canvas *c, const struct light *li, bool garden, int
 }
 
 enum { W_GARDEN, W_ROOFS, W_AQUARIUM, W_CELLAR, WORLDS };
-static const char *const WORLD_NAMES[WORLDS] = { "Garden", "Roofs", "Aquarium", "Cellar" };
+static const char *const WORLD_NAMES[WORLDS] = { N_("Garden"), N_("Roofs"), N_("Aquarium"), N_("Cellar") };
 
 static void draw_scene(struct canvas *c, int world, int variant, int cam, int64_t t)
 {
@@ -1182,7 +1183,7 @@ static int read_level(struct hop_level *lv, const char *file, int level, char *e
     size_t n = fread(text, 1, sizeof(text) - 1, f);
     fclose(f);
     if (n == sizeof(text) - 1) {
-        snprintf(err, (size_t)errn, "the file is too big for a level");
+        snprintf(err, (size_t)errn, tr("the file is too big for a level"));
         return -1;
     }
     text[n] = 0;
@@ -1407,24 +1408,24 @@ static void rails(const struct app *a, struct wlrail *L)
     memset(L, 0, sizeof(*L));
     L->y1 = a->win.bh > 0 ? a->win.bh - STAT_H : 400;
     if (a->edit) {
-        static const char *const tips[E_COUNT] = { "Map  Esc", "New  Ctrl+N", "Open  Ctrl+O", "Save  Ctrl+S", "Save as  Ctrl+Shift+S", "Undo  Ctrl+Z", "Try the level  Enter", "Can it be finished?", "Help  F1" };
+        static const char *const tips[E_COUNT] = { N_("Map  Esc"), N_("New  Ctrl+N"), N_("Open  Ctrl+O"), N_("Save  Ctrl+S"), N_("Save as  Ctrl+Shift+S"), N_("Undo  Ctrl+Z"), N_("Try the level  Enter"), N_("Can it be finished?"), N_("Help  F1") };
         static void (*const icons[E_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_map, wlrail_ic_new, wlrail_ic_open, wlrail_ic_save, wlrail_ic_saveas, wlrail_ic_undo, ic_play, ic_check, NULL };
         const uint32_t base[E_COUNT] = { lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_teal, lm_theme.btn_olive, lm_theme.btn_slate, lm_theme.btn_green, lm_theme.btn_purple, lm_theme.btn_rose };
         const uint32_t lite[E_COUNT] = { lm_theme.btn_blue, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_teal_lit, lm_theme.btn_olive_lit, lm_theme.btn_slate_lit, lm_theme.btn_green_lit, lm_theme.btn_purple_lit, lm_theme.btn_rose_lit };
         L->n = E_COUNT;
         for (int i = 0; i < E_COUNT; i++)
-            L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == E_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
+            L->it[i] = (struct wlrail_item){ .tip = tr(tips[i]), .icon = icons[i], .text = i == E_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
                                              .idle = i == E_UNDO && !a->ed.n, .lit = i == E_CHECK && a->check > 0,
                                              .gap = i == E_NEW || i == E_UNDO || i == E_PLAY, .bottom = i == E_HELP };
         return;
     }
-    static const char *const tips[B_COUNT] = { "Map  Backspace", "This level again  R", "Pause  P", "Make a level  E", "Music  M", "Sounds  N", "Keys  F1" };
+    static const char *const tips[B_COUNT] = { N_("Map  Backspace"), N_("This level again  R"), N_("Pause  P"), N_("Make a level  E"), N_("Music  M"), N_("Sounds  N"), N_("Keys  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_map, ic_restart, ic_pause, ic_edit, ic_music, ic_sound, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_teal, lm_theme.btn_purple, lm_theme.btn_slate, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_green_lit, lm_theme.btn_amber_lit, lm_theme.btn_teal_lit, lm_theme.btn_purple_lit, lm_theme.btn_slate_lit, lm_theme.btn_rose_lit };
     L->n = B_COUNT;
     for (int i = 0; i < B_COUNT; i++)
-        L->it[i] = (struct wlrail_item){ .tip = i == B_MAP && a->test ? "Back to the editor  Esc" : tips[i], .icon = i == B_MAP && a->test ? ic_edit : icons[i],
+        L->it[i] = (struct wlrail_item){ .tip = i == B_MAP && a->test ? tr("Back to the editor  Esc") : tr(tips[i]), .icon = i == B_MAP && a->test ? ic_edit : icons[i],
                                          .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i],
                                          .show = i == B_EDIT ? a->map : i != B_MAP || !a->file, .idle = a->map && (i == B_MAP || i == B_RESTART || i == B_PAUSE),
                                          .lit = (i == B_PAUSE && a->paused) || (i == B_MUSIC && a->rec.music) || (i == B_SOUND && a->rec.sounds),
@@ -1501,32 +1502,32 @@ static void card_rect(const struct app *a, struct wlcard *c, int *nb)
 }
 
 static const char *const HELP_LINES[] = {
-    "Left and Right (or A and D) walk, Shift runs.",
-    "Space, Up or W jumps: hold it for a high jump, tap it for a hop.",
-    "Jump on a mouse. From the side it bites, and Tom has nine lives.",
-    "Cardboard boxes are opened with the head: fish, a cat coin, yarn, a life.",
-    "Under water every press of Space is a stroke upward.",
-    "The coin makes Tom big: a bite then takes his size and not a life.",
-    "With the yarn (and its red scarf) X or F throws a ball.",
-    "Walk into Filip to send him sliding. With Shift held Tom picks him up,",
-    "he is a shield then; let Shift go and off he slides.",
-    "A green sign is where a lost life starts again. 50 fish give a life back.",
-    "P or Esc pauses, R plays this level again, Backspace goes to the map.",
-    "M switches the music, N the sounds.",
+    N_("Left and Right (or A and D) walk, Shift runs."),
+    N_("Space, Up or W jumps: hold it for a high jump, tap it for a hop."),
+    N_("Jump on a mouse. From the side it bites, and Tom has nine lives."),
+    N_("Cardboard boxes are opened with the head: fish, a cat coin, yarn, a life."),
+    N_("Under water every press of Space is a stroke upward."),
+    N_("The coin makes Tom big: a bite then takes his size and not a life."),
+    N_("With the yarn (and its red scarf) X or F throws a ball."),
+    N_("Walk into Filip to send him sliding. With Shift held Tom picks him up,"),
+    N_("he is a shield then; let Shift go and off he slides."),
+    N_("A green sign is where a lost life starts again. 50 fish give a life back."),
+    N_("P or Esc pauses, R plays this level again, Backspace goes to the map."),
+    N_("M switches the music, N the sounds."),
 };
 
 static const char *const ED_HELP_LINES[] = {
-    "Choose a thing above the picture and draw with the left mouse button.",
-    "The right mouse button erases, Ctrl+Z takes a stroke back.",
-    "The wheel, the bar below or Left and Right move along the level.",
-    "A level needs Tom (where he starts) and a flag. With a boss on it",
-    "the flag is free only when the boss is down.",
-    "Enter tries the level at once, Esc comes back to the drawing.",
-    "The tick asks whether the flag, the fish and the boxes can be reached.",
-    "World is how the level looks and sounds; Water makes it one to swim in.",
-    "- and + change the width by 16 tiles (with Shift by 64).",
-    "What you draw is kept when you leave. Ctrl+S saves it as a file,",
-    "which can be played with  mellagui-hop --file NAME.txt",
+    N_("Choose a thing above the picture and draw with the left mouse button."),
+    N_("The right mouse button erases, Ctrl+Z takes a stroke back."),
+    N_("The wheel, the bar below or Left and Right move along the level."),
+    N_("A level needs Tom (where he starts) and a flag. With a boss on it"),
+    N_("the flag is free only when the boss is down."),
+    N_("Enter tries the level at once, Esc comes back to the drawing."),
+    N_("The tick asks whether the flag, the fish and the boxes can be reached."),
+    N_("World is how the level looks and sounds; Water makes it one to swim in."),
+    N_("- and + change the width by 16 tiles (with Shift by 64)."),
+    N_("What you draw is kept when you leave. Ctrl+S saves it as a file,"),
+    N_("which can be played with  mellagui-hop --file NAME.txt"),
 };
 
 static void ed_replace(struct app *a, int what);
@@ -1537,36 +1538,36 @@ static void paint_card(struct app *a)
     struct wlcard c;
     int nb;
     card_rect(a, &c, &nb);
-    wlcard_frame(w, &c, c.w, c.h, a->prompt == P_WON ? "Level done" : a->prompt == P_OVER ? "Game over" : a->prompt == P_LEAVE ? "Map" : a->prompt == P_DISCARD ? "Not saved" : a->edit ? "Making a level" : "Keys", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(w, &c, c.w, c.h, a->prompt == P_WON ? tr("Level done") : a->prompt == P_OVER ? tr("Game over") : a->prompt == P_LEAVE ? tr("Map") : a->prompt == P_DISCARD ? tr("Not saved") : a->edit ? tr("Making a level") : tr("Keys"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     bool more = a->prompt == P_WON && !custom(a) && a->level + 1 < HOP_NLEVELS;
-    const char *labels[2] = { a->prompt == P_LEAVE ? "Stay" : a->prompt == P_DISCARD ? "Cancel" : a->prompt == P_HELP || a->file ? "Close" : a->test ? "Editor" : "Map",
-                              a->prompt == P_LEAVE ? "Leave" : a->prompt == P_DISCARD ? "Discard" : more ? "Next level" : "Play again" };
+    const char *labels[2] = { a->prompt == P_LEAVE ? tr("Stay") : a->prompt == P_DISCARD ? tr("Cancel") : a->prompt == P_HELP || a->file ? tr("Close") : a->test ? tr("Editor") : tr("Map"),
+                              a->prompt == P_LEAVE ? tr("Leave") : a->prompt == P_DISCARD ? tr("Discard") : more ? tr("Next level") : tr("Play again") };
     uint32_t cols[2] = { a->prompt == P_HELP ? lm_theme.btn_blue : lm_theme.btn_grey, lm_theme.btn_green };
     if (a->prompt == P_WON || a->prompt == P_OVER) {
         char line[120];
         int s = (int)(a->g.steps / HOP_HZ);
         if (a->prompt == P_WON && !more && !custom(a))
-            snprintf(line, sizeof(line), "The whole house is safe! Tom has %d %s left.", a->g.lives, a->g.lives == 1 ? "life" : "lives");
+            snprintf(line, sizeof(line), trn("The whole house is safe! Tom has %d life left.", "The whole house is safe! Tom has %d lives left.", a->g.lives), a->g.lives);
         else if (a->prompt == P_WON)
-            snprintf(line, sizeof(line), "Tom made it in %d:%02d with %d %s left.", s / 60, s % 60, a->g.lives, a->g.lives == 1 ? "life" : "lives");
+            snprintf(line, sizeof(line), trn("Tom made it in %d:%02d with %d life left.", "Tom made it in %d:%02d with %d lives left.", a->g.lives), s / 60, s % 60, a->g.lives);
         else
-            snprintf(line, sizeof(line), "That was the ninth life.");
+            snprintf(line, sizeof(line), tr("That was the ninth life."));
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, line, 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
-        snprintf(line, sizeof(line), "Fish %d, mice %d.", a->g.fish, a->g.stomps);
+        snprintf(line, sizeof(line), tr("Fish %d, mice %d."), a->g.fish, a->g.stomps);
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 46 + LM_FONT_H + 6, line, 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
-        snprintf(line, sizeof(line), "Score %d.", a->g.score);
+        snprintf(line, sizeof(line), tr("Score %d."), a->g.score);
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 46 + 2 * (LM_FONT_H + 6), line, 1, lm_theme.text_dim, c.w - 2 * WLCARD_PAD);
         if (a->prompt == P_WON && a->record)
-            wlwin_text_bold(w, c.x + WLCARD_PAD, c.y + 46 + 3 * (LM_FONT_H + 6), "A new record!", 1, 0xffc928u, c.w - 2 * WLCARD_PAD);
+            wlwin_text_bold(w, c.x + WLCARD_PAD, c.y + 46 + 3 * (LM_FONT_H + 6), tr("A new record!"), 1, 0xffc928u, c.w - 2 * WLCARD_PAD);
     } else if (a->prompt == P_LEAVE) {
-        wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, "Give this game up and go to the map?", 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
+        wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, tr("Give this game up and go to the map?"), 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     } else if (a->prompt == P_DISCARD) {
-        wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, "The level on the board has changes that are not saved.", 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
+        wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, tr("The level on the board has changes that are not saved."), 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     } else {
         const char *const *lines = a->edit ? ED_HELP_LINES : HELP_LINES;
         size_t n = a->edit ? sizeof(ED_HELP_LINES) / sizeof(ED_HELP_LINES[0]) : sizeof(HELP_LINES) / sizeof(HELP_LINES[0]);
         for (size_t i = 0; i < n; i++)
-            wlwin_text(w, c.x + WLCARD_PAD, c.y + 42 + (int)i * (LM_FONT_H + 6), lines[i], 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
+            wlwin_text(w, c.x + WLCARD_PAD, c.y + 42 + (int)i * (LM_FONT_H + 6), tr(lines[i]), 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     }
     wlcard_buttons(w, &c, labels, nb, cols, a->pc_hover, a->pc_down, lm_theme.on_colour);
 }
@@ -1620,11 +1621,11 @@ static bool solvable(const struct hop_level *lv, bool big, char *missed, int mis
 /* ================================================================ the level editor ================================================================ */
 
 static const struct { char c; const char *name; } TOOLS[] = {
-    { '.', "Eraser (or the right mouse button)" }, { '#', "Ground" }, { 'B', "Bricks" }, { 'X', "Stone" }, { '=', "Plank: jumped through from below" },
-    { '^', "Spike: bites" }, { 'o', "Fish" }, { '?', "Box with a fish" }, { 'C', "Box with the cat coin" }, { 'Y', "Box with yarn" }, { '9', "Box with a life" },
-    { 'T', "Filip the turtle" }, { 'm', "Mouse" }, { 'g', "Gull" }, { 'p', "Angry fish" }, { 'd', "Dust bunny" },
-    { 'K', "Boss: the Rat King" }, { 'G', "Boss: the Gull Baron" }, { 'N', "Boss: the Pike" }, { 'V', "Boss: the Big Vacuum" },
-    { 'S', "Where Tom starts" }, { 'P', "Checkpoint" }, { 'F', "The flag: the end of the level" },
+    { '.', N_("Eraser (or the right mouse button)") }, { '#', N_("Ground") }, { 'B', N_("Bricks") }, { 'X', N_("Stone") }, { '=', N_("Plank: jumped through from below") },
+    { '^', N_("Spike: bites") }, { 'o', N_("Fish") }, { '?', N_("Box with a fish") }, { 'C', N_("Box with the cat coin") }, { 'Y', N_("Box with yarn") }, { '9', N_("Box with a life") },
+    { 'T', N_("Filip the turtle") }, { 'm', N_("Mouse") }, { 'g', N_("Gull") }, { 'p', N_("Angry fish") }, { 'd', N_("Dust bunny") },
+    { 'K', N_("Boss: the Rat King") }, { 'G', N_("Boss: the Gull Baron") }, { 'N', N_("Boss: the Pike") }, { 'V', N_("Boss: the Big Vacuum") },
+    { 'S', N_("Where Tom starts") }, { 'P', N_("Checkpoint") }, { 'F', N_("The flag: the end of the level") },
 };
 #define NTOOLS ((int)(sizeof(TOOLS) / sizeof(TOOLS[0])))
 
@@ -1821,7 +1822,7 @@ static void ed_check(struct app *a)
         return;
     }
     if (lv.finish < 0) {
-        ed_say(a, "There is no flag yet");
+        ed_say(a, tr("There is no flag yet"));
         return;
     }
     check_stop(a);
@@ -1833,11 +1834,11 @@ static void ed_check(struct app *a)
         close(fd[0]);
         char missed[100], line[180];
         if (!solvable(&lv, false, missed, sizeof(missed)))
-            snprintf(line, sizeof(line), "I found no way to the flag");
+            snprintf(line, sizeof(line), tr("I found no way to the flag"));
         else if (missed[0])
-            snprintf(line, sizeof(line), "The flag can be reached, but not the %s", missed);
+            snprintf(line, sizeof(line), tr("The flag can be reached, but not the %s"), missed);
         else
-            snprintf(line, sizeof(line), "All good: the flag, every fish and every box can be reached");
+            snprintf(line, sizeof(line), tr("All good: the flag, every fish and every box can be reached"));
         ssize_t w = write(fd[1], line, strlen(line));
         _exit(w < 0);
     }
@@ -1848,7 +1849,7 @@ static void ed_check(struct app *a)
     }
     a->check = pid;
     a->check_fd = fd[0];
-    ed_say(a, "Tom is trying the level...");
+    ed_say(a, tr("Tom is trying the level..."));
 }
 
 static void check_poll(struct app *a)
@@ -1861,7 +1862,7 @@ static void check_poll(struct app *a)
     line[LM_MAX(n, 0)] = 0;
     close(a->check_fd);
     a->check = 0;
-    ed_say(a, n > 0 ? line : "The check did not finish");
+    ed_say(a, n > 0 ? line : tr("The check did not finish"));
 }
 
 static bool txt_file(const char *name)
@@ -1891,7 +1892,7 @@ static bool ed_write(struct app *a, const char *path)
     static char text[HOPEDIT_TEXT_MAX];
     hopedit_text(&a->ed, text);
     if (!write_whole(path, "", text)) {
-        snprintf(a->cmsg, sizeof(a->cmsg), "Could not save: %s", strerror(errno));
+        snprintf(a->cmsg, sizeof(a->cmsg), tr("Could not save: %s"), strerror(errno));
         ed_say(a, a->cmsg);
         return false;
     }
@@ -1899,7 +1900,7 @@ static bool ed_write(struct app *a, const char *path)
         snprintf(a->ed_path, sizeof(a->ed_path), "%s", path);
     a->ed_dirty = false;
     draft_save(a);
-    snprintf(a->msg, sizeof(a->msg), "Saved %.180s", path);
+    snprintf(a->msg, sizeof(a->msg), tr("Saved %.180s"), path);
     a->win.redraw = true;
     return true;
 }
@@ -1940,7 +1941,7 @@ static void file_accept(struct app *a)
     char dir[PATH_MAX], path[PATH_MAX], err[160];
     levels_dir(dir, sizeof(dir));
     if (!a->field[0]) {
-        snprintf(a->cmsg, sizeof(a->cmsg), a->prompt == P_OPEN ? "Choose a level" : "Give the level a name");
+        snprintf(a->cmsg, sizeof(a->cmsg), a->prompt == P_OPEN ? tr("Choose a level") : tr("Give the level a name"));
         return;
     }
     lm_resolve_path(dir, a->field, path, sizeof(path));
@@ -1961,7 +1962,7 @@ static void file_accept(struct app *a)
     }
     static char text[HOPEDIT_TEXT_MAX + PATH_MAX];
     if (read_text(path, text) < 0) {
-        snprintf(a->cmsg, sizeof(a->cmsg), "That file cannot be read as a level");
+        snprintf(a->cmsg, sizeof(a->cmsg), tr("That file cannot be read as a level"));
         return;
     }
     if (hopedit_load(&a->ed, text, err, sizeof(err)) < 0) {
@@ -1997,14 +1998,14 @@ static void paint_file_card(struct app *a)
     char dir[PATH_MAX];
     levels_dir(dir, sizeof(dir));
     file_layout(a, &c, &fx, &fy, &fw, &ly, &rows);
-    wlcard_frame(w, &c, c.w, c.h, a->prompt == P_OPEN ? "Open a level" : "Save the level as", lm_theme.accent, lm_theme.bar, lm_theme.accent);
+    wlcard_frame(w, &c, c.w, c.h, a->prompt == P_OPEN ? tr("Open a level") : tr("Save the level as"), lm_theme.accent, lm_theme.bar, lm_theme.accent);
     wlwin_round_fill(w, fx, fy, fw, 28, 14, lm_theme.background);
     wltext_paint(w, fx + 12, fy + 6, fw - 24, a->field, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.text_soft);
     if (rows)
         wlpicker_paint(w, &a->pk, dir, a->field, fx, ly, fw, rows, a->px, a->py, true);
     if (a->cmsg[0])
         wlwin_text(w, fx, c.y + c.h - WLCARD_PAD - WLCARD_BTN_H - 24, a->cmsg, 1, lm_theme.caution, fw);
-    const char *labels[2] = { "Cancel", a->prompt == P_OPEN ? "Open" : "Save" };
+    const char *labels[2] = { tr("Cancel"), a->prompt == P_OPEN ? tr("Open") : tr("Save") };
     uint32_t cols[2] = { lm_theme.btn_slate, lm_theme.btn_blue };
     wlcard_buttons(w, &c, labels, 2, cols, a->pc_hover, -1, lm_theme.on_colour);
 }
@@ -2217,10 +2218,10 @@ static void paint_editor(struct app *a)
         char label[32];
         bool on = false;
         if (u->id < U_WATER) {
-            snprintf(label, sizeof(label), "%s", WORLD_NAMES[u->id - U_WORLD]);
+            snprintf(label, sizeof(label), "%s", tr(WORLD_NAMES[u->id - U_WORLD]));
             on = u->id - U_WORLD == a->ed.p.world;
         } else if (u->id == U_WATER) {
-            snprintf(label, sizeof(label), "Water");
+            snprintf(label, sizeof(label), tr("Water"));
             on = a->ed.p.water;
         } else if (u->id == U_COLS) {
             snprintf(label, sizeof(label), "%d wide", a->ed.p.cols);
@@ -2234,13 +2235,13 @@ static void paint_editor(struct app *a)
     int sy = w->bh - STAT_H;
     wlwin_fill(w, 0, sy, w->bw, STAT_H, lm_theme.bar);
     char line[260];
-    const char *name = strrchr(a->ed_path, '/') ? strrchr(a->ed_path, '/') + 1 : "new level";
+    const char *name = strrchr(a->ed_path, '/') ? strrchr(a->ed_path, '/') + 1 : tr("new level");
     if (hot >= 0)
-        snprintf(line, sizeof(line), "%s", TOOLS[hot].name);
+        snprintf(line, sizeof(line), "%s", tr(TOOLS[hot].name));
     else if (a->msg[0])
         snprintf(line, sizeof(line), "%s", a->msg);
     else
-        snprintf(line, sizeof(line), "%s%s   %s   Enter tries the level", name, a->ed_dirty ? " *" : "", TOOLS[a->tool].name);
+        snprintf(line, sizeof(line), tr("%s%s   %s   Enter tries the level"), name, a->ed_dirty ? " *" : "", TOOLS[a->tool].name);
     wlwin_text(w, WLRAIL_W + 12, sy + (STAT_H - LM_FONT_H) / 2, line, 1, a->msg[0] && hot < 0 ? 0xfff3bfu : lm_theme.text_soft, w->bw - WLRAIL_W - 24);
 }
 
@@ -2457,28 +2458,28 @@ static void paint(struct wlwin *w)
     if (a->map) {
         int world = a->pick / 3, vw = pw / s;
         uint32_t ink = world == W_GARDEN || world == W_ROOFS ? 0x1d3550u : 0xffffffu;
-        const char *t = "Nine Lives";
+        const char *t = tr("Nine Lives");
         wlwin_text_bold(w, L.x + (vw - lm_font_text_width_bold(t) * 3) / 2, L.y + 10 * L.k / s, t, 3, ink, 0);
         char name[64];
-        snprintf(name, sizeof(name), "%s   %d / %d", WORLD_NAMES[world], world + 1, WORLDS);
+        snprintf(name, sizeof(name), "%s   %d / %d", tr(WORLD_NAMES[world]), world + 1, WORLDS);
         wlwin_text_bold(w, L.x + (vw - lm_font_text_width_bold(name)) / 2, L.y + 10 * L.k / s + 3 * LM_FONT_H + 6, name, 1, ink, 0);
         for (int i = world * 3; i < world * 3 + 3; i++) {
             int gx, gy;
             map_node(i, L.vw, &gx, &gy);
             int cx = L.x + gx * L.k / s, ty = L.y + (gy + 25) * L.k / s;
-            snprintf(name, sizeof(name), "%s %d-%d", WORLD_NAMES[world], world + 1, i % 3 + 1);
+            snprintf(name, sizeof(name), "%s %d-%d", tr(WORLD_NAMES[world]), world + 1, i % 3 + 1);
             wlwin_text_bold(w, cx - lm_font_text_width_bold(name) / 2, ty, name, 1, i == a->pick ? 0xfff3b0u : 0xffffffu, 0);
             if (i >= a->rec.unlocked)
-                snprintf(name, sizeof(name), "locked");
+                snprintf(name, sizeof(name), "%s", tr("locked"));
             else if (a->rec.steps[i])
                 snprintf(name, sizeof(name), "%d:%02d   %d", a->rec.steps[i] / HOP_HZ / 60, a->rec.steps[i] / HOP_HZ % 60, a->rec.score[i]);
             else
-                snprintf(name, sizeof(name), "not finished");
+                snprintf(name, sizeof(name), tr("not finished"));
             wlwin_text(w, cx - lm_font_text_width(name) / 2, ty + LM_FONT_H + 2, name, 1, 0xe4f3dcu, 0);
         }
     }
     if (a->paused) {
-        const char *t = "Paused";
+        const char *t = tr("Paused");
         wlwin_text_bold(w, L.x + (pw / s - lm_font_text_width_bold(t) * 2) / 2, L.y + ph / s / 3, t, 2, 0x1d3550u, 0);
     }
     int sy = w->bh - STAT_H;
@@ -2486,13 +2487,13 @@ static void paint(struct wlwin *w)
     char line[200];
     int sec = (int)(a->g.steps / HOP_HZ);
     if (a->map)
-        snprintf(line, sizeof(line), "Left and Right choose a level, Enter plays it, E makes a level of your own");
+        snprintf(line, sizeof(line), tr("Left and Right choose a level, Enter plays it, E makes a level of your own"));
     else if (a->msg[0])
         snprintf(line, sizeof(line), "%s", a->msg);
     else if (custom(a))
-        snprintf(line, sizeof(line), "%s   Time %d:%02d   Lives %d   Fish %d   Score %d", a->test ? "Trying the level (Esc: back to the drawing)" : "Level", sec / 60, sec % 60, a->g.lives, a->g.fish, a->g.score);
+        snprintf(line, sizeof(line), tr("%s   Time %d:%02d   Lives %d   Fish %d   Score %d"), a->test ? tr("Trying the level (Esc: back to the drawing)") : tr("Level"), sec / 60, sec % 60, a->g.lives, a->g.fish, a->g.score);
     else
-        snprintf(line, sizeof(line), "%s %d-%d   Time %d:%02d   Lives %d   Fish %d   Score %d", WORLD_NAMES[a->level / 3], a->level / 3 + 1, a->level % 3 + 1, sec / 60, sec % 60, a->g.lives, a->g.fish, a->g.score);
+        snprintf(line, sizeof(line), tr("%s %d-%d   Time %d:%02d   Lives %d   Fish %d   Score %d"), tr(WORLD_NAMES[a->level / 3]), a->level / 3 + 1, a->level % 3 + 1, sec / 60, sec % 60, a->g.lives, a->g.fish, a->g.score);
     wlwin_text(w, WLRAIL_W + 12, sy + (STAT_H - LM_FONT_H) / 2, line, 1, a->msg[0] ? 0xfff3bfu : lm_theme.text_soft, w->bw - WLRAIL_W - 24);
     struct wlrail R;
     rails(a, &R);
@@ -2796,7 +2797,7 @@ static bool solvable(const struct hop_level *lv, bool big, char *missed, int mis
     for (int ty = 0; ty < HOP_ROWS && !missed[0]; ty++)
         for (int tx = 0; tx < lv->cols; tx++)
             if (strchr("o?CY9", lv->cell[ty][tx]) && !hop_used(&all, tx, ty)) {
-                snprintf(missed, (size_t)missedn, "'%c' at column %d, row %d", lv->cell[ty][tx], tx, ty);
+                snprintf(missed, (size_t)missedn, tr("'%c' at column %d, row %d"), lv->cell[ty][tx], tx, ty);
                 break;
             }
     free(stack);
@@ -3334,7 +3335,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .close = close_event };
     if (wlwin_connect(&a.win, "mellagui-hop", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Nine Lives", "mellagui.hop", win_w, win_h, WLRAIL_W + 320, 240 + STAT_H) < 0)
+    if (wlwin_open(&a.win, N_("Nine Lives"), "mellagui.hop", win_w, win_h, WLRAIL_W + 320, 240 + STAT_H) < 0)
         return 1;
     wlclip_attach(&a.clip, &a.win);
     wlpicker_init(&a.pk, txt_file);

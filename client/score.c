@@ -1,5 +1,6 @@
 /* score.c - see score.h. */
 #include "score.h"
+#include "../src/lang.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1343,7 +1344,7 @@ static void track(struct mid *m, const struct score *s, int hand, struct event *
 {
     put(m, "MTrk\0\0\0\0", 8);
     size_t from = m->len;
-    const char *name = hand == HAND_LEFT ? "Left hand" : hand == HAND_PEDAL ? "Pedal" : "Right hand";
+    const char *name = hand == HAND_LEFT ? tr("Left hand") : hand == HAND_PEDAL ? tr("Pedal") : tr("Right hand");
     varnum(m, 0);
     byte(m, 0xff), byte(m, 3), byte(m, (int)strlen(name));
     put(m, name, strlen(name));
@@ -1874,7 +1875,7 @@ bool score_save_xml(const struct score *s, const char *title, const char *path)
             const struct score_mark *k = &s->mark[i];
             if (k->tick != to || k->kind < MARK_FINE)
                 continue;
-            static const char *const words[] = { "Fine", "D.C.", "D.S.", "To Coda" };
+            static const char *const words[] = { N_("Fine"), "D.C.", "D.S.", N_("To Coda") };
             static const char *const sound[] = { "fine=\"yes\"", "dacapo=\"yes\"", "dalsegno=\"segno\"", "tocoda=\"coda\"" };
             fprintf(f, "      <direction placement=\"below\"><direction-type><words>%s</words></direction-type><sound %s/></direction>\n", words[k->kind - MARK_FINE], sound[k->kind - MARK_FINE]);
         }

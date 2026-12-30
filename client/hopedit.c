@@ -1,4 +1,5 @@
 #include "hopedit.h"
+#include "../src/lang.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,7 +35,7 @@ int hopedit_load(struct hopedit *e, const char *text, char *err, int errn)
         s = end ? end + 1 : s + strlen(s);
     }
     if (lines > HOP_ROWS) {
-        snprintf(err, (size_t)errn, "a level has at most %d lines, this one has %d", HOP_ROWS, lines);
+        snprintf(err, (size_t)errn, tr("a level has at most %d lines, this one has %d"), HOP_ROWS, lines);
         return -1;
     }
     int y = HOP_ROWS - lines;
@@ -56,7 +57,7 @@ int hopedit_load(struct hopedit *e, const char *text, char *err, int errn)
                 if (c == '\r')
                     continue;
                 if (x >= HOP_MAX_COLS) {
-                    snprintf(err, (size_t)errn, "a line is wider than %d tiles", HOP_MAX_COLS);
+                    snprintf(err, (size_t)errn, tr("a line is wider than %d tiles"), HOP_MAX_COLS);
                     return -1;
                 }
                 if (c == '~') {
@@ -66,7 +67,7 @@ int hopedit_load(struct hopedit *e, const char *text, char *err, int errn)
                     c = '.';
                 }
                 if (!c || !strchr(".#BX=?CY9o^mgpdTKGNVPSF", c)) {
-                    snprintf(err, (size_t)errn, "this is not a level: '%c' is not a tile", c);
+                    snprintf(err, (size_t)errn, tr("this is not a level: '%c' is not a tile"), c);
                     return -1;
                 }
                 q.cell[y][x++] = c;

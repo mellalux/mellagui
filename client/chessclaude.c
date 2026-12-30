@@ -14,6 +14,7 @@
 
 #include "json.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 #include "srvai.h"                      /* the curl settings and the reading of an answer: the same as the server program's */
 
 #define OUT_MAX (1u << 20)
@@ -155,7 +156,7 @@ bool chclaude_read(const char *out, const struct ch_pos *pos, ch_move *move, cha
         comment[0] = 0;
     struct json *j = json_parse(out);
     const char *stop = j ? json_str(j, "stop_reason", "") : "";
-    const char *why = !strcmp(stop, "refusal") ? "Claude declined to answer." : !strcmp(stop, "max_tokens") ? "The answer was cut off." : NULL;
+    const char *why = !strcmp(stop, "refusal") ? tr("Claude declined to answer.") : !strcmp(stop, "max_tokens") ? tr("The answer was cut off.") : NULL;
     if (why)
         snprintf(err, en, "%s", why);
     json_free(j);
@@ -178,7 +179,7 @@ bool chclaude_read(const char *out, const struct ch_pos *pos, ch_move *move, cha
         cli_one_line(json_str(a, "comment", ""), comment, cn);
     json_free(a);
     if (!*move)
-        snprintf(err, en, "%s", "The answer held no legal move.");
+        snprintf(err, en, "%s", tr("The answer held no legal move."));
     return *move != 0;
 }
 
@@ -214,7 +215,7 @@ struct chclaude *chclaude_start(const struct ch_game *g, char *err, size_t en)
 {
     char key[256];
     if (!aiconf_enabled() || !aiconf_key_read(key, sizeof(key))) {
-        snprintf(err, en, "%s", "Switch the assistant on and give a key in Settings > Assistant.");
+        snprintf(err, en, "%s", tr("Switch the assistant on and give a key in Settings > Assistant."));
         return NULL;
     }
     char conf_model[96] = "";
@@ -226,7 +227,7 @@ struct chclaude *chclaude_start(const struct ch_game *g, char *err, size_t en)
     struct chclaude *c = calloc(1, sizeof(*c));
     char *body = chclaude_body(model, g), *cfg = NULL;
     int in[2] = { -1, -1 }, out[2] = { -1, -1 };
-    snprintf(err, en, "%s", "Cannot ask Claude.");
+    snprintf(err, en, "%s", tr("Cannot ask Claude."));
     if (!c || !body || body_file(body, c->body, sizeof(c->body)) < 0)
         goto fail;
     c->pos = g->pos;
@@ -244,8 +245,8 @@ struct chclaude *chclaude_start(const struct ch_game *g, char *err, size_t en)
         dup2(out[1], 2);
         const char *prog = curl && *curl ? curl : "curl";
         execlp(prog, prog, "-q", "-K", "-", (char *)NULL);
-        static const char no[] = "curl could not be started (is it installed?)\n";
-        if (write(1, no, sizeof(no) - 1) < 0) {}
+        const char *no = tr("curl could not be started (is it installed?)\n");
+        if (write(1, no, strlen(no)) < 0) {}
         _exit(127);
     }
     if (c->pid < 0) {
@@ -293,7 +294,7 @@ int chclaude_poll(struct chclaude *c, ch_move *move, char *comment, size_t cn, c
             size_t cap = c->cap * 2 + 16384;
             char *s = cap <= OUT_MAX ? realloc(c->out, cap) : NULL;
             if (!s) {
-                snprintf(err, en, "%s", "The answer was too long.");
+                snprintf(err, en, "%s", tr("The answer was too long."));
                 return -1;
             }
             c->out = s;

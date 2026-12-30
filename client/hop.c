@@ -1,5 +1,6 @@
 /* The rules of Nine Lives: see hop.h. */
 #include "hop.h"
+#include "../src/lang.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -77,7 +78,7 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
         p = e ? e + 1 : p + strlen(p);
     }
     if (lines == 0 || lines > HOP_ROWS) {
-        snprintf(err, (size_t)errn, "a level has 1 to %d lines, this one has %d", HOP_ROWS, lines);
+        snprintf(err, (size_t)errn, tr("a level has 1 to %d lines, this one has %d"), HOP_ROWS, lines);
         return -1;
     }
     memset(lv, 0, sizeof(*lv));
@@ -111,7 +112,7 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
             if (c == '\r')
                 continue;
             if (x >= HOP_MAX_COLS) {
-                snprintf(err, (size_t)errn, "line %d is wider than %d tiles", line, HOP_MAX_COLS);
+                snprintf(err, (size_t)errn, tr("line %d is wider than %d tiles"), line, HOP_MAX_COLS);
                 return -1;
             }
             switch (c) {
@@ -120,7 +121,7 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
             case HOP_FINISH: lv->finish = x; lv->cell[y][x] = HOP_FINISH; break;
             case 'm': case 'g': case 'p': case 'd':
                 if (lv->nmice == HOP_MAX_MICE) {
-                    snprintf(err, (size_t)errn, "more than %d enemies", HOP_MAX_MICE);
+                    snprintf(err, (size_t)errn, tr("more than %d enemies"), HOP_MAX_MICE);
                     return -1;
                 }
                 lv->mouse[lv->nmice].tx = (int16_t)x;
@@ -130,7 +131,7 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
             case HOP_WATER: lv->water = true; break;
             case 'T':
                 if (lv->nfilips == HOP_MAX_FILIPS) {
-                    snprintf(err, (size_t)errn, "more than %d Filips", HOP_MAX_FILIPS);
+                    snprintf(err, (size_t)errn, tr("more than %d Filips"), HOP_MAX_FILIPS);
                     return -1;
                 }
                 lv->filip[lv->nfilips].tx = (int16_t)x;
@@ -138,7 +139,7 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
                 break;
             case 'K': case 'G': case 'N': case 'V':
                 if (lv->boss_tx >= 0) {
-                    snprintf(err, (size_t)errn, "there can be one boss (K, G, N or V)");
+                    snprintf(err, (size_t)errn, tr("there can be one boss (K, G, N or V)"));
                     return -1;
                 }
                 lv->boss_kind = c == 'G' ? HOP_K_GULL : c == 'N' ? HOP_K_PIKE : c == 'V' ? HOP_K_VACUUM : HOP_K_RAT;
@@ -148,7 +149,7 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
             case HOP_BOX_COIN: case HOP_BOX_YARN: case HOP_BOX_LIFE: case HOP_POST: case HOP_SPIKE:
             case HOP_GROUND: case HOP_BRICK: case HOP_STONE: case HOP_PLANK: case HOP_FISH: case HOP_BOX: lv->cell[y][x] = (uint8_t)c; break;
             default:
-                snprintf(err, (size_t)errn, "line %d, column %d: '%c' is not a tile (. # B X = ? C Y 9 o ^ ~ m g p d T K G N V P S F)", line, x + 1, c);
+                snprintf(err, (size_t)errn, tr("line %d, column %d: '%c' is not a tile (. # B X = ? C Y 9 o ^ ~ m g p d T K G N V P S F)"), line, x + 1, c);
                 return -1;
             }
             x++;
@@ -159,7 +160,7 @@ int hop_level_parse(struct hop_level *lv, const char *text, char *err, int errn)
             lv->cols = x;
     }
     if (lv->sx < 0) {
-        snprintf(err, (size_t)errn, "there is no S (where Tom starts)");
+        snprintf(err, (size_t)errn, tr("there is no S (where Tom starts)"));
         return -1;
     }
     return 0;

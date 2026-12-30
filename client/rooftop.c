@@ -1,4 +1,5 @@
 #include "rooftop.h"
+#include "../src/lang.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,14 +30,14 @@ int roof_level_parse(struct roof_level *lv, const char *text, char *err, int err
             else if (sscanf(s, "@barrels %d", &v) == 1 && v >= 0 && v <= ROOF_MAX_BARRELS)
                 lv->max = v;
             else
-                return snprintf(err, (size_t)errn, "unknown setting: %.*s", l, s), -1;
+                return snprintf(err, (size_t)errn, tr("unknown setting: %.*s"), l, s), -1;
         } else {
             if (n == ROOF_ROWS)
-                return snprintf(err, (size_t)errn, "more than %d rows", ROOF_ROWS), -1;
+                return snprintf(err, (size_t)errn, tr("more than %d rows"), ROOF_ROWS), -1;
             if (l && s[l - 1] == '\r')
                 l--;
             if (l > ROOF_COLS)
-                return snprintf(err, (size_t)errn, "row %d is wider than %d", n + 1, ROOF_COLS), -1;
+                return snprintf(err, (size_t)errn, tr("row %d is wider than %d"), n + 1, ROOF_COLS), -1;
             line[n] = s;
             len[n++] = l;
         }
@@ -50,7 +51,7 @@ int roof_level_parse(struct roof_level *lv, const char *text, char *err, int err
         for (int x = 0; x < len[i]; x++) {
             char c = line[i][x] == ' ' ? ROOF_AIR : line[i][x];
             if (!c || !strchr(".=#-TH$^GV&SBURFDZ", c))
-                return snprintf(err, (size_t)errn, "row %d has the unknown character '%c'", i + 1, c), -1;
+                return snprintf(err, (size_t)errn, tr("row %d has the unknown character '%c'"), i + 1, c), -1;
             if (c == ROOF_START) {
                 lv->sx = x;
                 lv->sy = y;
@@ -60,7 +61,7 @@ int roof_level_parse(struct roof_level *lv, const char *text, char *err, int err
             vanes += c == ROOF_VANE;
             if (c == ROOF_HATCH) {
                 if (lv->nhatches == ROOF_MAX_HATCHES)
-                    return snprintf(err, (size_t)errn, "more than %d hatches", ROOF_MAX_HATCHES), -1;
+                    return snprintf(err, (size_t)errn, tr("more than %d hatches"), ROOF_MAX_HATCHES), -1;
                 lv->hatch[lv->nhatches].x = (int8_t)x;
                 lv->hatch[lv->nhatches++].y = (int8_t)y;
             }
@@ -68,7 +69,7 @@ int roof_level_parse(struct roof_level *lv, const char *text, char *err, int err
         }
     }
     if (starts != 1 || !vanes)
-        return snprintf(err, (size_t)errn, "a level needs one S and a &"), -1;
+        return snprintf(err, (size_t)errn, tr("a level needs one S and a &")), -1;
     return 0;
 }
 
@@ -503,13 +504,13 @@ bool roof_reachable(const struct roof_level *lv, char *err, int errn)
         for (int y = 0; y < ROOF_ROWS && ok; y++) {
             for (int x = 0; x < ROOF_COLS && ok; x++) {
                 if ((lv->cell[y][x] == ROOF_COIN || lv->cell[y][x] == ROOF_VANE) && !got[y][x]) {
-                    snprintf(err, (size_t)errn, "the %c in column %d, row %d is out of reach", lv->cell[y][x], x + 1, y + 1);
+                    snprintf(err, (size_t)errn, tr("the %c in column %d, row %d is out of reach"), lv->cell[y][x], x + 1, y + 1);
                     ok = false;
                 }
             }
         }
     } else {
-        snprintf(err, (size_t)errn, "out of memory");
+        snprintf(err, (size_t)errn, tr("out of memory"));
     }
     free(seen);
     free(queue);

@@ -40,6 +40,7 @@
 #include "wlrail.h"
 #include "wlwin.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 /* ================================================================ the rules (no display needed) ================================================================ */
 
@@ -65,21 +66,21 @@ struct shape {
 };
 
 static struct shape g_shape[NL] = {
-    [L_QUICK] = { .key = "quick", .name = "Quick" },
-    [L_BRIDGE] = { .key = "bridge", .name = "Bridge" },
-    [L_PYRAMID] = { .key = "pyramid", .name = "Pyramid" },
-    [L_TURTLE] = { .key = "turtle", .name = "Turtle" },
-    [L_CROSS] = { .key = "cross", .name = "Cross" },
-    [L_DIAMOND] = { .key = "diamond", .name = "Diamond" },
-    [L_FORTRESS] = { .key = "fortress", .name = "Fortress" },
-    [L_TOWERS] = { .key = "towers", .name = "Towers" },
-    [L_BUTTERFLY] = { .key = "butterfly", .name = "Butterfly" },
-    [L_FRAME] = { .key = "frame", .name = "Frame" },
-    [L_STAIRS] = { .key = "stairs", .name = "Stairs" },
-    [L_GATE] = { .key = "gate", .name = "Gate" },
-    [L_HOURGLASS] = { .key = "hourglass", .name = "Hourglass" },
-    [L_CASTLE] = { .key = "castle", .name = "Castle" },
-    [L_RANDOM] = { .key = "random", .name = "Random" },     /* made from the game's seed (random_shape) */
+    [L_QUICK] = { .key = "quick", .name = N_("Quick") },
+    [L_BRIDGE] = { .key = "bridge", .name = N_("Bridge") },
+    [L_PYRAMID] = { .key = "pyramid", .name = N_("Pyramid") },
+    [L_TURTLE] = { .key = "turtle", .name = N_("Turtle") },
+    [L_CROSS] = { .key = "cross", .name = N_("Cross") },
+    [L_DIAMOND] = { .key = "diamond", .name = N_("Diamond") },
+    [L_FORTRESS] = { .key = "fortress", .name = N_("Fortress") },
+    [L_TOWERS] = { .key = "towers", .name = N_("Towers") },
+    [L_BUTTERFLY] = { .key = "butterfly", .name = N_("Butterfly") },
+    [L_FRAME] = { .key = "frame", .name = N_("Frame") },
+    [L_STAIRS] = { .key = "stairs", .name = N_("Stairs") },
+    [L_GATE] = { .key = "gate", .name = N_("Gate") },
+    [L_HOURGLASS] = { .key = "hourglass", .name = N_("Hourglass") },
+    [L_CASTLE] = { .key = "castle", .name = N_("Castle") },
+    [L_RANDOM] = { .key = "random", .name = N_("Random") },     /* made from the game's seed (random_shape) */
 };
 
 static void put(struct shape *s, int x, int y, int z)
@@ -922,7 +923,7 @@ static void after_move(struct app *a)
         sound(a, "win");
     } else if (boxed(&a->g) == NB) {                        /* four different pictures (a pair would have gone) */
         a->mix_at = now_ms() + (lm_metrics.animation_ms > 0 ? MIX_MS : 0);
-        say(a, "Four different tiles in the boxes: they go back and the table is mixed");
+        say(a, tr("Four different tiles in the boxes: they go back and the table is mixed"));
     }
     if (a->later != P_NONE && !a->ngone) {
         open_prompt(a, a->later);
@@ -950,7 +951,7 @@ static void do_put(struct app *a, int i, int k)
 static void do_undo(struct app *a)
 {
     if (a->nundo == 0) {
-        say(a, "Nothing to take back");
+        say(a, tr("Nothing to take back"));
         return;
     }
     if (a->won) {
@@ -976,7 +977,7 @@ static void do_hint(struct app *a)
         a->hint_b = j;
         a->hint_until = now_ms() + 2500;
     } else if (a->g.left) {
-        say(a, "No pair is free: put a tile in a box, or mix the tiles (S)");
+        say(a, tr("No pair is free: put a tile in a box, or mix the tiles (S)"));
     }
     a->win.redraw = true;
 }
@@ -987,7 +988,7 @@ static void do_shuffle(struct app *a)
         return;
     struct game before = a->g;
     if (!game_mix(&a->g)) {
-        say(a, "These tiles cannot be finished however they are mixed: take some pairs back (U)");
+        say(a, tr("These tiles cannot be finished however they are mixed: take some pairs back (U)"));
         sound(a, "no");
         return;
     }
@@ -1007,7 +1008,7 @@ static void mix_boxes(struct app *a)
     a->mix_at = 0;
     if (!game_mix(&a->g)) {
         boxes_return(&a->g);                                /* nothing to mix them into: they only go back */
-        say(a, "The tiles went back to the table: it could not be mixed");
+        say(a, tr("The tiles went back to the table: it could not be mixed"));
     }
     clear_marks(a);
     a->over = -1;
@@ -1238,11 +1239,11 @@ static void paint_status(struct app *a)
     char t[16], line[200], right[100], best[16] = "-";
     a->shown_s = elapsed_s(a);
     fmt_time(a->shown_s, t, sizeof(t));
-    snprintf(line, sizeof(line), "%s   Tiles %d   Free pairs %d   Time %s   Game %u", g_shape[a->g.shape].name, a->g.left + boxed(&a->g), game_pairs(&a->g, NULL, NULL), t, a->g.seed);
+    snprintf(line, sizeof(line), tr("%s   Tiles %d   Free pairs %d   Time %s   Game %u"), tr(g_shape[a->g.shape].name), a->g.left + boxed(&a->g), game_pairs(&a->g, NULL, NULL), t, a->g.seed);
     wlwin_text(w, WLRAIL_W + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, COL_TEXT, w->bw - WLRAIL_W - 24);
     if (a->st.best[a->g.shape])
         fmt_time(a->st.best[a->g.shape], best, sizeof(best));
-    snprintf(right, sizeof(right), "Won %d of %d   Best %s", a->st.won, a->st.played, best);
+    snprintf(right, sizeof(right), tr("Won %d of %d   Best %s"), a->st.won, a->st.played, best);
     int rw = lm_font_text_width(right);
     if (a->msg[0] && now_ms() - a->msg_ms < 6000)
         wlwin_text(w, WLRAIL_W + 12, 4, a->msg, 1, 0xfff3bfu, w->bw - WLRAIL_W - 24);
@@ -1286,7 +1287,7 @@ static void ic_layout(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "New game  N", "Layout  L", "Take back  U", "Show a pair  H", "Mix the tiles  S", "Dim blocked tiles  D", "Help  F1" };
+    static const char *const tips[B_COUNT] = { N_("New game  N"), N_("Layout  L"), N_("Take back  U"), N_("Show a pair  H"), N_("Mix the tiles  S"), N_("Dim blocked tiles  D"), N_("Help  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { ic_new, ic_layout, wlrail_ic_undo, wlrail_ic_hint, ic_shuffle, ic_dim, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_green, lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_purple, lm_theme.btn_blue, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_green_lit, lm_theme.btn_blue_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_purple_lit, lm_theme.btn_blue_lit, lm_theme.btn_rose_lit };
@@ -1295,7 +1296,7 @@ static void rails(const struct app *a, struct wlrail *L)
     L->n = B_COUNT;
     for (int i = 0; i < B_COUNT; i++) {
         bool idle = (i == B_UNDO && a->nundo == 0) || ((i == B_HINT || i == B_SHUFFLE) && a->g.left == 0);
-        L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
+        L->it[i] = (struct wlrail_item){ .tip = tr(tips[i]), .icon = icons[i], .text = i == B_HELP ? "?" : NULL, .base = base[i], .lite = lite[i], .show = true,
                                          .idle = idle, .lit = i == B_DIM && a->st.dim, .gap = i == B_UNDO || i == B_DIM, .bottom = i == B_HELP };
     }
 }
@@ -1303,17 +1304,17 @@ static void rails(const struct app *a, struct wlrail *L)
 /* ---- the cards of the questions ---- */
 
 static const char *const HELP_LINES[] = {
-    "Take all the tiles away, two matching ones at a time.",
-    "A tile is free when nothing lies on it and its left or",
-    "its right side is open.",
-    "Click a free tile: it goes into a box under the table.",
-    "When a box holds the same picture already, both go.",
-    "Any flower takes any flower, and any season (in a ring)",
-    "any season. Four different ones in the boxes go back",
-    "and the table is mixed.",
-    "U or Ctrl+Z takes back, H shows a pair, S mixes the",
-    "tiles left, D dims the blocked ones, N a new game,",
-    "L another layout.",
+    N_("Take all the tiles away, two matching ones at a time."),
+    N_("A tile is free when nothing lies on it and its left or"),
+    N_("its right side is open."),
+    N_("Click a free tile: it goes into a box under the table."),
+    N_("When a box holds the same picture already, both go."),
+    N_("Any flower takes any flower, and any season (in a ring)"),
+    N_("any season. Four different ones in the boxes go back"),
+    N_("and the table is mixed."),
+    N_("U or Ctrl+Z takes back, H shows a pair, S mixes the"),
+    N_("tiles left, D dims the blocked ones, N a new game,"),
+    N_("L another layout."),
 };
 
 static void card_rect(const struct app *a, struct wlcard *c, int *nb)
@@ -1330,28 +1331,28 @@ static void paint_card(struct app *a)
     struct wlcard c;
     int nb;
     card_rect(a, &c, &nb);
-    const char *title = a->prompt == P_NEW ? "New game" : a->prompt == P_WON ? "You won!" : "How to play";
+    const char *title = a->prompt == P_NEW ? tr("New game") : a->prompt == P_WON ? tr("You won!") : tr("How to play");
     wlcard_frame(w, &c, c.w, c.h, title, COL_ACCENT, lm_theme.background, lm_theme.text_bright);
     char line[160] = "", line2[120] = "";
-    const char *labels[2] = { "Cancel", "OK" };
+    const char *labels[2] = { N_("Cancel"), "OK" };
     uint32_t cols[2] = { lm_theme.btn_grey, lm_theme.btn_blue };
     if (a->prompt == P_NEW) {
-        snprintf(line, sizeof(line), "Give this game up and deal a new one?");
-        labels[1] = "New game";
+        snprintf(line, sizeof(line), tr("Give this game up and deal a new one?"));
+        labels[1] = tr("New game");
         cols[1] = lm_theme.btn_green;
     } else if (a->prompt == P_WON) {
         char t[16];
         fmt_time(elapsed_s(a), t, sizeof(t));
-        snprintf(line, sizeof(line), "The table is empty in %s.", t);
-        snprintf(line2, sizeof(line2), "Won %d of %d games.", a->st.won, a->st.played);
-        labels[0] = "Close";
-        labels[1] = "New game";
+        snprintf(line, sizeof(line), tr("The table is empty in %s."), t);
+        snprintf(line2, sizeof(line2), tr("Won %d of %d games."), a->st.won, a->st.played);
+        labels[0] = tr("Close");
+        labels[1] = tr("New game");
         cols[1] = lm_theme.btn_green;
     } else {
-        labels[0] = "Close";
+        labels[0] = tr("Close");
         cols[0] = lm_theme.btn_blue;
         for (size_t i = 0; i < sizeof(HELP_LINES) / sizeof(HELP_LINES[0]); i++)
-            wlwin_text(w, c.x + WLCARD_PAD, c.y + 40 + (int)i * (LM_FONT_H + 4), HELP_LINES[i], 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
+            wlwin_text(w, c.x + WLCARD_PAD, c.y + 40 + (int)i * (LM_FONT_H + 4), tr(HELP_LINES[i]), 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     }
     if (line[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, line, 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
@@ -1416,7 +1417,7 @@ static void write_dump(struct app *a)
     rails(a, &R);
     int ys[WLRAIL_MAX];
     wlrail_layout(&R, ys);
-    static const char *const names[B_COUNT] = { "New", "Layout", "Undo", "Hint", "Shuffle", "Dim", "Help" };
+    static const char *const names[B_COUNT] = { N_("New"), N_("Layout"), N_("Undo"), N_("Hint"), N_("Shuffle"), N_("Dim"), N_("Help") };
     for (int i = 0; i < R.n; i++)
         if (ys[i] >= 0)
             fprintf(f, "btn %s x=%d y=%d w=%d h=%d\n", names[i], R.x + (WLRAIL_W - WLRAIL_D) / 2, ys[i], WLRAIL_D, WLRAIL_D);
@@ -1459,10 +1460,11 @@ static void layout_menu(struct app *a)
     char t[LM_MENU_ROOM] = "";
     size_t n = 0;
     for (int l = 0; l < NL && n < sizeof(t); l++) {
-        char size[24] = "new every game";
+        char size[24];
+        snprintf(size, sizeof(size), "%s", tr("new every game"));
         if (l != L_RANDOM)
             snprintf(size, sizeof(size), "%d tiles", g_shape[l].n);
-        int k = snprintf(t + n, sizeof(t) - n, "%s%s - %s%s", l ? "\n" : "", g_shape[l].name, size, l == a->g.shape ? "  \xe2\x80\xa2" : "");
+        int k = snprintf(t + n, sizeof(t) - n, "%s%s - %s%s", l ? "\n" : "", tr(g_shape[l].name), size, l == a->g.shape ? "  \xe2\x80\xa2" : "");
         n += k > 0 ? (size_t)k : 0;
     }
     if (!wlwin_menu(&a->win, t))
@@ -1508,7 +1510,7 @@ static void click_tile(struct app *a, int i)
     if (a->mix_at || i < 0 || i >= NT)                      /* (nothing while a mix waits; a box itself does nothing) */
         return;
     if (!is_free(&a->g, i)) {
-        say(a, "That tile is not free: it needs nothing on it and an open left or right side");
+        say(a, tr("That tile is not free: it needs nothing on it and an open left or right side"));
         sound(a, "no");
         return;
     }
@@ -1844,7 +1846,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event };
     if (wlwin_connect(&a.win, "mellagui-mahjong", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Mahjong", "mellagui.mahjong", win_w, win_h, 640, 480) < 0)
+    if (wlwin_open(&a.win, N_("Mahjong"), "mellagui.mahjong", win_w, win_h, 640, 480) < 0)
         return 1;
     if (!seed && shape < 0 && !setup && load_game(&a)) {
         say(&a, "Your last game goes on (N starts a new one)");

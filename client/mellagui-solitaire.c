@@ -46,6 +46,7 @@
 #include "wlrail.h"
 #include "wlwin.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 /* ================================================================ the rules (no display needed) ================================================================ */
 
@@ -337,7 +338,7 @@ static struct hint game_hint(struct game *g)
 /* ================================================================ how hard a deal is (no display needed) ================================================================ */
 
 enum { LV_RANDOM, LV_EASY, LV_MEDIUM, LV_HARD, LV_COUNT };
-static const char *const LEVEL_NAMES[LV_COUNT] = { "Random", "Easy", "Medium", "Hard" };
+static const char *const LEVEL_NAMES[LV_COUNT] = { N_("Random"), N_("Easy"), N_("Medium"), N_("Hard") };
 
 /* The solver's work is counted in positions: up to SOLVE_QUICK is a Medium deal, more (up to SOLVE_MAX) a Hard one; past that it gives up.
  * The limits are a count and not a time, so that a seed has the same level on every computer. */
@@ -684,7 +685,7 @@ static void sound(struct app *a, const char *name)
     wlc_flush(a->win.c);
 }
 
-static const char *const GAME_NAMES[PG_COUNT] = { "Klondike", "FreeCell", "Spider", "Pyramid", "TriPeaks" };
+static const char *const GAME_NAMES[PG_COUNT] = { N_("Klondike"), N_("FreeCell"), N_("Spider"), N_("Pyramid"), N_("TriPeaks") };
 static const char *const GAME_KEYS[PG_COUNT] = { "klondike", "freecell", "spider", "pyramid", "tripeaks" };
 
 /* ---- the file with the wins ---- */
@@ -849,7 +850,7 @@ static void next_game(struct app *a, int draw)
     int level = a->st.level;
     bool found = level == LV_RANDOM || (a->st.game ? patience_find_seed(&seed, a->st.game, level, 20000) : find_seed(&seed, draw, level, 3000));
     if (!found) {
-        say(a, "No %s deal was found: this one is random", LEVEL_NAMES[level]);
+        say(a, tr("No %s deal was found: this one is random"), tr(LEVEL_NAMES[level]));
         level = LV_RANDOM;
     }
     new_game(a, seed, draw);
@@ -915,7 +916,7 @@ static void p_turn(struct app *a)
 {
     int s = p_stock(&a->pb);
     if (s < 0 || !p_do(a, (struct pmove){ s, 0, -1 }))
-        say(a, a->game == PG_SPIDER && s >= 0 && a->pb.p[s].n ? "Every column needs a card before the next row" : "There is nothing to turn");
+        say(a, a->game == PG_SPIDER && s >= 0 && a->pb.p[s].n ? tr("Every column needs a card before the next row") : tr("There is nothing to turn"));
 }
 
 /* A foundation takes its cards by itself at the end (FreeCell). */
@@ -953,7 +954,7 @@ static void do_draw(struct app *a)
     }
     struct game saved = a->g;
     if (!game_draw(&a->g)) {
-        say(a, "The stock and the waste are empty");
+        say(a, tr("The stock and the waste are empty"));
         return;
     }
     struct game after = a->g;
@@ -968,7 +969,7 @@ static void do_draw(struct app *a)
 static void do_undo(struct app *a)
 {
     if (a->nundo == 0) {
-        say(a, "Nothing to take back");
+        say(a, tr("Nothing to take back"));
         return;
     }
     if (a->won) {
@@ -995,7 +996,7 @@ static void do_hint(struct app *a)
         int n = patience_moves(&a->pb, m, PC_MOVES);
         a->hint.kind = 0;
         if (!n) {
-            say(a, "No move is left: take some back (U) or start a new game (N)");
+            say(a, tr("No move is left: take some back (U) or start a new game (N)"));
             return;
         }
         a->hint.kind = a->pb.p[m[0].from].kind == PP_STOCK ? 2 : 1;
@@ -1008,16 +1009,16 @@ static void do_hint(struct app *a)
     a->hint = game_hint(&a->g);
     a->hint_until = now_ms() + 3000;
     if (a->hint.kind == 0)
-        say(a, "No move is left: take some back (U) or start a new game (N)");
+        say(a, tr("No move is left: take some back (U) or start a new game (N)"));
     else if (a->hint.kind == 2)
-        say(a, "Nothing to move on the table: turn the stock");
+        say(a, tr("Nothing to move on the table: turn the stock"));
     a->win.redraw = true;
 }
 
 static void start_finish(struct app *a)
 {
     if (a->game ? !p_finishable(&a->pb) : !game_finishable(&a->g)) {
-        say(a, "The finish is for when every card is face up and the stock is empty");
+        say(a, tr("The finish is for when every card is face up and the stock is empty"));
         return;
     }
     if (a->game) {
@@ -1428,7 +1429,7 @@ static void p_click(struct app *a, int pile, int idx, bool right, uint32_t t)
     if (patience_auto(&a->pb, pile, idx, &m))
         p_do(a, m);
     else
-        say(a, "That card has nowhere to go"), sound(a, "no");
+        say(a, tr("That card has nowhere to go")), sound(a, "no");
 }
 
 static void p_button(struct app *a, uint32_t button, uint32_t state, uint32_t t)
@@ -1584,16 +1585,16 @@ static void paint_status(struct app *a)
         int st = p_stock(&a->pb), left = st >= 0 ? a->pb.p[st].n : -1;
         char stock[24] = "";
         if (left >= 0)
-            snprintf(stock, sizeof(stock), "Stock %d   ", left);
-        snprintf(line, sizeof(line), "%s   Moves %d   Time %s   %sGame %u   %s", GAME_NAMES[a->game], a->pb.moves, t, stock, a->pb.seed, LEVEL_NAMES[a->level]);
+            snprintf(stock, sizeof(stock), tr("Stock %d   "), left);
+        snprintf(line, sizeof(line), tr("%s   Moves %d   Time %s   %sGame %u   %s"), tr(GAME_NAMES[a->game]), a->pb.moves, t, stock, a->pb.seed, tr(LEVEL_NAMES[a->level]));
     } else
-        snprintf(line, sizeof(line), "Moves %d   Time %s   Stock %d   Game %u   Turn %d   %s", a->g.moves, t, a->g.nstock, a->g.seed, a->g.draw, LEVEL_NAMES[a->level]);
+        snprintf(line, sizeof(line), tr("Moves %d   Time %s   Stock %d   Game %u   Turn %d   %s"), a->g.moves, t, a->g.nstock, a->g.seed, a->g.draw, tr(LEVEL_NAMES[a->level]));
     wlwin_text(w, WLRAIL_W + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, COL_TEXT, w->bw - WLRAIL_W - 24);
     char right[100];
     char best[16] = "-";
     if (a->st.best[a->game])
         fmt_time(a->st.best[a->game], best, sizeof(best));
-    snprintf(right, sizeof(right), "Won %d of %d   Best %s", a->st.won[a->game], a->st.played[a->game], best);
+    snprintf(right, sizeof(right), tr("Won %d of %d   Best %s"), a->st.won[a->game], a->st.played[a->game], best);
     int rw = lm_font_text_width(right);
     if (a->msg[0] && now_ms() - a->msg_ms < 6000)
         wlwin_text(w, WLRAIL_W + 12, y - 22, a->msg, 1, 0xfff3bfu, w->bw - WLRAIL_W - 24);
@@ -1620,7 +1621,7 @@ static void ic_finish(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const tips[B_COUNT] = { "Choose the game  G", "New game  N", "Take a move back  U", "Show a move  H", "Cards turned  1 / 3", "Difficulty  L", "Finish the game  F", "Keys  F1" };
+    static const char *const tips[B_COUNT] = { N_("Choose the game  G"), N_("New game  N"), N_("Take a move back  U"), N_("Show a move  H"), N_("Cards turned  1 / 3"), N_("Difficulty  L"), N_("Finish the game  F"), N_("Keys  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { NULL, ic_new, wlrail_ic_undo, wlrail_ic_hint, NULL, NULL, ic_finish, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_blue, lm_theme.btn_green, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_purple, lm_theme.btn_slate, lm_theme.btn_blue, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_blue_lit, lm_theme.btn_green_lit, lm_theme.btn_slate_lit, lm_theme.btn_amber_lit, lm_theme.btn_purple_lit, lm_theme.btn_slate_lit, lm_theme.btn_blue_lit, lm_theme.btn_rose_lit };
@@ -1631,7 +1632,7 @@ static void rails(const struct app *a, struct wlrail *L)
     L->n = B_COUNT;
     for (int i = 0; i < B_COUNT; i++) {
         bool idle = (i == B_UNDO && a->nundo == 0) || (i == B_FINISH && !(a->game ? p_finishable(&a->pb) : game_finishable(&a->g)));
-        L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i], .text = i == B_GAME ? (const char *[]){ "K", "F", "S", "P", "T" }[a->game] : i == B_DRAW ? (a->g.draw == 3 ? "3" : "1") : i == B_LEVEL ? (const char *[]){ "R", "E", "M", "H" }[a->st.level] : i == B_HELP ? "?" : NULL,
+        L->it[i] = (struct wlrail_item){ .tip = tr(tips[i]), .icon = icons[i], .text = i == B_GAME ? (const char *[]){ "K", "F", "S", "P", "T" }[a->game] : i == B_DRAW ? (a->g.draw == 3 ? "3" : "1") : i == B_LEVEL ? (const char *[]){ "R", "E", "M", "H" }[a->st.level] : i == B_HELP ? "?" : NULL,
                                          .base = base[i], .lite = lite[i], .show = !(i == B_DRAW && a->game) && !(i == B_FINISH && a->game > PG_FREECELL), .idle = idle, .lit = i == B_FINISH && a->finishing,
                                          .gap = i == B_NEW || i == B_UNDO || i == B_DRAW, .bottom = i == B_HELP };
     }
@@ -1645,71 +1646,71 @@ static void press_button(struct app *a, int i);
 #define HELP_LINES 12
 #define HELP_PAGES (PG_COUNT + 1)
 static const char *const HELP[HELP_PAGES][HELP_LINES] = {
-    { "The rail: choose the game, new game, take back, show a move,",
-      "cards turned (Klondike), difficulty, finish, help.",
+    { N_("The rail: choose the game, new game, take back, show a move,"),
+      N_("cards turned (Klondike), difficulty, finish, help."),
       "",
-      "G  choose the game        L  difficulty",
-      "N  new game               U or Ctrl+Z  take a move back",
-      "H  show a move            F  finish (Klondike, FreeCell)",
-      "F1  help                  Ctrl+Q  quit",
+      N_("G  choose the game        L  difficulty"),
+      N_("N  new game               U or Ctrl+Z  take a move back"),
+      N_("H  show a move            F  finish (Klondike, FreeCell)"),
+      N_("F1  help                  Ctrl+Q  quit"),
       "",
-      "The game number names a deal. Wins and the best time are",
-      "kept for every game separately. A change of game or of",
-      "difficulty in the middle of a game asks first." },
-    { "Goal: every card on the four foundations, Ace to King by suit.",
+      N_("The game number names a deal. Wins and the best time are"),
+      N_("kept for every game separately. A change of game or of"),
+      N_("difficulty in the middle of a game asks first.") },
+    { N_("Goal: every card on the four foundations, Ace to King by suit."),
       "",
-      "On the table a card goes on one of the other colour that is",
-      "one higher. A run moves as one. Only a King takes an empty",
+      N_("On the table a card goes on one of the other colour that is"),
+      N_("one higher. A run moves as one. Only a King takes an empty"),
       "column.",
-      "Click the stock to turn a card (1 and 3: how many at once).",
-      "The stock goes through as often as you like.",
-      "Drag cards; double or right click sends one to its foundation.",
+      N_("Click the stock to turn a card (1 and 3: how many at once)."),
+      N_("The stock goes through as often as you like."),
+      N_("Drag cards; double or right click sends one to its foundation."),
       "",
-      "Easy: won without thinking ahead. Medium: needs some care.",
-      "Hard: needs a long look ahead. Random: may not be winnable." },
-    { "Goal: every card on the foundations, Ace to King by suit.",
-      "All cards lie face up: it is a game of thinking, not of luck.",
+      N_("Easy: won without thinking ahead. Medium: needs some care."),
+      N_("Hard: needs a long look ahead. Random: may not be winnable.") },
+    { N_("Goal: every card on the foundations, Ace to King by suit."),
+      N_("All cards lie face up: it is a game of thinking, not of luck."),
       "",
-      "On the table a card goes on one of the other colour that is",
-      "one higher; any card takes an empty column.",
-      "A free cell (top left) holds one card. A run moves when the",
-      "empty cells and columns are enough to move it card by card.",
-      "Double or right click sends a card away, F finishes.",
+      N_("On the table a card goes on one of the other colour that is"),
+      N_("one higher; any card takes an empty column."),
+      N_("A free cell (top left) holds one card. A run moves when the"),
+      N_("empty cells and columns are enough to move it card by card."),
+      N_("Double or right click sends a card away, F finishes."),
       "",
-      "Easy has 5 free cells, Medium and Random 4, Hard 3.",
-      "A deal is not checked for whether it can be won." },
-    { "Goal: clear the table of two packs.",
+      N_("Easy has 5 free cells, Medium and Random 4, Hard 3."),
+      N_("A deal is not checked for whether it can be won.") },
+    { N_("Goal: clear the table of two packs."),
       "",
-      "A card goes on any card one higher, or to an empty column.",
-      "Only a run of one suit moves together. A run from King down",
-      "to Ace of one suit leaves the table by itself.",
-      "Click the stock (or Space) for a card on every column; no",
-      "column may be empty then.",
+      N_("A card goes on any card one higher, or to an empty column."),
+      N_("Only a run of one suit moves together. A run from King down"),
+      N_("to Ace of one suit leaves the table by itself."),
+      N_("Click the stock (or Space) for a card on every column; no"),
+      N_("column may be empty then."),
       "",
-      "Tip: empty a column early, and keep suits together.",
-      "Easy has 1 suit, Medium 2, Hard and Random 4.",
-      "A deal is not checked for whether it can be won." },
-    { "Goal: clear the pyramid.",
+      N_("Tip: empty a column early, and keep suits together."),
+      N_("Easy has 1 suit, Medium 2, Hard and Random 4."),
+      N_("A deal is not checked for whether it can be won.") },
+    { N_("Goal: clear the pyramid."),
       "",
-      "Take away two cards that make 13: Ace 1, Jack 11, Queen 12.",
-      "A King is 13 and goes alone.",
-      "Only a card with nothing lying on it, or the top of the",
-      "waste, can be taken. Click one and then the other, or drag.",
-      "Click the stock (or Space) to turn a card. When the stock is",
-      "empty, click its place: it goes through three times.",
+      N_("Take away two cards that make 13: Ace 1, Jack 11, Queen 12."),
+      N_("A King is 13 and goes alone."),
+      N_("Only a card with nothing lying on it, or the top of the"),
+      N_("waste, can be taken. Click one and then the other, or drag."),
+      N_("Click the stock (or Space) to turn a card. When the stock is"),
+      N_("empty, click its place: it goes through three times."),
       "",
-      "Easy, Medium and Hard deals can be won; Random may not." },
-    { "Goal: clear the three peaks.",
+      N_("Easy, Medium and Hard deals can be won; Random may not.") },
+    { N_("Goal: clear the three peaks."),
       "",
-      "Click a free card that is one higher or lower than the top",
-      "of the waste, suits do not matter. A King and an Ace are",
-      "neighbours. A card turns over when nothing lies on it.",
-      "Click the stock (or Space) for a new card; it goes through",
-      "only once.",
+      N_("Click a free card that is one higher or lower than the top"),
+      N_("of the waste, suits do not matter. A King and an Ace are"),
+      N_("neighbours. A card turns over when nothing lies on it."),
+      N_("Click the stock (or Space) for a new card; it goes through"),
+      N_("only once."),
       "",
-      "Tip: the longer a chain of cards, the better. Look which",
-      "card opens the most before you take it.",
-      "Easy, Medium and Hard deals can be won; Random may not." },
+      N_("Tip: the longer a chain of cards, the better. Look which"),
+      N_("card opens the most before you take it."),
+      N_("Easy, Medium and Hard deals can be won; Random may not.") },
 };
 
 static void open_help(struct app *a)
@@ -1742,30 +1743,30 @@ static void paint_card(struct app *a)
     int nb;
     card_rect(a, &c, &nb);
     char help[64];
-    snprintf(help, sizeof(help), "%s   %d / %d", a->page ? GAME_NAMES[a->page - 1] : "Help", a->page + 1, HELP_PAGES);
-    const char *title = a->prompt == P_NEW ? "New game" : a->prompt == P_WON ? "You won!" : help;
+    snprintf(help, sizeof(help), "%s   %d / %d", a->page ? tr(GAME_NAMES[a->page - 1]) : tr("Help"), a->page + 1, HELP_PAGES);
+    const char *title = a->prompt == P_NEW ? tr("New game") : a->prompt == P_WON ? tr("You won!") : help;
     wlcard_frame(w, &c, c.w, c.h, title, COL_ACCENT, lm_theme.background, lm_theme.text_bright);
     char line[160] = "", line2[120] = "";
-    const char *labels[3] = { "Cancel", "OK", "Close" };
+    const char *labels[3] = { N_("Cancel"), "OK", N_("Close") };
     uint32_t cols[3] = { lm_theme.btn_grey, lm_theme.btn_blue, lm_theme.btn_blue };
     if (a->prompt == P_NEW) {
-        snprintf(line, sizeof(line), "Give this game up and deal a new one?");
-        labels[1] = "New game";
+        snprintf(line, sizeof(line), tr("Give this game up and deal a new one?"));
+        labels[1] = tr("New game");
         cols[1] = lm_theme.btn_green;
     } else if (a->prompt == P_WON) {
         char t[16];
         fmt_time(elapsed_s(a), t, sizeof(t));
-        snprintf(line, sizeof(line), "%d moves in %s.", a->game ? a->pb.moves : a->g.moves, t);
-        snprintf(line2, sizeof(line2), "Won %d of %d games.", a->st.won[a->game], a->st.played[a->game]);
-        labels[0] = "Close";
-        labels[1] = "New game";
+        snprintf(line, sizeof(line), tr("%d moves in %s."), a->game ? a->pb.moves : a->g.moves, t);
+        snprintf(line2, sizeof(line2), tr("Won %d of %d games."), a->st.won[a->game], a->st.played[a->game]);
+        labels[0] = tr("Close");
+        labels[1] = tr("New game");
         cols[1] = lm_theme.btn_green;
     } else {
-        labels[0] = "Previous";
-        labels[1] = "Next";
+        labels[0] = tr("Previous");
+        labels[1] = tr("Next");
         cols[1] = lm_theme.btn_grey;
         for (int k = 0; k < HELP_LINES && HELP[a->page][k]; k++)
-            wlwin_text(w, c.x + WLCARD_PAD, c.y + 40 + k * (LM_FONT_H + 4), HELP[a->page][k], 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
+            wlwin_text(w, c.x + WLCARD_PAD, c.y + 40 + k * (LM_FONT_H + 4), tr(HELP[a->page][k]), 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     }
     if (line[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, line, 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
@@ -1889,7 +1890,7 @@ static void write_dump(struct app *a)
     rails(a, &R);
     int ys[WLRAIL_MAX];
     wlrail_layout(&R, ys);
-    static const char *const names[B_COUNT] = { "Game", "New", "Undo", "Hint", "Draw", "Level", "Finish", "Help" };
+    static const char *const names[B_COUNT] = { N_("Game"), N_("New"), N_("Undo"), N_("Hint"), N_("Draw"), N_("Level"), N_("Finish"), N_("Help") };
     for (int i = 0; i < R.n; i++)
         if (ys[i] >= 0)
             fprintf(f, "btn %s x=%d y=%d w=%d h=%d\n", names[i], R.x + (WLRAIL_W - WLRAIL_D) / 2, ys[i], WLRAIL_D, WLRAIL_D);
@@ -1929,7 +1930,7 @@ static void set_level(struct app *a, int level)
         a->next_game_kind = a->game;
         a->prompt = P_NEW;
         a->pc_hover = a->pc_down = -1;
-        say(a, "%s starts with the next new game", LEVEL_NAMES[level]);
+        say(a, tr("%s starts with the next new game"), tr(LEVEL_NAMES[level]));
     }
     a->win.redraw = true;
 }
@@ -1941,7 +1942,7 @@ static void level_menu(struct app *a)
     char t[128];
     int n = 0;
     for (int i = 0; i < LV_COUNT; i++)
-        n += snprintf(t + n, sizeof(t) - (size_t)n, "%s%s\n", LEVEL_NAMES[LEVEL_ORDER[i]], LEVEL_ORDER[i] == a->st.level ? "  *" : "");
+        n += snprintf(t + n, sizeof(t) - (size_t)n, "%s%s\n", tr(LEVEL_NAMES[LEVEL_ORDER[i]]), LEVEL_ORDER[i] == a->st.level ? "  *" : "");
     a->menu = 0;
     if (!wlwin_menu(&a->win, t))                            /* a compositor without menus: the next level */
         set_level(a, (a->st.level + 1) % LV_COUNT);
@@ -1978,7 +1979,7 @@ static void game_menu(struct app *a)
     char t[128];
     int n = 0;
     for (int i = 0; i < PG_COUNT; i++)
-        n += snprintf(t + n, sizeof(t) - (size_t)n, "%s%s\n", GAME_NAMES[i], i == a->game ? "  *" : "");
+        n += snprintf(t + n, sizeof(t) - (size_t)n, "%s%s\n", tr(GAME_NAMES[i]), i == a->game ? "  *" : "");
     a->menu = 1;
     if (!wlwin_menu(&a->win, t))
         set_game(a, (a->game + 1) % PG_COUNT);
@@ -2007,7 +2008,7 @@ static void press_button(struct app *a, int i)
         else {
             a->prompt = P_NEW;
             a->pc_hover = a->pc_down = -1;
-            say(a, "Turn %d starts with the next new game", d);
+            say(a, tr("Turn %d starts with the next new game"), d);
         }
         break;
     }
@@ -2025,7 +2026,7 @@ static void send_up(struct app *a, struct loc from)
     if (auto_target(&a->g, from, true, &to))
         do_move(a, from, to);
     else
-        say(a, "That card has nowhere to go"), sound(a, "no");
+        say(a, tr("That card has nowhere to go")), sound(a, "no");
 }
 
 static void card_pointer(struct app *a, uint32_t op, const union lm_arg *args)
@@ -2146,7 +2147,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
             a->dragging = false;
             a->press = false;
             if (to.kind != L_NONE && !do_move(a, from, to))
-                say(a, "That card does not go there"), sound(a, "no");
+                say(a, tr("That card does not go there")), sound(a, "no");
         } else if (a->press && button == (uint32_t)a->press_button) {
             struct loc p = a->pressed;
             a->press = false;
@@ -2543,7 +2544,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .global = global_event, .pointer = pointer_event, .keyboard = keyboard_event, .menu = menu_event, .close = close_event };
     if (wlwin_connect(&a.win, "mellagui-solitaire", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Solitaire", "mellagui.solitaire", win_w, win_h, 640, 520) < 0)
+    if (wlwin_open(&a.win, N_("Solitaire"), "mellagui.solitaire", win_w, win_h, 640, 520) < 0)
         return 1;
     if (almost) {
         game_almost(&a.g, draw);

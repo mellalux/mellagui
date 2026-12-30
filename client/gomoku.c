@@ -1,6 +1,7 @@
 /* gomoku.c - five in a row: the rules and the computer player (see gomoku.h). */
 #include "gomoku.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -591,12 +592,12 @@ static const struct {
     int depth, time_ms, noise;
     bool vcf;
 } LEVELS[] = {
-    { "Beginner", 1, 0, 900, false },
-    { "Casual", 2, 0, 250, false },
-    { "Easy", 3, 0, 80, false },
-    { "Moderate", 4, 0, 20, true },
-    { "Good", 0, 700, 0, true },
-    { "Strong", 0, 2500, 0, true },
+    { N_("Beginner"), 1, 0, 900, false },
+    { N_("Casual"), 2, 0, 250, false },
+    { N_("Easy"), 3, 0, 80, false },
+    { N_("Moderate"), 4, 0, 20, true },
+    { N_("Good"), 0, 700, 0, true },
+    { N_("Strong"), 0, 2500, 0, true },
 };
 
 int gmai_level_count(void) { return (int)(sizeof(LEVELS) / sizeof(LEVELS[0])); }

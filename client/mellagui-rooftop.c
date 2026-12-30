@@ -42,6 +42,7 @@
 #include "wlrail.h"
 #include "wlsbar.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define NLEVELS ((int)(sizeof(ROOF_LEVELS) / sizeof(ROOF_LEVELS[0])))
 #define NSPEEDS 7
@@ -104,10 +105,10 @@ struct app {
 };
 
 static const struct { char c; const char *name; } ED_TOOLS[] = {
-    { ROOF_TILE, "Roof" }, { ROOF_LADDER, "Ladder" }, { ROOF_COIN, "Fish" }, { ROOF_START, "Tom starts here" }, { ROOF_VANE, "Weathervane, the way out" },
-    { ROOF_HATCH, "Attic window: Filips come out" }, { ROOF_DRAIN, "Drain: swallows Filips" }, { ROOF_FIRE, "Hot chimney pot" }, { ROOF_LOOSE, "Loose plank" },
-    { ROOF_LINE, "Washing line: throws" }, { ROOF_WALL, "Wall" },
-    { ROOF_BOOST, "Speed boost (1.5 times)" }, { ROOF_BOOST2, "Speed boost: he runs (2 times)" }, { ROOF_BOOST3, "Speed boost: he sprints (2.5 times)" }, { ROOF_BLOCK, "Red block" }, { ROOF_BLUE, "Blue switch: the red blocks go" }, { ROOF_RED, "Red switch: the red blocks come back" }, { ROOF_AIR, "Erase (also the right button)" },
+    { ROOF_TILE, N_("Roof") }, { ROOF_LADDER, N_("Ladder") }, { ROOF_COIN, N_("Fish") }, { ROOF_START, N_("Tom starts here") }, { ROOF_VANE, N_("Weathervane, the way out") },
+    { ROOF_HATCH, N_("Attic window: Filips come out") }, { ROOF_DRAIN, N_("Drain: swallows Filips") }, { ROOF_FIRE, N_("Hot chimney pot") }, { ROOF_LOOSE, N_("Loose plank") },
+    { ROOF_LINE, N_("Washing line: throws") }, { ROOF_WALL, N_("Wall") },
+    { ROOF_BOOST, N_("Speed boost (1.5 times)") }, { ROOF_BOOST2, N_("Speed boost: he runs (2 times)") }, { ROOF_BOOST3, N_("Speed boost: he sprints (2.5 times)") }, { ROOF_BLOCK, N_("Red block") }, { ROOF_BLUE, N_("Blue switch: the red blocks go") }, { ROOF_RED, N_("Red switch: the red blocks come back") }, { ROOF_AIR, N_("Erase (also the right button)") },
 };
 #define NTOOLS ((int)(sizeof(ED_TOOLS) / sizeof(ED_TOOLS[0])))
 #define ED_NAME (NTOOLS + 4)                /* the field with the level's name */
@@ -401,15 +402,15 @@ static void paint_hud(struct app *a)
     struct wlwin *w = &a->win;
     int W = a->cell * ROOF_COLS, x = a->ox + 10, top = a->oy - HUD_H, y = top + (HUD_H - LM_FONT_H) / 2 - 1;
     wlwin_fill(w, a->ox, top, W, HUD_H, 0x0a1028u);       /* the colour the sky begins with: one picture */
-    x = hud_item(w, x, y, "Score", a->g.score);
-    x = hud_item(w, x, y, "Bonus", a->g.bonus);
-    wlwin_text_sized(w, x, y, "Lives", HUD_SIZE, false, 0x8f9ac8u, 0);
-    x += wlwin_text_sized_w(w, "Lives", HUD_SIZE, false) + 7;
+    x = hud_item(w, x, y, tr("Score"), a->g.score);
+    x = hud_item(w, x, y, tr("Bonus"), a->g.bonus);
+    wlwin_text_sized(w, x, y, tr("Lives"), HUD_SIZE, false, 0x8f9ac8u, 0);
+    x += wlwin_text_sized_w(w, tr("Lives"), HUD_SIZE, false) + 7;
     for (int i = 0; i < LM_MAX(0, a->g.lives); i++, x += 18)
         hud_head(w, x, top + (HUD_H - 15) / 2, 0xf0c36au);
     x += 14;
-    x = hud_item(w, x, y, "Best", a->best);
-    x = hud_item(w, x, y, "Speed", a->speed);
+    x = hud_item(w, x, y, tr("Best"), a->best);
+    x = hud_item(w, x, y, tr("Speed"), a->speed);
     if (a->g.boost) {                                       /* what is left of the boost */
         int bw = 60 * a->g.boost / ROOF_BOOST_TICKS;
         wlwin_round_fill(w, x, top + HUD_H / 2 - 4, 62, 8, 4, 0x232c55u);
@@ -418,8 +419,8 @@ static void paint_hud(struct app *a)
     }
     /* the level's name at the right, when there is room for it */
     char mine[32];
-    snprintf(mine, sizeof(mine), a->index >= NLEVELS ? "My level %d" : "Your level", a->index >= NLEVELS ? a->own[a->index - NLEVELS] + 1 : 0);
-    const char *name = a->index >= 0 && a->index < NLEVELS ? ROOF_LEVELS[a->index].name : a->lv.name[0] ? a->lv.name : mine;
+    snprintf(mine, sizeof(mine), a->index >= NLEVELS ? tr("My level %d") : tr("Your level"), a->index >= NLEVELS ? a->own[a->index - NLEVELS] + 1 : 0);
+    const char *name = a->index >= 0 && a->index < NLEVELS ? tr(ROOF_LEVELS[a->index].name) : a->lv.name[0] ? a->lv.name : mine;
     int tw = wlwin_text_sized_w(w, name, HUD_SIZE, true);
     if (x + tw <= a->ox + W - 10)
         wlwin_text_sized(w, a->ox + W - 10 - tw, y, name, HUD_SIZE, true, 0xffd43bu, 0);
@@ -474,7 +475,7 @@ static void slot_save(struct app *a)
     if (ok)
         a->dirty = false;
     else
-        snprintf(a->note, sizeof(a->note), "The level could not be saved");
+        snprintf(a->note, sizeof(a->note), tr("The level could not be saved"));
 }
 
 /* the slot's level; an empty slot begins as a copy of `from` (NULL: a bare floor) */
@@ -490,7 +491,7 @@ static void slot_load(struct app *a, const char *from)
         if (roofedit_load(&a->ed, text, err, sizeof(err))) {
             snprintf(bad, sizeof(bad), "%s.bad", path);     /* put aside, not written over */
             if (rename(path, bad) == 0)
-                snprintf(a->note, sizeof(a->note), "That file was not a level: it is kept as level-%d.txt.bad", a->slot + 1);
+                snprintf(a->note, sizeof(a->note), tr("That file was not a level: it is kept as level-%d.txt.bad"), a->slot + 1);
         }
     } else if (!from || roofedit_load(&a->ed, from, err, sizeof(err))) {
         roofedit_new(&a->ed);
@@ -529,7 +530,7 @@ static void editor_try(struct app *a)
     slot_save(a);
     roofedit_text(&a->ed, a->own_drawn);
     if (roof_level_parse(&lv, a->own_drawn, err, sizeof(err))) {
-        snprintf(a->note, sizeof(a->note), "Not yet: %.100s", err);
+        snprintf(a->note, sizeof(a->note), tr("Not yet: %.100s"), err);
         a->win.redraw = true;
         return;
     }
@@ -548,11 +549,11 @@ static const char *editor_verdict(struct app *a)
     if (strcmp(text, last) && !a->painting) {               /* the search takes a moment: not while drawing */
         snprintf(last, sizeof(last), "%s", text);
         if (roof_level_parse(&lv, text, err, sizeof(err)))
-            snprintf(said, sizeof(said), "Put down Tom's place and the weathervane");
+            snprintf(said, sizeof(said), tr("Put down Tom's place and the weathervane"));
         else if (!roof_reachable(&lv, err, sizeof(err)))
-            snprintf(said, sizeof(said), "Warning: %s", err);
+            snprintf(said, sizeof(said), tr("Warning: %s"), err);
         else
-            snprintf(said, sizeof(said), "Everything can be reached");
+            snprintf(said, sizeof(said), tr("Everything can be reached"));
     }
     return said;
 }
@@ -642,7 +643,7 @@ static void paint_editor(struct app *a)
     wlwin_fill(w, a->ox, top, W, ED_HUD_H, 0x0a1028u);
     if (hx >= 0 && hx < ROOF_COLS && hy >= 0 && hy < ROOF_ROWS) {     /* where the pointer is, counted as the warning counts */
         char where[32];
-        snprintf(where, sizeof(where), "col %d   row %d", hx + 1, hy + 1);
+        snprintf(where, sizeof(where), tr("col %d   row %d"), hx + 1, hy + 1);
         wlwin_text(w, a->ox + 626, top + 3 + (32 - LM_FONT_H) / 2, where, 1, 0xffffffu, LM_MAX(1, W - 630));
     }
     for (int i = 0; i < NTOOLS; i++) {
@@ -658,8 +659,8 @@ static void paint_editor(struct app *a)
     }
     char num[16], name[48];
     int ty = top + 40 + (22 - LM_FONT_H) / 2;
-    wlwin_text(w, a->ox + 8, ty, "Filips", 1, 0x8f9ac8u, 0);
-    wlwin_text(w, a->ox + 152, ty, "Every", 1, 0x8f9ac8u, 0);
+    wlwin_text(w, a->ox + 8, ty, tr("Filips"), 1, 0x8f9ac8u, 0);
+    wlwin_text(w, a->ox + 152, ty, tr("Every"), 1, 0x8f9ac8u, 0);
     for (int i = 0; i < 4; i++) {
         int x, y, bw, bh;
         ed_rect(a, NTOOLS + i, &x, &y, &bw, &bh);
@@ -682,9 +683,9 @@ static void paint_editor(struct app *a)
         int tw = LM_MIN(lm_font_text_width(a->ed.p.name), fw - 16);
         wlwin_fill(w, fx + 8 + tw + 1, fy + 4, 2, fh - 8, 0xffd43bu);
     }
-    wlwin_text(w, fx + 8, ty, a->ed.p.name[0] || a->naming ? a->ed.p.name : "Name...", 1, a->ed.p.name[0] ? 0xffd43bu : 0x6d78a8u, fw - 16);
+    wlwin_text(w, fx + 8, ty, a->ed.p.name[0] || a->naming ? a->ed.p.name : tr("Name..."), 1, a->ed.p.name[0] ? 0xffd43bu : 0x6d78a8u, fw - 16);
     int tool = ed_at(a, a->px, a->py);
-    const char *line = a->note[0] ? a->note : tool >= 0 && tool < NTOOLS ? ED_TOOLS[tool].name : editor_verdict(a);
+    const char *line = a->note[0] ? a->note : tool >= 0 && tool < NTOOLS ? tr(ED_TOOLS[tool].name) : editor_verdict(a);
     wlwin_text(w, a->ox + 500, ty, line, 1, 0xbfc7e8u, LM_MAX(1, W - 504));
 }
 
@@ -797,8 +798,8 @@ static void ic_list(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    static const char *const play_tips[B_COUNT] = { "New game  R", "Pause  P", "Previous level", "Next level", "Characters  T", "Level editor  E", "Best players  B", "", "", "", "Music  M", "Sounds  N", "Help  F1" };
-    static const char *const ed_tips[B_COUNT] = { "", "Try the level  Enter", "Previous level of yours", "Next level of yours", "", "Back to the game  E", "", "Your levels  L", "Undo  Ctrl+Z", "Start afresh", "Music  M", "Sounds  N", "Help  F1" };
+    static const char *const play_tips[B_COUNT] = { N_("New game  R"), N_("Pause  P"), N_("Previous level"), N_("Next level"), N_("Characters  T"), N_("Level editor  E"), N_("Best players  B"), "", "", "", N_("Music  M"), N_("Sounds  N"), N_("Help  F1") };
+    static const char *const ed_tips[B_COUNT] = { "", N_("Try the level  Enter"), N_("Previous level of yours"), N_("Next level of yours"), "", N_("Back to the game  E"), "", N_("Your levels  L"), N_("Undo  Ctrl+Z"), N_("Start afresh"), N_("Music  M"), N_("Sounds  N"), N_("Help  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { wlrail_ic_again, ic_pause, ic_prev, ic_next, NULL, NULL, ic_cup, ic_list, wlrail_ic_undo, wlrail_ic_again, ic_music, ic_sound, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_green, a->editing ? lm_theme.btn_green : lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_purple,
                                      lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_slate, lm_theme.btn_amber, lm_theme.btn_blue, lm_theme.btn_blue, lm_theme.btn_rose };
@@ -810,7 +811,7 @@ static void rails(const struct app *a, struct wlrail *L)
     for (int i = 0; i < B_COUNT; i++) {
         bool show = a->editing ? i != B_RESTART && i != B_TEXT && i != B_SCORES : i != B_UNDO && i != B_CLEAR && i != B_LIST;
         bool off = (i == B_MUSIC && !a->music) || (i == B_SOUND && !a->sounds);
-        L->it[i] = (struct wlrail_item){ .tip = a->editing ? ed_tips[i] : play_tips[i], .icon = a->editing && i == B_PAUSE ? ic_play : icons[i],
+        L->it[i] = (struct wlrail_item){ .tip = a->editing ? tr(ed_tips[i]) : tr(play_tips[i]), .icon = a->editing && i == B_PAUSE ? ic_play : icons[i],
                                          .text = i == B_HELP ? "?" : i == B_TEXT ? "T" : i == B_EDIT ? "E" : NULL, .base = base[i],
                                          .lite = lite[i], .show = show, .lit = (i == B_TEXT && a->text) || (i == B_EDIT && a->editing), .idle = (i == B_UNDO && !a->ed.n) || off,
                                          .gap = i == B_PREV || i == B_TEXT || i == B_UNDO, .bottom = i == B_HELP || i == B_MUSIC || i == B_SOUND };
@@ -822,31 +823,31 @@ struct help_key { const char *cap[2], *what; };
 struct help_thing { char c; const char *what; };
 
 static const struct help_key KEYS[] = {
-    { { "Left", "Right" }, "walk: once is enough" }, { { "Up", NULL }, "climb up" }, { { "Down", NULL }, "climb down, or stop" },
-    { { "Space", NULL }, "jump; arrows steer in the air" }, { { "P", NULL }, "pause" }, { { "R", NULL }, "new game" }, { { "-", "+" }, "slower, faster" },
-    { { "M", "N" }, "music, sounds" }, { { "T", NULL }, "plain characters" }, { { "E", NULL }, "make levels of your own" },
-    { { "B", NULL }, "the best players" },
+    { { N_("Left"), N_("Right") }, N_("walk: once is enough") }, { { N_("Up"), NULL }, N_("climb up") }, { { N_("Down"), NULL }, N_("climb down, or stop") },
+    { { N_("Space"), NULL }, N_("jump; arrows steer in the air") }, { { "P", NULL }, "pause" }, { { "R", NULL }, N_("new game") }, { { "-", "+" }, N_("slower, faster") },
+    { { "M", "N" }, N_("music, sounds") }, { { "T", NULL }, N_("plain characters") }, { { "E", NULL }, N_("make levels of your own") },
+    { { "B", NULL }, N_("the best players") },
 };
 static const struct help_thing THINGS[] = {
-    { ROOF_VANE, "get here before the bonus is gone" }, { 'o', "Filip: jump over him" }, { ROOF_HATCH, "where Filip comes from" },
-    { ROOF_DRAIN, "where he goes" }, { ROOF_COIN, "fish: points" }, { ROOF_LADDER, "a jump into one holds on" }, { ROOF_FIRE, "hot: keep off" },
-    { ROOF_LOOSE, "goes once you leave it" }, { ROOF_LINE, "a washing line: throws you" }, { ROOF_BOOST, "speed boosts: dots say how fast" }, { ROOF_BLOCK, "red block: solid" }, { ROOF_BLUE, "blue switch: red blocks go" }, { ROOF_RED, "red switch: they come back" },
+    { ROOF_VANE, N_("get here before the bonus is gone") }, { 'o', N_("Filip: jump over him") }, { ROOF_HATCH, N_("where Filip comes from") },
+    { ROOF_DRAIN, N_("where he goes") }, { ROOF_COIN, N_("fish: points") }, { ROOF_LADDER, N_("a jump into one holds on") }, { ROOF_FIRE, N_("hot: keep off") },
+    { ROOF_LOOSE, N_("goes once you leave it") }, { ROOF_LINE, N_("a washing line: throws you") }, { ROOF_BOOST, N_("speed boosts: dots say how fast") }, { ROOF_BLOCK, N_("red block: solid") }, { ROOF_BLUE, N_("blue switch: red blocks go") }, { ROOF_RED, N_("red switch: they come back") },
 };
 static const struct help_key ED_KEYS[] = {
-    { { "Click", NULL }, "draw (drag too)" }, { { "Right", "button" }, "erase" }, { { "1", "0" }, "the first ten tools" }, { { "Ctrl+Z", NULL }, "take back" },
-    { { "Enter", NULL }, "try the level" }, { { "E", NULL }, "back to the drawing, or the game" }, { { "L", NULL }, "your levels: name, order, delete" }, { { "M", "N" }, "music, sounds" },
+    { { N_("Click"), NULL }, N_("draw (drag too)") }, { { N_("Right"), "button" }, "erase" }, { { "1", "0" }, N_("the first ten tools") }, { { N_("Ctrl+Z"), NULL }, N_("take back") },
+    { { N_("Enter"), NULL }, N_("try the level") }, { { "E", NULL }, N_("back to the drawing, or the game") }, { { "L", NULL }, N_("your levels: name, order, delete") }, { { "M", "N" }, N_("music, sounds") },
 };
 static const char *const ED_STEPS[] = {
-    "1.  Draw the roofs and walls.",
-    "2.  Ladders: from the upper floor's",
-    "     roof down to the floor below.",
-    "3.  Put down Tom and the weathervane.",
-    "4.  Hatches let Filips out, drains",
-    "     take them away.",
-    "5.  Press Enter and try it.",
+    N_("1.  Draw the roofs and walls."),
+    N_("2.  Ladders: from the upper floor's"),
+    N_("     roof down to the floor below."),
+    N_("3.  Put down Tom and the weathervane."),
+    N_("4.  Hatches let Filips out, drains"),
+    N_("     take them away."),
+    N_("5.  Press Enter and try it."),
     "",
-    "Finished levels are played after",
-    "the game's own, in their order.",
+    N_("Finished levels are played after"),
+    N_("the game's own, in their order."),
 };
 #define N_OF(a) ((int)(sizeof(a) / sizeof((a)[0])))
 #define HELP_W 620
@@ -870,7 +871,7 @@ static void help_keys(struct wlwin *w, int x, int y, const struct help_key *k, i
         if (k[i].cap[1])
             key_cap(w, &at, y, k[i].cap[1]);
         int tx = LM_MAX(at + 4, x + 110);
-        wlwin_text(w, tx, y + (21 - LM_FONT_H) / 2, k[i].what, 1, lm_theme.text, LM_MAX(1, x + room - tx));
+        wlwin_text(w, tx, y + (21 - LM_FONT_H) / 2, tr(k[i].what), 1, lm_theme.text, LM_MAX(1, x + room - tx));
     }
 }
 
@@ -878,14 +879,14 @@ static void paint_help(struct app *a, const struct wlcard *c)
 {
     struct wlwin *w = &a->win;
     int x = c->x + WLCARD_PAD, half = (c->w - 3 * WLCARD_PAD) / 2, rx = x + half + WLCARD_PAD, y = c->y + 40;
-    wlwin_text_bold(w, x, y, a->editing ? "Drawing" : "Keys", 1, lm_theme.accent, half);
-    wlwin_text_bold(w, rx, y, a->editing ? "A level of your own" : "On the roofs", 1, lm_theme.accent, half);
+    wlwin_text_bold(w, x, y, a->editing ? tr("Drawing") : tr("Keys"), 1, lm_theme.accent, half);
+    wlwin_text_bold(w, rx, y, a->editing ? tr("A level of your own") : tr("On the roofs"), 1, lm_theme.accent, half);
     y += LM_FONT_H + 8;
     wlwin_fill(w, rx - WLCARD_PAD / 2, c->y + 40, 1, c->h - 96, lm_theme.text_dim);
     if (a->editing) {
         help_keys(w, x, y, ED_KEYS, N_OF(ED_KEYS), half);
         for (int i = 0; i < N_OF(ED_STEPS); i++)
-            wlwin_text(w, rx, y + 3 + i * 23, ED_STEPS[i], 1, lm_theme.text, half);
+            wlwin_text(w, rx, y + 3 + i * 23, tr(ED_STEPS[i]), 1, lm_theme.text, half);
         return;
     }
     help_keys(w, x, y, KEYS, N_OF(KEYS), half);
@@ -893,7 +894,7 @@ static void paint_help(struct app *a, const struct wlcard *c)
         int ty = y + i * 28;
         wlwin_round_fill(w, rx, ty - 2, 30, 26, 6, 0x5a6796u);
         roofart_icon(w, THINGS[i].c, rx + 6, ty + 3, 18);
-        wlwin_text(w, rx + 40, ty + (21 - LM_FONT_H) / 2, THINGS[i].what, 1, lm_theme.text, half - 40);
+        wlwin_text(w, rx + 40, ty + (21 - LM_FONT_H) / 2, tr(THINGS[i].what), 1, lm_theme.text, half - 40);
     }
 }
 
@@ -907,7 +908,7 @@ static void paint_scores(struct app *a, const struct wlcard *c)
         char line[32];
         snprintf(line, sizeof(line), "%d.", i + 1);
         wlwin_text(w, x, y, line, 1, rgb, 0);
-        wlwin_text(w, x + 32, y, !a->top[i] ? "- - -" : a->top_name[i][0] ? a->top_name[i] : "Tom", 1, rgb, c->w - 2 * WLCARD_PAD - 130);
+        wlwin_text(w, x + 32, y, !a->top[i] ? "- - -" : a->top_name[i][0] ? a->top_name[i] : tr("Tom"), 1, rgb, c->w - 2 * WLCARD_PAD - 130);
         if (a->top[i]) {
             snprintf(line, sizeof(line), "%d", a->top[i]);
             wlwin_text(w, right - wlwin_text_sized_w(w, line, 1.0, false), y, line, 1, rgb, 0);
@@ -917,12 +918,12 @@ static void paint_scores(struct app *a, const struct wlcard *c)
 
 static int card_buttons(const struct app *a, const char **labels, uint32_t *cols)
 {
-    labels[0] = "Close";
+    labels[0] = tr("Close");
     cols[0] = lm_theme.btn_grey;
     if (a->prompt == P_DONE && a->index >= 0) {
-        labels[1] = "Next level";
+        labels[1] = tr("Next level");
     } else if (a->prompt == P_DONE) {
-        labels[1] = "New game";
+        labels[1] = tr("New game");
     } else {
         return 1;
     }
@@ -964,9 +965,9 @@ static void paint_over(struct app *a)
     wlwin_shade(w, a->ox, a->oy, W, H, 0x05081au, 110);
     wlwin_round_fill(w, x - 3, y - 3, bw + 6, bh + 6, 18, 0xffd43bu);
     wlwin_round_fill(w, x, y, bw, bh, 15, 0x0f1638u);
-    centred(a, y + 10, "GAME OVER", 2.4, true, 0xff6b6bu);
+    centred(a, y + 10, tr("GAME OVER"), 2.4, true, 0xff6b6bu);
     int ty = y + 14 + LM_FONT_H * 12 / 5;
-    snprintf(line, sizeof(line), "Your score %d", a->g.score);
+    snprintf(line, sizeof(line), tr("Your score %d"), a->g.score);
     centred(a, ty, line, 1.3, true, 0xffffffu);
     ty += LM_FONT_H * 2 + 2;
     wlwin_fill(w, x + 24, ty - 8, bw - 48, 1, 0x39457cu);
@@ -977,7 +978,7 @@ static void paint_over(struct app *a)
             wlwin_round_fill(w, x + 18, ty - 4, bw - 36, row - 2, 8, 0x283266u);
         snprintf(line, sizeof(line), "%d.", i + 1);
         text_at(a, x + 30, ty, line, 1.0, mine, rgb, 0);
-        const char *name = !a->top[i] ? "- - -" : a->top_name[i][0] || mine ? a->top_name[i] : "Tom";
+        const char *name = !a->top[i] ? "- - -" : a->top_name[i][0] || mine ? a->top_name[i] : tr("Tom");
         text_at(a, x + 62, ty, name, 1.0, mine, rgb, bw - 160);
         if (mine) {
             int cx = x + 62 + LM_MIN(wlwin_text_sized_w(w, name, 1.0, true), bw - 160);
@@ -988,7 +989,7 @@ static void paint_over(struct app *a)
             text_at(a, x + bw - 30 - wlwin_text_sized_w(w, line, 1.0, mine), ty, line, 1.0, mine, rgb, 0);
         }
     }
-    centred(a, ty + 10, a->entry ? "Type your name, then Enter" : "Enter or click: new game", 1.0, false, 0xbfc7e8u);
+    centred(a, ty + 10, a->entry ? tr("Type your name, then Enter") : tr("Enter or click: new game"), 1.0, false, 0xbfc7e8u);
 }
 
 static void paint_banner(struct app *a)
@@ -998,8 +999,8 @@ static void paint_banner(struct app *a)
     if (a->prompt == P_PAUSE) {
         int y = a->oy + a->cell * ROOF_ROWS / 3;
         wlwin_shade(&a->win, a->ox, a->oy, a->cell * ROOF_COLS, a->cell * ROOF_ROWS, 0x05081au, 120);
-        centred(a, y, "PAUSED", 3.0, true, 0xffd43bu);
-        centred(a, y + LM_FONT_H * 3 + 16, "P or click: continue", 1.2, false, 0xbfc7e8u);
+        centred(a, y, tr("PAUSED"), 3.0, true, 0xffd43bu);
+        centred(a, y + LM_FONT_H * 3 + 16, tr("P or click: continue"), 1.2, false, 0xbfc7e8u);
     } else if (a->g.over) {
         paint_over(a);
     }
@@ -1010,7 +1011,7 @@ static void paint_card(struct app *a)
     struct wlwin *w = &a->win;
     struct wlcard c;
     card_rect(a, &c);
-    const char *title = a->editing ? "Making a level" : a->prompt == P_DONE ? "Level done!" : a->prompt == P_SCORES ? "Best players" : "How to play";
+    const char *title = a->editing ? tr("Making a level") : a->prompt == P_DONE ? tr("Level done!") : a->prompt == P_SCORES ? tr("Best players") : tr("How to play");
     wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     if (a->prompt == P_HELP) {
         paint_help(a, &c);
@@ -1018,7 +1019,7 @@ static void paint_card(struct app *a)
         paint_scores(a, &c);
     } else {
         char line[80];
-        snprintf(line, sizeof(line), "Score %d   Best %d", a->g.score, a->best);
+        snprintf(line, sizeof(line), tr("Score %d   Best %d"), a->g.score, a->best);
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, line, 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     }
     const char *labels[2];
@@ -1247,9 +1248,9 @@ static void paint_levels(struct app *a)
     struct wlwin *w = &a->win;
     struct list_at g;
     list_layout(a, &g);
-    wlcard_frame(w, &g.c, g.c.w, g.c.h, "Your levels", lm_theme.accent, lm_theme.background, lm_theme.text_bright);
+    wlcard_frame(w, &g.c, g.c.w, g.c.h, tr("Your levels"), lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     if (!a->nlist)
-        wlwin_text(w, g.x, g.y + 12, "No levels yet: New makes one.", 1, lm_theme.text_dim, g.w);
+        wlwin_text(w, g.x, g.y + 12, tr("No levels yet: New makes one."), 1, lm_theme.text_dim, g.w);
     for (int k = 0; k < g.rows && a->ltop + k < a->nlist; k++) {
         int i = a->ltop + k, y = g.y + k * LIST_ROW;
         const struct rooflist_item *it = &a->list[i];
@@ -1268,19 +1269,19 @@ static void paint_levels(struct app *a)
             if (it->name[0])
                 snprintf(line, sizeof(line), "%d.  %s", i + 1, it->name);
             else
-                snprintf(line, sizeof(line), "%d.  (no name, level-%d)", i + 1, it->slot + 1);
+                snprintf(line, sizeof(line), tr("%d.  (no name, level-%d)"), i + 1, it->slot + 1);
             wlwin_text(w, tx, ty, line, 1, ink, tw);
         }
-        wlwin_text(w, tx, ty + LM_FONT_H + 8, it->ready ? "ready" : it->why, 1, it->ready ? 0x51cf66u : 0xffa94du, tw);
+        wlwin_text(w, tx, ty + LM_FONT_H + 8, it->ready ? tr("ready") : it->why, 1, it->ready ? 0x51cf66u : 0xffa94du, tw);
     }
     wlsbar_paint(w, &g.bar, a->lgrab >= 0);
-    static const char *const LABEL[L_COUNT] = { "New", "Rename", "Copy", "Delete", "Up", "Down", "Sort by name", "Sort by date", "Close", "Open" };
+    static const char *const LABEL[L_COUNT] = { N_("New"), N_("Rename"), N_("Copy"), N_("Delete"), N_("Up"), N_("Down"), N_("Sort by name"), N_("Sort by date"), N_("Close"), N_("Open") };
     for (int i = 0; i < L_COUNT; i++) {
         int x, y, bw, bh;
         list_btn_rect(&g, i, &x, &y, &bw, &bh);
         uint32_t col = !list_btn_live(a, i) ? 0x3a4260u : i == L_OPEN || i == L_NEW ? lm_theme.btn_green : i == L_DELETE ? lm_theme.btn_rose :
                        i == L_CLOSE ? lm_theme.btn_grey : lm_theme.btn_blue;
-        wlcard_drop(w, x, y, bw, bh, col, a->pc_hover == i, a->pc_down == i, i == L_DELETE && a->lsure ? "Sure?" : LABEL[i], lm_theme.on_colour);
+        wlcard_drop(w, x, y, bw, bh, col, a->pc_hover == i, a->pc_down == i, i == L_DELETE && a->lsure ? tr("Sure?") : LABEL[i], lm_theme.on_colour);
     }
 }
 
@@ -2089,7 +2090,7 @@ int main(int argc, char **argv)
     static const struct wlwin_ops ops = { .paint = paint, .pointer = pointer_event, .keyboard = keyboard_event };
     if (wlwin_connect(&a.win, "mellagui-rooftop", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Rooftop Tom", "mellagui.rooftop", win_w, win_h, 640, 460) < 0)
+    if (wlwin_open(&a.win, N_("Rooftop Tom"), "mellagui.rooftop", win_w, win_h, 640, 460) < 0)
         return 1;
     const char *over = getenv("MELLAGUI_ROOFTOP_OVER");     /* for the tests: a game that has just ended with this score */
     if (over && g_dump) {

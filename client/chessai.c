@@ -1,5 +1,6 @@
 /* chessai.c - the search and the evaluation; the contract is in chessai.h. */
 #include "chessai.h"
+#include "../src/lang.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -760,15 +761,15 @@ struct level {
 };
 
 static const struct level k_levels[] = {
-	{ "Beginner",    1,    0, 220 },
-	{ "Casual",      2,    0, 140 },
-	{ "Easy",        3,    0,  90 },
-	{ "Moderate",    4,    0,  50 },
-	{ "Fair",        5,  300,  20 },
-	{ "Good",        0,  200,   0 },
-	{ "Strong",      0,  800,   0 },
-	{ "Very strong", 0, 2500,   0 },
-	{ "Maximum",     0, 8000,   0 },
+	{ N_("Beginner"),    1,    0, 220 },
+	{ N_("Casual"),      2,    0, 140 },
+	{ N_("Easy"),        3,    0,  90 },
+	{ N_("Moderate"),    4,    0,  50 },
+	{ N_("Fair"),        5,  300,  20 },
+	{ N_("Good"),        0,  200,   0 },
+	{ N_("Strong"),      0,  800,   0 },
+	{ N_("Very strong"), 0, 2500,   0 },
+	{ N_("Maximum"),     0, 8000,   0 },
 };
 
 int chai_level_count(void)

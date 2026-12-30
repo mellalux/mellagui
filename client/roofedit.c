@@ -1,4 +1,5 @@
 #include "roofedit.h"
+#include "../src/lang.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -64,7 +65,7 @@ int roofedit_load(struct roofedit *e, const char *text, char *err, int errn)
     return 0;
 bad:
     roofedit_new(e);
-    snprintf(err, (size_t)errn, "not a level of this game");
+    snprintf(err, (size_t)errn, tr("not a level of this game"));
     return -1;
 }
 

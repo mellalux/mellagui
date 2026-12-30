@@ -1,0 +1,5 @@
+# MellaGUI: eesti keel, hopedit
+
+"a level has at most %d lines, this one has %d" = "tasemel on kuni %d rida, sellel on %d"
+"a line is wider than %d tiles" = "rida on laiem kui %d ruutu"
+"this is not a level: '%c' is not a tile" = "see pole tase: „%c“ pole ruut"

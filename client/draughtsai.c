@@ -1,6 +1,7 @@
 /* draughtsai.c - the search and the evaluation of the draughts game: see draughtsai.h. */
 #include "draughtsai.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -400,8 +401,8 @@ static const struct {
     const char *name;
     int depth, time_ms, noise;
 } k_levels[] = {
-    { "Beginner", 1, 0, 150 }, { "Casual", 2, 0, 90 }, { "Easy", 4, 0, 50 }, { "Moderate", 6, 0, 25 },
-    { "Fair", 0, 300, 10 }, { "Good", 0, 1000, 0 }, { "Strong", 0, 3000, 0 },
+    { N_("Beginner"), 1, 0, 150 }, { N_("Casual"), 2, 0, 90 }, { N_("Easy"), 4, 0, 50 }, { N_("Moderate"), 6, 0, 25 },
+    { N_("Fair"), 0, 300, 10 }, { N_("Good"), 0, 1000, 0 }, { N_("Strong"), 0, 3000, 0 },
 };
 #define N_LEVELS ((int)(sizeof(k_levels) / sizeof(k_levels[0])))
 

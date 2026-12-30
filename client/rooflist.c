@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 
 #include "roofedit.h"
+#include "../src/lang.h"
 
 static void path_of(const char *dir, int slot, char *out, size_t n) { snprintf(out, n, "%s/level-%d.txt", dir, slot + 1); }
 
@@ -85,7 +86,7 @@ int rooflist_load(const char *dir, struct rooflist_item *it, int max)
         static struct roofedit ed;
         static struct roof_level lv;
         if (!read_text(path, text) || roofedit_load(&ed, text, err, sizeof(err))) {
-            snprintf(o->why, sizeof(o->why), "not a level of this game");
+            snprintf(o->why, sizeof(o->why), tr("not a level of this game"));
             continue;
         }
         memcpy(o->cell, ed.p.cell, sizeof(o->cell));

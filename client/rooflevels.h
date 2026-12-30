@@ -1,9 +1,10 @@
+#include "../src/lang.h"
 /* The levels of Rooftop Tom (mellagui-rooftop), our own; the characters are those of rooftop.h. */
 #ifndef MELLAGUI_ROOFLEVELS_H
 #define MELLAGUI_ROOFLEVELS_H
 
 static const struct { const char *name, *text; } ROOF_LEVELS[] = {
-    { "First Roofs",
+    { N_("First Roofs"),
       "@every 30\n"
       "@barrels 4\n"
       "..............V.................\n"
@@ -26,7 +27,7 @@ static const struct { const char *name, *text; } ROOF_LEVELS[] = {
       "........................H.......\n"
       "...S......$.......$.....H......G\n"
       "================================\n" },
-    { "Washing Day",
+    { N_("Washing Day"),
       "@every 26\n"
       "@barrels 5\n"
       "....................V...........\n"
@@ -49,7 +50,7 @@ static const struct { const char *name, *text; } ROOF_LEVELS[] = {
       "............................H...\n"
       "G.S.....$.............^...$.H...\n"
       "===============TTT==============\n" },
-    { "Hot Pots",
+    { N_("Hot Pots"),
       "@every 22\n"
       "@barrels 6\n"
       "............V.............V.....\n"
@@ -72,7 +73,7 @@ static const struct { const char *name, *text; } ROOF_LEVELS[] = {
       "..........H..................H..\n"
       "G.S.......H......^....$......H..\n"
       "================================\n" },
-    { "Loose Slates",
+    { N_("Loose Slates"),
       "@every 28\n"
       "@barrels 4\n"
       "................V...............\n"
@@ -95,7 +96,7 @@ static const struct { const char *name, *text; } ROOF_LEVELS[] = {
       "............................H...\n"
       "...S........$.......$.......H..G\n"
       "================================\n" },
-    { "Clotheslines",
+    { N_("Clotheslines"),
       "@every 24\n"
       "@barrels 5\n"
       "........V...............V.......\n"
@@ -118,7 +119,7 @@ static const struct { const char *name, *text; } ROOF_LEVELS[] = {
       "......................H.........\n"
       "G.S..............^....H....$....\n"
       "==========TTT===================\n" },
-    { "Night Storm",
+    { N_("Night Storm"),
       "@every 18\n"
       "@barrels 7\n"
       ".......V........V.......V.......\n"
@@ -141,7 +142,7 @@ static const struct { const char *name, *text; } ROOF_LEVELS[] = {
       "......H..................H......\n"
       "G.S...H......^...$..^....H..$..G\n"
       "================================\n" },
-    { "Switchyard",
+    { N_("Switchyard"),
       "@every 30\n"
       "@barrels 3\n"
       "........V.............V.........\n"
@@ -164,7 +165,7 @@ static const struct { const char *name, *text; } ROOF_LEVELS[] = {
       "............H...................\n"
       "..S...F..$..H.........$........G\n"
       "================================\n" },
-    { "Rush Hour",
+    { N_("Rush Hour"),
       "@every 12\n"
       "@barrels 9\n"
       "......V.......V.......V.....V...\n"

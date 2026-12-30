@@ -39,6 +39,7 @@
 #include "wlsbar.h"
 #include "wlwin.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define STAT_H 24
 #define PANEL_W 230
@@ -134,9 +135,9 @@ static void sound(struct app *a, const char *name)
     wlc_flush(a->win.c);
 }
 
-static const char *colour_name(int c) { return c == GM_BLACK ? "Black" : "White"; }
-static const char *level_name(int level) { return level == 0 ? "Two players" : level == LEVEL_CLAUDE ? "Claude" : gmai_level_name(level); }
-static const char *rule_name(int rule) { return rule == GM_EXACT ? "exactly five" : "five or more"; }
+static const char *colour_name(int c) { return c == GM_BLACK ? tr("Black") : tr("White"); }
+static const char *level_name(int level) { return level == 0 ? tr("Two players") : level == LEVEL_CLAUDE ? tr("Claude") : tr(gmai_level_name(level)); }
+static const char *rule_name(int rule) { return rule == GM_EXACT ? tr("exactly five") : tr("five or more"); }
 
 /* ---- the results ---- */
 
@@ -281,7 +282,7 @@ static void claude_text(const struct gm_game *g, char *user, size_t size)
 {
     size_t u = 0;
     cli_addf(user, size, &u, "You play %s (%c). It is your move. Rule: %s wins.\nBoard (X = Black, O = White; columns a-o from the left, row 1 at the bottom):\n"
-        "    a b c d e f g h i j k l m n o\n", g->side == GM_BLACK ? "Black" : "White", g->side == GM_BLACK ? 'X' : 'O', rule_name(g->rule));
+        "    a b c d e f g h i j k l m n o\n", g->side == GM_BLACK ? "Black" : "White", g->side == GM_BLACK ? 'X' : 'O', g->rule == GM_EXACT ? "exactly five" : "five or more");
     for (int y = GM_N - 1; y >= 0; y--) {
         cli_addf(user, size, &u, "%2d ", y + 1);
         for (int x = 0; x < GM_N; x++)
@@ -313,7 +314,7 @@ static void claude_text(const struct gm_game *g, char *user, size_t size)
 static void claude_failed(struct app *a, const char *why)
 {
     a->cc_failed = true;                                    /* never again by itself: every try costs money */
-    say(a, "%s  (R asks again)", why);
+    say(a, tr("%s  (R asks again)"), why);
 }
 
 static void claude_ask(struct app *a)
@@ -321,7 +322,8 @@ static void claude_ask(struct app *a)
     static char names[GM_CELLS][4];
     static const char *list[GM_CELLS];
     static char body[16384];
-    char model[96], user[4096], err[160] = "Cannot ask Claude.";
+    char model[96], user[4096], err[160];
+    snprintf(err, sizeof(err), "%s", tr("Cannot ask Claude."));
     int n = claude_moves(&a->g, names);
     for (int i = 0; i < n; i++)
         list[i] = names[i];
@@ -427,13 +429,13 @@ static const char *result_text(const struct app *a)
     static char t[160];
     int w = a->g.winner;
     if (w == GM_DRAW)
-        return "The board is full: a draw";
+        return tr("The board is full: a draw");
     if (a->human < 0)
-        snprintf(t, sizeof(t), "%s has five in a row and wins", colour_name(w));
+        snprintf(t, sizeof(t), tr("%s has five in a row and wins"), colour_name(w));
     else if (w == a->human)
-        snprintf(t, sizeof(t), "Five in a row - you win!");
+        snprintf(t, sizeof(t), tr("Five in a row - you win!"));
     else
-        snprintf(t, sizeof(t), "%s has five in a row and wins", a->level == LEVEL_CLAUDE ? "Claude" : "The computer");
+        snprintf(t, sizeof(t), tr("%s has five in a row and wins"), a->level == LEVEL_CLAUDE ? tr("Claude") : tr("The computer"));
     return t;
 }
 
@@ -495,7 +497,7 @@ static void set_level(struct app *a, int level)
     if (level == a->level)
         return;
     if (level == LEVEL_CLAUDE && !aiconf_ready()) {
-        say(a, "To play against Claude, switch the assistant on and give a key in Settings > Assistant");
+        say(a, tr("To play against Claude, switch the assistant on and give a key in Settings > Assistant"));
         return;
     }
     a->comment[0] = 0;
@@ -508,13 +510,13 @@ static void set_level(struct app *a, int level)
     else if (a->human < 0)
         a->human = a->g.side;
     if (level == 0)
-        say(a, "Two players");
+        say(a, tr("Two players"));
     else
         {
         if (level == LEVEL_CLAUDE)
-            say(a, "Opponent: Claude");
+            say(a, tr("Opponent: Claude"));
         else
-            say(a, "Level %d: %s", level, level_name(level));
+            say(a, tr("Level %d: %s"), level, level_name(level));
     }
 }
 
@@ -526,9 +528,9 @@ static void set_rule(struct app *a, int rule)
     stats_save(&a->st);
     if (a->g.n == 0) {
         a->g.rule = rule;
-        say(a, "The rule: %s", rule_name(rule));
+        say(a, tr("The rule: %s"), rule_name(rule));
     } else {
-        say(a, "The rule from the next game on: %s", rule_name(rule));
+        say(a, tr("The rule from the next game on: %s"), rule_name(rule));
     }
 }
 
@@ -549,7 +551,7 @@ static void undo(struct app *a)
     a->hint = -1;
     a->mtop = -1;
     a->comment[0] = 0;
-    say(a, back == 2 ? "Two moves taken back" : "One move taken back");
+    say(a, back == 2 ? tr("Two moves taken back") : tr("One move taken back"));
     sound(a, "place");
 }
 
@@ -558,10 +560,10 @@ static void ask_hint(struct app *a)
     if (over(a) || a->tk.started || a->prompt != P_NONE)
         return;
     if (!human_turn(a)) {
-        say(a, "Wait for the computer");
+        say(a, tr("Wait for the computer"));
         return;
     }
-    say(a, "Looking for a good move ...");
+    say(a, tr("Looking for a good move ..."));
     think_start(a, 1);
 }
 
@@ -582,7 +584,7 @@ static void think_collect(struct app *a, int64_t now)
             a->hint_ms = now;
             char nm[4];
             gm_name(a->hint, nm);
-            say(a, "Hint: %s%s", nm, t->res.vcf || t->res.score > GMAI_WIN_MAX ? " - it wins" : "");
+            say(a, tr("Hint: %s%s"), nm, t->res.vcf || t->res.score > GMAI_WIN_MAX ? tr(" - it wins") : "");
         }
         a->win.redraw = true;
         return;
@@ -620,7 +622,7 @@ static void claude_collect(struct app *a, const struct lay *L)
     snprintf(a->comment, sizeof(a->comment), "%s", comment);
     play(a, gm_parse(list[i]));
     if (!L->panel && a->comment[0])                         /* no room beside the board: it passes by at the bottom */
-        say(a, "Claude: %s", a->comment);
+        say(a, tr("Claude: %s"), a->comment);
 }
 
 static void put_at(struct app *a, int p)
@@ -632,7 +634,7 @@ static void put_at(struct app *a, int p)
     if (!human_turn(a))
         return;
     if (a->g.b[p]) {
-        say(a, "That point is taken");
+        say(a, tr("That point is taken"));
         return;
     }
     play(a, p);
@@ -837,11 +839,14 @@ static void paint_panel(struct app *a, const struct lay *L)
         if (a->human < 0)
             snprintf(who, sizeof(who), "%s", colour_name(side));
         else if (side == a->human)
-            snprintf(who, sizeof(who), "%s  (you)", colour_name(side));
+            snprintf(who, sizeof(who), tr("%s  (you)"), colour_name(side));
         else
             snprintf(who, sizeof(who), "%s  (%s)", colour_name(side), level_name(a->level));
         int stones = (a->g.n + (side == GM_BLACK ? 1 : 0)) / 2;
-        snprintf(cnt, sizeof(cnt), "%d stone%s%s", stones, stones == 1 ? "" : "s", side == GM_BLACK ? ", moves first" : "");
+        {
+            int k = snprintf(cnt, sizeof(cnt), trn("%d stone", "%d stones", stones), stones);
+            snprintf(cnt + k, sizeof(cnt) - (size_t)k, "%s", side == GM_BLACK ? tr(", moves first") : "");
+        }
         int y = k == 0 ? L->by - L->cs : L->by + 15 * L->cs - 2 * LM_FONT_H - 6;
         wlwin_round_fill(w, x - 1, y, 16, 16, 8, lm_theme.text_dim);
         wlwin_round_fill(w, x, y + 1, 14, 14, 7, side == GM_WHITE ? 0xf0eee8u : 0x202024u);
@@ -864,17 +869,17 @@ static void paint_panel(struct app *a, const struct lay *L)
     }
     if (!a->g.n) {
         char t[80];
-        snprintf(t, sizeof(t), "Rule: %s", rule_name(a->g.rule));
+        snprintf(t, sizeof(t), tr("Rule: %s"), rule_name(a->g.rule));
         wlwin_text(w, x + 12, m.y + 8, t, 1, lm_theme.text_dim, tw);
     }
     wlsbar_paint(w, &sb, a->msb_grab >= 0 || (a->has_pointer && wlsbar_has(&sb, a->px, a->py)));
     if (a->tk.started) {
         char t[64];
-        snprintf(t, sizeof(t), a->tk.mode ? "Looking... depth %d" : "Thinking... depth %d", __atomic_load_n(&a->tk.depth, __ATOMIC_RELAXED));
+        snprintf(t, sizeof(t), a->tk.mode ? tr("Looking... depth %d") : tr("Thinking... depth %d"), __atomic_load_n(&a->tk.depth, __ATOMIC_RELAXED));
         wlwin_text_bold(w, x + 12, m.y + m.h - LM_FONT_H - 8, t, 1, lm_theme.accent, pw - 20);
     } else if (a->cc) {
         char t[64];
-        snprintf(t, sizeof(t), "Claude is thinking... %d s", a->cc_secs);
+        snprintf(t, sizeof(t), tr("Claude is thinking... %d s"), a->cc_secs);
         wlwin_text_bold(w, x + 12, m.y + m.h - LM_FONT_H - 8, t, 1, lm_theme.accent, pw - 20);
     } else if (a->comment[0]) {
         char lines[4][ASKCLAUDE_COMMENT + 1];
@@ -893,20 +898,20 @@ static void paint_status(struct app *a)
     if (over(a))
         snprintf(line, sizeof(line), "%s", result_text(a));
     else if (a->cc)
-        snprintf(line, sizeof(line), "Claude is thinking ... %d s", a->cc_secs);
+        snprintf(line, sizeof(line), tr("Claude is thinking ... %d s"), a->cc_secs);
     else if (a->tk.started && a->tk.mode == 0)
-        snprintf(line, sizeof(line), "The computer is thinking ...");
+        snprintf(line, sizeof(line), tr("The computer is thinking ..."));
     else if (a->human < 0)
-        snprintf(line, sizeof(line), "%s to move", colour_name(a->g.side));
+        snprintf(line, sizeof(line), tr("%s to move"), colour_name(a->g.side));
     else
-        snprintf(line, sizeof(line), "%s", human_turn(a) ? "Your move" : a->level == LEVEL_CLAUDE ? "Claude's move" : "The computer's move");
+        snprintf(line, sizeof(line), "%s", human_turn(a) ? tr("Your move") : a->level == LEVEL_CLAUDE ? tr("Claude's move") : tr("The computer's move"));
     bool msg = a->msg[0] && now_ms() - a->msg_ms < 6000;
     if (msg)
         wlwin_text_bold(w, WLRAIL_W + 12, y + (STAT_H - LM_FONT_H) / 2, a->msg, 1, lm_theme.text_bright, w->bw - WLRAIL_W - 24);
     else
         wlwin_text(w, WLRAIL_W + 12, y + (STAT_H - LM_FONT_H) / 2, line, 1, lm_theme.text_soft, w->bw - WLRAIL_W - 24);
     char right[160];
-    snprintf(right, sizeof(right), "%s, %s   Won %d  Drawn %d  Lost %d", level_name(a->level), rule_name(a->st.rule), a->st.won, a->st.drawn, a->st.lost);
+    snprintf(right, sizeof(right), tr("%s, %s   Won %d  Drawn %d  Lost %d"), level_name(a->level), rule_name(a->st.rule), a->st.won, a->st.drawn, a->st.lost);
     int rw = lm_font_text_width(right);
     if (!msg && w->bw - WLRAIL_W - 24 > rw + lm_font_text_width(line) + 20)
         wlwin_text(w, w->bw - rw - 12, y + (STAT_H - LM_FONT_H) / 2, right, 1, lm_theme.text_dim, rw);
@@ -924,7 +929,7 @@ static void ic_undo(struct wlwin *w, int cx, int cy, uint32_t c, uint32_t bg)
 
 static void rails(const struct app *a, struct wlrail *L)
 {
-    const char *tips[B_COUNT] = { "New game  N", "Take a move back  U", "A hint  H", "The stones' numbers  M", "Level and rule  (L steps, 0 .. 6, A Claude)", "Keys  F1" };
+    const char *tips[B_COUNT] = { N_("New game  N"), N_("Take a move back  U"), N_("A hint  H"), N_("The stones' numbers  M"), N_("Level and rule  (L steps, 0 .. 6, A Claude)"), N_("Keys  F1") };
     static void (*const icons[B_COUNT])(struct wlwin *, int, int, uint32_t, uint32_t) = { NULL, ic_undo, NULL, NULL, NULL, NULL };
     const uint32_t base[B_COUNT] = { lm_theme.btn_green, lm_theme.btn_amber, lm_theme.btn_teal, lm_theme.btn_slate, lm_theme.btn_purple, lm_theme.btn_rose };
     const uint32_t lite[B_COUNT] = { lm_theme.btn_green_lit, lm_theme.btn_amber_lit, lm_theme.btn_teal_lit, lm_theme.btn_slate_lit, lm_theme.btn_purple_lit,
@@ -941,7 +946,7 @@ static void rails(const struct app *a, struct wlrail *L)
     L->n = B_COUNT;
     for (int i = 0; i < B_COUNT; i++) {
         bool idle = (i == B_UNDO && a->g.n == 0) || (i == B_HINT && !human_turn(a));
-        L->it[i] = (struct wlrail_item){ .tip = tips[i], .icon = icons[i],
+        L->it[i] = (struct wlrail_item){ .tip = tr(tips[i]), .icon = icons[i],
                                          .text = i == B_NEW ? "N" : i == B_HINT ? "H" : i == B_NUMBERS ? "#" : i == B_LEVEL ? lv : i == B_HELP ? "?" : NULL,
                                          .base = base[i], .lite = lite[i], .show = true, .idle = idle, .lit = i == B_NUMBERS && a->st.numbers,
                                          .gap = i == B_NUMBERS || i == B_LEVEL, .bottom = i == B_HELP };
@@ -955,16 +960,16 @@ static bool level_menu(struct app *a)
     size_t n = 0;
     for (int l = 0; l <= gmai_level_count() && n < sizeof(t); l++) {
         const char *mark = l == a->level ? "  \xe2\x80\xa2" : "";
-        int k = l == 0 ? snprintf(t + n, sizeof(t) - n, "Two players%s", mark) : snprintf(t + n, sizeof(t) - n, "\n%d   %s%s", l, level_name(l), mark);
+        int k = l == 0 ? snprintf(t + n, sizeof(t) - n, tr("Two players%s"), mark) : snprintf(t + n, sizeof(t) - n, "\n%d   %s%s", l, level_name(l), mark);
         n += k > 0 ? (size_t)k : 0;
     }
     if (n < sizeof(t)) {                                    /* its place is LEVEL_CLAUDE; dim without a key */
-        int k = snprintf(t + n, sizeof(t) - n, "\n%s%s", aiconf_ready() ? "Claude (AI)" : "~Claude (AI) - see Settings > Assistant",
+        int k = snprintf(t + n, sizeof(t) - n, "\n%s%s", aiconf_ready() ? tr("Claude (AI)") : tr("~Claude (AI) - see Settings > Assistant"),
                          a->level == LEVEL_CLAUDE ? "  \xe2\x80\xa2" : "");
         n += k > 0 ? (size_t)k : 0;
     }
     if (n < sizeof(t)) {
-        int k = snprintf(t + n, sizeof(t) - n, "\nRule: five or more%s\nRule: exactly five%s", a->st.rule == GM_FREESTYLE ? "  \xe2\x80\xa2" : "",
+        int k = snprintf(t + n, sizeof(t) - n, tr("\nRule: five or more%s\nRule: exactly five%s"), a->st.rule == GM_FREESTYLE ? "  \xe2\x80\xa2" : "",
                          a->st.rule == GM_EXACT ? "  \xe2\x80\xa2" : "");
         n += k > 0 ? (size_t)k : 0;
     }
@@ -999,17 +1004,17 @@ static void card_rect(const struct app *a, struct wlcard *c, int *nb)
 }
 
 static const char *const HELP_LINES[] = {
-    "Gomoku: five in a row on a board of 15 x 15 points.",
-    "Black and White put a stone on an empty point in turn; Black starts. The",
-    "stones stay where they are. Five of your own in a row - along a line, a",
-    "column or a diagonal - wins; a full board is a draw. By the rule \"exactly",
-    "five\" a row of six or more does not win (the level button chooses it).",
+    N_("Gomoku: five in a row on a board of 15 x 15 points."),
+    N_("Black and White put a stone on an empty point in turn; Black starts. The"),
+    N_("stones stay where they are. Five of your own in a row - along a line, a"),
+    N_("column or a diagonal - wins; a full board is a draw. By the rule \"exactly"),
+    N_("five\" a row of six or more does not win (the level button chooses it)."),
     "",
-    "Click a point to put a stone there. The arrow keys move a frame, Enter or",
-    "Space puts a stone, Esc lets go of the hint. N new game, U or Backspace",
-    "take a move back, H a hint, M the stones' numbers, L steps the level,",
-    "0 is two players and 1 .. 6 the computer. A is Claude (Settings >",
-    "Assistant): each of its moves is a billed request; R asks again.",
+    N_("Click a point to put a stone there. The arrow keys move a frame, Enter or"),
+    N_("Space puts a stone, Esc lets go of the hint. N new game, U or Backspace"),
+    N_("take a move back, H a hint, M the stones' numbers, L steps the level,"),
+    N_("0 is two players and 1 .. 6 the computer. A is Claude (Settings >"),
+    N_("Assistant): each of its moves is a billed request; R asks again."),
 };
 
 static void paint_card(struct app *a)
@@ -1018,34 +1023,34 @@ static void paint_card(struct app *a)
     struct wlcard c;
     int nb;
     card_rect(a, &c, &nb);
-    const char *title = a->prompt == P_NEW ? "New game" : a->prompt == P_OVER ? "Game over" : "Gomoku";
+    const char *title = a->prompt == P_NEW ? tr("New game") : a->prompt == P_OVER ? tr("Game over") : tr("Gomoku");
     wlcard_frame(w, &c, c.w, c.h, title, lm_theme.accent, lm_theme.background, lm_theme.text_bright);
     char line[160] = "", line2[160] = "";
-    const char *labels[3] = { "Cancel", "OK", "" };
+    const char *labels[3] = { N_("Cancel"), "OK", "" };
     uint32_t cols[3] = { lm_theme.btn_grey, lm_theme.btn_blue, lm_theme.btn_blue };
     if (a->prompt == P_NEW) {
         if (a->level == 0)
-            snprintf(line, sizeof(line), "Start a new game for two players?");
+            snprintf(line, sizeof(line), tr("Start a new game for two players?"));
         else if (a->level == LEVEL_CLAUDE)
-            snprintf(line, sizeof(line), "Start a new game against Claude?");
+            snprintf(line, sizeof(line), tr("Start a new game against Claude?"));
         else
-            snprintf(line, sizeof(line), "Start a new game against level %d (%s)?", a->level, level_name(a->level));
-        snprintf(line2, sizeof(line2), "Black moves first. The rule: %s.", rule_name(a->st.rule));
-        labels[1] = "As White";
-        labels[2] = "As Black";
+            snprintf(line, sizeof(line), tr("Start a new game against level %d (%s)?"), a->level, level_name(a->level));
+        snprintf(line2, sizeof(line2), tr("Black moves first. The rule: %s."), rule_name(a->st.rule));
+        labels[1] = tr("As White");
+        labels[2] = tr("As Black");
         cols[1] = lm_theme.btn_slate;
         cols[2] = lm_theme.btn_green;
     } else if (a->prompt == P_OVER) {
         snprintf(line, sizeof(line), "%s.", result_text(a));
-        snprintf(line2, sizeof(line2), "%d stones. Played %d, won %d, drawn %d, lost %d.", a->g.n, a->st.played, a->st.won, a->st.drawn, a->st.lost);
-        labels[0] = "Close";
-        labels[1] = "Play again";
+        snprintf(line2, sizeof(line2), tr("%d stones. Played %d, won %d, drawn %d, lost %d."), a->g.n, a->st.played, a->st.won, a->st.drawn, a->st.lost);
+        labels[0] = tr("Close");
+        labels[1] = tr("Play again");
         cols[1] = lm_theme.btn_green;
     } else {
-        labels[0] = "Close";
+        labels[0] = tr("Close");
         cols[0] = lm_theme.btn_blue;
         for (size_t i = 0; i < sizeof(HELP_LINES) / sizeof(HELP_LINES[0]); i++)
-            wlwin_text(w, c.x + WLCARD_PAD, c.y + 44 + (int)i * (LM_FONT_H + 6), HELP_LINES[i], 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
+            wlwin_text(w, c.x + WLCARD_PAD, c.y + 44 + (int)i * (LM_FONT_H + 6), tr(HELP_LINES[i]), 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
     }
     if (line[0])
         wlwin_text(w, c.x + WLCARD_PAD, c.y + 46, line, 1, lm_theme.text, c.w - 2 * WLCARD_PAD);
@@ -1136,7 +1141,7 @@ static void write_dump(struct app *a)
     rails(a, &R);
     int ys[WLRAIL_MAX];
     wlrail_layout(&R, ys);
-    static const char *const names[B_COUNT] = { "New", "Undo", "Hint", "Numbers", "Level", "Help" };
+    static const char *const names[B_COUNT] = { N_("New"), N_("Undo"), N_("Hint"), N_("Numbers"), N_("Level"), N_("Help") };
     for (int i = 0; i < R.n; i++)
         if (ys[i] >= 0)
             fprintf(f, "btn %s x=%d y=%d w=%d h=%d idle=%d\n", names[i], R.x + (WLRAIL_W - WLRAIL_D) / 2, ys[i], WLRAIL_D, WLRAIL_D, R.it[i].idle);
@@ -1617,7 +1622,7 @@ int main(int argc, char **argv)
                                           .close = close_event };
     if (wlwin_connect(&a.win, "mellagui-gomoku", &ops, &a) < 0)
         return 1;
-    if (wlwin_open(&a.win, "Gomoku", "mellagui.gomoku", win_w, win_h, 480, 420) < 0)
+    if (wlwin_open(&a.win, N_("Gomoku"), "mellagui.gomoku", win_w, win_h, 480, 420) < 0)
         return 1;
     new_game(&a, side_arg >= 0 ? side_arg : a.st.human, moves);
     if (a.level == LEVEL_CLAUDE && engine_to_move(&a)) {    /* a request costs money: opening the window does not make one by itself */

@@ -1,4 +1,5 @@
 #include "reversi.h"
+#include "../src/lang.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -194,7 +195,7 @@ static int search(uint64_t own, uint64_t opp, int depth, int alpha, int beta, bo
 
 const char *rv_level_name(int level)
 {
-    static const char *const names[RV_LEVELS] = { "Beginner", "Easy", "Medium", "Strong", "Very strong" };
+    static const char *const names[RV_LEVELS] = { N_("Beginner"), N_("Easy"), N_("Medium"), N_("Strong"), N_("Very strong") };
     return level >= 1 && level <= RV_LEVELS ? names[level - 1] : "";
 }
 

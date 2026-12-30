@@ -1,0 +1,5 @@
+# MellaGUI: eesti keel, chessclaude
+
+"Switch the assistant on and give a key in Settings > Assistant." = "Lülita abiline sisse ja anna võti: Seaded > Abiline."
+"curl could not be started (is it installed?)\n" = "curl-i ei saanud käivitada (kas see on paigaldatud?)\n"
+"The answer was too long." = "Vastus oli liiga pikk."

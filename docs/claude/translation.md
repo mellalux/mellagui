@@ -24,7 +24,10 @@ lower-case or all-capitals word that is not passed straight to a drawing functio
 **Translated so far**: the compositor (`src/`), the calculator, Settings (with its help texts and printers) and the
 desktop's own programs: quick settings, calendar, notifications, status icons, Run, desktop icons, the gadget cards and
 their switches, shortcuts list, timer, screenshot (`SCOPE` in `tools/i18n.py`; add a program there once its texts are
-marked). The applications (files, terminal, editor, viewer, mail, Paint, games ...) are still English. Left English on
+marked). Of the applications: the file manager (with the network drives), editor, viewer, archiver, disk usage, terminal,
+and the games solitaire, mahjong, sokoban, reversi, tetris, Nine Lives, Rooftop Tom, chess, draughts, gomoku. Still
+English: mail, Paint, Draw, the server settings, cameras, TV, music, photos, smart home, synth, blocks, the cellar and
+the other applications not named here. What is sent to Claude by the games (the prompts) stays English: not on screen. Left English on
 purpose: logs, `--help` and other command line output, the control socket, protocol errors, comments written into
 configuration files; also not marked: the error texts of the file format readers (`NOT_GUI` in `tools/i18n.py`), and
 messages that come from other programs (lpstat, CUPS).

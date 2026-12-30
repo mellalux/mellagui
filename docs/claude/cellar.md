@@ -293,3 +293,9 @@ cached). Tested: `check_round`, `check_strokes`; by mouse headless, and one pict
   for the editor's own houses and was not tried on the six of level 0; renaming a building.
 * Tests: `tests/cellar/{cellar,yard,tower,village}.lvl` are the former built-in levels as fixtures for `build/cellar-test`; `check_furnish`. TestCellar gives
   every run its own `XDG_DATA_HOME`.
+
+## Sloping banks
+
+* `banks()` in cellarview.c paints a river's or a lake's shore as a slope `BANK_W` (0.8 m) out into the water, grass into wet earth into water. **Painting only:**
+  the map is still a flat bed `CL_WATER_Z` with a step up, and the paws-in-water damage starts at the land's edge. `look()` records the shores a column
+  crosses; a near bank that is turned from the eye gets its land edge worn to earth instead.

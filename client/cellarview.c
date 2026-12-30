@@ -458,7 +458,88 @@ static void leaf_face(const struct frame *f, int col, int a, int b, float t, flo
 	}
 }
 
-static void look(const struct frame *f, int col, float dx, float dy, int at, float near, int top, int bot, int depth)
+/* The shores a column's ray crosses. A river's or a lake's bank is painted as a slope from the land's edge out into the water: painting only, the
+ * cat and the map know a flat bed with a step up. */
+#define SHORES 12
+#define BANK_W 0.8f             /* metres the slope reaches out from the land */
+struct shores {
+	int n;
+	float wet;                      /* the depth at which the ray came into the water it is in, and the lowest row then */
+	int wet_bot;
+	struct {
+		float t0, z0, t1, z1;   /* from depth and height to depth and height */
+		int top, bot, land;     /* the rows it may take; the land's texture */
+		float light, fog, worn;
+	} s[SHORES];
+};
+
+static void shore(struct shores *sh, float t0, float z0, float t1, float z1, int top, int bot, const struct cl_sector *land, float fog)
+{
+	if (sh->n < SHORES && t1 - t0 > 0.02f) {
+		int k = sh->n++;
+		sh->s[k].t0 = t0, sh->s[k].z0 = z0, sh->s[k].t1 = t1, sh->s[k].z1 = z1;
+		sh->s[k].top = top, sh->s[k].bot = bot, sh->s[k].land = land->floor_tex;
+		sh->s[k].light = land->light * 1.05f, sh->s[k].fog = fog, sh->s[k].worn = 0;
+	}
+}
+
+/* how much farther along the ray one is BANK_W away from an edge (den: the ray against the edge, len: the edge's) */
+static float bank_run(float den, float len) { return fminf(BANK_W * len / fmaxf(fabsf(den), 1e-6f), 2.5f * BANK_W); }
+
+static uint32_t between(uint32_t a, uint32_t b, float k)
+{
+	int w = (int)(fmaxf(0.0f, fminf(1.0f, k)) * 256.0f);
+	uint32_t rb = ((a & 0xff00ffu) * (256u - (uint32_t)w) + (b & 0xff00ffu) * (uint32_t)w) >> 8;
+	uint32_t g = ((a & 0x00ff00u) * (256u - (uint32_t)w) + (b & 0x00ff00u) * (uint32_t)w) >> 8;
+	return 0xFF000000u | (rb & 0xff00ffu) | (g & 0x00ff00u);
+}
+
+static void banks(const struct frame *f, int col, float dx, float dy, const struct shores *sh)
+{
+	int by[SHORES];
+	for (int i = 0; i < sh->n; i++) {               /* (the farthest first) */
+		int k = i;
+		while (k > 0 && sh->s[by[k - 1]].t1 < sh->s[i].t1) {
+			by[k] = by[k - 1];
+			k--;
+		}
+		by[k] = i;
+	}
+	for (int q = 0; q < sh->n; q++) {
+		int i = by[q];
+		float t0 = sh->s[i].t0, z0 = sh->s[i].z0, t1 = sh->s[i].t1, z1 = sh->s[i].z1;
+		float rise = (z1 - z0) / (t1 - t0), high = fmaxf(z0, z1), low = fminf(z0, z1);
+		bool lip = high - low < 1e-4f;                  /* (the worn edge of the land itself, over a near bank) */
+		if (!lip && f->z <= z0 - rise * t0)
+			continue;                               /* (a slope that falls away from the eye: it is not seen) */
+		float y0 = f->horizon - (z0 - f->z) * f->focal / t0, y1 = f->horizon - (z1 - f->z) * f->focal / t1;
+		int a = row(fminf(y0, y1), sh->s[i].top, sh->s[i].bot), b = row(fmaxf(y0, y1), a, sh->s[i].bot);
+		for (int y = a; y < b; y++) {
+			float den = rise + ((float)y + 0.5f - f->horizon) / f->focal;
+			if (fabsf(den) < 1e-5f)
+				continue;
+			float t = (f->z - z0 + rise * t0) / den;
+			if (t < t0 - 0.02f || t > t1 + 0.02f)
+				continue;
+			float x = f->x + dx * t, wy = f->y + dy * t, z = z0 + rise * (t - t0);
+			/* 0 at the water, 1 on the land */
+			float up = lip ? 1.0f - 0.6f * sh->s[i].worn * (t - t0) / (t1 - t0) : (z - low) / (high - low);
+			/* a ragged line, not a ruled one */
+			up += 0.08f * sinf(x * 9.0f + wy * 4.0f) + 0.06f * sinf(wy * 13.0f - x * 5.0f);
+			float per = t / f->focal, light = sh->s[i].light, fog = t * sh->s[i].fog;
+			uint32_t earth = shade(CL_TEX_DIRT, x, wy, per, light, fog), c;
+			if (up > 0.45f)
+				c = between(earth, shade(sh->s[i].land, x, wy, per, light, fog), (up - 0.45f) / 0.4f);
+			else
+				c = between(shade(CL_TEX_WATER, x, wy, per, light, fog), earth, up / 0.4f);
+			f->dst[y * f->stride + col] = c;
+			if (f->depth)
+				f->depth[y * f->w + col] = t;
+		}
+	}
+}
+
+static void look(const struct frame *f, int col, float dx, float dy, int at, float near, int top, int bot, int depth, struct shores *sh)
 {
 	if (top >= bot)
 		return;
@@ -586,8 +667,25 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 					strip(f, col, y, under, t, o->floor, o->high, lit(o->key == CL_KEY_LIFT ? 0x50545cu : 0x4a2e1au, o->light * contrast, t));
 			}
 		}
+		/* into the water from the land: the near bank */
+		float wet0 = sh->wet;                   /* (put back after: what is beyond has waters of its own) */
+		int wet_bot0 = sh->wet_bot;
+		if (o->floor_tex == CL_TEX_WATER && s->floor_tex != CL_TEX_WATER && s->floor > o->floor && s->floor - o->floor < 0.6f && i == n - 1) {
+			sh->wet = best;
+			sh->wet_bot = under;
+			shore(sh, t, s->floor, t + bank_run(dx * ey - dy * ex, wide), o->floor, from, under, s, fog);
+			/* where that slope is turned from the eye (seen from afar), the land's own edge is worn to earth instead */
+			float hidden = (s->floor + (s->floor - o->floor) * t / bank_run(dx * ey - dy * ex, wide) - f->z) * 5.0f;
+			int had = sh->n;
+			if (hidden > 0.0f)
+				shore(sh, fmaxf(near + 0.02f, t - 0.6f * bank_run(dx * ey - dy * ex, wide)), s->floor, t, s->floor, under, bot, s, fog);
+			if (sh->n > had)
+				sh->s[had].worn = fminf(hidden, 1.0f);
+		}
 		if (!shut)
-			look(f, col, dx, dy, list[i], best, from, under, depth + 1);
+			look(f, col, dx, dy, list[i], best, from, under, depth + 1, sh);
+		sh->wet = wet0;
+		sh->wet_bot = wet_bot0;
 		float len = wide, lo = fmaxf(floor_at(o, hit), here), hi = fminf(top_of(o), top_of(s));
 		if (o->floor_tex == CL_TEX_SILL && s->floor_tex != CL_TEX_SILL)
 			window_pane(f, col, y, under, t, on, len, lo, hi, o->wall, !looks_in(f, o), o->light * contrast);
@@ -610,6 +708,9 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	/* (the bank of a river or a lake is earth, not the fence round the yard) */
 	bool bank = s->floor_tex == CL_TEX_WATER && o->floor_tex != CL_TEX_WATER;
 	upright(f, col, done, g, t, along, bank ? CL_TEX_DIRT : o->skin ? o->skin - 1 : o->wall, (house ? house->light : o->light) * contrast, o->kind == CL_LIFT ? o->floor : 0, fog);
+	/* out of the water onto the land: the far bank */
+	if (bank && o->floor > s->floor && o->floor - s->floor < 0.6f)
+		shore(sh, fmaxf(fmaxf(sh->wet, 0.05f), t - bank_run(dx * ey - dy * ex, hypotf(ex, ey))), s->floor, t, o->floor, top, sh->wet_bot, o, fog);
 	/* a house from outside: a stone footing, a dark board under the roof, a beam between its floors */
 	if (house) {
 		float eave = floor_at(house, hit), light = house->light * contrast;
@@ -625,7 +726,9 @@ static void column(const struct frame *f, int col)
 {
 	float side = ((float)col + 0.5f - (float)f->w * 0.5f) / f->focal;
 	float dx = f->fx - f->fy * side, dy = f->fy + f->fx * side;     /* (t along it is the depth, not the length) */
-	look(f, col, dx, dy, f->sector, 0.0f, 0, f->h, 0);
+	struct shores sh = { .wet_bot = f->h };
+	look(f, col, dx, dy, f->sector, 0.0f, 0, f->h, 0, &sh);
+	banks(f, col, dx, dy, &sh);
 	for (int i = 0; i < f->leaves && f->depth; i++) {
 		const struct leaf *l = &f->leaf[i];
 		float den = dx * l->ey - dy * l->ex;

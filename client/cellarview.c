@@ -350,14 +350,17 @@ static void flat(const struct frame *f, int col, int a, int b, float drop, int t
 	}
 }
 
-static float floor_at(const struct cl_sector *s, float y) { return s->floor + s->slope * (y - s->eave_y); }
+static float floor_at(const struct cl_sector *s, float x, float y)
+{
+	return s->floor + s->slope * (y - s->eave_y) + s->slope_x * (x - s->eave_x);
+}
 
-/* rows [a, b) of a roof: a floor that rises with y */
+/* rows [a, b) of a roof: a floor that slopes */
 static void sloped(const struct frame *f, int col, int a, int b, const struct cl_sector *s, float dx, float dy, float fog)
 {
-	float high = f->z - floor_at(s, f->y);
+	float high = f->z - floor_at(s, f->x, f->y);
 	for (int y = a; y < b; y++) {
-		float den = ((float)y + 0.5f - f->horizon) / f->focal + s->slope * dy;
+		float den = ((float)y + 0.5f - f->horizon) / f->focal + s->slope * dy + s->slope_x * dx;
 		float t = fabsf(den) < 1e-5f ? 1000.0f : high / den;
 		if (t < 0.0f || t > 1000.0f)
 			t = 1000.0f;
@@ -593,7 +596,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	}
 	float t = best < 0.01f ? 0.01f : best;
 	float p = f->focal / t;
-	float hit = f->y + dy * best, here = floor_at(s, hit);     /* (where the ray leaves, and the floor there) */
+	float hit_x = f->x + dx * best, hit = f->y + dy * best, here = floor_at(s, hit_x, hit);     /* (where the ray leaves, and the floor there) */
 	float yc = f->horizon - (top_of(s) - f->z) * p, yf = f->horizon - (here - f->z) * p;
 	int c = row(yc, top, bot), g = row(yf, c, bot);
 	bool open = s->ceil_tex == CL_TEX_SKY;
@@ -602,7 +605,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		sky(f, col, top, c, dx, dy);
 	else
 		flat(f, col, top, c, f->z - top_of(s), s->ceil_tex, s->light, dx, dy, fog);
-	if (s->slope != 0.0f)
+	if (s->slope != 0.0f || s->slope_x != 0.0f)
 		sloped(f, col, g, bot, s, dx, dy, fog);
 	else
 		flat(f, col, g, bot, f->z - s->floor, s->floor_tex, s->light * 1.05f, dx, dy, fog);
@@ -614,7 +617,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	int list[CL_OVER], n = 0;
 	for (int q = 0; q < CL_OVER && s->next[edge][q] >= 0; q++) {
 		int i = n++, b = s->next[edge][q];
-		while (i > 0 && floor_at(&f->m->s[list[i - 1]], hit) < floor_at(&f->m->s[b], hit)) {
+		while (i > 0 && floor_at(&f->m->s[list[i - 1]], hit_x, hit) < floor_at(&f->m->s[b], hit_x, hit)) {
 			list[i] = list[i - 1];
 			i--;
 		}
@@ -644,7 +647,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	for (int i = 0; i < n; i++) {
 		const struct cl_sector *o = &f->m->s[list[i]];
 		int y = row(f->horizon - (fminf(top_of(o), top_of(s)) - f->z) * p, done, g);
-		int under = row(f->horizon - (fmaxf(floor_at(o, hit), here) - f->z) * p, y, g);
+		int under = row(f->horizon - (fmaxf(floor_at(o, hit_x, hit), here) - f->z) * p, y, g);
 		upright(f, col, done, y, t, along, o->skin ? o->skin - 1 : o->wall, (house ? house->light : o->light) * contrast, 0, fog);
 		/* how far along the whole of a door (or window) this column is, and how wide that is: not the edge, which may be a part */
 		float wide = hypotf(ex, ey), on = along, knob = along;
@@ -713,7 +716,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 			look(f, col, dx, dy, list[i], best, from, under, depth + 1, sh);
 		sh->wet = wet0;
 		sh->wet_bot = wet_bot0;
-		float len = wide, lo = fmaxf(floor_at(o, hit), here), hi = fminf(top_of(o), top_of(s));
+		float len = wide, lo = fmaxf(floor_at(o, hit_x, hit), here), hi = fminf(top_of(o), top_of(s));
 		if (o->floor_tex == CL_TEX_SILL && s->floor_tex != CL_TEX_SILL)
 			window_pane(f, col, y, under, t, on, len, lo, hi, o->wall, !looks_in(f, o), o->light * contrast);
 		if (o->kind == CL_DOOR && open && s->kind != CL_DOOR) {     /* the frame of a front door, and a lintel over it */
@@ -740,7 +743,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		shore(sh, fmaxf(fmaxf(sh->wet, 0.05f), t - bank_run(dx * ey - dy * ex, hypotf(ex, ey))), s->floor, t, o->floor, top, sh->wet_bot, o, fog);
 	/* a house from outside: a stone footing, a dark board under the roof, a beam between its floors */
 	if (house) {
-		float eave = floor_at(house, hit), light = house->light * contrast;
+		float eave = floor_at(house, hit_x, hit), light = house->light * contrast;
 		strip(f, col, c, g, t, eave - 0.16f, eave, lit(0x4a2e1au, light, t));
 		strip(f, col, done, g, t, s->floor, s->floor + 0.3f, lit(0x77736au, light, t));
 		strip(f, col, done, g, t, s->floor + 0.3f, s->floor + 0.34f, lit(0x4c4a44u, light, t));

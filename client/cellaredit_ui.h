@@ -31,6 +31,10 @@ struct ced {
 	float vx, vy, zoom;             /* the metre at the canvas's top left, pixels a metre */
 	float far_zoom;                 /* as far out as it goes */
 	int drag, drag_index, edge;
+	bool house;                     /* Select: the house round (house_x, house_y) has its two handles, to turn and to carry it */
+	float house_x, house_y;
+	int in_turn;                    /* the turned house the pointer's press was in, -1 */
+	float from_x, from_y, turn_from;
 	double px, py;
 	float ax, ay, bx, by;           /* the drag: where it began and is, in metres */
 	float rx, ry;                   /* where it began, not snapped */

@@ -315,3 +315,16 @@ cached). Tested: `check_round`, `check_strokes`; by mouse headless, and one pict
   rectangle over drawn water, that goes from land into water and out again; as wide as the path, of its material. The editor's plan shows it.
 * Areas of polygons (`poly_area`, `map_build`'s turn) are taken from the first corner: with the map's coordinates the plain shoelace sum lost
   small pieces, which showed as walls up to the sky.
+
+## Turned and carried houses
+
+Select, a click in a house: two yellow handles over its north side. The round arrow turns the house (5 degrees a step, Shift: 1), the four arrows carry it
+(0.5 m a step). Undo takes either back.
+
+* The design keeps a house straight; `turn x y angle` in the file (`CE_TURNS` 16, `struct cl_turn_at`: the middle of the house, radians) says how it stands.
+* Building (`cl_map_design`): `ce_turns_take` lifts each turned house (its balconies, cellar, furniture, things, enemies, roof) into a design of its own
+  and leaves land; `ce_turns_cut` cuts the turned shape out of the ground; the house's sectors are made as ever and then turned (`turn_specs`, `turn_weld`).
+  A roof's floor slopes along x too (`cl_sector.slope_x`).
+* It turns only onto land and water, and not at all if its cellar reaches out from under it. Carried, its straight footprint too must be on land.
+* The editor shows it turned; a press inside maps the pointer back into the straight house, so rooms, things and furniture are edited as before.
+* The floor textures do not turn with the house. Not tried by playing on a real screen.

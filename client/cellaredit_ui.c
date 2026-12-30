@@ -30,7 +30,7 @@
 enum { T_SELECT, T_ROOM, T_DOOR, T_LIFT, T_STAIRS, T_THING, T_ENEMY, T_START, T_ERASE, T_YARD, T_HOUSE, T_WINDOW, T_BALCONY, T_WATER, T_ROAD, T_FENCE, T_PINE, T_TREE, T_BUSH, T_EXIT, T_WALL, T_CELLAR, T_FURN, T_SITE, T_BRIDGE, T_N };
 enum { B_TOOL = 1, B_NEW, B_PREV, B_NEXT, B_SAVE, B_UNDO, B_PLAY, B_BACK, B_FLOOR, B_HEIGHT, B_TOP, B_LIGHT, B_STYLE, B_KIND, B_KEY, B_DELETE, B_THING,
        B_FOE, B_FROM, B_REDO, B_NAME, B_REMOVE, B_ZOOM, B_STOREY, B_HSTOREYS, B_HSTYLE, B_HOW, B_TAB, B_HROOF, B_WWIDE, B_WSILL, B_WHIGH, B_DELHOUSE, B_RADIUS, B_MODE, B_WIDTH, B_PIECE, B_SITEDEL, B_GROUP, B_MAT };
-enum { D_NONE, D_NEW, D_MOVE, D_EDGE, D_CORNER, D_PAN, D_ITEM, D_FOE, D_PLANT, D_WINDOW, D_STROKE, D_PIECE, D_BRIDGE };
+enum { D_NONE, D_NEW, D_MOVE, D_EDGE, D_CORNER, D_PAN, D_ITEM, D_FOE, D_PLANT, D_WINDOW, D_STROKE, D_PIECE, D_BRIDGE, D_TURN, D_HOUSE };
 
 static const char *const k_tools[T_N] = { "Select", "Room", "Door", "Lift", "Stairs", "Thing", "Enemy", "Start", "Erase", "Land", "House", "Window", "Balcony", "Water", "Path", "Fence", "Pine", "Tree", "Bush", "Exit", "Wall", "Cellar", "Furnish", "Clean", "Bridge" };
 static const int k_icons[T_N] = { CL_IC_SELECT, CL_IC_ROOM, CL_IC_DOOR, CL_IC_LIFT, CL_IC_STAIRS, CL_IC_THING, CL_IC_ENEMY, CL_IC_START, CL_IC_ERASE, CL_IC_YARD,
@@ -143,6 +143,8 @@ static void read_in(struct ced *e)
 	undo_clear(e);
 	e->dirty = e->locked = false;
 	e->sel = -1;
+	e->house = false;
+	e->in_turn = -1;
 	e->drag = D_NONE;
 	e->placed = e->naming = e->sure = e->rounding = e->judged = false;
 	e->msg[0] = '\0';
@@ -343,6 +345,104 @@ static void frame(struct wlwin *w, int x, int y, int ww, int hh, int t, uint32_t
 }
 
 /* the floor of a room, a row of pixels at a time */
+static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* The turned houses, as this picture knows them: what stands in the straight house is shown where the turned one is. */
+static struct turned {
+	int parts;
+	float part[32][4];
+} g_turned[CE_TURNS];
+
+static void turned_read(const struct ced *e)
+{
+	for (int i = 0; i < e->d.turns; i++)
+		g_turned[i].parts = ce_house_parts(&e->d, e->d.turn[i].x, e->d.turn[i].y, g_turned[i].part, 32);
+}
+
+/* the turned house that (x, y) of the straight design is in, -1 */
+static int turned_at(const struct ced *e, float x, float y)
+{
+	for (int i = 0; i < e->d.turns; i++)
+		for (int k = 0; k < g_turned[i].parts; k++) {
+			const float *p = g_turned[i].part[k];
+			if (x >= p[0] - 0.01f && x <= p[2] + 0.01f && y >= p[1] - 0.01f && y <= p[3] + 0.01f)
+				return i;
+		}
+	return -1;
+}
+
+static void turn_by(const struct ced *e, int turn, float *x, float *y)
+{
+	if (turn >= 0 && turn < e->d.turns)
+		ce_turn_point(&e->d.turn[turn], false, x, y);
+}
+
+/* a point of the design to where it is shown */
+static void shown(const struct ced *e, float *x, float *y)
+{
+	turn_by(e, turned_at(e, *x, *y), x, y);
+}
+
+static int room_turn(const struct ced *e, const struct cl_room *r)
+{
+	float a, b, c, d;
+	ce_bounds(r, &a, &b, &c, &d);
+	return turned_at(e, (a + c) * 0.5f, (b + d) * 0.5f);
+}
+
+/* the pointer to the straight design: in the turned house that the press was in */
+static void local(const struct ced *e, float *x, float *y)
+{
+	if (e->in_turn >= 0 && e->in_turn < e->d.turns)
+		ce_turn_point(&e->d.turn[e->in_turn], true, x, y);
+}
+
+/* The two handles of the chosen house, over its north side: to turn it and to carry it. false: no house is chosen */
+static bool handles(const struct ced *e, const struct wlwin *w, float *turn_x, float *turn_y, float *move_x, float *move_y)
+{
+	float part[32][4];
+	if (!e->house || e->tool != T_SELECT || e->storey < 0 || !ce_house_parts(&e->d, e->house_x, e->house_y, part, 32))
+		return false;
+	float x = e->house_x, y = part[0][1], angle = 0;
+	turned_read(e);
+	int turn = turned_at(e, e->house_x, e->house_y);
+	if (turn >= 0)
+		angle = e->d.turn[turn].angle;
+	turn_by(e, turn, &x, &y);
+	float mx = (float)at_x(e, x) + sinf(angle) * 30.0f, my = (float)at_y(e, y) - cosf(angle) * 30.0f;
+	*turn_x = clampf(mx + cosf(angle) * 20.0f, 16.0f, (float)w->bw - 16.0f);
+	*turn_y = clampf(my + sinf(angle) * 20.0f, 16.0f, (float)(w->bh - STATUS_H) - 16.0f);
+	*move_x = clampf(mx - cosf(angle) * 20.0f, 16.0f, (float)w->bw - 16.0f);
+	*move_y = clampf(my - sinf(angle) * 20.0f, 16.0f, (float)(w->bh - STATUS_H) - 16.0f);
+	return true;
+}
+
+static void paint_handles(struct ced *e, struct wlwin *w)
+{
+	float tx, ty, mx, my;
+	if (!handles(e, w, &tx, &ty, &mx, &my))
+		return;
+	for (int k = 0; k < 2; k++) {
+		int x = (int)(k ? mx : tx), y = (int)(k ? my : ty);
+		wlwin_round_fill(w, x - 15, y - 15, 30, 30, 15, 0x101010u);
+		wlwin_round_fill(w, x - 13, y - 13, 26, 26, 13, 0xffd040u);
+		if (k) {                                                /* four arrows */
+			for (int q = 0; q < 4; q++) {
+				float dx = q == 0 ? 1.0f : q == 1 ? -1.0f : 0, dy = q == 2 ? 1.0f : q == 3 ? -1.0f : 0;
+				line(w, (float)x, (float)y, (float)x + dx * 9, (float)y + dy * 9, 0x101010u);
+				line(w, (float)x + dx * 9, (float)y + dy * 9, (float)x + dx * 5 - dy * 4, (float)y + dy * 5 + dx * 4, 0x101010u);
+				line(w, (float)x + dx * 9, (float)y + dy * 9, (float)x + dx * 5 + dy * 4, (float)y + dy * 5 - dx * 4, 0x101010u);
+			}
+		} else {                                                /* an arrow round */
+			for (float a = 0.4f; a < 5.2f; a += 0.4f)
+				line(w, (float)x + cosf(a) * 8, (float)y + sinf(a) * 8, (float)x + cosf(a + 0.4f) * 8, (float)y + sinf(a + 0.4f) * 8, 0x101010u);
+			float ex = (float)x + cosf(5.6f) * 8, ey = (float)y + sinf(5.6f) * 8;
+			line(w, ex, ey, ex - 6, ey - 1, 0x101010u);
+			line(w, ex, ey, ex + 1, ey + 6, 0x101010u);
+		}
+	}
+}
+
 static void fill_room(struct ced *e, struct wlwin *w, const struct cl_room *r, uint32_t rgb)
 {
 	float x0, y0, x1, y1;
@@ -399,6 +499,10 @@ static void paint_rounds(struct ced *e, struct wlwin *w)
 			continue;
 		int out = s.house ? ce_room_on(&e->d, o->x + (s.cx > o->x ? -0.1f : 0.1f), o->y + (s.cy > o->y ? -0.1f : 0.1f), e->storey) : s.outer;
 		uint32_t rgb = out >= 0 ? room_rgb(e, &e->d.room[out]) : 0x181614u;
+		int turn = turned_at(e, o->x, o->y);
+		turn_by(e, turn, &s.x, &s.y);
+		for (int i = 0; i <= CE_ARC; i++)
+			turn_by(e, turn, &s.ax[i], &s.ay[i]);
 		for (int i = 0; i < CE_ARC; i++) {
 			struct cl_room t = { .n = 3, .x = { s.x, s.ax[i], s.ax[i + 1] }, .y = { s.y, s.ay[i], s.ay[i + 1] } };
 			fill_room(e, w, &t, rgb);
@@ -407,7 +511,9 @@ static void paint_rounds(struct ced *e, struct wlwin *w)
 			line(w, (float)at_x(e, s.ax[i]) - 1, (float)at_y(e, s.ay[i]) - 1, (float)at_x(e, s.ax[i + 1]) - 1, (float)at_y(e, s.ay[i + 1]) - 1, 0x101010u);
 	}
 	if (e->rounding) {
-		int x = at_x(e, e->round_x), y = at_y(e, e->round_y);
+		float rx = e->round_x, ry = e->round_y;
+		shown(e, &rx, &ry);
+		int x = at_x(e, rx), y = at_y(e, ry);
 		wlwin_fill(w, x - 6, y - 6, 12, 12, 0x101010u);
 		wlwin_fill(w, x - 5, y - 5, 10, 10, 0xffd040u);
 	}
@@ -522,9 +628,17 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 		if (x1 > 2 && x1 <= cw)
 			wlwin_fill(w, x1 - 3, c, 3, d - c, 0xe06050u);
 	}
+	turned_read(e);
 	for (int pass = 0; pass < 3; pass++) {          /* the other storeys first, under this one; then its ground, what is drawn on it, the rest */
+		for (int i = 0; pass == 1 && !e->storey && i < e->d.turns; i++)        /* (land where the turned houses stood straight) */
+			for (int k = 0; k < g_turned[i].parts; k++) {
+				const float *p = g_turned[i].part[k];
+				wlwin_fill(w, at_x(e, p[0]), at_y(e, p[1]), at_x(e, p[2]) - at_x(e, p[0]), at_y(e, p[3]) - at_y(e, p[1]), k_style_rgb[CL_ST_LAND]);
+			}
 		for (int i = 0; i < e->d.rooms; i++) {
 			const struct cl_room *r = &e->d.room[i];
+			if (e->d.turns && room_turn(e, r) >= 0)
+				continue;                       /* (after the ground that it stands on) */
 			int when = !ce_on_storey(r, e->storey) ? 0 : ce_outdoors(r) ? 1 : 2;
 			if (when == pass)
 				paint_room(e, w, r, i == e->sel);
@@ -536,6 +650,16 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 			if (CL_IS_ROAD(e->d.room[i].style) && e->d.room[i].kind == CL_PLAIN && e->d.room[i].floor == 0.0f && ce_outdoors(&e->d.room[i]))
 				paint_room(e, w, &e->d.room[i], i == e->sel);
 	}
+	for (int pass = 0; e->d.turns && pass < 2; pass++)     /* the turned houses, where they stand */
+		for (int i = 0; i < e->d.rooms; i++) {
+			int turn = room_turn(e, &e->d.room[i]);
+			if (turn < 0 || ce_on_storey(&e->d.room[i], e->storey) != (pass == 1))
+				continue;
+			struct cl_room r = e->d.room[i];
+			for (int k = 0; k < r.n; k++)
+				turn_by(e, turn, &r.x[k], &r.y[k]);
+			paint_room(e, w, &r, i == e->sel);
+		}
 	if (e->drag == D_STROKE)
 		paint_stroke(e, w, &e->line, true);
 	if (!e->storey && (e->d.bridges || e->d.strokes)) {     /* the bridges, those that a path over water makes too */
@@ -561,9 +685,12 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 	}
 	for (int i = 0; e->storey >= 0 && i < e->d.roofs; i++) {       /* a pitched roof: its ridge */
 		const struct cl_roof_at *g = &e->d.roof[i];
-		int y = at_y(e, (g->y0 + g->y1) * 0.5f);
+		float ax = g->x0 + 0.3f, bx = g->x1 - 0.3f, ay = (g->y0 + g->y1) * 0.5f, by = ay;
+		int turn = turned_at(e, (g->x0 + g->x1) * 0.5f, ay);
+		turn_by(e, turn, &ax, &ay);
+		turn_by(e, turn, &bx, &by);
 		if (ce_room_on(&e->d, g->x0 + 0.1f, g->y0 + 0.1f, e->storey) >= 0)
-			line(w, (float)at_x(e, g->x0 + 0.3f), (float)y, (float)at_x(e, g->x1 - 0.3f), (float)y, 0x8a4a38u);
+			line(w, (float)at_x(e, ax), (float)at_y(e, ay), (float)at_x(e, bx), (float)at_y(e, by), 0x8a4a38u);
 	}
 	for (int i = 0; i < e->d.pieces; i++) {
 		const struct cl_piece_at *p = &e->d.piece[i];
@@ -572,8 +699,21 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 		float x0, y0, x1, y1;
 		ce_piece_box(p, &x0, &y0, &x1, &y1);
 		int a = at_x(e, x0), b = at_y(e, y0), pw = at_x(e, x1) - a, ph = at_y(e, y1) - b;
-		wlwin_fill(w, a, b, pw, ph, 0x181410u);
-		wlwin_fill(w, a + 1, b + 1, pw - 2, ph - 2, k_piece_rgb[p->kind]);
+		int turn = turned_at(e, (x0 + x1) * 0.5f, (y0 + y1) * 0.5f);
+		if (turn >= 0) {                        /* (its corners turned with the house) */
+			struct cl_room r = { .n = 4, .x = { x0, x1, x1, x0 }, .y = { y0, y0, y1, y1 } };
+			float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
+			for (int k = 0; k < 4; k++)
+				turn_by(e, turn, &r.x[k], &r.y[k]);
+			fill_room(e, w, &r, k_piece_rgb[p->kind]);
+			for (int k = 0; k < 4; k++)
+				line(w, (float)at_x(e, r.x[k]), (float)at_y(e, r.y[k]), (float)at_x(e, r.x[(k + 1) % 4]), (float)at_y(e, r.y[(k + 1) % 4]), 0x181410u);
+			turn_by(e, turn, &cx, &cy);
+			a = at_x(e, cx) - pw / 2, b = at_y(e, cy) - ph / 2;
+		} else {
+			wlwin_fill(w, a, b, pw, ph, 0x181410u);
+			wlwin_fill(w, a + 1, b + 1, pw - 2, ph - 2, k_piece_rgb[p->kind]);
+		}
 		if (pw > 40 && ph > LM_FONT_H)
 			wlwin_text(w, a + 3, b + (ph - LM_FONT_H) / 2, k_pieces[p->kind], 1, 0xfff0d8u, pw - 4);
 	}
@@ -586,7 +726,9 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 		for (int k = 0; k < N_THINGS; k++)
 			if (k_things[k].kind == it->kind && (it->kind != CL_IT_KEY || k_things[k].key == it->key))
 				mark = k_things[k].mark;
-		int x = at_x(e, it->x), y = at_y(e, it->y);
+		float ix = it->x, iy = it->y;
+		shown(e, &ix, &iy);
+		int x = at_x(e, ix), y = at_y(e, iy);
 		wlwin_round_fill(w, x - s / 2, y - s / 2, s, s, 3, it->kind == CL_IT_KEY ? cl_key_rgb(it->key) : 0xe8e0c8u);
 		wlwin_text(w, x - lm_font_text_width(mark) / 2, y - LM_FONT_H / 2, mark, 1, 0x101010u, 0);
 	}
@@ -595,7 +737,9 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 		if (!here(e, f->z))
 			continue;
 		static const uint32_t rgb[CL_F_N] = { 0xb0b6c0u, 0xa86840u, 0x4c84c8u, 0xd8ecffu };
-		int x = at_x(e, f->x), y = at_y(e, f->y), d = f->type == CL_F_RAT ? s + 6 : s;
+		float fx = f->x, fy = f->y;
+		shown(e, &fx, &fy);
+		int x = at_x(e, fx), y = at_y(e, fy), d = f->type == CL_F_RAT ? s + 6 : s;
 		char mark[2] = { k_foes[f->type][0], 0 };
 		wlwin_round_fill(w, x - d / 2, y - d / 2, d, d, d / 2, rgb[f->type]);
 		if (e->tool == T_SITE && f->group)
@@ -604,7 +748,12 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 			frame(w, x - d / 2 - 2, y - d / 2 - 2, d + 4, d + 4, 2, 0xff5040u);
 		wlwin_text(w, x - lm_font_text_width(mark) / 2, y - LM_FONT_H / 2, mark, 1, 0x101010u, 0);
 	}
-	float cx = (float)at_x(e, e->d.start_x), cy = (float)at_y(e, e->d.start_y), c = cosf(e->d.start_yaw), sn = sinf(e->d.start_yaw);
+	float sx = e->d.start_x, sy = e->d.start_y, yaw = e->d.start_yaw;
+	int in = turned_at(e, sx, sy);
+	if (in >= 0)
+		yaw += e->d.turn[in].angle;
+	turn_by(e, in, &sx, &sy);
+	float cx = (float)at_x(e, sx), cy = (float)at_y(e, sy), c = cosf(yaw), sn = sinf(yaw);
 	if (e->storey)                                  /* (the start is on the ground) */
 		cx = cy = -100.0f;
 	line(w, cx + c * 12, cy + sn * 12, cx - c * 7 - sn * 7, cy - sn * 7 + c * 7, 0xffa030u);
@@ -612,9 +761,11 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 	line(w, cx - c * 7 - sn * 7, cy - sn * 7 + c * 7, cx - c * 7 + sn * 7, cy - sn * 7 - c * 7, 0xffa030u);
 	struct cl_room slant;
 	const char *why = NULL;
+	float gx = to_x(e, e->px), gy = to_y(e, e->py);
+	local(e, &gx, &gy);
 	if (e->drag == D_NEW && e->tool == T_DOOR &&
-	    ce_slant_door(&e->d, e->rx, e->ry, to_x(e, e->px), to_y(e, e->py), 8.0f / e->zoom, &slant, &why) != 0) {
-		if (ce_slant_door(&e->d, e->rx, e->ry, to_x(e, e->px), to_y(e, e->py), 8.0f / e->zoom, &slant, &why) > 0)
+	    ce_slant_door(&e->d, e->rx, e->ry, gx, gy, 8.0f / e->zoom, &slant, &why) != 0) {
+		if (ce_slant_door(&e->d, e->rx, e->ry, gx, gy, 8.0f / e->zoom, &slant, &why) > 0)
 			for (int k = 0; k < slant.n; k++) {
 				int l = (k + 1) % slant.n;
 				line(w, (float)at_x(e, slant.x[k]) - 1, (float)at_y(e, slant.y[k]) - 1, (float)at_x(e, slant.x[l]) - 1, (float)at_y(e, slant.y[l]) - 1,
@@ -623,8 +774,16 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 	} else if (e->drag == D_NEW) {
 		int x = at_x(e, fminf(e->ax, e->bx)), y = at_y(e, fminf(e->ay, e->by));
 		int x1 = at_x(e, fmaxf(e->ax, e->bx)), y1 = at_y(e, fmaxf(e->ay, e->by));
-		frame(w, x, y, x1 - x, y1 - y, 2, 0xffffffu);
-		if (e->tool == T_STAIRS) {                      /* the steps, and an arrow the way they go */
+		if (e->in_turn >= 0) {
+			float qx[4] = { e->ax, e->bx, e->bx, e->ax }, qy[4] = { e->ay, e->ay, e->by, e->by };
+			for (int k = 0; k < 4; k++)
+				turn_by(e, e->in_turn, &qx[k], &qy[k]);
+			for (int k = 0; k < 4; k++)
+				line(w, (float)at_x(e, qx[k]), (float)at_y(e, qy[k]), (float)at_x(e, qx[(k + 1) % 4]), (float)at_y(e, qy[(k + 1) % 4]), 0xffffffu);
+		} else {
+			frame(w, x, y, x1 - x, y1 - y, 2, 0xffffffu);
+		}
+		if (e->tool == T_STAIRS && e->in_turn < 0) {                      /* the steps, and an arrow the way they go */
 			bool along_x = fabsf(e->bx - e->ax) >= fabsf(e->by - e->ay);
 			for (float m = CE_GRID; along_x ? at_x(e, fminf(e->ax, e->bx) + m) < x1 : at_y(e, fminf(e->ay, e->by) + m) < y1; m += CE_GRID)
 				if (along_x)
@@ -638,6 +797,7 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 			line(w, cx + dx * 14, cy + dy * 14, cx + dx * 6 + dy * 7, cy + dy * 6 - dx * 7, 0xffd040u);
 		}
 	}
+	paint_handles(e, w);
 }
 
 static uint32_t ink_on(uint32_t fill)
@@ -707,7 +867,7 @@ static void stepper(struct ced *e, struct wlwin *w, int x, int y, int id, const 
 	button(e, w, x + bw - 34, y, 34, id, 1, "+", -1, false);
 }
 
-static const char *const k_help[] = { "Drag: room, wall or corner.", "Right click a wall: a new", "corner; a corner: remove it.", "Shift: joined corners move.",
+static const char *const k_help[] = { "Drag: room, wall or corner.", "A house: its handles turn", "it and carry it.", "Right click a wall: a new", "corner; a corner: remove it.", "Shift: joined corners move.",
 	                              "Right drag: pan. Wheel, + -: zoom.", "PgUp PgDn: storey. Tab: tools." };
 #define N_HELP ((int)(sizeof k_help / sizeof k_help[0]))
 
@@ -1003,7 +1163,6 @@ void ced_paint(struct ced *e, struct wlwin *w)
 /* ---- the pointer and the keys ---------------------------------------------------------------------------------------- */
 
 static float round1(float v) { return roundf(v * 10.0f) / 10.0f; }
-static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 static enum ced_result play(struct ced *e)
 {
@@ -1396,6 +1555,36 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 	e->msg[0] = '\0';
 	e->sure = e->naming = false;
 	e->before = e->d;
+	float tx, ty, mx, my;
+	if (btn == 272 && handles(e, w, &tx, &ty, &mx, &my)) {
+		bool turn = hypot(px - tx, py - ty) <= 16.0;
+		if (turn || hypot(px - mx, py - my) <= 16.0) {
+			int i = turned_at(e, e->house_x, e->house_y);
+			float angle = i >= 0 ? e->d.turn[i].angle : 0.0f;
+			e->from_x = e->house_x, e->from_y = e->house_y;
+			e->turn_from = atan2f(y - e->house_y, x - e->house_x) - angle;
+			e->ax = x, e->ay = y;
+			e->in_turn = -1;
+			e->sel = -1;
+			e->drag = turn ? D_TURN : D_HOUSE;
+			return CED_STAY;
+		}
+	}
+	turned_read(e);
+	e->in_turn = ce_turn_hit(&e->d, x, y);
+	if (e->in_turn < 0 && turned_at(e, x, y) >= 0 && btn == 272) {  /* (the straight house's place, the turned one not over it) */
+		e->house = false;
+		e->drag = D_PAN;
+		e->sel = -1;
+		return CED_STAY;
+	}
+	local(e, &x, &y);
+	if (btn == 272 && e->tool == T_SELECT) {
+		float part[32][4];
+		e->house = e->storey >= 0 && ce_house_parts(&e->d, x, y, part, 32);
+		if (e->house)
+			e->house_x = 0.5f * (part[0][0] + part[0][2]), e->house_y = 0.5f * (part[0][1] + part[0][3]);
+	}
 	e->ax = e->bx = e->rx = x;
 	e->ay = e->by = e->ry = y;
 	if (btn != 272) {
@@ -1627,6 +1816,32 @@ void ced_motion(struct ced *e, struct wlwin *w, double px, double py)
 		return;
 	}
 	float x = to_x(e, px), y = to_y(e, py);
+	if (e->drag == D_TURN) {
+		float step = (w->mods & LM_MOD_SHIFT ? 1.0f : 5.0f) * 0.01745329f;
+		float angle = remainderf(atan2f(y - e->from_y, x - e->from_x) - e->turn_from, 6.2831853f);
+		angle = roundf(angle / step) * step;
+		const char *why = NULL;
+		if (ce_house_turn(&e->d, e->from_x, e->from_y, angle, &why))
+			snprintf(e->msg, sizeof e->msg, "Turned %d degrees (Shift: by one).", (int)lroundf(angle / 0.01745329f));
+		else
+			snprintf(e->msg, sizeof e->msg, "%s", why);
+		return;
+	}
+	if (e->drag == D_HOUSE) {
+		static struct cl_design next;
+		float dx = roundf((x - e->ax) / CE_GRID) * CE_GRID, dy = roundf((y - e->ay) / CE_GRID) * CE_GRID;
+		const char *why = NULL;
+		next = e->before;
+		if ((dx == 0 && dy == 0) || ce_house_move(&next, e->from_x, e->from_y, dx, dy, &why)) {
+			e->d = next;
+			e->house_x = e->from_x + dx, e->house_y = e->from_y + dy;
+			e->msg[0] = '\0';
+		} else {
+			snprintf(e->msg, sizeof e->msg, "%s", why);
+		}
+		return;
+	}
+	local(e, &x, &y);
 	if (e->drag == D_PLANT) {
 		ce_plant(&e->d, x, y, e->tool == T_PINE ? CL_DECO_PINE : e->tool == T_TREE ? CL_DECO_TREE : CL_DECO_BUSH);
 		return;
@@ -1927,7 +2142,7 @@ void ced_release(struct ced *e)
 		e->sel = e->d.rooms++;
 		return;
 	}
-	if ((drag == D_MOVE || drag == D_EDGE || drag == D_CORNER || drag == D_ITEM || drag == D_FOE || drag == D_PLANT || drag == D_WINDOW || drag == D_PIECE) && memcmp(&e->d, &e->before, sizeof e->d))
+	if ((drag == D_MOVE || drag == D_EDGE || drag == D_CORNER || drag == D_ITEM || drag == D_FOE || drag == D_PLANT || drag == D_WINDOW || drag == D_PIECE || drag == D_TURN || drag == D_HOUSE) && memcmp(&e->d, &e->before, sizeof e->d))
 		undo_push(e, &e->before), e->rounding = false;
 	else if (drag == D_CORNER && e->rounding)
 		e->sel = -1;                    /* (only clicked: the corner is chosen, not the room) */

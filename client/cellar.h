@@ -123,6 +123,7 @@ struct cl_sector {
 	int wall, floor_tex, ceil_tex;  /* CL_TEX_*; `wall` also covers the step and the lintel that lead INTO this sector */
 	int skin;                       /* furniture: CL_TEX_* + 1 of its sides (`wall` is then what stands behind it), else 0 */
 	float slope, eave_y;            /* a roof: the floor is `floor` along y = eave_y and rises `slope` metres per metre of y */
+	float slope_x, eave_x;          /* (a turned house's roof rises along x too) */
 	int n;                          /* corners */
 	float x[CL_EDGES], y[CL_EDGES];
 	int16_t next[CL_EDGES][CL_OVER];    /* the sectors beyond the edge from corner i to corner i+1 (one over another: storeys), ended by -1; none: a wall */
@@ -296,7 +297,14 @@ struct cl_bridge_at {                   /* a bridge from (x0, y0) to (x1, y1), `
 	int style;
 };
 
+#define CE_TURNS 16
+struct cl_turn_at {             /* a house that stands turned: the middle of it and by how much (radians). The design keeps it straight */
+	float x, y, angle;
+};
+
 struct cl_design {
+	int turns;
+	struct cl_turn_at turn[CE_TURNS];
 	int bridges;
 	struct cl_bridge_at bridge[CE_BRIDGES];
 	char name[CL_NAME];             /* "" none */

@@ -66,6 +66,8 @@ struct spec {
 	float pt[CL_EDGES][2];          /* ends at the first {0, 0} (no corner of the level is there) */
 	int kind, key;                  /* CL_DOOR: `ceil` is its height open; CL_LIFT: `floor` is its height down, `top` up */
 	float top;
+	bool turned;                    /* (a turned house's roof: its slope along x and a point of its eave line) */
+	float slope_x, eave_x, eave_y;
 };
 
 /* do the two ever stand side by side? (a door at its opening's height, a lift at its bottom) */
@@ -121,6 +123,11 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 			s->slope = sp[i].top;
 			s->eave_y = (float)sp[i].key / 100.0f;
 			s->key = 0;
+			if (sp[i].turned) {
+				s->slope_x = sp[i].slope_x;
+				s->eave_x = sp[i].eave_x;
+				s->eave_y = sp[i].eave_y;
+			}
 		}
 		if (s->kind == CL_DOOR) {
 			s->low = s->floor;
@@ -675,17 +682,9 @@ static void cabin_make(struct spec *sp, int *n, int at, const struct cl_design *
 	}
 }
 
-void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
+/* the sectors that the design's rooms, furniture and roofs make: into sp (room for CL_SECTORS), how many */
+static int specs(const struct cl_design *d, struct spec *sp, struct cl_deco *props, int *n_props)
 {
-	struct cl_design *round = d->rounds || d->strokes || d->bridges ? malloc(sizeof *round) : NULL;
-	if (round) {
-		*round = *d;
-		ce_round_apply(round);
-		ce_path_bridges(round);
-		ce_stroke_apply(round);
-		ce_bridge_apply(round);
-		d = round;
-	}
 	static const int style[CL_ST_N][3] = {          /* wall, floor, ceiling */
 		[CL_ST_BRICK] = { CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_BEAM }, [CL_ST_STONE] = { CL_TEX_STONE, CL_TEX_PLANK, CL_TEX_BEAM },
 		[CL_ST_RACKS] = { CL_TEX_RACK, CL_TEX_STONE, CL_TEX_BRICK }, [CL_ST_COAL] = { CL_TEX_BRICK, CL_TEX_COAL, CL_TEX_BEAM },
@@ -704,7 +703,6 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 		[CL_ST_STONE_ROAD] = ROAD(CL_TEX_STONE), [CL_ST_BRICK_ROAD] = ROAD(CL_TEX_BRICK), [CL_ST_PLANK_ROAD] = ROAD(CL_TEX_PLANK),
 #undef ROAD
 	};
-	struct spec sp[CL_SECTORS];
 	int n = d->rooms < 0 ? 0 : d->rooms > CL_SECTORS ? CL_SECTORS : d->rooms;
 	for (int i = 0; i < n; i++) {
 		const struct cl_room *r = &d->room[i];
@@ -726,9 +724,7 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 	for (int i = 0, rooms = n; i < rooms; i++)
 		if (!d->room[i].raw && cabin_lift(&d->room[i]))
 			cabin_make(sp, &n, i, d, &d->room[i], style[d->room[i].style >= 0 && d->room[i].style < CL_ST_N ? d->room[i].style : 0]);
-	static struct cl_deco props[CL_DECOS];
-	int n_props = 0;
-	furniture(sp, &n, d, props, &n_props);
+	furniture(sp, &n, d, props, n_props);
 	/* the houses' roofs: what of the walls' tops and the top rooms lies at the eaves becomes two slopes */
 	for (int k = 0; k < d->roofs; k++) {
 		const struct cl_roof_at *r = &d->roof[k];
@@ -754,16 +750,99 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 		}
 	}
 	g_rise = ROOF_RISE;
+	return n;
+}
+
+/* a house's sectors and what stands on them, turned into their place */
+static void turn_specs(struct spec *sp, int n, const struct cl_turn_at *t)
+{
+	for (int i = 0; i < n; i++) {
+		struct spec *s = &sp[i];
+		if (s->floor_tex == CL_TEX_ROOF) {
+			float x = t->x, y = (float)s->key / 100.0f;
+			ce_turn_point(t, false, &x, &y);
+			s->turned = true;
+			s->slope_x = -s->top * sinf(t->angle);
+			s->top = s->top * cosf(t->angle);
+			s->eave_x = x;
+			s->eave_y = y;
+		}
+		for (int k = 0; k < CL_EDGES && (s->pt[k][0] != 0.0f || s->pt[k][1] != 0.0f); k++)
+			ce_turn_point(t, false, &s->pt[k][0], &s->pt[k][1]);
+	}
+}
+
+/* the ground's corners that are all but a house's are made the house's, or the edge between them is no way through */
+static void turn_weld(struct spec *sp, int ground, int n)
+{
+	for (int i = ground; i < n; i++)
+		for (int k = 0; k < CL_EDGES && (sp[i].pt[k][0] != 0.0f || sp[i].pt[k][1] != 0.0f); k++) {
+			float x = sp[i].pt[k][0], y = sp[i].pt[k][1];
+			for (int j = 0; j < ground; j++)
+				for (int q = 0; q < CL_EDGES && (sp[j].pt[q][0] != 0.0f || sp[j].pt[q][1] != 0.0f); q++)
+					if (fabsf(sp[j].pt[q][0] - x) < 0.002f && fabsf(sp[j].pt[q][1] - y) < 0.002f) {
+						sp[j].pt[q][0] = x;
+						sp[j].pt[q][1] = y;
+					}
+		}
+}
+
+void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
+{
+	struct cl_design *round = d->rounds || d->strokes || d->bridges || d->turns ? malloc(sizeof *round) : NULL;
+	struct cl_design *house[CE_TURNS];
+	struct cl_turn_at turn[CE_TURNS];
+	int houses = 0;
+	if (round) {
+		*round = *d;
+		ce_round_apply(round);
+		houses = ce_turns_take(d, round, house, turn);  /* (the turned houses, out of it) */
+		ce_path_bridges(round);
+		ce_stroke_apply(round);
+		ce_turns_cut(d, round);                         /* (the ground they stand on) */
+		ce_bridge_apply(round);
+		d = round;
+	}
+	static struct spec sp[CL_SECTORS], part[CL_SECTORS];
+	static struct cl_deco props[CL_DECOS];
+	int n_props = 0;
+	int n = specs(d, sp, props, &n_props);
+	int ground = n;                                         /* (where the houses' own begin) */
+	for (int k = 0; k < houses; k++) {
+		int had = n_props;
+		int made = specs(house[k], part, props, &n_props);
+		turn_specs(part, made, &turn[k]);
+		for (int i = had; i < n_props; i++)
+			ce_turn_point(&turn[k], false, &props[i].x, &props[i].y);
+		for (int i = 0; i < made && n < CL_SECTORS; i++)
+			sp[n++] = part[i];
+	}
+	turn_weld(sp, ground, n);
 	map_begin(m, sp, n, skill, d->start_x, d->start_y, d->start_yaw);
 	m->start_z = d->start_z;
 	m->decos = 0;
 	for (int i = 0; i < d->decos && i < CE_DECOS; i++)
 		m->deco[m->decos++] = d->deco[i];
+	for (int k = 0; k < houses; k++)
+		for (int i = 0; i < house[k]->decos && m->decos < CL_DECOS; i++) {
+			m->deco[m->decos] = house[k]->deco[i];
+			ce_turn_point(&turn[k], false, &m->deco[m->decos].x, &m->deco[m->decos].y);
+			m->decos++;
+		}
 	for (int i = 0; i < n_props && m->decos < CL_DECOS; i++)
 		m->deco[m->decos++] = props[i];
 	m->sites = d->sites < 0 ? 0 : d->sites > CL_SITES ? CL_SITES : d->sites;
 	memcpy(m->site, d->site, (size_t)m->sites * sizeof m->site[0]);
 	map_fill(m, d->item, d->items, d->foe, d->foes);
+	for (int k = 0; k < houses; k++) {
+		struct cl_design *h = house[k];
+		for (int i = 0; i < h->items; i++)
+			ce_turn_point(&turn[k], false, &h->item[i].x, &h->item[i].y);
+		for (int i = 0; i < h->foes; i++)
+			ce_turn_point(&turn[k], false, &h->foe[i].x, &h->foe[i].y);
+		map_fill(m, h->item, h->items, h->foe, h->foes);
+		free(h);
+	}
 	free(round);
 }
 

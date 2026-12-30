@@ -1206,6 +1206,71 @@ static void check_round_house(void)
 }
 
 /* a bridge over a drawn river: a deck over the water that runs on, walked across dry; kept in the file */
+static void check_turned_house(void)
+{
+	static struct cl_design d, back;
+	static struct cl_map w;
+	static char text[65536];
+	char err[160];
+	const char *why = "";
+	ce_meadow(&d);
+	d.foes = 0;
+	CHECK(ce_house(&d, 110, 110, 118, 116, 2, CL_ST_HOUSE, &why), "no house: %s", why);
+	ce_roof(&d, 110, 110, 118, 116, 2);
+	for (int turns = 0; turns <= 3; turns++) {
+		float a = (float)turns * 0.6f;           /* (straight, then 34, 69 and 103 degrees) */
+		CHECK(ce_house_turn(&d, 114, 113, a, &why) && d.turns == (turns > 0), "not turned: %s", why);
+		CHECK(!ce_check(&d, NULL), "cannot be played: %s", ce_check(&d, NULL));
+		cl_map_design(&w, &d, CL_CAT);
+		int open = 0, roofs = 0;
+		for (int i = 0; i < w.n; i++) {
+			roofs += w.s[i].floor_tex == CL_TEX_ROOF;
+			for (int k = 0; w.s[i].ceil >= 80 && k < w.s[i].n; k++) {
+				int l = (k + 1) % w.s[i].n;
+				float mx = 0.5f * (w.s[i].x[k] + w.s[i].x[l]), my = 0.5f * (w.s[i].y[k] + w.s[i].y[l]);
+				open += w.s[i].next[k][0] < 0 && hypotf(mx - 114, my - 113) < 8;
+			}
+		}
+		CHECK(!open && roofs >= 2, "turned by %.1f: %d open edges, %d roofs", a, open, roofs);
+		/* in through its door, which was in the middle of the south side */
+		float x = 114, y = 117.5f, inx = 114, iny = 114;
+		const struct cl_turn_at t = { 114, 113, a };
+		ce_turn_point(&t, false, &x, &y);
+		ce_turn_point(&t, false, &inx, &iny);
+		struct cl_player p;
+		cl_player_start(&w, &p);
+		p.x = x, p.y = y, p.z = 0;
+		p.sector = cl_sector_z(&w, x, y, 0);
+		p.yaw = atan2f(iny - y, inx - x);
+		float kx = 114, ky = 116.7f;
+		const struct cl_turn_at at_door = { 114, 113, a };
+		ce_turn_point(&at_door, false, &kx, &ky);
+		p.x = kx, p.y = ky, p.sector = cl_sector_z(&w, kx, ky, 0);
+		CHECK(cl_use(&w, &p) == CL_USE_DOOR, "turned by %.1f: the door does not open", a);
+		wait_s(&w, &p, 2.5f);
+		p.x = x, p.y = y, p.z = 0, p.vz = 0;    /* (the leaf may have pushed him aside) */
+		p.sector = cl_sector_z(&w, x, y, 0);
+		for (int i = 0; i < 300 && hypotf(p.x - inx, p.y - iny) > 0.3f; i++) {
+			struct cl_input in = { .fwd = 1 };
+			cl_player_step(&w, &p, &in, 1.0f / 60);
+		}
+		CHECK(hypotf(p.x - inx, p.y - iny) <= 0.3f, "turned by %.1f: not in at the door: %.2f %.2f, wanted %.2f %.2f", a, p.x, p.y, inx, iny);
+	}
+	size_t n = ce_print(&d, text, sizeof text);
+	CHECK(n > 0 && ce_parse(&back, text, err, sizeof err) && back.turns == 1 && fabsf(back.turn[0].angle - d.turn[0].angle) < 1e-5f, "the file: %s", err);
+	int rooms = d.rooms;
+	CHECK(ce_house_move(&d, 114, 113, 6, -6, &why), "not carried: %s", why);
+	float x0, y0, x1, y1;
+	CHECK(ce_house_at(&d, 120, 107, &x0, &y0, &x1, &y1) && x0 == 116 && y0 == 104 && d.turns == 1 && d.turn[0].x == 120 && d.roofs == 1 &&
+	      d.roof[0].x0 == 116, "not where it was carried to");
+	CHECK(d.rooms <= rooms + 8 && !ce_check(&d, NULL), "after carrying: %d rooms, %s", d.rooms, ce_check(&d, NULL));
+	CHECK(ce_house(&d, 130, 106, 136, 112, 1, CL_ST_HOUSE, &why), "no second house: %s", why);
+	CHECK(!ce_house_move(&d, 120, 107, 9, 0, &why), "carried onto another house");
+	CHECK(!ce_house_turn(&d, 133, 109, 0.8f, &why) || d.turns == 2, "turned into its neighbour");
+	CHECK(ce_house_turn(&d, 120, 107, 0, &why) && d.turns <= 1, "not straight again: %s", why);
+	CHECK(ce_house_delete(&d, 120, 107), "not deleted");
+}
+
 static void check_high_bridge(void)
 {
 	static struct cl_design d, back;
@@ -2202,6 +2267,7 @@ int main(int argc, char **argv)
 	check_round_house();
 	check_bridge();
 	check_high_bridge();
+	check_turned_house();
 	check_strokes();
 	check_upstairs();
 	test_house_lift();

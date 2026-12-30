@@ -10,6 +10,22 @@
 #define CE_GRID 0.5f            /* rooms sit on this grid */
 #define CE_FAR 250.0f           /* and within 0.5 .. this, both ways */
 
+/* Turned houses (CE_TURNS). The design keeps a house straight; `turn` says how far it stands turned about its middle. */
+/* The house at (x, y) and its balconies as rectangles x0 y0 x1 y1, how many (0: no house there). */
+int ce_house_parts(const struct cl_design *d, float x, float y, float part[][4], int most);
+/* a point of the house to where it stands, or (`back`) from there into the straight house */
+void ce_turn_point(const struct cl_turn_at *t, bool back, float *x, float *y);
+/* the turn whose house stands over (x, y), -1 */
+int ce_turn_hit(const struct cl_design *d, float x, float y);
+/* stand the house at (x, y) turned by `angle` radians (0: straight again) */
+bool ce_house_turn(struct cl_design *d, float x, float y, float angle, const char **why);
+/* carry the house at (x, y), with all that is in it, dx, dy metres */
+bool ce_house_move(struct cl_design *d, float x, float y, float dx, float dy, const char **why);
+/* For building the map: the turned houses of `d` out of `c` into designs of their own (the caller frees them), and the ground where they stand
+ * turned cut out of `c`. */
+int ce_turns_take(const struct cl_design *d, struct cl_design *c, struct cl_design **house, struct cl_turn_at *turn);
+void ce_turns_cut(const struct cl_design *d, struct cl_design *c);
+
 /* a new level of the editor: a meadow with the forest and the mountains round it, a few trees, the way out and a mouse */
 void ce_meadow(struct cl_design *d);
 /* a tree or a bush (CL_DECO_PINE, _TREE, _BUSH) at (x, y) on the land; false: not there (water, a fence, a house, another one too near) */

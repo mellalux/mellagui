@@ -215,6 +215,10 @@ void ce_centre(struct cl_design *d)
 		d->round[i].x += dx;
 		d->round[i].y += dy;
 	}
+	for (int i = 0; i < d->turns; i++) {
+		d->turn[i].x += dx;
+		d->turn[i].y += dy;
+	}
 	for (int i = 0; i < d->bridges; i++) {
 		d->bridge[i].x0 += dx;
 		d->bridge[i].x1 += dx;
@@ -1218,16 +1222,15 @@ bool ce_house_at(const struct cl_design *d, float x, float y, float *x0, float *
 	return false;
 }
 
-bool ce_house_delete(struct cl_design *d, float x, float y)
+int ce_house_parts(const struct cl_design *d, float x, float y, float part[][4], int most)
 {
-	float part[32][4];
 	int parts = 1;
-	if (!ce_house_at(d, x, y, &part[0][0], &part[0][1], &part[0][2], &part[0][3]))
-		return false;
+	if (most < 1 || !ce_house_at(d, x, y, &part[0][0], &part[0][1], &part[0][2], &part[0][3]))
+		return 0;
 	/* its balconies: decks against it, or against such a deck */
 	for (bool more = true; more;) {
 		more = false;
-		for (int i = 0; i < d->rooms && parts < 32; i++) {
+		for (int i = 0; i < d->rooms && parts < most; i++) {
 			const struct cl_room *r = &d->room[i];
 			if (r->style != CL_ST_DECK || !is_rect(r))
 				continue;
@@ -1246,6 +1249,21 @@ bool ce_house_delete(struct cl_design *d, float x, float y)
 			}
 		}
 	}
+	return parts;
+}
+
+bool ce_house_delete(struct cl_design *d, float x, float y)
+{
+	float part[32][4];
+	int parts = ce_house_parts(d, x, y, part, 32);
+	if (!parts)
+		return false;
+	for (int k = d->turns - 1; k >= 0; k--)         /* (it no longer stands turned) */
+		for (int i = 0; i < parts; i++)
+			if (d->turn[k].x >= part[i][0] && d->turn[k].x <= part[i][2] && d->turn[k].y >= part[i][1] && d->turn[k].y <= part[i][3]) {
+				d->turn[k] = d->turn[--d->turns];
+				break;
+			}
 	float hx0 = part[0][0], hy0 = part[0][1], hx1 = part[0][2], hy1 = part[0][3];
 	for (int i = d->pieces - 1; i >= 0; i--) {             /* its furniture */
 		float a, b, c, e;
@@ -1584,6 +1602,37 @@ static bool span(struct cl_design *d, const struct cl_bridge_at *g, const struct
 	return true;
 }
 
+/* The room `o` without what of it is under the four corners q: what stays is added to d. The part under them into x, y, its corners (0: they do
+ * not meet, and nothing is added). */
+static int without(struct cl_design *d, const struct cl_room *o, const float *qx, const float *qy, float *x, float *y, float (*spot)[2],
+                   int *spots, bool *ok)
+{
+	memcpy(x, o->x, (size_t)o->n * sizeof *x);
+	memcpy(y, o->y, (size_t)o->n * sizeof *y);
+	int n = o->n;
+	for (int e = 0; e < 4 && n >= 3; e++)
+		n = beyond(x, y, n, qx, qy, e, false);
+	if (n < 3 || poly_area(x, y, n) < 2e-6f)
+		return 0;
+	float ix[CL_ROOM_CORNERS + 2], iy[CL_ROOM_CORNERS + 2];
+	memcpy(ix, o->x, (size_t)o->n * sizeof *ix);
+	memcpy(iy, o->y, (size_t)o->n * sizeof *iy);
+	int in = o->n;
+	for (int e = 0; *ok && e < 4 && in >= 3; e++) {
+		float ox[CL_ROOM_CORNERS + 2], oy[CL_ROOM_CORNERS + 2];
+		memcpy(ox, ix, (size_t)in * sizeof *ox);
+		memcpy(oy, iy, (size_t)in * sizeof *oy);
+		int out = beyond(ox, oy, in, qx, qy, e, true);
+		if (out >= 3 && poly_area(ox, oy, out) >= 2e-6f) {
+			weld(ox, oy, out, spot, spots, SPOTS);
+			*ok = add(d, *o, out, ox, oy);
+		}
+		in = beyond(ix, iy, in, qx, qy, e, false);
+	}
+	weld(x, y, n, spot, spots, SPOTS);
+	return n;
+}
+
 bool ce_bridge_apply(struct cl_design *d)
 {
 	if (!d->bridges)
@@ -1602,30 +1651,9 @@ bool ce_bridge_apply(struct cl_design *d)
 			if (o.kind != CL_PLAIN || o.floor > 0.01f || o.n < 3 || !(o.raw ? o.ceil_tex == CL_TEX_SKY : outdoors(&o)) || o.style == CL_ST_DECK)
 				continue;
 			float x[CL_ROOM_CORNERS + 2], y[CL_ROOM_CORNERS + 2];
-			memcpy(x, o.x, (size_t)o.n * sizeof *x);
-			memcpy(y, o.y, (size_t)o.n * sizeof *y);
-			int n = o.n;
-			for (int e = 0; e < 4 && n >= 3; e++)
-				n = beyond(x, y, n, qx, qy, e, false);
-			if (n < 3 || poly_area(x, y, n) < 2e-6f)
+			int n = without(d, &o, qx, qy, x, y, spot, &spots, &ok);
+			if (!n)
 				continue;
-			/* what of it is not under the bridge stays */
-			float ix[CL_ROOM_CORNERS + 2], iy[CL_ROOM_CORNERS + 2];
-			memcpy(ix, o.x, (size_t)o.n * sizeof *ix);
-			memcpy(iy, o.y, (size_t)o.n * sizeof *iy);
-			int in = o.n;
-			for (int e = 0; ok && e < 4 && in >= 3; e++) {
-				float ox[CL_ROOM_CORNERS + 2], oy[CL_ROOM_CORNERS + 2];
-				memcpy(ox, ix, (size_t)in * sizeof *ox);
-				memcpy(oy, iy, (size_t)in * sizeof *oy);
-				int out = beyond(ox, oy, in, qx, qy, e, true);
-				if (out >= 3 && poly_area(ox, oy, out) >= 2e-6f) {
-					weld(ox, oy, out, spot, &spots, SPOTS);
-					ok = add(d, o, out, ox, oy);
-				}
-				in = beyond(ix, iy, in, qx, qy, e, false);
-			}
-			weld(x, y, n, spot, &spots, SPOTS);
 			ok = ok && span(d, &g, &o, x, y, n, spot, &spots);
 			d->room[i].n = 0;
 		}
@@ -2644,6 +2672,13 @@ bool ce_parse(struct cl_design *out, const char *text, char *err, size_t n_err)
 				bad = "a bridge that cannot be";
 			else
 				d->bridge[d->bridges++] = g;
+		} else if (!strncmp(l, "turn ", 5)) {
+			struct cl_turn_at g;
+			if (sscanf(l, "turn %f %f %f %c", &g.x, &g.y, &g.angle, &junk) != 3 || d->turns >= CE_TURNS || !within(g.x, 0.5f, CE_FAR) ||
+			    !within(g.y, 0.5f, CE_FAR) || !within(g.angle, -3.15f, 3.15f))
+				bad = "a turned house that cannot be";
+			else
+				d->turn[d->turns++] = g;
 		} else if (!strncmp(l, "roof ", 5)) {
 			struct cl_roof_at g;
 			if (sscanf(l, "roof %f %f %f %f %f %c", &g.x0, &g.y0, &g.x1, &g.y1, &g.eave, &junk) != 5 || d->roofs >= CE_ROOFS || !within(g.x0, 0.5f, CE_FAR) ||
@@ -2747,6 +2782,8 @@ int ce_print(const struct cl_design *d, char *out, size_t n)
 	}
 	for (int i = 0; i < d->rounds; i++)
 		PUT("round %.9g %.9g %d %.9g\n", (double)d->round[i].x, (double)d->round[i].y, d->round[i].storey, (double)d->round[i].radius);
+	for (int i = 0; i < d->turns; i++)
+		PUT("turn %.9g %.9g %.9g\n", (double)d->turn[i].x, (double)d->turn[i].y, (double)d->turn[i].angle);
 	for (int i = 0; i < d->roofs; i++)
 		PUT("roof %.9g %.9g %.9g %.9g %.9g\n", (double)d->roof[i].x0, (double)d->roof[i].y0, (double)d->roof[i].x1, (double)d->roof[i].y1,
 		    (double)d->roof[i].eave);
@@ -2973,4 +3010,323 @@ const char *ce_check(const struct cl_design *d, int *room)
 	}
 	free(c);
 	return wrong;
+}
+
+/* ---- turned houses ----------------------------------------------------------------------------------------------- */
+
+void ce_turn_point(const struct cl_turn_at *t, bool back, float *x, float *y)
+{
+	float c = cosf(t->angle), s = back ? -sinf(t->angle) : sinf(t->angle), dx = *x - t->x, dy = *y - t->y;
+	*x = t->x + dx * c - dy * s;
+	*y = t->y + dx * s + dy * c;
+}
+
+static bool in_parts(float part[][4], int parts, float x, float y)
+{
+	for (int k = 0; k < parts; k++)
+		if (x >= part[k][0] - 0.01f && x <= part[k][2] + 0.01f && y >= part[k][1] - 0.01f && y <= part[k][3] + 0.01f)
+			return true;
+	return false;
+}
+
+int ce_turn_hit(const struct cl_design *d, float x, float y)
+{
+	for (int i = 0; i < d->turns; i++) {
+		float part[32][4], px = x, py = y;
+		int parts = ce_house_parts(d, d->turn[i].x, d->turn[i].y, part, 32);
+		ce_turn_point(&d->turn[i], true, &px, &py);
+		if (in_parts(part, parts, px, py))
+			return i;
+	}
+	return -1;
+}
+
+static bool room_in(float part[][4], int parts, const struct cl_room *r)
+{
+	float a, b, c, e;
+	ce_bounds(r, &a, &b, &c, &e);
+	for (int k = 0; k < parts; k++)
+		if (a >= part[k][0] - 0.01f && c <= part[k][2] + 0.01f && b >= part[k][1] - 0.01f && e <= part[k][3] + 0.01f)
+			return true;
+	return false;
+}
+
+/* does anything of the house (a cellar) go on beyond its walls? Then it cannot be carried or turned by itself. */
+static bool reaches_out(const struct cl_design *d, float part[][4], int parts)
+{
+	for (int i = 0; i < d->rooms; i++) {
+		const struct cl_room *r = &d->room[i];
+		float a, b, c, e;
+		if (outdoors(r) || room_in(part, parts, r))
+			continue;
+		ce_bounds(r, &a, &b, &c, &e);
+		for (int k = 0; k < parts; k++)
+			if (a < part[k][2] - 0.05f && c > part[k][0] + 0.05f && b < part[k][3] - 0.05f && e > part[k][1] + 0.05f)
+				return true;
+	}
+	return false;
+}
+
+/* The house in `part` out of d into h (empty), and land where it was. */
+static void take(struct cl_design *d, struct cl_design *h, float part[][4], int parts)
+{
+	int n = 0;
+	for (int i = 0; i < d->rooms; i++)
+		if (room_in(part, parts, &d->room[i]))
+			h->room[h->rooms++] = d->room[i];
+		else
+			d->room[n++] = d->room[i];
+	d->rooms = n;
+#define TAKE(list, count, max, at_x, at_y)                              \
+	do {                                                            \
+		int left = 0;                                           \
+		for (int i = 0; i < d->count; i++) {                    \
+			if (in_parts(part, parts, at_x, at_y))          \
+				h->list[h->count++] = d->list[i];       \
+			else                                            \
+				d->list[left++] = d->list[i];           \
+		}                                                       \
+		d->count = left;                                        \
+	} while (0)
+	TAKE(item, items, CL_ITEMS, d->item[i].x, d->item[i].y);
+	TAKE(foe, foes, CL_FOES, d->foe[i].x, d->foe[i].y);
+	TAKE(deco, decos, CE_DECOS, d->deco[i].x, d->deco[i].y);
+	TAKE(roof, roofs, CE_ROOFS, 0.5f * (d->roof[i].x0 + d->roof[i].x1), 0.5f * (d->roof[i].y0 + d->roof[i].y1));
+#undef TAKE
+	int left = 0;
+	for (int i = 0; i < d->pieces; i++) {
+		float a, b, c, e;
+		ce_piece_box(&d->piece[i], &a, &b, &c, &e);
+		if (in_parts(part, parts, 0.5f * (a + c), 0.5f * (b + e)))
+			h->piece[h->pieces++] = d->piece[i];
+		else
+			d->piece[left++] = d->piece[i];
+	}
+	d->pieces = left;
+	for (int k = 0; k < parts && d->rooms < CL_SECTORS; k++) {
+		struct cl_room r = { .height = CL_SKY_H, .light = 1.0f, .style = CL_ST_LAND };
+		ce_rect(&r, part[k][0], part[k][1], part[k][2], part[k][3]);
+		d->room[d->rooms++] = r;
+	}
+}
+
+int ce_turns_take(const struct cl_design *d, struct cl_design *c, struct cl_design **house, struct cl_turn_at *turn)
+{
+	int houses = 0;
+	for (int i = 0; i < d->turns && i < CE_TURNS; i++) {
+		float part[32][4];
+		int parts = ce_house_parts(d, d->turn[i].x, d->turn[i].y, part, 32);
+		if (!parts)
+			continue;
+		struct cl_design *h = calloc(1, sizeof *h);
+		if (!h)
+			break;
+		take(c, h, part, parts);
+		turn[houses] = d->turn[i];
+		house[houses++] = h;
+	}
+	return houses;
+}
+
+void ce_turns_cut(const struct cl_design *d, struct cl_design *c)
+{
+	if (!d->turns)
+		return;
+	float (*spot)[2] = malloc(SPOTS * sizeof *spot);
+	if (!spot)
+		return;
+	bool ok = true;
+	for (int i = 0; i < d->turns && i < CE_TURNS; i++) {
+		float part[32][4];
+		int parts = ce_house_parts(d, d->turn[i].x, d->turn[i].y, part, 32);
+		for (int k = 0; ok && k < parts; k++) {
+			float qx[4] = { part[k][0], part[k][2], part[k][2], part[k][0] }, qy[4] = { part[k][1], part[k][1], part[k][3], part[k][3] };
+			int spots = 0, had = c->rooms;
+			for (int j = 0; j < 4; j++) {
+				ce_turn_point(&d->turn[i], false, &qx[j], &qy[j]);
+				spot[spots][0] = qx[j], spot[spots++][1] = qy[j];
+			}
+			for (int j = 0; ok && j < had; j++) {
+				const struct cl_room o = c->room[j];
+				if (o.kind != CL_PLAIN || o.floor > 0.01f || o.n < 3 || !(o.raw ? o.ceil_tex == CL_TEX_SKY : outdoors(&o)))
+					continue;
+				float x[CL_ROOM_CORNERS + 2], y[CL_ROOM_CORNERS + 2];
+				if (without(c, &o, qx, qy, x, y, spot, &spots, &ok))
+					c->room[j].n = 0;
+			}
+			int m = 0;
+			for (int j = 0; j < c->rooms; j++)
+				if (c->room[j].n)
+					c->room[m++] = c->room[j];
+			c->rooms = m;
+		}
+		int n = 0;
+		for (int j = 0; j < c->decos; j++) {
+			float x = c->deco[j].x, y = c->deco[j].y;
+			ce_turn_point(&d->turn[i], true, &x, &y);
+			if (!in_parts(part, parts, x, y))
+				c->deco[n++] = c->deco[j];
+		}
+		c->decos = n;
+	}
+	free(spot);
+}
+
+/* is there only land under the house where it stands turned by `t`, or its own floor? */
+static bool turn_fits(const struct cl_design *d, float part[][4], int parts, const struct cl_turn_at *t, int self, const char **why)
+{
+	for (int k = 0; k < parts; k++) {
+		float w = part[k][2] - part[k][0] - 0.1f, h = part[k][3] - part[k][1] - 0.1f;
+		int nx = (int)ceilf(w / 0.4f), ny = (int)ceilf(h / 0.4f);
+		for (int i = 0; i <= nx; i++)
+			for (int j = 0; j <= ny; j++) {
+				float x = part[k][0] + 0.05f + w * (float)i / (float)nx, y = part[k][1] + 0.05f + h * (float)j / (float)ny;
+				ce_turn_point(t, false, &x, &y);
+				if (x < CE_GRID || y < CE_GRID || x > CE_FAR || y > CE_FAR) {
+					*why = "It would reach over the edge of the plan.";
+					return false;
+				}
+				int other = ce_turn_hit(d, x, y);
+				int at = ce_room_on(d, x, y, 0);
+				const struct cl_room *r = at >= 0 ? &d->room[at] : NULL;
+				if ((other >= 0 && other != self) || (!in_parts(part, parts, x, y) &&
+				    (!r || !outdoors(r) || r->floor > 0.01f || ce_bridge_at(d, x, y) >= 0))) {
+					*why = "Something is in the way: there is only room for it on the land.";
+					return false;
+				}
+			}
+	}
+	return true;
+}
+
+bool ce_house_turn(struct cl_design *d, float x, float y, float angle, const char **why)
+{
+	float part[32][4];
+	int parts = ce_house_parts(d, x, y, part, 32);
+	if (!parts) {
+		*why = "No house there.";
+		return false;
+	}
+	struct cl_turn_at t = { 0.5f * (part[0][0] + part[0][2]), 0.5f * (part[0][1] + part[0][3]), remainderf(angle, 6.2831853f) };
+	int self = -1;
+	for (int i = 0; i < d->turns; i++)
+		if (in_parts(part, parts, d->turn[i].x, d->turn[i].y))
+			self = i;
+	if (fabsf(t.angle) < 0.008f) {                          /* (straight again) */
+		if (self >= 0)
+			d->turn[self] = d->turn[--d->turns];
+		return true;
+	}
+	if (self < 0 && d->turns >= CE_TURNS) {
+		*why = "No more houses can be turned.";
+		return false;
+	}
+	if (reaches_out(d, part, parts)) {
+		*why = "Its cellar reaches out from under it: it cannot be turned.";
+		return false;
+	}
+	if (!turn_fits(d, part, parts, &t, self, why))
+		return false;
+	if (self < 0)
+		self = d->turns++;
+	d->turn[self] = t;
+	return true;
+}
+
+bool ce_house_move(struct cl_design *d, float x, float y, float dx, float dy, const char **why)
+{
+	float part[32][4];
+	int parts = ce_house_parts(d, x, y, part, 32);
+	if (!parts) {
+		*why = "No house there.";
+		return false;
+	}
+	if (reaches_out(d, part, parts)) {
+		*why = "Its cellar reaches out from under it: it cannot be carried.";
+		return false;
+	}
+	struct cl_design *was = malloc(sizeof *was), *h = calloc(1, sizeof *h);
+	if (!was || !h) {
+		free(was);
+		free(h);
+		*why = "Out of memory.";
+		return false;
+	}
+	*was = *d;
+	int self = -1;
+	for (int i = 0; i < d->turns; i++)
+		if (in_parts(part, parts, d->turn[i].x, d->turn[i].y))
+			self = i;
+	take(d, h, part, parts);
+	merge_ground(d);
+	bool ok = true;
+	for (int k = 0; ok && k < parts; k++) {
+		float a = part[k][0] + dx, b = part[k][1] + dy, c = part[k][2] + dx, e = part[k][3] + dy;
+		int found;
+		if (a < CE_GRID || b < CE_GRID || c > CE_FAR || e > CE_FAR) {
+			*why = "It would reach over the edge of the plan.";
+			ok = false;
+		} else {
+			ok = cut(d, a, b, c, e, 0.0f, CL_SKY_H + 3.0f, outdoors, &found, why);
+			if (ok)
+				clear_decos(d, a, b, c, e);
+		}
+	}
+	for (int i = 0; ok && i < h->rooms; i++) {
+		struct cl_room r = h->room[i];
+		for (int k = 0; k < r.n; k++)
+			r.x[k] += dx, r.y[k] += dy;
+		if (ce_overlaps(d, &r, -1) || d->rooms >= CL_SECTORS) {
+			*why = "Something is in the way.";
+			ok = false;
+		} else {
+			d->room[d->rooms++] = r;
+		}
+	}
+	if (ok) {
+		for (int i = 0; i < h->items; i++) {
+			h->item[i].x += dx, h->item[i].y += dy;
+			d->item[d->items++] = h->item[i];
+		}
+		for (int i = 0; i < h->foes; i++) {
+			h->foe[i].x += dx, h->foe[i].y += dy;
+			d->foe[d->foes++] = h->foe[i];
+		}
+		for (int i = 0; i < h->decos; i++) {
+			h->deco[i].x += dx, h->deco[i].y += dy;
+			d->deco[d->decos++] = h->deco[i];
+		}
+		for (int i = 0; i < h->roofs; i++) {
+			h->roof[i].x0 += dx, h->roof[i].x1 += dx, h->roof[i].y0 += dy, h->roof[i].y1 += dy;
+			d->roof[d->roofs++] = h->roof[i];
+		}
+		for (int i = 0; i < h->pieces; i++) {
+			struct cl_piece_at p = h->piece[i];
+			bool along_x = p.dir < CL_DIR_EAST;
+			p.a += along_x ? dx : dy;
+			p.b += along_x ? dx : dy;
+			p.wall += along_x ? dy : dx;
+			d->piece[d->pieces++] = p;
+		}
+		for (int i = 0; i < d->rounds; i++)
+			if (in_parts(part, parts, d->round[i].x, d->round[i].y))
+				d->round[i].x += dx, d->round[i].y += dy;
+		for (int i = 0; i < d->sites; i++)
+			if (in_parts(part, parts, d->site[i].x, d->site[i].y))
+				d->site[i].x += dx, d->site[i].y += dy;
+		if (in_parts(part, parts, d->start_x, d->start_y))
+			d->start_x += dx, d->start_y += dy;
+		if (self >= 0) {
+			d->turn[self].x += dx, d->turn[self].y += dy;
+			float to[32][4];
+			for (int k = 0; k < parts; k++)
+				to[k][0] = part[k][0] + dx, to[k][1] = part[k][1] + dy, to[k][2] = part[k][2] + dx, to[k][3] = part[k][3] + dy;
+			ok = turn_fits(d, to, parts, &d->turn[self], self, why);
+		}
+	}
+	if (!ok)
+		*d = *was;
+	free(was);
+	free(h);
+	return ok;
 }

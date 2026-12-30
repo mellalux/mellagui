@@ -17,7 +17,7 @@
 #include <stdbool.h>
 
 #define CL_EDGES 48             /* corners of one sector */
-#define CL_SECTORS 2048
+#define CL_SECTORS 4096
 #define CL_ITEMS 160
 #define CL_FOES 160
 #define CL_DECOS 256            /* trees, bushes and the small things on the furniture */
@@ -49,7 +49,8 @@ enum cl_tex { CL_TEX_BRICK, CL_TEX_STONE, CL_TEX_DIRT, CL_TEX_PLANK, CL_TEX_BEAM
               CL_TEX_GRASS, CL_TEX_COBBLE, CL_TEX_PLASTER, CL_TEX_LOGS, CL_TEX_FENCE,
               CL_TEX_BLANKET, CL_TEX_COVER, CL_TEX_LINEN, CL_TEX_BOOKS, CL_TEX_CABINET,
               CL_TEX_WATER, CL_TEX_OPEN, CL_TEX_ROOF,
-              CL_TEX_SILL, CL_TEX_RUG, CL_TEX_OVEN, CL_TEX_SKY, CL_TEX_N };
+              CL_TEX_SILL, CL_TEX_RUG, CL_TEX_OVEN, CL_TEX_SKY,
+              CL_TEX_WHITE, CL_TEX_BARREL, CL_TEX_HOB, CL_TEX_COOKER, CL_TEX_GRAVEL, CL_TEX_SAND, CL_TEX_N };  /* (new ones at the end: level files keep the numbers) */
 
 enum cl_kind { CL_PLAIN, CL_DOOR, CL_LIFT, CL_EXIT, CL_WINDOW };   /* EXIT: whoever steps in has won. WINDOW: in a design only, a map's sector is PLAIN */
 enum cl_key { CL_KEY_NONE, CL_KEY_BRASS, CL_KEY_RED };
@@ -141,7 +142,7 @@ struct cl_sector {
 	bool ridden;                    /* a lift: the cat has not stepped off since it last moved */
 };
 
-enum cl_deco_kind { CL_DECO_PINE, CL_DECO_TREE, CL_DECO_BUSH, CL_DECO_CANDLE, CL_DECO_JUG, CL_DECO_POT, CL_DECO_N };
+enum cl_deco_kind { CL_DECO_PINE, CL_DECO_TREE, CL_DECO_BUSH, CL_DECO_CANDLE, CL_DECO_JUG, CL_DECO_POT, CL_DECO_LAMP, CL_DECO_FIRE, CL_DECO_N };
 struct cl_deco {
 	float x, y, z;                  /* a tree's trunk stops whoever walks; a bush does not */
 	int kind;
@@ -251,7 +252,10 @@ struct cl_room {
 	int wall, floor_tex, ceil_tex;  /* CL_TEX_*; `wall` >> 8: furniture's sides */
 };
 
-enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, CL_ST_EARTH, CL_ST_GARDEN, CL_ST_PATH, CL_ST_HOUSE, CL_ST_LOGS, CL_ST_DECK, CL_ST_WATER, CL_ST_LAND, CL_ST_ROAD, CL_ST_FENCE, CL_ST_WALL, CL_ST_N };
+enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, CL_ST_EARTH, CL_ST_GARDEN, CL_ST_PATH, CL_ST_HOUSE, CL_ST_LOGS, CL_ST_DECK, CL_ST_WATER, CL_ST_LAND, CL_ST_ROAD, CL_ST_FENCE, CL_ST_WALL,
+                CL_ST_COBBLE_ROAD, CL_ST_GRAVEL_ROAD, CL_ST_SAND_ROAD, CL_ST_STONE_ROAD, CL_ST_BRICK_ROAD, CL_ST_PLANK_ROAD, CL_ST_N };
+/* a path, of whatever it is laid (plain CL_ST_ROAD is earth) */
+#define CL_IS_ROAD(s) ((s) == CL_ST_ROAD || ((s) >= CL_ST_COBBLE_ROAD && (s) <= CL_ST_PLANK_ROAD))
 #define CL_WALL_Z 2.6f             /* a wall out of doors */
 #define CL_FENCE_Z 0.7f            /* a fence's height: more than a step, less than the eyes */
 #define CL_WATER_Z (-0.25f)        /* a river's or a lake's surface under the land's */
@@ -260,7 +264,8 @@ enum cl_style { CL_ST_BRICK, CL_ST_STONE, CL_ST_RACKS, CL_ST_COAL, CL_ST_METAL, 
 #define CL_SKY_MIN 80.0f        /* a room that reaches this high has the sky for its ceiling */
 
 /* a piece of furniture against a wall: from a to b along it, the wall at `wall`, the room lying to CL_DIR_* of it */
-enum cl_piece_kind { CL_P_BED, CL_P_TABLE, CL_P_TABLE_JUG, CL_P_SOFA, CL_P_CABINET, CL_P_BOOKS, CL_P_STOVE, CL_P_CRATES, CL_P_N };
+enum cl_piece_kind { CL_P_BED, CL_P_TABLE, CL_P_TABLE_JUG, CL_P_SOFA, CL_P_CABINET, CL_P_BOOKS, CL_P_STOVE, CL_P_CRATES,
+	CL_P_CHAIR, CL_P_LAMP, CL_P_BARREL, CL_P_FIRE, CL_P_BATH, CL_P_TOILET, CL_P_KITCHEN, CL_P_N };
 enum cl_dir { CL_DIR_SOUTH, CL_DIR_NORTH, CL_DIR_EAST, CL_DIR_WEST };      /* (south: the wall is north of the room) */
 struct cl_piece_at {
 	int kind, dir;
@@ -285,7 +290,15 @@ struct cl_stroke {
 	float x[CE_POINTS], y[CE_POINTS];
 };
 
+#define CE_BRIDGES 32
+struct cl_bridge_at {                   /* a bridge from (x0, y0) to (x1, y1), `width` metres wide, laid with a path's material (CL_IS_ROAD) */
+	float x0, y0, x1, y1, width;
+	int style;
+};
+
 struct cl_design {
+	int bridges;
+	struct cl_bridge_at bridge[CE_BRIDGES];
 	char name[CL_NAME];             /* "" none */
 	int rooms;
 	struct cl_room room[CL_SECTORS];

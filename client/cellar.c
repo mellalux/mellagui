@@ -141,11 +141,9 @@ static void map_build(struct cl_map *m, const struct spec *sp, int n)
 			s->y[s->n] = sp[i].pt[s->n][1];
 			s->n++;
 		}
-		float area = 0.0f;
-		for (int k = 0; k < s->n; k++) {
-			int l = (k + 1) % s->n;
-			area += s->x[k] * s->y[l] - s->x[l] * s->y[k];
-		}
+		float area = 0.0f;              /* (from its first corner: far out on the map the products would eat a small piece's area) */
+		for (int k = 1; k + 1 < s->n; k++)
+			area += (s->x[k] - s->x[0]) * (s->y[k + 1] - s->y[0]) - (s->x[k + 1] - s->x[0]) * (s->y[k] - s->y[0]);
 		s->turn = area > 0.0f ? 1.0f : -1.0f;
 		s->bx0 = s->by0 = 1e9f;
 		s->bx1 = s->by1 = -1e9f;
@@ -448,6 +446,45 @@ static int furnish(struct piece *p, int n, int kind, float x0, float x1, float w
 		PUT(x0, x0 + 0.6f, 0, 0.8f, 1.2f, CL_TEX_LOGS, CL_TEX_PLANK);
 		PUT(x0 + 0.6f, x0 + fminf(w, 1.4f), 0, 0.8f, 0.6f, CL_TEX_LOGS, CL_TEX_PLANK);
 		break;
+	case CL_P_CHAIR:                           /* the back to the wall, the seat on its legs */
+		PUT(x0, x0 + 0.45f, 0, 0.08f, 0.95f, CL_TEX_CABINET, CL_TEX_PLANK);
+		PUT(x0, x0 + 0.06f, 0.08f, 0.45f, 0.45f, CL_TEX_CABINET, CL_TEX_PLANK);
+		PIECE(x0 + 0.06f, x0 + 0.39f, 0.08f, 0.45f, 0.45f, CL_TEX_CABINET, CL_TEX_PLANK, 0.34f, 0);
+		PUT(x0 + 0.39f, x0 + 0.45f, 0.08f, 0.45f, 0.45f, CL_TEX_CABINET, CL_TEX_PLANK);
+		break;
+	case CL_P_LAMP:                            /* a standing lamp on a low foot */
+		PIECE(x0, x0 + 0.4f, 0, 0.4f, 0.05f, CL_TEX_METAL, CL_TEX_METAL, 0.0f, CL_DECO_LAMP + 1);
+		break;
+	case CL_P_BARREL:                          /* three slabs, the corners left out: round enough */
+		PUT(x0, x0 + 0.15f, 0.15f, 0.55f, 1.0f, CL_TEX_BARREL, CL_TEX_PLANK);
+		PUT(x0 + 0.15f, x0 + 0.55f, 0, 0.7f, 1.0f, CL_TEX_BARREL, CL_TEX_PLANK);
+		PUT(x0 + 0.55f, x0 + 0.7f, 0.15f, 0.55f, 1.0f, CL_TEX_BARREL, CL_TEX_PLANK);
+		break;
+	case CL_P_FIRE:                            /* two brick jambs, a mantel across, the fire under it */
+		PUT(x0, x0 + 0.25f, 0, 0.5f, 1.2f, CL_TEX_BRICK, CL_TEX_STONE);
+		PIECE(x0 + 0.25f, x0 + 1.15f, 0, 0.5f, 1.2f, CL_TEX_BRICK, CL_TEX_STONE, 0.8f, CL_DECO_FIRE + 1);
+		PUT(x0 + 1.15f, x0 + 1.4f, 0, 0.5f, 1.2f, CL_TEX_BRICK, CL_TEX_STONE);
+		break;
+	case CL_P_BATH: {                          /* a white rim round the water */
+		float len = fminf(w, 1.8f);
+		PUT(x0, x0 + 0.1f, 0, 0.8f, 0.6f, CL_TEX_WHITE, CL_TEX_WHITE);
+		PUT(x0 + 0.1f, x0 + len - 0.1f, 0, 0.1f, 0.6f, CL_TEX_WHITE, CL_TEX_WHITE);
+		PUT(x0 + 0.1f, x0 + len - 0.1f, 0.1f, 0.7f, 0.45f, CL_TEX_WHITE, CL_TEX_WATER);
+		PUT(x0 + 0.1f, x0 + len - 0.1f, 0.7f, 0.8f, 0.6f, CL_TEX_WHITE, CL_TEX_WHITE);
+		PUT(x0 + len - 0.1f, x0 + len, 0, 0.8f, 0.6f, CL_TEX_WHITE, CL_TEX_WHITE);
+		break;
+	}
+	case CL_P_TOILET:                          /* the tank on the wall, the bowl before it */
+		PUT(x0, x0 + 0.45f, 0, 0.2f, 0.85f, CL_TEX_WHITE, CL_TEX_WHITE);
+		PUT(x0 + 0.05f, x0 + 0.15f, 0.2f, 0.65f, 0.42f, CL_TEX_WHITE, CL_TEX_WHITE);
+		PUT(x0 + 0.15f, x0 + 0.3f, 0.2f, 0.55f, 0.32f, CL_TEX_WHITE, CL_TEX_WATER);
+		PUT(x0 + 0.15f, x0 + 0.3f, 0.55f, 0.65f, 0.42f, CL_TEX_WHITE, CL_TEX_WHITE);
+		PUT(x0 + 0.3f, x0 + 0.4f, 0.2f, 0.65f, 0.42f, CL_TEX_WHITE, CL_TEX_WHITE);
+		break;
+	case CL_P_KITCHEN:                         /* a cooker with its rings, a cupboard beside it */
+		PUT(x0, x0 + 0.6f, 0, 0.6f, 0.9f, CL_TEX_COOKER, CL_TEX_HOB);
+		PIECE(x0 + 0.6f, x0 + fminf(w, 1.2f), 0, 0.6f, 0.9f, CL_TEX_CABINET, CL_TEX_PLANK, 0.0f, CL_DECO_JUG + 1);
+		break;
 	}
 #undef PUT
 #undef PIECE
@@ -471,7 +508,7 @@ static void furnished(struct spec *sp, int *n, int at, const struct piece *p, in
 		ys[ny++] = SNAP(fminf(fmaxf(p[i].y1, y0), y1));
 		float px = (p[i].x0 + p[i].x1) * 0.5f, py = (p[i].y0 + p[i].y1) * 0.5f;
 		if (p[i].prop && px >= x0 - 0.001f && px < x1 - 0.001f && py >= y0 - 0.001f && py < y1 - 0.001f && *n_props < CL_DECOS)
-			props[(*n_props)++] = (struct cl_deco){ .x = px, .y = py, .z = z + p[i].h, .kind = p[i].prop - 1 };
+			props[(*n_props)++] = (struct cl_deco){ .x = px, .y = py, .z = p[i].prop - 1 == CL_DECO_FIRE ? z : z + p[i].h, .kind = p[i].prop - 1 };      /* (a fire is on the floor) */
 	}
 	qsort(xs, (size_t)nx, sizeof xs[0], by_value);
 	qsort(ys, (size_t)ny, sizeof ys[0], by_value);
@@ -557,18 +594,31 @@ static void furniture(struct spec *sp, int *n, const struct cl_design *d, struct
 #define ROOF_RISE 1.8f
 static float g_rise = ROOF_RISE;       /* (set for a deeper or a shallower house) */
 
-static void roof(struct spec *sp, int *n, const float *house, float x0, float y0, float x1, float y1, float eave, int wall)
+/* the part of the room `r` (a rectangle, or any convex shape: a round corner's) on each side of the ridge, sloping */
+static void roof(struct spec *sp, int *n, const float *house, const struct spec *r, float eave)
 {
 	float mid = (house[1] + house[3]) * 0.5f, slope = g_rise / (mid - house[1]);
 	for (int south = 0; south < 2; south++) {
-		float a = south ? fmaxf(y0, mid) : y0, b = south ? y1 : fminf(y1, mid);
-		if (b - a < 0.06f)
-			continue;
-		box(sp, n, x0, a, x1, b, eave, CL_SKY_H, south ? 1.05f : 0.85f, wall, CL_TEX_ROOF, CL_TEX_SKY);
-		if (*n <= CL_SECTORS) {
-			sp[*n - 1].top = south ? -slope : slope;
-			sp[*n - 1].key = (int)lroundf((south ? house[3] : house[1]) * 100.0f);
+		struct spec half = { .floor = eave, .ceil = CL_SKY_H, .light = south ? 1.05f : 0.85f, .wall = r->wall, .floor_tex = CL_TEX_ROOF, .ceil_tex = CL_TEX_SKY,
+		                     .top = south ? -slope : slope, .key = (int)lroundf((south ? house[3] : house[1]) * 100.0f) };
+		int m = 0, corners = 0;
+		float in = south ? 1.0f : -1.0f, deep = 0.0f;
+		while (corners < CL_EDGES && (r->pt[corners][0] != 0.0f || r->pt[corners][1] != 0.0f))
+			corners++;
+		for (int i = 0; i < corners; i++) {
+			const float *p = r->pt[i], *q = r->pt[(i + 1) % corners];
+			float u = in * (p[1] - mid), v = in * (q[1] - mid);
+			deep = fmaxf(deep, u);
+			if (u >= 0.0f && m < CL_EDGES)
+				half.pt[m][0] = p[0], half.pt[m++][1] = p[1];
+			if (u * v < 0.0f && m < CL_EDGES) {
+				/* (worked out from the same end by both rooms that share the edge: to the last bit) */
+				const float *a = p[1] < q[1] ? p : q, *b = p[1] < q[1] ? q : p;
+				half.pt[m][0] = a[0] + (b[0] - a[0]) * (mid - a[1]) / (b[1] - a[1]), half.pt[m++][1] = mid;
+			}
 		}
+		if (deep >= 0.06f && m >= 3 && *n < CL_SECTORS)
+			sp[(*n)++] = half;
 	}
 }
 
@@ -627,11 +677,13 @@ static void cabin_make(struct spec *sp, int *n, int at, const struct cl_design *
 
 void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 {
-	struct cl_design *round = d->rounds || d->strokes ? malloc(sizeof *round) : NULL;
+	struct cl_design *round = d->rounds || d->strokes || d->bridges ? malloc(sizeof *round) : NULL;
 	if (round) {
 		*round = *d;
 		ce_round_apply(round);
+		ce_path_bridges(round);
 		ce_stroke_apply(round);
+		ce_bridge_apply(round);
 		d = round;
 	}
 	static const int style[CL_ST_N][3] = {          /* wall, floor, ceiling */
@@ -647,6 +699,10 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 		[CL_ST_ROAD] = { CL_TEX_OPEN | (CL_TEX_DIRT + 1) << 8, CL_TEX_DIRT, CL_TEX_SKY },
 		[CL_ST_FENCE] = { CL_TEX_FENCE, CL_TEX_PLANK, CL_TEX_SKY },
 		[CL_ST_WALL] = { CL_TEX_STONE, CL_TEX_STONE, CL_TEX_SKY },
+#define ROAD(tex) { CL_TEX_OPEN | (CL_TEX_DIRT + 1) << 8, tex, CL_TEX_SKY }
+		[CL_ST_COBBLE_ROAD] = ROAD(CL_TEX_COBBLE), [CL_ST_GRAVEL_ROAD] = ROAD(CL_TEX_GRAVEL), [CL_ST_SAND_ROAD] = ROAD(CL_TEX_SAND),
+		[CL_ST_STONE_ROAD] = ROAD(CL_TEX_STONE), [CL_ST_BRICK_ROAD] = ROAD(CL_TEX_BRICK), [CL_ST_PLANK_ROAD] = ROAD(CL_TEX_PLANK),
+#undef ROAD
 	};
 	struct spec sp[CL_SECTORS];
 	int n = d->rooms < 0 ? 0 : d->rooms > CL_SECTORS ? CL_SECTORS : d->rooms;
@@ -684,12 +740,15 @@ void cl_map_design(struct cl_map *m, const struct cl_design *d, int skill)
 			float x0, y0, x1, y1;
 			if (s.floor_tex == CL_TEX_ROOF || s.ceil_tex != CL_TEX_SKY || fabsf(s.floor - r->eave) > 0.01f || n + 2 > CL_SECTORS)
 				continue;
-			x0 = fminf(s.pt[0][0], s.pt[2][0]), x1 = fmaxf(s.pt[0][0], s.pt[2][0]);
-			y0 = fminf(s.pt[0][1], s.pt[2][1]), y1 = fmaxf(s.pt[0][1], s.pt[2][1]);
+			x0 = y0 = 1e9f, x1 = y1 = -1e9f;
+			for (int c = 0; c < CL_EDGES && (s.pt[c][0] != 0.0f || s.pt[c][1] != 0.0f); c++) {
+				x0 = fminf(x0, s.pt[c][0]), x1 = fmaxf(x1, s.pt[c][0]);
+				y0 = fminf(y0, s.pt[c][1]), y1 = fmaxf(y1, s.pt[c][1]);
+			}
 			if (x0 < r->x0 - 0.01f || x1 > r->x1 + 0.01f || y0 < r->y0 - 0.01f || y1 > r->y1 + 0.01f)
 				continue;
 			int was = n;
-			roof(sp, &n, house, x0, y0, x1, y1, r->eave, s.wall);
+			roof(sp, &n, house, &s, r->eave);
 			if (n > was)                    /* (the first half takes the room's own place) */
 				sp[i] = sp[--n];
 		}

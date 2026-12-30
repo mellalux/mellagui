@@ -55,6 +55,16 @@ bool ce_stroke_add(struct cl_design *d, const struct cl_stroke *s, const char **
 int ce_stroke_at(const struct cl_design *d, float x, float y);    /* -1 none */
 void ce_stroke_delete(struct cl_design *d, int i);
 bool ce_stroke_apply(struct cl_design *d);      /* false: more rooms than a level has */
+/* Bridges: a raised deck with gentle ramps and a rail on each side; over water it is open underneath and the water runs on. Built into the
+ * rooms like the drawn lines. false with *why: too short, or a house (or another bridge) is in the way. */
+bool ce_bridge_add(struct cl_design *d, const struct cl_bridge_at *b, const char **why);
+int ce_bridge_at(const struct cl_design *d, float x, float y);    /* -1 none */
+void ce_bridge_delete(struct cl_design *d, int i);
+bool ce_bridge_apply(struct cl_design *d);      /* false: more rooms than a level has */
+/* Where a drawn path (or a path's rectangle over drawn water) goes over water, a bridge is added to d->bridge. Done on the copy that is built,
+ * before the lines are cut in; the design itself keeps only the path. */
+void ce_path_bridges(struct cl_design *d);
+void ce_bridge_corners(const struct cl_bridge_at *b, float *x, float *y);    /* its outline, 4 corners */
 /* Furniture: the floor a piece of the design takes on the plan; the piece at (x, y) on a storey (-1 none); one of `kind` put down by the
  * wall nearest (x, y) - within 2.5 m, turned to it, shortened if the wall is short. false with *why. */
 void ce_piece_box(const struct cl_piece_at *p, float *x0, float *y0, float *x1, float *y1);

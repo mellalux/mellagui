@@ -56,7 +56,8 @@ struct ced {
 	bool flat;                      /* the House tool: no pitched roof */
 	struct cl_stroke line;          /* the one being drawn by hand */
 	int water_mode, path_mode;      /* 0 by hand, 1 (water) a lake's shore; the last one: a rectangle */
-	float river_w, path_w;
+	float river_w, path_w, bridge_w;
+	int path_mat, bridge_mat;       /* what a path and a bridge are laid with (k_roads) */
 	struct cl_design checked;       /* the status line's verdict, and of which design */
 	const char *wrong;
 	bool judged;

@@ -27,25 +27,29 @@
 #define ROW_H 24
 #define LEVELS_MAX 99
 
-enum { T_SELECT, T_ROOM, T_DOOR, T_LIFT, T_STAIRS, T_THING, T_ENEMY, T_START, T_ERASE, T_YARD, T_HOUSE, T_WINDOW, T_BALCONY, T_WATER, T_ROAD, T_FENCE, T_PINE, T_TREE, T_BUSH, T_EXIT, T_WALL, T_CELLAR, T_FURN, T_SITE, T_N };
+enum { T_SELECT, T_ROOM, T_DOOR, T_LIFT, T_STAIRS, T_THING, T_ENEMY, T_START, T_ERASE, T_YARD, T_HOUSE, T_WINDOW, T_BALCONY, T_WATER, T_ROAD, T_FENCE, T_PINE, T_TREE, T_BUSH, T_EXIT, T_WALL, T_CELLAR, T_FURN, T_SITE, T_BRIDGE, T_N };
 enum { B_TOOL = 1, B_NEW, B_PREV, B_NEXT, B_SAVE, B_UNDO, B_PLAY, B_BACK, B_FLOOR, B_HEIGHT, B_TOP, B_LIGHT, B_STYLE, B_KIND, B_KEY, B_DELETE, B_THING,
-       B_FOE, B_FROM, B_REDO, B_NAME, B_REMOVE, B_ZOOM, B_STOREY, B_HSTOREYS, B_HSTYLE, B_HOW, B_TAB, B_HROOF, B_WWIDE, B_WSILL, B_WHIGH, B_DELHOUSE, B_RADIUS, B_MODE, B_WIDTH, B_PIECE, B_SITEDEL, B_GROUP };
-enum { D_NONE, D_NEW, D_MOVE, D_EDGE, D_CORNER, D_PAN, D_ITEM, D_FOE, D_PLANT, D_WINDOW, D_STROKE, D_PIECE };
+       B_FOE, B_FROM, B_REDO, B_NAME, B_REMOVE, B_ZOOM, B_STOREY, B_HSTOREYS, B_HSTYLE, B_HOW, B_TAB, B_HROOF, B_WWIDE, B_WSILL, B_WHIGH, B_DELHOUSE, B_RADIUS, B_MODE, B_WIDTH, B_PIECE, B_SITEDEL, B_GROUP, B_MAT };
+enum { D_NONE, D_NEW, D_MOVE, D_EDGE, D_CORNER, D_PAN, D_ITEM, D_FOE, D_PLANT, D_WINDOW, D_STROKE, D_PIECE, D_BRIDGE };
 
-static const char *const k_tools[T_N] = { "Select", "Room", "Door", "Lift", "Stairs", "Thing", "Enemy", "Start", "Erase", "Land", "House", "Window", "Balcony", "Water", "Path", "Fence", "Pine", "Tree", "Bush", "Exit", "Wall", "Cellar", "Furnish", "Clean" };
+static const char *const k_tools[T_N] = { "Select", "Room", "Door", "Lift", "Stairs", "Thing", "Enemy", "Start", "Erase", "Land", "House", "Window", "Balcony", "Water", "Path", "Fence", "Pine", "Tree", "Bush", "Exit", "Wall", "Cellar", "Furnish", "Clean", "Bridge" };
 static const int k_icons[T_N] = { CL_IC_SELECT, CL_IC_ROOM, CL_IC_DOOR, CL_IC_LIFT, CL_IC_STAIRS, CL_IC_THING, CL_IC_ENEMY, CL_IC_START, CL_IC_ERASE, CL_IC_YARD,
-	CL_IC_HOUSE, CL_IC_WINDOW, CL_IC_BALCONY, CL_IC_WATER, CL_IC_ROAD, CL_IC_FENCE, CL_IC_PINE, CL_IC_TREE, CL_IC_BUSH, CL_IC_EXIT, CL_IC_WALL, CL_IC_CELLAR, CL_IC_FURNISH, CL_IC_CLEAN };
+	CL_IC_HOUSE, CL_IC_WINDOW, CL_IC_BALCONY, CL_IC_WATER, CL_IC_ROAD, CL_IC_FENCE, CL_IC_PINE, CL_IC_TREE, CL_IC_BUSH, CL_IC_EXIT, CL_IC_WALL, CL_IC_CELLAR, CL_IC_FURNISH, CL_IC_CLEAN, CL_IC_BRIDGE };
 /* the card's groups of tools; Select and Erase are in each */
 #define TABS 3
 #define TAB_TOOLS 12
 static const char *const k_tabs[TABS] = { "Land", "Building", "Things" };
 static const int k_group[TABS][TAB_TOOLS] = {
-	{ T_SELECT, T_ERASE, T_YARD, T_ROAD, T_WATER, T_FENCE, T_PINE, T_TREE, T_BUSH, -1, -1, -1 },
-	{ T_SELECT, T_ERASE, T_HOUSE, T_WALL, T_ROOM, T_DOOR, T_WINDOW, T_BALCONY, T_STAIRS, T_LIFT, T_CELLAR, T_FURN },
-	{ T_SELECT, T_ERASE, T_THING, T_ENEMY, T_START, T_EXIT, T_SITE, -1, -1, -1, -1, -1 },
+	{ T_SELECT, T_ERASE, T_YARD, T_ROAD, T_WATER, T_BRIDGE, T_FENCE, T_PINE, T_TREE, T_BUSH, -1, -1 },
+	{ T_SELECT, T_ERASE, T_HOUSE, T_WALL, T_ROOM, T_DOOR, T_WINDOW, T_BALCONY, T_STAIRS, T_LIFT, T_CELLAR, -1 },
+	{ T_SELECT, T_ERASE, T_THING, T_FURN, T_ENEMY, T_START, T_EXIT, T_SITE, -1, -1, -1, -1 },
 };
-static const char *const k_styles[CL_ST_N] = { "Brick", "Stone", "Racks", "Coal", "Metal", "Earth", "Garden", "Path", "House", "Logs", "Deck", "Water", "Land", "Road", "Fence", "Wall" };
-static const uint32_t k_style_rgb[CL_ST_N] = { 0x8a4a38u, 0x6e6a62u, 0x2e5a40u, 0x34343cu, 0x7a6258u, 0x685038u, 0x4c7a34u, 0x8c887cu, 0xc4b290u, 0x96683eu, 0xa8804cu, 0x2e6a9au, 0x3f6a2cu, 0x9a8460u, 0x8a5a30u, 0x8c887cu };
+static const char *const k_styles[CL_ST_N] = { "Brick", "Stone", "Racks", "Coal", "Metal", "Earth", "Garden", "Path", "House", "Logs", "Deck", "Water", "Land", "Road", "Fence", "Wall", "Cobble path", "Gravel path", "Sand path", "Stone path", "Brick path", "Plank path" };
+static const uint32_t k_style_rgb[CL_ST_N] = { 0x8a4a38u, 0x6e6a62u, 0x2e5a40u, 0x34343cu, 0x7a6258u, 0x685038u, 0x4c7a34u, 0x8c887cu, 0xc4b290u, 0x96683eu, 0xa8804cu, 0x2e6a9au, 0x3f6a2cu, 0x9a8460u, 0x8a5a30u, 0x8c887cu, 0x8c8880u, 0xa8a49cu, 0xc4aa76u, 0x7c786eu, 0x8a4a38u, 0x96683eu };
+/* what a path or a bridge can be laid with */
+static const int k_roads[] = { CL_ST_ROAD, CL_ST_COBBLE_ROAD, CL_ST_GRAVEL_ROAD, CL_ST_SAND_ROAD, CL_ST_STONE_ROAD, CL_ST_BRICK_ROAD, CL_ST_PLANK_ROAD };
+static const char *const k_road_names[] = { "Earth", "Cobbles", "Gravel", "Sand", "Stone", "Brick", "Planks" };
+#define N_ROADS ((int)(sizeof k_roads / sizeof k_roads[0]))
 static const char *const k_kinds[] = { "Room", "Door", "Lift", "Exit", "Window" };
 static const char *const k_keys[] = { "no key", "brass", "red" };
 static const char *const k_hows[] = { "opens: as fits", "swings", "slides", "rises" };
@@ -53,8 +57,10 @@ static const char *const k_hows[] = { "opens: as fits", "swings", "slides", "ris
 static int door_how(const struct cl_room *r) { return r->top == 1.0f || r->top == 2.0f || r->top == 3.0f ? (int)r->top : CL_DOOR_AUTO; }
 static const char *const k_foes[CL_F_N] = { "Mouse", "Rat", "Thrower", "Ghost" };
 static const char *const k_froms[CL_SKILLS] = { "Kitten up", "Cat up", "Tiger only" };
-static const char *const k_pieces[CL_P_N] = { "Bed", "Table and candle", "Table and jug", "Sofa and rug", "Cabinet", "Bookshelf", "Stove", "Crates" };
-static const uint32_t k_piece_rgb[CL_P_N] = { 0xc05048u, 0xb07838u, 0xb07838u, 0x60884cu, 0x885830u, 0x7c4c6cu, 0x707478u, 0xa89050u };
+static const char *const k_pieces[CL_P_N] = { "Bed", "Table and candle", "Table and jug", "Sofa and rug", "Cabinet", "Bookshelf", "Stove", "Crates",
+	"Chair", "Lamp", "Barrel", "Fireplace", "Bathtub", "Toilet", "Cooker" };
+static const uint32_t k_piece_rgb[CL_P_N] = { 0xc05048u, 0xb07838u, 0xb07838u, 0x60884cu, 0x885830u, 0x7c4c6cu, 0x707478u, 0xa89050u,
+	0x8a6038u, 0xc8a040u, 0x8c5830u, 0xa84830u, 0x6890b0u, 0x8890a0u, 0x808890u };
 /* what the Thing tool offers: a kind, and for a key which */
 static const struct {
 	const char *name, *mark;
@@ -168,6 +174,8 @@ void ced_open(struct ced *e, const char *path)
 	e->win_w = 1.2f;
 	e->river_w = 3.0f;
 	e->path_w = 2.0f;
+	e->bridge_w = 3.0f;
+	e->bridge_mat = N_ROADS - 1;                    /* (planks) */
 	e->win_sill = CL_SILL;
 	e->win_h = CL_PANE;
 	e->house_logs = 0;
@@ -370,6 +378,17 @@ static uint32_t room_rgb(const struct ced *e, const struct cl_room *r)
 	return lm_mix_rgb(rgb, step > 0 ? 0xffffffu : 0x000000u, fminf(0.5f, fabsf(step) * 0.18f));
 }
 
+static void paint_bridge(struct ced *e, struct wlwin *w, const struct cl_bridge_at *g)
+{
+	struct cl_room t = { .n = 4 };
+	ce_bridge_corners(g, t.x, t.y);
+	fill_room(e, w, &t, k_style_rgb[g->style]);
+	for (int i = 0; i < 4; i++) {                   /* (the rails darker than the ends) */
+		int j = (i + 1) % 4;
+		line(w, (float)at_x(e, t.x[i]) - 1, (float)at_y(e, t.y[i]) - 1, (float)at_x(e, t.x[j]) - 1, (float)at_y(e, t.y[j]) - 1, i & 1 ? 0x806040u : 0x201008u);
+	}
+}
+
 /* the rounded corners of this storey over the square ones, and the chosen corner */
 static void paint_rounds(struct ced *e, struct wlwin *w)
 {
@@ -511,14 +530,25 @@ static void paint_canvas(struct ced *e, struct wlwin *w)
 				paint_room(e, w, r, i == e->sel);
 		}
 		for (int i = 0; pass == 1 && !e->storey && i < 2 * e->d.strokes; i++)   /* (water, then the paths over it) */
-			if ((e->d.stroke[i % e->d.strokes].style == CL_ST_ROAD) == (i >= e->d.strokes))
+			if (CL_IS_ROAD(e->d.stroke[i % e->d.strokes].style) == (i >= e->d.strokes))
 				paint_stroke(e, w, &e->d.stroke[i % e->d.strokes], false);
 		for (int i = 0; pass == 1 && !e->storey && e->d.strokes && i < e->d.rooms; i++)        /* (a path's rectangle: a bridge over them) */
-			if (e->d.room[i].style == CL_ST_ROAD && e->d.room[i].kind == CL_PLAIN && e->d.room[i].floor == 0.0f && ce_outdoors(&e->d.room[i]))
+			if (CL_IS_ROAD(e->d.room[i].style) && e->d.room[i].kind == CL_PLAIN && e->d.room[i].floor == 0.0f && ce_outdoors(&e->d.room[i]))
 				paint_room(e, w, &e->d.room[i], i == e->sel);
 	}
 	if (e->drag == D_STROKE)
 		paint_stroke(e, w, &e->line, true);
+	if (!e->storey && (e->d.bridges || e->d.strokes)) {     /* the bridges, those that a path over water makes too */
+		static struct cl_design c;
+		c = e->d;
+		ce_path_bridges(&c);
+		for (int i = 0; i < c.bridges; i++)
+			paint_bridge(e, w, &c.bridge[i]);
+	}
+	if (e->drag == D_BRIDGE && hypotf(e->bx - e->ax, e->by - e->ay) > 0.3f) {
+		const struct cl_bridge_at g = { e->ax, e->ay, e->bx, e->by, e->bridge_w, k_roads[e->bridge_mat] };
+		paint_bridge(e, w, &g);
+	}
 	paint_rounds(e, w);
 	for (int i = 0; e->storey == 0 && i < e->d.decos; i++) {      /* the trees, seen from above */
 		const struct cl_deco *g = &e->d.deco[i];
@@ -693,11 +723,13 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 		return (N_THINGS + COLS - 1) / COLS * CELL_H;
 	}
 	if (e->tool == T_FURN) {
-		if (draw) {
-			button(e, w, x, y, bw, B_PIECE, 0, k_pieces[e->piece], -1, false);
-			wlwin_text(w, x + 4, y + ROW_H + 6, "Click on a floor by a wall.", 1, lm_theme.text_dim, bw - 4);
-		}
-		return 2 * ROW_H;
+		static const char *const short_names[CL_P_N] = { "Bed", "Candle", "Jug", "Sofa", "Cabinet", "Shelf", "Stove", "Crates", "Chair", "Lamp", "Barrel", "Fire", "Bath", "WC", "Cooker" };
+		int rows = (CL_P_N + COLS - 1) / COLS;
+		for (int i = 0; draw && i < CL_P_N; i++)
+			cell(e, w, x + i % COLS * CELL_W, y + i / COLS * CELL_H, B_PIECE, i, CL_IC_PIECE + i, short_names[i], e->piece == i);
+		if (draw)
+			wlwin_text(w, x + 4, y + rows * CELL_H + 6, "Click on a floor by a wall.", 1, lm_theme.text_dim, bw - 4);
+		return rows * CELL_H + ROW_H;
 	}
 	if (e->tool == T_SITE) {
 		if (draw) {
@@ -729,6 +761,14 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 		}
 		return 3 * ROW_H + 4;
 	}
+	if (e->tool == T_BRIDGE) {
+		if (draw) {
+			stepper(e, w, x, y, B_WIDTH, "Width", e->bridge_w);
+			button(e, w, x, y + ROW_H + 2, bw, B_MAT, 0, k_road_names[e->bridge_mat], -1, false);
+			wlwin_text(w, x + 4, y + 2 * ROW_H + 8, "Drag from bank to bank.", 1, lm_theme.text_dim, bw - 4);
+		}
+		return 3 * ROW_H;
+	}
 	if (e->tool == T_WATER || e->tool == T_ROAD) {
 		bool water = e->tool == T_WATER;
 		int mode = water ? e->water_mode : e->path_mode, rect = water ? 2 : 1;
@@ -736,10 +776,12 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 			button(e, w, x, y, bw, B_MODE, 0, mode == rect ? "Rectangle" : water ? mode ? "Lake, by hand" : "River, by hand" : "By hand", -1, false);
 			if (mode == 0)
 				stepper(e, w, x, y + ROW_H + 2, B_WIDTH, "Width", water ? e->river_w : e->path_w);
-			wlwin_text(w, x + 4, y + 2 * ROW_H + 6, mode == rect ? "Drag corner to corner." : mode ? "Draw round its shore." : "Draw where it goes.", 1,
+			if (!water)
+				button(e, w, x, y + (mode == 0 ? 2 : 1) * (ROW_H + 2), bw, B_MAT, 0, k_road_names[e->path_mat], -1, false);
+			wlwin_text(w, x + 4, y + (water ? 2 : 3) * ROW_H + 10, mode == rect ? "Drag corner to corner." : mode ? "Draw round its shore." : "Draw where it goes.", 1,
 			           lm_theme.text_dim, bw - 4);
 		}
-		return 3 * ROW_H;
+		return (water ? 3 : 4) * ROW_H + 6;
 	}
 	if (e->rounding && e->tool == T_SELECT) {
 		if (draw) {
@@ -1025,10 +1067,16 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 			e->path_mode = !e->path_mode;
 		return CED_STAY;
 	case B_WIDTH: {
-		float *width = e->tool == T_WATER ? &e->river_w : &e->path_w;
+		float *width = e->tool == T_WATER ? &e->river_w : e->tool == T_BRIDGE ? &e->bridge_w : &e->path_w;
 		*width = clampf(*width + 0.5f * (float)value, CE_WIDTH_MIN, CE_WIDTH_MAX);
 		return CED_STAY;
 	}
+	case B_MAT:
+		if (e->tool == T_BRIDGE)
+			e->bridge_mat = (e->bridge_mat + 1) % N_ROADS;
+		else
+			e->path_mat = (e->path_mat + 1) % N_ROADS;
+		return CED_STAY;
 	case B_RADIUS: {
 		if (!e->rounding)
 			return CED_STAY;
@@ -1082,7 +1130,7 @@ static enum ced_result press_button(struct ced *e, int id, int value)
 		e->thing = value;
 		return CED_STAY;
 	case B_PIECE:
-		e->piece = (e->piece + 1) % CL_P_N;
+		e->piece = value;
 		return CED_STAY;
 	case B_GROUP:
 		e->group = (e->group + 1) % (e->d.sites + 1);
@@ -1398,7 +1446,7 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 				snprintf(e->msg, sizeof e->msg, "Draw on the ground storey.");
 				break;
 			}
-			e->line = (struct cl_stroke){ .style = e->tool == T_WATER ? CL_ST_WATER : CL_ST_ROAD, .lake = e->tool == T_WATER && e->water_mode == 1,
+			e->line = (struct cl_stroke){ .style = e->tool == T_WATER ? CL_ST_WATER : k_roads[e->path_mat], .lake = e->tool == T_WATER && e->water_mode == 1,
 			                              .width = e->tool == T_WATER ? e->river_w : e->path_w };
 			ce_stroke_point(&e->line, x, y);
 			e->drag = D_STROKE;
@@ -1502,10 +1550,21 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 			}
 		}
 		break;
+	case T_BRIDGE:
+		if (e->storey) {
+			snprintf(e->msg, sizeof e->msg, "Bridges are on the ground.");
+			break;
+		}
+		e->ax = e->bx = x, e->ay = e->by = y;
+		e->drag = D_BRIDGE;
+		break;
 	case T_ERASE: {
 		int tree = e->storey ? -1 : ce_deco_at(&e->d, x, y);
 		int piece = ce_piece_at(&e->d, x, y, e->storey);
-		if (item < 0 && foe < 0 && piece >= 0) {
+		if (item < 0 && foe < 0 && !e->storey && ce_bridge_at(&e->d, x, y) >= 0) {
+			undo_push(e, &e->d);
+			ce_bridge_delete(&e->d, ce_bridge_at(&e->d, x, y));
+		} else if (item < 0 && foe < 0 && piece >= 0) {
 			undo_push(e, &e->d);
 			ce_piece_delete(&e->d, piece);
 		} else if (item < 0 && foe < 0 && tree >= 0) {
@@ -1570,6 +1629,10 @@ void ced_motion(struct ced *e, struct wlwin *w, double px, double py)
 	float x = to_x(e, px), y = to_y(e, py);
 	if (e->drag == D_PLANT) {
 		ce_plant(&e->d, x, y, e->tool == T_PINE ? CL_DECO_PINE : e->tool == T_TREE ? CL_DECO_TREE : CL_DECO_BUSH);
+		return;
+	}
+	if (e->drag == D_BRIDGE) {
+		e->bx = x, e->by = y;
 		return;
 	}
 	if (e->drag == D_STROKE) {
@@ -1704,7 +1767,7 @@ void ced_release(struct ced *e)
 			snprintf(e->msg, sizeof e->msg, "Drag from corner to corner.");
 			return;
 		}
-		int style = e->tool == T_WATER ? CL_ST_WATER : e->tool == T_ROAD ? CL_ST_ROAD : e->tool == T_FENCE ? CL_ST_FENCE : CL_ST_LAND;
+		int style = e->tool == T_WATER ? CL_ST_WATER : e->tool == T_ROAD ? k_roads[e->path_mat] : e->tool == T_FENCE ? CL_ST_FENCE : CL_ST_LAND;
 		if (!ce_ground(&e->d, x0, y0, x1, y1, style, &why)) {
 			snprintf(e->msg, sizeof e->msg, "%s", why);
 			return;
@@ -1722,6 +1785,16 @@ void ced_release(struct ced *e)
 		}
 		undo_push(e, &before);
 		e->sel = -1;
+		return;
+	}
+	if (drag == D_BRIDGE) {
+		const char *why = NULL;
+		struct cl_design before = e->d;
+		const struct cl_bridge_at g = { e->ax, e->ay, e->bx, e->by, e->bridge_w, k_roads[e->bridge_mat] };
+		if (ce_bridge_add(&e->d, &g, &why))
+			undo_push(e, &before);
+		else
+			snprintf(e->msg, sizeof e->msg, "%s", why);
 		return;
 	}
 	if (drag == D_STROKE) {

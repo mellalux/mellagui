@@ -171,6 +171,33 @@ static uint32_t texel(int t, int x, int y)                  /* y grows downwards
 		}
 		return rgb(52, 50, 52, k + (py < 4 ? 0.5f : 0.0f));
 	}
+	case CL_TEX_WHITE:                                      /* porcelain */
+		return rgb(226, 230, 232, 1.0f + grain * 0.03f + blot * 0.06f);
+	case CL_TEX_BARREL:                                     /* upright staves, two iron hoops */
+		if ((y >= 8 && y < 13) || (y >= 48 && y < 53))
+			return rgb(66, 62, 60, k);
+		if (x % 8 == 0)
+			return rgb(56, 34, 18, k);
+		return rgb(140, 88, 46, k + (float)(hash(x / 8, 0, 83) & 15) / 50.0f);
+	case CL_TEX_HOB: {                                      /* black, a ring every quarter metre */
+		int cx = x % 16 - 8, cy = y % 16 - 8, r2 = cx * cx + cy * cy;
+		return r2 >= 20 && r2 <= 38 ? rgb(176, 72, 52, 1.0f) : rgb(34, 34, 38, k);
+	}
+	case CL_TEX_COOKER:                                     /* white enamel: knobs, a rail, the oven's glass */
+		if (y >= 10 && y < 15 && x % 12 >= 3 && x % 12 < 8)
+			return rgb(40, 40, 44, 1.0f);
+		if (y >= 22 && y < 25)
+			return rgb(120, 124, 130, k);
+		if (y >= 29 && y < 50)
+			return rgb(44, 40, 44, 1.0f + (y < 33 ? 0.6f : 0.0f));
+		return rgb(218, 220, 222, 1.0f + grain * 0.04f);
+	case CL_TEX_GRAVEL: {                                   /* small stones */
+		uint32_t h = hash((x + (int)(noise(x, y, 4, 91) * 3)) / 3, (y + (int)(noise(x, y, 4, 93) * 3)) / 3, 95);
+		float v = (float)(h & 63);
+		return rgb(100 + v, 96 + v, 90 + v, k);
+	}
+	case CL_TEX_SAND:
+		return rgb(196, 170, 118, 1.0f + grain * 0.14f + blot * 0.10f);
 	case CL_TEX_GRASS:
 		return rgb(72 + fine * 40, 122 + blot * 30, 48, k + ((hash(x, y, 51) & 31) == 0 ? 0.3f : 0.0f));
 	case CL_TEX_COBBLE: {
@@ -670,7 +697,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 		/* into the water from the land: the near bank */
 		float wet0 = sh->wet;                   /* (put back after: what is beyond has waters of its own) */
 		int wet_bot0 = sh->wet_bot;
-		if (o->floor_tex == CL_TEX_WATER && s->floor_tex != CL_TEX_WATER && s->floor > o->floor && s->floor - o->floor < 0.6f && i == n - 1) {
+		if (o->floor_tex == CL_TEX_WATER && !o->skin && s->floor_tex != CL_TEX_WATER && s->floor > o->floor && s->floor - o->floor < 0.6f && i == n - 1) {
 			sh->wet = best;
 			sh->wet_bot = under;
 			shore(sh, t, s->floor, t + bank_run(dx * ey - dy * ex, wide), o->floor, from, under, s, fog);
@@ -706,7 +733,7 @@ static void look(const struct frame *f, int col, float dx, float dy, int at, flo
 	}
 	const struct cl_sector *o = &f->m->s[list[n - 1]];
 	/* (the bank of a river or a lake is earth, not the fence round the yard) */
-	bool bank = s->floor_tex == CL_TEX_WATER && o->floor_tex != CL_TEX_WATER;
+	bool bank = s->floor_tex == CL_TEX_WATER && !s->skin && o->floor_tex != CL_TEX_WATER;
 	upright(f, col, done, g, t, along, bank ? CL_TEX_DIRT : o->skin ? o->skin - 1 : o->wall, (house ? house->light : o->light) * contrast, o->kind == CL_LIFT ? o->floor : 0, fog);
 	/* out of the water onto the land: the far bank */
 	if (bank && o->floor > s->floor && o->floor - s->floor < 0.6f)
@@ -924,7 +951,7 @@ static void things_draw(const struct frame *f, const struct cl_camera *cam)
 	}
 	for (int i = 0; i < m->decos; i++) {
 		const struct cl_deco *d = &m->deco[i];
-		static const float wides[CL_DECO_N] = { 2.4f, 2.6f, 1.1f, 0.2f, 0.26f, 0.42f };
+		static const float wides[CL_DECO_N] = { 2.4f, 2.6f, 1.1f, 0.2f, 0.26f, 0.42f, 1.0f, 0.55f };
 		float wide = wides[d->kind], high = wide * CL_DECO_H / CL_DECO_W;
 		thing_add(f, list, &n, (struct thing){ .x = d->x, .y = d->y, .z = d->z - (d->kind == CL_DECO_BUSH ? high * 0.08f : 0.0f), .wide = wide,
 		                                       .high = high, .art = cl_deco_art(d->kind), .aw = CL_DECO_W, .ah = CL_DECO_H });

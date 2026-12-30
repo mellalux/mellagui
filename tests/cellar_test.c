@@ -926,6 +926,20 @@ static void check_furnish(void)
 	ce_site_delete(&d, 0);
 	CHECK(!d.sites && !d.foe[d.foes - 1].group, "the building stays");
 	CHECK(ce_house_delete(&d, 98.0f, 100.0f) && !d.pieces, "the furniture outlives the house: %d", d.pieces);
+	for (int k = 0; k < CL_P_N; k++) {      /* every piece there is: placed, and built higher than the floor somewhere */
+		ce_meadow(&d);
+		CHECK(ce_house(&d, 98, 98, 108, 106, 1, CL_ST_HOUSE, &why), "no house: %s", why);
+		CHECK(ce_piece_place(&d, k, 101, 98.6f, 0, &why), "piece %d: %s", k, why);
+		cl_map_design(&m, &d, 1);
+		ce_piece_box(&d.piece[0], &x0, &y0, &x1, &y1);
+		bool built = false;
+		for (float x = x0 + 0.02f; x < x1; x += 0.05f)
+			for (float y = y0 + 0.02f; y < y1; y += 0.05f) {
+				int on = cl_sector_z(&m, x, y, 1.6f);
+				built |= on >= 0 && m.s[on].floor > 0.03f;
+			}
+		CHECK(built, "piece %d is not built", k);
+	}
 }
 
 static void check_house(void)
@@ -1122,7 +1136,24 @@ static void check_bridge(void)
 	cl_player_start(&w, &p);
 	p.x = 109.7f, p.y = 100, p.z = 0;
 	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
-	CHECK(walk(&w, &p, 109.7f, 110, 6) && p.z == 0.0f, "not over the bridge: %.2f %.2f %.2f", p.x, p.y, p.z);
+	int deck = cl_sector_z(&w, 109.7f, 105.2f, 1.0f), under = cl_sector_z(&w, 109.7f, 105.2f, -0.2f);
+	CHECK(deck >= 0 && under >= 0 && w.s[deck].floor > 0.7f && w.s[under].floor_tex == CL_TEX_WATER, "the path over the river is no raised bridge");
+	CHECK(walk(&w, &p, 109.7f, 111.8f, 8) && p.z == 0.0f && p.health == 100, "not over the bridge: %.2f %.2f %.2f", p.x, p.y, p.z);
+	/* a path drawn by hand over a river gets one too */
+	ce_meadow(&d);
+	d.foes = 0;
+	s = (struct cl_stroke){ .style = CL_ST_WATER, .width = 4 };
+	ce_stroke_point(&s, 100, 120);
+	ce_stroke_point(&s, 150, 121);
+	CHECK(ce_stroke_add(&d, &s, &why), "no river: %s", why);
+	s = (struct cl_stroke){ .style = CL_ST_BRICK_ROAD, .width = 4.5f };
+	ce_stroke_point(&s, 130, 108);
+	ce_stroke_point(&s, 130, 134);
+	CHECK(ce_stroke_add(&d, &s, &why), "no path: %s", why);
+	CHECK(!ce_check(&d, NULL), "cannot be played: %s", ce_check(&d, NULL));
+	cl_map_design(&w, &d, CL_CAT);
+	deck = cl_sector_z(&w, 130, 120.5f, 1.0f), under = cl_sector_z(&w, 130, 120.5f, -0.2f);
+	CHECK(deck >= 0 && under >= 0 && w.s[deck].floor > 0.7f && w.s[under].floor_tex == CL_TEX_WATER && !d.bridges, "no bridge on the drawn path");
 }
 
 /* a house's rounded corner: all floors follow the arc, outside it is land; no door, window or pitched roof in it */
@@ -1149,6 +1180,10 @@ static void check_round_house(void)
 	int at = ce_room_on(&b, 100.3f, 100.3f, 0);
 	CHECK(at >= 0 && b.room[at].style == CL_ST_LAND, "outside the arc is not land");
 	CHECK(ce_room_on(&b, 100.95f, 100.95f, 0) < 0, "no wall on the arc");
+	for (int s = 0; s < 3; s++) {   /* every corner that was rounded, not the first alone */
+		int ne = ce_room_on(&b, 109.7f, 107.7f, s), sw = ce_room_on(&b, 100.3f, 107.7f, s);
+		CHECK((ne < 0 || b.room[ne].style == CL_ST_LAND) && (sw < 0 || b.room[sw].style == CL_ST_LAND), "a corner stayed sharp on floor %d", s);
+	}
 	CHECK(!ce_check(&d, &room), "the house level: %s", ce_check(&d, &room));
 	cl_map_design(&w, &d, CL_CAT);
 	struct cl_player p;
@@ -1160,7 +1195,56 @@ static void check_round_house(void)
 	ce_meadow(&d);
 	CHECK(ce_house(&d, 100, 100, 110, 108, 2, CL_ST_HOUSE, &why), "no house: %s", why);
 	ce_roof(&d, 100, 100, 110, 108, 2);
-	CHECK(ce_round_set(&d, 100, 100, 0, 2.0f) < 0, "a pitched roof's corner rounded");
+	CHECK(ce_round_set(&d, 100, 100, 0, 2.0f) == 2.0f, "a pitched roof's corner stays sharp");
+	b = d;
+	ce_round_apply(&b);
+	cl_map_design(&w, &d, CL_CAT);
+	float eave = b.roof[0].eave;
+	int wall = cl_sector_z(&w, 100.7f, 100.7f, eave + 4.0f), in = cl_sector_z(&w, 103.0f, 102.0f, eave + 4.0f);
+	CHECK(wall >= 0 && in >= 0 && w.s[wall].floor_tex == CL_TEX_ROOF && w.s[in].floor_tex == CL_TEX_ROOF, "no roof at the round corner");
+	CHECK(cl_sector_z(&w, 100.2f, 100.2f, 1.0f) >= 0 && w.s[cl_sector_z(&w, 100.2f, 100.2f, 1.0f)].floor < 0.1f, "outside the arc is not open");
+}
+
+/* a bridge over a drawn river: a deck over the water that runs on, walked across dry; kept in the file */
+static void check_high_bridge(void)
+{
+	static struct cl_design d, back;
+	static struct cl_map w;
+	static struct cl_stroke s;
+	static char text[65536];
+	char err[160];
+	const char *why = "";
+	ce_meadow(&d);
+	d.foes = 0;                     /* (the meadow's mouse would stand in the river) */
+	s = (struct cl_stroke){ .style = CL_ST_WATER, .width = 5 };
+	ce_stroke_point(&s, 100, 120);
+	ce_stroke_point(&s, 140, 121);
+	CHECK(ce_stroke_add(&d, &s, &why), "no river: %s", why);
+	struct cl_bridge_at g = { 116, 113, 118, 129, 3.0f, CL_ST_PLANK_ROAD };
+	CHECK(ce_bridge_add(&d, &g, &why), "no bridge: %s", why);
+	CHECK(!ce_bridge_add(&d, &g, &why), "a bridge in a bridge");
+	CHECK(ce_bridge_at(&d, 117, 121) == 0 && ce_bridge_at(&d, 125, 121) < 0, "the bridge is not found");
+	CHECK(!ce_check(&d, NULL), "cannot be played: %s", ce_check(&d, NULL));
+	cl_map_design(&w, &d, CL_CAT);
+	float x = 117.0f, y = 120.5f;
+	int under = cl_sector_z(&w, x, y, -0.2f), deck = cl_sector_z(&w, x, y, 1.0f);
+	CHECK(under >= 0 && deck >= 0 && under != deck && w.s[under].floor_tex == CL_TEX_WATER && w.s[deck].floor > 0.7f, "no water under the deck");
+	struct cl_player p;
+	cl_player_start(&w, &p);
+	p.x = 115.8f, p.y = 111.5f, p.z = 0;
+	p.sector = cl_sector_z(&w, p.x, p.y, p.z);
+	p.yaw = atan2f(16, 2);
+	float high = 0;
+	for (int i = 0; i < 600 && p.y < 130.0f; i++) {
+		struct cl_input in = { .fwd = 1 };
+		cl_player_step(&w, &p, &in, 1.0f / 60);
+		high = fmaxf(high, p.z);
+	}
+	CHECK(p.y >= 130.0f && high > 0.75f && p.z < 0.05f && p.health == 100, "not over the bridge: %.2f %.2f z %.2f high %.2f", p.x, p.y, p.z, high);
+	size_t n = ce_print(&d, text, sizeof text);
+	CHECK(n > 0 && ce_parse(&back, text, err, sizeof err) && back.bridges == 1 && back.bridge[0].style == CL_ST_PLANK_ROAD, "the file: %s", err);
+	ce_bridge_delete(&d, 0);
+	CHECK(!d.bridges, "the bridge stays");
 }
 
 /* rounded corners: a lake's (cut off to land, filled in to water) and a cellar room's, kept in the file, built into the map */
@@ -2117,6 +2201,7 @@ int main(int argc, char **argv)
 	check_round();
 	check_round_house();
 	check_bridge();
+	check_high_bridge();
 	check_strokes();
 	check_upstairs();
 	test_house_lift();

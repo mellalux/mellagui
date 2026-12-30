@@ -524,6 +524,24 @@ static void deco_paint(const struct canvas *c, int kind)
 		ball(c, 32, 24, 5.0f, 0xfefff0a0u);
 		return;
 	}
+	if (kind == CL_DECO_LAMP) {                             /* a pole and a lit shade */
+		rod(c, 24, 95, 3.0f, 40, 95, 3.0f, 0xff403830u, 0);
+		rod(c, 32, 94, 2.5f, 32, 34, 2.0f, 0xffb89048u, 0);
+		for (int i = 0; i < 9; i++)
+			rod(c, 25.0f - (float)i * 1.6f, 12.0f + (float)i * 3.0f, 3.0f, 39.0f + (float)i * 1.6f, 12.0f + (float)i * 3.0f, 3.0f, i < 8 ? 0xfef0c878u : 0xfec89848u, 0);
+		ball(c, 32, 40, 3.0f, 0xfefff4c0u);
+		return;
+	}
+	if (kind == CL_DECO_FIRE) {                             /* two logs and the flames over them */
+		rod(c, 6, 92, 6.0f, 56, 84, 6.0f, 0xff6a3c20u, 0);
+		rod(c, 8, 84, 6.0f, 58, 92, 6.0f, 0xff7a4828u, 0);
+		static const float at[5][3] = { { 14, 58, 7 }, { 24, 38, 9 }, { 33, 22, 10 }, { 43, 44, 9 }, { 52, 62, 6 } };
+		for (int i = 0; i < 5; i++) {
+			rod(c, at[i][0], 80, at[i][2], 32 + (at[i][0] - 32) * 0.7f, at[i][1], 1.0f, 0xfee86818u, 0);
+			rod(c, at[i][0], 80, at[i][2] * 0.5f, at[i][0], (80 + at[i][1]) * 0.5f, 1.0f, 0xfeffd050u, 0);
+		}
+		return;
+	}
 	if (kind == CL_DECO_JUG) {
 		ball(c, 30, 74, 20.0f, 0xff4878a8u);
 		rod(c, 30, 58, 10.0f, 30, 42, 9.0f, 0xff4878a8u, 0);
@@ -1258,6 +1276,74 @@ static void paint_icon(const struct canvas *c, int icon, int s, uint32_t ink)
 		L(15, 12, 11, 8, 1.2f);
 		L(15, 12, 11, 16, 1.2f);
 		break;
+	case CL_IC_PIECE + CL_P_CHAIR:
+		L(7, 3, 7, 21, 1.6f);
+		L(7, 13, 18, 13, 1.8f);
+		L(17, 13, 17, 21, 1.4f);
+		L(7, 7, 10, 7, 1.0f);
+		break;
+	case CL_IC_PIECE + CL_P_LAMP:
+		L(8, 4, 16, 4, 1.4f);
+		L(8, 4, 5, 11, 1.4f);
+		L(16, 4, 19, 11, 1.4f);
+		L(5, 11, 19, 11, 1.4f);
+		L(12, 11, 12, 20, 1.2f);
+		L(7, 21, 17, 21, 1.6f);
+		break;
+	case CL_IC_PIECE + CL_P_BARREL:
+		L(7, 3, 17, 3, 1.4f);
+		L(7, 21, 17, 21, 1.4f);
+		L(7, 3, 4, 12, 1.4f);
+		L(4, 12, 7, 21, 1.4f);
+		L(17, 3, 20, 12, 1.4f);
+		L(20, 12, 17, 21, 1.4f);
+		L(5, 8, 19, 8, 1.0f);
+		L(5, 16, 19, 16, 1.0f);
+		break;
+	case CL_IC_PIECE + CL_P_FIRE:
+		L(2, 5, 22, 5, 2.2f);
+		L(5, 7, 5, 21, 2.0f);
+		L(19, 7, 19, 21, 2.0f);
+		L(12, 10, 9, 16, 1.4f);
+		L(9, 16, 12, 20, 1.4f);
+		L(12, 20, 15, 16, 1.4f);
+		L(15, 16, 12, 10, 1.4f);
+		break;
+	case CL_IC_PIECE + CL_P_BATH:
+		L(2, 11, 22, 11, 1.8f);
+		L(4, 12, 6, 18, 1.4f);
+		L(6, 18, 18, 18, 1.4f);
+		L(18, 18, 20, 12, 1.4f);
+		L(7, 19, 6, 21, 1.2f);
+		L(17, 19, 18, 21, 1.2f);
+		L(20, 10, 20, 4, 1.2f);
+		L(20, 4, 16, 4, 1.2f);
+		L(16, 4, 16, 6, 1.2f);
+		break;
+	case CL_IC_PIECE + CL_P_TOILET:
+		L(5, 3, 9, 3, 1.4f);
+		L(5, 3, 5, 12, 1.4f);
+		L(9, 3, 9, 11, 1.4f);
+		L(5, 12, 20, 12, 1.8f);
+		L(19, 13, 15, 18, 1.4f);
+		L(6, 13, 10, 18, 1.4f);
+		L(10, 18, 10, 21, 1.4f);
+		L(15, 18, 15, 21, 1.4f);
+		L(10, 21, 15, 21, 1.4f);
+		break;
+	case CL_IC_PIECE + CL_P_KITCHEN:                               /* a cooker with a pot */
+		L(4, 11, 20, 11, 1.8f);
+		L(4, 11, 4, 21, 1.4f);
+		L(20, 11, 20, 21, 1.4f);
+		L(4, 21, 20, 21, 1.4f);
+		L(7, 15, 17, 15, 1.0f);
+		L(7, 18, 17, 18, 1.0f);
+		L(8, 5, 16, 5, 1.2f);
+		L(9, 5, 9, 9, 1.2f);
+		L(15, 5, 15, 9, 1.2f);
+		L(9, 9, 15, 9, 1.2f);
+		break;
+	case CL_IC_PIECE + CL_P_SOFA:
 	case CL_IC_FURNISH:                                            /* a sofa */
 		L(4, 8, 20, 8, 1.6f);
 		L(4, 8, 4, 18, 1.6f);
@@ -1267,6 +1353,73 @@ static void paint_icon(const struct canvas *c, int icon, int s, uint32_t ink)
 		L(7, 18, 7, 21, 1.2f);
 		L(17, 18, 17, 21, 1.2f);
 		break;
+	case CL_IC_PIECE + CL_P_BED:                                   /* head board, mattress, pillow */
+		L(3, 7, 3, 20, 1.6f);
+		L(3, 15, 21, 15, 2.6f);
+		L(21, 12, 21, 20, 1.4f);
+		L(6, 11, 9, 11, 2.2f);
+		break;
+	case CL_IC_PIECE + CL_P_TABLE:                                 /* a table with a candle */
+		L(3, 13, 21, 13, 1.8f);
+		L(6, 13, 6, 21, 1.3f);
+		L(18, 13, 18, 21, 1.3f);
+		L(12, 8, 12, 12, 1.6f);
+		L(12, 3, 12, 5, 1.8f);
+		break;
+	case CL_IC_PIECE + CL_P_TABLE_JUG:                             /* a table with a jug */
+		L(3, 13, 21, 13, 1.8f);
+		L(6, 13, 6, 21, 1.3f);
+		L(18, 13, 18, 21, 1.3f);
+		L(9, 5, 14, 5, 1.2f);
+		L(10, 5, 9, 11, 1.2f);
+		L(13, 5, 14, 11, 1.2f);
+		L(9, 11, 14, 11, 1.2f);
+		L(14, 6, 17, 8, 1.0f);
+		L(17, 8, 14, 10, 1.0f);
+		break;
+	case CL_IC_PIECE + CL_P_CABINET:                               /* two doors with knobs */
+		L(5, 4, 19, 4, 1.4f);
+		L(5, 4, 5, 19, 1.4f);
+		L(19, 4, 19, 19, 1.4f);
+		L(5, 19, 19, 19, 1.4f);
+		L(12, 4, 12, 19, 1.0f);
+		L(10, 11, 10, 12, 1.4f);
+		L(14, 11, 14, 12, 1.4f);
+		L(7, 19, 7, 21, 1.2f);
+		L(17, 19, 17, 21, 1.2f);
+		break;
+	case CL_IC_PIECE + CL_P_BOOKS:                                 /* two shelves of books */
+		L(4, 3, 4, 21, 1.2f);
+		L(20, 3, 20, 21, 1.2f);
+		L(4, 12, 20, 12, 1.2f);
+		L(4, 21, 20, 21, 1.2f);
+		L(7, 6, 7, 11, 1.8f);
+		L(10, 5, 10, 11, 1.6f);
+		L(14, 7, 17, 11, 1.6f);
+		L(8, 15, 8, 20, 1.6f);
+		L(14, 14, 14, 20, 1.8f);
+		L(17, 15, 17, 20, 1.4f);
+		break;
+	case CL_IC_PIECE + CL_P_STOVE:                                 /* a stove with its pipe and fire */
+		L(5, 9, 19, 9, 1.8f);
+		L(5, 9, 5, 21, 1.4f);
+		L(19, 9, 19, 21, 1.4f);
+		L(5, 21, 19, 21, 1.4f);
+		L(15, 2, 15, 8, 2.2f);
+		L(9, 14, 15, 14, 1.0f);
+		L(10, 18, 12, 16, 1.4f);
+		L(12, 16, 14, 18, 1.4f);
+		break;
+	case CL_IC_PIECE + CL_P_CRATES:                                /* one crate on two */
+		for (int i = 0; i < 3; i++) {
+			float x = i == 2 ? 8.0f : i ? 13.0f : 3.0f, y = i == 2 ? 4.0f : 13.0f;
+			L(x, y, x + 8, y, 1.2f);
+			L(x, y + 8, x + 8, y + 8, 1.2f);
+			L(x, y, x, y + 8, 1.2f);
+			L(x + 8, y, x + 8, y + 8, 1.2f);
+			L(x, y, x + 8, y + 8, 0.9f);
+		}
+		break;
 	case CL_IC_CLEAN:                                              /* a house with a tick */
 		L(3, 11, 12, 4, 1.4f);
 		L(12, 4, 21, 11, 1.4f);
@@ -1275,6 +1428,19 @@ static void paint_icon(const struct canvas *c, int icon, int s, uint32_t ink)
 		L(5, 20, 19, 20, 1.2f);
 		L(8, 14, 11, 17, 1.6f);
 		L(11, 17, 16, 11, 1.6f);
+		break;
+	case CL_IC_BRIDGE:                                             /* an arched deck, its rail, water under */
+		L(2, 17, 7, 12, 1.8f);
+		L(7, 12, 17, 12, 1.8f);
+		L(17, 12, 22, 17, 1.8f);
+		L(7, 7, 17, 7, 1.0f);
+		L(7, 7, 7, 12, 1.0f);
+		L(12, 7, 12, 12, 1.0f);
+		L(17, 7, 17, 12, 1.0f);
+		L(6, 19, 9, 17, 1.0f);
+		L(9, 17, 12, 19, 1.0f);
+		L(12, 19, 15, 17, 1.0f);
+		L(15, 17, 18, 19, 1.0f);
 		break;
 	case CL_IC_CELLAR:                                             /* the ground, and steps down under it */
 		L(2, 7, 22, 7, 1.4f);
@@ -1385,9 +1551,9 @@ void cl_editor_icon(uint32_t *px, int size, int icon, uint32_t bg, uint32_t ink)
 	for (int i = 0; i < s * s; i++)
 		big[i] = 0xff000000u | bg;
 	const struct canvas c = { big, s, s, s, 0 };
-	if (icon >= CL_IC_FOE)
+	if (icon >= CL_IC_FOE && icon < CL_IC_PIECE)
 		sprite(&c, cl_foe_art(icon - CL_IC_FOE, CL_ART_FRONT), s);
-	else if (icon >= CL_IC_ITEM) {
+	else if (icon >= CL_IC_ITEM && icon < CL_IC_FOE) {
 		sprite(&c, cl_item_art(icon - CL_IC_ITEM), s);
 	} else
 		paint_icon(&c, icon, s, 0xff000000u | ink);

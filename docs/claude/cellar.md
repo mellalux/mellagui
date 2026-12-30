@@ -167,7 +167,7 @@ No exits, no gates, no locked building doors; keys are shared (a brass key opens
 (`cl_sites_clean`). The HUD says `CLEAN n/6`, the plan (Tab) names the buildings. A cleared one is saved at once (`clean = MASK` in
 cellar.conf) with what the cat carries: Restart and the next start go on from there (at the village start, `cl_clear_sites`). After the
 world come one's own levels. `--level 1..4` still plays one of the parts as before (the tests do). About 1500 sectors, 110 enemies:
-`CL_SECTORS` 2048, `CL_FOES` / `CL_ITEMS` 160; each sector has a box (`bx0` ..) that `cl_sector_z` and `beside` reject by. One sky height
+`CL_SECTORS` 4096, `CL_FOES` / `CL_ITEMS` 160; each sector has a box (`bx0` ..) that `cl_sector_z` and `beside` reject by. One sky height
 everywhere (two different ones draw the step between as a wall in the air). At 1280x720 on four threads a frame is about 16 ms.
 
 The mill has a floor upstairs (z 3, the flight along its east wall), its eave at 5.9 like the village house's.
@@ -264,7 +264,7 @@ work; what is cut off becomes what is outside the bend (rock round a cellar room
 
 A house's corner (`house_round_shape`, `house_round_apply`): one for all floors (kept as storey 0), 0.5 .. 8 m and at most half the house's
 shorter side. The corner's square is cut out of the house and put back as floors clipped to the wall's inner face, the wall itself as
-`CE_ARC` pieces and ground outside. Flat roofs only; a door, window, lift or balcony in the square limits the radius, and `ce_opening`
+`CE_ARC` pieces and ground outside. A pitched roof follows the arc (`roof` in cellar.c clips any convex room at the ridge); a door, window, lift or balcony in the square limits the radius, and `ce_opening`
 refuses a new one there. A lift or an inner door put there later leaves the corner sharp. Tested: `check_round_house`; pictures from
 outside and inside; the corner and Radius by mouse headless. Not tried by playing, nor with inner walls or stairs in the corner.
 
@@ -286,7 +286,9 @@ cached). Tested: `check_round`, `check_strokes`; by mouse headless, and one pict
 * A level with sites is won when every site is clean (no Exit needed); without sites by the Exit.
 * Furniture is applied at build time (`furniture` / `furnished` in cellar.c cut the room into parts; the parts keep the room's place in the list, a room
   before the roof over it). `ce_piece_place` turns a piece to the nearest wall within 2.5 m and shortens it to fit.
-* Editor: Building > **Furnish** (click a floor by a wall; the card's button chooses the piece; Select drags it, Erase removes it), Things > **Clean** (drag
+* Editor: Pieces (`CL_P_*`): bed, two tables, sofa, cabinet, bookshelf, stove, crates, chair, floor lamp, barrel, fireplace, bathtub, toilet,
+  cooker (`furnish` in cellar.c builds each of blocks).
+* Things > **Furnish** (the card shows the pieces with their pictures; click a floor by a wall; Select drags it, Erase removes it), Things > **Clean** (drag
   round the enemies of a building; the card lists the buildings with `x`; the Enemy card then also chooses the building). A building's name is "Building N"
   when made in the editor; other names come from the file.
 * Not done: the raw rooms of level 0 (chimneys, lean-tos, their roofs) can be moved and erased room by room but not made with a tool; "delete house" is made
@@ -299,3 +301,17 @@ cached). Tested: `check_round`, `check_strokes`; by mouse headless, and one pict
 * `banks()` in cellarview.c paints a river's or a lake's shore as a slope `BANK_W` (0.8 m) out into the water, grass into wet earth into water. **Painting only:**
   the map is still a flat bed `CL_WATER_Z` with a step up, and the paws-in-water damage starts at the land's edge. `look()` records the shores a column
   crosses; a near bank that is turned from the eye gets its land edge worn to earth instead.
+
+## Path materials and bridges
+
+* A path's style says what it is laid with (`CL_IS_ROAD`: earth `CL_ST_ROAD`, cobbles, gravel, sand, stone, brick, planks); strokes and rectangle paths
+  take it, the Path tool's card button cycles it. Under a bridge a drawn path does not cut the water.
+* Bridges (`d->bridge[]`, file line `bridge x0 y0 x1 y1 width style`; Land > **Bridge**: drag from bank to bank; Width and material on the card; Erase
+  removes one). `ce_bridge_apply` (after the drawn lines) cuts the ground under the outline and puts raw rooms there: ramps of 7 small steps over 3.6 m to
+  a deck at 0.8 m, a rail 0.55 m over the deck on each side; over water a second room under the slab keeps the water (open underneath, the cat
+  cannot get under). `clip` and `weld` must treat two corners as one at the same distance (2 mm), or the map gets walls up to the sky.
+  Tested: `check_high_bridge`; pictures; drawn by mouse headless. Not tried by playing.
+* A path over water gets a bridge by itself (`ce_path_bridges`, on the copy that is built, not kept in the file): a drawn path, or a path's
+  rectangle over drawn water, that goes from land into water and out again; as wide as the path, of its material. The editor's plan shows it.
+* Areas of polygons (`poly_area`, `map_build`'s turn) are taken from the first corner: with the map's coordinates the plain shoelace sum lost
+  small pieces, which showed as walls up to the sky.

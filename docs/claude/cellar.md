@@ -288,7 +288,8 @@ cached). Tested: `check_round`, `check_strokes`; by mouse headless, and one pict
   before the roof over it). `ce_piece_place` turns a piece to the nearest wall within 2.5 m and shortens it to fit.
 * Editor: Pieces (`CL_P_*`): bed, two tables, sofa, cabinet, bookshelf, stove, crates, chair, floor lamp, barrel, fireplace, bathtub, toilet,
   cooker (`furnish` in cellar.c builds each of blocks).
-* Things > **Furnish** (the card shows the pieces with their pictures; click a floor by a wall; Select drags it, Erase removes it), Things > **Clean** (drag
+* Things > **Furnish** (the card shows the pieces with their pictures; click a floor: near a wall (half its depth + 0.35 m) it stands
+  against it, else free where clicked, facing `ced.face`; R turns one (`ce_piece_turn`) or the next one; Select drags it, Erase removes it), Things > **Clean** (drag
   round the enemies of a building; the card lists the buildings with `x`; the Enemy card then also chooses the building). A building's name is "Building N"
   when made in the editor; other names come from the file.
 * Not done: the raw rooms of level 0 (chimneys, lean-tos, their roofs) can be moved and erased room by room but not made with a tool; "delete house" is made

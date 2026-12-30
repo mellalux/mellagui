@@ -27,7 +27,7 @@ struct ced {
 	bool dirty, locked;             /* locked: the file could not be read, so it is never written over */
 	int tool, sel;                  /* sel: a room, -1 */
 	int thing, key, foe, from;      /* what the Thing and the Enemy tools put down */
-	int piece, group;               /* the Furnish tool's piece, and the building new enemies are of (0: none) */
+	int piece, face, group;         /* the Furnish tool's piece and which way one out in a room faces, and the building new enemies are of (0: none) */
 	float vx, vy, zoom;             /* the metre at the canvas's top left, pixels a metre */
 	float far_zoom;                 /* as far out as it goes */
 	int drag, drag_index, edge;

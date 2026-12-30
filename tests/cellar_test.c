@@ -903,12 +903,20 @@ static void check_furnish(void)
 	static char text[200000];
 	ce_meadow(&d);
 	CHECK(ce_house(&d, 98, 98, 108, 106, 2, CL_ST_HOUSE, &why), "no house: %s", why);
-	CHECK(ce_piece_place(&d, CL_P_BED, 101, 98.6f, 0, &why), "no bed: %s", why);
+	CHECK(ce_piece_place(&d, CL_P_BED, 101, 98.6f, 0, CL_DIR_SOUTH, &why), "no bed: %s", why);
 	CHECK(d.piece[0].dir == CL_DIR_SOUTH && d.piece[0].z == 0.0f, "not by the north wall: %d", d.piece[0].dir);
-	CHECK(!ce_piece_place(&d, CL_P_SOFA, 101, 98.6f, 0, &why), "a sofa in the bed");
-	CHECK(!ce_piece_place(&d, CL_P_BED, 120, 120, 0, &why), "a bed on the meadow");
-	CHECK(ce_piece_place(&d, CL_P_CABINET, 107.6f, 102, 0, &why), "no cabinet: %s", why);
+	CHECK(!ce_piece_place(&d, CL_P_SOFA, 101, 98.6f, 0, CL_DIR_SOUTH, &why), "a sofa in the bed");
+	CHECK(!ce_piece_place(&d, CL_P_BED, 120, 120, 0, CL_DIR_SOUTH, &why), "a bed on the meadow");
+	CHECK(ce_piece_place(&d, CL_P_CABINET, 107.6f, 102, 0, CL_DIR_SOUTH, &why), "no cabinet: %s", why);
 	CHECK(d.piece[1].dir == CL_DIR_WEST, "not by the east wall: %d", d.piece[1].dir);
+	CHECK(ce_piece_place(&d, CL_P_TABLE, 103, 102, 0, CL_DIR_EAST, &why), "no table out in the room: %s", why);
+	CHECK(d.piece[2].dir == CL_DIR_EAST, "the table faces %d", d.piece[2].dir);
+	CHECK(ce_piece_turn(&d, 2, &why) && d.piece[2].dir == CL_DIR_SOUTH, "the table is not turned: %s", why);
+	ce_piece_delete(&d, 2);
+	CHECK(ce_piece_turn(&d, 0, &why), "the bed is not turned by the wall: %s", why);
+	CHECK(ce_piece_turn(&d, 0, &why) && ce_piece_turn(&d, 0, &why) && ce_piece_turn(&d, 0, &why), "nor on round: %s", why);
+	d.pieces = 0;
+	CHECK(ce_piece_place(&d, CL_P_BED, 101, 98.6f, 0, CL_DIR_SOUTH, &why) && ce_piece_place(&d, CL_P_CABINET, 107.6f, 102, 0, CL_DIR_SOUTH, &why), "again: %s", why);
 	CHECK(ce_piece_at(&d, 101, 98.6f, 0) == 0 && ce_piece_at(&d, 101, 98.6f, 1) < 0, "the bed is not found");
 	cl_map_design(&m, &d, 1);
 	float x0, y0, x1, y1;
@@ -929,7 +937,7 @@ static void check_furnish(void)
 	for (int k = 0; k < CL_P_N; k++) {      /* every piece there is: placed, and built higher than the floor somewhere */
 		ce_meadow(&d);
 		CHECK(ce_house(&d, 98, 98, 108, 106, 1, CL_ST_HOUSE, &why), "no house: %s", why);
-		CHECK(ce_piece_place(&d, k, 101, 98.6f, 0, &why), "piece %d: %s", k, why);
+		CHECK(ce_piece_place(&d, k, 101, 98.6f, 0, CL_DIR_SOUTH, &why), "piece %d: %s", k, why);
 		cl_map_design(&m, &d, 1);
 		ce_piece_box(&d.piece[0], &x0, &y0, &x1, &y1);
 		bool built = false;

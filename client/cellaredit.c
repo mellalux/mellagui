@@ -1920,22 +1920,42 @@ int ce_piece_at(const struct cl_design *d, float x, float y, int storey)
 	return -1;
 }
 
-bool ce_piece_place(struct cl_design *d, int kind, float x, float y, int storey, const char **why)
+/* may `p` stand as it is: all of it on the floor indoors, nothing else there. NULL: yes */
+static const char *piece_bad(const struct cl_design *d, const struct cl_piece_at *p)
 {
-	int at = ce_room_on(d, x, y, storey);
-	float z = at >= 0 ? d->room[at].floor : 0.0f;
-	if (at < 0 || !floor_at(d, x, y, z)) {
-		*why = "Furniture stands on a floor indoors.";
-		return false;
+	float x0, y0, x1, y1;
+	ce_piece_box(p, &x0, &y0, &x1, &y1);
+	int nx = (int)ceilf((x1 - x0) / 0.1f), ny = (int)ceilf((y1 - y0) / 0.1f);
+	for (int j = 0; j <= ny; j++)
+		for (int i = 0; i <= nx; i++)
+			if (!floor_at(d, x0 + 0.05f + (x1 - x0 - 0.1f) * (float)i / (float)nx, y0 + 0.05f + (y1 - y0 - 0.1f) * (float)j / (float)ny, p->z))
+				return "There is no room for it there.";
+	for (int i = 0; i < d->pieces; i++) {
+		float u0, v0, u1, v1;
+		ce_piece_box(&d->piece[i], &u0, &v0, &u1, &v1);
+		if (&d->piece[i] != p && fabsf(d->piece[i].z - p->z) < 0.01f && u0 < x1 - 0.02f && u1 > x0 + 0.02f && v0 < y1 - 0.02f && v1 > y0 + 0.02f)
+			return "Something stands there already.";
 	}
-	if (d->pieces >= CE_PIECES) {
-		*why = "No more furniture.";
-		return false;
-	}
+	return NULL;
+}
+
+/* a piece of `kind` facing `dir` with its middle at (x, y), whether there is a wall behind it or not */
+static struct cl_piece_at piece_round(int kind, int dir, float x, float y, float z)
+{
+	bool turned = dir >= CL_DIR_EAST;
+	float in = dir == CL_DIR_SOUTH || dir == CL_DIR_EAST ? 1.0f : -1.0f, wide = k_piece_wide[kind];
+	float a = roundf(((turned ? y : x) - wide * 0.5f) * 20.0f) / 20.0f;
+	float wall = roundf(((turned ? x : y) - in * k_piece_deep[kind] * 0.5f) * 20.0f) / 20.0f;
+	return (struct cl_piece_at){ kind, dir, a, roundf((a + wide) * 20.0f) / 20.0f, wall, z };
+}
+
+/* against the wall nearest to (x, y), its back to it: false when there is none close by, or it does not fit there */
+static bool piece_by_wall(const struct cl_design *d, int kind, float x, float y, float z, struct cl_piece_at *p)
+{
 	/* the nearest wall: where the floor ends, each of the four ways */
 	static const float way[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };    /* (in the order of CL_DIR_*) */
 	int dir = -1;
-	float near = 2.5f;
+	float near = k_piece_deep[kind] * 0.5f + 0.35f;
 	for (int k = 0; k < 4; k++) {
 		float t = 0;
 		while (t < near && floor_at(d, x + way[k][0] * (t + 0.05f), y + way[k][1] * (t + 0.05f), z))
@@ -1945,10 +1965,8 @@ bool ce_piece_place(struct cl_design *d, int kind, float x, float y, int storey,
 			dir = k;
 		}
 	}
-	if (dir < 0) {
-		*why = "Click near a wall.";
+	if (dir < 0)
 		return false;
-	}
 	bool turned = dir >= CL_DIR_EAST;
 	float wall = roundf(((turned ? x : y) + (turned ? way[dir][0] : way[dir][1]) * near) * 20.0f) / 20.0f;
 	float in = dir == CL_DIR_SOUTH || dir == CL_DIR_EAST ? 1.0f : -1.0f, c = turned ? y : x, off = wall + in * 0.1f;
@@ -1960,23 +1978,59 @@ bool ce_piece_place(struct cl_design *d, int kind, float x, float y, int storey,
 		hi += 0.05f;
 	float len = fminf(wide, lo + hi), a = fminf(fmaxf(c - len * 0.5f, c - lo), c + hi - len);
 	a = roundf(a * 20.0f) / 20.0f;
-	struct cl_piece_at p = { kind, dir, a, roundf((a + len) * 20.0f) / 20.0f, wall, z };
-	float x0, y0, x1, y1, deep = k_piece_deep[kind] - 0.05f;
-	ce_piece_box(&p, &x0, &y0, &x1, &y1);
-	if (len < fminf(0.6f, wide) - 0.01f || !floor_at(d, turned ? wall + in * deep : a + len * 0.5f, turned ? a + len * 0.5f : wall + in * deep, z)) {
-		*why = "There is no room for it there.";
+	*p = (struct cl_piece_at){ kind, dir, a, roundf((a + len) * 20.0f) / 20.0f, wall, z };
+	float deep = k_piece_deep[kind] - 0.05f;
+	return len >= fminf(0.6f, wide) - 0.01f && floor_at(d, turned ? wall + in * deep : a + len * 0.5f, turned ? a + len * 0.5f : wall + in * deep, z);
+}
+
+bool ce_piece_place(struct cl_design *d, int kind, float x, float y, int storey, int face, const char **why)
+{
+	int at = ce_room_on(d, x, y, storey);
+	float z = at >= 0 ? d->room[at].floor : 0.0f;
+	if (at < 0 || !floor_at(d, x, y, z)) {
+		*why = "Furniture stands on a floor indoors.";
 		return false;
 	}
-	for (int i = 0; i < d->pieces; i++) {
-		float u0, v0, u1, v1;
-		ce_piece_box(&d->piece[i], &u0, &v0, &u1, &v1);
-		if (fabsf(d->piece[i].z - z) < 0.01f && u0 < x1 - 0.02f && u1 > x0 + 0.02f && v0 < y1 - 0.02f && v1 > y0 + 0.02f) {
-			*why = "Something stands there already.";
-			return false;
-		}
+	if (d->pieces >= CE_PIECES) {
+		*why = "No more furniture.";
+		return false;
+	}
+	struct cl_piece_at p;
+	const char *bad = "There is no room for it there.";
+	if (piece_by_wall(d, kind, x, y, z, &p))
+		bad = piece_bad(d, &p);
+	if (bad) {              /* (out in the room, facing as asked) */
+		p = piece_round(kind, face, x, y, z);
+		bad = piece_bad(d, &p);
+	}
+	if (bad) {
+		*why = bad;
+		return false;
 	}
 	d->piece[d->pieces++] = p;
 	return true;
+}
+
+/* a quarter round where it stands; moved off a wall by as little as that takes */
+bool ce_piece_turn(struct cl_design *d, int i, const char **why)
+{
+	static const int next[4] = { CL_DIR_WEST, CL_DIR_EAST, CL_DIR_SOUTH, CL_DIR_NORTH };   /* (south, west, north, east) */
+	static const float way[4][2] = { { 0, -1 }, { 0, 1 }, { -1, 0 }, { 1, 0 } };
+	if (i < 0 || i >= d->pieces)
+		return false;
+	struct cl_piece_at *p = &d->piece[i], was = *p;
+	float x0, y0, x1, y1;
+	ce_piece_box(p, &x0, &y0, &x1, &y1);
+	for (int step = 0; step <= 24; step++)
+		for (int k = 0; k < (step ? 4 : 1); k++) {
+			*p = piece_round(was.kind, next[was.dir], (x0 + x1) * 0.5f + way[k][0] * 0.05f * (float)step,
+			                 (y0 + y1) * 0.5f + way[k][1] * 0.05f * (float)step, was.z);
+			if (!piece_bad(d, p))
+				return true;
+		}
+	*p = was;
+	*why = "There is no room to turn it.";
+	return false;
 }
 
 void ce_piece_delete(struct cl_design *d, int i)

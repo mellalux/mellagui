@@ -850,7 +850,7 @@ static const char *const HP_WELCOME[] = {
 	"Kitten, Cat or Tiger, chosen on the first card: how much a bite costs, how quick the enemies are and how many of them there are.",
 	"# After the six",
 	"The buildings are level 0, in level-0.lvl in your folder. The game goes on to levels 1, 2 and so on, the ones you make in the editor.",
-	"In the editor Furnish puts a bed, a table or a shelf by a wall, and Clean marks the enemies of a building: the level is won when all are cleared.",
+	"In the editor Furnish puts a bed, a table or a shelf in a room (R turns it), and Clean marks the enemies of a building: the level is won when all are cleared.",
 };
 static const char *const HP_MOVING[] = {
 	"# Moving",

@@ -82,11 +82,13 @@ bool ce_bridge_apply(struct cl_design *d);      /* false: more rooms than a leve
 void ce_path_bridges(struct cl_design *d);
 void ce_bridge_corners(const struct cl_bridge_at *b, float *x, float *y);    /* its outline, 4 corners */
 /* Furniture: the floor a piece of the design takes on the plan; the piece at (x, y) on a storey (-1 none); one of `kind` put down by the
- * wall nearest (x, y) - within 2.5 m, turned to it, shortened if the wall is short. false with *why. */
+ * wall nearest (x, y) - within 2.5 m, turned to it, shortened if the wall is short. false with *why.  By a wall it
+ * goes against it; out in a room it stands where it is put, facing `face` (CL_DIR_*). */
 void ce_piece_box(const struct cl_piece_at *p, float *x0, float *y0, float *x1, float *y1);
 int ce_piece_at(const struct cl_design *d, float x, float y, int storey);
 bool ce_piece_on(const struct cl_design *d, const struct cl_piece_at *p, int storey);
-bool ce_piece_place(struct cl_design *d, int kind, float x, float y, int storey, const char **why);
+bool ce_piece_place(struct cl_design *d, int kind, float x, float y, int storey, int face, const char **why);
+bool ce_piece_turn(struct cl_design *d, int i, const char **why);        /* a quarter round */
 void ce_piece_delete(struct cl_design *d, int i);
 /* A building to clean: the enemies (of no building yet) on the rectangle are its, and it gets a number. Taken away, they are anyone's. */
 bool ce_site_add(struct cl_design *d, float x0, float y0, float x1, float y1, const char **why);

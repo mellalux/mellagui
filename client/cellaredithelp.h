@@ -102,7 +102,8 @@ static const char *const EH_LAND[] = {
 static const char *const EH_THINGS[] = {
 	"# Things",
 	"|Thing|Choose what, then click on a floor: keys, fish, milk, corks, bottles and the weapons.",
-	"|Furnish|Choose a piece, then click on a floor by a wall. Drag it with Select, take it away with Erase.",
+	"|Furnish|Choose a piece, then click on a floor. Near a wall it goes against it, elsewhere it stands where you click.",
+	"R over a piece turns it a quarter; over bare floor it turns the next one. Drag it with Select, take it away with Erase.",
 	"|Start|Click in a room on the ground: where Tom begins. Click him again to turn him.",
 	"|Exit|Click on the land or in a house: the way out.",
 	"# Enemies",
@@ -124,6 +125,7 @@ static const char *const EH_KEYS[] = {
 	"|Ctrl+Y|Redo.",
 	"|PgUp  PgDn|A storey up or down.",
 	"|Delete|Delete the chosen room.",
+	"|R|Turn furniture (Furnish and Select).",
 	"|+  -  0|Nearer, farther, all of it.",
 	"|Arrows|Move the plan.",
 	"|Tab|Hide or show the Tools card.",

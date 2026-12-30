@@ -888,7 +888,7 @@ static int paint_context(struct ced *e, struct wlwin *w, int x, int y, bool draw
 		for (int i = 0; draw && i < CL_P_N; i++)
 			cell(e, w, x + i % COLS * CELL_W, y + i / COLS * CELL_H, B_PIECE, i, CL_IC_PIECE + i, short_names[i], e->piece == i);
 		if (draw)
-			wlwin_text(w, x + 4, y + rows * CELL_H + 6, "Click on a floor by a wall.", 1, lm_theme.text_dim, bw - 4);
+			wlwin_text(w, x + 4, y + rows * CELL_H + 6, "Click a floor. R turns it.", 1, lm_theme.text_dim, bw - 4);
 		return rows * CELL_H + ROW_H;
 	}
 	if (e->tool == T_SITE) {
@@ -1698,7 +1698,7 @@ enum ced_result ced_press(struct ced *e, struct wlwin *w, double px, double py, 
 	case T_FURN: {
 		const char *why = NULL;
 		struct cl_design before = e->d;
-		if (ce_piece_place(&e->d, e->piece, x, y, e->storey, &why))
+		if (ce_piece_place(&e->d, e->piece, x, y, e->storey, e->face, &why))
 			undo_push(e, &before);
 		else
 			snprintf(e->msg, sizeof e->msg, "%s", why);
@@ -1859,9 +1859,9 @@ void ced_motion(struct ced *e, struct wlwin *w, double px, double py)
 		if (was) {
 			const char *why = NULL;
 			*was = e->d;
-			int kind = e->d.piece[e->drag_index].kind;
+			int kind = e->d.piece[e->drag_index].kind, face = e->d.piece[e->drag_index].dir;
 			ce_piece_delete(&e->d, e->drag_index);
-			if (ce_piece_place(&e->d, kind, x, y, e->storey, &why))
+			if (ce_piece_place(&e->d, kind, x, y, e->storey, face, &why))
 				e->drag_index = e->d.pieces - 1;
 			else
 				e->d = *was;
@@ -2155,6 +2155,31 @@ void ced_wheel(struct ced *e, struct wlwin *w, int step)
 	zoom_at(e, e->px, e->py, step < 0 ? 1.2f : 1.0f / 1.2f);       /* (what is under the pointer stays there) */
 }
 
+static void turn_piece(struct ced *e, const struct wlwin *w)
+{
+	static const char *const facing[4] = { "south", "north", "east", "west" };
+	static const int next[4] = { CL_DIR_WEST, CL_DIR_EAST, CL_DIR_SOUTH, CL_DIR_NORTH };
+	int i = -1;
+	if (e->zoom > 0 && !on_card(e, w, e->px, e->py)) {
+		float x = to_x(e, e->px), y = to_y(e, e->py);
+		turned_read(e);
+		e->in_turn = ce_turn_hit(&e->d, x, y);
+		local(e, &x, &y);
+		i = ce_piece_at(&e->d, x, y, e->storey);
+	}
+	if (i >= 0) {
+		const char *why = NULL;
+		struct cl_design before = e->d;
+		if (ce_piece_turn(&e->d, i, &why))
+			undo_push(e, &before);
+		else
+			snprintf(e->msg, sizeof e->msg, "%s", why);
+	} else if (e->tool == T_FURN) {
+		e->face = next[e->face];
+		snprintf(e->msg, sizeof e->msg, "Away from a wall it will face %s.", facing[e->face]);
+	}
+}
+
 enum ced_result ced_keypress(struct ced *e, struct wlwin *w, uint32_t code)
 {
 	bool ctrl = (w->mods & LM_MOD_CTRL) != 0, shift = (w->mods & LM_MOD_SHIFT) != 0;
@@ -2178,6 +2203,10 @@ enum ced_result ced_keypress(struct ced *e, struct wlwin *w, uint32_t code)
 	if (code == 15) {                                       /* Tab */
 		e->hidden = !e->hidden;
 		e->moving = false;
+		return CED_STAY;
+	}
+	if (!ctrl && code == 19 && (e->tool == T_FURN || e->tool == T_SELECT)) {      /* R: the furniture under the pointer, or the next one */
+		turn_piece(e, w);
 		return CED_STAY;
 	}
 	if (ctrl && code == 31)                                 /* Ctrl+S */

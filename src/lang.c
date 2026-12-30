@@ -70,6 +70,8 @@ static void conversions(const char *s, char *out, size_t n)
             s++;
             continue;
         }
+        if (*s == ' ' || (*s && strchr(".,)", *s) && strchr(" \n", s[1])))         /* "100 % is", "800 %.": a percent sign in a sentence, not a conversion (none here uses the space flag) */
+            continue;
         while (*s && strchr("-+ #0123456789.'*", *s)) {
             if (*s == '*')
                 out[o++] = '*';

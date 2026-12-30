@@ -37,6 +37,7 @@
 #include "uikit.h"
 #include "util.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define WIN_W 380
 #define WIN_H 300
@@ -218,7 +219,7 @@ static bool conf_path(char *path, size_t n)
 }
 
 static const char *const repeat_names[3] = { "once", "daily", "weekdays" };
-static const char *const repeat_labels[3] = { "Once", "Every day", "Weekdays" };
+static const char *const repeat_labels[3] = { N_("Once"), N_("Every day"), N_("Weekdays") };
 
 /* Writes the alarms into timer.conf: every other line of the file stays as it is. */
 static void save_alarms(const struct app *a)
@@ -382,17 +383,17 @@ static void check_done(struct app *a, int64_t now)
         enum phase np = next_phase(a, p, done);
         char body[96];
         if (p == P_WORK)
-            snprintf(body, sizeof(body), "%d minutes of work done. Take a %s: %d minutes.", a->work_min, np == P_LONG ? "long rest" : "short rest",
+            snprintf(body, sizeof(body), tr("%d minutes of work done. Take a %s: %d minutes."), a->work_min, np == P_LONG ? tr("long rest") : tr("short rest"),
                      (int)(phase_ms(a, np) / g_minute));
         else
-            snprintf(body, sizeof(body), "The rest is over. Next: %d minutes of work.", a->work_min);
-        alarm_notice(a, "Pomodoro", body);
+            snprintf(body, sizeof(body), tr("The rest is over. Next: %d minutes of work."), a->work_min);
+        alarm_notice(a, tr("Pomodoro"), body);
         set_phase(a, np, a->auto_next, now);
         a->win.redraw = true;
     }
     c = &a->cw[M_TIMER];
     if (c->running && cw_value(c, true, now) <= 0) {
-        alarm_notice(a, "Timer", "Time is up.");
+        alarm_notice(a, tr("Timer"), tr("Time is up."));
         *c = (struct clockwork){ .left_ms = (int64_t)a->timer_set_min * g_minute };
         a->win.redraw = true;
     }
@@ -498,7 +499,7 @@ static void ring_start(struct app *a, int i, bool snoozed, int64_t now)
     char body[64];
     snprintf(body, sizeof(body), "%02d:%02d%s", a->alarms[i].hour, a->alarms[i].min, snoozed ? " (snoozed)" : "");
     char msg[200];
-    snprintf(msg, sizeof(msg), "Timer\x1f" "Alarm\t%s\t%d", body, 15000);
+    snprintf(msg, sizeof(msg), tr("Timer\x1f" "Alarm\t%s\t%d"), body, 15000);
     send_set(a, "notify", msg);                                  /* (the beeps come from the loop: the first one at once) */
     a->win.redraw = true;
 }
@@ -553,7 +554,7 @@ static void alarm_check(struct app *a, int64_t now)
     if (a->ring >= 0) {
         if (now - a->ring_start >= 5 * g_minute) {               /* nobody came: it stops, the card stays in the history */
             char msg[200];
-            snprintf(msg, sizeof(msg), "Timer\x1f" "Alarm\tMissed alarm %02d:%02d\t%d", a->alarms[a->ring].hour, a->alarms[a->ring].min, 12000);
+            snprintf(msg, sizeof(msg), tr("Timer\x1f" "Alarm\tMissed alarm %02d:%02d\t%d"), a->alarms[a->ring].hour, a->alarms[a->ring].min, 12000);
             send_set(a, "notify", msg);
             ring_stop(a);
         } else if (now >= a->next_beep) {
@@ -586,7 +587,7 @@ static void tray_update(struct app *a, int64_t now)
     }
     char atext[32] = "";                                /* an alarm that rings or waits: shown when no clock runs (a ringing one first of all) */
     if (a->duty && a->ring >= 0) {
-        snprintf(atext, sizeof(atext), "ALARM %02d:%02d", a->alarms[a->ring].hour, a->alarms[a->ring].min);
+        snprintf(atext, sizeof(atext), tr("ALARM %02d:%02d"), a->alarms[a->ring].hour, a->alarms[a->ring].min);
     } else if (a->duty && run < 0) {
         int mins, i = a->snooze >= 0 ? a->snooze : next_alarm(a, &mins);
         if (i >= 0)
@@ -612,12 +613,12 @@ static void tray_update(struct app *a, int64_t now)
     if (a->tray_ver >= 4) {                             /* what the item stands for and what a click on it does (not the time: the label has it) */
         char tip[96];
         if (a->ring >= 0 && a->duty)
-            snprintf(tip, sizeof(tip), "Alarm\nClick: dismiss or snooze");
+            snprintf(tip, sizeof(tip), tr("Alarm\nClick: dismiss or snooze"));
         else if (run < 0)
-            snprintf(tip, sizeof(tip), "%s\nClick: menu", a->snooze >= 0 ? "Snoozed alarm" : "Next alarm");
+            snprintf(tip, sizeof(tip), tr("%s\nClick: menu"), a->snooze >= 0 ? tr("Snoozed alarm") : tr("Next alarm"));
         else
-            snprintf(tip, sizeof(tip), "%s%s\nClick: %s", run == M_POMODORO ? (a->phase == P_WORK ? "Pomodoro: work" : "Pomodoro: rest") :
-                     run == M_TIMER ? "Timer" : "Stopwatch", paused ? " (paused)" : "", paused ? "continue" : "pause");
+            snprintf(tip, sizeof(tip), tr("%s%s\nClick: %s"), run == M_POMODORO ? (a->phase == P_WORK ? tr("Pomodoro: work") : tr("Pomodoro: rest")) :
+                     run == M_TIMER ? tr("Timer") : tr("Stopwatch"), paused ? tr(" (paused)") : "", paused ? tr("continue") : tr("pause"));
         if (strcmp(tip, a->tray_tip)) {
             snprintf(a->tray_tip, sizeof(a->tray_tip), "%s", tip);
             WLC_SEND(a->win.c, a->tray_item, LM_MELLAGUI_TRAY_ITEM_V1_REQ_SET_TOOLTIP, { .s = a->tray_tip });
@@ -734,10 +735,10 @@ static void paint_ring(struct app *a)
     uint32_t col = (now / 500) % 2 ? lm_theme.alert : lm_theme.text;               /* it blinks */
     wlwin_text(w, (WIN_W - lm_font_text_width(title) * 3) / 2, 40, title, 3, col, 0);
     wlwin_text(w, (WIN_W - lm_font_text_width(t) * 6) / 2, 92, t, 6, lm_theme.text, 0);
-    const char *hint = "Enter: dismiss     S: snooze";
+    const char *hint = tr("Enter: dismiss     S: snooze");
     wlwin_text(w, (WIN_W - lm_font_text_width(hint)) / 2, 170, hint, 1, lm_theme.text_dim, WIN_W - 2 * PAD);
-    button(a, H_RDISMISS, "Dismiss", true, lm_theme.accent);
-    button(a, H_RSNOOZE, "Snooze 5 min", false, 0);
+    button(a, H_RDISMISS, tr("Dismiss"), true, lm_theme.accent);
+    button(a, H_RSNOOZE, tr("Snooze 5 min"), false, 0);
 }
 
 /* The alarm tab: the alarms as rows (time, repeat, on / off), the one that is chosen is changed with the buttons below. */
@@ -755,36 +756,36 @@ static void paint_alarms(struct app *a)
         char tm[8];
         snprintf(tm, sizeof(tm), "%02d:%02d", al->hour, al->min);
         wlwin_text(w, r.x + 10, r.y + 1, tm, 2, al->on ? lm_theme.text : lm_theme.text_dim, 0);
-        wlwin_text(w, r.x + 112, r.y + (r.h - LM_FONT_H) / 2, repeat_labels[al->repeat], 1, lm_theme.text_dim, 110);
+        wlwin_text(w, r.x + 112, r.y + (r.h - LM_FONT_H) / 2, tr(repeat_labels[al->repeat]), 1, lm_theme.text_dim, 110);
         struct rc sw = { r.x + r.w - 64, r.y + 5, 54, r.h - 10 };                  /* the switch */
         wlwin_round_fill(w, sw.x, sw.y, sw.w, sw.h, lm_button_radius(sw.h / 2), al->on ? lm_theme.ok : lm_theme.background);
-        const char *st = al->on ? "On" : "Off";
+        const char *st = al->on ? tr("On") : tr("Off");
         wlwin_text(w, sw.x + (sw.w - lm_font_text_width(st)) / 2, sw.y + (sw.h - LM_FONT_H) / 2, st, 1, al->on ? lm_theme.ink : lm_theme.text_dim, 0);
     }
     if (a->nalarms == 0) {
-        wlwin_text(w, PAD, 70, "No alarms yet.", 1, lm_theme.text_dim, 0);
-        wlwin_text(w, PAD, 94, "Add one below, set its time and say how often it rings.", 1, lm_theme.text_dim, WIN_W - 2 * PAD);
+        wlwin_text(w, PAD, 70, tr("No alarms yet."), 1, lm_theme.text_dim, 0);
+        wlwin_text(w, PAD, 94, tr("Add one below, set its time and say how often it rings."), 1, lm_theme.text_dim, WIN_W - 2 * PAD);
     } else {
-        button(a, H_AHM, "Hour -", false, 0);
-        button(a, H_AHP, "Hour +", false, 0);
-        button(a, H_AMM, "Min -", false, 0);
-        button(a, H_AMP, "Min +", false, 0);
+        button(a, H_AHM, tr("Hour -"), false, 0);
+        button(a, H_AHP, tr("Hour +"), false, 0);
+        button(a, H_AMM, tr("Min -"), false, 0);
+        button(a, H_AMP, tr("Min +"), false, 0);
         const struct alarm *al = &a->alarms[a->asel];
-        button(a, H_AREP, repeat_labels[al->repeat], false, 0);
-        button(a, H_AON, al->on ? "Turn off" : "Turn on", al->on, lm_theme.accent);
-        button(a, H_ADEL, "Delete", false, 0);
+        button(a, H_AREP, tr(repeat_labels[al->repeat]), false, 0);
+        button(a, H_AON, al->on ? tr("Turn off") : tr("Turn on"), al->on, lm_theme.accent);
+        button(a, H_ADEL, tr("Delete"), false, 0);
     }
     if (a->nalarms < MAX_ALARMS)
-        button(a, H_AADD, "Add", false, 0);
+        button(a, H_AADD, tr("Add"), false, 0);
     char hint[96] = "";
     int mins;
     int ni = next_alarm(a, &mins);
     if (!a->duty && alarms_armed(a))
-        snprintf(hint, sizeof(hint), "Another timer window rings the alarms.");
+        snprintf(hint, sizeof(hint), tr("Another timer window rings the alarms."));
     else if (ni >= 0)
-        snprintf(hint, sizeof(hint), "Next: %02d:%02d, in %d h %02d min", a->alarms[ni].hour, a->alarms[ni].min, mins / 60, mins % 60);
+        snprintf(hint, sizeof(hint), tr("Next: %02d:%02d, in %d h %02d min"), a->alarms[ni].hour, a->alarms[ni].min, mins / 60, mins % 60);
     else if (a->nalarms)
-        snprintf(hint, sizeof(hint), "All alarms are off.");
+        snprintf(hint, sizeof(hint), tr("All alarms are off."));
     wlwin_text(w, PAD, 274, hint, 1, lm_theme.text_dim, WIN_W - 2 * PAD);
 }
 
@@ -797,9 +798,9 @@ static void paint(struct wlwin *w)
         paint_ring(a);
         return;
     }
-    static const char *const tabs[M_COUNT] = { "Pomodoro", "Timer", "Stopwatch", "Alarm" };
+    static const char *const tabs[M_COUNT] = { N_("Pomodoro"), N_("Timer"), N_("Stopwatch"), N_("Alarm") };
     for (int i = 0; i < M_COUNT; i++)
-        button(a, H_TAB0 + i, tabs[i], a->mode == (enum mode)i, lm_theme.accent);
+        button(a, H_TAB0 + i, tr(tabs[i]), a->mode == (enum mode)i, lm_theme.accent);
     if (a->mode == M_ALARM) {
         paint_alarms(a);
         return;
@@ -815,12 +816,12 @@ static void paint(struct wlwin *w)
     wlwin_text(w, (WIN_W - tw) / 2, 78, t, scale, col, 0);
     char status[96];
     if (a->mode == M_POMODORO)
-        snprintf(status, sizeof(status), "%s  -  pomodoro %d of %d", a->phase == P_WORK ? "Work" : a->phase == P_SHORT ? "Short rest" : "Long rest",
+        snprintf(status, sizeof(status), tr("%s  -  pomodoro %d of %d"), a->phase == P_WORK ? tr("Work") : a->phase == P_SHORT ? tr("Short rest") : tr("Long rest"),
                  a->phase == P_LONG ? a->cycles : a->done % a->cycles + (a->phase == P_WORK ? 1 : 0), a->cycles);
     else if (a->mode == M_TIMER)
-        snprintf(status, sizeof(status), "Countdown of %d minute%s", a->timer_set_min, a->timer_set_min == 1 ? "" : "s");
+        snprintf(status, sizeof(status), trn("Countdown of %d minute", "Countdown of %d minutes", a->timer_set_min), a->timer_set_min);
     else
-        snprintf(status, sizeof(status), "%s", c->running ? "Counting" : v ? "Stopped" : "Ready");
+        snprintf(status, sizeof(status), "%s", c->running ? tr("Counting") : v ? tr("Stopped") : tr("Ready"));
     wlwin_text(w, (WIN_W - lm_font_text_width(status)) / 2, 160, status, 1, lm_theme.text_dim, WIN_W - 2 * PAD);
     if (down) {                                          /* a bar of what is gone */
         int64_t total = a->mode == M_POMODORO ? phase_ms(a, a->phase) : (int64_t)a->timer_set_min * g_minute;
@@ -828,14 +829,14 @@ static void paint(struct wlwin *w)
         wlwin_fill(w, PAD, 176, bw, 4, lm_theme.button);
         wlwin_fill(w, PAD, 176, LM_CLAMP(fill, 0, bw), 4, a->mode == M_POMODORO && a->phase != P_WORK ? lm_theme.ok : lm_theme.accent);
     }
-    button(a, H_START, c->running ? "Pause" : "Start", c->running, lm_theme.accent);
-    button(a, H_RESET, "Reset", false, 0);
+    button(a, H_START, c->running ? tr("Pause") : tr("Start"), c->running, lm_theme.accent);
+    button(a, H_RESET, tr("Reset"), false, 0);
     if (a->mode == M_POMODORO)
-        button(a, H_AUX, "Skip", false, 0);
+        button(a, H_AUX, tr("Skip"), false, 0);
     else if (a->mode == M_STOPWATCH)
-        button(a, H_AUX, "Lap", false, 0);
+        button(a, H_AUX, tr("Lap"), false, 0);
     else
-        wlwin_text(w, rect_of(H_AUX).x + 8, rect_of(H_AUX).y + 9, "+ and - keys", 1, lm_theme.text_dim, rect_of(H_AUX).w - 8);
+        wlwin_text(w, rect_of(H_AUX).x + 8, rect_of(H_AUX).y + 9, tr("+ and - keys"), 1, lm_theme.text_dim, rect_of(H_AUX).w - 8);
     if (a->mode == M_TIMER) {
         button(a, H_MINUS, "-", false, 0);
         button(a, H_PLUS, "+", false, 0);
@@ -844,7 +845,7 @@ static void paint(struct wlwin *w)
             snprintf(p, sizeof(p), "%d", presets[i]);
             button(a, H_PRE0 + i, p, a->timer_set_min == presets[i], lm_theme.accent);
         }
-        wlwin_text(w, PAD, 270, "minutes", 1, lm_theme.text_dim, 0);
+        wlwin_text(w, PAD, 270, tr("minutes"), 1, lm_theme.text_dim, 0);
     }
     if (a->mode == M_STOPWATCH) {                        /* the laps, newest first, two columns */
         for (int i = 0; i < a->nlaps; i++) {
@@ -1306,8 +1307,9 @@ int main(int argc, char **argv)
     if (wlc_roundtrip(a.win.c) < 0)
         goto out;
     if (!background) {
-        if (wlwin_open(&a.win, "Timer", "mellagui.timer", WIN_W, WIN_H, WIN_W, WIN_H) < 0)
+        if (wlwin_open(&a.win, N_("Timer"), "mellagui.timer", WIN_W, WIN_H, WIN_W, WIN_H) < 0)
             goto out;
+        a.win.title_key = N_("Timer");
         a.win.fixed_size = false;
     }
     for (;;) {

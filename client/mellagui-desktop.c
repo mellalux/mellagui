@@ -52,6 +52,7 @@
 #include "wltext.h"
 #include "wltrash.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MAX_ITEMS 400
 #define ISZ (lm_metrics.desktop_icon_size)     /* the icon's size ([desktop] icon-size, 32..128, default 48) */
@@ -159,7 +160,7 @@ static void desktop_dir(char *out, size_t n)
     if (d && *d)
         snprintf(out, n, "%s", d);
     else
-        snprintf(out, n, "%s/Desktop", h && *h ? h : "");
+        snprintf(out, n, tr("%s/Desktop"), h && *h ? h : "");
 }
 
 static bool ext_in(const char *ext, const char *const *list)
@@ -672,29 +673,29 @@ static void fill_alpha(struct wlwin *w, int x, int y, int bw, int bh, int r, uin
 
 static void paint_prompt(struct app *a, struct wlwin *w)
 {
-    static const char *const titles[] = { "", "Rename", "New folder", "New text file", "Replace files" };
+    static const char *const titles[] = { "", N_("Rename"), N_("New folder"), N_("New text file"), N_("Replace files") };
     struct wlcard c = { 0, 0, 420, 168 };
     wlcard_center(w, &c);
     if (a->prompt == P_REPLACE) {                               /* a question, no field: Cancel / Skip / Replace */
-        wlcard_frame_at(w, &c, c.x, c.y, 420, 168, titles[a->prompt], lm_theme.accent, lm_theme.bar, lm_theme.accent, false);
+        wlcard_frame_at(w, &c, c.x, c.y, 420, 168, tr(titles[a->prompt]), lm_theme.accent, lm_theme.bar, lm_theme.accent, false);
         int tx = c.x + WLCARD_PAD, tw = c.w - 2 * WLCARD_PAD;
         char l1[160], l2[NAME_MAX + 8];
-        snprintf(l1, sizeof(l1), "%d file%s of that name %s there already:", a->q_count, a->q_count == 1 ? "" : "s", a->q_count == 1 ? "is" : "are");
+        snprintf(l1, sizeof(l1), trn("%d file of that name is there already:", "%d files of that name are there already:", a->q_count), a->q_count);
         snprintf(l2, sizeof(l2), "%s%s", a->q_first, a->q_count > 1 ? ", ..." : "");
         wlwin_text(w, tx, c.y + 52, l1, 1, lm_theme.caution, tw);
         wlwin_text(w, tx, c.y + 72, l2, 1, lm_theme.text_bright, tw);
-        const char *labels[3] = { "Cancel", "Skip them", "Replace" };
+        const char *labels[3] = { tr("Cancel"), tr("Skip them"), tr("Replace") };
         uint32_t cols[3] = { lm_theme.btn_slate, lm_theme.btn_blue, lm_theme.btn_orange };
         wlcard_buttons(w, &c, labels, 3, cols, a->hot_btn, -1, lm_theme.on_colour);
         return;
     }
-    wlcard_frame_at(w, &c, c.x, c.y, 420, 168, titles[a->prompt], lm_theme.accent, lm_theme.bar, lm_theme.accent, false);
+    wlcard_frame_at(w, &c, c.x, c.y, 420, 168, tr(titles[a->prompt]), lm_theme.accent, lm_theme.bar, lm_theme.accent, false);
     int fx = c.x + WLCARD_PAD, fy = c.y + 48, fw = c.w - 2 * WLCARD_PAD;
     wlwin_round_fill(w, fx, fy, fw, 28, 14, lm_theme.background);
     wltext_paint(w, fx + 12, fy + 6, fw - 24, a->field, true, lm_theme.text_soft, lm_theme.button_hover, lm_theme.text_soft);
     if (a->perr[0])
         wlwin_text(w, fx, fy + 38, a->perr, 1, lm_theme.caution, fw);
-    const char *labels[2] = { "Cancel", a->prompt == P_RENAME ? "Rename" : "Make" };
+    const char *labels[2] = { tr("Cancel"), a->prompt == P_RENAME ? tr("Rename") : tr("Make") };
     uint32_t cols[2] = { lm_theme.btn_slate, lm_theme.btn_green };
     wlcard_buttons(w, &c, labels, 2, cols, a->hot_btn, -1, lm_theme.on_colour);
 }
@@ -885,7 +886,7 @@ static void open_item(struct app *a, int i)
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/%s", a->dir, it->name);
     if (it->broken) {
-        say(a, "%s is a link to nothing", it->name);
+        say(a, tr("%s is a link to nothing"), it->name);
         return;
     }
     switch (it->kind) {
@@ -897,7 +898,7 @@ static void open_item(struct app *a, int i)
         char cmd[512];
         exec_clean(it->exec, cmd, sizeof(cmd));
         if (!cmd[0]) {
-            say(a, "%s has no program to start", it->name);
+            say(a, tr("%s has no program to start"), it->name);
             break;
         }
         if (it->terminal)
@@ -912,7 +913,7 @@ static void open_item(struct app *a, int i)
         if (in_path("xdg-open"))
             spawn((char *[]){ "xdg-open", path, NULL }, a->dir);
         else
-            say(a, "No program is set up to open %s", it->name);
+            say(a, tr("No program is set up to open %s"), it->name);
         break;
     }
 }
@@ -980,7 +981,7 @@ static void trash_selected(struct app *a)
     if (err[0])
         say(a, "%s", err);
     else if (done)
-        say(a, "Moved %d item%s to the trash", done, done == 1 ? "" : "s");
+        say(a, trn("Moved %d item to the trash", "Moved %d items to the trash", done), done);
 }
 
 static bool name_ok(const char *s)
@@ -1017,7 +1018,7 @@ static void prompt_open(struct app *a, enum prompt p, const char *text)
 static void prompt_done(struct app *a)
 {
     if (!name_ok(a->field)) {
-        snprintf(a->perr, sizeof(a->perr), "That is not a name for a file");
+        snprintf(a->perr, sizeof(a->perr), tr("That is not a name for a file"));
         return;
     }
     char to[PATH_MAX];
@@ -1031,7 +1032,7 @@ static void prompt_done(struct app *a)
             return;
         }
         if (lstat(to, &st) == 0) {
-            snprintf(a->perr, sizeof(a->perr), "%s is there already", a->field);
+            snprintf(a->perr, sizeof(a->perr), tr("%s is there already"), a->field);
             return;
         }
         if (rename(from, to) < 0) {
@@ -1045,7 +1046,7 @@ static void prompt_done(struct app *a)
         snprintf(a->pending_select, sizeof(a->pending_select), "%s", a->field);
     } else if (a->prompt == P_NEWDIR) {
         if (lstat(to, &st) == 0) {
-            snprintf(a->perr, sizeof(a->perr), "%s is there already", a->field);
+            snprintf(a->perr, sizeof(a->perr), tr("%s is there already"), a->field);
             return;
         }
         if (mkdir(to, 0777) < 0) {
@@ -1056,7 +1057,7 @@ static void prompt_done(struct app *a)
     } else {
         int fd = open(to, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
         if (fd < 0) {
-            snprintf(a->perr, sizeof(a->perr), "%s", errno == EEXIST ? "That name is taken" : strerror(errno));
+            snprintf(a->perr, sizeof(a->perr), "%s", errno == EEXIST ? tr("That name is taken") : strerror(errno));
             return;
         }
         close(fd);
@@ -1167,13 +1168,13 @@ static void drop_run(struct app *a, char **paths, int n, const char *target, boo
         done += cnt;
     }
     if (done)
-        say(a, "%s %d item%s", move ? "Moving" : "Copying", done, done == 1 ? "" : "s");
+        say(a, move ? trn("Moving %d item", "Moving %d items", done) : trn("Copying %d item", "Copying %d items", done), done);
     else if (there && !skipped)
-        say(a, "That is there already");
+        say(a, tr("That is there already"));
     else if (nr && mode == DROP_SKIP)
-        say(a, "Left alone: %d file%s of that name %s there already", nr, nr == 1 ? "" : "s", nr == 1 ? "is" : "are");
+        say(a, trn("Left alone: %d file of that name is there already", "Left alone: %d files of that name are there already", nr), nr);
     else if (skipped)
-        say(a, "A folder is not replaced or put into itself");
+        say(a, tr("A folder is not replaced or put into itself"));
     free(plain);
     free(repl);
 }
@@ -1217,7 +1218,7 @@ static void move_into(struct app *a, int into)
                 conf[nconf++] = strdup(from);
                 continue;
             }
-            snprintf(err, sizeof(err), "%s is in %s already", a->it[i].name, a->it[into].name);
+            snprintf(err, sizeof(err), tr("%s is in %s already"), a->it[i].name, a->it[into].name);
             continue;
         }
         if (rename(from, to) < 0) {
@@ -1238,7 +1239,7 @@ static void move_into(struct app *a, int into)
     if (err[0])
         say(a, "%s", err);
     else if (done)
-        say(a, "Moved %d item%s into the folder", done, done == 1 ? "" : "s");
+        say(a, trn("Moved %d item into the folder", "Moved %d items into the folder", done), done);
 }
 
 static void arrange_all(struct app *a)
@@ -1273,7 +1274,7 @@ static void drop_icons(struct app *a)
         int nx = a->it[i].cx + dx, ny = a->it[i].cy + dy;
         int o = cell_in(a, nx, ny) ? item_at_cell(a, nx, ny, i) : -2;
         if (o == -2 || (o >= 0 && !a->it[o].sel)) {
-            say(a, "There is something in the way");
+            say(a, tr("There is something in the way"));
             return;
         }
     }
@@ -1345,12 +1346,12 @@ static void menu_show(struct app *a, enum menu_what what, int item)
     if (what == M_ITEM) {
         int n = count_sel(a);
         char entries[256];
-        snprintf(entries, sizeof(entries), "Open\n%s\nShow in the file manager\n%s", n > 1 ? "~Rename..." : "Rename...",
-                 n > 1 ? "Move the items to the trash" : "Move to the trash");
+        snprintf(entries, sizeof(entries), tr("Open\n%s\nShow in the file manager\n%s"), n > 1 ? tr("~Rename...") : tr("Rename..."),
+                 n > 1 ? tr("Move the items to the trash") : tr("Move to the trash"));
         if (!wlwin_menu(&a->win, entries))
             a->menu = M_NONE;
     } else {
-        if (!wlwin_menu(&a->win, "New folder\nNew text file\nSelect all\nArrange the icons\nOpen the Desktop folder\nChange the wallpaper...\nStart Tom da Cat"))
+        if (!wlwin_menu(&a->win, tr("New folder\nNew text file\nSelect all\nArrange the icons\nOpen the Desktop folder\nChange the wallpaper...\nStart Tom da Cat")))
             a->menu = M_NONE;
     }
 }
@@ -1383,10 +1384,10 @@ static void menu_event(struct wlwin *w, int index)
     } else if (what == M_EMPTY) {
         char name[NAME_MAX + 1];
         if (index == 0) {
-            unique_name(a->dir, "New folder", "", name, sizeof(name));
+            unique_name(a->dir, tr("New folder"), "", name, sizeof(name));
             prompt_open(a, P_NEWDIR, name);
         } else if (index == 1) {
-            unique_name(a->dir, "New file", ".txt", name, sizeof(name));
+            unique_name(a->dir, tr("New file"), ".txt", name, sizeof(name));
             prompt_open(a, P_NEWFILE, name);
         } else if (index == 2) {
             for (int i = 0; i < a->n; i++)
@@ -1693,9 +1694,9 @@ static void copy_name(const char *dir, const char *base, char *out, size_t n)
     for (int k = 1; k < 1000; k++) {
         char tag[24], path[PATH_MAX * 2];
         if (k == 1)
-            snprintf(tag, sizeof(tag), " (copy)");
+            snprintf(tag, sizeof(tag), "%s", tr(" (copy)"));
         else
-            snprintf(tag, sizeof(tag), " (copy %d)", k);
+            snprintf(tag, sizeof(tag), tr(" (copy %d)"), k);
         snprintf(out, n, "%.*s%s%s", stem, base, tag, base + stem);
         struct stat st;
         snprintf(path, sizeof(path), "%s/%s", dir, out);
@@ -1725,7 +1726,7 @@ static void clip_take(struct app *a, bool cut)
     }
     g_cut = cut;
     wlclip_copy(&a->clip, text);                                /* (other programs can paste the paths as text) */
-    say(a, "%s %d item%s", cut ? "Cut" : "Copied", g_nclip, g_nclip == 1 ? "" : "s");
+    say(a, cut ? trn("Cut %d item", "Cut %d items", g_nclip) : trn("Copied %d item", "Copied %d items", g_nclip), g_nclip);
 }
 
 /* Puts `n` paths into `target`: cp (a copy next to the original gets "(copy)" in its name) or mv, in the background. */
@@ -1755,7 +1756,7 @@ static void paste_paths(struct app *a, char **paths, int n, const char *target, 
         done++;
     }
     if (done)
-        say(a, "%s %d item%s", move ? "Moving" : "Copying", done, done == 1 ? "" : "s");
+        say(a, move ? trn("Moving %d item", "Moving %d items", done) : trn("Copying %d item", "Copying %d items", done), done);
 }
 
 /* Ctrl+V: into the folder icon that is the only thing chosen, else onto the desktop. What is pasted is what Ctrl+C / Ctrl+X took, else the files another program
@@ -1830,7 +1831,7 @@ static bool drag_start(struct app *a)
         n++;
     }
     if (n > 1)
-        snprintf(label, sizeof(label), "%d items", n);
+        snprintf(label, sizeof(label), trn("%d item", "%d items", n), n);
     const struct item *first = NULL;                    /* the first chosen icon is the picture in the hand */
     for (int i = 0; i < a->n && !first; i++)
         if (a->it[i].sel && a->it[i].img && a->it[i].img_p > 0)
@@ -1873,7 +1874,7 @@ static void on_drop(struct wlclip *c, char **paths, int n, double x, double y, v
         return;
     }
     if (a->prompt != P_NONE) {
-        say(a, "Finish the question first, then drop the files");
+        say(a, tr("Finish the question first, then drop the files"));
         return;
     }
     char target[PATH_MAX];

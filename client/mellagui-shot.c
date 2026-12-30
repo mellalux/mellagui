@@ -44,6 +44,7 @@
 #include "wlc.h"
 #include "uikit.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MAX_OUTPUTS 8
 #define MAX_ANN 256
@@ -60,7 +61,7 @@ struct canvas {
 };
 
 enum tool { T_SELECT, T_PEN, T_ARROW, T_BOX, T_MARK, T_TEXT, T_COUNT };
-static const char *const TOOL_NAMES[T_COUNT] = { "Select", "Pen", "Arrow", "Box", "Mark", "Text" };
+static const char *const TOOL_NAMES[T_COUNT] = { N_("Select"), N_("Pen"), N_("Arrow"), N_("Box"), N_("Mark"), N_("Text") };
 
 static const uint32_t PALETTE[6] = { 0xe53935, 0xfdd835, 0x43a047, 0x1e88e5, 0xffffff, 0x111111 };
 
@@ -490,7 +491,7 @@ static bool save_png(const char *dir, const uint8_t *png, size_t len, char *path
 static void notify(struct app *a, const char *title, const char *body)
 {
     char msg[400];
-    snprintf(msg, sizeof(msg), "Screenshot\x1f%s\t%s\t6000", title, body);
+    snprintf(msg, sizeof(msg), tr("Screenshot\x1f%s\t%s\t6000"), title, body);
     send_set(a, "notify", msg);
 }
 
@@ -534,14 +535,14 @@ static bool finish(struct app *a, bool copy_only)
     int w, h;
     uint32_t *px = crop(a, &w, &h);
     if (!px) {
-        snprintf(a->msg, sizeof(a->msg), "nothing to save");
+        snprintf(a->msg, sizeof(a->msg), tr("nothing to save"));
         return false;
     }
     size_t len = 0;
     uint8_t *png = lm_png_encode_xrgb(px, w, h, (size_t)w * 4, &len);
     free(px);
     if (!png) {
-        snprintf(a->msg, sizeof(a->msg), "PNG encoding failed");
+        snprintf(a->msg, sizeof(a->msg), tr("PNG encoding failed"));
         return false;
     }
     char path[640] = "", tmp[640] = "";
@@ -549,7 +550,7 @@ static bool finish(struct app *a, bool copy_only)
     if (!copy_only) {
         ok = save_png(a->dir, png, len, path, sizeof(path));
         if (!ok)
-            snprintf(a->msg, sizeof(a->msg), "cannot write into %s: %s", a->dir, strerror(errno));
+            snprintf(a->msg, sizeof(a->msg), tr("cannot write into %s: %s"), a->dir, strerror(errno));
     }
     const char *clip_path = path;
     if (copy_only) {
@@ -561,7 +562,7 @@ static bool finish(struct app *a, bool copy_only)
             close(fd);
         clip_path = tmp;
         if (!ok)
-            snprintf(a->msg, sizeof(a->msg), "cannot write the clipboard file");
+            snprintf(a->msg, sizeof(a->msg), tr("cannot write the clipboard file"));
     }
     free(png);
     if (!ok)
@@ -572,10 +573,10 @@ static bool finish(struct app *a, bool copy_only)
         unlink(tmp);
         char body[64];
         snprintf(body, sizeof(body), "%d x %d pixels", w, h);
-        notify(a, "Screenshot copied", body);
+        notify(a, tr("Screenshot copied"), body);
     } else {
         const char *slash = strrchr(path, '/');
-        notify(a, "Screenshot saved", slash ? slash + 1 : path);
+        notify(a, tr("Screenshot saved"), slash ? slash + 1 : path);
         printf("%s\n", path);
         if (a->edit_after)
             launch_paint(path);
@@ -603,7 +604,7 @@ static int bar_layout(const struct app *a, struct button *b)
     int n = 0, x = 0;
     for (int t = 0; t < T_COUNT; t++, n++) {
         b[n] = (struct button){ .kind = B_TOOL, .arg = t, .x = x, .on = a->tool == (enum tool)t };
-        snprintf(b[n].label, sizeof(b[n].label), "%s", TOOL_NAMES[t]);
+        snprintf(b[n].label, sizeof(b[n].label), "%s", tr(TOOL_NAMES[t]));
         b[n].w = text_width(b[n].label, 1) + 14;
         x += b[n].w + 3;
     }
@@ -614,23 +615,23 @@ static int bar_layout(const struct app *a, struct button *b)
     }
     x += 6;
     b[n] = (struct button){ .kind = B_THICK, .x = x, .on = false };
-    snprintf(b[n].label, sizeof(b[n].label), "%s", a->thick > 3 ? "Thick" : "Thin");
-    b[n].w = text_width("Thick", 1) + 14;
+    snprintf(b[n].label, sizeof(b[n].label), "%s", a->thick > 3 ? tr("Thick") : tr("Thin"));
+    b[n].w = text_width(tr("Thick"), 1) + 14;
     x += b[n++].w + 9;
     b[n] = (struct button){ .kind = B_UNDO, .x = x };
-    snprintf(b[n].label, sizeof(b[n].label), "Undo");
+    snprintf(b[n].label, sizeof(b[n].label), tr("Undo"));
     b[n].w = text_width(b[n].label, 1) + 14;
     x += b[n++].w + 9;
     b[n] = (struct button){ .kind = B_COPY, .x = x };
-    snprintf(b[n].label, sizeof(b[n].label), "Copy");
+    snprintf(b[n].label, sizeof(b[n].label), tr("Copy"));
     b[n].w = text_width(b[n].label, 1) + 14;
     x += b[n++].w + 3;
     b[n] = (struct button){ .kind = B_PAINT, .x = x };
-    snprintf(b[n].label, sizeof(b[n].label), "Paint");
+    snprintf(b[n].label, sizeof(b[n].label), tr("Paint"));
     b[n].w = text_width(b[n].label, 1) + 14;
     x += b[n++].w + 3;
     b[n] = (struct button){ .kind = B_SAVE, .x = x, .on = true };
-    snprintf(b[n].label, sizeof(b[n].label), "Save");
+    snprintf(b[n].label, sizeof(b[n].label), tr("Save"));
     b[n].w = text_width(b[n].label, 1) + 14;
     x += b[n++].w + 3;
     b[n] = (struct button){ .kind = B_CLOSE, .x = x };
@@ -716,7 +717,7 @@ static void paint(struct wlwin *w)
         }
     }
     if (!show) {
-        const char *hint = "Drag to choose an area   Enter: the whole screen   Esc: cancel";
+        const char *hint = tr("Drag to choose an area   Enter: the whole screen   Esc: cancel");
         int tw = text_width(hint, 1) + 24, tx = (w->bw - tw) / 2;
         wlwin_fill(w, tx, 40, tw, 30, lm_theme.background);
         wlwin_text(w, tx + 12, 47, hint, 1, lm_theme.text, 0);
@@ -994,7 +995,7 @@ static void default_dir(char *out, size_t n)
     if (d && *d)
         snprintf(out, n, "%s", d);
     else if (home && *home)
-        snprintf(out, n, "%s/Pictures", home);
+        snprintf(out, n, tr("%s/Pictures"), home);
     else
         snprintf(out, n, ".");
 }
@@ -1131,10 +1132,11 @@ int main(int argc, char **argv)
         return rc;
     }
     a.win.want_fullscreen = true;
-    if (wlwin_open(&a.win, "Screenshot", "mellagui.shot", o->w, o->h, 200, 120) < 0) {
+    if (wlwin_open(&a.win, N_("Screenshot"), "mellagui.shot", o->w, o->h, 200, 120) < 0) {
         wlwin_destroy(&a.win);
         return 1;
     }
+    a.win.title_key = N_("Screenshot");
     while (wlwin_step(&a.win, -1)) {
         if (a.done) {
             a.done = false;

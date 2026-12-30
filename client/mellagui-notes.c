@@ -21,6 +21,7 @@
 #include "util.h"
 #include "wlc.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MAX_ROWS 50
 #define PAD 14
@@ -69,7 +70,7 @@ static int chips(const struct app *a, struct box *b, char (*out)[32])
         for (int i = 0; i < a->nall; i++)
             n += !k || !strcmp(a->all[i].from, a->from[k - 1]);
         char t[32];
-        snprintf(t, sizeof(t), "%s %d", k ? a->from[k - 1] : "All", n);
+        snprintf(t, sizeof(t), "%s %d", k ? a->from[k - 1] : tr("All"), n);
         int w = lm_font_text_width(t) + 22;
         if (x + w > right && x > PAD)
             x = PAD, y += CHIP;
@@ -120,7 +121,7 @@ static void add_rows(struct app *a, const char *text)
         if (f4)
             *f4 = 0;
         struct row *r = &a->all[a->nall++];
-        snprintf(r->from, sizeof(r->from), "%s", f4 && f4[1] ? f4 + 1 : "System");
+        snprintf(r->from, sizeof(r->from), "%s", f4 && f4[1] ? f4 + 1 : tr("System"));
         r->id = atoi(line);
         snprintf(r->time, sizeof(r->time), "%s", f1 + 1);
         snprintf(r->title, sizeof(r->title), "%s", f2 + 1);
@@ -279,10 +280,10 @@ static void paint(struct wlwin *w)
     struct app *a = w->data;
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
     char head[64];
-    snprintf(head, sizeof(head), "Notifications (%d)", a->n);
+    snprintf(head, sizeof(head), tr("Notifications (%d)"), a->n);
     wlwin_text(w, PAD, 14, head, 1, lm_theme.accent, 0);
     if (a->dnd)
-        wlwin_text(w, w->bw - PAD - lm_font_text_width("Do not disturb: on") + LM_FONT_W, 14, "Do not disturb: on", 1, lm_theme.warn, 0);
+        wlwin_text(w, w->bw - PAD - lm_font_text_width(tr("Do not disturb: on")) + LM_FONT_W, 14, tr("Do not disturb: on"), 1, lm_theme.warn, 0);
     wlwin_fill(w, PAD, HEAD - 8, w->bw - 2 * PAD, 1, lm_theme.border);
     struct box cb[MAX_ROWS + 1];
     char cl[MAX_ROWS + 1][32];
@@ -295,7 +296,7 @@ static void paint(struct wlwin *w)
     clamp(a);
     int vis = rows_visible(a);
     if (a->n == 0)
-        wlwin_text(w, PAD, ly + 12, "Nothing here yet.", 1, lm_theme.text_dim, 0);
+        wlwin_text(w, PAD, ly + 12, tr("Nothing here yet."), 1, lm_theme.text_dim, 0);
     for (int r = 0; r < vis && a->top + r < a->n; r++) {
         const struct row *row = &a->rows[a->top + r];
         int y = ly + r * ROW;
@@ -313,11 +314,11 @@ static void paint(struct wlwin *w)
         wrap_text(w, PAD, dy + 8, w->bw - 2 * PAD, a->rows[a->sel].body, 3, lm_theme.text_soft);
     struct box b = btn_dnd(a);
     wlwin_drop(w, b.x, b.y, b.w, b.h, lm_button_radius(b.h / 2), lm_theme.button);
-    wlwin_text(w, b.x + 8, b.y + 6, a->dnd ? "Do not disturb: turn off" : "Do not disturb: turn on", 1, lm_theme.text, b.w - 12);
+    wlwin_text(w, b.x + 8, b.y + 6, a->dnd ? tr("Do not disturb: turn off") : tr("Do not disturb: turn on"), 1, lm_theme.text, b.w - 12);
     b = btn_clear(a);
     wlwin_drop(w, b.x, b.y, b.w, b.h, lm_button_radius(b.h / 2), lm_theme.button);
     char clear[32];
-    snprintf(clear, sizeof(clear), "Clear %s", a->only[0] ? a->only : "all");
+    snprintf(clear, sizeof(clear), tr("Clear %s"), a->only[0] ? a->only : tr("all"));
     wlwin_text(w, b.x + 8, b.y + 6, clear, 1, lm_theme.text, b.w - 12);
 }
 
@@ -439,8 +440,9 @@ int main(int argc, char **argv)
         wlwin_destroy(&a.win);
         return 1;
     }
-    if (wlwin_open(&a.win, "Notifications", "mellagui.notes", 520, 480, 380, 300) < 0)
+    if (wlwin_open(&a.win, N_("Notifications"), "mellagui.notes", 520, 480, 380, 300) < 0)
         return 1;
+    a.win.title_key = N_("Notifications");
     if (wlc_roundtrip(a.win.c) < 0) {
         wlwin_destroy(&a.win);
         return 1;

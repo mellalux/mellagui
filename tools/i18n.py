@@ -16,7 +16,7 @@ import sys
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 # The sources that are translated. A program is added here when its texts have been marked.
-SCOPE = ['src/*.c', 'client/mellagui-calc.c', 'client/convert.c', 'client/wlwin.c', 'client/wltext.c', 'client/wlclip.c']
+SCOPE = ['src/*.c', 'client/mellagui-calc.c', 'client/convert.c', 'client/wlwin.c', 'client/wltext.c', 'client/wlclip.c'] + ['client/mellagui-settings.c', 'client/settingshelp.c', 'client/aiconf.c', 'client/printers.c', 'client/mellagui-quick.c', 'client/eq.c', 'client/eqspec.c', 'client/mellagui-calendar.c', 'client/events.c', 'client/mellagui-notify.c', 'client/mellagui-notes.c', 'client/mellagui-status.c', 'client/drives.c', 'client/btctl.c', 'client/mellagui-run.c', 'client/mellagui-desktop.c', 'client/ficons.c', 'client/fthumbs.c', 'client/mellagui-gadget.c', 'client/deskcard.c', 'client/weather.c', 'client/spotprice.c', 'client/stocks.c', 'client/mellagui-gadgets.c', 'client/mellagui-keys.c', 'client/mellagui-timer.c', 'client/mellagui-shot.c', 'client/wlarea.h', 'client/wlcard.h', 'client/wlclip.h', 'client/wlconvert.h', 'client/wlhelp.h', 'client/wlpicker.h', 'client/wlpop.h', 'client/wlrail.h', 'client/wlsbar.h', 'client/wltabs.h', 'client/wltext.h', 'client/wltrash.h', 'client/wlwatch.h', 'client/wlwin.h']
 # Whole files with nothing for the screen: protocol tables, readers of file formats, the headless test backend.
 NOT_GUI = {'src/protocol.c', 'src/backend_headless.c', 'src/font.c', 'src/gl.c', 'src/logind.c', 'src/dmabuf.c', 'src/edid.c', 'src/wlc.c',
            'src/jpeg.c', 'src/ttf.c', 'src/mp4.c', 'src/mp4read.c', 'src/h264dec.c', 'src/h264enc.c'}
@@ -118,7 +118,7 @@ def unescape(s):
 
 
 def conversions(s):
-    return [m.group(1) + m.group(2) for m in re.finditer(r'%(?!%)[-+ #0-9.\']*(\*?(?:hh|h|ll|l|z)?)([a-zA-Z])', s.replace('%%', ''))]
+    return [m.group(1) + m.group(2) for m in re.finditer(r'%(?![% ]|[.,)](?:\s|$))[-+ #0-9.\']*(\*?(?:hh|h|ll|l|z)?)([a-zA-Z])', s.replace('%%', ''))]
 
 
 def read_lang(path):

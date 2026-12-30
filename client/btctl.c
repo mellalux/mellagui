@@ -16,6 +16,7 @@
 
 #include "util.h"
 #include "loop.h"
+#include "../src/lang.h"
 
 static void copy(char *dst, size_t n, const char *src)
 {
@@ -130,18 +131,18 @@ const char *bt_explain(const char *text)
         return NULL;
     if (strstr(text, "profile-unavailable") || strstr(text, "Protocol not available"))
         return bt_audio_plugin_missing()
-                   ? "No Bluetooth audio support in the sound system: sudo apt install libspa-0.2-bluetooth, then restart PipeWire"
-                   : "The device offers nothing this computer can use (no audio profile): restart PipeWire / WirePlumber and try again";
+                   ? tr("No Bluetooth audio support in the sound system: sudo apt install libspa-0.2-bluetooth, then restart PipeWire")
+                   : tr("The device offers nothing this computer can use (no audio profile): restart PipeWire / WirePlumber and try again");
     if (strstr(text, "AuthenticationFailed") || strstr(text, "AuthenticationRejected") || strstr(text, "AuthenticationCanceled"))
-        return "Pairing was refused: wrong code, or the device left pairing mode";
+        return tr("Pairing was refused: wrong code, or the device left pairing mode");
     if (strstr(text, "Page Timeout") || strstr(text, "host-is-down") || strstr(text, "ConnectionAttemptFailed") || strstr(text, "page-timeout"))
-        return "The device did not answer: switch it on, bring it closer or put it in pairing mode";
+        return tr("The device did not answer: switch it on, bring it closer or put it in pairing mode");
     if (strstr(text, "AlreadyExists"))
-        return "Already paired: use Connect";
+        return tr("Already paired: use Connect");
     if (strstr(text, "InProgress"))
-        return "Busy with another step: wait a moment";
+        return tr("Busy with another step: wait a moment");
     if (strstr(text, "Blocked") || strstr(text, "blocked"))
-        return "The radio is blocked: rfkill unblock bluetooth";
+        return tr("The radio is blocked: rfkill unblock bluetooth");
     return NULL;
 }
 
@@ -262,14 +263,14 @@ void read_bt(struct btinfo *bi)
     if (btctl(text, sizeof(text), 3000, "show", NULL) != 0 || !strstr(text, "Controller"))
         return;
     bi->have = true;
-    bi->powered = bt_yes(text, "Powered");
+    bi->powered = bt_yes(text, tr("Powered"));
     if (!bi->powered)
         return;
     struct btdev all[MAX_BT];
     int n = btctl(text, sizeof(text), 3000, "devices", NULL) == 0 ? parse_bt_devices(text, all, MAX_BT) : 0;
     struct btdev paired[MAX_BT];
     int np = 0;
-    if (btctl(text, sizeof(text), 3000, "devices", "Paired", NULL) == 0)                  /* bluez 5.65 and newer (5.72 checked) */
+    if (btctl(text, sizeof(text), 3000, "devices", tr("Paired"), NULL) == 0)                  /* bluez 5.65 and newer (5.72 checked) */
         np = parse_bt_devices(text, paired, MAX_BT);
     if (np == 0 && btctl(text, sizeof(text), 3000, "paired-devices", NULL) == 0)          /* older: removed in newer versions, where it fails */
         np = parse_bt_devices(text, paired, MAX_BT);
@@ -289,7 +290,7 @@ void read_bt(struct btinfo *bi)
         if (!all[i].paired || infos++ >= 12)
             continue;
         if (btctl(text, sizeof(text), 3000, "info", all[i].mac, NULL) == 0) {
-            all[i].connected = bt_yes(text, "Connected");
+            all[i].connected = bt_yes(text, tr("Connected"));
             all[i].battery = all[i].connected ? bt_battery(text) : -1;
         }
     }

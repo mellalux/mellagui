@@ -19,6 +19,7 @@
 #include "eq.h"
 #include "util.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 const int eq_freq[EQ_BANDS] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000 };
 
@@ -28,23 +29,23 @@ const int eq_freq[EQ_BANDS] = { 31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 1
 #define NODE_NAME "mellagui_eq"
 
 static const struct { const char *name; double g[EQ_BANDS]; } builtin[] = {
-    { "Flat",             {  0,  0,  0,  0,  0,  0,  0,  0,  0,  0 } },
-    { "Bass boost",       {  6,  5,  4,  2,  1,  0,  0,  0,  0,  0 } },
-    { "Bass reducer",     { -6, -5, -4, -2, -1,  0,  0,  0,  0,  0 } },
-    { "Treble boost",     {  0,  0,  0,  0,  0,  1,  2,  4,  5,  6 } },
-    { "Treble reducer",   {  0,  0,  0,  0,  0, -1, -2, -4, -5, -6 } },
-    { "Vocal",            { -3, -3, -2,  1,  4,  4,  3,  1,  0, -1 } },
-    { "Spoken word",      { -4, -3, -1,  1,  3,  4,  4,  3,  1, -1 } },
-    { "Rock",             {  5,  4,  3,  1, -1, -1,  1,  3,  4,  5 } },
-    { "Pop",              { -1,  1,  3,  4,  3,  0, -1, -1,  1,  2 } },
-    { "Jazz",             {  3,  2,  1,  2, -2, -2,  0,  1,  2,  3 } },
-    { "Classical",        {  4,  3,  2,  2, -1, -1,  0,  2,  3,  4 } },
-    { "Electronic",       {  5,  4,  1,  0, -2,  2,  1,  1,  4,  5 } },
-    { "Hip-hop",          {  5,  4,  1,  3, -1, -1,  1, -1,  2,  3 } },
-    { "Dance",            {  6,  5,  3,  0,  1,  3,  4,  3,  1,  0 } },
-    { "Loudness",         {  5,  3,  0,  0, -1,  0,  0, -1,  3,  5 } },
-    { "Small speakers",   {  3,  4,  4,  3,  2,  0, -1, -1,  0,  0 } },
-    { "Headphones",       {  2,  3,  2,  1,  0, -1,  0,  2,  3,  2 } },
+    { N_("Flat"),             {  0,  0,  0,  0,  0,  0,  0,  0,  0,  0 } },
+    { N_("Bass boost"),       {  6,  5,  4,  2,  1,  0,  0,  0,  0,  0 } },
+    { N_("Bass reducer"),     { -6, -5, -4, -2, -1,  0,  0,  0,  0,  0 } },
+    { N_("Treble boost"),     {  0,  0,  0,  0,  0,  1,  2,  4,  5,  6 } },
+    { N_("Treble reducer"),   {  0,  0,  0,  0,  0, -1, -2, -4, -5, -6 } },
+    { N_("Vocal"),            { -3, -3, -2,  1,  4,  4,  3,  1,  0, -1 } },
+    { N_("Spoken word"),      { -4, -3, -1,  1,  3,  4,  4,  3,  1, -1 } },
+    { N_("Rock"),             {  5,  4,  3,  1, -1, -1,  1,  3,  4,  5 } },
+    { N_("Pop"),              { -1,  1,  3,  4,  3,  0, -1, -1,  1,  2 } },
+    { N_("Jazz"),             {  3,  2,  1,  2, -2, -2,  0,  1,  2,  3 } },
+    { N_("Classical"),        {  4,  3,  2,  2, -1, -1,  0,  2,  3,  4 } },
+    { N_("Electronic"),       {  5,  4,  1,  0, -2,  2,  1,  1,  4,  5 } },
+    { N_("Hip-hop"),          {  5,  4,  1,  3, -1, -1,  1, -1,  2,  3 } },
+    { N_("Dance"),            {  6,  5,  3,  0,  1,  3,  4,  3,  1,  0 } },
+    { N_("Loudness"),         {  5,  3,  0,  0, -1,  0,  0, -1,  3,  5 } },
+    { N_("Small speakers"),   {  3,  4,  4,  3,  2,  0, -1, -1,  0,  0 } },
+    { N_("Headphones"),       {  2,  3,  2,  1,  0, -1,  0,  2,  3,  2 } },
 };
 #define NBUILTIN ((int)(sizeof(builtin) / sizeof(builtin[0])))
 
@@ -282,12 +283,12 @@ bool eq_user_save(const char *name, const double gain[EQ_BANDS], double preamp, 
     char nm[EQ_NAME];
     clean_name(name ? name : "", nm, sizeof(nm));
     if (!nm[0]) {
-        snprintf(err, errsz, "Give the preset a name");
+        snprintf(err, errsz, tr("Give the preset a name"));
         return false;
     }
     for (int i = 0; i < NBUILTIN; i++)
         if (!strcasecmp(builtin[i].name, nm)) {
-            snprintf(err, errsz, "%s is a built-in preset: choose another name", builtin[i].name);
+            snprintf(err, errsz, tr("%s is a built-in preset: choose another name"), builtin[i].name);
             return false;
         }
     char names[EQ_USER_MAX][EQ_NAME];
@@ -296,7 +297,7 @@ bool eq_user_save(const char *name, const double gain[EQ_BANDS], double preamp, 
     for (int i = 0; i < have; i++)
         known |= !strcasecmp(names[i], nm);
     if (!known && have >= EQ_USER_MAX) {
-        snprintf(err, errsz, "There are %d presets already: delete one first", EQ_USER_MAX);
+        snprintf(err, errsz, tr("There are %d presets already: delete one first"), EQ_USER_MAX);
         return false;
     }
     char d[PATH_MAX - 128], path[PATH_MAX], tmp[PATH_MAX + 8];
@@ -306,7 +307,7 @@ bool eq_user_save(const char *name, const double gain[EQ_BANDS], double preamp, 
     snprintf(tmp, sizeof(tmp), "%s.new", path);
     FILE *f = fopen(tmp, "w");
     if (!f) {
-        snprintf(err, errsz, "Cannot write %s", path);
+        snprintf(err, errsz, tr("Cannot write %s"), path);
         return false;
     }
     fprintf(f, "preamp = %.2f\ngains =", preamp);
@@ -315,7 +316,7 @@ bool eq_user_save(const char *name, const double gain[EQ_BANDS], double preamp, 
     fprintf(f, "\n");
     if (fclose(f) != 0 || rename(tmp, path) != 0) {
         unlink(tmp);
-        snprintf(err, errsz, "Cannot write %s", path);
+        snprintf(err, errsz, tr("Cannot write %s"), path);
         return false;
     }
     if (clean)
@@ -465,11 +466,11 @@ bool eq_engine_available(char *why, size_t n)
 {
     char p[PATH_MAX];
     if (!find_exec(prog_name("MELLAGUI_PIPEWIRE", "pipewire"), p, sizeof(p))) {
-        snprintf(why, n, "The equalizer needs PipeWire (pipewire is not installed)");
+        snprintf(why, n, tr("The equalizer needs PipeWire (pipewire is not installed)"));
         return false;
     }
     if (!find_exec(prog_name("MELLAGUI_PWCLI", "pw-cli"), p, sizeof(p))) {
-        snprintf(why, n, "The equalizer needs pw-cli (it comes with PipeWire)");
+        snprintf(why, n, tr("The equalizer needs pw-cli (it comes with PipeWire)"));
         return false;
     }
     return true;
@@ -708,12 +709,12 @@ bool eq_engine_start(const struct eq *e, char *err, size_t errsz)
     runtime_file("mellagui-eq.pid", pidp, sizeof(pidp));
     find_exec(prog_name("MELLAGUI_PIPEWIRE", "pipewire"), prog, sizeof(prog));
     if (!eq_conf_write(e, conf)) {
-        snprintf(err, errsz, "Cannot write %s", conf);
+        snprintf(err, errsz, tr("Cannot write %s"), conf);
         return false;
     }
     pid_t pid = fork();
     if (pid < 0) {
-        snprintf(err, errsz, "Cannot start the filter (fork failed)");
+        snprintf(err, errsz, tr("Cannot start the filter (fork failed)"));
         return false;
     }
     if (pid == 0) {
@@ -749,7 +750,7 @@ bool eq_engine_start(const struct eq *e, char *err, size_t errsz)
         if (waitpid(pid, &st, WNOHANG) == pid) {
             g_engine_child = 0;
             unlink(pidp);
-            snprintf(err, errsz, "The filter could not start (see %s)", logp);
+            snprintf(err, errsz, tr("The filter could not start (see %s)"), logp);
             return false;
         }
     }

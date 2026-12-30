@@ -752,6 +752,8 @@ static void menu_event(struct wlc *c, uint32_t id, uint32_t op, const union lm_a
         w->ops->held(w, args[0].i != 0, args[1].i, args[2].i);
     if (op == LM_MELLAGUI_MENU_V1_EVT_LOOK) {
         wlwin_reload_look(args[0].u);
+        if (w->title_key && w->toplevel)
+            WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = tr(w->title_key) });
         if (w->ops->look)
             w->ops->look(w);
         w->redraw = true;
@@ -968,7 +970,7 @@ int wlwin_open(struct wlwin *w, const char *title, const char *app_id, int def_w
     WLC_SEND(w->c, w->wm_base, LM_XDG_WM_BASE_REQ_GET_XDG_SURFACE, { .n = w->xsurface }, { .o = w->surface });
     w->toplevel = wlc_alloc(w->c, &lm_xdg_toplevel_interface, toplevel_event, w);
     WLC_SEND(w->c, w->xsurface, LM_XDG_SURFACE_REQ_GET_TOPLEVEL, { .n = w->toplevel });
-    WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = title });
+    WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_TITLE, { .s = tr(title) });
     WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_APP_ID, { .s = app_id });
     if (w->want_fullscreen)
         WLC_SEND(w->c, w->toplevel, LM_XDG_TOPLEVEL_REQ_SET_FULLSCREEN, { .o = 0 });

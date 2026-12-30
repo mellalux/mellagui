@@ -16,6 +16,7 @@
 
 #include "json.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define ST_UA "Mozilla/5.0 (X11; Linux x86_64) MellaGUI-stocks/1.0"
 
@@ -1214,11 +1215,11 @@ bool st_alert_take(struct stocks *s, time_t now, int *pi, int *pkind, char *titl
             st_price_text(s, it->sym, level, lv, sizeof(lv));
             if (k == ST_MOVE) {
                 snprintf(title, tn, "%s %+.2f%% today", it->sym, chg);
-                snprintf(body, bn, "%s is at %s%s%s, %s %.2f%% since the last close (your alert: a move of %.10g%%).", st_name(s, it->sym), price,
+                snprintf(body, bn, tr("%s is at %s%s%s, %s %.2f%% since the last close (your alert: a move of %.10g%%)."), st_name(s, it->sym), price,
                          cur[0] ? " " : "", cur, chg >= 0 ? "up" : "down", fabs(chg), level);
             } else {
                 snprintf(title, tn, "%s at %s%s%s", it->sym, price, cur[0] ? " " : "", cur);
-                snprintf(body, bn, "%s is %s your alert price %s.", st_name(s, it->sym), k == ST_ABOVE ? "at or above" : "at or below", lv);
+                snprintf(body, bn, tr("%s is %s your alert price %s."), st_name(s, it->sym), k == ST_ABOVE ? tr("at or above") : tr("at or below"), lv);
             }
             *pi = i;
             *pkind = k;

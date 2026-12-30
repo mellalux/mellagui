@@ -19,6 +19,7 @@
 #include "theme.h"
 #include "wlsbar.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define TILE_W 116
 #define TILE_H 104
@@ -34,17 +35,17 @@ static const struct item {
     int icon;
     const char *name, *about, *key, *size;
 } ITEMS[] = {
-    { SETTING, LM_DOCKICON_NOTE, "Clipboard", "Keeps the last things you copied. Click an old one to have it back on the clipboard, so copying something new loses nothing.", "gadget", NULL },
-    { SETTING, LM_DOCKICON_SPEAKER, "Mixer", "Turn the sound up or down for each output and program without opening Settings, for example quieter music during a video call.", "mixer", NULL },
-    { SETTING, LM_DOCKICON_MONITOR, "System", "Shows how busy the processor, memory and network are. Handy when the computer feels slow or the fan gets loud.", "sysinfo", NULL },
-    { SETTING, LM_DOCKICON_HOME, "Smart home", "Switch your lamps, plugs and other smart devices straight from the desktop, without reaching for the phone.", "smart", NULL },
-    { CARD, LM_DOCKICON_WEATHER, "Weather", "The weather of your place at a glance: the temperature now and whether to take an umbrella.", "weather", "270x190" },
-    { CARD, LM_DOCKICON_MUSIC, "Music", "What is playing, with play, pause and skip at hand while you work in other windows.", "music", "300x128" },
-    { CARD, LM_DOCKICON_BOLT, "Electricity", "The price of electricity hour by hour, so you can wash or charge when it is cheap.", "price", "300x170" },
-    { CARD, LM_DOCKICON_STOCKS, "Stocks", "Keeps an eye on your shares and funds: today's price and how much it changed.", "stocks", "300x230" },
-    { CARD, LM_DOCKICON_EQUALIZER, "Equalizer", "Shapes the sound of the whole computer, more bass or clearer speech, with ready presets.", "equalizer", "300x150" },
-    { CARD, LM_DOCKICON_MAIL, "Mail", "Tells you about unread mail without the mail program being open.", "mail", "300x240" },
-    { CARD, LM_DOCKICON_EYE, "Eyes", "Shows what the eye tracker sees and how well you sit in front of it. Its gaze bubble follows where you look.", "eyes", "340x270" },
+    { SETTING, LM_DOCKICON_NOTE, N_("Clipboard"), N_("Keeps the last things you copied. Click an old one to have it back on the clipboard, so copying something new loses nothing."), "gadget", NULL },
+    { SETTING, LM_DOCKICON_SPEAKER, N_("Mixer"), N_("Turn the sound up or down for each output and program without opening Settings, for example quieter music during a video call."), "mixer", NULL },
+    { SETTING, LM_DOCKICON_MONITOR, N_("System"), N_("Shows how busy the processor, memory and network are. Handy when the computer feels slow or the fan gets loud."), "sysinfo", NULL },
+    { SETTING, LM_DOCKICON_HOME, N_("Smart home"), N_("Switch your lamps, plugs and other smart devices straight from the desktop, without reaching for the phone."), "smart", NULL },
+    { CARD, LM_DOCKICON_WEATHER, N_("Weather"), N_("The weather of your place at a glance: the temperature now and whether to take an umbrella."), "weather", "270x190" },
+    { CARD, LM_DOCKICON_MUSIC, N_("Music"), N_("What is playing, with play, pause and skip at hand while you work in other windows."), "music", "300x128" },
+    { CARD, LM_DOCKICON_BOLT, N_("Electricity"), N_("The price of electricity hour by hour, so you can wash or charge when it is cheap."), "price", "300x170" },
+    { CARD, LM_DOCKICON_STOCKS, N_("Stocks"), N_("Keeps an eye on your shares and funds: today's price and how much it changed."), "stocks", "300x230" },
+    { CARD, LM_DOCKICON_EQUALIZER, N_("Equalizer"), N_("Shapes the sound of the whole computer, more bass or clearer speech, with ready presets."), "equalizer", "300x150" },
+    { CARD, LM_DOCKICON_MAIL, N_("Mail"), N_("Tells you about unread mail without the mail program being open."), "mail", "300x240" },
+    { CARD, LM_DOCKICON_EYE, N_("Eyes"), N_("Shows what the eye tracker sees and how well you sit in front of it. Its gaze bubble follows where you look."), "eyes", "340x270" },
 };
 #define N ((int)(sizeof(ITEMS) / sizeof(ITEMS[0])))
 
@@ -170,7 +171,7 @@ static int wrap(struct wlwin *w, int x, int y, const char *s, int width, uint32_
 /* The tooltip of the tile under the pointer: below it, above when there is no room there, inside the window. */
 static void paint_tip(struct wlwin *w, struct app *a, int x0, int cols)
 {
-    const char *about = ITEMS[a->hover].about, *act = a->on[a->hover] ? "Click to remove it" : "Click to show it";
+    const char *about = tr(ITEMS[a->hover].about), *act = a->on[a->hover] ? tr("Click to remove it") : tr("Click to show it");
     int tw = LM_MIN(TIP_W, w->bw - 8), inner = tw - 20;
     int h = (wrap(NULL, 0, 0, about, inner, 0) + 1) * (LM_FONT_H + 2) + 18;
     int tile_y = PAD + a->hover / cols * TILE_H - a->top;
@@ -216,7 +217,7 @@ static void paint(struct wlwin *w)
             for (int k = 0; k < 7; k++)
                 wlwin_fill(w, cx - 2 + k, cy + 2 - k, 2, 2, 0xffffff);
         }
-        centred(w, x + TILE_W / 2, y + TILE_H - 12 - LM_FONT_H, ITEMS[i].name, on ? lm_theme.text : lm_theme.text_dim, TILE_W - 14);
+        centred(w, x + TILE_W / 2, y + TILE_H - 12 - LM_FONT_H, tr(ITEMS[i].name), on ? lm_theme.text : lm_theme.text_dim, TILE_W - 14);
     }
     struct wlsbar s = bar(a);
     wlsbar_paint(w, &s, a->grab >= 0);
@@ -243,7 +244,7 @@ static void press(struct app *a, int i)
         WLC_SEND(a->win.c, a->settings, LM_MELLAGUI_SETTINGS_V1_REQ_SET, { .s = it->key }, { .s = a->on[i] ? "0" : "1" });
     } else if (it->how == CARD) {
         char comment[96];
-        snprintf(comment, sizeof(comment), "%s, on the desktop; written by mellagui-gadgets", it->name);
+        snprintf(comment, sizeof(comment), tr("%s, on the desktop; written by mellagui-gadgets"), it->name);
         a->on[i] = deskcard_toggle(it->key, it->size, comment) != 0;
         a->win.redraw = true;
     }
@@ -320,8 +321,9 @@ int main(void)
     if (wlwin_connect(&a.win, "mellagui-gadgets", &ops, &a) < 0)
         return 1;
     look(&a);
-    if (wlwin_open(&a.win, "Gadgets", "mellagui.gadgets", 4 * TILE_W + 2 * PAD, 3 * TILE_H + 2 * PAD, TILE_W + 2 * PAD, TILE_H + 2 * PAD) < 0)
+    if (wlwin_open(&a.win, N_("Gadgets"), "mellagui.gadgets", 4 * TILE_W + 2 * PAD, 3 * TILE_H + 2 * PAD, TILE_W + 2 * PAD, TILE_H + 2 * PAD) < 0)
         return 1;
+    a.win.title_key = N_("Gadgets");
     while (wlwin_step(&a.win, a.hover >= 0 && !a.tip && !a.quiet ? 50 : 700)) {
         look(&a);
         if (!a.tip && !a.quiet && a.px >= 0 && hit(&a) >= 0 && lm_mono_ms() - a.since >= TIP_MS)

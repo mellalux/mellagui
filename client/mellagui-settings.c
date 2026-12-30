@@ -183,23 +183,23 @@ static void mode_label(const char *mode, const char *note, char *out, size_t n)
 static const char *lock_status_text(const char *st, char *buf, size_t n)
 {
     if (!strcmp(st, "ok"))
-        return "Saved.";
+        return tr("Saved.");
     if (!strcmp(st, "wrong"))
-        return "The current password / PIN is wrong.";
+        return tr("The current password / PIN is wrong.");
     if (!strncmp(st, "wait:", 5)) {
-        snprintf(buf, n, "Too many wrong tries. Wait %s s.", st + 5);
+        snprintf(buf, n, tr("Too many wrong tries. Wait %s s."), st + 5);
         return buf;
     }
     if (!strcmp(st, "noface"))
-        return "Teach your face first.";
+        return tr("Teach your face first.");
     if (!strcmp(st, "notracker"))
-        return "The eye tracker is not connected.";
+        return tr("The eye tracker is not connected.");
     if (!strcmp(st, "weak"))
-        return "Password: 8 or more characters. PIN: 4 to 12 digits.";
+        return tr("Password: 8 or more characters. PIN: 4 to 12 digits.");
     if (!strcmp(st, "invalid"))
-        return "That combination is not possible.";
+        return tr("That combination is not possible.");
     if (!strcmp(st, "error"))
-        return "Could not save the lock (see the log).";
+        return tr("Could not save the lock (see the log).");
     return "";
 }
 
@@ -392,7 +392,7 @@ static int selftest(void)
 #define VALUE_MAX 3300          /* longest value (the lists of resolutions / sound outputs) */
 
 enum page { PAGE_INPUT, PAGE_ACCESS, PAGE_DESKTOP, PAGE_DISPLAY, PAGE_SOUND, PAGE_SECURITY, PAGE_SAVER, PAGE_CONFIG, PAGE_KEYS, PAGE_COLOURS, PAGE_DOCK, PAGE_CLOCK, PAGE_NIGHT, PAGE_AI, PAGE_PRINTERS, PAGE_USER, PAGE_WS, N_PAGES };
-static const char *const PAGE_NAMES[N_PAGES] = { "Input", "Accessibility", "Desktop", "Display", "Sound", "Security", "Screensaver", "Config", "Keys", "Themes", "Dock", "Clock", "Night", "Assistant", "Printers", "User", "Workspaces" };
+static const char *const PAGE_NAMES[N_PAGES] = { N_("Input"), N_("Accessibility"), N_("Desktop"), N_("Display"), N_("Sound"), N_("Security"), N_("Screensaver"), N_("Config"), N_("Keys"), N_("Themes"), N_("Dock"), N_("Clock"), N_("Night"), N_("Assistant"), N_("Printers"), N_("User"), N_("Workspaces") };
 
 #define NOTE_SIZE 0.8                                     /* fine print is 80 % of the normal size ... */
 #define NOTE_LINE_H 14                                  /* ... on lines 14 px apart */
@@ -537,8 +537,8 @@ struct app {
     int face_fd, face_len;              /* the User page: the pipe of a running `mellagui-face --learn` (-1 = none) */
     char face_out[120], face_msg[120];
     /* the help modal: open while help_title is set (the text may be built for a setting that has no table entry) */
-    char help_title[96];
-    char help_text[1200];
+    char help_title[200];
+    char help_text[3000];
     int help_scroll;                    /* first visible line when the text is longer than the card */
     /* the wallpaper picker (Browse...): the Open dialog every program has (wlpicker.h), a modal card over the panel */
     bool pick_open;
@@ -649,7 +649,7 @@ static struct widget *add_radio(struct app *a, int x, int y, int w, const char *
 
 static void build_keyboard(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Keyboard layouts");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Keyboard layouts"));
     y += ROW_H;
     struct idlist on;
     idlist_parse(&on, kv_get(a, "layouts"));
@@ -667,14 +667,14 @@ static void build_keyboard(struct app *a, int x, int y, int w)
             struct widget *fl = add(a, W_SWATCH, (struct rect){ x, y + (ROW_H - LM_FLAG_H) / 2, LM_FLAG_W, LM_FLAG_H }, "");
             snprintf(fl->arg, sizeof(fl->arg), "f%s", id);                       /* the country's flag, then the language and its short code */
             char nm[64];
-            if (strchr(lm_layout_name(i), '('))                                   /* "English (US)" has its code already */
-                snprintf(nm, sizeof(nm), "%s", lm_layout_name(i));
+            if (strchr(tr(lm_layout_name(i)), '('))                                   /* "English (US)" has its code already */
+                snprintf(nm, sizeof(nm), "%s", tr(lm_layout_name(i)));
             else
-                snprintf(nm, sizeof(nm), "%s (%c%c)", lm_layout_name(i), id[0] - 32 * (id[0] >= 'a'), id[1] - 32 * (id[1] >= 'a'));
+                snprintf(nm, sizeof(nm), "%s (%c%c)", tr(lm_layout_name(i)), id[0] - 32 * (id[0] >= 'a'), id[1] - 32 * (id[1] >= 'a'));
             struct widget *c = add_check(a, x + LM_FLAG_W + 8, y, LM_MIN(w - 150, 260) - LM_FLAG_W - 8, nm, "layout-enable", enabled);
             snprintf(c->arg, sizeof(c->arg), "%s", id);
             if (enabled) {
-                struct widget *r = add(a, W_RADIO, (struct rect){ x + w - 140, y, 90, ROW_H }, "active");
+                struct widget *r = add(a, W_RADIO, (struct rect){ x + w - 140, y, 90, ROW_H }, N_("active"));
                 snprintf(r->key, sizeof(r->key), "layout");
                 snprintf(r->arg, sizeof(r->arg), "%s", id);
                 r->on = !strcmp(active, id);
@@ -687,14 +687,14 @@ static void build_keyboard(struct app *a, int x, int y, int w)
             y += ROW_H;
         }
     }
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "The panel's button (Super+Space switches too):");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("The panel's button (Super+Space switches too):"));
     y += ROW_H;
     const char *style = kv_get(a, "layout-style");
     if (!*style)
         style = "letters";
     {
-        static const struct { const char *arg, *text; int w; } looks[] = { { "letters", "Letters", 100 }, { "button", "Button", 96 },
-            { "flag-code", "Flag+code", 122 }, { "flag", "Flag", 76 } };
+        static const struct { const char *arg, *text; int w; } looks[] = { { "letters", N_("Letters"), 100 }, { "button", N_("Button"), 96 },
+            { "flag-code", N_("Flag+code"), 122 }, { "flag", N_("Flag"), 76 } };
         int rx = x;
         for (int k = 0; k < 4; k++) {
             add_radio(a, rx, y, looks[k].w, looks[k].text, "layout-style", looks[k].arg, !strcmp(style, looks[k].arg));
@@ -704,8 +704,8 @@ static void build_keyboard(struct app *a, int x, int y, int w)
     y += ROW_H;
     if (!strcmp(style, "button")) {                                  /* only the white button has room for a text beside the flag */
         const char *lab = kv_get(a, "layout-label");
-        add(a, W_LABEL, (struct rect){ x, y, 90, ROW_H }, "Beside it:");
-        static const struct { const char *arg, *text; int w; } opts[] = { { "none", "Nothing", 96 }, { "code", "Code", 76 }, { "name", "Language", 122 } };
+        add(a, W_LABEL, (struct rect){ x, y, 90, ROW_H }, N_("Beside it:"));
+        static const struct { const char *arg, *text; int w; } opts[] = { { "none", N_("Nothing"), 96 }, { "code", N_("Code"), 76 }, { "name", N_("Language"), 122 } };
         int rx = x + 100;
         for (int k = 0; k < 3; k++) {
             struct widget *r = add_radio(a, rx, y, opts[k].w, opts[k].text, "layout-label", opts[k].arg, !strcmp(lab[0] ? lab : "none", opts[k].arg));
@@ -714,13 +714,13 @@ static void build_keyboard(struct app *a, int x, int y, int w)
         }
     }
     y += ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Typing");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Typing"));
     y += ROW_H;
-    add_slider(a, x, y, w, "Repeat delay", "repeat-delay", 150, 1000, 50, " ms");
+    add_slider(a, x, y, w, N_("Repeat delay"), "repeat-delay", 150, 1000, 50, " ms");
     y += ROW_H;
-    add_slider(a, x, y, w, "Repeat rate", "repeat-rate", 1, 60, 1, "/s");
+    add_slider(a, x, y, w, N_("Repeat rate"), "repeat-rate", 1, 60, 1, "/s");
     y += ROW_H + 8;
-    add(a, W_TEXT, (struct rect){ x, y, w, 48 }, "Try it:");
+    add(a, W_TEXT, (struct rect){ x, y, w, 48 }, N_("Try it:"));
 }
 
 
@@ -747,41 +747,41 @@ static struct widget *menu_button(struct app *a, int x, int y, int w, const char
 
 static void build_access_general(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Accessibility");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Accessibility"));
     y += ROW_H;
-    add_check(a, x, y, w, "Sticky keys", "sticky", kv_int(a, "sticky", 0) != 0);
+    add_check(a, x, y, w, N_("Sticky keys"), "sticky", kv_int(a, "sticky", 0) != 0);
     y += ROW_H - 4;
-    add(a, W_LABEL, (struct rect){ x + BOX + 10, y, w - BOX - 10, ROW_H - 4 }, "Tap a modifier to latch it; Shift x5 toggles.");
+    add(a, W_LABEL, (struct rect){ x + BOX + 10, y, w - BOX - 10, ROW_H - 4 }, N_("Tap a modifier to latch it; Shift x5 toggles."));
     y += ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "On-screen keyboard");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("On-screen keyboard"));
     y += ROW_H;
-    add_check(a, x, y, w, "Windows keep out of its way", "osk-avoid", kv_int(a, "osk-avoid", 1) != 0);
+    add_check(a, x, y, w, N_("Windows keep out of its way"), "osk-avoid", kv_int(a, "osk-avoid", 1) != 0);
     y += ROW_H - 4;
-    add(a, W_LABEL, (struct rect){ x + BOX + 10, y, w - BOX - 10, ROW_H - 4 }, "Super+K or the Kbd button in the panel shows it.");
+    add(a, W_LABEL, (struct rect){ x + BOX + 10, y, w - BOX - 10, ROW_H - 4 }, N_("Super+K or the Kbd button in the panel shows it."));
     y += ROW_H - 4;
     y += ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Screen magnifier");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Screen magnifier"));
     y += ROW_H;
-    add_check(a, x, y, w, "Magnify the screen round the pointer", "magnifier", kv_int(a, "magnifier", 0) != 0);
+    add_check(a, x, y, w, N_("Magnify the screen round the pointer"), "magnifier", kv_int(a, "magnifier", 0) != 0);
     y += ROW_H;
-    add_slider(a, x, y, w, "Zoom", "magnifier-zoom", 125, 800, 25, " %");
+    add_slider(a, x, y, w, N_("Zoom"), "magnifier-zoom", 125, 800, 25, " %");
     y += ROW_H;
-    add(a, W_LABEL, (struct rect){ x + BOX + 10, y, w - BOX - 10, ROW_H - 4 }, "Super + and Super - zoom in and out.");
+    add(a, W_LABEL, (struct rect){ x + BOX + 10, y, w - BOX - 10, ROW_H - 4 }, N_("Super + and Super - zoom in and out."));
 }
 
 static void build_access_eyes(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Eye tracker");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Eye tracker"));
     y += ROW_H;
-    add_slider(a, x, y, w, "Look to click", "osk-gaze-ms", 300, 3000, 100, " ms");
+    add_slider(a, x, y, w, N_("Look to click"), "osk-gaze-ms", 300, 3000, 100, " ms");
     y += ROW_H;
-    add_check(a, x, y, w, "Also click in program windows", "gaze-click", kv_int(a, "gaze-click", 1) != 0);
+    add_check(a, x, y, w, N_("Also click in program windows"), "gaze-click", kv_int(a, "gaze-click", 1) != 0);
     y += ROW_H - 4;
-    add_check(a, x, y, w, "Magnify before clicking", "gaze-zoom", kv_int(a, "gaze-zoom", 1) != 0);
+    add_check(a, x, y, w, N_("Magnify before clicking"), "gaze-zoom", kv_int(a, "gaze-zoom", 1) != 0);
     y += ROW_H - 4;
-    add_check(a, x, y, w, "Helper buttons at the right edge", "gaze-helper", kv_int(a, "gaze-helper", 1) != 0);
+    add_check(a, x, y, w, N_("Helper buttons at the right edge"), "gaze-helper", kv_int(a, "gaze-helper", 1) != 0);
     y += ROW_H + 8;
-    add(a, W_LABEL, (struct rect){ x + BOX + 10, y + ROW_H, w - BOX - 10, ROW_H - 4 }, "The gaze bubble is switched on on the Eyes card.");
+    add(a, W_LABEL, (struct rect){ x + BOX + 10, y + ROW_H, w - BOX - 10, ROW_H - 4 }, N_("The gaze bubble is switched on on the Eyes card."));
 }
 
 /* The helper buttons as the compositor gives them ("gaze-bar": side, then label and action of each). */
@@ -816,35 +816,35 @@ static void gaze_list_send(struct app *a, const struct gaze_list *l)
 }
 
 static const struct { const char *label, *act; } gaze_presets[] = {
-    { "Right click", "@right" }, { "Double click", "@double" }, { "Drag", "@drag" }, { "Copy", "@key Ctrl+C" },
-    { "Paste", "@key Ctrl+V" }, { "Undo", "@key Ctrl+Z" }, { "Enter", "@key Enter" }, { "Esc", "@key Esc" },
+    { N_("Right click"), "@right" }, { N_("Double click"), "@double" }, { N_("Drag"), "@drag" }, { N_("Copy"), "@key Ctrl+C" },
+    { N_("Paste"), "@key Ctrl+V" }, { N_("Undo"), "@key Ctrl+Z" }, { N_("Enter"), "@key Enter" }, { N_("Esc"), "@key Esc" },
 };
 
 static void build_access_buttons(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Gaze buttons");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Gaze buttons"));
     y += ROW_H;
     if (!*kv_get(a, "config-file")) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "MellaGUI was started without a configuration file.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("MellaGUI was started without a configuration file."));
         return;
     }
     struct gaze_list l;
     gaze_list_load(a, &l);
-    add(a, W_LABEL, (struct rect){ x, y, 120, ROW_H }, "Screen edge");
-    add_radio(a, x + 130, y, 100, "Left", "gaze-side", "left", !strcmp(l.side, "left"));
-    add_radio(a, x + 240, y, 100, "Right", "gaze-side", "right", strcmp(l.side, "left") != 0);
+    add(a, W_LABEL, (struct rect){ x, y, 120, ROW_H }, N_("Screen edge"));
+    add_radio(a, x + 130, y, 100, N_("Left"), "gaze-side", "left", !strcmp(l.side, "left"));
+    add_radio(a, x + 240, y, 100, N_("Right"), "gaze-side", "right", strcmp(l.side, "left") != 0);
     y += ROW_H - 4;
-    add_check(a, x, y, w, "Keep the buttons on the screen", "gaze-keep", kv_int(a, "gaze-keep", 0) != 0);
+    add_check(a, x, y, w, N_("Keep the buttons on the screen"), "gaze-keep", kv_int(a, "gaze-keep", 0) != 0);
     y += ROW_H + 2;
     for (int i = 0; i < l.n; i++) {
         int bx = x + w - 3 * 26;
         char what[240];
         const char *act = l.act[i];
         if (!strncmp(act, "@key ", 5))
-            snprintf(what, sizeof(what), "Key %s", act + 5);
+            snprintf(what, sizeof(what), tr("Key %s"), act + 5);
         else
-            snprintf(what, sizeof(what), "%s%s", *act == '@' ? "Next click: " : "Runs ",
-                     !strcmp(act, "@right") ? "right" : !strcmp(act, "@double") ? "double" : !strcmp(act, "@drag") ? "drag" : act);
+            snprintf(what, sizeof(what), "%s%s", *act == '@' ? tr("Next click: ") : tr("Runs "),
+                     !strcmp(act, "@right") ? tr("right click") : !strcmp(act, "@double") ? tr("double click") : !strcmp(act, "@drag") ? tr("drag") : act);
         add(a, W_LABEL, (struct rect){ x, y, 120, 24 }, l.label[i]);
         add(a, W_LABEL, (struct rect){ x + 128, y, bx - x - 134, 24 }, what);
         menu_button(a, bx, y, 24, "^", "gaze-up", i);
@@ -854,14 +854,14 @@ static void build_access_buttons(struct app *a, int x, int y, int w)
     }
     y += 6;
     if (l.n >= GAZE_MAX) {
-        add(a, W_LABEL, (struct rect){ x, y, w, 24 }, "Six buttons is the most. Remove one to add another.");
+        add(a, W_LABEL, (struct rect){ x, y, w, 24 }, N_("Six buttons is the most. Remove one to add another."));
         y += 30;
     } else {
-        add(a, W_LABEL, (struct rect){ x, y, w, 22 }, "Add:");
+        add(a, W_LABEL, (struct rect){ x, y, w, 22 }, N_("Add:"));
         y += 22;
         int at = x;
         for (size_t i = 0; i < sizeof(gaze_presets) / sizeof(gaze_presets[0]); i++) {
-            int bw = lm_font_text_width(gaze_presets[i].label) + 20;
+            int bw = lm_font_text_width(tr(gaze_presets[i].label)) + 20;
             bool there = false;
             for (int k = 0; k < l.n; k++)
                 there = there || !strcmp(l.act[k], gaze_presets[i].act);
@@ -875,16 +875,16 @@ static void build_access_buttons(struct app *a, int x, int y, int w)
             at += bw + 6;
         }
         y += MENU_ROW_H + 6;
-        struct widget *fn = add(a, W_INPUT, (struct rect){ x, y, 120, 26 }, "name");
+        struct widget *fn = add(a, W_INPUT, (struct rect){ x, y, 120, 26 }, N_("name"));
         snprintf(fn->arg, sizeof(fn->arg), "8");
-        struct widget *fv = add(a, W_INPUT, (struct rect){ x + 128, y, w - 128, 26 }, "keys (Ctrl+S) or a program");
+        struct widget *fv = add(a, W_INPUT, (struct rect){ x + 128, y, w - 128, 26 }, N_("keys (Ctrl+S) or a program"));
         snprintf(fv->arg, sizeof(fv->arg), "9");
         y += 32;
-        add_button(a, x, y, 110, "Add key", "gaze-key")->r.h = 26;
-        add_button(a, x + 118, y, 130, "Add program", "gaze-prog")->r.h = 26;
+        add_button(a, x, y, 110, N_("Add key"), "gaze-key")->r.h = 26;
+        add_button(a, x + 118, y, 130, N_("Add program"), "gaze-prog")->r.h = 26;
         y += 32;
     }
-    add_button(a, x, y, 220, "Restore the three buttons", "gaze-reset")->r.h = 26;
+    add_button(a, x, y, 220, N_("Restore the three buttons"), "gaze-reset")->r.h = 26;
 }
 
 /* A button of one's own from the two fields: a key combination or a program. */
@@ -944,7 +944,7 @@ static void build_part_tabs(struct app *a, int x, int y, int w, const char *key,
 
 static void build_access(struct app *a, int x, int y, int w)
 {
-    static const char *const names[3] = { "General", "Eye tracker", "Buttons" };
+    static const char *const names[3] = { N_("General"), N_("Eye tracker"), N_("Buttons") };
     if (a->access_tab == 2)
         build_access_buttons(a, x, y, w);
     else if (a->access_tab == 1)
@@ -959,10 +959,10 @@ static void build_part_tabs(struct app *a, int x, int y, int w, const char *key,
 {
     int total = -8;
     for (int i = 0; i < n; i++)
-        total += lm_font_text_width(names[i]) + 24 + 8;
+        total += lm_font_text_width(tr(names[i])) + 24 + 8;
     int at = x + w - total;
     for (int i = 0; i < n; i++) {
-        int bw = lm_font_text_width(names[i]) + 24;
+        int bw = lm_font_text_width(tr(names[i])) + 24;
         struct widget *b = add_button(a, at, y + 1, bw, names[i], key);
         snprintf(b->arg, sizeof(b->arg), "%d", i);
         b->on = cur == i;
@@ -979,49 +979,49 @@ static void build_security_lock(struct app *a, int x, int y, int w)
 {
     const char *kind = kv_get(a, "lock-kind");
     bool have = *kind && strcmp(kind, "none");
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Screen lock");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Screen lock"));
     y += ROW_H;
     char line[96];
     if (kv_int(a, "locked", 0))
-        snprintf(line, sizeof(line), "The screen is locked.");
+        snprintf(line, sizeof(line), tr("The screen is locked."));
     else if (have)
-        snprintf(line, sizeof(line), "Lock is on (%s). Super+L locks the screen.", kind);
+        snprintf(line, sizeof(line), tr("Lock is on (%s). Super+L locks the screen."), kind);
     else
-        snprintf(line, sizeof(line), "No lock yet. Choose a password or PIN below.");
+        snprintf(line, sizeof(line), tr("No lock yet. Choose a password or PIN below."));
     add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, line);
     y += ROW_H;
     if (have) {
-        add_pass(a, x, y, w, !strcmp(kind, "pin") ? "Current PIN" : "Current password", 0);
+        add_pass(a, x, y, w, !strcmp(kind, "pin") ? N_("Current PIN") : N_("Current password"), 0);
         y += ROW_H + 2;
     }
-    add_radio(a, x, y, 150, "Password", "sec-kind", "password", !a->sec_pin);
+    add_radio(a, x, y, 150, N_("Password"), "sec-kind", "password", !a->sec_pin);
     add_radio(a, x + 160, y, 150, "PIN", "sec-kind", "pin", a->sec_pin);
     y += ROW_H;
-    add_pass(a, x, y, w, have ? "New (empty = keep)" : "New", 1);
+    add_pass(a, x, y, w, have ? N_("New (empty = keep)") : N_("New"), 1);
     y += ROW_H + 2;
-    add_pass(a, x, y, w, "Repeat", 2);
+    add_pass(a, x, y, w, N_("Repeat"), 2);
     y += ROW_H + 2;
     {                                                                   /* the rule: the screensaver, when it is on, decides these two itself */
         bool saver_on = kv_int(a, "saver", 1) != 0 && kv_int(a, "saver-minutes", 10) > 0;
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H - 6 }, saver_on ? "Screensaver is on: its page decides the lock." : "The screensaver is off, so \"Lock after idle\" applies:");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H - 6 }, saver_on ? N_("Screensaver is on: its page decides the lock.") : N_("The screensaver is off, so \"Lock after idle\" applies:"));
         y += ROW_H - 6;
     }
-    add_slider(a, x, y, w, "Lock after idle", "sec-minutes", 0, 120, 1, " min");
+    add_slider(a, x, y, w, N_("Lock after idle"), "sec-minutes", 0, 120, 1, " min");
     a->wd[a->nw - 1].val = a->sec_minutes;
     y += ROW_H;
-    add_slider(a, x, y, w, "Screen off after", "sec-blank", 0, 60, 1, " min");
+    add_slider(a, x, y, w, N_("Screen off after"), "sec-blank", 0, 60, 1, " min");
     a->wd[a->nw - 1].val = a->sec_blank;
     y += ROW_H;
-    add_check(a, x, y, w, "Lock when MellaGUI starts", "sec-start", a->sec_start);
+    add_check(a, x, y, w, N_("Lock when MellaGUI starts"), "sec-start", a->sec_start);
     y += ROW_H;
-    add_check(a, x, y, w, "Console switch (Ctrl+Alt+Fn) works while locked", "sec-vt", a->sec_vt);
+    add_check(a, x, y, w, N_("Console switch (Ctrl+Alt+Fn) works while locked"), "sec-vt", a->sec_vt);
     y += ROW_H;
-    add_check(a, x, y, w, "Show the wallpaper behind the lock screen", "lock-wallpaper", kv_int(a, "lock-wallpaper", 1) != 0);
+    add_check(a, x, y, w, N_("Show the wallpaper behind the lock screen"), "lock-wallpaper", kv_int(a, "lock-wallpaper", 1) != 0);
     y += ROW_H + 4;
-    add_button(a, x, y, 90, "Apply", "sec-apply");
+    add_button(a, x, y, 90, N_("Apply"), "sec-apply");
     if (have) {
-        add_button(a, x + 100, y, 110, "Lock now", "sec-lock");
-        add_button(a, x + 220, y, 130, "Remove lock", "sec-remove");
+        add_button(a, x + 100, y, 110, N_("Lock now"), "sec-lock");
+        add_button(a, x + 220, y, 130, N_("Remove lock"), "sec-remove");
     }
     y += ROW_H + 2;
     char buf[80];
@@ -1034,18 +1034,18 @@ static int dblclick_metric(const struct app *a, int *value, int *lo, int *hi);
 
 static void build_pointer(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Mouse and touchpad");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Mouse and touchpad"));
     y += ROW_H;
-    add_slider(a, x, y, w, "Pointer speed", "pointer-speed", 25, 300, 5, "%");
+    add_slider(a, x, y, w, N_("Pointer speed"), "pointer-speed", 25, 300, 5, "%");
     y += ROW_H;
-    add_check(a, x, y, w, "Natural scrolling (content follows the fingers)", "natural-scroll",
+    add_check(a, x, y, w, N_("Natural scrolling (content follows the fingers)"), "natural-scroll",
               kv_int(a, "natural-scroll", 0) != 0);
     y += ROW_H + 10;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Double click");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Double click"));
     y += ROW_H;
     int v, lo, hi;
     if (*kv_get(a, "config-file") && dblclick_metric(a, &v, &lo, &hi) >= 0) {
-        struct widget *sl = add(a, W_SLIDER, (struct rect){ x, y, w, ROW_H }, "Double-click time");
+        struct widget *sl = add(a, W_SLIDER, (struct rect){ x, y, w, ROW_H }, N_("Double-click time"));
         snprintf(sl->key, sizeof(sl->key), "dblclick");
         sl->lo = lo;
         sl->hi = hi;
@@ -1053,34 +1053,34 @@ static void build_pointer(struct app *a, int x, int y, int w)
         sl->unit = " ms";
         sl->val = v;
         y += ROW_H + 4;
-        const char *label = a->dbl_state == 2 ? "Double click!" : a->dbl_state == 1 ? "Single click: click again, faster" : "Try a double click here";
+        const char *label = a->dbl_state == 2 ? tr("Double click!") : a->dbl_state == 1 ? tr("Single click: click again, faster") : tr("Try a double click here");
         struct widget *t = add(a, W_BUTTON, (struct rect){ x, y, LM_MIN(w, 340), 44 }, label);
         snprintf(t->key, sizeof(t->key), "dbl-try");
         t->on = a->dbl_state == 2;
         y += 52;
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Open programs keep their time until restarted.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("Open programs keep their time until restarted."));
     } else {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "The double-click time lives in the configuration file:");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("The double-click time lives in the configuration file:"));
         y += ROW_H;
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Config page, \"Create it with the defaults\".");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("Config page, \"Create it with the defaults\"."));
     }
 }
 
 static void build_workspaces(struct app *a, int x, int y, int w)
 {
     int nws = LM_CLAMP(kv_int(a, "workspaces", 4), 2, 8);
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Workspaces");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Workspaces"));
     y += ROW_H;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "How many there are:");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("How many there are:"));
     y += ROW_H;
     static const char *const nums[7] = { "2", "3", "4", "5", "6", "7", "8" };
     for (int i = 0; i < 7; i++)
         add_radio(a, x + i * (w / 7), y, w / 7, nums[i], "workspaces", nums[i], nws == i + 2);
     y += ROW_H + 8;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Switching looks like:");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("Switching looks like:"));
     y += ROW_H;
     static const char *const effects[6] = { "cards", "slide", "cube", "zoom", "fade", "none" };
-    static const char *const effect_names[6] = { "Cards", "Slide", "Cube", "Zoom", "Fade", "None" };
+    static const char *const effect_names[6] = { N_("Cards"), N_("Slide"), N_("Cube"), N_("Zoom"), N_("Fade"), N_("None") };
     const char *now = kv_get(a, "workspace-effect");
     for (int i = 0; i < 6; i++) {                       /* three to a line */
         if (i == 3)
@@ -1088,7 +1088,7 @@ static void build_workspaces(struct app *a, int x, int y, int w)
         add_radio(a, x + (i % 3) * (w / 3), y, w / 3, effect_names[i], "workspace-effect", effects[i], !strcmp(now, effects[i]));
     }
     y += ROW_H + 8;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Names (Enter applies):");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("Names (Enter applies):"));
     y += ROW_H;
     for (int i = 0; i < nws; i++) {                     /* two to a line: eight fit a low screen too */
         int cx = x + (i % 2) * (w / 2), cy = y + (i / 2) * 32;
@@ -1100,23 +1100,23 @@ static void build_workspaces(struct app *a, int x, int y, int w)
 
 static void build_desktop(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Desktop");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Desktop"));
     y += ROW_H;
-    add_check(a, x, y, w, "Clipboard gadget (Super+G)", "gadget", kv_int(a, "gadget", 1) != 0);
+    add_check(a, x, y, w, N_("Clipboard gadget (Super+G)"), "gadget", kv_int(a, "gadget", 1) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "Sound feedback (keys, dock, screenshots)", "sound", kv_int(a, "sound", 1) != 0);
+    add_check(a, x, y, w, N_("Sound feedback (keys, dock, screenshots)"), "sound", kv_int(a, "sound", 1) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "Volume mixer gadget (Super+V)", "mixer", kv_int(a, "mixer", 0) != 0);
+    add_check(a, x, y, w, N_("Volume mixer gadget (Super+V)"), "mixer", kv_int(a, "mixer", 0) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "System monitor gadget (Super+S)", "sysinfo", kv_int(a, "sysinfo", 0) != 0);
+    add_check(a, x, y, w, N_("System monitor gadget (Super+S)"), "sysinfo", kv_int(a, "sysinfo", 0) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "Smart home gadget (Super+H)", "smart", kv_int(a, "smart", 0) != 0);
+    add_check(a, x, y, w, N_("Smart home gadget (Super+H)"), "smart", kv_int(a, "smart", 0) != 0);
     y += ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, 110, ROW_H }, "Wallpaper");
+    add(a, W_HEADING, (struct rect){ x, y, 110, ROW_H }, N_("Wallpaper"));
     int nws = LM_CLAMP(kv_int(a, "workspaces", 4), 2, 8);
     if (a->wall_ws > nws)
         a->wall_ws = 0;
-    static const char *const slots[9] = { "All", "1", "2", "3", "4", "5", "6", "7", "8" };
+    static const char *const slots[9] = { N_("All"), "1", "2", "3", "4", "5", "6", "7", "8" };
     int rx = x + 120, rw = w - 120;                     /* whose picture: every workspace's, or one workspace's own */
     if (nws > 4) {                                      /* too many for the heading's line: a line of their own */
         y += ROW_H;
@@ -1128,27 +1128,27 @@ static void build_desktop(struct app *a, int x, int y, int w)
         add_radio(a, rx + i * (rw / (nws + 1)), y, rw / (nws + 1), slots[i], "wall-ws", arg, a->wall_ws == i);
     }
     y += ROW_H;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "PNG, JPEG or PPM file (~/ is your home). Enter applies.");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("PNG, JPEG or PPM file (~/ is your home). Enter applies."));
     y += ROW_H;
     struct widget *f = add(a, W_FIELD, (struct rect){ x, y, w, 28 }, "wallpaper");
     snprintf(f->key, sizeof(f->key), "wallpaper");
     y += 34;
     static const char *const modes[4] = { "fill", "fit", "stretch", "center" };
-    static const char *const names[4] = { "Fill", "Fit", "Stretch", "Center" };
+    static const char *const names[4] = { N_("Fill"), N_("Fit"), N_("Stretch"), N_("Center") };
     for (int i = 0; i < 4; i++)
         add_radio(a, x + i * (w / 4), y, w / 4, names[i], "wallpaper-mode", modes[i], !strcmp(kv_get(a, "wallpaper-mode"), modes[i]));
     y += ROW_H;
-    add_button(a, x, y, 90, "Apply", "wall-apply");
-    add_button(a, x + 100, y, 130, "No picture", "wall-clear");
-    add_button(a, x + 240, y, 130, "Browse...", "wall-browse");
+    add_button(a, x, y, 90, N_("Apply"), "wall-apply");
+    add_button(a, x + 100, y, 130, N_("No picture"), "wall-clear");
+    add_button(a, x + 240, y, 130, N_("Browse..."), "wall-browse");
     y += ROW_H;
     const char *st = kv_get(a, "wallpaper-status");
     if (*st)
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, !strcmp(st, "ok") ? "Wallpaper loaded." : st);
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, !strcmp(st, "ok") ? N_("Wallpaper loaded.") : st);
     y += ROW_H + 4;                                     /* (below the wallpaper, so the rows above keep their places) */
-    add_check(a, x, y, w, "Icons of the files in ~/Desktop", "desktop-icons", kv_int(a, "desktop-icons", 1) != 0);
+    add_check(a, x, y, w, N_("Icons of the files in ~/Desktop"), "desktop-icons", kv_int(a, "desktop-icons", 1) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "Tom da Cat walks at the bottom of the screen", "tom", kv_int(a, "tom", 0) != 0);
+    add_check(a, x, y, w, N_("Tom da Cat walks at the bottom of the screen"), "tom", kv_int(a, "tom", 0) != 0);
 }
 
 static struct widget *add_radio(struct app *a, int x, int y, int w, const char *text, const char *key, const char *arg, bool on)
@@ -1176,7 +1176,7 @@ static void build_display_resolution(struct app *a, int x, int y, int w)
     char onames[8][40];
     int nout = output_names(a, onames);
     if (nout >= 2) {                                    /* several monitors: their order, left to right */
-        { struct widget *hd = add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Monitors, left to right"); hd->label_w = w - 210; }
+        { struct widget *hd = add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Monitors, left to right")); hd->label_w = w - 210; }
         y += ROW_H;
         const char *ol = kv_get(a, "outputs");
         char nm[64], ds[96];
@@ -1199,13 +1199,13 @@ static void build_display_resolution(struct app *a, int x, int y, int w)
     const char *pending = kv_get(a, "resolution-confirm");
     if (*pending) {                                     /* a change waits to be kept; it is undone otherwise */
         char msg[96];
-        snprintf(msg, sizeof(msg), "Keep this resolution? It goes back in %s s.", pending);
+        snprintf(msg, sizeof(msg), tr("Keep this resolution? It goes back in %s s."), pending);
         add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, msg);
         y += ROW_H;
-        struct widget *k = add(a, W_BUTTON, (struct rect){ x, y, 90, ROW_H - 4 }, "Keep");
+        struct widget *k = add(a, W_BUTTON, (struct rect){ x, y, 90, ROW_H - 4 }, N_("Keep"));
         snprintf(k->key, sizeof(k->key), "resolution-confirm");
         snprintf(k->arg, sizeof(k->arg), "1");
-        struct widget *u = add(a, W_BUTTON, (struct rect){ x + 100, y, 90, ROW_H - 4 }, "Go back");
+        struct widget *u = add(a, W_BUTTON, (struct rect){ x + 100, y, 90, ROW_H - 4 }, N_("Go back"));
         snprintf(u->key, sizeof(u->key), "resolution-confirm");
         snprintf(u->arg, sizeof(u->arg), "0");
         y += ROW_H + 8;
@@ -1218,14 +1218,14 @@ static void build_display_resolution(struct app *a, int x, int y, int w)
         if (*v && sscanf(v, "%39[^|]|%39[^|]|%39[^|]|%d|%d", mk, mo, con, &mmw, &mmh) >= 3) {
             char line[112];
             if (!strcmp(mk, "DRM") || !strcmp(mk, "MellaGUI"))
-                snprintf(line, sizeof(line), "Monitor: %s", mo);                 /* no manufacturer known */
+                snprintf(line, sizeof(line), tr("Monitor: %s"), mo);                 /* no manufacturer known */
             else
-                snprintf(line, sizeof(line), "Monitor: %s %s", mk, mo);
+                snprintf(line, sizeof(line), tr("Monitor: %s %s"), mk, mo);
             { struct widget *hd = add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, line); hd->label_w = nout >= 2 ? 0 : w - 210; }
             y += ROW_H;
             char info[112];
             if (mmw > 0 && mmh > 0)
-                snprintf(info, sizeof(info), "%s   %d x %d mm  (%.1f\")", con, mmw, mmh,
+                snprintf(info, sizeof(info), tr("%s   %d x %d mm  (%.1f\")"), con, mmw, mmh,
                          sqrt((double)mmw * mmw + (double)mmh * mmh) / 25.4);
             else
                 snprintf(info, sizeof(info), "%s", con);
@@ -1234,20 +1234,21 @@ static void build_display_resolution(struct app *a, int x, int y, int w)
         }
     }
     /* The heading carries what the screen runs at right now, in numbers, so it is always in view. */
-    char head[112] = "Resolution";
+    char head[112];
+    snprintf(head, sizeof(head), "%s", tr("Resolution"));
     int nw = 0, nh = 0, nhz = 0;
     if (sscanf(kv_get(a, "resolution-now"), "%dx%d@%d", &nw, &nh, &nhz) >= 2 && nw > 0 && nh > 0) {
         if (nhz > 0)
-            snprintf(head, sizeof(head), "Current resolution: %d x %d @ %d Hz", nw, nh, nhz);
+            snprintf(head, sizeof(head), tr("Current resolution: %d x %d @ %d Hz"), nw, nh, nhz);
         else
-            snprintf(head, sizeof(head), "Current resolution: %d x %d", nw, nh);
+            snprintf(head, sizeof(head), tr("Current resolution: %d x %d"), nw, nh);
     }
     { struct widget *hd = add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, head); hd->label_w = (nout < 2 && !*kv_get(a, "monitor")) ? w - 210 : 0; }
     y += ROW_H;
     const char *cur = kv_get(a, "resolution");
-    add_radio(a, x, y, w, "Automatic (the panel's own shape)", "resolution", "auto", !strcmp(cur, "auto"));
+    add_radio(a, x, y, w, N_("Automatic (the panel's own shape)"), "resolution", "auto", !strcmp(cur, "auto"));
     y += ROW_H;
-    add_radio(a, x, y, w, "The monitor's preferred mode", "resolution", "preferred", !strcmp(cur, "preferred"));
+    add_radio(a, x, y, w, N_("The monitor's preferred mode"), "resolution", "preferred", !strcmp(cur, "preferred"));
     y += ROW_H;
     const char *list = kv_get(a, "resolutions");
     char name[64], note[96], label[96];
@@ -1272,12 +1273,12 @@ static void build_display_resolution(struct app *a, int x, int y, int w)
         add_button(a, x, y + 2, 40, "<", "res-prev");
         add_button(a, x + 48, y + 2, 40, ">", "res-next");
         char pg[64];
-        snprintf(pg, sizeof(pg), "%d-%d of %d", a->rpage * per + 1, LM_MIN(total, (a->rpage + 1) * per), total);
+        snprintf(pg, sizeof(pg), tr("%d-%d of %d"), a->rpage * per + 1, LM_MIN(total, (a->rpage + 1) * per), total);
         add(a, W_LABEL, (struct rect){ x + 100, y, w - 100, ROW_H }, pg);
         y += ROW_H;
     }
     /* below the resolutions: the monitor's own settings (brightness, volume, input ...) are a program of their own */
-    struct widget *mb = add(a, W_BUTTON, (struct rect){ x, y + 10, 260, ROW_H - 4 }, "Monitor settings...");
+    struct widget *mb = add(a, W_BUTTON, (struct rect){ x, y + 10, 260, ROW_H - 4 }, N_("Monitor settings..."));
     snprintf(mb->key, sizeof(mb->key), "launch");
     snprintf(mb->arg, sizeof(mb->arg), "mellagui-monitor");
 }
@@ -1285,20 +1286,20 @@ static void build_display_resolution(struct app *a, int x, int y, int w)
 /* The scale: everything of the shell and of the programs that know it gets bigger (a bigger font, bigger buttons, as sharp as ever). */
 static void build_display_scale(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Scale");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Scale"));
     y += ROW_H;
     if (!*kv_get(a, "scale")) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "This MellaGUI cannot change the scale.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("This MellaGUI cannot change the scale."));
         return;
     }
     int cur = atoi(kv_get(a, "scale"));
     char line[96], nm[8], lab[16];
     int nw = 0, nh = 0, nhz = 0;
     if (sscanf(kv_get(a, "resolution-now"), "%dx%d@%d", &nw, &nh, &nhz) >= 2 && nw > 0)
-        snprintf(line, sizeof(line), "The screen has %d x %d pixels; at %d %% the shell works in %d x %d.", nw, nh, cur,
+        snprintf(line, sizeof(line), tr("The screen has %d x %d pixels; at %d %% the shell works in %d x %d."), nw, nh, cur,
                  (int)((double)nw * 100.0 / cur), (int)((double)nh * 100.0 / cur));
     else
-        snprintf(line, sizeof(line), "Makes everything bigger. Now %d %%.", cur);
+        snprintf(line, sizeof(line), tr("Makes everything bigger. Now %d %%."), cur);
     add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, line);
     y += ROW_H + 2;
     static const int steps[] = { 100, 125, 150, 175, 200, 250, 300 };
@@ -1308,14 +1309,14 @@ static void build_display_scale(struct app *a, int x, int y, int w)
         add_radio(a, x, y, 200, lab, "scale", nm, cur == steps[i]);
     }
     y += 4;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "It applies to every monitor. A program that does not know the scale");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("It applies to every monitor. A program that does not know the scale"));
     y += ROW_H - 6;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "is enlarged by the shell and looks softer until it is updated.");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("is enlarged by the shell and looks softer until it is updated."));
 }
 
 static void build_display(struct app *a, int x, int y, int w)
 {
-    static const char *const names[2] = { "Resolution", "Scale" };
+    static const char *const names[2] = { N_("Resolution"), N_("Scale") };
     if (a->display_tab == 1)
         build_display_scale(a, x, y, w);
     else
@@ -1327,33 +1328,33 @@ static void build_display(struct app *a, int x, int y, int w)
 static void build_config(struct app *a, int x, int y, int w)
 {
     const char *file = kv_get(a, "config-file"), *status = kv_get(a, "config-status");
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Configuration file");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Configuration file"));
     y += ROW_H;
     if (!*file) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "MellaGUI was started without a configuration file.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("MellaGUI was started without a configuration file."));
         return;
     }
     add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, file);
     y += ROW_H;
     char line[96];
     if (!strcmp(status, "missing"))
-        snprintf(line, sizeof(line), "The file does not exist yet.");
+        snprintf(line, sizeof(line), tr("The file does not exist yet."));
     else if (!strncmp(status, "ignored:", 8))
-        snprintf(line, sizeof(line), "Read, but %s line(s) were ignored (see the log).", status + 8);
+        snprintf(line, sizeof(line), tr("Read, but %s line(s) were ignored (see the log)."), status + 8);
     else
-        snprintf(line, sizeof(line), "The dock, shortcuts, colours and sizes are set here.");
+        snprintf(line, sizeof(line), tr("The dock, shortcuts, colours and sizes are set here."));
     add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, line);
     y += ROW_H + 6;
     if (!strcmp(status, "missing")) {
-        add_button(a, x, y, 260, "Create it with the defaults", "config-create");
+        add_button(a, x, y, 260, N_("Create it with the defaults"), "config-create");
     } else {
-        struct widget *e = add_button(a, x, y, 260, "Edit the file...", "config-edit");
+        struct widget *e = add_button(a, x, y, 260, N_("Edit the file..."), "config-edit");
         snprintf(e->arg, sizeof(e->arg), "%s", file);
         y += ROW_H + 4;
-        add_button(a, x, y, 260, "Reload (Super+Shift+R)", "config-reload");
+        add_button(a, x, y, 260, N_("Reload (Super+Shift+R)"), "config-reload");
     }
     y += ROW_H + 10;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Running programs keep their colours until restarted.");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("Running programs keep their colours until restarted."));
 }
 
 /* ---- shared helpers of the list pages (Dock, Keys, Colours, Sizes) ---------------------------------------------------------------- */
@@ -1375,8 +1376,8 @@ static struct widget *menu_button(struct app *a, int x, int y, int w, const char
 
 struct dock_opt { const char *key, *label; int lo, hi, step; const char *unit; };
 static const struct dock_opt dock_opts[] = {
-    { "icon-size", "Icon size", 24, 128, 2, " px" }, { "zoom", "Zoom under the pointer", 100, 250, 5, " %" },
-    { "gap", "Space between icons", 0, 40, 1, " px" }, { "margin", "Distance from the edge", 0, 100, 1, " px" },
+    { "icon-size", N_("Icon size"), 24, 128, 2, " px" }, { "zoom", N_("Zoom under the pointer"), 100, 250, 5, " %" },
+    { "gap", N_("Space between icons"), 0, 40, 1, " px" }, { "margin", N_("Distance from the edge"), 0, 100, 1, " px" },
 };
 
 /* The value of an option of the "dock-opts" setting ("enabled=1 autohide=0 icon-size=48 ..."). */
@@ -1417,27 +1418,27 @@ static void dock_flush(struct app *a)
 
 static void build_dock(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Dock");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Dock"));
     y += ROW_H;
     if (!*kv_get(a, "config-file")) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "MellaGUI was started without a configuration file.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("MellaGUI was started without a configuration file."));
         return;
     }
-    struct widget *t0 = menu_button(a, x, y, 90, "Buttons", "dock-sub", 0), *t1 = menu_button(a, x + 96, y, 90, "Look", "dock-sub", 1);
+    struct widget *t0 = menu_button(a, x, y, 90, N_("Buttons"), "dock-sub", 0), *t1 = menu_button(a, x + 96, y, 90, N_("Look"), "dock-sub", 1);
     t0->on = a->dsub == 0;
     t1->on = a->dsub == 1;
     y += MENU_ROW_H + 8;
     if (a->dsub == 1) {
-        add_check(a, x, y, w, "Show the dock", "dock-enabled", dock_opt(a, "enabled", 1));
+        add_check(a, x, y, w, N_("Show the dock"), "dock-enabled", dock_opt(a, "enabled", 1));
         y += ROW_H;
-        add_check(a, x, y, w, "Hide it until the pointer touches the bottom edge", "dock-autohide", dock_opt(a, "autohide", 0));
+        add_check(a, x, y, w, N_("Hide it until the pointer touches the bottom edge"), "dock-autohide", dock_opt(a, "autohide", 0));
         y += ROW_H + 6;
         {
             char bg[16];
             dock_bg(a, bg, sizeof(bg));
-            add(a, W_LABEL, (struct rect){ x, y, 200, ROW_H }, "Plate under logos");
+            add(a, W_LABEL, (struct rect){ x, y, 200, ROW_H }, N_("Plate under logos"));
             static const char *const vals[3] = { "light", "dark", "none" };
-            static const char *const names[3] = { "Light", "Dark", "None" };
+            static const char *const names[3] = { N_("Light"), N_("Dark"), N_("None") };
             for (int i = 0; i < 3; i++)
                 add_radio(a, x + 200 + i * ((w - 200) / 3), y, (w - 200) / 3, names[i], "dock-bg", vals[i], !strcmp(bg, vals[i]));
             y += ROW_H + 6;
@@ -1455,8 +1456,8 @@ static void build_dock(struct app *a, int x, int y, int w)
             y += 26;
         }
         y += 8;
-        add_button(a, x, y, 220, "Restore the built-in dock", "dock-reset")->r.h = MENU_ROW_H - 2;
-        add(a, W_LABEL, (struct rect){ x, y + MENU_ROW_H + 4, w, 24 }, "Applied when you let go of a slider.");
+        add_button(a, x, y, 220, N_("Restore the built-in dock"), "dock-reset")->r.h = MENU_ROW_H - 2;
+        add(a, W_LABEL, (struct rect){ x, y + MENU_ROW_H + 4, w, 24 }, N_("Applied when you let go of a slider."));
         return;
     }
     char key[16];
@@ -1497,19 +1498,19 @@ static void build_dock(struct app *a, int x, int y, int w)
     y += MENU_ROW_H + 4;
     if (a->dock_sel >= n)
         a->dock_sel = -1;
-    struct widget *fn = add(a, W_INPUT, (struct rect){ x, y, 120, 26 }, "name");
+    struct widget *fn = add(a, W_INPUT, (struct rect){ x, y, 120, 26 }, N_("name"));
     snprintf(fn->arg, sizeof(fn->arg), "4");
-    struct widget *fi = add(a, W_INPUT, (struct rect){ x + 128, y, w - 128, 26 }, "icon: terminal, files, theme:firefox ... or a picture file");
+    struct widget *fi = add(a, W_INPUT, (struct rect){ x + 128, y, w - 128, 26 }, N_("icon: terminal, files, theme:firefox ... or a picture file"));
     snprintf(fi->arg, sizeof(fi->arg), "5");
     y += 30;
-    struct widget *fc = add(a, W_INPUT, (struct rect){ x, y, w - 78, 26 }, "command");
+    struct widget *fc = add(a, W_INPUT, (struct rect){ x, y, w - 78, 26 }, N_("command"));
     snprintf(fc->arg, sizeof(fc->arg), "6");
-    add_button(a, x + w - 70, y, 70, a->dock_sel >= 0 ? "Update" : "Add", "dock-put")->r.h = 26;
+    add_button(a, x + w - 70, y, 70, a->dock_sel >= 0 ? N_("Update") : N_("Add"), "dock-put")->r.h = 26;
     y += 32;
-    const char *hint = a->dock_err[0] ? a->dock_err : n >= DOCK_MAX ? "The dock is full (16 buttons)." : "Click a name to edit it. An empty icon is guessed.";
+    const char *hint = a->dock_err[0] ? a->dock_err : n >= DOCK_MAX ? tr("The dock is full (16 buttons).") : tr("Click a name to edit it. An empty icon is guessed.");
     add(a, W_LABEL, (struct rect){ x, y - 1, w, 24 }, hint);
     y += 26;
-    add_button(a, x, y, LM_MIN(w, 330), "Add all MellaGUI programs to the launcher", "launcher-defaults")->r.h = MENU_ROW_H - 2;     /* (it belongs with the lists of buttons, not with the look) */
+    add_button(a, x, y, LM_MIN(w, 330), N_("Add all MellaGUI programs to the launcher"), "launcher-defaults")->r.h = MENU_ROW_H - 2;     /* (it belongs with the lists of buttons, not with the look) */
 }
 
 /* ---- Saver page: the screensaver (mellagui-matrix, started by the compositor when nothing has been touched for a while) ---------- */
@@ -1517,7 +1518,7 @@ static void build_dock(struct app *a, int x, int y, int w)
 /* Fine print under a page's rows: its rectangle is as high as the text wrapped to `w` needs (returns that height). */
 static int add_note(struct app *a, int x, int y, int w, const char *text)
 {
-    int h = LM_MAX(note_lines(text, w), 1) * note_line_h();
+    int h = LM_MAX(note_lines(tr(text), w), 1) * note_line_h();
     struct widget *nt = add(a, W_NOTE, (struct rect){ x, y, w, h }, "");
     if (nt)
         nt->note = text;
@@ -1526,67 +1527,67 @@ static int add_note(struct app *a, int x, int y, int w, const char *text)
 
 static void build_saver(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Screensaver");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Screensaver"));
     y += ROW_H;
-    add_check(a, x, y, w, "Start the screensaver when nobody uses the computer", "saver", kv_int(a, "saver", 1) != 0);
+    add_check(a, x, y, w, N_("Start the screensaver when nobody uses the computer"), "saver", kv_int(a, "saver", 1) != 0);
     y += ROW_H;
-    add_slider(a, x, y, w, "Starts after", "saver-minutes", 1, 30, 1, " min");
+    add_slider(a, x, y, w, N_("Starts after"), "saver-minutes", 1, 30, 1, " min");
     y += ROW_H;
-    add_slider(a, x, y, w, "Lock after", "saver-lock", 0, 30, 1, " min");
+    add_slider(a, x, y, w, N_("Lock after"), "saver-lock", 0, 30, 1, " min");
     y += ROW_H;
-    add_slider(a, x, y, w, "Monitor sleeps after", "saver-blank", 0, 30, 1, " min");
+    add_slider(a, x, y, w, N_("Monitor sleeps after"), "saver-blank", 0, 30, 1, " min");
     y += ROW_H;
     const char *style = kv_get(a, "saver-style");
-    add(a, W_LABEL, (struct rect){ x, y, 80, ROW_H }, "Style");
-    add_radio(a, x + 80, y, 170, "Room (3D)", "saver-style", "room", strcmp(style, "flat") != 0);
-    add_radio(a, x + 260, y, 170, "Flat", "saver-style", "flat", !strcmp(style, "flat"));
+    add(a, W_LABEL, (struct rect){ x, y, 80, ROW_H }, N_("Style"));
+    add_radio(a, x + 80, y, 170, N_("Room (3D)"), "saver-style", "room", strcmp(style, "flat") != 0);
+    add_radio(a, x + 260, y, 170, N_("Flat"), "saver-style", "flat", !strcmp(style, "flat"));
     y += ROW_H;
-    add_check(a, x, y, w, "A cat lives in the room (Tom da Cat)", "saver-cat", kv_int(a, "saver-cat", 1) != 0);
+    add_check(a, x, y, w, N_("A cat lives in the room (Tom da Cat)"), "saver-cat", kv_int(a, "saver-cat", 1) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "A turtle swims through the room (Filip)", "saver-turtle", kv_int(a, "saver-turtle", 1) != 0);
+    add_check(a, x, y, w, N_("A turtle swims through the room (Filip)"), "saver-turtle", kv_int(a, "saver-turtle", 1) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "The weather outside shows behind the window", "saver-weather", kv_int(a, "saver-weather", 1) != 0);
+    add_check(a, x, y, w, N_("The weather outside shows behind the window"), "saver-weather", kv_int(a, "saver-weather", 1) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "Tom da Cat meows when he looks at you (a sound)", "saver-meow", kv_int(a, "saver-meow", 0) != 0);
+    add_check(a, x, y, w, N_("Tom da Cat meows when he looks at you (a sound)"), "saver-meow", kv_int(a, "saver-meow", 0) != 0);
     y += ROW_H + 8;
-    add_button(a, x, y, 230, "Show it now (any key ends it)", "saver-now");
+    add_button(a, x, y, 230, N_("Show it now (any key ends it)"), "saver-now");
     y += ROW_H + 10;
     add_note(a, x, y, w,
-             "While the screensaver is on these times decide (the Security page's \"Lock after idle\" is not used). \"Starts after\" counts from the last "
+             N_("While the screensaver is on these times decide (the Security page's \"Lock after idle\" is not used). \"Starts after\" counts from the last "
              "touch, the others from when it started; 0 = never. A lock needs a password or PIN. The monitor fades out, then sleeps; any touch wakes it "
-             "and is not passed on. It does not start over a full screen window.");
+             "and is not passed on. It does not start over a full screen window."));
 }
 
 /* ---- Clock page: the panel's clock, the date and the calendar that a click on the clock shows (mellagui-calendar) ---------------- */
 
 static void build_clock(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Clock and date");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Clock and date"));
     y += ROW_H;
-    add_radio(a, x, y, w / 2, "24 hour clock", "clock-hours", "24", !strcmp(kv_get(a, "clock-hours"), "24"));
-    add_radio(a, x + w / 2, y, w / 2, "12 hour (AM / PM)", "clock-hours", "12", !strcmp(kv_get(a, "clock-hours"), "12"));
+    add_radio(a, x, y, w / 2, N_("24 hour clock"), "clock-hours", "24", !strcmp(kv_get(a, "clock-hours"), "24"));
+    add_radio(a, x + w / 2, y, w / 2, N_("12 hour (AM / PM)"), "clock-hours", "12", !strcmp(kv_get(a, "clock-hours"), "12"));
     y += ROW_H;
-    add_check(a, x, y, w, "Show seconds", "clock-seconds", kv_int(a, "clock-seconds", 0) != 0);
+    add_check(a, x, y, w, N_("Show seconds"), "clock-seconds", kv_int(a, "clock-seconds", 0) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "Show the date in the panel", "clock-date", kv_int(a, "clock-date", 1) != 0);
+    add_check(a, x, y, w, N_("Show the date in the panel"), "clock-date", kv_int(a, "clock-date", 1) != 0);
     y += ROW_H;
-    add_check(a, x, y, w, "Weekday before the date", "clock-weekday", kv_int(a, "clock-weekday", 0) != 0);
+    add_check(a, x, y, w, N_("Weekday before the date"), "clock-weekday", kv_int(a, "clock-weekday", 0) != 0);
     y += ROW_H;
     static const char *const fmts[4] = { "dmy", "ymd", "mdy", "long" };
     static const char *const names[4] = { "10.11.2026", "2026-11-10", "11/10/2026", "10 Nov 2026" };
     for (int i = 0; i < 4; i++)
         add_radio(a, x + (i % 2) * (w / 2), y + (i / 2) * ROW_H, w / 2, names[i], "date-format", fmts[i], !strcmp(kv_get(a, "date-format"), fmts[i]));
     y += 2 * ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Calendar");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Calendar"));
     y += ROW_H;
-    add_check(a, x, y, w, "A click on the clock shows the calendar", "cal-enabled", kv_int(a, "cal-enabled", 1) != 0);
+    add_check(a, x, y, w, N_("A click on the clock shows the calendar"), "cal-enabled", kv_int(a, "cal-enabled", 1) != 0);
     y += ROW_H;
-    add_radio(a, x, y, w / 2, "Week starts on Monday", "cal-week-start", "mon", !strcmp(kv_get(a, "cal-week-start"), "mon"));
-    add_radio(a, x + w / 2, y, w / 2, "... on Sunday", "cal-week-start", "sun", !strcmp(kv_get(a, "cal-week-start"), "sun"));
+    add_radio(a, x, y, w / 2, N_("Week starts on Monday"), "cal-week-start", "mon", !strcmp(kv_get(a, "cal-week-start"), "mon"));
+    add_radio(a, x + w / 2, y, w / 2, N_("... on Sunday"), "cal-week-start", "sun", !strcmp(kv_get(a, "cal-week-start"), "sun"));
     y += ROW_H;
-    add_check(a, x, y, w, "Show week numbers", "cal-weeks", kv_int(a, "cal-weeks", 0) != 0);
+    add_check(a, x, y, w, N_("Show week numbers"), "cal-weeks", kv_int(a, "cal-weeks", 0) != 0);
     y += ROW_H;
-    add_note(a, x, y, w, "An event is reminded of this many minutes before it begins:");
+    add_note(a, x, y, w, N_("An event is reminded of this many minutes before it begins:"));
     y += ROW_H;
     {
         static const char *const lead[4] = { "5 min", "10 min", "30 min", "1 hour" }, *const val[4] = { "5", "10", "30", "60" };
@@ -1594,7 +1595,7 @@ static void build_clock(struct app *a, int x, int y, int w)
             add_radio(a, x + k * w / 4, y, w / 4, lead[k], "cal-remind", val[k], !strcmp(kv_get(a, "cal-remind"), val[k]));
     }
     y += ROW_H + 6;
-    add_note(a, x, y, w, "The calendar is mellagui-calendar, started with the desktop; another program: [commands] calendar = ... in mellagui.conf.");
+    add_note(a, x, y, w, N_("The calendar is mellagui-calendar, started with the desktop; another program: [commands] calendar = ... in mellagui.conf."));
     y += ROW_H + 8;
     add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, tr("Language"));
     y += ROW_H;
@@ -1629,22 +1630,22 @@ static bool time_slider(const struct widget *w)
 static void build_night(struct app *a, int x, int y, int w)
 {
     static const char *const modes[3] = { "off", "on", "auto" };
-    static const char *const names[3] = { "Off", "On", "Scheduled" };
+    static const char *const names[3] = { N_("Off"), N_("On"), N_("Scheduled") };
     const char *cur = kv_get(a, "night-light");
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Night light");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Night light"));
     y += ROW_H;
     for (int i = 0; i < 3; i++)
         add_radio(a, x + i * (w / 3), y, w / 3, names[i], "night-light", modes[i], !strcmp(cur, modes[i]));
     y += ROW_H + 6;
-    add_slider(a, x, y, w, "Colour temperature", "night-temp", 2000, 6500, 100, " K");
+    add_slider(a, x, y, w, N_("Colour temperature"), "night-temp", 2000, 6500, 100, " K");
     y += ROW_H;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "6500 K is no change; lower is warmer (less blue).");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("6500 K is no change; lower is warmer (less blue)."));
     y += ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Schedule");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Schedule"));
     y += ROW_H;
     bool sun = kv_int(a, "night-sun", 0) != 0;
-    add_radio(a, x, y, w / 2, "At set times", "night-sun", "0", !sun);
-    add_radio(a, x + w / 2, y, w / 2, "Sunset to sunrise", "night-sun", "1", sun);
+    add_radio(a, x, y, w / 2, N_("At set times"), "night-sun", "0", !sun);
+    add_radio(a, x + w / 2, y, w / 2, N_("Sunset to sunrise"), "night-sun", "1", sun);
     y += ROW_H;
     char sunline[160] = "";
     if (sun) {                                                          /* "HH:MM|HH:MM|PLACE": today's sunrise and sunset and where from */
@@ -1655,23 +1656,23 @@ static void build_night(struct app *a, int x, int y, int w)
             for (char *q = place; *q; q++)
                 if (*q == '_')
                     *q = ' ';
-            snprintf(sunline, sizeof(sunline), "Today: sunset %.5s, sunrise %.5s (%s)", info + 6, info, place);
+            snprintf(sunline, sizeof(sunline), tr("Today: sunset %.5s, sunrise %.5s (%s)"), info + 6, info, place);
         } else {
-            snprintf(sunline, sizeof(sunline), "The place is not known (or no sunset today): the times below apply.");
+            snprintf(sunline, sizeof(sunline), tr("The place is not known (or no sunset today): the times below apply."));
         }
         add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, sunline);
         y += ROW_H;
     }
     bool times_shown = !sun || strlen(kv_get(a, "night-sun-info")) <= 12;
     if (times_shown) {
-    struct widget *f = add(a, W_SLIDER, (struct rect){ x, y, w, ROW_H }, "From");
+    struct widget *f = add(a, W_SLIDER, (struct rect){ x, y, w, ROW_H }, N_("From"));
     snprintf(f->key, sizeof(f->key), "night-from");
     f->lo = 0;
     f->hi = 23 * 60 + 45;
     f->step = 15;
     f->val = time_minutes(kv_get(a, "night-from"), 21 * 60);
     y += ROW_H;
-    struct widget *t = add(a, W_SLIDER, (struct rect){ x, y, w, ROW_H }, "Until");
+    struct widget *t = add(a, W_SLIDER, (struct rect){ x, y, w, ROW_H }, N_("Until"));
     snprintf(t->key, sizeof(t->key), "night-to");
     t->lo = 0;
     t->hi = 23 * 60 + 45;
@@ -1680,8 +1681,8 @@ static void build_night(struct app *a, int x, int y, int w)
     y += ROW_H;
     }
     y += 6;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Used when 'Scheduled' is chosen.");
-    add(a, W_LABEL, (struct rect){ x, y + ROW_H - 8, w, ROW_H }, "Super+Shift+N switches the night light on and off.");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("Used when 'Scheduled' is chosen."));
+    add(a, W_LABEL, (struct rect){ x, y + ROW_H - 8, w, ROW_H }, N_("Super+Shift+N switches the night light on and off."));
 }
 
 static void dock_clear_form(struct app *a)
@@ -1702,19 +1703,19 @@ static void dock_put(struct app *a)
     const char *name = a->input[4], *icon = a->input[5], *cmd = a->input[6];
     size_t nl = strlen(name);
     if (!nl || !*cmd) {
-        snprintf(a->dock_err, sizeof(a->dock_err), "Type a name and a command.");
+        snprintf(a->dock_err, sizeof(a->dock_err), tr("Type a name and a command."));
         return;
     }
     if (nl >= 64 || strchr(name, '=') || name[0] == '#' || name[0] == ';' || name[0] == '[' || name[0] == ' ' || name[nl - 1] == ' ') {
-        snprintf(a->dock_err, sizeof(a->dock_err), "Name: no '=', no leading # ; [ or spaces.");
+        snprintf(a->dock_err, sizeof(a->dock_err), tr("Name: no '=', no leading # ; [ or spaces."));
         return;
     }
     if (icon[0] == ' ' || (*icon && icon[strlen(icon) - 1] == ' ') || strchr(icon, ']') || icon[0] == '[') {
-        snprintf(a->dock_err, sizeof(a->dock_err), "Icon: a name, theme:NAME or a picture file.");
+        snprintf(a->dock_err, sizeof(a->dock_err), tr("Icon: a name, theme:NAME or a picture file."));
         return;
     }
     if (cmd[0] == ' ' || cmd[strlen(cmd) - 1] == ' ') {
-        snprintf(a->dock_err, sizeof(a->dock_err), "Command: no space at the start or end.");
+        snprintf(a->dock_err, sizeof(a->dock_err), tr("Command: no space at the start or end."));
         return;
     }
     char key[16];
@@ -1724,7 +1725,7 @@ static void dock_put(struct app *a)
         if (!us)
             break;
         if (i != a->dock_sel && strlen(name) == (size_t)(us - v) && !strncasecmp(name, v, nl)) {
-            snprintf(a->dock_err, sizeof(a->dock_err), "There is already a button with that name.");
+            snprintf(a->dock_err, sizeof(a->dock_err), tr("There is already a button with that name."));
             return;
         }
     }
@@ -1741,13 +1742,13 @@ static void dock_put(struct app *a)
 static void build_keys(struct app *a, int x, int y, int w)
 {
     if (!*kv_get(a, "config-file")) {
-        add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Keyboard shortcuts");
-        add(a, W_LABEL, (struct rect){ x, y + ROW_H, w, ROW_H }, "MellaGUI was started without a configuration file.");
+        add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Keyboard shortcuts"));
+        add(a, W_LABEL, (struct rect){ x, y + ROW_H, w, ROW_H }, N_("MellaGUI was started without a configuration file."));
         return;
     }
     int count = kv_int(a, "keys-count", 0), page = kv_int(a, "keys-page", 0);
     int pages = LM_MAX(1, (count + KEYS_ROWS - 1) / KEYS_ROWS);
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Keyboard shortcuts");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Keyboard shortcuts"));
     y += ROW_H;
     char key[16];
     for (int i = 0; i < KEYS_ROWS; i++) {
@@ -1769,20 +1770,20 @@ static void build_keys(struct app *a, int x, int y, int w)
     snprintf(lbl, sizeof(lbl), "%d / %d", page + 1, pages);
     add(a, W_LABEL, (struct rect){ x + 32, py, 80, MENU_ROW_H }, lbl);
     menu_button(a, x + 100, py, 24, ">", "keys-next", 0);
-    add_button(a, x + w - 150, py, 150, "Restore defaults", "keys-reset")->r.h = MENU_ROW_H - 2;
+    add_button(a, x + w - 150, py, 150, N_("Restore defaults"), "keys-reset")->r.h = MENU_ROW_H - 2;
     py += MENU_ROW_H + 6;
-    const char *rec = a->recording ? "Press the keys..." : a->kcombo[0] ? a->kcombo : "Record a key...";
+    const char *rec = a->recording ? tr("Press the keys...") : a->kcombo[0] ? a->kcombo : tr("Record a key...");
     struct widget *r = add(a, W_BUTTON, (struct rect){ x, py, 150, 26 }, rec);
     snprintf(r->key, sizeof(r->key), "keys-record");
     r->on = a->recording;
-    struct widget *f = add(a, W_INPUT, (struct rect){ x + 158, py, w - 158 - 124, 26 }, "action, e.g. close");
+    struct widget *f = add(a, W_INPUT, (struct rect){ x + 158, py, w - 158 - 124, 26 }, N_("action, e.g. close"));
     snprintf(f->arg, sizeof(f->arg), "2");
     menu_button(a, x + w - 118, py, 24, "<", "keys-act-prev", 0)->r.h = 26;
     menu_button(a, x + w - 92, py, 24, ">", "keys-act-next", 0)->r.h = 26;
-    add_button(a, x + w - 64, py, 64, a->ksel[0] ? "Update" : "Add", "keys-put")->r.h = 26;
+    add_button(a, x + w - 64, py, 64, a->ksel[0] ? N_("Update") : N_("Add"), "keys-put")->r.h = 26;
     py += 32;
     add(a, W_LABEL, (struct rect){ x, py, w, 24 },
-        a->keys_err[0] ? a->keys_err : "Click a shortcut to change it; < > pick an action.");
+        a->keys_err[0] ? a->keys_err : N_("Click a shortcut to change it; < > pick an action."));
 }
 
 /* The action names the keys-actions setting lists, as a cyclic walk from the word the field starts with. */
@@ -1822,7 +1823,7 @@ static void colour_apply(struct app *a)
 {
     uint32_t c;
     if (a->csel < 0 || !lm_theme_parse_color(a->input[3], &c)) {
-        snprintf(a->col_err, sizeof(a->col_err), "Type a colour like #6fa8ff.");
+        snprintf(a->col_err, sizeof(a->col_err), tr("Type a colour like #6fa8ff."));
         return;
     }
     char v[64];
@@ -1835,7 +1836,7 @@ static void keys_put(struct app *a)
 {
     a->keys_err[0] = 0;
     if (!a->kcombo[0] || !a->input[2][0]) {
-        snprintf(a->keys_err, sizeof(a->keys_err), "Record a key and choose an action first.");
+        snprintf(a->keys_err, sizeof(a->keys_err), tr("Record a key and choose an action first."));
         return;
     }
     char word[48];
@@ -1845,7 +1846,7 @@ static void keys_put(struct app *a)
     char pat[52];
     snprintf(pat, sizeof(pat), " %s ", word);
     if (!strstr(names, pat)) {
-        snprintf(a->keys_err, sizeof(a->keys_err), "Unknown action '%s'. Use < > to pick one.", word);
+        snprintf(a->keys_err, sizeof(a->keys_err), tr("Unknown action '%s'. Use < > to pick one."), word);
         return;
     }
     const char *arg = a->input[2] + strlen(word);
@@ -1853,7 +1854,7 @@ static void keys_put(struct app *a)
         arg++;
     bool ws = !strcmp(word, "workspace") || !strcmp(word, "move-to-workspace"), ex = !strcmp(word, "exec");
     if ((ws && !(atoi(arg) >= 1 && atoi(arg) <= 8)) || (ex && !*arg) || (!ws && !ex && *arg) || strlen(a->input[2]) > 250) {
-        snprintf(a->keys_err, sizeof(a->keys_err), ws ? "workspace needs a number 1..8." : ex ? "exec needs a command." : "That action takes no argument.");
+        snprintf(a->keys_err, sizeof(a->keys_err), ws ? tr("workspace needs a number 1..8.") : ex ? tr("exec needs a command.") : tr("That action takes no argument."));
         return;
     }
     if (a->ksel[0] && strcmp(a->ksel, a->kcombo))                    /* moved to another key: the old one goes */
@@ -1919,20 +1920,20 @@ static void colour_set_hex(struct app *a)
 static void build_colours(struct app *a, int x, int y, int w)
 {
     if (!*kv_get(a, "config-file")) {
-        add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Colours");
-        add(a, W_LABEL, (struct rect){ x, y + ROW_H, w, ROW_H }, "MellaGUI was started without a configuration file.");
+        add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Colours"));
+        add(a, W_LABEL, (struct rect){ x, y + ROW_H, w, ROW_H }, N_("MellaGUI was started without a configuration file."));
         return;
     }
     struct colour cols[MAX_COLOURS];
     int n = colour_list(a, cols, MAX_COLOURS), pages = LM_MAX(1, (n + COLS_ROWS - 1) / COLS_ROWS);
     a->cpage = LM_CLAMP(a->cpage, 0, pages - 1);
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Colours");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Colours"));
     y += ROW_H;
     struct theme_entry th[MAX_THEMES];
     int nth = theme_names(a, th, MAX_THEMES);
     if (nth > 0) {                                  /* the theme: a name picks a whole palette; the colours below are tweaks on top of it */
         a->tpage = LM_CLAMP(a->tpage, 0, (nth - 1) / THEMES_SHOWN);
-        add(a, W_LABEL, (struct rect){ x, y, 56, MENU_ROW_H }, "Theme");
+        add(a, W_LABEL, (struct rect){ x, y, 56, MENU_ROW_H }, N_("Theme"));
         int bx = x + 60, bw = LM_MIN(104, (w - 60 - (nth > THEMES_SHOWN ? 60 : 0)) / THEMES_SHOWN - 4);
         if (nth > THEMES_SHOWN)
             menu_button(a, bx, y, 24, "<", "th-prev", 0);
@@ -1962,21 +1963,21 @@ static void build_colours(struct app *a, int x, int y, int w)
     snprintf(lbl, sizeof(lbl), "%d / %d", a->cpage + 1, pages);
     add(a, W_LABEL, (struct rect){ x + 32, y, 80, MENU_ROW_H }, lbl);
     menu_button(a, x + 100, y, 24, ">", "col-next", 0);
-    add_button(a, x + w - 150, y, 150, "Restore defaults", "col-reset")->r.h = MENU_ROW_H - 2;
+    add_button(a, x + w - 150, y, 150, N_("Restore defaults"), "col-reset")->r.h = MENU_ROW_H - 2;
     y += MENU_ROW_H + 6;
     if (a->csel < 0 || a->csel >= n) {
-        add(a, W_LABEL, (struct rect){ x, y, w, 24 }, "Click a colour to change it.");
+        add(a, W_LABEL, (struct rect){ x, y, w, 24 }, N_("Click a colour to change it."));
         return;
     }
     struct widget *pv = add(a, W_SWATCH, (struct rect){ x, y, 26, 26 }, "");
     pv->val = (a->cr << 16) | (a->cg << 8) | a->cb;
     struct widget *hx = add(a, W_INPUT, (struct rect){ x + 34, y, 100, 26 }, "#rrggbb");
     snprintf(hx->arg, sizeof(hx->arg), "3");
-    add_button(a, x + 142, y, 64, "Apply", "col-apply")->r.h = 26;
-    add_button(a, x + 212, y, 120, "Built-in", "col-default")->r.h = 26;
+    add_button(a, x + 142, y, 64, N_("Apply"), "col-apply")->r.h = 26;
+    add_button(a, x + 212, y, 120, N_("Built-in"), "col-default")->r.h = 26;
     add(a, W_LABEL, (struct rect){ x + 340, y + 2, w - 340, 24 }, a->cname);
     y += 30;
-    static const char *const chan[3] = { "Red", "Green", "Blue" }, *const ckey[3] = { "col-r", "col-g", "col-b" };
+    static const char *const chan[3] = { N_("Red"), N_("Green"), N_("Blue") }, *const ckey[3] = { "col-r", "col-g", "col-b" };
     const int *val[3] = { &a->cr, &a->cg, &a->cb };
     for (int i = 0; i < 3; i++) {
         add_slider(a, x, y, w, chan[i], ckey[i], 0, 255, 1, "");
@@ -2037,15 +2038,15 @@ static int dblclick_metric(const struct app *a, int *value, int *lo, int *hi)
 
 static void build_buttons(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Buttons");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Buttons"));
     y += ROW_H;
     int round = 100, lo = 0, hi = 100;
     bool have = *kv_get(a, "config-file") && named_metric(a, "windows.button-roundness", &round, &lo, &hi) >= 0;
     if (!have) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "MellaGUI was started without a configuration file.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("MellaGUI was started without a configuration file."));
         return;
     }
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Dock, launcher and the programs' buttons.");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("Dock, launcher and the programs' buttons."));
     y += ROW_H + 2;
     const uint32_t sample[7] = { lm_theme.icon_files, lm_theme.icon_editor, lm_theme.icon_images, lm_theme.icon_camera, lm_theme.icon_code, lm_theme.icon_bell, lm_theme.icon_launcher };
     for (int i = 0; i < 7; i++) {                                   /* a preview in the shape and the colours that are set */
@@ -2054,7 +2055,7 @@ static void build_buttons(struct app *a, int x, int y, int w)
         snprintf(p->arg, sizeof(p->arg), "r%d", round);
     }
     y += 52;
-    struct widget *sl = add(a, W_SLIDER, (struct rect){ x, y, w, ROW_H }, "Roundness");
+    struct widget *sl = add(a, W_SLIDER, (struct rect){ x, y, w, ROW_H }, N_("Roundness"));
     snprintf(sl->key, sizeof(sl->key), "roundness");
     sl->lo = lo;
     sl->hi = hi;
@@ -2063,10 +2064,10 @@ static void build_buttons(struct app *a, int x, int y, int w)
     sl->val = round;
     y += ROW_H + 6;
     const char *mode = kv_get(a, "theme-buttons");
-    add(a, W_LABEL, (struct rect){ x, y, 80, ROW_H }, "Colours");
-    add_radio(a, x + 80, y, 120, "Colourful", "theme-buttons", "colourful", !strcmp(mode, "colourful") || !*mode);
-    add_radio(a, x + 210, y, 130, "One colour", "theme-buttons", "accent", !strcmp(mode, "accent"));
-    add_radio(a, x + 350, y, 90, "Grey", "theme-buttons", "grey", !strcmp(mode, "grey"));
+    add(a, W_LABEL, (struct rect){ x, y, 80, ROW_H }, N_("Colours"));
+    add_radio(a, x + 80, y, 120, N_("Colourful"), "theme-buttons", "colourful", !strcmp(mode, "colourful") || !*mode);
+    add_radio(a, x + 210, y, 130, N_("One colour"), "theme-buttons", "accent", !strcmp(mode, "accent"));
+    add_radio(a, x + 350, y, 90, N_("Grey"), "theme-buttons", "grey", !strcmp(mode, "grey"));
     y += ROW_H + 4;
     struct colour cols[MAX_COLOURS];
     int n = colour_list(a, cols, MAX_COLOURS);
@@ -2077,16 +2078,16 @@ static void build_buttons(struct app *a, int x, int y, int w)
             char hex[40];
             snprintf(hex, sizeof(hex), "#%06x%s", cols[i].value, cols[i].changed ? " *" : "");
             add(a, W_LABEL, (struct rect){ x + 110, y, 90, ROW_H }, hex);
-            add_button(a, x + 210, y, 230, "Choose the one colour...", "theme-accent");
-            add(a, W_LABEL, (struct rect){ x, y, 80, ROW_H }, "Accent");
+            add_button(a, x + 210, y, 230, N_("Choose the one colour..."), "theme-accent");
+            add(a, W_LABEL, (struct rect){ x, y, 80, ROW_H }, N_("Accent"));
             break;
         }
     y += ROW_H + 8;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "One colour keeps each button's lightness.");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("One colour keeps each button's lightness."));
     y += ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Top panel");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Top panel"));
     y += ROW_H;
-    add_button(a, x, y, 150, "Default order", "panel-reset");
+    add_button(a, x, y, 150, N_("Default order"), "panel-reset");
 }
 
 /* ---- the Font part of the Themes page ------------------------------------------------------------------------------------ */
@@ -2100,7 +2101,7 @@ static int g_nfonts = -1;
 static void font_label(const char *path, char *out, size_t n)
 {
     if (!strcmp(path, "bitmap")) {
-        snprintf(out, n, "the built-in pixel font");
+        snprintf(out, n, tr("the built-in pixel font"));
         return;
     }
     const char *b = strrchr(path, '/');
@@ -2112,38 +2113,38 @@ static void font_label(const char *path, char *out, size_t n)
 
 static void build_font(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Font");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Font"));
     y += ROW_H;
     if (!*kv_get(a, "config-file")) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "MellaGUI was started without a configuration file.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("MellaGUI was started without a configuration file."));
         return;
     }
     if (g_nfonts < 0)
         g_nfonts = lm_font_list(g_fonts, FONTS_MAX);
     char name[48], line[64];
     font_label(kv_get(a, "font-name"), name, sizeof(name));
-    snprintf(line, sizeof(line), "In use: %.50s", name);
+    snprintf(line, sizeof(line), tr("In use: %.50s"), name);
     add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, line);
     y += ROW_H;
     add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "AaBbCc ÕÄÖÜ õäöü Šš Žž 0123456789 {}[]");
     y += ROW_H + 4;
     if (!strcmp(kv_get(a, "font-locked"), "1")) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "MELLAGUI_FONT is set: it decides, not this page.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("MELLAGUI_FONT is set: it decides, not this page."));
         y += ROW_H;
     }
     const char *cur = kv_get(a, "font-file");
-    add_radio(a, x, y, 130, "Automatic", "font-pick", "auto", !strcmp(cur, "auto") || !*cur);
-    add_radio(a, x + 140, y, 200, "Built-in pixel font", "font-pick", "bitmap", !strcmp(cur, "bitmap"));
+    add_radio(a, x, y, 130, N_("Automatic"), "font-pick", "auto", !strcmp(cur, "auto") || !*cur);
+    add_radio(a, x + 140, y, 200, N_("Built-in pixel font"), "font-pick", "bitmap", !strcmp(cur, "bitmap"));
     y += ROW_H + 4;
     const char *ui = kv_get(a, "font-ui");
-    add(a, W_LABEL, (struct rect){ x, y, 70, ROW_H }, "Labels");
-    add_radio(a, x + 70, y, 150, "Proportional", "font-ui", "auto", strcmp(ui, "mono") != 0);
-    add_radio(a, x + 230, y, 140, "Monospace", "font-ui", "mono", !strcmp(ui, "mono"));
+    add(a, W_LABEL, (struct rect){ x, y, 70, ROW_H }, N_("Labels"));
+    add_radio(a, x + 70, y, 150, N_("Proportional"), "font-ui", "auto", strcmp(ui, "mono") != 0);
+    add_radio(a, x + 230, y, 140, N_("Monospace"), "font-ui", "mono", !strcmp(ui, "mono"));
     y += ROW_H + 4;
     int pages = LM_MAX(1, (g_nfonts + FONTS_ROWS - 1) / FONTS_ROWS);
     a->fpage = LM_CLAMP(a->fpage, 0, pages - 1);
     if (g_nfonts == 0) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "No monospace TrueType font is installed.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("No monospace TrueType font is installed."));
         y += ROW_H;
     }
     for (int i = a->fpage * FONTS_ROWS; i < LM_MIN(g_nfonts, (a->fpage + 1) * FONTS_ROWS); i++, y += ROW_H) {
@@ -2156,14 +2157,14 @@ static void build_font(struct app *a, int x, int y, int w)
         y += 4;
         add_button(a, x, y, 40, "<", "font-prev");
         add_button(a, x + 48, y, 40, ">", "font-next");
-        snprintf(line, sizeof(line), "%d-%d of %d", a->fpage * FONTS_ROWS + 1, LM_MIN(g_nfonts, (a->fpage + 1) * FONTS_ROWS), g_nfonts);
+        snprintf(line, sizeof(line), tr("%d-%d of %d"), a->fpage * FONTS_ROWS + 1, LM_MIN(g_nfonts, (a->fpage + 1) * FONTS_ROWS), g_nfonts);
         add(a, W_LABEL, (struct rect){ x + 100, y, w - 100, ROW_H }, line);
     }
     y += pages > 1 ? ROW_H + 8 : 8;
     if (*kv_get(a, "scale")) {                               /* the size of the text = the scale of the shell (Display > Scale): every layout is in pixels around the line */
         int sc = atoi(kv_get(a, "scale"));
         static const int steps[] = { 100, 125, 150, 200 };
-        add(a, W_LABEL, (struct rect){ x, y, 70, ROW_H }, "Size");
+        add(a, W_LABEL, (struct rect){ x, y, 70, ROW_H }, N_("Size"));
         for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
             char nm[8], lab[16];
             snprintf(nm, sizeof(nm), "%d", steps[i]);
@@ -2191,10 +2192,10 @@ static void metric_flush(struct app *a)
 
 static void build_sizes(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Sizes in pixels");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Sizes in pixels"));
     y += ROW_H;
     if (!*kv_get(a, "config-file")) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "MellaGUI was started without a configuration file.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("MellaGUI was started without a configuration file."));
         return;
     }
     struct metric m[MAX_METRICS];
@@ -2218,9 +2219,9 @@ static void build_sizes(struct app *a, int x, int y, int w)
     snprintf(lbl, sizeof(lbl), "%d / %d", a->mpage + 1, pages);
     add(a, W_LABEL, (struct rect){ x + 32, y, 80, MENU_ROW_H }, lbl);
     menu_button(a, x + 100, y, 24, ">", "met-next", 0);
-    add_button(a, x + w - 150, y, 150, "Restore defaults", "met-reset")->r.h = MENU_ROW_H - 2;
+    add_button(a, x + w - 150, y, 150, N_("Restore defaults"), "met-reset")->r.h = MENU_ROW_H - 2;
     y += MENU_ROW_H + 6;
-    add(a, W_LABEL, (struct rect){ x, y, w, 24 }, "Applied when you let go. * = not the built-in size.");
+    add(a, W_LABEL, (struct rect){ x, y, w, 24 }, N_("Applied when you let go. * = not the built-in size."));
 }
 
 static void build_sound_output(struct app *a, int x, int y, int w)
@@ -2231,7 +2232,7 @@ static void build_sound_output(struct app *a, int x, int y, int w)
     /* 1. the sound card's output (PipeWire card profile): analog, HDMI, S/PDIF - this is how HDMI audio is chosen */
     shown = pick_entries(kv_get(a, "audio-profiles"), 3, ents);
     if (shown) {
-        add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Output device (HDMI, analog ...)");
+        add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Output device (HDMI, analog ...)"));
         y += ROW_H;
         cur = kv_get(a, "audio-profile");
         for (int i = 0; i < shown; i++) {
@@ -2241,7 +2242,7 @@ static void build_sound_output(struct app *a, int x, int y, int w)
         y += 6;
     }
     /* 2. the sound server's default output for applications */
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Applications (PulseAudio / PipeWire)");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Applications (PulseAudio / PipeWire)"));
     y += ROW_H;
     cur = kv_get(a, "sink");
     shown = pick_entries(kv_get(a, "sinks"), 2, ents);
@@ -2252,22 +2253,22 @@ static void build_sound_output(struct app *a, int x, int y, int w)
     if (!shown) {
         const char *why = kv_get(a, "sinks-status");
         if (!strcmp(why, "missing-tools")) {
-            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Neither pactl nor wpctl is installed.");
+            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("Neither pactl nor wpctl is installed."));
             add(a, W_LABEL, (struct rect){ x, y + ROW_H, w, ROW_H }, "sudo apt install pulseaudio-utils");
             y += 2 * ROW_H;
         } else if (!strcmp(why, "no-server")) {
-            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "No sound server answers. Start it with:");
+            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("No sound server answers. Start it with:"));
             add(a, W_LABEL, (struct rect){ x, y + ROW_H, w, ROW_H }, "systemctl --user enable --now pipewire");
             add(a, W_LABEL, (struct rect){ x, y + 2 * ROW_H, w, ROW_H }, "pipewire-pulse wireplumber");
             y += 3 * ROW_H;
         } else {
-            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "Looking for a sound server...");
+            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("Looking for a sound server..."));
             y += ROW_H;
         }
     }
     y += 6;
     /* 3. MellaGUI's own beeps (ALSA device) */
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "MellaGUI's own beeps (ALSA)");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("MellaGUI's own beeps (ALSA)"));
     y += ROW_H;
     cur = kv_get(a, "audio-out");
     shown = pick_entries(kv_get(a, "audio-outs"), 4, ents);
@@ -2277,12 +2278,12 @@ static void build_sound_output(struct app *a, int x, int y, int w)
     }
     /* 4. the start-up chime */
     y += 4;
-    add_check(a, x, y, w - 110, "Play the start-up chime", "startup-sound", kv_int(a, "startup-sound", 1) != 0);
-    struct widget *pl = add_button(a, x + w - 100, y + 2, 84, "Play now", "startup-sound-play");
+    add_check(a, x, y, w - 110, N_("Play the start-up chime"), "startup-sound", kv_int(a, "startup-sound", 1) != 0);
+    struct widget *pl = add_button(a, x + w - 100, y + 2, 84, N_("Play now"), "startup-sound-play");
     pl->r.h = ROW_H - 6;
     /* 5. the equalizer: a program of its own (ten bands and presets for all the sound of the computer) */
     y += ROW_H + 8;
-    struct widget *eqb = add(a, W_BUTTON, (struct rect){ x, y, 260, ROW_H - 4 }, "Equalizer...");
+    struct widget *eqb = add(a, W_BUTTON, (struct rect){ x, y, 260, ROW_H - 4 }, N_("Equalizer..."));
     snprintf(eqb->key, sizeof(eqb->key), "launch");
     snprintf(eqb->arg, sizeof(eqb->arg), "mellagui-equalizer");
 }
@@ -2290,13 +2291,13 @@ static void build_sound_output(struct app *a, int x, int y, int w)
 /* The microphone: which input applications record from, its level and mute. */
 static void build_sound_mic(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Microphone");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Microphone"));
     y += ROW_H;
     struct entry ents[8];
     int shown = pick_entries(kv_get(a, "sources"), 2, ents);
     if (!shown) {
         const char *why = kv_get(a, "sinks-status");
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, !strcmp(why, "ok") ? "No microphone found." : "No sound server answers (see the Output part).");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, !strcmp(why, "ok") ? N_("No microphone found.") : N_("No sound server answers (see the Output part)."));
         return;
     }
     const char *cur = kv_get(a, "source");
@@ -2305,14 +2306,14 @@ static void build_sound_mic(struct app *a, int x, int y, int w)
         y += ROW_H;
     }
     y += 6;
-    add_slider(a, x, y, w, "Input level", "source-volume", 0, 100, 5, " %");
+    add_slider(a, x, y, w, N_("Input level"), "source-volume", 0, 100, 5, " %");
     y += ROW_H;
-    add_check(a, x, y, w, "Muted", "source-mute", kv_int(a, "source-mute", 0) != 0);
+    add_check(a, x, y, w, N_("Muted"), "source-mute", kv_int(a, "source-mute", 0) != 0);
 }
 
 static void build_sound(struct app *a, int x, int y, int w)
 {
-    static const char *const names[2] = { "Output", "Microphone" };
+    static const char *const names[2] = { N_("Output"), N_("Microphone") };
     if (a->sound_tab == 1)
         build_sound_mic(a, x, y, w);
     else
@@ -2324,7 +2325,7 @@ static void attach_help(struct app *a, int px, int pw);
 
 static void build_input(struct app *a, int x, int y, int w)
 {
-    static const char *const names[2] = { "Keyboard", "Pointer" };
+    static const char *const names[2] = { N_("Keyboard"), N_("Pointer") };
     if (a->input_tab == 1)
         build_pointer(a, x, y, w);
     else
@@ -2334,7 +2335,7 @@ static void build_input(struct app *a, int x, int y, int w)
 
 static void build_theme(struct app *a, int x, int y, int w)
 {
-    static const char *const names[4] = { "Font", "Colours", "Buttons", "Sizes" };  /* Font (part 3) stands first: the others keep their places */
+    static const char *const names[4] = { N_("Font"), N_("Colours"), N_("Buttons"), N_("Sizes") };  /* Font (part 3) stands first: the others keep their places */
     if (a->theme_tab == 3)
         build_font(a, x, y, w);
     else if (a->theme_tab == 2)
@@ -2352,20 +2353,20 @@ static void build_printers(struct app *a, int x, int y, int w);
 static void build_user(struct app *a, int x, int y, int w);
 static void build_assistant(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Assistant (Claude)");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Assistant (Claude)"));
     y += ROW_H;
-    add_check(a, x, y, w, "Let programs ask Claude", "ai-enabled", aiconf_enabled());
+    add_check(a, x, y, w, N_("Let programs ask Claude"), "ai-enabled", aiconf_enabled());
     y += ROW_H;
     bool key = aiconf_key_there();
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, key ? "An API key is saved." : "No API key yet: nothing can ask without one.");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, key ? N_("An API key is saved.") : N_("No API key yet: nothing can ask without one."));
     y += ROW_H + 8;
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "API key");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("API key"));
     y += ROW_H;
-    add_pass(a, x, y, w, key ? "New key (replaces it)" : "API key", 3);
+    add_pass(a, x, y, w, key ? N_("New key (replaces it)") : N_("API key"), 3);
     y += ROW_H + 4;
-    add_button(a, x, y, 110, "Save key", "ai-save");
+    add_button(a, x, y, 110, N_("Save key"), "ai-save");
     if (key)
-        add_button(a, x + 120, y, 130, "Remove key", "ai-forget");
+        add_button(a, x + 120, y, 130, N_("Remove key"), "ai-forget");
     y += ROW_H + 2;
     if (a->ai_msg[0]) {
         add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, a->ai_msg);
@@ -2373,10 +2374,10 @@ static void build_assistant(struct app *a, int x, int y, int w)
     }
     y += 8;
     add_note(a, x, y, w,
-             "The key is made at platform.claude.com/settings/keys (it is not a Claude subscription). It is kept in a file only you can read, "
+             N_("The key is made at platform.claude.com/settings/keys (it is not a Claude subscription). It is kept in a file only you can read, "
              "~/.config/mellagui/anthropic-key. The switch is in ~/.config/mellagui/ai.conf. Nothing is sent while the switch is off. When it is on, a "
              "program asks only for what you choose in it. The Server program (its Assistant page, the Explain button of the Logs) shows exactly what would "
-             "be sent and waits for Send, addresses and names blotted out. A game you play against Claude sends the position and the moves by itself.");
+             "be sent and waits for Send, addresses and names blotted out. A game you play against Claude sends the position and the moves by itself."));
 }
 
 #define TAB_TOP 12
@@ -2405,7 +2406,7 @@ static void build(struct app *a)
     int order[N_PAGES];                                                 /* the list at the left is in alphabetical order (the page numbers stay what they are) */
     for (int i = 0; i < N_PAGES; i++) {
         int k = i;
-        while (k > 0 && strcasecmp(PAGE_NAMES[order[k - 1]], PAGE_NAMES[i]) > 0) {
+        while (k > 0 && strcasecmp(tr(PAGE_NAMES[order[k - 1]]), tr(PAGE_NAMES[i])) > 0) {
             order[k] = order[k - 1];
             k--;
         }
@@ -2472,8 +2473,8 @@ static void fill(struct app *a, struct rect r, uint32_t color);
 static void draw_text(struct app *a, int x, int y, const char *s, uint32_t color, int max_w);
 
 #define HELP_D 18                                       /* diameter of the circle */
-#define HELP_LINES 48
-#define HELP_COLS 100
+#define HELP_LINES 80
+#define HELP_COLS 180
 
 /* The key under which a widget's help is kept ("@Heading" for a heading), or false for a widget that has none. */
 static bool help_key(const struct widget *w, char *key, size_t n, const char **arg)
@@ -2481,7 +2482,7 @@ static bool help_key(const struct widget *w, char *key, size_t n, const char **a
     *arg = NULL;
     switch (w->kind) {
     case W_HEADING:
-        if (!strncmp(w->text, "Current resolution", 18) || !strcmp(w->text, "Resolution"))
+        if (!strncmp(w->text, tr("Current resolution: %d x %d"), strcspn(tr("Current resolution: %d x %d"), "%")) || !strcmp(w->text, tr("Resolution")))
             snprintf(key, n, "@Resolution");
         else
             snprintf(key, n, "@%.62s", w->text);
@@ -2530,9 +2531,9 @@ static void help_open(struct app *a, const char *key, const char *arg)
                 const char *what = lm_metrics_what(sec, nm);
                 snprintf(a->help_title, sizeof(a->help_title), "%s", m[i].name);
                 snprintf(a->help_text, sizeof(a->help_text),
-                         "%s%s.\nBuilt-in size: %d pixels; allowed: %d to %d.\nThe size is sent when you let go of the slider and the shell follows at once. "
-                         "A * after the value marks a size that is not the built-in one; 'Restore defaults' brings all of them back.",
-                         what && *what ? "Size of the " : "", what && *what ? what : "A size of the shell", m[i].def, m[i].lo, m[i].hi);
+                         tr("%s%s.\nBuilt-in size: %d pixels; allowed: %d to %d.\nThe size is sent when you let go of the slider and the shell follows at once. "
+                         "A * after the value marks a size that is not the built-in one; 'Restore defaults' brings all of them back."),
+                         what && *what ? tr("Size of the ") : "", what && *what ? what : tr("A size of the shell"), m[i].def, m[i].lo, m[i].hi);
                 a->help_scroll = 0;
                 a->win.redraw = true;
                 return;
@@ -2542,11 +2543,11 @@ static void help_open(struct app *a, const char *key, const char *arg)
     if (!strcmp(key, "@Resolution"))
         key = "resolution";
     if (!settings_help(key, arg, &title, &text)) {
-        title = "No help";
-        text = "There is no help text for this one yet.";
+        title = tr("No help");
+        text = tr("There is no help text for this one yet.");
     }
-    snprintf(a->help_title, sizeof(a->help_title), "%s", title);
-    snprintf(a->help_text, sizeof(a->help_text), "%s", text);
+    snprintf(a->help_title, sizeof(a->help_title), "%s", tr(title));
+    snprintf(a->help_text, sizeof(a->help_text), "%s", tr(text));
     a->help_scroll = 0;
     a->win.redraw = true;
 }
@@ -2581,7 +2582,7 @@ static void attach_help(struct app *a, int px, int pw)
             snprintf(seen[nseen++], sizeof(seen[0]), "%s", id);
         struct rect hr;
         if (w->kind == W_HEADING) {
-            int tw = LM_MIN(lm_font_text_width_bold(w->text), w->label_w > 0 ? w->label_w : 1 << 20) + 10;
+            int tw = LM_MIN(lm_font_text_width_bold(tr(w->text)), w->label_w > 0 ? w->label_w : 1 << 20) + 10;
             hr = (struct rect){ w->r.x + LM_MIN(tw, w->r.w - HELP_D - 2), w->r.y + (w->r.h - HELP_D) / 2 - 1, HELP_D, HELP_D };
         } else {
             hr = (struct rect){ px + pw - HELP_D - 2, w->r.y + (w->r.h - HELP_D) / 2, HELP_D, HELP_D };
@@ -2616,7 +2617,7 @@ static int help_wrap(const char *text, int cols, char lines[][HELP_COLS + 1], in
     cols = LM_MIN(cols, HELP_COLS);
     for (const char *p = text; *p && n < max;) {
         size_t pl = strcspn(p, "\n");
-        char para[1400];
+        char para[3000];
         snprintf(para, sizeof(para), "%.*s", (int)LM_MIN(pl, sizeof(para) - 1), p);
         p += pl + (p[pl] ? 1 : 0);
         char line[HELP_COLS + 1] = "";
@@ -2704,7 +2705,7 @@ static void paint_help(struct app *a)
     }
     bool hot = a->px >= g->close.x && a->px < g->close.x + g->close.w && a->py >= g->close.y && a->py < g->close.y + g->close.h;
     wlwin_round_fill(&a->win, g->close.x, g->close.y, g->close.w, g->close.h, 14, hot ? COL_DOWN : COL_HOVER);
-    draw_text(a, g->close.x + (g->close.w - lm_font_text_width("Close")) / 2, g->close.y + (g->close.h - LM_FONT_H) / 2, "Close", COL_TEXT, 0);
+    draw_text(a, g->close.x + (g->close.w - lm_font_text_width(tr("Close"))) / 2, g->close.y + (g->close.h - LM_FONT_H) / 2, N_("Close"), COL_TEXT, 0);
     free(g);
 }
 
@@ -2844,12 +2845,12 @@ static void pick_accept(struct app *a)
     struct stat st;
     pick_base(base, sizeof(base));
     if (!a->pick_buf[0] || a->pick_buf[strlen(a->pick_buf) - 1] == '/') {
-        snprintf(a->pick_err, sizeof(a->pick_err), "Pick a picture from the list, or type its name");
+        snprintf(a->pick_err, sizeof(a->pick_err), tr("Pick a picture from the list, or type its name"));
         return;
     }
     lm_resolve_path(base, a->pick_buf, full, sizeof(full));
     if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) {
-        snprintf(a->pick_err, sizeof(a->pick_err), "There is no such file");
+        snprintf(a->pick_err, sizeof(a->pick_err), tr("There is no such file"));
         return;
     }
     send_set(a, wall_key(a), full);                                     /* the same setting the field and Apply write */
@@ -2866,8 +2867,8 @@ static void paint_pick(struct app *a)
     wlcard_pane(w, c->x, c->y, c->w, c->h, 11, COL_ACCENT, true);
     wlwin_round_fill(w, c->x - 1, c->y - 1, c->w + 2, c->h + 2, 11, COL_ACCENT);
     wlwin_round_fill(w, c->x, c->y, c->w, c->h, 10, COL_BG);
-    draw_text(a, c->x + 16, c->y + 14, "Choose a wallpaper", COL_TEXT, c->w - 32);
-    draw_text(a, c->x + 16, c->y + 40, "Pick a picture below or type its path (Tab completes)", COL_DIM, c->w - 32);
+    draw_text(a, c->x + 16, c->y + 14, N_("Choose a wallpaper"), COL_TEXT, c->w - 32);
+    draw_text(a, c->x + 16, c->y + 40, N_("Pick a picture below or type its path (Tab completes)"), COL_DIM, c->w - 32);
     wlwin_round_fill(w, g.fx, g.fy, g.fw, 26, 8, COL_FIELD);
     wltext_paint(w, g.fx + 8, g.fy + 5, g.fw - 16, a->pick_buf, true, COL_TEXT, COL_HOVER, COL_ACCENT);
     char base[PATH_MAX];
@@ -2891,11 +2892,11 @@ static void paint_pick(struct app *a)
         }
     }
     const struct rect *bs[2] = { &g.cancel, &g.ok };
-    static const char *const names[2] = { "Cancel", "Choose" };
+    static const char *const names[2] = { N_("Cancel"), N_("Choose") };
     for (int i = 0; i < 2; i++) {
         bool hot = in_rect(bs[i], a->px, a->py);
         wlwin_round_fill(w, bs[i]->x, bs[i]->y, bs[i]->w, bs[i]->h, 14, a->pick_down == i ? COL_DOWN : hot || a->pick_hover == i ? COL_HOVER : COL_KEY);
-        draw_text(a, bs[i]->x + (bs[i]->w - lm_font_text_width(names[i])) / 2, bs[i]->y + (bs[i]->h - LM_FONT_H) / 2, names[i], COL_TEXT, 0);
+        draw_text(a, bs[i]->x + (bs[i]->w - lm_font_text_width(tr(names[i]))) / 2, bs[i]->y + (bs[i]->h - LM_FONT_H) / 2, names[i], COL_TEXT, 0);
     }
 }
 
@@ -2970,9 +2971,9 @@ static void pick_key(struct app *a, uint32_t ks)
         char list[160];
         int n = lm_complete_path(base, a->pick_buf, sizeof(a->pick_buf), true, list, sizeof(list));
         if (n == 0)
-            snprintf(a->pick_err, sizeof(a->pick_err), "Nothing here starts like that");
+            snprintf(a->pick_err, sizeof(a->pick_err), tr("Nothing here starts like that"));
         else if (n > 1)
-            snprintf(a->pick_err, sizeof(a->pick_err), "%d matches", n);
+            snprintf(a->pick_err, sizeof(a->pick_err), tr("%d matches"), n);
         else
             a->pick_err[0] = 0;
         wltext_end(a->pick_buf);
@@ -3085,9 +3086,9 @@ static void printers_do(struct app *a, const char *const *argv, const char *ok)
     if (st == 0)
         snprintf(a->pr_msg, sizeof(a->pr_msg), "%s", ok);
     else if (strstr(out, "Forbidden"))
-        snprintf(a->pr_msg, sizeof(a->pr_msg), "Forbidden: you are not in the lpadmin group (sudo usermod -aG lpadmin $USER, then log in again).");
+        snprintf(a->pr_msg, sizeof(a->pr_msg), tr("Forbidden: you are not in the lpadmin group (sudo usermod -aG lpadmin $USER, then log in again)."));
     else
-        snprintf(a->pr_msg, sizeof(a->pr_msg), "%s", st < 0 ? "CUPS did not answer in time." : out[0] ? out : "CUPS refused it.");
+        snprintf(a->pr_msg, sizeof(a->pr_msg), "%s", st < 0 ? tr("CUPS did not answer in time.") : out[0] ? out : tr("CUPS refused it."));
     printers_refresh(a);
     if (st == 0 && !strcmp(argv[0], "cancel")) {            /* a job that is being printed goes only when the filter lets go of it: look again for a few seconds */
         int left = !strcmp(argv[1], "-a") ? 0 : jobs_before - 1;
@@ -3096,7 +3097,7 @@ static void printers_do(struct app *a, const char *const *argv, const char *ok)
             printers_refresh(a);
         }
         if (a->npj > left)
-            snprintf(a->pr_msg, sizeof(a->pr_msg), "CUPS was told to cancel it, but the printer still holds it. Try again in a moment.");
+            snprintf(a->pr_msg, sizeof(a->pr_msg), tr("CUPS was told to cancel it, but the printer still holds it. Try again in a moment."));
     }
     a->win.redraw = true;
 }
@@ -3110,7 +3111,7 @@ static void printers_drv_search(struct app *a)
             return;
         const char *c[] = { "lpinfo", "-m", NULL };
         if (pr_run(c, a->pr_drv_text, cap, 40) != 0) {
-            snprintf(a->pr_msg, sizeof(a->pr_msg), "Could not list the drivers (lpinfo needs the rights of a CUPS administrator).");
+            snprintf(a->pr_msg, sizeof(a->pr_msg), tr("Could not list the drivers (lpinfo needs the rights of a CUPS administrator)."));
             free(a->pr_drv_text);
             a->pr_drv_text = NULL;
             a->npd = a->pd_total = 0;
@@ -3149,7 +3150,7 @@ static void printers_drv_use(struct app *a, const char *model)
     argv[n++] = "-m";
     argv[n++] = (char *)model;
     argv[n] = NULL;
-    printers_do(a, (const char *const *)argv, a->pr_drv_new ? "The printer is added." : "The driver is changed.");
+    printers_do(a, (const char *const *)argv, a->pr_drv_new ? tr("The printer is added.") : tr("The driver is changed."));
     a->pr_drv_view = false;
     a->npf = 0;
 }
@@ -3159,7 +3160,7 @@ static void printers_addr_next(struct app *a)
 {
     char uri[200], out[4096], name[PR_NAME_MAX] = "", host[64];
     if (!pr_addr_uri(a->input[1], uri, sizeof(uri))) {
-        snprintf(a->pr_msg, sizeof(a->pr_msg), "That is not an address (an IP number, a name like printer.local, or ipp://...).");
+        snprintf(a->pr_msg, sizeof(a->pr_msg), tr("That is not an address (an IP number, a name like printer.local, or ipp://...)."));
         return;
     }
     const char *tool[] = { "ipptool", "-tv", uri, "get-printer-attributes.test", NULL };
@@ -3172,7 +3173,7 @@ static void printers_addr_next(struct app *a)
             pr_name_from(hint, name, sizeof(name));
         }
     } else {
-        snprintf(a->pr_msg, sizeof(a->pr_msg), "Nothing answered at that address (or ipptool is not installed): going on anyway.");
+        snprintf(a->pr_msg, sizeof(a->pr_msg), tr("Nothing answered at that address (or ipptool is not installed): going on anyway."));
     }
     if (!name[0]) {
         const char *h = strstr(uri, "://") + 3;
@@ -3186,40 +3187,40 @@ static void printers_addr_next(struct app *a)
 
 static void build_printers(struct app *a, int x, int y, int w)
 {
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Printers");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Printers"));
     y += ROW_H;
     if (!a->pr_cups) {
-        add_note(a, x, y, w, "CUPS is not installed (there is no lpstat). Install it (cups, and cups-filters for driverless printing), then press Refresh.");
+        add_note(a, x, y, w, N_("CUPS is not installed (there is no lpstat). Install it (cups, and cups-filters for driverless printing), then press Refresh."));
         y += 3 * ROW_H;
-        add_button(a, x, y, 110, "Refresh", "pr-refresh");
+        add_button(a, x, y, 110, N_("Refresh"), "pr-refresh");
         return;
     }
     if (a->pr_addr_view) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "The printer's address");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("The printer's address"));
         y += ROW_H;
-        struct widget *f = add(a, W_INPUT, (struct rect){ x, y, w - 88, 26 }, "192.168.1.50, printer.local or ipp://...");
+        struct widget *f = add(a, W_INPUT, (struct rect){ x, y, w - 88, 26 }, N_("192.168.1.50, printer.local or ipp://..."));
         snprintf(f->arg, sizeof(f->arg), "1");
-        add_button(a, x + w - 80, y, 80, "Next", "pr-addr-next")->r.h = 26;
+        add_button(a, x + w - 80, y, 80, N_("Next"), "pr-addr-next")->r.h = 26;
         y += ROW_H + 6;
-        add_button(a, x, y, 100, "Back", "pr-addr-back");
+        add_button(a, x, y, 100, N_("Back"), "pr-addr-back");
         y += ROW_H + 6;
         if (a->pr_msg[0]) {
             add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, a->pr_msg);
             y += ROW_H;
         }
-        add_note(a, x, y, w, "Use this when Find printers does not show it. Give the printer a fixed address in your router so it does not change.");
+        add_note(a, x, y, w, N_("Use this when Find printers does not show it. Give the printer a fixed address in your router so it does not change."));
         return;
     }
     if (a->pr_drv_view) {
         char t[160];
-        snprintf(t, sizeof(t), "Driver for %s", a->pr_drv_name);
+        snprintf(t, sizeof(t), tr("Driver for %s"), a->pr_drv_name);
         add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, t);
         y += ROW_H;
-        add_button(a, x, y, w, "No driver: the printer tells what it can (IPP Everywhere)", "pr-drv-none");
+        add_button(a, x, y, w, N_("No driver: the printer tells what it can (IPP Everywhere)"), "pr-drv-none");
         y += ROW_H + 6;
-        struct widget *f = add(a, W_INPUT, (struct rect){ x, y, w - 88, 26 }, "search the drivers: make and model");
+        struct widget *f = add(a, W_INPUT, (struct rect){ x, y, w - 88, 26 }, N_("search the drivers: make and model"));
         snprintf(f->arg, sizeof(f->arg), "0");
-        add_button(a, x + w - 80, y, 80, "Search", "pr-drv-search")->r.h = 26;
+        add_button(a, x + w - 80, y, 80, N_("Search"), "pr-drv-search")->r.h = 26;
         y += ROW_H + 4;
         for (int i = 0; i < a->npd; i++) {
             struct widget *b = add_button(a, x, y, w, a->pd[i].text, "pr-drv-use");
@@ -3227,15 +3228,15 @@ static void build_printers(struct app *a, int x, int y, int w)
             y += ROW_H;
         }
         if (a->pd_total > a->npd) {
-            snprintf(t, sizeof(t), "%d more match: add words to the search.", a->pd_total - a->npd);
+            snprintf(t, sizeof(t), tr("%d more match: add words to the search."), a->pd_total - a->npd);
             add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, t);
             y += ROW_H;
         } else if (!a->npd && a->pr_drv_text) {
-            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "No driver matches. Install one (printer-driver-gutenprint, the maker's) and search again.");
+            add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("No driver matches. Install one (printer-driver-gutenprint, the maker's) and search again."));
             y += ROW_H;
         }
         y += 4;
-        add_button(a, x, y, 100, "Back", "pr-drv-back");
+        add_button(a, x, y, 100, N_("Back"), "pr-drv-back");
         y += ROW_H + 4;
         if (a->pr_msg[0])
             add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, a->pr_msg);
@@ -3243,28 +3244,28 @@ static void build_printers(struct app *a, int x, int y, int w)
     }
     if (a->pr_jobs_view && a->prsel >= 0 && a->prsel < a->npr) {
         char t[160];
-        snprintf(t, sizeof(t), "Jobs of %s", a->pr[a->prsel].name);
+        snprintf(t, sizeof(t), tr("Jobs of %s"), a->pr[a->prsel].name);
         add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, t);
         y += ROW_H;
         for (int i = 0; i < a->npj; i++) {
-            snprintf(t, sizeof(t), "x  %s  %s  %s bytes  %s", a->pj[i].id, a->pj[i].user, a->pj[i].size, a->pj[i].when);
+            snprintf(t, sizeof(t), tr("x  %s  %s  %s bytes  %s"), a->pj[i].id, a->pj[i].user, a->pj[i].size, a->pj[i].when);
             struct widget *b = add_button(a, x, y, w, t, "pr-jobcancel");
             snprintf(b->arg, sizeof(b->arg), "%d", i);
             y += ROW_H;
         }
         y += 6;
-        add_button(a, x, y, 100, "Back", "pr-back");
-        add_button(a, x + 110, y, 130, "Cancel all", "pr-cancel");
+        add_button(a, x, y, 100, N_("Back"), "pr-back");
+        add_button(a, x + 110, y, 130, N_("Cancel all"), "pr-cancel");
         y += ROW_H + 6;
         if (a->pr_msg[0]) {
             add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, a->pr_msg);
             y += ROW_H;
         }
-        add_note(a, x, y, w, "Press a job to cancel it.");
+        add_note(a, x, y, w, N_("Press a job to cancel it."));
         return;
     }
     if (!a->npr) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "No printers are set up yet.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("No printers are set up yet."));
         y += ROW_H;
     }
     for (int i = 0; i < a->npr && i < 6; i++) {                 /* an accordion: a printer's row opens its details under it */
@@ -3272,8 +3273,8 @@ static void build_printers(struct app *a, int x, int y, int w)
         bool open = i == a->prsel;
         char t[200], jobs[24] = "";
         if (p->jobs)
-            snprintf(jobs, sizeof(jobs), ", %d job%s", p->jobs, p->jobs == 1 ? "" : "s");
-        snprintf(t, sizeof(t), "%s%s  -  %s%s", p->name, p->is_default ? " (default)" : "", p->state, jobs);
+            snprintf(jobs, sizeof(jobs), trn(", %d job", ", %d jobs", p->jobs), p->jobs);
+        snprintf(t, sizeof(t), "%s%s  -  %s%s", p->name, p->is_default ? tr(" (default)") : "", tr(p->state), jobs);
         struct widget *b = add_button(a, x, y, w - 36, t, "pr-sel");
         snprintf(b->arg, sizeof(b->arg), "%d", i);
         struct widget *c = add_button(a, x + w - 32, y, 32, open ? "^" : "v", "pr-sel");
@@ -3282,34 +3283,34 @@ static void build_printers(struct app *a, int x, int y, int w)
         if (!open)
             continue;
         int ix = x + 16, iw = w - 16;
-        snprintf(t, sizeof(t), "%s", p->uri[0] ? p->uri : "device unknown");
+        snprintf(t, sizeof(t), "%s", p->uri[0] ? p->uri : tr("device unknown"));
         add(a, W_LABEL, (struct rect){ ix, y, iw, ROW_H }, t);
         y += ROW_H;
         char st[300], al[200];
         pr_alerts_text(p->alerts, al, sizeof(al));
-        snprintf(st, sizeof(st), "Status: %s%s%s", p->msg[0] ? p->msg : p->state, al[0] ? " - " : "", al);
+        snprintf(st, sizeof(st), tr("Status: %s%s%s"), p->msg[0] ? p->msg : tr(p->state), al[0] ? " - " : "", al);
         add(a, W_LABEL, (struct rect){ ix, y, iw, ROW_H }, st);
         y += ROW_H;
-        add_button(a, ix, y, 130, "Make default", "pr-default");
-        add_button(a, ix + 140, y, 90, p->enabled ? "Pause" : "Resume", "pr-pause");
-        add_button(a, ix + 240, y, 110, "Test page", "pr-test");
+        add_button(a, ix, y, 130, N_("Make default"), "pr-default");
+        add_button(a, ix + 140, y, 90, p->enabled ? N_("Pause") : N_("Resume"), "pr-pause");
+        add_button(a, ix + 240, y, 110, N_("Test page"), "pr-test");
         y += ROW_H;
         char jb[32];
-        snprintf(jb, sizeof(jb), "Jobs (%d)", p->jobs);
+        snprintf(jb, sizeof(jb), tr("Jobs (%d)"), p->jobs);
         add_button(a, ix, y, 130, jb, "pr-jobs");
-        add_button(a, ix + 140, y, 90, "Remove", "pr-remove");
-        add_button(a, ix + 240, y, 110, "Driver...", "pr-drv-change");
+        add_button(a, ix + 140, y, 90, N_("Remove"), "pr-remove");
+        add_button(a, ix + 240, y, 110, N_("Driver..."), "pr-drv-change");
         y += ROW_H + 6;
     }
     y += 4;
-    add_button(a, x, y, 100, "Refresh", "pr-refresh");
-    add_button(a, x + 110, y, 150, "Find printers", "pr-find");
+    add_button(a, x, y, 100, N_("Refresh"), "pr-refresh");
+    add_button(a, x + 110, y, 150, N_("Find printers"), "pr-find");
     y += ROW_H;
-    add_button(a, x, y, 170, "Add by address", "pr-addr");
+    add_button(a, x, y, 170, N_("Add by address"), "pr-addr");
     y += ROW_H + 4;
     for (int i = 0; i < a->npf && i < 4; i++) {
         char t[200];
-        snprintf(t, sizeof(t), "Add: %s", a->pf[i].label);
+        snprintf(t, sizeof(t), tr("Add: %s"), a->pf[i].label);
         struct widget *b = add_button(a, x, y, w, t, "pr-add");
         snprintf(b->arg, sizeof(b->arg), "%d", i);
         y += ROW_H;
@@ -3320,8 +3321,8 @@ static void build_printers(struct app *a, int x, int y, int w)
     }
     y += 6;
     add_note(a, x, y, w,
-             "Printers are found on the network (Bonjour / IPP) or on USB and added without a driver file (IPP Everywhere). Adding, pausing and removing "
-             "need the rights of a CUPS administrator (the lpadmin group); the default printer is your own choice (~/.cups/lpoptions).");
+             N_("Printers are found on the network (Bonjour / IPP) or on USB and added without a driver file (IPP Everywhere). Adding, pausing and removing "
+             "need the rights of a CUPS administrator (the lpadmin group); the default printer is your own choice (~/.cups/lpoptions)."));
 }
 
 static void launch_sibling(const char *name, const char *arg, const char *arg2)
@@ -3395,7 +3396,7 @@ static void face_learn_start(struct app *a)
     fcntl(fd[0], F_SETFL, O_NONBLOCK);
     a->face_fd = fd[0];
     a->face_len = 0;
-    snprintf(a->face_msg, sizeof(a->face_msg), "Look at the camera and move your head a little...");
+    snprintf(a->face_msg, sizeof(a->face_msg), tr("Look at the camera and move your head a little..."));
 }
 
 static void face_learn_poll(struct app *a)
@@ -3417,9 +3418,9 @@ static void face_learn_poll(struct app *a)
     a->face_out[a->face_len] = 0;
     a->face_out[strcspn(a->face_out, "\n")] = 0;
     if (!strncmp(a->face_out, "ok ", 3))
-        snprintf(a->face_msg, sizeof(a->face_msg), "Your face is learned. Now turn face unlock on below.");
+        snprintf(a->face_msg, sizeof(a->face_msg), tr("Your face is learned. Now turn face unlock on below."));
     else
-        snprintf(a->face_msg, sizeof(a->face_msg), "%.100s", !strncmp(a->face_out, "error: ", 7) ? a->face_out + 7 : "Learning failed.");
+        snprintf(a->face_msg, sizeof(a->face_msg), "%.100s", !strncmp(a->face_out, "error: ", 7) ? a->face_out + 7 : tr("Learning failed."));
     a->win.redraw = true;
 }
 
@@ -3429,43 +3430,43 @@ static void build_user(struct app *a, int x, int y, int w)
     char line[200], name[80] = "";
     if (pw && pw->pw_gecos)
         snprintf(name, sizeof(name), "%.*s", (int)strcspn(pw->pw_gecos, ","), pw->pw_gecos);
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Account");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Account"));
     y += ROW_H;
-    snprintf(line, sizeof(line), "%s  (login name: %s)", name[0] ? name : "No full name", pw ? pw->pw_name : "?");
+    snprintf(line, sizeof(line), tr("%s  (login name: %s)"), name[0] ? name : tr("No full name"), pw ? pw->pw_name : "?");
     add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, line);
     y += ROW_H;
-    add_button(a, x, y, 150, "Change name...", "user-name");
-    add_button(a, x + 160, y, 180, "Change password...", "user-pass");
+    add_button(a, x, y, 150, N_("Change name..."), "user-name");
+    add_button(a, x + 160, y, 180, N_("Change password..."), "user-pass");
     y += ROW_H + 8;
 
-    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, "Face unlock");
+    add(a, W_HEADING, (struct rect){ x, y, w, ROW_H }, N_("Face unlock"));
     y += ROW_H;
-    y += add_note(a, x, y, w, "The locked screen looks at the camera when you touch the computer. Your password or PIN works as before. "
-                              "A photograph of you opens it too.");
+    y += add_note(a, x, y, w, N_("The locked screen looks at the camera when you touch the computer. Your password or PIN works as before. "
+                              "A photograph of you opens it too."));
     bool tracker = kv_int(a, "lock-face-tracker", 0) != 0;
     if (!tracker)
-        y += add_note(a, x, y, w, "Face unlock needs the eye tracker (Tobii 4C). It is not connected, so face unlock cannot be used.");
+        y += add_note(a, x, y, w, N_("Face unlock needs the eye tracker (Tobii 4C). It is not connected, so face unlock cannot be used."));
     char prints[900];
     bool taught = face_prints_path(prints, sizeof(prints)) && access(prints, R_OK) == 0;
     bool on = kv_int(a, "lock-face", 0) != 0;
-    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, on ? "Face unlock is on." : taught ? "Your face is learned; face unlock is off." : "No face learned yet.");
+    add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, on ? N_("Face unlock is on.") : taught ? N_("Your face is learned; face unlock is off.") : N_("No face learned yet."));
     y += ROW_H;
     if (tracker)
-        add_button(a, x, y, 150, "Teach my face", "face-learn");
+        add_button(a, x, y, 150, N_("Teach my face"), "face-learn");
     if (taught)
-        add_button(a, x + 160, y, 150, "Forget my face", "face-forget");
+        add_button(a, x + 160, y, 150, N_("Forget my face"), "face-forget");
     y += ROW_H + 4;
     const char *kind = kv_get(a, "lock-kind");
     if (!*kind || !strcmp(kind, "none")) {
-        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, "First set a password or PIN on the Security page.");
+        add(a, W_LABEL, (struct rect){ x, y, w, ROW_H }, N_("First set a password or PIN on the Security page."));
         y += ROW_H;
     } else if (on || (taught && tracker)) {
-        add_pass(a, x, y, w, !strcmp(kind, "pin") ? "Current PIN" : "Current password", 0);
+        add_pass(a, x, y, w, !strcmp(kind, "pin") ? N_("Current PIN") : N_("Current password"), 0);
         y += ROW_H + 2;
-        add_button(a, x, y, 210, on ? "Turn face unlock off" : "Turn face unlock on", "face-toggle");
+        add_button(a, x, y, 210, on ? N_("Turn face unlock off") : N_("Turn face unlock on"), "face-toggle");
         y += ROW_H;
         if (tracker) {
-            add_slider(a, x, y, w, "Wait after wake-up", "lock-face-wait", 0, 15, 1, " s");
+            add_slider(a, x, y, w, N_("Wait after wake-up"), "lock-face-wait", 0, 15, 1, " s");
             y += ROW_H;
         }
     }
@@ -3490,10 +3491,10 @@ static void ai_save_key(struct app *a)
     for (size_t n = strlen(k); n > 0 && isspace((unsigned char)k[n - 1]); n--)
         k[n - 1] = 0;
     if (aiconf_key_write(k)) {
-        snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", "The key is saved.");
+        snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", tr("The key is saved."));
         explicit_bzero(a->pw[3], sizeof(a->pw[3]));
     } else {
-        snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", "That does not look like an API key (letters, digits, - and _, 20 to 200 of them).");
+        snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", tr("That does not look like an API key (letters, digits, - and _, 20 to 200 of them)."));
     }
     a->win.redraw = true;
 }
@@ -3518,7 +3519,7 @@ static void ai_paste_key(struct app *a)
         }
     a->pw[3][len] = 0;
     free(t);
-    snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", cut ? "That is longer than a key can be: it was cut, do not save it." : "");
+    snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", cut ? tr("That is longer than a key can be: it was cut, do not save it.") : "");
 }
 
 /* "Apply" / "Remove lock": send the form in one `lock-set`, then forget the typed secrets. */
@@ -3528,9 +3529,9 @@ static void sec_send(struct app *a, bool remove)
     char v[3 * LM_LOCK_MAX_SECRET + 64];
     a->sec_err[0] = 0;
     if (!remove && strcmp(a->pw[1], a->pw[2])) {
-        snprintf(a->sec_err, sizeof(a->sec_err), "The two new entries differ.");
+        snprintf(a->sec_err, sizeof(a->sec_err), tr("The two new entries differ."));
     } else if (!remove && !have && !a->pw[1][0]) {
-        snprintf(a->sec_err, sizeof(a->sec_err), "Type the new password / PIN first.");
+        snprintf(a->sec_err, sizeof(a->sec_err), tr("Type the new password / PIN first."));
     } else {
         const char *kind = remove ? "none" : a->pw[1][0] ? (a->sec_pin ? "pin" : "password") : "keep";
         lock_set_value(v, sizeof(v), have ? a->pw[0] : "", kind, remove ? "" : a->pw[1], a->sec_minutes, a->sec_start,
@@ -3643,7 +3644,7 @@ static void activate(struct app *a, int idx)
         } else if (!strcmp(w->key, "ai-enabled")) {
             a->ai_msg[0] = 0;
             if (!aiconf_set_enabled(!w->on))
-                snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", "The setting could not be written.");
+                snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", tr("The setting could not be written."));
             a->win.redraw = true;
         } else if (!strcmp(w->key, "dock-enabled") || !strcmp(w->key, "dock-autohide")) {
             char v[32];
@@ -3689,7 +3690,7 @@ static void activate(struct app *a, int idx)
             ai_save_key(a);
         } else if (!strcmp(w->key, "ai-forget")) {
             aiconf_key_forget();
-            snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", "The key is removed.");
+            snprintf(a->ai_msg, sizeof(a->ai_msg), "%s", tr("The key is removed."));
             a->win.redraw = true;
         } else if (!strncmp(w->key, "pr-", 3)) {
             const char *name = a->prsel >= 0 && a->prsel < a->npr ? a->pr[a->prsel].name : "";
@@ -3704,7 +3705,7 @@ static void activate(struct app *a, int idx)
                 a->pr_jobs_view = a->npj > 0;
                 a->pr_msg[0] = 0;
                 if (!a->npj)
-                    snprintf(a->pr_msg, sizeof(a->pr_msg), "No jobs are waiting.");
+                    snprintf(a->pr_msg, sizeof(a->pr_msg), tr("No jobs are waiting."));
             } else if (!strcmp(w->key, "pr-back")) {
                 a->pr_jobs_view = false;
             } else if (!strcmp(w->key, "pr-jobcancel")) {
@@ -3713,15 +3714,15 @@ static void activate(struct app *a, int idx)
                     char id[sizeof(a->pj[0].id)];
                     snprintf(id, sizeof(id), "%s", a->pj[i].id);
                     const char *c[] = { "cancel", id, NULL };
-                    printers_do(a, c, "The job is cancelled.");
+                    printers_do(a, c, tr("The job is cancelled."));
                 }
             } else if (!strcmp(w->key, "pr-find")) {
                 char out[8192];
                 const char *c[] = { "lpinfo", "-v", NULL };
                 int st = pr_run(c, out, sizeof(out), 20);
                 a->npf = st == 0 ? pr_parse_found(out, a->pf, 8) : 0;
-                snprintf(a->pr_msg, sizeof(a->pr_msg), "%s", st != 0 ? "Could not look for printers (lpinfo needs the rights of a CUPS administrator)." :
-                         a->npf ? "Choose one to add." : "No new printers were found.");
+                snprintf(a->pr_msg, sizeof(a->pr_msg), "%s", st != 0 ? tr("Could not look for printers (lpinfo needs the rights of a CUPS administrator).") :
+                         a->npf ? tr("Choose one to add.") : tr("No new printers were found."));
             } else if (!strcmp(w->key, "pr-addr")) {
                 a->pr_addr_view = true;
                 a->pr_msg[0] = 0;
@@ -3755,19 +3756,19 @@ static void activate(struct app *a, int idx)
                 }
             } else if (name[0] && !strcmp(w->key, "pr-default")) {
                 const char *c[] = { "lpoptions", "-d", name, NULL };
-                printers_do(a, c, "It is your default printer now.");
+                printers_do(a, c, tr("It is your default printer now."));
             } else if (name[0] && !strcmp(w->key, "pr-pause")) {
                 const char *c[] = { a->pr[a->prsel].enabled ? "cupsdisable" : "cupsenable", name, NULL };
-                printers_do(a, c, a->pr[a->prsel].enabled ? "Paused." : "Resumed.");
+                printers_do(a, c, a->pr[a->prsel].enabled ? tr("Paused.") : tr("Resumed."));
             } else if (name[0] && !strcmp(w->key, "pr-test")) {
                 const char *c[] = { "lp", "-d", name, "/usr/share/cups/data/testprint", NULL };
-                printers_do(a, c, "The test page was sent.");
+                printers_do(a, c, tr("The test page was sent."));
             } else if (name[0] && !strcmp(w->key, "pr-cancel")) {
                 const char *c[] = { "cancel", "-a", name, NULL };
-                printers_do(a, c, "The jobs are cancelled.");
+                printers_do(a, c, tr("The jobs are cancelled."));
             } else if (name[0] && !strcmp(w->key, "pr-remove")) {
                 const char *c[] = { "lpadmin", "-x", name, NULL };
-                printers_do(a, c, "The printer is removed.");
+                printers_do(a, c, tr("The printer is removed."));
             }
             a->win.redraw = true;
         } else if (!strcmp(w->key, "sec-lock")) {
@@ -3782,7 +3783,7 @@ static void activate(struct app *a, int idx)
             char prints[900];
             if (face_prints_path(prints, sizeof(prints)))
                 unlink(prints);                         /* without the file the compositor opens to no face */
-            snprintf(a->face_msg, sizeof(a->face_msg), "Forgotten.");
+            snprintf(a->face_msg, sizeof(a->face_msg), tr("Forgotten."));
         } else if (!strcmp(w->key, "face-toggle")) {
             char v[LM_LOCK_MAX_SECRET + 8];
             snprintf(v, sizeof(v), "%s\t%d", a->pw[0], kv_int(a, "lock-face", 0) ? 0 : 1);
@@ -4030,6 +4031,7 @@ static void outline(struct app *a, struct rect r, uint32_t color)
 /* Draws up to max_w pixels of text (clipped on a character boundary), 0 = no limit. */
 static void draw_text(struct app *a, int x, int y, const char *s, uint32_t color, int max_w)
 {
+    s = tr(s);
     wlwin_text(&a->win, x, y, s, 1, color, max_w);
 }
 
@@ -4067,14 +4069,14 @@ static void paint_widget(struct app *a, int idx)
     const struct rect *r = &w->r;
     switch (w->kind) {
     case W_HEADING:
-        wlwin_text_bold(&a->win, r->x, text_y(r), w->text, 1, COL_ACCENT, w->label_w > 0 ? w->label_w : r->w);
+        wlwin_text_bold(&a->win, r->x, text_y(r), tr(w->text), 1, COL_ACCENT, w->label_w > 0 ? w->label_w : r->w);
         fill(a, (struct rect){ r->x, r->y + r->h - 2, r->w, 1 }, COL_KEY);
         break;
     case W_LABEL:
         draw_text(a, r->x, text_y(r), w->text, COL_DIM, r->w);
         break;
     case W_NOTE: {                                              /* fine print: smaller type, wrapped to the width, as many lines as the rectangle holds */
-        const char *p = w->note ? w->note : w->text;
+        const char *p = tr(w->note ? w->note : w->text);
         int ny = r->y, lh = note_line_h();
         while (*p && ny + lh <= r->y + r->h + 2) {
             int cut = note_cut(p, r->w);
@@ -4129,7 +4131,7 @@ static void paint_widget(struct app *a, int idx)
     case W_BUTTON:
         wlwin_drop(&a->win, r->x, r->y, r->w, r->h, lm_button_radius(r->h / 2), w->on && !strcmp(w->key, "dbl-try") ? lm_theme.ok : a->press == idx && hot ? COL_DOWN : (hot ? COL_HOVER : COL_KEY));
         if (!draw_glyph_button(a, r, w->text, w->text[0] == 'x' ? lm_theme.alert : COL_TEXT))
-            draw_text(a, r->x + (r->w - lm_font_text_width(w->text)) / 2, text_y(r), w->text, COL_TEXT, 0);
+            draw_text(a, r->x + (r->w - lm_font_text_width(tr(w->text))) / 2, text_y(r), w->text, COL_TEXT, 0);
         if (focus)
             outline(a, *r, COL_ACCENT);
         break;
@@ -4147,7 +4149,7 @@ static void paint_widget(struct app *a, int idx)
         if (time_slider(w))
             snprintf(v, sizeof(v), "%02d:%02d", w->val / 60, w->val % 60);
         else
-            snprintf(v, sizeof(v), "%d%s", w->val, w->unit ? w->unit : "");
+            snprintf(v, sizeof(v), "%d%s", w->val, w->unit ? tr(w->unit) : "");
         draw_text(a, t.x + t.w + 12, text_y(r), v, COL_DIM, 0);
         break;
     }
@@ -4245,9 +4247,9 @@ static void paint_footer(struct app *a)
     else if (saved && bottom + 2 <= bh - 24)
         lines = 1;
     if (lines == 2 || (lines == 1 && !saved)) {
-        const char *l1 = !a->settings ? "The compositor has no settings interface."
-                       : saved ? "Changes apply at once and are saved to:"
-                               : "Changes apply at once (this session is not saving them).";
+        const char *l1 = !a->settings ? tr("The compositor has no settings interface.")
+                       : saved ? tr("Changes apply at once and are saved to:")
+                               : tr("Changes apply at once (this session is not saving them).");
         top = bh - (saved ? 44 : 24);
         draw_text(a, x, top, l1, COL_DIM, w);
     }
@@ -4256,7 +4258,7 @@ static void paint_footer(struct app *a)
         char one[300];
         const char *shown = len > room ? file + (len - room) : file;
         if (lines == 1) {                                               /* (one line: it says what the path is, too) */
-            snprintf(one, sizeof(one), "Changes are saved to %s", file);
+            snprintf(one, sizeof(one), tr("Changes are saved to %s"), file);
             len = (int)strlen(one);
             shown = len > room ? one + (len - room) : one;
             top = bh - 24;
@@ -4269,7 +4271,7 @@ static void paint_footer(struct app *a)
         if (f) {
             int cut_off = 0;                                            /* labels whose text is wider than the room they have (it would be cut at the right) */
             for (int i = 0; i < a->nw; i++)
-                if (a->wd[i].kind == W_LABEL && a->wd[i].r.x >= SIDE_W && lm_font_text_width(a->wd[i].text) > a->wd[i].r.w) {
+                if (a->wd[i].kind == W_LABEL && a->wd[i].r.x >= SIDE_W && lm_font_text_width(tr(a->wd[i].text)) > a->wd[i].r.w) {
                     cut_off++;
                     fprintf(f, "cutlabel %s\n", a->wd[i].text);
                 }
@@ -4782,8 +4784,9 @@ int main(int argc, char **argv)
         wlwin_destroy(&a.win);
         return rc;
     }
-    if (wlwin_open(&a.win, "Settings", "mellagui.settings", DEFAULT_W, DEFAULT_H, 520, 420) < 0)
+    if (wlwin_open(&a.win, N_("Settings"), "mellagui.settings", DEFAULT_W, DEFAULT_H, 520, 420) < 0)
         return 1;
+    a.win.title_key = N_("Settings");
     wlclip_attach(&a.clip, &a.win);
     page_enter(&a, page_load());                        /* where it was left */
     bool previewing = false;                            /* the gaze buttons' part is open: they are shown at the screen edge */

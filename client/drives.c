@@ -7,6 +7,7 @@
 
 #include "btctl.h"
 #include "json.h"
+#include "../src/lang.h"
 
 #define OUT_MAX   (256 * 1024)
 #define LSBLK_MS  5000
@@ -132,7 +133,7 @@ bool drives_parse(const char *text, const char *fstab, struct drives *out)
         snprintf(k->dev, sizeof(k->dev), "%s", path);
         clean(k->name, sizeof(k->name), json_str(d, "model", ""));
         if (!k->name[0])
-            snprintf(k->name, sizeof(k->name), "USB drive");
+            snprintf(k->name, sizeof(k->name), tr("USB drive"));
         int before = out->nvols;
         add_volumes(out, d, out->ndisks, k->name);
         if (out->nvols > before)
@@ -191,7 +192,7 @@ bool drives_mount(const struct drive_vol *v, char *msg, size_t n)
 {
     char said[512];
     if (!udisks("mount", v->dev, MOUNT_MS, said, sizeof(said))) {
-        snprintf(msg, n, "%s", said[0] ? said : "It could not be mounted");
+        snprintf(msg, n, "%s", said[0] ? said : tr("It could not be mounted"));
         return false;
     }
     const char *at = strstr(said, " at ");                                  /* "Mounted /dev/sdc1 at /media/me/STICK" */
@@ -205,7 +206,7 @@ bool drives_mount(const struct drive_vol *v, char *msg, size_t n)
 bool drives_eject(const struct drives *d, int disk, char *msg, size_t n)
 {
     if (disk < 0 || disk >= d->ndisks) {
-        snprintf(msg, n, "The drive is not there any more");
+        snprintf(msg, n, tr("The drive is not there any more"));
         return false;
     }
     for (int i = 0; i < d->nvols; i++)

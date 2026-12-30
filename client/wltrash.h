@@ -12,12 +12,13 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include "../src/lang.h"
 
 static inline void wltrash_dir(char *out, size_t n)
 {
     const char *x = getenv("XDG_DATA_HOME"), *h = getenv("HOME");
     if (x && *x)
-        snprintf(out, n, "%s/Trash", x);
+        snprintf(out, n, tr("%s/Trash"), x);
     else
         snprintf(out, n, "%s/.local/share/Trash", h && *h ? h : "");
 }
@@ -74,7 +75,7 @@ static inline int wltrash_put(const char *src, char *err, size_t errsz)
         if (fd < 0) {
             if (errno == EEXIST)
                 continue;
-            snprintf(err, errsz, "cannot write the trash info: %s", strerror(errno));
+            snprintf(err, errsz, tr("cannot write the trash info: %s"), strerror(errno));
             return -1;
         }
         char enc[PATH_MAX * 3], date[32], body[PATH_MAX * 3 + 96];
@@ -87,13 +88,13 @@ static inline int wltrash_put(const char *src, char *err, size_t errsz)
         bool ok = write(fd, body, (size_t)bl) == bl;
         ok = close(fd) == 0 && ok;
         if (!ok || rename(src, dst) < 0) {
-            snprintf(err, errsz, "cannot move %.200s to the trash: %s", base, !ok ? "the info file failed" : strerror(errno));
+            snprintf(err, errsz, tr("cannot move %.200s to the trash: %s"), base, !ok ? tr("the info file failed") : strerror(errno));
             unlink(ipath);
             return -1;
         }
         return 0;
     }
-    snprintf(err, errsz, "no free name in the trash for %.200s", base);
+    snprintf(err, errsz, tr("no free name in the trash for %.200s"), base);
     return -1;
 }
 

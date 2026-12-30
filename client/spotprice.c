@@ -14,6 +14,7 @@
 
 #include "json.h"
 #include "cliutil.h"
+#include "../src/lang.h"
 
 #define SP_UA "MellaGUI-price/1.0"
 
@@ -178,12 +179,12 @@ static const double NET_FEES[SP_NET_COUNT][SP_PERIODS] = {
     [SP_NET_5] = { -1, 5.29, 3.03, 8.18, 4.74 },
 };
 static const char *const NET_WORD[SP_NET_COUNT] = { "none", "vork1", "vork2", "vork4", "vork5" };
-static const char *const NET_NAME[SP_NET_COUNT] = { "No network fee", "V\xc3\xb5rk 1", "V\xc3\xb5rk 2", "V\xc3\xb5rk 4", "V\xc3\xb5rk 5" };
+static const char *const NET_NAME[SP_NET_COUNT] = { N_("No network fee"), "V\xc3\xb5rk 1", "V\xc3\xb5rk 2", "V\xc3\xb5rk 4", "V\xc3\xb5rk 5" };
 static const char *const FEE_KEY[SP_PERIODS] = { "net-flat", "net-day", "net-night", "net-peak", "net-rest-peak" };
 
 const char *sp_net_name(int net)
 {
-    return net >= 0 && net < SP_NET_COUNT ? NET_NAME[net] : "?";
+    return net >= 0 && net < SP_NET_COUNT ? tr(NET_NAME[net]) : "?";
 }
 
 const char *sp_net_word(int net)

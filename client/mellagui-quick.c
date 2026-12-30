@@ -29,6 +29,7 @@
 #include "uikit.h"
 #include "util.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define WIN_W 340
 #define WIN_H 302
@@ -339,21 +340,21 @@ static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
-    wlwin_text(w, PAD, 14, "Quick settings", 1, lm_theme.accent, 0);
+    wlwin_text(w, PAD, 14, tr("Quick settings"), 1, lm_theme.accent, 0);
     wlwin_fill(w, PAD, 14 + LM_FONT_H + 6, WIN_W - 2 * PAD, 1, lm_theme.border);
-    paint_button(a, I_VOL_MUTE, a->vol_mute ? "Muted" : "Vol", a->vol_mute, true, lm_theme.alert);
+    paint_button(a, I_VOL_MUTE, a->vol_mute ? tr("Muted") : tr("Vol"), a->vol_mute, true, lm_theme.alert);
     paint_slider(a, I_VOL, a->vol, a->vol_mute, true);
-    paint_button(a, I_MIC_MUTE, a->mic_mute ? "Muted" : "Mic", a->mic_mute, a->have_mic, lm_theme.alert);
+    paint_button(a, I_MIC_MUTE, a->mic_mute ? tr("Muted") : tr("Mic"), a->mic_mute, a->have_mic, lm_theme.alert);
     paint_slider(a, I_MIC, a->mic, a->mic_mute, a->have_mic);
-    paint_button(a, I_WIFI, "Wi-Fi", a->wifi == 1, a->wifi >= 0, lm_theme.accent);
-    paint_button(a, I_BT, "Bluetooth", a->bt == 1, a->bt >= 0, lm_theme.accent);
-    paint_button(a, I_DND, "Do not disturb", a->dnd, true, lm_theme.accent);
-    paint_button(a, I_NIGHT, "Night light", a->night, true, lm_theme.accent);
-    paint_button(a, I_EQ, "Equalizer", a->eq == 1, a->eq >= 0, lm_theme.accent);
-    paint_button(a, I_EQ_OPEN, "Presets...", false, true, 0);
-    paint_button(a, I_LOCK, "Lock", false, true, 0);
-    paint_button(a, I_DISPLAY, "Display", false, true, 0);
-    paint_button(a, I_SETTINGS, "Settings", false, true, 0);
+    paint_button(a, I_WIFI, tr("Wi-Fi"), a->wifi == 1, a->wifi >= 0, lm_theme.accent);
+    paint_button(a, I_BT, tr("Bluetooth"), a->bt == 1, a->bt >= 0, lm_theme.accent);
+    paint_button(a, I_DND, tr("Do not disturb"), a->dnd, true, lm_theme.accent);
+    paint_button(a, I_NIGHT, tr("Night light"), a->night, true, lm_theme.accent);
+    paint_button(a, I_EQ, tr("Equalizer"), a->eq == 1, a->eq >= 0, lm_theme.accent);
+    paint_button(a, I_EQ_OPEN, tr("Presets..."), false, true, 0);
+    paint_button(a, I_LOCK, tr("Lock"), false, true, 0);
+    paint_button(a, I_DISPLAY, tr("Display"), false, true, 0);
+    paint_button(a, I_SETTINGS, tr("Settings"), false, true, 0);
 }
 
 /* ---- events ---------------------------------------------------------------------------------------------------------------- */
@@ -530,8 +531,9 @@ int main(int argc, char **argv)
     if (a.settings && wlc_roundtrip(a.win.c) < 0)
         goto out;
     refresh_radios(&a);
-    if (wlwin_open(&a.win, "Quick settings", "mellagui.quick", WIN_W, WIN_H, WIN_W, WIN_H) < 0)
+    if (wlwin_open(&a.win, N_("Quick settings"), "mellagui.quick", WIN_W, WIN_H, WIN_W, WIN_H) < 0)
         goto out;
+    a.win.title_key = N_("Quick settings");
     a.win.fixed_size = false;
     while (wlwin_step(&a.win, 1000))
         ;

@@ -133,6 +133,7 @@ struct wlwin {
     int card_dx, card_dy;           /* wlcard.h: how far the user moved the dialog card from the middle of the window; back to 0 when no card was painted */
     bool card_shown;                /* a card was painted since the last paint began (when not, the offset is forgotten: the next card opens in the middle) */
     bool card_drag;                 /* the card is being dragged by its title */
+    const char *title_key;          /* see wlwin_open */
     double card_gx, card_gy;        /* where the pointer took hold of it, from the card's corner */
     uint32_t menu_ver;              /* the bound version of mellagui_menu_v1 (2: card windows can be placed) */
     char app_id[56];
@@ -155,6 +156,7 @@ int wlwin_connect(struct wlwin *w, const char *name, const struct wlwin_ops *ops
 
 /* Create the surface and the toplevel (title, app id, default and minimum size). Returns 0, or -1 with a message
  * when wl_compositor / wl_shm / xdg_wm_base are missing. */
+/* (`title` is shown translated; a program whose title stays puts its English text in w->title_key, so it follows a change of language.) */
 int wlwin_open(struct wlwin *w, const char *title, const char *app_id, int def_w, int def_h, int min_w, int min_h);
 
 /* One loop iteration: repaint if requested and possible, then wait up to timeout_ms (-1 = block) for events.

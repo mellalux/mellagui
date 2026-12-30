@@ -64,6 +64,7 @@
 #include "wlrail.h"
 #include "wlwin.h"
 #include "wlsbar.h"
+#include "../src/lang.h"
 
 #define TITLE_H 26
 #define ENTRY_H 36
@@ -959,18 +960,18 @@ static void paint_mixer(struct app *a)
     const struct lm_mixer_state *st = lm_mixer_state(a->mixer);
     card_base(w);
     speaker(w, lm_rect_make(10, (TITLE_H - 20) / 2, 20, 20), st->mute, lm_theme.accent);
-    header(w, "Volume", 36);
+    header(w, trc("sound", "Volume"), 36);
     char badge[16];
     if (st->backend == LM_MIXER_NONE)
         snprintf(badge, sizeof(badge), "--");
     else if (st->mute)
-        snprintf(badge, sizeof(badge), "muted");
+        snprintf(badge, sizeof(badge), "%s", tr("muted"));
     else
         snprintf(badge, sizeof(badge), "%d%%", st->volume);
     pill_badge(w, badge, w->bw - 36, st->mute ? lm_theme.alert : lm_theme.accent);
     if (st->backend == LM_MIXER_NONE) {
         text_centered(w, lm_rect_make(12, TITLE_H, w->bw - 24, w->bh - TITLE_H - 12),
-                      st->ready ? "No mixer found (pactl or amixer)" : "Looking for a mixer...", lm_theme.text_dim);
+                      st->ready ? tr("No mixer found (pactl or amixer)") : tr("Looking for a mixer..."), lm_theme.text_dim);
         return;
     }
     bool pulse = st->backend == LM_MIXER_PULSE;
@@ -993,9 +994,9 @@ static void paint_mixer(struct app *a)
         slider(w, l.stream[i].slider, s->volume, s->mute);
     }
     if (l.hint.w > 0 && l.nstreams == st->nstreams) {
-        const char *hint = st->backend == LM_MIXER_ALSA ? "ALSA Master (no per-app volume)" :
-                           st->backend == LM_MIXER_WPCTL ? "Install pulseaudio-utils for apps" :
-                           st->nstreams ? "" : "Applications that play sound show up here.";
+        const char *hint = st->backend == LM_MIXER_ALSA ? tr("ALSA Master (no per-app volume)") :
+                           st->backend == LM_MIXER_WPCTL ? tr("Install pulseaudio-utils for apps") :
+                           st->nstreams ? "" : tr("Applications that play sound show up here.");
         if (*hint)
             text_fit(w, l.hint.x, l.hint.y + 2, hint, l.hint.w, lm_theme.text_dim);
     }
@@ -1033,12 +1034,12 @@ static void paint_system(struct app *a)
         wlwin_fill(w, chip.x - 3, chip.y + 2 + i * 4, 3, 1, lm_theme.muted);
         wlwin_fill(w, chip.x + 12, chip.y + 2 + i * 4, 3, 1, lm_theme.muted);
     }
-    header(w, "System", 38);
+    header(w, tr("System"), 38);
     char badge[16];
     snprintf(badge, sizeof(badge), "%d%%", st->cpu);
     pill_badge(w, badge, w->bw - 36, level_color(st->cpu, 70, 90));
     if (!st->ready) {
-        text_centered(w, lm_rect_make(12, TITLE_H, w->bw - 24, w->bh - TITLE_H - 12), "Reading...", lm_theme.text_dim);
+        text_centered(w, lm_rect_make(12, TITLE_H, w->bw - 24, w->bh - TITLE_H - 12), tr("Reading..."), lm_theme.text_dim);
         return;
     }
     int x = 12, width = w->bw - 24, y = TITLE_H + 6, bottom = w->bh - 8;
@@ -1063,7 +1064,7 @@ static void paint_system(struct app *a)
     bool vram = gpu && st->gpu.vram_total_kb > 0 && room >= 30;
 
     char val[64];
-    snprintf(val, sizeof(val), "%d%%   load %.2f", st->cpu, st->load1);
+    snprintf(val, sizeof(val), tr("%d%%   load %.2f"), st->cpu, st->load1);
     meter(w, x, y, width, "CPU", val, st->cpu, level_color(st->cpu, 70, 90));
     y += 28;
     if (graph) {                                                    /* the last minute, one bar per second */
@@ -1091,22 +1092,22 @@ static void paint_system(struct app *a)
         }
         y += 22;
     }
-    snprintf(val, sizeof(val), "%.1f / %.1f GiB   %d%%", (double)(st->mem_total_kb - st->mem_avail_kb) / 1048576.0,
+    snprintf(val, sizeof(val), tr("%.1f / %.1f GiB   %d%%"), (double)(st->mem_total_kb - st->mem_avail_kb) / 1048576.0,
              (double)st->mem_total_kb / 1048576.0, st->mem_pct);
-    meter(w, x, y, width, "Memory", val, st->mem_pct, level_color(st->mem_pct, 80, 92));
+    meter(w, x, y, width, tr("Memory"), val, st->mem_pct, level_color(st->mem_pct, 80, 92));
     y += 30;
     if (swap) {
-        snprintf(val, sizeof(val), "%.1f / %.1f GiB   %d%%", (double)(st->swap_total_kb - st->swap_free_kb) / 1048576.0,
+        snprintf(val, sizeof(val), tr("%.1f / %.1f GiB   %d%%"), (double)(st->swap_total_kb - st->swap_free_kb) / 1048576.0,
                  (double)st->swap_total_kb / 1048576.0, st->swap_pct);
-        meter(w, x, y, width, "Swap", val, st->swap_pct, level_color(st->swap_pct, 30, 70));
+        meter(w, x, y, width, tr("Swap"), val, st->swap_pct, level_color(st->swap_pct, 30, 70));
         y += 30;
     }
     if (st->temp_c >= 0) {
         snprintf(val, sizeof(val), "%d \xc2\xb0""C", st->temp_c);
         int pct = LM_CLAMP((st->temp_c - 20) * 100 / 80, 0, 100);   /* the bar spans 20..100 degrees */
-        meter(w, x, y, width, "Temperature", val, pct, st->temp_c >= 85 ? lm_theme.alert : st->temp_c >= 70 ? lm_theme.warn : lm_theme.ok);
+        meter(w, x, y, width, tr("Temperature"), val, pct, st->temp_c >= 85 ? lm_theme.alert : st->temp_c >= 70 ? lm_theme.warn : lm_theme.ok);
     } else {
-        meter(w, x, y, width, "Temperature", "no sensor", 0, lm_theme.accent);
+        meter(w, x, y, width, tr("Temperature"), tr("no sensor"), 0, lm_theme.accent);
     }
     y += 30;
     if (fan) {
@@ -1116,7 +1117,7 @@ static void paint_system(struct app *a)
             snprintf(val, sizeof(val), "%d / %d RPM", f->rpm, f->max_rpm);
         else
             snprintf(val, sizeof(val), "%d RPM", f->rpm);
-        meter(w, x, y, width, f->spinning > 1 ? "Fans, fastest" : "Fan", val, pct, level_color(pct, 70, 90));
+        meter(w, x, y, width, f->spinning > 1 ? tr("Fans, fastest") : tr("Fan"), val, pct, level_color(pct, 70, 90));
         y += 30;
     }
     if (gpu) {
@@ -1140,22 +1141,22 @@ static void paint_system(struct app *a)
             size_t o = strlen(parts);
             snprintf(parts + o, sizeof(parts) - o, "%s%d \xc2\xb0""C", o ? "   " : "", g->temp_c);
         }
-        meter(w, x, y, width, clock_only ? "GPU clock" : "GPU", parts[0] ? parts : g->driver, pct, clock_only ? lm_theme.accent : level_color(pct, 70, 90));
+        meter(w, x, y, width, clock_only ? tr("GPU clock") : "GPU", parts[0] ? parts : g->driver, pct, clock_only ? lm_theme.accent : level_color(pct, 70, 90));
         y += 30;
     }
     if (vram) {
         const struct lm_gpu *g = &st->gpu;
         int pct = (int)(g->vram_used_kb * 100 / g->vram_total_kb);
-        snprintf(val, sizeof(val), "%.1f / %.1f GiB   %d%%", (double)g->vram_used_kb / 1048576.0, (double)g->vram_total_kb / 1048576.0, pct);
-        meter(w, x, y, width, "Video memory", val, pct, level_color(pct, 80, 92));
+        snprintf(val, sizeof(val), tr("%.1f / %.1f GiB   %d%%"), (double)g->vram_used_kb / 1048576.0, (double)g->vram_total_kb / 1048576.0, pct);
+        meter(w, x, y, width, tr("Video memory"), val, pct, level_color(pct, 80, 92));
         y += 30;
     }
 
     char up[24];                                                    /* the device: what room is left, in order of importance */
     lm_sysinfo_format_uptime(st->uptime_s, up, sizeof(up));
     const struct { const char *label, *value; } info[] = {
-        { "Model", st->model }, { "Maker", st->maker }, { "CPU", st->cpu_model }, { "GPU", st->gpu.name }, { "OS", st->os_name },
-        { "Kernel", st->kernel }, { "Host", st->host }, { "Uptime", st->uptime_s >= 0 ? up : "" },
+        { N_("Model"), st->model }, { N_("Maker"), st->maker }, { "CPU", st->cpu_model }, { "GPU", st->gpu.name }, { "OS", st->os_name },
+        { N_("Kernel"), st->kernel }, { N_("Host"), st->host }, { N_("Uptime"), st->uptime_s >= 0 ? up : "" },
     };
     int rows = (bottom - y - 4) / 16;
     if (rows > 0) {
@@ -1164,7 +1165,7 @@ static void paint_system(struct app *a)
         for (size_t i = 0; i < sizeof(info) / sizeof(info[0]) && rows > 0; i++) {
             if (!info[i].value[0])
                 continue;
-            text(w, x, y, info[i].label, lm_theme.text_dim);
+            text(w, x, y, tr(info[i].label), lm_theme.text_dim);
             text_fit(w, vx, y, info[i].value, x + width - vx, lm_theme.text);
             y += 16;
             rows--;
@@ -1232,9 +1233,9 @@ static void paint_smart(struct app *a)
     wlwin_fill(w, 14, iy + 7, 12, 7, lm_theme.accent);
     for (int i = 0; i < 4; i++)
         wlwin_fill(w, 20 - (i + 1) * 2 + 1, iy + 3 + i, (i + 1) * 4 - 2, 1, lm_theme.accent);
-    header(w, "Smart home", 36);
+    header(w, tr("Smart home"), 36);
     if (!st->n && !st->nscene) {
-        const char *note = st->note[0] ? st->note : st->ready ? "Nothing is pinned yet." : "Asking the smart home ...";
+        const char *note = st->note[0] ? st->note : st->ready ? tr("Nothing is pinned yet.") : tr("Asking the smart home ...");
         text_wrap(w, 14, TITLE_H + 8, note, w->bw - 28, 4, lm_theme.text_dim);
         return;
     }
@@ -1260,7 +1261,7 @@ static void paint_smart(struct app *a)
                 text_fit(w, 18, hy, it->name, l.head[i].w - 36 - (it->online ? 0 : lm_font_text_width("offline") + 8), it->online ? lm_theme.text : lm_theme.text_dim);
                 if (!it->online) {
                     int ow = lm_font_text_width("offline");
-                    text(w, gr.x + gr.w - 8 - ow, hy, "offline", lm_theme.text_dim);
+                    text(w, gr.x + gr.w - 8 - ow, hy, tr("offline"), lm_theme.text_dim);
                 }
                 wlwin_fill(w, gr.x + 8, l.head[i].y + l.head[i].h - 1, gr.w - 16, 1, veil_mix(0x28));       /* a hairline under the name */
             }
@@ -1285,7 +1286,7 @@ static void paint_smart(struct app *a)
         text_fit(w, 18, ty, label, namew, it->online ? lm_theme.text : lm_theme.text_dim);
         if (!it->online) {
             int ow = lm_font_text_width("offline");
-            text(w, row.x + row.w - 8 - ow, ty, "offline", lm_theme.text_dim);
+            text(w, row.x + row.w - 8 - ow, ty, tr("offline"), lm_theme.text_dim);
             continue;
         }
         if (two) {
@@ -1298,11 +1299,11 @@ static void paint_smart(struct app *a)
         } else if (it->kind == LM_SMART_VACUUM) {                       /* its own buttons: Start / Stop cleaning, and home to the dock */
             struct lm_rect cr = lm_rect_make(l.vac[i][0].x, l.vac[i][0].y, l.vac[i][0].w, l.vac[i][0].h);
             card_button(w, cr, it->on ? lm_theme.btn_red : lm_theme.btn_green);
-            text_centered(w, cr, it->on ? "Stop" : "Start", lm_theme.on_colour);
+            text_centered(w, cr, it->on ? tr("Stop") : tr("Start"), lm_theme.on_colour);
             if (it->dock_code[0]) {
                 struct lm_rect dr = lm_rect_make(l.vac[i][1].x, l.vac[i][1].y, l.vac[i][1].w, l.vac[i][1].h);
                 card_button(w, dr, lm_theme.btn_slate);
-                text_centered(w, dr, "Dock", lm_theme.on_colour);
+                text_centered(w, dr, tr("Dock"), lm_theme.on_colour);
             }
         } else if (it->kind == LM_SMART_BLIND) {
             for (int b = 0; b < 3; b++) {
@@ -1331,7 +1332,7 @@ static void paint_text(struct app *a)
     header(w, a->title, 14);
     int y = TITLE_H + 6, lh = LM_FONT_H + 2;
     if (!a->got || !a->out[0]) {
-        text(w, 14, y, a->got ? "(no output)" : "...", lm_theme.text_dim);
+        text(w, 14, y, a->got ? tr("(no output)") : "...", lm_theme.text_dim);
         return;
     }
     const char *p = a->out;
@@ -1386,12 +1387,12 @@ static void paint_weather(struct app *a)
     struct wlwin *w = &a->win;
     const struct wx_data *d = &a->wx->data;
     card_base(w);
-    header(w, "Weather", 14);
+    header(w, tr("Weather"), 14);
     int pw = lm_font_text_width(a->wx->place.name);
     text_fit(w, LM_MAX(80, w->bw - 36 - pw), (TITLE_H - LM_FONT_H) / 2, a->wx->place.name, w->bw - 116, lm_theme.text_dim);
     time_t now = time(NULL);
     if (!d->has_obs && !d->nhour) {
-        text(w, 14, TITLE_H + 10, wx_busy(a->wx) ? "Fetching the weather..." : "No weather yet", lm_theme.text_dim);
+        text(w, 14, TITLE_H + 10, wx_busy(a->wx) ? tr("Fetching the weather...") : tr("No weather yet"), lm_theme.text_dim);
         return;
     }
     char phen[48], t[16];
@@ -1411,9 +1412,9 @@ static void paint_weather(struct app *a)
     if (!isnan(wind)) {
         char ws[64];
         if (!isnan(gust))
-            snprintf(ws, sizeof(ws), "Wind %.0f m/s %s, gusts %.0f", wind, wx_compass(wdir), gust);
+            snprintf(ws, sizeof(ws), tr("Wind %.0f m/s %s, gusts %.0f"), wind, wx_compass(wdir), gust);
         else
-            snprintf(ws, sizeof(ws), "Wind %.0f m/s %s", wind, wx_compass(wdir));
+            snprintf(ws, sizeof(ws), tr("Wind %.0f m/s %s"), wind, wx_compass(wdir));
         text_fit(w, tx, y + (int)(LM_FONT_H * 2.2) + LM_FONT_H + 4, ws, w->bw - tx - 10, lm_theme.text_dim);
     }
     y += LM_MAX(big + 8, (int)(LM_FONT_H * 2.2) + 2 * LM_FONT_H + 12);
@@ -1460,9 +1461,9 @@ static void paint_weather(struct app *a)
         wlwin_round_fill(w, 10, wy, w->bw - 20, LM_FONT_H + 6, (LM_FONT_H + 6) / 2, col);
         char line[200];
         if (wf)
-            snprintf(line, sizeof(line), "Warning: %.60s - %.120s", wf->area, wf->text);
+            snprintf(line, sizeof(line), tr("Warning: %.60s - %.120s"), wf->area, wf->text);
         else
-            snprintf(line, sizeof(line), "A %s warning today", level >= 3 ? "red" : level == 2 ? "orange" : "yellow");
+            snprintf(line, sizeof(line), tr("A %s warning today"), level >= 3 ? tr("red") : level == 2 ? tr("orange") : tr("yellow"));
         text_fit(w, 20, wy + 3, line, w->bw - 40, 0x1a1a1a);
     }
 }
@@ -1631,7 +1632,7 @@ static void plan_text(const struct app *a, int k, time_t now, char *out, size_t 
     price_dev_name(a, a->sp_plan[k].dev, name, sizeof(name));
     hm_text(a->sp_plan[k].from, t1, sizeof(t1));
     hm_text(a->sp_plan[k].to, t2, sizeof(t2));
-    snprintf(out, n, "%s on %s-%s%s", name, t1, t2, a->sp_plan[k].from >= sp_day_start(now, 1) ? " tomorrow" : "");
+    snprintf(out, n, tr("%s on %s-%s%s"), name, t1, t2, a->sp_plan[k].from >= sp_day_start(now, 1) ? tr(" tomorrow") : "");
 }
 
 static struct lm_rect price_add_btn(struct app *a, const char *name, int x, int y, int w, int h)
@@ -1670,23 +1671,23 @@ static void paint_price_settings(struct app *a)
 {
     struct wlwin *w = &a->win;
     const struct spot *sp = a->sp;
-    header(w, "Electricity price", 14);
-    int dw = lm_font_text_width("Done") + 20;
+    header(w, tr("Electricity price"), 14);
+    int dw = lm_font_text_width(tr("Done")) + 20;
     struct lm_rect done = price_add_btn(a, "done", w->bw - 36 - dw, (TITLE_H - 20) / 2, dw, 20);
     card_button(w, done, price_btn_hot(a, "done") ? lm_theme.btn_green_lit : lm_theme.btn_green);
-    text_centered(w, done, "Done", 0xffffff);
+    text_centered(w, done, tr("Done"), 0xffffff);
     char val[4][48];
-    snprintf(val[0], sizeof(val[0]), "%s", sp->exchange_only ? "Exchange + VAT" : "All in");
+    snprintf(val[0], sizeof(val[0]), "%s", sp->exchange_only ? tr("Exchange + VAT") : tr("All in"));
     snprintf(val[1], sizeof(val[1]), "%s", sp_net_name(sp->net));
     snprintf(val[2], sizeof(val[2]), "%g %%", sp->vat);
     snprintf(val[3], sizeof(val[3]), "%.2f c/kWh", sp->margin);
-    static const char *const LABEL[4] = { "Price", "Network", "VAT", "Seller's margin" };      /* (the area is in price.conf: area = fi) */
+    static const char *const LABEL[4] = { N_("Price"), N_("Network"), "VAT", N_("Seller's margin") };      /* (the area is in price.conf: area = fi) */
     static const char *const NAME[4] = { "show", "net", "vat", "margin" };
     int rows = 4, top = TITLE_H + 4, bottom = w->bh - 32, rh = LM_CLAMP((bottom - top) / rows, 18, 30);   /* (the zoom's buttons come up at the bottom) */
     int bw = LM_MIN(20, rh - 2), vw = LM_MIN(130, w->bw / 2 - 10), x2 = w->bw - 12 - bw, x1 = x2 - vw - bw;
     for (int r = 0; r < rows; r++) {
         int y = top + r * rh, cy = y + (rh - bw) / 2;
-        text_fit(w, 14, y + (rh - LM_FONT_H) / 2, LABEL[r], x1 - 20, lm_theme.text_dim);
+        text_fit(w, 14, y + (rh - LM_FONT_H) / 2, tr(LABEL[r]), x1 - 20, lm_theme.text_dim);
         char nm[16];
         snprintf(nm, sizeof(nm), "%s-", NAME[r]);
         struct lm_rect lb = price_add_btn(a, nm, x1, cy, bw, bw);
@@ -1717,14 +1718,14 @@ static void paint_price(struct app *a)
         a->sp_nbar_last = 0;
         return;
     }
-    header(w, "Electricity", 14);
+    header(w, tr("Electricity"), 14);
     struct lm_rect cog = price_add_btn(a, "settings", w->bw - 36 - 22, (TITLE_H - 22) / 2, 22, 22);
     if (price_btn_hot(a, "settings"))
         rr(w, cog, 11, lm_theme.button_hover);
     ic_cog(w, cog.x + 11, cog.y + 11, price_btn_hot(a, "settings") ? lm_theme.text : lm_theme.text_dim, price_btn_hot(a, "settings") ? lm_theme.button_hover : lm_theme.card);
     char tag[64];
     snprintf(tag, sizeof(tag), "%s, %s", !strcmp(a->sp->area, "fi") ? "FI" : !strcmp(a->sp->area, "lv") ? "LV" : !strcmp(a->sp->area, "lt") ? "LT" : "EE",
-             a->sp->exchange_only ? "exchange + VAT" : a->sp->net == SP_NET_NONE ? "all in" : sp_net_name(a->sp->net));
+             a->sp->exchange_only ? tr("exchange + VAT") : a->sp->net == SP_NET_NONE ? tr("all in") : sp_net_name(a->sp->net));
     int tagw = lm_font_text_width(tag);
     text_fit(w, LM_MAX(110, cog.x - 6 - tagw), (TITLE_H - LM_FONT_H) / 2, tag, cog.x - 6 - 110, lm_theme.text_dim);
     time_t now = time(NULL);
@@ -1732,7 +1733,7 @@ static void paint_price(struct app *a)
     int cur = sp_at(d, now);
     a->sp_foot[0] = 0;
     if (cur < 0) {
-        text(w, 14, TITLE_H + 10, sp_busy(a->sp) ? "Fetching the prices..." : a->sp->failed ? "No prices: is the network there?" : "No prices yet", lm_theme.text_dim);
+        text(w, 14, TITLE_H + 10, sp_busy(a->sp) ? tr("Fetching the prices...") : a->sp->failed ? tr("No prices: is the network there?") : tr("No prices yet"), lm_theme.text_dim);
         a->sp_nbar_last = 0;
         return;
     }
@@ -1760,7 +1761,7 @@ static void paint_price(struct app *a)
     hm_text(ts, t1, sizeof(t1));
     hm_text(te, t2, sizeof(t2));
     text(w, bx, y + 2, "c/kWh", lm_theme.text);
-    snprintf(unit, sizeof(unit), "%s, %s-%s", !hov ? "now" : cday ? "tomorrow" : "today", t1, t2);
+    snprintf(unit, sizeof(unit), "%s, %s-%s", !hov ? tr("now") : cday ? tr("tomorrow") : tr("today"), t1, t2);
     text_fit(w, bx, y + LM_FONT_H + 6, unit, w->bw - bx - 10, lm_theme.text_dim);
     y += (int)(LM_FONT_H * 2.2) + 10;
     /* the bars: the whole price, its fixed part (network, fees) darker at the bottom, a strip under the hours a price rule takes */
@@ -1808,7 +1809,7 @@ static void paint_price(struct app *a)
             a->sp_nbar++;
             if (i && ht[i] == midnight) {                               /* midnight: tomorrow begins */
                 wlwin_fill(w, bx0 - 1, top - 2, 1, bottom - top + 4, veil_mix(0x60));
-                wlwin_text_small(w, bx0 + 3, top - 2, "tomorrow", 0.75, lm_theme.text_dim, 0);
+                wlwin_text_small(w, bx0 + 3, top - 2, tr("tomorrow"), 0.75, lm_theme.text_dim, 0);
             }
         }
         if (cmin < 0.0)
@@ -1836,9 +1837,9 @@ static void paint_price(struct app *a)
             fcol = 0x3fb6c8;
         } else if (!a->sp->exchange_only) {
             double f = a->sp_bar[a->sp_hover].fixed;
-            snprintf(line, ln, "Exchange %.1f + network and fees %.1f", a->sp_bar[a->sp_hover].cents - f, f);
+            snprintf(line, ln, tr("Exchange %.1f + network and fees %.1f"), a->sp_bar[a->sp_hover].cents - f, f);
         } else {
-            snprintf(line, ln, "The exchange's price with %g %% VAT", a->sp->vat);
+            snprintf(line, ln, tr("The exchange's price with %g %% VAT"), a->sp->vat);
         }
     } else if (next >= 0) {
         plan_text(a, next, now, line, ln);
@@ -1847,7 +1848,7 @@ static void paint_price(struct app *a)
         char l1[8], l2[8];
         hm_text((time_t)lo_t, l1, sizeof(l1));
         hm_text((time_t)hi_t, l2, sizeof(l2));
-        snprintf(line, ln, "Low %.1f at %s   High %.1f at %s", lo[0], l1, hi[0], l2);
+        snprintf(line, ln, tr("Low %.1f at %s   High %.1f at %s"), lo[0], l1, hi[0], l2);
     }
     text_fit(w, 14, w->bh - 10 - LM_FONT_H, line, w->bw - 28, fcol);
 }
@@ -2190,7 +2191,7 @@ static void music_layout(const struct app *a, struct music_lay *L)
     for (int i = 0; i < 3; i++)
         L->btn[i] = (struct lm_rect){ x0 + i * (d + gap), by, d, d };
     L->btn[MB_BAR] = (struct lm_rect){ L->bar.x, L->bar.y - 6, L->bar.w, L->bar.h + 12 };
-    int ow = lm_font_text_width("Open Music") + 28;
+    int ow = lm_font_text_width(tr("Open Music")) + 28;
     L->btn[MB_OPEN] = (struct lm_rect){ L->tx, top + LM_FONT_H * 2 + 16, LM_MIN(ow, L->tw), 28 };
 }
 
@@ -2337,14 +2338,14 @@ static void paint_mail(struct app *a)
 {
     struct wlwin *w = &a->win;
     card_base(w);
-    header(w, "Mail", 14);
+    header(w, tr("Mail"), 14);
     if (a->ml.unread) {
         char t[32];
-        snprintf(t, sizeof(t), "%d unread", a->ml.unread);
+        snprintf(t, sizeof(t), tr("%d unread"), a->ml.unread);
         pill_badge(w, t, w->bw - 36, mail_badge_col(a));
     }
     if (!a->ml.n) {
-        text_wrap(w, 14, TITLE_H + 10, a->ml.have ? "No unread mail." : "Looking... (an account needs its password remembered: mellagui-mail).", w->bw - 28, 4,
+        text_wrap(w, 14, TITLE_H + 10, a->ml.have ? tr("No unread mail.") : tr("Looking... (an account needs its password remembered: mellagui-mail)."), w->bw - 28, 4,
                   lm_theme.text_dim);
         return;
     }
@@ -2478,7 +2479,7 @@ static void paint_stocks(struct app *a)
     struct wlwin *w = &a->win;
     const struct stocks *s = a->st;
     card_base(w);
-    header(w, "Stocks", 14);
+    header(w, tr("Stocks"), 14);
     int held = 0;
     double value, day = stocks_day(s, &value, &held);
     if (held && isfinite(day)) {                                        /* the holdings' day in the title bar */
@@ -2488,7 +2489,7 @@ static void paint_stocks(struct app *a)
     }
     a->st_rows = 0;
     if (!s->n) {
-        text_wrap(w, 14, TITLE_H + 10, "No stocks yet: add some in the Stocks window (double click here).", w->bw - 28, 3, lm_theme.text_dim);
+        text_wrap(w, 14, TITLE_H + 10, tr("No stocks yet: add some in the Stocks window (double click here)."), w->bw - 28, 3, lm_theme.text_dim);
         return;
     }
     int row_h = LM_FONT_H + 14, y = TITLE_H + 6, rows = LM_MAX(0, (w->bh - y - 8) / row_h);
@@ -2594,21 +2595,21 @@ static const char *eyes_advice(const struct tobii_state *s)
             n++;
         }
     if (!n)
-        return "No eyes in view";
+        return tr("No eyes in view");
     x /= n, y /= n, z /= n;
     if (y > 0.85)
-        return "Low in view: sit higher or tilt the screen";
+        return tr("Low in view: sit higher or tilt the screen");
     if (y < 0.15)
-        return "High in view: sit lower or tilt the screen";
+        return tr("High in view: sit lower or tilt the screen");
     if (x > 0.85)
-        return "Move to the right";
+        return tr("Move to the right");
     if (x < 0.15)
-        return "Move to the left";
+        return tr("Move to the left");
     if (z < 0.12)
-        return "Too close";
+        return tr("Too close");
     if (z > 0.88)
-        return "Too far";
-    return "Good position";
+        return tr("Too far");
+    return tr("Good position");
 }
 
 /* The words of the card (the picture's places are rounded to 1 %, so that noise alone does not repaint it). */
@@ -2715,18 +2716,18 @@ static void paint_eyes(struct app *a)
     struct tobii_state s = tobii_get();
     eyes_key(&s, a->eyes_shown, sizeof(a->eyes_shown));
     card_base(w);
-    header(w, "Eyes", 14);
-    const char *label = a->eyes_off ? "Turn on" : "Turn off";
+    header(w, tr("Eyes"), 14);
+    const char *label = a->eyes_off ? tr("Turn on") : tr("Turn off");
     int lw = lm_font_text_width(label) + 16;
     a->eyes_btn = lm_rect_make(w->bw - 36 - lw, (TITLE_H - 18) / 2, lw, 18);
     rr(w, a->eyes_btn, 9, a->eyes_off ? lm_theme.accent : lm_theme.button);
     text_centered(w, a->eyes_btn, label, a->eyes_off ? lm_theme.on_colour : lm_theme.text);
     if (a->eyes_off) {
-        text_wrap(w, 14, TITLE_H + 10, "The eye tracker is switched off.", w->bw - 28, 3, lm_theme.text_dim);
+        text_wrap(w, 14, TITLE_H + 10, tr("The eye tracker is switched off."), w->bw - 28, 3, lm_theme.text_dim);
         return;
     }
     bool bubble = a->gaze.stage != GAZE_OFF;
-    const char *ring = bubble ? "Bubble off" : "Gaze bubble", *cal = "Calibrate";
+    const char *ring = bubble ? tr("Bubble off") : tr("Gaze bubble"), *cal = tr("Calibrate");
     int rw = lm_font_text_width(ring) + 24, cw = lm_font_text_width(cal) + 24;
     /* at the right: the bottom left corner is the size control's (it shows while the pointer is on the card); a narrow card lifts them above it */
     struct lm_rect mi, la, pl;
@@ -2742,13 +2743,13 @@ static void paint_eyes(struct app *a)
     text_centered(w, a->cal_btn, cal, lm_theme.text);
     if (s.status == TOBII_STREAMING) {
         char t[24];
-        snprintf(t, sizeof(t), "%d Hz", s.hz);
+        snprintf(t, sizeof(t), tr("%d Hz"), s.hz);
         pill_badge(w, t, a->eyes_btn.x - 6, lm_theme.text);
     }
     if (s.status != TOBII_STREAMING) {
-        const char *msg = s.status == TOBII_ABSENT ? "No Tobii Eye Tracker 4C found." : s.status == TOBII_NO_ACCESS
-                              ? "No access to the tracker: a udev rule is needed (see client/tobii.h)."
-                          : s.status == TOBII_BUSY ? "Another program is using the tracker." : s.status == TOBII_SILENT ? "The tracker is silent." : "Starting...";
+        const char *msg = s.status == TOBII_ABSENT ? tr("No Tobii Eye Tracker 4C found.") : s.status == TOBII_NO_ACCESS
+                              ? tr("No access to the tracker: a udev rule is needed (see client/tobii.h).")
+                          : s.status == TOBII_BUSY ? tr("Another program is using the tracker.") : s.status == TOBII_SILENT ? tr("The tracker is silent.") : tr("Starting...");
         text_wrap(w, 14, TITLE_H + 10, msg, w->bw - 28, 4, lm_theme.text_dim);
         return;
     }
@@ -2776,11 +2777,11 @@ static void paint_eyes(struct app *a)
     for (int i = 0; i < 2; i++, y += row_h) {
         const struct tobii_eye *e = &s.eye[i];
         char t[64];
-        text(w, 14, y, i ? "Right eye" : "Left eye", lm_theme.text);
+        text(w, 14, y, i ? tr("Right eye") : tr("Left eye"), lm_theme.text);
         if (e->pupil_mm > 0)
-            snprintf(t, sizeof(t), "Tracking, pupil %.1f mm", e->pupil_mm);
+            snprintf(t, sizeof(t), tr("Tracking, pupil %.1f mm"), e->pupil_mm);
         else
-            snprintf(t, sizeof(t), "%s", e->gaze ? "Tracking" : e->seen ? "Seen, no gaze" : "Not seen");
+            snprintf(t, sizeof(t), "%s", e->gaze ? tr("Tracking") : e->seen ? tr("Seen, no gaze") : tr("Not seen"));
         text(w, w->bw - 14 - lm_font_text_width(t), y, t, e->gaze ? lm_theme.text_bright : lm_theme.text_dim);
         if (e->seen)
             dist += e->dist_mm, n++;
@@ -2845,7 +2846,7 @@ static void paint_music(struct app *a)
 {
     struct wlwin *w = &a->win;
     card_base(w);
-    header(w, "Music", 14);
+    header(w, tr("Music"), 14);
     struct music_lay L;
     music_layout(a, &L);
     int hov = a->in ? a->mu.hover : -1;
@@ -2856,10 +2857,10 @@ static void paint_music(struct app *a)
             wlwin_round_fill(w, cx - 6, cy - 5, 12, 10, 5, lm_theme.text_dim);
             wlwin_fill(w, cx + 4, cy - 22 + i * 0, 2, 20, lm_theme.text_dim);
         }
-        text_fit(w, L.tx, L.ty + 2, a->mu.have ? "Nothing is playing" : "The music player is closed", L.tw, lm_theme.text);
-        text_fit(w, L.tx, L.ty + LM_FONT_H + 8, a->mu.have ? "Choose something in Music" : "Start it to play your songs", L.tw, lm_theme.text_dim);
+        text_fit(w, L.tx, L.ty + 2, a->mu.have ? tr("Nothing is playing") : tr("The music player is closed"), L.tw, lm_theme.text);
+        text_fit(w, L.tx, L.ty + LM_FONT_H + 8, a->mu.have ? tr("Choose something in Music") : tr("Start it to play your songs"), L.tw, lm_theme.text_dim);
         card_button(w, L.btn[MB_OPEN], hov == MB_OPEN ? lm_theme.btn_blue_lit : lm_theme.btn_blue);
-        text_centered(w, L.btn[MB_OPEN], "Open Music", lm_theme.on_colour);
+        text_centered(w, L.btn[MB_OPEN], tr("Open Music"), lm_theme.on_colour);
         return;
     }
     if (a->mu.px)
@@ -2870,7 +2871,7 @@ static void paint_music(struct app *a)
         wlwin_fill(w, L.cover.x + L.cover.w / 2 + 3, L.cover.y + L.cover.h / 2 - 18, 2, 20, lm_theme.text_dim);
     }
     int y = L.ty;
-    wlwin_text_bold(w, L.tx, y, a->mu.title[0] ? a->mu.title : "Untitled", 1, lm_theme.text_bright, L.tw);
+    wlwin_text_bold(w, L.tx, y, a->mu.title[0] ? a->mu.title : tr("Untitled"), 1, lm_theme.text_bright, L.tw);
     y += LM_FONT_H + 4;
     char who[420];
     if (a->mu.artist[0] && a->mu.album[0])
@@ -3180,15 +3181,15 @@ static void paint_eqc(struct app *a)
 {
     struct wlwin *w = &a->win;
     card_base(w);
-    header(w, "Equalizer", 14);
+    header(w, tr("Equalizer"), 14);
     struct eqc_lay L;
     eqc_layout(a, &L);
     const struct eq *e = &a->eqc.e;
     char name[EQ_NAME + 4];
     if (!e->preset[0])
-        snprintf(name, sizeof(name), "Custom");
+        snprintf(name, sizeof(name), tr("Custom"));
     else
-        snprintf(name, sizeof(name), "%s%s", e->preset, eq_matches_preset(e) ? "" : " *");
+        snprintf(name, sizeof(name), "%s%s", tr(e->preset), eq_matches_preset(e) ? "" : " *");
     wlwin_text_bold(w, L.tx, L.ty, name, 1, e->enabled ? lm_theme.text_bright : lm_theme.text_dim, L.tw);
     struct lm_rect c = L.curve;
     rr(w, c, 6, veil_mix(0x14));
@@ -3228,7 +3229,7 @@ static void paint_eqc(struct app *a)
         bool on = i == EB_ONOFF && e->enabled;
         uint32_t bg = on ? (hov == i ? lm_theme.btn_blue_lit : lm_theme.btn_blue) : hov == i ? lm_theme.btn_slate_lit : lm_theme.btn_slate;
         card_button(w, L.btn[i], bg);
-        text_centered(w, L.btn[i], i == EB_PREV ? "<" : i == EB_NEXT ? ">" : e->enabled ? "On" : "Off", lm_theme.on_colour);
+        text_centered(w, L.btn[i], i == EB_PREV ? "<" : i == EB_NEXT ? ">" : e->enabled ? tr("On") : tr("Off"), lm_theme.on_colour);
     }
 }
 
@@ -3309,7 +3310,7 @@ static bool close_press(struct app *a)
                 fprintf(f, "%d\n", (int)getpid());
                 fclose(f);
                 signal(SIGCHLD, SIG_DFL);
-                deskcard_toggle(desk[i].name, desk[i].size, "A desktop card");
+                deskcard_toggle(desk[i].name, desk[i].size, tr("A desktop card"));
             }
             return true;
         }
@@ -3650,7 +3651,7 @@ static void pointer_event(struct wlwin *w, uint32_t op, const union lm_arg *args
     } else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 273) {
         if (args[3].u == 1) {
             a->menu_kind = 0;
-            wlwin_menu(w, a->zoom >= ZOOM_MAX ? "~Bigger\nSmaller\nNormal size (100 %)" : a->zoom <= ZOOM_MIN ? "Bigger\n~Smaller\nNormal size (100 %)" : "Bigger\nSmaller\nNormal size (100 %)");
+            wlwin_menu(w, a->zoom >= ZOOM_MAX ? tr("~Bigger\nSmaller\nNormal size (100 %)") : a->zoom <= ZOOM_MIN ? tr("Bigger\n~Smaller\nNormal size (100 %)") : tr("Bigger\nSmaller\nNormal size (100 %)"));
         }
     } else if (op == LM_WL_POINTER_EVT_BUTTON && args[2].u == 272) {
         if (args[3].u == 0) {                                       /* released */

@@ -24,6 +24,7 @@
 #include "wlrail.h"
 #include "wlwin.h"
 #include "xmltree.h"
+#include "../src/lang.h"
 
 #define WX_UA "MellaGUI-weather/1.0"
 
@@ -416,7 +417,7 @@ bool wx_place_load(struct wx_place *p)
     }
     p->lat = 59.437;                                                    /* nothing says: the middle of Tallinn */
     p->lon = 24.745;
-    copy(p->name, sizeof(p->name), "Tallinn");
+    copy(p->name, sizeof(p->name), tr("Tallinn"));
     p->ok = true;
     return false;
 }

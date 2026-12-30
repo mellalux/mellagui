@@ -14,14 +14,22 @@ theme. `$MELLAGUI_LANG` wins over the file (the test harness clears it); `xx` pu
 A literal that looks so and is not for the screen goes to `tools/i18n-notext.txt`. The check is a heuristic: a single
 lower-case or all-capitals word that is not passed straight to a drawing function is not seen, so read the screen too.
 
-**Translated so far**: the compositor (`src/`) and the calculator (`SCOPE` in `tools/i18n.py`; add a program there once
-its texts are marked). The other programs are English, except the Language row of the settings panel. Left English on
+**Translated so far**: the compositor (`src/`), the calculator, Settings (with its help texts and printers) and the
+desktop's own programs: quick settings, calendar, notifications, status icons, Run, desktop icons, the gadget cards and
+their switches, shortcuts list, timer, screenshot (`SCOPE` in `tools/i18n.py`; add a program there once its texts are
+marked). The applications (files, terminal, editor, viewer, mail, Paint, games ...) are still English. Left English on
 purpose: logs, `--help` and other command line output, the control socket, protocol errors, comments written into
-configuration files; also not marked: the error texts of the file format readers (`NOT_GUI` in `tools/i18n.py`; they are
-for when the programs that show them are translated). Shortcut names and descriptions (`keys.c`) belong to
-`mellagui-keys`, not yet translated.
+configuration files; also not marked: the error texts of the file format readers (`NOT_GUI` in `tools/i18n.py`), and
+messages that come from other programs (lpstat, CUPS).
+
+**Where a text is translated**: mostly at the literal (`tr()`). The settings panel keeps its widgets' texts English
+(its help is found by them) and translates in `draw_text`; a width there is `lm_font_text_width(tr(x))`. Static tables
+hold `N_()` and are translated where shown; a name that is also an identifier (equalizer preset, shortcut action,
+gaze button label) is stored in English. A plural is `trn()`, never an "%s" for the English "s".
 
 **Width**: a translated text is often longer. Where a button or a column has a fixed width, measure the text
 (`pill_w` in the calculator, the label column of About, the session dialog's names).
 
-A program that keeps a translated string of its own (a window title) sends it again in `wlwin_ops.look`.
+A window title that stays goes into `wlwin.title_key` after `wlwin_open` (it follows a change of language); any other
+kept translated string is redone in `wlwin_ops.look`. The program selftests compare English: run them with
+`MELLAGUI_LANG=en` inside a session that uses another language.

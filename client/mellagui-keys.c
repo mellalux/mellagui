@@ -18,6 +18,7 @@
 #include "util.h"
 #include "wlc.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define MAX_ROWS 128
 #define CHUNKS 11                     /* the compositor's keys-help-0 .. keys-help-10 */
@@ -54,27 +55,51 @@ static void clamp_top(struct app *a)
 static const char *describe(const char *act, char *buf, size_t n)
 {
     static const struct { const char *act, *text; } t[] = {
-        { "terminal", "open a terminal" }, { "run", "the Run dialog" }, { "settings", "the settings panel" }, { "layout-next", "next keyboard layout" },
-        { "layout-prev", "previous keyboard layout" }, { "gadget-clipboard", "clipboard history on / off" }, { "clipboard-pick", "choose from the clipboard history" },
-        { "gadget-mixer", "volume mixer on / off" }, { "gadget-system", "system monitor on / off" }, { "close", "close the window" },
-        { "lock", "lock the screen" }, { "focus-next", "next window" }, { "focus-prev", "previous window" }, { "fullscreen", "full screen on / off" },
-        { "maximize-toggle", "maximize / restore" }, { "tile-left", "window to the left half" }, { "tile-right", "window to the right half" },
-        { "maximize", "maximize" }, { "restore", "restore the size" }, { "quit", "quit MellaGUI" }, { "launcher", "the application launcher" },
-        { "osk", "on-screen keyboard on / off" }, { "reload-config", "read mellagui.conf again" },
-        { "overview", "show all windows" }, { "workspace-prev", "previous workspace" }, { "workspace-next", "next workspace" },
-        { "move-to-workspace-prev", "carry the window to the previous workspace" }, { "move-to-workspace-next", "carry the window to the next workspace" }, { "night-light", "night light on / off" }, { "dnd", "do not disturb on / off" },
+        { "terminal", N_("open a terminal") }, { "run", N_("the Run dialog") }, { "settings", N_("the settings panel") }, { "layout-next", N_("next keyboard layout") },
+        { "layout-prev", N_("previous keyboard layout") }, { "gadget-clipboard", N_("clipboard history on / off") }, { "clipboard-pick", N_("choose from the clipboard history") },
+        { "gadget-mixer", N_("volume mixer on / off") }, { "gadget-system", N_("system monitor on / off") }, { "close", N_("close the window") },
+        { "lock", N_("lock the screen") }, { "focus-next", N_("next window") }, { "focus-prev", N_("previous window") }, { "fullscreen", N_("full screen on / off") },
+        { "maximize-toggle", N_("maximize / restore") }, { "tile-left", N_("window to the left half") }, { "tile-right", N_("window to the right half") },
+        { "maximize", N_("maximize") }, { "restore", N_("restore the size") }, { "quit", N_("quit MellaGUI") }, { "launcher", N_("the application launcher") },
+        { "osk", N_("on-screen keyboard on / off") }, { "reload-config", N_("read mellagui.conf again") },
+        { "overview", N_("show all windows") }, { "workspace-prev", N_("previous workspace") }, { "workspace-next", N_("next workspace") },
+        { "move-to-workspace-prev", N_("carry the window to the previous workspace") }, { "move-to-workspace-next", N_("carry the window to the next workspace") }, { "gadget-smart", N_("smart home card on / off") },
+        { "quick-settings", N_("quick settings") },
+        { "magnify-in", N_("magnify more") },
+        { "magnify-out", N_("magnify less") },
+        { "volume-up", N_("volume up") },
+        { "volume-down", N_("volume down") },
+        { "volume-mute", N_("mute the sound") },
+        { "media play-pause", N_("play / pause") },
+        { "media next", N_("next track") },
+        { "media previous", N_("previous track") },
+        { "media stop", N_("stop playing") },
+        { "tile-top-left", N_("window to the top left corner") },
+        { "tile-top-right", N_("window to the top right corner") },
+        { "tile-bottom-left", N_("window to the bottom left corner") },
+        { "tile-bottom-right", N_("window to the bottom right corner") },
+        { "tile-third 1", N_("window to the first third") },
+        { "tile-third 2", N_("window to the middle third") },
+        { "tile-third 3", N_("window to the last third") },
+        { "tile-twothirds 1", N_("window to the first two thirds") },
+        { "tile-twothirds 2", N_("window to the last two thirds") },
+        { "tile-grid-move left", N_("window one grid cell left") },
+        { "tile-grid-move right", N_("window one grid cell right") },
+        { "tile-grid-move up", N_("window one grid cell up") },
+        { "tile-grid-move down", N_("window one grid cell down") },
+        { "night-light", N_("night light on / off") }, { "dnd", N_("do not disturb on / off") },
     };
     for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
         if (!strcmp(act, t[i].act)) {
-            snprintf(buf, n, "%s", t[i].text);
+            snprintf(buf, n, "%s", tr(t[i].text));
             return buf;
         }
     if (!strncmp(act, "workspace ", 10))
-        snprintf(buf, n, "go to workspace %s", act + 10);
+        snprintf(buf, n, tr("go to workspace %s"), act + 10);
     else if (!strncmp(act, "move-to-workspace ", 18))
-        snprintf(buf, n, "send the window to workspace %s", act + 18);
+        snprintf(buf, n, tr("send the window to workspace %s"), act + 18);
     else if (!strncmp(act, "exec ", 5))
-        snprintf(buf, n, "start %s", act + 5);
+        snprintf(buf, n, tr("start %s"), act + 5);
     else
         snprintf(buf, n, "%s", act);
     return buf;
@@ -125,7 +150,7 @@ static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
-    wlwin_text(w, PAD, 14, "Keyboard shortcuts", 1, lm_theme.accent, 0);
+    wlwin_text(w, PAD, 14, tr("Keyboard shortcuts"), 1, lm_theme.accent, 0);
     wlwin_fill(w, PAD, HEAD - 8, w->bw - 2 * PAD, 1, lm_theme.border);
     clamp_top(a);
     int visible = rows_visible(a), keyw = 0;
@@ -140,7 +165,7 @@ static void paint(struct wlwin *w)
         wlwin_text(w, PAD + keyw + 24, y + 2, row->what, 1, lm_theme.text_soft, w->bw - PAD - keyw - 24 - PAD);
     }
     char foot[96];
-    snprintf(foot, sizeof(foot), "%d shortcuts   Up / Down / PgUp / PgDn scroll   Esc closes", a->n);
+    snprintf(foot, sizeof(foot), tr("%d shortcuts   Up / Down / PgUp / PgDn scroll   Esc closes"), a->n);
     wlwin_text(w, PAD, w->bh - FOOT + 6, foot, 1, lm_theme.text_dim, w->bw - 2 * PAD);
 }
 
@@ -215,8 +240,9 @@ int main(int argc, char **argv)
     }
     for (int i = 0; i < CHUNKS; i++)
         add_rows(&a, a.chunk[i]);
-    if (wlwin_open(&a.win, "Keyboard shortcuts", "mellagui.keys", 560, 480, 360, 200) < 0)
+    if (wlwin_open(&a.win, N_("Keyboard shortcuts"), "mellagui.keys", 560, 480, 360, 200) < 0)
         return 1;
+    a.win.title_key = N_("Keyboard shortcuts");
     while (wlwin_step(&a.win, -1))
         ;
     wlwin_destroy(&a.win);

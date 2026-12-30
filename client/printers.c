@@ -1,5 +1,6 @@
 #include "printers.h"
 #include "util.h"
+#include "../src/lang.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -40,7 +41,7 @@ void pr_name_from(const char *label, char *out, size_t n)
     }
     out[k] = 0;
     if (!k)
-        snprintf(out, n, "Printer");
+        snprintf(out, n, tr("Printer"));
 }
 
 static struct pr_printer *find(struct pr_printer *p, int n, const char *name, size_t len)
@@ -366,10 +367,10 @@ void pr_parse_alerts(const char *l, struct pr_printer *p, int n)
 void pr_alerts_text(const char *alerts, char *out, size_t n)
 {
     static const struct { const char *k, *t; } map[] = {
-        { "other-error", "the printer reports an error" }, { "media-empty", "out of paper" }, { "media-jam", "paper jam" },
-        { "marker-supply-low", "ink is low" }, { "marker-supply-empty", "out of ink" }, { "toner-low", "toner is low" },
-        { "toner-empty", "out of toner" }, { "cover-open", "a cover is open" }, { "offline", "the printer is offline" },
-        { "cups-pki-expired", "the printer's certificate has expired" }, { "connecting-to-device", "connecting to the printer" },
+        { "other-error", N_("the printer reports an error") }, { "media-empty", N_("out of paper") }, { "media-jam", N_("paper jam") },
+        { "marker-supply-low", N_("ink is low") }, { "marker-supply-empty", N_("out of ink") }, { "toner-low", N_("toner is low") },
+        { "toner-empty", N_("out of toner") }, { "cover-open", N_("a cover is open") }, { "offline", N_("the printer is offline") },
+        { "cups-pki-expired", N_("the printer's certificate has expired") }, { "connecting-to-device", N_("connecting to the printer") },
     };
     size_t k = 0;
     if (n)
@@ -378,7 +379,7 @@ void pr_alerts_text(const char *alerts, char *out, size_t n)
         size_t l = strcspn(s, ", ");
         for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++)
             if (strlen(map[i].k) <= l && !strncmp(s, map[i].k, strlen(map[i].k))) {
-                k += (size_t)snprintf(out + k, n - k, "%s%s", k ? ", " : "", map[i].t);
+                k += (size_t)snprintf(out + k, n - k, "%s%s", k ? ", " : "", tr(map[i].t));
                 break;
             }
         s += l + strspn(s + l, ", ");

@@ -26,6 +26,7 @@
 #include "wlclip.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 /* ---- line editor ----------------------------------------------------------------------- */
 
@@ -306,9 +307,9 @@ static void paint(struct wlwin *w)
 {
     struct app *a = w->data;
     fill(a, 0, 0, a->win.bw, a->win.bh, COL_BG);
-    int label_w = lm_font_text_width("Run:") + 8;
+    int label_w = lm_font_text_width(tr("Run:")) + 8;
     int fy = (a->win.bh - (LM_FONT_H + 12)) / 2;
-    wlwin_text(w, PAD, fy + 6, "Run:", 1, COL_DIM, 0);
+    wlwin_text(w, PAD, fy + 6, tr("Run:"), 1, COL_DIM, 0);
     int fx = PAD + label_w, fw = a->win.bw - fx - PAD;
     fill(a, fx, fy, fw, LM_FONT_H + 12, COL_FIELD);
     fill(a, fx, fy + LM_FONT_H + 11, fw, 1, COL_ACCENT);
@@ -501,8 +502,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "mellagui-run: compositor lacks wl_seat\n");
         goto out;
     }
-    if (wlwin_open(&a.win, "Run", "mellagui.run", DEFAULT_W, DEFAULT_H, 160, 40) < 0)
+    if (wlwin_open(&a.win, N_("Run"), "mellagui.run", DEFAULT_W, DEFAULT_H, 160, 40) < 0)
         goto out;
+    a.win.title_key = N_("Run");
     wlclip_attach(&a.clip, &a.win);
     while (wlwin_step(&a.win, repeat_timeout(&a)))
         repeat_fire(&a);

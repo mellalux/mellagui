@@ -32,6 +32,7 @@
 #include "wlcard.h"
 #include "wlsbar.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 struct wlhelp_page {
     const char *title;
@@ -266,13 +267,13 @@ static inline void wlhelp_paint(struct wlhelp *h, struct wlwin *w, const struct 
     wlsbar_paint(w, &sb, h->grab >= 0 || (has_pointer && wlsbar_has(&sb, px, py)));
     bool can_prev = h->page > 0, can_next = h->page < h->npages - 1;    /* the footer */
     wlcard_drop(w, g.prev_x, g.py, g.pw, g.ph, can_prev ? lm_theme.btn_slate : lm_theme.btn_grey, h->btn == 1 && can_prev, false, "< Back", lm_theme.on_colour);
-    wlcard_drop(w, g.next_x, g.py, g.pw, g.ph, can_next ? lm_theme.btn_slate : lm_theme.btn_grey, h->btn == 2 && can_next, false, "Next >", lm_theme.on_colour);
+    wlcard_drop(w, g.next_x, g.py, g.pw, g.ph, can_next ? lm_theme.btn_slate : lm_theme.btn_grey, h->btn == 2 && can_next, false, tr("Next >"), lm_theme.on_colour);
     char pg[48];
-    snprintf(pg, sizeof(pg), "Page %d of %d", h->page + 1, h->npages);
+    snprintf(pg, sizeof(pg), tr("Page %d of %d"), h->page + 1, h->npages);
     wlwin_text(w, g.next_x + g.pw + 14, g.py + (g.ph - 2 - LM_FONT_H) / 2, pg, 1, lm_theme.text_dim, 0);
     int hx = g.next_x + g.pw + 14 + wlcard_text_w(pg) + 20, hw = c->x + c->w - WLCARD_PAD - WLCARD_BTN_W - 16 - hx;
     if (hw > 120)
-        wlwin_text(w, hx, g.py + (g.ph - 2 - LM_FONT_H) / 2, "Left / Right: page   Up / Down / wheel: scroll   Esc: back", 1, lm_theme.text_dim, hw);
+        wlwin_text(w, hx, g.py + (g.ph - 2 - LM_FONT_H) / 2, tr("Left / Right: page   Up / Down / wheel: scroll   Esc: back"), 1, lm_theme.text_dim, hw);
 }
 
 /* What the pointer is on: 1000 + a page row, 1 Back, 2 Next, 3 the scroll bar, 0 nothing. */

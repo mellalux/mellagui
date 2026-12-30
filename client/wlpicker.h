@@ -50,6 +50,7 @@
 #include "wlpop.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define WLPICKER_ROW_H 22
 #define WLPICKER_MAX_ROWS 10
@@ -602,7 +603,7 @@ static inline void wlpicker_paint(struct wlwin *w, struct wlpicker *p, const cha
     bool bar = wlpicker_thumb(p, y, rows, n, &ty, &th);
     wlwin_round_fill(w, x, y, wd, rows * WLPICKER_ROW_H + 8, 10, lm_theme.background);
     if (n == 0)
-        wlwin_text(w, x + 12, y + 8, "Nothing here starts like that", 1, lm_theme.text_dim, wd - 24);
+        wlwin_text(w, x + 12, y + 8, tr("Nothing here starts like that"), 1, lm_theme.text_dim, wd - 24);
     const char *tail = strrchr(field, '/');
     int over_at = has_pointer && wlpicker_inside(x, y, wd, rows, px, py) && px < x + wd - sbw - 2 ? wlpicker_at(p, x, y, wd, n, px, py) : -1;
     int cw = (wd - sbw - 8) / p->cols, marked = p->multi ? wlpicker_marked(p) : 0;

@@ -34,6 +34,7 @@
 #include "wlclip.h"
 #include "wltext.h"
 #include "wlwin.h"
+#include "../src/lang.h"
 
 #define PAD 12
 #define CELL_W 38
@@ -221,7 +222,7 @@ static void paint_events(struct app *a)
     list_day(a);
     wlwin_fill(w, PAD, LIST_Y - 5, WIN_W - 2 * PAD, 1, lm_theme.border);
     if (!a->day_n)
-        wlwin_text(w, PAD + 4, LIST_Y + 4, "Nothing on this day", 1, lm_theme.text_dim, 0);
+        wlwin_text(w, PAD + 4, LIST_Y + 4, tr("Nothing on this day"), 1, lm_theme.text_dim, 0);
     for (int i = 0; i < EV_ROWS && a->etop + i < a->day_n; i++) {
         const struct ev *e = &a->ev.v[a->day_idx[a->etop + i]];
         int yy = LIST_Y + i * EV_ROW;
@@ -252,7 +253,7 @@ static void paint_events(struct app *a)
     wlwin_round_fill(w, PAD, FIELD_Y, WIN_W - 2 * PAD, FIELD_H, 8, a->typing ? lm_theme.accent : lm_theme.button);
     wlwin_round_fill(w, PAD + 1, FIELD_Y + 1, WIN_W - 2 * PAD - 2, FIELD_H - 2, 7, lm_theme.field);
     if (!a->field[0] && !a->typing)
-        wlwin_text(w, PAD + 8, FIELD_Y + (FIELD_H - LM_FONT_H) / 2, "Add: 14:00 Dentist, Enter", 1, lm_theme.text_dim, WIN_W - 2 * PAD - 16);
+        wlwin_text(w, PAD + 8, FIELD_Y + (FIELD_H - LM_FONT_H) / 2, tr("Add: 14:00 Dentist, Enter"), 1, lm_theme.text_dim, WIN_W - 2 * PAD - 16);
     wltext_paint(w, PAD + 8, FIELD_Y + (FIELD_H - LM_FONT_H) / 2, WIN_W - 2 * PAD - 16, a->field, a->typing, lm_theme.text_bright, lm_theme.accent, lm_theme.text_bright);
 }
 
@@ -305,7 +306,7 @@ static void paint(struct wlwin *w)
         text_center(w, cell_x(c) + CELL_W / 2, HEAD_Y, nm, 1, lm_theme.text_dim);
     }
     if (a->weeknum)
-        text_center(w, PAD + WK_W / 2, HEAD_Y, "Wk", 1, lm_theme.text_dim);
+        text_center(w, PAD + WK_W / 2, HEAD_Y, tr("Wk"), 1, lm_theme.text_dim);
     wlwin_fill(w, PAD, HEAD_Y + LM_FONT_H + 2, WIN_W - 2 * PAD, 1, lm_theme.border);
 
     /* the days */
@@ -345,7 +346,7 @@ static void paint(struct wlwin *w)
             text_center(w, PAD + WK_W / 2, yy + (CELL_H - LM_FONT_H) / 2, wk, 1, lm_theme.text_dim);
         }
     }
-    button(a, today_x(), TODAY_Y, 100, "Today", a->hover == 3);
+    button(a, today_x(), TODAY_Y, 100, tr("Today"), a->hover == 3);
     paint_events(a);
     stamp_now(a, a->stamp, sizeof(a->stamp));
 }
@@ -404,15 +405,16 @@ static void remind(struct app *a)
         if (told)
             continue;
         snprintf(a->told[a->told_n++ % LM_ARRAY_LEN(a->told)], sizeof(*a->told), "%s", key);
-        char body[240] = "Today";
+        char body[240];
+        snprintf(body, sizeof(body), "%s", tr("Today"));
         if (!e->allday) {
             struct tm tm;
             localtime_r(&occ, &tm);
-            snprintf(body, sizeof(body), "Begins at %02d:%02d", tm.tm_hour, tm.tm_min);
+            snprintf(body, sizeof(body), tr("Begins at %02d:%02d"), tm.tm_hour, tm.tm_min);
         }
         if (e->where[0])
             snprintf(body + strlen(body), sizeof(body) - strlen(body), ", %s", e->where);
-        notify(e->title[0] ? e->title : "Event", body);
+        notify(e->title[0] ? e->title : tr("Event"), body);
     }
     ev_free(&l);
 }
@@ -639,8 +641,9 @@ int main(int argc, char **argv)
     if (a.settings && wlc_roundtrip(a.win.c) < 0)               /* the values of the settings, before the first picture */
         goto out;
     go_today(&a);
-    if (wlwin_open(&a.win, "Calendar", "mellagui.calendar", WIN_W, WIN_H, WIN_W, WIN_H) < 0)
+    if (wlwin_open(&a.win, N_("Calendar"), "mellagui.calendar", WIN_W, WIN_H, WIN_W, WIN_H) < 0)
         goto out;
+    a.win.title_key = N_("Calendar");
     wlclip_attach(&a.clip, &a.win);
     ev_load(&a.ev);
     a.win.fixed_size = false;

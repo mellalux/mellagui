@@ -47,6 +47,7 @@
 #include "wlc.h"
 #include "wlwin.h"
 #include "loop.h"
+#include "../src/lang.h"
 
 #define BT_POLL_MS 10000
 #define DRIVES_POLL_MS 3000
@@ -172,7 +173,7 @@ static int read_batteries(const char *root, struct battery *out, int max)
             b->model[0] = 0;
         snprintf(buf, sizeof(buf), "%s/status", dir);
         if (!read_file(buf, b->status, sizeof(b->status)))
-            copy(b->status, sizeof(b->status), "Unknown");
+            copy(b->status, sizeof(b->status), tr("Unknown"));
         char scope[24] = "";
         snprintf(buf, sizeof(buf), "%s/scope", dir);
         bool has_scope = read_file(buf, scope, sizeof(scope));
@@ -218,7 +219,7 @@ static void fmt_minutes(char *out, size_t n, int m)
     if (m >= 60)
         snprintf(out, n, "%d h %02d min", m / 60, m % 60);
     else
-        snprintf(out, n, "%d min", m);
+        snprintf(out, n, tr("%d min"), m);
 }
 
 /* ---- the network (nmcli) ------------------------------------------------------------------------------------------------------ */
@@ -378,12 +379,12 @@ static bool connect_with_password(const char *ssid, const char *password, char *
 {
     msg[0] = 0;
     if (ssid[0] == '-') {                                       /* (a network's name from the air must not be read as an option by nmcli) */
-        copy(msg, n, "a network name that starts with a dash is not used");
+        copy(msg, n, tr("a network name that starts with a dash is not used"));
         return false;
     }
     int master = posix_openpt(O_RDWR | O_NOCTTY);
     if (master < 0 || grantpt(master) < 0 || unlockpt(master) < 0) {
-        copy(msg, n, "no terminal available");
+        copy(msg, n, tr("no terminal available"));
         if (master >= 0)
             close(master);
         return false;
@@ -391,7 +392,7 @@ static bool connect_with_password(const char *ssid, const char *password, char *
     char *slave_name = ptsname(master);
     if (!slave_name) {
         close(master);
-        copy(msg, n, "no terminal available");
+        copy(msg, n, tr("no terminal available"));
         return false;
     }
     pid_t pid = fork();
@@ -451,7 +452,7 @@ static bool connect_with_password(const char *ssid, const char *password, char *
         kill(-pid, SIGKILL);
         kill(pid, SIGKILL);
         waitpid(pid, &status, 0);
-        copy(msg, n, "timed out");
+        copy(msg, n, tr("timed out"));
     }
     for (;;) {                                                  /* what is left in the pipe */
         struct pollfd p = { .fd = master, .events = POLLIN };
@@ -852,36 +853,36 @@ static void item_tip(struct app *a, int which, const char *tip)
 static void battery_tip(const struct battery *b, char *out, size_t n)
 {
     char t[32];
-    size_t o = (size_t)snprintf(out, n, "Battery");
+    size_t o = (size_t)snprintf(out, n, tr("Battery"));
     if (b->percent >= 0 && o < n)
         o += (size_t)snprintf(out + o, n - o, " %d%%", b->percent);
     if (o < n)
         o += (size_t)snprintf(out + o, n - o, ", %s", b->status);
     if (b->minutes >= 0 && o < n) {
         fmt_minutes(t, sizeof(t), b->minutes);
-        snprintf(out + o, n - o, "\n%s %s", t, bat_charging(b) ? "until full" : "left");
+        snprintf(out + o, n - o, "\n%s %s", t, bat_charging(b) ? tr("until full") : tr("left"));
     }
 }
 
 static void network_tip(const struct netinfo *n, char *out, size_t size)
 {
     if (n->kind == NET_WIFI)
-        snprintf(out, size, "Wi-Fi: %.40s (%d%%)%s%s", n->ssid, n->signal, n->ip[0] ? "\n" : "", n->ip);
+        snprintf(out, size, tr("Wi-Fi: %.40s (%d%%)%s%s"), n->ssid, n->signal, n->ip[0] ? "\n" : "", n->ip);
     else if (n->kind == NET_ETHERNET)
-        snprintf(out, size, "Ethernet connected%s%s", n->ip[0] ? "\n" : "", n->ip);
+        snprintf(out, size, tr("Ethernet connected%s%s"), n->ip[0] ? "\n" : "", n->ip);
     else if (n->wifi_present && !n->wifi_enabled)
-        snprintf(out, size, "Wi-Fi is off");
+        snprintf(out, size, tr("Wi-Fi is off"));
     else
-        snprintf(out, size, "Not connected");
+        snprintf(out, size, tr("Not connected"));
 }
 
 static void bluetooth_tip(const struct btinfo *bt, char *out, size_t n)
 {
     if (!bt->powered) {
-        snprintf(out, n, "Bluetooth is off");
+        snprintf(out, n, tr("Bluetooth is off"));
         return;
     }
-    size_t o = (size_t)snprintf(out, n, "Bluetooth is on");
+    size_t o = (size_t)snprintf(out, n, tr("Bluetooth is on"));
     int shown = 0;
     for (int i = 0; i < bt->n && shown < 3 && o < n; i++) {
         const struct btdev *d = &bt->dev[i];
@@ -893,7 +894,7 @@ static void bluetooth_tip(const struct btinfo *bt, char *out, size_t n)
         shown++;
     }
     if (!shown && o < n)
-        snprintf(out + o, n - o, "\nNo device connected");
+        snprintf(out + o, n - o, tr("\nNo device connected"));
 }
 
 /* The network button is coloured while there is a connection or the Wi-Fi radio is on. */
@@ -964,7 +965,7 @@ static void items_update(struct app *a)
         if (n->kind == NET_WIFI)
             snprintf(t, sizeof(t), "%.14s", n->ssid);
         else if (n->kind == NET_ETHERNET)
-            snprintf(t, sizeof(t), "Ethernet");
+            snprintf(t, sizeof(t), tr("Ethernet"));
         uint64_t key = (uint64_t)n->kind * 1000 + (uint64_t)(n->signal / 10) * 10 + (n->wifi_enabled ? 1 : 0) + (n->wifi_present ? 2 : 0) + ((uint64_t)lm_theme.text << 32);
         item_set(a, ITEM_NETWORK, key, t, draw_network_item);
         item_color(a, ITEM_NETWORK, net_on(n) ? 0xff000000u | lm_theme.btn_green : 0);
@@ -1018,9 +1019,9 @@ static void items_update(struct app *a)
         item_set(a, ITEM_BELL, (uint64_t)LM_MIN(a->unread, 99) * 4 + (a->dnd ? 2 : 0) + (a->unread > 0 ? 1 : 0) + ((uint64_t)lm_theme.text << 32), t, draw_bell_item);
         char tip[96];
         if (a->unread > 0)
-            snprintf(tip, sizeof(tip), "%d unread notification%s%s", a->unread, a->unread == 1 ? "" : "s", a->dnd ? "\nDo not disturb is on" : "");
+            snprintf(tip, sizeof(tip), trn("%d unread notification%s", "%d unread notifications%s", a->unread), a->unread, a->dnd ? tr("\nDo not disturb is on") : "");
         else
-            snprintf(tip, sizeof(tip), "Do not disturb is on");
+            snprintf(tip, sizeof(tip), tr("Do not disturb is on"));
         item_tip(a, ITEM_BELL, tip);
     }
 }
@@ -1036,12 +1037,12 @@ static void refresh_battery(struct app *a)
             a->warned15 = a->warned5 = false;
         } else if (dis && b->percent <= 5 && !a->warned5) {
             a->warned5 = a->warned15 = true;
-            notify(a, "Battery almost empty", "Plug the computer in now", 0);
+            notify(a, tr("Battery almost empty"), tr("Plug the computer in now"), 0);
         } else if (dis && b->percent <= 15 && !a->warned15) {
             a->warned15 = true;
             char body[96];
-            snprintf(body, sizeof(body), "%d%% left", b->percent);
-            notify(a, "Battery low", body, 10000);
+            snprintf(body, sizeof(body), tr("%d%% left"), b->percent);
+            notify(a, tr("Battery low"), body, 10000);
         }
     }
 }
@@ -1068,12 +1069,12 @@ static void bt_battery_warnings(struct app *a)
             a->bt_warn[slot].w5 = a->bt_warn[slot].w15 = true;
             char body[96];
             snprintf(body, sizeof(body), "%.40s: %d%% left", d->name, d->battery);
-            notify(a, "Bluetooth battery almost empty", body, 0);
+            notify(a, tr("Bluetooth battery almost empty"), body, 0);
         } else if (d->battery <= 15 && !a->bt_warn[slot].w15) {
             a->bt_warn[slot].w15 = true;
             char body[96];
             snprintf(body, sizeof(body), "%.40s: %d%% left", d->name, d->battery);
-            notify(a, "Bluetooth battery low", body, 10000);
+            notify(a, tr("Bluetooth battery low"), body, 10000);
         }
     }
 }
@@ -1106,7 +1107,7 @@ static void open_battery_menu(struct app *a)
     for (int i = 0; i < a->nbats && a->menu_n < MENU_ENTRIES; i++) {
         const struct battery *b = &a->bats[i];
         char line[96], t[32];
-        const char *name = b->model[0] ? b->model : b->system ? "Battery" : b->name;
+        const char *name = b->model[0] ? b->model : b->system ? tr("Battery") : b->name;
         if (b->percent >= 0)
             snprintf(line, sizeof(line), "~%.24s  %d%%  %s", name, b->percent, b->status);
         else
@@ -1115,7 +1116,7 @@ static void open_battery_menu(struct app *a)
         a->menu_act[a->menu_n++].action = ACT_NONE;
         if (b->minutes >= 0 && a->menu_n < MENU_ENTRIES) {
             fmt_minutes(t, sizeof(t), b->minutes);
-            snprintf(line, sizeof(line), "~   %s %s", t, bat_charging(b) ? "until full" : "left");
+            snprintf(line, sizeof(line), "~   %s %s", t, bat_charging(b) ? tr("until full") : tr("left"));
             menu_line(buf, sizeof(buf), &o, line);
             a->menu_act[a->menu_n++].action = ACT_NONE;
         }
@@ -1143,20 +1144,20 @@ static void open_network_menu(struct app *a)
             a->menu_n++; \
         } } while (0)
     if (a->net.kind == NET_WIFI)
-        snprintf(line, sizeof(line), "~Connected to %.20s  %s", a->net.ssid, a->net.ip);
+        snprintf(line, sizeof(line), tr("~Connected to %.20s  %s"), a->net.ssid, a->net.ip);
     else if (a->net.kind == NET_ETHERNET)
-        snprintf(line, sizeof(line), "~Ethernet connected  %s", a->net.ip);
+        snprintf(line, sizeof(line), tr("~Ethernet connected  %s"), a->net.ip);
     else
-        snprintf(line, sizeof(line), "~Not connected");
+        snprintf(line, sizeof(line), tr("~Not connected"));
     ADD(ACT_NONE, line, "", false, false);
     if (a->net.wifi_present) {
-        ADD(ACT_RADIO, a->net.wifi_enabled ? "Turn Wi-Fi off" : "Turn Wi-Fi on", "", false, false);
+        ADD(ACT_RADIO, a->net.wifi_enabled ? tr("Turn Wi-Fi off") : tr("Turn Wi-Fi on"), "", false, false);
         if (a->net.wifi_enabled)
-            ADD(ACT_RESCAN, "Scan for networks", "", false, false);
+            ADD(ACT_RESCAN, tr("Scan for networks"), "", false, false);
     }
     for (int i = 0; i < a->nnets; i++) {
         const struct wifi *w = &a->nets[i];
-        snprintf(line, sizeof(line), "%c %.22s %3d%%%s", w->active ? '*' : ' ', w->ssid, w->signal, w->secured ? " lock" : "");
+        snprintf(line, sizeof(line), "%c %.22s %3d%%%s", w->active ? '*' : ' ', w->ssid, w->signal, w->secured ? tr(" lock") : "");
         ADD(w->active ? ACT_DISCONNECT : w->known ? ACT_CONNECT_KNOWN : w->secured ? ACT_CONNECT_PASSWORD : ACT_CONNECT_OPEN, line, w->ssid, w->secured, w->known);
     }
 #undef ADD
@@ -1179,16 +1180,16 @@ static void open_bluetooth_menu(struct app *a)
             a->menu_n++; \
         } } while (0)
     if (!a->bt.powered)
-        snprintf(line, sizeof(line), "~Bluetooth is off");
+        snprintf(line, sizeof(line), tr("~Bluetooth is off"));
     else if (a->bt.nconn > 0)
-        snprintf(line, sizeof(line), "~Bluetooth on, %d connected", a->bt.nconn);
+        snprintf(line, sizeof(line), tr("~Bluetooth on, %d connected"), a->bt.nconn);
     else
-        snprintf(line, sizeof(line), "~Bluetooth on");
+        snprintf(line, sizeof(line), tr("~Bluetooth on"));
     ADD(ACT_NONE, line, "", false);
-    ADD(ACT_BT_DEVICES, "Devices around...", "", false);
-    ADD(ACT_BT_POWER, a->bt.powered ? "Turn Bluetooth off" : "Turn Bluetooth on", "", false);
+    ADD(ACT_BT_DEVICES, tr("Devices around..."), "", false);
+    ADD(ACT_BT_POWER, a->bt.powered ? tr("Turn Bluetooth off") : tr("Turn Bluetooth on"), "", false);
     if (a->bt.powered) {
-        ADD(ACT_BT_SCAN, "Scan for devices (8 s)", "", false);
+        ADD(ACT_BT_SCAN, tr("Scan for devices (8 s)"), "", false);
         for (int i = 0; i < a->bt.n; i++) {
             const struct btdev *d = &a->bt.dev[i];
             char bat[16] = "";
@@ -1223,7 +1224,7 @@ static void bt_action(struct app *a, int action, const char *mac)
     case ACT_BT_POWER:
         rc = btctl(out, sizeof(out), 8000, "power", a->bt.powered ? "off" : "on", NULL);
         if (rc != 0)
-            notify(a, "Bluetooth", out[0] ? last_line(out) : "Could not switch it (is it blocked? rfkill unblock bluetooth)", 8000);
+            notify(a, tr("Bluetooth"), out[0] ? last_line(out) : tr("Could not switch it (is it blocked? rfkill unblock bluetooth)"), 8000);
         break;
     case ACT_BT_SCAN:
     {
@@ -1236,35 +1237,35 @@ static void bt_action(struct app *a, int action, const char *mac)
             after += !a->bt.dev[i].paired && !a->bt.dev[i].connected;
         char msg[96];
         if (after > before)
-            snprintf(msg, sizeof(msg), "Scan finished: %d new device%s in the menu (+)", after - before, after - before == 1 ? "" : "s");
+            snprintf(msg, sizeof(msg), trn("Scan finished: %d new device in the menu (+)", "Scan finished: %d new devices in the menu (+)", after - before), after - before);
         else
-            snprintf(msg, sizeof(msg), "Scan finished: no new devices with a name found");
-        notify(a, "Bluetooth", msg, 5000);
+            snprintf(msg, sizeof(msg), tr("Scan finished: no new devices with a name found"));
+        notify(a, tr("Bluetooth"), msg, 5000);
         break;
     }
     case ACT_BT_CONNECT:
         rc = btctl(out, sizeof(out), 20000, "connect", mac, NULL);
         if (rc == 0 && strstr(out, "successful"))
-            notify(a, "Bluetooth connected", name, 6000);
+            notify(a, tr("Bluetooth connected"), name, 6000);
         else
-            notify(a, "Bluetooth: could not connect", bt_explain(out) ? bt_explain(out) : out[0] ? last_line(out) : "No answer", 12000);
+            notify(a, tr("Bluetooth: could not connect"), bt_explain(out) ? bt_explain(out) : out[0] ? last_line(out) : tr("No answer"), 12000);
         break;
     case ACT_BT_DISCONNECT:
         rc = btctl(out, sizeof(out), 10000, "disconnect", mac, NULL);
-        notify(a, "Bluetooth", rc == 0 ? "Disconnected" : out[0] ? last_line(out) : "Could not disconnect", 4000);
+        notify(a, tr("Bluetooth"), rc == 0 ? tr("Disconnected") : out[0] ? last_line(out) : tr("Could not disconnect"), 4000);
         break;
     case ACT_BT_PAIR:
         rc = btctl(out, sizeof(out), 30000, "pair", mac, NULL);
         if (rc != 0 || !strstr(out, "successful")) {
-            notify(a, "Bluetooth pairing failed", bt_explain(out) ? bt_explain(out) : out[0] ? last_line(out) : "No answer from the device", 10000);
+            notify(a, tr("Bluetooth pairing failed"), bt_explain(out) ? bt_explain(out) : out[0] ? last_line(out) : tr("No answer from the device"), 10000);
             break;
         }
         btctl(out, sizeof(out), 5000, "trust", mac, NULL);          /* so that it reconnects by itself next time */
         rc = btctl(out, sizeof(out), 20000, "connect", mac, NULL);
         if (rc == 0)
-            notify(a, "Bluetooth connected", name, 6000);
+            notify(a, tr("Bluetooth connected"), name, 6000);
         else
-            notify(a, "Paired, but it did not connect", bt_explain(out) ? bt_explain(out) : out[0] ? last_line(out) : "No answer from the device", 12000);
+            notify(a, tr("Paired, but it did not connect"), bt_explain(out) ? bt_explain(out) : out[0] ? last_line(out) : tr("No answer from the device"), 12000);
         break;
     default:
         break;
@@ -1308,16 +1309,16 @@ static void open_bell_menu(struct app *a)
     size_t o = 0;
     a->menu_n = 0;
     if (a->unread > 0)
-        snprintf(line, sizeof(line), "~%d unread notification%s", a->unread, a->unread == 1 ? "" : "s");
+        snprintf(line, sizeof(line), trn("~%d unread notification", "~%d unread notifications", a->unread), a->unread);
     else
-        snprintf(line, sizeof(line), "~No unread notifications");
+        snprintf(line, sizeof(line), tr("~No unread notifications"));
     menu_line(buf, sizeof(buf), &o, line);
     a->menu_act[a->menu_n++].action = ACT_NONE;
-    menu_line(buf, sizeof(buf), &o, "Show notifications...");
+    menu_line(buf, sizeof(buf), &o, tr("Show notifications..."));
     a->menu_act[a->menu_n++].action = ACT_NOTES_SHOW;
-    menu_line(buf, sizeof(buf), &o, a->dnd ? "Turn Do not disturb off" : "Turn Do not disturb on");
+    menu_line(buf, sizeof(buf), &o, a->dnd ? tr("Turn Do not disturb off") : tr("Turn Do not disturb on"));
     a->menu_act[a->menu_n++].action = ACT_NOTES_DND;
-    menu_line(buf, sizeof(buf), &o, "Clear the history");
+    menu_line(buf, sizeof(buf), &o, tr("Clear the history"));
     a->menu_act[a->menu_n++].action = ACT_NOTES_CLEAR;
     a->menu_kind = 3;
     wlwin_menu(&a->win, buf);
@@ -1406,7 +1407,7 @@ static void refresh_drives(struct app *a)
         if (!met && !v->mount[0] && !v->locked && a->ndrive_todo < DRIVES_MAX_VOLS)
             copy(a->drive_todo[a->ndrive_todo++], sizeof(a->drive_todo[0]), v->id);
         else if (!met && v->locked)
-            notify(a, "Encrypted drive", "Opening encrypted drives is not supported yet", 8000);
+            notify(a, tr("Encrypted drive"), tr("Opening encrypted drives is not supported yet"), 8000);
         copy(seen[n++], sizeof(seen[0]), v->id);
     }
     memcpy(a->drive_seen, seen, sizeof(seen));
@@ -1428,15 +1429,15 @@ static void drives_job_done(struct app *a)
     bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
     char body[640];
     if (a->job_kind == 3) {
-        snprintf(body, sizeof(body), "%s%s%.500s", a->job_name, ok ? " can be pulled out now" : ": ", ok ? "" : msg);
-        notify(a, ok ? "Safe to remove" : "Do not pull it out yet", body, ok ? 8000 : 0);
+        snprintf(body, sizeof(body), "%s%s%.500s", a->job_name, ok ? tr(" can be pulled out now") : ": ", ok ? "" : msg);
+        notify(a, ok ? tr("Safe to remove") : tr("Do not pull it out yet"), body, ok ? 8000 : 0);
     } else if (!ok) {
         snprintf(body, sizeof(body), "%s: %.500s", a->job_name, msg);
-        notify(a, "Cannot open the drive", body, 0);
+        notify(a, tr("Cannot open the drive"), body, 0);
     } else if (a->job_kind == 2) {
         drives_open(a, msg);
     } else {
-        notify(a, "Drive connected", a->job_name, 5000);
+        notify(a, tr("Drive connected"), a->job_name, 5000);
     }
     refresh_drives(a);
     items_update(a);
@@ -1453,14 +1454,14 @@ static void open_drives_menu(struct app *a)
             if (v->disk != d)
                 continue;
             double gb = (double)v->size / 1e9;
-            snprintf(line, sizeof(line), v->locked ? "~%s  (%.*f GB, encrypted)" : "Open %s  (%.*f GB)", v->label, gb < 10 ? 1 : 0, gb);
+            snprintf(line, sizeof(line), v->locked ? tr("~%s  (%.*f GB, encrypted)") : tr("Open %s  (%.*f GB)"), v->label, gb < 10 ? 1 : 0, gb);
             menu_line(buf, sizeof(buf), &o, line);
             a->menu_act[a->menu_n].action = v->locked ? ACT_NONE : ACT_DRIVE_OPEN;
             copy(a->menu_act[a->menu_n++].ssid, sizeof(a->menu_act[0].ssid), v->dev);
         }
         for (int i = 0; i < a->drives.nvols; i++)
             if (a->drives.vol[i].disk == d) {
-                snprintf(line, sizeof(line), "Safely remove %s", a->drives.disk[d].name);
+                snprintf(line, sizeof(line), tr("Safely remove %s"), a->drives.disk[d].name);
                 menu_line(buf, sizeof(buf), &o, line);
                 a->menu_act[a->menu_n].action = ACT_DRIVE_EJECT;
                 copy(a->menu_act[a->menu_n++].ssid, sizeof(a->menu_act[0].ssid), a->drives.vol[i].dev);
@@ -1482,11 +1483,11 @@ static void drive_action(struct app *a, int action, const char *dev)
         if (action == ACT_DRIVE_OPEN && v->mount[0]) {
             drives_open(a, v->mount);
         } else if (a->job) {
-            notify(a, "Drives", "Wait until the previous one is done", 5000);
+            notify(a, tr("Drives"), tr("Wait until the previous one is done"), 5000);
         } else if (action == ACT_DRIVE_OPEN) {
             drive_job(a, 2, i);
         } else {
-            notify(a, "Removing the drive", "Writing the last data, do not pull it out yet", 4000);
+            notify(a, tr("Removing the drive"), tr("Writing the last data, do not pull it out yet"), 4000);
             drive_job(a, 3, i);
         }
         return;
@@ -1504,14 +1505,14 @@ static int run_eject(const char *dir)
     char msg[512] = "", body[640];
     bool ok = false;
     if (v < 0) {
-        snprintf(body, sizeof(body), "%.500s is not a removable drive", dir);
+        snprintf(body, sizeof(body), tr("%.500s is not a removable drive"), dir);
     } else {
         const char *name = a.drives.disk[a.drives.vol[v].disk].name;
-        notify(&a, "Removing the drive", "Writing the last data, do not pull it out yet", 4000);
+        notify(&a, tr("Removing the drive"), tr("Writing the last data, do not pull it out yet"), 4000);
         ok = drives_eject(&a.drives, a.drives.vol[v].disk, msg, sizeof(msg));
-        snprintf(body, sizeof(body), "%s%s%.500s", name, ok ? " can be pulled out now" : ": ", ok ? "" : msg);
+        snprintf(body, sizeof(body), "%s%s%.500s", name, ok ? tr(" can be pulled out now") : ": ", ok ? "" : msg);
     }
-    notify(&a, ok ? "Safe to remove" : "Do not pull it out yet", body, ok ? 8000 : 0);
+    notify(&a, ok ? tr("Safe to remove") : tr("Do not pull it out yet"), body, ok ? 8000 : 0);
     fprintf(stderr, "mellagui-status: %s\n", body);
     if (shown) {
         wlc_dispatch(a.win.c, 100);
@@ -1529,7 +1530,7 @@ static void do_action(struct app *a, int idx)
     int rc;
     int act = a->menu_act[idx].action;
     if (ssid[0] == '-' && (act == ACT_CONNECT_KNOWN || act == ACT_CONNECT_OPEN || act == ACT_CONNECT_PASSWORD)) {
-        notify(a, "Wi-Fi", "A network name that starts with a dash is not used", 6000);   /* (nmcli could read it as an option) */
+        notify(a, tr("Wi-Fi"), tr("A network name that starts with a dash is not used"), 6000);   /* (nmcli could read it as an option) */
         return;
     }
     switch (a->menu_act[idx].action) {
@@ -1554,24 +1555,24 @@ static void do_action(struct app *a, int idx)
     case ACT_RADIO:
         rc = nmcli(out, sizeof(out), 8000, "radio", "wifi", a->net.wifi_enabled ? "off" : "on", NULL);
         if (rc != 0)
-            notify(a, "Wi-Fi", "Could not change the Wi-Fi switch", 6000);
+            notify(a, tr("Wi-Fi"), tr("Could not change the Wi-Fi switch"), 6000);
         break;
     case ACT_RESCAN:
         nmcli(out, sizeof(out), 10000, "dev", "wifi", "rescan", NULL);
         break;
     case ACT_DISCONNECT:
         rc = nmcli(out, sizeof(out), 10000, "dev", "disconnect", a->net.dev, NULL);
-        notify(a, "Wi-Fi", rc == 0 ? "Disconnected" : "Could not disconnect", 4000);
+        notify(a, tr("Wi-Fi"), rc == 0 ? tr("Disconnected") : tr("Could not disconnect"), 4000);
         break;
     case ACT_CONNECT_KNOWN:
         rc = nmcli(out, sizeof(out), 30000, "connection", "up", "id", ssid, NULL);
         trim(out);
-        notify(a, "Wi-Fi", rc == 0 ? ssid : out[0] ? out : "Could not connect", rc == 0 ? 3000 : 8000);
+        notify(a, tr("Wi-Fi"), rc == 0 ? ssid : out[0] ? out : tr("Could not connect"), rc == 0 ? 3000 : 8000);
         break;
     case ACT_CONNECT_OPEN:
         rc = nmcli(out, sizeof(out), 30000, "dev", "wifi", "connect", ssid, NULL);
         trim(out);
-        notify(a, "Wi-Fi", rc == 0 ? ssid : out[0] ? out : "Could not connect", rc == 0 ? 3000 : 8000);
+        notify(a, tr("Wi-Fi"), rc == 0 ? ssid : out[0] ? out : tr("Could not connect"), rc == 0 ? 3000 : 8000);
         break;
     case ACT_CONNECT_PASSWORD: {                                /* a small window of ours asks for the password */
         pid_t pid = fork();                                     /* (twice, so that nobody has to wait for the window) */
@@ -1759,7 +1760,7 @@ static void pw_paint(struct wlwin *w)
     struct pw *p = w->data;
     wlwin_fill(w, 0, 0, w->bw, w->bh, lm_theme.background);
     char title[128];
-    snprintf(title, sizeof(title), "Password for %s", p->ssid);
+    snprintf(title, sizeof(title), tr("Password for %s"), p->ssid);
     wlwin_text(w, 14, 14, title, 1, lm_theme.text, w->bw - 28);
     wlwin_fill(w, 14, 40, w->bw - 28, LM_FONT_H + 12, lm_theme.field);
     wlwin_fill(w, 14, 40 + LM_FONT_H + 11, w->bw - 28, 1, lm_theme.accent);
@@ -1772,7 +1773,7 @@ static void pw_paint(struct wlwin *w)
     wlwin_text_cells(w, 20, 46, stars, 1, lm_theme.text, w->bw - 40);
     if (!p->busy)
         wlwin_fill(w, 20 + n * LM_FONT_W, 46, 2, LM_FONT_H, lm_theme.accent);
-    wlwin_text(w, 14, 84, p->busy ? "Connecting..." : p->msg[0] ? p->msg : "Enter connects, Esc cancels", 1, p->busy ? lm_theme.accent : p->msg[0] ? lm_theme.error : lm_theme.text_dim, w->bw - 28);
+    wlwin_text(w, 14, 84, p->busy ? tr("Connecting...") : p->msg[0] ? p->msg : tr("Enter connects, Esc cancels"), 1, p->busy ? lm_theme.accent : p->msg[0] ? lm_theme.error : lm_theme.text_dim, w->bw - 28);
 }
 
 static void utf8_append(char *buf, size_t max, uint32_t cp)
@@ -1804,7 +1805,7 @@ static void pw_connect(struct pw *p)
     p->len = 0;
     if (p->settings) {
         char m[800];
-        snprintf(m, sizeof(m), "Wi-Fi\t%s\t%d", ok ? p->ssid : (msg[0] ? msg : "Could not connect"), ok ? 3000 : 8000);
+        snprintf(m, sizeof(m), "Wi-Fi\t%s\t%d", ok ? p->ssid : (msg[0] ? msg : tr("Could not connect")), ok ? 3000 : 8000);
         WLC_SEND(p->win.c, p->settings, LM_MELLAGUI_SETTINGS_V1_REQ_SET, { .s = "notify" }, { .s = m });
         wlc_roundtrip(p->win.c);
     }
@@ -1814,7 +1815,7 @@ static void pw_connect(struct pw *p)
         return;
     }
     p->busy = false;
-    copy(p->msg, sizeof(p->msg), msg[0] ? msg : "Could not connect");
+    copy(p->msg, sizeof(p->msg), msg[0] ? msg : tr("Could not connect"));
     p->win.redraw = true;
 }
 
@@ -1860,7 +1861,7 @@ static int run_password(const char *ssid)
     int rc = 1;
     if (wlwin_connect(&p.win, "mellagui-status", &ops, &p) < 0)
         return 1;
-    if (wlwin_open(&p.win, "Wi-Fi password", "mellagui.wifi", 380, 120, 380, 120) < 0)
+    if (wlwin_open(&p.win, tr("Wi-Fi password"), "mellagui.wifi", 380, 120, 380, 120) < 0)
         goto out;
     while (wlwin_step(&p.win, -1))
         ;
